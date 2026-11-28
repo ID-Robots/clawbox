@@ -10,7 +10,7 @@
  * away until the agent presents it again; nothing is read or drawn where the
  * coding cards are not; and only a card on screen opens the stream.
  */
-import { useEffect, type ReactNode } from "react";
+import { useLayoutEffect, type ReactNode } from "react";
 import fs from "node:fs";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -144,7 +144,10 @@ afterEach(() => {
 const latest: { cards: CodingChatCardsState | null } = { cards: null };
 function Host({ active = true, openFromChat = (open: () => void) => open() }: { active?: boolean; openFromChat?: (open: () => void) => void }) {
   const cards = useCodingChatCards(active);
-  useEffect(() => { latest.cards = cards; });
+  // A layout effect runs inside the commit that puts the card in the DOM, so a
+  // case that has just found the card reads that render's state; a passive
+  // effect can still be pending then under load.
+  useLayoutEffect(() => { latest.cards = cards; });
   return (
     <div data-testid="host">
       <CodingChatCards cards={cards} openFromChat={openFromChat} />
