@@ -167,6 +167,23 @@ describe("the Google Chrome icon in Monitor Mode", () => {
     expect(screen.queryByText(/Google Chrome is not installed/)).toBeNull();
   });
 
+  it("does not query or draw native Chrome on a remote desktop even when a local session is up", async () => {
+    status = { available: true, installed: true };
+    const location = vi.spyOn(window, "location", "get").mockReturnValue({
+      ...window.location, hostname: "192.0.2.20",
+    } as Location);
+    try {
+      render(<ChromeDesktop />);
+      expect(await screen.findByTestId("desktop-surface")).toBeInTheDocument();
+      await wait(100);
+      expect(fetchStub.mock.calls.some(([input]) => String(input).includes("/setup-api/desktop/chrome"))).toBe(false);
+      expect(document.querySelector(CHROME_ICON)).toBeNull();
+      expect(launches()).toEqual([]);
+    } finally {
+      location.mockRestore();
+    }
+  });
+
   it("is not drawn off the ClawBox Desktop session", async () => {
     status = { available: false };
     render(<ChromeDesktop />);

@@ -20,8 +20,8 @@
  * share the server's cgroup and dies with a restart: the launch says so
  * (`survivesRestart: false`) rather than promising otherwise.
  *
- * WHEN. Only while the ClawBox Desktop session is up (`monitorModeSession`)
- * on a box with a kiosk (`kioskConfigured`): every Jetson, and the laptop
+ * WHEN. While the ClawBox Desktop (labwc) or ClawBox kiosk (cage) session
+ * is up on a box with a kiosk (`kioskConfigured`): every Jetson, and the laptop
  * under any other session, answers `available: false` and the desktop draws
  * no icon. On that session the icon is drawn whether or not a Chrome is
  * installed (`installed`): with none, a click says how to install it (the
@@ -116,11 +116,48 @@ export function parseChromeArgs(raw: string | undefined): string[] {
   return out;
 }
 
-/** The ClawBox Desktop session's Wayland display, or null when that session is not up. */
+/**
+ * The cage kiosk has no monitor-mode marker (and must never gain one).
+ * Accept only a cage running our kiosk launcher AND owning this display's
+ * listening socket, as the same user. A socket alone, or an unrelated cage
+ * elsewhere on the machine, is not the owner's ClawBox session.
+ */
+export function kioskOwnsDisplay(display: WaylandDisplay): boolean {
+  try {
+    const socketPath = `${display.runtimeDir}/${display.display}`;
+    const uid = fs.statSync(/* turbopackIgnore: true */ socketPath).uid;
+    const inodes = new Set(
+      fs.readFileSync("/proc/net/unix", "utf8").split("\n")
+        .map((line) => line.trim().split(/\s+/))
+        .filter((fields) => fields[3] === "00010000" && fields[7] === socketPath)
+        .map((fields) => `socket:[${fields[6]}]`),
+    );
+    if (!inodes.size) return false;
+    for (const pid of fs.readdirSync("/proc").filter((name) => /^[1-9]\d*$/.test(name))) {
+      try {
+        const proc = `/proc/${pid}`;
+        if (fs.statSync(/* turbopackIgnore: true */ proc).uid !== uid) continue;
+        if (fs.readFileSync(/* turbopackIgnore: true */ `${proc}/comm`, "utf8").trim() !== "cage") continue;
+        const argv = fs.readFileSync(/* turbopackIgnore: true */ `${proc}/cmdline`, "utf8").split("\0");
+        if (argv.indexOf("--") < 0 || argv[argv.indexOf("--") + 1] !== "/usr/local/bin/clawbox-kiosk-browser") continue;
+        for (const fd of fs.readdirSync(/* turbopackIgnore: true */ `${proc}/fd`)) {
+          if (inodes.has(fs.readlinkSync(/* turbopackIgnore: true */ `${proc}/fd/${fd}`))) return true;
+        }
+      } catch {
+        // Processes and descriptors may disappear while the session is ending.
+      }
+    }
+  } catch {
+    // No readable live session: do not offer a launch.
+  }
+  return false;
+}
+
+/** The local ClawBox session's display (normal desktop or kiosk), else null. */
 export function desktopSessionDisplay(): WaylandDisplay | null {
   if (!kioskConfigured()) return null;
   for (const display of findWaylandDisplays()) {
-    if (monitorModeSession(display.runtimeDir) !== null) return display;
+    if (monitorModeSession(display.runtimeDir) !== null || kioskOwnsDisplay(display)) return display;
   }
   return null;
 }
