@@ -28,6 +28,7 @@ test("every OpenClaw built-in exposed by Open in new tab has a standalone surfac
     "browser",
     "vnc",
     "openclaw",
+    "clawdle",
   ]) {
     // On a box whose setup is finished the wizard has nothing to show: once it
     // has READ the setup state it sends the tab back to the desktop

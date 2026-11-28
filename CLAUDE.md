@@ -119,6 +119,7 @@ The area files under `docs/agents/` (moved verbatim out of this file on 2026-10-
 - [coding-agent-ui.md](docs/agents/coding-agent-ui.md) — read this when you touch the Coding Agent app's components (`CodingAgent*`, `CodingRun*`, `CodingTeam*`).
 - [memory-shard.md](docs/agents/memory-shard.md) — read this when you touch the memory embedder, `clawkeep/memory/*` or the Memory Shard app.
 - [prime-radiant.md](docs/agents/prime-radiant.md) — read this when you touch `src/lib/prime-radiant/`, `prime-radiant/*` or the Prime Radiant app.
+- [clawdle.md](docs/agents/clawdle.md) — read this when you touch `src/lib/clawdle/`, the `clawdle/*` routes, the Clawdle app (`ClawdleApp.tsx`, `src/components/clawdle/`, its chat card), `mcp/tools/clawdle.ts` or a hand-off into Clawdle (Screenshot's Edit, Files' Annotate, the Create planner).
 - [clawkeep.md](docs/agents/clawkeep.md) — read this when you touch `clawkeep/` (backup and restore) or the ClawKeep components.
 - [vault.md](docs/agents/vault.md) — read this when you touch `vault/` (ClawBox Vault, the password manager), `mcp/tools/vault.ts`, `vault-proxy.ts` or `clawbox-vault.service`.
 - [mcp.md](docs/agents/mcp.md) — read this when you touch `mcp/` (with `mcp/README.md`, the authoritative tool list).

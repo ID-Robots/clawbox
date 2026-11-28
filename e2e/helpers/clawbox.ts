@@ -1,4 +1,19 @@
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { expect, type Locator, type Page, type Route } from "@playwright/test";
+import {
+  applyOps,
+  blankDoc,
+  canRedo,
+  canUndo,
+  contentOf,
+  safeCanvasId,
+  type CanvasContent,
+  type ClawdleDoc,
+  type ClawdleOp,
+  type History,
+} from "../../src/lib/clawdle/model";
+import { renderSnapshot, snapshotEdge } from "../../src/lib/clawdle/snapshot";
 
 type SetupState = {
   setup_complete: boolean;
@@ -1919,4 +1934,205 @@ export async function openLauncher(page: Page) {
     if (shown) return;
   }
   await expect(launcher).toBeVisible();
+}
+
+// ── Clawdle, the shared canvas (TASK-2881) ───────────────────────────────────
+
+type ClawdleSurface = "window" | "mini" | "chat";
+
+interface MockCanvas {
+  doc: ClawdleDoc;
+  history?: History<CanvasContent>;
+  presented: { surface: ClawdleSurface; ts: number } | null;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface ClawdleSnapshotServed {
+  id: string;
+  rev: number;
+  objects: number;
+  png: Buffer;
+}
+
+export interface ClawdleMock {
+  /** The id `current` names. */
+  current(): string;
+  doc(id?: string): ClawdleDoc;
+  /**
+   * What the agent's tools do (mcp/tools/clawdle.ts): ops applied as the
+   * agent, one call per op, `gapMs` apart — clawdle_draw posts one shape at a
+   * time so the owner watches the drawing grow.
+   */
+  agentDraw(ops: ClawdleOp[], gapMs?: number): Promise<void>;
+  /** clawdle_open: where the canvas is shown; a window or the mini one also goes on the owner-notice ring. */
+  present(surface: ClawdleSurface, id?: string): void;
+  /** How often a desktop has read the owner-notice ring. */
+  ringReads(): number;
+  /** Every PNG the snapshot route served, in order. */
+  snapshots: ClawdleSnapshotServed[];
+}
+
+/**
+ * A small stateful stand-in for `/setup-api/clawdle/**` and the owner-notice
+ * ring (`/setup-api/kv?key=ui:pending-actions`), registered after
+ * installClawboxMocks so it wins. The canvases change through the REAL
+ * `applyOps` (src/lib/clawdle/model.ts) and the snapshot is the REAL server
+ * render (src/lib/clawdle/snapshot.ts), so the picture the chat or the planner
+ * gets is the one the box would send.
+ *
+ * The stream must stay OPEN, as the real route's does, and a fulfilled route
+ * always ends — so `…/events` is continued to a small event-stream server of
+ * this test's own on a loopback port: a `doc` frame first, then one `op`
+ * frame per op the moment it is applied, whoever applied it. The page's own
+ * EventSource reads it, unaware.
+ */
+export async function installClawdleMock(page: Page): Promise<ClawdleMock> {
+  const canvases = new Map<string, MockCanvas>();
+  const ring: Array<Record<string, unknown>> = [];
+  const snapshots: ClawdleSnapshotServed[] = [];
+  /** The open streams, by canvas. */
+  const streams = new Map<string, Set<(text: string) => void>>();
+  let ringReads = 0;
+  let made = 0;
+
+  const create = (opts: { title?: string; width?: number; height?: number } = {}) => {
+    made += 1;
+    const id = made === 1 ? "first-canvas" : `canvas-${made}`;
+    const now = Date.now();
+    canvases.set(id, { doc: blankDoc(id, opts), presented: null, createdAt: now, updatedAt: now });
+    currentId = id;
+    return id;
+  };
+  let currentId = "";
+  create();
+
+  const resolve = (raw: string): string | null => {
+    const id = raw === "current" ? currentId : safeCanvasId(raw);
+    return id && canvases.has(id) ? id : null;
+  };
+  const viewOf = (c: MockCanvas) => ({
+    doc: c.doc,
+    canUndo: c.history ? canUndo(c.history) : false,
+    canRedo: c.history ? canRedo(c.history) : false,
+    createdAt: c.createdAt,
+    updatedAt: c.updatedAt,
+    presented: c.presented,
+  });
+
+  const frame = (event: string, data: unknown) => `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
+
+  const apply = (id: string, ops: unknown, actor: "owner" | "agent", clientId: string | null) => {
+    const c = canvases.get(id)!;
+    const from = c.doc.rev;
+    const result = applyOps(c.doc, ops, { history: c.history });
+    if (!result.ok) return result;
+    c.doc = result.doc;
+    c.history = result.history;
+    c.updatedAt = Date.now();
+    // One `op` frame per applied op, in rev order, as the events route sends them.
+    const { canUndo: undoable, canRedo: redoable } = viewOf(c);
+    result.applied.forEach((op, i) => {
+      const text = frame("op", { rev: from + i + 1, op, actor, clientId, canUndo: undoable, canRedo: redoable });
+      streams.get(id)?.forEach((send) => send(text));
+    });
+    return result;
+  };
+
+  const fulfill = (route: Route, status: number, body: unknown) =>
+    route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) }).catch(() => {});
+
+  // The event-stream server the page's `…/<id>/events` is continued to.
+  const sse = createServer((req, res) => {
+    const id = resolve(decodeURIComponent((req.url ?? "/").split("/")[1] ?? ""));
+    if (!id) {
+      res.writeHead(404, { "content-type": "application/json" }).end(JSON.stringify({ error: "No such canvas.", code: "not_found" }));
+      return;
+    }
+    const c = canvases.get(id)!;
+    const view = viewOf(c);
+    res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store", connection: "keep-alive" });
+    res.write(frame("doc", { doc: view.doc, canUndo: view.canUndo, canRedo: view.canRedo, presented: view.presented }));
+    const send = (text: string) => { res.write(text); };
+    if (!streams.has(id)) streams.set(id, new Set());
+    streams.get(id)!.add(send);
+    req.on("close", () => streams.get(id)?.delete(send));
+  });
+  await new Promise<void>((done) => sse.listen(0, "127.0.0.1", done));
+  const ssePort = (sse.address() as AddressInfo).port;
+  page.once("close", () => {
+    sse.closeAllConnections();
+    sse.close();
+  });
+
+  const stream = (route: Route, id: string) =>
+    route.continue({ url: `http://127.0.0.1:${ssePort}/${encodeURIComponent(id)}/events` }).catch(() => {});
+
+  await page.route((url) => url.pathname === "/setup-api/clawdle" || url.pathname.startsWith("/setup-api/clawdle/"), async (route) => {
+    const request = route.request();
+    const url = new URL(request.url());
+    const method = request.method();
+    const [rawId, sub] = url.pathname.slice("/setup-api/clawdle".length).split("/").filter(Boolean).map(decodeURIComponent);
+
+    if (!rawId) {
+      if (method === "POST") {
+        const body = (request.postDataJSON() ?? {}) as { title?: string; width?: number; height?: number };
+        return fulfill(route, 201, viewOf(canvases.get(create(body))!));
+      }
+      const list = [...canvases.entries()]
+        .map(([cid, c]) => ({ id: cid, title: c.doc.title, rev: c.doc.rev, updatedAt: c.updatedAt, presented: c.presented }))
+        .sort((a, b) => b.updatedAt - a.updatedAt);
+      return fulfill(route, 200, { current: currentId, canvases: list });
+    }
+
+    const id = resolve(rawId);
+    if (!id) return fulfill(route, 404, { error: "No such canvas.", code: "not_found" });
+    const c = canvases.get(id)!;
+    if (!sub && method === "GET") return fulfill(route, 200, viewOf(c));
+    if (sub === "events") return stream(route, id);
+    if (sub === "ops" && method === "POST") {
+      const body = (request.postDataJSON() ?? {}) as { ops?: unknown; clientId?: string | null };
+      const result = apply(id, body.ops, "owner", body.clientId ?? null);
+      if (!result.ok) return fulfill(route, result.status, { error: result.error, code: result.code, index: result.index });
+      const view = viewOf(c);
+      return fulfill(route, 200, { rev: result.doc.rev, applied: result.applied, canUndo: view.canUndo, canRedo: view.canRedo });
+    }
+    if (sub === "snapshot") {
+      const doc = c.doc;
+      const png = await renderSnapshot(contentOf(doc), async () => null, snapshotEdge(url.searchParams.get("max")));
+      snapshots.push({ id, rev: doc.rev, objects: doc.objects.length, png });
+      return route.fulfill({ status: 200, headers: { "content-type": "image/png", "x-clawdle-rev": String(doc.rev) }, body: png }).catch(() => {});
+    }
+    return fulfill(route, 404, { error: "Not in the Clawdle mock.", code: "not_found" });
+  });
+
+  await page.route((url) => url.pathname === "/setup-api/kv" && url.searchParams.get("key") === "ui:pending-actions", async (route) => {
+    if (route.request().method() !== "GET") return route.fallback();
+    ringReads += 1;
+    return fulfill(route, 200, { key: "ui:pending-actions", value: JSON.stringify(ring) });
+  });
+
+  return {
+    current: () => currentId,
+    doc: (id = currentId) => canvases.get(id)!.doc,
+    async agentDraw(ops, gapMs = 100) {
+      for (const op of ops) {
+        const result = apply(currentId, [op], "agent", null);
+        if (!result.ok) throw new Error(`the agent's ${op.op} was refused: ${result.error}`);
+        await new Promise((r) => setTimeout(r, gapMs));
+      }
+    },
+    present(surface, id = currentId) {
+      const c = canvases.get(id)!;
+      c.presented = { surface, ts: Date.now() };
+      c.updatedAt = Date.now();
+      currentId = id;
+      // What the present route pushes (src/app/setup-api/clawdle/[id]/present/route.ts).
+      if (surface !== "chat") {
+        ring.push({ id: `clawdle-${ring.length + 1}`, ts: Date.now(), type: "open_app", appId: "clawdle", target: { canvasId: id, mode: surface } });
+      }
+    },
+    ringReads: () => ringReads,
+    snapshots,
+  };
 }

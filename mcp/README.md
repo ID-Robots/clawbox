@@ -1451,22 +1451,24 @@ works on the **same** canvas as the owner's Clawdle window, through the same
 ops, the store, the live stream). Every change is an op the routes validate,
 apply, persist and stream, so a shape the agent draws appears in the owner's
 window without a reload, and undo is one timeline for both. Registered on both
-editions with no probe gate, full profile; `canvas` defaults to the server's
-`current` canvas everywhere (never named `canvas`: the harness owns that tool
-name).
+editions with no probe gate, full profile (the two reads, `clawdle_list` and
+`clawdle_view`, also in a run's `run-read`); every tool but `clawdle_list`
+takes a `canvas` parameter that defaults to the server's `current` canvas
+(there is no tool named `canvas`: the harness owns that tool name). Area file:
+`docs/agents/clawdle.md`.
 
 | Toolbar / action | Route | Tool |
 |---|---|---|
 | (canvases) | `GET clawdle` | `clawdle_list` (read-only) |
-| show it: window, mini window, chat card; a new blank canvas | `POST clawdle` + `POST clawdle/<id>/present {surface}` | `clawdle_open(mode, new, title)` — says it **asked** the desktop: the owner-notice ring is fire-and-forget |
-| see it | `GET clawdle/<id>` + `GET clawdle/<id>/snapshot?max=` | `clawdle_view` (read-only): a PNG image part (asked smaller while over the 1 MiB base64 cap) plus the object list in the drawing notation; the list alone, saying why, when the box cannot render |
+| show it: window, mini window, chat card; a new blank canvas | `POST clawdle` + `POST clawdle/<id>/present {surface}` | `clawdle_open(mode, new, title, width, height)` — the last three for `new: true` only; says it **asked** the desktop: the owner-notice ring is fire-and-forget |
+| see it | `GET clawdle/<id>` + `GET clawdle/<id>/snapshot?max=` | `clawdle_view(max, image)` (read-only): a PNG image part (`max` px on its long side, default 1024; `image: false` for the list alone) (asked smaller while over the 1 MiB base64 cap) plus the object list in the drawing notation; the list alone, saying why, when the box cannot render |
 | pen, line, arrow, rectangle, ellipse, text; blur, pixelate; highlighter, callout, step, emoji | `POST clawdle/<id>/ops [{op: add}]` | `clawdle_draw(shapes[], color, stroke_width)` — one shape per POST, 100 ms apart, so they arrive one by one and each is an undo step |
 | select (move, resize), colour, width; restack | `ops [{op: update}, {op: reorder}]` | `clawdle_update(ids, dx/dy, x/y, width/height, color, stroke_width, size, text, index)` |
 | eraser; clear | `ops [{op: remove}]`, `[{op: clear}]` | `clawdle_erase` with `ids`, or `all: true` (destructive) |
 | undo, redo | `ops [{op: undo}]` | `clawdle_undo(action, steps)` |
 | crop; resize; rename | `ops [{op: crop / resize / rename}]` | `clawdle_page(action, …)` |
-| image (existing) | the bytes from `GET files/<path>` or `GET chat/media?path=` (bearer), then `POST clawdle/<id>/assets` + `ops [{op: add, image}]` | `clawdle_image(path)` |
-| image (generated) | `POST clawdle/<id>/generate {prompt, rect?}` | `clawdle_image(prompt)` — ClawBox AI's refusal sentence (not linked, allowance, lock, busy) passed through |
+| image (existing) | the bytes from `GET files/<path>` or `GET chat/media?path=` (bearer), then `POST clawdle/<id>/assets` + `ops [{op: add, image}]` | `clawdle_image(path, x, y, width, height)` — exactly one of `path` and `prompt`; without a place it is fitted, centred, into 60% of the page |
+| image (generated) | `POST clawdle/<id>/generate {prompt, rect?}` | `clawdle_image(prompt, x, y, width, height)` — ClawBox AI's refusal sentence (not linked, allowance, lock, busy) passed through |
 | export | `GET clawdle/<id>/snapshot?max=2048` + `POST screenshots?name=` | `clawdle_export(name)` — the PNG in Files → Screenshots, and the path said |
 
 **The notation.** Schemas stay flat, so a shape is one line:

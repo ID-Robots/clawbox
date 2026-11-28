@@ -74,7 +74,8 @@ of them kept failing.
     the assistant, whose commits are authored `ClawBox assistant` so History shows
     them and Undo reverses them; the bearer may undo only its own commits, and
     init, the document drop and reindex/rejudge/migrate stay owner-only.
-  - **Clawdle** (both editions, no probe gate, full profile only): the
+  - **Clawdle** (both editions, no probe gate, full profile; its two reads,
+    `clawdle_list` and `clawdle_view`, also in a run's `run-read`): the
     `clawdle_*` family (`mcp/tools/clawdle.ts`, 10 tools) — list, open (window,
     mini window or chat card; the ring is fire-and-forget, so it says it
     ASKED), view (a PNG image part plus the object list, the list alone when
