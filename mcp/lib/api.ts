@@ -208,7 +208,8 @@ export async function apiUpload<T = unknown>(
 async function send(
   path: string,
   headers: Record<string, string>,
-  payload: string | Uint8Array | undefined,
+  // An ArrayBuffer-backed copy: what a fetch body takes under the DOM lib too.
+  payload: string | Uint8Array<ArrayBuffer> | undefined,
   options: Omit<ApiOptions, "body">,
 ): Promise<Response> {
   const { method = "GET", query, timeoutMs = DEFAULT_TIMEOUT_MS, rules, onTimeout } = options;
