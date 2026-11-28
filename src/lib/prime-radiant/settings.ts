@@ -182,6 +182,21 @@ export interface ModelSettings {
   anthropicModel: string;
 }
 
+/**
+ * What the web server may keep in memory, each switch on its own and all off
+ * by default — off is exactly the behaviour and memory use without them. A
+ * switch turned on works from the next read, no restart; one turned off has
+ * its memory freed at once (the settings route; every read frees it too).
+ */
+export interface InMemorySettings {
+  /** Parsed page headers and claims (vault.ts): a read parses again only the pages whose frontmatter changed. */
+  pages: boolean;
+  /** Page text too (vault.ts): a read reads again only the files that changed. */
+  pageBodies: boolean;
+  /** The search vectors stay loaded (shard-index.ts), never dropped when search is idle. */
+  searchVectors: boolean;
+}
+
 export interface PrimeRadiantSettings {
   ingest: IngestSettings;
   /** The owner's rate overrides, model by model (empty = the defaults). */
@@ -195,6 +210,7 @@ export interface PrimeRadiantSettings {
   golden: GoldenSettings;
   verification: VerificationSettings;
   model: ModelSettings;
+  inMemory: InMemorySettings;
 }
 
 export function defaultSettings(): PrimeRadiantSettings {
@@ -210,6 +226,7 @@ export function defaultSettings(): PrimeRadiantSettings {
     golden: { enabled: true, maxQuestions: DEFAULT_GOLDEN_MAX_QUESTIONS },
     verification: { perOwner: DEFAULT_DAILY_PER_OWNER, outbound: false, languages: [] },
     model: { provider: "auto", anthropicModel: DEFAULT_ANTHROPIC_MODEL },
+    inMemory: { pages: false, pageBodies: false, searchVectors: false },
   };
 }
 
@@ -356,6 +373,11 @@ const FIELDS = {
     anthropicModel: (v: unknown): Read<string> =>
       (PRIME_RADIANT_CLAUDE_MODELS as readonly unknown[]).includes(v) ? { ok: true, value: v as string } : { ok: false, error: `model.anthropicModel must be one of ${PRIME_RADIANT_CLAUDE_MODELS.join(", ")}.` },
   },
+  inMemory: {
+    pages: (v: unknown) => readBool(v, "inMemory.pages"),
+    pageBodies: (v: unknown) => readBool(v, "inMemory.pageBodies"),
+    searchVectors: (v: unknown) => readBool(v, "inMemory.searchVectors"),
+  },
 } as const;
 
 type SectionName = keyof typeof FIELDS;
@@ -411,6 +433,28 @@ export function readSettings(root: string = primeRadiantRoot()): PrimeRadiantSet
   return out;
 }
 
+/** The `inMemory` switches last read, and the settings file they were read from. */
+let inMemoryRead: { key: string; value: InMemorySettings } | null = null;
+
+/**
+ * `inMemory` as {@link readSettings} answers it, read again only when the
+ * settings file changed (its size, times or inode): vault.ts asks on every
+ * page read. A file written in the last 2 s is read again every time, since a
+ * second write within the same timestamp tick could leave all of those as
+ * they were.
+ */
+export function readInMemorySettings(root: string = primeRadiantRoot()): InMemorySettings {
+  let key: string | null;
+  try {
+    const st = fs.statSync(settingsPath(root));
+    key = Date.now() - Math.max(st.mtimeMs, st.ctimeMs) < 2_000 ? null : `${root}\0${st.size}:${st.mtimeMs}:${st.ctimeMs}:${st.ino}`;
+  } catch {
+    key = `${root}\0-`;
+  }
+  if (key === null || inMemoryRead?.key !== key) inMemoryRead = { key: key ?? "", value: readSettings(root).inMemory };
+  return inMemoryRead.value;
+}
+
 /** The cost rates in force: defaults with the owner's overrides. */
 export function effectiveCostRates(root: string = primeRadiantRoot()): CostRates {
   return mergeCostRates(readSettings(root).costRates);
@@ -428,6 +472,7 @@ export interface SettingsPatch {
   golden?: { enabled?: unknown; maxQuestions?: unknown } | null;
   verification?: { perOwner?: unknown; outbound?: unknown; languages?: unknown } | null;
   model?: { provider?: unknown; anthropicModel?: unknown } | null;
+  inMemory?: { pages?: unknown; pageBodies?: unknown; searchVectors?: unknown } | null;
 }
 
 /** The keys a patch may carry, per section — anything else is refused, never stored. */
@@ -441,6 +486,7 @@ const PATCH_KEYS: Readonly<Record<string, readonly string[]>> = {
   structure: Object.keys(FIELDS.structure),
   summaries: Object.keys(FIELDS.summaries),
   model: Object.keys(FIELDS.model),
+  inMemory: Object.keys(FIELDS.inMemory),
 };
 
 /** The vault search index's size limit in force, in bytes (shard-index.ts reads it at every run). */
