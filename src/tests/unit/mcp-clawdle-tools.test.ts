@@ -405,10 +405,10 @@ describe("clawdle_image", () => {
 
   it("reads an absolute path through the chat media route, then as Files names it", async () => {
     const home = process.env.HOME;
-    process.env.HOME = "/home/owner";
+    process.env.HOME = "/home/clawbox";
     try {
-      expect(pictureSources("/home/owner/Pictures/cat.jpg")).toEqual([
-        "/setup-api/chat/media?path=%2Fhome%2Fowner%2FPictures%2Fcat.jpg",
+      expect(pictureSources("/home/clawbox/Pictures/cat.jpg")).toEqual([
+        "/setup-api/chat/media?path=%2Fhome%2Fclawbox%2FPictures%2Fcat.jpg",
         "/setup-api/files/Pictures/cat.jpg",
       ]);
       routes({ "GET /setup-api/clawdle/current": VIEW, "POST /setup-api/clawdle/c1/ops": opsRoute() });
@@ -420,9 +420,9 @@ describe("clawdle_image", () => {
         return { bytes: PNG, contentType: "image/jpeg", headers: new Headers() };
       });
       apiUpload.mockResolvedValue({ asset: ASSET, width: null, height: null });
-      ok(await run("clawdle_image", { path: "/home/owner/Pictures/cat.jpg" }));
+      ok(await run("clawdle_image", { path: "/home/clawbox/Pictures/cat.jpg" }));
       expect(apiBytes.mock.calls.map(([p]) => p)).toEqual([
-        "/setup-api/chat/media?path=%2Fhome%2Fowner%2FPictures%2Fcat.jpg",
+        "/setup-api/chat/media?path=%2Fhome%2Fclawbox%2FPictures%2Fcat.jpg",
         "/setup-api/files/Pictures/cat.jpg",
       ]);
       expect(apiUpload).toHaveBeenCalledWith("/setup-api/clawdle/c1/assets", PNG, "image/jpeg", expect.anything());
