@@ -1,0 +1,185 @@
+{
+  "schemaVersion": 1,
+  "status": "Implemented and locally regression-tested; not deployed or accepted in the real Store",
+  "commit": {
+    "implementation": "a430123e43d1a8bb6fc2e520ee8d9f832da34231",
+    "base": "0b92419d8ecd8bd65bfe5fbc1d600f44a6b7eb8d",
+    "preservedChromeBothModesFix": "fbdd074357cd1f42fbc7a4c88773f62d9f242ec5",
+    "chromeImplementationUnchanged": true,
+    "publication": "Local commits only; no push, merge, deployment, or deployment retry"
+  },
+  "manifest": {
+    "file": "clawbox.json",
+    "setting": { "launch": "window" },
+    "placement": "Root property in each existing manifest; keep its existing name, slug, kind, port, start and proxy settings",
+    "acceptedValue": "Only the exact case-sensitive string window",
+    "default": "Omitted or malformed optional launch values retain the framed default on fresh installs",
+    "existingOwnerPreference": "Previously saved window launch preferences continue to survive re-registration",
+    "targets": ["/apps/<slug>/", "/setup-api/webapps?app=<slug>"],
+    "security": "No new URL, command, browser executable, or child-postMessage navigation capability. Existing URL protocol checks, same-origin proxy recognition, listener ownership, auth, CSP, CORS, and iframe sandbox rules remain unchanged.",
+    "limitation": "The registered gateway still has its CSP sandbox. Its existing actual same-frame link can reach a storage-capable loopback document when opened without an enclosing iframe. Static documents remaining on the sandboxed ClawBox origin do not gain storage. Loopback links require the browser to run on the device."
+  },
+  "changedFiles": [
+    "src/lib/clawbox-manifest.ts",
+    "src/lib/store-install.ts",
+    "src/lib/app-proxy.ts",
+    "src/lib/app-server-start.ts",
+    "src/lib/code-projects.ts",
+    "src/lib/webapp-registry.ts",
+    "src/app/setup-api/apps/install/route.ts",
+    "src/components/AppStore.tsx",
+    "src/app/page.tsx",
+    "src/tests/unit/store-browser-launch.test.ts",
+    "docs/store-launch-inputs/README.md",
+    "docs/STORE-BROWSER-LAUNCH.json"
+  ],
+  "propagation": [
+    "Manifest parsing",
+    "Fresh Store installation and alreadyInstalled registration retry",
+    "Native server meta.json, durable installed_meta, and registration notices",
+    "Static deployWebapp registration",
+    "Store install HTTP response, AppStore callback, and immediate desktop metadata",
+    "Existing openApp to openInKiosk normal-window routing",
+    "Preference reload, native re-registration, and boot manifest reconstruction"
+  ],
+  "tests": {
+    "totalPassed": 200,
+    "runs": [
+      {
+        "name": "Manifest, installer, registry, proxy and Store install route",
+        "command": "env -u NODE_ENV bunx vitest run --maxWorkers=4 src/tests/unit/clawbox-manifest.test.ts src/tests/unit/store-install.test.ts src/tests/unit/webapp-registry.test.ts src/tests/unit/app-proxy.test.ts src/tests/routes/apps/install-clawbox.test.ts",
+        "status": "passed",
+        "files": 5,
+        "passed": 81,
+        "evidence": "focused-initial.log"
+      },
+      {
+        "name": "Store browser launch, including the enabled real headless browser case",
+        "command": "CLAWBOX_STORE_BROWSER_TEST=1 PLAYWRIGHT_CHROMIUM_EXECUTABLE=/usr/bin/google-chrome GOMAXPROCS=4 RAYON_NUM_THREADS=4 env -u NODE_ENV bunx vitest run --maxWorkers=4 src/tests/unit/store-browser-launch.test.ts",
+        "status": "passed",
+        "files": 1,
+        "passed": 30,
+        "skipped": 0,
+        "evidence": "browser-tests.log"
+      },
+      {
+        "name": "Store UI, Chrome both modes, kiosk and iframe regressions",
+        "command": "env -u NODE_ENV bunx vitest run --maxWorkers=4 src/tests/components/app-store-clawbox-apps.test.tsx src/tests/components/desktop-chrome-icon.test.tsx src/tests/components/webapp-frame.test.tsx src/tests/unit/kiosk-tabs-client.test.ts src/tests/unit/kiosk-tabs.test.ts src/tests/unit/desktop-chrome.test.ts",
+        "status": "passed",
+        "files": 6,
+        "passed": 89,
+        "evidence": "regression-tests.log"
+      }
+    ],
+    "temporaryFiles": "TMPDIR and regression state were confined to the run evidence folder; fixture state was removed in teardown"
+  },
+  "browserEvidence": {
+    "summaryFile": "store-launch-browser.json",
+    "realCodeExercised": [
+      "Tarball digest verification, extraction, Store receipt and installClawboxApp",
+      "registerServerApp with an actual child listener in the extracted project directory",
+      "Actual meta.json and config-store preference writes; no hand-edited registration metadata",
+      "Shipping src/app/page.tsx and AppStore.tsx bundled for a headless browser",
+      "Actual Store install POST and app proxy route handlers",
+      "Unmodified committed docs/store-launch-inputs/store-gateway.mjs"
+    ],
+    "fixtureBoundaries": [
+      "Process supervision starts isolated Node children instead of invoking the service manager",
+      "The test stubs the owner/auth boundary and supplies fixture Store records; it does not test live authentication or call the real Store",
+      "Next routing context and unrelated desktop API responses are supplied by the fixture",
+      "The backend is a small storage probe, not the original Gotify, ntfy, or Jellyfin client",
+      "A new headless browser context is used; external browser requests are blocked and no owner browser/profile is attached"
+    ],
+    "before": {
+      "desktopClick": "A real installer-created default server entry opens the shipping desktop iframe, with no popup",
+      "nestedControl": "A separate historical two-frame fixture loads that registered app through the real proxy and reference gateway, retaining the outer iframe sandbox and HTTP CSP",
+      "actualGatewayLinkClick": "Navigation to the loopback gateway still leaves localStorage throwing SecurityError under the inherited sandbox"
+    },
+    "after": {
+      "desktopClick": "Installer-created launch=window metadata opens the registered URL as a normal document through the shipping openApp/openInKiosk path",
+      "gatewayContainment": "The top-level proxied gateway still throws SecurityError for localStorage and has no opener",
+      "actualGatewayLinkClick": "The existing target=_self link reaches the loopback backend; localStorage, sessionStorage and cookie round-trips succeed",
+      "reload": "The backend still runs the storage probe successfully after reload",
+      "immediateStoreInstall": "Actual Store UI install, actual install POST, then a desktop icon click without refresh opens a normal document and reaches the storage backend",
+      "ignoredManifestExtras": "The fresh package supplies URL/launchUrl/command extras; routing still uses only its registered app path"
+    },
+    "persistenceAndNegativeCases": [
+      "Missing and malformed launch values stay unopted-in",
+      "Malformed JSON, non-object manifests and invalid names are rejected",
+      "Unsafe protocols, malformed URLs and foreign origins fail existing local proxy recognition",
+      "Static default apps remain unopted-in; static opt-in reaches real deployWebapp metadata",
+      "alreadyInstalled retry reads the installed manifest and preserves the opt-in",
+      "Preferences survive module reload; boot reconstruction and native re-registration retain the opt-in"
+    ],
+    "screenshots": ["store-launch-before.png", "store-launch-gateway.png", "store-launch-after.png"],
+    "visualReview": "Unavailable: all image-description requests returned Transport closed. Browser DOM, navigation and storage assertions passed; no visual-review success is claimed.",
+    "realStoreAcceptance": "Pending; none claimed"
+  },
+  "eslint": {
+    "command": "env -u NODE_ENV bunx eslint src/lib/clawbox-manifest.ts src/lib/webapp-registry.ts src/lib/app-proxy.ts src/lib/app-server-start.ts src/lib/code-projects.ts src/lib/store-install.ts src/app/setup-api/apps/install/route.ts src/components/AppStore.tsx src/app/page.tsx src/tests/unit/store-browser-launch.test.ts",
+    "status": "Baseline findings remain",
+    "exitCode": 1,
+    "errors": 39,
+    "warnings": 8,
+    "baselineErrors": 39,
+    "baselineWarnings": 8,
+    "addedByFileAndRule": [],
+    "newTestFile": "No lint findings",
+    "evidence": ["eslint.log", "eslint-current.json", "eslint-baseline.json", "eslint-comparison.json"]
+  },
+  "fullTypecheck": {
+    "command": "NODE_OPTIONS=--max-old-space-size=4096 env -u NODE_ENV bunx tsc --noEmit --incremental false --pretty false",
+    "status": "Inconclusive on both modified tree and base; not reported as passed",
+    "initialAttempt": "The initial 1.5 GiB Node heap exhausted memory (exit 134)",
+    "baselineComparison": "At larger heap limits the full test-inclusive checks stalled without producing diagnostics. Modified and baseline checkers were terminated or timed out; all temporary source reversions were restored and checker processes ended.",
+    "interpretation": "Empty diagnostic arrays are not proof of full type correctness. Production TypeScript was checked successfully by the Next build below.",
+    "evidence": ["typecheck-initial-oom.log", "typecheck-comparison-3g.json", "typecheck-comparison.json", "typecheck.log", "typecheck-baseline.log"]
+  },
+  "build": {
+    "command": "env -u NODE_ENV bunx next build",
+    "status": "passed",
+    "exitCode": 0,
+    "productionTypecheck": "Passed; Finished TypeScript in 79s",
+    "typecheckSkipped": false,
+    "compileSeconds": 45,
+    "workers": 4,
+    "environment": "Four-CPU affinity; CIRCLE_NODE_TOTAL=5 selects four Next workers; GOMAXPROCS/RAYON_NUM_THREADS/UV_THREADPOOL_SIZE=4; 3 GiB Node heap; CLAWBOX_BUILD_SKIP_TYPECHECK=0; isolated evidence-folder state roots and CLAWBOX_APP_AUTOSTART=0",
+    "warnings": "Non-fatal invalid CSS media query warning; no CSS files changed",
+    "postbuildRun": false,
+    "deployed": false,
+    "evidence": "build.log"
+  },
+  "evidenceDirectory": "/home/yanko/clawbox/data/coding-agent-artifacts/run-8yq91w19",
+  "candidateRollout": {
+    "instructions": "docs/store-launch-inputs/README.md",
+    "sixShippingCandidates": {
+      "settingForEach": { "launch": "window" },
+      "identifiedInReferences": ["gotify-clawbox", "ntfy-clawbox"],
+      "otherCandidates": "Four names/manifests were not present in the committed inputs; the identical manifest setting applies to each, without inventing a roster",
+      "realAcceptance": "Pending for all six"
+    },
+    "jellyfin": {
+      "slug": "jellyfin-clawbox",
+      "setting": { "launch": "window" },
+      "existingLauncher": "Retain the embedded warning and same-frame local launch link",
+      "realAcceptance": "Pending: actual Store install, runtime start, original login and playback"
+    },
+    "packageEditsMade": false,
+    "all20Status": "Remains parent acceptance; this worktree does not establish the installed/working status of any real Store app"
+  },
+  "remainingDeploymentBoundary": [
+    "Parent must accept and deploy the platform change through its authorized process",
+    "The previous live deployment refusal was respected: no retry or substitute deployment was attempted",
+    "Parent must add the setting to candidate manifests, rebuild/publish their packages and perform normal package rollout/re-registration",
+    "alreadyInstalled does not download a replacement package or silently rewrite an old installed manifest",
+    "Parent owns actual desktop/kiosk and Store install/login/functional acceptance for all20",
+    "Full test-inclusive typecheck and screenshot visual review remain unresolved as recorded above"
+  ],
+  "assumptions": [
+    "Reuse the existing launch=window spelling because it is the smallest declarative connection to existing normal-window behavior",
+    "Follow the established parser rule of ignoring malformed optional fields rather than rejecting an otherwise valid app",
+    "The supplied loopback launchers target a browser running on the device; remote access is not added",
+    "Use a synthetic storage backend behind the real committed gateway because original app runtimes/packages were not supplied and real app acceptance belongs to the parent",
+    "Document the same exact setting for the four unnamed candidates instead of searching other projects or inventing their identities"
+  ]
+}
