@@ -11,7 +11,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor, within } from "@/tests/helpers/test-utils";
 import NewAppWizardCard, { lastRunLabel, lastRunSummary, PLANNER_DRAFT_KEY } from "@/components/NewAppWizardCard";
 import { translations } from "@/lib/translations";
-import { buildNewAppPrompt, buildResumeProjectPrompt, buildTeamProjectPrompt, CHAT_MESSAGE_EVENT, PLAN_FIRST_SENTENCE, ultracodeSentence } from "@/lib/ui-events";
+import { buildNewAppPrompt, buildResumeProjectPrompt, buildTeamProjectPrompt, CHAT_MESSAGE_EVENT, OPEN_APP_EVENT, PLAN_FIRST_SENTENCE, ultracodeSentence, type OpenAppDetail } from "@/lib/ui-events";
 
 // The switches and the draft are remembered per browser; no case may inherit
 // another's. Before each case too: the planner writes its draft as it unmounts,
@@ -586,6 +586,187 @@ describe("NewAppWizardCard — the planner", () => {
     type("far more than ten characters");
     fireEvent.click(screen.getByTestId("coding-agent-new-create"));
     expect(screen.getByTestId("coding-agent-new-error").textContent).toBe("codingAgent.newWhatTooLong");
+  });
+});
+
+/**
+ * TASK-2881: Clawdle in the planner — a shared canvas attached as a planner
+ * picture (its PNG staged like any picture, [image N] at the caret, the same
+ * limit and renumbering), a blank canvas opened to sketch on and offered back,
+ * a picture generated into a canvas, and Clawdle's own Use as app idea.
+ */
+describe("NewAppWizardCard — Clawdle canvases", () => {
+  afterEach(() => { vi.unstubAllGlobals(); });
+
+  const brief = () => screen.getByTestId("coding-agent-new-what") as HTMLTextAreaElement;
+  const type = (value: string) => {
+    fireEvent.change(brief(), { target: { value } });
+    brief().setSelectionRange(value.length, value.length);
+  };
+  const PNG = () => new Response(new Uint8Array([137, 80, 78, 71]), { status: 200, headers: { "content-type": "image/png" } });
+  const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+  const LIST = {
+    current: "flow",
+    canvases: [
+      { id: "flow", title: "Login flow", rev: 2, updatedAt: 2, presented: null },
+      { id: "sketch-1", title: "Header idea", rev: 1, updatedAt: 1, presented: null },
+    ],
+  };
+
+  /** The box: the canvas list, snapshots, staging, a new canvas, generate. */
+  function stubBox(opts: { generate?: () => Response } = {}) {
+    let staged = 0;
+    const calls: Array<{ url: string; method: string; body?: unknown }> = [];
+    const mock = vi.fn(async (url: string, init?: RequestInit) => {
+      const method = init?.method ?? "GET";
+      calls.push({ url, method, body: typeof init?.body === "string" ? JSON.parse(init.body) : init?.body });
+      if (url === "/setup-api/clawdle" && method === "GET") return json(LIST);
+      if (url === "/setup-api/clawdle" && method === "POST") return json({ doc: { id: "new-1", title: "Untitled canvas" } }, 201);
+      if (/^\/setup-api\/clawdle\/[a-z0-9-]+\/snapshot$/.test(url)) return PNG();
+      if (url.endsWith("/generate")) return opts.generate?.() ?? json({ asset: "a.png", object: {}, rev: 1 });
+      if (url === "/setup-api/chat/attachments") {
+        staged += 1;
+        return json({ name: `staged-${staged}.png`, path: `/home/clawbox/.openclaw/media/chat/staged-${staged}.png` });
+      }
+      if (method === "DELETE") return json({ ok: true, current: "flow" });
+      return json({ error: "unexpected" }, 404);
+    });
+    vi.stubGlobal("fetch", mock);
+    return { calls };
+  }
+
+  function watchOpens() {
+    const opened: OpenAppDetail[] = [];
+    const onOpen = (e: Event) => opened.push((e as CustomEvent<OpenAppDetail>).detail);
+    window.addEventListener(OPEN_APP_EVENT, onOpen);
+    return { opened, stop: () => window.removeEventListener(OPEN_APP_EVENT, onOpen) };
+  }
+
+  it("attaches a picked canvas as [image N] at the caret, staged like any picture, and renumbers it", async () => {
+    const { calls } = stubBox();
+    const { heard, stop } = listenToChat();
+    try {
+      render(<NewAppWizardCard onClose={() => {}} />);
+      fireEvent.change(screen.getByTestId("coding-agent-new-name"), { target: { value: "Shop" } });
+      type("First:");
+      fireEvent.change(screen.getByTestId("coding-agent-planner-file"), { target: { files: [new File(["a"], "a.png", { type: "image/png" })] } });
+      await waitFor(() => expect(screen.getAllByTestId("coding-agent-planner-image")).toHaveLength(1));
+      // No list is read until the Clawdle bar is opened.
+      expect(calls.some((c) => c.url === "/setup-api/clawdle")).toBe(false);
+
+      fireEvent.click(screen.getByTestId("coding-agent-planner-tool-clawdle"));
+      const pick = screen.getByTestId("coding-agent-planner-clawdle-canvas") as HTMLSelectElement;
+      await within(pick).findByText("Header idea");
+      fireEvent.change(pick, { target: { value: "sketch-1" } });
+      fireEvent.click(screen.getByTestId("coding-agent-planner-clawdle-attach"));
+      await waitFor(() => expect(brief().value).toBe("First: [image 1] [image 2] "));
+      await waitFor(() => expect(screen.getByTestId("coding-agent-new-create")).not.toBeDisabled());
+      expect(calls.some((c) => c.url === "/setup-api/clawdle/sketch-1/snapshot")).toBe(true);
+      const upload = calls.filter((c) => c.url === "/setup-api/chat/attachments").at(-1);
+      expect(((upload?.body as FormData).get("file") as File).name).toBe("clawdle-header-idea.png");
+
+      // The first picture goes: the canvas is [image 1] now.
+      fireEvent.click(screen.getAllByTestId("coding-agent-planner-image-remove")[0]);
+      expect(brief().value).toBe("First: [image 1] ");
+      await waitFor(() => expect(screen.queryByText("codingAgent.planner.imageUploading")).toBeNull());
+      fireEvent.click(screen.getByTestId("coding-agent-new-create"));
+      expect(heard[0]).toContain("- [image 1] /home/clawbox/.openclaw/media/chat/staged-2.png");
+    } finally {
+      stop();
+    }
+  });
+
+  it("attaches the current canvas by default", async () => {
+    const { calls } = stubBox();
+    render(<NewAppWizardCard onClose={() => {}} />);
+    fireEvent.click(screen.getByTestId("coding-agent-planner-tool-clawdle"));
+    fireEvent.click(screen.getByTestId("coding-agent-planner-clawdle-attach"));
+    await waitFor(() => expect(brief().value).toBe("[image 1] "));
+    expect(calls.some((c) => c.url === "/setup-api/clawdle/current/snapshot")).toBe(true);
+  });
+
+  it("keeps the 12-picture limit: a canvas past it is refused before its snapshot is read", async () => {
+    const { calls } = stubBox();
+    render(<NewAppWizardCard onClose={() => {}} />);
+    const twelve = Array.from({ length: 12 }, (_, i) => new File([String(i)], `p${i}.png`, { type: "image/png" }));
+    fireEvent.change(screen.getByTestId("coding-agent-planner-file"), { target: { files: twelve } });
+    await waitFor(() => expect(screen.getAllByTestId("coding-agent-planner-image")).toHaveLength(12));
+    fireEvent.click(screen.getByTestId("coding-agent-planner-tool-clawdle"));
+    fireEvent.click(screen.getByTestId("coding-agent-planner-clawdle-attach"));
+    expect(screen.getByTestId("coding-agent-new-error").textContent).toBe("codingAgent.planner.imageTooMany");
+    expect(calls.some((c) => c.url.endsWith("/snapshot"))).toBe(false);
+    expect(screen.getAllByTestId("coding-agent-planner-image")).toHaveLength(12);
+  });
+
+  it("opens a blank canvas in Clawdle to sketch on, and offers to attach the sketch", async () => {
+    const { calls } = stubBox();
+    const { opened, stop } = watchOpens();
+    try {
+      render(<NewAppWizardCard onClose={() => {}} />);
+      fireEvent.click(screen.getByTestId("coding-agent-planner-tool-clawdle"));
+      fireEvent.click(screen.getByTestId("coding-agent-planner-clawdle-new"));
+      await screen.findByTestId("coding-agent-planner-clawdle-offer");
+      expect(calls.find((c) => c.url === "/setup-api/clawdle" && c.method === "POST")).toBeDefined();
+      expect(opened).toEqual([{ appId: "clawdle", meta: { canvasId: "new-1" } }]);
+      expect(brief().value).toBe("");
+
+      fireEvent.click(screen.getByTestId("coding-agent-planner-clawdle-offer-attach"));
+      await waitFor(() => expect(brief().value).toBe("[image 1] "));
+      expect(calls.some((c) => c.url === "/setup-api/clawdle/new-1/snapshot")).toBe(true);
+      await waitFor(() => expect(screen.queryByTestId("coding-agent-planner-clawdle-offer")).toBeNull());
+    } finally {
+      stop();
+    }
+  });
+
+  it("generates a picture into a new canvas and opens it", async () => {
+    const { calls } = stubBox();
+    const { opened, stop } = watchOpens();
+    try {
+      render(<NewAppWizardCard onClose={() => {}} />);
+      fireEvent.click(screen.getByTestId("coding-agent-planner-tool-clawdle"));
+      expect(screen.getByTestId("coding-agent-planner-clawdle-generate")).toBeDisabled();
+      fireEvent.change(screen.getByTestId("coding-agent-planner-clawdle-prompt"), { target: { value: "a login screen, flat style" } });
+      // Enter generates; it never submits the planner (Create).
+      const { heard, stop: stopChat } = listenToChat();
+      fireEvent.keyDown(screen.getByTestId("coding-agent-planner-clawdle-prompt"), { key: "Enter" });
+      await waitFor(() => expect(opened).toEqual([{ appId: "clawdle", meta: { canvasId: "new-1" } }]));
+      stopChat();
+      expect(heard).toEqual([]);
+      expect(calls.find((c) => c.url === "/setup-api/clawdle/new-1/generate")).toMatchObject({ method: "POST", body: { prompt: "a login screen, flat style" } });
+      expect(screen.getByTestId("coding-agent-planner-clawdle-offer")).toBeInTheDocument();
+      expect((screen.getByTestId("coding-agent-planner-clawdle-prompt") as HTMLInputElement).value).toBe("");
+    } finally {
+      stop();
+    }
+  });
+
+  it("shows the box's own sentence when it cannot draw, and takes back the blank it made", async () => {
+    const sentence = "This ClawBox is not linked to ClawBox AI, so it cannot draw pictures.";
+    const { calls } = stubBox({ generate: () => json({ error: sentence, code: "not_linked" }, 503) });
+    const { opened, stop } = watchOpens();
+    try {
+      render(<NewAppWizardCard onClose={() => {}} />);
+      fireEvent.click(screen.getByTestId("coding-agent-planner-tool-clawdle"));
+      fireEvent.change(screen.getByTestId("coding-agent-planner-clawdle-prompt"), { target: { value: "a cat" } });
+      fireEvent.click(screen.getByTestId("coding-agent-planner-clawdle-generate"));
+      await waitFor(() => expect(screen.getByTestId("coding-agent-new-error").textContent).toBe(sentence));
+      await waitFor(() => expect(calls.some((c) => c.url === "/setup-api/clawdle/new-1" && c.method === "DELETE")).toBe(true));
+      expect(opened).toEqual([]);
+      expect(screen.queryByTestId("coding-agent-planner-clawdle-offer")).toBeNull();
+    } finally {
+      stop();
+    }
+  });
+
+  it("attaches the canvas Clawdle's Use as app idea handed over, once per hand-off", async () => {
+    const { calls } = stubBox();
+    const { rerender } = render(<NewAppWizardCard onClose={() => {}} attachCanvas={{ id: "flow", seq: 1 }} />);
+    await waitFor(() => expect(brief().value).toBe("[image 1] "));
+    rerender(<NewAppWizardCard onClose={() => {}} attachCanvas={{ id: "flow", seq: 1 }} />);
+    rerender(<NewAppWizardCard onClose={() => {}} attachCanvas={{ id: "flow", seq: 2 }} />);
+    await waitFor(() => expect(brief().value).toBe("[image 1] [image 2] "));
+    expect(calls.filter((c) => c.url === "/setup-api/clawdle/flow/snapshot")).toHaveLength(2);
   });
 });
 

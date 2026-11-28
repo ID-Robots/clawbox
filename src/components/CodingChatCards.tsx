@@ -8,6 +8,9 @@ import { useDismissedCodingRuns } from "@/lib/use-dismissed-coding-runs";
 import { dispatchOpenApp, dispatchOpenCodingRun, dispatchOpenCodingTeam, NEW_APP_EVENT } from "@/lib/ui-events";
 import type { CodingRunStatus } from "@/lib/coding-agent-status";
 import { pauseReasonText } from "@/lib/coding-pause-reason-copy";
+import { CLAWDLE_APP_ID, safeCanvasId } from "@/lib/clawdle/model";
+import { useClawdleChatCards, type ClawdleChatCardsState } from "@/lib/clawdle/use-clawdle-chat-cards";
+import ClawdleChatCard from "./ClawdleChatCard";
 import CodingAgentActivityPill, { type CodingAgentCardLabels } from "./CodingAgentActivityPill";
 import CodingTeamActivityCard, { type CodingTeamCardLabels } from "./CodingTeamActivityCard";
 import NewAppWizardCard, { DEFAULT_MAX_TASK_CHARS } from "./NewAppWizardCard";
@@ -35,6 +38,10 @@ import PopoutWindow from "./PopoutWindow";
  *   run id or a team id in a NORMAL window (never maximized;
  *   `chat-run-card-view.test.ts` pins the call) and × asking the host to
  *   put the card away.
+ * - Clawdle's canvas cards (TASK-2881): a canvas the agent presented in the
+ *   chat, live (ClawdleChatCard), after the coding cards; their list is
+ *   `cards.clawdle` (use-clawdle-chat-cards), behind the same `active` gate,
+ *   nudged by the chat on a `clawdle_*` tool event.
  * - `useNewAppCard` / `NewAppToggleButton` / `NewAppCardSlot` — the
  *   composer's `+`, its gate (`coding-agent/status` says the wizard is not
  *   done → the Coding Agent app opens instead; `chat-new-app-gate.test.tsx`),
@@ -82,6 +89,8 @@ export interface CodingChatCardsState {
   shownTeams: TeamActivity[];
   /** How many cards the 🤖 chip would bring back. */
   autoHiddenCount: number;
+  /** The Clawdle canvases presented in the chat; its `nudge` is for a `clawdle_*` tool event. */
+  clawdle: ClawdleChatCardsState;
 }
 
 /**
@@ -104,7 +113,8 @@ export function useCodingChatCards(active: boolean, onAutoHide?: (key: string) =
   const shownTeams = useMemo(() => teams.filter((team) => !dismissed.has(teamCardKey(team.id)) && !hidden.has(teamCardKey(team.id))), [teams, dismissed, hidden]);
   const autoHiddenCount = runs.filter((run) => hidden.has(run.id) && !dismissed.has(run.id)).length
     + teams.filter((team) => hidden.has(teamCardKey(team.id)) && !dismissed.has(teamCardKey(team.id))).length;
-  return { runs, teams, nudge: activity.nudge, dismissed, dismiss, finishing, hidden, restore, shownRuns, shownTeams, autoHiddenCount };
+  const clawdle = useClawdleChatCards(active);
+  return { runs, teams, nudge: activity.nudge, dismissed, dismiss, finishing, hidden, restore, shownRuns, shownTeams, autoHiddenCount, clawdle };
 }
 
 type T = ReturnType<typeof useT>["t"];
@@ -281,15 +291,31 @@ export function CodingChatCards({ cards, openFromChat, onPreview, onDismissRun, 
           pausedWhy={run.status === "paused" ? pauseReasonText(run.pauseReason, t, locale) : null}
         />
       ))}
+      {cards.clawdle?.shown.map((card) => (
+        <ClawdleChatCard
+          key={`clawdle:${card.id}`}
+          card={card}
+          // Open: the Clawdle window on this canvas, a normal window like the run's.
+          onOpen={() => openFromChat(() => dispatchOpenApp(CLAWDLE_APP_ID, { meta: { canvasId: card.id } }))}
+          onDismiss={() => cards.clawdle.dismiss(card)}
+        />
+      ))}
     </>
   );
 }
 
 // ── The Create card and its `+` ──────────────────────────────────────────────
 
+/** What the last opener asked the Create card for; `canvas` is a Clawdle canvas to attach, numbered per hand-off. */
+export interface NewAppCardOptionsState {
+  project?: string;
+  team?: boolean;
+  canvas?: { id: string; seq: number };
+}
+
 export interface NewAppCardState {
   show: boolean;
-  options: { project?: string; team?: boolean };
+  options: NewAppCardOptionsState;
   maxChars: number | null;
   /** Open the card as asked, no questions — the app's own hand-off. */
   open: () => void;
@@ -317,7 +343,8 @@ export interface NewAppCardState {
  */
 export function useNewAppCard(openFromChat: (open: () => void) => void): NewAppCardState {
   const [show, setShow] = useState(false);
-  const [options, setOptions] = useState<{ project?: string; team?: boolean }>({});
+  const [options, setOptions] = useState<NewAppCardOptionsState>({});
+  const canvasSeq = useRef(0);
   const [maxChars, setMaxChars] = useState<number | null>(null);
   const readStatus = useCallback(async (): Promise<Record<string, unknown> | null> => {
     try {
@@ -359,10 +386,15 @@ export function useNewAppCard(openFromChat: (open: () => void) => void): NewAppC
   }, [show, close, readStatus, openFromChat]);
   useEffect(() => {
     const onNewApp = (e: Event) => {
-      const detail = (e as CustomEvent<{ project?: unknown; team?: unknown } | undefined>).detail;
+      const detail = (e as CustomEvent<{ project?: unknown; team?: unknown; canvasId?: unknown } | undefined>).detail;
+      // A Clawdle canvas to attach (its Use as app idea): numbered, so the same
+      // canvas handed over twice is attached twice, to the planner already up.
+      const canvasId = safeCanvasId(detail?.canvasId);
+      if (canvasId) canvasSeq.current += 1;
       setOptions({
         project: typeof detail?.project === "string" ? detail.project : undefined,
         team: detail?.team === true,
+        ...(canvasId ? { canvas: { id: canvasId, seq: canvasSeq.current } } : {}),
       });
       open();
     };
@@ -425,6 +457,7 @@ export function NewAppCardSlot({ card }: { card: NewAppCardState }) {
           key={`${card.options.project ?? ""}|${card.options.team ? "team" : ""}`}
           initialProject={card.options.project}
           initialTeam={card.options.team}
+          attachCanvas={card.options.canvas}
           maxTaskChars={card.maxChars ?? DEFAULT_MAX_TASK_CHARS}
           onClose={card.close}
         />

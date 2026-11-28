@@ -33,6 +33,8 @@ export interface NewAppCardOptions {
   project?: string;
   /** Compose the message for a coding TEAM (coding_team_run) rather than one run. */
   team?: boolean;
+  /** A Clawdle canvas to attach as a picture of the plan (Clawdle's Use as app idea). */
+  canvasId?: string;
 }
 
 /** Ask the desktop to open the chat with the New app card. */
@@ -297,6 +299,44 @@ export function dispatchOpenChat(opts: OpenChatDetail = {}): void {
   if (typeof window === "undefined") return;
   const detail: OpenChatDetail = opts.draft ? { draft: opts.draft } : {};
   window.dispatchEvent(new CustomEvent<OpenChatDetail>(OPEN_CHAT_EVENT, { detail }));
+}
+
+/**
+ * "Open the chat with this file attached — UNSENT."
+ *
+ * Clawdle's **Ask in chat** ends here (TASK-2881): the canvas's PNG is staged
+ * through `/setup-api/chat/attachments` first, so what travels is the staged
+ * copy's `name` and `path` (the path a turn names); `preview` is the bytes,
+ * for the strip's thumbnail only. `page.tsx` opens the popup; ChatPopup and
+ * ChatApp add the file to their own attachments and focus the composer, and
+ * NOTHING is sent — the owner types the question. A box whose harness cannot
+ * look at pictures (`canAttachImages`) says so in the composer instead.
+ */
+export const CHAT_ATTACH_EVENT = "clawbox:chat-attach";
+
+export interface ChatAttachDetail {
+  /** The staged file's name, as the strip shows it. */
+  name: string;
+  /** The staged copy's absolute path (chat/attachments' answer). */
+  path: string;
+  /** Its MIME type. */
+  type: string;
+  /** The bytes, for a thumbnail; never uploaded again. */
+  preview?: Blob;
+}
+
+export function dispatchChatAttachment(file: ChatAttachDetail): void {
+  if (typeof window === "undefined") return;
+  const path = typeof file.path === "string" ? file.path.trim() : "";
+  if (!path) return;
+  const name = typeof file.name === "string" && file.name.trim() ? file.name.trim() : path.split("/").pop() || path;
+  const detail: ChatAttachDetail = {
+    name,
+    path,
+    type: typeof file.type === "string" && file.type ? file.type : "application/octet-stream",
+    ...(file.preview ? { preview: file.preview } : {}),
+  };
+  window.dispatchEvent(new CustomEvent<ChatAttachDetail>(CHAT_ATTACH_EVENT, { detail }));
 }
 
 /** The starter a new app is scaffolded from — initProject's two templates. */
