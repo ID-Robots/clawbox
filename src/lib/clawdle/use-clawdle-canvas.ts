@@ -19,6 +19,10 @@
 //
 // status: "loading" (no doc yet), "live", "reconnecting" (the stream dropped;
 // the doc is the last one seen), "missing" (no such canvas, or deleted).
+//
+// `onOp` hears every op the stream confirmed, once, as it lands on the copy —
+// who made it (`actor`) and whether it was this hook's own — so the window
+// can draw the agent's strokes in as they arrive.
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { applyOps, newObjectId, replayOps, type AppliedOp, type ClawdleDoc, type ClawdleOp } from "./model";
@@ -52,6 +56,20 @@ interface DocFrame {
   doc: ClawdleDoc;
   canUndo?: boolean;
   canRedo?: boolean;
+}
+
+/** An op the stream confirmed, as `onOp` hears it. */
+export interface ClawdleOpEvent {
+  rev: number;
+  op: AppliedOp;
+  /** "owner" or "agent"; null when the frame did not say. */
+  actor: string | null;
+  /** This hook sent it. */
+  own: boolean;
+}
+
+export interface ClawdleCanvasOptions {
+  onOp?: (event: ClawdleOpEvent) => void;
 }
 
 interface OpFrame {
@@ -104,7 +122,11 @@ class CanvasSync {
   private seq = 0;
   private readonly tagBase: string;
 
-  constructor(private readonly id: string, private readonly emit: (s: ClawdleCanvasSnapshot) => void) {
+  constructor(
+    private readonly id: string,
+    private readonly emit: (s: ClawdleCanvasSnapshot) => void,
+    private readonly heard: (e: ClawdleOpEvent) => void = () => {},
+  ) {
     hooks += 1;
     this.tagBase = `h${hooks.toString(36)}${Math.random().toString(36).slice(2, 8)}`;
   }
@@ -251,6 +273,12 @@ class CanvasSync {
     const own = frame.clientId ? this.pending.find((b) => b.tag === frame.clientId) : undefined;
     if (own) own.seen += 1;
     this.settle();
+    this.heard({
+      rev: frame.rev,
+      op: frame.op,
+      actor: typeof frame.actor === "string" ? frame.actor : null,
+      own: !!own || (!!frame.clientId && frame.clientId.startsWith(`${this.tagBase}-`)),
+    });
     if (publish) this.publish();
   }
 
@@ -330,12 +358,16 @@ class CanvasSync {
   }
 }
 
-export function useClawdleCanvas(id: string = "current"): ClawdleCanvasState {
+export function useClawdleCanvas(id: string = "current", opts: ClawdleCanvasOptions = {}): ClawdleCanvasState {
   const [snapshot, setSnapshot] = useState<ClawdleCanvasSnapshot>(INITIAL);
   const sync = useRef<CanvasSync | null>(null);
+  const onOp = useRef(opts.onOp);
+  useEffect(() => {
+    onOp.current = opts.onOp;
+  }, [opts.onOp]);
 
   useEffect(() => {
-    const engine = new CanvasSync(id, setSnapshot);
+    const engine = new CanvasSync(id, setSnapshot, (e) => onOp.current?.(e));
     sync.current = engine;
     engine.start();
     return () => {

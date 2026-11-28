@@ -15,7 +15,7 @@ export interface AppDef {
   id: string;
   name: string;
   color: string;
-  type: "settings" | "placeholder" | "external" | "store" | "hermes_skills" | "installed" | "terminal" | "coding" | "files" | "browser" | "vnc" | "webapp" | "setup" | "clawkeep" | "memory_shard" | "prime_radiant" | "system_update" | "chat" | "screenshot" | "chrome" | "vault";
+  type: "settings" | "placeholder" | "external" | "store" | "hermes_skills" | "installed" | "terminal" | "coding" | "files" | "browser" | "vnc" | "webapp" | "setup" | "clawkeep" | "memory_shard" | "prime_radiant" | "system_update" | "chat" | "screenshot" | "chrome" | "vault" | "clawdle";
   url?: string;
   // Webapps only: how the desktop opens it (InstalledMeta.launch).
   launch?: "window";
@@ -90,6 +90,10 @@ export const apps: AppDef[] = [
   // window opens itself on the result. Last in the list so a desktop that
   // already has its icons arranged gains one at the end.
   { id: "screenshot", name: "app.screenshot", color: "#be123c", type: "screenshot", pinned: false, defaultWidth: 1100, defaultHeight: 680 },
+  // The shared scratchpad canvas the owner and the agent draw on together
+  // (TASK-2881): Screenshot's Edit and Files' Annotate open their picture
+  // here. Last and off the shelf, like Screenshot before it.
+  { id: "clawdle", name: "app.clawdle", color: "#4338ca", type: "clawdle", pinned: false, defaultWidth: 1100, defaultHeight: 720 },
 ];
 
 /**
@@ -119,6 +123,8 @@ export const APP_GLYPHS: Readonly<Record<string, string>> = Object.freeze({
   web: "language",
   camera: "photo_camera",
   screenshot: "screenshot_monitor",
+  // A pen drawing a squiggle: a scratchpad, not a picture editor.
+  clawdle: "draw_abstract",
   store: "storefront",
   chat: "chat_bubble",
   "hermes-skills": "extension",
