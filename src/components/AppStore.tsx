@@ -44,6 +44,7 @@ interface StoreApp {
   kind?: string | null;
   /** What the desktop opens for a ClawBox app the install put there. */
   webappUrl?: string;
+  launch?: "window";
 }
 
 interface ApiApp {
@@ -557,7 +558,7 @@ export default function AppStore({ installedAppIds, onInstall, onUninstall }: Ap
           return;
         }
         setInstallProgress(prev => ({ ...prev, [app.id]: { appId: app.id, status: "success" } }));
-        onInstall(typeof data?.webappUrl === "string" ? { ...app, webappUrl: data.webappUrl } : app);
+        onInstall(typeof data?.webappUrl === "string" ? { ...app, webappUrl: data.webappUrl, launch: data.launch === "window" ? "window" : undefined } : app);
         setTimeout(() => clearProgress(app.id), 2000);
         return;
       }

@@ -20,6 +20,7 @@
  *     "port": 4230,                           // a server app's local port; the box proxies /apps/<folder>/ to it
  *     "start": "bun run dev",                 // how to start it (≤ 200): the box runs it in the project folder when a run settles and nothing listens on the port
  *     "stripBasePath": false,                 // true: the proxy sends "/" upstream instead of "/apps/<folder>/"
+ *     "launch": "window",                     // opt in to a normal browser document; omitted means the desktop frame
  *     "slug": "tinder-clone"                  // the app's id in the ClawBox Store (≤ 64, a-z 0-9 and inner dashes); derived from `name` when absent
  *   }
  *
@@ -58,6 +59,8 @@ export interface ClawboxManifest {
   stripBasePath: boolean;
   /** The app's ClawBox Store slug — present only when the manifest names a valid one (`manifestSlug` derives it otherwise). */
   slug?: string;
+  /** Open the registered app URL in a normal browser document, outside the desktop frame. */
+  launch?: "window";
 }
 
 function cleanText(value: unknown, max: number): string | null {
@@ -94,6 +97,7 @@ export function parseClawboxManifest(text: string): ClawboxManifest | null {
     start: cleanText(m.start, MANIFEST_START_MAX),
     stripBasePath: m.stripBasePath === true,
     ...(slug ? { slug } : {}),
+    ...(m.launch === "window" ? { launch: "window" as const } : {}),
   };
 }
 

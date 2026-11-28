@@ -84,6 +84,7 @@ export async function registerWebappInPreferences(
     color?: string;
     iconUrl?: string;
     webappUrl?: string;
+    launch?: "window";
     /** What the app does, for the icon prompt. */
     description?: string;
   } = {},
@@ -116,7 +117,7 @@ export async function registerWebappInPreferences(
       [id]: {
         // A rebuild re-registers the app; the owner's launch/public flags on
         // the previous entry survive it, everything else is the fresh build's.
-        ...(installedMeta[id]?.launch ? { launch: installedMeta[id].launch } : {}),
+        ...(opts.launch === "window" || installedMeta[id]?.launch === "window" ? { launch: "window" as const } : {}),
         ...(installedMeta[id]?.public ? { public: true } : {}),
         name: boundPreferenceText(name, id),
         color: opts.color || "#f97316",

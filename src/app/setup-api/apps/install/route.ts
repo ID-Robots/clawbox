@@ -127,6 +127,7 @@ async function installFromStore(appId: string): Promise<NextResponse> {
     kind: outcome.kind,
     registered: outcome.registered,
     webappUrl: outcome.webappUrl,
+    ...(outcome.launch === "window" ? { launch: "window" } : {}),
     detail: outcome.detail,
     alreadyInstalled: outcome.alreadyInstalled,
     iconPath: `/setup-api/apps/icon/${appId}`,

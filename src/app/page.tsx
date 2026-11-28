@@ -2240,7 +2240,7 @@ function ChromeDesktopInner() {
     // A ClawBox app from the Store is a web app the install registered: its
     // `webappUrl` is what makes a click open its window rather than a skill's
     // settings (src/lib/store-install.ts).
-    setInstalledMeta((prev) => ({ ...prev, [app.id]: { name: app.name, color: app.color, iconUrl: app.iconUrl, developer: app.developer, ...(app.webappUrl ? { webappUrl: app.webappUrl } : {}) } }));
+    setInstalledMeta((prev) => ({ ...prev, [app.id]: { name: app.name, color: app.color, iconUrl: app.iconUrl, developer: app.developer, ...(app.webappUrl ? { webappUrl: app.webappUrl, ...(app.launch === "window" ? { launch: "window" as const } : {}) } : {}) } }));
     setHiddenInstalledApps((prev) => prev.filter((id) => id !== app.id));
     setRecentlyInstalled(app.id);
     setTimeout(() => setRecentlyInstalled(null), 1000);
@@ -2796,6 +2796,8 @@ function ChromeDesktopInner() {
             color: typeof action.color === "string" && action.color ? action.color : "#f97316",
             iconUrl: typeof action.iconUrl === "string" ? action.iconUrl : "",
             webappUrl: String(action.url),
+            ...(action.launch === "window" || prev[appId]?.launch === "window" ? { launch: "window" as const } : {}),
+            ...(prev[appId]?.public ? { public: true } : {}),
           },
         }));
         setHiddenInstalledApps(prev => prev.includes(appId) ? prev.filter(id => id !== appId) : prev);
