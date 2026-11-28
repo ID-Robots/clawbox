@@ -1,6 +1,6 @@
 import type { Locator, Page } from "@playwright/test";
 import { expect, test } from "./helpers/coverage";
-import { installClawboxMocks, installClawdleMock, openChatPopup, openLauncher, type ClawdleMock } from "./helpers/clawbox";
+import { installClawboxMocks, installClawdleMock, openChatPopup, type ClawdleMock } from "./helpers/clawbox";
 import { installFakeGatewaySocket } from "./helpers/fake-gateway";
 
 /**
@@ -32,7 +32,8 @@ const READY = {
     telegram_configured: true,
   },
   kvEntries: { "clawbox-mascot-hidden": "1" },
-  preferences: { ui_mascot_hidden: 1 },
+  // Clawdle's icon on the desktop, beside the mock's usual three.
+  preferences: { ui_mascot_hidden: 1, desktop_apps: ["settings", "files", "store", "clawdle"] },
 };
 
 interface Upload {
@@ -66,14 +67,20 @@ async function stageUploads(page: Page): Promise<Upload[]> {
   return uploads;
 }
 
-async function openClawdleFromLauncher(page: Page): Promise<Locator> {
-  await openLauncher(page);
-  const launcher = page.getByTestId("app-launcher");
-  await launcher.getByRole("textbox").fill("Clawdle");
-  // The name carries the glyph's ligature ("draw_abstract Clawdle"), as every launcher entry's does.
-  await launcher.getByRole("button", { name: /\bClawdle$/ }).click();
+/**
+ * The owner opens Clawdle from its desktop icon. The click is tried again
+ * while the window is not there: one that lands before the desktop has
+ * hydrated is lost (the launcher's filtered list, re-rendering under a click,
+ * was the flakier way in).
+ */
+async function openClawdleFromDesktop(page: Page): Promise<Locator> {
+  const icon = page.locator('[data-desktop-icon-id="desktop-clawdle"] button');
+  await expect(icon).toBeVisible();
   const win = page.getByTestId("chrome-window-clawdle");
-  await expect(win).toBeVisible();
+  await expect(async () => {
+    if (!(await win.isVisible())) await icon.click();
+    await expect(win).toBeVisible({ timeout: 3_000 });
+  }).toPass();
   return win;
 }
 
@@ -115,7 +122,7 @@ test("(a) the owner draws on a blank canvas and asks about it in the chat, pictu
 
   await page.goto("/");
   await expect(page.getByTestId("desktop-root")).toBeVisible();
-  const win = await openClawdleFromLauncher(page);
+  const win = await openClawdleFromDesktop(page);
 
   // A normal window, not maximised and smaller than the screen.
   await expect(win).not.toHaveAttribute("data-maximized", "true");
@@ -253,7 +260,7 @@ test("(c) the owner sketches a UI element and hands it to Create, which holds it
 
   await page.goto("/");
   await expect(page.getByTestId("desktop-root")).toBeVisible();
-  const win = await openClawdleFromLauncher(page);
+  const win = await openClawdleFromDesktop(page);
   const canvas = win.getByTestId("clawdle-canvas");
   await expect(canvas).toHaveAttribute("data-objects", "0");
 
