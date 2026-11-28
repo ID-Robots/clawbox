@@ -42,6 +42,8 @@ A ClawBox app is a Coding Agent project with a `clawbox.json` at its root (see `
 
 ### Built-in Apps
 
+- **The Create planner's Clawdle bar** (`NewAppWizardCard.tsx`, TASK-2881) — the toolbar's Clawdle button opens a row that attaches a canvas (picked, or the current one) as a planner picture: its PNG is the server's snapshot (`fetchCanvasPng`, `src/lib/clawdle/use-clawdle-chat-cards.ts`) and goes through `addImages`, so the 12-picture and size limits, the `[image N]` at the caret and the renumbering are the pictures' own. "Sketch on a new canvas" makes a blank one (`POST /setup-api/clawdle`), opens it in Clawdle and offers to attach it when the owner comes back; "Generate" posts the prompt to `…/<id>/generate` (into that sketch, or a fresh canvas that is deleted again on a refusal) and shows the box's own refusal sentence. Clawdle's **Use as app idea** is `openNewAppCard({ canvasId })`: `useNewAppCard` numbers each hand-off and the planner attaches the canvas as its next picture.
+
 - **`AppStore.tsx`** — discover and install apps from clawbox.com. A card follows `hermes-skills/SkillCard.tsx`'s pattern: the card body opens the detail on click, Enter or Space and is a tab stop, the Install button inside it is a real button that stops propagation, focus moves into the detail on open and back to the card on Back, and the Back button is named `store.back` rather than the Material ligature; counts are formatted in the UI locale
 
 ## Code Assistant (`src/lib/code-projects.ts`, `src/app/setup-api/code/`)

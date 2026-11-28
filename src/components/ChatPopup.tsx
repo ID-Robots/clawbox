@@ -14,6 +14,7 @@ import {
 } from '@/lib/chat-history-cache'
 import { useChatToolCalls, ToolCallPills, isImageGenerationTool } from '@/lib/chat-tool-events'
 import { isCodingAgentTool } from '@/lib/use-coding-agent-activity'
+import { isClawdleTool } from '@/lib/clawdle/use-clawdle-chat-cards'
 import { CodingChatCards, NewAppCardSlot, NewAppToggleButton, useCodingChatCards, useNewAppCard } from '@/components/CodingChatCards'
 import { pickSpinnerVerb } from '@/lib/spinner-verbs'
 import { readChatFirstEnvironment, shouldAutoFocusChatInput } from '@/lib/mobile-chat-first'
@@ -84,7 +85,7 @@ import {
 import { describeChatSwap, reportAnthropicChatFailure, TurnLedger } from '@/lib/anthropic-chat-swap'
 import { modelFallbackNotice, ModelFallbackWatch, openProvidersSettings, reportModelFallback, type ModelFallbackSignal } from '@/lib/model-fallback-chat'
 import { RunFailureLedger, withFailureNote } from '@/lib/chat-run-failure'
-import { NEW_APP_EVENT, CHAT_MESSAGE_EVENT, FIX_ERROR_EVENT, OPEN_CHAT_EVENT, VOICE_SETTINGS_CHANGED_EVENT, buildFixErrorPrompt, dispatchOpenSettingsSection, onProvidersChanged, type ChatMessageDetail, type FixErrorContext, type OpenChatDetail } from '@/lib/ui-events'
+import { NEW_APP_EVENT, CHAT_MESSAGE_EVENT, FIX_ERROR_EVENT, OPEN_CHAT_EVENT, CHAT_ATTACH_EVENT, VOICE_SETTINGS_CHANGED_EVENT, buildFixErrorPrompt, dispatchOpenSettingsSection, onProvidersChanged, type ChatAttachDetail, type ChatMessageDetail, type FixErrorContext, type OpenChatDetail } from '@/lib/ui-events'
 import { speechTextFor } from '@/lib/speech-text'
 import { sameSpokenWords, shortSpeechTextFor, shortSpeechTextFromStream } from '@/lib/short-speech-text'
 import { SKILL_CHANGE_EVENT, buildSkillChangeMessage, type SkillChangeEvent } from '@/lib/skill-change-message'
@@ -1303,6 +1304,8 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, onOpen
     if (focused?.getAttribute('data-run-id') === id || (focused?.getAttribute('data-team-id') && `team:${focused.getAttribute('data-team-id')}` === id)) focusRestoreChipRef.current = true
   })
   const nudgeCodingAgent = codingCards.nudge
+  // Clawdle's canvas cards ride in the same host; a `clawdle_*` tool nudges them.
+  const nudgeClawdleCards = codingCards.clawdle.nudge
   const dismissedCodingRuns = codingCards.dismissed
   const dismissRunCard = codingCards.dismiss
   const autoHiddenCodingRuns = codingCards.hidden
@@ -3421,6 +3424,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, onOpen
             // running. Cheaper and more certain than polling on a timer: the
             // one event that means "a run may have just started" is right here.
             if (typeof toolData?.name === 'string' && isCodingAgentTool(toolData.name)) nudgeCodingAgent()
+            if (typeof toolData?.name === 'string' && isClawdleTool(toolData.name)) nudgeClawdleCards()
             // The gateway's own tool stream is where an OpenClaw-edition turn
             // reports `email_send`; the adapter callback never sees it,
             // because that harness only ACKs the turn.
@@ -6415,6 +6419,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, onOpen
         else if (event.kind === 'tool' && runIdRef.current === idempotencyKey) {
           applyToolEvent({ toolCallId: event.id, name: event.name, phase: event.phase, detail: event.detail })
           if (isCodingAgentTool(event.name)) nudgeCodingAgent()
+          if (isClawdleTool(event.name)) nudgeClawdleCards()
           // Remember that this turn asked to send mail. Noted on `start` as
           // well as on `result` because a tool that never reported a result —
           // a wedged turn, a dropped socket — may still have reached the route
@@ -6657,7 +6662,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, onOpen
     // where the batch card appears.
     void settleEmailDrafts()
     runIdRef.current = null
-  }, [adapter, applyToolEvent, nudgeCodingAgent, clearToolCalls, clearClarifies, settleEmailDrafts, settleRun, applyStreaming, refreshChatModelState, noteConversationModel])
+  }, [adapter, applyToolEvent, nudgeCodingAgent, nudgeClawdleCards, clearToolCalls, clearClarifies, settleEmailDrafts, settleRun, applyStreaming, refreshChatModelState, noteConversationModel])
   useEffect(() => { dispatchTurnRef.current = dispatchTurn }, [dispatchTurn])
 
   // Follow a turn the box is still running for the conversation on screen
@@ -6975,6 +6980,28 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, onOpen
     window.addEventListener(OPEN_CHAT_EVENT, handler)
     return () => window.removeEventListener(OPEN_CHAT_EVENT, handler)
   }, [])
+
+  // A FILE handed over by another app — Clawdle's Ask in chat, already staged
+  // on the box — joins the composer's attachments, UNSENT, with the composer
+  // focused for the owner's question. A harness that cannot look at pictures
+  // says so instead (the composer's own refusal line). page.tsx opens the
+  // popup on the same event.
+  useEffect(() => {
+    const handler = (e: Event) => {
+      const file = (e as CustomEvent<ChatAttachDetail>).detail
+      if (!file || typeof file.path !== 'string' || !file.path) return
+      const picture = file.type.startsWith('image/')
+      if (picture ? !caps.canAttachImages : !caps.canAttachDocuments) {
+        setAttachmentError({ reason: picture ? 'noPictures' : 'imagesOnly', detail: null, file: file.name })
+      } else {
+        setAttachmentError(null)
+        setAttachments(prev => [...prev, { name: file.name, path: file.path, type: file.type, previewUrl: file.preview ? createPreviewUrl(file.preview) : undefined }])
+      }
+      setTimeout(() => inputRef.current?.focus(), 50)
+    }
+    window.addEventListener(CHAT_ATTACH_EVENT, handler)
+    return () => window.removeEventListener(CHAT_ATTACH_EVENT, handler)
+  }, [caps.canAttachImages, caps.canAttachDocuments])
 
   // Drain queued sends on connect; flush them as system errors on error
   // so messages don't sit forever in a ref the user has no way to see.

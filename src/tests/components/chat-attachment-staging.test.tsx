@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor } from "@/tests/helpers/test-utils";
+import { act, fireEvent, render, screen, waitFor } from "@/tests/helpers/test-utils";
 import ChatPopup from "@/components/ChatPopup";
 import { resetHarnessCache } from "@/lib/client-harness";
+import { dispatchChatAttachment } from "@/lib/ui-events";
 
 // A jsdom mount of `ChatPopup` — the fake gateway handshake, the model seed,
 // the transcript — costs seconds under a full parallel run, and a case does it
@@ -209,5 +210,84 @@ describe("device chat attachment staging", () => {
 
     expect(message).toContain(`[Attached file: ${STAGED_PATH}]`);
     expect(message).not.toContain("/uploads/");
+  });
+});
+
+/**
+ * TASK-2881: Clawdle's Ask in chat hands the composer a picture that is
+ * ALREADY staged (CHAT_ATTACH_EVENT). It joins the attachments unsent, with
+ * the composer focused, and goes out with the owner's own question — or, on
+ * a harness that cannot look at pictures, the composer says so.
+ */
+describe("a file handed to the chat already staged", () => {
+  const CANVAS_PATH = "/home/clawbox/.openclaw/media/chat-attachments/clawdle-canvas.png";
+
+  beforeEach(() => {
+    instances.length = 0;
+    sentFrames.length = 0;
+    fetchedUrls.length = 0;
+    resetHarnessCache();
+    window.localStorage.clear();
+    Element.prototype.scrollIntoView = vi.fn();
+    installFetch();
+    vi.stubGlobal("WebSocket", FakeGatewayWs as unknown as typeof WebSocket);
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.clearAllMocks();
+    resetHarnessCache();
+  });
+
+  const turnsNaming = (p: string) => sentFrames
+    .filter((f) => f.method === "chat.send")
+    .map((f) => String((f.params as { message?: unknown }).message ?? ""))
+    .filter((m) => m.includes(p));
+
+  it("lands in the composer attached and UNSENT, then goes out with the owner's question", async () => {
+    render(<ChatPopup isOpen onClose={() => {}} />);
+    const textarea = await screen.findByRole("textbox");
+    await connected();
+
+    act(() => dispatchChatAttachment({ name: "clawdle-canvas.png", path: CANVAS_PATH, type: "image/png" }));
+    await waitFor(() => expect(document.body.textContent).toContain("clawdle-canvas.png"));
+    await waitFor(() => expect(document.activeElement).toBe(textarea));
+    // Nothing was staged again and nothing was sent.
+    expect(fetchedUrls.some((u) => u.includes("/setup-api/chat/attachments"))).toBe(false);
+    await new Promise((r) => setTimeout(r, 30));
+    expect(turnsNaming(CANVAS_PATH)).toEqual([]);
+
+    fireEvent.change(textarea, { target: { value: "what did I draw?" } });
+    fireEvent.keyDown(textarea, { key: "Enter", shiftKey: false });
+    const message = await waitFor(() => {
+      const [text] = turnsNaming(CANVAS_PATH);
+      expect(text).toBeDefined();
+      return text;
+    });
+    expect(message).toContain("what did I draw?");
+    expect(message).toContain(`[Attached file: ${CANVAS_PATH}]`);
+  });
+
+  it("says why when this harness cannot look at pictures, and attaches nothing", async () => {
+    const base = fetch as unknown as (input: unknown) => Promise<unknown>;
+    let factsRead = false;
+    vi.stubGlobal("fetch", vi.fn(async (input: unknown) => {
+      if (String(input).includes("/setup-api/chat/capabilities")) {
+        factsRead = true;
+        return { ok: true, json: async () => ({ facts: { openclawCannotSeePictures: true } }) };
+      }
+      return base(input);
+    }));
+    render(<ChatPopup isOpen onClose={() => {}} />);
+    await screen.findByRole("textbox");
+    await connected();
+    await waitFor(() => expect(factsRead).toBe(true));
+    await new Promise((r) => setTimeout(r, 30));
+
+    act(() => dispatchChatAttachment({ name: "clawdle-canvas.png", path: CANVAS_PATH, type: "image/png" }));
+    const error = await screen.findByTestId("chat-attachment-error");
+    // "This ClawBox cannot look at pictures yet, so {name} was not attached."
+    expect(error.textContent).toContain("chat.attachment.error.noPictures");
+    expect(screen.queryByTestId("chat-attachments")).toBeNull();
   });
 });

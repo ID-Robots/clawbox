@@ -7,7 +7,8 @@ import { ToolButton } from "@/components/clawdle/toolbar";
 import { useT } from "@/lib/i18n";
 import { CLAWDLE_APP_ID, safeCanvasId } from "@/lib/clawdle/model";
 import { CLAWDLE_API } from "@/lib/clawdle/use-clawdle-canvas";
-import { dispatchOpenApp } from "@/lib/ui-events";
+import { stageCanvasForChat } from "@/lib/clawdle/use-clawdle-chat-cards";
+import { dispatchChatAttachment, dispatchOpenApp, openNewAppCard } from "@/lib/ui-events";
 
 /**
  * Clawdle (TASK-2881): the shared scratchpad canvas the owner and the agent
@@ -115,6 +116,43 @@ function CanvasSwitcher({ canvasId, onPick }: { canvasId: string; onPick: (id: s
   );
 }
 
+/**
+ * The canvas handed on: **Ask in chat** stages its PNG (the server's
+ * snapshot, the picture the agent sees) and hands it to the chat attached and
+ * unsent (CHAT_ATTACH_EVENT), so the owner types the question; **Use as app
+ * idea** opens the Create planner with the canvas as its next picture
+ * (NEW_APP_EVENT's `canvasId`; the planner uploads it like any picture).
+ */
+function CanvasHandoffs({ canvasId }: { canvasId: string }) {
+  const { t } = useT();
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const ask = async () => {
+    if (busy) return;
+    setBusy(true);
+    setFailed(false);
+    try {
+      const staged = await stageCanvasForChat(canvasId);
+      dispatchChatAttachment({ name: staged.name, path: staged.path, type: "image/png", preview: staged.file });
+    } catch {
+      setFailed(true);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="flex shrink-0 items-center gap-1">
+      {failed && (
+        <span className="max-w-48 truncate text-xs text-red-300" role="alert" title={t("clawdle.askFailed")}>
+          {t("clawdle.askFailed")}
+        </span>
+      )}
+      <ToolButton icon="add_comment" label={t("clawdle.askInChat")} disabled={busy} onClick={() => void ask()} testId="clawdle-ask-chat" />
+      <ToolButton icon="lightbulb" label={t("clawdle.useAsIdea")} onClick={() => openNewAppCard({ canvasId })} testId="clawdle-app-idea" />
+    </div>
+  );
+}
+
 /** The mini mode: the canvas small and live, and the way to the full window. */
 function ClawdleMini({ canvasId, onClose }: { canvasId: string; onClose?: () => void }) {
   const { t } = useT();
@@ -154,7 +192,12 @@ export default function ClawdleApp({ meta, onClose }: ClawdleAppProps) {
     <ClawdleEditor
       key={canvasId}
       canvasId={canvasId}
-      trailing={<CanvasSwitcher canvasId={canvasId} onPick={setCanvasId} />}
+      trailing={(
+        <>
+          <CanvasHandoffs canvasId={canvasId} />
+          <CanvasSwitcher canvasId={canvasId} onPick={setCanvasId} />
+        </>
+      )}
       onMissing={() => setCanvasId("current")}
     />
   );

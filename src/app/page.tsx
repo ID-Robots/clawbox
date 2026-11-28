@@ -9,7 +9,7 @@ import { useClawkeepShieldStatus } from "@/hooks/useClawkeepShieldStatus";
 import { attachWebappKvBridge } from "@/lib/webapp-kv-bridge";
 import TierUpgradeCelebration from "@/components/TierUpgradeCelebration";
 import WhatsNewCard from "@/components/WhatsNewCard";
-import { OPEN_APP_EVENT, FIX_ERROR_EVENT, CHAT_MESSAGE_EVENT, OPEN_CHAT_EVENT, notifyCodingRunStarted, handoffCodingRun, type OpenAppDetail, notifyCodingTeamChanged, handoffCodingTeam, openNewAppCard, dispatchOpenApp } from "@/lib/ui-events";
+import { OPEN_APP_EVENT, FIX_ERROR_EVENT, CHAT_MESSAGE_EVENT, OPEN_CHAT_EVENT, CHAT_ATTACH_EVENT,notifyCodingRunStarted, handoffCodingRun, type OpenAppDetail, notifyCodingTeamChanged, handoffCodingTeam, openNewAppCard, dispatchOpenApp } from "@/lib/ui-events";
 import { toastDetailForNotice } from "@/lib/notify-action";
 import { noteBoxClock } from "@/lib/box-clock";
 import { useAutoHide } from "@/lib/use-auto-hide";
@@ -1579,6 +1579,13 @@ function ChromeDesktopInner() {
       window.removeEventListener(OPEN_CHAT_EVENT, handler);
     };
   }, []);
+  // Clawdle's Ask in chat: the popup opens ON TOP of the window the picture
+  // came from (an open chat stayed behind it), and ChatPopup attaches it, unsent.
+  useEffect(() => {
+    const handler = () => { setChatOpen(true); raiseChat(); };
+    window.addEventListener(CHAT_ATTACH_EVENT, handler);
+    return () => window.removeEventListener(CHAT_ATTACH_EVENT, handler);
+  }, [raiseChat]);
 
   // Chat-first on a phone and in the installed home-screen app: the page lands
   // in the chat, with the desktop one tap behind it (the chat's Desktop button,
