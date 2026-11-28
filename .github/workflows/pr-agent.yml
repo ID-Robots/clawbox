@@ -135,7 +135,7 @@ jobs:
           set -o pipefail
           if [ "$GITHUB_EVENT_NAME" = "issue_comment" ]; then
             read -r command _ <<< "$COMMENT_BODY" || true
-            case "$command" in
+            case "${command,,}" in
               /review|/review_pr) ;;
               *) echo "Not a review command; coverage not checked."; exit 0 ;;
             esac
