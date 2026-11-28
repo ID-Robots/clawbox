@@ -154,6 +154,7 @@ chronically-failing tool takes *every* ClawBox tool offline for the agent.
 | Device state reads (`memory_shard_status`, `local_ai_status`, `clawbox_ai_usage`, `anthropic_accounts`) | yes | yes |
 | ClawBox Vault (`vault_list`, `vault_match`, `vault_fill`, `vault_save`, `vault_generate`, `vault_delete`, `vault_audit`) | yes, full profile | yes, full profile |
 | Prime Radiant (`prime_radiant_*`, 37 tools) | yes | yes |
+| Clawdle, the shared canvas (`clawdle_list`, `clawdle_open`, `clawdle_view`, `clawdle_draw`, `clawdle_update`, `clawdle_erase`, `clawdle_undo`, `clawdle_page`, `clawdle_image`, `clawdle_export`) | yes | yes |
 | Memory Shard management (`memory_shard_reindex`, `_reindex_stop`, `_sources_*`, `_schedule_*`, `_provider_*`, `_enable`, `_reset`) | yes | yes |
 | Memory Shard search (`memory_shard_search`) | **no** — the index is OpenClaw's, searched in its own turn | yes |
 | Coordinate browser control (`browser_click/type/keypress/scroll`) | yes | **no** — Hermes ships a richer browser toolset |
@@ -1442,6 +1443,55 @@ it is the owner's and not to retry, `not_initialised` sends the agent to
 `ui_open_app("prime-radiant")`, `lint_blocked` names the rules, `verified` points
 at `prime_radiant_claim_verify`, `busy` names the running job.
 
+### Clawdle (both editions)
+
+`mcp/tools/clawdle.ts` — the shared scratchpad canvas (TASK-2881): the agent
+works on the **same** canvas as the owner's Clawdle window, through the same
+`/setup-api/clawdle/*` routes (`src/lib/clawdle/`: the document model and its
+ops, the store, the live stream). Every change is an op the routes validate,
+apply, persist and stream, so a shape the agent draws appears in the owner's
+window without a reload, and undo is one timeline for both. Registered on both
+editions with no probe gate, full profile; `canvas` defaults to the server's
+`current` canvas everywhere (never named `canvas`: the harness owns that tool
+name).
+
+| Toolbar / action | Route | Tool |
+|---|---|---|
+| (canvases) | `GET clawdle` | `clawdle_list` (read-only) |
+| show it: window, mini window, chat card; a new blank canvas | `POST clawdle` + `POST clawdle/<id>/present {surface}` | `clawdle_open(mode, new, title)` — says it **asked** the desktop: the owner-notice ring is fire-and-forget |
+| see it | `GET clawdle/<id>` + `GET clawdle/<id>/snapshot?max=` | `clawdle_view` (read-only): a PNG image part (asked smaller while over the 1 MiB base64 cap) plus the object list in the drawing notation; the list alone, saying why, when the box cannot render |
+| pen, line, arrow, rectangle, ellipse, text; blur, pixelate; highlighter, callout, step, emoji | `POST clawdle/<id>/ops [{op: add}]` | `clawdle_draw(shapes[], color, stroke_width)` — one shape per POST, 100 ms apart, so they arrive one by one and each is an undo step |
+| select (move, resize), colour, width; restack | `ops [{op: update}, {op: reorder}]` | `clawdle_update(ids, dx/dy, x/y, width/height, color, stroke_width, size, text, index)` |
+| eraser; clear | `ops [{op: remove}]`, `[{op: clear}]` | `clawdle_erase` with `ids`, or `all: true` (destructive) |
+| undo, redo | `ops [{op: undo}]` | `clawdle_undo(action, steps)` |
+| crop; resize; rename | `ops [{op: crop / resize / rename}]` | `clawdle_page(action, …)` |
+| image (existing) | the bytes from `GET files/<path>` or `GET chat/media?path=` (bearer), then `POST clawdle/<id>/assets` + `ops [{op: add, image}]` | `clawdle_image(path)` |
+| image (generated) | `POST clawdle/<id>/generate {prompt, rect?}` | `clawdle_image(prompt)` — ClawBox AI's refusal sentence (not linked, allowance, lock, busy) passed through |
+| export | `GET clawdle/<id>/snapshot?max=2048` + `POST screenshots?name=` | `clawdle_export(name)` — the PNG in Files → Screenshots, and the path said |
+
+**The notation.** Schemas stay flat, so a shape is one line:
+`<kind> [color=#hex|name] [stroke=N] [size=N] [id=NAME] <numbers> [words]` —
+`rect 100 100 300 160`, `arrow 400 180 600 180`, `pen 10 10 40 30 80 20`,
+`text 120 140 Hello\nworld`, `callout X Y TIP_X TIP_Y words`, `step X Y [N]`,
+`emoji X Y 👍`. `clawdle_view` lists each object in the same notation after its
+id, so what the agent reads is what it can write back. A bad entry draws
+nothing; a refused one stops the call and names what was already drawn.
+
+**The parity guard.** `CLAWDLE_TOOLBAR_PARITY` maps every tool of the window's
+manifest (`src/lib/clawdle/tools.ts`, by id) to the tool and parameter that does
+the same; `src/tests/unit/mcp-clawdle-parity.test.ts` fails when a manifest id
+has no entry, when an entry names a tool or parameter that is not registered on
+either edition, or when it does not do what the manifest's `does` says.
+
+**Pictures in and out.** `path` is read only through the routes that already
+serve it, with this server's bearer: a path in Files (relative to the Files
+root, `~/` allowed) through `GET /setup-api/files/<segments>` (no `.`/`..`
+segment ever reaches the URL), an absolute path through the chat media route
+and then, under `$HOME`, as Files names it, or a `/setup-api/chat/media?…` or
+`/setup-api/files/…` address as given. `apiBytes` / `apiUpload`
+(`mcp/lib/api.ts`) carry the bytes with `api()`'s bearer, timeout, redirect and
+error rules; `apiBytes` refuses past a byte cap instead of buffering a large file.
+
 ### Local AI (both editions)
 
 `local_ai_status`
@@ -1736,13 +1786,15 @@ mcp/lib/web.ts         SSRF-guarded fetch and HTML→text
 mcp/tools/*.ts         one module per tool family
 mcp/tools/coding-agent.ts
                        delegation to the claude-ds harness; runs live in the web server
+mcp/tools/clawdle.ts   the shared canvas: the shape notation, the toolbar parity table
 ```
 
 **Import rule for `mcp/**`:** a `src/lib` module may be imported only if its
 *entire transitive* import graph is relative paths + node builtins. Verified
 safe: `edition-source`, `file-guard` (→ `config-store`), `hermes-skills`,
 `hermes-reasoning`, `hermes-providers`, `local-model-profile`,
-`desktop-app-editions`. Anything using the `@/` alias is
+`desktop-app-editions`, `clawdle/model` and `clawdle/tools` (→ `screenshot/annotations`,
+`screenshot/history`, `screenshot/geometry`). Anything using the `@/` alias is
 forbidden — bun resolves it inconsistently for files outside the root tsconfig,
 and it drags server-only Next.js code into this stdio process.
 `mcp/tsconfig.json` encodes exactly this list.

@@ -115,6 +115,10 @@ export const TOOL_NOTES: readonly ToolNote[] = [
     note: "CSS and JavaScript go inline in the one document, with no links to the internet. For more than one file use `code_project_init`.",
   },
   {
+    tool: "clawdle_draw",
+    note: "One shape per entry: `<kind> [color=#hex|name] [stroke=N] [size=N] [id=NAME] <numbers> [words]`. rect, ellipse, blur, pixelate X Y W H; line, arrow X1 Y1 X2 Y2 (head at the end); pen, highlighter X1 Y1 X2 Y2 …; text X Y words (\\n starts a line); callout X Y TIP_X TIP_Y words; step X Y [N]; emoji X Y 🙂. size= is a font size, a step's radius or an emoji's size. A bad entry draws nothing; a refused one stops the call and names what was drawn.",
+  },
+  {
     tool: "browser_type",
     note: "The typed text is never echoed back: these are the tools that type passwords. `browser_fill` with a CSS selector beats clicking and typing, and Tab-by-Tab navigation — one step per field.",
   },
