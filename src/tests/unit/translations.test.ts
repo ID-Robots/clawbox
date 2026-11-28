@@ -159,6 +159,8 @@ describe("translations", () => {
         "publicLink",
         // Prime Radiant, the living wiki.
         "primeRadiant",
+        // Clawdle, the shared scratchpad canvas (TASK-2881).
+        "clawdle",
       ]);
 
       for (const key of Object.keys(translations.en)) {

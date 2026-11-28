@@ -125,6 +125,7 @@ const ClawKeepApp = dynamic(() => import("@/components/ClawKeepApp"), { ssr: fal
 const MemoryShardApp = dynamic(() => import("@/components/MemoryShardApp"), { ssr: false, loading: WindowLoading });
 const PrimeRadiantApp = dynamic(() => import("@/components/PrimeRadiantApp"), { ssr: false, loading: WindowLoading });
 const ScreenshotApp = dynamic(() => import("@/components/ScreenshotApp"), { ssr: false, loading: WindowLoading });
+const ClawdleApp = dynamic(() => import("@/components/ClawdleApp"), { ssr: false, loading: WindowLoading });
 const SystemUpdateApp = dynamic(() => import("@/components/SystemUpdateApp"), { ssr: false, loading: WindowLoading });
 const VaultApp = dynamic(() => import("@/components/VaultApp"), { ssr: false, loading: WindowLoading });
 const TerminalTabs = dynamic(() => import("@/components/TerminalTabs"), { ssr: false, loading: WindowLoading });
@@ -499,6 +500,9 @@ interface WindowActions {
 /** Store windows without the list (never drawn: the desktop hands every Store window its own). */
 const NO_APP_IDS: string[] = [];
 
+/** Clawdle's mini mode: a small floating window on the same canvas. */
+const CLAWDLE_MINI_SIZE = { width: 420, height: 340 };
+
 interface WindowContentProps {
   app: AppDef;
   meta?: Record<string, string>;
@@ -588,6 +592,10 @@ const WindowContent = memo(function WindowContent({ app, meta, windowId, termina
       return <VNCApp />;
     case "screenshot":
       return <ScreenshotApp />;
+    case "clawdle":
+      // `meta` names the canvas (`canvasId`) and `mode: "mini"` the small
+      // live view, whose expand control closes it for a full window.
+      return <ClawdleApp meta={meta} onClose={() => actions.close(windowId)} />;
     case "webapp": {
       let webappSrc = "about:blank";
       try { const u = new URL(app.url || "", window.location.origin); if (["http:", "https:"].includes(u.protocol)) webappSrc = u.href; } catch {}
@@ -678,6 +686,9 @@ const DesktopWindow = memo(function DesktopWindow({ win, app, title, isActive, r
   const onModeChange = useCallback((mode: WindowMode) => actions.mode(id, mode), [actions, id]);
   const icon = useMemo(() => <WindowIcon app={app} />, [app]);
   const { x, y, width, height, meta, terminal } = win;
+  // Clawdle's mini mode is a small window of its own size, remembered apart
+  // from the full window's (ChromeWindow keeps a size per `appId`).
+  const clawdleMini = app.type === "clawdle" && meta?.mode === "mini";
   const initialPosition = useMemo(() => (x !== undefined && y !== undefined ? { x, y } : undefined), [x, y]);
   const initialSize = useMemo(() => (width !== undefined && height !== undefined ? { width, height } : undefined), [width, height]);
   const content = useMemo(
@@ -698,9 +709,9 @@ const DesktopWindow = memo(function DesktopWindow({ win, app, title, isActive, r
     <ChromeWindow
       title={title}
       icon={icon}
-      appId={win.appId}
-      defaultWidth={app.defaultWidth}
-      defaultHeight={app.defaultHeight}
+      appId={clawdleMini ? `${win.appId}-mini` : win.appId}
+      defaultWidth={clawdleMini ? CLAWDLE_MINI_SIZE.width : app.defaultWidth}
+      defaultHeight={clawdleMini ? CLAWDLE_MINI_SIZE.height : app.defaultHeight}
       initialPosition={initialPosition}
       initialSize={initialSize}
       isActive={isActive}
@@ -2507,16 +2518,22 @@ function ChromeDesktopInner() {
       return;
     }
 
+    // Clawdle: a full window and a mini one are two windows, and one asked to
+    // show a canvas moves to it (Screenshot's Edit, the agent's open).
+    const isClawdle = app.type === "clawdle";
+    const retarget = isClawdle && Object.keys(windowMeta).length ? { meta: windowMeta } : {};
+
     if (!forceNew) {
       // Check if app is already open
-      const existingWindow = openWindows.find((w) => w.appId === appId);
+      const existingWindow = openWindows.find((w) => w.appId === appId
+        && (!isClawdle || (w.meta?.mode === "mini") === (windowMeta.mode === "mini")));
       if (existingWindow) {
         // If minimized, restore it; otherwise bring to front
         if (existingWindow.minimized) {
           setOpenWindows((prev) =>
             prev.map((w) =>
               w.id === existingWindow.id
-                ? { ...w, minimized: false, zIndex: nextZIndex, ...maxNonce }
+                ? { ...w, minimized: false, zIndex: nextZIndex, ...maxNonce, ...retarget }
                 : w
             )
           );
@@ -2525,7 +2542,7 @@ function ChromeDesktopInner() {
           // Bring to front
           setOpenWindows((prev) =>
             prev.map((w) =>
-              w.id === existingWindow.id ? { ...w, zIndex: nextZIndex, ...maxNonce } : w
+              w.id === existingWindow.id ? { ...w, zIndex: nextZIndex, ...maxNonce, ...retarget } : w
             )
           );
           setNextZIndex((z) => z + 1);
@@ -2757,6 +2774,11 @@ function ChromeDesktopInner() {
           if (typeof target.runId === "string" && target.runId) { handoffCodingRun(target.runId); meta.runId = target.runId; }
           else if (typeof target.teamId === "string" && target.teamId) { handoffCodingTeam(target.teamId); meta.teamId = target.teamId; }
           else if (typeof target.projectId === "string" && target.projectId) meta.projectId = target.projectId;
+          // `clawdle_open` (TASK-2881): which canvas, in a window or the mini mode.
+          if (action.appId === "clawdle") {
+            if (typeof target.canvasId === "string" && target.canvasId) meta.canvasId = target.canvasId;
+            if (target.mode === "mini") meta.mode = "mini";
+          }
         }
         openAppRef.current(action.appId, false, Object.keys(meta).length ? meta : undefined);
       } else if (action.type === "open_card" && action.card === "new_app") {
