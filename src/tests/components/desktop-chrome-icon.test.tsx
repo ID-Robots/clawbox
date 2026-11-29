@@ -304,4 +304,18 @@ describe("the Google Chrome icon in Monitor Mode", () => {
     expect(launches()).toEqual(expected);
     expect(windowOpen).not.toHaveBeenCalled();
   });
+
+  it("on an agent's Chrome open, the box's screen whose icon is a link opens nothing: no Google tab, no POST", async () => {
+    status = new TypeError("Failed to fetch");
+    render(<ChromeDesktop />);
+    await chromeIcon();
+    ring = [
+      { id: "open-chrome", ts: Date.now(), type: "open_app", appId: "chrome" },
+      { id: "open-files", ts: Date.now(), type: "open_app", appId: "files" },
+    ];
+    expect(await screen.findByTestId("chrome-window-files", {}, { timeout: 6_000 })).toBeInTheDocument();
+    await wait(50);
+    expect(launches()).toEqual([]);
+    expect(windowOpen).not.toHaveBeenCalled();
+  });
 });

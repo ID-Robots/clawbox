@@ -832,6 +832,9 @@ function ChromeDesktopInner() {
   // loaded from the box waits for the server's answer — for good where it may
   // not ask (a member of staff, whose desktop has no Chrome app anyway).
   const desktopChrome = useDesktopChrome(boxApis);
+  // Read by the notice-ring poll, whose handler outlives a render.
+  const desktopChromeRef = useRef(desktopChrome);
+  desktopChromeRef.current = desktopChrome;
   // A stable callback on its own, so the shelf's click handler can depend on
   // it rather than on the whole `kiosk` object, a new one every render.
   const activateKioskTab = kiosk.activate;
@@ -2765,8 +2768,8 @@ function ChromeDesktopInner() {
     const handle = (action: Record<string, unknown>) => {
       if (action.type === "open_app" && typeof action.appId === "string") {
         // The agent's Google Chrome is the session screen's native window;
-        // off that screen the icon is only a link, not one for a poll to pop up.
-        if (action.appId === DESKTOP_CHROME_APP_ID && !onBoxScreen()) return;
+        // off that screen, or where the icon is only a link, not one for a poll to pop up.
+        if (action.appId === DESKTOP_CHROME_APP_ID && (!onBoxScreen() || desktopChromeRef.current === "link")) return;
         // `ui_open_app coding` may name WHERE in the app to land — a run, a
         // team or a project (mcp/tools/desktop.ts). The run and the team go
         // through the same hand-offs the chat cards use, so a cold open and an
