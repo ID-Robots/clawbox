@@ -21,7 +21,7 @@ import { promisify } from "util";
 import path from "./runtime-path";
 import { findPlaywrightChromium } from "./cdp-probe";
 import { BROWSER_HOME, defaultProfileDir, normalizeCdpPort, normalizeProfileDir } from "./desktop-browser-config";
-import { isBrowserExecutable } from "./process-match";
+import { isBrowserExecutable, parseProcCmdline } from "./process-match";
 
 const exec = promisify(execFile);
 
@@ -62,11 +62,15 @@ export const KNOWN_BROWSERS: ReadonlyArray<{ label: string; path: string }> = [
 
 /**
  * Can a SYSTEM SERVICE start this binary? The launch script's own question
- * (is_snap_chromium_wrapper): not the snap, and not a small wrapper script
- * that hands over to it.
+ * (is_snap_chromium_wrapper): not the snap, not a link to it, and not a small
+ * wrapper script that hands over to it.
  */
 export async function isSnapBuild(bin: string): Promise<boolean> {
   if (bin.startsWith("/snap/")) return true;
+  // By where it really is: /usr/bin/chromium -> /snap/bin/chromium -> /usr/bin/snap,
+  // which newer snapd makes a link to its own binary in turn.
+  const real = await realpathOr(bin);
+  if (real.startsWith("/snap/") || real === (await realpathOr("/usr/bin/snap"))) return true;
   let handle;
   try {
     handle = await fs.open(bin, "r");
@@ -300,22 +304,30 @@ export async function inspectProfile(dir: string): Promise<{ open: boolean; debu
     // No lock, or its pid is gone or not ours to read: not open.
   }
   if (!open) return { open, debugPort: null };
+  // The port it was started on first; the file only for a browser that asked
+  // for a port of its own choosing (=0), since after any other start it is
+  // what an earlier one left behind.
   const candidates: number[] = [];
+  let ownChoice = false;
   try {
-    const port = normalizeCdpPort((await fs.readFile(path.join(dir, "DevToolsActivePort"), "utf-8")).split("\n")[0]);
-    if (port) candidates.push(port);
-  } catch {
-    // No file: started without remote debugging, or on a fixed port.
-  }
-  try {
-    const argv = (await fs.readFile(`/proc/${pid}/cmdline`, "utf-8")).split("\0");
+    // As /proc shows a live Chromium: its argv rewritten into one spaced string.
+    const argv = parseProcCmdline(await fs.readFile(`/proc/${pid}/cmdline`, "utf-8"));
     for (const arg of argv) {
       const m = /^--remote-debugging-port=(\d+)$/.exec(arg);
+      if (m && Number(m[1]) === 0) ownChoice = true;
       const port = m ? normalizeCdpPort(m[1]) : null;
       if (port && !candidates.includes(port)) candidates.push(port);
     }
   } catch {
     // Gone meanwhile.
+  }
+  if (ownChoice) {
+    try {
+      const port = normalizeCdpPort((await fs.readFile(path.join(dir, "DevToolsActivePort"), "utf-8")).split("\n")[0]);
+      if (port && !candidates.includes(port)) candidates.push(port);
+    } catch {
+      // Not written yet.
+    }
   }
   for (const port of candidates) {
     if (await devtoolsAnswers(port)) return { open, debugPort: port };

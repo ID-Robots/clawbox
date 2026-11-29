@@ -245,6 +245,22 @@ describe("/setup-api/browser/manage", () => {
       expect(body.chromium.serviceSafe).toBe(false);
     });
 
+    it("passes the snap wrapper over for a browser a service can start, as the launch script does", async () => {
+      vi.mocked(fs.access).mockImplementation(async (p: unknown) => {
+        if (String(p) === "/usr/bin/chromium-browser" || String(p) === "/usr/bin/google-chrome-stable") return undefined;
+        throw new Error("ENOENT");
+      });
+      vi.mocked(fs.open).mockImplementation((async (p: unknown) => ({
+        stat: async () => ({ size: String(p) === "/usr/bin/chromium-browser" ? 512 : 200 * 1024 * 1024 }),
+        readFile: async () => "#!/bin/sh\nexec /snap/bin/chromium\n",
+        close: async () => undefined,
+      })) as never);
+
+      const body = await (await GET()).json();
+
+      expect(body.chromium).toMatchObject({ installed: true, path: "/usr/bin/google-chrome-stable", serviceSafe: true });
+    });
+
     it("reports the Playwright runtime as service-safe", async () => {
       vi.mocked(findPlaywrightChromium).mockReturnValue("/home/clawbox/.cache/ms-playwright/chromium-1180/chrome-linux/chrome");
 
@@ -975,6 +991,50 @@ describe("/setup-api/browser/manage", () => {
       expect((await res.json()).code).toBe("cdp_port_taken");
       expect(killSpy).not.toHaveBeenCalled();
       expect(started()).toBe(false);
+    });
+
+    it("Restart stops nothing when a browser the owner started holds the picked port", async () => {
+      // The pick: the owner's profile on 9222, which their own Chrome on another profile holds.
+      processes({ 5150: ["/opt/google/chrome/chrome --user-data-dir=/home/clawbox/.config/google-chrome --remote-debugging-port=9222", DESKTOP_SESSION] });
+      answering(9222);
+
+      const res = await post("restart-browser");
+
+      expect(res.status).toBe(409);
+      expect((await res.json()).code).toBe("cdp_port_taken");
+      expect(stopped()).toBe(false);
+    });
+
+    it("Restart stops nothing either when that browser holds the port without answering yet", async () => {
+      processes({ 5150: ["/opt/google/chrome/chrome --user-data-dir=/home/clawbox/.config/google-chrome --remote-debugging-port=9222", DESKTOP_SESSION] });
+      answering();
+
+      const res = await post("restart-browser");
+
+      expect(res.status).toBe(409);
+      expect((await res.json()).code).toBe("cdp_port_taken");
+      expect(stopped()).toBe(false);
+    });
+
+    it("Restart goes ahead when the picked port is held by the browser it stops, ClawBox's unit's own", async () => {
+      processes({ 4040: [`/usr/bin/chromium\0--user-data-dir=/home/clawbox/.config/clawbox-browser\0--remote-debugging-port=9222\0`, BROWSER_UNIT] });
+      mockExec.mockImplementation(async (_cmd: string, args?: string[]) => {
+        if (args?.includes("stop")) processes({});
+        return { stdout: "Chromium 146", stderr: "" };
+      });
+      // 9222 answers while the unit's browser runs, and again once the new one is started.
+      mockFetch.mockImplementation(async (url: unknown) => {
+        if (String(url).startsWith("http://127.0.0.1:9222/") && (!stopped() || started())) {
+          return { ok: true, json: async () => ({ Browser: "Chrome/146" }) } as never;
+        }
+        throw new Error("connection refused");
+      });
+
+      const res = await post("restart-browser");
+
+      expect(stopped()).toBe(true);
+      expect(started()).toBe(true);
+      expect(await res.json()).toMatchObject({ ok: true, cdpReady: true });
     });
 
     it("still clears the assistant's headless browser off the port, as before (TASK-515)", async () => {

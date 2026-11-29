@@ -178,7 +178,21 @@ export function launchEnvWithChoice(existing: string, changes: Partial<Record<Br
  * be said, not shown as made. Written to a temporary file and renamed, so the
  * launch script never sources half of one.
  */
-export async function writeBrowserChoice(changes: Partial<Record<BrowserChoiceKey, string | null>>): Promise<void> {
+export function writeBrowserChoice(changes: Partial<Record<BrowserChoiceKey, string | null>>): Promise<void> {
+  return oneEnvWriteAtATime(() => writeBrowserChoiceNow(changes));
+}
+
+// The launch env file is read, changed and written whole, by both writers
+// here: one at a time, so each reads what the one before it wrote and two
+// saves at once never drop each other's line.
+let envWrites: Promise<unknown> = Promise.resolve();
+function oneEnvWriteAtATime<T>(write: () => Promise<T>): Promise<T> {
+  const run = envWrites.then(write);
+  envWrites = run.catch(() => {});
+  return run;
+}
+
+async function writeBrowserChoiceNow(changes: Partial<Record<BrowserChoiceKey, string | null>>): Promise<void> {
   const file = browserEnvFile();
   let existing = "";
   try {
@@ -210,7 +224,11 @@ export async function writeBrowserChoice(changes: Partial<Record<BrowserChoiceKe
  * rewriting it from nothing would drop the owner's own browser settings, and
  * a stale start page is the smaller loss.
  */
-export async function writeBrowserLaunchEnv(startUrl: string): Promise<void> {
+export function writeBrowserLaunchEnv(startUrl: string): Promise<void> {
+  return oneEnvWriteAtATime(() => writeBrowserLaunchEnvNow(startUrl));
+}
+
+async function writeBrowserLaunchEnvNow(startUrl: string): Promise<void> {
   const file = browserEnvFile();
   try {
     let existing = "";

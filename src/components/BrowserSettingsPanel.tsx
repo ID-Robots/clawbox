@@ -217,8 +217,10 @@ export default function BrowserSettingsPanel({
         )}
       </div>
 
-      {/* ── Which browser and session open on the screen (owner's pick). ── */}
-      <BrowserPickers onChanged={onChanged} />
+      {/* ── Which browser and session open on the screen (owner's pick). ──
+          Listed again when the Chromium above changes (an install), so its
+          default row is never the one from before. */}
+      <BrowserPickers reloadKey={`${chromium?.installed ?? ""}|${chromium?.path ?? ""}`} onChanged={onChanged} />
 
       {/* ── The link to the agent: a switch on OpenClaw, permanent on Hermes. ── */}
       <div className={CARD}>

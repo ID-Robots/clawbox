@@ -8,7 +8,7 @@
  * that is not an http(s) address is refused rather than handed to a Chromium
  * running on a screen the agent can screenshot.
  */
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@/lib/owner-session", () => ({ hasPersonSession: vi.fn(async () => true) }));
 vi.mock("@/lib/same-origin", () => ({ isSameOriginRequest: vi.fn(() => true) }));
@@ -68,6 +68,18 @@ vi.mock("child_process", () => ({
 
 import { hasPersonSession } from "@/lib/owner-session";
 import { isSameOriginRequest } from "@/lib/same-origin";
+
+/** A launch file already written: `lines`, and one key of the owner's that every write keeps. */
+async function launchFile(...lines: string[]) {
+  const fs = (await import("fs/promises")).default;
+  vi.mocked(fs.readFile).mockImplementation((async (file: unknown) => {
+    if (String(file).endsWith("/.cache/clawbox/browser.env")) return ["MY_OWN_SETTING=1", ...lines, ""].join("\n");
+    throw Object.assign(new Error("ENOENT"), { code: "ENOENT" });
+  }) as never);
+}
+afterEach(async () => {
+  vi.mocked((await import("fs/promises")).default.readFile).mockReset();
+});
 
 const post = async (body: unknown) => {
   const { POST } = await import("@/app/setup-api/browser/setup/route");
@@ -200,9 +212,11 @@ describe("/setup-api/browser/setup — which browser (Settings → Browser)", ()
   });
 
   it("puts ClawBox's own Chromium back by removing the key", async () => {
+    await launchFile("CLAWBOX_BROWSER_EXECUTABLE='/opt/google/chrome/chrome'");
     const res = await post({ executable: null });
     expect(res.status).toBe(200);
     expect(written()).not.toMatch(/^CLAWBOX_BROWSER_EXECUTABLE=/m);
+    expect(written()).toMatch(/^MY_OWN_SETTING=1$/m);
   });
 
   it("refuses a browser the box did not list, and the snap it listed as unusable", async () => {
@@ -263,18 +277,22 @@ describe("/setup-api/browser/setup — which session (Settings → Browser)", ()
   });
 
   it("puts the port back to the default for a profile that is closed, or open without remote debugging", async () => {
+    await launchFile("CLAWBOX_BROWSER_PROFILE_DIR='/srv/profiles/google-chrome'", "CLAWBOX_BROWSER_CDP_PORT='9222'");
     for (const state of [{ open: false, debugPort: null }, { open: true, debugPort: null }]) {
       profileState.value = state;
       await post({ profileDir: "/srv/profiles/chromium/" });
       expect(line("CLAWBOX_BROWSER_PROFILE_DIR")).toEqual(["CLAWBOX_BROWSER_PROFILE_DIR='/srv/profiles/chromium'"]);
       expect(line("CLAWBOX_BROWSER_CDP_PORT")).toEqual([]);
+      expect(line("MY_OWN_SETTING")).toEqual(["MY_OWN_SETTING=1"]);
     }
   });
 
   it("puts ClawBox's own profile back by removing both keys", async () => {
+    await launchFile("CLAWBOX_BROWSER_PROFILE_DIR='/srv/profiles/google-chrome'", "CLAWBOX_BROWSER_CDP_PORT='9222'");
     await post({ profileDir: null });
     expect(line("CLAWBOX_BROWSER_PROFILE_DIR")).toEqual([]);
     expect(line("CLAWBOX_BROWSER_CDP_PORT")).toEqual([]);
+    expect(line("MY_OWN_SETTING")).toEqual(["MY_OWN_SETTING=1"]);
   });
 
   it("refuses a folder the launch rules refuse, and one that holds the box's secrets", async () => {

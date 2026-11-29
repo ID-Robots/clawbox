@@ -60,8 +60,12 @@ wait_for_display() {
 }
 
 is_snap_chromium_wrapper() {
-  local bin="$1"
+  local bin="$1" real
   [[ "$bin" == /snap/* ]] && return 0
+  # A link to it too: /usr/bin/chromium -> /snap/bin/chromium -> /usr/bin/snap (-> snapd).
+  real="$(readlink -f -- "$bin" 2>/dev/null)" || real="$bin"
+  [[ "$real" == /snap/* ]] && return 0
+  [ "$real" = "$(readlink -f /usr/bin/snap 2>/dev/null)" ] && return 0
   [ -f "$bin" ] || return 1
   grep -qE '(/snap/bin/chromium|snap run chromium)' "$bin" 2>/dev/null
 }

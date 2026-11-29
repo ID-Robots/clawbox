@@ -15,6 +15,7 @@ import {
   findCdpPortHolders,
   findClawboxBrowserPids,
   inspectClawboxBrowser,
+  isStartedByBrowserUnit,
   terminateClawboxBrowser,
   terminateForeignCdpBrowser,
 } from "@/lib/process-match";
@@ -22,7 +23,7 @@ import { findPlaywrightChromium } from "@/lib/cdp-probe";
 import { focusRunningBrowser } from "@/lib/browser-clean-start";
 import { BROWSER_UNIT, cdpEndpoint, readDesktopBrowserConfig, type DesktopBrowserConfig } from "@/lib/desktop-browser-config";
 import { hasPersonSession } from "@/lib/owner-session";
-import { findGoogleChrome, googleChromeArchSupported } from "@/lib/browser-choices";
+import { findGoogleChrome, googleChromeArchSupported, isSnapBuild } from "@/lib/browser-choices";
 import { startRootStep } from "@/lib/root-step-runner";
 import { readRootStepJournalTail } from "@/lib/root-step-journal";
 import { cleanBrowserLocks } from "@/lib/shared-browser-runtime";
@@ -125,27 +126,9 @@ interface ChromiumInfo {
  * started.
  */
 async function isServiceSafeChromium(bin: string): Promise<boolean> {
-  if (bin.startsWith("/snap/")) return false;
-  let handle;
-  try {
-    // One open handle for both the size and the bytes, rather than a stat
-    // followed by a read of the same name: between the two calls the name can
-    // come to mean a different file, and the size that said "small enough to
-    // read" would then be vouching for something else entirely.
-    handle = await fs.open(bin, "r");
-    const info = await handle.stat();
-    // Only a wrapper SCRIPT is small enough to be worth reading; a real
-    // Chromium is a hundred megabytes and cannot be a snap shim.
-    if (info.size > 64 * 1024) return true;
-    const text = await handle.readFile("utf-8");
-    return !/\/snap\/bin\/chromium|snap run chromium/.test(text);
-  } catch {
-    // Unreadable says nothing about snap either way; let the launch script
-    // have the last word rather than refuse a browser that may be fine.
-    return true;
-  } finally {
-    await handle?.close().catch(() => {});
-  }
+  // Settings → Browser's own answer (a link to the snap is the snap too), so
+  // what the picker offers and what Open starts never disagree.
+  return !(await isSnapBuild(bin));
 }
 
 /** One found binary, with its version if it will say and whether a service
@@ -183,13 +166,19 @@ async function checkChromium(config: Pick<DesktopBrowserConfig, "executable">): 
   // because a service can start it, so it needs no snap test.
   if (playwrightChromium) return describeChromium(playwrightChromium, true);
 
-  // Check known paths directly first (fast, no subprocess), then fall back to `which`
+  // Check known paths directly first (fast, no subprocess), then fall back to
+  // `which`. Past a snap build to one a service can start, as the launch
+  // script goes; the snap is the answer only when it is all there is.
+  let snapOnly: string | null = null;
   const knownPaths = ["/usr/bin/chromium-browser", "/snap/bin/chromium", "/usr/bin/chromium", "/usr/bin/google-chrome-stable", "/usr/bin/google-chrome"];
   for (const p of knownPaths) {
     try {
       await fs.access(p, fsConstants.X_OK);
-      return describeChromium(p);
-    } catch {}
+    } catch {
+      continue;
+    }
+    if (await isServiceSafeChromium(p)) return describeChromium(p, true);
+    snapOnly ??= p;
   }
   // Fallback: use `which` for non-standard installs
   const candidates = ["chromium-browser", "chromium", "google-chrome"];
@@ -197,10 +186,12 @@ async function checkChromium(config: Pick<DesktopBrowserConfig, "executable">): 
     try {
       const { stdout } = await exec("which", [bin], { timeout: 3000 });
       const found = stdout.trim();
-      if (found) return describeChromium(found);
+      if (!found) continue;
+      if (await isServiceSafeChromium(found)) return describeChromium(found, true);
+      snapOnly ??= found;
     } catch {}
   }
-  return { installed: false };
+  return snapOnly ? describeChromium(snapOnly, false) : { installed: false };
 }
 
 interface BrowserState {
@@ -791,6 +782,23 @@ export async function POST(req: Request) {
             },
             { status: 409 },
           );
+        }
+        // The picked port held by a browser the owner started — answering yet
+        // or not: Open could not start on it (cdp_port_taken), so nothing is
+        // stopped. A holder the unit started is the browser this restart
+        // stops, and frees the port.
+        if (!nextState.running) {
+          const { other } = await findCdpPortHolders(next);
+          const byUnit = await Promise.all(other.map((pid) => isStartedByBrowserUnit(pid)));
+          if (byUnit.some((started) => !started)) {
+            return NextResponse.json(
+              {
+                error: `Another browser is already using CDP port ${next.cdpPort}. Close it, or point ClawBox at it with CLAWBOX_BROWSER_PROFILE_DIR and CLAWBOX_BROWSER_CDP_PORT.`,
+                code: "cdp_port_taken",
+              },
+              { status: 409 },
+            );
+          }
         }
         try {
           await exec("/usr/bin/sudo", ["/usr/bin/systemctl", "stop", "clawbox-browser.service"], { timeout: 30000 });

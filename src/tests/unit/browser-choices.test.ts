@@ -6,8 +6,9 @@
  * sessions in ~/.config, which are open now and on which debugging port.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { spawn, type ChildProcess } from "child_process";
+import { execFileSync, spawn, type ChildProcess } from "child_process";
 import fs from "fs";
+import fsp from "fs/promises";
 import http from "http";
 import os from "os";
 import path from "path";
@@ -39,6 +40,29 @@ function fakeBrowser(name: string, version: string): string {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, `#!/bin/sh\n[ "$1" = --version ] && echo "${version}"\nexit 0\n`, { mode: 0o755 });
   return file;
+}
+
+/**
+ * The snap's layout under the temp dir: snapd's launcher, which newer snapd
+ * links /usr/bin/snap to, a snap command linked to it as /snap/bin/chromium is,
+ * and a system name linked to that. /usr/bin/snap itself is resolved to the
+ * stand-in launcher until restore().
+ */
+function standInSnap(): { launcher: string; snapBin: string; usrBin: string; restore: () => void } {
+  const launcher = path.join(tmp, "usr/lib/snapd/snapd");
+  fs.mkdirSync(path.dirname(launcher), { recursive: true });
+  // Megabytes in life: more than the 64 KB a wrapper script is read up to.
+  fs.writeFileSync(launcher, Buffer.alloc(128 * 1024), { mode: 0o755 });
+  const snapBin = path.join(tmp, "snap/bin/chromium");
+  const usrBin = path.join(tmp, "usr/bin/chromium");
+  for (const [link, target] of [[snapBin, launcher], [usrBin, snapBin]]) {
+    fs.mkdirSync(path.dirname(link), { recursive: true });
+    fs.symlinkSync(target, link);
+  }
+  const realpath = fsp.realpath;
+  const spy = vi.spyOn(fsp, "realpath").mockImplementation((async (p: string) =>
+    p === "/usr/bin/snap" ? launcher : realpath(p)) as typeof fsp.realpath);
+  return { launcher, snapBin, usrBin, restore: () => spy.mockRestore() };
 }
 
 describe.runIf(process.platform === "linux")("listBrowserChoices", () => {
@@ -81,6 +105,58 @@ describe.runIf(process.platform === "linux")("listBrowserChoices", () => {
     fs.writeFileSync(wrapper, "#!/bin/sh\nexec snap run chromium \"$@\"\n", { mode: 0o755 });
     const list = await listBrowserChoices({ configured: null, defaultBinary: null, known: [{ label: "Chromium", path: wrapper }] });
     expect(list[1]).toMatchObject({ path: wrapper, usable: false, reason: "snap", version: null });
+  });
+
+  it("knows the snap behind a link to it: /usr/bin/chromium -> /snap/bin/chromium -> /usr/bin/snap", async () => {
+    const snap = standInSnap();
+    try {
+      const list = await listBrowserChoices({
+        configured: null,
+        defaultBinary: null,
+        known: [{ label: "Chromium", path: snap.usrBin }, { label: "Chromium", path: snap.snapBin }],
+      });
+      // One file, one row — and that row is the snap, not a browser to pick.
+      expect(list.slice(1)).toEqual([expect.objectContaining({ path: snap.usrBin, usable: false, reason: "snap" })]);
+    } finally {
+      snap.restore();
+    }
+  });
+
+  it("passes such a link over for the Chromium the launch script finds by itself", async () => {
+    const snap = standInSnap();
+    const bin = path.join(tmp, "bin");
+    fs.mkdirSync(bin);
+    fs.symlinkSync(snap.snapBin, path.join(bin, "chromium-browser"));
+    const chromium = fakeBrowser("bin/chromium", "Chromium 146.0.0.0");
+    vi.stubEnv("PATH", bin);
+    try {
+      const list = await listBrowserChoices({ configured: null, home: tmp, known: [] });
+      expect(list[0]).toMatchObject({ path: null, binary: chromium, usable: true });
+    } finally {
+      vi.unstubAllEnvs();
+      snap.restore();
+    }
+  });
+
+  it("is the launch script's own answer for such a link", () => {
+    const script = fs.readFileSync(path.resolve(__dirname, "../../../scripts/launch-browser.sh"), "utf8");
+    const check = script.match(/^is_snap_chromium_wrapper\(\) \{[\s\S]*?^\}$/m)?.[0];
+    expect(check).toBeTruthy();
+    // Its files only: in bash, /usr/bin/snap resolves to the stand-in through this readlink.
+    const snap = standInSnap();
+    snap.restore();
+    const readlink = `readlink() { if [ "\${@: -1}" = /usr/bin/snap ]; then printf '%s\\n' "$SNAPD"; else command readlink "$@"; fi; }`;
+    const isSnap = (bin: string) => {
+      try {
+        execFileSync("bash", ["-c", `${readlink}\n${check}\nis_snap_chromium_wrapper "$1"`, "_", bin], { env: { ...process.env, SNAPD: snap.launcher } });
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    expect(isSnap(snap.usrBin)).toBe(true);
+    expect(isSnap(snap.snapBin)).toBe(true);
+    expect(isSnap(fakeBrowser("opt/chromium", "Chromium 146.0.0.0"))).toBe(false);
   });
 
   it("keeps a configured browser that is none of the known ones on the list, as the one in use", async () => {
@@ -134,6 +210,21 @@ describe.runIf(process.platform === "linux")("listBrowserSessions", () => {
     const child = spawn(exe, ["30"], { stdio: "ignore" });
     children.push(child);
     await new Promise((r) => setTimeout(r, 50));
+    fs.symlinkSync(`${os.hostname()}-${child.pid}`, path.join(dir, "SingletonLock"));
+  };
+  /**
+   * The same, started with `flag` — and its command line one spaced string,
+   * as /proc shows a live Chromium that rewrote its argv.
+   */
+  const openWith = async (dir: string, flag: string) => {
+    const exe = path.join(tmp, "bin3", "chrome");
+    fs.mkdirSync(path.dirname(exe), { recursive: true });
+    if (!fs.existsSync(exe)) fs.copyFileSync(fs.realpathSync("/bin/cat"), exe);
+    fs.chmodSync(exe, 0o755);
+    // cat without arguments waits on its stdin, so it stays the "browser".
+    const child = spawn(exe, [], { argv0: `chrome ${flag} --user-data-dir=${dir}`, stdio: ["pipe", "ignore", "ignore"] });
+    children.push(child);
+    await new Promise((r) => setTimeout(r, 100));
     fs.symlinkSync(`${os.hostname()}-${child.pid}`, path.join(dir, "SingletonLock"));
   };
   /** A DevTools endpoint that answers, on a port of its own. */
@@ -192,9 +283,32 @@ describe.runIf(process.platform === "linux")("listBrowserSessions", () => {
     fs.writeFileSync(path.join(chrome, "DevToolsActivePort"), `${port}\n/devtools/browser/x\n`);
     // Closed: the port file a browser left behind says nothing.
     expect(await inspectProfile(chrome)).toEqual({ open: false, debugPort: null });
-    await openIn(chrome);
+    // Started on a port of its own choosing: the file names it.
+    await openWith(chrome, "--remote-debugging-port=0");
     const list = await listBrowserSessions({ configured: chrome, home });
     expect(list.find((x) => x.name === "google-chrome")).toMatchObject({ open: true, debugPort: port, inUse: true });
+  });
+
+  it("takes the port the browser was started on over a port file an earlier start left", async () => {
+    const chrome = userData("google-chrome");
+    const port = await devtools();
+    // Another browser answers the port the file still names.
+    const other = http.createServer((_req, res) => res.end("{}"));
+    await new Promise<void>((r) => other.listen(0, "127.0.0.1", () => r()));
+    try {
+      fs.writeFileSync(path.join(chrome, "DevToolsActivePort"), `${(other.address() as { port: number }).port}\n/devtools/browser/x\n`);
+      await openWith(chrome, `--remote-debugging-port=${port}`);
+      expect(await inspectProfile(chrome)).toEqual({ open: true, debugPort: port });
+    } finally {
+      await new Promise((r) => other.close(r));
+    }
+  });
+
+  it("takes no port from a leftover file for a browser started without remote debugging", async () => {
+    const chrome = userData("google-chrome");
+    fs.writeFileSync(path.join(chrome, "DevToolsActivePort"), `${await devtools()}\n/devtools/browser/x\n`);
+    await openIn(chrome);
+    expect(await inspectProfile(chrome)).toEqual({ open: true, debugPort: null });
   });
 
   it("takes the port from the browser's own command line when it was started on a fixed one", async () => {

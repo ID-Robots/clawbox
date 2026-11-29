@@ -57,7 +57,8 @@ export interface BrowserChoicesView {
 const ROW = "flex items-start gap-3 rounded-lg px-3 py-2.5 border border-white/[0.06] bg-black/20";
 const PILL = "ml-2 inline-block rounded-full px-2 py-0.5 text-[10px] font-semibold align-middle";
 
-export default function BrowserPickers({ onChanged }: { onChanged: () => void }) {
+/** `reloadKey`: a change lists the browsers again, keeping what the owner sees (a pick's restart offer). */
+export default function BrowserPickers({ onChanged, reloadKey }: { onChanged: () => void; reloadKey?: string }) {
   const { t } = useT();
   const [data, setData] = useState<BrowserChoicesView | null>(null);
   const [loadFailed, setLoadFailed] = useState(false);
@@ -83,7 +84,7 @@ export default function BrowserPickers({ onChanged }: { onChanged: () => void })
     }
   }, []);
 
-  useEffect(() => { void load(); }, [load]);
+  useEffect(() => { void load(); }, [load, reloadKey]);
 
   const pick = async (patch: { executable?: string | null; profileDir?: string | null }, key: string) => {
     setBusy(key);
@@ -303,9 +304,9 @@ export default function BrowserPickers({ onChanged }: { onChanged: () => void })
                     autoComplete="off"
                     value={customValue}
                     onChange={(e) => setCustomDraft(e.target.value)}
-                    onKeyDown={(e) => { if (e.key === "Enter" && customValue.trim() !== "") void pick({ profileDir: customValue }, "session:custom"); }}
+                    onKeyDown={(e) => { if (e.key === "Enter" && busy === null && customValue.trim() !== "") void pick({ profileDir: customValue }, "session:custom"); }}
                     placeholder="~/.config/my-browser-profile"
-                    disabled={lockedSession}
+                    disabled={lockedSession || busy !== null}
                     data-testid="browser-session-custom-path"
                     className={`flex-1 min-w-0 font-mono text-base sm:text-xs ${FIELD}`}
                   />

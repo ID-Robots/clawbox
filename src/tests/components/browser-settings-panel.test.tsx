@@ -120,6 +120,46 @@ describe("BrowserSettingsPanel", () => {
    * owner may have pointed it at a profile and port of their own — and a
    * browser they started is opened (brought forward), never closed, from here.
    */
+  it("lists the pickers' browsers again once a Chromium install changes the one installed", async () => {
+    const fetchMock = stubDevice();
+    const pickerLoads = () => fetchMock.mock.calls.filter(([url, init]) =>
+      String(url).includes("/setup-api/browser/setup") && ((init as RequestInit | undefined)?.method ?? "GET") === "GET").length;
+    const snapOnly: BrowserStatus = { ...STATUS, chromium: { installed: true, path: "/usr/bin/chromium-browser", serviceSafe: false } };
+    const { props, rerender } = renderPanel(snapOnly);
+    await waitFor(() => expect(pickerLoads()).toBe(1));
+    // A poll that says the same: nothing listed again.
+    rerender(<BrowserSettingsPanel {...props} status={{ ...snapOnly }} />);
+    expect(pickerLoads()).toBe(1);
+    rerender(<BrowserSettingsPanel {...props} status={{ ...STATUS, chromium: { installed: true, path: "/home/clawbox/.cache/ms-playwright/chromium-1180/chrome-linux/chrome", serviceSafe: true } }} />);
+    await waitFor(() => expect(pickerLoads()).toBe(2));
+  });
+
+  it("keeps a pick's restart offer when the status after it names the picked browser", async () => {
+    const fetchMock = vi.fn(async (input?: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).includes("/setup-api/browser/setup") && (init?.method ?? "GET") === "GET") {
+        return json({
+          browsers: [
+            { path: null, label: null, binary: "/usr/bin/chromium-browser", version: "Chromium 146", usable: true, branded: false, inUse: true },
+            { path: "/opt/google/chrome/chrome", label: "Google Chrome", binary: "/opt/google/chrome/chrome", version: "Google Chrome 158", usable: true, branded: true, inUse: false },
+          ],
+          locked: { executable: false, profileDir: false, cdpPort: false },
+          startedByClawbox: true,
+        });
+      }
+      return json({ ok: true, appliesOnNextStart: true, restartOffered: true });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const { props, rerender, findByTestId, getByTestId } = renderPanel();
+    fireEvent.click((await findByTestId("browser-choice-/opt/google/chrome/chrome")).querySelector("input")!);
+    await findByTestId("browser-picker-restart");
+    const loads = fetchMock.mock.calls.length;
+    // The Chromium card now names the configured browser.
+    rerender(<BrowserSettingsPanel {...props} status={{ ...STATUS, chromium: { installed: true, path: "/opt/google/chrome/chrome", version: "Google Chrome 158", serviceSafe: true } }} />);
+    await waitFor(() => expect(fetchMock.mock.calls.length).toBeGreaterThan(loads));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(getByTestId("browser-picker-restart")).toBeInTheDocument();
+  });
+
   it("names the configured profile and port, and offers Open for a browser the owner started", () => {
     const { getByText, getByTestId, props } = renderPanel({
       ...STATUS,

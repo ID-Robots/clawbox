@@ -80,6 +80,19 @@ describe("BrowserPickers", () => {
     await waitFor(() => expect(posts(fetchMock, "/setup-api/browser/manage")).toEqual([{ action: "restart-browser" }]));
   });
 
+  it("lists the browsers again when told to, and keeps the pick's restart offer", async () => {
+    const fetchMock = stub(CHOICES);
+    const gets = () => fetchMock.mock.calls.filter(([, init]) => ((init as RequestInit | undefined)?.method ?? "GET") === "GET").length;
+    const { rerender } = render(<BrowserPickers onChanged={() => {}} reloadKey="true|/pw/chrome" />);
+    fireEvent.click((await screen.findByTestId("browser-choice-/opt/google/chrome/chrome")).querySelector("input")!);
+    await screen.findByTestId("browser-picker-restart");
+    const before = gets();
+    // The status the pick triggers names the picked browser now.
+    rerender(<BrowserPickers onChanged={() => {}} reloadKey="true|/opt/google/chrome/chrome" />);
+    await waitFor(() => expect(gets()).toBe(before + 1));
+    expect(screen.getByTestId("browser-picker-restart")).toBeInTheDocument();
+  });
+
   it("offers no restart for a browser ClawBox did not start", async () => {
     stub(CHOICES, { restartOffered: false });
     render(<BrowserPickers onChanged={() => {}} />);
@@ -117,6 +130,28 @@ describe("BrowserPickers", () => {
     expect(posts(fetchMock, "/setup-api/browser/setup")).toEqual([]);
     fireEvent.click(screen.getByTestId("browser-session-custom-save"));
     await waitFor(() => expect(posts(fetchMock, "/setup-api/browser/setup")).toEqual([{ profileDir: "~/.config/my-profile" }]));
+  });
+
+  it("holds the folder field still while it saves: no second save from Enter, no edit for the save to drop", async () => {
+    let answer = () => {};
+    const answered = new Promise<void>((resolve) => { answer = resolve; });
+    const fetchMock = vi.fn(async (_input?: RequestInfo | URL, init?: RequestInit) => {
+      if ((init?.method ?? "GET") === "GET") return json(CHOICES);
+      await answered;
+      return json({ ok: true, appliesOnNextStart: true, restartOffered: false });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    render(<BrowserPickers onChanged={() => {}} />);
+    const field = await screen.findByTestId("browser-session-custom-path");
+    fireEvent.change(field, { target: { value: "~/.config/my-profile" } });
+    fireEvent.keyDown(field, { key: "Enter" });
+    await screen.findByText("browser.settings.saving");
+    expect(field).toBeDisabled();
+    fireEvent.keyDown(field, { key: "Enter" });
+    answer();
+    await screen.findByTestId("browser-picker-saved");
+    expect(posts(fetchMock, "/setup-api/browser/setup")).toEqual([{ profileDir: "~/.config/my-profile" }]);
+    expect(field).toBeEnabled();
   });
 
   it("says why Open cannot use a profile that is open without remote debugging", async () => {
