@@ -1,12 +1,14 @@
 /**
  * What Settings → Browser offers the owner to pick from: the browsers on this
- * box. Read by `/setup-api/browser/setup` — its GET lists them, its POST takes
- * only a pick that is on this list, so a path typed into a request can never
- * become the executable systemd starts.
+ * box, and the browser SESSIONS (Chromium user-data folders) in the browser
+ * home's ~/.config. Read by `/setup-api/browser/setup` — its GET lists them,
+ * its POST takes only a browser that is on this list, so a path typed into a
+ * request can never become the executable systemd starts.
  *
- * The pick itself is the launch env file's CLAWBOX_BROWSER_EXECUTABLE
- * (src/lib/desktop-browser-config.ts): ClawBox's own Chromium is that key
- * REMOVED, so the launch script goes back to finding it the way it always did.
+ * The picks themselves are the launch env file's keys
+ * (src/lib/desktop-browser-config.ts): ClawBox's own Chromium and ClawBox's
+ * own profile are those keys REMOVED, so the launch script goes back to
+ * exactly what it did before anyone chose anything.
  *
  * Server-only (child_process). Nothing here starts, stops or touches a browser:
  * the one process run is `<browser> --version`.
@@ -17,7 +19,8 @@ import fs from "fs/promises";
 import { promisify } from "util";
 import path from "./runtime-path";
 import { findPlaywrightChromium } from "./cdp-probe";
-import { BROWSER_HOME } from "./desktop-browser-config";
+import { BROWSER_HOME, defaultProfileDir, normalizeCdpPort, normalizeProfileDir } from "./desktop-browser-config";
+import { isBrowserExecutable } from "./process-match";
 
 const exec = promisify(execFile);
 
@@ -222,5 +225,132 @@ export async function listBrowserChoices(opts: ListBrowsersOptions): Promise<Bro
       inUse: true,
     });
   }
+  return out;
+}
+
+export interface BrowserSession {
+  /** What the POST takes: null for ClawBox's own profile (the key removed), else the folder written. */
+  path: string | null;
+  /** The folder itself. */
+  dir: string;
+  /** By folder name, relative to ~/.config (`google-chrome`, `BraveSoftware/Brave-Browser`). */
+  name: string;
+  kind: "default" | "found" | "custom";
+  /** False for a folder the launch rules refuse (a space or a quote in its path). */
+  usable: boolean;
+  /** A browser holds it now (its SingletonLock names a live browser). */
+  open: boolean;
+  /** Open with remote debugging: the port its DevToolsActivePort names and that answers. */
+  debugPort: number | null;
+  inUse: boolean;
+}
+
+/** Answers as a DevTools endpoint on this machine. */
+async function devtoolsAnswers(port: number): Promise<boolean> {
+  try {
+    const res = await fetch(`http://127.0.0.1:${port}/json/version`, { signal: AbortSignal.timeout(1500) });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Is a browser running on this profile now, and does it answer remote
+ * debugging? Read, never acted on: Chromium's SingletonLock names its holder
+ * as `<host>-<pid>` and a live browser is that pid (the launch script's own
+ * rule, browser-clean-start.sh); a lock left by a browser that was killed, or
+ * by a boot before this one, holds nothing. The port: DevToolsActivePort, the
+ * file a browser started with remote debugging writes into its profile —
+ * Chrome 158 writes it only for `--remote-debugging-port=0` (measured), so a
+ * browser started on a fixed port is read from that browser's own command
+ * line instead. Either is trusted only while that browser is open and the
+ * port answers, since the file outlives the browser that wrote it.
+ */
+export async function inspectProfile(dir: string): Promise<{ open: boolean; debugPort: number | null }> {
+  let pid: string | undefined;
+  let open = false;
+  try {
+    const target = await fs.readlink(path.join(dir, "SingletonLock"));
+    pid = /-(\d+)$/.exec(target)?.[1];
+    if (pid) open = isBrowserExecutable(await fs.readlink(`/proc/${pid}/exe`));
+  } catch {
+    // No lock, or its pid is gone or not ours to read: not open.
+  }
+  if (!open) return { open, debugPort: null };
+  const candidates: number[] = [];
+  try {
+    const port = normalizeCdpPort((await fs.readFile(path.join(dir, "DevToolsActivePort"), "utf-8")).split("\n")[0]);
+    if (port) candidates.push(port);
+  } catch {
+    // No file: started without remote debugging, or on a fixed port.
+  }
+  try {
+    const argv = (await fs.readFile(`/proc/${pid}/cmdline`, "utf-8")).split("\0");
+    for (const arg of argv) {
+      const m = /^--remote-debugging-port=(\d+)$/.exec(arg);
+      const port = m ? normalizeCdpPort(m[1]) : null;
+      if (port && !candidates.includes(port)) candidates.push(port);
+    }
+  } catch {
+    // Gone meanwhile.
+  }
+  for (const port of candidates) {
+    if (await devtoolsAnswers(port)) return { open, debugPort: port };
+  }
+  return { open, debugPort: null };
+}
+
+/** Chromium user-data folders: a directory with a `Local State` file at its root. */
+async function isUserDataDir(dir: string): Promise<boolean> {
+  try {
+    return (await fs.stat(path.join(dir, "Local State"))).isFile();
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Every session the owner can pick: ClawBox's own profile first, then the
+ * Chromium user-data folders in ~/.config — one level down, or two for a
+ * vendor folder (`BraveSoftware/Brave-Browser`); symlinks are not followed —
+ * and a configured folder that is none of these, as "custom".
+ */
+export async function listBrowserSessions(opts: { configured: string; home?: string }): Promise<BrowserSession[]> {
+  const home = opts.home ?? BROWSER_HOME;
+  const own = defaultProfileDir(home);
+  const configRoot = path.join(home, ".config");
+  const found: string[] = [];
+  const subdirs = async (dir: string): Promise<string[]> => {
+    try {
+      return (await fs.readdir(dir, { withFileTypes: true })).filter((e) => e.isDirectory()).map((e) => path.join(dir, e.name));
+    } catch {
+      return [];
+    }
+  };
+  for (const dir of await subdirs(configRoot)) {
+    if (dir === own) continue;
+    if (await isUserDataDir(dir)) {
+      found.push(dir);
+      continue;
+    }
+    for (const inner of await subdirs(dir)) {
+      if (await isUserDataDir(inner)) found.push(inner);
+    }
+  }
+  found.sort();
+
+  const session = async (dir: string, kind: BrowserSession["kind"]): Promise<BrowserSession> => ({
+    path: kind === "default" ? null : dir,
+    dir,
+    name: dir.startsWith(`${configRoot}/`) ? dir.slice(configRoot.length + 1) : dir,
+    kind,
+    usable: normalizeProfileDir(dir, home) === dir,
+    ...(await inspectProfile(dir)),
+    inUse: opts.configured === dir,
+  });
+  const out = [await session(own, "default")];
+  for (const dir of found) out.push(await session(dir, "found"));
+  if (opts.configured !== own && !found.includes(opts.configured)) out.push(await session(opts.configured, "custom"));
   return out;
 }

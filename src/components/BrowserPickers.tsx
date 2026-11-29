@@ -4,12 +4,14 @@ import { useCallback, useEffect, useState } from "react";
 import { useT } from "@/lib/i18n";
 import { browserErrorText, runBrowserAction, saveBrowserSetup } from "@/lib/browser-actions";
 import StatusMessage from "./StatusMessage";
-import { BTN_SECONDARY, CARD } from "./coding-agent-ui";
+import { BTN_SECONDARY, CARD, FIELD } from "./coding-agent-ui";
 
 /**
- * Settings → Browser's pickers: WHICH browser opens on the box's screen.
+ * Settings → Browser's pickers: WHICH browser opens on the box's screen, and
+ * on WHICH session (profile) — ClawBox's own, a Chrome/Chromium profile found
+ * in ~/.config, or a folder of the owner's.
  *
- * What it writes is the launch env file's key (src/lib/desktop-browser-config.ts)
+ * What it writes is the launch env file's keys (src/lib/desktop-browser-config.ts)
  * through `/setup-api/browser/setup`, which takes only a browser its own GET
  * listed. A pick applies at the browser's NEXT start — the panel says so — and
  * a restart is offered only when the running browser is one ClawBox's unit
@@ -28,8 +30,22 @@ export interface BrowserChoiceView {
   inUse: boolean;
 }
 
+/** One row of GET /setup-api/browser/setup's `sessions` (src/lib/browser-choices.ts). */
+export interface BrowserSessionView {
+  path: string | null;
+  dir: string;
+  name: string;
+  kind: "default" | "found" | "custom";
+  usable: boolean;
+  open: boolean;
+  debugPort: number | null;
+  inUse: boolean;
+}
+
 export interface BrowserChoicesView {
   browsers: BrowserChoiceView[];
+  sessions?: BrowserSessionView[];
+  cdpPort?: number;
   locked: { executable: boolean; profileDir: boolean; cdpPort: boolean };
   startedByClawbox: boolean;
 }
@@ -44,7 +60,9 @@ export default function BrowserPickers({ onChanged }: { onChanged: () => void })
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   // After a pick: it waits for the next start, and whether this browser is ClawBox's to restart.
-  const [saved, setSaved] = useState<{ restartOffered: boolean } | null>(null);
+  const [saved, setSaved] = useState<{ restartOffered: boolean; port: number | null } | null>(null);
+  // The custom folder as typed; null until the owner touches the field.
+  const [customDraft, setCustomDraft] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -63,7 +81,7 @@ export default function BrowserPickers({ onChanged }: { onChanged: () => void })
 
   useEffect(() => { void load(); }, [load]);
 
-  const pick = async (patch: { executable?: string | null }, key: string) => {
+  const pick = async (patch: { executable?: string | null; profileDir?: string | null }, key: string) => {
     setBusy(key);
     setError(null);
     const result = await saveBrowserSetup(patch);
@@ -72,7 +90,10 @@ export default function BrowserPickers({ onChanged }: { onChanged: () => void })
       setError(browserErrorText(t, result, "browser.settings.saveFailed"));
       return;
     }
-    setSaved({ restartOffered: result.restartOffered === true });
+    // The port a session brought with it: the one its open browser answers on.
+    const port = patch.profileDir && typeof result.cdpPort === "number" && result.cdpPort !== 18800 ? result.cdpPort : null;
+    setSaved({ restartOffered: result.restartOffered === true, port });
+    if (patch.profileDir !== undefined) setCustomDraft(null);
     await load();
     onChanged();
   };
@@ -96,6 +117,11 @@ export default function BrowserPickers({ onChanged }: { onChanged: () => void })
   }
 
   const lockedBrowser = data.locked.executable;
+  const lockedSession = data.locked.profileDir;
+  const sessions = data.sessions ?? [];
+  const custom = sessions.find((x) => x.kind === "custom");
+  const customValue = customDraft ?? custom?.dir ?? "";
+  const inUseSession = sessions.find((x) => x.inUse);
 
   return (
     <div className="space-y-5" data-testid="browser-pickers">
@@ -139,10 +165,113 @@ export default function BrowserPickers({ onChanged }: { onChanged: () => void })
         </div>
       </div>
 
+      {sessions.length > 0 && (
+        <div className={CARD} data-testid="browser-session-picker">
+          <h3 className="text-xs font-semibold text-[var(--text-primary)]">{t("browser.picker.sessionTitle")}</h3>
+          <p className="mt-1 text-[11px] leading-relaxed text-[var(--text-muted)]">{t("browser.picker.sessionHint")}</p>
+          {lockedSession && (
+            <p className="mt-2 text-[11px] leading-relaxed text-amber-400" data-testid="browser-session-locked">
+              {t("browser.picker.locked", { key: "CLAWBOX_BROWSER_PROFILE_DIR" })}
+            </p>
+          )}
+          {!lockedSession && data.locked.cdpPort && (
+            <p className="mt-2 text-[11px] leading-relaxed text-amber-400" data-testid="browser-session-port-locked">
+              {t("browser.picker.portLocked", { key: "CLAWBOX_BROWSER_CDP_PORT" })}
+            </p>
+          )}
+          <div className="mt-3 space-y-2" role="radiogroup" aria-label={t("browser.picker.sessionTitle")}>
+            {sessions.filter((x) => x.kind !== "custom").map((x) => {
+              const id = x.path ?? "default";
+              const pickable = x.usable && !lockedSession && busy === null;
+              return (
+                <label key={id} className={`${ROW} ${x.usable && !lockedSession ? "cursor-pointer" : "opacity-60"}`} data-testid={`browser-session-${x.kind === "default" ? "default" : x.name}`}>
+                  <input
+                    type="radio"
+                    name="browser-session"
+                    className="mt-0.5 accent-[var(--coral-bright)]"
+                    checked={x.inUse}
+                    disabled={!pickable}
+                    onChange={() => void pick({ profileDir: x.path }, `session:${id}`)}
+                  />
+                  <span className="min-w-0 flex-1">
+                    <span className="text-xs font-medium text-[var(--text-primary)]">{x.kind === "default" ? t("browser.picker.sessionOwn") : x.name}</span>
+                    {x.kind === "default" && <span className={`${PILL} bg-white/10 text-[var(--text-secondary)]`}>{t("browser.picker.default")}</span>}
+                    {x.inUse && <span className={`${PILL} bg-[var(--coral-bright)]/20 text-[var(--coral-bright)]`}>{t("browser.picker.inUse")}</span>}
+                    <span className="block text-[11px] text-[var(--text-muted)]">
+                      {x.open
+                        ? x.debugPort !== null ? t("browser.picker.sessionOpenDebug", { port: x.debugPort }) : t("browser.picker.sessionOpen")
+                        : t("browser.picker.sessionClosed")}
+                    </span>
+                    <span className="block font-mono text-[11px] text-[var(--text-muted)] truncate" title={x.dir}>{x.dir}</span>
+                    {!x.usable && <span className="block text-[11px] text-amber-400">{t("browser.picker.sessionUnusable")}</span>}
+                  </span>
+                  {busy === `session:${id}` && (
+                    <span className="material-symbols-rounded motion-safe:animate-spin text-[var(--text-muted)]" style={{ fontSize: 16 }} aria-hidden="true">progress_activity</span>
+                  )}
+                </label>
+              );
+            })}
+
+            {/* A folder of the owner's: typed, then saved — never on each keystroke. */}
+            <div className={ROW} data-testid="browser-session-custom">
+              <input
+                type="radio"
+                name="browser-session"
+                aria-label={t("browser.picker.sessionCustom")}
+                className="mt-0.5 accent-[var(--coral-bright)]"
+                checked={!!custom?.inUse}
+                disabled={lockedSession || busy !== null || customValue.trim() === ""}
+                onChange={() => void pick({ profileDir: customValue }, "session:custom")}
+              />
+              <div className="min-w-0 flex-1">
+                <label htmlFor="browser-session-custom-path" className="text-xs font-medium text-[var(--text-primary)]">{t("browser.picker.sessionCustom")}</label>
+                {custom?.inUse && <span className={`${PILL} bg-[var(--coral-bright)]/20 text-[var(--coral-bright)]`}>{t("browser.picker.inUse")}</span>}
+                {custom && (
+                  <span className="block text-[11px] text-[var(--text-muted)]">
+                    {custom.open
+                      ? custom.debugPort !== null ? t("browser.picker.sessionOpenDebug", { port: custom.debugPort }) : t("browser.picker.sessionOpen")
+                      : t("browser.picker.sessionClosed")}
+                  </span>
+                )}
+                <div className="mt-1.5 flex items-center gap-2">
+                  <input
+                    id="browser-session-custom-path"
+                    type="text"
+                    spellCheck={false}
+                    autoComplete="off"
+                    value={customValue}
+                    onChange={(e) => setCustomDraft(e.target.value)}
+                    onKeyDown={(e) => { if (e.key === "Enter" && customValue.trim() !== "") void pick({ profileDir: customValue }, "session:custom"); }}
+                    placeholder="~/.config/my-browser-profile"
+                    disabled={lockedSession}
+                    data-testid="browser-session-custom-path"
+                    className={`flex-1 min-w-0 font-mono text-base sm:text-xs ${FIELD}`}
+                  />
+                  <button
+                    type="button"
+                    className={BTN_SECONDARY}
+                    onClick={() => void pick({ profileDir: customValue }, "session:custom")}
+                    disabled={lockedSession || busy !== null || customValue.trim() === "" || (custom?.inUse && customValue === custom.dir)}
+                    data-testid="browser-session-custom-save"
+                  >
+                    {busy === "session:custom" ? t("browser.settings.saving") : t("browser.picker.sessionCustomSave")}
+                  </button>
+                </div>
+                <p className="mt-1 text-[11px] leading-relaxed text-[var(--text-muted)]">{t("browser.picker.sessionCustomHint")}</p>
+              </div>
+            </div>
+          </div>
+          {inUseSession && inUseSession.kind !== "default" && inUseSession.open && inUseSession.debugPort === null && (
+            <p className="mt-3 text-[11px] leading-relaxed text-amber-400" data-testid="browser-session-open-hint">{t("browser.picker.sessionOpenHint")}</p>
+          )}
+        </div>
+      )}
+
       {saved && (
         <div className={`${CARD} flex items-start justify-between gap-4`} role="status" data-testid="browser-picker-saved">
           <p className="text-[11px] leading-relaxed text-[var(--text-secondary)]">
             {t("browser.picker.appliesNextStart")}
+            {saved.port !== null && <> {t("browser.picker.sessionPortTaken", { port: saved.port })}</>}
           </p>
           {saved.restartOffered && (
             <button type="button" className={BTN_SECONDARY} onClick={() => void restart()} disabled={busy !== null} data-testid="browser-picker-restart">

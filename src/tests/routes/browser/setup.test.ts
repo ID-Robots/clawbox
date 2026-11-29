@@ -15,6 +15,8 @@ vi.mock("@/lib/same-origin", () => ({ isSameOriginRequest: vi.fn(() => true) }))
 
 const store = new Map<string, unknown>();
 vi.mock("@/lib/config-store", () => ({
+  // file-guard.ts (the profile pick's secret-folder check) reads it at import.
+  DATA_DIR: "/nonexistent/clawbox/data",
   get: vi.fn(async (key: string) => store.get(key)),
   set: vi.fn(async (key: string, value: unknown) => {
     if (value === undefined) store.delete(key);
@@ -42,7 +44,14 @@ const CHOICES = [
   { path: "/opt/google/chrome/chrome", label: "Google Chrome", binary: "/opt/google/chrome/chrome", version: "Google Chrome 158", usable: true, branded: true, inUse: false },
   { path: "/snap/bin/chromium", label: "Chromium", binary: "/snap/bin/chromium", version: null, usable: false, reason: "snap", branded: false, inUse: false },
 ];
-vi.mock("@/lib/browser-choices", () => ({ listBrowserChoices: vi.fn(async () => CHOICES) }));
+// …and the sessions: one Chrome profile open with remote debugging on 9222.
+const SESSIONS = [{ path: null, dir: "/x/.config/clawbox-browser", name: "clawbox-browser", kind: "default", usable: true, open: false, debugPort: null, inUse: true }];
+const profileState = { value: { open: false, debugPort: null as number | null } };
+vi.mock("@/lib/browser-choices", () => ({
+  listBrowserChoices: vi.fn(async () => CHOICES),
+  listBrowserSessions: vi.fn(async () => SESSIONS),
+  inspectProfile: vi.fn(async () => profileState.value),
+}));
 
 // `systemctl is-active clawbox-browser.service`: whether ClawBox's unit runs the browser.
 const unitActive = { value: false };
@@ -212,5 +221,70 @@ describe("/setup-api/browser/setup — which browser (Settings → Browser)", ()
     vi.mocked(hasPersonSession).mockResolvedValue(false);
     expect((await post({ executable: null })).status).toBe(403);
     expect(writeFile).not.toHaveBeenCalled();
+  });
+});
+
+describe("/setup-api/browser/setup — which session (Settings → Browser)", () => {
+  beforeEach(() => {
+    store.clear();
+    writeFile.mockClear();
+    unitActive.value = false;
+    profileState.value = { open: false, debugPort: null };
+    vi.unstubAllEnvs();
+    vi.mocked(hasPersonSession).mockResolvedValue(true);
+    vi.mocked(isSameOriginRequest).mockReturnValue(true);
+  });
+  const written = () => String(writeFile.mock.calls.at(-1)?.[1] ?? "");
+  const line = (key: string) => written().split("\n").filter((l) => l.startsWith(`${key}=`));
+
+  it("lists the sessions and the port in use beside the browsers", async () => {
+    const { GET } = await import("@/app/setup-api/browser/setup/route");
+    const body = await (await GET(new Request("http://localhost/setup-api/browser/setup"))).json();
+    expect(body.sessions).toEqual(SESSIONS);
+    expect(body.cdpPort).toBe(18800);
+  });
+
+  it("takes the port of a profile that is open with remote debugging, so Open focuses that browser", async () => {
+    profileState.value = { open: true, debugPort: 9222 };
+    const res = await post({ profileDir: "/srv/profiles/google-chrome" });
+    expect(res.status).toBe(200);
+    expect((await res.json()).cdpPort).toBe(9222);
+    expect(line("CLAWBOX_BROWSER_PROFILE_DIR")).toEqual(["CLAWBOX_BROWSER_PROFILE_DIR='/srv/profiles/google-chrome'"]);
+    expect(line("CLAWBOX_BROWSER_CDP_PORT")).toEqual(["CLAWBOX_BROWSER_CDP_PORT='9222'"]);
+  });
+
+  it("puts the port back to the default for a profile that is closed, or open without remote debugging", async () => {
+    for (const state of [{ open: false, debugPort: null }, { open: true, debugPort: null }]) {
+      profileState.value = state;
+      await post({ profileDir: "/srv/profiles/chromium/" });
+      expect(line("CLAWBOX_BROWSER_PROFILE_DIR")).toEqual(["CLAWBOX_BROWSER_PROFILE_DIR='/srv/profiles/chromium'"]);
+      expect(line("CLAWBOX_BROWSER_CDP_PORT")).toEqual([]);
+    }
+  });
+
+  it("puts ClawBox's own profile back by removing both keys", async () => {
+    await post({ profileDir: null });
+    expect(line("CLAWBOX_BROWSER_PROFILE_DIR")).toEqual([]);
+    expect(line("CLAWBOX_BROWSER_CDP_PORT")).toEqual([]);
+  });
+
+  it("refuses a folder the launch rules refuse, and one that holds the box's secrets", async () => {
+    for (const profileDir of ["relative/dir", "/srv/My Profile", "/srv/a/../b", "/srv/x/.ssh/profile", "/srv/x/.clawbox-vault/p", 42]) {
+      const res = await post({ profileDir });
+      expect(res.status, String(profileDir)).toBe(400);
+      expect(["bad_profile", "bad_body"]).toContain((await res.json()).code);
+    }
+    expect(writeFile).not.toHaveBeenCalled();
+  });
+
+  it("refuses to write a profile the environment sets, and leaves a port the environment sets alone", async () => {
+    vi.stubEnv("CLAWBOX_BROWSER_PROFILE_DIR", "/srv/env-profile");
+    expect((await post({ profileDir: "/srv/profiles/chromium" })).status).toBe(409);
+    expect(writeFile).not.toHaveBeenCalled();
+    vi.unstubAllEnvs();
+    vi.stubEnv("CLAWBOX_BROWSER_CDP_PORT", "9333");
+    profileState.value = { open: true, debugPort: 9222 };
+    expect((await post({ profileDir: "/srv/profiles/chromium" })).status).toBe(200);
+    expect(line("CLAWBOX_BROWSER_CDP_PORT")).toEqual([]);
   });
 });

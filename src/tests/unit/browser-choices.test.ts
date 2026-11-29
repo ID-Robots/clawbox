@@ -2,13 +2,16 @@
  * Settings → Browser's list of browsers (src/lib/browser-choices.ts), over
  * stand-in browsers in a temp dir: what is listed, which one is in use, what
  * is shown but cannot be picked (the snap), and branded Google Chrome told
- * apart by what it says it is rather than by its file name.
+ * apart by what it says it is rather than by its file name — and the browser
+ * sessions in ~/.config, which are open now and on which debugging port.
  */
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { spawn, type ChildProcess } from "child_process";
 import fs from "fs";
+import http from "http";
 import os from "os";
 import path from "path";
-import { isBrandedChromeVersion, listBrowserChoices } from "@/lib/browser-choices";
+import { inspectProfile, isBrandedChromeVersion, listBrowserChoices, listBrowserSessions } from "@/lib/browser-choices";
 
 let tmp = "";
 beforeEach(() => {
@@ -90,5 +93,109 @@ describe("isBrandedChromeVersion", () => {
     expect(isBrandedChromeVersion("Google Chrome for Testing 153.0.7000.0")).toBe(false);
     expect(isBrandedChromeVersion("Chromium 146.0.0.0 snap")).toBe(false);
     expect(isBrandedChromeVersion(null)).toBe(false);
+  });
+});
+
+describe.runIf(process.platform === "linux")("listBrowserSessions", () => {
+  const children: ChildProcess[] = [];
+  let server: http.Server | null = null;
+  afterEach(async () => {
+    for (const child of children.splice(0)) child.kill("SIGKILL");
+    await new Promise<void>((r) => (server ? server.close(() => r()) : r()));
+    server = null;
+  });
+
+  /** A Chromium user-data folder under the temp home's ~/.config. */
+  const userData = (rel: string) => {
+    const dir = path.join(tmp, "home", ".config", rel);
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, "Local State"), "{}");
+    return dir;
+  };
+  /** A live process whose executable is named `chrome`, holding `dir`'s lock the way Chromium does. */
+  const openIn = async (dir: string) => {
+    const exe = path.join(tmp, "bin", "chrome");
+    fs.mkdirSync(path.dirname(exe), { recursive: true });
+    if (!fs.existsSync(exe)) fs.copyFileSync(fs.realpathSync("/bin/sleep"), exe);
+    fs.chmodSync(exe, 0o755);
+    const child = spawn(exe, ["30"], { stdio: "ignore" });
+    children.push(child);
+    await new Promise((r) => setTimeout(r, 50));
+    fs.symlinkSync(`${os.hostname()}-${child.pid}`, path.join(dir, "SingletonLock"));
+  };
+  /** A DevTools endpoint that answers, on a port of its own. */
+  const devtools = async () => {
+    server = http.createServer((req, res) => {
+      res.writeHead(req.url === "/json/version" ? 200 : 404, { "Content-Type": "application/json" });
+      res.end("{}");
+    });
+    await new Promise<void>((r) => server!.listen(0, "127.0.0.1", () => r()));
+    return (server!.address() as { port: number }).port;
+  };
+
+  it("lists ClawBox's own profile first and the Chromium folders in ~/.config by name", async () => {
+    const home = path.join(tmp, "home");
+    const own = userData("clawbox-browser");
+    userData("google-chrome");
+    userData("BraveSoftware/Brave-Browser");
+    fs.mkdirSync(path.join(home, ".config", "not-a-browser"), { recursive: true });
+    const list = await listBrowserSessions({ configured: own, home });
+    expect(list.map((x) => [x.kind, x.name, x.path === null, x.inUse])).toEqual([
+      ["default", "clawbox-browser", true, true],
+      ["found", "BraveSoftware/Brave-Browser", false, false],
+      ["found", "google-chrome", false, false],
+    ]);
+    expect(list.every((x) => !x.open && x.debugPort === null)).toBe(true);
+  });
+
+  it("shows a folder whose path the launch rules refuse, but not as one to pick", async () => {
+    const home = path.join(tmp, "home");
+    userData("My Browser");
+    const list = await listBrowserSessions({ configured: path.join(home, ".config", "clawbox-browser"), home });
+    expect(list.find((x) => x.name === "My Browser")?.usable).toBe(false);
+  });
+
+  it("says which one is open now, and takes its port only while it is open and answers", async () => {
+    const home = path.join(tmp, "home");
+    const chrome = userData("google-chrome");
+    const port = await devtools();
+    fs.writeFileSync(path.join(chrome, "DevToolsActivePort"), `${port}\n/devtools/browser/x\n`);
+    // Closed: the port file a browser left behind says nothing.
+    expect(await inspectProfile(chrome)).toEqual({ open: false, debugPort: null });
+    await openIn(chrome);
+    const list = await listBrowserSessions({ configured: chrome, home });
+    expect(list.find((x) => x.name === "google-chrome")).toMatchObject({ open: true, debugPort: port, inUse: true });
+  });
+
+  it("takes the port from the browser's own command line when it was started on a fixed one", async () => {
+    // Chrome 158 writes DevToolsActivePort only for --remote-debugging-port=0.
+    const chrome = userData("google-chrome");
+    const port = await devtools();
+    const exe = path.join(tmp, "bin2", "chrome");
+    fs.mkdirSync(path.dirname(exe), { recursive: true });
+    fs.copyFileSync(fs.realpathSync("/bin/bash"), exe);
+    fs.chmodSync(exe, 0o755);
+    // `; :` keeps bash from exec-ing sleep, so this process stays the "browser".
+    const child = spawn(exe, ["-c", "sleep 30; :", "chrome", `--remote-debugging-port=${port}`, `--user-data-dir=${chrome}`], { stdio: "ignore" });
+    children.push(child);
+    await new Promise((r) => setTimeout(r, 100));
+    fs.symlinkSync(`${os.hostname()}-${child.pid}`, path.join(chrome, "SingletonLock"));
+    expect(await inspectProfile(chrome)).toEqual({ open: true, debugPort: port });
+  });
+
+  it("does not take a lock left by a browser that is gone", async () => {
+    const chrome = userData("chromium");
+    const child = spawn("true", [], { stdio: "ignore" });
+    await new Promise((r) => child.once("exit", r));
+    fs.symlinkSync(`${os.hostname()}-${child.pid}`, path.join(chrome, "SingletonLock"));
+    expect((await inspectProfile(chrome)).open).toBe(false);
+  });
+
+  it("lists a configured folder outside ~/.config as the custom one in use", async () => {
+    const home = path.join(tmp, "home");
+    const mine = path.join(tmp, "elsewhere", "profile");
+    const list = await listBrowserSessions({ configured: mine, home });
+    expect(list.at(-1)).toMatchObject({ kind: "custom", dir: mine, path: mine, inUse: true, usable: true });
+    expect(list[0]).toMatchObject({ kind: "default", inUse: false });
   });
 });

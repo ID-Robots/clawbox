@@ -24,6 +24,12 @@ const CHOICES: BrowserChoicesView = {
     { path: "/opt/google/chrome/chrome", label: "Google Chrome", binary: "/opt/google/chrome/chrome", version: "Google Chrome 158", usable: true, branded: true, inUse: false },
     { path: "/snap/bin/chromium", label: "Chromium", binary: "/snap/bin/chromium", version: null, usable: false, reason: "snap", branded: false, inUse: false },
   ],
+  sessions: [
+    { path: null, dir: "/h/.config/clawbox-browser", name: "clawbox-browser", kind: "default", usable: true, open: true, debugPort: 18800, inUse: true },
+    { path: "/h/.config/google-chrome", dir: "/h/.config/google-chrome", name: "google-chrome", kind: "found", usable: true, open: true, debugPort: 9222, inUse: false },
+    { path: "/h/.config/chromium", dir: "/h/.config/chromium", name: "chromium", kind: "found", usable: true, open: true, debugPort: null, inUse: false },
+  ],
+  cdpPort: 18800,
   locked: { executable: false, profileDir: false, cdpPort: false },
   startedByClawbox: true,
 };
@@ -87,5 +93,46 @@ describe("BrowserPickers", () => {
     render(<BrowserPickers onChanged={() => {}} />);
     expect(await screen.findByTestId("browser-picker-locked")).toHaveTextContent("browser.picker.locked:CLAWBOX_BROWSER_EXECUTABLE");
     expect(screen.getByTestId("browser-choice-/opt/google/chrome/chrome").querySelector("input")).toBeDisabled();
+  });
+
+  it("lists the sessions with what is open now and on which port, and posts the one picked", async () => {
+    const fetchMock = stub(CHOICES, { restartOffered: false, cdpPort: 9222 });
+    render(<BrowserPickers onChanged={() => {}} />);
+    const chrome = await screen.findByTestId("browser-session-google-chrome");
+    expect(chrome).toHaveTextContent("browser.picker.sessionOpenDebug");
+    expect(screen.getByTestId("browser-session-chromium")).toHaveTextContent("browser.picker.sessionOpen");
+    expect(screen.getByTestId("browser-session-default").querySelector("input")).toBeChecked();
+    fireEvent.click(chrome.querySelector("input")!);
+    await screen.findByTestId("browser-picker-saved");
+    expect(posts(fetchMock, "/setup-api/browser/setup")).toEqual([{ profileDir: "/h/.config/google-chrome" }]);
+    // It brought its port along: said, so the owner knows Open will find it.
+    expect(screen.getByTestId("browser-picker-saved")).toHaveTextContent("browser.picker.sessionPortTaken");
+  });
+
+  it("takes a folder of the owner's only when they save it", async () => {
+    const fetchMock = stub(CHOICES);
+    render(<BrowserPickers onChanged={() => {}} />);
+    const field = await screen.findByTestId("browser-session-custom-path");
+    fireEvent.change(field, { target: { value: "~/.config/my-profile" } });
+    expect(posts(fetchMock, "/setup-api/browser/setup")).toEqual([]);
+    fireEvent.click(screen.getByTestId("browser-session-custom-save"));
+    await waitFor(() => expect(posts(fetchMock, "/setup-api/browser/setup")).toEqual([{ profileDir: "~/.config/my-profile" }]));
+  });
+
+  it("says why Open cannot use a profile that is open without remote debugging", async () => {
+    stub({
+      ...CHOICES,
+      sessions: CHOICES.sessions!.map((x) => ({ ...x, inUse: x.name === "chromium" })),
+    });
+    render(<BrowserPickers onChanged={() => {}} />);
+    expect(await screen.findByTestId("browser-session-open-hint")).toHaveTextContent("browser.picker.sessionOpenHint");
+  });
+
+  it("shows the session locked when the environment sets the profile", async () => {
+    stub({ ...CHOICES, locked: { executable: false, profileDir: true, cdpPort: false } });
+    render(<BrowserPickers onChanged={() => {}} />);
+    expect(await screen.findByTestId("browser-session-locked")).toHaveTextContent("CLAWBOX_BROWSER_PROFILE_DIR");
+    expect(screen.getByTestId("browser-session-google-chrome").querySelector("input")).toBeDisabled();
+    expect(screen.getByTestId("browser-session-custom-path")).toBeDisabled();
   });
 });

@@ -17,8 +17,19 @@ import {
   writeBrowserLaunchEnv,
   type BrowserChoiceKey,
 } from "@/lib/browser-setup";
-import { listBrowserChoices } from "@/lib/browser-choices";
-import { BROWSER_UNIT, EXECUTABLE_KEY, environmentLocks, readDesktopBrowserConfig } from "@/lib/desktop-browser-config";
+import { inspectProfile, listBrowserChoices, listBrowserSessions } from "@/lib/browser-choices";
+import {
+  BROWSER_UNIT,
+  CDP_PORT_KEY,
+  DEFAULT_CDP_PORT,
+  EXECUTABLE_KEY,
+  PROFILE_DIR_KEY,
+  defaultProfileDir,
+  environmentLocks,
+  normalizeProfileDir,
+  readDesktopBrowserConfig,
+} from "@/lib/desktop-browser-config";
+import { isProtectedContainer, isProtectedFilePath } from "@/lib/file-guard";
 
 const exec = promisify(execFile);
 
@@ -37,9 +48,10 @@ async function unitBrowserRunning(): Promise<boolean> {
 }
 
 /**
- * GET → what Settings → Browser lists: the browsers on this box (which one is
- * in use), which keys the environment locks, and whether the running browser
- * is one ClawBox started (the only one it offers to restart).
+ * GET → what Settings → Browser lists: the browsers on this box and the
+ * browser sessions in ~/.config (which ones are in use, which are open now and
+ * on what debugging port), which keys the environment locks, and whether the
+ * running browser is one ClawBox started (the only one it offers to restart).
  *
  * Owner only, like the POST: it names the owner's browsers and folders, and
  * none of it is the agent's to read through its bearer.
@@ -53,12 +65,13 @@ export async function GET(request: Request) {
   }
   try {
     const config = await readDesktopBrowserConfig();
-    const [browsers, startedByClawbox] = await Promise.all([
+    const [browsers, sessions, startedByClawbox] = await Promise.all([
       listBrowserChoices({ configured: config.executable }),
+      listBrowserSessions({ configured: config.profileDir }),
       unitBrowserRunning(),
     ]);
     return NextResponse.json(
-      { browsers, locked: environmentLocks(), startedByClawbox },
+      { browsers, sessions, cdpPort: config.cdpPort, locked: environmentLocks(), startedByClawbox },
       { headers: { "Cache-Control": "no-store" } },
     );
   } catch (err) {
@@ -77,8 +90,8 @@ export async function GET(request: Request) {
  * `ui_open_app("browser")` is a tool call, and a tool that could also turn the
  * switch back on would make the owner's "no" temporary.
  *
- * POST { setupComplete?, autoOpen?, startUrl?, executable? } → { setupComplete, autoOpen, startUrl }
- * (plus `appliesOnNextStart` and `restartOffered` when the browser pick changed).
+ * POST { setupComplete?, autoOpen?, startUrl?, executable?, profileDir? } → { setupComplete, autoOpen, startUrl }
+ * (plus `appliesOnNextStart`, `restartOffered` and `cdpPort` when the browser or session pick changed).
  */
 export async function POST(request: Request) {
   if (!(await hasPersonSession(request))) {
@@ -109,7 +122,7 @@ export async function POST(request: Request) {
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
     return NextResponse.json({ error: "Invalid request body", code: "bad_body" }, { status: 400 });
   }
-  const body = parsed as { setupComplete?: unknown; autoOpen?: unknown; startUrl?: unknown; executable?: unknown };
+  const body = parsed as { setupComplete?: unknown; autoOpen?: unknown; startUrl?: unknown; executable?: unknown; profileDir?: unknown };
 
   // Which browser: null is ClawBox's own Chromium (the key removed), anything
   // else must be one of the browsers this box lists — never a path a request
@@ -139,6 +152,43 @@ export async function POST(request: Request) {
       }
     }
     choice[EXECUTABLE_KEY] = body.executable;
+  }
+
+  // Which session: null (or ClawBox's own folder) is ClawBox's own profile,
+  // the key removed; anything else is an absolute folder by the launch rules
+  // (desktop-browser-config.ts, the same in bash) — and not a secret store or
+  // a folder holding one, which a browser would write its profile into. A
+  // session open right now with remote debugging brings its port along, so
+  // Open finds and focuses that browser instead of starting a second one on
+  // its profile; any other pick puts the port back to the default.
+  let takenPort: number | null = null;
+  if (body.profileDir !== undefined) {
+    if (body.profileDir !== null && typeof body.profileDir !== "string") {
+      return NextResponse.json({ error: "Expected profileDir to be a folder or null.", code: "bad_body" }, { status: 400 });
+    }
+    const locks = environmentLocks();
+    if (locks.profileDir) {
+      return NextResponse.json(
+        { error: `${PROFILE_DIR_KEY} is set in the environment, which wins over Settings. Change it there.`, code: "locked" },
+        { status: 409 },
+      );
+    }
+    let dir: string | null = null;
+    if (body.profileDir !== null && body.profileDir.trim() !== "") {
+      dir = normalizeProfileDir(body.profileDir);
+      if (!dir || isProtectedFilePath(dir) || isProtectedContainer(dir)) {
+        return NextResponse.json(
+          { error: "The browser profile has to be an absolute folder without spaces or quotes, and not one that holds this box's secrets.", code: "bad_profile" },
+          { status: 400 },
+        );
+      }
+      if (dir === defaultProfileDir()) dir = null;
+    }
+    choice[PROFILE_DIR_KEY] = dir;
+    if (!locks.cdpPort) {
+      takenPort = dir ? (await inspectProfile(dir)).debugPort : null;
+      choice[CDP_PORT_KEY] = takenPort !== null && takenPort !== DEFAULT_CDP_PORT ? String(takenPort) : null;
+    }
   }
 
   if (body.setupComplete !== undefined && typeof body.setupComplete !== "boolean") {
@@ -185,7 +235,7 @@ export async function POST(request: Request) {
         setupComplete: await readBrowserSetupFlag(),
         autoOpen: await getBrowserAutoOpen(),
         startUrl: await getBrowserStartUrl(),
-        ...(changedBrowser ? { appliesOnNextStart: true, restartOffered: await unitBrowserRunning() } : {}),
+        ...(changedBrowser ? { appliesOnNextStart: true, restartOffered: await unitBrowserRunning(), cdpPort: takenPort ?? (await readDesktopBrowserConfig()).cdpPort } : {}),
       },
       { headers: { "Cache-Control": "no-store" } },
     );
