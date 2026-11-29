@@ -834,7 +834,9 @@ function ChromeDesktopInner() {
   const desktopChrome = useDesktopChrome(boxApis);
   // Read by the notice-ring poll, whose handler outlives a render.
   const desktopChromeRef = useRef(desktopChrome);
-  desktopChromeRef.current = desktopChrome;
+  useLayoutEffect(() => {
+    desktopChromeRef.current = desktopChrome;
+  }, [desktopChrome]);
   // A stable callback on its own, so the shelf's click handler can depend on
   // it rather than on the whole `kiosk` object, a new one every render.
   const activateKioskTab = kiosk.activate;
