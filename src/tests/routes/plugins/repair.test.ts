@@ -460,7 +460,7 @@ describe("plugins/repair — a row an older core left (TASK-1088)", () => {
     // `@openclaw/codex@2026.9.3` on a 2026.9.4 runtime is the version skew the
     // pin exists to prevent, in the other direction.
     expect(execCalls[0]).toEqual([
-      "plugins", "install", "@openclaw/codex@2026.9.4", "--force", "--accept-capabilities",
+      "plugins", "install", "npm:@openclaw/codex@2026.9.4", "--force", "--accept-capabilities",
     ]);
   });
 
@@ -482,7 +482,7 @@ describe("plugins/repair — a row an older core left (TASK-1088)", () => {
     expect(r.status).toBe(200);
     expect(execCalls).toEqual([
       ["plugins", "enable", "codex", "--accept-capabilities"],
-      ["plugins", "install", "@openclaw/codex@2026.9.4", "--force", "--accept-capabilities"],
+      ["plugins", "install", "npm:@openclaw/codex@2026.9.4", "--force", "--accept-capabilities"],
       ["plugins", "inspect", "codex", "--runtime", "--json"],
     ]);
     expect(clearUnlessRefiled).toHaveBeenCalledWith("codex", 1);

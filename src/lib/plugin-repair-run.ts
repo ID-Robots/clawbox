@@ -51,7 +51,10 @@ export const CORE_PINNED_PLUGIN_PACKAGES: readonly string[] = [
   "@openclaw/whatsapp",
 ];
 
-const PINNED_SPEC_RE = /^(@openclaw\/[a-z0-9][a-z0-9._-]*)@(\d{4}\.\d+\.\d+)((?:[-+][0-9A-Za-z.-]+)?)$/;
+// `npm:` optional: the boot script names the registry for codex. A rebased spec
+// always names npm: a bare `@openclaw/<pkg>@<v>` resolves on ClawHub only, and
+// ClawHub lacks some releases npm has (no 2026.11.12 plugin build at all).
+const PINNED_SPEC_RE = /^(npm:)?(@openclaw\/[a-z0-9][a-z0-9._-]*)@(\d{4}\.\d+\.\d+)((?:[-+][0-9A-Za-z.-]+)?)$/;
 
 /**
  * The row's spec, moved onto the core that is on the box now.
@@ -71,9 +74,9 @@ export function rebaseCorePinnedSpec(spec: string, release: string | null): stri
   const trimmed = spec.trim();
   if (!release) return trimmed;
   const match = PINNED_SPEC_RE.exec(trimmed);
-  if (!match || !CORE_PINNED_PLUGIN_PACKAGES.includes(match[1])) return trimmed;
-  if (match[2] === release) return trimmed;
-  return `${match[1]}@${release}`;
+  if (!match || !CORE_PINNED_PLUGIN_PACKAGES.includes(match[2])) return trimmed;
+  if (match[3] === release) return trimmed;
+  return `npm:${match[2]}@${release}`;
 }
 
 /**

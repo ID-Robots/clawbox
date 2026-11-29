@@ -7906,8 +7906,10 @@ if [ "$CODEX_NEEDS_INSTALL" = "1" ]; then
   echo "  Installing/repairing @openclaw/codex runtime plugin ($CODEX_INSTALL_REASON)…"
   # Pin to the core target via the full scoped npm spec; fall back to the
   # bare alias only when the pin is unknown, so a needed repair still happens.
+  # `npm:` names the registry: the core resolves a bare `@openclaw/codex@<v>` on
+  # ClawHub only, which has no 2026.11.12 build while npm does.
   CODEX_SPEC="codex"
-  [ -n "$OPENCLAW_TARGET" ] && CODEX_SPEC="@openclaw/codex@$OPENCLAW_TARGET"
+  [ -n "$OPENCLAW_TARGET" ] && CODEX_SPEC="npm:@openclaw/codex@$OPENCLAW_TARGET"
   CODEX_CAPABILITY_ARGS=()
   if [ "$CLAWBOX_OPENCLAW_V2" = "1" ]; then
     CODEX_CAPABILITY_ARGS=(--accept-capabilities)
@@ -7994,7 +7996,7 @@ elif [ "$CLAWBOX_OPENCLAW_V2" = "1" ] && [ "$CODEX_SHOULD_LOAD" = "1" ]; then
     # to `CLAWBOX_OPENCLAW_EFFECTIVE`, which is why it does not share the
     # channel plugins' spec builder.
     CODEX_CONSENT_SPEC=""
-    [ -n "${OPENCLAW_TARGET:-}" ] && CODEX_CONSENT_SPEC="@openclaw/codex@$OPENCLAW_TARGET"
+    [ -n "${OPENCLAW_TARGET:-}" ] && CODEX_CONSENT_SPEC="npm:@openclaw/codex@$OPENCLAW_TARGET"
     clawbox_plugin_boot_without codex consent \
       "The ChatGPT (Codex) plugin is installed but its capabilities could not be accepted, so the gateway would refuse to start with it enabled.$(clawbox_plugin_cli_cause "openclaw plugins enable" "${CODEX_CONSENT_RC:-}" "${CODEX_CONSENT_OUT:-}")" \
       "$CODEX_CONSENT_SPEC"

@@ -315,7 +315,7 @@ export function describeRefresh(lines: readonly JournalLine[]): string {
     }
   }
   const count = (outcome: string) => rows.filter((row) => row.outcome === outcome).length;
-  const codex = rows.find((row) => row.text.startsWith("@openclaw/codex@"));
+  const codex = rows.find((row) => /^(npm:)?@openclaw\/codex@/.test(row.text));
   const codexSaid = !codex ? "no row"
     : codex.outcome === "left" ? `left: ${codex.text}`
       : codex.outcome === "attempted" ? `attempted, no outcome printed: ${codex.text}`

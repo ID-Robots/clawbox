@@ -9024,9 +9024,12 @@ print("ok")
       [ -z "$plugin" ] && continue
       # Pin @openclaw/* plugins to the core target; others reinstall by id
       # (they version independently). $TARGET is the same pin the core used.
+      # From npm, named with `npm:`: the core resolves a bare `@openclaw/<pkg>@<v>`
+      # on ClawHub only, and ClawHub does not carry every release npm does (no
+      # 2026.11.12 plugin build at all, while npm has the whole cohort).
       local spec="$plugin"
       case "$pkg" in
-        @openclaw/*) spec="$pkg@$TARGET" ;;
+        @openclaw/*) spec="npm:$pkg@$TARGET" ;;
       esac
       # Matched on the NORMALISED id: the registry can key a plugin as
       # `openclaw-discord` or `@openclaw/discord`. Hoisted above the refresh so
@@ -9044,7 +9047,7 @@ print("ok")
       # the bare id, which is the caller's own plugin and its owner's business.
       if [ "$spec" = "$plugin" ] && [ -n "$TARGET" ]; then
         case "$PLUGIN_KEY" in
-          codex|discord|whatsapp) spec="@openclaw/$PLUGIN_KEY@$TARGET" ;;
+          codex|discord|whatsapp) spec="npm:@openclaw/$PLUGIN_KEY@$TARGET" ;;
         esac
       fi
       echo "    - $spec"

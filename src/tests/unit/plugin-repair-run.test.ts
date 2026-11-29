@@ -8,9 +8,13 @@ import { CORE_PINNED_PLUGIN_PACKAGES, cliFailureCause, rebaseCorePinnedSpec } fr
 
 describe("rebaseCorePinnedSpec — a row that outlived the core it was written against", () => {
   it("moves ClawBox's own core-pinned packages onto the core on the box", () => {
-    expect(rebaseCorePinnedSpec("@openclaw/codex@2026.9.3", "2026.9.4")).toBe("@openclaw/codex@2026.9.4");
-    expect(rebaseCorePinnedSpec("@openclaw/discord@2026.8.1", "2026.9.4")).toBe("@openclaw/discord@2026.9.4");
-    expect(rebaseCorePinnedSpec("@openclaw/whatsapp@2026.9.3-2", "2026.9.4")).toBe("@openclaw/whatsapp@2026.9.4");
+    expect(rebaseCorePinnedSpec("@openclaw/codex@2026.9.3", "2026.9.4")).toBe("npm:@openclaw/codex@2026.9.4");
+    expect(rebaseCorePinnedSpec("@openclaw/discord@2026.8.1", "2026.9.4")).toBe("npm:@openclaw/discord@2026.9.4");
+    expect(rebaseCorePinnedSpec("@openclaw/whatsapp@2026.9.3-2", "2026.9.4")).toBe("npm:@openclaw/whatsapp@2026.9.4");
+    // A spec the boot script wrote with the registry named is moved the same way,
+    // and a rebased one always names npm: ClawHub lacks some releases npm has.
+    expect(rebaseCorePinnedSpec("npm:@openclaw/codex@2026.11.5", "2026.11.12")).toBe("npm:@openclaw/codex@2026.11.12");
+    expect(rebaseCorePinnedSpec("npm:@openclaw/codex@2026.11.12", "2026.11.12")).toBe("npm:@openclaw/codex@2026.11.12");
   });
 
   it("keeps a republish of the right release exactly as written", () => {
