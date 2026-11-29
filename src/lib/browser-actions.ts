@@ -15,7 +15,8 @@ export type BrowserAction =
   | "enable"
   | "disable"
   | "open-browser"
-  | "close-browser";
+  | "close-browser"
+  | "restart-browser";
 
 export interface BrowserActionResult {
   ok: boolean;
@@ -23,6 +24,8 @@ export interface BrowserActionResult {
   error?: string;
   /** The stable reason, when the route named one. */
   code?: string;
+  /** Settings → Browser: a pick was saved and the running browser is one ClawBox may restart. */
+  restartOffered?: boolean;
 }
 
 /**
@@ -45,6 +48,7 @@ export const ACTION_DEADLINE_MS: Record<BrowserAction, number> = {
   // readiness probes.
   "open-browser": 120_000,
   "close-browser": 120_000,
+  "restart-browser": 150_000,
 };
 
 export async function runBrowserAction(action: BrowserAction): Promise<BrowserActionResult> {
@@ -76,7 +80,7 @@ export const SETUP_DEADLINE_MS = 15_000;
 
 /** The owner's settings, written by the wizard and the settings page alike. */
 export async function saveBrowserSetup(
-  patch: { setupComplete?: boolean; autoOpen?: boolean; startUrl?: string | null },
+  patch: { setupComplete?: boolean; autoOpen?: boolean; startUrl?: string | null; executable?: string | null },
 ): Promise<BrowserActionResult> {
   try {
     const res = await fetch("/setup-api/browser/setup", {
@@ -85,9 +89,9 @@ export async function saveBrowserSetup(
       body: JSON.stringify(patch),
       signal: AbortSignal.timeout(SETUP_DEADLINE_MS),
     });
-    const data = await res.json().catch(() => null) as { error?: string; code?: string } | null;
+    const data = await res.json().catch(() => null) as { error?: string; code?: string; restartOffered?: boolean } | null;
     if (!res.ok) return { ok: false, error: data?.error, code: data?.code };
-    return { ok: true };
+    return { ok: true, ...(typeof data?.restartOffered === "boolean" ? { restartOffered: data.restartOffered } : {}) };
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : undefined, code: "unreachable" };
   }
@@ -122,6 +126,9 @@ export function browserErrorText(
     owner_only: "browser.errorOwnerOnly",
     cross_origin: "browser.errorOwnerOnly",
     bad_start_url: "browser.errorStartUrl",
+    locked: "browser.picker.errorLocked",
+    bad_browser: "browser.picker.errorBadBrowser",
+    restart_not_ours: "browser.picker.restartNotOurs",
   };
   const key = result.code ? keyed[result.code] : undefined;
   if (key) return t(key);

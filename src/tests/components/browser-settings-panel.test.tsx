@@ -22,7 +22,10 @@ const json = (body: unknown) => ({ ok: true, status: 200, json: async () => body
 
 function stubDevice() {
   const fetchMock = vi.fn(async (input?: RequestInfo | URL, init?: RequestInit) => {
-    void input; void init;
+    // The pickers' list (BrowserPickers, tested on its own).
+    if (String(input).includes("/setup-api/browser/setup") && (init?.method ?? "GET") === "GET") {
+      return json({ browsers: [], locked: { executable: false, profileDir: false, cdpPort: false }, startedByClawbox: false });
+    }
     return json({ ok: true, setupComplete: false, autoOpen: true, startUrl: "https://www.google.com" });
   });
   vi.stubGlobal("fetch", fetchMock);
@@ -31,7 +34,7 @@ function stubDevice() {
 
 const setupPosts = (fetchMock: ReturnType<typeof stubDevice>) =>
   fetchMock.mock.calls
-    .filter(([url]) => String(url).includes("/setup-api/browser/setup"))
+    .filter(([url, init]) => String(url).includes("/setup-api/browser/setup") && (init as RequestInit | undefined)?.method === "POST")
     .map(([, init]) => JSON.parse(String((init as RequestInit).body)));
 
 const STATUS: BrowserStatus = {

@@ -36,6 +36,7 @@ import {
   getBrowserSetupComplete,
   getBrowserStartUrl,
   launchEnvBody,
+  launchEnvWithChoice,
   normalizeStartUrl,
   readBrowserSetupFlag,
   setBrowserAutoOpen,
@@ -153,5 +154,36 @@ describe("browser setup state", () => {
     readFile.mockRejectedValue(Object.assign(new Error("EACCES"), { code: "EACCES" }));
     await expect(writeBrowserLaunchEnv("https://example.com/")).resolves.toBeUndefined();
     expect(writeFile).not.toHaveBeenCalled();
+  });
+});
+
+describe("the owner's browser pick in the launch env file (Settings → Browser)", () => {
+  const OWNER = [
+    "# my notes",
+    "CLAWBOX_BROWSER_EXECUTABLE=/usr/bin/old-browser",
+    "CLAWBOX_BROWSER_AGENT_ISOLATED=1",
+    "CLAWBOX_BROWSER_START_URL='https://example.com/'",
+  ].join("\n");
+
+  it("replaces the key it is given and keeps every other line", () => {
+    const body = launchEnvWithChoice(OWNER, { CLAWBOX_BROWSER_EXECUTABLE: "/opt/google/chrome/chrome" }, "https://example.com/");
+    const lines = body.trim().split("\n");
+    expect(lines).toContain("# my notes");
+    expect(lines).toContain("CLAWBOX_BROWSER_AGENT_ISOLATED=1");
+    expect(lines.filter((l) => l.includes("EXECUTABLE=") && !l.startsWith("#"))).toEqual(["CLAWBOX_BROWSER_EXECUTABLE='/opt/google/chrome/chrome'"]);
+    // The start page stays the file's last line, once.
+    expect(lines.at(-1)).toBe("CLAWBOX_BROWSER_START_URL='https://example.com/'");
+    expect(lines.filter((l) => l.startsWith("CLAWBOX_BROWSER_START_URL="))).toHaveLength(1);
+  });
+
+  it("removes the key for the default, so the launch script finds ClawBox's Chromium itself", () => {
+    const body = launchEnvWithChoice(OWNER, { CLAWBOX_BROWSER_EXECUTABLE: null }, "about:blank");
+    expect(body.split("\n").filter((l) => /^\s*(export\s+)?CLAWBOX_BROWSER_EXECUTABLE=/.test(l))).toEqual([]);
+    expect(body).toContain("CLAWBOX_BROWSER_AGENT_ISOLATED=1");
+  });
+
+  it("refuses a value a single-quoted shell assignment cannot hold", () => {
+    expect(() => launchEnvWithChoice("", { CLAWBOX_BROWSER_EXECUTABLE: "/opt/it's/chrome" }, "about:blank")).toThrow();
+    expect(() => launchEnvWithChoice("", { CLAWBOX_BROWSER_PROFILE_DIR: "/a\nCLAWBOX_X=1" }, "about:blank")).toThrow();
   });
 });

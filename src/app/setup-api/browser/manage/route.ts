@@ -20,7 +20,8 @@ import {
 } from "@/lib/process-match";
 import { findPlaywrightChromium } from "@/lib/cdp-probe";
 import { focusRunningBrowser } from "@/lib/browser-clean-start";
-import { cdpEndpoint, readDesktopBrowserConfig, type DesktopBrowserConfig } from "@/lib/desktop-browser-config";
+import { BROWSER_UNIT, cdpEndpoint, readDesktopBrowserConfig, type DesktopBrowserConfig } from "@/lib/desktop-browser-config";
+import { hasPersonSession } from "@/lib/owner-session";
 import { cleanBrowserLocks } from "@/lib/shared-browser-runtime";
 import { PROFILE_MIGRATION_KEY, type ProfileMigrationRecord } from "@/lib/shared-browser";
 import { get as configGet } from "@/lib/config-store";
@@ -690,6 +691,35 @@ export async function POST(req: Request) {
         await new Promise(r => setTimeout(r, 1000));
         await cleanBrowserLocks(desktop);
         return NextResponse.json({ ok: true });
+      }
+
+      case "restart-browser": {
+        // Settings → Browser's "Restart now", after the owner picked another
+        // browser or profile: the pick applies at the next start. OWNER ONLY —
+        // it ends whatever the assistant is doing in the browser — and only
+        // for a browser ClawBox's unit started: stopping the unit stops its
+        // own cgroup and nothing else, so a browser the owner opened
+        // themselves is never closed by this.
+        if (!(await hasPersonSession(req))) {
+          return NextResponse.json({ error: "Restarting the browser needs a signed-in browser session.", code: "owner_only" }, { status: 403 });
+        }
+        const unitRunning = await exec("systemctl", ["is-active", "--quiet", BROWSER_UNIT], { timeout: 5000 }).then(() => true, () => false);
+        if (!unitRunning) {
+          return NextResponse.json(
+            { error: "The browser running now was not started by ClawBox, so ClawBox leaves it open. Your choice applies the next time it starts.", code: "restart_not_ours" },
+            { status: 409 },
+          );
+        }
+        try {
+          await exec("/usr/bin/sudo", ["/usr/bin/systemctl", "stop", "clawbox-browser.service"], { timeout: 30000 });
+        } catch (err) {
+          console.warn("[browser] systemctl stop clawbox-browser.service failed:", err);
+          return NextResponse.json({ error: "Could not stop the browser to restart it." }, { status: 500 });
+        }
+        // Then exactly what Open does, on the configuration as it is now.
+        const headers = new Headers(req.headers);
+        headers.delete("content-length");
+        return POST(new Request(req.url, { method: "POST", headers, body: JSON.stringify({ action: "open-browser" }) }));
       }
 
       default:

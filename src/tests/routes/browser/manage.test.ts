@@ -25,6 +25,9 @@ vi.mock("fs/promises", () => ({
   },
 }));
 
+// Restart is the owner's (Settings → Browser); a signed-in person unless a test says otherwise.
+vi.mock("@/lib/owner-session", () => ({ hasPersonSession: vi.fn(async () => true) }));
+
 vi.mock("@/lib/openclaw-config", () => ({
   readConfig: vi.fn().mockResolvedValue({ tools: { profile: "full" } }),
   findOpenclawBin: vi.fn().mockReturnValue("/usr/local/bin/openclaw"),
@@ -64,6 +67,7 @@ import { openclawIsAbsent, readConfig, restartGateway, runOpenclawConfigSet } fr
 import { sqliteGet, sqliteSet } from "@/lib/sqlite-store";
 import { findPlaywrightChromium } from "@/lib/cdp-probe";
 import { focusRunningBrowser } from "@/lib/browser-clean-start";
+import { hasPersonSession } from "@/lib/owner-session";
 import fs from "fs/promises";
 import path from "path";
 import { promisify } from "util";
@@ -93,6 +97,7 @@ describe("/setup-api/browser/manage", () => {
     vi.mocked(fs.writeFile).mockResolvedValue(undefined);
     vi.mocked(findPlaywrightChromium).mockReturnValue(null);
     vi.mocked(focusRunningBrowser).mockResolvedValue("focused");
+    vi.mocked(hasPersonSession).mockResolvedValue(true);
     mockFetch.mockRejectedValue(new Error("connection refused"));
     mockExec = vi.fn();
     vi.mocked(promisify).mockReturnValue(mockExec as never);
@@ -459,6 +464,48 @@ describe("/setup-api/browser/manage", () => {
       expect(startCall).toBeGreaterThanOrEqual(0);
       expect(vi.mocked(fs.writeFile).mock.invocationCallOrder[0])
         .toBeLessThan(mockExec.mock.invocationCallOrder[startCall]);
+    });
+
+    describe("restart-browser (Settings → Browser, after a pick)", () => {
+      const restart = () => POST(new Request("http://localhost/setup-api/browser/manage", {
+        method: "POST",
+        body: JSON.stringify({ action: "restart-browser" }),
+      }));
+      const ran = (needle: string) => mockExec.mock.calls.filter((call: unknown[]) => Array.isArray(call[1]) && (call[1] as string[]).includes(needle));
+
+      it("is the owner's: the agent's bearer cannot restart the browser it is using", async () => {
+        vi.mocked(hasPersonSession).mockResolvedValue(false);
+        const res = await restart();
+        expect(res.status).toBe(403);
+        expect((await res.json()).code).toBe("owner_only");
+        expect(ran("stop")).toHaveLength(0);
+      });
+
+      it("leaves a browser ClawBox's unit did not start alone", async () => {
+        // systemctl is-active: inactive.
+        mockExec.mockRejectedValue(new Error("inactive"));
+        const res = await restart();
+        expect(res.status).toBe(409);
+        expect((await res.json()).code).toBe("restart_not_ours");
+        expect(ran("stop")).toHaveLength(0);
+      });
+
+      it("stops the unit's browser and then opens the way Open does, on the new pick", async () => {
+        vi.mocked(findPlaywrightChromium).mockReturnValue("/home/clawbox/.cache/ms-playwright/chromium-1180/chrome-linux/chrome");
+        mockExec.mockResolvedValue({ stdout: "Chromium 146", stderr: "" });
+        let probes = 0;
+        mockFetch.mockImplementation(async () => {
+          probes += 1;
+          if (probes === 1) throw new Error("connection refused");
+          return { ok: true, json: async () => ({ Browser: "Chrome/146" }) } as never;
+        });
+        const res = await restart();
+        expect((await res.json()).cdpReady).toBe(true);
+        const stop = mockExec.mock.calls.findIndex((call: unknown[]) => JSON.stringify(call[1]) === JSON.stringify(["/usr/bin/systemctl", "stop", "clawbox-browser.service"]));
+        const start = mockExec.mock.calls.findIndex((call: unknown[]) => JSON.stringify(call[1]) === JSON.stringify(["/usr/bin/systemctl", "start", "clawbox-browser.service"]));
+        expect(stop).toBeGreaterThanOrEqual(0);
+        expect(start).toBeGreaterThan(stop);
+      });
     });
 
     it("handles invalid JSON", async () => {
