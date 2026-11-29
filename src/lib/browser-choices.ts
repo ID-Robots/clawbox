@@ -154,6 +154,27 @@ async function clawboxChromium(home: string): Promise<string | null> {
   return null;
 }
 
+/**
+ * Google Chrome, where install.sh's `google_chrome_installed` looks: the
+ * package's own binary, or google-chrome(-stable) on PATH. Null when absent —
+ * Settings then offers to install it.
+ */
+export async function findGoogleChrome(): Promise<string | null> {
+  if (await isExecutableFile("/opt/google/chrome/chrome")) return "/opt/google/chrome/chrome";
+  return (await onPath(["google-chrome-stable", "google-chrome"]))[0] ?? null;
+}
+
+/**
+ * Whether Google builds Chrome for this box at all, so the button is worth
+ * offering. Google's repository publishes google-chrome-stable for amd64 and
+ * arm64 (its dists/stable/Release, checked 2026-11-29); install.sh asks that
+ * file itself at install time, so a change on Google's side is followed there
+ * and this only decides what Settings shows before the click.
+ */
+export function googleChromeArchSupported(arch: string = process.arch, platform: string = process.platform): boolean {
+  return platform === "linux" && (arch === "x64" || arch === "arm64");
+}
+
 export interface ListBrowsersOptions {
   /** The configured executable (DesktopBrowserConfig.executable). */
   configured: string | null;

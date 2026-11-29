@@ -17,7 +17,7 @@ import {
   writeBrowserLaunchEnv,
   type BrowserChoiceKey,
 } from "@/lib/browser-setup";
-import { inspectProfile, listBrowserChoices, listBrowserSessions } from "@/lib/browser-choices";
+import { findGoogleChrome, googleChromeArchSupported, inspectProfile, listBrowserChoices, listBrowserSessions } from "@/lib/browser-choices";
 import {
   BROWSER_UNIT,
   CDP_PORT_KEY,
@@ -65,13 +65,16 @@ export async function GET(request: Request) {
   }
   try {
     const config = await readDesktopBrowserConfig();
-    const [browsers, sessions, startedByClawbox] = await Promise.all([
+    const [browsers, sessions, startedByClawbox, chromePath] = await Promise.all([
       listBrowserChoices({ configured: config.executable }),
       listBrowserSessions({ configured: config.profileDir }),
       unitBrowserRunning(),
+      findGoogleChrome(),
     ]);
+    // Google Chrome: there, or offered to install where Google builds it.
+    const chrome = { installed: chromePath !== null, archSupported: googleChromeArchSupported(), arch: process.arch };
     return NextResponse.json(
-      { browsers, sessions, cdpPort: config.cdpPort, locked: environmentLocks(), startedByClawbox },
+      { browsers, sessions, cdpPort: config.cdpPort, locked: environmentLocks(), startedByClawbox, chrome },
       { headers: { "Cache-Control": "no-store" } },
     );
   } catch (err) {

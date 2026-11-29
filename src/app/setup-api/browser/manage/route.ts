@@ -22,6 +22,9 @@ import { findPlaywrightChromium } from "@/lib/cdp-probe";
 import { focusRunningBrowser } from "@/lib/browser-clean-start";
 import { BROWSER_UNIT, cdpEndpoint, readDesktopBrowserConfig, type DesktopBrowserConfig } from "@/lib/desktop-browser-config";
 import { hasPersonSession } from "@/lib/owner-session";
+import { findGoogleChrome, googleChromeArchSupported } from "@/lib/browser-choices";
+import { startRootStep } from "@/lib/root-step-runner";
+import { readRootStepJournalTail } from "@/lib/root-step-journal";
 import { cleanBrowserLocks } from "@/lib/shared-browser-runtime";
 import { PROFILE_MIGRATION_KEY, type ProfileMigrationRecord } from "@/lib/shared-browser";
 import { get as configGet } from "@/lib/config-store";
@@ -400,6 +403,48 @@ export async function POST(req: Request) {
         }
 
         return NextResponse.json({ ok: true, chromium });
+      }
+
+      case "install-chrome": {
+        // Settings → Browser → Install Google Chrome: install.sh's (and
+        // install-x64.sh's) own `google_chrome_install` step, started as root
+        // through the one launcher the web server is granted (the step is on
+        // WEB_ROOT_STEPS), waited for like install/run-step waits. OWNER ONLY:
+        // a root install from Google's repository is the person's decision,
+        // and the agent's bearer also reaches this route.
+        if (!(await hasPersonSession(req))) {
+          return NextResponse.json({ error: "Installing Google Chrome needs a signed-in browser session.", code: "owner_only" }, { status: 403 });
+        }
+        const existingChrome = await findGoogleChrome();
+        if (existingChrome) return NextResponse.json({ ok: true, alreadyInstalled: true, path: existingChrome });
+        const noBuild = () => NextResponse.json(
+          { error: `Google publishes no Linux build of Chrome for this box (${process.arch}).`, code: "chrome_no_build" },
+          { status: 400 },
+        );
+        if (!googleChromeArchSupported()) return noBuild();
+        const startedAt = Date.now();
+        const journal = () => readRootStepJournalTail("google_chrome_install", { sinceMs: startedAt, lines: 40, timeoutMs: 10_000 })
+          .then((t) => t.trim(), () => "");
+        try {
+          await startRootStep("google_chrome_install", { timeoutMs: 10 * 60_000 });
+        } catch (err) {
+          const tail = await journal();
+          console.error("[browser/install-chrome] the google_chrome_install step failed:", err instanceof Error ? err.message : err, tail.slice(-2000));
+          return NextResponse.json(
+            { error: err instanceof Error ? err.message : "Google Chrome could not be installed.", code: "chrome_install_failed", journalTail: tail.slice(-2000) },
+            { status: 500 },
+          );
+        }
+        const installed = await findGoogleChrome();
+        if (installed) return NextResponse.json({ ok: true, path: installed });
+        // The step ends cleanly where Google's repository has no build for this
+        // architecture: say that, not "failed".
+        const tail = await journal();
+        if (/publishes no Linux build of Chrome/.test(tail)) return noBuild();
+        return NextResponse.json(
+          { error: "The install finished, but Google Chrome is not on this box.", code: "chrome_install_failed", journalTail: tail.slice(-2000) },
+          { status: 500 },
+        );
       }
 
       case "enable": {

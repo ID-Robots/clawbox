@@ -55,6 +55,13 @@ export const WEB_ROOT_STEPS: readonly string[] = [
   "ffmpeg_install",
   "fix_git_perms",
   "gateway_setup",
+  // Settings → Browser → Install Google Chrome (TASK-2897): Google's own apt
+  // repository, keyring and package, the step every full install of a PC runs.
+  // Started only by /setup-api/browser/manage's owner-only `install-chrome`,
+  // never by install/run-step — so NOT on UI_ROOT_STEPS, like embed_model: a
+  // root install is the person's decision, and the agent's bearer reaches
+  // install/run-step.
+  "google_chrome_install",
   // The owner's harness swap (Settings → Harness, 2026-09-07): OpenClaw ↔
   // Hermes on a provisioned box, started by /setup-api/harness/swap.
   //

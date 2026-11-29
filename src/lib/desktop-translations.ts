@@ -662,6 +662,13 @@ export const desktopTranslations: Record<Locale, Record<string, string>> = {
     "browser.picker.sessionPortTaken": "It is open with remote debugging on port {port}, so ClawBox uses that port and Open brings its window to the front.",
     "browser.picker.portLocked": "The debugging port is set by {key} in the environment, so a session's own port is not used.",
     "browser.picker.errorBadProfile": "The profile has to be an absolute folder without spaces or quotes, and not one that holds this box's secrets.",
+    "browser.picker.chromeMissing": "Google Chrome is not installed",
+    "browser.picker.chromeInstallHint": "Installs Google Chrome from Google's own repository, the way the ClawBox installer does. It takes a few minutes.",
+    "browser.picker.chromeInstall": "Install Google Chrome",
+    "browser.picker.chromeInstalling": "Installing Google Chrome…",
+    "browser.picker.chromeNoBuildArch": "Google publishes no Linux build of Chrome for this box's processor ({arch}).",
+    "browser.picker.chromeNoBuild": "Google publishes no Linux build of Chrome for this box's processor.",
+    "browser.picker.chromeInstallFailed": "Google Chrome could not be installed.",
 
     // === FilesApp ===
     "files.home": "Home",

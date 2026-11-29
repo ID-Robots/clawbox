@@ -1521,9 +1521,10 @@ step_chromium_install() {
 # Google Chrome stable — the real thing, not Chromium — for Monitor Mode's
 # "Google Chrome" desktop icon (src/lib/desktop-chrome.ts). The device
 # installer's twin, kept line for line with install.sh::step_google_chrome_install;
-# read the reasons there, including the architecture check: Google builds Chrome
-# for Linux on amd64 only, and this installer also serves arm64 workstations
-# (DGX Spark). What differs: no test mode, because this installer has none.
+# read the reasons there, including the architecture check: Google's repository
+# says which architectures it builds Chrome for (amd64 and arm64 today), and
+# this installer also serves arm64 workstations (DGX Spark). What differs: no
+# test mode, because this installer has none.
 #
 # From Google's own apt repo, trusted through a keyring of its own under
 # /etc/apt/keyrings that the one source line names with `signed-by`. The
@@ -1548,18 +1549,39 @@ google_chrome_installed() {
     || [ -x /opt/google/chrome/chrome ]
 }
 
+# The architectures Google's repository builds Chrome for, space-separated, from
+# its Release file; fails when the file cannot be fetched. Small and over https
+# only, like the key below.
+GOOGLE_CHROME_RELEASE_URL="https://dl.google.com/linux/chrome/deb/dists/stable/Release"
+google_chrome_repo_arches() {
+  local release
+  release="$(curl -fsSL --proto '=https' --proto-redir '=https' \
+    --connect-timeout 15 --retry 3 --retry-connrefused "$GOOGLE_CHROME_RELEASE_URL")" || return 1
+  printf '%s\n' "$release" | sed -n 's/^Architectures:[[:space:]]*//p'
+}
+
 step_google_chrome_install() {
-  case "$(uname -m)" in
-    x86_64|amd64) ;;
-    *)
-      echo "  Google Chrome has no Linux build for $(uname -m) — skipping (amd64 only)"
-      return 0
-      ;;
-  esac
   if google_chrome_installed; then
     echo "  Google Chrome already installed"
     return 0
   fi
+  local arch arches
+  arch="$(dpkg --print-architecture 2>/dev/null || true)"
+  if [ -z "$arch" ]; then
+    echo "  WARNING: dpkg names no architecture for this box; Google Chrome not installed" >&2
+    return 1
+  fi
+  if ! arches="$(google_chrome_repo_arches)" || [ -z "$arches" ]; then
+    echo "  WARNING: could not read which architectures Google's repository builds Chrome for; Google Chrome not installed" >&2
+    return 1
+  fi
+  case " $arches " in
+    *" $arch "*) ;;
+    *)
+      echo "  Google publishes no Linux build of Chrome for $arch (its repository has: $arches) — skipping"
+      return 0
+      ;;
+  esac
 
   # Into a temp file first and checked for what it should be, so an HTML page
   # from a captive portal or a proxy never becomes a keyring apt trusts.
@@ -1588,9 +1610,11 @@ step_google_chrome_install() {
   else
     echo 'repo_add_once="false"' > "$GOOGLE_CHROME_DEFAULTS"
   fi
-  # `arch=amd64` first: that is the shape the cron job recognises as its own
-  # repo, already configured, and so leaves alone.
-  echo "deb [arch=amd64 signed-by=$GOOGLE_CHROME_KEYRING] https://dl.google.com/linux/chrome/deb/ stable main" \
+  # `arch=<this box's>` first: that is the shape the cron job recognises as its
+  # own repo, already configured, and so leaves alone — the amd64 package looks
+  # for `arch=amd64`, the arm64 one for `arch=arm64` (both read from the
+  # packages' own cron script, 158).
+  echo "deb [arch=$arch signed-by=$GOOGLE_CHROME_KEYRING] https://dl.google.com/linux/chrome/deb/ stable main" \
     > "$GOOGLE_CHROME_SOURCE_LIST"
 
   # A full refresh rather than this one source: a standalone dispatch may run

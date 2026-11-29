@@ -135,4 +135,24 @@ describe("BrowserPickers", () => {
     expect(screen.getByTestId("browser-session-google-chrome").querySelector("input")).toBeDisabled();
     expect(screen.getByTestId("browser-session-custom-path")).toBeDisabled();
   });
+
+  it("offers to install Google Chrome where Google builds it, and says so where it does not", async () => {
+    const fetchMock = stub({ ...CHOICES, chrome: { installed: false, archSupported: true, arch: "arm64" } });
+    const { unmount } = render(<BrowserPickers onChanged={() => {}} />);
+    fireEvent.click(await screen.findByTestId("browser-picker-install-chrome"));
+    await waitFor(() => expect(posts(fetchMock, "/setup-api/browser/manage")).toEqual([{ action: "install-chrome" }]));
+    unmount();
+
+    stub({ ...CHOICES, chrome: { installed: false, archSupported: false, arch: "riscv64" } });
+    render(<BrowserPickers onChanged={() => {}} />);
+    expect(await screen.findByTestId("browser-picker-chrome")).toHaveTextContent("browser.picker.chromeNoBuildArch");
+    expect(screen.queryByTestId("browser-picker-install-chrome")).toBeNull();
+  });
+
+  it("offers nothing to install when Chrome is there", async () => {
+    stub({ ...CHOICES, chrome: { installed: true, archSupported: true, arch: "x64" } });
+    render(<BrowserPickers onChanged={() => {}} />);
+    await screen.findByTestId("browser-picker");
+    expect(screen.queryByTestId("browser-picker-chrome")).toBeNull();
+  });
 });

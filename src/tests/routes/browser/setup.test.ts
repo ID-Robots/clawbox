@@ -51,6 +51,8 @@ vi.mock("@/lib/browser-choices", () => ({
   listBrowserChoices: vi.fn(async () => CHOICES),
   listBrowserSessions: vi.fn(async () => SESSIONS),
   inspectProfile: vi.fn(async () => profileState.value),
+  findGoogleChrome: vi.fn(async () => null),
+  googleChromeArchSupported: vi.fn(() => true),
 }));
 
 // `systemctl is-active clawbox-browser.service`: whether ClawBox's unit runs the browser.
@@ -177,6 +179,8 @@ describe("/setup-api/browser/setup — which browser (Settings → Browser)", ()
     expect(body.browsers).toEqual(CHOICES);
     expect(body.locked).toEqual({ executable: false, profileDir: false, cdpPort: false });
     expect(body.startedByClawbox).toBe(false);
+    // Chrome missing on a box Google builds it for: the install is offered.
+    expect(body.chrome).toMatchObject({ installed: false, archSupported: true });
   });
 
   it("writes a listed browser for the next start and says a restart is ClawBox's to offer only for its own", async () => {

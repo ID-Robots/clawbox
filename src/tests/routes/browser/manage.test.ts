@@ -466,6 +466,75 @@ describe("/setup-api/browser/manage", () => {
         .toBeLessThan(mockExec.mock.invocationCallOrder[startCall]);
     });
 
+    describe("install-chrome (Settings → Browser → Install Google Chrome)", () => {
+      const install = () => POST(new Request("http://localhost/setup-api/browser/manage", {
+        method: "POST",
+        body: JSON.stringify({ action: "install-chrome" }),
+      }));
+      const CHROME = "/opt/google/chrome/chrome";
+      /** Chrome appears on disk once the root step has run. */
+      let chromeThere = false;
+      const launcherCalls = () => mockExec.mock.calls.filter((call: unknown[]) => call[0] === "/usr/bin/sudo" && Array.isArray(call[1]) && (call[1] as string[]).includes("google_chrome_install"));
+      beforeEach(() => {
+        chromeThere = false;
+        vi.mocked(fs.stat).mockImplementation(async (p: unknown) => {
+          if (String(p) === CHROME && chromeThere) return { isFile: () => true, mtimeMs: 1 } as never;
+          throw new Error("ENOENT");
+        });
+        vi.mocked(fs.access).mockImplementation(async (p: unknown) => {
+          if (String(p) === CHROME && chromeThere) return undefined;
+          throw new Error("ENOENT");
+        });
+      });
+
+      it("is the owner's: the agent's bearer cannot start a root install", async () => {
+        vi.mocked(hasPersonSession).mockResolvedValue(false);
+        const res = await install();
+        expect(res.status).toBe(403);
+        expect(launcherCalls()).toHaveLength(0);
+      });
+
+      it("runs install.sh's google_chrome_install step through the root launcher, and answers with the browser it put there", async () => {
+        mockExec.mockImplementation(async (cmd: string, args: string[]) => {
+          if (cmd === "/usr/bin/sudo" && args.includes("google_chrome_install")) chromeThere = true;
+          return { stdout: "", stderr: "" };
+        });
+        const res = await install();
+        expect(res.status).toBe(200);
+        expect(await res.json()).toMatchObject({ ok: true, path: CHROME });
+        expect(launcherCalls()[0][1]).toEqual(["-n", "/usr/local/libexec/clawbox/clawbox-run-root-step.sh", "google_chrome_install"]);
+      });
+
+      it("starts nothing when Chrome is already there", async () => {
+        chromeThere = true;
+        const res = await install();
+        expect(await res.json()).toMatchObject({ ok: true, alreadyInstalled: true });
+        expect(launcherCalls()).toHaveLength(0);
+      });
+
+      it("says Google has no build when the step finds none, rather than that it failed", async () => {
+        mockExec.mockImplementation(async (cmd: string) => ({
+          stdout: cmd === "/usr/bin/journalctl" ? "  Google publishes no Linux build of Chrome for arm64 (its repository has: amd64) — skipping\n" : "",
+          stderr: "",
+        }));
+        const res = await install();
+        expect(res.status).toBe(400);
+        expect((await res.json()).code).toBe("chrome_no_build");
+      });
+
+      it("reports a failed step with what it wrote", async () => {
+        mockExec.mockImplementation(async (cmd: string, args: string[]) => {
+          if (cmd === "/usr/bin/sudo" && args.includes("google_chrome_install")) throw Object.assign(new Error("Command failed"), { code: 1, stderr: "" });
+          return { stdout: cmd === "/usr/bin/journalctl" ? "  WARNING: apt-get install google-chrome-stable failed\n" : "", stderr: "" };
+        });
+        const res = await install();
+        expect(res.status).toBe(500);
+        const body = await res.json();
+        expect(body.code).toBe("chrome_install_failed");
+        expect(body.journalTail).toContain("apt-get install google-chrome-stable failed");
+      });
+    });
+
     describe("restart-browser (Settings → Browser, after a pick)", () => {
       const restart = () => POST(new Request("http://localhost/setup-api/browser/manage", {
         method: "POST",

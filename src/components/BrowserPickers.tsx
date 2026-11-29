@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { useT } from "@/lib/i18n";
 import { browserErrorText, runBrowserAction, saveBrowserSetup } from "@/lib/browser-actions";
 import StatusMessage from "./StatusMessage";
-import { BTN_SECONDARY, CARD, FIELD } from "./coding-agent-ui";
+import { BTN_PRIMARY, BTN_SECONDARY, CARD, FIELD } from "./coding-agent-ui";
 
 /**
  * Settings → Browser's pickers: WHICH browser opens on the box's screen, and
@@ -48,6 +48,8 @@ export interface BrowserChoicesView {
   cdpPort?: number;
   locked: { executable: boolean; profileDir: boolean; cdpPort: boolean };
   startedByClawbox: boolean;
+  /** Google Chrome: there, or whether Google builds it for this box at all. */
+  chrome?: { installed: boolean; archSupported: boolean; arch: string };
 }
 
 const ROW = "flex items-start gap-3 rounded-lg px-3 py-2.5 border border-white/[0.06] bg-black/20";
@@ -112,6 +114,19 @@ export default function BrowserPickers({ onChanged }: { onChanged: () => void })
     onChanged();
   };
 
+  const installChrome = async () => {
+    setBusy("install-chrome");
+    setError(null);
+    const result = await runBrowserAction("install-chrome");
+    setBusy(null);
+    if (!result.ok) {
+      setError(browserErrorText(t, result, "browser.picker.chromeInstallFailed"));
+      return;
+    }
+    await load();
+    onChanged();
+  };
+
   if (!data) {
     return loadFailed ? <StatusMessage type="error" message={t("browser.picker.loadFailed")} /> : null;
   }
@@ -163,6 +178,29 @@ export default function BrowserPickers({ onChanged }: { onChanged: () => void })
             );
           })}
         </div>
+        {/* Google Chrome, when it is not there: installed from Google's own
+            repository by install.sh's step, where Google builds it. */}
+        {data.chrome && !data.chrome.installed && (
+          <div className="mt-4 flex items-start justify-between gap-4 border-t border-[var(--border-subtle)] pt-4" data-testid="browser-picker-chrome">
+            <div className="min-w-0">
+              <p className="text-xs font-medium text-[var(--text-secondary)]">{t("browser.picker.chromeMissing")}</p>
+              <p className="mt-1 text-[11px] leading-relaxed text-[var(--text-muted)]">
+                {data.chrome.archSupported ? t("browser.picker.chromeInstallHint") : t("browser.picker.chromeNoBuildArch", { arch: data.chrome.arch })}
+              </p>
+            </div>
+            {data.chrome.archSupported && (
+              <button
+                type="button"
+                className={BTN_PRIMARY}
+                onClick={() => void installChrome()}
+                disabled={busy !== null}
+                data-testid="browser-picker-install-chrome"
+              >
+                {busy === "install-chrome" ? t("browser.picker.chromeInstalling") : t("browser.picker.chromeInstall")}
+              </button>
+            )}
+          </div>
+        )}
       </div>
 
       {sessions.length > 0 && (

@@ -16,7 +16,8 @@ export type BrowserAction =
   | "disable"
   | "open-browser"
   | "close-browser"
-  | "restart-browser";
+  | "restart-browser"
+  | "install-chrome";
 
 export interface BrowserActionResult {
   ok: boolean;
@@ -51,6 +52,8 @@ export const ACTION_DEADLINE_MS: Record<BrowserAction, number> = {
   "open-browser": 120_000,
   "close-browser": 120_000,
   "restart-browser": 150_000,
+  // install.sh's google_chrome_install: a key, an apt refresh and a ~150 MB package.
+  "install-chrome": 900_000,
 };
 
 export async function runBrowserAction(action: BrowserAction): Promise<BrowserActionResult> {
@@ -136,6 +139,7 @@ export function browserErrorText(
     bad_browser: "browser.picker.errorBadBrowser",
     bad_profile: "browser.picker.errorBadProfile",
     restart_not_ours: "browser.picker.restartNotOurs",
+    chrome_no_build: "browser.picker.chromeNoBuild",
   };
   const key = result.code ? keyed[result.code] : undefined;
   if (key) return t(key);
