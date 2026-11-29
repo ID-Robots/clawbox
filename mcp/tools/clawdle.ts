@@ -31,6 +31,7 @@ import { z } from "zod";
 import {
   MAX_CANVAS_SIDE,
   MAX_COORD,
+  MAX_OBJECTS,
   MAX_OPS_PER_CALL,
   MAX_SIZE,
   MAX_TEXT_LENGTH,
@@ -337,7 +338,10 @@ const FORMS: Readonly<Record<ShapeKind, string>> = {
 
 const NUMBER_RE = /^[-+]?(?:\d+\.?\d*|\.\d+)$/;
 const OPTION_RE = /^([a-z]+)=(.*)$/i;
+const OPTION_KEYS = new Set(["color", "colour", "stroke", "size", "id"]);
 const SEPARATOR_RE = /[\s,()]/;
+/** Before the words of a text, callout or emoji: everything after it is the words, as written. */
+const WORDS_MARK = "--";
 
 export type ParsedShape = { ok: true; object: Record<string, unknown> } | { ok: false; error: string };
 
@@ -345,7 +349,9 @@ export type ParsedShape = { ok: true; object: Record<string, unknown> } | { ok: 
  * One line of the notation as the ops route's object, or why not:
  * `<kind> [color=… stroke=N size=N id=NAME] <numbers> [words]`. Options may
  * come anywhere before the words; commas and brackets between numbers are
- * spaces. `\n` in the words is a new line.
+ * spaces. `\n` in the words is a new line. After the numbers, a `key=value`
+ * that is not an option (`status=ready`) is where the words start, and `--`
+ * makes whatever follows the words even when it looks like one (`-- size=big`).
  */
 export function parseShape(line: string, defaults: { color?: string; strokeWidth?: number } = {}): ParsedShape {
   let at = 0;
@@ -402,7 +408,14 @@ export function parseShape(line: string, defaults: { color?: string; strokeWidth
     const before = at;
     const token = next();
     if (token === null) break;
-    if (OPTION_RE.test(token)) {
+    const wordsNext = takesWords && wanted !== undefined && numbers.length === wanted;
+    if (wordsNext && token === WORDS_MARK) break;
+    const key = OPTION_RE.exec(token)?.[1].toLowerCase();
+    if (wordsNext && key !== undefined && !OPTION_KEYS.has(key)) {
+      at = before;
+      break;
+    }
+    if (key !== undefined) {
       const problem = option(token);
       if (problem) return { ok: false, error: problem };
       continue;
@@ -872,12 +885,23 @@ export function registerClawdleTools(reg: Registrar): void {
         if (args.title) throw bad("title is for a new canvas.", "Add new: true, or rename this one with clawdle_page (action rename).");
         view = await readCanvas(args.canvas);
       }
-      await api(`${canvasPath(view.doc.id)}/present`, {
-        method: "POST",
-        body: { surface: args.mode },
-        timeoutMs: WRITE_MS,
-        rules: RULES,
-      });
+      try {
+        await api(`${canvasPath(view.doc.id)}/present`, {
+          method: "POST",
+          body: { surface: args.mode },
+          timeoutMs: WRITE_MS,
+          rules: RULES,
+        });
+      } catch (err) {
+        if (!args.new) throw err;
+        // The canvas is made: a retry with new: true would make a second one.
+        const e = classifyError(err, "clawdle_open");
+        throw new ToolError(
+          e.code,
+          `Made the new canvas ${named(view)}, but showing it failed — ${e.message}`,
+          `Do not make another. Call clawdle_open again with canvas: "${view.doc.id}" and without new.`,
+        );
+      }
       const made = args.new
         ? `Made a new blank canvas ${named(view)}, ${view.doc.width}×${view.doc.height} px, now the current one. `
         : "";
@@ -909,7 +933,8 @@ export function registerClawdleTools(reg: Registrar): void {
         `Canvas ${named(view)}${args.canvas ? "" : ", the current one"}: a white page ${doc.width}×${doc.height} px, rev ${doc.rev},`
         + ` ${plural(doc.objects.length, "object")}${doc.objects.length ? " bottom to top" : ""}.`
         + ` Undo ${view.canUndo ? "available" : "none"}, redo ${view.canRedo ? "available" : "none"}.`,
-        "Page pixels, 0 0 at the top-left; each line is the object as clawdle_draw writes it, after its id.",
+        "Page pixels, 0 0 at the top-left; each line is the object as clawdle_draw writes it, after its id"
+        + " (a stroke of many points is summed up in [brackets]: that describes it and is no line to send back).",
       ];
       if (shot && !shot.ok) header.push(`${shot.why}, so this is the object list alone — it is everything on the canvas.`);
       if (shot?.ok && shot.rev !== null && shot.rev !== String(doc.rev)) {
@@ -957,11 +982,18 @@ export function registerClawdleTools(reg: Registrar): void {
           drawn.push(added && added.op === "add" ? `${added.object.id} ${added.object.type}` : `shape ${i + 1}`);
         } catch (err) {
           const e = classifyError(err, "clawdle_draw");
+          const sofar = drawn.length ? `Drew ${drawn.length} of ${objects.length} (${drawn.join(", ")}); ` : "";
+          // No answer from the canvas (a timeout, a dropped connection): the shape may be on it already.
+          if (e.code === "TIMEOUT" || e.code === "ENDPOINT_DOWN" || e.code === "INTERNAL") {
+            throw new ToolError(
+              e.code,
+              `${sofar}shapes[${i}] may or may not have been drawn — ${e.message}`,
+              `Call clawdle_view to see whether shapes[${i}] is on the canvas before sending it again; then send only what is missing.`,
+            );
+          }
           throw new ToolError(
             e.code,
-            drawn.length
-              ? `Drew ${drawn.length} of ${objects.length} (${drawn.join(", ")}); shapes[${i}] was refused — ${e.message}`
-              : `shapes[${i}] was refused — ${e.message}`,
+            `${sofar}shapes[${i}] was refused — ${e.message}`,
             drawn.length ? `${e.next} The ${plural(drawn.length, "shape")} drawn stay; send only the rest.` : e.next,
           );
         }
@@ -1006,7 +1038,9 @@ export function registerClawdleTools(reg: Registrar): void {
         }
         const patch = patchFor(o, args);
         if (Object.keys(patch).length) ops.push({ op: "update", id, patch });
-        if (args.index !== undefined) ops.push({ op: "reorder", id, index: args.index < 0 ? view.doc.objects.length : args.index });
+        // -1, the top, as an index past any stack the canvas can hold: the route clamps it to the
+        // top as the stack is when it applies, objects added since included.
+        if (args.index !== undefined) ops.push({ op: "reorder", id, index: args.index < 0 ? MAX_OBJECTS : args.index });
       }
       if (!ops.length) {
         throw bad("Nothing to change was given.", "Give dx/dy, x/y, width/height, color, stroke_width, size, text or index.");
@@ -1049,17 +1083,31 @@ export function registerClawdleTools(reg: Registrar): void {
     },
     {},
     async (args: { canvas?: string; action: "undo" | "redo"; steps: number }) => {
-      const answer = await postOps(args.canvas ?? "current", Array.from({ length: args.steps }, () => ({ op: args.action })));
+      // A step per call (each is its own step anyway), so asking for more than
+      // there are undoes what there is and says so, instead of refusing it all.
+      const target = args.canvas ?? (args.steps > 1 ? (await readCanvas(undefined)).doc.id : "current");
+      let done = 0;
+      let answer: OpsAnswer | null = null;
+      for (let i = 0; i < args.steps; i++) {
+        try {
+          answer = await postOps(target, [{ op: args.action }]);
+          done += 1;
+        } catch (err) {
+          if (done > 0 && err instanceof ToolError && err.code === "CONFLICT") break;
+          throw err;
+        }
+      }
+      const short = done < args.steps ? ` of the ${args.steps} asked (there were no more)` : "";
       return text(
-        `${args.action === "undo" ? "Undid" : "Redid"} ${plural(args.steps, "step")}; the owner sees it now.`
-        + ` More to undo: ${answer.canUndo ? "yes" : "no"}; to redo: ${answer.canRedo ? "yes" : "no"}.`,
+        `${args.action === "undo" ? "Undid" : "Redid"} ${plural(done, "step")}${short}; the owner sees it now.`
+        + ` More to undo: ${answer?.canUndo ? "yes" : "no"}; to redo: ${answer?.canRedo ? "yes" : "no"}.`,
       );
     },
   );
 
   reg.tool(
     "clawdle_page",
-    "Change a Clawdle canvas's page: crop it to a rectangle (objects move with it, those wholly outside go), resize it (objects scale along unless `scale` is false), or rename the canvas. One undo step.",
+    "Change a Clawdle canvas's page: crop it to a rectangle (objects move with it, those wholly outside go), resize it (objects scale along unless `scale` is false), or rename the canvas. A crop or resize is one undo step; undo never brings an old title back — rename again for that.",
     {
       canvas: zCanvas(),
       action: zEnumOf(["crop", "resize", "rename"], "crop, resize or rename."),
@@ -1190,7 +1238,8 @@ export function registerClawdleTools(reg: Registrar): void {
         }
         throw err;
       }
-      const stem = args.name ?? `Clawdle ${fileStem(view.doc.title) || "canvas"} ${timestamp(new Date())}`;
+      // Trimmed: the Screenshots folder refuses a name that ends in a space.
+      const stem = args.name?.trim() ?? `Clawdle ${fileStem(view.doc.title) || "canvas"} ${timestamp(new Date())}`;
       const saved = await apiUpload<{ name: string; path: string }>("/setup-api/screenshots", shot.bytes, "image/png", {
         query: { name: `${stem}.png` },
         timeoutMs: PICTURE_MS,

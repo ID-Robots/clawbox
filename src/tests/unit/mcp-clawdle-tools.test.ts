@@ -16,7 +16,8 @@ vi.mock("../../../mcp/lib/api", () => ({
   apiUpload: (...a: unknown[]) => apiUpload(...a),
 }));
 
-import { ApiError, matchRule, type ErrorRule } from "../../../mcp/lib/errors";
+import { ApiError, matchRule, ToolError, type ErrorRule } from "../../../mcp/lib/errors";
+import { MAX_OBJECTS, applyOps, type AppliedOp, type ClawdleDoc, type ClawdleObject } from "../../../src/lib/clawdle/model";
 import { contractViolations, MAX_IMAGE_BASE64, paramDescriptionViolations } from "../../../mcp/lib/register";
 import { CLAWDLE_AGENT_TOOLS, parseShape, pictureSources, registerClawdleTools } from "../../../mcp/tools/clawdle";
 import { captureRegistrar, type CallOutcome } from "../helpers/mcp-registrar";
@@ -36,6 +37,7 @@ const DOC = {
   ],
 };
 const VIEW = { doc: DOC, canUndo: true, canRedo: false, createdAt: 1, updatedAt: 2, presented: null };
+const box = (id: string): ClawdleObject => ({ id, type: "rect", color: "#111827", strokeWidth: 4, rect: { x: 0, y: 0, width: 5, height: 5 } });
 const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
 
 type Opts = { method?: string; body?: Record<string, unknown>; query?: Record<string, unknown>; rules?: ErrorRule[] };
@@ -170,6 +172,17 @@ describe("clawdle_open", () => {
     expect(text).toContain("It opens no window.");
   });
 
+  it("names the canvas it made when showing it fails, so a retry does not make another", async () => {
+    const made = { ...VIEW, doc: { ...DOC, id: "c9", title: "Login flow", objects: [], rev: 0 } };
+    routes({
+      "POST /setup-api/clawdle": made,
+      "POST /setup-api/clawdle/c9/present": () => { throw new Error("fetch failed"); },
+    });
+    const error = failed(await run("clawdle_open", { new: true }));
+    expect(error.message).toContain('Made the new canvas "Login flow" (c9), but showing it failed');
+    expect(error.next).toBe('Do not make another. Call clawdle_open again with canvas: "c9" and without new.');
+  });
+
   it("refuses a canvas the box does not have with the list to pick from", async () => {
     routes({ "GET /setup-api/clawdle/nope": refusal(404, "No such canvas.", "not_found") });
     const error = failed(await run("clawdle_open", { canvas: "nope" }));
@@ -274,6 +287,24 @@ describe("clawdle_draw", () => {
     expect(error.next).toContain("send only the rest");
     expect(calls).toBe(2);
   });
+
+  it("does not call a shape refused when its answer never came", async () => {
+    const ops = opsRoute();
+    let calls = 0;
+    routes({
+      "GET /setup-api/clawdle/current": VIEW,
+      "POST /setup-api/clawdle/c1/ops": (opts: Opts) => {
+        calls += 1;
+        if (calls === 2) throw new ToolError("TIMEOUT", "The ClawBox service did not answer in time.", "Retry once.");
+        return ops(opts);
+      },
+    });
+    const error = failed(await run("clawdle_draw", { shapes: ["rect 0 0 10 10", "rect 5 5 10 10", "rect 9 9 10 10"] }));
+    expect(error.code).toBe("TIMEOUT");
+    expect(error.message).toContain("Drew 1 of 3 (o10 rect); shapes[1] may or may not have been drawn");
+    expect(error.message).not.toContain("refused");
+    expect(error.next).toContain("Call clawdle_view to see whether shapes[1] is on the canvas before sending it again");
+  });
 });
 
 describe("the shape notation", () => {
@@ -287,6 +318,21 @@ describe("the shape notation", () => {
     expect(parseShape("step 30 40 2 size=18")).toEqual({ ok: true, object: { type: "step", at: { x: 30, y: 40 }, number: 2, radius: 18 } });
     expect(parseShape("emoji 5 5 👍")).toEqual({ ok: true, object: { type: "emoji", at: { x: 5, y: 5 }, emoji: "👍" } });
     expect(parseShape("blur id=face 1 2 3 4")).toEqual({ ok: true, object: { type: "blur", id: "face", rect: { x: 1, y: 2, width: 3, height: 4 } } });
+  });
+
+  it("keeps words that look like key=value as words", () => {
+    const words = (line: string) => {
+      const parsed = parseShape(line);
+      return parsed.ok ? parsed.object.text : parsed.error;
+    };
+    expect(words("text 120 140 status=ready")).toBe("status=ready");
+    expect(words("callout 1 2 3 4 eta=5min, then ship")).toBe("eta=5min, then ship");
+    // An option's own spelling, after --; and options before the words still work.
+    expect(words("text 1 2 -- size=big")).toBe("size=big");
+    expect(parseShape("text 1 2 color=red size=30 Hi")).toEqual({
+      ok: true, object: { type: "text", color: "#ef4444", at: { x: 1, y: 2 }, text: "Hi", fontSize: 30 },
+    });
+    expect(parseShape("rect status=x 1 2 3 4")).toMatchObject({ ok: false, error: expect.stringContaining("unknown option status=") });
   });
 
   it("names the form when the numbers are wrong", () => {
@@ -316,8 +362,26 @@ describe("clawdle_update", () => {
     ok(await run("clawdle_update", { ids: ["o3"], text: "Bye", size: 40, index: -1 }));
     expect(posted("/setup-api/clawdle/c1/ops")).toEqual([
       { ops: [{ op: "update", id: "o2", patch: { from: { x: 0, y: 0 }, to: { x: 200, y: 50 } } }] },
-      { ops: [{ op: "update", id: "o3", patch: { fontSize: 40, text: "Bye" } }, { op: "reorder", id: "o3", index: 4 }] },
+      // The top as an index past any stack: the route clamps it to the stack as it is then.
+      { ops: [{ op: "update", id: "o3", patch: { fontSize: 40, text: "Bye" } }, { op: "reorder", id: "o3", index: MAX_OBJECTS }] },
     ]);
+  });
+
+  it("puts an object on top of objects added after it read the canvas", async () => {
+    const ops = opsRoute();
+    let applied: AppliedOp[] = [];
+    routes({
+      "GET /setup-api/clawdle/current": VIEW,
+      "POST /setup-api/clawdle/c1/ops": (opts: Opts) => {
+        // The owner drew two more meanwhile: the real model applies the reorder to that stack.
+        const now = applyOps({ ...DOC, objects: [...DOC.objects, box("n1"), box("n2")] } as ClawdleDoc, opts.body?.ops);
+        if (!now.ok) throw new Error(now.error);
+        applied = now.applied;
+        return ops(opts);
+      },
+    });
+    ok(await run("clawdle_update", { ids: ["o1"], index: -1 }));
+    expect(applied).toEqual([{ op: "reorder", id: "o1", index: 5 }]);
   });
 
   it("refuses an id that is not on the canvas without writing", async () => {
@@ -356,7 +420,22 @@ describe("clawdle_erase, clawdle_undo and clawdle_page", () => {
     routes({ "POST /setup-api/clawdle/c1/ops": opsRoute() });
     ok(await run("clawdle_undo", { canvas: "c1" }));
     ok(await run("clawdle_undo", { canvas: "c1", action: "redo", steps: 2 }));
-    expect(posted("/setup-api/clawdle/c1/ops")).toEqual([{ ops: [{ op: "undo" }] }, { ops: [{ op: "redo" }, { op: "redo" }] }]);
+    expect(posted("/setup-api/clawdle/c1/ops")).toEqual([{ ops: [{ op: "undo" }] }, { ops: [{ op: "redo" }] }, { ops: [{ op: "redo" }] }]);
+  });
+
+  it("undoes what there is when asked for more steps than that, and says how many", async () => {
+    let calls = 0;
+    const ops = opsRoute();
+    routes({
+      "GET /setup-api/clawdle/current": VIEW,
+      "POST /setup-api/clawdle/c1/ops": (opts: Opts) => {
+        calls += 1;
+        return calls > 2 ? refusal(409, "There is nothing to undo.", "nothing_to_undo")(opts) : ops(opts);
+      },
+    });
+    const { text } = ok(await run("clawdle_undo", { steps: 5 }));
+    expect(calls).toBe(3);
+    expect(text).toContain("Undid 2 steps of the 5 asked (there were no more)");
   });
 
   it("says there is nothing to undo, as the route does", async () => {
@@ -493,6 +572,14 @@ describe("clawdle_export", () => {
     expect(apiBytes).toHaveBeenCalledWith("/setup-api/clawdle/c1/snapshot", expect.objectContaining({ query: { max: 2048 } }));
     expect(apiUpload).toHaveBeenCalledWith("/setup-api/screenshots", PNG, "image/png", expect.objectContaining({ query: { name: "Login sketch.png" } }));
     expect(text).toBe('Saved "Sketch" (c1) as a PNG in the owner\'s Files: Screenshots/Login sketch.png (Files → Screenshots).');
+  });
+
+  it("trims a name that ends in a space, which the Screenshots folder would refuse", async () => {
+    routes({ "GET /setup-api/clawdle/current": VIEW });
+    apiBytes.mockResolvedValue({ bytes: PNG, contentType: "image/png", headers: new Headers() });
+    apiUpload.mockResolvedValue({ ok: true, name: "First Sketch.png", path: "Screenshots/First Sketch.png" });
+    ok(await run("clawdle_export", { name: "First Sketch  " }));
+    expect((apiUpload.mock.calls[0][3] as Opts).query).toEqual({ name: "First Sketch.png" });
   });
 
   it("names the file after the canvas when no name is given", async () => {

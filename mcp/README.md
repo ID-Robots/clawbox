@@ -1483,7 +1483,7 @@ takes a `canvas` parameter that defaults to the server's `current` canvas
 | pen, line, arrow, rectangle, ellipse, text; blur, pixelate; highlighter, callout, step, emoji | `POST clawdle/<id>/ops [{op: add}]` | `clawdle_draw(shapes[], color, stroke_width)` — one shape per POST, 100 ms apart, so they arrive one by one and each is an undo step |
 | select (move, resize), colour, width; restack | `ops [{op: update}, {op: reorder}]` | `clawdle_update(ids, dx/dy, x/y, width/height, color, stroke_width, size, text, index)` |
 | eraser; clear | `ops [{op: remove}]`, `[{op: clear}]` | `clawdle_erase` with `ids`, or `all: true` (destructive) |
-| undo, redo | `ops [{op: undo}]` | `clawdle_undo(action, steps)` |
+| undo, redo | `ops [{op: undo}]` | `clawdle_undo(action, steps)` — one step per POST, so more steps than the timeline holds undo what it holds and say how many |
 | crop; resize; rename | `ops [{op: crop / resize / rename}]` | `clawdle_page(action, …)` |
 | image (existing) | the bytes from `GET files/<path>` or `GET chat/media?path=` (bearer), then `POST clawdle/<id>/assets` + `ops [{op: add, image}]` | `clawdle_image(path, x, y, width, height)` — exactly one of `path` and `prompt`; without a place it is fitted, centred, into 60% of the page |
 | image (generated) | `POST clawdle/<id>/generate {prompt, rect?}` | `clawdle_image(prompt, x, y, width, height)` — ClawBox AI's refusal sentence (not linked, allowance, lock, busy) passed through |
@@ -1493,9 +1493,15 @@ takes a `canvas` parameter that defaults to the server's `current` canvas
 `<kind> [color=#hex|name] [stroke=N] [size=N] [id=NAME] <numbers> [words]` —
 `rect 100 100 300 160`, `arrow 400 180 600 180`, `pen 10 10 40 30 80 20`,
 `text 120 140 Hello\nworld`, `callout X Y TIP_X TIP_Y words`, `step X Y [N]`,
-`emoji X Y 👍`. `clawdle_view` lists each object in the same notation after its
-id, so what the agent reads is what it can write back. A bad entry draws
-nothing; a refused one stops the call and names what was already drawn.
+`emoji X Y 👍`. The words after the numbers are literal: a `key=value` that is
+no option (`text 10 10 status=ready`) starts them, and `--` before them keeps
+even an option's spelling as words (`text 10 10 -- size=big`). `clawdle_view`
+lists each object in the same notation after its id, so what the agent reads
+is what it can write back — except a stroke of more than 12 points, listed as a
+summary (`[13 points from … to …, in the box …]`) that describes it and is not a
+line `clawdle_draw` takes. A bad entry draws nothing; a refused one stops the
+call and names what was already drawn, and one whose answer never came (a
+timeout) says it may have landed and to look with `clawdle_view` first.
 
 **The parity guard.** `CLAWDLE_TOOLBAR_PARITY` maps every tool of the window's
 manifest (`src/lib/clawdle/tools.ts`, by id) to the tool and parameter that does
