@@ -102,7 +102,8 @@ describe("GET /setup-api/system/stats spawn budget", () => {
     // and the two pollers share the one spawn rather than racing for two.
     expect(countOf("df"), "df over four ticks").toBe(2);
     expect(countOf("ps"), "ps over four ticks").toBe(2);
-    expect(h.calls.length, "eight requests").toBe(4);
+    // nvidia-smi (a host with no Jetson GPU node) has its own budget in stats-gpu.test.ts.
+    expect(h.calls.filter((c) => c !== "nvidia-smi").length, "eight requests").toBe(4);
   });
 
   it("serves the two concurrent pollers from one spawn each", async () => {

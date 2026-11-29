@@ -232,7 +232,7 @@ interface SystemStats {
   cpu: { usage: number; model: string; cores: number; loadAvg: string[]; speed: number; perCore?: number[] };
   memory: { total: number; used: number; free: number; usedPercent: number; swap: SwapStats };
   temperature?: { value: number | null };
-  gpu?: { usage: number };
+  gpu?: { usage: number } | null;
   storage: DiskMount[];
   network: NetworkIface[];
   /**

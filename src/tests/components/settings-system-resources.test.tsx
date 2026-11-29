@@ -165,4 +165,15 @@ describe("Settings → System → Device: Resources", () => {
     expect(within(panel).queryByTestId("settings-resource-temperature")).toBeNull();
     expect(panel.textContent ?? "").not.toMatch(/Temperature|°C/);
   });
+
+  it("has no GPU row when the box reads no GPU figure (gpu: null), not a 0% bar", async () => {
+    // TASK-2900: the route answers `gpu: null` where neither the Jetson node nor
+    // nvidia-smi has a figure.
+    stats = { ...BASE_STATS, gpu: null as unknown as typeof BASE_STATS.gpu };
+    const panel = await openDevice();
+    const resources = within(panel).getByTestId("settings-resources");
+    await waitFor(() => expect(within(resources).getAllByTestId("settings-resource-storage")).toHaveLength(1));
+    expect(resources).toHaveTextContent("CPU");
+    expect(resources.textContent ?? "").not.toMatch(/GPU/);
+  });
 });
