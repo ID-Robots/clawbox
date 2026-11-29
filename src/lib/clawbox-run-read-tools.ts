@@ -45,6 +45,8 @@ export const CLAWBOX_READ_ONLY_TOOLS = [
   "clawbox_ai_usage",
   "clawbox_context",
   "clawbox_health",
+  "clawdle_list",
+  "clawdle_view",
   "code_project_list",
   "coding_agent_status",
   "coding_project_folders",

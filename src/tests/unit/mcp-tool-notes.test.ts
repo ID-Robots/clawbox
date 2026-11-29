@@ -40,6 +40,7 @@ import { zEnumOf, zText } from "../../../mcp/lib/schema";
 import { TOOL_NOTES, toolNotesFor } from "../../../mcp/lib/tool-notes";
 import { registerAiTools } from "../../../mcp/tools/ai";
 import { registerBrowserTools } from "../../../mcp/tools/browser";
+import { registerClawdleTools } from "../../../mcp/tools/clawdle";
 import { registerCodingTools } from "../../../mcp/tools/coding";
 import { registerCodingAgentTools, registerCodingTeamTools, registerTeamRunTools } from "../../../mcp/tools/coding-agent";
 import { registerDesktopTools } from "../../../mcp/tools/desktop";
@@ -125,6 +126,7 @@ function server(p: Posture): CaptureHarness {
     registerLocalAiTools(h.reg);
     registerSystemTools(h.reg, c);
     registerDesktopTools(h.reg, c);
+    registerClawdleTools(h.reg);
     registerBrowserTools(h.reg);
     registerVaultTools(h.reg);
     registerMediaTools(h.reg);

@@ -57,6 +57,7 @@ import { registerDocsTools } from "../../../mcp/tools/docs";
 import { registerSkillTools } from "../../../mcp/tools/skills";
 import { registerAiTools } from "../../../mcp/tools/ai";
 import { registerBrowserTools } from "../../../mcp/tools/browser";
+import { registerClawdleTools } from "../../../mcp/tools/clawdle";
 import { registerMediaTools } from "../../../mcp/tools/media";
 import { registerEmailTools } from "../../../mcp/tools/email";
 import { registerCodingTools } from "../../../mcp/tools/coding";
@@ -121,6 +122,7 @@ function widestServer(edition: Ed, install: Install) {
     registerLocalAiTools(h.reg);
     registerSystemTools(h.reg, c);
     registerDesktopTools(h.reg, c);
+    registerClawdleTools(h.reg);
     registerBrowserTools(h.reg);
     registerEmailTools(h.reg, c);
     registerCodingTools(h.reg);

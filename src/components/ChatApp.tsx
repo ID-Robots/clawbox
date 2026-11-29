@@ -39,8 +39,9 @@ import { extractImageFilesFromClipboard } from '@/lib/clipboard'
 import { useT } from '@/lib/i18n'
 import { useChatToolCalls, ToolCallPills } from '@/lib/chat-tool-events'
 import { isCodingAgentTool } from '@/lib/use-coding-agent-activity'
+import { isClawdleTool } from '@/lib/clawdle/use-clawdle-chat-cards'
 import { CodingChatCards, NewAppCardSlot, NewAppToggleButton, useCodingChatCards, useNewAppCard } from '@/components/CodingChatCards'
-import { CHAT_MESSAGE_EVENT, type ChatMessageDetail } from '@/lib/ui-events'
+import { CHAT_ATTACH_EVENT, CHAT_MESSAGE_EVENT, type ChatAttachDetail, type ChatMessageDetail } from '@/lib/ui-events'
 import { useChatFullscreen, useChatTextScale, usePhoneViewport } from '@/lib/use-chat-phone-layout'
 import { ChatFullscreenButton, ChatHeaderStrip, ChatTextSizeBar, ChatTextSizeButton } from '@/components/ChatPhoneChrome'
 import { prettifyAssistantText, isSentinel, isInterSessionEnvelope } from '@/lib/chat-sentinels'
@@ -481,6 +482,7 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
   // owner's.
   const codingCards = useCodingChatCards(chatUser === null)
   const nudgeCodingCards = codingCards.nudge
+  const nudgeClawdleCards = codingCards.clawdle.nudge
   // This page draws one app and no desktop, so "open this and get out of the
   // way" is just "open this": the desktop around /app/<id> is a plain link.
   const openFromChat = useCallback((open: () => void) => { open() }, [])
@@ -1145,6 +1147,7 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
             applyToolEvent(toolData)
             // A coding tool went past: the cards re-ask the box at once.
             if (typeof toolData?.name === 'string' && isCodingAgentTool(toolData.name)) nudgeCodingCards()
+            if (typeof toolData?.name === 'string' && isClawdleTool(toolData.name)) nudgeClawdleCards()
           }
           const stuck = fallbackWatchRef.current.fromAgentFrame(payload, runFailureRef.current.peek(payload.runId))
           if (stuck) reportModelFallbackFor(stuck)
@@ -1665,6 +1668,7 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
           // command) is what names the app the step reached.
           applyToolEvent({ toolCallId: event.id, name: event.name, phase: event.phase, detail: event.detail })
           if (isCodingAgentTool(event.name)) nudgeCodingCards()
+          if (isClawdleTool(event.name)) nudgeClawdleCards()
         }
       }), {
         signal: startingWait.signal,
@@ -1732,7 +1736,7 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
     clearToolCalls()
     setSending(false)
     runIdRef.current = null
-  }, [applyStreaming, applyToolEvent, clearToolCalls, appendAssistantReply, nudgeCodingCards])
+  }, [applyStreaming, applyToolEvent, clearToolCalls, appendAssistantReply, nudgeCodingCards, nudgeClawdleCards])
 
   const sendMessage = useCallback(async () => {
     const text = input.trim()
@@ -1811,6 +1815,28 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
     window.addEventListener(CHAT_MESSAGE_EVENT, onMessage)
     return () => window.removeEventListener(CHAT_MESSAGE_EVENT, onMessage)
   }, [])
+
+  // A file handed over already staged (Clawdle's Ask in chat, CHAT_ATTACH_EVENT):
+  // into this composer's attachments, unsent, the composer focused — or the
+  // composer's refusal line where this harness cannot take it.
+  useEffect(() => {
+    const onAttach = (e: Event) => {
+      const file = (e as CustomEvent<ChatAttachDetail>).detail
+      if (!file || typeof file.path !== 'string' || !file.path) return
+      const picture = file.type.startsWith('image/')
+      if (picture ? !caps.canAttachImages : !caps.canAttachDocuments) {
+        setAttachmentError({ reason: picture ? 'noPictures' : 'imagesOnly', detail: null, file: file.name })
+      } else {
+        setAttachmentError(null)
+        // Made outside the updater: React may run that twice, and a URL from the discarded run is never revoked.
+        const previewUrl = file.preview ? createPreviewUrl(file.preview) : undefined
+        setPendingAttachments(prev => [...prev, { name: file.name, path: file.path, type: file.type, previewUrl }])
+      }
+      setTimeout(() => inputRef.current?.focus(), 50)
+    }
+    window.addEventListener(CHAT_ATTACH_EVENT, onAttach)
+    return () => window.removeEventListener(CHAT_ATTACH_EVENT, onAttach)
+  }, [caps.canAttachImages, caps.canAttachDocuments])
   useEffect(() => {
     if (!handoffPendingRef.current || !input.trim()) return
     handoffPendingRef.current = false

@@ -78,6 +78,7 @@ const APP_DESCRIPTIONS: Record<string, Omit<DesktopApp, "id">> = {
   chrome: { name: "Google Chrome", description: "The owner's own Google Chrome as a native window on the ClawBox Desktop session's screen (only there; elsewhere the desktop has no such icon)", desktopSession: true },
   vnc: { name: "Remote Desktop", description: "VNC viewer" },
   screenshot: { name: "Screenshot", description: "Capture the ClawBox desktop or a region of it, annotate the picture, save it into the Screenshots folder" },
+  clawdle: { name: "Clawdle", description: "The shared scratchpad canvas the owner and you draw on together, live (the clawdle_* tools draw on it)" },
 };
 
 /**

@@ -118,11 +118,103 @@ function buildUrl(path: string, query?: ApiOptions["query"]): string {
 
 /** Call /setup-api/*. Throws a ToolError the register() wrapper can render. */
 export async function api<T = unknown>(path: string, options: ApiOptions = {}): Promise<T> {
-  const { method = "GET", body, query, timeoutMs = DEFAULT_TIMEOUT_MS, rules, onTimeout } = options;
+  const { body } = options;
   const headers: Record<string, string> = { accept: "application/json" };
+  if (body) headers["content-type"] = "application/json";
+  const res = await send(path, headers, body ? JSON.stringify(body) : undefined, options);
+  try {
+    return (await res.json()) as T;
+  } catch {
+    throw new ToolError(
+      "ENDPOINT_DOWN",
+      "The ClawBox service returned a response this tool could not read.",
+      "Call clawbox_health, then retry once.",
+    );
+  }
+}
+
+export interface ApiBytesOptions extends Omit<ApiOptions, "body" | "method"> {
+  /** Refuse (TOO_LARGE) rather than read past this many bytes. */
+  maxBytes: number;
+  /** What to call the bytes in the TOO_LARGE refusal ("That picture"). */
+  what?: string;
+}
+
+/**
+ * GET bytes from /setup-api/* (a picture: the canvas snapshot, a file the
+ * Files or chat media route serves), with api()'s bearer, timeout, redirect
+ * and error rules, read under `maxBytes` so a large file is refused instead of
+ * held in memory.
+ */
+export async function apiBytes(
+  path: string,
+  options: ApiBytesOptions,
+): Promise<{ bytes: Buffer; contentType: string; headers: Headers }> {
+  const res = await send(path, { accept: "*/*" }, undefined, { ...options, method: "GET" });
+  const tooLarge = () =>
+    new ToolError("TOO_LARGE", `${options.what ?? "That file"} is too large (over ${options.maxBytes} bytes).`, "Use a smaller one.");
+  const declared = Number.parseInt(res.headers.get("content-length") ?? "", 10);
+  if (Number.isFinite(declared) && declared > options.maxBytes) {
+    await res.body?.cancel().catch(() => { /* nothing to free */ });
+    throw tooLarge();
+  }
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  if (res.body) {
+    const reader = res.body.getReader();
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > options.maxBytes) {
+        await reader.cancel().catch(() => { /* nothing to free */ });
+        throw tooLarge();
+      }
+      chunks.push(value);
+    }
+  }
+  return {
+    bytes: Buffer.concat(chunks),
+    contentType: (res.headers.get("content-type") ?? "").split(";", 1)[0].trim().toLowerCase(),
+    headers: res.headers,
+  };
+}
+
+/** POST raw bytes (a picture) to /setup-api/* and read its JSON answer. */
+export async function apiUpload<T = unknown>(
+  path: string,
+  bytes: Uint8Array,
+  contentType: string,
+  options: Omit<ApiOptions, "body" | "method"> = {},
+): Promise<T> {
+  const res = await send(
+    path,
+    { accept: "application/json", "content-type": contentType },
+    new Uint8Array(bytes),
+    { ...options, method: "POST" },
+  );
+  try {
+    return (await res.json()) as T;
+  } catch {
+    throw new ToolError(
+      "ENDPOINT_DOWN",
+      "The ClawBox service returned a response this tool could not read.",
+      "Call clawbox_health, then retry once.",
+    );
+  }
+}
+
+/** The request every helper above makes, with the bearer, the timeout, and the redirect and error rules. */
+async function send(
+  path: string,
+  headers: Record<string, string>,
+  // An ArrayBuffer-backed copy: what a fetch body takes under the DOM lib too.
+  payload: string | Uint8Array<ArrayBuffer> | undefined,
+  options: Omit<ApiOptions, "body">,
+): Promise<Response> {
+  const { method = "GET", query, timeoutMs = DEFAULT_TIMEOUT_MS, rules, onTimeout } = options;
   const auth = authHeader();
   if (auth) headers.authorization = auth;
-  if (body) headers["content-type"] = "application/json";
 
   let res: Response;
   try {
@@ -130,7 +222,7 @@ export async function api<T = unknown>(path: string, options: ApiOptions = {}): 
       method,
       headers,
       redirect: "manual",
-      ...(body ? { body: JSON.stringify(body) } : {}),
+      ...(payload !== undefined ? { body: payload } : {}),
       signal: AbortSignal.timeout(timeoutMs),
     });
   } catch (err) {
@@ -183,16 +275,7 @@ export async function api<T = unknown>(path: string, options: ApiOptions = {}): 
     const mapped = matchRule(apiErr, rules);
     throw mapped ?? apiErr;
   }
-
-  try {
-    return (await res.json()) as T;
-  } catch {
-    throw new ToolError(
-      "ENDPOINT_DOWN",
-      "The ClawBox service returned a response this tool could not read.",
-      "Call clawbox_health, then retry once.",
-    );
-  }
+  return res;
 }
 
 export function apiGet<T = unknown>(

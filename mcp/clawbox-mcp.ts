@@ -84,6 +84,7 @@ import { runBrowserAllowed, runSeesImages, soloRunContext, teamRunContext } from
 import { createRegistrar, hasActiveToolCalls, type Profile, type Registrar } from "./lib/register";
 import { registerAiTools } from "./tools/ai";
 import { registerBrowserTools } from "./tools/browser";
+import { registerClawdleTools } from "./tools/clawdle";
 import { registerCodingTools } from "./tools/coding";
 import { registerAppPublishTools, registerCodingAgentTools, registerCodingTeamTools, registerSoloRunTools, registerTeamRunTools } from "./tools/coding-agent";
 import { registerDesktopTools } from "./tools/desktop";
@@ -295,6 +296,10 @@ export async function buildServer(
   registerLocalAiTools(reg);
   registerSystemTools(reg, ctx);
   registerDesktopTools(reg, ctx);
+  // Clawdle, the canvas the owner and the agent draw on together (TASK-2881):
+  // both editions and no probe gate — the canvas is ClawBox's, and a box that
+  // cannot render a picture still answers with the object list.
+  registerClawdleTools(reg);
   registerBrowserTools(reg);
   // The password manager, beside the browser it types into. No tool in it
   // returns a password (mcp/tools/vault.ts).
