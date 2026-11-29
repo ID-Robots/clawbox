@@ -509,8 +509,9 @@ export function describeObject(o: ClawdleObject): string {
   const words = (s: string) => {
     const one = s.replace(/\n/g, "\\n");
     const cut = one.length > 300 ? `${one.slice(0, 299)}…` : one;
-    // Words that would read as an option (or as the mark itself) get `--`, so the line draws them back as words.
-    const first = cut.split(/\s/, 1)[0];
+    // Words that would read as an option (or as the mark itself) get `--`, so the line draws them back as words:
+    // judged on the first token as parseShape reads it, past the separators it skips (`(size=big)`, `,color=red`).
+    const first = cut.replace(/^[\s,()]+/, "").split(SEPARATOR_RE, 1)[0];
     const key = OPTION_RE.exec(first)?.[1].toLowerCase();
     return first === WORDS_MARK || (key !== undefined && OPTION_KEYS.has(key)) ? `${WORDS_MARK} ${cut}` : cut;
   };

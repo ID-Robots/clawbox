@@ -340,6 +340,12 @@ describe("the shape notation", () => {
     const line = describeObject(text);
     expect(line).toBe("t1: text color=#111827 stroke=4 size=24 1 2 -- size=big");
     expect(parseShape(line.slice("t1: ".length))).toMatchObject({ ok: true, object: { text: "size=big", fontSize: 24 } });
+    // Also behind the separators the notation skips: a bracket or a comma in front.
+    for (const words of ["(size=big)", ",color=red"]) {
+      const listed = describeObject({ ...text, text: words });
+      expect(listed).toBe(`t1: text color=#111827 stroke=4 size=24 1 2 -- ${words}`);
+      expect(parseShape(listed.slice("t1: ".length))).toMatchObject({ ok: true, object: { text: words, fontSize: 24 } });
+    }
     // Ordinary words, and key=value that is no option, are listed as they are.
     expect(describeObject({ ...text, text: "status=ready" })).toBe("t1: text color=#111827 stroke=4 size=24 1 2 status=ready");
     expect(describeObject({ ...text, text: "Hello" })).toBe("t1: text color=#111827 stroke=4 size=24 1 2 Hello");
