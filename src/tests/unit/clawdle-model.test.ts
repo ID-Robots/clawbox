@@ -220,6 +220,12 @@ describe("applyOps", () => {
     ok(s.call([{ op: "add", object: { id: "off", type: "image", asset: ASSET, rect: { x: 150, y: 0, width: 10, height: 10 } } }]));
     ok(s.call([{ op: "resize", width: 200, height: 200 }]));
     expect(s.doc.objects).toEqual([{ id: "off", type: "image", asset: ASSET, rect: { x: 300, y: 0, width: 20, height: 20 } }]);
+    // One so far off that scaling carries it past the range: refused, saying how to get it done.
+    ok(s.call([{ op: "add", object: { id: "far", type: "image", asset: ASSET, rect: { x: 90_000, y: 0, width: 10, height: 10 } } }]));
+    const refused = s.call([{ op: "resize", width: 400, height: 400 }]);
+    expect(refused).toMatchObject({ ok: false, code: "out_of_range", index: 0 });
+    expect(!refused.ok && refused.error).toContain("or resize with scale: false");
+    expect(s.doc.width).toBe(200);
   });
 
   it("refuses a field an op does not take, the whole call with it, and replays undo's content", () => {

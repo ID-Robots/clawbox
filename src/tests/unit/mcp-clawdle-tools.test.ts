@@ -438,6 +438,23 @@ describe("clawdle_erase, clawdle_undo and clawdle_page", () => {
     expect(text).toContain("Undid 2 steps of the 5 asked (there were no more)");
   });
 
+  it("says how many steps were undone when a later one fails another way", async () => {
+    let calls = 0;
+    const ops = opsRoute();
+    routes({
+      "POST /setup-api/clawdle/c1/ops": (opts: Opts) => {
+        calls += 1;
+        if (calls === 2) throw new ToolError("TIMEOUT", "The ClawBox service did not answer in time.", "Retry once.");
+        return ops(opts);
+      },
+    });
+    const error = failed(await run("clawdle_undo", { canvas: "c1", steps: 3 }));
+    expect(error.code).toBe("TIMEOUT");
+    expect(error.message).toBe("Undid 1 of the 3 steps asked, then: The ClawBox service did not answer in time.");
+    expect(error.next).toContain("clawdle_view");
+    expect(calls).toBe(2);
+  });
+
   it("says there is nothing to undo, as the route does", async () => {
     routes({ "POST /setup-api/clawdle/current/ops": refusal(409, "There is nothing to undo.", "nothing_to_undo") });
     const error = failed(await run("clawdle_undo"));

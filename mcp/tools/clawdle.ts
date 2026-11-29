@@ -1093,8 +1093,15 @@ export function registerClawdleTools(reg: Registrar): void {
           answer = await postOps(target, [{ op: args.action }]);
           done += 1;
         } catch (err) {
-          if (done > 0 && err instanceof ToolError && err.code === "CONFLICT") break;
-          throw err;
+          if (done === 0) throw err;
+          if (err instanceof ToolError && err.code === "CONFLICT") break;
+          // Some steps are done already: say so, or a retry would undo more than was asked.
+          const e = classifyError(err, "clawdle_undo");
+          throw new ToolError(
+            e.code,
+            `${args.action === "undo" ? "Undid" : "Redid"} ${done} of the ${args.steps} steps asked, then: ${e.message}`,
+            `Call clawdle_view to see the canvas now before asking for more than the ${args.steps - done} left.`,
+          );
         }
       }
       const short = done < args.steps ? ` of the ${args.steps} asked (there were no more)` : "";

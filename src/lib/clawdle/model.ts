@@ -515,12 +515,12 @@ function scaleObject(o: ClawdleObject, sx: number, sy: number): ClawdleObject {
   return scaleAnnotation(o, sx, sy);
 }
 
-/** Objects a crop or resize moved, held to the same rules as anything added. */
-function recheck(objects: readonly ClawdleObject[]): ClawdleObject[] {
+/** Objects a crop or resize moved, held to the same rules as anything added; `hint` says what to do instead. */
+function recheck(objects: readonly ClawdleObject[], hint = ""): ClawdleObject[] {
   try {
     return objects.map((o) => cleanObject(o, objects, true));
   } catch (err) {
-    if (err instanceof Refusal) refuse("out_of_range", `That would move an object out of range: ${err.error}`);
+    if (err instanceof Refusal) refuse("out_of_range", `That would move an object out of range: ${err.error}${hint}`);
     throw err;
   }
 }
@@ -684,8 +684,11 @@ function run(doc: ClawdleDoc, ops: unknown, opts: ApplyOptions, mode: "server" |
           const sx = width / content.width;
           const sy = height / content.height;
           // Every object scales along, on the page or off it: only a crop drops any.
+          // One far off the page can scale past the range, which refuses the
+          // resize and says how to get it done.
           const next = scale ? objects.map((o) => scaleObject(o, sx, sy)) : objects;
-          record({ width, height, objects: scale ? recheck(next) : next });
+          const hint = " Crop away or erase what lies far off the page, or resize with scale: false.";
+          record({ width, height, objects: scale ? recheck(next, hint) : next });
           applied.push({ op: "resize", width, height, scale });
           break;
         }
