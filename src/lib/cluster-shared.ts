@@ -133,7 +133,7 @@ export const UNIFIED_MEMORY_GPU_RE = /\b(?:GB10|Orin|Thor|Xavier|Tegra)\b/i;
 /** `[N/A]`, `N/A`, `[Not Supported]`, … as `nvidia-smi` spells "no figure". */
 const NO_FIGURE_RE = /^\[?\s*(?:n\/a|not supported|not available|unknown error)\s*\]?$/i;
 
-function figure(raw: string | undefined): number | null {
+export function figure(raw: string | undefined): number | null {
   if (raw === undefined) return null;
   const text = raw.trim();
   if (!text || NO_FIGURE_RE.test(text)) return null;
