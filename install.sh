@@ -8718,6 +8718,21 @@ step_openclaw_install() {
     # last completed run, is more than 30 days old or names another core.
     openclaw_record_migration_verdict complete "$_oc_live_pkg"
 
+    # A record OpenClaw's OWN updater left behind (an `openclaw update` or the
+    # gateway tool's `update.run` that stalled and was stopped) keeps saying
+    # "OpenClaw update failed: abandoned" over a box this step has just brought
+    # to the pin, because nothing here calls that updater. It is cleared now,
+    # with the core the box keeps, its migration complete and the gateway still
+    # stopped, and before the plugin refresh below, which puts back any plugin
+    # the repair's own sync moved off $TARGET. Best effort: the helper does
+    # nothing when there is no such record and always exits 0 (TASK-2902).
+    if [ -f "$SRC_DIR/scripts/openclaw-update-record-reconcile.sh" ]; then
+      as_clawbox -H env \
+        OPENCLAW_STATE_DIR="$CLAWBOX_HOME/.openclaw" \
+        OPENCLAW_CONFIG_PATH="$CLAWBOX_HOME/.openclaw/openclaw.json" \
+        OPENCLAW_SERVICE_REPAIR_POLICY="$OPENCLAW_SERVICE_REPAIR_POLICY" \
+        /bin/bash "$SRC_DIR/scripts/openclaw-update-record-reconcile.sh" "$OPENCLAW_BIN" </dev/null || true
+    fi
   fi
 
   # The plugin refresh after doctor: the external plugins the core update left

@@ -11106,6 +11106,22 @@ if [ -d "$CLAWBOX_WORKSPACE" ]; then
       "Appended the system-actions rule to AGENTS.md" \
       "could not append the system-actions rule to AGENTS.md"
 
+    # WHO UPDATES OPENCLAW. Told "update OpenClaw", the assistant took the
+    # core's own updater (the gateway tool's `update.run`); on a pinned box with
+    # a large session store it stalled in phase "validating", rewriting the state
+    # database in a loop, until it was stopped by hand, and its failed record
+    # outlived ClawBox's own move of the core. The pinned core has no setting that
+    # denies that one action and leaves the rest of the gateway tool
+    # (`tools.gatewayPolicy` is a full allow-list of every tool), so the rule is
+    # the instruction. Its own marker, so it lands on every box once, like the
+    # rules above, rather than inside the system-actions section, which every box
+    # in the field already carries (TASK-2902).
+    CLAWBOX_AGENTS_UPDATE_RULE="## OpenClaw updates on this ClawBox"
+    printf -v CLAWBOX_AGENTS_UPDATE_RULE_TEXT '\n\n%s\n\nOpenClaw is updated on this ClawBox only by a ClawBox update, which installs the OpenClaw version ClawBox has tested: Settings -> System Update, or `update_check` and then `update_run` when the owner asks you (they confirm it with a button). Never start OpenClaw'"'"'s own updater: not the gateway tool'"'"'s `update.run`, not `openclaw update` in a shell, not even when the owner asks you to update OpenClaw. Offer the ClawBox update instead.\n\nOpenClaw'"'"'s own updater can stall here on a large session store and leave a failed record behind. An `openclaw update status` that says "OpenClaw update failed: abandoned" is such an old record: the box is fine and runs the OpenClaw ClawBox installed. Say so, and do not try to repair it from a chat turn.\n' "$CLAWBOX_AGENTS_UPDATE_RULE"
+    clawbox_agents_append "$CLAWBOX_AGENTS_UPDATE_RULE" "$CLAWBOX_AGENTS_UPDATE_RULE_TEXT" \
+      "Appended the OpenClaw-updates rule to AGENTS.md" \
+      "could not append the OpenClaw-updates rule to AGENTS.md"
+
     # WHAT TO SAY WHEN A VOICE NOTE COULD NOT BE HEARD. When every engine in
     # `tools.media.models` fails, the core hands the turn on with a bounded
     # model-visible marker in place of a transcript (OpenClaw 2026.10.7
