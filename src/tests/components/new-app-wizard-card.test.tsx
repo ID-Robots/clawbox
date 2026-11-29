@@ -720,6 +720,25 @@ describe("NewAppWizardCard — Clawdle canvases", () => {
     }
   });
 
+  it("keeps Create from going until every overlapping hand-off's picture has arrived", async () => {
+    const arrivals: Array<(res: Response) => void> = [];
+    stubBox({ snapshot: () => new Promise<Response>((resolve) => { arrivals.push(resolve); }) });
+    const create = () => screen.getByTestId("coding-agent-new-create");
+    const { rerender } = render(<NewAppWizardCard onClose={() => {}} attachCanvas={{ id: "flow", seq: 1 }} />);
+    fireEvent.change(screen.getByTestId("coding-agent-new-name"), { target: { value: "Shop" } });
+    // Use as app idea twice, the second before the first's picture is back.
+    rerender(<NewAppWizardCard onClose={() => {}} attachCanvas={{ id: "sketch-1", seq: 2 }} />);
+    await waitFor(() => expect(arrivals).toHaveLength(2));
+    arrivals[0](PNG());
+    await waitFor(() => expect(screen.getAllByTestId("coding-agent-planner-image")).toHaveLength(1));
+    // The first is staged (no longer dimmed as uploading); the second is still on its way: Create waits.
+    await waitFor(() => expect(screen.getAllByTestId("coding-agent-planner-image")[0].querySelector(".opacity-40")).toBeNull());
+    expect(create()).toBeDisabled();
+    arrivals[1](PNG());
+    await waitFor(() => expect(screen.getAllByTestId("coding-agent-planner-image")).toHaveLength(2));
+    await waitFor(() => expect(create()).not.toBeDisabled());
+  });
+
   it("keeps the sketch on offer when the strip filled up while its picture was on its way", async () => {
     let arrive!: (res: Response) => void;
     stubBox({ snapshot: () => new Promise<Response>((resolve) => { arrive = resolve; }) });

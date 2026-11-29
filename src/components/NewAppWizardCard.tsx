@@ -646,6 +646,8 @@ export default function NewAppWizardCard({
   const [sketch, setSketch] = useState<CanvasRow | null>(null);
   const [genPrompt, setGenPrompt] = useState("");
   const [clawdleBusy, setClawdleBusy] = useState<null | "attach" | "new" | "generate">(null);
+  /** Canvas pictures still on their way (two Use as app idea hand-offs can overlap); Create waits for all of them. */
+  const [snapshotsPending, setSnapshotsPending] = useState(0);
   // The latest addImages, for a picture that arrives after an await.
   const addImagesRef = useRef(addImages);
   useEffect(() => { addImagesRef.current = addImages; });
@@ -665,6 +667,7 @@ export default function NewAppWizardCard({
       return false;
     }
     setClawdleBusy("attach");
+    setSnapshotsPending((n) => n + 1);
     try {
       const file = await fetchCanvasPng(id, title);
       if (!aliveRef.current) return false;
@@ -674,7 +677,10 @@ export default function NewAppWizardCard({
       if (aliveRef.current) setError(t("codingAgent.planner.clawdleFailed"));
       return false;
     } finally {
-      if (aliveRef.current) setClawdleBusy(null);
+      if (aliveRef.current) {
+        setClawdleBusy(null);
+        setSnapshotsPending((n) => n - 1);
+      }
     }
   }, [t]);
 
@@ -799,7 +805,7 @@ export default function NewAppWizardCard({
   // ── Create ──
   const references = images.filter((i) => i.path && !i.uploading).map((i) => i.path);
   // A canvas's picture still being drawn counts too: it is not in the strip until it arrives.
-  const uploading = images.some((i) => i.uploading) || clawdleBusy === "attach";
+  const uploading = images.some((i) => i.uploading) || snapshotsPending > 0;
   const create = () => {
     if (uploading) return setError(t("codingAgent.planner.imageUploading"));
     const trimmedBrief = brief.trim();

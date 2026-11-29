@@ -7,8 +7,25 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { randomBytes } from "crypto";
 import sharp from "sharp";
-import { applyOps, blankDoc, type ClawdleDoc } from "@/lib/clawdle/model";
-import { SNAPSHOT_MAX_BYTES, fitSize, renderSnapshot, snapshotEdge } from "@/lib/clawdle/snapshot";
+import { applyOps, blankDoc, type ClawdleDoc, type ImageObject } from "@/lib/clawdle/model";
+import { SNAPSHOT_MAX_BYTES, SNAPSHOT_MAX_EMBEDDED_CHARS, fitSize, renderSnapshot, snapshotEdge } from "@/lib/clawdle/snapshot";
+
+/** The SVG writer as it is, unless a case wants to see the data URIs handed to it (and stop there). */
+const svg = vi.hoisted(() => ({ peek: null as null | ((hrefs: Array<string | null>) => void) }));
+vi.mock("@/lib/clawdle/svg", async (importOriginal) => {
+  const real = await importOriginal<typeof import("@/lib/clawdle/svg")>();
+  return {
+    ...real,
+    docToSvg: (...args: Parameters<typeof real.docToSvg>) => {
+      const [doc, opts] = args;
+      if (svg.peek) {
+        svg.peek(doc.objects.filter((o): o is ImageObject => o.type === "image").map((o) => opts?.imageHref?.(o) ?? null));
+        throw new Error("peeked");
+      }
+      return real.docToSvg(...args);
+    },
+  };
+});
 
 const ASSET = `${"ef".repeat(16)}.png`;
 
@@ -67,6 +84,31 @@ describe("renderSnapshot", () => {
     expect((await renderSnapshot(doc, read, 400)).subarray(0, 8).toString("hex")).toBe("89504e470d0a1a0a");
     expect(read.mock.calls).toEqual([[ASSET]]);
   });
+
+  it("counts every placement of a picture, both copies the SVG writes, against the budget", async () => {
+    const side = 600;
+    const noisy = await sharp(randomBytes(side * side * 3), { raw: { width: side, height: side, channels: 3 } }).png().toBuffer();
+    // One picture, placed twelve times at one size: one encoding, twelve placements in the SVG.
+    const doc = docWith(
+      Array.from({ length: 12 }, () => ({ op: "add", object: { type: "image", asset: ASSET, rect: { x: 0, y: 0, width: side, height: side } } })),
+      blankDoc("c1", { width: side, height: side }),
+    );
+    let hrefs: Array<string | null> = [];
+    svg.peek = (seen) => { hrefs = seen; };
+    try {
+      await expect(renderSnapshot(doc, async () => noisy, side)).rejects.toThrow("peeked");
+    } finally {
+      svg.peek = null;
+    }
+    const embedded = hrefs.filter((h): h is string => h !== null);
+    // Each placement's URI is written as href and as xlink:href.
+    const total = embedded.reduce((sum, h) => sum + h.length * 2, 0);
+    expect(embedded.length).toBeGreaterThan(0);
+    expect(embedded.length).toBeLessThan(12);
+    expect(total).toBeLessThanOrEqual(SNAPSHOT_MAX_EMBEDDED_CHARS);
+    // The first placements got the picture; the ones past the budget the placeholder.
+    expect(hrefs.slice(0, embedded.length).every((h) => h !== null)).toBe(true);
+  }, 60_000);
 
   it("stays under the byte cap for a page of noise", async () => {
     const side = 1100;

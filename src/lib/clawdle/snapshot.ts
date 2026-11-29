@@ -59,11 +59,14 @@ async function loadSharp(): Promise<Sharp> {
 export type AssetReader = (asset: string) => Promise<Buffer | null>;
 
 /**
- * What the pictures of one snapshot may add up to as data URIs. Past it the
- * rest are drawn as placeholders: one picture placed many times at many sizes
- * must not cost the box a copy for each before the size check can run.
+ * What the pictures of one snapshot may add up to as data URIs in the SVG,
+ * every placement counted. Past it the rest are drawn as placeholders: one
+ * picture placed many times must not cost the box a copy for each before the
+ * size check can run.
  */
 export const SNAPSHOT_MAX_EMBEDDED_CHARS = 32 * 1024 * 1024;
+/** svg.ts writes a picture's data URI twice per placement: as `href` and as `xlink:href`. */
+const URI_COPIES = 2;
 
 /** Each picture (by object id) as a data URI at the size it is drawn; null for one that cannot be read. */
 async function embedImages(
@@ -96,10 +99,18 @@ async function embedImages(
       } catch {
         href = null;
       }
-      embedded += href?.length ?? 0;
-      bySize.set(key, href);
+      // One that does not fit now never will (the budget only fills): not kept.
+      bySize.set(key, href && embedded + href.length * URI_COPIES <= SNAPSHOT_MAX_EMBEDDED_CHARS ? href : null);
     }
-    byObject.set(o.id, bySize.get(key) ?? null);
+    // Charged per placement, before it goes in, so the SVG never holds more than the budget.
+    const href = bySize.get(key) ?? null;
+    const cost = (href?.length ?? 0) * URI_COPIES;
+    if (href && embedded + cost <= SNAPSHOT_MAX_EMBEDDED_CHARS) {
+      embedded += cost;
+      byObject.set(o.id, href);
+    } else {
+      byObject.set(o.id, null);
+    }
   }
   return byObject;
 }
