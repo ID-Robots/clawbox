@@ -335,6 +335,16 @@ describe("the shape notation", () => {
     expect(parseShape("rect status=x 1 2 3 4")).toMatchObject({ ok: false, error: expect.stringContaining("unknown option status=") });
   });
 
+  it("keeps words that start with a bracket or a comma whole", () => {
+    const words = (line: string) => {
+      const parsed = parseShape(line);
+      return parsed.ok ? parsed.object.text : parsed.error;
+    };
+    expect(words("text 10 20 (optional) field")).toBe("(optional) field");
+    expect(words("callout 0 0 50 50 , and then")).toBe(", and then");
+    expect(words("text 1 2 -- (as written)")).toBe("(as written)");
+  });
+
   it("names the form when the numbers are wrong", () => {
     expect(parseShape("rect 1 2 3")).toEqual({ ok: false, error: "a rect takes 4 numbers; the form is rect X Y WIDTH HEIGHT" });
     expect(parseShape("pen 1 2 3")).toMatchObject({ ok: false, error: expect.stringContaining("pairs of numbers") });
@@ -452,6 +462,22 @@ describe("clawdle_erase, clawdle_undo and clawdle_page", () => {
     expect(error.code).toBe("TIMEOUT");
     expect(error.message).toBe("Undid 1 of the 3 steps asked, then: The ClawBox service did not answer in time.");
     expect(error.next).toContain("clawdle_view");
+    expect(calls).toBe(2);
+  });
+
+  it("does not call a full disk mid-run \"no more to undo\"", async () => {
+    let calls = 0;
+    const ops = opsRoute();
+    routes({
+      "POST /setup-api/clawdle/c1/ops": (opts: Opts) => {
+        calls += 1;
+        return calls === 2 ? refusal(507, "The box is out of disk space.", "disk_full")(opts) : ops(opts);
+      },
+    });
+    const error = failed(await run("clawdle_undo", { canvas: "c1", steps: 3 }));
+    expect(error.code).toBe("CONFLICT");
+    expect(error.message).toBe("Undid 1 of the 3 steps asked, then: The box is out of room: The box is out of disk space.");
+    expect(error.message).not.toContain("there were no more");
     expect(calls).toBe(2);
   });
 

@@ -161,6 +161,16 @@ interface OpsAnswer {
 
 // ── refusals ───────────────────────────────────────────────────────────────
 
+/** The timeline has no more to undo or redo: what ends a clawdle_undo run early, and nothing else does. */
+const NOTHING_MORE: ErrorRule = {
+  status: 409,
+  match: /"code":"nothing_to_(?:undo|redo)"/,
+  code: "CONFLICT",
+  message: "The canvas refused it:",
+  next: "Do not retry. Say there is nothing (more) to undo or redo.",
+  withRouteDetail: true,
+};
+
 /**
  * The routes answer `{error, code}` with a sentence written for a person, so
  * the sentence is passed on (`withRouteDetail`) and the code picks the advice.
@@ -181,14 +191,7 @@ const RULES: ErrorRule[] = [
     next: "Call clawdle_view to see the ids on it now — the owner may have changed it — and call again with those.",
     withRouteDetail: true,
   },
-  {
-    status: 409,
-    match: /"code":"nothing_to_(?:undo|redo)"/,
-    code: "CONFLICT",
-    message: "The canvas refused it:",
-    next: "Do not retry. Say there is nothing (more) to undo or redo.",
-    withRouteDetail: true,
-  },
+  NOTHING_MORE,
   {
     status: 409,
     match: /"code":"duplicate_id"/,
@@ -442,7 +445,7 @@ export function parseShape(line: string, defaults: { color?: string; strokeWidth
 
   let words = "";
   if (takesWords) {
-    skip();
+    // Only the spaces before them go: words may start with a bracket or a comma.
     words = line.slice(at).trim().replace(/\\n/g, "\n");
     if (!words) return { ok: false, error: `a ${kind} needs its ${kind === "emoji" ? "emoji" : "words"} after the numbers; the form is ${form}` };
   }
@@ -1094,7 +1097,8 @@ export function registerClawdleTools(reg: Registrar): void {
           done += 1;
         } catch (err) {
           if (done === 0) throw err;
-          if (err instanceof ToolError && err.code === "CONFLICT") break;
+          // Only "nothing more" ends the run early; another 409 or a full disk (507) is a failure.
+          if (err instanceof ToolError && err.code === NOTHING_MORE.code && err.next === NOTHING_MORE.next) break;
           // Some steps are done already: say so, or a retry would undo more than was asked.
           const e = classifyError(err, "clawdle_undo");
           throw new ToolError(
