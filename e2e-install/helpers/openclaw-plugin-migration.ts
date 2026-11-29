@@ -191,7 +191,7 @@ const PASS_START = /Running openclaw doctor --fix/;
 export interface DoctorPass {
   /** From the installer's "pass N ended with exit R"; null when this installer does not print it. */
   exit: number | null;
-  /** The config held a key this core does not know (pinned 2026.11.5 retired every heartbeat key). */
+  /** The config held a key this core does not know (2026.11.5 retired every heartbeat key). */
   retiredKey: boolean;
   /** Doctor refreshed the stale codex package itself, in plugin convergence. */
   refreshed: boolean;

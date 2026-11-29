@@ -145,11 +145,60 @@ const literalAfter = (file, marker, closer) => {
   const end = src.indexOf(closer, start);
   return start >= 0 && end > start ? src.slice(start + marker.length, end + closer.length) : null;
 };
+// From 2026.11.12 the bundle is minified: `const X=[` with no spaces, strings
+// in backticks rather than double quotes, a whole table on one line. So the
+// three tables below are found by a declaration that takes either spelling and
+// cut out by their own brackets, strings and comments skipped, rather than by
+// the closing line (`\n];`, `\n}`) that only a formatted bundle has.
+const declared = (name) => new RegExp(`\\bconst ${name}\\s*=\\s*(?=[[{])`);
+const holdingTable = (name) => distFiles.filter((f) => declared(name).test(fs.readFileSync(f, "utf-8")));
+/**
+ * The `[…]` or `{…}` literal assigned to `name` in `file` as text, and the
+ * keys at its top level when it is an object; null when it does not close or
+ * holds an interpolated string (not a plain table).
+ */
+const tableOf = (file, name) => {
+  const src = fs.readFileSync(file, "utf-8");
+  const found = declared(name).exec(src);
+  if (!found) return null;
+  const start = found.index + found[0].length;
+  const isObject = src[start] === "{";
+  const keys = [];
+  let depth = 0;
+  let keyNext = false;
+  for (let i = start; i < src.length; i++) {
+    const c = src[i];
+    if (c === '"' || c === "'" || c === "`") {
+      for (i++; i < src.length && src[i] !== c; i++) {
+        if (src[i] === "\\") i++;
+        else if (c === "`" && src[i] === "$" && src[i + 1] === "{") return null;
+      }
+      keyNext = false;
+    } else if (c === "/" && (src[i + 1] === "/" || src[i + 1] === "*")) {
+      const end = src[i + 1] === "/" ? src.indexOf("\n", i) : src.indexOf("*/", i + 2) + 1;
+      if (end <= 0) return null;
+      i = end;
+    } else if (c === "[" || c === "{" || c === "(") {
+      depth++;
+      keyNext = isObject && depth === 1;
+    } else if (c === "]" || c === "}" || c === ")") {
+      if (--depth === 0) return { text: src.slice(start, i + 1), keys };
+      keyNext = false;
+    } else if (c === ",") {
+      keyNext = isObject && depth === 1;
+    } else if (keyNext && !/\s/.test(c)) {
+      const key = /^([A-Za-z_$][\w$]*)\s*:/.exec(src.slice(i, i + 200));
+      if (key) keys.push(key[1]);
+      keyNext = false;
+    }
+  }
+  return null;
+};
 
 let rpcMethods = null;
-const specFiles = holding("const CORE_GATEWAY_METHOD_SPECS = [");
+const specFiles = holdingTable("CORE_GATEWAY_METHOD_SPECS");
 if (specFiles.length === 1) {
-  const literal = literalAfter(specFiles[0], "const CORE_GATEWAY_METHOD_SPECS = ", "\n];");
+  const literal = tableOf(specFiles[0], "CORE_GATEWAY_METHOD_SPECS")?.text ?? "null";
   // Free identifiers in the table evaluate to a stand-in that prints its own name.
   const standIn = (name) => { const f = function () { return name; }; f.toString = () => name; f[Symbol.iterator] = function* () {}; return f; };
   const builtins = new Set(["Object", "Array", "Set", "Map", "Symbol", "JSON", "String", "Number", "Boolean", "undefined"]);
@@ -161,9 +210,9 @@ if (specFiles.length === 1) {
     rpcMethods = null;
   }
 }
-const stringsIn = (text) => (text ? [...text.matchAll(/"([^"]+)"/g)].map((m) => m[1]) : null);
-const eventFiles = holding("const GATEWAY_EVENTS = [");
-const events = eventFiles.length === 1 ? stringsIn(literalAfter(eventFiles[0], "const GATEWAY_EVENTS = [", "]")) : null;
+const stringsIn = (text) => (text ? [...text.matchAll(/"([^"]+)"|`([^`]+)`/g)].map((m) => m[1] ?? m[2]) : null);
+const eventFiles = holdingTable("GATEWAY_EVENTS");
+const events = eventFiles.length === 1 ? stringsIn(tableOf(eventFiles[0], "GATEWAY_EVENTS")?.text) : null;
 // The plugin hook names. Through 2026.11.3 they are a `pluginHookNameSet`
 // (a `new Set([...])` of strings); from 2026.11.5 they are the KEYS of the
 // `PLUGIN_HOOK_METADATA` table (each value says what the hook may do, never
@@ -171,17 +220,16 @@ const events = eventFiles.length === 1 ? stringsIn(literalAfter(eventFiles[0], "
 // it cannot vouch for the hooks.
 let hooks = null;
 const hookSetFiles = holding("const pluginHookNameSet = ");
-const hookTableFiles = holding("const PLUGIN_HOOK_METADATA = ");
+const hookTableFiles = holdingTable("PLUGIN_HOOK_METADATA");
 if (hookSetFiles.length === 1 && hookTableFiles.length === 0) {
   hooks = stringsIn(literalAfter(hookSetFiles[0], "const pluginHookNameSet = ", "]);"));
 } else if (hookTableFiles.length === 1 && hookSetFiles.length === 0) {
   // Read as text, never evaluated: this is a bundle of a package that was
   // installed with --ignore-scripts precisely so that nothing in it runs. The
-  // table's own keys are the lines indented by exactly one tab (a hook's
-  // settings sit one level deeper); a bundle that formats it differently yields
-  // no names, and the check then says it cannot vouch for the hooks.
-  const literal = literalAfter(hookTableFiles[0], "const PLUGIN_HOOK_METADATA = ", "\n}");
-  const names = literal ? [...literal.matchAll(/^\t([A-Za-z_][A-Za-z0-9_]*): /gm)].map((m) => m[1]) : [];
+  // table's own keys are the names at its top level (a hook's settings sit one
+  // level deeper); a table that yields none means the check cannot vouch for
+  // the hooks.
+  const names = tableOf(hookTableFiles[0], "PLUGIN_HOOK_METADATA")?.keys ?? [];
   hooks = names.length > 0 ? names : null;
 }
 

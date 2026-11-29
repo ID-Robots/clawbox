@@ -505,3 +505,47 @@ describe("background-jobs — OpenClaw 2026.11.5, where the heartbeat is an auto
     expect(callGatewayRpc).not.toHaveBeenCalled();
   });
 });
+
+// OpenClaw 2026.11.10 made Skill Workshop a bundled plugin: `skills.workshop` is
+// not a key of its schema any more (Doctor moves it to the plugin's config, and
+// `config set` of the old path is refused), so the self-learning row reads and
+// writes the mode there. Older cores keep the old key (the cases above).
+describe("background-jobs — OpenClaw 2026.11.10 and later, where Skill Workshop is a plugin", () => {
+  const WORKSHOP = "plugins.entries.skill-workshop.config.autonomous.mode";
+  const at = (mode: string) => ({ plugins: { entries: { "skill-workshop": { config: { autonomous: { mode } } } } } });
+
+  beforeEach(() => {
+    installedOpenclawCoreVersion.mockResolvedValue("2026.11.12");
+    callGatewayRpc.mockResolvedValue({ jobs: [], hasMore: false });
+  });
+
+  it("reads the mode at the plugin's key and names that key", async () => {
+    readConfigStrict.mockResolvedValue(at("off"));
+    expect((await rows()).find((r) => r.id === "skillLearning")).toMatchObject({ enabled: false, key: WORKSHOP });
+  });
+
+  it("switches it off at the plugin's key, never at the key the core refuses", async () => {
+    readConfigStrict.mockResolvedValueOnce({}).mockResolvedValue(at("off"));
+    const r = await post({ id: "skillLearning", enabled: false });
+    expect(r.status).toBe(200);
+    expect(runOpenclawConfigSet).toHaveBeenCalledWith([WORKSHOP, "off"]);
+    expect(runOpenclawConfigSet).not.toHaveBeenCalledWith(["skills.workshop.autonomous.mode", expect.anything()]);
+  });
+
+  it("reads the plugin's key on a core whose version cannot be read, once the config holds it", async () => {
+    // Only a core that moved the mode writes the plugin's key; the old one is
+    // absent there and would read as the core's default, ON, over an OFF.
+    installedOpenclawCoreVersion.mockResolvedValue(null);
+    readConfigStrict.mockResolvedValue(at("off"));
+    expect((await rows()).find((r) => r.id === "skillLearning")).toMatchObject({ enabled: false, key: WORKSHOP });
+    readConfigStrict.mockResolvedValue({ skills: { workshop: { autonomous: { mode: "off" } } } });
+    expect((await rows()).find((r) => r.id === "skillLearning")).toMatchObject({ enabled: false, key: "skills.workshop.autonomous.mode" });
+  });
+
+  it("switches it back on with the core's own default", async () => {
+    readConfigStrict.mockResolvedValueOnce(at("off")).mockResolvedValueOnce(at("off")).mockResolvedValue(at("auto"));
+    const r = await post({ id: "skillLearning", enabled: true });
+    expect(r.status).toBe(200);
+    expect(runOpenclawConfigSet).toHaveBeenCalledWith([WORKSHOP, "auto"]);
+  });
+});

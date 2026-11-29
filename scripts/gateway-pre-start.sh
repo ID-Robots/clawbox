@@ -410,6 +410,20 @@ if [ -z "${CLAWBOX_OPENCLAW_2026_11_5:-}" ]; then
 fi
 export CLAWBOX_OPENCLAW_2026_11_5
 
+# OpenClaw 2026.11.10 MOVED the self-learning settings: Skill Workshop is a
+# bundled plugin, `skills.workshop` is no longer a key (a config that still holds
+# it is invalid until `openclaw doctor --fix` has moved it to
+# `plugins.entries.skill-workshop.config`), so the mode is read and written
+# there. Same precedence as the flags above.
+if [ -z "${CLAWBOX_OPENCLAW_2026_11_10:-}" ]; then
+  CLAWBOX_OPENCLAW_2026_11_10=0
+  if [ -n "${CLAWBOX_OPENCLAW_EFFECTIVE:-}" ] \
+     && [ "$(printf '%s\n' 2026.11.10 "$CLAWBOX_OPENCLAW_EFFECTIVE" | sort -V | head -1)" = "2026.11.10" ]; then
+    CLAWBOX_OPENCLAW_2026_11_10=1
+  fi
+fi
+export CLAWBOX_OPENCLAW_2026_11_10
+
 "${CLAWBOX_STEP:-:}" "start-loop recovery"
 
 # ── Start-loop recovery: a database the core refuses at every start ─────────
@@ -7374,7 +7388,9 @@ fi
 #                    the core's own table says `auto` "also enables weekly
 #                    collection review" (up to 2026.10.3; 2026.10.6 retired that
 #                    cron, and `auto` is background review plus archiving learned
-#                    skills unused for 30 days).
+#                    skills unused for 30 days). From 2026.11.10 the same mode
+#                    is `plugins.entries.skill-workshop.config.autonomous.mode`
+#                    (CLAWBOX_OPENCLAW_2026_11_10, above).
 #
 # TASK-609 seeded the OPT-OUTS once per box — `0m`, `false`, `off` — and
 # recorded it in `data/background-optouts.json` as `{"seeded": [<key>...]}`.
@@ -7659,6 +7675,18 @@ flipped = []
 # off: enabling it here would undo a choice that may be theirs. Settings ->
 # Harness switches it on.
 HEARTBEAT_RETIRED = os.environ.get("CLAWBOX_OPENCLAW_2026_11_5") == "1"
+# OpenClaw 2026.11.10 keeps the self-learning mode in the Skill Workshop
+# plugin's config (the flag is set by the core's own version, above). The row
+# keeps its name in the record, which names the job, not where it is kept.
+WORKSHOP_MOVED = os.environ.get("CLAWBOX_OPENCLAW_2026_11_10") == "1"
+
+
+def where(path):
+    if WORKSHOP_MOVED and path == ("skills", "workshop", "autonomous", "mode"):
+        return ("plugins", "entries", "skill-workshop", "config", "autonomous", "mode")
+    return path
+
+
 for path, literal, default in WANTED:
     if default is None and HEARTBEAT_RETIRED:
         continue
@@ -7670,13 +7698,13 @@ for path, literal, default in WANTED:
     # A single-engine box never has these two switched ON by ClawBox.
     if quiet and ".".join(path) in SINGLE_ENGINE_KEYS:
         continue
-    if not at_optout(current(path), literal):
+    if not at_optout(current(where(path)), literal):
         continue
     flipped.append(".".join(path))
     if default is None:
         unset_heartbeat = True
     else:
-        batch.append({"path": ".".join(path), "value": default})
+        batch.append({"path": ".".join(where(path)), "value": default})
 
 # The single-engine seed: once per box, into an absent key only. The row is
 # recorded whatever the key held — the box has been judged, and an `auto` the
@@ -7687,10 +7715,10 @@ settled = list(KEYS)
 if quiet:
     for (path, value), row in zip(SINGLE_ENGINE_OFF, SINGLE_ENGINE_ROWS):
         settled.append(row)
-        if row in seeded or not absent(path):
+        if row in seeded or not absent(where(path)):
             continue
         quieted.append(".".join(path))
-        batch.append({"path": ".".join(path), "value": value})
+        batch.append({"path": ".".join(where(path)), "value": value})
 print(json.dumps({"batch": batch, "unsetHeartbeat": unset_heartbeat, "flipped": flipped,
                   "quieted": quieted, "settled": settled}))
 SEEDPY

@@ -40,6 +40,8 @@ const d = hasPython3 && hasBash ? describe : describe.skip;
 const HEARTBEAT = "agents.defaults.heartbeat.every";
 const DREAMING = "plugins.entries.memory-core.config.dreaming.enabled";
 const MODE = "skills.workshop.autonomous.mode";
+/** The same mode from OpenClaw 2026.11.10, where Skill Workshop is a bundled plugin. */
+const WORKSHOP_MODE = "plugins.entries.skill-workshop.config.autonomous.mode";
 const OPENCLAW_KEYS = [HEARTBEAT, DREAMING, MODE];
 const HERMES_KEYS = ["auxiliary.background_review.enabled", "curator.enabled"];
 
@@ -284,6 +286,50 @@ d("gateway-pre-start.sh — which cores have retired the heartbeat key", () => {
   });
 });
 
+/** The shipped derivation of the Skill Workshop flag, out of the real script. */
+function workshopFlagDerivation(): string {
+  const src = readFileSync(SCRIPT, "utf-8");
+  const from = "if [ -z \"${CLAWBOX_OPENCLAW_2026_11_10:-}\" ]; then";
+  const to = "export CLAWBOX_OPENCLAW_2026_11_10\n";
+  const start = src.indexOf(from);
+  const end = src.indexOf(to, start);
+  if (start < 0 || end < 0) throw new Error("the 2026.11.10 flag derivation is not in gateway-pre-start.sh");
+  return src.slice(start, end + to.length);
+}
+
+d("gateway-pre-start.sh — which cores keep the self-learning mode in Skill Workshop's plugin config", () => {
+  // `sort -V` again, and the boundary is a two-digit patch: a plain string
+  // comparison would take 2026.11.5 for later than 2026.11.10.
+  function flagFor(effective: string, explicit?: string): string {
+    const r = spawnSync("bash", ["-c", `${workshopFlagDerivation()}\nprintf %s "$CLAWBOX_OPENCLAW_2026_11_10"`], {
+      encoding: "utf-8",
+      env: testEnv({ PATH: "/usr/bin:/bin", CLAWBOX_OPENCLAW_EFFECTIVE: effective, ...(explicit === undefined ? {} : { CLAWBOX_OPENCLAW_2026_11_10: explicit }) }),
+      timeout: 30_000,
+    });
+    expect(r.status).toBe(0);
+    return r.stdout;
+  }
+
+  it.each([
+    ["2026.11.10", "1"],
+    ["2026.11.12", "1"],
+    ["2026.12.1", "1"],
+    ["2027.1.0", "1"],
+    ["2026.11.10-beta.1", "1"],
+    ["2026.11.9", "0"],
+    ["2026.11.5", "0"],
+    ["2026.10.9", "0"],
+    ["", "0"],
+  ])("takes the core %s as %s", (effective, expected) => {
+    expect(flagFor(effective)).toBe(expected);
+  });
+
+  it("lets an explicit value win, as the other core flags do", () => {
+    expect(flagFor("2026.11.5", "1")).toBe("1");
+    expect(flagFor("2026.11.12", "0")).toBe("0");
+  });
+});
+
 d("gateway-pre-start.sh — a box the previous build seeded off", () => {
   it("flips every key still at its opt-out, and writes generation 2", () => {
     writeGen1();
@@ -329,6 +375,30 @@ d("gateway-pre-start.sh — a box the previous build seeded off", () => {
     const r = run({ CLAWBOX_OPENCLAW_2026_11_5: "0" });
     expect(r.status).toBe(0);
     expect(calls()).toContain(`config unset ${HEARTBEAT}`);
+  });
+
+  it("flips the self-learning mode at Skill Workshop's plugin key on a core that moved it", () => {
+    // OpenClaw 2026.11.10 made Skill Workshop a bundled plugin and took
+    // `skills.workshop` out of its schema (a write of it is refused, which would
+    // fail the whole batch); Doctor has moved the box's `off` to the plugin's
+    // config. The flip reads and writes it there, and the record keeps the
+    // row's name, so a box judged before the move is not judged again.
+    writeGen1();
+    writeConfig({
+      plugins: { entries: {
+        "memory-core": { config: { dreaming: { enabled: false } } },
+        "skill-workshop": { config: { autonomous: { mode: "off" } } },
+      } },
+    });
+    const r = run({ CLAWBOX_OPENCLAW_2026_11_5: "1", CLAWBOX_OPENCLAW_2026_11_10: "1" });
+    expect(r.status).toBe(0);
+    expect(at(WORKSHOP_MODE)).toBe("auto");
+    expect(at(DREAMING)).toBe(true);
+    expect(at("skills")).toBeUndefined();
+    expect(calls()).toHaveLength(1);
+    expect(calls()[0]).toContain(WORKSHOP_MODE);
+    expect(calls()[0]).not.toContain(MODE);
+    expect(record()).toEqual({ seeded: OPENCLAW_KEYS, generation: 2 });
   });
 
   it("leaves the one key the owner changed afterwards, and flips the rest", () => {
@@ -514,6 +584,17 @@ d("gateway-pre-start.sh — a single-engine box (CLAWBOX_SINGLE_ENGINE=1)", () =
     expect(calls()[0]).toContain("config set --batch-json");
     expect(r.stdout).toContain("Single-engine box");
     expect(r.stdout).not.toContain("Brought");
+    expect(record()).toEqual(SE_RECORD);
+  });
+
+  it("seeds self-learning off at Skill Workshop's plugin key on a core that moved it", () => {
+    // OpenClaw 2026.11.10: the old key is refused, and with it the whole batch.
+    const r = run({ ...SINGLE, CLAWBOX_OPENCLAW_2026_11_10: "1" });
+    expect(r.status).toBe(0);
+    expect(at(WORKSHOP_MODE)).toBe("off");
+    expect(at("skills")).toBeUndefined();
+    expect(at(DREAMING)).toBe(false);
+    expect(calls()).toHaveLength(1);
     expect(record()).toEqual(SE_RECORD);
   });
 
