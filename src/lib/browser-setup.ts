@@ -17,6 +17,7 @@
  * page keeps every other line of it as it was.
  */
 
+import { randomUUID } from "crypto";
 import fs from "fs/promises";
 import path from "@/lib/runtime-path";
 import { get as configGet, set as configSet } from "@/lib/config-store";
@@ -187,7 +188,8 @@ export async function writeBrowserChoice(changes: Partial<Record<BrowserChoiceKe
   }
   const body = launchEnvWithChoice(existing ?? "", changes, await getBrowserStartUrl());
   await fs.mkdir(path.dirname(file), { recursive: true });
-  const tmp = `${file}.${process.pid}.tmp`;
+  // A name of its own per write: two saves at once must not share one.
+  const tmp = `${file}.${process.pid}.${randomUUID()}.tmp`;
   try {
     await fs.writeFile(tmp, body, { mode: 0o600 });
     await fs.rename(tmp, file);

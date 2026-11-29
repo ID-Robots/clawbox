@@ -531,6 +531,8 @@ describe("/setup-api/browser/manage", () => {
         expect(res.status).toBe(500);
         const body = await res.json();
         expect(body.code).toBe("chrome_install_failed");
+        // The step's own reason, not the sudo command line.
+        expect(body.error).toBe("apt-get install google-chrome-stable failed");
         expect(body.journalTail).toContain("apt-get install google-chrome-stable failed");
       });
     });
@@ -559,13 +561,27 @@ describe("/setup-api/browser/manage", () => {
         expect(ran("stop")).toHaveLength(0);
       });
 
+      it("stops nothing when the new pick is a browser Open could not start", async () => {
+        // The unit runs (is-active answers), but no Chromium is found for the pick.
+        mockExec.mockImplementation(async (cmd: string) => {
+          if (cmd === "systemctl") return { stdout: "", stderr: "" };
+          throw new Error("not found");
+        });
+        const res = await restart();
+        expect(res.status).toBe(400);
+        expect((await res.json()).code).toBe("chromium_not_installed");
+        expect(ran("stop")).toHaveLength(0);
+      });
+
       it("stops the unit's browser and then opens the way Open does, on the new pick", async () => {
         vi.mocked(findPlaywrightChromium).mockReturnValue("/home/clawbox/.cache/ms-playwright/chromium-1180/chrome-linux/chrome");
         mockExec.mockResolvedValue({ stdout: "Chromium 146", stderr: "" });
         let probes = 0;
         mockFetch.mockImplementation(async () => {
           probes += 1;
-          if (probes === 1) throw new Error("connection refused");
+          // Nothing answers while the route looks (its check of the new pick, then
+          // Open's own); the browser it starts does.
+          if (probes <= 2) throw new Error("connection refused");
           return { ok: true, json: async () => ({ Browser: "Chrome/146" }) } as never;
         });
         const res = await restart();

@@ -49,7 +49,7 @@ export interface BrowserChoicesView {
   locked: { executable: boolean; profileDir: boolean; cdpPort: boolean };
   startedByClawbox: boolean;
   /** Google Chrome: there, or whether Google builds it for this box at all. */
-  chrome?: { installed: boolean; archSupported: boolean; arch: string };
+  chrome?: { installed: boolean; archSupported: boolean; arch: string; stepAvailable?: boolean };
   /** ClawBox Vault's extension folder (when built) and whether the profile in use has it. */
   vault?: { extensionDir: string | null; extensionId: string | null; inProfile: boolean };
 }
@@ -95,7 +95,7 @@ export default function BrowserPickers({ onChanged }: { onChanged: () => void })
       return;
     }
     // The port a session brought with it: the one its open browser answers on.
-    const port = patch.profileDir && typeof result.cdpPort === "number" && result.cdpPort !== 18800 ? result.cdpPort : null;
+    const port = patch.profileDir && typeof result.portTaken === "number" ? result.portTaken : null;
     setSaved({ restartOffered: result.restartOffered === true, port });
     if (patch.profileDir !== undefined) setCustomDraft(null);
     await load();
@@ -207,10 +207,12 @@ export default function BrowserPickers({ onChanged }: { onChanged: () => void })
             <div className="min-w-0">
               <p className="text-xs font-medium text-[var(--text-secondary)]">{t("browser.picker.chromeMissing")}</p>
               <p className="mt-1 text-[11px] leading-relaxed text-[var(--text-muted)]">
-                {data.chrome.archSupported ? t("browser.picker.chromeInstallHint") : t("browser.picker.chromeNoBuildArch", { arch: data.chrome.arch })}
+                {!data.chrome.archSupported
+                  ? t("browser.picker.chromeNoBuildArch", { arch: data.chrome.arch })
+                  : data.chrome.stepAvailable === false ? t("browser.picker.chromeStepMissing") : t("browser.picker.chromeInstallHint")}
               </p>
             </div>
-            {data.chrome.archSupported && (
+            {data.chrome.archSupported && data.chrome.stepAvailable !== false && (
               <button
                 type="button"
                 className={BTN_PRIMARY}

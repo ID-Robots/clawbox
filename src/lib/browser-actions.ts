@@ -27,8 +27,8 @@ export interface BrowserActionResult {
   code?: string;
   /** Settings → Browser: a pick was saved and the running browser is one ClawBox may restart. */
   restartOffered?: boolean;
-  /** Settings → Browser: the debugging port the saved session uses. */
-  cdpPort?: number;
+  /** Settings → Browser: the debugging port the picked session brought along, when it did. */
+  portTaken?: number;
 }
 
 /**
@@ -94,12 +94,12 @@ export async function saveBrowserSetup(
       body: JSON.stringify(patch),
       signal: AbortSignal.timeout(SETUP_DEADLINE_MS),
     });
-    const data = await res.json().catch(() => null) as { error?: string; code?: string; restartOffered?: boolean; cdpPort?: number } | null;
+    const data = await res.json().catch(() => null) as { error?: string; code?: string; restartOffered?: boolean; portTaken?: number | null } | null;
     if (!res.ok) return { ok: false, error: data?.error, code: data?.code };
     return {
       ok: true,
       ...(typeof data?.restartOffered === "boolean" ? { restartOffered: data.restartOffered } : {}),
-      ...(typeof data?.cdpPort === "number" ? { cdpPort: data.cdpPort } : {}),
+      ...(typeof data?.portTaken === "number" ? { portTaken: data.portTaken } : {}),
     };
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : undefined, code: "unreachable" };

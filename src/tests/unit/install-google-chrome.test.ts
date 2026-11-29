@@ -93,10 +93,11 @@ describe.each(["install.sh", "install-x64.sh"])("%s step_google_chrome_install",
     expect(r.calls).toContain("apt-get install -y -qq google-chrome-stable");
   });
 
-  it("keeps amd64 exactly as it was", () => {
-    const r = runStep(installer, "amd64", "amd64 arm64");
+  it("keeps amd64 exactly as it was, with no download it did not make before", () => {
+    const r = runStep(installer, "amd64", null);
     expect(r.out).toContain("rc=0");
     expect(r.source).toMatch(/^deb \[arch=amd64 signed-by=/);
+    expect(r.calls).not.toContain("/Release");
   });
 
   it("is a clean no-op that says so where Google has no build, and never touches apt", () => {

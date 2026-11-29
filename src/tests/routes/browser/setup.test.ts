@@ -257,7 +257,7 @@ describe("/setup-api/browser/setup — which session (Settings → Browser)", ()
     profileState.value = { open: true, debugPort: 9222 };
     const res = await post({ profileDir: "/srv/profiles/google-chrome" });
     expect(res.status).toBe(200);
-    expect((await res.json()).cdpPort).toBe(9222);
+    expect((await res.json()).portTaken).toBe(9222);
     expect(line("CLAWBOX_BROWSER_PROFILE_DIR")).toEqual(["CLAWBOX_BROWSER_PROFILE_DIR='/srv/profiles/google-chrome'"]);
     expect(line("CLAWBOX_BROWSER_CDP_PORT")).toEqual(["CLAWBOX_BROWSER_CDP_PORT='9222'"]);
   });
@@ -293,7 +293,10 @@ describe("/setup-api/browser/setup — which session (Settings → Browser)", ()
     vi.unstubAllEnvs();
     vi.stubEnv("CLAWBOX_BROWSER_CDP_PORT", "9333");
     profileState.value = { open: true, debugPort: 9222 };
-    expect((await post({ profileDir: "/srv/profiles/chromium" })).status).toBe(200);
+    const res = await post({ profileDir: "/srv/profiles/chromium" });
+    expect(res.status).toBe(200);
     expect(line("CLAWBOX_BROWSER_CDP_PORT")).toEqual([]);
+    // Nothing was taken, so nothing is said to have been.
+    expect((await res.json()).portTaken).toBeNull();
   });
 });

@@ -14735,7 +14735,11 @@ step_google_chrome_install() {
     echo "  WARNING: dpkg names no architecture for this box; Google Chrome not installed" >&2
     return 1
   fi
-  if ! arches="$(google_chrome_repo_arches)" || [ -z "$arches" ]; then
+  # amd64 is what Google has always built: asked only about the rest, so an
+  # amd64 install depends on no download it did not before.
+  if [ "$arch" = amd64 ]; then
+    arches=amd64
+  elif ! arches="$(google_chrome_repo_arches)" || [ -z "$arches" ]; then
     echo "  WARNING: could not read which architectures Google's repository builds Chrome for; Google Chrome not installed" >&2
     return 1
   fi

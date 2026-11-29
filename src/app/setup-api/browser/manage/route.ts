@@ -430,8 +430,19 @@ export async function POST(req: Request) {
         } catch (err) {
           const tail = await journal();
           console.error("[browser/install-chrome] the google_chrome_install step failed:", err instanceof Error ? err.message : err, tail.slice(-2000));
+          // What the owner reads: the launcher's own sentence when the root
+          // side refused (it names the repair, or says this PC has no such
+          // step), else the step's own WARNING line — never the sudo command
+          // line execFile puts in its message.
+          const e = err as { rootStepUnavailable?: boolean; killed?: boolean; message?: string };
+          const warning = tail.split("\n").map((l) => l.trim()).filter((l) => l.startsWith("WARNING:")).at(-1)?.slice("WARNING:".length).trim();
+          const said = e?.rootStepUnavailable && e.message
+            ? e.message
+            : e?.killed
+              ? "The install is taking longer than ten minutes. It goes on by itself; open these settings again later."
+              : warning || "Google Chrome could not be installed.";
           return NextResponse.json(
-            { error: err instanceof Error ? err.message : "Google Chrome could not be installed.", code: "chrome_install_failed", journalTail: tail.slice(-2000) },
+            { error: said, code: "chrome_install_failed", journalTail: tail.slice(-2000) },
             { status: 500 },
           );
         }
@@ -751,7 +762,33 @@ export async function POST(req: Request) {
         const unitRunning = await exec("systemctl", ["is-active", "--quiet", BROWSER_UNIT], { timeout: 5000 }).then(() => true, () => false);
         if (!unitRunning) {
           return NextResponse.json(
-            { error: "The browser running now was not started by ClawBox, so ClawBox leaves it open. Your choice applies the next time it starts.", code: "restart_not_ours" },
+            { error: "ClawBox's own browser is not running — nothing is running, or the browser open now was not started by ClawBox — so there is nothing for ClawBox to restart. Your choice takes effect the next time the browser starts.", code: "restart_not_ours" },
+            { status: 409 },
+          );
+        }
+        // The new pick has to be one Open can start, BEFORE anything stops:
+        // otherwise the restart would end the running browser and leave none.
+        const next = await readDesktopBrowserConfig();
+        const nextChromium = await checkChromium(next);
+        if (!nextChromium.installed || !nextChromium.path || nextChromium.serviceSafe === false) {
+          return NextResponse.json(
+            nextChromium.configured
+              ? { error: `The browser named in CLAWBOX_BROWSER_EXECUTABLE (${nextChromium.path}) is not an executable file on this box.`, code: "configured_browser_missing" }
+              : nextChromium.serviceSafe === false
+                ? { error: "Only the snap build of Chromium is installed, and a system service cannot start it.", code: "chromium_not_service_safe" }
+                : { error: "Chromium not installed", code: "chromium_not_installed" },
+            { status: 400 },
+          );
+        }
+        // The picked profile open in a browser the owner started without
+        // remote debugging: Open could only refuse, so nothing is stopped.
+        const nextState = await getBrowserStatus(next);
+        if (nextState.running && nextState.noRemoteDebugging && nextState.external) {
+          return NextResponse.json(
+            {
+              error: `Your browser is open on ${next.profileDir} without remote debugging on port ${next.cdpPort}. Close it, then press Open.`,
+              code: "profile_in_use",
+            },
             { status: 409 },
           );
         }

@@ -96,7 +96,7 @@ describe("BrowserPickers", () => {
   });
 
   it("lists the sessions with what is open now and on which port, and posts the one picked", async () => {
-    const fetchMock = stub(CHOICES, { restartOffered: false, cdpPort: 9222 });
+    const fetchMock = stub(CHOICES, { restartOffered: false, portTaken: 9222 });
     render(<BrowserPickers onChanged={() => {}} />);
     const chrome = await screen.findByTestId("browser-session-google-chrome");
     expect(chrome).toHaveTextContent("browser.picker.sessionOpenDebug");
@@ -146,6 +146,13 @@ describe("BrowserPickers", () => {
     stub({ ...CHOICES, chrome: { installed: false, archSupported: false, arch: "riscv64" } });
     render(<BrowserPickers onChanged={() => {}} />);
     expect(await screen.findByTestId("browser-picker-chrome")).toHaveTextContent("browser.picker.chromeNoBuildArch");
+    expect(screen.queryByTestId("browser-picker-install-chrome")).toBeNull();
+  });
+
+  it("offers no button on a PC whose install has no Chrome step, and says so", async () => {
+    stub({ ...CHOICES, chrome: { installed: false, archSupported: true, arch: "x64", stepAvailable: false } });
+    render(<BrowserPickers onChanged={() => {}} />);
+    expect(await screen.findByTestId("browser-picker-chrome")).toHaveTextContent("browser.picker.chromeStepMissing");
     expect(screen.queryByTestId("browser-picker-install-chrome")).toBeNull();
   });
 

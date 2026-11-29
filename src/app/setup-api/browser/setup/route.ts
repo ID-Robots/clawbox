@@ -39,6 +39,7 @@ import {
   readDesktopBrowserConfig,
 } from "@/lib/desktop-browser-config";
 import { isProtectedContainer, isProtectedFilePath } from "@/lib/file-guard";
+import { rootStepImplementedHere } from "@/lib/root-step-runner";
 
 const exec = promisify(execFile);
 
@@ -82,7 +83,14 @@ export async function GET(request: Request) {
       vaultExtensionDir(),
     ]);
     // Google Chrome: there, or offered to install where Google builds it.
-    const chrome = { installed: chromePath !== null, archSupported: googleChromeArchSupported(), arch: process.arch };
+    // `stepAvailable` false: this PC's install has no google_chrome_install
+    // step (the x64 desktop integration), so the button would only be refused.
+    const chrome = {
+      installed: chromePath !== null,
+      archSupported: googleChromeArchSupported(),
+      arch: process.arch,
+      stepAvailable: rootStepImplementedHere("google_chrome_install") !== false,
+    };
     // ClawBox Vault's extension: branded Chrome ignores --load-extension, so
     // the panel says how to load it once by hand — until the profile has it.
     const extensionId = extensionDir ? await unpackedExtensionId(extensionDir) : null;
@@ -112,7 +120,7 @@ export async function GET(request: Request) {
  * switch back on would make the owner's "no" temporary.
  *
  * POST { setupComplete?, autoOpen?, startUrl?, executable?, profileDir? } → { setupComplete, autoOpen, startUrl }
- * (plus `appliesOnNextStart`, `restartOffered` and `cdpPort` when the browser or session pick changed).
+ * (plus `appliesOnNextStart`, `restartOffered`, `cdpPort` and `portTaken` when the browser or session pick changed).
  */
 export async function POST(request: Request) {
   if (!(await hasPersonSession(request))) {
@@ -256,7 +264,15 @@ export async function POST(request: Request) {
         setupComplete: await readBrowserSetupFlag(),
         autoOpen: await getBrowserAutoOpen(),
         startUrl: await getBrowserStartUrl(),
-        ...(changedBrowser ? { appliesOnNextStart: true, restartOffered: await unitBrowserRunning(), cdpPort: takenPort ?? (await readDesktopBrowserConfig()).cdpPort } : {}),
+        ...(changedBrowser
+          ? {
+            appliesOnNextStart: true,
+            restartOffered: await unitBrowserRunning(),
+            cdpPort: (await readDesktopBrowserConfig()).cdpPort,
+            // The port the picked session brought along, only when it was written.
+            portTaken: choice[CDP_PORT_KEY] ? takenPort : null,
+          }
+          : {}),
       },
       { headers: { "Cache-Control": "no-store" } },
     );

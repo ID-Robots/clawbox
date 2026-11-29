@@ -644,7 +644,7 @@ export const desktopTranslations: Record<Locale, Record<string, string>> = {
     "browser.picker.appliesNextStart": "Saved. It takes effect the next time the browser starts.",
     "browser.picker.restartNow": "Restart the browser now",
     "browser.picker.restarting": "Restarting…",
-    "browser.picker.restartNotOurs": "The browser running now was not started by ClawBox, so ClawBox leaves it open. Your choice takes effect the next time it starts.",
+    "browser.picker.restartNotOurs": "ClawBox's own browser is not running — nothing is, or the browser open now was not started by ClawBox — so there is nothing for ClawBox to restart. Your choice takes effect the next time the browser starts.",
     "browser.picker.loadFailed": "Could not read the browsers on this box.",
     "browser.picker.errorLocked": "That setting is set in the environment (.env), which wins over Settings. Change it there.",
     "browser.picker.errorBadBrowser": "That browser cannot be started on this box. Pick another one from the list.",
@@ -675,6 +675,7 @@ export const desktopTranslations: Record<Locale, Record<string, string>> = {
     "browser.picker.vaultStep3": "Press Load unpacked and choose this folder (it is hidden: press Ctrl+L and type the path):",
     "browser.picker.vaultPinned": "Google Chrome does not load extensions from the command line, so this one step is by hand. Chrome keeps the extension from then on, and ClawBox pins its icon to the toolbar at each start.",
     "browser.picker.vaultLoaded": "ClawBox Vault is loaded in this profile. ClawBox pins its icon to the toolbar at each start.",
+    "browser.picker.chromeStepMissing": "This PC's ClawBox install cannot install Google Chrome from here. Install it from Google's website or your package manager; it then appears in this list.",
 
     // === FilesApp ===
     "files.home": "Home",
