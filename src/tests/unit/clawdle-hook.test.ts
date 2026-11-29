@@ -8,7 +8,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, renderHook, waitFor } from "@testing-library/react";
-import { CLAWDLE_WRITE_MS, useClawdleCanvas } from "@/lib/clawdle/use-clawdle-canvas";
+import { CLAWDLE_READ_MS, CLAWDLE_RECONNECT_MS, CLAWDLE_WRITE_MS, useClawdleCanvas } from "@/lib/clawdle/use-clawdle-canvas";
 import { blankDoc, type AppliedOp, type ClawdleDoc, type ClawdleObject } from "@/lib/clawdle/model";
 
 class FakeEventSource {
@@ -92,7 +92,7 @@ describe("useClawdleCanvas", () => {
     const refetch = deferred<Response>();
     fetchMock.mockImplementationOnce(() => refetch.promise);
     act(() => last().emit("op", add(3, box("c"))));
-    expect(fetchMock).toHaveBeenCalledWith("/setup-api/clawdle/c1", { cache: "no-store" });
+    expect(fetchMock).toHaveBeenCalledWith("/setup-api/clawdle/c1", expect.objectContaining({ cache: "no-store" }));
     act(() => last().emit("op", add(4, box("d"))));
     // Nothing is applied over a gap.
     expect(result.current.doc?.rev).toBe(1);
@@ -241,10 +241,35 @@ describe("useClawdleCanvas", () => {
     await act(async () => { await vi.advanceTimersByTimeAsync(CLAWDLE_WRITE_MS); });
     expect(await first).toMatchObject({ ok: false, code: "offline" });
     // The truth read again, not the timed-out call sent again; then the next call goes out.
-    expect(fetchMock.mock.calls[1]).toEqual(["/setup-api/clawdle/c1", { cache: "no-store" }]);
+    expect(fetchMock.mock.calls[1]).toEqual(["/setup-api/clawdle/c1", expect.objectContaining({ cache: "no-store" })]);
     await act(async () => { await vi.advanceTimersByTimeAsync(0); });
     expect(fetchMock).toHaveBeenCalledTimes(3);
     expect(JSON.parse(String((fetchMock.mock.calls[2] as [string, RequestInit])[1].body)).ops).toEqual([{ op: "remove", id: "x" }]);
+  });
+
+  it("gives up on a refetch that stalls, says it is reconnecting, and starts the stream over", async () => {
+    vi.useFakeTimers();
+    const { result } = await connected("c1");
+    // A read whose answer never comes, until the request is aborted (as a browser's fetch does).
+    fetchMock.mockImplementationOnce((_url: string, init: RequestInit) => new Promise<Response>((_, reject) => {
+      init.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")));
+    }));
+    act(() => last().emit("op", add(2, box("b"))));
+    act(() => last().emit("op", add(3, box("c"))));
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(result.current.doc?.rev).toBe(0);
+    const first = last();
+    await act(async () => { await vi.advanceTimersByTimeAsync(CLAWDLE_READ_MS); });
+    // Not left showing a stale canvas as live.
+    expect(result.current.status).toBe("reconnecting");
+    expect(first.readyState).toBe(2);
+    // The stream opens again, and its first frame is the canvas as it is.
+    fetchMock.mockImplementationOnce(async () => json({ doc: { ...doc0, rev: 3 } }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(CLAWDLE_RECONNECT_MS); });
+    expect(last()).not.toBe(first);
+    act(() => last().emit("doc", { doc: { ...doc0, rev: 3, objects: [box("a"), box("b"), box("c")] }, canUndo: true, canRedo: false }));
+    expect(result.current.status).toBe("live");
+    expect(result.current.doc?.objects.map((o) => o.id)).toEqual(["a", "b", "c"]);
   });
 
   it("with no stream to bring a write's result, reads the canvas after it", async () => {

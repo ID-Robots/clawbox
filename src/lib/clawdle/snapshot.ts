@@ -67,6 +67,14 @@ export type AssetReader = (asset: string) => Promise<Buffer | null>;
 export const SNAPSHOT_MAX_EMBEDDED_CHARS = 32 * 1024 * 1024;
 /** svg.ts writes a picture's data URI twice per placement: as `href` and as `xlink:href`. */
 const URI_COPIES = 2;
+/**
+ * What one snapshot may spend resizing pictures: each distinct placement size
+ * is a read, a decode and a resize, so they are bounded in number (a canvas
+ * holds at most 64 pictures) and in the pixels drawn into them. Past either,
+ * the rest are placeholders.
+ */
+export const SNAPSHOT_MAX_EMBEDS = 64;
+export const SNAPSHOT_MAX_EMBED_PIXELS = 32 * 1024 * 1024;
 
 /** Each picture (by object id) as a data URI at the size it is drawn; null for one that cannot be read. */
 async function embedImages(
@@ -79,6 +87,8 @@ async function embedImages(
   const bySize = new Map<string, string | null>();
   const page = { x: 0, y: 0, width: doc.width, height: doc.height };
   let embedded = 0;
+  let encodes = 0;
+  let pixels = 0;
   for (const o of doc.objects) {
     if (o.type !== "image") continue;
     // Wholly off the page: not in the picture, so never read or shrunk.
@@ -88,8 +98,14 @@ async function embedImages(
     const key = `${o.asset}@${w}x${h}`;
     if (!bySize.has(key)) {
       let href: string | null = null;
+      const affordable = embedded < SNAPSHOT_MAX_EMBEDDED_CHARS && encodes < SNAPSHOT_MAX_EMBEDS
+        && pixels + w * h <= SNAPSHOT_MAX_EMBED_PIXELS;
+      if (affordable) {
+        encodes += 1;
+        pixels += w * h;
+      }
       try {
-        const bytes = embedded < SNAPSHOT_MAX_EMBEDDED_CHARS ? await readAsset(o.asset) : null;
+        const bytes = affordable ? await readAsset(o.asset) : null;
         if (bytes) {
           const png = o.asset.endsWith(".png");
           const shrunk = sharp(bytes).resize(w, h, { fit: "fill" });

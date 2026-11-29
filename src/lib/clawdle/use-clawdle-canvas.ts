@@ -32,6 +32,8 @@ export const CLAWDLE_API = "/setup-api/clawdle";
 export const CLAWDLE_RECONNECT_MS = 2_000;
 /** How long one call to the ops route may take, its answer read included. */
 export const CLAWDLE_WRITE_MS = 20_000;
+/** How long a read of the canvas (a resync) may take, its body included. */
+export const CLAWDLE_READ_MS = 15_000;
 
 export type ClawdleStatus = "loading" | "live" | "reconnecting" | "missing";
 
@@ -297,15 +299,22 @@ class CanvasSync {
     if (this.resyncing || this.stopped) return;
     this.resyncing = true;
     const docs = this.docs;
+    // A deadline for the read and its body: a stalled one would hold the
+    // stream's frames back while the window still says live. Past it the read
+    // counts as unreadable, below, and the stream starts over.
+    const deadline = new AbortController();
+    const timer = setTimeout(() => deadline.abort(), CLAWDLE_READ_MS);
     void (async () => {
-      const res = await fetch(this.url(), { cache: "no-store" }).catch(() => null);
+      const res = await fetch(this.url(), { cache: "no-store", signal: deadline.signal }).catch(() => null);
       // The stream brought a fresh doc meanwhile (a reconnect): this read is older than it.
-      if (this.stopped || this.docs !== docs) return;
+      if (this.stopped || this.docs !== docs) return clearTimeout(timer);
       if (res?.status === 404) {
+        clearTimeout(timer);
         this.resyncing = false;
         return this.gone();
       }
       const body = res?.ok ? await res.json().catch(() => null) as DocFrame | null : null;
+      clearTimeout(timer);
       if (this.stopped || this.docs !== docs) return;
       const older = !!body?.doc && this.confirmed?.id === body.doc.id && body.doc.rev < this.confirmed.rev;
       if (!body?.doc || older) {

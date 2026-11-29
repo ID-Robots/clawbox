@@ -8,7 +8,15 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { randomBytes } from "crypto";
 import sharp from "sharp";
 import { applyOps, blankDoc, type ClawdleDoc, type ImageObject } from "@/lib/clawdle/model";
-import { SNAPSHOT_MAX_BYTES, SNAPSHOT_MAX_EMBEDDED_CHARS, fitSize, renderSnapshot, snapshotEdge } from "@/lib/clawdle/snapshot";
+import {
+  SNAPSHOT_MAX_BYTES,
+  SNAPSHOT_MAX_EMBEDDED_CHARS,
+  SNAPSHOT_MAX_EMBED_PIXELS,
+  SNAPSHOT_MAX_EMBEDS,
+  fitSize,
+  renderSnapshot,
+  snapshotEdge,
+} from "@/lib/clawdle/snapshot";
 
 /** The SVG writer as it is, unless a case wants to see the data URIs handed to it (and stop there). */
 const svg = vi.hoisted(() => ({ peek: null as null | ((hrefs: Array<string | null>) => void) }));
@@ -108,6 +116,32 @@ describe("renderSnapshot", () => {
     expect(total).toBeLessThanOrEqual(SNAPSHOT_MAX_EMBEDDED_CHARS);
     // The first placements got the picture; the ones past the budget the placeholder.
     expect(hrefs.slice(0, embedded.length).every((h) => h !== null)).toBe(true);
+  }, 60_000);
+
+  it("bounds the resizing work of many distinct placement sizes, in number and in pixels", async () => {
+    const tiny = await sharp({ create: { width: 8, height: 8, channels: 3, background: "#00ff00" } }).png().toBuffer();
+    const peek = async (doc: ClawdleDoc, edge: number) => {
+      const read = vi.fn<(asset: string) => Promise<Buffer>>(async () => tiny);
+      let hrefs: Array<string | null> = [];
+      svg.peek = (seen) => { hrefs = seen; };
+      try {
+        await expect(renderSnapshot(doc, read, edge)).rejects.toThrow("peeked");
+      } finally {
+        svg.peek = null;
+      }
+      return { reads: read.mock.calls.length, embedded: hrefs.filter((h) => h !== null).length };
+    };
+    const placed = (sizes: Array<[number, number]>, page: number) => docWith(
+      sizes.map(([width, height]) => ({ op: "add", object: { type: "image", asset: ASSET, rect: { x: 0, y: 0, width, height } } })),
+      blankDoc("c1", { width: page, height: page }),
+    );
+    // Eighty small sizes of one compressible picture: no more than SNAPSHOT_MAX_EMBEDS are made.
+    const many = await peek(placed(Array.from({ length: 80 }, (_, i) => [10 + i, 10 + i]), 1000), 1000);
+    expect(many).toEqual({ reads: SNAPSHOT_MAX_EMBEDS, embedded: SNAPSHOT_MAX_EMBEDS });
+    // A dozen near-full-page sizes: stopped by the pixels drawn, well before that count.
+    const big = await peek(placed(Array.from({ length: 12 }, (_, i) => [2048, 2048 - i]), 2048), 2048);
+    expect(big.reads).toBe(Math.floor(SNAPSHOT_MAX_EMBED_PIXELS / (2048 * 2048)));
+    expect(big.embedded).toBe(big.reads);
   }, 60_000);
 
   it("stays under the byte cap for a page of noise", async () => {
