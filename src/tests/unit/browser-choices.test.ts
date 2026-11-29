@@ -5,13 +5,25 @@
  * apart by what it says it is rather than by its file name — and the browser
  * sessions in ~/.config, which are open now and on which debugging port.
  */
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { spawn, type ChildProcess } from "child_process";
 import fs from "fs";
 import http from "http";
 import os from "os";
 import path from "path";
-import { inspectProfile, isBrandedChromeVersion, listBrowserChoices, listBrowserSessions } from "@/lib/browser-choices";
+import {
+  extensionInProfile,
+  inspectProfile,
+  isBrandedChromeVersion,
+  listBrowserChoices,
+  listBrowserSessions,
+  unpackedExtensionId,
+  vaultExtensionDir,
+} from "@/lib/browser-choices";
+
+// Starts real processes (the stand-in browsers' --version, a live "browser"):
+// vitest's 5 s default is not enough on a loaded runner.
+vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
 
 let tmp = "";
 beforeEach(() => {
@@ -199,3 +211,37 @@ describe.runIf(process.platform === "linux")("listBrowserSessions", () => {
     expect(list[0]).toMatchObject({ kind: "default", inUse: false });
   });
 });
+
+describe("ClawBox Vault's extension in a profile", () => {
+  it("names it by the id Chromium gives an unpacked folder", async () => {
+    // SHA-256 of the absolute path, 32 hex digits as a-p: on this box Chrome
+    // 158's Extensions.loadUnpacked answered exactly this rule's id.
+    expect(await unpackedExtensionId("/home/clawbox/.clawbox-vault/extension")).toBe("kjomklncnocfocjcmaghbjpdedhmamob");
+    expect(await unpackedExtensionId("/srv/vault/extension")).toBe("jocjbochakfephdondgfaiekhffhailb");
+  });
+
+  it("finds the folder only when it is complete, where the launcher looks", async () => {
+    const dir = path.join(tmp, "vault", "extension");
+    const env = { CLAWBOX_VAULT_HOME: path.join(tmp, "vault") } as NodeJS.ProcessEnv;
+    expect(await vaultExtensionDir(env)).toBeNull();
+    for (const file of ["manifest.json", "build/background.js", "build/content.js", "build/popup.js"]) {
+      fs.mkdirSync(path.dirname(path.join(dir, file)), { recursive: true });
+      fs.writeFileSync(path.join(dir, file), "{}");
+    }
+    expect(await vaultExtensionDir(env)).toBeNull();
+    fs.writeFileSync(path.join(dir, "popup.html"), "");
+    expect(await vaultExtensionDir(env)).toBe(dir);
+    expect(await vaultExtensionDir({ CLAWBOX_VAULT_EXTENSION_DIR: dir } as NodeJS.ProcessEnv, "/nowhere")).toBe(dir);
+  });
+
+  it("knows whether the profile has it installed", async () => {
+    const profile = path.join(tmp, "profile");
+    expect(await extensionInProfile(profile, "abc")).toBe(false);
+    fs.mkdirSync(path.join(profile, "Default"), { recursive: true });
+    fs.writeFileSync(path.join(profile, "Default", "Preferences"), JSON.stringify({ extensions: { settings: { other: {} } } }));
+    expect(await extensionInProfile(profile, "abc")).toBe(false);
+    fs.writeFileSync(path.join(profile, "Default", "Secure Preferences"), JSON.stringify({ extensions: { settings: { abc: { location: 4 } } } }));
+    expect(await extensionInProfile(profile, "abc")).toBe(true);
+  });
+});
+

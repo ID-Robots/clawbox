@@ -14,6 +14,7 @@
  * the one process run is `<browser> --version`.
  */
 import { execFile } from "child_process";
+import { createHash } from "crypto";
 import { constants as fsConstants } from "fs";
 import fs from "fs/promises";
 import { promisify } from "util";
@@ -374,4 +375,44 @@ export async function listBrowserSessions(opts: { configured: string; home?: str
   for (const dir of found) out.push(await session(dir, "found"));
   if (opts.configured !== own && !found.includes(opts.configured)) out.push(await session(opts.configured, "custom"));
   return out;
+}
+
+/**
+ * ClawBox Vault's extension folder, where scripts/lib/vault-extension.sh
+ * looks, when it is complete (the vault builds it on every start); null
+ * otherwise. Only stat()ed: nothing in the vault's folder is read here.
+ */
+export async function vaultExtensionDir(env: NodeJS.ProcessEnv = process.env, home = BROWSER_HOME): Promise<string | null> {
+  const dir = env.CLAWBOX_VAULT_EXTENSION_DIR || path.join(env.CLAWBOX_VAULT_HOME || path.join(home, ".clawbox-vault"), "extension");
+  for (const file of ["manifest.json", "build/background.js", "build/content.js", "build/popup.js", "popup.html"]) {
+    try {
+      if (!(await fs.stat(path.join(dir, file))).isFile()) return null;
+    } catch {
+      return null;
+    }
+  }
+  return dir;
+}
+
+/**
+ * The id Chromium gives an unpacked extension — loaded with --load-extension
+ * or by hand with "Load unpacked" alike: the SHA-256 of its real absolute
+ * path, first 32 hex digits spelled a–p. Measured against Chrome 158's own.
+ */
+export async function unpackedExtensionId(dir: string): Promise<string> {
+  const hex = createHash("sha256").update(await realpathOr(dir)).digest("hex").slice(0, 32);
+  return [...hex].map((c) => String.fromCharCode(97 + parseInt(c, 16))).join("");
+}
+
+/** Whether the profile records the extension as installed (Default/Preferences, or Secure Preferences). */
+export async function extensionInProfile(profileDir: string, id: string): Promise<boolean> {
+  for (const file of ["Preferences", "Secure Preferences"]) {
+    try {
+      const prefs = JSON.parse(await fs.readFile(path.join(profileDir, "Default", file), "utf-8")) as { extensions?: { settings?: Record<string, unknown> } };
+      if (prefs?.extensions?.settings && Object.prototype.hasOwnProperty.call(prefs.extensions.settings, id)) return true;
+    } catch {
+      // No profile yet, or not JSON: not installed there.
+    }
+  }
+  return false;
 }

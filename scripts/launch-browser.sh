@@ -351,21 +351,32 @@ if is_chrome_for_testing "$CHROMIUM"; then
   BUILD_FLAGS=(--test-type=gpu)
 fi
 
+# Branded Google Chrome, by what it SAYS it is — `Google Chrome 158.…`, not
+# Chromium and not "Google Chrome for Testing". Its file name proves nothing:
+# /opt/google/chrome/chrome, or a wrapper of any name, is the same browser.
+is_branded_chrome() {
+  local version
+  version="$("$1" --version 2>/dev/null || true)"
+  case "$version" in
+    *"Chrome for Testing"*) return 1 ;;
+    "Google Chrome "[0-9]*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
 # ClawBox Vault's extension, preloaded when the vault service has built it
 # (scripts/lib/vault-extension.sh says where, and why only a complete folder).
 EXTENSION_FLAGS=()
 vault_extension_wait "${CLAWBOX_VAULT_EXTENSION_WAIT_S:-20}"
 mapfile -t EXTENSION_FLAGS < <(vault_extension_flags)
-case "$(basename "$CHROMIUM")" in
-  google-chrome*)
-    # Branded Google Chrome (137 and later) ignores --load-extension: say so
-    # rather than pass flags it drops and log an extension that never loads.
-    if [ "${#EXTENSION_FLAGS[@]}" -gt 0 ]; then
-      echo "Extension: none: $CHROMIUM is branded Google Chrome, which ignores --load-extension; ClawBox Vault's extension needs Chromium or Chrome for Testing"
-      EXTENSION_FLAGS=()
-    fi
-    ;;
-esac
+# Branded Google Chrome (137 and later) ignores --load-extension — measured on
+# Chrome 158, the feature switch vault-extension.sh adds does not bring it back —
+# so it is not handed flags it drops: the owner loads the folder once by hand
+# (Settings → Browser says how), and the profile keeps it from then on.
+if [ "${#EXTENSION_FLAGS[@]}" -gt 0 ] && is_branded_chrome "$CHROMIUM"; then
+  echo "Extension: not passed: $CHROMIUM is branded Google Chrome, which ignores --load-extension; load ClawBox Vault once by hand: chrome://extensions, Developer mode, Load unpacked, ${EXTENSION_FLAGS[0]#--load-extension=}"
+  EXTENSION_FLAGS=()
+fi
 if [ "${#EXTENSION_FLAGS[@]}" -gt 0 ]; then
   # Asked for, not confirmed: the browser itself loads it.
   echo "Extension: ClawBox Vault requested with --load-extension (${EXTENSION_FLAGS[0]#--load-extension=})"

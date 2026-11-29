@@ -669,6 +669,12 @@ export const desktopTranslations: Record<Locale, Record<string, string>> = {
     "browser.picker.chromeNoBuildArch": "Google publishes no Linux build of Chrome for this box's processor ({arch}).",
     "browser.picker.chromeNoBuild": "Google publishes no Linux build of Chrome for this box's processor.",
     "browser.picker.chromeInstallFailed": "Google Chrome could not be installed.",
+    "browser.picker.vaultByHandTitle": "Load ClawBox Vault into Google Chrome, once",
+    "browser.picker.vaultStep1": "In the browser, open chrome://extensions.",
+    "browser.picker.vaultStep2": "Turn on Developer mode, at the top right.",
+    "browser.picker.vaultStep3": "Press Load unpacked and choose this folder (it is hidden: press Ctrl+L and type the path):",
+    "browser.picker.vaultPinned": "Google Chrome does not load extensions from the command line, so this one step is by hand. Chrome keeps the extension from then on, and ClawBox pins its icon to the toolbar at each start.",
+    "browser.picker.vaultLoaded": "ClawBox Vault is loaded in this profile. ClawBox pins its icon to the toolbar at each start.",
 
     // === FilesApp ===
     "files.home": "Home",

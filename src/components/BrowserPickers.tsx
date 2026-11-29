@@ -50,6 +50,8 @@ export interface BrowserChoicesView {
   startedByClawbox: boolean;
   /** Google Chrome: there, or whether Google builds it for this box at all. */
   chrome?: { installed: boolean; archSupported: boolean; arch: string };
+  /** ClawBox Vault's extension folder (when built) and whether the profile in use has it. */
+  vault?: { extensionDir: string | null; extensionId: string | null; inProfile: boolean };
 }
 
 const ROW = "flex items-start gap-3 rounded-lg px-3 py-2.5 border border-white/[0.06] bg-black/20";
@@ -137,6 +139,9 @@ export default function BrowserPickers({ onChanged }: { onChanged: () => void })
   const custom = sessions.find((x) => x.kind === "custom");
   const customValue = customDraft ?? custom?.dir ?? "";
   const inUseSession = sessions.find((x) => x.inUse);
+  // Branded Chrome ignores --load-extension: the vault's folder goes in by hand, once.
+  const brandedInUse = data.browsers.some((b) => b.inUse && b.branded);
+  const vaultByHand = brandedInUse && !!data.vault?.extensionDir && !data.vault.inProfile;
 
   return (
     <div className="space-y-5" data-testid="browser-pickers">
@@ -178,6 +183,23 @@ export default function BrowserPickers({ onChanged }: { onChanged: () => void })
             );
           })}
         </div>
+        {vaultByHand && (
+          <div className="mt-3 rounded-lg border border-white/[0.06] bg-black/20 px-3 py-2.5" data-testid="browser-picker-vault-by-hand">
+            <p className="text-[11px] font-medium text-[var(--text-secondary)]">{t("browser.picker.vaultByHandTitle")}</p>
+            <ol className="mt-1 list-decimal pl-4 text-[11px] leading-relaxed text-[var(--text-muted)] space-y-0.5">
+              <li>{t("browser.picker.vaultStep1")}</li>
+              <li>{t("browser.picker.vaultStep2")}</li>
+              <li>
+                {t("browser.picker.vaultStep3")}
+                <span className="block font-mono break-all text-[var(--text-secondary)]">{data.vault!.extensionDir}</span>
+              </li>
+            </ol>
+            <p className="mt-1 text-[11px] leading-relaxed text-[var(--text-muted)]">{t("browser.picker.vaultPinned")}</p>
+          </div>
+        )}
+        {brandedInUse && data.vault?.inProfile && (
+          <p className="mt-3 text-[11px] leading-relaxed text-[var(--text-muted)]" data-testid="browser-picker-vault-loaded">{t("browser.picker.vaultLoaded")}</p>
+        )}
         {/* Google Chrome, when it is not there: installed from Google's own
             repository by install.sh's step, where Google builds it. */}
         {data.chrome && !data.chrome.installed && (

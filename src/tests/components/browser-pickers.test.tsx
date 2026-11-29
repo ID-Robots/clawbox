@@ -155,4 +155,31 @@ describe("BrowserPickers", () => {
     await screen.findByTestId("browser-picker");
     expect(screen.queryByTestId("browser-picker-chrome")).toBeNull();
   });
+
+  it("tells how to load the vault's extension by hand into branded Chrome, until the profile has it", async () => {
+    const chromeInUse = {
+      ...CHOICES,
+      browsers: CHOICES.browsers.map((b) => ({ ...b, inUse: b.path === "/opt/google/chrome/chrome" })),
+      vault: { extensionDir: "/srv/vault/extension", extensionId: "jocjbochakfephdondgfaiekhffhailb", inProfile: false },
+    };
+    stub(chromeInUse);
+    const { unmount } = render(<BrowserPickers onChanged={() => {}} />);
+    const steps = await screen.findByTestId("browser-picker-vault-by-hand");
+    expect(steps).toHaveTextContent("browser.picker.vaultStep3");
+    expect(steps).toHaveTextContent("/srv/vault/extension");
+    unmount();
+
+    stub({ ...chromeInUse, vault: { ...chromeInUse.vault, inProfile: true } });
+    const second = render(<BrowserPickers onChanged={() => {}} />);
+    await screen.findByTestId("browser-picker-vault-loaded");
+    expect(screen.queryByTestId("browser-picker-vault-by-hand")).toBeNull();
+    second.unmount();
+
+    // Chromium loads it with --load-extension by itself: nothing to say.
+    stub({ ...CHOICES, vault: chromeInUse.vault });
+    render(<BrowserPickers onChanged={() => {}} />);
+    await screen.findByTestId("browser-picker");
+    expect(screen.queryByTestId("browser-picker-vault-by-hand")).toBeNull();
+  });
 });
+

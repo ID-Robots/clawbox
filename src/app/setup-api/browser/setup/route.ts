@@ -17,7 +17,16 @@ import {
   writeBrowserLaunchEnv,
   type BrowserChoiceKey,
 } from "@/lib/browser-setup";
-import { findGoogleChrome, googleChromeArchSupported, inspectProfile, listBrowserChoices, listBrowserSessions } from "@/lib/browser-choices";
+import {
+  extensionInProfile,
+  findGoogleChrome,
+  googleChromeArchSupported,
+  inspectProfile,
+  listBrowserChoices,
+  listBrowserSessions,
+  unpackedExtensionId,
+  vaultExtensionDir,
+} from "@/lib/browser-choices";
 import {
   BROWSER_UNIT,
   CDP_PORT_KEY,
@@ -65,16 +74,25 @@ export async function GET(request: Request) {
   }
   try {
     const config = await readDesktopBrowserConfig();
-    const [browsers, sessions, startedByClawbox, chromePath] = await Promise.all([
+    const [browsers, sessions, startedByClawbox, chromePath, extensionDir] = await Promise.all([
       listBrowserChoices({ configured: config.executable }),
       listBrowserSessions({ configured: config.profileDir }),
       unitBrowserRunning(),
       findGoogleChrome(),
+      vaultExtensionDir(),
     ]);
     // Google Chrome: there, or offered to install where Google builds it.
     const chrome = { installed: chromePath !== null, archSupported: googleChromeArchSupported(), arch: process.arch };
+    // ClawBox Vault's extension: branded Chrome ignores --load-extension, so
+    // the panel says how to load it once by hand — until the profile has it.
+    const extensionId = extensionDir ? await unpackedExtensionId(extensionDir) : null;
+    const vault = {
+      extensionDir,
+      extensionId,
+      inProfile: extensionId ? await extensionInProfile(config.profileDir, extensionId) : false,
+    };
     return NextResponse.json(
-      { browsers, sessions, cdpPort: config.cdpPort, locked: environmentLocks(), startedByClawbox, chrome },
+      { browsers, sessions, cdpPort: config.cdpPort, locked: environmentLocks(), startedByClawbox, chrome, vault },
       { headers: { "Cache-Control": "no-store" } },
     );
   } catch (err) {

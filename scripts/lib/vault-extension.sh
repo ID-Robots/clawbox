@@ -64,8 +64,10 @@ vault_extension_wait() {
 #
 # The path is fixed, so the extension keeps its id, and with it its pairing,
 # from one start to the next. Branded Google Chrome ignores --load-extension
-# since 137 unless the feature that removed it is switched off, which is what
-# the second flag is for; Chromium and Chrome for Testing need only the first.
+# since 137; the second flag was meant to switch that removal off, but Chrome
+# 158 ignores the folder with it too (measured), so launch-browser.sh passes
+# neither to branded Chrome and the owner loads the folder by hand there.
+# Chromium and Chrome for Testing need only the first.
 vault_extension_flags() {
   local dir
   dir="$(vault_extension_dir)"

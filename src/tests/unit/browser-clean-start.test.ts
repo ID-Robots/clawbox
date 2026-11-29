@@ -528,3 +528,75 @@ describe.skipIf(!usable)("scripts/launch-browser.sh starts clean", () => {
     expect(readPrefs().session.restore_on_startup).toBe(5);
   });
 });
+
+// ── 4. ClawBox Vault's extension, by what the browser IS ────────────────────
+
+describe.skipIf(!usable)("scripts/launch-browser.sh and ClawBox Vault's extension", () => {
+  let home = "";
+  let profile = "";
+  let ext = "";
+  let argvFile = "";
+
+  beforeEach(() => {
+    tmp = fs.mkdtempSync(path.join(os.tmpdir(), "browser-clean-start-"));
+    home = path.join(tmp, "home");
+    profile = path.join(home, ".config", "clawbox-browser");
+    fs.mkdirSync(path.join(profile, "Default"), { recursive: true });
+    // A complete folder, as the vault service builds it.
+    ext = path.join(tmp, "vault-extension");
+    for (const file of ["manifest.json", "build/background.js", "build/content.js", "build/popup.js", "popup.html"]) {
+      fs.mkdirSync(path.dirname(path.join(ext, file)), { recursive: true });
+      fs.writeFileSync(path.join(ext, file), "{}");
+    }
+    argvFile = path.join(tmp, "browser-argv");
+    const bin = path.join(tmp, "bin");
+    fs.mkdirSync(bin);
+    fs.writeFileSync(path.join(bin, "xset"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+    fs.writeFileSync(path.join(bin, "sleep"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+  });
+
+  /** A browser at `rel` that says `version` and writes down its arguments. */
+  const browser = (rel: string, version: string) => {
+    const file = path.join(tmp, rel);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, `#!/bin/sh\n[ "$1" = --version ] && { echo "${version}"; exit 0; }\nprintf '%s\\n' "$@" > '${argvFile}'\n`, { mode: 0o755 });
+    return file;
+  };
+  const launch = async (executable: string) =>
+    sh([LAUNCHER], {
+      ...baseEnv({
+        CLAWBOX_BROWSER_EXECUTABLE: executable,
+        CLAWBOX_BROWSER_CDP_PORT: String(await closedPort()),
+        CLAWBOX_VNC_DISPLAY: ":99",
+        CLAWBOX_VAULT_EXTENSION_DIR: ext,
+        CLAWBOX_VAULT_EXTENSION_WAIT_S: "0",
+      }),
+      PATH: `${path.join(tmp, "bin")}:${process.env.PATH ?? "/usr/bin:/bin"}`,
+    });
+  const argv = () => fs.readFileSync(argvFile, "utf-8").split("\n").filter(Boolean);
+
+  it("loads the folder into Chromium and Chrome for Testing", async () => {
+    for (const version of ["Chromium 146.0.7680.0", "Google Chrome for Testing 153.0.7000.0"]) {
+      const r = await launch(browser("pw/chrome-linux64/chrome", version));
+      expect(r.code, r.stderr).toBe(0);
+      expect(argv()).toContain(`--load-extension=${ext}`);
+    }
+  });
+
+  it("knows branded Google Chrome by what it says, whatever its file is called, and tells how to load the folder by hand", async () => {
+    for (const rel of ["opt/google/chrome/chrome", "bin/my-chrome-wrapper", "bin/google-chrome-stable"]) {
+      const r = await launch(browser(rel, "Google Chrome 158.0.8127.88"));
+      expect(r.code, r.stderr).toBe(0);
+      expect(argv().filter((a) => a.startsWith("--load-extension") || a.includes("DisableLoadExtensionCommandLineSwitch"))).toEqual([]);
+      expect(r.stdout).toContain("branded Google Chrome, which ignores --load-extension");
+      expect(r.stdout).toContain(`Load unpacked, ${ext}`);
+    }
+  });
+
+  it("does not take a Chromium for branded Chrome because of its file name", async () => {
+    const r = await launch(browser("bin/google-chrome", "Chromium 146.0.7680.0"));
+    expect(r.code, r.stderr).toBe(0);
+    expect(argv()).toContain(`--load-extension=${ext}`);
+  });
+});
+
