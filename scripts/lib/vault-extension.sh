@@ -6,7 +6,7 @@
 # pairing secret beside it, so the browser the assistant drives fills and saves
 # logins with nothing to install and no pairing code to type.
 #
-# Sourced, never run: it defines one function and does nothing by itself.
+# Sourced, never run: it defines functions and does nothing by itself.
 
 # The folder to load, on stdout, or nothing when there is none to load.
 #
@@ -73,4 +73,15 @@ vault_extension_flags() {
   dir="$(vault_extension_dir)"
   [ -n "$dir" ] || return 0
   printf '%s\n' "--load-extension=$dir" "--disable-features=DisableLoadExtensionCommandLineSwitch"
+}
+
+# The id the browser gives the folder as an unpacked extension — loaded with
+# --load-extension or once by hand ("Load unpacked") alike: the SHA-256 of its
+# real absolute path, the first 32 hex digits spelled a-p (Chrome 158 answered
+# the same id). Used to pin its icon to the toolbar. Nothing without python3.
+vault_extension_id() {
+  command -v python3 >/dev/null 2>&1 || return 0
+  python3 -c 'import hashlib, os, sys
+h = hashlib.sha256(os.path.realpath(sys.argv[1]).encode()).hexdigest()[:32]
+print("".join(chr(97 + int(c, 16)) for c in h))' "$1"
 }

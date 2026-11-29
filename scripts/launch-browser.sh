@@ -386,8 +386,19 @@ fi
 
 # A clean start: the new tab page instead of the last session, and a clean
 # last exit, so a crash or a hard stop brings back no tabs and no "Restore
-# pages?" bubble. Only those keys of the profile's preferences change.
-echo "Session: $(browser_reset_session_prefs "$PROFILE" || true)"
+# pages?" bubble. Only those keys of the profile's preferences change — and
+# the vault's icon is pinned to the toolbar instead of waiting behind the
+# puzzle piece: its id joins the profile's pinned extensions when this start
+# loads it (the flag above) or the profile already has it (loaded by hand into
+# branded Chrome). Same writer, same write, never while a browser runs on it.
+PIN_ID=""
+PIN_LOADED=""
+VAULT_DIR="$(vault_extension_dir)"
+if [ -n "$VAULT_DIR" ]; then
+  PIN_ID="$(vault_extension_id "$VAULT_DIR" || true)"
+  [ "${#EXTENSION_FLAGS[@]}" -gt 0 ] && PIN_LOADED=loaded
+fi
+echo "Session: $(browser_reset_session_prefs "$PROFILE" "$PIN_ID" "$PIN_LOADED" || true)"
 
 echo "Starting Chromium from $CHROMIUM on DISPLAY=$DISPLAY with CDP port $CDP_PORT"
 exec env DISPLAY="$DISPLAY" HOME="$HOME" DBUS_SESSION_BUS_ADDRESS="disabled:" \

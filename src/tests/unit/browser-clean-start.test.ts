@@ -24,6 +24,7 @@ import fs from "fs";
 import http from "http";
 import os from "os";
 import path from "path";
+import { createHash } from "crypto";
 import { focusRunningBrowser } from "@/lib/browser-clean-start";
 
 // Runs bash and python3: vitest's 5 s default is not enough on a loaded runner.
@@ -597,6 +598,146 @@ describe.skipIf(!usable)("scripts/launch-browser.sh and ClawBox Vault's extensio
     const r = await launch(browser("bin/google-chrome", "Chromium 146.0.7680.0"));
     expect(r.code, r.stderr).toBe(0);
     expect(argv()).toContain(`--load-extension=${ext}`);
+  });
+});
+
+// ── 5. The vault's icon pinned to the toolbar, by the same writer ───────────
+
+/** The id Chromium gives an unpacked folder: SHA-256 of its real path, a-p. */
+const extensionId = (dir: string) =>
+  [...createHash("sha256").update(fs.realpathSync(dir)).digest("hex").slice(0, 32)].map((c) => String.fromCharCode(97 + parseInt(c, 16))).join("");
+
+describe.skipIf(!usable)("reset-prefs EXT_ID: the extension pinned to the toolbar", () => {
+  const ID = "abcdefghijklmnopabcdefghijklmnop";
+  let profile = "";
+  let prefs = "";
+  beforeEach(() => {
+    tmp = fs.mkdtempSync(path.join(os.tmpdir(), "browser-clean-start-"));
+    profile = path.join(tmp, "profile");
+    prefs = path.join(profile, "Default", "Preferences");
+    fs.mkdirSync(path.dirname(prefs), { recursive: true });
+    fs.mkdirSync(path.join(tmp, "home"));
+  });
+  const write = (value: unknown, file = prefs) => fs.writeFileSync(file, JSON.stringify(value), { mode: 0o600 });
+  const read = () => JSON.parse(fs.readFileSync(prefs, "utf-8"));
+  const reset = (...args: string[]) => sh([HELPER, "reset-prefs", profile, ...args], baseEnv());
+  const INSTALLED = { ...CRASHED, extensions: { settings: { [ID]: { location: 4, path: "/srv/vault/extension" } }, pinned_extensions: ["otherpinnedextensionidxxxxxxxxxx"] } };
+
+  it("pins an extension the profile has installed, after the pins already there, and changes nothing else", async () => {
+    write(INSTALLED);
+    const r = await reset(ID);
+    expect(r.code, r.stdout).toBe(0);
+    expect(r.stdout).toContain("extensions.pinned_extensions");
+    const after = read();
+    expect(after.extensions.pinned_extensions).toEqual(["otherpinnedextensionidxxxxxxxxxx", ID]);
+    expect(after.extensions.settings).toEqual(INSTALLED.extensions.settings);
+    expect(after.browser).toEqual(CRASHED.browser);
+    expect(after.intl).toEqual(CRASHED.intl);
+  });
+
+  it("is idempotent: a second start adds nothing and does not rewrite the file", async () => {
+    write(INSTALLED);
+    await reset(ID);
+    const before = fs.statSync(prefs).mtimeMs;
+    const r = await reset(ID);
+    expect(r.stdout).toContain("already starts clean");
+    expect(read().extensions.pinned_extensions.filter((x: string) => x === ID)).toHaveLength(1);
+    expect(fs.statSync(prefs).mtimeMs).toBe(before);
+  });
+
+  it("pins one this start loads, and one the protected copy records — but never one the profile does not have", async () => {
+    write(CRASHED);
+    await reset(ID);
+    expect(read().extensions.pinned_extensions).toBeUndefined();
+    await reset(ID, "loaded");
+    expect(read().extensions.pinned_extensions).toEqual([ID]);
+
+    write(CRASHED);
+    write({ extensions: { settings: { [ID]: { location: 4 } } } }, path.join(profile, "Default", "Secure Preferences"));
+    await reset(ID);
+    expect(read().extensions.pinned_extensions).toEqual([ID]);
+  });
+
+  it("leaves the pins of a running browser to it", async () => {
+    write(INSTALLED);
+    browserOn(profile);
+    await new Promise((r) => setTimeout(r, 100));
+    const r = await reset(ID, "loaded");
+    expect(r.code).toBe(1);
+    expect(read()).toEqual(INSTALLED);
+  });
+
+  it("keeps a pin list it cannot merge into, and still starts clean", async () => {
+    write({ ...CRASHED, extensions: { settings: { [ID]: {} }, pinned_extensions: "not-a-list" } });
+    const r = await reset(ID);
+    expect(r.code, r.stdout).toBe(0);
+    expect(read().extensions.pinned_extensions).toBe("not-a-list");
+    expect(read().session.restore_on_startup).toBe(5);
+    expect(r.stdout).toContain("left as it is (not a list)");
+  });
+
+  it("ignores something that is not an extension id", async () => {
+    write(CRASHED);
+    await reset("../../etc", "loaded");
+    expect(read().extensions.pinned_extensions).toBeUndefined();
+  });
+});
+
+describe.skipIf(!usable)("scripts/launch-browser.sh pins the vault's icon", () => {
+  let profile = "";
+  let ext = "";
+  let argvFile = "";
+  beforeEach(() => {
+    tmp = fs.mkdtempSync(path.join(os.tmpdir(), "browser-clean-start-"));
+    profile = path.join(tmp, "home", ".config", "clawbox-browser");
+    fs.mkdirSync(path.join(profile, "Default"), { recursive: true });
+    ext = path.join(tmp, "vault-extension");
+    for (const file of ["manifest.json", "build/background.js", "build/content.js", "build/popup.js", "popup.html"]) {
+      fs.mkdirSync(path.dirname(path.join(ext, file)), { recursive: true });
+      fs.writeFileSync(path.join(ext, file), "{}");
+    }
+    argvFile = path.join(tmp, "browser-argv");
+    const bin = path.join(tmp, "bin");
+    fs.mkdirSync(bin);
+    fs.writeFileSync(path.join(bin, "xset"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+    fs.writeFileSync(path.join(bin, "sleep"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+  });
+  const browser = (version: string) => {
+    const file = path.join(tmp, "browser", "chrome");
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, `#!/bin/sh\n[ "$1" = --version ] && { echo "${version}"; exit 0; }\nprintf '%s\\n' "$@" > '${argvFile}'\n`, { mode: 0o755 });
+    return file;
+  };
+  const launch = async (executable: string) =>
+    sh([LAUNCHER], {
+      ...baseEnv({
+        CLAWBOX_BROWSER_EXECUTABLE: executable,
+        CLAWBOX_BROWSER_CDP_PORT: String(await closedPort()),
+        CLAWBOX_VNC_DISPLAY: ":99",
+        CLAWBOX_VAULT_EXTENSION_DIR: ext,
+        CLAWBOX_VAULT_EXTENSION_WAIT_S: "0",
+      }),
+      PATH: `${path.join(tmp, "bin")}:${process.env.PATH ?? "/usr/bin:/bin"}`,
+    });
+  const prefsFile = () => path.join(profile, "Default", "Preferences");
+  const pins = () => JSON.parse(fs.readFileSync(prefsFile(), "utf-8")).extensions?.pinned_extensions;
+
+  it("on Chromium, which loads it: pinned by the id the folder gets, other pins kept", async () => {
+    fs.writeFileSync(prefsFile(), JSON.stringify({ ...CRASHED, extensions: { pinned_extensions: ["keepmekeepmekeepmekeepmekeepmeke"] } }));
+    const r = await launch(browser("Chromium 146.0.7680.0"));
+    expect(r.code, r.stderr).toBe(0);
+    expect(pins()).toEqual(["keepmekeepmekeepmekeepmekeepmeke", extensionId(ext)]);
+  });
+
+  it("on branded Chrome: pinned once the owner loaded it by hand, and not before", async () => {
+    const chrome = browser("Google Chrome 158.0.8127.88");
+    fs.writeFileSync(prefsFile(), JSON.stringify(CRASHED));
+    await launch(chrome);
+    expect(pins()).toBeUndefined();
+    fs.writeFileSync(prefsFile(), JSON.stringify({ ...CRASHED, extensions: { settings: { [extensionId(ext)]: { location: 4, path: ext } } } }));
+    const r = await launch(chrome);
+    expect(r.code, r.stderr).toBe(0);
+    expect(pins()).toEqual([extensionId(ext)]);
   });
 });
 
