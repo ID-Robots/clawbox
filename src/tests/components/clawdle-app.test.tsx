@@ -216,6 +216,17 @@ describe("ClawdleApp", () => {
     await waitFor(() => expect(last().url).toBe("/setup-api/clawdle/c1/events"));
   });
 
+  it("shows the canvas on screen in the switcher, though `current` moved to another meanwhile", async () => {
+    fetchMock.mockImplementation(async (url: string) => (url === "/setup-api/clawdle"
+      ? json({ current: "c2", canvases: [{ id: "c2", title: "Two", rev: 0, updatedAt: 2, presented: null }, { id: "c1", title: "One", rev: 0, updatedAt: 1, presented: null }] })
+      : json({ error: "not found" }, 404)));
+    await openWindow();
+    expect(last().url).toBe("/setup-api/clawdle/current/events");
+    const switcher = screen.getByTestId("clawdle-switcher") as HTMLSelectElement;
+    await within(switcher).findByText("Two");
+    expect(switcher.value).toBe("c1");
+  });
+
   it("opens the canvas the standalone page's address names", () => {
     const location = stubLocation("/app/clawdle?canvas=c7");
     try {
@@ -376,6 +387,23 @@ describe("the canvas's pictures", () => {
       gone.unmount();
       await act(async () => { await vi.advanceTimersByTimeAsync(ASSET_RETRY_MS * 5); });
       expect(FakeImage.all[1].sets).toBe(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps a picture's next try for an export still waiting when the last view closes", async () => {
+    vi.useFakeTimers();
+    try {
+      const shown = renderHook(() => useCanvasImages("ce", [picture(asset("5"))]));
+      act(() => FakeImage.all[0].fail());
+      // An export joins the picture while its next try is due; then the window closes.
+      const pending = loadCanvasImages("ce", [picture(asset("5"))]);
+      shown.unmount();
+      await act(async () => { await vi.advanceTimersByTimeAsync(ASSET_RETRY_MS); });
+      expect(FakeImage.all[0].sets).toBe(2);
+      FakeImage.all[0].load();
+      expect((await pending)(asset("5"))).toBe(FakeImage.all[0]);
     } finally {
       vi.useRealTimers();
     }

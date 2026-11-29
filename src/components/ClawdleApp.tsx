@@ -205,9 +205,9 @@ export default function ClawdleApp({ meta, onClose }: ClawdleAppProps) {
       canvasId={canvasId}
       trailing={(shownId) => (
         <>
-          {/* The canvas on screen, not `current`: that may name another one by the time it is pressed. */}
+          {/* The canvas on screen, not `current`: that may name another one by now. */}
           <CanvasHandoffs canvasId={shownId ?? canvasId} />
-          <CanvasSwitcher canvasId={canvasId} onPick={setCanvasId} />
+          <CanvasSwitcher canvasId={shownId ?? canvasId} onPick={setCanvasId} />
         </>
       )}
       onMissing={() => setCanvasId("current")}

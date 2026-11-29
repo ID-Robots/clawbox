@@ -508,7 +508,11 @@ export function describeObject(o: ClawdleObject): string {
   const p = (pt: Point) => `${num(pt.x)} ${num(pt.y)}`;
   const words = (s: string) => {
     const one = s.replace(/\n/g, "\\n");
-    return one.length > 300 ? `${one.slice(0, 299)}…` : one;
+    const cut = one.length > 300 ? `${one.slice(0, 299)}…` : one;
+    // Words that would read as an option (or as the mark itself) get `--`, so the line draws them back as words.
+    const first = cut.split(/\s/, 1)[0];
+    const key = OPTION_RE.exec(first)?.[1].toLowerCase();
+    return first === WORDS_MARK || (key !== undefined && OPTION_KEYS.has(key)) ? `${WORDS_MARK} ${cut}` : cut;
   };
   if (o.type === "image") return `${o.id}: image ${box(o.rect)} (a picture)`;
   const style = `color=${o.color} stroke=${num(o.strokeWidth)}`;
@@ -902,7 +906,7 @@ export function registerClawdleTools(reg: Registrar): void {
         throw new ToolError(
           e.code,
           `Made the new canvas ${named(view)}, but showing it failed — ${e.message}`,
-          `Do not make another. Call clawdle_open again with canvas: "${view.doc.id}" and without new.`,
+          `Do not make another. Call clawdle_open again with canvas: "${view.doc.id}", mode: "${args.mode}" and without new.`,
         );
       }
       const made = args.new
@@ -1096,11 +1100,19 @@ export function registerClawdleTools(reg: Registrar): void {
           answer = await postOps(target, [{ op: args.action }]);
           done += 1;
         } catch (err) {
+          const e = classifyError(err, "clawdle_undo");
+          // No answer (a timeout, a dropped connection): that step may have landed, so no count of what is left.
+          if (e.code === "TIMEOUT" || e.code === "ENDPOINT_DOWN" || e.code === "INTERNAL") {
+            throw new ToolError(
+              e.code,
+              `${args.action === "undo" ? "Undid" : "Redid"} ${done} of ${plural(args.steps, "step")} asked; the next may or may not have been applied — ${e.message}`,
+              "Call clawdle_view to see the canvas now before any further undo or redo.",
+            );
+          }
           if (done === 0) throw err;
           // Only "nothing more" ends the run early; another 409 or a full disk (507) is a failure.
           if (err instanceof ToolError && err.code === NOTHING_MORE.code && err.next === NOTHING_MORE.next) break;
           // Some steps are done already: say so, or a retry would undo more than was asked.
-          const e = classifyError(err, "clawdle_undo");
           throw new ToolError(
             e.code,
             `${args.action === "undo" ? "Undid" : "Redid"} ${done} of the ${args.steps} steps asked, then: ${e.message}`,

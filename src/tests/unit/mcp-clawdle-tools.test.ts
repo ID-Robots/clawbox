@@ -19,7 +19,7 @@ vi.mock("../../../mcp/lib/api", () => ({
 import { ApiError, matchRule, ToolError, type ErrorRule } from "../../../mcp/lib/errors";
 import { MAX_OBJECTS, applyOps, type AppliedOp, type ClawdleDoc, type ClawdleObject } from "../../../src/lib/clawdle/model";
 import { contractViolations, MAX_IMAGE_BASE64, paramDescriptionViolations } from "../../../mcp/lib/register";
-import { CLAWDLE_AGENT_TOOLS, parseShape, pictureSources, registerClawdleTools } from "../../../mcp/tools/clawdle";
+import { CLAWDLE_AGENT_TOOLS, describeObject, parseShape, pictureSources, registerClawdleTools } from "../../../mcp/tools/clawdle";
 import { captureRegistrar, type CallOutcome } from "../helpers/mcp-registrar";
 
 const ASSET = `${"a".repeat(32)}.png`;
@@ -178,9 +178,9 @@ describe("clawdle_open", () => {
       "POST /setup-api/clawdle": made,
       "POST /setup-api/clawdle/c9/present": () => { throw new Error("fetch failed"); },
     });
-    const error = failed(await run("clawdle_open", { new: true }));
+    const error = failed(await run("clawdle_open", { new: true, mode: "chat" }));
     expect(error.message).toContain('Made the new canvas "Login flow" (c9), but showing it failed');
-    expect(error.next).toBe('Do not make another. Call clawdle_open again with canvas: "c9" and without new.');
+    expect(error.next).toBe('Do not make another. Call clawdle_open again with canvas: "c9", mode: "chat" and without new.');
   });
 
   it("refuses a canvas the box does not have with the list to pick from", async () => {
@@ -335,6 +335,16 @@ describe("the shape notation", () => {
     expect(parseShape("rect status=x 1 2 3 4")).toMatchObject({ ok: false, error: expect.stringContaining("unknown option status=") });
   });
 
+  it("lists words that look like an option after --, so the line draws them back as words", () => {
+    const text = { id: "t1", type: "text", color: "#111827", strokeWidth: 4, at: { x: 1, y: 2 }, text: "size=big", fontSize: 24 } as const;
+    const line = describeObject(text);
+    expect(line).toBe("t1: text color=#111827 stroke=4 size=24 1 2 -- size=big");
+    expect(parseShape(line.slice("t1: ".length))).toMatchObject({ ok: true, object: { text: "size=big", fontSize: 24 } });
+    // Ordinary words, and key=value that is no option, are listed as they are.
+    expect(describeObject({ ...text, text: "status=ready" })).toBe("t1: text color=#111827 stroke=4 size=24 1 2 status=ready");
+    expect(describeObject({ ...text, text: "Hello" })).toBe("t1: text color=#111827 stroke=4 size=24 1 2 Hello");
+  });
+
   it("keeps words that start with a bracket or a comma whole", () => {
     const words = (line: string) => {
       const parsed = parseShape(line);
@@ -448,7 +458,7 @@ describe("clawdle_erase, clawdle_undo and clawdle_page", () => {
     expect(text).toContain("Undid 2 steps of the 5 asked (there were no more)");
   });
 
-  it("says how many steps were undone when a later one fails another way", async () => {
+  it("does not count a step whose answer never came, and sends the agent to look first", async () => {
     let calls = 0;
     const ops = opsRoute();
     routes({
@@ -460,8 +470,9 @@ describe("clawdle_erase, clawdle_undo and clawdle_page", () => {
     });
     const error = failed(await run("clawdle_undo", { canvas: "c1", steps: 3 }));
     expect(error.code).toBe("TIMEOUT");
-    expect(error.message).toBe("Undid 1 of the 3 steps asked, then: The ClawBox service did not answer in time.");
-    expect(error.next).toContain("clawdle_view");
+    expect(error.message).toBe("Undid 1 of 3 steps asked; the next may or may not have been applied — The ClawBox service did not answer in time.");
+    expect(error.next).toBe("Call clawdle_view to see the canvas now before any further undo or redo.");
+    expect(error.message).not.toContain("left");
     expect(calls).toBe(2);
   });
 

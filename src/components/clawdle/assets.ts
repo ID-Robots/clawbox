@@ -19,6 +19,8 @@ interface Entry {
   tries: number;
   /** The next try of a failed load, while one is due. */
   retry: ReturnType<typeof setTimeout> | null;
+  /** Exports waiting for it: its next try is kept for them when the last view closes. */
+  exporting: number;
 }
 
 const cache = new Map<string, Entry>();
@@ -45,7 +47,7 @@ function load(canvasId: string, asset: string, onReady: () => void): Entry {
   if (!entry) {
     const image = new Image();
     const url = assetUrl(canvasId, asset);
-    const created: Entry = { image, ready: false, waiting: new Set(), tries: 1, retry: null };
+    const created: Entry = { image, ready: false, waiting: new Set(), tries: 1, retry: null, exporting: 0 };
     image.decoding = "async";
     image.onload = () => {
       created.ready = true;
@@ -91,7 +93,12 @@ export function useCanvasImages(canvasId: string | null, objects: readonly Clawd
       }
       // The last view of this canvas closed: its pictures are not kept for the page's life.
       viewers.delete(canvasId);
-      for (const [key, entry] of Array.from(cache)) if (key.startsWith(`${canvasId}/`)) forget(key, entry);
+      for (const [key, entry] of Array.from(cache)) {
+        if (!key.startsWith(`${canvasId}/`)) continue;
+        // An export still waiting keeps the picture's next try; it is only taken out of the cache.
+        if (entry.exporting > 0) cache.delete(key);
+        else forget(key, entry);
+      }
     };
   }, [canvasId]);
 
@@ -138,22 +145,27 @@ export async function loadCanvasImages(canvasId: string, objects: readonly Clawd
   const assets = Array.from(new Set(objects.flatMap((o) => (o.type === "image" ? [o.asset] : []))));
   // Held here, so a view closing during the export does not take them from it.
   const held = new Map<string, Entry>();
-  await Promise.all(
-    assets.map(
-      (asset) =>
-        new Promise<void>((resolve, reject) => {
-          const entry = load(canvasId, asset, resolve);
-          held.set(asset, entry);
-          if (entry.ready) resolve();
-          else {
-            entry.image.addEventListener("error", () => {
-              entry.waiting.delete(resolve);
-              reject(new Error(`picture ${asset} did not load`));
-            }, { once: true });
-          }
-        }),
-    ),
-  );
+  try {
+    await Promise.all(
+      assets.map(
+        (asset) =>
+          new Promise<void>((resolve, reject) => {
+            const entry = load(canvasId, asset, resolve);
+            held.set(asset, entry);
+            entry.exporting += 1;
+            if (entry.ready) resolve();
+            else {
+              entry.image.addEventListener("error", () => {
+                entry.waiting.delete(resolve);
+                reject(new Error(`picture ${asset} did not load`));
+              }, { once: true });
+            }
+          }),
+      ),
+    );
+  } finally {
+    for (const entry of held.values()) entry.exporting -= 1;
+  }
   return (asset) => {
     const entry = held.get(asset);
     return entry?.ready ? entry.image : null;
