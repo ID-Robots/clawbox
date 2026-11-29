@@ -25,7 +25,9 @@
 //                                  with the page; false only resizes the page
 //   rename   {title}
 //   undo {}, redo {}               one shared timeline (history.ts): every
-//                                  CALL is one step, whoever made it
+//                                  CALL is one step, whoever made it — except
+//                                  that an undo or redo ends the step, and
+//                                  what follows it in the call is a new one
 //
 // `applyOps(doc, ops, {history})` is the server's: pure, validates everything
 // (types, finite numbers, caps, unknown fields refused), all-or-nothing, and
@@ -145,6 +147,20 @@ export type ClawdleOpName = ClawdleOp["op"];
 export const OP_NAMES: readonly ClawdleOpName[] = [
   "add", "update", "remove", "reorder", "clear", "crop", "resize", "rename", "undo", "redo",
 ];
+
+/** The fields each op takes beside `op`: any other is refused, not ignored. */
+const OP_FIELDS: Readonly<Record<ClawdleOpName, readonly string[]>> = {
+  add: ["object"],
+  update: ["id", "patch"],
+  remove: ["id"],
+  reorder: ["id", "index"],
+  clear: [],
+  crop: ["rect"],
+  resize: ["width", "height", "scale"],
+  rename: ["title"],
+  undo: [],
+  redo: [],
+};
 
 /** An op as it was applied: what the stream carries and `replayOps` takes. */
 export type AppliedOp =
@@ -557,6 +573,7 @@ function run(doc: ClawdleDoc, ops: unknown, opts: ApplyOptions, mode: "server" |
   let title = doc.title;
   let rev = doc.rev;
   // A call is ONE undo step: its first change is pushed, the rest replace it.
+  // An undo or redo in the call ends that step; the changes after it start one.
   let grouped = false;
   const applied: AppliedOp[] = [];
 
@@ -571,6 +588,15 @@ function run(doc: ClawdleDoc, ops: unknown, opts: ApplyOptions, mode: "server" |
     try {
       const raw = ops[i];
       if (!isRecord(raw) || typeof raw.op !== "string") refuse("bad_op", "Each op is an object named by \"op\".");
+      const fields = Object.prototype.hasOwnProperty.call(OP_FIELDS, raw.op) ? OP_FIELDS[raw.op as ClawdleOpName] : null;
+      if (fields) {
+        for (const key of Object.keys(raw)) {
+          if (key === "op" || fields.includes(key)) continue;
+          // A replayed undo or redo carries the content it restored.
+          if (mode === "replay" && key === "content" && (raw.op === "undo" || raw.op === "redo")) continue;
+          refuse("bad_field", `A ${raw.op} op has no field "${key.slice(0, 40)}".`);
+        }
+      }
       rev += 1;
       const objects = content.objects;
       switch (raw.op) {
@@ -657,10 +683,8 @@ function run(doc: ClawdleDoc, ops: unknown, opts: ApplyOptions, mode: "server" |
           const scale = raw.scale !== false;
           const sx = width / content.width;
           const sy = height / content.height;
-          const page = { x: 0, y: 0, width, height };
-          const next = scale
-            ? objects.map((o) => scaleObject(o, sx, sy)).filter((o) => rectsIntersect(objectBounds(o), page))
-            : objects;
+          // Every object scales along, on the page or off it: only a crop drops any.
+          const next = scale ? objects.map((o) => scaleObject(o, sx, sy)) : objects;
           record({ width, height, objects: scale ? recheck(next) : next });
           applied.push({ op: "resize", width, height, scale });
           break;

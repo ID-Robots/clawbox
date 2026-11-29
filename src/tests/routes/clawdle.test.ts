@@ -36,7 +36,8 @@ import { GET as snapshotGET } from "@/app/setup-api/clawdle/[id]/snapshot/route"
 import { POST as generatePOST } from "@/app/setup-api/clawdle/[id]/generate/route";
 import { POST as presentPOST } from "@/app/setup-api/clawdle/[id]/present/route";
 import { ClawaiImageError } from "@/lib/harness/clawai-images";
-import { MAX_ASSET_BYTES, MAX_CANVASES } from "@/lib/clawdle/store";
+import { MAX_ASSET_BYTES, MAX_CANVASES, createCanvas, currentCanvasId } from "@/lib/clawdle/store";
+import { MAX_OBJECTS, MAX_OPS_PER_CALL } from "@/lib/clawdle/model";
 
 vi.setConfig({ testTimeout: 30_000 });
 
@@ -422,6 +423,48 @@ describe("POST generate", () => {
     expect(bad.status).toBe(400);
     expect((await bad.json()).code).toBe("out_of_range");
     expect(images.generate).not.toHaveBeenCalled();
+  });
+
+  it("refuses a full canvas before paying for a picture, with a rect or without", async () => {
+    const { current } = await list();
+    for (let i = 0; i < MAX_OBJECTS; i += MAX_OPS_PER_CALL) {
+      const batch = Array.from({ length: MAX_OPS_PER_CALL }, (_, k) => rect(`r${i + k}`));
+      expect((await ops(current, { ops: batch })).status).toBe(200);
+    }
+    for (const body of [{ prompt: "a cat" }, { prompt: "a cat", rect: { x: 0, y: 0, width: 50, height: 50 } }]) {
+      const res = await generate(current, body);
+      expect(res.status).toBe(413);
+      expect((await res.json()).code).toBe("too_many_objects");
+    }
+    expect(images.generate).not.toHaveBeenCalled();
+  });
+});
+
+describe("the current canvas, kept honest", () => {
+  it("passes over a pointed canvas whose file no longer opens", async () => {
+    const good = (await create({ title: "Good" })).doc.id;
+    const dir = path.join(root, "data", "clawdle");
+    fs.mkdirSync(path.join(dir, "cbroken"), { recursive: true });
+    fs.writeFileSync(path.join(dir, "cbroken", "canvas.json"), "{ not json");
+    fs.writeFileSync(path.join(dir, "current.json"), JSON.stringify({ id: "cbroken" }));
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      expect(await currentCanvasId()).toBe(good);
+      const { current, canvases } = await list();
+      expect(current).toBe(good);
+      expect(canvases.map((c: { id: string }) => c.id)).toEqual([good]);
+      expect((await canvasGET(req(`${API}/current`), params("current"))).status).toBe(200);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it("leaves no canvas behind when making it current fails", async () => {
+    const dir = path.join(root, "data", "clawdle");
+    // current.json as a folder that is not empty: the rename over it fails.
+    fs.mkdirSync(path.join(dir, "current.json", "x"), { recursive: true });
+    await expect(createCanvas({ title: "Half" })).rejects.toThrow();
+    expect(fs.readdirSync(dir).filter((name) => name !== "current.json")).toEqual([]);
   });
 });
 

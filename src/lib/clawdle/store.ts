@@ -319,8 +319,32 @@ async function createUnlocked(opts: { title?: string; width?: number; height?: n
   await writeAtomic(paths.file, JSON.stringify(file));
   const live: Live = { file, history: createHistory(contentOf(file.doc)) };
   state().live.set(id, live);
-  await writeAtomic(pointerFile(), JSON.stringify({ id }));
+  try {
+    await writeAtomic(pointerFile(), JSON.stringify({ id }));
+  } catch (err) {
+    // Not made at all, rather than made and not current: a retry then makes one canvas, not two.
+    state().live.delete(id);
+    await fsp.rm(paths.dir, { recursive: true, force: true }).catch(() => {});
+    throw err;
+  }
   return viewOf(live);
+}
+
+/** Whether `current` may name the canvas: it must open, not merely have a file (a corrupt one does not). */
+async function canvasOpens(id: string): Promise<boolean> {
+  return (await readCanvas(id)) !== null;
+}
+
+/** `current` resolved; call under ROOT_LOCK. The pointed canvas, else the newest, else a blank one made now. */
+async function currentUnlocked(): Promise<string> {
+  const pointed = await readPointer();
+  if (pointed && (await canvasOpens(pointed))) return pointed;
+  const newest = (await summariesUnlocked())[0];
+  if (newest) {
+    await writeAtomic(pointerFile(), JSON.stringify({ id: newest.id }));
+    return newest.id;
+  }
+  return (await createUnlocked({})).doc.id;
 }
 
 // ── the canvases ────────────────────────────────────────────────────────────
@@ -328,18 +352,9 @@ async function createUnlocked(opts: { title?: string; width?: number; height?: n
 /** The canvas `current` names; on a box with none, a blank one made now. */
 export async function currentCanvasId(): Promise<string> {
   const pointed = await readPointer();
-  if (pointed && (await canvasExists(pointed))) return pointed;
-  return withLock(ROOT_LOCK, async () => {
-    // Asked again under the lock: two first reads at once make ONE canvas.
-    const again = await readPointer();
-    if (again && (await canvasExists(again))) return again;
-    const newest = (await summariesUnlocked())[0];
-    if (newest) {
-      await writeAtomic(pointerFile(), JSON.stringify({ id: newest.id }));
-      return newest.id;
-    }
-    return (await createUnlocked({})).doc.id;
-  });
+  if (pointed && (await canvasOpens(pointed))) return pointed;
+  // Asked again under the lock: two first reads at once make ONE canvas.
+  return withLock(ROOT_LOCK, currentUnlocked);
 }
 
 /** A route's `[id]`: `current` resolved, anything else rebuilt from the alphabet (null: no such id). */
@@ -349,8 +364,8 @@ export async function resolveCanvasId(raw: string): Promise<string | null> {
 }
 
 export async function listCanvases(): Promise<{ current: string; canvases: CanvasSummary[] }> {
-  const current = await currentCanvasId();
-  return { current, canvases: await withLock(ROOT_LOCK, summariesUnlocked) };
+  // One lock for both: a delete between them cannot leave `current` naming a canvas the list left out.
+  return withLock(ROOT_LOCK, async () => ({ current: await currentUnlocked(), canvases: await summariesUnlocked() }));
 }
 
 /** A blank white canvas, which becomes current. */

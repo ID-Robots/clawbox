@@ -9,6 +9,7 @@
 // rectangle on the canvas costs, not its megabytes.
 
 import { docToSvg } from "./svg";
+import { normalizeRect, rectsIntersect } from "../screenshot/geometry";
 import type { CanvasContent, ImageObject } from "./model";
 
 export const SNAPSHOT_MAX_BYTES = 700_000;
@@ -57,6 +58,13 @@ async function loadSharp(): Promise<Sharp> {
 /** An asset's bytes, or null when it cannot be read. */
 export type AssetReader = (asset: string) => Promise<Buffer | null>;
 
+/**
+ * What the pictures of one snapshot may add up to as data URIs. Past it the
+ * rest are drawn as placeholders: one picture placed many times at many sizes
+ * must not cost the box a copy for each before the size check can run.
+ */
+export const SNAPSHOT_MAX_EMBEDDED_CHARS = 32 * 1024 * 1024;
+
 /** Each picture (by object id) as a data URI at the size it is drawn; null for one that cannot be read. */
 async function embedImages(
   sharp: Sharp,
@@ -66,15 +74,19 @@ async function embedImages(
 ): Promise<Map<string, string | null>> {
   const byObject = new Map<string, string | null>();
   const bySize = new Map<string, string | null>();
+  const page = { x: 0, y: 0, width: doc.width, height: doc.height };
+  let embedded = 0;
   for (const o of doc.objects) {
     if (o.type !== "image") continue;
+    // Wholly off the page: not in the picture, so never read or shrunk.
+    if (!rectsIntersect(normalizeRect(o.rect), page)) continue;
     const w = Math.min(SNAPSHOT_MAX_EDGE, Math.max(1, Math.ceil(Math.abs(o.rect.width) * scale)));
     const h = Math.min(SNAPSHOT_MAX_EDGE, Math.max(1, Math.ceil(Math.abs(o.rect.height) * scale)));
     const key = `${o.asset}@${w}x${h}`;
     if (!bySize.has(key)) {
       let href: string | null = null;
       try {
-        const bytes = await readAsset(o.asset);
+        const bytes = embedded < SNAPSHOT_MAX_EMBEDDED_CHARS ? await readAsset(o.asset) : null;
         if (bytes) {
           const png = o.asset.endsWith(".png");
           const shrunk = sharp(bytes).resize(w, h, { fit: "fill" });
@@ -84,6 +96,7 @@ async function embedImages(
       } catch {
         href = null;
       }
+      embedded += href?.length ?? 0;
       bySize.set(key, href);
     }
     byObject.set(o.id, bySize.get(key) ?? null);

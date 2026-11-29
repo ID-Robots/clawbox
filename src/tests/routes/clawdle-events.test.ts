@@ -9,7 +9,7 @@
 import fs from "fs";
 import os from "os";
 import path from "path";
-import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NextResponse } from "next/server";
 
 const auth = vi.hoisted(() => ({ requireSession: vi.fn(), sessionIdentity: vi.fn() }));
@@ -42,9 +42,14 @@ const rect = (id: string) => ({ op: "add", object: { id, type: "rect", rect: { x
 
 type Frame = { event: string; data: Record<string, unknown> };
 
+/** Every reader a test opened, cancelled after it: a stream left open keeps its subscription and pings. */
+const openReaders: ReadableStreamDefaultReader<Uint8Array>[] = [];
+const closeReaders = () => Promise.all(openReaders.splice(0).map((r) => r.cancel().catch(() => {})));
+
 /** Reads one SSE frame at a time; comment lines are counted, not returned. */
 function reader(res: Response) {
   const r = res.body!.getReader();
+  openReaders.push(r);
   const decoder = new TextDecoder();
   let buffer = "";
   let pings = 0;
@@ -71,8 +76,11 @@ function reader(res: Response) {
       }
     },
     read: () => r.read(),
+    cancel: () => r.cancel(),
   };
 }
+
+afterEach(closeReaders);
 
 beforeEach(() => {
   const root = path.join(base, `case-${++n}`);
@@ -201,7 +209,38 @@ describe("the canvas stream", () => {
       expect(await agent.next()).toMatchObject({ event: "op", data: { rev: 1 } });
       expect(agent.pings).toBe(1);
     } finally {
+      // Its intervals were made by the fake timers: cleared while those still run.
+      await closeReaders();
       vi.useRealTimers();
     }
+  });
+
+  it("unsubscribes a client that went away while the stream was being set up", async () => {
+    const id = await current();
+    const ctl = new AbortController();
+    ctl.abort();
+    const s = reader(await events(id, ctl.signal));
+    expect(subscriberCount(id)).toBe(0);
+    expect((await s.next())?.event).toBe("doc");
+    expect(await s.next()).toBeNull();
+  });
+
+  it("drops a reader that stopped reading, rather than queue every frame for it", async () => {
+    const id = await current();
+    const pens = (from: number) => Array.from({ length: 15 }, (_, k) => ({
+      op: "add",
+      object: { id: `p${from + k}`, type: "pen", points: Array.from({ length: 4000 }, (_, i) => ({ x: i, y: from + k })) },
+    }));
+    expect((await ops(id, { ops: pens(0) })).status).toBe(200);
+    expect((await ops(id, { ops: pens(15) })).status).toBe(200);
+    // Opened and never read: each undo and redo frame carries megabytes of canvas.
+    const res = await events(id);
+    expect(subscriberCount(id)).toBe(1);
+    for (let i = 0; i < 12 && subscriberCount(id) > 0; i++) {
+      expect((await ops(id, { ops: [{ op: "undo" }] })).status).toBe(200);
+      expect((await ops(id, { ops: [{ op: "redo" }] })).status).toBe(200);
+    }
+    expect(subscriberCount(id)).toBe(0);
+    await expect(res.body!.getReader().read()).rejects.toThrow();
   });
 });

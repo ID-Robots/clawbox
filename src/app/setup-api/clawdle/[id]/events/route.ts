@@ -20,12 +20,20 @@
  */
 import { requireSession, sessionIdentity } from "@/lib/route-auth";
 import { canvasIdOf, failure, noSuchCanvas } from "@/lib/clawdle/route-helpers";
-import { readCanvas, subscribeCanvas, type CanvasEvent, type CanvasView } from "@/lib/clawdle/store";
+import { MAX_DOC_BYTES, readCanvas, subscribeCanvas, type CanvasEvent, type CanvasView } from "@/lib/clawdle/store";
 
 export const dynamic = "force-dynamic";
 
 const HEARTBEAT_MS = 15_000;
 const SESSION_RECHECK_MS = 5_000;
+const HIGH_WATER_BYTES = 64 * 1024;
+/**
+ * How far past the high-water mark a connection's unread frames may pile up
+ * before it is dropped: a few of the largest frame there is (an undo carries
+ * the whole canvas, up to MAX_DOC_BYTES), so a reader that is only slow keeps
+ * its stream.
+ */
+const MAX_QUEUED_BYTES = 4 * MAX_DOC_BYTES;
 
 function frame(event: string, data: unknown): string {
   return `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
@@ -38,6 +46,10 @@ function docFrame(view: CanvasView) {
 export async function GET(request: Request, ctx: { params: Promise<{ id: string }> }) {
   const denied = await requireSession(request);
   if (denied) return denied;
+  // Only a person's cookie runs out mid-stream; the assistant's bearer and the
+  // test harness were let in without one. Judged now, before the read below:
+  // a cookie that runs out during it still gets the re-check.
+  const onSession = (await sessionIdentity(request)) !== null;
   let id: string | null;
   try {
     id = await canvasIdOf(ctx);
@@ -46,9 +58,6 @@ export async function GET(request: Request, ctx: { params: Promise<{ id: string 
     return failure(err, "events");
   }
   const canvasId = id;
-  // Only a person's cookie runs out mid-stream; the assistant's bearer and the
-  // test harness were let in without one.
-  const onSession = (await sessionIdentity(request)) !== null;
 
   const encoder = new TextEncoder();
   let cleanup = () => {};
@@ -57,6 +66,15 @@ export async function GET(request: Request, ctx: { params: Promise<{ id: string 
       let closed = false;
       const send = (text: string) => {
         if (closed) return;
+        if ((controller.desiredSize ?? 0) < -MAX_QUEUED_BYTES) {
+          // A reader that stopped reading: its connection goes (and what was
+          // queued for it) rather than every frame piling up here. It comes
+          // back to a fresh doc frame, so it misses nothing.
+          closed = true;
+          cleanup();
+          controller.error(new Error("the stream's reader fell too far behind"));
+          return;
+        }
         try {
           controller.enqueue(encoder.encode(text));
         } catch {
@@ -108,11 +126,13 @@ export async function GET(request: Request, ctx: { params: Promise<{ id: string 
         request.signal.removeEventListener("abort", onAbort);
       };
       if (closed) cleanup();
+      // Gone during the read above: its abort fired before anyone listened.
+      else if (request.signal.aborted) close();
     },
     cancel() {
       cleanup();
     },
-  });
+  }, { highWaterMark: HIGH_WATER_BYTES, size: (chunk) => chunk?.byteLength ?? 0 });
 
   return new Response(stream, {
     status: 200,

@@ -215,6 +215,24 @@ describe("applyOps", () => {
     expect(s.call([{ op: "resize", width: 99999, height: 10 }])).toMatchObject({ ok: false, code: "out_of_range" });
   });
 
+  it("scales an object off the page along with the page, and keeps it", () => {
+    const s = session({ ...blankDoc("c1"), width: 100, height: 100 });
+    ok(s.call([{ op: "add", object: { id: "off", type: "image", asset: ASSET, rect: { x: 150, y: 0, width: 10, height: 10 } } }]));
+    ok(s.call([{ op: "resize", width: 200, height: 200 }]));
+    expect(s.doc.objects).toEqual([{ id: "off", type: "image", asset: ASSET, rect: { x: 300, y: 0, width: 20, height: 20 } }]);
+  });
+
+  it("refuses a field an op does not take, the whole call with it, and replays undo's content", () => {
+    const s = session();
+    const result = s.call([rect("a"), { op: "resize", width: 800, height: 600, scaler: false }]);
+    expect(result).toMatchObject({ ok: false, code: "bad_field", index: 1 });
+    expect(s.doc.objects).toEqual([]);
+    expect(applyOps(blankDoc("c1"), [{ op: "clear", all: true }])).toMatchObject({ ok: false, code: "bad_field", index: 0 });
+    // The server's undo takes no content; a replayed one carries it.
+    expect(applyOps(blankDoc("c1"), [{ op: "undo", content: { width: 1, height: 1, objects: [] } }])).toMatchObject({ ok: false, code: "bad_field" });
+    expect(replayOps(blankDoc("c1"), [{ op: "undo", content: { width: 10, height: 10, objects: [] } }])).toMatchObject({ ok: true, doc: { width: 10 } });
+  });
+
   it("renames, one clean line, without an undo step", () => {
     const s = session();
     const renamed = ok(s.call([{ op: "rename", title: "  Login\n flow  " }]));

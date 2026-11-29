@@ -53,6 +53,21 @@ describe("renderSnapshot", () => {
     expect(at(350, 200)).toEqual([255, 255, 255]);
   });
 
+  it("never reads or shrinks a picture wholly off the page", async () => {
+    const OFF = `${"0f".repeat(16)}.png`;
+    const red = await sharp({ create: { width: 40, height: 40, channels: 3, background: "#ff0000" } }).png().toBuffer();
+    const doc = docWith(
+      [
+        { op: "add", object: { type: "image", asset: ASSET, rect: { x: 0, y: 0, width: 100, height: 100 } } },
+        { op: "add", object: { type: "image", asset: OFF, rect: { x: 5000, y: 5000, width: 3000, height: 3000 } } },
+      ],
+      blankDoc("c1", { width: 400, height: 400 }),
+    );
+    const read = vi.fn<(asset: string) => Promise<Buffer>>(async () => red);
+    expect((await renderSnapshot(doc, read, 400)).subarray(0, 8).toString("hex")).toBe("89504e470d0a1a0a");
+    expect(read.mock.calls).toEqual([[ASSET]]);
+  });
+
   it("stays under the byte cap for a page of noise", async () => {
     const side = 1100;
     const noise = randomBytes(side * side * 3);

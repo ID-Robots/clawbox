@@ -65,11 +65,13 @@ export async function POST(request: Request, ctx: { params: Promise<{ id: string
     const view = id ? await readCanvas(id) : null;
     if (!id || !view) return noSuchCanvas();
     const asked = read.body.rect;
-    if (asked !== undefined) {
-      // Checked BEFORE a picture is paid for, by the same rules the add will meet.
-      const dry = applyOps(view.doc, [{ op: "add", object: { type: "image", asset: PLACEHOLDER_ASSET, rect: asked } }]);
-      if (!dry.ok) return refuse(dry.error, dry.code, dry.status);
-    }
+    // Checked BEFORE a picture is paid for, by the same rules the add will meet
+    // (a full canvas refuses any add): without a rect, a stand-in one.
+    const dry = applyOps(view.doc, [{
+      op: "add",
+      object: { type: "image", asset: PLACEHOLDER_ASSET, rect: asked === undefined ? { x: 0, y: 0, width: 1, height: 1 } : asked },
+    }]);
+    if (!dry.ok) return refuse(dry.error, dry.code, dry.status);
 
     let bytes: Buffer;
     try {
