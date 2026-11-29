@@ -272,6 +272,29 @@ describe("useClawdleCanvas", () => {
     expect(result.current.doc?.objects.map((o) => o.id)).toEqual(["a", "b", "c"]);
   });
 
+  it("tries again when the check before a reconnect stalls, and then reconnects", async () => {
+    vi.useFakeTimers();
+    const { result } = await connected("c1");
+    // The check that comes before reopening the stream never answers, until it is aborted.
+    fetchMock.mockImplementationOnce((_url: string, init: RequestInit) => new Promise<Response>((_, reject) => {
+      init.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")));
+    }));
+    const first = last();
+    act(() => first.fail(true));
+    expect(result.current.status).toBe("reconnecting");
+    await act(async () => { await vi.advanceTimersByTimeAsync(CLAWDLE_RECONNECT_MS); });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(FakeEventSource.instances).toHaveLength(1);
+    // Past the deadline it is tried again a beat later; that one answers, and the stream reopens.
+    fetchMock.mockImplementationOnce(async () => json({ doc: doc0 }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(CLAWDLE_READ_MS + CLAWDLE_RECONNECT_MS); });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(last()).not.toBe(first);
+    act(() => last().emit("doc", { doc: { ...doc0, rev: 4 } }));
+    expect(result.current.status).toBe("live");
+    expect(result.current.doc?.rev).toBe(4);
+  });
+
   it("with no stream to bring a write's result, reads the canvas after it", async () => {
     vi.stubGlobal("EventSource", undefined);
     fetchMock

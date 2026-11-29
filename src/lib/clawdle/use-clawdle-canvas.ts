@@ -219,8 +219,13 @@ class CanvasSync {
     this.retry = setTimeout(() => {
       this.retry = null;
       void (async () => {
-        const res = await fetch(this.url(), { cache: "no-store" }).catch(() => null);
+        // The resync read's deadline: a probe that stalls is tried again later, not waited on for good.
+        const deadline = new AbortController();
+        const timer = setTimeout(() => deadline.abort(), CLAWDLE_READ_MS);
+        const res = await fetch(this.url(), { cache: "no-store", signal: deadline.signal }).catch(() => null);
+        clearTimeout(timer);
         if (this.stopped) return;
+        if (deadline.signal.aborted) return this.scheduleReconnect();
         if (res?.status === 404) return this.gone();
         this.connect();
       })();
