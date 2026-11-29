@@ -323,13 +323,19 @@ export async function inspectProfile(dir: string): Promise<{ open: boolean; debu
   return { open, debugPort: null };
 }
 
-/** Chromium user-data folders: a directory with a `Local State` file at its root. */
+/**
+ * Chromium user-data folders: a directory with a `Local State` file at its root
+ * AND a browser's own mark beside it — a `Default` profile folder or the
+ * `Last Version` file. `Local State` alone is not enough: every Electron app
+ * (an editor, a chat client) keeps one in ~/.config too, with its preferences
+ * at the root and neither of those, and it is no session a browser can open.
+ * Not the throwaway `scoped_dir…` profiles a headless driver leaves behind.
+ */
 async function isUserDataDir(dir: string): Promise<boolean> {
-  try {
-    return (await fs.stat(path.join(dir, "Local State"))).isFile();
-  } catch {
-    return false;
-  }
+  if (path.basename(dir).startsWith("scoped_dir")) return false;
+  const has = (name: string, kind: "isFile" | "isDirectory") =>
+    fs.stat(path.join(dir, name)).then((s) => s[kind](), () => false);
+  return (await has("Local State", "isFile")) && ((await has("Default", "isDirectory")) || (await has("Last Version", "isFile")));
 }
 
 /**

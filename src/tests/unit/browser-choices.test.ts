@@ -122,6 +122,7 @@ describe.runIf(process.platform === "linux")("listBrowserSessions", () => {
     const dir = path.join(tmp, "home", ".config", rel);
     fs.mkdirSync(dir, { recursive: true });
     fs.writeFileSync(path.join(dir, "Local State"), "{}");
+    fs.writeFileSync(path.join(dir, "Last Version"), "158.0.0.0");
     return dir;
   };
   /** A live process whose executable is named `chrome`, holding `dir`'s lock the way Chromium does. */
@@ -158,6 +159,23 @@ describe.runIf(process.platform === "linux")("listBrowserSessions", () => {
       ["found", "google-chrome", false, false],
     ]);
     expect(list.every((x) => !x.open && x.debugPort === null)).toBe(true);
+  });
+
+  it("does not take an Electron app's folder or a headless driver's throwaway profile for a session", async () => {
+    const home = path.join(tmp, "home");
+    const own = userData("clawbox-browser");
+    // An editor's folder: `Local State` and its preferences at the root, no browser profile.
+    const app = path.join(home, ".config", "Code");
+    fs.mkdirSync(app, { recursive: true });
+    fs.writeFileSync(path.join(app, "Local State"), "{}");
+    fs.writeFileSync(path.join(app, "Preferences"), "{}");
+    userData("google-chrome-headless/scoped_dir0P8kxA");
+    // A browser that has only a Default profile folder is still one.
+    const bare = path.join(home, ".config", "opera");
+    fs.mkdirSync(path.join(bare, "Default"), { recursive: true });
+    fs.writeFileSync(path.join(bare, "Local State"), "{}");
+    const list = await listBrowserSessions({ configured: own, home });
+    expect(list.map((x) => x.name)).toEqual(["clawbox-browser", "opera"]);
   });
 
   it("shows a folder whose path the launch rules refuse, but not as one to pick", async () => {
