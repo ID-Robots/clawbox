@@ -30,6 +30,8 @@ import { applyOps, newObjectId, replayOps, type AppliedOp, type ClawdleDoc, type
 export const CLAWDLE_API = "/setup-api/clawdle";
 /** How long a stream the server closed waits before it is opened again. */
 export const CLAWDLE_RECONNECT_MS = 2_000;
+/** How long one call to the ops route may take, its answer read included. */
+export const CLAWDLE_WRITE_MS = 20_000;
 
 export type ClawdleStatus = "loading" | "live" | "reconnecting" | "missing";
 
@@ -117,6 +119,8 @@ class CanvasSync {
   private source: EventSource | null = null;
   private retry: ReturnType<typeof setTimeout> | null = null;
   private resyncing = false;
+  /** Counts the docs taken in, so a read the stream overtook is known for stale. */
+  private docs = 0;
   private buffered: OpFrame[] = [];
   private stopped = false;
   private seq = 0;
@@ -237,6 +241,7 @@ class CanvasSync {
       for (const batch of this.pending) batch.resolve({ ok: false, error: "Another canvas is open now.", code: "moved" });
       this.pending = [];
     }
+    this.docs += 1;
     this.confirmed = frame.doc;
     if (typeof frame.canUndo === "boolean") this.serverUndo = frame.canUndo;
     if (typeof frame.canRedo === "boolean") this.serverRedo = frame.canRedo;
@@ -291,16 +296,19 @@ class CanvasSync {
   private resync(): void {
     if (this.resyncing || this.stopped) return;
     this.resyncing = true;
+    const docs = this.docs;
     void (async () => {
       const res = await fetch(this.url(), { cache: "no-store" }).catch(() => null);
-      if (this.stopped) return;
+      // The stream brought a fresh doc meanwhile (a reconnect): this read is older than it.
+      if (this.stopped || this.docs !== docs) return;
       if (res?.status === 404) {
         this.resyncing = false;
         return this.gone();
       }
       const body = res?.ok ? await res.json().catch(() => null) as DocFrame | null : null;
-      if (this.stopped) return;
-      if (!body?.doc) {
+      if (this.stopped || this.docs !== docs) return;
+      const older = !!body?.doc && this.confirmed?.id === body.doc.id && body.doc.rev < this.confirmed.rev;
+      if (!body?.doc || older) {
         // Unreadable for now: start the stream over, whose first frame is the doc.
         this.resyncing = false;
         this.buffered = [];
@@ -322,17 +330,24 @@ class CanvasSync {
     this.sending = true;
     batch.sent = true;
     let answer: ClawdleApplyAnswer;
+    // One deadline for the request AND its body: a stalled answer must not hold every later edit behind it.
+    const deadline = new AbortController();
+    const timer = setTimeout(() => deadline.abort(), CLAWDLE_WRITE_MS);
     try {
       const res = await fetch(this.url("/ops"), {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ ops: batch.ops, clientId: batch.tag }),
+        signal: deadline.signal,
       });
       const body = await res.json().catch(() => null) as Record<string, unknown> | null;
+      if (deadline.signal.aborted) throw new Error("timed out");
       if (res.ok && body && typeof body.rev === "number") {
         answer = { ok: true, rev: body.rev, applied: Array.isArray(body.applied) ? body.applied as AppliedOp[] : [] };
         batch.endRev = body.rev;
         this.error = null;
+        // No stream to bring the result (no EventSource here): read it, or an undo would never show.
+        if (typeof EventSource === "undefined") this.resync();
       } else {
         answer = {
           ok: false,
@@ -348,6 +363,8 @@ class CanvasSync {
       this.error = { error: answer.error, code: answer.code };
       this.pending = this.pending.filter((b) => b !== batch);
       this.resync();
+    } finally {
+      clearTimeout(timer);
     }
     this.sending = false;
     if (this.stopped) return batch.resolve(CLOSED);

@@ -19,9 +19,12 @@ let opened: OpenAppDetail[] = [];
 let overlay: OverlayRegistration | null = null;
 const onOpen = (e: Event) => opened.push((e as CustomEvent<OpenAppDetail>).detail);
 
+let uploadFails = false;
+
 beforeEach(() => {
   calls = [];
   opened = [];
+  uploadFails = false;
   vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(() => ({ drawImage: () => {} }) as never);
   vi.spyOn(HTMLCanvasElement.prototype, "toBlob").mockImplementation(function (this: HTMLCanvasElement, done: BlobCallback, type?: string) {
     done(new Blob([new Uint8Array([137, 80, 78, 71])], { type: type ?? "image/png" }));
@@ -35,7 +38,10 @@ beforeEach(() => {
       if (method === "POST" && url === "/setup-api/clawdle") {
         return json({ doc: { id: "c9", title: "Screenshot", width: 640, height: 360, objects: [], rev: 0 }, canUndo: false, canRedo: false }, 201);
       }
-      if (method === "POST" && url === "/setup-api/clawdle/c9/assets") return json({ asset: ASSET, bytes: 4, mime: "image/png", width: 640, height: 360 }, 201);
+      if (method === "POST" && url === "/setup-api/clawdle/c9/assets") {
+        return uploadFails ? json({ error: "The box is out of room." }, 507) : json({ asset: ASSET, bytes: 4, mime: "image/png", width: 640, height: 360 }, 201);
+      }
+      if (method === "DELETE" && url === "/setup-api/clawdle/c9") return json({ ok: true, current: null });
       if (method === "POST" && url === "/setup-api/clawdle/c9/ops") return json({ rev: 1, applied: [], canUndo: true, canRedo: false });
       if (url.startsWith("/setup-api/screenshots")) return json({ files: [] });
       return json({}, 404);
@@ -94,5 +100,15 @@ describe("Screenshot's Edit", () => {
     // Handed over: leaving the view asks nothing about an unsaved capture.
     fireEvent.click(screen.getByTestId("screenshot-back"));
     expect(screen.queryByTestId("screenshot-discard")).toBeNull();
+  });
+
+  it("takes the new canvas away again when the picture never reached it, so a retry leaves no blank one", async () => {
+    uploadFails = true;
+    capture(640, 360);
+    render(<ScreenshotApp />);
+    fireEvent.click(await screen.findByTestId("screenshot-edit"));
+    await waitFor(() => expect(calls.map((c) => `${c.method} ${c.url}`)).toContain("DELETE /setup-api/clawdle/c9"));
+    expect(calls.some((c) => c.url.endsWith("/ops"))).toBe(false);
+    expect(opened).toEqual([]);
   });
 });

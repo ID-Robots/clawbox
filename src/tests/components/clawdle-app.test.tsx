@@ -8,13 +8,16 @@
  * with a way to the full window. And the agent's drawing grows in.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { renderHook } from "@testing-library/react";
 import { act, fireEvent, render, screen, waitFor, within } from "@/tests/helpers/test-utils";
+import { stubLocation } from "@/tests/helpers/session-switch";
 import ClawdleApp from "@/components/ClawdleApp";
-import { drawnSoFar } from "@/components/clawdle/draw-in";
+import { ASSET_RETRY_MS, loadCanvasImages, useCanvasImages } from "@/components/clawdle/assets";
+import { DRAW_IN_MS, MAX_LAG_MS, drawnSoFar, useDrawIn } from "@/components/clawdle/draw-in";
 import { apps } from "@/lib/desktop-apps";
 import { blankDoc, type AppliedOp, type ClawdleDoc, type ClawdleObject } from "@/lib/clawdle/model";
 import { CLAWDLE_TOOLS } from "@/lib/clawdle/tools";
-import { OPEN_APP_EVENT, type OpenAppDetail } from "@/lib/ui-events";
+import { NEW_APP_EVENT, OPEN_APP_EVENT, type OpenAppDetail } from "@/lib/ui-events";
 
 class FakeEventSource {
   static instances: FakeEventSource[] = [];
@@ -194,6 +197,207 @@ describe("ClawdleApp", () => {
     rerender(<ClawdleApp meta={{ canvasId: "c2" }} />);
     await waitFor(() => expect(last().url).toBe("/setup-api/clawdle/c2/events"));
   });
+
+  it("goes back to a canvas asked for again after the owner picked another, and keeps the pick when only raised", async () => {
+    fetchMock.mockImplementation(async (url: string) => (url === "/setup-api/clawdle"
+      ? json({ current: "c1", canvases: [{ id: "c1", title: "One", rev: 0, updatedAt: 2, presented: null }, { id: "c2", title: "Two", rev: 0, updatedAt: 1, presented: null }] })
+      : json({ error: "not found" }, 404)));
+    const meta = { canvasId: "c1" };
+    const { rerender } = await openWindow(doc0, meta);
+    const switcher = screen.getByTestId("clawdle-switcher") as HTMLSelectElement;
+    await within(switcher).findByText("Two");
+    fireEvent.change(switcher, { target: { value: "c2" } });
+    await waitFor(() => expect(last().url).toBe("/setup-api/clawdle/c2/events"));
+    // Raised, no new request: the desktop keeps the same meta, and the pick stays.
+    rerender(<ClawdleApp meta={meta} />);
+    expect(last().url).toBe("/setup-api/clawdle/c2/events");
+    // A card's Open asks for c1 again: a new request, so the window goes back to it.
+    rerender(<ClawdleApp meta={{ canvasId: "c1" }} />);
+    await waitFor(() => expect(last().url).toBe("/setup-api/clawdle/c1/events"));
+  });
+
+  it("opens the canvas the standalone page's address names", () => {
+    const location = stubLocation("/app/clawdle?canvas=c7");
+    try {
+      render(<ClawdleApp />);
+      expect(last().url).toBe("/setup-api/clawdle/c7/events");
+    } finally {
+      location.restore();
+    }
+  });
+
+  it("hands on the canvas on screen, not whatever `current` names by the time", async () => {
+    const ideas: unknown[] = [];
+    const onIdea = (e: Event) => ideas.push((e as CustomEvent).detail);
+    window.addEventListener(NEW_APP_EVENT, onIdea);
+    try {
+      await openWindow();
+      expect(last().url).toBe("/setup-api/clawdle/current/events");
+      fireEvent.click(screen.getByTestId("clawdle-app-idea"));
+      expect(ideas).toEqual([{ canvasId: "c1" }]);
+      fireEvent.click(screen.getByTestId("clawdle-ask-chat"));
+      await waitFor(() => expect(fetchMock.mock.calls.some(([url]) => url === "/setup-api/clawdle/c1/snapshot")).toBe(true));
+    } finally {
+      window.removeEventListener(NEW_APP_EVENT, onIdea);
+    }
+  });
+});
+
+describe("the editor, with someone else drawing too", () => {
+  const pageRect = (canvas: HTMLElement) =>
+    vi.spyOn(canvas, "getBoundingClientRect").mockReturnValue({ left: 0, top: 0, width: 1600, height: 1000, right: 1600, bottom: 1000, x: 0, y: 0, toJSON: () => ({}) });
+
+  it("moves an object by its geometry alone, so a colour changed meanwhile stays", async () => {
+    const { canvas } = await openWindow({ ...doc0, rev: 1, objects: [box("b1")] });
+    pageRect(canvas);
+    fireEvent.click(screen.getByTestId("clawdle-tool-select"));
+    fireEvent.pointerDown(canvas, { clientX: 12, clientY: 100, button: 0, pointerId: 1 });
+    fireEvent.pointerMove(canvas, { clientX: 52, clientY: 130, pointerId: 1 });
+    fireEvent.pointerUp(canvas, { clientX: 52, clientY: 130, pointerId: 1 });
+    await waitFor(() => expect(posted).toHaveLength(1));
+    expect(posted[0].body.ops).toEqual([{ op: "update", id: "b1", patch: { rect: { x: 50, y: 50, width: 300, height: 200 } } }]);
+  });
+
+  it("writes nothing back for a text whose box closed untouched, though the agent changed it meanwhile", async () => {
+    const draft: ClawdleObject = { id: "t1", type: "text", color: "#111827", strokeWidth: 4, at: { x: 100, y: 100 }, text: "Draft", fontSize: 24 };
+    const { canvas } = await openWindow({ ...doc0, rev: 1, objects: [draft] });
+    pageRect(canvas);
+    fireEvent.click(screen.getByTestId("clawdle-tool-select"));
+    fireEvent.pointerDown(canvas, { clientX: 110, clientY: 110, button: 0, pointerId: 1 });
+    fireEvent.pointerUp(canvas, { clientX: 110, clientY: 110, pointerId: 1 });
+    fireEvent.doubleClick(canvas, { clientX: 110, clientY: 110 });
+    const input = (await screen.findByTestId("clawdle-text-input")) as HTMLTextAreaElement;
+    expect(input.value).toBe("Draft");
+    act(() => last().emit("op", frame(2, { op: "update", id: "t1", patch: { ...draft, text: "Final" } })));
+    fireEvent.blur(input);
+    await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
+    expect(posted).toEqual([]);
+    expect(screen.queryByTestId("clawdle-text-input")).toBeNull();
+  });
+
+  it("keeps a stroke to the pointer that started it", async () => {
+    const { canvas } = await openWindow();
+    pageRect(canvas);
+    fireEvent.click(screen.getByTestId("clawdle-tool-pen"));
+    fireEvent.pointerDown(canvas, { clientX: 100, clientY: 100, button: 0, pointerId: 1 });
+    fireEvent.pointerMove(canvas, { clientX: 120, clientY: 130, pointerId: 1 });
+    // A second finger lands, moves and lifts: none of it is the stroke's.
+    fireEvent.pointerDown(canvas, { clientX: 900, clientY: 900, button: 0, pointerId: 2 });
+    fireEvent.pointerMove(canvas, { clientX: 950, clientY: 950, pointerId: 2 });
+    fireEvent.pointerUp(canvas, { clientX: 950, clientY: 950, pointerId: 2 });
+    expect(posted).toEqual([]);
+    fireEvent.pointerMove(canvas, { clientX: 160, clientY: 170, pointerId: 1 });
+    fireEvent.pointerUp(canvas, { clientX: 160, clientY: 170, pointerId: 1 });
+    await waitFor(() => expect(posted).toHaveLength(1));
+    const [op] = posted[0].body.ops as Array<{ object: { points: Array<{ x: number; y: number }> } }>;
+    expect(op.object.points.length).toBeGreaterThan(1);
+    expect(op.object.points.every((p) => p.x < 500)).toBe(true);
+  });
+
+  it("picks what is painted: an object still waiting to draw in is not the one selected", async () => {
+    vi.spyOn(performance, "now").mockReturnValue(10_000);
+    const { canvas } = await openWindow({ ...doc0, rev: 1, objects: [box("b1")] });
+    pageRect(canvas);
+    // The agent draws two; the second lies exactly over b1 and waits its turn to draw in.
+    const elsewhere: ClawdleObject = { id: "a1", type: "rect", color: "#ef4444", strokeWidth: 4, rect: { x: 1000, y: 600, width: 50, height: 50 } };
+    act(() => last().emit("op", frame(2, { op: "add", object: elsewhere })));
+    act(() => last().emit("op", frame(3, { op: "add", object: box("a2") })));
+    fireEvent.click(screen.getByTestId("clawdle-tool-select"));
+    fireEvent.pointerDown(canvas, { clientX: 12, clientY: 100, button: 0, pointerId: 1 });
+    fireEvent.pointerUp(canvas, { clientX: 12, clientY: 100, pointerId: 1 });
+    fireEvent.keyDown(screen.getByTestId("clawdle-editor"), { key: "Delete" });
+    await waitFor(() => expect(posted).toHaveLength(1));
+    expect(posted[0].body.ops).toEqual([{ op: "remove", id: "b1" }]);
+  });
+
+  it("takes the focus into a panel it opens, and back to its button on Escape", async () => {
+    await openWindow();
+    const colour = screen.getByTestId("clawdle-tool-color");
+    fireEvent.click(colour);
+    const panel = screen.getByTestId("clawdle-panel-color");
+    await waitFor(() => expect(panel.contains(document.activeElement)).toBe(true));
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.queryByTestId("clawdle-panel-color")).toBeNull();
+    expect(document.activeElement).toBe(colour);
+  });
+});
+
+class FakeImage {
+  static all: FakeImage[] = [];
+  onload: (() => void) | null = null;
+  onerror: (() => void) | null = null;
+  decoding = "";
+  /** How many times a load was asked for. */
+  sets = 0;
+  private errorListeners: Array<() => void> = [];
+  constructor() {
+    FakeImage.all.push(this);
+  }
+  set src(_url: string) {
+    this.sets += 1;
+  }
+  addEventListener(type: string, fn: () => void) {
+    if (type === "error") this.errorListeners.push(fn);
+  }
+  fail() {
+    this.onerror?.();
+    const fns = this.errorListeners;
+    this.errorListeners = [];
+    for (const fn of fns) fn();
+  }
+  load() {
+    this.onload?.();
+  }
+}
+
+describe("the canvas's pictures", () => {
+  const picture = (asset: string): ClawdleObject => ({ id: `i${asset.slice(0, 4)}`, type: "image", asset, rect: { x: 0, y: 0, width: 10, height: 10 } });
+  const asset = (digit: string) => `${digit.repeat(32)}.png`;
+
+  beforeEach(() => {
+    FakeImage.all = [];
+    vi.stubGlobal("Image", FakeImage);
+  });
+
+  it("asks again for a picture that failed while it is on screen, and not once nothing shows it", async () => {
+    vi.useFakeTimers();
+    try {
+      const shown = renderHook(() => useCanvasImages("ca", [picture(asset("1"))]));
+      expect(FakeImage.all).toHaveLength(1);
+      act(() => FakeImage.all[0].fail());
+      await act(async () => { await vi.advanceTimersByTimeAsync(ASSET_RETRY_MS); });
+      expect(FakeImage.all[0].sets).toBe(2);
+      act(() => FakeImage.all[0].load());
+      expect(shown.result.current.imageFor(asset("1"))).toBe(FakeImage.all[0]);
+      shown.unmount();
+
+      const gone = renderHook(() => useCanvasImages("cb", [picture(asset("2"))]));
+      act(() => FakeImage.all[1].fail());
+      gone.unmount();
+      await act(async () => { await vi.advanceTimersByTimeAsync(ASSET_RETRY_MS * 5); });
+      expect(FakeImage.all[1].sets).toBe(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("fails an export whose picture cannot load, rather than save a placeholder", async () => {
+    const pending = loadCanvasImages("cc", [picture(asset("3"))]);
+    FakeImage.all[0].fail();
+    await expect(pending).rejects.toThrow();
+  });
+
+  it("lets a canvas's pictures go when its last view closes, and not before", () => {
+    const first = renderHook(() => useCanvasImages("cd", [picture(asset("4"))]));
+    const second = renderHook(() => useCanvasImages("cd", [picture(asset("4"))]));
+    expect(FakeImage.all).toHaveLength(1);
+    act(() => FakeImage.all[0].load());
+    first.unmount();
+    expect(second.result.current.imageFor(asset("4"))).toBe(FakeImage.all[0]);
+    second.unmount();
+    renderHook(() => useCanvasImages("cd", [picture(asset("4"))])).unmount();
+    expect(FakeImage.all).toHaveLength(2);
+  });
 });
 
 describe("the agent's draw-in", () => {
@@ -207,5 +411,15 @@ describe("the agent's draw-in", () => {
     expect(drawnSoFar(box("b"), 0.5)).toMatchObject({ rect: { x: 10, y: 20, width: 150, height: 100 } });
     const text: ClawdleObject = { id: "t", type: "text", color: "#111827", strokeWidth: 4, at: { x: 0, y: 0 }, text: "abcd", fontSize: 20 };
     expect(drawnSoFar(text, 0.5)).toMatchObject({ text: "ab" });
+  });
+
+  it("never falls far behind a fast agent: past the lag, what arrives draws in together", () => {
+    vi.spyOn(performance, "now").mockReturnValue(5_000);
+    const { result } = renderHook(() => useDrawIn());
+    const shapes = Array.from({ length: 20 }, (_, i) => box(`q${i}`));
+    act(() => {
+      shapes.forEach((object, i) => result.current.onOp({ rev: i + 1, op: { op: "add", object }, actor: "agent", own: false }));
+    });
+    expect(result.current.frame(shapes, 5_000 + MAX_LAG_MS + DRAW_IN_MS).objects).toEqual(shapes);
   });
 });

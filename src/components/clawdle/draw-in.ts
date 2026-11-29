@@ -5,7 +5,8 @@
 // it grow in over DRAW_IN_MS — a stroke follows its points, a line runs out
 // to its end, a box is dragged out from its corner, a text is typed, the rest
 // fades in. A call that added ten shapes is drawn one after another, each
-// STAGGER_MS behind the last. Nothing here changes the document: it is only
+// STAGGER_MS behind the last, but never starting more than MAX_LAG_MS after
+// it arrived. Nothing here changes the document: it is only
 // how the copy the hook holds is painted for a moment.
 
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -14,6 +15,8 @@ import type { ClawdleOpEvent } from "@/lib/clawdle/use-clawdle-canvas";
 
 export const DRAW_IN_MS = 700;
 export const STAGGER_MS = 160;
+/** How far ahead a start may be queued: a fast agent's newest shapes are never hidden for long. */
+export const MAX_LAG_MS = 1_200;
 
 /** The part of `o` drawn after `p` (0..1) of its draw-in; null when none of it is yet. */
 export function drawnSoFar(o: ClawdleObject, p: number): ClawdleObject | null {
@@ -82,7 +85,8 @@ export function useDrawIn() {
     (e: ClawdleOpEvent) => {
       if (e.own || e.actor !== "agent" || e.op.op !== "add") return;
       const now = performance.now();
-      const start = Math.max(now, queueEnd.current);
+      // Never further behind than MAX_LAG_MS: past it, what arrives draws in together.
+      const start = Math.min(Math.max(now, queueEnd.current), now + MAX_LAG_MS);
       queueEnd.current = start + STAGGER_MS;
       starts.current.set(e.op.object.id, start);
       kick();

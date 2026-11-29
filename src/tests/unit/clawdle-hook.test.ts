@@ -8,7 +8,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, renderHook, waitFor } from "@testing-library/react";
-import { useClawdleCanvas } from "@/lib/clawdle/use-clawdle-canvas";
+import { CLAWDLE_WRITE_MS, useClawdleCanvas } from "@/lib/clawdle/use-clawdle-canvas";
 import { blankDoc, type AppliedOp, type ClawdleDoc, type ClawdleObject } from "@/lib/clawdle/model";
 
 class FakeEventSource {
@@ -206,5 +206,58 @@ describe("useClawdleCanvas", () => {
     const { unmount } = await connected();
     unmount();
     expect(last().readyState).toBe(2);
+  });
+
+  it("keeps the newer doc when a reconnect overtakes a refetch", async () => {
+    const { result } = await connected();
+    const refetch = deferred<Response>();
+    fetchMock.mockImplementationOnce(() => refetch.promise);
+    act(() => last().emit("op", add(2, box("b"))));
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    act(() => last().emit("doc", { doc: { ...doc0, rev: 8, objects: [box("new")] }, canUndo: true, canRedo: false }));
+    await act(async () => {
+      refetch.resolve(json({ doc: { ...doc0, rev: 7, objects: [box("old")] }, canUndo: true, canRedo: false }));
+      await new Promise((r) => setTimeout(r, 20));
+    });
+    expect(result.current.doc).toMatchObject({ rev: 8, objects: [{ id: "new" }] });
+    expect(result.current.status).toBe("live");
+  });
+
+  it("gives up on a write whose answer stalls, reads the canvas, and sends what waited behind it", async () => {
+    vi.useFakeTimers();
+    const { result } = await connected("c1");
+    // An answer whose body never comes, until the request is aborted (as a browser's fetch does).
+    fetchMock.mockImplementationOnce(async (_url: string, init: RequestInit) => new Response(new ReadableStream({
+      start(c) { init.signal?.addEventListener("abort", () => c.error(new DOMException("aborted", "AbortError"))); },
+    })));
+    fetchMock.mockImplementationOnce(async () => json({ doc: { ...doc0, rev: 1, objects: [box("x")] }, canUndo: true, canRedo: false }));
+    fetchMock.mockImplementationOnce(async () => json({ rev: 2, applied: [] }));
+    let first!: Promise<unknown>;
+    act(() => {
+      first = result.current.apply([{ op: "add", object: { id: "x", type: "rect", rect: { x: 0, y: 0, width: 5, height: 5 } } }]);
+      void result.current.apply([{ op: "remove", id: "x" }]);
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    await act(async () => { await vi.advanceTimersByTimeAsync(CLAWDLE_WRITE_MS); });
+    expect(await first).toMatchObject({ ok: false, code: "offline" });
+    // The truth read again, not the timed-out call sent again; then the next call goes out.
+    expect(fetchMock.mock.calls[1]).toEqual(["/setup-api/clawdle/c1", { cache: "no-store" }]);
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(JSON.parse(String((fetchMock.mock.calls[2] as [string, RequestInit])[1].body)).ops).toEqual([{ op: "remove", id: "x" }]);
+  });
+
+  it("with no stream to bring a write's result, reads the canvas after it", async () => {
+    vi.stubGlobal("EventSource", undefined);
+    fetchMock
+      .mockImplementationOnce(async () => json({ doc: { ...doc0, rev: 1, objects: [box("a")] }, canUndo: true, canRedo: false }))
+      .mockImplementationOnce(async () => json({ rev: 2, applied: [], canUndo: false, canRedo: true }))
+      .mockImplementationOnce(async () => json({ doc: { ...doc0, rev: 2, objects: [] }, canUndo: false, canRedo: true }));
+    const { result } = renderHook(() => useClawdleCanvas("c1"));
+    await waitFor(() => expect(result.current.doc?.rev).toBe(1));
+    await act(async () => { await result.current.undo(); });
+    await waitFor(() => expect(result.current.doc?.rev).toBe(2));
+    expect(result.current.doc?.objects).toEqual([]);
+    expect(result.current).toMatchObject({ canUndo: false, canRedo: true });
   });
 });

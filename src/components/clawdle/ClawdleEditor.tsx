@@ -74,6 +74,8 @@ interface TextEdit {
   at: Point;
   tip: Point | null;
   value: string;
+  /** The words the box opened with: left as they were, nothing is written back. */
+  initial: string;
   color: string;
   strokeWidth: number;
   fontSize: number;
@@ -108,11 +110,17 @@ function moveObject(o: ClawdleObject, dx: number, dy: number): ClawdleObject {
   return o.type === "image" ? { ...o, rect: { ...o.rect, x: o.rect.x + dx, y: o.rect.y + dy } } : moveAnnotation(o, dx, dy);
 }
 
-/** Every field but the two an update may not touch. */
-function patchOf(o: ClawdleObject): ObjectPatch {
-  const patch: Record<string, unknown> = { ...o };
-  delete patch.id;
-  delete patch.type;
+/**
+ * The fields a move changed and no others (moveObject makes new geometry and
+ * keeps every other field as it was), so a move does not write back a
+ * colour or a text someone else changed meanwhile.
+ */
+function movePatch(before: ClawdleObject, after: ClawdleObject): ObjectPatch {
+  const was = before as unknown as Record<string, unknown>;
+  const patch: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(after)) {
+    if (key !== "id" && key !== "type" && value !== was[key]) patch[key] = value;
+  }
   return patch as ObjectPatch;
 }
 
@@ -138,8 +146,8 @@ function fileName(title: string, ext: string): string {
 
 export interface ClawdleEditorProps {
   canvasId: string;
-  /** Drawn at the toolbar's far end: the canvas switcher. */
-  trailing?: ReactNode;
+  /** Drawn at the toolbar's far end: the canvas switcher; as a function, told the id of the canvas on screen (null before it loads). */
+  trailing?: ReactNode | ((shownId: string | null) => ReactNode);
   /** The canvas is gone: show the current one instead. */
   onMissing?: () => void;
 }
@@ -151,6 +159,11 @@ export default function ClawdleEditor({ canvasId, trailing, onMissing }: Clawdle
   const canvas = useClawdleCanvas(canvasId, { onOp: drawIn.onOp });
   const { doc, apply, undo, redo } = canvas;
   const { imageFor } = useCanvasImages(doc?.id ?? null, doc?.objects);
+  /** The doc as it is now, for work that resumes after an await. */
+  const docRef = useRef(doc);
+  useEffect(() => {
+    docRef.current = doc;
+  }, [doc]);
 
   const [tool, setTool] = useState<DrawTool>("pen");
   const [style, setStyle] = useState<AnnotationStyle>({ color: DEFAULT_COLOR, strokeWidth: DEFAULT_STROKE_WIDTH });
@@ -203,6 +216,8 @@ export default function ClawdleEditor({ canvasId, trailing, onMissing }: Clawdle
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const gesture = useRef<Gesture | null>(null);
+  /** The pointer the gesture in flight belongs to; another one's events are not part of it. */
+  const gesturePointer = useRef<number | null>(null);
 
   const page: Size = doc ?? { width: 1, height: 1 };
   const zoom = fitZoom(page, { width: box.width - 32, height: box.height - 32 }, 1);
@@ -279,7 +294,8 @@ export default function ClawdleEditor({ canvasId, trailing, onMissing }: Clawdle
       const existing = objects.find((o) => o.id === edit.id);
       if (!existing || (existing.type !== "text" && existing.type !== "callout")) return;
       if (!text.trim()) send([{ op: "remove", id: edit.id }]);
-      else if (existing.text !== text) send([{ op: "update", id: edit.id, patch: { text } }]);
+      // Untouched words are not an edit: they would undo what the agent wrote meanwhile.
+      else if (edit.value !== edit.initial && existing.text !== text) send([{ op: "update", id: edit.id, patch: { text } }]);
       return;
     }
     if (!text.trim()) return;
@@ -290,7 +306,7 @@ export default function ClawdleEditor({ canvasId, trailing, onMissing }: Clawdle
   const openText = useCallback(
     (type: "text" | "callout", at: Point, tip: Point | null) => {
       setSelectedId(null);
-      setTextEdit({ id: null, type, at, tip, value: "", color: style.color, strokeWidth: style.strokeWidth, fontSize: fontSizeFor(style.strokeWidth) });
+      setTextEdit({ id: null, type, at, tip, value: "", initial: "", color: style.color, strokeWidth: style.strokeWidth, fontSize: fontSizeFor(style.strokeWidth) });
     },
     [setTextEdit, style],
   );
@@ -303,13 +319,23 @@ export default function ClawdleEditor({ canvasId, trailing, onMissing }: Clawdle
 
   const tolerance = (e: { pointerType?: string }) => (e.pointerType === "touch" ? 16 : 6) / zoom;
 
+  /** What is on screen now: an object still waiting to draw in can be neither picked nor rubbed out. */
+  const painted = (): readonly ClawdleObject[] => {
+    const shown = frame(objects, performance.now()).objects;
+    if (shown.length === objects.length) return objects;
+    const ids = new Set(shown.map((o) => o.id));
+    return objects.filter((o) => ids.has(o.id));
+  };
+
   const eraseAt = (p: Point, slack: number) => {
-    const hit = findObjectAt(objects.filter((o) => !erasingRef.current.has(o.id)), p, slack, measure);
+    const hit = findObjectAt(painted().filter((o) => !erasingRef.current.has(o.id)), p, slack, measure);
     if (hit) setErasing(new Set([...erasingRef.current, hit.id]));
   };
 
   const onPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     if (!doc || (e.pointerType === "mouse" && e.button !== 0)) return;
+    // A second finger while one is drawing neither starts nor joins anything.
+    if (gesture.current && e.pointerId !== gesturePointer.current) return;
     if (textRef.current) {
       // A press outside the text box finishes the typing; it does not also start something new.
       commitText();
@@ -320,7 +346,7 @@ export default function ClawdleEditor({ canvasId, trailing, onMissing }: Clawdle
     const id = newObjectId();
     switch (tool) {
       case "select": {
-        const hit = findObjectAt(objects, p, tolerance(e), measure);
+        const hit = findObjectAt(painted(), p, tolerance(e), measure);
         setSelectedId(hit?.id ?? null);
         if (hit) gesture.current = { kind: "move", id: hit.id, start: p };
         break;
@@ -370,11 +396,12 @@ export default function ClawdleEditor({ canvasId, trailing, onMissing }: Clawdle
         gesture.current = { kind: "crop", start: p };
         break;
     }
+    gesturePointer.current = gesture.current ? e.pointerId : null;
   };
 
   const onPointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const g = gesture.current;
-    if (!g || !doc) return;
+    if (!g || !doc || e.pointerId !== gesturePointer.current) return;
     const p = toPage(e);
     const current = draftRef.current;
     switch (g.kind) {
@@ -402,8 +429,10 @@ export default function ClawdleEditor({ canvasId, trailing, onMissing }: Clawdle
   };
 
   const endGesture = (e: React.PointerEvent<HTMLCanvasElement>, cancelled: boolean) => {
+    if (gesture.current && e.pointerId !== gesturePointer.current) return;
     const g = gesture.current;
     gesture.current = null;
+    gesturePointer.current = null;
     if (!g || !doc) return;
     const p = toPage(e);
     const current = draftRef.current;
@@ -431,7 +460,7 @@ export default function ClawdleEditor({ canvasId, trailing, onMissing }: Clawdle
         setMoving(null);
         if (cancelled || !moved || (moved.dx === 0 && moved.dy === 0)) break;
         const target = objects.find((o) => o.id === moved.id);
-        if (target) send([{ op: "update", id: target.id, patch: patchOf(moveObject(target, moved.dx, moved.dy)) }]);
+        if (target) send([{ op: "update", id: target.id, patch: movePatch(target, moveObject(target, moved.dx, moved.dy)) }]);
         break;
       }
       case "erase": {
@@ -449,7 +478,7 @@ export default function ClawdleEditor({ canvasId, trailing, onMissing }: Clawdle
 
   const onDoubleClick = (e: React.MouseEvent<HTMLCanvasElement>) => {
     if (tool !== "select") return;
-    const hit = findObjectAt(objects, toPage(e), 6 / zoom, measure);
+    const hit = findObjectAt(painted(), toPage(e), 6 / zoom, measure);
     if (!hit || (hit.type !== "text" && hit.type !== "callout")) return;
     setTextEdit({
       id: hit.id,
@@ -457,6 +486,7 @@ export default function ClawdleEditor({ canvasId, trailing, onMissing }: Clawdle
       at: hit.at,
       tip: hit.type === "callout" ? hit.tip : null,
       value: hit.text,
+      initial: hit.text,
       color: hit.color,
       strokeWidth: hit.strokeWidth,
       fontSize: hit.fontSize,
@@ -507,11 +537,14 @@ export default function ClawdleEditor({ canvasId, trailing, onMissing }: Clawdle
     try {
       const image = await prepareBlob(file);
       const asset = await uploadAsset(doc.id, image);
-      // Fitted into most of the page and centred; never stretched past its own size.
-      const scale = Math.min(1, (doc.width * 0.8) / image.width, (doc.height * 0.8) / image.height);
+      // Fitted into most of the page and centred; never stretched past its own size. The
+      // page as it is NOW: it may have been resized or cropped while the picture uploaded.
+      const latest = docRef.current;
+      const pageNow = latest && latest.id === doc.id ? latest : doc;
+      const scale = Math.min(1, (pageNow.width * 0.8) / image.width, (pageNow.height * 0.8) / image.height);
       const width = Math.max(1, Math.round(image.width * scale));
       const height = Math.max(1, Math.round(image.height * scale));
-      const answer = await apply([imageOp(asset, { x: Math.round((doc.width - width) / 2), y: Math.round((doc.height - height) / 2), width, height })]);
+      const answer = await apply([imageOp(asset, { x: Math.round((pageNow.width - width) / 2), y: Math.round((pageNow.height - height) / 2), width, height })]);
       if (!answer.ok) setStatus({ kind: "error", text: t("clawdle.imageFailed") });
       else setTool("select");
     } catch {
@@ -628,7 +661,7 @@ export default function ClawdleEditor({ canvasId, trailing, onMissing }: Clawdle
         onImage={() => fileInput.current?.click()}
         onExport={(kind) => void onExport(kind)}
         busy={busy || !doc}
-        trailing={trailing}
+        trailing={typeof trailing === "function" ? trailing(doc?.id ?? null) : trailing}
       />
       <input
         ref={fileInput}
@@ -676,6 +709,8 @@ export default function ClawdleEditor({ canvasId, trailing, onMissing }: Clawdle
                 onPointerMove={onPointerMove}
                 onPointerUp={(e) => endGesture(e, false)}
                 onPointerCancel={(e) => endGesture(e, true)}
+                // Capture lost without an up (fires after a normal up too, by when nothing is left to end).
+                onLostPointerCapture={(e) => endGesture(e, true)}
                 onDoubleClick={onDoubleClick}
                 onContextMenu={(e) => e.preventDefault()}
               />

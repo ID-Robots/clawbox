@@ -90,7 +90,15 @@ export async function openImageInClawdle(image: PreparedImage, title?: string): 
   );
   const canvasId = typeof created.doc?.id === "string" ? created.doc.id : null;
   if (!canvasId) throw new Error("no canvas");
-  const asset = await uploadAsset(canvasId, image);
+  let asset: string;
+  try {
+    asset = await uploadAsset(canvasId, image);
+  } catch (err) {
+    // Nothing is on the new canvas yet, so it goes again: a retry makes one canvas, not a blank one
+    // more. (A failed add below is left alone: it may have landed, its answer lost.)
+    void fetch(`${CLAWDLE_API}/${encodeURIComponent(canvasId)}`, { method: "DELETE" }).catch(() => {});
+    throw err;
+  }
   await answer(
     await fetch(`${CLAWDLE_API}/${encodeURIComponent(canvasId)}/ops`, {
       method: "POST",

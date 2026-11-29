@@ -8,7 +8,7 @@ import { useT } from "@/lib/i18n";
 import { CLAWDLE_APP_ID, safeCanvasId } from "@/lib/clawdle/model";
 import { CLAWDLE_API } from "@/lib/clawdle/use-clawdle-canvas";
 import { stageCanvasForChat } from "@/lib/clawdle/use-clawdle-chat-cards";
-import { dispatchChatAttachment, dispatchOpenApp, openNewAppCard } from "@/lib/ui-events";
+import { STANDALONE_CANVAS_PARAM, dispatchChatAttachment, dispatchOpenApp, onStandaloneAppPage, openNewAppCard } from "@/lib/ui-events";
 
 /**
  * Clawdle (TASK-2881): the shared scratchpad canvas the owner and the agent
@@ -18,6 +18,8 @@ import { dispatchChatAttachment, dispatchOpenApp, openNewAppCard } from "@/lib/u
  * The window's `meta` says what to show: `canvasId` (Screenshot's Edit, the
  * Files app's Annotate, the agent's open through the owner-notice ring) or,
  * with none, the server's current canvas — a blank white page on first use.
+ * On the standalone page (`/app/clawdle`, no desktop and so no `meta`) the
+ * address's `?canvas=` names it instead: where a chat card's Open goes there.
  * `mode: "mini"` draws the same canvas small and live, with a button that
  * opens it in a full window.
  */
@@ -177,13 +179,22 @@ export interface ClawdleAppProps {
   onClose?: () => void;
 }
 
+/** On `/app/clawdle` (no desktop, so no window `meta`): the canvas the address names. */
+function standaloneCanvas(): string | null {
+  if (!onStandaloneAppPage()) return null;
+  return safeCanvasId(new URLSearchParams(window.location.search).get(STANDALONE_CANVAS_PARAM));
+}
+
 export default function ClawdleApp({ meta, onClose }: ClawdleAppProps) {
   const asked = safeCanvasId(meta?.canvasId) ?? "current";
-  const [canvasId, setCanvasId] = useState(asked);
-  // A window asked for another canvas (Screenshot's Edit, the agent) moves to it.
-  const [seen, setSeen] = useState(asked);
-  if (seen !== asked) {
-    setSeen(asked);
+  const [canvasId, setCanvasId] = useState(() => (meta ? asked : (standaloneCanvas() ?? asked)));
+  // A window asked for a canvas (Screenshot's Edit, a chat card, the agent)
+  // moves to it — also to the one it was last asked for, after the owner
+  // picked another: the desktop makes a new `meta` for every request and
+  // keeps it while the window is only raised.
+  const [seen, setSeen] = useState(meta);
+  if (seen !== meta) {
+    setSeen(meta);
     setCanvasId(asked);
   }
 
@@ -192,9 +203,10 @@ export default function ClawdleApp({ meta, onClose }: ClawdleAppProps) {
     <ClawdleEditor
       key={canvasId}
       canvasId={canvasId}
-      trailing={(
+      trailing={(shownId) => (
         <>
-          <CanvasHandoffs canvasId={canvasId} />
+          {/* The canvas on screen, not `current`: that may name another one by the time it is pressed. */}
+          <CanvasHandoffs canvasId={shownId ?? canvasId} />
           <CanvasSwitcher canvasId={canvasId} onPick={setCanvasId} />
         </>
       )}

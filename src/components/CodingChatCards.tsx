@@ -5,7 +5,15 @@ import { useT } from "@/lib/i18n";
 import { useCodingAgentActivity, type CodingAgentActivity, type TeamActivity } from "@/lib/use-coding-agent-activity";
 import { useCodingRunAutoHide } from "@/lib/use-coding-run-auto-hide";
 import { useDismissedCodingRuns } from "@/lib/use-dismissed-coding-runs";
-import { dispatchOpenApp, dispatchOpenCodingRun, dispatchOpenCodingTeam, NEW_APP_EVENT } from "@/lib/ui-events";
+import {
+  dispatchOpenApp,
+  dispatchOpenCodingRun,
+  dispatchOpenCodingTeam,
+  NEW_APP_EVENT,
+  onStandaloneAppPage,
+  STANDALONE_CANVAS_PARAM,
+  standaloneAppHref,
+} from "@/lib/ui-events";
 import type { CodingRunStatus } from "@/lib/coding-agent-status";
 import { pauseReasonText } from "@/lib/coding-pause-reason-copy";
 import { CLAWDLE_APP_ID, safeCanvasId } from "@/lib/clawdle/model";
@@ -295,8 +303,15 @@ export function CodingChatCards({ cards, openFromChat, onPreview, onDismissRun, 
         <ClawdleChatCard
           key={`clawdle:${card.id}`}
           card={card}
-          // Open: the Clawdle window on this canvas, a normal window like the run's.
-          onOpen={() => openFromChat(() => dispatchOpenApp(CLAWDLE_APP_ID, { meta: { canvasId: card.id } }))}
+          // Open: the Clawdle window on this canvas, a normal window like the run's —
+          // on a page with no desktop (`/app/…`), Clawdle's own page on it.
+          onOpen={() => openFromChat(() => {
+            if (onStandaloneAppPage()) {
+              window.location.assign(standaloneAppHref(CLAWDLE_APP_ID, { [STANDALONE_CANVAS_PARAM]: card.id }));
+            } else {
+              dispatchOpenApp(CLAWDLE_APP_ID, { meta: { canvasId: card.id } });
+            }
+          })}
           onDismiss={() => cards.clawdle.dismiss(card)}
         />
       ))}

@@ -254,9 +254,13 @@ export function standaloneSettingsHref(section: string): string {
  * NAVIGATE to, since `dispatchOpenApp` there reaches no desktop and does
  * nothing at all. The one spelling of that address, beside the Settings one.
  */
-export function standaloneAppHref(appId: string): string {
-  return `/app/${encodeURIComponent(appId)}`;
+export function standaloneAppHref(appId: string, query?: Record<string, string>): string {
+  const search = query ? `?${new URLSearchParams(query).toString()}` : "";
+  return `/app/${encodeURIComponent(appId)}${search}`;
 }
+
+/** The query parameter `/app/clawdle` reads the canvas to open from (ClawdleApp). */
+export const STANDALONE_CANVAS_PARAM = "canvas";
 
 export interface FixErrorContext {
   source: string;

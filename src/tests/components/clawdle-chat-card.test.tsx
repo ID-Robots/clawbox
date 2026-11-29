@@ -15,6 +15,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor } from "@/tests/helpers/test-utils";
+import { stubLocation } from "@/tests/helpers/session-switch";
 import { translations } from "@/lib/translations";
 import { blankDoc, type AppliedOp, type ClawdleObject } from "@/lib/clawdle/model";
 import {
@@ -191,6 +192,22 @@ describe("the Clawdle card in the chat", () => {
       expect(openFromChat).toHaveBeenCalledTimes(1);
       expect(opened).toEqual([{ appId: "clawdle", meta: { canvasId: "flow" } }]);
     } finally {
+      window.removeEventListener(OPEN_APP_EVENT, onOpen);
+    }
+  });
+
+  it("Open goes to Clawdle's own page on that canvas where there is no desktop", async () => {
+    const opened: OpenAppDetail[] = [];
+    const onOpen = (e: Event) => opened.push((e as CustomEvent<OpenAppDetail>).detail);
+    window.addEventListener(OPEN_APP_EVENT, onOpen);
+    const location = stubLocation("/app/chat");
+    try {
+      render(<Host />);
+      fireEvent.click(await screen.findByTestId("clawdle-chat-card-open"));
+      expect(location.assign).toHaveBeenCalledWith("/app/clawdle?canvas=flow");
+      expect(opened).toEqual([]);
+    } finally {
+      location.restore();
       window.removeEventListener(OPEN_APP_EVENT, onOpen);
     }
   });

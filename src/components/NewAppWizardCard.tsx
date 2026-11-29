@@ -565,11 +565,12 @@ export default function NewAppWizardCard({
   };
 
   // ── Pictures ──
-  const addImages = (files: File[]) => {
+  /** Answers whether any of `files` went into the strip. */
+  const addImages = (files: File[]): boolean => {
     let pictures = files.filter((f) => typeof f.type === "string" && f.type.startsWith("image/"));
     if (pictures.length === 0) {
       if (files.length > 0) setError(t("codingAgent.planner.imageOnly"));
-      return;
+      return false;
     }
     // Too big for the staging route: refused here, before a thumbnail or a
     // token is made for a picture that could never arrive.
@@ -577,10 +578,10 @@ export default function NewAppWizardCard({
     if (tooBig.length > 0) {
       setError(t("codingAgent.planner.imageFailed", { name: tooBig[0].name || "image" }));
       pictures = pictures.filter((f) => f.size <= CHAT_ATTACHMENT_MAX_BYTES);
-      if (pictures.length === 0) return;
+      if (pictures.length === 0) return false;
     }
     const room = PLANNER_MAX_IMAGES - images.length;
-    if (room <= 0) { setError(t("codingAgent.planner.imageTooMany", { max: PLANNER_MAX_IMAGES })); return; }
+    if (room <= 0) { setError(t("codingAgent.planner.imageTooMany", { max: PLANNER_MAX_IMAGES })); return false; }
     const taken = pictures.slice(0, room);
     if (pictures.length > room) setError(t("codingAgent.planner.imageTooMany", { max: PLANNER_MAX_IMAGES }));
     else if (tooBig.length === 0) setError(null);
@@ -595,6 +596,7 @@ export default function NewAppWizardCard({
     edit((v, s, e) => insertText(v, s, e, (s > 0 && !/\s$/.test(v.slice(0, s)) ? " " : "") + tokens + " "));
     setImages((prev) => [...prev, ...entries]);
     taken.forEach((file, idx) => { void upload(file, entries[idx]); });
+    return true;
   };
 
   const removeImage = (key: string) => {
@@ -666,8 +668,8 @@ export default function NewAppWizardCard({
     try {
       const file = await fetchCanvasPng(id, title);
       if (!aliveRef.current) return false;
-      addImagesRef.current([file]);
-      return true;
+      // False when the strip filled up meanwhile, or the picture is too big: the offer stays.
+      return addImagesRef.current([file]);
     } catch {
       if (aliveRef.current) setError(t("codingAgent.planner.clawdleFailed"));
       return false;
@@ -796,7 +798,8 @@ export default function NewAppWizardCard({
 
   // ── Create ──
   const references = images.filter((i) => i.path && !i.uploading).map((i) => i.path);
-  const uploading = images.some((i) => i.uploading);
+  // A canvas's picture still being drawn counts too: it is not in the strip until it arrives.
+  const uploading = images.some((i) => i.uploading) || clawdleBusy === "attach";
   const create = () => {
     if (uploading) return setError(t("codingAgent.planner.imageUploading"));
     const trimmedBrief = brief.trim();

@@ -1828,7 +1828,9 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
         setAttachmentError({ reason: picture ? 'noPictures' : 'imagesOnly', detail: null, file: file.name })
       } else {
         setAttachmentError(null)
-        setPendingAttachments(prev => [...prev, { name: file.name, path: file.path, type: file.type, previewUrl: file.preview ? createPreviewUrl(file.preview) : undefined }])
+        // Made outside the updater: React may run that twice, and a URL from the discarded run is never revoked.
+        const previewUrl = file.preview ? createPreviewUrl(file.preview) : undefined
+        setPendingAttachments(prev => [...prev, { name: file.name, path: file.path, type: file.type, previewUrl }])
       }
       setTimeout(() => inputRef.current?.focus(), 50)
     }

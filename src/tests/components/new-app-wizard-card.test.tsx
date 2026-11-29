@@ -614,7 +614,7 @@ describe("NewAppWizardCard — Clawdle canvases", () => {
   };
 
   /** The box: the canvas list, snapshots, staging, a new canvas, generate. */
-  function stubBox(opts: { generate?: () => Response } = {}) {
+  function stubBox(opts: { generate?: () => Response; snapshot?: () => Promise<Response> } = {}) {
     let staged = 0;
     const calls: Array<{ url: string; method: string; body?: unknown }> = [];
     const mock = vi.fn(async (url: string, init?: RequestInit) => {
@@ -622,7 +622,7 @@ describe("NewAppWizardCard — Clawdle canvases", () => {
       calls.push({ url, method, body: typeof init?.body === "string" ? JSON.parse(init.body) : init?.body });
       if (url === "/setup-api/clawdle" && method === "GET") return json(LIST);
       if (url === "/setup-api/clawdle" && method === "POST") return json({ doc: { id: "new-1", title: "Untitled canvas" } }, 201);
-      if (/^\/setup-api\/clawdle\/[a-z0-9-]+\/snapshot$/.test(url)) return PNG();
+      if (/^\/setup-api\/clawdle\/[a-z0-9-]+\/snapshot$/.test(url)) return opts.snapshot ? opts.snapshot() : PNG();
       if (url.endsWith("/generate")) return opts.generate?.() ?? json({ asset: "a.png", object: {}, rev: 1 });
       if (url === "/setup-api/chat/attachments") {
         staged += 1;
@@ -696,6 +696,47 @@ describe("NewAppWizardCard — Clawdle canvases", () => {
     expect(screen.getByTestId("coding-agent-new-error").textContent).toBe("codingAgent.planner.imageTooMany");
     expect(calls.some((c) => c.url.endsWith("/snapshot"))).toBe(false);
     expect(screen.getAllByTestId("coding-agent-planner-image")).toHaveLength(12);
+  });
+
+  it("keeps Create from going while a canvas's picture is still on its way", async () => {
+    let arrive!: (res: Response) => void;
+    stubBox({ snapshot: () => new Promise<Response>((resolve) => { arrive = resolve; }) });
+    const { heard, stop } = listenToChat();
+    try {
+      render(<NewAppWizardCard onClose={() => {}} />);
+      fireEvent.change(screen.getByTestId("coding-agent-new-name"), { target: { value: "Shop" } });
+      type("Plan:");
+      fireEvent.click(screen.getByTestId("coding-agent-planner-tool-clawdle"));
+      fireEvent.click(screen.getByTestId("coding-agent-planner-clawdle-attach"));
+      await waitFor(() => expect(arrive).toBeTypeOf("function"));
+      expect(screen.getByTestId("coding-agent-new-create")).toBeDisabled();
+      fireEvent.keyDown(brief(), { key: "Enter", ctrlKey: true });
+      expect(heard).toEqual([]);
+      arrive(PNG());
+      await waitFor(() => expect(brief().value).toBe("Plan: [image 1] "));
+      await waitFor(() => expect(screen.getByTestId("coding-agent-new-create")).not.toBeDisabled());
+    } finally {
+      stop();
+    }
+  });
+
+  it("keeps the sketch on offer when the strip filled up while its picture was on its way", async () => {
+    let arrive!: (res: Response) => void;
+    stubBox({ snapshot: () => new Promise<Response>((resolve) => { arrive = resolve; }) });
+    render(<NewAppWizardCard onClose={() => {}} />);
+    fireEvent.click(screen.getByTestId("coding-agent-planner-tool-clawdle"));
+    fireEvent.click(screen.getByTestId("coding-agent-planner-clawdle-new"));
+    await screen.findByTestId("coding-agent-planner-clawdle-offer");
+    fireEvent.click(screen.getByTestId("coding-agent-planner-clawdle-offer-attach"));
+    await waitFor(() => expect(arrive).toBeTypeOf("function"));
+    const twelve = Array.from({ length: 12 }, (_, i) => new File([String(i)], `p${i}.png`, { type: "image/png" }));
+    fireEvent.change(screen.getByTestId("coding-agent-planner-file"), { target: { files: twelve } });
+    await waitFor(() => expect(screen.getAllByTestId("coding-agent-planner-image")).toHaveLength(12));
+    arrive(PNG());
+    await waitFor(() => expect(screen.getByTestId("coding-agent-new-error").textContent).toBe("codingAgent.planner.imageTooMany"));
+    expect(screen.getAllByTestId("coding-agent-planner-image")).toHaveLength(12);
+    await waitFor(() => expect(screen.getByTestId("coding-agent-planner-clawdle-offer-attach")).not.toBeDisabled());
+    expect(screen.getByTestId("coding-agent-planner-clawdle-offer")).toBeInTheDocument();
   });
 
   it("opens a blank canvas in Clawdle to sketch on, and offers to attach the sketch", async () => {

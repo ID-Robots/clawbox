@@ -1,9 +1,11 @@
 "use client";
 
 // The pictures on a Clawdle canvas (TASK-2881), loaded once per canvas and
-// asset and kept for the page's life: an asset id is the bytes' hash, so the
-// same id is always the same picture. A picture that finishes loading bumps
-// `version`, which is what makes the canvas repaint with it.
+// asset and kept while a view of that canvas is open: an asset id is the
+// bytes' hash, so the same id is always the same picture. A picture that
+// finishes loading bumps `version`, which is what makes the canvas repaint
+// with it. One that fails is asked for again a few times while it is still
+// on screen; when the last view of a canvas closes, its pictures go.
 
 import { useCallback, useEffect, useState } from "react";
 import { CLAWDLE_API } from "@/lib/clawdle/use-clawdle-canvas";
@@ -13,12 +15,28 @@ interface Entry {
   image: HTMLImageElement;
   ready: boolean;
   waiting: Set<() => void>;
+  /** Loads tried so far. */
+  tries: number;
+  /** The next try of a failed load, while one is due. */
+  retry: ReturnType<typeof setTimeout> | null;
 }
 
 const cache = new Map<string, Entry>();
+/** How many open views show each canvas. */
+const viewers = new Map<string, number>();
+
+/** Tries of a failed picture while a view still waits for it, the next one RETRY_MS × tries later. */
+export const ASSET_MAX_TRIES = 3;
+export const ASSET_RETRY_MS = 1_500;
 
 export function assetUrl(canvasId: string, asset: string): string {
   return `${CLAWDLE_API}/${encodeURIComponent(canvasId)}/assets/${encodeURIComponent(asset)}`;
+}
+
+function forget(key: string, entry: Entry): void {
+  if (entry.retry) clearTimeout(entry.retry);
+  entry.retry = null;
+  if (cache.get(key) === entry) cache.delete(key);
 }
 
 function load(canvasId: string, asset: string, onReady: () => void): Entry {
@@ -26,7 +44,8 @@ function load(canvasId: string, asset: string, onReady: () => void): Entry {
   let entry = cache.get(key);
   if (!entry) {
     const image = new Image();
-    const created: Entry = { image, ready: false, waiting: new Set() };
+    const url = assetUrl(canvasId, asset);
+    const created: Entry = { image, ready: false, waiting: new Set(), tries: 1, retry: null };
     image.decoding = "async";
     image.onload = () => {
       created.ready = true;
@@ -34,11 +53,20 @@ function load(canvasId: string, asset: string, onReady: () => void): Entry {
       created.waiting.clear();
     };
     image.onerror = () => {
-      // Forgotten, so a later paint asks again (the upload may still have been on its way).
-      cache.delete(key);
+      // The upload may still have been on its way: asked again while a view waits, a few times.
+      if (created.tries < ASSET_MAX_TRIES && created.waiting.size > 0 && cache.get(key) === created) {
+        created.retry = setTimeout(() => {
+          created.retry = null;
+          created.tries += 1;
+          image.src = url;
+        }, ASSET_RETRY_MS * created.tries);
+        return;
+      }
+      // Forgotten, so a later paint asks again.
+      forget(key, created);
       created.waiting.clear();
     };
-    image.src = assetUrl(canvasId, asset);
+    image.src = url;
     cache.set(key, created);
     entry = created;
   }
@@ -53,6 +81,21 @@ export function useCanvasImages(canvasId: string | null, objects: readonly Clawd
   const wanted = assets.join("|");
 
   useEffect(() => {
+    if (!canvasId) return;
+    viewers.set(canvasId, (viewers.get(canvasId) ?? 0) + 1);
+    return () => {
+      const left = (viewers.get(canvasId) ?? 1) - 1;
+      if (left > 0) {
+        viewers.set(canvasId, left);
+        return;
+      }
+      // The last view of this canvas closed: its pictures are not kept for the page's life.
+      viewers.delete(canvasId);
+      for (const [key, entry] of Array.from(cache)) if (key.startsWith(`${canvasId}/`)) forget(key, entry);
+    };
+  }, [canvasId]);
+
+  useEffect(() => {
     if (!canvasId || !wanted) return;
     let live = true;
     const wake = () => {
@@ -61,7 +104,14 @@ export function useCanvasImages(canvasId: string | null, objects: readonly Clawd
     for (const asset of wanted.split("|")) load(canvasId, asset, wake);
     return () => {
       live = false;
-      for (const asset of wanted.split("|")) cache.get(`${canvasId}/${asset}`)?.waiting.delete(wake);
+      for (const asset of wanted.split("|")) {
+        const key = `${canvasId}/${asset}`;
+        const entry = cache.get(key);
+        if (!entry) continue;
+        entry.waiting.delete(wake);
+        // Nobody waits for a failed picture any more: its next try is not made.
+        if (entry.retry && entry.waiting.size === 0) forget(key, entry);
+      }
     };
   }, [canvasId, wanted]);
 
@@ -79,21 +129,33 @@ export function useCanvasImages(canvasId: string | null, objects: readonly Clawd
   return { imageFor, version };
 }
 
-/** Waits for every picture `objects` name (an export draws them all, not placeholders). */
+/**
+ * Waits for every picture `objects` name (an export draws them all, not
+ * placeholders); rejects when one cannot be loaded, so the export says it
+ * failed rather than saving a gray box where a picture was.
+ */
 export async function loadCanvasImages(canvasId: string, objects: readonly ClawdleObject[]): Promise<(asset: string) => CanvasImageSource | null> {
   const assets = Array.from(new Set(objects.flatMap((o) => (o.type === "image" ? [o.asset] : []))));
+  // Held here, so a view closing during the export does not take them from it.
+  const held = new Map<string, Entry>();
   await Promise.all(
     assets.map(
       (asset) =>
-        new Promise<void>((resolve) => {
+        new Promise<void>((resolve, reject) => {
           const entry = load(canvasId, asset, resolve);
+          held.set(asset, entry);
           if (entry.ready) resolve();
-          else entry.image.addEventListener("error", () => resolve(), { once: true });
+          else {
+            entry.image.addEventListener("error", () => {
+              entry.waiting.delete(resolve);
+              reject(new Error(`picture ${asset} did not load`));
+            }, { once: true });
+          }
         }),
     ),
   );
   return (asset) => {
-    const entry = cache.get(`${canvasId}/${asset}`);
+    const entry = held.get(asset);
     return entry?.ready ? entry.image : null;
   };
 }

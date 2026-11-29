@@ -127,12 +127,25 @@ export default function ClawdleToolbar(props: ClawdleToolbarProps) {
   const [panel, setPanel] = useState<{ which: Panel; left: number } | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
+  /** The button that opened the panel: the focus goes back to it when the panel closes from the keyboard or a choice. */
+  const triggerRef = useRef<HTMLButtonElement | null>(null);
 
   const label = (entry: ClawdleTool) => {
     const key = `clawdle.tool.${entry.id}`;
     const text = t(key);
     return text && text !== key ? text : entry.label;
   };
+
+  const closePanel = () => {
+    setPanel(null);
+    triggerRef.current?.focus({ preventScroll: true });
+  };
+
+  // Opened: the focus moves into the panel, which comes after the whole row in the tab order.
+  const openPanel = panel?.which ?? null;
+  useEffect(() => {
+    if (openPanel) panelRef.current?.querySelector<HTMLElement>("button, input")?.focus({ preventScroll: true });
+  }, [openPanel]);
 
   useEffect(() => {
     if (!panel) return;
@@ -146,6 +159,7 @@ export default function ClawdleToolbar(props: ClawdleToolbarProps) {
       if (e.key !== "Escape") return;
       e.stopPropagation();
       setPanel(null);
+      triggerRef.current?.focus({ preventScroll: true });
     };
     document.addEventListener("pointerdown", onDown, true);
     document.addEventListener("keydown", onKey, true);
@@ -160,11 +174,13 @@ export default function ClawdleToolbar(props: ClawdleToolbarProps) {
     const root = rootRef.current?.getBoundingClientRect();
     const button = e.currentTarget.getBoundingClientRect();
     const left = root ? Math.max(0, Math.min(button.left - root.left, root.width - 280)) : 0;
+    triggerRef.current = e.currentTarget;
     setPanel({ which, left });
   };
 
-  const pick = (next: DrawTool) => {
-    setPanel(null);
+  const pick = (next: DrawTool, fromPanel = false) => {
+    if (fromPanel) closePanel();
+    else setPanel(null);
     onTool(next);
   };
 
@@ -300,7 +316,7 @@ export default function ClawdleToolbar(props: ClawdleToolbarProps) {
                   key={kind}
                   type="button"
                   onClick={() => {
-                    setPanel(null);
+                    closePanel();
                     onExport(kind);
                   }}
                   className="flex min-h-9 cursor-pointer items-center gap-2 rounded-lg px-2.5 text-left text-sm text-[var(--text-primary)] hover:bg-white/[0.08]"
@@ -321,7 +337,7 @@ export default function ClawdleToolbar(props: ClawdleToolbarProps) {
                     icon={TOOL_GLYPHS[entry.id] ?? "circle"}
                     label={label(entry)}
                     active={tool === entry.id}
-                    onClick={() => (isDrawTool(entry.id) ? pick(entry.id) : setPanel(null))}
+                    onClick={() => (isDrawTool(entry.id) ? pick(entry.id, true) : closePanel())}
                     testId={`clawdle-tool-${entry.id}`}
                   />
                 ))}
@@ -335,7 +351,7 @@ export default function ClawdleToolbar(props: ClawdleToolbarProps) {
                     aria-pressed={tool === "emoji" && emoji === stamp}
                     onClick={() => {
                       onEmoji(stamp);
-                      pick("emoji");
+                      pick("emoji", true);
                     }}
                     className={`flex h-9 w-9 cursor-pointer items-center justify-center rounded-lg text-lg ${tool === "emoji" && emoji === stamp ? "bg-white/[0.16]" : "hover:bg-white/[0.08]"}`}
                   >
