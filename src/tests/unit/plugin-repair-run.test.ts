@@ -17,11 +17,21 @@ describe("rebaseCorePinnedSpec — a row that outlived the core it was written a
     expect(rebaseCorePinnedSpec("npm:@openclaw/codex@2026.11.12", "2026.11.12")).toBe("npm:@openclaw/codex@2026.11.12");
   });
 
-  it("keeps a republish of the right release exactly as written", () => {
+  it("keeps a republish of the right release, named from npm", () => {
     // npm republishes a release under a build suffix; the boot script may have
-    // chosen one on purpose, and it is the same runtime API.
-    expect(rebaseCorePinnedSpec("@openclaw/codex@2026.9.4-1", "2026.9.4")).toBe("@openclaw/codex@2026.9.4-1");
-    expect(rebaseCorePinnedSpec("@openclaw/codex@2026.9.4", "2026.9.4")).toBe("@openclaw/codex@2026.9.4");
+    // chosen one on purpose, and it is the same runtime API. The suffix stays;
+    // the registry is npm's, as for every core-pinned spec.
+    expect(rebaseCorePinnedSpec("@openclaw/codex@2026.9.4-1", "2026.9.4")).toBe("npm:@openclaw/codex@2026.9.4-1");
+    expect(rebaseCorePinnedSpec("npm:@openclaw/codex@2026.9.4-1", "2026.9.4")).toBe("npm:@openclaw/codex@2026.9.4-1");
+  });
+
+  it("names npm for a bare spec already at the release", () => {
+    // A bare `@openclaw/<pkg>@<v>` resolves on ClawHub only, and ClawHub has no
+    // 2026.11.12 build: a row the channel writers filed bare on this very core
+    // (discord, whatsapp) would fail its Retry there although npm has it.
+    expect(rebaseCorePinnedSpec("@openclaw/codex@2026.11.12", "2026.11.12")).toBe("npm:@openclaw/codex@2026.11.12");
+    expect(rebaseCorePinnedSpec("@openclaw/discord@2026.11.12", "2026.11.12")).toBe("npm:@openclaw/discord@2026.11.12");
+    expect(rebaseCorePinnedSpec("@openclaw/whatsapp@2026.11.12-1", "2026.11.12")).toBe("npm:@openclaw/whatsapp@2026.11.12-1");
   });
 
   it("leaves every other spec alone", () => {

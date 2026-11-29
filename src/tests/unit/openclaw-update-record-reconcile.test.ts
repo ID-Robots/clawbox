@@ -153,7 +153,18 @@ describe("openclaw-update-record-reconcile.sh", () => {
     const r = run();
     expect(r.stdout).toContain("(unnamed)");
     expect(r.stdout).not.toContain("rm -rf");
-    expect(r.stdout).toContain("cleared (unnamed");
+    // A repair that named some other run did not clear this one.
+    expect(r.stdout).not.toContain("cleared (");
+    expect(r.stdout).toContain("did not clear unnamed");
+  });
+
+  it("clears a run whose ID is not one plain word when the repair names that very ID", () => {
+    // The ID is compared as the core wrote it; only the printed form is sanitised.
+    const id = "run\n1; rm -rf /";
+    core(abandoned([], id), { status: "ok", reconciledRuns: [id] });
+    const r = run();
+    expect(r.stdout).toContain("cleared (unnamed acknowledged");
+    expect(r.stdout).not.toContain("rm -rf");
   });
 
   it("does nothing, successfully, without a core to ask", () => {

@@ -72,7 +72,9 @@ while at >= 0:
 # nothing otherwise. The core's own rules (dist update-run-record:
 # isAbandonedUpdateRun, isAcknowledgedAbandonedUpdateRun), less the
 # `legacy-driver-expired` shape, which heals by itself and needs no repair.
-# The ID is printed only when it is one plain word.
+# Two lines: the ID as the core wrote it, as JSON (one line whatever it holds),
+# for the comparison with what the repair names; then the form that is printed,
+# the ID only when it is one plain word.
 abandoned_run() {
   "$bin" update status --json </dev/null 2>/dev/null | KEY=lastRun python3 -c "$JSON_WITH_KEY" 2>/dev/null | python3 -c '
 import json, re, sys
@@ -86,27 +88,31 @@ steps = run.get("steps") if isinstance(run.get("steps"), list) else []
 if any(isinstance(s, dict) and s.get("step") == "reconcile:acknowledged" and s.get("status") == "completed" for s in steps):
     sys.exit(0)
 run_id = run.get("runId")
+print(json.dumps(run_id))
 print(run_id if isinstance(run_id, str) and re.fullmatch(r"[A-Za-z0-9._:-]{1,80}", run_id) else "unnamed")
 ' 2>/dev/null || true
 }
 
-run="$(abandoned_run)"
-[ -n "$run" ] || exit 0
+found="$(abandoned_run)"
+[ -n "$found" ] || exit 0
+run_raw="${found%%$'\n'*}"
+run="${found#*$'\n'}"
 say "OpenClaw's own updater left a failed (abandoned) run behind ($run); the box runs the pinned core, so the record is cleared with openclaw update repair"
 
 rc=0
 out="$("$bin" update repair --yes --json </dev/null 2>&1)" || rc=$?
-# Cleared only when the repair says it acknowledged THIS run: each repair
-# records a run of its own, so the latest run no longer tells.
-verdict="$(printf '%s' "$out" | KEY=reconciledRuns python3 -c "$JSON_WITH_KEY" 2>/dev/null | RUN="$run" python3 -c '
+# Cleared only when the repair names THIS run, by the ID the core wrote (never
+# the printed form): each repair records a run of its own, so the latest run no
+# longer tells.
+verdict="$(printf '%s' "$out" | KEY=reconciledRuns python3 -c "$JSON_WITH_KEY" 2>/dev/null | RUN_RAW="$run_raw" python3 -c '
 import json, os, sys
 try:
     runs = json.load(sys.stdin).get("reconciledRuns")
 except ValueError:
     runs = None
 ids = [r.get("runId") if isinstance(r, dict) else r for r in runs] if isinstance(runs, list) else []
-want = os.environ["RUN"]
-print("cleared" if (want in ids or (want == "unnamed" and ids)) else "kept")
+want = json.loads(os.environ["RUN_RAW"])
+print("cleared" if isinstance(want, str) and want in ids else "kept")
 ' 2>/dev/null || true)"
 
 if [ "$rc" -eq 0 ] && [ "$verdict" = "cleared" ]; then
