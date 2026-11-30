@@ -3,6 +3,15 @@
 # The model is set per run in the workflow, which takes precedence over this file; the API key is the
 # ANTHROPIC_API_KEY secret of the GitHub Environment "pr-agent".
 
+[config]
+# Token budget of one model call, for automatic runs and slash commands (a comment can still pass
+# --config.max_model_tokens=N). PR-Agent's default of 32000 left most files of large PRs out of the review.
+# PR-Agent 0.50.0 uses min(max_model_tokens, model limit), and the limit of Opus 5.5, Sonnet 5.5 and the
+# fallback Haiku 5.5 is 1M tokens. PR-Agent fits the diff with an OpenAI tokenizer; Claude's
+# count can be ~1.76x that (1.3 estimate factor x 1.35 for Claude's current tokenizer), so 500000 keeps a
+# full request below 1M. A review that still leaves files out fails the workflow's coverage check.
+max_model_tokens = 500000
+
 [github_action_config]
 # Describe + review + improve when a PR is opened, reopened or marked ready for review.
 auto_review = true
@@ -14,7 +23,7 @@ handle_push_trigger = true
 push_commands = ["/describe", "/review"]
 
 [ignore]
-glob = ["public/**", "**/package-lock.json", "**/bun.lock*", "reports/**"]
+glob = ["public/**", "**/package-lock.json", "**/bun.lock*", "reports/**", "src/lib/translations-generated/**"]
 
 [pr_description]
 extra_instructions = '''
@@ -36,6 +45,10 @@ Review for:
 - Secrets and tokens never logged, returned by an API or written world-readable
 - Command injection where shell commands are built from input
 - Missing or weak tests for changed behaviour
+
+You see only the diff. A concern that depends on code not visible in the diff (middleware, proxies, callers,
+config) is worded as a question to verify and names what to check (file, function or setting), never as a
+confirmed finding or as a security concern.
 '''
 
 [pr_code_suggestions]
@@ -47,6 +60,10 @@ Look for:
 - Missing authentication, authorisation or input validation on API routes
 - Installer/update steps that are not idempotent, unquoted, or can break a device
 - Leaked secrets; command injection
+
+You see only the diff. A concern that depends on code not visible in the diff (middleware, proxies, callers,
+config) is worded as a question to verify and names what to check (file, function or setting), never as a
+confirmed finding or as a security concern.
 
 Output format: answer with the YAML object only, as plain text. Never call tools, never use XML or HTML
 tags (no <invoke>, <parameter> or similar wrappers) and never wrap the YAML in tags.
