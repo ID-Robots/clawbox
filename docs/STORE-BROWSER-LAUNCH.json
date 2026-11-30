@@ -149,7 +149,7 @@
     "deployed": false,
     "evidence": "build.log"
   },
-  "evidenceDirectory": "/home/yanko/clawbox/data/coding-agent-artifacts/run-8yq91w19",
+  "evidenceDirectory": "$HOME/clawbox/data/coding-agent-artifacts/run-8yq91w19",
   "candidateRollout": {
     "instructions": "docs/store-launch-inputs/README.md",
     "sixShippingCandidates": {

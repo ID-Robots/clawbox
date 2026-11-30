@@ -12,7 +12,7 @@
     "status": "replaced; exceeds 52428800-byte Store limit; bundled runtime and incomplete source tarball removed from shipping tree"
   },
   "archive": {
-    "path": "/home/yanko/clawbox/data/coding-agent-artifacts/run-2uxhfvtm/installer-FUHvmG/jellyfin-store-installer.tar.gz",
+    "path": "$HOME/clawbox/data/coding-agent-artifacts/run-2uxhfvtm/installer-FUHvmG/jellyfin-store-installer.tar.gz",
     "bytes": 77320,
     "sha256": "62254539895d607de6849897777e2e190e1cb2bd00e3877c1588e86acccc7a80",
     "uncompressedFileBytes": 184786,
@@ -106,9 +106,9 @@
       "*.key"
     ],
     "mirror": "fresh git init; git add .; compare against authoritative source index; force-add explicitly listed omissions before selecting files",
-    "indexEvidence": "/home/yanko/clawbox/data/coding-agent-artifacts/run-2uxhfvtm/installer-FUHvmG/publisher-index.txt",
-    "selectionEvidence": "/home/yanko/clawbox/data/coding-agent-artifacts/run-2uxhfvtm/installer-FUHvmG/publisher-files.nul",
-    "extractedTree": "/home/yanko/clawbox/data/coding-agent-artifacts/run-2uxhfvtm/installer-FUHvmG/installed/jellyfin-clawbox",
+    "indexEvidence": "$HOME/clawbox/data/coding-agent-artifacts/run-2uxhfvtm/installer-FUHvmG/publisher-index.txt",
+    "selectionEvidence": "$HOME/clawbox/data/coding-agent-artifacts/run-2uxhfvtm/installer-FUHvmG/publisher-files.nul",
+    "extractedTree": "$HOME/clawbox/data/coding-agent-artifacts/run-2uxhfvtm/installer-FUHvmG/installed/jellyfin-clawbox",
     "hiddenRuntime": false,
     "noProductionDependencies": true,
     "globalIgnoreOmissions": [],
@@ -220,15 +220,15 @@
     "exitCode": 0,
     "started": "2026-11-28T13:40:11.599Z",
     "finished": "2026-11-28T13:43:21.816Z",
-    "evidence": "/home/yanko/clawbox/data/coding-agent-artifacts/run-2uxhfvtm/installer-FUHvmG",
-    "report": "/home/yanko/clawbox/data/coding-agent-artifacts/run-2uxhfvtm/installer-FUHvmG/verification.json",
-    "log": "/home/yanko/clawbox/data/coding-agent-artifacts/run-2uxhfvtm/verification-fixed.log",
+    "evidence": "$HOME/clawbox/data/coding-agent-artifacts/run-2uxhfvtm/installer-FUHvmG",
+    "report": "$HOME/clawbox/data/coding-agent-artifacts/run-2uxhfvtm/installer-FUHvmG/verification.json",
+    "log": "$HOME/clawbox/data/coding-agent-artifacts/run-2uxhfvtm/verification-fixed.log",
     "checks": [
       {
         "name": "publisher index, global-ignore-safe shipping mirror, under-50MiB archive and exact installed slug",
         "result": "passed",
         "detail": {
-          "path": "/home/yanko/clawbox/data/coding-agent-artifacts/run-2uxhfvtm/installer-FUHvmG/jellyfin-store-installer.tar.gz",
+          "path": "$HOME/clawbox/data/coding-agent-artifacts/run-2uxhfvtm/installer-FUHvmG/jellyfin-store-installer.tar.gz",
           "bytes": 77320,
           "sha256": "62254539895d607de6849897777e2e190e1cb2bd00e3877c1588e86acccc7a80",
           "uncompressedFileBytes": 184786,
@@ -249,7 +249,7 @@
           "localURL": "http://127.0.0.1:33517/apps/jellyfin-clawbox/web/index.html",
           "localPort": 33517,
           "backendPort": 40283,
-          "dataDir": "/home/yanko/clawbox/data/coding-agent-artifacts/run-2uxhfvtm/installer-FUHvmG/synthetic-state",
+          "dataDir": "$HOME/clawbox/data/coding-agent-artifacts/run-2uxhfvtm/installer-FUHvmG/synthetic-state",
           "pid": 3550827,
           "backendPid": 3551423
         }
@@ -295,7 +295,7 @@
       }
     ],
     "scope": "This automatic-review pass: exact publisher-selected production installer and synthetic integration workflows. Initial pre-fix verification also passed eight checks.",
-    "initialReport": "/home/yanko/clawbox/data/coding-agent-artifacts/run-2uxhfvtm/installer-AqreMX/verification.json"
+    "initialReport": "$HOME/clawbox/data/coding-agent-artifacts/run-2uxhfvtm/installer-AqreMX/verification.json"
   },
   "acceptance": {
     "runtime": "passed",
@@ -341,10 +341,10 @@
   },
   "visualReview": {
     "status": "not rendered in this pass",
-    "report": "/home/yanko/clawbox/data/coding-agent-artifacts/run-2uxhfvtm/report.md",
+    "report": "$HOME/clawbox/data/coding-agent-artifacts/run-2uxhfvtm/report.md",
     "screenshots": [],
     "reason": "Required preview exited 1 with PREVIEW_FAILED port_in_use port 4435. No PREVIEW_URL was produced. No visual states or prior-run screenshot observations are claimed.",
-    "previewLog": "/home/yanko/clawbox/data/coding-agent-artifacts/run-2uxhfvtm/preview.log"
+    "previewLog": "$HOME/clawbox/data/coding-agent-artifacts/run-2uxhfvtm/preview.log"
   },
   "cleanup": {
     "allRecordedLauncherAndBackendPidsStopped": true,
@@ -376,7 +376,7 @@
   "verifierSha256": "ea461b77c65c39220f093dcd21d69e4405862c4fbbbee5035ac444d8a316bad1",
   "automaticReview": {
     "commitReviewed": "564f6b9aff9706b32220a977ac62dba0c29153cc",
-    "report": "/home/yanko/clawbox/data/coding-agent-artifacts/run-2uxhfvtm/report.md",
+    "report": "$HOME/clawbox/data/coding-agent-artifacts/run-2uxhfvtm/report.md",
     "confirmedFindings": [
       {
         "issue": "Slashless Store URL resolved favicon.png to /apps/favicon.png and returned 404",
