@@ -20,6 +20,8 @@ export interface DesktopAppMergeInput {
   defaults: readonly string[];
   /** Ids a pending shed takes out of the saved list, or null. */
   shed: ReadonlySet<string> | null;
+  /** Defaults a pending re-offer counts as NOT yet offered, whatever `known` says. */
+  reoffer?: ReadonlySet<string> | null;
 }
 
 export interface DesktopAppMergeResult {
@@ -43,6 +45,8 @@ export function mergeDesktopApps(input: DesktopAppMergeInput): DesktopAppMergeRe
   // today counts as already offered, so an icon removed before this fix stays
   // removed. Only a default that ships after this load can be new to it.
   const knownBefore = new Set(storedKnown ?? (saved ? defaults : []));
+  // Counted as offered while the box could not show them: offered once more.
+  for (const id of input.reoffer ?? []) knownBefore.delete(id);
 
   let apps: string[] | null = null;
   if (saved) {

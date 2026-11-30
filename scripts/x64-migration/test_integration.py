@@ -277,6 +277,11 @@ case "$1" in
     sleep 0.15
     printf 'doctor-end\nvalidate-%s\n' "$version" >> '{root}/events'
     exit "$(cat '{root}/core-exit')" ;;
+  update)
+    printf 'update-%s policy=%s\n' "$2" "${OPENCLAW_SERVICE_REPAIR_POLICY:-unset}" >> '{root}/events'
+    if [ "$2" = status ] && [ -f '{root}/update-status.json' ]; then cat '{root}/update-status.json'; fi
+    if [ "$2" = repair ]; then printf '{"status":"ok","mode":"repair","reconciledRuns":["run-1"]}\n'; fi
+    exit 0 ;;
   *) exit 64 ;;
 esac
 """
@@ -552,6 +557,34 @@ exit {code}
         self.assertTrue((point/'doctor.log').exists())
         self.assertIn('OpenClaw 2026.9.1 installed; configuration accepted',result.stdout)
         self.assertFalse((root/'guard').exists())
+
+    def record_fixture(self,root,status=None):
+        """The mirror's record helper, and the ledger `openclaw update status` answers (TASK-2902)."""
+        (root/'mirror/config/openclaw-target.txt').write_text('2026.9.1\n')
+        (root/'mirror/scripts/openclaw-update-record-reconcile.sh').write_text((HERE.parent/'openclaw-update-record-reconcile.sh').read_text())
+        if status is not None: (root/'update-status.json').write_text(json.dumps(status))
+
+    def test_a_leftover_abandoned_update_record_is_handed_to_update_repair_after_the_migration(self):
+        """OpenClaw's own updater left a failed (abandoned) run: cleared after the migration, the gateway still stopped."""
+        root,worker,_=self.core_fixture()
+        self.record_fixture(root,{'lastRun':{'runId':'run-1','status':'failed','reason':'abandoned',
+                                              'steps':[{'step':'reconcile:abandoned','status':'failed','detail':'inactive-driver-dead'}]}})
+        result=self.run_worker(worker,'openclaw_install')
+        self.assertEqual(result.returncode,0,result.stderr)
+        events=(root/'events').read_text().splitlines()
+        order=['gateway-stop','doctor-start','doctor-end','update-status policy=external','update-repair policy=external',
+               'doctor-start','doctor-end','validate-2026.9.1','system-start']
+        self.assertEqual([e for e in events if e in order],order,events)
+        self.assertIn('OpenClaw update record: cleared (run-1 acknowledged',result.stdout)
+
+    def test_no_update_repair_without_a_leftover_record(self):
+        root,worker,_=self.core_fixture()
+        self.record_fixture(root,{'lastRun':{'runId':'run-1','status':'succeeded','steps':[]}})
+        result=self.run_worker(worker,'openclaw_install')
+        self.assertEqual(result.returncode,0,result.stderr)
+        events=(root/'events').read_text().splitlines()
+        self.assertIn('update-status policy=external',events)
+        self.assertNotIn('update-repair policy=external',events)
 
     def test_refused_migration_restores_the_previous_core_and_the_state(self):
         """A failed or blocked doctor puts the core AND the one-generation state copy back."""

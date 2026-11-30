@@ -29,9 +29,17 @@ interface SettingsAnswer {
     searchIndexLimitMb?: { min: number; max: number };
     /** Absent on a server from before the structure pass. */
     structureCompany?: number;
+    /** The Claude models the Anthropic choice offers; absent on a server from before it. */
+    claudeModels?: readonly string[];
   };
   nightly: { nextRunAt: number | null };
+  /** Whether an Anthropic API key is saved among the coding agent's accounts; absent on a server from before the Anthropic choice. */
+  anthropic?: { keySaved: boolean };
+  /** What each `inMemory` switch holds now, bytes. Absent on a server from before the switches. */
+  memory?: Record<InMemoryKey, number>;
 }
+
+type InMemoryKey = keyof Settings["inMemory"];
 
 interface NightlyAnswer {
   running: string | null;
@@ -52,6 +60,10 @@ interface Draft {
   domains: Array<{ name: string; owner: string }>;
   structure: boolean;
   company: string;
+  modelProvider: string;
+  claudeModel: string;
+  /** Null on a server from before the switches. */
+  inMemory: Settings["inMemory"] | null;
 }
 
 function draftOf(s: Settings): Draft {
@@ -68,6 +80,9 @@ function draftOf(s: Settings): Draft {
     // Absent on a server from before the structure pass.
     structure: s.structure?.enabled ?? true,
     company: s.structure?.company ?? "",
+    modelProvider: s.model?.provider ?? "auto",
+    claudeModel: s.model?.anthropicModel ?? "",
+    inMemory: s.inMemory ? { ...s.inMemory } : null,
   };
 }
 
@@ -77,7 +92,8 @@ const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
  * Settings: the nightly pass (on/off, its time, the folders it re-reads), the
  * contradiction pass, the domains and their owners,
  * the ingest exclude list, how many model calls run at once and how big the
- * search index may grow — and the
+ * search index may grow, what is kept in memory (each switch with what it
+ * holds now) — and the
  * nightly pass itself: Run now, the last nights with the tokens each used, and
  * a Merge button for a night that was held for review once its items are
  * settled.
@@ -136,6 +152,8 @@ export default function PrimeRadiantSettings({ revision = 0, onChanged }: { revi
         },
         ...(indexLimit ? { search: { indexLimitMb } } : {}),
         ...(answer.settings.structure ? { structure: { enabled: draft.structure, company: draft.company.trim() } } : {}),
+        ...(answer.limits.claudeModels ? { model: { provider: draft.modelProvider, anthropicModel: answer.limits.claudeModels.includes(draft.claudeModel) ? draft.claudeModel : answer.limits.claudeModels[0] } } : {}),
+        ...(draft.inMemory ? { inMemory: draft.inMemory } : {}),
         domains,
       }));
       setAnswer(next);
@@ -263,6 +281,33 @@ export default function PrimeRadiantSettings({ revision = 0, onChanged }: { revi
             </button>
           </section>
 
+          {answer.limits.claudeModels && (
+            <section className={`${CARD_SURFACE} p-4 space-y-3`}>
+              <h3 className={SECTION_LABEL}>{t("primeRadiant.settings.modelTitle")}</h3>
+              <label className="flex items-center gap-2 text-xs text-[var(--text-secondary)]">
+                {t("primeRadiant.settings.modelProvider")}
+                <select className={`${FIELD} text-xs`} value={draft.modelProvider} onChange={(e) => set({ modelProvider: e.target.value })} data-testid="prime-radiant-model-provider">
+                  <option value="auto">{t("primeRadiant.settings.modelProviderAuto")}</option>
+                  <option value="anthropic">{t("primeRadiant.settings.modelProviderAnthropic")}</option>
+                </select>
+              </label>
+              {draft.modelProvider === "anthropic" && (
+                <>
+                  <label className="flex items-center gap-2 text-xs text-[var(--text-secondary)]">
+                    {t("primeRadiant.settings.claudeModel")}
+                    <select className={`${FIELD} text-xs`} value={draft.claudeModel} onChange={(e) => set({ claudeModel: e.target.value })} data-testid="prime-radiant-claude-model">
+                      {answer.limits.claudeModels.map((m) => <option key={m} value={m}>{m}</option>)}
+                    </select>
+                  </label>
+                  {answer.anthropic?.keySaved === false && (
+                    <p role="status" className="text-[11px] text-amber-200" data-testid="prime-radiant-model-no-key">{t("primeRadiant.settings.modelNoKey")}</p>
+                  )}
+                </>
+              )}
+              <p className="text-[11px] text-[var(--text-muted)]">{t("primeRadiant.settings.modelBody")}</p>
+            </section>
+          )}
+
           {answer.limits.searchIndexLimitMb && (
             <section className={`${CARD_SURFACE} p-4 space-y-3`}>
               <h3 className={SECTION_LABEL}>{t("primeRadiant.settings.searchTitle")}</h3>
@@ -284,6 +329,32 @@ export default function PrimeRadiantSettings({ revision = 0, onChanged }: { revi
               <p className="text-[11px] text-[var(--text-muted)]">
                 {t("primeRadiant.settings.searchIndexLimitBody", { n: answer.defaults.search.indexLimitMb })}
               </p>
+            </section>
+          )}
+
+          {draft.inMemory && (
+            <section className={`${CARD_SURFACE} p-4 space-y-3`} data-testid="prime-radiant-memory">
+              <h3 className={SECTION_LABEL}>{t("primeRadiant.settings.memoryTitle")}</h3>
+              <p className="text-[11px] text-[var(--text-muted)]">{t("primeRadiant.settings.memoryBody")}</p>
+              {([
+                ["pages", t("primeRadiant.settings.memoryPages")],
+                ["pageBodies", t("primeRadiant.settings.memoryPageBodies")],
+                ["searchVectors", t("primeRadiant.settings.memorySearchVectors")],
+              ] as const).map(([key, label]) => {
+                const held = answer.memory?.[key] ?? 0;
+                return (
+                  <div key={key} className="space-y-0.5">
+                    <Toggle label={label} checked={draft.inMemory![key]} onChange={(v) => set({ inMemory: { ...draft.inMemory!, [key]: v } })} testId={`prime-radiant-memory-${key}`} />
+                    {answer.settings.inMemory?.[key] && answer.memory && (
+                      <p className="pl-6 text-[11px] text-[var(--text-muted)]" data-testid={`prime-radiant-memory-${key}-held`}>
+                        {held > 0
+                          ? t("primeRadiant.settings.memoryHeld", { mb: new Intl.NumberFormat(locale, { maximumFractionDigits: 1 }).format(held / 1_048_576) })
+                          : t("primeRadiant.settings.memoryNotYet")}
+                      </p>
+                    )}
+                  </div>
+                );
+              })}
             </section>
           )}
 

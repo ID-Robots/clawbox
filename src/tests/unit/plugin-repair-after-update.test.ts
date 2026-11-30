@@ -92,7 +92,7 @@ function cliError(stderr: string): Error {
 }
 
 function pluginOfSpec(spec: string): string {
-  const name = spec.replace(/^clawhub:/, "").replace(/@[^@/]+$/, "");
+  const name = spec.replace(/^(clawhub|npm):/, "").replace(/@[^@/]+$/, "");
   return name.replace(/^@openclaw\//, "").replace(/-provider$/, "");
 }
 
@@ -221,7 +221,7 @@ describe("after a core update — the rows an older core left", () => {
     expect(result).toEqual({ release: RELEASE, repaired: ["codex", "deepseek"], failed: [] });
     // The package built for the core on the box, not the one the row named.
     expect(box.execCalls).toContainEqual([
-      "plugins", "install", "@openclaw/codex@2026.9.4", "--force", "--accept-capabilities",
+      "plugins", "install", "npm:@openclaw/codex@2026.9.4", "--force", "--accept-capabilities",
     ]);
     expect(box.execCalls).toContainEqual(["deepseek-installer", "--force"]);
     expect(box.entries).toEqual({ codex: true, deepseek: true });
@@ -264,7 +264,7 @@ describe("after a core update — the rows an older core left", () => {
 
   it("re-files a failure with the core's own words, switched off, and does not retry it again on this core", async () => {
     writeMarker({ codex: CODEX_ROW });
-    box.refuseInstall.set("@openclaw/codex@2026.9.4", "npm error code E404\nnpm error 404 Not Found - GET https://registry.npmjs.org/@openclaw%2fcodex");
+    box.refuseInstall.set("npm:@openclaw/codex@2026.9.4", "npm error code E404\nnpm error 404 Not Found - GET https://registry.npmjs.org/@openclaw%2fcodex");
     const { retryPluginRepairsAfterCoreUpdate } = await load();
 
     const result = await retryPluginRepairsAfterCoreUpdate(hooks());
@@ -274,7 +274,7 @@ describe("after a core update — the rows an older core left", () => {
     expect(row.disabled).toBe(true);
     expect(row.retriedCore).toBe(RELEASE);
     expect(row.repairingSinceMs).toBeUndefined();
-    expect(row.spec).toBe("@openclaw/codex@2026.9.4");
+    expect(row.spec).toBe("npm:@openclaw/codex@2026.9.4");
     expect(row.reason).toBe(
       "The ChatGPT (Codex) plugin was retried after the OpenClaw 2026.9.4 update and could not be reinstalled, "
       + "so it stays switched off. openclaw plugins install exited 1: "
@@ -294,7 +294,7 @@ describe("after a core update — the rows an older core left", () => {
     const next = await retryPluginRepairsAfterCoreUpdate(hooks({ release: "2026.9.5" }));
     expect(next.repaired).toEqual(["codex"]);
     expect(box.execCalls[0]).toEqual([
-      "plugins", "install", "@openclaw/codex@2026.9.5", "--force", "--accept-capabilities",
+      "plugins", "install", "npm:@openclaw/codex@2026.9.5", "--force", "--accept-capabilities",
     ]);
   });
 
@@ -319,7 +319,7 @@ describe("after a core update — the rows an older core left", () => {
     // The updater's quiesce stops the gateway and lifts the mask without
     // starting it; an early return here ended the update with no gateway.
     writeMarker({ codex: CODEX_ROW, deepseek: DEEPSEEK_ROW });
-    box.refuseInstall.set("@openclaw/codex@2026.9.4", "npm error code ETIMEDOUT");
+    box.refuseInstall.set("npm:@openclaw/codex@2026.9.4", "npm error code ETIMEDOUT");
     box.refuseInstall.set("deepseek", "clawhub registry answered 503");
     const { retryPluginRepairsAfterCoreUpdate } = await load();
     const h = hooks();
@@ -394,7 +394,7 @@ describe("after a core update — the rows an older core left", () => {
     const result = await retryPluginRepairsAfterCoreUpdate(h);
 
     expect(result).toEqual({ release: RELEASE, repaired: ["deepseek"], failed: [] });
-    expect(box.execCalls.flat()).not.toContain("@openclaw/codex@2026.9.4");
+    expect(box.execCalls.flat()).not.toContain("npm:@openclaw/codex@2026.9.4");
     // The Retry's stamp stands, and this core's retry was not spent on its row.
     expect(marker().codex.repairingSinceMs).toEqual(expect.any(Number));
     expect(marker().codex.retriedCore).toBeUndefined();
@@ -445,7 +445,7 @@ describe("after a core update — the rows an older core left", () => {
     expect(result.repaired).toEqual(["codex"]);
     expect(box.execCalls.map((args) => args.slice(0, 3).join(" "))).toEqual([
       "plugins enable codex",
-      "plugins install @openclaw/codex@2026.9.4",
+      "plugins install npm:@openclaw/codex@2026.9.4",
       "plugins inspect codex",
     ]);
   });
@@ -456,7 +456,7 @@ describe("after a core update — the rows an older core left", () => {
 
     expect((await retryPluginRepairsAfterCoreUpdate(hooks())).repaired).toEqual(["codex"]);
     expect(box.execCalls[0]).toEqual([
-      "plugins", "install", "@openclaw/codex@2026.9.4", "--force", "--accept-capabilities",
+      "plugins", "install", "npm:@openclaw/codex@2026.9.4", "--force", "--accept-capabilities",
     ]);
   });
 

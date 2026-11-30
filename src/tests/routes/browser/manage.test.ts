@@ -25,6 +25,13 @@ vi.mock("fs/promises", () => ({
   },
 }));
 
+// Restart is the owner's (Settings → Browser); a signed-in person unless a test says otherwise.
+vi.mock("@/lib/owner-session", () => {
+  const hasPersonSession = vi.fn(async (..._args: unknown[]) => true);
+  // The owner is a person: a test that wants someone else signed in makes hasOwnerSession false.
+  return { hasPersonSession, hasOwnerSession: vi.fn(async (...args: unknown[]) => hasPersonSession(...args)) };
+});
+
 vi.mock("@/lib/openclaw-config", () => ({
   readConfig: vi.fn().mockResolvedValue({ tools: { profile: "full" } }),
   findOpenclawBin: vi.fn().mockReturnValue("/usr/local/bin/openclaw"),
@@ -64,6 +71,7 @@ import { openclawIsAbsent, readConfig, restartGateway, runOpenclawConfigSet } fr
 import { sqliteGet, sqliteSet } from "@/lib/sqlite-store";
 import { findPlaywrightChromium } from "@/lib/cdp-probe";
 import { focusRunningBrowser } from "@/lib/browser-clean-start";
+import { hasOwnerSession, hasPersonSession } from "@/lib/owner-session";
 import fs from "fs/promises";
 import path from "path";
 import { promisify } from "util";
@@ -93,6 +101,7 @@ describe("/setup-api/browser/manage", () => {
     vi.mocked(fs.writeFile).mockResolvedValue(undefined);
     vi.mocked(findPlaywrightChromium).mockReturnValue(null);
     vi.mocked(focusRunningBrowser).mockResolvedValue("focused");
+    vi.mocked(hasPersonSession).mockResolvedValue(true);
     mockFetch.mockRejectedValue(new Error("connection refused"));
     mockExec = vi.fn();
     vi.mocked(promisify).mockReturnValue(mockExec as never);
@@ -238,6 +247,22 @@ describe("/setup-api/browser/manage", () => {
       const body = await res.json();
 
       expect(body.chromium.serviceSafe).toBe(false);
+    });
+
+    it("passes the snap wrapper over for a browser a service can start, as the launch script does", async () => {
+      vi.mocked(fs.access).mockImplementation(async (p: unknown) => {
+        if (String(p) === "/usr/bin/chromium-browser" || String(p) === "/usr/bin/google-chrome-stable") return undefined;
+        throw new Error("ENOENT");
+      });
+      vi.mocked(fs.open).mockImplementation((async (p: unknown) => ({
+        stat: async () => ({ size: String(p) === "/usr/bin/chromium-browser" ? 512 : 200 * 1024 * 1024 }),
+        readFile: async () => "#!/bin/sh\nexec /snap/bin/chromium\n",
+        close: async () => undefined,
+      })) as never);
+
+      const body = await (await GET()).json();
+
+      expect(body.chromium).toMatchObject({ installed: true, path: "/usr/bin/google-chrome-stable", serviceSafe: true });
     });
 
     it("reports the Playwright runtime as service-safe", async () => {
@@ -459,6 +484,154 @@ describe("/setup-api/browser/manage", () => {
       expect(startCall).toBeGreaterThanOrEqual(0);
       expect(vi.mocked(fs.writeFile).mock.invocationCallOrder[0])
         .toBeLessThan(mockExec.mock.invocationCallOrder[startCall]);
+    });
+
+    describe("install-chrome (Settings → Browser → Install Google Chrome)", () => {
+      const install = () => POST(new Request("http://localhost/setup-api/browser/manage", {
+        method: "POST",
+        body: JSON.stringify({ action: "install-chrome" }),
+      }));
+      const CHROME = "/opt/google/chrome/chrome";
+      /** Chrome appears on disk once the root step has run. */
+      let chromeThere = false;
+      const launcherCalls = () => mockExec.mock.calls.filter((call: unknown[]) => call[0] === "/usr/bin/sudo" && Array.isArray(call[1]) && (call[1] as string[]).includes("google_chrome_install"));
+      beforeEach(() => {
+        chromeThere = false;
+        vi.mocked(fs.stat).mockImplementation(async (p: unknown) => {
+          if (String(p) === CHROME && chromeThere) return { isFile: () => true, mtimeMs: 1 } as never;
+          throw new Error("ENOENT");
+        });
+        vi.mocked(fs.access).mockImplementation(async (p: unknown) => {
+          if (String(p) === CHROME && chromeThere) return undefined;
+          throw new Error("ENOENT");
+        });
+      });
+
+      it("is the owner's: the agent's bearer cannot start a root install", async () => {
+        vi.mocked(hasPersonSession).mockResolvedValue(false);
+        const res = await install();
+        expect(res.status).toBe(403);
+        expect(launcherCalls()).toHaveLength(0);
+      });
+
+      it("is the owner's alone: another signed-in person cannot start it, the owner can", async () => {
+        vi.mocked(hasOwnerSession).mockResolvedValueOnce(false);
+        const res = await install();
+        expect(res.status).toBe(403);
+        expect((await res.json()).code).toBe("owner_only");
+        expect(launcherCalls()).toHaveLength(0);
+        expect((await install()).status).not.toBe(403);
+        expect(launcherCalls()).not.toHaveLength(0);
+      });
+
+      it("runs install.sh's google_chrome_install step through the root launcher, and answers with the browser it put there", async () => {
+        mockExec.mockImplementation(async (cmd: string, args: string[]) => {
+          if (cmd === "/usr/bin/sudo" && args.includes("google_chrome_install")) chromeThere = true;
+          return { stdout: "", stderr: "" };
+        });
+        const res = await install();
+        expect(res.status).toBe(200);
+        expect(await res.json()).toMatchObject({ ok: true, path: CHROME });
+        expect(launcherCalls()[0][1]).toEqual(["-n", "/usr/local/libexec/clawbox/clawbox-run-root-step.sh", "google_chrome_install"]);
+      });
+
+      it("starts nothing when Chrome is already there", async () => {
+        chromeThere = true;
+        const res = await install();
+        expect(await res.json()).toMatchObject({ ok: true, alreadyInstalled: true });
+        expect(launcherCalls()).toHaveLength(0);
+      });
+
+      it("says Google has no build when the step finds none, rather than that it failed", async () => {
+        mockExec.mockImplementation(async (cmd: string) => ({
+          stdout: cmd === "/usr/bin/journalctl" ? "  Google publishes no Linux build of Chrome for arm64 (its repository has: amd64) — skipping\n" : "",
+          stderr: "",
+        }));
+        const res = await install();
+        expect(res.status).toBe(400);
+        expect((await res.json()).code).toBe("chrome_no_build");
+      });
+
+      it("reports a failed step with what it wrote", async () => {
+        mockExec.mockImplementation(async (cmd: string, args: string[]) => {
+          if (cmd === "/usr/bin/sudo" && args.includes("google_chrome_install")) throw Object.assign(new Error("Command failed"), { code: 1, stderr: "" });
+          return { stdout: cmd === "/usr/bin/journalctl" ? "  WARNING: apt-get install google-chrome-stable failed\n" : "", stderr: "" };
+        });
+        const res = await install();
+        expect(res.status).toBe(500);
+        const body = await res.json();
+        expect(body.code).toBe("chrome_install_failed");
+        // The step's own reason, not the sudo command line.
+        expect(body.error).toBe("apt-get install google-chrome-stable failed");
+        expect(body.journalTail).toContain("apt-get install google-chrome-stable failed");
+      });
+    });
+
+    describe("restart-browser (Settings → Browser, after a pick)", () => {
+      const restart = () => POST(new Request("http://localhost/setup-api/browser/manage", {
+        method: "POST",
+        body: JSON.stringify({ action: "restart-browser" }),
+      }));
+      const ran = (needle: string) => mockExec.mock.calls.filter((call: unknown[]) => Array.isArray(call[1]) && (call[1] as string[]).includes(needle));
+
+      it("is the owner's: the agent's bearer cannot restart the browser it is using", async () => {
+        vi.mocked(hasPersonSession).mockResolvedValue(false);
+        const res = await restart();
+        expect(res.status).toBe(403);
+        expect((await res.json()).code).toBe("owner_only");
+        expect(ran("stop")).toHaveLength(0);
+      });
+
+      it("is the owner's alone: another signed-in person cannot restart it, the owner gets past the check", async () => {
+        vi.mocked(hasOwnerSession).mockResolvedValueOnce(false);
+        let res = await restart();
+        expect(res.status).toBe(403);
+        expect((await res.json()).code).toBe("owner_only");
+        expect(ran("stop")).toHaveLength(0);
+        // The owner: on to the next check (ClawBox's unit is not running here).
+        res = await restart();
+        expect((await res.json()).code).not.toBe("owner_only");
+      });
+
+      it("leaves a browser ClawBox's unit did not start alone", async () => {
+        // systemctl is-active: inactive.
+        mockExec.mockRejectedValue(new Error("inactive"));
+        const res = await restart();
+        expect(res.status).toBe(409);
+        expect((await res.json()).code).toBe("restart_not_ours");
+        expect(ran("stop")).toHaveLength(0);
+      });
+
+      it("stops nothing when the new pick is a browser Open could not start", async () => {
+        // The unit runs (is-active answers), but no Chromium is found for the pick.
+        mockExec.mockImplementation(async (cmd: string) => {
+          if (cmd === "systemctl") return { stdout: "", stderr: "" };
+          throw new Error("not found");
+        });
+        const res = await restart();
+        expect(res.status).toBe(400);
+        expect((await res.json()).code).toBe("chromium_not_installed");
+        expect(ran("stop")).toHaveLength(0);
+      });
+
+      it("stops the unit's browser and then opens the way Open does, on the new pick", async () => {
+        vi.mocked(findPlaywrightChromium).mockReturnValue("/home/clawbox/.cache/ms-playwright/chromium-1180/chrome-linux/chrome");
+        mockExec.mockResolvedValue({ stdout: "Chromium 146", stderr: "" });
+        let probes = 0;
+        mockFetch.mockImplementation(async () => {
+          probes += 1;
+          // Nothing answers while the route looks (its check of the new pick, then
+          // Open's own); the browser it starts does.
+          if (probes <= 2) throw new Error("connection refused");
+          return { ok: true, json: async () => ({ Browser: "Chrome/146" }) } as never;
+        });
+        const res = await restart();
+        expect((await res.json()).cdpReady).toBe(true);
+        const stop = mockExec.mock.calls.findIndex((call: unknown[]) => JSON.stringify(call[1]) === JSON.stringify(["/usr/bin/systemctl", "stop", "clawbox-browser.service"]));
+        const start = mockExec.mock.calls.findIndex((call: unknown[]) => JSON.stringify(call[1]) === JSON.stringify(["/usr/bin/systemctl", "start", "clawbox-browser.service"]));
+        expect(stop).toBeGreaterThanOrEqual(0);
+        expect(start).toBeGreaterThan(stop);
+      });
     });
 
     it("handles invalid JSON", async () => {
@@ -695,6 +868,16 @@ describe("/setup-api/browser/manage", () => {
       expect(mockFetch.mock.calls.every((call: unknown[]) => !String(call[0]).includes(":18800"))).toBe(true);
     });
 
+    it("counts a browser started on a port of its own choosing (=0) as serving the port its DevToolsActivePort names", async () => {
+      processes({ 4242: [`/opt/google/chrome/chrome\0--user-data-dir=${OWNER_PROFILE}\0--remote-debugging-port=0\0`, DESKTOP_SESSION] });
+      answering(9222);
+      files[`${OWNER_PROFILE}/DevToolsActivePort`] = "9222\n/devtools/browser/x\n";
+      expect((await (await GET()).json()).browser).toEqual({ running: true, pid: 4242, cdpReady: true, external: true, shared: true });
+      // A file naming another port: not this browser on the configured one.
+      files[`${OWNER_PROFILE}/DevToolsActivePort`] = "9333\n/devtools/browser/x\n";
+      expect((await (await GET()).json()).browser).toMatchObject({ running: true, cdpReady: false, noRemoteDebugging: true });
+    });
+
     it("Open brings the running browser forward instead of starting another", async () => {
       processes({ 4242: [OWNER_CHROME, DESKTOP_SESSION] });
       answering(9222);
@@ -843,6 +1026,50 @@ describe("/setup-api/browser/manage", () => {
       expect((await res.json()).code).toBe("cdp_port_taken");
       expect(killSpy).not.toHaveBeenCalled();
       expect(started()).toBe(false);
+    });
+
+    it("Restart stops nothing when a browser the owner started holds the picked port", async () => {
+      // The pick: the owner's profile on 9222, which their own Chrome on another profile holds.
+      processes({ 5150: ["/opt/google/chrome/chrome --user-data-dir=/home/clawbox/.config/google-chrome --remote-debugging-port=9222", DESKTOP_SESSION] });
+      answering(9222);
+
+      const res = await post("restart-browser");
+
+      expect(res.status).toBe(409);
+      expect((await res.json()).code).toBe("cdp_port_taken");
+      expect(stopped()).toBe(false);
+    });
+
+    it("Restart stops nothing either when that browser holds the port without answering yet", async () => {
+      processes({ 5150: ["/opt/google/chrome/chrome --user-data-dir=/home/clawbox/.config/google-chrome --remote-debugging-port=9222", DESKTOP_SESSION] });
+      answering();
+
+      const res = await post("restart-browser");
+
+      expect(res.status).toBe(409);
+      expect((await res.json()).code).toBe("cdp_port_taken");
+      expect(stopped()).toBe(false);
+    });
+
+    it("Restart goes ahead when the picked port is held by the browser it stops, ClawBox's unit's own", async () => {
+      processes({ 4040: [`/usr/bin/chromium\0--user-data-dir=/home/clawbox/.config/clawbox-browser\0--remote-debugging-port=9222\0`, BROWSER_UNIT] });
+      mockExec.mockImplementation(async (_cmd: string, args?: string[]) => {
+        if (args?.includes("stop")) processes({});
+        return { stdout: "Chromium 146", stderr: "" };
+      });
+      // 9222 answers while the unit's browser runs, and again once the new one is started.
+      mockFetch.mockImplementation(async (url: unknown) => {
+        if (String(url).startsWith("http://127.0.0.1:9222/") && (!stopped() || started())) {
+          return { ok: true, json: async () => ({ Browser: "Chrome/146" }) } as never;
+        }
+        throw new Error("connection refused");
+      });
+
+      const res = await post("restart-browser");
+
+      expect(stopped()).toBe(true);
+      expect(started()).toBe(true);
+      expect(await res.json()).toMatchObject({ ok: true, cdpReady: true });
     });
 
     it("still clears the assistant's headless browser off the port, as before (TASK-515)", async () => {

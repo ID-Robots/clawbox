@@ -63,6 +63,7 @@ import { API_BASE } from "./lib/api";
 import type { Ed } from "./lib/register";
 import { PRIME_RADIANT_TOOLS } from "./tools/prime-radiant";
 import { MEMORY_SHARD_TOOLS } from "./tools/memory";
+import { CLAWDLE_AGENT_TOOLS } from "./tools/clawdle";
 
 /**
  * Everything a posture must decide: the context minus the server's identity.
@@ -306,6 +307,10 @@ const UNGATED_COMMON = [
   // "switched off", never a missing tool. Search is Hermes-only (the index on
   // an OpenClaw box is OpenClaw's), so it is not common.
   ...MEMORY_SHARD_TOOLS.filter((name) => name !== "memory_shard_status" && name !== "memory_shard_search"),
+  // Clawdle, the shared canvas (TASK-2881): the canvas is ClawBox's on both
+  // editions, and a box that cannot render a picture answers with the object
+  // list (clawdle_view) or says so (clawdle_export), never with a missing tool.
+  ...CLAWDLE_AGENT_TOOLS,
 ];
 
 /** The gate that points the OTHER way: it exists where the box cannot draw. */

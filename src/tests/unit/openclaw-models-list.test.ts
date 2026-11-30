@@ -5,7 +5,7 @@ import {
   CLI_STDERR_OUTCOMES_REVERSED,
   CLI_STDOUT,
   GATEWAY_ANSWER,
-} from "../fixtures/openclaw-models-list-2026.11.5";
+} from "../fixtures/openclaw-models-list-2026.11.12";
 
 /**
  * The gateway's `models.list` answer, projected to exactly what the pinned
@@ -121,8 +121,20 @@ describe("cliDiagnosticFromModelsList", () => {
         { provider: "openai", status: "ready" },
       ],
     })).toBe([
-      "Model discovery authentication was rejected for anthropic (profile anthropic:work). Open Models in the Control UI to check sign-in and catalog access, then retry with --refresh.",
-      "Model discovery is unavailable for xai. Retry with --refresh; if it still fails, check the provider in Models in the Control UI.",
+      "Model discovery authentication was rejected for anthropic (profile anthropic:work). Open Models in the Control UI to check sign-in and catalog access, then run openclaw models list --refresh.",
+      "Model discovery is unavailable for xai. Run openclaw models list --refresh; if it still fails, check the provider in Models in the Control UI.",
+    ].join("\n"));
+  });
+
+  // 2026.11.12: one list in the outcomes' order, the refresh warning after it.
+  it("puts the refresh warning after the outcome sentences, as the CLI prints them", () => {
+    expect(cliDiagnosticFromModelsList({
+      models: [],
+      refreshFailed: true,
+      providerOutcomes: [{ provider: "xai", status: "unavailable" }],
+    })).toBe([
+      "Model discovery is unavailable for xai. Run openclaw models list --refresh; if it still fails, check the provider in Models in the Control UI.",
+      "Model discovery could not refresh all providers. Showing the available published model list.",
     ].join("\n"));
   });
 
@@ -138,7 +150,7 @@ describe("cliDiagnosticFromModelsList", () => {
     };
     expect(cliDiagnosticFromModelsList(payload)).toBe([
       "Configured model \"ollama/qwen3:8b\" is not present in the provider's last successful server catalog. Pull or download it on that server, or fix the configured model name; then run openclaw models list --refresh. The model remains selectable.",
-      "Model discovery is unavailable for xai. Retry with --refresh; if it still fails, check the provider in Models in the Control UI.",
+      "Model discovery is unavailable for xai. Run openclaw models list --refresh; if it still fails, check the provider in Models in the Control UI.",
     ].join("\n"));
     expect(cliJsonFromModelsList(payload).providerOutcomes).toEqual([
       { provider: "ollama", status: "ready", unlistedConfiguredModelIds: ["qwen3:8b"] },

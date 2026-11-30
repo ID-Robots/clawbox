@@ -52,6 +52,21 @@ describe("mergeDesktopApps", () => {
     expect(load(r.next).apps).toEqual(["files", "settings"]);
   });
 
+  it("a re-offer puts back a default the box counted as offered without showing it, once", () => {
+    const reoffer = new Set(["chat"]);
+    const merge = (s: { desktop_apps: unknown; desktop_apps_known?: unknown }, r: Set<string> | null) =>
+      mergeDesktopApps({ saved: s.desktop_apps, known: s.desktop_apps_known, builtIns, defaults, shed: null, reoffer: r });
+    // Known, or (no known set) counted known by the migration: offered again all the same.
+    expect(merge({ desktop_apps: ["files", "settings"], desktop_apps_known: defaults }, reoffer).apps).toEqual(["files", "settings", "chat"]);
+    expect(merge({ desktop_apps: ["files", "settings"] }, reoffer).apps).toEqual(["files", "settings", "chat"]);
+    // Already on the desktop: nothing added twice.
+    expect(merge({ desktop_apps: ["chat", "files"], desktop_apps_known: defaults }, reoffer).apps).toEqual(["chat", "files"]);
+    // Once the page has recorded the re-offer (no set passed), a removal stays a removal.
+    const first = merge({ desktop_apps: ["files", "settings"], desktop_apps_known: defaults }, reoffer);
+    expect(first.known.sort()).toEqual([...defaults].sort());
+    expect(merge({ desktop_apps: ["files", "settings"], desktop_apps_known: first.known }, null).apps).toEqual(["files", "settings"]);
+  });
+
   it("keeps an off-by-default app the owner added, and never adds one unasked", () => {
     expect(load({ desktop_apps: ["files", "vnc"], desktop_apps_known: defaults }).apps).toEqual(["files", "vnc"]);
     expect(load({ desktop_apps: ["files"], desktop_apps_known: defaults }).apps).toEqual(["files"]);

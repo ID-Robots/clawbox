@@ -11,7 +11,9 @@
 #
 #   1. Before a start, the profile's Default/Preferences is set to open the new
 #      tab page instead of the last session, and to remember a clean exit
-#      (browser_reset_session_prefs). Only those four keys change; the file is
+#      (browser_reset_session_prefs). Only those four keys change — and, when
+#      the launcher names an extension (ClawBox Vault's), its id joins
+#      extensions.pinned_extensions so its icon sits on the toolbar; the file is
 #      parsed and written whole, atomically, and never while a browser is on
 #      the profile (that browser would write its own copy back over it).
 #      Cookies, sign-ins and everything else in the profile are not touched.
@@ -26,7 +28,8 @@
 # person:
 #
 #   browser-clean-start.sh in-use PROFILE         exit 0 while a browser holds it
-#   browser-clean-start.sh reset-prefs PROFILE    step 1, with a line saying what it did
+#   browser-clean-start.sh reset-prefs PROFILE [EXT_ID [loaded]]
+#                                                 step 1, with a line saying what it did
 #   browser-clean-start.sh reuse PORT [URL [START]]  step 3 (exit 1: nothing answers on PORT)
 #
 # Needs python3 for the JSON; without it the preferences are left as they are
@@ -88,12 +91,19 @@ browser_profile_in_use() {
   return 1
 }
 
-# browser_reset_session_prefs PROFILE — step 1. Prints one line saying what it
-# did. Exit 0 when the profile now starts clean (or has no preferences yet, so
-# there is no session to restore), 1 when a browser is running on it and it was
-# left alone, 2 when the file could not be read or written as JSON.
+# browser_reset_session_prefs PROFILE [EXT_ID [loaded]] — step 1. Prints one
+# line saying what it did. Exit 0 when the profile now starts clean (or has no
+# preferences yet, so there is no session to restore), 1 when a browser is
+# running on it and it was left alone, 2 when the file could not be read or
+# written as JSON.
+#
+# EXT_ID (32 letters a-p, an extension id) is pinned to the toolbar — added to
+# extensions.pinned_extensions, every other pin kept, nothing added twice — when
+# the extension is `loaded` by this start (--load-extension) or already
+# installed in the profile (its extensions.settings entry: loaded once by hand,
+# as branded Chrome needs). Anything else about it leaves the pins as they are.
 browser_reset_session_prefs() {
-  local profile="$1"
+  local profile="$1" pin="${2:-}" pin_loaded="${3:-}"
   while [[ "$profile" == */ && "$profile" != / ]]; do profile="${profile%/}"; done
   if browser_profile_in_use "$profile"; then
     echo "a browser is running on $profile; its preferences are left to it"
@@ -103,10 +113,12 @@ browser_reset_session_prefs() {
     echo "python3 not found; $profile/Default/Preferences is left as it is"
     return 2
   fi
-  python3 - "$profile/Default/Preferences" <<'PY'
-import json, os, stat, sys, tempfile
+  python3 - "$profile/Default/Preferences" "$pin" "$pin_loaded" <<'PY'
+import json, os, re, stat, sys, tempfile
 
 path = sys.argv[1]
+pin = sys.argv[2] if len(sys.argv) > 2 and re.fullmatch(r"[a-p]{32}", sys.argv[2]) else ""
+pin_loaded = len(sys.argv) > 3 and sys.argv[3] == "loaded"
 # The new tab page on start (5; 1 is "continue where you left off"), no start
 # URLs of the profile's own, and the last exit a clean one.
 WANT = (
@@ -154,8 +166,33 @@ for section, key, value in WANT:
     if type(have) is not type(value) or have != value:
         block[key] = value
         changed.append(f"{section}.{key}")
+
+def installed_in(prefs_obj):
+    ext = prefs_obj.get("extensions") if isinstance(prefs_obj, dict) else None
+    settings = ext.get("settings") if isinstance(ext, dict) else None
+    return isinstance(settings, dict) and pin in settings
+
+notes = []
+if pin:
+    installed = installed_in(prefs)
+    if not installed and not pin_loaded:
+        # Chrome may keep an extension's record in the protected copy instead.
+        try:
+            with open(os.path.join(os.path.dirname(path), "Secure Preferences"), "rb") as f:
+                installed = installed_in(json.loads(f.read().decode("utf-8"), parse_constant=no_constants))
+        except (OSError, UnicodeDecodeError, ValueError):
+            pass
+    if pin_loaded or installed:
+        ext = prefs.setdefault("extensions", {})
+        pins = ext.get("pinned_extensions", []) if isinstance(ext, dict) else None
+        if not isinstance(pins, list):
+            # Not a shape to merge into: the session keys still land, the pins stay.
+            notes.append("extensions.pinned_extensions left as it is (not a list)")
+        elif pin not in pins:
+            ext["pinned_extensions"] = pins + [pin]
+            changed.append("extensions.pinned_extensions")
 if not changed:
-    print(f"{path} already starts clean")
+    print(f"{path} already starts clean" + "".join(f"; {n}" for n in notes))
     sys.exit(0)
 
 folder = os.path.dirname(path)
@@ -189,7 +226,7 @@ try:
         os.close(dirfd)
 except OSError:
     pass
-print(f"{path}: set {', '.join(changed)}")
+print(f"{path}: set {', '.join(changed)}" + "".join(f"; {n}" for n in notes))
 PY
 }
 
@@ -294,8 +331,8 @@ if [ "${BASH_SOURCE[0]}" = "$0" ]; then
   set -u
   case "${1:-}/${2:-}" in
     in-use/?*) browser_profile_in_use "$2" ;;
-    reset-prefs/?*) browser_reset_session_prefs "$2" ;;
+    reset-prefs/?*) browser_reset_session_prefs "$2" "${3:-}" "${4:-}" ;;
     reuse/?*) browser_reuse_running "$2" "${3:-}" "${4:-}" ;;
-    *) echo "usage: $0 in-use PROFILE | reset-prefs PROFILE | reuse PORT [URL [START]]" >&2; exit 64 ;;
+    *) echo "usage: $0 in-use PROFILE | reset-prefs PROFILE [EXT_ID [loaded]] | reuse PORT [URL [START]]" >&2; exit 64 ;;
   esac
 fi

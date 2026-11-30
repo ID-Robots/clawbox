@@ -100,23 +100,23 @@ describe("install-x64.sh on an arm64 workstation (DGX Spark)", () => {
     expect(runBash(`${fn}\nnode_dist_arch aarch64`).out.trim()).toBe("arm64");
   });
 
-  it("skips Google Chrome on arm64 without touching apt, like install.sh does", () => {
-    // Google ships Chrome for Linux on amd64 only: on arm64 the step would add
-    // an amd64-only apt source and fail the install it guards.
-    stub("uname", 'if [ "${1:-}" = "-m" ]; then echo aarch64; else /usr/bin/uname "$@"; fi');
+  it("asks Google's repository about Chrome instead of assuming amd64, and skips cleanly where it has no build", () => {
+    // Google now builds Chrome for arm64 as well (src/tests/unit/install-google-chrome.test.ts
+    // runs the whole step on both installers); a machine it has no build for
+    // is still a clean no-op that never touches apt.
+    stub("dpkg", 'if [ "${1:-}" = "--print-architecture" ]; then echo riscv64; fi');
     const calls = path.join(dir, "calls");
-    stub("curl", `echo "curl $*" >> "${calls}"; exit 1`);
+    stub("curl", `echo "curl $*" >> "${calls}"; printf 'Architectures: amd64 arm64\\n'`);
     stub("apt-get", `echo "apt-get $*" >> "${calls}"; exit 1`);
     const r = runBash([
       "google_chrome_installed() { return 1; }",
+      sliceFunction("google_chrome_repo_arches"),
       sliceFunction("step_google_chrome_install"),
       "step_google_chrome_install; echo rc=$?",
     ].join("\n"));
     expect(r.out).toContain("rc=0");
-    expect(r.out).toMatch(/amd64 only/);
-    let touched = "";
-    try { touched = readFileSync(calls, "utf8"); } catch { /* nothing was called */ }
-    expect(touched).toBe("");
+    expect(r.out).toContain("Google publishes no Linux build of Chrome for riscv64");
+    expect(readFileSync(calls, "utf8")).not.toContain("apt-get");
   });
 
   describe("llama.cpp is built for the GPU the host has", () => {

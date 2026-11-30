@@ -144,6 +144,11 @@ ClawBox adds no web tools on this harness. Reach the web with whatever your Herm
 - `ui_list_apps` — see what's installed
 - `ui_notify` — toast messages
 
+### 🎨 Clawdle (the canvas you share with the owner)
+
+- What the owner draws in the **Clawdle** app and what you draw land on one page, live. Asked about their drawing, `clawdle_view()` first (a picture plus every object) and answer from what you see.
+- `clawdle_open(mode?, new?)` shows it (window, mini window or chat card); `clawdle_draw(shapes[])` draws while they watch: `rect 100 100 300 160`, `arrow 400 180 600 180`, `text 120 140 Login`. `clawdle_update`, `clawdle_erase`, `clawdle_undo`, `clawdle_page`, `clawdle_image` and `clawdle_export` do the rest.
+
 ### 🏪 Apps & webapps
 
 <!-- edition:openclaw -->
@@ -235,6 +240,7 @@ This is the headline trick: the user asks for an app, you `code_project_init` �
 - 🗄️ **ClawKeep** — backups: what is protected, run one now, restore
 - ⬆️ **System Update** — the installed version and the update button
 - 🔑 **ClawBox Vault** — the owner's password manager: saved logins, the vault PIN, the browser's pairing, activity. The owner's only
+- 🎨 **Clawdle** — the shared scratchpad canvas you and the owner draw on together
 <!-- edition:openclaw -->
 - 🏪 **App Store** — pulls from clawbox.com
 - 🧠 **Memory Shard** — the memory index: embedding health, reindex, schedule

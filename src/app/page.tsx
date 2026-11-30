@@ -9,7 +9,7 @@ import { useClawkeepShieldStatus } from "@/hooks/useClawkeepShieldStatus";
 import { attachWebappKvBridge } from "@/lib/webapp-kv-bridge";
 import TierUpgradeCelebration from "@/components/TierUpgradeCelebration";
 import WhatsNewCard from "@/components/WhatsNewCard";
-import { OPEN_APP_EVENT, FIX_ERROR_EVENT, CHAT_MESSAGE_EVENT, OPEN_CHAT_EVENT, notifyCodingRunStarted, handoffCodingRun, type OpenAppDetail, notifyCodingTeamChanged, handoffCodingTeam, openNewAppCard, dispatchOpenApp } from "@/lib/ui-events";
+import { OPEN_APP_EVENT, FIX_ERROR_EVENT, CHAT_MESSAGE_EVENT, OPEN_CHAT_EVENT, CHAT_ATTACH_EVENT,notifyCodingRunStarted, handoffCodingRun, type OpenAppDetail, notifyCodingTeamChanged, handoffCodingTeam, openNewAppCard, dispatchOpenApp } from "@/lib/ui-events";
 import { toastDetailForNotice } from "@/lib/notify-action";
 import { noteBoxClock } from "@/lib/box-clock";
 import { useAutoHide } from "@/lib/use-auto-hide";
@@ -55,7 +55,7 @@ import { KIOSK_PAGES_APP_ID, kioskPageTabs, openInKiosk, useKioskTabs } from "@/
 import { useKioskBarInset } from "@/lib/kiosk-bar-inset";
 import { mainInsets, mainScreen } from "@/lib/desktop-screens";
 import { useDeskScreens } from "@/lib/use-desk-screens";
-import { DESKTOP_CHROME_APP_ID, openDesktopChrome, useDesktopChrome } from "@/lib/desktop-chrome-client";
+import { DESKTOP_CHROME_APP_ID, onBoxScreen, openDesktopChrome, useDesktopChrome } from "@/lib/desktop-chrome-client";
 import { useMonitorLayoutSync } from "@/lib/use-monitor-layout";
 import MonitorIdentifyOverlay from "@/components/MonitorIdentifyOverlay";
 import { OWNER_ONLY_NOTICE, ownerOnlyAppIds } from "@/lib/non-owner-scope";
@@ -125,6 +125,7 @@ const ClawKeepApp = dynamic(() => import("@/components/ClawKeepApp"), { ssr: fal
 const MemoryShardApp = dynamic(() => import("@/components/MemoryShardApp"), { ssr: false, loading: WindowLoading });
 const PrimeRadiantApp = dynamic(() => import("@/components/PrimeRadiantApp"), { ssr: false, loading: WindowLoading });
 const ScreenshotApp = dynamic(() => import("@/components/ScreenshotApp"), { ssr: false, loading: WindowLoading });
+const ClawdleApp = dynamic(() => import("@/components/ClawdleApp"), { ssr: false, loading: WindowLoading });
 const SystemUpdateApp = dynamic(() => import("@/components/SystemUpdateApp"), { ssr: false, loading: WindowLoading });
 const VaultApp = dynamic(() => import("@/components/VaultApp"), { ssr: false, loading: WindowLoading });
 const TerminalTabs = dynamic(() => import("@/components/TerminalTabs"), { ssr: false, loading: WindowLoading });
@@ -182,6 +183,18 @@ const DEFAULT_DESKTOP_APPS = BUILT_IN_APP_IDS.filter(id => !OFF_DESKTOP_BY_DEFAU
 // where both icons had survived the upgrade to v4.0.0.
 const DESKTOP_APPS_SHED_BY_VERSION: Record<number, readonly string[]> = {
   1: ["system_update", "vnc"],
+  // Nothing shed: the version that offers Google Chrome again (below).
+  2: [],
+};
+
+// Built-ins offered AGAIN, once, at a shed version: a box that counted them as
+// offered while it could not show them gets them on its grid after all
+// (`reoffer` in src/lib/desktop-app-merge.ts). Google Chrome (TASK-2896) was
+// hidden on every desktop but the ClawBox Desktop session's own screen, and a
+// list saved before 4.3 counted it as offered on its first 4.3 load, so on
+// those boxes it never reached the grid. Removed after this, it stays removed.
+const DESKTOP_APPS_REOFFER_BY_VERSION: Record<number, readonly string[]> = {
+  2: ["chrome"],
 };
 
 /** The newest shed a box can have applied — the highest key above. */
@@ -499,6 +512,9 @@ interface WindowActions {
 /** Store windows without the list (never drawn: the desktop hands every Store window its own). */
 const NO_APP_IDS: string[] = [];
 
+/** Clawdle's mini mode: a small floating window on the same canvas. */
+const CLAWDLE_MINI_SIZE = { width: 420, height: 340 };
+
 interface WindowContentProps {
   app: AppDef;
   meta?: Record<string, string>;
@@ -588,6 +604,10 @@ const WindowContent = memo(function WindowContent({ app, meta, windowId, termina
       return <VNCApp />;
     case "screenshot":
       return <ScreenshotApp />;
+    case "clawdle":
+      // `meta` names the canvas (`canvasId`) and `mode: "mini"` the small
+      // live view, whose expand control closes it for a full window.
+      return <ClawdleApp meta={meta} onClose={() => actions.close(windowId)} />;
     case "webapp": {
       let webappSrc = "about:blank";
       try { const u = new URL(app.url || "", window.location.origin); if (["http:", "https:"].includes(u.protocol)) webappSrc = u.href; } catch {}
@@ -678,6 +698,9 @@ const DesktopWindow = memo(function DesktopWindow({ win, app, title, isActive, r
   const onModeChange = useCallback((mode: WindowMode) => actions.mode(id, mode), [actions, id]);
   const icon = useMemo(() => <WindowIcon app={app} />, [app]);
   const { x, y, width, height, meta, terminal } = win;
+  // Clawdle's mini mode is a small window of its own size, remembered apart
+  // from the full window's (ChromeWindow keeps a size per `appId`).
+  const clawdleMini = app.type === "clawdle" && meta?.mode === "mini";
   const initialPosition = useMemo(() => (x !== undefined && y !== undefined ? { x, y } : undefined), [x, y]);
   const initialSize = useMemo(() => (width !== undefined && height !== undefined ? { width, height } : undefined), [width, height]);
   const content = useMemo(
@@ -698,9 +721,9 @@ const DesktopWindow = memo(function DesktopWindow({ win, app, title, isActive, r
     <ChromeWindow
       title={title}
       icon={icon}
-      appId={win.appId}
-      defaultWidth={app.defaultWidth}
-      defaultHeight={app.defaultHeight}
+      appId={clawdleMini ? `${win.appId}-mini` : win.appId}
+      defaultWidth={clawdleMini ? CLAWDLE_MINI_SIZE.width : app.defaultWidth}
+      defaultHeight={clawdleMini ? CLAWDLE_MINI_SIZE.height : app.defaultHeight}
       initialPosition={initialPosition}
       initialSize={initialSize}
       isActive={isActive}
@@ -813,10 +836,18 @@ function ChromeDesktopInner() {
   // options): off, the keys are left alone and the list is never asked for.
   const linkedBoxes = useLinkedBoxesFlag(boxApis && settledSessionUser?.isOwner !== false);
   const boxSwitcher = useBoxSwitcher(linkedBoxes === true);
-  // The ClawBox Desktop session's own screen: the Google Chrome icon
-  // (src/lib/desktop-chrome-client.ts) — `missing` when the box has no Chrome
-  // to start, and a click then says how to install it. Hidden elsewhere.
+  // The Google Chrome icon (src/lib/desktop-chrome-client.ts). On the ClawBox
+  // Desktop session's own screen a native window — `missing` when the box has
+  // no Chrome to start, and a click then says how to install it. Everywhere
+  // else (`link`) a plain link to Google in a new tab. Hidden while a page
+  // loaded from the box waits for the server's answer — for good where it may
+  // not ask (a member of staff, whose desktop has no Chrome app anyway).
   const desktopChrome = useDesktopChrome(boxApis);
+  // Read by the notice-ring poll, whose handler outlives a render.
+  const desktopChromeRef = useRef(desktopChrome);
+  useLayoutEffect(() => {
+    desktopChromeRef.current = desktopChrome;
+  }, [desktopChrome]);
   // A stable callback on its own, so the shelf's click handler can depend on
   // it rather than on the whole `kiosk` object, a new one every render.
   const activateKioskTab = kiosk.activate;
@@ -1139,6 +1170,7 @@ function ChromeDesktopInner() {
           builtIns: BUILT_IN_APP_IDS,
           defaults: DEFAULT_DESKTOP_APPS,
           shed: shedNeeded.current,
+          reoffer: new Set(Object.entries(DESKTOP_APPS_REOFFER_BY_VERSION).filter(([version]) => Number(version) > shedFrom).flatMap(([, ids]) => ids)),
         });
         knownApps.current = merged.known;
         if (merged.apps) setDesktopApps(merged.apps);
@@ -1568,6 +1600,13 @@ function ChromeDesktopInner() {
       window.removeEventListener(OPEN_CHAT_EVENT, handler);
     };
   }, []);
+  // Clawdle's Ask in chat: the popup opens ON TOP of the window the picture
+  // came from (an open chat stayed behind it), and ChatPopup attaches it, unsent.
+  useEffect(() => {
+    const handler = () => { setChatOpen(true); raiseChat(); };
+    window.addEventListener(CHAT_ATTACH_EVENT, handler);
+    return () => window.removeEventListener(CHAT_ATTACH_EVENT, handler);
+  }, [raiseChat]);
 
   // Chat-first on a phone and in the installed home-screen app: the page lands
   // in the chat, with the desktop one tap behind it (the chat's Desktop button,
@@ -2489,7 +2528,8 @@ function ChromeDesktopInner() {
 
     if (app.type === "chrome") {
       // A native window on the screen, not a desktop window — or, on a box
-      // with no Chrome to start, a toast that says how to install one.
+      // with no Chrome to start, a toast that says how to install one. Off the
+      // session's screen (`link`) Google in a new tab, not a native launch.
       void openDesktopChrome({
         state: desktopChrome,
         onMissing: () => window.dispatchEvent(new CustomEvent(TOAST_EVENT, { detail: { message: t("desktop.chromeNotInstalled") } })),
@@ -2507,16 +2547,22 @@ function ChromeDesktopInner() {
       return;
     }
 
+    // Clawdle: a full window and a mini one are two windows, and one asked to
+    // show a canvas moves to it (Screenshot's Edit, the agent's open).
+    const isClawdle = app.type === "clawdle";
+    const retarget = isClawdle && Object.keys(windowMeta).length ? { meta: windowMeta } : {};
+
     if (!forceNew) {
       // Check if app is already open
-      const existingWindow = openWindows.find((w) => w.appId === appId);
+      const existingWindow = openWindows.find((w) => w.appId === appId
+        && (!isClawdle || (w.meta?.mode === "mini") === (windowMeta.mode === "mini")));
       if (existingWindow) {
         // If minimized, restore it; otherwise bring to front
         if (existingWindow.minimized) {
           setOpenWindows((prev) =>
             prev.map((w) =>
               w.id === existingWindow.id
-                ? { ...w, minimized: false, zIndex: nextZIndex, ...maxNonce }
+                ? { ...w, minimized: false, zIndex: nextZIndex, ...maxNonce, ...retarget }
                 : w
             )
           );
@@ -2525,7 +2571,7 @@ function ChromeDesktopInner() {
           // Bring to front
           setOpenWindows((prev) =>
             prev.map((w) =>
-              w.id === existingWindow.id ? { ...w, zIndex: nextZIndex, ...maxNonce } : w
+              w.id === existingWindow.id ? { ...w, zIndex: nextZIndex, ...maxNonce, ...retarget } : w
             )
           );
           setNextZIndex((z) => z + 1);
@@ -2747,6 +2793,9 @@ function ChromeDesktopInner() {
     let seen = new Set<string>();
     const handle = (action: Record<string, unknown>) => {
       if (action.type === "open_app" && typeof action.appId === "string") {
+        // The agent's Google Chrome is the session screen's native window;
+        // off that screen, or where the icon is only a link, not one for a poll to pop up.
+        if (action.appId === DESKTOP_CHROME_APP_ID && (!onBoxScreen() || desktopChromeRef.current === "link")) return;
         // `ui_open_app coding` may name WHERE in the app to land — a run, a
         // team or a project (mcp/tools/desktop.ts). The run and the team go
         // through the same hand-offs the chat cards use, so a cold open and an
@@ -2757,6 +2806,11 @@ function ChromeDesktopInner() {
           if (typeof target.runId === "string" && target.runId) { handoffCodingRun(target.runId); meta.runId = target.runId; }
           else if (typeof target.teamId === "string" && target.teamId) { handoffCodingTeam(target.teamId); meta.teamId = target.teamId; }
           else if (typeof target.projectId === "string" && target.projectId) meta.projectId = target.projectId;
+          // `clawdle_open` (TASK-2881): which canvas, in a window or the mini mode.
+          if (action.appId === "clawdle") {
+            if (typeof target.canvasId === "string" && target.canvasId) meta.canvasId = target.canvasId;
+            if (target.mode === "mini") meta.mode = "mini";
+          }
         }
         openAppRef.current(action.appId, false, Object.keys(meta).length ? meta : undefined);
       } else if (action.type === "open_card" && action.card === "new_app") {

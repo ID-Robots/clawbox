@@ -145,7 +145,7 @@ export function registerDesktopTools(reg: Registrar, ctx: McpContext): void {
 
   reg.tool(
     "ui_open_app",
-    `Open a window on the ClawBox desktop for the user to see or use. Built-in apps: ${appLine}. For an app the user installed or you built, pass "installed-<id>" (ids from ui_list_apps). To browse the web, use browser_open, not the "browser" app.`,
+    `Open a window on the ClawBox desktop for the user. Built-in apps: ${appLine}. For an app the user installed or you built, pass "installed-<id>" (ids from ui_list_apps). To browse the web, use browser_open, not the "browser" app.`,
     {
       app_id: zText(80, "A built-in app id, or \"installed-<id>\" for an installed app."),
       run_id: zOptText(40, "With app_id \"coding\": open this coding run's page (an id like \"run-k3x9q2ab\")."),
@@ -223,7 +223,7 @@ export function registerDesktopTools(reg: Registrar, ctx: McpContext): void {
           );
       }
       // Google Chrome opens only on the ClawBox Desktop session's screen; off it
-      // the desktop has no icon and ignores the action, so say so instead.
+      // the desktop's icon is only a link and it ignores the action, so say so instead.
       if (apps.find((a) => a.id === app_id)?.desktopSession && !(await desktopChromeAvailable())) {
         throw new ToolError(
           "NOT_SUPPORTED_HERE",

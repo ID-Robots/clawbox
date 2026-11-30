@@ -5,6 +5,7 @@ import { useT } from "@/lib/i18n";
 import { browserErrorText, saveBrowserSetup, type BrowserAction } from "@/lib/browser-actions";
 import StatusMessage from "./StatusMessage";
 import VncResolutionSetting from "./VncResolutionSetting";
+import BrowserPickers from "./BrowserPickers";
 import { BTN_DANGER, BTN_PRIMARY, BTN_SECONDARY, CARD, FIELD } from "./coding-agent-ui";
 
 /**
@@ -215,6 +216,11 @@ export default function BrowserSettingsPanel({
           </p>
         )}
       </div>
+
+      {/* ── Which browser and session open on the screen (owner's pick). ──
+          Listed again when the Chromium above changes (an install), so its
+          default row is never the one from before. */}
+      <BrowserPickers reloadKey={`${chromium?.installed ?? ""}|${chromium?.path ?? ""}`} onChanged={onChanged} />
 
       {/* ── The link to the agent: a switch on OpenClaw, permanent on Hermes. ── */}
       <div className={CARD}>

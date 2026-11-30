@@ -52,7 +52,7 @@ mode for a ClawBox that serves a company's staff. Local AI can run on an AI engi
 network, such as a ClawBox Workstation, the box checks for updates every week and can tell you on
 Telegram, and the chat reads Word, Excel and PowerPoint files. Three changes happen on the way to
 4.4 and are listed under [Before you update to 4.4](#before-you-update-to-44): the OpenClaw
-2026.11.5 move, check-ins as an automation job, and one ClawBox AI model. After updating, the
+move (2026.11.5 in 4.4.0, 2026.11.12 from 4.4.1), check-ins as an automation job, and one ClawBox AI model. After updating, the
 desktop shows a **What's new in 4.4** card. Choose **Got it** to hide it on all your browsers.
 
 ### ClawBox Vault, passwords built in
@@ -106,7 +106,7 @@ password-protected file is turned away with a note that says why.
 
 ### Smaller things
 
-- OpenClaw is updated to 2026.11.5 and Hermes Agent to v0.23.3.
+- OpenClaw is updated to 2026.11.12 (4.4.1; 4.4.0 shipped 2026.11.5) and Hermes Agent to v0.23.3.
 - A Coding Agent folder project can list several git repositories; a run opens one pull request
   per repository it changed.
 - The Coding Agent can use Claude Fable 5.2, Sonnet 5.5 and Haiku 5.5.
@@ -144,6 +144,9 @@ password-protected file is turned away with a note that says why.
   2026.11.5 and the assistant's data to the newer format 2026.11.5 uses. After the update an older
   OpenClaw core cannot open the data any more, so the box cannot go back to 4.3 or an earlier
   release.
+- **4.4.1 moves OpenClaw once more, and that move is one-way too.** 4.4.1 moves OpenClaw from
+  2026.11.5 to 2026.11.12 and the assistant's data to the newer format 2026.11.12 uses, so a box
+  on 4.4.1 cannot go back to 4.4.0. A box updating from 4.3 goes straight to 2026.11.12.
 - **On OpenClaw, check-ins become an automation job.** OpenClaw 2026.11.5 runs the assistant's
   periodic check-in as an ordinary automation job. The update converts the check-in the box had,
   on or off as you had it, and **Unprompted check-ins** in **Settings → Harness** switches that
@@ -307,7 +310,8 @@ See [Multiple Anthropic Accounts](/guides/anthropic-accounts).
 - In the Terminal, Ctrl+V pastes a picture into Claude Code as an attachment.
 - On a laptop, the tray shows the battery level beside the clock.
 - On the ClawBox desktop session, a **Google Chrome** icon opens your own Chrome as a window
-  on the box's screen.
+  on the box's screen. Every other desktop, such as the desktop opened on your laptop or phone,
+  shows the same icon as a link that opens Google in a new browser tab.
 - Pressing Stop in the chat leaves a grey "Stopped." line under the reply.
 - On Hermes, documents attached in the chat reach the assistant.
 - When ClawKeep refuses a backup, it says why, with the sizes involved.
