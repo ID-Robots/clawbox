@@ -705,6 +705,7 @@ const table: Record<string, string> = {
   "chat.voice.secureNotice.off": "Spraakinvoer werkt via een beveiligd (HTTPS-)adres. Zet externe toegang aan in Instellingen → {settings} en open deze pagina daar.",
   "chat.voice.secureNotice.openSettings": "{settings} openen",
   "chat.voice.secureNotice.ready": "Spraakinvoer werkt via een beveiligd (HTTPS-)adres, en de externe toegang van deze ClawBox heeft er een. Open deze pagina daar om te praten.",
+  "chat.voice.secureNotice.staff": "Spraakinvoer werkt via een beveiligd (HTTPS-)adres. Vraag de eigenaar van deze ClawBox om de link voor externe toegang.",
   "chat.voice.stop": "Opname stoppen",
   "chat.voice.tooShort": "Te kort om te versturen — houd {key} ingedrukt terwijl je praat.",
   "chat.voice.transcribing": "Je opname wordt omgezet in tekst…",

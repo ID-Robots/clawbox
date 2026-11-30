@@ -705,6 +705,7 @@ const table: Record<string, string> = {
   "chat.voice.secureNotice.off": "音声入力は安全な (HTTPS) アドレスで使えます。設定 → {settings} でリモートアクセスをオンにしてから、そこでこのページを開いてください。",
   "chat.voice.secureNotice.openSettings": "{settings} を開く",
   "chat.voice.secureNotice.ready": "音声入力は安全な (HTTPS) アドレスで使えます。この ClawBox のリモートアクセスがそのアドレスです。そこでこのページを開いて話しかけてください。",
+  "chat.voice.secureNotice.staff": "音声入力は安全な (HTTPS) アドレスで使えます。この ClawBox のオーナーにリモートアクセスのリンクを尋ねてください。",
   "chat.voice.stop": "録音を停止",
   "chat.voice.tooShort": "短すぎるため送信しませんでした — 話している間は {key} を押し続けてください。",
   "chat.voice.transcribing": "録音をテキストに変換しています…",

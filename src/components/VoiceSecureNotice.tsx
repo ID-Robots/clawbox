@@ -25,23 +25,30 @@ export default function VoiceSecureNotice({
   navigate = (url: string) => { window.location.assign(url); },
 }: {
   onDismiss: () => void;
-  /** Opens Settings → Remote Control. */
-  onOpenRemoteAccess: () => void;
+  /**
+   * Opens Settings → Remote Control. Absent for a member of staff, who has no
+   * such page and may not read Remote Access either: the line then points
+   * them to the owner instead (TASK-2826).
+   */
+  onOpenRemoteAccess?: () => void;
   /** Injection point for tests; production always navigates the page. */
   navigate?: (url: string) => void;
 }) {
   const { t } = useT();
   const [destination, setDestination] = useState<TunnelDestination | null>(null);
 
+  const staff = !onOpenRemoteAccess;
   useEffect(() => {
+    if (staff) return;
     let alive = true;
     fetchTunnelDestination().then((d) => { if (alive) setDestination(d); });
     return () => { alive = false; };
-  }, []);
+  }, [staff]);
 
   const settings = t("remoteControl.title");
   const text =
-    destination === null ? t("chat.voice.secureNotice.checking")
+    staff ? t("chat.voice.secureNotice.staff")
+    : destination === null ? t("chat.voice.secureNotice.checking")
     : destination.kind === "ready" ? t("chat.voice.secureNotice.ready")
     : destination.kind === "off" ? t("chat.voice.secureNotice.off", { settings })
     : t("chat.voice.secureNotice.failed", { settings });
@@ -53,7 +60,7 @@ export default function VoiceSecureNotice({
   return (
     <div
       data-testid="voice-secure-notice"
-      data-tunnel={destination?.kind ?? "checking"}
+      data-tunnel={staff ? "staff" : destination?.kind ?? "checking"}
       role="note"
       style={{
         padding: "6px 14px", display: "flex", alignItems: "center", gap: 8,
