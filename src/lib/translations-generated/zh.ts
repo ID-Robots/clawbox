@@ -705,6 +705,7 @@ const table: Record<string, string> = {
   "chat.voice.secureNotice.off": "语音输入需通过安全 (HTTPS) 地址使用。请在设置 → {settings} 中开启远程访问，然后在那里打开此页面。",
   "chat.voice.secureNotice.openSettings": "打开{settings}",
   "chat.voice.secureNotice.ready": "语音输入需通过安全 (HTTPS) 地址使用，这台 ClawBox 的远程访问正好提供。在那里打开此页面即可说话。",
+  "chat.voice.secureNotice.staff": "语音输入需通过安全 (HTTPS) 地址使用。请向这台 ClawBox 的所有者索取远程访问链接。",
   "chat.voice.stop": "停止录音",
   "chat.voice.tooShort": "时间太短，未发送 — 说话时请按住 {key}。",
   "chat.voice.transcribing": "正在将录音转换为文字…",

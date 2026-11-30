@@ -510,6 +510,7 @@ export const desktopTranslations: Record<Locale, Record<string, string>> = {
     // address rather than a fault, with the one remedy that works.
     "chat.voice.secureNotice.checking": "Voice input works over a secure (HTTPS) address. Checking this ClawBox's Remote Access…",
     "chat.voice.secureNotice.ready": "Voice input works over a secure (HTTPS) address, and this ClawBox's Remote Access has one. Open this page there to talk.",
+    "chat.voice.secureNotice.staff": "Voice input works over a secure (HTTPS) address. Ask the owner of this ClawBox for its Remote Access link.",
     "chat.voice.secureNotice.off": "Voice input works over a secure (HTTPS) address. Turn on Remote Access in Settings → {settings}, then open this page there.",
     "chat.voice.secureNotice.failed": "Voice input works over a secure (HTTPS) address. Remote Access could not be checked — see Settings → {settings}.",
     "chat.voice.secureNotice.openSettings": "Open {settings}",

@@ -32,6 +32,7 @@ import {
   externalEngineView,
   openclawExternalProviderDefinition,
   probeExternalEngine,
+  probeExternalEngineKey,
   probeExternalEngineReasoning,
   readExternalEngineKey,
   readExternalEngineKeyWrittenAt,
@@ -337,6 +338,58 @@ describe("probeExternalEngine", () => {
       const r = await probeExternalEngine({ ...opts, apiKey: null, fetchImpl: vi.fn(async () => res) as unknown as typeof fetch });
       expect(r).toMatchObject({ ok: false, code: "bad_response" });
     }
+  });
+});
+
+describe("probeExternalEngineKey (TASK-2827)", () => {
+  const opts = { baseUrl: "http://192.0.2.10:8000/v1", modelId: "gemma-4-e2b" };
+  const answer = (status: number) => vi.fn(async () => new Response(JSON.stringify({ error: { code: status } }), { status }));
+
+  it("asks one one-token chat request with the key as a bearer and no redirects", async () => {
+    const fetchImpl = answer(200);
+    expect(await probeExternalEngineKey({ ...opts, apiKey: KEY, fetchImpl: fetchImpl as unknown as typeof fetch })).toBeNull();
+    const [url, init] = fetchImpl.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe("http://192.0.2.10:8000/v1/chat/completions");
+    expect(init.method).toBe("POST");
+    expect(init.redirect).toBe("manual");
+    expect((init.headers as Record<string, string>).Authorization).toBe(`Bearer ${KEY}`);
+    expect(JSON.parse(String(init.body))).toMatchObject({ model: "gemma-4-e2b", max_tokens: 1, stream: false });
+  });
+
+  it("a 401 or 403 is the key refused, said without the key", async () => {
+    for (const status of [401, 403]) {
+      const r = await probeExternalEngineKey({ ...opts, apiKey: KEY, fetchImpl: answer(status) as unknown as typeof fetch });
+      expect(r).toMatchObject({ ok: false, code: "unauthorized", status });
+      expect(JSON.stringify(r)).not.toContain(KEY);
+    }
+  });
+
+  it("sends no bearer without a key, and leaves anything but a refusal to the model list", async () => {
+    const fetchImpl = answer(400);
+    expect(await probeExternalEngineKey({ ...opts, apiKey: null, fetchImpl: fetchImpl as unknown as typeof fetch })).toBeNull();
+    expect((fetchImpl.mock.calls[0] as unknown as [string, RequestInit])[1].headers).not.toHaveProperty("Authorization");
+    for (const status of [404, 429, 500, 302]) {
+      expect(await probeExternalEngineKey({ ...opts, apiKey: KEY, fetchImpl: answer(status) as unknown as typeof fetch })).toBeNull();
+    }
+    const timeout = Object.assign(new Error("timed out"), { name: "TimeoutError" });
+    expect(await probeExternalEngineKey({ ...opts, apiKey: KEY, fetchImpl: vi.fn(async () => { throw timeout; }) as unknown as typeof fetch })).toBeNull();
+  });
+
+  it("gives up within its deadline when the name lookup stalls, and sends nothing late", async () => {
+    const fetchImpl = vi.fn();
+    const lookupImpl = vi.fn(() => new Promise<{ address: string }[]>(() => {}));
+    const started = Date.now();
+    const r = await probeExternalEngineKey({ ...opts, baseUrl: "http://engine.example.test:8000/v1", apiKey: KEY, timeoutMs: 50, fetchImpl: fetchImpl as unknown as typeof fetch, lookupImpl });
+    expect(r).toBeNull();
+    expect(Date.now() - started).toBeLessThan(2_000);
+    expect(lookupImpl).toHaveBeenCalled();
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it("never asks an address an engine can never be", async () => {
+    const fetchImpl = vi.fn();
+    expect(await probeExternalEngineKey({ ...opts, baseUrl: "http://169.254.169.254/v1", apiKey: KEY, fetchImpl: fetchImpl as unknown as typeof fetch })).toBeNull();
+    expect(fetchImpl).not.toHaveBeenCalled();
   });
 });
 

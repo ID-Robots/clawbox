@@ -111,7 +111,10 @@ export function createApp(deps: AppDeps) {
   // ---- guards -------------------------------------------------------------
 
   function requireUi(ctx: Ctx): void {
-    if (!auth.checkSession(bearer(ctx.req))) throw new HttpError(401, "vault is locked: unlock with the PIN");
+    // A reload the app's own watch made (`watch=1`, TASK-2825) is not use: it
+    // must not keep an unattended vault from locking itself.
+    const touch = ctx.url.searchParams.get("watch") !== "1";
+    if (!auth.checkSession(bearer(ctx.req), touch)) throw new HttpError(401, "vault is locked: unlock with the PIN");
   }
 
   function requireExt(ctx: Ctx, { unlocked = true } = {}): void {
@@ -259,7 +262,7 @@ export function createApp(deps: AppDeps) {
     }
     if (m === "GET" && path === "/api/ui/status") {
       const store = deps.setup ? await deps.setup.ensure() : { ready: true };
-      return json(200, { pinSet: auth.pinSet(), unlocked: auth.checkSession(bearer(req)), cards: config.cards, store });
+      return json(200, { pinSet: auth.pinSet(), unlocked: auth.checkSession(bearer(req)), cards: config.cards, store, entriesRevision: catalog.revision });
     }
     if (m === "POST" && path === "/api/ui/setup") {
       if (auth.pinSet()) throw new HttpError(409, "PIN is already set");

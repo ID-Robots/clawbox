@@ -473,6 +473,57 @@ export async function probeExternalEngine(options: {
   return { ok: true, models: models.slice(0, PROBE_MAX_MODELS), latencyMs: Date.now() - started };
 }
 
+// ── The key check (TASK-2827) ───────────────────────────────────────────────
+
+/**
+ * Does the engine take the key? A model list proves nothing about it on an
+ * engine that lists its models without one (llama.cpp's server does), so Test
+ * also sends one `POST {base}/chat/completions` with a one-token cap once the
+ * list has passed. A 401 or 403 is the key refused, answered like the list's
+ * own refusal; any other answer, a timeout or a network error leaves the
+ * verdict to the list (null). Same address rules, no redirects, the key only
+ * as a bearer, and nothing of the answer is read.
+ */
+export async function probeExternalEngineKey(options: {
+  baseUrl: string;
+  apiKey: string | null;
+  modelId: string;
+  timeoutMs?: number;
+  fetchImpl?: typeof fetch;
+  lookupImpl?: LookupFn;
+}): Promise<Extract<ProbeResult, { ok: false }> | null> {
+  const doFetch = options.fetchImpl ?? fetch;
+  // One deadline for the name lookup and the request: a lookup that stalls
+  // must not hold Test past it, and nothing is sent once it has passed.
+  const deadline = AbortSignal.timeout(options.timeoutMs ?? PROBE_TIMEOUT_MS);
+  const expired = new Promise<"expired">((resolve) => deadline.addEventListener("abort", () => resolve("expired"), { once: true }));
+  const refused = await Promise.race([hostRefusal(options.baseUrl, options.lookupImpl ?? defaultLookup), expired]);
+  if (refused || deadline.aborted) return null;
+  const headers: Record<string, string> = { Accept: "application/json", "Content-Type": "application/json" };
+  if (options.apiKey && options.apiKey !== NO_KEY_PLACEHOLDER) headers.Authorization = `Bearer ${options.apiKey}`;
+  let res: Response;
+  try {
+    res = await doFetch(`${options.baseUrl}/chat/completions`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ model: options.modelId, messages: [{ role: "user", content: "Hi" }], max_tokens: 1, stream: false }),
+      redirect: "manual",
+      cache: "no-store",
+      signal: deadline,
+    });
+  } catch {
+    return null;
+  }
+  await res.body?.cancel().catch(() => {});
+  if (res.status !== 401 && res.status !== 403) return null;
+  return {
+    ok: false,
+    code: "unauthorized",
+    status: res.status,
+    error: `The engine lists its models but refused the API key for a chat request (HTTP ${res.status}). Check the key, or leave it empty if the engine needs none.`,
+  };
+}
+
 // ── The reasoning probe (TASK-2497) ─────────────────────────────────────────
 
 /** A tiny completion: the reasoning answer arrives first, so a small cap still shows it. */

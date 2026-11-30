@@ -74,7 +74,7 @@ import {
   type EmailGesture,
 } from '@/lib/chat-email-batch'
 import { installPendingRefresh } from '@/lib/email-pending-refresh'
-import { chatFailureNote, describeChatFailure, describeFallbackReply, describeImageFailure, EMPTY_RUN_TEXT, isUnacknowledgedTurn, UNACKNOWLEDGED_TURN_TEXT } from '@/lib/chat-error-text'
+import { chatFailureNote, describeChatFailure, describeFallbackReply, describeImageFailure, EMPTY_RUN_TEXT, isUnacknowledgedTurn, UNACKNOWLEDGED_TURN_TEXT, userChatLimitSentence } from '@/lib/chat-error-text'
 import {
   SESSION_EXPIRED_CHAT_MESSAGE,
   SESSION_EXPIRED_EVENT,
@@ -6564,7 +6564,17 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, onOpen
         setMessages(prev => [...prev, stoppedMarker()])
         return
       }
-      setMessages(prev => [...prev, { role: 'system', text: failure, timestamp: Date.now() }])
+      // The box's own chat-limit refusal is answered before the turn is
+      // recorded anywhere, so no history read brings it back. Tagged with its
+      // run, the read a harness without a live connection repeats every few
+      // seconds carries it (`keepFailureNotes`) instead of dropping it, which
+      // on Hermes took the notice off screen at once (TASK-2826).
+      setMessages(prev => [...prev, {
+        role: 'system',
+        text: failure,
+        timestamp: Date.now(),
+        ...(userChatLimitSentence(failure) ? { failedRun: idempotencyKey } : {}),
+      }])
       // The gateway never acknowledged the turn: the conversation is busy
       // behind something else on the box (TASK-1158 — held for 40 minutes on a
       // real one). The sentence above says so; the same two choices a failed
@@ -9430,7 +9440,8 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, onOpen
       {isOpen && caps.canTranscribe && captureAvailability === 'insecure' && !secureNoticeDismissed && voice.state === 'idle' && (
         <VoiceSecureNotice
           onDismiss={dismissSecureNotice}
-          onOpenRemoteAccess={() => openFromChat(() => dispatchOpenSettingsSection('remote'))}
+          // A member of staff has no Settings → Remote Control (TASK-2826).
+          onOpenRemoteAccess={orgMember ? undefined : () => openFromChat(() => dispatchOpenSettingsSection('remote'))}
         />
       )}
       {voice.state !== 'idle' && (

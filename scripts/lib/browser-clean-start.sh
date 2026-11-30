@@ -13,7 +13,8 @@
 #      tab page instead of the last session, and to remember a clean exit
 #      (browser_reset_session_prefs). Only those four keys change — and, when
 #      the launcher names an extension (ClawBox Vault's), its id joins
-#      extensions.pinned_extensions so its icon sits on the toolbar; the file is
+#      extensions.pinned_extensions so its icon sits on the toolbar and Chrome's
+#      own password saving and leak warning are turned off; the file is
 #      parsed and written whole, atomically, and never while a browser is on
 #      the profile (that browser would write its own copy back over it).
 #      Cookies, sign-ins and everything else in the profile are not touched.
@@ -93,7 +94,8 @@ browser_profile_in_use() {
 
 # browser_reset_session_prefs PROFILE [EXT_ID [loaded]] — step 1. Prints one
 # line saying what it did. Exit 0 when the profile now starts clean (or has no
-# preferences yet, so there is no session to restore), 1 when a browser is
+# preferences yet, so there is no session to restore — unless this start loads
+# the extension, when the file is made for the settings below), 1 when a browser is
 # running on it and it was left alone, 2 when the file could not be read or
 # written as JSON.
 #
@@ -102,6 +104,9 @@ browser_profile_in_use() {
 # the extension is `loaded` by this start (--load-extension) or already
 # installed in the profile (its extensions.settings entry: loaded once by hand,
 # as branded Chrome needs). Anything else about it leaves the pins as they are.
+# The same two cases turn off Chrome's own "Save password?" offer
+# (credentials_enable_service) and its leaked-password warning
+# (profile.password_manager_leak_detection): the vault saves and fills there.
 browser_reset_session_prefs() {
   local profile="$1" pin="${2:-}" pin_loaded="${3:-}"
   while [[ "$profile" == */ && "$profile" != / ]]; do profile="${profile%/}"; done
@@ -138,23 +143,29 @@ def no_constants(name):
 try:
     st = os.lstat(path)
 except FileNotFoundError:
-    print(f"{path} does not exist yet: a fresh profile has no session to restore")
-    sys.exit(0)
+    if not (pin and pin_loaded):
+        print(f"{path} does not exist yet: a fresh profile has no session to restore")
+        sys.exit(0)
+    # A fresh profile this start loads the vault into: the file is made, so
+    # Chrome's own password prompts are off from its very first start too.
+    st = None
+    prefs = {}
 except OSError as e:
     leave(f"cannot be read ({e.strerror})")
-if not stat.S_ISREG(st.st_mode):
-    leave("not a regular file")
-if os.geteuid() not in (0, st.st_uid):
-    leave("owned by another user")
-try:
-    with open(path, "rb") as f:
-        prefs = json.loads(f.read().decode("utf-8"), parse_constant=no_constants)
-except OSError as e:
-    leave(f"cannot be read ({e.strerror})")
-except (UnicodeDecodeError, ValueError):
-    leave("not valid JSON")
-if not isinstance(prefs, dict):
-    leave("not a JSON object")
+if st is not None:
+    if not stat.S_ISREG(st.st_mode):
+        leave("not a regular file")
+    if os.geteuid() not in (0, st.st_uid):
+        leave("owned by another user")
+    try:
+        with open(path, "rb") as f:
+            prefs = json.loads(f.read().decode("utf-8"), parse_constant=no_constants)
+    except OSError as e:
+        leave(f"cannot be read ({e.strerror})")
+    except (UnicodeDecodeError, ValueError):
+        leave("not valid JSON")
+    if not isinstance(prefs, dict):
+        leave("not a JSON object")
 
 changed = []
 for section, key, value in WANT:
@@ -191,11 +202,30 @@ if pin:
         elif pin not in pins:
             ext["pinned_extensions"] = pins + [pin]
             changed.append("extensions.pinned_extensions")
+        # The vault is this browser's password manager: Chrome's own "Save
+        # password?" bubble and its leaked-password warning stay off, so only
+        # the Vault bar shows (TASK-2824). "profile" is a dict: WANT set it.
+        for block, key, name in (
+            (prefs, "credentials_enable_service", "credentials_enable_service"),
+            (prefs["profile"], "password_manager_leak_detection", "profile.password_manager_leak_detection"),
+        ):
+            if block.get(key) is not False:
+                block[key] = False
+                changed.append(name)
 if not changed:
     print(f"{path} already starts clean" + "".join(f"; {n}" for n in notes))
     sys.exit(0)
 
 folder = os.path.dirname(path)
+if st is None:
+    # Made as the profile's own: its owner, and private like Chrome's.
+    try:
+        owner = os.stat(os.path.dirname(folder))
+        os.makedirs(folder, mode=0o700, exist_ok=True)
+        if os.geteuid() == 0:
+            os.chown(folder, owner.st_uid, owner.st_gid)
+    except OSError as e:
+        leave(f"cannot be made ({e.strerror})")
 try:
     fd, tmp = tempfile.mkstemp(prefix=".Preferences.", suffix=".tmp", dir=folder)
 except OSError as e:
@@ -205,10 +235,10 @@ try:
         json.dump(prefs, f, ensure_ascii=False, separators=(",", ":"))
         f.flush()
         os.fsync(f.fileno())
-    os.chmod(tmp, stat.S_IMODE(st.st_mode))
+    os.chmod(tmp, stat.S_IMODE(st.st_mode) if st else 0o600)
     if os.geteuid() == 0:
         # Root starting the browser for its owner: the copy stays the owner's.
-        os.chown(tmp, st.st_uid, st.st_gid)
+        os.chown(tmp, *((st.st_uid, st.st_gid) if st else (owner.st_uid, owner.st_gid)))
     os.replace(tmp, path)
 except (OSError, ValueError) as e:
     # ValueError: a string Python read but cannot write back as UTF-8 (a lone

@@ -7,6 +7,7 @@ import { parseExternalApiKey, validateExternalEngineInput } from "@/lib/external
 import {
   NO_KEY_PLACEHOLDER,
   probeExternalEngine,
+  probeExternalEngineKey,
   probeExternalEngineReasoning,
   readExternalEngine,
   readExternalEngineKey,
@@ -14,7 +15,9 @@ import {
 
 /**
  * The Test button of Settings → Local AI → External engine (TASK-2376), owner
- * only: `GET {base}/models` with the key, bounded, nothing written. Answers
+ * only: `GET {base}/models` with the key, bounded, nothing written — and, once
+ * that passed, one tiny chat request with it, since an engine that lists its
+ * models without a key proved nothing about the key there (TASK-2827). Answers
  * 200 with `ok: false` and a `code` (`unreachable`, `unauthorized`,
  * `model_not_listed`, `bad_response`) when the endpoint is not usable — the
  * request itself worked — and 400 for fields that are not valid at all.
@@ -51,6 +54,10 @@ export async function POST(request: Request) {
     }
   }
   const probe = await probeExternalEngine({ baseUrl: valid.value.baseUrl, apiKey, modelId: valid.value.modelId });
+  if (probe.ok) {
+    const refused = await probeExternalEngineKey({ baseUrl: valid.value.baseUrl, apiKey, modelId: valid.value.modelId });
+    if (refused) return NextResponse.json(refused, { headers: { "Cache-Control": "no-store" } });
+  }
   // TASK-2497: asked for (`detectReasoning: true`, which the card sends while
   // its reasoning switch is off) and only once the model is known to be there,
   // one tiny completion tells whether the engine reasons, so Settings can

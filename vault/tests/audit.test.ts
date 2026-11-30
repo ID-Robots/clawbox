@@ -69,6 +69,23 @@ describe("AuditLog", () => {
   });
 });
 
+describe("Auth's UI session (TASK-2825)", () => {
+  test("a check that is not use leaves the idle clock alone, so the vault still locks itself", () => {
+    let clock = 1_000_000;
+    const auth = new Auth(tempDir(), () => clock);
+    const { token, idleMs } = auth.createSession();
+    clock += idleMs - 60_000;
+    expect(auth.checkSession(token, false)).toBe(true);
+    clock += 2 * 60_000;
+    expect(auth.checkSession(token, false)).toBe(false);
+    const used = auth.createSession().token;
+    clock += idleMs - 60_000;
+    expect(auth.checkSession(used)).toBe(true);
+    clock += 2 * 60_000;
+    expect(auth.checkSession(used)).toBe(true);
+  });
+});
+
 describe("Auth's agent token", () => {
   test("is made mode 600 on first start, and checkMcp accepts it", () => {
     const dir = tempDir();

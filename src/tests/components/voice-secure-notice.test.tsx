@@ -106,6 +106,23 @@ describe("VoiceSecureNotice", () => {
     expect(screen.queryByTestId("voice-secure-notice-go")).toBeNull();
   });
 
+  it("points a member of staff, who has no Remote Control page, to the owner instead (TASK-2826)", async () => {
+    stubPortalStatus({}, false);
+    render(
+      <I18nProvider>
+        <VoiceSecureNotice onDismiss={vi.fn()} />
+      </I18nProvider>,
+    );
+
+    const notice = await screen.findByTestId("voice-secure-notice");
+    await waitFor(() => expect(notice.textContent).toContain(translations.en["chat.voice.secureNotice.staff"]));
+    expect(notice.getAttribute("data-tunnel")).toBe("staff");
+    expect(notice.textContent).not.toContain(SETTINGS);
+    expect(screen.queryByTestId("voice-secure-notice-settings")).toBeNull();
+    // Staff may not read Remote Access, so it is not asked.
+    expect(vi.mocked(fetch).mock.calls.some(([url]) => String(url).includes("/setup-api/portal/status"))).toBe(false);
+  });
+
   it("can be dismissed", async () => {
     stubPortalStatus(OFF);
     const { onDismiss } = renderNotice();
