@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import fs from "fs";
 import net from "net";
 import os from "os";
@@ -14,6 +14,7 @@ import {
   findChrome,
   launchDesktopChrome,
   parseChromeArgs,
+  kioskOwnsDisplay,
 } from "@/lib/desktop-chrome";
 import { desktopChromeState, onBoxScreen } from "@/lib/desktop-chrome-client";
 import { MONITOR_MODE_MARKER } from "@/lib/monitors";
@@ -33,6 +34,7 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
+  vi.restoreAllMocks();
   process.env = { ...saved };
   if (wayland) await new Promise<void>((resolve) => wayland!.close(() => resolve()));
   wayland = null;
@@ -130,21 +132,52 @@ describe("availability", () => {
   });
 });
 
-describe("in monitor mode (the ClawBox Desktop session is up)", () => {
+/** Real socket discovery, with only cage's process identity/fd emulated. */
+async function kioskSessionUp() {
+  await monitorModeSessionUp();
+  fs.unlinkSync(path.join(tmp, MONITOR_MODE_MARKER));
+  const read = fs.readFileSync.bind(fs);
+  const list = fs.readdirSync.bind(fs);
+  const stat = fs.statSync.bind(fs);
+  const link = fs.readlinkSync.bind(fs);
+  const cage = "/proc/987654321";
+  vi.spyOn(fs, "readFileSync").mockImplementation(((file: string, ...args: unknown[]) => {
+    if (file === "/proc/net/unix") return `Num RefCount Protocol Flags Type St Inode Path\n0: 2 0 00010000 0001 01 12345 ${tmp}/wayland-0\n`;
+    if (file === `${cage}/comm`) return "cage\n";
+    if (file === `${cage}/cmdline`) return "cage\0--\0/usr/local/bin/clawbox-kiosk-browser\0";
+    return Reflect.apply(read, fs, [file, ...args]);
+  }) as typeof fs.readFileSync);
+  vi.spyOn(fs, "readdirSync").mockImplementation(((dir: string, ...args: unknown[]) => {
+    if (dir === "/proc") return ["987654321"];
+    if (dir === `${cage}/fd`) return ["7"];
+    return Reflect.apply(list, fs, [dir, ...args]);
+  }) as typeof fs.readdirSync);
+  vi.spyOn(fs, "statSync").mockImplementation(((file: string, ...args: unknown[]) => {
+    if (file === cage) return stat(tmp);
+    return Reflect.apply(stat, fs, [file, ...args]);
+  }) as typeof fs.statSync);
+  vi.spyOn(fs, "readlinkSync").mockImplementation(((file: string, ...args: unknown[]) => {
+    if (file === `${cage}/fd/7`) return "socket:[12345]";
+    return Reflect.apply(link, fs, [file, ...args]);
+  }) as typeof fs.readlinkSync);
+}
+
+describe.each(["normal", "kiosk"] as const)("in %s mode", (mode) => {
+  beforeEach(async () => {
+    if (mode === "kiosk") await kioskSessionUp();
+    else await monitorModeSessionUp();
+  });
   it("draws the icon with a Chrome to start, and says it is installed", async () => {
-    await monitorModeSessionUp();
     process.env.CLAWBOX_DESKTOP_CHROME = fakeChrome();
     expect(desktopChromeStatus()).toEqual({ available: true, installed: true });
   });
 
   it("still draws the icon with no Chrome on the box, and says it is not installed", async () => {
-    await monitorModeSessionUp();
     process.env.CLAWBOX_DESKTOP_CHROME = path.join(tmp, "no-such-chrome");
     expect(desktopChromeStatus()).toEqual({ available: true, installed: false });
   });
 
   it("starts nothing without a Chrome: the launch answers not_installed", async () => {
-    await monitorModeSessionUp();
     process.env.CLAWBOX_DESKTOP_CHROME = path.join(tmp, "no-such-chrome");
     const result = await launchDesktopChrome("https://example.com/");
     expect(result).toMatchObject({ ok: false, available: true, code: CHROME_NOT_INSTALLED });
@@ -152,7 +185,6 @@ describe("in monitor mode (the ClawBox Desktop session is up)", () => {
   });
 
   it("opens Chrome as before when it is installed: the session's display, a new window, the page last", async () => {
-    await monitorModeSessionUp();
     // No user bus in the runtime dir, so the launch is the detached child —
     // the fake Chrome writes down what it was started with.
     const out = path.join(tmp, "argv.txt");
@@ -168,6 +200,46 @@ describe("in monitor mode (the ClawBox Desktop session is up)", () => {
       "--new-window",
       "https://example.com/",
     ]);
+  });
+});
+
+describe("kiosk session identity", () => {
+  it("requires the display listener, not just a connected client", async () => {
+    await kioskSessionUp();
+    vi.mocked(fs.readlinkSync).mockReturnValue("socket:[999]");
+    expect(desktopChromeStatus()).toEqual({ available: false });
+    expect(await launchDesktopChrome()).toEqual({ ok: false, available: false });
+  });
+
+  it.each([
+    ["/proc/987654321/comm", "labwc\n"],
+    ["/proc/987654321/cmdline", "cage\0--\0/usr/bin/other-browser\0"],
+    ["/proc/987654321/cmdline", "cage\0--\0/usr/bin/other-browser\0/usr/local/bin/clawbox-kiosk-browser\0"],
+    ["/proc/net/unix", `0: 2 0 00000000 0001 03 12345 /different/wayland-0\n`],
+  ])("refuses an unrelated session (%s)", async (file, value) => {
+    await kioskSessionUp();
+    const read = vi.mocked(fs.readFileSync).getMockImplementation()!;
+    vi.mocked(fs.readFileSync).mockImplementation(((target: string, ...args: unknown[]) =>
+      target === file ? value : Reflect.apply(read, fs, [target, ...args])) as typeof fs.readFileSync);
+    expect(desktopChromeStatus()).toEqual({ available: false });
+  });
+
+  it("refuses another user's compositor and unreadable/disappeared processes", async () => {
+    await kioskSessionUp();
+    const stat = vi.mocked(fs.statSync).getMockImplementation()!;
+    vi.mocked(fs.statSync).mockImplementation(((file: string, ...args: unknown[]) =>
+      file === "/proc/987654321" ? { uid: -1 } : Reflect.apply(stat, fs, [file, ...args])) as typeof fs.statSync);
+    expect(desktopChromeStatus()).toEqual({ available: false });
+    vi.mocked(fs.statSync).mockImplementation(() => { throw new Error("gone"); });
+    expect(kioskOwnsDisplay({ runtimeDir: tmp, display: "wayland-0" })).toBe(false);
+  });
+
+  it("does not mistake a regular file or a stale monitor marker for a live display", async () => {
+    process.env.CLAWBOX_KIOSK_URL = "http://localhost/";
+    process.env.CLAWBOX_MONITORS_RUNTIME_DIR = tmp;
+    fs.writeFileSync(path.join(tmp, "wayland-0"), "");
+    fs.writeFileSync(path.join(tmp, MONITOR_MODE_MARKER), "987654321\n");
+    expect(desktopChromeStatus()).toEqual({ available: false });
   });
 });
 
