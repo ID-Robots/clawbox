@@ -223,7 +223,7 @@ export function registerDesktopTools(reg: Registrar, ctx: McpContext): void {
           );
       }
       // Google Chrome opens only on the ClawBox Desktop session's screen; off it
-      // the desktop has no icon and ignores the action, so say so instead.
+      // the desktop's icon is only a link and it ignores the action, so say so instead.
       if (apps.find((a) => a.id === app_id)?.desktopSession && !(await desktopChromeAvailable())) {
         throw new ToolError(
           "NOT_SUPPORTED_HERE",

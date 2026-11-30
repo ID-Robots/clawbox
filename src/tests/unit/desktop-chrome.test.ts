@@ -19,9 +19,9 @@ import { desktopChromeState, onBoxScreen } from "@/lib/desktop-chrome-client";
 import { MONITOR_MODE_MARKER } from "@/lib/monitors";
 
 /**
- * The desktop's Google Chrome icon (src/lib/desktop-chrome.ts): only while the
- * ClawBox Desktop session is up, only http(s) pages, and the owner's flags
- * kept intact in front of the page.
+ * The desktop's Google Chrome icon (src/lib/desktop-chrome.ts): a native window
+ * only while the ClawBox Desktop session is up, only http(s) pages, and the
+ * owner's flags kept intact in front of the page.
  */
 
 let tmp: string;
@@ -175,9 +175,10 @@ describe("desktopChromeState", () => {
   it("is the icon's state from the GET's answer", () => {
     expect(desktopChromeState({ available: true, installed: true })).toBe("ready");
     expect(desktopChromeState({ available: true, installed: false })).toBe("missing");
-    expect(desktopChromeState({ available: false })).toBe("hidden");
-    expect(desktopChromeState(null)).toBe("hidden");
-    expect(desktopChromeState("yes")).toBe("hidden");
+    // No session to open it on, or no answer: the icon is still drawn, as a plain link.
+    expect(desktopChromeState({ available: false })).toBe("link");
+    expect(desktopChromeState(null)).toBe("link");
+    expect(desktopChromeState("yes")).toBe("link");
   });
 
   it("reads an older server's bare `available: true` as a Chrome to start", () => {

@@ -55,7 +55,7 @@ import { KIOSK_PAGES_APP_ID, kioskPageTabs, openInKiosk, useKioskTabs } from "@/
 import { useKioskBarInset } from "@/lib/kiosk-bar-inset";
 import { mainInsets, mainScreen } from "@/lib/desktop-screens";
 import { useDeskScreens } from "@/lib/use-desk-screens";
-import { DESKTOP_CHROME_APP_ID, openDesktopChrome, useDesktopChrome } from "@/lib/desktop-chrome-client";
+import { DESKTOP_CHROME_APP_ID, onBoxScreen, openDesktopChrome, useDesktopChrome } from "@/lib/desktop-chrome-client";
 import { useMonitorLayoutSync } from "@/lib/use-monitor-layout";
 import MonitorIdentifyOverlay from "@/components/MonitorIdentifyOverlay";
 import { OWNER_ONLY_NOTICE, ownerOnlyAppIds } from "@/lib/non-owner-scope";
@@ -183,6 +183,18 @@ const DEFAULT_DESKTOP_APPS = BUILT_IN_APP_IDS.filter(id => !OFF_DESKTOP_BY_DEFAU
 // where both icons had survived the upgrade to v4.0.0.
 const DESKTOP_APPS_SHED_BY_VERSION: Record<number, readonly string[]> = {
   1: ["system_update", "vnc"],
+  // Nothing shed: the version that offers Google Chrome again (below).
+  2: [],
+};
+
+// Built-ins offered AGAIN, once, at a shed version: a box that counted them as
+// offered while it could not show them gets them on its grid after all
+// (`reoffer` in src/lib/desktop-app-merge.ts). Google Chrome (TASK-2896) was
+// hidden on every desktop but the ClawBox Desktop session's own screen, and a
+// list saved before 4.3 counted it as offered on its first 4.3 load, so on
+// those boxes it never reached the grid. Removed after this, it stays removed.
+const DESKTOP_APPS_REOFFER_BY_VERSION: Record<number, readonly string[]> = {
+  2: ["chrome"],
 };
 
 /** The newest shed a box can have applied — the highest key above. */
@@ -824,10 +836,18 @@ function ChromeDesktopInner() {
   // options): off, the keys are left alone and the list is never asked for.
   const linkedBoxes = useLinkedBoxesFlag(boxApis && settledSessionUser?.isOwner !== false);
   const boxSwitcher = useBoxSwitcher(linkedBoxes === true);
-  // The ClawBox Desktop session's own screen: the Google Chrome icon
-  // (src/lib/desktop-chrome-client.ts) — `missing` when the box has no Chrome
-  // to start, and a click then says how to install it. Hidden elsewhere.
+  // The Google Chrome icon (src/lib/desktop-chrome-client.ts). On the ClawBox
+  // Desktop session's own screen a native window — `missing` when the box has
+  // no Chrome to start, and a click then says how to install it. Everywhere
+  // else (`link`) a plain link to Google in a new tab. Hidden while a page
+  // loaded from the box waits for the server's answer — for good where it may
+  // not ask (a member of staff, whose desktop has no Chrome app anyway).
   const desktopChrome = useDesktopChrome(boxApis);
+  // Read by the notice-ring poll, whose handler outlives a render.
+  const desktopChromeRef = useRef(desktopChrome);
+  useLayoutEffect(() => {
+    desktopChromeRef.current = desktopChrome;
+  }, [desktopChrome]);
   // A stable callback on its own, so the shelf's click handler can depend on
   // it rather than on the whole `kiosk` object, a new one every render.
   const activateKioskTab = kiosk.activate;
@@ -1150,6 +1170,7 @@ function ChromeDesktopInner() {
           builtIns: BUILT_IN_APP_IDS,
           defaults: DEFAULT_DESKTOP_APPS,
           shed: shedNeeded.current,
+          reoffer: new Set(Object.entries(DESKTOP_APPS_REOFFER_BY_VERSION).filter(([version]) => Number(version) > shedFrom).flatMap(([, ids]) => ids)),
         });
         knownApps.current = merged.known;
         if (merged.apps) setDesktopApps(merged.apps);
@@ -2507,7 +2528,8 @@ function ChromeDesktopInner() {
 
     if (app.type === "chrome") {
       // A native window on the screen, not a desktop window — or, on a box
-      // with no Chrome to start, a toast that says how to install one.
+      // with no Chrome to start, a toast that says how to install one. Off the
+      // session's screen (`link`) Google in a new tab, not a native launch.
       void openDesktopChrome({
         state: desktopChrome,
         onMissing: () => window.dispatchEvent(new CustomEvent(TOAST_EVENT, { detail: { message: t("desktop.chromeNotInstalled") } })),
@@ -2771,6 +2793,9 @@ function ChromeDesktopInner() {
     let seen = new Set<string>();
     const handle = (action: Record<string, unknown>) => {
       if (action.type === "open_app" && typeof action.appId === "string") {
+        // The agent's Google Chrome is the session screen's native window;
+        // off that screen, or where the icon is only a link, not one for a poll to pop up.
+        if (action.appId === DESKTOP_CHROME_APP_ID && (!onBoxScreen() || desktopChromeRef.current === "link")) return;
         // `ui_open_app coding` may name WHERE in the app to land — a run, a
         // team or a project (mcp/tools/desktop.ts). The run and the team go
         // through the same hand-offs the chat cards use, so a cold open and an
