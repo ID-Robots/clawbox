@@ -530,7 +530,7 @@ export async function registerServerApp(input: { id: string; directory: string; 
         port: manifest.port,
         directory: path.resolve(directory),
         ...(manifest.stripBasePath ? { stripBasePath: true } : {}),
-        ...(manifest.launch === "window" ? { launch: "window" } : {}),
+        ...(manifest.launch === "window" ? { manifestLaunch: "window" } : {}),
         // Kept so the box can bring the app back after a reboot without
         // re-reading a clawbox.json the project may have deleted since — the
         // manifest ran, so its command is the one that works here. See
@@ -548,10 +548,10 @@ export async function registerServerApp(input: { id: string; directory: string; 
     await clearAppStartFailure(id);
     await registerWebappInPreferences(id, manifest.name, {
       webappUrl: appProxyPath(id),
-      launch: manifest.launch,
+      manifestLaunch: manifest.launch,
       description: manifest.description ?? undefined,
     });
-    await pushPendingAction({ type: "register_webapp", appId: id, name: manifest.name, color: "#f97316", url: appProxyPath(id), ...(manifest.launch === "window" ? { launch: "window" } : {}) }).catch(() => undefined);
+    await pushPendingAction({ type: "register_webapp", appId: id, name: manifest.name, color: "#f97316", url: appProxyPath(id), ...(manifest.launch === "window" ? { manifestLaunch: "window" } : {}) }).catch(() => undefined);
     return { ok: true };
   } catch (err) {
     const detail = err instanceof Error ? err.message : String(err);

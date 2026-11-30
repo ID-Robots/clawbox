@@ -3,6 +3,7 @@ import { boundPreferenceText } from "@/lib/preference-schema";
 import { setPreferences } from "@/lib/preference-store";
 import { createSerialLock } from "@/lib/serial-lock";
 import { ensureWebappIcon, safeAppId } from "@/lib/webapp-icon";
+import { webappRegistrationFlags, type InstalledMeta } from "@/lib/store-categories";
 
 /**
  * One registration at a time in this process.
@@ -54,15 +55,6 @@ export function isReservedAppId(id: string): boolean {
   return RESERVED_APP_IDS.has(id);
 }
 
-interface InstalledMeta {
-  name: string;
-  color: string;
-  iconUrl: string;
-  webappUrl: string;
-  launch?: "window";
-  public?: boolean;
-}
-
 /**
  * Durably register a webapp on the desktop by writing the same preference keys
  * the live desktop writes when it consumes a `register_webapp` entry from the
@@ -84,7 +76,7 @@ export async function registerWebappInPreferences(
     color?: string;
     iconUrl?: string;
     webappUrl?: string;
-    launch?: "window";
+    manifestLaunch?: "window";
     /** What the app does, for the icon prompt. */
     description?: string;
   } = {},
@@ -115,10 +107,8 @@ export async function registerWebappInPreferences(
     "pref:installed_meta": {
       ...installedMeta,
       [id]: {
-        // A rebuild re-registers the app; the owner's launch/public flags on
-        // the previous entry survive it, everything else is the fresh build's.
-        ...(opts.launch === "window" || installedMeta[id]?.launch === "window" ? { launch: "window" as const } : {}),
-        ...(installedMeta[id]?.public ? { public: true } : {}),
+        // Owner flags survive; a removed manifest default does not.
+        ...webappRegistrationFlags(installedMeta[id], opts.manifestLaunch),
         name: boundPreferenceText(name, id),
         color: opts.color || "#f97316",
         iconUrl: opts.iconUrl || "",

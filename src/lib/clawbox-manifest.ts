@@ -59,7 +59,7 @@ export interface ClawboxManifest {
   stripBasePath: boolean;
   /** The app's ClawBox Store slug — present only when the manifest names a valid one (`manifestSlug` derives it otherwise). */
   slug?: string;
-  /** Open the registered app URL in a normal browser document, outside the desktop frame. */
+  /** Server apps only: open the registered proxy URL outside the desktop frame. */
   launch?: "window";
 }
 
@@ -89,15 +89,16 @@ export function parseClawboxManifest(text: string): ClawboxManifest | null {
   if (!name) return null;
   const kind = typeof m.kind === "string" && (MANIFEST_KINDS as readonly string[]).includes(m.kind) ? (m.kind as ClawboxAppKind) : null;
   const slug = typeof m.slug === "string" && MANIFEST_SLUG_RE.test(m.slug) ? m.slug : null;
+  const port = isProxyablePort(m.port) ? m.port : null;
   return {
     name,
     description: cleanText(m.description, MANIFEST_DESCRIPTION_MAX),
     kind,
-    port: isProxyablePort(m.port) ? m.port : null,
+    port,
     start: cleanText(m.start, MANIFEST_START_MAX),
     stripBasePath: m.stripBasePath === true,
     ...(slug ? { slug } : {}),
-    ...(m.launch === "window" ? { launch: "window" as const } : {}),
+    ...(port && m.launch === "window" ? { launch: "window" as const } : {}),
   };
 }
 
