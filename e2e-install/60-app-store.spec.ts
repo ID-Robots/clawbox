@@ -1,6 +1,6 @@
 /**
  * App Store — real round trip to clawbox.com/api/store/apps, then
- * install one skill and verify it ends up registered locally.
+ * install a catalog entry through its actual source and verify registration.
  *
  * This test is network-dependent on clawbox.com. A regression in ClawBox's
  * own store proxy still fails the suite; the PUBLIC STORE refusing or failing
@@ -18,7 +18,7 @@
  */
 import { test, expect } from "@playwright/test";
 import { dockerExec } from "./helpers/container";
-import { getPreferences, installAppRaw, searchApps, uninstallApp } from "./helpers/setup-api";
+import { getPreferences, installAppRaw, searchApps, storeInstallDisposition, uninstallApp, type StoreApp } from "./helpers/setup-api";
 
 const FORCED_APP_ID = process.env.CLAWBOX_E2E_STORE_APP_ID;
 // Capture target across tests. Populated by the first catalog-search test.
@@ -27,12 +27,11 @@ let TEST_APP_ID = "";
 // ClawHub's honest verdict, and a top-rated slug can be legitimately
 // refused (review_required) or namespaced (ambiguous) — neither of which
 // is a ClawBox regression.
-let CANDIDATE_APP_IDS: string[] = [];
-// Set by the install test: false when ClawHub itself reported failure
-// (e.g. rate-limited). The follow-up assertions (registered / icon /
-// uninstall) skip gracefully in that case so rate-limit hiccups on the
-// public store don't flake the whole suite.
+let CANDIDATE_APPS: StoreApp[] = [];
+// Follow-up checks may skip only after an identified upstream refusal.
+// Local install/startup failures fail the serial suite at the install step.
 let INSTALL_OK = false;
+let INSTALL_SKIP_REASON = "";
 // False when the catalog search itself was refused by the public store
 // (403/429/5xx through the proxy) — the whole store suite skips, because
 // nothing downstream can pick a test app.
@@ -79,9 +78,16 @@ test.describe("app store happy path", () => {
       expect(app.name).toBeTruthy();
       expect(app.category).toBeTruthy();
     }
-    CANDIDATE_APP_IDS = FORCED_APP_ID ? [FORCED_APP_ID] : result.apps.slice(0, 6).map((a) => a.slug);
-    TEST_APP_ID = CANDIDATE_APP_IDS[0];
-    console.log(`[app-store] install candidates: ${CANDIDATE_APP_IDS.join(", ")}`);
+    if (FORCED_APP_ID) {
+      const app = result.apps.find((a) => a.slug === FORCED_APP_ID)
+        ?? (await searchApps(FORCED_APP_ID)).apps.find((a) => a.slug === FORCED_APP_ID);
+      expect(app, "forced app must resolve to its real catalog source").toBeDefined();
+      CANDIDATE_APPS = [app!];
+    } else {
+      CANDIDATE_APPS = result.apps.slice(0, 6);
+    }
+    TEST_APP_ID = CANDIDATE_APPS[0].slug;
+    console.log(`[app-store] install candidates: ${JSON.stringify(CANDIDATE_APPS)}`);
   });
 
   test("search filter narrows results", async () => {
@@ -97,36 +103,38 @@ test.describe("app store happy path", () => {
   test("install selected app", async () => {
     test.skip(!STORE_OK, "public store refused the runner; no test app selected");
     test.setTimeout(300_000);
-    expect(CANDIDATE_APP_IDS.length).toBeGreaterThan(0);
+    expect(CANDIDATE_APPS.length).toBeGreaterThan(0);
     // ClawHub's per-release verdicts are data, not regressions: a flagged
     // release answers review_required, a slug several publishers use answers
     // ambiguous with the refs to choose from. Walk the candidates until one
     // installs; an ambiguous one is retried with its first publisher ref —
-    // the exact re-post the Store UI makes. Only a retryable failure
-    // (rate limit, outage) ends the walk early: more requests would just
+    // the exact re-post the Store UI makes. Only an identified upstream
+    // refusal (rate limit, outage) skips: more requests would just
     // spend the rate-limit budget on a store that is refusing the runner.
-    for (const slug of CANDIDATE_APP_IDS) {
-      let outcome = await installAppRaw(slug);
-      if (!outcome.ok && outcome.code === "ambiguous" && outcome.matches?.[0]?.ref) {
-        outcome = await installAppRaw(outcome.matches[0].ref);
+    for (const app of CANDIDATE_APPS) {
+      TEST_APP_ID = app.slug; // Cleanup also covers a package whose startup failed.
+      let outcome = await installAppRaw(app.slug, app);
+      if (app.source !== "clawbox" && !outcome.ok && outcome.code === "ambiguous" && outcome.matches?.[0]?.ref) {
+        outcome = await installAppRaw(outcome.matches[0].ref, app);
       }
-      if (outcome.ok) {
+      const diagnostic = JSON.stringify({ appId: app.slug, source: app.source ?? "clawhub", channel: app.channel, catalogVersion: app.version, catalogKind: app.kind, outcome });
+      console.log(`[app-store] install result: ${diagnostic}`);
+      const disposition = storeInstallDisposition(app, outcome);
+      if (disposition === "installed") {
         INSTALL_OK = true;
-        TEST_APP_ID = slug;
-        console.log(`[app-store] installed '${slug}'`);
         return;
       }
-      // The refusal must at least be the honest shape this round introduced.
-      expect(outcome.status, `refusal for '${slug}' carries a real status`).toBeGreaterThanOrEqual(400);
-      expect(outcome.code, `refusal for '${slug}' names its code`).toBeTruthy();
-      console.warn(`[app-store] '${slug}' refused (${outcome.code}): ${outcome.error ?? outcome.clawhub?.error ?? "unknown"}`);
-      if (outcome.retryable !== false) break;
+      if (disposition === "upstream-unavailable") {
+        INSTALL_SKIP_REASON = `public store refused the runner: ${diagnostic}`;
+        test.skip(true, INSTALL_SKIP_REASON);
+      }
+      expect(disposition, `Store installation failed: ${diagnostic}`).toBe("next-candidate");
     }
-    console.warn("[app-store] no candidate installed; follow-up tests skip");
+    throw new Error("No catalog candidate installed; see the recorded upstream release verdicts above.");
   });
 
   test("app registered in preferences", async () => {
-    test.skip(!INSTALL_OK, "previous install returned failure; skip preference check");
+    test.skip(!INSTALL_OK, INSTALL_SKIP_REASON || "public catalog unavailable");
     expect(TEST_APP_ID).toBeTruthy();
     const prefs = await getPreferences();
     const installed = (prefs.installed_apps as string[] | undefined) ?? [];
@@ -134,7 +142,7 @@ test.describe("app store happy path", () => {
   });
 
   test("icon cached on disk", async () => {
-    test.skip(!INSTALL_OK, "previous install returned failure; skip icon check");
+    test.skip(!INSTALL_OK, INSTALL_SKIP_REASON || "public catalog unavailable");
     expect(TEST_APP_ID).toBeTruthy();
     const iconPath = `/home/clawbox/clawbox/data/icons/${TEST_APP_ID}.png`;
 
@@ -157,7 +165,7 @@ test.describe("app store happy path", () => {
   });
 
   test("uninstall selected app", async () => {
-    test.skip(!INSTALL_OK, "previous install returned failure; nothing to uninstall");
+    test.skip(!INSTALL_OK, INSTALL_SKIP_REASON || "public catalog unavailable");
     expect(TEST_APP_ID).toBeTruthy();
     await uninstallApp(TEST_APP_ID);
     const prefs = await getPreferences();

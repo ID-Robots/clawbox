@@ -8,8 +8,9 @@ does not establish acceptance of any physical desktop or deployed Store app.
 - Exact base: `3421dee89c88ba18ff32321897f08ef6bd437992` on `main`, also
   `origin/main` and the remote main tip at the start of this run.
 - Managed branch: `clawbox/run-xlv84oe3`. No beta ancestry was merged.
-- Implementation commit: `b64982e1ec432ca236b939e643ebb7dea92ed3b6`
-  (25 files). This report is a separate documentation commit.
+- Initial implementation commit: `b64982e1ec432ca236b939e643ebb7dea92ed3b6`
+  (25 files). This report began as a separate documentation commit.
+  Subsequent review and CI corrections are recorded below.
 - Source: [PR #1600](https://github.com/ID-Robots/clawbox/pull/1600), merge
   `c280acf750bc05d6ab1be827d253585ac4d1ae14`, first-parent diff (25 files).
 - Supplied patch: `store-window-main-backport-20261130.patch`, SHA-256
@@ -22,7 +23,7 @@ does not establish acceptance of any physical desktop or deployed Store app.
   fixtures than the source PR's beta parent. The adaptation adds preference
   and notice-ring fixtures and waits for the installed app, without assuming
   the off-session Chrome icon exists. All existing main cases remain intact.
-- The production hunks have stable patch ID
+- The initial production hunks have stable patch ID
   `899520933ee5dd7543791255c01daff4bb754ac5`, identical to the source PR's
   production diff. Four resulting files differ from the source commit's full
   contents: `page.tsx`, the install route, and the two desktop Chrome tests;
@@ -101,10 +102,13 @@ env -u NODE_ENV CLAWBOX_STORE_BROWSER_TEST=1 \
 ```
 
 Build command, explicitly bypassing package-script postbuild and retaining
-TypeScript checking (Next computes its worker count as `CIRCLE_NODE_TOTAL - 1`):
+TypeScript checking (Next computes its worker count as `CIRCLE_NODE_TOTAL - 1`).
+The recorded run additionally unset the install-only typecheck escape hatch;
+its exact invocation is in the run evidence, outside the tracked repository.
+Run this command with that escape hatch absent from the environment:
 
 ```sh
-env -u NODE_ENV -u CLAWBOX_BUILD_SKIP_TYPECHECK \
+env -u NODE_ENV \
   CIRCLE_NODE_TOTAL=3 RAYON_NUM_THREADS=4 GOMAXPROCS=4 UV_THREADPOOL_SIZE=4 \
   NODE_OPTIONS=--max-old-space-size=4096 NEXT_TELEMETRY_DISABLED=1 \
   CLAWBOX_SKIP_BOOT_JOBS=1 CLAWBOX_ROOT="$CLAWBOX_RUN_ARTIFACTS_DIR/build-root" \
@@ -210,6 +214,68 @@ are retained as `store-main-launch-backport.patch` and
 in `delivery.json`. Reapply with `git apply --check` on that exact base before
 using the plain diff; use `git am` for the commit series. Neither is a Core
 override or an admission artifact.
+
+## Review and CI corrections after the initial backport
+
+Review commit `bad9f156dafd187fa501e85a22f3400ce48a5de7` preserves the latest
+server `manifestLaunch` in delayed generated-icon registration notices.
+Otherwise the icon's arrival cleared the current desktop's default even
+though disk metadata still said `window`. Its five regressions also retain
+explicit owner overrides. That production fix and the original launcher
+changes are unchanged by the following CI repair.
+
+Fresh GitHub logs for that exact head confirmed two failures:
+
+- [Vitest shard 10/10](https://github.com/ID-Robots/clawbox/actions/runs/46410196704/job/141818909191):
+  3,229 passed, 1 failed, 4 skipped. The repository guard rejected this report's
+  literal mention of the install-only typecheck escape hatch, even though the
+  recorded command unset it. This report now describes that unset in prose;
+  the guard, allowlist and production build configuration remain unchanged.
+- [Core install E2E](https://github.com/ID-Robots/clawbox/actions/runs/46410196552/job/141819230382):
+  106 passed, 1 failed, 8 skipped, 2 not run. The helper posted only `appId`
+  for `adminer-clawbox` and called an HTTP-200 answer installed; preferences
+  contained only `e2e-webapp`. A fresh public catalog read confirms the first
+  six entries are ClawBox packages, with both source and channel `clawbox`.
+
+The repair changes the E2E client and Store spec, their regressions, and this
+report. Catalog candidates retain source/channel/version/kind, including a
+forced slug resolved through the catalog. The client shares the UI's source
+discriminator: ClawBox packages send `source: "clawbox"`; skills and publisher
+refs still use ClawHub. Channel/category alone never select the installer.
+Success requires affirmative Box registration or successful ClawHub install,
+without a preference-sync failure. Legacy HTTP-200 failures and files-only
+`registered: false` answers fail with their actual detail/version/kind in the
+log. Local startup, dependency, malformed-package and unknown failures cannot
+become outage skips. Only identifiable upstream refusals retain that policy;
+recognized ClawHub release refusals may advance to the next candidate, and
+exhausting candidates fails. Real packages are not filtered out. Preferences,
+icon/fallback and uninstall assertions remain in the live integration suite.
+
+Evidence for this repair is in the separate `run-02berdeo` evidence folder:
+
+| Check | Fresh result | Evidence |
+| --- | --- | --- |
+| Reproduce strict guard before report edit | 1 failed, 8 passed; this report was the only offending path | `guard-before.log` |
+| New helper regressions before client fix | 10 failed, 3 passed | `helper-before.log` |
+| Launcher/browser + helper/route + strict guard | 653 passed in 22 suites; 0 failed/skipped; 42.16 s | `launcher-ci-fix-tests.log` |
+| Final helper/route/guard pass after distinguishing upstream HTTP 400 from WAF/outage | 68 passed in 4 suites; 0 failed/skipped; 3.33 s | `ci-fix-final-focused.log` |
+| Changed TypeScript-file ESLint | Passed, no diagnostics | `changed-lint-final.log` |
+| Full-program TypeScript | Exit 2, 70 diagnostics; none in changed files; fresh result, not a new baseline comparison | `typecheck.log` |
+| Playwright discovery | All 6 Store lifecycle tests load; not a container execution | `playwright-list.log` |
+| Protected source paths | Empty diff against requested main; Core pin still `2026.11.5` | `protected-boundaries.diff` |
+| Independent dependencies | Real directories in this worktree | `dependencies.log` |
+
+The broad pass included 28 client/policy regressions; the final pass adds a
+29th case that refuses to classify upstream HTTP 400 as an outage. Two tests
+go through the actual install route with an isolated mocked installer boundary.
+These checks do not
+install the public Adminer package in a fresh CI container. Docker is absent
+from this harness. The parent-reported package/download checks likewise do
+not substitute for a new core-install CI pass. Fresh CI/review is requested
+through the ordinary push and draft-PR watcher; no refused FixCI record is
+read, rewritten or bypassed, and no unrelated job is manually retried.
+Current-head CI results and exact commit are retained in this run's PR
+snapshot and report; pending checks are not claimed green.
 
 ## Remaining live delivery gates
 

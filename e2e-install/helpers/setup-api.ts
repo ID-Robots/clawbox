@@ -4,6 +4,7 @@
  * lifecycle without needing a full graphical session.
  */
 import { BASE_URL, dockerExec } from "./container";
+import { isClawboxListing } from "../../src/lib/store-categories";
 
 /** The server ANSWERED, with a non-2xx status — as opposed to a dropped connection. */
 export class HttpError extends Error {
@@ -298,9 +299,19 @@ export const browserClose = (sessionId: string) =>
 
 // ── App store ─────────────────────────────────────────────────────────────
 
+export interface StoreApp {
+  slug: string;
+  name: string;
+  category: string;
+  source?: string;
+  channel?: string;
+  kind?: string | null;
+  version?: string;
+}
+
 export interface StoreCatalog {
   total: number;
-  apps: Array<{ slug: string; name: string; category: string }>;
+  apps: StoreApp[];
 }
 
 export const searchApps = (query = "") =>
@@ -315,11 +326,18 @@ export const installApp = (appId: string) =>
 export interface InstallOutcome {
   status: number;
   ok: boolean;
+  apiOk?: boolean;
+  source?: string;
+  version?: string;
+  kind?: string | null;
+  registered?: boolean;
+  detail?: string | null;
+  preferenceSyncError?: string | null;
   code?: string;
   error?: string;
   retryable?: boolean;
   matches?: Array<{ ownerHandle?: string; ref?: string }>;
-  clawhub?: { success: boolean; error?: string };
+  clawhub?: { success: boolean; error?: string; code?: string; rateLimited?: boolean };
 }
 
 /**
@@ -328,16 +346,51 @@ export interface InstallOutcome {
  * `code` (review_required, ambiguous, not_found, rate_limited, …), and the
  * store spec needs to read that verdict rather than blow up on it.
  */
-export async function installAppRaw(appId: string): Promise<InstallOutcome> {
+export async function installAppRaw(appId: string, listing: Pick<StoreApp, "source"> = {}): Promise<InstallOutcome> {
+  // Use the UI's source discriminator; channel/category are not installer selectors.
+  const clawbox = isClawboxListing(listing);
   const res = await fetch(`${BASE_URL}/setup-api/apps/install`, {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ appId }),
+    body: JSON.stringify(clawbox ? { appId, source: "clawbox" } : { appId }),
   });
   const text = await res.text();
   let body: Record<string, unknown> = {};
-  try { body = text ? JSON.parse(text) as Record<string, unknown> : {}; } catch { /* non-JSON body */ }
-  return { status: res.status, ...body, ok: res.ok && body.ok !== false } as InstallOutcome;
+  try {
+    const parsed: unknown = JSON.parse(text);
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) body = parsed as Record<string, unknown>;
+  } catch { /* A non-JSON response cannot establish a successful install. */ }
+  const skill = body.clawhub as InstallOutcome["clawhub"];
+  const installed = clawbox
+    ? body.ok === true && body.source === "clawbox" && body.registered === true
+    : skill?.success === true && body.registered !== false;
+  return {
+    ...body,
+    status: res.status,
+    apiOk: typeof body.ok === "boolean" ? body.ok : undefined,
+    ok: res.ok && body.ok !== false && !body.preferenceSyncError && installed,
+  } as InstallOutcome;
+}
+
+/** Only an identifiable upstream refusal may skip a real install check. */
+export function storeInstallDisposition(listing: Pick<StoreApp, "source">, outcome: InstallOutcome): "installed" | "next-candidate" | "upstream-unavailable" | "failed" {
+  if (outcome.ok) return "installed";
+  // An app's own startup/dependency failure is not an outage of the Store,
+  // even if its diagnostic mentions a timeout or HTTP 429.
+  if (outcome.registered === false || outcome.preferenceSyncError) return "failed";
+  const clawbox = isClawboxListing(listing);
+  if (clawbox !== (outcome.source === "clawbox")) return "failed";
+  const code = outcome.code ?? outcome.clawhub?.code;
+  const refusal = outcome.status >= 400 && outcome.apiOk === false;
+  const legacySkillRefusal = !clawbox && outcome.clawhub?.success === false;
+  if (refusal || legacySkillRefusal) {
+    if (["offline", ...(clawbox ? [] : ["upstream", "rate_limited", "timeout"])].includes(code ?? "")
+      || (!clawbox && outcome.clawhub?.rateLimited === true)) return "upstream-unavailable";
+    if (clawbox && code === "upstream" && /Store answered HTTP (403|429|5\d\d)\b/.test(outcome.error ?? "")) return "upstream-unavailable";
+    if (clawbox && code === "download_failed" && /HTTP (403|429|5\d\d)\b|could not be downloaded|download of the package broke off/i.test(outcome.error ?? "")) return "upstream-unavailable";
+    if (!clawbox && refusal && ["review_required", "blocked", "not_found", "ambiguous"].includes(code ?? "")) return "next-candidate";
+  }
+  return "failed";
 }
 
 export const uninstallApp = (appId: string) =>

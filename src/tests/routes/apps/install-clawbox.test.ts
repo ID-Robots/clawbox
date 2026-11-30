@@ -77,6 +77,24 @@ afterEach(() => {
 });
 
 describe("installing a ClawBox app", () => {
+  it.each([true, false])("the E2E catalog client reaches the real Box route and respects registered=%s", async (registered) => {
+    const detail = registered ? null : "Server failed to start: dependency download returned HTTP 429";
+    installClawboxApp.mockResolvedValue({
+      ok: true, appId: RECORD.slug, folder: RECORD.slug, version: RECORD.version, kind: RECORD.kind,
+      registered, detail, webappUrl: registered ? `/apps/${RECORD.slug}/` : null,
+    });
+    fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+      if (url.endsWith("/setup-api/apps/install")) return POST(new Request(url, init));
+      return url === `${PORTAL}/api/store/apps/${RECORD.slug}` ? json(200, RECORD) : json(404, {});
+    });
+    const { installAppRaw, storeInstallDisposition } = await import("../../../../e2e-install/helpers/setup-api");
+    const outcome = await installAppRaw(RECORD.slug, RECORD);
+    expect(installClawboxApp).toHaveBeenCalledWith(expect.objectContaining({ slug: RECORD.slug, version: RECORD.version, kind: RECORD.kind, packageUrl: RECORD.packageUrl }));
+    expect(lookupClawhubOwner).not.toHaveBeenCalled();
+    expect(outcome).toMatchObject({ status: 200, apiOk: true, ok: registered, registered, source: "clawbox", version: RECORD.version, kind: RECORD.kind, detail });
+    expect(storeInstallDisposition(RECORD, outcome)).toBe(registered ? "installed" : "failed");
+  });
+
   it("reads the record from the Store and installs that — not anything the caller sent", async () => {
     fetchMock.mockImplementation(async (url: string) => (url === `${PORTAL}/api/store/apps/hello-app` ? json(200, RECORD) : json(404, {})));
     const res = await POST(post({ appId: "hello-app", source: "clawbox", packageUrl: "https://evil.example/x.tgz", sha256: "b".repeat(64) }));
