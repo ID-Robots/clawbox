@@ -394,7 +394,9 @@ fi
 # the vault's icon is pinned to the toolbar instead of waiting behind the
 # puzzle piece: its id joins the profile's pinned extensions when this start
 # loads it (the flag above) or the profile already has it (loaded by hand into
-# branded Chrome). Same writer, same write, never while a browser runs on it.
+# branded Chrome); then Chrome's own "Save password?" bubble and leaked-password
+# warning are turned off too, so only the Vault bar shows (TASK-2824). Same
+# writer, same write, never while a browser runs on it.
 PIN_ID=""
 PIN_LOADED=""
 VAULT_DIR="$(vault_extension_dir)"

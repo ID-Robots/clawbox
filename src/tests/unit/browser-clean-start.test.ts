@@ -658,6 +658,31 @@ describe.skipIf(!usable)("reset-prefs EXT_ID: the extension pinned to the toolba
     expect(read().extensions.pinned_extensions).toEqual([ID]);
   });
 
+  it("turns Chrome's own password saving and leak warning off where the vault is, and only there (TASK-2824)", async () => {
+    const chromeOn = { ...CRASHED, credentials_enable_service: true, profile: { ...CRASHED.profile, password_manager_leak_detection: true } };
+    write(chromeOn);
+    await reset(ID);
+    expect(read().credentials_enable_service).toBe(true);
+    expect(read().profile.password_manager_leak_detection).toBe(true);
+    const r = await reset(ID, "loaded");
+    expect(r.stdout).toContain("credentials_enable_service, profile.password_manager_leak_detection");
+    expect(read().credentials_enable_service).toBe(false);
+    expect(read().profile).toMatchObject({ password_manager_leak_detection: false, name: "Person 1" });
+  });
+
+  it("makes the preferences of a fresh profile the vault is loaded into, private, with Chrome's prompts off from its first start", async () => {
+    fs.rmSync(path.dirname(prefs), { recursive: true });
+    const r = await reset(ID, "loaded");
+    expect(r.code, r.stdout).toBe(0);
+    expect(read()).toMatchObject({ credentials_enable_service: false, profile: { password_manager_leak_detection: false }, extensions: { pinned_extensions: [ID] } });
+    expect(fs.statSync(prefs).mode & 0o777).toBe(0o600);
+    expect(fs.statSync(path.dirname(prefs)).mode & 0o777).toBe(0o700);
+    // Without the vault, a fresh profile is still left to Chrome.
+    fs.rmSync(path.dirname(prefs), { recursive: true });
+    await reset(ID);
+    expect(fs.existsSync(prefs)).toBe(false);
+  });
+
   it("leaves the pins of a running browser to it", async () => {
     write(INSTALLED);
     browserOn(profile);
@@ -727,6 +752,10 @@ describe.skipIf(!usable)("scripts/launch-browser.sh pins the vault's icon", () =
     const r = await launch(browser("Chromium 146.0.7680.0"));
     expect(r.code, r.stderr).toBe(0);
     expect(pins()).toEqual(["keepmekeepmekeepmekeepmekeepmeke", extensionId(ext)]);
+    // Only the Vault bar offers to save a password there (TASK-2824).
+    const prefs = JSON.parse(fs.readFileSync(prefsFile(), "utf-8"));
+    expect(prefs.credentials_enable_service).toBe(false);
+    expect(prefs.profile.password_manager_leak_detection).toBe(false);
   });
 
   it("on branded Chrome: pinned once the owner loaded it by hand, and not before", async () => {
