@@ -137,8 +137,8 @@ no additional cleanup defect contributed.
 
 ## Exact isolated reproduction and red/green result
 
-Artifact directory for this run:
-`/home/yanko/clawbox/data/coding-agent-artifacts/run-qxcuhcv3`.
+Artifact directory for run `run-qxcuhcv3`:
+`$CLAWBOX_RUN_ARTIFACTS_DIR`.
 It contains `store-shutdown-repro.mjs`, the downloaded source under
 `published-source/`, source identity metadata, and test/lint logs. The checker
 was **moved**, not copied, out of the worktree; no raw CI input or log is staged.
