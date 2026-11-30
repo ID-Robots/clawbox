@@ -23,6 +23,12 @@ let cardAnswer: { status: number; body: unknown } | null = null;
 /** Set to hold the next save's answer until release() is called. */
 let held: { release: () => void } | null = null;
 let lockHangs = false;
+/** What GET ui/entries lists, and the service's count of entry changes (TASK-2825). */
+let listed: Array<typeof ENTRY> = [ENTRY];
+let revision = 0;
+/** Set to fail the next GET ui/entries, or to hold its answer until released. */
+let failNextList = false;
+let listHeld: { release: () => void } | null = null;
 let doc: Document;
 // Every global this file adds or replaces, put back afterwards: bun runs the
 // other test files in the same process.
@@ -109,10 +115,20 @@ beforeAll(async () => {
     const path = String(url).replace("./api/", "");
     const method = init.method ?? "GET";
     calls.push({ method, path, auth: init.headers?.authorization ?? null, body: init.body ? JSON.parse(init.body) : null });
-    if (path === "ui/status") return reply({ pinSet: true, unlocked: false, cards: true, store: { ready: true } });
+    if (path === "ui/status") return reply({ pinSet: true, unlocked: false, cards: true, store: { ready: true }, entriesRevision: revision });
     if (path === "ui/unlock") return reply({ token: "session-under-test", idleMs: 900_000 });
     if (path === "ui/lock") return lockHangs ? new Promise(() => {}) : reply({ ok: true });
-    if (path.startsWith("ui/entries") && method === "GET") return reply({ entries: [ENTRY] });
+    if (path.startsWith("ui/entries") && method === "GET") {
+      if (failNextList) {
+        failNextList = false;
+        return reply({ error: "the store is busy" }, 503);
+      }
+      const answer = { entries: listed };
+      if (!listHeld) return reply(answer);
+      return new Promise((resolve) => {
+        listHeld = { release: () => resolve(reply(answer)) };
+      });
+    }
     if (path.startsWith("ui/entry?")) return reply({ ...ENTRY, note: "", has2fa: false, extraLines: 0 });
     if (path === "ui/entries" && method === "POST") return answer(saveAnswer, { name: ENTRY.name, created: false });
     if (path.startsWith("ui/cards") && method === "GET") return reply({ cards: [CARD] });
@@ -228,6 +244,75 @@ describe("the card editor", () => {
     expect(cardPosts()).toHaveLength(before + 1);
     expect($("card-error").textContent).toContain("could not be confirmed");
   });
+});
+
+describe("a login saved from outside the app (TASK-2825)", () => {
+  const SAVED = { name: "b.example.com/ops", login: "ops", url: "https://b.example.com/login", updated: "2026-11-30T12:00:00Z" };
+  const reads = () => calls.filter((c) => c.method === "GET" && c.path.startsWith("ui/entries"));
+  const shown = () => Array.from(doc.querySelectorAll("#entry-list .entry-name")).map((e) => e.textContent);
+
+  test("the list reloads when it is shown again and when the app gets focus", async () => {
+    $("nav-cards").click();
+    await settle(60);
+    listed = [ENTRY, SAVED];
+    const before = reads().length;
+    (doc.querySelector('.nav-item[data-view="entries"]') as HTMLElement).click();
+    await settle(60);
+    expect(reads().length).toBe(before + 1);
+    expect(shown()).toEqual([ENTRY.name, SAVED.name]);
+    listed = [ENTRY];
+    win.dispatchEvent(new win.Event("focus"));
+    await settle(60);
+    expect(reads().length).toBe(before + 2);
+    expect(reads().at(-1)!.path).toBe("ui/entries");
+    expect(shown()).toEqual([ENTRY.name]);
+  });
+
+  test("an older answer that lands after a newer one is dropped", async () => {
+    listHeld = { release: () => {} };
+    win.dispatchEvent(new win.Event("focus"));
+    await settle();
+    const older = listHeld;
+    listHeld = null;
+    listed = [ENTRY, SAVED];
+    win.dispatchEvent(new win.Event("focus"));
+    await settle(60);
+    expect(shown()).toEqual([ENTRY.name, SAVED.name]);
+    older.release();
+    await settle(60);
+    expect(shown()).toEqual([ENTRY.name, SAVED.name]);
+    listed = [ENTRY];
+    win.dispatchEvent(new win.Event("focus"));
+    await settle(60);
+  });
+
+  test("the list reloads on its own when the service's count moves, watched without the PIN session", async () => {
+    const statuses = () => calls.filter((c) => c.path === "ui/status");
+    const until = async (ok: () => boolean) => {
+      for (const end = Date.now() + 8_000; !ok() && Date.now() < end; ) await settle(50);
+    };
+    const before = reads().length;
+    const watchedFrom = statuses().length;
+    await until(() => statuses().length > watchedFrom);
+    await settle(60);
+    // Nothing changed: watched, not reloaded, and never with the session.
+    expect(statuses().length).toBeGreaterThan(watchedFrom);
+    expect(statuses().slice(watchedFrom).every((c) => c.auth === null)).toBe(true);
+    expect(reads().length).toBe(before);
+    listed = [ENTRY, SAVED];
+    revision += 1;
+    // The first reload fails: the count stays unseen, and the next watch tries again.
+    failNextList = true;
+    await until(() => reads().length > before);
+    await settle(60);
+    expect(shown()).toEqual([ENTRY.name]);
+    await until(() => reads().length > before + 1);
+    await settle(60);
+    expect(reads().length).toBe(before + 2);
+    // The watch's reload carries the session but is marked, so it is not use.
+    expect(reads().at(-1)).toMatchObject({ path: "ui/entries?watch=1", auth: "Bearer session-under-test" });
+    expect(shown()).toEqual([ENTRY.name, SAVED.name]);
+  }, 30_000);
 });
 
 describe("Lock", () => {

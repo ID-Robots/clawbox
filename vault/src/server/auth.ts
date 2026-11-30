@@ -180,7 +180,8 @@ export class Auth {
     return { token, idleMs: SESSION_IDLE_MS };
   }
 
-  checkSession(token: string | null): boolean {
+  /** `touch: false` checks without counting as use: the idle clock is left as it was. */
+  checkSession(token: string | null, touch = true): boolean {
     if (!token) return false;
     const key = sha256(token);
     const s = this.sessions.get(key);
@@ -190,7 +191,7 @@ export class Auth {
       this.sessions.delete(key);
       return false;
     }
-    s.lastSeen = now;
+    if (touch) s.lastSeen = now;
     return true;
   }
 

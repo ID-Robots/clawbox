@@ -59,6 +59,8 @@ interface Status {
   /** Payment cards are off unless the service was started with them on. */
   cards?: boolean;
   store?: { ready: boolean; error?: string };
+  /** Moves whenever anyone saves or deletes an entry. */
+  entriesRevision?: number;
 }
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -235,6 +237,7 @@ async function boot(): Promise<void> {
     return;
   }
   applyCards(status.cards === true);
+  seenRevision = status.entriesRevision;
   setGateMode(status.pinSet ? "unlock" : "setup");
   lockScreen(status.store && !status.store.ready ? `The password store is not ready: ${status.store.error ?? "it is still being prepared"}.` : undefined);
 }
@@ -324,9 +327,20 @@ async function loadInfo(): Promise<void> {
 
 // ---- entries ---------------------------------------------------------------------------------
 
-async function loadEntries(): Promise<void> {
+// Reads can overlap (a focus, the watch, a search): an older answer that lands
+// after a newer one has been drawn is dropped (TASK-2825).
+let entriesAsked = 0;
+let entriesDrawn = 0;
+
+/** `watch`: asked by the app's own watch, which must not count as use of the session. */
+async function loadEntries(watch = false): Promise<void> {
   const q = $<HTMLInputElement>("search").value.trim();
-  const res = await api<{ entries: EntryMeta[] }>(`ui/entries${q ? `?q=${encodeURIComponent(q)}` : ""}`);
+  const params = new URLSearchParams(q ? { q } : {});
+  if (watch) params.set("watch", "1");
+  const asked = ++entriesAsked;
+  const res = await api<{ entries: EntryMeta[] }>(`ui/entries${params.toString() ? `?${params}` : ""}`);
+  if (asked < entriesDrawn) return;
+  entriesDrawn = asked;
   entries = res.entries;
   renderEntries();
 }
@@ -926,8 +940,36 @@ async function loadAudit(): Promise<void> {
 
 $("gate-form").addEventListener("submit", (ev) => void submitGate(ev));
 for (const b of document.querySelectorAll<HTMLButtonElement>(".nav-item")) {
-  b.addEventListener("click", () => showView(b.dataset.view as View));
+  b.addEventListener("click", () => {
+    showView(b.dataset.view as View);
+    if (b.dataset.view === "entries") reloadShownEntries();
+  });
 }
+// A login saved from the browser's Vault bar (or by the assistant) reaches the
+// service, not this page, so the list knew of it only after a search or an
+// unlock (TASK-2825). It reloads when the list is shown or the app gets focus,
+// and when the service's count of entry changes moves. That count is asked
+// every few seconds while the list is on screen, WITHOUT the PIN session, and
+// the reload it starts is marked as the watch's: a request that counted as use
+// would let a watch keep the vault from ever locking itself. The count is
+// taken as seen only once the list it announced has loaded.
+let seenRevision: number | undefined;
+function reloadShownEntries(): void {
+  if (session && !$("view-entries").hidden) void loadEntries().catch(() => undefined);
+}
+window.addEventListener("focus", reloadShownEntries);
+setInterval(() => {
+  if (!session || $("view-entries").hidden || document.visibilityState !== "visible") return;
+  void fetch("./api/ui/status", { cache: "no-store", credentials: "same-origin" })
+    .then((res) => res.json() as Promise<Status>)
+    .then(async (status) => {
+      if (typeof status.entriesRevision !== "number" || status.entriesRevision === seenRevision) return;
+      if (!session || $("view-entries").hidden) return;
+      await loadEntries(true);
+      seenRevision = status.entriesRevision;
+    })
+    .catch(() => undefined);
+}, 3_000);
 $("btn-lock").addEventListener("click", () => {
   // The request leaves with the current bearer (api() reads the session before
   // its first await); the screen locks at once, not when the service answers,

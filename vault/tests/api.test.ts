@@ -99,7 +99,7 @@ describe("auth", () => {
   });
 
   test("the UI needs the PIN; wrong PINs are rate limited", async () => {
-    expect(await body(await v.request("/api/ui/status"))).toEqual({ pinSet: false, unlocked: false, cards: false, store: { ready: true } });
+    expect(await body(await v.request("/api/ui/status"))).toEqual({ pinSet: false, unlocked: false, cards: false, store: { ready: true }, entriesRevision: 0 });
     expect((await v.request("/api/ui/setup", { body: { pin: "123" } })).status).toBe(400);
     const setup = await body(await v.request("/api/ui/setup", { body: { pin: PIN } }));
     ui = setup.token as string;
@@ -387,6 +387,18 @@ describe("agent fill round trip", () => {
     expect(((await poll).commands as unknown[]).length).toBe(1);
     expect((await pending).status).toBe("timeout");
   }, 15_000);
+
+  test("every save and delete moves the count the app watches, read without a session (TASK-2825)", async () => {
+    const revision = async () => (await body(await v.request("/api/ui/status"))).entriesRevision as number;
+    const start = await revision();
+    const name = "watch.example.com/ops";
+    await v.request("/api/agent/save", { token: v.mcpToken, body: { name, login: "ops", url: "https://watch.example.com/login", password: PASSWORD } });
+    expect(await revision()).toBe(start + 1);
+    expect((await v.request("/api/agent/delete", { token: v.mcpToken, body: { name } })).status).toBe(400);
+    expect(await revision()).toBe(start + 1);
+    expect((await v.request("/api/agent/delete", { token: v.mcpToken, body: { name, confirm: true } })).status).toBe(200);
+    expect(await revision()).toBe(start + 2);
+  });
 
   test("delete needs confirm: true", async () => {
     expect((await v.request("/api/agent/delete", { token: v.mcpToken, body: { name: "signup.example.com/bot" } })).status).toBe(400);

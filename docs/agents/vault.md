@@ -43,6 +43,7 @@ Until the owner has chosen a vault PIN in the desktop app, the vault does nothin
 - It is deliberately NOT the generic `/apps/<id>` proxy (`src/lib/app-proxy.ts`): that one serves a sandboxed, opaque-origin frame whose requests carry no cookie and lets them through.
 - `OWNER_ONLY_APP_IDS` hides the app from other users and `nonOwnerVerdict` refuses `/apps/clawbox-vault/**` before `/apps` is opened to every user (`src/lib/non-owner-scope.ts`).
 - What unlocks the passwords themselves is the vault PIN, asked by the page and checked by the service. The route never sees it in the clear as anything but the body it forwards.
+- **The Entries list follows outside saves** (TASK-2825): a login saved from the Vault bar or by the agent reaches the service, not the page. The list reloads when Entries is clicked, when the page gets focus, and when `GET /api/ui/status`'s `entriesRevision` (saves and deletes since the service started, `Catalog.revision`) moves. The page asks that every 3 s while the list is on screen, WITHOUT the PIN session, and the reload a moved count starts is `GET /api/ui/entries?watch=1`, which `requireUi` checks without refreshing the session's idle time (`checkSession(token, false)`): a watch that counted as use would keep the vault from ever locking itself. The count is taken as seen only after that reload succeeded, and an older list answer that lands after a newer one is dropped.
 
 ## The tools, on both runtimes
 
