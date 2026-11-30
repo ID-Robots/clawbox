@@ -203,7 +203,8 @@ describe("validation", () => {
   it("Test answers the probe's verdict and writes nothing", async () => {
     const ok = await (await TEST(req("POST", saveBody()))).json();
     expect(ok).toMatchObject({ ok: true, models: [MODEL, "other-model"] });
-    expect(seenAuth).toEqual([`Bearer ${KEY}`]);
+    // The model list, then the key check's chat request (TASK-2827).
+    expect(seenAuth).toEqual([`Bearer ${KEY}`, `Bearer ${KEY}`]);
     engineModels = ["something-else"];
     const missing = await (await TEST(req("POST", saveBody()))).json();
     expect(missing).toMatchObject({ ok: false, code: "model_not_listed", models: ["something-else"] });
@@ -213,6 +214,32 @@ describe("validation", () => {
     expect(runOpenclawConfigSetBatch).not.toHaveBeenCalled();
     expect(keyFile()).toBeNull();
     expect(JSON.stringify([ok, missing, denied])).not.toContain(KEY);
+  });
+
+  it("Test also asks one tiny chat request with the key: an engine that lists its models without one refuses a wrong key there (TASK-2827)", async () => {
+    // llama.cpp's server: /models open to anyone, chat only with its key.
+    const chats: Record<string, unknown>[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.endsWith("/chat/completions")) {
+        chats.push(JSON.parse(String(init?.body)));
+        const auth = (init?.headers as Record<string, string> | undefined)?.Authorization;
+        return auth === `Bearer ${KEY}`
+          ? new Response(JSON.stringify({ choices: [{ index: 0, message: { role: "assistant", content: "Hi" } }] }), { status: 200 })
+          : new Response(JSON.stringify({ error: { code: 401, message: "Invalid API Key" } }), { status: 401 });
+      }
+      return new Response(JSON.stringify({ object: "list", data: [{ id: MODEL }] }), { status: 200 });
+    }));
+    const wrong = await (await TEST(req("POST", saveBody({ apiKey: "sk-wrong-key-placeholder-0123456789" })))).json();
+    expect(wrong).toMatchObject({ ok: false, code: "unauthorized", status: 401 });
+    expect(JSON.stringify(wrong)).not.toContain("sk-wrong-key");
+    const none = await (await TEST(req("POST", saveBody({ apiKey: "" })))).json();
+    expect(none).toMatchObject({ ok: false, code: "unauthorized" });
+    const right = await (await TEST(req("POST", saveBody()))).json();
+    expect(right).toMatchObject({ ok: true, models: [MODEL] });
+    expect(chats).toHaveLength(3);
+    expect(chats[0]).toMatchObject({ model: MODEL, max_tokens: 1, stream: false });
+    expect(runOpenclawConfigSetBatch).not.toHaveBeenCalled();
+    expect(keyFile()).toBeNull();
   });
 
   it("a save the endpoint fails is refused 422 with the probe's code, and nothing is written", async () => {
@@ -761,8 +788,9 @@ describe("the reasoning switch (TASK-2497)", () => {
   it("Test asked to detect it sends one low-effort completion and says whether the engine reasons, writing nothing", async () => {
     const yes = await (await TEST(req("POST", saveBody({ detectReasoning: true })))).json();
     expect(yes).toMatchObject({ ok: true, reasoningDetected: true });
-    expect(completions).toHaveLength(1);
-    expect(completions[0]).toMatchObject({ model: MODEL, reasoning_effort: "low", stream: false });
+    // After the key check's one-token request (TASK-2827).
+    expect(completions).toHaveLength(2);
+    expect(completions[1]).toMatchObject({ model: MODEL, reasoning_effort: "low", stream: false });
     reasons = false;
     const no = await (await TEST(req("POST", saveBody({ detectReasoning: true })))).json();
     expect(no).toMatchObject({ ok: true, reasoningDetected: false });
@@ -771,7 +799,7 @@ describe("the reasoning switch (TASK-2497)", () => {
     expect(JSON.stringify([yes, no])).not.toContain("2 + 3");
   });
 
-  it("Test without the ask, or for a model the engine does not list, sends no completion", async () => {
+  it("Test without the ask, or for a model the engine does not list, sends no low-effort completion", async () => {
     const plain = await (await TEST(req("POST", saveBody()))).json();
     expect(plain).toMatchObject({ ok: true });
     expect(plain).not.toHaveProperty("reasoningDetected");
@@ -779,7 +807,9 @@ describe("the reasoning switch (TASK-2497)", () => {
     const missing = await (await TEST(req("POST", saveBody({ detectReasoning: true })))).json();
     expect(missing).toMatchObject({ ok: false, code: "model_not_listed" });
     expect(missing).not.toHaveProperty("reasoningDetected");
-    expect(completions).toEqual([]);
+    // Only the key check of the first Test, which carries no effort.
+    expect(completions).toHaveLength(1);
+    expect(completions[0]).not.toHaveProperty("reasoning_effort");
   });
 
   it("on Hermes the switch is kept in the record but writes nothing into config.yaml, and GET says Hermes does not take it", async () => {
