@@ -273,13 +273,18 @@ const CHROME_DEFAULT_DATA_DIRS = ["google-chrome", "google-chrome-beta", "google
  */
 export async function isChromeDefaultDataDir(dir: string, home = BROWSER_HOME): Promise<boolean> {
   // As Chrome sees it once it has made the folder: links resolved, so one not
-  // made yet is read through its parent (a link to ~/.config counts).
-  const abs = path.resolve(dir);
-  let real: string;
-  try {
-    real = await fs.realpath(abs);
-  } catch {
-    real = path.join(await realpathOr(path.dirname(abs)), path.basename(abs));
+  // made yet is read through the nearest part of its path that exists.
+  let real = path.resolve(dir);
+  for (let base = real, rest = ""; ;) {
+    try {
+      real = path.join(await fs.realpath(base), rest);
+      break;
+    } catch {
+      const parent = path.dirname(base);
+      if (parent === base) break;
+      rest = path.join(path.basename(base), rest);
+      base = parent;
+    }
   }
   return CHROME_DEFAULT_DATA_DIRS.some((name) => real === path.join(home, ".config", name));
 }
