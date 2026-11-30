@@ -55,6 +55,8 @@ vi.mock("@/lib/browser-choices", () => ({
   listBrowserChoices: vi.fn(async () => CHOICES),
   listBrowserSessions: vi.fn(async () => SESSIONS),
   inspectProfile: vi.fn(async () => profileState.value),
+  // Google Chrome's own default folder (unit-tested in browser-choices.test.ts).
+  isChromeDefaultDataDir: vi.fn(async (dir: string) => dir === "/x/.config/google-chrome"),
   findGoogleChrome: vi.fn(async () => null),
   googleChromeArchSupported: vi.fn(() => true),
   vaultExtensionDir: vi.fn(async () => "/srv/vault/extension"),
@@ -327,6 +329,18 @@ describe("/setup-api/browser/setup — which session (Settings → Browser)", ()
       const res = await post({ profileDir });
       expect(res.status, String(profileDir)).toBe(400);
       expect(["bad_profile", "bad_body"]).toContain((await res.json()).code);
+    }
+    expect(writeFile).not.toHaveBeenCalled();
+  });
+
+  it("refuses Google Chrome's own default folder, where Chrome allows no remote debugging, and says so", async () => {
+    for (const profileDir of ["/x/.config/google-chrome", "/x/.config/google-chrome/"]) {
+      const res = await post({ profileDir });
+      expect(res.status, profileDir).toBe(400);
+      expect(await res.json()).toEqual({
+        error: "Google Chrome does not let the assistant control its default profile. Use ClawBox's own profile or a folder of your own.",
+        code: "chrome_default_profile",
+      });
     }
     expect(writeFile).not.toHaveBeenCalled();
   });

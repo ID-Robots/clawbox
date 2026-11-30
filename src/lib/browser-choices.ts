@@ -254,6 +254,28 @@ export async function listBrowserChoices(opts: ListBrowsersOptions): Promise<Bro
   return out;
 }
 
+/**
+ * The folders Google Chrome opens when it is given no --user-data-dir, one per
+ * channel (chrome_paths_linux.cc: `google-chrome` plus -beta, -unstable or
+ * -canary). Since Chrome 136 branded Chrome refuses remote debugging on that
+ * folder ("DevTools remote debugging requires a non-default data directory"):
+ * it compares the folder it was given, symlinks resolved, with
+ * ~/.config/<name>. Chromium and Chrome for Testing do not check
+ * (remote_debugging_server.cc, GOOGLE_CHROME_BRANDING only), so ~/.config/chromium
+ * stays usable.
+ */
+const CHROME_DEFAULT_DATA_DIRS = ["google-chrome", "google-chrome-beta", "google-chrome-unstable", "google-chrome-canary"];
+
+/**
+ * Is this Google Chrome's own default folder? A shared browser started there
+ * never answers on its debugging port, so the assistant would lose it without
+ * a word: the session list marks it unusable and the POST refuses it.
+ */
+export async function isChromeDefaultDataDir(dir: string, home = BROWSER_HOME): Promise<boolean> {
+  const real = path.resolve(await realpathOr(dir));
+  return CHROME_DEFAULT_DATA_DIRS.some((name) => real === path.join(home, ".config", name));
+}
+
 export interface BrowserSession {
   /** What the POST takes: null for ClawBox's own profile (the key removed), else the folder written. */
   path: string | null;
@@ -262,8 +284,10 @@ export interface BrowserSession {
   /** By folder name, relative to ~/.config (`google-chrome`, `BraveSoftware/Brave-Browser`). */
   name: string;
   kind: "default" | "found" | "custom";
-  /** False for a folder the launch rules refuse (a space or a quote in its path). */
+  /** False for a folder the launch rules refuse (a space or a quote in its path) or Google Chrome's default one. */
   usable: boolean;
+  /** Set for Google Chrome's default folder, where Chrome allows no remote debugging. */
+  reason?: "chrome_default_profile";
   /** A browser holds it now (its SingletonLock names a live browser). */
   open: boolean;
   /** Open with remote debugging: the port its DevToolsActivePort names and that answers. */
@@ -380,15 +404,19 @@ export async function listBrowserSessions(opts: { configured: string; home?: str
   }
   found.sort();
 
-  const session = async (dir: string, kind: BrowserSession["kind"]): Promise<BrowserSession> => ({
-    path: kind === "default" ? null : dir,
-    dir,
-    name: dir.startsWith(`${configRoot}/`) ? dir.slice(configRoot.length + 1) : dir,
-    kind,
-    usable: normalizeProfileDir(dir, home) === dir,
-    ...(await inspectProfile(dir)),
-    inUse: opts.configured === dir,
-  });
+  const session = async (dir: string, kind: BrowserSession["kind"]): Promise<BrowserSession> => {
+    const chromeDefault = await isChromeDefaultDataDir(dir, home);
+    return {
+      path: kind === "default" ? null : dir,
+      dir,
+      name: dir.startsWith(`${configRoot}/`) ? dir.slice(configRoot.length + 1) : dir,
+      kind,
+      usable: normalizeProfileDir(dir, home) === dir && !chromeDefault,
+      ...(chromeDefault ? { reason: "chrome_default_profile" as const } : {}),
+      ...(await inspectProfile(dir)),
+      inUse: opts.configured === dir,
+    };
+  };
   const out = [await session(own, "default")];
   for (const dir of found) out.push(await session(dir, "found"));
   if (opts.configured !== own && !found.includes(opts.configured)) out.push(await session(opts.configured, "custom"));

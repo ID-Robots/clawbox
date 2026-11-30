@@ -42,6 +42,9 @@ extensions.
 - **Browser profiles already on the box**, listed by folder name, for example
   `google-chrome` or `chromium`. Each one says whether it is **Open now**, and if it is
   open with remote debugging, on which port.
+  Google Chrome's own default folder (`google-chrome`) is listed but cannot be picked:
+  Chrome does not allow remote debugging there, so the assistant could not use the browser.
+  Use ClawBox's own profile or a folder of your own with Chrome instead.
 - **A folder of my own**: type an absolute path without spaces and click **Use this
   folder**. A folder that does not exist yet becomes a fresh profile.
 

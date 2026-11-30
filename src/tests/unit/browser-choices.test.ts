@@ -16,6 +16,7 @@ import {
   extensionInProfile,
   inspectProfile,
   isBrandedChromeVersion,
+  isChromeDefaultDataDir,
   listBrowserChoices,
   listBrowserSessions,
   unpackedExtensionId,
@@ -184,6 +185,20 @@ describe("isBrandedChromeVersion", () => {
   });
 });
 
+describe("isChromeDefaultDataDir", () => {
+  it("is the default folder of every Google Chrome channel, also before Chrome made it", async () => {
+    const home = path.join(tmp, "nobody");
+    for (const name of ["google-chrome", "google-chrome-beta", "google-chrome-unstable", "google-chrome-canary"]) {
+      expect(await isChromeDefaultDataDir(path.join(home, ".config", name), home), name).toBe(true);
+    }
+    // As the browser reads the path it is given: a doubled slash is the same folder.
+    expect(await isChromeDefaultDataDir(`${home}//.config/google-chrome`, home)).toBe(true);
+    for (const dir of [`${home}/.config/google-chrome/Default`, `${home}/.config/chromium`, `${home}/.config/google-chrome-for-testing`, `${tmp}/other/.config/google-chrome`]) {
+      expect(await isChromeDefaultDataDir(dir, home), dir).toBe(false);
+    }
+  });
+});
+
 describe.runIf(process.platform === "linux")("listBrowserSessions", () => {
   const children: ChildProcess[] = [];
   let server: http.Server | null = null;
@@ -268,6 +283,25 @@ describe.runIf(process.platform === "linux")("listBrowserSessions", () => {
     userData("My Browser");
     const list = await listBrowserSessions({ configured: path.join(home, ".config", "clawbox-browser"), home });
     expect(list.find((x) => x.name === "My Browser")?.usable).toBe(false);
+  });
+
+  it("shows Google Chrome's own default folder, but not as one to pick: Chrome allows no remote debugging there", async () => {
+    const home = path.join(tmp, "home");
+    for (const rel of ["google-chrome", "google-chrome-beta", "chromium", "google-chrome-for-testing"]) userData(rel);
+    // Through a link too: Chrome compares the folder it is given with links resolved.
+    const link = path.join(tmp, "chrome-link");
+    fs.symlinkSync(path.join(home, ".config", "google-chrome"), link);
+    const list = await listBrowserSessions({ configured: link, home });
+    const byName = new Map(list.map((x) => [x.name, x]));
+    for (const name of ["google-chrome", "google-chrome-beta"]) {
+      expect(byName.get(name), name).toMatchObject({ usable: false, reason: "chrome_default_profile" });
+    }
+    expect(list.at(-1)).toMatchObject({ kind: "custom", dir: link, inUse: true, usable: false, reason: "chrome_default_profile" });
+    // Chromium and Chrome for Testing do not check: their folders stay usable.
+    for (const name of ["chromium", "google-chrome-for-testing", "clawbox-browser"]) {
+      expect(byName.get(name)?.usable, name).toBe(true);
+      expect(byName.get(name)?.reason, name).toBeUndefined();
+    }
   });
 
   it("says which one is open now, and takes its port only while it is open and answers", async () => {

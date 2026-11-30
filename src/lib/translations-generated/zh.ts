@@ -242,6 +242,7 @@ const table: Record<string, string> = {
   "browser.openclawIntegration": "{harness} 集成",
   "browser.opening": "打开中...",
   "browser.picker.appliesNextStart": "已保存。下次启动浏览器时生效。",
+  "browser.picker.chromeDefaultProfile": "Google Chrome 不允许助手控制它的默认配置文件。请使用 ClawBox 自己的配置文件或你自己的文件夹。",
   "browser.picker.chromeInstall": "安装 Google Chrome",
   "browser.picker.chromeInstallFailed": "无法安装 Google Chrome。",
   "browser.picker.chromeInstallHint": "按 ClawBox 安装程序的方式，从 Google 自己的软件源安装 Google Chrome。需要几分钟。",

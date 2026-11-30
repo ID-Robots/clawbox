@@ -22,6 +22,7 @@ import {
   findGoogleChrome,
   googleChromeArchSupported,
   inspectProfile,
+  isChromeDefaultDataDir,
   listBrowserChoices,
   listBrowserSessions,
   unpackedExtensionId,
@@ -216,6 +217,14 @@ export async function POST(request: Request) {
       if (!dir || isProtectedFilePath(dir) || isProtectedContainer(dir)) {
         return NextResponse.json(
           { error: "The browser profile has to be an absolute folder without spaces or quotes, and not one that holds this box's secrets.", code: "bad_profile" },
+          { status: 400 },
+        );
+      }
+      // Google Chrome's own default folder: Chrome refuses remote debugging
+      // there, so the shared browser would start and the assistant never reach it.
+      if (await isChromeDefaultDataDir(dir)) {
+        return NextResponse.json(
+          { error: "Google Chrome does not let the assistant control its default profile. Use ClawBox's own profile or a folder of your own.", code: "chrome_default_profile" },
           { status: 400 },
         );
       }

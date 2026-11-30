@@ -37,6 +37,8 @@ export interface BrowserSessionView {
   name: string;
   kind: "default" | "found" | "custom";
   usable: boolean;
+  /** Google Chrome's default folder, where Chrome allows no remote debugging. */
+  reason?: "chrome_default_profile";
   open: boolean;
   debugPort: number | null;
   inUse: boolean;
@@ -270,7 +272,11 @@ export default function BrowserPickers({ onChanged, reloadKey }: { onChanged: ()
                         : t("browser.picker.sessionClosed")}
                     </span>
                     <span className="block font-mono text-[11px] text-[var(--text-muted)] truncate" title={x.dir}>{x.dir}</span>
-                    {!x.usable && <span className="block text-[11px] text-amber-400">{t("browser.picker.sessionUnusable")}</span>}
+                    {!x.usable && (
+                      <span className="block text-[11px] text-amber-400" data-testid={x.reason ? `browser-session-reason-${x.reason}` : undefined}>
+                        {x.reason === "chrome_default_profile" ? t("browser.picker.chromeDefaultProfile") : t("browser.picker.sessionUnusable")}
+                      </span>
+                    )}
                   </span>
                   {busy === `session:${id}` && (
                     <span className="material-symbols-rounded motion-safe:animate-spin text-[var(--text-muted)]" style={{ fontSize: 16 }} aria-hidden="true">progress_activity</span>

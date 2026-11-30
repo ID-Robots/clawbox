@@ -242,6 +242,7 @@ const table: Record<string, string> = {
   "browser.openclawIntegration": "{harness} 連携",
   "browser.opening": "起動中...",
   "browser.picker.appliesNextStart": "保存しました。次にブラウザーを起動したときから有効になります。",
+  "browser.picker.chromeDefaultProfile": "Google Chrome では、既定のプロファイルをアシスタントが操作することはできません。ClawBox 専用のプロファイルか、自分のフォルダーを使ってください。",
   "browser.picker.chromeInstall": "Google Chrome をインストール",
   "browser.picker.chromeInstallFailed": "Google Chrome をインストールできませんでした。",
   "browser.picker.chromeInstallHint": "ClawBox のインストーラーと同じ方法で、Google 自身のリポジトリから Google Chrome をインストールします。数分かかります。",
