@@ -187,6 +187,30 @@ implementation takes an explicit PR base, and the review script's beta-first
 convention is a warning. This task explicitly requires **main**, with no
 merge. No remote routing policy is changed by this work.
 
+Publication succeeded: [draft PR #1607](https://github.com/ID-Robots/clawbox/pull/1607)
+targets **main**, from `clawbox/run-xlv84oe3`. It was opened at
+`610110c2190e9bff0ba6ac0ee732ac1eb840578e` (implementation plus this report's
+first revision). GitHub confirmed `OPEN`, `isDraft: true`, and
+`autoMergeRequest: null`. The branch was pushed explicitly and the PR created
+with `--draft --base main`; no remote policy or upstream was changed. This
+publication record is a documentation-only follow-up to that head.
+
+At the opening snapshot, public-hygiene and the test plans had passed;
+build-identity, CodeQL, E2E, harness-contract, install/on-device checks and
+Vitest shards were still running. `main-backport-pr.json` captures that exact
+head and its check URLs. These are **pending**, not an accepted main release.
+The final pushed head/check snapshot is `main-backport-pr-final.json` in the
+evidence folder. The managed draft-PR watcher owns subsequent CI/review; this
+run neither marks it ready nor enables auto-merge nor merges it. Actual live
+deployment and Store desktop acceptance remain the gates below.
+
+An exact diff from the requested main base and a two/three-commit mbox series
+are retained as `store-main-launch-backport.patch` and
+`store-main-launch-backport.mbox` in the evidence folder, with SHA-256 hashes
+in `delivery.json`. Reapply with `git apply --check` on that exact base before
+using the plain diff; use `git am` for the commit series. Neither is a Core
+override or an admission artifact.
+
 ## Remaining live delivery gates
 
 1. Review and accept the main-targeted backport; resolve any CI findings on
