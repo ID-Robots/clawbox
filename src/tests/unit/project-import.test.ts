@@ -158,6 +158,28 @@ describe("importFolder", () => {
     return dir;
   }
 
+  it("finishes the import without leaving automatic Git maintenance to race immediate uninstall", async () => {
+    const source = makeSource("large-store-app");
+    for (let i = 0; i < 1000; i++) fs.writeFileSync(path.join(source, "src", `object-${i}`), `unique store payload ${i}\n`);
+    // Force the maintenance threshold low in this isolated HOME, never in the owner's config.
+    git(home, "config", "--global", "gc.auto", "1");
+    git(home, "config", "--global", "gc.autoDetach", "true");
+    const tracePath = path.join(base, "git-trace.jsonl");
+    git(home, "config", "--global", "trace2.eventTarget", tracePath);
+    const out = await lib.importFolder({ source, projectsRoot: projects });
+    expect(out).toMatchObject({ ok: true, initialized: true });
+    const events = fs.readFileSync(tracePath, "utf8").trim().split("\n").map((line) => JSON.parse(line) as { event: string; argv?: string[] });
+    // git commit's detached maintenance can keep writing .git/objects after
+    // the HTTP install has answered. Real git trace, not an argv mock.
+    const maintenance = events.filter((entry) => entry.event === "child_start" && entry.argv?.some((arg) => arg === "maintenance" || arg === "gc"));
+    expect(maintenance).toEqual([]);
+    const destination = path.join(projects, "large-store-app");
+    expect(git(destination, "log", "--oneline")).toMatch(/Imported from/);
+    await fs.promises.rm(destination, { recursive: true });
+    expect(fs.existsSync(destination)).toBe(false);
+    expect(git(home, "config", "--global", "gc.auto")).toBe("1");
+  });
+
   it("copies the folder into the project folder, leaves node_modules behind and gives it a repository", async () => {
     const src = makeSource("old-site", { nodeModules: true });
     const out = await lib.importFolder({ source: src, projectsRoot: projects });
