@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useT } from "@/lib/i18n";
 import { browserErrorText, runBrowserAction, saveBrowserSetup } from "@/lib/browser-actions";
 import StatusMessage from "./StatusMessage";
@@ -69,10 +69,14 @@ export default function BrowserPickers({ onChanged, reloadKey }: { onChanged: ()
   // The custom folder as typed; null until the owner touches the field.
   const [customDraft, setCustomDraft] = useState<string | null>(null);
 
+  // Only the latest list is shown: an older one answering late never undoes a newer pick.
+  const latestLoad = useRef(0);
   const load = useCallback(async () => {
+    const id = ++latestLoad.current;
     try {
       const res = await fetch("/setup-api/browser/setup", { cache: "no-store" });
       const body = await res.json().catch(() => null) as BrowserChoicesView | null;
+      if (id !== latestLoad.current) return;
       if (!res.ok || !body || !Array.isArray(body.browsers)) {
         setLoadFailed(true);
         return;
@@ -80,7 +84,7 @@ export default function BrowserPickers({ onChanged, reloadKey }: { onChanged: ()
       setLoadFailed(false);
       setData(body);
     } catch {
-      setLoadFailed(true);
+      if (id === latestLoad.current) setLoadFailed(true);
     }
   }, []);
 

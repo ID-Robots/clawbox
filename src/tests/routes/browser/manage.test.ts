@@ -26,7 +26,11 @@ vi.mock("fs/promises", () => ({
 }));
 
 // Restart is the owner's (Settings → Browser); a signed-in person unless a test says otherwise.
-vi.mock("@/lib/owner-session", () => ({ hasPersonSession: vi.fn(async () => true) }));
+vi.mock("@/lib/owner-session", () => {
+  const hasPersonSession = vi.fn(async (..._args: unknown[]) => true);
+  // The owner is a person: a test that wants someone else signed in makes hasOwnerSession false.
+  return { hasPersonSession, hasOwnerSession: vi.fn(async (...args: unknown[]) => hasPersonSession(...args)) };
+});
 
 vi.mock("@/lib/openclaw-config", () => ({
   readConfig: vi.fn().mockResolvedValue({ tools: { profile: "full" } }),
@@ -67,7 +71,7 @@ import { openclawIsAbsent, readConfig, restartGateway, runOpenclawConfigSet } fr
 import { sqliteGet, sqliteSet } from "@/lib/sqlite-store";
 import { findPlaywrightChromium } from "@/lib/cdp-probe";
 import { focusRunningBrowser } from "@/lib/browser-clean-start";
-import { hasPersonSession } from "@/lib/owner-session";
+import { hasOwnerSession, hasPersonSession } from "@/lib/owner-session";
 import fs from "fs/promises";
 import path from "path";
 import { promisify } from "util";
@@ -510,6 +514,16 @@ describe("/setup-api/browser/manage", () => {
         expect(launcherCalls()).toHaveLength(0);
       });
 
+      it("is the owner's alone: another signed-in person cannot start it, the owner can", async () => {
+        vi.mocked(hasOwnerSession).mockResolvedValueOnce(false);
+        const res = await install();
+        expect(res.status).toBe(403);
+        expect((await res.json()).code).toBe("owner_only");
+        expect(launcherCalls()).toHaveLength(0);
+        expect((await install()).status).not.toBe(403);
+        expect(launcherCalls()).not.toHaveLength(0);
+      });
+
       it("runs install.sh's google_chrome_install step through the root launcher, and answers with the browser it put there", async () => {
         mockExec.mockImplementation(async (cmd: string, args: string[]) => {
           if (cmd === "/usr/bin/sudo" && args.includes("google_chrome_install")) chromeThere = true;
@@ -566,6 +580,17 @@ describe("/setup-api/browser/manage", () => {
         expect(res.status).toBe(403);
         expect((await res.json()).code).toBe("owner_only");
         expect(ran("stop")).toHaveLength(0);
+      });
+
+      it("is the owner's alone: another signed-in person cannot restart it, the owner gets past the check", async () => {
+        vi.mocked(hasOwnerSession).mockResolvedValueOnce(false);
+        let res = await restart();
+        expect(res.status).toBe(403);
+        expect((await res.json()).code).toBe("owner_only");
+        expect(ran("stop")).toHaveLength(0);
+        // The owner: on to the next check (ClawBox's unit is not running here).
+        res = await restart();
+        expect((await res.json()).code).not.toBe("owner_only");
       });
 
       it("leaves a browser ClawBox's unit did not start alone", async () => {
@@ -841,6 +866,16 @@ describe("/setup-api/browser/manage", () => {
       expect(body.browser).toEqual({ running: true, pid: 4242, cdpReady: true, external: true, shared: true });
       // Nothing was asked of ClawBox's own port.
       expect(mockFetch.mock.calls.every((call: unknown[]) => !String(call[0]).includes(":18800"))).toBe(true);
+    });
+
+    it("counts a browser started on a port of its own choosing (=0) as serving the port its DevToolsActivePort names", async () => {
+      processes({ 4242: [`/opt/google/chrome/chrome\0--user-data-dir=${OWNER_PROFILE}\0--remote-debugging-port=0\0`, DESKTOP_SESSION] });
+      answering(9222);
+      files[`${OWNER_PROFILE}/DevToolsActivePort`] = "9222\n/devtools/browser/x\n";
+      expect((await (await GET()).json()).browser).toEqual({ running: true, pid: 4242, cdpReady: true, external: true, shared: true });
+      // A file naming another port: not this browser on the configured one.
+      files[`${OWNER_PROFILE}/DevToolsActivePort`] = "9333\n/devtools/browser/x\n";
+      expect((await (await GET()).json()).browser).toMatchObject({ running: true, cdpReady: false, noRemoteDebugging: true });
     });
 
     it("Open brings the running browser forward instead of starting another", async () => {

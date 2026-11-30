@@ -93,6 +93,28 @@ describe("BrowserPickers", () => {
     expect(screen.getByTestId("browser-picker-restart")).toBeInTheDocument();
   });
 
+  it("never lets an older list answering late replace a newer one", async () => {
+    let answerFirst = () => {};
+    const first = new Promise<void>((resolve) => { answerFirst = resolve; });
+    const newer = { ...CHOICES, browsers: CHOICES.browsers.map((b) => ({ ...b, inUse: b.path === "/opt/google/chrome/chrome" })) };
+    let gets = 0;
+    vi.stubGlobal("fetch", vi.fn(async () => {
+      gets += 1;
+      if (gets === 1) {
+        await first;
+        return json(CHOICES);
+      }
+      return json(newer);
+    }));
+    const { rerender } = render(<BrowserPickers onChanged={() => {}} reloadKey="a" />);
+    rerender(<BrowserPickers onChanged={() => {}} reloadKey="b" />);
+    const chrome = await screen.findByTestId("browser-choice-/opt/google/chrome/chrome");
+    expect(chrome.querySelector("input")).toBeChecked();
+    answerFirst();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(screen.getByTestId("browser-choice-/opt/google/chrome/chrome").querySelector("input")).toBeChecked();
+  });
+
   it("offers no restart for a browser ClawBox did not start", async () => {
     stub(CHOICES, { restartOffered: false });
     render(<BrowserPickers onChanged={() => {}} />);

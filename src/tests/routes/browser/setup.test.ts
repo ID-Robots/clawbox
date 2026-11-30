@@ -10,7 +10,11 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("@/lib/owner-session", () => ({ hasPersonSession: vi.fn(async () => true) }));
+vi.mock("@/lib/owner-session", () => {
+  const hasPersonSession = vi.fn(async (..._args: unknown[]) => true);
+  // The owner is a person: a test that wants someone else signed in makes hasOwnerSession false.
+  return { hasPersonSession, hasOwnerSession: vi.fn(async (...args: unknown[]) => hasPersonSession(...args)) };
+});
 vi.mock("@/lib/same-origin", () => ({ isSameOriginRequest: vi.fn(() => true) }));
 
 const store = new Map<string, unknown>();
@@ -66,7 +70,7 @@ vi.mock("child_process", () => ({
   }),
 }));
 
-import { hasPersonSession } from "@/lib/owner-session";
+import { hasOwnerSession, hasPersonSession } from "@/lib/owner-session";
 import { isSameOriginRequest } from "@/lib/same-origin";
 
 /** A launch file already written: `lines`, and one key of the owner's that every write keeps. */
@@ -235,6 +239,29 @@ describe("/setup-api/browser/setup — which browser (Settings → Browser)", ()
     expect((await res.json()).code).toBe("locked");
     expect(writeFile).not.toHaveBeenCalled();
     expect((await (await get()).json()).locked.executable).toBe(true);
+  });
+
+  it("lists and takes the browser and session picks from the owner alone, not another signed-in person", async () => {
+    vi.mocked(hasOwnerSession).mockResolvedValueOnce(false);
+    expect((await get()).status).toBe(403);
+    for (const pick of [{ executable: null }, { profileDir: null }]) {
+      vi.mocked(hasOwnerSession).mockResolvedValueOnce(false);
+      const res = await post(pick);
+      expect(res.status).toBe(403);
+      expect((await res.json()).code).toBe("owner_only");
+    }
+    expect(writeFile).not.toHaveBeenCalled();
+    // The settings any signed-in person could change before stay theirs.
+    vi.mocked(hasOwnerSession).mockResolvedValue(false);
+    try {
+      expect((await post({ autoOpen: false })).status).toBe(200);
+    } finally {
+      vi.mocked(hasOwnerSession).mockReset();
+    }
+    // The owner still picks.
+    expect((await get()).status).toBe(200);
+    expect((await post({ executable: null })).status).toBe(200);
+    expect((await post({ profileDir: null })).status).toBe(200);
   });
 
   it("takes a pick from this ClawBox's own pages only", async () => {

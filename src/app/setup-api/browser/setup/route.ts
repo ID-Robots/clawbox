@@ -3,7 +3,7 @@ export const dynamic = "force-dynamic";
 import { NextResponse } from "next/server";
 import { execFile } from "child_process";
 import { promisify } from "util";
-import { hasPersonSession } from "@/lib/owner-session";
+import { hasOwnerSession, hasPersonSession } from "@/lib/owner-session";
 import { isSameOriginRequest } from "@/lib/same-origin";
 import {
   getBrowserAutoOpen,
@@ -67,9 +67,9 @@ async function unitBrowserRunning(): Promise<boolean> {
  * none of it is the agent's to read through its bearer.
  */
 export async function GET(request: Request) {
-  if (!(await hasPersonSession(request))) {
+  if (!(await hasOwnerSession(request))) {
     return NextResponse.json(
-      { error: "The browser settings need a signed-in browser session.", code: "owner_only" },
+      { error: "The browser settings need the owner's signed-in browser session.", code: "owner_only" },
       { status: 403 },
     );
   }
@@ -152,6 +152,14 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Invalid request body", code: "bad_body" }, { status: 400 });
   }
   const body = parsed as { setupComplete?: unknown; autoOpen?: unknown; startUrl?: unknown; executable?: unknown; profileDir?: unknown };
+  // Which browser and which session open on the shared screen: the OWNER's, not
+  // any signed-in person's.
+  if ((body.executable !== undefined || body.profileDir !== undefined) && !(await hasOwnerSession(request))) {
+    return NextResponse.json(
+      { error: "Choosing the browser needs the owner's signed-in browser session.", code: "owner_only" },
+      { status: 403 },
+    );
+  }
 
   // Which browser: null is ClawBox's own Chromium (the key removed), anything
   // else must be one of the browsers this box lists — never a path a request

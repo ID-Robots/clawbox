@@ -21,8 +21,8 @@ import {
 } from "@/lib/process-match";
 import { findPlaywrightChromium } from "@/lib/cdp-probe";
 import { focusRunningBrowser } from "@/lib/browser-clean-start";
-import { BROWSER_UNIT, cdpEndpoint, readDesktopBrowserConfig, type DesktopBrowserConfig } from "@/lib/desktop-browser-config";
-import { hasPersonSession } from "@/lib/owner-session";
+import { BROWSER_UNIT, cdpEndpoint, normalizeCdpPort, readDesktopBrowserConfig, type DesktopBrowserConfig } from "@/lib/desktop-browser-config";
+import { hasOwnerSession } from "@/lib/owner-session";
 import { findGoogleChrome, googleChromeArchSupported, isSnapBuild } from "@/lib/browser-choices";
 import { startRootStep } from "@/lib/root-step-runner";
 import { readRootStepJournalTail } from "@/lib/root-step-journal";
@@ -251,7 +251,12 @@ async function getBrowserStatus(config: DesktopBrowserConfig): Promise<BrowserSt
       if (found.startedByUnit.length === 0) state.external = true;
       // Never given the port, so whatever answers there is SOME OTHER
       // browser: not this one's readiness, and not one for Open to focus.
-      if (!found.servingPort) {
+      // Started on a port of its own choosing (=0), it serves the configured
+      // one when its DevToolsActivePort names that port and the port answers.
+      const choseThisPort = found.dynamicPort && cdpReady && normalizeCdpPort(
+        (await fs.readFile(path.join(config.profileDir, "DevToolsActivePort"), "utf-8").catch(() => "")).split("\n")[0],
+      ) === config.cdpPort;
+      if (!found.servingPort && !choseThisPort) {
         state.cdpReady = false;
         state.noRemoteDebugging = true;
       }
@@ -403,8 +408,8 @@ export async function POST(req: Request) {
         // WEB_ROOT_STEPS), waited for like install/run-step waits. OWNER ONLY:
         // a root install from Google's repository is the person's decision,
         // and the agent's bearer also reaches this route.
-        if (!(await hasPersonSession(req))) {
-          return NextResponse.json({ error: "Installing Google Chrome needs a signed-in browser session.", code: "owner_only" }, { status: 403 });
+        if (!(await hasOwnerSession(req))) {
+          return NextResponse.json({ error: "Installing Google Chrome needs the owner's signed-in browser session.", code: "owner_only" }, { status: 403 });
         }
         const existingChrome = await findGoogleChrome();
         if (existingChrome) return NextResponse.json({ ok: true, alreadyInstalled: true, path: existingChrome });
@@ -747,8 +752,8 @@ export async function POST(req: Request) {
         // for a browser ClawBox's unit started: stopping the unit stops its
         // own cgroup and nothing else, so a browser the owner opened
         // themselves is never closed by this.
-        if (!(await hasPersonSession(req))) {
-          return NextResponse.json({ error: "Restarting the browser needs a signed-in browser session.", code: "owner_only" }, { status: 403 });
+        if (!(await hasOwnerSession(req))) {
+          return NextResponse.json({ error: "Restarting the browser needs the owner's signed-in browser session.", code: "owner_only" }, { status: 403 });
         }
         const unitRunning = await exec("systemctl", ["is-active", "--quiet", BROWSER_UNIT], { timeout: 5000 }).then(() => true, () => false);
         if (!unitRunning) {
