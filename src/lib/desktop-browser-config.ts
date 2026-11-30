@@ -217,6 +217,17 @@ export function resolveDesktopBrowserConfig(
 }
 
 /**
+ * Which of the three keys the ENVIRONMENT sets (a line in the checkout's `.env`
+ * reaches both units). Those win over the file whatever Settings writes there,
+ * so Settings shows them as locked instead of offering a choice that changes
+ * nothing.
+ */
+export function environmentLocks(env: EnvLike = process.env): { executable: boolean; profileDir: boolean; cdpPort: boolean } {
+  const set = (key: string) => (env[key] ?? "").trim() !== "";
+  return { executable: set(EXECUTABLE_KEY), profileDir: set(PROFILE_DIR_KEY), cdpPort: set(CDP_PORT_KEY) };
+}
+
+/**
  * The configuration as it stands on disk now. Read on every call — the file
  * is a few lines, the callers poll at most every couple of seconds, and an
  * owner who edits it must not have to restart the web server for the app to

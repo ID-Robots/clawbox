@@ -15,12 +15,17 @@ import {
   findCdpPortHolders,
   findClawboxBrowserPids,
   inspectClawboxBrowser,
+  isStartedByBrowserUnit,
   terminateClawboxBrowser,
   terminateForeignCdpBrowser,
 } from "@/lib/process-match";
 import { findPlaywrightChromium } from "@/lib/cdp-probe";
 import { focusRunningBrowser } from "@/lib/browser-clean-start";
-import { cdpEndpoint, readDesktopBrowserConfig, type DesktopBrowserConfig } from "@/lib/desktop-browser-config";
+import { BROWSER_UNIT, cdpEndpoint, normalizeCdpPort, readDesktopBrowserConfig, type DesktopBrowserConfig } from "@/lib/desktop-browser-config";
+import { hasOwnerSession } from "@/lib/owner-session";
+import { findGoogleChrome, googleChromeArchSupported, isSnapBuild } from "@/lib/browser-choices";
+import { startRootStep } from "@/lib/root-step-runner";
+import { readRootStepJournalTail } from "@/lib/root-step-journal";
 import { cleanBrowserLocks } from "@/lib/shared-browser-runtime";
 import { PROFILE_MIGRATION_KEY, type ProfileMigrationRecord } from "@/lib/shared-browser";
 import { get as configGet } from "@/lib/config-store";
@@ -121,27 +126,9 @@ interface ChromiumInfo {
  * started.
  */
 async function isServiceSafeChromium(bin: string): Promise<boolean> {
-  if (bin.startsWith("/snap/")) return false;
-  let handle;
-  try {
-    // One open handle for both the size and the bytes, rather than a stat
-    // followed by a read of the same name: between the two calls the name can
-    // come to mean a different file, and the size that said "small enough to
-    // read" would then be vouching for something else entirely.
-    handle = await fs.open(bin, "r");
-    const info = await handle.stat();
-    // Only a wrapper SCRIPT is small enough to be worth reading; a real
-    // Chromium is a hundred megabytes and cannot be a snap shim.
-    if (info.size > 64 * 1024) return true;
-    const text = await handle.readFile("utf-8");
-    return !/\/snap\/bin\/chromium|snap run chromium/.test(text);
-  } catch {
-    // Unreadable says nothing about snap either way; let the launch script
-    // have the last word rather than refuse a browser that may be fine.
-    return true;
-  } finally {
-    await handle?.close().catch(() => {});
-  }
+  // Settings → Browser's own answer (a link to the snap is the snap too), so
+  // what the picker offers and what Open starts never disagree.
+  return !(await isSnapBuild(bin));
 }
 
 /** One found binary, with its version if it will say and whether a service
@@ -179,13 +166,19 @@ async function checkChromium(config: Pick<DesktopBrowserConfig, "executable">): 
   // because a service can start it, so it needs no snap test.
   if (playwrightChromium) return describeChromium(playwrightChromium, true);
 
-  // Check known paths directly first (fast, no subprocess), then fall back to `which`
+  // Check known paths directly first (fast, no subprocess), then fall back to
+  // `which`. Past a snap build to one a service can start, as the launch
+  // script goes; the snap is the answer only when it is all there is.
+  let snapOnly: string | null = null;
   const knownPaths = ["/usr/bin/chromium-browser", "/snap/bin/chromium", "/usr/bin/chromium", "/usr/bin/google-chrome-stable", "/usr/bin/google-chrome"];
   for (const p of knownPaths) {
     try {
       await fs.access(p, fsConstants.X_OK);
-      return describeChromium(p);
-    } catch {}
+    } catch {
+      continue;
+    }
+    if (await isServiceSafeChromium(p)) return describeChromium(p, true);
+    snapOnly ??= p;
   }
   // Fallback: use `which` for non-standard installs
   const candidates = ["chromium-browser", "chromium", "google-chrome"];
@@ -193,10 +186,12 @@ async function checkChromium(config: Pick<DesktopBrowserConfig, "executable">): 
     try {
       const { stdout } = await exec("which", [bin], { timeout: 3000 });
       const found = stdout.trim();
-      if (found) return describeChromium(found);
+      if (!found) continue;
+      if (await isServiceSafeChromium(found)) return describeChromium(found, true);
+      snapOnly ??= found;
     } catch {}
   }
-  return { installed: false };
+  return snapOnly ? describeChromium(snapOnly, false) : { installed: false };
 }
 
 interface BrowserState {
@@ -256,7 +251,12 @@ async function getBrowserStatus(config: DesktopBrowserConfig): Promise<BrowserSt
       if (found.startedByUnit.length === 0) state.external = true;
       // Never given the port, so whatever answers there is SOME OTHER
       // browser: not this one's readiness, and not one for Open to focus.
-      if (!found.servingPort) {
+      // Started on a port of its own choosing (=0), it serves the configured
+      // one when its DevToolsActivePort names that port and the port answers.
+      const choseThisPort = found.dynamicPort && cdpReady && normalizeCdpPort(
+        (await fs.readFile(path.join(config.profileDir, "DevToolsActivePort"), "utf-8").catch(() => "")).split("\n")[0],
+      ) === config.cdpPort;
+      if (!found.servingPort && !choseThisPort) {
         state.cdpReady = false;
         state.noRemoteDebugging = true;
       }
@@ -399,6 +399,59 @@ export async function POST(req: Request) {
         }
 
         return NextResponse.json({ ok: true, chromium });
+      }
+
+      case "install-chrome": {
+        // Settings → Browser → Install Google Chrome: install.sh's (and
+        // install-x64.sh's) own `google_chrome_install` step, started as root
+        // through the one launcher the web server is granted (the step is on
+        // WEB_ROOT_STEPS), waited for like install/run-step waits. OWNER ONLY:
+        // a root install from Google's repository is the person's decision,
+        // and the agent's bearer also reaches this route.
+        if (!(await hasOwnerSession(req))) {
+          return NextResponse.json({ error: "Installing Google Chrome needs the owner's signed-in browser session.", code: "owner_only" }, { status: 403 });
+        }
+        const existingChrome = await findGoogleChrome();
+        if (existingChrome) return NextResponse.json({ ok: true, alreadyInstalled: true, path: existingChrome });
+        const noBuild = () => NextResponse.json(
+          { error: `Google publishes no Linux build of Chrome for this box (${process.arch}).`, code: "chrome_no_build" },
+          { status: 400 },
+        );
+        if (!googleChromeArchSupported()) return noBuild();
+        const startedAt = Date.now();
+        const journal = () => readRootStepJournalTail("google_chrome_install", { sinceMs: startedAt, lines: 40, timeoutMs: 10_000 })
+          .then((t) => t.trim(), () => "");
+        try {
+          await startRootStep("google_chrome_install", { timeoutMs: 10 * 60_000 });
+        } catch (err) {
+          const tail = await journal();
+          console.error("[browser/install-chrome] the google_chrome_install step failed:", err instanceof Error ? err.message : err, tail.slice(-2000));
+          // What the owner reads: the launcher's own sentence when the root
+          // side refused (it names the repair, or says this PC has no such
+          // step), else the step's own WARNING line — never the sudo command
+          // line execFile puts in its message.
+          const e = err as { rootStepUnavailable?: boolean; killed?: boolean; message?: string };
+          const warning = tail.split("\n").map((l) => l.trim()).filter((l) => l.startsWith("WARNING:")).at(-1)?.slice("WARNING:".length).trim();
+          const said = e?.rootStepUnavailable && e.message
+            ? e.message
+            : e?.killed
+              ? "The install is taking longer than ten minutes. It goes on by itself; open these settings again later."
+              : warning || "Google Chrome could not be installed.";
+          return NextResponse.json(
+            { error: said, code: "chrome_install_failed", journalTail: tail.slice(-2000) },
+            { status: 500 },
+          );
+        }
+        const installed = await findGoogleChrome();
+        if (installed) return NextResponse.json({ ok: true, path: installed });
+        // The step ends cleanly where Google's repository has no build for this
+        // architecture: say that, not "failed".
+        const tail = await journal();
+        if (/publishes no Linux build of Chrome/.test(tail)) return noBuild();
+        return NextResponse.json(
+          { error: "The install finished, but Google Chrome is not on this box.", code: "chrome_install_failed", journalTail: tail.slice(-2000) },
+          { status: 500 },
+        );
       }
 
       case "enable": {
@@ -690,6 +743,78 @@ export async function POST(req: Request) {
         await new Promise(r => setTimeout(r, 1000));
         await cleanBrowserLocks(desktop);
         return NextResponse.json({ ok: true });
+      }
+
+      case "restart-browser": {
+        // Settings → Browser's "Restart now", after the owner picked another
+        // browser or profile: the pick applies at the next start. OWNER ONLY —
+        // it ends whatever the assistant is doing in the browser — and only
+        // for a browser ClawBox's unit started: stopping the unit stops its
+        // own cgroup and nothing else, so a browser the owner opened
+        // themselves is never closed by this.
+        if (!(await hasOwnerSession(req))) {
+          return NextResponse.json({ error: "Restarting the browser needs the owner's signed-in browser session.", code: "owner_only" }, { status: 403 });
+        }
+        const unitRunning = await exec("systemctl", ["is-active", "--quiet", BROWSER_UNIT], { timeout: 5000 }).then(() => true, () => false);
+        if (!unitRunning) {
+          return NextResponse.json(
+            { error: "ClawBox's own browser is not running — nothing is running, or the browser open now was not started by ClawBox — so there is nothing for ClawBox to restart. Your choice takes effect the next time the browser starts.", code: "restart_not_ours" },
+            { status: 409 },
+          );
+        }
+        // The new pick has to be one Open can start, BEFORE anything stops:
+        // otherwise the restart would end the running browser and leave none.
+        const next = await readDesktopBrowserConfig();
+        const nextChromium = await checkChromium(next);
+        if (!nextChromium.installed || !nextChromium.path || nextChromium.serviceSafe === false) {
+          return NextResponse.json(
+            nextChromium.configured
+              ? { error: `The browser named in CLAWBOX_BROWSER_EXECUTABLE (${nextChromium.path}) is not an executable file on this box.`, code: "configured_browser_missing" }
+              : nextChromium.serviceSafe === false
+                ? { error: "Only the snap build of Chromium is installed, and a system service cannot start it.", code: "chromium_not_service_safe" }
+                : { error: "Chromium not installed", code: "chromium_not_installed" },
+            { status: 400 },
+          );
+        }
+        // The picked profile open in a browser the owner started without
+        // remote debugging: Open could only refuse, so nothing is stopped.
+        const nextState = await getBrowserStatus(next);
+        if (nextState.running && nextState.noRemoteDebugging && nextState.external) {
+          return NextResponse.json(
+            {
+              error: `Your browser is open on ${next.profileDir} without remote debugging on port ${next.cdpPort}. Close it, then press Open.`,
+              code: "profile_in_use",
+            },
+            { status: 409 },
+          );
+        }
+        // The picked port held by a browser the owner started — answering yet
+        // or not: Open could not start on it (cdp_port_taken), so nothing is
+        // stopped. A holder the unit started is the browser this restart
+        // stops, and frees the port.
+        if (!nextState.running) {
+          const { other } = await findCdpPortHolders(next);
+          const byUnit = await Promise.all(other.map((pid) => isStartedByBrowserUnit(pid)));
+          if (byUnit.some((started) => !started)) {
+            return NextResponse.json(
+              {
+                error: `Another browser is already using CDP port ${next.cdpPort}. Close it, or point ClawBox at it with CLAWBOX_BROWSER_PROFILE_DIR and CLAWBOX_BROWSER_CDP_PORT.`,
+                code: "cdp_port_taken",
+              },
+              { status: 409 },
+            );
+          }
+        }
+        try {
+          await exec("/usr/bin/sudo", ["/usr/bin/systemctl", "stop", "clawbox-browser.service"], { timeout: 30000 });
+        } catch (err) {
+          console.warn("[browser] systemctl stop clawbox-browser.service failed:", err);
+          return NextResponse.json({ error: "Could not stop the browser to restart it." }, { status: 500 });
+        }
+        // Then exactly what Open does, on the configuration as it is now.
+        const headers = new Headers(req.headers);
+        headers.delete("content-length");
+        return POST(new Request(req.url, { method: "POST", headers, body: JSON.stringify({ action: "open-browser" }) }));
       }
 
       default:

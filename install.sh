@@ -14684,9 +14684,13 @@ step_chromium_install() {
 # "Google Chrome" desktop icon (src/lib/desktop-chrome.ts). Chromium above stays
 # the agent's browser; this one is the owner's.
 #
-# amd64 ONLY. Google ships no Linux arm64 build, so on a Jetson this is a clean
-# no-op and the icon itself says Chrome is missing. The architecture is read the
-# way the other arch-sensitive installs read it: `uname -m`.
+# Wherever Google builds it. For years that was amd64 alone; Google's repository
+# now publishes google-chrome-stable for arm64 too (checked 2026-11-29: its
+# dists/stable/Release lists "Architectures: amd64 arm64"). So the step asks the
+# repository itself which architectures it has and installs on the box's own
+# (`dpkg --print-architecture`, the name apt uses), and on any other it is a
+# clean no-op that says Google publishes no build for it — what Settings →
+# Browser shows the owner.
 #
 # From Google's own apt repo, trusted through a keyring of its own under
 # /etc/apt/keyrings that the one source line names with `signed-by` — not
@@ -14723,22 +14727,47 @@ google_chrome_installed() {
     || [ -x /opt/google/chrome/chrome ]
 }
 
+# The architectures Google's repository builds Chrome for, space-separated, from
+# its Release file; fails when the file cannot be fetched. Small and over https
+# only, like the key below.
+GOOGLE_CHROME_RELEASE_URL="https://dl.google.com/linux/chrome/deb/dists/stable/Release"
+google_chrome_repo_arches() {
+  local release
+  release="$(curl -fsSL --proto '=https' --proto-redir '=https' \
+    --connect-timeout 15 --retry 3 --retry-connrefused "$GOOGLE_CHROME_RELEASE_URL")" || return 1
+  printf '%s\n' "$release" | sed -n 's/^Architectures:[[:space:]]*//p'
+}
+
 step_google_chrome_install() {
   if is_test_mode; then
     echo "  CLAWBOX_TEST_MODE=1, skipping Google Chrome install"
     return 0
   fi
-  case "$(uname -m)" in
-    x86_64|amd64) ;;
-    *)
-      echo "  Google Chrome has no Linux build for $(uname -m) — skipping (amd64 only)"
-      return 0
-      ;;
-  esac
   if google_chrome_installed; then
     echo "  Google Chrome already installed"
     return 0
   fi
+  local arch arches
+  arch="$(dpkg --print-architecture 2>/dev/null || true)"
+  if [ -z "$arch" ]; then
+    echo "  WARNING: dpkg names no architecture for this box; Google Chrome not installed" >&2
+    return 1
+  fi
+  # amd64 is what Google has always built: asked only about the rest, so an
+  # amd64 install depends on no download it did not before.
+  if [ "$arch" = amd64 ]; then
+    arches=amd64
+  elif ! arches="$(google_chrome_repo_arches)" || [ -z "$arches" ]; then
+    echo "  WARNING: could not read which architectures Google's repository builds Chrome for; Google Chrome not installed" >&2
+    return 1
+  fi
+  case " $arches " in
+    *" $arch "*) ;;
+    *)
+      echo "  Google publishes no Linux build of Chrome for $arch (its repository has: $arches) — skipping"
+      return 0
+      ;;
+  esac
 
   # Into a temp file first and checked for what it should be, so an HTML page
   # from a captive portal or a proxy never becomes a keyring apt trusts.
@@ -14767,9 +14796,11 @@ step_google_chrome_install() {
   else
     echo 'repo_add_once="false"' > "$GOOGLE_CHROME_DEFAULTS"
   fi
-  # `arch=amd64` first: that is the shape the cron job recognises as its own
-  # repo, already configured, and so leaves alone.
-  echo "deb [arch=amd64 signed-by=$GOOGLE_CHROME_KEYRING] https://dl.google.com/linux/chrome/deb/ stable main" \
+  # `arch=<this box's>` first: that is the shape the cron job recognises as its
+  # own repo, already configured, and so leaves alone — the amd64 package looks
+  # for `arch=amd64`, the arm64 one for `arch=arm64` (both read from the
+  # packages' own cron script, 158).
+  echo "deb [arch=$arch signed-by=$GOOGLE_CHROME_KEYRING] https://dl.google.com/linux/chrome/deb/ stable main" \
     > "$GOOGLE_CHROME_SOURCE_LIST"
 
   # A full refresh rather than this one source: a standalone dispatch may run
@@ -17286,10 +17317,18 @@ step_chromium_install
 
 log "Installing Google Chrome (amd64 only)..."
 # Guarded: the step answers 1 when Chrome did not install, and under errexit a
-# bare call would abort the whole install over an optional browser. A Jetson
-# skips it with 0.
-step_google_chrome_install \
-  || echo "  Warning: Google Chrome did not install; Monitor Mode's Chrome icon will say it is missing until it does"
+# bare call would abort the whole install over an optional browser.
+#
+# The full install adds Chrome where it always did, amd64. Google builds it for
+# arm64 now too, but on a Jetson it is the owner's choice rather than a few
+# hundred megabytes every image carries: Settings → Browser → Install Google
+# Chrome dispatches this same step (`--step google_chrome_install`).
+if [ "$(dpkg --print-architecture 2>/dev/null || true)" = amd64 ]; then
+  step_google_chrome_install \
+    || echo "  Warning: Google Chrome did not install; Monitor Mode's Chrome icon will say it is missing until it does"
+else
+  echo "  Not part of the full install on $(dpkg --print-architecture 2>/dev/null || uname -m): Settings → Browser installs it when the owner asks"
+fi
 
 log "Installing Cloudflare Tunnel (cloudflared)..."
 step_cloudflared_install

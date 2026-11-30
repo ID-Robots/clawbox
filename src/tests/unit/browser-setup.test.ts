@@ -13,11 +13,13 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 // vi.hoisted, because the module under test is imported statically below: the
 // mock factories run during that import, before a plain `const` at this level
 // has been initialised.
-const { store, mkdir, writeFile, readFile } = vi.hoisted(() => ({
+const { store, mkdir, writeFile, readFile, rename, rm } = vi.hoisted(() => ({
   store: new Map<string, unknown>(),
   mkdir: vi.fn(async () => undefined),
-  writeFile: vi.fn(async () => undefined),
-  readFile: vi.fn(async (): Promise<string> => { throw Object.assign(new Error("ENOENT"), { code: "ENOENT" }); }),
+  writeFile: vi.fn(async (..._args: unknown[]) => undefined),
+  readFile: vi.fn(async (..._args: unknown[]): Promise<string> => { throw Object.assign(new Error("ENOENT"), { code: "ENOENT" }); }),
+  rename: vi.fn(async (..._args: unknown[]) => undefined),
+  rm: vi.fn(async () => undefined),
 }));
 
 vi.mock("@/lib/config-store", () => ({
@@ -28,7 +30,7 @@ vi.mock("@/lib/config-store", () => ({
   }),
 }));
 
-vi.mock("fs/promises", () => ({ default: { mkdir, writeFile, readFile } }));
+vi.mock("fs/promises", () => ({ default: { mkdir, writeFile, readFile, rename, rm } }));
 
 import {
   DEFAULT_START_URL,
@@ -36,13 +38,16 @@ import {
   getBrowserSetupComplete,
   getBrowserStartUrl,
   launchEnvBody,
+  launchEnvWithChoice,
   normalizeStartUrl,
   readBrowserSetupFlag,
   setBrowserAutoOpen,
   setBrowserSetupComplete,
   setBrowserStartUrl,
+  writeBrowserChoice,
   writeBrowserLaunchEnv,
 } from "@/lib/browser-setup";
+import { browserEnvFile } from "@/lib/desktop-browser-config";
 
 describe("browser setup state", () => {
   beforeEach(() => {
@@ -153,5 +158,67 @@ describe("browser setup state", () => {
     readFile.mockRejectedValue(Object.assign(new Error("EACCES"), { code: "EACCES" }));
     await expect(writeBrowserLaunchEnv("https://example.com/")).resolves.toBeUndefined();
     expect(writeFile).not.toHaveBeenCalled();
+  });
+});
+
+describe("the owner's browser pick in the launch env file (Settings → Browser)", () => {
+  const OWNER = [
+    "# my notes",
+    "CLAWBOX_BROWSER_EXECUTABLE=/usr/bin/old-browser",
+    "CLAWBOX_BROWSER_AGENT_ISOLATED=1",
+    "CLAWBOX_BROWSER_START_URL='https://example.com/'",
+  ].join("\n");
+
+  it("replaces the key it is given and keeps every other line", () => {
+    const body = launchEnvWithChoice(OWNER, { CLAWBOX_BROWSER_EXECUTABLE: "/opt/google/chrome/chrome" }, "https://example.com/");
+    const lines = body.trim().split("\n");
+    expect(lines).toContain("# my notes");
+    expect(lines).toContain("CLAWBOX_BROWSER_AGENT_ISOLATED=1");
+    expect(lines.filter((l) => l.includes("EXECUTABLE=") && !l.startsWith("#"))).toEqual(["CLAWBOX_BROWSER_EXECUTABLE='/opt/google/chrome/chrome'"]);
+    // The start page stays the file's last line, once.
+    expect(lines.at(-1)).toBe("CLAWBOX_BROWSER_START_URL='https://example.com/'");
+    expect(lines.filter((l) => l.startsWith("CLAWBOX_BROWSER_START_URL="))).toHaveLength(1);
+  });
+
+  it("removes the key for the default, so the launch script finds ClawBox's Chromium itself", () => {
+    const body = launchEnvWithChoice(OWNER, { CLAWBOX_BROWSER_EXECUTABLE: null }, "about:blank");
+    expect(body.split("\n").filter((l) => /^\s*(export\s+)?CLAWBOX_BROWSER_EXECUTABLE=/.test(l))).toEqual([]);
+    expect(body).toContain("CLAWBOX_BROWSER_AGENT_ISOLATED=1");
+  });
+
+  it("refuses a value a single-quoted shell assignment cannot hold", () => {
+    expect(() => launchEnvWithChoice("", { CLAWBOX_BROWSER_EXECUTABLE: "/opt/it's/chrome" }, "about:blank")).toThrow();
+    expect(() => launchEnvWithChoice("", { CLAWBOX_BROWSER_PROFILE_DIR: "/a\nCLAWBOX_X=1" }, "about:blank")).toThrow();
+  });
+
+  it("loses no save when picks and a start page are written at once", async () => {
+    const files = new Map<string, string>();
+    readFile.mockImplementation(async (file) => {
+      const body = files.get(String(file));
+      if (body === undefined) throw Object.assign(new Error("ENOENT"), { code: "ENOENT" });
+      return body;
+    });
+    writeFile.mockImplementation(async (file, body) => { files.set(String(file), String(body)); });
+    rename.mockImplementation(async (from, to) => {
+      files.set(String(to), files.get(String(from)) ?? "");
+      files.delete(String(from));
+    });
+    try {
+      await Promise.all([
+        writeBrowserChoice({ CLAWBOX_BROWSER_EXECUTABLE: "/opt/google/chrome/chrome" }),
+        writeBrowserChoice({ CLAWBOX_BROWSER_PROFILE_DIR: "/h/.config/google-chrome", CLAWBOX_BROWSER_CDP_PORT: "9222" }),
+        writeBrowserLaunchEnv("https://example.com/start"),
+      ]);
+      expect([...files.keys()]).toEqual([browserEnvFile()]);
+      const lines = files.get(browserEnvFile())!.split("\n");
+      expect(lines).toContain("CLAWBOX_BROWSER_EXECUTABLE='/opt/google/chrome/chrome'");
+      expect(lines).toContain("CLAWBOX_BROWSER_PROFILE_DIR='/h/.config/google-chrome'");
+      expect(lines).toContain("CLAWBOX_BROWSER_CDP_PORT='9222'");
+      expect(lines).toContain("CLAWBOX_BROWSER_START_URL='https://example.com/start'");
+    } finally {
+      readFile.mockReset();
+      writeFile.mockReset();
+      rename.mockReset();
+    }
   });
 });
