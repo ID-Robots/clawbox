@@ -306,6 +306,10 @@ export default function BrowserPickers({ onChanged, reloadKey }: { onChanged: ()
                       : t("browser.picker.sessionClosed")}
                   </span>
                 )}
+                {/* A folder saved before Chrome's default was refused (a link to it, or one Chrome has not made yet). */}
+                {custom?.reason === "chrome_default_profile" && (
+                  <span className="block text-[11px] text-amber-400" data-testid="browser-session-reason-chrome_default_profile">{t("browser.picker.chromeDefaultProfile")}</span>
+                )}
                 <div className="mt-1.5 flex items-center gap-2">
                   <input
                     id="browser-session-custom-path"

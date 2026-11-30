@@ -193,6 +193,10 @@ describe("isChromeDefaultDataDir", () => {
     }
     // As the browser reads the path it is given: a doubled slash is the same folder.
     expect(await isChromeDefaultDataDir(`${home}//.config/google-chrome`, home)).toBe(true);
+    // One not made yet, through a link to ~/.config: Chrome makes it, resolves the link, refuses it.
+    fs.mkdirSync(path.join(home, ".config"), { recursive: true });
+    fs.symlinkSync(path.join(home, ".config"), path.join(tmp, "config-link"));
+    expect(await isChromeDefaultDataDir(path.join(tmp, "config-link", "google-chrome"), home)).toBe(true);
     for (const dir of [`${home}/.config/google-chrome/Default`, `${home}/.config/chromium`, `${home}/.config/google-chrome-for-testing`, `${tmp}/other/.config/google-chrome`]) {
       expect(await isChromeDefaultDataDir(dir, home), dir).toBe(false);
     }

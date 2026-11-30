@@ -204,6 +204,15 @@ describe("BrowserPickers", () => {
     expect(screen.queryByTestId("browser-picker-saved")).toBeNull();
   });
 
+  it("says why a saved folder of the owner's that is Chrome's default cannot work", async () => {
+    const saved = { path: "/h/chrome-link", dir: "/h/chrome-link", name: "/h/chrome-link", kind: "custom" as const, usable: false, reason: "chrome_default_profile" as const, open: false, debugPort: null, inUse: true };
+    stub({ ...CHOICES, sessions: [{ ...CHOICES.sessions![0], inUse: false }, saved] });
+    render(<BrowserPickers onChanged={() => {}} />);
+    const row = await screen.findByTestId("browser-session-custom");
+    expect(row).toHaveTextContent("browser.picker.chromeDefaultProfile");
+    expect(screen.getByTestId("browser-session-custom-path")).toHaveValue("/h/chrome-link");
+  });
+
   it("shows the session locked when the environment sets the profile", async () => {
     stub({ ...CHOICES, locked: { executable: false, profileDir: true, cdpPort: false } });
     render(<BrowserPickers onChanged={() => {}} />);

@@ -272,7 +272,15 @@ const CHROME_DEFAULT_DATA_DIRS = ["google-chrome", "google-chrome-beta", "google
  * a word: the session list marks it unusable and the POST refuses it.
  */
 export async function isChromeDefaultDataDir(dir: string, home = BROWSER_HOME): Promise<boolean> {
-  const real = path.resolve(await realpathOr(dir));
+  // As Chrome sees it once it has made the folder: links resolved, so one not
+  // made yet is read through its parent (a link to ~/.config counts).
+  const abs = path.resolve(dir);
+  let real: string;
+  try {
+    real = await fs.realpath(abs);
+  } catch {
+    real = path.join(await realpathOr(path.dirname(abs)), path.basename(abs));
+  }
   return CHROME_DEFAULT_DATA_DIRS.some((name) => real === path.join(home, ".config", name));
 }
 
