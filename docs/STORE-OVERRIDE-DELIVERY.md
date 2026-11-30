@@ -161,8 +161,24 @@ the private prefix/config/state, and accepts a phase name plus `offline` or
 live installation. The fixture is intentionally left with the final tamper for
 inspection; replay from scratch requires a fresh private prefix/state.
 
+First obtain the retained `run-835sm3ix` evidence archive and set `ARCHIVE` to
+its directory below. The runner and packages are not included in a Git checkout.
+Restore the archive's `fixture/` into an unused `LAB`; the guards refuse a
+missing runner or an existing destination, including a dangling symlink. This
+copies the retained evidence, including its final tampered state; prepare the
+fresh private prefix/state described above before replaying the recorded
+transaction sequence. Keep the original archive unchanged.
+
 ```bash
+set -eu
+ARCHIVE=/path/to/run-835sm3ix
 LAB=.scratch/override-delivery-run-835sm3ix
+test -f "$ARCHIVE/fixture/run-isolated.mjs"
+test ! -e "$LAB"
+test ! -L "$LAB"
+mkdir -p -- "$(dirname -- "$LAB")"
+cp -a -- "$ARCHIVE/fixture" "$LAB"
+
 # Initial dependency acquisition used the same command with prefix (not
 # prefix-clean), online networking and without --offline.
 env -u NODE_ENV node "$LAB/run-isolated.mjs" clean-stock-install offline \
