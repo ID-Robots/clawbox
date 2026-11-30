@@ -138,14 +138,14 @@ function keepAlive(ws, remote) {
         // A socket that closed between the check and the write.
       }
     }, HEARTBEAT_MS)
-    : null;
+    : undefined;
   beat?.unref?.();
   ws.on("pong", () => {
     heard = true;
   });
   ws.on("close", (code, reason) => {
     if (beat) clearInterval(beat);
-    const why = reason?.length ? ` reason=${reason}` : "";
+    const why = reason?.length ? ` reason=${JSON.stringify(String(reason))}` : "";
     console.log(`[terminal-server] Closed code=${code}${why} after ${Math.round((Date.now() - opened) / 1000)}s from ${remote}`);
   });
   ws.on("error", () => {
