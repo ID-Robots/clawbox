@@ -189,6 +189,7 @@ describe.runIf(process.platform === "linux")("listBrowserSessions", () => {
   let server: http.Server | null = null;
   afterEach(async () => {
     for (const child of children.splice(0)) child.kill("SIGKILL");
+    vi.restoreAllMocks();
     await new Promise<void>((r) => (server ? server.close(() => r()) : r()));
     server = null;
   });
@@ -201,32 +202,25 @@ describe.runIf(process.platform === "linux")("listBrowserSessions", () => {
     fs.writeFileSync(path.join(dir, "Last Version"), "158.0.0.0");
     return dir;
   };
-  /** A live process whose executable is named `chrome`, holding `dir`'s lock the way Chromium does. */
-  const openIn = async (dir: string) => {
-    const exe = path.join(tmp, "bin", "chrome");
-    fs.mkdirSync(path.dirname(exe), { recursive: true });
-    if (!fs.existsSync(exe)) fs.copyFileSync(fs.realpathSync("/bin/sleep"), exe);
-    fs.chmodSync(exe, 0o755);
-    const child = spawn(exe, ["30"], { stdio: "ignore" });
-    children.push(child);
-    await new Promise((r) => setTimeout(r, 50));
-    fs.symlinkSync(`${os.hostname()}-${child.pid}`, path.join(dir, "SingletonLock"));
-  };
   /**
-   * The same, started with `flag` — and its command line one spaced string,
-   * as /proc shows a live Chromium that rewrote its argv.
+   * A live browser on `dir` as inspectProfile reads one: `dir`'s lock names its
+   * pid, and /proc shows that pid as `chrome` with `cmdline`. /proc is mocked,
+   * not a process started: a renamed copy of a system binary is no stand-in
+   * where coreutils is one multi-call program run by its name (it exits at once).
    */
-  const openWith = async (dir: string, flag: string) => {
-    const exe = path.join(tmp, "bin3", "chrome");
-    fs.mkdirSync(path.dirname(exe), { recursive: true });
-    if (!fs.existsSync(exe)) fs.copyFileSync(fs.realpathSync("/bin/cat"), exe);
-    fs.chmodSync(exe, 0o755);
-    // cat without arguments waits on its stdin, so it stays the "browser".
-    const child = spawn(exe, [], { argv0: `chrome ${flag} --user-data-dir=${dir}`, stdio: ["pipe", "ignore", "ignore"] });
-    children.push(child);
-    await new Promise((r) => setTimeout(r, 100));
-    fs.symlinkSync(`${os.hostname()}-${child.pid}`, path.join(dir, "SingletonLock"));
+  const live = (dir: string, cmdline: string) => {
+    const pid = 4242;
+    fs.symlinkSync(`${os.hostname()}-${pid}`, path.join(dir, "SingletonLock"));
+    const { readlink, readFile } = fsp;
+    vi.spyOn(fsp, "readlink").mockImplementation(((...args: Parameters<typeof readlink>) =>
+      args[0] === `/proc/${pid}/exe` ? Promise.resolve("/opt/google/chrome/chrome") : readlink(...args)) as never);
+    vi.spyOn(fsp, "readFile").mockImplementation(((...args: Parameters<typeof readFile>) =>
+      args[0] === `/proc/${pid}/cmdline` ? Promise.resolve(cmdline) : readFile(...args)) as never);
   };
+  /** One started without remote debugging. */
+  const openIn = async (dir: string) => live(dir, `chrome\0--user-data-dir=${dir}\0`);
+  /** One started with `flag` — its command line one spaced string, as /proc shows a live Chromium that rewrote its argv. */
+  const openWith = async (dir: string, flag: string) => live(dir, `chrome ${flag} --user-data-dir=${dir}`);
   /** A DevTools endpoint that answers, on a port of its own. */
   const devtools = async () => {
     server = http.createServer((req, res) => {
