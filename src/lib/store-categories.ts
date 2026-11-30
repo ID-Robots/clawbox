@@ -130,7 +130,8 @@ export function webappRegistrationFlags(previous: Pick<InstalledMeta, "launch" |
     ...(previous && Object.hasOwn(previous, "launch") ? {
       // Corrupt flags must not drop the whole app during preference validation
       // or disappear in JSON and expose a manifest default on the next boot.
-      launch: previous.launch !== undefined && validatePreference("installed_meta", { launch: previous.launch }).ok ? previous.launch : "iframe",
+      // Include the app-id slot so depth checks match installed_meta on disk.
+      launch: previous.launch !== undefined && validatePreference("installed_meta", { app: { launch: previous.launch } }).ok ? previous.launch : "iframe",
     } : {}),
     ...(typeof previous?.public === "boolean" ? { public: previous.public } : {}),
     ...(manifestLaunch === "window" ? { manifestLaunch: "window" as const } : {}),

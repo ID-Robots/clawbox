@@ -145,6 +145,18 @@ describe("registerWebappInPreferences", () => {
     expect(webappWindowLaunch(meta)).toBeUndefined();
   });
 
+  it.each([10, 11])("checks owner launch nesting at the actual installed_meta depth (%i levels)", async levels => {
+    let launch: unknown = "iframe";
+    for (let i = 0; i < levels; i++) launch = { nested: launch };
+    mockGetAll.mockResolvedValue({ "pref:installed_meta": { timer: { launch, public: false } } });
+    await registerWebappInPreferences("timer", "Timer", { manifestLaunch: "window" });
+    const meta = (mockSetMany.mock.calls[0][0]["pref:installed_meta"] as Record<string, InstalledMeta>).timer;
+    // One extra object level is introduced by the app-id slot. Validate at
+    // that depth or setPreferences prunes the entire re-registered app.
+    expect(meta).toMatchObject({ name: "Timer", launch: levels === 10 ? launch : "iframe", public: false, manifestLaunch: "window" });
+    expect(webappWindowLaunch(JSON.parse(JSON.stringify(meta)))).toBeUndefined();
+  });
+
   it("leaves an app that brought its own icon alone", async () => {
     mockGetAll.mockResolvedValue({});
 
