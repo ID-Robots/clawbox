@@ -1,5 +1,6 @@
 {
   "schemaVersion": 1,
+  "reviewCorrections": "Current behavior and verification are documented in docs/STORE-LAUNCH-REVIEW-FIXES.md. Test counts, commands and browser evidence below describe the earlier implementation run, not the review-fix run.",
   "status": "Implemented and locally regression-tested; not deployed or accepted in the real Store",
   "commit": {
     "implementation": "a430123e43d1a8bb6fc2e520ee8d9f832da34231",
@@ -12,12 +13,12 @@
     "file": "clawbox.json",
     "setting": { "launch": "window" },
     "placement": "Root property in each existing manifest; keep its existing name, slug, kind, port, start and proxy settings",
-    "acceptedValue": "Only the exact case-sensitive string window",
+    "acceptedValue": "Only the exact case-sensitive string window on a manifest with a valid server port; successful server registration is required",
     "default": "Omitted or malformed optional launch values retain the framed default on fresh installs",
-    "existingOwnerPreference": "Previously saved window launch preferences continue to survive re-registration",
-    "targets": ["/apps/<slug>/", "/setup-api/webapps?app=<slug>"],
+    "existingOwnerPreference": "Explicit owner launch values override the separate manifestLaunch default. Non-window values retain iframe behavior; boolean public flags, including false, survive. Removing manifest launch clears manifestLaunch on registration and boot.",
+    "targets": ["/apps/<slug>/"],
     "security": "No new URL, command, browser executable, or child-postMessage navigation capability. Existing URL protocol checks, same-origin proxy recognition, listener ownership, auth, CSP, CORS, and iframe sandbox rules remain unchanged.",
-    "limitation": "The registered gateway still has its CSP sandbox. Its existing actual same-frame link can reach a storage-capable loopback document when opened without an enclosing iframe. Static documents remaining on the sandboxed ClawBox origin do not gain storage. Loopback links require the browser to run on the device."
+    "limitation": "The registered gateway still has its CSP sandbox. Its existing actual same-frame link can reach a storage-capable loopback document when opened without an enclosing iframe. Static Store manifest opt-in is disabled; no new browser proof of static-route setup-api isolation is claimed. Historical owner overrides survive. Loopback links require the browser to run on the device."
   },
   "changedFiles": [
     "src/lib/clawbox-manifest.ts",
@@ -37,7 +38,7 @@
     "Manifest parsing",
     "Fresh Store installation and alreadyInstalled registration retry",
     "Native server meta.json, durable installed_meta, and registration notices",
-    "Static deployWebapp registration",
+    "Static deployWebapp registration never receives a Store manifest launch default",
     "Store install HTTP response, AppStore callback, and immediate desktop metadata",
     "Existing openApp to openInKiosk normal-window routing",
     "Preference reload, native re-registration, and boot manifest reconstruction"
@@ -107,7 +108,7 @@
       "Missing and malformed launch values stay unopted-in",
       "Malformed JSON, non-object manifests and invalid names are rejected",
       "Unsafe protocols, malformed URLs and foreign origins fail existing local proxy recognition",
-      "Static default apps remain unopted-in; static opt-in reaches real deployWebapp metadata",
+      "Historical test accepted static manifest opt-in; superseded by review regressions that require all static Store manifests to remain unopted-in",
       "alreadyInstalled retry reads the installed manifest and preserves the opt-in",
       "Preferences survive module reload; boot reconstruction and native re-registration retain the opt-in"
     ],

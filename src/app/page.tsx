@@ -45,7 +45,7 @@ import { I18nProvider, useT } from "@/lib/i18n";
 import { cleanVersion, updateNoticeComponents } from "@/lib/version-utils";
 import { resolveHarnessProbe } from "@/lib/harness-probe";
 import { samePairingToken } from "@/lib/telegram-pairing-token";
-import type { InstalledMeta } from "@/lib/store-categories";
+import { webappRegistrationFlags, webappWindowLaunch, type InstalledMeta } from "@/lib/store-categories";
 import { SKILL_CHANGE_EVENT, announceSkillChange, installedAppRemovedDetail } from "@/lib/skill-change-message";
 import { APP_GLYPHS, apps, type AppDef } from "@/lib/desktop-apps";
 import { hiddenAppIdsForHarness, isInstalledAppVisible } from "@/lib/desktop-app-editions";
@@ -2279,7 +2279,7 @@ function ChromeDesktopInner() {
     // A ClawBox app from the Store is a web app the install registered: its
     // `webappUrl` is what makes a click open its window rather than a skill's
     // settings (src/lib/store-install.ts).
-    setInstalledMeta((prev) => ({ ...prev, [app.id]: { name: app.name, color: app.color, iconUrl: app.iconUrl, developer: app.developer, ...(app.webappUrl ? { webappUrl: app.webappUrl, ...(app.launch === "window" ? { launch: "window" as const } : {}) } : {}) } }));
+    setInstalledMeta((prev) => ({ ...prev, [app.id]: { name: app.name, color: app.color, iconUrl: app.iconUrl, developer: app.developer, ...(app.webappUrl ? { webappUrl: app.webappUrl, ...webappRegistrationFlags(prev[app.id], app.launch) } : {}) } }));
     setHiddenInstalledApps((prev) => prev.filter((id) => id !== app.id));
     setRecentlyInstalled(app.id);
     setTimeout(() => setRecentlyInstalled(null), 1000);
@@ -2446,7 +2446,7 @@ function ChromeDesktopInner() {
           color: meta.color,
           type: isWebapp ? "webapp" : "installed",
           url: isWebapp ? meta.webappUrl : undefined,
-          launch: isWebapp ? meta.launch : undefined,
+          launch: isWebapp ? webappWindowLaunch(meta) : undefined,
           pinned: false,
           defaultWidth: isWebapp ? 800 : 600,
           defaultHeight: isWebapp ? 600 : 400,
@@ -2850,8 +2850,7 @@ function ChromeDesktopInner() {
             color: typeof action.color === "string" && action.color ? action.color : "#f97316",
             iconUrl: typeof action.iconUrl === "string" ? action.iconUrl : "",
             webappUrl: String(action.url),
-            ...(action.launch === "window" || prev[appId]?.launch === "window" ? { launch: "window" as const } : {}),
-            ...(prev[appId]?.public ? { public: true } : {}),
+            ...webappRegistrationFlags(prev[appId], action.manifestLaunch),
           },
         }));
         setHiddenInstalledApps(prev => prev.includes(appId) ? prev.filter(id => id !== appId) : prev);

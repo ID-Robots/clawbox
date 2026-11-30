@@ -318,4 +318,37 @@ describe("the Google Chrome icon in Monitor Mode", () => {
     expect(launches()).toEqual([]);
     expect(windowOpen).not.toHaveBeenCalled();
   });
+
+  it.each([undefined, "window", "iframe", false])("replaces a live manifest default while preserving explicit owner launch=%j", async ownerLaunch => {
+    prefs = {
+      installed_apps: ["review-app"],
+      installed_meta: { "review-app": {
+        name: "Before registration", color: "#f97316", iconUrl: "", webappUrl: "/apps/review-app/",
+        manifestLaunch: "window", public: false,
+        ...(ownerLaunch !== undefined ? { launch: ownerLaunch } : {}),
+      } },
+    };
+    render(<ChromeDesktop />);
+    await chromeIcon();
+    const icon = () => document.querySelector<HTMLButtonElement>('[data-desktop-icon-id="review-app"] button')!;
+    await waitFor(() => expect(icon()).not.toBeNull());
+    fireEvent.click(icon());
+    if (ownerLaunch === undefined || ownerLaunch === "window") {
+      await waitFor(() => expect(windowOpen).toHaveBeenCalledWith(new URL("/apps/review-app/", window.location.href).href, "_blank", "noopener,noreferrer"));
+    } else {
+      expect(await screen.findByTestId("chrome-window-installed-review-app")).toBeInTheDocument();
+      fireEvent.click(screen.getByTestId("chrome-window-installed-review-app").querySelector('[aria-label="Close"]')!);
+      expect(windowOpen).not.toHaveBeenCalled();
+    }
+    windowOpen.mockClear();
+    ring = [{ id: "register-review", ts: Date.now(), type: "register_webapp", appId: "review-app", name: "After registration", url: "/apps/review-app/" }];
+    await waitFor(() => expect(document.querySelector('[data-desktop-icon-id="review-app"]')?.textContent).toContain("After registration"), { timeout: 6_000 });
+    fireEvent.click(icon());
+    if (ownerLaunch === "window") {
+      await waitFor(() => expect(windowOpen).toHaveBeenCalledWith(new URL("/apps/review-app/", window.location.href).href, "_blank", "noopener,noreferrer"));
+    } else {
+      expect(await screen.findByTestId("chrome-window-installed-review-app")).toBeInTheDocument();
+      expect(windowOpen).not.toHaveBeenCalled();
+    }
+  });
 });

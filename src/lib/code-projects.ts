@@ -783,7 +783,7 @@ export function serverAppDownHtml(name: string, detail: string): string {
 export async function deployWebapp(
   appId: string,
   html: string,
-  meta: { name: string; color?: string; icon?: string; description?: string; launch?: "window" },
+  meta: { name: string; color?: string; icon?: string; description?: string },
 ): Promise<void> {
   // Same rule and same reason as initProject: the name reaches meta.json and
   // the desktop label, so bound it before any of that is written.
@@ -791,7 +791,7 @@ export async function deployWebapp(
   await writeWebappIndex(appId, html);
   await fs.writeFile(
     path.join(webappPath(appId), "meta.json"),
-    JSON.stringify({ name, color: meta.color || "#f97316", icon: meta.icon || "", ...(meta.launch === "window" ? { launch: "window" } : {}) }),
+    JSON.stringify({ name, color: meta.color || "#f97316", icon: meta.icon || "" }),
     "utf-8",
   );
   // The icon is drawn inside `registerWebappInPreferences`, for every app that
@@ -804,7 +804,6 @@ export async function deployWebapp(
     iconUrl: meta.icon,
     webappUrl: `/setup-api/webapps?app=${appId}`,
     description: meta.description || htmlHint(html),
-    launch: meta.launch,
   });
 }
 

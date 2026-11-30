@@ -19,6 +19,7 @@ import { packTarGz, type TarEntry } from "@/lib/tar-gz";
 import { parseClawboxManifest, type ClawboxManifest } from "@/lib/clawbox-manifest";
 import { WEBAPP_IFRAME_SANDBOX, isProxiedAppUrl } from "@/lib/webapp-sandbox";
 import type { ClawboxStoreApp } from "@/lib/store-install";
+import { webappWindowLaunch, type InstalledMeta } from "@/lib/store-categories";
 
 const fixture = vi.hoisted(() => ({ projects: "" }));
 vi.mock("@/lib/coding-agent", () => ({ ensureProjectFolder: async () => fixture.projects }));
@@ -101,7 +102,7 @@ async function makePackage(id: string, fields: Record<string, unknown> = {}, sta
   const reservation = http.createServer();
   const port = Number(new URL(await listen(reservation)).port);
   await close(reservation);
-  const manifest = { name: id, kind: staticApp ? "webapp" : "server", slug: id,
+  const manifest = { name: id, description: "Isolated storage regression fixture", kind: staticApp ? "webapp" : "server", slug: id,
     ...(!staticApp ? { port, start: "node server.mjs" } : {}), ...fields };
   const files: Record<string, string | Buffer> = {
     "clawbox.json": JSON.stringify(manifest),
@@ -122,7 +123,7 @@ async function meta(id: string) {
 }
 async function preferences() {
   const all = await config.getAll();
-  return Object.fromEntries(Object.entries(all).filter(([key]) => key.startsWith("pref:")).map(([key, value]) => [key.slice(5), value]));
+  return Object.fromEntries(Object.entries(all).filter(([key]) => key.startsWith("pref:")).map(([key, value]) => [key.slice(5), value])) as Record<string, unknown> & { installed_meta: Record<string, InstalledMeta> };
 }
 
 beforeAll(async () => {
@@ -172,15 +173,15 @@ afterAll(async () => {
 });
 
 describe("Store browser launch contract", () => {
-  it.each([undefined, null, true, false, 1, "Window", " window", "window ", "tab", "iframe", "https://evil.invalid", { url: "http://127.0.0.1:9999" }, ["window"]])("does not opt in for malformed launch %j", launch => {
-    expect(parseClawboxManifest(JSON.stringify({ name: "Default", launch }))).not.toHaveProperty("launch");
+  it.each([undefined, null, true, false, 1, "Window", " window", "window ", "tab", "iframe", "https://evil.invalid", { url: "http://127.0.0.1:9999" }, ["window"]].map(value => [value] as const))("does not opt in for malformed launch %j", launch => {
+    expect(parseClawboxManifest(JSON.stringify({ name: "Default", port: 3001, launch }))).not.toHaveProperty("launch");
   });
   it.each(["not-json", "null", "[]", '{}', '{"name":false,"launch":"window"}'])("rejects malformed manifest %s", raw => {
     expect(parseClawboxManifest(raw)).toBeNull();
   });
   it("accepts only the exact enum and never imports a launch URL or command", () => {
-    const parsed = parseClawboxManifest(JSON.stringify({ name: "Opt in", launch: "window", url: "https://evil.invalid", launchUrl: "javascript:alert(1)", command: "touch /tmp/no" }));
-    expect(parsed).toMatchObject({ launch: "window", start: null, port: null });
+    const parsed = parseClawboxManifest(JSON.stringify({ name: "Opt in", port: 3001, launch: "window", url: "https://evil.invalid", launchUrl: "javascript:alert(1)", command: "touch /tmp/no" }));
+    expect(parsed).toMatchObject({ launch: "window", start: null, port: 3001 });
     expect(parsed).not.toHaveProperty("url");
     expect(parsed).not.toHaveProperty("command");
     expect(parsed).not.toHaveProperty("launchUrl");
@@ -195,26 +196,45 @@ describe("Store browser launch contract", () => {
       expect(result).toMatchObject({ ok: true, registered: true, alreadyInstalled: false, webappUrl: `/apps/${id}/` });
       const expected = "launch" in fields ? "window" : undefined;
       expect("launch" in result ? result.launch : undefined).toBe(expected);
-      expect((await meta(id)).launch).toBe(expected);
-      expect((await preferences()).installed_meta[id].launch).toBe(expected);
-      expect(notices.findLast(a => a.appId === id)?.launch).toBe(expected);
+      expect((await meta(id)).manifestLaunch).toBe(expected);
+      expect((await preferences()).installed_meta[id].manifestLaunch).toBe(expected);
+      expect((await preferences()).installed_meta[id]).not.toHaveProperty("launch");
+      expect(notices.findLast(a => a.appId === id)?.manifestLaunch).toBe(expected);
       // Drop and reload module caches: the preferences come from disk.
       vi.resetModules();
       config = await import("@/lib/config-store");
-      expect((await preferences()).installed_meta[id].launch).toBe(expected);
+      expect((await preferences()).installed_meta[id].manifestLaunch).toBe(expected);
       const retry = await installer.installClawboxApp(listing);
       expect(retry).toMatchObject({ ok: true, registered: true, alreadyInstalled: true });
       expect("launch" in retry ? retry.launch : undefined).toBe(expected);
-      expect((await meta(id)).launch).toBe(expected);
+      expect((await meta(id)).manifestLaunch).toBe(expected);
     }
   });
-  it("keeps static defaults framed and passes static opt-in through real deployWebapp", async () => {
+  it.each([undefined, null, 80, "3001", 65536])("ignores static manifest window opt-in without a valid server port (%j)", port => {
+    expect(parseClawboxManifest(JSON.stringify({ name: "Static", kind: "webapp", port, launch: "window" }))).not.toHaveProperty("launch");
+  });
+  it("keeps all static Store installs framed, including an untrusted manifest opt-in", async () => {
     for (const [id, fields] of [["default-static", {}], ["window-static", { launch: "window" }], ["malformed-static", { launch: { url: "https://evil.invalid" } }]] as const) {
       const result = await installer.installClawboxApp(await makePackage(id, fields, true));
       expect(result).toMatchObject({ ok: true, registered: true, webappUrl: `/setup-api/webapps?app=${id}` });
-      expect((await meta(id)).launch).toBe(id === "window-static" ? "window" : undefined);
-      expect((await preferences()).installed_meta[id].launch).toBe(id === "window-static" ? "window" : undefined);
+      expect(result).not.toHaveProperty("launch");
+      expect((await meta(id))).not.toHaveProperty("launch");
+      expect((await meta(id))).not.toHaveProperty("manifestLaunch");
+      expect((await preferences()).installed_meta[id]).not.toHaveProperty("launch");
+      expect((await preferences()).installed_meta[id]).not.toHaveProperty("manifestLaunch");
+      expect(webappWindowLaunch((await preferences()).installed_meta[id])).toBeUndefined();
     }
+  });
+  it("preserves the historical explicit owner window preference for a static app", async () => {
+    const installed = (await preferences()).installed_meta;
+    installed["window-static"].launch = "window";
+    installed["window-static"].public = false;
+    await config.setMany({ "pref:installed_meta": installed });
+    await installer.installClawboxApp(packages.get("window-static")!.listing);
+    const saved = (await preferences()).installed_meta["window-static"];
+    expect(saved).toMatchObject({ launch: "window", public: false });
+    expect(saved).not.toHaveProperty("manifestLaunch");
+    expect(webappWindowLaunch(saved)).toBe("window");
   });
   it("keeps persisted launch and proxy flags through boot and native re-registration", async () => {
     const id = "ntfy-clawbox";
@@ -231,7 +251,52 @@ describe("Store browser launch contract", () => {
     expect(starts).toContainEqual(expect.objectContaining({ launch: "window", start: "node server.mjs", stripBasePath: false }));
     expect(await meta(id)).toEqual(before);
     expect(await registry.registerServerApp({ id, directory: path.join(fixture.projects, id), manifest: parseClawboxManifest(await fs.readFile(path.join(fixture.projects, id, "clawbox.json"), "utf8"))! })).toEqual({ ok: true });
-    expect((await preferences()).installed_meta[id].launch).toBe("window");
+    expect((await preferences()).installed_meta[id].manifestLaunch).toBe("window");
+  });
+
+  it.each([undefined, "window", "iframe", false])("clears an upgraded manifest default across retry, native registration and reboot; owner launch=%j", async ownerLaunch => {
+    const id = `upgrade-${String(ownerLaunch)}`;
+    const listing = await makePackage(id, { launch: "window" });
+    expect(await installer.installClawboxApp(listing)).toMatchObject({ ok: true, launch: "window" });
+    if (ownerLaunch !== undefined) {
+      const installed = (await preferences()).installed_meta;
+      installed[id] = { ...installed[id], launch: ownerLaunch, public: false };
+      await config.setMany({ "pref:installed_meta": installed });
+    }
+    const directory = path.join(fixture.projects, id);
+    const manifestFile = path.join(directory, "clawbox.json");
+    const updated = JSON.parse(await fs.readFile(manifestFile, "utf8"));
+    delete updated.launch;
+    await fs.writeFile(manifestFile, JSON.stringify(updated));
+    // The existing retry reads the installed manifest; it does not download
+    // an upgrade. This models the package rollout followed by registration.
+    expect(await installer.installClawboxApp(listing)).toMatchObject({ ok: true, alreadyInstalled: true });
+    const check = async () => {
+      expect(await meta(id)).not.toHaveProperty("manifestLaunch");
+      expect(await meta(id)).not.toHaveProperty("launch");
+      const saved = (await preferences()).installed_meta[id];
+      expect(saved).not.toHaveProperty("manifestLaunch");
+      if (ownerLaunch !== undefined) expect(saved).toMatchObject({ launch: ownerLaunch, public: false });
+      else expect(saved).not.toHaveProperty("launch");
+      expect(webappWindowLaunch(saved)).toBe(ownerLaunch === "window" ? "window" : undefined);
+      expect(notices.findLast(a => a.appId === id)).not.toHaveProperty("manifestLaunch");
+    };
+    await check();
+    expect(await registry.registerServerApp({ id, directory, manifest: parseClawboxManifest(JSON.stringify(updated))! })).toEqual({ ok: true });
+    await check();
+    await stop(id);
+    // The injected supervisor shares the original proxy module with the
+    // installer. A real reboot loses its listener cache as well as its process.
+    registry.forgetListenerVerdict(updated.port);
+    vi.resetModules();
+    config = await import("@/lib/config-store");
+    const { restartServerAppsAtBoot } = await import("@/lib/app-server-start");
+    expect(await restartServerAppsAtBoot({ webappsDir: path.join(root, "data/webapps"), start: async input => {
+      if (input.id === id) expect(input.manifest).not.toHaveProperty("launch");
+      await startFixture(input);
+      return registry.registerServerApp(input);
+    } })).toContain(id);
+    await check();
   });
 
   it.runIf(process.env.CLAWBOX_STORE_BROWSER_TEST === "1")("real desktop click: nested storage failure, opt-in normal document, gateway click and reload", async () => {
@@ -313,7 +378,7 @@ describe("Store browser launch contract", () => {
     let browser: Awaited<ReturnType<typeof chromium.launch>> | undefined;
     const evidence = process.env.CLAWBOX_RUN_ARTIFACTS_DIR;
     try {
-      browser = await chromium.launch({ headless: true, ...(process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE ? { executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE } : {}), args: ["--no-sandbox", "--disable-dev-shm-usage"] });
+      browser = await chromium.launch({ headless: true, chromiumSandbox: true, ...(process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE ? { executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE } : {}), args: ["--disable-dev-shm-usage"] });
       const context = await browser.newContext({ viewport: { width: 1440, height: 1000 } });
       context.setDefaultTimeout(10_000);
       allowedOrigins.add(origin);
@@ -346,6 +411,10 @@ describe("Store browser launch contract", () => {
         inherited.waitForURL(`http://127.0.0.1:${legacyPort}/apps/gotify-clawbox/`),
         gateway.locator("#open-app").click(),
       ]);
+      // Storage failure prevents the reference gateway's automatic resume;
+      // the nested document correctly stays on its launcher, not the backend.
+      await inherited.waitForLoadState("domcontentloaded");
+      await inherited.locator("#open-app").waitFor();
       expect(await inherited.evaluate(() => { try { localStorage.setItem("probe", "1"); return "available"; } catch (e) { return (e as Error).name; } })).toBe("SecurityError");
       if (evidence) await nested.screenshot({ path: path.join(evidence, "store-launch-before.png") });
       await nested.close();

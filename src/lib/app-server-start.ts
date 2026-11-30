@@ -1135,7 +1135,7 @@ export async function restartServerAppsAtBoot(options: BootRestartOptions = {}):
     const outcome = await start({ id, directory, manifest: {
       name, port, start: command, kind: "server", description: null,
       stripBasePath: meta.stripBasePath === true,
-      ...(meta.launch === "window" ? { launch: "window" } : {}),
+      ...(meta.manifestLaunch === "window" ? { launch: "window" } : {}),
     }, searchPath: process.env.PATH ?? "" });
     if (outcome.ok) started.push(id);
     else console.error(`[app-boot] ${id} did not come back: ${outcome.detail}`);

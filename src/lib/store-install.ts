@@ -299,8 +299,10 @@ async function exists(file: string): Promise<boolean> {
 
 /** Put an installed app on the desktop the way its manifest says. */
 async function registerInstalledApp(appId: string, directory: string, manifest: ClawboxManifest, description: string): Promise<{ registered: boolean; webappUrl: string | null; launch?: "window"; detail: string | null }> {
-  const launch = manifest.launch === "window" ? { launch: "window" as const } : {};
-  const meta = { name: manifest.name, description: manifest.description ?? (description || undefined), ...launch };
+  // Only registered servers can opt in. A static Store package must not
+  // promote its /setup-api/webapps document out of the desktop frame.
+  const launch = manifest.port && manifest.launch === "window" ? { launch: "window" as const } : {};
+  const meta = { name: manifest.name, description: manifest.description ?? (description || undefined) };
   try {
     if (manifest.port) {
       const searchPath = process.env.PATH ?? "/usr/local/bin:/usr/bin:/bin";
