@@ -17,6 +17,8 @@ out/
 build/
 coverage/
 data/
+# Coding-run state belongs to the local workspace, never to a source checkout.
+/.clawbox/
 *.log
 *.tsbuildinfo
 next-env.d.ts
