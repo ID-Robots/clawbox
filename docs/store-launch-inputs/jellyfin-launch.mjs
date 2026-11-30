@@ -122,7 +122,10 @@ async function stop() {
   if (stopping) return;
   stopping = true; ready = false; abort.abort();
   gateway.close(); local.close(); for (const socket of sockets) socket.destroy();
-  await starting?.catch(() => {}); await stopChild();
+  await starting?.catch(() => {});
+  // Startup can open this listener after the first close while it awaits I/O.
+  local.close(); for (const socket of sockets) socket.destroy();
+  await stopChild();
   await rm(lockPath, { force:true });
 }
 for (const signal of ['SIGTERM','SIGINT']) process.once(signal, () => void stop());

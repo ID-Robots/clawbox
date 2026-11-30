@@ -303,6 +303,38 @@ describe("Store browser launch contract", () => {
     } finally { await proxy.close(); }
   });
 
+  it("reference Jellyfin closes a local listener opened while shutdown awaits startup", async () => {
+    const local = http.createServer();
+    let continueStartup!: () => void;
+    const gate = new Promise<void>(resolve => { continueStartup = resolve; });
+    const lateSocket = { destroy: vi.fn() };
+    const sockets = new Set<{ destroy: () => void }>();
+    const starting = gate.then(async () => {
+      await listen(local);
+      sockets.add(lateSocket);
+    });
+    const abort = new AbortController();
+    const stopChild = vi.fn(async () => {});
+    const stop = runInNewContext(
+      "let stopping = false, ready = true;\n" +
+      jellyfinSource.slice(jellyfinSource.indexOf("async function stop()"), jellyfinSource.indexOf("for (const signal")) + "\nstop;",
+      { starting, local, gateway: { close: vi.fn() }, sockets, abort, stopChild, rm: async () => {}, lockPath: "/fixture-lock" },
+    ) as () => Promise<void>;
+    try {
+      const stopping = stop();
+      expect(abort.signal.aborted).toBe(true);
+      continueStartup();
+      await within(stopping);
+      expect(local.listening).toBe(false);
+      expect(lateSocket.destroy).toHaveBeenCalledTimes(1);
+      expect(stopChild).toHaveBeenCalledTimes(1);
+    } finally {
+      continueStartup();
+      await starting;
+      if (local.listening) await close(local);
+    }
+  });
+
   it.each([false, true])("reference Jellyfin readiness handles exit during the pending probe: %s", async exitDuringProbe => {
     let currentChild: EventEmitter;
     let exitNext = exitDuringProbe;
