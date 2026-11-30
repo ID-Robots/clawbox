@@ -144,7 +144,7 @@
     "typecheckSkipped": false,
     "compileSeconds": 45,
     "workers": 4,
-    "environment": "Four-CPU affinity; CIRCLE_NODE_TOTAL=5 selects four Next workers; GOMAXPROCS/RAYON_NUM_THREADS/UV_THREADPOOL_SIZE=4; 3 GiB Node heap; CLAWBOX_BUILD_SKIP_TYPECHECK=0; isolated evidence-folder state roots and CLAWBOX_APP_AUTOSTART=0",
+    "environment": "Four-CPU affinity; CIRCLE_NODE_TOTAL=5 selects four Next workers; GOMAXPROCS/RAYON_NUM_THREADS/UV_THREADPOOL_SIZE=4; 3 GiB Node heap; production type checking explicitly enabled; isolated evidence-folder state roots and CLAWBOX_APP_AUTOSTART=0",
     "warnings": "Non-fatal invalid CSS media query warning; no CSS files changed",
     "postbuildRun": false,
     "deployed": false,
