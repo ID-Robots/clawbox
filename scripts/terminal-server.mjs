@@ -92,6 +92,68 @@ function envPort(value, fallback) {
 
 const PORT = envPort(process.env.TERMINAL_WS_PORT, 3006);
 
+// A proxy drops a websocket that has been silent from the box for a while:
+// Cloudflare's edge->origin "Proxy Read Timeout" is 125 s, and an idle terminal
+// shell sends nothing at all. Measured on this box 2026-11-23 — sockets died at
+// exactly 125 s and the panel reconnected every 128 s, indefinitely, while the
+// box itself was healthy (one PTY spawn against a dozen reconnects, so no work
+// was lost). One ping frame per interval is the whole fix: the browser answers
+// pongs by itself, and the frame counts as origin traffic, which is what the
+// proxy is timing. 0 disables it.
+const HEARTBEAT_MS = envInt(process.env.CLAWBOX_TERMINAL_HEARTBEAT_SECONDS, 30, 0, 120) * 1000;
+const OPEN = 1;
+
+/**
+ * Keep one socket's proxy timer reset, and say why it closed when it does.
+ *
+ * The close code is the fact every investigation of this was missing: 1006
+ * means the transport died under us (a proxy cut, a dropped wifi link), 1000
+ * and 1001 mean one end meant it. Silence used to be logged as nothing at all.
+ *
+ * @param {import("ws").WebSocket} ws
+ * @param {string} remote
+ */
+function keepAlive(ws, remote) {
+  const opened = Date.now();
+  let heard = true;
+  const beat = HEARTBEAT_MS > 0
+    ? setInterval(() => {
+      if (ws.readyState !== OPEN) {
+        clearInterval(beat);
+        return;
+      }
+      if (!heard) {
+        // Two intervals with no pong: the peer is not there. Closing beats
+        // waiting for a proxy to cut it — the panel's own 3 s retry reattaches
+        // to the same shell either way.
+        console.warn(`[terminal-server] No pong from ${remote} in ${(HEARTBEAT_MS * 2) / 1000}s — closing a dead peer`);
+        clearInterval(beat);
+        ws.terminate();
+        return;
+      }
+      heard = false;
+      try {
+        ws.ping();
+      } catch {
+        // A socket that closed between the check and the write.
+      }
+    }, HEARTBEAT_MS)
+    : undefined;
+  beat?.unref?.();
+  ws.on("pong", () => {
+    heard = true;
+  });
+  ws.on("close", (code, reason) => {
+    if (beat) clearInterval(beat);
+    const why = reason?.length ? ` reason=${JSON.stringify(String(reason))}` : "";
+    console.log(`[terminal-server] Closed code=${code}${why} after ${Math.round((Date.now() - opened) / 1000)}s from ${remote}`);
+  });
+  ws.on("error", () => {
+    if (beat) clearInterval(beat);
+  });
+}
+
+
 const TERMINAL_TOKEN = process.env.CLAWBOX_TERMINAL_TOKEN || "";
 const TOKEN_HEADER = "x-clawbox-terminal-token";
 const USER_HEADER = "x-clawbox-terminal-user";
@@ -228,7 +290,9 @@ function spawnShell(asUser, requested) {
 }
 
 wss.on("connection", (ws, req) => {
-  console.log(`[terminal-server] New connection from ${req.socket.remoteAddress}`);
+  const remote = req.socket.remoteAddress || "unknown";
+  console.log(`[terminal-server] New connection from ${remote}`);
+  keepAlive(ws, remote);
   const asUser = scopedUser(req) || null;
   // Sessions are the user's own: another ClawBox user's session id is
   // answered exactly as one that never existed.
