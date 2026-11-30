@@ -92,7 +92,9 @@ export function storeGateway({ root, manifest, instructions, isReady, backendURL
     const upstream=http.request(new URL(backendURL()).origin+requestPath(req),{headers:upstreamHeaders(req)});
     upstream.on('upgrade',(response,remote,remoteHead)=>{
       sockets.add(remote);remote.once('close',()=>sockets.delete(remote));
-      socket.write(`HTTP/1.1 ${response.statusCode} ${response.statusMessage}\r\n`+Object.entries(response.headers).map(([key,value])=>`${key}: ${value}\r\n`).join('')+'\r\n');
+      let headers = `HTTP/1.1 ${response.statusCode} ${response.statusMessage}\r\n`;
+      for (let i=0; i<response.rawHeaders.length; i+=2) headers += `${response.rawHeaders[i]}: ${response.rawHeaders[i+1]}\r\n`;
+      socket.write(headers+'\r\n');
       if(head.length)remote.write(head);if(remoteHead.length)socket.write(remoteHead);
       socket.pipe(remote).pipe(socket);socket.on('error',()=>remote.destroy());remote.on('error',()=>socket.destroy());socket.on('close',()=>remote.destroy());remote.on('close',()=>socket.destroy());
     });

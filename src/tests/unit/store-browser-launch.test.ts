@@ -11,7 +11,9 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import os from "node:os";
 import http from "node:http";
-import { once } from "node:events";
+import { EventEmitter, once } from "node:events";
+import { pipeline } from "node:stream";
+import { runInNewContext } from "node:vm";
 import { spawn, type ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
 import type { AddressInfo } from "node:net";
@@ -60,6 +62,7 @@ const packages = new Map<string, { listing: ClawboxStoreApp; bytes: Buffer }>();
 const children = new Map<string, ChildProcess>();
 const nativeFetch = globalThis.fetch;
 let gatewaySource: string;
+let jellyfinSource: string;
 let icon: Buffer;
 
 async function listen(server: http.Server): Promise<string> {
@@ -74,10 +77,62 @@ async function close(server: http.Server) {
 async function stop(id: string) {
   const child = children.get(id);
   if (!child) return;
-  const exited = once(child, "exit");
-  child.kill("SIGTERM");
-  await exited;
-  children.delete(id);
+  try {
+    if (child.exitCode === null && child.signalCode === null) {
+      const exited = once(child, "exit");
+      child.kill("SIGTERM");
+      await exited;
+    }
+  } finally {
+    children.delete(id);
+  }
+}
+
+// Execute the reference's actual functions with isolated dependencies. This
+// covers launcher logic, not the unavailable original Jellyfin runtime/package.
+function section(source: string, start: string, end: string) {
+  const from = source.indexOf(start);
+  const until = source.indexOf(end, from);
+  expect(from).toBeGreaterThanOrEqual(0);
+  expect(until).toBeGreaterThan(from);
+  return source.slice(from, until);
+}
+
+async function within<T>(promise: Promise<T>): Promise<T> {
+  let timer: ReturnType<typeof setTimeout>;
+  try {
+    return await Promise.race([promise, new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error("Fixture operation did not finish")), 2000);
+    })]);
+  } finally { clearTimeout(timer!); }
+}
+
+async function referenceProxy(handler: http.RequestListener) {
+  const backend = http.createServer(handler);
+  const backendURL = await listen(backend);
+  const context = { http, pipeline, track: (server: http.Server) => server,
+    prefix: "/apps/jellyfin-clawbox", backendPort: Number(new URL(backendURL).port), localPort: 0, localOrigin: "" };
+  const local = runInNewContext(
+    section(jellyfinSource, "function hostAllowed", "function track") +
+    section(jellyfinSource, "function allowed", "local.on('upgrade'") + "\nlocal;", context,
+  ) as http.Server;
+  context.localOrigin = await listen(local);
+  context.localPort = Number(new URL(context.localOrigin).port);
+  return { origin: context.localOrigin, close: async () => { await close(local); await close(backend); } };
+}
+
+function request(origin: string, target: string, headers: http.OutgoingHttpHeaders = {}) {
+  return within(new Promise<{ status: number; body: string; complete: boolean; headers: http.IncomingHttpHeaders }>((resolve, reject) => {
+    const req = http.get(origin, { path: target, headers }, response => {
+      let body = "";
+      response.on("data", chunk => { body += chunk; });
+      // A truncated upstream must close this response, rather than leave it open.
+      response.on("error", () => {});
+      response.on("close", () => resolve({ status: response.statusCode!, body, complete: response.complete, headers: response.headers }));
+    });
+    req.on("error", reject);
+    req.setTimeout(1500, () => req.destroy(new Error("Response left open")));
+  }));
 }
 
 // The backend is deliberately a storage client, not a fake Gotify acceptance
@@ -138,6 +193,7 @@ beforeAll(async () => {
   registry = await import("@/lib/app-proxy");
   config = await import("@/lib/config-store");
   gatewaySource = await fs.readFile("docs/store-launch-inputs/store-gateway.mjs", "utf8");
+  jellyfinSource = await fs.readFile("docs/store-launch-inputs/jellyfin-launch.mjs", "utf8");
   icon = await fs.readFile("public/clawbox-icon.png");
 });
 beforeEach(() => {
@@ -173,6 +229,149 @@ afterAll(async () => {
 });
 
 describe("Store browser launch contract", () => {
+  it.each(["running", "exited", "signalled"])("cleans up a %s fixture child without waiting for another exit", async state => {
+    const id = `cleanup-${state}`;
+    const child = spawn(process.execPath, ["-e", state === "exited" ? "process.exit(7)" : 'process.stdout.write("ready"); setInterval(() => {}, 1000)'], { stdio: ["ignore", "pipe", "pipe"] });
+    children.set(id, child);
+    try {
+      if (state === "exited") {
+        await once(child, "exit");
+        expect(child.exitCode).toBe(7);
+      } else {
+        await once(child.stdout!, "data");
+        if (state === "signalled") {
+          const exited = once(child, "exit");
+          child.kill("SIGTERM");
+          await exited;
+          expect(child.exitCode).toBeNull();
+          expect(child.signalCode).toBe("SIGTERM");
+        }
+      }
+      await within(stop(id));
+      expect(children.has(id)).toBe(false);
+    } finally {
+      if (child.exitCode === null && child.signalCode === null) {
+        const exited = once(child, "exit");
+        child.kill("SIGKILL");
+        await exited;
+      }
+      children.delete(id);
+    }
+  });
+
+  it("reference Jellyfin accepts encoded queries while preserving raw-path, host and origin guards", async () => {
+    const proxy = await referenceProxy((req, res) => res.end(req.url));
+    const prefix = "/apps/jellyfin-clawbox";
+    try {
+      const query = `${prefix}/Items?path=%2Fmedia%5Cfolder%2Ename`;
+      expect(await request(proxy.origin, query)).toMatchObject({ status: 200, body: query, complete: true });
+      for (const target of [`${prefix}%2FItems`, `${prefix}/%2fmedia`, `${prefix}/%5Cmedia`, `${prefix}/%2e%2e/secret`, `${prefix}/\\media`, `${prefix}/web/%2Fmain.js`, `${prefix}-other/Items`, "/outside"]) {
+        expect((await request(proxy.origin, target)).status, target).toBe(404);
+      }
+      expect((await request(proxy.origin, query, { host: "evil.invalid" })).status).toBe(403);
+      for (const origin of ["null", "https://evil.invalid"]) {
+        expect((await request(proxy.origin, query, { origin })).status).toBe(403);
+      }
+      expect((await request(proxy.origin, query, { origin: proxy.origin })).status).toBe(200);
+      expect((await request(proxy.origin, query, { "sec-fetch-site": "cross-site", "sec-fetch-mode": "cors" })).status).toBe(403);
+      expect((await request(proxy.origin, query, { "sec-fetch-site": "cross-site", "sec-fetch-mode": "navigate" })).status).toBe(200);
+      expect((await request(proxy.origin, `${prefix}/web/main.js`, { origin: "null" })).status).toBe(200);
+    } finally { await proxy.close(); }
+  });
+
+  it("reference Jellyfin streams a complete large response and strips upstream CORS", async () => {
+    const body = "media chunk ".repeat(64 * 1024);
+    const proxy = await referenceProxy((_req, res) => {
+      res.writeHead(200, { "access-control-allow-origin": "*", "content-type": "video/mp4" });
+      res.write(body.slice(0, body.length / 2), () => res.end(body.slice(body.length / 2)));
+    });
+    try {
+      const response = await request(proxy.origin, "/apps/jellyfin-clawbox/stream");
+      expect(response).toMatchObject({ status: 200, body, complete: true });
+      expect(response.headers["content-type"]).toBe("video/mp4");
+      expect(response.headers).not.toHaveProperty("access-control-allow-origin");
+    } finally { await proxy.close(); }
+  });
+
+  it("reference Jellyfin closes the browser response when an upstream stream is truncated", async () => {
+    const proxy = await referenceProxy((_req, res) => {
+      res.writeHead(200, { "content-length": 100_000 });
+      res.write("partial", () => setTimeout(() => res.destroy(), 20));
+    });
+    try {
+      expect(await request(proxy.origin, "/apps/jellyfin-clawbox/stream")).toMatchObject({ status: 200, body: "partial", complete: false });
+    } finally { await proxy.close(); }
+  });
+
+  it.each([false, true])("reference Jellyfin readiness handles exit during the pending probe: %s", async exitDuringProbe => {
+    let currentChild: EventEmitter;
+    let exitNext = exitDuringProbe;
+    const messages: string[] = [];
+    const stopChild = vi.fn(async () => {});
+    const launcher = runInNewContext(
+      "let child, childExit, generation, backendPort, localURL, localPort, gatewayPort; const localOrigin = 'http://127.0.0.1:12345'; let busy = false, failed = false, ready = false, stopping = false, status;" +
+      section(jellyfinSource, "async function launch()", "function start()") +
+      "\n({ launch, snapshot: () => ({ ready, failed, busy }) });",
+      { stopChild, pins: { version: "10.11.0", platform: "linux", arch: "x64" }, process: { platform: "linux", arch: "x64", env: {} },
+        state: "/fixture-state", prefix: "/apps/jellyfin-clawbox", path, abort: new AbortController(), AbortSignal,
+        prepareRuntime: async () => "/fixture-runtime", mkdir: async () => {}, writeFile: async () => {},
+        local: { listening: true }, net: { createServer: () => ({ close: (done: () => void) => done() }) }, listen: async () => 12346,
+        spawn: () => { currentChild = new EventEmitter(); return currentChild; },
+        fetch: async () => ({ ok: true, json: async () => {
+          if (exitNext) { exitNext = false; currentChild.emit("close", 1); await Promise.resolve(); }
+          return { Version: "10.11.0" };
+        } }), delay: async () => {}, update: (message: string) => messages.push(message), console: { log: () => {} } },
+    ) as { launch: () => Promise<void>; snapshot: () => { ready: boolean; failed: boolean; busy: boolean } };
+    await launcher.launch();
+    expect(launcher.snapshot()).toEqual({ ready: !exitDuringProbe, failed: exitDuringProbe, busy: false });
+    if (exitDuringProbe) {
+      expect(messages).toEqual(["Starting the official Jellyfin server", "Jellyfin exited during startup. Check its log directory and Linux runtime prerequisites."]);
+      expect(stopChild).toHaveBeenCalledTimes(2);
+      // Retry must clear failure and allow a subsequent live child to be ready.
+      await launcher.launch();
+      expect(launcher.snapshot()).toEqual({ ready: true, failed: false, busy: false });
+    }
+    currentChild!.emit("close", 1);
+    await Promise.resolve();
+    expect(launcher.snapshot()).toEqual({ ready: false, failed: true, busy: false });
+  });
+
+  it("reference Store gateway preserves repeated WebSocket response headers and duplex traffic", async () => {
+    const backend = http.createServer();
+    const sockets = new Set<import("node:stream").Duplex>();
+    backend.on("upgrade", (_req, socket) => {
+      sockets.add(socket);
+      socket.on("close", () => sockets.delete(socket));
+      socket.on("error", () => {});
+      socket.write("HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSet-Cookie: first=1; Path=/\r\nSet-Cookie: second=2; Path=/\r\n\r\n");
+      socket.on("data", chunk => socket.write(chunk));
+    });
+    const backendURL = await listen(backend);
+    const gateway = runInNewContext(
+      gatewaySource.replace(/^import .*;\n/gm, "").replace("export function storeGateway", "function storeGateway") +
+      "\nstoreGateway(options);",
+      { http, path, URL, options: { root, manifest: { slug: "gotify-clawbox" }, isReady: () => true, backendURL: () => backendURL } },
+    ) as { server: http.Server; closeConnections: () => void };
+    const origin = await listen(gateway.server);
+    const req = http.get(origin + "/stream", { headers: { connection: "Upgrade", upgrade: "websocket", origin } });
+    try {
+      const [response, socket, head] = await within(once(req, "upgrade")) as [http.IncomingMessage, import("node:stream").Duplex, Buffer];
+      sockets.add(socket);
+      expect(response.headers["set-cookie"]).toEqual(["first=1; Path=/", "second=2; Path=/"]);
+      expect(response.rawHeaders.filter(name => name.toLowerCase() === "set-cookie")).toHaveLength(2);
+      expect(head.length).toBe(0);
+      const echoed = once(socket, "data");
+      socket.write("duplex-probe");
+      expect(String((await within(echoed))[0])).toBe("duplex-probe");
+    } finally {
+      req.destroy();
+      gateway.closeConnections();
+      for (const socket of sockets) socket.destroy();
+      await close(gateway.server);
+      await close(backend);
+    }
+  });
+
   it.each([undefined, null, true, false, 1, "Window", " window", "window ", "tab", "iframe", "https://evil.invalid", { url: "http://127.0.0.1:9999" }, ["window"]].map(value => [value] as const))("does not opt in for malformed launch %j", launch => {
     expect(parseClawboxManifest(JSON.stringify({ name: "Default", port: 3001, launch }))).not.toHaveProperty("launch");
   });

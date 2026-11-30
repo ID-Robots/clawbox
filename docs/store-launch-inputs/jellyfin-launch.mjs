@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
 import { mkdir, readFile, writeFile, open, rm, readdir, realpath, rename } from 'node:fs/promises';
 import { createReadStream } from 'node:fs';
+import { pipeline } from 'node:stream';
 import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { prepareRuntime } from './runtime.mjs';
@@ -73,7 +74,7 @@ const gateway = track(http.createServer((req, res) => {
 function allowed(req) {
   const pathname = req.url.split('?')[0];
   if (!hostAllowed(req, localPort)) return 403;
-  if (/%2f|%5c|%2e|\\/i.test(req.url) || !(pathname === prefix || pathname.startsWith(prefix + '/'))) return 404;
+  if (/%2f|%5c|%2e|\\/i.test(pathname) || !(pathname === prefix || pathname.startsWith(prefix + '/'))) return 404;
   const asset = ['GET','HEAD'].includes(req.method) && pathname.startsWith(prefix + '/web/');
   if (!asset && req.headers.origin && req.headers.origin !== localOrigin) return 403;
   if (!asset && req.headers['sec-fetch-site'] === 'cross-site' && req.headers['sec-fetch-mode'] !== 'navigate') return 403;
@@ -91,7 +92,8 @@ const local = track(http.createServer((req, res) => {
   const upstream = http.request({ host:'127.0.0.1', port:backendPort, path:req.url, method:req.method, headers:upstreamHeaders(req) }, response => {
     const headers = { ...response.headers };
     for (const key of Object.keys(headers)) if (key.startsWith('access-control-')) delete headers[key];
-    res.writeHead(response.statusCode, headers); response.pipe(res);
+    res.writeHead(response.statusCode, headers);
+    pipeline(response, res, () => { /* Pipeline closes both streams on failure. */ });
   });
   upstream.on('error', () => { if (!res.headersSent) res.writeHead(502); res.end('Jellyfin backend unavailable'); });
   req.once('aborted', () => upstream.destroy()); res.once('close', () => upstream.destroy()); req.pipe(upstream);
@@ -155,7 +157,7 @@ async function launch() {
     for (let i=0; i<180; i++) {
       abort.signal.throwIfAborted();
       if (exited) throw new Error('Jellyfin exited during startup. Check its log directory and Linux runtime prerequisites.');
-      try { const response = await fetch(`${localOrigin}${prefix}/System/Info/Public`, { signal:AbortSignal.any([abort.signal,AbortSignal.timeout(1000)]) }); const info = await response.json(); if (response.ok && [pins.version, `${pins.version}.0`].includes(info.Version)) { ready = true; break; } } catch {}
+      try { const response = await fetch(`${localOrigin}${prefix}/System/Info/Public`, { signal:AbortSignal.any([abort.signal,AbortSignal.timeout(1000)]) }); const info = await response.json(); if (!exited && response.ok && [pins.version, `${pins.version}.0`].includes(info.Version)) { ready = true; break; } } catch {}
       await delay(1000, undefined, { signal:abort.signal });
     }
     if (!ready) throw new Error('Jellyfin did not become ready in three minutes. Check its external log directory.');
