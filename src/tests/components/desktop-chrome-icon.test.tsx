@@ -27,6 +27,8 @@ const CHROME_ICON = '[data-desktop-icon-id="desktop-chrome"]';
 /** What GET /setup-api/desktop/chrome answers, and what the POST answers. */
 let status: unknown = { available: false };
 let launch: { status: number; body: unknown } = { status: 200, body: { available: true, ok: true, survivesRestart: true } };
+let prefs: unknown = {};
+let ring: unknown[] = [];
 
 function answer(body: unknown, statusCode = 200) {
   return {
@@ -47,6 +49,8 @@ function installFetch() {
     if (url.includes("/setup-api/users/me")) return answer(OWNER);
     if (url.includes("/setup-api/setup/status")) return answer({ setup_complete: true });
     if (url.includes("/setup-api/harness/active")) return answer({ active: "openclaw", edition: "openclaw", activeKnown: true });
+    if (url.includes("/setup-api/preferences")) return answer(prefs);
+    if (url.includes("/setup-api/kv?key=ui:pending-actions")) return answer({ value: JSON.stringify(ring) });
     return answer({});
   }));
   fetchStub = vi.mocked(fetch);
@@ -82,6 +86,8 @@ beforeEach(() => {
   _resetSessionUserForTest();
   status = { available: false };
   launch = { status: 200, body: { available: true, ok: true, survivesRestart: true } };
+  prefs = {};
+  ring = [];
   installFetch();
   windowOpen = vi.spyOn(window, "open").mockImplementation(() => null);
   vi.stubGlobal("matchMedia", (query: string) => ({
@@ -174,5 +180,40 @@ describe("the Google Chrome icon in Monitor Mode", () => {
     expect(await screen.findByTestId("desktop-surface")).toBeInTheDocument();
     await wait(100);
     expect(document.querySelector(CHROME_ICON)).toBeNull();
+  });
+
+  it.each([undefined, "window", "iframe", false])("replaces a live manifest default while preserving explicit owner launch=%j", async ownerLaunch => {
+    prefs = {
+      installed_apps: ["review-app"],
+      installed_meta: { "review-app": {
+        name: "Before registration", color: "#f97316", iconUrl: "", webappUrl: "/apps/review-app/",
+        manifestLaunch: "window", public: false,
+        ...(ownerLaunch !== undefined ? { launch: ownerLaunch } : {}),
+      } },
+    };
+    render(<ChromeDesktop />);
+    // Main hides Chrome off-session. This regression needs the installed
+    // app, not a Chrome icon or a simulated local desktop session.
+    expect(await screen.findByTestId("desktop-surface")).toBeInTheDocument();
+    const icon = () => document.querySelector<HTMLButtonElement>('[data-desktop-icon-id="review-app"] button')!;
+    await waitFor(() => expect(icon()).not.toBeNull());
+    fireEvent.click(icon());
+    if (ownerLaunch === undefined || ownerLaunch === "window") {
+      await waitFor(() => expect(windowOpen).toHaveBeenCalledWith(new URL("/apps/review-app/", window.location.href).href, "_blank", "noopener,noreferrer"));
+    } else {
+      expect(await screen.findByTestId("chrome-window-installed-review-app")).toBeInTheDocument();
+      fireEvent.click(screen.getByTestId("chrome-window-installed-review-app").querySelector('[aria-label="Close"]')!);
+      expect(windowOpen).not.toHaveBeenCalled();
+    }
+    windowOpen.mockClear();
+    ring = [{ id: "register-review", ts: Date.now(), type: "register_webapp", appId: "review-app", name: "After registration", url: "/apps/review-app/" }];
+    await waitFor(() => expect(document.querySelector('[data-desktop-icon-id="review-app"]')?.textContent).toContain("After registration"), { timeout: 6_000 });
+    fireEvent.click(icon());
+    if (ownerLaunch === "window") {
+      await waitFor(() => expect(windowOpen).toHaveBeenCalledWith(new URL("/apps/review-app/", window.location.href).href, "_blank", "noopener,noreferrer"));
+    } else {
+      expect(await screen.findByTestId("chrome-window-installed-review-app")).toBeInTheDocument();
+      expect(windowOpen).not.toHaveBeenCalled();
+    }
   });
 });
