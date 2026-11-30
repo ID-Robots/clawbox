@@ -106,7 +106,7 @@ describe("install.sh plugin refresh", () => {
     // held to it: every channel the Settings panel can install, plus codex,
     // whose package is `@openclaw/codex` for the same reason. A channel added
     // there and forgotten here leaves its spec bare and npm resolves @latest.
-    const arm = /\n\s+([a-z|-]+)\) spec="@openclaw\/\$PLUGIN_KEY@\$TARGET" ;;/.exec(region);
+    const arm = /\n\s+([a-z|-]+)\) spec="npm:@openclaw\/\$PLUGIN_KEY@\$TARGET" ;;/.exec(region);
     expect(arm, "the pin-repair case arm was not found").not.toBeNull();
     expect(arm?.[1].split("|").sort())
       .toEqual(["codex", ...Object.keys(OFFICIAL_CHANNEL_PLUGINS)].sort());

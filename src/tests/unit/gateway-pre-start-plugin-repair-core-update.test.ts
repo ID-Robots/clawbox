@@ -245,7 +245,7 @@ d("gateway-pre-start.sh — Codex rows a 2026.9.3 boot left (TASK-1088)", () => 
     const r = runCodexInstall();
 
     expect(r.status).toBe(0);
-    expect(calls()).toContain("plugins install @openclaw/codex@2026.9.4 --force --accept-capabilities");
+    expect(calls()).toContain("plugins install npm:@openclaw/codex@2026.9.4 --force --accept-capabilities");
     expect(config().plugins?.entries?.codex?.enabled).toBe(true);
     expect(marker()).toEqual({});
     // The owner's credentials and provider selection, exactly as they were.
@@ -259,7 +259,7 @@ d("gateway-pre-start.sh — Codex rows a 2026.9.3 boot left (TASK-1088)", () => 
     writeMarker({ codex: { ...CODEX_ROW_FROM_2026_9_3, retriedCore: "2026.9.4" } });
 
     const r = runCodexInstall({
-      OC_REFUSE: "@openclaw/codex@2026.9.4",
+      OC_REFUSE: "npm:@openclaw/codex@2026.9.4",
       OC_REFUSAL: "npm error code ETIMEDOUT npm error network request to https://registry.npmjs.org failed",
     });
 
@@ -270,7 +270,7 @@ d("gateway-pre-start.sh — Codex rows a 2026.9.3 boot left (TASK-1088)", () => 
     // is what every repair reads to decide it may not put the entry back.
     expect(row.disabled).toBe(true);
     expect(row.stage).toBe("install");
-    expect(row.spec).toBe("@openclaw/codex@2026.9.4");
+    expect(row.spec).toBe("npm:@openclaw/codex@2026.9.4");
     expect(row.reason).toContain("openclaw plugins install exited 1: npm error code ETIMEDOUT");
     // The updater's after-update retry was already spent on this core; a boot
     // that failed the same row again has not given it another.
@@ -282,7 +282,7 @@ d("gateway-pre-start.sh — Codex rows a 2026.9.3 boot left (TASK-1088)", () => 
     writeConfig({ codex: { enabled: false } });
     writeMarker({ codex: CODEX_ROW_FROM_2026_9_3 });
 
-    runCodexInstall({ OC_REFUSE: "@openclaw/codex@2026.9.4", OC_REFUSAL: "npm error code EAI_AGAIN" });
+    runCodexInstall({ OC_REFUSE: "npm:@openclaw/codex@2026.9.4", OC_REFUSAL: "npm error code EAI_AGAIN" });
     expect(marker().codex?.disabled).toBe(true);
 
     runCodexInstall();
@@ -297,7 +297,7 @@ d("gateway-pre-start.sh — Codex rows a 2026.9.3 boot left (TASK-1088)", () => 
   it("leaves an entry the OWNER switched off his, even when the install fails", () => {
     writeConfig({ codex: { enabled: false } });
 
-    runCodexInstall({ OC_REFUSE: "@openclaw/codex@2026.9.4" });
+    runCodexInstall({ OC_REFUSE: "npm:@openclaw/codex@2026.9.4" });
 
     expect(marker().codex?.disabled).toBe(false);
     expect(config().plugins?.entries?.codex?.enabled).toBe(false);

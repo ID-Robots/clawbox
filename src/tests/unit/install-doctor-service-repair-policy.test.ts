@@ -101,6 +101,11 @@ case "$1" in
   --version) printf 'OpenClaw ${PINNED_CORE} (stub)\\n' ;;
   plugins) printf '{"plugins":[]}\\n' ;;
   doctor) printf 'Doctor complete.\\n' ;;
+  update)
+    # \`update status\` answers the box's ledger when the case wrote one (TASK-2902).
+    if [ "$2" = status ] && [ -f "$ST/update-status.json" ]; then cat "$ST/update-status.json"; fi
+    if [ "$2" = repair ]; then printf '{"status":"ok","mode":"repair","reconciledRuns":["run-1"]}\\n'; fi
+    ;;
 esac
 exit 0
 `);
@@ -208,6 +213,40 @@ describe("what install.sh tells the core about who owns the gateway service", ()
 
     expect(stop, `the gateway was never stopped:\n${calls.join("\n")}`).toBeGreaterThanOrEqual(0);
     expect(doctor).toBeGreaterThan(stop);
+  });
+
+  it("hands a leftover abandoned record of OpenClaw's own updater to `update repair`, after doctor and before the plugin refresh", () => {
+    // TASK-2902: the record the core keeps after an `openclaw update` that
+    // stalled and was stopped. The repair runs with the migration complete and
+    // the gateway still stopped, under the same policy as doctor, and before
+    // the refresh, which puts any plugin the repair's sync moved back on the pin.
+    const box = makeBox();
+    writeFileSync(path.join(box.state, "update-status.json"), JSON.stringify({
+      lastRun: { runId: "run-1", status: "failed", reason: "abandoned", steps: [{ step: "reconcile:abandoned", status: "failed", detail: "inactive-driver-dead" }] },
+    }));
+
+    const r = runStep(box);
+    const calls = box.calls();
+    const doctor = calls.findIndex((c) => c.startsWith("openclaw doctor --fix"));
+    const repair = calls.findIndex((c) => c.startsWith("openclaw update repair --yes --json"));
+    const refresh = calls.findIndex((c) => c.startsWith("openclaw plugins list"));
+
+    expect(r.status, r.stderr).toBe(0);
+    expect(repair, `update repair never ran:\n${calls.join("\n")}`).toBeGreaterThan(doctor);
+    expect(refresh).toBeGreaterThan(repair);
+    expect(calls[repair]).toContain("policy=external");
+    expect(r.stdout).toContain("OpenClaw update record: cleared (run-1 acknowledged");
+  });
+
+  it("runs no repair on a box with no such record", () => {
+    const box = makeBox();
+
+    const r = runStep(box);
+    const calls = box.calls();
+
+    expect(r.status, r.stderr).toBe(0);
+    expect(calls.some((c) => c.startsWith("openclaw update status --json"))).toBe(true);
+    expect(calls.some((c) => c.startsWith("openclaw update repair"))).toBe(false);
   });
 
   it("declares the policy as `external` and never as the wider supervisor mode", () => {

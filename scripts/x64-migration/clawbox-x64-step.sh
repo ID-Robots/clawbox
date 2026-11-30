@@ -680,6 +680,14 @@ replace_openclaw_core() {
     return 1
   fi
   clear_core_replacement_mark || return 1
+  # A leftover record of OpenClaw's own updater (`openclaw update` is never run
+  # here, so nothing else acknowledges it), cleared with the core this desktop
+  # keeps and the gateway still stopped; best effort (TASK-2902). A mirror cut
+  # from a branch without the helper skips it.
+  if [ -f "$MIRROR/scripts/openclaw-update-record-reconcile.sh" ]; then
+    as_owner /usr/bin/env OPENCLAW_SERVICE_REPAIR_POLICY=external \
+      /bin/bash "$MIRROR/scripts/openclaw-update-record-reconcile.sh" "$NPM_PREFIX/bin/openclaw" </dev/null || true
+  fi
   prune_core_recovery_points || true
 }
 

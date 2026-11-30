@@ -103,7 +103,7 @@ else
   BUN=""
 fi
 
-OPENCLAW_VERSION="2026.11.5"
+OPENCLAW_VERSION="2026.11.12"
 NPM_PREFIX="$CLAWBOX_HOME/.npm-global"
 OPENCLAW_BIN="$NPM_PREFIX/bin/openclaw"
 GATEWAY_DIST="$NPM_PREFIX/lib/node_modules/openclaw/dist"
@@ -755,6 +755,11 @@ PATHEOF
       fi
     else
       printf '%s\n' "$_oc_doctor_out"
+      # A leftover record of OpenClaw's own updater, cleared with the core this
+      # PC keeps and the gateway still stopped; best effort, as in install.sh
+      # (TASK-2902).
+      as_user_runtime /usr/bin/env OPENCLAW_SERVICE_REPAIR_POLICY=external \
+        /bin/bash "$PROJECT_DIR/scripts/openclaw-update-record-reconcile.sh" "$OPENCLAW_BIN" </dev/null || true
     fi
     if [ "$GATEWAY_WAS_ACTIVE" -eq 1 ]; then
       systemctl start "$GATEWAY_SERVICE"

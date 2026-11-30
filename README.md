@@ -87,8 +87,8 @@ The OpenClaw AI agent controls the entire device through MCP (Model Context Prot
 | 📅 **A weekly update check, on Telegram too** | Every Monday morning the box looks for a newer ClawBox and tells you once per version, on Telegram with an **Update** button when the bot can reach you, otherwise on the desktop. Send **/update** to the bot in a private chat at any time; the update still waits for you to confirm it. |
 | 📄 **Word, Excel and PowerPoint files in the chat** | The chat takes Word, Excel, PowerPoint and OpenDocument attachments (.docx, .xlsx, .pptx, .odt, .ods), and the box reads their text for the assistant. |
 
-Before you update: on the OpenClaw edition the move to OpenClaw 2026.11.5 is one-way and the periodic check-in becomes an automation job, and ClawBox AI is one model now, DeepSeek V4 Flash.
-Full detail, and how to upgrade: **[RELEASE-NOTES-4.4.0.md](RELEASE-NOTES-4.4.0.md)**.
+Before you update: on the OpenClaw edition the move to OpenClaw 2026.11.12 (4.4.1; 4.4.0 moved to 2026.11.5) is one-way and the periodic check-in becomes an automation job, and ClawBox AI is one model now, DeepSeek V4 Flash.
+Full detail, and how to upgrade: **[RELEASE-NOTES-4.4.0.md](RELEASE-NOTES-4.4.0.md)**, and for 4.4.1 **[RELEASE-NOTES-4.4.1.md](RELEASE-NOTES-4.4.1.md)**.
 
 ## ✨ New in 4.3
 

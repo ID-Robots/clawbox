@@ -72,6 +72,16 @@ export const CLAWBOX_AGENTS_SECTIONS: readonly ClawboxAgentsSection[] = [
       + "queued proposal is shown to nobody; a parked one is answered with `openclaw approvals pending` / "
       + "`openclaw approvals resolve` from the Terminal app. `CLAWBOX.md` has the long form.",
   ], "Appended the system-actions rule to AGENTS.md"),
+  section("## OpenClaw updates on this ClawBox", [
+    "OpenClaw is updated on this ClawBox only by a ClawBox update, which installs the OpenClaw version ClawBox "
+      + "has tested: Settings -> System Update, or `update_check` and then `update_run` when the owner asks you "
+      + "(they confirm it with a button). Never start OpenClaw's own updater: not the gateway tool's `update.run`, "
+      + "not `openclaw update` in a shell, not even when the owner asks you to update OpenClaw. Offer the ClawBox "
+      + "update instead.",
+    "OpenClaw's own updater can stall here on a large session store and leave a failed record behind. An "
+      + "`openclaw update status` that says \"OpenClaw update failed: abandoned\" is such an old record: the box is "
+      + "fine and runs the OpenClaw ClawBox installed. Say so, and do not try to repair it from a chat turn.",
+  ], "Appended the OpenClaw-updates rule to AGENTS.md"),
   section("## Voice notes on this ClawBox", [
     "A voice note or audio message that reaches you with no transcript (no `[Audio]` block, or a marker that "
       + "the audio could not be transcribed) means speech-to-text is not available on this ClawBox right now. "

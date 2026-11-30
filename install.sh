@@ -1345,7 +1345,7 @@ OPENCLAW_RETRY=/usr/bin/env
 if [ -n "${SRC_DIR:-}" ] && [ -x "$SRC_DIR/scripts/openclaw-maintenance-retry.sh" ]; then
   OPENCLAW_RETRY="$SRC_DIR/scripts/openclaw-maintenance-retry.sh"
 fi
-OPENCLAW_VERSION="2026.11.5"
+OPENCLAW_VERSION="2026.11.12"
 
 # Pinned Hermes agent release, in the same spirit as $OPENCLAW_VERSION above:
 # the fleet runs the build WE chose instead of whatever
@@ -8718,6 +8718,21 @@ step_openclaw_install() {
     # last completed run, is more than 30 days old or names another core.
     openclaw_record_migration_verdict complete "$_oc_live_pkg"
 
+    # A record OpenClaw's OWN updater left behind (an `openclaw update` or the
+    # gateway tool's `update.run` that stalled and was stopped) keeps saying
+    # "OpenClaw update failed: abandoned" over a box this step has just brought
+    # to the pin, because nothing here calls that updater. It is cleared now,
+    # with the core the box keeps, its migration complete and the gateway still
+    # stopped, and before the plugin refresh below, which puts back any plugin
+    # the repair's own sync moved off $TARGET. Best effort: the helper does
+    # nothing when there is no such record and always exits 0 (TASK-2902).
+    if [ -f "$SRC_DIR/scripts/openclaw-update-record-reconcile.sh" ]; then
+      as_clawbox -H env \
+        OPENCLAW_STATE_DIR="$CLAWBOX_HOME/.openclaw" \
+        OPENCLAW_CONFIG_PATH="$CLAWBOX_HOME/.openclaw/openclaw.json" \
+        OPENCLAW_SERVICE_REPAIR_POLICY="$OPENCLAW_SERVICE_REPAIR_POLICY" \
+        /bin/bash "$SRC_DIR/scripts/openclaw-update-record-reconcile.sh" "$OPENCLAW_BIN" </dev/null || true
+    fi
   fi
 
   # The plugin refresh after doctor: the external plugins the core update left
@@ -9009,9 +9024,12 @@ print("ok")
       [ -z "$plugin" ] && continue
       # Pin @openclaw/* plugins to the core target; others reinstall by id
       # (they version independently). $TARGET is the same pin the core used.
+      # From npm, named with `npm:`: the core resolves a bare `@openclaw/<pkg>@<v>`
+      # on ClawHub only, and ClawHub does not carry every release npm does (no
+      # 2026.11.12 plugin build at all, while npm has the whole cohort).
       local spec="$plugin"
       case "$pkg" in
-        @openclaw/*) spec="$pkg@$TARGET" ;;
+        @openclaw/*) spec="npm:$pkg@$TARGET" ;;
       esac
       # Matched on the NORMALISED id: the registry can key a plugin as
       # `openclaw-discord` or `@openclaw/discord`. Hoisted above the refresh so
@@ -9029,7 +9047,7 @@ print("ok")
       # the bare id, which is the caller's own plugin and its owner's business.
       if [ "$spec" = "$plugin" ] && [ -n "$TARGET" ]; then
         case "$PLUGIN_KEY" in
-          codex|discord|whatsapp) spec="@openclaw/$PLUGIN_KEY@$TARGET" ;;
+          codex|discord|whatsapp) spec="npm:@openclaw/$PLUGIN_KEY@$TARGET" ;;
         esac
       fi
       echo "    - $spec"
