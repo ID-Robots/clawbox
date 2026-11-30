@@ -57,6 +57,8 @@ describe("describeRefresh", () => {
     ["reinstalled", ["    - @openclaw/codex@2026.11.5", "      updated"], "codex reinstalled: @openclaw/codex@2026.11.5"],
     ["failed", ["    - @openclaw/codex@2026.11.5", "      WARN: not updated (non-fatal; gateway-pre-start retries it). x"], "codex failed: @openclaw/codex@2026.11.5"],
     ["only attempted", ["    - @openclaw/codex@2026.11.5"], "codex attempted, no outcome printed: @openclaw/codex@2026.11.5"],
+    // From 2026.11.12 the refresh names the registry (ClawHub has no 2026.11.12 build).
+    ["reinstalled from npm", ["    - npm:@openclaw/codex@2026.11.12", "      updated"], "codex reinstalled: npm:@openclaw/codex@2026.11.12"],
   ])("calls codex %s only on the journal's word", (_what, rows, said) => {
     expect(describeRefresh(at([head, ...rows]))).toMatch(new RegExp(`^${said.replace(/[.()]/g, "\\$&")};`));
   });

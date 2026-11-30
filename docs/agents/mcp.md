@@ -17,7 +17,7 @@ of them kept failing.
 - **`clawbox-mcp.ts`** — server entry: resolve edition → probe capabilities →
   register → connect. Tool families live in `mcp/tools/` (`orientation`,
   `docs`, `skills`, `ai`, `system`, `desktop`, `browser`, `media`, `email`,
-  `coding`, `coding-agent`, `memory`, `prime-radiant`, `local-ai`) and the shared
+  `coding`, `coding-agent`, `memory`, `prime-radiant`, `clawdle`, `local-ai`) and the shared
   machinery in `mcp/lib/` (`edition`, `guard`, `api`, `errors`, `schema`,
   `register`, `context`, `run-context`, `jobs`, `web`).
   - **Both editions**: `device_status`, `clawbox_health`, `clawbox_context`,
@@ -74,6 +74,18 @@ of them kept failing.
     the assistant, whose commits are authored `ClawBox assistant` so History shows
     them and Undo reverses them; the bearer may undo only its own commits, and
     init, the document drop and reindex/rejudge/migrate stay owner-only.
+  - **Clawdle** (both editions, no probe gate, full profile; its two reads,
+    `clawdle_list` and `clawdle_view`, also in a run's `run-read`): the
+    `clawdle_*` family (`mcp/tools/clawdle.ts`, 10 tools) — list, open (window,
+    mini window or chat card; the ring is fire-and-forget, so it says it
+    ASKED), view (a PNG image part plus the object list, the list alone when
+    the box cannot render), draw (a one-line shape notation, posted one shape at
+    a time so the owner watches it appear), update, erase, undo/redo, crop /
+    resize / rename, place an existing or generated picture, export to Files →
+    Screenshots — over the `/setup-api/clawdle/*` routes the owner's window
+    uses, so both work on the same canvas. `CLAWDLE_TOOLBAR_PARITY` maps every
+    toolbar tool of `src/lib/clawdle/tools.ts` to its tool and parameter, held
+    by `src/tests/unit/mcp-clawdle-parity.test.ts`.
   - **The browser family** (`mcp/tools/browser.ts`) relays the route's
     `browser` field: the header line names the device's own window on the
     screen or the invisible one, said ONCE per session and again when a fresh

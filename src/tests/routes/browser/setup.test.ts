@@ -8,13 +8,19 @@
  * that is not an http(s) address is refused rather than handed to a Chromium
  * running on a screen the agent can screenshot.
  */
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("@/lib/owner-session", () => ({ hasPersonSession: vi.fn(async () => true) }));
+vi.mock("@/lib/owner-session", () => {
+  const hasPersonSession = vi.fn(async (..._args: unknown[]) => true);
+  // The owner is a person: a test that wants someone else signed in makes hasOwnerSession false.
+  return { hasPersonSession, hasOwnerSession: vi.fn(async (...args: unknown[]) => hasPersonSession(...args)) };
+});
 vi.mock("@/lib/same-origin", () => ({ isSameOriginRequest: vi.fn(() => true) }));
 
 const store = new Map<string, unknown>();
 vi.mock("@/lib/config-store", () => ({
+  // file-guard.ts (the profile pick's secret-folder check) reads it at import.
+  DATA_DIR: "/nonexistent/clawbox/data",
   get: vi.fn(async (key: string) => store.get(key)),
   set: vi.fn(async (key: string, value: unknown) => {
     if (value === undefined) store.delete(key);
@@ -23,17 +29,61 @@ vi.mock("@/lib/config-store", () => ({
 }));
 
 const writeFile = vi.fn(async (...args: unknown[]) => { void args; });
+const rename = vi.fn(async (...args: unknown[]) => { void args; });
 vi.mock("fs/promises", () => ({
   default: {
     mkdir: vi.fn(async () => undefined),
     writeFile,
+    rename,
+    rm: vi.fn(async () => undefined),
     // No launch env file yet: the write starts it from nothing.
     readFile: vi.fn(async () => { throw Object.assign(new Error("ENOENT"), { code: "ENOENT" }); }),
   },
 }));
 
-import { hasPersonSession } from "@/lib/owner-session";
+// Settings → Browser's list (src/lib/browser-choices.ts, unit-tested over
+// stand-in browsers): two found, ClawBox's own in use, the snap unusable.
+const CHOICES = [
+  { path: null, label: null, binary: "/pw/chrome", version: "Google Chrome for Testing 153", usable: true, branded: false, inUse: true },
+  { path: "/opt/google/chrome/chrome", label: "Google Chrome", binary: "/opt/google/chrome/chrome", version: "Google Chrome 158", usable: true, branded: true, inUse: false },
+  { path: "/snap/bin/chromium", label: "Chromium", binary: "/snap/bin/chromium", version: null, usable: false, reason: "snap", branded: false, inUse: false },
+];
+// …and the sessions: one Chrome profile open with remote debugging on 9222.
+const SESSIONS = [{ path: null, dir: "/x/.config/clawbox-browser", name: "clawbox-browser", kind: "default", usable: true, open: false, debugPort: null, inUse: true }];
+const profileState = { value: { open: false, debugPort: null as number | null } };
+vi.mock("@/lib/browser-choices", () => ({
+  listBrowserChoices: vi.fn(async () => CHOICES),
+  listBrowserSessions: vi.fn(async () => SESSIONS),
+  inspectProfile: vi.fn(async () => profileState.value),
+  findGoogleChrome: vi.fn(async () => null),
+  googleChromeArchSupported: vi.fn(() => true),
+  vaultExtensionDir: vi.fn(async () => "/srv/vault/extension"),
+  unpackedExtensionId: vi.fn(async () => "jocjbochakfephdondgfaiekhffhailb"),
+  extensionInProfile: vi.fn(async () => false),
+}));
+
+// `systemctl is-active clawbox-browser.service`: whether ClawBox's unit runs the browser.
+const unitActive = { value: false };
+vi.mock("child_process", () => ({
+  execFile: vi.fn((_cmd: string, _args: string[], _opts: unknown, cb: (err: Error | null, out?: { stdout: string }) => void) => {
+    cb(unitActive.value ? null : new Error("inactive"), { stdout: "" });
+  }),
+}));
+
+import { hasOwnerSession, hasPersonSession } from "@/lib/owner-session";
 import { isSameOriginRequest } from "@/lib/same-origin";
+
+/** A launch file already written: `lines`, and one key of the owner's that every write keeps. */
+async function launchFile(...lines: string[]) {
+  const fs = (await import("fs/promises")).default;
+  vi.mocked(fs.readFile).mockImplementation((async (file: unknown) => {
+    if (String(file).endsWith("/.cache/clawbox/browser.env")) return ["MY_OWN_SETTING=1", ...lines, ""].join("\n");
+    throw Object.assign(new Error("ENOENT"), { code: "ENOENT" });
+  }) as never);
+}
+afterEach(async () => {
+  vi.mocked((await import("fs/promises")).default.readFile).mockReset();
+});
 
 const post = async (body: unknown) => {
   const { POST } = await import("@/app/setup-api/browser/setup/route");
@@ -48,6 +98,9 @@ describe("/setup-api/browser/setup", () => {
   beforeEach(() => {
     store.clear();
     writeFile.mockClear();
+    rename.mockClear();
+    unitActive.value = false;
+    vi.unstubAllEnvs();
     vi.mocked(hasPersonSession).mockResolvedValue(true);
     vi.mocked(isSameOriginRequest).mockReturnValue(true);
   });
@@ -117,5 +170,178 @@ describe("/setup-api/browser/setup", () => {
       expect((await res.json()).code).toBe("bad_body");
     }
     expect(writeFile).not.toHaveBeenCalled();
+  });
+});
+
+describe("/setup-api/browser/setup — which browser (Settings → Browser)", () => {
+  beforeEach(() => {
+    store.clear();
+    writeFile.mockClear();
+    rename.mockClear();
+    unitActive.value = false;
+    vi.unstubAllEnvs();
+    vi.mocked(hasPersonSession).mockResolvedValue(true);
+    vi.mocked(isSameOriginRequest).mockReturnValue(true);
+  });
+  const get = async () => {
+    const { GET } = await import("@/app/setup-api/browser/setup/route");
+    return GET(new Request("http://localhost/setup-api/browser/setup"));
+  };
+  /** What the pick wrote, from the temp file it renamed into place. */
+  const written = () => String(writeFile.mock.calls.at(-1)?.[1] ?? "");
+
+  it("lists the browsers to the owner only", async () => {
+    vi.mocked(hasPersonSession).mockResolvedValue(false);
+    expect((await get()).status).toBe(403);
+    vi.mocked(hasPersonSession).mockResolvedValue(true);
+    const body = await (await get()).json();
+    expect(body.browsers).toEqual(CHOICES);
+    expect(body.locked).toEqual({ executable: false, profileDir: false, cdpPort: false });
+    expect(body.startedByClawbox).toBe(false);
+    // Chrome missing on a box Google builds it for: the install is offered.
+    expect(body.chrome).toMatchObject({ installed: false, archSupported: true });
+    // The vault's folder, for the by-hand steps branded Chrome needs.
+    expect(body.vault).toEqual({ extensionDir: "/srv/vault/extension", extensionId: "jocjbochakfephdondgfaiekhffhailb", inProfile: false });
+  });
+
+  it("writes a listed browser for the next start and says a restart is ClawBox's to offer only for its own", async () => {
+    let res = await post({ executable: "/opt/google/chrome/chrome" });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ appliesOnNextStart: true, restartOffered: false });
+    expect(written()).toContain("CLAWBOX_BROWSER_EXECUTABLE='/opt/google/chrome/chrome'");
+    expect(String(rename.mock.calls.at(-1)?.[1])).toMatch(/\.cache\/clawbox\/browser\.env$/);
+    unitActive.value = true;
+    res = await post({ executable: "/opt/google/chrome/chrome" });
+    expect((await res.json()).restartOffered).toBe(true);
+  });
+
+  it("puts ClawBox's own Chromium back by removing the key", async () => {
+    await launchFile("CLAWBOX_BROWSER_EXECUTABLE='/opt/google/chrome/chrome'");
+    const res = await post({ executable: null });
+    expect(res.status).toBe(200);
+    expect(written()).not.toMatch(/^CLAWBOX_BROWSER_EXECUTABLE=/m);
+    expect(written()).toMatch(/^MY_OWN_SETTING=1$/m);
+  });
+
+  it("refuses a browser the box did not list, and the snap it listed as unusable", async () => {
+    for (const executable of ["/tmp/evil", "/snap/bin/chromium", 7]) {
+      const res = await post({ executable });
+      expect(res.status).toBe(400);
+      expect(["bad_browser", "bad_body"]).toContain((await res.json()).code);
+    }
+    expect(writeFile).not.toHaveBeenCalled();
+  });
+
+  it("refuses to write a key the environment sets, which would win over it anyway", async () => {
+    vi.stubEnv("CLAWBOX_BROWSER_EXECUTABLE", "/usr/bin/chromium");
+    const res = await post({ executable: null });
+    expect(res.status).toBe(409);
+    expect((await res.json()).code).toBe("locked");
+    expect(writeFile).not.toHaveBeenCalled();
+    expect((await (await get()).json()).locked.executable).toBe(true);
+  });
+
+  it("lists and takes the browser and session picks from the owner alone, not another signed-in person", async () => {
+    vi.mocked(hasOwnerSession).mockResolvedValueOnce(false);
+    expect((await get()).status).toBe(403);
+    for (const pick of [{ executable: null }, { profileDir: null }]) {
+      vi.mocked(hasOwnerSession).mockResolvedValueOnce(false);
+      const res = await post(pick);
+      expect(res.status).toBe(403);
+      expect((await res.json()).code).toBe("owner_only");
+    }
+    expect(writeFile).not.toHaveBeenCalled();
+    // The settings any signed-in person could change before stay theirs.
+    vi.mocked(hasOwnerSession).mockResolvedValue(false);
+    try {
+      expect((await post({ autoOpen: false })).status).toBe(200);
+    } finally {
+      vi.mocked(hasOwnerSession).mockReset();
+    }
+    // The owner still picks.
+    expect((await get()).status).toBe(200);
+    expect((await post({ executable: null })).status).toBe(200);
+    expect((await post({ profileDir: null })).status).toBe(200);
+  });
+
+  it("takes a pick from this ClawBox's own pages only", async () => {
+    vi.mocked(isSameOriginRequest).mockReturnValue(false);
+    expect((await post({ executable: null })).status).toBe(403);
+    vi.mocked(isSameOriginRequest).mockReturnValue(true);
+    vi.mocked(hasPersonSession).mockResolvedValue(false);
+    expect((await post({ executable: null })).status).toBe(403);
+    expect(writeFile).not.toHaveBeenCalled();
+  });
+});
+
+describe("/setup-api/browser/setup — which session (Settings → Browser)", () => {
+  beforeEach(() => {
+    store.clear();
+    writeFile.mockClear();
+    unitActive.value = false;
+    profileState.value = { open: false, debugPort: null };
+    vi.unstubAllEnvs();
+    vi.mocked(hasPersonSession).mockResolvedValue(true);
+    vi.mocked(isSameOriginRequest).mockReturnValue(true);
+  });
+  const written = () => String(writeFile.mock.calls.at(-1)?.[1] ?? "");
+  const line = (key: string) => written().split("\n").filter((l) => l.startsWith(`${key}=`));
+
+  it("lists the sessions and the port in use beside the browsers", async () => {
+    const { GET } = await import("@/app/setup-api/browser/setup/route");
+    const body = await (await GET(new Request("http://localhost/setup-api/browser/setup"))).json();
+    expect(body.sessions).toEqual(SESSIONS);
+    expect(body.cdpPort).toBe(18800);
+  });
+
+  it("takes the port of a profile that is open with remote debugging, so Open focuses that browser", async () => {
+    profileState.value = { open: true, debugPort: 9222 };
+    const res = await post({ profileDir: "/srv/profiles/google-chrome" });
+    expect(res.status).toBe(200);
+    expect((await res.json()).portTaken).toBe(9222);
+    expect(line("CLAWBOX_BROWSER_PROFILE_DIR")).toEqual(["CLAWBOX_BROWSER_PROFILE_DIR='/srv/profiles/google-chrome'"]);
+    expect(line("CLAWBOX_BROWSER_CDP_PORT")).toEqual(["CLAWBOX_BROWSER_CDP_PORT='9222'"]);
+  });
+
+  it("puts the port back to the default for a profile that is closed, or open without remote debugging", async () => {
+    await launchFile("CLAWBOX_BROWSER_PROFILE_DIR='/srv/profiles/google-chrome'", "CLAWBOX_BROWSER_CDP_PORT='9222'");
+    for (const state of [{ open: false, debugPort: null }, { open: true, debugPort: null }]) {
+      profileState.value = state;
+      await post({ profileDir: "/srv/profiles/chromium/" });
+      expect(line("CLAWBOX_BROWSER_PROFILE_DIR")).toEqual(["CLAWBOX_BROWSER_PROFILE_DIR='/srv/profiles/chromium'"]);
+      expect(line("CLAWBOX_BROWSER_CDP_PORT")).toEqual([]);
+      expect(line("MY_OWN_SETTING")).toEqual(["MY_OWN_SETTING=1"]);
+    }
+  });
+
+  it("puts ClawBox's own profile back by removing both keys", async () => {
+    await launchFile("CLAWBOX_BROWSER_PROFILE_DIR='/srv/profiles/google-chrome'", "CLAWBOX_BROWSER_CDP_PORT='9222'");
+    await post({ profileDir: null });
+    expect(line("CLAWBOX_BROWSER_PROFILE_DIR")).toEqual([]);
+    expect(line("CLAWBOX_BROWSER_CDP_PORT")).toEqual([]);
+    expect(line("MY_OWN_SETTING")).toEqual(["MY_OWN_SETTING=1"]);
+  });
+
+  it("refuses a folder the launch rules refuse, and one that holds the box's secrets", async () => {
+    for (const profileDir of ["relative/dir", "/srv/My Profile", "/srv/a/../b", "/srv/x/.ssh/profile", "/srv/x/.clawbox-vault/p", 42]) {
+      const res = await post({ profileDir });
+      expect(res.status, String(profileDir)).toBe(400);
+      expect(["bad_profile", "bad_body"]).toContain((await res.json()).code);
+    }
+    expect(writeFile).not.toHaveBeenCalled();
+  });
+
+  it("refuses to write a profile the environment sets, and leaves a port the environment sets alone", async () => {
+    vi.stubEnv("CLAWBOX_BROWSER_PROFILE_DIR", "/srv/env-profile");
+    expect((await post({ profileDir: "/srv/profiles/chromium" })).status).toBe(409);
+    expect(writeFile).not.toHaveBeenCalled();
+    vi.unstubAllEnvs();
+    vi.stubEnv("CLAWBOX_BROWSER_CDP_PORT", "9333");
+    profileState.value = { open: true, debugPort: 9222 };
+    const res = await post({ profileDir: "/srv/profiles/chromium" });
+    expect(res.status).toBe(200);
+    expect(line("CLAWBOX_BROWSER_CDP_PORT")).toEqual([]);
+    // Nothing was taken, so nothing is said to have been.
+    expect((await res.json()).portTaken).toBeNull();
   });
 });

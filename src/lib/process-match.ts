@@ -368,6 +368,8 @@ export async function isStartedByBrowserUnit(pid: number): Promise<boolean> {
 export async function inspectClawboxBrowser(options: BrowserMatch): Promise<{
   pids: number[];
   servingPort: boolean;
+  /** One of them was started with --remote-debugging-port=0: the port is the one it chose. */
+  dynamicPort: boolean;
   startedByUnit: number[];
 }> {
   const found = await scanByArgv((argv) => isClawboxBrowserArgv(argv, options), isBrowserExecutable);
@@ -376,6 +378,7 @@ export async function inspectClawboxBrowser(options: BrowserMatch): Promise<{
   return {
     pids,
     servingPort: found.some((p) => argvHasCdpPort(p.argv, options.cdpPort)),
+    dynamicPort: found.some((p) => argvHasCdpPort(p.argv, 0)),
     startedByUnit: pids.filter((_, i) => started[i]),
   };
 }

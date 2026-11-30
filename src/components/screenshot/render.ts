@@ -350,6 +350,69 @@ export function renderDoc(target: HTMLCanvasElement, base: Bitmap, doc: EditorDo
   for (const a of doc.annotations) if (!isEffect(a)) drawAnnotation(ctx, a, base, measure);
 }
 
+/** What a Clawdle page holds (src/lib/clawdle/model.ts): annotations and pictures, bottom to top. */
+export interface PageImageObject {
+  id: string;
+  type: "image";
+  asset: string;
+  rect: Rect;
+}
+
+export interface PageContent {
+  width: number;
+  height: number;
+  objects: readonly (Annotation | PageImageObject)[];
+}
+
+/**
+ * Paints a Clawdle canvas: a white page, then every object in its order — a
+ * picture stretched into its rect (a light placeholder while its bytes are not
+ * loaded yet), a blur or pixelate over whatever lies beneath it so far.
+ * `alphaOf` fades an object (the window's draw-in of the agent's work).
+ */
+export function renderPage(
+  target: HTMLCanvasElement,
+  page: PageContent,
+  imageFor: (asset: string) => CanvasImageSource | null,
+  alphaOf?: (id: string) => number,
+): void {
+  if (target.width !== page.width) target.width = page.width;
+  if (target.height !== page.height) target.height = page.height;
+  const ctx = target.getContext("2d");
+  if (!ctx) return;
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.globalAlpha = 1;
+  ctx.globalCompositeOperation = "source-over";
+  ctx.fillStyle = "#ffffff";
+  ctx.fillRect(0, 0, target.width, target.height);
+  const measure = canvasMeasurer(ctx);
+  for (const o of page.objects) {
+    const alpha = alphaOf ? Math.max(0, Math.min(1, alphaOf(o.id))) : 1;
+    if (alpha <= 0) continue;
+    if (o.type !== "image") {
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      drawAnnotation(ctx, o, target, measure);
+      ctx.restore();
+      continue;
+    }
+    const r = normalizeRect(o.rect);
+    const image = imageFor(o.asset);
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    if (image) {
+      ctx.drawImage(image, r.x, r.y, r.width, r.height);
+    } else {
+      ctx.fillStyle = "#f1f5f9";
+      ctx.fillRect(r.x, r.y, r.width, r.height);
+      ctx.strokeStyle = "#cbd5e1";
+      ctx.lineWidth = 2;
+      ctx.strokeRect(r.x, r.y, r.width, r.height);
+    }
+    ctx.restore();
+  }
+}
+
 /** The image as it will be saved: one bitmap with every annotation burnt in. */
 export function flattenDoc(base: Bitmap, doc: EditorDoc): Bitmap {
   const out = createBitmap(doc.width, doc.height);

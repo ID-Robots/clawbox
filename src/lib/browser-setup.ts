@@ -17,6 +17,7 @@
  * page keeps every other line of it as it was.
  */
 
+import { randomUUID } from "crypto";
 import fs from "fs/promises";
 import path from "@/lib/runtime-path";
 import { get as configGet, set as configSet } from "@/lib/config-store";
@@ -140,6 +141,78 @@ export function launchEnvBody(existing: string, startUrl: string): string {
   return [...HEADER_LINES, ...kept, `CLAWBOX_BROWSER_START_URL='${startUrl}'`].join("\n") + "\n";
 }
 
+/** The keys Settings → Browser may write: which browser, and which profile and port. */
+export type BrowserChoiceKey = typeof EXECUTABLE_KEY | typeof PROFILE_DIR_KEY | typeof CDP_PORT_KEY;
+
+const ASSIGNMENT_RE = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)=/;
+
+/**
+ * The launch env file with each named key set (a value) or removed (null — the
+ * default), every other line kept, and the start page last as always.
+ *
+ * Single-quoted, which both readers take literally (parseBrowserEnv and bash's
+ * `source`); a value that could not survive that — a quote, a line break — is
+ * refused here rather than written half-understood.
+ */
+export function launchEnvWithChoice(existing: string, changes: Partial<Record<BrowserChoiceKey, string | null>>, startUrl: string): string {
+  const keys = Object.keys(changes);
+  const kept = existing.split(/\r?\n/).filter((line) => {
+    const m = ASSIGNMENT_RE.exec(line);
+    return !(m && keys.includes(m[1]));
+  });
+  while (kept.length > 0 && kept[kept.length - 1].trim() === "") kept.pop();
+  for (const [key, value] of Object.entries(changes)) {
+    if (value === null || value === undefined) continue;
+    if (/['\n\r\0]/.test(value)) throw new Error(`${key} cannot hold a quote or a line break`);
+    kept.push(`${key}='${value}'`);
+  }
+  return launchEnvBody(kept.join("\n"), startUrl);
+}
+
+/**
+ * Write the owner's pick of browser, profile or port into the launch env file
+ * — read by the launch script at the browser's NEXT start, and by the web
+ * server at once.
+ *
+ * Unlike the start page this is not best-effort: a pick that did not land must
+ * be said, not shown as made. Written to a temporary file and renamed, so the
+ * launch script never sources half of one.
+ */
+export function writeBrowserChoice(changes: Partial<Record<BrowserChoiceKey, string | null>>): Promise<void> {
+  return oneEnvWriteAtATime(() => writeBrowserChoiceNow(changes));
+}
+
+// The launch env file is read, changed and written whole, by both writers
+// here: one at a time, so each reads what the one before it wrote and two
+// saves at once never drop each other's line.
+let envWrites: Promise<unknown> = Promise.resolve();
+function oneEnvWriteAtATime<T>(write: () => Promise<T>): Promise<T> {
+  const run = envWrites.then(write);
+  envWrites = run.catch(() => {});
+  return run;
+}
+
+async function writeBrowserChoiceNow(changes: Partial<Record<BrowserChoiceKey, string | null>>): Promise<void> {
+  const file = browserEnvFile();
+  let existing = "";
+  try {
+    existing = await fs.readFile(file, "utf-8");
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException)?.code !== "ENOENT") throw err;
+  }
+  const body = launchEnvWithChoice(existing ?? "", changes, await getBrowserStartUrl());
+  await fs.mkdir(path.dirname(file), { recursive: true });
+  // A name of its own per write: two saves at once must not share one.
+  const tmp = `${file}.${process.pid}.${randomUUID()}.tmp`;
+  try {
+    await fs.writeFile(tmp, body, { mode: 0o600 });
+    await fs.rename(tmp, file);
+  } catch (err) {
+    await fs.rm(tmp, { force: true }).catch(() => {});
+    throw err;
+  }
+}
+
 /**
  * Hand the start page to the launch script.
  *
@@ -151,7 +224,11 @@ export function launchEnvBody(existing: string, startUrl: string): string {
  * rewriting it from nothing would drop the owner's own browser settings, and
  * a stale start page is the smaller loss.
  */
-export async function writeBrowserLaunchEnv(startUrl: string): Promise<void> {
+export function writeBrowserLaunchEnv(startUrl: string): Promise<void> {
+  return oneEnvWriteAtATime(() => writeBrowserLaunchEnvNow(startUrl));
+}
+
+async function writeBrowserLaunchEnvNow(startUrl: string): Promise<void> {
   const file = browserEnvFile();
   try {
     let existing = "";

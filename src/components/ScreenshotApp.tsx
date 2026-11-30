@@ -30,11 +30,12 @@ import { dispatchOpenApp } from "@/lib/ui-events";
 
 /**
  * The Screenshot app (TASK-1475): take a picture of the ClawBox desktop — the
- * whole screen or a region, now or after a delay — mark it up, and save it
- * into the Screenshots folder the Files app shows.
+ * whole screen or a region, now or after a delay — and save it into the
+ * Screenshots folder the Files app shows, download or copy it. Edit hands the
+ * picture to Clawdle (TASK-2881), where it is drawn on.
  *
  * This window is the app's FRONT: the capture buttons, the recent screenshots
- * and the editor. The capture itself belongs to ScreenshotOverlay, which the
+ * and the picture view (ScreenshotEditor.tsx). The capture itself belongs to ScreenshotOverlay, which the
  * desktop mounts once so the keys work with this window closed; a finished
  * capture is left in src/lib/screenshot/session.ts for this window to take.
  */

@@ -3,6 +3,8 @@
 // skill installed via MCP / CLI ends up with the same on-desktop colouring
 // as one installed through the Store UI.
 
+import { validatePreference } from "./preference-schema";
+
 export const CATEGORY_COLORS: Record<string, string> = {
   "smart-home": "#3b82f6",
   "productivity": "#8b5cf6",
@@ -109,10 +111,34 @@ export interface InstalledMeta {
   // How the desktop opens a webapp. "window" opens a real top-level browser
   // window instead of the sandboxed desktop iframe — for apps that need what
   // the iframe blocks (pointer lock for a first-person game, fullscreen).
-  // Undefined means the iframe, as for every app before this existed.
-  launch?: "window";
+  // When absent, manifestLaunch supplies the default; otherwise the iframe.
+  // The preference schema accepts bounded JSON, not a launch enum. Preserve
+  // explicit owner values: only exact "window" opens a window; any other
+  // present value keeps the frame and overrides the manifest default.
+  launch?: unknown;
+  /** Current server-manifest default, replaced on every registration. */
+  manifestLaunch?: "window";
   // Served without a session over GET /setup-api/webapps?app=<id> so it can be
   // shared over the tunnel. Read-only serving of that one app's files only;
   // the middleware consults it and nothing else is opened by it.
   public?: boolean;
+}
+
+/** Shared by durable registration and the desktop's live registration paths. */
+export function webappRegistrationFlags(previous: Pick<InstalledMeta, "launch" | "public"> | undefined, manifestLaunch: unknown) {
+  return {
+    ...(previous && Object.hasOwn(previous, "launch") ? {
+      // Corrupt flags must not drop the whole app during preference validation
+      // or disappear in JSON and expose a manifest default on the next boot.
+      // Include the app-id slot so depth checks match installed_meta on disk.
+      launch: previous.launch !== undefined && validatePreference("installed_meta", { app: { launch: previous.launch } }).ok ? previous.launch : "iframe",
+    } : {}),
+    ...(typeof previous?.public === "boolean" ? { public: previous.public } : {}),
+    ...(manifestLaunch === "window" ? { manifestLaunch: "window" as const } : {}),
+  };
+}
+
+export function webappWindowLaunch(meta: Pick<InstalledMeta, "launch" | "manifestLaunch">): "window" | undefined {
+  const value = Object.hasOwn(meta, "launch") ? meta.launch : meta.manifestLaunch;
+  return value === "window" ? "window" : undefined;
 }

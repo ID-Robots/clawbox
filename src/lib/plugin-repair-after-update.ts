@@ -202,7 +202,7 @@ async function retryClaimedRows(
         // A Codex row filed before rows carried a spec is still ClawBox's own
         // pinned package; the Retry has to refuse to guess, this does not.
         const withSpec = !row.spec && canonicalPluginId(row.id) === "codex"
-          ? { ...row, spec: `@openclaw/codex@${release}` }
+          ? { ...row, spec: `npm:@openclaw/codex@${release}` }
           : row;
         attempts.push({ row, verdict: await runPluginRepair(withSpec, { release, switchOffWhenUnverified: true }) });
       }

@@ -1132,7 +1132,11 @@ export async function restartServerAppsAtBoot(options: BootRestartOptions = {}):
         continue;
       }
     }
-    const outcome = await start({ id, directory, manifest: { name, port, start: command, kind: "server" } as ClawboxManifest, searchPath: process.env.PATH ?? "" });
+    const outcome = await start({ id, directory, manifest: {
+      name, port, start: command, kind: "server", description: null,
+      stripBasePath: meta.stripBasePath === true,
+      ...(meta.manifestLaunch === "window" ? { launch: "window" } : {}),
+    }, searchPath: process.env.PATH ?? "" });
     if (outcome.ok) started.push(id);
     else console.error(`[app-boot] ${id} did not come back: ${outcome.detail}`);
   }

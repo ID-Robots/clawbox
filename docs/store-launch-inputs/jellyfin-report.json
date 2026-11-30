@@ -1,0 +1,389 @@
+{
+  "schema": 2,
+  "app": "Jellyfin",
+  "slug": "jellyfin-clawbox",
+  "shippingRoot": "store-release",
+  "packageKind": "first-launch verified official runtime installer",
+  "status": "Runtime installer passed; one reproduced Store nested-iframe launch blocker remains",
+  "published": false,
+  "installedOnOwnerDesktop": false,
+  "priorCandidate": {
+    "gzipBytes": 115563996,
+    "status": "replaced; exceeds 52428800-byte Store limit; bundled runtime and incomplete source tarball removed from shipping tree"
+  },
+  "archive": {
+    "path": "$HOME/clawbox/data/coding-agent-artifacts/run-2uxhfvtm/installer-FUHvmG/jellyfin-store-installer.tar.gz",
+    "bytes": 77320,
+    "sha256": "62254539895d607de6849897777e2e190e1cb2bd00e3877c1588e86acccc7a80",
+    "uncompressedFileBytes": 184786,
+    "files": 14,
+    "gzipBytes": 77320,
+    "limitBytes": 52428800
+  },
+  "shippingPaths": [
+    {
+      "path": ".gitattributes",
+      "bytes": 8,
+      "sha256": "705fd4d6451a31d36b3df7de96f83f30ac976c9b4a6d1e51671d8e2f33e2d0da"
+    },
+    {
+      "path": "LICENSE",
+      "bytes": 18014,
+      "sha256": "f371b80469fb235bc500ec29e0e85b682d4a6157a158567d828ff0be544d4f1d"
+    },
+    {
+      "path": "README.txt",
+      "bytes": 7251,
+      "sha256": "ccb04a06646f5c79194cd42d5e4e60b71cf6041d43c5c6b502440ee129ee4b0e"
+    },
+    {
+      "path": "clawbox.json",
+      "bytes": 410,
+      "sha256": "a6410034eddb84b0fa02a60d5652761cc358750b2120bfdcd3f29d111a681d19"
+    },
+    {
+      "path": "favicon.png",
+      "bytes": 31032,
+      "sha256": "99d88fe76ff1d73c9cd917eff8cfc9c0ad7b95587faccb464e8557ab8d4e491f"
+    },
+    {
+      "path": "launch.mjs",
+      "bytes": 15401,
+      "sha256": "0ef6ea81bced65dd6de2847f3b9cb6fc7dba6b5c92f30e9e5274fca089494ee3"
+    },
+    {
+      "path": "notices/CONTRIBUTORS.md",
+      "bytes": 14351,
+      "sha256": "8461b12976667350845f379567d975a48973e370ace4e887fbdfb6383525e375"
+    },
+    {
+      "path": "notices/artwork-LICENSE",
+      "bytes": 20133,
+      "sha256": "6d4e2239c9605f95e1031309e8bd156dec62c55817427655003c57baceafb1e2"
+    },
+    {
+      "path": "notices/ffmpeg-COPYING.GPLv3",
+      "bytes": 35147,
+      "sha256": "8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903"
+    },
+    {
+      "path": "notices/server-LICENSE",
+      "bytes": 18014,
+      "sha256": "f371b80469fb235bc500ec29e0e85b682d4a6157a158567d828ff0be544d4f1d"
+    },
+    {
+      "path": "notices/web-LICENSE",
+      "bytes": 18014,
+      "sha256": "f371b80469fb235bc500ec29e0e85b682d4a6157a158567d828ff0be544d4f1d"
+    },
+    {
+      "path": "package.json",
+      "bytes": 257,
+      "sha256": "1e2fb6d373a813e6b4c3a0d728006e242ecc2dd78a7035ec8b8927db6b440640"
+    },
+    {
+      "path": "runtime-pins.json",
+      "bytes": 1504,
+      "sha256": "a459076565de0efc0851146251bb78befe3a46ed96c015baf4378b1ae804f514"
+    },
+    {
+      "path": "runtime.mjs",
+      "bytes": 5250,
+      "sha256": "c4f911aff8c721aa9f0f865b492a53553eda7877a18f8111fd5dd34bec9e56fc"
+    }
+  ],
+  "publisher": {
+    "selection": "git ls-files from store-release; mirror root must contain clawbox.json and package.json",
+    "excludedComponents": [
+      "node_modules",
+      ".git",
+      ".next",
+      "dist",
+      "build",
+      ".clawbox",
+      ".env*",
+      "*.pem",
+      "*.key"
+    ],
+    "mirror": "fresh git init; git add .; compare against authoritative source index; force-add explicitly listed omissions before selecting files",
+    "indexEvidence": "$HOME/clawbox/data/coding-agent-artifacts/run-2uxhfvtm/installer-FUHvmG/publisher-index.txt",
+    "selectionEvidence": "$HOME/clawbox/data/coding-agent-artifacts/run-2uxhfvtm/installer-FUHvmG/publisher-files.nul",
+    "extractedTree": "$HOME/clawbox/data/coding-agent-artifacts/run-2uxhfvtm/installer-FUHvmG/installed/jellyfin-clawbox",
+    "hiddenRuntime": false,
+    "noProductionDependencies": true,
+    "globalIgnoreOmissions": [],
+    "sourceIndexMatchesShippingBytes": true,
+    "mirrorIndexMatchesShippingBytes": true,
+    "extractedFilesMatchArchive": true
+  },
+  "runtime": {
+    "schema": 1,
+    "platform": "linux",
+    "arch": "x64",
+    "version": "12.4",
+    "archives": [
+      {
+        "name": "jellyfin_12.4-amd64.tar.gz",
+        "url": "https://repo.jellyfin.org/files/server/linux/stable/v12.4/amd64/jellyfin_12.4-amd64.tar.gz",
+        "sha256": "e835e224571ac9186eed1d2239eeb0e972ab31eb61ade44594289afc94c15875",
+        "bytes": 113075397,
+        "destination": "server",
+        "stripComponents": 1,
+        "required": [
+          "jellyfin",
+          "jellyfin-web/index.html"
+        ],
+        "hashProvenance": "SHA256 measured from the official HTTPS versioned release on 2026-11-28; no upstream detached checksum was available."
+      },
+      {
+        "name": "jellyfin-ffmpeg_8.1.3-2_portable_linux64-gpl.tar.xz",
+        "url": "https://github.com/jellyfin/jellyfin-ffmpeg/releases/download/v8.1.3-2/jellyfin-ffmpeg_8.1.3-2_portable_linux64-gpl.tar.xz",
+        "sha256": "1df84d04c4322902dba81c290508cdf3d89524d210b9fe03154bea6c4e3bfbb6",
+        "bytes": 60657368,
+        "destination": "ffmpeg",
+        "stripComponents": 0,
+        "required": [
+          "ffmpeg",
+          "ffprobe"
+        ],
+        "hashProvenance": "GitHub official release asset digest, independently matched against downloaded bytes."
+      }
+    ],
+    "sources": {
+      "server": "https://github.com/jellyfin/jellyfin/tree/83d0d0e7f76e23e2e085c8ff67d28b772d35967d",
+      "web": "https://github.com/jellyfin/jellyfin-web/tree/0a580ce8df89282dfd120b6d5efb8e106da23bd5",
+      "ffmpeg": "https://github.com/jellyfin/jellyfin-ffmpeg/tree/7250de8375a4959ac1c25c139ce9789fdac199fb"
+    }
+  },
+  "data": {
+    "default": "$XDG_DATA_HOME/jellyfin-clawbox-store-v12 or $HOME/.local/share/jellyfin-clawbox-store-v12",
+    "override": "CLAWBOX_DATA_DIR (external empty or matching installer state only)",
+    "reason": "Do not downgrade or mutate the reviewed v13 runtime database or existing live data",
+    "cache": "<state>/runtime-downloads/<pinned archive filename>",
+    "generation": "<state>/runtime-generations/<random UUID>",
+    "lock": "<state>/installer.lock; refuse concurrent launcher; manual stale-lock review after a crash",
+    "media": "Paths selected by owner in Jellyfin, never moved or packaged",
+    "migration": "No automatic adoption of unknown state. Separate reviewed upgrade/downgrade plan required."
+  },
+  "runtimeSafety": {
+    "archive": "exact size and SHA256 verified every start; no mutable latest URL",
+    "staging": "private temporary directory; reject unsafe paths and special/link entries; atomic promotion only after both verified archives extracted",
+    "retry": "three attempts per download; 240-second request limit; 1/2-second backoff; persistent gateway failure text and POST Retry",
+    "offline": "verified external archives reused; re-extraction every start repairs unpacked corruption",
+    "ports": "PORT controls gateway; inherited CLAWBOX_PORT ignored; separate stable local UI port and ephemeral backend port; all loopback",
+    "security": "No CSP/CORS/auth weakening. API proxy denies foreign/opaque origins, strips CORS and forwarded headers; discovery/UPnP/remote access disabled.",
+    "shutdown": "Abort pending startup/download; terminate only own backend; await exit; remove own runtime generation and state lock"
+  },
+  "platform": {
+    "supported": "Linux x64 only",
+    "arm64": "unsupported; not tested",
+    "prerequisites": [
+      "Node >=22",
+      "glibc and official .NET runtime OS libraries",
+      "tar with gzip/xz support"
+    ],
+    "systemInstalls": false,
+    "officialFfmpegDownloaded": true
+  },
+  "icon": {
+    "path": "store-release/favicon.png",
+    "width": 256,
+    "height": 256,
+    "format": "PNG RGBA 8-bit",
+    "sha256": "99d88fe76ff1d73c9cd917eff8cfc9c0ad7b95587faccb464e8557ab8d4e491f",
+    "upstream": "https://github.com/jellyfin/jellyfin-ux/blob/69a2b7b1237732a134dd501ff55b9404cf2d1601/branding/web/icon-transparent.png",
+    "change": "Official raster resized with Lanczos to required 256x256 RGBA; no redesign",
+    "license": "CC BY-SA 4.0; notices/artwork-LICENSE and README attribution"
+  },
+  "sourceObligations": {
+    "installer": "Readable launch.mjs/runtime.mjs are the complete shipped adaptation source; retain GPL license and attribution with distribution.",
+    "runtime": "No compiled Jellyfin, .NET, FFmpeg or npm packages are redistributed in this installer; the installed user downloads the unmodified upstream archives.",
+    "notices": "Original root LICENSE; pinned server/web notices; FFmpeg GPLv3; historical contributor list; artwork CC BY-SA license. Downloaded runtime notices remain intact.",
+    "upstreamSources": {
+      "server": "https://github.com/jellyfin/jellyfin/tree/83d0d0e7f76e23e2e085c8ff67d28b772d35967d",
+      "web": "https://github.com/jellyfin/jellyfin-web/tree/0a580ce8df89282dfd120b6d5efb8e106da23bd5",
+      "ffmpeg": "https://github.com/jellyfin/jellyfin-ffmpeg/tree/7250de8375a4959ac1c25c139ce9789fdac199fb"
+    },
+    "parentIfMirroring": "Before bundling/mirroring runtime binaries, supply matching complete corresponding source for server, web, FFmpeg and copyleft dependencies, build/configuration scripts, modifications and required notices under each applicable license. The installer source alone or a generic current-branch link is insufficient.",
+    "legalClearanceClaimed": false
+  },
+  "commands": {
+    "verify": "node scripts/clawbox/verify-store-installer.mjs",
+    "dependencySetup": "npm ci --ignore-scripts --no-audit --no-fund (checkout test-only playwright-core)",
+    "install": "npm install --omit=dev --ignore-scripts --no-audit --no-fund --package-lock=false (inside extracted shipping root)",
+    "start": "PORT=0 CLAWBOX_DATA_DIR=/absolute/empty/external/path CLAWBOX_APP_ID=jellyfin-clawbox node launch.mjs",
+    "publisher": "Use git-listed selected shipping paths, not git archive of the whole server-source repository. Fresh mirror must index ALL explicit paths despite global ignores."
+  },
+  "verification": {
+    "status": "passed",
+    "command": "node scripts/clawbox/verify-store-installer.mjs",
+    "exitCode": 0,
+    "started": "2026-11-28T13:40:11.599Z",
+    "finished": "2026-11-28T13:43:21.816Z",
+    "evidence": "$HOME/clawbox/data/coding-agent-artifacts/run-2uxhfvtm/installer-FUHvmG",
+    "report": "$HOME/clawbox/data/coding-agent-artifacts/run-2uxhfvtm/installer-FUHvmG/verification.json",
+    "log": "$HOME/clawbox/data/coding-agent-artifacts/run-2uxhfvtm/verification-fixed.log",
+    "checks": [
+      {
+        "name": "publisher index, global-ignore-safe shipping mirror, under-50MiB archive and exact installed slug",
+        "result": "passed",
+        "detail": {
+          "path": "$HOME/clawbox/data/coding-agent-artifacts/run-2uxhfvtm/installer-FUHvmG/jellyfin-store-installer.tar.gz",
+          "bytes": 77320,
+          "sha256": "62254539895d607de6849897777e2e190e1cb2bd00e3877c1588e86acccc7a80",
+          "uncompressedFileBytes": 184786,
+          "files": 14,
+          "globalIgnoreOmissions": []
+        }
+      },
+      {
+        "name": "slashless Store entry redirects so the official favicon resolves correctly",
+        "result": "passed"
+      },
+      {
+        "name": "clean no-cache official download and real runtime startup",
+        "result": "passed",
+        "detail": {
+          "port": 41295,
+          "url": "http://127.0.0.1:41295/apps/jellyfin-clawbox/",
+          "localURL": "http://127.0.0.1:33517/apps/jellyfin-clawbox/web/index.html",
+          "localPort": 33517,
+          "backendPort": 40283,
+          "dataDir": "$HOME/clawbox/data/coding-agent-artifacts/run-2uxhfvtm/installer-FUHvmG/synthetic-state",
+          "pid": 3550827,
+          "backendPid": 3551423
+        }
+      },
+      {
+        "name": "synthetic account, original UI login, scanned media, authenticated range audio and play/pause/seek/resume",
+        "result": "passed",
+        "detail": {
+          "paused": true,
+          "seek": 20,
+          "resumed": true,
+          "duration": 60
+        }
+      },
+      {
+        "name": "top-level HTTP CSP _self control succeeds (insufficient for Store acceptance)",
+        "result": "passed"
+      },
+      {
+        "name": "nested iframe inherited sandbox reproduces launch blocker and gateway reports it honestly",
+        "result": "passed",
+        "detail": {
+          "status": "blocked",
+          "policy": "sandbox allow-scripts allow-forms allow-popups allow-modals allow-downloads",
+          "topLevelSelf": "storage available after click",
+          "nestedSelf": "SecurityError after actual click into original UI",
+          "gateway": "explicit blocked notice; no automatic-success claim",
+          "realStore": "not accessed; parent acceptance required",
+          "supportedPlatformAction": "not present in supplied checkout"
+        }
+      },
+      {
+        "name": "full restart persists origin, account, library and favorite with runtime network denied",
+        "result": "passed"
+      },
+      {
+        "name": "corrupt persistent cache rejected and recovered from verified official download",
+        "result": "passed"
+      },
+      {
+        "name": "useful download failure, three bounded retries, empty failed staging and successful UI Retry",
+        "result": "passed"
+      }
+    ],
+    "scope": "This automatic-review pass: exact publisher-selected production installer and synthetic integration workflows. Initial pre-fix verification also passed eight checks.",
+    "initialReport": "$HOME/clawbox/data/coding-agent-artifacts/run-2uxhfvtm/installer-AqreMX/verification.json"
+  },
+  "acceptance": {
+    "runtime": "passed",
+    "nestedIframe": {
+      "status": "blocked",
+      "policy": "sandbox allow-scripts allow-forms allow-popups allow-modals allow-downloads",
+      "topLevelSelf": "storage available after click",
+      "nestedSelf": "SecurityError after actual click into original UI",
+      "gateway": "explicit blocked notice; no automatic-success claim",
+      "realStore": "not accessed; parent acceptance required",
+      "supportedPlatformAction": "not present in supplied checkout"
+    },
+    "realStore": "Not performed. Parent owns publication/download/real Store install and live desktop acceptance.",
+    "eligibleForParentRuntimeReview": true,
+    "eligibleForClaimOfAutomaticStoreLaunch": false,
+    "blockers": [
+      {
+        "id": "supported-store-external-browser-launch",
+        "summary": "An ancestor iframe sandbox without allow-same-origin persists after target=_self navigation to the original client; localStorage throws SecurityError and usable login/playback is unavailable.",
+        "reproduction": "The verifier serves two nested frames and an actual HTTP CSP sandbox, clicks the legacy same-frame link into original Jellyfin, and checks real localStorage access. Top-level CSP navigation is a separate passing control.",
+        "installerBehavior": "Explicit blocked notice when embedded; hides the misleading launch button. No unsupported manifest fields, manual-copy success claim or security relaxation.",
+        "neededFromParent": "Provide/verify a documented supported Store action opening the regular local browser origin, then perform real Store login/playback acceptance. No such action is present in this checkout."
+      }
+    ]
+  },
+  "assumptions": [
+    "Use stable official 12.4, rather than the reviewed v13 development build, to avoid rebuilding and redistributing a large runtime.",
+    "Use an isolated v12 state namespace; existing service data must never be implicitly downgraded.",
+    "First launch has internet access and approximately 1 GiB free space excluding media; later starts can reuse verified archives.",
+    "The installed browser runs on this Linux device; loopback URLs are not remote access.",
+    "Node and tar/OS libraries already exist; no system packages or settings are changed.",
+    "No documented external-browser platform action is present in supplied project material; real Store acceptance remains a parent task."
+  ],
+  "testedEnvironment": {
+    "platform": "linux",
+    "architecture": "x64",
+    "node": "v24.22.2",
+    "glibc": "2.39",
+    "chromium": "Google Chrome 157.0.8103.38",
+    "officialJellyfin": "12.4.0",
+    "officialFfmpeg": "8.1.3",
+    "cpuBudget": 4
+  },
+  "visualReview": {
+    "status": "not rendered in this pass",
+    "report": "$HOME/clawbox/data/coding-agent-artifacts/run-2uxhfvtm/report.md",
+    "screenshots": [],
+    "reason": "Required preview exited 1 with PREVIEW_FAILED port_in_use port 4435. No PREVIEW_URL was produced. No visual states or prior-run screenshot observations are claimed.",
+    "previewLog": "$HOME/clawbox/data/coding-agent-artifacts/run-2uxhfvtm/preview.log"
+  },
+  "cleanup": {
+    "allRecordedLauncherAndBackendPidsStopped": true,
+    "previewPidExited": true,
+    "checkedPids": [
+      3546028,
+      3548847,
+      3549186,
+      3549561,
+      3548526,
+      3549030,
+      3549413,
+      3550189,
+      3550827,
+      3551731,
+      3552071,
+      3552448,
+      3551423,
+      3551912,
+      3552300,
+      3552977,
+      3550513
+    ],
+    "testBrowserClosed": true,
+    "testProxyClosed": true,
+    "liveServicesModified": false,
+    "ownerDataAccessed": false
+  },
+  "verifierSha256": "ea461b77c65c39220f093dcd21d69e4405862c4fbbbee5035ac444d8a316bad1",
+  "automaticReview": {
+    "commitReviewed": "564f6b9aff9706b32220a977ac62dba0c29153cc",
+    "report": "$HOME/clawbox/data/coding-agent-artifacts/run-2uxhfvtm/report.md",
+    "confirmedFindings": [
+      {
+        "issue": "Slashless Store URL resolved favicon.png to /apps/favicon.png and returned 404",
+        "fix": "Restore canonical trailing-slash redirect",
+        "regression": "Follow redirect and verify official favicon response bytes"
+      }
+    ],
+    "otherConfirmedDefects": 0
+  }
+}

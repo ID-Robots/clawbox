@@ -23,7 +23,7 @@
  */
 
 /** The OpenClaw version every copy in this module was checked against. */
-export const MODELS_LIST_CHECKED_AT = "2026.11.5";
+export const MODELS_LIST_CHECKED_AT = "2026.11.12";
 
 /**
  * What `openclaw models list --provider <p> --all --json [--refresh]` sends a
@@ -154,30 +154,31 @@ function terminalSafe(value: unknown): string {
 }
 
 /**
- * What the CLI writes to stderr for the same answer: one advisory per
- * configured model a ready provider did not list (from 2026.11.3), the
- * refresh warning and one sentence per provider whose discovery is not ready.
- * "" when there is none. Only the catalogue's log line reads it, as it read
- * the CLI's stderr.
+ * What the CLI writes to stderr for the same answer: per provider outcome, in
+ * the answer's order, one advisory per configured model a ready provider did
+ * not list (from 2026.11.3) or one sentence for a provider whose discovery is
+ * not ready, then the refresh warning (2026.11.12's `getModelCatalogWarnings`,
+ * which took the not-ready sentences into the same list and points them at
+ * `openclaw models list --refresh`). "" when there is none. Only the
+ * catalogue's log line reads it, as it read the CLI's stderr.
  */
 export function cliDiagnosticFromModelsList(payload: Record<string, unknown>): string {
   const lines: string[] = [];
   for (const outcome of outcomesOf(payload)) {
-    if (outcome.status !== "ready") continue;
-    for (const modelId of unlistedIdsOf(outcome)) {
-      lines.push(`Configured model "${terminalSafe(`${String(outcome.provider)}/${String(modelId)}`)}" is not present in the provider's last successful server catalog${outcome.profileId ? ` (profile ${terminalSafe(outcome.profileId)})` : ""}.`
-        + " Pull or download it on that server, or fix the configured model name; then run openclaw models list --refresh. The model remains selectable.");
+    if (outcome.status === "ready") {
+      for (const modelId of unlistedIdsOf(outcome)) {
+        lines.push(`Configured model "${terminalSafe(`${String(outcome.provider)}/${String(modelId)}`)}" is not present in the provider's last successful server catalog${outcome.profileId ? ` (profile ${terminalSafe(outcome.profileId)})` : ""}.`
+          + " Pull or download it on that server, or fix the configured model name; then run openclaw models list --refresh. The model remains selectable.");
+      }
+      continue;
     }
+    const label = `${terminalSafe(outcome.provider)}${outcome.profileId ? ` (profile ${terminalSafe(outcome.profileId)})` : ""}`;
+    lines.push(outcome.status === "auth-rejected"
+      ? `Model discovery authentication was rejected for ${label}. Open Models in the Control UI to check sign-in and catalog access, then run openclaw models list --refresh.`
+      : `Model discovery is unavailable for ${label}. Run openclaw models list --refresh; if it still fails, check the provider in Models in the Control UI.`);
   }
   if (payload.refreshFailed) {
     lines.push("Model discovery could not refresh all providers. Showing the available published model list.");
-  }
-  for (const outcome of outcomesOf(payload)) {
-    if (outcome.status === "ready") continue;
-    const label = `${terminalSafe(outcome.provider)}${outcome.profileId ? ` (profile ${terminalSafe(outcome.profileId)})` : ""}`;
-    lines.push(outcome.status === "auth-rejected"
-      ? `Model discovery authentication was rejected for ${label}. Open Models in the Control UI to check sign-in and catalog access, then retry with --refresh.`
-      : `Model discovery is unavailable for ${label}. Retry with --refresh; if it still fails, check the provider in Models in the Control UI.`);
   }
   return lines.join("\n");
 }
