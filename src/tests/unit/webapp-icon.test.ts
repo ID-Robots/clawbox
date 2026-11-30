@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import fs from "fs";
 import os from "os";
 import path from "path";
+import { webappRegistrationFlags, webappWindowLaunch } from "@/lib/store-categories";
 
 /**
  * An icon for a web app that was created without one (src/lib/webapp-icon.ts).
@@ -186,6 +187,33 @@ describe("ensureWebappIcon", () => {
 
     const ring = JSON.parse((mocks.kvSet.mock.calls[0] as [string, string])[1]) as Record<string, unknown>[];
     expect(ring[0]).toMatchObject({ type: "register_webapp", appId: "todo-list", url: "/apps/todo-list/" });
+  });
+
+  it.each([
+    { port: 4240, manifestLaunch: "window", expected: "window" },
+    { port: 4240, manifestLaunch: undefined, expected: undefined },
+    { port: 4240, manifestLaunch: "Window", expected: undefined },
+    { port: undefined, manifestLaunch: "window", expected: undefined },
+    { port: 80, manifestLaunch: "window", expected: undefined },
+  ])("keeps the current server launch default when a delayed icon arrives: %j", async ({ port, manifestLaunch, expected }) => {
+    const metaPath = path.join(webappDir("todo-list"), "meta.json");
+    fs.writeFileSync(metaPath, JSON.stringify({ name: "Todo", port: 4240, manifestLaunch: "window" }));
+    const drawing = deferredGeneration();
+    mocks.generate.mockReturnValue(drawing.promise);
+    const generated = mod.ensureWebappIcon("todo-list", { name: "Todo List" });
+    await vi.waitFor(() => expect(mocks.generate).toHaveBeenCalled());
+    // Registration may change while drawing. The nudge must carry the
+    // current persisted default, not erase it or restore an obsolete one.
+    fs.writeFileSync(metaPath, JSON.stringify({ name: "Todo", port, manifestLaunch }));
+    drawing.finish(generationOf(PNG));
+    await expect(generated).resolves.toBe("generated");
+
+    const [action] = JSON.parse((mocks.kvSet.mock.calls[0] as [string, string])[1]) as Record<string, unknown>[];
+    expect(action.manifestLaunch).toBe(expected);
+    const previous = { manifestLaunch: "window" as const, public: false };
+    expect(webappWindowLaunch(webappRegistrationFlags(previous, action.manifestLaunch))).toBe(expected);
+    expect(webappWindowLaunch(webappRegistrationFlags({ launch: "iframe" }, action.manifestLaunch))).toBeUndefined();
+    expect(webappWindowLaunch(webappRegistrationFlags({ launch: "window" }, action.manifestLaunch))).toBe("window");
   });
 
   it("asks for a desktop icon, not a picture", async () => {

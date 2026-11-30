@@ -674,7 +674,7 @@ async function nudgeDesktop(appId: string, hints: WebappIconHints): Promise<void
       appId,
       name: oneLine(hints.name, MAX_NAME_CHARS) || appId,
       color,
-      url: await desktopUrlOf(appId),
+      ...await desktopRegistrationOf(appId),
       iconUrl: `/setup-api/apps/icon/${appId}?v=${Date.now()}`,
     });
   } catch {
@@ -689,16 +689,22 @@ async function nudgeDesktop(appId: string, hints: WebappIconHints): Promise<void
  * frame on with a script, and a navigation a sandboxed frame makes itself
  * carries no cookie: the owner, signed in, met the box's login screen inside
  * the app's window the moment its icon arrived and this nudge replaced the
- * window's address. Anything else opens its page, as before.
+ * window's address. Read its current launch default in the same snapshot:
+ * omitting it from this registration notice would make an open desktop drop
+ * the window opt-in when a delayed picture arrives. Anything else opens its
+ * page, as before, without a server manifest default.
  */
-async function desktopUrlOf(appId: string): Promise<string> {
+async function desktopRegistrationOf(appId: string): Promise<{ url: string; manifestLaunch?: "window" }> {
   try {
-    const meta = JSON.parse(await fsp.readFile(path.join(WEBAPPS_DIR, appId, "meta.json"), "utf-8")) as { port?: unknown } | null;
-    if (isProxyablePort(meta?.port)) return appProxyPath(appId);
+    const meta = JSON.parse(await fsp.readFile(path.join(WEBAPPS_DIR, appId, "meta.json"), "utf-8")) as { port?: unknown; manifestLaunch?: unknown } | null;
+    if (isProxyablePort(meta?.port)) return {
+      url: appProxyPath(appId),
+      ...(meta?.manifestLaunch === "window" ? { manifestLaunch: "window" } : {}),
+    };
   } catch {
     // No registration, or one that cannot be read: the app's page.
   }
-  return `/setup-api/webapps?app=${appId}`;
+  return { url: `/setup-api/webapps?app=${appId}` };
 }
 
 export function isPng(bytes: Buffer): boolean {
