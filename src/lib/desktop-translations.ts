@@ -656,6 +656,7 @@ export const desktopTranslations: Record<Locale, Record<string, string>> = {
     "browser.picker.sessionOpenDebug": "Open now · remote debugging on port {port}",
     "browser.picker.sessionClosed": "Not open",
     "browser.picker.sessionUnusable": "Its folder has a space or a quote in its path, which ClawBox cannot use.",
+    "browser.picker.chromeDefaultProfile": "Google Chrome does not let the assistant control its default profile. Use ClawBox's own profile or a folder of your own.",
     "browser.picker.sessionOpenHint": "This profile is open in a browser that was started without remote debugging. ClawBox never starts a second browser on it and never closes yours: close that browser, then press Open.",
     "browser.picker.sessionCustom": "A folder of my own",
     "browser.picker.sessionCustomHint": "An absolute path without spaces. A folder that does not exist yet becomes a fresh profile.",

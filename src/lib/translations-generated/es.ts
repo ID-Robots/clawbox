@@ -242,6 +242,7 @@ const table: Record<string, string> = {
   "browser.openclawIntegration": "Integración con {harness}",
   "browser.opening": "Abriendo...",
   "browser.picker.appliesNextStart": "Guardado. Se aplica la próxima vez que se inicie el navegador.",
+  "browser.picker.chromeDefaultProfile": "Google Chrome no permite que el asistente controle su perfil predeterminado. Use el perfil propio de ClawBox o una carpeta propia.",
   "browser.picker.chromeInstall": "Instalar Google Chrome",
   "browser.picker.chromeInstallFailed": "No se pudo instalar Google Chrome.",
   "browser.picker.chromeInstallHint": "Instala Google Chrome desde el repositorio propio de Google, como lo hace el instalador de ClawBox. Tarda unos minutos.",

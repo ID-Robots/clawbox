@@ -242,6 +242,7 @@ const table: Record<string, string> = {
   "browser.openclawIntegration": "{harness}-integratie",
   "browser.opening": "Openen...",
   "browser.picker.appliesNextStart": "Opgeslagen. Het geldt vanaf de volgende start van de browser.",
+  "browser.picker.chromeDefaultProfile": "Google Chrome laat de assistent het standaardprofiel van Chrome niet besturen. Gebruik het eigen profiel van ClawBox of een eigen map.",
   "browser.picker.chromeInstall": "Google Chrome installeren",
   "browser.picker.chromeInstallFailed": "Google Chrome kon niet worden geïnstalleerd.",
   "browser.picker.chromeInstallHint": "Installeert Google Chrome uit de eigen repository van Google, zoals het ClawBox-installatieprogramma dat doet. Dat duurt een paar minuten.",

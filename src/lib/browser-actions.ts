@@ -138,6 +138,7 @@ export function browserErrorText(
     locked: "browser.picker.errorLocked",
     bad_browser: "browser.picker.errorBadBrowser",
     bad_profile: "browser.picker.errorBadProfile",
+    chrome_default_profile: "browser.picker.chromeDefaultProfile",
     restart_not_ours: "browser.picker.restartNotOurs",
     chrome_no_build: "browser.picker.chromeNoBuild",
   };

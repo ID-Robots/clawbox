@@ -185,6 +185,34 @@ describe("BrowserPickers", () => {
     expect(await screen.findByTestId("browser-session-open-hint")).toHaveTextContent("browser.picker.sessionOpenHint");
   });
 
+  it("shows Google Chrome's default folder disabled with the reason, and says it when a typed one is refused", async () => {
+    const chromeDefault = { path: "/h/.config/google-chrome", dir: "/h/.config/google-chrome", name: "google-chrome", kind: "found" as const, usable: false, reason: "chrome_default_profile" as const, open: false, debugPort: null, inUse: false };
+    const fetchMock = vi.fn(async (_input?: RequestInfo | URL, init?: RequestInit) =>
+      (init?.method ?? "GET") === "GET"
+        ? json({ ...CHOICES, sessions: [CHOICES.sessions![0], chromeDefault] })
+        : json({ error: "Google Chrome does not let the assistant control its default profile.", code: "chrome_default_profile" }, 400));
+    vi.stubGlobal("fetch", fetchMock);
+    render(<BrowserPickers onChanged={() => {}} />);
+    const row = await screen.findByTestId("browser-session-google-chrome");
+    expect(row.querySelector("input")).toBeDisabled();
+    expect(screen.getByTestId("browser-session-reason-chrome_default_profile")).toHaveTextContent("browser.picker.chromeDefaultProfile");
+    expect(row).not.toHaveTextContent("browser.picker.sessionUnusable");
+    fireEvent.change(screen.getByTestId("browser-session-custom-path"), { target: { value: "~/.config/google-chrome" } });
+    fireEvent.click(screen.getByTestId("browser-session-custom-save"));
+    // The row's reason, and now the refusal in the owner's language too.
+    await waitFor(() => expect(screen.getAllByText("browser.picker.chromeDefaultProfile")).toHaveLength(2));
+    expect(screen.queryByTestId("browser-picker-saved")).toBeNull();
+  });
+
+  it("says why a saved folder of the owner's that is Chrome's default cannot work", async () => {
+    const saved = { path: "/h/chrome-link", dir: "/h/chrome-link", name: "/h/chrome-link", kind: "custom" as const, usable: false, reason: "chrome_default_profile" as const, open: false, debugPort: null, inUse: true };
+    stub({ ...CHOICES, sessions: [{ ...CHOICES.sessions![0], inUse: false }, saved] });
+    render(<BrowserPickers onChanged={() => {}} />);
+    const row = await screen.findByTestId("browser-session-custom");
+    expect(row).toHaveTextContent("browser.picker.chromeDefaultProfile");
+    expect(screen.getByTestId("browser-session-custom-path")).toHaveValue("/h/chrome-link");
+  });
+
   it("shows the session locked when the environment sets the profile", async () => {
     stub({ ...CHOICES, locked: { executable: false, profileDir: true, cdpPort: false } });
     render(<BrowserPickers onChanged={() => {}} />);

@@ -37,6 +37,8 @@ export interface BrowserSessionView {
   name: string;
   kind: "default" | "found" | "custom";
   usable: boolean;
+  /** Google Chrome's default folder, where Chrome allows no remote debugging. */
+  reason?: "chrome_default_profile";
   open: boolean;
   debugPort: number | null;
   inUse: boolean;
@@ -270,7 +272,11 @@ export default function BrowserPickers({ onChanged, reloadKey }: { onChanged: ()
                         : t("browser.picker.sessionClosed")}
                     </span>
                     <span className="block font-mono text-[11px] text-[var(--text-muted)] truncate" title={x.dir}>{x.dir}</span>
-                    {!x.usable && <span className="block text-[11px] text-amber-400">{t("browser.picker.sessionUnusable")}</span>}
+                    {!x.usable && (
+                      <span className="block text-[11px] text-amber-400" data-testid={x.reason ? `browser-session-reason-${x.reason}` : undefined}>
+                        {x.reason === "chrome_default_profile" ? t("browser.picker.chromeDefaultProfile") : t("browser.picker.sessionUnusable")}
+                      </span>
+                    )}
                   </span>
                   {busy === `session:${id}` && (
                     <span className="material-symbols-rounded motion-safe:animate-spin text-[var(--text-muted)]" style={{ fontSize: 16 }} aria-hidden="true">progress_activity</span>
@@ -299,6 +305,10 @@ export default function BrowserPickers({ onChanged, reloadKey }: { onChanged: ()
                       ? custom.debugPort !== null ? t("browser.picker.sessionOpenDebug", { port: custom.debugPort }) : t("browser.picker.sessionOpen")
                       : t("browser.picker.sessionClosed")}
                   </span>
+                )}
+                {/* A folder saved before Chrome's default was refused (a link to it, or one Chrome has not made yet). */}
+                {custom?.reason === "chrome_default_profile" && (
+                  <span className="block text-[11px] text-amber-400" data-testid="browser-session-reason-chrome_default_profile">{t("browser.picker.chromeDefaultProfile")}</span>
                 )}
                 <div className="mt-1.5 flex items-center gap-2">
                   <input
