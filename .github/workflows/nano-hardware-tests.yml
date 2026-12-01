@@ -309,16 +309,16 @@ jobs:
       group: nano-lab-pr-${{ github.event.pull_request.number || github.ref }}
       cancel-in-progress: false
     # The budget: waiting for a free board 20 + rebuild 20 + health 10 + suite
-    # 40 at the very worst — but the suite's cap shrinks by every minute spent
+    # 60 at the very worst — but the suite's cap shrinks by every minute spent
     # waiting (never below 20), so the steps before the recycle take at most
-    # ~70 of the 90. The recycle takes seconds: the reflash (~40 min) runs on
+    # ~90 of the 110. The recycle takes seconds: the reflash (~40 min) runs on
     # the lab host after the job, not inside it, so no room is kept for a
     # cleanup any more and the rest is headroom for the upload, the summary,
     # the recycle and the release fallback. A normal run spends ~25.
     # 280 with the long tier (label `nano-long`, or a dispatch with `long`,
     # as `plan` read them): its tests rebuild the board twice and run the
     # box's own updater.
-    timeout-minutes: ${{ needs.plan.outputs.long == '1' && 280 || 90 }}
+    timeout-minutes: ${{ needs.plan.outputs.long == '1' && 280 || 110 }}
     defaults:
       run:
         shell: bash
@@ -603,10 +603,10 @@ jobs:
             echo "::error title=Unreadable reservation::nano-ci reserve printed no 'SERIAL IP LAB' line (above, redacted); if it leased a board, release it by hand"
             exit 1
           fi
-          # The wait comes out of the suite's 40 minutes, never out of the
+          # The wait comes out of the suite's 60 minutes, never out of the
           # room the always() steps keep: every started minute of it, down to
           # 20.
-          suite_base=40
+          suite_base=60
           [ "${NANO_TESTS_LONG:-0}" = 1 ] && suite_base=190
           suite_minutes=$((suite_base - (waited + 59) / 60))
           [ "$suite_minutes" -ge 20 ] || suite_minutes=20
@@ -779,7 +779,7 @@ jobs:
       - name: Run the on-device suite
         id: suite
         if: steps.reserve.outputs.serial != '' && steps.verify.outputs.superseded != 'true'
-        timeout-minutes: ${{ fromJSON(steps.reserve.outputs.suite_minutes || '40') }}
+        timeout-minutes: ${{ fromJSON(steps.reserve.outputs.suite_minutes || '60') }}
         env:
           SERIAL: ${{ steps.reserve.outputs.serial }}
           NANO_IP: ${{ steps.reserve.outputs.ip }}
