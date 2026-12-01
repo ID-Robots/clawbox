@@ -308,17 +308,17 @@ jobs:
     concurrency:
       group: nano-lab-pr-${{ github.event.pull_request.number || github.ref }}
       cancel-in-progress: false
-    # The budget: waiting for a free board 20 + rebuild 20 + health 10 + suite
-    # 40 at the very worst — but the suite's cap shrinks by every minute spent
-    # waiting (never below 20), so the steps before the recycle take at most
-    # ~70 of the 90. The recycle takes seconds: the reflash (~40 min) runs on
-    # the lab host after the job, not inside it, so no room is kept for a
-    # cleanup any more and the rest is headroom for the upload, the summary,
-    # the recycle and the release fallback. A normal run spends ~25.
-    # 280 with the long tier (label `nano-long`, or a dispatch with `long`,
-    # as `plan` read them): its tests rebuild the board twice and run the
-    # box's own updater.
-    timeout-minutes: ${{ needs.plan.outputs.long == '1' && 280 || 90 }}
+    # The budget is the sum of the step caps: resolve 3 + checkout 11 +
+    # resolve commit 2 + rebuild 45 + health 10 + verify 3 + suite 60 = 134
+    # before the recycle (waiting for a free board comes out of the suite's
+    # cap, never below 20), then redact 2 + upload 5 + summary 2 + recycle 5
+    # + release 5 = 19 for the always() steps: 153 of the 155. The reflash
+    # (~40 min) runs on the lab host after the job, not inside it. A normal
+    # run spends ~60.
+    # 285 with the long tier (label `nano-long`, or a dispatch with `long`,
+    # as `plan` read them): the same caps with a 190-minute suite (283); its
+    # tests rebuild the board twice and run the box's own updater.
+    timeout-minutes: ${{ needs.plan.outputs.long == '1' && 285 || 155 }}
     defaults:
       run:
         shell: bash
@@ -364,6 +364,7 @@ jobs:
       # by SHA from this repository too, off the lab host. The branch must pass
       # force-update.sh's own character check before it reaches nano-ci.
       - name: Resolve the branch under test
+        timeout-minutes: 3
         id: ref
         env:
           EVENT: ${{ github.event_name }}
@@ -473,6 +474,7 @@ jobs:
       # job reads nothing another job left there. No token: the repository is
       # public (and the job's own token is never persisted on the lab host).
       - name: Check out the commit under test
+        timeout-minutes: 11
         env:
           SHA: ${{ steps.ref.outputs.sha }}
           REPO_URL: ${{ github.server_url }}/${{ github.repository }}
@@ -497,6 +499,7 @@ jobs:
       # copied out of the workspace so that nothing the suite does to the
       # checkout can take it away from recycle and release.
       - name: Resolve the commit and check the lab host
+        timeout-minutes: 2
         id: target
         env:
           EVENT: ${{ github.event_name }}
@@ -603,10 +606,10 @@ jobs:
             echo "::error title=Unreadable reservation::nano-ci reserve printed no 'SERIAL IP LAB' line (above, redacted); if it leased a board, release it by hand"
             exit 1
           fi
-          # The wait comes out of the suite's 40 minutes, never out of the
+          # The wait comes out of the suite's 60 minutes, never out of the
           # room the always() steps keep: every started minute of it, down to
           # 20.
-          suite_base=40
+          suite_base=60
           [ "${NANO_TESTS_LONG:-0}" = 1 ] && suite_base=190
           suite_minutes=$((suite_base - (waited + 59) / 60))
           [ "$suite_minutes" -ge 20 ] || suite_minutes=20
@@ -707,6 +710,7 @@ jobs:
       # branch is no longer at the commit under test. Anything else is a wrong
       # commit.
       - name: Verify the board runs the commit under test
+        timeout-minutes: 3
         id: verify
         if: steps.reserve.outputs.serial != ''
         env:
@@ -779,7 +783,7 @@ jobs:
       - name: Run the on-device suite
         id: suite
         if: steps.reserve.outputs.serial != '' && steps.verify.outputs.superseded != 'true'
-        timeout-minutes: ${{ fromJSON(steps.reserve.outputs.suite_minutes || '40') }}
+        timeout-minutes: ${{ fromJSON(steps.reserve.outputs.suite_minutes || '60') }}
         env:
           SERIAL: ${{ steps.reserve.outputs.serial }}
           NANO_IP: ${{ steps.reserve.outputs.ip }}
@@ -802,6 +806,7 @@ jobs:
       # this is the second line, and it covers summary.json too). Results that
       # could not be redacted are not uploaded.
       - name: Redact the suite's results
+        timeout-minutes: 2
         id: redact
         if: always() && steps.reserve.outputs.serial != ''
         env:
@@ -812,6 +817,7 @@ jobs:
           fi
 
       - name: Upload the suite's results
+        timeout-minutes: 5
         if: always() && steps.redact.outcome == 'success'
         uses: actions/upload-artifact@v4
         with:
@@ -822,6 +828,7 @@ jobs:
 
       # The job summary, and the same text as an output for the PR comment.
       - name: Job summary
+        timeout-minutes: 2
         id: summary
         if: always()
         env:
@@ -885,6 +892,7 @@ jobs:
       # the current release) changes more than the fast wipe puts back, so it
       # asks for `--full`. Once this step succeeds the board is no longer ours.
       - name: Recycle the board for a clean reflash
+        timeout-minutes: 5
         id: recycle
         if: always() && steps.reserve.outputs.serial != ''
         env:
@@ -910,6 +918,7 @@ jobs:
       # stay so. After a recycle that succeeded it belongs to the reflash
       # service, no longer to `ci`, and the broker would refuse the release.
       - name: Release the board
+        timeout-minutes: 5
         id: release
         if: always() && steps.reserve.outputs.serial != '' && steps.recycle.outcome != 'success'
         env:
