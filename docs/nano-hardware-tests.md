@@ -393,13 +393,13 @@ reflash service, and the broker would refuse to release it for `ci`. A board
 the fallback released carries no clean marker, so `nano-ci reserve` does not
 hand it to a run again until it has been reflashed.
 
-The budget: the job has 125 minutes; the steps before the recycle are capped at
-45 (rebuild) + 10 (health) + 60 (suite), and the suite's cap shrinks by any
-wait for a board, so they never take more than about 115. The recycle takes seconds — the
-reflash runs on the lab host after the job, not inside it — so the job no
-longer keeps room for a ~40-minute cleanup, and the rest of the 125 is headroom
-for the upload, the summary, the recycle and the fallback release. A normal run
-spends about 25 minutes. Each test also has its own deadline (below), so one
+The budget: the job has 155 minutes, the sum of every step's cap. Before the
+recycle: 3 (resolve the branch) + 11 (checkout) + 2 (resolve the commit) + 45
+(rebuild) + 10 (health) + 3 (verify) + 60 (suite) = 134, and the suite's cap
+shrinks by any wait for a board. After it, the `always()` steps: 2 (redact) + 5
+(upload) + 2 (summary) + 5 (recycle) + 5 (fallback release) = 19, so 153 at the
+very worst. The reflash runs on the lab host after the job, not inside it. A
+normal run spends about 60 minutes. Each test also has its own deadline (below), so one
 stuck test cannot eat the suite's.
 
 ### Throughput and waiting
@@ -510,7 +510,7 @@ Notes on what the brief asked for and what the box actually offers:
   holds a dozen real model turns. It runs only
   with `NANO_TESTS_LONG=1`: on a pull request labelled `nano-long` (add the
   label, then push or re-run the job — labelling alone starts no run) or a
-  dispatch with `long` ticked; the job's limit is then 280 min. Otherwise it
+  dispatch with `long` ticked; the job's limit is then 285 min. Otherwise it
   is reported as a skip.
 - **The ClawBox edition.** The suite assumes the OpenClaw edition every lab
   board runs; on a Hermes-only board the gateway tests fail rather than skip.
