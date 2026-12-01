@@ -99,7 +99,7 @@ except ValueError:
     sys.exit(0)
 pending = doc.get("abandonedRun")
 run = doc.get("lastRun")
-if isinstance(pending, dict) and pending.get("runId") not in (None, ""):
+if isinstance(pending, dict) and isinstance(pending.get("runId"), str) and pending["runId"]:
     run_id = pending.get("runId")
 else:
     if not isinstance(run, dict) or run.get("status") != "failed" or run.get("reason") not in ("abandoned", "handoff-terminated"):

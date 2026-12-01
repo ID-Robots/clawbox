@@ -188,6 +188,12 @@ describe("openclaw-update-record-reconcile.sh", () => {
       expect(r.stdout).toContain("cleared (903951d0 acknowledged");
     });
 
+    it("takes no abandonedRun without a run ID", () => {
+      core({ ...running(), abandonedRun: { runId: null, rule: "inactive-driver-dead" } });
+      expect(run().stdout).toBe("");
+      expect(calls()).toEqual(["update status --json policy=external"]);
+    });
+
     it("never repairs a running update the core has not found abandoned", () => {
       const { abandonedRun: _gone, ...live } = running();
       core(live);

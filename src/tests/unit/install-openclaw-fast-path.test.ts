@@ -1364,4 +1364,12 @@ describe.skipIf(!hasPython3)("a record OpenClaw's own updater left, on a box alr
     expect(r.events).toContain("RECORD_CHECK");
     expect(repairs(r)).toEqual([]);
   });
+
+  it("is not asked of an OpenClaw 1 pin, whose full path runs no helper", () => {
+    const box = makeBox({ target: V1, record: null });
+    withHelper(box, RECORD);
+    const r = run(box, "step_openclaw_install_fast");
+    expectFastPath(r);
+    expect(r.events).not.toContain("RECORD_CHECK");
+  });
 });

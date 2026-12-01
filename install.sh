@@ -8319,10 +8319,12 @@ print("ok")
     return 1
   fi
   # A record OpenClaw's own updater left behind is cleared only by the full
-  # path (the helper, with the gateway stopped; see the step below), so a box
-  # already on the pin that carries one takes the full path once. Asked last
-  # and read-only; a status that cannot be read is no record (TASK-2902).
-  if [ -f "$SRC_DIR/scripts/openclaw-update-record-reconcile.sh" ] \
+  # path (the helper, with the gateway stopped; see the step below, which runs
+  # it only on OpenClaw 2), so a box already on the pin that carries one takes
+  # the full path. Asked last and read-only; a status that cannot be read is
+  # no record (TASK-2902).
+  if openclaw_version_is_v2 "$target" \
+    && [ -f "$SRC_DIR/scripts/openclaw-update-record-reconcile.sh" ] \
     && as_clawbox -H env \
       OPENCLAW_STATE_DIR="$CLAWBOX_HOME/.openclaw" \
       OPENCLAW_CONFIG_PATH="$CLAWBOX_HOME/.openclaw/openclaw.json" \
