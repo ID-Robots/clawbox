@@ -393,11 +393,11 @@ reflash service, and the broker would refuse to release it for `ci`. A board
 the fallback released carries no clean marker, so `nano-ci reserve` does not
 hand it to a run again until it has been reflashed.
 
-The budget: the job has 110 minutes; the steps before the recycle are capped at
-20 (waiting for a board) + 20 + 10 + 60, but the suite's cap shrinks by the
-wait, so they never take more than about 90. The recycle takes seconds — the
+The budget: the job has 125 minutes; the steps before the recycle are capped at
+45 (rebuild) + 10 (health) + 60 (suite), and the suite's cap shrinks by any
+wait for a board, so they never take more than about 115. The recycle takes seconds — the
 reflash runs on the lab host after the job, not inside it — so the job no
-longer keeps room for a ~40-minute cleanup, and the rest of the 110 is headroom
+longer keeps room for a ~40-minute cleanup, and the rest of the 125 is headroom
 for the upload, the summary, the recycle and the fallback release. A normal run
 spends about 25 minutes. Each test also has its own deadline (below), so one
 stuck test cannot eat the suite's.

@@ -308,17 +308,17 @@ jobs:
     concurrency:
       group: nano-lab-pr-${{ github.event.pull_request.number || github.ref }}
       cancel-in-progress: false
-    # The budget: waiting for a free board 20 + rebuild 20 + health 10 + suite
-    # 60 at the very worst — but the suite's cap shrinks by every minute spent
-    # waiting (never below 20), so the steps before the recycle take at most
-    # ~90 of the 110. The recycle takes seconds: the reflash (~40 min) runs on
-    # the lab host after the job, not inside it, so no room is kept for a
-    # cleanup any more and the rest is headroom for the upload, the summary,
-    # the recycle and the release fallback. A normal run spends ~25.
+    # The budget: rebuild 45 + health 10 + suite 60 at the very worst. Waiting
+    # for a free board comes out of the suite's cap (never below 20), so the
+    # steps before the recycle take at most ~115 of the 125. The recycle takes
+    # seconds: the reflash (~40 min) runs on the lab host after the job, not
+    # inside it, so no room is kept for a cleanup any more and the rest is
+    # headroom for the upload, the summary, the recycle and the release
+    # fallback. A normal run spends ~25.
     # 280 with the long tier (label `nano-long`, or a dispatch with `long`,
     # as `plan` read them): its tests rebuild the board twice and run the
     # box's own updater.
-    timeout-minutes: ${{ needs.plan.outputs.long == '1' && 280 || 110 }}
+    timeout-minutes: ${{ needs.plan.outputs.long == '1' && 280 || 125 }}
     defaults:
       run:
         shell: bash
