@@ -586,8 +586,10 @@ const CHATGPT_ROW_PROVIDER = "openai";
  *    One read-only store open, this provider only — the same kind and cost
  *    `claudeSignInFenced` already pays while a Claude sign-in is on the box.
  *
- * Undefined rather than a guess when there is nothing to name: no profile, or
- * two profiles and no stated order at all. Listing order is deliberately NOT
+ * Undefined rather than a guess when there is nothing to name: no profile, an
+ * unreadable store (the truth is in a file this reader could not open, so the
+ * config's order can be stale against it), or two profiles and no stated order
+ * at all. Listing order is deliberately NOT
  * used as a tie-break — it is how this file happens to be written, not a
  * decision anyone made, and a row that says "using API key" because of a
  * `Record`'s key order would be confidently wrong in exactly the case this
@@ -626,6 +628,13 @@ export function providerCredentialLane(
   }
   if (lanes.size === 0) return undefined;
   if (lanes.size === 1) return [...lanes.values()][0];
+
+  // An UNREADABLE store is not a store without an order. The truth exists in a
+  // file this reader could not open, and the config's order can be stale
+  // against it — guessing from the config here would be exactly the confident
+  // wrong answer this field exists to prevent. One unaffected case above:
+  // a single profile is the whole answer whatever the order says.
+  if (stored.kind === "unreadable") return undefined;
 
   const configuredOrder = config.auth?.order?.[provider];
   const order = (stored.kind === "present" ? stored.order : null)
@@ -767,7 +776,9 @@ async function readOpenclawStatus(): Promise<UnstampedSummary> {
   // Which OpenAI credential runs: his pasted key or the sign-in he already had.
   // Only asked of a row that holds one — a provider with nothing to name gets
   // no line, and no store read.
-  const openaiLane = credentialed.has(CHATGPT_ROW_PROVIDER)
+  // Not while the sign-in is fenced: a credential the gateway has already
+  // rejected is not the one a turn spends, and the row's state already says so.
+  const openaiLane = credentialed.has(CHATGPT_ROW_PROVIDER) && !chatgptFenced
     ? providerCredentialLane(config, CHATGPT_ROW_PROVIDER)
     : undefined;
 

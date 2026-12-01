@@ -39,6 +39,7 @@ let providerCredentialLane: typeof import("@/lib/provider-status").providerCrede
 let getActiveHarness: Mock;
 let readConfig: Mock;
 let readGatewayProviderAuth: Mock;
+let readGatewayAuthProfile: Mock;
 
 beforeEach(async () => {
   vi.resetModules();
@@ -46,7 +47,9 @@ beforeEach(async () => {
   ({ getActiveHarness } = (await import("@/lib/harness")) as unknown as { getActiveHarness: Mock });
   ({ readConfig } = (await import("@/lib/openclaw-config")) as unknown as { readConfig: Mock });
   ({ readGatewayProviderAuth } = (await import("@/lib/openclaw-auth-store")) as unknown as { readGatewayProviderAuth: Mock });
+  ({ readGatewayAuthProfile } = (await import("@/lib/openclaw-auth-store")) as unknown as { readGatewayAuthProfile: Mock });
   readGatewayProviderAuth.mockReturnValue({ kind: "no-store" });
+  readGatewayAuthProfile.mockReturnValue({ kind: "no-store" });
   getActiveHarness.mockResolvedValue("openclaw");
   ({ readProviderStatus, providerCredentialLane } = await import("@/lib/provider-status"));
 });
@@ -133,6 +136,25 @@ describe("providerCredentialLane", () => {
     expect(providerCredentialLane({ auth: { profiles: BOTH_PROFILES } }, "openai")).toBeUndefined();
   });
 
+  it("does not fall back to the config order when the store is unreadable", () => {
+    // The store's order is what core tries; an unreadable store means this
+    // reader cannot see it, and the config's copy can be stale against it.
+    readGatewayProviderAuth.mockReturnValue({ kind: "unreadable", cause: "EACCES" });
+    expect(
+      providerCredentialLane(
+        { auth: { profiles: BOTH_PROFILES, order: { openai: ["openai:manual", "openai:chatgpt"] } } },
+        "openai",
+      ),
+    ).toBeUndefined();
+  });
+
+  it("still names the lane of a single profile when the store is unreadable", () => {
+    readGatewayProviderAuth.mockReturnValue({ kind: "unreadable", cause: "EACCES" });
+    expect(
+      providerCredentialLane({ auth: { profiles: { "openai:manual": { provider: "openai", mode: "api_key" } } } }, "openai"),
+    ).toBe("api-key");
+  });
+
   it("never claims a lane for a provider the browser has not filed under openai", () => {
     expect(providerCredentialLane({ auth: { profiles: { "anthropic:default": { provider: "anthropic", mode: "oauth" } } } }, "openai")).toBeUndefined();
   });
@@ -170,5 +192,20 @@ describe("credentialLane on the row", () => {
     const providers = (await readProviderStatus()).providers;
     expect(providers.find((r) => r.id === "openai")?.state).toBe("disconnected");
     expect(readGatewayProviderAuth).not.toHaveBeenCalled();
+  });
+
+  it("says nothing about the lane while the sign-in is fenced", async () => {
+    // A rejected sign-in is not the credential a turn spends, and the row's
+    // state already says "needs reauthentication" — naming it as the lane
+    // would read as "this is what we use", which is the opposite of true.
+    readConfig.mockResolvedValue({
+      auth: { profiles: { "openai:chatgpt": { provider: "openai", mode: "oauth" } } },
+      models: { providers: {} },
+      agents: { defaults: { model: { primary: "openai/gpt-5.1" } } },
+    });
+    readGatewayAuthProfile.mockReturnValue({ kind: "present", fence: "failed", storeUpdatedAtMs: 1 });
+    const row = (await readProviderStatus()).providers.find((r) => r.id === "openai");
+    expect(row?.state).toBe("needs-reauth");
+    expect(row && "credentialLane" in row).toBe(false);
   });
 });
