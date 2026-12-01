@@ -897,3 +897,154 @@ describe("a new message while the agent is parked on a question", () => {
     await running;
   });
 });
+
+/**
+ * TASK-2942. The current Hermes asks its question as a server→client REQUEST
+ * (`{ id: "srq-…", method: "clarify", params: { questions } }`), and only of a
+ * client that advertised `client.capabilities { server_requests: true }`; to
+ * any other it answers "undelivered" at once and the agent carries on.
+ */
+describe("a question Hermes asks as a server request", () => {
+  const ASKED = {
+    jsonrpc: "2.0",
+    id: "srq-0123456789ab",
+    method: "clarify",
+    params: {
+      session_id: "e0719549",
+      questions: [{ qid: "q0", question: "Where should the off-site copy go?", choices: ["Dropbox", "Google Drive"] }],
+    },
+  };
+
+  it("says it answers server requests before it opens the session", async () => {
+    const { socket } = await connect();
+    expect(socket.sent[0]).toEqual({
+      jsonrpc: "2.0",
+      id: 0,
+      method: "client.capabilities",
+      params: { server_requests: true },
+    });
+    expect(socket.sent[1].method).toBe("session.create");
+  });
+
+  it("keeps working with an older Hermes that refuses the capability call", async () => {
+    // Its error reply to id 0 belongs to no one: neither the session open nor
+    // the turn may read it as theirs.
+    const opening = openDashboardTurn({ text: "Hey", model: "deepseek-v4-flash", provider: "clawai" });
+    const socket = await latest();
+    socket.open();
+    await Promise.resolve();
+    socket.deliver({ jsonrpc: "2.0", id: 0, error: { code: -32601, message: "unknown method: client.capabilities" } });
+    socket.deliver({ jsonrpc: "2.0", id: 1, result: { session_id: "e0719549", info: { model: "deepseek-v4-flash", provider: "custom" } } });
+    const turn = await opening;
+    expect(turn).not.toBeNull();
+    const chunks: string[] = [];
+    const running = turn!.run((chunk) => chunks.push(chunk));
+    await settle();
+    socket.deliver({ jsonrpc: "2.0", id: 0, error: { code: -32601, message: "late duplicate" } });
+    socket.event("message.delta", { text: "Hello" });
+    socket.event("message.complete", { text: "Hello", status: "complete" });
+    expect((await running).text).toBe("Hello");
+    expect(chunks).toEqual(["Hello"]);
+  });
+
+  it("shows the request as the clarify card, addressed by the request's own id", async () => {
+    const { turn, socket } = await connect();
+    const seen: DashboardActivity[] = [];
+    const running = turn!.run(
+      () => {},
+      (activity) => seen.push(activity),
+    );
+    await settle();
+    socket.deliver(ASKED);
+    await settle();
+    expect(clarifiesOnly(seen)).toEqual([
+      {
+        kind: "clarify",
+        requestId: "srq-0123456789ab",
+        questions: [
+          { qid: "q0", question: "Where should the off-site copy go?", choices: ["Dropbox", "Google Drive"], multiSelect: false },
+        ],
+      },
+    ]);
+    // Never answered by the reader itself, and no error sent back for it.
+    expect(socket.sent.some((f) => f.id === "srq-0123456789ab")).toBe(false);
+    socket.event("message.complete", { text: "ok", status: "complete" });
+    await running;
+  });
+
+  it("refuses every other server request as 'no handler', as before it advertised", async () => {
+    const { turn, socket } = await connect();
+    const running = turn!.run(() => {});
+    await settle();
+    socket.deliver({ jsonrpc: "2.0", id: "srq-aaaaaaaaaaaa", method: "approval", params: { command: "rm x" } });
+    await settle();
+    expect(socket.sent.find((f) => f.id === "srq-aaaaaaaaaaaa")).toMatchObject({
+      jsonrpc: "2.0",
+      error: { code: -32601 },
+    });
+    socket.event("message.complete", { text: "ok", status: "complete" });
+    await running;
+  });
+
+  it("refuses a question it could not show, so the agent is not left waiting", async () => {
+    // No surface to draw it on, and a question with nothing askable in it.
+    const { turn, socket } = await connect();
+    const running = turn!.run(() => {});
+    await settle();
+    socket.deliver(ASKED);
+    socket.deliver({ ...ASKED, id: "srq-bbbbbbbbbbbb", params: { questions: [{ qid: "q0", question: "  " }] } });
+    await settle();
+    expect(socket.sent.find((f) => f.id === "srq-0123456789ab")).toMatchObject({ error: { code: -32601 } });
+    expect(socket.sent.find((f) => f.id === "srq-bbbbbbbbbbbb")).toMatchObject({ error: { code: -32601 } });
+    socket.event("message.complete", { text: "ok", status: "complete" });
+    await running;
+  });
+
+  it("takes the card down when Hermes withdraws the request, and only for a clarify", async () => {
+    const { turn, socket } = await connect();
+    const seen: DashboardActivity[] = [];
+    const running = turn!.run(
+      () => {},
+      (activity) => seen.push(activity),
+    );
+    await settle();
+    socket.deliver(ASKED);
+    await settle();
+    socket.event("request.cancel", { id: "srq-aaaaaaaaaaaa", method: "approval", reason: "timeout" });
+    socket.event("request.cancel", { id: "srq-0123456789ab", method: "clarify", reason: "timeout" });
+    await settle();
+    expect(seen.filter((a) => a.kind === "clarifyExpire")).toEqual([
+      { kind: "clarifyExpire", requestId: "srq-0123456789ab" },
+    ]);
+    socket.event("message.complete", { text: "ok", status: "complete" });
+    await running;
+  });
+
+  it("brings back one still open from the session reply's open_requests", async () => {
+    const { turn, socket } = await connect({ open_requests: [{ id: ASKED.id, method: "clarify", params: ASKED.params }] });
+    const seen: DashboardActivity[] = [];
+    const running = turn!.run(
+      () => {},
+      (activity) => seen.push(activity),
+    );
+    await settle();
+    // This turn's own message is the answer, locked on the open question.
+    const sent = socket.method("clarify.lock");
+    expect(sent?.params).toEqual({ request_id: "srq-0123456789ab", answer: "Hey", question_id: "q0" });
+    socket.deliver({ jsonrpc: "2.0", id: sent?.id, result: { status: "ok", remaining: [] } });
+    await settle();
+    expect(clarifiesOnly(seen)[0]).toMatchObject({ requestId: "srq-0123456789ab", answered: { q0: "Hey" } });
+    socket.event("message.complete", { text: "ok", status: "complete" });
+    await running;
+  });
+
+  it("answers it with clarify.lock", async () => {
+    const { turn, socket } = await connect();
+    const answering = turn!.respondToClarify("srq-0123456789ab", "Dropbox", "q0");
+    await settle();
+    const sent = socket.method("clarify.lock");
+    expect(sent?.params).toEqual({ request_id: "srq-0123456789ab", answer: "Dropbox", question_id: "q0" });
+    socket.deliver({ jsonrpc: "2.0", id: sent?.id, result: { status: "ok", remaining: [] } });
+    await expect(answering).resolves.toBeUndefined();
+  });
+});

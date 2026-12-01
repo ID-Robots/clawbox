@@ -1217,7 +1217,8 @@ describe("gateway-pre-start puts the rule where the harness loads it", () => {
       + "## System actions on this ClawBox\r\n\r\nMine.\r\n"
       + "## OpenClaw updates on this ClawBox\r\n\r\nMine.\r\n"
       + "## Voice notes on this ClawBox\r\n\r\nMine too.\r\n"
-      + "## Thinking level on this ClawBox\r\n\r\nMine as well.\r\n";
+      + "## Thinking level on this ClawBox\r\n\r\nMine as well.\r\n"
+      + "## Questions for the owner on this ClawBox\r\n\r\nMine as well.\r\n";
     writeFileSync(agents, existing);
 
     const { stdout } = run();
@@ -1361,7 +1362,8 @@ describe("gateway-pre-start tells the agent how speech-to-text is turned on", ()
       + "## System actions on this ClawBox\n\nMine.\n\n"
       + "## OpenClaw updates on this ClawBox\n\nMine.\n\n"
       + `${VOICE_RULE}\n\nAnswer voice notes in Bulgarian.\n\n`
-      + "## Thinking level on this ClawBox\n\nMine.\n";
+      + "## Thinking level on this ClawBox\n\nMine.\n\n"
+      + "## Questions for the owner on this ClawBox\n\nMine.\n";
     writeFileSync(agents, existing);
 
     const { stdout } = run();
@@ -1436,13 +1438,73 @@ describe("gateway-pre-start tells the agent where its thinking level is", () => 
       + "## System actions on this ClawBox\n\nMine.\n\n"
       + "## OpenClaw updates on this ClawBox\n\nMine.\n\n"
       + "## Voice notes on this ClawBox\n\nMine too.\n\n"
-      + `${THINKING_RULE}\n\nAlways think at High.\n`;
+      + `${THINKING_RULE}\n\nAlways think at High.\n\n`
+      + "## Questions for the owner on this ClawBox\n\nMine.\n";
     writeFileSync(agents, existing);
 
     const { stdout } = run();
 
     expect(stdout).not.toMatch(/Appended/);
     expect(readFileSync(agents, "utf-8")).toBe(existing);
+  });
+});
+
+/**
+ * The owner's decisions go on the question card (TASK-2937).
+ *
+ * The ClawBox chat renders OpenClaw's `ask_user` as a card, but nothing told
+ * the agent to use it, so it asked in prose. The rule sends real choices to
+ * the card, and keeps the card rare.
+ */
+describe("gateway-pre-start tells the agent to ask the owner's decisions on the question card", () => {
+  const QUESTIONS_RULE = "## Questions for the owner on this ClawBox";
+  let agents: string;
+
+  beforeEach(() => {
+    agents = path.join(workspace, "AGENTS.md");
+    writeFileSync(guide, readFileSync(TEMPLATE, "utf-8"));
+  });
+
+  it("appends the owner-questions rule to an AGENTS.md that already carries the other sections", () => {
+    const existing = "# AGENTS\n\n## ClawBox integration\n\nSee `CLAWBOX.md`.\n\n"
+      + "## System actions on this ClawBox\n\nMine.\n\n"
+      + "## OpenClaw updates on this ClawBox\n\nMine.\n\n"
+      + "## Voice notes on this ClawBox\n\nMine.\n\n"
+      + "## Thinking level on this ClawBox\n\nMine.\n";
+    writeFileSync(agents, existing);
+
+    const { stdout } = run();
+
+    expect(stdout).toContain("Appended the owner-questions rule to AGENTS.md");
+    expect(stdout).not.toContain("Appended the thinking-level rule");
+    const after = readFileSync(agents, "utf-8");
+    expect(after.startsWith(existing)).toBe(true);
+    const rule = after.slice(existing.length);
+    expect(rule.match(/^## Questions for the owner on this ClawBox$/gm)).toHaveLength(1);
+    // The card, and its shape.
+    expect(rule).toMatch(/call `ask_user` \(find it with `tool_search` if it is not among your tools\) instead of asking in prose/);
+    expect(rule).toMatch(/ONE call with 1-3 short questions/);
+    expect(rule).toMatch(/2-4 options/);
+    expect(rule).toMatch(/" \(Recommended\)"/);
+    expect(rule).toMatch(/one-line description/);
+    // Sparingly.
+    expect(rule).toMatch(/Never ask what you can find out or decide yourself/);
+    expect(rule).toMatch(/never two cards in a row/);
+    expect(rule).toMatch(/plain question or task gets a plain answer/);
+    // A deferred tool is found first; only a box without it asks in prose.
+    expect(rule).toMatch(/Only if `tool_search` cannot find `ask_user` either, ask in one short message/);
+  });
+
+  it("appends it once, however many times the gateway starts", () => {
+    writeFileSync(agents, "# AGENTS\n");
+
+    run();
+    const afterFirst = readFileSync(agents, "utf-8");
+    const second = run();
+
+    expect(second.stdout).not.toContain("Appended the owner-questions rule");
+    expect(readFileSync(agents, "utf-8")).toBe(afterFirst);
+    expect(afterFirst.split(QUESTIONS_RULE)).toHaveLength(2);
   });
 });
 

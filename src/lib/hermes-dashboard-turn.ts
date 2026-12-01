@@ -151,6 +151,13 @@ const EVENT = {
    */
   clarifyExpire: "clarify.expire",
   /**
+   * A server→client request that is no longer open (`{ id, method, reason }`).
+   * The current Hermes asks its question as a `clarify` REQUEST (see
+   * `SERVER_REQUEST_ID_PREFIX`) and withdraws it with this instead of
+   * `clarify.expire`.
+   */
+  requestCancel: "request.cancel",
+  /**
    * The agent's transient status line. Hermes re-tags its compaction progress
    * (auto, preflight or `/compress`) as `{ kind: "compacting", text }` for the
    * whole pause (tui_gateway `_status_update`) so a driver can show it is
@@ -177,6 +184,19 @@ const EVENT = {
  * what a later turn — or the owner's own dashboard session — may do.
  */
 const APPROVAL_CHOICE = "once";
+
+/**
+ * The id prefix of a Hermes server→client request (`tui_gateway/server_requests.py`).
+ *
+ * The current Hermes no longer emits a `clarify.request` event: it sends a
+ * JSON-RPC request `{ id: "srq-…", method: "clarify", params: { questions } }`,
+ * and only to a client that said `client.capabilities { server_requests: true }`
+ * (anyone else gets `outcome: "undelivered"` at once, and the agent carries on
+ * unanswered). Every question in it has a qid, and an answer is locked per
+ * question with `clarify.lock`, which settles the request once the last one is
+ * in; `clarify.respond` belongs to the older event-shaped prompt.
+ */
+const SERVER_REQUEST_ID_PREFIX = "srq-";
 
 /**
  * How long a turn may go with NOTHING arriving before we call it dead.
@@ -548,7 +568,10 @@ export interface DashboardTurn {
 
 /** A frame off the socket, as far as we are willing to assume. */
 interface GatewayFrame {
-  id?: number;
+  /** A number on a reply to our own RPC; a `srq-…` string on a request FROM the server. */
+  id?: number | string;
+  /** Set on a server→client request (and on events, as "event"). */
+  method?: unknown;
   result?: Record<string, unknown>;
   error?: { message?: unknown };
   params?: { type?: unknown; payload?: unknown };
@@ -1063,6 +1086,11 @@ export async function openDashboardTurn(req: DashboardTurnRequest): Promise<Dash
     const rpcId = 1;
     let lastRpcId = rpcId;
     const nextRpcId = () => ++lastRpcId;
+    // This socket answers Hermes' server→client requests (the `clarify`
+    // question; see SERVER_REQUEST_ID_PREFIX). Said first, so the session's
+    // first question already reaches it. Its own reply is not waited for (id 0
+    // is no one's): an older Hermes refuses the method and asks by event.
+    socket.send(JSON.stringify({ jsonrpc: "2.0", id: 0, method: "client.capabilities", params: { server_requests: true } }));
     socket.send(
       JSON.stringify({
         jsonrpc: "2.0",
@@ -1316,7 +1344,13 @@ export async function openDashboardTurn(req: DashboardTurnRequest): Promise<Dash
     // Read here and emitted at the top of `run`, rather than handed to the
     // caller now, because `openDashboardTurn` has no `onActivity` to give it
     // to and a caller that never runs the turn has no surface to draw it on.
-    const replayClarify = normaliseClarify(result.pending_clarify);
+    // The current Hermes lists it among `open_requests` ({ id, method, params })
+    // instead; its id is the request's.
+    const openClarify = Array.isArray(result.open_requests)
+      ? (result.open_requests as Array<Record<string, unknown> | null>).find((open) => open?.method === "clarify")
+      : undefined;
+    const replayClarify = normaliseClarify(result.pending_clarify)
+      ?? (openClarify ? normaliseClarify({ ...(openClarify.params as object), request_id: openClarify.id }) : null);
     /**
      * Request ids the caller has already been told about.
      *
@@ -1469,7 +1503,7 @@ export async function openDashboardTurn(req: DashboardTurnRequest): Promise<Dash
                 JSON.stringify({
                   jsonrpc: "2.0",
                   id: rpcId,
-                  method: "clarify.respond",
+                  method: replayClarify.requestId.startsWith(SERVER_REQUEST_ID_PREFIX) ? "clarify.lock" : "clarify.respond",
                   params: {
                     request_id: replayClarify.requestId,
                     answer: answerText,
@@ -1517,6 +1551,25 @@ export async function openDashboardTurn(req: DashboardTurnRequest): Promise<Dash
           // the acknowledgement branch below submits it after a refusal or an
           // expiry, so a message is never swallowed.
           if (!forwarded) submitPrompt();
+          // A live question, whichever way it was asked (`clarify.request`
+          // event or `clarify` server request).
+          const announceClarify = (clarify: ClarifyActivity | null) => {
+            if (!clarify) return;
+            // Already announced — this is the same question replayed by a
+            // resume, not a second one. The customer is looking at it.
+            if (announcedClarifies.has(clarify.requestId)) {
+              if (onActivity) pendingClarifyId = clarify.requestId;
+              return;
+            }
+            announcedClarifies.add(clarify.requestId);
+            // Same rule as the replay branch above: the long window is
+            // armed only when the prompt actually reached a surface that
+            // can answer it.
+            if (onActivity) {
+              pendingClarifyId = clarify.requestId;
+              onActivity(clarify);
+            }
+          };
           let answer = "";
           let reasoning = "";
           let compacting = false;
@@ -1583,6 +1636,31 @@ export async function openDashboardTurn(req: DashboardTurnRequest): Promise<Dash
               // answered means the AGENT is working again, and a working agent
               // is held to the same three minutes as any other turn.
               pendingClarifyId = stillOpen && onActivity ? sent.clarify.requestId : "";
+              continue;
+            }
+            // ── A request FROM Hermes (see SERVER_REQUEST_ID_PREFIX) ────────
+            //
+            // `clarify` is the question, shown like `clarify.request` above and
+            // answered per question by the clarify route's `clarify.lock`.
+            // Every other kind (approval, sudo, secret, …) is refused as "no
+            // handler", which Hermes treats exactly like a client that never
+            // advertised the capability — what it did before this socket did.
+            if (typeof frame.id === "string" && typeof frame.method === "string") {
+              // A question no one here could be shown (no surface, or nothing
+              // askable in it) is refused too, so the agent hears so at once
+              // instead of waiting out its clarify timeout.
+              const clarify = frame.method === "clarify" && onActivity
+                ? normaliseClarify({ ...(frame.params as object), request_id: frame.id })
+                : null;
+              if (clarify) {
+                announceClarify(clarify);
+              } else {
+                socket.send(JSON.stringify({
+                  jsonrpc: "2.0",
+                  id: frame.id,
+                  error: { code: -32601, message: `${frame.method} is not answered by the ClawBox chat` },
+                }));
+              }
               continue;
             }
             // The turn talking again is the only proof available here that the
@@ -1706,27 +1784,16 @@ export async function openDashboardTurn(req: DashboardTurnRequest): Promise<Dash
                 //
                 // So it is forwarded and the turn WAITS, on the long window,
                 // for as long as hermes itself is prepared to wait.
-                const clarify = normaliseClarify(frame.params?.payload);
-                if (!clarify) break;
-                // Already announced — this is the same question replayed by a
-                // resume, not a second one. The customer is looking at it.
-                if (announcedClarifies.has(clarify.requestId)) {
-                  if (onActivity) pendingClarifyId = clarify.requestId;
-                  break;
-                }
-                announcedClarifies.add(clarify.requestId);
-                // Same rule as the replay branch above: the long window is
-                // armed only when the prompt actually reached a surface that
-                // can answer it.
-                if (onActivity) {
-                  pendingClarifyId = clarify.requestId;
-                  onActivity(clarify);
-                }
+                announceClarify(normaliseClarify(frame.params?.payload));
                 break;
               }
-              case EVENT.clarifyExpire: {
+              case EVENT.clarifyExpire:
+              case EVENT.requestCancel: {
                 const payload = (frame.params?.payload || {}) as Record<string, unknown>;
-                const requestId = typeof payload.request_id === "string" ? payload.request_id : "";
+                // A withdrawn server request is an expiry only for a `clarify`.
+                const requestId = type === EVENT.requestCancel
+                  ? (payload.method === "clarify" && typeof payload.id === "string" ? payload.id : "")
+                  : typeof payload.request_id === "string" ? payload.request_id : "";
                 if (!requestId) break;
                 // Only the matching id stands the turn down. An expiry naming
                 // some OTHER request — a stale one, or another session's, since
@@ -1818,7 +1885,7 @@ export async function openDashboardTurn(req: DashboardTurnRequest): Promise<Dash
           JSON.stringify({
             jsonrpc: "2.0",
             id,
-            method: "clarify.respond",
+            method: requestId.startsWith(SERVER_REQUEST_ID_PREFIX) ? "clarify.lock" : "clarify.respond",
             // No `session_id`, and that is upstream's contract rather than an
             // omission: `_respond` resolves the session from a global pending
             // registry keyed by request id (server.py :11898), which is why any
