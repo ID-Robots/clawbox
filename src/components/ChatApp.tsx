@@ -860,6 +860,8 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
     setMessages(prev => withAssistantReply(prev, reply))
   }, [])
 
+  // Follow a turn the box is still running (set below, once `dispatchSend` exists).
+  const attachTurnRef = useRef<() => void>(() => {})
   const loadHistory = useCallback(async (opts?: { restore?: boolean }) => {
     const transport = adapterRef.current
     // A harness with no replay has nothing to read, and asking would be a call
@@ -893,7 +895,7 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
       // conversation the gateway was still rebuilding came back empty, looking
       // exactly like a new one, with nothing to press.
       const read = () => transport.loadHistory({ failureWords: failureWordsRef.current })
-      const { messages: chatMsgs } = restoreCtl
+      const { messages: chatMsgs, liveTurn } = restoreCtl
         ? await restoreWithRetry(read, {
           signal: restoreCtl.signal,
           attemptTimeoutMs: HISTORY_ATTEMPT_TIMEOUT_MS,
@@ -921,6 +923,10 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
       // a reply for that turn), and this page's own notes (a failed turn, a
       // fallback model).
       setMessages(prev => mergeRestoredTranscript(prev, chatMsgs, { keepLocalNotes: true, keepUnconfirmedReplies: true }))
+      // Hermes is still answering here: the page was reloaded or opened while a
+      // turn ran, perhaps parked on a question (TASK-2117, as ChatPopup). Follow
+      // it, so its text, Stop and its question card come back.
+      if (liveTurn) attachTurnRef.current()
     } catch (err) {
       // Called off: a newer socket, Try again or the page going away owns the
       // conversation now. Nothing to report.
@@ -1722,18 +1728,20 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
     text: string,
     attachments: readonly ChatAttachment[],
     idempotencyKey: string,
+    // Follow the turn the box is already running instead of sending one.
+    attach = false,
   ) => {
     const transport = adapterRef.current
-    turnsRef.current.remember(idempotencyKey, text, attachments.length > 0)
+    if (!attach) turnsRef.current.remember(idempotencyKey, text, attachments.length > 0)
     // The owner is in the main conversation now, on this page: the phone (or
     // the desktop) they pick up next opens it (TASK-1364). Best effort.
-    void fetch(CHAT_TABS_ROUTE, {
+    if (!attach) void fetch(CHAT_TABS_ROUTE, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ activity: { key: null } }),
       signal: AbortSignal.timeout(10_000),
     }).catch(() => { /* an older box, or offline: nothing changes here */ })
-    let result: TurnResult
+    let result: TurnResult | null
     try {
       // A gateway that is still starting (every restart, a network switch's
       // included) refuses `chat.send` with its retryable startup refusal: wait
@@ -1741,16 +1749,7 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
       // idempotency key, rather than show the owner that refusal.
       const startingWait = new AbortController()
       startingWaitRef.current = startingWait
-      result = await retryWhileAgentStarting(() => transport.sendTurn({
-        // The owner's words, verbatim. The adapter owns the empty-text case —
-        // the gateway's is "(file attached)" — and an English sentence invented
-        // here would be stored as the owner's own message on both editions, read
-        // back into their bubble after a refresh, and asked about a PDF as
-        // though it were a picture.
-        text,
-        attachments,
-        idempotencyKey,
-      }, (event: TurnEvent) => {
+      const onEvent = (event: TurnEvent) => {
         // A run that has already ended — Stop, or a late frame after the final —
         // must not reopen the caret, so a delta only paints while this run is
         // still the live one.
@@ -1772,13 +1771,25 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
           // Not gated on the run: an expiry may arrive after everything else.
           setClarifies(prev => expireClarifyCard(prev, event.requestId))
         }
-      }), {
+      }
+      result = await (attach
+        ? (transport.attachLiveTurn?.(onEvent) ?? Promise.resolve(null))
+        : retryWhileAgentStarting(() => transport.sendTurn({
+        // The owner's words, verbatim. The adapter owns the empty-text case —
+        // the gateway's is "(file attached)" — and an English sentence invented
+        // here would be stored as the owner's own message on both editions, read
+        // back into their bubble after a refresh, and asked about a PDF as
+        // though it were a picture.
+        text,
+        attachments,
+        idempotencyKey,
+      }, onEvent), {
         signal: startingWait.signal,
         onWaiting: () => { if (runIdRef.current === idempotencyKey) setStartingUp(true) },
       }).catch((err: unknown) => {
         // Stop during the wait: the turn was never taken, and must not be sent later.
         throw err instanceof Error && err.name === 'AbortError' ? new HarnessError('aborted', 'Stopped.') : err
-      }).finally(() => {
+      })).finally(() => {
         // A clarify is a question the turn was parked on: it ends with it.
         setClarifies(prev => (prev.length === 0 ? prev : []))
         setStartingUp(false)
@@ -1814,6 +1825,15 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
       setMessages(prev => [...prev, { role: 'system', text: failure, timestamp: Date.now() }])
       return
     }
+    // Nothing was running after all (the follow found no turn): end quietly;
+    // the transcript shows the answer on its next read.
+    if (!result) {
+      applyStreaming('')
+      clearToolCalls()
+      setSending(false)
+      runIdRef.current = null
+      return
+    }
     // The gateway answers on its event stream; that handler paints the reply and
     // ends the run, exactly as it always did.
     if (result.acknowledgedOnly) return
@@ -1841,6 +1861,19 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
     setSending(false)
     runIdRef.current = null
   }, [applyStreaming, applyToolEvent, clearToolCalls, appendAssistantReply, nudgeCodingCards, nudgeClawdleCards])
+
+  // Only while this page has no run of its own: a second follower would paint
+  // the answer twice.
+  useEffect(() => {
+    attachTurnRef.current = () => {
+      if (!adapterRef.current.attachLiveTurn || runIdRef.current) return
+      const runKey = uuid()
+      runIdRef.current = runKey
+      setSending(true)
+      applyStreaming('')
+      void dispatchSend('', [], runKey, true)
+    }
+  }, [dispatchSend, applyStreaming])
 
   const sendMessage = useCallback(async () => {
     const text = input.trim()

@@ -315,4 +315,25 @@ describe("the desktop Chat app (TASK-2943)", () => {
     await waitFor(() => expect(clarifyPosts).toHaveLength(1));
     expect(clarifyPosts[0]).toEqual({ requestId: "req-single", answer: "Yes" });
   });
+
+  it("brings the parked question back when the page opens on a turn still running", async () => {
+    // A reload while Hermes waits on the owner: the history read says a turn
+    // is live, and the page follows it (TASK-2117) — card included.
+    installStreamingBox();
+    const inner = globalThis.fetch;
+    let first = true;
+    vi.stubGlobal("fetch", vi.fn(async (input: unknown, init?: RequestInit) => {
+      const url = String(input);
+      if (first && url.includes("/setup-api/chat/history") && init?.method !== "DELETE") {
+        first = false;
+        return { ok: true, json: async () => ({ messages: [], liveTurn: true }) };
+      }
+      return inner(input as RequestInfo, init);
+    }));
+    render(<ChatApp />);
+    await push(frame("clarify", SINGLE));
+    await waitFor(() => expect(screen.getByTestId("chat-clarify")).toBeTruthy());
+    fireEvent.click(screen.getAllByTestId("chat-clarify-choice")[1]);
+    await waitFor(() => expect(clarifyPosts).toEqual([{ requestId: "req-single", answer: "No" }]));
+  });
 });
