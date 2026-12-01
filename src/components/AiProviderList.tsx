@@ -734,7 +734,7 @@ export default function AiProviderList({ showAnthropicAccounts = false, onAnthro
                     {connectingHere
                       ? <ConnectingLabel providerId={row.id} />
                       : row.enabled
-                        ? <ProviderConnectionLabel state={row.state} className="provider-sign-out-dim text-[11px]" />
+                        ? <ProviderConnectionLabel state={row.state} lane={row.credentialLane} className="provider-sign-out-dim text-[11px]" />
                         : <span className="provider-sign-out-dim block text-[11px] text-[var(--text-muted)]">{t("settings.providers.switchedOff")}</span>}
                     {/* Visible, not only a hover title: on a phone there is no
                         hover, and a dimmed switch with no reason looks broken.

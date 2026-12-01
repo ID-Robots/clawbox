@@ -49,6 +49,13 @@ export const settingsSecurityEn: Record<string, string> = {
   "settings.providers.signedOut": "Signed out of {name}. Sign in again below to use it.",
   "settings.providers.empty": "No provider is connected yet — connect one below.",
 
+  // === Which credential runs (TASK-2055 keeps one row, so the row says which) ===
+  // "using" prefixes both so the pair reads as one phrase beside the state:
+  // "Connected · using API key". OpenAI's two stores are an API key and a
+  // ChatGPT sign-in, and both make the single row say "Connected".
+  "settings.providers.laneApiKey": "using API key",
+  "settings.providers.laneSignIn": "using ChatGPT sign-in",
+
   // === System password card ===
   "settings.security.passwordLabel": "Password",
   "settings.security.passwordHintPrefix": "Used for web sign-in, SSH, and",

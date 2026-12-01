@@ -58,6 +58,8 @@ export const it: Record<string, string> = {
   "settings.providers.signOutTimedOut": "Il box non ha risposto in tempo. L'elenco è stato riletto: se {name} non c'è più, l'uscita è riuscita.",
   "settings.providers.signedOut": "Disconnesso da {name}. Accedi di nuovo qui sotto per usarlo.",
   "settings.providers.empty": "Nessun provider è ancora collegato — collegane uno qui sotto.",
+  "settings.providers.laneApiKey": "con chiave API",
+  "settings.providers.laneSignIn": "con accesso ChatGPT",
 
   // === System password card ===
   "settings.security.passwordLabel": "Password di sistema",

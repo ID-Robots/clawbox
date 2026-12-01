@@ -4204,6 +4204,8 @@ const table: Record<string, string> = {
   "settings.providers.empty": "Ingen leverantör är ansluten ännu — anslut en nedan.",
   "settings.providers.enable": "Slå på {name}",
   "settings.providers.hint": "Standardleverantören svarar först; en avstängd leverantör behåller sin inloggning men används aldrig.",
+  "settings.providers.laneApiKey": "med API-nyckel",
+  "settings.providers.laneSignIn": "med ChatGPT-inloggning",
   "settings.providers.loadFailed": "Det gick inte att läsa in leverantörernas status",
   "settings.providers.lockedHint": "Gör först en annan leverantör till standard.",
   "settings.providers.makeDefault": "Gör till standard",

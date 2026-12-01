@@ -19,7 +19,7 @@ import { isClawboxAiToken } from "@/lib/clawai-token";
 import { hasClawaiToken } from "@/lib/harness/credentials";
 import { clawaiTokenRejectedByPortal } from "@/lib/clawbox-ai-portal-tier";
 import { readConfig, type OpenClawConfig } from "@/lib/openclaw-config";
-import { readGatewayAuthProfile } from "@/lib/openclaw-auth-store";
+import { readGatewayAuthProfile, readGatewayProviderAuth } from "@/lib/openclaw-auth-store";
 import {
   CHATGPT_PROVIDER,
   CHATGPT_UI_PROVIDER,
@@ -78,6 +78,12 @@ export type ProviderConnectionState =
   | "checking"
   | "unknown";
 
+/**
+ * Which of a provider's credential stores a turn spends. A word the strip
+ * paints, never the credential — see {@link ProviderStatusRow.credentialLane}.
+ */
+export type ProviderCredentialLane = "api-key" | "sign-in";
+
 export interface ProviderStatusRow {
   /** The harness-native provider id. This is what `/providers/default` takes. */
   id: string;
@@ -95,6 +101,25 @@ export interface ProviderStatusRow {
    * for a client reading an older server; absent means "not said".
    */
   credentialHeld?: boolean;
+  /**
+   * WHICH of this row's credentials a turn would actually spend, when the box
+   * files more than one under the provider: an API key, or a sign-in.
+   *
+   * OpenAI is the case this exists for. `openai:manual` (an API key) and
+   * `openai:chatgpt` (the ChatGPT sign-in) are two independent stores filed
+   * under one provider, and `auth.order.openai` decides which one runs — on the
+   * box this was found on the KEY ran every turn while the owner, having just
+   * added it beside the sign-in, could not find it anywhere in the UI. A single
+   * "OpenAI GPT — Connected" row is deliberate (TASK-2055: a second row got
+   * picked on a ChatGPT-only box and every turn was refused), so the row names
+   * the lane instead of splitting.
+   *
+   * A STATUS, like every other field: a word for the store, never the
+   * credential, its masked form or its id's contents. Absent means "not said"
+   * — a box whose order could not be read, or a provider with one store, says
+   * nothing rather than guessing. Only the OpenAI row carries it today.
+   */
+  credentialLane?: ProviderCredentialLane;
   /**
    * The owner's switch, orthogonal to `state`: a provider can be connected and
    * switched off at the same time, and the strip shows both facts. False only
@@ -537,6 +562,83 @@ export function chatgptSignInFenced(config: OpenClawConfig): boolean {
 const CHATGPT_ROW_PROVIDER = "openai";
 
 /**
+ * Which of a provider's credentials a turn would spend — `api-key` or
+ * `sign-in` — or undefined when the box cannot say.
+ *
+ * WHY A LANE AND NOT A ROW. `openai:manual` (an API key) and `openai:chatgpt`
+ * (the ChatGPT sign-in) are two independent stores filed under one provider,
+ * and both make the one row read "Connected". The row must stay single
+ * (TASK-2055: two OpenAI rows got the wrong one picked on a ChatGPT-only box
+ * and every turn was refused), so what it owes the owner is a word for which
+ * store runs. Found on a box where the API key had just been pasted beside the
+ * sign-in and no surface said the key was the one answering.
+ *
+ * HOW IT IS READ, in core's own precedence:
+ *
+ * 1. A key written onto the provider definition (`models.providers.openai`)
+ *    wins outright. Core reads that entry BEFORE any auth profile and pins the
+ *    provider to api-key mode, filtering the sign-in out of its own provider
+ *    (see `clawbox-ai-models.ts` for the measured 401s). ClawBox AI's `claw_`
+ *    token also rides in the `openai` slot for images and voice; it is not an
+ *    OpenAI account and says nothing about this row, so it is skipped.
+ * 2. Otherwise the profiles filed under the provider, in the order core tries
+ *    them: its STORED order when one exists, else the config's `auth.order`.
+ *    One read-only store open, this provider only — the same kind and cost
+ *    `claudeSignInFenced` already pays while a Claude sign-in is on the box.
+ *
+ * Undefined rather than a guess when there is nothing to name: no profile, or
+ * two profiles and no stated order at all. Listing order is deliberately NOT
+ * used as a tie-break — it is how this file happens to be written, not a
+ * decision anyone made, and a row that says "using API key" because of a
+ * `Record`'s key order would be confidently wrong in exactly the case this
+ * field exists for. The strip treats absence as "not said".
+ */
+export function providerCredentialLane(
+  config: OpenClawConfig,
+  provider: string,
+): ProviderCredentialLane | undefined {
+  const laneOfType = (type: string): ProviderCredentialLane => (type.trim().toLowerCase() === "oauth" ? "sign-in" : "api-key");
+
+  for (const [wireId, definition] of Object.entries(config.models?.providers ?? {})) {
+    if (normalizeProviderId(wireId) !== provider) continue;
+    const key = (definition as { apiKey?: unknown } | undefined)?.apiKey;
+    if (!keyHoldsCredential(key)) continue;
+    // A SecretRef is a credential of the owner's own (core resolves it); only
+    // a literal ClawBox AI token is a different vendor's credential in this slot.
+    if (typeof key === "string" && isClawboxAiToken(key)) continue;
+    return "api-key";
+  }
+
+  const lanes = new Map<string, ProviderCredentialLane>();
+  for (const [profileKey, entry] of Object.entries(config.auth?.profiles ?? {})) {
+    if (normalizeProviderId(profileProviderId(profileKey, entry)) !== provider) continue;
+    lanes.set(profileKey, isOauthProfile(entry) ? "sign-in" : "api-key");
+  }
+
+  // Core's stored order outranks the config one, and a profile can live in the
+  // store alone (a sign-in added with `openclaw models auth login`). Never
+  // throws; a v1 or Hermes home answers `no-store` and changes nothing.
+  const stored = readGatewayProviderAuth(provider);
+  if (stored.kind === "present") {
+    for (const profile of stored.profiles) {
+      if (!lanes.has(profile.profileId)) lanes.set(profile.profileId, laneOfType(profile.type));
+    }
+  }
+  if (lanes.size === 0) return undefined;
+  if (lanes.size === 1) return [...lanes.values()][0];
+
+  const configuredOrder = config.auth?.order?.[provider];
+  const order = (stored.kind === "present" ? stored.order : null)
+    ?? (Array.isArray(configuredOrder) ? configuredOrder.filter((id) => typeof id === "string") : null);
+  if (!order) return undefined;
+  for (const profileId of order) {
+    const lane = lanes.get(profileId);
+    if (lane) return lane;
+  }
+  return undefined;
+}
+
+/**
  * Does a provider definition's `apiKey` name a credential of its own?
  *
  * BOTH SPELLINGS ARE REAL, and reading only one of them is the defect this
@@ -662,6 +764,12 @@ async function readOpenclawStatus(): Promise<UnstampedSummary> {
   const claudeFenced = credentialed.has(ANTHROPIC_PROVIDER) && claudeSignInFenced(config);
   // And the ChatGPT sign-in, by the same rule (SUP-1023).
   const chatgptFenced = credentialed.has(CHATGPT_ROW_PROVIDER) && chatgptSignInFenced(config);
+  // Which OpenAI credential runs: his pasted key or the sign-in he already had.
+  // Only asked of a row that holds one — a provider with nothing to name gets
+  // no line, and no store read.
+  const openaiLane = credentialed.has(CHATGPT_ROW_PROVIDER)
+    ? providerCredentialLane(config, CHATGPT_ROW_PROVIDER)
+    : undefined;
 
   const primary = config.agents?.defaults?.model?.primary ?? null;
   const defaultProvider = normalizeProviderId(primary ? primary.split("/")[0] : null);
@@ -718,6 +826,7 @@ async function readOpenclawStatus(): Promise<UnstampedSummary> {
         : stateFor(credentialed.has(id), isDefault),
       isDefault,
       credentialHeld: credentialed.has(id),
+      ...(id === CHATGPT_ROW_PROVIDER && openaiLane ? { credentialLane: openaiLane } : {}),
       section: sectionFor(id),
     };
   });

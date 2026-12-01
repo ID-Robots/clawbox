@@ -4204,6 +4204,8 @@ const table: Record<string, string> = {
   "settings.providers.empty": "Er is nog geen provider verbonden — verbind er hieronder een.",
   "settings.providers.enable": "{name} inschakelen",
   "settings.providers.hint": "De standaardprovider antwoordt eerst; een uitgeschakelde provider houdt zijn aanmelding, maar wordt nooit gebruikt.",
+  "settings.providers.laneApiKey": "met API-sleutel",
+  "settings.providers.laneSignIn": "met ChatGPT-aanmelding",
   "settings.providers.loadFailed": "Providerstatus kon niet worden geladen",
   "settings.providers.lockedHint": "Maak eerst een andere provider de standaard.",
   "settings.providers.makeDefault": "Als standaard instellen",

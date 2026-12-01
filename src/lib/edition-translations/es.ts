@@ -42,6 +42,8 @@ export const es: Record<string, string> = {
   "settings.providers.signOutTimedOut": "La caja tardó demasiado en responder. Se ha vuelto a leer la lista: si {name} ya no aparece, la sesión se cerró.",
   "settings.providers.signedOut": "Sesión cerrada en {name}. Vuelve a iniciar sesión abajo para usarlo.",
   "settings.providers.empty": "Aún no hay ningún proveedor conectado — conecta uno más abajo.",
+  "settings.providers.laneApiKey": "con clave de API",
+  "settings.providers.laneSignIn": "con inicio de sesión de ChatGPT",
 
   // === System password card ===
   "settings.security.passwordLabel": "Contraseña",

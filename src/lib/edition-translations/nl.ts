@@ -47,6 +47,8 @@ export const nl: Record<string, string> = {
   "settings.providers.signOutTimedOut": "De box reageerde niet op tijd. De lijst is opnieuw gelezen — staat {name} er niet meer in, dan is het afmelden gelukt.",
   "settings.providers.signedOut": "Afgemeld bij {name}. Meld je hieronder opnieuw aan om het te gebruiken.",
   "settings.providers.empty": "Er is nog geen provider verbonden — verbind er hieronder een.",
+  "settings.providers.laneApiKey": "met API-sleutel",
+  "settings.providers.laneSignIn": "met ChatGPT-aanmelding",
 
   // === System password card ===
   "settings.security.passwordLabel": "Wachtwoord",

@@ -4204,6 +4204,8 @@ const table: Record<string, string> = {
   "settings.providers.empty": "Aún no hay ningún proveedor conectado — conecta uno más abajo.",
   "settings.providers.enable": "Activar {name}",
   "settings.providers.hint": "El predeterminado responde primero; un proveedor desactivado conserva su inicio de sesión pero nunca se usa.",
+  "settings.providers.laneApiKey": "con clave de API",
+  "settings.providers.laneSignIn": "con inicio de sesión de ChatGPT",
   "settings.providers.loadFailed": "No se pudo cargar el estado de los proveedores",
   "settings.providers.lockedHint": "Primero haz que otro proveedor sea el predeterminado.",
   "settings.providers.makeDefault": "Hacer predeterminado",

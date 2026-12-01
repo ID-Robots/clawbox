@@ -2335,6 +2335,16 @@ export interface OpenClawConfig {
   };
   auth?: {
     profiles?: Record<string, { provider?: string; mode?: string }>;
+    /**
+     * The order a turn tries one provider's profiles in, when the owner (or
+     * ClawBox's own account pool) has stated one: `auth.order.openai =
+     * ["openai:manual", "openai:chatgpt"]`. Core takes its STORED order first
+     * (`openclaw models auth order set`, read through `readGatewayProviderAuth`)
+     * and this one only when none is stored, so a reader that must name the
+     * credential a turn will use has to ask both — see
+     * `providerCredentialLane` in provider-status.ts.
+     */
+    order?: Record<string, string[]>;
   };
   models?: {
     mode?: string;

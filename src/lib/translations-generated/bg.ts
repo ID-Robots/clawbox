@@ -4204,6 +4204,8 @@ const table: Record<string, string> = {
   "settings.providers.empty": "Все още няма свързан доставчик — свържете един по-долу.",
   "settings.providers.enable": "Включване на {name}",
   "settings.providers.hint": "Първо отговаря доставчикът по подразбиране; изключен доставчик запазва вписването си, но никога не се използва.",
+  "settings.providers.laneApiKey": "използва API ключ",
+  "settings.providers.laneSignIn": "използва вход с ChatGPT",
   "settings.providers.loadFailed": "Състоянието на доставчиците не можа да се зареди",
   "settings.providers.lockedHint": "Първо направете друг доставчик по подразбиране.",
   "settings.providers.makeDefault": "Направи по подразбиране",
