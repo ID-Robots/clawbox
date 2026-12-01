@@ -32,6 +32,9 @@ const PRO_MODEL = `deepseek/${RETIRED_CHAT_ID}`;
 const FLASH_MODEL = "deepseek/deepseek-v4-flash";
 
 let history: unknown[] = [];
+// Set by a case to hold /setup-api/chat/model back until the gateway's hello
+// has been answered: the order a box's browser sees after a page load.
+let chatModelGate: Promise<void> | null = null;
 const sent: Array<Record<string, unknown>> = [];
 const sockets: FakeGatewayWs[] = [];
 const socket = () => sockets[sockets.length - 1] ?? null;
@@ -42,6 +45,8 @@ class FakeGatewayWs {
   onmessage: ((event: MessageEvent) => void) | null = null;
   onclose: (() => void) | null = null;
   onerror: (() => void) | null = null;
+  historyAsked = false;
+  readonly frames: Array<Record<string, unknown>> = [];
 
   constructor(public url: string) {
     sockets.push(this);
@@ -53,6 +58,7 @@ class FakeGatewayWs {
     try { frame = JSON.parse(raw) as Record<string, unknown>; } catch { return; }
     if (frame.type !== "req") return;
     sent.push(frame);
+    this.frames.push(frame);
     const id = frame.id as string;
     if (frame.method === "connect") {
       this.respond(id, { snapshot: { sessionDefaults: { mainSessionKey: "agent:main:main" } } });
@@ -60,6 +66,7 @@ class FakeGatewayWs {
     }
     if (frame.method === "chat.history") {
       this.respond(id, { messages: history });
+      this.historyAsked = true;
       return;
     }
     if (frame.method === "sessions.reset") {
@@ -113,6 +120,7 @@ function installFetch(model: string) {
       }) };
     }
     if (url.includes("/setup-api/chat/model")) {
+      if (chatModelGate && init?.method !== "POST") await chatModelGate;
       if (init?.method === "POST") {
         model = (JSON.parse(String(init.body)) as { model: string }).model;
       }
@@ -159,6 +167,7 @@ describe("chat reasoning default for ClawBox AI DeepSeek V4 Flash", () => {
     history = [{ role: "assistant", content: [{ type: "text", text: SEED_TEXT }], timestamp: 500 }];
     sent.length = 0;
     sockets.length = 0;
+    chatModelGate = null;
     resetHarnessCache();
     window.localStorage.clear();
     Element.prototype.scrollIntoView = vi.fn();
@@ -200,5 +209,25 @@ describe("chat reasoning default for ClawBox AI DeepSeek V4 Flash", () => {
     // pick and still wins.
     window.localStorage.setItem(`${PERSIST_KEY_PREFIX}:clawai`, "off");
     await expect(firstPushedThinkingLevel(FLASH_MODEL)).resolves.toBe("off");
+  });
+
+  it("never pushes the placeholder off before the owner's level when the socket connects first", async () => {
+    // A page load on a box: the gateway's hello lands before the chat model
+    // does. The push used to send the starting `off` and then the persisted
+    // level a few ms later — two patches in flight on one session, and the
+    // gateway could apply them out of order (nano test 69: the picker read
+    // High, the engine got reasoning_effort=none).
+    window.localStorage.setItem(`${PERSIST_KEY_PREFIX}:clawai`, "high");
+    let release = () => {};
+    chatModelGate = new Promise((resolve) => { release = resolve; });
+    installFetch(FLASH_MODEL);
+    render(<ChatPopup isOpen onClose={() => {}} />);
+    await waitFor(() => expect(socket()?.historyAsked).toBe(true));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    release();
+    const patches = () => socket()!.frames.filter((f) => f.method === "sessions.patch");
+    await waitFor(() => expect(patches().length).toBeGreaterThan(0));
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(patches().map((f) => (f.params as Record<string, unknown>).thinkingLevel)).toEqual(["high"]);
   });
 });
