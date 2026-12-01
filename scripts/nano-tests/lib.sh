@@ -695,18 +695,50 @@ rebuild_to_release() {
 # at NANO_SHA. Both take a branch's head as it is when they run, and
 # NANO_BRANCH can move while the suite runs (beta took a merge mid-way through
 # a nightly), so the board landed on the new head instead of the commit under
-# test. When the branch cannot be made (no GitHub token), UPDATE_BRANCH is
-# NANO_BRANCH and that is said. unpin_test_branch deletes it again and points
-# the box's update branch back at NANO_BRANCH; call it from an EXIT trap so it
-# also runs when the test fails or is stopped.
+# test. In CI the workflow makes that branch from a GitHub-hosted job and
+# hands it over as NANO_PIN_BRANCH (the lab host never holds a token that can
+# write); it is used when it points at NANO_SHA, else UPDATE_BRANCH is
+# NANO_BRANCH and that is said (also when it is set but empty: the job made
+# none). Without NANO_PIN_BRANCH (a run by hand) the
+# branch is made here with gh, when that can (else NANO_BRANCH, said too).
+# unpin_test_branch deletes only a branch made here, and points the box's
+# update branch back at NANO_BRANCH; call it from an EXIT trap so it also runs
+# when the test fails or is stopped.
 UPDATE_BRANCH=
 PIN_BRANCH=
+PIN_MADE_HERE=0
 pin_test_branch() {
-  local test=${NANO_TEST_NAME:-test}
+  local test=${NANO_TEST_NAME:-test} at
   UPDATE_BRANCH=$NANO_BRANCH
+  PIN_BRANCH=
+  PIN_MADE_HERE=0
+  # Set but empty is the workflow's `pin` job making none: no branch is made
+  # here either (the lab host holds no token that can write).
+  if [ -n "${NANO_PIN_BRANCH+x}" ] && [ -z "$NANO_PIN_BRANCH" ]; then
+    note "the workflow made no branch at ${NANO_SHA:0:12}: the update follows $NANO_BRANCH, which may move on during the test"
+    return 0
+  fi
+  if [ -n "${NANO_PIN_BRANCH:-}" ]; then
+    at=""
+    if [[ $NANO_PIN_BRANCH =~ ^[A-Za-z0-9._/-]+$ && $NANO_PIN_BRANCH != -* ]]; then
+      at=$(timeout 60 git ls-remote https://github.com/ID-Robots/clawbox "refs/heads/$NANO_PIN_BRANCH" 2>/dev/null |
+        awk -v r="refs/heads/$NANO_PIN_BRANCH" '$2 == r { print $1; exit }') || at=""
+    fi
+    if [ -n "$at" ] && [ "$at" = "$NANO_SHA" ]; then
+      PIN_BRANCH=$NANO_PIN_BRANCH
+      UPDATE_BRANCH=$PIN_BRANCH
+      note "update branch: $PIN_BRANCH, the workflow's branch at ${NANO_SHA:0:12} for this run"
+    elif [ -n "$at" ]; then
+      note "the workflow's branch $NANO_PIN_BRANCH is at ${at:0:12}, not ${NANO_SHA:0:12}: the update follows $NANO_BRANCH, which may move on during the test"
+    else
+      note "could not find the workflow's branch $NANO_PIN_BRANCH on GitHub: the update follows $NANO_BRANCH, which may move on during the test"
+    fi
+    return 0
+  fi
   PIN_BRANCH="nano-tests/pin-${NANO_SHA:0:12}-$(printf '%s' "${NANO_RUN_ID:-local}-${test%%-*}" | tr -c 'A-Za-z0-9._-' '-')"
   if gh api -X POST repos/ID-Robots/clawbox/git/refs -f ref="refs/heads/$PIN_BRANCH" -f sha="$NANO_SHA" >/dev/null 2>&1; then
     UPDATE_BRANCH=$PIN_BRANCH
+    PIN_MADE_HERE=1
     note "update branch: $PIN_BRANCH, made at ${NANO_SHA:0:12} for this run (deleted at the end)"
   else
     PIN_BRANCH=
@@ -717,7 +749,9 @@ pin_test_branch() {
 # KILL grace (15 s) is left, and the board hops take seconds each.
 unpin_test_branch() {
   [ -n "$PIN_BRANCH" ] || return 0
-  gh api -X DELETE "repos/ID-Robots/clawbox/git/refs/heads/$PIN_BRANCH" >/dev/null 2>&1 || note "could not delete the branch $PIN_BRANCH on GitHub"
+  if [ "$PIN_MADE_HERE" = 1 ]; then
+    gh api -X DELETE "repos/ID-Robots/clawbox/git/refs/heads/$PIN_BRANCH" >/dev/null 2>&1 || note "could not delete the branch $PIN_BRANCH on GitHub"
+  fi
   board_api GET /setup-api/system/update-branch
   if [ "$API_STATUS" != 200 ]; then
     note "could not read the box's update branch ($API_STATUS): if it is $PIN_BRANCH, point it back at $NANO_BRANCH"
@@ -726,6 +760,7 @@ unpin_test_branch() {
     [ "$API_STATUS" = 200 ] || note "could not point the box's update branch back at $NANO_BRANCH ($API_STATUS)"
   fi
   PIN_BRANCH=
+  PIN_MADE_HERE=0
 }
 
 # start_app_update BRANCH — what an owner does in Settings: pin the update
