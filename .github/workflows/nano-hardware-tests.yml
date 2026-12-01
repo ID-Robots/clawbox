@@ -1042,10 +1042,18 @@ jobs:
             exit 0
           fi
           # 422 does not prove the ref is absent (validation errors and abuse
-          # protection use it too): accept it only when a read confirms it.
-          if grep -q 'HTTP 422' "$err" && ! gh api "repos/$REPO/git/refs/heads/$BRANCH" >/dev/null 2>&1; then
-            echo "$BRANCH is already gone"
-            exit 0
+          # protection use it too): accept it only when a read answers 404.
+          # Any other read outcome (403, 5xx, network) fails cleanup.
+          if grep -q 'HTTP 422' "$err"; then
+            rerr="$RUNNER_TEMP/read.err"
+            if gh api "repos/$REPO/git/refs/heads/$BRANCH" >/dev/null 2>"$rerr"; then
+              echo "$BRANCH still exists"
+            elif grep -q 'HTTP 404' "$rerr"; then
+              echo "$BRANCH is already gone"
+              exit 0
+            else
+              cat "$rerr"
+            fi
           fi
           cat "$err"
           exit 1
