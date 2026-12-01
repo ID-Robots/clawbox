@@ -1482,7 +1482,7 @@ describe("gateway-pre-start tells the agent to ask the owner's decisions on the 
     const rule = after.slice(existing.length);
     expect(rule.match(/^## Questions for the owner on this ClawBox$/gm)).toHaveLength(1);
     // The card, and its shape.
-    expect(rule).toMatch(/call `ask_user` instead of asking in prose/);
+    expect(rule).toMatch(/call `ask_user` \(find it with `tool_search` if it is not among your tools\) instead of asking in prose/);
     expect(rule).toMatch(/ONE call with 1-3 short questions/);
     expect(rule).toMatch(/2-4 options/);
     expect(rule).toMatch(/" \(Recommended\)"/);
@@ -1491,8 +1491,8 @@ describe("gateway-pre-start tells the agent to ask the owner's decisions on the 
     expect(rule).toMatch(/Never ask what you can find out or decide yourself/);
     expect(rule).toMatch(/never two cards in a row/);
     expect(rule).toMatch(/plain question or task gets a plain answer/);
-    // A box without the tool.
-    expect(rule).toMatch(/If `ask_user` is not among your tools, ask in one short message/);
+    // A deferred tool is found first; only a box without it asks in prose.
+    expect(rule).toMatch(/Only if `tool_search` cannot find `ask_user` either, ask in one short message/);
   });
 
   it("appends it once, however many times the gateway starts", () => {
