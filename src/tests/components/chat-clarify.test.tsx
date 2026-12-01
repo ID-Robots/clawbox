@@ -336,4 +336,34 @@ describe("the desktop Chat app (TASK-2943)", () => {
     fireEvent.click(screen.getAllByTestId("chat-clarify-choice")[1]);
     await waitFor(() => expect(clarifyPosts).toEqual([{ requestId: "req-single", answer: "No" }]));
   });
+
+  for (const [name, follow] of [
+    ["finds nothing running", async () => ({ ok: true, status: 204, headers: { get: () => null }, json: async () => ({}) })],
+    ["cannot reach the box", async () => { throw new TypeError("Failed to fetch"); }],
+  ] as const) {
+    it(`ends quietly when the follow ${name}`, async () => {
+      // The turn may end between the history read and the follow: this page
+      // sent nothing, so it shows no failure and is free to send at once.
+      const box = installStreamingBox();
+      const inner = globalThis.fetch;
+      let first = true;
+      vi.stubGlobal("fetch", vi.fn(async (input: unknown, init?: RequestInit) => {
+        const url = String(input);
+        if (first && url.includes("/setup-api/chat/history") && init?.method !== "DELETE") {
+          first = false;
+          return { ok: true, json: async () => ({ messages: [], liveTurn: true }) };
+        }
+        if (url.includes("/setup-api/hermes/chat?sessionKey=") && !init?.method) return follow();
+        return inner(input as RequestInfo, init);
+      }));
+      render(<ChatApp />);
+      const textarea = await screen.findByRole("textbox");
+      await waitFor(() => expect(textarea).not.toBeDisabled());
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(screen.getByTestId("chatapp-transcript").textContent).not.toMatch(/Stopped|did not go through|went wrong|failed/i);
+      const sentBefore = box.fetchedUrls.length;
+      await send(textarea, "Ship it");
+      expect(box.fetchedUrls.length).toBeGreaterThan(sentBefore);
+    });
+  }
 });

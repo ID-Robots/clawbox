@@ -926,6 +926,27 @@ describe("a question Hermes asks as a server request", () => {
     expect(socket.sent[1].method).toBe("session.create");
   });
 
+  it("keeps working with an older Hermes that refuses the capability call", async () => {
+    // Its error reply to id 0 belongs to no one: neither the session open nor
+    // the turn may read it as theirs.
+    const opening = openDashboardTurn({ text: "Hey", model: "deepseek-v4-flash", provider: "clawai" });
+    const socket = await latest();
+    socket.open();
+    await Promise.resolve();
+    socket.deliver({ jsonrpc: "2.0", id: 0, error: { code: -32601, message: "unknown method: client.capabilities" } });
+    socket.deliver({ jsonrpc: "2.0", id: 1, result: { session_id: "e0719549", info: { model: "deepseek-v4-flash", provider: "custom" } } });
+    const turn = await opening;
+    expect(turn).not.toBeNull();
+    const chunks: string[] = [];
+    const running = turn!.run((chunk) => chunks.push(chunk));
+    await settle();
+    socket.deliver({ jsonrpc: "2.0", id: 0, error: { code: -32601, message: "late duplicate" } });
+    socket.event("message.delta", { text: "Hello" });
+    socket.event("message.complete", { text: "Hello", status: "complete" });
+    expect((await running).text).toBe("Hello");
+    expect(chunks).toEqual(["Hello"]);
+  });
+
   it("shows the request as the clarify card, addressed by the request's own id", async () => {
     const { turn, socket } = await connect();
     const seen: DashboardActivity[] = [];

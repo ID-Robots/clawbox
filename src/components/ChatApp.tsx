@@ -1811,6 +1811,14 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
       // one edition and lose it on the other (TASK-721).
       const kept = dropUnfinishedDirective(streamingRef.current)
       applyStreaming('')
+      // A follow that failed (the turn ended, the box would not say) is not a
+      // turn this page sent: end it quietly, the next read shows the answer.
+      if (attach && failure) {
+        clearToolCalls()
+        setSending(false)
+        runIdRef.current = null
+        return
+      }
       if (kept.trim() && !isSentinel(streamingEmailRefsText(kept))) {
         setMessages(prev => [...prev, { role: 'assistant', text: kept, timestamp: Date.now() }])
       }
