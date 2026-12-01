@@ -1035,12 +1035,20 @@ jobs:
           err="$RUNNER_TEMP/delete.err"
           if gh api -X DELETE "repos/$REPO/git/refs/heads/$BRANCH" 2>"$err"; then
             echo "Deleted $BRANCH"
-          elif grep -qE 'HTTP (404|422)' "$err"; then
-            echo "$BRANCH is already gone"
-          else
-            cat "$err"
-            exit 1
+            exit 0
           fi
+          if grep -q 'HTTP 404' "$err"; then
+            echo "$BRANCH is already gone"
+            exit 0
+          fi
+          # 422 does not prove the ref is absent (validation errors and abuse
+          # protection use it too): accept it only when a read confirms it.
+          if grep -q 'HTTP 422' "$err" && ! gh api "repos/$REPO/git/refs/heads/$BRANCH" >/dev/null 2>&1; then
+            echo "$BRANCH is already gone"
+            exit 0
+          fi
+          cat "$err"
+          exit 1
 
   comment:
     name: PR comment
