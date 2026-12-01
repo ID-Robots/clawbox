@@ -195,6 +195,23 @@ describe("answering a pending clarify", () => {
     expect(body).toEqual({ status: "expired" });
   });
 
+  it("locks the answer per question for a question Hermes asked as a server request", async () => {
+    // TASK-2942: the current Hermes asks by a `clarify` server request
+    // (`srq-…` id), and `clarify.lock` is what settles it.
+    const before = socketsMock.made.length;
+    const pending = POST(post({ requestId: "srq-0123456789ab", answer: "Dropbox", questionId: "q0" }));
+    const socket = await nextSocket(before);
+    socket.open();
+    for (let i = 0; i < 50 && !socket.method("clarify.lock"); i++) await Promise.resolve();
+    const sent = socket.method("clarify.lock");
+    expect(sent?.params).toEqual({ request_id: "srq-0123456789ab", answer: "Dropbox", question_id: "q0" });
+    expect(socket.method("clarify.respond")).toBeUndefined();
+    socket.deliver({ jsonrpc: "2.0", id: sent?.id, result: { status: "ok", remaining: [] } });
+    const res = await pending;
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ status: "ok" });
+  });
+
   it("closes its socket whichever way the call went", async () => {
     // A leaked connection here is a leaked authenticated session on a box whose
     // whole model is that the ticket is single-use and short-lived.
