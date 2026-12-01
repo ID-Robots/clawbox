@@ -537,6 +537,25 @@ export function chatgptSignInFenced(config: OpenClawConfig): boolean {
 const CHATGPT_ROW_PROVIDER = "openai";
 
 /**
+ * Does a provider definition's `apiKey` name a credential of its own?
+ *
+ * BOTH SPELLINGS ARE REAL, and reading only one of them is the defect this
+ * closes. A literal string is the key itself. A non-empty OBJECT is the
+ * SecretRef core resolves (`{source, provider, id}`): the key lives in the
+ * secret store, and whether that ref still resolves is `openclaw secrets audit`'s
+ * answer, not this reader's — the same reading {@link oauthSignInFenced} has
+ * always made. Tested for the string alone, a SecretRef-keyed provider read as
+ * having no credential: on a box whose OpenRouter key was filed as a file ref
+ * (2026-11-30) the strip said "disconnected", the row was not listed and the
+ * chat picker offered none of its models, while a gateway turn on
+ * `openrouter/auto` answered normally.
+ */
+export function keyHoldsCredential(value: unknown): boolean {
+  if (typeof value === "string") return value.trim() !== "";
+  return !!value && typeof value === "object" && Object.keys(value as object).length > 0;
+}
+
+/**
  * The shared body: every OAuth profile filed under `provider` is a dead marker
  * in the gateway's store, and nothing else of the owner's could answer.
  * `countsAsKey` says which provider-definition keys are credentials of that
@@ -550,7 +569,7 @@ function oauthSignInFenced(
   for (const [wireId, definition] of Object.entries(config.models?.providers ?? {})) {
     const key = (definition as { apiKey?: unknown } | undefined)?.apiKey;
     // A string, or the SecretRef object core resolves (`{source, provider, id}`): either is a key of its own.
-    const keyed = typeof key === "string" ? key.trim() !== "" : !!key && typeof key === "object" && Object.keys(key).length > 0;
+    const keyed = keyHoldsCredential(key);
     if (keyed && countsAsKey(key) && normalizeProviderId(wireId) === provider) return false;
   }
   const signIns: string[] = [];
@@ -606,7 +625,14 @@ export function credentialedProviders(
   }
   for (const [wireId, definition] of Object.entries(config.models?.providers ?? {})) {
     const key = (definition as { apiKey?: unknown } | undefined)?.apiKey;
-    if (typeof key !== "string" || !key.trim()) continue;
+    if (!keyHoldsCredential(key)) continue;
+    if (typeof key !== "string") {
+      // A SecretRef is a credential of its own, and core is what resolves it.
+      // It cannot be classified as a ClawBox AI token: that test reads the
+      // token's shape, and what the config holds here is the ref, not the value.
+      add(wireId);
+      continue;
+    }
     // ClawBox AI's images and cloud voice ride in the `openai` slot — its
     // OpenAI-compatible routes on our proxy, keyed with the claw_ token. That
     // is a ClawBox AI credential wherever it sits, not an OpenAI account, and
