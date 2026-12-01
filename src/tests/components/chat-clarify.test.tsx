@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { screen, waitFor, fireEvent } from "@/tests/helpers/test-utils";
+import { render, screen, waitFor, fireEvent } from "@/tests/helpers/test-utils";
+import ChatApp from "@/components/ChatApp";
 import { installHermesBox, mountHermesChat, type HermesBox } from "@/tests/helpers/hermes-chat-box";
 import { resetHarnessCache } from "@/lib/client-harness";
 
@@ -297,5 +298,21 @@ describe("a clarify that was replayed or has run out", () => {
     await push(frame("done", { text: "Deployed.", harness: "hermes", sessionId: "20260825_120000_aaaaaa" }));
     await push(null);
     await waitFor(() => expect(screen.queryByTestId("chat-clarify")).toBeNull());
+  });
+});
+
+describe("the desktop Chat app (TASK-2943)", () => {
+  it("draws the same clarify card and posts the chosen label", async () => {
+    installStreamingBox();
+    render(<ChatApp />);
+    const textarea = await screen.findByRole("textbox");
+    await waitFor(() => expect(textarea).not.toBeDisabled());
+    await send(textarea, "Ship it");
+    await push(frame("clarify", SINGLE));
+    await waitFor(() => expect(screen.getByTestId("chat-clarify")).toBeTruthy());
+    expect(screen.getByText("Deploy to production?")).toBeTruthy();
+    fireEvent.click(screen.getAllByTestId("chat-clarify-choice")[0]);
+    await waitFor(() => expect(clarifyPosts).toHaveLength(1));
+    expect(clarifyPosts[0]).toEqual({ requestId: "req-single", answer: "Yes" });
   });
 });

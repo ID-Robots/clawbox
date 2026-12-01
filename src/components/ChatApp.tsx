@@ -89,6 +89,22 @@ import {
   type ReconcileTimer,
 } from '@/lib/chat-transcript-reconcile'
 import { subscribeSessionMessages } from '@/lib/gateway-approvals'
+import { AskUserPrompt } from '@/lib/chat-ask-user'
+import { ClarifyPrompt, expireClarifyCard, upsertClarifyCard, type ClarifyCardState } from '@/lib/chat-clarify'
+import {
+  loadPendingQuestions,
+  markQuestionBusy,
+  mergeQuestionCard,
+  questionBelongsToSession,
+  questionsAfterReplay,
+  questionsAfterResolution,
+  questionsAfterResolve,
+  readQuestionCard,
+  readQuestionResolution,
+  QUESTION_REQUESTED_EVENT,
+  QUESTION_RESOLVED_EVENT,
+  type QuestionCard,
+} from '@/lib/gateway-questions'
 // WHICH HARNESS ANSWERS, resolved the one way this product resolves it.
 //
 // This surface is `/app/clawbox` — the page behind "Open in new tab", and the
@@ -470,6 +486,25 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
   // frame of a run it sends only the characters added (lib/chat-stream-message).
   const liveStreamRef = useRef(createChatStreamCursor())
   const [sending, setSending] = useState(false)
+  // The agent's own questions, drawn with the mascot chat's cards (TASK-2943):
+  // OpenClaw's `ask_user` from the gateway socket (the gateway owns the queue,
+  // and `question.list` replays what is still open), Hermes' clarify from the
+  // turn it parks (it dies with that turn). See ChatPopup for the long form.
+  const [questions, setQuestions] = useState<QuestionCard[]>([])
+  const [clarifies, setClarifies] = useState<ClarifyCardState[]>([])
+  // One timeout at the earliest expiry still ahead, never a ticker — as ChatPopup.
+  const [questionNow, setQuestionNow] = useState(() => Date.now())
+  useEffect(() => {
+    const soonest = questions.reduce(
+      (min, card) => (card.status === 'pending' && card.expiresAtMs > questionNow
+        ? Math.min(min, card.expiresAtMs)
+        : min),
+      Number.POSITIVE_INFINITY,
+    )
+    if (!Number.isFinite(soonest)) return
+    const timer = window.setTimeout(() => setQuestionNow(Date.now()), Math.max(0, soonest - Date.now()))
+    return () => window.clearTimeout(timer)
+  }, [questions, questionNow])
   // The send is waiting out a gateway that is still starting (dispatchSend).
   const [startingUp, setStartingUp] = useState(false)
   const { toolCalls, applyToolEvent, clearToolCalls } = useChatToolCalls()
@@ -660,6 +695,45 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
         }
       }, GATEWAY_REQUEST_TIMEOUT_MS)
     })
+  }, [])
+
+  // The owner's answer to an `ask_user` card: `question.resolve`, first answer
+  // wins, and a refusal leaves the card pending with the gateway's words — as
+  // ChatPopup's `answerQuestion`.
+  const answerQuestion = useCallback(async (card: QuestionCard, answers: Record<string, string[]>) => {
+    setQuestions(prev => markQuestionBusy(prev, card.id))
+    try {
+      const result = await wsRequest('question.resolve', { id: card.id, answers: { answers } })
+      setQuestions(prev => questionsAfterResolve(prev, card.id, result))
+    } catch (err) {
+      setQuestions(prev => questionsAfterResolve(prev, card.id, err instanceof Error ? err : new Error('failed')))
+    }
+  }, [wsRequest])
+
+  // The owner's answer to one question of a Hermes clarify card, one POST per
+  // question — as ChatPopup's `answerClarify`: locked at once, put back on a
+  // failure, quiet on an expiry.
+  const answerClarify = useCallback(async (requestId: string, qid: string, answer: string) => {
+    setClarifies(prev => prev.map(card => (card.requestId === requestId
+      ? { ...card, answered: { ...card.answered, [qid]: answer }, failed: false }
+      : card)))
+    try {
+      const res = await fetch('/setup-api/hermes/chat/clarify', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ requestId, answer, ...(qid ? { questionId: qid } : {}) }),
+      })
+      if (!res.ok) throw new Error(`clarify answer refused with ${res.status}`)
+      const body = await res.json().catch(() => ({})) as { status?: unknown }
+      if (body.status === 'expired') setClarifies(prev => expireClarifyCard(prev, requestId))
+    } catch {
+      setClarifies(prev => prev.map(card => {
+        if (card.requestId !== requestId) return card
+        const answered = { ...card.answered }
+        delete answered[qid]
+        return { ...card, answered, failed: true }
+      }))
+    }
   }, [])
 
   // Reject everything still waiting on the socket. `connect` clears the map
@@ -1012,6 +1086,12 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
           // The restore itself: bounded, and ended with the reason and Try
           // again rather than an empty conversation when it cannot be done.
           void loadHistory({ restore: true })
+          // And any `ask_user` question the agent is already parked on — after
+          // the history read, as ChatPopup asks it.
+          void loadPendingQuestions(wsRequest, mainSessionKey, (pending, forKey) => {
+            if (forKey !== sessionKeyRef.current) return
+            setQuestions(prev => questionsAfterReplay(prev, pending))
+          })
         },
         reject: (err: Error) => {
           clearHandshakeTimer()
@@ -1124,6 +1204,21 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
 
         if (eventName === 'connect.challenge') {
           sendConnect(data.payload as Record<string, unknown> | undefined)
+          return
+        }
+
+        // The agent stopped on an `ask_user` question (the payload is the
+        // record; matched to this conversation loosely, as ChatPopup does), and
+        // that question's end, which carries no key: the id is the filter.
+        if (eventName === QUESTION_REQUESTED_EVENT) {
+          const card = readQuestionCard(data.payload)
+          if (!card || !questionBelongsToSession(card.sessionKey, sessionKeyRef.current)) return
+          setQuestions(prev => mergeQuestionCard(prev, card))
+          return
+        }
+        if (eventName === QUESTION_RESOLVED_EVENT) {
+          const resolution = readQuestionResolution(data.payload)
+          if (resolution) setQuestions(prev => questionsAfterResolution(prev, resolution))
           return
         }
 
@@ -1669,6 +1764,13 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
           applyToolEvent({ toolCallId: event.id, name: event.name, phase: event.phase, detail: event.detail })
           if (isCodingAgentTool(event.name)) nudgeCodingCards()
           if (isClawdleTool(event.name)) nudgeClawdleCards()
+        } else if (event.kind === 'clarify' && runIdRef.current === idempotencyKey) {
+          // Hermes parked on a question: one card per request id, so a replay
+          // folds into the card on screen.
+          setClarifies(prev => upsertClarifyCard(prev, event))
+        } else if (event.kind === 'clarifyExpire') {
+          // Not gated on the run: an expiry may arrive after everything else.
+          setClarifies(prev => expireClarifyCard(prev, event.requestId))
         }
       }), {
         signal: startingWait.signal,
@@ -1677,6 +1779,8 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
         // Stop during the wait: the turn was never taken, and must not be sent later.
         throw err instanceof Error && err.name === 'AbortError' ? new HarnessError('aborted', 'Stopped.') : err
       }).finally(() => {
+        // A clarify is a question the turn was parked on: it ends with it.
+        setClarifies(prev => (prev.length === 0 ? prev : []))
         setStartingUp(false)
         if (startingWaitRef.current === startingWait) startingWaitRef.current = null
       })
@@ -2302,6 +2406,15 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
         ))}
 
         <ToolCallPills toolCalls={toolCalls} runningLabel={t("chat.running")} />
+
+        {/* The agent's own question — Hermes' clarify, OpenClaw's `ask_user` —
+            after the pills: the turn STOPPING to ask (TASK-2943). */}
+        {clarifies.map(card => (
+          <ClarifyPrompt key={card.requestId} card={card} onAnswer={answerClarify} />
+        ))}
+        {questions.map(card => (
+          <AskUserPrompt key={card.id} card={card} nowMs={questionNow} onAnswer={answerQuestion} />
+        ))}
 
         {/* The coding cards, after the pills and before the reply in flight:
             a team's card, then each run's — they stay once the work ends and
