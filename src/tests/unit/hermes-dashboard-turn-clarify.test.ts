@@ -965,6 +965,20 @@ describe("a question Hermes asks as a server request", () => {
     await running;
   });
 
+  it("refuses a question it could not show, so the agent is not left waiting", async () => {
+    // No surface to draw it on, and a question with nothing askable in it.
+    const { turn, socket } = await connect();
+    const running = turn!.run(() => {});
+    await settle();
+    socket.deliver(ASKED);
+    socket.deliver({ ...ASKED, id: "srq-bbbbbbbbbbbb", params: { questions: [{ qid: "q0", question: "  " }] } });
+    await settle();
+    expect(socket.sent.find((f) => f.id === "srq-0123456789ab")).toMatchObject({ error: { code: -32601 } });
+    expect(socket.sent.find((f) => f.id === "srq-bbbbbbbbbbbb")).toMatchObject({ error: { code: -32601 } });
+    socket.event("message.complete", { text: "ok", status: "complete" });
+    await running;
+  });
+
   it("takes the card down when Hermes withdraws the request, and only for a clarify", async () => {
     const { turn, socket } = await connect();
     const seen: DashboardActivity[] = [];

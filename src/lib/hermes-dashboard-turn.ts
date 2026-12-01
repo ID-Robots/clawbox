@@ -1646,8 +1646,14 @@ export async function openDashboardTurn(req: DashboardTurnRequest): Promise<Dash
             // handler", which Hermes treats exactly like a client that never
             // advertised the capability — what it did before this socket did.
             if (typeof frame.id === "string" && typeof frame.method === "string") {
-              if (frame.method === "clarify") {
-                announceClarify(normaliseClarify({ ...(frame.params as object), request_id: frame.id }));
+              // A question no one here could be shown (no surface, or nothing
+              // askable in it) is refused too, so the agent hears so at once
+              // instead of waiting out its clarify timeout.
+              const clarify = frame.method === "clarify" && onActivity
+                ? normaliseClarify({ ...(frame.params as object), request_id: frame.id })
+                : null;
+              if (clarify) {
+                announceClarify(clarify);
               } else {
                 socket.send(JSON.stringify({
                   jsonrpc: "2.0",
