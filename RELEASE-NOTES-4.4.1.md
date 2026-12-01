@@ -11,9 +11,10 @@ Previous release: v4.4.0, 28 November 2026.
   Terminal, `openclaw update status` says "OpenClaw update failed: abandoned"
   and `openclaw doctor` lists an abandoned update. The record is all that is
   left of it. Your box is fine and runs the OpenClaw version ClawBox installed
-  for it, and this update brings that version to 2026.11.12. Once it has, the
-  update clears the record with OpenClaw's own repair command. If the record
-  cannot be cleared it stays, and it is still harmless.
+  for it, and this update brings that version to 2026.11.12. Once it has (or
+  if the box already runs 2026.11.12), the update clears the record with
+  OpenClaw's own repair command. If the record cannot be cleared it stays, and
+  it is still harmless.
 - **OpenClaw is updated only through a ClawBox update, in Settings → System
   Update.** That update installs the OpenClaw version that was tested with
   your ClawBox release. When you ask the assistant to update OpenClaw, it now

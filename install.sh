@@ -8318,6 +8318,19 @@ print("ok")
     OPENCLAW_REFRESH_WHY="${verdict:-the plugin check could not run}"
     return 1
   fi
+  # A record OpenClaw's own updater left behind is cleared only by the full
+  # path (the helper, with the gateway stopped; see the step below), so a box
+  # already on the pin that carries one takes the full path once. Asked last
+  # and read-only; a status that cannot be read is no record (TASK-2902).
+  if [ -f "$SRC_DIR/scripts/openclaw-update-record-reconcile.sh" ] \
+    && as_clawbox -H env \
+      OPENCLAW_STATE_DIR="$CLAWBOX_HOME/.openclaw" \
+      OPENCLAW_CONFIG_PATH="$CLAWBOX_HOME/.openclaw/openclaw.json" \
+      OPENCLAW_SERVICE_REPAIR_POLICY="$OPENCLAW_SERVICE_REPAIR_POLICY" \
+      /bin/bash "$SRC_DIR/scripts/openclaw-update-record-reconcile.sh" "$OPENCLAW_BIN" --check </dev/null >/dev/null 2>&1; then
+    OPENCLAW_REFRESH_WHY="OpenClaw's own updater left an abandoned run on record, which only the full path clears"
+    return 1
+  fi
   OPENCLAW_REFRESH_WHY="the core, the plugins ClawBox manages and the last full refresh are all at $target, and the gateway is serving"
   return 0
 }
