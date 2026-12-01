@@ -105,10 +105,14 @@ CLEANED=0
 cleanup() {
   [ "$CLEANED" = 1 ] && return 0
   CLEANED=1
+  unpin_test_branch
   # shellcheck disable=SC2016  # expanded on the board
   board 'd=$HOME/.cache/nano-update-raw-log-$1; [ -s "$d/reader.pid" ] && kill "$(cat "$d/reader.pid")" 2>/dev/null; rm -rf -- "$d"' "$RUN_TAG" >/dev/null 2>&1
 }
 trap cleanup EXIT
+# The update goes to UPDATE_BRANCH, a branch at NANO_SHA for this run (lib.sh
+# pin_test_branch): beta can move mid-run.
+pin_test_branch
 
 raw_log reader-start reader 60 || { not_ok "[$RUNTIME] the background log reader did not start"; finish; }
 
@@ -159,8 +163,8 @@ if ! read_baseline 3; then
   finish
 fi
 START=$(date +%s)
-if start_app_update "$NANO_BRANCH"; then
-  ok "[$RUNTIME] the owner's update to $NANO_BRANCH started"
+if start_app_update "$UPDATE_BRANCH"; then
+  ok "[$RUNTIME] the owner's update to $UPDATE_BRANCH started"
 else
   not_ok "[$RUNTIME] the update did not start: $API_STATUS $(printf '%s' "$API_BODY" | head -c 300)"
   finish

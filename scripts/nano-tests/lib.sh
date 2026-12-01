@@ -690,6 +690,44 @@ rebuild_to_release() {
   [ "$(board_head)" = "$RELEASE_SHA" ]
 }
 
+# pin_test_branch — sets UPDATE_BRANCH, the branch an update test hands to the
+# box's updater and to `nano-ci rebuild`: a branch made on GitHub for this run
+# at NANO_SHA. Both take a branch's head as it is when they run, and
+# NANO_BRANCH can move while the suite runs (beta took a merge mid-way through
+# a nightly), so the board landed on the new head instead of the commit under
+# test. When the branch cannot be made (no GitHub token), UPDATE_BRANCH is
+# NANO_BRANCH and that is said. unpin_test_branch deletes it again and points
+# the box's update branch back at NANO_BRANCH; call it from an EXIT trap so it
+# also runs when the test fails or is stopped.
+UPDATE_BRANCH=
+PIN_BRANCH=
+pin_test_branch() {
+  local test=${NANO_TEST_NAME:-test}
+  UPDATE_BRANCH=$NANO_BRANCH
+  PIN_BRANCH="nano-tests/pin-${NANO_SHA:0:12}-$(printf '%s' "${NANO_RUN_ID:-local}-${test%%-*}" | tr -c 'A-Za-z0-9._-' '-')"
+  if gh api -X POST repos/ID-Robots/clawbox/git/refs -f ref="refs/heads/$PIN_BRANCH" -f sha="$NANO_SHA" >/dev/null 2>&1; then
+    UPDATE_BRANCH=$PIN_BRANCH
+    note "update branch: $PIN_BRANCH, made at ${NANO_SHA:0:12} for this run (deleted at the end)"
+  else
+    PIN_BRANCH=
+    note "could not make a branch at ${NANO_SHA:0:12} on GitHub: the update follows $NANO_BRANCH, which may move on during the test"
+  fi
+}
+# The GitHub branch goes first: after run.sh's TERM at the deadline only its
+# KILL grace (15 s) is left, and the board hops take seconds each.
+unpin_test_branch() {
+  [ -n "$PIN_BRANCH" ] || return 0
+  gh api -X DELETE "repos/ID-Robots/clawbox/git/refs/heads/$PIN_BRANCH" >/dev/null 2>&1 || note "could not delete the branch $PIN_BRANCH on GitHub"
+  board_api GET /setup-api/system/update-branch
+  if [ "$API_STATUS" != 200 ]; then
+    note "could not read the box's update branch ($API_STATUS): if it is $PIN_BRANCH, point it back at $NANO_BRANCH"
+  elif [ "$(api_json '.branch // empty')" = "$PIN_BRANCH" ]; then
+    board_api POST /setup-api/system/update-branch "$(jq -cn --arg b "$NANO_BRANCH" '{branch: $b}')"
+    [ "$API_STATUS" = 200 ] || note "could not point the box's update branch back at $NANO_BRANCH ($API_STATUS)"
+  fi
+  PIN_BRANCH=
+}
+
 # start_app_update BRANCH — what an owner does in Settings: pin the update
 # branch, then "Update now" (POST /setup-api/update/run, force). Returns
 # non-zero when the update did not start; API_STATUS/API_BODY say why. The

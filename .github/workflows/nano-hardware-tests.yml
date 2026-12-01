@@ -285,6 +285,12 @@ jobs:
   nano-hardware-tests:
     name: On-device tests (nano-lab)
     needs: plan
+    # write: the update tests (92, 93) make a branch at the commit under test
+    # for their run and delete it again (lib.sh pin_test_branch), so a push to
+    # the branch mid-suite cannot move the board off that commit. The token is
+    # handed to the suite step alone (GH_TOKEN there); no other step gets it.
+    permissions:
+      contents: write
     # `plan` carries the gate and the docs-only verdict. The fork fence is
     # repeated here so the job that runs on the lab host never rests on another
     # job's `if:` alone (and the runner hook on the lab host is under both).
@@ -332,8 +338,8 @@ jobs:
       # only on a PR labelled `nano-long` or a dispatch with `long` ticked —
       # `plan`'s answer, from the PR's labels as they are when it runs.
       NANO_TESTS_LONG: ${{ needs.plan.outputs.long == '1' && '1' || '0' }}
-    # For the PR comment, which runs on GitHub's runners so that this job, on
-    # the lab host, never holds a token that can write.
+    # For the PR comment, which runs on GitHub's runners: the only write this
+    # job's token is used for is the update tests' pin branch (suite step).
     outputs:
       serial: ${{ steps.reserve.outputs.serial }}
       # The reserve step's outcome — `cancelled` when the job was cancelled
@@ -788,6 +794,8 @@ jobs:
           NANO_RUN_ID: gh${{ github.run_id }}-${{ github.run_attempt }}
           # The update tests hand it to the box's own updater.
           NANO_BRANCH: ${{ steps.ref.outputs.branch }}
+          # For the update tests' branch at NANO_SHA (lib.sh pin_test_branch).
+          GH_TOKEN: ${{ github.token }}
           # Change-based selection (`plan`): `all`, or the tests to run; the
           # rest are reported as skips.
           NANO_TESTS_SELECT: ${{ needs.plan.outputs.tests || 'all' }}
