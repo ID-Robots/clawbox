@@ -2,7 +2,8 @@
  * The screen recorder's codec table (TASK-2995): an ordered list the first
  * candidate the browser can record wins from, both families Chrome records
  * (H.264 in MP4, VP8/VP9 in WebM), and no audio codec at all without the
- * microphone.
+ * microphone. The order and bitrates are the measured ones (see the head of
+ * recording-codec.ts): VP9 first, the only codec that held 1080p30 on a Jetson.
  */
 import { describe, expect, it } from "vitest";
 import {
@@ -24,6 +25,15 @@ describe("the table", () => {
     expect(families.some((f) => f === "vp8/webm" || f === "vp9/webm")).toBe(true);
     for (const candidate of RECORDING_CANDIDATES) {
       expect(candidate.container === "mp4" ? candidate.videoCodec.startsWith("avc1") : /^vp[89]$/.test(candidate.videoCodec)).toBe(true);
+    }
+  });
+
+  it("is in the measured order: VP9 in WebM at 4 Mbps, then H.264 in MP4, then VP8 in WebM — each 1080p at 30 fps", () => {
+    expect(RECORDING_CANDIDATES.map((c) => c.id)).toEqual(["vp9-webm", "h264-mp4", "vp8-webm"]);
+    expect(RECORDING_CANDIDATES.map((c) => `${c.videoCodec}/${c.container}`)).toEqual(["vp9/webm", "avc1.640028/mp4", "vp8/webm"]);
+    expect(RECORDING_CANDIDATES.map((c) => c.videoBitsPerSecond)).toEqual([4_000_000, 6_000_000, 4_000_000]);
+    for (const candidate of RECORDING_CANDIDATES) {
+      expect([candidate.maxWidth, candidate.maxHeight, candidate.frameRate]).toEqual([1920, 1080, 30]);
     }
   });
 
@@ -75,10 +85,17 @@ describe("pickRecordingFormat", () => {
     expect(recorderOptions(pickRecordingFormat(true, chromeLinux)!).audioBitsPerSecond).toBeGreaterThan(0);
   });
 
-  it("moves on to WebM where the browser records no H.264", () => {
-    const format = pickRecordingFormat(true, only("video/webm;codecs=vp9,opus", "video/webm;codecs=vp8"));
-    expect(format).toMatchObject({ audio: "opus", mimeType: "video/webm;codecs=vp9,opus" });
-    expect(format?.candidate.container).toBe("webm");
+  it("records VP9 in WebM where the browser records everything (Chrome, the Jetson's Chromium)", () => {
+    expect(pickRecordingFormat(false, chromeLinux)).toMatchObject({ audio: "none", mimeType: "video/webm;codecs=vp9" });
+    const withMic = pickRecordingFormat(true, chromeLinux);
+    expect(withMic).toMatchObject({ audio: "opus", mimeType: "video/webm;codecs=vp9,opus" });
+    expect(recorderOptions(withMic!)).toMatchObject({ videoBitsPerSecond: 4_000_000, audioBitsPerSecond: 128_000 });
+  });
+
+  it("moves on to H.264 in MP4 where the browser records no VP9 (Safari)", () => {
+    const safari = (type: string) => type.startsWith("video/mp4;codecs=avc1");
+    expect(pickRecordingFormat(false, safari)).toMatchObject({ audio: "none", mimeType: "video/mp4;codecs=avc1.640028" });
+    expect(pickRecordingFormat(true, safari)).toMatchObject({ audio: "aac", mimeType: "video/mp4;codecs=avc1.640028,mp4a.40.2" });
   });
 
   it("answers null when the browser can record none of them", () => {

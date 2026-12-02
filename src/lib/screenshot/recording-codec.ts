@@ -3,17 +3,26 @@
 // capture is asked of getDisplayMedia. Pure data and one pick function, shared
 // by the recorder (recorder.ts) and its tests.
 //
-// PROVISIONAL VALUES. The order, the bitrates and the capture limits below are
-// a first guess, NOT a measurement: they were chosen to work, not to be best.
-// What fits a Jetson (no hardware encoder Chrome can use, so every candidate
-// is a software encoder on its CPU) and an x64 box is decided by measuring a
-// real recording on each, and that tuning changes THIS TABLE ONLY — every
-// other part of the path (the upload, the container check, the finalising
-// remux, playback) already works for both families listed here:
+// MEASURED (2026-12-03): a 30 s recording of a moving 1920x1080 desktop (a
+// window dragged round, a long file list scrolled) through the real app, per
+// candidate, on a Jetson Orin Nano (its own Chromium 153 with the launcher's
+// software GL — no hardware encoder Chrome can use, so every candidate is a
+// software encoder on its 6 cores) and on x64 (Google Chrome 158). Frames are
+// counted in the finalised file; the numbers are in docs/agents/desktop.md.
 //
-//   H.264 in MP4    (Chrome 126+; on Linux Chrome records no AAC, so the
-//                    microphone is Opus and the box turns it into AAC)
-//   VP8 / VP9 in WebM
+//   VP9 in WebM   the ONLY codec that holds 1080p at 30 fps on the Jetson:
+//                 99.6 % of the frames, no gap over 52 ms, ~1.5 cores over
+//                 the idle desktop, the desktop's own frames undisturbed; on
+//                 x64 98-99 % at ~1.4 cores. 4 Mbps: text and a busy wallpaper
+//                 stay sharp while a window is dragged; 2.5 Mbps looked the same
+//                 on that desktop, 4 is kept as headroom for busier screens.
+//   H.264 in MP4  the cheapest on x64 (~1 core, ~1 Mbps whatever the target),
+//                 but only ~20 fps (67 % of the frames) at 1080p on the Jetson
+//                 — a slideshow — and 30 fps there only at 720p. Second, for a
+//                 browser that records no VP9 (Safari). On Linux Chrome records
+//                 no AAC, so the microphone is Opus and the box makes it AAC.
+//   VP8 in WebM   the most CPU on x64 (2-4 cores, frames dropped as the
+//                 bitrate rose) and gaps up to 235 ms on the Jetson. Last.
 //
 // The first candidate the browser says it can record is used. Without the
 // microphone no audio codec is named at all, so the file has no audio track.
@@ -49,8 +58,20 @@ export interface RecordingCandidate {
 const OPUS: RecordingAudioCodec = { codec: "opus", audio: "opus" };
 const AAC: RecordingAudioCodec = { codec: "mp4a.40.2", audio: "aac" };
 
-/** Best first. Provisional — see the head of this file. */
+/** Best first, by measurement — see the head of this file. */
 export const RECORDING_CANDIDATES: readonly RecordingCandidate[] = [
+  {
+    id: "vp9-webm",
+    container: "webm",
+    videoCodec: "vp9",
+    audioCodecs: [OPUS],
+    videoBitsPerSecond: 4_000_000,
+    audioBitsPerSecond: 128_000,
+    keyFrameIntervalMs: 2_000,
+    maxWidth: 1920,
+    maxHeight: 1080,
+    frameRate: 30,
+  },
   {
     id: "h264-mp4",
     container: "mp4",
@@ -67,18 +88,6 @@ export const RECORDING_CANDIDATES: readonly RecordingCandidate[] = [
     id: "vp8-webm",
     container: "webm",
     videoCodec: "vp8",
-    audioCodecs: [OPUS],
-    videoBitsPerSecond: 6_000_000,
-    audioBitsPerSecond: 128_000,
-    keyFrameIntervalMs: 2_000,
-    maxWidth: 1920,
-    maxHeight: 1080,
-    frameRate: 30,
-  },
-  {
-    id: "vp9-webm",
-    container: "webm",
-    videoCodec: "vp9",
     audioCodecs: [OPUS],
     videoBitsPerSecond: 4_000_000,
     audioBitsPerSecond: 128_000,

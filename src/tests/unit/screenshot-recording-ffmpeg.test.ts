@@ -20,7 +20,9 @@ vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
  * microphone's Opus — the video COPIED, never re-encoded — and a recording made
  * without the microphone must have no audio stream at all.
  *
- * Skipped where ffmpeg/ffprobe with libvpx, libx264 and libopus are missing.
+ * The WebM is VP9, the codec the recorder asks for first.
+ *
+ * Skipped where ffmpeg/ffprobe with libvpx-vp9, libx264 and libopus are missing.
  */
 
 function output(bin: string, args: string[]): string | null {
@@ -28,7 +30,7 @@ function output(bin: string, args: string[]): string | null {
   return r.status === 0 ? r.stdout : null;
 }
 const encoders = output("ffmpeg", ["-hide_banner", "-encoders"]) ?? "";
-const canRun = ["libvpx", "libx264", "libopus"].every((e) => new RegExp(`\\b${e}\\b`).test(encoders)) && output("ffprobe", ["-version"]) !== null;
+const canRun = ["libvpx-vp9", "libx264", "libopus"].every((e) => new RegExp(`\\b${e}\\b`).test(encoders)) && output("ffprobe", ["-version"]) !== null;
 
 function probe(file: string, entries: string, select = ""): string {
   return execFileSync(
@@ -41,7 +43,7 @@ function probe(file: string, entries: string, select = ""): string {
 /** A 3 s recording as MediaRecorder writes one: to a pipe, so nothing is sought back and filled in. */
 function liveRecording(container: "webm" | "mp4", withAudio: boolean): Buffer {
   const inputs = ["-f", "lavfi", "-i", "testsrc=size=320x240:rate=30", ...(withAudio ? ["-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000"] : [])];
-  const video = container === "webm" ? ["-c:v", "libvpx", "-b:v", "500k"] : ["-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p"];
+  const video = container === "webm" ? ["-c:v", "libvpx-vp9", "-deadline", "realtime", "-cpu-used", "8", "-b:v", "500k"] : ["-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p"];
   const audio = withAudio ? ["-c:a", "libopus", "-b:a", "64k"] : ["-an"];
   const muxer = container === "webm" ? ["-f", "webm"] : ["-f", "mp4", "-movflags", "frag_keyframe+empty_moov+default_base_moof", "-strict", "experimental"];
   return execFileSync("ffmpeg", ["-hide_banner", "-loglevel", "error", ...inputs, "-t", "3", ...video, ...audio, ...muxer, "pipe:1"], {
@@ -89,7 +91,7 @@ describe.skipIf(!canRun)("finishing a recording with the real ffmpeg", () => {
     const file = await record(dir, "webm", true);
     expect(Number(probe(file, "format=duration"))).toBeGreaterThan(2.5);
     expect(fs.readFileSync(file).includes(CUES)).toBe(true);
-    expect(probe(file, "stream=codec_name", "v:0")).toBe("vp8");
+    expect(probe(file, "stream=codec_name", "v:0")).toBe("vp9");
     expect(probe(file, "stream=codec_name", "a:0")).toBe("opus");
   });
 
