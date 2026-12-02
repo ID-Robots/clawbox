@@ -143,7 +143,7 @@ export async function lookupLinkedPlan(
         lookup = { source: "portal", plan: mapPortalPlanVerdict(body ?? {}) };
       } else {
         // Read beside the token check, which consumes `res` (TASK-3020).
-        const card = namesFreePlanNotActivated(res.status === 402 || res.status === 403 ? res.clone() : null);
+        const card = namesFreePlanNotActivated(res.status === 402 || res.status === 403 ? res.clone() : null, res);
         const rejected = await portalRefusedTheToken(res);
         lookup = { source: "unreachable", rejected, ...((await card) ? { freePlanNotActivated: true as const } : {}) };
       }
@@ -168,7 +168,7 @@ export async function lookupLinkedPlan(
  * `free_plan_not_activated` code or its own "Free plan not activated" words?
  * Read bounded, like the token check: a 403 can be a whole HTML page.
  */
-async function namesFreePlanNotActivated(res: Response | null): Promise<boolean> {
+async function namesFreePlanNotActivated(res: Response | null, original: Response): Promise<boolean> {
   const reader = res?.body?.getReader();
   if (!reader) return false;
   let text = "";
@@ -181,7 +181,9 @@ async function namesFreePlanNotActivated(res: Response | null): Promise<boolean>
   } catch {
     // What arrived is all there is to read.
   }
-  await reader.cancel().catch(() => {});
+  // A clone's cancel settles only once the original is cancelled or read too,
+  // and a 402 leaves the original unread: cancel both at once, never in turn.
+  await Promise.all([reader.cancel().catch(() => {}), original.body?.cancel().catch(() => {})]);
   return /\bfree[ _]plan[ _]not[ _]activated\b/i.test(text);
 }
 

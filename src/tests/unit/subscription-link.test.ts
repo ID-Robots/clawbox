@@ -157,6 +157,16 @@ describe("linkSubscription", () => {
     }
   });
 
+  it("answers an oversized 402 refusal that is still streaming instead of hanging on it", async () => {
+    const head = JSON.stringify({ valid: false, error: "Free plan not activated: add a card in the portal", code: "free_plan_not_activated", pad: "x".repeat(8_192) });
+    // Past the 4096-character read and never closed, like a slow far side.
+    const body = new ReadableStream<Uint8Array>({ start: (c) => c.enqueue(new TextEncoder().encode(head)) });
+    fetchMock.mockResolvedValue(new Response(body, { status: 402 }));
+    const hung = new Promise((resolve) => setTimeout(() => resolve("hung"), 2_000));
+    expect(await Promise.race([linkSubscription(TOKEN), hung])).toEqual({ ok: false, code: "free_plan_not_activated", message: FREE_PLAN_NOT_ACTIVATED_TEXT });
+    expect(store.size).toBe(0);
+  });
+
   it("treats a 403 that is not the portal's own envelope as no answer, not a refusal", async () => {
     fetchMock.mockResolvedValue(new Response("<html>captive portal</html>", { status: 403 }));
     expect(await linkSubscription(TOKEN)).toEqual({ ok: true, plan: null });

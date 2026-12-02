@@ -663,7 +663,9 @@ function isSubscriptionRefusal(raw: string): boolean {
  * again does not fix it, so it is never a sign-in failure.
  */
 function isFreePlanNotActivated(raw: string): boolean {
-  return /\bfree[ _]plan[ _]not[ _]activated\b/i.test(raw);
+  // OpenClaw's history escapes the provider's underscores; read them as written.
+  const evidence = raw.replace(/\\(.)/g, "$1");
+  return /\bfree[ _]plan[ _]not[ _]activated\b/i.test(evidence);
 }
 
 /** Why a ClawBox AI turn could not use this box's ClawBox AI sign-in. */

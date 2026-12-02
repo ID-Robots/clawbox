@@ -109,6 +109,8 @@ describe("a ClawBox AI turn the box's sign-in cannot serve", () => {
       ['402 "Free plan not activated: add a card in the portal"', { provider: "deepseek", reason: "billing" }],
       // The body as the Hermes adapter relays it, with no context at all.
       [`Error code: 403 - ${body}`, undefined],
+      // The code alone, underscores escaped as OpenClaw's history writes them.
+      ['HTTP 403: {"code":"free\\_plan\\_not\\_activated"}', undefined],
     ] as const) {
       expect(describeChatFailure(raw, context)).toBe(line);
       expect(chatFailureNote(raw, context)).toEqual({ text: line });

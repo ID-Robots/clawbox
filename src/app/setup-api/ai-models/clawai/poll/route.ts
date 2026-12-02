@@ -353,7 +353,7 @@ export async function POST(request: Request) {
       ? FREE_PLAN_NOT_ACTIVATED_TEXT
       : errBody.sentence.trim().toLowerCase() === terminal.code ? terminal.message : null;
     if (message) {
-      await writeClawAiSession({ ...session, status: "error", error: message });
+      await writeClawAiSessionIfCurrent(session, { ...session, status: "error", error: message });
       return NextResponse.json({ status: "error", error: message }, { status: terminal.httpStatus });
     }
     return NextResponse.json({ status: "pending" });
