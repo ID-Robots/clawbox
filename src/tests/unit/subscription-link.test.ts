@@ -40,6 +40,7 @@ import {
   refreshSubscriptionLink,
   unlinkSubscription,
 } from "@/lib/subscription-link";
+import { FREE_PLAN_NOT_ACTIVATED_TEXT } from "@/lib/max-subscription";
 
 // Placeholders in the portal's format — never a real credential.
 const TOKEN = "claw_0123456789abcdef0123456789abcdef";
@@ -145,6 +146,15 @@ describe("linkSubscription", () => {
     const outcome = await linkSubscription(TOKEN);
     expect(outcome).toMatchObject({ ok: false, code: "token_rejected" });
     expect(store.size).toBe(0);
+  });
+
+  it("says a Free account needs a verified card when the portal refuses it at the lookup, and writes nothing", async () => {
+    for (const status of [402, 403]) {
+      _resetSubscriptionLinkForTests();
+      fetchMock.mockResolvedValue(deviceInfo({ valid: false, error: "Free plan not activated: add a card in the portal", code: "free_plan_not_activated" }, status));
+      expect(await linkSubscription(TOKEN)).toEqual({ ok: false, code: "free_plan_not_activated", message: FREE_PLAN_NOT_ACTIVATED_TEXT });
+      expect(store.size).toBe(0);
+    }
   });
 
   it("treats a 403 that is not the portal's own envelope as no answer, not a refusal", async () => {

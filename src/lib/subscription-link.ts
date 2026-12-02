@@ -11,6 +11,7 @@ import {
   type DeviceInfoResponse,
 } from "@/lib/clawbox-ai-portal-tier";
 import { isClawboxAiToken } from "@/lib/clawai-token";
+import { FREE_PLAN_NOT_ACTIVATED_TEXT } from "@/lib/max-subscription";
 
 /**
  * A ClawBox subscription LINKED to this box for its plan alone (TASK-2501).
@@ -85,6 +86,8 @@ export type SubscriptionLinkLookup =
       source: "unreachable";
       /** The PORTAL refused the token (its own `invalid_token` envelope), as opposed to not answering. */
       rejected: boolean;
+      /** The portal refused a Free account with no verified card (`free_plan_not_activated`, TASK-3020). */
+      freePlanNotActivated?: true;
     };
 
 /** One remembered answer, keyed by the token it was about. */
@@ -139,7 +142,10 @@ export async function lookupLinkedPlan(
         const body = await res.json() as DeviceInfoResponse;
         lookup = { source: "portal", plan: mapPortalPlanVerdict(body ?? {}) };
       } else {
-        lookup = { source: "unreachable", rejected: await portalRefusedTheToken(res) };
+        // Read beside the token check, which consumes `res` (TASK-3020).
+        const card = namesFreePlanNotActivated(res.status === 402 || res.status === 403 ? res.clone() : null);
+        const rejected = await portalRefusedTheToken(res);
+        lookup = { source: "unreachable", rejected, ...((await card) ? { freePlanNotActivated: true as const } : {}) };
       }
     } catch {
       lookup = { source: "unreachable", rejected: false };
@@ -155,6 +161,28 @@ export async function lookupLinkedPlan(
   } finally {
     if (inFlight?.promise === promise) inFlight = null;
   }
+}
+
+/**
+ * Does a refusal name the portal's Free-plan card check — its
+ * `free_plan_not_activated` code or its own "Free plan not activated" words?
+ * Read bounded, like the token check: a 403 can be a whole HTML page.
+ */
+async function namesFreePlanNotActivated(res: Response | null): Promise<boolean> {
+  const reader = res?.body?.getReader();
+  if (!reader) return false;
+  let text = "";
+  try {
+    while (text.length <= 4_096) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      text += Buffer.from(value).toString("utf8");
+    }
+  } catch {
+    // What arrived is all there is to read.
+  }
+  await reader.cancel().catch(() => {});
+  return /\bfree[ _]plan[ _]not[ _]activated\b/i.test(text);
 }
 
 /** The link as it sits in `data/config.json`. */
@@ -204,7 +232,7 @@ export type SubscriptionLinkOutcome =
   | { ok: true; plan: ClawboxAiPlanTier | null }
   | {
       ok: false;
-      code: "invalid_token" | "token_rejected" | "superseded" | "store_failed";
+      code: "invalid_token" | "token_rejected" | "free_plan_not_activated" | "superseded" | "store_failed";
       message: string;
     };
 
@@ -237,6 +265,11 @@ export async function linkSubscription(token: string): Promise<SubscriptionLinkO
       code: "token_rejected",
       message: "The ClawBox portal refused the credential it just issued. Request a new code and try again.",
     };
+  }
+  // A Free account with no verified card: the same line the sign-in shows,
+  // which the paid gate renders with the portal link. Nothing is written.
+  if (lookup.source === "unreachable" && lookup.freePlanNotActivated) {
+    return { ok: false, code: "free_plan_not_activated", message: FREE_PLAN_NOT_ACTIVATED_TEXT };
   }
   // Another link or an unlink started while the portal answered: that one is
   // the owner's latest word, and this one must not land over it.
