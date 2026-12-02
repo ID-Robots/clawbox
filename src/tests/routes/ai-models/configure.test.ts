@@ -2183,8 +2183,17 @@ describe("POST /setup-api/ai-models/configure", () => {
       vi.mocked(runOpenclawConfigSet).mockRejectedValue(err);
       vi.mocked(runOpenclawConfigSetBatch).mockRejectedValue(err);
     }
+    /** The portal answers for the token (its plan lookup), as it does right after issuing it. */
+    async function portalAnswers() {
+      (await import("@/lib/clawbox-ai-portal-tier"))._resetPortalTierCache();
+      vi.stubGlobal("fetch", vi.fn(async (input: string | URL) =>
+        String(input).includes("/api/clawbox-ai/device-info")
+          ? new Response(JSON.stringify({ tier: "max" }), { status: 200 })
+          : Promise.reject(new Error("network disabled in tests"))));
+    }
 
     it("says the device login was not saved, with a reference, never the raw error", async () => {
+      await portalAnswers();
       failTheSave(Object.assign(new Error(RAW), { code: "EACCES" }));
       const errors = vi.spyOn(console, "error").mockImplementation(() => {});
 
@@ -2210,6 +2219,7 @@ describe("POST /setup-api/ai-models/configure", () => {
       ["an overlong name", Object.assign(new Error(RAW), { name: "E".repeat(60) }), "CLAWAI-SAVE-Unknown"],
       ["a thrown string", RAW, "CLAWAI-SAVE-Unknown"],
     ])("keeps the reference to bare identifiers for %s", async (_label, err, reference) => {
+      await portalAnswers();
       failTheSave(err);
       vi.spyOn(console, "error").mockImplementation(() => {});
 
@@ -2217,6 +2227,18 @@ describe("POST /setup-api/ai-models/configure", () => {
 
       expect(body.error).toBe(`${NOT_SAVED} ${reference}.`);
       expect(JSON.stringify(body)).not.toContain("/opt/");
+      vi.mocked(console.error).mockRestore();
+    });
+
+    it("makes no claim about the token when the portal did not answer for it", async () => {
+      (await import("@/lib/clawbox-ai-portal-tier"))._resetPortalTierCache();
+      failTheSave(Object.assign(new Error(RAW), { code: "EACCES" }));
+      vi.spyOn(console, "error").mockImplementation(() => {});
+
+      const body = await (await configurePost(jsonRequest(DEVICE_LOGIN))).json();
+
+      expect(body.error).toBe("This box could not save the ClawBox AI sign-in. "
+        + "Try again; if it keeps failing, contact support with reference CLAWAI-SAVE-Error-EACCES.");
       vi.mocked(console.error).mockRestore();
     });
 
