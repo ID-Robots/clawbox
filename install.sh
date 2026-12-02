@@ -11976,7 +11976,12 @@ step_systemd_services() {
     [[ "$svc" == "clawbox-ap-watchdog.service" ]] && continue
     [[ "$svc" == "clawbox-codex-auth-sync.service" ]] && continue
     [[ "$svc" == "clawbox-gateway-watchdog.service" ]] && continue
-    systemctl enable "$svc"
+    # --no-reload: `systemctl enable` reloads systemd after EVERY unit unless
+    # told not to, and each reload costs ~0.5 s on a Jetson — measured, 15 of
+    # them were 8 s of this step, which an update runs twice. The units were
+    # loaded by the daemon-reload above, enabling only adds the [Install]
+    # links, and the `enable --now` just below reloads once more to read them.
+    systemctl enable --no-reload "$svc"
   done
   # Start the heartbeat timer immediately so the portal sees the device
   # transition to Online without waiting for the next reboot.
