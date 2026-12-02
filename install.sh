@@ -9338,9 +9338,28 @@ openclaw_reasoning_stream_patch() {
   return 0
 }
 
+# OpenClaw 2026.11.12 caches a busy session's transcript tail in the Gateway, so a
+# row another process commits into that chat makes the next message's write take a
+# seq that is already used (TASK-2976): the message fails, and on a photo or voice
+# note no retry can recover it. The script makes the Gateway re-read the chat and
+# write that message once more, as the user who owns the core, and says what it did.
+# Only on the versions it was verified on; it writes nothing when the code it
+# expects is not there. Never fatal, like the patch above.
+openclaw_transcript_seq_patch() {
+  local script="$PROJECT_DIR/scripts/openclaw-transcript-seq-patch.mjs"
+  if [ ! -f "$script" ]; then
+    echo "  WARNING: transcript seq patch not applied: $script not found; a message right after another process wrote into its chat can fail"
+    return 0
+  fi
+  as_clawbox node "$script" "${GATEWAY_DIST%/dist}" \
+    || echo "  WARNING: transcript seq patch not applied; a message right after another process wrote into its chat can fail"
+  return 0
+}
+
 step_openclaw_patch() {
   is_hermes_edition && return 0
   openclaw_reasoning_stream_patch
+  openclaw_transcript_seq_patch
   # OpenClaw 2 rewrote the connect handler this step used to sed: the scope
   # regex now matches sites where the injected identifiers do not exist (a
   # broken bundle), and the device-identity bypass it papered over is retired

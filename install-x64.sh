@@ -784,6 +784,16 @@ step_openclaw_patch() {
     echo "  WARNING: reasoning stream patch not applied: $stream_patch not found; answers of reasoning models reach the chat in one piece"
   fi
 
+  # A message right after another process wrote into its chat (TASK-2976): see
+  # openclaw_transcript_seq_patch in install.sh. Never fatal.
+  local seq_patch="$PROJECT_DIR/scripts/openclaw-transcript-seq-patch.mjs"
+  if [ -f "$seq_patch" ]; then
+    as_user_runtime node "$seq_patch" "${GATEWAY_DIST%/dist}" \
+      || echo "  WARNING: transcript seq patch not applied; a message right after another process wrote into its chat can fail"
+  else
+    echo "  WARNING: transcript seq patch not applied: $seq_patch not found; a message right after another process wrote into its chat can fail"
+  fi
+
   if openclaw_is_v2; then
     echo "  Gateway patches: not needed on OpenClaw 2 (device identity is client-side)"
     return 0
