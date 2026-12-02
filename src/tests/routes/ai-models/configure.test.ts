@@ -1784,7 +1784,8 @@ describe("POST /setup-api/ai-models/configure", () => {
     // through a different path from a WRITE, so an unpinned pair COULD have
     // addressed two stores. Measured, on every box where a save can succeed,
     // it does not — and where the two would diverge (several agents declared)
-    // the write refuses loudly rather than picking one.
+    // the core refuses an unpinned write, so the route names ONE agent for all
+    // three there (TASK-2983, "on a box with several OpenClaw agents" below).
     mockGetAll.mockResolvedValue({ openai_auth_order_written: true } as never);
     mockReadOpenClawConfig.mockResolvedValue({
       auth: { profiles: { "openai:default": { provider: "openai", mode: "api_key" } } },

@@ -867,8 +867,10 @@ async function applyOpenAiAuthOrder(
   );
   const shouldSet = order.length > 1;
   if (!shouldSet && !clawboxWroteOrder) return undefined;
-  // The same agent as the paste (named only when several are configured).
-  const agent = await openclawSkillsAgentArgs();
+  // The same agent as the paste (named only when several are configured). The
+  // order is best effort (a failure is a warning), so a roster that cannot be
+  // read must not fail the save here either.
+  const agent = await openclawSkillsAgentArgs().catch((): string[] => []);
   const args = shouldSet
     ? ["models", "auth", "order", "set", "--provider", CHATGPT_PROVIDER, ...order, ...agent]
     : ["models", "auth", "order", "clear", "--provider", CHATGPT_PROVIDER, ...agent];
