@@ -21,7 +21,7 @@ import type { OllamaCallbacks } from "@/hooks/useOllamaModels";
 import { useLlamaCppModels } from "@/hooks/useLlamaCppModels";
 import type { LlamaCppCallbacks } from "@/hooks/useLlamaCppModels";
 import { useT } from "@/lib/i18n";
-import { PORTAL_LOGIN_URL } from "@/lib/max-subscription";
+import { FREE_PLAN_NOT_ACTIVATED_KEY, FREE_PLAN_NOT_ACTIVATED_TEXT, PORTAL_DASHBOARD_URL, PORTAL_LOGIN_URL } from "@/lib/max-subscription";
 import {
   extractProviderModelId,
   isCatalogProvider,
@@ -2764,7 +2764,7 @@ export default function AIModelsStep({
 
         {status && (
           <div ref={statusRef}>
-            <StatusMessage type={status.type} message={status.message} />
+            <StatusMessage type={status.type} message={status.message === FREE_PLAN_NOT_ACTIVATED_TEXT ? <>{t(FREE_PLAN_NOT_ACTIVATED_KEY)} <a href={PORTAL_DASHBOARD_URL} target="_blank" rel="noopener noreferrer" className="underline">{PORTAL_DASHBOARD_URL}</a></> : status.message} />
           </div>
         )}
 

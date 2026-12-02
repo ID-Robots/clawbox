@@ -22,6 +22,7 @@ import {
   type ProviderSignInEnd,
 } from "@/lib/provider-auth-tasks";
 import { isSameOriginRequest } from "@/lib/same-origin";
+import { FREE_PLAN_NOT_ACTIVATED_TEXT } from "@/lib/max-subscription";
 
 export const dynamic = "force-dynamic";
 
@@ -345,10 +346,15 @@ export async function POST(request: Request) {
   // instead of stalling on the device-code page.
   const terminal = TERMINAL_PORTAL_ERRORS.find((e) => e.httpStatus === upstreamRes.status);
   if (terminal) {
-    const errCode = (await readErrorBody(upstreamRes)).sentence.trim().toLowerCase();
-    if (errCode === terminal.code) {
-      await writeClawAiSession({ ...session, status: "error", error: terminal.message });
-      return NextResponse.json({ status: "error", error: terminal.message }, { status: terminal.httpStatus });
+    const errBody = await readErrorBody(upstreamRes);
+    // A Free account with no verified card is named by the body's `code` on
+    // either status (TASK-3020).
+    const message = /"code"\s*:\s*"free_plan_not_activated"/.test(errBody.raw)
+      ? FREE_PLAN_NOT_ACTIVATED_TEXT
+      : errBody.sentence.trim().toLowerCase() === terminal.code ? terminal.message : null;
+    if (message) {
+      await writeClawAiSessionIfCurrent(session, { ...session, status: "error", error: message });
+      return NextResponse.json({ status: "error", error: message }, { status: terminal.httpStatus });
     }
     return NextResponse.json({ status: "pending" });
   }

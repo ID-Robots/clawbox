@@ -2887,6 +2887,7 @@ const table: Record<string, string> = {
   "paidGate.codingAgentDescription": "编码助手会在这台 ClawBox 上承担整项任务——编写文件、运行测试并汇报结果。Pro 和 Max 计划可用。",
   "paidGate.featureCodingAgent": "编码助手",
   "paidGate.featureMemoryShard": "Memory Shard",
+  "paidGate.freePlanNeedsCard": "免费版 ClawBox AI 需要在你的 ClawBox 门户中添加一张已验证的支付卡。不会收取任何费用。",
   "paidGate.loading": "正在检查你的计划…",
   "paidGate.memoryShardDescription": "Memory Shard 会为你选择的文件夹建立索引，让助手能够搜索你自己的文档。Pro 和 Max 计划可用。",
   "paidGate.requiresPlan": "需要 Pro 或 Max 计划",
