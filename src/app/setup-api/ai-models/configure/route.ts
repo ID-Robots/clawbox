@@ -5344,8 +5344,10 @@ async function configureModel(request: Request, gateway: GatewayTracker): Promis
     } else if (isLocalRequest) {
       message = "Couldn't set up the on-device model. Please try again.";
     } else if (untypedClawaiCredential) {
-      // Nothing the owner typed can be wrong here, so "check your credentials"
-      // would send them back to a sign-in that is fine. Support gets a
+      // Nothing the owner typed can be wrong here, and a token the portal
+      // refuses was answered `clawai_token_rejected` above, before any write —
+      // so "check your credentials" would send them back to a sign-in that is
+      // fine. Support gets a
       // reference instead: the error's class and code, each kept only when it
       // is a bare identifier — never its message, which can carry paths and CLI
       // output. Logged as well, so the reference leads to the error line above.

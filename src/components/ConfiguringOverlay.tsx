@@ -88,10 +88,11 @@ export function ConfiguringOverlay({
   // The panels light rows by timer. Over a sign-in task that reads as progress
   // the box never made: "Restarting gateway" done and "Warming up" running
   // while the task was still saving, and then failed there. So a task's rows
-  // stop at the step it has reached — before its first read, at the save.
+  // stop at the step it has reached — and at the first row until it has
+  // reached one (not read yet, or queued).
   const task = useBackgroundTask(taskId ?? null);
   const reached = task?.steps.filter((step) => step.state !== "pending").at(-1)?.id;
-  const shownPhase = taskId ? Math.min(phase, SIGN_IN_STEP_ROWS[reached ?? ""] ?? 1) : phase;
+  const shownPhase = taskId ? Math.min(phase, SIGN_IN_STEP_ROWS[reached ?? ""] ?? 0) : phase;
 
   const overlayRef = useRef<HTMLDivElement>(null);
 
