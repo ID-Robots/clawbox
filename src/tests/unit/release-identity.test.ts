@@ -136,8 +136,11 @@ describe("the release-facing documents follow the release", () => {
   });
 
   it("the docs page the card links to leads with this release", () => {
-    const firstRelease = /^## (ClawBox .+)$/m.exec(read("docs-site/whats-new.mdx"))?.[1];
-    expect(firstRelease).toBe(`ClawBox ${WHATS_NEW_RELEASE}`);
+    // A patch release (4.4.1) leads with a section of its own, above its line's (4.4).
+    const releases = [...read("docs-site/whats-new.mdx").matchAll(/^## (ClawBox .+)$/gm)].map((m) => m[1]);
+    const isPatch = PACKAGE_VERSION !== `${WHATS_NEW_RELEASE}.0`;
+    expect(releases[0]).toBe(isPatch ? `ClawBox ${PACKAGE_VERSION}` : `ClawBox ${WHATS_NEW_RELEASE}`);
+    expect(releases).toContain(`ClawBox ${WHATS_NEW_RELEASE}`);
   });
 
   it("the previous release's notes still describe the previous release", () => {
