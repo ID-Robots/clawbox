@@ -4,10 +4,13 @@ import { memo, useCallback, useEffect, useRef, useState, useSyncExternalStore } 
 import { TOAST_EVENT } from "@/components/ToastHost";
 import { captureScreen, currentCaptureScale } from "@/components/screenshot/capture";
 import { CaptureError, IGNORE_ATTRIBUTE } from "@/components/screenshot/dom-capture";
+import { useRecordingClock } from "@/components/screenshot/recording-clock";
+import { recordingNoticeText } from "@/components/screenshot/recording-notice";
 import { bitmapToBlob } from "@/components/screenshot/render";
 import { useT } from "@/lib/i18n";
 import { canCopyImages, copyPngToClipboard } from "@/lib/screenshot/clipboard";
 import { type Point, type Rect, clampRect, formatSize, isUsableRegion, rectFromPoints } from "@/lib/screenshot/geometry";
+import { IDLE_RECORDER, recorderSnapshot, stopScreenRecording, subscribeRecorder } from "@/lib/screenshot/recorder";
 import {
   type CaptureRequest,
   type OverlayOwner,
@@ -39,6 +42,11 @@ import { DESKTOP_LAYERS } from "@/lib/window-snap";
  * Everything this component draws carries `data-screenshot-ignore`, which the
  * built-in renderer skips, and is unmounted before the picture is taken, which
  * is what keeps it out of the browser's own capture.
+ *
+ * It also carries the screen recorder's indicator (TASK-2995): while a
+ * recording runs — started in the Screenshot window, kept in
+ * src/lib/screenshot/recorder.ts — the desktop shows its timer and Stop here,
+ * with the window closed or hidden too, and how the recording ended as a toast.
  */
 
 type Phase =
@@ -70,6 +78,57 @@ function windowRectAt(x: number, y: number): Rect | null {
     return isUsableRegion(rect) ? rect : null;
   }
   return null;
+}
+
+/**
+ * The recording indicator: a red dot, the time and Stop — "Saving…" once
+ * stopped, until the box has the file. Hidden during a screenshot's own
+ * selection, countdown and capture, so it is never in the picture.
+ */
+function RecordingIndicator() {
+  const { t } = useT();
+  const recorder = useSyncExternalStore(subscribeRecorder, recorderSnapshot, () => IDLE_RECORDER);
+  const recording = recorder.phase === "recording";
+  const clock = useRecordingClock(recording ? recorder.startedAt : null);
+  if (!recording && recorder.phase !== "saving") return null;
+  return (
+    <div
+      {...IGNORE}
+      className="fixed left-1/2 top-2 flex -translate-x-1/2 items-center gap-2 rounded-full border border-white/15 bg-[var(--bg-elevated)] py-1 pl-3 pr-1 text-sm text-white shadow-lg"
+      style={{ zIndex: OVERLAY_Z }}
+      role="status"
+      data-testid="recording-indicator"
+    >
+      {recording ? (
+        <>
+          {/* A still dot: a free-running animation would keep Chrome drawing frames for the whole recording. */}
+          <span className="h-2.5 w-2.5 shrink-0 rounded-full bg-red-500" aria-hidden />
+          <span className="font-medium tabular-nums" role="timer" aria-label={t("screenshot.recordIndicator", { time: clock })}>
+            {clock}
+          </span>
+          {recorder.microphone && (
+            <span className="material-symbols-rounded text-white/80" style={{ fontSize: 16 }} title={t("screenshot.microphone")} aria-hidden>
+              mic
+            </span>
+          )}
+          <button
+            type="button"
+            onClick={stopScreenRecording}
+            className="flex cursor-pointer items-center gap-1 rounded-full bg-red-600 px-3 py-1 text-xs font-semibold text-white hover:bg-red-500"
+            data-testid="recording-indicator-stop"
+          >
+            <span className="material-symbols-rounded" style={{ fontSize: 16 }} aria-hidden>stop</span>
+            {t("screenshot.recordStopShort")}
+          </button>
+        </>
+      ) : (
+        <span className="flex items-center gap-2 py-1 pr-2">
+          <span className="material-symbols-rounded motion-safe:animate-spin" style={{ fontSize: 16 }} aria-hidden>progress_activity</span>
+          {t("screenshot.recordSaving")}
+        </span>
+      )}
+    </div>
+  );
 }
 
 /** Two frames: one for React to take the overlay off the page, one for the browser to paint without it. */
@@ -296,6 +355,17 @@ function ScreenshotOverlay({ owner = "desktop" }: { owner?: OverlayOwner }) {
     };
   }, [active, begin, cancel]);
 
+  // How a recording ended — kept, stopped by a limit, failed — as a toast:
+  // the owner may have stopped it from the indicator with the window closed.
+  // Once per ending, and never for one that ended before this overlay was up.
+  const recorderNotice = useSyncExternalStore(subscribeRecorder, () => recorderSnapshot().notice, () => null);
+  const toastedNotice = useRef(recorderNotice?.id ?? 0);
+  useEffect(() => {
+    if (!active || recorderNotice?.kind !== "ended" || recorderNotice.id <= toastedNotice.current) return;
+    toastedNotice.current = recorderNotice.id;
+    window.dispatchEvent(new CustomEvent(TOAST_EVENT, { detail: { message: recordingNoticeText(recorderNotice, tRef.current) } }));
+  }, [active, recorderNotice]);
+
   // The countdown: one tick a second, then the picture.
   useEffect(() => {
     if (phase.name !== "countdown") return;
@@ -310,7 +380,8 @@ function ScreenshotOverlay({ owner = "desktop" }: { owner?: OverlayOwner }) {
     return () => clearTimeout(timer);
   }, [phase, setPhase, shoot]);
 
-  if (!active || phase.name === "idle") return null;
+  if (!active) return null;
+  if (phase.name === "idle") return <RecordingIndicator />;
 
   if (phase.name === "capturing") {
     // Nothing on screen while the page is being read. Once it has been, the

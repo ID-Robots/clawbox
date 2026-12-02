@@ -256,6 +256,13 @@ describe("an organisation box narrows a user to Chat, Files and their own Settin
     ["box state", "GET", "/setup-api/background-jobs"],
     ["box state", "GET", "/setup-api/whats-new"],
     ["box state", "GET", "/setup-api/screenshots"],
+    // The screen recorder (TASK-2995): the owner's Recordings folder.
+    ["box state", "GET", "/setup-api/screenshots/recordings"],
+    ["box state", "POST", "/setup-api/screenshots/recordings"],
+    ["box state", "DELETE", "/setup-api/screenshots/recordings"],
+    ["box state", "POST", "/setup-api/screenshots/recordings/upload"],
+    ["box state", "POST", "/setup-api/screenshots/recordings/finish"],
+    ["box state", "GET", "/setup-api/screenshots/recordings/file"],
     // Nothing is shared with them: the Control UI's token page and trees.
     ["gateway", "GET", "/setup-api/gateway"],
     ["gateway", "GET", "/api/sessions"],
