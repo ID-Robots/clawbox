@@ -39,7 +39,7 @@ const NO_USERS: ReadonlyMap<string, string> = new Map();
 const SESSION_COOKIE_RE = /(?:^|;\s*)clawbox_session=([^;]+)/;
 
 /** The verified claims of the request's session cookie, or null. Never throws. */
-async function cookieClaims(request: Request): Promise<Record<string, unknown> | null> {
+export async function cookieClaims(request: Request): Promise<Record<string, unknown> | null> {
   const match = SESSION_COOKIE_RE.exec(request.headers.get("cookie") ?? "");
   if (!match) return null;
 

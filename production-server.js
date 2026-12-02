@@ -100,14 +100,17 @@ function terminalHeadersFor(gate, identity) {
 // A project's own server under /apps/<id>/ (src/lib/app-proxy.ts): the
 // port and the project folder are in the app's data/webapps/<id>/meta.json,
 // written when the app was registered. Mirrored here in CJS because
-// upgrades never reach Next.js. No auth, like the middleware's rule for the
-// app's own requests: the document that opens the socket has an opaque
-// origin and carries no cookie — which is why, exactly as the proxy does,
-// the port's LISTENER must be the project's own (a process of this user
-// running from inside the project folder) before anything is forwarded.
-// The check itself lives in scripts/app-port.js, shared with the public app
-// links (scripts/public-app-links.js).
+// upgrades never reach Next.js. The document that opens the socket has an
+// opaque origin and carries no cookie, so the socket is admitted on the app
+// token in its path (`/apps/<id>/~s/<token>/…`, scripts/app-proxy-token.js)
+// — stripped before the app sees the request — or on a session cookie, the
+// middleware's rule for the app's other requests (src/proxy.ts, step 2b).
+// And, exactly as the proxy does, the port's LISTENER must be the project's
+// own (a process of this user running from inside the project folder) before
+// anything is forwarded. The check itself lives in scripts/app-port.js,
+// shared with the public app links (scripts/public-app-links.js).
 const { resolveRegisteredApp } = require("./scripts/app-port.js");
+const { splitAppTokenPath, verifyAppToken } = require("./scripts/app-proxy-token.js");
 function resolveAppPort(reqUrl) {
   const m = /^\/apps\/([^/?]+)/.exec(reqUrl);
   if (!m) return null;
@@ -119,8 +122,13 @@ function resolveUpgradeTarget(reqUrl) {
   const app = resolveAppPort(path);
   if (app) {
     const prefix = `/apps/${app.id}`;
-    const stripped = reqUrl.slice(prefix.length);
-    return { targetPort: app.port, url: app.strip ? (!stripped || stripped.startsWith("?") ? `/${stripped}` : stripped) : reqUrl, requireAuth: false };
+    const tokenPath = splitAppTokenPath(path);
+    const appToken = tokenPath && tokenPath.id === app.id ? tokenPath.token : null;
+    // The token segment never reaches the app: it sees its own base path.
+    const query = reqUrl.slice(path.length);
+    const untokened = appToken !== null ? `${prefix}${tokenPath.rest}${query}` : reqUrl;
+    const stripped = untokened.slice(prefix.length);
+    return { targetPort: app.port, url: app.strip ? (!stripped || stripped.startsWith("?") ? `/${stripped}` : stripped) : untokened, requireAuth: false, appId: app.id, appToken };
   }
   for (const r of UPGRADE_ROUTES) {
     if (path === r.prefix || path.startsWith(r.prefix + "/")) {
@@ -211,16 +219,29 @@ function upgradeSession(cookieHeader) {
  * null on an ungated route), or `{ ok: false, status }` to refuse it.
  */
 function authorizeUpgrade(gate, req) {
-  if (!gate.requireAuth) {
-    // A project's own app (/apps/<id>) is answered without a session: its
-    // sandboxed document carries no cookie. One that DOES carry a member of
-    // staff's cookie on an organisation box is refused — their apps are three.
-    if (req.headers.cookie && readSessionConfig().orgMode) {
+  if (gate.appId) {
+    // A project's own app (/apps/<id>): its sandboxed document carries no
+    // cookie, so its socket brings the app token instead. One that carries a
+    // member of staff's cookie on an organisation box is refused — their
+    // apps are three. Nothing else is let through: no token and no session
+    // is a 401, from loopback and the tunnel alike.
+    const { gen, users, orgMode } = readSessionConfig();
+    if (req.headers.cookie && orgMode) {
       const who = upgradeSession(req.headers.cookie);
       if (who && !who.isOwner) return { ok: false, status: 403 };
     }
+    const who = (gate.appToken && verifyAppToken(gate.appToken, {
+      secret: process.env.SESSION_SECRET,
+      appId: gate.appId,
+      sessionGen: gen,
+      owner: ownerUsername(),
+      users,
+    })) || upgradeSession(req.headers.cookie);
+    if (!who) return { ok: false, status: 401 };
+    if (!who.isOwner && orgMode) return { ok: false, status: 403 };
     return { ok: true, identity: null };
   }
+  if (!gate.requireAuth) return { ok: true, identity: null };
   const identity = upgradeSession(req.headers.cookie);
   if (!identity) return { ok: false, status: 401 };
   if (gate.ownerOnly && !identity.isOwner) return { ok: false, status: 403 };

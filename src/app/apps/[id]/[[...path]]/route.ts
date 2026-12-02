@@ -11,13 +11,20 @@ import {
   isDocumentRequest,
   isNextRouterPreflight,
   isNextRouterRequest,
+  isAppRewritableType,
   mergeExposedHeaders,
   resolveAppProxyTarget,
+  rewriteAppBase,
+  rewriteAppBaseStream,
   type AppProxyResolution,
 } from "@/lib/app-proxy";
 import { appStartFailureHtml, appStartFailureText, readAppStartFailure } from "@/lib/app-start-failure";
-import { hasOwnerSession } from "@/lib/owner-session";
+import { cookieClaims, hasOwnerSession, personSession } from "@/lib/owner-session";
 import { APP_PROXY_NEXT_URL_HEADER } from "@/lib/app-window";
+import { getSessionGeneration, getSessionSigningSecret, getSystemUsername } from "@/lib/auth";
+import { get as configGet } from "@/lib/config-store";
+import { USERS_CONFIG_KEY, parseUserRegistry, registryVersions } from "@/lib/session-identity";
+import { APP_TOKEN_MARK, mintAppToken, splitAppTokenPath, verifyAppToken } from "../../../../../scripts/app-proxy-token.js";
 
 export const dynamic = "force-dynamic";
 
@@ -59,8 +66,8 @@ function plain(text: string, status: number): NextResponse {
 /**
  * A window loading the app's page — a document the middleware let through
  * only with a session (the caller checks it is the OWNER's) — as opposed to
- * one of the app's own fetches, which reach this route with no session at all
- * (src/proxy.ts, step 2b): those, and anything from the sandbox's opaque
+ * one of the app's own fetches, which reach this route with the app token and
+ * no session (src/proxy.ts, step 2b): those, and anything from the sandbox's opaque
  * origin, never get the page, whose lines are the app's own output.
  */
 function ownerWindow(request: NextRequest): boolean {
@@ -97,15 +104,57 @@ async function unreachable(request: NextRequest, id: string, resolved: Exclude<A
   return plain(resolved.detail, resolved.reason === "unregistered" ? 404 : 502);
 }
 
+/** The app token in this request's path, when it is a valid one for app `id` (scripts/app-proxy-token.js). */
+async function validAppToken(token: string, id: string): Promise<boolean> {
+  const owner = getSystemUsername();
+  return verifyAppToken(token, {
+    secret: await getSessionSigningSecret(),
+    appId: id,
+    sessionGen: await getSessionGeneration(),
+    owner,
+    users: registryVersions(parseUserRegistry(await configGet(USERS_CONFIG_KEY), owner)),
+  }) !== null;
+}
+
+/**
+ * A signed-in person's window opening the app (the desktop's navigation,
+ * which carries the cookie): sent on to the same address under a fresh app
+ * token, which is what the window's own requests will carry. Null for
+ * anything else.
+ */
+async function sendToTokenedWindow(request: NextRequest, id: string, rest: string): Promise<Response | null> {
+  if (!ownerWindow(request) || !(await personSession(request))) return null;
+  const claims = await cookieClaims(request);
+  if (!claims) return null;
+  const token = mintAppToken({ secret: await getSessionSigningSecret(), appId: id, sessionGen: await getSessionGeneration(), claims });
+  return new NextResponse(null, {
+    status: 302,
+    headers: {
+      location: `/apps/${id}/${APP_TOKEN_MARK}/${token}${rest || "/"}${request.nextUrl.search}`,
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "content-security-policy": APP_PROXY_CSP,
+    },
+  });
+}
+
 async function proxy(request: NextRequest, params: Promise<{ id: string; path?: string[] }>): Promise<Response> {
   const { id } = await params;
+  const incoming = request.nextUrl;
+  const prefix = `/apps/${id}`;
+  // The app token, when the path carries one: checked, and never forwarded.
+  const tokenPath = splitAppTokenPath(incoming.pathname);
+  const appPath = tokenPath && tokenPath.id === id ? `${prefix}${tokenPath.rest}` : incoming.pathname;
+  const token = tokenPath && tokenPath.id === id && (await validAppToken(tokenPath.token, id)) ? tokenPath.token : null;
+  if (!token) {
+    const reopened = await sendToTokenedWindow(request, id, appPath.slice(prefix.length));
+    if (reopened) return reopened;
+  }
   const resolved = await resolveAppProxyTarget(id);
   if (!resolved.ok) return unreachable(request, id, resolved);
   const { target } = resolved;
-  const incoming = request.nextUrl;
-  const prefix = `/apps/${id}`;
-  const rest = incoming.pathname.slice(prefix.length) || "/";
-  const upstreamPath = target.stripBasePath ? rest : incoming.pathname;
+  const rest = appPath.slice(prefix.length) || "/";
+  const upstreamPath = target.stripBasePath ? rest : appPath;
   const url = `http://127.0.0.1:${target.port}${upstreamPath}${incoming.search}`;
   const apiPath = isAppApiPath(rest);
   const routerFetch = isNextRouterRequest(request.headers);
@@ -186,6 +235,10 @@ async function proxy(request: NextRequest, params: Promise<{ id: string; path?: 
 
   const upstreamEncoding = (upstream.headers.get("content-encoding") ?? "").trim().toLowerCase();
   const bodyWasDecoded = upstreamEncoding !== "" && upstreamEncoding.split(",").every((part) => DECODED_BY_FETCH.has(part.trim()));
+  // A window's answer keeps it under its token (see rewriteAppBase): the
+  // app's own `/apps/<id>` references in a text body, never in a byte range
+  // or in bytes still encoded.
+  const rewrite = token !== null && upstream.status !== 206 && (upstreamEncoding === "" || bodyWasDecoded) && isAppRewritableType(upstream.headers.get("content-type"));
   const out = new Headers();
   upstream.headers.forEach((value, key) => {
     if (HOP_BY_HOP.has(key)) return;
@@ -203,7 +256,8 @@ async function proxy(request: NextRequest, params: Promise<{ id: string; path?: 
     // upstream's, the length is still true, and dropping it would take the
     // total off a download's progress bar for nothing.
     if (bodyWasDecoded && (key === "content-encoding" || key === "content-length")) return;
-    out.append(key, value);
+    if (rewrite && key === "content-length") return;
+    out.append(key, token !== null ? rewriteAppBase(value, id, token) : value);
   });
   // The containment (see app-proxy.ts): an opaque origin for EVERY response
   // — a document whatever its declared type says, and it costs an asset
@@ -234,7 +288,8 @@ async function proxy(request: NextRequest, params: Promise<{ id: string; path?: 
   else if (routerFetch && allowOrigin) {
     out.set("access-control-expose-headers", exposeAllHeaders(out.get("access-control-expose-headers")));
   }
-  return new NextResponse(method === "HEAD" ? null : upstream.body, { status: upstream.status, statusText: upstream.statusText, headers: out });
+  const body = method === "HEAD" || !upstream.body ? null : rewrite && token !== null ? rewriteAppBaseStream(upstream.body, id, token) : upstream.body;
+  return new NextResponse(body, { status: upstream.status, statusText: upstream.statusText, headers: out });
 }
 
 type Ctx = { params: Promise<{ id: string; path?: string[] }> };

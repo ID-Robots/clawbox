@@ -18,8 +18,8 @@
  * A project's clawbox.json declares its `port` (src/lib/clawbox-manifest.ts);
  * `registerServerApp` copies it — with the project folder — into the app's
  * data/webapps/<id>/meta.json, and ONLY a registered app is proxied. The
- * manifest alone is not enough, because the proxy forwards unauthenticated
- * requests (see below) and a manifest is a file a run or an imported
+ * manifest alone is not enough, because the proxy forwards requests that
+ * carry no cookie (see below) and a manifest is a file a run or an imported
  * repository can write: one naming port 2375 would have put the Docker API
  * on the tunnel. So every registration and every proxied request checks
  * that the port's LISTENER is the project's own — a process of this user
@@ -39,11 +39,12 @@
  * allow-same-origin) on EVERY proxied response: the document gets an opaque
  * origin, its fetches carry no cookie, and the desktop's cookie is out of
  * its reach. Its own requests back to `/apps/<id>/…` — assets, its API —
- * are let through by the middleware WITHOUT a cookie for that reason (a
- * document navigation still needs one), which exposes the app's routes to
- * whoever has the address — the reason the listener check above exists.
- * A page the document navigates to ITSELF arrives without the cookie too;
- * the desktop opens it again with its own (src/lib/app-window.ts).
+ * carry the app token instead: the signed-in document is sent on to
+ * `/apps/<id>/~s/<token>/…` (scripts/app-proxy-token.js, rewriteAppBase
+ * below), and the middleware refuses an app request that brings neither the
+ * token nor a session. A page the document navigates to ITSELF carries the
+ * token too; one whose token has run out is opened again by the desktop with
+ * its cookie (src/lib/app-window.ts).
  *
  * THE BASE PATH
  *
@@ -192,12 +193,11 @@ export const APP_API_PREFLIGHT_MAX_AGE_S = 600;
  * the API grant (see appProxyAllowOrigin): a page's RSC payload carries what
  * its HTML carries, and any opaque origin that can reach the box — another
  * app's window, or a sandboxed frame some other site puts on screen — can
- * send these headers, read that payload and call a server action. Taken
- * anyway, because none of it is new to anyone but a browser: apps on the box
- * already reach each other's ports directly (one user runs them all), and a
- * request without a page's Accept header has always passed the middleware
- * without a session (step 2b), so through the tunnel the same payload is one
- * curl away. Without the grant a Next app's every <Link> is a full page load
+ * send these headers, read that payload and call a server action — given
+ * the window's app token, which only that window's own pages hold (step 2b
+ * of src/proxy.ts refuses the request without it). Taken anyway: apps on the
+ * box already reach each other's ports directly (one user runs them all).
+ * Without the grant a Next app's every <Link> is a full page load
  * and no server action can run in the window. A plain page load sends none
  * of these headers and its HTML stays unreadable as before.
  */
@@ -244,6 +244,76 @@ export function exposeAllHeaders(existing: string | null): string {
 export function appUpstreamOrigin(requestOrigin: string | null, headers: Headers, forwardedHost: string, protocol: string): string | null {
   if (requestOrigin !== "null" || !headers.has("next-action")) return requestOrigin;
   return `${protocol}://${forwardedHost}`;
+}
+
+// ── The owner's proof in a window's addresses ───────────────────────────────
+//
+// A window's document lives at `/apps/<id>/~s/<token>/…` (the app token,
+// scripts/app-proxy-token.js), and every request it makes must stay under
+// that path: the sandbox leaves it no cookie, and the middleware refuses an
+// app request that brings neither. Relative URLs resolve there by
+// themselves; an app built for its base path also writes `/apps/<id>/…`
+// absolutely (Next.js `basePath`, Vite `base`), and the proxy rewrites those
+// references in the app's text answers — HTML, scripts, styles, JSON, the
+// RSC payload — and its headers (`Location`, `Link`). The app never sees the
+// token: the proxy strips it on the way in.
+
+/** The text types a window's answer is rewritten in: UTF-8 (or unlabelled) text, scripts, JSON and XML. */
+export function isAppRewritableType(contentType: string | null): boolean {
+  if (!contentType) return false;
+  const [rawType, ...params] = contentType.split(";");
+  const type = rawType.trim().toLowerCase();
+  const charset = params.map((p) => p.trim().toLowerCase()).find((p) => p.startsWith("charset="))?.slice("charset=".length).replace(/"/g, "");
+  if (charset && charset !== "utf-8" && charset !== "utf8" && charset !== "us-ascii") return false;
+  return type.startsWith("text/")
+    || type.endsWith("+json")
+    || type.endsWith("+xml")
+    || ["application/javascript", "application/x-javascript", "application/ecmascript", "application/json", "application/xml"].includes(type);
+}
+
+/** `/apps/<id>` as a whole path segment, not already followed by a token. */
+function appBasePattern(appId: string): RegExp {
+  return new RegExp(`/apps/${appId}(?![\\w.-]|/~s/)`, "g");
+}
+
+/** Every `/apps/<id>` reference in `text` → `/apps/<id>/~s/<token>`. */
+export function rewriteAppBase(text: string, appId: string, token: string): string {
+  const to = `/apps/${appId}/~s/${token}`;
+  return text.replace(appBasePattern(appId), () => to);
+}
+
+/**
+ * rewriteAppBase over a streamed body, chunk by chunk: an event stream or a
+ * streamed page keeps streaming. Only a tail that may be the start of a
+ * reference — or a reference whose next characters have not arrived — is held
+ * back for the next chunk.
+ */
+export function rewriteAppBaseStream(body: ReadableStream<Uint8Array>, appId: string, token: string): ReadableStream<Uint8Array> {
+  const from = `/apps/${appId}`;
+  const span = from.length + "/~s/".length;
+  const decoder = new TextDecoder("utf-8", { ignoreBOM: true });
+  const encoder = new TextEncoder();
+  let carry = "";
+  return body.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
+    transform(chunk, controller) {
+      const text = carry + decoder.decode(chunk, { stream: true });
+      let hold = text.length;
+      for (let j = Math.max(0, text.length - from.length + 1); j < text.length; j++) {
+        if (from.startsWith(text.slice(j))) { hold = j; break; }
+      }
+      while (hold > 0) {
+        const at = text.lastIndexOf(from, hold - 1);
+        if (at === -1 || at + span <= hold) break;
+        hold = at;
+      }
+      carry = text.slice(hold);
+      if (hold > 0) controller.enqueue(encoder.encode(rewriteAppBase(text.slice(0, hold), appId, token)));
+    },
+    flush(controller) {
+      const text = carry + decoder.decode();
+      if (text) controller.enqueue(encoder.encode(rewriteAppBase(text, appId, token)));
+    },
+  }));
 }
 
 /** How long a listener verdict is trusted: an "owned" one for this long, a refusal for a fraction of it, so a server just started is picked up on the next try. */
