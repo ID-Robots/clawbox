@@ -138,6 +138,8 @@ interface ConfiguringState {
   detail: string | null;
   progressPercent: number | null;
   completed: boolean;
+  /** The box's sign-in task doing this save, if any (see ConfiguringOverlay's `taskId`). */
+  taskId?: string | null;
 }
 
 const PROVIDERS: Provider[] = [
@@ -852,7 +854,7 @@ export default function AIModelsStep({
     setStatus({ type: "error", message });
   }, []);
 
-  const showConfiguring = useCallback((kind: ConfiguringKind = "generic") => {
+  const showConfiguring = useCallback((kind: ConfiguringKind = "generic", taskId: string | null = null) => {
     setSaveWarning(null);
     tryCloseOAuthWindow(oauthWindowRef);
     setSaving(false);
@@ -865,6 +867,7 @@ export default function AIModelsStep({
       detail: null,
       progressPercent: null,
       completed: false,
+      taskId,
     });
   }, [selectedProvider]);
 
@@ -951,7 +954,7 @@ export default function AIModelsStep({
           if (followedConnectRef.current === taskId) saveControllerRef.current?.abort();
           followedConnectRef.current = taskId;
         }
-        showConfiguring("generic");
+        showConfiguring("generic", taskId ?? null);
       },
     };
   }, [showConfiguring, showError, showSuccessAndContinue]);
@@ -986,6 +989,7 @@ export default function AIModelsStep({
    */
   const followConnectTask = useCallback(async (taskId: string, signal: AbortSignal) => {
     followedConnectRef.current = taskId;
+    setConfiguringState((current) => (current ? { ...current, taskId } : current));
     notifyBackgroundTaskStarted(taskId);
     const ended = await waitForBackgroundTaskEnd(taskId, {
       signal,
@@ -2409,6 +2413,7 @@ export default function AIModelsStep({
             detail={configuringState.detail}
             progressPercent={configuringState.progressPercent}
             completed={configuringState.completed}
+            taskId={configuringState.taskId}
             t={t}
           />
         )}

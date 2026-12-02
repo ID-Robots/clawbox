@@ -214,6 +214,8 @@ export default function HermesProviderConfig({
     startedAt: number;
     phase: number;
     completed: boolean;
+    /** The device login's sign-in task (see ConfiguringOverlay's `taskId`); Settings' own saves are `followingTask`. */
+    taskId?: string;
   } | null>(null);
   const configuringSteps = useMemo(() => HERMES_CONFIGURING_STEP_KEYS.map((key) => t(key)), [t]);
 
@@ -253,8 +255,8 @@ export default function HermesProviderConfig({
   useEffect(() => { onNextRef.current = onNext; }, [onNext]);
 
   /** Put the overlay up for `provider` (no-op if already up). */
-  const beginConfiguring = useCallback((provider: string) => {
-    setConfiguring((current) => current ?? { provider, startedAt: Date.now(), phase: 0, completed: false });
+  const beginConfiguring = useCallback((provider: string, taskId?: string) => {
+    setConfiguring((current) => current ?? { provider, startedAt: Date.now(), phase: 0, completed: false, ...(taskId ? { taskId } : {}) });
   }, []);
   // True only while a "use only local AI" activation is still wanted: a
   // cancel (Start over / watchdog) clears it so a late result cannot advance
@@ -973,7 +975,7 @@ export default function HermesProviderConfig({
       // The device login follows its own task to the end (its poll).
       if (taskId) followedTaskRef.current = taskId;
       setClawaiStatus({ kind: "ok", msg: t("hermesProvider.clawai.finishingSetup") });
-      beginConfiguring(CLAWAI_PROVIDER);
+      beginConfiguring(CLAWAI_PROVIDER, taskId);
     },
     onComplete: () => {
       // Only reached on the poll's terminal `complete` status, i.e. after the
@@ -1347,6 +1349,7 @@ export default function HermesProviderConfig({
             completed={configuring.completed}
             onCancel={configuring.completed || followingTask ? undefined : cancelConfiguring}
             cancelLabel={t("hermesProvider.oauth.startOver")}
+            taskId={followingTask ?? configuring.taskId}
             t={t}
           />
         )}

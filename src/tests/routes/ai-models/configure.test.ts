@@ -2171,6 +2171,53 @@ describe("POST /setup-api/ai-models/configure", () => {
     expect(body.error).toBeDefined();
   });
 
+  // TASK-2971: a ClawBox AI sign-in whose token nobody typed — the device
+  // login's, which the portal had just issued, or the one the box holds — was
+  // answered "check your credentials" on any unexpected failure.
+  describe("an unexpected failure in a ClawBox AI save", () => {
+    const RAW = "Command failed: openclaw config set --batch-json (stderr: EACCES /opt/clawbox-state/.openclaw/openclaw.json)";
+    function failTheSave() {
+      const err = Object.assign(new Error(RAW), { code: "EACCES" });
+      vi.mocked(runOpenclawConfigSet).mockRejectedValue(err);
+      vi.mocked(runOpenclawConfigSetBatch).mockRejectedValue(err);
+    }
+
+    it.each([
+      ["the device login's portal token", { provider: "clawai", apiKey: "claw_token_abc", authMode: "subscription", clawaiTier: "flash" }],
+      ["the token the box already holds", { provider: "clawai", clawaiTier: "flash" }],
+    ])("says the sign-in was not saved, with a reference, for %s", async (_label, request) => {
+      mockGetAll.mockResolvedValue({ clawai_token: "claw_token_stored" });
+      failTheSave();
+      const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+
+      const res = await configurePost(jsonRequest(request));
+      const body = await res.json();
+
+      expect(res.status).toBe(500);
+      expect(body.error).toBe(
+        "This box could not save the ClawBox AI sign-in. Your ClawBox AI account and token are fine. "
+        + "Try again; if it keeps failing, contact support with reference CLAWAI-SAVE-Error-EACCES.",
+      );
+      expect(body.error).not.toContain("check your credentials");
+      expect(JSON.stringify(body)).not.toContain("Command failed");
+      expect(JSON.stringify(body)).not.toContain("openclaw.json");
+      // The journal keeps the reference beside the (sanitised) error.
+      expect(errors.mock.calls.map((call) => call.join(" ")).join("\n")).toContain("reference CLAWAI-SAVE-Error-EACCES");
+      errors.mockRestore();
+    });
+
+    it("keeps the credentials wording for a ClawBox AI key the owner typed", async () => {
+      failTheSave();
+      vi.spyOn(console, "error").mockImplementation(() => {});
+
+      const res = await configurePost(jsonRequest({ provider: "clawai", apiKey: "claw_token_typed" }));
+
+      expect(res.status).toBe(500);
+      expect((await res.json()).error).toBe("Failed to configure AI model. Please check your credentials and try again.");
+      vi.mocked(console.error).mockRestore();
+    });
+  });
+
   it("handles missing auth profiles file", async () => {
     // A genuinely absent file (ENOENT) → treated as no profiles yet. Real fs
     // errors carry a `.code`; a message-only Error would now (correctly) be
