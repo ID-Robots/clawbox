@@ -6,7 +6,7 @@ import DeviceCodeCard from "./DeviceCodeCard";
 import FreeTierUpgradeCard from "./FreeTierUpgradeCard";
 import { useClawaiDeviceLogin } from "@/hooks/useClawaiDeviceLogin";
 import { useT } from "@/lib/i18n";
-import { FREE_PLAN_NOT_ACTIVATED_TEXT, PORTAL_DASHBOARD_URL } from "@/lib/max-subscription";
+import { FREE_PLAN_NOT_ACTIVATED_KEY, FREE_PLAN_NOT_ACTIVATED_TEXT, PORTAL_DASHBOARD_URL } from "@/lib/max-subscription";
 import { isPaidPlan, type PaidFeature, type PlanGate } from "@/lib/paid-plan-gate";
 import type { ClawboxLoginState } from "@/lib/use-clawbox-login";
 
@@ -223,7 +223,7 @@ export default function PaidFeatureGate({
         )}
 
         {error && (
-          <p role="alert" className="text-xs text-red-300" data-testid="paid-gate-connect-error">{error}{error === FREE_PLAN_NOT_ACTIVATED_TEXT && <> <a href={PORTAL_DASHBOARD_URL} target="_blank" rel="noopener noreferrer" className="underline">{PORTAL_DASHBOARD_URL}</a></>}</p>
+          <p role="alert" className="text-xs text-red-300" data-testid="paid-gate-connect-error">{error === FREE_PLAN_NOT_ACTIVATED_TEXT ? <>{t(FREE_PLAN_NOT_ACTIVATED_KEY)} <a href={PORTAL_DASHBOARD_URL} target="_blank" rel="noopener noreferrer" className="underline">{PORTAL_DASHBOARD_URL}</a></> : error}</p>
         )}
       </div>
     </div>

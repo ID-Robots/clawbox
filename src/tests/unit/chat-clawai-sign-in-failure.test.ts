@@ -7,6 +7,7 @@ import {
   EMPTY_RUN_TEXT,
 } from "@/lib/chat-error-text";
 import { projectGatewayHistory } from "@/lib/harness/openclaw-gateway-adapter";
+import { translations } from "@/lib/translations";
 import {
   isAckOnlyReply,
   isEmptyReply,
@@ -111,6 +112,17 @@ describe("a ClawBox AI turn the box's sign-in cannot serve", () => {
     ] as const) {
       expect(describeChatFailure(raw, context)).toBe(line);
       expect(chatFailureNote(raw, context)).toEqual({ text: line });
+    }
+  });
+
+  it("says the verified-card line in the owner's language, with the same portal link (TASK-3020)", () => {
+    const raw = 'Error code: 403 - {"valid":false,"error":"Free plan not activated: add a card in the portal","code":"free_plan_not_activated"}';
+    const english = translations.en["paidGate.freePlanNeedsCard"];
+    for (const locale of ["bg", "de", "es", "fr", "it", "ja", "nl", "sv", "zh"] as const) {
+      const line = translations[locale]["paidGate.freePlanNeedsCard"];
+      expect(line, locale).not.toBe(english);
+      const words = { t: (key: string) => translations[locale][key] ?? key, locale };
+      expect(describeChatFailure(raw, undefined, words)).toBe(`${line} https://clawbox.com/portal/dashboard`);
     }
   });
 });

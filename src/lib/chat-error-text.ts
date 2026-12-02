@@ -26,7 +26,7 @@ import {
   type ClawaiAllowanceKind,
 } from "@/lib/clawai-allowance";
 import { PORTAL_CREDITS_URL, type ClawaiUsage } from "@/lib/clawai-usage";
-import { FREE_PLAN_NOT_ACTIVATED_TEXT, PORTAL_DASHBOARD_URL } from "@/lib/max-subscription";
+import { FREE_PLAN_NOT_ACTIVATED_KEY, FREE_PLAN_NOT_ACTIVATED_TEXT, PORTAL_DASHBOARD_URL } from "@/lib/max-subscription";
 import { creditConsoleFor, statesZeroRateLimit } from "@/lib/zero-quota";
 import { modelAvailabilityEn } from "@/lib/edition-translations/en-model-availability";
 import type { ChatNoticeActions } from "@/lib/chat-history-cache";
@@ -821,7 +821,10 @@ export function describeChatFailure(raw: unknown, context?: ChatRunFailureContex
   // same evidence — the provider's words reach this function when the core
   // passes a short refusal through, and on the Hermes path.
   if (statesZeroRateLimit(evidence)) return zeroQuotaSentence(context, words);
-  if (isFreePlanNotActivated(evidence)) return `${FREE_PLAN_NOT_ACTIVATED_TEXT} ${PORTAL_DASHBOARD_URL}`;
+  if (isFreePlanNotActivated(evidence)) {
+    const said = words?.t(FREE_PLAN_NOT_ACTIVATED_KEY);
+    return `${said && said !== FREE_PLAN_NOT_ACTIVATED_KEY ? said : FREE_PLAN_NOT_ACTIVATED_TEXT} ${PORTAL_DASHBOARD_URL}`;
+  }
   // A ClawBox AI sign-in the proxy refused, or an account its plan does not
   // cover: the remedy is the ClawBox AI sign-in, which the chat offers as a
   // button under this line (`chatFailureNote`).

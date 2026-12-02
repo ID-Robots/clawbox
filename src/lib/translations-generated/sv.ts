@@ -2887,6 +2887,7 @@ const table: Record<string, string> = {
   "paidGate.codingAgentDescription": "Kodagenten tar hand om en hel uppgift på den här ClawBoxen — den skriver filerna, kör testerna och rapporterar tillbaka. Tillgängligt med planerna Pro och Max.",
   "paidGate.featureCodingAgent": "Kodagent",
   "paidGate.featureMemoryShard": "Memory Shard",
+  "paidGate.freePlanNeedsCard": "Gratis ClawBox AI kräver ett verifierat betalkort i din ClawBox-portal. Inget debiteras.",
   "paidGate.loading": "Kontrollerar din plan…",
   "paidGate.memoryShardDescription": "Memory Shard indexerar de mappar du väljer så att assistenten kan söka i dina egna dokument. Tillgängligt med planerna Pro och Max.",
   "paidGate.requiresPlan": "Kräver planen Pro eller Max",
