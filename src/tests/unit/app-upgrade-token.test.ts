@@ -94,6 +94,28 @@ function dial(pathname: string, headers: Record<string, string> = {}): Promise<n
   });
 }
 
+/** An app socket opened on `pathname`, once the app has echoed through it. */
+function openSocket(pathname: string): Promise<WebSocket> {
+  return new Promise((resolve, reject) => {
+    const ws = new WebSocket(`ws://127.0.0.1:${port}${pathname}`);
+    ws.once("open", () => {
+      ws.once("message", () => resolve(ws));
+      ws.send("ping");
+    });
+    ws.once("unexpected-response", (_req, res) => reject(new Error(`refused with ${res.statusCode}`)));
+    ws.once("error", reject);
+  });
+}
+
+/** True once the socket closes within `ms`. */
+function closesWithin(ws: WebSocket, ms: number): Promise<boolean> {
+  if (ws.readyState === WebSocket.CLOSED) return Promise.resolve(true);
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => resolve(false), ms);
+    ws.once("close", () => { clearTimeout(timer); resolve(true); });
+  });
+}
+
 beforeAll(async () => {
   root = fs.mkdtempSync(path.join(os.tmpdir(), "clawbox-app-upgrade-"));
   fs.copyFileSync(path.join(REPO, "production-server.js"), path.join(root, "production-server.js"));
@@ -136,6 +158,7 @@ beforeAll(async () => {
       CLAWBOX_OPENCLAW_HOME: path.join(root, ".openclaw"),
       CLAWBOX_USER: "clawbox",
       CLOUDFLARED_BIN: "/nonexistent/cloudflared",
+      CLAWBOX_WS_SESSION_RECHECK_MS: "200",
       SHUTDOWN_GRACE_MS: "200",
     },
     stdio: ["ignore", "pipe", "pipe"],
@@ -183,6 +206,25 @@ describe("a project app's socket (/apps/<id>/…)", () => {
     expect(await dial(`/apps/notes/~s/${token("notes", {}, "c".repeat(64))}/socket`)).toBe(401);
     expect(await dial(`/apps/notes/~s/${token("notes", { exp: nowS() - 1 })}/socket`, { "cf-connecting-ip": "203.0.113.7" })).toBe(401);
     expect(appSaw.length).toBe(before);
+  });
+
+  it("closes a socket the token opened once the token runs out — not before", async () => {
+    const ws = await openSocket(`/apps/notes/~s/${token("notes", { exp: nowS() + 3 })}/socket`);
+    expect(await closesWithin(ws, 1_000)).toBe(false);
+    expect(await closesWithin(ws, 6_000)).toBe(true);
+  });
+
+  it("closes a member of staff's socket when org mode is switched on", async () => {
+    const ws = await openSocket(`/apps/notes/~s/${token("notes", { u: USER, sv: USER_SV })}/socket`);
+    const owner = await openSocket(`/apps/notes/~s/${token("notes")}/socket`);
+    writeConfig(true);
+    try {
+      expect(await closesWithin(ws, 4_000)).toBe(true);
+      expect(await closesWithin(owner, 1_000)).toBe(false);
+    } finally {
+      writeConfig(false);
+      owner.close();
+    }
   });
 
   it("still opens for a signed-in owner's cookie, and refuses a member of staff on an organisation box", async () => {

@@ -18,7 +18,7 @@ describe("the app token", () => {
   it("speaks for the session that minted it, for that app, until the earlier of its own cap and the session's end", () => {
     const nowS = NOW / 1000;
     const owner = mintAppToken({ secret: SECRET, appId: "notes", sessionGen: 2, claims: { exp: nowS + 86_400 * 30, gen: 2 }, now: NOW });
-    expect(verifyAppToken(owner, facts())).toEqual({ username: "clawbox", isOwner: true });
+    expect(verifyAppToken(owner, facts())).toEqual({ username: "clawbox", isOwner: true, exp: Math.floor((nowS + APP_TOKEN_TTL_S) / 3600) * 3600 });
     expect(verifyAppToken(owner, facts({ now: NOW + (APP_TOKEN_TTL_S - 3600) * 1000 }))).not.toBeNull();
     expect(verifyAppToken(owner, facts({ now: NOW + APP_TOKEN_TTL_S * 1000 }))).toBeNull();
     // Opened again within the hour: the same address, so the browser's cache of the app's files still applies.
@@ -27,7 +27,7 @@ describe("the app token", () => {
     expect(verifyAppToken(short, facts({ now: NOW + 61_000 }))).toBeNull();
 
     const alice = mintAppToken({ secret: SECRET, appId: "notes", sessionGen: 2, claims: { exp: nowS + 600, u: "alice", sv: "0123456789abcdef" }, now: NOW });
-    expect(verifyAppToken(alice, facts())).toEqual({ username: "alice", isOwner: false });
+    expect(verifyAppToken(alice, facts())).toEqual({ username: "alice", isOwner: false, exp: nowS + 600 });
     // A reset or removed user's token dies with their sessions.
     expect(verifyAppToken(alice, facts({ users: new Map([["alice", "fedcba9876543210"]]) }))).toBeNull();
     expect(verifyAppToken(alice, facts({ users: new Map() }))).toBeNull();
@@ -96,12 +96,20 @@ describe("the window's rewrite", () => {
     void reader.cancel();
   });
 
-  it("touches text, scripts, JSON and XML in UTF-8, and nothing else", () => {
-    for (const t of ["text/html", "text/html; charset=utf-8", "text/css", "text/javascript", "application/javascript", "application/json", "application/manifest+json", "text/x-component", "image/svg+xml", "text/event-stream"]) {
+  it("touches the app's markup and code, never its data", () => {
+    for (const t of ["text/html", "text/html; charset=iso-8859-1", "text/css", "text/javascript", "application/javascript", "application/manifest+json", "text/x-component", "image/svg+xml"]) {
       expect(isAppRewritableType(t), t).toBe(true);
     }
-    for (const t of [null, "", "image/png", "application/octet-stream", "font/woff2", "application/wasm", "video/mp4", "text/html; charset=iso-8859-1"]) {
+    for (const t of [null, "", "application/json", "text/plain", "text/event-stream", "text/csv", "image/png", "application/octet-stream", "font/woff2", "application/wasm", "video/mp4"]) {
       expect(isAppRewritableType(t), String(t)).toBe(false);
     }
+  });
+
+  it("leaves every other byte as it was, whatever the encoding", async () => {
+    const latin1 = Uint8Array.from([0x63, 0x61, 0x66, 0xe9, 0x20, ...new TextEncoder().encode("/apps/notes/x"), 0xff]);
+    const body = new ReadableStream<Uint8Array>({ start(c) { c.enqueue(latin1.slice(0, 6)); c.enqueue(latin1.slice(6)); c.close(); } });
+    expect(new Uint8Array(await new Response(rewriteAppBaseStream(body, "notes", T)).arrayBuffer())).toEqual(
+      Uint8Array.from([0x63, 0x61, 0x66, 0xe9, 0x20, ...new TextEncoder().encode(`/apps/notes/~s/${T}/x`), 0xff]),
+    );
   });
 });

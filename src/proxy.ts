@@ -584,7 +584,9 @@ export async function proxy(request: NextRequest) {
     // — anything with a segment after the id is a request the app answers as
     // typed — so this cannot loop with the strip, which skips every
     // /apps/<id>/… path.
-    if (isAppProxyPath(raw) && !raw.endsWith("/") && !raw.slice(APP_PROXY_PREFIX.length).includes("/")) {
+    // The same base path under a window's app token (`/apps/<id>/~s/<token>`,
+    // step 2b) is moved the same way.
+    if (isAppProxyPath(raw) && !raw.endsWith("/") && (!raw.slice(APP_PROXY_PREFIX.length).includes("/") || splitAppTokenPath(raw)?.rest === "")) {
       const url = new URL(request.url);
       url.pathname = `${url.pathname}/`;
       return NextResponse.redirect(url, {

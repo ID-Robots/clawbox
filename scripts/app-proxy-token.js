@@ -18,7 +18,8 @@
 //
 // The token carries the session's own `u`/`sv` claims, so it speaks for the
 // same person the cookie did and dies with them: a password change (the
-// generation), a removed user or a reset user (the registry's `sv`).
+// generation), a removed user or a reset user (the registry's `sv`). An app
+// socket opened on it is closed when it runs out (production-server.js).
 
 /* eslint-disable @typescript-eslint/no-require-imports */
 const crypto = require("crypto");
@@ -73,13 +74,13 @@ function mintAppToken({ secret, appId, sessionGen, claims, now = Date.now() }) {
 }
 
 /**
- * Who a token speaks for — `{ username, isOwner }` — or null: a bad
+ * Who a token speaks for — `{ username, isOwner, exp }` — or null: a bad
  * signature, another app's token, an expired one, one from before a password
  * change, or one whose user is gone. Never throws.
  *
  * @param {string} token
  * @param {{ secret?: string, appId: string, sessionGen: number, owner: string, users: ReadonlyMap<string, string>, now?: number }} facts
- * @returns {{ username: string, isOwner: boolean } | null}
+ * @returns {{ username: string, isOwner: boolean, exp: number } | null}
  */
 function verifyAppToken(token, facts) {
   try {
@@ -95,7 +96,8 @@ function verifyAppToken(token, facts) {
     const nowS = Math.floor((facts.now ?? Date.now()) / 1000);
     if (typeof claims.exp !== "number" || claims.exp <= nowS) return null;
     if (claims.gen !== facts.sessionGen) return null;
-    return identityFromClaims(claims, facts.owner, facts.users);
+    const identity = identityFromClaims(claims, facts.owner, facts.users);
+    return identity ? { ...identity, exp: claims.exp } : null;
   } catch {
     return null;
   }

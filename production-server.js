@@ -214,6 +214,18 @@ function upgradeSession(cookieHeader) {
   }
 }
 
+/** Who an app socket's token (else its cookie) speaks for, with its expiry; null for nobody. */
+function appSocketPerson(key) {
+  const { gen, users } = readSessionConfig();
+  return (key.token && verifyAppToken(key.token, {
+    secret: process.env.SESSION_SECRET,
+    appId: key.appId,
+    sessionGen: gen,
+    owner: ownerUsername(),
+    users,
+  })) || upgradeSession(key.cookie);
+}
+
 /**
  * The gate for one upgrade: `{ ok: true, identity }` to proxy it (identity is
  * null on an ungated route), or `{ ok: false, status }` to refuse it.
@@ -225,21 +237,16 @@ function authorizeUpgrade(gate, req) {
     // member of staff's cookie on an organisation box is refused — their
     // apps are three. Nothing else is let through: no token and no session
     // is a 401, from loopback and the tunnel alike.
-    const { gen, users, orgMode } = readSessionConfig();
+    const { orgMode } = readSessionConfig();
     if (req.headers.cookie && orgMode) {
       const who = upgradeSession(req.headers.cookie);
       if (who && !who.isOwner) return { ok: false, status: 403 };
     }
-    const who = (gate.appToken && verifyAppToken(gate.appToken, {
-      secret: process.env.SESSION_SECRET,
-      appId: gate.appId,
-      sessionGen: gen,
-      owner: ownerUsername(),
-      users,
-    })) || upgradeSession(req.headers.cookie);
+    const key = { appId: gate.appId, token: gate.appToken, cookie: req.headers.cookie };
+    const who = appSocketPerson(key);
     if (!who) return { ok: false, status: 401 };
     if (!who.isOwner && orgMode) return { ok: false, status: 403 };
-    return { ok: true, identity: null };
+    return { ok: true, identity: null, appSocket: { key, session: who } };
   }
   if (!gate.requireAuth) return { ok: true, identity: null };
   const identity = upgradeSession(req.headers.cookie);
@@ -260,6 +267,18 @@ function authorizeUpgrade(gate, req) {
 // tests, which cannot wait the default out.
 const upgradeSessionWatch = createUpgradeSessionWatch({
   verify: upgradeSession,
+  recheckMs: recheckMsFromEnv(process.env.CLAWBOX_WS_SESSION_RECHECK_MS),
+});
+
+// A project app's socket holds no longer than what admitted it: the window's
+// app token, closed when it runs out, or the session — and either way at the
+// next recheck after a password change, a removed user or org mode switched
+// on for a member of staff.
+const appSocketWatch = createUpgradeSessionWatch({
+  verify: (key) => {
+    const who = appSocketPerson(key);
+    return who && (who.isOwner || !readSessionConfig().orgMode) ? who : null;
+  },
   recheckMs: recheckMsFromEnv(process.env.CLAWBOX_WS_SESSION_RECHECK_MS),
 });
 
@@ -897,6 +916,13 @@ function attachUpgradeProxy(server) {
       });
       socket.once("close", unwatch);
     }
+    if (auth.appSocket) {
+      const unwatch = appSocketWatch.watch(auth.appSocket.key, auth.appSocket.session, () => {
+        upstream.destroy();
+        socket.destroy();
+      });
+      socket.once("close", unwatch);
+    }
   });
 }
 
@@ -951,6 +977,17 @@ function startHttpsServer(httpServer) {
           },
         });
         endWsWithSession(clientWs, req, auth.identity, () => upstream.terminate(), sessionWatchFor(gate, auth.identity));
+        if (auth.appSocket) {
+          const unwatch = appSocketWatch.watch(auth.appSocket.key, auth.appSocket.session, () => {
+            try {
+              clientWs.close(SESSION_EXPIRED_CLOSE_CODE, SESSION_EXPIRED_CLOSE_REASON);
+            } catch {
+              // already closing
+            }
+            upstream.terminate();
+          });
+          clientWs.once("close", unwatch);
+        }
 
         // Close clientWs if upstream fails before "open" — without these the
         // client would hang forever waiting for a relay that will never start.

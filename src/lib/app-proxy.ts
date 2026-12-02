@@ -254,21 +254,29 @@ export function appUpstreamOrigin(requestOrigin: string | null, headers: Headers
 // app request that brings neither. Relative URLs resolve there by
 // themselves; an app built for its base path also writes `/apps/<id>/…`
 // absolutely (Next.js `basePath`, Vite `base`), and the proxy rewrites those
-// references in the app's text answers — HTML, scripts, styles, JSON, the
-// RSC payload — and its headers (`Location`, `Link`). The app never sees the
-// token: the proxy strips it on the way in.
+// references in the app's code — HTML, scripts, styles, SVG, the RSC payload
+// — and its headers (`Location`, `Link`). Never in its API's data (JSON,
+// plain text, an event stream): a path the client saved back would keep a
+// token that runs out. The app never sees the token: the proxy strips it on
+// the way in.
 
-/** The text types a window's answer is rewritten in: UTF-8 (or unlabelled) text, scripts, JSON and XML. */
+/** The types a window's answer is rewritten in: the app's markup and code, never its data. */
+const APP_REWRITABLE_TYPES = new Set([
+  "text/html",
+  "application/xhtml+xml",
+  "text/css",
+  "text/javascript",
+  "application/javascript",
+  "application/x-javascript",
+  "application/ecmascript",
+  "text/ecmascript",
+  "text/x-component",
+  "image/svg+xml",
+  "application/manifest+json",
+]);
+
 export function isAppRewritableType(contentType: string | null): boolean {
-  if (!contentType) return false;
-  const [rawType, ...params] = contentType.split(";");
-  const type = rawType.trim().toLowerCase();
-  const charset = params.map((p) => p.trim().toLowerCase()).find((p) => p.startsWith("charset="))?.slice("charset=".length).replace(/"/g, "");
-  if (charset && charset !== "utf-8" && charset !== "utf8" && charset !== "us-ascii") return false;
-  return type.startsWith("text/")
-    || type.endsWith("+json")
-    || type.endsWith("+xml")
-    || ["application/javascript", "application/x-javascript", "application/ecmascript", "application/json", "application/xml"].includes(type);
+  return APP_REWRITABLE_TYPES.has((contentType ?? "").split(";")[0].trim().toLowerCase());
 }
 
 /** `/apps/<id>` as a whole path segment, not already followed by a token. */
@@ -283,20 +291,20 @@ export function rewriteAppBase(text: string, appId: string, token: string): stri
 }
 
 /**
- * rewriteAppBase over a streamed body, chunk by chunk: an event stream or a
- * streamed page keeps streaming. Only a tail that may be the start of a
- * reference — or a reference whose next characters have not arrived — is held
- * back for the next chunk.
+ * rewriteAppBase over a streamed body, chunk by chunk, so a streamed page
+ * keeps streaming. On the bytes, whatever the body's encoding: read as
+ * latin1 every byte is one character and back again, and the reference is
+ * ASCII, which no multi-byte UTF-8 sequence contains. Only a tail that may be
+ * the start of a reference — or a reference whose next characters have not
+ * arrived — is held back for the next chunk.
  */
 export function rewriteAppBaseStream(body: ReadableStream<Uint8Array>, appId: string, token: string): ReadableStream<Uint8Array> {
   const from = `/apps/${appId}`;
   const span = from.length + "/~s/".length;
-  const decoder = new TextDecoder("utf-8", { ignoreBOM: true });
-  const encoder = new TextEncoder();
   let carry = "";
   return body.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
     transform(chunk, controller) {
-      const text = carry + decoder.decode(chunk, { stream: true });
+      const text = carry + Buffer.from(chunk.buffer, chunk.byteOffset, chunk.byteLength).toString("latin1");
       let hold = text.length;
       for (let j = Math.max(0, text.length - from.length + 1); j < text.length; j++) {
         if (from.startsWith(text.slice(j))) { hold = j; break; }
@@ -307,11 +315,10 @@ export function rewriteAppBaseStream(body: ReadableStream<Uint8Array>, appId: st
         hold = at;
       }
       carry = text.slice(hold);
-      if (hold > 0) controller.enqueue(encoder.encode(rewriteAppBase(text.slice(0, hold), appId, token)));
+      if (hold > 0) controller.enqueue(new Uint8Array(Buffer.from(rewriteAppBase(text.slice(0, hold), appId, token), "latin1")));
     },
     flush(controller) {
-      const text = carry + decoder.decode();
-      if (text) controller.enqueue(encoder.encode(rewriteAppBase(text, appId, token)));
+      if (carry) controller.enqueue(new Uint8Array(Buffer.from(rewriteAppBase(carry, appId, token), "latin1")));
     },
   }));
 }

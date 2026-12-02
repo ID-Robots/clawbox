@@ -1324,9 +1324,13 @@ describe("proxy", () => {
       it("lets the window's requests through with a valid token for that app", async () => {
         const mw = await load();
         const t = appToken("notes");
-        for (const pathname of [`/apps/notes/~s/${t}/assets/index.js`, `/apps/notes/~s/${t}/api/items?page=2`, `/apps/notes/~s/${t}`, `/apps/notes/~s/${t}/`]) {
+        for (const pathname of [`/apps/notes/~s/${t}/assets/index.js`, `/apps/notes/~s/${t}/api/items?page=2`, `/apps/notes/~s/${t}/`]) {
           expect(passes(await mw(request(pathname, { headers: { accept: "*/*", origin: "null" } }))), pathname).toBe(true);
         }
+        // The tokened base path carries its slash, like the bare one (step 0).
+        const bare = await mw(request(`/apps/notes/~s/${t}?x=1`, { headers: { accept: "*/*", origin: "null" } }));
+        expect(bare.status).toBe(308);
+        expect(new URL(bare.headers.get("location")!).pathname).toBe(`/apps/notes/~s/${t}/`);
         // A page the frame navigates to under its token needs no reopen.
         expect(passes(await mw(request(`/apps/notes/~s/${t}/notes/2`, { headers: { accept: PAGE_ACCEPT } })))).toBe(true);
       });

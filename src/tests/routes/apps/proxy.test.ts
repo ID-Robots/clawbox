@@ -511,9 +511,12 @@ describe("the window's token (scripts/app-proxy-token.js)", () => {
     const redirected = await routes.GET(req(`${tokened}/go`), ctx("notes"));
     expect(seen.at(-1)!.url).toBe("/apps/notes/go");
     expect(redirected.headers.get("location")).toBe(`${tokened}/login`);
-    // Bytes that are not text are the app's own.
+    // Bytes that are not markup or code are the app's own: an image, and its API's data.
     const image = await routes.GET(req(`${tokened}/logo.png`), ctx("notes"));
     expect(await image.text()).toBe("/apps/notes/raw");
+    handler = (_r, res) => { res.writeHead(200, { "content-type": "application/json" }); res.end(JSON.stringify({ cover: "/apps/notes/uploads/a.png" })); };
+    const data = await routes.GET(req(`${tokened}/api/book`), ctx("notes"));
+    expect(await data.json()).toEqual({ cover: "/apps/notes/uploads/a.png" });
     // An invalid token is never forwarded, and rewrites nothing.
     const forged = await routes.GET(req(`/apps/notes/~s/${token.slice(0, -2)}xx/page`), ctx("notes"));
     expect(seen.at(-1)!.url).toBe("/apps/notes/page");
