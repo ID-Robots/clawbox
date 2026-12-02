@@ -2224,6 +2224,7 @@ describe("POST /setup-api/ai-models/configure", () => {
       ["a ClawBox AI key the owner typed", { provider: "clawai", apiKey: "claw_token_typed" }],
       // The stored token: the portal may not have confirmed it, so no claim that it is fine.
       ["a save that reuses the stored token", { provider: "clawai", clawaiTier: "flash" }],
+      ["a subscription save with no token of its own", { provider: "clawai", authMode: "subscription" }],
     ])("keeps the credentials wording for %s", async (_label, request) => {
       mockGetAll.mockResolvedValue({ clawai_token: "claw_token_stored" });
       failTheSave(Object.assign(new Error(RAW), { code: "EACCES" }));

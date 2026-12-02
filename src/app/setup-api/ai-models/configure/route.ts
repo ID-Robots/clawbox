@@ -2789,7 +2789,8 @@ async function configureModel(request: Request, gateway: GatewayTracker): Promis
     // or two of dead chat, for a profile the paste in `configureClawboxAi`
     // replaced with the API key a few steps later anyway.
     const isClawaiDeviceLogin = isClawAI && authMode === "subscription";
-    clawaiDeviceLogin = isClawaiDeviceLogin;
+    // With its token in hand: a subscription save with no key reuses the stored one.
+    clawaiDeviceLogin = isClawaiDeviceLogin && Boolean(normalizedApiKey);
     const isLocalScope = scope === "local";
     if (!provider || (!normalizedApiKey && !isOllama && !isLlamaCpp && !isClawAI && !isXaiSignIn)) {
       return NextResponse.json(
