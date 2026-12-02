@@ -74,6 +74,18 @@ describe("captureScreen in the kiosk", () => {
     expect(shot).toMatchObject({ skipped: [], regionApplied: true });
   });
 
+  it("draws a frame past the pixel budget down to it, and crops at the drawn width", async () => {
+    // The 7680 x 2160 kiosk: 16.6 MP at full size, a PNG too large to save.
+    vi.stubGlobal("createImageBitmap", vi.fn(async () => ({ width: 7680, height: 2160, close: () => {} })));
+    fetchMock.mockImplementation(async () => png());
+    const shot = await captureScreen({ engine: "dom", blockedLabel: "x" });
+    expect([shot.bitmap.width, shot.bitmap.height]).toEqual([5333, 1500]);
+    expect(drawImage).toHaveBeenCalledWith(expect.anything(), 0, 0, 5333, 1500);
+
+    await captureScreen({ engine: "dom", region: { x: 0, y: 0, width: 1024, height: 100 }, blockedLabel: "x" });
+    expect(cropBitmap.mock.calls[0][1]).toMatchObject({ x: 0, y: 0, width: 5333 });
+  });
+
   it.each([
     ["a 404 (no kiosk)", async () => new Response(JSON.stringify({ available: false }), { status: 404, headers: { "Content-Type": "application/json" } })],
     ["a 503 (kiosk dark)", async () => new Response(JSON.stringify({ available: false }), { status: 503 })],

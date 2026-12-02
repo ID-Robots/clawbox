@@ -11,6 +11,8 @@ import { cropBitmap } from "./render";
 export const KIOSK_SCREENSHOT_URL = "/setup-api/kiosk/screenshot";
 /** The route gives Chrome ~5 s; past this the desktop draws the picture itself. */
 const KIOSK_FETCH_TIMEOUT_MS = 8_000;
+/** A picture's pixel budget, whichever way it is made: past it a PNG outgrows what Save takes. */
+const MAX_CAPTURE_PIXELS = 8_000_000;
 
 /** "dom": the built-in renderer, everywhere. "display": the browser's screen capture, secure contexts only. */
 export type CaptureEngine = "dom" | "display";
@@ -42,7 +44,7 @@ export function currentCaptureScale(): number {
       height: document.documentElement.clientHeight || window.innerHeight,
     },
     window.devicePixelRatio || 1,
-    8_000_000,
+    MAX_CAPTURE_PIXELS,
   );
 }
 
@@ -114,12 +116,16 @@ async function captureKiosk(): Promise<HTMLCanvasElement | null> {
     });
     if (!res.ok || res.headers.get("content-type") !== "image/png") return null;
     const image = await createImageBitmap(await res.blob());
+    // Drawn within the renderer's budget: a 7680 × 2160 kiosk at full size is
+    // a PNG Save turns down as too large.
+    const fit = Math.min(1, Math.sqrt(MAX_CAPTURE_PIXELS / Math.max(1, image.width * image.height)));
     const canvas = document.createElement("canvas");
-    canvas.width = image.width;
-    canvas.height = image.height;
+    canvas.width = Math.round(image.width * fit);
+    canvas.height = Math.round(image.height * fit);
     const ctx = canvas.getContext("2d");
     if (!ctx || canvas.width < 1 || canvas.height < 1) return null;
-    ctx.drawImage(image, 0, 0);
+    ctx.imageSmoothingQuality = "high";
+    ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
     image.close();
     return canvas;
   } catch {
