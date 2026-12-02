@@ -2,10 +2,15 @@
 // cut down to a region. The Screenshot overlay calls this; it knows nothing of
 // how the picture is made.
 
+import { inKiosk } from "@/lib/kiosk-tabs-client";
 import { type Rect, captureScale, rectsIntersect, toPixelRect, translateRect } from "@/lib/screenshot/geometry";
 import { type SkippedSurface, CaptureError, captureDocument } from "./dom-capture";
 import { captureDisplay } from "./display-capture";
 import { cropBitmap } from "./render";
+
+export const KIOSK_SCREENSHOT_URL = "/setup-api/kiosk/screenshot";
+/** The route gives Chrome ~5 s; past this the desktop draws the picture itself. */
+const KIOSK_FETCH_TIMEOUT_MS = 8_000;
 
 /** "dom": the built-in renderer, everywhere. "display": the browser's screen capture, secure contexts only. */
 export type CaptureEngine = "dom" | "display";
@@ -58,6 +63,21 @@ export async function captureScreen(options: CaptureOptions): Promise<ScreenCapt
     return { bitmap: cropBitmap(shot.bitmap, area), engine: "display", skipped: [], regionApplied: true };
   }
 
+  if (inKiosk()) {
+    // The viewport the picture is taken of: a resize while it was taken would
+    // cut the region at the wrong scale, so that picture is not used.
+    const viewportWidth = window.innerWidth || document.documentElement.clientWidth;
+    const shot = await captureKiosk();
+    const kiosk = shot && (window.innerWidth || document.documentElement.clientWidth) === viewportWidth ? shot : null;
+    if (kiosk) {
+      options.onRead?.();
+      if (!region) return { bitmap: kiosk, engine: "dom", skipped: [], regionApplied: true };
+      const area = toPixelRect(region, kiosk.width / viewportWidth, kiosk);
+      if (area.width < 1 || area.height < 1) throw new CaptureError("render", "The selected area is empty.");
+      return { bitmap: cropBitmap(kiosk, area), engine: "dom", skipped: [], regionApplied: true };
+    }
+  }
+
   const shot = await captureDocument({
     scale: currentCaptureScale(),
     blockedLabel: options.blockedLabel,
@@ -75,4 +95,34 @@ export async function captureScreen(options: CaptureOptions): Promise<ScreenCapt
       .map((surface) => ({ ...surface, rect: translateRect(surface.rect, -region.x, -region.y) })),
     regionApplied: true,
   };
+}
+
+/**
+ * The kiosk's real pixels (TASK-2960): Chrome's own picture of this tab, taken
+ * by the server over the kiosk's DevTools port, so sandboxed and opaque-origin
+ * frames (every web app, every proxied /apps/<id>/ server app) come out as
+ * they look instead of as "Not captured" tiles. Taken while the overlay draws
+ * nothing and the hidden windows are still hidden (`onRead` comes after).
+ * Null on any failure: the built-in renderer then draws it as before.
+ */
+async function captureKiosk(): Promise<HTMLCanvasElement | null> {
+  try {
+    const res = await fetch(KIOSK_SCREENSHOT_URL, {
+      method: "POST",
+      cache: "no-store",
+      signal: AbortSignal.timeout(KIOSK_FETCH_TIMEOUT_MS),
+    });
+    if (!res.ok || res.headers.get("content-type") !== "image/png") return null;
+    const image = await createImageBitmap(await res.blob());
+    const canvas = document.createElement("canvas");
+    canvas.width = image.width;
+    canvas.height = image.height;
+    const ctx = canvas.getContext("2d");
+    if (!ctx || canvas.width < 1 || canvas.height < 1) return null;
+    ctx.drawImage(image, 0, 0);
+    image.close();
+    return canvas;
+  } catch {
+    return null;
+  }
 }
