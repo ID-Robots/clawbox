@@ -19,6 +19,7 @@ import { useT } from "@/lib/i18n";
 import { notifyHermesModelState, useHermesModelOptions } from "@/hooks/useHermesModelOptions";
 import { notifyProvidersChanged, onProvidersChanged } from "@/lib/ui-events";
 import { openInKiosk } from "@/lib/kiosk-tabs-client";
+import { FREE_PLAN_NOT_ACTIVATED_TEXT, PORTAL_DASHBOARD_URL } from "@/lib/max-subscription";
 import {
   HERMES_PANEL_PROVIDERS,
   CLAWAI_PROVIDER,
@@ -1306,7 +1307,7 @@ export default function HermesProviderConfig({
         aria-live="polite"
         className={`text-xs mt-1.5 ${s.kind === "ok" ? "text-emerald-400" : "text-red-400"}`}
       >
-        {s.msg}
+        {s.msg}{s.msg === FREE_PLAN_NOT_ACTIVATED_TEXT && <> <a href={PORTAL_DASHBOARD_URL} target="_blank" rel="noopener noreferrer" className="underline">{PORTAL_DASHBOARD_URL}</a></>}
       </p>
     );
   }

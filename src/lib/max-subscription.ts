@@ -5,6 +5,10 @@ export const PORTAL_SUBSCRIBE_URL = `${PORTAL_LOGIN_URL}/subscribe`;
 // and where the device-side upgrade CTAs send users. Same URL the
 // portal's auto-tier 400 message points at.
 export const PORTAL_DASHBOARD_URL = `${PORTAL_LOGIN_URL}/dashboard`;
+// The portal refuses a Free account with no verified card with code
+// `free_plan_not_activated` (TASK-3020); this is the box's line for it,
+// shown with a link to PORTAL_DASHBOARD_URL.
+export const FREE_PLAN_NOT_ACTIVATED_TEXT = "Free ClawBox AI needs a verified payment card in your ClawBox portal. Nothing is charged.";
 
 export const FREE_PLAN_FEATURES = [
   "Standard daily usage",

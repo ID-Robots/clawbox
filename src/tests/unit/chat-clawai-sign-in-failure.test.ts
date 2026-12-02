@@ -97,6 +97,22 @@ describe("a ClawBox AI turn the box's sign-in cannot serve", () => {
     expect(chatFailureNote(zero, { provider: "xai", model: "xai/grok-4.6" })).toMatchObject({ variant: "notice" });
     expect(chatFailureNote(zero, { provider: "xai" }).actions).toBeUndefined();
   });
+
+  it("says a Free account needs a verified card, with the portal link and no sign-in button (TASK-3020)", () => {
+    const line = "Free ClawBox AI needs a verified payment card in your ClawBox portal. Nothing is charged. https://clawbox.com/portal/dashboard";
+    const body = '{"valid":false,"error":"Free plan not activated: add a card in the portal","code":"free_plan_not_activated"}';
+    for (const [raw, context] of [
+      // The code in the provider's detail line, under the gateway's own shrug.
+      ["The agent run failed before producing a reply.", { provider: "deepseek", reason: "auth", detail: `HTTP 403: ${body}` }],
+      // The portal's words only, as an SDK keeps them from a string `error`.
+      ['402 "Free plan not activated: add a card in the portal"', { provider: "deepseek", reason: "billing" }],
+      // The body as the Hermes adapter relays it, with no context at all.
+      [`Error code: 403 - ${body}`, undefined],
+    ] as const) {
+      expect(describeChatFailure(raw, context)).toBe(line);
+      expect(chatFailureNote(raw, context)).toEqual({ text: line });
+    }
+  });
 });
 
 describe("the box's own record of a failed run, read back", () => {

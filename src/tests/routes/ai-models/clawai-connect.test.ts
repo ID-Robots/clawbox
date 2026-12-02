@@ -334,4 +334,35 @@ describe("ClawBox AI device-auth routes", () => {
       vi.unstubAllGlobals();
     });
   }
+
+  for (const httpStatus of [402, 403]) {
+    it(`shows the verified-card line when upstream poll answers ${httpStatus} free_plan_not_activated`, async () => {
+      mockReadClawAiSession.mockResolvedValueOnce({
+        device_id: "device-id-xyz",
+        user_code: "ABCD-1234",
+        interval: 5,
+        createdAt: Date.now(),
+        status: "pending",
+        provider: "clawai",
+        scope: "primary",
+        tier: "flash",
+        error: null,
+      });
+      vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({
+        valid: false,
+        error: "Free plan not activated: add a card in the portal",
+        code: "free_plan_not_activated",
+      }), { status: httpStatus })));
+
+      const mod = await import("@/app/setup-api/ai-models/clawai/poll/route");
+      const response = await mod.POST(new Request("http://localhost/", { method: "POST" }));
+      const body = await response.json();
+
+      const line = "Free ClawBox AI needs a verified payment card in your ClawBox portal. Nothing is charged.";
+      expect(body).toEqual({ status: "error", error: line });
+      expect(mockWriteClawAiSession).toHaveBeenCalledWith(expect.objectContaining({ status: "error", error: line }));
+      expect(mockConfigurePost).not.toHaveBeenCalled();
+      vi.unstubAllGlobals();
+    });
+  }
 });
