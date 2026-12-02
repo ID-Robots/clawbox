@@ -65,7 +65,7 @@ vi.mock("@/hooks/useHermesModelOptions", () => ({
  * `configuring` → `complete` transitions are what the wizard has to visualise.
  */
 let loginCallbacks: {
-  onConfiguring?: () => void;
+  onConfiguring?: (taskId?: string) => void;
   onComplete?: () => void;
   onError?: (msg: string) => void;
 } = {};
@@ -302,6 +302,59 @@ describe("connecting ClawBox AI on the wizard — the same progress overlay as O
     expect(screen.queryByText("Setting up ClawBox AI")).toBeNull();
     expect(screen.getByText("Device code expired")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Get device code/i })).toBeInTheDocument();
+  });
+
+  // TASK-2971: the rows ran on the clock past a sign-in task that was still
+  // saving, and then failed there.
+  it("lights no row past the step the device login's sign-in task reached", async () => {
+    let saveState: "running" | "failed" = "running";
+    let failedReads = 0;
+    const box = vi.mocked(fetch).getMockImplementation();
+    vi.mocked(fetch).mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) !== "/setup-api/background-jobs/tasks?id=t-1") return box!(input, init);
+      if (saveState === "failed") failedReads += 1;
+      return {
+        ok: true,
+        json: async () => ({
+          task: {
+            id: "t-1",
+            state: saveState,
+            steps: [
+              { id: "save", label: "save", weight: 3, state: saveState },
+              { id: "restart", label: "restart", weight: 2, state: "pending" },
+              { id: "verify", label: "verify", weight: 1, state: "pending" },
+            ],
+          },
+        }),
+      } as Response;
+    });
+    render(<HermesProviderConfig testId="hermes-ai" onNext={vi.fn()} />);
+    await screen.findByRole("button", { name: /Get device code/i });
+
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      act(() => loginCallbacks.onConfiguring?.("t-1"));
+      const states = () => screen.getAllByRole("listitem")
+        .filter((row) => row.hasAttribute("data-step-state"))
+        .map((row) => row.getAttribute("data-step-state"));
+
+      // Well past every row timer, with the task still on its first step.
+      await act(async () => {
+        vi.advanceTimersByTime(60_000);
+      });
+      expect(states()).toEqual(["done", "active", "pending", "pending", "pending"]);
+
+      // The task fails at the save: still nothing after it was ever lit.
+      saveState = "failed";
+      await act(async () => {
+        vi.advanceTimersByTime(3_000);
+      });
+      await waitFor(() => expect(failedReads).toBeGreaterThan(0));
+      await act(async () => {});
+      expect(states()).toEqual(["done", "active", "pending", "pending", "pending"]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

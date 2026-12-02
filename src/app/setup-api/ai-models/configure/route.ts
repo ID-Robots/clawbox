@@ -2618,6 +2618,11 @@ async function configureModel(request: Request, gateway: GatewayTracker): Promis
   // problem (there is no credential to check).
   let requestProvider: string | undefined;
   let requestScope: ConfigureScope = "primary";
+  // A ClawBox AI device login: its token is the one the portal has just
+  // issued for it, so nobody typed it.
+  let clawaiDeviceLogin = false;
+  // The portal answered for this very token during the save (its plan lookup).
+  let clawaiTokenConfirmed = false;
   try {
     let body: {
       provider?: string;
@@ -2786,6 +2791,8 @@ async function configureModel(request: Request, gateway: GatewayTracker): Promis
     // or two of dead chat, for a profile the paste in `configureClawboxAi`
     // replaced with the API key a few steps later anyway.
     const isClawaiDeviceLogin = isClawAI && authMode === "subscription";
+    // With its token in hand: a subscription save with no key reuses the stored one.
+    clawaiDeviceLogin = isClawaiDeviceLogin && Boolean(normalizedApiKey);
     const isLocalScope = scope === "local";
     if (!provider || (!normalizedApiKey && !isOllama && !isLlamaCpp && !isClawAI && !isXaiSignIn)) {
       return NextResponse.json(
@@ -3086,7 +3093,10 @@ async function configureModel(request: Request, gateway: GatewayTracker): Promis
         // genuinely unpaid account, to an absent `tier` and to a plan word this
         // build has never seen alike, and only the first of the three is a
         // downgrade something may later be deleted over.
-        if (lookup.source === "portal") portalPlan = { verdict: lookup.planVerdict };
+        if (lookup.source === "portal") {
+          portalPlan = { verdict: lookup.planVerdict };
+          clawaiTokenConfirmed = true;
+        }
         if (lookup.source === "portal" && lookup.tier) {
           portalConfirmedTier = lookup.tier;
           if (requestedClawboxAiTier && requestedClawboxAiTier !== lookup.tier) {
@@ -5339,6 +5349,24 @@ async function configureModel(request: Request, gateway: GatewayTracker): Promis
       message = "This action isn't available on this edition.";
     } else if (isLocalRequest) {
       message = "Couldn't set up the on-device model. Please try again.";
+    } else if (clawaiDeviceLogin) {
+      // The owner typed nothing, so "check your credentials" would send them
+      // back to a sign-in that is not the problem. That the account and token
+      // are fine is said only when the portal answered for this very token
+      // above (one it refuses never gets here: `clawai_token_rejected`); a save
+      // with no key of its own keeps the sentence below. Support gets a
+      // reference instead: the error's class and code, each kept only when it
+      // is a bare identifier — never its message, which can carry paths and CLI
+      // output. Logged as well, so the reference leads to the error line above.
+      const name = err instanceof Error && /^[A-Za-z][A-Za-z0-9]{0,47}$/.test(err.name) ? err.name : "Unknown";
+      const code = (err as { code?: unknown } | null | undefined)?.code;
+      const suffix = (typeof code === "string" && /^[A-Za-z][A-Za-z0-9_]{0,31}$/.test(code))
+        || (typeof code === "number" && Number.isInteger(code)) ? `-${code}` : "";
+      const reference = `CLAWAI-SAVE-${name}${suffix}`;
+      console.error(`[configure] ClawBox AI sign-in not saved, reference ${reference}`);
+      message = "This box could not save the ClawBox AI sign-in. "
+        + (clawaiTokenConfirmed ? "Your ClawBox AI account and token are fine. " : "")
+        + `Try again; if it keeps failing, contact support with reference ${reference}.`;
     } else {
       message = "Failed to configure AI model. Please check your credentials and try again.";
     }

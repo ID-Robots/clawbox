@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, waitFor } from "@/tests/helpers/test-utils";
+import { act, fireEvent, render, waitFor } from "@/tests/helpers/test-utils";
 import AIModelsStep from "@/components/AIModelsStep";
 import { BACKGROUND_TASK_EVENT } from "@/lib/background-task-client";
 import { waitForGatewayAfterRestart } from "@/lib/wait-for-gateway";
@@ -224,6 +224,42 @@ describe("AIModelsStep in Settings — the box connects the provider", () => {
     await new Promise((resolve) => setTimeout(resolve, 1_800));
     expect(onConfigured).toHaveBeenCalledTimes(1);
     expect(box.posts).toEqual([]);
+  });
+
+  // TASK-2971: the overlay is up before the box answers the save with its
+  // task, and the timers used to run its rows on through that wait.
+  it("holds the first row until the box names the save's task, then follows the task", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const box = stubBox();
+      let answer: (() => void) | null = null;
+      const real = vi.mocked(fetch).getMockImplementation();
+      vi.mocked(fetch).mockImplementation(async (input, init) => {
+        if (String(input).includes("/setup-api/ai-models/configure") && init?.method === "POST") {
+          await new Promise<void>((resolve) => { answer = resolve; });
+        }
+        return real!(input, init);
+      });
+      const utils = renderStep(true);
+      await saveAnthropicKey(utils);
+      await waitFor(() => expect(answer).not.toBeNull());
+      const state = (label: string) => utils.getByText(label).closest("li")?.getAttribute("data-step-state");
+
+      await act(async () => {
+        vi.advanceTimersByTime(60_000);
+      });
+      expect(state("Credentials verified")).toBe("active");
+      for (const later of ["Updating AI configuration", "Restarting gateway service", "Warming up models", "Almost ready"]) {
+        expect(state(later)).toBe("pending");
+      }
+
+      await act(async () => answer?.());
+      await waitFor(() => expect(state("Updating AI configuration")).toBe("active"));
+      expect(state("Restarting gateway service")).toBe("pending");
+      expect(box.posts).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("the setup wizard keeps the request-long save", async () => {
