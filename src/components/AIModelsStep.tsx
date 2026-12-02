@@ -138,7 +138,7 @@ interface ConfiguringState {
   detail: string | null;
   progressPercent: number | null;
   completed: boolean;
-  /** The box's sign-in task doing this save, if any (see ConfiguringOverlay's `taskId`). */
+  /** The box's sign-in task doing this save, if any; `""` until the box names it (see ConfiguringOverlay's `taskId`). */
   taskId?: string | null;
 }
 
@@ -1291,7 +1291,8 @@ export default function AIModelsStep({
     saveControllerRef.current = controller;
 
     setSaving(true);
-    showConfiguring();
+    // Settings' save is a task of the box, not named until the 202.
+    showConfiguring("generic", embedded ? "" : null);
     // The overlay is timer-driven, so a save the box never answers would sit
     // on "warming up" forever. Bound the request and say what to do instead.
     let timedOut = false;
@@ -1560,7 +1561,7 @@ export default function AIModelsStep({
     const controller = new AbortController();
     saveControllerRef.current = controller;
 
-    showConfiguring();
+    showConfiguring("generic", embedded ? "" : null);
 
     try {
       // For subscription flows (ChatGPT OAuth), include the user's model pick

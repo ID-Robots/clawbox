@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor } from "@/tests/helpers/test-utils";
+import { act, fireEvent, render, screen, waitFor } from "@/tests/helpers/test-utils";
 import HermesProviderConfig from "@/components/HermesProviderConfig";
 import { PROVIDERS_CHANGED_EVENT } from "@/lib/ui-events";
 import { providerTask } from "@/tests/helpers/provider-task";
@@ -115,6 +115,40 @@ describe("HermesProviderConfig in Settings — the box connects the provider", (
       expect(box.posts).toHaveLength(1);
     } finally {
       window.removeEventListener(PROVIDERS_CHANGED_EVENT, changed);
+    }
+  }, 15_000);
+
+  // TASK-2971: the overlay is up before the box answers the save with its
+  // task, and the timers used to run its rows on through that wait.
+  it("holds the first row until the box names the save's task, then follows the task", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const box = stubBox();
+      let answer: (() => void) | null = null;
+      const real = vi.mocked(fetch).getMockImplementation();
+      vi.mocked(fetch).mockImplementation(async (input, init) => {
+        if (String(input) === "/setup-api/hermes/models" && init?.method === "POST") {
+          await new Promise<void>((resolve) => { answer = resolve; });
+        }
+        return real!(input, init);
+      });
+      render(<HermesProviderConfig embedded testId="hermes-ai" />);
+      fireEvent.click(await screen.findByRole("button", { name: /Save model & provider/i }));
+      await waitFor(() => expect(answer).not.toBeNull());
+      const states = () => screen.getAllByRole("listitem")
+        .filter((row) => row.hasAttribute("data-step-state"))
+        .map((row) => row.getAttribute("data-step-state"));
+
+      await act(async () => {
+        vi.advanceTimersByTime(60_000);
+      });
+      expect(states()).toEqual(["active", "pending", "pending", "pending", "pending"]);
+
+      await act(async () => answer?.());
+      await waitFor(() => expect(states()).toEqual(["done", "active", "pending", "pending", "pending"]));
+      expect(box.posts).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
     }
   }, 15_000);
 

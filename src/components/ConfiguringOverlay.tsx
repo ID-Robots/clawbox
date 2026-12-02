@@ -79,7 +79,11 @@ export function ConfiguringOverlay({
   /** A way out while the connect is still running; omitted once it is done. */
   onCancel?: () => void;
   cancelLabel?: string;
-  /** The box's sign-in task doing this save, when one is: the rows then never pass its real step. */
+  /**
+   * The box's sign-in task doing this save, when one is: the rows then never
+   * pass its real step. `""` for a save asked for as a task whose id the box
+   * has not answered yet — the rows hold at the first row until it does.
+   */
   taskId?: string | null;
   t: (key: string, params?: Record<string, string | number>) => string;
 }) {
@@ -89,10 +93,10 @@ export function ConfiguringOverlay({
   // the box never made: "Restarting gateway" done and "Warming up" running
   // while the task was still saving, and then failed there. So a task's rows
   // stop at the step it has reached — and at the first row until it has
-  // reached one (not read yet, or queued).
-  const task = useBackgroundTask(taskId ?? null);
+  // reached one (not named or read yet, or queued).
+  const task = useBackgroundTask(taskId || null);
   const reached = task?.steps.filter((step) => step.state !== "pending").at(-1)?.id;
-  const shownPhase = taskId ? Math.min(phase, SIGN_IN_STEP_ROWS[reached ?? ""] ?? 0) : phase;
+  const shownPhase = typeof taskId === "string" ? Math.min(phase, SIGN_IN_STEP_ROWS[reached ?? ""] ?? 0) : phase;
 
   const overlayRef = useRef<HTMLDivElement>(null);
 

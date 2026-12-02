@@ -945,6 +945,9 @@ export default function HermesProviderConfig({
    */
   const [followingTask, setFollowingTask] = useState<string | null>(null);
   const postAsTask = useCallback(async (url: string, body: Record<string, unknown>): Promise<{ ok: boolean; status: number; data: Record<string, unknown> }> => {
+    // A task the box has not named yet: the overlay holds its first row (and,
+    // being falsy, this keeps the watchdog and "Start over" as they were).
+    setFollowingTask("");
     try {
       const res = await settingsJobFetch(url, {
         method: "POST",

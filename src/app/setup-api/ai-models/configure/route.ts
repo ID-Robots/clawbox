@@ -2618,9 +2618,9 @@ async function configureModel(request: Request, gateway: GatewayTracker): Promis
   // problem (there is no credential to check).
   let requestProvider: string | undefined;
   let requestScope: ConfigureScope = "primary";
-  // A ClawBox AI save whose credential nobody typed: the device login's token,
-  // which the portal has just issued, or the token the box already holds.
-  let untypedClawaiCredential = false;
+  // A ClawBox AI device login: its token is the one the portal has just
+  // issued for it — nobody typed it, and the account behind it is fine.
+  let clawaiDeviceLogin = false;
   try {
     let body: {
       provider?: string;
@@ -2789,7 +2789,7 @@ async function configureModel(request: Request, gateway: GatewayTracker): Promis
     // or two of dead chat, for a profile the paste in `configureClawboxAi`
     // replaced with the API key a few steps later anyway.
     const isClawaiDeviceLogin = isClawAI && authMode === "subscription";
-    untypedClawaiCredential = isClawaiDeviceLogin || (isClawAI && !normalizedApiKey);
+    clawaiDeviceLogin = isClawaiDeviceLogin;
     const isLocalScope = scope === "local";
     if (!provider || (!normalizedApiKey && !isOllama && !isLlamaCpp && !isClawAI && !isXaiSignIn)) {
       return NextResponse.json(
@@ -5343,11 +5343,11 @@ async function configureModel(request: Request, gateway: GatewayTracker): Promis
       message = "This action isn't available on this edition.";
     } else if (isLocalRequest) {
       message = "Couldn't set up the on-device model. Please try again.";
-    } else if (untypedClawaiCredential) {
-      // Nothing the owner typed can be wrong here, and a token the portal
-      // refuses was answered `clawai_token_rejected` above, before any write —
+    } else if (clawaiDeviceLogin) {
+      // The portal issued this token moments ago and the owner typed nothing,
       // so "check your credentials" would send them back to a sign-in that is
-      // fine. Support gets a
+      // fine. (A save with no key reuses a stored token the portal may not
+      // have confirmed — it keeps the sentence below.) Support gets a
       // reference instead: the error's class and code, each kept only when it
       // is a bare identifier — never its message, which can carry paths and CLI
       // output. Logged as well, so the reference leads to the error line above.
