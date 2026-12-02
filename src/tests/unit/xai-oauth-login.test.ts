@@ -13,6 +13,7 @@ import type { ChildProcess } from "child_process";
 vi.mock("@/lib/openclaw-config", () => ({
   findOpenclawBin: () => "openclaw",
   spawnOpenclawCli: vi.fn(),
+  openclawSkillsAgentArgs: vi.fn(async (): Promise<string[]> => []),
 }));
 // OpenClaw 2026.11.3: the store is read directly (its `models auth list` needs
 // the gateway stopped), and old xAI profiles leave through the gateway.
@@ -21,6 +22,7 @@ vi.mock("@/lib/openclaw-auth-ops", () => ({ logoutOpenclawAuthProfiles: vi.fn(as
 
 import { readGatewayProviderAuth } from "@/lib/openclaw-auth-store";
 import { logoutOpenclawAuthProfiles } from "@/lib/openclaw-auth-ops";
+import { openclawSkillsAgentArgs } from "@/lib/openclaw-config";
 import {
   cancelXaiLogin,
   claimXaiLoginAttempt,
@@ -275,6 +277,7 @@ describe("the login in flight", () => {
       return (spawned === 1 ? first : second) as unknown as ChildProcess;
     };
     const started = startXaiLogin({ replaceExisting: false });
+    await vi.advanceTimersByTimeAsync(0);
     first.stderr.emit("data", Buffer.from(MAINTENANCE));
     first.emit("close", 1);
     await vi.advanceTimersByTimeAsync(2_000);
@@ -359,6 +362,7 @@ describe("the login in flight", () => {
 
   it("fails visibly, with the raw output, when no link ever appears — it never hangs", async () => {
     const started = startXaiLogin({ replaceExisting: false });
+    await vi.advanceTimersByTimeAsync(0);
     child.stdout.emit("data", Buffer.from("? Choose an account (use arrow keys)\n"));
     // Past start's own wait: the browser is told to keep polling...
     await vi.advanceTimersByTimeAsync(30_500);
@@ -544,6 +548,7 @@ describe("the login in flight", () => {
     expect(spawn).not.toHaveBeenCalled();
 
     const started = startXaiLogin({ replaceExisting: false, attempt: newer });
+    await vi.advanceTimersByTimeAsync(0);
     child.stdout.emit("data", Buffer.from(PROMPT));
     await vi.advanceTimersByTimeAsync(250);
     expect(await started).toMatchObject({ status: "pending", userCode: "ABCD-1234" });
@@ -597,8 +602,21 @@ describe("replacing a stored xAI sign-in", () => {
     vi.mocked(readGatewayProviderAuth).mockReturnValueOnce({ kind: "present", profiles: [{ profileId: "xai:default", type: "api_key", fingerprint: null, refreshFingerprint: null, expires: null, fenced: false, fence: null }], order: null, failures: {} });
     const spawn = vi.spyOn(xaiLoginSpawn, "spawn").mockImplementation(() => { throw new Error("no CLI here"); });
     await startXaiLogin({ replaceExisting: true });
-    expect(vi.mocked(logoutOpenclawAuthProfiles)).toHaveBeenCalledWith("xai", ["xai:default"]);
+    expect(vi.mocked(logoutOpenclawAuthProfiles)).toHaveBeenCalledWith("xai", ["xai:default"], undefined);
     expect(vi.mocked(logoutOpenclawAuthProfiles).mock.invocationCallOrder[0]).toBeLessThan(spawn.mock.invocationCallOrder[0]);
+    spawn.mockRestore();
+    cancelXaiLogin();
+  });
+
+  it("names the agent on the logout and the login when several agents are configured (TASK-2992)", async () => {
+    // The core refuses both without one then ("Multiple agents are configured,
+    // but the model command has no explicit owner. Pass --agent <id>.").
+    vi.mocked(openclawSkillsAgentArgs).mockResolvedValueOnce(["--agent", "main"]);
+    vi.mocked(readGatewayProviderAuth).mockReturnValueOnce({ kind: "present", profiles: [{ profileId: "xai:default", type: "api_key", fingerprint: null, refreshFingerprint: null, expires: null, fenced: false, fence: null }], order: null, failures: {} });
+    const spawn = vi.spyOn(xaiLoginSpawn, "spawn").mockImplementation(() => { throw new Error("no CLI here"); });
+    await startXaiLogin({ replaceExisting: true });
+    expect(vi.mocked(logoutOpenclawAuthProfiles)).toHaveBeenCalledWith("xai", ["xai:default"], "main");
+    expect(spawn.mock.calls[0][1].join(" ")).toBe("models auth login --provider xai --method oauth --agent main");
     spawn.mockRestore();
     cancelXaiLogin();
   });
