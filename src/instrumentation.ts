@@ -198,6 +198,10 @@ export async function seedProcessTimeZone(deps: {
  * (src/lib/shared-browser.ts has the rule; this only hands it the box).
  */
 function sharedBrowserMigration(set: (key: string, value: unknown) => Promise<void>) {
+  // `register()` is the only caller and has returned already on Edge; this
+  // repeats it so the Edge bundle sees the requires below as unreachable and
+  // stops tracing the Node-only modules they load.
+  if (process.env.NEXT_RUNTIME === 'edge') return undefined as never
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   const { agentProfileMigration, PROFILE_MIGRATION_KEY } = require('./lib/shared-browser')
   // eslint-disable-next-line @typescript-eslint/no-require-imports
