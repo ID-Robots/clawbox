@@ -163,18 +163,20 @@ vi.mock("@/lib/provider-status", async (importOriginal) => ({
 vi.mock("@/lib/openclaw-auth-ops", async () => {
   const { spawnOpenclawCli } = await import("@/lib/openclaw-config");
   const cli = (args: string[], opts: Record<string, unknown> = {}) => spawnOpenclawCli(args, { timeoutMs: 60_000, ...opts });
+  // The agent the route names, as the real offline arm appends it.
+  const agent = (agentId?: string) => (agentId ? ["--agent", agentId] : []);
   return {
     providerOfProfileId: (id: string) => id.split(":")[0]?.trim().toLowerCase() ?? "",
-    saveOpenclawApiKey: async (provider: string, profileId: string, key: string) => {
-      await cli(["models", "auth", "paste-api-key", "--provider", provider, "--profile-id", profileId], { stdinData: key + "\n" });
+    saveOpenclawApiKey: async (provider: string, profileId: string, key: string, agentId?: string) => {
+      await cli(["models", "auth", "paste-api-key", "--provider", provider, "--profile-id", profileId, ...agent(agentId)], { stdinData: key + "\n" });
       return { via: "cli", profileId };
     },
-    logoutOpenclawAuthProfiles: async (_provider: string, ids: string[]) => {
-      for (const id of ids) await cli(["models", "auth", "logout", id, "--yes"]);
+    logoutOpenclawAuthProfiles: async (_provider: string, ids: string[], agentId?: string) => {
+      for (const id of ids) await cli(["models", "auth", "logout", id, "--yes", ...agent(agentId)]);
       return ids;
     },
-    setOpenclawAuthOrder: async (provider: string, order: string[] | null) => {
-      await cli(order && order.length ? ["models", "auth", "order", "set", "--provider", provider, ...order] : ["models", "auth", "order", "clear", "--provider", provider]);
+    setOpenclawAuthOrder: async (provider: string, order: string[] | null, agentId?: string) => {
+      await cli(order && order.length ? ["models", "auth", "order", "set", "--provider", provider, ...order, ...agent(agentId)] : ["models", "auth", "order", "clear", "--provider", provider, ...agent(agentId)]);
     },
     withOpenclawGatewayStopped: async <T,>(work: () => Promise<T>) => work(),
   };
@@ -245,6 +247,9 @@ vi.mock("@/lib/openclaw-config", async () => ({
   // present. The Hermes branch (openclawIsAbsent → true) is covered separately
   // in configure-hermes.test.ts.
   openclawIsAbsent: vi.fn().mockReturnValue(false),
+  // One agent (or none): nothing to name. "several OpenClaw agents" below
+  // answers `--agent main`, as the real helper does for such a roster.
+  openclawSkillsAgentArgs: vi.fn(async (): Promise<string[]> => []),
   OpenclawUnavailableError: class OpenclawUnavailableError extends Error {},
 }));
 
@@ -317,6 +322,7 @@ import { inferConfiguredLocalModel, readConfig, readConfigStrict, restartGateway
   beginConfigWriteTransaction,
   flushConfigWrites,
   withConfigWriteScope,
+  openclawSkillsAgentArgs,
 } from "@/lib/openclaw-config";
 import { apiKeyPasteChangesNothing } from "@/lib/openclaw-api-key-paste";
 import { configSetCalls, configSetCommands, failConfigSetsMatching, findConfigSet } from "./config-set-calls";
@@ -453,6 +459,7 @@ describe("POST /setup-api/ai-models/configure", () => {
     mockUnpairLocal.mockResolvedValue(undefined);
     vi.mocked(setPrimaryModelWithoutCatalogValidation).mockResolvedValue(undefined);
     vi.mocked(setProviderPlugins).mockResolvedValue(null);
+    vi.mocked(openclawSkillsAgentArgs).mockResolvedValue([]);
 
     // Re-apply implementations cleared by vi.clearAllMocks above. Factory
     // defaults set in `vi.mock(...)` hold across vi.resetModules but are
@@ -1797,6 +1804,74 @@ describe("POST /setup-api/ai-models/configure", () => {
       .filter((args): args is string[] => Array.isArray(args) && args[0] === "models" && args[1] === "auth");
     expect(calls.length).toBeGreaterThan(0);
     for (const args of calls) expect(args).not.toContain("--agent");
+  });
+
+  // TASK-2983. Once the owner adds a second OpenClaw agent, the core refuses
+  // every `models auth` write that names none, the CLI ("Multiple agents are
+  // configured, but the model command has no explicit owner. Pass --agent
+  // <id>.", measured on 2026.11.5 and 2026.11.12) and the gateway's RPCs
+  // alike, and connecting ClawBox AI failed with exactly that. Such a roster
+  // gets the agent `openclawSkillsAgentArgs` resolves; one agent keeps the
+  // unpinned calls above, argv for argv.
+  it("writes the ClawBox AI credential exactly as before on a box with one agent", async () => {
+    const res = await configurePost(jsonRequest({ provider: "clawai", apiKey: "claw_token_abc", authMode: "subscription" }));
+
+    expect(res.status).toBe(200);
+    expect(pasteCallFor("deepseek:default")?.[0]).toEqual(
+      ["models", "auth", "paste-api-key", "--provider", "deepseek", "--profile-id", "deepseek:default"],
+    );
+  });
+
+  describe("on a box with several OpenClaw agents", () => {
+    const REFUSAL = "Multiple agents are configured, but the model command has no explicit owner. Pass --agent <id>.";
+    const authCalls = () => vi.mocked(spawnOpenclawCli).mock.calls
+      .map(([args]) => args)
+      .filter((args): args is string[] => Array.isArray(args) && args[0] === "models" && args[1] === "auth");
+
+    beforeEach(() => {
+      vi.mocked(openclawSkillsAgentArgs).mockResolvedValue(["--agent", "main"]);
+      // The core, as far as the agent goes: a `models auth` write naming none is refused.
+      vi.mocked(spawnOpenclawCli).mockImplementation(async (args: string[]) => {
+        if (args[0] === "models" && args[1] === "auth" && !args.includes("--agent")) throw new Error(REFUSAL);
+        return "";
+      });
+    });
+
+    afterEach(() => {
+      vi.mocked(spawnOpenclawCli).mockReset().mockResolvedValue("");
+    });
+
+    it("connects ClawBox AI, the credential written for the agent ClawBox acts for", async () => {
+      const res = await configurePost(jsonRequest({
+        provider: "clawai",
+        apiKey: "claw_token_abc",
+        authMode: "subscription",
+        clawaiTier: "flash",
+      }));
+
+      expect(res.status).toBe(200);
+      expect((await res.json()).success).toBe(true);
+      expect(pasteCallFor("deepseek:default")?.[0]).toEqual(
+        ["models", "auth", "paste-api-key", "--provider", "deepseek", "--profile-id", "deepseek:default", "--agent", "main"],
+      );
+      expect(pasteStdin("deepseek:default")).toContain("claw_token_abc");
+    });
+
+    it("names the same agent on an OpenAI key and the profile order it writes", async () => {
+      mockReadOpenClawConfig.mockResolvedValue({
+        auth: { profiles: { "openai:chatgpt": { provider: "openai", mode: "oauth" } } },
+      } as never);
+
+      const res = await configurePost(jsonRequest({ provider: "openai", apiKey: "sk-openai-key" }));
+
+      expect(res.status).toBe(200);
+      expect(pasteCallFor("openai:default")?.[0]).toContain("--agent");
+      expect(vi.mocked(spawnOpenclawCli)).toHaveBeenCalledWith(
+        ["models", "auth", "order", "set", "--provider", "openai", "openai:default", "openai:chatgpt", "--agent", "main"],
+        expect.anything(),
+      );
+      for (const args of authCalls()) expect(args.slice(-2)).toEqual(["--agent", "main"]);
+    });
   });
 
   it("names both OpenAI profiles, the sign-in first, when the box holds an API key too", async () => {
@@ -5944,6 +6019,17 @@ describe("POST /setup-api/ai-models/configure", () => {
 
       expect(res.status).toBe(200);
       expect(logoutCalls()).toHaveLength(1);
+    });
+
+    it("names the paste's agent on the logout too when several agents are configured (TASK-2983)", async () => {
+      seedCore();
+      vi.mocked(openclawSkillsAgentArgs).mockResolvedValue(["--agent", "main"]);
+      const res = await configurePost(jsonRequest({ provider: "clawai", apiKey: "claw_token_abc", authMode: "subscription" }));
+
+      expect(res.status).toBe(200);
+      expect(logoutCalls()).toEqual([`models auth logout ${SLOT} --yes --agent main`]);
+      expect(pasteCalls().length).toBeGreaterThan(0);
+      for (const call of pasteCalls()) expect(call.endsWith("--agent main")).toBe(true);
     });
 
     it("takes it over when only the paste's refusal names the sign-in", async () => {

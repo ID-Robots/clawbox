@@ -151,6 +151,7 @@ vi.mock("@/lib/openclaw-config", async () => ({
   parseFullyQualifiedModel: vi.fn(parseFullyQualifiedModelImpl),
   setProviderPlugins: vi.fn().mockResolvedValue(undefined),
   openclawIsAbsent: vi.fn().mockReturnValue(false),
+  openclawSkillsAgentArgs: async () => [],
   OpenclawUnavailableError: class OpenclawUnavailableError extends Error {},
 }));
 

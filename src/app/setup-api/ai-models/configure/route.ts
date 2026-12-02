@@ -29,6 +29,7 @@ import {
   parseFullyQualifiedModel,
   setProviderPlugins,
   openclawIsAbsent,
+  openclawSkillsAgentArgs,
   OpenclawUnavailableError,
   type OpenClawConfig,
   gatewayReadyWaitMs,
@@ -643,17 +644,21 @@ async function pasteAuthApiKey(provider: string, profileId: string, key: string)
 }
 
 async function pasteApiKeyOnce(provider: string, profileId: string, key: string): Promise<void> {
-  // NO agent is named, here or in the gateway request. ClawBox used to pin
-  // `main` (`--agent main`), which wrote this device's ClawBox AI credential
-  // into an agent store the gateway does not read on a roster without `main`
-  // as its sole agent (TASK-730), or failed the save outright ("Unknown agent
-  // id"). The target is the harness's to choose, and this asks it to.
+  // An agent is named ONLY when the config holds several, the one case the
+  // core refuses without one ("Multiple agents are configured, but the model
+  // command has no explicit owner"), on the gateway request and the CLI alike.
+  // It is `main` when the roster has it (`openclawSkillsAgentArgs`). One agent
+  // or none names nothing, as before: ClawBox used to pin `main` there, which
+  // wrote this device's ClawBox AI credential into an agent store the gateway
+  // does not read on a roster without `main` as its sole agent (TASK-730), or
+  // failed the save outright ("Unknown agent id").
   //
   // OpenClaw 2026.11.3: while the gateway runs the key goes to its own
   // `models.authSetApiKey` — the CLI refuses `--profile-id` then, and the
   // gateway itself picks `<provider>:default`, the id ClawBox names — and a
   // gateway that is not there gets the offline `paste-api-key --profile-id`.
-  await saveOpenclawApiKey(provider, profileId, key);
+  const [, agentId] = await openclawSkillsAgentArgs();
+  await saveOpenclawApiKey(provider, profileId, key, agentId);
 }
 
 /**
@@ -716,10 +721,11 @@ class ClawboxAiSlotHeldError extends Error {
 async function releaseClawboxAiSlot(profileId: string, holder: "store" | "metadata"): Promise<void> {
   console.warn(`[configure] a sign-in holds ${profileId} (${holder}); taking the slot over for the ClawBox AI key`);
   try {
-    // Unpinned, like the paste: the core resolves the same agent for both.
+    // The same agent as the paste (named only when several are configured).
     // Through the gateway while it runs (2026.11.3 refuses the CLI's logout
     // then); a slot the store does not hold is left to the unset below.
-    const removed = await logoutOpenclawAuthProfiles(providerOfProfileId(profileId), [profileId]);
+    const [, agentId] = await openclawSkillsAgentArgs();
+    const removed = await logoutOpenclawAuthProfiles(providerOfProfileId(profileId), [profileId], agentId);
     if (removed.length > 0) return;
   } catch (err) {
     console.warn(
@@ -861,13 +867,15 @@ async function applyOpenAiAuthOrder(
   );
   const shouldSet = order.length > 1;
   if (!shouldSet && !clawboxWroteOrder) return undefined;
+  // The same agent as the paste (named only when several are configured).
+  const agent = await openclawSkillsAgentArgs();
   const args = shouldSet
-    ? ["models", "auth", "order", "set", "--provider", CHATGPT_PROVIDER, ...order]
-    : ["models", "auth", "order", "clear", "--provider", CHATGPT_PROVIDER];
+    ? ["models", "auth", "order", "set", "--provider", CHATGPT_PROVIDER, ...order, ...agent]
+    : ["models", "auth", "order", "clear", "--provider", CHATGPT_PROVIDER, ...agent];
   try {
     // The gateway's `models.authOrderSet` while it runs (OpenClaw 2026.11.3
     // refuses the CLI's `order` then), the CLI offline otherwise.
-    await setOpenclawAuthOrder(CHATGPT_PROVIDER, shouldSet ? order : null);
+    await setOpenclawAuthOrder(CHATGPT_PROVIDER, shouldSet ? order : null, agent[1]);
     // The marker follows the write that succeeded, so a later save knows
     // whether there is anything of ours to clear.
     await setMany({ [OPENAI_AUTH_ORDER_KEY]: shouldSet ? true : undefined });

@@ -247,9 +247,11 @@ export interface SavedApiKey {
 /**
  * Save an API key for `provider` at `profileId` (ClawBox names
  * `<provider>:default`, the profile the gateway itself picks for a provider
- * with no other API-key profile). The key never touches argv.
+ * with no other API-key profile). The key never touches argv. `agentId`, when
+ * given, names the agent on the gateway request and the offline CLI alike (the
+ * core refuses both without one once several agents are configured).
  */
-export async function saveOpenclawApiKey(provider: string, profileId: string, key: string): Promise<SavedApiKey> {
+export async function saveOpenclawApiKey(provider: string, profileId: string, key: string, agentId?: string): Promise<SavedApiKey> {
   // The gateway's models.authSetApiKey takes no profile id: it writes over
   // the provider's API-key profile, or — when the store holds none — creates
   // `<provider>:manual` (2026.11.3's resolveDefaultTokenProfileId), not the id
@@ -259,7 +261,7 @@ export async function saveOpenclawApiKey(provider: string, profileId: string, ke
   // again around it when one is up.
   const held = gatewayIsAbsent() ? null : deps.storeProfiles(provider);
   if (held === null || held.includes(profileId)) {
-    const answer = await askGatewayForAuth<{ profileId?: unknown; warning?: unknown }>("models.authSetApiKey", { provider, apiKey: key });
+    const answer = await askGatewayForAuth<{ profileId?: unknown; warning?: unknown }>("models.authSetApiKey", { provider, apiKey: key, ...agentParam(agentId) });
     if (answer.answered) {
       const landed = typeof answer.result?.profileId === "string" && answer.result.profileId ? answer.result.profileId : profileId;
       const warning = typeof answer.result?.warning === "string" && answer.result.warning ? answer.result.warning : undefined;
@@ -270,25 +272,25 @@ export async function saveOpenclawApiKey(provider: string, profileId: string, ke
       // before — and the key is saved at ClawBox's id the offline way.
       console.warn(`[openclaw-auth] the gateway saved the ${provider} key at ${landed}, not ${profileId}; saving it at ${profileId} offline`);
       if (held !== null && !held.includes(landed)) {
-        await askGatewayForAuth("models.authLogout", { provider, profileIds: [landed] });
+        await askGatewayForAuth("models.authLogout", { provider, profileIds: [landed], ...agentParam(agentId) });
       }
-      await withOpenclawGatewayStopped(() => pasteOffline(provider, profileId, key));
+      await withOpenclawGatewayStopped(() => pasteOffline(provider, profileId, key, agentId));
       return { via: "cli", profileId };
     }
-    await pasteOffline(provider, profileId, key);
+    await pasteOffline(provider, profileId, key, agentId);
     return { via: "cli", profileId };
   }
   if (await deps.gatewayUnitUp()) {
-    await withOpenclawGatewayStopped(() => pasteOffline(provider, profileId, key));
+    await withOpenclawGatewayStopped(() => pasteOffline(provider, profileId, key, agentId));
   } else {
-    await pasteOffline(provider, profileId, key);
+    await pasteOffline(provider, profileId, key, agentId);
   }
   return { via: "cli", profileId };
 }
 
 /** `paste-api-key --profile-id`, which 2026.11.3 runs only with no gateway owning the state. */
-async function pasteOffline(provider: string, profileId: string, key: string): Promise<void> {
-  await deps.offlineAuthCli(["models", "auth", "paste-api-key", "--provider", provider, "--profile-id", profileId], {
+async function pasteOffline(provider: string, profileId: string, key: string, agentId: string | undefined): Promise<void> {
+  await deps.offlineAuthCli(["models", "auth", "paste-api-key", "--provider", provider, "--profile-id", profileId, ...agentArgs(agentId)], {
     stdinData: key + "\n",
     timeoutMs: AUTH_TIMEOUT_MS,
   });
