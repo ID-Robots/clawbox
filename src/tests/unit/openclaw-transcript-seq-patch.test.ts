@@ -23,24 +23,26 @@ vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
  * dist/session-accessor.sqlite-transcript-turn-7EKLy5Ll.mjs).
  */
 const WORKER_READER_11_12 =
-  "const read=(e,t)=>{const r=n.get(t.sessionKey);const i=token(e,t,r?.hot.dependencySessionIds);if(!i)throw new Error(`Ses";
+  "const read=(e,t)=>{const r=n.get(t.sessionKey);const i=token(e,t,r?.hot.dependencySessionIds);if(!i)throw new Error(`Session actor has an unsettled database writer`);if(r?.hot.writeToken===i){n.touch(t.sessionKey);return r}n.drop(t.sessionKey);const a=hydrateSessionActorState(e,t,{epoch:randomUUID(),sequence:0},i,r);const o=token(e,t,a.hot.dependencySessionIds);a.hot.writeToken=o;n.remember(a);return a}";
 const WORKER_CATCH_11_12 =
   "const u=e.writeTransaction(`session.actor.${r}`,`Session actor`,apply,l,t.type===`session.actor.adoptRun`&&!t.input.turn);i.settled(u.kind);return u}catch(e){if(t.type===`session.actor.read`){i.settled(`rejected`);throw e}if(s){i.settled(`committed`);return{kind:`committed`,failure:errorFacts(e)}}let r=hasSqliteWorkerOutcomeUnknown(e);if(o)try{assertTransactionUsable(o.db);r||=o.db.isTransaction||!o.db.isOpen}catch{r=true}if(r){n.drop(a.sessionKey);i.settled(`unknown`);return{kind:`unknown`,target:a,commandId:t.input.commandId,error:errorFacts(e)}}const l=n.get(a.sessionKey);if(l&&o){const e=token(o,a,l.hot.dependencySessionIds);if(e!==void 0&&e!==l.hot.writeToken)n.drop(a.sessionKey)}if(c){i.settled(`stale-version`);return c}i.settled(`rolled-back`);return{kind:`rolled-back`,error:errorFacts(e),...e instanceof SessionActorStaleStateError?{reason:`stale-state`}:{}}}},";
 const INPUT_COMMIT_11_12 =
   "const u={commandId:randomUUID(),phaseId:`${s}:${a.expectedSessionId}`,expectedState:a.expectedSessionState,lifecycle:{},turn:D};const d=await(s===`acceptInput`?O.acceptInput(u,r,{committed:e=>record(e.value.turn)}):O.adoptRun({...u,sessionId:a.expectedSessionId},r,{committed:e=>record(e.value)}));if(d.kind!==`committed`)throwSessionInputActorFailure(d,t);if(d.failure&&d.failure.origin!==`response`)throw Object.assign(new Error(d.failure.message),{name:d.failure.name});if(!i)throw new Error(`Input actor omitted its committed receipt`);return i.result})";
 
-const WORKER_FILE_11_12 = `import{x}from"./y.mjs";function createSessionActorWorker(){${WORKER_READER_11_12}…${WORKER_CATCH_11_12}close(){}}export{createSessionActorWorker};\n`;
+const WORKER_FILE_11_12 = `import{x}from"./y.mjs";function createSessionActorWorker(){${WORKER_READER_11_12};…${WORKER_CATCH_11_12}close(){}}export{createSessionActorWorker};\n`;
 const INPUT_FILE_11_12 = `import{randomUUID}from"node:crypto";async function persist(){return e.run(async()=>{},async()=>{${INPUT_COMMIT_11_12}}\n`;
 
 const [WORKER, INPUT] = HUNKS;
 
 /** The worker's catch block, run as code: the edit is judged by what it does. */
-function runWorkerCatch(source: string, opts: { error: Error; expected?: unknown; database?: boolean; readThrows?: boolean }) {
+function runWorkerCatch(source: string, opts: { error: Error; expected?: unknown; database?: boolean; readThrows?: boolean; uncloneable?: boolean }) {
   const start = source.indexOf("}catch(e){") + 1;
   const end = source.indexOf("close(){}");
   const catchBlock = source.slice(start, end).replace(/},$/, "");
   const calls = { drop: [] as string[], read: 0, settled: [] as string[] };
-  const hot = { version: { revision: 7 }, target: { sessionKey: "agent:main:main" } };
+  // The shape read() returns (WORKER_READER_11_12): the resident or the state hydrated from storage.
+  const hot: Record<string, unknown> = { version: { revision: 7 }, target: { sessionKey: "agent:main:main" } };
+  if (opts.uncloneable) hot.listener = () => {};
   const env = {
     t: { type: "session.actor.adoptRun", input: { commandId: "c-1", ...(opts.expected === undefined ? {} : { expected: opts.expected }) } },
     s: false,
@@ -145,6 +147,13 @@ describe("the worker edit", () => {
     const { outcome, calls } = runWorkerCatch(patched.source, { error: collision(), readThrows: true });
     expect(outcome.kind).toBe("rolled-back");
     expect(calls.drop).toEqual(["agent:main:main", "agent:main:main"]);
+    expect(calls.settled).toEqual(["rolled-back"]);
+  });
+
+  it("settles the command once when the answer cannot be built", () => {
+    const { outcome, calls } = runWorkerCatch(patched.source, { error: collision(), uncloneable: true });
+    expect(outcome.kind).toBe("rolled-back");
+    expect(calls.settled).toEqual(["rolled-back"]);
   });
 });
 

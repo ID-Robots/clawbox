@@ -54,9 +54,12 @@ const WORKER_BEFORE =
   "}catch(e){if(t.type===`session.actor.read`){i.settled(`rejected`);throw e}if(s){i.settled(`committed`);return{kind:`committed`,failure:errorFacts(e)}}let r=hasSqliteWorkerOutcomeUnknown(e);if(o)try{assertTransactionUsable(o.db);r||=o.db.isTransaction||!o.db.isOpen}catch{r=true}if(r){n.drop(a.sessionKey);i.settled(`unknown`);return{kind:`unknown`,target:a,commandId:t.input.commandId,error:errorFacts(e)}}";
 const WORKER_ANCHOR =
   "const l=n.get(a.sessionKey);if(l&&o){const e=token(o,a,l.hot.dependencySessionIds);if(e!==void 0&&e!==l.hot.writeToken)n.drop(a.sessionKey)}if(c){i.settled(`stale-version`);return c}i.settled(`rolled-back`);";
-const WORKER_READER = "const read=(e,t)=>{const r=n.get(t.sessionKey);";
+// The worker's own reader, whole: with the resident dropped it hydrates the session from
+// storage and returns that state, whose `hot` is what a stale-version answer carries.
+const WORKER_READER =
+  "const read=(e,t)=>{const r=n.get(t.sessionKey);const i=token(e,t,r?.hot.dependencySessionIds);if(!i)throw new Error(`Session actor has an unsettled database writer`);if(r?.hot.writeToken===i){n.touch(t.sessionKey);return r}n.drop(t.sessionKey);const a=hydrateSessionActorState(e,t,{epoch:randomUUID(),sequence:0},i,r);const o=token(e,t,a.hot.dependencySessionIds);a.hot.writeToken=o;n.remember(a);return a}";
 const WORKER_INSERT =
-  `${PATCH_MARKER}if(o&&e instanceof Error&&e.message.includes(\`${SEQ_COLLISION}\`)){n.drop(a.sessionKey);try{const cbxState=read(o,a);i.settled(\`stale-version\`);return{kind:\`stale-version\`,expected:t.input.expected??cbxState.hot.version,postimage:structuredClone(cbxState.hot),error:errorFacts(e)}}catch{n.drop(a.sessionKey)}}`;
+  `${PATCH_MARKER}if(o&&e instanceof Error&&e.message.includes(\`${SEQ_COLLISION}\`)){n.drop(a.sessionKey);try{const cbxState=read(o,a);const cbxOutcome={kind:\`stale-version\`,expected:t.input.expected??cbxState.hot.version,postimage:structuredClone(cbxState.hot),error:errorFacts(e)};i.settled(\`stale-version\`);return cbxOutcome}catch{n.drop(a.sessionKey)}}`;
 
 // 2. The input actor's user-turn commit (acceptInput for a new session, adoptRun after).
 const INPUT_BEFORE =
@@ -136,7 +139,7 @@ function writeInPlace(link, text) {
  * Patch the core under one OpenClaw package root. Returns { result, version, files }:
  *   "patched"     — written now (both edits, or the one a previous run left missing)
  *   "already"     — this core already carries both edits
- *   "not-needed"  — an unverified core that handles the collision itself
+ *   "not-needed"  — an unverified core whose worker names the collision (likely its own fix)
  *   "unverified"  — this version was never verified: left as is
  *   "mismatch"    — a verified version without the expected shape: left as is
  *   "no-core"     — no OpenClaw package under this root
@@ -184,7 +187,7 @@ export function patchOpenClawRoot(root, { verifiedVersions = VERIFIED_VERSIONS }
 const MESSAGES = {
   patched: "applied",
   already: "already applied",
-  "not-needed": "not needed (this core recovers from the collision itself)",
+  "not-needed": "not applied: this core names the collision itself, so it likely handles it (never verified with this patch)",
   unverified: "not applied: this OpenClaw version was never verified with it",
   mismatch: "NOT applied: the core does not have the expected shape",
   "no-core": "not applied: no OpenClaw package found",
