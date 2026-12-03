@@ -420,7 +420,7 @@ cat /etc/clawbox/edition.env        # CLAWBOX_EDITION=openclaw | hermes | dual
   <Accordion title="'Incorrect API key … sk-proj-…' after switching OpenAI to the ChatGPT subscription">
     Cause: OpenAI has two separate lanes with different credentials, and after a switch an old dead API key can keep being used — recurring `401` on every reply, returning after each restart. (Full explanation: [AI Providers](/technical/ai-providers).)
 
-    **Fix:** open **Settings → Providers**, choose **ChatGPT (sign in with ChatGPT)** and complete
+    **Fix:** open **Settings → Providers**, choose **OpenAI GPT** → **Subscription** and complete
     the sign-in again, then reboot once and confirm it still works after the restart. The box also
     [self-heals this on boot](/technical/ai-providers#self-healing-on-boot-beta-channel); if the
     manual fix doesn't stick, contact support.

@@ -24,7 +24,7 @@ startup from the device's edition lock.
 | Capability store | `app_search`, `app_install` | `skill_search`, `skill_info`, `skill_install`, `skill_list`, `skill_uninstall` |
 | AI configuration | in Settings (gateway-owned) | `ai_list_models`, `ai_set_provider`, `ai_set_model` |
 | Loading a Hermes plugin added after boot | — | `hermes_plugins_reload` |
-| Coding family (`bash`, file tools, web tools) | yes | **no** — Hermes ships its own |
+| Coding family (`bash`, file tools, web tools) | `list_directory`, `glob`, `grep`; the rest only with `CLAWBOX_MCP_CODING_TOOLS=1` | **no** — Hermes ships its own (unless `CLAWBOX_MCP_CODING_TOOLS=1`) |
 | Coordinate browser control (`browser_click`/`type`/`fill`/`keypress`/`scroll`) | yes | **no** — Hermes ships a richer browser toolset |
 | Coding agent (`coding_*`) | only while you have it switched on in the Coding Agent app | same |
 | Memory Shard status, Local AI, ClawBox AI usage | yes | yes |
@@ -65,7 +65,7 @@ installed with that very version — `docs_search`, then `docs_read` — and fol
 | `update_run` | Asks to install the waiting update — only when you asked for it in the conversation. Nothing starts until **you** tap **Update** on the confirmation the box shows on the desktop and in Telegram; the assistant cannot start a system or OpenClaw update on its own |
 | `logs_tail` / `screen_capture` | Recent logs, screenshot of the desktop |
 | `wifi_scan` / `wifi_status` / `vnc_status` | Network and remote-display state |
-| `backup_status` / `backup_list` / `backup_now` | ClawKeep backups (`backup_now` on the OpenClaw edition only) |
+| `backup_status` / `backup_list` / `backup_now` | ClawKeep backups (`backup_list` and `backup_now` on the OpenClaw edition only) |
 | `telegram_status` | Telegram connection state |
 | `preferences_get` / `preferences_set` | Persistent user preferences |
 
@@ -158,7 +158,9 @@ types passwords.
 `bash` · `job_status` · `job_stop` · `read_file` · `write_file` · `edit_file` ·
 `list_directory` · `glob` · `grep` · `notebook_edit` · `web_fetch` · `web_search`
 
-Hermes ships its own equivalents, so ClawBox does not add a second set.
+Only `list_directory`, `glob` and `grep` are registered by default; the other nine need
+`CLAWBOX_MCP_CODING_TOOLS=1`, which also adds the whole family on Hermes. Hermes ships its own
+equivalents, so ClawBox does not add a second set by default.
 
 ### Coding agent
 Registered only while you have the coding agent switched on in the **Coding Agent** app (and the
@@ -206,11 +208,11 @@ on, which is the default: it queues a draft that you approve in the chat or in
 example a Microsoft 365 server. After the agent creates a draft with it, this tool puts a
 card in the chat showing the draft as your mailbox holds it, with **Send**, **Keep as
 draft** and **Tell me what to change**. Only your press on Send sends it, through the send
-service set in **Settings → Email → Send approved drafts**, which is off by default. The
+service set in **Settings → Channels → Email → Send approved drafts**, which is off by default. The
 agent has no way to press it.
 
 ### Pictures and audio — both editions
-`generate_image` · `generate_audio` — and `image_generate`, registered only on a box that
+`generate_image` · `generate_audio` (only inside a Coding Agent run that allows them) — and `image_generate`, registered only on a box that
 **cannot** draw, so the assistant can tell you why and what to do instead of failing.
 
 ### Prime Radiant — both editions
@@ -229,7 +231,7 @@ buttons for, through the same routes the app uses:
 | `prime_radiant_ingest_preview` · `prime_radiant_ingest_start` · `prime_radiant_ingest_stop` · `prime_radiant_ingest_retry` | Import folders or files from your Files, stop an import, retry what failed |
 | `prime_radiant_nightly_run` · `prime_radiant_nightly_merge` · `prime_radiant_connect_run` · `prime_radiant_settings_update` | Run the nightly or connect pass now, merge a held night, change settings |
 | `prime_radiant_golden_list` · `prime_radiant_golden_add` · `prime_radiant_golden_edit` · `prime_radiant_golden_delete` | The wiki's golden questions and their last verdicts; add, edit or delete one |
-| `prime_radiant_daily_questions` | Whether the assistant may send the daily questions over chat (off by default) — it never sends anything itself |
+| `prime_radiant_daily_questions` | Today's verification questions for an owner, and whether the assistant may send them over chat (off by default) — it never sends anything itself |
 
 Every change the assistant makes is one commit in the page's **History**, authored
 **ClawBox assistant**, and a fact it verifies is stamped as verified by the assistant —
@@ -316,7 +318,7 @@ accounts is yours to do, in Settings. See
 - **Errors are instructions, not stack traces.** Every failure comes back as a
   short code, a message and a suggested next step — never a raw trace or an
   absolute path.
-- On the OpenClaw edition, plan around `bash` being as capable as the device
+- Where `bash` is registered (`CLAWBOX_MCP_CODING_TOOLS=1`), plan around it being as capable as the device
   user. Its pre-flight refuses commands naming a credential store, but that is a
   guard rail against a mistake, not a sandbox.
 - Telegram senders must be pairing-approved before the agent will act for them
@@ -364,8 +366,9 @@ does not fire, because the edition lock there reads `dual`.)
 
 - The MCP server talks to the device APIs at `http://127.0.0.1:80/setup-api/*`
   with the **MCP bearer token** (`data/.mcp-token`, seeded at boot, `0600`).
-- The token lives in that file only. Nothing copies it into a harness config, so
-  rotating it is not a configuration-sync problem.
+- The token lives in that file. On OpenClaw each gateway start also copies it into the
+  `clawbox` server entry of `openclaw.json`, so a rotated token reaches the agent at the next
+  gateway start; Hermes is given no copy.
 - The agent gets these tools only if its harness has the server registered:
   - **OpenClaw** — reconciled into the gateway's config on every gateway start.
   - **Hermes** — reconciled into `~/.hermes/config.yaml` on every web-server

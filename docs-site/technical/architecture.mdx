@@ -82,9 +82,9 @@ The browser is unaffected either way. `clawbox-browser.service` has no `[Install
 
 ### Power profile and memory guards
 
-**Balanced is the default.** `clawbox-performance.service` applies whatever profile is persisted in the root-owned `/etc/clawbox/power-mode`, defaulting to a `nvpmodel` cap with `jetson_clocks` **off** and the cpuidle states on. Earlier releases ran `nvpmodel -m MAXN_SUPER && jetson_clocks` unconditionally at every boot, which pinned all six CPU cores to 1,728 MHz and the GPU to 1,020 MHz at 4% load — 7.2 W and ~58 °C doing nothing, and 74.8 °C median Tj under sustained 3B inference, just over the 74 °C passive-cooling trip.
+**Performance is the default.** `clawbox-performance.service` applies whatever profile is persisted in the root-owned `/etc/clawbox/power-mode`, defaulting to the pinned performance profile; Balanced (a `nvpmodel` cap with `jetson_clocks` **off** and the cpuidle states on) is the opt-out. Earlier releases ran `nvpmodel -m MAXN_SUPER && jetson_clocks` unconditionally at every boot, which pinned all six CPU cores to 1,728 MHz and the GPU to 1,020 MHz at 4% load — 7.2 W and ~58 °C doing nothing, and 74.8 °C median Tj under sustained 3B inference, just over the 74 °C passive-cooling trip.
 
-**Settings → System → Performance mode** (off by default) restores that pinned behaviour for owners who want it and have airflow. It applies immediately — no reboot.
+**Settings → System → Performance mode** (on by default) is that pinned behaviour; turn it off if the box runs warm or has no airflow. It applies immediately — no reboot.
 
 Three cgroup v2 memory guards ship as `50-clawbox-memory.conf` drop-ins, written by `clawbox-resource-limits.sh` from **`config/clawbox-resource-limits.env`** — the single place every one of these numbers is defined, with the measurement behind it:
 
