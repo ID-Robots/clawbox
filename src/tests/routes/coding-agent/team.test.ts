@@ -23,6 +23,8 @@ vi.mock("@/lib/route-auth", async () => {
   return { ...actual, requireSession };
 });
 vi.mock("@/lib/owner-session", () => ({ hasPersonSession }));
+const findChatOrigin = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/coding-agent-notify", () => ({ findChatOrigin }));
 
 let GET: (req: Request) => Promise<Response>;
 let POST: (req: Request) => Promise<Response>;
@@ -42,6 +44,7 @@ beforeEach(async () => {
   vi.clearAllMocks();
   requireSession.mockResolvedValue(null);
   hasPersonSession.mockResolvedValue(false);
+  findChatOrigin.mockResolvedValue(null);
   team.startTeam.mockResolvedValue(BOARD);
   team.stopTeam.mockReturnValue({ ...BOARD, status: "stopped" });
   team.getTeam.mockReturnValue(BOARD);
@@ -142,6 +145,20 @@ describe("POST", () => {
     expect(res.status).toBe(202);
     expect(await res.json()).toEqual({ started: true, queued: false, team: BOARD });
     expect(team.startTeam).toHaveBeenCalledWith({ goal: "Build it", projectId: null, directory: "site", source: "agent" });
+  });
+
+  it("keeps the chat that asked on the board, and never asks for the owner's click", async () => {
+    findChatOrigin.mockResolvedValueOnce({ harness: "openclaw", key: "agent:main:clawbox-tab1", at: 1 });
+    await POST(req("team", { goal: "Build it", directory: "site" }));
+    expect(team.startTeam).toHaveBeenLastCalledWith({ goal: "Build it", projectId: null, directory: "site", source: "agent", originSessionKey: "agent:main:clawbox-tab1" });
+    findChatOrigin.mockResolvedValueOnce({ harness: "hermes", key: null, at: 1 });
+    await POST(req("team", { goal: "Build it", directory: "site" }));
+    expect(team.startTeam).toHaveBeenLastCalledWith({ goal: "Build it", projectId: null, directory: "site", source: "agent", originSessionKey: "main" });
+    hasPersonSession.mockResolvedValueOnce(true);
+    findChatOrigin.mockClear();
+    await POST(req("team", { goal: "Build it", directory: "site" }));
+    expect(findChatOrigin).not.toHaveBeenCalled();
+    expect(team.startTeam).toHaveBeenLastCalledWith({ goal: "Build it", projectId: null, directory: "site", source: "owner" });
   });
 
   it("records the owner's cookie as the source", async () => {

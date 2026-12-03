@@ -153,6 +153,7 @@ import { memAvailableMb } from "@/lib/mem-available";
 // file is compiled twice into the one web-server process. See the store below.
 import { processStore } from "@/lib/process-store";
 import { beginCodingStart, endCodingStart, failCodingStart, stepCodingStart } from "@/lib/coding-run-starts";
+import { isChatOriginKey } from "@/lib/chat-tabs";
 import { CODING_HARNESS_COMMAND, CODING_HARNESS_WRAPPER_PATH } from "@/lib/coding-harness";
 import {
   CODING_AGENT_CONNECTED_PROVIDERS_CONFIG_KEY,
@@ -1674,6 +1675,15 @@ export interface CodingRun {
   directory: string;
   projectId: string | null;
   source: CodingRunSource;
+  /**
+   * The owner's chat the assistant asked for this run from — a tab's session
+   * key, or `main` (MAIN_CHAT_ORIGIN in chat-tabs.ts) — as the run route found
+   * it (`findChatOrigin`). Only that chat draws the run's card (TASK-3059). A
+   * resume keeps the key of the run it continues. Absent when no chat asked
+   * (the owner's click, a cron job, a team's member) and on a record from
+   * before the field: such a run is shown in the Coding Agent app alone.
+   */
+  originSessionKey?: string;
   status: CodingRunStatus;
   startedAt: number;
   completedAt: number | null;
@@ -2635,6 +2645,12 @@ export interface StartRunInput {
   directory?: string | null;
   resumeRunId?: string | null;
   source: CodingRunSource;
+  /**
+   * The owner's chat that asked for this start (CodingRun.originSessionKey):
+   * the run route's, from `findChatOrigin`. A resume of a run that has one
+   * keeps that one instead (`startOrigin`).
+   */
+  originSessionKey?: string | null;
   /**
    * Internal: the queue's own start (`startQueuedRun`). The run takes the
    * QUEUED record's id, place and messages, so whoever was told "run-x is
@@ -4724,6 +4740,7 @@ function normalizeRun(raw: CodingRun): CodingRun {
     directory: raw.directory,
     projectId: typeof raw.projectId === "string" ? raw.projectId : null,
     source: raw.source === "owner" ? "owner" : "agent",
+    ...(isChatOriginKey(raw.originSessionKey) ? { originSessionKey: raw.originSessionKey } : {}),
     status: raw.status,
     startedAt: raw.startedAt,
     completedAt: typeof raw.completedAt === "number" ? raw.completedAt : null,
@@ -14792,6 +14809,8 @@ export async function startRun(input: StartRunInput): Promise<CodingRun> {
     // is decided afresh at its first spawn, from its own task and the folder
     // as it is then (a review pass over pages the run just wrote gets them).
     if (previous?.visual === true) run.visual = true;
+    const origin = startOrigin(input);
+    if (origin) run.originSessionKey = origin;
     await stageInputs(run, input.inputs);
     if (ciFixOf) {
       run.ciFixOf = ciFixOf;
@@ -16039,6 +16058,7 @@ export async function startOrQueueRun(input: StartRunInput): Promise<{ run: Codi
       projectId: input.projectId ?? null,
       directory: input.directory ?? null,
       source: input.source === "owner" ? "owner" : "agent",
+      originSessionKey: startOrigin(input),
     });
   }
   const asked: StartRunInput = announced ? { ...input, runId: announced } : input;
@@ -16065,6 +16085,18 @@ export async function startOrQueueRun(input: StartRunInput): Promise<{ run: Codi
   } finally {
     if (announced && !failed) endCodingStart(announced);
   }
+}
+
+/**
+ * The chat a start belongs to (CodingRun.originSessionKey): a resume keeps the
+ * one of the run it continues — the automatic review pass, a review-loop turn
+ * and a Fix CI included — else the chat that asked for it; undefined for none.
+ */
+function startOrigin(input: StartRunInput): string | undefined {
+  const resumeRunId = typeof input.resumeRunId === "string" ? input.resumeRunId.trim() : "";
+  const kept = resumeRunId ? loadRuns().find((r) => r.id === resumeRunId)?.originSessionKey : undefined;
+  if (kept) return kept;
+  return isChatOriginKey(input.originSessionKey) ? input.originSessionKey : undefined;
 }
 
 /**
@@ -16119,6 +16151,8 @@ async function queueRun(input: StartRunInput): Promise<CodingRun> {
   const settings = await applyProviderChoice(await readRunSettings(), input, inherited);
   const announcedId = announcedRunId(input);
   const run = newRunRecord({ ...(announcedId ? { id: announcedId } : {}), task, directory, projectId, source: input.source, status: "queued", settings, deliverable: requireDeliverable(input) });
+  const origin = startOrigin(input);
+  if (origin) run.originSessionKey = origin;
   // Claimed now, so the failure is not offered a second Fix CI while this one waits.
   if (fixing?.ci) fixing.ci = { ...fixing.ci, fixRunId: run.id };
   run.queued = {
@@ -16191,6 +16225,7 @@ function startQueuedRun(id: string): Promise<CodingRun> {
       ...(start.baseBranch !== undefined ? { baseBranch: start.baseBranch } : {}),
       fixCi: start.fixCi === true,
       source: run.source,
+      originSessionKey: run.originSessionKey ?? null,
       queuedRunId: id,
     });
   });

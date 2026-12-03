@@ -28,6 +28,7 @@ import os from "os";
 import type { CiFailure } from "@/lib/coding-ci";
 import { emptyTokenBreakdown, readTokenBreakdown, type TokenBreakdown } from "@/lib/coding-agent";
 import { isOfferedEffort, type CodingEffort } from "@/lib/coding-effort";
+import { isChatOriginKey } from "@/lib/chat-tabs";
 import { CODING_PROVIDERS, isCodingProvider, type CodingProvider } from "@/lib/coding-provider";
 import { isSettledTeamStatus, type TeamStatus } from "@/lib/coding-team-status";
 import { MODEL_ROLES, type ModelRole } from "@/lib/coding-role-models";
@@ -457,6 +458,12 @@ export interface TeamBoard {
    * owner-sourced run answers 403 to the bearer.
    */
   source: TeamSource;
+  /**
+   * The owner's chat the assistant asked for this team from, as on a run
+   * (CodingRun.originSessionKey): only that chat draws the team's card
+   * (TASK-3059). Absent when no chat asked, and on a board from before.
+   */
+  originSessionKey?: string;
   status: TeamStatus;
   /** The planner's run, once it started. */
   plannerRunId: string | null;
@@ -673,6 +680,7 @@ function normalizeBoard(raw: unknown): TeamBoard | null {
     projectId: typeof b.projectId === "string" ? b.projectId : null,
     directory: b.directory,
     source: b.source === "agent" ? "agent" : "owner",
+    ...(isChatOriginKey(b.originSessionKey) ? { originSessionKey: b.originSessionKey } : {}),
     status: b.status as TeamStatus,
     plannerRunId: typeof b.plannerRunId === "string" ? b.plannerRunId : null,
     branch: typeof b.branch === "string" ? b.branch : null,
@@ -907,7 +915,7 @@ export const MAX_HOLD_REASON_CHARS = 600;
 
 // ─── Mutations (every one role-checked and logged) ───────────────────────────
 
-export function createBoard(input: { goal: string; projectId: string | null; directory: string; source: TeamSource; dynamic?: boolean; effort?: CodingEffort | null }, actor: Actor): TeamBoard {
+export function createBoard(input: { goal: string; projectId: string | null; directory: string; source: TeamSource; originSessionKey?: string | null; dynamic?: boolean; effort?: CodingEffort | null }, actor: Actor): TeamBoard {
   if (actor.kind !== "owner" && actor.kind !== "system") {
     throw new BoardAccessError(actor, "create", `Only the owner starts a team; ${describeActor(actor)} may not.`);
   }
@@ -921,6 +929,7 @@ export function createBoard(input: { goal: string; projectId: string | null; dir
     projectId: input.projectId,
     directory: input.directory,
     source: input.source,
+    ...(isChatOriginKey(input.originSessionKey) ? { originSessionKey: input.originSessionKey } : {}),
     status: "planning",
     plannerRunId: null,
     branch: null,

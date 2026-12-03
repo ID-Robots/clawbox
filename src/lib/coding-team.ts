@@ -239,6 +239,8 @@ export interface StartTeamInput {
   projectId?: string | null;
   directory?: string | null;
   source: CodingRunSource;
+  /** The owner's chat that asked for the team (TeamBoard.originSessionKey): the team route's, from `findChatOrigin`. */
+  originSessionKey?: string | null;
   /**
    * How hard every run of the team thinks, as the CALLER sent it — one of
    * OFFERED_EFFORT_LEVELS, else `invalid`. Kept on the board and handed to
@@ -398,7 +400,7 @@ export async function startTeam(input: StartTeamInput): Promise<TeamView> {
 
   // The owner's team is created in the owner's name; the assistant's by the
   // system on its behalf — the audit says which, and the routes gate on it.
-  const board = createBoard({ goal, projectId, directory, source: input.source, dynamic, effort }, input.source === "owner" ? OWNER : SYSTEM);
+  const board = createBoard({ goal, projectId, directory, source: input.source, originSessionKey: input.originSessionKey, dynamic, effort }, input.source === "owner" ? OWNER : SYSTEM);
   if (busy || waiting.length) {
     setTeamStatus(board, SYSTEM, "queued", busy ? `Waiting for team ${busy} to finish` : `Waiting behind ${waiting.length} queued team(s)`);
     saveBoard(board);

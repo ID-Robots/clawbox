@@ -135,6 +135,24 @@ export function isChatTabKey(key: unknown): key is string {
 }
 
 /**
+ * The chat a coding run or team was asked for from, as its record keeps it
+ * (`originSessionKey`, TASK-3059): an owner's tab key, or this word for their
+ * main conversation, whose key each harness names for itself. No tab key is
+ * ever `main`. The chat's cards show only the work whose key is the chat's own.
+ */
+export const MAIN_CHAT_ORIGIN = "main";
+
+/** A chat origin as a record may carry one: the main conversation or an owner's tab. */
+export function isChatOriginKey(key: unknown): key is string {
+  return key === MAIN_CHAT_ORIGIN || isOwnerChatTabKey(key);
+}
+
+/** The origin key of the chat showing `tabKey` (null: the main conversation). */
+export function chatOriginKey(tabKey: string | null): string {
+  return tabKey ?? MAIN_CHAT_ORIGIN;
+}
+
+/**
  * Characters a label may not carry: C0/C1 controls, DEL, the line and
  * paragraph separators, the bidi embeddings, overrides and isolates, and the
  * BOM. A label is shown in the strip on every device; none of these has a

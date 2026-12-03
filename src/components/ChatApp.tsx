@@ -40,7 +40,7 @@ import { useT } from '@/lib/i18n'
 import { useChatToolCalls, ToolCallPills } from '@/lib/chat-tool-events'
 import { isCodingAgentTool } from '@/lib/use-coding-agent-activity'
 import { isClawdleTool } from '@/lib/clawdle/use-clawdle-chat-cards'
-import { CodingChatCards, NewAppCardSlot, NewAppToggleButton, useCodingChatCards, useNewAppCard } from '@/components/CodingChatCards'
+import { cardsForChat, CodingChatCards, NewAppCardSlot, NewAppToggleButton, useCodingChatCards, useNewAppCard } from '@/components/CodingChatCards'
 import { CHAT_ATTACH_EVENT, CHAT_MESSAGE_EVENT, type ChatAttachDetail, type ChatMessageDetail } from '@/lib/ui-events'
 import { useChatFullscreen, useChatTextScale, usePhoneViewport } from '@/lib/use-chat-phone-layout'
 import { ChatFullscreenButton, ChatHeaderStrip, ChatTextSizeBar, ChatTextSizeButton } from '@/components/ChatPhoneChrome'
@@ -170,7 +170,7 @@ import {
   restoreWithRetry,
   type RestoreFailureKind,
 } from '@/lib/chat-session-restore'
-import { CHAT_TABS_ROUTE } from '@/lib/chat-tabs'
+import { CHAT_TABS_ROUTE, MAIN_CHAT_ORIGIN } from '@/lib/chat-tabs'
 import { useTr } from '@/lib/i18n-floor'
 
 
@@ -515,7 +515,9 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
   // none of them. Only for the owner's own transcript: another user's chat
   // (`chatUser`) has no coding agent to watch, and the team route is the
   // owner's.
-  const codingCards = useCodingChatCards(chatUser === null)
+  // This page is the owner's main conversation: its cards are the runs and
+  // teams asked for from it (TASK-3059), not every one on the box.
+  const codingCards = cardsForChat(useCodingChatCards(chatUser === null), MAIN_CHAT_ORIGIN)
   const nudgeCodingCards = codingCards.nudge
   const nudgeClawdleCards = codingCards.clawdle.nudge
   // This page draws one app and no desktop, so "open this and get out of the

@@ -15,7 +15,7 @@ import {
 import { useChatToolCalls, ToolCallPills, isImageGenerationTool } from '@/lib/chat-tool-events'
 import { isCodingAgentTool } from '@/lib/use-coding-agent-activity'
 import { isClawdleTool } from '@/lib/clawdle/use-clawdle-chat-cards'
-import { CodingChatCards, NewAppCardSlot, NewAppToggleButton, useCodingChatCards, useNewAppCard } from '@/components/CodingChatCards'
+import { cardsForChat, CodingChatCards, NewAppCardSlot, NewAppToggleButton, useCodingChatCards, useNewAppCard } from '@/components/CodingChatCards'
 import { pickSpinnerVerb } from '@/lib/spinner-verbs'
 import { readChatFirstEnvironment, shouldAutoFocusChatInput } from '@/lib/mobile-chat-first'
 import {
@@ -108,7 +108,7 @@ import { extractText, type GatewayLink } from '@/lib/harness/openclaw-gateway-ad
 import { advanceChatStream, createChatStreamCursor } from '@/lib/chat-stream-message'
 import { chatKeyUser, defaultTranscriptKeyFor } from '@/lib/chat-scope'
 import { useSessionUser } from '@/lib/use-session-user'
-import { CHAT_TABS_ROUTE, conversationToFollow, isChatTabKey, nextTabSeq, parseActiveRecord, parseTabList, sortTabs, tabLabelFromText, type ChatActiveRecord, type ChatTabRecord } from '@/lib/chat-tabs'
+import { CHAT_TABS_ROUTE, chatOriginKey, conversationToFollow, isChatTabKey, nextTabSeq, parseActiveRecord, parseTabList, sortTabs, tabLabelFromText, type ChatActiveRecord, type ChatTabRecord } from '@/lib/chat-tabs'
 import { HarnessError, type HarnessStatus, type TurnEvent, type TurnResult, type HarnessAdapter } from '@/lib/harness/transport'
 import { splitMediaDirectives, mediaFileName, mediaUrl, isImageMedia, boundedAudio } from '@/lib/chat-media'
 import { ChatMessageRow, NO_AUDIO_NOTES, StreamingReplyBubble } from '@/components/ChatMessageRow'
@@ -8314,6 +8314,9 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, onOpen
   const activeTabEntry = activeTabKey === null ? undefined : tabs.find(tb => tb.key === activeTabKey)
   const activeTabLabel = activeTabEntry ? tabLabel(activeTabEntry) : 'ClawBox'
   const shownSessionKey = activeTabKey ?? mainSessionKey
+  // The coding cards this tab draws: the runs and teams asked for from it. A
+  // ClawBox user's chat is none the box records a run's origin for.
+  const chatCodingCards = cardsForChat(codingCards, chatUser === null ? chatOriginKey(activeTabKey) : null, activeTabKey === null)
   const stripActivity: 'busy' | 'unread' | null = [...busyKeys].some(k => !!k && k !== shownSessionKey)
     ? 'busy'
     : [...unreadKeys].some(k => !!k && k !== shownSessionKey) ? 'unread' : null
@@ -9038,26 +9041,22 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, onOpen
             — or five seconds after the chat saw its run finish cleanly —
             `autoHiddenCodingRuns`. The 🤖 chip at the end of the transcript
             brings only the second kind back, where it was. */}
-        {/* MAIN TAB ONLY. A run record carries no session key — the hook adopts
-            runs by START TIME, not by conversation — so a card drawn in every
-            tab claimed the run belonged to whichever chat happened to be open,
-            and survived a tab switch because switchSession blanks `messages`
-            and not `codingRuns`. `activeTabKey === null` is the predicate the
-            strip itself already uses for "main is selected" (the main session's
-            key is stored as null), so this is the same test, not a new one. */}
-        {activeTabKey === null && (
-          <CodingChatCards
-            cards={codingCards}
-            openFromChat={openFromChat}
-            // A run's screenshot opens in the SAME full-size preview the generated
-            // and attached images use (the portal at the end of this component).
-            onPreview={(src, alt) => setPreview({ src, alt })}
-            // Put away with the keyboard moved to the neighbouring card first.
-            onDismissRun={dismissCodingRun}
-            // Pause / Resume on a run's card: the owner's chat only.
-            canControl={chatUser === null}
-          />
-        )}
+        {/* THIS TAB'S OWN. The poll is box-wide; a run or team record names the
+            chat that asked for it (`originSessionKey`, TASK-3059), and each tab
+            draws only those — a card drawn in every tab claimed the work
+            belonged to whichever chat happened to be open. The main session's
+            key is stored as null here, `main` on the record (chatOriginKey). */}
+        <CodingChatCards
+          cards={chatCodingCards}
+          openFromChat={openFromChat}
+          // A run's screenshot opens in the SAME full-size preview the generated
+          // and attached images use (the portal at the end of this component).
+          onPreview={(src, alt) => setPreview({ src, alt })}
+          // Put away with the keyboard moved to the neighbouring card first.
+          onDismissRun={dismissCodingRun}
+          // Pause / Resume on a run's card: the owner's chat only.
+          canControl={chatUser === null}
+        />
 
         {/* Attached to the IN-FLIGHT turn, next to the pills, and never to a
             message: see the note on `clarifies` above for why this is the one
@@ -9312,8 +9311,8 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, onOpen
             composer wherever the owner has scrolled to — and because it is in
             the flow, not absolutely placed, it takes its own row under the
             newest message rather than covering it. 42px: a thumb target on a
-            phone. Main tab only, like the cards it stands in for. */}
-        {activeTabKey === null && autoHiddenCodingRunCount > 0 && (
+            phone. This tab's own count, like the cards it stands in for. */}
+        {chatCodingCards.autoHiddenCount > 0 && (
           <div
             data-testid="coding-agent-restore-row"
             style={{ position: 'sticky', bottom: 0, alignSelf: 'flex-end', display: 'flex', justifyContent: 'flex-end', zIndex: 1, pointerEvents: 'none' }}

@@ -62,6 +62,8 @@ export function beginCodingStart(fields: {
   projectId?: string | null;
   directory?: string | null;
   source: "owner" | "agent";
+  /** The chat that asked for it (CodingRun.originSessionKey), when one did. */
+  originSessionKey?: string | null;
   now?: number;
 }): void {
   const now = fields.now ?? Date.now();
@@ -77,6 +79,7 @@ export function beginCodingStart(fields: {
     step: RUN_START_STEPS[0],
     error: null,
     failedAt: null,
+    ...(fields.originSessionKey ? { originSessionKey: fields.originSessionKey } : {}),
   });
   prune(now);
 }

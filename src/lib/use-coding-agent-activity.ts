@@ -8,6 +8,7 @@ import { samePlainData } from "@/lib/same-plain-data";
 import { boxNowMs, noteBoxClock } from "@/lib/box-clock";
 import { isSettledTeamStatus, TEAM_STATUSES, type TeamStatus } from "@/lib/coding-team-status";
 import type { TeamCard, TeamCardAgent, TeamCardTask } from "@/lib/coding-agent-slim";
+import { isChatOriginKey } from "@/lib/chat-tabs";
 import { isTeamStartStep, readCodingStarts, runRecordStartStep, START_POLL_MS, type CodingStartView, type RunCardStartStep, type TeamStartStep } from "@/lib/coding-start-phase";
 
 /**
@@ -180,6 +181,8 @@ export interface CodingAgentActivity {
   model?: string | null;
   modelsUsed?: string[];
   requestedModel?: string | null;
+  /** The chat that asked for it (CodingRun.originSessionKey); absent when none did. Only that chat shows its card. */
+  originSessionKey?: string;
 }
 
 /**
@@ -210,6 +213,8 @@ export interface TeamActivity {
   startStep?: TeamStartStep | null;
   /** A team the box refused to start: no board exists, so nothing opens. */
   announced?: boolean;
+  /** The chat that asked for it (TeamBoard.originSessionKey); absent when none did. Only that chat shows its card. */
+  originSessionKey?: string;
 }
 
 interface TeamPayload {
@@ -219,6 +224,7 @@ interface TeamPayload {
   directory?: unknown;
   status?: unknown;
   source?: unknown;
+  originSessionKey?: unknown;
   createdAt?: unknown;
   finishedAt?: unknown;
   error?: unknown;
@@ -260,6 +266,7 @@ interface RunPayload {
   model?: unknown;
   modelsUsed?: unknown;
   requestedModel?: unknown;
+  originSessionKey?: unknown;
 }
 
 const TODO_STATUSES: readonly CodingTodoStatus[] = ["pending", "in_progress", "completed"];
@@ -356,6 +363,7 @@ function toActivity(r: RunPayload): CodingAgentActivity {
     model: typeof r.model === "string" && r.model ? r.model : null,
     modelsUsed: Array.isArray(r.modelsUsed) ? r.modelsUsed.filter((m): m is string => typeof m === "string" && m.length > 0) : [],
     requestedModel: typeof r.requestedModel === "string" && r.requestedModel ? r.requestedModel : null,
+    ...(isChatOriginKey(r.originSessionKey) ? { originSessionKey: r.originSessionKey } : {}),
   };
 }
 
@@ -386,6 +394,7 @@ function startActivity(start: CodingStartView): CodingAgentActivity {
     errorLine: failed ? start.error : null,
     startStep: failed ? null : start.step,
     announced: true,
+    ...(start.originSessionKey ? { originSessionKey: start.originSessionKey } : {}),
   };
 }
 
@@ -410,6 +419,7 @@ function startTeamActivity(start: CodingStartView): TeamActivity {
     errorLine: start.error,
     startStep: null,
     announced: true,
+    ...(start.originSessionKey ? { originSessionKey: start.originSessionKey } : {}),
   };
 }
 
@@ -453,6 +463,7 @@ function toTeam(t: TeamPayload): TeamActivity | null {
     errorLine: firstLineOf(t.error),
     startStep: isTeamStartStep(card.startStep) ? card.startStep : null,
     announced: false,
+    ...(isChatOriginKey(t.originSessionKey) ? { originSessionKey: t.originSessionKey } : {}),
   };
 }
 

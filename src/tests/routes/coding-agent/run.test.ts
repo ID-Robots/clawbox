@@ -127,6 +127,17 @@ describe("the chat that asked (TASK-2132)", () => {
     expect(chat.recordRunChatOrigin).toHaveBeenCalledTimes(1);
   });
 
+  it("hands the start the chat that asked, for its record (TASK-3059): the tab's key, `main` for the main conversation, none for no chat", async () => {
+    chat.findChatOrigin.mockResolvedValueOnce(ORIGIN);
+    await POST(req({ auth: "bearer" }));
+    expect(startOrQueueRun).toHaveBeenLastCalledWith(expect.objectContaining({ originSessionKey: ORIGIN.key }));
+    chat.findChatOrigin.mockResolvedValueOnce({ ...ORIGIN, key: null });
+    await POST(req({ auth: "bearer" }));
+    expect(startOrQueueRun).toHaveBeenLastCalledWith(expect.objectContaining({ originSessionKey: "main" }));
+    await POST(req({ auth: "cookie", body: { task: "Add a dark mode toggle", projectId: "site", originSessionKey: "main" } }));
+    expect(startOrQueueRun).toHaveBeenLastCalledWith(expect.objectContaining({ originSessionKey: null }));
+  });
+
   it("asks nothing for the owner's own start, and records nothing when no chat asked", async () => {
     await POST(req({ auth: "cookie" }));
     expect(chat.findChatOrigin).not.toHaveBeenCalled();

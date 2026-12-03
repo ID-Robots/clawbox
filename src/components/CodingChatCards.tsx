@@ -15,6 +15,7 @@ import {
   standaloneAppHref,
 } from "@/lib/ui-events";
 import type { CodingRunStatus } from "@/lib/coding-agent-status";
+import { MAIN_CHAT_ORIGIN } from "@/lib/chat-tabs";
 import { pauseReasonText } from "@/lib/coding-pause-reason-copy";
 import { CLAWDLE_APP_ID, safeCanvasId } from "@/lib/clawdle/model";
 import { useClawdleChatCards, type ClawdleChatCardsState } from "@/lib/clawdle/use-clawdle-chat-cards";
@@ -41,7 +42,9 @@ import PopoutWindow from "./PopoutWindow";
  *   slim), the owner's put-away set (use-dismissed-coding-runs, the kv list,
  *   a team keyed `team:<id>` in the same list) and the auto-hide of a card
  *   whose work finished cleanly (use-coding-run-auto-hide, a `done` team
- *   counted like a `completed` run), with the 🤖 chip's count.
+ *   counted like a `completed` run), with the 🤖 chip's count. The poll is
+ *   box-wide; `cardsForChat(cards, chatSession)` narrows what one chat
+ *   shows to the runs and teams asked for FROM it (TASK-3059).
  * - `CodingChatCards` — the cards themselves, with Open handing the app a
  *   run id or a team id in a NORMAL window (never maximized;
  *   `chat-run-card-view.test.ts` pins the call) and × asking the host to
@@ -123,6 +126,30 @@ export function useCodingChatCards(active: boolean, onAutoHide?: (key: string) =
     + teams.filter((team) => hidden.has(teamCardKey(team.id)) && !dismissed.has(teamCardKey(team.id))).length;
   const clawdle = useClawdleChatCards(active);
   return { runs, teams, nudge: activity.nudge, dismissed, dismiss, finishing, hidden, restore, shownRuns, shownTeams, autoHiddenCount, clawdle };
+}
+
+/**
+ * The cards ONE chat shows: the runs and teams whose record names this chat
+ * as the one that asked for them (`originSessionKey`, the run and team routes'
+ * `findChatOrigin`; `chatSession` is the chat's `chatOriginKey`, null for a
+ * chat no record can name — a ClawBox user's — which shows none). Work another
+ * chat asked for, the owner's own click from the Coding Agent app, and a
+ * record from before the field show in the Coding Agent app alone — a card
+ * here claimed the work belonged to whichever chat happened to be open.
+ * Clawdle's canvases are no coding work and stay where they were: in the main
+ * conversation alone (`mainTab`). The poll, the put-away set and the auto-hide clocks stay
+ * box-wide; only what is drawn, and the 🤖 chip's count, are narrowed.
+ */
+export function cardsForChat(cards: CodingChatCardsState, chatSession: string | null, mainTab = chatSession === MAIN_CHAT_ORIGIN): CodingChatCardsState {
+  const own = (item: { originSessionKey?: string }) => chatSession !== null && item.originSessionKey === chatSession;
+  return {
+    ...cards,
+    shownRuns: cards.shownRuns.filter(own),
+    shownTeams: cards.shownTeams.filter(own),
+    autoHiddenCount: cards.runs.filter((run) => own(run) && cards.hidden.has(run.id) && !cards.dismissed.has(run.id)).length
+      + cards.teams.filter((team) => own(team) && cards.hidden.has(teamCardKey(team.id)) && !cards.dismissed.has(teamCardKey(team.id))).length,
+    clawdle: mainTab || !cards.clawdle ? cards.clawdle : { ...cards.clawdle, shown: [] },
+  };
 }
 
 type T = ReturnType<typeof useT>["t"];

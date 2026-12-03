@@ -39,7 +39,7 @@ const NOW = Date.now();
 const RUN = {
   id: "run-view0001", projectId: "timer", task: "Build a timer",
   startedAt: NOW - 30_000, completedAt: null,
-  status: "running" as const, source: "agent" as const,
+  status: "running" as const, source: "agent" as const, originSessionKey: "main",
   subagentsTotal: 0, subagentsActive: 0, subagentsByType: {},
   tokensUsed: 0, thinkingTokens: 0, filesTouched: 0, numTurns: 0,
   progress: [], screenshots: [], todos: [],

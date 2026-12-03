@@ -148,6 +148,16 @@ describe("the audit log and the file", () => {
     expect(lib.loadBoard("../etc/passwd")).toBeNull();
   });
 
+  it("keeps the chat that asked for the team on the board, and nothing a chat cannot be (TASK-3059)", () => {
+    const asked = lib.createBoard({ goal: "x", projectId: null, directory: "/p", source: "agent", originSessionKey: "desktop-tab0001" }, SYSTEM);
+    const none = lib.createBoard({ goal: "y", projectId: null, directory: "/p", source: "agent" }, SYSTEM);
+    const junk = lib.createBoard({ goal: "z", projectId: null, directory: "/p", source: "agent", originSessionKey: "agent:main:main" }, SYSTEM);
+    for (const b of [asked, none, junk]) lib.saveBoard(b);
+    expect(lib.loadBoard(asked.id)?.originSessionKey).toBe("desktop-tab0001");
+    expect(lib.loadBoard(none.id)).not.toHaveProperty("originSessionKey");
+    expect(lib.loadBoard(junk.id)).not.toHaveProperty("originSessionKey");
+  });
+
   it("refuses a file that parses but is not a board — a task without depends_on, a status outside the machine", () => {
     const b = board();
     lib.postTask(b, PLANNER, { task_description: "do it" });

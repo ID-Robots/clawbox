@@ -5,6 +5,8 @@ import { CodingAgentError, httpStatusForCodingError, MAX_WAIT_MS, OwnerStoppedTe
 import { effortRefusal, isOfferedEffort } from "@/lib/coding-effort";
 import { slimTeam, teamCard } from "@/lib/coding-agent-slim";
 import { failCodingStart } from "@/lib/coding-run-starts";
+import { findChatOrigin } from "@/lib/coding-agent-notify";
+import { chatOriginKey } from "@/lib/chat-tabs";
 import { pushPendingAction } from "@/lib/pending-actions";
 import { getTeam, listTeams, startTeam, waitForTeam } from "@/lib/coding-team";
 import { hasPersonSession } from "@/lib/owner-session";
@@ -110,12 +112,18 @@ export async function POST(request: Request) {
   const projectId = typeof body.projectId === "string" ? body.projectId : null;
   const directory = typeof body.directory === "string" ? body.directory : null;
   const source = (await hasPersonSession(request)) ? "owner" : "agent";
+  // Which of the owner's chats the assistant is answering while it asks — as
+  // the run route does, asked now while that turn runs: only that chat draws
+  // the team's card (TASK-3059). Never for the owner's own click.
+  const chatOrigin = source === "agent" ? await findChatOrigin() : null;
+  const originSessionKey = chatOrigin ? chatOriginKey(chatOrigin.key) : null;
   try {
     const team = await startTeam({
       goal,
       projectId,
       directory,
       source,
+      ...(originSessionKey ? { originSessionKey } : {}),
       ...(body.effort !== undefined && body.effort !== null ? { effort: body.effort } : {}),
       ...(body.userAskedAgain === true ? { userAskedAgain: true } : {}),
     });
@@ -139,7 +147,7 @@ export async function POST(request: Request) {
     // `starting` carries the refusal for a while (src/lib/coding-run-starts.ts),
     // and the desktops re-read at once, so the chat shows WHY no team began.
     const startId = `start-${randomBytes(4).toString("hex")}`;
-    failCodingStart(startId, err instanceof Error ? err.message : "Could not start the team", { kind: "team", task: goal, projectId, directory, source });
+    failCodingStart(startId, err instanceof Error ? err.message : "Could not start the team", { kind: "team", task: goal, projectId, directory, source, originSessionKey });
     void pushPendingAction({ type: "coding_team", phase: "failed", teamId: startId }, `coding-team-failed:${startId}`).catch((noticeErr: unknown) => {
       console.error("[coding-agent/team] desktop notice failed:", noticeErr instanceof Error ? noticeErr.message : noticeErr);
     });
