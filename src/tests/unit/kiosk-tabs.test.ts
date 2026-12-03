@@ -3,6 +3,7 @@ import {
   DEFAULT_KIOSK_CDP_PORT,
   DEFAULT_KIOSK_URL,
   activateKioskTab,
+  captureKioskDesktop,
   closeKioskTab,
   isDesktopUrl,
   kioskCdpPort,
@@ -10,6 +11,7 @@ import {
   listKioskTabs,
   openKioskTab,
   parseKioskEnv,
+  pickDesktopTarget,
   readKioskUrl,
 } from "@/lib/kiosk-tabs";
 
@@ -264,5 +266,104 @@ describe("activateKioskTab / closeKioskTab", () => {
     expect(await activateKioskTab("ZZZZ")).toMatchObject({ ok: false, available: true, code: "not_found" });
     respond = refused;
     expect(await closeKioskTab("ZZZZ")).toEqual({ ok: false, available: false });
+  });
+});
+
+describe("captureKioskDesktop (TASK-2960)", () => {
+  const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 7, 7]);
+  const sockets: FakeSocket[] = [];
+  let reply: (sent: { id: number; method: string; params: unknown }) => unknown = (sent) => ({
+    id: sent.id,
+    result: { data: PNG.toString("base64") },
+  });
+
+  class FakeSocket extends EventTarget {
+    sent: string[] = [];
+    closed = false;
+    constructor(public url: string) {
+      super();
+      sockets.push(this);
+      queueMicrotask(() => this.dispatchEvent(new Event("open")));
+    }
+    send(data: string) {
+      this.sent.push(data);
+      const answer = reply(JSON.parse(data));
+      if (answer === undefined) return;
+      queueMicrotask(() => {
+        // An unasked event first: it must not be taken for the reply.
+        this.dispatchEvent(new MessageEvent("message", { data: JSON.stringify({ method: "Page.frameNavigated" }) }));
+        this.dispatchEvent(new MessageEvent("message", { data: JSON.stringify(answer) }));
+      });
+    }
+    close() {
+      this.closed = true;
+    }
+  }
+
+  beforeEach(() => {
+    sockets.length = 0;
+    reply = (sent) => ({ id: sent.id, result: { data: PNG.toString("base64") } });
+    vi.stubGlobal("WebSocket", FakeSocket);
+  });
+
+  it("picks the first desktop page, most recently activated first", () => {
+    const other = { ...DESKTOP, id: "EEEE5555", url: "http://localhost:3005/login" };
+    expect(pickDesktopTarget([WORKER, ANTHROPIC, APP_VNC, DESKTOP, other], KIOSK)).toBe("AAAA1111");
+    expect(pickDesktopTarget([other, DESKTOP], KIOSK)).toBe("EEEE5555");
+    expect(pickDesktopTarget([ANTHROPIC, APP_VNC, WORKER], KIOSK)).toBeNull();
+    expect(pickDesktopTarget([{ ...DESKTOP, id: "../x" }], KIOSK)).toBeNull();
+    expect(pickDesktopTarget({}, KIOSK)).toBeNull();
+  });
+
+  it("takes one Page.captureScreenshot of the desktop tab over the kiosk's loopback port", async () => {
+    respond = () => json([ANTHROPIC, { ...DESKTOP, webSocketDebuggerUrl: "ws://192.0.2.9:9222/devtools/page/AAAA1111" }]);
+    const png = await captureKioskDesktop();
+    expect(png?.equals(PNG)).toBe(true);
+    expect(calls.map((c) => c.url)).toEqual(["http://127.0.0.1:18801/json/list"]);
+    expect(sockets.map((s) => s.url)).toEqual(["ws://127.0.0.1:18801/devtools/page/AAAA1111"]);
+    expect(JSON.parse(sockets[0].sent[0])).toEqual({
+      id: 1,
+      method: "Page.captureScreenshot",
+      params: { format: "png", fromSurface: true },
+    });
+    expect(sockets[0].closed).toBe(true);
+  });
+
+  it("is null with no kiosk, without dialling anything", async () => {
+    delete process.env.CLAWBOX_KIOSK_URL;
+    respond = () => json([DESKTOP]);
+    expect(await captureKioskDesktop()).toBeNull();
+    expect(calls).toHaveLength(0);
+    expect(sockets).toHaveLength(0);
+  });
+
+  it("is null for a dark port, no desktop tab, an error reply or something that is not a PNG", async () => {
+    respond = refused;
+    expect(await captureKioskDesktop()).toBeNull();
+    respond = () => json([ANTHROPIC]);
+    expect(await captureKioskDesktop()).toBeNull();
+    expect(sockets).toHaveLength(0);
+    respond = () => json([DESKTOP]);
+    reply = (sent) => ({ id: sent.id, error: { message: "Unable to capture" } });
+    expect(await captureKioskDesktop()).toBeNull();
+    reply = (sent) => ({ id: sent.id, result: { data: Buffer.from("<html>").toString("base64") } });
+    expect(await captureKioskDesktop()).toBeNull();
+  });
+
+  it("gives up after the deadline when Chrome never answers", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      respond = () => json([DESKTOP]);
+      reply = () => undefined;
+      const pending = captureKioskDesktop();
+      while (!sockets[0]?.sent.length) await new Promise((r) => setImmediate(r));
+      await vi.advanceTimersByTimeAsync(4_999);
+      expect(sockets[0].closed).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(await pending).toBeNull();
+      expect(sockets[0].closed).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

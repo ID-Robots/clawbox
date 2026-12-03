@@ -9,16 +9,29 @@ vi.mock("@/lib/openclaw-gateway-ws", () => ({
   GatewayRpcError: class GatewayRpcError extends Error {},
 }));
 
-vi.mock("@/lib/clawai-connect", () => ({
-  createClawAiUserCode: vi.fn(() => "ABCD-1234"),
-  createClawAiDeviceId: vi.fn(() => "device-id-xyz"),
-  CLAWAI_USER_CODE_LENGTH: 8,
-  CLAWAI_CONFIGURING_TIMEOUT_MS: 3 * 60 * 1000,
-  writeClawAiSession: vi.fn(),
-  readClawAiSession: vi.fn(),
-  clearClawAiSession: vi.fn(),
-  isClawAiSessionExpired: vi.fn(() => false),
-}));
+vi.mock("@/lib/clawai-connect", () => {
+  const writeClawAiSession = vi.fn();
+  const readClawAiSession = vi.fn();
+  return {
+    createClawAiUserCode: vi.fn(() => "ABCD-1234"),
+    createClawAiDeviceId: vi.fn(() => "device-id-xyz"),
+    CLAWAI_USER_CODE_LENGTH: 8,
+    CLAWAI_CONFIGURING_TIMEOUT_MS: 3 * 60 * 1000,
+    writeClawAiSession,
+    readClawAiSession,
+    // The real one's contract over the two mocks: write only while the stored
+    // session is still the owner's (and, when asked, still in that state).
+    writeClawAiSessionIfCurrent: vi.fn(async (owner: { device_id: string; createdAt: number }, next: unknown, whileStatus?: string) => {
+      const current = (await readClawAiSession()) as { device_id: string; createdAt: number; status: string } | null | undefined;
+      if (!current || current.device_id !== owner.device_id || current.createdAt !== owner.createdAt) return false;
+      if (whileStatus !== undefined && current.status !== whileStatus) return false;
+      await writeClawAiSession(next);
+      return true;
+    }),
+    clearClawAiSession: vi.fn(),
+    isClawAiSessionExpired: vi.fn(() => false),
+  };
+});
 
 vi.mock("@/app/setup-api/ai-models/configure/route", () => ({
   POST: vi.fn(async () => new Response(JSON.stringify({ success: true }), { status: 200 })),
@@ -194,7 +207,7 @@ describe("ClawBox AI device-auth routes", () => {
     vi.stubGlobal("fetch", fetchMock);
 
     const mod = await import("@/app/setup-api/ai-models/clawai/poll/route");
-    const response = await mod.POST();
+    const response = await mod.POST(new Request("http://localhost/", { method: "POST" }));
     const body = await response.json();
 
     expect(response.status).toBe(200);
@@ -220,7 +233,7 @@ describe("ClawBox AI device-auth routes", () => {
     vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ status: "complete", access_token: "portal-token-123" }), { status: 200 })));
 
     const mod = await import("@/app/setup-api/ai-models/clawai/poll/route");
-    const response = await mod.POST();
+    const response = await mod.POST(new Request("http://localhost/", { method: "POST" }));
     expect(response.status).toBe(410);
     expect(await response.json()).toMatchObject({ status: "error", error: expect.stringMatching(/cancelled/) });
     await new Promise<void>((resolve) => setTimeout(resolve, 0));
@@ -260,7 +273,7 @@ describe("ClawBox AI device-auth routes", () => {
     mockConfigurePost.mockResolvedValueOnce(new Response(null, { status: 200 }) as unknown as Awaited<ReturnType<typeof mockConfigurePost>>);
 
     const mod = await import("@/app/setup-api/ai-models/clawai/poll/route");
-    const response = await mod.POST();
+    const response = await mod.POST(new Request("http://localhost/", { method: "POST" }));
     const body = await response.json();
 
     expect(response.status).toBe(200);
@@ -301,7 +314,7 @@ describe("ClawBox AI device-auth routes", () => {
     { httpStatus: 403, code: "email_not_verified", expectMessageContains: "verify your email" },
   ]) {
     it(`writes terminal session error and returns ${httpStatus} when upstream poll says ${code}`, async () => {
-      mockReadClawAiSession.mockResolvedValueOnce({
+      mockReadClawAiSession.mockResolvedValue({
         device_id: "device-id-xyz",
         user_code: "ABCD-1234",
         interval: 5,
@@ -318,7 +331,7 @@ describe("ClawBox AI device-auth routes", () => {
       vi.stubGlobal("fetch", fetchMock);
 
       const mod = await import("@/app/setup-api/ai-models/clawai/poll/route");
-      const response = await mod.POST();
+      const response = await mod.POST(new Request("http://localhost/", { method: "POST" }));
       const body = await response.json();
 
       expect(response.status).toBe(httpStatus);
@@ -334,4 +347,69 @@ describe("ClawBox AI device-auth routes", () => {
       vi.unstubAllGlobals();
     });
   }
+
+  for (const httpStatus of [402, 403]) {
+    it(`shows the verified-card line when upstream poll answers ${httpStatus} free_plan_not_activated`, async () => {
+      mockReadClawAiSession.mockResolvedValue({
+        device_id: "device-id-xyz",
+        user_code: "ABCD-1234",
+        interval: 5,
+        createdAt: Date.now(),
+        status: "pending",
+        provider: "clawai",
+        scope: "primary",
+        tier: "flash",
+        error: null,
+      });
+      vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({
+        valid: false,
+        error: "Free plan not activated: add a card in the portal",
+        code: "free_plan_not_activated",
+      }), { status: httpStatus })));
+
+      const mod = await import("@/app/setup-api/ai-models/clawai/poll/route");
+      const response = await mod.POST(new Request("http://localhost/", { method: "POST" }));
+      const body = await response.json();
+
+      const line = "Free ClawBox AI needs a verified payment card in your ClawBox portal. Nothing is charged.";
+      expect(body).toEqual({ status: "error", error: line });
+      expect(mockWriteClawAiSession).toHaveBeenCalledWith(expect.objectContaining({ status: "error", error: line }));
+      expect(mockConfigurePost).not.toHaveBeenCalled();
+      vi.unstubAllGlobals();
+    });
+  }
+
+  it("answers a stale poll's verified-card refusal without overwriting the newer session", async () => {
+    const stale = {
+      device_id: "device-id-old",
+      user_code: "ABCD-1234",
+      interval: 5,
+      createdAt: Date.now() - 60_000,
+      status: "pending" as const,
+      provider: "clawai" as const,
+      scope: "primary" as const,
+      tier: "flash" as const,
+      error: null,
+    };
+    // The owner asked for a new code while this poll waited on the portal.
+    mockReadClawAiSession
+      .mockResolvedValueOnce(stale)
+      .mockResolvedValue({ ...stale, device_id: "device-id-xyz", user_code: "WXYZ-9876", createdAt: Date.now() });
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({
+      valid: false,
+      error: "Free plan not activated: add a card in the portal",
+      code: "free_plan_not_activated",
+    }), { status: 402 })));
+
+    const mod = await import("@/app/setup-api/ai-models/clawai/poll/route");
+    const response = await mod.POST(new Request("http://localhost/", { method: "POST" }));
+
+    expect(response.status).toBe(402);
+    expect(await response.json()).toEqual({
+      status: "error",
+      error: "Free ClawBox AI needs a verified payment card in your ClawBox portal. Nothing is charged.",
+    });
+    expect(mockWriteClawAiSession).not.toHaveBeenCalled();
+    vi.unstubAllGlobals();
+  });
 });

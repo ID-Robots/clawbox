@@ -123,7 +123,11 @@ describe("the ordering the removed Wants= was resting on", () => {
       INSTALL_SH.indexOf("systemctl enable --now clawbox-heartbeat.timer"),
     );
     expect(enableLoopStart).toBeGreaterThan(-1);
-    expect(loop).toContain('systemctl enable "$svc"');
+    // One unit at a time WITHOUT systemd's own reload after each (`--no-reload`:
+    // ~0.5 s a unit on a Jetson, 8 s a run, and an update runs this step
+    // twice). The `enable --now` that ends the slice reloads once for them all.
+    expect(loop).toContain('systemctl enable --no-reload "$svc"');
+    expect(loop).not.toMatch(/systemctl enable "\$svc"/);
     // Only the SKIP lines are the question, so only they are read.
     const skipped = loop
       .split("\n")

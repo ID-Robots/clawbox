@@ -119,6 +119,7 @@ export interface StoreInstallSuccess {
   registered: boolean;
   /** What the desktop opens, when registered. */
   webappUrl: string | null;
+  launch?: "window";
   /** Why it is not registered, or what else the owner should know. */
   detail: string | null;
   /** The folder was already there from an earlier install; only the registration was retried. */
@@ -297,7 +298,10 @@ async function exists(file: string): Promise<boolean> {
 }
 
 /** Put an installed app on the desktop the way its manifest says. */
-async function registerInstalledApp(appId: string, directory: string, manifest: ClawboxManifest, description: string): Promise<{ registered: boolean; webappUrl: string | null; detail: string | null }> {
+async function registerInstalledApp(appId: string, directory: string, manifest: ClawboxManifest, description: string): Promise<{ registered: boolean; webappUrl: string | null; launch?: "window"; detail: string | null }> {
+  // Only registered servers can opt in. A static Store package must not
+  // promote its /setup-api/webapps document out of the desktop frame.
+  const launch = manifest.port && manifest.launch === "window" ? { launch: "window" as const } : {};
   const meta = { name: manifest.name, description: manifest.description ?? (description || undefined) };
   try {
     if (manifest.port) {
@@ -315,7 +319,7 @@ async function registerInstalledApp(appId: string, directory: string, manifest: 
         }
       }
       const outcome = await registerOrStartServerApp({ id: appId, directory, manifest, searchPath });
-      if (outcome.ok) return { registered: true, webappUrl: `/apps/${appId}/`, detail: null };
+      if (outcome.ok) return { registered: true, webappUrl: `/apps/${appId}/`, ...launch, detail: null };
       // A port something else holds is not fixed by starting the app from the
       // Coding Agent: it would collide on the same port.
       const next = outcome.reason === "not_owned"
@@ -331,7 +335,7 @@ async function registerInstalledApp(appId: string, directory: string, manifest: 
       ? await bundleFolderHtml(directory)
       : folderAppHtml(manifest, path.basename(directory));
     await deployWebapp(appId, html, meta);
-    return { registered: true, webappUrl: `/setup-api/webapps?app=${appId}`, detail: null };
+    return { registered: true, webappUrl: `/setup-api/webapps?app=${appId}`, ...launch, detail: null };
   } catch (err) {
     return {
       registered: false,

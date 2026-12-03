@@ -14,6 +14,7 @@ import {
 } from '@/lib/chat-history-cache'
 import { useChatToolCalls, ToolCallPills, isImageGenerationTool } from '@/lib/chat-tool-events'
 import { isCodingAgentTool } from '@/lib/use-coding-agent-activity'
+import { isClawdleTool } from '@/lib/clawdle/use-clawdle-chat-cards'
 import { CodingChatCards, NewAppCardSlot, NewAppToggleButton, useCodingChatCards, useNewAppCard } from '@/components/CodingChatCards'
 import { pickSpinnerVerb } from '@/lib/spinner-verbs'
 import { readChatFirstEnvironment, shouldAutoFocusChatInput } from '@/lib/mobile-chat-first'
@@ -73,7 +74,7 @@ import {
   type EmailGesture,
 } from '@/lib/chat-email-batch'
 import { installPendingRefresh } from '@/lib/email-pending-refresh'
-import { chatFailureNote, describeChatFailure, describeFallbackReply, describeImageFailure, EMPTY_RUN_TEXT, isUnacknowledgedTurn, UNACKNOWLEDGED_TURN_TEXT } from '@/lib/chat-error-text'
+import { chatFailureNote, describeChatFailure, describeFallbackReply, describeImageFailure, EMPTY_RUN_TEXT, isUnacknowledgedTurn, UNACKNOWLEDGED_TURN_TEXT, userChatLimitSentence } from '@/lib/chat-error-text'
 import {
   SESSION_EXPIRED_CHAT_MESSAGE,
   SESSION_EXPIRED_EVENT,
@@ -84,7 +85,7 @@ import {
 import { describeChatSwap, reportAnthropicChatFailure, TurnLedger } from '@/lib/anthropic-chat-swap'
 import { modelFallbackNotice, ModelFallbackWatch, openProvidersSettings, reportModelFallback, type ModelFallbackSignal } from '@/lib/model-fallback-chat'
 import { RunFailureLedger, withFailureNote } from '@/lib/chat-run-failure'
-import { NEW_APP_EVENT, CHAT_MESSAGE_EVENT, FIX_ERROR_EVENT, OPEN_CHAT_EVENT, VOICE_SETTINGS_CHANGED_EVENT, buildFixErrorPrompt, dispatchOpenSettingsSection, onProvidersChanged, type ChatMessageDetail, type FixErrorContext, type OpenChatDetail } from '@/lib/ui-events'
+import { NEW_APP_EVENT, CHAT_MESSAGE_EVENT, FIX_ERROR_EVENT, OPEN_CHAT_EVENT, CHAT_ATTACH_EVENT, VOICE_SETTINGS_CHANGED_EVENT, buildFixErrorPrompt, dispatchOpenSettingsSection, onProvidersChanged, type ChatAttachDetail, type ChatMessageDetail, type FixErrorContext, type OpenChatDetail } from '@/lib/ui-events'
 import { speechTextFor } from '@/lib/speech-text'
 import { sameSpokenWords, shortSpeechTextFor, shortSpeechTextFromStream } from '@/lib/short-speech-text'
 import { SKILL_CHANGE_EVENT, buildSkillChangeMessage, type SkillChangeEvent } from '@/lib/skill-change-message'
@@ -1303,6 +1304,8 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, onOpen
     if (focused?.getAttribute('data-run-id') === id || (focused?.getAttribute('data-team-id') && `team:${focused.getAttribute('data-team-id')}` === id)) focusRestoreChipRef.current = true
   })
   const nudgeCodingAgent = codingCards.nudge
+  // Clawdle's canvas cards ride in the same host; a `clawdle_*` tool nudges them.
+  const nudgeClawdleCards = codingCards.clawdle.nudge
   const dismissedCodingRuns = codingCards.dismissed
   const dismissRunCard = codingCards.dismiss
   const autoHiddenCodingRuns = codingCards.hidden
@@ -2720,6 +2723,30 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, onOpen
   const spokenReplyTriggerRef = useRef<typeof caps.spokenReplyTrigger>(null)
   useEffect(() => { spokenReplyTriggerRef.current = caps.spokenReplyTrigger }, [caps])
 
+  // Snap thinkingLevel to the active provider's persisted choice (or its
+  // default) whenever the active provider changes. Without this the
+  // global state would carry e.g. an OpenAI `xhigh` choice over to a
+  // DeepSeek session that doesnt support xhigh, and `effectiveThinkingLevel`
+  // would silently fall back to the provider default while the actual
+  // state still said xhigh — confusing and racey when the user then
+  // tries to change levels.
+  //
+  // A persisted user choice is per provider and still wins.
+  //
+  // Declared BEFORE the sticky push below, which reads the level through
+  // `thinkingLevelRef`: effects run in declaration order, so in the commit
+  // where the provider first resolves the push already sees the owner's level.
+  // Declared after it, the push sent the placeholder `off` first and the
+  // persisted level a few ms later — two patches in flight on one session,
+  // and when the gateway applied them out of order the session thought at Off
+  // while the picker read High (nano test 69, after a page load).
+  useEffect(() => {
+    if (!headerProvider) return
+    const cfg = getProviderReasoningConfig(headerProvider, headerModel, headerThinkingLevels)
+    const persisted = readPersistedThinkingLevel(headerProvider, cfg)
+    if (thinkingLevelRef.current !== persisted) applyThinkingLevel(persisted)
+  }, [headerProvider, headerModel, headerThinkingLevels, applyThinkingLevel])
+
   // Push thinkingLevel to the gateway as a sticky session override
   // (per OpenClaw control-ui docs: model + thinking pickers patch via
   // sessions.patch and persist for every subsequent turn). 'default'
@@ -2764,7 +2791,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, onOpen
     // reasoning-capable model is folded to the local model's `off`) and returns
     // null while the provider is still unknown (catalog loading) so we hold the
     // push rather than sending a speculative value the gateway would reject.
-    const wireLevel = resolveWireThinkingLevel(headerProvider, thinkingLevel, headerModel, headerThinkingLevels)
+    const wireLevel = resolveWireThinkingLevel(headerProvider, thinkingLevelRef.current, headerModel, headerThinkingLevels)
     if (wireLevel === null) return
     // Reconcile legacy Pro session pins even when the device default is
     // already Flash. The gateway owns this write and preserves the transcript.
@@ -2852,22 +2879,6 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, onOpen
     })
   // `sessionEpoch` is bumped by switchSession so a new tab's session gets the level too.
   }, [status, headerProvider, headerModel, headerThinkingLevels, isClawboxAiChat, chatModelState?.needsFlashModelMigration, thinkingLevel, adapter, caps, sessionEpoch, applyThinkingLevel, tr])
-
-  // Snap thinkingLevel to the active provider's persisted choice (or its
-  // default) whenever the active provider changes. Without this the
-  // global state would carry e.g. an OpenAI `xhigh` choice over to a
-  // DeepSeek session that doesnt support xhigh, and `effectiveThinkingLevel`
-  // would silently fall back to the provider default while the actual
-  // state still said xhigh — confusing and racey when the user then
-  // tries to change levels.
-  //
-  // A persisted user choice is per provider and still wins.
-  useEffect(() => {
-    if (!headerProvider) return
-    const cfg = getProviderReasoningConfig(headerProvider, headerModel, headerThinkingLevels)
-    const persisted = readPersistedThinkingLevel(headerProvider, cfg)
-    if (thinkingLevelRef.current !== persisted) applyThinkingLevel(persisted)
-  }, [headerProvider, headerModel, headerThinkingLevels, applyThinkingLevel])
 
   const handleThinkingLevelChange = useCallback((next: string) => {
     const cfg = getProviderReasoningConfig(headerProvider, headerModel, headerThinkingLevels)
@@ -3421,6 +3432,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, onOpen
             // running. Cheaper and more certain than polling on a timer: the
             // one event that means "a run may have just started" is right here.
             if (typeof toolData?.name === 'string' && isCodingAgentTool(toolData.name)) nudgeCodingAgent()
+            if (typeof toolData?.name === 'string' && isClawdleTool(toolData.name)) nudgeClawdleCards()
             // The gateway's own tool stream is where an OpenClaw-edition turn
             // reports `email_send`; the adapter callback never sees it,
             // because that harness only ACKs the turn.
@@ -6415,6 +6427,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, onOpen
         else if (event.kind === 'tool' && runIdRef.current === idempotencyKey) {
           applyToolEvent({ toolCallId: event.id, name: event.name, phase: event.phase, detail: event.detail })
           if (isCodingAgentTool(event.name)) nudgeCodingAgent()
+          if (isClawdleTool(event.name)) nudgeClawdleCards()
           // Remember that this turn asked to send mail. Noted on `start` as
           // well as on `result` because a tool that never reported a result —
           // a wedged turn, a dropped socket — may still have reached the route
@@ -6559,7 +6572,17 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, onOpen
         setMessages(prev => [...prev, stoppedMarker()])
         return
       }
-      setMessages(prev => [...prev, { role: 'system', text: failure, timestamp: Date.now() }])
+      // The box's own chat-limit refusal is answered before the turn is
+      // recorded anywhere, so no history read brings it back. Tagged with its
+      // run, the read a harness without a live connection repeats every few
+      // seconds carries it (`keepFailureNotes`) instead of dropping it, which
+      // on Hermes took the notice off screen at once (TASK-2826).
+      setMessages(prev => [...prev, {
+        role: 'system',
+        text: failure,
+        timestamp: Date.now(),
+        ...(userChatLimitSentence(failure) ? { failedRun: idempotencyKey } : {}),
+      }])
       // The gateway never acknowledged the turn: the conversation is busy
       // behind something else on the box (TASK-1158 — held for 40 minutes on a
       // real one). The sentence above says so; the same two choices a failed
@@ -6657,7 +6680,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, onOpen
     // where the batch card appears.
     void settleEmailDrafts()
     runIdRef.current = null
-  }, [adapter, applyToolEvent, nudgeCodingAgent, clearToolCalls, clearClarifies, settleEmailDrafts, settleRun, applyStreaming, refreshChatModelState, noteConversationModel])
+  }, [adapter, applyToolEvent, nudgeCodingAgent, nudgeClawdleCards, clearToolCalls, clearClarifies, settleEmailDrafts, settleRun, applyStreaming, refreshChatModelState, noteConversationModel])
   useEffect(() => { dispatchTurnRef.current = dispatchTurn }, [dispatchTurn])
 
   // Follow a turn the box is still running for the conversation on screen
@@ -6975,6 +6998,30 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, onOpen
     window.addEventListener(OPEN_CHAT_EVENT, handler)
     return () => window.removeEventListener(OPEN_CHAT_EVENT, handler)
   }, [])
+
+  // A FILE handed over by another app — Clawdle's Ask in chat, already staged
+  // on the box — joins the composer's attachments, UNSENT, with the composer
+  // focused for the owner's question. A harness that cannot look at pictures
+  // says so instead (the composer's own refusal line). page.tsx opens the
+  // popup on the same event.
+  useEffect(() => {
+    const handler = (e: Event) => {
+      const file = (e as CustomEvent<ChatAttachDetail>).detail
+      if (!file || typeof file.path !== 'string' || !file.path) return
+      const picture = file.type.startsWith('image/')
+      if (picture ? !caps.canAttachImages : !caps.canAttachDocuments) {
+        setAttachmentError({ reason: picture ? 'noPictures' : 'imagesOnly', detail: null, file: file.name })
+      } else {
+        setAttachmentError(null)
+        // Made outside the updater: React may run that twice, and a URL from the discarded run is never revoked.
+        const previewUrl = file.preview ? createPreviewUrl(file.preview) : undefined
+        setAttachments(prev => [...prev, { name: file.name, path: file.path, type: file.type, previewUrl }])
+      }
+      setTimeout(() => inputRef.current?.focus(), 50)
+    }
+    window.addEventListener(CHAT_ATTACH_EVENT, handler)
+    return () => window.removeEventListener(CHAT_ATTACH_EVENT, handler)
+  }, [caps.canAttachImages, caps.canAttachDocuments])
 
   // Drain queued sends on connect; flush them as system errors on error
   // so messages don't sit forever in a ref the user has no way to see.
@@ -9401,7 +9448,8 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, onOpen
       {isOpen && caps.canTranscribe && captureAvailability === 'insecure' && !secureNoticeDismissed && voice.state === 'idle' && (
         <VoiceSecureNotice
           onDismiss={dismissSecureNotice}
-          onOpenRemoteAccess={() => openFromChat(() => dispatchOpenSettingsSection('remote'))}
+          // A member of staff has no Settings → Remote Control (TASK-2826).
+          onOpenRemoteAccess={orgMember ? undefined : () => openFromChat(() => dispatchOpenSettingsSection('remote'))}
         />
       )}
       {voice.state !== 'idle' && (

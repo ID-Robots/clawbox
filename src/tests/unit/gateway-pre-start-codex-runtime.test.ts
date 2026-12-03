@@ -536,7 +536,7 @@ describe.skipIf(!hasPython3)("gateway-pre-start.sh agentRuntime policy", () => {
       installedVersion: "2026.7.0",
       peerHealthy: true,
     })).toEqual([
-      "plugins install @openclaw/codex@2026.8.1 --force --accept-capabilities",
+      "plugins install npm:@openclaw/codex@2026.8.1 --force --accept-capabilities",
     ]);
   });
 
@@ -548,7 +548,7 @@ describe.skipIf(!hasPython3)("gateway-pre-start.sh agentRuntime policy", () => {
       installedVersion: "2026.8.1",
       peerHealthy: false,
     })).toEqual([
-      "plugins install @openclaw/codex@2026.8.1 --force --accept-capabilities",
+      "plugins install npm:@openclaw/codex@2026.8.1 --force --accept-capabilities",
     ]);
   });
 
@@ -668,7 +668,7 @@ describe.skipIf(!hasPython3)("gateway-pre-start.sh agentRuntime policy", () => {
     expect(marker.codex?.reason).toMatch(/capabilities could not be accepted/i);
     expect(marker.codex?.reason).toContain("registry snapshot is locked");
     expect(marker.codex?.reason).toContain("exited 1");
-    expect(marker.codex?.spec).toBe("@openclaw/codex@2026.8.1");
+    expect(marker.codex?.spec).toBe("npm:@openclaw/codex@2026.8.1");
   });
 
   it("still boots without Codex when the core cannot be asked at all", () => {
@@ -707,7 +707,7 @@ describe.skipIf(!hasPython3)("gateway-pre-start.sh agentRuntime policy", () => {
       enabledByConfig: false,
       installedVersion: "2026.8.1",
       peerHealthy: false,
-    })).toEqual(["plugins install @openclaw/codex@2026.8.1 --force"]);
+    })).toEqual(["plugins install npm:@openclaw/codex@2026.8.1 --force"]);
   });
 
   it("sets agentRuntime on the configured codex primary", () => {

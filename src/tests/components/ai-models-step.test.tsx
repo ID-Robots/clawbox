@@ -1128,4 +1128,87 @@ describe("AIModelsStep variants", () => {
       vi.useRealTimers();
     }
   });
+
+  // TASK-2971: the device login's save is the box's sign-in task, and the
+  // timers ran its rows on ahead of it — "Restarting gateway" done and "Warming
+  // up" running while the task was still saving, and then failed there.
+  it("lights no row past the step the device login's sign-in task reached", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const failure = "This box could not save the ClawBox AI sign-in. Your ClawBox AI account and token are fine."
+        + " Try again; if it keeps failing, contact support with reference CLAWAI-SAVE-Error-EACCES.";
+      let saveState: "running" | "failed" = "running";
+      let failedReads = 0;
+      let pollEnds = false;
+      let pollCount = 0;
+      const json = (body: unknown) => ({ ok: true, status: 200, json: async () => body }) as unknown as Response;
+      vi.mocked(fetch).mockImplementation(async (input: RequestInfo | URL) => {
+        const url = typeof input === "string" ? input : input instanceof Request ? input.url : input.toString();
+        if (url.includes("/setup-api/ai-models/oauth/providers")) return json({ providers: [] });
+        if (url === "/setup-api/ai-models/clawai/start") {
+          return json({ user_code: "ABCD-1234", verification_url: "https://clawbox.com/portal/connect", interval: 0.05 });
+        }
+        if (url === "/setup-api/ai-models/clawai/poll") {
+          pollCount += 1;
+          if (pollCount === 1) return json({ status: "pending" });
+          return json(pollEnds ? { status: "error", error: failure } : { status: "configuring", taskId: "t-1" });
+        }
+        if (url === "/setup-api/background-jobs/tasks?id=t-1") {
+          if (saveState === "failed") failedReads += 1;
+          return json({
+            task: {
+              id: "t-1",
+              state: saveState,
+              steps: [
+                { id: "save", label: "save", weight: 3, state: saveState },
+                { id: "restart", label: "restart", weight: 2, state: "pending" },
+                { id: "verify", label: "verify", weight: 1, state: "pending" },
+              ],
+            },
+          });
+        }
+        return json({});
+      });
+
+      const { getByRole, getByText, findByText } = render(
+        <AIModelsStep
+          providerIds={["clawai", "openai", "anthropic", "google", "openrouter"]}
+          defaultProviderId="clawai"
+        />,
+      );
+      await waitFor(() => expect(fetch).toHaveBeenCalledWith("/setup-api/ai-models/oauth/providers"));
+      fireEvent.click(getByRole("button", { name: /Get device code/i }));
+      await waitFor(() => expect(getByText("Credentials verified")).toBeInTheDocument());
+
+      const stepState = (label: string) => getByText(label).closest("li")?.getAttribute("data-step-state");
+      const expectStillSaving = () => {
+        expect(stepState("Updating AI configuration")).toBe("active");
+        for (const later of ["Restarting gateway service", "Warming up models", "Almost ready"]) {
+          expect(stepState(later)).toBe("pending");
+        }
+      };
+
+      // Well past every row timer, with the task still on its first step.
+      await act(async () => {
+        vi.advanceTimersByTime(60_000);
+      });
+      expectStillSaving();
+      expect(fetch).toHaveBeenCalledWith("/setup-api/background-jobs/tasks?id=t-1", expect.anything());
+
+      // The task fails at the save: still nothing after it was ever lit.
+      saveState = "failed";
+      await act(async () => {
+        vi.advanceTimersByTime(3_000);
+      });
+      await waitFor(() => expect(failedReads).toBeGreaterThan(0));
+      await act(async () => {});
+      expectStillSaving();
+
+      // And the device login's poll ends it with the box's sentence.
+      pollEnds = true;
+      expect(await findByText(failure, {}, { timeout: 5_000 })).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

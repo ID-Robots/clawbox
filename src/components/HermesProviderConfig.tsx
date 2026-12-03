@@ -19,6 +19,7 @@ import { useT } from "@/lib/i18n";
 import { notifyHermesModelState, useHermesModelOptions } from "@/hooks/useHermesModelOptions";
 import { notifyProvidersChanged, onProvidersChanged } from "@/lib/ui-events";
 import { openInKiosk } from "@/lib/kiosk-tabs-client";
+import { FREE_PLAN_NOT_ACTIVATED_KEY, FREE_PLAN_NOT_ACTIVATED_TEXT, PORTAL_DASHBOARD_URL } from "@/lib/max-subscription";
 import {
   HERMES_PANEL_PROVIDERS,
   CLAWAI_PROVIDER,
@@ -214,6 +215,8 @@ export default function HermesProviderConfig({
     startedAt: number;
     phase: number;
     completed: boolean;
+    /** The device login's sign-in task (see ConfiguringOverlay's `taskId`); Settings' own saves are `followingTask`. */
+    taskId?: string;
   } | null>(null);
   const configuringSteps = useMemo(() => HERMES_CONFIGURING_STEP_KEYS.map((key) => t(key)), [t]);
 
@@ -253,8 +256,8 @@ export default function HermesProviderConfig({
   useEffect(() => { onNextRef.current = onNext; }, [onNext]);
 
   /** Put the overlay up for `provider` (no-op if already up). */
-  const beginConfiguring = useCallback((provider: string) => {
-    setConfiguring((current) => current ?? { provider, startedAt: Date.now(), phase: 0, completed: false });
+  const beginConfiguring = useCallback((provider: string, taskId?: string) => {
+    setConfiguring((current) => current ?? { provider, startedAt: Date.now(), phase: 0, completed: false, ...(taskId ? { taskId } : {}) });
   }, []);
   // True only while a "use only local AI" activation is still wanted: a
   // cancel (Start over / watchdog) clears it so a late result cannot advance
@@ -943,6 +946,9 @@ export default function HermesProviderConfig({
    */
   const [followingTask, setFollowingTask] = useState<string | null>(null);
   const postAsTask = useCallback(async (url: string, body: Record<string, unknown>): Promise<{ ok: boolean; status: number; data: Record<string, unknown> }> => {
+    // A task the box has not named yet: the overlay holds its first row (and,
+    // being falsy, this keeps the watchdog and "Start over" as they were).
+    setFollowingTask("");
     try {
       const res = await settingsJobFetch(url, {
         method: "POST",
@@ -973,7 +979,7 @@ export default function HermesProviderConfig({
       // The device login follows its own task to the end (its poll).
       if (taskId) followedTaskRef.current = taskId;
       setClawaiStatus({ kind: "ok", msg: t("hermesProvider.clawai.finishingSetup") });
-      beginConfiguring(CLAWAI_PROVIDER);
+      beginConfiguring(CLAWAI_PROVIDER, taskId);
     },
     onComplete: () => {
       // Only reached on the poll's terminal `complete` status, i.e. after the
@@ -1301,7 +1307,7 @@ export default function HermesProviderConfig({
         aria-live="polite"
         className={`text-xs mt-1.5 ${s.kind === "ok" ? "text-emerald-400" : "text-red-400"}`}
       >
-        {s.msg}
+        {s.msg === FREE_PLAN_NOT_ACTIVATED_TEXT ? <>{t(FREE_PLAN_NOT_ACTIVATED_KEY)} <a href={PORTAL_DASHBOARD_URL} target="_blank" rel="noopener noreferrer" className="underline">{PORTAL_DASHBOARD_URL}</a></> : s.msg}
       </p>
     );
   }
@@ -1347,6 +1353,7 @@ export default function HermesProviderConfig({
             completed={configuring.completed}
             onCancel={configuring.completed || followingTask ? undefined : cancelConfiguring}
             cancelLabel={t("hermesProvider.oauth.startOver")}
+            taskId={followingTask ?? configuring.taskId}
             t={t}
           />
         )}

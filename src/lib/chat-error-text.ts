@@ -26,6 +26,7 @@ import {
   type ClawaiAllowanceKind,
 } from "@/lib/clawai-allowance";
 import { PORTAL_CREDITS_URL, type ClawaiUsage } from "@/lib/clawai-usage";
+import { FREE_PLAN_NOT_ACTIVATED_KEY, FREE_PLAN_NOT_ACTIVATED_TEXT, PORTAL_DASHBOARD_URL } from "@/lib/max-subscription";
 import { creditConsoleFor, statesZeroRateLimit } from "@/lib/zero-quota";
 import { modelAvailabilityEn } from "@/lib/edition-translations/en-model-availability";
 import type { ChatNoticeActions } from "@/lib/chat-history-cache";
@@ -655,6 +656,18 @@ function isSubscriptionRefusal(raw: string): boolean {
     || /\b(?:subscription|plan)[ _-]?(?:expired|inactive|required|cancell?ed|ended|not[ _-]?active)\b/i.test(raw);
 }
 
+/**
+ * A Free ClawBox AI account the portal refuses until it has a verified card
+ * (TASK-3020): its `free_plan_not_activated` code, or its own sentence ("Free
+ * plan not activated: …") when the gateway kept only the words. Signing in
+ * again does not fix it, so it is never a sign-in failure.
+ */
+function isFreePlanNotActivated(raw: string): boolean {
+  // OpenClaw's history escapes the provider's underscores; read them as written.
+  const evidence = raw.replace(/\\(.)/g, "$1");
+  return /\bfree[ _]plan[ _]not[ _]activated\b/i.test(evidence);
+}
+
 /** Why a ClawBox AI turn could not use this box's ClawBox AI sign-in. */
 export type ClawaiSignInFailure = "missing" | "rejected" | "subscription";
 
@@ -679,7 +692,7 @@ export function clawaiSignInFailure(raw: unknown, context?: ChatRunFailureContex
   if (missing) {
     return isClawaiProviderId(missing.provider ?? context?.provider ?? providerFromRef(context?.model)) ? "missing" : null;
   }
-  if (allowanceSentence(evidence, undefined) || statesZeroRateLimit(evidence)) return null;
+  if (allowanceSentence(evidence, undefined) || statesZeroRateLimit(evidence) || isFreePlanNotActivated(evidence)) return null;
   const clawai = isClawaiTurn(context);
   if (clawai === false) return null;
   // A line that names no provider is ClawBox AI's only when the proxy's own
@@ -810,6 +823,10 @@ export function describeChatFailure(raw: unknown, context?: ChatRunFailureContex
   // same evidence — the provider's words reach this function when the core
   // passes a short refusal through, and on the Hermes path.
   if (statesZeroRateLimit(evidence)) return zeroQuotaSentence(context, words);
+  if (isFreePlanNotActivated(evidence)) {
+    const said = words?.t(FREE_PLAN_NOT_ACTIVATED_KEY);
+    return `${said && said !== FREE_PLAN_NOT_ACTIVATED_KEY ? said : FREE_PLAN_NOT_ACTIVATED_TEXT} ${PORTAL_DASHBOARD_URL}`;
+  }
   // A ClawBox AI sign-in the proxy refused, or an account its plan does not
   // cover: the remedy is the ClawBox AI sign-in, which the chat offers as a
   // button under this line (`chatFailureNote`).

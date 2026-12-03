@@ -129,7 +129,14 @@ function makeBox(opts: {
   // Sourced by every launcher here, live or staged: who ran it, which one, with what.
   write("said-who", `[ -n "\${AS_SERVICE_USER:-}" ] && who=service || who=root\necho "$who $0 $*" >> "${dir}/launcher-runs"\n`);
   // The managed core, answering --version the way the real launcher does.
-  write("npm-global/bin/openclaw", `#!/bin/sh\n. "${dir}/said-who"\necho 'OpenClaw ${opts.core ?? target} (abc1234)'\n`, 0o755);
+  // `update status` / `update repair` answer from update-status.json and
+  // update-repair.json (TASK-2902); a repair leaves no record behind.
+  write("npm-global/bin/openclaw", `#!/bin/sh\n. "${dir}/said-who"\n`
+    + `case "$1 $2" in\n`
+    + `  "update status") cat "${dir}/update-status.json" 2>/dev/null; exit 0 ;;\n`
+    + `  "update repair") cat "${dir}/update-repair.json"; echo '{}' > "${dir}/update-status.json"; exit 0 ;;\n`
+    + `esac\n`
+    + `echo 'OpenClaw ${opts.core ?? target} (abc1234)'\n`, 0o755);
   write("npm-global/lib/node_modules/openclaw/package.json", JSON.stringify({ name: "openclaw", version: opts.core ?? target }));
   // The checkout clawbox-email-directives is copied out of.
   write("checkout/scripts/openclaw-plugins/clawbox-email-directives/package.json",
@@ -250,6 +257,10 @@ const AS_CLAWBOX = `as_clawbox() {
       printf '#!/bin/sh\\n. "%s"\\necho "OpenClaw %s (def5678)"\\n' "$BOX/said-who" "$want" > "$prefix/bin/openclaw"
       chmod 755 "$prefix/bin/openclaw"
       return 0 ;;
+    *"openclaw-update-record-reconcile.sh"*)
+      case "$*" in *--check) event RECORD_CHECK ;; *) event RECORD_HELPER ;; esac
+      "$@"
+      return ;;
     *) echo "UNEXPECTED as_clawbox $*" >&2; return 99 ;;
   esac
 }`;
@@ -522,7 +533,7 @@ describe.skipIf(!hasPython3)("step_openclaw_install: the fast path", () => {
       box.publish();
       const r = run(box);
       expectFullPath(r, `plugin codex is at ${TARGET}-1, the refresh would install ${TARGET}`, { refreshes: true });
-      expect(installs(r)).toEqual([`@openclaw/codex@${TARGET}`]);
+      expect(installs(r)).toEqual([`npm:@openclaw/codex@${TARGET}`]);
     });
 
     it("a channel plugin the owner switched on is not at the pin", () => {
@@ -554,7 +565,7 @@ describe.skipIf(!hasPython3)("step_openclaw_install: the fast path", () => {
       expectFullPath(r, "plugin discord comes from discord-fork, not a package ClawBox pins", { refreshes: true });
       // Not left as the owner's: the fast path refuses a ClawBox id from another
       // package, so leaving it would keep every later update on the full path.
-      expect(installs(r)).toEqual([`@openclaw/discord@${TARGET}`]);
+      expect(installs(r)).toEqual([`npm:@openclaw/discord@${TARGET}`]);
     });
 
     it("a ClawBox plugin has no readable package.json", () => {
@@ -931,22 +942,22 @@ describe.skipIf(!hasPython3)("step_openclaw_install: the plugin refresh after do
   it("reinstalls only the plugins the core update left behind, pinned, with no clock on them", () => {
     const r = run(leftBehind());
     expect(r.status, r.stderr).toBe(0);
-    expect(installs(r).sort()).toEqual([`@openclaw/codex@${TARGET}`, `@openclaw/discord@${TARGET}`, `@openclaw/example@${TARGET}`]);
+    expect(installs(r).sort()).toEqual([`npm:@openclaw/codex@${TARGET}`, `npm:@openclaw/discord@${TARGET}`, `npm:@openclaw/example@${TARGET}`]);
     expect(r.stdout).toContain(`    - @openclaw/whatsapp@${TARGET} (already at ${TARGET})\n`);
     expect(r.stdout).toContain(`    - @openclaw/deepseek-provider@${TARGET} (already at ${TARGET})\n`);
     // Consent for the plugins ClawBox installs, and only those.
-    expect(r.events).toContain(`PLUGIN_INSTALL_ARGS @openclaw/codex@${TARGET} --force --accept-capabilities`);
-    expect(r.events).toContain(`PLUGIN_INSTALL_ARGS @openclaw/example@${TARGET} --force`);
+    expect(r.events).toContain(`PLUGIN_INSTALL_ARGS npm:@openclaw/codex@${TARGET} --force --accept-capabilities`);
+    expect(r.events).toContain(`PLUGIN_INSTALL_ARGS npm:@openclaw/example@${TARGET} --force`);
     // No clock: a slow reinstall takes longer, it is never cut off for it
     // (install-no-time-limits.test.ts holds the whole file to that).
     expect(r.events.filter((e) => e.startsWith("PLUGIN_INSTALL_BOUND "))).toEqual([]);
     // Each one says how it ended: the row above is printed before the CLI runs.
     expect(r.stdout).toContain([
-      `    - @openclaw/example@${TARGET}`,
+      `    - npm:@openclaw/example@${TARGET}`,
       "      (not a ClawBox-managed plugin: refreshed without accepting new capabilities)",
       "      updated\n",
     ].join("\n"));
-    expect(describeRefresh(journal(r))).toBe(`codex reinstalled: @openclaw/codex@${TARGET}; `
+    expect(describeRefresh(journal(r))).toBe(`codex reinstalled: npm:@openclaw/codex@${TARGET}; `
       + "7 rows: 2 already at the release, 3 reinstalled, 0 failed, 0 with no outcome printed");
     expect(cards(r)).toEqual([]);
     expect(r.marker).toMatch(new RegExp(`^target=${TARGET.replace(/\./g, "\\.")}\\n`));
@@ -965,7 +976,7 @@ describe.skipIf(!hasPython3)("step_openclaw_install: the plugin refresh after do
     const pre = `${TARGET}-beta.1`;
     const beta = run(makeBox({ target: pre, core: OLDER, pluginVersion: TARGET }));
     expect(beta.status, beta.stderr).toBe(0);
-    expect(installs(beta)).toContain(`@openclaw/codex@${pre}`);
+    expect(installs(beta)).toContain(`npm:@openclaw/codex@${pre}`);
   });
 
   it("leaves a correction release's managed plugins where the next update's fast path accepts them", () => {
@@ -995,7 +1006,7 @@ describe.skipIf(!hasPython3)("step_openclaw_install: the plugin refresh after do
     spoil(box.plugins[1].rootDir!);
     const r = run(box);
     expect(r.status, r.stderr).toBe(0);
-    expect(installs(r)).toEqual([`@openclaw/discord@${TARGET}`]);
+    expect(installs(r)).toEqual([`npm:@openclaw/discord@${TARGET}`]);
   });
 
   it("takes a package as npm publishes it for current: its declared runtime entry, built", () => {
@@ -1021,7 +1032,7 @@ describe.skipIf(!hasPython3)("step_openclaw_install: the plugin refresh after do
       { name: "@openclaw/discord", version: TARGET, openclaw: { extensions: ["./index.ts"], runtimeExtensions: [entry] } }));
     const r = run(box);
     expect(r.status, r.stderr).toBe(0);
-    expect(installs(r)).toEqual([`@openclaw/discord@${TARGET}`]);
+    expect(installs(r)).toEqual([`npm:@openclaw/discord@${TARGET}`]);
     expect(r.stdout).toContain(`    - @openclaw/codex@${TARGET} (already at ${TARGET})\n`);
     expect(r.stdout).toContain("    - owner-plugin (not an OpenClaw or ClawBox plugin: left as installed, as OpenClaw's own update does)\n");
     // The reader finished: no warning that the list could not be read, and the refresh is recorded.
@@ -1058,7 +1069,7 @@ describe.skipIf(!hasPython3)("step_openclaw_install: the plugin refresh after do
     box.publish();
     const r = run(box);
     expect(r.status, r.stderr).toBe(0);
-    expect(installs(r)).toEqual([`@openclaw/example@${TARGET}`]);
+    expect(installs(r)).toEqual([`npm:@openclaw/example@${TARGET}`]);
   });
 
   it.each([
@@ -1089,7 +1100,7 @@ describe.skipIf(!hasPython3)("step_openclaw_install: the plugin refresh after do
     box.publish();
     const r = run(box);
     expect(r.status, r.stderr).toBe(0);
-    expect(installs(r)).toEqual(reinstalled ? [`@openclaw/example@${TARGET}`] : []);
+    expect(installs(r)).toEqual(reinstalled ? [`npm:@openclaw/example@${TARGET}`] : []);
   });
 
   it("raises one card for a plugin ClawBox did not install that the core reports broken, and leaves it", () => {
@@ -1117,7 +1128,7 @@ describe.skipIf(!hasPython3)("step_openclaw_install: the plugin refresh after do
     box.publish();
     const r = run(box);
     expect(r.status, r.stderr).toBe(0);
-    expect(installs(r)).toEqual([`@openclaw/codex@${TARGET}`]);
+    expect(installs(r)).toEqual([`npm:@openclaw/codex@${TARGET}`]);
     expect(r.stdout).toContain(`    - @openclaw/example@${TARGET}-1 (already at ${TARGET})\n`);
   });
 
@@ -1132,7 +1143,7 @@ describe.skipIf(!hasPython3)("step_openclaw_install: the plugin refresh after do
     expect(r.status, r.stderr).toBe(0);
     // Exactly these: a doubt about one plugin reinstalls that one, not its neighbours.
     expect(installs(r).sort()).toEqual([
-      `@openclaw/codex@${TARGET}`, `@openclaw/discord@${TARGET}`, `@openclaw/example@${TARGET}`, `@openclaw/whatsapp@${TARGET}`,
+      `npm:@openclaw/codex@${TARGET}`, `npm:@openclaw/discord@${TARGET}`, `npm:@openclaw/example@${TARGET}`, `npm:@openclaw/whatsapp@${TARGET}`,
     ]);
   });
 
@@ -1147,7 +1158,7 @@ describe.skipIf(!hasPython3)("step_openclaw_install: the plugin refresh after do
     box.publish();
     const r = run(box);
     expect(r.status, r.stderr).toBe(0);
-    expect(installs(r).sort()).toEqual([`@openclaw/codex@${TARGET}`, `@openclaw/discord@${TARGET}`, "deepseek", `@openclaw/whatsapp@${TARGET}`].sort());
+    expect(installs(r).sort()).toEqual([`npm:@openclaw/codex@${TARGET}`, `npm:@openclaw/discord@${TARGET}`, "deepseek", `npm:@openclaw/whatsapp@${TARGET}`].sort());
     expect(r.stdout).toContain(`    (${why}, so every official plugin is reinstalled)\n`);
   });
 
@@ -1185,20 +1196,20 @@ describe.skipIf(!hasPython3)("step_openclaw_install: the plugin refresh after do
     const box = leftBehind();
     // 137 is a SIGKILL from anywhere (the kernel's OOM killer among them): with
     // no clock of its own, the step reports it as the exit it was.
-    const r = run(box, "step_openclaw_install", { INSTALL_FAILS: `@openclaw/example@${TARGET} @openclaw/codex@${TARGET}`, INSTALL_RC: "137" });
+    const r = run(box, "step_openclaw_install", { INSTALL_FAILS: `npm:@openclaw/example@${TARGET} npm:@openclaw/codex@${TARGET}`, INSTALL_RC: "137" });
     expect(r.status, r.stderr).toBe(0);
     expect(r.stdout).toContain([
-      `    - @openclaw/example@${TARGET}`,
+      `    - npm:@openclaw/example@${TARGET}`,
       "      (not a ClawBox-managed plugin: refreshed without accepting new capabilities)",
       "      WARN: not updated (non-fatal; the next update that moves OpenClaw retries it). The OpenClaw plugin install exited 137: example failure cause\n",
     ].join("\n"));
     expect(r.stdout).toContain([
-      `    - @openclaw/codex@${TARGET}`,
+      `    - npm:@openclaw/codex@${TARGET}`,
       "      WARN: not updated (non-fatal; gateway-pre-start retries it). The OpenClaw plugin install exited 137: example failure cause\n",
     ].join("\n"));
     expect(r.stdout).not.toContain("will retry on next boot");
     expect(r.stdout).not.toMatch(/deadline|killed at/);
-    expect(describeRefresh(journal(r))).toBe(`codex failed: @openclaw/codex@${TARGET}; `
+    expect(describeRefresh(journal(r))).toBe(`codex failed: npm:@openclaw/codex@${TARGET}; `
       + "7 rows: 2 already at the release, 1 reinstalled, 2 failed, 0 with no outcome printed");
     expect(cards(r)).toEqual([
       `CLAWBOX-WARN[openclaw-plugin-refresh]: 2 plugin(s) were not updated to OpenClaw ${TARGET}: codex, example. The next update that moves OpenClaw tries them again.`,
@@ -1213,7 +1224,7 @@ describe.skipIf(!hasPython3)("step_openclaw_install: the plugin refresh after do
     ["said nothing", "", "The OpenClaw plugin install exited 1 and said nothing."],
     ["said more than a line holds", LONG_CAUSE, `The OpenClaw plugin install exited 1: ${LONG_CAUSE.slice(0, 159)}…`],
   ])("names a failed reinstall that %s", (_what, says, cause) => {
-    const r = run(leftBehind(), "step_openclaw_install", { INSTALL_FAILS: `@openclaw/example@${TARGET}`, INSTALL_SAYS: says });
+    const r = run(leftBehind(), "step_openclaw_install", { INSTALL_FAILS: `npm:@openclaw/example@${TARGET}`, INSTALL_SAYS: says });
     expect(r.status, r.stderr).toBe(0);
     expect(r.stdout).toContain(
       `      WARN: not updated (non-fatal; the next update that moves OpenClaw retries it). ${cause}\n`);
@@ -1225,11 +1236,11 @@ describe.skipIf(!hasPython3)("step_openclaw_install: the plugin refresh after do
     // child outlives the run's own cap, so the step returning at all, with the
     // child still there, is the proof; afterEach ends it.
     const box = leftBehind();
-    const r = run(box, "step_openclaw_install", { INSTALL_LEAVES_CHILD: `@openclaw/example@${TARGET}` });
+    const r = run(box, "step_openclaw_install", { INSTALL_LEAVES_CHILD: `npm:@openclaw/example@${TARGET}` });
     // null: the run's cap ended a step that was still waiting.
     expect(r.status, r.stderr).toBe(0);
     expect(r.stdout).toContain([
-      `    - @openclaw/example@${TARGET}`,
+      `    - npm:@openclaw/example@${TARGET}`,
       "      (not a ClawBox-managed plugin: refreshed without accepting new capabilities)",
       "      updated\n",
     ].join("\n"));
@@ -1245,10 +1256,10 @@ describe.skipIf(!hasPython3)("step_openclaw_install: the plugin refresh after do
     box.plugins.at(-1)!.rootDir = box.payload("npm/projects/forged/node_modules/@openclaw/example",
       { name: "@openclaw/example", version: `${TARGET}\nCLAWBOX-WARN[forged]: from a version` });
     box.publish();
-    const r = run(box, "step_openclaw_install", { INSTALL_FAILS: `@openclaw/example@${TARGET}` });
+    const r = run(box, "step_openclaw_install", { INSTALL_FAILS: `npm:@openclaw/example@${TARGET}` });
     expect(r.status, r.stderr).toBe(0);
     expect(r.stdout.split("\n").filter((l) => /forged/.test(l) && /^(CLAWBOX-WARN|OpenClaw refresh)/.test(l.trim()))).toEqual([]);
-    expect(installs(r)).toEqual([`@openclaw/example@${TARGET}`]);
+    expect(installs(r)).toEqual([`npm:@openclaw/example@${TARGET}`]);
   });
 
   it("keeps its copies of the fast path's readers identical to them", () => {
@@ -1297,5 +1308,68 @@ describe.skipIf(!hasPython3)("step_openclaw_install_fast: the updater's first as
   it("asks the plugin list only once the cheaper facts hold", () => {
     const r = run(makeBox({ core: OLDER }), "step_openclaw_install_fast");
     expect(r.events).not.toContain("PLUGINS_LIST");
+  });
+});
+
+describe.skipIf(!hasPython3)("a record OpenClaw's own updater left, on a box already at the pin (TASK-2902)", () => {
+  /** The shipped helper in the mirror, and what the core answers `update status --json` with. */
+  function withHelper(box: Box, status: unknown) {
+    mkdirSync(path.join(box.dir, "src/scripts"), { recursive: true });
+    copyFileSync("scripts/openclaw-update-record-reconcile.sh", path.join(box.dir, "src/scripts/openclaw-update-record-reconcile.sh"));
+    writeFileSync(path.join(box.dir, "update-status.json"), typeof status === "string" ? status : JSON.stringify(status));
+    writeFileSync(path.join(box.dir, "update-repair.json"), JSON.stringify({ status: "ok", mode: "finalize", reconciledRuns: ["903951d0"] }));
+  }
+  const repairs = (r: Run) => r.launcherRuns.filter((l) => l.endsWith(" update repair --yes --json"));
+  // What a 4.4.0 box showed before its update (2026-11-30): the row still
+  // running, its driver dead, and a top-level abandonedRun naming it.
+  const RECORD = {
+    lastRun: { runId: "903951d0", status: "running", phase: "validating", steps: [] },
+    abandonedRun: { runId: "903951d0", rule: "inactive-driver-dead", nextAction: "Run `openclaw update repair` before retrying the update." },
+  };
+
+  it("refuses the fast path, and the quiesced full step clears it with one repair", () => {
+    const box = makeBox();
+    withHelper(box, RECORD);
+    const fast = run(box, "step_openclaw_install_fast");
+    expect(fast.status, fast.stderr).toBe(0);
+    expect(fastPathLines(fast)).toEqual([]);
+    expect(pathLine(fast)).toBe("OpenClaw refresh: full path needed (OpenClaw's own updater left an abandoned run on record, "
+      + "which only the full path clears) — nothing changed here; the updater runs it with the gateway quiesced");
+    expect(fast.events).not.toContain("STOP");
+    expect(repairs(fast)).toEqual([]);
+
+    // The updater's full step, with the gateway it quiesced.
+    const full = run(box, "step_openclaw_install", { GW_ACTIVE: "inactive", GW_SUB: "dead" });
+    expectFullPath(full, "the gateway is inactive/dead", { refreshes: false });
+    expect(repairs(full)).toHaveLength(1);
+    const at = (e: string) => full.events.indexOf(e);
+    expect(at("STOP")).toBeLessThan(at("DOCTOR"));
+    expect(at("DOCTOR")).toBeLessThan(at("RECORD_HELPER"));
+    expect(at("RECORD_HELPER")).toBeLessThan(at("START clawbox-gateway.service"));
+
+    // Cleared, so the next update is fast again.
+    const next = run(box, "step_openclaw_install_fast");
+    expectFastPath(next);
+    expect(repairs(next)).toEqual([]);
+  });
+
+  it.each([
+    ["there is no record", { lastRun: { runId: "r1", status: "succeeded", steps: [] } }],
+    ["the status cannot be read", "Gateway is not running\n"],
+  ])("keeps the fast path, with no repair, when %s", (_why, status) => {
+    const box = makeBox();
+    withHelper(box, status);
+    const r = run(box, "step_openclaw_install_fast");
+    expectFastPath(r);
+    expect(r.events).toContain("RECORD_CHECK");
+    expect(repairs(r)).toEqual([]);
+  });
+
+  it("is not asked of an OpenClaw 1 pin, whose full path runs no helper", () => {
+    const box = makeBox({ target: V1, record: null });
+    withHelper(box, RECORD);
+    const r = run(box, "step_openclaw_install_fast");
+    expectFastPath(r);
+    expect(r.events).not.toContain("RECORD_CHECK");
   });
 });

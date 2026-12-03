@@ -198,6 +198,10 @@ export async function seedProcessTimeZone(deps: {
  * (src/lib/shared-browser.ts has the rule; this only hands it the box).
  */
 function sharedBrowserMigration(set: (key: string, value: unknown) => Promise<void>) {
+  // `register()` is the only caller and has returned already on Edge; this
+  // repeats it so the Edge bundle sees the requires below as unreachable and
+  // stops tracing the Node-only modules they load.
+  if (process.env.NEXT_RUNTIME === 'edge') return undefined as never
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   const { agentProfileMigration, PROFILE_MIGRATION_KEY } = require('./lib/shared-browser')
   // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -820,6 +824,17 @@ export async function register() {
     })
   } catch (err) {
     console.error('[instrumentation] Could not load memory index scheduler:', err instanceof Error ? err.message : err)
+  }
+  try {
+    // "Keep the Memory Shard index in RAM", when it was left on: the reading
+    // runs in a low-priority child, never here (src/lib/memory-shard-ram.ts).
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const memoryShardRam = require('./lib/memory-shard-ram')
+    void memoryShardRam.startIndexInRamIfOn().catch((err: unknown) => {
+      console.error('[instrumentation] Memory index RAM warm-up boot failed:', err instanceof Error ? err.message : err)
+    })
+  } catch (err) {
+    console.error('[instrumentation] Could not load the memory index RAM warm-up:', err instanceof Error ? err.message : err)
   }
   try {
     // Prime Radiant's nightly pass, armed from its own settings file the same

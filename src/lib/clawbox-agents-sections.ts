@@ -72,6 +72,16 @@ export const CLAWBOX_AGENTS_SECTIONS: readonly ClawboxAgentsSection[] = [
       + "queued proposal is shown to nobody; a parked one is answered with `openclaw approvals pending` / "
       + "`openclaw approvals resolve` from the Terminal app. `CLAWBOX.md` has the long form.",
   ], "Appended the system-actions rule to AGENTS.md"),
+  section("## OpenClaw updates on this ClawBox", [
+    "OpenClaw is updated on this ClawBox only by a ClawBox update, which installs the OpenClaw version ClawBox "
+      + "has tested: Settings -> System Update, or `update_check` and then `update_run` when the owner asks you "
+      + "(they confirm it with a button). Never start OpenClaw's own updater: not the gateway tool's `update.run`, "
+      + "not `openclaw update` in a shell, not even when the owner asks you to update OpenClaw. Offer the ClawBox "
+      + "update instead.",
+    "OpenClaw's own updater can stall here on a large session store and leave a failed record behind. An "
+      + "`openclaw update status` that says \"OpenClaw update failed: abandoned\" is such an old record: the box is "
+      + "fine and runs the OpenClaw ClawBox installed. Say so, and do not try to repair it from a chat turn.",
+  ], "Appended the OpenClaw-updates rule to AGENTS.md"),
   section("## Voice notes on this ClawBox", [
     "A voice note or audio message that reaches you with no transcript (no `[Audio]` block, or a marker that "
       + "the audio could not be transcribed) means speech-to-text is not available on this ClawBox right now. "
@@ -90,6 +100,18 @@ export const CLAWBOX_AGENTS_SECTIONS: readonly ClawboxAgentsSection[] = [
       + "report the `think` value on its card. If you cannot read it, say so and never name a level you did not "
       + "read there. To change the level, point to the effort pill, not to `/reasoning` or `/think`.",
   ], "Appended the thinking-level rule to AGENTS.md"),
+  section("## Questions for the owner on this ClawBox", [
+    "When a decision belongs to the owner (picking between real options, spending money, sending something out "
+      + "in their name, or a request you can read more than one way), call `ask_user` (find it with `tool_search` "
+      + "if it is not among your tools) instead of asking in prose: the ClawBox chat shows it as a card. ONE call with 1-3 short questions, each with a short header and 2-4 "
+      + "options. Put the option you recommend first and end its label with \" (Recommended)\", and give every "
+      + "option a one-line description. The card already has a box for the owner to type their own answer, so "
+      + "add no \"Other\" option.",
+    "Ask sparingly. Never ask what you can find out or decide yourself, and never ask to confirm what the owner "
+      + "already said. No yes/no \"shall I proceed\" cards, and never two cards in a row. A plain question or task "
+      + "gets a plain answer, with no card. Only if `tool_search` cannot find `ask_user` either, ask in one short "
+      + "message.",
+  ], "Appended the owner-questions rule to AGENTS.md"),
 ];
 
 /** pre-start trims these, and only these, off the end of a line before it compares. */

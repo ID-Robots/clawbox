@@ -410,6 +410,20 @@ if [ -z "${CLAWBOX_OPENCLAW_2026_11_5:-}" ]; then
 fi
 export CLAWBOX_OPENCLAW_2026_11_5
 
+# OpenClaw 2026.11.10 MOVED the self-learning settings: Skill Workshop is a
+# bundled plugin, `skills.workshop` is no longer a key (a config that still holds
+# it is invalid until `openclaw doctor --fix` has moved it to
+# `plugins.entries.skill-workshop.config`), so the mode is read and written
+# there. Same precedence as the flags above.
+if [ -z "${CLAWBOX_OPENCLAW_2026_11_10:-}" ]; then
+  CLAWBOX_OPENCLAW_2026_11_10=0
+  if [ -n "${CLAWBOX_OPENCLAW_EFFECTIVE:-}" ] \
+     && [ "$(printf '%s\n' 2026.11.10 "$CLAWBOX_OPENCLAW_EFFECTIVE" | sort -V | head -1)" = "2026.11.10" ]; then
+    CLAWBOX_OPENCLAW_2026_11_10=1
+  fi
+fi
+export CLAWBOX_OPENCLAW_2026_11_10
+
 "${CLAWBOX_STEP:-:}" "start-loop recovery"
 
 # ── Start-loop recovery: a database the core refuses at every start ─────────
@@ -7374,7 +7388,9 @@ fi
 #                    the core's own table says `auto` "also enables weekly
 #                    collection review" (up to 2026.10.3; 2026.10.6 retired that
 #                    cron, and `auto` is background review plus archiving learned
-#                    skills unused for 30 days).
+#                    skills unused for 30 days). From 2026.11.10 the same mode
+#                    is `plugins.entries.skill-workshop.config.autonomous.mode`
+#                    (CLAWBOX_OPENCLAW_2026_11_10, above).
 #
 # TASK-609 seeded the OPT-OUTS once per box — `0m`, `false`, `off` — and
 # recorded it in `data/background-optouts.json` as `{"seeded": [<key>...]}`.
@@ -7659,6 +7675,18 @@ flipped = []
 # off: enabling it here would undo a choice that may be theirs. Settings ->
 # Harness switches it on.
 HEARTBEAT_RETIRED = os.environ.get("CLAWBOX_OPENCLAW_2026_11_5") == "1"
+# OpenClaw 2026.11.10 keeps the self-learning mode in the Skill Workshop
+# plugin's config (the flag is set by the core's own version, above). The row
+# keeps its name in the record, which names the job, not where it is kept.
+WORKSHOP_MOVED = os.environ.get("CLAWBOX_OPENCLAW_2026_11_10") == "1"
+
+
+def where(path):
+    if WORKSHOP_MOVED and path == ("skills", "workshop", "autonomous", "mode"):
+        return ("plugins", "entries", "skill-workshop", "config", "autonomous", "mode")
+    return path
+
+
 for path, literal, default in WANTED:
     if default is None and HEARTBEAT_RETIRED:
         continue
@@ -7670,13 +7698,13 @@ for path, literal, default in WANTED:
     # A single-engine box never has these two switched ON by ClawBox.
     if quiet and ".".join(path) in SINGLE_ENGINE_KEYS:
         continue
-    if not at_optout(current(path), literal):
+    if not at_optout(current(where(path)), literal):
         continue
     flipped.append(".".join(path))
     if default is None:
         unset_heartbeat = True
     else:
-        batch.append({"path": ".".join(path), "value": default})
+        batch.append({"path": ".".join(where(path)), "value": default})
 
 # The single-engine seed: once per box, into an absent key only. The row is
 # recorded whatever the key held — the box has been judged, and an `auto` the
@@ -7687,10 +7715,10 @@ settled = list(KEYS)
 if quiet:
     for (path, value), row in zip(SINGLE_ENGINE_OFF, SINGLE_ENGINE_ROWS):
         settled.append(row)
-        if row in seeded or not absent(path):
+        if row in seeded or not absent(where(path)):
             continue
         quieted.append(".".join(path))
-        batch.append({"path": ".".join(path), "value": value})
+        batch.append({"path": ".".join(where(path)), "value": value})
 print(json.dumps({"batch": batch, "unsetHeartbeat": unset_heartbeat, "flipped": flipped,
                   "quieted": quieted, "settled": settled}))
 SEEDPY
@@ -7878,8 +7906,10 @@ if [ "$CODEX_NEEDS_INSTALL" = "1" ]; then
   echo "  Installing/repairing @openclaw/codex runtime plugin ($CODEX_INSTALL_REASON)…"
   # Pin to the core target via the full scoped npm spec; fall back to the
   # bare alias only when the pin is unknown, so a needed repair still happens.
+  # `npm:` names the registry: the core resolves a bare `@openclaw/codex@<v>` on
+  # ClawHub only, which has no 2026.11.12 build while npm does.
   CODEX_SPEC="codex"
-  [ -n "$OPENCLAW_TARGET" ] && CODEX_SPEC="@openclaw/codex@$OPENCLAW_TARGET"
+  [ -n "$OPENCLAW_TARGET" ] && CODEX_SPEC="npm:@openclaw/codex@$OPENCLAW_TARGET"
   CODEX_CAPABILITY_ARGS=()
   if [ "$CLAWBOX_OPENCLAW_V2" = "1" ]; then
     CODEX_CAPABILITY_ARGS=(--accept-capabilities)
@@ -7966,7 +7996,7 @@ elif [ "$CLAWBOX_OPENCLAW_V2" = "1" ] && [ "$CODEX_SHOULD_LOAD" = "1" ]; then
     # to `CLAWBOX_OPENCLAW_EFFECTIVE`, which is why it does not share the
     # channel plugins' spec builder.
     CODEX_CONSENT_SPEC=""
-    [ -n "${OPENCLAW_TARGET:-}" ] && CODEX_CONSENT_SPEC="@openclaw/codex@$OPENCLAW_TARGET"
+    [ -n "${OPENCLAW_TARGET:-}" ] && CODEX_CONSENT_SPEC="npm:@openclaw/codex@$OPENCLAW_TARGET"
     clawbox_plugin_boot_without codex consent \
       "The ChatGPT (Codex) plugin is installed but its capabilities could not be accepted, so the gateway would refuse to start with it enabled.$(clawbox_plugin_cli_cause "openclaw plugins enable" "${CODEX_CONSENT_RC:-}" "${CODEX_CONSENT_OUT:-}")" \
       "$CODEX_CONSENT_SPEC"
@@ -11078,6 +11108,22 @@ if [ -d "$CLAWBOX_WORKSPACE" ]; then
       "Appended the system-actions rule to AGENTS.md" \
       "could not append the system-actions rule to AGENTS.md"
 
+    # WHO UPDATES OPENCLAW. Told "update OpenClaw", the assistant took the
+    # core's own updater (the gateway tool's `update.run`); on a pinned box with
+    # a large session store it stalled in phase "validating", rewriting the state
+    # database in a loop, until it was stopped by hand, and its failed record
+    # outlived ClawBox's own move of the core. The pinned core has no setting that
+    # denies that one action and leaves the rest of the gateway tool
+    # (`tools.gatewayPolicy` is a full allow-list of every tool), so the rule is
+    # the instruction. Its own marker, so it lands on every box once, like the
+    # rules above, rather than inside the system-actions section, which every box
+    # in the field already carries (TASK-2902).
+    CLAWBOX_AGENTS_UPDATE_RULE="## OpenClaw updates on this ClawBox"
+    printf -v CLAWBOX_AGENTS_UPDATE_RULE_TEXT '\n\n%s\n\nOpenClaw is updated on this ClawBox only by a ClawBox update, which installs the OpenClaw version ClawBox has tested: Settings -> System Update, or `update_check` and then `update_run` when the owner asks you (they confirm it with a button). Never start OpenClaw'"'"'s own updater: not the gateway tool'"'"'s `update.run`, not `openclaw update` in a shell, not even when the owner asks you to update OpenClaw. Offer the ClawBox update instead.\n\nOpenClaw'"'"'s own updater can stall here on a large session store and leave a failed record behind. An `openclaw update status` that says "OpenClaw update failed: abandoned" is such an old record: the box is fine and runs the OpenClaw ClawBox installed. Say so, and do not try to repair it from a chat turn.\n' "$CLAWBOX_AGENTS_UPDATE_RULE"
+    clawbox_agents_append "$CLAWBOX_AGENTS_UPDATE_RULE" "$CLAWBOX_AGENTS_UPDATE_RULE_TEXT" \
+      "Appended the OpenClaw-updates rule to AGENTS.md" \
+      "could not append the OpenClaw-updates rule to AGENTS.md"
+
     # WHAT TO SAY WHEN A VOICE NOTE COULD NOT BE HEARD. When every engine in
     # `tools.media.models` fails, the core hands the turn on with a bounded
     # model-visible marker in place of a transcript (OpenClaw 2026.10.7
@@ -11108,6 +11154,16 @@ if [ -d "$CLAWBOX_WORKSPACE" ]; then
     clawbox_agents_append "$CLAWBOX_AGENTS_THINKING_RULE" "$CLAWBOX_AGENTS_THINKING_RULE_TEXT" \
       "Appended the thinking-level rule to AGENTS.md" \
       "could not append the thinking-level rule to AGENTS.md"
+
+    # THE OWNER'S DECISIONS GO ON THE QUESTION CARD. The ClawBox chat renders
+    # OpenClaw's `ask_user` as a card with options and an own-answer box
+    # (src/lib/gateway-questions.ts), but nothing told the agent to use it, so
+    # it asked in prose. Sparingly: a card for every turn would be noise.
+    CLAWBOX_AGENTS_QUESTIONS_RULE="## Questions for the owner on this ClawBox"
+    printf -v CLAWBOX_AGENTS_QUESTIONS_RULE_TEXT '\n\n%s\n\nWhen a decision belongs to the owner (picking between real options, spending money, sending something out in their name, or a request you can read more than one way), call `ask_user` (find it with `tool_search` if it is not among your tools) instead of asking in prose: the ClawBox chat shows it as a card. ONE call with 1-3 short questions, each with a short header and 2-4 options. Put the option you recommend first and end its label with " (Recommended)", and give every option a one-line description. The card already has a box for the owner to type their own answer, so add no "Other" option.\n\nAsk sparingly. Never ask what you can find out or decide yourself, and never ask to confirm what the owner already said. No yes/no "shall I proceed" cards, and never two cards in a row. A plain question or task gets a plain answer, with no card. Only if `tool_search` cannot find `ask_user` either, ask in one short message.\n' "$CLAWBOX_AGENTS_QUESTIONS_RULE"
+    clawbox_agents_append "$CLAWBOX_AGENTS_QUESTIONS_RULE" "$CLAWBOX_AGENTS_QUESTIONS_RULE_TEXT" \
+      "Appended the owner-questions rule to AGENTS.md" \
+      "could not append the owner-questions rule to AGENTS.md"
   fi
 
   # --- clawbox language re-apply ---

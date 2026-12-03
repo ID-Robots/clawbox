@@ -54,6 +54,7 @@ import { readGatewayAuthProfile, readGatewayProviderAuth } from "@/lib/openclaw-
 import {
   CONFIG_PATH,
   flushConfigWrites,
+  openclawSkillsAgentArgs,
   readConfig,
   readConfigStrict,
   runOpenclawConfigUnset,
@@ -232,9 +233,9 @@ export async function prepareOpenclawSignOut(rowId: string, token: string | null
       // 1. The gateway's auth profiles, natively.
       // Per provider, through the running gateway's `models.authLogout`
       // (OpenClaw 2026.11.3 refuses the CLI's logout while the gateway owns
-      // the state); the CLI only when no gateway answers. Unpinned, like the
-      // configure route's paste and its take-over: the core resolves the same
-      // agent store for both.
+      // the state); the CLI only when no gateway answers. The same agent as
+      // the configure route's paste and its take-over, named only when several
+      // are configured (the core refuses the logout without one then).
       const byProvider = new Map<string, string[]>();
       for (const profileId of profileIds) {
         // Never an argument the CLI could read as a flag; what is left is read back.
@@ -244,7 +245,8 @@ export async function prepareOpenclawSignOut(rowId: string, token: string | null
       }
       for (const [provider, ids] of byProvider) {
         try {
-          await logoutOpenclawAuthProfiles(provider, ids);
+          const [, agentId] = await openclawSkillsAgentArgs();
+          await logoutOpenclawAuthProfiles(provider, ids, agentId);
         } catch (err) {
           // Not the answer: what is still there is removed below, and read back.
           console.warn(`[provider-sign-out] signing ${ids.join(", ")} out failed:`, err instanceof Error ? logSafe(err.message) : err);

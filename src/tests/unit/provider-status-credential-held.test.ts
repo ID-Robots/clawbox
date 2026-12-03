@@ -78,6 +78,41 @@ describe("credentialHeld — OpenClaw", () => {
     expect(await row("openrouter")).toMatchObject({ state: "connected", credentialHeld: true });
     expect(await row("google")).toMatchObject({ state: "disconnected", credentialHeld: false });
   });
+
+  // A SecretRef is how a key filed outside the config file is spelled
+  // (`{source, provider, id}`), and core resolves it at use. Read as "not a
+  // string, so no credential", a box whose OpenRouter key was a file ref
+  // (2026-11-30) showed the row disconnected and offered none of its models
+  // while a gateway turn on `openrouter/auto` answered normally.
+  it("a SecretRef-keyed provider is a credential the box holds", async () => {
+    readConfig.mockResolvedValue({
+      auth: { profiles: { "deepseek:default": { provider: "deepseek", mode: "api_key" } } },
+      models: {
+        providers: {
+          openrouter: {
+            baseUrl: "https://openrouter.ai/api/v1",
+            apiKey: { source: "file", provider: "openrouter_key", id: "value" },
+          },
+        },
+      },
+      agents: { defaults: { model: { primary: "deepseek/deepseek-v4-flash" } } },
+    });
+    expect(await row("openrouter")).toMatchObject({ state: "connected", credentialHeld: true });
+  });
+
+  it("a blank string and an empty ref are neither one a credential", async () => {
+    readConfig.mockResolvedValue({
+      models: {
+        providers: {
+          openrouter: { baseUrl: "https://openrouter.ai/api/v1", apiKey: {} },
+          google: { apiKey: "   " },
+        },
+      },
+      agents: { defaults: { model: { primary: "deepseek/deepseek-v4-flash" } } },
+    });
+    expect(await row("openrouter")).toMatchObject({ state: "disconnected", credentialHeld: false });
+    expect(await row("google")).toMatchObject({ state: "disconnected", credentialHeld: false });
+  });
 });
 
 describe("credentialHeld — Hermes", () => {

@@ -116,6 +116,12 @@ export async function undoRename(store: PassStore, from: string, to: string, cau
 export class Catalog {
   private cache = new Map<string, CacheItem>();
   private writeChain: Promise<unknown> = Promise.resolve();
+  /**
+   * Entries saved or deleted since the service started, by anyone: the app
+   * reloads its list when this moves, so a login saved from the browser shows
+   * up without a click (TASK-2825).
+   */
+  revision = 0;
 
   constructor(readonly store: PassStore) {}
 
@@ -256,6 +262,7 @@ export class Catalog {
     }
     await this.store.insert(name, serializeEntry(entry));
     this.cache.delete(name);
+    this.revision++;
     return { name, created: !exists };
   }
 
@@ -264,6 +271,7 @@ export class Catalog {
       const n = validateLoginName(name);
       await this.store.remove(n);
       this.cache.delete(n);
+      this.revision++;
     });
   }
 }

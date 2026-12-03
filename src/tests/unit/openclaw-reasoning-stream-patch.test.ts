@@ -388,6 +388,7 @@ describe("install.sh's openclaw_patch step runs it", () => {
     const script = [
       `is_hermes_edition() { return ${opts.hermes ? 0 : 1}; }`,
       "openclaw_is_v2() { return 0; }",
+      "openclaw_transcript_seq_patch() { :; }",
       `as_clawbox() { echo "as_clawbox $*"; return ${opts.scriptFails ? 1 : 0}; }`,
       shellFunction(source, "openclaw_reasoning_stream_patch"),
       shellFunction(source, "step_openclaw_patch"),

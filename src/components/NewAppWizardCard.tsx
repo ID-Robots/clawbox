@@ -30,8 +30,12 @@ import {
   DEFAULT_NEW_APP_TEMPLATE,
   NEW_APP_TEMPLATES,
   dispatchChatMessage,
+  dispatchOpenApp,
   type NewAppTemplate,
 } from "@/lib/ui-events";
+import { CLAWDLE_APP_ID, safeCanvasId } from "@/lib/clawdle/model";
+import { CLAWDLE_API } from "@/lib/clawdle/use-clawdle-canvas";
+import { fetchCanvasPng } from "@/lib/clawdle/use-clawdle-chat-cards";
 
 /**
  * The Create PLANNER — what "Create app" opens, wherever it is pressed: the
@@ -381,6 +385,49 @@ export interface NewAppWizardCardProps {
   initialProject?: string;
   /** Open with the team switch on: the message asks for coding_team_run. */
   initialTeam?: boolean;
+  /** A Clawdle canvas to attach as the next picture; a new `seq` attaches it again. */
+  attachCanvas?: { id: string; seq: number };
+}
+
+interface CanvasRow {
+  id: string;
+  title: string;
+}
+
+/** The Clawdle list route's canvases, ids rebuilt; [] for anything else. */
+function canvasRowsOf(body: unknown): CanvasRow[] {
+  const list = (body as { canvases?: unknown } | null)?.canvases;
+  if (!Array.isArray(list)) return [];
+  return list.flatMap((c: { id?: unknown; title?: unknown }) => {
+    const id = safeCanvasId(c?.id);
+    return id ? [{ id, title: typeof c.title === "string" ? c.title : "" }] : [];
+  });
+}
+
+/** A blank Clawdle canvas (POST /setup-api/clawdle), or a throw. */
+async function createCanvas(): Promise<CanvasRow> {
+  const res = await fetch(CLAWDLE_API, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
+  const body = (await res.json().catch(() => null)) as { doc?: { id?: unknown; title?: unknown } } | null;
+  const id = res.ok ? safeCanvasId(body?.doc?.id) : null;
+  if (!id) throw new Error(`HTTP ${res.status}`);
+  return { id, title: typeof body?.doc?.title === "string" ? body.doc.title : "" };
+}
+
+/** A button of the Clawdle bar: an icon and its word. */
+function ClawdleBarButton({ icon, label, onClick, disabled = false, testId }: { icon: string; label: string; onClick: () => void; disabled?: boolean; testId: string }) {
+  return (
+    <button
+      type="button"
+      onMouseDown={(e) => e.preventDefault()}
+      onClick={onClick}
+      disabled={disabled}
+      data-testid={testId}
+      className="h-8 shrink-0 inline-flex items-center gap-1 rounded-md border border-white/[0.10] px-2 text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-white/[0.06] cursor-pointer whitespace-nowrap disabled:cursor-default disabled:opacity-50"
+    >
+      <span className="material-symbols-rounded" style={{ fontSize: 16 }} aria-hidden="true">{icon}</span>
+      {label}
+    </button>
+  );
 }
 
 export default function NewAppWizardCard({
@@ -389,6 +436,7 @@ export default function NewAppWizardCard({
   onHanded,
   initialProject,
   initialTeam,
+  attachCanvas,
 }: NewAppWizardCardProps) {
   const { t } = useT();
   // The draft, read once: what the owner left here last time. An opener that
@@ -517,11 +565,12 @@ export default function NewAppWizardCard({
   };
 
   // ── Pictures ──
-  const addImages = (files: File[]) => {
+  /** Answers whether any of `files` went into the strip. */
+  const addImages = (files: File[]): boolean => {
     let pictures = files.filter((f) => typeof f.type === "string" && f.type.startsWith("image/"));
     if (pictures.length === 0) {
       if (files.length > 0) setError(t("codingAgent.planner.imageOnly"));
-      return;
+      return false;
     }
     // Too big for the staging route: refused here, before a thumbnail or a
     // token is made for a picture that could never arrive.
@@ -529,10 +578,10 @@ export default function NewAppWizardCard({
     if (tooBig.length > 0) {
       setError(t("codingAgent.planner.imageFailed", { name: tooBig[0].name || "image" }));
       pictures = pictures.filter((f) => f.size <= CHAT_ATTACHMENT_MAX_BYTES);
-      if (pictures.length === 0) return;
+      if (pictures.length === 0) return false;
     }
     const room = PLANNER_MAX_IMAGES - images.length;
-    if (room <= 0) { setError(t("codingAgent.planner.imageTooMany", { max: PLANNER_MAX_IMAGES })); return; }
+    if (room <= 0) { setError(t("codingAgent.planner.imageTooMany", { max: PLANNER_MAX_IMAGES })); return false; }
     const taken = pictures.slice(0, room);
     if (pictures.length > room) setError(t("codingAgent.planner.imageTooMany", { max: PLANNER_MAX_IMAGES }));
     else if (tooBig.length === 0) setError(null);
@@ -547,6 +596,7 @@ export default function NewAppWizardCard({
     edit((v, s, e) => insertText(v, s, e, (s > 0 && !/\s$/.test(v.slice(0, s)) ? " " : "") + tokens + " "));
     setImages((prev) => [...prev, ...entries]);
     taken.forEach((file, idx) => { void upload(file, entries[idx]); });
+    return true;
   };
 
   const removeImage = (key: string) => {
@@ -581,6 +631,133 @@ export default function NewAppWizardCard({
       setImages((prev) => prev.map((i) => (i.key === entry.key ? { ...i, name, path, uploading: false } : i)));
     } catch {
       fail();
+    }
+  };
+
+  // ── Clawdle (TASK-2881): a shared canvas as a picture of the plan ──
+  // Its PNG (the server's snapshot, what the agent sees) goes through
+  // addImages like any picture: the same limits, the same [image N] at the
+  // caret, the same renumbering. The bar also makes a blank canvas to sketch
+  // on and generates a picture into one, opening it in Clawdle; the sketch
+  // is then offered for attaching when the owner comes back here.
+  const [clawdleOpen, setClawdleOpen] = useState(false);
+  const [canvases, setCanvases] = useState<CanvasRow[] | null>(null);
+  const [canvasPick, setCanvasPick] = useState("current");
+  const [sketch, setSketch] = useState<CanvasRow | null>(null);
+  const [genPrompt, setGenPrompt] = useState("");
+  const [clawdleBusy, setClawdleBusy] = useState<null | "attach" | "new" | "generate">(null);
+  /** Canvas pictures still on their way (two Use as app idea hand-offs can overlap); Create waits for all of them. */
+  const [snapshotsPending, setSnapshotsPending] = useState(0);
+  // The latest addImages, for a picture that arrives after an await.
+  const addImagesRef = useRef(addImages);
+  useEffect(() => { addImagesRef.current = addImages; });
+  useEffect(() => {
+    if (!clawdleOpen) return;
+    let live = true;
+    fetch(CLAWDLE_API, { cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((body) => { if (live) setCanvases(canvasRowsOf(body)); })
+      .catch(() => { if (live) setCanvases([]); });
+    return () => { live = false; };
+  }, [clawdleOpen]);
+
+  const attachCanvasPng = useCallback(async (id: string, title: string | null): Promise<boolean> => {
+    if (imagesRef.current.length >= PLANNER_MAX_IMAGES) {
+      setError(t("codingAgent.planner.imageTooMany", { max: PLANNER_MAX_IMAGES }));
+      return false;
+    }
+    setClawdleBusy("attach");
+    setSnapshotsPending((n) => n + 1);
+    try {
+      const file = await fetchCanvasPng(id, title);
+      if (!aliveRef.current) return false;
+      // False when the strip filled up meanwhile, or the picture is too big: the offer stays.
+      return addImagesRef.current([file]);
+    } catch {
+      if (aliveRef.current) setError(t("codingAgent.planner.clawdleFailed"));
+      return false;
+    } finally {
+      if (aliveRef.current) {
+        setClawdleBusy(null);
+        setSnapshotsPending((n) => n - 1);
+      }
+    }
+  }, [t]);
+
+  // Clawdle's Use as app idea: the canvas it handed over, once per hand-off.
+  const attachedSeq = useRef(0);
+  useEffect(() => {
+    if (!attachCanvas || attachCanvas.seq === attachedSeq.current) return;
+    attachedSeq.current = attachCanvas.seq;
+    void attachCanvasPng(attachCanvas.id, null);
+  }, [attachCanvas, attachCanvasPng]);
+
+  const attachPicked = () => {
+    if (clawdleBusy) return;
+    const title = canvases?.find((c) => c.id === canvasPick)?.title ?? null;
+    void attachCanvasPng(canvasPick, title);
+  };
+
+  const attachSketch = async () => {
+    if (!sketch || clawdleBusy) return;
+    if (await attachCanvasPng(sketch.id, sketch.title)) setSketch(null);
+  };
+
+  const openSketch = async () => {
+    if (clawdleBusy) return;
+    setClawdleBusy("new");
+    setError(null);
+    try {
+      const canvas = await createCanvas();
+      if (!aliveRef.current) return;
+      setSketch(canvas);
+      dispatchOpenApp(CLAWDLE_APP_ID, { meta: { canvasId: canvas.id } });
+    } catch {
+      if (aliveRef.current) setError(t("clawdle.createFailed"));
+    } finally {
+      if (aliveRef.current) setClawdleBusy(null);
+    }
+  };
+
+  const generateIntoCanvas = async () => {
+    const prompt = genPrompt.trim();
+    if (!prompt || clawdleBusy) return;
+    setClawdleBusy("generate");
+    setError(null);
+    // Into the sketch this planner opened, else a fresh canvas — which goes
+    // again with a refusal, so a box that cannot draw collects no blanks.
+    let made: CanvasRow | null = null;
+    const discard = () => {
+      const id = made?.id;
+      if (id) void Promise.resolve().then(() => fetch(`${CLAWDLE_API}/${encodeURIComponent(id)}`, { method: "DELETE" })).catch(() => {});
+    };
+    let target: CanvasRow | null = sketch;
+    try {
+      if (!target) {
+        made = await createCanvas();
+        target = made;
+      }
+      const res = await fetch(`${CLAWDLE_API}/${encodeURIComponent(target.id)}/generate`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ prompt }),
+      });
+      const body = (await res.json().catch(() => null)) as { error?: unknown } | null;
+      if (!res.ok) {
+        discard();
+        // The box's own sentence: not linked, allowance spent, busy …
+        if (aliveRef.current) setError(typeof body?.error === "string" && body.error.trim() ? body.error : t("codingAgent.planner.clawdleGenerateFailed"));
+        return;
+      }
+      if (!aliveRef.current) return;
+      setSketch(target);
+      setGenPrompt("");
+      dispatchOpenApp(CLAWDLE_APP_ID, { meta: { canvasId: target.id } });
+    } catch {
+      discard();
+      if (aliveRef.current) setError(t(target ? "codingAgent.planner.clawdleGenerateFailed" : "clawdle.createFailed"));
+    } finally {
+      if (aliveRef.current) setClawdleBusy(null);
     }
   };
 
@@ -627,7 +804,8 @@ export default function NewAppWizardCard({
 
   // ── Create ──
   const references = images.filter((i) => i.path && !i.uploading).map((i) => i.path);
-  const uploading = images.some((i) => i.uploading);
+  // A canvas's picture still being drawn counts too: it is not in the strip until it arrives.
+  const uploading = images.some((i) => i.uploading) || snapshotsPending > 0;
   const create = () => {
     if (uploading) return setError(t("codingAgent.planner.imageUploading"));
     const trimmedBrief = brief.trim();
@@ -794,6 +972,7 @@ export default function NewAppWizardCard({
             <ToolButton icon="code" label={t("codingAgent.planner.toolCode")} onClick={() => wrap("`", "`", "codingAgent.planner.placeholderCode")} testId="coding-agent-planner-tool-code" />
             <span className="mx-1 h-5 w-px bg-white/[0.08]" aria-hidden="true" />
             <ToolButton icon="add_photo_alternate" label={t("codingAgent.planner.toolImage")} onClick={() => fileInputRef.current?.click()} testId="coding-agent-planner-tool-image" />
+            <ToolButton icon="draw" label={t("codingAgent.planner.toolClawdle")} onClick={() => setClawdleOpen((o) => !o)} testId="coding-agent-planner-tool-clawdle" active={clawdleOpen} />
             <div className="relative" ref={sectionsRef}>
               <button
                 type="button"
@@ -855,6 +1034,74 @@ export default function NewAppWizardCard({
               onChange={(e) => { addImages(Array.from(e.target.files ?? [])); e.target.value = ""; }}
             />
           </div>
+
+          {/* Clawdle: attach a canvas, sketch on a new one, generate into one */}
+          {clawdleOpen && (
+            <div
+              role="group"
+              aria-label={t("codingAgent.planner.toolClawdle")}
+              className="shrink-0 flex flex-wrap items-center gap-2 px-3 py-2 border-b border-white/[0.06]"
+              data-testid="coding-agent-planner-clawdle"
+            >
+              <div className="flex items-center gap-1.5">
+                <select
+                  value={canvasPick}
+                  onChange={(e) => setCanvasPick(e.target.value)}
+                  aria-label={t("codingAgent.planner.clawdlePick")}
+                  title={t("codingAgent.planner.clawdlePick")}
+                  data-testid="coding-agent-planner-clawdle-canvas"
+                  className="h-8 max-w-48 cursor-pointer rounded-md border border-white/[0.10] bg-black/30 px-2 text-xs text-[var(--text-primary)] outline-none focus:border-[var(--coral-bright)]"
+                >
+                  <option value="current">{t("codingAgent.planner.clawdleCurrent")}</option>
+                  {canvases?.map((c) => (
+                    <option key={c.id} value={c.id}>{c.title || c.id}</option>
+                  ))}
+                </select>
+                <ClawdleBarButton icon="add_photo_alternate" label={t("codingAgent.planner.clawdleAttach")} onClick={attachPicked} disabled={clawdleBusy !== null} testId="coding-agent-planner-clawdle-attach" />
+              </div>
+              <span className="h-5 w-px bg-white/[0.08]" aria-hidden="true" />
+              <ClawdleBarButton icon="draw" label={t("codingAgent.planner.clawdleNew")} onClick={() => void openSketch()} disabled={clawdleBusy !== null} testId="coding-agent-planner-clawdle-new" />
+              {/* Its own line when the row is tight, so the prompt is never cut short. */}
+              <div className="flex min-w-[20rem] flex-1 items-center gap-1.5">
+                <input
+                  type="text"
+                  value={genPrompt}
+                  onChange={(e) => setGenPrompt(e.target.value)}
+                  // Enter generates; it must not submit the planner's form (Create).
+                  onKeyDown={(e) => { if (e.key === "Enter" && !e.nativeEvent.isComposing) { e.preventDefault(); void generateIntoCanvas(); } }}
+                  maxLength={2000}
+                  placeholder={t("codingAgent.planner.clawdlePrompt")}
+                  aria-label={t("codingAgent.planner.clawdlePrompt")}
+                  data-testid="coding-agent-planner-clawdle-prompt"
+                  className="h-8 min-w-0 flex-1 rounded-md border border-white/[0.10] bg-black/30 px-2 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)]/70 outline-none focus:border-[var(--coral-bright)]"
+                />
+                <ClawdleBarButton
+                  icon="auto_awesome"
+                  label={t(clawdleBusy === "generate" ? "codingAgent.planner.clawdleGenerating" : "codingAgent.planner.clawdleGenerate")}
+                  onClick={() => void generateIntoCanvas()}
+                  disabled={clawdleBusy !== null || !genPrompt.trim()}
+                  testId="coding-agent-planner-clawdle-generate"
+                />
+              </div>
+            </div>
+          )}
+          {sketch && (
+            <div className="shrink-0 flex items-center gap-2 px-3 py-1.5 border-b border-white/[0.06] bg-white/[0.03]" data-testid="coding-agent-planner-clawdle-offer">
+              <span className="material-symbols-rounded shrink-0 text-[var(--coral-bright)]" style={{ fontSize: 16 }} aria-hidden="true">draw</span>
+              <span className="min-w-0 flex-1 truncate text-xs text-[var(--text-secondary)]">{t("codingAgent.planner.clawdleOffer")}</span>
+              <ClawdleBarButton icon="add_photo_alternate" label={t("codingAgent.planner.clawdleOfferAttach")} onClick={() => void attachSketch()} disabled={clawdleBusy !== null} testId="coding-agent-planner-clawdle-offer-attach" />
+              <button
+                type="button"
+                onClick={() => setSketch(null)}
+                aria-label={t("clawdle.dismiss")}
+                title={t("clawdle.dismiss")}
+                data-testid="coding-agent-planner-clawdle-offer-dismiss"
+                className="h-8 w-8 shrink-0 inline-flex items-center justify-center rounded-md text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-white/[0.06] cursor-pointer"
+              >
+                <span className="material-symbols-rounded" style={{ fontSize: 16 }} aria-hidden="true">close</span>
+              </button>
+            </div>
+          )}
 
           {/* The brief */}
           <label className="sr-only" htmlFor="coding-agent-planner-brief">

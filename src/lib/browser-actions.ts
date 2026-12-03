@@ -15,7 +15,9 @@ export type BrowserAction =
   | "enable"
   | "disable"
   | "open-browser"
-  | "close-browser";
+  | "close-browser"
+  | "restart-browser"
+  | "install-chrome";
 
 export interface BrowserActionResult {
   ok: boolean;
@@ -23,6 +25,10 @@ export interface BrowserActionResult {
   error?: string;
   /** The stable reason, when the route named one. */
   code?: string;
+  /** Settings → Browser: a pick was saved and the running browser is one ClawBox may restart. */
+  restartOffered?: boolean;
+  /** Settings → Browser: the debugging port the picked session brought along, when it did. */
+  portTaken?: number;
 }
 
 /**
@@ -45,6 +51,9 @@ export const ACTION_DEADLINE_MS: Record<BrowserAction, number> = {
   // readiness probes.
   "open-browser": 120_000,
   "close-browser": 120_000,
+  "restart-browser": 150_000,
+  // install.sh's google_chrome_install: a key, an apt refresh and a ~150 MB package.
+  "install-chrome": 900_000,
 };
 
 export async function runBrowserAction(action: BrowserAction): Promise<BrowserActionResult> {
@@ -76,7 +85,7 @@ export const SETUP_DEADLINE_MS = 15_000;
 
 /** The owner's settings, written by the wizard and the settings page alike. */
 export async function saveBrowserSetup(
-  patch: { setupComplete?: boolean; autoOpen?: boolean; startUrl?: string | null },
+  patch: { setupComplete?: boolean; autoOpen?: boolean; startUrl?: string | null; executable?: string | null; profileDir?: string | null },
 ): Promise<BrowserActionResult> {
   try {
     const res = await fetch("/setup-api/browser/setup", {
@@ -85,9 +94,13 @@ export async function saveBrowserSetup(
       body: JSON.stringify(patch),
       signal: AbortSignal.timeout(SETUP_DEADLINE_MS),
     });
-    const data = await res.json().catch(() => null) as { error?: string; code?: string } | null;
+    const data = await res.json().catch(() => null) as { error?: string; code?: string; restartOffered?: boolean; portTaken?: number | null } | null;
     if (!res.ok) return { ok: false, error: data?.error, code: data?.code };
-    return { ok: true };
+    return {
+      ok: true,
+      ...(typeof data?.restartOffered === "boolean" ? { restartOffered: data.restartOffered } : {}),
+      ...(typeof data?.portTaken === "number" ? { portTaken: data.portTaken } : {}),
+    };
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : undefined, code: "unreachable" };
   }
@@ -122,6 +135,12 @@ export function browserErrorText(
     owner_only: "browser.errorOwnerOnly",
     cross_origin: "browser.errorOwnerOnly",
     bad_start_url: "browser.errorStartUrl",
+    locked: "browser.picker.errorLocked",
+    bad_browser: "browser.picker.errorBadBrowser",
+    bad_profile: "browser.picker.errorBadProfile",
+    chrome_default_profile: "browser.picker.chromeDefaultProfile",
+    restart_not_ours: "browser.picker.restartNotOurs",
+    chrome_no_build: "browser.picker.chromeNoBuild",
   };
   const key = result.code ? keyed[result.code] : undefined;
   if (key) return t(key);

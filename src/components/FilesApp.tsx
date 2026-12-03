@@ -8,7 +8,8 @@ import { fileExtension, fileIcon, formatSize, Icon } from "./file-icons";
 import { formatLimitBytes } from "@/lib/limit-bytes";
 import CodeEditor from "./CodeEditor";
 import { languageForFile } from "@/lib/code-language";
-import { openInScreenshot, overlayMounted, subscribeOverlays } from "@/lib/screenshot/session";
+import { overlayMounted, subscribeOverlays } from "@/lib/screenshot/session";
+import { openImageInClawdle, prepareBlob } from "@/components/clawdle/open-image";
 import {
   EMPTY_SELECTION,
   canMoveInto,
@@ -198,11 +199,27 @@ const PDF_EXT = new Set(["pdf"]);
 
 /**
  * Whether "Annotate" can be offered for this file: a picture small enough to
- * load, on a desktop that has the Screenshot app (its overlay is mounted with
- * the desktop; the standalone /app/files page has no window to open it in).
+ * load, on a desktop to open Clawdle on (the Screenshot overlay is mounted
+ * with the desktop; the standalone /app/files page has no window to open it in).
  */
 function canAnnotate(name: string, size: number | null | undefined, screenshotReady: boolean): boolean {
   return screenshotReady && ANNOTATE_EXT.has(fileExtension(name)) && (size ?? 0) <= MEDIA_MAX;
+}
+
+/**
+ * Annotate: the picture becomes a Clawdle canvas of its own, its size, with
+ * the picture on it, and the Clawdle window opens there (TASK-2881). False
+ * when the file could not be read or handed over.
+ */
+async function annotateInClawdle(relPath: string, name: string): Promise<boolean> {
+  try {
+    const res = await fetch(filesUrl(relPath), { cache: "no-store" });
+    if (!res.ok) return false;
+    await openImageInClawdle(await prepareBlob(await res.blob()), name);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -1438,7 +1455,8 @@ export default function FilesApp({ initialPath = "" }: { initialPath?: string } 
             onAnnotate={!multi && contextMenu.entry.type !== "directory" && canAnnotate(contextMenu.entry.name, contextMenu.entry.size, screenshotReady)
               ? () => {
                   closeContextMenu();
-                  openInScreenshot({ kind: "file", relPath: entryRelPath(contextMenu.entry), name: contextMenu.entry.name });
+                  const { name } = contextMenu.entry;
+                  void annotateInClawdle(entryRelPath(contextMenu.entry), name).then((ok) => { if (!ok) showStatus(t("clawdle.editFailed")); });
                 }
               : undefined}
             onDownload={() => { closeContextMenu(); downloadEntries(targets); }}
@@ -2556,7 +2574,7 @@ function FileViewer({ relPath, entry, onClose, onSaved }: {
         )}
         {kind === "image" && canAnnotate(entry.name, entry.size, screenshotReady) && (
           <button
-            onClick={() => openInScreenshot({ kind: "file", relPath, name: entry.name })}
+            onClick={() => void annotateInClawdle(relPath, entry.name).then((ok) => { if (!ok) setError(t("clawdle.editFailed")); })}
             className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm transition-colors bg-white/[0.06] text-[var(--text-primary)] hover:bg-white/[0.12] cursor-pointer"
             title={t("screenshot.annotate")}
             data-testid="files-annotate"

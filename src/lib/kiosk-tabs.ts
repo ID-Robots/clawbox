@@ -265,3 +265,99 @@ export function closeKioskTab(id: string): Promise<KioskAction> {
   return tabVerb("close", id);
 }
 
+
+/**
+ * The whole screenshot exchange's ceiling once `/json/list` has answered:
+ * connect, ask, and the PNG back. A live Chrome hands over a full-HD frame in
+ * well under a second; anything slower is a Chrome that is not going to.
+ */
+export const KIOSK_SCREENSHOT_TIMEOUT_MS = 5_000;
+
+const PNG_MAGIC = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+
+/**
+ * The kiosk's desktop tab out of a `/json/list` answer: the first `page` on
+ * one of the desktop shell's own URLs. Chrome lists its targets most recently
+ * activated first, so with more than one desktop tab this is the one the
+ * owner was last on — the one that asked for the picture.
+ */
+export function pickDesktopTarget(raw: unknown, kioskUrl: string): string | null {
+  if (!Array.isArray(raw)) return null;
+  for (const t of raw as CdpTarget[]) {
+    const tab = tabFromTarget(t, kioskUrl);
+    if (tab?.isDesktop) return tab.id;
+  }
+  return null;
+}
+
+function cdpScreenshot(wsUrl: string): Promise<Buffer | null> {
+  return new Promise((resolve) => {
+    let ws: WebSocket;
+    try {
+      ws = new WebSocket(wsUrl);
+    } catch {
+      resolve(null);
+      return;
+    }
+    let done = false;
+    const finish = (png: Buffer | null) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      try {
+        ws.close();
+      } catch {
+        // Already closing.
+      }
+      resolve(png);
+    };
+    const timer = setTimeout(() => finish(null), KIOSK_SCREENSHOT_TIMEOUT_MS);
+    ws.addEventListener("open", () => {
+      ws.send(JSON.stringify({ id: 1, method: "Page.captureScreenshot", params: { format: "png", fromSurface: true } }));
+    });
+    ws.addEventListener("message", (event) => {
+      let msg: { id?: unknown; result?: { data?: unknown } };
+      try {
+        msg = JSON.parse(String(event.data));
+      } catch {
+        return;
+      }
+      // Events Chrome sends unasked carry no id; only our one reply counts.
+      if (msg?.id !== 1) return;
+      const data = msg.result?.data;
+      const png = typeof data === "string" ? Buffer.from(data, "base64") : null;
+      finish(png && png.subarray(0, PNG_MAGIC.length).equals(PNG_MAGIC) ? png : null);
+    });
+    ws.addEventListener("error", () => finish(null));
+    ws.addEventListener("close", () => finish(null));
+  });
+}
+
+/**
+ * A real-pixel picture of the kiosk's desktop tab (TASK-2960), or null when
+ * there is no kiosk, nothing answers, or it took too long. What the page
+ * itself cannot read — a sandboxed web app's frame, a proxied /apps/<id>/
+ * server app — is just pixels to Chrome's compositor.
+ *
+ * One `Page.captureScreenshot` over the tab's DevTools WebSocket (Node's
+ * global WebSocket). The socket URL is rebuilt from the kiosk's own loopback
+ * endpoint and the validated target id — never taken from the answer — so
+ * nothing but the kiosk port is ever dialled, and never the desktop (VNC)
+ * browser's (`cdpEndpoint`).
+ */
+export async function captureKioskDesktop(): Promise<Buffer | null> {
+  if (!kioskConfigured() || typeof WebSocket === "undefined") return null;
+  const endpoint = await cdpEndpoint();
+  if (!endpoint) return null;
+  const res = await cdpFetch("/json/list");
+  if (!res || !res.ok) return null;
+  let raw: unknown;
+  try {
+    raw = await res.json();
+  } catch {
+    return null;
+  }
+  const id = pickDesktopTarget(raw, readKioskUrl());
+  if (!id) return null;
+  return cdpScreenshot(`${endpoint.replace(/^http:/, "ws:")}/devtools/page/${id}`);
+}

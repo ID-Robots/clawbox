@@ -1462,6 +1462,7 @@ export const bg: Record<string, string> = {
   "paidGate.requiresPlan": "Изисква план Pro или Max",
   "paidGate.upgradeLink": "Надграждане",
   "paidGate.loading": "Планът се проверява…",
+  "paidGate.freePlanNeedsCard": "Безплатният ClawBox AI изисква потвърдена платежна карта във вашия ClawBox портал. Нищо не се таксува.",
 
   // === Local AI: install on click (owner's decision, 2026-09-14) ===
   "localModels.install.download": "Изтегляне",

@@ -542,6 +542,11 @@ export async function ensureRepository(directory: string, from: string): Promise
   // commit site on this device already uses because it cannot miss.
   const commit = await run("git", [
     ...identityArgs(who.identity),
+    // This import can be immediately uninstalled when its server cannot run
+    // on this CPU. Auto maintenance may detach after commit and keep writing
+    // .git/objects while that uninstall removes it (ENOTEMPTY). Disable it for
+    // this one commit, without changing the owner's repository/global config.
+    "-c", "maintenance.auto=false", "-c", "gc.auto=0",
     "commit", "--quiet", "--allow-empty", "-m", `Imported from ${from}`,
   ], { cwd: directory });
   // BOTH failures are kept, earlier first. A failed `config` is usually the

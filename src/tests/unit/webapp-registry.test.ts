@@ -27,6 +27,7 @@ vi.mock("@/lib/webapp-icon", async (importOriginal) => ({
 import { getAll, setMany } from "@/lib/config-store";
 import { ensureWebappIcon } from "@/lib/webapp-icon";
 import { registerWebappInPreferences } from "@/lib/webapp-registry";
+import { webappWindowLaunch, type InstalledMeta } from "@/lib/store-categories";
 
 const mockGetAll = vi.mocked(getAll);
 const mockSetMany = vi.mocked(setMany);
@@ -97,6 +98,63 @@ describe("registerWebappInPreferences", () => {
       color: "#dc2626",
       description: "A 25/5 pomodoro timer",
     });
+  });
+
+  it.each(["window", "iframe", "tab", false, null, 1, ["window"], { url: "https://evil.invalid" }].map(value => [value] as const))("preserves explicit owner launch %j and false public without promoting it", async (launch) => {
+    mockGetAll.mockResolvedValue({ "pref:installed_meta": { timer: { launch, public: false } } });
+    await registerWebappInPreferences("timer", "Timer", { manifestLaunch: "window" });
+    const meta = (mockSetMany.mock.calls[0][0]["pref:installed_meta"] as Record<string, InstalledMeta>).timer;
+    expect(meta).toMatchObject({ launch, public: false, manifestLaunch: "window" });
+    expect(webappWindowLaunch(meta)).toBe(launch === "window" ? "window" : undefined);
+  });
+
+  it.each([true, "false", 1, {}, [true], null].map(value => [value] as const))("preserves valid public and never promotes malformed flag %j into permission", async (value) => {
+    mockGetAll.mockResolvedValue({ "pref:installed_meta": { timer: { public: value } } });
+    await registerWebappInPreferences("timer", "Timer");
+    const meta = (mockSetMany.mock.calls[0][0]["pref:installed_meta"] as Record<string, InstalledMeta>).timer;
+    if (value === true) expect(meta.public).toBe(true);
+    else expect(meta).not.toHaveProperty("public");
+  });
+
+  it("replaces the manifest default on re-registration without claiming it as an owner override", async () => {
+    const state: Record<string, unknown> = {};
+    mockGetAll.mockImplementation(async () => state);
+    mockSetMany.mockImplementation(async update => { Object.assign(state, update); });
+    await registerWebappInPreferences("timer", "Timer", { manifestLaunch: "window" });
+    expect(state["pref:installed_meta"]).toMatchObject({ timer: { manifestLaunch: "window" } });
+    await registerWebappInPreferences("timer", "Timer");
+    const meta = (state["pref:installed_meta"] as Record<string, { launch?: unknown; manifestLaunch?: "window" }>).timer;
+    expect(meta).not.toHaveProperty("launch");
+    expect(meta).not.toHaveProperty("manifestLaunch");
+    expect(webappWindowLaunch(meta)).toBeUndefined();
+  });
+
+  it.each([undefined, Infinity, "window\n", () => "window"])("keeps an app framed when its owner flag cannot survive preference serialization (%j)", async launch => {
+    mockGetAll.mockResolvedValue({ "pref:installed_meta": { timer: { launch } } });
+    await registerWebappInPreferences("timer", "Timer", { manifestLaunch: "window" });
+    const meta = (mockSetMany.mock.calls[0][0]["pref:installed_meta"] as Record<string, InstalledMeta>).timer;
+    expect(meta).toMatchObject({ launch: "iframe", manifestLaunch: "window" });
+    expect(webappWindowLaunch(JSON.parse(JSON.stringify(meta)))).toBeUndefined();
+  });
+
+  it.each([null, true, "Window", "iframe", ["window"], { launch: "window" }].map(value => [value] as const))("ignores malformed registration defaults %j", async manifestLaunch => {
+    mockGetAll.mockResolvedValue({});
+    await registerWebappInPreferences("timer", "Timer", { manifestLaunch: manifestLaunch as "window" });
+    const meta = (mockSetMany.mock.calls[0][0]["pref:installed_meta"] as Record<string, InstalledMeta>).timer;
+    expect(meta).not.toHaveProperty("manifestLaunch");
+    expect(webappWindowLaunch(meta)).toBeUndefined();
+  });
+
+  it.each([10, 11])("checks owner launch nesting at the actual installed_meta depth (%i levels)", async levels => {
+    let launch: unknown = "iframe";
+    for (let i = 0; i < levels; i++) launch = { nested: launch };
+    mockGetAll.mockResolvedValue({ "pref:installed_meta": { timer: { launch, public: false } } });
+    await registerWebappInPreferences("timer", "Timer", { manifestLaunch: "window" });
+    const meta = (mockSetMany.mock.calls[0][0]["pref:installed_meta"] as Record<string, InstalledMeta>).timer;
+    // One extra object level is introduced by the app-id slot. Validate at
+    // that depth or setPreferences prunes the entire re-registered app.
+    expect(meta).toMatchObject({ name: "Timer", launch: levels === 10 ? launch : "iframe", public: false, manifestLaunch: "window" });
+    expect(webappWindowLaunch(JSON.parse(JSON.stringify(meta)))).toBeUndefined();
   });
 
   it("leaves an app that brought its own icon alone", async () => {

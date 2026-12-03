@@ -1,0 +1,93 @@
+---
+title: "Agent Browser"
+icon: "globe"
+summary: "Choose which browser opens on the box's screen and which profile it opens with, install Google Chrome, and use ClawBox Vault in it."
+---
+
+**Agent Browser** is the browser on the box's own screen. You and the assistant share it:
+the sites you sign in to there are the sites the assistant can use. Its settings decide
+**which browser** opens and **which session** (profile) it opens with.
+
+Open it from the desktop and click **Settings** at the top right.
+
+## Choose the browser
+
+Under **Browser** you see every browser found on the box:
+
+- **ClawBox's Chromium**, marked **Default**: the browser ClawBox installs for itself.
+- **Google Chrome**, when it is installed, and other Chromium builds found on the box,
+  such as Chromium, Brave or Microsoft Edge.
+- A **snap** build of Chromium is listed, but you cannot pick it: a system service cannot
+  start a snap browser.
+
+The one in use is marked **In use**. Click another one to use it.
+
+Your choice takes effect **the next time the browser starts**. If the browser running now
+is one ClawBox started, the settings offer **Restart the browser now**. A browser you
+opened yourself is never closed by ClawBox; it switches the next time that browser starts.
+
+### Install Google Chrome
+
+When Google Chrome is not on the box, the **Browser** card shows **Install Google Chrome**.
+It installs Chrome from Google's own repository, the same way the ClawBox installer does,
+and takes a few minutes. Google builds Chrome for 64-bit Intel/AMD and for ARM64 boxes;
+on any other processor the card says that Google publishes no build for it.
+
+## Choose the session
+
+Under **Session** you pick the profile the browser opens with: its sign-ins, cookies and
+extensions.
+
+- **ClawBox's own profile**, marked **Default**: a profile only ClawBox uses.
+- **Browser profiles already on the box**, listed by folder name, for example
+  `google-chrome` or `chromium`. Each one says whether it is **Open now**, and if it is
+  open with remote debugging, on which port.
+  Google Chrome's own default folder (`google-chrome`) is listed but cannot be picked:
+  Chrome does not allow remote debugging there, so the assistant could not use the browser.
+  Use ClawBox's own profile or a folder of your own with Chrome instead.
+- **A folder of my own**: type an absolute path without spaces and click **Use this
+  folder**. A folder that does not exist yet becomes a fresh profile.
+
+If you pick a profile that is open right now with remote debugging, ClawBox uses its port,
+so **Open** brings that window to the front instead of starting a second browser.
+
+If the profile is open in a browser that was started **without** remote debugging, ClawBox
+does not start a second browser on it and does not close yours. Close that browser, then
+press **Open**.
+
+<Note>
+A setting written in the box's `.env` file (for example `CLAWBOX_BROWSER_PROFILE_DIR`) wins
+over Settings. The settings then show it as locked and say which line to change.
+</Note>
+
+<Warning>
+A profile opened by a newer browser may not open in an older one. If you switch browsers on
+the same profile, keep them at similar versions.
+</Warning>
+
+## Use ClawBox Vault in Google Chrome
+
+In ClawBox's Chromium the [ClawBox Vault](/guides/vault) extension is loaded by itself.
+Google Chrome does not load extensions that way, so when Chrome is in use, load the
+extension **once** by hand. The **Browser** card lists the steps and the folder to pick:
+
+<Steps>
+  <Step title="Open the extensions page">
+    In the browser, go to `chrome://extensions`.
+  </Step>
+  <Step title="Turn on Developer mode">
+    The switch is at the top right of the page.
+  </Step>
+  <Step title="Load the vault's folder">
+    Click **Load unpacked** and choose the folder the settings show. It is a hidden
+    folder: press **Ctrl+L** in the folder window and type the path.
+  </Step>
+</Steps>
+
+Chrome keeps the extension from then on.
+
+## The vault's icon on the toolbar
+
+ClawBox pins the vault's icon to the browser's toolbar each time the browser starts, so
+you click it directly instead of looking behind the puzzle piece (**Extensions**). Other
+icons you pinned stay where they are.

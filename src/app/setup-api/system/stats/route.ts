@@ -5,6 +5,7 @@ import { promisify } from "util";
 import fs from "fs";
 import fsP from "fs/promises";
 import { getCpuCoreUsage, getCpuUsage } from "@/lib/cpu-usage";
+import { figure } from "@/lib/cluster-shared";
 
 const execFileAsync = promisify(execFile);
 
@@ -39,7 +40,7 @@ export const dynamic = "force-dynamic";
 const STATS_TTL_MS = 5_000;
 const STATS_FAILURE_TTL_MS = 3_000;
 
-function memoAsync<T>(read: () => Promise<T>): () => Promise<T> {
+function memoAsync<T>(read: () => Promise<T>, failureTtlMs = STATS_FAILURE_TTL_MS): () => Promise<T> {
   let cached: { at: number; ok: true; value: T } | { at: number; ok: false; err: unknown } | null = null;
   let inFlight: Promise<T> | null = null;
 
@@ -47,7 +48,7 @@ function memoAsync<T>(read: () => Promise<T>): () => Promise<T> {
     // `age >= 0` because Date.now() is wall-clock: an RTC corrected BACKWARDS
     // by NTP would otherwise pin the entry until the clock caught up.
     const age = cached ? Date.now() - cached.at : Infinity;
-    if (cached && age >= 0 && age < (cached.ok ? STATS_TTL_MS : STATS_FAILURE_TTL_MS)) {
+    if (cached && age >= 0 && age < (cached.ok ? STATS_TTL_MS : failureTtlMs)) {
       return cached.ok ? Promise.resolve(cached.value) : Promise.reject(cached.err);
     }
     if (inFlight) return inFlight;
@@ -242,6 +243,65 @@ function getUptime(): string {
   }
 }
 
+/**
+ * An x64 box with an NVIDIA GPU has neither Jetson node read below, and
+ * `nvidia-smi` has both figures. ONE spawn answers the GPU load and the
+ * temperature, inside the same window as `df` and `ps`; a box without the
+ * binary is asked once — ENOENT is remembered for the life of the process, so
+ * the 3 s poll never spawns for it again. Any other failure (no driver, no
+ * device, a 2 s hang) is remembered for a minute rather than the usual 3 s,
+ * which a 3 s poll would outlive on every tick.
+ */
+const NVIDIA_SMI_FAILURE_TTL_MS = 60_000;
+let nvidiaSmiMissing = false;
+
+async function readNvidiaSmi(): Promise<{ usage: number | null; temperature: number | null }> {
+  const { stdout } = await execFileAsync(
+    "nvidia-smi",
+    ["--query-gpu=utilization.gpu,temperature.gpu", "--format=csv,noheader,nounits"],
+    { encoding: "utf-8", timeout: 2000 },
+  );
+  // The first GPU's line. "[N/A]" and the like are no figure, never a 0.
+  const [util, temp] = stdout.trim().split("\n")[0].split(",");
+  const usage = figure(util);
+  const celsius = figure(temp);
+  return {
+    usage: usage === null ? null : Math.min(100, Math.max(0, Math.round(usage))),
+    temperature: celsius !== null && celsius > 0 && celsius < 150 ? celsius : null,
+  };
+}
+
+const nvidiaSmi = memoAsync(readNvidiaSmi, NVIDIA_SMI_FAILURE_TTL_MS);
+
+async function getNvidiaSmi(): Promise<{ usage: number | null; temperature: number | null } | null> {
+  if (nvidiaSmiMissing) return null;
+  try {
+    return await nvidiaSmi();
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException | null)?.code === "ENOENT") nvidiaSmiMissing = true;
+    return null;
+  }
+}
+
+/** The hottest readable `thermal_zone*`, in °C, or null; 0–150 °C only. */
+async function getHottestThermalZone(): Promise<number | null> {
+  let hottest: number | null = null;
+  try {
+    for (const name of await fsP.readdir("/sys/class/thermal")) {
+      if (!/^thermal_zone\d+$/.test(name)) continue;
+      try {
+        const celsius = parseInt((await fsP.readFile(`/sys/class/thermal/${name}/temp`, "utf-8")).trim(), 10) / 1000;
+        if (celsius > 0 && celsius < 150 && (hottest === null || celsius > hottest)) hottest = celsius;
+      } catch {
+        // This zone has no reading; the others still count.
+      }
+    }
+  } catch {
+    // No thermal class at all.
+  }
+  return hottest;
+}
+
 async function getTemperature(): Promise<{ value: number | null; display: string }> {
   try {
     const raw = await fsP.readFile("/sys/devices/virtual/thermal/thermal_zone0/temp", "utf-8");
@@ -250,16 +310,20 @@ async function getTemperature(): Promise<{ value: number | null; display: string
     const celsius = millideg / 1000;
     return { value: celsius, display: celsius.toFixed(1) + "°C" };
   } catch {
-    return { value: null, display: "unknown" };
+    // No thermal_zone0: the GPU's own reading, else the hottest zone there is.
+    const celsius = (await getNvidiaSmi())?.temperature ?? (await getHottestThermalZone());
+    if (celsius === null) return { value: null, display: "unknown" };
+    return { value: celsius, display: celsius.toFixed(1) + "°C" };
   }
 }
 
-async function getGpuUsage(): Promise<number> {
+/** The GPU load in %, or null when nothing on this box can say — never a made-up 0. */
+async function getGpuUsage(): Promise<number | null> {
   try {
     const raw = await fsP.readFile("/sys/devices/platform/bus@0/17000000.gpu/load", "utf-8");
     return Math.round((parseInt(raw.trim(), 10) || 0) / 10);
   } catch {
-    return 0;
+    return (await getNvidiaSmi())?.usage ?? null;
   }
 }
 
@@ -379,7 +443,8 @@ export async function GET(request?: Request) {
         swap: getSwapUsage(),
       },
       temperature: temp,
-      gpu: { usage: gpuUsage },
+      // null, not `{ usage: 0 }`, where no source answered: readers hide the row.
+      gpu: gpuUsage === null ? null : { usage: gpuUsage },
       storage,
       network: getNetworkInterfaces(),
       // `processes` stays the by-CPU list it has always been, so every existing

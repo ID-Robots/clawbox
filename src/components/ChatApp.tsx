@@ -39,8 +39,9 @@ import { extractImageFilesFromClipboard } from '@/lib/clipboard'
 import { useT } from '@/lib/i18n'
 import { useChatToolCalls, ToolCallPills } from '@/lib/chat-tool-events'
 import { isCodingAgentTool } from '@/lib/use-coding-agent-activity'
+import { isClawdleTool } from '@/lib/clawdle/use-clawdle-chat-cards'
 import { CodingChatCards, NewAppCardSlot, NewAppToggleButton, useCodingChatCards, useNewAppCard } from '@/components/CodingChatCards'
-import { CHAT_MESSAGE_EVENT, type ChatMessageDetail } from '@/lib/ui-events'
+import { CHAT_ATTACH_EVENT, CHAT_MESSAGE_EVENT, type ChatAttachDetail, type ChatMessageDetail } from '@/lib/ui-events'
 import { useChatFullscreen, useChatTextScale, usePhoneViewport } from '@/lib/use-chat-phone-layout'
 import { ChatFullscreenButton, ChatHeaderStrip, ChatTextSizeBar, ChatTextSizeButton } from '@/components/ChatPhoneChrome'
 import { prettifyAssistantText, isSentinel, isInterSessionEnvelope } from '@/lib/chat-sentinels'
@@ -88,6 +89,22 @@ import {
   type ReconcileTimer,
 } from '@/lib/chat-transcript-reconcile'
 import { subscribeSessionMessages } from '@/lib/gateway-approvals'
+import { AskUserPrompt } from '@/lib/chat-ask-user'
+import { ClarifyPrompt, expireClarifyCard, upsertClarifyCard, type ClarifyCardState } from '@/lib/chat-clarify'
+import {
+  loadPendingQuestions,
+  markQuestionBusy,
+  mergeQuestionCard,
+  questionBelongsToSession,
+  questionsAfterReplay,
+  questionsAfterResolution,
+  questionsAfterResolve,
+  readQuestionCard,
+  readQuestionResolution,
+  QUESTION_REQUESTED_EVENT,
+  QUESTION_RESOLVED_EVENT,
+  type QuestionCard,
+} from '@/lib/gateway-questions'
 // WHICH HARNESS ANSWERS, resolved the one way this product resolves it.
 //
 // This surface is `/app/clawbox` — the page behind "Open in new tab", and the
@@ -283,7 +300,7 @@ const ChatAppMessageRow = memo(function ChatAppMessageRow({ msg, t, onOpenEmail,
             ))}
           </div>
         )}
-        {msg.role === 'user' ? msg.text : renderText(bodyText, t("chat.table"), t("chat.detailsSummary"))}
+        {msg.role === 'user' ? msg.text : renderText(bodyText, t("chat.table"), t("chat.detailsSummary"), { play: t("chat.embed.play"), openOnYouTube: t("chat.embed.openOnYouTube"), untitled: t("chat.embed.untitled") })}
         {msg.role === 'system' && msg.actions && <ChatNoticeActions actions={msg.actions} t={t} onOpenProviders={onOpenProviders} onSwitchTo={onSwitchTo} />}
         {files.length > 0 && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: bodyText ? 8 : 0, minWidth: 0 }}>
@@ -362,7 +379,7 @@ const ChatAppStreamingBubble = memo(function ChatAppStreamingBubble({ text, t }:
             still agree, which is the property that matters; there is no
             `dropUnfinishedDirective` equivalent for media, and the
             mascot chat accepts the same token. */}
-        {renderText(streamingDraftRefsText(streamingEmailRefsText(splitMediaDirectives(text).text)), t("chat.table"), t("chat.detailsSummary"))}
+        {renderText(streamingDraftRefsText(streamingEmailRefsText(splitMediaDirectives(text).text)), t("chat.table"), t("chat.detailsSummary"), { play: t("chat.embed.play"), openOnYouTube: t("chat.embed.openOnYouTube"), untitled: t("chat.embed.untitled") }, true)}
         <span style={{ display: 'inline-block', width: 6, height: 14, background: '#f97316', borderRadius: 1, marginLeft: 2, animation: 'chatapp-blink 1s step-end infinite', verticalAlign: 'text-bottom' }} />
       </div>
     </div>
@@ -469,6 +486,25 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
   // frame of a run it sends only the characters added (lib/chat-stream-message).
   const liveStreamRef = useRef(createChatStreamCursor())
   const [sending, setSending] = useState(false)
+  // The agent's own questions, drawn with the mascot chat's cards (TASK-2943):
+  // OpenClaw's `ask_user` from the gateway socket (the gateway owns the queue,
+  // and `question.list` replays what is still open), Hermes' clarify from the
+  // turn it parks (it dies with that turn). See ChatPopup for the long form.
+  const [questions, setQuestions] = useState<QuestionCard[]>([])
+  const [clarifies, setClarifies] = useState<ClarifyCardState[]>([])
+  // One timeout at the earliest expiry still ahead, never a ticker — as ChatPopup.
+  const [questionNow, setQuestionNow] = useState(() => Date.now())
+  useEffect(() => {
+    const soonest = questions.reduce(
+      (min, card) => (card.status === 'pending' && card.expiresAtMs > questionNow
+        ? Math.min(min, card.expiresAtMs)
+        : min),
+      Number.POSITIVE_INFINITY,
+    )
+    if (!Number.isFinite(soonest)) return
+    const timer = window.setTimeout(() => setQuestionNow(Date.now()), Math.max(0, soonest - Date.now()))
+    return () => window.clearTimeout(timer)
+  }, [questions, questionNow])
   // The send is waiting out a gateway that is still starting (dispatchSend).
   const [startingUp, setStartingUp] = useState(false)
   const { toolCalls, applyToolEvent, clearToolCalls } = useChatToolCalls()
@@ -481,6 +517,7 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
   // owner's.
   const codingCards = useCodingChatCards(chatUser === null)
   const nudgeCodingCards = codingCards.nudge
+  const nudgeClawdleCards = codingCards.clawdle.nudge
   // This page draws one app and no desktop, so "open this and get out of the
   // way" is just "open this": the desktop around /app/<id> is a plain link.
   const openFromChat = useCallback((open: () => void) => { open() }, [])
@@ -660,6 +697,45 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
     })
   }, [])
 
+  // The owner's answer to an `ask_user` card: `question.resolve`, first answer
+  // wins, and a refusal leaves the card pending with the gateway's words — as
+  // ChatPopup's `answerQuestion`.
+  const answerQuestion = useCallback(async (card: QuestionCard, answers: Record<string, string[]>) => {
+    setQuestions(prev => markQuestionBusy(prev, card.id))
+    try {
+      const result = await wsRequest('question.resolve', { id: card.id, answers: { answers } })
+      setQuestions(prev => questionsAfterResolve(prev, card.id, result))
+    } catch (err) {
+      setQuestions(prev => questionsAfterResolve(prev, card.id, err instanceof Error ? err : new Error('failed')))
+    }
+  }, [wsRequest])
+
+  // The owner's answer to one question of a Hermes clarify card, one POST per
+  // question — as ChatPopup's `answerClarify`: locked at once, put back on a
+  // failure, quiet on an expiry.
+  const answerClarify = useCallback(async (requestId: string, qid: string, answer: string) => {
+    setClarifies(prev => prev.map(card => (card.requestId === requestId
+      ? { ...card, answered: { ...card.answered, [qid]: answer }, failed: false }
+      : card)))
+    try {
+      const res = await fetch('/setup-api/hermes/chat/clarify', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ requestId, answer, ...(qid ? { questionId: qid } : {}) }),
+      })
+      if (!res.ok) throw new Error(`clarify answer refused with ${res.status}`)
+      const body = await res.json().catch(() => ({})) as { status?: unknown }
+      if (body.status === 'expired') setClarifies(prev => expireClarifyCard(prev, requestId))
+    } catch {
+      setClarifies(prev => prev.map(card => {
+        if (card.requestId !== requestId) return card
+        const answered = { ...card.answered }
+        delete answered[qid]
+        return { ...card, answered, failed: true }
+      }))
+    }
+  }, [])
+
   // Reject everything still waiting on the socket. `connect` clears the map
   // outright; the transport's `close` has to TELL its callers, or a history read
   // or a send in flight when the link goes away never settles at all.
@@ -784,6 +860,8 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
     setMessages(prev => withAssistantReply(prev, reply))
   }, [])
 
+  // Follow a turn the box is still running (set below, once `dispatchSend` exists).
+  const attachTurnRef = useRef<() => void>(() => {})
   const loadHistory = useCallback(async (opts?: { restore?: boolean }) => {
     const transport = adapterRef.current
     // A harness with no replay has nothing to read, and asking would be a call
@@ -817,7 +895,7 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
       // conversation the gateway was still rebuilding came back empty, looking
       // exactly like a new one, with nothing to press.
       const read = () => transport.loadHistory({ failureWords: failureWordsRef.current })
-      const { messages: chatMsgs } = restoreCtl
+      const { messages: chatMsgs, liveTurn } = restoreCtl
         ? await restoreWithRetry(read, {
           signal: restoreCtl.signal,
           attemptTimeoutMs: HISTORY_ATTEMPT_TIMEOUT_MS,
@@ -845,6 +923,10 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
       // a reply for that turn), and this page's own notes (a failed turn, a
       // fallback model).
       setMessages(prev => mergeRestoredTranscript(prev, chatMsgs, { keepLocalNotes: true, keepUnconfirmedReplies: true }))
+      // Hermes is still answering here: the page was reloaded or opened while a
+      // turn ran, perhaps parked on a question (TASK-2117, as ChatPopup). Follow
+      // it, so its text, Stop and its question card come back.
+      if (liveTurn) attachTurnRef.current()
     } catch (err) {
       // Called off: a newer socket, Try again or the page going away owns the
       // conversation now. Nothing to report.
@@ -1010,6 +1092,12 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
           // The restore itself: bounded, and ended with the reason and Try
           // again rather than an empty conversation when it cannot be done.
           void loadHistory({ restore: true })
+          // And any `ask_user` question the agent is already parked on — after
+          // the history read, as ChatPopup asks it.
+          void loadPendingQuestions(wsRequest, mainSessionKey, (pending, forKey) => {
+            if (forKey !== sessionKeyRef.current) return
+            setQuestions(prev => questionsAfterReplay(prev, pending))
+          })
         },
         reject: (err: Error) => {
           clearHandshakeTimer()
@@ -1125,6 +1213,21 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
           return
         }
 
+        // The agent stopped on an `ask_user` question (the payload is the
+        // record; matched to this conversation loosely, as ChatPopup does), and
+        // that question's end, which carries no key: the id is the filter.
+        if (eventName === QUESTION_REQUESTED_EVENT) {
+          const card = readQuestionCard(data.payload)
+          if (!card || !questionBelongsToSession(card.sessionKey, sessionKeyRef.current)) return
+          setQuestions(prev => mergeQuestionCard(prev, card))
+          return
+        }
+        if (eventName === QUESTION_RESOLVED_EVENT) {
+          const resolution = readQuestionResolution(data.payload)
+          if (resolution) setQuestions(prev => questionsAfterResolution(prev, resolution))
+          return
+        }
+
         // A session's progress card changed; the hook re-reads it when it is ours.
         if (eventName === PROGRESS_CARD_CHANGED_EVENT) {
           progressCardChangedRef.current(data.payload)
@@ -1145,6 +1248,7 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
             applyToolEvent(toolData)
             // A coding tool went past: the cards re-ask the box at once.
             if (typeof toolData?.name === 'string' && isCodingAgentTool(toolData.name)) nudgeCodingCards()
+            if (typeof toolData?.name === 'string' && isClawdleTool(toolData.name)) nudgeClawdleCards()
           }
           const stuck = fallbackWatchRef.current.fromAgentFrame(payload, runFailureRef.current.peek(payload.runId))
           if (stuck) reportModelFallbackFor(stuck)
@@ -1624,18 +1728,20 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
     text: string,
     attachments: readonly ChatAttachment[],
     idempotencyKey: string,
+    // Follow the turn the box is already running instead of sending one.
+    attach = false,
   ) => {
     const transport = adapterRef.current
-    turnsRef.current.remember(idempotencyKey, text, attachments.length > 0)
+    if (!attach) turnsRef.current.remember(idempotencyKey, text, attachments.length > 0)
     // The owner is in the main conversation now, on this page: the phone (or
     // the desktop) they pick up next opens it (TASK-1364). Best effort.
-    void fetch(CHAT_TABS_ROUTE, {
+    if (!attach) void fetch(CHAT_TABS_ROUTE, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ activity: { key: null } }),
       signal: AbortSignal.timeout(10_000),
     }).catch(() => { /* an older box, or offline: nothing changes here */ })
-    let result: TurnResult
+    let result: TurnResult | null
     try {
       // A gateway that is still starting (every restart, a network switch's
       // included) refuses `chat.send` with its retryable startup refusal: wait
@@ -1643,16 +1749,7 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
       // idempotency key, rather than show the owner that refusal.
       const startingWait = new AbortController()
       startingWaitRef.current = startingWait
-      result = await retryWhileAgentStarting(() => transport.sendTurn({
-        // The owner's words, verbatim. The adapter owns the empty-text case —
-        // the gateway's is "(file attached)" — and an English sentence invented
-        // here would be stored as the owner's own message on both editions, read
-        // back into their bubble after a refresh, and asked about a PDF as
-        // though it were a picture.
-        text,
-        attachments,
-        idempotencyKey,
-      }, (event: TurnEvent) => {
+      const onEvent = (event: TurnEvent) => {
         // A run that has already ended — Stop, or a late frame after the final —
         // must not reopen the caret, so a delta only paints while this run is
         // still the live one.
@@ -1665,14 +1762,36 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
           // command) is what names the app the step reached.
           applyToolEvent({ toolCallId: event.id, name: event.name, phase: event.phase, detail: event.detail })
           if (isCodingAgentTool(event.name)) nudgeCodingCards()
+          if (isClawdleTool(event.name)) nudgeClawdleCards()
+        } else if (event.kind === 'clarify' && runIdRef.current === idempotencyKey) {
+          // Hermes parked on a question: one card per request id, so a replay
+          // folds into the card on screen.
+          setClarifies(prev => upsertClarifyCard(prev, event))
+        } else if (event.kind === 'clarifyExpire') {
+          // Not gated on the run: an expiry may arrive after everything else.
+          setClarifies(prev => expireClarifyCard(prev, event.requestId))
         }
-      }), {
+      }
+      result = await (attach
+        ? (transport.attachLiveTurn?.(onEvent) ?? Promise.resolve(null))
+        : retryWhileAgentStarting(() => transport.sendTurn({
+        // The owner's words, verbatim. The adapter owns the empty-text case —
+        // the gateway's is "(file attached)" — and an English sentence invented
+        // here would be stored as the owner's own message on both editions, read
+        // back into their bubble after a refresh, and asked about a PDF as
+        // though it were a picture.
+        text,
+        attachments,
+        idempotencyKey,
+      }, onEvent), {
         signal: startingWait.signal,
         onWaiting: () => { if (runIdRef.current === idempotencyKey) setStartingUp(true) },
       }).catch((err: unknown) => {
         // Stop during the wait: the turn was never taken, and must not be sent later.
         throw err instanceof Error && err.name === 'AbortError' ? new HarnessError('aborted', 'Stopped.') : err
-      }).finally(() => {
+      })).finally(() => {
+        // A clarify is a question the turn was parked on: it ends with it.
+        setClarifies(prev => (prev.length === 0 ? prev : []))
         setStartingUp(false)
         if (startingWaitRef.current === startingWait) startingWaitRef.current = null
       })
@@ -1692,6 +1811,14 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
       // one edition and lose it on the other (TASK-721).
       const kept = dropUnfinishedDirective(streamingRef.current)
       applyStreaming('')
+      // A follow that failed (the turn ended, the box would not say) is not a
+      // turn this page sent: end it quietly, the next read shows the answer.
+      if (attach && failure) {
+        clearToolCalls()
+        setSending(false)
+        runIdRef.current = null
+        return
+      }
       if (kept.trim() && !isSentinel(streamingEmailRefsText(kept))) {
         setMessages(prev => [...prev, { role: 'assistant', text: kept, timestamp: Date.now() }])
       }
@@ -1704,6 +1831,15 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
         return
       }
       setMessages(prev => [...prev, { role: 'system', text: failure, timestamp: Date.now() }])
+      return
+    }
+    // Nothing was running after all (the follow found no turn): end quietly;
+    // the transcript shows the answer on its next read.
+    if (!result) {
+      applyStreaming('')
+      clearToolCalls()
+      setSending(false)
+      runIdRef.current = null
       return
     }
     // The gateway answers on its event stream; that handler paints the reply and
@@ -1732,7 +1868,20 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
     clearToolCalls()
     setSending(false)
     runIdRef.current = null
-  }, [applyStreaming, applyToolEvent, clearToolCalls, appendAssistantReply, nudgeCodingCards])
+  }, [applyStreaming, applyToolEvent, clearToolCalls, appendAssistantReply, nudgeCodingCards, nudgeClawdleCards])
+
+  // Only while this page has no run of its own: a second follower would paint
+  // the answer twice.
+  useEffect(() => {
+    attachTurnRef.current = () => {
+      if (!adapterRef.current.attachLiveTurn || runIdRef.current) return
+      const runKey = uuid()
+      runIdRef.current = runKey
+      setSending(true)
+      applyStreaming('')
+      void dispatchSend('', [], runKey, true)
+    }
+  }, [dispatchSend, applyStreaming])
 
   const sendMessage = useCallback(async () => {
     const text = input.trim()
@@ -1811,6 +1960,28 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
     window.addEventListener(CHAT_MESSAGE_EVENT, onMessage)
     return () => window.removeEventListener(CHAT_MESSAGE_EVENT, onMessage)
   }, [])
+
+  // A file handed over already staged (Clawdle's Ask in chat, CHAT_ATTACH_EVENT):
+  // into this composer's attachments, unsent, the composer focused — or the
+  // composer's refusal line where this harness cannot take it.
+  useEffect(() => {
+    const onAttach = (e: Event) => {
+      const file = (e as CustomEvent<ChatAttachDetail>).detail
+      if (!file || typeof file.path !== 'string' || !file.path) return
+      const picture = file.type.startsWith('image/')
+      if (picture ? !caps.canAttachImages : !caps.canAttachDocuments) {
+        setAttachmentError({ reason: picture ? 'noPictures' : 'imagesOnly', detail: null, file: file.name })
+      } else {
+        setAttachmentError(null)
+        // Made outside the updater: React may run that twice, and a URL from the discarded run is never revoked.
+        const previewUrl = file.preview ? createPreviewUrl(file.preview) : undefined
+        setPendingAttachments(prev => [...prev, { name: file.name, path: file.path, type: file.type, previewUrl }])
+      }
+      setTimeout(() => inputRef.current?.focus(), 50)
+    }
+    window.addEventListener(CHAT_ATTACH_EVENT, onAttach)
+    return () => window.removeEventListener(CHAT_ATTACH_EVENT, onAttach)
+  }, [caps.canAttachImages, caps.canAttachDocuments])
   useEffect(() => {
     if (!handoffPendingRef.current || !input.trim()) return
     handoffPendingRef.current = false
@@ -2276,6 +2447,15 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
         ))}
 
         <ToolCallPills toolCalls={toolCalls} runningLabel={t("chat.running")} />
+
+        {/* The agent's own question — Hermes' clarify, OpenClaw's `ask_user` —
+            after the pills: the turn STOPPING to ask (TASK-2943). */}
+        {clarifies.map(card => (
+          <ClarifyPrompt key={card.requestId} card={card} onAnswer={answerClarify} />
+        ))}
+        {questions.map(card => (
+          <AskUserPrompt key={card.id} card={card} nowMs={questionNow} onAnswer={answerQuestion} />
+        ))}
 
         {/* The coding cards, after the pills and before the reply in flight:
             a team's card, then each run's — they stay once the work ends and

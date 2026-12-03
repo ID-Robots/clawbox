@@ -1345,7 +1345,7 @@ OPENCLAW_RETRY=/usr/bin/env
 if [ -n "${SRC_DIR:-}" ] && [ -x "$SRC_DIR/scripts/openclaw-maintenance-retry.sh" ]; then
   OPENCLAW_RETRY="$SRC_DIR/scripts/openclaw-maintenance-retry.sh"
 fi
-OPENCLAW_VERSION="2026.11.5"
+OPENCLAW_VERSION="2026.11.12"
 
 # Pinned Hermes agent release, in the same spirit as $OPENCLAW_VERSION above:
 # the fleet runs the build WE chose instead of whatever
@@ -8318,6 +8318,21 @@ print("ok")
     OPENCLAW_REFRESH_WHY="${verdict:-the plugin check could not run}"
     return 1
   fi
+  # A record OpenClaw's own updater left behind is cleared only by the full
+  # path (the helper, with the gateway stopped; see the step below, which runs
+  # it only on OpenClaw 2), so a box already on the pin that carries one takes
+  # the full path. Asked last and read-only; a status that cannot be read is
+  # no record (TASK-2902).
+  if openclaw_version_is_v2 "$target" \
+    && [ -f "$SRC_DIR/scripts/openclaw-update-record-reconcile.sh" ] \
+    && as_clawbox -H env \
+      OPENCLAW_STATE_DIR="$CLAWBOX_HOME/.openclaw" \
+      OPENCLAW_CONFIG_PATH="$CLAWBOX_HOME/.openclaw/openclaw.json" \
+      OPENCLAW_SERVICE_REPAIR_POLICY="$OPENCLAW_SERVICE_REPAIR_POLICY" \
+      /bin/bash "$SRC_DIR/scripts/openclaw-update-record-reconcile.sh" "$OPENCLAW_BIN" --check </dev/null >/dev/null 2>&1; then
+    OPENCLAW_REFRESH_WHY="OpenClaw's own updater left an abandoned run on record, which only the full path clears"
+    return 1
+  fi
   OPENCLAW_REFRESH_WHY="the core, the plugins ClawBox manages and the last full refresh are all at $target, and the gateway is serving"
   return 0
 }
@@ -8718,6 +8733,21 @@ step_openclaw_install() {
     # last completed run, is more than 30 days old or names another core.
     openclaw_record_migration_verdict complete "$_oc_live_pkg"
 
+    # A record OpenClaw's OWN updater left behind (an `openclaw update` or the
+    # gateway tool's `update.run` that stalled and was stopped) keeps saying
+    # "OpenClaw update failed: abandoned" over a box this step has just brought
+    # to the pin, because nothing here calls that updater. It is cleared now,
+    # with the core the box keeps, its migration complete and the gateway still
+    # stopped, and before the plugin refresh below, which puts back any plugin
+    # the repair's own sync moved off $TARGET. Best effort: the helper does
+    # nothing when there is no such record and always exits 0 (TASK-2902).
+    if [ -f "$SRC_DIR/scripts/openclaw-update-record-reconcile.sh" ]; then
+      as_clawbox -H env \
+        OPENCLAW_STATE_DIR="$CLAWBOX_HOME/.openclaw" \
+        OPENCLAW_CONFIG_PATH="$CLAWBOX_HOME/.openclaw/openclaw.json" \
+        OPENCLAW_SERVICE_REPAIR_POLICY="$OPENCLAW_SERVICE_REPAIR_POLICY" \
+        /bin/bash "$SRC_DIR/scripts/openclaw-update-record-reconcile.sh" "$OPENCLAW_BIN" </dev/null || true
+    fi
   fi
 
   # The plugin refresh after doctor: the external plugins the core update left
@@ -9009,9 +9039,12 @@ print("ok")
       [ -z "$plugin" ] && continue
       # Pin @openclaw/* plugins to the core target; others reinstall by id
       # (they version independently). $TARGET is the same pin the core used.
+      # From npm, named with `npm:`: the core resolves a bare `@openclaw/<pkg>@<v>`
+      # on ClawHub only, and ClawHub does not carry every release npm does (no
+      # 2026.11.12 plugin build at all, while npm has the whole cohort).
       local spec="$plugin"
       case "$pkg" in
-        @openclaw/*) spec="$pkg@$TARGET" ;;
+        @openclaw/*) spec="npm:$pkg@$TARGET" ;;
       esac
       # Matched on the NORMALISED id: the registry can key a plugin as
       # `openclaw-discord` or `@openclaw/discord`. Hoisted above the refresh so
@@ -9029,7 +9062,7 @@ print("ok")
       # the bare id, which is the caller's own plugin and its owner's business.
       if [ "$spec" = "$plugin" ] && [ -n "$TARGET" ]; then
         case "$PLUGIN_KEY" in
-          codex|discord|whatsapp) spec="@openclaw/$PLUGIN_KEY@$TARGET" ;;
+          codex|discord|whatsapp) spec="npm:@openclaw/$PLUGIN_KEY@$TARGET" ;;
         esac
       fi
       echo "    - $spec"
@@ -9305,9 +9338,28 @@ openclaw_reasoning_stream_patch() {
   return 0
 }
 
+# OpenClaw 2026.11.12 caches a busy session's transcript tail in the Gateway, so a
+# row another process commits into that chat makes the next message's write take a
+# seq that is already used (TASK-2976): the message fails, and on a photo or voice
+# note no retry can recover it. The script makes the Gateway re-read the chat and
+# write that message once more, as the user who owns the core, and says what it did.
+# Only on the versions it was verified on; it writes nothing when the code it
+# expects is not there. Never fatal, like the patch above.
+openclaw_transcript_seq_patch() {
+  local script="$PROJECT_DIR/scripts/openclaw-transcript-seq-patch.mjs"
+  if [ ! -f "$script" ]; then
+    echo "  WARNING: transcript seq patch not applied: $script not found; a message right after another process wrote into its chat can fail"
+    return 0
+  fi
+  as_clawbox node "$script" "${GATEWAY_DIST%/dist}" \
+    || echo "  WARNING: transcript seq patch not applied; a message right after another process wrote into its chat can fail"
+  return 0
+}
+
 step_openclaw_patch() {
   is_hermes_edition && return 0
   openclaw_reasoning_stream_patch
+  openclaw_transcript_seq_patch
   # OpenClaw 2 rewrote the connect handler this step used to sed: the scope
   # regex now matches sites where the injected identifiers do not exist (a
   # broken bundle), and the device-identity bypass it papered over is retired
@@ -11943,7 +11995,12 @@ step_systemd_services() {
     [[ "$svc" == "clawbox-ap-watchdog.service" ]] && continue
     [[ "$svc" == "clawbox-codex-auth-sync.service" ]] && continue
     [[ "$svc" == "clawbox-gateway-watchdog.service" ]] && continue
-    systemctl enable "$svc"
+    # --no-reload: `systemctl enable` reloads systemd after EVERY unit unless
+    # told not to, and each reload costs ~0.5 s on a Jetson — measured, 15 of
+    # them were 8 s of this step, which an update runs twice. The units were
+    # loaded by the daemon-reload above, enabling only adds the [Install]
+    # links, and the `enable --now` just below reloads once more to read them.
+    systemctl enable --no-reload "$svc"
   done
   # Start the heartbeat timer immediately so the portal sees the device
   # transition to Online without waiting for the next reboot.
@@ -14666,9 +14723,13 @@ step_chromium_install() {
 # "Google Chrome" desktop icon (src/lib/desktop-chrome.ts). Chromium above stays
 # the agent's browser; this one is the owner's.
 #
-# amd64 ONLY. Google ships no Linux arm64 build, so on a Jetson this is a clean
-# no-op and the icon itself says Chrome is missing. The architecture is read the
-# way the other arch-sensitive installs read it: `uname -m`.
+# Wherever Google builds it. For years that was amd64 alone; Google's repository
+# now publishes google-chrome-stable for arm64 too (checked 2026-11-29: its
+# dists/stable/Release lists "Architectures: amd64 arm64"). So the step asks the
+# repository itself which architectures it has and installs on the box's own
+# (`dpkg --print-architecture`, the name apt uses), and on any other it is a
+# clean no-op that says Google publishes no build for it — what Settings →
+# Browser shows the owner.
 #
 # From Google's own apt repo, trusted through a keyring of its own under
 # /etc/apt/keyrings that the one source line names with `signed-by` — not
@@ -14705,22 +14766,47 @@ google_chrome_installed() {
     || [ -x /opt/google/chrome/chrome ]
 }
 
+# The architectures Google's repository builds Chrome for, space-separated, from
+# its Release file; fails when the file cannot be fetched. Small and over https
+# only, like the key below.
+GOOGLE_CHROME_RELEASE_URL="https://dl.google.com/linux/chrome/deb/dists/stable/Release"
+google_chrome_repo_arches() {
+  local release
+  release="$(curl -fsSL --proto '=https' --proto-redir '=https' \
+    --connect-timeout 15 --retry 3 --retry-connrefused "$GOOGLE_CHROME_RELEASE_URL")" || return 1
+  printf '%s\n' "$release" | sed -n 's/^Architectures:[[:space:]]*//p'
+}
+
 step_google_chrome_install() {
   if is_test_mode; then
     echo "  CLAWBOX_TEST_MODE=1, skipping Google Chrome install"
     return 0
   fi
-  case "$(uname -m)" in
-    x86_64|amd64) ;;
-    *)
-      echo "  Google Chrome has no Linux build for $(uname -m) — skipping (amd64 only)"
-      return 0
-      ;;
-  esac
   if google_chrome_installed; then
     echo "  Google Chrome already installed"
     return 0
   fi
+  local arch arches
+  arch="$(dpkg --print-architecture 2>/dev/null || true)"
+  if [ -z "$arch" ]; then
+    echo "  WARNING: dpkg names no architecture for this box; Google Chrome not installed" >&2
+    return 1
+  fi
+  # amd64 is what Google has always built: asked only about the rest, so an
+  # amd64 install depends on no download it did not before.
+  if [ "$arch" = amd64 ]; then
+    arches=amd64
+  elif ! arches="$(google_chrome_repo_arches)" || [ -z "$arches" ]; then
+    echo "  WARNING: could not read which architectures Google's repository builds Chrome for; Google Chrome not installed" >&2
+    return 1
+  fi
+  case " $arches " in
+    *" $arch "*) ;;
+    *)
+      echo "  Google publishes no Linux build of Chrome for $arch (its repository has: $arches) — skipping"
+      return 0
+      ;;
+  esac
 
   # Into a temp file first and checked for what it should be, so an HTML page
   # from a captive portal or a proxy never becomes a keyring apt trusts.
@@ -14749,9 +14835,11 @@ step_google_chrome_install() {
   else
     echo 'repo_add_once="false"' > "$GOOGLE_CHROME_DEFAULTS"
   fi
-  # `arch=amd64` first: that is the shape the cron job recognises as its own
-  # repo, already configured, and so leaves alone.
-  echo "deb [arch=amd64 signed-by=$GOOGLE_CHROME_KEYRING] https://dl.google.com/linux/chrome/deb/ stable main" \
+  # `arch=<this box's>` first: that is the shape the cron job recognises as its
+  # own repo, already configured, and so leaves alone — the amd64 package looks
+  # for `arch=amd64`, the arm64 one for `arch=arm64` (both read from the
+  # packages' own cron script, 158).
+  echo "deb [arch=$arch signed-by=$GOOGLE_CHROME_KEYRING] https://dl.google.com/linux/chrome/deb/ stable main" \
     > "$GOOGLE_CHROME_SOURCE_LIST"
 
   # A full refresh rather than this one source: a standalone dispatch may run
@@ -17268,10 +17356,18 @@ step_chromium_install
 
 log "Installing Google Chrome (amd64 only)..."
 # Guarded: the step answers 1 when Chrome did not install, and under errexit a
-# bare call would abort the whole install over an optional browser. A Jetson
-# skips it with 0.
-step_google_chrome_install \
-  || echo "  Warning: Google Chrome did not install; Monitor Mode's Chrome icon will say it is missing until it does"
+# bare call would abort the whole install over an optional browser.
+#
+# The full install adds Chrome where it always did, amd64. Google builds it for
+# arm64 now too, but on a Jetson it is the owner's choice rather than a few
+# hundred megabytes every image carries: Settings → Browser → Install Google
+# Chrome dispatches this same step (`--step google_chrome_install`).
+if [ "$(dpkg --print-architecture 2>/dev/null || true)" = amd64 ]; then
+  step_google_chrome_install \
+    || echo "  Warning: Google Chrome did not install; Monitor Mode's Chrome icon will say it is missing until it does"
+else
+  echo "  Not part of the full install on $(dpkg --print-architecture 2>/dev/null || uname -m): Settings → Browser installs it when the owner asks"
+fi
 
 log "Installing Cloudflare Tunnel (cloudflared)..."
 step_cloudflared_install

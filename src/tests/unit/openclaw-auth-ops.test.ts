@@ -143,6 +143,34 @@ describe("saveOpenclawApiKey", () => {
     expect(h.cli).not.toHaveBeenCalled();
   });
 
+  // TASK-2983: with several agents configured the core refuses both the RPC
+  // and the CLI paste unless an agent is named. Without one (the cases above)
+  // the request and the argv stay exactly as they were.
+  it("names a given agent on the gateway request, and on the offline paste when no gateway answers", async () => {
+    const up = harness({ held: ["deepseek:default"] });
+    await saveOpenclawApiKey("deepseek", "deepseek:default", "claw_test", "main");
+    expect(up.rpc).toHaveBeenCalledWith("models.authSetApiKey", { provider: "deepseek", apiKey: "claw_test", agentId: "main" }, 60_000);
+    expect(up.cli).not.toHaveBeenCalled();
+
+    const down = harness({ up: false });
+    await saveOpenclawApiKey("deepseek", "deepseek:default", "claw_test", "main");
+    expect(down.cli).toHaveBeenCalledWith(
+      ["models", "auth", "paste-api-key", "--provider", "deepseek", "--profile-id", "deepseek:default", "--agent", "main"],
+      { stdinData: "claw_test\n", timeoutMs: 60_000 },
+    );
+  });
+
+  it("names it on the logout of a copy the gateway made elsewhere, and on the paste that follows", async () => {
+    const h = harness({ held: ["openrouter:default"] });
+    h.rpc.mockImplementation((async (method: string) => (method === "models.authSetApiKey" ? { provider: "openrouter", profileId: "openrouter:manual" } : {})) as never);
+    await saveOpenclawApiKey("openrouter", "openrouter:default", "sk-or-test", "main");
+    expect(h.rpc).toHaveBeenCalledWith("models.authLogout", { provider: "openrouter", profileIds: ["openrouter:manual"], agentId: "main" }, 60_000);
+    expect(h.cli).toHaveBeenCalledWith(
+      ["models", "auth", "paste-api-key", "--provider", "openrouter", "--profile-id", "openrouter:default", "--agent", "main"],
+      { stdinData: "sk-or-test\n", timeoutMs: 60_000 },
+    );
+  });
+
   it("passes the gateway's refusal on and does not retry it through the CLI", async () => {
     const h = harness({ held: ["openai:default"], refuse: "The API-key profile belongs to another sign-in. Manage that saved sign-in first" });
     await expect(saveOpenclawApiKey("openai", "openai:default", "sk-test")).rejects.toThrow(/belongs to another sign-in/);

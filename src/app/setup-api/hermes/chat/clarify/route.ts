@@ -3,6 +3,7 @@ export const dynamic = "force-dynamic";
 import { NextResponse } from "next/server";
 import { WebSocket } from "ws";
 import { DASHBOARD_WS_ORIGIN, dashboardWsTicket } from "@/lib/hermes-dashboard-auth";
+import { isSameOriginRequest } from "@/lib/same-origin";
 
 // ── Answering the question the agent stopped to ask ────────────────────────
 //
@@ -191,7 +192,11 @@ async function answerPendingClarify(
       JSON.stringify({
         jsonrpc: "2.0",
         id: RPC_ID,
-        method: "clarify.respond",
+        // A question the current Hermes asked as a server→client request
+        // (`srq-…`, every question with a qid) is answered per question by
+        // `clarify.lock`; the older event-shaped prompt by `clarify.respond`.
+        // Both reply `{ status, remaining? }`.
+        method: requestId.startsWith("srq-") ? "clarify.lock" : "clarify.respond",
         // `question_id` only when there is one. Against a BATCH an answer with
         // no question_id is upstream's cancel-all, so sending an empty string
         // would not be a harmless default — it would discard every other
@@ -250,6 +255,9 @@ async function answerPendingClarify(
 //
 // Body: { requestId, answer, questionId? }
 export async function POST(request: Request) {
+  if (!isSameOriginRequest(request)) {
+    return NextResponse.json({ error: "This can only be done from this ClawBox's own pages.", code: "cross_origin" }, { status: 403 });
+  }
   let body: { requestId?: unknown; answer?: unknown; questionId?: unknown };
   try {
     body = await request.json();

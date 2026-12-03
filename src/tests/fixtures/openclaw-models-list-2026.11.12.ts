@@ -1,10 +1,13 @@
 /**
  * ONE `models.list` answer from the pinned gateway, and what the pinned CLI prints for it.
  *
- * OpenClaw 2026.11.5. `GATEWAY_ANSWER` is shaped by that version's own protocol
+ * OpenClaw 2026.11.12. `GATEWAY_ANSWER` is shaped by that version's own protocol
  * schema (`packages/gateway-protocol`: `ModelsListResultSchema` and
- * `ModelChoiceSchema`, both closed objects; the only change since 2026.11.3 is
- * the optional `family` on a model row, the developer lineage the catalogue
+ * `ModelChoiceSchema`, both closed objects; 2026.11.12 adds only optional
+ * fields, which this answer leaves out, among them a row's `providerName` and
+ * `providerIcon` and the result's `providerPresentations`, `utilityModel` and
+ * `refreshFailures`;
+ * 2026.11.5 had added the optional `family` on a model row, the developer lineage the catalogue
  * declares, which the CLI drops and which this answer carries on its anthropic
  * rows; 2026.11.3 had added the ready outcome's optional
  * `unlistedConfiguredModelIds`, which this answer still carries). Its rows are
@@ -20,7 +23,13 @@
  * only restructured (the table printer moved into it, `modelKey` into another
  * bundle file): the request, the row mapping, `modelKey`, the warning sentences
  * and the JSON shape read the same in both packages, so the sides below are the
- * 2026.11.3 ones, kept. CHECKED LIVE against 2026.11.5 on a lab board: for the
+ * 2026.11.3 ones, kept. 2026.11.12 changed only the stderr: the not-ready
+ * sentences joined the catalog warnings, so every line comes in the order of
+ * `providerOutcomes` with the refresh warning last, and both now point at
+ * `openclaw models list --refresh`. CHECKED against the published 2026.11.12
+ * package by evaluating its own stderr loop and `--json` printer over
+ * `GATEWAY_ANSWER` (both orders of the outcomes): the stdout is `CLI_STDOUT`
+ * unchanged and the stderr is the two lists below. CHECKED LIVE against 2026.11.5 on a lab board: for the
  * anthropic, openai and deepseek providers, `openclaw models list --provider
  * <p> --all --json` printed exactly what `cliJsonFromModelsList` makes of the
  * running gateway's own `models.list` answer (10, 16 and 4 rows, the provider
@@ -188,15 +197,15 @@ export const CLI_STDOUT = {
 };
 
 export const CLI_STDERR = [
+  "Model discovery is unavailable for litellm. Run openclaw models list --refresh; if it still fails, check the provider in Models in the Control UI.",
+  "Model discovery authentication was rejected for openai (profile openai:default). Open Models in the Control UI to check sign-in and catalog access, then run openclaw models list --refresh.",
   "Configured model \"anthropic/claude-opus-4-7\" is not present in the provider's last successful server catalog (profile anthropic:default). Pull or download it on that server, or fix the configured model name; then run openclaw models list --refresh. The model remains selectable.",
-  "Model discovery could not refresh all providers. Showing the available published model list.",
-  "Model discovery is unavailable for litellm. Retry with --refresh; if it still fails, check the provider in Models in the Control UI.",
-  "Model discovery authentication was rejected for openai (profile openai:default). Open Models in the Control UI to check sign-in and catalog access, then retry with --refresh."
+  "Model discovery could not refresh all providers. Showing the available published model list."
 ];
 
 export const CLI_STDERR_OUTCOMES_REVERSED = [
   "Configured model \"anthropic/claude-opus-4-7\" is not present in the provider's last successful server catalog (profile anthropic:default). Pull or download it on that server, or fix the configured model name; then run openclaw models list --refresh. The model remains selectable.",
-  "Model discovery could not refresh all providers. Showing the available published model list.",
-  "Model discovery authentication was rejected for openai (profile openai:default). Open Models in the Control UI to check sign-in and catalog access, then retry with --refresh.",
-  "Model discovery is unavailable for litellm. Retry with --refresh; if it still fails, check the provider in Models in the Control UI."
+  "Model discovery authentication was rejected for openai (profile openai:default). Open Models in the Control UI to check sign-in and catalog access, then run openclaw models list --refresh.",
+  "Model discovery is unavailable for litellm. Run openclaw models list --refresh; if it still fails, check the provider in Models in the Control UI.",
+  "Model discovery could not refresh all providers. Showing the available published model list."
 ];

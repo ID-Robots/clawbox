@@ -16,7 +16,7 @@ const GATEWAY_URL = process.env.GATEWAY_URL || "http://127.0.0.1:18789";
 // shared by connect-src (fetch probes) and img-src (the handoff overlays'
 // <img> probes) so the two CSP directives can't drift apart.
 const LOCAL_LAN_SOURCES = "http://*.local http://*.local:* https://*.local https://*.local:*";
-// The build's own version, "v4.4.0": package.json's number with the "v" that
+// The build's own version, "v4.4.1": package.json's number with the "v" that
 // `readClawboxVersion` (updater.ts) puts on it for /setup-api/update/versions.
 // About falls back to this until that route answers, so the two must never
 // name different releases. It used to be `git describe --tags`, which names
@@ -256,7 +256,10 @@ const nextConfig: NextConfig = {
       // (fetch is CORS-blocked cross-origin), and without it the browser
       // CSP-blocks the probe before it leaves the page — the
       // auto-redirect never fires and users must follow the manual URL.
-      `img-src 'self' data: blob: ${LOCAL_LAN_SOURCES}`,
+      // https://i.ytimg.com: the thumbnail of a YouTube card in the chat
+      // (`[embed url=… /]`, src/lib/chat-markdown.tsx) — that one host only.
+      // Its player frame is already covered by frame-src's https: below.
+      `img-src 'self' data: blob: ${LOCAL_LAN_SOURCES} https://i.ytimg.com`,
       "font-src 'self'",
       // media-src is not inherited from img-src: without it media
       // falls back to default-src 'self', and a blob: <audio> — the

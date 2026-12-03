@@ -102,6 +102,8 @@ print(m.get(\"manifest_version\"), len(m.get(\"web_accessible_resources\") or []
   args=$(ps -eo args | grep -m1 -- "--remote-debugging-port=1880[0]")
   bin=$(printf "%s" "$args" | cut -d" " -f1)
   printf "browserbin=%s\n" "$(basename "${bin:-none}")"
+  # Branded Chrome by what it says it is, not by its file name (launch-browser.sh).
+  printf "browserver=%s\n" "$("${bin:-false}" --version 2>/dev/null | tr " " "_")"
   printf "browserext=%s\n" "$(printf "%s" "$args" | grep -o -- "--load-extension=[^ ]*" | head -n1 | cut -d= -f2)"
   # The worker must be the one of the vault extension: the id of an unpacked
   # extension is the SHA-256 of its absolute folder path, 32 hex digits as a-p.
@@ -145,10 +147,15 @@ EXT_DIR=/home/clawbox/.clawbox-vault/extension
 case "$(f browserbin)" in
   none | '')
     skip "the box's browser is not running, so the loaded extension could not be confirmed" ;;
-  google-chrome*)
-    skip "the box's browser is branded Google Chrome ($(f browserbin)), which ignores --load-extension: the vault's extension needs Chromium or Chrome for Testing" ;;
   *)
-    if [ "$(f browserext)" = "$EXT_DIR" ] && [ "$(f browsersw)" = True ]; then
+    case "$(f browserver)" in
+      *for_Testing*) branded=0 ;;
+      Google_Chrome_[0-9]*) branded=1 ;;
+      *) branded=0 ;;
+    esac
+    if [ "$branded" = 1 ]; then
+      skip "the box's browser is branded Google Chrome ($(f browserbin)), which ignores --load-extension: the vault's extension is loaded there once by hand"
+    elif [ "$(f browserext)" = "$EXT_DIR" ] && [ "$(f browsersw)" = True ]; then
       ok "the box's browser ($(f browserbin)) runs with --load-extension=$EXT_DIR and the vault extension's worker ($(f extid | cut -c1-8)…) is alive in it"
     else
       not_ok "the box's browser ($(f browserbin)) has load-extension=$(f browserext) and vault extension worker=$(f browsersw) (id $(f extid))"

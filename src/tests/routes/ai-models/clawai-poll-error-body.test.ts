@@ -77,7 +77,7 @@ async function finalise() {
     { status: 200 },
   )));
   const { POST } = await import("@/app/setup-api/ai-models/clawai/poll/route");
-  await POST();
+  await POST(new Request("http://localhost/", { method: "POST" }));
   // The finalise runs off the request lifecycle, as the box's sign-in task:
   // wait for the ending it writes onto the session.
   await vi.waitFor(() => expect(mockWriteSession.mock.calls.some(([session]) => {
@@ -194,7 +194,10 @@ describe("the device-code finaliser never stores a raw response body", () => {
 
   it.each([
     [409, "ClawBox AI could not replace an older sign-in stored in its credential slot (deepseek:default)."],
-    [500, "Failed to configure AI model. Please check your credentials and try again."],
+    // What the configure route now answers an unexpected failure of this very
+    // save (TASK-2971): relayed whole, its support reference included.
+    [500, "This box could not save the ClawBox AI sign-in. Your ClawBox AI account and token are fine."
+      + " Try again; if it keeps failing, contact support with reference CLAWAI-SAVE-Error-EACCES."],
   ])("ends a %i configure as an error at once — the next poll says it, not configuring", async (status, sentence) => {
     // A refused configure must not leave the session to the configuring
     // window's 3-minute timeout: the owner would watch progress for nothing.
@@ -210,7 +213,7 @@ describe("the device-code finaliser never stores a raw response body", () => {
     const stored = mockWriteSession.mock.calls.at(-1)?.[0];
     mockReadSession.mockResolvedValue(stored as never);
     const { POST } = await import("@/app/setup-api/ai-models/clawai/poll/route");
-    const next = await POST();
+    const next = await POST(new Request("http://localhost/", { method: "POST" }));
     expect(await next.json()).toEqual({ status: "error", error: sentence });
   });
 

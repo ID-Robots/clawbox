@@ -55,6 +55,10 @@ import { coreVersionAtLeast, installedOpenclawCoreVersion } from "@/lib/openclaw
 //     no such job until the owner creates one: the panel does not invent it).
 //     Switching it needs no gateway restart: the job change is live.
 //
+//   OpenClaw 2026.11.10 — Skill Workshop is a bundled plugin: the mode is
+//     plugins.entries.skill-workshop.config.autonomous.mode (Doctor moves
+//     `skills.workshop` there; the old key is refused), see skillLearningKey.
+//
 //   Hermes 0.20.5 (read off the installed package on the box)
 //     auxiliary.background_review.enabled   "Master switch for automatic
 //       post-turn memory/skill review forks" — the one fork that captures BOTH
@@ -160,6 +164,25 @@ type HeartbeatKeeping = "job" | "key" | "unknown";
 async function heartbeatKeeping(): Promise<HeartbeatKeeping> {
   const retired = coreVersionAtLeast(await installedOpenclawCoreVersion(), 2026, 11, 5);
   return retired === null ? "unknown" : retired ? "job" : "key";
+}
+
+/**
+ * Where the self-learning mode lives on the installed core. OpenClaw 2026.11.10
+ * made Skill Workshop a bundled plugin and moved `skills.workshop` into its
+ * config: `skills` has no `workshop` key there (a config that still holds one
+ * is invalid until `openclaw doctor --fix` has moved it), so `config set` of the
+ * old path is refused. Same values (`off` | `auto`). An older core keeps the old
+ * key. One whose version cannot be read keeps it too, unless the config already
+ * holds the plugin's key, which only a core that moved it writes: reading the
+ * absent old key there would show the core's default, ON, over the owner's OFF.
+ */
+const SKILL_WORKSHOP_PLUGIN_MODE = "plugins.entries.skill-workshop.config.autonomous.mode";
+
+async function skillLearningKey(readConfig: () => Promise<unknown>): Promise<string> {
+  const moved = coreVersionAtLeast(await installedOpenclawCoreVersion(), 2026, 11, 10);
+  if (moved === true) return SKILL_WORKSHOP_PLUGIN_MODE;
+  if (moved === null && valueAt(await readConfig(), SKILL_WORKSHOP_PLUGIN_MODE) !== undefined) return SKILL_WORKSHOP_PLUGIN_MODE;
+  return OPENCLAW_KEYS.skillLearning;
 }
 
 /** One automation job the check-ins switch drives. */
@@ -272,7 +295,8 @@ async function readOpenclawJobs(): Promise<BackgroundJobsStatus> {
   const config = await readConfigStrict();
   const every = valueAt(config, OPENCLAW_KEYS.checkIns);
   const dreaming = valueAt(config, OPENCLAW_KEYS.memoryReview);
-  const mode = valueAt(config, OPENCLAW_KEYS.skillLearning);
+  const skillKey = await skillLearningKey(async () => config);
+  const mode = valueAt(config, skillKey);
   // A core that retired the heartbeat key is asked about the job instead. When
   // that cannot be done (the gateway does not answer, or the core's version is
   // not readable) the check-ins row alone is a guess, and says so: the other
@@ -317,7 +341,7 @@ async function readOpenclawJobs(): Promise<BackgroundJobsStatus> {
         id: "skillLearning",
         enabled: typeof mode === "string" ? mode.trim().toLowerCase() !== "off" : true,
         supported: true,
-        key: OPENCLAW_KEYS.skillLearning,
+        key: skillKey,
       },
     ],
   };
@@ -385,7 +409,7 @@ export class BackgroundJobError extends Error {
  * 1 with "Config path not found" otherwise, and that is not a failure.
  */
 async function writeOpenclawJob(id: BackgroundJobId, enabled: boolean): Promise<void> {
-  const key = OPENCLAW_KEYS[id];
+  const key = id === "skillLearning" ? await skillLearningKey(readConfigStrict) : OPENCLAW_KEYS[id];
   const keeping = id === "checkIns" ? await heartbeatKeeping() : "key";
   if (keeping !== "key") {
     // The job, not a key (see the header). A core whose version cannot be read

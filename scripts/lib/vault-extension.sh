@@ -6,7 +6,7 @@
 # pairing secret beside it, so the browser the assistant drives fills and saves
 # logins with nothing to install and no pairing code to type.
 #
-# Sourced, never run: it defines one function and does nothing by itself.
+# Sourced, never run: it defines functions and does nothing by itself.
 
 # The folder to load, on stdout, or nothing when there is none to load.
 #
@@ -64,11 +64,24 @@ vault_extension_wait() {
 #
 # The path is fixed, so the extension keeps its id, and with it its pairing,
 # from one start to the next. Branded Google Chrome ignores --load-extension
-# since 137 unless the feature that removed it is switched off, which is what
-# the second flag is for; Chromium and Chrome for Testing need only the first.
+# since 137; the second flag was meant to switch that removal off, but Chrome
+# 158 ignores the folder with it too (measured), so launch-browser.sh passes
+# neither to branded Chrome and the owner loads the folder by hand there.
+# Chromium and Chrome for Testing need only the first.
 vault_extension_flags() {
   local dir
   dir="$(vault_extension_dir)"
   [ -n "$dir" ] || return 0
   printf '%s\n' "--load-extension=$dir" "--disable-features=DisableLoadExtensionCommandLineSwitch"
+}
+
+# The id the browser gives the folder as an unpacked extension — loaded with
+# --load-extension or once by hand ("Load unpacked") alike: the SHA-256 of its
+# real absolute path, the first 32 hex digits spelled a-p (Chrome 158 answered
+# the same id). Used to pin its icon to the toolbar. Nothing without python3.
+vault_extension_id() {
+  command -v python3 >/dev/null 2>&1 || return 0
+  python3 -c 'import hashlib, os, sys
+h = hashlib.sha256(os.path.realpath(sys.argv[1]).encode()).hexdigest()[:32]
+print("".join(chr(97 + int(c, 16)) for c in h))' "$1"
 }

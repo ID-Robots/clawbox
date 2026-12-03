@@ -1215,8 +1215,10 @@ describe("gateway-pre-start puts the rule where the harness loads it", () => {
     // the failure whole-line matching was introduced to prevent, not cause.
     const existing = "# AGENTS\r\n\r\n## ClawBox integration\r\n\r\nSee `CLAWBOX.md`.\r\n"
       + "## System actions on this ClawBox\r\n\r\nMine.\r\n"
+      + "## OpenClaw updates on this ClawBox\r\n\r\nMine.\r\n"
       + "## Voice notes on this ClawBox\r\n\r\nMine too.\r\n"
-      + "## Thinking level on this ClawBox\r\n\r\nMine as well.\r\n";
+      + "## Thinking level on this ClawBox\r\n\r\nMine as well.\r\n"
+      + "## Questions for the owner on this ClawBox\r\n\r\nMine as well.\r\n";
     writeFileSync(agents, existing);
 
     const { stdout } = run();
@@ -1358,8 +1360,10 @@ describe("gateway-pre-start tells the agent how speech-to-text is turned on", ()
   it("leaves an owner's own voice-notes section alone", () => {
     const existing = "# AGENTS\n\n## ClawBox integration\n\nSee `CLAWBOX.md`.\n\n"
       + "## System actions on this ClawBox\n\nMine.\n\n"
+      + "## OpenClaw updates on this ClawBox\n\nMine.\n\n"
       + `${VOICE_RULE}\n\nAnswer voice notes in Bulgarian.\n\n`
-      + "## Thinking level on this ClawBox\n\nMine.\n";
+      + "## Thinking level on this ClawBox\n\nMine.\n\n"
+      + "## Questions for the owner on this ClawBox\n\nMine.\n";
     writeFileSync(agents, existing);
 
     const { stdout } = run();
@@ -1432,14 +1436,75 @@ describe("gateway-pre-start tells the agent where its thinking level is", () => 
   it("leaves an owner's own thinking-level section alone", () => {
     const existing = "# AGENTS\n\n## ClawBox integration\n\nSee `CLAWBOX.md`.\n\n"
       + "## System actions on this ClawBox\n\nMine.\n\n"
+      + "## OpenClaw updates on this ClawBox\n\nMine.\n\n"
       + "## Voice notes on this ClawBox\n\nMine too.\n\n"
-      + `${THINKING_RULE}\n\nAlways think at High.\n`;
+      + `${THINKING_RULE}\n\nAlways think at High.\n\n`
+      + "## Questions for the owner on this ClawBox\n\nMine.\n";
     writeFileSync(agents, existing);
 
     const { stdout } = run();
 
     expect(stdout).not.toMatch(/Appended/);
     expect(readFileSync(agents, "utf-8")).toBe(existing);
+  });
+});
+
+/**
+ * The owner's decisions go on the question card (TASK-2937).
+ *
+ * The ClawBox chat renders OpenClaw's `ask_user` as a card, but nothing told
+ * the agent to use it, so it asked in prose. The rule sends real choices to
+ * the card, and keeps the card rare.
+ */
+describe("gateway-pre-start tells the agent to ask the owner's decisions on the question card", () => {
+  const QUESTIONS_RULE = "## Questions for the owner on this ClawBox";
+  let agents: string;
+
+  beforeEach(() => {
+    agents = path.join(workspace, "AGENTS.md");
+    writeFileSync(guide, readFileSync(TEMPLATE, "utf-8"));
+  });
+
+  it("appends the owner-questions rule to an AGENTS.md that already carries the other sections", () => {
+    const existing = "# AGENTS\n\n## ClawBox integration\n\nSee `CLAWBOX.md`.\n\n"
+      + "## System actions on this ClawBox\n\nMine.\n\n"
+      + "## OpenClaw updates on this ClawBox\n\nMine.\n\n"
+      + "## Voice notes on this ClawBox\n\nMine.\n\n"
+      + "## Thinking level on this ClawBox\n\nMine.\n";
+    writeFileSync(agents, existing);
+
+    const { stdout } = run();
+
+    expect(stdout).toContain("Appended the owner-questions rule to AGENTS.md");
+    expect(stdout).not.toContain("Appended the thinking-level rule");
+    const after = readFileSync(agents, "utf-8");
+    expect(after.startsWith(existing)).toBe(true);
+    const rule = after.slice(existing.length);
+    expect(rule.match(/^## Questions for the owner on this ClawBox$/gm)).toHaveLength(1);
+    // The card, and its shape.
+    expect(rule).toMatch(/call `ask_user` \(find it with `tool_search` if it is not among your tools\) instead of asking in prose/);
+    expect(rule).toMatch(/ONE call with 1-3 short questions/);
+    expect(rule).toMatch(/2-4 options/);
+    expect(rule).toMatch(/" \(Recommended\)"/);
+    expect(rule).toMatch(/one-line description/);
+    // Sparingly.
+    expect(rule).toMatch(/Never ask what you can find out or decide yourself/);
+    expect(rule).toMatch(/never two cards in a row/);
+    expect(rule).toMatch(/plain question or task gets a plain answer/);
+    // A deferred tool is found first; only a box without it asks in prose.
+    expect(rule).toMatch(/Only if `tool_search` cannot find `ask_user` either, ask in one short message/);
+  });
+
+  it("appends it once, however many times the gateway starts", () => {
+    writeFileSync(agents, "# AGENTS\n");
+
+    run();
+    const afterFirst = readFileSync(agents, "utf-8");
+    const second = run();
+
+    expect(second.stdout).not.toContain("Appended the owner-questions rule");
+    expect(readFileSync(agents, "utf-8")).toBe(afterFirst);
+    expect(afterFirst.split(QUESTIONS_RULE)).toHaveLength(2);
   });
 });
 
@@ -1515,5 +1580,79 @@ describe("the heartbeat's copy of the AGENTS.md sections", () => {
     const journal = stdout.split("\n").map((line) => line.trim()).filter((line) => line.endsWith("to AGENTS.md"));
     expect(journal).toEqual(CLAWBOX_AGENTS_SECTIONS.map((s) => s.appendedLine));
     expect(added).toBe(CLAWBOX_AGENTS_SECTIONS.map((s) => s.payload).join(""));
+  });
+});
+
+/**
+ * Who updates OpenClaw (TASK-2902).
+ *
+ * Told "update OpenClaw", the assistant took the core's own updater (the
+ * gateway tool's `update.run`); on a pinned box with a large session store it
+ * stalled in phase "validating", rewriting the state database in a loop, until
+ * it was stopped by hand, and its "failed: abandoned" record outlived
+ * ClawBox's own move of the core. The pinned core has no setting that denies
+ * that one action alone, so the rule is the instruction, and it goes in
+ * AGENTS.md under a marker of its own: every box in the field already carries
+ * the system-actions section, so text added there would reach no one.
+ */
+describe("gateway-pre-start tells the agent that OpenClaw is updated through System Update", () => {
+  const UPDATE_RULE = "## OpenClaw updates on this ClawBox";
+  let agents: string;
+
+  beforeEach(() => {
+    agents = path.join(workspace, "AGENTS.md");
+    writeFileSync(guide, readFileSync(TEMPLATE, "utf-8"));
+  });
+
+  it("appends the rule to a field box's AGENTS.md that already carries the system-actions section", () => {
+    const existing = "# AGENTS\n\n## ClawBox integration\n\nSee `CLAWBOX.md`.\n\n"
+      + "## System actions on this ClawBox\n\nMine.\n\n"
+      + "## Voice notes on this ClawBox\n\nMine too.\n\n"
+      + "## Thinking level on this ClawBox\n\nMine as well.\n";
+    writeFileSync(agents, existing);
+
+    const { stdout } = run();
+
+    expect(stdout).toContain("Appended the OpenClaw-updates rule to AGENTS.md");
+    expect(stdout).not.toContain("Appended the system-actions rule");
+    const after = readFileSync(agents, "utf-8");
+    expect(after.startsWith(existing)).toBe(true);
+    const rule = after.slice(existing.length);
+    expect(rule.match(/^## OpenClaw updates on this ClawBox$/gm)).toHaveLength(1);
+    // The one way, in the words the desktop uses, ClawBox's own confirmable
+    // update tools beside it, and the two it must not take.
+    expect(rule).toMatch(/only by a ClawBox update/);
+    expect(rule).toMatch(/Settings -> System Update/);
+    expect(rule).toMatch(/`update_check` and then `update_run` when the owner asks you/);
+    expect(rule).toMatch(/not the gateway tool's `update\.run`/);
+    expect(rule).toMatch(/not `openclaw update` in a shell/);
+    expect(rule).toMatch(/not even when the owner asks you to update OpenClaw/);
+    // What the leftover record is, so the agent does not try to "fix" it.
+    expect(rule).toContain("\"OpenClaw update failed: abandoned\"");
+    expect(rule).toMatch(/the box is fine/);
+    expect(rule).toMatch(/do not try to repair it from a chat turn/);
+  });
+
+  it("appends it once, however many times the gateway starts", () => {
+    writeFileSync(agents, "# AGENTS\n");
+
+    run();
+    const afterFirst = readFileSync(agents, "utf-8");
+    const second = run();
+
+    expect(second.stdout).not.toContain("Appended the OpenClaw-updates rule");
+    expect(readFileSync(agents, "utf-8")).toBe(afterFirst);
+    expect(afterFirst.split(UPDATE_RULE)).toHaveLength(2);
+  });
+
+  it("writes the same bytes as the heartbeat's copy of the sections", () => {
+    const section = CLAWBOX_AGENTS_SECTIONS.find((s) => s.heading === UPDATE_RULE);
+    expect(section, "the heartbeat's copy has no OpenClaw-updates section").toBeDefined();
+    writeFileSync(agents, "# AGENTS\n");
+
+    run();
+
+    expect(readFileSync(agents, "utf-8")).toContain(section?.payload ?? "(none)");
+    expect(section?.appendedLine).toBe("Appended the OpenClaw-updates rule to AGENTS.md");
   });
 });

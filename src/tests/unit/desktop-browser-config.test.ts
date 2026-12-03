@@ -26,6 +26,7 @@ import {
   readDesktopBrowserConfig,
   resolveDesktopBrowserConfig,
 } from "@/lib/desktop-browser-config";
+import { launchEnvWithChoice } from "@/lib/browser-setup";
 
 // Runs bash: vitest's 5 s default is not enough on a loaded runner.
 vi.setConfig({ testTimeout: 30_000 });
@@ -289,6 +290,23 @@ describe.runIf(process.platform === "linux")("scripts/launch-browser.sh agrees w
     { name: "isolated spelled as a word", file: "CLAWBOX_BROWSER_AGENT_ISOLATED='Yes'\n" },
     { name: "isolated switched off by the environment", file: "CLAWBOX_BROWSER_AGENT_ISOLATED=1\n", env: { CLAWBOX_BROWSER_AGENT_ISOLATED: "0" } },
     { name: "an unusable isolated value", file: "CLAWBOX_BROWSER_AGENT_ISOLATED=maybe\n" },
+    // What Settings → Browser writes (src/lib/browser-setup.ts), read back by both.
+    {
+      name: "Settings' pick of Google Chrome on the owner's profile and its live port",
+      file: launchEnvWithChoice("", {
+        CLAWBOX_BROWSER_EXECUTABLE: "/opt/google/chrome/chrome",
+        CLAWBOX_BROWSER_PROFILE_DIR: "/home/clawbox/.config/google-chrome",
+        CLAWBOX_BROWSER_CDP_PORT: "9222",
+      }, "https://example.com/?q=1"),
+    },
+    {
+      name: "Settings' pick of the defaults over a hand-written file",
+      file: launchEnvWithChoice("CLAWBOX_BROWSER_EXECUTABLE=/usr/bin/x\nCLAWBOX_BROWSER_PROFILE_DIR=~/.config/x\nCLAWBOX_BROWSER_CDP_PORT=9333\n", {
+        CLAWBOX_BROWSER_EXECUTABLE: null,
+        CLAWBOX_BROWSER_PROFILE_DIR: null,
+        CLAWBOX_BROWSER_CDP_PORT: null,
+      }, "about:blank"),
+    },
   ];
 
   it.each(cases)("$name", async ({ file, env }) => {

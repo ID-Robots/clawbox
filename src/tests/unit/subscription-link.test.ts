@@ -40,6 +40,7 @@ import {
   refreshSubscriptionLink,
   unlinkSubscription,
 } from "@/lib/subscription-link";
+import { FREE_PLAN_NOT_ACTIVATED_TEXT } from "@/lib/max-subscription";
 
 // Placeholders in the portal's format — never a real credential.
 const TOKEN = "claw_0123456789abcdef0123456789abcdef";
@@ -144,6 +145,25 @@ describe("linkSubscription", () => {
     fetchMock.mockResolvedValue(deviceInfo({ error: { code: "invalid_token" } }, 401));
     const outcome = await linkSubscription(TOKEN);
     expect(outcome).toMatchObject({ ok: false, code: "token_rejected" });
+    expect(store.size).toBe(0);
+  });
+
+  it("says a Free account needs a verified card when the portal refuses it at the lookup, and writes nothing", async () => {
+    for (const status of [402, 403]) {
+      _resetSubscriptionLinkForTests();
+      fetchMock.mockResolvedValue(deviceInfo({ valid: false, error: "Free plan not activated: add a card in the portal", code: "free_plan_not_activated" }, status));
+      expect(await linkSubscription(TOKEN)).toEqual({ ok: false, code: "free_plan_not_activated", message: FREE_PLAN_NOT_ACTIVATED_TEXT });
+      expect(store.size).toBe(0);
+    }
+  });
+
+  it("answers an oversized 402 refusal that is still streaming instead of hanging on it", async () => {
+    const head = JSON.stringify({ valid: false, error: "Free plan not activated: add a card in the portal", code: "free_plan_not_activated", pad: "x".repeat(8_192) });
+    // Past the 4096-character read and never closed, like a slow far side.
+    const body = new ReadableStream<Uint8Array>({ start: (c) => c.enqueue(new TextEncoder().encode(head)) });
+    fetchMock.mockResolvedValue(new Response(body, { status: 402 }));
+    const hung = new Promise((resolve) => setTimeout(() => resolve("hung"), 2_000));
+    expect(await Promise.race([linkSubscription(TOKEN), hung])).toEqual({ ok: false, code: "free_plan_not_activated", message: FREE_PLAN_NOT_ACTIVATED_TEXT });
     expect(store.size).toBe(0);
   });
 

@@ -282,13 +282,93 @@ jobs:
             } >> "$GITHUB_STEP_SUMMARY"
           fi
 
+  # The update tests (92, 93) hand the box's own updater and `nano-ci rebuild`
+  # a branch, and both take its head as it is when they run: a push to the
+  # branch mid-suite (beta took a merge during a nightly) moved the board off
+  # the commit under test. This job makes a branch at that commit for the run
+  # (lib.sh pin_test_branch takes it as NANO_PIN_BRANCH) — here, on GitHub's
+  # runners, so that the board job, on the lab host, never holds a token that
+  # can write. `unpin` deletes it after the board job. Same gate and fork
+  # fence as the board job. It never fails the run: with no branch the update
+  # tests follow the branch under test, as before, and say so.
+  pin:
+    name: Pin the commit for the update tests
+    needs: plan
+    if: >-
+      needs.plan.outputs.hardware == 'true' &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event_name == 'push' && github.repository == 'ID-Robots/clawbox') ||
+       (github.event_name == 'pull_request' &&
+        github.event.pull_request.head.repo.full_name == github.repository))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    defaults:
+      run:
+        shell: bash
+    outputs:
+      branch: ${{ steps.pin.outputs.branch }}
+    steps:
+      # The commit the board job resolves: a PR's head, a push's commit, or
+      # for a dispatch the head of the branch (else the tag, else the one
+      # branch whose head starts with the SHA) — only ever the tip of a branch
+      # or tag of this repository, never a fork's commit served by SHA.
+      - name: Make the pin branch
+        id: pin
+        env:
+          EVENT: ${{ github.event_name }}
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          REPO_URL: ${{ github.server_url }}/${{ github.repository }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PUSH_SHA: ${{ github.sha }}
+          INPUT_REF: ${{ inputs.ref }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+          GIT_TERMINAL_PROMPT: "0"
+        run: |
+          sha=""
+          if [ "$EVENT" = pull_request ]; then
+            sha=$PR_HEAD_SHA
+          elif [ "$EVENT" = push ]; then
+            sha=$PUSH_SHA
+          elif [[ $INPUT_REF =~ ^[A-Za-z0-9._/-]+$ ]]; then
+            refs=$(timeout 120 git ls-remote --heads --tags "$REPO_URL") || refs=""
+            name=$INPUT_REF
+            h="refs/heads/$name"
+            t="refs/tags/$name"
+            case "$INPUT_REF" in
+              refs/heads/*) name=${INPUT_REF#refs/heads/} h="refs/heads/$name" t="" ;;
+              refs/tags/*) name=${INPUT_REF#refs/tags/} h="" t="refs/tags/$name" ;;
+            esac
+            sha=$(awk -v h="$h" -v t="$t" 'h != "" && $2 == h { b = $1 } t != "" && $2 == (t "^{}") { p = $1 } t != "" && $2 == t { l = $1 } END { print (b != "" ? b : p != "" ? p : l) }' <<<"$refs")
+            if [ -z "$sha" ] && [ "$name" = "$INPUT_REF" ] && [[ ${name,,} =~ ^[0-9a-f]{7,40}$ ]]; then
+              sha=$(awk -v p="${name,,}" 'index($2, "refs/heads/") == 1 && index($1, p) == 1 { print $1 }' <<<"$refs" | sort -u)
+            fi
+          fi
+          if ! [[ $sha =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::warning title=No pin branch::could not tell the commit under test; the update tests follow the branch under test"
+            exit 0
+          fi
+          branch="nano-tests/pin-${sha:0:12}-gh${RUN_ID}-${RUN_ATTEMPT}"
+          if gh api -X POST "repos/$REPO/git/refs" -f ref="refs/heads/$branch" -f sha="$sha" >/dev/null; then
+            echo "branch=$branch" >> "$GITHUB_OUTPUT"
+            echo "Made $branch at ${sha:0:12}"
+          else
+            echo "::warning title=No pin branch::could not make $branch; the update tests follow the branch under test, which may move on during the run"
+          fi
+
   nano-hardware-tests:
     name: On-device tests (nano-lab)
-    needs: plan
+    needs: [plan, pin]
     # `plan` carries the gate and the docs-only verdict. The fork fence is
     # repeated here so the job that runs on the lab host never rests on another
     # job's `if:` alone (and the runner hook on the lab host is under both).
+    # `pin` is no gate: whatever its result, the board job runs (without a
+    # pin branch the update tests follow the branch, and say so).
     if: >-
+      !cancelled() && needs.plan.result == 'success' &&
       needs.plan.outputs.hardware == 'true' &&
       (github.event_name == 'workflow_dispatch' ||
        (github.event_name == 'push' && github.repository == 'ID-Robots/clawbox') ||
@@ -792,6 +872,9 @@ jobs:
           NANO_RUN_ID: gh${{ github.run_id }}-${{ github.run_attempt }}
           # The update tests hand it to the box's own updater.
           NANO_BRANCH: ${{ steps.ref.outputs.branch }}
+          # The update tests' branch at NANO_SHA, made by `pin` (lib.sh
+          # pin_test_branch); empty when `pin` could not make it.
+          NANO_PIN_BRANCH: ${{ needs.pin.outputs.branch }}
           # Change-based selection (`plan`): `all`, or the tests to run; the
           # rest are reported as skips.
           NANO_TESTS_SELECT: ${{ needs.plan.outputs.tests || 'all' }}
@@ -939,6 +1022,51 @@ jobs:
   # comment the other workflows here edit in place (marker
   # <!-- clawbox-ci-summary -->) — one comment per PR, rewritten on every run,
   # never a new one per push.
+  # Deletes `pin`'s branch once the board job is over, however it ended.
+  unpin:
+    name: Delete the pin branch
+    needs: [pin, nano-hardware-tests]
+    if: always() && needs.pin.outputs.branch != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Delete the pin branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          BRANCH: ${{ needs.pin.outputs.branch }}
+        run: |
+          err="$RUNNER_TEMP/delete.err"
+          if gh api -X DELETE "repos/$REPO/git/refs/heads/$BRANCH" 2>"$err"; then
+            echo "Deleted $BRANCH"
+            exit 0
+          fi
+          if grep -q 'HTTP 404' "$err"; then
+            echo "$BRANCH is already gone"
+            exit 0
+          fi
+          # 422 does not prove the ref is absent (validation errors and abuse
+          # protection use it too): accept it only when a read answers 404.
+          # Any other read outcome (403, 5xx, network) fails cleanup.
+          if grep -q 'HTTP 422' "$err"; then
+            rerr="$RUNNER_TEMP/read.err"
+            if gh api "repos/$REPO/git/refs/heads/$BRANCH" >/dev/null 2>"$rerr"; then
+              echo "$BRANCH still exists"
+            elif grep -q 'HTTP 404' "$rerr"; then
+              echo "$BRANCH is already gone"
+              exit 0
+            else
+              cat "$rerr"
+            fi
+          fi
+          cat "$err"
+          exit 1
+
   comment:
     name: PR comment
     needs: [plan, nano-hardware-tests]
