@@ -626,15 +626,14 @@ export function providerCredentialLane(
       if (!lanes.has(profile.profileId)) lanes.set(profile.profileId, laneOfType(profile.type));
     }
   }
+  // An UNREADABLE store is not a store without an order, nor one without
+  // profiles. The truth exists in a file this reader could not open: it can
+  // hold a sign-in the config never lists, and its order can outrank the
+  // config's. Guessing from the config here, even from a single profile,
+  // would be exactly the confident wrong answer this field exists to prevent.
+  if (stored.kind === "unreadable") return undefined;
   if (lanes.size === 0) return undefined;
   if (lanes.size === 1) return [...lanes.values()][0];
-
-  // An UNREADABLE store is not a store without an order. The truth exists in a
-  // file this reader could not open, and the config's order can be stale
-  // against it — guessing from the config here would be exactly the confident
-  // wrong answer this field exists to prevent. One unaffected case above:
-  // a single profile is the whole answer whatever the order says.
-  if (stored.kind === "unreadable") return undefined;
 
   const configuredOrder = config.auth?.order?.[provider];
   const order = (stored.kind === "present" ? stored.order : null)

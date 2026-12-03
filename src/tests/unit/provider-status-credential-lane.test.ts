@@ -148,11 +148,13 @@ describe("providerCredentialLane", () => {
     ).toBeUndefined();
   });
 
-  it("still names the lane of a single profile when the store is unreadable", () => {
+  it("says nothing for a single config profile when the store is unreadable", () => {
+    // The store may hold a sign-in the config never lists (`models auth login`)
+    // and core may try it first: one config profile is not the whole answer.
     readGatewayProviderAuth.mockReturnValue({ kind: "unreadable", cause: "EACCES" });
     expect(
       providerCredentialLane({ auth: { profiles: { "openai:manual": { provider: "openai", mode: "api_key" } } } }, "openai"),
-    ).toBe("api-key");
+    ).toBeUndefined();
   });
 
   it("never claims a lane for a provider the browser has not filed under openai", () => {
