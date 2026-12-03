@@ -294,6 +294,33 @@ describe("pieces", () => {
     expect(fs.readFileSync(raw)).toEqual(Buffer.concat([WEBM, MORE]));
   });
 
+  it("cuts bytes it never recorded as taken before the next append, and takes nothing while it cannot", async () => {
+    const { id } = await open();
+    await piece(id, 0, WEBM);
+    const raw = path.join(uploads, id, "raw.webm");
+    // The metadata AND the cut fail: the piece's bytes stay in the file.
+    vi.spyOn(fs, "renameSync").mockImplementationOnce(() => {
+      throw Object.assign(new Error("EIO: i/o error"), { code: "EIO" });
+    });
+    const cut = vi.spyOn(fs, "ftruncateSync").mockImplementationOnce(() => {
+      throw Object.assign(new Error("EIO: i/o error"), { code: "EIO" });
+    });
+    expect((await piece(id, 1, MORE)).status).toBe(500);
+    expect(fs.statSync(raw).size).toBe(WEBM.byteLength + MORE.byteLength);
+    expect(meta(id)).toMatchObject({ nextSeq: 1, bytes: WEBM.byteLength });
+    // A retry that cannot cut them first is refused, not appended after them.
+    cut.mockImplementationOnce(() => {
+      throw Object.assign(new Error("EIO: i/o error"), { code: "EIO" });
+    });
+    expect((await piece(id, 1, MORE)).status).toBe(500);
+    expect(fs.statSync(raw).size).toBe(WEBM.byteLength + MORE.byteLength);
+    expect(meta(id)).toMatchObject({ nextSeq: 1, bytes: WEBM.byteLength });
+    // As after a process stopped between the write and the metadata.
+    fs.appendFileSync(raw, MORE);
+    expect(await (await piece(id, 1, MORE)).json()).toEqual({ ok: true, bytes: WEBM.byteLength + MORE.byteLength, duplicate: false });
+    expect(fs.readFileSync(raw)).toEqual(Buffer.concat([WEBM, MORE]));
+  });
+
   it("refuses a piece past the size limit", async () => {
     const { id } = await open();
     await piece(id, 0, WEBM);
@@ -333,7 +360,7 @@ describe("finish", () => {
     await piece(id, 0, WEBM);
     const response = await finish(id);
     expect(response.status).toBe(200);
-    expect(await response.json()).toMatchObject({ ok: true, name: "Recording_2026-12-02_10-00-00.webm", finalized: true, path: "Recordings/Recording_2026-12-02_10-00-00.webm" });
+    expect(await response.json()).toMatchObject({ ok: true, name: "Recording_2026-12-02_10-00-00.webm", finalized: true, path: "Recordings/Recording_2026-12-02_10-00-00.webm", received: WEBM.byteLength });
     const [bin, args] = runChild.mock.calls[0] as [string, string[]];
     expect(bin).toBe("ffmpeg");
     expect(args).toEqual(expect.arrayContaining(["-c", "copy", "-f", "webm"]));
@@ -373,6 +400,17 @@ describe("finish", () => {
     expect(fs.readdirSync(uploads)).toEqual([]);
   });
 
+  it("finalises only the bytes it recorded as taken, not what a stopped piece left after them", async () => {
+    runChild.mockResolvedValue({ code: null, stdout: "", stderr: "", signal: null, timedOut: false, startFailed: true, startError: "ENOENT" });
+    const { id } = await open("webm");
+    await piece(id, 0, WEBM);
+    // As after a process stopped between a piece's write and its metadata.
+    fs.appendFileSync(path.join(uploads, id, "raw.webm"), MORE.subarray(0, 3));
+    const body = (await (await finish(id)).json()) as Json;
+    expect(body).toMatchObject({ ok: true, finalized: false, received: WEBM.byteLength });
+    expect(fs.readFileSync(path.join(dir, String(body.name)))).toEqual(Buffer.from(WEBM));
+  });
+
   it("keeps the raw recording when the remux fails, and leaves no half-written output", async () => {
     runChild.mockImplementation(async (_bin: string, args: string[]) => {
       fs.writeFileSync(args[args.length - 1], "half");
@@ -409,6 +447,25 @@ describe("finish", () => {
     expect(body.name).toBe(`${"a".repeat(95)}-2.webm`);
     expect(fs.existsSync(path.join(dir, String(body.name)))).toBe(true);
     expect(fs.existsSync(path.join(uploads, id))).toBe(false);
+    expect(fs.readFileSync(path.join(dir, longest), "utf8")).toBe("older");
+  });
+
+  it("keeps a name at the length limit within it when every numbered sibling is taken", async () => {
+    const longest = `${"b".repeat(100)}.webm`;
+    const stem = "b".repeat(95);
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, longest), "older");
+    fs.writeFileSync(path.join(dir, `${stem}.webm`), "older");
+    for (let n = 2; n < 10_000; n++) fs.writeFileSync(path.join(dir, `${stem}-${n}.webm`), "");
+    const { id } = await open("webm", "none", longest);
+    await piece(id, 0, WEBM);
+    const response = await finish(id);
+    expect(response.status).toBe(200);
+    const body = (await response.json()) as Json;
+    const saved = String(body.name);
+    expect(saved.lastIndexOf(".")).toBeLessThanOrEqual(100);
+    expect(saved.startsWith("b".repeat(80))).toBe(true);
+    expect(fs.existsSync(path.join(dir, saved))).toBe(true);
     expect(fs.readFileSync(path.join(dir, longest), "utf8")).toBe("older");
   });
 

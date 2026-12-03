@@ -165,9 +165,12 @@ const SAVED = "Recording_2026-12-02_10-00-00.webm";
 let pieceAnswer: { status: number; code?: string };
 /** The box never answers a piece (a stalled connection). */
 let piecesHang: boolean;
+/** The box TAKES each piece (once, as its retry check does) but its answers never arrive. */
+let piecesTakenUnanswered: boolean;
+let takenSeqs: Set<number>;
 /** What the box took: it saves a file at the finish only when this is more than nothing. */
 let acceptedBytes: number;
-let finishAnswer: "answer" | "hang" | "unreadable" | "gone";
+let finishAnswer: "answer" | "hang" | "unreadable" | "gone" | "dropped";
 let startGate: Promise<void> | null;
 let listGate: Promise<void> | null;
 let listFails: boolean;
@@ -219,6 +222,12 @@ const fetchStub = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => 
     const size = (init?.body as Blob).size;
     pieces.push({ seq: Number(url.searchParams.get("seq")), size });
     if (piecesHang) return new Promise<Response>(() => {});
+    if (piecesTakenUnanswered) {
+      const seq = Number(url.searchParams.get("seq"));
+      if (!takenSeqs.has(seq)) acceptedBytes += size;
+      takenSeqs.add(seq);
+      return new Promise<Response>(() => {});
+    }
     if (pieceAnswer.status !== 200) return json({ error: "refused", code: pieceAnswer.code }, pieceAnswer.status);
     acceptedBytes += size;
     return json({ ok: true });
@@ -226,13 +235,15 @@ const fetchStub = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => 
   if (url.pathname === "/setup-api/screenshots/recordings/finish") {
     finishes.push({ id: url.searchParams.get("id") ?? "", keepalive: init?.keepalive === true });
     if (finishAnswer === "hang") return new Promise<Response>(() => {});
+    // The connection dropped: the box may have finished the file all the same.
+    if (finishAnswer === "dropped") throw new TypeError("Failed to fetch");
     // The box's sweep filed the upload already: it no longer knows the id.
     if (finishAnswer === "gone") return json({ error: "That recording upload does not exist (any more).", code: "unknown_upload" }, 404);
     if (finishAnswer === "unreadable") {
       return { ok: true, status: 200, json: async () => Promise.reject(new SyntaxError("Unexpected end of JSON input")) } as unknown as Response;
     }
     // As the box does it: an upload that took nothing is removed, not saved.
-    return acceptedBytes > 0 ? json({ ok: true, name: SAVED, finalized: true, size: acceptedBytes, modified: 1 }) : json({ ok: true, empty: true });
+    return acceptedBytes > 0 ? json({ ok: true, name: SAVED, finalized: true, size: acceptedBytes, modified: 1, received: acceptedBytes }) : json({ ok: true, empty: true });
   }
   return json({}, 404);
 });
@@ -282,6 +293,8 @@ beforeEach(() => {
   log = [];
   pieceAnswer = { status: 200 };
   piecesHang = false;
+  piecesTakenUnanswered = false;
+  takenSeqs = new Set();
   acceptedBytes = 0;
   finishAnswer = "answer";
   startGate = null;
@@ -423,6 +436,27 @@ describe("Microphone on", () => {
     expect(finishes).toEqual([{ id: UPLOAD_ID, keepalive: false }]);
     expect(notice()).toHaveTextContent("No microphone was found, so nothing was recorded.");
   });
+
+  it("an upload start the box never answers — the screen and the microphone are let go of", async () => {
+    fakeTimers();
+    startGate = new Promise<void>(() => {});
+    await mount();
+    await turnMicOn();
+    fireEvent.click(recordButton());
+    await act(async () => display.resolve(new FakeStream([videoTrack])));
+    await waitFor(() => expect(getUserMedia).toHaveBeenCalled());
+    await act(async () => mic.resolve(new FakeStream([micTrack])));
+    await waitFor(() => expect(starts).toHaveLength(1));
+    expect(videoTrack.stopped).toBe(false);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(30_000 + 1_000);
+    });
+    await settled();
+    expect(FakeRecorder.instances).toEqual([]);
+    expect(videoTrack.stopped).toBe(true);
+    expect(micTrack.stopped).toBe(true);
+    expect(notice()).toHaveTextContent("The ClawBox could not start the recording.");
+  });
 });
 
 describe("every track is released on every way out", () => {
@@ -525,6 +559,26 @@ describe("every track is released on every way out", () => {
     );
   });
 
+  it("a last piece the box took but whose answers were all lost — saved whole, not said to end early", async () => {
+    fakeTimers();
+    await mount();
+    const recorder = await startRecording({ withMic: false });
+    act(() => recorder.emit());
+    await waitFor(() => expect(acceptedBytes).toBe(WEBM_HEAD.byteLength));
+    piecesTakenUnanswered = true;
+    // Stop: the recorder's last piece is taken by the box, every answer to it lost.
+    fireEvent.click(recordButton());
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(3 * 60_000 + 5_000);
+    });
+    await settled();
+    expect(pieces.map((p) => p.seq)).toEqual([0, 1, 1, 1]);
+    expect(acceptedBytes).toBe(WEBM_HEAD.byteLength + 2);
+    expect(finishes).toHaveLength(1);
+    expect(notice()).toHaveTextContent(`Saved to the Recordings folder as ${SAVED}.`);
+    expect(notice()).not.toHaveTextContent("ends early");
+  });
+
   it("a finish the box never answers — back to idle, saying the save could not be confirmed", async () => {
     fakeTimers();
     await mount();
@@ -541,6 +595,19 @@ describe("every track is released on every way out", () => {
     });
     await settled();
     expect(notice()).toHaveTextContent("The ClawBox did not confirm that the recording was saved. Look for it in the Recordings folder.");
+  });
+
+  it("a finish whose connection dropped is unconfirmed, not failed", async () => {
+    await mount();
+    const recorder = await startRecording({ withMic: false });
+    finishAnswer = "dropped";
+    act(() => recorder.emit());
+    await waitFor(() => expect(acceptedBytes).toBe(WEBM_HEAD.byteLength));
+    fireEvent.click(recordButton());
+    await settled();
+    expect(finishes).toHaveLength(1);
+    expect(notice()).toHaveTextContent("The ClawBox did not confirm that the recording was saved. Look for it in the Recordings folder.");
+    expect(notice()).not.toHaveTextContent("The recording could not be saved.");
   });
 
   it("a finish for an upload the box no longer knows (its sweep filed it) is unconfirmed, not failed", async () => {
@@ -613,6 +680,20 @@ describe("every track is released on every way out", () => {
     await settled();
     expect(finishes).toHaveLength(1);
     expect(screen.getByTestId("screenshot-record-notice")).toHaveTextContent("The ClawBox is running out of disk space, so the recording stopped.");
+  });
+
+  it("a full disk after the first piece — what arrived is saved, said once, without 'ends early'", async () => {
+    await mount();
+    const recorder = await startRecording({ withMic: false });
+    act(() => recorder.emit());
+    await waitFor(() => expect(acceptedBytes).toBe(WEBM_HEAD.byteLength));
+    pieceAnswer = { status: 507, code: "disk_full" };
+    act(() => recorder.emit(new Uint8Array([4, 5, 6])));
+    await settled();
+    expect(notice()).toHaveTextContent(
+      `The ClawBox is running out of disk space, so the recording stopped. Saved to the Recordings folder as ${SAVED}.`,
+    );
+    expect(notice()).not.toHaveTextContent("ends early");
   });
 
   it("the recorder's own length limit", async () => {

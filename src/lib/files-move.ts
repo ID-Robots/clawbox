@@ -106,7 +106,7 @@ function moveErrorOf(err: unknown): { code: string; error: string } {
  * `conflict` deciding what a name clash does. `destAbs` is the route's
  * `safePath` answer for the destination (null when it refused it).
  */
-export function moveEntries({ root, sources, destAbs, conflict, isRoot, relOfTarget }: {
+export function moveEntries({ root, sources, destAbs, conflict, isRoot, relOfTarget, allowsTarget }: {
   root: string;
   sources: readonly MoveSource[];
   destAbs: string | null;
@@ -118,6 +118,8 @@ export function moveEntries({ root, sources, destAbs, conflict, isRoot, relOfTar
   isRoot?: (abs: string) => boolean;
   /** The browse-relative path a moved item answers with; `root`-relative by default. */
   relOfTarget?: (abs: string) => string;
+  /** The view's own say on where an item may land (the owner's Recordings is not another view's to fill). */
+  allowsTarget?: (abs: string) => boolean;
 }): MoveResult {
   const base = path.resolve(root);
   if (!destAbs) return refuse(400, "invalid_destination", "Invalid destination");
@@ -167,7 +169,7 @@ export function moveEntries({ root, sources, destAbs, conflict, isRoot, relOfTar
     }
     const name = path.basename(abs);
     const target = path.join(destAbs, name);
-    if (isProtectedFilePath(target)) return refuse(400, "invalid_destination", "Invalid destination", { path: rel });
+    if (isProtectedFilePath(target) || (allowsTarget && !allowsTarget(target))) return refuse(400, "invalid_destination", "Invalid destination", { path: rel });
     if (isProtectedContainer(target)) {
       return refuse(400, "protected_container", "This folder holds the box's own state and cannot be moved or deleted here", { path: rel });
     }
@@ -198,7 +200,7 @@ export function moveEntries({ root, sources, destAbs, conflict, isRoot, relOfTar
       }
       target = path.join(destAbs, free);
       // A name of our own making is still a landing path: judged again.
-      if (isProtectedFilePath(target) || isProtectedContainer(target)) {
+      if (isProtectedFilePath(target) || isProtectedContainer(target) || (allowsTarget && !allowsTarget(target))) {
         failed.push({ path: item.rel, code: "invalid_destination", error: "Invalid destination" });
         continue;
       }

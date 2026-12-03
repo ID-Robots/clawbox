@@ -54,6 +54,8 @@ export interface RecordingEntry {
 export interface FinishedRecording extends RecordingEntry {
   /** False when the raw recording was kept: no ffmpeg, or the remux failed. */
   finalized: boolean;
+  /** The bytes of the recording the box took, for the browser to weigh against what it recorded. */
+  received: number;
 }
 
 export type RecordingRefusal =
@@ -341,6 +343,10 @@ export function appendRecordingPiece(
     );
     const next: UploadMeta = { ...meta, nextSeq: meta.nextSeq + 1, bytes: meta.bytes + bytes.byteLength, lastPieceBytes: bytes.byteLength };
     try {
+      // Bytes past what upload.json records as taken — a process stopped
+      // between the write and the metadata, or a cut below that failed — are
+      // cut before anything is appended; a file that cannot be cut takes nothing.
+      if (fs.fstatSync(fd).size > meta.bytes) fs.ftruncateSync(fd, meta.bytes);
       try {
         let offset = 0;
         while (offset < bytes.byteLength) offset += fs.writeSync(fd, bytes, offset, bytes.byteLength - offset);
@@ -413,7 +419,11 @@ function freeName(name: string, taken: string[]): string {
   const dot = name.lastIndexOf(".");
   // Room for "-9999", the highest number uniqueScreenshotName counts to.
   const shortened = `${name.slice(0, Math.min(dot, MAX_STEM_CHARS - 5))}${name.slice(dot)}`;
-  return uniqueScreenshotName(shortened, [...taken, shortened]);
+  const numbered = uniqueScreenshotName(shortened, [...taken, shortened]);
+  if (numbered.lastIndexOf(".") <= MAX_STEM_CHARS) return numbered;
+  // Every number was taken and it fell back to a "-<milliseconds>" suffix: cut for that.
+  const shorter = `${name.slice(0, Math.min(dot, MAX_STEM_CHARS - 1 - String(Date.now()).length))}${name.slice(dot)}`;
+  return uniqueScreenshotName(shorter, [...taken, shorter]);
 }
 
 /** Moves `source` into the folder as `name` or its first free numbered sibling; never over a file. */
@@ -468,13 +478,21 @@ export function finishRecording(rawId: unknown, dir = recordingsDir()): Promise<
       done();
       return { empty: true as const };
     }
+    // Bytes past what upload.json records as taken (see appendRecordingPiece)
+    // were never confirmed, and may be a torn piece: not the recording's.
+    const fd = fs.openSync(/* turbopackIgnore: true */ rawPath(dir, id, meta.container), fs.constants.O_WRONLY | fs.constants.O_NOFOLLOW);
+    try {
+      if (fs.fstatSync(fd).size > meta.bytes) fs.ftruncateSync(fd, meta.bytes);
+    } finally {
+      fs.closeSync(fd);
+    }
     // A failure from here on leaves the upload where it is, for a later sweep:
     // the recording is never thrown away because its folder could not take it.
     ensureFolder(dir, 0o755);
     const remuxed = await remux(dir, id, meta);
     const entry = placeInFolder(remuxed ?? rawPath(dir, id, meta.container), meta.name, dir);
     done();
-    return { ...entry, finalized: remuxed !== null };
+    return { ...entry, finalized: remuxed !== null, received: meta.bytes };
   });
 }
 

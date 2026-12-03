@@ -83,6 +83,12 @@ const PIECE_ATTEMPTS = 3;
 const PIECE_DEADLINE_MS = 60_000;
 /** The finish waits as long as the box may take to finalise (recordingRemuxTimeoutMs) and this much more. */
 const FINISH_SLACK_MS = 60_000;
+/**
+ * Opening the upload, a few hundred bytes each way. The screen (and the
+ * microphone) are already held while it is asked: a stalled request lets them
+ * go after this, as a refused one does.
+ */
+const START_DEADLINE_MS = 30_000;
 /** A recorder that never says it stopped (it had already failed) is taken as stopped after this. */
 const STOP_GRACE_MS = 5_000;
 const UPLOAD_URL = `${RECORDINGS_API}/upload`;
@@ -340,16 +346,19 @@ class UploadRefused extends Error {
 }
 
 async function openUpload(s: Session): Promise<string> {
-  const response = await fetch(RECORDINGS_API, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({
-      name: recordingFileName(new Date(), s.format.candidate.container),
-      container: s.format.candidate.container,
-      audio: s.format.audio,
-    }),
+  const { response, body } = await requestWithin(START_DEADLINE_MS, async (signal) => {
+    const response = await fetch(RECORDINGS_API, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        name: recordingFileName(new Date(), s.format.candidate.container),
+        container: s.format.candidate.container,
+        audio: s.format.audio,
+      }),
+      signal,
+    });
+    return { response, body: (await response.json().catch(() => null)) as { id?: unknown; code?: unknown } | null };
   });
-  const body = (await response.json().catch(() => null)) as { id?: unknown; code?: unknown } | null;
   if (!response.ok || typeof body?.id !== "string") throw new UploadRefused(typeof body?.code === "string" ? body.code : null);
   return body.id;
 }
@@ -464,7 +473,12 @@ function endRecording(s: Session, reason: RecordingEnd): void {
 }
 
 function enqueue(s: Session, blob: Blob): void {
-  if (s.abandoned || s.failed) return;
+  if (s.abandoned) return;
+  // Not sent, but recorded: what the box took is weighed against it at the finish.
+  if (s.failed) {
+    s.recordedBytes += blob.size;
+    return;
+  }
   // In pieces under the proxy's cut.
   for (let at = 0; at < blob.size; at += MAX_RECORDING_PIECE_BYTES) {
     s.queue.push(blob.slice(at, Math.min(blob.size, at + MAX_RECORDING_PIECE_BYTES)));
@@ -564,17 +578,17 @@ async function conclude(s: Session): Promise<void> {
   let unconfirmed = false;
   if (s.uploadId) {
     const id = s.uploadId;
-    type FinishBody = { name?: unknown; finalized?: unknown; empty?: unknown } | null;
+    type FinishBody = { name?: unknown; finalized?: unknown; empty?: unknown; received?: unknown } | null;
     let answer: { ok: boolean; status: number; body: FinishBody } | null = null;
     try {
       answer = await requestWithin(recordingRemuxTimeoutMs(s.recordedBytes) + FINISH_SLACK_MS, async (signal) => {
         const response = await fetch(`${FINISH_URL}?id=${encodeURIComponent(id)}`, { method: "POST", signal });
         return { ok: response.ok, status: response.status, body: (await response.json().catch(() => null)) as FinishBody };
       });
-    } catch (err) {
-      // No answer in time: the box may still be finishing the file.
-      if (err instanceof DeadlinePassed) unconfirmed = true;
-      else saveFailed = true;
+    } catch {
+      // No answer in time, or the connection dropped: the box may still be
+      // finishing the file, or may have finished it already.
+      unconfirmed = true;
     }
     if (answer) {
       const body = answer.body;
@@ -585,7 +599,12 @@ async function conclude(s: Session): Promise<void> {
       else if (!answer.ok) saveFailed = true;
       // Nothing recorded only when the box says so — and not when pieces were lost on the way.
       else if (body?.empty === true) saveFailed = s.failed;
-      else if (typeof body?.name === "string") saved = { name: body.name, finalized: body.finalized === true };
+      else if (typeof body?.name === "string") {
+        saved = { name: body.name, finalized: body.finalized === true };
+        // The box says how much it took: all that was recorded, and the file
+        // does not end early — a piece whose every answer was lost arrived.
+        if (typeof body.received === "number" && body.received >= s.recordedBytes) s.partial = false;
+      }
       // A success the answer of which could not be read: the file may well be there.
       else unconfirmed = true;
     }
