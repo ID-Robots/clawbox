@@ -53,7 +53,7 @@ Rows marked **OpenClaw/dual** or **Hermes/dual** exist only on those editions. C
 | | System update | Factory reset |
 |---|---|---|
 | App code (`/home/clawbox/clawbox` tracked files) | **hard-reset to the release** | hard-reset + wiped state |
-| `data/` (settings, tokens, webapps) | ✅ kept | ❌ wiped (except `network.env` and `llamacpp/models/` — the rest of `llamacpp/`, i.e. `server.pid` and `server.log`, is deleted) |
+| `data/` (settings, tokens, webapps) | ✅ kept | ❌ wiped (except `network.env`, `llamacpp/models/` and `embed/models/` — the rest of `llamacpp/`, i.e. `server.pid` and `server.log`, and the rest of `embed/` are deleted) |
 | `.env` | ✅ kept | ✅ kept (gitignored, not in wipe list) |
 | `.update-branch` (channel pin) | ✅ kept | ✅ kept |
 | `~/.openclaw` (AI config, credentials, chats) | ✅ kept | ❌ wiped |
