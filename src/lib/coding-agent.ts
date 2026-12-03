@@ -1684,6 +1684,14 @@ export interface CodingRun {
    * before the field: such a run is shown in the Coding Agent app alone.
    */
   originSessionKey?: string;
+  /**
+   * The run this one continues (`resumeRunId`: a resume or Continue, the
+   * automatic review pass, a review-loop turn, Fix CI), for whoever has to tell
+   * a failure that was taken up again from one that was not — the chat drops
+   * the old failure's card while this one runs (TASK-3060). Absent on a fresh
+   * run and on a record from before the field.
+   */
+  resumedFrom?: string;
   status: CodingRunStatus;
   startedAt: number;
   completedAt: number | null;
@@ -4741,6 +4749,7 @@ function normalizeRun(raw: CodingRun): CodingRun {
     projectId: typeof raw.projectId === "string" ? raw.projectId : null,
     source: raw.source === "owner" ? "owner" : "agent",
     ...(isChatOriginKey(raw.originSessionKey) ? { originSessionKey: raw.originSessionKey } : {}),
+    ...(typeof raw.resumedFrom === "string" && /^run-[a-z0-9]{1,32}$/.test(raw.resumedFrom) ? { resumedFrom: raw.resumedFrom } : {}),
     status: raw.status,
     startedAt: raw.startedAt,
     completedAt: typeof raw.completedAt === "number" ? raw.completedAt : null,
@@ -14811,6 +14820,7 @@ export async function startRun(input: StartRunInput): Promise<CodingRun> {
     if (previous?.visual === true) run.visual = true;
     const origin = startOrigin(input);
     if (origin) run.originSessionKey = origin;
+    if (previous) run.resumedFrom = previous.id;
     await stageInputs(run, input.inputs);
     if (ciFixOf) {
       run.ciFixOf = ciFixOf;
@@ -16153,6 +16163,7 @@ async function queueRun(input: StartRunInput): Promise<CodingRun> {
   const run = newRunRecord({ ...(announcedId ? { id: announcedId } : {}), task, directory, projectId, source: input.source, status: "queued", settings, deliverable: requireDeliverable(input) });
   const origin = startOrigin(input);
   if (origin) run.originSessionKey = origin;
+  if (resumeRunId) run.resumedFrom = resumeRunId;
   // Claimed now, so the failure is not offered a second Fix CI while this one waits.
   if (fixing?.ci) fixing.ci = { ...fixing.ci, fixRunId: run.id };
   run.queued = {

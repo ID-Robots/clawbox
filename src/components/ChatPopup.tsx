@@ -13,7 +13,7 @@ import {
   type ChatMessage as BaseChatMessage,
 } from '@/lib/chat-history-cache'
 import { useChatToolCalls, ToolCallPills, isImageGenerationTool } from '@/lib/chat-tool-events'
-import { isCodingAgentTool } from '@/lib/use-coding-agent-activity'
+import { isCodingAgentTool, isCodingStartTool } from '@/lib/use-coding-agent-activity'
 import { isClawdleTool } from '@/lib/clawdle/use-clawdle-chat-cards'
 import { cardsForChat, CodingChatCards, NewAppCardSlot, NewAppToggleButton, useCodingChatCards, useNewAppCard } from '@/components/CodingChatCards'
 import { pickSpinnerVerb } from '@/lib/spinner-verbs'
@@ -176,6 +176,7 @@ import {
   HISTORY_RESTORE_DEADLINE_MS,
   HISTORY_RETRY_DELAYS_MS,
   TRANSCRIPT_REFRESH_MS,
+  nextTranscriptRefreshMs,
   RECONNECT_DEADLINE_MS,
   RESTORE_HANDSHAKE_TIMEOUT_MS,
   classifyRestoreFailure,
@@ -728,6 +729,9 @@ const TAB_SYNC_TIMEOUT_MS = 10_000
  * opened on the phone while the desktop sat untouched in front of the owner.
  */
 const TAB_SYNC_POLL_MS = 60_000
+
+/** A ClawBox user's chat: no run or team cards to draw, so none asked for (TASK-3060); Clawdle's canvases still come. */
+const USER_CHAT_CARD_OPTIONS = { runs: false } as const
 
 /** The transcript, as the tab strip's one panel. */
 const TRANSCRIPT_PANEL_ID = 'chat-transcript-panel'
@@ -1299,11 +1303,14 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, onOpen
   // still in the document; moved once the chip is.
   const restoreChipRef = useRef<HTMLButtonElement>(null)
   const focusRestoreChipRef = useRef(false)
+  // A ClawBox user's chat draws no run card (`cardsForChat` names none for
+  // it), so it asks the box for none either; its Clawdle canvases still come.
   const codingCards = useCodingChatCards(isOpen && !orgMember, (id) => {
     const focused = document.activeElement?.closest('[data-testid="coding-agent-activity"], [data-testid="coding-team-activity"]')
     if (focused?.getAttribute('data-run-id') === id || (focused?.getAttribute('data-team-id') && `team:${focused.getAttribute('data-team-id')}` === id)) focusRestoreChipRef.current = true
-  })
+  }, chatUser === null ? undefined : USER_CHAT_CARD_OPTIONS)
   const nudgeCodingAgent = codingCards.nudge
+  const refreshCodingAgent = codingCards.refresh
   // Clawdle's canvas cards ride in the same host; a `clawdle_*` tool nudges them.
   const nudgeClawdleCards = codingCards.clawdle.nudge
   const dismissedCodingRuns = codingCards.dismissed
@@ -1513,6 +1520,9 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, onOpen
   // reader must not be told "generated image" after opening one the customer
   // sent, and the src alone cannot tell the two apart.
   const [preview, setPreview] = useState<{ src: string; alt: string } | null>(null)
+  // A run card's screenshot into that same preview: one function for the
+  // chat's life, so the coding cards (memoized) are not redrawn for a new one.
+  const previewRunShot = useCallback((src: string, alt: string) => setPreview({ src, alt }), [])
   const closePreview = useCallback(() => setPreview(null), [])
   // The desktop's one modal-dialog behaviour: focus in, Tab trapped, focus
   // restored, the page behind inerted, and Escape closing THIS and stopping
@@ -3431,7 +3441,9 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, onOpen
             // The moment a coding-agent tool goes by, ask the device what is
             // running. Cheaper and more certain than polling on a timer: the
             // one event that means "a run may have just started" is right here.
-            if (typeof toolData?.name === 'string' && isCodingAgentTool(toolData.name)) nudgeCodingAgent()
+            // A tool that STARTS something puts the cards on their quick
+            // start beat; any other coding tool (a status, a stop) is a re-read.
+            if (typeof toolData?.name === 'string' && isCodingAgentTool(toolData.name)) (isCodingStartTool(toolData.name) ? nudgeCodingAgent : refreshCodingAgent)()
             if (typeof toolData?.name === 'string' && isClawdleTool(toolData.name)) nudgeClawdleCards()
             // The gateway's own tool stream is where an OpenClaw-edition turn
             // reports `email_send`; the adapter callback never sees it,
@@ -6426,7 +6438,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, onOpen
         // `detail` (a shell step's command) is what names the app it reached.
         else if (event.kind === 'tool' && runIdRef.current === idempotencyKey) {
           applyToolEvent({ toolCallId: event.id, name: event.name, phase: event.phase, detail: event.detail })
-          if (isCodingAgentTool(event.name)) nudgeCodingAgent()
+          if (isCodingAgentTool(event.name)) (isCodingStartTool(event.name) ? nudgeCodingAgent : refreshCodingAgent)()
           if (isClawdleTool(event.name)) nudgeClawdleCards()
           // Remember that this turn asked to send mail. Noted on `start` as
           // well as on `result` because a tool that never reported a result —
@@ -6680,7 +6692,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, onOpen
     // where the batch card appears.
     void settleEmailDrafts()
     runIdRef.current = null
-  }, [adapter, applyToolEvent, nudgeCodingAgent, nudgeClawdleCards, clearToolCalls, clearClarifies, settleEmailDrafts, settleRun, applyStreaming, refreshChatModelState, noteConversationModel])
+  }, [adapter, applyToolEvent, nudgeCodingAgent, refreshCodingAgent, nudgeClawdleCards, clearToolCalls, clearClarifies, settleEmailDrafts, settleRun, applyStreaming, refreshChatModelState, noteConversationModel])
   useEffect(() => { dispatchTurnRef.current = dispatchTurn }, [dispatchTurn])
 
   // Follow a turn the box is still running for the conversation on screen
@@ -7518,11 +7530,22 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, onOpen
     }
     document.addEventListener('visibilitychange', refresh)
     window.addEventListener('focus', refresh)
-    const tick = setInterval(refresh, TRANSCRIPT_REFRESH_MS)
+    // Slower while the transcript stands still, back to the base the moment
+    // it moves (nextTranscriptRefreshMs, TASK-3060).
+    let wait = TRANSCRIPT_REFRESH_MS
+    let seen = messagesRef.current
+    let tick: ReturnType<typeof setTimeout> | null = null
+    const beat = () => {
+      wait = nextTranscriptRefreshMs(wait, messagesRef.current !== seen)
+      seen = messagesRef.current
+      refresh()
+      tick = setTimeout(beat, wait)
+    }
+    tick = setTimeout(beat, TRANSCRIPT_REFRESH_MS)
     return () => {
       document.removeEventListener('visibilitychange', refresh)
       window.removeEventListener('focus', refresh)
-      clearInterval(tick)
+      if (tick) clearTimeout(tick)
     }
   }, [harnessLoaded, isOpen, caps, loadHistory])
 
@@ -9051,7 +9074,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, onOpen
           openFromChat={openFromChat}
           // A run's screenshot opens in the SAME full-size preview the generated
           // and attached images use (the portal at the end of this component).
-          onPreview={(src, alt) => setPreview({ src, alt })}
+          onPreview={previewRunShot}
           // Put away with the keyboard moved to the neighbouring card first.
           onDismissRun={dismissCodingRun}
           // Pause / Resume on a run's card: the owner's chat only.

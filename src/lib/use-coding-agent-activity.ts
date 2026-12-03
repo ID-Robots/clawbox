@@ -50,17 +50,21 @@ import { isTeamStartStep, readCodingStarts, runRecordStartStep, START_POLL_MS, t
  *
  * WHY IT COSTS ALMOST NOTHING
  *
- * No steady-state timer. It probes once when the chat opens, again whenever
- * `nudge()` is called (which the chat does the moment a coding-agent tool call
- * goes past, and this hook does itself when the desktop says a run started or
- * the tab comes back into view), polls every five seconds only while a run is
- * actually in flight, and otherwise re-asks once every IDLE_POLL_MS while the
- * chat is open and visible — runs started from the API, MCP, another session
- * or the review pass send this tab no event — plus ONE round after the last live run settled, because the runner
- * persists the settled record before it commits the work and starts the
- * automatic review pass, so the poll that saw the finish cannot yet have seen
- * the run that follows it. An idle box is asked once per chat open and then
- * asked twice a minute, and a closed chat or hidden tab not at all.
+ * No steady-state timer, and ONE read at a time. It probes once when the
+ * chat opens; again on `nudge()` (a coding tool that starts something went
+ * past: the quick start beat for START_WATCH_MS) and on `refresh()` (any other
+ * coding tool, the desktop's ring notices — a start, an ending, a refusal —
+ * and the tab coming back); signals that land while a read is out are one
+ * more read after it, never a second request beside it (TASK-3060). It polls
+ * every five seconds only while something is in flight — slower over reads
+ * that changed nothing, up to LIVE_BACKOFF_MAX_MS for a run deep in one long
+ * command and QUIET_BACKOFF_MAX_MS for a team or a pull request on CI — then
+ * a few rounds after the last live run settled (AFTER_LIVE_MS), because the
+ * runner persists the settled record before it commits the work and starts
+ * the automatic review pass, and then not at all until the next signal. The
+ * team list is asked for only while a team is in play. A hidden tab and a
+ * closed chat ask nothing; a page with no ring of desktop notices (ChatApp)
+ * keeps the slow idle beat (`idlePoll`, IDLE_POLL_MS).
  */
 
 export type { CodingRunStatus };
@@ -183,6 +187,8 @@ export interface CodingAgentActivity {
   requestedModel?: string | null;
   /** The chat that asked for it (CodingRun.originSessionKey); absent when none did. Only that chat shows its card. */
   originSessionKey?: string;
+  /** The run this one continues (CodingRun.resumedFrom): its failure is old news while this one runs. */
+  resumedFrom?: string;
 }
 
 /**
@@ -267,6 +273,7 @@ interface RunPayload {
   modelsUsed?: unknown;
   requestedModel?: unknown;
   originSessionKey?: unknown;
+  resumedFrom?: unknown;
 }
 
 const TODO_STATUSES: readonly CodingTodoStatus[] = ["pending", "in_progress", "completed"];
@@ -294,8 +301,22 @@ const POLL_MS = 5_000;
 export { START_POLL_MS };
 /** How long after a nudge the chat keeps the start beat when nothing is listed yet: the tool's request may reach the box a moment after its event. */
 export const START_WATCH_MS = 10_000;
-/** How often to re-ask while nothing is in flight and the chat is visible. */
+/** How often to re-ask while nothing is in flight and the chat is visible — only where asked to (`idlePoll`, ChatApp). */
 export const IDLE_POLL_MS = 30_000;
+/**
+ * The rounds owed after the last live run settled, in order: the record
+ * settles before its commit and the automatic review pass, which no event
+ * reports, so the chat looks again a few times before it goes quiet.
+ */
+export const AFTER_LIVE_MS: readonly number[] = [5_000, 15_000, 30_000];
+/** How long after a read the one owed for signals that landed during it goes out. */
+export const FOLLOW_UP_MS = 1_000;
+/** How long ago a run may have settled and still be owed those rounds. */
+const AFTER_LIVE_TOTAL_MS = AFTER_LIVE_MS.reduce((sum, ms) => sum + ms, 0);
+/** The live beat's ceiling while a RUN works but its record stands still (one long command). */
+export const LIVE_BACKOFF_MAX_MS = 10_000;
+/** The ceiling while only a team or a pull request on CI keeps the chat asking. */
+export const QUIET_BACKOFF_MAX_MS = 30_000;
 /** Enough to catch a run even if a couple of others finished meanwhile. */
 const LOOK_BACK = 5;
 /** Progress lines a card lists when expanded. */
@@ -364,6 +385,7 @@ function toActivity(r: RunPayload): CodingAgentActivity {
     modelsUsed: Array.isArray(r.modelsUsed) ? r.modelsUsed.filter((m): m is string => typeof m === "string" && m.length > 0) : [],
     requestedModel: typeof r.requestedModel === "string" && r.requestedModel ? r.requestedModel : null,
     ...(isChatOriginKey(r.originSessionKey) ? { originSessionKey: r.originSessionKey } : {}),
+    ...(typeof r.resumedFrom === "string" && r.resumedFrom ? { resumedFrom: r.resumedFrom } : {}),
   };
 }
 
@@ -496,6 +518,16 @@ export function isCodingAgentTool(name: string): boolean {
   return /coding_(agent|team|run|project)|code_project_init/i.test(name);
 }
 
+/**
+ * True for the coding tools that START something — a run, a resume, a team:
+ * the chat nudges the cards onto the quick start beat for those, and only
+ * re-reads for the rest of the family (a status, a list, a stop), which
+ * starts nothing (TASK-3060).
+ */
+export function isCodingStartTool(name: string): boolean {
+  return /coding_(agent_run|agent_resume|team_run)/i.test(name);
+}
+
 /** The same teams, in the same order, each the very object already held. */
 function sameTeams(a: readonly TeamActivity[], b: readonly TeamActivity[]): boolean {
   return a.length === b.length && a.every((team, i) => team === b[i]);
@@ -509,15 +541,32 @@ function sameTeams(a: readonly TeamActivity[], b: readonly TeamActivity[]): bool
  */
 const MEMBER_HOLD_POLLS = 1;
 
-export function useCodingAgentActivity(active: boolean): {
+export function useCodingAgentActivity(active: boolean, options?: {
+  /**
+   * Re-ask on the slow idle beat (IDLE_POLL_MS) while nothing is live. Off by
+   * default: on the desktop every start and every ending reaches this hook as
+   * an event (the ring's notices, a coding tool going by), so a quiet chat asks
+   * nothing at all. ChatApp (`/app/clawbox`) has no ring and turns it on.
+   */
+  idlePoll?: boolean;
+}): {
   /** Runs of their own — a team's member runs are left to the team's card. */
   runs: CodingAgentActivity[];
   /** The teams this conversation has seen, oldest first. */
   teams: TeamActivity[];
+  /** Something may be starting: re-read now, on the quick beat for START_WATCH_MS. */
   nudge: () => void;
+  /** Something changed: re-read now, on the usual beat. */
+  refresh: () => void;
 } {
+  const idlePoll = options?.idlePoll === true;
   const [runs, setRuns] = useState<CodingAgentActivity[]>([]);
   const [teams, setTeams] = useState<TeamActivity[]>([]);
+  // What is on screen, as the reads below compare against it: a read decides
+  // in its own turn whether anything changed, which a state updater (run at
+  // the next render) cannot tell it.
+  const runsRef = useRef<CodingAgentActivity[]>([]);
+  const teamsRef = useRef<TeamActivity[]>([]);
   // Member runs seen without their team, and for how many polls: shown on
   // their own only once the hold has passed (MEMBER_HOLD_POLLS).
   const orphanPolls = useRef(new Map<string, number>());
@@ -526,37 +575,49 @@ export function useCodingAgentActivity(active: boolean): {
   // the worktree, a wait on the folder's lock — and its clock must not jump
   // back by that much in front of the owner.
   const requestedAt = useRef(new Map<string, number>());
-  // Bumped by nudge(); the effect below re-runs and probes immediately.
-  const [probe, setProbe] = useState(0);
   // When this conversation started caring. A run older than this belongs to a
   // previous conversation and is not adopted.
   const openedAtRef = useRef(0);
   // Until when a nudge keeps the start beat (START_WATCH_MS): a coding tool's
   // event can reach the chat a moment before its request reaches the box.
   const watchUntilRef = useRef(0);
+  // The running loop's "read now" — a no-op while the chat is closed.
+  const kickRef = useRef<() => void>(() => {});
 
+  // A START may be under way: the quick beat for a while, and a read now.
   const nudge = useCallback(() => {
     watchUntilRef.current = Date.now() + START_WATCH_MS;
-    setProbe((n) => n + 1);
+    kickRef.current();
   }, []);
+  // Something CHANGED (an ending, a tab come back, Pause/Resume): one read now,
+  // and the beat it calls for — not the start beat, which used to follow every
+  // signal and cost ten seconds of reads every 1.5 s each time.
+  const refresh = useCallback(() => kickRef.current(), []);
 
-  // The two probe sources the chat itself cannot see: a run started from the
+  // The probe sources the chat itself cannot see: a run started from the
   // Coding Agent app (or finished, as the desktop's notice reports) while the
-  // chat sat open, and a tab that was hidden while a run came and went. Both
-  // are one re-ask, not a timer — and neither is listened for while the chat
-  // is closed, which is when this hook asks nothing at all.
+  // chat sat open, and a tab that was hidden while a run came and went. Each
+  // is one re-ask, not a timer — and none is listened for while the chat is
+  // closed, which is when this hook asks nothing at all.
   useEffect(() => {
     if (!active) return;
-    const onVisible = () => { if (document.visibilityState === "visible") nudge(); };
-    const off = onCodingRunStarted(nudge);
-    const offTeam = onCodingTeamChanged(nudge);
+    const onVisible = () => { if (document.visibilityState === "visible") refresh(); };
+    // The ring's run notices say which phase they report: a start is a
+    // nudge, an ending or a refusal only a re-read. A notice with no phase
+    // (the Coding Agent app's own start, a card's Resume) is a start.
+    const off = onCodingRunStarted((detail) => {
+      const phase = detail?.phase;
+      if (phase === undefined || phase === "starting" || phase === "started" || phase === "queued") nudge();
+      else refresh();
+    });
+    const offTeam = onCodingTeamChanged(refresh);
     document.addEventListener("visibilitychange", onVisible);
     return () => {
       off();
       offTeam();
       document.removeEventListener("visibilitychange", onVisible);
     };
-  }, [active, nudge]);
+  }, [active, nudge, refresh]);
 
   useEffect(() => {
     if (!active) {
@@ -565,6 +626,8 @@ export function useCodingAgentActivity(active: boolean): {
       // eslint-disable-next-line react-hooks/set-state-in-effect -- the chat closed: the cards it held go with it
       setRuns((prev) => (prev.length === 0 ? prev : []));
       setTeams((prev) => (prev.length === 0 ? prev : []));
+      runsRef.current = [];
+      teamsRef.current = [];
       orphanPolls.current.clear();
       requestedAt.current.clear();
       openedAtRef.current = 0;
@@ -577,21 +640,65 @@ export function useCodingAgentActivity(active: boolean): {
     if (openedAtRef.current === 0) openedAtRef.current = Date.now();
 
     let alive = true;
+    // The next beat, if any.
     let timer: ReturnType<typeof setTimeout> | null = null;
-    // Whether a poll of THIS probe has seen a run in flight — the one round
-    // that follows its settling is owed only then.
-    let sawLive = false;
+    // ONE read at a time (TASK-3060). A signal that lands while a read is out
+    // is owed one more read after it — not a second request beside it whose
+    // answer the first would be thrown away for.
+    let reading = false;
+    let again = false;
+    let queued = false;
+    // Reads in a row that changed nothing on screen: the live beat backs off
+    // over them (LIVE_BACKOFF_MAX_MS, QUIET_BACKOFF_MAX_MS).
+    let quiet = 0;
+    // Rounds still owed after the last live thing settled (AFTER_LIVE_MS): the
+    // record settles BEFORE the commit and the automatic review pass that
+    // follow it, so the read that saw the finish cannot have seen either.
+    let tail = 0;
+    // The runs whose settling has been given those rounds — by this effect
+    // or by a read that found them settled a moment ago (a chat opened just
+    // after its run ended must still see the review pass that follows it).
+    const tailed = new Set<string>();
+    // A signal for the teams that landed while a read was out: the read owed
+    // after it asks for them, whatever that read itself concluded.
+    let teamsOwed = false;
+    // The read owed after one that signals landed during is on its way
+    // (FOLLOW_UP_MS): signals until then are that same read.
+    let followUp = false;
+    // Whether the next read asks for the teams too: only while a team is in
+    // play, and after any signal. A chat with runs alone asked for every team
+    // on the box every five seconds, to draw none.
+    let wantTeams = true;
+    // The team ids the last read of the team list named.
+    let lastListedTeams: ReadonlySet<string> = new Set();
 
-    // A run started where this chat cannot see it (the API or MCP, another
-    // session, the automatic review pass) fires no event here. So while the
-    // chat is open and the tab visible, ask again slowly. A hidden tab is not
-    // asked; the visibilitychange nudge re-probes when it comes back.
-    const scheduleIdle = () => {
-      if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
-      timer = setTimeout(() => { void read(); }, IDLE_POLL_MS);
+    const hidden = () => typeof document !== "undefined" && document.visibilityState === "hidden";
+    const arm = (ms: number) => {
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => { timer = null; void read(); }, ms);
+    };
+
+    kickRef.current = () => {
+      wantTeams = true;
+      // A hidden tab reads nothing; coming back is a re-read of its own.
+      if (hidden()) return;
+      if (reading) { again = true; teamsOwed = true; return; }
+      if (followUp) return;
+      // Several signals in one turn (a tool's frame, the ring's two notices)
+      // are one read.
+      if (queued) return;
+      queued = true;
+      queueMicrotask(() => { queued = false; void read(); });
     };
 
     const read = async () => {
+      if (!alive) return;
+      if (reading) { again = true; return; }
+      if (timer) { clearTimeout(timer); timer = null; }
+      reading = true;
+      again = false;
+      followUp = false;
+      const askTeams = wantTeams;
       try {
         // `artifacts=1` on EVERY poll, not only for the runs a card has
         // expanded. The route's listing is one readdir plus one stat per file
@@ -602,18 +709,18 @@ export function useCodingAgentActivity(active: boolean): {
         // per-poll cost is a handful of syscalls every five seconds while a
         // run is in flight, and nothing at all once it is not; the plumbing
         // would be the larger cost, paid in code.
-        // The runs and the teams on ONE beat: two requests in flight
-        // together, one timer. The team list may be refused (403 to a
-        // signed-in person who is not the owner — the team route is
-        // owner-only); then the teams this chat holds are left as they are
-        // and the runs still come through. The runs' answer keeps the box's
-        // clock that the pill's run clocks read: the chat is not always beside
-        // a desktop whose own polls keep it.
+        // The runs and — while a team is in play — the teams on ONE beat: two
+        // requests in flight together, one timer. The team list may be
+        // refused (403 to a signed-in person who is not the owner — the team
+        // route is owner-only); then the teams this chat holds are left as
+        // they are and the runs still come through. The runs' answer keeps the
+        // box's clock that the pill's run clocks read: the chat is not always
+        // beside a desktop whose own polls keep it.
         const sentAt = Date.now();
         const [res, teamRes] = await Promise.all([
           fetch(`/setup-api/coding-agent/runs?limit=${LOOK_BACK}&artifacts=1`, { cache: "no-store" })
             .then((r) => { noteBoxClock(r, sentAt); return r; }),
-          fetch("/setup-api/coding-agent/team?slim=1", { cache: "no-store" }).catch(() => null),
+          askTeams ? fetch("/setup-api/coding-agent/team?slim=1", { cache: "no-store" }).catch(() => null) : Promise.resolve(null),
         ]);
         if (!res.ok) throw new Error("runs");
         // Where "recent" starts, on the box's clock: every `startedAt` /
@@ -632,7 +739,10 @@ export function useCodingAgentActivity(active: boolean): {
         }
         if (!alive) return;
         const fetched = data.runs ?? [];
-        const listedTeams = new Set((fetchedTeams ?? []).map((t) => t.id));
+        // The teams just read — or, on a read that did not ask for them, the
+        // ones the last read that did listed.
+        if (fetchedTeams !== null) lastListedTeams = new Set(fetchedTeams.map((t) => t.id));
+        const listedTeams = askTeams ? new Set((fetchedTeams ?? []).map((t) => t.id)) : lastListedTeams;
         // The starts the box announced and the ones it refused (the runs
         // list's `starting`, src/lib/coding-run-starts.ts). A start whose
         // record is listed is the record's to show.
@@ -640,8 +750,9 @@ export function useCodingAgentActivity(active: boolean): {
         const starts = readCodingStarts(data.starting).filter((x) => !recorded.has(x.id));
         const inFlight = new Set(starts.filter((x) => x.failedAt === null).map((x) => x.id));
 
-        setTeams((prev) => {
-          if (fetchedTeams === null) return prev;
+        let teamsChanged = false;
+        if (fetchedTeams !== null) {
+          const prev = teamsRef.current;
           const byId = new Map(prev.map((t) => [t.id, t]));
           for (const raw of fetchedTeams) {
             const team = toTeam(raw);
@@ -663,10 +774,16 @@ export function useCodingAgentActivity(active: boolean): {
             byId.set(start.id, known && samePlainData(known, team) ? known : team);
           }
           const next = [...byId.values()].sort((a, b) => a.startedAt - b.startedAt).slice(-MAX_BADGES);
-          return sameTeams(prev, next) ? prev : next;
-        });
+          if (!sameTeams(prev, next)) {
+            teamsRef.current = next;
+            setTeams(next);
+            teamsChanged = true;
+          }
+        }
 
-        setRuns((prev) => {
+        let runsChanged = false;
+        {
+          const prev = runsRef.current;
           const byId = new Map(prev.map((r) => [r.id, r]));
           const orphans = orphanPolls.current;
           for (const raw of fetched) {
@@ -678,11 +795,14 @@ export function useCodingAgentActivity(active: boolean): {
             // does, so a member whose team is not listed yet is HELD for a
             // poll rather than drawn and then withdrawn.
             if (run.teamId) {
-              if (fetchedTeams === null || listedTeams.has(run.teamId)) {
+              if ((askTeams && fetchedTeams === null) || listedTeams.has(run.teamId)) {
                 orphans.delete(run.id);
                 byId.delete(run.id);
                 continue;
               }
+              // The teams were not asked for this time: no verdict yet — the
+              // next read asks for them (`wantTeams` below).
+              if (!askTeams) continue;
               const seen = (orphans.get(run.id) ?? 0) + 1;
               orphans.set(run.id, seen);
               if (seen <= MEMBER_HOLD_POLLS) continue;
@@ -725,52 +845,95 @@ export function useCodingAgentActivity(active: boolean): {
           // re-rendered the whole chat every five seconds for as long as a run
           // was live or a pull request pending — the run idling on a long
           // build, the PR waiting on CI — to draw exactly what was on screen.
-          return sameRuns(prev, next) ? prev : next;
-        });
+          if (!sameRuns(prev, next)) {
+            runsRef.current = next;
+            setRuns(next);
+            runsChanged = true;
+          }
+        }
 
-        // Keep asking only while there is something to ask about — and once
-        // more after a run this probe watched settle: the record is written
-        // as settled BEFORE the commit and the review pass that follow it,
-        // so the poll that saw the finish could not have seen either.
-        // A run waiting on GitHub Actions has settled but is still changing,
-        // so the chat card keeps polling for it too — see CodingAgentApp.
-        // A team at work keeps the beat too.
-        const teamLive = (fetchedTeams ?? []).some((t) => typeof t.status === "string" && !isSettledTeamStatus(t.status as TeamStatus));
+        // Keep asking only while there is something to ask about. A run waiting
+        // on GitHub Actions has settled but is still changing, so the card
+        // keeps asking for it too — see CodingAgentApp. A team at work keeps
+        // the beat too: the one just read, or the ones held when the teams
+        // were not asked for.
+        const teamLive = fetchedTeams !== null
+          ? fetchedTeams.some((t) => typeof t.status === "string" && !isSettledTeamStatus(t.status as TeamStatus))
+          : teamsRef.current.some((t) => !isSettledTeamStatus(t.status));
         // Something STARTING moves on in seconds: the quick beat, for as long
         // as it is starting (and a moment after a coding tool went by).
+        const teamStarting = (fetchedTeams ?? []).some((t) => t.card?.startStep === "planner_starting" || t.card?.startStep === "worker_starting");
         const starting = inFlight.size > 0
           || Date.now() < watchUntilRef.current
           || fetched.some((r) => runRecordStartStep({ status: r.status, sessionId: typeof r.sessionId === "string" ? r.sessionId : null, numTurns: r.numTurns }) !== null)
-          || (fetchedTeams ?? []).some((t) => t.card?.startStep === "planner_starting" || t.card?.startStep === "worker_starting");
-        if (starting) {
-          sawLive = true;
-          timer = setTimeout(() => { void read(); }, START_POLL_MS);
-        } else if (teamLive || fetched.some((r) => r.status === "running" || r.status === "queued" || isPrPending(r.pr))) {
-          // A QUEUED run is on the five-second beat too: its slot can open
-          // at any moment, and nothing tells the chat when it does.
-          sawLive = true;
-          timer = setTimeout(() => { void read(); }, POLL_MS);
-        } else if (sawLive) {
-          sawLive = false;
-          timer = setTimeout(() => { void read(); }, POLL_MS);
-        } else {
-          scheduleIdle();
+          || teamStarting;
+        // A QUEUED run is live too: its slot can open at any moment, and
+        // nothing tells the chat when it does.
+        const runLive = fetched.some((r) => r.status === "running" || r.status === "queued");
+        const prPending = fetched.some((r) => isPrPending(r.pr));
+        quiet = runsChanged || teamsChanged ? 0 : quiet + 1;
+        wantTeams = teamsOwed || teamLive || teamStarting || Date.now() < watchUntilRef.current
+          // A member run of a team this chat does not hold: ask who it is.
+          || fetched.some((r) => r.team && typeof r.team.id === "string" && !listedTeams.has(r.team.id));
+        teamsOwed = false;
+        // A run that settled a moment ago, live here or not: the rounds that
+        // catch what follows it (the automatic review pass) are owed for it too.
+        const boxNow = boxNowMs();
+        for (const r of fetched) {
+          if (typeof r.completedAt !== "number" || tailed.has(r.id)) continue;
+          tailed.add(r.id);
+          if (boxNow - r.completedAt < AFTER_LIVE_TOTAL_MS && tail === 0) tail = AFTER_LIVE_MS.length;
         }
+        // A run this chat holds that waits in a hold — paused, or given up —
+        // can be taken up again where no notice reaches this page (the box's
+        // own resume when an allowance is back, Resume or Stop on another
+        // device): the slow beat while one is held.
+        const held = runsRef.current.some((r) => r.status === "paused" || r.status === "gave_up");
+        if (hidden()) {
+          // Nobody is looking: no beat at all. The visible edge re-reads.
+        } else if (starting) {
+          tail = AFTER_LIVE_MS.length;
+          arm(START_POLL_MS);
+        } else if (runLive || teamLive || prPending) {
+          tail = AFTER_LIVE_MS.length;
+          // The live beat, slower over reads that changed nothing: a run deep
+          // in one long command, a team planning, a pull request on CI.
+          const cap = runLive ? LIVE_BACKOFF_MAX_MS : QUIET_BACKOFF_MAX_MS;
+          arm(Math.min(cap, POLL_MS * 2 ** Math.max(0, quiet - 1)));
+        } else if (tail > 0) {
+          arm(AFTER_LIVE_MS[AFTER_LIVE_MS.length - tail]);
+          tail -= 1;
+        } else if (idlePoll || held) {
+          arm(IDLE_POLL_MS);
+        }
+        // Otherwise quiet until a signal: a coding tool going by, the ring's
+        // notices, the tab coming back.
       } catch {
         // The device is the source of truth and it did not answer. Leave the
         // badges already on screen alone rather than rewriting history from a
         // failed request — but do not go silent for good either: one blip
         // used to stop all polling until the page was reloaded.
-        if (alive) scheduleIdle();
+        if (alive && !hidden()) arm(IDLE_POLL_MS);
+      } finally {
+        reading = false;
+        if (alive && again) {
+          // Owed, but not on the heels of this one: a run's start sends a
+          // tool's frames and the ring's notices within a second, and each
+          // used to be a read of its own.
+          again = false;
+          followUp = true;
+          arm(FOLLOW_UP_MS);
+        }
       }
     };
 
     void read();
     return () => {
       alive = false;
+      kickRef.current = () => {};
       if (timer) clearTimeout(timer);
     };
-  }, [active, probe]);
+  }, [active, idlePoll]);
 
-  return { runs, teams, nudge };
+  return { runs, teams, nudge, refresh };
 }

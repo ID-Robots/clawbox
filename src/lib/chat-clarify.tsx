@@ -1,4 +1,4 @@
-import { useCallback, useId, useState } from "react";
+import { memo, useCallback, useId, useState } from "react";
 import { useT } from "@/lib/i18n";
 import { plainTextForLabel } from "@/lib/chat-markdown";
 import type { ClarifyQuestion } from "@/lib/harness/transport";
@@ -160,7 +160,12 @@ export interface ClarifyPromptProps {
   onAnswer: (requestId: string, qid: string, answer: string) => void | Promise<void>;
 }
 
-export function ClarifyPrompt({ card, onAnswer }: ClarifyPromptProps) {
+/**
+ * Memoized: the chat re-renders on every streamed chunk and every coding-card
+ * poll, and a card whose `card` and `onAnswer` did not change has nothing new
+ * to draw (TASK-3060).
+ */
+export const ClarifyPrompt = memo(function ClarifyPrompt({ card, onAnswer }: ClarifyPromptProps) {
   // The hook rather than a dozen label props: ReasoningDisclosure takes its one
   // string from the caller, but this card has twelve, and threading them all
   // through ChatPopup's render would put the translation table's shape into a
@@ -257,6 +262,47 @@ export function ClarifyPrompt({ card, onAnswer }: ClarifyPromptProps) {
   }, [outstanding, submit, draftAnswerFor]);
 
   if (questions.length === 0) return null;
+
+  // EVERY question answered: done with, so the card folds to one line at
+  // once — the answer's own optimistic lock, or a `clarify` frame that comes
+  // with `answered` (TASK-3060). The full card with its questions stayed on
+  // screen beside the rest of the turn. The questions stay on the line's
+  // tooltip; an expired or failed card keeps its full shape, which says why.
+  if (outstanding.length === 0 && !expired && !failed) {
+    const skipped = t("chat.clarify.skipped");
+    return (
+      <div
+        data-testid="chat-clarify"
+        data-request-id={requestId}
+        data-compact="true"
+        title={questions.map((question) => plainTextForLabel(question.question)).join("\n")}
+        style={{
+          alignSelf: "flex-start",
+          maxWidth: "100%",
+          display: "flex",
+          alignItems: "center",
+          gap: 6,
+          padding: "4px 10px",
+          borderRadius: 10,
+          background: CARD_BG,
+          border: CARD_BORDER,
+          opacity: 0.75,
+        }}
+      >
+        <span className="material-symbols-rounded" aria-hidden="true" style={{ fontSize: 14, color: QUESTION_FG }}>
+          check_circle
+        </span>
+        <span
+          data-testid="chat-clarify-answered"
+          style={{ color: MUTED_FG, fontSize: 12, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
+        >
+          {t("chat.clarify.answered", {
+            answer: questions.map((question) => describeClarifyAnswer(answered[question.qid], skipped)).join(" · "),
+          })}
+        </span>
+      </div>
+    );
+  }
 
   return (
     <div
@@ -531,4 +577,4 @@ export function ClarifyPrompt({ card, onAnswer }: ClarifyPromptProps) {
       )}
     </div>
   );
-}
+});

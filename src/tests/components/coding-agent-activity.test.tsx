@@ -18,7 +18,7 @@ import { act, fireEvent, render, screen, waitFor } from "@/tests/helpers/test-ut
 import { cleanup, renderHook } from "@testing-library/react";
 import { translations } from "@/lib/translations";
 import CodingAgentActivityPill from "@/components/CodingAgentActivityPill";
-import { artifactUrl, IDLE_POLL_MS, isCodingAgentTool, useCodingAgentActivity } from "@/lib/use-coding-agent-activity";
+import { AFTER_LIVE_MS, artifactUrl, FOLLOW_UP_MS, IDLE_POLL_MS, isCodingAgentTool, isCodingStartTool, LIVE_BACKOFF_MAX_MS, useCodingAgentActivity } from "@/lib/use-coding-agent-activity";
 import { notifyCodingRunStarted, notifyCodingTeamChanged, onCodingRunStarted } from "@/lib/ui-events";
 
 const NOW = Date.now();
@@ -283,12 +283,13 @@ describe("useCodingAgentActivity", () => {
     expect(moved[1]).toBe(first[1]);
   });
 
-  it("keeps badges as the conversation continues, and drops to the slow idle check once nothing runs", async () => {
+  it("keeps badges as the conversation continues, and drops to the slow idle check once nothing runs (a page that keeps one)", async () => {
     vi.useFakeTimers();
-    const fetchMock = vi.fn(async () => runsResponse([{ ...RUNNING, status: "completed", completedAt: NOW + 9_000 }]));
+    // Finished well before the chat opened: no rounds are owed for its settling.
+    const fetchMock = vi.fn(async () => runsResponse([{ ...RUNNING, startedAt: NOW - 100_000, status: "completed", completedAt: NOW - 91_000 }]));
     vi.stubGlobal("fetch", fetchMock);
 
-    const { result, rerender } = renderHook(({ open }) => useCodingAgentActivity(open), {
+    const { result, rerender } = renderHook(({ open }) => useCodingAgentActivity(open, { idlePoll: true }), {
       initialProps: { open: true },
     });
     await act(async () => { await Promise.resolve(); });
@@ -323,18 +324,21 @@ describe("useCodingAgentActivity", () => {
     status = "completed";
     await act(async () => { await vi.advanceTimersByTimeAsync(5_100); });
     expect(runPolls(fetchMock)).toBe(2); // saw it settle
-    await act(async () => { await vi.advanceTimersByTimeAsync(5_100); });
-    expect(runPolls(fetchMock)).toBe(3); // the one round owed
-    await act(async () => { await vi.advanceTimersByTimeAsync(IDLE_POLL_MS - 1_000); });
-    expect(runPolls(fetchMock)).toBe(3); // then only the slow idle check
+    // The rounds owed (TASK-3060: a few, slower and slower), then nothing.
+    for (const [i, wait] of AFTER_LIVE_MS.entries()) {
+      await act(async () => { await vi.advanceTimersByTimeAsync(wait + 100); });
+      expect(runPolls(fetchMock)).toBe(3 + i);
+    }
+    await act(async () => { await vi.advanceTimersByTimeAsync(IDLE_POLL_MS * 3); });
+    expect(runPolls(fetchMock)).toBe(2 + AFTER_LIVE_MS.length); // a quiet chat asks nothing
   });
 
-  it("finds a run started where the chat cannot see it — API, MCP, another session — with the idle check, no refresh", async () => {
+  it("finds a run started where the chat cannot see it — API, MCP, another session — with the idle check, on a page that keeps one", async () => {
     vi.useFakeTimers();
     const fetchMock = vi.fn(async () => runsResponse([]));
     vi.stubGlobal("fetch", fetchMock);
 
-    const { result } = renderHook(() => useCodingAgentActivity(true));
+    const { result } = renderHook(() => useCodingAgentActivity(true, { idlePoll: true }));
     await act(async () => { await Promise.resolve(); });
     expect(result.current.runs).toHaveLength(0);
 
@@ -1115,12 +1119,16 @@ describe("CodingAgentActivityPill — the settled card and Needs you", () => {
         onOpen={() => {}}
       />,
     );
+    // Settled, the card is ONE line: status, the run, the result, the PR, Open (TASK-3060).
+    expect(screen.getByTestId("coding-agent-activity")).toHaveAttribute("data-compact", "true");
     const result = screen.getByTestId("coding-agent-activity-result");
     expect(result).toHaveTextContent("Added a settings drawer with three toggles.");
     expect(result).toHaveAttribute("data-tone", "result");
-    expect(screen.getByTestId("coding-agent-activity")).toHaveTextContent("2 files");
     expect(screen.getByTestId("coding-agent-activity-pr")).toHaveTextContent("PR #12");
     expect(screen.getByTestId("coding-agent-activity-view")).toHaveTextContent("Open");
+    // The files and the rest are on the whole card, a press away.
+    fireEvent.click(header());
+    expect(screen.getByTestId("coding-agent-activity")).toHaveTextContent("2 files");
     expect(screen.queryByTestId("coding-agent-progressbar")).toBeNull();
     expect(screen.queryByTestId("coding-agent-activity-progress")).toBeNull();
     expect(screen.queryByTestId("coding-agent-activity-subagents")).toBeNull();
@@ -1363,5 +1371,273 @@ describe("the model the run runs on (the owner, 2026-11-01)", () => {
     const { result } = renderHook(() => useCodingAgentActivity(true));
     await waitFor(() => expect(result.current.runs).toHaveLength(1));
     expect(result.current.runs[0]).toMatchObject({ model: "claude-opus-5-5", modelsUsed: ["claude-opus-5-5"], requestedModel: "claude-opus-5-5" });
+  });
+});
+
+describe("the poll's economy (TASK-3060)", () => {
+  const teamPolls = (fetchMock: { mock: { calls: unknown[][] } }) =>
+    fetchMock.mock.calls.filter(([url]) => String(url).includes("/coding-agent/team")).length;
+  /** A live run past its start (its harness spoke), on the five-second beat. */
+  const WORKING = { ...RUNNING, sessionId: "sess-k3x9q2ab" };
+
+  it("tells the tools that START something from the rest of the family", () => {
+    for (const name of ["coding_agent_run", "clawbox__coding_agent_run", "coding_agent_resume", "coding_team_run"]) {
+      expect(isCodingStartTool(name), name).toBe(true);
+    }
+    for (const name of ["coding_agent_status", "coding_run_list", "coding_agent_stop", "coding_team_status", "coding_project_status", "bash"]) {
+      expect(isCodingStartTool(name), name).toBe(false);
+    }
+  });
+
+  it("asks one thing at a time: signals during a read are ONE more read after it, never a request beside it", async () => {
+    vi.useFakeTimers();
+    let release: (() => void) | null = null;
+    const fetchMock = vi.fn((url: string) => {
+      if (String(url).includes("/coding-agent/team")) return Promise.resolve(new Response(JSON.stringify({ teams: [] }), { status: 200 }));
+      return new Promise<Response>((resolve) => { release = () => resolve(runsResponse([])); });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const { result } = renderHook(() => useCodingAgentActivity(true));
+    await act(async () => { await Promise.resolve(); });
+    expect(runPolls(fetchMock)).toBe(1);
+    // A tool's frames, the ring's two notices, the tab coming back — all while the read is out.
+    await act(async () => {
+      result.current.refresh();
+      result.current.nudge();
+      notifyCodingRunStarted({ phase: "started", runId: "run-k3x9q2ab" });
+      notifyCodingTeamChanged();
+      await Promise.resolve();
+    });
+    expect(runPolls(fetchMock)).toBe(1);
+    // Owed, a second later — not on the heels of the read (FOLLOW_UP_MS).
+    await act(async () => { release!(); await vi.advanceTimersByTimeAsync(0); });
+    expect(runPolls(fetchMock)).toBe(1);
+    await act(async () => { result.current.refresh(); await vi.advanceTimersByTimeAsync(FOLLOW_UP_MS); });
+    expect(runPolls(fetchMock)).toBe(2);
+    await act(async () => { release!(); await vi.advanceTimersByTimeAsync(0); });
+    expect(runPolls(fetchMock)).toBe(2);
+  });
+
+  it("puts the cards on the start beat for a start only: an ending or a status tool is one re-read", async () => {
+    vi.useFakeTimers();
+    const fetchMock = vi.fn(async () => runsResponse([]));
+    vi.stubGlobal("fetch", fetchMock);
+    const { result } = renderHook(() => useCodingAgentActivity(true));
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    const settle = async () => { await act(async () => { await vi.advanceTimersByTimeAsync(AFTER_LIVE_MS.reduce((a, b) => a + b, 0) + 1_000); }); };
+    await settle();
+    const quiet = runPolls(fetchMock);
+    // The ring's finish notice: one read, and no 1.5 s rounds after it.
+    await act(async () => { notifyCodingRunStarted({ phase: "settled", runId: "run-k3x9q2ab" }); await vi.advanceTimersByTimeAsync(0); });
+    expect(runPolls(fetchMock)).toBe(quiet + 1);
+    await act(async () => { await vi.advanceTimersByTimeAsync(4_000); });
+    expect(runPolls(fetchMock)).toBe(quiet + 1);
+    // A status tool went by: the same.
+    await act(async () => { result.current.refresh(); await vi.advanceTimersByTimeAsync(4_000); });
+    expect(runPolls(fetchMock)).toBe(quiet + 2);
+    // A START (the ring's notice, or a run tool): the quick beat.
+    await act(async () => { notifyCodingRunStarted({ phase: "starting", runId: "run-k3x9q2ab" }); await vi.advanceTimersByTimeAsync(4_000); });
+    expect(runPolls(fetchMock)).toBeGreaterThanOrEqual(quiet + 4);
+  });
+
+  it("asks nothing while the tab is hidden, even with a run at work, and re-reads when it comes back", async () => {
+    vi.useFakeTimers();
+    const fetchMock = vi.fn(async () => runsResponse([WORKING]));
+    vi.stubGlobal("fetch", fetchMock);
+    let visibility: DocumentVisibilityState = "visible";
+    const spy = vi.spyOn(document, "visibilityState", "get").mockImplementation(() => visibility);
+    try {
+      renderHook(() => useCodingAgentActivity(true));
+      await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+      expect(runPolls(fetchMock)).toBe(1);
+      visibility = "hidden";
+      await act(async () => { await vi.advanceTimersByTimeAsync(5_100); }); // the beat armed before hiding
+      const atHide = runPolls(fetchMock);
+      await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+      expect(runPolls(fetchMock)).toBe(atHide);
+      visibility = "visible";
+      await act(async () => { document.dispatchEvent(new Event("visibilitychange")); await vi.advanceTimersByTimeAsync(0); });
+      expect(runPolls(fetchMock)).toBe(atHide + 1);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("reads the team list only while a team is in play, and again when the desktop says a team changed", async () => {
+    vi.useFakeTimers();
+    const fetchMock = pollResponse([WORKING], []);
+    vi.stubGlobal("fetch", fetchMock);
+    renderHook(() => useCodingAgentActivity(true));
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(teamPolls(fetchMock)).toBe(1);
+    await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
+    expect(runPolls(fetchMock)).toBeGreaterThan(3);
+    expect(teamPolls(fetchMock)).toBe(1);
+    fetchMock.mockImplementation(pollResponse([WORKING], [TEAM_PAYLOAD]));
+    await act(async () => { notifyCodingTeamChanged(); await vi.advanceTimersByTimeAsync(0); });
+    expect(teamPolls(fetchMock)).toBe(2);
+    // A team at work: the team list rides on every beat.
+    await act(async () => { await vi.advanceTimersByTimeAsync(5_100); });
+    expect(teamPolls(fetchMock)).toBe(3);
+  });
+
+  it("backs off while a live run's record stands still, up to LIVE_BACKOFF_MAX_MS, and comes back when it moves", async () => {
+    vi.useFakeTimers();
+    let progress = ["$ sleep 90"];
+    const fetchMock = vi.fn(async () => runsResponse([{ ...WORKING, progress }]));
+    vi.stubGlobal("fetch", fetchMock);
+    renderHook(() => useCodingAgentActivity(true));
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    const at = (n: number) => runPolls(fetchMock) === n;
+    // 5 s, 5 s, then 10 s — the cap — while the record stands still.
+    await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+    expect(at(2)).toBe(true);
+    await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+    expect(at(3)).toBe(true);
+    await act(async () => { await vi.advanceTimersByTimeAsync(9_900); });
+    expect(at(3)).toBe(true);
+    await act(async () => { await vi.advanceTimersByTimeAsync(200); });
+    expect(at(4)).toBe(true);
+    await act(async () => { await vi.advanceTimersByTimeAsync(LIVE_BACKOFF_MAX_MS + 100); });
+    expect(at(5)).toBe(true); // never longer than the cap
+    progress = ["$ sleep 90", "$ sleep 90"];
+    await act(async () => { await vi.advanceTimersByTimeAsync(LIVE_BACKOFF_MAX_MS + 100); });
+    expect(at(6)).toBe(true); // it moved:
+    await act(async () => { await vi.advanceTimersByTimeAsync(5_100); });
+    expect(at(7)).toBe(true); // back to five seconds
+  });
+
+  it("keeps a slow beat while a card it holds waits in a hold (paused, gave up): the box may take it up again with no notice", async () => {
+    vi.useFakeTimers();
+    let status = "paused";
+    const fetchMock = vi.fn(async () => runsResponse([{ ...WORKING, status, startedAt: NOW - 60_000, completedAt: null }]));
+    vi.stubGlobal("fetch", fetchMock);
+    const { result } = renderHook(() => useCodingAgentActivity(true));
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(result.current.runs[0].status).toBe("paused");
+    const before = runPolls(fetchMock);
+    // The box resumes it on its own (an allowance came back): no ring notice.
+    status = "running";
+    await act(async () => { await vi.advanceTimersByTimeAsync(IDLE_POLL_MS + 100); });
+    expect(runPolls(fetchMock)).toBeGreaterThan(before);
+    expect(result.current.runs[0].status).toBe("running");
+  });
+
+  it("owes the rounds after a settle to a run that settled just before the chat opened (its review pass follows)", async () => {
+    vi.useFakeTimers();
+    const fetchMock = vi.fn(async () => runsResponse([{ ...WORKING, status: "completed", startedAt: Date.now() - 20_000, completedAt: Date.now() - 2_000 }]));
+    vi.stubGlobal("fetch", fetchMock);
+    renderHook(() => useCodingAgentActivity(true));
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(runPolls(fetchMock)).toBe(1);
+    await act(async () => { await vi.advanceTimersByTimeAsync(AFTER_LIVE_MS[0] + 100); });
+    expect(runPolls(fetchMock)).toBe(2);
+  });
+
+  it("asks for the teams on the read owed after a team signal that landed while a read was out", async () => {
+    vi.useFakeTimers();
+    let release: (() => void) | null = null;
+    const fetchMock = vi.fn((url: string) => {
+      if (String(url).includes("/coding-agent/team")) return Promise.resolve(new Response(JSON.stringify({ teams: [] }), { status: 200 }));
+      return new Promise<Response>((resolve) => { release = () => resolve(runsResponse([WORKING])); });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    renderHook(() => useCodingAgentActivity(true));
+    await act(async () => { release!(); await vi.advanceTimersByTimeAsync(0); });
+    // A run beat goes out without the teams (none in play)…
+    await act(async () => { await vi.advanceTimersByTimeAsync(5_100); });
+    const teamsBefore = teamPolls(fetchMock);
+    // …and the desktop says a team changed while it is out.
+    await act(async () => { notifyCodingTeamChanged(); await Promise.resolve(); });
+    await act(async () => { release!(); await vi.advanceTimersByTimeAsync(FOLLOW_UP_MS); });
+    await act(async () => { release!(); await vi.advanceTimersByTimeAsync(0); });
+    expect(teamPolls(fetchMock)).toBe(teamsBefore + 1);
+  });
+
+  it("carries the run a record continues (resumedFrom)", async () => {
+    vi.stubGlobal("fetch", pollResponse([{ ...RUNNING, id: "run-next0001", resumedFrom: "run-k3x9q2ab" }], []));
+    const { result } = renderHook(() => useCodingAgentActivity(true));
+    await waitFor(() => expect(result.current.runs).toHaveLength(1));
+    expect(result.current.runs[0].resumedFrom).toBe("run-k3x9q2ab");
+  });
+});
+
+describe("CodingAgentActivityPill — one line once it is over (TASK-3060)", () => {
+  const base = {
+    ...RUNNING, subagentsTotal: 0, subagentsActive: 0, subagentsByType: {}, tokensUsed: 0, thinkingTokens: 0, filesTouched: 0, numTurns: 0,
+    progress: [], screenshots: [], todos: [], transcriptPath: null, sessionId: null, directory: null, teamId: null, summaryLine: null, errorLine: null, prNumber: null, needsYou: false, refusedLine: null,
+  };
+  const LABELS_WITH_START = { ...LABELS, startFailed: en["codingAgent.start.failed"] };
+
+  it("a start the box refused is one line: the status, the run, the reason, and Open", () => {
+    render(
+      <CodingAgentActivityPill
+        run={{ ...base, status: "failed", announced: true, completedAt: NOW, errorLine: "That folder does not exist on this ClawBox." } as never}
+        labels={LABELS_WITH_START}
+        openLabel={OPEN}
+        onOpen={() => {}}
+        onDismiss={() => {}}
+      />,
+    );
+    const card = screen.getByTestId("coding-agent-activity");
+    expect(card).toHaveAttribute("data-compact", "true");
+    expect(screen.getByTestId("coding-agent-activity-summary")).toHaveTextContent(en["codingAgent.start.failed"]);
+    expect(screen.getByTestId("coding-agent-activity-result")).toHaveTextContent("That folder does not exist on this ClawBox.");
+    expect(screen.getByTestId("coding-agent-activity-result")).toHaveAttribute("data-tone", "danger");
+    expect(screen.getByTestId("coding-agent-activity-view")).toBeInTheDocument();
+    expect(screen.getByTestId("coding-agent-activity-dismiss")).toBeInTheDocument();
+  });
+
+  it("folds by itself when the final state arrives, even opened while it ran; opening it again stays the owner's", () => {
+    const { rerender } = render(
+      <CodingAgentActivityPill run={{ ...base, status: "running" } as never} labels={LABELS} openLabel={OPEN} onOpen={() => {}} />,
+    );
+    fireEvent.click(header());
+    expect(screen.getByTestId("coding-agent-activity")).toHaveAttribute("data-expanded", "true");
+    expect(screen.getByTestId("coding-agent-activity")).not.toHaveAttribute("data-compact");
+    rerender(
+      <CodingAgentActivityPill run={{ ...base, status: "failed", completedAt: NOW + 5_000, errorLine: "Build failed: exit 1" } as never} labels={LABELS} openLabel={OPEN} onOpen={() => {}} />,
+    );
+    expect(screen.getByTestId("coding-agent-activity")).toHaveAttribute("data-expanded", "false");
+    expect(screen.getByTestId("coding-agent-activity")).toHaveAttribute("data-compact", "true");
+    fireEvent.click(header());
+    expect(screen.getByTestId("coding-agent-activity")).toHaveAttribute("data-expanded", "true");
+    expect(screen.getByTestId("coding-agent-activity")).not.toHaveAttribute("data-compact");
+  });
+
+  it("moves the keyboard to the card's toggle when the fold takes away what it was on (Pause)", () => {
+    const { rerender } = render(
+      <CodingAgentActivityPill run={{ ...base, status: "running", sessionId: "sess-1" } as never} labels={CONTROL_LABELS} openLabel={OPEN} canControl />,
+    );
+    fireEvent.click(header());
+    const pause = screen.getByTestId("coding-agent-activity-pause");
+    pause.focus();
+    expect(document.activeElement).toBe(pause);
+    rerender(
+      <CodingAgentActivityPill run={{ ...base, status: "completed", sessionId: "sess-1", completedAt: NOW + 5_000, summaryLine: "Done." } as never} labels={CONTROL_LABELS} openLabel={OPEN} canControl />,
+    );
+    expect(document.activeElement).toBe(header());
+  });
+
+  it("ticks every live card's clock on ONE shared second", () => {
+    vi.useFakeTimers();
+    const spy = vi.spyOn(globalThis, "setInterval");
+    try {
+      render(
+        <>
+          <CodingAgentActivityPill run={{ ...base, id: "run-live0001", status: "running", todos: [{ content: "A", status: "in_progress" }] } as never} labels={LABELS} openLabel={OPEN} />
+          <CodingAgentActivityPill run={{ ...base, id: "run-live0002", status: "running", todos: [{ content: "B", status: "in_progress" }] } as never} labels={LABELS} openLabel={OPEN} />
+        </>,
+      );
+      expect(spy.mock.calls.filter(([, ms]) => ms === 1000)).toHaveLength(1);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("keeps a live card whole, and ticks its clock without redrawing the card", () => {
+    expect((CodingAgentActivityPill as unknown as { $$typeof: symbol }).$$typeof).toBe(Symbol.for("react.memo"));
+    render(<CodingAgentActivityPill run={{ ...base, status: "running" } as never} labels={LABELS} openLabel={OPEN} />);
+    expect(screen.getByTestId("coding-agent-activity")).not.toHaveAttribute("data-compact");
   });
 });

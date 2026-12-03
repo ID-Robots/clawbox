@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useT } from "@/lib/i18n";
 import { useCodingAgentActivity, type CodingAgentActivity, type TeamActivity } from "@/lib/use-coding-agent-activity";
 import { useCodingRunAutoHide } from "@/lib/use-coding-run-auto-hide";
@@ -84,7 +84,10 @@ export interface CodingChatCardsState {
   /** Every run the poller holds (its own runs; members hide behind their team). */
   runs: CodingAgentActivity[];
   teams: TeamActivity[];
+  /** Something may be STARTING (a coding run or team tool went by): re-read now, on the quick beat for a while. */
   nudge: () => void;
+  /** Something changed (a status tool, Pause/Resume): re-read now, on the usual beat. */
+  refresh: () => void;
   /** Cards the owner put away with ×, by run id or `team:<id>`. */
   dismissed: ReadonlySet<string>;
   /** Put a card away for good, by run id or team key. */
@@ -109,13 +112,24 @@ export interface CodingChatCardsState {
  * runs out, while it is still in the document (ChatPopup moves the keyboard
  * focus off it).
  */
-export function useCodingChatCards(active: boolean, onAutoHide?: (key: string) => void): CodingChatCardsState {
-  const activity = useCodingAgentActivity(active);
+export function useCodingChatCards(
+  active: boolean,
+  onAutoHide?: (key: string) => void,
+  /**
+   * `idlePoll`: re-ask on a slow beat while nothing is live — for a page with
+   * no ring of desktop notices (ChatApp). `runs: false`: a chat that draws no
+   * run card (a ClawBox user's) asks the box for none; its Clawdle canvases
+   * still come (they stay on `active`).
+   */
+  options?: { idlePoll?: boolean; runs?: boolean },
+): CodingChatCardsState {
+  const runsActive = active && options?.runs !== false;
+  const activity = useCodingAgentActivity(runsActive, options);
   // A host test may stub the hook with the old `{ runs, nudge }` shape; the
   // fallbacks are module constants so the memos below see one identity.
   const runs = activity.runs ?? NO_RUNS;
   const teams = activity.teams ?? NO_TEAMS;
-  const { dismissed, dismiss } = useDismissedCodingRuns(active);
+  const { dismissed, dismiss } = useDismissedCodingRuns(runsActive);
   const outcomes = useMemo(() => [...teams.map(teamAsRunState), ...runs], [teams, runs]);
   // The auto-hide hook reads `onAutoHide` through its own ref, so a fresh
   // function each render restarts no clock.
@@ -124,8 +138,63 @@ export function useCodingChatCards(active: boolean, onAutoHide?: (key: string) =
   const shownTeams = useMemo(() => teams.filter((team) => !dismissed.has(teamCardKey(team.id)) && !hidden.has(teamCardKey(team.id))), [teams, dismissed, hidden]);
   const autoHiddenCount = runs.filter((run) => hidden.has(run.id) && !dismissed.has(run.id)).length
     + teams.filter((team) => hidden.has(teamCardKey(team.id)) && !dismissed.has(teamCardKey(team.id))).length;
-  const clawdle = useClawdleChatCards(active);
-  return { runs, teams, nudge: activity.nudge, dismissed, dismiss, finishing, hidden, restore, shownRuns, shownTeams, autoHiddenCount, clawdle };
+  const clawdleState = useClawdleChatCards(active);
+  const { cards: clawdleCards, shown: clawdleShown, nudge: clawdleNudge, dismiss: clawdleDismiss } = clawdleState;
+  const clawdle = useMemo<ClawdleChatCardsState>(
+    () => ({ cards: clawdleCards, shown: clawdleShown, nudge: clawdleNudge, dismiss: clawdleDismiss }),
+    [clawdleCards, clawdleShown, clawdleNudge, clawdleDismiss],
+  );
+  const nudge = activity.nudge;
+  // A host test may stub the poller with the old `{ runs, nudge }` shape.
+  const refresh = activity.refresh ?? activity.nudge;
+  // ONE object while nothing in it moved (TASK-3060): the chat re-renders on
+  // every streamed chunk, and a fresh object here made `cardsForChat` and
+  // every card below it redraw with it.
+  return useMemo(
+    () => ({ runs, teams, nudge, refresh, dismissed, dismiss, finishing, hidden, restore, shownRuns, shownTeams, autoHiddenCount, clawdle }),
+    [runs, teams, nudge, refresh, dismissed, dismiss, finishing, hidden, restore, shownRuns, shownTeams, autoHiddenCount, clawdle],
+  );
+}
+
+/** A task as two attempts at it are compared: case and spacing aside. */
+function taskKey(task: string): string {
+  return task.trim().replace(/\s+/g, " ").toLowerCase();
+}
+
+/** The outcomes a relaunch makes old news: the run gave up or did not finish (a refused start included). */
+const RELAUNCHED_STATUSES: ReadonlySet<string> = new Set(["failed", "gave_up"]);
+
+/**
+ * The failed runs of one chat that a NEWER run took over (TASK-3060): a run
+ * that continues it (`resumedFrom`: Continue, a resume, Fix CI); another try
+ * at the same parent (two continuations of one run — their box-written task
+ * text says nothing, so only the parent counts); or, for a fresh run, the
+ * same task asked for again in the same project — a start refused for a
+ * missing folder, then asked for once more (a refused start may name no
+ * project at all). Their failure is old news while the task runs again, so
+ * the card goes; the Coding Agent app keeps the record. Ties on the start
+ * time go to the id, so two attempts never take each other's card.
+ */
+export function relaunchedFailures(runs: readonly CodingAgentActivity[]): ReadonlySet<string> {
+  const out = new Set<string>();
+  for (const old of runs) {
+    if (!RELAUNCHED_STATUSES.has(old.status)) continue;
+    const key = taskKey(old.task ?? "");
+    for (const next of runs) {
+      if (next === old) continue;
+      const newer = next.startedAt > old.startedAt || (next.startedAt === old.startedAt && next.id > old.id);
+      if (!newer) continue;
+      const sameAttempt = old.resumedFrom !== undefined || next.resumedFrom !== undefined
+        ? next.resumedFrom !== undefined && next.resumedFrom === old.resumedFrom
+        : key !== "" && taskKey(next.task ?? "") === key
+          && (old.projectId === null || next.projectId === null || old.projectId === next.projectId);
+      if (next.resumedFrom === old.id || sameAttempt) {
+        out.add(old.id);
+        break;
+      }
+    }
+  }
+  return out;
 }
 
 /**
@@ -141,16 +210,33 @@ export function useCodingChatCards(active: boolean, onAutoHide?: (key: string) =
  * box-wide; only what is drawn, and the 🤖 chip's count, are narrowed.
  */
 export function cardsForChat(cards: CodingChatCardsState, chatSession: string | null, mainTab = chatSession === MAIN_CHAT_ORIGIN): CodingChatCardsState {
+  // The same answer for the same cards and chat (TASK-3060): the host calls
+  // this on every render, and fresh arrays here redrew every card below.
+  const cacheKey = `${chatSession ?? ""}\u0000${mainTab ? 1 : 0}`;
+  let perCards = forChatCache.get(cards);
+  const hit = perCards?.get(cacheKey);
+  if (hit) return hit;
   const own = (item: { originSessionKey?: string }) => chatSession !== null && item.originSessionKey === chatSession;
-  return {
+  const relaunched = relaunchedFailures(cards.runs.filter(own));
+  const shownRun = (run: CodingAgentActivity) => own(run) && !relaunched.has(run.id);
+  const out: CodingChatCardsState = {
     ...cards,
-    shownRuns: cards.shownRuns.filter(own),
+    shownRuns: cards.shownRuns.filter(shownRun),
     shownTeams: cards.shownTeams.filter(own),
-    autoHiddenCount: cards.runs.filter((run) => own(run) && cards.hidden.has(run.id) && !cards.dismissed.has(run.id)).length
+    autoHiddenCount: cards.runs.filter((run) => shownRun(run) && cards.hidden.has(run.id) && !cards.dismissed.has(run.id)).length
       + cards.teams.filter((team) => own(team) && cards.hidden.has(teamCardKey(team.id)) && !cards.dismissed.has(teamCardKey(team.id))).length,
     clawdle: mainTab || !cards.clawdle ? cards.clawdle : { ...cards.clawdle, shown: [] },
   };
+  if (!perCards) {
+    perCards = new Map();
+    forChatCache.set(cards, perCards);
+  }
+  perCards.set(cacheKey, out);
+  return out;
 }
+
+/** `cardsForChat`'s answers, per cards state and chat; a state that is gone takes its answers with it. */
+const forChatCache = new WeakMap<CodingChatCardsState, Map<string, CodingChatCardsState>>();
 
 type T = ReturnType<typeof useT>["t"];
 
@@ -270,7 +356,7 @@ export function teamCardLabels(t: T): CodingTeamCardLabels {
  * shows no control — so a host that forgets it hides the control rather than
  * showing one that 403s.
  */
-export function CodingChatCards({ cards, openFromChat, onPreview, onDismissRun, canControl = false }: {
+export const CodingChatCards = memo(function CodingChatCards({ cards, openFromChat, onPreview, onDismissRun, canControl = false }: {
   cards: CodingChatCardsState;
   /** Open something outside the chat — and, on a phone, close the chat around it. */
   openFromChat: (open: () => void) => void;
@@ -280,50 +366,36 @@ export function CodingChatCards({ cards, openFromChat, onPreview, onDismissRun, 
   /** The viewer may pause and resume the runs: the owner's own chat. */
   canControl?: boolean;
 }) {
-  const { t, locale } = useT();
+  const { t } = useT();
   const runLabels = useMemo(() => runCardLabels(t), [t]);
   const teamLabels = useMemo(() => teamCardLabels(t), [t]);
   const openLabel = t("codingAgent.liveView");
+  const dismissRun = onDismissRun ?? cards.dismiss;
   return (
     <>
       {cards.shownTeams.map((team) => (
-        <CodingTeamActivityCard
+        <TeamCardSlot
           key={teamCardKey(team.id)}
           team={team}
           labels={teamLabels}
           openLabel={openLabel}
-          // Open: the Coding Agent app on the team's own page (CodingTeamPage;
-          // the app takes the id from the hand-off slot or the event). A
-          // normal window, like the run's.
-          // A team the box refused to start has no page to open.
-          onOpen={team.announced ? undefined : () => openFromChat(() => dispatchOpenCodingTeam(team.id))}
-          onDismiss={() => cards.dismiss(teamCardKey(team.id))}
+          openFromChat={openFromChat}
+          dismiss={cards.dismiss}
           autoHiding={cards.finishing.has(teamCardKey(team.id))}
         />
       ))}
       {cards.shownRuns.map((run) => (
-        <CodingAgentActivityPill
+        <RunCardSlot
           key={run.id}
           run={run}
           labels={runLabels}
-          // Open: the run's own page in the Coding Agent app — the live
-          // terminal is embedded there while it runs. In a NORMAL window: the
-          // button asked for a maximize once, which threw a window the owner
-          // had sized and placed to full screen on every press.
           openLabel={openLabel}
-          // A start with no record yet has no page either: the app's Now
-          // section shows it, and the run's page is there once it lands.
-          onOpen={run.announced ? () => openFromChat(() => dispatchOpenApp("coding")) : () => openFromChat(() => dispatchOpenCodingRun(run.id))}
+          openFromChat={openFromChat}
           onPreview={onPreview}
-          onDismiss={() => (onDismissRun ?? cards.dismiss)(run.id)}
+          dismiss={dismissRun}
           autoHiding={cards.finishing.has(run.id)}
-          // Pause / Resume for the owner, and a re-read once one went through
-          // so the record replaces the card's optimistic word.
           canControl={canControl}
-          onChanged={cards.nudge}
-          // Why a paused run is paused, when an allowance ran out — the same
-          // sentence the run page shows (coding-pause-reason-copy.ts).
-          pausedWhy={run.status === "paused" ? pauseReasonText(run.pauseReason, t, locale) : null}
+          onChanged={cards.refresh}
         />
       ))}
       {cards.clawdle?.shown.map((card) => (
@@ -344,7 +416,85 @@ export function CodingChatCards({ cards, openFromChat, onPreview, onDismissRun, 
       ))}
     </>
   );
-}
+});
+
+/**
+ * One team's card with its handlers made HERE, per team, from the host's
+ * stable ones — so the card (memoized) is handed the same props while the
+ * team has not moved, and a poll that changed another card or a streamed
+ * chunk of the chat leaves it alone (TASK-3060).
+ */
+const TeamCardSlot = memo(function TeamCardSlot({ team, labels, openLabel, openFromChat, dismiss, autoHiding }: {
+  team: TeamActivity;
+  labels: CodingTeamCardLabels;
+  openLabel: string;
+  openFromChat: (open: () => void) => void;
+  dismiss: (key: string) => void;
+  autoHiding: boolean;
+}) {
+  const id = team.id;
+  // Open: the Coding Agent app on the team's own page (CodingTeamPage; the
+  // app takes the id from the hand-off slot or the event). A normal window,
+  // like the run's.
+  const onOpen = useCallback(() => openFromChat(() => dispatchOpenCodingTeam(id)), [openFromChat, id]);
+  const onDismiss = useCallback(() => dismiss(teamCardKey(id)), [dismiss, id]);
+  return (
+    <CodingTeamActivityCard
+      team={team}
+      labels={labels}
+      openLabel={openLabel}
+      // A team the box refused to start has no page to open.
+      onOpen={team.announced ? undefined : onOpen}
+      onDismiss={onDismiss}
+      autoHiding={autoHiding}
+    />
+  );
+});
+
+/** One run's card, its handlers made per run from the host's stable ones (see TeamCardSlot). */
+const RunCardSlot = memo(function RunCardSlot({ run, labels, openLabel, openFromChat, onPreview, dismiss, autoHiding, canControl, onChanged }: {
+  run: CodingAgentActivity;
+  labels: CodingAgentCardLabels;
+  openLabel: string;
+  openFromChat: (open: () => void) => void;
+  onPreview?: (src: string, alt: string) => void;
+  dismiss: (id: string) => void;
+  autoHiding: boolean;
+  canControl: boolean;
+  onChanged: () => void;
+}) {
+  const { t, locale } = useT();
+  const { id, announced } = run;
+  // Open: the run's own page in the Coding Agent app — the live terminal is
+  // embedded there while it runs. In a NORMAL window: the button asked for a
+  // maximize once, which threw a window the owner had sized and placed to
+  // full screen on every press. A start with no record yet has no page
+  // either: the app's Now section shows it, and the run's page is there once
+  // it lands.
+  const onOpen = useCallback(
+    () => openFromChat(announced ? () => dispatchOpenApp("coding") : () => dispatchOpenCodingRun(id)),
+    [openFromChat, announced, id],
+  );
+  const onDismiss = useCallback(() => dismiss(id), [dismiss, id]);
+  return (
+    <CodingAgentActivityPill
+      run={run}
+      labels={labels}
+      openLabel={openLabel}
+      onOpen={onOpen}
+      onPreview={onPreview}
+      onDismiss={onDismiss}
+      autoHiding={autoHiding}
+      // Pause / Resume for the owner, and a re-read once one went through so
+      // the record replaces the card's optimistic word.
+      canControl={canControl}
+      onChanged={onChanged}
+      // Why a paused run is paused, when an allowance ran out — the same
+      // sentence the run page shows (coding-pause-reason-copy.ts).
+      pausedWhy={run.status === "paused" ? pauseReasonText(run.pauseReason, t, locale) : null}
+    />
+  );
+});
 
 // ── The Create card and its `+` ──────────────────────────────────────────────
 

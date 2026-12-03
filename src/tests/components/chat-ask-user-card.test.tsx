@@ -238,6 +238,13 @@ describe("the agent's ask_user question in the ClawBox chat", () => {
     await waitFor(() =>
       expect(screen.getByTestId("chat-ask-user").getAttribute("data-question-status")).toBe("answered"),
     );
+    // Done with: ONE line, at once — no title, no question, no options (TASK-3060).
+    const card = screen.getByTestId("chat-ask-user");
+    expect(card).toHaveAttribute("data-compact", "true");
+    expect(screen.queryByTestId("chat-ask-user-question")).toBeNull();
+    expect(screen.queryByTestId("chat-ask-user-option")).toBeNull();
+    expect(screen.getAllByTestId("chat-ask-user-answered")).toHaveLength(1);
+    expect(screen.getByTestId("chat-ask-user-answered").textContent).toContain("Answered:");
   });
 
   it("sends a typed answer the options never offered", async () => {
@@ -381,6 +388,9 @@ describe("the agent's ask_user question in the ClawBox chat", () => {
     await waitFor(() =>
       expect(screen.getByTestId("chat-ask-user-answered").textContent).toContain("Answered: Staging"),
     );
+    // The answer event folds it to one line, as the chat's own answer does (TASK-3060).
+    expect(screen.getByTestId("chat-ask-user")).toHaveAttribute("data-compact", "true");
+    expect(screen.queryByTestId("chat-ask-user-question")).toBeNull();
   });
 
   it("gets the card back from question.list after a reload", async () => {

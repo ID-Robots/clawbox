@@ -202,5 +202,12 @@ describe("the chat that asked for it (TASK-3059)", () => {
     const resumed = await lib.startOrQueueRun({ task: "carry on", resumeRunId: first.run.id, source: "agent", originSessionKey: "main" });
     expect(resumed.run.id).not.toBe(first.run.id);
     expect(resumed.run.originSessionKey).toBe(TAB);
+    // And it names the run it continues (TASK-3060), on disk too; a fresh run names none.
+    expect(resumed.run.resumedFrom).toBe(first.run.id);
+    expect(first.run.resumedFrom).toBeUndefined();
+    fs.writeFileSync(flag, "go");
+    await lib.waitForRun(resumed.run.id, 20_000);
+    await lib._resetCodingAgentStateForTests();
+    expect(lib.getRun(resumed.run.id)?.resumedFrom).toBe(first.run.id);
   });
 });

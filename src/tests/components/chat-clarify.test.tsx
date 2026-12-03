@@ -147,6 +147,9 @@ describe("a clarify the agent is parked on", () => {
     await waitFor(() => expect(screen.getByTestId("chat-clarify-answered")).toBeTruthy());
     expect(screen.queryAllByTestId("chat-clarify-choice")).toHaveLength(0);
     expect(screen.queryAllByTestId("chat-clarify-text")).toHaveLength(0);
+    // Every question answered: the card is ONE line at once (TASK-3060).
+    expect(screen.getByTestId("chat-clarify")).toHaveAttribute("data-compact", "true");
+    expect(screen.queryAllByTestId("chat-clarify-question")).toHaveLength(0);
   });
 
   it("sends what the customer typed, even when choices were offered", async () => {
@@ -209,6 +212,9 @@ describe("a batch of clarify questions", () => {
     expect(clarifyPosts[0]).toEqual({ requestId: "req-batch", answer: "", questionId: "q1" });
     // Answered, not cancelled: the question is gone from the card.
     expect(screen.getAllByTestId("chat-clarify-answered")).toHaveLength(1);
+    // One of two: the card keeps its whole shape for the one still open.
+    expect(screen.getByTestId("chat-clarify")).not.toHaveAttribute("data-compact");
+    expect(screen.getAllByTestId("chat-clarify-question")).toHaveLength(2);
   });
 
   it("confirm-and-continue answers everything still outstanding, in one gesture", async () => {

@@ -38,7 +38,7 @@ import ChatFileCard from '@/components/ChatFileCard'
 import { extractImageFilesFromClipboard } from '@/lib/clipboard'
 import { useT } from '@/lib/i18n'
 import { useChatToolCalls, ToolCallPills } from '@/lib/chat-tool-events'
-import { isCodingAgentTool } from '@/lib/use-coding-agent-activity'
+import { isCodingAgentTool, isCodingStartTool } from '@/lib/use-coding-agent-activity'
 import { isClawdleTool } from '@/lib/clawdle/use-clawdle-chat-cards'
 import { cardsForChat, CodingChatCards, NewAppCardSlot, NewAppToggleButton, useCodingChatCards, useNewAppCard } from '@/components/CodingChatCards'
 import { CHAT_ATTACH_EVENT, CHAT_MESSAGE_EVENT, type ChatAttachDetail, type ChatMessageDetail } from '@/lib/ui-events'
@@ -165,6 +165,7 @@ import {
   HISTORY_RETRY_DELAYS_MS,
   RESTORE_HANDSHAKE_TIMEOUT_MS,
   TRANSCRIPT_REFRESH_MS,
+  nextTranscriptRefreshMs,
   classifyRestoreFailure,
   isRestoreAborted,
   restoreWithRetry,
@@ -199,6 +200,9 @@ const COMPOSER_OPTIONS_ID = 'chatapp-composer-options'
 // The pause before a dropped live chat opens a new socket — ChatPopup's
 // RETRY_DELAY: long enough that a gateway bouncing under it is not hammered.
 const DROP_RECONNECT_DELAY_MS = 3000
+
+/** The coding cards' poll here: no desktop ring tells this page of a run, so it keeps the slow idle beat (TASK-3060). */
+const CHAT_APP_CARD_OPTIONS = { idlePoll: true } as const
 
 type Translate = (key: string, params?: Record<string, string | number>) => string
 
@@ -517,8 +521,10 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
   // owner's.
   // This page is the owner's main conversation: its cards are the runs and
   // teams asked for from it (TASK-3059), not every one on the box.
-  const codingCards = cardsForChat(useCodingChatCards(chatUser === null), MAIN_CHAT_ORIGIN)
+  // No ring of desktop notices reaches this page, so it keeps the slow idle beat.
+  const codingCards = cardsForChat(useCodingChatCards(chatUser === null, undefined, CHAT_APP_CARD_OPTIONS), MAIN_CHAT_ORIGIN)
   const nudgeCodingCards = codingCards.nudge
+  const refreshCodingCards = codingCards.refresh
   const nudgeClawdleCards = codingCards.clawdle.nudge
   // This page draws one app and no desktop, so "open this and get out of the
   // way" is just "open this": the desktop around /app/<id> is a plain link.
@@ -1249,7 +1255,7 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
             const toolData = payload.data as Record<string, unknown> | undefined
             applyToolEvent(toolData)
             // A coding tool went past: the cards re-ask the box at once.
-            if (typeof toolData?.name === 'string' && isCodingAgentTool(toolData.name)) nudgeCodingCards()
+            if (typeof toolData?.name === 'string' && isCodingAgentTool(toolData.name)) (isCodingStartTool(toolData.name) ? nudgeCodingCards : refreshCodingCards)()
             if (typeof toolData?.name === 'string' && isClawdleTool(toolData.name)) nudgeClawdleCards()
           }
           const stuck = fallbackWatchRef.current.fromAgentFrame(payload, runFailureRef.current.peek(payload.runId))
@@ -1763,7 +1769,7 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
           // is handed over under that name, and `detail` (a shell step's
           // command) is what names the app the step reached.
           applyToolEvent({ toolCallId: event.id, name: event.name, phase: event.phase, detail: event.detail })
-          if (isCodingAgentTool(event.name)) nudgeCodingCards()
+          if (isCodingAgentTool(event.name)) (isCodingStartTool(event.name) ? nudgeCodingCards : refreshCodingCards)()
           if (isClawdleTool(event.name)) nudgeClawdleCards()
         } else if (event.kind === 'clarify' && runIdRef.current === idempotencyKey) {
           // Hermes parked on a question: one card per request id, so a replay
@@ -1870,7 +1876,7 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
     clearToolCalls()
     setSending(false)
     runIdRef.current = null
-  }, [applyStreaming, applyToolEvent, clearToolCalls, appendAssistantReply, nudgeCodingCards, nudgeClawdleCards])
+  }, [applyStreaming, applyToolEvent, clearToolCalls, appendAssistantReply, nudgeCodingCards, refreshCodingCards, nudgeClawdleCards])
 
   // Only while this page has no run of its own: a second follower would paint
   // the answer twice.
@@ -2063,6 +2069,10 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
   // same). The gateway pushes `session.message` instead (above).
   const sendingRef = useRef(false)
   useEffect(() => { sendingRef.current = sending }, [sending])
+  // The transcript as the re-read's back-off compares it: a merge that found
+  // nothing new hands back the same array (mergeRestoredTranscript).
+  const messagesRef = useRef(messages)
+  useEffect(() => { messagesRef.current = messages }, [messages])
   useEffect(() => {
     if (!harnessLoaded || caps.hasLiveConnection || !caps.canListHistory) return
     // One read at a time: on a slow box the tick, a focus and a visibility
@@ -2077,11 +2087,22 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
     }
     document.addEventListener('visibilitychange', refresh)
     window.addEventListener('focus', refresh)
-    const tick = setInterval(refresh, TRANSCRIPT_REFRESH_MS)
+    // Slower while the transcript stands still, back to the base the moment
+    // it moves (nextTranscriptRefreshMs, TASK-3060).
+    let wait = TRANSCRIPT_REFRESH_MS
+    let seen = messagesRef.current
+    let tick: ReturnType<typeof setTimeout> | null = null
+    const beat = () => {
+      wait = nextTranscriptRefreshMs(wait, messagesRef.current !== seen)
+      seen = messagesRef.current
+      refresh()
+      tick = setTimeout(beat, wait)
+    }
+    tick = setTimeout(beat, TRANSCRIPT_REFRESH_MS)
     return () => {
       document.removeEventListener('visibilitychange', refresh)
       window.removeEventListener('focus', refresh)
-      clearInterval(tick)
+      if (tick) clearTimeout(tick)
     }
   }, [harnessLoaded, caps.hasLiveConnection, caps.canListHistory, loadHistory])
 
