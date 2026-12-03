@@ -18,7 +18,7 @@ import { act, fireEvent, render, screen, waitFor } from "@/tests/helpers/test-ut
 import { cleanup, renderHook } from "@testing-library/react";
 import { translations } from "@/lib/translations";
 import CodingAgentActivityPill from "@/components/CodingAgentActivityPill";
-import { AFTER_LIVE_MS, artifactUrl, FOLLOW_UP_MS, IDLE_POLL_MS, isCodingAgentTool, isCodingStartTool, LIVE_BACKOFF_MAX_MS, useCodingAgentActivity } from "@/lib/use-coding-agent-activity";
+import { AFTER_LIVE_MS, artifactUrl, FOLLOW_UP_MS, IDLE_POLL_MS, isCodingAgentTool, isCodingStartTool, LIVE_BACKOFF_MAX_MS, TEAM_RETRIES, useCodingAgentActivity } from "@/lib/use-coding-agent-activity";
 import { notifyCodingRunStarted, notifyCodingTeamChanged, onCodingRunStarted } from "@/lib/ui-events";
 
 const NOW = Date.now();
@@ -378,6 +378,10 @@ describe("useCodingAgentActivity", () => {
       renderHook(() => useCodingAgentActivity(true));
       await act(async () => { await Promise.resolve(); });
       await act(async () => { await vi.advanceTimersByTimeAsync(IDLE_POLL_MS * 3); });
+      // Not even the opening read: the visible edge is the first.
+      expect(runPolls(fetchMock)).toBe(0);
+      Object.defineProperty(document, "visibilityState", { value: "visible", configurable: true });
+      await act(async () => { document.dispatchEvent(new Event("visibilitychange")); await vi.advanceTimersByTimeAsync(0); });
       expect(runPolls(fetchMock)).toBe(1);
     } finally {
       if (visibility) Object.defineProperty(document, "visibilityState", visibility);
@@ -1451,13 +1455,23 @@ describe("the poll's economy (TASK-3060)", () => {
       await act(async () => { await vi.advanceTimersByTimeAsync(0); });
       expect(runPolls(fetchMock)).toBe(1);
       visibility = "hidden";
-      await act(async () => { await vi.advanceTimersByTimeAsync(5_100); }); // the beat armed before hiding
-      const atHide = runPolls(fetchMock);
+      // The beat armed before hiding comes due in the hidden tab: no request.
+      await act(async () => { await vi.advanceTimersByTimeAsync(5_100); });
+      expect(runPolls(fetchMock)).toBe(1);
       await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
-      expect(runPolls(fetchMock)).toBe(atHide);
+      expect(runPolls(fetchMock)).toBe(1);
       visibility = "visible";
       await act(async () => { document.dispatchEvent(new Event("visibilitychange")); await vi.advanceTimersByTimeAsync(0); });
-      expect(runPolls(fetchMock)).toBe(atHide + 1);
+      expect(runPolls(fetchMock)).toBe(2);
+      // Nor does a chat mounted in a hidden tab ask, until the tab is shown.
+      cleanup();
+      visibility = "hidden";
+      renderHook(() => useCodingAgentActivity(true));
+      await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+      expect(runPolls(fetchMock)).toBe(2);
+      visibility = "visible";
+      await act(async () => { document.dispatchEvent(new Event("visibilitychange")); await vi.advanceTimersByTimeAsync(0); });
+      expect(runPolls(fetchMock)).toBe(3);
     } finally {
       spy.mockRestore();
     }
@@ -1552,6 +1566,39 @@ describe("the poll's economy (TASK-3060)", () => {
     await act(async () => { release!(); await vi.advanceTimersByTimeAsync(FOLLOW_UP_MS); });
     await act(async () => { release!(); await vi.advanceTimersByTimeAsync(0); });
     expect(teamPolls(fetchMock)).toBe(teamsBefore + 1);
+  });
+
+  it("asks for the teams again after a team read that got no list — a few times — and stops once the list answers", async () => {
+    vi.useFakeTimers();
+    let teams: number | "list" = 502;
+    const fetchMock = vi.fn(async (url: string) => {
+      if (!String(url).includes("/coding-agent/team")) return runsResponse([]);
+      if (teams === "list") return new Response(JSON.stringify({ teams: [{ ...TEAM_PAYLOAD, status: "queued" }] }), { status: 200 });
+      return new Response("", { status: teams });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const { result } = renderHook(() => useCodingAgentActivity(true));
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(teamPolls(fetchMock)).toBe(1);
+    // A queued team, no run of its own yet: nothing else would ask again.
+    teams = "list";
+    await act(async () => { await vi.advanceTimersByTimeAsync(5_100); });
+    expect(teamPolls(fetchMock)).toBe(2);
+    expect(result.current.teams.map((t) => t.id)).toEqual(["team-k3x9q2ab"]);
+    cleanup();
+    // A list that never comes: TEAM_RETRIES more asks (5 s, 10 s, 20 s), then quiet until a signal.
+    fetchMock.mockClear();
+    teams = 502;
+    renderHook(() => useCodingAgentActivity(true));
+    await act(async () => { await vi.advanceTimersByTimeAsync(120_000); });
+    expect(teamPolls(fetchMock)).toBe(1 + TEAM_RETRIES);
+    // The non-owner's refusal is an answer: asked once.
+    cleanup();
+    fetchMock.mockClear();
+    teams = 403;
+    renderHook(() => useCodingAgentActivity(true));
+    await act(async () => { await vi.advanceTimersByTimeAsync(120_000); });
+    expect(teamPolls(fetchMock)).toBe(1);
   });
 
   it("carries the run a record continues (resumedFrom)", async () => {

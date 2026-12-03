@@ -14818,7 +14818,10 @@ export async function startRun(input: StartRunInput): Promise<CodingRun> {
     // is decided afresh at its first spawn, from its own task and the folder
     // as it is then (a review pass over pages the run just wrote gets them).
     if (previous?.visual === true) run.visual = true;
-    const origin = startOrigin(input);
+    // The seed's chat as it was captured above: the store is read again only
+    // for a fresh start — history cleared during the steps since would drop
+    // the seed and hand its continuation the asking chat's key instead.
+    const origin = previous?.originSessionKey ?? startOrigin(input);
     if (origin) run.originSessionKey = origin;
     if (previous) run.resumedFrom = previous.id;
     await stageInputs(run, input.inputs);

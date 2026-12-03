@@ -311,6 +311,8 @@ export const IDLE_POLL_MS = 30_000;
 export const AFTER_LIVE_MS: readonly number[] = [5_000, 15_000, 30_000];
 /** How long after a read the one owed for signals that landed during it goes out. */
 export const FOLLOW_UP_MS = 1_000;
+/** How many times a team read that got no list is asked again (5 s, 10 s, 20 s) before the hook waits for a signal. */
+export const TEAM_RETRIES = 3;
 /** How long ago a run may have settled and still be owed those rounds. */
 const AFTER_LIVE_TOTAL_MS = AFTER_LIVE_MS.reduce((sum, ms) => sum + ms, 0);
 /** The live beat's ceiling while a RUN works but its record stands still (one long command). */
@@ -669,6 +671,10 @@ export function useCodingAgentActivity(active: boolean, options?: {
     // play, and after any signal. A chat with runs alone asked for every team
     // on the box every five seconds, to draw none.
     let wantTeams = true;
+    // Team reads in a row that got no list (no answer, a 5xx; the 403 a
+    // non-owner gets IS an answer): the ask they carried stands, asked again
+    // up to TEAM_RETRIES times, then left to the next signal.
+    let teamFailures = 0;
     // The team ids the last read of the team list named.
     let lastListedTeams: ReadonlySet<string> = new Set();
 
@@ -693,6 +699,10 @@ export function useCodingAgentActivity(active: boolean, options?: {
 
     const read = async () => {
       if (!alive) return;
+      // A hidden tab reads nothing — not on a mount there, nor on a beat armed
+      // before it was hidden. The visible edge re-reads (`onVisible` above),
+      // so a follow-up that came due here is that read, not one still owed.
+      if (hidden()) { followUp = false; return; }
       if (reading) { again = true; return; }
       if (timer) { clearTimeout(timer); timer = null; }
       reading = true;
@@ -872,7 +882,9 @@ export function useCodingAgentActivity(active: boolean, options?: {
         const runLive = fetched.some((r) => r.status === "running" || r.status === "queued");
         const prPending = fetched.some((r) => isPrPending(r.pr));
         quiet = runsChanged || teamsChanged ? 0 : quiet + 1;
-        wantTeams = teamsOwed || teamLive || teamStarting || Date.now() < watchUntilRef.current
+        if (askTeams) teamFailures = fetchedTeams === null && teamRes?.status !== 403 ? teamFailures + 1 : 0;
+        if (teamFailures > TEAM_RETRIES) teamFailures = 0;
+        wantTeams = teamsOwed || teamFailures > 0 || teamLive || teamStarting || Date.now() < watchUntilRef.current
           // A member run of a team this chat does not hold: ask who it is.
           || fetched.some((r) => r.team && typeof r.team.id === "string" && !listedTeams.has(r.team.id));
         teamsOwed = false;
@@ -903,6 +915,9 @@ export function useCodingAgentActivity(active: boolean, options?: {
         } else if (tail > 0) {
           arm(AFTER_LIVE_MS[AFTER_LIVE_MS.length - tail]);
           tail -= 1;
+        } else if (teamFailures > 0) {
+          // A queued team with no member run yet shows only in the team list.
+          arm(POLL_MS * 2 ** (teamFailures - 1));
         } else if (idlePoll || held) {
           arm(IDLE_POLL_MS);
         }

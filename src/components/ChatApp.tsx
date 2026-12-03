@@ -870,7 +870,11 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
 
   // Follow a turn the box is still running (set below, once `dispatchSend` exists).
   const attachTurnRef = useRef<() => void>(() => {})
-  const loadHistory = useCallback(async (opts?: { restore?: boolean }) => {
+  // The transcript as the re-read's back-off compares it: a merge that found
+  // nothing new hands back the same array (mergeRestoredTranscript).
+  const messagesRef = useRef(messages)
+  useEffect(() => { messagesRef.current = messages }, [messages])
+  const loadHistory = useCallback(async (opts?: { restore?: boolean; change?: { moved: boolean } }) => {
     const transport = adapterRef.current
     // A harness with no replay has nothing to read, and asking would be a call
     // the adapter's own contract answers `unsupported`.
@@ -930,7 +934,14 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
       // yet are kept as well: a reply this page painted live (until the box has
       // a reply for that turn), and this page's own notes (a failed turn, a
       // fallback model).
-      setMessages(prev => mergeRestoredTranscript(prev, chatMsgs, { keepLocalNotes: true, keepUnconfirmedReplies: true }))
+      const keep = { keepLocalNotes: true, keepUnconfirmedReplies: true }
+      // Whether this read moves what is on screen, for the refresh beat's
+      // back-off: asked here, because the updater runs at the next render.
+      if (opts?.change) {
+        const shown = messagesRef.current
+        opts.change.moved = mergeRestoredTranscript(shown, chatMsgs, keep) !== shown
+      }
+      setMessages(prev => mergeRestoredTranscript(prev, chatMsgs, keep))
       // Hermes is still answering here: the page was reloaded or opened while a
       // turn ran, perhaps parked on a question (TASK-2117, as ChatPopup). Follow
       // it, so its text, Stop and its question card come back.
@@ -2069,37 +2080,40 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
   // same). The gateway pushes `session.message` instead (above).
   const sendingRef = useRef(false)
   useEffect(() => { sendingRef.current = sending }, [sending])
-  // The transcript as the re-read's back-off compares it: a merge that found
-  // nothing new hands back the same array (mergeRestoredTranscript).
-  const messagesRef = useRef(messages)
-  useEffect(() => { messagesRef.current = messages }, [messages])
   useEffect(() => {
     if (!harnessLoaded || caps.hasLiveConnection || !caps.canListHistory) return
     // One read at a time: on a slow box the tick, a focus and a visibility
     // change can all land inside one read, and an older answer settling last
     // would paint over a newer transcript.
     let inFlight = false
-    const refresh = () => {
+    const read = (change?: { moved: boolean }) => {
       if (inFlight || document.visibilityState !== 'visible' || !replayedRef.current) return
       if (sendingRef.current || restoreAbortRef.current) return
       inFlight = true
-      void loadHistory().finally(() => { inFlight = false })
+      return loadHistory({ change }).finally(() => { inFlight = false })
     }
+    const refresh = () => { void read() }
     document.addEventListener('visibilitychange', refresh)
     window.addEventListener('focus', refresh)
     // Slower while the transcript stands still, back to the base the moment
-    // it moves (nextTranscriptRefreshMs, TASK-3060).
+    // it moves (nextTranscriptRefreshMs, TASK-3060) — decided once the beat's
+    // own read has answered, as the mascot chat does.
     let wait = TRANSCRIPT_REFRESH_MS
     let seen = messagesRef.current
     let tick: ReturnType<typeof setTimeout> | null = null
-    const beat = () => {
-      wait = nextTranscriptRefreshMs(wait, messagesRef.current !== seen)
+    let stopped = false
+    const beat = async () => {
+      tick = null
+      const change = { moved: false }
+      try { await read(change) } catch { /* loadHistory reports its own failures */ }
+      if (stopped) return
+      wait = nextTranscriptRefreshMs(wait, change.moved || messagesRef.current !== seen)
       seen = messagesRef.current
-      refresh()
-      tick = setTimeout(beat, wait)
+      tick = setTimeout(() => { void beat() }, wait)
     }
-    tick = setTimeout(beat, TRANSCRIPT_REFRESH_MS)
+    tick = setTimeout(() => { void beat() }, TRANSCRIPT_REFRESH_MS)
     return () => {
+      stopped = true
       document.removeEventListener('visibilitychange', refresh)
       window.removeEventListener('focus', refresh)
       if (tick) clearTimeout(tick)

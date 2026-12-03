@@ -245,6 +245,9 @@ describe("the agent's ask_user question in the ClawBox chat", () => {
     expect(screen.queryByTestId("chat-ask-user-option")).toBeNull();
     expect(screen.getAllByTestId("chat-ask-user-answered")).toHaveLength(1);
     expect(screen.getByTestId("chat-ask-user-answered").textContent).toContain("Answered:");
+    // A long typed answer is clipped on the line: its tooltip carries the
+    // question and the whole answer.
+    expect(card.getAttribute("title")).toBe(`Where should I deploy this?\n${screen.getByTestId("chat-ask-user-answered").textContent}`);
   });
 
   it("sends a typed answer the options never offered", async () => {

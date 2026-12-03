@@ -161,6 +161,11 @@ describe("a clarify the agent is parked on", () => {
     fireEvent.click(screen.getByTestId("chat-clarify-submit"));
     await waitFor(() => expect(clarifyPosts).toHaveLength(1));
     expect(clarifyPosts[0]).toEqual({ requestId: "req-single", answer: "staging first" });
+    // Folded to one line, a long typed answer is clipped there: the line's
+    // tooltip carries all of it.
+    await waitFor(() => expect(screen.getByTestId("chat-clarify")).toHaveAttribute("data-compact", "true"));
+    expect(screen.getByTestId("chat-clarify").getAttribute("title"))
+      .toBe(`Deploy to production?\n${screen.getByTestId("chat-clarify-answered").textContent}`);
   });
 
   it("sends a multi-select answer as a JSON array, in the order it was asked", async () => {

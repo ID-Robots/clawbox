@@ -267,15 +267,19 @@ export const ClarifyPrompt = memo(function ClarifyPrompt({ card, onAnswer }: Cla
   // once — the answer's own optimistic lock, or a `clarify` frame that comes
   // with `answered` (TASK-3060). The full card with its questions stayed on
   // screen beside the rest of the turn. The questions stay on the line's
-  // tooltip; an expired or failed card keeps its full shape, which says why.
+  // tooltip, and so does the whole answer, which a long typed one clips on
+  // the line; an expired or failed card keeps its full shape, which says why.
   if (outstanding.length === 0 && !expired && !failed) {
     const skipped = t("chat.clarify.skipped");
+    const line = t("chat.clarify.answered", {
+      answer: questions.map((question) => describeClarifyAnswer(answered[question.qid], skipped)).join(" · "),
+    });
     return (
       <div
         data-testid="chat-clarify"
         data-request-id={requestId}
         data-compact="true"
-        title={questions.map((question) => plainTextForLabel(question.question)).join("\n")}
+        title={[...questions.map((question) => plainTextForLabel(question.question)), line].join("\n")}
         style={{
           alignSelf: "flex-start",
           maxWidth: "100%",
@@ -296,9 +300,7 @@ export const ClarifyPrompt = memo(function ClarifyPrompt({ card, onAnswer }: Cla
           data-testid="chat-clarify-answered"
           style={{ color: MUTED_FG, fontSize: 12, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
         >
-          {t("chat.clarify.answered", {
-            answer: questions.map((question) => describeClarifyAnswer(answered[question.qid], skipped)).join(" · "),
-          })}
+          {line}
         </span>
       </div>
     );

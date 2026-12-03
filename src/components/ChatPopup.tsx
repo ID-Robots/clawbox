@@ -4118,7 +4118,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, onOpen
     | { key: string; phase: 'failed'; kind: RestoreFailureKind }
     | null
   >(null)
-  const loadHistory = useCallback(async (opts?: { restore?: boolean }) => {
+  const loadHistory = useCallback(async (opts?: { restore?: boolean; change?: { moved: boolean } }) => {
     // A harness with no durable transcript has nothing to replay. Returning
     // before the bootstrap bookkeeping rather than calling and catching keeps
     // the auto-greet honest: there is no history read here that can be "empty".
@@ -4195,6 +4195,12 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, onOpen
       // failure — including a later ordinary one, once the gateway is free.
       setRestoreState(prev => (prev && prev.key === keyAtCall ? null : prev))
       if (imageGenerationFailed) imageFailedRef.current = true
+      // Whether this read moves what is on screen, for the refresh beat's
+      // back-off: asked here, because the updater runs at the next render.
+      if (opts?.change) {
+        const shown = messagesRef.current
+        opts.change.moved = mergeRestoredTranscript(shown, chatMsgs, { keepFailureNotes: true }) !== shown
+      }
       // Preserve any optimistic user turns appended after this load was
       // dispatched but before chat.history responded — they haven't reached
       // the server yet so chatMsgs doesn't include them.
@@ -7520,29 +7526,37 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, onOpen
     // change can all land inside one read, and an older answer settling last
     // would paint over a newer transcript.
     let inFlight = false
-    const refresh = () => {
+    const read = (change?: { moved: boolean }) => {
       if (inFlight || document.visibilityState !== 'visible' || !replayedRef.current) return
       if (sendingRef.current || restoreAbortRef.current) return
       // The first conversation's auto-greet decides on its own read.
       if (caps.shouldOpenFirstConversation && !greetedRef.current) return
       inFlight = true
-      void loadHistory().finally(() => { inFlight = false })
+      return loadHistory({ change }).finally(() => { inFlight = false })
     }
+    const refresh = () => { void read() }
     document.addEventListener('visibilitychange', refresh)
     window.addEventListener('focus', refresh)
     // Slower while the transcript stands still, back to the base the moment
-    // it moves (nextTranscriptRefreshMs, TASK-3060).
+    // it moves (nextTranscriptRefreshMs, TASK-3060) — decided once the beat's
+    // own read has answered, so the read that finds something new is
+    // followed on the base beat, not on the slow one set before it.
     let wait = TRANSCRIPT_REFRESH_MS
     let seen = messagesRef.current
     let tick: ReturnType<typeof setTimeout> | null = null
-    const beat = () => {
-      wait = nextTranscriptRefreshMs(wait, messagesRef.current !== seen)
+    let stopped = false
+    const beat = async () => {
+      tick = null
+      const change = { moved: false }
+      try { await read(change) } catch { /* loadHistory reports its own failures */ }
+      if (stopped) return
+      wait = nextTranscriptRefreshMs(wait, change.moved || messagesRef.current !== seen)
       seen = messagesRef.current
-      refresh()
-      tick = setTimeout(beat, wait)
+      tick = setTimeout(() => { void beat() }, wait)
     }
-    tick = setTimeout(beat, TRANSCRIPT_REFRESH_MS)
+    tick = setTimeout(() => { void beat() }, TRANSCRIPT_REFRESH_MS)
     return () => {
+      stopped = true
       document.removeEventListener('visibilitychange', refresh)
       window.removeEventListener('focus', refresh)
       if (tick) clearTimeout(tick)

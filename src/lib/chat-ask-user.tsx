@@ -182,21 +182,25 @@ export const AskUserPrompt = memo(function AskUserPrompt({ card, nowMs, onAnswer
   // the resolve's own reply or the gateway's `question.resolved`, whichever
   // comes first (TASK-3060). The full card with its question and "Answered:"
   // lines stayed in the transcript until a reload. The question stays on the
-  // line's tooltip; cancelled and expired keep the full card, which says why
-  // nothing was answered.
+  // line's tooltip, and so does the whole answer, which a long typed one
+  // clips on the line; cancelled and expired keep the full card, which says
+  // why nothing was answered.
   if (status === "answered") {
     const recorded = questions
       .map((question) => describeQuestionAnswer(
         answers && Object.hasOwn(answers, question.questionId) ? answers[question.questionId] : undefined,
       ))
       .filter((value): value is string => Boolean(value));
+    const line = recorded.length > 0
+      ? t("chat.askUser.answered", { answer: recorded.join(" · ") })
+      : t("chat.askUser.answeredUnknown");
     return (
       <div
         data-testid="chat-ask-user"
         data-question-id={card.id}
         data-question-status="answered"
         data-compact="true"
-        title={questions.map((question) => plainTextForLabel(question.question)).join("\n")}
+        title={[...questions.map((question) => plainTextForLabel(question.question)), line].join("\n")}
         style={{
           alignSelf: "flex-start",
           maxWidth: "100%",
@@ -217,9 +221,7 @@ export const AskUserPrompt = memo(function AskUserPrompt({ card, nowMs, onAnswer
           data-testid="chat-ask-user-answered"
           style={{ color: MUTED_FG, fontSize: 12, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
         >
-          {recorded.length > 0
-            ? t("chat.askUser.answered", { answer: recorded.join(" · ") })
-            : t("chat.askUser.answeredUnknown")}
+          {line}
         </span>
       </div>
     );
