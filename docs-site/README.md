@@ -11,13 +11,17 @@ the published stable docs follow the normal ClawBox promotion to `main`.
 ```
 docs-site/
 ├── docs.json              # site config: nav, theme, colors, logo
+├── llms.txt               # agent-facing index, one line per page
 ├── index.mdx              # landing page
 ├── quickstart.mdx
-├── setup/                 # first boot, network, AI provider
-├── hardware/              # ClawBox, ClawBox Workstation
-├── guides/                # messaging channels, subscriptions
-├── support/               # troubleshooting, FAQ
-├── logo/                  # light.png / dark.png
+├── whats-new.mdx          # every public release, newest first
+├── setup/                 # first boot, network, AI provider, OpenClaw setup
+├── editions/              # OpenClaw, Hermes and dual editions, switching
+├── hardware/              # ClawBox, ClawBox Workstation, requirements
+├── guides/                # chat, ClawBox AI, channels, subscriptions and more
+├── technical/             # architecture, networking, security, updates, agent interface
+├── support/               # updating, troubleshooting, recovery, FAQ
+├── logo/                  # light/dark icons and wordmarks
 ├── images/
 └── favicon.png
 ```
