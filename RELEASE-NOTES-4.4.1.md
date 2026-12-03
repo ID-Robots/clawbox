@@ -1,6 +1,6 @@
 # ClawBox 4.4.1
 
-Previous release: v4.4.0, 28 November 2026. 72 commits.
+Previous release: v4.4.0, 28 November 2026. 73 commits.
 
 4.4.1 adds Clawdle, a canvas you and the assistant draw on together. The
 assistant asks for your decisions on a card, and you can choose which browser
@@ -194,6 +194,12 @@ agents, Settings → Voice and ClawBox Vault get fixes.
 - On OpenClaw, a provider whose API key is kept outside OpenClaw's settings,
   for example in a key file, shows as connected, and its models are offered in
   the chat's model picker.
+- A Free ClawBox AI account with no verified payment card gets a clear
+  message on the box: "Free ClawBox AI needs a verified payment card in your
+  ClawBox portal. Nothing is charged.", with a link to the portal. It shows
+  when you connect ClawBox AI, when you link a subscription and in the chat,
+  on both editions and in every language of the box, instead of a sign-in
+  that never finishes or a general billing error.
 
 ### Settings
 
