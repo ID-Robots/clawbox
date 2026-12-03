@@ -176,8 +176,8 @@ chat, you get a confirmation to approve first.
 
 ### Telegram answers
 
-- **/update in a group does nothing.** Send it in your private chat with the bot. On Hermes the
-  bot tells you so in your private chat. On OpenClaw it does not answer in the group at all.
+- **/update in a group does nothing.** Send it in your private chat with the bot. On both editions the
+  bot tells you so in your private chat; it does not answer in the group.
 - **The bot says the box is already waiting for you to confirm something else, or you just
   declined.** Answer the question on the desktop first, or wait a minute and tap **Update**
   again. After a **Deny**, the box waits one minute before it asks again.
@@ -260,7 +260,8 @@ services**, and the screen shows **Update complete** before it returns to the de
 upgrade, or a system library that asks for one), which takes a little longer.
 
 When a step fails, the box's code is put back to match the build it is still running, so it is
-never left with new code under an old build. **Try again** runs the update again; an update the
+not left with new code under an old build — unless the update had already moved the OpenClaw core
+past that build's pinned version; then the new code stays and the next update rebuilds it. **Try again** runs the update again; an update the
 box lost part of the way through still continues where it stopped.
 
 ### Update over SSH (OpenClaw edition)
