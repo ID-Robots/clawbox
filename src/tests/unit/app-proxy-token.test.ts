@@ -207,6 +207,48 @@ describe("the window's rewrite", () => {
     }
   });
 
+  const pageRewrite = (body: ReadableStream<Uint8Array>, appId: string, token: string, origin?: string) =>
+    rewriteInlineFlightStream(rewriteAppBaseStream(body, appId, token, origin, true), appId, token, origin);
+
+  it("passes a push it cannot decode on as it came, and rewrites the rest of the page", async () => {
+    const bad = `<script>self.__next_f.push([1,"a\\xb /apps/notes/x"])</script>`;
+    const page = `<img src="/apps/notes/a.png">${bad}<img src="/apps/notes/c.png"><script>self.__next_f.push([1,"2:I[\\"/apps/notes/_next/a.js\\"]\\n"])</script>`;
+    const expected = `<img src="/apps/notes/~s/${T}/a.png">${bad}<img src="/apps/notes/~s/${T}/c.png"><script>self.__next_f.push([1,"2:I[\\"/apps/notes/~s/${T}/_next/a.js\\"]\\n"])</script>`;
+    for (let i = 0; i <= page.length; i++) {
+      expect(await streamed([page.slice(0, i), page.slice(i)], "notes", T, "http://box.local", pageRewrite).catch(String), `split @${i}`).toBe(expected);
+    }
+  });
+
+  it("takes only a push that is a <script>'s content for RSC rows: a page showing one keeps its markup in place", async () => {
+    const cases = [
+      // Page text that shows a push.
+      [
+        `<pre>self.__next_f.push([1,"unterminated /apps/notes/x</pre><img src="/apps/notes/c.png"><script>self.__next_f.push([1,""])</script>`,
+        `<pre>self.__next_f.push([1,"unterminated /apps/notes/~s/${T}/x</pre><img src="/apps/notes/~s/${T}/c.png"><script>self.__next_f.push([1,""])</script>`,
+      ],
+      // A string the browser's </script> ends: what follows it is markup.
+      [
+        `<script>self.__next_f.push([1,"a</script><img src=/apps/notes/c.png>"])</script>`,
+        `<script>self.__next_f.push([1,"a</script><img src=/apps/notes/~s/${T}/c.png>"])</script>`,
+      ],
+    ];
+    for (const [page, expected] of cases) {
+      for (let i = 0; i <= page.length; i++) {
+        expect(await streamed([page.slice(0, i), page.slice(i)], "notes", T, "http://box.local", pageRewrite).catch(String), `${page} @${i}`).toBe(expected);
+      }
+    }
+    // A real push is still a row when the page's look-back window cuts it off its <script> tag.
+    const escape = (json: string) => json.replace(/[&><\u2028\u2029]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
+    const push = (s: string) => `<script>self.__next_f.push(${escape(JSON.stringify([1, `1:T${s.length.toString(16)},${s}`]))})</script>`;
+    // The reference within a URL's look-back of the string's quote, past a window that starts inside the tag.
+    const long = `${"x".repeat(2010)}<a href="/apps/notes/b">b</a>`;
+    const page = `${"y".repeat(100)}${push(long)}`;
+    const expected = `${"y".repeat(100)}${push(long.replace("/apps/notes/b", `/apps/notes/~s/${T}/b`))}`;
+    for (let i = 0; i <= page.length; i += i > 2100 && i < 2250 ? 1 : 29) {
+      expect(await streamed([page.slice(0, i), page.slice(i)], "notes", T, "http://box.local", pageRewrite), `long @${i}`).toBe(expected);
+    }
+  });
+
   it("passes adjacent references on as they come, holding back no more than the last one", async () => {
     const encoder = new TextEncoder();
     let push!: (s: string) => void;

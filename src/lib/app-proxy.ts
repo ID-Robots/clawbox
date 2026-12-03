@@ -337,15 +337,22 @@ function boxReference(text: string, at: number, origin: string, json: boolean): 
 type RewriteMode = { json?: boolean; html?: boolean; pushOpen?: boolean };
 
 const FLIGHT_PUSH = "self.__next_f.push(";
+/** How far back from a push its `<script>` start tag is looked for. */
+const TAG_SCAN = 1024;
+/** Does the push at `p` start a `<script>` element's content, right after its start tag? */
+const scriptPush = (text: string, p: number) => /<script(?:[\t\n\f\r ][^<>]*)?>$/i.test(text.slice(Math.max(0, p - TAG_SCAN), p));
 /**
  * Is `at` inside the RSC rows a Next.js page inlines in its HTML
  * (`<script>self.__next_f.push([1,"…"])</script>`)? Those are not rewritten
  * as text: a long string there is a `T` row React reads by its declared byte
- * length, so rewriteInlineFlightStream rewrites them row by row instead.
+ * length, so rewriteInlineFlightStream rewrites them row by row instead. Only
+ * a push that opens a `<script>` (scriptPush) is one; a page that shows the
+ * text is page text.
  */
 function inFlightPush(text: string, at: number, pushOpen: boolean): boolean {
-  const push = text.lastIndexOf(FLIGHT_PUSH, at);
+  let push = text.lastIndexOf(FLIGHT_PUSH, at);
   const close = text.lastIndexOf("</script", at);
+  while (push > close && !scriptPush(text, push)) push = push > 0 ? text.lastIndexOf(FLIGHT_PUSH, push - 1) : -1;
   return push === -1 && close === -1 ? pushOpen : push > close;
 }
 
@@ -411,8 +418,13 @@ export function rewriteAppBaseStream(body: ReadableStream<Uint8Array>, appId: st
   const step = (chunk: string, final: boolean): string => {
     const text = seen + carry + chunk;
     const { out, end } = rewriteRefs(text, seen.length, appId, token, origin, final, { html, pushOpen });
-    const keep = Math.max(0, end - URL_SCAN);
-    if (html && keep > 0) pushOpen = inFlightPush(text, keep - 1, pushOpen);
+    let keep = Math.max(0, end - URL_SCAN);
+    if (html && keep > 0) {
+      // Never keep a push without the tag before it (scriptPush): start at that tag's `<`.
+      const lt = text.lastIndexOf("<", keep);
+      if (lt !== -1 && keep - lt <= TAG_SCAN) keep = lt;
+      if (keep > 0) pushOpen = inFlightPush(text, keep - 1, pushOpen);
+    }
     carry = text.slice(end);
     seen = text.slice(keep, end);
     return out;
@@ -514,11 +526,16 @@ const htmlEscapeJson = (json: string) => json.replace(/[&><\u2028\u2029]/g, (c) 
  * across the page, since a long string's declared length and its text often
  * arrive in two pushes — and the result is written back the way Next.js
  * writes it. A push may come out shorter, or empty, when a row runs on into
- * the next one. Everything else in the page passes as it came (the page
- * itself is rewritten by rewriteAppBaseStream, which leaves these alone).
+ * the next one. Only a push that is a `<script>`'s content is one: right
+ * after the start tag (scriptPush), a string the script's end tag does not
+ * cut. A push it cannot decode, like everything else in the page, passes as
+ * it came (the page itself is rewritten by rewriteAppBaseStream, which leaves
+ * these alone).
  */
 export function rewriteInlineFlightStream(body: ReadableStream<Uint8Array>, appId: string, token: string, origin = ""): ReadableStream<Uint8Array> {
   const rows = flightRows(appId, token, origin);
+  // `before`: the page's last characters already passed on, for scriptPush to read back into.
+  let before = "";
   let carry = "";
   const push = (bytes: Buffer): string => {
     const text = bytes.toString("utf8");
@@ -527,9 +544,9 @@ export function rewriteInlineFlightStream(body: ReadableStream<Uint8Array>, appI
   };
   return body.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
     transform(chunk, controller) {
-      const text = carry + latin1(chunk);
+      const text = before + carry + latin1(chunk);
       let out = "";
-      let i = 0;
+      let i = before.length;
       for (;;) {
         const p = text.indexOf(FLIGHT_PUSH, i);
         if (p === -1) {
@@ -544,18 +561,22 @@ export function rewriteInlineFlightStream(body: ReadableStream<Uint8Array>, appI
         const open = p + FLIGHT_PUSH.length;
         if (text.length < open + 4) { out += text.slice(i, p); i = p; break; }
         const kind = /^\[([13]),"/.exec(text.slice(open, open + 4));
-        if (!kind) { out += text.slice(i, open); i = open; continue; }
+        if (!kind || !scriptPush(text, p)) { out += text.slice(i, open); i = open; continue; }
         // The string's closing quote: the first one no backslash escapes.
         let q = open + 4;
         while (q < text.length && text[q] !== '"') q += text[q] === "\\" ? 2 : 1;
         if (q >= text.length) { out += text.slice(i, p); i = p; break; }
         const literal = Buffer.from(text.slice(open + 3, q + 1), "latin1").toString("utf8");
-        const value: string = JSON.parse(literal);
+        // A string the script's end tag cuts is not the script's, one that is not JSON cannot be decoded: either passes as it came.
+        let value: string | undefined;
+        try { value = /<\/script/i.test(literal) ? undefined : JSON.parse(literal); } catch { /* passes as it came */ }
+        if (value === undefined) { out += text.slice(i, open); i = open; continue; }
         const bytes = kind[1] === "1" ? Buffer.from(value, "utf8") : Buffer.from(value, "base64");
         out += text.slice(i, open) + push(Buffer.from(rows.take(bytes.toString("latin1")), "latin1"));
         i = q + 1;
       }
       carry = text.slice(i);
+      before = text.slice(Math.max(0, i - TAG_SCAN), i);
       if (out) controller.enqueue(latin1Bytes(out));
     },
     flush(controller) {
