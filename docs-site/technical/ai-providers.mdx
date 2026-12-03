@@ -56,7 +56,7 @@ first.
 
 Configuring a provider writes up to four places:
 
-1. **`~/.openclaw/agents/main/agent/auth-profiles.json`** — the real secret. API keys as `{type:"api_key", provider, key}`; subscriptions as `{type:"oauth", provider, access, id, refresh, expires}`.
+1. **`~/.openclaw/state/openclaw.sqlite`** — the real secret, in the gateway's auth store (a save writes a legacy `auth-profiles.json` that `openclaw doctor --fix` moves into it). API keys as `{type:"api_key", provider, key}`; subscriptions as `{type:"oauth", provider, access, id, refresh, expires}`.
 2. **`openclaw.json → auth.profiles.<provider>:default`** — metadata **only** (`{provider, mode}`). No secret lives here.
 3. **`openclaw.json → models.providers.<provider>`** — the provider *definition* (baseUrl, API dialect, model list) for lanes that need one (ClawBox AI, Anthropic, Google, OpenRouter, Ollama, llama.cpp).
 4. **`~/.openclaw/agents/<agent>/agent/codex-home/auth.json`** (+ `~/.codex/auth.json`) — the ChatGPT-subscription session, synthesized from the auth profile on every gateway start.
