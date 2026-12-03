@@ -376,6 +376,7 @@ async function moveAction(fence: FilesFence, destAbs: string | null, body: Recor
         sources,
         isRoot: fence.isRoot,
         relOfTarget: fence.relOf,
+        allowsTarget: fence.allows,
       });
       // Where each item landed, before anything else runs: a move into a
       // member's home that measured the folder one landed in measures again.
