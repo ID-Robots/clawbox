@@ -1495,6 +1495,20 @@ describe("the poll's economy (TASK-3060)", () => {
     expect(teamPolls(fetchMock)).toBe(3);
   });
 
+  it("on a page that keeps the idle beat, reads the team list on that beat too — one list per IDLE_POLL_MS (TASK-3060)", async () => {
+    vi.useFakeTimers();
+    const fetchMock = pollResponse([], []);
+    vi.stubGlobal("fetch", fetchMock);
+    renderHook(() => useCodingAgentActivity(true, { idlePoll: true }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(teamPolls(fetchMock)).toBe(1);
+    await act(async () => { await vi.advanceTimersByTimeAsync(IDLE_POLL_MS + 100); });
+    expect(runPolls(fetchMock)).toBe(2);
+    expect(teamPolls(fetchMock)).toBe(2);
+    await act(async () => { await vi.advanceTimersByTimeAsync(IDLE_POLL_MS); });
+    expect(teamPolls(fetchMock)).toBe(3);
+  });
+
   it("backs off while a live run's record stands still, up to LIVE_BACKOFF_MAX_MS, and comes back when it moves", async () => {
     vi.useFakeTimers();
     let progress = ["$ sleep 90"];

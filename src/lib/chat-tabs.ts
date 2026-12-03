@@ -147,6 +147,18 @@ export function isChatOriginKey(key: unknown): key is string {
   return key === MAIN_CHAT_ORIGIN || isOwnerChatTabKey(key);
 }
 
+/**
+ * A record as anyone but the owner reads it from the runs and teams routes:
+ * without the owner's chat it names (TASK-3060). Only the owner's own chat
+ * filters on it; a ClawBox user's chat draws none of this work anyway.
+ */
+export function withoutChatOrigin<T extends object>(record: T): T {
+  if (!Object.hasOwn(record, "originSessionKey")) return record;
+  const copy = { ...record } as Record<string, unknown>;
+  delete copy.originSessionKey;
+  return copy as T;
+}
+
 /** The origin key of the chat showing `tabKey` (null: the main conversation). */
 export function chatOriginKey(tabKey: string | null): string {
   return tabKey ?? MAIN_CHAT_ORIGIN;

@@ -6,10 +6,10 @@ import { effortRefusal, isOfferedEffort } from "@/lib/coding-effort";
 import { slimTeam, teamCard } from "@/lib/coding-agent-slim";
 import { failCodingStart } from "@/lib/coding-run-starts";
 import { findChatOrigin } from "@/lib/coding-agent-notify";
-import { chatOriginKey } from "@/lib/chat-tabs";
+import { chatOriginKey, withoutChatOrigin } from "@/lib/chat-tabs";
 import { pushPendingAction } from "@/lib/pending-actions";
 import { getTeam, listTeams, startTeam, waitForTeam } from "@/lib/coding-team";
-import { hasPersonSession } from "@/lib/owner-session";
+import { hasOwnerSession, hasPersonSession } from "@/lib/owner-session";
 import { requireSession } from "@/lib/route-auth";
 
 export const dynamic = "force-dynamic";
@@ -76,6 +76,8 @@ export async function GET(request: Request) {
   const url = new URL(request.url);
   const id = url.searchParams.get("id");
   const slim = url.searchParams.get("slim") === "1";
+  // The owner's chat a team was asked from is the owner's to read (TASK-3060).
+  const view = (await hasOwnerSession(request)) ? <T extends object>(t: T): T => t : withoutChatOrigin;
   if (id) {
     const waitRaw = Number(url.searchParams.get("wait") ?? "0");
     const waitMs = Number.isFinite(waitRaw) ? Math.max(0, Math.min(waitRaw, MAX_WAIT_MS / 1000)) * 1000 : 0;
@@ -84,7 +86,7 @@ export async function GET(request: Request) {
     if (!owner && team.source === "owner") {
       return NextResponse.json({ error: "That team was started by the owner; only the owner can read it.", kind: "owner_only" }, { status: 403 });
     }
-    return NextResponse.json({ team });
+    return NextResponse.json({ team: view(team) });
   }
   const teams = listTeams().filter((t) => owner || t.source === "agent");
   // `card` rides on every slim board — a team at work included — so the
@@ -92,7 +94,7 @@ export async function GET(request: Request) {
   // titles, the pull request number and the result's first sentence without
   // the board (src/lib/coding-agent-slim.ts `teamCard`). Nested under one
   // key because `tasks` already names the board's own list.
-  return NextResponse.json({ teams: slim ? teams.map((t) => ({ ...slimTeam(t), card: teamCard(t) })) : teams });
+  return NextResponse.json({ teams: slim ? teams.map((t) => view({ ...slimTeam(t), card: teamCard(t) })) : teams.map(view) });
 }
 
 export async function POST(request: Request) {
@@ -116,7 +118,8 @@ export async function POST(request: Request) {
   // the run route does, asked now while that turn runs: only that chat draws
   // the team's card (TASK-3059). Never for the owner's own click.
   const chatOrigin = source === "agent" ? await findChatOrigin() : null;
-  const originSessionKey = chatOrigin ? chatOriginKey(chatOrigin.key) : null;
+  // Only when the box is sure which chat it was (the run route's rule).
+  const originSessionKey = chatOrigin?.sole ? chatOriginKey(chatOrigin.key) : null;
   try {
     const team = await startTeam({
       goal,

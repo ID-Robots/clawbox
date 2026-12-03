@@ -919,6 +919,11 @@ export function useCodingAgentActivity(active: boolean, options?: {
           // A queued team with no member run yet shows only in the team list.
           arm(POLL_MS * 2 ** (teamFailures - 1));
         } else if (idlePoll || held) {
+          // The opted-in idle beat (ChatApp: no ring tells it of a start)
+          // asks for the teams too, as it did before TASK-3060 — a team begun
+          // where no signal reaches this page is found on it. One list per
+          // IDLE_POLL_MS, and none while hidden or once unmounted.
+          if (idlePoll) wantTeams = true;
           arm(IDLE_POLL_MS);
         }
         // Otherwise quiet until a signal: a coding tool going by, the ring's

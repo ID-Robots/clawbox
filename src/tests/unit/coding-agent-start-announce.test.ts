@@ -210,4 +210,16 @@ describe("the chat that asked for it (TASK-3059)", () => {
     await lib._resetCodingAgentStateForTests();
     expect(lib.getRun(resumed.run.id)?.resumedFrom).toBe(first.run.id);
   });
+
+  it("a continuation of a run no chat asked for stays the app's, whichever chat resumes it (TASK-3060)", async () => {
+    const first = await lib.startOrQueueRun({ task: "one", directory: "alpha", source: "agent" });
+    fs.writeFileSync(flag, "go");
+    await lib.waitForRun(first.run.id, 20_000);
+    expect(lib.getRun(first.run.id)).not.toHaveProperty("originSessionKey");
+    const resumed = await lib.startOrQueueRun({ task: "carry on", resumeRunId: first.run.id, source: "agent", originSessionKey: TAB });
+    expect(resumed.run).not.toHaveProperty("originSessionKey");
+    expect(resumed.run.resumedFrom).toBe(first.run.id);
+    fs.writeFileSync(flag, "go");
+    await lib.waitForRun(resumed.run.id, 20_000);
+  });
 });

@@ -128,14 +128,22 @@ describe("the chat that asked (TASK-2132)", () => {
   });
 
   it("hands the start the chat that asked, for its record (TASK-3059): the tab's key, `main` for the main conversation, none for no chat", async () => {
-    chat.findChatOrigin.mockResolvedValueOnce(ORIGIN);
+    chat.findChatOrigin.mockResolvedValueOnce({ ...ORIGIN, sole: true });
     await POST(req({ auth: "bearer" }));
     expect(startOrQueueRun).toHaveBeenLastCalledWith(expect.objectContaining({ originSessionKey: ORIGIN.key }));
-    chat.findChatOrigin.mockResolvedValueOnce({ ...ORIGIN, key: null });
+    chat.findChatOrigin.mockResolvedValueOnce({ ...ORIGIN, key: null, sole: true });
     await POST(req({ auth: "bearer" }));
     expect(startOrQueueRun).toHaveBeenLastCalledWith(expect.objectContaining({ originSessionKey: "main" }));
     await POST(req({ auth: "cookie", body: { task: "Add a dark mode toggle", projectId: "site", originSessionKey: "main" } }));
     expect(startOrQueueRun).toHaveBeenLastCalledWith(expect.objectContaining({ originSessionKey: null }));
+  });
+
+  it("leaves the run to the Coding Agent app when the box only guessed the chat — several busy, or none it could see (TASK-3060)", async () => {
+    chat.findChatOrigin.mockResolvedValueOnce(ORIGIN);
+    await POST(req({ auth: "bearer" }));
+    expect(startOrQueueRun).toHaveBeenLastCalledWith(expect.objectContaining({ originSessionKey: null }));
+    // The finish notice still goes to the guessed chat, as before.
+    expect(chat.recordRunChatOrigin).toHaveBeenCalledWith(expect.any(String), ORIGIN);
   });
 
   it("asks nothing for the owner's own start, and records nothing when no chat asked", async () => {

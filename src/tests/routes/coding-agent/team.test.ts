@@ -22,7 +22,8 @@ vi.mock("@/lib/route-auth", async () => {
   const actual = await vi.importActual<typeof import("@/lib/route-auth")>("@/lib/route-auth");
   return { ...actual, requireSession };
 });
-vi.mock("@/lib/owner-session", () => ({ hasPersonSession }));
+const hasOwnerSession = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/owner-session", () => ({ hasPersonSession, hasOwnerSession }));
 const findChatOrigin = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/coding-agent-notify", () => ({ findChatOrigin }));
 
@@ -44,6 +45,7 @@ beforeEach(async () => {
   vi.clearAllMocks();
   requireSession.mockResolvedValue(null);
   hasPersonSession.mockResolvedValue(false);
+  hasOwnerSession.mockResolvedValue(false);
   findChatOrigin.mockResolvedValue(null);
   team.startTeam.mockResolvedValue(BOARD);
   team.stopTeam.mockReturnValue({ ...BOARD, status: "stopped" });
@@ -65,6 +67,22 @@ describe("GET", () => {
     const res = await GET(req("team?id=team-nope0000"));
     expect(res.status).toBe(404);
     expect((await res.json()).kind).toBe("not_found");
+  });
+
+  it("names the chat a team was asked from to the owner alone (TASK-3060)", async () => {
+    const asked = { ...BOARD, originSessionKey: "agent:main:clawbox-tab1" };
+    team.listTeams.mockReturnValue([asked]);
+    team.getTeam.mockReturnValue(asked);
+    hasPersonSession.mockResolvedValue(true); // a ClawBox user: signed in, not the owner
+    for (const path of ["team", "team?slim=1"]) {
+      const body = await (await GET(req(path))).json();
+      expect(body.teams[0].id).toBe(BOARD.id);
+      expect(body.teams[0]).not.toHaveProperty("originSessionKey");
+    }
+    expect((await (await GET(req("team?id=team-abcd1234"))).json()).team).not.toHaveProperty("originSessionKey");
+    hasOwnerSession.mockResolvedValue(true);
+    expect((await (await GET(req("team?slim=1"))).json()).teams[0].originSessionKey).toBe("agent:main:clawbox-tab1");
+    expect((await (await GET(req("team?id=team-abcd1234"))).json()).team.originSessionKey).toBe("agent:main:clawbox-tab1");
   });
 
   it("holds ?id=&wait= open on waitForTeam, seconds capped at MAX_WAIT_MS, and reads at once without it", async () => {
@@ -148,12 +166,16 @@ describe("POST", () => {
   });
 
   it("keeps the chat that asked on the board, and never asks for the owner's click", async () => {
-    findChatOrigin.mockResolvedValueOnce({ harness: "openclaw", key: "agent:main:clawbox-tab1", at: 1 });
+    findChatOrigin.mockResolvedValueOnce({ harness: "openclaw", key: "agent:main:clawbox-tab1", at: 1, sole: true });
     await POST(req("team", { goal: "Build it", directory: "site" }));
     expect(team.startTeam).toHaveBeenLastCalledWith({ goal: "Build it", projectId: null, directory: "site", source: "agent", originSessionKey: "agent:main:clawbox-tab1" });
-    findChatOrigin.mockResolvedValueOnce({ harness: "hermes", key: null, at: 1 });
+    findChatOrigin.mockResolvedValueOnce({ harness: "hermes", key: null, at: 1, sole: true });
     await POST(req("team", { goal: "Build it", directory: "site" }));
     expect(team.startTeam).toHaveBeenLastCalledWith({ goal: "Build it", projectId: null, directory: "site", source: "agent", originSessionKey: "main" });
+    // A guess (several owner chats busy, or the last send standing in): no chat's (TASK-3060).
+    findChatOrigin.mockResolvedValueOnce({ harness: "openclaw", key: "agent:main:clawbox-tab1", at: 1 });
+    await POST(req("team", { goal: "Build it", directory: "site" }));
+    expect(team.startTeam).toHaveBeenLastCalledWith({ goal: "Build it", projectId: null, directory: "site", source: "agent" });
     hasPersonSession.mockResolvedValueOnce(true);
     findChatOrigin.mockClear();
     await POST(req("team", { goal: "Build it", directory: "site" }));

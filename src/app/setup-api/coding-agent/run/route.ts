@@ -150,8 +150,10 @@ export async function POST(request: Request) {
       directory: typeof body.directory === "string" ? body.directory : null,
       resumeRunId: typeof body.resumeRunId === "string" ? body.resumeRunId : null,
       // The same chat, kept on the record: only that chat draws the run's
-      // card (TASK-3059). The box's answer, never the caller's.
-      originSessionKey: chatOrigin ? chatOriginKey(chatOrigin.key) : null,
+      // card (TASK-3059). The box's answer, never the caller's — and only
+      // when it is sure: with several owner chats busy (or none it could
+      // see) the run stays in the Coding Agent app alone (TASK-3060).
+      originSessionKey: chatOrigin?.sole ? chatOriginKey(chatOrigin.key) : null,
       // Passed through untouched: startRun validates the pair, so this route
       // cannot accept a combination the MCP tool would refuse, or the reverse.
       provider: body.provider,
