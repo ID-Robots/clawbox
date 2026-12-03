@@ -167,6 +167,66 @@ describe("openclaw-update-record-reconcile.sh", () => {
     expect(r.stdout).not.toContain("rm -rf");
   });
 
+  describe("a row the core still holds as running, beside a top-level abandonedRun", () => {
+    // What a 4.4.0 box (core 2026.11.5) printed before the update (2026-11-30):
+    // status reports confirmed driver loss and leaves the row to repair.
+    const running = (runId = "903951d0") => ({
+      activeRun: { runId, status: "running", phase: "validating", steps: [{ step: "validating", status: "in_progress" }] },
+      lastRun: { runId, status: "running", phase: "validating", steps: [{ step: "validating", status: "in_progress" }] },
+      abandonedRun: { runId, rule: "inactive-driver-dead", nextAction: "Run `openclaw update repair` before retrying the update." },
+    });
+
+    it("clears it with one repair, and says so", () => {
+      core(running(), { status: "ok", mode: "finalize", reconciledRuns: ["903951d0"] });
+      const r = run();
+      expect(r.status).toBe(0);
+      expect(calls()).toEqual([
+        "update status --json policy=external",
+        "update repair --yes --json policy=external",
+      ]);
+      expect(r.stdout).toContain("left a failed (abandoned) run behind (903951d0)");
+      expect(r.stdout).toContain("cleared (903951d0 acknowledged");
+    });
+
+    it("takes no abandonedRun without a run ID", () => {
+      core({ ...running(), abandonedRun: { runId: null, rule: "inactive-driver-dead" } });
+      expect(run().stdout).toBe("");
+      expect(calls()).toEqual(["update status --json policy=external"]);
+    });
+
+    it("never repairs a running update the core has not found abandoned", () => {
+      const { abandonedRun: _gone, ...live } = running();
+      core(live);
+      expect(run().stdout).toBe("");
+      expect(calls()).toEqual(["update status --json policy=external"]);
+    });
+  });
+
+  describe("--check", () => {
+    function check() {
+      return spawnSync("bash", [SCRIPT, bin, "--check"], {
+        encoding: "utf-8",
+        env: testEnv({ PATH: "/usr/bin:/bin" }),
+        timeout: 20_000,
+      });
+    }
+
+    it("answers 0 for a record, silently, without repairing", () => {
+      core({ lastRun: { runId: "r1", status: "running", steps: [] }, abandonedRun: { runId: "r1", rule: "inactive-driver-dead" } });
+      const r = check();
+      expect(r.status).toBe(0);
+      expect(r.stdout).toBe("");
+      expect(calls()).toEqual(["update status --json policy=unset"]);
+    });
+
+    it("answers 1 for no record, and for no core", () => {
+      core({ lastRun: { runId: "run-1", status: "succeeded", steps: [] } });
+      expect(check().status).toBe(1);
+      bin = path.join(dir, "missing");
+      expect(check().status).toBe(1);
+    });
+  });
+
   it("does nothing, successfully, without a core to ask", () => {
     const r = run(path.join(dir, "missing"));
     expect(r.status).toBe(0);

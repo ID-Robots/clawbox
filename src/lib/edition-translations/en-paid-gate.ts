@@ -43,4 +43,8 @@ export const paidGateEn: Record<string, string> = {
 
   // The gate is still being read.
   "paidGate.loading": "Checking your plan…",
+
+  // The portal refused a Free ClawBox AI account with no verified card
+  // (TASK-3020): sign-in, subscription link and chat show it with the portal link.
+  "paidGate.freePlanNeedsCard": "Free ClawBox AI needs a verified payment card in your ClawBox portal. Nothing is charged.",
 };

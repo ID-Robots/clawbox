@@ -152,7 +152,7 @@ describe("the shelf's tray and app row, at every width", () => {
 });
 
 describe("the tray sheds by the room the bar has, not by the device", () => {
-  /** The rem thresholds of every `@max-[…]:hidden` an element or its ancestors up to the tray carry. */
+  /** The rem thresholds of every container-width `hidden` class an element or its ancestors up to the tray carry. */
   function shedAt(el: Element, tray: Element): number[] {
     const found: number[] = [];
     for (let node: Element | null = el; node && node !== tray; node = node.parentElement) {

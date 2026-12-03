@@ -148,6 +148,50 @@ describe("a window beside a docked chat", () => {
     expect(el.style.width).toBe("800px");
   });
 
+  it.each([
+    ["left", INSET],
+    ["right", INSET],
+    ["left", 0],
+    ["right", 0],
+  ] as const)("closes on the first click when snapped %s (inset %i): a press on X starts no drag", (zone, inset) => {
+    // A press on X bubbled to the title bar's drag start, which un-snapped the
+    // window and centred its free size on the cursor before the release came:
+    // the release landed on another element, so no click reached X, and beside
+    // a docked chat half the window now stood under the panel.
+    vi.useFakeTimers();
+    try {
+      const onClose = vi.fn();
+      render(
+        <ChromeWindow title="Terminal" appId="terminal" isActive zIndex={100} onClose={onClose} onFocus={() => {}} onMinimize={() => {}} rightInset={inset} initialSnapped={zone} initialPosition={{ x: 40, y: 40 }} initialSize={{ width: 800, height: 600 }} initialRestore={{ x: 40, y: 40, width: 800, height: 600 }}>
+          <div>body</div>
+        </ChromeWindow>,
+      );
+      const el = screen.getByTestId("chrome-window-terminal");
+      const before = { left: el.style.left, width: el.style.width };
+      const x = screen.getByRole("button", { name: "window.close" });
+      fireEvent.mouseDown(x, { clientX: 700, clientY: 18 });
+      expect(el).toHaveAttribute("data-snapped", zone);
+      expect({ left: el.style.left, width: el.style.width }).toEqual(before);
+      fireEvent.mouseUp(x, { clientX: 700, clientY: 18 });
+      fireEvent.click(x);
+      vi.advanceTimersByTime(200);
+      expect(onClose).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("takes a double-click on its own controls as clicks, not as the title bar's maximize", () => {
+    win(INSET);
+    const el = screen.getByTestId("chrome-window-terminal");
+    const max = screen.getByRole("button", { name: "window.maximize" });
+    fireEvent.click(max);
+    fireEvent.click(screen.getByRole("button", { name: "window.restore" }));
+    fireEvent.doubleClick(screen.getByRole("button", { name: "window.maximize" }));
+    expect(el).not.toHaveAttribute("data-maximized");
+    expect(el.style.width).toBe("800px");
+  });
+
   it("fills the whole width when no chat is docked", () => {
     win(0);
     fireEvent.click(screen.getByRole("button", { name: "window.maximize" }));

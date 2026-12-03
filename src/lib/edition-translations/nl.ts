@@ -1478,6 +1478,7 @@ export const nl: Record<string, string> = {
   "paidGate.requiresPlan": "Vereist een abonnement Pro of Max",
   "paidGate.upgradeLink": "Upgraden",
   "paidGate.loading": "Je abonnement wordt gecontroleerd…",
+  "paidGate.freePlanNeedsCard": "Gratis ClawBox AI heeft een geverifieerde betaalkaart nodig in je ClawBox-portaal. Er wordt niets in rekening gebracht.",
 
   // === Local AI: install on click (owner's decision, 2026-09-14) ===
   "localModels.install.download": "Downloaden",

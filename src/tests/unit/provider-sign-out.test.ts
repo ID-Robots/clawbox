@@ -127,6 +127,7 @@ const cli = vi.hoisted(() => ({
   flushConfigWrites: vi.fn(async () => undefined),
   readConfig: vi.fn(),
   readConfigStrict: vi.fn(),
+  openclawSkillsAgentArgs: vi.fn(async (): Promise<string[]> => []),
 }));
 cli.CONFIG_PATH = `${tmp}/openclaw/openclaw.json`;
 vi.mock("@/lib/openclaw-config", () => cli);
@@ -135,8 +136,8 @@ vi.mock("@/lib/openclaw-config", () => cli);
 // own); here it takes the offline arm, one `models auth logout` per profile.
 vi.mock("@/lib/openclaw-auth-ops", () => ({
   providerOfProfileId: (id: string) => id.split(":")[0]?.trim().toLowerCase() ?? "",
-  logoutOpenclawAuthProfiles: async (_provider: string, ids: string[]) => {
-    for (const id of ids) await cli.spawnOpenclawCli(["models", "auth", "logout", id, "--yes"], { timeoutMs: 60_000 });
+  logoutOpenclawAuthProfiles: async (_provider: string, ids: string[], agentId?: string) => {
+    for (const id of ids) await cli.spawnOpenclawCli(["models", "auth", "logout", id, "--yes", ...(agentId ? ["--agent", agentId] : [])], { timeoutMs: 60_000 });
     return ids;
   },
 }));
@@ -681,6 +682,14 @@ describe("signOutOfProvider — every other provider on OpenClaw", () => {
     expect(await signOutOfProvider("xai")).toMatchObject({ ok: true });
     expect(loggedOut()).toEqual(["xai:default"]);
     expect(profilesNow()).not.toContain("xai:default");
+  });
+
+  it("names the agent on the logout when several agents are configured (TASK-2992)", async () => {
+    // The core refuses a logout that names none then ("Multiple agents are
+    // configured, but the model command has no explicit owner").
+    cli.openclawSkillsAgentArgs.mockResolvedValueOnce(["--agent", "main"]);
+    expect(await signOutOfProvider("xai")).toMatchObject({ ok: true });
+    expect(cli.spawnOpenclawCli.mock.calls.map((c) => (c[0] as string[]).join(" "))).toEqual(["models auth logout xai:default --yes --agent main"]);
   });
 
   it("a profile only the gateway's store holds is signed out too", async () => {

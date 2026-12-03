@@ -27,9 +27,11 @@
 #      `git fetch origin` leaves alone; removed at the end). That the board IS
 #      in the stale state is asserted: the root update unit has journald's
 #      default limit and no drop-in; anything else ends the test as a failure.
-#   2. Settings > Update to NANO_BRANCH. While rebuild_reboot runs, systemd has
-#      handed journald a limit no step reaches for it (the bridge drop-in the
-#      new install.sh's step_apt_update installs before the rebuild).
+#   2. Settings > Update to NANO_BRANCH (a branch of it pinned at NANO_SHA
+#      for this run, so a push to beta mid-run cannot move it). While
+#      rebuild_reboot runs, systemd has handed journald a limit no step
+#      reaches for it (the bridge drop-in the new install.sh's
+#      step_apt_update installs before the rebuild).
 #   3. After the update: the board runs NANO_SHA; apt_update said it bridged
 #      the limit; the unit now carries the limit itself and the bridge is down;
 #      rebuild_reboot's journal since the update began has no "Suppressed …
@@ -55,6 +57,11 @@ if [ -z "${NANO_SHA:-}" ]; then
   skip "NANO_SHA is not set: nothing to check the update landed on"
   finish
 fi
+
+# The owner's update and the rebuild back go to UPDATE_BRANCH, a branch at
+# NANO_SHA for this run (lib.sh pin_test_branch): beta can move mid-run.
+pin_test_branch
+trap unpin_test_branch EXIT
 
 # log_limit_ok, rebuild_unit_shown.
 # shellcheck source=scripts/nano-tests/update-raw-log-runs.sh
@@ -171,7 +178,7 @@ back_on_test_build() {
     printf '%s\n' "$NANO_TEST_NAME could not confirm the board is back on ${NANO_SHA:0:12} after its older-release fixture" > "${NANO_STOP_FILE:-/dev/null}"
     # shellcheck disable=SC2016  # expanded on the board
     board 'printf "%s\n" "$1" > /tmp/nano-ci-want-sha' "$NANO_SHA" >/dev/null
-    "$NANO_CI" rebuild "$NANO_SERIAL" "$NANO_BRANCH" 2>&1 | grep -E '^\[nano-ci\]|rc=|FAILED' | while IFS= read -r l; do note "restore: $l"; done
+    "$NANO_CI" rebuild "$NANO_SERIAL" "$UPDATE_BRANCH" 2>&1 | grep -E '^\[nano-ci\]|rc=|FAILED' | while IFS= read -r l; do note "restore: $l"; done
     if [ "$(board_head)" = "$NANO_SHA" ]; then
       note "the board is back on ${NANO_SHA:0:12}"
       [ -n "${NANO_STOP_FILE:-}" ] && rm -f "$NANO_STOP_FILE"
@@ -285,8 +292,8 @@ if [ $(( TEST_DEADLINE - RESTORE_RESERVE - 240 - T_UPDATE )) -lt 1200 ]; then
   back_on_test_build
   finish
 fi
-if start_app_update "$NANO_BRANCH"; then
-  ok "[$RUNTIME] the owner's update to $NANO_BRANCH started"
+if start_app_update "$UPDATE_BRANCH"; then
+  ok "[$RUNTIME] the owner's update to $UPDATE_BRANCH started"
 else
   not_ok "[$RUNTIME] the update did not start: $API_STATUS $(printf '%s' "$API_BODY" | head -c 300)"
   # The answer can be lost after the update did start (a curl timeout).

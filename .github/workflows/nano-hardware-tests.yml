@@ -282,13 +282,93 @@ jobs:
             } >> "$GITHUB_STEP_SUMMARY"
           fi
 
+  # The update tests (92, 93) hand the box's own updater and `nano-ci rebuild`
+  # a branch, and both take its head as it is when they run: a push to the
+  # branch mid-suite (beta took a merge during a nightly) moved the board off
+  # the commit under test. This job makes a branch at that commit for the run
+  # (lib.sh pin_test_branch takes it as NANO_PIN_BRANCH) — here, on GitHub's
+  # runners, so that the board job, on the lab host, never holds a token that
+  # can write. `unpin` deletes it after the board job. Same gate and fork
+  # fence as the board job. It never fails the run: with no branch the update
+  # tests follow the branch under test, as before, and say so.
+  pin:
+    name: Pin the commit for the update tests
+    needs: plan
+    if: >-
+      needs.plan.outputs.hardware == 'true' &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event_name == 'push' && github.repository == 'ID-Robots/clawbox') ||
+       (github.event_name == 'pull_request' &&
+        github.event.pull_request.head.repo.full_name == github.repository))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    defaults:
+      run:
+        shell: bash
+    outputs:
+      branch: ${{ steps.pin.outputs.branch }}
+    steps:
+      # The commit the board job resolves: a PR's head, a push's commit, or
+      # for a dispatch the head of the branch (else the tag, else the one
+      # branch whose head starts with the SHA) — only ever the tip of a branch
+      # or tag of this repository, never a fork's commit served by SHA.
+      - name: Make the pin branch
+        id: pin
+        env:
+          EVENT: ${{ github.event_name }}
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          REPO_URL: ${{ github.server_url }}/${{ github.repository }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PUSH_SHA: ${{ github.sha }}
+          INPUT_REF: ${{ inputs.ref }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+          GIT_TERMINAL_PROMPT: "0"
+        run: |
+          sha=""
+          if [ "$EVENT" = pull_request ]; then
+            sha=$PR_HEAD_SHA
+          elif [ "$EVENT" = push ]; then
+            sha=$PUSH_SHA
+          elif [[ $INPUT_REF =~ ^[A-Za-z0-9._/-]+$ ]]; then
+            refs=$(timeout 120 git ls-remote --heads --tags "$REPO_URL") || refs=""
+            name=$INPUT_REF
+            h="refs/heads/$name"
+            t="refs/tags/$name"
+            case "$INPUT_REF" in
+              refs/heads/*) name=${INPUT_REF#refs/heads/} h="refs/heads/$name" t="" ;;
+              refs/tags/*) name=${INPUT_REF#refs/tags/} h="" t="refs/tags/$name" ;;
+            esac
+            sha=$(awk -v h="$h" -v t="$t" 'h != "" && $2 == h { b = $1 } t != "" && $2 == (t "^{}") { p = $1 } t != "" && $2 == t { l = $1 } END { print (b != "" ? b : p != "" ? p : l) }' <<<"$refs")
+            if [ -z "$sha" ] && [ "$name" = "$INPUT_REF" ] && [[ ${name,,} =~ ^[0-9a-f]{7,40}$ ]]; then
+              sha=$(awk -v p="${name,,}" 'index($2, "refs/heads/") == 1 && index($1, p) == 1 { print $1 }' <<<"$refs" | sort -u)
+            fi
+          fi
+          if ! [[ $sha =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::warning title=No pin branch::could not tell the commit under test; the update tests follow the branch under test"
+            exit 0
+          fi
+          branch="nano-tests/pin-${sha:0:12}-gh${RUN_ID}-${RUN_ATTEMPT}"
+          if gh api -X POST "repos/$REPO/git/refs" -f ref="refs/heads/$branch" -f sha="$sha" >/dev/null; then
+            echo "branch=$branch" >> "$GITHUB_OUTPUT"
+            echo "Made $branch at ${sha:0:12}"
+          else
+            echo "::warning title=No pin branch::could not make $branch; the update tests follow the branch under test, which may move on during the run"
+          fi
+
   nano-hardware-tests:
     name: On-device tests (nano-lab)
-    needs: plan
+    needs: [plan, pin]
     # `plan` carries the gate and the docs-only verdict. The fork fence is
     # repeated here so the job that runs on the lab host never rests on another
     # job's `if:` alone (and the runner hook on the lab host is under both).
+    # `pin` is no gate: whatever its result, the board job runs (without a
+    # pin branch the update tests follow the branch, and say so).
     if: >-
+      !cancelled() && needs.plan.result == 'success' &&
       needs.plan.outputs.hardware == 'true' &&
       (github.event_name == 'workflow_dispatch' ||
        (github.event_name == 'push' && github.repository == 'ID-Robots/clawbox') ||
@@ -308,17 +388,17 @@ jobs:
     concurrency:
       group: nano-lab-pr-${{ github.event.pull_request.number || github.ref }}
       cancel-in-progress: false
-    # The budget: waiting for a free board 20 + rebuild 20 + health 10 + suite
-    # 40 at the very worst — but the suite's cap shrinks by every minute spent
-    # waiting (never below 20), so the steps before the recycle take at most
-    # ~70 of the 90. The recycle takes seconds: the reflash (~40 min) runs on
-    # the lab host after the job, not inside it, so no room is kept for a
-    # cleanup any more and the rest is headroom for the upload, the summary,
-    # the recycle and the release fallback. A normal run spends ~25.
-    # 280 with the long tier (label `nano-long`, or a dispatch with `long`,
-    # as `plan` read them): its tests rebuild the board twice and run the
-    # box's own updater.
-    timeout-minutes: ${{ needs.plan.outputs.long == '1' && 280 || 90 }}
+    # The budget is the sum of the step caps: resolve 3 + checkout 11 +
+    # resolve commit 2 + rebuild 45 + health 10 + verify 3 + suite 60 = 134
+    # before the recycle (waiting for a free board comes out of the suite's
+    # cap, never below 20), then redact 2 + upload 5 + summary 2 + recycle 5
+    # + release 5 = 19 for the always() steps: 153 of the 155. The reflash
+    # (~40 min) runs on the lab host after the job, not inside it. A normal
+    # run spends ~60.
+    # 285 with the long tier (label `nano-long`, or a dispatch with `long`,
+    # as `plan` read them): the same caps with a 190-minute suite (283); its
+    # tests rebuild the board twice and run the box's own updater.
+    timeout-minutes: ${{ needs.plan.outputs.long == '1' && 285 || 155 }}
     defaults:
       run:
         shell: bash
@@ -364,6 +444,7 @@ jobs:
       # by SHA from this repository too, off the lab host. The branch must pass
       # force-update.sh's own character check before it reaches nano-ci.
       - name: Resolve the branch under test
+        timeout-minutes: 3
         id: ref
         env:
           EVENT: ${{ github.event_name }}
@@ -473,6 +554,7 @@ jobs:
       # job reads nothing another job left there. No token: the repository is
       # public (and the job's own token is never persisted on the lab host).
       - name: Check out the commit under test
+        timeout-minutes: 11
         env:
           SHA: ${{ steps.ref.outputs.sha }}
           REPO_URL: ${{ github.server_url }}/${{ github.repository }}
@@ -497,6 +579,7 @@ jobs:
       # copied out of the workspace so that nothing the suite does to the
       # checkout can take it away from recycle and release.
       - name: Resolve the commit and check the lab host
+        timeout-minutes: 2
         id: target
         env:
           EVENT: ${{ github.event_name }}
@@ -603,10 +686,10 @@ jobs:
             echo "::error title=Unreadable reservation::nano-ci reserve printed no 'SERIAL IP LAB' line (above, redacted); if it leased a board, release it by hand"
             exit 1
           fi
-          # The wait comes out of the suite's 40 minutes, never out of the
+          # The wait comes out of the suite's 60 minutes, never out of the
           # room the always() steps keep: every started minute of it, down to
           # 20.
-          suite_base=40
+          suite_base=60
           [ "${NANO_TESTS_LONG:-0}" = 1 ] && suite_base=190
           suite_minutes=$((suite_base - (waited + 59) / 60))
           [ "$suite_minutes" -ge 20 ] || suite_minutes=20
@@ -707,6 +790,7 @@ jobs:
       # branch is no longer at the commit under test. Anything else is a wrong
       # commit.
       - name: Verify the board runs the commit under test
+        timeout-minutes: 3
         id: verify
         if: steps.reserve.outputs.serial != ''
         env:
@@ -779,7 +863,7 @@ jobs:
       - name: Run the on-device suite
         id: suite
         if: steps.reserve.outputs.serial != '' && steps.verify.outputs.superseded != 'true'
-        timeout-minutes: ${{ fromJSON(steps.reserve.outputs.suite_minutes || '40') }}
+        timeout-minutes: ${{ fromJSON(steps.reserve.outputs.suite_minutes || '60') }}
         env:
           SERIAL: ${{ steps.reserve.outputs.serial }}
           NANO_IP: ${{ steps.reserve.outputs.ip }}
@@ -788,6 +872,9 @@ jobs:
           NANO_RUN_ID: gh${{ github.run_id }}-${{ github.run_attempt }}
           # The update tests hand it to the box's own updater.
           NANO_BRANCH: ${{ steps.ref.outputs.branch }}
+          # The update tests' branch at NANO_SHA, made by `pin` (lib.sh
+          # pin_test_branch); empty when `pin` could not make it.
+          NANO_PIN_BRANCH: ${{ needs.pin.outputs.branch }}
           # Change-based selection (`plan`): `all`, or the tests to run; the
           # rest are reported as skips.
           NANO_TESTS_SELECT: ${{ needs.plan.outputs.tests || 'all' }}
@@ -802,6 +889,7 @@ jobs:
       # this is the second line, and it covers summary.json too). Results that
       # could not be redacted are not uploaded.
       - name: Redact the suite's results
+        timeout-minutes: 2
         id: redact
         if: always() && steps.reserve.outputs.serial != ''
         env:
@@ -812,6 +900,7 @@ jobs:
           fi
 
       - name: Upload the suite's results
+        timeout-minutes: 5
         if: always() && steps.redact.outcome == 'success'
         uses: actions/upload-artifact@v4
         with:
@@ -822,6 +911,7 @@ jobs:
 
       # The job summary, and the same text as an output for the PR comment.
       - name: Job summary
+        timeout-minutes: 2
         id: summary
         if: always()
         env:
@@ -885,6 +975,7 @@ jobs:
       # the current release) changes more than the fast wipe puts back, so it
       # asks for `--full`. Once this step succeeds the board is no longer ours.
       - name: Recycle the board for a clean reflash
+        timeout-minutes: 5
         id: recycle
         if: always() && steps.reserve.outputs.serial != ''
         env:
@@ -910,6 +1001,7 @@ jobs:
       # stay so. After a recycle that succeeded it belongs to the reflash
       # service, no longer to `ci`, and the broker would refuse the release.
       - name: Release the board
+        timeout-minutes: 5
         id: release
         if: always() && steps.reserve.outputs.serial != '' && steps.recycle.outcome != 'success'
         env:
@@ -930,6 +1022,51 @@ jobs:
   # comment the other workflows here edit in place (marker
   # <!-- clawbox-ci-summary -->) — one comment per PR, rewritten on every run,
   # never a new one per push.
+  # Deletes `pin`'s branch once the board job is over, however it ended.
+  unpin:
+    name: Delete the pin branch
+    needs: [pin, nano-hardware-tests]
+    if: always() && needs.pin.outputs.branch != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Delete the pin branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          BRANCH: ${{ needs.pin.outputs.branch }}
+        run: |
+          err="$RUNNER_TEMP/delete.err"
+          if gh api -X DELETE "repos/$REPO/git/refs/heads/$BRANCH" 2>"$err"; then
+            echo "Deleted $BRANCH"
+            exit 0
+          fi
+          if grep -q 'HTTP 404' "$err"; then
+            echo "$BRANCH is already gone"
+            exit 0
+          fi
+          # 422 does not prove the ref is absent (validation errors and abuse
+          # protection use it too): accept it only when a read answers 404.
+          # Any other read outcome (403, 5xx, network) fails cleanup.
+          if grep -q 'HTTP 422' "$err"; then
+            rerr="$RUNNER_TEMP/read.err"
+            if gh api "repos/$REPO/git/refs/heads/$BRANCH" >/dev/null 2>"$rerr"; then
+              echo "$BRANCH still exists"
+            elif grep -q 'HTTP 404' "$rerr"; then
+              echo "$BRANCH is already gone"
+              exit 0
+            else
+              cat "$rerr"
+            fi
+          fi
+          cat "$err"
+          exit 1
+
   comment:
     name: PR comment
     needs: [plan, nano-hardware-tests]

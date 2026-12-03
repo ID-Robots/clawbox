@@ -29,6 +29,7 @@ import {
   parseFullyQualifiedModel,
   setProviderPlugins,
   openclawIsAbsent,
+  openclawSkillsAgentArgs,
   OpenclawUnavailableError,
   type OpenClawConfig,
   gatewayReadyWaitMs,
@@ -643,17 +644,21 @@ async function pasteAuthApiKey(provider: string, profileId: string, key: string)
 }
 
 async function pasteApiKeyOnce(provider: string, profileId: string, key: string): Promise<void> {
-  // NO agent is named, here or in the gateway request. ClawBox used to pin
-  // `main` (`--agent main`), which wrote this device's ClawBox AI credential
-  // into an agent store the gateway does not read on a roster without `main`
-  // as its sole agent (TASK-730), or failed the save outright ("Unknown agent
-  // id"). The target is the harness's to choose, and this asks it to.
+  // An agent is named ONLY when the config holds several, the one case the
+  // core refuses without one ("Multiple agents are configured, but the model
+  // command has no explicit owner"), on the gateway request and the CLI alike.
+  // It is `main` when the roster has it (`openclawSkillsAgentArgs`). One agent
+  // or none names nothing, as before: ClawBox used to pin `main` there, which
+  // wrote this device's ClawBox AI credential into an agent store the gateway
+  // does not read on a roster without `main` as its sole agent (TASK-730), or
+  // failed the save outright ("Unknown agent id").
   //
   // OpenClaw 2026.11.3: while the gateway runs the key goes to its own
   // `models.authSetApiKey` — the CLI refuses `--profile-id` then, and the
   // gateway itself picks `<provider>:default`, the id ClawBox names — and a
   // gateway that is not there gets the offline `paste-api-key --profile-id`.
-  await saveOpenclawApiKey(provider, profileId, key);
+  const [, agentId] = await openclawSkillsAgentArgs();
+  await saveOpenclawApiKey(provider, profileId, key, agentId);
 }
 
 /**
@@ -716,10 +721,11 @@ class ClawboxAiSlotHeldError extends Error {
 async function releaseClawboxAiSlot(profileId: string, holder: "store" | "metadata"): Promise<void> {
   console.warn(`[configure] a sign-in holds ${profileId} (${holder}); taking the slot over for the ClawBox AI key`);
   try {
-    // Unpinned, like the paste: the core resolves the same agent for both.
+    // The same agent as the paste (named only when several are configured).
     // Through the gateway while it runs (2026.11.3 refuses the CLI's logout
     // then); a slot the store does not hold is left to the unset below.
-    const removed = await logoutOpenclawAuthProfiles(providerOfProfileId(profileId), [profileId]);
+    const [, agentId] = await openclawSkillsAgentArgs();
+    const removed = await logoutOpenclawAuthProfiles(providerOfProfileId(profileId), [profileId], agentId);
     if (removed.length > 0) return;
   } catch (err) {
     console.warn(
@@ -861,13 +867,17 @@ async function applyOpenAiAuthOrder(
   );
   const shouldSet = order.length > 1;
   if (!shouldSet && !clawboxWroteOrder) return undefined;
+  // The same agent as the paste (named only when several are configured). The
+  // order is best effort (a failure is a warning), so a roster that cannot be
+  // read must not fail the save here either.
+  const agent = await openclawSkillsAgentArgs().catch((): string[] => []);
   const args = shouldSet
-    ? ["models", "auth", "order", "set", "--provider", CHATGPT_PROVIDER, ...order]
-    : ["models", "auth", "order", "clear", "--provider", CHATGPT_PROVIDER];
+    ? ["models", "auth", "order", "set", "--provider", CHATGPT_PROVIDER, ...order, ...agent]
+    : ["models", "auth", "order", "clear", "--provider", CHATGPT_PROVIDER, ...agent];
   try {
     // The gateway's `models.authOrderSet` while it runs (OpenClaw 2026.11.3
     // refuses the CLI's `order` then), the CLI offline otherwise.
-    await setOpenclawAuthOrder(CHATGPT_PROVIDER, shouldSet ? order : null);
+    await setOpenclawAuthOrder(CHATGPT_PROVIDER, shouldSet ? order : null, agent[1]);
     // The marker follows the write that succeeded, so a later save knows
     // whether there is anything of ours to clear.
     await setMany({ [OPENAI_AUTH_ORDER_KEY]: shouldSet ? true : undefined });
@@ -2618,6 +2628,11 @@ async function configureModel(request: Request, gateway: GatewayTracker): Promis
   // problem (there is no credential to check).
   let requestProvider: string | undefined;
   let requestScope: ConfigureScope = "primary";
+  // A ClawBox AI device login: its token is the one the portal has just
+  // issued for it, so nobody typed it.
+  let clawaiDeviceLogin = false;
+  // The portal answered for this very token during the save (its plan lookup).
+  let clawaiTokenConfirmed = false;
   try {
     let body: {
       provider?: string;
@@ -2786,6 +2801,8 @@ async function configureModel(request: Request, gateway: GatewayTracker): Promis
     // or two of dead chat, for a profile the paste in `configureClawboxAi`
     // replaced with the API key a few steps later anyway.
     const isClawaiDeviceLogin = isClawAI && authMode === "subscription";
+    // With its token in hand: a subscription save with no key reuses the stored one.
+    clawaiDeviceLogin = isClawaiDeviceLogin && Boolean(normalizedApiKey);
     const isLocalScope = scope === "local";
     if (!provider || (!normalizedApiKey && !isOllama && !isLlamaCpp && !isClawAI && !isXaiSignIn)) {
       return NextResponse.json(
@@ -3086,7 +3103,10 @@ async function configureModel(request: Request, gateway: GatewayTracker): Promis
         // genuinely unpaid account, to an absent `tier` and to a plan word this
         // build has never seen alike, and only the first of the three is a
         // downgrade something may later be deleted over.
-        if (lookup.source === "portal") portalPlan = { verdict: lookup.planVerdict };
+        if (lookup.source === "portal") {
+          portalPlan = { verdict: lookup.planVerdict };
+          clawaiTokenConfirmed = true;
+        }
         if (lookup.source === "portal" && lookup.tier) {
           portalConfirmedTier = lookup.tier;
           if (requestedClawboxAiTier && requestedClawboxAiTier !== lookup.tier) {
@@ -5339,6 +5359,24 @@ async function configureModel(request: Request, gateway: GatewayTracker): Promis
       message = "This action isn't available on this edition.";
     } else if (isLocalRequest) {
       message = "Couldn't set up the on-device model. Please try again.";
+    } else if (clawaiDeviceLogin) {
+      // The owner typed nothing, so "check your credentials" would send them
+      // back to a sign-in that is not the problem. That the account and token
+      // are fine is said only when the portal answered for this very token
+      // above (one it refuses never gets here: `clawai_token_rejected`); a save
+      // with no key of its own keeps the sentence below. Support gets a
+      // reference instead: the error's class and code, each kept only when it
+      // is a bare identifier — never its message, which can carry paths and CLI
+      // output. Logged as well, so the reference leads to the error line above.
+      const name = err instanceof Error && /^[A-Za-z][A-Za-z0-9]{0,47}$/.test(err.name) ? err.name : "Unknown";
+      const code = (err as { code?: unknown } | null | undefined)?.code;
+      const suffix = (typeof code === "string" && /^[A-Za-z][A-Za-z0-9_]{0,31}$/.test(code))
+        || (typeof code === "number" && Number.isInteger(code)) ? `-${code}` : "";
+      const reference = `CLAWAI-SAVE-${name}${suffix}`;
+      console.error(`[configure] ClawBox AI sign-in not saved, reference ${reference}`);
+      message = "This box could not save the ClawBox AI sign-in. "
+        + (clawaiTokenConfirmed ? "Your ClawBox AI account and token are fine. " : "")
+        + `Try again; if it keeps failing, contact support with reference ${reference}.`;
     } else {
       message = "Failed to configure AI model. Please check your credentials and try again.";
     }

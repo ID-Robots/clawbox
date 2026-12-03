@@ -1488,6 +1488,7 @@ export const zh: Record<string, string> = {
   "paidGate.requiresPlan": "需要 Pro 或 Max 计划",
   "paidGate.upgradeLink": "升级",
   "paidGate.loading": "正在检查你的计划…",
+  "paidGate.freePlanNeedsCard": "免费版 ClawBox AI 需要在你的 ClawBox 门户中添加一张已验证的支付卡。不会收取任何费用。",
 
   // === Local AI: install on click (owner's decision, 2026-09-14) ===
   "localModels.install.download": "下载",

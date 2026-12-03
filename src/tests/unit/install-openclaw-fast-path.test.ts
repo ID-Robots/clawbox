@@ -129,7 +129,14 @@ function makeBox(opts: {
   // Sourced by every launcher here, live or staged: who ran it, which one, with what.
   write("said-who", `[ -n "\${AS_SERVICE_USER:-}" ] && who=service || who=root\necho "$who $0 $*" >> "${dir}/launcher-runs"\n`);
   // The managed core, answering --version the way the real launcher does.
-  write("npm-global/bin/openclaw", `#!/bin/sh\n. "${dir}/said-who"\necho 'OpenClaw ${opts.core ?? target} (abc1234)'\n`, 0o755);
+  // `update status` / `update repair` answer from update-status.json and
+  // update-repair.json (TASK-2902); a repair leaves no record behind.
+  write("npm-global/bin/openclaw", `#!/bin/sh\n. "${dir}/said-who"\n`
+    + `case "$1 $2" in\n`
+    + `  "update status") cat "${dir}/update-status.json" 2>/dev/null; exit 0 ;;\n`
+    + `  "update repair") cat "${dir}/update-repair.json"; echo '{}' > "${dir}/update-status.json"; exit 0 ;;\n`
+    + `esac\n`
+    + `echo 'OpenClaw ${opts.core ?? target} (abc1234)'\n`, 0o755);
   write("npm-global/lib/node_modules/openclaw/package.json", JSON.stringify({ name: "openclaw", version: opts.core ?? target }));
   // The checkout clawbox-email-directives is copied out of.
   write("checkout/scripts/openclaw-plugins/clawbox-email-directives/package.json",
@@ -250,6 +257,10 @@ const AS_CLAWBOX = `as_clawbox() {
       printf '#!/bin/sh\\n. "%s"\\necho "OpenClaw %s (def5678)"\\n' "$BOX/said-who" "$want" > "$prefix/bin/openclaw"
       chmod 755 "$prefix/bin/openclaw"
       return 0 ;;
+    *"openclaw-update-record-reconcile.sh"*)
+      case "$*" in *--check) event RECORD_CHECK ;; *) event RECORD_HELPER ;; esac
+      "$@"
+      return ;;
     *) echo "UNEXPECTED as_clawbox $*" >&2; return 99 ;;
   esac
 }`;
@@ -1297,5 +1308,68 @@ describe.skipIf(!hasPython3)("step_openclaw_install_fast: the updater's first as
   it("asks the plugin list only once the cheaper facts hold", () => {
     const r = run(makeBox({ core: OLDER }), "step_openclaw_install_fast");
     expect(r.events).not.toContain("PLUGINS_LIST");
+  });
+});
+
+describe.skipIf(!hasPython3)("a record OpenClaw's own updater left, on a box already at the pin (TASK-2902)", () => {
+  /** The shipped helper in the mirror, and what the core answers `update status --json` with. */
+  function withHelper(box: Box, status: unknown) {
+    mkdirSync(path.join(box.dir, "src/scripts"), { recursive: true });
+    copyFileSync("scripts/openclaw-update-record-reconcile.sh", path.join(box.dir, "src/scripts/openclaw-update-record-reconcile.sh"));
+    writeFileSync(path.join(box.dir, "update-status.json"), typeof status === "string" ? status : JSON.stringify(status));
+    writeFileSync(path.join(box.dir, "update-repair.json"), JSON.stringify({ status: "ok", mode: "finalize", reconciledRuns: ["903951d0"] }));
+  }
+  const repairs = (r: Run) => r.launcherRuns.filter((l) => l.endsWith(" update repair --yes --json"));
+  // What a 4.4.0 box showed before its update (2026-11-30): the row still
+  // running, its driver dead, and a top-level abandonedRun naming it.
+  const RECORD = {
+    lastRun: { runId: "903951d0", status: "running", phase: "validating", steps: [] },
+    abandonedRun: { runId: "903951d0", rule: "inactive-driver-dead", nextAction: "Run `openclaw update repair` before retrying the update." },
+  };
+
+  it("refuses the fast path, and the quiesced full step clears it with one repair", () => {
+    const box = makeBox();
+    withHelper(box, RECORD);
+    const fast = run(box, "step_openclaw_install_fast");
+    expect(fast.status, fast.stderr).toBe(0);
+    expect(fastPathLines(fast)).toEqual([]);
+    expect(pathLine(fast)).toBe("OpenClaw refresh: full path needed (OpenClaw's own updater left an abandoned run on record, "
+      + "which only the full path clears) — nothing changed here; the updater runs it with the gateway quiesced");
+    expect(fast.events).not.toContain("STOP");
+    expect(repairs(fast)).toEqual([]);
+
+    // The updater's full step, with the gateway it quiesced.
+    const full = run(box, "step_openclaw_install", { GW_ACTIVE: "inactive", GW_SUB: "dead" });
+    expectFullPath(full, "the gateway is inactive/dead", { refreshes: false });
+    expect(repairs(full)).toHaveLength(1);
+    const at = (e: string) => full.events.indexOf(e);
+    expect(at("STOP")).toBeLessThan(at("DOCTOR"));
+    expect(at("DOCTOR")).toBeLessThan(at("RECORD_HELPER"));
+    expect(at("RECORD_HELPER")).toBeLessThan(at("START clawbox-gateway.service"));
+
+    // Cleared, so the next update is fast again.
+    const next = run(box, "step_openclaw_install_fast");
+    expectFastPath(next);
+    expect(repairs(next)).toEqual([]);
+  });
+
+  it.each([
+    ["there is no record", { lastRun: { runId: "r1", status: "succeeded", steps: [] } }],
+    ["the status cannot be read", "Gateway is not running\n"],
+  ])("keeps the fast path, with no repair, when %s", (_why, status) => {
+    const box = makeBox();
+    withHelper(box, status);
+    const r = run(box, "step_openclaw_install_fast");
+    expectFastPath(r);
+    expect(r.events).toContain("RECORD_CHECK");
+    expect(repairs(r)).toEqual([]);
+  });
+
+  it("is not asked of an OpenClaw 1 pin, whose full path runs no helper", () => {
+    const box = makeBox({ target: V1, record: null });
+    withHelper(box, RECORD);
+    const r = run(box, "step_openclaw_install_fast");
+    expectFastPath(r);
+    expect(r.events).not.toContain("RECORD_CHECK");
   });
 });

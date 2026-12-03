@@ -18,6 +18,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor } from "@/tests/helpers/test-utils";
 import ChatPopup from "@/components/ChatPopup";
+import ChatApp from "@/components/ChatApp";
 import { I18nProvider } from "@/lib/i18n";
 import { resetHarnessCache } from "@/lib/client-harness";
 
@@ -477,5 +478,71 @@ describe("the agent's ask_user question in the ClawBox chat", () => {
 
     const connect = framesFor("connect")[0].params as { scopes?: string[] };
     expect(connect.scopes).toContain("operator.questions");
+  });
+});
+
+describe("the agent's ask_user question in the desktop Chat app (TASK-2943)", () => {
+  beforeEach(() => {
+    sent.length = 0;
+    sockets.length = 0;
+    listed = [];
+    resolveAnswer = {
+      ok: true,
+      payload: { status: "answered", answers: { answers: { deploy_target: ["Production"] } } },
+    };
+    resetHarnessCache();
+    window.localStorage.clear();
+    Element.prototype.scrollIntoView = vi.fn();
+    vi.stubGlobal("WebSocket", FakeGatewayWs as unknown as typeof WebSocket);
+    installFetch();
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.clearAllMocks();
+    resetHarnessCache();
+  });
+
+  async function mountApp() {
+    render(
+      <I18nProvider>
+        <ChatApp />
+      </I18nProvider>,
+    );
+    await waitFor(() => expect(socket()).not.toBeNull());
+    await screen.findByText(SEED_TEXT);
+  }
+
+  it("draws the card and sends the chosen option back to the waiting ask_user call", async () => {
+    await mountApp();
+    const card = await raise();
+    expect(card.textContent).toContain("Where should I deploy this?");
+    expect(card.textContent).toContain("Goes live for everyone.");
+
+    fireEvent.click(optionButton("Production"));
+
+    await waitFor(() => expect(framesFor("question.resolve")).toHaveLength(1));
+    expect(framesFor("question.resolve")[0].params).toEqual({
+      id: QUESTION_ID,
+      answers: { answers: { deploy_target: ["Production"] } },
+    });
+    await waitFor(() =>
+      expect(screen.getByTestId("chat-ask-user").getAttribute("data-question-status")).toBe("answered"),
+    );
+  });
+
+  it("brings back a question still open when the page opens", async () => {
+    listed = [pendingQuestion()];
+    await mountApp();
+    expect(await screen.findByTestId("chat-ask-user")).toBeTruthy();
+  });
+
+  it("ignores another conversation's question", async () => {
+    await mountApp();
+    act(() => {
+      socket()?.emit({ type: "event", event: "question.requested", payload: pendingQuestion({ sessionKey: "agent:main:telegram-dm" }) });
+    });
+    await settleFrames();
+    expect(screen.queryByTestId("chat-ask-user")).toBeNull();
   });
 });

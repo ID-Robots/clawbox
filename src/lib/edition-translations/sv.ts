@@ -1474,6 +1474,7 @@ export const sv: Record<string, string> = {
   "paidGate.requiresPlan": "Kräver planen Pro eller Max",
   "paidGate.upgradeLink": "Uppgradera",
   "paidGate.loading": "Kontrollerar din plan…",
+  "paidGate.freePlanNeedsCard": "Gratis ClawBox AI kräver ett verifierat betalkort i din ClawBox-portal. Inget debiteras.",
 
   // === Local AI: install on click (owner's decision, 2026-09-14) ===
   "localModels.install.download": "Ladda ner",

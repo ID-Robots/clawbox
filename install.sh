@@ -8318,6 +8318,21 @@ print("ok")
     OPENCLAW_REFRESH_WHY="${verdict:-the plugin check could not run}"
     return 1
   fi
+  # A record OpenClaw's own updater left behind is cleared only by the full
+  # path (the helper, with the gateway stopped; see the step below, which runs
+  # it only on OpenClaw 2), so a box already on the pin that carries one takes
+  # the full path. Asked last and read-only; a status that cannot be read is
+  # no record (TASK-2902).
+  if openclaw_version_is_v2 "$target" \
+    && [ -f "$SRC_DIR/scripts/openclaw-update-record-reconcile.sh" ] \
+    && as_clawbox -H env \
+      OPENCLAW_STATE_DIR="$CLAWBOX_HOME/.openclaw" \
+      OPENCLAW_CONFIG_PATH="$CLAWBOX_HOME/.openclaw/openclaw.json" \
+      OPENCLAW_SERVICE_REPAIR_POLICY="$OPENCLAW_SERVICE_REPAIR_POLICY" \
+      /bin/bash "$SRC_DIR/scripts/openclaw-update-record-reconcile.sh" "$OPENCLAW_BIN" --check </dev/null >/dev/null 2>&1; then
+    OPENCLAW_REFRESH_WHY="OpenClaw's own updater left an abandoned run on record, which only the full path clears"
+    return 1
+  fi
   OPENCLAW_REFRESH_WHY="the core, the plugins ClawBox manages and the last full refresh are all at $target, and the gateway is serving"
   return 0
 }
@@ -9323,9 +9338,28 @@ openclaw_reasoning_stream_patch() {
   return 0
 }
 
+# OpenClaw 2026.11.12 caches a busy session's transcript tail in the Gateway, so a
+# row another process commits into that chat makes the next message's write take a
+# seq that is already used (TASK-2976): the message fails, and on a photo or voice
+# note no retry can recover it. The script makes the Gateway re-read the chat and
+# write that message once more, as the user who owns the core, and says what it did.
+# Only on the versions it was verified on; it writes nothing when the code it
+# expects is not there. Never fatal, like the patch above.
+openclaw_transcript_seq_patch() {
+  local script="$PROJECT_DIR/scripts/openclaw-transcript-seq-patch.mjs"
+  if [ ! -f "$script" ]; then
+    echo "  WARNING: transcript seq patch not applied: $script not found; a message right after another process wrote into its chat can fail"
+    return 0
+  fi
+  as_clawbox node "$script" "${GATEWAY_DIST%/dist}" \
+    || echo "  WARNING: transcript seq patch not applied; a message right after another process wrote into its chat can fail"
+  return 0
+}
+
 step_openclaw_patch() {
   is_hermes_edition && return 0
   openclaw_reasoning_stream_patch
+  openclaw_transcript_seq_patch
   # OpenClaw 2 rewrote the connect handler this step used to sed: the scope
   # regex now matches sites where the injected identifiers do not exist (a
   # broken bundle), and the device-identity bypass it papered over is retired
@@ -11961,7 +11995,12 @@ step_systemd_services() {
     [[ "$svc" == "clawbox-ap-watchdog.service" ]] && continue
     [[ "$svc" == "clawbox-codex-auth-sync.service" ]] && continue
     [[ "$svc" == "clawbox-gateway-watchdog.service" ]] && continue
-    systemctl enable "$svc"
+    # --no-reload: `systemctl enable` reloads systemd after EVERY unit unless
+    # told not to, and each reload costs ~0.5 s on a Jetson — measured, 15 of
+    # them were 8 s of this step, which an update runs twice. The units were
+    # loaded by the daemon-reload above, enabling only adds the [Install]
+    # links, and the `enable --now` just below reloads once more to read them.
+    systemctl enable --no-reload "$svc"
   done
   # Start the heartbeat timer immediately so the portal sees the device
   # transition to Online without waiting for the next reboot.

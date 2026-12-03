@@ -15,6 +15,9 @@ the entry says so.
 Entries are grouped by release, newest first.
 
 <Columns cols={2}>
+  <Card title="4.4.1" href="#clawbox-441" icon="palette">
+    Clawdle, a canvas you share with the assistant, question cards, your choice of browser for the assistant and OpenClaw 2026.11.12.
+  </Card>
   <Card title="4.4" href="#clawbox-44" icon="key">
     ClawBox Vault, organisation mode, a ClawBox Workstation as your AI engine, a weekly update check and Office files in the chat.
   </Card>
@@ -40,19 +43,121 @@ Looking for your installed version? Open **Settings → About**. To update, open
 **Settings → System Update**.
 </Tip>
 
-## ClawBox 4.4
+## ClawBox 4.4.1
 
 <Note>
-**Release status:** a box on `main` is offered 4.4.0 as `v4.4.0` once it is released; see
+**Release status:** a box on `main` is offered 4.4.1 as `v4.4.1` once it is released; see
 [Updating ClawBox](/support/updating).
 </Note>
+
+ClawBox 4.4.1 adds Clawdle, a canvas you and the assistant draw on together. The assistant asks
+for your decisions on a card, and you can choose which browser the assistant uses, and which
+profile it opens with, Google Chrome included. Prime Radiant can write its pages with your own
+Anthropic account. On the OpenClaw edition the assistant moves to OpenClaw 2026.11.12, a one-way
+move listed under [Before you update to 4.4.1](#before-you-update-to-441). 4.4.1 is on the 4.4
+line, so once you have closed the **What's new in 4.4** card the desktop does not show it again.
+
+### Clawdle, a canvas you share with the assistant
+
+**Clawdle** is a new app on the desktop: one canvas that you and the assistant edit together, and
+every change shows at once in every window that has it open. Draw with a pen, a highlighter,
+lines, arrows, shapes, text, callouts and numbered steps, add pictures, blur or pixelate a part
+and crop, with one undo history for you and the assistant. The assistant can draw on the canvas,
+add pictures, including one it generates, and show the canvas in the chat as a card that opens
+it. Screenshot's **Edit** and Files' **Annotate** open their picture in Clawdle; a picture marked
+up there is downloaded or copied from Clawdle and no longer saved into Files' Screenshots folder
+from the editor. A canvas can be downloaded as PNG or JPG, copied, sent into the chat with **Ask
+about this canvas in the chat**, or used as the idea for a new app, and the Coding Agent's new app
+planner can attach a canvas, open a new one to sketch on, or have ClawBox AI draw a picture onto
+one.
+
+### The assistant asks on a card
+
+On OpenClaw, when the assistant needs a decision only you can make, it asks on one question card:
+up to three questions, each with a few choices and the one it recommends first. It keeps these
+cards for real decisions and does not use them to ask for a go-ahead. On Hermes, the assistant's
+questions show as a card again. The desktop **Chat** app shows these cards on both editions, also
+after a reload while the assistant waits for your answer.
+
+### Choose the browser the assistant uses
+
+Agent Browser's settings have a **Browser** section. Choose which browser opens on the box's
+screen (ClawBox's Chromium, the default, Google Chrome, or another Chromium build on the box)
+and, under **Session**, which profile it opens with: ClawBox's own, a browser profile already on
+the box with its sign-ins, or a folder of your own. The assistant uses the same browser. A choice
+takes effect the next time the browser starts, or at once with **Restart the browser now**.
+**Install Google Chrome** installs Chrome from Google's own repository where Google publishes a
+Linux build for the box's processor. ClawBox Vault's icon is pinned to the browser's toolbar;
+Google Chrome needs ClawBox Vault loaded into it once by hand, and the settings show the three
+steps. Chrome's own default profile cannot be chosen, because Chrome does not let the assistant
+control it.
+
+### Prime Radiant on your own Anthropic account
+
+- **Model that writes the pages**, in Prime Radiant's settings, can be **Anthropic (your own
+  account)**, with the Claude model you choose. It uses an Anthropic API key saved among the
+  Coding Agent's Anthropic accounts, and those calls are billed by Anthropic instead of counted
+  against your ClawBox AI allowance. **Automatic** stays the default.
+- The **Map** has a slider for how many pages it shows, the most connected first, a button that
+  starts and stops its slow turn, and a focus mode that gives it the whole window (Esc leaves
+  it).
+- A **Memory** section in its settings can keep page details, page text and the search index in
+  memory, so a large wiki answers faster. Each switch is off by default.
+
+### Smaller things
+
+- On the OpenClaw edition, OpenClaw is updated to 2026.11.12. Hermes Agent stays at v0.23.3.
+- The **Google Chrome** icon is on every desktop. On a PC's own screen, in the ClawBox desktop
+  session and now in its kiosk too, it opens your own Chrome as a window. Every other desktop,
+  such as the desktop opened on your laptop or phone, shows the same icon as a link that opens
+  Google in a new browser tab.
+- **Keep the index in RAM**, off by default in Memory Shard's settings, keeps the index files in
+  memory so a memory search does not wait on the disk.
+- On OpenClaw, a YouTube video the assistant embeds in a reply shows as a card with **Play** and
+  **Open on YouTube**.
+- In the box's browser, Chrome's own "Save password?" bubble and leaked-password warning no
+  longer show beside the ClawBox Vault bar, and a login saved there shows in the Vault app's
+  **Entries** right away.
+- ClawBox refuses most changes sent from another website's page, such as another ClawBox's
+  remote access page, even while you are signed in.
+- On OpenClaw, a Telegram photo or voice note is no longer lost when something else on the box
+  wrote into the same chat just before it.
+- On OpenClaw with more than one agent, connecting ClawBox AI, saving a provider's key, signing
+  in to xAI and signing out of a provider no longer fail.
+- On OpenClaw, **Settings → Voice** no longer stays on "Saving…" after a voice change on a busy
+  box, and the reasoning level you chose in the chat holds after a reload.
+- **Settings → Local AI → External engine → Test** checks the API key too.
+- In kiosk mode, a screenshot the owner takes shows app windows as they are on screen.
+- A Terminal left idle over remote access no longer reconnects every two minutes.
+
+### Before you update to 4.4.1
+
+- Update from 4.4.0, or from 4.3.x and earlier, in **Settings → System Update**. On the OpenClaw
+  edition `sudo bash install.sh` over SSH works too; on the Hermes edition System Update is the
+  only route.
+- **The move to 4.4.1 is one-way on OpenClaw.** The update moves OpenClaw from 2026.11.5 to
+  2026.11.12 and the assistant's data to the newer format 2026.11.12 uses, so a box on 4.4.1
+  cannot go back to 4.4.0 or an earlier release. A box updating from 4.3 goes straight from
+  2026.10.9 to 2026.11.12, and also makes the changes listed under
+  [Before you update to 4.4](#before-you-update-to-44).
+- **"OpenClaw update failed (abandoned)" is an old record, not a fault.** If an assistant once
+  started OpenClaw's own updater and it had to be stopped, `openclaw update status` may still say
+  so. Your box is fine, and the update tries to clear the record with OpenClaw's own repair
+  command; if it cannot, the record stays, and it is harmless. From
+  4.4.1 OpenClaw is updated only through **Settings → System Update**: when you ask the assistant
+  to update OpenClaw, it offers that update, which you confirm.
+- Your data is preserved, and the edition lock is untouched.
+
+## ClawBox 4.4
+
+**Released November 28, 2026**
 
 ClawBox 4.4 adds ClawBox Vault, a password manager built into ClawBox, and an organisation
 mode for a ClawBox that serves a company's staff. Local AI can run on an AI engine on your
 network, such as a ClawBox Workstation, the box checks for updates every week and can tell you on
 Telegram, and the chat reads Word, Excel and PowerPoint files. Three changes happen on the way to
 4.4 and are listed under [Before you update to 4.4](#before-you-update-to-44): the OpenClaw
-move (2026.11.5 in 4.4.0, 2026.11.12 from 4.4.1), check-ins as an automation job, and one ClawBox AI model. After updating, the
+2026.11.5 move, check-ins as an automation job, and one ClawBox AI model. After updating, the
 desktop shows a **What's new in 4.4** card. Choose **Got it** to hide it on all your browsers.
 
 ### ClawBox Vault, passwords built in
@@ -106,7 +211,7 @@ password-protected file is turned away with a note that says why.
 
 ### Smaller things
 
-- OpenClaw is updated to 2026.11.12 (4.4.1; 4.4.0 shipped 2026.11.5) and Hermes Agent to v0.23.3.
+- OpenClaw is updated to 2026.11.5 and Hermes Agent to v0.23.3.
 - A Coding Agent folder project can list several git repositories; a run opens one pull request
   per repository it changed.
 - The Coding Agent can use Claude Fable 5.2, Sonnet 5.5 and Haiku 5.5.
@@ -144,9 +249,6 @@ password-protected file is turned away with a note that says why.
   2026.11.5 and the assistant's data to the newer format 2026.11.5 uses. After the update an older
   OpenClaw core cannot open the data any more, so the box cannot go back to 4.3 or an earlier
   release.
-- **4.4.1 moves OpenClaw once more, and that move is one-way too.** 4.4.1 moves OpenClaw from
-  2026.11.5 to 2026.11.12 and the assistant's data to the newer format 2026.11.12 uses, so a box
-  on 4.4.1 cannot go back to 4.4.0. A box updating from 4.3 goes straight to 2026.11.12.
 - **On OpenClaw, check-ins become an automation job.** OpenClaw 2026.11.5 runs the assistant's
   periodic check-in as an ordinary automation job. The update converts the check-in the box had,
   on or off as you had it, and **Unprompted check-ins** in **Settings → Harness** switches that
@@ -310,8 +412,7 @@ See [Multiple Anthropic Accounts](/guides/anthropic-accounts).
 - In the Terminal, Ctrl+V pastes a picture into Claude Code as an attachment.
 - On a laptop, the tray shows the battery level beside the clock.
 - On the ClawBox desktop session, a **Google Chrome** icon opens your own Chrome as a window
-  on the box's screen. Every other desktop, such as the desktop opened on your laptop or phone,
-  shows the same icon as a link that opens Google in a new browser tab.
+  on the box's screen.
 - Pressing Stop in the chat leaves a grey "Stopped." line under the reply.
 - On Hermes, documents attached in the chat reach the assistant.
 - When ClawKeep refuses a backup, it says why, with the sizes involved.

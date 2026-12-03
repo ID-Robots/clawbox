@@ -192,7 +192,11 @@ async function answerPendingClarify(
       JSON.stringify({
         jsonrpc: "2.0",
         id: RPC_ID,
-        method: "clarify.respond",
+        // A question the current Hermes asked as a server→client request
+        // (`srq-…`, every question with a qid) is answered per question by
+        // `clarify.lock`; the older event-shaped prompt by `clarify.respond`.
+        // Both reply `{ status, remaining? }`.
+        method: requestId.startsWith("srq-") ? "clarify.lock" : "clarify.respond",
         // `question_id` only when there is one. Against a BATCH an answer with
         // no question_id is upstream's cancel-all, so sending an empty string
         // would not be a harmless default — it would discard every other

@@ -1479,6 +1479,7 @@ export const ja: Record<string, string> = {
   "paidGate.requiresPlan": "Pro または Max プランが必要です",
   "paidGate.upgradeLink": "アップグレード",
   "paidGate.loading": "プランを確認しています…",
+  "paidGate.freePlanNeedsCard": "無料の ClawBox AI を使うには、ClawBox ポータルで確認済みの支払いカードが必要です。料金は請求されません。",
 
   // === Local AI: install on click (owner's decision, 2026-09-14) ===
   "localModels.install.download": "ダウンロード",

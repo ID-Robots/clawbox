@@ -1489,6 +1489,7 @@ export const it: Record<string, string> = {
   "paidGate.requiresPlan": "Richiede un piano Pro o Max",
   "paidGate.upgradeLink": "Passa a un piano superiore",
   "paidGate.loading": "Verifica del piano…",
+  "paidGate.freePlanNeedsCard": "ClawBox AI gratuito richiede una carta di pagamento verificata nel tuo portale ClawBox. Non viene addebitato nulla.",
 
   // === Local AI: install on click (owner's decision, 2026-09-14) ===
   "localModels.install.download": "Scarica",

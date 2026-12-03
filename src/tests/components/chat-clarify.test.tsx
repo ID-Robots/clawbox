@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { screen, waitFor, fireEvent } from "@/tests/helpers/test-utils";
+import { render, screen, waitFor, fireEvent } from "@/tests/helpers/test-utils";
+import ChatApp from "@/components/ChatApp";
 import { installHermesBox, mountHermesChat, type HermesBox } from "@/tests/helpers/hermes-chat-box";
 import { resetHarnessCache } from "@/lib/client-harness";
 
@@ -298,4 +299,71 @@ describe("a clarify that was replayed or has run out", () => {
     await push(null);
     await waitFor(() => expect(screen.queryByTestId("chat-clarify")).toBeNull());
   });
+});
+
+describe("the desktop Chat app (TASK-2943)", () => {
+  it("draws the same clarify card and posts the chosen label", async () => {
+    installStreamingBox();
+    render(<ChatApp />);
+    const textarea = await screen.findByRole("textbox");
+    await waitFor(() => expect(textarea).not.toBeDisabled());
+    await send(textarea, "Ship it");
+    await push(frame("clarify", SINGLE));
+    await waitFor(() => expect(screen.getByTestId("chat-clarify")).toBeTruthy());
+    expect(screen.getByText("Deploy to production?")).toBeTruthy();
+    fireEvent.click(screen.getAllByTestId("chat-clarify-choice")[0]);
+    await waitFor(() => expect(clarifyPosts).toHaveLength(1));
+    expect(clarifyPosts[0]).toEqual({ requestId: "req-single", answer: "Yes" });
+  });
+
+  it("brings the parked question back when the page opens on a turn still running", async () => {
+    // A reload while Hermes waits on the owner: the history read says a turn
+    // is live, and the page follows it (TASK-2117) — card included.
+    installStreamingBox();
+    const inner = globalThis.fetch;
+    let first = true;
+    vi.stubGlobal("fetch", vi.fn(async (input: unknown, init?: RequestInit) => {
+      const url = String(input);
+      if (first && url.includes("/setup-api/chat/history") && init?.method !== "DELETE") {
+        first = false;
+        return { ok: true, json: async () => ({ messages: [], liveTurn: true }) };
+      }
+      return inner(input as RequestInfo, init);
+    }));
+    render(<ChatApp />);
+    await push(frame("clarify", SINGLE));
+    await waitFor(() => expect(screen.getByTestId("chat-clarify")).toBeTruthy());
+    fireEvent.click(screen.getAllByTestId("chat-clarify-choice")[1]);
+    await waitFor(() => expect(clarifyPosts).toEqual([{ requestId: "req-single", answer: "No" }]));
+  });
+
+  for (const [name, follow] of [
+    ["finds nothing running", async () => ({ ok: true, status: 204, headers: { get: () => null }, json: async () => ({}) })],
+    ["cannot reach the box", async () => { throw new TypeError("Failed to fetch"); }],
+  ] as const) {
+    it(`ends quietly when the follow ${name}`, async () => {
+      // The turn may end between the history read and the follow: this page
+      // sent nothing, so it shows no failure and is free to send at once.
+      const box = installStreamingBox();
+      const inner = globalThis.fetch;
+      let first = true;
+      vi.stubGlobal("fetch", vi.fn(async (input: unknown, init?: RequestInit) => {
+        const url = String(input);
+        if (first && url.includes("/setup-api/chat/history") && init?.method !== "DELETE") {
+          first = false;
+          return { ok: true, json: async () => ({ messages: [], liveTurn: true }) };
+        }
+        if (url.includes("/setup-api/hermes/chat?sessionKey=") && !init?.method) return follow();
+        return inner(input as RequestInfo, init);
+      }));
+      render(<ChatApp />);
+      const textarea = await screen.findByRole("textbox");
+      await waitFor(() => expect(textarea).not.toBeDisabled());
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(screen.getByTestId("chatapp-transcript").textContent).not.toMatch(/Stopped|did not go through|went wrong|failed/i);
+      const sentBefore = box.fetchedUrls.length;
+      await send(textarea, "Ship it");
+      expect(box.fetchedUrls.length).toBeGreaterThan(sentBefore);
+    });
+  }
 });

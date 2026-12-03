@@ -2723,6 +2723,30 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, onOpen
   const spokenReplyTriggerRef = useRef<typeof caps.spokenReplyTrigger>(null)
   useEffect(() => { spokenReplyTriggerRef.current = caps.spokenReplyTrigger }, [caps])
 
+  // Snap thinkingLevel to the active provider's persisted choice (or its
+  // default) whenever the active provider changes. Without this the
+  // global state would carry e.g. an OpenAI `xhigh` choice over to a
+  // DeepSeek session that doesnt support xhigh, and `effectiveThinkingLevel`
+  // would silently fall back to the provider default while the actual
+  // state still said xhigh — confusing and racey when the user then
+  // tries to change levels.
+  //
+  // A persisted user choice is per provider and still wins.
+  //
+  // Declared BEFORE the sticky push below, which reads the level through
+  // `thinkingLevelRef`: effects run in declaration order, so in the commit
+  // where the provider first resolves the push already sees the owner's level.
+  // Declared after it, the push sent the placeholder `off` first and the
+  // persisted level a few ms later — two patches in flight on one session,
+  // and when the gateway applied them out of order the session thought at Off
+  // while the picker read High (nano test 69, after a page load).
+  useEffect(() => {
+    if (!headerProvider) return
+    const cfg = getProviderReasoningConfig(headerProvider, headerModel, headerThinkingLevels)
+    const persisted = readPersistedThinkingLevel(headerProvider, cfg)
+    if (thinkingLevelRef.current !== persisted) applyThinkingLevel(persisted)
+  }, [headerProvider, headerModel, headerThinkingLevels, applyThinkingLevel])
+
   // Push thinkingLevel to the gateway as a sticky session override
   // (per OpenClaw control-ui docs: model + thinking pickers patch via
   // sessions.patch and persist for every subsequent turn). 'default'
@@ -2767,7 +2791,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, onOpen
     // reasoning-capable model is folded to the local model's `off`) and returns
     // null while the provider is still unknown (catalog loading) so we hold the
     // push rather than sending a speculative value the gateway would reject.
-    const wireLevel = resolveWireThinkingLevel(headerProvider, thinkingLevel, headerModel, headerThinkingLevels)
+    const wireLevel = resolveWireThinkingLevel(headerProvider, thinkingLevelRef.current, headerModel, headerThinkingLevels)
     if (wireLevel === null) return
     // Reconcile legacy Pro session pins even when the device default is
     // already Flash. The gateway owns this write and preserves the transcript.
@@ -2855,22 +2879,6 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, onOpen
     })
   // `sessionEpoch` is bumped by switchSession so a new tab's session gets the level too.
   }, [status, headerProvider, headerModel, headerThinkingLevels, isClawboxAiChat, chatModelState?.needsFlashModelMigration, thinkingLevel, adapter, caps, sessionEpoch, applyThinkingLevel, tr])
-
-  // Snap thinkingLevel to the active provider's persisted choice (or its
-  // default) whenever the active provider changes. Without this the
-  // global state would carry e.g. an OpenAI `xhigh` choice over to a
-  // DeepSeek session that doesnt support xhigh, and `effectiveThinkingLevel`
-  // would silently fall back to the provider default while the actual
-  // state still said xhigh — confusing and racey when the user then
-  // tries to change levels.
-  //
-  // A persisted user choice is per provider and still wins.
-  useEffect(() => {
-    if (!headerProvider) return
-    const cfg = getProviderReasoningConfig(headerProvider, headerModel, headerThinkingLevels)
-    const persisted = readPersistedThinkingLevel(headerProvider, cfg)
-    if (thinkingLevelRef.current !== persisted) applyThinkingLevel(persisted)
-  }, [headerProvider, headerModel, headerThinkingLevels, applyThinkingLevel])
 
   const handleThinkingLevelChange = useCallback((next: string) => {
     const cfg = getProviderReasoningConfig(headerProvider, headerModel, headerThinkingLevels)

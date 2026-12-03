@@ -233,8 +233,8 @@ board*. No board is lab capacity, not a verdict on the commit; re-run the job
 to test it. It never held a board, so there is nothing to recycle. How many clean boards the lab returns an hour:
 [Throughput and waiting](#throughput-and-waiting).
 
-The wait comes out of the suite's 40 minutes, never out of the room the
-`always()` steps keep at the end: the suite's cap is 40 minutes less every
+The wait comes out of the suite's 60 minutes, never out of the room the
+`always()` steps keep at the end: the suite's cap is 60 minutes less every
 started minute spent waiting, and never less than 20.
 
 ## What runs where
@@ -293,7 +293,7 @@ and **PR comment** reports it.
    [superseded](#superseded-by-a-newer-push) — the job passes without testing,
    the newer push has its own run. A board on any other commit fails the job
    before a single test runs.
-5. **Run the suite** (≤ 40 min, less any time spent waiting for a board, never
+5. **Run the suite** (≤ 60 min, less any time spent waiting for a board, never
    less than 20; not on a superseded run): `scripts/nano-tests/run.sh <serial>`
    with `NANO_TESTS_SELECT` from `plan`.
 6. **Redact** `results/` and upload it as the artifact
@@ -393,13 +393,13 @@ reflash service, and the broker would refuse to release it for `ci`. A board
 the fallback released carries no clean marker, so `nano-ci reserve` does not
 hand it to a run again until it has been reflashed.
 
-The budget: the job has 90 minutes; the steps before the recycle are capped at
-20 (waiting for a board) + 20 + 10 + 40, but the suite's cap shrinks by the
-wait, so they never take more than about 70. The recycle takes seconds — the
-reflash runs on the lab host after the job, not inside it — so the job no
-longer keeps room for a ~40-minute cleanup, and the rest of the 90 is headroom
-for the upload, the summary, the recycle and the fallback release. A normal run
-spends about 25 minutes. Each test also has its own deadline (below), so one
+The budget: the job has 155 minutes, the sum of every step's cap. Before the
+recycle: 3 (resolve the branch) + 11 (checkout) + 2 (resolve the commit) + 45
+(rebuild) + 10 (health) + 3 (verify) + 60 (suite) = 134, and the suite's cap
+shrinks by any wait for a board. After it, the `always()` steps: 2 (redact) + 5
+(upload) + 2 (summary) + 5 (recycle) + 5 (fallback release) = 19, so 153 at the
+very worst. The reflash runs on the lab host after the job, not inside it. A
+normal run spends about 60 minutes. Each test also has its own deadline (below), so one
 stuck test cannot eat the suite's.
 
 ### Throughput and waiting
@@ -510,7 +510,7 @@ Notes on what the brief asked for and what the box actually offers:
   holds a dozen real model turns. It runs only
   with `NANO_TESTS_LONG=1`: on a pull request labelled `nano-long` (add the
   label, then push or re-run the job — labelling alone starts no run) or a
-  dispatch with `long` ticked; the job's limit is then 280 min. Otherwise it
+  dispatch with `long` ticked; the job's limit is then 285 min. Otherwise it
   is reported as a skip.
 - **The ClawBox edition.** The suite assumes the OpenClaw edition every lab
   board runs; on a Hermes-only board the gateway tests fail rather than skip.
@@ -619,7 +619,7 @@ part of this suite: it is `scripts/nano-stress/run.sh`, run by hand
    ```
 
    `# timeout: NNN` (seconds, within the first 20 lines) is the deadline; the
-   default is 600. Keep the suite inside the job's 40-minute cap. In the same
+   default is 600. Keep the suite inside the job's 60-minute cap. In the same
    first 20 lines: `# covers: GLOB …` for the source areas it exercises (a
    PR touching them runs it — see
    [Which tests a run picks](#which-tests-a-run-picks); without one it runs on

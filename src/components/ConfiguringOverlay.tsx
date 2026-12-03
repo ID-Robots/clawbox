@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import AIProviderIcon from "./AIProviderIcon";
+import { useBackgroundTask } from "./BackgroundTaskProgress";
 
 /**
  * The "setting up <provider>" overlay the AI-provider step shows while a
@@ -49,6 +50,13 @@ export const HERMES_CONFIGURING_STEP_KEYS = [
   "ai.almostReady",
 ] as const;
 
+/**
+ * The row each step of a provider sign-in task (src/lib/provider-auth-tasks.ts)
+ * stands for: the save is the config update, then the restart, then the
+ * connection check ("Warming up"). The last row stays the panel's DONE.
+ */
+const SIGN_IN_STEP_ROWS: Record<string, number> = { save: 1, restart: 2, verify: 3 };
+
 export function ConfiguringOverlay({
   provider,
   providerName,
@@ -57,6 +65,7 @@ export function ConfiguringOverlay({
   detail,
   progressPercent,
   completed, onCancel, cancelLabel,
+  taskId,
   t,
 }: {
   provider: string;
@@ -70,9 +79,24 @@ export function ConfiguringOverlay({
   /** A way out while the connect is still running; omitted once it is done. */
   onCancel?: () => void;
   cancelLabel?: string;
+  /**
+   * The box's sign-in task doing this save, when one is: the rows then never
+   * pass its real step. `""` for a save asked for as a task whose id the box
+   * has not answered yet — the rows hold at the first row until it does.
+   */
+  taskId?: string | null;
   t: (key: string, params?: Record<string, string | number>) => string;
 }) {
   const [dots, setDots] = useState("");
+
+  // The panels light rows by timer. Over a sign-in task that reads as progress
+  // the box never made: "Restarting gateway" done and "Warming up" running
+  // while the task was still saving, and then failed there. So a task's rows
+  // stop at the step it has reached — and at the first row until it has
+  // reached one (not named or read yet, or queued).
+  const task = useBackgroundTask(taskId || null);
+  const reached = task?.steps.filter((step) => step.state !== "pending").at(-1)?.id;
+  const shownPhase = typeof taskId === "string" ? Math.min(phase, SIGN_IN_STEP_ROWS[reached ?? ""] ?? 0) : phase;
 
   const overlayRef = useRef<HTMLDivElement>(null);
 
@@ -133,9 +157,9 @@ export function ConfiguringOverlay({
       {/* Progress steps */}
       <ul className="w-full max-w-[280px] space-y-2 list-none">
         {steps.map((step, i) => {
-          const stepDone = completed || i < phase;
-          const stepNow = !completed && i === phase;
-          const reached = completed || i <= phase;
+          const stepDone = completed || i < shownPhase;
+          const stepNow = !completed && i === shownPhase;
+          const reached = completed || i <= shownPhase;
           return (
             <li
               key={i}
@@ -195,7 +219,7 @@ export function ConfiguringOverlay({
       {/* Local providers (llama.cpp / Ollama) compile and download multi-GB
          models — can take 10-15 min on Jetson. Cloud providers finish in
          seconds, so they get the shorter generic copy. */}
-      {!completed && phase >= 1 && (
+      {!completed && shownPhase >= 1 && (
         <p className="text-[length:var(--t-2)] leading-[1.5] text-[var(--text-muted)] text-center aimodels-fade-in">
           {provider === "llamacpp" || provider === "ollama"
             ? t("ai.pleaseDontCloseLocal")

@@ -58,7 +58,7 @@ import { readGatewayProviderAuth } from "@/lib/openclaw-auth-store";
 import { logoutOpenclawAuthProfiles } from "@/lib/openclaw-auth-ops";
 import { spawn, type ChildProcess } from "child_process";
 import { readdirSync, readFileSync } from "fs";
-import { findOpenclawBin } from "@/lib/openclaw-config";
+import { findOpenclawBin, openclawSkillsAgentArgs } from "@/lib/openclaw-config";
 import {
   MAINTENANCE_RETRY_PAUSE_MS,
   MAINTENANCE_RETRY_WINDOW_MS,
@@ -340,16 +340,18 @@ export const xaiLoginSpawn = {
 };
 
 /** The exact argv `openclaw` gets, exported so the tests and the report name one command. */
-export function xaiLoginArgs(): string[] {
+export function xaiLoginArgs(agentId?: string): string[] {
   // OpenClaw 2026.11.3 hands this login to the running gateway, whose login
   // API refuses `--profile-id`, `--force` and `--set-default` "before starting
   // sign-in" (docs/cli/models.md): the gateway names the profile itself, and
   // what `--force` did — drop the existing xAI profiles first, which switching
   // from an API key needs — is `startXaiLogin`'s logout before the spawn.
+  // `--agent` only when several agents are configured (see `startXaiLogin`).
   return [
     "models", "auth", "login",
     "--provider", "xai",
     "--method", "oauth",
+    ...(agentId ? ["--agent", agentId] : []),
   ];
 }
 
@@ -481,12 +483,16 @@ export async function startXaiLogin(opts: {
   // A cancel or a newer start during the awaits below moves this on: nothing
   // is spawned for a login nobody is waiting for any more.
   const generation = attempts;
+  // The agent the logout and the login act for, named only when several are
+  // configured (the core refuses both without one then), the same one as the
+  // configure route's save; one agent or none names nothing, as before.
+  const [, agentId] = await openclawSkillsAgentArgs();
   if (opts.replaceExisting) {
     // Only when the store already holds an xAI profile (or could not say):
     // the old profiles out first, through the gateway's models.authLogout.
     try {
       const held = await readXaiStoredProfiles();
-      await logoutOpenclawAuthProfiles("xai", (held ?? []).map((row) => row.id));
+      await logoutOpenclawAuthProfiles("xai", (held ?? []).map((row) => row.id), agentId);
     } catch (err) {
       console.warn("[xai-login] could not take the stored xAI profiles out before the sign-in:", err instanceof Error ? err.message : err);
     }
@@ -495,7 +501,7 @@ export async function startXaiLogin(opts: {
     return { status: "failed", detail: "The sign-in was cancelled, or replaced by another one, before it started." };
   }
   // One launch, used again when the core refused the start for maintenance.
-  const launch = (): ChildProcess => xaiLoginSpawn.spawn(findOpenclawBin(), xaiLoginArgs());
+  const launch = (): ChildProcess => xaiLoginSpawn.spawn(findOpenclawBin(), xaiLoginArgs(agentId));
   let child: ChildProcess;
   try {
     child = launch();
