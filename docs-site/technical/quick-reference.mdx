@@ -11,7 +11,7 @@ Everything load-bearing about a ClawBox on one page. Facts only — explanations
 | Fact | Value |
 |---|---|
 | Product | ClawBox — AI appliance OS on NVIDIA Jetson (Ubuntu 22.04 aarch64) |
-| Edition | `openclaw` \| `hermes` \| `dual`, from the root-owned `/etc/clawbox/edition.env`. Print it with `bun run /home/clawbox/clawbox/mcp/clawbox-cli.ts edition`. Changed only by the `harness_swap` root step behind **Settings → Harness** ([switching](/editions/switching)) — never by an update |
+| Edition | `openclaw` \| `hermes` \| `dual`, from the root-owned `/etc/clawbox/edition.env`. Print it with `bun run /home/clawbox/clawbox/mcp/clawbox-cli.ts edition`. Changed only by the setup wizard's assistant choice (`edition_select`) and the `harness_swap` root step behind **Settings → Harness** ([switching](/editions/switching)) — never by an update |
 | Repo | `github.com/ID-Robots/clawbox` · releases = `vX.Y.Z` tags on `main` · integration branch `beta` |
 | System user | `clawbox` (uid 1000) · one password for SSH **and** browser login |
 | Web UI | `http://<box-ip>` (port 80) · `http://clawbox.local` when mDNS works |
