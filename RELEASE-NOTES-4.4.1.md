@@ -254,8 +254,8 @@ agents, Settings → Voice and ClawBox Vault get fixes.
   newer format 2026.11.12 uses. Your data is preserved. The move is one-way:
   after the update an older OpenClaw core cannot open the data any more, so the
   box cannot go back to 4.4.0 or an earlier release afterwards. A box updating
-  from 4.3 moves straight from 2026.10.9 to 2026.11.12, and an older release
-  from the OpenClaw it runs.
+  from 4.3 moves straight from 2026.10.9 to 2026.11.12. A box on an older
+  release moves straight to 2026.11.12 from the OpenClaw version it runs.
 - A box updating from 4.3 or earlier also makes the changes listed under
   Before you update in RELEASE-NOTES-4.4.0.md.
 
