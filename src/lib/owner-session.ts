@@ -38,8 +38,12 @@ const NO_USERS: ReadonlyMap<string, string> = new Map();
 
 const SESSION_COOKIE_RE = /(?:^|;\s*)clawbox_session=([^;]+)/;
 
-/** The verified claims of the request's session cookie, or null. Never throws. */
-export async function cookieClaims(request: Request): Promise<Record<string, unknown> | null> {
+/**
+ * The verified claims of the request's session cookie, or null. Never throws.
+ * `sessionGen`: the generation to check it against, when the caller has read
+ * it already and signs something with it.
+ */
+export async function cookieClaims(request: Request, sessionGen?: number): Promise<Record<string, unknown> | null> {
   const match = SESSION_COOKIE_RE.exec(request.headers.get("cookie") ?? "");
   if (!match) return null;
 
@@ -55,7 +59,7 @@ export async function cookieClaims(request: Request): Promise<Record<string, unk
     if (!secret) return null;
     // The generation check is what makes "change the password" revoke a
     // stolen cookie here too, exactly as it does in middleware.
-    return readSessionClaims(cookie, secret, await getSessionGeneration());
+    return readSessionClaims(cookie, secret, sessionGen ?? (await getSessionGeneration()));
   } catch {
     return null;
   }

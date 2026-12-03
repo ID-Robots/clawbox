@@ -12,10 +12,12 @@ import {
   isNextRouterPreflight,
   isNextRouterRequest,
   isAppRewritableType,
+  isFlightType,
   mergeExposedHeaders,
   resolveAppProxyTarget,
   rewriteAppBase,
   rewriteAppBaseStream,
+  rewriteFlightStream,
   type AppProxyResolution,
 } from "@/lib/app-proxy";
 import { appStartFailureHtml, appStartFailureText, readAppStartFailure } from "@/lib/app-start-failure";
@@ -124,9 +126,13 @@ async function validAppToken(token: string, id: string): Promise<boolean> {
  */
 async function sendToTokenedWindow(request: NextRequest, id: string, rest: string): Promise<Response | null> {
   if (!ownerWindow(request) || !(await personSession(request))) return null;
-  const claims = await cookieClaims(request);
+  // One read of the generation, for the cookie's check and the token's
+  // claim: a password change between two reads would sign a token for the
+  // new generation from a cookie only the old one accepted.
+  const sessionGen = await getSessionGeneration();
+  const claims = await cookieClaims(request, sessionGen);
   if (!claims) return null;
-  const token = mintAppToken({ secret: await getSessionSigningSecret(), appId: id, sessionGen: await getSessionGeneration(), claims });
+  const token = mintAppToken({ secret: await getSessionSigningSecret(), appId: id, sessionGen, claims });
   return new NextResponse(null, {
     status: 302,
     headers: {
@@ -257,7 +263,7 @@ async function proxy(request: NextRequest, params: Promise<{ id: string; path?: 
     // total off a download's progress bar for nothing.
     if (bodyWasDecoded && (key === "content-encoding" || key === "content-length")) return;
     if (rewrite && key === "content-length") return;
-    out.append(key, token !== null ? rewriteAppBase(value, id, token) : value);
+    out.append(key, token !== null ? rewriteAppBase(value, id, token, forwardedHost) : value);
   });
   // The containment (see app-proxy.ts): an opaque origin for EVERY response
   // — a document whatever its declared type says, and it costs an asset
@@ -288,7 +294,8 @@ async function proxy(request: NextRequest, params: Promise<{ id: string; path?: 
   else if (routerFetch && allowOrigin) {
     out.set("access-control-expose-headers", exposeAllHeaders(out.get("access-control-expose-headers")));
   }
-  const body = method === "HEAD" || !upstream.body ? null : rewrite && token !== null ? rewriteAppBaseStream(upstream.body, id, token) : upstream.body;
+  const rewriteStream = isFlightType(upstream.headers.get("content-type")) ? rewriteFlightStream : rewriteAppBaseStream;
+  const body = method === "HEAD" || !upstream.body ? null : rewrite && token !== null ? rewriteStream(upstream.body, id, token, forwardedHost) : upstream.body;
   return new NextResponse(body, { status: upstream.status, statusText: upstream.statusText, headers: out });
 }
 

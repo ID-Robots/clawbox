@@ -255,7 +255,8 @@ export function appUpstreamOrigin(requestOrigin: string | null, headers: Headers
 // themselves; an app built for its base path also writes `/apps/<id>/…`
 // absolutely (Next.js `basePath`, Vite `base`), and the proxy rewrites those
 // references in the app's code — HTML, scripts, styles, SVG, the RSC payload
-// — and its headers (`Location`, `Link`). Never in its API's data (JSON,
+// — and its headers (`Location`, `Link`): a path, or a URL on the box's own
+// host, never one inside another site's URL. Never in its API's data (JSON,
 // plain text, an event stream): a path the client saved back would keep a
 // token that runs out. The app never sees the token: the proxy strips it on
 // the way in.
@@ -279,46 +280,177 @@ export function isAppRewritableType(contentType: string | null): boolean {
   return APP_REWRITABLE_TYPES.has((contentType ?? "").split(";")[0].trim().toLowerCase());
 }
 
-/** `/apps/<id>` as a whole path segment, not already followed by a token. */
-function appBasePattern(appId: string): RegExp {
-  return new RegExp(`/apps/${appId}(?![\\w.-]|/~s/)`, "g");
+/** The RSC payload: rewritten row by row (rewriteFlightStream), never as plain text. */
+export function isFlightType(contentType: string | null): boolean {
+  return (contentType ?? "").split(";")[0].trim().toLowerCase() === "text/x-component";
 }
 
-/** Every `/apps/<id>` reference in `text` → `/apps/<id>/~s/<token>`. */
-export function rewriteAppBase(text: string, appId: string, token: string): string {
-  const to = `/apps/${appId}/~s/${token}`;
-  return text.replace(appBasePattern(appId), () => to);
+/**
+ * Whose a reference is, read back from it to the nearest quote, `(` (CSS
+ * `url(`), `<` (a `Link` header) or white space, or to the start of the text
+ * (a `Location` header) — but no further than this: a reference with none
+ * of them this close before it is left alone.
+ */
+const URL_SCAN = 2048;
+const URL_OPENERS = new Set(['"', "'", "`", "(", "<", " ", "\t", "\n", "\r", "\f"]);
+/**
+ * A scheme, or a `//` that does not sit inside a path (browsers read `\` as
+ * `/`): the text before the reference is a URL of its own, not a path.
+ */
+const ABSOLUTE_LEAD = /[a-z][a-z0-9+.-]*:|(?:^|[^\w.~%@/\\-])[/\\]{2}/i;
+/** `[scheme:]//<host>` right before the reference: an absolute URL whose path is the app's. */
+const ORIGIN_LEAD = /^(?:[a-z][a-z0-9+.-]*:)?[/\\]{2}([^/\\?#@]+)$/i;
+
+/**
+ * Is the reference at `at` the box's own: a path, or an absolute URL on the
+ * box's host (`host`, the one the browser addressed)? Never one inside
+ * another site's URL — its path or a query handing the path on — which would
+ * give that site the token.
+ */
+function boxReference(text: string, at: number, host: string): boolean {
+  let start = at;
+  while (start > 0 && at - start < URL_SCAN && !URL_OPENERS.has(text[start - 1])) start--;
+  if (at - start >= URL_SCAN) return false;
+  const lead = text.slice(start, at);
+  if (!ABSOLUTE_LEAD.test(`${lead}/`)) return true;
+  const origin = ORIGIN_LEAD.exec(lead);
+  return origin !== null && host !== "" && origin[1].toLowerCase() === host.toLowerCase();
 }
+
+/**
+ * `text` from `from` on (what comes before is there for boxReference to read
+ * back into) with each of the box's own `/apps/<id>` references — a whole
+ * path segment, not already under a token — made `/apps/<id>/~s/<token>`.
+ * Unless `final`, it stops at the first reference it cannot decide yet:
+ * one whose next characters have not all arrived, or the start of one at the
+ * very end. Each reference is decided on all the text there is, so the part
+ * returned never cuts the look-ahead of one in it.
+ */
+function rewriteRefs(text: string, from: number, appId: string, token: string, host: string, final: boolean): { out: string; end: number } {
+  const ref = `/apps/${appId}`;
+  const to = `${ref}/~s/${token}`;
+  let out = "";
+  let last = from;
+  let at = text.indexOf(ref, from);
+  while (at !== -1) {
+    const next = text.slice(at + ref.length, at + ref.length + 4);
+    // Another name (`/apps/notes2`) or a file (`/apps/notes.json`), not the app's base.
+    const elsewhere = /^[\w.-]/.test(next);
+    // Whether a token follows (`/~s/`) is not known yet.
+    if (!elsewhere && !final && next.length < 4 && "/~s/".startsWith(next)) return { out: out + text.slice(last, at), end: at };
+    if (elsewhere || next === "/~s/" || !boxReference(text, at, host)) {
+      at = text.indexOf(ref, at + 1);
+      continue;
+    }
+    out += text.slice(last, at) + to;
+    last = at + ref.length;
+    at = text.indexOf(ref, last);
+  }
+  let end = text.length;
+  if (!final) {
+    for (let j = Math.max(last, text.length - ref.length + 1); j < text.length; j++) {
+      if (ref.startsWith(text.slice(j))) { end = j; break; }
+    }
+  }
+  return { out: out + text.slice(last, end), end };
+}
+
+/** Every one of the box's own `/apps/<id>` references in `text` → `/apps/<id>/~s/<token>`. */
+export function rewriteAppBase(text: string, appId: string, token: string, host = ""): string {
+  return rewriteRefs(text, 0, appId, token, host, true).out;
+}
+
+const latin1 = (chunk: Uint8Array) => Buffer.from(chunk.buffer, chunk.byteOffset, chunk.byteLength).toString("latin1");
+const latin1Bytes = (text: string) => new Uint8Array(Buffer.from(text, "latin1"));
 
 /**
  * rewriteAppBase over a streamed body, chunk by chunk, so a streamed page
  * keeps streaming. On the bytes, whatever the body's encoding: read as
  * latin1 every byte is one character and back again, and the reference is
- * ASCII, which no multi-byte UTF-8 sequence contains. Only a tail that may be
- * the start of a reference — or a reference whose next characters have not
- * arrived — is held back for the next chunk.
+ * ASCII, which no multi-byte UTF-8 sequence contains. Only the tail from the
+ * first reference that cannot be decided yet is held back for the next
+ * chunk — never more than one reference and its look-ahead — and the text
+ * already passed on is kept, as it came, for the look back.
  */
-export function rewriteAppBaseStream(body: ReadableStream<Uint8Array>, appId: string, token: string): ReadableStream<Uint8Array> {
-  const from = `/apps/${appId}`;
-  const span = from.length + "/~s/".length;
+export function rewriteAppBaseStream(body: ReadableStream<Uint8Array>, appId: string, token: string, host = ""): ReadableStream<Uint8Array> {
+  let seen = "";
   let carry = "";
+  const step = (chunk: string, final: boolean): string => {
+    const text = seen + carry + chunk;
+    const { out, end } = rewriteRefs(text, seen.length, appId, token, host, final);
+    carry = text.slice(end);
+    seen = text.slice(Math.max(0, end - URL_SCAN), end);
+    return out;
+  };
   return body.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
     transform(chunk, controller) {
-      const text = carry + Buffer.from(chunk.buffer, chunk.byteOffset, chunk.byteLength).toString("latin1");
-      let hold = text.length;
-      for (let j = Math.max(0, text.length - from.length + 1); j < text.length; j++) {
-        if (from.startsWith(text.slice(j))) { hold = j; break; }
-      }
-      while (hold > 0) {
-        const at = text.lastIndexOf(from, hold - 1);
-        if (at === -1 || at + span <= hold) break;
-        hold = at;
-      }
-      carry = text.slice(hold);
-      if (hold > 0) controller.enqueue(new Uint8Array(Buffer.from(rewriteAppBase(text.slice(0, hold), appId, token), "latin1")));
+      const out = step(latin1(chunk), false);
+      if (out) controller.enqueue(latin1Bytes(out));
     },
     flush(controller) {
-      if (carry) controller.enqueue(new Uint8Array(Buffer.from(rewriteAppBase(carry, appId, token), "latin1")));
+      const out = step("", true);
+      if (out) controller.enqueue(latin1Bytes(out));
+    },
+  }));
+}
+
+/**
+ * The tags of the Flight rows whose payload is counted, not ended by a
+ * newline — `<id>:<tag><hex byte length>,<payload>` — as React's client
+ * reads them: `T` a long string, the rest binary (typed arrays, a byte
+ * stream).
+ */
+const FLIGHT_COUNTED_TAGS = new Set("TAOobUSsLlGgMmV");
+
+/**
+ * rewriteAppBase over an RSC payload (`text/x-component`), row by row. A row
+ * that runs to its newline is rewritten whole; a long string (`T`) is
+ * rewritten and its length made the new one — React's client reads exactly
+ * the bytes a row declares, so a token added to a string its length did not
+ * count would misread every row after it; a binary row passes as it came.
+ * Each row is passed on once it is complete.
+ */
+export function rewriteFlightStream(body: ReadableStream<Uint8Array>, appId: string, token: string, host = ""): ReadableStream<Uint8Array> {
+  let rest = "";
+  return body.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
+    transform(chunk, controller) {
+      const text = rest + latin1(chunk);
+      let out = "";
+      let i = 0;
+      for (;;) {
+        const colon = text.indexOf(":", i);
+        if (colon === -1 || colon + 1 >= text.length) break;
+        const tag = text[colon + 1];
+        let end: number;
+        if (FLIGHT_COUNTED_TAGS.has(tag)) {
+          const comma = text.indexOf(",", colon + 2);
+          if (comma === -1) break;
+          // The length the way React's client reads it.
+          let size = 0;
+          for (let k = colon + 2; k < comma; k++) {
+            const c = text.charCodeAt(k);
+            size = (size << 4) | (c > 96 ? c - 87 : c - 48);
+          }
+          end = comma + 1 + Math.max(0, size);
+          if (end > text.length) break;
+          if (tag === "T") {
+            const string = rewriteAppBase(text.slice(comma + 1, end), appId, token, host);
+            out += `${text.slice(i, colon + 2)}${string.length.toString(16)},${string}`;
+          } else {
+            out += text.slice(i, end);
+          }
+        } else {
+          end = text.indexOf("\n", colon + 1) + 1;
+          if (end === 0) break;
+          out += rewriteAppBase(text.slice(i, end), appId, token, host);
+        }
+        i = end;
+      }
+      rest = text.slice(i);
+      if (out) controller.enqueue(latin1Bytes(out));
+    },
+    flush(controller) {
+      if (rest) controller.enqueue(latin1Bytes(rest));
     },
   }));
 }

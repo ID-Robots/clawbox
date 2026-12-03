@@ -25,6 +25,21 @@ vi.mock("@/lib/owner-session", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/owner-session")>()),
   hasOwnerSession: async () => ownerSession.value,
 }));
+// The session generation, read by read, when a test scripts one (a password
+// change in the middle of a request); and the generation every cookie was
+// checked against.
+const generation = vi.hoisted(() => ({ reads: [] as number[], checked: [] as (number | undefined)[] }));
+vi.mock("@/lib/auth", async (importOriginal) => {
+  const real = await importOriginal<typeof import("@/lib/auth")>();
+  return {
+    ...real,
+    getSessionGeneration: async () => (generation.reads.length > 1 ? generation.reads.shift()! : generation.reads.length === 1 ? generation.reads[0] : real.getSessionGeneration()),
+    readSessionClaims: (cookie: string, secret: string, gen?: number) => {
+      generation.checked.push(gen);
+      return real.readSessionClaims(cookie, secret, gen);
+    },
+  };
+});
 
 let routes: typeof import("@/app/apps/[id]/[[...path]]/route");
 let server: http.Server;
@@ -56,6 +71,8 @@ function ctx(id: string, rest: string[] = []) {
 beforeEach(async () => {
   restore = saveEnv("HOME", "CLAWBOX_ROOT");
   ownerSession.value = true;
+  generation.reads = [];
+  generation.checked = [];
   base = fs.mkdtempSync(path.join(os.tmpdir(), "app-proxy-route-"));
   root = path.join(base, "clawbox");
   fs.mkdirSync(path.join(root, "data"), { recursive: true });
@@ -521,6 +538,47 @@ describe("the window's token (scripts/app-proxy-token.js)", () => {
     const forged = await routes.GET(req(`/apps/notes/~s/${token.slice(0, -2)}xx/page`), ctx("notes"));
     expect(seen.at(-1)!.url).toBe("/apps/notes/page");
     expect(await forged.text()).not.toContain("~s");
+  });
+
+  it("signs the token in the generation its cookie was checked in, so a password change mid-request still revokes it", async () => {
+    meta("notes");
+    // The password changes right after the cookie's checks: every read after the first two says 1.
+    generation.reads = [0, 0, 1];
+    const { token } = await tokenedWindow("notes");
+    const claims = JSON.parse(Buffer.from(token.split(".")[0], "base64url").toString("utf8"));
+    expect(generation.checked.length).toBeGreaterThan(0);
+    expect(claims.gen).toBe(generation.checked.at(-1));
+    const { verifyAppToken } = await import("../../../../scripts/app-proxy-token.js");
+    expect(verifyAppToken(token, { secret: SECRET, appId: "notes", sessionGen: 1, owner: "nobody-else", users: new Map() })).toBeNull();
+  });
+
+  it("keeps another site's URLs as they are: the token goes to the box alone", async () => {
+    meta("notes");
+    const { token } = await tokenedWindow("notes");
+    const tokened = `/apps/notes/~s/${token}`;
+    handler = (r, res) => {
+      if (r.url === "/apps/notes/away") { res.writeHead(302, { location: "https://auth.example/apps/notes/callback" }); res.end(); return; }
+      res.writeHead(200, { "content-type": "text/html; charset=utf-8", link: "<https://cdn.example/apps/notes/a.css>; rel=preload" });
+      res.end('<img src="https://cdn.example/apps/notes/icon.svg"><a href="https://auth.example/login?next=/apps/notes/cb">in</a><img src="/apps/notes/own.png">');
+    };
+    const page = await routes.GET(req(`${tokened}/`, { headers: { accept: "text/html" } }), ctx("notes"));
+    expect(page.headers.get("link")).toBe("<https://cdn.example/apps/notes/a.css>; rel=preload");
+    expect(await page.text()).toBe(`<img src="https://cdn.example/apps/notes/icon.svg"><a href="https://auth.example/login?next=/apps/notes/cb">in</a><img src="${tokened}/own.png">`);
+    const away = await routes.GET(req(`${tokened}/away`), ctx("notes"));
+    expect(away.headers.get("location")).toBe("https://auth.example/apps/notes/callback");
+  });
+
+  it("keeps an RSC payload's counted rows readable: a long string's declared length is its rewritten one", async () => {
+    meta("notes");
+    const { token } = await tokenedWindow("notes");
+    const tokened = `/apps/notes/~s/${token}`;
+    const long = `${"x".repeat(1100)}<img src="/apps/notes/a.png">`;
+    const flight = `0:["$","link",null,{"href":"/apps/notes/_next/a.css"}]\n1:T${Buffer.byteLength(long).toString(16)},${long}2:"$1"\n`;
+    handler = (_r, res) => { res.writeHead(200, { "content-type": "text/x-component" }); res.end(flight); };
+    // A row React reads by its declared length still ends where it says, and the row after it is read whole.
+    const rsc = await (await routes.GET(req(`${tokened}/books?_rsc=1`, { headers: { rsc: "1", origin: "null" } }), ctx("notes"))).text();
+    const rewritten = long.replace("/apps/notes/", `${tokened}/`);
+    expect(rsc).toBe(`0:["$","link",null,{"href":"${tokened}/_next/a.css"}]\n1:T${Buffer.byteLength(rewritten).toString(16)},${rewritten}2:"$1"\n`);
   });
 
   it("strips the token for an app served at its root too", async () => {

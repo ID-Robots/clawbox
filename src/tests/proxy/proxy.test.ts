@@ -1376,6 +1376,26 @@ describe("proxy", () => {
         expect(passes(stale)).toBe(false);
       });
 
+      it("answers an app fetch whose cookie is stale or forged, and that has no token, with the 401 — never the login page", async () => {
+        const mw = await load();
+        const expired = await ownerCookie(Math.floor(Date.now() / 1000) - 60);
+        for (const cookie of [expired, "clawbox_session=forged.0000"]) {
+          for (const [pathname, headers] of [["/apps/notes/api/items", { accept: "*/*" }], ["/apps/notes/assets/a.js", { accept: "*/*", origin: "null" }]] as const) {
+            const res = await mw(request(pathname, { headers: { ...headers, cookie } }));
+            expect(res.status, `${pathname} ${cookie}`).toBe(401);
+            expect(res.headers.get("location")).toBeNull();
+            expect(await res.json()).toMatchObject({ code: "app_auth_required" });
+          }
+        }
+      });
+
+      it("keeps the App Router's Next-Url on a request the owner's cookie lets in, as on the token", async () => {
+        const mw = await load();
+        const nav = await mw(request("/apps/notes/books/2?_rsc=sx22p", { headers: { rsc: "1", "next-router-state-tree": "%5B%5D", "next-url": "/books", cookie: await ownerCookie() } }));
+        expect(passes(nav)).toBe(true);
+        expect(nav.headers.get("x-middleware-request-x-clawbox-next-url")).toBe("/books");
+      });
+
       it("refuses a member of staff's token on an organisation box", async () => {
         const mw = await load();
         const sv = "0123456789abcdef";

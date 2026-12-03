@@ -697,9 +697,10 @@ export async function proxy(request: NextRequest) {
   // the proxy answers the signed-in document with a redirect to
   // `/apps/<id>/~s/<token>/…`, and everything the document asks for is under
   // that path. A request with a valid token for THIS app passes; one without
-  // goes to the session gate when it brings a cookie, and is refused when it
-  // brings neither — whoever sent it and from wherever, the tunnel and
-  // loopback included. A page the frame navigates to with a stale token is
+  // goes to the session gate when it brings a valid cookie, and is refused
+  // when it brings neither — whoever sent it and from wherever, the tunnel and
+  // loopback included; a fetch with a stale cookie gets that same 401, never
+  // the login page. A page the frame navigates to with a stale token is
   // reopened by the desktop, which carries the cookie (appWindowReopen, step 5).
   if (isAppProxyPath(request.nextUrl.pathname)) {
     const tokenPath = splitAppTokenPath(request.nextUrl.pathname);
@@ -727,7 +728,7 @@ export async function proxy(request: NextRequest) {
         if (who && !who.isOwner && readConfigCached().orgMode) return ownerOnly();
         if (who) return passToAppProxy(request);
       }
-      if (subRequest && !appCookie) {
+      if (subRequest && !(appCookie && (await verifySessionCookie(appCookie, currentSessionGeneration())))) {
         return NextResponse.json(
           { error: "Open this app from the ClawBox desktop.", code: "app_auth_required" },
           { status: 401, headers: { "cache-control": "no-store" } },
@@ -870,7 +871,8 @@ export async function proxy(request: NextRequest) {
         );
       }
     }
-    const res = NextResponse.next();
+    // An app request on the cookie keeps its Next-Url, as on the token (step 2b).
+    const res = isAppProxyPath(request.nextUrl.pathname) ? passToAppProxy(request) : NextResponse.next();
     if (updateInProgress && isSetupApiPath(pathname)) {
       res.headers.set(UPDATE_LOCK_HEADER, "1");
     }

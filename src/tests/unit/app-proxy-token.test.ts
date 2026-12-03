@@ -6,7 +6,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { APP_TOKEN_TTL_S, mintAppToken, splitAppTokenPath, verifyAppToken } from "../../../scripts/app-proxy-token.js";
-import { isAppRewritableType, rewriteAppBase, rewriteAppBaseStream } from "@/lib/app-proxy";
+import { isAppRewritableType, isFlightType, rewriteAppBase, rewriteAppBaseStream, rewriteFlightStream } from "@/lib/app-proxy";
 
 const SECRET = "unit-secret";
 const NOW = 1_800_000_000_000;
@@ -52,7 +52,7 @@ describe("the app token", () => {
   });
 });
 
-async function streamed(chunks: string[], appId: string, token: string): Promise<string> {
+async function streamed(chunks: string[], appId: string, token: string, host?: string, rewrite = rewriteAppBaseStream): Promise<string> {
   const encoder = new TextEncoder();
   const body = new ReadableStream<Uint8Array>({
     start(controller) {
@@ -60,7 +60,7 @@ async function streamed(chunks: string[], appId: string, token: string): Promise
       controller.close();
     },
   });
-  return new Response(rewriteAppBaseStream(body, appId, token)).text();
+  return new Response(rewrite(body, appId, token, host)).text();
 }
 
 describe("the window's rewrite", () => {
@@ -111,5 +111,90 @@ describe("the window's rewrite", () => {
     expect(new Uint8Array(await new Response(rewriteAppBaseStream(body, "notes", T)).arrayBuffer())).toEqual(
       Uint8Array.from([0x63, 0x61, 0x66, 0xe9, 0x20, ...new TextEncoder().encode(`/apps/notes/~s/${T}/x`), 0xff]),
     );
+  });
+
+  it("never puts the token into another site's URL: only a path, or a URL on the box's own host", async () => {
+    const HOST = "box.local";
+    const kept = [
+      '<img src="https://cdn.example/apps/notes/icon.svg">',
+      '<img src="https://cdn.example/x/apps/notes/icon.svg">',
+      '<img src="//cdn.example/apps/notes/icon.svg">',
+      '<a href="https://auth.example/login?next=/apps/notes/cb">',
+      '<img src="http://box.local.evil.example/apps/notes/a.png">',
+      '<img src="http://box.local@evil.example/apps/notes/a.png">',
+      '<img src="http://box.local:8080/apps/notes/a.png">',
+      '<img src="https:\\\\evil.example/apps/notes/a.png">',
+      '<img src="https:evil.example/apps/notes/a.png">',
+      ".a{background:url(https://cdn.example/apps/notes/bg.png)}",
+      "<https://cdn.example/apps/notes/a.css>; rel=preload",
+      "https://cdn.example/apps/notes/cb",
+      "<img src=//cdn.example/apps/notes/a.png>",
+      '"//apps/notes/x"',
+    ];
+    for (const text of kept) {
+      expect(rewriteAppBase(text, "notes", T, HOST), text).toBe(text);
+      // Whatever chunk the URL's start arrived in.
+      for (let i = 0; i <= text.length; i += 3) expect(await streamed([text.slice(0, i), text.slice(i)], "notes", T, HOST), `${text} @${i}`).toBe(text);
+    }
+    const own: [string, string][] = [
+      ['<a href="http://box.local/apps/notes/x">', `<a href="http://box.local/apps/notes/~s/${T}/x">`],
+      ['<a href="HTTPS://Box.Local/apps/notes">', `<a href="HTTPS://Box.Local/apps/notes/~s/${T}">`],
+      ['<a href="//box.local/apps/notes/x">', `<a href="//box.local/apps/notes/~s/${T}/x">`],
+      ['<a href="https://cdn.example/a.png" data-b="/apps/notes/b">', `<a href="https://cdn.example/a.png" data-b="/apps/notes/~s/${T}/b">`],
+      [".a{background:url(https://cdn.example/a.png),url(/apps/notes/b.png)}", `.a{background:url(https://cdn.example/a.png),url(/apps/notes/~s/${T}/b.png)}`],
+      ['<img srcset="/apps/notes/a.png 1x, /apps/notes/b.png 2x">', `<img srcset="/apps/notes/~s/${T}/a.png 1x, /apps/notes/~s/${T}/b.png 2x">`],
+      ['<img srcset="https://cdn.example/a.png 1x, /apps/notes/b.png 2x">', `<img srcset="https://cdn.example/a.png 1x, /apps/notes/~s/${T}/b.png 2x">`],
+      ["<a href=/apps/notes/x>", `<a href=/apps/notes/~s/${T}/x>`],
+      ['self.__next_f.push([1,"0:{\\"href\\":\\"/apps/notes/a.css\\"}"])', `self.__next_f.push([1,"0:{\\"href\\":\\"/apps/notes/~s/${T}/a.css\\"}"])`],
+      ["/apps/notes//apps/notes/", `/apps/notes/~s/${T}//apps/notes/~s/${T}/`],
+      ["/apps/notes/login", `/apps/notes/~s/${T}/login`],
+      ["</apps/notes/a.css>; rel=preload", `</apps/notes/~s/${T}/a.css>; rel=preload`],
+    ];
+    for (const [text, expected] of own) {
+      expect(rewriteAppBase(text, "notes", T, HOST), text).toBe(expected);
+      for (let i = 0; i <= text.length; i += 3) expect(await streamed([text.slice(0, i), text.slice(i)], "notes", T, HOST), `${text} @${i}`).toBe(expected);
+    }
+    // No host to compare with: no absolute URL is the box's.
+    expect(rewriteAppBase('<a href="http://box.local/apps/notes/x">', "notes", T)).toBe('<a href="http://box.local/apps/notes/x">');
+  });
+
+  it("passes adjacent references on as they come, holding back no more than the last one", async () => {
+    const encoder = new TextEncoder();
+    let push!: (s: string) => void;
+    const body = new ReadableStream<Uint8Array>({ start(c) { push = (s) => c.enqueue(encoder.encode(s)); } });
+    const reader = rewriteAppBaseStream(body, "notes", T).getReader();
+    const next = () => Promise.race([reader.read().then((r) => new TextDecoder().decode(r.value)), new Promise<string>((resolve) => setTimeout(() => resolve("(nothing yet)"), 500))]);
+    push("/apps/notes/");
+    for (let i = 0; i < 20; i++) {
+      push("/apps/notes/");
+      // The one before is decided (no token follows it) and goes out; only the newest waits for its next characters.
+      expect(await next(), `chunk ${i}`).toBe(`/apps/notes/~s/${T}/`);
+    }
+    void reader.cancel();
+  });
+
+  it("keeps an RSC payload readable: a long string's declared length is its rewritten one, binary rows as they came", async () => {
+    const long = `${"x".repeat(1024)}<a href="/apps/notes/b/2">é</a>`;
+    const bytes = (s: string) => Buffer.byteLength(s).toString(16);
+    const binary = "/apps/notes/x\n";
+    const rows = [
+      '0:["$","link",null,{"href":"/apps/notes/_next/a.css","precedence":"next"}]\n',
+      `1:T${bytes(long)},${long}`,
+      `2:o${bytes(binary)},${binary}`,
+      '3:["$","img",null,{"src":"https://cdn.example/apps/notes/a.png"}]\n',
+    ];
+    const rewrittenLong = long.replace("/apps/notes/", `/apps/notes/~s/${T}/`);
+    const expected = [
+      `0:["$","link",null,{"href":"/apps/notes/~s/${T}/_next/a.css","precedence":"next"}]\n`,
+      `1:T${bytes(rewrittenLong)},${rewrittenLong}`,
+      rows[2],
+      rows[3],
+    ].join("");
+    const payload = rows.join("");
+    for (let i = 0; i <= payload.length; i += 7) {
+      expect(await streamed([payload.slice(0, i), payload.slice(i)], "notes", T, "box.local", rewriteFlightStream), `split @${i}`).toBe(expected);
+    }
+    expect(isFlightType("text/x-component; charset=utf-8")).toBe(true);
+    expect(isFlightType("text/html")).toBe(false);
   });
 });
