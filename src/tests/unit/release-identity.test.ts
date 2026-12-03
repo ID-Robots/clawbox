@@ -37,8 +37,8 @@ vi.mock("@/lib/edition-source", async (importOriginal) => ({
 }));
 
 describe("the release the box ships", () => {
-  it("is 4.4.0", () => {
-    expect(PACKAGE_VERSION).toBe("4.4.0");
+  it("is 4.4.1", () => {
+    expect(PACKAGE_VERSION).toBe("4.4.1");
   });
 
   it("is the release line the What's new card announces", () => {
@@ -136,8 +136,11 @@ describe("the release-facing documents follow the release", () => {
   });
 
   it("the docs page the card links to leads with this release", () => {
-    const firstRelease = /^## (ClawBox .+)$/m.exec(read("docs-site/whats-new.mdx"))?.[1];
-    expect(firstRelease).toBe(`ClawBox ${WHATS_NEW_RELEASE}`);
+    // A patch release (4.4.1) leads with a section of its own, above its line's (4.4).
+    const releases = [...read("docs-site/whats-new.mdx").matchAll(/^## (ClawBox .+)$/gm)].map((m) => m[1]);
+    const isPatch = PACKAGE_VERSION !== `${WHATS_NEW_RELEASE}.0`;
+    expect(releases[0]).toBe(isPatch ? `ClawBox ${PACKAGE_VERSION}` : `ClawBox ${WHATS_NEW_RELEASE}`);
+    expect(releases).toContain(`ClawBox ${WHATS_NEW_RELEASE}`);
   });
 
   it("the previous release's notes still describe the previous release", () => {
@@ -173,7 +176,9 @@ describe("the release-facing documents follow the release", () => {
   });
 
   it("this release's notes name the release they follow", () => {
-    expect(read(`RELEASE-NOTES-${PACKAGE_VERSION}.md`)).toContain(`Previous release: v${PREVIOUS_RELEASE}.0, 6 November 2026.`);
+    // 4.4.1 follows 4.4.0 on the same line; 4.4.0 followed the previous line.
+    expect(read(`RELEASE-NOTES-${PACKAGE_VERSION}.md`)).toContain("Previous release: v4.4.0, 28 November 2026.");
+    expect(read("RELEASE-NOTES-4.4.0.md")).toContain(`Previous release: v${PREVIOUS_RELEASE}.0, 6 November 2026.`);
   });
 
   it("the newest release notes and the docs page name the pinned OpenClaw", () => {
