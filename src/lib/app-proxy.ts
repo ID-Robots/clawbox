@@ -339,14 +339,9 @@ type RewriteMode = { json?: boolean; html?: boolean; pushOpen?: boolean };
 const FLIGHT_PUSH = "self.__next_f.push(";
 /**
  * Is `at` inside the RSC rows a Next.js page inlines in its HTML
- * (`<script>self.__next_f.push([1,"…"])</script>`)? Those are left as the
- * app wrote them: a long string there is a `T` row React reads by its
- * declared byte length, and a token added inside it would misread every row
- * after it and break the page's hydration. The page's own markup — every
- * `<script src>`, `<link>` and `<img>` the browser loads — is rewritten as
- * before, and the chunks the client loads later take their base from the
- * address of the script that loaded them. (A Next.js client navigation's RSC
- * payload is rewritten row by row, rewriteFlightStream.)
+ * (`<script>self.__next_f.push([1,"…"])</script>`)? Those are not rewritten
+ * as text: a long string there is a `T` row React reads by its declared byte
+ * length, so rewriteInlineFlightStream rewrites them row by row instead.
  */
 function inFlightPush(text: string, at: number, pushOpen: boolean): boolean {
   const push = text.lastIndexOf(FLIGHT_PUSH, at);
@@ -451,10 +446,26 @@ const FLIGHT_COUNTED_TAGS = new Set("TAOobUSsLlGgMmV");
  * Each row is passed on once it is complete.
  */
 export function rewriteFlightStream(body: ReadableStream<Uint8Array>, appId: string, token: string, origin = ""): ReadableStream<Uint8Array> {
-  let rest = "";
+  const rows = flightRows(appId, token, origin);
   return body.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
     transform(chunk, controller) {
-      const text = rest + latin1(chunk);
+      const out = rows.take(latin1(chunk));
+      if (out) controller.enqueue(latin1Bytes(out));
+    },
+    flush(controller) {
+      const rest = rows.rest();
+      if (rest) controller.enqueue(latin1Bytes(rest));
+    },
+  }));
+}
+
+/** The row-by-row rewrite of a Flight stream (rewriteFlightStream), fed latin1 text as it comes: `take` answers the complete rows so far, `rest` what is left. */
+function flightRows(appId: string, token: string, origin: string): { take: (input: string) => string; rest: () => string } {
+  let rest = "";
+  return {
+    rest: () => rest,
+    take(input) {
+      const text = rest + input;
       let out = "";
       let i = 0;
       for (;;) {
@@ -487,10 +498,71 @@ export function rewriteFlightStream(body: ReadableStream<Uint8Array>, appId: str
         i = end;
       }
       rest = text.slice(i);
+      return out;
+    },
+  };
+}
+
+/** What Next.js escapes in a JSON string it puts in a `<script>` (its htmlEscapeJsonString). */
+const htmlEscapeJson = (json: string) => json.replace(/[&><\u2028\u2029]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
+
+/**
+ * The RSC rows a Next.js page inlines in its HTML, rewritten the way
+ * rewriteFlightStream rewrites a client navigation's: each
+ * `self.__next_f.push([1,"…"])` (text) or `([3,"…"])` (base64 bytes) is
+ * decoded, its rows go through the same row-by-row rewrite — one stream
+ * across the page, since a long string's declared length and its text often
+ * arrive in two pushes — and the result is written back the way Next.js
+ * writes it. A push may come out shorter, or empty, when a row runs on into
+ * the next one. Everything else in the page passes as it came (the page
+ * itself is rewritten by rewriteAppBaseStream, which leaves these alone).
+ */
+export function rewriteInlineFlightStream(body: ReadableStream<Uint8Array>, appId: string, token: string, origin = ""): ReadableStream<Uint8Array> {
+  const rows = flightRows(appId, token, origin);
+  let carry = "";
+  const push = (bytes: Buffer): string => {
+    const text = bytes.toString("utf8");
+    const json = Buffer.from(text, "utf8").equals(bytes) ? `[1,${htmlEscapeJson(JSON.stringify(text))}` : `[3,${JSON.stringify(bytes.toString("base64"))}`;
+    return Buffer.from(json, "utf8").toString("latin1");
+  };
+  return body.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
+    transform(chunk, controller) {
+      const text = carry + latin1(chunk);
+      let out = "";
+      let i = 0;
+      for (;;) {
+        const p = text.indexOf(FLIGHT_PUSH, i);
+        if (p === -1) {
+          let keep = text.length;
+          for (let j = Math.max(i, text.length - FLIGHT_PUSH.length + 1); j < text.length; j++) {
+            if (FLIGHT_PUSH.startsWith(text.slice(j))) { keep = j; break; }
+          }
+          out += text.slice(i, keep);
+          i = keep;
+          break;
+        }
+        const open = p + FLIGHT_PUSH.length;
+        if (text.length < open + 4) { out += text.slice(i, p); i = p; break; }
+        const kind = /^\[([13]),"/.exec(text.slice(open, open + 4));
+        if (!kind) { out += text.slice(i, open); i = open; continue; }
+        // The string's closing quote: the first one no backslash escapes.
+        let q = open + 4;
+        while (q < text.length && text[q] !== '"') q += text[q] === "\\" ? 2 : 1;
+        if (q >= text.length) { out += text.slice(i, p); i = p; break; }
+        const literal = Buffer.from(text.slice(open + 3, q + 1), "latin1").toString("utf8");
+        const value: string = JSON.parse(literal);
+        const bytes = kind[1] === "1" ? Buffer.from(value, "utf8") : Buffer.from(value, "base64");
+        out += text.slice(i, open) + push(Buffer.from(rows.take(bytes.toString("latin1")), "latin1"));
+        i = q + 1;
+      }
+      carry = text.slice(i);
       if (out) controller.enqueue(latin1Bytes(out));
     },
     flush(controller) {
-      if (rest) controller.enqueue(latin1Bytes(rest));
+      // A row the page never finished (never so from Next.js): handed on as it came, in a push of its own.
+      const rest = rows.rest();
+      const tail = carry + (rest ? `<script>${FLIGHT_PUSH}${push(Buffer.from(rest, "latin1"))}])</script>` : "");
+      if (tail) controller.enqueue(latin1Bytes(tail));
     },
   }));
 }

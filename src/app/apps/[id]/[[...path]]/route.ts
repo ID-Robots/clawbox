@@ -18,6 +18,7 @@ import {
   rewriteAppBase,
   rewriteAppBaseStream,
   rewriteFlightStream,
+  rewriteInlineFlightStream,
   type AppProxyResolution,
 } from "@/lib/app-proxy";
 import { appStartFailureHtml, appStartFailureText, readAppStartFailure } from "@/lib/app-start-failure";
@@ -300,7 +301,10 @@ async function proxy(request: NextRequest, params: Promise<{ id: string; path?: 
   }
   const contentType = upstream.headers.get("content-type");
   const page = /^\s*(text\/html|application\/xhtml\+xml)\s*(;|$)/i.test(contentType ?? "");
-  const rewritten = (b: ReadableStream<Uint8Array>, t: string) => isFlightType(contentType) ? rewriteFlightStream(b, id, t, boxOrigin) : rewriteAppBaseStream(b, id, t, boxOrigin, page);
+  const rewritten = (b: ReadableStream<Uint8Array>, t: string) =>
+    isFlightType(contentType) ? rewriteFlightStream(b, id, t, boxOrigin)
+      : page ? rewriteInlineFlightStream(rewriteAppBaseStream(b, id, t, boxOrigin, true), id, t, boxOrigin)
+        : rewriteAppBaseStream(b, id, t, boxOrigin);
   const body = method === "HEAD" || !upstream.body ? null : rewrite && token !== null ? rewritten(upstream.body, token) : upstream.body;
   return new NextResponse(body, { status: upstream.status, statusText: upstream.statusText, headers: out });
 }

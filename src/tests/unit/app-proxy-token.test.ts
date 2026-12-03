@@ -6,7 +6,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { APP_TOKEN_TTL_S, mintAppToken, splitAppTokenPath, verifyAppToken } from "../../../scripts/app-proxy-token.js";
-import { isAppRewritableType, isFlightType, rewriteAppBase, rewriteAppBaseStream, rewriteFlightStream } from "@/lib/app-proxy";
+import { isAppRewritableType, isFlightType, rewriteAppBase, rewriteAppBaseStream, rewriteFlightStream, rewriteInlineFlightStream } from "@/lib/app-proxy";
 
 const SECRET = "unit-secret";
 const NOW = 1_800_000_000_000;
@@ -186,13 +186,24 @@ describe("the window's rewrite", () => {
     expect(rewriteAppBase('<img src="//box.local/apps/notes/a.png">', "notes", T, "https://box.local")).toBe(`<img src="//box.local/apps/notes/~s/${T}/a.png">`);
   });
 
-  it("leaves the RSC rows a Next.js page inlines alone, and rewrites the page around them", async () => {
-    const long = `${"x".repeat(1100)}<a href=\\"/apps/notes/b\\">b</a>`;
-    const page = `<link rel="stylesheet" href="/apps/notes/a.css"><script>self.__next_f.push([1,"1:T${long.length.toString(16)},${long}"])</script><img src="/apps/notes/c.png"><script>self.__next_f.push([1,"2:[\\"$\\",\\"img\\",null,{\\"src\\":\\"/apps/notes/c.png\\"}]\\n"])</script>`;
-    const expected = page.replace('href="/apps/notes/a.css"', `href="/apps/notes/~s/${T}/a.css"`).replace('<img src="/apps/notes/c.png">', `<img src="/apps/notes/~s/${T}/c.png">`);
-    const html = (body: ReadableStream<Uint8Array>, appId: string, token: string, origin?: string) => rewriteAppBaseStream(body, appId, token, origin, true);
+  it("rewrites the RSC rows a Next.js page inlines row by row: a long string's declared length is its new one", async () => {
+    const long = `${"x".repeat(1100)}<a href="/apps/notes/b">é</a>`;
+    const rows = (s: string) => `1:T${Buffer.byteLength(s).toString(16)},${s}2:I["/apps/notes/_next/static/chunks/a.js"]\n`;
+    const escape = (json: string) => json.replace(/[&><\u2028\u2029]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
+    const push = (s: string) => `<script>self.__next_f.push(${escape(JSON.stringify([1, s]))})</script>`;
+    // Next.js cuts the payload into pushes anywhere: here inside the long string's text.
+    const payload = rows(long);
+    const page = `<link rel="stylesheet" href="/apps/notes/a.css">${push(payload.slice(0, 600))}<img src="/apps/notes/c.png">${push(payload.slice(600))}`;
+    const expectedRows = rows(long.replace("/apps/notes/b", `/apps/notes/~s/${T}/b`)).replace("/apps/notes/_next", `/apps/notes/~s/${T}/_next`);
+    const html = (body: ReadableStream<Uint8Array>, appId: string, token: string, origin?: string) =>
+      rewriteInlineFlightStream(rewriteAppBaseStream(body, appId, token, origin, true), appId, token, origin);
     for (let i = 0; i <= page.length; i += 37) {
-      expect(await streamed([page.slice(0, i), page.slice(i)], "notes", T, "http://box.local", html), `split @${i}`).toBe(expected);
+      const out = await streamed([page.slice(0, i), page.slice(i)], "notes", T, "http://box.local", html);
+      const decoded = [...out.matchAll(/self\.__next_f\.push\((.*?)\)<\/script>/g)].map((m) => JSON.parse(m[1]) as [number, string]);
+      expect(decoded.every(([kind]) => kind === 1), `split @${i}`).toBe(true);
+      expect(decoded.map(([, s]) => s).join(""), `split @${i}`).toBe(expectedRows);
+      expect(out, `split @${i}`).toContain(`<link rel="stylesheet" href="/apps/notes/~s/${T}/a.css">`);
+      expect(out, `split @${i}`).toContain(`<img src="/apps/notes/~s/${T}/c.png">`);
     }
   });
 
