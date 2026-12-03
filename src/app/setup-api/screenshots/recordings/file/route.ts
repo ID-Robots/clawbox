@@ -42,7 +42,7 @@ function resolve(request: Request) {
 }
 
 export async function HEAD(request: Request) {
-  const denied = await requireSession(request);
+  const denied = await requireSession(request, { ownerOnly: true });
   if (denied) return denied;
   const resolved = resolve(request);
   if (resolved instanceof NextResponse) return new NextResponse(null, { status: resolved.status, headers: NO_STORE });
@@ -50,7 +50,7 @@ export async function HEAD(request: Request) {
 }
 
 export async function GET(request: Request) {
-  const denied = await requireSession(request);
+  const denied = await requireSession(request, { ownerOnly: true });
   if (denied) return denied;
   const resolved = resolve(request);
   if (resolved instanceof NextResponse) return resolved;

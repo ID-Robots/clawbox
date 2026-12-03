@@ -35,11 +35,24 @@ export const RECORDING_SIZE_STOP_BYTES = MAX_RECORDING_BYTES - 8 * MAX_RECORDING
 /** How many of the newest recordings the app lists. */
 export const MAX_RECENT_RECORDINGS = 30;
 
+const REMUX_BASE_MS = 60_000;
+/** A copy remux reads and writes the file once; budget it at a slow 10 MB/s on top of the base. */
+const REMUX_BYTES_PER_MS = 10_000;
+const REMUX_MAX_MS = 20 * 60 * 1000;
+
+/**
+ * How long the box lets ffmpeg finalise a recording of `bytes`: past it the raw
+ * file is kept. The browser waits for the finish this long and a little more.
+ */
+export function recordingRemuxTimeoutMs(bytes: number): number {
+  return Math.min(REMUX_MAX_MS, REMUX_BASE_MS + Math.ceil(bytes / REMUX_BYTES_PER_MS));
+}
+
 export const RECORDING_EXTENSIONS: readonly RecordingContainer[] = ["webm", "mp4"];
 
 /** The letters a recording's name is REBUILT from: no space, no dot but the extension's, no separator. */
 const NAME_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-";
-const MAX_STEM_CHARS = 100;
+export const MAX_STEM_CHARS = 100;
 
 /** An upload's id: 32 lower-case hex digits, made by the box. */
 const UPLOAD_ID_ALPHABET = "0123456789abcdef";

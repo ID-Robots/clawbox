@@ -163,6 +163,15 @@ const UPLOAD_ID = "0123456789abcdef0123456789abcdef";
 const SAVED = "Recording_2026-12-02_10-00-00.webm";
 
 let pieceAnswer: { status: number; code?: string };
+/** The box never answers a piece (a stalled connection). */
+let piecesHang: boolean;
+/** What the box took: it saves a file at the finish only when this is more than nothing. */
+let acceptedBytes: number;
+let finishAnswer: "answer" | "hang" | "unreadable" | "gone";
+let startGate: Promise<void> | null;
+let listGate: Promise<void> | null;
+let listFails: boolean;
+let listReads: number;
 let pieces: Array<{ seq: number; size: number }>;
 let finishes: Array<{ id: string; keepalive: boolean }>;
 let starts: Array<Record<string, unknown>>;
@@ -191,21 +200,39 @@ const fetchStub = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => 
     if (method === "POST") {
       const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
       starts.push(body);
+      if (startGate) await startGate;
       return json({ ok: true, id: UPLOAD_ID, name: body.name }, 201);
     }
     if (method === "DELETE") {
-      deletes.push(url.searchParams.get("name") ?? "");
+      const name = url.searchParams.get("name") ?? "";
+      deletes.push(name);
+      recordings = recordings.filter((entry) => entry.name !== name);
       return json({ ok: true });
     }
-    return json({ files: recordings });
+    listReads += 1;
+    // The list as it was when it was asked for, however late the answer.
+    const files = [...recordings];
+    if (listGate) await listGate;
+    return listFails ? json({ error: "unavailable" }, 503) : json({ files });
   }
   if (url.pathname === "/setup-api/screenshots/recordings/upload") {
-    pieces.push({ seq: Number(url.searchParams.get("seq")), size: (init?.body as Blob).size });
-    return pieceAnswer.status === 200 ? json({ ok: true }) : json({ error: "refused", code: pieceAnswer.code }, pieceAnswer.status);
+    const size = (init?.body as Blob).size;
+    pieces.push({ seq: Number(url.searchParams.get("seq")), size });
+    if (piecesHang) return new Promise<Response>(() => {});
+    if (pieceAnswer.status !== 200) return json({ error: "refused", code: pieceAnswer.code }, pieceAnswer.status);
+    acceptedBytes += size;
+    return json({ ok: true });
   }
   if (url.pathname === "/setup-api/screenshots/recordings/finish") {
     finishes.push({ id: url.searchParams.get("id") ?? "", keepalive: init?.keepalive === true });
-    return json({ ok: true, name: SAVED, finalized: true, size: 5, modified: 1 });
+    if (finishAnswer === "hang") return new Promise<Response>(() => {});
+    // The box's sweep filed the upload already: it no longer knows the id.
+    if (finishAnswer === "gone") return json({ error: "That recording upload does not exist (any more).", code: "unknown_upload" }, 404);
+    if (finishAnswer === "unreadable") {
+      return { ok: true, status: 200, json: async () => Promise.reject(new SyntaxError("Unexpected end of JSON input")) } as unknown as Response;
+    }
+    // As the box does it: an upload that took nothing is removed, not saved.
+    return acceptedBytes > 0 ? json({ ok: true, name: SAVED, finalized: true, size: acceptedBytes, modified: 1 }) : json({ ok: true, empty: true });
   }
   return json({}, 404);
 });
@@ -254,6 +281,13 @@ beforeEach(() => {
   vi.resetModules();
   log = [];
   pieceAnswer = { status: 200 };
+  piecesHang = false;
+  acceptedBytes = 0;
+  finishAnswer = "answer";
+  startGate = null;
+  listGate = null;
+  listFails = false;
+  listReads = 0;
   pieces = [];
   finishes = [];
   starts = [];
@@ -268,9 +302,17 @@ beforeEach(() => {
 afterEach(() => {
   // A case's recorder (fresh modules each case) must not answer the next case's page events.
   window.dispatchEvent(new Event("pagehide"));
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
+
+/** Timers that run on their own and can also be jumped ahead: for the minutes a deadline is. */
+function fakeTimers() {
+  vi.useFakeTimers({ shouldAdvanceTime: true, toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
+}
+
+const notice = () => screen.getByTestId("screenshot-record-notice");
 
 describe("Microphone off (the default)", () => {
   it("asks for the screen INSIDE the click, with no audio, never opens the microphone, and records no audio track", async () => {
@@ -361,6 +403,26 @@ describe("Microphone on", () => {
     expect(videoTrack.stopped).toBe(true);
     expect(screen.getByTestId("screenshot-record-notice")).toHaveTextContent("No microphone was found, so nothing was recorded.");
   });
+
+  it("a microphone that goes while the upload is opened — nothing is recorded without it", async () => {
+    const gate = deferred<void>();
+    startGate = gate.promise;
+    await mount();
+    await turnMicOn();
+    fireEvent.click(recordButton());
+    await act(async () => display.resolve(new FakeStream([videoTrack])));
+    await waitFor(() => expect(getUserMedia).toHaveBeenCalled());
+    await act(async () => mic.resolve(new FakeStream([micTrack])));
+    await waitFor(() => expect(starts).toHaveLength(1));
+    act(() => micTrack.endByBrowser());
+    await act(async () => gate.resolve());
+    await settled();
+    expect(FakeRecorder.instances).toEqual([]);
+    expect(videoTrack.stopped).toBe(true);
+    // The upload opened for it is removed.
+    expect(finishes).toEqual([{ id: UPLOAD_ID, keepalive: false }]);
+    expect(notice()).toHaveTextContent("No microphone was found, so nothing was recorded.");
+  });
 });
 
 describe("every track is released on every way out", () => {
@@ -393,15 +455,142 @@ describe("every track is released on every way out", () => {
     await mount();
     await turnMicOn();
     const recorder = await startRecording({ withMic: true });
-    pieceAnswer = { status: 409, code: "out_of_sequence" };
     act(() => recorder.emit());
+    await waitFor(() => expect(acceptedBytes).toBe(WEBM_HEAD.byteLength));
+    pieceAnswer = { status: 409, code: "out_of_sequence" };
+    act(() => recorder.emit(new Uint8Array([4, 5, 6])));
     await waitFor(() => expect(micTrack.stopped).toBe(true));
     expect(videoTrack.stopped).toBe(true);
     await settled();
+    // Piece 1 refused, and nothing after it sent; the box saves piece 0.
+    expect(pieces.map((p) => p.seq)).toEqual([0, 1]);
     expect(finishes).toHaveLength(1);
-    expect(screen.getByTestId("screenshot-record-notice")).toHaveTextContent(
+    expect(notice()).toHaveTextContent(
       `The recording could not be sent to the ClawBox, so it stopped. Saved to the Recordings folder as ${SAVED}.`,
     );
+  });
+
+  it("an upload error on the first piece — nothing reached the box, and no file is claimed", async () => {
+    await mount();
+    const recorder = await startRecording({ withMic: false });
+    pieceAnswer = { status: 409, code: "out_of_sequence" };
+    act(() => recorder.emit());
+    await waitFor(() => expect(videoTrack.stopped).toBe(true));
+    await settled();
+    expect(pieces.map((p) => p.seq)).toEqual([0]);
+    expect(acceptedBytes).toBe(0);
+    expect(finishes).toHaveLength(1);
+    expect(notice()).toHaveTextContent("The recording could not be sent to the ClawBox, so it stopped. The recording could not be saved.");
+    expect(notice()).not.toHaveTextContent("Saved to the Recordings folder");
+    expect(notice()).not.toHaveTextContent("Nothing was recorded.");
+  });
+
+  it("an upload that fails after Stop — what arrived is saved, and the notice says the file ends early", async () => {
+    await mount();
+    const recorder = await startRecording({ withMic: false });
+    act(() => recorder.emit());
+    await waitFor(() => expect(acceptedBytes).toBe(WEBM_HEAD.byteLength));
+    pieceAnswer = { status: 409, code: "out_of_sequence" };
+    // Piece 1 is on its way when Stop is pressed, and refused after it.
+    recorder.emit(new Uint8Array([4, 5, 6]));
+    fireEvent.click(recordButton());
+    await settled();
+    expect(pieces.map((p) => p.seq)).toEqual([0, 1]);
+    expect(finishes).toHaveLength(1);
+    expect(notice()).toHaveTextContent(
+      `Saved to the Recordings folder as ${SAVED}. Part of the recording could not be sent to the ClawBox, so the file ends early.`,
+    );
+    expect(notice()).not.toHaveTextContent("so it stopped");
+  });
+
+  it("a piece the box never answers — Stop still comes back to idle, with what arrived saved", async () => {
+    fakeTimers();
+    await mount();
+    const recorder = await startRecording({ withMic: false });
+    act(() => recorder.emit());
+    await waitFor(() => expect(acceptedBytes).toBe(WEBM_HEAD.byteLength));
+    piecesHang = true;
+    act(() => recorder.emit(new Uint8Array([4, 5, 6])));
+    fireEvent.click(recordButton());
+    expect(recordButton()).toHaveAttribute("data-phase", "saving");
+    // Three tries of a minute each, and the waits between them.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(3 * 60_000 + 5_000);
+    });
+    await settled();
+    expect(pieces.map((p) => p.seq)).toEqual([0, 1, 1, 1]);
+    expect(finishes).toHaveLength(1);
+    expect(notice()).toHaveTextContent(
+      `Saved to the Recordings folder as ${SAVED}. Part of the recording could not be sent to the ClawBox, so the file ends early.`,
+    );
+  });
+
+  it("a finish the box never answers — back to idle, saying the save could not be confirmed", async () => {
+    fakeTimers();
+    await mount();
+    const recorder = await startRecording({ withMic: false });
+    finishAnswer = "hang";
+    act(() => recorder.emit());
+    await waitFor(() => expect(acceptedBytes).toBe(WEBM_HEAD.byteLength));
+    fireEvent.click(recordButton());
+    await waitFor(() => expect(finishes).toHaveLength(1));
+    expect(recordButton()).toHaveAttribute("data-phase", "saving");
+    // The box's own ceiling for finishing a few bytes (a minute), and a minute more.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2 * 60_000 + 1_000);
+    });
+    await settled();
+    expect(notice()).toHaveTextContent("The ClawBox did not confirm that the recording was saved. Look for it in the Recordings folder.");
+  });
+
+  it("a finish for an upload the box no longer knows (its sweep filed it) is unconfirmed, not failed", async () => {
+    await mount();
+    const recorder = await startRecording({ withMic: false });
+    finishAnswer = "gone";
+    act(() => recorder.emit());
+    fireEvent.click(recordButton());
+    await settled();
+    expect(notice()).toHaveTextContent("The ClawBox did not confirm that the recording was saved. Look for it in the Recordings folder.");
+    expect(notice()).not.toHaveTextContent("The recording could not be saved.");
+  });
+
+  it("an upload that falls behind and then fails — one sentence about it, not two", async () => {
+    await mount();
+    const recorder = await startRecording({ withMic: false });
+    act(() => recorder.emit());
+    await waitFor(() => expect(acceptedBytes).toBe(WEBM_HEAD.byteLength));
+    pieceAnswer = { status: 409, code: "out_of_sequence" };
+    // More than the 64 MiB that may wait unsent: the recording ends there, and the next piece is refused.
+    act(() => recorder.emit(new Uint8Array(65 * 1024 * 1024)));
+    await settled();
+    expect(notice()).toHaveTextContent(`The recording could not be sent to the ClawBox, so it stopped. Saved to the Recordings folder as ${SAVED}.`);
+    expect(notice()).not.toHaveTextContent("Part of the recording");
+  });
+
+  it("a finish whose answer cannot be read is not 'nothing was recorded'", async () => {
+    await mount();
+    const recorder = await startRecording({ withMic: false });
+    finishAnswer = "unreadable";
+    act(() => recorder.emit());
+    fireEvent.click(recordButton());
+    await settled();
+    expect(finishes).toHaveLength(1);
+    expect(notice()).toHaveTextContent("The ClawBox did not confirm that the recording was saved. Look for it in the Recordings folder.");
+    expect(notice()).not.toHaveTextContent("Nothing was recorded.");
+  });
+
+  it("the page going away while a piece waits to be tried again — nothing more is sent", async () => {
+    await mount();
+    const recorder = await startRecording({ withMic: false });
+    pieceAnswer = { status: 503 };
+    act(() => recorder.emit());
+    await waitFor(() => expect(pieces).toHaveLength(1));
+    act(() => {
+      window.dispatchEvent(new Event("pagehide"));
+    });
+    // The retry's wait (a second) passes.
+    await new Promise((resolve) => setTimeout(resolve, 1_200));
+    expect(pieces).toHaveLength(1);
   });
 
   it("a limit the box enforces (length) — stopped, said, kept", async () => {
@@ -541,6 +730,21 @@ describe("the indicator", () => {
     await mount();
     expect(screen.queryByTestId("recording-indicator")).toBeNull();
   });
+
+  it("stays, with its Stop, while a screenshot's region is being selected", async () => {
+    const { app } = await mount();
+    await startRecording({ withMic: false });
+    app.unmount();
+    const { quickCaptureRequest, requestCapture } = await import("@/lib/screenshot/session");
+    act(() => requestCapture(quickCaptureRequest("region")));
+    await screen.findByTestId("screenshot-region-overlay");
+    const indicator = screen.getByTestId("recording-indicator");
+    fireEvent.click(within(indicator).getByTestId("recording-indicator-stop"));
+    expect(videoTrack.stopped).toBe(true);
+    // The selection is still the owner's to finish or cancel.
+    expect(screen.getByTestId("screenshot-region-overlay")).toBeInTheDocument();
+    await waitFor(() => expect(finishes).toHaveLength(1));
+  });
 });
 
 describe("recent recordings", () => {
@@ -561,5 +765,40 @@ describe("recent recordings", () => {
     fireEvent.click(screen.getByTestId("screenshot-recording-delete-confirm"));
     await waitFor(() => expect(deletes).toEqual([SAVED]));
     await waitFor(() => expect(screen.queryByTestId("screenshot-recording-player")).toBeNull());
+  });
+
+  const refresh = () => within(screen.getByTestId("screenshot-recordings-section")).getByRole("button", { name: "Refresh" });
+
+  it("a read that was under way when a recording was deleted does not bring it back", async () => {
+    recordings = [{ name: SAVED, size: 2048, modified: 1_700_000_000_000 }];
+    const [{ default: ScreenshotApp }] = await Promise.all([import("@/components/ScreenshotApp")]);
+    render(<ScreenshotApp />);
+    const list = await screen.findByTestId("screenshot-recordings");
+    const gate = deferred<void>();
+    listGate = gate.promise;
+    fireEvent.click(refresh());
+    await waitFor(() => expect(listReads).toBe(2));
+    fireEvent.click(within(list).getByRole("button", { name: `Delete ${SAVED}` }));
+    fireEvent.click(screen.getByTestId("screenshot-recording-delete-confirm"));
+    await screen.findByTestId("screenshot-recordings-empty");
+    // The read answers now, with the list as it was before the delete.
+    await act(async () => gate.resolve());
+    expect(screen.queryByTestId("screenshot-recordings")).toBeNull();
+    expect(screen.getByTestId("screenshot-recordings-empty")).toBeInTheDocument();
+  });
+
+  it("a refresh that fails says so above the rows it keeps, until one succeeds", async () => {
+    recordings = [{ name: SAVED, size: 2048, modified: 1_700_000_000_000 }];
+    const [{ default: ScreenshotApp }] = await Promise.all([import("@/components/ScreenshotApp")]);
+    render(<ScreenshotApp />);
+    await screen.findByTestId("screenshot-recordings");
+    listFails = true;
+    fireEvent.click(refresh());
+    expect(await screen.findByTestId("screenshot-recordings-error")).toHaveTextContent("The recordings could not be loaded.");
+    expect(screen.getByTestId("screenshot-recordings")).toBeInTheDocument();
+    listFails = false;
+    fireEvent.click(refresh());
+    await waitFor(() => expect(screen.queryByTestId("screenshot-recordings-error")).toBeNull());
+    expect(screen.getByTestId("screenshot-recordings")).toBeInTheDocument();
   });
 });

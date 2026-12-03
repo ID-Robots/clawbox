@@ -34,9 +34,11 @@ import {
   MAX_RECENT_RECORDINGS,
   MAX_RECORDING_BYTES,
   MAX_RECORDING_MS,
+  MAX_STEM_CHARS,
   RECORDINGS_DIR,
   recordingContainerOf,
   recordingFileName,
+  recordingRemuxTimeoutMs,
   safeRecordingName,
   safeUploadId,
   sniffRecordingContainer,
@@ -88,10 +90,6 @@ export const MIN_START_FREE_BYTES = 256 * 1024 * 1024;
 const LENGTH_GRACE_MS = 2 * 60 * 1000;
 /** An upload nothing has touched for this long has lost its page: it is finalised with what it has. */
 export const ABANDONED_AFTER_MS = 2 * 60 * 1000;
-const REMUX_BASE_MS = 60_000;
-/** A copy remux reads and writes the file once; budget it at a slow 10 MB/s on top of the base. */
-const REMUX_BYTES_PER_MS = 10_000;
-const REMUX_MAX_MS = 20 * 60 * 1000;
 
 /** What one upload is: kept in `upload.json`. */
 interface UploadMeta {
@@ -308,9 +306,10 @@ export function appendRecordingPiece(
 ): Promise<{ bytes: number; duplicate: boolean }> {
   const id = safeUploadId(rawId);
   if (!id) return Promise.reject(new RecordingError("invalid_upload", "That is not a recording upload.", 400));
-  touch(id);
   return serially(id, () => {
     const { meta } = knownUpload(id, dir);
+    // Only an upload that exists is remembered: an id nobody opened leaves nothing behind.
+    touch(id);
     const seq = typeof rawSeq === "number" ? rawSeq : Number.parseInt(String(rawSeq ?? ""), 10);
     if (!Number.isSafeInteger(seq) || seq < 0) {
       throw new RecordingError("out_of_sequence", "The piece has no valid number.", 400, { expected: meta.nextSeq });
@@ -340,14 +339,25 @@ export function appendRecordingPiece(
       /* turbopackIgnore: true */ rawPath(dir, id, meta.container),
       fs.constants.O_WRONLY | fs.constants.O_APPEND | fs.constants.O_NOFOLLOW,
     );
+    const next: UploadMeta = { ...meta, nextSeq: meta.nextSeq + 1, bytes: meta.bytes + bytes.byteLength, lastPieceBytes: bytes.byteLength };
     try {
-      let offset = 0;
-      while (offset < bytes.byteLength) offset += fs.writeSync(fd, bytes, offset, bytes.byteLength - offset);
+      try {
+        let offset = 0;
+        while (offset < bytes.byteLength) offset += fs.writeSync(fd, bytes, offset, bytes.byteLength - offset);
+        writeMeta(dir, id, next);
+      } catch (err) {
+        // A piece not recorded as taken leaves nothing in the file: its retry
+        // is appended again, and must not land after a copy or a part of itself.
+        try {
+          fs.ftruncateSync(fd, meta.bytes);
+        } catch {
+          /* the write's own error is the one to report */
+        }
+        throw err;
+      }
     } finally {
       fs.closeSync(fd);
     }
-    const next: UploadMeta = { ...meta, nextSeq: meta.nextSeq + 1, bytes: meta.bytes + bytes.byteLength, lastPieceBytes: bytes.byteLength };
-    writeMeta(dir, id, next);
     touch(id);
     return { bytes: next.bytes, duplicate: false };
   });
@@ -376,9 +386,8 @@ async function remux(dir: string, id: string, meta: UploadMeta): Promise<string 
     console.warn("[recordings] no room to finalise; keeping the raw recording");
     return null;
   }
-  const timeoutMs = Math.min(REMUX_MAX_MS, REMUX_BASE_MS + Math.ceil(meta.bytes / REMUX_BYTES_PER_MS));
   const result = await runChild(FFMPEG_BIN, ffmpegArgs(input, output, meta), {
-    timeoutMs,
+    timeoutMs: recordingRemuxTimeoutMs(meta.bytes),
     env: { PATH: process.env.PATH || "/usr/local/bin:/usr/bin:/bin" },
     notStarted: "ffmpeg could not be started",
   });
@@ -394,6 +403,19 @@ async function remux(dir: string, id: string, meta: UploadMeta): Promise<string 
   return null;
 }
 
+/**
+ * `name` while it is free, else its first free numbered sibling — the stem cut
+ * where it must be, so that the number still fits the length every recording's
+ * name is held to (`safeRecordingName`).
+ */
+function freeName(name: string, taken: string[]): string {
+  if (uniqueScreenshotName(name, taken) === name) return name;
+  const dot = name.lastIndexOf(".");
+  // Room for "-9999", the highest number uniqueScreenshotName counts to.
+  const shortened = `${name.slice(0, Math.min(dot, MAX_STEM_CHARS - 5))}${name.slice(dot)}`;
+  return uniqueScreenshotName(shortened, [...taken, shortened]);
+}
+
 /** Moves `source` into the folder as `name` or its first free numbered sibling; never over a file. */
 function placeInFolder(source: string, name: string, dir: string): RecordingEntry {
   let taken: string[] = [];
@@ -402,7 +424,7 @@ function placeInFolder(source: string, name: string, dir: string): RecordingEntr
   } catch {
     /* an unreadable folder fails at the link below, with the real error */
   }
-  let finalName = uniqueScreenshotName(name, taken);
+  let finalName = freeName(name, taken);
   for (let attempt = 0; attempt < 5; attempt++) {
     const target = resolveRecordingPath(finalName, dir);
     if (!target) throw new RecordingError("invalid_name", "That is not a valid recording name.", 400);
@@ -422,7 +444,7 @@ function placeInFolder(source: string, name: string, dir: string): RecordingEntr
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err;
       taken.push(finalName);
-      finalName = uniqueScreenshotName(name, taken);
+      finalName = freeName(name, taken);
     }
   }
   throw new RecordingError("invalid_name", "A free name for the recording could not be found.", 409);

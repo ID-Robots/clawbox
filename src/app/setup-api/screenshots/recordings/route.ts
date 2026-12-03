@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { readJsonObject } from "@/lib/bounded-json";
 import { requireSession } from "@/lib/route-auth";
 import { isSameOriginRequest } from "@/lib/same-origin";
 import {
@@ -37,7 +38,7 @@ function refuse(error: string, code: string, status: number) {
 }
 
 export async function GET(request: Request) {
-  const denied = await requireSession(request);
+  const denied = await requireSession(request, { ownerOnly: true });
   if (denied) return denied;
   sweepAbandonedRecordingsSoon();
   try {
@@ -52,20 +53,18 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
-  const denied = await requireSession(request);
+  const denied = await requireSession(request, { ownerOnly: true });
   if (denied) return denied;
   if (!isSameOriginRequest(request)) return refuse("Cross-origin request refused.", "cross_origin", 403);
 
-  let body: Record<string, unknown>;
-  try {
-    const text = await request.text();
-    if (text.length > MAX_START_BODY) return refuse("The request is too large.", "invalid_body", 400);
-    const parsed = JSON.parse(text) as unknown;
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("not an object");
-    body = parsed as Record<string, unknown>;
-  } catch {
-    return refuse("Say which container and audio the recording uses.", "invalid_body", 400);
+  // Metered: the cap counts bytes as they arrive, before any of it is buffered.
+  const read = await readJsonObject(request, MAX_START_BODY);
+  if (!read.ok) {
+    return read.reason === "too_long"
+      ? refuse("The request is too large.", "invalid_body", 400)
+      : refuse("Say which container and audio the recording uses.", "invalid_body", 400);
   }
+  const body = read.body;
   sweepAbandonedRecordingsSoon();
   try {
     const began = beginRecording({ name: body.name, container: body.container, audio: body.audio });
@@ -87,7 +86,7 @@ export async function POST(request: Request) {
 }
 
 export async function DELETE(request: Request) {
-  const denied = await requireSession(request);
+  const denied = await requireSession(request, { ownerOnly: true });
   if (denied) return denied;
   if (!isSameOriginRequest(request)) return refuse("Cross-origin request refused.", "cross_origin", 403);
 

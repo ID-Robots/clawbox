@@ -82,10 +82,13 @@ function windowRectAt(x: number, y: number): Rect | null {
 
 /**
  * The recording indicator: a red dot, the time and Stop — "Saving…" once
- * stopped, until the box has the file. Hidden during a screenshot's own
- * selection, countdown and capture, so it is never in the picture.
+ * stopped, until the box has the file. Hidden only while a screenshot reads
+ * the screen, so it is never in the picture; during a screenshot's selection
+ * and countdown it stays, at the bottom (`below`), clear of their own bar at
+ * the top — a selection can stay open for as long as the owner likes, and
+ * Stop must not wait for it.
  */
-function RecordingIndicator() {
+function RecordingIndicator({ below = false }: { below?: boolean }) {
   const { t } = useT();
   const recorder = useSyncExternalStore(subscribeRecorder, recorderSnapshot, () => IDLE_RECORDER);
   const recording = recorder.phase === "recording";
@@ -94,7 +97,7 @@ function RecordingIndicator() {
   return (
     <div
       {...IGNORE}
-      className="fixed left-1/2 top-2 flex -translate-x-1/2 items-center gap-2 rounded-full border border-white/15 bg-[var(--bg-elevated)] py-1 pl-3 pr-1 text-sm text-white shadow-lg"
+      className={`fixed left-1/2 ${below ? "bottom-4" : "top-2"} flex -translate-x-1/2 items-center gap-2 rounded-full border border-white/15 bg-[var(--bg-elevated)] py-1 pl-3 pr-1 text-sm text-white shadow-lg`}
       style={{ zIndex: OVERLAY_Z }}
       role="status"
       data-testid="recording-indicator"
@@ -431,6 +434,7 @@ function ScreenshotOverlay({ owner = "desktop" }: { owner?: OverlayOwner }) {
             {t("screenshot.cancel")}
           </button>
         </div>
+        <RecordingIndicator below />
       </>
     );
   }
@@ -444,7 +448,7 @@ function ScreenshotOverlay({ owner = "desktop" }: { owner?: OverlayOwner }) {
   const scale = request.engine === "display" ? window.devicePixelRatio || 1 : currentCaptureScale();
   const labelBelow = !!dragRect && dragRect.y + dragRect.height + 34 <= viewport.height;
 
-  return (
+  const selection = (
     <div
       {...IGNORE}
       data-testid="screenshot-region-overlay"
@@ -529,6 +533,12 @@ function ScreenshotOverlay({ owner = "desktop" }: { owner?: OverlayOwner }) {
         </button>
       </div>
     </div>
+  );
+  return (
+    <>
+      {selection}
+      <RecordingIndicator below />
+    </>
   );
 }
 

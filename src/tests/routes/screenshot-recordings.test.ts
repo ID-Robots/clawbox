@@ -29,6 +29,7 @@ import { GET as FILE, HEAD as FILE_HEAD } from "@/app/setup-api/screenshots/reco
 import { MAX_RECORDING_BYTES, MAX_RECORDING_MS, MAX_RECORDING_PIECE_BYTES } from "@/lib/screenshot/recording-files";
 import { ABANDONED_AFTER_MS, MIN_START_FREE_BYTES, sweepAbandonedRecordings } from "@/lib/screenshot/recording-store";
 import { DISK_FREE_RESERVE_BYTES } from "@/lib/disk-reserve";
+import { processStore } from "@/lib/process-store";
 
 const ORIGIN = "http://clawbox.local";
 const BASE = `${ORIGIN}/setup-api/screenshots/recordings`;
@@ -132,15 +133,16 @@ describe("auth", () => {
     expect(fs.existsSync(dir)).toBe(false);
   });
 
-  it("is owner-only: it never opts in to other users", async () => {
+  it("is owner-only: every handler asks the gate for the owner, not any signed-in user", async () => {
     const { id } = await open();
     await piece(id, 0, WEBM);
     await finish(id);
     await LIST(new Request(BASE));
     await file("x.webm");
+    await FILE_HEAD(new Request(`${BASE}/file?name=x.webm`));
     await del("x.webm");
-    expect(auth.requireSession).toHaveBeenCalled();
-    for (const call of auth.requireSession.mock.calls) expect(call[1]).toBeUndefined();
+    expect(auth.requireSession).toHaveBeenCalledTimes(7);
+    for (const call of auth.requireSession.mock.calls) expect(call[1]).toEqual({ ownerOnly: true });
   });
 
   it("refuses every cross-origin write", async () => {
@@ -187,6 +189,14 @@ describe("start", () => {
       expect(response.status, JSON.stringify(body)).toBe(400);
       expect(((await response.json()) as Json).code).toBe("invalid_body");
     }
+  });
+
+  it("caps the body in BYTES as it arrives, not in characters once it is all read", async () => {
+    // About 2,150 characters, but over 4,096 bytes.
+    const response = await start({ name: `${"é".repeat(2100)}.webm`, container: "webm", audio: "none" });
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({ code: "invalid_body", error: "The request is too large." });
+    expect(fs.existsSync(dir)).toBe(false);
   });
 
   it("refuses to start without room to record, with a clear message", async () => {
@@ -258,6 +268,30 @@ describe("pieces", () => {
     expect((await piece("0".repeat(32), 0, WEBM)).status).toBe(404);
     expect((await piece("../../etc", 0, WEBM)).status).toBe(400);
     expect((await piece("A".repeat(32), 0, WEBM)).status).toBe(400);
+  });
+
+  it("remembers no activity for an upload that is not there", async () => {
+    const touched = processStore<{ touched: Map<string, number> }>("screen-recordings", () => ({ touched: new Map() })).touched;
+    const ghost = "f".repeat(32);
+    expect((await piece(ghost, 0, WEBM)).status).toBe(404);
+    expect(touched.has(ghost)).toBe(false);
+    const { id } = await open();
+    expect((await piece(id, 0, WEBM)).status).toBe(200);
+    expect(touched.has(id)).toBe(true);
+  });
+
+  it("cuts a piece it could not record as taken back out of the file, so the retry lands once", async () => {
+    const { id } = await open();
+    await piece(id, 0, WEBM);
+    const raw = path.join(uploads, id, "raw.webm");
+    vi.spyOn(fs, "renameSync").mockImplementationOnce(() => {
+      throw Object.assign(new Error("EIO: i/o error"), { code: "EIO" });
+    });
+    expect((await piece(id, 1, MORE)).status).toBe(500);
+    expect(fs.statSync(raw).size).toBe(WEBM.byteLength);
+    expect(meta(id)).toMatchObject({ nextSeq: 1, bytes: WEBM.byteLength });
+    expect(await (await piece(id, 1, MORE)).json()).toEqual({ ok: true, bytes: WEBM.byteLength + MORE.byteLength, duplicate: false });
+    expect(fs.readFileSync(raw)).toEqual(Buffer.concat([WEBM, MORE]));
   });
 
   it("refuses a piece past the size limit", async () => {
@@ -360,6 +394,22 @@ describe("finish", () => {
     const body = (await (await finish(id)).json()) as Json;
     expect(body.name).toBe("Same-2.webm");
     expect(fs.readFileSync(path.join(dir, "Same.webm"), "utf8")).toBe("older");
+  });
+
+  it("numbers a taken name at the length limit within that limit", async () => {
+    const longest = `${"a".repeat(100)}.webm`;
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, longest), "older");
+    const { id, name } = await open("webm", "none", longest);
+    expect(name).toBe(longest);
+    await piece(id, 0, WEBM);
+    const response = await finish(id);
+    expect(response.status).toBe(200);
+    const body = (await response.json()) as Json;
+    expect(body.name).toBe(`${"a".repeat(95)}-2.webm`);
+    expect(fs.existsSync(path.join(dir, String(body.name)))).toBe(true);
+    expect(fs.existsSync(path.join(uploads, id))).toBe(false);
+    expect(fs.readFileSync(path.join(dir, longest), "utf8")).toBe("older");
   });
 
   it("removes an upload nothing was recorded into", async () => {

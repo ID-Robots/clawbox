@@ -21,7 +21,7 @@ function refuse(error: string, code: string, status: number) {
 }
 
 export async function POST(request: Request) {
-  const denied = await requireSession(request);
+  const denied = await requireSession(request, { ownerOnly: true });
   if (denied) return denied;
   if (!isSameOriginRequest(request)) return refuse("Cross-origin request refused.", "cross_origin", 403);
 

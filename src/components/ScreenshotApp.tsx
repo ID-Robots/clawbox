@@ -289,14 +289,20 @@ export default function ScreenshotApp() {
   const [playing, setPlaying] = useState<RecentEntry | null>(null);
   const [confirmDeleteRecording, setConfirmDeleteRecording] = useState<string | null>(null);
 
+  // Only the newest read sets the list or its error: an older one (overtaken,
+  // or asked before a recording was deleted) would bring back what it saw.
+  const recordingsRead = useRef(0);
   const loadRecordings = useCallback(async () => {
+    const read = ++recordingsRead.current;
     try {
       const response = await fetch(RECORDINGS_API, { cache: "no-store" });
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       const data = (await response.json()) as { files?: RecentEntry[] };
+      if (read !== recordingsRead.current) return;
       setRecordings(Array.isArray(data.files) ? data.files.filter((entry) => safeRecordingName(entry?.name) === entry?.name) : []);
       setRecordingsError(false);
     } catch {
+      if (read !== recordingsRead.current) return;
       setRecordingsError(true);
       setRecordings((prev) => prev ?? []);
     }
@@ -315,6 +321,7 @@ export default function ScreenshotApp() {
     try {
       const response = await fetch(`${RECORDINGS_API}?name=${encodeURIComponent(name)}`, { method: "DELETE" });
       if (!response.ok && response.status !== 404) throw new Error(`HTTP ${response.status}`);
+      recordingsRead.current += 1;
       setRecordings((prev) => prev?.filter((entry) => entry.name !== name) ?? prev);
       setPlaying((now) => (now?.name === name ? null : now));
     } catch {
@@ -720,6 +727,9 @@ export default function ScreenshotApp() {
                 </button>
               </div>
             </div>
+          )}
+          {recordingsError && recordings !== null && recordings.length > 0 && (
+            <p className="mb-2 text-sm text-red-300" role="alert" data-testid="screenshot-recordings-error">{t("screenshot.recordingsLoadError")}</p>
           )}
           {recordings === null ? (
             <p className="py-4 text-center text-sm text-[var(--text-muted)]">{t("screenshot.loading")}</p>

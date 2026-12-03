@@ -24,6 +24,7 @@
 // finish ever reached is finalised by the box's own sweep.
 
 import { classifyCaptureAvailability, classifyCaptureError, type CaptureAvailability } from "@/lib/chat-voice-input";
+import { withDeadline } from "./fetch-deadline";
 import { displayVideoConstraints, pickRecordingFormat, recorderOptions, type RecordingFormat } from "./recording-codec";
 import {
   MAX_RECORDING_MS,
@@ -32,6 +33,7 @@ import {
   RECORDING_SIZE_STOP_BYTES,
   RECORDING_TIMESLICE_MS,
   recordingFileName,
+  recordingRemuxTimeoutMs,
 } from "./recording-files";
 
 export type RecorderPhase = "idle" | "starting" | "recording" | "saving";
@@ -51,6 +53,10 @@ export type RecorderNotice =
       /** The file it became; null when nothing was recorded or it could not be saved. */
       saved: { name: string; finalized: boolean } | null;
       saveFailed: boolean;
+      /** Pieces recorded after it ended (Stop, a limit) never reached the box: the file ends early. */
+      partial: boolean;
+      /** The box did not answer the finish in time, or not readably: it may or may not have the file. */
+      unconfirmed: boolean;
     };
 
 export interface RecorderSnapshot {
@@ -68,6 +74,15 @@ export const IDLE_RECORDER: RecorderSnapshot = Object.freeze({ phase: "idle", st
 /** Pieces not yet sent may hold this much memory; past it the upload cannot keep up and the recording stops. */
 const MAX_QUEUED_BYTES = 64 * 1024 * 1024;
 const PIECE_ATTEMPTS = 3;
+/**
+ * One piece's request and its answer. A piece is at most 8 MiB, which needs
+ * ~140 kB/s to arrive in time; a link that slow could not keep up with the
+ * recording anyway. A piece past it is tried again: the box answers a repeat
+ * of the piece it last took as a duplicate, never appending it twice.
+ */
+const PIECE_DEADLINE_MS = 60_000;
+/** The finish waits as long as the box may take to finalise (recordingRemuxTimeoutMs) and this much more. */
+const FINISH_SLACK_MS = 60_000;
 /** A recorder that never says it stopped (it had already failed) is taken as stopped after this. */
 const STOP_GRACE_MS = 5_000;
 const UPLOAD_URL = `${RECORDINGS_API}/upload`;
@@ -88,6 +103,8 @@ interface Session {
   drainWaiters: Array<() => void>;
   failed: boolean;
   end: RecordingEnd | null;
+  /** An upload failed after the recording had ended for another reason. */
+  partial: boolean;
   concluded: boolean;
   /** Given up: by Cancel during the prompts, or the page going away. Nothing more is done for it. */
   abandoned: boolean;
@@ -177,6 +194,26 @@ function detach(recorder: MediaRecorder | null): void {
 
 function sendFinish(id: string, keepalive: boolean): Promise<Response | undefined> {
   return fetch(`${FINISH_URL}?id=${encodeURIComponent(id)}`, { method: "POST", keepalive }).catch(() => undefined);
+}
+
+class DeadlinePassed extends Error {
+  constructor() {
+    super("deadline passed");
+  }
+}
+
+/**
+ * `work` — a request and the reading of its answer — given `ms`. Past it the
+ * request is aborted and this rejects with DeadlinePassed, whether or not the
+ * request heeds the abort: a stalled connection never holds a recording in
+ * "Saving…".
+ */
+function requestWithin<T>(ms: number, work: (signal: AbortSignal) => Promise<T>): Promise<T> {
+  const controller = new AbortController();
+  return withDeadline(work(controller.signal), ms, () => {
+    controller.abort();
+    return new DeadlinePassed();
+  });
 }
 
 /** Lets go of a recording that is not recording yet: every track stopped, an opened upload removed, no notice. */
@@ -277,6 +314,7 @@ export function startScreenRecording(options: { microphone: boolean }): void {
     drainWaiters: [],
     failed: false,
     end: null,
+    partial: false,
     concluded: false,
     abandoned: false,
     limitTimer: null,
@@ -374,6 +412,13 @@ async function begin(s: Session, displayAsk: Promise<MediaStream>): Promise<void
     return;
   }
   s.uploadId = uploadId;
+  // The microphone may have gone (unplugged, its permission revoked) while the
+  // upload was opened; the screen alone would still record, without the sound
+  // the owner switched on.
+  if (s.mic && !s.mic.getAudioTracks().some((track) => track.readyState === "live")) {
+    failStart(s, "micMissing");
+    return;
+  }
 
   let recorder: MediaRecorder;
   try {
@@ -434,21 +479,27 @@ function enqueue(s: Session, blob: Blob): void {
 /** One piece, retried where a retry can help. */
 async function sendPiece(s: Session, piece: Blob): Promise<"ok" | RecordingEnd> {
   for (let attempt = 1; ; attempt++) {
-    let status = 0;
-    let code: string | null = null;
+    // Never for a recording given up meanwhile: the page may have gone away while a retry waited.
+    if (s.abandoned) return "uploadFailed";
+    let answer: { ok: boolean; status: number; code: string | null };
     try {
-      const response = await fetch(`${UPLOAD_URL}?id=${encodeURIComponent(s.uploadId ?? "")}&seq=${s.seq}`, {
-        method: "POST",
-        headers: { "content-type": "application/octet-stream" },
-        body: piece,
+      answer = await requestWithin(PIECE_DEADLINE_MS, async (signal) => {
+        const response = await fetch(`${UPLOAD_URL}?id=${encodeURIComponent(s.uploadId ?? "")}&seq=${s.seq}`, {
+          method: "POST",
+          headers: { "content-type": "application/octet-stream" },
+          body: piece,
+          signal,
+        });
+        if (response.ok) return { ok: true, status: response.status, code: null };
+        const body = (await response.json().catch(() => null)) as { code?: unknown } | null;
+        return { ok: false, status: response.status, code: typeof body?.code === "string" ? body.code : null };
       });
-      if (response.ok) return "ok";
-      status = response.status;
-      const body = (await response.json().catch(() => null)) as { code?: unknown } | null;
-      code = typeof body?.code === "string" ? body.code : null;
     } catch {
-      status = 0;
+      // No answer, or none in time: like a dropped connection.
+      answer = { ok: false, status: 0, code: null };
     }
+    if (answer.ok) return "ok";
+    const { status, code } = answer;
     if (code === "disk_full") return "diskFull";
     if (code === "too_large") return "limitSize";
     if (code === "too_long") return "limitLength";
@@ -476,6 +527,9 @@ async function pump(s: Session): Promise<void> {
       s.failed = true;
       s.queue = [];
       s.queuedBytes = 0;
+      // Ended already (Stop, a limit): that reason stands, and the owner is told the file ends early —
+      // unless the end was the upload falling behind, whose own notice already says so.
+      if (s.end && s.end !== "uploadFailed") s.partial = true;
       endRecording(s, outcome);
     }
   } finally {
@@ -507,13 +561,36 @@ async function conclude(s: Session): Promise<void> {
   if (s.abandoned) return;
   let saved: { name: string; finalized: boolean } | null = null;
   let saveFailed = false;
+  let unconfirmed = false;
   if (s.uploadId) {
-    const response = await sendFinish(s.uploadId, false);
-    const body = (await response?.json().catch(() => null)) as { name?: unknown; finalized?: unknown; empty?: unknown } | null;
-    if (!response?.ok) saveFailed = true;
-    else if (body?.empty !== true && typeof body?.name === "string") saved = { name: body.name, finalized: body.finalized === true };
+    const id = s.uploadId;
+    type FinishBody = { name?: unknown; finalized?: unknown; empty?: unknown } | null;
+    let answer: { ok: boolean; status: number; body: FinishBody } | null = null;
+    try {
+      answer = await requestWithin(recordingRemuxTimeoutMs(s.recordedBytes) + FINISH_SLACK_MS, async (signal) => {
+        const response = await fetch(`${FINISH_URL}?id=${encodeURIComponent(id)}`, { method: "POST", signal });
+        return { ok: response.ok, status: response.status, body: (await response.json().catch(() => null)) as FinishBody };
+      });
+    } catch (err) {
+      // No answer in time: the box may still be finishing the file.
+      if (err instanceof DeadlinePassed) unconfirmed = true;
+      else saveFailed = true;
+    }
+    if (answer) {
+      const body = answer.body;
+      // The box no longer knows the upload: its sweep files one nothing touched
+      // for two minutes (a piece that stalled through its retries), so the file
+      // may well be in the folder.
+      if (answer.status === 404) unconfirmed = true;
+      else if (!answer.ok) saveFailed = true;
+      // Nothing recorded only when the box says so — and not when pieces were lost on the way.
+      else if (body?.empty === true) saveFailed = s.failed;
+      else if (typeof body?.name === "string") saved = { name: body.name, finalized: body.finalized === true };
+      // A success the answer of which could not be read: the file may well be there.
+      else unconfirmed = true;
+    }
   }
   if (session !== s || s.abandoned) return;
   session = null;
-  tell({ kind: "ended", end: s.end ?? "stopped", saved, saveFailed });
+  tell({ kind: "ended", end: s.end ?? "stopped", saved, saveFailed, partial: s.partial, unconfirmed });
 }

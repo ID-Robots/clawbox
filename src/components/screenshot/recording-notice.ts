@@ -40,13 +40,16 @@ export function recordingNoticeText(notice: RecorderNotice, t: Translate): strin
     parts.push(t("screenshot.recordSavedAs", { name: notice.saved.name }));
     if (!notice.saved.finalized) parts.push(t("screenshot.recordSavedRaw"));
   } else {
-    parts.push(t(notice.saveFailed ? "screenshot.recordSaveFailed" : "screenshot.recordNothing"));
+    parts.push(
+      t(notice.saveFailed ? "screenshot.recordSaveFailed" : notice.unconfirmed ? "screenshot.recordSaveUnconfirmed" : "screenshot.recordNothing"),
+    );
   }
+  if (notice.partial && (notice.saved || notice.unconfirmed)) parts.push(t("screenshot.recordSavedPart"));
   return parts.join(" ");
 }
 
 /** Whether a notice reports something that went wrong (red) or not (neutral). */
 export function recordingNoticeIsError(notice: RecorderNotice): boolean {
   if (notice.kind === "problem") return notice.problem !== "cancelled";
-  return notice.end !== "stopped" || notice.saveFailed || !notice.saved?.finalized;
+  return notice.end !== "stopped" || notice.saveFailed || notice.partial || !notice.saved?.finalized;
 }
