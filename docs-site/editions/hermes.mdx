@@ -35,7 +35,7 @@ If you are not sure which edition you have, see [Editions](/editions/overview).
     default wherever your plan covers it, or on the box if you prefer.
   </Card>
   <Card title="Email you can receive" href="/guides/messaging-channels#email" icon="envelope">
-    Reading an inbox is a Hermes-edition feature. Sending mail you approve works
+    Answering senders from an inbox is a Hermes-edition feature. Sending mail you approve works
     on every edition.
   </Card>
   <Card title="ClawKeep backups" icon="cloud-arrow-up">
@@ -97,9 +97,9 @@ The desktop chat and Telegram both talk to Hermes. Message-by-message you can
 change:
 
 - **Provider** and **model** — the pills beneath the message box.
-- **Reasoning effort** — the brain icon, eight levels from *None* to *Ultra*.
+- **Reasoning effort** — the brain icon, seven levels from *None* to *Max*.
   This is a per-conversation override; the device default lives in Hermes'
-  own configuration. ClawBox AI shows seven: its backend rejects *Ultra*.
+  own configuration. *Ultra* is never offered: a saved *Ultra* runs as *Max*.
   The **on-device model is a two-state switch** — *Thinking off* / *Thinking on*
   — not an effort scale, because its backend has a boolean and no graded middle.
   A provider that accepts no reasoning level at all simply does not show the
@@ -169,7 +169,7 @@ being failures it discovers at call time.
 | Capability store | `app_search`, `app_install` | `skill_search`, `skill_info`, `skill_install`, `skill_list`, `skill_uninstall` |
 | AI configuration | in Settings | `ai_list_models`, `ai_set_provider`, `ai_set_model` |
 | Loading a Hermes plugin added after boot | — | `hermes_plugins_reload` |
-| Coding family (`bash`, file tools, web fetch/search) | yes | **no** — Hermes ships its own |
+| Coding family (`bash`, file tools, web fetch/search) | only with `CLAWBOX_MCP_CODING_TOOLS=1` | only with `CLAWBOX_MCP_CODING_TOOLS=1` — Hermes ships its own |
 | Coordinate browser control (`browser_click`/`type`/`keypress`/`scroll`) | yes | **no** — Hermes ships a richer browser toolset |
 | Everything else | yes | yes |
 
