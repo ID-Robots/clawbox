@@ -568,6 +568,30 @@ describe("the window's token (scripts/app-proxy-token.js)", () => {
     expect(away.headers.get("location")).toBe("https://auth.example/apps/notes/callback");
   });
 
+  it("decides on the whole URL in its headers and its page too, and on the box's scheme", async () => {
+    meta("notes");
+    const { token } = await tokenedWindow("notes");
+    const tokened = `/apps/notes/~s/${token}`;
+    handler = (r, res) => {
+      if (r.url === "/apps/notes/away") { res.writeHead(302, { location: "https://cdn.example/(/apps/notes/cb" }); res.end(); return; }
+      if (r.url === "/apps/notes/other-scheme") { res.writeHead(302, { location: "https://box.local/apps/notes/cb" }); res.end(); return; }
+      res.writeHead(200, { "content-type": "text/html; charset=utf-8", link: "<https://cdn.example/(/apps/notes/a.css>; rel=preload" });
+      res.end('<img src="https://cdn.example/(/apps/notes/icon.svg"><img src="https://box.local/apps/notes/x.png"><img src="http://box.local/apps/notes/y.png">');
+    };
+    const page = await routes.GET(req(`${tokened}/`, { headers: { accept: "text/html" } }), ctx("notes"));
+    expect(page.headers.get("link")).toBe("<https://cdn.example/(/apps/notes/a.css>; rel=preload");
+    // The box is on http here: only an http (or scheme-less) URL on its host is its own.
+    expect(await page.text()).toBe(`<img src="https://cdn.example/(/apps/notes/icon.svg"><img src="https://box.local/apps/notes/x.png"><img src="http://box.local${tokened}/y.png">`);
+    expect((await routes.GET(req(`${tokened}/away`), ctx("notes"))).headers.get("location")).toBe("https://cdn.example/(/apps/notes/cb");
+    expect((await routes.GET(req(`${tokened}/other-scheme`), ctx("notes"))).headers.get("location")).toBe("https://box.local/apps/notes/cb");
+  });
+
+  it("sends a window to a tokened address only for an id the token rule accepts, so a bad one cannot loop", async () => {
+    const res = await routes.GET(req("/apps/my.app/", { cookie: await ownerCookie(), headers: { accept: "text/html", "sec-fetch-dest": "iframe" } }), ctx("my.app"));
+    expect(res.status).toBe(404);
+    expect(res.headers.get("location")).toBeNull();
+  });
+
   it("keeps an RSC payload's counted rows readable: a long string's declared length is its rewritten one", async () => {
     meta("notes");
     const { token } = await tokenedWindow("notes");

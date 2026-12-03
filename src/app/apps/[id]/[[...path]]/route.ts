@@ -125,6 +125,8 @@ async function validAppToken(token: string, id: string): Promise<boolean> {
  * anything else.
  */
 async function sendToTokenedWindow(request: NextRequest, id: string, rest: string): Promise<Response | null> {
+  // An id the token rule refuses (`/apps/my.app`) would come back from the redirect untokened and redirect again.
+  if (splitAppTokenPath(`/apps/${id}/${APP_TOKEN_MARK}/`)?.id !== id) return null;
   if (!ownerWindow(request) || !(await personSession(request))) return null;
   // One read of the generation, for the cookie's check and the token's
   // claim: a password change between two reads would sign a token for the
@@ -206,6 +208,8 @@ async function proxy(request: NextRequest, params: Promise<{ id: string; path?: 
   const forwardedProto = incoming.protocol.replace(":", "");
   headers.set("x-forwarded-host", forwardedHost);
   headers.set("x-forwarded-proto", forwardedProto);
+  // The origin the browser is on: the only one an absolute URL gets the token on (rewriteAppBase).
+  const boxOrigin = `${forwardedProto}://${forwardedHost}`;
   headers.set("x-forwarded-prefix", prefix);
   // A server action from the sandboxed document says `Origin: null`, which
   // Next.js refuses; see appUpstreamOrigin.
@@ -263,7 +267,7 @@ async function proxy(request: NextRequest, params: Promise<{ id: string; path?: 
     // total off a download's progress bar for nothing.
     if (bodyWasDecoded && (key === "content-encoding" || key === "content-length")) return;
     if (rewrite && key === "content-length") return;
-    out.append(key, token !== null ? rewriteAppBase(value, id, token, forwardedHost) : value);
+    out.append(key, token !== null ? rewriteAppBase(value, id, token, boxOrigin) : value);
   });
   // The containment (see app-proxy.ts): an opaque origin for EVERY response
   // — a document whatever its declared type says, and it costs an asset
@@ -294,8 +298,10 @@ async function proxy(request: NextRequest, params: Promise<{ id: string; path?: 
   else if (routerFetch && allowOrigin) {
     out.set("access-control-expose-headers", exposeAllHeaders(out.get("access-control-expose-headers")));
   }
-  const rewriteStream = isFlightType(upstream.headers.get("content-type")) ? rewriteFlightStream : rewriteAppBaseStream;
-  const body = method === "HEAD" || !upstream.body ? null : rewrite && token !== null ? rewriteStream(upstream.body, id, token, forwardedHost) : upstream.body;
+  const contentType = upstream.headers.get("content-type");
+  const page = /^\s*(text\/html|application\/xhtml\+xml)\s*(;|$)/i.test(contentType ?? "");
+  const rewritten = (b: ReadableStream<Uint8Array>, t: string) => isFlightType(contentType) ? rewriteFlightStream(b, id, t, boxOrigin) : rewriteAppBaseStream(b, id, t, boxOrigin, page);
+  const body = method === "HEAD" || !upstream.body ? null : rewrite && token !== null ? rewritten(upstream.body, token) : upstream.body;
   return new NextResponse(body, { status: upstream.status, statusText: upstream.statusText, headers: out });
 }
 

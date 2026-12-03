@@ -114,7 +114,7 @@ describe("the window's rewrite", () => {
   });
 
   it("never puts the token into another site's URL: only a path, or a URL on the box's own host", async () => {
-    const HOST = "box.local";
+    const HOST = "http://box.local";
     const kept = [
       '<img src="https://cdn.example/apps/notes/icon.svg">',
       '<img src="https://cdn.example/x/apps/notes/icon.svg">',
@@ -130,6 +130,10 @@ describe("the window's rewrite", () => {
       "https://cdn.example/apps/notes/cb",
       "<img src=//cdn.example/apps/notes/a.png>",
       '"//apps/notes/x"',
+      '<a href="HTTPS://Box.Local/apps/notes">',
+      // A path after another site's URL with nothing a URL cannot hold between: in doubt, not the box's.
+      ".a{background:url(https://cdn.example/a.png),url(/apps/notes/b.png)}",
+      '<img srcset="https://cdn.example/a.png 1x, /apps/notes/b.png 2x">',
     ];
     for (const text of kept) {
       expect(rewriteAppBase(text, "notes", T, HOST), text).toBe(text);
@@ -138,12 +142,11 @@ describe("the window's rewrite", () => {
     }
     const own: [string, string][] = [
       ['<a href="http://box.local/apps/notes/x">', `<a href="http://box.local/apps/notes/~s/${T}/x">`],
-      ['<a href="HTTPS://Box.Local/apps/notes">', `<a href="HTTPS://Box.Local/apps/notes/~s/${T}">`],
+      ['<a href="HTTP://Box.Local/apps/notes">', `<a href="HTTP://Box.Local/apps/notes/~s/${T}">`],
       ['<a href="//box.local/apps/notes/x">', `<a href="//box.local/apps/notes/~s/${T}/x">`],
       ['<a href="https://cdn.example/a.png" data-b="/apps/notes/b">', `<a href="https://cdn.example/a.png" data-b="/apps/notes/~s/${T}/b">`],
-      [".a{background:url(https://cdn.example/a.png),url(/apps/notes/b.png)}", `.a{background:url(https://cdn.example/a.png),url(/apps/notes/~s/${T}/b.png)}`],
+      [".a{background:url(/apps/notes/b.png)}", `.a{background:url(/apps/notes/~s/${T}/b.png)}`],
       ['<img srcset="/apps/notes/a.png 1x, /apps/notes/b.png 2x">', `<img srcset="/apps/notes/~s/${T}/a.png 1x, /apps/notes/~s/${T}/b.png 2x">`],
-      ['<img srcset="https://cdn.example/a.png 1x, /apps/notes/b.png 2x">', `<img srcset="https://cdn.example/a.png 1x, /apps/notes/~s/${T}/b.png 2x">`],
       ["<a href=/apps/notes/x>", `<a href=/apps/notes/~s/${T}/x>`],
       ['self.__next_f.push([1,"0:{\\"href\\":\\"/apps/notes/a.css\\"}"])', `self.__next_f.push([1,"0:{\\"href\\":\\"/apps/notes/~s/${T}/a.css\\"}"])`],
       ["/apps/notes//apps/notes/", `/apps/notes/~s/${T}//apps/notes/~s/${T}/`],
@@ -156,6 +159,41 @@ describe("the window's rewrite", () => {
     }
     // No host to compare with: no absolute URL is the box's.
     expect(rewriteAppBase('<a href="http://box.local/apps/notes/x">', "notes", T)).toBe('<a href="http://box.local/apps/notes/x">');
+  });
+
+  it("decides on the whole URL a reference is part of, and on the box's scheme too", async () => {
+    // A character a URL can hold right before the path is not where the URL starts.
+    const kept = [
+      '<img src="https://cdn.example/(/apps/notes/icon.svg">',
+      "<img src=\"https://cdn.example/'/apps/notes/icon.svg\">",
+      '<img src="https://cdn.example/ /apps/notes/icon.svg">',
+      '<img src="https://cdn.example/x\n/apps/notes/icon.svg">',
+      '<img src="https://cdn.example/a,/apps/notes/icon.svg">',
+      '<img src="https://cdn.example/?a=/apps/notes/icon.svg">',
+      '<img src="https://cdn.example/`/apps/notes/icon.svg">',
+      '{"src":"https://cdn.example/\\"/apps/notes/icon.svg"}',
+      "<https://cdn.example/(/apps/notes/a.css>; rel=preload",
+      "https://cdn.example/(/apps/notes/cb",
+      // The box's host on another scheme than the box's own.
+      '<img src="http://box.local/apps/notes/a.png">',
+      "http://box.local/apps/notes/cb",
+    ];
+    for (const text of kept) {
+      expect(rewriteAppBase(text, "notes", T, "https://box.local"), text).toBe(text);
+      for (let i = 0; i <= text.length; i += 3) expect(await streamed([text.slice(0, i), text.slice(i)], "notes", T, "https://box.local"), `${text} @${i}`).toBe(text);
+    }
+    expect(rewriteAppBase('<img src="https://box.local/apps/notes/a.png">', "notes", T, "https://box.local")).toBe(`<img src="https://box.local/apps/notes/~s/${T}/a.png">`);
+    expect(rewriteAppBase('<img src="//box.local/apps/notes/a.png">', "notes", T, "https://box.local")).toBe(`<img src="//box.local/apps/notes/~s/${T}/a.png">`);
+  });
+
+  it("leaves the RSC rows a Next.js page inlines alone, and rewrites the page around them", async () => {
+    const long = `${"x".repeat(1100)}<a href=\\"/apps/notes/b\\">b</a>`;
+    const page = `<link rel="stylesheet" href="/apps/notes/a.css"><script>self.__next_f.push([1,"1:T${long.length.toString(16)},${long}"])</script><img src="/apps/notes/c.png"><script>self.__next_f.push([1,"2:[\\"$\\",\\"img\\",null,{\\"src\\":\\"/apps/notes/c.png\\"}]\\n"])</script>`;
+    const expected = page.replace('href="/apps/notes/a.css"', `href="/apps/notes/~s/${T}/a.css"`).replace('<img src="/apps/notes/c.png">', `<img src="/apps/notes/~s/${T}/c.png">`);
+    const html = (body: ReadableStream<Uint8Array>, appId: string, token: string, origin?: string) => rewriteAppBaseStream(body, appId, token, origin, true);
+    for (let i = 0; i <= page.length; i += 37) {
+      expect(await streamed([page.slice(0, i), page.slice(i)], "notes", T, "http://box.local", html), `split @${i}`).toBe(expected);
+    }
   });
 
   it("passes adjacent references on as they come, holding back no more than the last one", async () => {
@@ -192,7 +230,7 @@ describe("the window's rewrite", () => {
     ].join("");
     const payload = rows.join("");
     for (let i = 0; i <= payload.length; i += 7) {
-      expect(await streamed([payload.slice(0, i), payload.slice(i)], "notes", T, "box.local", rewriteFlightStream), `split @${i}`).toBe(expected);
+      expect(await streamed([payload.slice(0, i), payload.slice(i)], "notes", T, "http://box.local", rewriteFlightStream), `split @${i}`).toBe(expected);
     }
     expect(isFlightType("text/x-component; charset=utf-8")).toBe(true);
     expect(isFlightType("text/html")).toBe(false);

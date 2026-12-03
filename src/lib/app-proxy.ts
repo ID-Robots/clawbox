@@ -286,35 +286,72 @@ export function isFlightType(contentType: string | null): boolean {
 }
 
 /**
- * Whose a reference is, read back from it to the nearest quote, `(` (CSS
- * `url(`), `<` (a `Link` header) or white space, or to the start of the text
- * (a `Location` header) — but no further than this: a reference with none
- * of them this close before it is left alone.
+ * Whose a reference is, read back from it to the real start of the URL it is
+ * part of: the quote that opens the string or attribute it sits in, a `<` or
+ * `>` of the markup (a `Link` header's `<…>`), or the start of the text (a
+ * `Location` header). Not `(`, `'`, `,`, `=` or white space: a URL can hold
+ * each of them, and a browser drops a tab or newline from one. No further
+ * than this either: a reference with no start this close before it is left
+ * alone.
  */
 const URL_SCAN = 2048;
-const URL_OPENERS = new Set(['"', "'", "`", "(", "<", " ", "\t", "\n", "\r", "\f"]);
-/**
- * A scheme, or a `//` that does not sit inside a path (browsers read `\` as
- * `/`): the text before the reference is a URL of its own, not a path.
- */
-const ABSOLUTE_LEAD = /[a-z][a-z0-9+.-]*:|(?:^|[^\w.~%@/\\-])[/\\]{2}/i;
-/** `[scheme:]//<host>` right before the reference: an absolute URL whose path is the app's. */
-const ORIGIN_LEAD = /^(?:[a-z][a-z0-9+.-]*:)?[/\\]{2}([^/\\?#@]+)$/i;
+/** A special scheme (a browser reads `https:host/…` as that host), or a `//` that does not sit inside a path (browsers read `\` as `/`). */
+const ABSOLUTE_LEAD = /(?:^|[^a-z0-9+.-])(?:https?|wss?|ftp|file):|(?:^|[^\w.~%@/\\-])[/\\]{2}/i;
+/** `[scheme:]//<host>`, all the URL there is before the reference: an absolute URL whose path is the app's. */
+const ORIGIN_LEAD = /^(?:([a-z][a-z0-9+.-]*):)?[/\\]{2}([^/\\?#@]+)$/i;
+
+/** A `"` no backslash escapes: one that opens or closes a string, not one inside it. */
+function unescapedQuote(text: string, i: number): boolean {
+  if (text[i] !== '"') return false;
+  let n = 0;
+  while (i - n > 0 && text[i - n - 1] === "\\") n++;
+  return n % 2 === 0;
+}
 
 /**
  * Is the reference at `at` the box's own: a path, or an absolute URL on the
- * box's host (`host`, the one the browser addressed)? Never one inside
- * another site's URL — its path or a query handing the path on — which would
- * give that site the token.
+ * box's origin (`origin`, `<scheme>://<host>` as the browser addressed it;
+ * a scheme-less `//<host>` too)? Never one inside another site's URL — its
+ * path or a query handing the path on — which would give that site the
+ * token. In doubt it is not: a reference left alone is a 401, a token handed
+ * out is a hole. `json`: the text is JSON (an RSC row), where only a quote
+ * starts a URL — a `<` there can be part of one.
  */
-function boxReference(text: string, at: number, host: string): boolean {
+function boxReference(text: string, at: number, origin: string, json: boolean): boolean {
   let start = at;
-  while (start > 0 && at - start < URL_SCAN && !URL_OPENERS.has(text[start - 1])) start--;
+  while (start > 0 && at - start < URL_SCAN) {
+    const c = text[start - 1];
+    if (unescapedQuote(text, start - 1) || (!json && (c === "<" || c === ">"))) break;
+    start--;
+  }
   if (at - start >= URL_SCAN) return false;
   const lead = text.slice(start, at);
   if (!ABSOLUTE_LEAD.test(`${lead}/`)) return true;
-  const origin = ORIGIN_LEAD.exec(lead);
-  return origin !== null && host !== "" && origin[1].toLowerCase() === host.toLowerCase();
+  const m = ORIGIN_LEAD.exec(lead);
+  const box = /^([a-z][a-z0-9+.-]*):\/\/([^/]+)$/i.exec(origin);
+  if (!m || !box || m[2].toLowerCase() !== box[2].toLowerCase()) return false;
+  return m[1] === undefined || m[1].toLowerCase() === box[1].toLowerCase();
+}
+
+/** `json`: see boxReference. `html`: a page, whose inline RSC rows are left alone (inFlightPush); `pushOpen`: whether `text` starts inside one. */
+type RewriteMode = { json?: boolean; html?: boolean; pushOpen?: boolean };
+
+const FLIGHT_PUSH = "self.__next_f.push(";
+/**
+ * Is `at` inside the RSC rows a Next.js page inlines in its HTML
+ * (`<script>self.__next_f.push([1,"…"])</script>`)? Those are left as the
+ * app wrote them: a long string there is a `T` row React reads by its
+ * declared byte length, and a token added inside it would misread every row
+ * after it and break the page's hydration. The page's own markup — every
+ * `<script src>`, `<link>` and `<img>` the browser loads — is rewritten as
+ * before, and the chunks the client loads later take their base from the
+ * address of the script that loaded them. (A Next.js client navigation's RSC
+ * payload is rewritten row by row, rewriteFlightStream.)
+ */
+function inFlightPush(text: string, at: number, pushOpen: boolean): boolean {
+  const push = text.lastIndexOf(FLIGHT_PUSH, at);
+  const close = text.lastIndexOf("</script", at);
+  return push === -1 && close === -1 ? pushOpen : push > close;
 }
 
 /**
@@ -326,7 +363,7 @@ function boxReference(text: string, at: number, host: string): boolean {
  * very end. Each reference is decided on all the text there is, so the part
  * returned never cuts the look-ahead of one in it.
  */
-function rewriteRefs(text: string, from: number, appId: string, token: string, host: string, final: boolean): { out: string; end: number } {
+function rewriteRefs(text: string, from: number, appId: string, token: string, origin: string, final: boolean, mode: RewriteMode = {}): { out: string; end: number } {
   const ref = `/apps/${appId}`;
   const to = `${ref}/~s/${token}`;
   let out = "";
@@ -338,7 +375,7 @@ function rewriteRefs(text: string, from: number, appId: string, token: string, h
     const elsewhere = /^[\w.-]/.test(next);
     // Whether a token follows (`/~s/`) is not known yet.
     if (!elsewhere && !final && next.length < 4 && "/~s/".startsWith(next)) return { out: out + text.slice(last, at), end: at };
-    if (elsewhere || next === "/~s/" || !boxReference(text, at, host)) {
+    if (elsewhere || next === "/~s/" || (mode.html && inFlightPush(text, at, mode.pushOpen === true)) || !boxReference(text, at, origin, mode.json === true)) {
       at = text.indexOf(ref, at + 1);
       continue;
     }
@@ -355,9 +392,9 @@ function rewriteRefs(text: string, from: number, appId: string, token: string, h
   return { out: out + text.slice(last, end), end };
 }
 
-/** Every one of the box's own `/apps/<id>` references in `text` → `/apps/<id>/~s/<token>`. */
-export function rewriteAppBase(text: string, appId: string, token: string, host = ""): string {
-  return rewriteRefs(text, 0, appId, token, host, true).out;
+/** Every one of the box's own `/apps/<id>` references in `text` → `/apps/<id>/~s/<token>`; `origin` is the box's, `<scheme>://<host>`. */
+export function rewriteAppBase(text: string, appId: string, token: string, origin = "", json = false): string {
+  return rewriteRefs(text, 0, appId, token, origin, true, { json }).out;
 }
 
 const latin1 = (chunk: Uint8Array) => Buffer.from(chunk.buffer, chunk.byteOffset, chunk.byteLength).toString("latin1");
@@ -372,14 +409,17 @@ const latin1Bytes = (text: string) => new Uint8Array(Buffer.from(text, "latin1")
  * chunk — never more than one reference and its look-ahead — and the text
  * already passed on is kept, as it came, for the look back.
  */
-export function rewriteAppBaseStream(body: ReadableStream<Uint8Array>, appId: string, token: string, host = ""): ReadableStream<Uint8Array> {
+export function rewriteAppBaseStream(body: ReadableStream<Uint8Array>, appId: string, token: string, origin = "", html = false): ReadableStream<Uint8Array> {
   let seen = "";
   let carry = "";
+  let pushOpen = false;
   const step = (chunk: string, final: boolean): string => {
     const text = seen + carry + chunk;
-    const { out, end } = rewriteRefs(text, seen.length, appId, token, host, final);
+    const { out, end } = rewriteRefs(text, seen.length, appId, token, origin, final, { html, pushOpen });
+    const keep = Math.max(0, end - URL_SCAN);
+    if (html && keep > 0) pushOpen = inFlightPush(text, keep - 1, pushOpen);
     carry = text.slice(end);
-    seen = text.slice(Math.max(0, end - URL_SCAN), end);
+    seen = text.slice(keep, end);
     return out;
   };
   return body.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
@@ -410,7 +450,7 @@ const FLIGHT_COUNTED_TAGS = new Set("TAOobUSsLlGgMmV");
  * count would misread every row after it; a binary row passes as it came.
  * Each row is passed on once it is complete.
  */
-export function rewriteFlightStream(body: ReadableStream<Uint8Array>, appId: string, token: string, host = ""): ReadableStream<Uint8Array> {
+export function rewriteFlightStream(body: ReadableStream<Uint8Array>, appId: string, token: string, origin = ""): ReadableStream<Uint8Array> {
   let rest = "";
   return body.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
     transform(chunk, controller) {
@@ -434,7 +474,7 @@ export function rewriteFlightStream(body: ReadableStream<Uint8Array>, appId: str
           end = comma + 1 + Math.max(0, size);
           if (end > text.length) break;
           if (tag === "T") {
-            const string = rewriteAppBase(text.slice(comma + 1, end), appId, token, host);
+            const string = rewriteAppBase(text.slice(comma + 1, end), appId, token, origin, true);
             out += `${text.slice(i, colon + 2)}${string.length.toString(16)},${string}`;
           } else {
             out += text.slice(i, end);
@@ -442,7 +482,7 @@ export function rewriteFlightStream(body: ReadableStream<Uint8Array>, appId: str
         } else {
           end = text.indexOf("\n", colon + 1) + 1;
           if (end === 0) break;
-          out += rewriteAppBase(text.slice(i, end), appId, token, host);
+          out += rewriteAppBase(text.slice(i, end), appId, token, origin, true);
         }
         i = end;
       }
