@@ -169,7 +169,7 @@ being failures it discovers at call time.
 | Capability store | `app_search`, `app_install` | `skill_search`, `skill_info`, `skill_install`, `skill_list`, `skill_uninstall` |
 | AI configuration | in Settings | `ai_list_models`, `ai_set_provider`, `ai_set_model` |
 | Loading a Hermes plugin added after boot | — | `hermes_plugins_reload` |
-| Coding family (`bash`, file tools, web fetch/search) | only with `CLAWBOX_MCP_CODING_TOOLS=1` | only with `CLAWBOX_MCP_CODING_TOOLS=1` — Hermes ships its own |
+| Coding family (`bash`, file tools, web fetch/search) | `list_directory`, `glob`, `grep`; the rest only with `CLAWBOX_MCP_CODING_TOOLS=1` | only with `CLAWBOX_MCP_CODING_TOOLS=1` — Hermes ships its own |
 | Coordinate browser control (`browser_click`/`type`/`keypress`/`scroll`) | yes | **no** — Hermes ships a richer browser toolset |
 | Everything else | yes | yes |
 
