@@ -140,12 +140,12 @@ Every refusal carries the stable code `paid_plan_required` — the same word the
 
 ### Reasoning effort
 
-The chat header's reasoning-effort picker is **uniform across every cloud provider** — `Off`, `Low`, `Medium`, `High` — so the control behaves the same whichever model you select. The gateway accepts this ladder for all of them and normalizes it per provider.
+The chat header's reasoning-effort picker is **uniform across every cloud provider** — `Off`, `Low`, `Medium`, `High` — so the control behaves the same whichever model you select. The gateway accepts this ladder for all of them and normalizes it per provider. The one exception is Claude Fable 5 and Mythos models, which the gateway will not run without thinking: their picker leaves out `Off`.
 
 | Provider | Levels offered | Default |
 |---|---|---|
 | ClawBox AI | Off, Low, Medium, High | **Medium** — a fresh session reasons, and the owner turns it *down* rather than up. The gateway folds Low/Medium up to DeepSeek's single reasoning tier |
-| Anthropic, OpenAI, ChatGPT subscription, Google, OpenRouter | Off, Low, Medium, High | Medium |
+| Anthropic, OpenAI, ChatGPT subscription, Google, OpenRouter | Off, Low, Medium, High (Claude Fable 5 and Mythos: Low, Medium, High) | Medium |
 | xAI Grok | Off, Low, Medium, High | Medium |
 | Local llama.cpp (Gemma) | Off, and any level above it as **thinking on** | **Off** |
 
