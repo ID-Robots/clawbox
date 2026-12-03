@@ -124,6 +124,23 @@ is deleted, but it is re-derived from `/etc/machine-id`, so a reset box reappear
 portal as the same device.
 </Info>
 
+<Warning>
+**The reset does not remove [ClawBox Vault](/guides/vault).** `~/.clawbox-vault` is left exactly as
+it was: the saved logins, the key that decrypts them, the vault PIN and the Activity list. The vault
+carries over to whoever has the box next, and its PIN does not keep them out: anyone with the box
+password can [remove the PIN](/guides/vault#reset-a-forgotten-pin), and the reset sets that password
+to `clawbox`. **Before you sell or give away the box, remove the vault yourself** — from
+**Terminal** before the reset, or in the SSH wipe below:
+
+```bash
+sudo systemctl stop clawbox-vault
+rm -rf ~/.clawbox-vault
+sudo systemctl start clawbox-vault
+```
+
+The vault then starts again empty, with no PIN, as on a new box.
+</Warning>
+
 ### From the UI (preferred)
 
 Open **Settings → About → Factory Reset**, enter the system password and type **RESET** to confirm. The device wipes itself and reboots into the **ClawBox-Setup** hotspot; a Hermes box starts its assistant again once setup is done. This is the only path that performs the *complete* wipe described above — prefer it whenever you can still log in.
@@ -209,6 +226,11 @@ step fails you can stop and retry without stranding the box.
            ~/.local/share/code-server
     find ~/Documents ~/Downloads ~/Desktop ~/Projects ~/Music ~/Pictures ~/Videos ~/Public ~/Templates -maxdepth 1 -mindepth 1 -exec rm -rf {} + 2>/dev/null || true
     crontab -r 2>/dev/null || true
+
+    # ClawBox Vault: the UI reset leaves it in place, so a box that changes hands
+    # must lose it here. The vault starts again empty after the reboot below.
+    sudo systemctl stop clawbox-vault
+    rm -rf ~/.clawbox-vault
     ```
 
     `~/.ssh` matters most: without it, the previous owner's `authorized_keys` would still let them
@@ -276,4 +298,4 @@ regenerates both — so they are left out of the SSH path.
 | Page won't load / assistant silent | **B**, then **C** |
 | Update failed or box half-updated | **C** |
 | Updates never appear (modified box) | **C** (the hard-sync clears local changes) |
-| Selling the box / start truly fresh / nothing else worked | **D** |
+| Selling the box / start truly fresh / nothing else worked | **D**, and remove ClawBox Vault yourself |

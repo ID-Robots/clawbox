@@ -24,7 +24,7 @@ startup from the device's edition lock.
 | Capability store | `app_search`, `app_install` | `skill_search`, `skill_info`, `skill_install`, `skill_list`, `skill_uninstall` |
 | AI configuration | in Settings (gateway-owned) | `ai_list_models`, `ai_set_provider`, `ai_set_model` |
 | Loading a Hermes plugin added after boot | — | `hermes_plugins_reload` |
-| Coding family (`bash`, file tools, web tools) | `list_directory`, `glob`, `grep`; the rest only with `CLAWBOX_MCP_CODING_TOOLS=1` | **no** — Hermes ships its own (unless `CLAWBOX_MCP_CODING_TOOLS=1`) |
+| Coding family (`bash`, file tools, web tools) | `list_directory`, `glob`, `grep`; the rest only with `CLAWBOX_MCP_CODING_TOOLS=1` | none by default — Hermes ships its own; the whole family with `CLAWBOX_MCP_CODING_TOOLS=1` |
 | Coordinate browser control (`browser_click`/`type`/`fill`/`keypress`/`scroll`) | yes | **no** — Hermes ships a richer browser toolset |
 | Coding agent (`coding_*`) | only while you have it switched on in the Coding Agent app | same |
 | Memory Shard status, Local AI, ClawBox AI usage | yes | yes |
@@ -154,13 +154,13 @@ box's ClawBox AI model (`deepseek-v4-flash` while it can see, a vision fallback 
 `browser_type` reports a character count, never the text — it is the tool that
 types passwords.
 
-### Coding family — **OpenClaw edition only**
+### Coding family — **opt-in on both editions, except three read-only tools on OpenClaw**
 `bash` · `job_status` · `job_stop` · `read_file` · `write_file` · `edit_file` ·
 `list_directory` · `glob` · `grep` · `notebook_edit` · `web_fetch` · `web_search`
 
-Only `list_directory`, `glob` and `grep` are registered by default; the other nine need
-`CLAWBOX_MCP_CODING_TOOLS=1`, which also adds the whole family on Hermes. Hermes ships its own
-equivalents, so ClawBox does not add a second set by default.
+By default OpenClaw gets only `list_directory`, `glob` and `grep`, and Hermes gets none of the
+family: Hermes ships its own equivalents, so ClawBox does not add a second set.
+`CLAWBOX_MCP_CODING_TOOLS=1` registers all twelve on either edition.
 
 ### Coding agent
 Registered only while you have the coding agent switched on in the **Coding Agent** app (and the
