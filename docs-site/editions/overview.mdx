@@ -70,7 +70,8 @@ the agent's MCP server reads it once at startup.
 
 <Note>
 The edition is a property of the install, not a setting you flip: updates never
-change it, and nothing else in the desktop or the API touches it either. The one
+change it, and nothing else in the desktop or the API touches it either, apart from
+the setup wizard's one-time **Choose your assistant** on an `unselected` box (below). The one
 way to change it on a device you own is **Settings → Harness**, which reinstalls
 the box as the other edition and re-bakes this file — a deliberate, Max-plan
 operation that takes minutes and reloads the desktop. See
@@ -178,4 +179,4 @@ the agent** switch in Settings → Harness, and the four guided
 - **What a ClawKeep backup archives** — every edition backs up, and the backup daemon picks its backend from the agent the box runs: the OpenClaw agent through the `openclaw` CLI, the Hermes agent through the daemon's own Hermes backend. A dual box backs up the runtime it is switched to, and ClawKeep's status says which. A snapshot can only be restored onto a box running the agent that wrote it.
 - **Who owns the memory index** — on OpenClaw it is the agent's own and the agent searches it while answering; on Hermes, ClawBox builds it and gives the agent a search tool for it. See [Memory Shard](/guides/memory-shard#how-the-assistant-uses-it).
 - **Spoken replies on messaging channels** — OpenClaw and dual only. Every edition speaks in the desktop chat.
-- **Receiving email** — Hermes only. Sending mail you approve works on every edition.
+- **Answering senders by email** — Hermes only. Sending mail you approve works on every edition.
