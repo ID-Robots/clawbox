@@ -93,7 +93,7 @@ With no pin recorded (file absent or empty) the box follows the branch it is che
 
 ### ClawBox Workstation
 
-A [ClawBox Workstation](/hardware/clawbox-workstation) (DGX Spark) has a channel of its own: the **`workstation`** branch. It follows that branch whatever `.update-branch` says, and the Beta toggle and branch override do not apply to it. A version reaches `workstation` only after it has been tested on a Workstation. Nothing moves the branch automatically. Until a first version is released there, the update check says so and the Workstation stays on the version it has. It never follows `beta` or `main` instead. A Jetson ClawBox is not affected. Setting `CLAWBOX_UPDATE_CHANNEL=branch` in the checkout's `.env` (and restarting the web server) puts a Workstation back on the branch rules above, for testing.
+A [ClawBox Workstation](/hardware/clawbox-workstation) (built from DGX Sparks) has a channel of its own: the **`workstation`** branch. It follows that branch whatever `.update-branch` says, and the Beta toggle and branch override do not apply to it. A version reaches `workstation` only after it has been tested on a Workstation. Nothing moves the branch automatically. Until a first version is released there, the update check says so and the Workstation stays on the version it has. It never follows `beta` or `main` instead. A Jetson ClawBox is not affected. Setting `CLAWBOX_UPDATE_CHANNEL=branch` in the checkout's `.env` (and restarting the web server) puts a Workstation back on the branch rules above, for testing.
 
 ## Going back to an older release
 
