@@ -126,7 +126,7 @@ sudo passwd clawbox            # new password, effective everywhere immediately
 echo beta > /home/clawbox/clawbox/.update-branch   # opt into beta (delete file to leave)
 
 # Login check (exactly what the web app does)
-read -rsp 'PW: ' PW; echo; printf '%s\0' "$PW" | /usr/sbin/unix_chkpwd clawbox nullok; echo "exit=$?"; unset PW
+read -rsp 'PW: ' PW; echo; printf '%s\0' "$PW" | /usr/sbin/unix_chkpwd clawbox nonull; echo "exit=$?"; unset PW
 
 # Login API check (bypasses browser)
 curl -sS -X POST http://localhost/login-api -H 'Content-Type: application/json' -d '{"password":"…","duration":1200}'
