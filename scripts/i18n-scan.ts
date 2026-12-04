@@ -48,6 +48,7 @@ import { screenshotTranslations } from "../src/lib/screenshot-translations";
 import { primeRadiantTranslations } from "../src/lib/prime-radiant-translations";
 import { linkedBoxesTranslations } from "../src/lib/linked-boxes-translations";
 import { chatStepTranslations } from "../src/lib/chat-step-translations";
+import { phonesTranslations } from "../src/lib/phones-translations";
 import { translations } from "../src/lib/translations";
 import type { Locale } from "../src/lib/i18n";
 
@@ -80,6 +81,7 @@ const MODULES: { name: string; table: Record<Locale, Record<string, string>> }[]
   { name: "prime-radiant-translations", table: primeRadiantTranslations },
   { name: "linked-boxes-translations", table: linkedBoxesTranslations },
   { name: "chat-step-translations", table: chatStepTranslations },
+  { name: "phones-translations", table: phonesTranslations },
 ];
 
 /** Where (c) looks. JSX only lives in `.tsx`, and tests may say what they like. */
