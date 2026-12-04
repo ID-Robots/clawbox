@@ -814,10 +814,16 @@ openclaw_core_settled() {
 # it to the next run, which then sees "already applied". On /run: a reboot
 # starts the gateway on the patched core by itself.
 RESTART_OWED=/run/clawbox-x64-gateway-restart-owed
+# Every enter of the maintenance guard writes its drop-in anew, so the file's
+# inode and change time name one holder's guard. The record's second line keeps
+# this step's.
+guard_id() {
+  stat -c '%i %z' /run/systemd/system/clawbox-gateway.service.d/99-clawbox-maintenance.conf 2>/dev/null || true
+}
 
 # $1: the core work to do (update_openclaw by default).
 with_gateway_stopped() {
-  local work=${1:-update_openclaw} owns_guard=0 was_active=0 rc=0 stamp= changed= owed
+  local work=${1:-update_openclaw} owns_guard=0 was_active=0 rc=0 stamp= changed= owed mine
   exec 8>>/run/clawbox-x64-core.lock
   /usr/bin/flock -w 600 8 || return $?
   owed=$(cat "$RESTART_OWED" 2>/dev/null || true)
@@ -849,12 +855,20 @@ with_gateway_stopped() {
     echo '  WARNING: core dist patches not applied: the installed OpenClaw is not settled at the pinned version; the core step settles it and applies them. The gateway was left as it was.'
     return 0
   fi
-  if [ ! -d /run/clawbox-gateway-maintenance ]; then
+  # A guard the record names is this step's own, left by a run cut short between
+  # its enter and its leave: the retry takes it over. Any other is its holder's.
+  mine=$(sed -n 2p "$RESTART_OWED" 2>/dev/null || true)
+  if [ ! -d /run/clawbox-gateway-maintenance ] \
+    || { [ -n "$mine" ] && [ "$mine" = "$(guard_id)" ]; }; then
     /usr/local/libexec/clawbox/clawbox-x64-gateway.sh is-active && was_active=1
     # A run whose start failed stopped a gateway that was running.
-    [ "$(cat "$RESTART_OWED" 2>/dev/null)" != active ] || was_active=1
+    [ "$(head -n 1 "$RESTART_OWED" 2>/dev/null)" != active ] || was_active=1
     /usr/local/libexec/clawbox/clawbox-gateway-maintenance.sh enter
     owns_guard=1
+    if [ -s "$RESTART_OWED" ]; then
+      { head -n 1 "$RESTART_OWED"; guard_id; } >"$RESTART_OWED.new"
+      mv -f "$RESTART_OWED.new" "$RESTART_OWED"
+    fi
   fi
   # A direct Install/Configure button needs the same serialization as a full
   # update. An outer update owns an existing guard and decides when to restart.
@@ -869,7 +883,7 @@ with_gateway_stopped() {
     /usr/local/libexec/clawbox/clawbox-gateway-maintenance.sh leave || return $?
     if [ "$was_active" -eq 1 ]; then /usr/bin/systemctl start clawbox-gateway.service || return $?; fi
     [ "$rc" -ne 0 ] || rm -f "$RESTART_OWED"
-  elif [ "$rc" -eq 0 ] && [ "$(cat "$RESTART_OWED" 2>/dev/null)" = inactive ]; then
+  elif [ "$rc" -eq 0 ] && [ "$(head -n 1 "$RESTART_OWED" 2>/dev/null)" = inactive ]; then
     # Stopped under another holder's guard, with no start owed: the holder
     # starts the gateway on the patched core, so no restart is left to finish.
     rm -f "$RESTART_OWED"
