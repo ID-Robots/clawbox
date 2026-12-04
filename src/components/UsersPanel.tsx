@@ -14,6 +14,9 @@
 import { useCallback, useEffect, useState } from "react";
 import StatusMessage from "./StatusMessage";
 import { useT } from "@/lib/i18n";
+import { useSettingsJobs } from "@/hooks/useSettingsJobs";
+import { USER_ACCOUNT_GROUP } from "@/lib/background-task-kinds";
+import { settingsJobFetch } from "@/lib/settings-job-client";
 import OpenClawSharingCard from "./OpenClawSharingCard";
 import OrgModeCard from "./OrgModeCard";
 import StaffMcpCard from "./StaffMcpCard";
@@ -193,6 +196,13 @@ export default function UsersPanel() {
     void load();
   }, [load]);
 
+  // Creating and removing a user are jobs of the box (TASK-2157): a Settings
+  // reopened while one runs draws it, holds the form and the rows, and lists
+  // the users again when it ends.
+  const { running: accountJob } = useSettingsJobs(USER_ACCOUNT_GROUP, { onEnded: () => void load() });
+  const creatingNow = creating || accountJob?.action === "create";
+  const removingNow = removing ?? (accountJob?.action === "remove" ? accountJob.label : null);
+
   const verdict = username ? checkUsername(username) : null;
   const usernameProblem = verdict === "invalid"
     ? t("users.errInvalidUsername")
@@ -202,6 +212,7 @@ export default function UsersPanel() {
   const passwordTooShort = password.length > 0 && password.length < USER_PASSWORD_MIN;
   const mismatch = confirm.length > 0 && confirm !== password;
   const canCreate = !creating
+    && !accountJob
     && verdict === "ok"
     && password.length >= USER_PASSWORD_MIN
     && password.length <= USER_PASSWORD_MAX
@@ -214,7 +225,7 @@ export default function UsersPanel() {
     setFormError(null);
     setNotice(null);
     try {
-      const res = await fetch("/setup-api/users", {
+      const res = await settingsJobFetch("/setup-api/users", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ username, password }),
@@ -243,7 +254,7 @@ export default function UsersPanel() {
     setRemoving(name);
     setNotice(null);
     try {
-      const res = await fetch("/setup-api/users", {
+      const res = await settingsJobFetch("/setup-api/users", {
         method: "DELETE",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ username: name }),
@@ -310,7 +321,7 @@ export default function UsersPanel() {
             {listing.users.map((u) => {
               const isSelf = u.username === listing.currentUser;
               const confirming = confirmRemove === u.username;
-              const busy = removing === u.username;
+              const busy = removingNow === u.username;
               const added = formatDate(u.createdAt);
               return (
                 <li key={u.username} className="px-3 py-3" data-testid={`users-row-${u.username}`}>
@@ -329,7 +340,7 @@ export default function UsersPanel() {
                       <button
                         type="button"
                         onClick={() => { setResetting(u.username); setConfirmRemove(null); setNotice(null); }}
-                        disabled={!!removing || resetBusy}
+                        disabled={!!removingNow || resetBusy}
                         className="px-3 h-8 rounded-lg text-xs text-white/80 bg-white/10 hover:bg-white/15 transition-colors cursor-pointer disabled:opacity-50"
                         data-testid={`users-reset-open-${u.username}`}
                       >
@@ -340,7 +351,7 @@ export default function UsersPanel() {
                       <button
                         type="button"
                         onClick={() => { setConfirmRemove(u.username); setResetting(null); setNotice(null); }}
-                        disabled={!!removing || resetBusy}
+                        disabled={!!removingNow || resetBusy}
                         className="px-3 h-8 rounded-lg text-xs text-red-300 bg-red-500/10 hover:bg-red-500/20 transition-colors cursor-pointer disabled:opacity-50"
                       >
                         {t("users.remove")}
@@ -483,8 +494,8 @@ export default function UsersPanel() {
             disabled={!canCreate}
             className="w-full inline-flex items-center justify-center gap-2 h-10 btn-gradient rounded-lg text-sm font-medium text-white transition-colors cursor-pointer disabled:opacity-50"
           >
-            {creating && <span aria-hidden="true" className="inline-block w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />}
-            {creating ? t("users.creating") : t("users.create")}
+            {creatingNow && <span aria-hidden="true" className="inline-block w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />}
+            {creatingNow ? t("users.creating") : t("users.create")}
           </button>
         </form>
       )}

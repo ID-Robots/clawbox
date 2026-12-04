@@ -7,6 +7,8 @@ import { isolateUserChats } from "@/lib/user-chats";
 import { syncStaffAgents } from "@/lib/org-staff-agents";
 import { hasPersonSession } from "@/lib/owner-session";
 import { isSameOriginRequest } from "@/lib/same-origin";
+import { USER_ACCOUNT_GROUP, USER_ACCOUNT_KIND } from "@/lib/background-task-kinds";
+import { routeAsSettingsJob } from "@/lib/settings-jobs";
 import { sessionIdentity } from "@/lib/route-auth";
 import { forgetChatRequests } from "@/lib/user-limits";
 
@@ -77,9 +79,30 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   if (!(await hasPersonSession(request))) return ownerOnly();
   if (!isSameOriginRequest(request)) return crossOrigin();
+  // Settings asks for a job of the box (TASK-2157): the account's root step
+  // outlives the window. The job reads the body it was asked with; who asked
+  // is still read off this request.
+  const job = await routeAsSettingsJob(request, {
+    path: "/setup-api/users",
+    kind: USER_ACCOUNT_KIND,
+    group: USER_ACCOUNT_GROUP,
+    describe: (body) => ({
+      subject: `user:${String(body.username)}`,
+      action: "create",
+      label: String(body.username),
+      title: `Creating the user ${String(body.username)}`,
+      status: "Creating the account on this box…",
+      done: "The user is created.",
+    }),
+    handler: (asked) => create(asked, request),
+  });
+  return job ?? create(request, request);
+}
+
+async function create(asked: Request, request: Request): Promise<Response> {
   let body: { username?: unknown; password?: unknown };
   try {
-    body = await request.json();
+    body = await asked.json();
   } catch {
     return NextResponse.json({ error: "Invalid JSON", code: "invalid_json" }, { status: 400 });
   }
@@ -108,9 +131,29 @@ export async function POST(request: Request) {
 export async function DELETE(request: Request) {
   if (!(await hasPersonSession(request))) return ownerOnly();
   if (!isSameOriginRequest(request)) return crossOrigin();
+  // As POST: a job of the box, who asked read off this request.
+  const job = await routeAsSettingsJob(request, {
+    path: "/setup-api/users",
+    method: "DELETE",
+    kind: USER_ACCOUNT_KIND,
+    group: USER_ACCOUNT_GROUP,
+    describe: (body) => ({
+      subject: `user:${String(body.username)}`,
+      action: "remove",
+      label: String(body.username),
+      title: `Removing the user ${String(body.username)}`,
+      status: "Removing the account and its home folder…",
+      done: "The user is removed.",
+    }),
+    handler: (asked) => remove(asked, request),
+  });
+  return job ?? remove(request, request);
+}
+
+async function remove(asked: Request, request: Request): Promise<Response> {
   let body: { username?: unknown };
   try {
-    body = await request.json();
+    body = await asked.json();
   } catch {
     return NextResponse.json({ error: "Invalid JSON", code: "invalid_json" }, { status: 400 });
   }

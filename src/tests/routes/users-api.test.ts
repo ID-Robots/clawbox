@@ -1,3 +1,6 @@
+import fs from "fs";
+import os from "os";
+import path from "path";
 import { describe, expect, it, vi, beforeEach } from "vitest";
 
 // Settings → Users. A person's cookie only — the owner's or any other ClawBox
@@ -87,6 +90,42 @@ describe("/setup-api/users", () => {
       expect(removeUser).toHaveBeenCalledWith("clawbox", { currentUser: "alice" });
       expect(res.status).toBe(400);
       expect(await res.json()).toMatchObject({ code: "cannot_remove_owner" });
+    });
+
+    it("asked as a job (TASK-2157): the job reads the body it was asked with and who asked off the person's own request", async () => {
+      const root = fs.mkdtempSync(path.join(os.tmpdir(), "clawbox-users-job-"));
+      const restore = process.env.CLAWBOX_ROOT;
+      process.env.CLAWBOX_ROOT = root;
+      try {
+        const tasks = await import("@/lib/background-tasks");
+        tasks.resetBackgroundTasksForTests();
+        // Only the person's own request carries who they are.
+        vi.mocked(sessionIdentity).mockImplementation(async (r) => (r?.headers.get("x-test-person") === "alice" ? { username: "alice", isOwner: false } : null));
+        vi.mocked(removeUser).mockRejectedValue(new UserAdminError("cannot_remove_self", "You cannot remove the account you are signed in as."));
+        const asked = req("DELETE", { username: "alice", background: true });
+        asked.headers.set("x-test-person", "alice");
+        const res = await route.DELETE(asked);
+        expect(res.status).toBe(202);
+        const { taskId, task } = await res.json();
+        expect(task).toMatchObject({ kind: "user-account", meta: { subject: "user:alice", action: "remove" } });
+        await vi.waitFor(() => expect(tasks.getBackgroundTask(taskId)?.state).toBe("failed"));
+        expect(removeUser).toHaveBeenCalledWith("alice", { currentUser: "alice" });
+        expect(tasks.getBackgroundTask(taskId)?.result).toMatchObject({ code: "cannot_remove_self", httpStatus: 400 });
+
+        vi.mocked(createUser).mockResolvedValue({ username: "bob", createdAt: "2026-09-27T12:00:00.000Z", sv: "b0b0b0b0b0b0b0b0" });
+        const add = await route.POST(req("POST", { username: "bob", password: "correct horse", background: true }));
+        expect(add.status).toBe(202);
+        const added = await add.json();
+        expect(JSON.stringify(added.task)).not.toContain("correct horse");
+        await vi.waitFor(() => expect(tasks.getBackgroundTask(added.taskId)?.state).toBe("succeeded"));
+        expect(createUser).toHaveBeenCalledWith("bob", "correct horse");
+        expect(tasks.getBackgroundTask(added.taskId)?.result).toMatchObject({ user: { username: "bob" }, httpStatus: 201 });
+        tasks.resetBackgroundTasksForTests();
+      } finally {
+        if (restore === undefined) delete process.env.CLAWBOX_ROOT;
+        else process.env.CLAWBOX_ROOT = restore;
+        fs.rmSync(root, { recursive: true, force: true });
+      }
     });
 
     it.each(["POST", "DELETE"] as const)("%s refuses a cross-origin write even from the owner", async (method) => {

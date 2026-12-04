@@ -82,7 +82,7 @@ describe("UsersPanel", () => {
 
     expect(await screen.findByText('users.created{"name":"bob"}')).toBeInTheDocument();
     const post = fetchMock.mock.calls.find(([, init]) => init?.method === "POST");
-    expect(JSON.parse(String(post?.[1]?.body))).toEqual({ username: "bob", password: "correct horse" });
+    expect(JSON.parse(String(post?.[1]?.body))).toEqual({ username: "bob", password: "correct horse", background: true });
     expect(screen.getByText("bob")).toBeInTheDocument();
   });
 
@@ -96,7 +96,7 @@ describe("UsersPanel", () => {
     fireEvent.click(screen.getByText("users.removeConfirmButton"));
     expect(await screen.findByText('users.removed{"name":"alice"}')).toBeInTheDocument();
     const del = fetchMock.mock.calls.find(([, init]) => init?.method === "DELETE");
-    expect(JSON.parse(String(del?.[1]?.body))).toEqual({ username: "alice" });
+    expect(JSON.parse(String(del?.[1]?.body))).toEqual({ username: "alice", background: true });
     await waitFor(() => expect(screen.queryByText("alice")).toBeNull());
   });
 

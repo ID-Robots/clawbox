@@ -59,6 +59,13 @@ export const ASSISTANT_SETTING_GROUP = "assistant-setting";
 export const LOCAL_AI_CHANGE_KIND = "local-ai-change";
 export const LOCAL_AI_CHANGE_GROUP = "local-ai-change";
 /**
+ * Settings → Users: creating a person's account or removing it with its home
+ * folder, a root step each (POST/DELETE /setup-api/users with `background:
+ * true`). One at a time.
+ */
+export const USER_ACCOUNT_KIND = "user-account";
+export const USER_ACCOUNT_GROUP = "user-account";
+/**
  * Every kind that is a Settings action run as a job (src/lib/settings-jobs.ts):
  * `meta` carries `subject`/`action`/`label`, and the desktop's corner card
  * draws it with a turning ring.
@@ -68,4 +75,5 @@ export const SETTINGS_JOB_KINDS: readonly string[] = [
   CHANNEL_SETUP_KIND,
   ASSISTANT_SETTING_KIND,
   LOCAL_AI_CHANGE_KIND,
+  USER_ACCOUNT_KIND,
 ];
