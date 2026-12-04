@@ -40,7 +40,7 @@ directory):
 - the updater's state- and agent-schema rows for the pin match the package's `openclaw.schemaVersions`;
 - install.sh's `OPENCLAW_NODE_ENGINE` is the package's `engines.node` or stricter:
   every Node it accepts, the core accepts too. Stricter is reported as INFO —
-  since 2026.11.3 (and at 2026.11.12) the core accepts `>=24.16.0 <25 || >=26.1.0` again and only
+  since 2026.11.3 (and at 2026.12.2) the core accepts `>=24.16.0 <25 || >=26.1.0` again and only
   recommends the October 2026 security releases, which ClawBox keeps required
   (`>=24.22.1 <25 || >=26.12.1`).
 
@@ -107,6 +107,6 @@ ClawBox file:line that uses it (also as an annotation on the PR diff).
 
 `scripts/harness-contract/run.sh` runs the whole check. It needs a Node the
 pinned core accepts (its `engines.node`, `>=24.16.0 <25 || >=26.1.0` at
-2026.11.12 — not Node 25) and Python 3.11 or newer. It keeps the pinned harnesses in
+2026.12.2 — not Node 25) and Python 3.11 or newer. It keeps the pinned harnesses in
 `~/.cache/clawbox-harness-contract` (`HARNESS_CONTRACT_CACHE`), so only the
 first run after a pin moves uses the network; CI caches the same paths by pin.

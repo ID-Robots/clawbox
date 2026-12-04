@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync, 
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { execFileSync, spawnSync } from "node:child_process";
-import { HUNKS, PATCH_MARKER, SEQ_COLLISION, VERIFIED_VERSIONS, patchHunkSource, patchOpenClawRoot } from "../../../scripts/openclaw-transcript-seq-patch.mjs";
+import { HUNKS, HUNKS_BY_VERSION, PATCH_MARKER, SEQ_COLLISION, VERIFIED_VERSIONS, patchHunkSource, patchOpenClawRoot } from "../../../scripts/openclaw-transcript-seq-patch.mjs";
 
 // The CLI and installer cases start real node and bash processes; see
 // test-timeout-hygiene.test.ts for why the ceiling is declared per file.
@@ -32,7 +32,22 @@ const INPUT_COMMIT_11_12 =
 const WORKER_FILE_11_12 = `import{x}from"./y.mjs";function createSessionActorWorker(){${WORKER_READER_11_12};…${WORKER_CATCH_11_12}close(){}}export{createSessionActorWorker};\n`;
 const INPUT_FILE_11_12 = `import{randomUUID}from"node:crypto";async function persist(){return e.run(async()=>{},async()=>{${INPUT_COMMIT_11_12}}\n`;
 
+/**
+ * The same commit in the published openclaw@2026.12.2 package
+ * (dist/session-accessor.sqlite-transcript-turn-BdxH7sB1.mjs), verbatim: the code is
+ * unchanged, the minifier renamed its locals. That package's worker block and reader are
+ * byte-identical to the 2026.11.12 excerpts above.
+ */
+const INPUT_COMMIT_12_2 =
+  "const o={commandId:randomUUID(),phaseId:`${i}:${a.expectedSessionId}`,expectedState:a.expectedSessionState,lifecycle:{},turn:E};const s=await(i===`acceptInput`?D.acceptInput(o,n,{committed:e=>record(e.value.turn)}):D.adoptRun({...o,sessionId:a.expectedSessionId},n,{committed:e=>record(e.value)}));if(s.kind!==`committed`)throwSessionInputActorFailure(s,t);if(s.failure&&s.failure.origin!==`response`)throw Object.assign(new Error(s.failure.message),{name:s.failure.name});if(!r)throw new Error(`Input actor omitted its committed receipt`);return r.result})";
+const INPUT_FILE_12_2 = `import{randomUUID}from"node:crypto";async function persist(){return e.run(async()=>{},async()=>{${INPUT_COMMIT_12_2}}\n`;
+
 const [WORKER, INPUT] = HUNKS;
+const INPUT_12_2 = HUNKS_BY_VERSION["2026.12.2"][1];
+
+/** Where each excerpt keeps its locals. */
+const LAYOUT_11_12 = { start: "const u={commandId:randomUUID()", receipt: "i", phase: "s", turn: "D", actor: "O", authority: "r" };
+const LAYOUT_12_2 = { start: "const o={commandId:randomUUID()", receipt: "r", phase: "i", turn: "E", actor: "D", authority: "n" };
 
 /** The worker's catch block, run as code: the edit is judged by what it does. */
 function runWorkerCatch(source: string, opts: { error: Error; expected?: unknown; database?: boolean; readThrows?: boolean; uncloneable?: boolean }) {
@@ -70,9 +85,9 @@ function runWorkerCatch(source: string, opts: { error: Error; expected?: unknown
 type Outcome = { kind: string; error?: { name: string; message: string } };
 
 /** The user-turn commit, run as code against an actor that answers from a script. */
-async function runInputCommit(source: string, replies: Outcome[], phase = "adoptRun") {
-  const start = source.indexOf("const u={commandId:randomUUID()");
-  const end = source.indexOf("return i.result})") + "return i.result".length;
+async function runInputCommit(source: string, replies: Outcome[], phase = "adoptRun", layout = LAYOUT_11_12) {
+  const start = source.indexOf(layout.start);
+  const end = source.indexOf(`return ${layout.receipt}.result})`) + `return ${layout.receipt}.result`.length;
   const body = source.slice(start, end);
   const issued: { method: string; command: Record<string, unknown> }[] = [];
   const answer = (method: string) => async (command: Record<string, unknown>, _r: unknown, hooks: { committed: (e: unknown) => void }) => {
@@ -83,11 +98,11 @@ async function runInputCommit(source: string, replies: Outcome[], phase = "adopt
   };
   let uuid = 0;
   const env = {
-    s: phase,
+    [layout.phase]: phase,
     a: { expectedSessionId: "sess-1", expectedSessionState: { revision: 3 } },
-    D: { turn: "prepared" },
-    O: { adoptRun: answer("adoptRun"), acceptInput: answer("acceptInput") },
-    r: { authority: true },
+    [layout.turn]: { turn: "prepared" },
+    [layout.actor]: { adoptRun: answer("adoptRun"), acceptInput: answer("acceptInput") },
+    [layout.authority]: { authority: true },
     t: undefined,
     randomUUID: () => `uuid-${++uuid}`,
     throwSessionInputActorFailure: (d: Outcome) => {
@@ -95,7 +110,7 @@ async function runInputCommit(source: string, replies: Outcome[], phase = "adopt
     },
   };
   const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor;
-  const fn = new AsyncFunction(...Object.keys(env), `"use strict";let i;const record=v=>{i=v};${body}`);
+  const fn = new AsyncFunction(...Object.keys(env), `"use strict";let ${layout.receipt};const record=v=>{${layout.receipt}=v};${body}`);
   try {
     return { result: await fn(...Object.values(env)), issued };
   } catch (error) {
@@ -202,6 +217,37 @@ describe("the user-turn commit edit", () => {
   });
 });
 
+describe("on 2026.12.2", () => {
+  const patched = patchHunkSource(INPUT_FILE_12_2, INPUT_12_2);
+
+  it("takes the 2026.11.12 worker edit as it is, and the user-turn edit in the new names", () => {
+    expect(HUNKS_BY_VERSION["2026.12.2"][0]).toBe(WORKER);
+    expect(patchHunkSource(INPUT_FILE_12_2, INPUT).verdict).toBe("absent");
+    expect(patched.verdict).toBe("patch");
+    expect(patchHunkSource(patched.source, INPUT_12_2)).toEqual({ verdict: "patched", source: patched.source });
+  });
+
+  it("before: a collision refusal loses the message's turn", async () => {
+    const run = await runInputCommit(INPUT_FILE_12_2, [collisionRefusal(), { kind: "committed" }], "adoptRun", LAYOUT_12_2);
+    expect(run.error).toBe(SEQ_COLLISION);
+    expect(run.issued).toHaveLength(1);
+  });
+
+  it("after: the turn is issued once more, as a new command, and commits, for both phases", async () => {
+    for (const phase of ["adoptRun", "acceptInput"]) {
+      const run = await runInputCommit(patched.source, [collisionRefusal(), { kind: "committed" }], phase, LAYOUT_12_2);
+      expect(run.result).toBe("turn-committed");
+      expect(run.issued.map((c) => c.method)).toEqual([phase, phase]);
+      const [first, second] = run.issued.map((c) => c.command);
+      expect(second.commandId).not.toBe(first.commandId);
+      expect({ ...second, commandId: undefined }).toEqual({ ...first, commandId: undefined });
+    }
+    const twice = await runInputCommit(patched.source, [collisionRefusal(), collisionRefusal(), { kind: "committed" }], "adoptRun", LAYOUT_12_2);
+    expect(twice.error).toBe(SEQ_COLLISION);
+    expect(twice.issued).toHaveLength(2);
+  });
+});
+
 const roots: string[] = [];
 afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
@@ -235,6 +281,17 @@ describe("patchOpenClawRoot", () => {
     expect(read(root, INPUT_NAME)).toBe(patchHunkSource(INPUT_FILE_11_12, INPUT).source);
     expect(statSync(path.join(root, "dist", WORKER_NAME)).mode & 0o777).toBe(0o644);
     expect(patchOpenClawRoot(root).result).toBe("already");
+  });
+
+  it("patches a 2026.12.2 core with that version's edits", () => {
+    const root = openclawRoot("2026.12.2", { ...core(), [INPUT_NAME]: INPUT_FILE_12_2 });
+    expect(patchOpenClawRoot(root)).toEqual({ result: "patched", version: "2026.12.2", files: [`dist/${WORKER_NAME}`, `dist/${INPUT_NAME}`] });
+    expect(read(root, INPUT_NAME)).toBe(patchHunkSource(INPUT_FILE_12_2, INPUT_12_2).source);
+    expect(patchOpenClawRoot(root).result).toBe("already");
+    // The 2026.11.12 commit on a core that says 2026.12.2 is not the shape: nothing is written.
+    const stale = openclawRoot("2026.12.2", core());
+    expect(patchOpenClawRoot(stale).result).toBe("mismatch");
+    expect(read(stale, INPUT_NAME)).toBe(INPUT_FILE_11_12);
   });
 
   it("completes a core a previous run left half patched", () => {

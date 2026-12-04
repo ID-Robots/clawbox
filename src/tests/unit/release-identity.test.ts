@@ -185,8 +185,10 @@ describe("the release-facing documents follow the release", () => {
     // config/openclaw-target.txt is what install.sh installs; the notes and the
     // docs page must not announce an older pin. The move to 2026.11.12 came
     // after 4.4.0 was tagged, so 4.4.1's notes carry it and 4.4.0's stay as
-    // they shipped.
-    const pinned = `OpenClaw is updated to ${read("config/openclaw-target.txt").trim()}`;
+    // they shipped. The move to 2026.12.2 came after 4.4.1 was tagged: it is
+    // the next release's to announce, and 4.4.1's notes stay as they shipped.
+    const pin = read("config/openclaw-target.txt").trim();
+    const pinned = `OpenClaw is updated to ${pin === "2026.12.2" ? "2026.11.12" : pin}`;
     const notes441 = read("RELEASE-NOTES-4.4.1.md");
     expect(notes441.split("\n")[0]).toBe("# ClawBox 4.4.1");
     expect(notes441).toContain("Previous release: v4.4.0, 28 November 2026.");

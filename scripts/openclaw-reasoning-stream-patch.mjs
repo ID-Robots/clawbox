@@ -19,8 +19,8 @@
 // handler streams the text as it already does for every answer without
 // reasoning, so nothing in the core itself is touched.
 //
-// ClawBox pins 2026.11.12 now, which carries upstream's fix (as 2026.11.3 and
-// 2026.11.5 did):
+// ClawBox pins 2026.12.2 now, which carries upstream's fix (as 2026.11.3,
+// 2026.11.5 and 2026.11.12 did):
 // on it this reports "not needed" and writes nothing (checked against the
 // published packages). It stays for a box on 2026.10.9 — one that has not
 // updated yet, or a rollback.

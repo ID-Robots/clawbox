@@ -21,7 +21,7 @@
 # update failed: abandoned" and doctor goes on listing it, over a box that is
 # current and healthy.
 #
-# THE CORE'S OWN WAY OUT is `openclaw update repair` (pinned 2026.11.12,
+# THE CORE'S OWN WAY OUT is `openclaw update repair` (pinned 2026.12.2,
 # docs/cli/update/repair-and-recovery.md "update repair"). There is no
 # supported command that edits the update ledger, and ClawBox never touches
 # OpenClaw's database itself. A repair that succeeds acknowledges every

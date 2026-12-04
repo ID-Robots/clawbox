@@ -1345,7 +1345,7 @@ OPENCLAW_RETRY=/usr/bin/env
 if [ -n "${SRC_DIR:-}" ] && [ -x "$SRC_DIR/scripts/openclaw-maintenance-retry.sh" ]; then
   OPENCLAW_RETRY="$SRC_DIR/scripts/openclaw-maintenance-retry.sh"
 fi
-OPENCLAW_VERSION="2026.11.12"
+OPENCLAW_VERSION="2026.12.2"
 
 # Pinned Hermes agent release, in the same spirit as $OPENCLAW_VERSION above:
 # the fleet runs the build WE chose instead of whatever
@@ -9353,7 +9353,7 @@ openclaw_reasoning_stream_patch() {
   return 0
 }
 
-# OpenClaw 2026.11.12 caches a busy session's transcript tail in the Gateway, so a
+# OpenClaw 2026.11.12 (and 2026.12.2) caches a busy session's transcript tail in the Gateway, so a
 # row another process commits into that chat makes the next message's write take a
 # seq that is already used (TASK-2976): the message fails, and on a photo or voice
 # note no retry can recover it. The script makes the Gateway re-read the chat and

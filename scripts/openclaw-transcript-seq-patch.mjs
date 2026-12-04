@@ -41,12 +41,12 @@ import { fileURLToPath } from "node:url";
 export const PATCH_MARKER = "/* clawbox: transcript seq collision re-read (TASK-2976) */";
 
 /** OpenClaw versions this was verified on, against the published package. */
-export const VERIFIED_VERSIONS = ["2026.11.12"];
+export const VERIFIED_VERSIONS = ["2026.11.12", "2026.12.2"];
 
 /** The error SQLite raises for a taken seq; also how a core with its own fix is recognised. */
 export const SEQ_COLLISION = "UNIQUE constraint failed: transcript_events.session_id, transcript_events.seq";
 
-// 1. The session actor worker's command catch block (2026.11.12, minified). The whole
+// 1. The session actor worker's command catch block (2026.11.12 and 2026.12.2, minified). The whole
 // block up to the anchor is matched so every name below means what it means there:
 // e the error, t the command, o the database (out of its transaction by now), n the
 // residents, a the target, i the observer, read() the worker's own state reader.
@@ -85,6 +85,26 @@ export const HUNKS = [
     requires: [],
   },
 ];
+
+// 2026.12.2: the worker block and the reader are byte-identical, and so is the host's
+// handling of a `stale-version` answer (session-actor-durable); the input actor's commit
+// is the same code under other minified names (s→i, u→o, d→s, O→D, r→n, D→E). Upstream's
+// fix (openclaw/openclaw#207645) is still open, so the collision is still there.
+const INPUT_BEFORE_12_2 =
+  "const o={commandId:randomUUID(),phaseId:`${i}:${a.expectedSessionId}`,expectedState:a.expectedSessionState,lifecycle:{},turn:E};";
+const INPUT_ANCHOR_12_2 =
+  "const s=await(i===`acceptInput`?D.acceptInput(o,n,{committed:e=>record(e.value.turn)}):D.adoptRun({...o,sessionId:a.expectedSessionId},n,{committed:e=>record(e.value)}));if(s.kind!==`committed`)throwSessionInputActorFailure(s,t);";
+const INPUT_REPLACEMENT_12_2 =
+  `${PATCH_MARKER}const cbxIssue=o=>i===\`acceptInput\`?D.acceptInput(o,n,{committed:e=>record(e.value.turn)}):D.adoptRun({...o,sessionId:a.expectedSessionId},n,{committed:e=>record(e.value)});let s=await cbxIssue(o);if(s.kind===\`stale-version\`&&s.error?.message?.includes(\`${SEQ_COLLISION}\`))s=await cbxIssue({...o,commandId:randomUUID()});if(s.kind!==\`committed\`)throwSessionInputActorFailure(s,t);`;
+
+/** The edits for each verified version; a version not listed is judged with HUNKS. */
+export const HUNKS_BY_VERSION = {
+  "2026.11.12": HUNKS,
+  "2026.12.2": [
+    HUNKS[0],
+    { ...HUNKS[1], find: INPUT_BEFORE_12_2 + INPUT_ANCHOR_12_2, replace: INPUT_BEFORE_12_2 + INPUT_REPLACEMENT_12_2 },
+  ],
+};
 
 function occurrences(source, needle) {
   let n = 0;
@@ -160,7 +180,7 @@ export function patchOpenClawRoot(root, { verifiedVersions = VERIFIED_VERSIONS }
   } catch {
     return { result: "no-core", version, files: [] };
   }
-  const plans = HUNKS.map((hunk) => {
+  const plans = (HUNKS_BY_VERSION[version] ?? HUNKS).map((hunk) => {
     const verdicts = names
       .filter((name) => name.startsWith(hunk.prefix))
       .map((name) => {

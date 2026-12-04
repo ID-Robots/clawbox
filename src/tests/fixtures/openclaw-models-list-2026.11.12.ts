@@ -29,7 +29,11 @@
  * `openclaw models list --refresh`. CHECKED against the published 2026.11.12
  * package by evaluating its own stderr loop and `--json` printer over
  * `GATEWAY_ANSWER` (both orders of the outcomes): the stdout is `CLI_STDOUT`
- * unchanged and the stderr is the two lists below. CHECKED LIVE against 2026.11.5 on a lab board: for the
+ * unchanged and the stderr is the two lists below. 2026.12.2 keeps all of it
+ * (its list.list-command and catalog-warnings bundles differ from 2026.11.12's
+ * in their imports only; the request, deadlines and capability read the same)
+ * except `modelKey`, which no longer drops an `ollama/` prefix: these anthropic
+ * rows print the same, so the sides below are kept. CHECKED LIVE against 2026.11.5 on a lab board: for the
  * anthropic, openai and deepseek providers, `openclaw models list --provider
  * <p> --all --json` printed exactly what `cliJsonFromModelsList` makes of the
  * running gateway's own `models.list` answer (10, 16 and 4 rows, the provider

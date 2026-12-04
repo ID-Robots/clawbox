@@ -37,6 +37,10 @@ describe("cliJsonFromModelsList", () => {
     expect(only({ models: [{ provider: " OpenAI ", id: "openai/gpt-x" }] }).key).toBe("openai/gpt-x");
     expect(only({ models: [{ provider: "", id: "gpt-x" }] }).key).toBe("gpt-x");
     expect(only({ models: [{ provider: "openai", id: " " }] }).key).toBe("openai");
+    // 2026.12.2: never for ollama, whose model names can start with `ollama/` themselves.
+    expect(only({ models: [{ provider: "ollama", id: "ollama/llama3" }] }).key).toBe("ollama/ollama/llama3");
+    expect(only({ models: [{ provider: " Ollama ", id: "OLLAMA/llama3" }] }).key).toBe("Ollama/OLLAMA/llama3");
+    expect(only({ models: [{ provider: "ollama", id: "llama3" }] }).key).toBe("ollama/llama3");
   });
 
   it("prints null for what the gateway did not say, and contextTokens only when it did", () => {
