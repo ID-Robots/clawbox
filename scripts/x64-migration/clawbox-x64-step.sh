@@ -770,8 +770,6 @@ update_openclaw() {
     replace_openclaw_core "${current:-none}" "$target" || return 1
   fi
   reapply_owner_core_patches || return $?
-  # Here too, so a new core starts patched and openclaw_patch finds nothing to do.
-  apply_core_dist_patches
   # Validate without rewriting configuration or running a second migration,
   # through the mirror's retry wrapper: the core refuses a config read while a
   # gateway start or a doctor run holds its state for maintenance and says to
@@ -783,6 +781,10 @@ update_openclaw() {
   else
     as_owner "$NPM_PREFIX/bin/openclaw" config validate --json </dev/null || return $?
   fi
+  # Here too, so a new core starts patched and openclaw_patch finds nothing to
+  # do. Only once the configuration is accepted: a step that fails returns
+  # before its restart, and must not leave a patched core the gateway never loads.
+  apply_core_dist_patches
   if [ "$current" != "$target" ]; then
     echo "OpenClaw $target installed; configuration accepted"
   else

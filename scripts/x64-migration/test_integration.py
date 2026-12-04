@@ -482,10 +482,10 @@ printf 'patched\\n' > "$1/patched-by-hook.js"
 
     DIST_PATCHES=['openclaw-reasoning-stream-patch.mjs','openclaw-transcript-seq-patch.mjs']
 
-    def dist_patch_fixture(self):
+    def dist_patch_fixture(self,doctor_exit=0):
         """The core fixture with both dist patches in the mirror; `node <patch> <core>` records who ran
         which copy over which core, and writes the core once (patch-exit makes it fail instead)."""
-        root,worker,_=self.core_fixture()
+        root,worker,_=self.core_fixture(doctor_exit)
         for name in self.DIST_PATCHES:
             (root/'mirror/scripts'/name).write_text('// fixture\n')
         # The mutable checkout is not where the patches come from.
@@ -554,6 +554,14 @@ printf 'patched\\n' > "$1/patched-by-hook.js"
         result=self.run_worker(worker,'openclaw_patch')
         self.assertEqual(result.returncode,0,result.stderr)
         self.assertIn('the gateway kept running',result.stdout)
+        self.assertNotIn('gateway-stop',(root/'events').read_text())
+
+    def test_core_step_refused_by_validation_writes_no_patch_the_gateway_would_never_load(self):
+        """The failing step returns before its restart: a core patched then would run unpatched for good."""
+        root,worker=self.dist_patch_fixture(42)
+        result=self.run_worker(worker,'openclaw_install')
+        self.assertEqual(result.returncode,42,result.stderr)
+        self.assertEqual(self.patch_events(root),[])
         self.assertNotIn('gateway-stop',(root/'events').read_text())
 
     def test_concurrent_core_steps_never_overlap(self):
