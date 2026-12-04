@@ -5419,6 +5419,32 @@ describe("updater", () => {
       expect(gatewayOrder("gateway.suspend.prepare")).toBeLessThan(dispatch);
       await vi.waitFor(() => expect(mockResumeGatewayAdmission).toHaveBeenCalledWith("lease-desktop"));
     });
+
+    it("leaves the x64 desktop's gateway running when its core is already at the pin: no adapter step, no wait, no drain (TASK-2164)", async () => {
+      // The core step is skipped before any dispatch (openclawStepSkip), so the
+      // root adapter that stops the owner's gateway first thing never runs, and
+      // nothing is counted or drained for a stop that does not happen.
+      mockX64Integration.mockReturnValue(true);
+      mockReadFile.mockImplementation(async (file) => {
+        const name = String(file);
+        if (name.endsWith("BUILD_ID")) return "rebuilt-build-id\n";
+        if (name.endsWith("config/openclaw-target.txt")) return `${PINNED_CORE}\n`;
+        if (name === "/etc/clawbox/x64-integration.env") return "INSTALL_HOME=/home/desk-owner\nNPM_PREFIX=/home/desk-owner/.npm-global\n"; // public-hygiene: allow a made-up account in a test fixture
+        throw new Error("ENOENT");
+      });
+      setupExecFileMock({
+        "openclaw --version": { stdout: `OpenClaw ${PINNED_CORE} (3f2a1bc)\n`, stderr: "" },
+        "--no-block rebuild_reboot": REBOOT_REFUSED,
+        ping: { stdout: "", stderr: "" },
+        systemctl: { stdout: "", stderr: "" },
+      });
+      updater.startUpdate();
+      await vi.waitFor(() => expect(updater.getUpdateState().phase).toBe("failed"));
+      expect(commands().some((call) => /clawbox-run-root-step\.sh openclaw_install$/.test(call))).toBe(false);
+      expect(updater.getUpdateState().steps.find((s) => s.id === "openclaw_install")?.status).toBe("completed");
+      expect(mockGatewayCall).not.toHaveBeenCalled();
+      expect(mockActiveAgentWork).not.toHaveBeenCalled();
+    });
   });
 
   describe("startOpenclawUpdate", () => {
