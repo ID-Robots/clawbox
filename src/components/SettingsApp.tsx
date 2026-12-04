@@ -53,6 +53,7 @@ import DbMaintenancePanel from "./DbMaintenancePanel";
 import ClawboxMcpPanel from "./ClawboxMcpPanel";
 import PathGuardPanel from "./PathGuardPanel";
 import ComputerUsePanel from "./ComputerUsePanel";
+import AgentSandboxPanel from "./AgentSandboxPanel";
 import UsersPanel from "./UsersPanel";
 import { useSettledSessionUser } from "@/lib/use-session-user";
 import { isOrgMember, ORG_USER_SETTINGS_SECTIONS } from "@/lib/org-mode";
@@ -6573,6 +6574,9 @@ export default function SettingsApp({ ui, asPage = false }: SettingsAppProps) {
             {/* Owner-only switch for Hermes' desktop control. Draws nothing
                 unless CLAWBOX_COMPUTER_USE_SETTING=1 (its route is a 404). */}
             <ComputerUsePanel />
+            {/* Owner-only switch for the agent tool sandbox: rootless Podman
+                for every session but the main chat, off by default. */}
+            <AgentSandboxPanel />
             <BackgroundJobsPanel />
             {/* The scheduled-job alerts (TASK-2179): the switch, and which of
                 the assistant's scheduled jobs are failing — where the alert's
