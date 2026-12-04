@@ -220,6 +220,33 @@ describe("/updating draws the System Update run view", () => {
     expect(document.querySelector("[data-testid^='reconnect-stage']")).toBeNull();
   });
 
+  it("says when the run is holding a gateway stop back for agent runs, and \"Update anyway\" releases it (GitHub #1269)", async () => {
+    const startedAt = Date.now();
+    const holding: Partial<UpdateState> = {
+      ...RUNNING,
+      steps: steps(7, { status: "running", detail: "Waiting for 2 agent runs…" }),
+      // 14.5 min left by the box's own count: said as 15, whatever this device's clock reads.
+      busyWait: { phase: "waiting", active: 2, startedAt, until: startedAt + 900_000, leftMs: 870_000 },
+    };
+    const box = stubBox(() => ({ body: holding }));
+    const view = render(<UpdatingPage />);
+    await advance();
+    const run = view.getByTestId("update-run");
+    const notice = within(run).getByTestId("update-run-notice");
+    expect(notice).toHaveTextContent("Waiting for 2 agent runs…");
+    expect(notice).toHaveTextContent("The update stops the assistant once that work is done, or after 15 min at the latest.");
+    expect(notice).toHaveAttribute("data-tone", "warn");
+    expect(within(run).getByTestId("update-step-detail")).toHaveTextContent("Waiting for 2 agent runs…");
+
+    fireEvent.click(within(notice).getByRole("button", { name: "Update anyway" }));
+    await advance();
+    const release = box.fetchMock.mock.calls.filter(([u]) => String(u) === "/setup-api/update/run");
+    expect(release).toHaveLength(1);
+    expect(JSON.parse(String(release[0]?.[1]?.body))).toEqual({ ignoreBusy: true });
+    // That wait is not offered again; the line is "don't power off" once more.
+    expect(within(run).getByTestId("update-run-notice")).toHaveTextContent("Don't power off until this finishes.");
+  });
+
   it("lists eight of the box's ten steps: Chromium and VNC run but are not shown or counted", async () => {
     stubBox(() => ({ body: RUNNING }));
     const view = render(<UpdatingPage />);
@@ -829,6 +856,97 @@ describe("Update goes straight to /updating", () => {
     const dialog = app.getByRole("dialog");
     expect(dialog).toHaveTextContent("1 agent run is active. The update stops it mid-task. Wait until it finishes, or update anyway.");
     expect(dialog).not.toHaveTextContent("runs are active");
+  });
+
+  it("\"Wait until done\" asks the box again every 15 s, quietly, and starts the update by itself once the work is done", async () => {
+    const bodies: unknown[] = [];
+    let busyAnswers = 2;
+    let started = false;
+    const box = stubBox(
+      () => (started ? { body: RUNNING } : { body: IDLE, locked: false }),
+      async () => {
+        const call = box.fetchMock.mock.calls.filter(([u]) => String(u) === "/setup-api/update/run").at(-1);
+        bodies.push(JSON.parse(String(call?.[1]?.body ?? "{}")));
+        if (busyAnswers-- > 0) return respond({ started: false, busy: true, work: { coding: 0, agents: 1, total: 1 } }, {}, 409);
+        started = true;
+        return respond({ started: true });
+      },
+    );
+    const app = render(<SystemUpdateApp />);
+    await advance();
+    fireEvent.click(app.getByRole("button", { name: "Update everything" }));
+    await advance();
+    fireEvent.click(within(app.getByRole("dialog")).getByRole("button", { name: "Wait until done" }));
+    await advance();
+    expect(app.queryByRole("dialog")).toBeNull();
+    expect(app.getByTestId("update-busy-waiting")).toHaveTextContent("Waiting for 1 agent run…");
+    expect(app.getByTestId("update-busy-waiting")).toHaveTextContent("The update starts by itself once that work is done.");
+    expect(bodies).toHaveLength(1);
+
+    // Still busy: the note stays, nothing flickers into the hand-over.
+    await advance(15_000);
+    expect(bodies).toHaveLength(2);
+    expect(app.getByTestId("update-busy-waiting")).toBeTruthy();
+    expect(document.querySelector('[data-testid="update-handover"]')).toBeNull();
+
+    // Done: the box takes the same request, never an "Update anyway".
+    await advance(15_000);
+    expect(bodies).toEqual([{ force: true }, { force: true }, { force: true }]);
+    expect(app.queryByTestId("update-busy-waiting")).toBeNull();
+    expect(document.querySelector('[data-testid="update-handover"]')).not.toBeNull();
+  });
+
+  it("\"Update anyway\" while waiting sends ignoreBusy and stops asking", async () => {
+    const bodies: unknown[] = [];
+    let anyway = false;
+    const box = stubBox(
+      () => (anyway ? { body: RUNNING } : { body: IDLE, locked: false }),
+      async () => {
+        const call = box.fetchMock.mock.calls.filter(([u]) => String(u) === "/setup-api/update/run").at(-1);
+        const body = JSON.parse(String(call?.[1]?.body ?? "{}"));
+        bodies.push(body);
+        if (body.ignoreBusy === true) { anyway = true; return respond({ started: true }); }
+        return respond({ started: false, busy: true, work: { coding: 2, agents: 0, total: 2 } }, {}, 409);
+      },
+    );
+    const app = render(<SystemUpdateApp />);
+    await advance();
+    fireEvent.click(app.getByRole("button", { name: "Update everything" }));
+    await advance();
+    fireEvent.click(within(app.getByRole("dialog")).getByRole("button", { name: "Wait until done" }));
+    await advance();
+    expect(app.getByTestId("update-busy-waiting")).toHaveTextContent("Waiting for 2 agent runs…");
+    fireEvent.click(within(app.getByTestId("update-busy-waiting")).getByRole("button", { name: "Update anyway" }));
+    await advance();
+    expect(bodies).toEqual([{ force: true }, { force: true, ignoreBusy: true }]);
+    expect(document.querySelector('[data-testid="update-handover"]')).not.toBeNull();
+    await advance(30_000);
+    expect(bodies).toHaveLength(2);
+  });
+
+  it("Cancel on the waiting note stops asking and puts the Update button back", async () => {
+    const bodies: unknown[] = [];
+    const box = stubBox(
+      () => ({ body: IDLE, locked: false }),
+      async () => {
+        const call = box.fetchMock.mock.calls.filter(([u]) => String(u) === "/setup-api/update/run").at(-1);
+        bodies.push(JSON.parse(String(call?.[1]?.body ?? "{}")));
+        return respond({ started: false, busy: true, work: { coding: 1, agents: 0, total: 1 } }, {}, 409);
+      },
+    );
+    const app = render(<SystemUpdateApp />);
+    await advance();
+    fireEvent.click(app.getByRole("button", { name: "Update everything" }));
+    await advance();
+    fireEvent.click(within(app.getByRole("dialog")).getByRole("button", { name: "Wait until done" }));
+    await advance(15_000);
+    expect(bodies).toHaveLength(2);
+    fireEvent.click(within(app.getByTestId("update-busy-waiting")).getByRole("button", { name: "Cancel" }));
+    await advance();
+    expect(app.queryByTestId("update-busy-waiting")).toBeNull();
+    expect(app.getByRole("button", { name: "Update everything" })).toBeTruthy();
+    await advance(45_000);
+    expect(bodies).toHaveLength(2);
   });
 
   it("leaves anyway when the click's request never answers: /updating follows what the box has", async () => {

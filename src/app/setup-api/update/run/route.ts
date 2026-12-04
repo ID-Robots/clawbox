@@ -1,7 +1,7 @@
 export const dynamic = "force-dynamic";
 
 import { NextResponse } from "next/server";
-import { startUpdate, isUpdateCompleted, startWouldOverlapUpdate } from "@/lib/updater";
+import { startUpdate, isUpdateCompleted, releaseBusyWait, startWouldOverlapUpdate } from "@/lib/updater";
 import { requireSession } from "@/lib/route-auth";
 import { auditActorOf, recordAudit } from "@/lib/audit-log";
 import { hasPersonSession } from "@/lib/owner-session";
@@ -41,13 +41,6 @@ export async function POST(request: Request) {
   }
 
   try {
-    // An update already in flight answers every click, as startUpdate would —
-    // the update screen then shows that run from the status route. Asked here
-    // because startUpdate cannot: a server the update restarted owns nothing
-    // until its first ask, and a start then would run beside the rebuild unit.
-    if (await startWouldOverlapUpdate()) {
-      return NextResponse.json({ started: false, error: "Update already in progress" });
-    }
     let force = false;
     // The owner's explicit "Back up and update anyway" for an update that would
     // install an older harness than the one that wrote the box's data. Only a
@@ -63,6 +56,21 @@ export async function POST(request: Request) {
       // No body or invalid JSON — that's fine
     }
 
+    // "Update anyway" from /updating, for the run that is holding a gateway
+    // stop back for agent work: it ends that wait, it does not start a run.
+    if (ignoreBusy && releaseBusyWait()) {
+      await recordAudit({ event: "update_start", actor: await auditActorOf(request), detail: { ignoreBusy, busyReleased: true } }, request);
+      return NextResponse.json({ started: false, busyReleased: true });
+    }
+
+    // An update already in flight answers every click, as startUpdate would —
+    // the update screen then shows that run from the status route. Asked here
+    // because startUpdate cannot: a server the update restarted owns nothing
+    // until its first ask, and a start then would run beside the rebuild unit.
+    if (await startWouldOverlapUpdate()) {
+      return NextResponse.json({ started: false, error: "Update already in progress" });
+    }
+
     if (!force) {
       const alreadyDone = await isUpdateCompleted();
       if (alreadyDone) {
@@ -72,7 +80,8 @@ export async function POST(request: Request) {
 
     // The update stops the gateway and restarts the setup server: agent work
     // running now would die mid-task (GitHub #1269). Say so first; the owner
-    // waits, or updates anyway with `ignoreBusy`.
+    // waits, or updates anyway with `ignoreBusy`. A run that starts still
+    // waits, bounded, before each gateway stop (withGatewayStopHeldForAgentWork).
     if (!ignoreBusy) {
       const work = await activeAgentWork();
       if (work.total > 0) {
@@ -80,7 +89,7 @@ export async function POST(request: Request) {
       }
     }
 
-    const result = startUpdate({ allowHarnessDowngrade });
+    const result = startUpdate({ allowHarnessDowngrade, ignoreBusy });
     // The /updating screen's "What's new" panel (TASK-1205), read and cached
     // while this server is still up to read it — the rebuild stops it for
     // minutes. Fired, never awaited: the update does not wait for a panel.

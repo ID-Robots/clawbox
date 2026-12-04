@@ -16,6 +16,7 @@ import {
   type RunNotice,
   type VersionInfo,
 } from "@/components/UpdateRunView";
+import { UPDATE_IGNORE_BUSY_FLAG } from "@/lib/update-constants";
 
 /**
  * The screen the owner sees while an update owns the box.
@@ -167,6 +168,26 @@ function UpdatingScreen() {
     return () => window.clearTimeout(id);
   }, [leave]);
 
+  // The run is holding a gateway stop back for agent runs it would cut short
+  // (GitHub #1269): say so, with the owner's way out. Its own budget ends the
+  // wait anyway, so the minutes left are part of what is true here — as the
+  // box counts them, never against this device's clock. A wait the owner has
+  // released is not offered again; a later one is.
+  const [released, setReleased] = useState<number | null>(null);
+  const busyWait = status === "updating" && !run.offline ? run.state?.busyWait : undefined;
+  const holding = busyWait && busyWait.active > 0 && busyWait.startedAt !== released ? busyWait : undefined;
+  const minutesLeft = holding && typeof holding.leftMs === "number" && Number.isFinite(holding.leftMs)
+    ? Math.max(1, Math.ceil(holding.leftMs / 60_000))
+    : null;
+  const updateAnyway = (startedAt: number) => {
+    setReleased(startedAt);
+    void fetch("/setup-api/update/run", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ [UPDATE_IGNORE_BUSY_FLAG]: true }),
+    }).then((res) => { if (!res.ok) setReleased(null); }, () => setReleased(null));
+  };
+
   // The line across the bottom: the one thing the owner may need to ACT on.
   // A finished run says it is going back to the desktop — unless its lock is
   // still held past the budget, when that promise is the one thing not
@@ -175,6 +196,25 @@ function UpdatingScreen() {
     ? undefined
     : status === "completed" && (leave === "completed" || !stuck)
       ? { icon: "task_alt", title: tr("update.returningToDesktop", "Update complete. Returning to the desktop…") }
+      : holding
+        ? {
+            icon: "pending_actions",
+            tone: "warn",
+            title: holding.active === 1
+              ? tr("update.busyWaitingOne", "Waiting for 1 agent run…")
+              : tr("update.busyWaiting", "Waiting for {count} agent runs…", { count: holding.active }),
+            note: minutesLeft !== null
+              ? tr(
+                  "update.busyRunnerHint",
+                  "The update stops the assistant once that work is done, or after {minutes} min at the latest.",
+                  { minutes: minutesLeft },
+                )
+              : null,
+            action: {
+              label: tr("update.busyUpdateAnyway", "Update anyway"),
+              onClick: () => updateAnyway(holding.startedAt),
+            },
+          }
       : stuck
         ? {
             icon: "warning",

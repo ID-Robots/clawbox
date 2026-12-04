@@ -285,6 +285,9 @@ export function updateScreenCss(screen: { width: number; height: number } | null
   };
 }
 
+/** How often "Wait until done" asks the box again whether its agent runs have finished. */
+const BUSY_RETRY_MS = 15_000;
+
 /** The line across the bottom of a live or finished run: "don't power off", or what the screen around it has to say. */
 export interface RunNotice {
   /** A Material Symbols glyph. */
@@ -293,6 +296,8 @@ export interface RunNotice {
   note?: string | null;
   /** "warn": something the owner may have to act on. */
   tone?: "warn";
+  /** The one thing the owner can do about it, as a button at the end of the line. */
+  action?: { label: string; onClick: () => void; pending?: boolean };
 }
 
 /** What a screen calls the run it shows. Its own failure to start or clear one is a stopped run too. */
@@ -372,11 +377,19 @@ export interface UpdateRun {
   dismissError: string | null;
   /**
    * The box refused the click because agent work is running (GitHub #1269):
-   * how much, until the owner waits ({@link clearBusy}) or updates anyway
-   * (`trigger(false, true)`). Null otherwise.
+   * how much, until the owner cancels ({@link clearBusy}), waits
+   * ({@link waitForBusy}) or updates anyway (`trigger(allowDowngrade, true)`).
+   * `waiting` is the owner's "Wait until done"; `allowDowngrade` is the click
+   * that was refused, so either answer starts the update the owner asked for.
+   * Null otherwise.
    */
-  busy: { coding: number; agents: number; total: number } | null;
+  busy: { coding: number; agents: number; total: number; waiting: boolean; allowDowngrade: boolean } | null;
   clearBusy: () => void;
+  /**
+   * "Wait until done": ask the box again every 15 s, quietly, until no agent
+   * run is left and the update starts by itself.
+   */
+  waitForBusy: () => void;
   /**
    * Start a run (Update, Resume, Try again); `allowDowngrade` is the owner's "Back up and
    * update anyway", `ignoreBusy` their "Update anyway" over running agent work.
@@ -410,7 +423,17 @@ export function useUpdateRun({ hold = false, onCompleted }: { hold?: boolean; on
   const [reconnects, setReconnects] = useState(0);
   const [answer, setAnswer] = useState<RunAnswer | null>(null);
   const [busy, setBusy] = useState<UpdateRun["busy"]>(null);
-  const clearBusy = useCallback(() => setBusy(null), []);
+  // The owner's "Wait until done" is still the answer: a re-ask that comes
+  // back after a Cancel or an "Update anyway" says nothing.
+  const waitingRef = useRef(false);
+  const clearBusy = useCallback(() => {
+    waitingRef.current = false;
+    setBusy(null);
+  }, []);
+  const waitForBusy = useCallback(() => {
+    waitingRef.current = true;
+    setBusy((prev) => (prev ? { ...prev, waiting: true } : prev));
+  }, []);
   const [dismissError, setDismissError] = useState<string | null>(null);
 
   const pollRef = useRef<number | null>(null);
@@ -581,12 +604,19 @@ export function useUpdateRun({ hold = false, onCompleted }: { hold?: boolean; on
   //
   // `allowDowngrade` is the owner's "Back up and update anyway", offered only on
   // a run the server refused for installing an older harness.
-  const trigger = useCallback(async (allowDowngrade = false, ignoreBusy = false) => {
-    setBusy(null);
-    setStarted(true);
-    setError(null);
-    setDismissError(null);
-    setState(null);
+  //
+  // `quiet` is "Wait until done" asking again: nothing on screen moves until
+  // the answer is something other than another busy refusal.
+  const start = useCallback(async (allowDowngrade = false, ignoreBusy = false, quiet = false) => {
+    const begin = () => {
+      waitingRef.current = false;
+      setBusy(null);
+      setStarted(true);
+      setError(null);
+      setDismissError(null);
+      setState(null);
+    };
+    if (!quiet) begin();
     // /updating goes on asking whatever the click's answer: the request can be
     // lost to the very restart it set off, and the lock may still be held.
     const followAnyway = () => {
@@ -608,19 +638,28 @@ export function useUpdateRun({ hold = false, onCompleted }: { hold?: boolean; on
         const data = await res.json().catch(() => ({}));
         if (res.status === 409 && data?.busy === true) {
           // Agent work is running (GitHub #1269). Nothing started and nothing
-          // failed: the owner waits, or updates anyway.
+          // failed: the owner waits, or updates anyway. A re-ask that comes
+          // back after a Cancel or an "Update anyway" says nothing.
+          if (quiet && !waitingRef.current) return;
           const work = (data.work ?? {}) as Record<string, unknown>;
           const n = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : 0);
           setStarted(false);
-          setBusy({ coding: n(work.coding), agents: n(work.agents), total: n(work.total) });
+          setBusy({
+            coding: n(work.coding), agents: n(work.agents), total: n(work.total),
+            waiting: quiet, allowDowngrade: allowDowngrade === true,
+          });
           return;
         }
+        if (quiet) begin();
         setError(typeof data.error === "string"
           ? data.error
           : tr("update.startFailedHttp", "Failed to start update (HTTP {status})", { status: res.status }));
         followAnyway();
         return;
       }
+      // The work is done and the box took it: from here on the answer is the
+      // click's own.
+      if (quiet) begin();
       // A 200 can still say the click started nothing: another run holds the
       // box, or a database compaction does. Show the run if there is one — a
       // live one to join, or one that has just failed (an interrupted run's
@@ -649,10 +688,33 @@ export function useUpdateRun({ hold = false, onCompleted }: { hold?: boolean; on
       // lock's to say, and the page leaves when it does.
       startPolling({ seen: hold });
     } catch (err) {
+      // The box did not answer a re-ask: keep waiting.
+      if (quiet) return;
       setError(err instanceof Error ? err.message : tr("update.startFailed", "Failed to start update"));
       followAnyway();
     }
   }, [hold, startPolling, tr]);
+
+  const trigger = useCallback(
+    (allowDowngrade = false, ignoreBusy = false) => start(allowDowngrade, ignoreBusy),
+    [start],
+  );
+
+  // "Wait until done": ask again until the box has no agent run left and the
+  // update starts — the screen stays on the waiting note, never flickering
+  // into "updating" for a refusal. One ask at a time.
+  const busyWaiting = busy?.waiting === true;
+  const busyAllowDowngrade = busy?.allowDowngrade === true;
+  useEffect(() => {
+    if (!busyWaiting) return;
+    let inFlight = false;
+    const id = window.setInterval(() => {
+      if (inFlight) return;
+      inFlight = true;
+      void start(busyAllowDowngrade, false, true).finally(() => { inFlight = false; });
+    }, BUSY_RETRY_MS);
+    return () => window.clearInterval(id);
+  }, [busyWaiting, busyAllowDowngrade, start]);
 
   const dismiss = useCallback(async (): Promise<DismissOutcome> => {
     stopPolling();
@@ -719,7 +781,7 @@ export function useUpdateRun({ hold = false, onCompleted }: { hold?: boolean; on
     }
   }, [hold, stopPolling, startPolling, tr]);
 
-  return { state, error, started, offline, reconnects, answer, dismissError, busy, clearBusy, trigger, dismiss };
+  return { state, error, started, offline, reconnects, answer, dismissError, busy, clearBusy, waitForBusy, trigger, dismiss };
 }
 
 /**
@@ -1388,6 +1450,17 @@ export function UpdateRunView({
               <p className={`m-0 font-medium ${warn ? "text-amber-100" : "text-gray-300"}`}>{bar.title}</p>
               {bar.note && <p className="us-bar-note m-0 mt-1 text-[11px]">{bar.note}</p>}
             </div>
+            {bar.action && (
+              <button
+                type="button"
+                onClick={bar.action.onClick}
+                disabled={bar.action.pending}
+                data-testid="update-run-notice-action"
+                className="ml-auto shrink-0 rounded-full border border-amber-500/40 bg-amber-500/15 px-4 py-2 text-xs font-semibold text-amber-100 hover:bg-amber-500/25 disabled:opacity-50 cursor-pointer"
+              >
+                {bar.action.label}
+              </button>
+            )}
           </div>
         )}
       </div>
