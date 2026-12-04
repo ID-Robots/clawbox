@@ -627,6 +627,19 @@ esac
         self.assertEqual((root/'gateway-state').read_text().strip(),'inactive')
         self.assertFalse((root/'restart-owed').exists())
 
+    def test_patch_step_under_another_holders_guard_owes_no_restart_afterwards(self):
+        """The holder starts the gateway on the patched core: a record left behind would restart it again later."""
+        root,worker=self.dist_patch_fixture()
+        (root/'gateway-state').write_text('inactive\n'); (root/'guard').mkdir()
+        result=self.run_worker(worker,'openclaw_patch')
+        self.assertEqual(result.returncode,0,result.stderr)
+        self.assertNotIn('system-start',(root/'events').read_text().splitlines())
+        self.assertFalse((root/'restart-owed').exists())
+        (root/'guard').rmdir(); (root/'gateway-state').write_text('active\n'); (root/'events').write_text('')
+        result=self.run_worker(worker,'openclaw_patch')
+        self.assertIn('the gateway kept running',result.stdout)
+        self.assertNotIn('gateway-stop',(root/'events').read_text())
+
     def test_patch_step_leaves_an_unsettled_core_and_its_gateway_alone(self):
         root,worker=self.dist_patch_fixture()
         self.unsettle_core(root)

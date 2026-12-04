@@ -869,6 +869,10 @@ with_gateway_stopped() {
     /usr/local/libexec/clawbox/clawbox-gateway-maintenance.sh leave || return $?
     if [ "$was_active" -eq 1 ]; then /usr/bin/systemctl start clawbox-gateway.service || return $?; fi
     [ "$rc" -ne 0 ] || rm -f "$RESTART_OWED"
+  elif [ "$rc" -eq 0 ] && [ "$(cat "$RESTART_OWED" 2>/dev/null)" = inactive ]; then
+    # Stopped under another holder's guard, with no start owed: the holder
+    # starts the gateway on the patched core, so no restart is left to finish.
+    rm -f "$RESTART_OWED"
   fi
   return "$rc"
 }
