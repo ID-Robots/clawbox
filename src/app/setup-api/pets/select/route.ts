@@ -9,6 +9,8 @@ import {
   selectPet,
 } from "@/lib/hermes-pets";
 import { isSameOriginRequest } from "@/lib/same-origin";
+import { PET_SELECT_GROUP, PET_SELECT_KIND } from "@/lib/background-task-kinds";
+import { routeAsSettingsJob } from "@/lib/settings-jobs";
 
 /**
  * POST /setup-api/pets/select  { slug: string }   — install if needed, activate
@@ -25,7 +27,29 @@ export async function POST(request: Request) {
   if (!isSameOriginRequest(request)) {
     return NextResponse.json({ error: "This can only be done from this ClawBox's own pages.", code: "cross_origin" }, { status: 403 });
   }
+  // Settings asks for a job of the box (TASK-2157): the download and the
+  // Hermes CLI behind it outlive the window.
+  const job = await routeAsSettingsJob(request, {
+    path: "/setup-api/pets/select",
+    kind: PET_SELECT_KIND,
+    group: PET_SELECT_GROUP,
+    describe: (body) => {
+      const slug = typeof body.slug === "string" && body.slug ? body.slug : null;
+      return {
+        subject: slug ?? "__off__",
+        action: "select",
+        label: slug ?? "no pet",
+        title: slug ? `Switching the pet to ${slug}` : "Turning the pet off",
+        status: slug ? "Downloading and switching the pet…" : "Turning the pet off…",
+        done: "The pet is switched.",
+      };
+    },
+    handler: select,
+  });
+  return job ?? select(request);
+}
 
+async function select(request: Request): Promise<Response> {
   let body: unknown;
   try {
     body = await request.json();

@@ -73,6 +73,13 @@ export const USER_ACCOUNT_GROUP = "user-account";
 export const REMOTE_ACCESS_KIND = "remote-access";
 export const REMOTE_ACCESS_GROUP = "remote-access";
 /**
+ * Settings → Appearance: picking the desktop pet, which downloads it (on
+ * Hermes through its CLI) and switches to it (POST /setup-api/pets/select
+ * with `background: true`).
+ */
+export const PET_SELECT_KIND = "pet-select";
+export const PET_SELECT_GROUP = "pet-select";
+/**
  * Every kind that is a Settings action run as a job (src/lib/settings-jobs.ts):
  * `meta` carries `subject`/`action`/`label`, and the desktop's corner card
  * draws it with a turning ring.
@@ -84,4 +91,5 @@ export const SETTINGS_JOB_KINDS: readonly string[] = [
   LOCAL_AI_CHANGE_KIND,
   USER_ACCOUNT_KIND,
   REMOTE_ACCESS_KIND,
+  PET_SELECT_KIND,
 ];

@@ -4,6 +4,9 @@ import React, { useCallback, useEffect, useState } from 'react'
 import { useT } from '@/lib/i18n'
 import { VIBRANT_CLAWD_SLUG } from '@/lib/pet-builtin'
 import { announcePetChanged } from '@/lib/pet-client'
+import { useSettingsJobs } from '@/hooks/useSettingsJobs'
+import { PET_SELECT_GROUP } from '@/lib/background-task-kinds'
+import { settingsJobFetch } from '@/lib/settings-job-client'
 
 // ── Settings → Appearance → Mascot pet ──
 //
@@ -164,7 +167,7 @@ export default function PetPicker() {
     setBusySlug(slug ?? '__off__')
     setError(false)
     try {
-      const res = await fetch('/setup-api/pets/select', {
+      const res = await settingsJobFetch('/setup-api/pets/select', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ slug }),
@@ -178,6 +181,14 @@ export default function PetPicker() {
       setBusySlug(null)
     }
   }, [load])
+
+  // The pick is a job of the box (TASK-2157): a Settings reopened while one
+  // runs draws its tile busy, holds the others, and reads the gallery again
+  // (and tells the desktop) when it ends.
+  const { running: petJob } = useSettingsJobs(PET_SELECT_GROUP, {
+    onEnded: () => { announcePetChanged(); void load() },
+  })
+  const busyNow = busySlug ?? petJob?.subject ?? null
 
   if (!gallery || !gallery.supported) return null
 
@@ -270,16 +281,16 @@ export default function PetPicker() {
             /* Only the dual pick copies anything (the pack into the harness
                store); where the tile posts "no pet" nothing is fetched, so
                there is no "Downloading…" state to show. */
-            busy={brandChoice !== null && busySlug === brandChoice}
+            busy={brandChoice !== null && busyNow === brandChoice}
             busyLabel={t('settings.mascot.petInstalling')}
-            disabled={busySlug !== null}
+            disabled={busyNow !== null}
             onClick={() => choose(brandChoice)}
           />
         ) : (
           <button
             data-testid="pet-tile-none"
             onClick={() => choose(null)}
-            disabled={busySlug !== null}
+            disabled={busyNow !== null}
             aria-pressed={brandSlug ? brandSelected : activeSlug === ''}
             className={`relative rounded-xl overflow-hidden aspect-square transition-all cursor-pointer border-none p-0 flex flex-col items-center justify-center gap-1 bg-white/[0.03] disabled:opacity-50 ${
               (brandSlug ? brandSelected : activeSlug === '') ? 'ring-2 ring-orange-400 ring-offset-2 ring-offset-[#0d1117]' : 'hover:ring-1 hover:ring-white/20'
@@ -311,9 +322,9 @@ export default function PetPicker() {
             byline={byline(p.submittedBy)}
             badge={p.builtin ? t('settings.mascot.petBuiltin') : p.curated ? t('settings.mascot.petCurated') : null}
             selected={activeSlug === p.slug}
-            busy={busySlug === p.slug}
+            busy={busyNow === p.slug}
             busyLabel={t('settings.mascot.petInstalling')}
-            disabled={busySlug !== null}
+            disabled={busyNow !== null}
             onClick={() => choose(p.slug)}
           />
         ))}

@@ -62,6 +62,8 @@ function crabPayload(over: Record<string, unknown> = {}) {
 }
 
 let selectCalls: unknown[] = [];
+/** Each pick's `background` flag: Settings asks for a job of the box (TASK-2157). */
+let selectAsJob: unknown[] = [];
 let selectOk = true;
 
 function stubFetch(gallery: unknown) {
@@ -69,7 +71,9 @@ function stubFetch(gallery: unknown) {
     "fetch",
     vi.fn((url: string, init?: RequestInit) => {
       if (String(url).startsWith("/setup-api/pets/select")) {
-        selectCalls.push(JSON.parse(String(init?.body)));
+        const { background, ...asked } = JSON.parse(String(init?.body)) as Record<string, unknown>;
+        selectCalls.push(asked);
+        selectAsJob.push(background);
         return Promise.resolve({ ok: selectOk, json: () => Promise.resolve({ ok: selectOk }) } as Response);
       }
       if (String(url).startsWith("/setup-api/pets")) {
@@ -82,6 +86,7 @@ function stubFetch(gallery: unknown) {
 
 beforeEach(() => {
   selectCalls = [];
+  selectAsJob = [];
   selectOk = true;
 });
 
@@ -157,6 +162,7 @@ describe("PetPicker", () => {
     const boba = Array.from(container.querySelectorAll("button")).find(b => b.textContent?.includes("Boba"))!;
     fireEvent.click(boba);
     await waitFor(() => expect(selectCalls).toEqual([{ slug: "boba" }]));
+    expect(selectAsJob).toEqual([true]);
   });
 
   it("turns the pet off with a null slug", async () => {

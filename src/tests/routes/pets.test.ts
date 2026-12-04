@@ -182,6 +182,25 @@ describe("POST /setup-api/pets/select", () => {
     expect(JSON.parse(fs.readFileSync(path.join(tmpHome, "data", "config.json"), "utf-8")).mascot_pet).toEqual({ enabled: false, slug: "boba" });
   });
 
+  it("asked as a job (TASK-2157): 202 at once, and the job makes the same pick and ends with the same answer", async () => {
+    edition = "openclaw";
+    directUrl = "https://assets.petdex.dev/curated/boba/sprite-v2.webp";
+    vi.spyOn(globalThis, "fetch").mockImplementation(async () =>
+      new Response(Buffer.from("RIFF-not-really-a-webp"), { status: 200, headers: { "content-length": "22" } }),
+    );
+    const POST = await selectRoute();
+    const tasks = await import("@/lib/background-tasks");
+    tasks.resetBackgroundTasksForTests();
+    const res = await POST(post({ slug: "boba", background: true }));
+    expect(res.status).toBe(202);
+    const { taskId, task } = await res.json();
+    expect(task).toMatchObject({ kind: "pet-select", meta: { subject: "boba", action: "select" } });
+    await vi.waitFor(() => expect(tasks.getBackgroundTask(taskId)?.state).toBe("succeeded"));
+    expect(tasks.getBackgroundTask(taskId)?.result).toMatchObject({ ok: true, active: { slug: "boba" }, httpStatus: 200 });
+    expect(JSON.parse(fs.readFileSync(path.join(tmpHome, "data", "config.json"), "utf-8")).mascot_pet).toEqual({ enabled: true, slug: "boba" });
+    tasks.resetBackgroundTasksForTests();
+  });
+
   it("on OpenClaw answers 502 when the sheet cannot be fetched, and stores nothing", async () => {
     edition = "openclaw";
     directUrl = "https://assets.petdex.dev/curated/boba/sprite-v2.webp";
