@@ -115,6 +115,20 @@ describe("routeAsSettingsJob", () => {
     expect(await ended((await denied!.json()).taskId)).toMatchObject({ state: "failed", result: { success: false, httpStatus: 200 } });
   });
 
+  it("ends a handler that throws with the title's sentence and a 500, never the exception's text (TASK-2157)", async () => {
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const res = await routeAsSettingsJob(post({ botToken: "1:abc", background: true }), spec(async () => {
+        throw new Error("ENOENT: ~/.openclaw/openclaw.json");
+      }));
+      const done = await ended((await res!.json()).taskId);
+      expect(done).toMatchObject({ state: "failed", error: "Setting up Telegram did not finish.", result: { httpStatus: 500 } });
+      expect(JSON.stringify(done)).not.toContain("ENOENT");
+    } finally {
+      errors.mockRestore();
+    }
+  });
+
   it("never ends a card on a bare error code: its sentence, or the title with the code", async () => {
     const coded = async () => json({ error: "allowlist_unsupported", code: "allowlist_unsupported" }, 400);
     const named = await routeAsSettingsJob(post({ allowedUsers: ["1"], background: true }), spec(coded, {

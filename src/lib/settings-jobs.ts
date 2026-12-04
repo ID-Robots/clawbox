@@ -293,7 +293,16 @@ export async function routeAsSettingsJob(request: Request, spec: RouteJobSpec): 
     steps,
     run: async (ctx) => {
       ctx.step(steps[0].id, about.status);
-      const outcome = await outcomeOf(await spec.handler(jobRequest(spec.path, body, method)));
+      let answer: Response;
+      try {
+        answer = await spec.handler(jobRequest(spec.path, body, method));
+      } catch (err) {
+        // In-request, a route's unexpected throw was Next's bare 500. Its
+        // message (a path, a CLI's stderr) is for the log, not the card.
+        console.error(`[settings-jobs] ${spec.path} failed:`, err instanceof Error ? err.message : err);
+        throw new BackgroundTaskFailure(`${about.title} did not finish.`, { httpStatus: 500 });
+      }
+      const outcome = await outcomeOf(answer);
       if (!outcome.ok) {
         const said = outcome.message ?? humanizeApiError(outcome.body, `${about.title} did not finish.`);
         throw new BackgroundTaskFailure(

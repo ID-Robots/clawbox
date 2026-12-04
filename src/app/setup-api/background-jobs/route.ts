@@ -49,7 +49,7 @@ export async function POST(req: Request) {
     kind: ASSISTANT_SETTING_KIND,
     group: ASSISTANT_SETTING_GROUP,
     describe: (body) => {
-      const name = JOB_NAMES[String(body.id)] ?? "a background job";
+      const name = Object.hasOwn(JOB_NAMES, String(body.id)) ? JOB_NAMES[String(body.id)] : "a background job";
       return {
         subject: `background-job:${String(body.id)}`,
         action: body.enabled === true ? "enable" : "disable",

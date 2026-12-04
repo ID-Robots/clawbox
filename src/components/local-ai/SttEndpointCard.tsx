@@ -65,6 +65,9 @@ function formFrom(view: EndpointView | null): Form {
 function messageOf(payload: unknown): Message {
   const code = (payload as { code?: unknown } | null)?.code;
   if (typeof code === "string" && ERROR_KEYS[code]) return { key: ERROR_KEYS[code] };
+  // Another Local AI change the box is running (TASK-2157): the box's sentence names it.
+  const error = (payload as { error?: unknown } | null)?.error;
+  if (code === "settings_job_running" && typeof error === "string") return { raw: error };
   return { key: `${P}error.generic` };
 }
 

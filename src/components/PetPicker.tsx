@@ -142,7 +142,8 @@ export default function PetPicker() {
   const { t } = useT()
   const [gallery, setGallery] = useState<Gallery | null>(null)
   const [busySlug, setBusySlug] = useState<string | null>(null)
-  const [error, setError] = useState(false)
+  // true: the pick failed; a string: the box's sentence for another pick it is running (TASK-2157).
+  const [error, setError] = useState<boolean | string>(false)
 
   const load = useCallback(async (signal?: AbortSignal) => {
     try {
@@ -172,7 +173,11 @@ export default function PetPicker() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ slug }),
       })
-      if (!res.ok) { setError(true); return }
+      if (!res.ok) {
+        const data = (await res.json().catch(() => null)) as { code?: unknown; error?: unknown } | null
+        setError(data?.code === 'settings_job_running' && typeof data.error === 'string' ? data.error : true)
+        return
+      }
       announcePetChanged()
       await load()
     } catch {
@@ -331,7 +336,7 @@ export default function PetPicker() {
       </div>
 
       {error && (
-        <p className="mt-3 text-[11px] text-red-400/90">{t('settings.mascot.petInstallFailed')}</p>
+        <p className="mt-3 text-[11px] text-red-400/90">{typeof error === 'string' ? error : t('settings.mascot.petInstallFailed')}</p>
       )}
 
       <p className="mt-4 text-[10px] leading-relaxed text-[var(--text-muted)]">

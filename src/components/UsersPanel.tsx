@@ -77,6 +77,8 @@ function refusalMessage(data: unknown, fallback: string): Message {
   const d = (typeof data === "object" && data !== null ? data : {}) as Record<string, unknown>;
   const message: Message = { key: errorKey(d.code, fallback) };
   if (typeof d.detail === "string" && d.detail.trim()) message.detail = d.detail.trim().slice(0, DETAIL_MAX);
+  // Another user change the box is running (TASK-2157): the box's sentence names it.
+  if (d.code === "settings_job_running" && typeof d.error === "string") message.detail = d.error.slice(0, DETAIL_MAX);
   if (typeof d.repairCommand === "string" && d.repairCommand.trim()) message.command = d.repairCommand.trim();
   return message;
 }

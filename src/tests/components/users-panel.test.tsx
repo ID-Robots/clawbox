@@ -135,6 +135,12 @@ describe("UsersPanel", () => {
     expect(screen.getByTestId("users-error-detail")).toHaveTextContent(`users.boxSaid{"reason":"useradd could not create 'carol'"}`);
   });
 
+  it("names the user change the box is still running when it refuses another (TASK-2157)", async () => {
+    await tryToCreate({ status: 409, body: { code: "settings_job_running", error: "Removing the user alice is still running on this box. Try again when it has finished." } });
+    expect(await screen.findByText("users.errCreateFailed")).toBeInTheDocument();
+    expect(screen.getByTestId("users-error-detail")).toHaveTextContent("Removing the user alice is still running on this box.");
+  });
+
   it.each([
     ["password_rejected", "users.errPasswordRejected"],
     ["account_check_failed", "users.errAccountCheck"],
