@@ -510,7 +510,11 @@ printf 'patched\\n' > "$1/patched-by-hook.js"
 printf 'gateway-%s\\n' "$1" >> '{root}/events'
 # A step cut short after it stopped the gateway, before it started it again.
 if [ "$1" = stop ] && [ -f '{root}/cut-after-stop' ]; then rm -f '{root}/cut-after-stop'; kill -KILL "$PPID"; fi
-[ "$1" != is-active ] || [ "$(cat '{root}/gateway-state')" = active ]
+[ "$1" = is-active ] || exit 0
+state=$(cat '{root}/gateway-state')
+# Something else starts the gateway right after the step's first look at it.
+if [ -f '{root}/started-meanwhile' ]; then rm -f '{root}/started-meanwhile'; echo active > '{root}/gateway-state'; fi
+[ "$state" = active ]
 ''')
         (root/'systemctl').write_text(f'''#!/bin/sh
 printf 'system-%s\\n' "$1" >> '{root}/events'
@@ -646,6 +650,20 @@ esac
         events=(root/'events').read_text().splitlines()
         self.assertIn('system-start',events)
         self.assertNotIn('system-daemon-reload',events)
+        self.assertEqual((root/'gateway-state').read_text().strip(),'active')
+        self.assertFalse((root/'restart-owed').exists())
+
+    def test_patch_step_owes_a_start_to_a_gateway_started_while_it_patched(self):
+        """Its record still said inactive: when the start then failed, the retry dropped it."""
+        root,worker=self.dist_patch_fixture()
+        (root/'gateway-state').write_text('inactive\n')
+        (root/'started-meanwhile').write_text(''); (root/'start-fails').write_text('')
+        result=self.run_worker(worker,'openclaw_patch')
+        self.assertNotEqual(result.returncode,0)
+        self.assertEqual((root/'gateway-state').read_text().strip(),'inactive')
+        (root/'start-fails').unlink()
+        result=self.run_worker(worker,'openclaw_patch')
+        self.assertEqual(result.returncode,0,result.stderr)
         self.assertEqual((root/'gateway-state').read_text().strip(),'active')
         self.assertFalse((root/'restart-owed').exists())
 

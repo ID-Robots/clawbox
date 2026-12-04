@@ -853,6 +853,9 @@ with_gateway_stopped() {
     /usr/local/libexec/clawbox/clawbox-x64-gateway.sh is-active && was_active=1
     # A run whose start failed stopped a gateway that was running.
     [ "$(cat "$RESTART_OWED" 2>/dev/null)" != active ] || was_active=1
+    # Started since the record was written: the stop below takes it down, so
+    # the record owes its start from here on.
+    if [ "$was_active" -eq 1 ] && [ -e "$RESTART_OWED" ]; then echo active >"$RESTART_OWED"; fi
     # The guard holds the gateway down while the work runs. A stamp says the
     # work is done and only a restart is left: that takes no guard, so a run cut
     # short in it leaves none behind for the retry to take for another holder's.
