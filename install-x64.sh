@@ -738,6 +738,13 @@ PATHEOF
       GATEWAY_WAS_ACTIVE=1
       systemctl stop "$GATEWAY_SERVICE"
     fi
+    # A plugin's native platform package npm left out of its project fails
+    # doctor's migration detection (TASK-3083): put it back first, as install.sh
+    # does. Best effort; its lines name each plugin and package.
+    if [ -f "$PROJECT_DIR/scripts/openclaw-plugin-native-packages.py" ]; then
+      as_user_runtime python3 -I "$PROJECT_DIR/scripts/openclaw-plugin-native-packages.py" \
+        "$CLAWBOX_HOME/.openclaw/npm/projects" >/dev/null || true
+    fi
     # Say WHICH failure this was, like install.sh's twin (TASK-737/741). A bare
     # `|| echo Warning` over a doctor that migrated NOTHING is the false-success
     # shape this repo keeps producing, and the commonest reason it exits

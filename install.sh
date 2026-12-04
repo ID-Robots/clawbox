@@ -8660,6 +8660,18 @@ step_openclaw_install() {
       echo "Error: ${OPENCLAW_MIGRATION_REFUSAL:-OpenClaw $TARGET cannot take over the databases on this box (too old for them, or not enough free disk for their migration)}; leaving the gateway stopped" >&2
       return 1
     fi
+    # An npm plugin project whose lockfile lists a native platform package for
+    # this box that npm left out of node_modules (npm/cli#4828) fails doctor's
+    # state-migration detection with "Cannot find native binding", and every
+    # migration after it is refused (TASK-3083). The helper installs each such
+    # package at its locked version, as the clawbox account, with the gateway
+    # stopped, and prints the plugins still without one. A helper that is not
+    # there changes nothing.
+    local _oc_native_helper="${SRC_DIR:-}/scripts/openclaw-plugin-native-packages.py" _oc_native_missing="" _oc_native_off=0
+    if [ -f "$_oc_native_helper" ]; then
+      _oc_native_missing="$(as_clawbox -H python3 -I - "$CLAWBOX_HOME/.openclaw/npm/projects" <"$_oc_native_helper" | tr '\n' ' ' || true)"
+      _oc_native_missing="${_oc_native_missing% }"
+    fi
     # One more pass for exactly one failure: doctor converged a stale configured
     # plugin in this same run (ClawBox refreshes the plugins only after this
     # block), the plugin's migration obligation changed under it, and doctor
@@ -8679,7 +8691,8 @@ step_openclaw_install() {
     # phrase early in long output under pipefail (SIGPIPE), and changing what it
     # answers would change the verdict of exit-0 runs, which this retry must not.
     local _oc_doctor_blockers='requires stopped-writer maintenance|Legacy session store requires migration|startup migrations did not complete|Skipped historical transcript directive migration'
-    for _oc_doctor_pass in 1 2; do
+    # A third pass only after the plugin turn-off below.
+    for _oc_doctor_pass in 1 2 3; do
       _oc_doctor_rc=0
       _oc_doctor_out="$(as_clawbox -H env \
         OPENCLAW_STATE_DIR="$CLAWBOX_HOME/.openclaw" \
@@ -8693,6 +8706,28 @@ step_openclaw_install() {
       # The conflict sentence as doctor printed it, up to its phase.
       _oc_doctor_conflict="$(LC_ALL=C grep -a -m 1 -oE 'Plugin migration obligations changed during [a-z][a-z -]*[a-z]' <<<"$_oc_doctor_out" || true)"
       _oc_doctor_conflict="${_oc_doctor_conflict%%$'\n'*}"
+      # Doctor failing on a native binding while a plugin is still without its
+      # native package: the pinned core's remedy for a missing native dependency
+      # is to reinstall or disable the plugin (docs/plugins/memory-lancedb.md).
+      # The helper above was the reinstall; `plugins disable` with the gateway
+      # stopped is saved for the next start, and doctor runs no state migration
+      # of a disabled plugin (docs/cli/plugins/uninstall-and-update.md). Once:
+      # _oc_native_off is 1 once they are off, 2 when that was refused.
+      if [ "$_oc_doctor_rc" -ne 0 ] && [ -n "$_oc_native_missing" ] && [ "$_oc_native_off" -eq 0 ] \
+        && grep -aqi 'native binding' <<<"$_oc_doctor_out"; then
+        _oc_native_off=2
+        local _oc_native_ids=()
+        read -r -a _oc_native_ids <<<"$_oc_native_missing"
+        if as_clawbox -H env \
+          OPENCLAW_STATE_DIR="$CLAWBOX_HOME/.openclaw" \
+          OPENCLAW_CONFIG_PATH="$CLAWBOX_HOME/.openclaw/openclaw.json" \
+          OPENCLAW_SERVICE_REPAIR_POLICY="$OPENCLAW_SERVICE_REPAIR_POLICY" \
+          "$OPENCLAW_BIN" plugins disable "${_oc_native_ids[@]}" </dev/null; then
+          _oc_native_off=1
+          echo "  Running openclaw doctor --fix again after turning off the OpenClaw plugin(s) without their native package: $_oc_native_missing"
+          continue
+        fi
+      fi
       # Exit 1 is already incomplete to openclaw_migration_complete (rc first),
       # so the verdict function runs once, after the last pass, as before.
       if [ "$_oc_doctor_pass" -ne 1 ] || [ "$_oc_doctor_rc" -ne 1 ] \
@@ -8714,8 +8749,22 @@ step_openclaw_install() {
         *'Doctor could not complete maintenance'*) _oc_doctor_why='Doctor could not complete maintenance' ;;
         *) _oc_doctor_why="doctor exited $_oc_doctor_rc" ;;
       esac
-      echo "Error: OpenClaw migration did not complete; leaving the gateway stopped. Doctor: ${_oc_doctor_blocker:-${_oc_doctor_conflict:-$_oc_doctor_why}}" >&2
+      # A native binding names its plugin: doctor's own detection line (the
+      # plugin's label), and the ids the helper could not repair.
+      local _oc_doctor_native=""
+      if grep -aqi 'native binding' <<<"$_oc_doctor_out"; then
+        _oc_doctor_native="$(grep -a -m 1 -oiE 'Failed detecting [^:]{1,80}: [^.]{0,80}native binding' <<<"$_oc_doctor_out" || true)"
+        _oc_doctor_native="${_oc_doctor_native%%$'\n'*}"
+        [ -z "$_oc_native_missing" ] || _oc_doctor_native="OpenClaw plugin(s) without their native package: $_oc_native_missing${_oc_doctor_native:+ ($_oc_doctor_native)}"
+      fi
+      [ "$_oc_native_off" -ne 1 ] || _oc_doctor_native="${_oc_doctor_native:-${_oc_doctor_blocker:-${_oc_doctor_conflict:-$_oc_doctor_why}}}; turned off for it: OpenClaw plugin(s) $_oc_native_missing"
+      echo "Error: OpenClaw migration did not complete; leaving the gateway stopped. Doctor: ${_oc_doctor_native:-${_oc_doctor_blocker:-${_oc_doctor_conflict:-$_oc_doctor_why}}}" >&2
       return 1
+    fi
+    if [ "$_oc_native_off" -eq 1 ]; then
+      echo "CLAWBOX-WARN[openclaw-plugin-native-missing]: OpenClaw plugin(s) $_oc_native_missing were turned off so OpenClaw could finish updating: npm did not install their native package for this box. The next update that moves OpenClaw installs it; turn them back on after that."
+    elif [ -n "$_oc_native_missing" ]; then
+      echo "CLAWBOX-WARN[openclaw-plugin-native-missing]: OpenClaw plugin(s) $_oc_native_missing cannot load: npm did not install their native package for this box. The next update that moves OpenClaw tries again."
     fi
     # Complete: the gateway's pre-start retires the copies once every database
     # has passed a compaction's integrity check — compacted by the pre-start
