@@ -5,7 +5,7 @@
     "default": "light"
   },
   "name": "ClawBox Docs",
-  "description": "Official documentation for ClawBox — pre-configured AI hardware running OpenClaw. Setup guides, hardware specs, messaging channels, and troubleshooting.",
+  "description": "Official documentation for ClawBox — pre-configured AI hardware running OpenClaw or Hermes Agent. Setup guides, hardware specs, messaging channels, and troubleshooting.",
   "colors": {
     "primary": "#C44F00",
     "light": "#FF8A4C",

@@ -18,9 +18,9 @@ pre-configured with OpenClaw.
 | Platform | NVIDIA DGX Spark |
 | Superchip | NVIDIA GB10 Grace Blackwell |
 | AI performance | Up to 1 petaFLOP (FP4) |
-| Memory | 128 GB coherent unified system memory |
+| Memory | 128 GB coherent unified system memory per Spark |
 | Local model size | Inference up to ~200B params · fine-tune up to ~70B |
-| Networking | NVIDIA ConnectX — link two units for ~405B-param models |
+| Networking | NVIDIA ConnectX — link two Sparks for ~405B-param models |
 | Software stack | NVIDIA AI software stack + OpenClaw pre-installed |
 | Power | ~300 W peak |
 | Form factor | Compact desktop |
@@ -34,7 +34,7 @@ pre-configured with OpenClaw.
 
 ## Scaling up
 
-Two ClawBox Workstation units connected over NVIDIA ConnectX can work with models up
+A ClawBox Workstation of two Sparks connected over NVIDIA ConnectX can work with models up
 to ~405 billion parameters.
 
 <Tip>
@@ -115,8 +115,8 @@ Spark is up and how busy the engine is. It is for the owner of the box, on both 
 
 | Spec | ClawBox | ClawBox Workstation |
 |---|---|---|
-| Platform | Jetson Orin Nano | DGX Spark (GB10) |
-| Memory | 8 GB | 128 GB unified |
+| Platform | Jetson Orin Nano Super | DGX Spark (GB10) |
+| Memory | 8 GB | 128 GB unified per Spark |
 | Best for | Always-on assistant | Large local models |
 | Power | 7–15 W | ~300 W |
 | Price | €749 | On request (quoted per deployment) |
