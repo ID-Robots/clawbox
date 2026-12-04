@@ -4,6 +4,9 @@ import { useCallback, useEffect, useState } from "react";
 import StatusMessage from "./StatusMessage";
 import { useT } from "@/lib/i18n";
 import { copyToClipboard } from "@/lib/clipboard";
+import { useSettingsJobs } from "@/hooks/useSettingsJobs";
+import { REMOTE_ACCESS_GROUP } from "@/lib/background-task-kinds";
+import { settingsJobFetch } from "@/lib/settings-job-client";
 
 interface TunnelInfo {
   installed: boolean;
@@ -174,7 +177,7 @@ export default function RemoteControlPanel() {
     setInstallError(null);
     setInstallState("installing");
     try {
-      const res = await fetch("/setup-api/install/run-step", {
+      const res = await settingsJobFetch("/setup-api/install/run-step", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ step: "cloudflared_install" }),
@@ -195,6 +198,11 @@ export default function RemoteControlPanel() {
       setInstallState("failed");
     }
   }, [fetchStatus]);
+
+  // The install is a job of the box (TASK-2157): a Settings reopened while it
+  // runs draws it installing, and reads the tunnel's state again when it ends.
+  const { running: installJob } = useSettingsJobs(REMOTE_ACCESS_GROUP, { onEnded: () => void fetchStatus() });
+  const installing = installState === "installing" || installJob !== null;
 
   const copyUrl = async () => {
     if (!status?.tunnel.url) return;
@@ -270,10 +278,10 @@ export default function RemoteControlPanel() {
           <button
             type="button"
             onClick={handleInstallTunnel}
-            disabled={installState === "installing"}
+            disabled={installing}
             className="w-full inline-flex items-center justify-center gap-2 px-4 py-2 btn-gradient rounded-lg text-sm text-white transition-colors cursor-pointer disabled:opacity-50"
           >
-            {installState === "installing" ? (
+            {installing ? (
               <>
                 <span className="material-symbols-rounded animate-spin" style={{ fontSize: 16 }}>progress_activity</span>
                 {t("remoteControl.tunnelInstalling")}

@@ -4,6 +4,8 @@ import { UI_ROOT_STEPS } from "@/lib/root-steps";
 import { readRootStepJournalTail, rootStepUnit } from "@/lib/root-step-journal";
 import { startRootStep } from "@/lib/root-step-runner";
 import { isSameOriginRequest } from "@/lib/same-origin";
+import { REMOTE_ACCESS_GROUP, REMOTE_ACCESS_KIND } from "@/lib/background-task-kinds";
+import { routeAsSettingsJob } from "@/lib/settings-jobs";
 
 export const dynamic = "force-dynamic";
 
@@ -57,7 +59,26 @@ export async function POST(req: Request) {
   // post-setup — so it fails closed unconditionally. TASK-443/445.
   const unauthorized = await requireSession(req);
   if (unauthorized) return unauthorized;
+  // Settings → Remote Access asks for cloudflared's install as a job of the
+  // box (TASK-2157): a download the window no longer waits on.
+  const job = await routeAsSettingsJob(req, {
+    path: "/setup-api/install/run-step",
+    kind: REMOTE_ACCESS_KIND,
+    group: REMOTE_ACCESS_GROUP,
+    describe: (body) => ({
+      subject: String(body.step),
+      action: "install",
+      label: "Remote Access",
+      title: body.step === "cloudflared_install" ? "Installing Remote Access (cloudflared)" : `Running ${String(body.step)}`,
+      status: "Downloading and installing…",
+      done: "Installed.",
+    }),
+    handler: runStep,
+  });
+  return job ?? runStep(req);
+}
 
+async function runStep(req: Request): Promise<Response> {
   let step: string;
   try {
     const body = (await req.json()) as { step?: unknown };

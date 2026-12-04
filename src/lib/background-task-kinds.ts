@@ -66,6 +66,13 @@ export const LOCAL_AI_CHANGE_GROUP = "local-ai-change";
 export const USER_ACCOUNT_KIND = "user-account";
 export const USER_ACCOUNT_GROUP = "user-account";
 /**
+ * Settings → Remote Access: installing cloudflared, a root step that
+ * downloads it (POST /setup-api/install/run-step {step: "cloudflared_install",
+ * background: true}).
+ */
+export const REMOTE_ACCESS_KIND = "remote-access";
+export const REMOTE_ACCESS_GROUP = "remote-access";
+/**
  * Every kind that is a Settings action run as a job (src/lib/settings-jobs.ts):
  * `meta` carries `subject`/`action`/`label`, and the desktop's corner card
  * draws it with a turning ring.
@@ -76,4 +83,5 @@ export const SETTINGS_JOB_KINDS: readonly string[] = [
   ASSISTANT_SETTING_KIND,
   LOCAL_AI_CHANGE_KIND,
   USER_ACCOUNT_KIND,
+  REMOTE_ACCESS_KIND,
 ];

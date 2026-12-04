@@ -1,3 +1,6 @@
+import fs from "fs";
+import os from "os";
+import path from "path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import * as childProcess from "child_process";
 import { startRootStep } from "@/lib/root-step-runner";
@@ -130,6 +133,33 @@ describe("POST /setup-api/install/run-step", () => {
       // empty by the time anyone asks for it.
       expect(read).toContain(`-u ${rootStepUnit(STEP)}`);
       expect(read).toMatch(/--since @\d+\.\d{3}/);
+    }
+  });
+
+  it("asked as a job by Settings -> Remote Access (TASK-2157): 202 at once, and the job runs the step and ends with its answer", async () => {
+    const restore = process.env.CLAWBOX_ROOT;
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "clawbox-run-step-job-"));
+    process.env.CLAWBOX_ROOT = root;
+    try {
+      vi.mocked(startRootStep).mockResolvedValue(undefined);
+      const { POST } = await import("@/app/setup-api/install/run-step/route");
+      const tasks = await import("@/lib/background-tasks");
+      tasks.resetBackgroundTasksForTests();
+      const res = await POST(new Request("http://box/setup-api/install/run-step", {
+        method: "POST",
+        body: JSON.stringify({ step: "cloudflared_install", background: true }),
+      }));
+      expect(res.status).toBe(202);
+      const { taskId, task } = await res.json();
+      expect(task).toMatchObject({ kind: "remote-access", title: "Installing Remote Access (cloudflared)", meta: { subject: "cloudflared_install", action: "install" } });
+      await vi.waitFor(() => expect(tasks.getBackgroundTask(taskId)?.state).toBe("succeeded"));
+      expect(tasks.getBackgroundTask(taskId)?.result).toMatchObject({ ok: true, step: "cloudflared_install", httpStatus: 200 });
+      expect(startRootStep).toHaveBeenCalledWith("cloudflared_install", expect.anything());
+      tasks.resetBackgroundTasksForTests();
+    } finally {
+      if (restore === undefined) delete process.env.CLAWBOX_ROOT;
+      else process.env.CLAWBOX_ROOT = restore;
+      fs.rmSync(root, { recursive: true, force: true });
     }
   });
 
