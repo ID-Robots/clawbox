@@ -24,6 +24,8 @@
  * "Update anyway" (`ignoreBusy`) skips both: the stop is the plain one.
  */
 
+import { monotonicNow } from "./monotonic-clock";
+
 export interface ActiveAgentWork {
   /** Live coding-agent runs. */
   coding: number;
@@ -64,9 +66,9 @@ export interface UpdateBusyWait {
   /** How many runs are still active. */
   active: number;
   startedAt: number;
-  /** When the wait gives up and the update stops the gateway anyway. */
+  /** The latest the update stops the gateway anyway: the wait's bound, plus the drain's on a step that drains after its wait. */
   until: number;
-  /** How much of the wait is left, by the box's own clock at its last round (a viewer's clock may differ). */
+  /** How long until that latest stop, by the box's own clock at its last round (a viewer's clock may differ). */
   leftMs: number;
 }
 
@@ -96,7 +98,10 @@ export function describeAgentWork(work: ActiveAgentWork): string {
 }
 
 interface Clock {
+  /** Elapsed time against the bound: monotonic, so a boot-time clock step neither ends nor stretches a wait. */
   now?: () => number;
+  /** The wall clock, for a time the gateway stamped (a drain lease's `expiresAtMs`). */
+  wallNow?: () => number;
   sleep?: (ms: number) => Promise<void>;
 }
 
@@ -124,7 +129,7 @@ export interface BusyWaitOptions extends Clock {
  * has passed. Asked first without waiting, so an idle box costs one read.
  */
 export async function waitForAgentWork(options: BusyWaitOptions): Promise<BusyWaitOutcome> {
-  const now = options.now ?? Date.now;
+  const now = options.now ?? monotonicNow;
   const sleep = options.sleep ?? realSleep;
   const pollMs = options.pollMs ?? 10_000;
   const startedAt = now();
@@ -245,7 +250,8 @@ function errorText(err: unknown): string {
  * and the caller stops the gateway exactly as it did before.
  */
 export async function drainGatewayForStop(options: DrainOptions): Promise<DrainOutcome> {
-  const now = options.now ?? Date.now;
+  const now = options.now ?? monotonicNow;
+  const wallNow = options.wallNow ?? Date.now;
   const sleep = options.sleep ?? realSleep;
   const params = { requestId: options.requestId, terminalPolicy: "terminate", drain: true };
   const startedAt = now();
@@ -267,8 +273,9 @@ export async function drainGatewayForStop(options: DrainOptions): Promise<DrainO
     if (waitedMs >= options.maxMs) return { kind: "expired", suspensionId, active: state.active, waitedMs };
     options.onDraining?.(state.active, waitedMs);
     await sleepUnlessReleased(Math.min(Math.max(state.retryAfterMs, 1_000), 10_000, options.maxMs - waitedMs), sleep, options.released);
-    if (options.released?.()) continue;
-    const renew = state.expiresAtMs !== null && state.expiresAtMs - now() < LEASE_RENEW_MARGIN_MS;
+    // A sleep that ended at the bound sends no further call: one can take its whole timeout.
+    if (options.released?.() || now() - startedAt >= options.maxMs) continue;
+    const renew = state.expiresAtMs !== null && state.expiresAtMs - wallNow() < LEASE_RENEW_MARGIN_MS;
     try {
       const answer = await options.call(
         renew ? "gateway.suspend.prepare" : "gateway.suspend.status",

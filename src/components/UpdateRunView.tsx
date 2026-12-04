@@ -650,7 +650,11 @@ export function useUpdateRun({ hold = false, onCompleted }: { hold?: boolean; on
           });
           return;
         }
-        if (quiet) begin();
+        if (quiet) {
+          // A re-ask the owner cancelled meanwhile says nothing of its failure.
+          if (!waitingRef.current) return;
+          begin();
+        }
         setError(typeof data.error === "string"
           ? data.error
           : tr("update.startFailedHttp", "Failed to start update (HTTP {status})", { status: res.status }));
@@ -658,8 +662,10 @@ export function useUpdateRun({ hold = false, onCompleted }: { hold?: boolean; on
         return;
       }
       // The work is done and the box took it: from here on the answer is the
-      // click's own.
-      if (quiet) begin();
+      // click's own. A wait the owner cancelled meanwhile is shown only a run
+      // the box really started (the poll follows it), never a refusal.
+      const cancelled = quiet && !waitingRef.current;
+      if (quiet && !cancelled) begin();
       // A 200 can still say the click started nothing: another run holds the
       // box, or a database compaction does. Show the run if there is one — a
       // live one to join, or one that has just failed (an interrupted run's
@@ -670,6 +676,7 @@ export function useUpdateRun({ hold = false, onCompleted }: { hold?: boolean; on
         begun = await res.json();
       } catch { /* no body to read: the poll says what happened */ }
       if (begun?.started === false) {
+        if (cancelled) return;
         const live = await fetch("/setup-api/update/status", { cache: "no-store" })
           .then((r) => (r.ok ? (r.json() as Promise<UpdateState>) : null))
           .catch(() => null);
@@ -684,6 +691,7 @@ export function useUpdateRun({ hold = false, onCompleted }: { hold?: boolean; on
         followAnyway();
         return;
       }
+      if (cancelled) begin();
       // /updating never gives up on "idle": whether a run owns the box is the
       // lock's to say, and the page leaves when it does.
       startPolling({ seen: hold });

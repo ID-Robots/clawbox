@@ -16,7 +16,7 @@ import {
   type RunNotice,
   type VersionInfo,
 } from "@/components/UpdateRunView";
-import { UPDATE_IGNORE_BUSY_FLAG } from "@/lib/update-constants";
+import { UPDATE_RELEASE_BUSY_WAIT_FLAG } from "@/lib/update-constants";
 
 /**
  * The screen the owner sees while an update owns the box.
@@ -184,7 +184,7 @@ function UpdatingScreen() {
     void fetch("/setup-api/update/run", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ [UPDATE_IGNORE_BUSY_FLAG]: true }),
+      body: JSON.stringify({ [UPDATE_RELEASE_BUSY_WAIT_FLAG]: true }),
     }).then((res) => { if (!res.ok) setReleased(null); }, () => setReleased(null));
   };
 

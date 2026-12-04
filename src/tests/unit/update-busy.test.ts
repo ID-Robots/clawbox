@@ -63,6 +63,7 @@ function fakeClock(start = 1_000_000) {
   const sleeps: number[] = [];
   return {
     now: () => now,
+    wallNow: () => now,
     sleep: async (ms: number) => { sleeps.push(ms); now += ms; },
     advance: (ms: number) => { now += ms; },
     sleeps,
@@ -154,6 +155,32 @@ describe("waitForAgentWork", () => {
     expect(outcome).toMatchObject({ kind: "released", waitedMs: 3_000 });
     expect(clock.sleeps).toEqual([1_000, 1_000, 1_000]);
   });
+
+  it("keeps its bound on the monotonic clock: the box's boot-time clock step does not end the wait", async () => {
+    // No battery-backed clock: timesyncd steps the wall clock half a day forward mid-wait.
+    let mono = 5_000;
+    let wall = 1_790_000_000_000;
+    const perf = vi.spyOn(performance, "now").mockImplementation(() => mono);
+    const date = vi.spyOn(Date, "now").mockImplementation(() => wall);
+    try {
+      const answers = [work(1), work(1), NO_AGENT_WORK];
+      let stepped = false;
+      const outcome = await waitForAgentWork({
+        maxMs: 900_000,
+        pollMs: 10_000,
+        read: async () => answers.shift()!,
+        sleep: async (ms) => {
+          mono += ms;
+          wall += ms + (stepped ? 0 : 12 * 3_600_000);
+          stepped = true;
+        },
+      });
+      expect(outcome).toEqual({ kind: "idle", waitedMs: 20_000 });
+    } finally {
+      perf.mockRestore();
+      date.mockRestore();
+    }
+  });
 });
 
 describe("drainGatewayForStop", () => {
@@ -228,6 +255,51 @@ describe("drainGatewayForStop", () => {
     });
     expect(await drainGatewayForStop({ call: gw.call, requestId: ID, maxMs: 30_000, ...clock }))
       .toEqual({ kind: "expired", suspensionId: "s1", active: 1, waitedMs: 30_000 });
+  });
+
+  it("asks nothing more once a poll sleep has reached the bound: a call could add its whole timeout", async () => {
+    const clock = fakeClock();
+    const gw = gateway({
+      "gateway.suspend.prepare": [{ status: "draining", suspensionId: "s1", activeCount: 1, retryAfterMs: 10_000 }],
+      "gateway.suspend.status": Array.from({ length: 5 }, () => ({ status: "draining", activeCount: 1, retryAfterMs: 10_000 })),
+    });
+    expect(await drainGatewayForStop({ call: gw.call, requestId: ID, maxMs: 30_000, ...clock }))
+      .toEqual({ kind: "expired", suspensionId: "s1", active: 1, waitedMs: 30_000 });
+    // Polled after 10 s and 20 s; the sleep that ends at 30 s is the last thing it does.
+    expect(gw.calls.filter(([m]) => m === "gateway.suspend.status")).toHaveLength(2);
+  });
+
+  it("keeps its bound on the monotonic clock through a boot-time clock step, and renews the lease by the gateway's wall clock", async () => {
+    let mono = 5_000;
+    let wall = 1_790_000_000_000;
+    const perf = vi.spyOn(performance, "now").mockImplementation(() => mono);
+    const date = vi.spyOn(Date, "now").mockImplementation(() => wall);
+    try {
+      const gw = gateway({
+        "gateway.suspend.prepare": [
+          { status: "draining", suspensionId: "s1", activeCount: 1, retryAfterMs: 10_000, expiresAtMs: wall + 120_000 },
+          // Asked again: by the stepped wall clock the lease has run out.
+          { status: "draining", suspensionId: "s1", activeCount: 1, retryAfterMs: 10_000, expiresAtMs: wall + 12 * 3_600_000 + 130_000 },
+        ],
+        "gateway.suspend.status": [{ status: "ready" }],
+      });
+      let stepped = false;
+      const outcome = await drainGatewayForStop({
+        call: gw.call,
+        requestId: ID,
+        maxMs: GATEWAY_DRAIN_MAX_MS,
+        sleep: async (ms) => {
+          mono += ms;
+          wall += ms + (stepped ? 0 : 12 * 3_600_000);
+          stepped = true;
+        },
+      });
+      expect(outcome).toEqual({ kind: "ready", suspensionId: "s1", waitedMs: 20_000 });
+      expect(gw.calls.map(([m]) => m)).toEqual(["gateway.suspend.prepare", "gateway.suspend.prepare", "gateway.suspend.status"]);
+    } finally {
+      perf.mockRestore();
+      date.mockRestore();
+    }
   });
 
   it("ends at once on \"Update anyway\", lease held", async () => {

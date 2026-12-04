@@ -5318,6 +5318,8 @@ async function withGatewayStopHeldForAgentWork<T>(
     console.log(`[Updater] ${stepId}: "Update anyway" — stopping the gateway without waiting for agent work`);
   } else {
     const maxMs = updateBusyWaitMs();
+    // What the owner is told is the latest stop: a drain may follow the wait.
+    const latestStopMs = maxMs + (options.drain ? GATEWAY_DRAIN_MAX_MS : 0);
     const startedAt = Date.now();
     let lastLogged = "";
     try {
@@ -5327,7 +5329,7 @@ async function withGatewayStopHeldForAgentWork<T>(
         released: () => runtime.ignoreBusy === true,
         onWaiting: (work, waitedMs) => {
           runtime.state.busyWait = {
-            phase: "waiting", active: work.total, startedAt, until: startedAt + maxMs, leftMs: Math.max(0, maxMs - waitedMs),
+            phase: "waiting", active: work.total, startedAt, until: startedAt + latestStopMs, leftMs: Math.max(0, latestStopMs - waitedMs),
           };
           showRunningStepDetail(`Waiting for ${describeAgentRuns(work.total)}…`);
           const described = describeAgentWork(work);
@@ -7065,10 +7067,11 @@ export function startUpdate(
 /**
  * The owner's "Update anyway" for the run that is going on: a busy wait or a
  * drain in progress ends at once, and the run's later gateway stops are the
- * plain ones. False when no update is running.
+ * plain ones. False, changing nothing, unless a run is holding a gateway stop
+ * back right now.
  */
 export function releaseBusyWait(): boolean {
-  if (!updateOwned()) return false;
+  if (!updateOwned() || !runtime.state.busyWait) return false;
   if (!runtime.ignoreBusy) {
     console.warn(`[Updater] the owner chose "Update anyway"${runtime.state.busyWait ? ` with ${describeAgentRuns(runtime.state.busyWait.active)} still active` : ""}`);
   }

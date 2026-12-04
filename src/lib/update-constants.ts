@@ -130,3 +130,9 @@ export function interruptedStepError(detail: InterruptionDetail): string {
  * agent work running on the box (GitHub #1269; src/lib/update-busy.ts).
  */
 export const UPDATE_IGNORE_BUSY_FLAG = "ignoreBusy";
+
+/**
+ * The update/run request-body flag that is /updating's "Update anyway" for the
+ * run holding a gateway stop back: it ends that wait and never starts a run.
+ */
+export const UPDATE_RELEASE_BUSY_WAIT_FLAG = "releaseBusyWait";

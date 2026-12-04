@@ -10,7 +10,7 @@ import { PowerApprovalConflict, requestPowerApproval } from "@/lib/power-approva
 import { prefetchUpdateWhatsNew } from "@/lib/update-whats-new-server";
 import { HARNESS_DOWNGRADE_OVERRIDE_FLAG } from "@/lib/harness-downgrade";
 import { activeAgentWork } from "@/lib/update-busy";
-import { UPDATE_IGNORE_BUSY_FLAG } from "@/lib/update-constants";
+import { UPDATE_IGNORE_BUSY_FLAG, UPDATE_RELEASE_BUSY_WAIT_FLAG } from "@/lib/update-constants";
 import { isSameOriginRequest } from "@/lib/same-origin";
 
 export async function POST(request: Request) {
@@ -47,19 +47,25 @@ export async function POST(request: Request) {
     // literal `true` counts: anything else is the refusal.
     let allowHarnessDowngrade = false;
     let ignoreBusy = false;
+    let releaseWait = false;
     try {
       const body = await request.json();
       force = !!body.force;
       allowHarnessDowngrade = body?.[HARNESS_DOWNGRADE_OVERRIDE_FLAG] === true;
       ignoreBusy = body?.[UPDATE_IGNORE_BUSY_FLAG] === true;
+      releaseWait = body?.[UPDATE_RELEASE_BUSY_WAIT_FLAG] === true;
     } catch {
       // No body or invalid JSON — that's fine
     }
 
     // "Update anyway" from /updating, for the run that is holding a gateway
-    // stop back for agent work: it ends that wait, it does not start a run.
-    if (ignoreBusy && releaseBusyWait()) {
-      await recordAudit({ event: "update_start", actor: await auditActorOf(request), detail: { ignoreBusy, busyReleased: true } }, request);
+    // stop back for agent work: it ends that wait, and only that. Too late (the
+    // wait is over, or the run ended) it changes nothing and never starts one.
+    if (releaseWait) {
+      if (!releaseBusyWait()) {
+        return NextResponse.json({ started: false, busyReleased: false, error: "No update is waiting for agent runs" }, { status: 409 });
+      }
+      await recordAudit({ event: "update_start", actor: await auditActorOf(request), detail: { busyReleased: true } }, request);
       return NextResponse.json({ started: false, busyReleased: true });
     }
 

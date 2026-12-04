@@ -136,19 +136,37 @@ describe("POST /setup-api/update/run", () => {
       expect(mockStartUpdate).toHaveBeenCalledWith({ allowHarnessDowngrade: false, ignoreBusy: false });
     });
 
-    it("ignoreBusy during a run that holds a gateway stop back is that run's \"Update anyway\", never a second run", async () => {
+    it("releaseBusyWait during a run that holds a gateway stop back is that run's \"Update anyway\", never a second run", async () => {
       mockReleaseBusyWait.mockReturnValue(true);
       mockStartWouldOverlap.mockResolvedValue(true);
-      const res = await updateRunPost(jsonRequest({ ignoreBusy: true }));
+      const res = await updateRunPost(jsonRequest({ releaseBusyWait: true }));
       expect(res.status).toBe(200);
       expect(await res.json()).toEqual({ started: false, busyReleased: true });
       expect(mockReleaseBusyWait).toHaveBeenCalledTimes(1);
       expect(mockRecordAudit).toHaveBeenCalledWith(
-        expect.objectContaining({ event: "update_start", detail: { ignoreBusy: true, busyReleased: true } }),
+        expect.objectContaining({ event: "update_start", detail: { busyReleased: true } }),
         expect.anything(),
       );
       expect(mockStartUpdate).not.toHaveBeenCalled();
       expect(mockActiveAgentWork).not.toHaveBeenCalled();
+    });
+
+    it("a release that lands once no wait holds a stop back (the run ended, or its wait did) changes nothing and starts nothing", async () => {
+      const res = await updateRunPost(jsonRequest({ releaseBusyWait: true }));
+      expect(res.status).toBe(409);
+      expect(await res.json()).toMatchObject({ started: false, busyReleased: false });
+      expect(mockReleaseBusyWait).toHaveBeenCalledTimes(1);
+      expect(mockStartUpdate).not.toHaveBeenCalled();
+      expect(mockRecordAudit).not.toHaveBeenCalled();
+    });
+
+    it("ignoreBusy alone during a run is not the release: the wizard, Resume and Try again are told it is in progress", async () => {
+      mockReleaseBusyWait.mockReturnValue(true);
+      mockStartWouldOverlap.mockResolvedValue(true);
+      const res = await updateRunPost(jsonRequest({ force: true, ignoreBusy: true }));
+      expect(await res.json()).toEqual({ started: false, error: "Update already in progress" });
+      expect(mockReleaseBusyWait).not.toHaveBeenCalled();
+      expect(mockStartUpdate).not.toHaveBeenCalled();
     });
 
     it("without ignoreBusy a running update's wait is left alone", async () => {

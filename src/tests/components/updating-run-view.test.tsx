@@ -242,7 +242,8 @@ describe("/updating draws the System Update run view", () => {
     await advance();
     const release = box.fetchMock.mock.calls.filter(([u]) => String(u) === "/setup-api/update/run");
     expect(release).toHaveLength(1);
-    expect(JSON.parse(String(release[0]?.[1]?.body))).toEqual({ ignoreBusy: true });
+    // Its own request, never a start: a plain ignoreBusy (Resume, the wizard) does not release a wait.
+    expect(JSON.parse(String(release[0]?.[1]?.body))).toEqual({ releaseBusyWait: true });
     // That wait is not offered again; the line is "don't power off" once more.
     expect(within(run).getByTestId("update-run-notice")).toHaveTextContent("Don't power off until this finishes.");
   });
@@ -947,6 +948,54 @@ describe("Update goes straight to /updating", () => {
     expect(app.getByRole("button", { name: "Update everything" })).toBeTruthy();
     await advance(45_000);
     expect(bodies).toHaveLength(2);
+  });
+
+  /** "Wait until done", then Cancel while the 15 s re-ask is still on its way; the box answers it with `late`. */
+  async function cancelWhileReasking(app: ReturnType<typeof render>, late: () => void) {
+    fireEvent.click(app.getByRole("button", { name: "Update everything" }));
+    await advance();
+    fireEvent.click(within(app.getByRole("dialog")).getByRole("button", { name: "Wait until done" }));
+    await advance(15_000);
+    fireEvent.click(within(app.getByTestId("update-busy-waiting")).getByRole("button", { name: "Cancel" }));
+    await advance();
+    late();
+    await advance();
+  }
+  /** Clicks are refused as busy; every re-ask hangs until the test answers it. */
+  function busyThenHanging() {
+    const reasks: Array<(res: Response) => void> = [];
+    let asks = 0;
+    stubBox(
+      () => ({ body: IDLE, locked: false }),
+      () => (++asks % 2 === 1
+        ? Promise.resolve(respond({ started: false, busy: true, work: { coding: 1, agents: 0, total: 1 } }, {}, 409))
+        : new Promise<Response>((resolve) => { reasks.push(resolve); })),
+    );
+    return { answer: (res: Response) => reasks.shift()?.(res) };
+  }
+
+  it("says nothing of a re-ask that fails after Cancel: the window stays idle with its Update button", async () => {
+    const box = busyThenHanging();
+    const app = render(<SystemUpdateApp />);
+    await advance();
+    await cancelWhileReasking(app, () => box.answer(respond({ error: "Internal error" }, {}, 500)));
+    expect(app.queryByTestId("update-error-reason")).toBeNull();
+    expect(app.getByRole("button", { name: "Update everything" })).toBeTruthy();
+    expect(document.querySelector('[data-testid="update-handover"]')).toBeNull();
+  });
+
+  it("shows a re-ask answered after Cancel only when the box really started the run, never its refusal", async () => {
+    const box = busyThenHanging();
+    const app = render(<SystemUpdateApp />);
+    await advance();
+    await cancelWhileReasking(app, () => box.answer(respond({ started: false, error: "A database maintenance pass is running" })));
+    expect(app.queryByTestId("update-error-reason")).toBeNull();
+    expect(app.getByRole("button", { name: "Update everything" })).toBeTruthy();
+    expect(document.querySelector('[data-testid="update-handover"]')).toBeNull();
+
+    // The box took it before Cancel reached anything: that run is real, and shown.
+    await cancelWhileReasking(app, () => box.answer(respond({ started: true })));
+    expect(document.querySelector('[data-testid="update-handover"]')).not.toBeNull();
   });
 
   it("leaves anyway when the click's request never answers: /updating follows what the box has", async () => {

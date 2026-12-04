@@ -5311,7 +5311,8 @@ describe("updater", () => {
       mockActiveAgentWork.mockResolvedValue(busy(2, 1));
       expect(updater.startOpenclawUpdate().started).toBe(true);
 
-      await vi.waitFor(() => expect(updater.getUpdateState().busyWait).toMatchObject({ phase: "waiting", active: 3, leftMs: 900_000 }));
+      // The latest stop is the wait's 15 min plus the drain's 5 that may follow it.
+      await vi.waitFor(() => expect(updater.getUpdateState().busyWait).toMatchObject({ phase: "waiting", active: 3, leftMs: expect.closeTo(1_200_000, -3) }));
       const running = updater.getUpdateState().steps.find((s) => s.id === "openclaw_install");
       expect(running?.status).toBe("running");
       expect(running?.detail).toBe("Waiting for 3 agent runs…");
@@ -5486,7 +5487,8 @@ describe("updater", () => {
 
       it("keeps the owner's mid-wait \"Update anyway\": post_update after the restart does not wait again", async () => {
         expect(updater.startUpdate().started).toBe(true);
-        await vi.waitFor(() => expect(updater.getUpdateState().busyWait).toMatchObject({ phase: "waiting", active: 1 }));
+        // No drain follows the rebuild's wait: its latest stop is the wait's own bound.
+        await vi.waitFor(() => expect(updater.getUpdateState().busyWait).toMatchObject({ phase: "waiting", active: 1, leftMs: expect.closeTo(900_000, -3) }));
         expect(updater.getUpdateState().steps.find((s) => s.id === "restart")?.status).toBe("running");
         expect(updater.releaseBusyWait()).toBe(true);
         // The wait answers it within its one-second slice.
@@ -5501,16 +5503,17 @@ describe("updater", () => {
         expect(store.has("update_needs_continuation")).toBe(false);
       });
 
-      it("keeps an \"Update anyway\" that comes after the rebuild's flag was written", async () => {
+      it("refuses an \"Update anyway\" that lands once no wait is holding a stop back, and keeps nothing for the continuation", async () => {
         process.env.CLAWBOX_UPDATE_BUSY_WAIT_MS = "0";
         expect(updater.startUpdate().started).toBe(true);
         await vi.waitFor(() => expect(store.get("update_needs_continuation")).toBe("rebuilt-build-id"));
+        expect(updater.getUpdateState().busyWait).toBeUndefined();
+        expect(updater.releaseBusyWait()).toBe(false);
+        await new Promise((resolve) => setTimeout(resolve, 0));
         expect(store.has("update_ignore_busy")).toBe(false);
-        expect(updater.releaseBusyWait()).toBe(true);
-        await vi.waitFor(() => expect(store.get("update_ignore_busy")).toBe(true));
 
         await continueOnNewBuild("rebuilt-build-id", "next-build-id");
-        expect(mockActiveAgentWork).not.toHaveBeenCalled();
+        expect(mockActiveAgentWork).toHaveBeenCalled();
       });
 
       it("keeps a run without \"Update anyway\" waiting after the restart", async () => {
