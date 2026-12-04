@@ -878,7 +878,11 @@ function createLinkServer(linkId, opts) {
 
 // ── The supervisor: one listener + one tunnel per live link ──────────────────
 
-const QUICK_URL_RE = /https:\/\/[a-z0-9-]+\.trycloudflare\.com/i;
+// Never api.trycloudflare.com: that is the endpoint cloudflared asks for a
+// quick tunnel, named in the error it logs when that fails — at boot, before
+// DNS answers, it was published as a link's address (seen on a board after a
+// reboot, TASK-2278), as run-tunnel.sh and src/lib/tunnel.ts already knew.
+const QUICK_URL_RE = /https:\/\/(?!api\.trycloudflare\.com)[a-z0-9-]+\.trycloudflare\.com/i;
 
 function writeRuntime(root, entries) {
   const { dir, runtime } = linkPaths(root);

@@ -447,8 +447,13 @@ describe("the supervisor", () => {
     try {
       await until(() => tunnels.length === 1);
       expect(fs.readFileSync(tunnels[0].config, "utf-8")).toBe("{}\n");
-      tunnels[0].tunnel.stderr.emit("data", Buffer.from("INF |  https://calm-river-test-words.trycloudflare.com  |"));
+      // What cloudflared logs when it cannot get a quick tunnel yet (at boot,
+      // before DNS answers) names the API endpoint: that is no link's address.
+      tunnels[0].tunnel.stderr.emit("data", Buffer.from('ERR Error unmarshaling QuickTunnel response: error="failed to request quick Tunnel: Post \\"https://api.trycloudflare.com/tunnel\\": dial tcp: lookup api.trycloudflare.com: no such host"'));
       const runtimeFile = links.linkPaths(root).runtime;
+      await new Promise((r) => setTimeout(r, 50));
+      expect(JSON.parse(fs.readFileSync(runtimeFile, "utf-8"))[LINK_ID]).toMatchObject({ state: "starting", url: null });
+      tunnels[0].tunnel.stderr.emit("data", Buffer.from("INF |  https://calm-river-test-words.trycloudflare.com  |"));
       await until(() => JSON.parse(fs.readFileSync(runtimeFile, "utf-8"))[LINK_ID]?.state === "live");
       expect(JSON.parse(fs.readFileSync(runtimeFile, "utf-8"))[LINK_ID].url).toBe("https://calm-river-test-words.trycloudflare.com");
       expect((fs.statSync(runtimeFile).mode & 0o777)).toBe(0o600);

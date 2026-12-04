@@ -4427,6 +4427,7 @@ function ChromeDesktopInner() {
           appId={publicLinkDialogApp}
           appName={installedMeta[publicLinkDialogApp]?.name ?? publicLinkDialogApp}
           link={publicAppLinks.links[publicLinkDialogApp]}
+          stableAddress={publicAppLinks.stableAddress}
           onCreate={publicAppLinks.create}
           onSetPassword={publicAppLinks.setPassword}
           onClose={() => setPublicLinkDialogApp(null)}
@@ -4533,7 +4534,7 @@ function ChromeDesktopInner() {
                 <>
                   <PublicLinkMenuItems
                     link={publicAppLinks.links[ctxMenu.appId!]}
-                    onCreate={() => setPublicLinkDialogApp(ctxMenu.appId!)}
+                    onCreate={() => { setPublicLinkDialogApp(ctxMenu.appId!); void publicAppLinks.refresh(); }}
                     onDisable={() => { void publicAppLinks.disable(ctxMenu.appId!); }}
                     onPassword={() => setPublicLinkDialogApp(ctxMenu.appId!)}
                   />

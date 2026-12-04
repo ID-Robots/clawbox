@@ -57,6 +57,8 @@ export const CLAWBOX_PAGE_ROOTS = [
   "/portal",
   "/updating",
   "/app",
+  // A permanent public link's stable address, `/l/<id>` (TASK-2278).
+  "/l",
 ] as const;
 
 /**

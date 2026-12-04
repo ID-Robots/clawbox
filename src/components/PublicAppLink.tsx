@@ -28,6 +28,8 @@ export interface PublicLinkInfo {
   url: string | null;
   /** The token in `url` is masked: only the owner is answered it in clear. */
   tokenMasked?: boolean;
+  /** `url` is a permanent link's stable address on the box's own hostname: the same after a restart (TASK-2278). */
+  stableAddress?: boolean;
 }
 
 /**
@@ -105,6 +107,8 @@ async function readJson(res: Response): Promise<Record<string, unknown>> {
 /** The owner's public links by app id, kept fresh while any of them is still starting. */
 export function usePublicAppLinks(enabled: boolean) {
   const [links, setLinks] = useState<Record<string, PublicLinkInfo>>({});
+  // Would a permanent link made now keep its address across restarts? (TASK-2278)
+  const [stableAddress, setStableAddress] = useState(false);
   const alive = useRef(true);
 
   const refresh = useCallback(async () => {
@@ -114,7 +118,10 @@ export function usePublicAppLinks(enabled: boolean) {
       if (!res.ok) return;
       const body = await readJson(res);
       const list = Array.isArray(body.links) ? (body.links as PublicLinkInfo[]) : [];
-      if (alive.current) setLinks(Object.fromEntries(list.map((l) => [l.appId, l])));
+      if (alive.current) {
+        setLinks(Object.fromEntries(list.map((l) => [l.appId, l])));
+        setStableAddress(body.stableAddress === true);
+      }
     } catch {
       // The menu simply offers "create" again; nothing is assumed public.
     }
@@ -162,7 +169,7 @@ export function usePublicAppLinks(enabled: boolean) {
     return res.ok;
   }, [refresh]);
 
-  return { links, refresh, create, disable, setPassword };
+  return { links, stableAddress, refresh, create, disable, setPassword };
 }
 
 function statusLine(t: (key: string, params?: Record<string, string | number>) => string, link: PublicLinkInfo, locale?: string): string {
@@ -206,7 +213,8 @@ export function PublicLinkMenuItems({
         <span className="material-symbols-rounded" aria-hidden style={{ fontSize: 13 }}>{link.passwordProtected ? "lock" : "lock_open"}</span>
         {t(link.passwordProtected ? "publicLink.password.statusOn" : "publicLink.password.statusOff")}
       </div>
-      <div data-testid="ctx-public-link-address-note" className="px-4 pb-1.5 text-[11px] text-white/60">{t("publicLink.addressChanges")}</div>
+      {/* `w-0 min-w-full`: the note wraps inside the menu's width instead of widening it (the menu is placed for ~220 px). */}
+      <div data-testid="ctx-public-link-address-note" className="w-0 min-w-full px-4 pb-1.5 text-[11px] text-white/60">{t(link.stableAddress ? "publicLink.addressStays" : "publicLink.addressChanges")}</div>
       {shareUrl && (
         <>
           <button onClick={() => { void navigator.clipboard?.writeText(shareUrl); }} data-testid="ctx-public-link-copy" className={ROW}>
@@ -402,6 +410,7 @@ export function PublicLinkDialog({
   appId,
   appName,
   link,
+  stableAddress = false,
   onCreate,
   onSetPassword,
   onClose,
@@ -410,6 +419,8 @@ export function PublicLinkDialog({
   appId: string;
   appName: string;
   link: PublicLinkInfo | undefined;
+  /** A permanent link made now would keep its address across restarts (TASK-2278). */
+  stableAddress?: boolean;
   onCreate: (input: PublicLinkCreateInput) => Promise<PublicLinkFailure | null>;
   onSetPassword: (appId: string, password: string | null) => Promise<PublicLinkFailure | null>;
   onClose: () => void;
@@ -480,7 +491,7 @@ export function PublicLinkDialog({
                 {shareableLinkUrl(link) && <input readOnly value={shareableLinkUrl(link) ?? ""} aria-label={t("publicLink.copy")} data-testid="public-link-url" onFocus={(e) => e.currentTarget.select()} style={{ ...field, width: "100%" }} />}
                 {/* The note is about the address with the key in it, which only the owner is shown. */}
                 {!link.tokenMasked && <p data-testid="public-link-share-note" style={{ margin: "8px 0 0", fontSize: 12, lineHeight: 1.5, color: "rgba(255,255,255,0.75)" }}>{t(link.passwordProtected ? "publicLink.shareThisAddressPassword" : "publicLink.shareThisAddress")}</p>}
-                <p data-testid="public-link-address-note" style={{ margin: "6px 0 0", fontSize: 12, lineHeight: 1.5, color: "rgba(255,255,255,0.6)" }}>{t("publicLink.addressChanges")}</p>
+                <p data-testid="public-link-address-note" style={{ margin: "6px 0 0", fontSize: 12, lineHeight: 1.5, color: "rgba(255,255,255,0.6)" }}>{t(link.stableAddress ? "publicLink.addressStays" : "publicLink.addressChanges")}</p>
                 <p data-testid="public-link-api-status" style={{ margin: "6px 0 0", fontSize: 12, lineHeight: 1.5, color: "rgba(255,255,255,0.6)" }}>
                   {/* The app's own /api is what the choice opens; a path typed on top of "Off" does not make it "read and write". */}
                   {t(!link.apiAllow.some(opensAppApi) ? "publicLink.apiAccess.statusNone" : link.apiReadOnly ? "publicLink.apiAccess.statusRead" : "publicLink.apiAccess.statusFull")}
@@ -529,7 +540,7 @@ export function PublicLinkDialog({
                 </select>
               </label>
             ) : (
-              <p style={{ margin: 0, fontSize: 12, lineHeight: 1.5, color: "rgba(255,255,255,0.6)" }}>{t("publicLink.permanentNote")}</p>
+              <p data-testid="public-link-permanent-note" style={{ margin: 0, fontSize: 12, lineHeight: 1.5, color: "rgba(255,255,255,0.6)" }}>{t(stableAddress ? "publicLink.permanentNoteStable" : "publicLink.permanentNote")}</p>
             )}
             <div style={{ display: "grid", gap: 8 }}>
               <span id="public-link-protection-label" style={{ fontSize: 12, color: "rgba(255,255,255,0.7)" }}>{t("publicLink.password.legend")}</span>

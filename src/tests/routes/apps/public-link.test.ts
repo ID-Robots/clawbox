@@ -7,12 +7,19 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("@/lib/route-auth", () => ({ sessionIdentity: vi.fn() }));
 // The box account's password check (unix_chkpwd) — never the real helper here.
 vi.mock("@/lib/auth", async (original) => ({ ...(await original<typeof import("@/lib/auth")>()), verifyPassword: vi.fn(async () => false) }));
+// Remote Access: off unless a test turns the box's named tunnel on.
+vi.mock("@/lib/tunnel", () => ({ getTunnelStatus: vi.fn() }));
+// Whether a quick tunnel's hostname resolves yet: no real DNS in tests.
+vi.mock("dns/promises", async (original) => ({ ...(await original<typeof import("dns/promises")>()), lookup: vi.fn() }));
 
+import { lookup } from "dns/promises";
 import { sessionIdentity } from "@/lib/route-auth";
 import { verifyPassword } from "@/lib/auth";
+import { getTunnelStatus } from "@/lib/tunnel";
 import { DATA_DIR } from "@/lib/config-store";
 import { DELETE, GET, PATCH, POST } from "@/app/setup-api/apps/public-link/route";
-import { MAX_API_ALLOW, MAX_LINKS, createPublicLink, disablePublicLink, listPublicLinks, parseApiAllow, setPublicLinkPassword, verifyLinkPasswordHash } from "@/lib/public-app-links";
+import { GET as STABLE_GET } from "@/app/l/[linkId]/route";
+import { MAX_API_ALLOW, MAX_LINKS, STABLE_REDIRECT_SETTLE_MS, createPublicLink, disablePublicLink, listPublicLinks, parseApiAllow, setPublicLinkPassword, stableLinkHost, verifyLinkPasswordHash } from "@/lib/public-app-links";
 
 /**
  * TASK-1478 — the owner's half of public app links: who may publish, what is
@@ -48,11 +55,18 @@ function req(method: string, body?: unknown): Request {
 const owner = { username: "clawbox", isOwner: true } as never;
 const member = { username: "guest", isOwner: false } as never;
 
+type TunnelStatus = Awaited<ReturnType<typeof getTunnelStatus>>;
+const BOX_HOST = "acme-box.clawbox.tech";
+const remoteAccessOff = { enabled: false, running: false, tunnelUrl: null, error: null, service: "inactive", managedBy: null, mode: null, hostname: null, target: null } as TunnelStatus;
+const namedTunnel = { ...remoteAccessOff, enabled: true, running: true, tunnelUrl: `https://${BOX_HOST}`, service: "active", managedBy: "systemd", mode: "named", hostname: BOX_HOST, target: "http://localhost:80" } as TunnelStatus;
+
 beforeEach(() => {
   fs.rmSync(DATA_DIR, { recursive: true, force: true });
   makeApp("notes");
   vi.mocked(sessionIdentity).mockResolvedValue(owner);
   vi.mocked(verifyPassword).mockReset().mockResolvedValue(false);
+  vi.mocked(getTunnelStatus).mockReset().mockResolvedValue(remoteAccessOff);
+  vi.mocked(lookup).mockReset().mockResolvedValue({ address: "198.51.100.7", family: 4 } as never);
   delete process.env.CLAWBOX_TEST_MODE;
 });
 
@@ -246,6 +260,60 @@ describe("listing", () => {
     expect((await listPublicLinks())[0].url).toBe(`https://calm-river.trycloudflare.com/apps/notes/?k=${token}`);
   });
 
+  it("shows a permanent link on the box's own hostname while the named tunnel serves it (TASK-2278)", async () => {
+    await createPublicLink({ appId: "notes", mode: "permanent" });
+    const { id, token } = serving.readLinks(ROOT)[0];
+    fs.writeFileSync(path.join(LINKS_DIR, "runtime.json"), JSON.stringify({ [id]: { url: "https://calm-river.trycloudflare.com", state: "live" } }));
+
+    // Remote Access off: today's address, and the dialog is told so.
+    expect((await listPublicLinks())[0]).toMatchObject({ url: `https://calm-river.trycloudflare.com/?k=${token}`, stableAddress: false });
+    expect((await (await GET(req("GET"))).json()).stableAddress).toBe(false);
+
+    vi.mocked(getTunnelStatus).mockResolvedValue(namedTunnel);
+    const stable = `https://${BOX_HOST}/l/${id}?k=${token}`;
+    expect((await listPublicLinks())[0]).toMatchObject({ state: "live", url: stable, stableAddress: true });
+    const body = await (await GET(req("GET"))).json();
+    expect(body).toMatchObject({ stableAddress: true, links: [{ url: stable, stableAddress: true }] });
+
+    // The quick tunnel restarts on a new hostname: the address handed out does not move.
+    fs.writeFileSync(path.join(LINKS_DIR, "runtime.json"), JSON.stringify({ [id]: { url: "https://other-name.trycloudflare.com", state: "live" } }));
+    expect((await listPublicLinks())[0].url).toBe(stable);
+    // …and while it is down there is no address to hand out, as before.
+    fs.writeFileSync(path.join(LINKS_DIR, "runtime.json"), JSON.stringify({ [id]: { url: null, state: "restarting" } }));
+    expect((await listPublicLinks())[0]).toMatchObject({ state: "restarting", url: null, stableAddress: false });
+
+    // Another ClawBox user sees the stable address with the token masked.
+    fs.writeFileSync(path.join(LINKS_DIR, "runtime.json"), JSON.stringify({ [id]: { url: "https://calm-river.trycloudflare.com", state: "live" } }));
+    vi.mocked(sessionIdentity).mockResolvedValue(member);
+    const theirs = (await (await GET(req("GET"))).json()).links[0];
+    expect(theirs).toMatchObject({ url: `https://${BOX_HOST}/l/${id}?k=••••••••`, tokenMasked: true });
+    expect(JSON.stringify(theirs)).not.toContain(token);
+  });
+
+  it("keeps a temporary link on its quick tunnel, and offers no stable address unless the named tunnel is up and connected", async () => {
+    vi.mocked(getTunnelStatus).mockResolvedValue(namedTunnel);
+    await createPublicLink({ appId: "notes", mode: "temporary", ttlMinutes: 60 });
+    const { id, token } = serving.readLinks(ROOT)[0];
+    fs.writeFileSync(path.join(LINKS_DIR, "runtime.json"), JSON.stringify({ [id]: { url: "https://calm-river.trycloudflare.com", state: "live" } }));
+    expect((await listPublicLinks())[0]).toMatchObject({ url: `https://calm-river.trycloudflare.com/?k=${token}`, stableAddress: false });
+
+    expect(await stableLinkHost()).toBe(BOX_HOST);
+    // The named run failed and the box fell back to a quick tunnel of its own.
+    vi.mocked(getTunnelStatus).mockResolvedValue({ ...namedTunnel, mode: "quick", hostname: null, tunnelUrl: "https://box-fallback.trycloudflare.com" });
+    expect(await stableLinkHost()).toBeNull();
+    // Named, but not connected to Cloudflare yet.
+    vi.mocked(getTunnelStatus).mockResolvedValue({ ...namedTunnel, tunnelUrl: null });
+    expect(await stableLinkHost()).toBeNull();
+    // Remote Access stopped, or the unit waiting to restart after a crash
+    // (files its last run left behind are not trusted without a running unit).
+    vi.mocked(getTunnelStatus).mockResolvedValue({ ...namedTunnel, running: false, service: "inactive", managedBy: null });
+    expect(await stableLinkHost()).toBeNull();
+    vi.mocked(getTunnelStatus).mockResolvedValue({ ...namedTunnel, service: "activating" });
+    expect(await stableLinkHost()).toBeNull();
+    vi.mocked(getTunnelStatus).mockRejectedValue(new Error("systemctl missing"));
+    expect(await stableLinkHost()).toBeNull();
+  });
+
   it("drops expired temporary links from the list", async () => {
     const t0 = Date.now();
     await createPublicLink({ appId: "notes", mode: "temporary", ttlMinutes: 1 }, t0);
@@ -253,6 +321,92 @@ describe("listing", () => {
     expect(await listPublicLinks(t0 + 60_000)).toHaveLength(0);
     expect(serving.readLinks(ROOT)).toHaveLength(0);
     expect(fs.readFileSync(path.join(LINKS_DIR, "audit.log"), "utf-8")).toContain("\"expired\"");
+  });
+});
+
+describe("a permanent link's stable address, /l/<id> (TASK-2278)", () => {
+  const settled = () => Date.now() - STABLE_REDIRECT_SETTLE_MS - 1000;
+  const visit = (id: string, query = "") => STABLE_GET(new Request(`https://${BOX_HOST}/l/${id}${query}`), { params: Promise.resolve({ linkId: id }) });
+  const live = (id: string, url: string, updatedAt = settled()) =>
+    fs.writeFileSync(path.join(LINKS_DIR, "runtime.json"), JSON.stringify({ [id]: { appId: "notes", url, state: "live", updatedAt } }));
+
+  it("sends the visitor, token and all, to wherever the link's tunnel is now — and nowhere for a wrong or missing token", async () => {
+    await createPublicLink({ appId: "notes", mode: "permanent" });
+    const { id, token } = serving.readLinks(ROOT)[0];
+    live(id, "https://calm-river.trycloudflare.com");
+    const res = await visit(id, `?k=${token}`);
+    expect(res.status).toBe(302);
+    expect(res.headers.get("location")).toBe(`https://calm-river.trycloudflare.com/?k=${token}`);
+    expect(res.headers.get("cache-control")).toBe("no-store");
+    expect(res.headers.get("referrer-policy")).toBe("no-referrer");
+
+    // After a restart the tunnel is somewhere else; the same address follows it.
+    live(id, "https://new-name-after-reboot.trycloudflare.com");
+    expect((await visit(id, `?k=${token}`)).headers.get("location")).toBe(`https://new-name-after-reboot.trycloudflare.com/?k=${token}`);
+    makeApp("notes", { name: "notes", port: 4321 });
+    expect((await visit(id, `?k=${token}`)).headers.get("location")).toBe(`https://new-name-after-reboot.trycloudflare.com/apps/notes/?k=${token}`);
+
+    for (const query of [`?k=${token.slice(0, -1)}x`, "?k=", "", `?k=${token}x`]) {
+      const refused = await visit(id, query);
+      expect(refused.status).toBe(404);
+      expect(refused.headers.get("location")).toBeNull();
+      expect(await refused.text()).not.toContain("trycloudflare");
+    }
+    expect((await visit("0123456789abcdef", `?k=${token}`)).status).toBe(404);
+    expect((await visit("not-a-link-id", `?k=${token}`)).status).toBe(404);
+
+    // Disabled: the address opens nothing from the next request on.
+    await disablePublicLink("notes");
+    expect((await visit(id, `?k=${token}`)).status).toBe(404);
+  });
+
+  it("never answers for a temporary link", async () => {
+    await createPublicLink({ appId: "notes", mode: "temporary", ttlMinutes: 60 });
+    const { id, token } = serving.readLinks(ROOT)[0];
+    live(id, "https://calm-river.trycloudflare.com");
+    expect((await visit(id, `?k=${token}`)).status).toBe(404);
+  });
+
+  it("asks the visitor to wait while the tunnel starts, and until its new hostname has had time to answer", async () => {
+    await createPublicLink({ appId: "notes", mode: "permanent" });
+    const { id, token } = serving.readLinks(ROOT)[0];
+    const waits = async () => {
+      const res = await visit(id, `?k=${token}`);
+      expect(res.status).toBe(503);
+      expect(res.headers.get("retry-after")).toBe("10");
+      expect(res.headers.get("location")).toBeNull();
+    };
+    await waits(); // no runtime yet: the box has just started
+    fs.writeFileSync(path.join(LINKS_DIR, "runtime.json"), JSON.stringify({ [id]: { url: null, state: "starting", updatedAt: settled() } }));
+    await waits();
+    live(id, "https://calm-river.trycloudflare.com", Date.now());
+    await waits();
+    live(id, "https://evil.example.com");
+    await waits();
+    // What cloudflared names when it cannot get a tunnel (seen on a board at boot).
+    live(id, "https://api.trycloudflare.com");
+    await waits();
+    expect((await listPublicLinks())[0]).toMatchObject({ state: "starting", url: null });
+    // A hostname that does not resolve yet: the visitor's resolver would remember that for a minute.
+    live(id, "https://not-yet-there.trycloudflare.com");
+    vi.mocked(lookup).mockRejectedValueOnce(Object.assign(new Error("getaddrinfo ENOTFOUND"), { code: "ENOTFOUND" }));
+    await waits();
+    expect((await visit(id, `?k=${token}`)).status).toBe(302);
+    const calls = vi.mocked(lookup).mock.calls.length;
+    expect((await visit(id, `?k=${token}`)).status).toBe(302);
+    expect(vi.mocked(lookup).mock.calls.length).toBe(calls); // remembered once it resolved
+  });
+
+  it("leads a visitor without the token to a password link's password page, never past it", async () => {
+    await createPublicLink({ appId: "notes", mode: "permanent", password: "a link password" });
+    const { id, token } = serving.readLinks(ROOT)[0];
+    live(id, "https://calm-river.trycloudflare.com");
+    const bare = await visit(id);
+    expect(bare.status).toBe(302);
+    // No token travels: the link's own listener shows its password page for this address.
+    expect(bare.headers.get("location")).toBe("https://calm-river.trycloudflare.com/");
+    expect((await visit(id, `?k=${token}`)).headers.get("location")).toBe(`https://calm-river.trycloudflare.com/?k=${token}`);
+    expect((await visit(id, "?k=wrong")).status).toBe(404);
   });
 });
 
