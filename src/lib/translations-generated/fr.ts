@@ -4239,6 +4239,8 @@ const table: Record<string, string> = {
   "settings.providers.empty": "Aucun fournisseur n'est encore connecté — connectez-en un ci-dessous.",
   "settings.providers.enable": "Activer {name}",
   "settings.providers.hint": "Le fournisseur par défaut répond en premier ; un fournisseur désactivé garde sa connexion mais n'est jamais utilisé.",
+  "settings.providers.laneApiKey": "avec clé d’API",
+  "settings.providers.laneSignIn": "avec connexion ChatGPT",
   "settings.providers.loadFailed": "Impossible de charger l'état des fournisseurs",
   "settings.providers.lockedHint": "Définissez d'abord un autre fournisseur par défaut.",
   "settings.providers.makeDefault": "Définir par défaut",

@@ -4239,6 +4239,8 @@ const table: Record<string, string> = {
   "settings.providers.empty": "No provider is connected yet — connect one below.",
   "settings.providers.enable": "Enable {name}",
   "settings.providers.hint": "The default answers first; a switched-off provider keeps its sign-in but is never used.",
+  "settings.providers.laneApiKey": "using API key",
+  "settings.providers.laneSignIn": "using ChatGPT sign-in",
   "settings.providers.loadFailed": "Couldn't load provider status",
   "settings.providers.lockedHint": "Make another provider the default first.",
   "settings.providers.makeDefault": "Make default",

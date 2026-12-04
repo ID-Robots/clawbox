@@ -4239,6 +4239,8 @@ const table: Record<string, string> = {
   "settings.providers.empty": "まだプロバイダーが接続されていません。下から接続してください。",
   "settings.providers.enable": "{name}を有効にする",
   "settings.providers.hint": "既定のプロバイダーが最初に応答します。オフにしたプロバイダーはサインインを保持しますが、使われることはありません。",
+  "settings.providers.laneApiKey": "APIキー使用中",
+  "settings.providers.laneSignIn": "ChatGPTサインイン使用中",
   "settings.providers.loadFailed": "プロバイダーの状態を読み込めませんでした",
   "settings.providers.lockedHint": "先に別のプロバイダーを既定にしてください。",
   "settings.providers.makeDefault": "既定にする",

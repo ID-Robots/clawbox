@@ -4239,6 +4239,8 @@ const table: Record<string, string> = {
   "settings.providers.empty": "尚未连接任何提供商 — 请在下方连接一个。",
   "settings.providers.enable": "启用 {name}",
   "settings.providers.hint": "默认提供商最先响应；已关闭的提供商保留其登录信息，但绝不会被使用。",
+  "settings.providers.laneApiKey": "使用 API 密钥",
+  "settings.providers.laneSignIn": "使用 ChatGPT 登录",
   "settings.providers.loadFailed": "无法加载提供商状态",
   "settings.providers.lockedHint": "请先将另一个提供商设为默认。",
   "settings.providers.makeDefault": "设为默认",
