@@ -1,7 +1,15 @@
 /**
  * ONE `models.list` answer from the pinned gateway, and what the pinned CLI prints for it.
  *
- * OpenClaw 2026.11.12. `GATEWAY_ANSWER` is shaped by that version's own protocol
+ * OpenClaw 2026.12.2, unchanged from the 2026.11.12 one. RE-CHECKED for 2026.12.2 against
+ * the published package: `list.list-command` and `catalog-warnings` differ from 2026.11.12's
+ * only in import order (the request, `toCliModelRow`, the `--json` printer and every stderr
+ * sentence are byte-identical), `GATEWAY_ANSWER` passes 2026.12.2's own
+ * `ModelsListResultSchema` (typebox `Value.Check`, as it passes 2026.11.12's), and the one
+ * behavioural change in reach, `modelKey` no longer keeping an `ollama/` id unprefixed,
+ * touches no anthropic row here (src/lib/openclaw-models-list.ts carries it).
+ *
+ * As checked for 2026.11.12: `GATEWAY_ANSWER` is shaped by that version's own protocol
  * schema (`packages/gateway-protocol`: `ModelsListResultSchema` and
  * `ModelChoiceSchema`, both closed objects; 2026.11.12 adds only optional
  * fields, which this answer leaves out, among them a row's `providerName` and

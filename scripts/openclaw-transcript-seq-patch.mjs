@@ -40,8 +40,6 @@ import { fileURLToPath } from "node:url";
 /** Left in front of both edits, so a rerun knows. */
 export const PATCH_MARKER = "/* clawbox: transcript seq collision re-read (TASK-2976) */";
 
-/** OpenClaw versions this was verified on, against the published package. */
-export const VERIFIED_VERSIONS = ["2026.11.12"];
 
 /** The error SQLite raises for a taken seq; also how a core with its own fix is recognised. */
 export const SEQ_COLLISION = "UNIQUE constraint failed: transcript_events.session_id, transcript_events.seq";
@@ -62,29 +60,39 @@ const WORKER_INSERT =
   `${PATCH_MARKER}if(o&&e instanceof Error&&e.message.includes(\`${SEQ_COLLISION}\`)){n.drop(a.sessionKey);try{const cbxState=read(o,a);const cbxOutcome={kind:\`stale-version\`,expected:t.input.expected??cbxState.hot.version,postimage:structuredClone(cbxState.hot),error:errorFacts(e)};i.settled(\`stale-version\`);return cbxOutcome}catch{n.drop(a.sessionKey)}}`;
 
 // 2. The input actor's user-turn commit (acceptInput for a new session, adoptRun after).
-const INPUT_BEFORE =
-  "const u={commandId:randomUUID(),phaseId:`${s}:${a.expectedSessionId}`,expectedState:a.expectedSessionState,lifecycle:{},turn:D};";
-const INPUT_ANCHOR =
-  "const d=await(s===`acceptInput`?O.acceptInput(u,r,{committed:e=>record(e.value.turn)}):O.adoptRun({...u,sessionId:a.expectedSessionId},r,{committed:e=>record(e.value)}));if(d.kind!==`committed`)throwSessionInputActorFailure(d,t);";
-const INPUT_REPLACEMENT =
-  `${PATCH_MARKER}const cbxIssue=u=>s===\`acceptInput\`?O.acceptInput(u,r,{committed:e=>record(e.value.turn)}):O.adoptRun({...u,sessionId:a.expectedSessionId},r,{committed:e=>record(e.value)});let d=await cbxIssue(u);if(d.kind===\`stale-version\`&&d.error?.message?.includes(\`${SEQ_COLLISION}\`))d=await cbxIssue({...u,commandId:randomUUID()});if(d.kind!==\`committed\`)throwSessionInputActorFailure(d,t);`;
+// The same code in both verified versions; only the minifier's names moved
+// (2026.11.12 → 2026.12.2: phase s→i, command u→o, outcome d→s, actor O→D, authority r→n, turn D→E).
+function inputHunk({ phase, command, outcome, actor, authority, turn }) {
+  const before = `const ${command}={commandId:randomUUID(),phaseId:\`\${${phase}}:\${a.expectedSessionId}\`,expectedState:a.expectedSessionState,lifecycle:{},turn:${turn}};`;
+  const issue = (cmd) =>
+    `${phase}===\`acceptInput\`?${actor}.acceptInput(${cmd},${authority},{committed:e=>record(e.value.turn)}):${actor}.adoptRun({...${cmd},sessionId:a.expectedSessionId},${authority},{committed:e=>record(e.value)})`;
+  const anchor = `const ${outcome}=await(${issue(command)});if(${outcome}.kind!==\`committed\`)throwSessionInputActorFailure(${outcome},t);`;
+  const replacement = `${PATCH_MARKER}const cbxIssue=${command}=>${issue(command)};let ${outcome}=await cbxIssue(${command});if(${outcome}.kind===\`stale-version\`&&${outcome}.error?.message?.includes(\`${SEQ_COLLISION}\`))${outcome}=await cbxIssue({...${command},commandId:randomUUID()});if(${outcome}.kind!==\`committed\`)throwSessionInputActorFailure(${outcome},t);`;
+  return { name: "input", prefix: "session-accessor.sqlite-transcript-turn-", find: before + anchor, replace: before + replacement, requires: [] };
+}
 
-export const HUNKS = [
-  {
-    name: "worker",
-    prefix: "session-actor.worker-",
-    find: WORKER_BEFORE + WORKER_ANCHOR,
-    replace: WORKER_BEFORE + WORKER_INSERT + WORKER_ANCHOR,
-    requires: [WORKER_READER],
-  },
-  {
-    name: "input",
-    prefix: "session-accessor.sqlite-transcript-turn-",
-    find: INPUT_BEFORE + INPUT_ANCHOR,
-    replace: INPUT_BEFORE + INPUT_REPLACEMENT,
-    requires: [],
-  },
-];
+const WORKER_HUNK = {
+  name: "worker",
+  prefix: "session-actor.worker-",
+  find: WORKER_BEFORE + WORKER_ANCHOR,
+  replace: WORKER_BEFORE + WORKER_INSERT + WORKER_ANCHOR,
+  requires: [WORKER_READER],
+};
+
+/**
+ * The edits for each OpenClaw version this was verified on, against the published
+ * package. The worker block is byte-identical in both; the input commit is renamed.
+ */
+export const HUNKS_BY_VERSION = {
+  "2026.11.12": [WORKER_HUNK, inputHunk({ phase: "s", command: "u", outcome: "d", actor: "O", authority: "r", turn: "D" })],
+  "2026.12.2": [WORKER_HUNK, inputHunk({ phase: "i", command: "o", outcome: "s", actor: "D", authority: "n", turn: "E" })],
+};
+
+/** OpenClaw versions this was verified on, against the published package. */
+export const VERIFIED_VERSIONS = Object.keys(HUNKS_BY_VERSION);
+
+/** The 2026.11.12 edits: also what an unlisted version is judged against. */
+export const HUNKS = HUNKS_BY_VERSION["2026.11.12"];
 
 function occurrences(source, needle) {
   let n = 0;
@@ -160,7 +168,7 @@ export function patchOpenClawRoot(root, { verifiedVersions = VERIFIED_VERSIONS }
   } catch {
     return { result: "no-core", version, files: [] };
   }
-  const plans = HUNKS.map((hunk) => {
+  const plans = (HUNKS_BY_VERSION[version] ?? HUNKS).map((hunk) => {
     const verdicts = names
       .filter((name) => name.startsWith(hunk.prefix))
       .map((name) => {
