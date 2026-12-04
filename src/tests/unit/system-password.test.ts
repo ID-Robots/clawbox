@@ -229,17 +229,30 @@ describe("@/lib/system-password", () => {
 
   describe("the provisioned sticker password (TASK-1572)", () => {
     let etc: string;
+    // /etc/shadow as it was right after the sticker password was set.
+    const SHADOW = { ino: BigInt(4242), mtimeNs: BigInt("1792000000123456789") };
+    let shadowNow: { ino: bigint; mtimeNs: bigint } | Error;
+    const realStat = fs.promises.stat;
     beforeEach(() => {
       etc = fs.mkdtempSync(path.join(os.tmpdir(), "sp-etc-"));
       process.env.CLAWBOX_ETC = etc;
+      shadowNow = SHADOW;
+      vi.spyOn(fs.promises, "stat").mockImplementation((async (p: fs.PathLike, opts?: fs.StatOptions) => {
+        if (p !== "/etc/shadow") return realStat(p, opts);
+        if (shadowNow instanceof Error) throw shadowNow;
+        return shadowNow;
+      }) as typeof fs.promises.stat);
     });
     afterEach(() => {
+      vi.restoreAllMocks();
       delete process.env.CLAWBOX_ETC;
       fs.rmSync(etc, { recursive: true, force: true });
     });
+    const marker = (status: string) =>
+      fs.writeFileSync(path.join(etc, "password-is-device"), `${status} ${SHADOW.ino} ${SHADOW.mtimeNs}\n`);
 
-    it("counts as no owner while the marker matches passwd -S", async () => {
-      fs.writeFileSync(path.join(etc, "password-is-device"), "P 10/15/2026\n");
+    it("counts as no owner while the marker matches passwd -S and /etc/shadow is untouched", async () => {
+      marker("P 10/15/2026");
       passwdSays("clawbox P 10/15/2026 0 99999 7 -1\n");
       chkpwd(7);
       const { hasOwnerPassword } = await import("@/lib/system-password");
@@ -247,8 +260,36 @@ describe("@/lib/system-password", () => {
     });
 
     it("is an owner again once the password changed after the marker", async () => {
-      fs.writeFileSync(path.join(etc, "password-is-device"), "P 10/15/2026\n");
+      marker("P 10/15/2026");
       passwdSays("clawbox P 10/16/2026 0 99999 7 -1\n");
+      chkpwd(7);
+      const { hasOwnerPassword } = await import("@/lib/system-password");
+      await expect(hasOwnerPassword()).resolves.toBe(true);
+    });
+
+    // The October gap: `passwd` by hand on the provisioning day keeps status
+    // and date, but it rewrites /etc/shadow.
+    it("is an owner after a same-day password change by hand (shadow rewritten)", async () => {
+      marker("P 10/15/2026");
+      shadowNow = { ino: SHADOW.ino, mtimeNs: SHADOW.mtimeNs + BigInt(1_000_000) };
+      passwdSays("clawbox P 10/15/2026 0 99999 7 -1\n");
+      chkpwd(7);
+      const { hasOwnerPassword } = await import("@/lib/system-password");
+      await expect(hasOwnerPassword()).resolves.toBe(true);
+    });
+
+    it("an old-format marker (status and date only) counts as owned", async () => {
+      fs.writeFileSync(path.join(etc, "password-is-device"), "P 10/15/2026\n");
+      passwdSays("clawbox P 10/15/2026 0 99999 7 -1\n");
+      chkpwd(7);
+      const { hasOwnerPassword } = await import("@/lib/system-password");
+      await expect(hasOwnerPassword()).resolves.toBe(true);
+    });
+
+    it("counts as owned when /etc/shadow cannot be read", async () => {
+      marker("P 10/15/2026");
+      shadowNow = Object.assign(new Error("EACCES"), { code: "EACCES" });
+      passwdSays("clawbox P 10/15/2026 0 99999 7 -1\n");
       chkpwd(7);
       const { hasOwnerPassword } = await import("@/lib/system-password");
       await expect(hasOwnerPassword()).resolves.toBe(true);

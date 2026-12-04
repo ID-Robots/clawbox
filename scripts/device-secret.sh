@@ -147,11 +147,13 @@ cmd_install() {
 }
 
 # The password goes to chpasswd on stdin only. The marker holds `passwd -S`
-# status + last-change date so the web gates (src/lib/system-password.ts) can
-# tell "still the sticker password" from an owner's own; any later change
-# through the chpasswd step removes it.
+# status + last-change date and /etc/shadow's inode + nanosecond mtime right
+# after this write, so the web gates (src/lib/system-password.ts) can tell
+# "still the sticker password" from an owner's own: any later write to shadow
+# (`passwd` by hand the same day included) no longer matches, and a change
+# through the chpasswd step removes the marker.
 cmd_set_password() {
-  local account="${CLAWBOX_USER:-clawbox}" creds psk tmp
+  local account="${CLAWBOX_USER:-clawbox}" creds psk tmp status ino mtime
   [ "$(id -u)" -eq 0 ] || die 64 "set-password must run as root"
   creds="$(cmd_load)"
   psk="$(printf '%s\n' "$creds" | sed -n 's/^PSK=//p')"
@@ -159,8 +161,12 @@ cmd_set_password() {
   [ -n "$psk" ] || die 2 "no device password"
   printf '%s:%s\n' "$account" "$psk" | /usr/sbin/chpasswd
   unset psk
+  # Assign first: a failed read stops here, and no marker means "owned".
+  status="$(passwd -S "$account" | awk 'NR==1 {print $2, $3}')"
+  ino="$(stat -c %i /etc/shadow)"
+  mtime="$(date -r /etc/shadow +%s%N)"
   tmp="$(mktemp "$ETC_DIR/.password-is-device.XXXXXX")"
-  passwd -S "$account" | awk 'NR==1 {print $2, $3}' >"$tmp"
+  printf '%s %s %s\n' "$status" "$ino" "$mtime" >"$tmp"
   chmod 0644 "$tmp"
   mv -f "$tmp" "$ETC_DIR/password-is-device"
   echo "device-secret: account password set to the sticker password"

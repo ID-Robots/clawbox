@@ -247,6 +247,16 @@ describe("start-ap.sh hotspot credentials and captive probes", () => {
     expect(body).toMatch(/setup_complete[^\n]*\n\s+rm -f "\$DNSMASQ_DIR\/captive-probes\.conf"/);
   });
 
+  it("set-password records /etc/shadow's inode and nanosecond mtime after the change (src/lib/system-password.ts reads them)", () => {
+    const src = fs.readFileSync(DEVICE_SECRET, "utf-8");
+    const start = src.indexOf("cmd_set_password() {");
+    const fn = src.slice(start, src.indexOf("\n}", start));
+    expect(fn).toContain('ino="$(stat -c %i /etc/shadow)"');
+    expect(fn).toContain('mtime="$(date -r /etc/shadow +%s%N)"');
+    expect(fn).toContain(`printf '%s %s %s\\n' "$status" "$ino" "$mtime" >"$tmp"`);
+    expect(fn.indexOf("/usr/sbin/chpasswd")).toBeLessThan(fn.indexOf("stat -c %i /etc/shadow"));
+  });
+
   it("survives a factory reset: the secret lives in /etc, which the reset does not wipe", () => {
     expect(fs.readFileSync(DEVICE_SECRET, "utf-8")).toContain('ETC_DIR="${CLAWBOX_ETC:-/etc/clawbox}"');
     const reset = fs.readFileSync(path.join(REPO, "src/app/setup-api/setup/reset/route.ts"), "utf-8");

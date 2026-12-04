@@ -58,13 +58,17 @@ function systemUsername(): string {
 }
 
 const PASSWD_BIN = "/usr/bin/passwd";
+const SHADOW_PATH = "/etc/shadow";
 
 /**
  * Written root-side (scripts/device-secret.sh set-password) when a provisioned
  * box's password is set to its sticker Wi-Fi password, with the `passwd -S`
- * status and last-change date at that moment; removed by the chpasswd step as
- * soon as anybody sets a password of their own. While it still matches, the
- * account carries only the sticker password and has no owner yet.
+ * status and last-change date at that moment and /etc/shadow's inode and
+ * nanosecond mtime right after that write; removed by the chpasswd step as
+ * soon as anybody sets a password of their own. While all of it still matches,
+ * the account carries only the sticker password and has no owner yet. Any
+ * later write to shadow — `passwd` by hand on the same day included — breaks
+ * the match, and so does a marker without the shadow fields: owned.
  */
 function devicePasswordMarkerPath(): string {
   return `${process.env.CLAWBOX_ETC || "/etc/clawbox"}/password-is-device`;
@@ -78,12 +82,15 @@ export async function isDevicePassword(user: string = systemUsername()): Promise
   } catch {
     return false;
   }
-  if (!marker) return false;
+  const [markStatus, markChanged, markIno, markMtime, ...extra] = marker.split(/\s+/);
+  if (extra.length > 0 || !/^\d+$/.test(markIno ?? "") || !/^\d+$/.test(markMtime ?? "")) return false;
   try {
+    const shadow = await fsp.stat(SHADOW_PATH, { bigint: true });
+    if (shadow.ino.toString() !== markIno || shadow.mtimeNs.toString() !== markMtime) return false;
     const { stdout } = await execFile(PASSWD_BIN, ["-S", user], { timeout: 5_000 });
     const line = stdout.split("\n").find((l) => l.trim().length > 0) || "";
     const [, status, changed] = line.trim().split(/\s+/);
-    return `${status} ${changed}` === marker;
+    return status === markStatus && changed === markChanged;
   } catch {
     return false;
   }
