@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import fs from "fs";
 import os from "os";
 import path from "path";
+import { DEFAULT_ANTHROPIC_MODEL } from "@/lib/coding-provider";
 
 // The paused-worker case waits out the orchestrator's real held-run poll
 // (HELD_POLL_MS), which is seconds rather than milliseconds; vitest's 5 s
@@ -3848,6 +3849,41 @@ describe("per-role models: each run's own account, the cost by provider", () => 
     expect(disk.runs.map((r) => [r.role, r.taskId, r.provider, r.model, r.modelRole])).toEqual(cast);
     expect(disk.metrics.tokensByProvider).toEqual(done.metrics.tokensByProvider);
     expect(disk.tasks.map((t) => Object.hasOwn(t, "role"))).toEqual([false, false]);
+  });
+
+  it("starts a plan folded into one run as the team's worker: on the owner's worker model, not the provider default", async () => {
+    inSite();
+    // The owner put the workers on Opus; the provider's own default is another model.
+    const OWNER = roleMap({
+      planner: { provider: "anthropic", model: "claude-fable-5-2", relativeCost: 10, auto: false },
+      worker: { provider: "anthropic", model: "claude-opus-5-5", relativeCost: 5, auto: false },
+      reviewer: { provider: "anthropic", model: "claude-opus-5-5", relativeCost: 5, auto: false },
+    });
+    runner.teamRoleModelMap.mockImplementation(async () => OWNER);
+    // As startRun answers: a run started under a role on that role's choice, any other on the provider default.
+    runner.startRun.mockImplementation(async (input: Record<string, unknown>) => {
+      const t = input.team as { role: string } | undefined;
+      const modelRole = (t ? (t.role === "lead" ? "planner" : t.role) : input.modelRole ?? null) as keyof RoleModelMap | null;
+      const requestedModel = modelRole ? OWNER[modelRole].model : DEFAULT_ANTHROPIC_MODEL;
+      return Object.assign(fakeRun(input), { provider: "anthropic", requestedModel, modelRole, model: null, modelsUsed: [] });
+    });
+    outcomes = [
+      { summary: JSON.stringify([{ task_description: "Fix the typo in README.md", files_hint: ["README.md"] }]) },
+      { summary: "Fixed the typo in README.md.", filesTouched: [`${site}/README.md`], writes: { "README.md": "# Site\n" } },
+    ];
+    const board = await team.startTeam({ goal: "Fix the typo in the readme", directory: "site", source: "owner" });
+    const done = await finished(board.id);
+    expect(done.status).toBe("done");
+    expect(done.singleRun).toBe(true);
+    // Still one ordinary run — no team on it — started under the worker role.
+    expect(starts).toHaveLength(2);
+    expect(starts[1].team).toBeUndefined();
+    expect(starts[1].modelRole).toBe("worker");
+    expect(DEFAULT_ANTHROPIC_MODEL).not.toBe("claude-opus-5-5");
+    expect(done.runs.map((r) => [r.role, r.taskId, r.provider, r.model, r.modelRole])).toEqual([
+      ["planner", null, "anthropic", "claude-fable-5-2", "planner"],
+      ["worker", "t1", "anthropic", "claude-opus-5-5", "worker"],
+    ]);
   });
 
   it("refuses the team before any spawn when its planner, workers or reviewers cannot run — not_ready, naming the role, the provider and why", async () => {
