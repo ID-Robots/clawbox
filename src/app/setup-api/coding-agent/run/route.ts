@@ -7,6 +7,7 @@ import { effortRefusal, isOfferedEffort } from "@/lib/coding-effort";
 import { ownerStopRefusal, ownerStopWorkForRun, releaseOwnerStopHold } from "@/lib/coding-team";
 import { pushPendingAction } from "@/lib/pending-actions";
 import { findChatOrigin, forgetRunChatOrigin, recordRunChatOrigin } from "@/lib/coding-agent-notify";
+import { chatOriginKey } from "@/lib/chat-tabs";
 
 export const dynamic = "force-dynamic";
 
@@ -148,6 +149,11 @@ export async function POST(request: Request) {
       projectId: typeof body.projectId === "string" ? body.projectId : null,
       directory: typeof body.directory === "string" ? body.directory : null,
       resumeRunId: typeof body.resumeRunId === "string" ? body.resumeRunId : null,
+      // The same chat, kept on the record: only that chat draws the run's
+      // card (TASK-3059). The box's answer, never the caller's — and only
+      // when it is sure: with several owner chats busy (or none it could
+      // see) the run stays in the Coding Agent app alone (TASK-3060).
+      originSessionKey: chatOrigin?.sole ? chatOriginKey(chatOrigin.key) : null,
       // Passed through untouched: startRun validates the pair, so this route
       // cannot accept a combination the MCP tool would refuse, or the reverse.
       provider: body.provider,

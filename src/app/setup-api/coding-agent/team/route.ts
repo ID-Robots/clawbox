@@ -5,9 +5,11 @@ import { CodingAgentError, httpStatusForCodingError, MAX_WAIT_MS, OwnerStoppedTe
 import { effortRefusal, isOfferedEffort } from "@/lib/coding-effort";
 import { slimTeam, teamCard } from "@/lib/coding-agent-slim";
 import { failCodingStart } from "@/lib/coding-run-starts";
+import { findChatOrigin } from "@/lib/coding-agent-notify";
+import { chatOriginKey, withoutChatOrigin } from "@/lib/chat-tabs";
 import { pushPendingAction } from "@/lib/pending-actions";
 import { getTeam, listTeams, startTeam, waitForTeam } from "@/lib/coding-team";
-import { hasPersonSession } from "@/lib/owner-session";
+import { hasOwnerSession, hasPersonSession } from "@/lib/owner-session";
 import { requireSession } from "@/lib/route-auth";
 
 export const dynamic = "force-dynamic";
@@ -74,6 +76,8 @@ export async function GET(request: Request) {
   const url = new URL(request.url);
   const id = url.searchParams.get("id");
   const slim = url.searchParams.get("slim") === "1";
+  // The owner's chat a team was asked from is the owner's to read (TASK-3060).
+  const view = (await hasOwnerSession(request)) ? <T extends object>(t: T): T => t : withoutChatOrigin;
   if (id) {
     const waitRaw = Number(url.searchParams.get("wait") ?? "0");
     const waitMs = Number.isFinite(waitRaw) ? Math.max(0, Math.min(waitRaw, MAX_WAIT_MS / 1000)) * 1000 : 0;
@@ -82,7 +86,7 @@ export async function GET(request: Request) {
     if (!owner && team.source === "owner") {
       return NextResponse.json({ error: "That team was started by the owner; only the owner can read it.", kind: "owner_only" }, { status: 403 });
     }
-    return NextResponse.json({ team });
+    return NextResponse.json({ team: view(team) });
   }
   const teams = listTeams().filter((t) => owner || t.source === "agent");
   // `card` rides on every slim board — a team at work included — so the
@@ -90,7 +94,7 @@ export async function GET(request: Request) {
   // titles, the pull request number and the result's first sentence without
   // the board (src/lib/coding-agent-slim.ts `teamCard`). Nested under one
   // key because `tasks` already names the board's own list.
-  return NextResponse.json({ teams: slim ? teams.map((t) => ({ ...slimTeam(t), card: teamCard(t) })) : teams });
+  return NextResponse.json({ teams: slim ? teams.map((t) => view({ ...slimTeam(t), card: teamCard(t) })) : teams.map(view) });
 }
 
 export async function POST(request: Request) {
@@ -110,12 +114,19 @@ export async function POST(request: Request) {
   const projectId = typeof body.projectId === "string" ? body.projectId : null;
   const directory = typeof body.directory === "string" ? body.directory : null;
   const source = (await hasPersonSession(request)) ? "owner" : "agent";
+  // Which of the owner's chats the assistant is answering while it asks — as
+  // the run route does, asked now while that turn runs: only that chat draws
+  // the team's card (TASK-3059). Never for the owner's own click.
+  const chatOrigin = source === "agent" ? await findChatOrigin() : null;
+  // Only when the box is sure which chat it was (the run route's rule).
+  const originSessionKey = chatOrigin?.sole ? chatOriginKey(chatOrigin.key) : null;
   try {
     const team = await startTeam({
       goal,
       projectId,
       directory,
       source,
+      ...(originSessionKey ? { originSessionKey } : {}),
       ...(body.effort !== undefined && body.effort !== null ? { effort: body.effort } : {}),
       ...(body.userAskedAgain === true ? { userAskedAgain: true } : {}),
     });
@@ -139,7 +150,7 @@ export async function POST(request: Request) {
     // `starting` carries the refusal for a while (src/lib/coding-run-starts.ts),
     // and the desktops re-read at once, so the chat shows WHY no team began.
     const startId = `start-${randomBytes(4).toString("hex")}`;
-    failCodingStart(startId, err instanceof Error ? err.message : "Could not start the team", { kind: "team", task: goal, projectId, directory, source });
+    failCodingStart(startId, err instanceof Error ? err.message : "Could not start the team", { kind: "team", task: goal, projectId, directory, source, originSessionKey });
     void pushPendingAction({ type: "coding_team", phase: "failed", teamId: startId }, `coding-team-failed:${startId}`).catch((noticeErr: unknown) => {
       console.error("[coding-agent/team] desktop notice failed:", noticeErr instanceof Error ? noticeErr.message : noticeErr);
     });

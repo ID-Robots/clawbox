@@ -59,7 +59,7 @@ vi.mock("@/lib/client-kv", () => ({
   set: (key: string, value: string) => { kv.set(key, value); },
 }));
 
-import { CodingChatCards, teamCardKey, useCodingChatCards } from "@/components/CodingChatCards";
+import { cardsForChat, CodingChatCards, teamCardKey, useCodingChatCards, type CodingChatCardsState } from "@/components/CodingChatCards";
 
 function Host({ openFromChat = (open: () => void) => open(), canControl }: { openFromChat?: (open: () => void) => void; canControl?: boolean }) {
   const cards = useCodingChatCards(true);
@@ -185,6 +185,55 @@ describe("CodingChatCards", () => {
   });
 });
 
+describe("one chat's own cards (TASK-3059)", () => {
+  const TAB = "agent:main:clawbox-tab0001";
+  function ChatHost({ chatSession, mainTab }: { chatSession: string | null; mainTab?: boolean }) {
+    const cards = cardsForChat(useCodingChatCards(true), chatSession, mainTab);
+    return <div data-testid="host"><CodingChatCards cards={cards} openFromChat={(open) => open()} /></div>;
+  }
+  const shown = () => [...screen.getByTestId("host").querySelectorAll<HTMLElement>("[data-run-id], [data-team-id]")]
+    .map((el) => el.getAttribute("data-run-id") ?? el.getAttribute("data-team-id"));
+
+  beforeEach(() => {
+    feed.runs = [
+      { ...RUN, originSessionKey: "main" },
+      { ...RUN, id: "run-tab00001", originSessionKey: TAB },
+      // Another person's, the owner's click, or a record from before the field.
+      { ...RUN, id: "run-nobody01" },
+    ];
+    feed.teams = [{ ...TEAM, originSessionKey: TAB }, { ...TEAM, id: "team-nobody01" }];
+  });
+
+  it("the main conversation draws the work asked for from it, and nothing else", () => {
+    render(<ChatHost chatSession="main" />);
+    expect(shown()).toEqual(["run-view0001"]);
+  });
+
+  it("a tab draws its own runs and teams, and none of main's", () => {
+    render(<ChatHost chatSession={TAB} mainTab={false} />);
+    expect(shown()).toEqual(["team-k3x9q2ab", "run-tab00001"]);
+  });
+
+  it("a chat no record can name draws none", () => {
+    render(<ChatHost chatSession={null} />);
+    expect(shown()).toEqual([]);
+  });
+
+  it("counts only its own cards for the 🤖 chip, and keeps Clawdle's canvases in the main conversation", () => {
+    const clawdle = { cards: [], shown: [{ id: "c1" }], nudge: () => {}, dismiss: () => {} } as unknown as CodingChatCardsState["clawdle"];
+    const state = {
+      runs: feed.runs, teams: feed.teams, shownRuns: [], shownTeams: [],
+      hidden: new Set(["run-view0001", "run-tab00001", "run-nobody01", teamCardKey("team-k3x9q2ab")]),
+      dismissed: new Set<string>(), finishing: new Set<string>(), autoHiddenCount: 4, clawdle,
+    } as unknown as CodingChatCardsState;
+    expect(cardsForChat(state, "main").autoHiddenCount).toBe(1);
+    expect(cardsForChat(state, TAB).autoHiddenCount).toBe(2);
+    expect(cardsForChat(state, "main").clawdle.shown).toHaveLength(1);
+    expect(cardsForChat(state, TAB).clawdle.shown).toHaveLength(0);
+    expect(cardsForChat(state, null, true).clawdle.shown).toHaveLength(1);
+  });
+});
+
 describe("both chats render the host", () => {
   const read = (file: string) => fs.readFileSync(path.join(process.cwd(), "src/components", file), "utf-8");
   it("ChatPopup and ChatApp each render CodingChatCards, the Create card slot and the + from the one host", () => {
@@ -194,6 +243,8 @@ describe("both chats render the host", () => {
       expect(src, file).toMatch(/<NewAppCardSlot\b/);
       expect(src, file).toMatch(/<NewAppToggleButton\b/);
       expect(src, file).toMatch(/useCodingChatCards\(/);
+      // Each draws its own chat's cards alone (TASK-3059).
+      expect(src, file).toMatch(/cardsForChat\(/);
       // Neither draws a run card of its own any more.
       expect(src, file).not.toMatch(/<CodingAgentActivityPill\b/);
     }
