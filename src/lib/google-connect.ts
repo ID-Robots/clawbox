@@ -131,8 +131,6 @@ async function unlinkIfPresent(file: string): Promise<void> {
 
 const LABEL = "[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?";
 const LOCAL_RE = new RegExp(`^${LABEL}\\.local$`);
-const TAILNET_RE = new RegExp(`^${LABEL}\\.${LABEL}\\.ts\\.net$`);
-const TUNNEL_RE = new RegExp(`^${LABEL}\\.clawbox\\.tech$`);
 
 function isPrivateIpv4(ip: string): boolean {
   const [a, b] = ip.split(".").map(Number);
@@ -150,10 +148,11 @@ function isPrivateIpv6(ip: string): boolean {
 /**
  * Is `origin` one the clawbox.com relay sends a browser back to? The relay
  * applies this same rule (docs/agents/google-connect.md): an address only the
- * owner's own network answers for — a private or loopback IP, `localhost`,
- * `<name>.local`, a Tailscale `<machine>.<tailnet>.ts.net` — or a box's own
- * `<handle>.clawbox.tech` tunnel over https. Never a public name anyone can
- * point at their own server.
+ * owner's own network answers for — a private or loopback IP, `localhost` or
+ * `<name>.local`. Never a public name, a `ts.net` or `clawbox.tech` one
+ * included: whoever starts a sign-in picks where its code is sent, so a name
+ * anyone can put a server behind would hand a stranger the code of an owner
+ * they talked into approving.
  */
 export function isRelayReturnOrigin(origin: string): boolean {
   let url: URL;
@@ -163,11 +162,9 @@ export function isRelayReturnOrigin(origin: string): boolean {
     return false;
   }
   if (url.origin !== origin) return false;
-  const https = url.protocol === "https:";
-  if (!https && url.protocol !== "http:") return false;
+  if (url.protocol !== "https:" && url.protocol !== "http:") return false;
   const host = url.hostname;
-  if (host === "localhost" || LOCAL_RE.test(host) || TAILNET_RE.test(host)) return true;
-  if (TUNNEL_RE.test(host)) return https;
+  if (host === "localhost" || LOCAL_RE.test(host)) return true;
   if (net.isIPv4(host)) return isPrivateIpv4(host);
   if (host.startsWith("[") && host.endsWith("]") && net.isIPv6(host.slice(1, -1))) return isPrivateIpv6(host.slice(1, -1));
   return false;
@@ -566,7 +563,7 @@ export async function startGoogleConnect(config: GoogleConnectOAuthConfig, origi
       ok: false,
       status: 400,
       code: "unsupported_address",
-      error: "Google can be connected only from this ClawBox's local address or its clawbox.tech link.",
+      error: "Google can be connected only from this ClawBox's local address, on the same network as the box.",
     };
   }
   const here = harnessesHere();

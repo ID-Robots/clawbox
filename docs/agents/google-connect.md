@@ -39,9 +39,8 @@ One stateless endpoint. It never sees a token, a client secret or a PKCE verifie
 1. **Parse `state`:** `v1.<b64>.<nonce>` — exactly three dot-separated parts, first `v1`; `<b64>` is base64url (no padding) of the UTF-8 origin the owner's browser used for the box; `<nonce>` is 43 base64url characters (32 random bytes). Anything else: answer 400 (below).
 2. **Validate the origin** (the box applies the same rule before it starts, `isRelayReturnOrigin`): it must parse as a URL whose serialized `origin` equals the decoded string (scheme + host + optional port, no path, no userinfo), scheme `http` or `https`, and host one of:
    - an IPv4 literal in 10/8, 172.16/12, 192.168/16, 127/8, 169.254/16 or 100.64/10 (Tailscale); an IPv6 literal `::1`, fc00::/7 or fe80::/10;
-   - `localhost`; `<label>.local`; `<label>.<label>.ts.net`;
-   - `<label>.clawbox.tech`, https only;
-   - where `<label>` is `[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?`. Nothing else — a public name could be anyone's server.
+   - `localhost`; `<label>.local`;
+   - where `<label>` is `[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?`. Nothing else — no public name, `*.ts.net` and `*.clawbox.tech` included: the client id is public and the client secret is on every box, so whoever starts a sign-in picks the return address, and a name anyone can put a server behind would hand them the code of an owner they talked into approving. An owner who reaches the box remotely connects Google once from its local address.
 3. **Redirect:** `302 Location: <origin>/setup-api/google/connect/callback?<the request's query string, byte for byte>`. The path is fixed by the relay, never taken from the state. Headers: `Cache-Control: no-store`, `Referrer-Policy: no-referrer`.
 4. **Refusal:** 400 with a short HTML page ("This sign-in cannot be returned to your ClawBox. Open Settings on your ClawBox and try again."), `Cache-Control: no-store`; it never echoes `code` or `state`.
 5. **Logging:** never log the query string (it carries the code); log at most the decoded origin's host and the outcome.

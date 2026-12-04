@@ -343,13 +343,14 @@ describe("who may use it", () => {
   });
 
   it("starts only from an address the relay sends back to", async () => {
-    for (const origin of ["https://evil.example", "http://8.8.8.8", "http://acme.clawbox.tech", null]) {
+    for (const origin of ["https://evil.example", "http://8.8.8.8", "http://acme.clawbox.tech", "https://acme.clawbox.tech",
+      "http://box.tail1234.ts.net", "https://box.tail1234.ts.net", null]) {
       const res = await START(startReq(origin));
       expect(res.status, String(origin)).toBe(400);
       expect((await res.json()).code).toBe("unsupported_address");
     }
-    for (const origin of ["http://192.168.1.50", "http://10.0.0.7:3000", "http://clawbox.local", "https://acme.clawbox.tech", // public-hygiene: allow private addresses under test
-      "http://box.tail1234.ts.net", "http://localhost", "http://[fd00::5]"]) { // public-hygiene: allow private addresses under test
+    for (const origin of ["http://192.168.1.50", "http://10.0.0.7:3000", "http://clawbox.local", // public-hygiene: allow private addresses under test
+      "http://localhost", "http://[fd00::5]"]) { // public-hygiene: allow private addresses under test
       expect((await START(startReq(origin))).status, origin).toBe(200);
     }
   });
@@ -357,7 +358,7 @@ describe("who may use it", () => {
 
 describe("start", () => {
   it("asks Google for Calendar + drive.file only, with PKCE and a state the relay can read", async () => {
-    const consent = await started("https://acme.clawbox.tech");
+    const consent = await started("http://clawbox.local");
     expect(`${consent.origin}${consent.pathname}`).toBe("https://accounts.google.com/o/oauth2/v2/auth");
     const q = consent.searchParams;
     expect(q.get("client_id")).toBe(CLIENT_ID);
@@ -369,7 +370,7 @@ describe("start", () => {
     expect(q.get("client_secret")).toBeNull();
     const [version, b64, nonce] = (q.get("state") ?? "").split(".");
     expect(version).toBe("v1");
-    expect(Buffer.from(b64, "base64url").toString()).toBe("https://acme.clawbox.tech");
+    expect(Buffer.from(b64, "base64url").toString()).toBe("http://clawbox.local");
     expect(nonce).toMatch(/^[A-Za-z0-9_-]{43}$/);
     // The verifier stays on the box, 0600, and matches the challenge.
     const pending = JSON.parse(fs.readFileSync(statePath(), "utf-8"));
