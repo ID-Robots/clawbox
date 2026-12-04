@@ -130,6 +130,15 @@ describe("access log — path sanitising", () => {
     );
   });
 
+  it("redacts a project app window's token in its path", () => {
+    const token = "eyJhIjoibm90ZXMifQ.c2lnbmF0dXJlLXZhbHVlLXRoYXQtaXMtNDMtY2hhcmFjdGVycy0";
+    expect(sanitizePath(`/apps/notes/~s/${token}/api/items?page=2`)).toBe("/apps/notes/~s/REDACTED/api/items?page=2");
+    expect(sanitizePath(`/apps/notes/~s/${token}`)).toBe("/apps/notes/~s/REDACTED");
+    expect(sanitizePath(`/apps/notes/~s/${token}?token=x`)).toBe("/apps/notes/~s/REDACTED?token=REDACTED");
+    // Nothing else under /apps/ changes.
+    expect(sanitizePath("/apps/notes/api/~s/x")).toBe("/apps/notes/api/~s/x");
+  });
+
   it("redacts a percent-encoded parameter name too", () => {
     expect(sanitizePath("/x?%74oken=secretvalue")).toBe("/x?%74oken=REDACTED");
   });

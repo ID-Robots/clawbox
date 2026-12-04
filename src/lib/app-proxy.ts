@@ -18,8 +18,8 @@
  * A project's clawbox.json declares its `port` (src/lib/clawbox-manifest.ts);
  * `registerServerApp` copies it — with the project folder — into the app's
  * data/webapps/<id>/meta.json, and ONLY a registered app is proxied. The
- * manifest alone is not enough, because the proxy forwards unauthenticated
- * requests (see below) and a manifest is a file a run or an imported
+ * manifest alone is not enough, because the proxy forwards requests that
+ * carry no cookie (see below) and a manifest is a file a run or an imported
  * repository can write: one naming port 2375 would have put the Docker API
  * on the tunnel. So every registration and every proxied request checks
  * that the port's LISTENER is the project's own — a process of this user
@@ -39,11 +39,12 @@
  * allow-same-origin) on EVERY proxied response: the document gets an opaque
  * origin, its fetches carry no cookie, and the desktop's cookie is out of
  * its reach. Its own requests back to `/apps/<id>/…` — assets, its API —
- * are let through by the middleware WITHOUT a cookie for that reason (a
- * document navigation still needs one), which exposes the app's routes to
- * whoever has the address — the reason the listener check above exists.
- * A page the document navigates to ITSELF arrives without the cookie too;
- * the desktop opens it again with its own (src/lib/app-window.ts).
+ * carry the app token instead: the signed-in document is sent on to
+ * `/apps/<id>/~s/<token>/…` (scripts/app-proxy-token.js, rewriteAppBase
+ * below), and the middleware refuses an app request that brings neither the
+ * token nor a session. A page the document navigates to ITSELF carries the
+ * token too; one whose token has run out is opened again by the desktop with
+ * its cookie (src/lib/app-window.ts).
  *
  * THE BASE PATH
  *
@@ -192,12 +193,11 @@ export const APP_API_PREFLIGHT_MAX_AGE_S = 600;
  * the API grant (see appProxyAllowOrigin): a page's RSC payload carries what
  * its HTML carries, and any opaque origin that can reach the box — another
  * app's window, or a sandboxed frame some other site puts on screen — can
- * send these headers, read that payload and call a server action. Taken
- * anyway, because none of it is new to anyone but a browser: apps on the box
- * already reach each other's ports directly (one user runs them all), and a
- * request without a page's Accept header has always passed the middleware
- * without a session (step 2b), so through the tunnel the same payload is one
- * curl away. Without the grant a Next app's every <Link> is a full page load
+ * send these headers, read that payload and call a server action — given
+ * the window's app token, which only that window's own pages hold (step 2b
+ * of src/proxy.ts refuses the request without it). Taken anyway: apps on the
+ * box already reach each other's ports directly (one user runs them all).
+ * Without the grant a Next app's every <Link> is a full page load
  * and no server action can run in the window. A plain page load sends none
  * of these headers and its HTML stays unreadable as before.
  */
@@ -244,6 +244,348 @@ export function exposeAllHeaders(existing: string | null): string {
 export function appUpstreamOrigin(requestOrigin: string | null, headers: Headers, forwardedHost: string, protocol: string): string | null {
   if (requestOrigin !== "null" || !headers.has("next-action")) return requestOrigin;
   return `${protocol}://${forwardedHost}`;
+}
+
+// ── The owner's proof in a window's addresses ───────────────────────────────
+//
+// A window's document lives at `/apps/<id>/~s/<token>/…` (the app token,
+// scripts/app-proxy-token.js), and every request it makes must stay under
+// that path: the sandbox leaves it no cookie, and the middleware refuses an
+// app request that brings neither. Relative URLs resolve there by
+// themselves; an app built for its base path also writes `/apps/<id>/…`
+// absolutely (Next.js `basePath`, Vite `base`), and the proxy rewrites those
+// references in the app's code — HTML, scripts, styles, SVG, the RSC payload
+// — and its headers (`Location`, `Link`): a path, or a URL on the box's own
+// host, never one inside another site's URL. Never in its API's data (JSON,
+// plain text, an event stream): a path the client saved back would keep a
+// token that runs out. The app never sees the token: the proxy strips it on
+// the way in.
+
+/** The types a window's answer is rewritten in: the app's markup and code, never its data. */
+const APP_REWRITABLE_TYPES = new Set([
+  "text/html",
+  "application/xhtml+xml",
+  "text/css",
+  "text/javascript",
+  "application/javascript",
+  "application/x-javascript",
+  "application/ecmascript",
+  "text/ecmascript",
+  "text/x-component",
+  "image/svg+xml",
+  "application/manifest+json",
+]);
+
+export function isAppRewritableType(contentType: string | null): boolean {
+  return APP_REWRITABLE_TYPES.has((contentType ?? "").split(";")[0].trim().toLowerCase());
+}
+
+/** The RSC payload: rewritten row by row (rewriteFlightStream), never as plain text. */
+export function isFlightType(contentType: string | null): boolean {
+  return (contentType ?? "").split(";")[0].trim().toLowerCase() === "text/x-component";
+}
+
+/**
+ * Whose a reference is, read back from it to the real start of the URL it is
+ * part of: the quote that opens the string or attribute it sits in, a `<` or
+ * `>` of the markup (a `Link` header's `<…>`), or the start of the text (a
+ * `Location` header). Not `(`, `'`, `,`, `=` or white space: a URL can hold
+ * each of them, and a browser drops a tab or newline from one. No further
+ * than this either: a reference with no start this close before it is left
+ * alone.
+ */
+const URL_SCAN = 2048;
+/** A special scheme (a browser reads `https:host/…` as that host), or a `//` that does not sit inside a path (browsers read `\` as `/`). */
+const ABSOLUTE_LEAD = /(?:^|[^a-z0-9+.-])(?:https?|wss?|ftp|file):|(?:^|[^\w.~%@/\\-])[/\\]{2}/i;
+/** `[scheme:]//<host>`, all the URL there is before the reference: an absolute URL whose path is the app's. */
+const ORIGIN_LEAD = /^(?:([a-z][a-z0-9+.-]*):)?[/\\]{2}([^/\\?#@]+)$/i;
+
+/** A `"` no backslash escapes: one that opens or closes a string, not one inside it. */
+function unescapedQuote(text: string, i: number): boolean {
+  if (text[i] !== '"') return false;
+  let n = 0;
+  while (i - n > 0 && text[i - n - 1] === "\\") n++;
+  return n % 2 === 0;
+}
+
+/**
+ * Is the reference at `at` the box's own: a path, or an absolute URL on the
+ * box's origin (`origin`, `<scheme>://<host>` as the browser addressed it;
+ * a scheme-less `//<host>` too)? Never one inside another site's URL — its
+ * path or a query handing the path on — which would give that site the
+ * token. In doubt it is not: a reference left alone is a 401, a token handed
+ * out is a hole. `json`: the text is JSON (an RSC row), where only a quote
+ * starts a URL — a `<` there can be part of one.
+ */
+function boxReference(text: string, at: number, origin: string, json: boolean): boolean {
+  let start = at;
+  while (start > 0 && at - start < URL_SCAN) {
+    const c = text[start - 1];
+    if (unescapedQuote(text, start - 1) || (!json && (c === "<" || c === ">"))) break;
+    start--;
+  }
+  if (at - start >= URL_SCAN) return false;
+  const lead = text.slice(start, at);
+  if (!ABSOLUTE_LEAD.test(`${lead}/`)) return true;
+  const m = ORIGIN_LEAD.exec(lead);
+  const box = /^([a-z][a-z0-9+.-]*):\/\/([^/]+)$/i.exec(origin);
+  if (!m || !box || m[2].toLowerCase() !== box[2].toLowerCase()) return false;
+  return m[1] === undefined || m[1].toLowerCase() === box[1].toLowerCase();
+}
+
+/** `json`: see boxReference. `html`: a page, whose inline RSC rows are left alone (inFlightPush); `pushOpen`: whether `text` starts inside one. */
+type RewriteMode = { json?: boolean; html?: boolean; pushOpen?: boolean };
+
+const FLIGHT_PUSH = "self.__next_f.push(";
+/** How far back from a push its `<script>` start tag is looked for. */
+const TAG_SCAN = 1024;
+/** Does the push at `p` start a `<script>` element's content, right after its start tag? */
+const scriptPush = (text: string, p: number) => /<script(?:[\t\n\f\r ][^<>]*)?>$/i.test(text.slice(Math.max(0, p - TAG_SCAN), p));
+/**
+ * Is `at` inside the RSC rows a Next.js page inlines in its HTML
+ * (`<script>self.__next_f.push([1,"…"])</script>`)? Those are not rewritten
+ * as text: a long string there is a `T` row React reads by its declared byte
+ * length, so rewriteInlineFlightStream rewrites them row by row instead. Only
+ * a push that opens a `<script>` (scriptPush) is one; a page that shows the
+ * text is page text.
+ */
+function inFlightPush(text: string, at: number, pushOpen: boolean): boolean {
+  let push = text.lastIndexOf(FLIGHT_PUSH, at);
+  const close = text.lastIndexOf("</script", at);
+  while (push > close && !scriptPush(text, push)) push = push > 0 ? text.lastIndexOf(FLIGHT_PUSH, push - 1) : -1;
+  return push === -1 && close === -1 ? pushOpen : push > close;
+}
+
+/**
+ * `text` from `from` on (what comes before is there for boxReference to read
+ * back into) with each of the box's own `/apps/<id>` references — a whole
+ * path segment, not already under a token — made `/apps/<id>/~s/<token>`.
+ * Unless `final`, it stops at the first reference it cannot decide yet:
+ * one whose next characters have not all arrived, or the start of one at the
+ * very end. Each reference is decided on all the text there is, so the part
+ * returned never cuts the look-ahead of one in it.
+ */
+function rewriteRefs(text: string, from: number, appId: string, token: string, origin: string, final: boolean, mode: RewriteMode = {}): { out: string; end: number } {
+  const ref = `/apps/${appId}`;
+  const to = `${ref}/~s/${token}`;
+  let out = "";
+  let last = from;
+  let at = text.indexOf(ref, from);
+  while (at !== -1) {
+    const next = text.slice(at + ref.length, at + ref.length + 4);
+    // Another name (`/apps/notes2`) or a file (`/apps/notes.json`), not the app's base.
+    const elsewhere = /^[\w.-]/.test(next);
+    // Whether a token follows (`/~s/`) is not known yet.
+    if (!elsewhere && !final && next.length < 4 && "/~s/".startsWith(next)) return { out: out + text.slice(last, at), end: at };
+    if (elsewhere || next === "/~s/" || (mode.html && inFlightPush(text, at, mode.pushOpen === true)) || !boxReference(text, at, origin, mode.json === true)) {
+      at = text.indexOf(ref, at + 1);
+      continue;
+    }
+    out += text.slice(last, at) + to;
+    last = at + ref.length;
+    at = text.indexOf(ref, last);
+  }
+  let end = text.length;
+  if (!final) {
+    for (let j = Math.max(last, text.length - ref.length + 1); j < text.length; j++) {
+      if (ref.startsWith(text.slice(j))) { end = j; break; }
+    }
+  }
+  return { out: out + text.slice(last, end), end };
+}
+
+/** Every one of the box's own `/apps/<id>` references in `text` → `/apps/<id>/~s/<token>`; `origin` is the box's, `<scheme>://<host>`. */
+export function rewriteAppBase(text: string, appId: string, token: string, origin = "", json = false): string {
+  return rewriteRefs(text, 0, appId, token, origin, true, { json }).out;
+}
+
+const latin1 = (chunk: Uint8Array) => Buffer.from(chunk.buffer, chunk.byteOffset, chunk.byteLength).toString("latin1");
+const latin1Bytes = (text: string) => new Uint8Array(Buffer.from(text, "latin1"));
+
+/**
+ * rewriteAppBase over a streamed body, chunk by chunk, so a streamed page
+ * keeps streaming. On the bytes, whatever the body's encoding: read as
+ * latin1 every byte is one character and back again, and the reference is
+ * ASCII, which no multi-byte UTF-8 sequence contains. Only the tail from the
+ * first reference that cannot be decided yet is held back for the next
+ * chunk — never more than one reference and its look-ahead — and the text
+ * already passed on is kept, as it came, for the look back.
+ */
+export function rewriteAppBaseStream(body: ReadableStream<Uint8Array>, appId: string, token: string, origin = "", html = false): ReadableStream<Uint8Array> {
+  let seen = "";
+  let carry = "";
+  let pushOpen = false;
+  const step = (chunk: string, final: boolean): string => {
+    const text = seen + carry + chunk;
+    const { out, end } = rewriteRefs(text, seen.length, appId, token, origin, final, { html, pushOpen });
+    let keep = Math.max(0, end - URL_SCAN);
+    if (html && keep > 0) {
+      // Never keep a push without the tag before it (scriptPush): start at that tag's `<`.
+      const lt = text.lastIndexOf("<", keep);
+      if (lt !== -1 && keep - lt <= TAG_SCAN) keep = lt;
+      if (keep > 0) pushOpen = inFlightPush(text, keep - 1, pushOpen);
+    }
+    carry = text.slice(end);
+    seen = text.slice(keep, end);
+    return out;
+  };
+  return body.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
+    transform(chunk, controller) {
+      const out = step(latin1(chunk), false);
+      if (out) controller.enqueue(latin1Bytes(out));
+    },
+    flush(controller) {
+      const out = step("", true);
+      if (out) controller.enqueue(latin1Bytes(out));
+    },
+  }));
+}
+
+/**
+ * The tags of the Flight rows whose payload is counted, not ended by a
+ * newline — `<id>:<tag><hex byte length>,<payload>` — as React's client
+ * reads them: `T` a long string, the rest binary (typed arrays, a byte
+ * stream).
+ */
+const FLIGHT_COUNTED_TAGS = new Set("TAOobUSsLlGgMmV");
+
+/**
+ * rewriteAppBase over an RSC payload (`text/x-component`), row by row. A row
+ * that runs to its newline is rewritten whole; a long string (`T`) is
+ * rewritten and its length made the new one — React's client reads exactly
+ * the bytes a row declares, so a token added to a string its length did not
+ * count would misread every row after it; a binary row passes as it came.
+ * Each row is passed on once it is complete.
+ */
+export function rewriteFlightStream(body: ReadableStream<Uint8Array>, appId: string, token: string, origin = ""): ReadableStream<Uint8Array> {
+  const rows = flightRows(appId, token, origin);
+  return body.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
+    transform(chunk, controller) {
+      const out = rows.take(latin1(chunk));
+      if (out) controller.enqueue(latin1Bytes(out));
+    },
+    flush(controller) {
+      const rest = rows.rest();
+      if (rest) controller.enqueue(latin1Bytes(rest));
+    },
+  }));
+}
+
+/** The row-by-row rewrite of a Flight stream (rewriteFlightStream), fed latin1 text as it comes: `take` answers the complete rows so far, `rest` what is left. */
+function flightRows(appId: string, token: string, origin: string): { take: (input: string) => string; rest: () => string } {
+  let rest = "";
+  return {
+    rest: () => rest,
+    take(input) {
+      const text = rest + input;
+      let out = "";
+      let i = 0;
+      for (;;) {
+        const colon = text.indexOf(":", i);
+        if (colon === -1 || colon + 1 >= text.length) break;
+        const tag = text[colon + 1];
+        let end: number;
+        if (FLIGHT_COUNTED_TAGS.has(tag)) {
+          const comma = text.indexOf(",", colon + 2);
+          if (comma === -1) break;
+          // The length the way React's client reads it.
+          let size = 0;
+          for (let k = colon + 2; k < comma; k++) {
+            const c = text.charCodeAt(k);
+            size = (size << 4) | (c > 96 ? c - 87 : c - 48);
+          }
+          end = comma + 1 + Math.max(0, size);
+          if (end > text.length) break;
+          if (tag === "T") {
+            const string = rewriteAppBase(text.slice(comma + 1, end), appId, token, origin, true);
+            out += `${text.slice(i, colon + 2)}${string.length.toString(16)},${string}`;
+          } else {
+            out += text.slice(i, end);
+          }
+        } else {
+          end = text.indexOf("\n", colon + 1) + 1;
+          if (end === 0) break;
+          out += rewriteAppBase(text.slice(i, end), appId, token, origin, true);
+        }
+        i = end;
+      }
+      rest = text.slice(i);
+      return out;
+    },
+  };
+}
+
+/** What Next.js escapes in a JSON string it puts in a `<script>` (its htmlEscapeJsonString). */
+const htmlEscapeJson = (json: string) => json.replace(/[&><\u2028\u2029]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
+
+/**
+ * The RSC rows a Next.js page inlines in its HTML, rewritten the way
+ * rewriteFlightStream rewrites a client navigation's: each
+ * `self.__next_f.push([1,"…"])` (text) or `([3,"…"])` (base64 bytes) is
+ * decoded, its rows go through the same row-by-row rewrite — one stream
+ * across the page, since a long string's declared length and its text often
+ * arrive in two pushes — and the result is written back the way Next.js
+ * writes it. A push may come out shorter, or empty, when a row runs on into
+ * the next one. Only a push that is a `<script>`'s content is one: right
+ * after the start tag (scriptPush), a string the script's end tag does not
+ * cut. A push it cannot decode, like everything else in the page, passes as
+ * it came (the page itself is rewritten by rewriteAppBaseStream, which leaves
+ * these alone).
+ */
+export function rewriteInlineFlightStream(body: ReadableStream<Uint8Array>, appId: string, token: string, origin = ""): ReadableStream<Uint8Array> {
+  const rows = flightRows(appId, token, origin);
+  // `before`: the page's last characters already passed on, for scriptPush to read back into.
+  let before = "";
+  let carry = "";
+  const push = (bytes: Buffer): string => {
+    const text = bytes.toString("utf8");
+    const json = Buffer.from(text, "utf8").equals(bytes) ? `[1,${htmlEscapeJson(JSON.stringify(text))}` : `[3,${JSON.stringify(bytes.toString("base64"))}`;
+    return Buffer.from(json, "utf8").toString("latin1");
+  };
+  return body.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
+    transform(chunk, controller) {
+      const text = before + carry + latin1(chunk);
+      let out = "";
+      let i = before.length;
+      for (;;) {
+        const p = text.indexOf(FLIGHT_PUSH, i);
+        if (p === -1) {
+          let keep = text.length;
+          for (let j = Math.max(i, text.length - FLIGHT_PUSH.length + 1); j < text.length; j++) {
+            if (FLIGHT_PUSH.startsWith(text.slice(j))) { keep = j; break; }
+          }
+          out += text.slice(i, keep);
+          i = keep;
+          break;
+        }
+        const open = p + FLIGHT_PUSH.length;
+        if (text.length < open + 4) { out += text.slice(i, p); i = p; break; }
+        const kind = /^\[([13]),"/.exec(text.slice(open, open + 4));
+        if (!kind || !scriptPush(text, p)) { out += text.slice(i, open); i = open; continue; }
+        // The string's closing quote: the first one no backslash escapes.
+        let q = open + 4;
+        while (q < text.length && text[q] !== '"') q += text[q] === "\\" ? 2 : 1;
+        if (q >= text.length) { out += text.slice(i, p); i = p; break; }
+        const literal = Buffer.from(text.slice(open + 3, q + 1), "latin1").toString("utf8");
+        // A string the script's end tag cuts is not the script's, one that is not JSON cannot be decoded: either passes as it came.
+        let value: string | undefined;
+        try { value = /<\/script/i.test(literal) ? undefined : JSON.parse(literal); } catch { /* passes as it came */ }
+        if (value === undefined) { out += text.slice(i, open); i = open; continue; }
+        const bytes = kind[1] === "1" ? Buffer.from(value, "utf8") : Buffer.from(value, "base64");
+        out += text.slice(i, open) + push(Buffer.from(rows.take(bytes.toString("latin1")), "latin1"));
+        i = q + 1;
+      }
+      carry = text.slice(i);
+      before = text.slice(Math.max(0, i - TAG_SCAN), i);
+      if (out) controller.enqueue(latin1Bytes(out));
+    },
+    flush(controller) {
+      // A row the page never finished (never so from Next.js): handed on as it came, in a push of its own.
+      const rest = rows.rest();
+      const tail = carry + (rest ? `<script>${FLIGHT_PUSH}${push(Buffer.from(rest, "latin1"))}])</script>` : "");
+      if (tail) controller.enqueue(latin1Bytes(tail));
+    },
+  }));
 }
 
 /** How long a listener verdict is trusted: an "owned" one for this long, a refusal for a fraction of it, so a server just started is picked up on the next try. */
