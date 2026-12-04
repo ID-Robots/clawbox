@@ -120,7 +120,7 @@ Over the API the override is `"allowHarnessDowngrade": true` in the body of `POS
 | **System Update app** (UI) | The full pipeline above | Normal case |
 | `sudo bash install.sh` (SSH) | Full `install.sh` in place | Headless/remote maintenance, and after manual git operations |
 | `bun run /home/clawbox/clawbox/mcp/clawbox-cli.ts update` | Wrapper that re-runs `install.sh` with `sudo` | Same thing from the Terminal app. **OpenClaw/dual only** — refused on Hermes. There is no `clawbox` command on `PATH` |
-| `bash <(curl -fsSL …/scripts/force-update.sh)` | Standalone hard-sync + rebuild | When the updater itself is broken — see [Recovery](/support/recovery#c--safe-reinstall-1015-minutes-no-data-loss) |
+| `bash <(curl -fsSL …/scripts/force-update.sh)` | Standalone hard-sync + rebuild | When the updater itself is broken — see [Recovery](/support/recovery#c-—-safe-reinstall-10–15-minutes-no-data-loss) |
 
 <Warning>
 **A manual `git pull` + service restart is *not* an update.** It skips `openclaw_install` (core version pin) and `gateway_setup` (service files) — the two most common sources of "updated but broken" states: `gateway token mismatch` errors and `Config validation failed: Unrecognized key`. If you touched the checkout manually, finish with a full `sudo bash install.sh`. Details: [Troubleshooting](/support/troubleshooting#update-finished-but-the-box-misbehaves).
@@ -128,7 +128,7 @@ Over the API the override is `"allowHarnessDowngrade": true` in the body of `POS
 
 ## Local changes to the checkout
 
-The update **hard-syncs** the checkout: `reset --hard` to `origin/<branch>` and `git clean -fd`. Local commits and edits to tracked files under `/home/clawbox/clawbox` are discarded on every update, so they can no longer hold a box back from its updates — there is no "Updates paused" state any more. Gitignored paths (`data/`, `.env`, `node_modules`) are untouched. Keep your own code in your home folder or a Coding Agent project, never in the ClawBox checkout. The same hard-sync by hand is [Recovery → Safe reinstall](/support/recovery#c--safe-reinstall-1015-minutes-no-data-loss).
+The update **hard-syncs** the checkout: `reset --hard` to `origin/<branch>` and `git clean -fd`. Local commits and edits to tracked files under `/home/clawbox/clawbox` are discarded on every update, so they can no longer hold a box back from its updates — there is no "Updates paused" state any more. Gitignored paths (`data/`, `.env`, `node_modules`) are untouched. Keep your own code in your home folder or a Coding Agent project, never in the ClawBox checkout. The same hard-sync by hand is [Recovery → Safe reinstall](/support/recovery#c-—-safe-reinstall-10–15-minutes-no-data-loss).
 
 ## Related endpoints
 
