@@ -172,6 +172,8 @@ export const desktopTranslations: Record<Locale, Record<string, string>> = {
     "publicLink.duration.7d": "7 days",
     "publicLink.permanentNote": "Stays on until you disable it. The address changes when the box restarts.",
     "publicLink.addressChanges": "The address changes if the box restarts.",
+    "publicLink.addressStays": "The address stays the same when the box restarts, as long as Remote Access is on.",
+    "publicLink.permanentNoteStable": "Stays on until you disable it. The address stays the same when the box restarts, as long as Remote Access is on.",
     "publicLink.shareThisAddress": "Share this exact address — it carries the key. The address in the browser after the app opens does not, and will not open for anyone else.",
     "publicLink.shareThisAddressPassword": "Share this exact address — it carries the key. The address in the browser after the app opens does not; someone who gets that one is asked for the link password instead.",
     "publicLink.apiAccess.legend": "The app's own data (its /api)",

@@ -130,6 +130,12 @@ describe("access log — path sanitising", () => {
     );
   });
 
+  it("redacts a public link's token on its stable address (TASK-2278), and only a parameter named exactly k", () => {
+    expect(sanitizePath("/l/0123456789abcdef?k=tok_secret")).toBe("/l/0123456789abcdef?k=REDACTED");
+    expect(sanitizePath("/l/0123456789abcdef?K=tok_secret")).toBe("/l/0123456789abcdef?K=REDACTED");
+    expect(sanitizePath("/x?kind=chat&k2=v")).toBe("/x?kind=chat&k2=v");
+  });
+
   it("redacts a percent-encoded parameter name too", () => {
     expect(sanitizePath("/x?%74oken=secretvalue")).toBe("/x?%74oken=REDACTED");
   });
