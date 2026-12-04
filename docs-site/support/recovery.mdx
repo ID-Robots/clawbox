@@ -143,7 +143,7 @@ The vault then starts again empty, with no PIN, as on a new box.
 
 ### From the UI (preferred)
 
-Open **Settings → About → Factory Reset**, enter the system password and type **RESET** to confirm. The device wipes itself and reboots into the **ClawBox-Setup** hotspot; a Hermes box starts its assistant again once setup is done. This is the only path that performs the *complete* wipe described above — prefer it whenever you can still log in.
+Open **Settings → About → Factory Reset**, enter the system password and type **RESET** to confirm. The device wipes itself and reboots into its setup hotspot (**ClawBox-Setup**, or the **ClawBox-XXXX** network on the box's sticker, whose QR code keeps working); a Hermes box starts its assistant again once setup is done. This is the only path that performs the *complete* wipe described above — prefer it whenever you can still log in.
 
 ### Over SSH (when you can't log in to the UI)
 
@@ -280,7 +280,7 @@ regenerates both — so they are left out of the SSH path.
 
 <Steps>
   <Step title="Join the setup hotspot">
-    Wait ~2 minutes, then connect your phone or laptop to the **ClawBox-Setup** Wi-Fi network.
+    Wait ~2 minutes, then connect your phone or laptop to the **ClawBox-Setup** Wi-Fi network (on a box with a setup sticker: scan the sticker's QR code, or join the network printed on it).
   </Step>
   <Step title="Open the wizard">
     Browse to `http://10.42.0.1`. The wizard opens without a login.

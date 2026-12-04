@@ -384,7 +384,7 @@ interface Run {
   lines: string[];
 }
 
-function runStartAp(): Run {
+function runStartAp(extraEnv: NodeJS.ProcessEnv = {}): Run {
   const env: NodeJS.ProcessEnv = { ...process.env };
   for (const k of ["SKIP_PRESCAN", "HOTSPOT_SSID", "HOTSPOT_PASSWORD", "HOTSPOT_DISABLED", "CLIENT_UP_WAIT"]) delete env[k];
   const res = spawnSync("bash", [START_AP], {
@@ -392,6 +392,9 @@ function runStartAp(): Run {
       ...env,
       PATH: `${path.join(root, "bin")}:${process.env.PATH ?? ""}`,
       CLAWBOX_ROOT: root,
+      // Never the runner's own /etc/clawbox: a provisioned box running this
+      // suite must not turn every scenario into a per-device one.
+      CLAWBOX_ETC: path.join(root, "etc"),
       CLAWBOX_RADIO_RUN_DIR: path.join(root, "radio-run"),
       CLAWBOX_AP_SUPERVISED: "1",
       NMSTUB: nm,
@@ -400,6 +403,7 @@ function runStartAp(): Run {
       IFACE_TIMEOUT: "1",
       PRE_AP_SCAN_TIMEOUT: "0",
       AP_UP_RETRIES: "3",
+      ...extraEnv,
     },
     encoding: "utf-8",
     timeout: 25_000,
@@ -571,6 +575,59 @@ describe("start-ap.sh keeps a saved WiFi client instead of taking the radio for 
     // The seam: the caches land under CLAWBOX_ROOT, where the web server reads them.
     expect(readFileSync(path.join(root, "data", "ap-runtime.env"), "utf-8")).toContain('AP_IP="10.42.0.1"');
     expect(readFileSync(path.join(root, "data", "wifi-scan-cache.json"), "utf-8")).toContain("Synthetic-Neighbour");
+    expectSafeCalls(r);
+  });
+});
+
+describe("start-ap.sh uses the sticker credentials only on a provisioned box (TASK-1572)", () => {
+  // A fixed, public test secret; the real one is generated per box at packing.
+  const SECRET = "0123456789abcdef".repeat(4);
+  const derived = () => {
+    const out = spawnSync("bash", [path.join(REPO, "scripts", "device-secret.sh"), "derive"], { input: SECRET, encoding: "utf-8" }).stdout;
+    return { ssid: /^SSID=(.*)$/m.exec(out)![1], psk: /^PSK=(.*)$/m.exec(out)![1] };
+  };
+  const deviceBox = (marker: boolean) => {
+    makeBox({ setupComplete: false, profiles: [] });
+    const etc = path.join(root, "etc");
+    mkdirSync(etc, { recursive: true });
+    writeFileSync(path.join(root, "serial"), "TESTSERIAL0001\0");
+    writeFileSync(path.join(etc, "device-secret"), `serial=TESTSERIAL0001\nsecret=${SECRET}\n`, { mode: 0o600 });
+    if (marker) writeFileSync(path.join(etc, "provisioned"), "provisioned\n");
+    return { CLAWBOX_SERIAL_FILE: path.join(root, "serial") };
+  };
+
+  it("a provisioned box raises ClawBox-XXXX with the per-device WPA2 passphrase, never printed", () => {
+    const { ssid, psk } = derived();
+    const r = runStartAp(deviceBox(true));
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.calls.find((a) => has(a, "connection", "add"))).toContain(ssid);
+    expect(r.calls.some((a) => has(a, "802-11-wireless-security.key-mgmt", "wpa-psk", "802-11-wireless-security.psk", psk))).toBe(true);
+    // WPA2 only: no WPA1/TKIP beside it.
+    expect(r.calls.some((a) => has(a, "802-11-wireless-security.proto", "rsn", "802-11-wireless-security.pairwise", "ccmp", "802-11-wireless-security.group", "ccmp"))).toBe(true);
+    expect(r.stdout + r.stderr).not.toContain(psk);
+    expect(readFileSync(path.join(root, "data", "ap-runtime.env"), "utf-8")).toContain('AP_SECURITY="device"');
+    expectSafeCalls(r);
+  });
+
+  it("a provisioned box whose secret cannot be used raises no hotspot rather than an open one", () => {
+    deviceBox(true);
+    writeFileSync(path.join(root, "etc", "device-secret"), "serial=ANOTHER-BOARD\nsecret=" + SECRET + "\n", { mode: 0o600 });
+    const r = runStartAp({ CLAWBOX_SERIAL_FILE: path.join(root, "serial") });
+    expect(r.status).not.toBe(0);
+    expect(r.stderr).toContain("refusing an open hotspot");
+    expect(r.calls.some((a) => has(a, "connection", "add"))).toBe(false);
+    expect(r.calls.some((a) => has(a, "remove", "802-11-wireless-security"))).toBe(false);
+  });
+
+  it("a box with a device secret but no provisioned marker keeps the legacy open ClawBox-Setup", () => {
+    const { psk } = derived();
+    const r = runStartAp(deviceBox(false));
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.calls.find((a) => has(a, "connection", "add"))).toContain("ClawBox-Setup");
+    expect(r.calls.some((a) => a.includes(psk))).toBe(false);
+    expect(r.calls.some((a) => has(a, "remove", "802-11-wireless-security"))).toBe(true);
+    expect(r.calls.some((a) => a.includes("802-11-wireless-security.proto"))).toBe(false);
+    expect(readFileSync(path.join(root, "data", "ap-runtime.env"), "utf-8")).toContain('AP_SECURITY="open"');
     expectSafeCalls(r);
   });
 });

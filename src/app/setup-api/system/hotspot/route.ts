@@ -1,8 +1,10 @@
 import { NextResponse } from "next/server";
 import { execFile } from "child_process";
 import { promisify } from "util";
+import fs from "fs/promises";
+import path from "@/lib/runtime-path";
 import { getKnown } from "@/lib/config-store";
-import { HAS_CONTROL_CHAR, readHotspotEnvKnown, readHotspotSettings, writeHotspotSettings } from "@/lib/hotspot-env";
+import { DEFAULT_HOTSPOT_SSID, HAS_CONTROL_CHAR, readHotspotEnvKnown, readHotspotSettings, writeHotspotSettings } from "@/lib/hotspot-env";
 import { parseNmcliTerseLine, RESTART_AP_TIMEOUT_MS } from "@/lib/network";
 import { startRootStep } from "@/lib/root-step-runner";
 import { isSameOriginRequest } from "@/lib/same-origin";
@@ -10,6 +12,30 @@ import { isSameOriginRequest } from "@/lib/same-origin";
 const execFileAsync = promisify(execFile);
 
 export const dynamic = "force-dynamic";
+
+const AP_RUNTIME_PATH = path.join(
+  process.env.CLAWBOX_ROOT || "/home/clawbox/clawbox",
+  "data",
+  "ap-runtime.env"
+);
+
+/**
+ * What start-ap.sh last brought up: the SSID it broadcast and which passphrase
+ * protects it (`owner` | `device` | `open`). Neither is a secret — the device
+ * passphrase itself stays root-side. Missing or unreadable = unknown.
+ */
+async function readApRuntime(): Promise<{ ssid?: string; security?: string }> {
+  try {
+    const text = await fs.readFile(AP_RUNTIME_PATH, "utf8");
+    const pick = (key: string) => {
+      const m = text.match(new RegExp(`^${key}="?([^"\\n]*)"?$`, "m"));
+      return m ? m[1] : undefined;
+    };
+    return { ssid: pick("AP_SSID"), security: pick("AP_SECURITY") };
+  } catch {
+    return {};
+  }
+}
 
 let getCache: { body: unknown; at: number } | null = null;
 const GET_TTL_MS = 3_000;
@@ -42,7 +68,15 @@ export async function GET() {
   // `active` is whether the AP that switch controls is up, whatever the switch
   // says. Settings shows both, so a switch that reads off over a live AP says
   // so instead of looking fine.
-  const { ssid, hasPassword, enabled } = await readHotspotSettings();
+  const settings = await readHotspotSettings();
+  // A provisioned box with no SSID/key of the owner's broadcasts the per-device
+  // SSID from its sticker (start-ap.sh records it). Any other box: unchanged.
+  const runtime = await readApRuntime();
+  const device = runtime.security === "device";
+  const ssid = settings.ssid === DEFAULT_HOTSPOT_SSID && device && runtime.ssid ? runtime.ssid : settings.ssid;
+  const hasPassword = settings.hasPassword || device;
+  const deviceCredentials = !settings.hasPassword && device;
+  const { enabled } = settings;
 
   const iface = process.env.NETWORK_INTERFACE || "wlP1p1s0";
   let active = false;
@@ -68,7 +102,7 @@ export async function GET() {
     if (wifiRow) blockedBy = wifiRow[0];
   }
 
-  const body = { ssid, hasPassword, enabled, active, blockedBy };
+  const body = { ssid, hasPassword, deviceCredentials, enabled, active, blockedBy };
   if (generation === saveGeneration) getCache = { body, at: Date.now() };
   return NextResponse.json(body);
 }

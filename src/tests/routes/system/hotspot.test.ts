@@ -252,6 +252,36 @@ describe("/setup-api/system/hotspot", () => {
         expect(body).toMatchObject({ enabled: true, active: false, blockedBy: "HomeWiFi" });
       });
     });
+
+    it("reports the per-device sticker SSID start-ap.sh published", async () => {
+      writeFileSync(path.join(root, "data", "ap-runtime.env"), 'AP_IP="10.42.0.1"\nAP_SUBNET="10.42.0.0/24"\nAP_SECURITY="device"\nAP_SSID="ClawBox-Q7M8"\n');
+
+      const body = await (await hotspotGet()).json();
+
+      expect(body.ssid).toBe("ClawBox-Q7M8");
+      expect(body.hasPassword).toBe(true);
+      expect(body.deviceCredentials).toBe(true);
+    });
+
+    it("lets an owner's own SSID and password win over the device ones", async () => {
+      Object.assign(store, { hotspot_ssid: "MyHotspot", hotspot_password: "secret123" });
+      writeFileSync(path.join(root, "data", "ap-runtime.env"), 'AP_SECURITY="owner"\nAP_SSID="MyHotspot"\n');
+
+      const body = await (await hotspotGet()).json();
+
+      expect(body.ssid).toBe("MyHotspot");
+      expect(body.deviceCredentials).toBe(false);
+    });
+
+    it("keeps the legacy open hotspot on a box without device credentials", async () => {
+      writeFileSync(path.join(root, "data", "ap-runtime.env"), 'AP_SECURITY="open"\nAP_SSID="ClawBox-Setup"\n');
+
+      const body = await (await hotspotGet()).json();
+
+      expect(body.ssid).toBe("ClawBox-Setup");
+      expect(body.hasPassword).toBe(false);
+      expect(body.deviceCredentials).toBe(false);
+    });
   });
 
   describe("POST /setup-api/system/hotspot", () => {

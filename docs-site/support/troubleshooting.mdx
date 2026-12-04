@@ -61,7 +61,7 @@ by hand), the box on a different network than you, or its web server stopped.
 
     Wait ~30 seconds and reload `http://YOUR_BOX_IP`. If SSH doesn't work either, power-cycle the box and wait 2 minutes. Still nothing: [Recovery](/support/recovery).
   </Accordion>
-  <Accordion title="The box went back to the ClawBox-Setup hotspot">
+  <Accordion title="The box went back to its setup hotspot">
     See [Wi-Fi and network](#wi-fi-and-network) below.
   </Accordion>
 </AccordionGroup>
@@ -439,12 +439,13 @@ cat /etc/clawbox/edition.env        # CLAWBOX_EDITION=openclaw | hermes | dual
 ## Wi-Fi and network
 
 <AccordionGroup>
-  <Accordion title="The box went back to the ClawBox-Setup hotspot">
+  <Accordion title="The box went back to its setup hotspot">
     **Cause:** a network change (new router, changed Wi-Fi password) left it unable to join your
     network. The box keeps trying the saved network while it brings its own hotspot up, so it is
     never left with neither.
 
-    **Fix:** join **`ClawBox-Setup`** from a phone or laptop, open `http://10.42.0.1` (or
+    **Fix:** join its hotspot (**`ClawBox-Setup`**, or the network on the box's sticker, unless you
+    gave the hotspot your own name) from a phone or laptop, open `http://10.42.0.1` (or
     `http://10.43.0.1`), sign in, and pick your network in **Settings → Network**. Plugging in
     Ethernet also brings it back online at once.
   </Accordion>
