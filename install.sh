@@ -8669,7 +8669,8 @@ step_openclaw_install() {
     # finished it. One error class builds that sentence for every phase (input
     # publication, settlement, session archive publication, session source
     # retirement, config include publication), always advising doctor --fix
-    # again. Nothing else is retried: exit 2 ran no migration, and the other
+    # again. Nothing else is retried but a plugin upgrade doctor left for
+    # `update repair` first (below): exit 2 ran no migration, and the other
     # exit-1 states "cannot" be resolved by "repeating the same repair
     # invocation" (docs/cli/doctor/running.md). The verdict is the last pass's.
     local _oc_doctor_out
@@ -8697,8 +8698,22 @@ step_openclaw_install() {
       # so the verdict function runs once, after the last pass, as before.
       if [ "$_oc_doctor_pass" -ne 1 ] || [ "$_oc_doctor_rc" -ne 1 ] \
         || [ -n "$_oc_doctor_blocker" ] \
-        || [ -z "$_oc_doctor_conflict" ]; then
+        || { [ -z "$_oc_doctor_conflict" ] && ! grep -aqF 'Run "openclaw update repair", then "openclaw doctor --fix"' <<<"$_oc_doctor_out"; }; then
         break
+      fi
+      # A plugin's data/settings upgrade left unfinished names what comes first:
+      # 'Run "openclaw update repair", then "openclaw doctor --fix"' (pinned core).
+      # Doctor alone fails the same way again where a renamed config key meets
+      # the configured codex plugin (TASK-3084); run as the record helper below
+      # runs it, the gateway still stopped. Its verdict is the next pass's.
+      if grep -aqF 'Run "openclaw update repair", then "openclaw doctor --fix"' <<<"$_oc_doctor_out"; then
+        _oc_doctor_conflict="${_oc_doctor_conflict:-a plugin data/settings upgrade doctor left unfinished, after openclaw update repair}"
+        echo "  Running openclaw update repair before doctor --fix again; $((SECONDS - _oc_step_started))s into the step"
+        as_clawbox -H env \
+          OPENCLAW_STATE_DIR="$CLAWBOX_HOME/.openclaw" \
+          OPENCLAW_CONFIG_PATH="$CLAWBOX_HOME/.openclaw/openclaw.json" \
+          OPENCLAW_SERVICE_REPAIR_POLICY="$OPENCLAW_SERVICE_REPAIR_POLICY" \
+          "$OPENCLAW_BIN" update repair --yes --json </dev/null || true
       fi
       echo "  Running openclaw doctor --fix again (pass 2 of 2) after: $_oc_doctor_conflict; $((SECONDS - _oc_step_started))s into the step"
     done

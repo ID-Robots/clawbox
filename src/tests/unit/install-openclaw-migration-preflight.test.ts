@@ -163,6 +163,10 @@ cat > "$stage/lib/node_modules/openclaw/openclaw.mjs" <<'EOF'
 if [ "\${1:-}" = doctor ]; then
   ${doctorBody(opts.doctor)}
 fi
+if [ "\${1:-}" = update ]; then
+  printf 'update %s policy=%s\\n' "$*" "\${OPENCLAW_SERVICE_REPAIR_POLICY:-unset}" >> ${JSON.stringify(path.join(dir, "calls"))}
+  exit 0
+fi
 echo "OpenClaw 2026.10.3 (new)"
 EOF
 chmod 755 "$stage/lib/node_modules/openclaw/openclaw.mjs"
@@ -523,6 +527,65 @@ describe.skipIf(!hasPython3)("step_openclaw_install: a second doctor pass for a 
     expect(statusFile()).toMatchObject({ doctor: { verdict: "incomplete" } });
     expect(lastLine(r.stdout)).toBe(`${PREFIX} Doctor: ${CONFLICT}`);
     expect(calls()).not.toContain("systemctl start clawbox-gateway.service");
+  });
+
+  // TASK-3084: a renamed config key beside the configured codex plugin in 2026.11.12. The
+  // pass left codex's upgrade unfinished, told the caller to run `openclaw update repair`
+  // first, and died loading codex's Doctor source; doctor alone fails the same way again.
+  // The owner's timers broke doctor's own pre-repair copy, a warning it went on past.
+  const updateCalls = () => calls().filter((c) => c.startsWith("update "));
+  const PENDING_PASS = [
+    "Pre-repair recovery copy was unavailable: Original update capture failed; incomplete copy removed | Original update file changed before capture: /state/workspace/state/watch.json.",
+    '  - Refreshed stale configured plugin "codex" from @openclaw/codex@2026.11.12.',
+    '[state-migrations] Plugin "codex" data/settings upgrade is unfinished: The configured plugin package is missing or has not converged. Your existing data and settings have been kept. Run "openclaw update repair", then "openclaw doctor --fix" to retry the upgrade.',
+    "Doctor could not complete maintenance. Check the reported service state and resolve the failure.",
+    "Plugin codex Doctor source must be prepared before loading",
+    "",
+  ].join("\n");
+
+  it("runs openclaw update repair, then doctor once more, when the first pass asks for both", () => {
+    const r = run([{ out: PENDING_PASS, rc: 1 }, { out: COMPLETE_PASS, rc: 0 }]);
+    expect(r.status, r.stdout).toBe(0);
+    expect(calls().filter((c) => c.startsWith("doctor ") || c.startsWith("update "))).toEqual([
+      "doctor doctor --fix --non-interactive policy=external",
+      "update update repair --yes --json policy=external",
+      "doctor doctor --fix --non-interactive policy=external",
+    ]);
+    expect(verdicts()).toEqual(["verdict complete"]);
+    expect(r.stdout).toMatch(/^  Running openclaw update repair before doctor --fix again; \d+s into the step$/m);
+    expect(r.stdout).toMatch(/^  Running openclaw doctor --fix again \(pass 2 of 2\) after: a plugin data\/settings upgrade doctor left unfinished, after openclaw update repair; \d+s into the step$/m);
+  });
+
+  it("stops after a repair and a second pass that still fail, and leaves the gateway stopped", () => {
+    const r = run([{ out: PENDING_PASS, rc: 1 }, { out: PENDING_PASS, rc: 1 }]);
+    expect(r.status).toBe(1);
+    expect(doctorCalls()).toHaveLength(2);
+    expect(updateCalls()).toHaveLength(1);
+    expect(verdicts()).toEqual(["verdict incomplete"]);
+    expect(lastLine(r.stdout)).toBe(`${PREFIX} Doctor: Doctor could not complete maintenance`);
+    expect(calls()).not.toContain("systemctl start clawbox-gateway.service");
+  });
+
+  it("runs the repair when the pass prints the conflict line and the repair advice both", () => {
+    const r = run([{ out: `${PENDING_PASS}${CONFLICT_PASS}`, rc: 1 }, { out: COMPLETE_PASS, rc: 0 }]);
+    expect(r.status, r.stdout).toBe(0);
+    expect(updateCalls()).toHaveLength(1);
+    expect(doctorCalls()).toHaveLength(2);
+    expect(r.stdout).toContain(`  Running openclaw doctor --fix again (pass 2 of 2) after: ${CONFLICT}; `);
+  });
+
+  it("runs no repair for the obligation conflict", () => {
+    const r = run([{ out: CONFLICT_PASS, rc: 1 }, { out: COMPLETE_PASS, rc: 0 }]);
+    expect(r.status, r.stdout).toBe(0);
+    expect(doctorCalls()).toHaveLength(2);
+    expect(updateCalls()).toEqual([]);
+  });
+
+  it("runs neither a repair nor another pass over a blocker phrase", () => {
+    const r = run([{ out: `startup migrations did not complete\n${PENDING_PASS}`, rc: 1 }, { out: COMPLETE_PASS, rc: 0 }]);
+    expect(r.status).toBe(1);
+    expect(doctorCalls()).toHaveLength(1);
+    expect(updateCalls()).toEqual([]);
   });
 
   // A rerun cannot cure these (docs/cli/doctor/running.md), so they get one pass, as before.
