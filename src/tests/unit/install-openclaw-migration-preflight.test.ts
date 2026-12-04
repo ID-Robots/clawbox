@@ -566,6 +566,14 @@ describe.skipIf(!hasPython3)("step_openclaw_install: a second doctor pass for a 
     expect(calls()).not.toContain("systemctl start clawbox-gateway.service");
   });
 
+  it("runs the repair when the pass prints the conflict line and the repair advice both", () => {
+    const r = run([{ out: `${PENDING_PASS}${CONFLICT_PASS}`, rc: 1 }, { out: COMPLETE_PASS, rc: 0 }]);
+    expect(r.status, r.stdout).toBe(0);
+    expect(updateCalls()).toHaveLength(1);
+    expect(doctorCalls()).toHaveLength(2);
+    expect(r.stdout).toContain(`  Running openclaw doctor --fix again (pass 2 of 2) after: ${CONFLICT}; `);
+  });
+
   it("runs no repair for the obligation conflict", () => {
     const r = run([{ out: CONFLICT_PASS, rc: 1 }, { out: COMPLETE_PASS, rc: 0 }]);
     expect(r.status, r.stdout).toBe(0);

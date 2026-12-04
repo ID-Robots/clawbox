@@ -552,7 +552,7 @@ migrate_openclaw_state() {
       printf '%s\n' "$out"
       printf '%s\n' "$out" | as_owner /bin/bash -c 'cat >>"$1"' _ "$point/doctor.log" || true
     fi
-    echo 'Running openclaw doctor --fix --non-interactive once more (doctor asked for it after a plugin migration obligation changed)...'
+    echo 'Running openclaw doctor --fix --non-interactive once more (doctor asked for another pass)...'
     rc=0
     out=$(as_owner /usr/bin/env OPENCLAW_SERVICE_REPAIR_POLICY=external \
       "$NPM_PREFIX/bin/openclaw" doctor --fix --non-interactive </dev/null 2>&1) || rc=$?

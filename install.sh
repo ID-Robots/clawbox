@@ -8706,8 +8706,8 @@ step_openclaw_install() {
       # Doctor alone fails the same way again where a renamed config key meets
       # the configured codex plugin (TASK-3084); run as the record helper below
       # runs it, the gateway still stopped. Its verdict is the next pass's.
-      if [ -z "$_oc_doctor_conflict" ]; then
-        _oc_doctor_conflict='a plugin data/settings upgrade doctor left unfinished, after openclaw update repair'
+      if grep -aqF 'Run "openclaw update repair", then "openclaw doctor --fix"' <<<"$_oc_doctor_out"; then
+        _oc_doctor_conflict="${_oc_doctor_conflict:-a plugin data/settings upgrade doctor left unfinished, after openclaw update repair}"
         echo "  Running openclaw update repair before doctor --fix again; $((SECONDS - _oc_step_started))s into the step"
         as_clawbox -H env \
           OPENCLAW_STATE_DIR="$CLAWBOX_HOME/.openclaw" \
