@@ -531,6 +531,20 @@ d("step_chpasswd — provisioned boxes get their sticker password back (TASK-157
     expect(fs.existsSync(request())).toBe(false);
   });
 
+  it("a record beside a leftover request wins: the owner's password, not the sticker one", () => {
+    fakeDeviceSecret();
+    fs.mkdirSync(etc(), { recursive: true });
+    fs.writeFileSync(path.join(etc(), "provisioned"), "provisioned\n");
+    fs.writeFileSync(request(), "device\n", { mode: 0o600 });
+    fs.writeFileSync(inputFile, "clawbox:owner-chosen\n", { mode: 0o600 });
+    const r = runStep();
+    expect(r.status, r.stderr).toBe(0);
+    expect(fedToChpasswd()).toBe("clawbox:owner-chosen\n");
+    expect(deviceCalls()).toBe("");
+    expect(fs.existsSync(request())).toBe(false);
+    expect(fs.existsSync(inputFile)).toBe(false);
+  });
+
   it("an owner's own password clears the sticker-password marker", () => {
     fs.mkdirSync(etc(), { recursive: true });
     fs.writeFileSync(path.join(etc(), "password-is-device"), "P 2026-10-15\n");

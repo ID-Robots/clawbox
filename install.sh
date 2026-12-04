@@ -14202,12 +14202,16 @@ step_chpasswd() {
       echo "Error: could not remove $DEVICE_REQUEST; the password was not changed" >&2
       exit 1
     fi
-    if [ ! -f "${CLAWBOX_ETC:-/etc/clawbox}/provisioned" ]; then
-      echo "Error: device password requested on a box that was not provisioned" >&2
-      exit 66
+    # A record beside it is a later, explicit password (the wizard's or the
+    # owner's): it wins, and the request is simply gone.
+    if [ ! -e "$INPUT_FILE" ] && [ ! -L "$INPUT_FILE" ]; then
+      if [ ! -f "${CLAWBOX_ETC:-/etc/clawbox}/provisioned" ]; then
+        echo "Error: device password requested on a box that was not provisioned" >&2
+        exit 66
+      fi
+      CLAWBOX_USER="$CLAWBOX_USER" "$ROOT_LIBEXEC_DIR/device-secret.sh" set-password
+      return
     fi
-    CLAWBOX_USER="$CLAWBOX_USER" "$ROOT_LIBEXEC_DIR/device-secret.sh" set-password
-    return
   fi
   # -f follows symlinks; -L rejects the link itself. A symlink here would be a
   # way to make root read a file the clawbox user could not otherwise feed in.
