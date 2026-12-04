@@ -170,6 +170,8 @@ cat > "$stage/lib/node_modules/openclaw/openclaw.mjs" <<'EOF'
 if [ "\${1:-}" = plugins ]; then
   printf 'openclaw %s\\n' "$*" >> ${JSON.stringify(path.join(dir, "calls"))}
   [ ! -f ${JSON.stringify(path.join(dir, "plugins.rc"))} ] || exit "$(cat ${JSON.stringify(path.join(dir, "plugins.rc"))})"
+  # An id the core does not know fails the whole call, as on a board.
+  for a in "$@"; do ! grep -qxF -- "$a" ${JSON.stringify(path.join(dir, "plugins-unknown"))} 2>/dev/null || { echo "Plugin not installed: $a"; exit 1; }; done
   : > ${JSON.stringify(path.join(dir, "plugins-disabled"))}
   exit 0
 fi
@@ -653,7 +655,8 @@ describe.skipIf(!hasPython3)("step_openclaw_install: a plugin project missing it
   const doctorCalls = () => calls().filter((c) => c.startsWith("doctor "));
   const nativeInstalls = () => calls().filter((c) => c.startsWith("npm ") && c.includes(" --no-save "));
   const lastLine = (out: string) => out.trimEnd().split("\n").pop() ?? "";
-  // Doctor fails on the binding until the package is in node_modules or the plugin is turned off.
+  // Doctor fails on the binding until the package is in node_modules or the plugin is turned off;
+  // afterOff is the one pass after the turn-off.
   const run = (opts: { npm?: number; disable?: number; afterOff?: string } = {}) => {
     if (existsSync(NATIVES)) writeFileSync(path.join(src, "scripts", "openclaw-plugin-native-packages.py"), readFileSync(NATIVES, "utf-8"));
     if (opts.npm !== undefined) writeFileSync(path.join(dir, "npm-native.rc"), String(opts.npm));
@@ -663,7 +666,7 @@ describe.skipIf(!hasPython3)("step_openclaw_install: a plugin project missing it
     if (opts.afterOff !== undefined) writeFileSync(path.join(dir, "doctor-after-off.out"), opts.afterOff);
     const q = (name: string) => JSON.stringify(path.join(dir, name));
     writeFileSync(path.join(dir, "doctor.sh"), `printf 'doctor %s policy=%s\\n' "$*" "\${OPENCLAW_SERVICE_REPAIR_POLICY:-unset}" >> ${q("calls")}
-if [ -f ${q("plugins-disabled")} ] && [ -f ${q("doctor-after-off.out")} ]; then cat ${q("doctor-after-off.out")}; exit 1; fi
+if [ -f ${q("plugins-disabled")} ] && [ -f ${q("doctor-after-off.out")} ]; then cat ${q("doctor-after-off.out")}; mv ${q("doctor-after-off.out")} ${q("doctor-after-off.used")}; exit 1; fi
 if [ -f ${JSON.stringify(path.join(projectDir, "node_modules", NATIVE, "package.json"))} ] || [ -f ${q("plugins-disabled")} ]; then cat ${q("doctor-ok.out")}; exit 0; fi
 cat ${q("doctor-native.out")}; exit 1
 `);
@@ -714,5 +717,37 @@ cat ${q("doctor-native.out")}; exit 1
     expect(doctorCalls()).toHaveLength(2);
     expect(r.stdout).not.toContain("CLAWBOX-WARN");
     expect(lastLine(r.stdout)).toBe(`${PREFIX} Doctor: Doctor could not complete maintenance; turned off for it: OpenClaw plugin(s) memory-lancedb`);
+  });
+
+  it("runs doctor once more when the pass after the turn-off ends on the obligation conflict", () => {
+    const conflict = "Plugin migration obligations changed during migration input publication";
+    const r = run({ npm: 1, afterOff: `Doctor: maintenance release\n${conflict}. expected=[codex], current=[codex], changed=[codex:command]. Retained inputs remain protected; run "openclaw doctor --fix" after the other repair finishes.\n` });
+    expect(r.status, r.stdout).toBe(0);
+    expect(doctorCalls()).toHaveLength(3);
+    expect(calls().filter((c) => c.startsWith("verdict "))).toEqual(["verdict complete"]);
+    expect(r.stdout).toMatch(new RegExp(`^  Running openclaw doctor --fix again \\(pass 3 of 3\\) after: ${conflict}; \\d+s into the step$`, "m"));
+    expect(r.stdout).toMatch(/^CLAWBOX-WARN\[openclaw-plugin-native-missing\]: OpenClaw plugin\(s\) memory-lancedb were turned off/m);
+  });
+
+  it("turns off the plugins the core knows when another id is unknown to it, and runs doctor again", () => {
+    // A project with no plugin manifest: the helper names it by its directory.
+    const ghost = path.join(home, ".openclaw", "npm", "projects", "openclaw-a-ghost-0001");
+    mkdirSync(path.join(ghost, "node_modules"), { recursive: true });
+    writeFileSync(path.join(ghost, "package.json"), JSON.stringify({ dependencies: { "a-ghost": "1.0.0" } }));
+    writeFileSync(path.join(ghost, "package-lock.json"), JSON.stringify({
+      lockfileVersion: 3,
+      packages: { [`node_modules/${NATIVE}`]: { version: "0.41.0", optional: true, os: ["linux"], cpu: [ARCH], libc: ["glibc"] } },
+    }));
+    writeFileSync(path.join(dir, "plugins-unknown"), "openclaw-a-ghost-0001\n");
+    const r = run({ npm: 1 });
+    expect(r.status, r.stdout).toBe(0);
+    expect(calls().filter((c) => c.startsWith("openclaw plugins "))).toEqual([
+      "openclaw plugins disable openclaw-a-ghost-0001",
+      "openclaw plugins disable memory-lancedb",
+    ]);
+    expect(r.stdout).toContain("  OpenClaw would not turn off plugin openclaw-a-ghost-0001\n");
+    expect(doctorCalls()).toHaveLength(2);
+    expect(calls().filter((c) => c.startsWith("verdict "))).toEqual(["verdict complete"]);
+    expect(r.stdout).toMatch(/^CLAWBOX-WARN\[openclaw-plugin-native-missing\]: OpenClaw plugin\(s\) memory-lancedb were turned off/m);
   });
 });

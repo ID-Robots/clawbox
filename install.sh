@@ -8692,6 +8692,7 @@ step_openclaw_install() {
     # answers would change the verdict of exit-0 runs, which this retry must not.
     local _oc_doctor_blockers='requires stopped-writer maintenance|Legacy session store requires migration|startup migrations did not complete|Skipped historical transcript directive migration'
     # A third pass only after the plugin turn-off below.
+    local _oc_doctor_conflict_retried=0 _oc_native_disabled=""
     for _oc_doctor_pass in 1 2 3; do
       _oc_doctor_rc=0
       _oc_doctor_out="$(as_clawbox -H env \
@@ -8716,26 +8717,37 @@ step_openclaw_install() {
       if [ "$_oc_doctor_rc" -ne 0 ] && [ -n "$_oc_native_missing" ] && [ "$_oc_native_off" -eq 0 ] \
         && grep -aqi 'native binding' <<<"$_oc_doctor_out"; then
         _oc_native_off=2
-        local _oc_native_ids=()
+        local _oc_native_ids=() _oc_native_id
         read -r -a _oc_native_ids <<<"$_oc_native_missing"
-        if as_clawbox -H env \
-          OPENCLAW_STATE_DIR="$CLAWBOX_HOME/.openclaw" \
-          OPENCLAW_CONFIG_PATH="$CLAWBOX_HOME/.openclaw/openclaw.json" \
-          OPENCLAW_SERVICE_REPAIR_POLICY="$OPENCLAW_SERVICE_REPAIR_POLICY" \
-          "$OPENCLAW_BIN" plugins disable "${_oc_native_ids[@]}" </dev/null; then
+        # One id per call: the core refuses the whole call over one id it does
+        # not know (a helper name that is no manifest id), and turns off none.
+        for _oc_native_id in "${_oc_native_ids[@]}"; do
+          if as_clawbox -H env \
+            OPENCLAW_STATE_DIR="$CLAWBOX_HOME/.openclaw" \
+            OPENCLAW_CONFIG_PATH="$CLAWBOX_HOME/.openclaw/openclaw.json" \
+            OPENCLAW_SERVICE_REPAIR_POLICY="$OPENCLAW_SERVICE_REPAIR_POLICY" \
+            "$OPENCLAW_BIN" plugins disable "$_oc_native_id" </dev/null; then
+            _oc_native_disabled="${_oc_native_disabled:+$_oc_native_disabled }$_oc_native_id"
+          else
+            echo "  OpenClaw would not turn off plugin $_oc_native_id"
+          fi
+        done
+        if [ -n "$_oc_native_disabled" ]; then
           _oc_native_off=1
-          echo "  Running openclaw doctor --fix again after turning off the OpenClaw plugin(s) without their native package: $_oc_native_missing"
+          echo "  Running openclaw doctor --fix again after turning off the OpenClaw plugin(s) without their native package: $_oc_native_disabled"
           continue
         fi
       fi
       # Exit 1 is already incomplete to openclaw_migration_complete (rc first),
-      # so the verdict function runs once, after the last pass, as before.
-      if [ "$_oc_doctor_pass" -ne 1 ] || [ "$_oc_doctor_rc" -ne 1 ] \
+      # so the verdict function runs once, after the last pass, as before. One
+      # conflict retry per run, also on the pass after the plugin turn-off.
+      if [ "$_oc_doctor_conflict_retried" -ne 0 ] || [ "$_oc_doctor_rc" -ne 1 ] \
         || [ -n "$_oc_doctor_blocker" ] \
         || [ -z "$_oc_doctor_conflict" ]; then
         break
       fi
-      echo "  Running openclaw doctor --fix again (pass 2 of 2) after: $_oc_doctor_conflict; $((SECONDS - _oc_step_started))s into the step"
+      _oc_doctor_conflict_retried=1
+      echo "  Running openclaw doctor --fix again (pass $((_oc_doctor_pass + 1)) of $((_oc_doctor_pass + 1))) after: $_oc_doctor_conflict; $((SECONDS - _oc_step_started))s into the step"
     done
     # Once more, whatever doctor answered: a dashboard write that straddled the
     # drop after the promote can have put the record back (see
@@ -8757,12 +8769,12 @@ step_openclaw_install() {
         _oc_doctor_native="${_oc_doctor_native%%$'\n'*}"
         [ -z "$_oc_native_missing" ] || _oc_doctor_native="OpenClaw plugin(s) without their native package: $_oc_native_missing${_oc_doctor_native:+ ($_oc_doctor_native)}"
       fi
-      [ "$_oc_native_off" -ne 1 ] || _oc_doctor_native="${_oc_doctor_native:-${_oc_doctor_blocker:-${_oc_doctor_conflict:-$_oc_doctor_why}}}; turned off for it: OpenClaw plugin(s) $_oc_native_missing"
+      [ "$_oc_native_off" -ne 1 ] || _oc_doctor_native="${_oc_doctor_native:-${_oc_doctor_blocker:-${_oc_doctor_conflict:-$_oc_doctor_why}}}; turned off for it: OpenClaw plugin(s) $_oc_native_disabled"
       echo "Error: OpenClaw migration did not complete; leaving the gateway stopped. Doctor: ${_oc_doctor_native:-${_oc_doctor_blocker:-${_oc_doctor_conflict:-$_oc_doctor_why}}}" >&2
       return 1
     fi
     if [ "$_oc_native_off" -eq 1 ]; then
-      echo "CLAWBOX-WARN[openclaw-plugin-native-missing]: OpenClaw plugin(s) $_oc_native_missing were turned off so OpenClaw could finish updating: npm did not install their native package for this box. The next update that moves OpenClaw installs it; turn them back on after that."
+      echo "CLAWBOX-WARN[openclaw-plugin-native-missing]: OpenClaw plugin(s) $_oc_native_disabled were turned off so OpenClaw could finish updating: npm did not install their native package for this box. The next update that moves OpenClaw installs it; turn them back on after that."
     elif [ -n "$_oc_native_missing" ]; then
       echo "CLAWBOX-WARN[openclaw-plugin-native-missing]: OpenClaw plugin(s) $_oc_native_missing cannot load: npm did not install their native package for this box. The next update that moves OpenClaw tries again."
     fi
