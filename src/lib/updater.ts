@@ -4828,8 +4828,10 @@ async function retryPluginRepairsLeftByOlderCore(): Promise<boolean> {
   try {
     await retryPluginRepairsAfterCoreUpdate({
       release: currentCoreRelease,
-      // It stops a gateway that is serving again, so it waits for its runs too.
-      quiesce: (operation) => withGatewayStopHeldForAgentWork("plugin_repair", { drain: true }, () => withGatewayQuiesced(operation)),
+      // It stops a gateway that is serving again, so it waits for its runs
+      // too — before the rows are claimed, never inside the quiesce.
+      holdStop: (run) => withGatewayStopHeldForAgentWork("plugin_repair", { drain: true }, run),
+      quiesce: withGatewayQuiesced,
       restartAndVerify: async () => {
         repairedGateway = true;
         await ensureGatewayHealthy({ restartFirst: true, why: "the after-update plugin repair restarts the gateway" });

@@ -424,10 +424,14 @@ export function useUpdateRun({ hold = false, onCompleted }: { hold?: boolean; on
   const [answer, setAnswer] = useState<RunAnswer | null>(null);
   const [busy, setBusy] = useState<UpdateRun["busy"]>(null);
   // The owner's "Wait until done" is still the answer: a re-ask that comes
-  // back after a Cancel or an "Update anyway" says nothing.
+  // back after a Cancel or an "Update anyway" says nothing. `waitIdRef` names
+  // the wait: it moves on whenever one ends, so a re-ask still on its way from a
+  // cancelled wait is not taken for a later wait's.
   const waitingRef = useRef(false);
+  const waitIdRef = useRef(0);
   const clearBusy = useCallback(() => {
     waitingRef.current = false;
+    waitIdRef.current += 1;
     setBusy(null);
   }, []);
   const waitForBusy = useCallback(() => {
@@ -610,6 +614,7 @@ export function useUpdateRun({ hold = false, onCompleted }: { hold?: boolean; on
   const start = useCallback(async (allowDowngrade = false, ignoreBusy = false, quiet = false) => {
     const begin = () => {
       waitingRef.current = false;
+      waitIdRef.current += 1;
       setBusy(null);
       setStarted(true);
       setError(null);
@@ -617,6 +622,9 @@ export function useUpdateRun({ hold = false, onCompleted }: { hold?: boolean; on
       setState(null);
     };
     if (!quiet) begin();
+    // A re-ask speaks only for the wait that sent it, and only while it lasts.
+    const waitId = waitIdRef.current;
+    const stale = () => !waitingRef.current || waitIdRef.current !== waitId;
     // /updating goes on asking whatever the click's answer: the request can be
     // lost to the very restart it set off, and the lock may still be held.
     const followAnyway = () => {
@@ -640,7 +648,7 @@ export function useUpdateRun({ hold = false, onCompleted }: { hold?: boolean; on
           // Agent work is running (GitHub #1269). Nothing started and nothing
           // failed: the owner waits, or updates anyway. A re-ask that comes
           // back after a Cancel or an "Update anyway" says nothing.
-          if (quiet && !waitingRef.current) return;
+          if (quiet && stale()) return;
           const work = (data.work ?? {}) as Record<string, unknown>;
           const n = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : 0);
           setStarted(false);
@@ -652,7 +660,7 @@ export function useUpdateRun({ hold = false, onCompleted }: { hold?: boolean; on
         }
         if (quiet) {
           // A re-ask the owner cancelled meanwhile says nothing of its failure.
-          if (!waitingRef.current) return;
+          if (stale()) return;
           begin();
         }
         setError(typeof data.error === "string"
@@ -664,7 +672,7 @@ export function useUpdateRun({ hold = false, onCompleted }: { hold?: boolean; on
       // The work is done and the box took it: from here on the answer is the
       // click's own. A wait the owner cancelled meanwhile is shown only a run
       // the box really started (the poll follows it), never a refusal.
-      const cancelled = quiet && !waitingRef.current;
+      const cancelled = quiet && stale();
       if (quiet && !cancelled) begin();
       // A 200 can still say the click started nothing: another run holds the
       // box, or a database compaction does. Show the run if there is one — a

@@ -998,6 +998,36 @@ describe("Update goes straight to /updating", () => {
     expect(document.querySelector('[data-testid="update-handover"]')).not.toBeNull();
   });
 
+  it("a re-ask from a cancelled wait says nothing in the next wait: neither its failure nor its refusal", async () => {
+    const box = busyThenHanging();
+    const app = render(<SystemUpdateApp />);
+    await advance();
+    const waitAgain = async () => {
+      fireEvent.click(app.getByRole("button", { name: "Update everything" }));
+      await advance();
+      fireEvent.click(within(app.getByRole("dialog")).getByRole("button", { name: "Wait until done" }));
+      await advance();
+      expect(app.getByTestId("update-busy-waiting")).toHaveTextContent("Waiting for 1 agent run…");
+    };
+    // The first wait's re-ask is still out when the owner cancels and waits again.
+    await cancelWhileReasking(app, () => {});
+    await waitAgain();
+    box.answer(respond({ error: "Internal error" }, {}, 500));
+    await advance();
+    expect(app.queryByTestId("update-error-reason")).toBeNull();
+    expect(app.getByTestId("update-busy-waiting")).toHaveTextContent("Waiting for 1 agent run…");
+
+    // Same for an old busy refusal: the new wait's note keeps its own count.
+    await advance(15_000);
+    fireEvent.click(within(app.getByTestId("update-busy-waiting")).getByRole("button", { name: "Cancel" }));
+    await advance();
+    await waitAgain();
+    box.answer(respond({ started: false, busy: true, work: { coding: 5, agents: 0, total: 5 } }, {}, 409));
+    await advance();
+    expect(app.getByTestId("update-busy-waiting")).toHaveTextContent("Waiting for 1 agent run…");
+    expect(document.querySelector('[data-testid="update-handover"]')).toBeNull();
+  });
+
   it("leaves anyway when the click's request never answers: /updating follows what the box has", async () => {
     const { click } = await openWindow(() => new Promise<Response>(() => {}));
     click();

@@ -172,6 +172,7 @@ const { mockRetryAfterCoreUpdate } = vi.hoisted(() => ({
   mockRetryAfterCoreUpdate: vi.fn<(hooks: {
     release: () => Promise<string | null>;
     quiesce: <T>(operation: () => Promise<T>) => Promise<T>;
+    holdStop?: <T>(run: () => Promise<T>) => Promise<T>;
     restartAndVerify: () => Promise<void>;
   }) => Promise<{ release: string | null; repaired: string[]; failed: string[] }>>(
     async () => ({ release: null, repaired: [], failed: [] }),
@@ -6078,7 +6079,8 @@ describe("updater", () => {
       // update HEALTHY — nothing in its journal for the journal-driven repair to
       // act on — and before this the two rows were never looked at again.
       updater.resetUpdateState();
-      mockGet.mockResolvedValue(true);
+      // A continuation without "Update anyway": its stops wait for agent work.
+      mockGet.mockImplementation(async (key: string) => key !== "update_ignore_busy");
       let hooks: Parameters<typeof mockRetryAfterCoreUpdate>[0] | undefined;
       mockRetryAfterCoreUpdate.mockImplementationOnce(async (given) => {
         hooks = given;
@@ -6096,11 +6098,20 @@ describe("updater", () => {
       // With the update's own quiesce, which masks and stops the gateway so the
       // store has one writer while plugins are installed.
       mockExecFile.mockClear();
+      mockActiveAgentWork.mockClear();
       expect(await hooks!.quiesce(async () => "ran")).toBe("ran");
       const calls = mockExecFile.mock.calls.map(([cmd, args]) => `${cmd} ${(args as string[]).join(" ")}`);
       expect(calls.some((call) => call.includes("clawbox-gateway-maintenance.sh enter"))).toBe(true);
       expect(calls.some((call) => call.includes("systemctl stop clawbox-gateway.service"))).toBe(true);
       expect(calls.some((call) => call.includes("clawbox-gateway-maintenance.sh leave"))).toBe(true);
+      // The wait for agent work (GitHub #1269) is NOT in the quiesce: the rows
+      // are claimed between the two, so it is the separate hold, run first.
+      expect(mockActiveAgentWork).not.toHaveBeenCalled();
+      mockExecFile.mockClear();
+      expect(await hooks!.holdStop!(async () => "held")).toBe("held");
+      expect(mockActiveAgentWork).toHaveBeenCalled();
+      // The hold itself stops nothing: the quiesce run inside it does.
+      expect(mockExecFile.mock.calls.some(([, args]) => (args as string[]).join(" ").includes("systemctl stop"))).toBe(false);
     });
 
     it("does not fail an update whose gateway is healthy because the plugin retry went wrong", async () => {
