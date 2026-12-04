@@ -5015,7 +5015,7 @@ const table: Record<string, string> = {
   "update.branchOverrideHelp": "Pin updates to a specific git branch (e.g. for QA). Leave blank to follow the configured channel.",
   "update.busyBody": "{count} agent runs are active. The update stops them mid-task. Wait until they finish, or update anyway.",
   "update.busyBodyOne": "1 agent run is active. The update stops it mid-task. Wait until it finishes, or update anyway.",
-  "update.busyRunnerHint": "The update stops the assistant once that work is done, or after {minutes} min at the latest.",
+  "update.busyRunnerHint": "The update waits for that work to finish, for {minutes} min at the most.",
   "update.busyTitle": "Agents are working right now",
   "update.busyUpdateAnyway": "Update anyway",
   "update.busyWait": "Wait until done",

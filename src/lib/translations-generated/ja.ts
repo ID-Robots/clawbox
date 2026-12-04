@@ -5015,7 +5015,7 @@ const table: Record<string, string> = {
   "update.branchOverrideHelp": "更新を特定の git ブランチに固定します（QA 用など）。空欄にすると設定中のチャンネルに従います。",
   "update.busyBody": "{count} 件のエージェント実行が進行中です。更新するとタスクの途中で停止します。終了を待つか、このまま更新してください。",
   "update.busyBodyOne": "1 件のエージェント実行が進行中です。更新するとタスクの途中で停止します。終了を待つか、このまま更新してください。",
-  "update.busyRunnerHint": "作業が終わり次第、遅くとも {minutes} 分後に、更新がアシスタントを停止します。",
+  "update.busyRunnerHint": "更新はその作業が終わるまで、最大 {minutes} 分待ちます。",
   "update.busyTitle": "エージェントが作業中です",
   "update.busyUpdateAnyway": "このまま更新",
   "update.busyWait": "完了を待つ",

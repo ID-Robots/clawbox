@@ -5015,7 +5015,7 @@ const table: Record<string, string> = {
   "update.branchOverrideHelp": "将更新固定到指定的 git 分支（例如用于测试）。留空则跟随所选通道。",
   "update.busyBody": "有 {count} 个代理任务正在运行。更新会在任务中途停止它们。请等待它们完成，或仍然更新。",
   "update.busyBodyOne": "有 1 个代理任务正在运行。更新会在任务中途停止它。请等待它完成，或仍然更新。",
-  "update.busyRunnerHint": "任务完成后更新会停止助手，最迟在 {minutes} 分钟后。",
+  "update.busyRunnerHint": "更新会等待该任务完成，最多 {minutes} 分钟。",
   "update.busyTitle": "代理正在工作",
   "update.busyUpdateAnyway": "仍然更新",
   "update.busyWait": "等待任务完成",

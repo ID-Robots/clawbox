@@ -234,7 +234,7 @@ describe("/updating draws the System Update run view", () => {
     const run = view.getByTestId("update-run");
     const notice = within(run).getByTestId("update-run-notice");
     expect(notice).toHaveTextContent("Waiting for 2 agent runs…");
-    expect(notice).toHaveTextContent("The update stops the assistant once that work is done, or after 15 min at the latest.");
+    expect(notice).toHaveTextContent("The update waits for that work to finish, for 15 min at the most.");
     expect(notice).toHaveAttribute("data-tone", "warn");
     expect(within(run).getByTestId("update-step-detail")).toHaveTextContent("Waiting for 2 agent runs…");
 

@@ -5015,7 +5015,7 @@ const table: Record<string, string> = {
   "update.branchOverrideHelp": "Vincola gli aggiornamenti a uno specifico branch git (per esempio per i test). Lascia vuoto per seguire il canale configurato.",
   "update.busyBody": "{count} esecuzioni di agenti sono attive. L'aggiornamento le interromperà a metà. Attendi che finiscano oppure aggiorna comunque.",
   "update.busyBodyOne": "1 esecuzione di agente è attiva. L'aggiornamento la interromperà a metà. Attendi che finisca oppure aggiorna comunque.",
-  "update.busyRunnerHint": "L'aggiornamento fermerà l'assistente appena questo lavoro finisce, o al più tardi tra {minutes} min.",
+  "update.busyRunnerHint": "L'aggiornamento attende che questo lavoro finisca, al massimo {minutes} min.",
   "update.busyTitle": "Ci sono agenti al lavoro",
   "update.busyUpdateAnyway": "Aggiorna comunque",
   "update.busyWait": "Aspetta la fine",

@@ -5015,7 +5015,7 @@ const table: Record<string, string> = {
   "update.branchOverrideHelp": "Låser uppdateringar till en viss git-gren (till exempel för test). Lämna tomt för att följa den valda kanalen.",
   "update.busyBody": "{count} agentkörningar är aktiva. Uppdateringen stoppar dem mitt i arbetet. Vänta tills de är klara, eller uppdatera ändå.",
   "update.busyBodyOne": "1 agentkörning är aktiv. Uppdateringen stoppar den mitt i arbetet. Vänta tills den är klar, eller uppdatera ändå.",
-  "update.busyRunnerHint": "Uppdateringen stoppar assistenten när arbetet är klart, eller senast efter {minutes} min.",
+  "update.busyRunnerHint": "Uppdateringen väntar tills arbetet är klart, högst {minutes} min.",
   "update.busyTitle": "Agenter arbetar just nu",
   "update.busyUpdateAnyway": "Uppdatera ändå",
   "update.busyWait": "Vänta tills det är klart",

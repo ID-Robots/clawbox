@@ -206,7 +206,7 @@ function UpdatingScreen() {
             note: minutesLeft !== null
               ? tr(
                   "update.busyRunnerHint",
-                  "The update stops the assistant once that work is done, or after {minutes} min at the latest.",
+                  "The update waits for that work to finish, for {minutes} min at the most.",
                   { minutes: minutesLeft },
                 )
               : null,

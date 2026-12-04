@@ -5015,7 +5015,7 @@ const table: Record<string, string> = {
   "update.branchOverrideHelp": "Zet updates vast op een specifieke git-branch (bijvoorbeeld voor tests). Laat leeg om het ingestelde kanaal te volgen.",
   "update.busyBody": "{count} agent-runs zijn actief. De update stopt ze halverwege. Wacht tot ze klaar zijn, of update toch.",
   "update.busyBodyOne": "1 agent-run is actief. De update stopt hem halverwege. Wacht tot hij klaar is, of update toch.",
-  "update.busyRunnerHint": "De update stopt de assistent zodra dit werk klaar is, of uiterlijk na {minutes} min.",
+  "update.busyRunnerHint": "De update wacht tot dit werk klaar is, hoogstens {minutes} min.",
   "update.busyTitle": "Er zijn nu agents aan het werk",
   "update.busyUpdateAnyway": "Toch updaten",
   "update.busyWait": "Wachten tot het klaar is",
