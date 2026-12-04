@@ -238,6 +238,25 @@ describe("POST /setup-api/harness/mcp — OpenClaw", () => {
     expect(h.execCalls).toEqual([]);
   });
 
+  it("asked as a job (TASK-2157): 202 at once, and the job does the same switch and ends with the same answer", async () => {
+    const { getBackgroundTask, resetBackgroundTasksForTests } = await import("@/lib/background-tasks");
+    resetBackgroundTasksForTests();
+    const res = await post({ enabled: false, background: true });
+    expect(res.status).toBe(202);
+    const { taskId, task } = await res.json();
+    expect(task).toMatchObject({ kind: "assistant-setting", meta: { subject: "mcp", action: "disable" } });
+    await vi.waitFor(() => expect(getBackgroundTask(taskId)?.state).toBe("succeeded"));
+    expect(getBackgroundTask(taskId)?.result).toMatchObject({
+      enabled: false,
+      registered: { openclaw: false, hermes: null },
+      applied: { openclaw: { restarted: true }, hermes: null },
+      httpStatus: 200,
+    });
+    expect(readStore().clawbox_mcp_enabled).toBe(false);
+    expect(h.restartGateway).toHaveBeenCalledTimes(1);
+    resetBackgroundTasksForTests();
+  });
+
   it("off with nothing registered: writes no config, still restarts", async () => {
     h.openclawConfig = { gateway: { port: 18789 } };
     const res = await post({ enabled: false });

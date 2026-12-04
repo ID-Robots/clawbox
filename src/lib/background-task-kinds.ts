@@ -42,8 +42,20 @@ export const PROVIDER_AUTH_KINDS: readonly string[] = [PROVIDER_SIGN_IN_KIND, PR
 export const CHANNEL_SETUP_KIND = "channel-setup";
 export const CHANNEL_SETUP_GROUP = "channel-setup";
 /**
+ * Settings → Harness switches that rewrite the assistant's own setup and
+ * restart it: its device tools, the file protection, the background jobs
+ * (POST /setup-api/harness/mcp, /settings/path-guard, /background-jobs with
+ * `background: true`). One at a time: each restarts the harness.
+ */
+export const ASSISTANT_SETTING_KIND = "assistant-setting";
+export const ASSISTANT_SETTING_GROUP = "assistant-setting";
+/**
  * Every kind that is a Settings action run as a job (src/lib/settings-jobs.ts):
  * `meta` carries `subject`/`action`/`label`, and the desktop's corner card
  * draws it with a turning ring.
  */
-export const SETTINGS_JOB_KINDS: readonly string[] = [...PROVIDER_AUTH_KINDS, CHANNEL_SETUP_KIND];
+export const SETTINGS_JOB_KINDS: readonly string[] = [
+  ...PROVIDER_AUTH_KINDS,
+  CHANNEL_SETUP_KIND,
+  ASSISTANT_SETTING_KIND,
+];

@@ -181,6 +181,22 @@ describe("background-jobs — the switches", () => {
     expect(runOpenclawConfigSet).toHaveBeenCalledWith(["agents.defaults.heartbeat.every", "0m"]);
   });
 
+  it("asked as a job (TASK-2157): 202 at once, and the job does the same switch and ends with the same answer", async () => {
+    const { getBackgroundTask, resetBackgroundTasksForTests } = await import("@/lib/background-tasks");
+    resetBackgroundTasksForTests();
+    readConfigStrict
+      .mockResolvedValueOnce({})
+      .mockResolvedValueOnce({ agents: { defaults: { heartbeat: { every: "0m" } } } });
+    const r = await post({ id: "checkIns", enabled: false, background: true });
+    expect(r.status).toBe(202);
+    const { taskId, task } = await r.json();
+    expect(task).toMatchObject({ kind: "assistant-setting", meta: { subject: "background-job:checkIns", action: "disable" } });
+    await vi.waitFor(() => expect(getBackgroundTask(taskId)?.state).toBe("succeeded"));
+    expect(getBackgroundTask(taskId)?.result).toMatchObject({ ok: true, restarted: true, httpStatus: 200 });
+    expect(runOpenclawConfigSet).toHaveBeenCalledWith(["agents.defaults.heartbeat.every", "0m"]);
+    resetBackgroundTasksForTests();
+  });
+
   it("UNSETS the key to switch them back on, rather than pinning a cadence", async () => {
     // The core's own default is 30 m — an hour on Anthropic OAuth — and that is
     // not a distinction ClawBox has any business freezing.

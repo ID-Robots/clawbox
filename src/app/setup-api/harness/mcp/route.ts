@@ -2,11 +2,13 @@ export const dynamic = "force-dynamic";
 
 import { NextResponse } from "next/server";
 
+import { ASSISTANT_SETTING_GROUP, ASSISTANT_SETTING_KIND } from "@/lib/background-task-kinds";
 import { applyClawboxMcpSwitch, readClawboxMcpRegistration } from "@/lib/clawbox-mcp-registration";
 import { CLAWBOX_MCP_ENABLED_KEY, readClawboxMcpEnabled } from "@/lib/clawbox-mcp-switch";
 import { set } from "@/lib/config-store";
 import { hasPersonSession } from "@/lib/owner-session";
 import { isSameOriginRequest } from "@/lib/same-origin";
+import { routeAsSettingsJob } from "@/lib/settings-jobs";
 
 /**
  * /setup-api/harness/mcp — the owner's on/off switch for the ClawBox MCP
@@ -53,7 +55,25 @@ export async function POST(req: Request) {
   if (!isSameOriginRequest(req)) {
     return refuse(403, "cross_origin", "The assistant's device tools can only be switched from this ClawBox's own pages.");
   }
+  // Settings asks for a job of the box (TASK-2157): the restart outlives the window.
+  const job = await routeAsSettingsJob(req, {
+    path: "/setup-api/harness/mcp",
+    kind: ASSISTANT_SETTING_KIND,
+    group: ASSISTANT_SETTING_GROUP,
+    describe: (body) => ({
+      subject: "mcp",
+      action: body.enabled === true ? "enable" : "disable",
+      label: "Device tools",
+      title: body.enabled === true ? "Turning on the assistant's device tools" : "Turning off the assistant's device tools",
+      status: "Saving and restarting the assistant…",
+      done: "The assistant's device tools are switched.",
+    }),
+    handler: switchDeviceTools,
+  });
+  return job ?? switchDeviceTools(req);
+}
 
+async function switchDeviceTools(req: Request): Promise<Response> {
   let enabled: boolean;
   try {
     const parsed: unknown = await req.json();

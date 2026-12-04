@@ -1,8 +1,11 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 
+import { useSettingsJobs } from "@/hooks/useSettingsJobs";
+import { ASSISTANT_SETTING_GROUP } from "@/lib/background-task-kinds";
 import { useT } from "@/lib/i18n";
+import { settingsJobFetch } from "@/lib/settings-job-client";
 
 // The route's shape, DECLARED HERE rather than imported from
 // `@/lib/background-jobs`. That module reads the config and therefore drags
@@ -92,35 +95,40 @@ export default function BackgroundJobsPanel() {
   // success this panel exists to avoid.
   const [pending, setPending] = useState<BackgroundJobId | null>(null);
 
-  // Read once, on mount. `alive` because the answer comes back after an await
+  // Read on mount, and again when a switch the box ran as a job ends. `alive` because the answer comes back after an await
   // and a Settings tab is closed by clicking another one; the switches also
   // stay where they are on a box that cannot answer, rather than flipping to a
   // guess about what it is doing in the background.
+  const read = useCallback(async (alive: () => boolean) => {
+    try {
+      const r = await fetch("/setup-api/background-jobs", { cache: "no-store" });
+      if (!r.ok || !alive()) return;
+      const body: unknown = await r.json();
+      // SHAPE-CHECKED, not cast. This panel is mounted inside Settings, so a
+      // body without usable `jobs` — an older server, a proxy's error page, a
+      // mock that answers `{}` — turned `status.jobs.find(...)` into a throw
+      // that took the whole Settings WINDOW down, not just this card. Three
+      // e2e specs caught exactly that.
+      if (alive() && isStatus(body)) setStatus(body);
+    } catch {
+      // Nothing to say and nothing to draw: the panel stays hidden.
+    }
+  }, []);
   useEffect(() => {
     let alive = true;
-    (async () => {
-      try {
-        const r = await fetch("/setup-api/background-jobs", { cache: "no-store" });
-        if (!r.ok || !alive) return;
-        const body: unknown = await r.json();
-        // SHAPE-CHECKED, not cast. This panel is mounted inside Settings, so a
-        // body without usable `jobs` — an older server, a proxy's error page, a
-        // mock that answers `{}` — turned `status.jobs.find(...)` into a throw
-        // that took the whole Settings WINDOW down, not just this card. Three
-        // e2e specs caught exactly that.
-        if (alive && isStatus(body)) setStatus(body);
-      } catch {
-        // Nothing to say and nothing to draw: the panel stays hidden.
-      }
-    })();
+    void read(() => alive);
     return () => { alive = false; };
-  }, []);
+  }, [read]);
+
+  // Each switch is a job of the box (TASK-2157): a Settings reopened while one
+  // runs draws it, holds the switches and reads the jobs again when it ends.
+  const { running: settingsJob } = useSettingsJobs(ASSISTANT_SETTING_GROUP, { onEnded: () => void read(() => true) });
 
   async function toggle(id: BackgroundJobId, enabled: boolean) {
     setBusy(id);
     setFailed(null);
     try {
-      const r = await fetch("/setup-api/background-jobs", {
+      const r = await settingsJobFetch("/setup-api/background-jobs", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ id, enabled }),
@@ -208,13 +216,14 @@ export default function BackgroundJobsPanel() {
                   role="switch"
                   aria-checked={job.enabled}
                   aria-label={t(row.labelKey)}
-                  aria-busy={busy === row.id}
+                  aria-busy={busy === row.id || settingsJob?.subject === `background-job:${row.id}`}
                   // EVERY switch, not only the clicked one: the POST writes the
                   // key, reads it back and restarts the gateway — seconds on an
                   // Orin — and each answer replaces the whole status, so a
                   // second write started meanwhile can land its older answer
                   // last and leave a switch showing a state the box is not in.
-                  disabled={busy !== null}
+                  // Another Harness switch the box is running would refuse it.
+                  disabled={busy !== null || settingsJob !== null}
                   data-testid={`bg-job-switch-${row.id}`}
                   onClick={() => void toggle(row.id, !job.enabled)}
                   className={`relative shrink-0 w-11 h-6 rounded-full transition-colors disabled:opacity-50 ${job.enabled ? "bg-[var(--coral-bright)]" : "bg-white/15"}`}

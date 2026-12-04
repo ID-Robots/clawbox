@@ -65,13 +65,36 @@ describe("ClawboxMcpPanel", () => {
     expect(sw.getAttribute("aria-busy")).toBe("true");
     const postCall = fetchMock.mock.calls.find(([, init]) => init?.method === "POST");
     expect(postCall?.[0]).toBe("/setup-api/harness/mcp");
-    expect(JSON.parse(String(postCall?.[1]?.body))).toEqual({ enabled: false });
+    // Asked as a job of the box (TASK-2157); a route that answers in-request is read as before.
+    expect(JSON.parse(String(postCall?.[1]?.body))).toEqual({ enabled: false, background: true });
 
     await act(async () => { resolvePost(json(OFF)); });
     await waitFor(() => expect(sw.getAttribute("aria-checked")).toBe("false"));
     expect(screen.queryByTestId("clawbox-mcp-restarting")).toBeNull();
     expect(sw.hasAttribute("disabled")).toBe(false);
     expect(screen.queryByTestId("clawbox-mcp-failed")).toBeNull();
+  });
+
+  it("reopened while the box runs the switch as a job: says so, holds the switch, and reads the state again when it ends", async () => {
+    const job = (state: "running" | "succeeded") => ({
+      id: "job-1", kind: "assistant-setting", group: "assistant-setting", title: "Turning off the assistant's device tools",
+      state, steps: [{ id: "apply", label: "apply", state: state === "running" ? "running" : "done" }],
+      meta: { subject: "mcp", action: "disable", label: "Device tools" },
+      status: null, error: null, result: null, startedAt: 1, finishedAt: state === "running" ? null : 2,
+    });
+    let jobState: "running" | "succeeded" = "running";
+    vi.stubGlobal("fetch", vi.fn(async (input: string | URL) => {
+      if (String(input).startsWith("/setup-api/background-jobs/tasks")) return json({ tasks: [job(jobState)] });
+      return json(jobState === "running" ? ON : OFF);
+    }));
+    render(<ClawboxMcpPanel />);
+    expect(await screen.findByTestId("clawbox-mcp-restarting")).toBeTruthy();
+    const sw = screen.getByTestId("clawbox-mcp-switch");
+    expect(sw.hasAttribute("disabled")).toBe(true);
+    jobState = "succeeded";
+    await waitFor(() => expect(sw.getAttribute("aria-checked")).toBe("false"), { timeout: 4000 });
+    expect(screen.queryByTestId("clawbox-mcp-restarting")).toBeNull();
+    expect(sw.hasAttribute("disabled")).toBe(false);
   });
 
   it("shows a refusal in the route's own words and keeps the state it had", async () => {

@@ -106,6 +106,21 @@ describe("POST", () => {
     expect(await r.json()).toMatchObject({ enabled: false, loaded: false });
   });
 
+  it("asked as a job (TASK-2157): 202 at once, and the job does the same switch and ends with the same answer", async () => {
+    const { getBackgroundTask, resetBackgroundTasksForTests } = await import("@/lib/background-tasks");
+    resetBackgroundTasksForTests();
+    h.restartGateway.mockImplementation(async () => { h.openclawConfig = entry(false); });
+    const r = await post({ enabled: false, background: true });
+    expect(r.status).toBe(202);
+    const { taskId, task } = await r.json();
+    expect(task).toMatchObject({ kind: "assistant-setting", meta: { subject: "path-guard", action: "disable" } });
+    await vi.waitFor(() => expect(getBackgroundTask(taskId)?.state).toBe("succeeded"));
+    expect(getBackgroundTask(taskId)?.result).toMatchObject({ enabled: false, loaded: false, httpStatus: 200 });
+    expect(JSON.parse(fs.readFileSync(storePath(), "utf-8")).clawbox_path_guard_enabled).toBe(false);
+    expect(h.restartGateway).toHaveBeenCalledTimes(1);
+    resetBackgroundTasksForTests();
+  });
+
   it("is a 502 with the saved state when the gateway did not come back", async () => {
     h.restartGateway.mockRejectedValue(new Error("timeout"));
     const r = await post({ enabled: false });

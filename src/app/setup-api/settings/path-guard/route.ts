@@ -2,6 +2,7 @@ export const dynamic = "force-dynamic";
 
 import { NextResponse } from "next/server";
 
+import { ASSISTANT_SETTING_GROUP, ASSISTANT_SETTING_KIND } from "@/lib/background-task-kinds";
 import { readFailureKind, set } from "@/lib/config-store";
 import { hasPersonSession } from "@/lib/owner-session";
 import {
@@ -11,6 +12,7 @@ import {
   readPathGuardLoaded,
 } from "@/lib/path-guard-switch";
 import { isSameOriginRequest } from "@/lib/same-origin";
+import { routeAsSettingsJob } from "@/lib/settings-jobs";
 
 /**
  * /setup-api/settings/path-guard — the owner's switch for the protected-path
@@ -44,7 +46,25 @@ export async function POST(req: Request) {
   if (!isSameOriginRequest(req)) {
     return refuse(403, "cross_origin", "The ClawBox file protection can only be switched from this ClawBox's own pages.");
   }
+  // Settings asks for a job of the box (TASK-2157): the restart outlives the window.
+  const job = await routeAsSettingsJob(req, {
+    path: "/setup-api/settings/path-guard",
+    kind: ASSISTANT_SETTING_KIND,
+    group: ASSISTANT_SETTING_GROUP,
+    describe: (body) => ({
+      subject: "path-guard",
+      action: body.enabled === true ? "enable" : "disable",
+      label: "File protection",
+      title: body.enabled === true ? "Turning on the ClawBox file protection" : "Turning off the ClawBox file protection",
+      status: "Saving and restarting the assistant…",
+      done: "The ClawBox file protection is switched.",
+    }),
+    handler: switchPathGuard,
+  });
+  return job ?? switchPathGuard(req);
+}
 
+async function switchPathGuard(req: Request): Promise<Response> {
   let enabled: boolean;
   try {
     const parsed: unknown = await req.json();

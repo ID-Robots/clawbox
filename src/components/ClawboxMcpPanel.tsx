@@ -1,8 +1,11 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 
+import { useSettingsJobs } from "@/hooks/useSettingsJobs";
+import { ASSISTANT_SETTING_GROUP } from "@/lib/background-task-kinds";
 import { useT } from "@/lib/i18n";
+import { settingsJobFetch } from "@/lib/settings-job-client";
 
 // The route's shape, declared here rather than imported: the server module
 // behind it reads config files and spawns processes, and a client component
@@ -37,28 +40,35 @@ export default function ClawboxMcpPanel() {
   // that had none (a network error), which draws the catalogue line alone.
   const [failed, setFailed] = useState<string | null>(null);
 
-  // Read once, on mount. `alive` because the answer comes back after an await
-  // and a Settings tab is closed by clicking another one.
+  // Read on mount, and again when a switch the box ran as a job ends. `alive`
+  // because the answer comes back after an await and a Settings tab is closed
+  // by clicking another one.
+  const read = useCallback(async (alive: () => boolean) => {
+    try {
+      const r = await fetch("/setup-api/harness/mcp", { cache: "no-store" });
+      if (!r.ok || !alive()) return;
+      const body: unknown = await r.json();
+      if (alive() && isStatus(body)) setStatus(body);
+    } catch {
+      // Nothing to say and nothing to draw: the panel stays hidden.
+    }
+  }, []);
   useEffect(() => {
     let alive = true;
-    (async () => {
-      try {
-        const r = await fetch("/setup-api/harness/mcp", { cache: "no-store" });
-        if (!r.ok || !alive) return;
-        const body: unknown = await r.json();
-        if (alive && isStatus(body)) setStatus(body);
-      } catch {
-        // Nothing to say and nothing to draw: the panel stays hidden.
-      }
-    })();
+    void read(() => alive);
     return () => { alive = false; };
-  }, []);
+  }, [read]);
+
+  // The switch is a job of the box (TASK-2157): a Settings reopened while one
+  // runs draws it and holds the switch until it ends.
+  const { running: job } = useSettingsJobs(ASSISTANT_SETTING_GROUP, { onEnded: () => void read(() => true) });
+  const working = busy || job?.subject === "mcp";
 
   async function toggle(enabled: boolean) {
     setBusy(true);
     setFailed(null);
     try {
-      const r = await fetch("/setup-api/harness/mcp", {
+      const r = await settingsJobFetch("/setup-api/harness/mcp", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ enabled }),
@@ -99,7 +109,7 @@ export default function ClawboxMcpPanel() {
             <span className="block text-sm text-[var(--text-primary)] font-medium" data-testid="clawbox-mcp-state">
               {t(status.enabled ? "settings.mcp.on" : "settings.mcp.off")}
             </span>
-            {busy && (
+            {working && (
               <span className="block text-[11px] text-[var(--text-secondary)] mt-1" data-testid="clawbox-mcp-restarting">
                 {t("settings.mcp.restarting")}
               </span>
@@ -116,11 +126,12 @@ export default function ClawboxMcpPanel() {
             role="switch"
             aria-checked={status.enabled}
             aria-label={t("settings.mcp.title")}
-            aria-busy={busy}
+            aria-busy={working}
             // The POST writes the key, rewrites each harness's config and
             // restarts the assistant — seconds on an Orin — and a second write
-            // started meanwhile could land its older answer last.
-            disabled={busy}
+            // started meanwhile could land its older answer last. Another
+            // Harness switch the box is running would refuse this one.
+            disabled={busy || job !== null}
             data-testid="clawbox-mcp-switch"
             onClick={() => void toggle(!status.enabled)}
             className={`relative shrink-0 w-11 h-6 rounded-full transition-colors disabled:opacity-50 ${status.enabled ? "bg-[var(--coral-bright)]" : "bg-white/15"}`}

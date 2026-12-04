@@ -2,6 +2,7 @@ export const dynamic = "force-dynamic";
 
 import { NextResponse } from "next/server";
 
+import { ASSISTANT_SETTING_GROUP, ASSISTANT_SETTING_KIND } from "@/lib/background-task-kinds";
 import {
   applyBackgroundJobRestart,
   BackgroundJobError,
@@ -11,6 +12,7 @@ import {
 } from "@/lib/background-jobs";
 import { hasPersonSession } from "@/lib/owner-session";
 import { isSameOriginRequest } from "@/lib/same-origin";
+import { routeAsSettingsJob } from "@/lib/settings-jobs";
 
 /**
  * The three background jobs and their switches (TASK-609).
@@ -41,6 +43,31 @@ export async function POST(req: Request) {
   if (!(await hasPersonSession(req))) {
     return NextResponse.json({ ok: false, code: "owner_only" }, { status: 403 });
   }
+  // Settings asks for a job of the box (TASK-2157): the restart outlives the window.
+  const job = await routeAsSettingsJob(req, {
+    path: "/setup-api/background-jobs",
+    kind: ASSISTANT_SETTING_KIND,
+    group: ASSISTANT_SETTING_GROUP,
+    describe: (body) => {
+      const name = JOB_NAMES[String(body.id)] ?? "a background job";
+      return {
+        subject: `background-job:${String(body.id)}`,
+        action: body.enabled === true ? "enable" : "disable",
+        label: name,
+        title: `${body.enabled === true ? "Turning on" : "Turning off"} ${name}`,
+        status: "Saving and restarting the assistant…",
+        done: "The background job is switched.",
+      };
+    },
+    handler: switchBackgroundJob,
+  });
+  return job ?? switchBackgroundJob(req);
+}
+
+/** How the card names each job. */
+const JOB_NAMES: Record<string, string> = { checkIns: "check-ins", memoryReview: "memory review", skillLearning: "skill learning" };
+
+async function switchBackgroundJob(req: Request): Promise<Response> {
   // `null`, `[]` and `"x"` are all valid JSON, and the cast changes nothing at
   // runtime, so reading `.id` off any of them threw out of the handler as an
   // unstructured 500 instead of the 400 this branch is for.
