@@ -1,0 +1,644 @@
+import crypto from "crypto";
+import { execFileSync, spawnSync } from "child_process";
+import fs from "fs";
+import os from "os";
+import path from "path";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { saveEnv } from "@/tests/helpers/env";
+
+// The gog stand-in is a real child process, and the Hermes cases run the real
+// scripts/register-mcp.sh (bash + python3): vitest's 5 s defaults are not
+// enough on a loaded CI runner. See src/tests/unit/test-timeout-hygiene.test.ts.
+vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
+
+/**
+ * /setup-api/google/connect — "Connect Google" (TASK-1731): the owner's
+ * Calendar + Drive through ClawBox's own Google client and the clawbox.com
+ * relay. Pinned: the card's routes stay shut until the box has the client;
+ * only the owner, from this box's pages, can start; the consent asks for the
+ * three scopes and nothing else (no Gmail), with PKCE and a state that names
+ * the box's origin for the relay; the relay (simulated here exactly as
+ * docs/agents/google-connect.md specifies) brings Google's answer back, and the
+ * grant reaches gog through gog's OWN commands (named client "clawbox") and
+ * OpenClaw's `skills.entries.gog`, or Hermes' google-workspace files; a
+ * disconnect revokes it and puts everything back, leaving the owner's own
+ * client and accounts alone.
+ */
+
+const h = vi.hoisted(() => ({
+  denied: null as Response | null,
+  sameOrigin: vi.fn(() => true),
+  restart: vi.fn(async (): Promise<boolean | null> => null),
+  refreshSkills: vi.fn(),
+}));
+
+vi.mock("@/lib/route-auth", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/route-auth")>()),
+  requireSession: vi.fn(async () => h.denied),
+}));
+vi.mock("@/lib/same-origin", () => ({ isSameOriginRequest: h.sameOrigin }));
+vi.mock("@/lib/clawbox-mcp-registration", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/clawbox-mcp-registration")>()),
+  restartHermesGatewayIfRunning: h.restart,
+}));
+vi.mock("@/lib/openclaw-skill-info", () => ({ refreshSkillsCache: h.refreshSkills }));
+vi.mock("@/lib/gateway-start-guard", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/gateway-start-guard")>()),
+  holdWhileGatewayStarts: vi.fn(async () => false),
+}));
+
+const REPO = path.resolve(__dirname, "../../../..");
+const CAL_READ = "https://www.googleapis.com/auth/calendar.readonly";
+const CAL_EVENTS = "https://www.googleapis.com/auth/calendar.events";
+const DRIVE = "https://www.googleapis.com/auth/drive.file";
+const RELAY = "https://clawbox.com/oauth/google/callback";
+// Placeholders in the shape of a Google Web client; never a real one.
+const CLIENT_ID = "000000000000-test.apps.googleusercontent.com";
+const CLIENT_SECRET = "test-client-secret";
+const BOX = "http://192.168.1.50"; // public-hygiene: allow a LAN address is exactly what the relay allow-list must accept
+const restorePath = process.env.PATH ?? "";
+
+const CAN_RUN_SCRIPT =
+  process.platform !== "win32"
+  && spawnSync("bash", ["-c", "true"], { stdio: "ignore" }).status === 0
+  && spawnSync("python3", ["-c", "import yaml"], { stdio: "ignore" }).status === 0;
+const withScript = CAN_RUN_SCRIPT ? describe : describe.skip;
+
+// A stand-in for gog: logs each call (argv, stdin, the keyring password and the
+// environment's names it was given) and keeps its accounts and clients in a
+// JSON file beside HOME (the only paths gog's minimal environment carries), answering the
+// `--json` shapes gogcli v0.48.2 prints for the commands Connect Google runs.
+const FAKE_GOG = `#!/usr/bin/env node
+const fs = require("fs");
+const args = process.argv.slice(2);
+const stdin = (() => { try { return fs.readFileSync(0, "utf-8"); } catch { return ""; } })();
+fs.appendFileSync(process.env.HOME + "/gog-log.jsonl", JSON.stringify({ args, stdin, password: process.env.GOG_KEYRING_PASSWORD ?? null, env: Object.keys(process.env).sort() }) + "\\n");
+const file = process.env.HOME + "/gog-state.json";
+const failOn = fs.existsSync(process.env.HOME + "/gog-fail") ? fs.readFileSync(process.env.HOME + "/gog-fail", "utf-8").trim() : "";
+const st = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf-8")) : { backend: null, clients: [], accounts: [] };
+let client = "default";
+const rest = [];
+for (let i = 0; i < args.length; i++) {
+  if (args[i] === "--client") client = args[++i];
+  else if (!["--no-input", "--json", "--force"].includes(args[i])) rest.push(args[i]);
+}
+const out = (v) => { fs.writeFileSync(file, JSON.stringify(st)); process.stdout.write(JSON.stringify(v)); };
+const sub = rest.slice(0, 3).join(" ");
+if (failOn && sub.startsWith(failOn)) { process.stderr.write("boom\\n"); process.exit(1); }
+if (sub === "auth keyring") out({ keyring_backend: st.backend ?? "auto", source: st.backend ? "config" : "default" });
+else if (sub === "auth keyring file" || sub === "auth keyring auto") { st.backend = rest[2]; out({ written: true }); }
+else if (sub === "auth credentials -") { st.clients = st.clients.filter((c) => c !== client).concat(client); out({ saved: true, client }); }
+else if (sub === "auth credentials list") out({ clients: st.clients.map((c) => ({ client: c })) });
+else if (sub === "auth credentials remove") { st.clients = st.clients.filter((c) => c !== client); out({ removed: true }); }
+else if (rest[0] === "auth" && rest[1] === "import") {
+  const email = rest[rest.indexOf("--email") + 1].toLowerCase();
+  st.accounts = st.accounts.filter((a) => !(a.client === client && a.email === email)).concat({ email, client });
+  out({ imported: true, client, email });
+}
+else if (sub === "auth list") out({ accounts: st.accounts });
+else if (rest[0] === "auth" && rest[1] === "remove") {
+  st.accounts = st.accounts.filter((a) => !(a.client === client && a.email === rest[2].toLowerCase()));
+  out({ deleted: true });
+}
+else { process.stderr.write("unknown: " + rest.join(" ") + "\\n"); process.exit(2); }
+`;
+
+let root: string;
+let home: string;
+let hermesHome: string;
+let editionFile: string;
+let restoreEnv: () => void;
+let routeAuth: typeof import("@/lib/route-auth");
+let GET: (req: Request) => Promise<Response>;
+let START: (req: Request) => Promise<Response>;
+let CALLBACK: (req: Request) => Promise<Response>;
+let DISCONNECT: (req: Request) => Promise<Response>;
+let ensureGog: () => Promise<string>;
+
+const dataFile = (name: string) => path.join(root, "data", name);
+const statePath = () => dataFile("google-connect-state.json");
+const recordPath = () => dataFile("google-connect.json");
+const tokenPath = () => path.join(hermesHome, "google_token.json");
+const secretPath = () => path.join(hermesHome, "google_client_secret.json");
+const hermesConfigPath = () => path.join(hermesHome, "config.yaml");
+const openclawJson = () => path.join(home, ".openclaw", "openclaw.json");
+const gogLog = () => path.join(home, "gog-log.jsonl");
+const gogState = () => path.join(home, "gog-state.json");
+const gogBin = () => path.join(home, ".local", "bin", "gog");
+
+let editionWrites = 0;
+function setEdition(edition: string): void {
+  fs.writeFileSync(editionFile, `CLAWBOX_EDITION=${edition}\n`);
+  // The edition read is cached by mtime; give every write its own.
+  editionWrites += 1;
+  const t = new Date(Date.UTC(2026, 0, 1) + editionWrites * 1000);
+  fs.utimesSync(editionFile, t, t);
+}
+
+function gogCalls(): { args: string[]; stdin: string; password: string | null; env: string[] }[] {
+  if (!fs.existsSync(gogLog())) return [];
+  return fs.readFileSync(gogLog(), "utf-8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l));
+}
+
+function openclawConfig(): Record<string, unknown> & { env?: { vars?: Record<string, string> } } {
+  return JSON.parse(fs.readFileSync(openclawJson(), "utf-8"));
+}
+
+function gogEntry(): Record<string, unknown> | undefined {
+  return (openclawConfig().skills as { entries?: Record<string, Record<string, unknown>> } | undefined)?.entries?.gog;
+}
+
+function disabledSkills(): unknown {
+  const out = execFileSync(
+    "python3",
+    ["-c", "import json,sys,yaml; print(json.dumps(yaml.safe_load(open(sys.argv[1])) or {}))", hermesConfigPath()],
+    { encoding: "utf-8" },
+  );
+  return (JSON.parse(out).skills as Record<string, unknown> | undefined)?.disabled;
+}
+
+const mode = (file: string) => fs.statSync(file).mode & 0o777;
+
+/** Google, stood in for: the token exchange, the account's address, revoke. */
+const google = {
+  scope: `${CAL_READ} ${CAL_EVENTS} ${DRIVE}`,
+  email: "owner@example.com",
+  tokenBodies: [] as URLSearchParams[],
+  revoked: [] as string[],
+  aboutAuth: [] as string[],
+};
+
+function stubGoogle(): void {
+  vi.stubGlobal("fetch", vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+    const url = String(input);
+    if (url === "https://oauth2.googleapis.com/token") {
+      google.tokenBodies.push(new URLSearchParams(String(init?.body)));
+      return Response.json({
+        access_token: "test-access-token",
+        refresh_token: "test-refresh-token",
+        expires_in: 3599,
+        scope: google.scope,
+        token_type: "Bearer",
+      });
+    }
+    if (url.startsWith("https://www.googleapis.com/drive/v3/about")) {
+      google.aboutAuth.push(String(new Headers(init?.headers).get("authorization")));
+      return Response.json({ user: { emailAddress: google.email } });
+    }
+    if (url.startsWith("https://www.googleapis.com/calendar/v3/calendars/primary")) return Response.json({ id: google.email });
+    if (url === "https://oauth2.googleapis.com/revoke") {
+      google.revoked.push(new URLSearchParams(String(init?.body)).get("token") ?? "");
+      return new Response("", { status: 200 });
+    }
+    return new Response("not found", { status: 404 });
+  }));
+}
+
+function startReq(origin: string | null = BOX): Request {
+  return new Request(`${origin ?? BOX}/setup-api/google/connect/start`, {
+    method: "POST",
+    headers: { "content-type": "application/json", ...(origin ? { origin } : {}) },
+    body: "{}",
+  });
+}
+
+const getReq = () => new Request(`${BOX}/setup-api/google/connect`);
+const disconnectReq = () => new Request(`${BOX}/setup-api/google/connect/disconnect`, {
+  method: "POST", headers: { origin: BOX }, body: "{}",
+});
+
+async function started(origin = BOX): Promise<URL> {
+  const res = await START(startReq(origin));
+  expect(res.status).toBe(200);
+  return new URL((await res.json()).url);
+}
+
+/**
+ * What the clawbox.com relay does (docs/agents/google-connect.md): read the
+ * origin out of the state, keep Google's query byte for byte, fixed path.
+ */
+function throughRelay(consent: URL, googleQuery: Record<string, string>): Request {
+  const state = consent.searchParams.get("state") ?? "";
+  const [version, b64] = state.split(".");
+  expect(version).toBe("v1");
+  const origin = Buffer.from(b64, "base64url").toString("utf-8");
+  const query = new URLSearchParams({ ...googleQuery, state }).toString();
+  return new Request(`${origin}/setup-api/google/connect/callback?${query}`);
+}
+
+async function connect(): Promise<Response> {
+  const consent = await started();
+  return CALLBACK(throughRelay(consent, { code: "4/test-code", scope: google.scope }));
+}
+
+beforeAll(async () => {
+  restoreEnv = saveEnv(
+    "CLAWBOX_ROOT", "HOME", "PATH", "HERMES_HOME", "HERMES_CONFIG", "HERMES_BIN", "BUN_BIN", "CLAWBOX_OPENCLAW_HOME",
+    "CLAWBOX_EDITION", "CLAWBOX_EDITION_FILE", "CLAWBOX_GOOGLE_CLIENT_ID", "CLAWBOX_GOOGLE_CLIENT_SECRET",
+    "CLAWBOX_GOOGLE_REDIRECT_URI", "CLAWBOX_GOOGLE_API_ORIGIN",
+  );
+  root = fs.mkdtempSync(path.join(os.tmpdir(), "clawbox-google-connect-root-"));
+  home = fs.mkdtempSync(path.join(os.tmpdir(), "clawbox-google-connect-home-"));
+  hermesHome = path.join(home, ".hermes");
+  editionFile = path.join(home, "edition.env");
+  // What register-mcp.sh insists on before it writes: the MCP entry point, and
+  // the hermes/bun binaries it names (stand-ins that succeed).
+  fs.mkdirSync(path.join(root, "data"), { recursive: true });
+  fs.mkdirSync(path.join(root, "mcp"), { recursive: true });
+  fs.writeFileSync(path.join(root, "mcp", "clawbox-mcp.ts"), "// stand-in\n");
+  fs.symlinkSync(path.join(REPO, "scripts"), path.join(root, "scripts"));
+  for (const bin of ["fake-hermes", "fake-bun"]) {
+    fs.writeFileSync(path.join(home, bin), "#!/bin/sh\nexit 0\n");
+    fs.chmodSync(path.join(home, bin), 0o755);
+  }
+  process.env.CLAWBOX_ROOT = root;
+  process.env.HOME = home;
+  process.env.CLAWBOX_OPENCLAW_HOME = path.join(home, ".openclaw");
+  process.env.HERMES_HOME = hermesHome;
+  process.env.HERMES_CONFIG = hermesConfigPath();
+  process.env.HERMES_BIN = path.join(home, "fake-hermes");
+  process.env.BUN_BIN = path.join(home, "fake-bun");
+  process.env.CLAWBOX_EDITION_FILE = editionFile;
+  delete process.env.CLAWBOX_EDITION;
+  setEdition("openclaw");
+  vi.resetModules();
+  routeAuth = await import("@/lib/route-auth");
+  ({ GET } = await import("@/app/setup-api/google/connect/route"));
+  ({ POST: START } = await import("@/app/setup-api/google/connect/start/route"));
+  ({ GET: CALLBACK } = await import("@/app/setup-api/google/connect/callback/route"));
+  ({ POST: DISCONNECT } = await import("@/app/setup-api/google/connect/disconnect/route"));
+  ({ ensureGog } = await import("@/lib/google-connect"));
+});
+
+afterAll(() => {
+  restoreEnv();
+  fs.rmSync(root, { recursive: true, force: true });
+  fs.rmSync(home, { recursive: true, force: true });
+});
+
+beforeEach(() => {
+  vi.unstubAllGlobals();
+  stubGoogle();
+  google.scope = `${CAL_READ} ${CAL_EVENTS} ${DRIVE}`;
+  google.email = "owner@example.com";
+  google.tokenBodies = [];
+  google.revoked = [];
+  google.aboutAuth = [];
+  for (const f of fs.readdirSync(path.join(root, "data"))) fs.rmSync(dataFile(f), { force: true });
+  fs.rmSync(hermesHome, { recursive: true, force: true });
+  fs.mkdirSync(hermesHome, { recursive: true });
+  fs.writeFileSync(hermesConfigPath(), "model:\n  default: x\n");
+  fs.rmSync(path.join(home, ".openclaw"), { recursive: true, force: true });
+  fs.mkdirSync(path.join(home, ".openclaw"), { recursive: true });
+  // What a box's onboarding leaves: the gog skill switched off (no binary then).
+  fs.writeFileSync(openclawJson(), JSON.stringify({ skills: { entries: { gog: { enabled: false } } } }));
+  fs.mkdirSync(path.dirname(gogBin()), { recursive: true });
+  fs.writeFileSync(gogBin(), FAKE_GOG);
+  fs.chmodSync(gogBin(), 0o755);
+  fs.rmSync(gogLog(), { force: true });
+  fs.rmSync(gogState(), { force: true });
+  fs.rmSync(path.join(home, "gog-fail"), { force: true });
+  setEdition("openclaw");
+  process.env.CLAWBOX_GOOGLE_CLIENT_ID = CLIENT_ID;
+  process.env.CLAWBOX_GOOGLE_CLIENT_SECRET = CLIENT_SECRET;
+  delete process.env.CLAWBOX_GOOGLE_REDIRECT_URI;
+  delete process.env.CLAWBOX_GOOGLE_API_ORIGIN;
+  h.denied = null;
+  h.sameOrigin.mockReturnValue(true);
+  h.restart.mockReset();
+  h.restart.mockResolvedValue(null);
+  vi.mocked(routeAuth.requireSession).mockClear();
+});
+
+describe("before the box has ClawBox's Google client", () => {
+  it("reports it unconfigured (the card stays hidden) and refuses to start", async () => {
+    delete process.env.CLAWBOX_GOOGLE_CLIENT_ID;
+    const status = await (await GET(getReq())).json();
+    expect(status).toMatchObject({ configured: false, connected: false, pending: false });
+    const res = await START(startReq());
+    expect(res.status).toBe(404);
+    expect((await res.json()).code).toBe("not_configured");
+    expect(fs.existsSync(statePath())).toBe(false);
+  });
+});
+
+describe("who may use it", () => {
+  it("asks for the owner on every route and passes a refusal through", async () => {
+    h.denied = Response.json({ error: "Only the box owner can do this.", code: "owner_only" }, { status: 403 });
+    for (const res of [
+      await GET(getReq()),
+      await START(startReq()),
+      await CALLBACK(new Request(`${BOX}/setup-api/google/connect/callback?state=x&code=y`)),
+      await DISCONNECT(disconnectReq()),
+    ]) expect(res.status).toBe(403);
+    expect(vi.mocked(routeAuth.requireSession).mock.calls.every(([, opts]) => opts?.ownerOnly === true)).toBe(true);
+    expect(fs.existsSync(statePath())).toBe(false);
+  });
+
+  it("refuses a start or a disconnect from another site", async () => {
+    h.sameOrigin.mockReturnValue(false);
+    expect((await START(startReq())).status).toBe(403);
+    expect((await DISCONNECT(disconnectReq())).status).toBe(403);
+  });
+
+  it("starts only from an address the relay sends back to", async () => {
+    for (const origin of ["https://evil.example", "http://8.8.8.8", "http://acme.clawbox.tech", null]) {
+      const res = await START(startReq(origin));
+      expect(res.status, String(origin)).toBe(400);
+      expect((await res.json()).code).toBe("unsupported_address");
+    }
+    for (const origin of ["http://192.168.1.50", "http://10.0.0.7:3000", "http://clawbox.local", "https://acme.clawbox.tech", // public-hygiene: allow private addresses under test
+      "http://box.tail1234.ts.net", "http://localhost", "http://[fd00::5]"]) { // public-hygiene: allow private addresses under test
+      expect((await START(startReq(origin))).status, origin).toBe(200);
+    }
+  });
+});
+
+describe("start", () => {
+  it("asks Google for Calendar + drive.file only, with PKCE and a state the relay can read", async () => {
+    const consent = await started("https://acme.clawbox.tech");
+    expect(`${consent.origin}${consent.pathname}`).toBe("https://accounts.google.com/o/oauth2/v2/auth");
+    const q = consent.searchParams;
+    expect(q.get("client_id")).toBe(CLIENT_ID);
+    expect(q.get("redirect_uri")).toBe(RELAY);
+    expect(q.get("scope")?.split(" ")).toEqual([CAL_READ, CAL_EVENTS, DRIVE]);
+    expect(consent.href).not.toMatch(/gmail|mail\.google/i);
+    expect(q.get("code_challenge_method")).toBe("S256");
+    expect(q.get("access_type")).toBe("offline");
+    expect(q.get("client_secret")).toBeNull();
+    const [version, b64, nonce] = (q.get("state") ?? "").split(".");
+    expect(version).toBe("v1");
+    expect(Buffer.from(b64, "base64url").toString()).toBe("https://acme.clawbox.tech");
+    expect(nonce).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    // The verifier stays on the box, 0600, and matches the challenge.
+    const pending = JSON.parse(fs.readFileSync(statePath(), "utf-8"));
+    expect(mode(statePath())).toBe(0o600);
+    expect(crypto.createHash("sha256").update(pending.codeVerifier).digest("base64url")).toBe(q.get("code_challenge"));
+    expect((await (await GET(getReq())).json()).pending).toBe(true);
+  });
+});
+
+describe("OpenClaw: through the relay into gog", () => {
+  it("exchanges the code on the box and hands the grant to gog with gog's own commands", async () => {
+    const res = await connect();
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-type")).toMatch(/text\/html/);
+    expect(await res.text()).toContain('data-result="connected"');
+
+    // The box, not the relay, exchanged the code: with the secret and the verifier.
+    expect(google.tokenBodies).toHaveLength(1);
+    const body = google.tokenBodies[0];
+    expect(Object.fromEntries(body)).toMatchObject({
+      grant_type: "authorization_code", code: "4/test-code", client_id: CLIENT_ID, client_secret: CLIENT_SECRET, redirect_uri: RELAY,
+    });
+    expect(body.get("code_verifier")).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    expect(google.aboutAuth).toEqual(["Bearer test-access-token"]);
+    expect(fs.existsSync(statePath())).toBe(false);
+
+    const calls = gogCalls();
+    expect(calls.map((c) => c.args)).toEqual([
+      ["--no-input", "--json", "auth", "list"],
+      ["--no-input", "--json", "auth", "keyring"],
+      ["--no-input", "--json", "auth", "keyring", "file"],
+      ["--client", "clawbox", "--no-input", "--json", "auth", "credentials", "-"],
+      ["--client", "clawbox", "--no-input", "--force", "--json", "auth", "import", "--email", "owner@example.com",
+        "--refresh-token-stdin", "--services", "calendar,drive"],
+    ]);
+    expect(JSON.parse(calls[3].stdin)).toEqual({ web: { client_id: CLIENT_ID, client_secret: CLIENT_SECRET } });
+    expect(calls[4].stdin).toBe("test-refresh-token\n");
+    // One keyring password throughout, and the gateway (whose exec runs the
+    // agent's gog) gets the same one in its own environment: OpenClaw blocks it
+    // as a skills.entries.gog.env override.
+    expect(gogEntry()).toEqual({ enabled: true, env: { GOG_ACCOUNT: "owner@example.com" } });
+    const password = openclawConfig().env?.vars?.GOG_KEYRING_PASSWORD;
+    expect(password).toMatch(/^[A-Za-z0-9_-]{32}$/);
+    expect(new Set(calls.map((c) => c.password))).toEqual(new Set([password]));
+    // gog gets what it needs and none of the web server's own secrets.
+    expect(calls[0].env.filter((k) => !["PWD", "SHLVL", "_"].includes(k))).toEqual(["GOG_KEYRING_PASSWORD", "HOME", "LANG", "PATH"]);
+
+    expect(mode(recordPath())).toBe(0o600);
+    expect(fs.existsSync(tokenPath())).toBe(false);
+    expect(await (await GET(getReq())).json()).toMatchObject({
+      configured: true, connected: true, email: "owner@example.com", scopes: [CAL_READ, CAL_EVENTS, DRIVE], pending: false,
+    });
+    expect((await START(startReq())).status).toBe(409);
+  });
+
+  it("keeps a keyring password the owner already has, and records only the services granted", async () => {
+    const owners = {
+      env: { vars: { GOG_KEYRING_PASSWORD: "owners-password" } },
+      skills: { entries: { gog: { enabled: true, env: { GOG_ACCOUNT: "me@example.org" } } } },
+    };
+    fs.writeFileSync(openclawJson(), JSON.stringify(owners));
+    google.scope = CAL_READ;
+    google.email = "cal@example.com";
+    expect((await connect()).status).toBe(200);
+    const calls = gogCalls();
+    expect(calls.every((c) => c.password === "owners-password")).toBe(true);
+    expect(calls.at(-1)?.args.slice(-2)).toEqual(["--services", "calendar"]);
+    expect(openclawConfig()).toEqual(owners);
+    expect((await (await GET(getReq())).json()).scopes).toEqual([CAL_READ]);
+  });
+
+  it("uses the password the owner keeps in the gateway's ~/.openclaw/.env", async () => {
+    fs.writeFileSync(path.join(home, ".openclaw", ".env"), "OTHER=1\nexport GOG_KEYRING_PASSWORD='dotenv-password'\n");
+    expect((await connect()).status).toBe(200);
+    expect(gogCalls().every((c) => c.password === "dotenv-password")).toBe(true);
+    expect(openclawConfig().env).toBeUndefined();
+    await DISCONNECT(disconnectReq());
+    expect(openclawConfig()).toEqual({ skills: { entries: { gog: { enabled: false } } } });
+  });
+
+  it("disconnect revokes, removes ClawBox's account and client from gog, and puts the config back", async () => {
+    await connect();
+    fs.rmSync(gogLog());
+    const res = await DISCONNECT(disconnectReq());
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ connected: false, email: null, revoked: true });
+    expect(google.revoked).toEqual(["test-refresh-token"]);
+    const removals = gogCalls().map((c) => c.args).filter((a) => a.includes("remove"));
+    expect(removals).toEqual([
+      ["--client", "clawbox", "--no-input", "--force", "--json", "auth", "remove", "owner@example.com"],
+      ["--client", "clawbox", "--no-input", "--force", "--json", "auth", "credentials", "remove"],
+    ]);
+    // The file keyring this connect chose goes back to gog's default once the keyring is empty.
+    expect(gogCalls().at(-1)?.args).toEqual(["--no-input", "--json", "auth", "keyring", "auto"]);
+    expect(JSON.parse(fs.readFileSync(gogState(), "utf-8"))).toMatchObject({ backend: "auto", clients: [], accounts: [] });
+    expect(openclawConfig()).toEqual({ skills: { entries: { gog: { enabled: false } } } });
+    expect(fs.existsSync(recordPath())).toBe(false);
+    // And a second connect sets it up again.
+    expect((await connect()).status).toBe(200);
+    expect(JSON.parse(fs.readFileSync(gogState(), "utf-8")).backend).toBe("file");
+  });
+
+  it("keeps everything when Google cannot be reached to revoke, so a retry still can", async () => {
+    await connect();
+    const fetchMock = vi.mocked(globalThis.fetch);
+    const real = fetchMock.getMockImplementation();
+    fetchMock.mockImplementation(async (input, init) => (String(input).endsWith("/revoke")
+      ? new Response("busy", { status: 503 })
+      : real!(input, init)));
+    const res = await DISCONNECT(disconnectReq());
+    expect(res.status).toBe(502);
+    expect(await res.json()).toMatchObject({ code: "revoke_failed", connected: true });
+    expect(fs.existsSync(recordPath())).toBe(true);
+    expect(JSON.parse(fs.readFileSync(gogState(), "utf-8")).accounts).toHaveLength(1);
+    // Google says the token is already gone: that is a disconnect.
+    fetchMock.mockImplementation(async (input, init) => (String(input).endsWith("/revoke")
+      ? Response.json({ error: "invalid_token" }, { status: 400 })
+      : real!(input, init)));
+    const retry = await DISCONNECT(disconnectReq());
+    expect(retry.status).toBe(200);
+    expect(await retry.json()).toMatchObject({ connected: false, revoked: false });
+    expect(fs.existsSync(recordPath())).toBe(false);
+  });
+
+  it("refuses an account the owner already set up in gog with their own client", async () => {
+    fs.writeFileSync(gogState(), JSON.stringify({
+      backend: "file", clients: ["default"], accounts: [{ email: "owner@example.com", client: "default" }],
+    }));
+    const res = await connect();
+    expect(res.status).toBe(409);
+    expect(await res.text()).toContain('data-result="own_account"');
+    expect(google.revoked).toEqual(["test-refresh-token"]);
+    expect(JSON.parse(fs.readFileSync(gogState(), "utf-8"))).toEqual({
+      backend: "file", clients: ["default"], accounts: [{ email: "owner@example.com", client: "default" }],
+    });
+    expect(openclawConfig()).toEqual({ skills: { entries: { gog: { enabled: false } } } });
+    expect(fs.existsSync(recordPath())).toBe(false);
+  });
+
+  it("never sends the client secret to a stand-in that is not on loopback", async () => {
+    process.env.CLAWBOX_GOOGLE_API_ORIGIN = "https://evil.example";
+    expect((await connect()).status).toBe(200);
+    expect(google.tokenBodies).toHaveLength(1);
+  });
+
+  it("leaves the owner's own gog client and accounts alone, with the password and switch they need", async () => {
+    fs.writeFileSync(gogState(), JSON.stringify({
+      backend: "file", clients: ["default"], accounts: [{ email: "me@example.org", client: "default" }],
+    }));
+    const owners = { env: { vars: { GOG_KEYRING_PASSWORD: "pw" } }, skills: { entries: { gog: { enabled: true } } } };
+    fs.writeFileSync(openclawJson(), JSON.stringify(owners));
+    await connect();
+    expect(gogCalls().map((c) => c.args.join(" "))).not.toContain("--no-input --json auth keyring file");
+    await DISCONNECT(disconnectReq());
+    expect(JSON.parse(fs.readFileSync(gogState(), "utf-8"))).toMatchObject({
+      clients: ["default"], accounts: [{ email: "me@example.org", client: "default" }],
+    });
+    expect(openclawConfig()).toEqual(owners);
+  });
+
+  it("undoes a connect gog could not finish, and revokes the grant", async () => {
+    fs.writeFileSync(path.join(home, "gog-fail"), "auth import");
+    const res = await connect();
+    expect(res.status).toBe(500);
+    expect(await res.text()).toContain('data-result="store_failed"');
+    expect(google.revoked).toEqual(["test-refresh-token"]);
+    expect(JSON.parse(fs.readFileSync(gogState(), "utf-8")).clients).toEqual([]);
+    expect(openclawConfig()).toEqual({ skills: { entries: { gog: { enabled: false } } } });
+    expect(fs.existsSync(recordPath())).toBe(false);
+  });
+});
+
+describe("callback refusals", () => {
+  it("refuses an answer for another sign-in and keeps the pending one", async () => {
+    const consent = await started();
+    const forged = new URL(consent);
+    forged.searchParams.set("state", `v1.${Buffer.from(BOX).toString("base64url")}.${"A".repeat(43)}`);
+    const res = await CALLBACK(throughRelay(forged, { code: "4/other" }));
+    expect(res.status).toBe(403);
+    expect(google.tokenBodies).toHaveLength(0);
+    expect(fs.existsSync(statePath())).toBe(true);
+    expect(gogCalls()).toEqual([]);
+  });
+
+  it("refuses an expired sign-in", async () => {
+    const consent = await started();
+    const pending = JSON.parse(fs.readFileSync(statePath(), "utf-8"));
+    fs.writeFileSync(statePath(), JSON.stringify({ ...pending, createdAt: Date.now() - 11 * 60 * 1000 }));
+    expect((await CALLBACK(throughRelay(consent, { code: "4/late" }))).status).toBe(400);
+    expect(google.tokenBodies).toHaveLength(0);
+  });
+
+  it("takes a refusal on Google's page as nothing connected", async () => {
+    const consent = await started();
+    const res = await CALLBACK(throughRelay(consent, { error: "access_denied" }));
+    expect(res.status).toBe(400);
+    expect(await res.text()).toContain('data-result="denied"');
+    expect(fs.existsSync(statePath())).toBe(false);
+  });
+
+  it("revokes a grant that allowed none of the scopes", async () => {
+    google.scope = "openid";
+    const res = await connect();
+    expect(res.status).toBe(400);
+    expect(google.revoked).toEqual(["test-refresh-token"]);
+    expect(fs.existsSync(recordPath())).toBe(false);
+    expect(gogCalls()).toEqual([]);
+  });
+});
+
+describe("gog itself", () => {
+  it("fetches only the pinned gogcli release, and refuses one that does not match its digest", async () => {
+    fs.rmSync(gogBin());
+    process.env.PATH = "/nonexistent";
+    const fetched: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (input: string | URL) => {
+      fetched.push(String(input));
+      return new Response(new Uint8Array([1, 2, 3]));
+    }));
+    try {
+      await expect(ensureGog()).rejects.toThrow(/pinned sha256/);
+    } finally {
+      process.env.PATH = restorePath;
+    }
+    expect(fetched).toHaveLength(1);
+    expect(fetched[0]).toMatch(/^https:\/\/github\.com\/openclaw\/gogcli\/releases\/download\/v0\.48\.2\/gogcli_0\.48\.2_linux_(amd64|arm64)\.tar\.gz$/);
+    expect(fs.existsSync(gogBin())).toBe(false);
+  });
+});
+
+
+withScript("Hermes: google-workspace's files, through the real register-mcp.sh", () => {
+  beforeEach(() => setEdition("hermes"));
+
+  it("writes the skill's two files, releases the skill, and a disconnect puts it all back", async () => {
+    expect((await connect()).status).toBe(200);
+    const token = JSON.parse(fs.readFileSync(tokenPath(), "utf-8"));
+    expect(token).toMatchObject({
+      token: "test-access-token", refresh_token: "test-refresh-token", token_uri: "https://oauth2.googleapis.com/token",
+      client_id: CLIENT_ID, client_secret: CLIENT_SECRET, scopes: [CAL_READ, CAL_EVENTS, DRIVE],
+    });
+    expect(mode(tokenPath())).toBe(0o600);
+    expect(JSON.parse(fs.readFileSync(secretPath(), "utf-8")).web).toMatchObject({ client_id: CLIENT_ID, redirect_uris: [RELAY] });
+    expect(disabledSkills()).not.toContain("google-workspace");
+    expect(gogCalls()).toEqual([]);
+
+    expect((await DISCONNECT(disconnectReq())).status).toBe(200);
+    expect(fs.existsSync(tokenPath())).toBe(false);
+    expect(fs.existsSync(secretPath())).toBe(false);
+    expect(disabledSkills()).toContain("google-workspace");
+  });
+
+  it("refuses at the callback a sign-in the owner set up by hand after the start", async () => {
+    const consent = await started();
+    const own = { refresh_token: "owners", client_id: "111-own.apps.googleusercontent.com" };
+    fs.writeFileSync(tokenPath(), JSON.stringify(own));
+    const res = await CALLBACK(throughRelay(consent, { code: "4/test-code", scope: google.scope }));
+    expect(res.status).toBe(409);
+    expect(google.revoked).toEqual(["test-refresh-token"]);
+    expect(JSON.parse(fs.readFileSync(tokenPath(), "utf-8"))).toEqual(own);
+  });
+
+  it("leaves a sign-in the owner made with their own client alone", async () => {
+    const own = { refresh_token: "owners", client_id: "111-own.apps.googleusercontent.com" };
+    fs.writeFileSync(tokenPath(), JSON.stringify(own));
+    expect((await (await GET(getReq())).json()).ownClient).toBe(true);
+    const res = await START(startReq());
+    expect(res.status).toBe(409);
+    expect((await res.json()).code).toBe("own_client");
+    expect(JSON.parse(fs.readFileSync(tokenPath(), "utf-8"))).toEqual(own);
+  });
+});

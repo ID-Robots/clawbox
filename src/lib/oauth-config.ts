@@ -36,6 +36,86 @@ export const isGoogleConfigured = !!(GOOGLE_CLIENT_ID && GOOGLE_CLIENT_SECRET);
 const GOOGLE_SCOPES =
   "https://www.googleapis.com/auth/cloud-platform https://www.googleapis.com/auth/userinfo.email https://www.googleapis.com/auth/userinfo.profile";
 
+// ── ClawBox's own Google client ("Connect Google": Calendar + Drive) ──
+// A SEPARATE client from the Gemini CLI one above: other scopes, its own consent
+// screen and its own Google verification. It is not an AI-model provider, so it
+// stays out of OAUTH_PROVIDERS below — the ai-models oauth routes cannot reach
+// it. The client id and secret come from the box's .env (the file install.sh and
+// the portal provision), never from this repo, and are read at call time.
+// docs/agents/google-connect.md has the whole flow and the relay contract.
+
+/** The only scopes "Connect Google" asks for. No Gmail scope, anywhere. */
+export const GOOGLE_CONNECT_SCOPES = [
+  "https://www.googleapis.com/auth/calendar.readonly",
+  "https://www.googleapis.com/auth/calendar.events",
+  "https://www.googleapis.com/auth/drive.file",
+] as const;
+
+/**
+ * Where Google sends the browser after consent: the clawbox.com relay, which
+ * bounces it back to the box the sign-in started on. A box is reached on a LAN
+ * address or its tunnel, neither of which a Google client can list.
+ */
+export const GOOGLE_CONNECT_DEFAULT_RELAY = "https://clawbox.com/oauth/google/callback";
+
+type Env = Record<string, string | undefined>;
+
+export interface GoogleConnectOAuthConfig extends OAuthAuthorizeConfig {
+  clientSecret: string;
+  /** Google's revoke endpoint. */
+  revokeEndpoint: string;
+  /** The origin of the Google APIs the account's email is read from. */
+  apiOrigin: string;
+}
+
+/** A loopback http(s) origin, or null: the client secret never goes to another host. */
+function loopbackOrigin(raw: string | undefined): string | null {
+  if (!raw?.trim()) return null;
+  try {
+    const url = new URL(raw.trim());
+    const loopback = url.hostname === "127.0.0.1" || url.hostname === "localhost" || url.hostname === "[::1]";
+    return loopback && (url.protocol === "http:" || url.protocol === "https:") ? url.origin : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * ClawBox's Google client, or null while the box has none provisioned.
+ * CLAWBOX_GOOGLE_API_ORIGIN replaces every Google host (token, revoke, the
+ * APIs) — for an on-device test against a loopback stand-in only.
+ */
+export function googleConnectOAuth(env: Env = process.env): GoogleConnectOAuthConfig | null {
+  const clientId = env.CLAWBOX_GOOGLE_CLIENT_ID?.trim() ?? "";
+  const clientSecret = env.CLAWBOX_GOOGLE_CLIENT_SECRET?.trim() ?? "";
+  if (!clientId || !clientSecret) return null;
+  let redirectUri = GOOGLE_CONNECT_DEFAULT_RELAY;
+  const relay = env.CLAWBOX_GOOGLE_REDIRECT_URI?.trim();
+  if (relay) {
+    try {
+      if (new URL(relay).protocol === "https:") redirectUri = relay;
+    } catch {
+      // Not a URL: the default relay rather than an address Google refuses.
+    }
+  }
+  const stub = loopbackOrigin(env.CLAWBOX_GOOGLE_API_ORIGIN);
+  return {
+    clientId,
+    clientSecret,
+    redirectUri,
+    tokenEndpoint: stub ? `${stub}/token` : "https://oauth2.googleapis.com/token",
+    revokeEndpoint: stub ? `${stub}/revoke` : "https://oauth2.googleapis.com/revoke",
+    apiOrigin: stub || "https://www.googleapis.com",
+    scopes: GOOGLE_CONNECT_SCOPES.join(" "),
+    authorizeUrl: "https://accounts.google.com/o/oauth2/v2/auth",
+    extraParams: {
+      // A refresh token every time: the agent's tools refresh on their own.
+      access_type: "offline",
+      prompt: "consent",
+    },
+  };
+}
+
 export const OAUTH_PROVIDERS: Record<string, OAuthAuthorizeConfig> = {
   anthropic: {
     clientId: "9d1c250a-e61b-44d9-88ed-5944d1962f5e",

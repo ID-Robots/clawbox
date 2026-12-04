@@ -3170,6 +3170,101 @@ export async function setSkillEnabled(skillId: string, enabled: boolean): Promis
   await writeConfig(config);
 }
 
+/** What "Connect Google" changed in openclaw.json, so a disconnect can put it back. */
+export interface GogSkillChange {
+  /** `skills.entries.gog.enabled` before the connect: true, false, or null when absent. */
+  enabledBefore: boolean | null;
+  /** The connect added `env.vars.GOG_KEYRING_PASSWORD` (the box had no keyring password). */
+  addedPassword: boolean;
+  /** The connect added `skills.entries.gog.env.GOG_ACCOUNT` (none was set). */
+  addedAccount: boolean;
+}
+
+const GOG_SKILL = "gog";
+
+/**
+ * The password gog's file keyring opens with in the gateway's runs, or null:
+ * the config's `env.vars` (where "Connect Google" puts it), else the gateway's
+ * global dotenv `~/.openclaw/.env` (where gog's SKILL.md sends an owner).
+ */
+export async function readGogKeyringPassword(): Promise<string | null> {
+  const env = asBag(await readConfigStrict()).env;
+  const vars = isPlainObject(env) ? env.vars : undefined;
+  const fromConfig = isPlainObject(vars) ? vars.GOG_KEYRING_PASSWORD : undefined;
+  if (typeof fromConfig === "string" && fromConfig) return fromConfig;
+  let dotenv = "";
+  try {
+    dotenv = await fs.readFile(path.join(OPENCLAW_HOME, ".env"), "utf-8");
+  } catch {
+    return null;
+  }
+  for (const line of dotenv.split("\n")) {
+    const m = /^\s*(?:export\s+)?GOG_KEYRING_PASSWORD\s*=\s*(.*?)\s*$/.exec(line);
+    const value = m?.[1].replace(/^(['"])(.*)\1$/, "$2");
+    if (value) return value;
+  }
+  return null;
+}
+
+/**
+ * Turn on OpenClaw's bundled gog skill for the account "Connect Google" stored
+ * in gog's keyring. The keyring is gog's file backend, which opens only with
+ * GOG_KEYRING_PASSWORD in the process that runs gog — the agent's exec, a child
+ * of the gateway. OpenClaw refuses that name as a `skills.entries.gog.env`
+ * override (a secret the skill does not declare), so a NEW password goes to the
+ * config's `env.vars`, the gateway's own environment (a change there restarts
+ * the gateway); `addPassword` is null when the box already has one. GOG_ACCOUNT
+ * goes to the skill's env, only when the owner has not picked an account.
+ */
+export async function connectGogSkill(opts: { account: string; addPassword: string | null }): Promise<GogSkillChange> {
+  const config = await readConfigStrict();
+  const bag = asBag(config);
+  const entry = ensurePlainObject(ensurePlainObject(ensurePlainObject(bag, "skills"), "entries"), GOG_SKILL);
+  const skillEnv = ensurePlainObject(entry, "env");
+  const change: GogSkillChange = {
+    enabledBefore: typeof entry.enabled === "boolean" ? entry.enabled : null,
+    addedPassword: opts.addPassword !== null,
+    addedAccount: !(typeof skillEnv.GOG_ACCOUNT === "string" && skillEnv.GOG_ACCOUNT),
+  };
+  if (change.addedAccount) skillEnv.GOG_ACCOUNT = opts.account;
+  if (opts.addPassword !== null) ensurePlainObject(ensurePlainObject(bag, "env"), "vars").GOG_KEYRING_PASSWORD = opts.addPassword;
+  entry.enabled = true;
+  await writeConfig(config);
+  return change;
+}
+
+/**
+ * Undo {@link connectGogSkill}: drop what the connect added, and put `enabled`
+ * back. While other accounts remain in gog's keyring the password and the
+ * switch stay, because those accounts need both.
+ */
+export async function disconnectGogSkill(
+  change: GogSkillChange,
+  opts: { account: string; othersRemain: boolean },
+): Promise<void> {
+  const config = await readConfigStrict();
+  const bag = asBag(config);
+  const skills = bag.skills;
+  const entries = isPlainObject(skills) ? skills.entries : undefined;
+  const entry = isPlainObject(entries) ? entries[GOG_SKILL] : undefined;
+  if (isPlainObject(entry)) {
+    const skillEnv = isPlainObject(entry.env) ? entry.env : null;
+    if (skillEnv && change.addedAccount && skillEnv.GOG_ACCOUNT === opts.account) delete skillEnv.GOG_ACCOUNT;
+    if (skillEnv && Object.keys(skillEnv).length === 0) delete entry.env;
+    if (!opts.othersRemain) {
+      if (change.enabledBefore === null) delete entry.enabled;
+      else entry.enabled = change.enabledBefore;
+    }
+  }
+  const env = bag.env;
+  if (!opts.othersRemain && change.addedPassword && isPlainObject(env) && isPlainObject(env.vars)) {
+    delete env.vars.GOG_KEYRING_PASSWORD;
+    if (Object.keys(env.vars).length === 0) delete env.vars;
+    if (Object.keys(env).length === 0) delete bag.env;
+  }
+  await writeConfig(config);
+}
+
 /**
  * Drop `skills.entries.<id>` when an app is uninstalled, so a later install
  * under the same id does not inherit a stale `enabled: false`. Answers whether

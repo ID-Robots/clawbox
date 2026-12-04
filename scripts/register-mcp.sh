@@ -403,6 +403,12 @@ export CLAWBOX_DEVICE_STORE="$PROJECT_DIR/data/config.json"
 # The protected-path table (TASK-605). The same file the OpenClaw hook plugin
 # reads; see the block that renders approvals.deny from it below.
 export CLAWBOX_PROTECTED_PATHS="$PROJECT_DIR/config/protected-paths.json"
+# "Connect Google" (TASK-1731, src/lib/google-connect.ts): its record of a
+# connect, and the token file it leaves for the google-workspace skill, under
+# HERMES_HOME for the same reason the plugin directory above is. See the
+# distractor block below.
+export CLAWBOX_GOOGLE_CONNECT_RECORD="$PROJECT_DIR/data/google-connect.json"
+export CLAWBOX_GOOGLE_TOKEN_FILE="${HERMES_HOME:-$HOME_DIR/.hermes}/google_token.json"
 
 python3 - <<'PY'
 import ast, json, os, sys, tempfile
@@ -565,6 +571,37 @@ else:
 # a connector CLI that is not provisioned on this image, outbidding the
 # device's own email tools.
 DISTRACTOR_SKILLS = ["himalaya", "email-inbox-triage", "google-workspace"]
+GOOGLE_SKILL = "google-workspace"
+
+
+def google_connected():
+    """Did the owner connect Google through Settings' "Connect Google"?
+
+    Only then is google-workspace no distractor: its token file is there, with
+    the refresh token google-auth refuses to load without, AND the connect's
+    record says the Hermes half was done. A token the owner made with their own
+    client leaves the skill as it was; an empty, torn or half-written file is
+    not a connected account (enabling the skill on one sends the agent back into
+    the setup nobody can finish, the incident that disabled it).
+    """
+    def load(env_key):
+        try:
+            with open(os.environ.get(env_key) or "", encoding="utf-8") as fh:
+                value = json.load(fh)
+        except Exception:
+            return None
+        return value if isinstance(value, dict) else None
+
+    record = load("CLAWBOX_GOOGLE_CONNECT_RECORD")
+    token = load("CLAWBOX_GOOGLE_TOKEN_FILE")
+    if not record or not isinstance(record.get("hermes"), dict) or not token:
+        return False
+    refresh = token.get("refresh_token")
+    return isinstance(refresh, str) and refresh.strip() != "" and token.get("client_id") == record.get("clientId")
+
+
+google_is_connected = google_connected()
+distractors = [n for n in DISTRACTOR_SKILLS if not (google_is_connected and n == GOOGLE_SKILL)]
 skills_cfg = cfg.get("skills")
 if skills_cfg is None:
     skills_cfg = {}
@@ -596,12 +633,20 @@ if isinstance(skills_cfg, dict):
         names = None
         print("[register-mcp] WARNING: skills.disabled is not a list or a string; "
               "leaving the bundled email skills enabled.", file=sys.stderr)
-    missing = [] if names is None else [n for n in DISTRACTOR_SKILLS if n not in names]
-    if missing:
-        skills_cfg["disabled"] = names + missing
+    missing = [] if names is None else [n for n in distractors if n not in names]
+    # Once connected, the entry an earlier run of this script wrote comes back
+    # out, or the box that just connected Google keeps the skill hidden for
+    # good: connecting through the button is the owner asking for it, so this
+    # is the one name the append-only rule gives up. A disconnect puts it back.
+    released = [] if names is None or not google_is_connected else [n for n in names if n == GOOGLE_SKILL]
+    if missing or released:
+        skills_cfg["disabled"] = [n for n in names if n not in released] + missing
         changed = True
+    if missing:
         print("[register-mcp] disabled bundled email skills: " + ", ".join(missing)
               + " — mailbox requests go through the ClawBox email_* tools")
+    if released:
+        print("[register-mcp] Google is connected; re-enabled the " + GOOGLE_SKILL + " skill")
 else:
     print("[register-mcp] WARNING: skills is not a mapping; "
           "leaving the bundled email skills enabled.", file=sys.stderr)
