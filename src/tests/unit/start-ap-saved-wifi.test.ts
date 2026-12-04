@@ -627,7 +627,8 @@ describe("start-ap.sh uses the sticker credentials only on a provisioned box (TA
     expect(r.calls.some((a) => a.includes(psk))).toBe(false);
     expect(r.calls.some((a) => has(a, "remove", "802-11-wireless-security"))).toBe(true);
     expect(r.calls.some((a) => a.includes("802-11-wireless-security.proto"))).toBe(false);
-    expect(readFileSync(path.join(root, "data", "ap-runtime.env"), "utf-8")).toContain('AP_SECURITY="open"');
+    // The runtime file is written exactly as on a box before TASK-1572.
+    expect(readFileSync(path.join(root, "data", "ap-runtime.env"), "utf-8")).not.toMatch(/AP_SECURITY|AP_SSID/);
     expectSafeCalls(r);
   });
 });

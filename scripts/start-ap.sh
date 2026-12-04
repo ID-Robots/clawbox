@@ -824,7 +824,14 @@ mkdir -p "$(dirname "$RUNTIME_FILE")"
 cat > "$RUNTIME_FILE" <<RUNTIME_EOF
 AP_IP="$AP_IP"
 AP_SUBNET="$AP_SUBNET"
+RUNTIME_EOF
+# A provisioned box also records which passphrase protects its AP and the SSID
+# it broadcasts (Settings' hotspot card reads them); every other box writes
+# this file exactly as before.
+if [ "$provisioned" = true ]; then
+  cat >> "$RUNTIME_FILE" <<RUNTIME_EOF
 AP_SECURITY="$AP_SECURITY"
 AP_SSID="$SSID"
 RUNTIME_EOF
+fi
 chmod 644 "$RUNTIME_FILE"

@@ -270,7 +270,7 @@ describe("/setup-api/system/hotspot", () => {
       const body = await (await hotspotGet()).json();
 
       expect(body.ssid).toBe("MyHotspot");
-      expect(body.deviceCredentials).toBe(false);
+      expect(body).not.toHaveProperty("deviceCredentials");
     });
 
     it("keeps the legacy open hotspot on a box without device credentials", async () => {
@@ -280,7 +280,7 @@ describe("/setup-api/system/hotspot", () => {
 
       expect(body.ssid).toBe("ClawBox-Setup");
       expect(body.hasPassword).toBe(false);
-      expect(body.deviceCredentials).toBe(false);
+      expect(body).not.toHaveProperty("deviceCredentials");
     });
   });
 

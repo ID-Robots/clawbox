@@ -102,7 +102,9 @@ export async function GET() {
     if (wifiRow) blockedBy = wifiRow[0];
   }
 
-  const body = { ssid, hasPassword, deviceCredentials, enabled, active, blockedBy };
+  // deviceCredentials only on a provisioned box's sticker hotspot: every other
+  // box answers exactly as before.
+  const body = { ssid, hasPassword, enabled, active, blockedBy, ...(deviceCredentials ? { deviceCredentials } : {}) };
   if (generation === saveGeneration) getCache = { body, at: Date.now() };
   return NextResponse.json(body);
 }
