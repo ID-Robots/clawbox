@@ -384,7 +384,7 @@ interface Run {
   lines: string[];
 }
 
-function runStartAp(extraEnv: NodeJS.ProcessEnv = {}): Run {
+function runStartAp(extraEnv: Record<string, string> = {}): Run {
   const env: NodeJS.ProcessEnv = { ...process.env };
   for (const k of ["SKIP_PRESCAN", "HOTSPOT_SSID", "HOTSPOT_PASSWORD", "HOTSPOT_DISABLED", "CLIENT_UP_WAIT"]) delete env[k];
   const res = spawnSync("bash", [START_AP], {
