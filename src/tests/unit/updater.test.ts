@@ -5318,7 +5318,8 @@ describe("updater", () => {
       expect(commands().some((call) => call.includes(STOP))).toBe(false);
 
       expect(updater.releaseBusyWait()).toBe(true);
-      await vi.waitFor(() => expect(updater.getUpdateState().phase).toBe("completed"));
+      // The wait answers it within its one-second slice.
+      await vi.waitFor(() => expect(updater.getUpdateState().phase).toBe("completed"), { timeout: 5_000 });
       expect(commands().some((call) => call.includes(STOP))).toBe(true);
       // The owner's choice, not a timeout: no drain, no card.
       expect(mockGatewayCall).not.toHaveBeenCalled();
@@ -5444,6 +5445,100 @@ describe("updater", () => {
       expect(updater.getUpdateState().steps.find((s) => s.id === "openclaw_install")?.status).toBe("completed");
       expect(mockGatewayCall).not.toHaveBeenCalled();
       expect(mockActiveAgentWork).not.toHaveBeenCalled();
+    });
+
+    describe("\"Update anyway\" across the restart: the continuation of the same run", () => {
+      // data/config.json: the first half writes it, the restarted server reads it.
+      let store: Map<string, unknown>;
+      const expiredCard = () => (updater.getUpdateState().warnings ?? []).some((w) => w.code === updater.UPDATE_BUSY_WAIT_EXPIRED);
+
+      beforeEach(() => {
+        store = new Map();
+        const write = (key: string, value: unknown) => (value === undefined ? store.delete(key) : store.set(key, value));
+        mockGet.mockImplementation(async (key: string) => store.get(key));
+        mockSet.mockImplementation(async (key: string, value: unknown) => { write(key, value); });
+        mockSetMany.mockImplementation(async (entries: Record<string, unknown>) => {
+          for (const [key, value] of Object.entries(entries)) write(key, value);
+        });
+        // The dispatch never returns: the unit it queued replaces this server.
+        setupExecFileMock({
+          "-u clawbox-root-update@openclaw_install_fast.service": FAST_PATH,
+          ping: { stdout: "", stderr: "" },
+          systemctl: { stdout: "", stderr: "" },
+        });
+        mockActiveAgentWork.mockResolvedValue(busy(0, 1));
+      });
+      afterEach(() => {
+        updater.resetUpdateState();
+      });
+
+      /** The first half has dispatched its rebuild; the server comes back on `buildId` and resumes. */
+      const continueOnNewBuild = async (recorded: string, buildId: string) => {
+        await vi.waitFor(() => expect(store.get("update_needs_continuation")).toBe(recorded));
+        // A wait from here on runs out at once, and leaves its card.
+        process.env.CLAWBOX_UPDATE_BUSY_WAIT_MS = "0";
+        mockRebuiltBox(buildId);
+        updater.resetUpdateState();
+        mockActiveAgentWork.mockClear();
+        expect(await updater.checkContinuation()).toBe(true);
+        await vi.waitFor(() => expect(updater.getUpdateState().phase).toBe("completed"));
+      };
+
+      it("keeps the owner's mid-wait \"Update anyway\": post_update after the restart does not wait again", async () => {
+        expect(updater.startUpdate().started).toBe(true);
+        await vi.waitFor(() => expect(updater.getUpdateState().busyWait).toMatchObject({ phase: "waiting", active: 1 }));
+        expect(updater.getUpdateState().steps.find((s) => s.id === "restart")?.status).toBe("running");
+        expect(updater.releaseBusyWait()).toBe(true);
+        // The wait answers it within its one-second slice.
+        await vi.waitFor(() => expect(store.get("update_ignore_busy")).toBe(true), { timeout: 5_000 });
+
+        await continueOnNewBuild("rebuilt-build-id", "next-build-id");
+        expect(updater.getUpdateState().steps.find((s) => s.id === "post_update")?.status).toBe("completed");
+        expect(mockActiveAgentWork).not.toHaveBeenCalled();
+        expect(expiredCard()).toBe(false);
+        // Gone with the flag.
+        expect(store.has("update_ignore_busy")).toBe(false);
+        expect(store.has("update_needs_continuation")).toBe(false);
+      });
+
+      it("keeps an \"Update anyway\" that comes after the rebuild's flag was written", async () => {
+        process.env.CLAWBOX_UPDATE_BUSY_WAIT_MS = "0";
+        expect(updater.startUpdate().started).toBe(true);
+        await vi.waitFor(() => expect(store.get("update_needs_continuation")).toBe("rebuilt-build-id"));
+        expect(store.has("update_ignore_busy")).toBe(false);
+        expect(updater.releaseBusyWait()).toBe(true);
+        await vi.waitFor(() => expect(store.get("update_ignore_busy")).toBe(true));
+
+        await continueOnNewBuild("rebuilt-build-id", "next-build-id");
+        expect(mockActiveAgentWork).not.toHaveBeenCalled();
+      });
+
+      it("keeps a run without \"Update anyway\" waiting after the restart", async () => {
+        process.env.CLAWBOX_UPDATE_BUSY_WAIT_MS = "0";
+        expect(updater.startUpdate().started).toBe(true);
+        await vi.waitFor(() => expect(store.get("update_needs_continuation")).toBe("rebuilt-build-id"));
+        expect(store.has("update_ignore_busy")).toBe(false);
+
+        await continueOnNewBuild("rebuilt-build-id", "next-build-id");
+        expect(mockActiveAgentWork).toHaveBeenCalled();
+        expect(expiredCard()).toBe(true);
+      });
+
+      it("does not hand an earlier run's \"Update anyway\" to the next update", async () => {
+        expect(updater.startUpdate({ ignoreBusy: true }).started).toBe(true);
+        await continueOnNewBuild("rebuilt-build-id", "build-2");
+        expect(mockActiveAgentWork).not.toHaveBeenCalled();
+        expect(store.has("update_ignore_busy")).toBe(false);
+
+        // The next update, a plain one: both halves wait again.
+        expect(updater.startUpdate().started).toBe(true);
+        await vi.waitFor(() => expect(store.get("update_needs_continuation")).toBe("build-2"));
+        expect(mockActiveAgentWork).toHaveBeenCalled();
+        expect(store.has("update_ignore_busy")).toBe(false);
+        await continueOnNewBuild("build-2", "build-3");
+        expect(mockActiveAgentWork).toHaveBeenCalled();
+        expect(expiredCard()).toBe(true);
+      });
     });
   });
 

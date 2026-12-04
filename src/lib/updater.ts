@@ -117,6 +117,13 @@ const UPDATE_INTERRUPTED_KEY = "update_interrupted_at";
  */
 const UPDATE_REBUILD_DISPATCHED_KEY = "update_rebuild_dispatched";
 /**
+ * The owner's "Update anyway" (`runtime.ignoreBusy`), beside
+ * `update_needs_continuation`: the restart ends the process that held it, and
+ * the continuation of the SAME run must not wait again. Written with every
+ * flag write, so no later run inherits it; read and cleared with the flag.
+ */
+const UPDATE_IGNORE_BUSY_KEY = "update_ignore_busy";
+/**
  * Beside the stamp: how the run was cut short and which step it was on, from
  * the lock holder's record (`{ cause, step? }`). Written before the stamp and
  * inert without it — the verdict's wording and the resume both need the stamp
@@ -1095,7 +1102,7 @@ async function waitForRebuildToTakeOver(dispatchedAt: number): Promise<never> {
   }
   // Either way the restart isn't coming — clear the flag so the next server
   // start doesn't "continue" a rebuild that never happened.
-  await setMany({ update_needs_continuation: undefined, [UPDATE_REBUILD_DISPATCHED_KEY]: undefined });
+  await setMany({ update_needs_continuation: undefined, [UPDATE_REBUILD_DISPATCHED_KEY]: undefined, [UPDATE_IGNORE_BUSY_KEY]: undefined });
   throw new Error(message);
 }
 
@@ -2105,6 +2112,7 @@ async function updateClawBoxAndReboot(): Promise<void> {
   await setMany({
     update_needs_continuation: (await readBuildId()) || "no-previous-build",
     [UPDATE_REBUILD_DISPATCHED_KEY]: { ...(await bootMoment()), at: rebuildDispatchedAt },
+    [UPDATE_IGNORE_BUSY_KEY]: runtime.ignoreBusy ? true : undefined,
   });
   try {
     await startRootServiceFireAndForget(REBUILD_ROOT_STEP);
@@ -2115,7 +2123,7 @@ async function updateClawBoxAndReboot(): Promise<void> {
     // start and background job off until the server next restarted. A dispatch
     // cut off by its own timeout may have queued the unit: that flag stays.
     if (!(err as { killed?: boolean }).killed) {
-      await setMany({ update_needs_continuation: undefined, [UPDATE_REBUILD_DISPATCHED_KEY]: undefined })
+      await setMany({ update_needs_continuation: undefined, [UPDATE_REBUILD_DISPATCHED_KEY]: undefined, [UPDATE_IGNORE_BUSY_KEY]: undefined })
         .catch((clearErr) => console.warn(
           "[Updater] Could not clear the continuation flag of a rebuild that never started:",
           clearErr instanceof Error ? clearErr.message : clearErr,
@@ -2148,6 +2156,7 @@ async function updateClawBoxAsOwner(): Promise<void> {
   await setMany({
     update_needs_continuation: (await readBuildId()) || "no-previous-build",
     [UPDATE_REBUILD_DISPATCHED_KEY]: undefined,
+    [UPDATE_IGNORE_BUSY_KEY]: runtime.ignoreBusy ? true : undefined,
   });
   try {
     await rebuildAsOwner(PROJECT_DIR, {
@@ -2161,7 +2170,7 @@ async function updateClawBoxAsOwner(): Promise<void> {
     // The previous build is back in place (or reclaimed on the next start), so
     // there is no restart to continue from — the same rule as
     // waitForRebuildToTakeOver.
-    await setMany({ update_needs_continuation: undefined, [UPDATE_REBUILD_DISPATCHED_KEY]: undefined });
+    await setMany({ update_needs_continuation: undefined, [UPDATE_REBUILD_DISPATCHED_KEY]: undefined, [UPDATE_IGNORE_BUSY_KEY]: undefined });
     throw new Error(`Rebuild failed: ${err instanceof Error ? err.message : String(err)}`);
   }
   await restartUiProcess();
@@ -6127,8 +6136,8 @@ interface UpdaterRuntime {
   handoverUnanswered?: boolean;
   /**
    * The owner's "Update anyway" for THIS run: set when it starts with
-   * `ignoreBusy`, or by `releaseBusyWait` while it is waiting. Cleared by every
-   * launch.
+   * `ignoreBusy`, or by `releaseBusyWait` while it is waiting. Set by every
+   * launch: the continuation's from `UPDATE_IGNORE_BUSY_KEY`.
    */
   ignoreBusy?: boolean;
 }
@@ -6725,6 +6734,7 @@ async function resumeContinuation(): Promise<boolean> {
     await setMany({
       update_needs_continuation: undefined,
       [UPDATE_REBUILD_DISPATCHED_KEY]: undefined,
+      [UPDATE_IGNORE_BUSY_KEY]: undefined,
       [UPDATE_INTERRUPTED_KEY]: undefined,
       [UPDATE_INTERRUPTED_DETAIL_KEY]: undefined,
     });
@@ -6942,9 +6952,12 @@ async function resumeContinuation(): Promise<boolean> {
   // written by the rebuild step itself. So anything a reader stamped while that
   // replacement was under way describes the update's own normal path, and goes
   // with the flag rather than outliving it.
+  // The owner's "Update anyway" for this run, read before it goes with the flag.
+  const ignoreBusy = (await get(UPDATE_IGNORE_BUSY_KEY)) === true;
   await setMany({
     update_needs_continuation: undefined,
     [UPDATE_REBUILD_DISPATCHED_KEY]: undefined,
+    [UPDATE_IGNORE_BUSY_KEY]: undefined,
     [UPDATE_INTERRUPTED_KEY]: undefined,
     [UPDATE_INTERRUPTED_DETAIL_KEY]: undefined,
   });
@@ -7009,7 +7022,7 @@ async function resumeContinuation(): Promise<boolean> {
   }
   runtime.state.currentStepIndex = startFrom;
 
-  launchUpdate(steps, startFrom, { markCompleted: true });
+  launchUpdate(steps, startFrom, { markCompleted: true, ignoreBusy });
   return true;
 }
 
@@ -7060,6 +7073,13 @@ export function releaseBusyWait(): boolean {
     console.warn(`[Updater] the owner chose "Update anyway"${runtime.state.busyWait ? ` with ${describeAgentRuns(runtime.state.busyWait.active)} still active` : ""}`);
   }
   runtime.ignoreBusy = true;
+  // Past the rebuild's flag write, the continuation after the restart reads it from disk.
+  void get("update_needs_continuation")
+    .then((flag) => (flag ? set(UPDATE_IGNORE_BUSY_KEY, true) : undefined))
+    .catch((err) => console.warn(
+      "[Updater] Could not keep \"Update anyway\" for the continuation:",
+      err instanceof Error ? err.message : err,
+    ));
   return true;
 }
 
