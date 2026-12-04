@@ -373,6 +373,7 @@ ln -s ../lib/node_modules/openclaw/openclaw.mjs "$prefix/bin/openclaw"
         source=worker.read_text().replace('/var/lib/clawbox/root-exec-mirror',str(root/'mirror'))
         source=source.replace('/run/clawbox-x64-core.lock',str(root/'core.lock'))
         source=source.replace('/run/clawbox-gateway-maintenance',str(root/'guard'))
+        source=source.replace('/run/clawbox-x64-gateway-restart-owed',str(root/'restart-owed'))
         source=source.replace('/usr/local/libexec/clawbox/clawbox-gateway-maintenance.sh',str(maintenance))
         source=source.replace('/usr/local/libexec/clawbox/clawbox-x64-gateway.sh',str(gateway))
         source=source.replace('/usr/bin/systemctl',str(systemctl))
@@ -497,8 +498,25 @@ printf 'patched\\n' > "$1/patched-by-hook.js"
         node.write_text(node.read_text().replace('  *) exit 64 ;;',f'''  *-patch.mjs)
     printf 'patch %s as=%s core=%s\\n' "$1" "$FIXTURE_AS" "$2" >> '{root}/events'
     [ ! -f '{root}/patch-exit' ] || exit "$(cat '{root}/patch-exit')"
-    if [ -e "$2/$(basename "$1").done" ]; then echo already applied; else echo applied; touch "$2/$(basename "$1").done"; fi ;;
+    if [ -e "$2/$(basename "$1").done" ]; then echo already applied; else echo applied; touch "$2/$(basename "$1").done"; fi
+    # A step cut short right after a patch landed, before the gateway was stopped.
+    if [ -f '{root}/cut-after-patch' ] && [ "$(basename "$1")" = openclaw-transcript-seq-patch.mjs ]; then
+      rm -f '{root}/cut-after-patch'; kill -KILL "$PPID"
+    fi ;;
   *) exit 64 ;;'''))
+        # The gateway's state follows the bridge: stopped by a stop, running after a start (unless start-fails).
+        (root/'gateway-state').write_text('active\n')
+        (root/'gateway').write_text(f'''#!/bin/sh
+printf 'gateway-%s\\n' "$1" >> '{root}/events'
+[ "$1" != is-active ] || [ "$(cat '{root}/gateway-state')" = active ]
+''')
+        (root/'systemctl').write_text(f'''#!/bin/sh
+printf 'system-%s\\n' "$1" >> '{root}/events'
+case "$1" in
+  stop) echo inactive > '{root}/gateway-state' ;;
+  start) [ ! -f '{root}/start-fails' ] || exit 1; echo active > '{root}/gateway-state' ;;
+esac
+''')
         (root/'events').write_text('')
         return root,worker
 
@@ -563,6 +581,63 @@ printf 'patched\\n' > "$1/patched-by-hook.js"
         self.assertEqual(result.returncode,42,result.stderr)
         self.assertEqual(self.patch_events(root),[])
         self.assertNotIn('gateway-stop',(root/'events').read_text())
+
+    def test_patch_step_whose_start_failed_finishes_the_restart_on_the_retry(self):
+        """The retry finds the patch "already applied": the owed restart is what starts the gateway again."""
+        root,worker=self.dist_patch_fixture()
+        (root/'start-fails').write_text('')
+        result=self.run_worker(worker,'openclaw_patch')
+        self.assertNotEqual(result.returncode,0)
+        self.assertEqual((root/'gateway-state').read_text().strip(),'inactive')
+        (root/'start-fails').unlink(); (root/'events').write_text('')
+        result=self.run_worker(worker,'openclaw_patch')
+        self.assertEqual(result.returncode,0,result.stderr)
+        self.assertIn('already applied',result.stdout)
+        self.assertIn('Finishing the gateway restart',result.stdout)
+        self.assertIn('system-start',(root/'events').read_text().splitlines())
+        self.assertEqual((root/'gateway-state').read_text().strip(),'active')
+        self.assertFalse((root/'restart-owed').exists())
+
+    def test_patch_step_cut_short_after_the_patch_restarts_the_gateway_on_the_retry(self):
+        root,worker=self.dist_patch_fixture()
+        (root/'cut-after-patch').write_text('')
+        result=self.run_worker(worker,'openclaw_patch')
+        self.assertNotEqual(result.returncode,0)
+        self.assertNotIn('gateway-stop',(root/'events').read_text())
+        (root/'events').write_text('')
+        result=self.run_worker(worker,'openclaw_patch')
+        self.assertEqual(result.returncode,0,result.stderr)
+        events=(root/'events').read_text().splitlines()
+        self.assertLess(events.index('gateway-stop'),events.index('system-start'))
+        self.assertFalse((root/'restart-owed').exists())
+        # Done: the next run owes nothing and leaves the gateway running.
+        (root/'events').write_text('')
+        result=self.run_worker(worker,'openclaw_patch')
+        self.assertIn('the gateway kept running',result.stdout)
+        self.assertNotIn('gateway-stop',(root/'events').read_text())
+
+    def test_patch_step_never_starts_a_gateway_that_was_not_running(self):
+        root,worker=self.dist_patch_fixture()
+        (root/'gateway-state').write_text('inactive\n')
+        for _ in range(2):
+            result=self.run_worker(worker,'openclaw_patch')
+            self.assertEqual(result.returncode,0,result.stderr)
+            self.assertNotIn('system-start',(root/'events').read_text().splitlines())
+        self.assertEqual(len(self.patch_events(root)),4)
+        self.assertEqual((root/'gateway-state').read_text().strip(),'inactive')
+        self.assertFalse((root/'restart-owed').exists())
+
+    def test_patch_step_leaves_an_unsettled_core_and_its_gateway_alone(self):
+        root,worker=self.dist_patch_fixture()
+        self.unsettle_core(root)
+        result=self.run_worker(worker,'openclaw_patch')
+        self.assertEqual(result.returncode,0,result.stderr)
+        self.assertIn('WARNING: core dist patches not applied: the installed OpenClaw is not settled',result.stdout)
+        self.assertEqual(self.patch_events(root),[])
+        events=(root/'events').read_text().splitlines()
+        self.assertNotIn('gateway-stop',events)
+        self.assertNotIn('system-stop',events)
+        self.assertNotIn('system-start',events)
 
     def test_concurrent_core_steps_never_overlap(self):
         root,worker,_=self.core_fixture()

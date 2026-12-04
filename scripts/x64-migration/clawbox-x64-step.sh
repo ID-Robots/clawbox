@@ -808,28 +808,51 @@ openclaw_core_settled() {
   return 0
 }
 
+# A gateway restart a core patch owes: the gateway's state before the patch,
+# active or inactive. Written before the work and removed once the restart is
+# done, so a run cut short after a patch landed, or whose start failed, leaves
+# it to the next run, which then sees "already applied". On /run: a reboot
+# starts the gateway on the patched core by itself.
+RESTART_OWED=/run/clawbox-x64-gateway-restart-owed
+
 # $1: the core work to do (update_openclaw by default).
 with_gateway_stopped() {
-  local work=${1:-update_openclaw} owns_guard=0 was_active=0 rc=0 stamp changed=
+  local work=${1:-update_openclaw} owns_guard=0 was_active=0 rc=0 stamp= changed= owed
   exec 8>>/run/clawbox-x64-core.lock
   /usr/bin/flock -w 600 8 || return $?
+  owed=$(cat "$RESTART_OWED" 2>/dev/null || true)
   if openclaw_core_settled; then
     # Re-applied patches and the config check run beside the live gateway. A
     # patch that did change a core file needs the gateway restarted to load it:
     # only then does it go through the stop below.
+    if [ -z "$owed" ]; then
+      if /usr/local/libexec/clawbox/clawbox-x64-gateway.sh is-active; then echo active; else echo inactive; fi >"$RESTART_OWED"
+    fi
     stamp=$(mktemp)
     "$work" || rc=$?
     changed=$(find "$NPM_PREFIX/lib/node_modules/openclaw/" -newer "$stamp" -type f -print -quit 2>/dev/null || true)
     rm -f "$stamp"
+    [ -n "$changed$owed" ] || rm -f "$RESTART_OWED"
     [ "$rc" -eq 0 ] || return "$rc"
-    if [ -z "$changed" ]; then
+    if [ -z "$changed$owed" ]; then
       echo 'OpenClaw needed no change; the gateway kept running'
       return 0
     fi
-    echo 'A core patch changed the installed OpenClaw; restarting the gateway to load it'
+    if [ -n "$changed" ]; then
+      echo 'A core patch changed the installed OpenClaw; restarting the gateway to load it'
+    else
+      echo 'Finishing the gateway restart an earlier core patch left owed'
+    fi
+  elif [ "$work" != update_openclaw ]; then
+    # Settling a pending core replacement is the core step's, which then applies
+    # these patches too: never patch, stop or start around an unsettled core.
+    echo '  WARNING: core dist patches not applied: the installed OpenClaw is not settled at the pinned version; the core step settles it and applies them. The gateway was left as it was.'
+    return 0
   fi
   if [ ! -d /run/clawbox-gateway-maintenance ]; then
     /usr/local/libexec/clawbox/clawbox-x64-gateway.sh is-active && was_active=1
+    # A run whose start failed stopped a gateway that was running.
+    [ "$(cat "$RESTART_OWED" 2>/dev/null)" != active ] || was_active=1
     /usr/local/libexec/clawbox/clawbox-gateway-maintenance.sh enter
     owns_guard=1
   fi
@@ -840,10 +863,12 @@ with_gateway_stopped() {
   if [ "$rc" -eq 0 ]; then
     /usr/local/libexec/clawbox/clawbox-x64-gateway.sh stop || rc=$?
   fi
-  if [ "$rc" -eq 0 ] && [ -z "$changed" ]; then "$work" || rc=$?; fi
+  # No stamp: the work has not run yet.
+  if [ "$rc" -eq 0 ] && [ -z "$stamp" ]; then "$work" || rc=$?; fi
   if [ "$owns_guard" -eq 1 ]; then
     /usr/local/libexec/clawbox/clawbox-gateway-maintenance.sh leave || return $?
     if [ "$was_active" -eq 1 ]; then /usr/bin/systemctl start clawbox-gateway.service || return $?; fi
+    [ "$rc" -ne 0 ] || rm -f "$RESTART_OWED"
   fi
   return "$rc"
 }
