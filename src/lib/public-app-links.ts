@@ -429,7 +429,9 @@ export async function stableLinkTarget(linkId: string, offered: string | null, n
   const rt = (await readRuntime())[link.id];
   const origin = typeof rt?.url === "string" && QUICK_ORIGIN_RE.test(rt.url) ? rt.url : null;
   const since = typeof rt?.updatedAt === "number" ? rt.updatedAt : 0;
-  if (!origin || rt?.state !== "live" || now - since < STABLE_REDIRECT_SETTLE_MS || !(await quickHostResolves(origin, now))) return { kind: "starting" };
+  // `now < since`: the clock was set back since the stamp; that wait is over too.
+  const settling = now >= since && now - since < STABLE_REDIRECT_SETTLE_MS;
+  if (!origin || rt?.state !== "live" || settling || !(await quickHostResolves(origin, now))) return { kind: "starting" };
   const url = publicLinkUrl(origin, link, await isServerApp(link.appId));
   return { kind: "redirect", location: offered === null ? url.slice(0, url.indexOf("?")) : url };
 }

@@ -499,6 +499,14 @@ describe("a permanent link's stable address, /l/<id> (TASK-2278)", () => {
     expect(vi.mocked(lookup).mock.calls.length).toBe(calls + 3);
   });
 
+  it("does not keep the visitor waiting when the box's clock was set back after the link went live", async () => {
+    await createPublicLink({ appId: "notes", mode: "permanent" });
+    const { id, token } = serving.readLinks(ROOT)[0];
+    // Stamped an hour ahead of now: the waiting page would otherwise stay for that hour.
+    live(id, "https://calm-river.trycloudflare.com", Date.now() + 3_600_000);
+    expect((await visit(id, `?k=${token}`)).status).toBe(302);
+  });
+
   it("leads a visitor without the token to a password link's password page, never past it", async () => {
     await createPublicLink({ appId: "notes", mode: "permanent", password: "a link password" });
     const { id, token } = serving.readLinks(ROOT)[0];
