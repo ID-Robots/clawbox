@@ -15199,7 +15199,7 @@ function newRunRecord(fields: {
   reviewLoopOf?: string | null;
   reviewRound?: number | null;
   team?: RunTeam | null;
-  /** The role the settings were resolved for — a team's run only. */
+  /** The role the settings were resolved for — a team's run, or a team's plan folded into one run. */
   modelRole?: ModelRole | null;
   readOnly?: boolean;
   extraBrief?: string | null;
