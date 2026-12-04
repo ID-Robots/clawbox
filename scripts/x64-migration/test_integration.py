@@ -480,6 +480,82 @@ printf 'patched\\n' > "$1/patched-by-hook.js"
         self.assertIn('system-start',events)
         self.assertFalse((root/'guard').exists())
 
+    DIST_PATCHES=['openclaw-reasoning-stream-patch.mjs','openclaw-transcript-seq-patch.mjs']
+
+    def dist_patch_fixture(self):
+        """The core fixture with both dist patches in the mirror; `node <patch> <core>` records who ran
+        which copy over which core, and writes the core once (patch-exit makes it fail instead)."""
+        root,worker,_=self.core_fixture()
+        for name in self.DIST_PATCHES:
+            (root/'mirror/scripts'/name).write_text('// fixture\n')
+        # The mutable checkout is not where the patches come from.
+        (root/'scripts').mkdir(exist_ok=True)
+        for name in self.DIST_PATCHES:
+            (root/'scripts'/name).write_text('// checkout\n')
+        (root/'runuser').write_text('#!/bin/sh\nFIXTURE_AS=$2; export FIXTURE_AS\nshift 3\nexec "$@"\n')
+        node=root/'runtime/node'
+        node.write_text(node.read_text().replace('  *) exit 64 ;;',f'''  *-patch.mjs)
+    printf 'patch %s as=%s core=%s\\n' "$1" "$FIXTURE_AS" "$2" >> '{root}/events'
+    [ ! -f '{root}/patch-exit' ] || exit "$(cat '{root}/patch-exit')"
+    if [ -e "$2/$(basename "$1").done" ]; then echo already applied; else echo applied; touch "$2/$(basename "$1").done"; fi ;;
+  *) exit 64 ;;'''))
+        (root/'events').write_text('')
+        return root,worker
+
+    def patch_events(self,root):
+        return [line for line in (root/'events').read_text().splitlines() if line.startswith('patch ')]
+
+    def test_patch_step_applies_both_dist_patches_as_owner_and_restarts_the_gateway_to_load_them(self):
+        """TASK-2976: openclaw_patch was an echo on this desktop, so an update never patched the core."""
+        root,worker=self.dist_patch_fixture()
+        result=self.run_worker(worker,'openclaw_patch')
+        self.assertEqual(result.returncode,0,result.stderr)
+        core=root/'lib/node_modules/openclaw'
+        self.assertEqual(self.patch_events(root),[f'patch {root}/mirror/scripts/{name} as=fixture core={core}' for name in self.DIST_PATCHES])
+        self.assertIn('restarting the gateway to load it',result.stdout)
+        events=(root/'events').read_text().splitlines()
+        self.assertLess(max(i for i,e in enumerate(events) if e.startswith('patch ')),events.index('gateway-stop'))
+        self.assertIn('system-start',events)
+        self.assertNotIn('validate-2026.8.1',events)
+        self.assertFalse((root/'guard').exists())
+        # Already applied: nothing changed, so the gateway runs on.
+        (root/'events').write_text('')
+        result=self.run_worker(worker,'openclaw_patch')
+        self.assertEqual(result.returncode,0,result.stderr)
+        self.assertEqual(len(self.patch_events(root)),2)
+        self.assertIn('the gateway kept running',result.stdout)
+        self.assertNotIn('gateway-stop',(root/'events').read_text())
+
+    def test_patch_step_failure_or_missing_patch_is_a_warning_never_the_steps(self):
+        for case in ['fails','missing']:
+            with self.subTest(case=case):
+                root,worker=self.dist_patch_fixture()
+                if case=='fails': (root/'patch-exit').write_text('1')
+                else:
+                    for name in self.DIST_PATCHES: (root/'mirror/scripts'/name).unlink()
+                result=self.run_worker(worker,'openclaw_patch')
+                self.assertEqual(result.returncode,0,result.stderr)
+                warnings=[line for line in result.stdout.splitlines() if 'WARNING:' in line]
+                self.assertEqual(len(warnings),2,result.stdout)
+                self.assertIn('transcript seq patch not applied',warnings[1])
+                if case=='missing': self.assertIn('not found',warnings[1])
+                self.assertEqual(len(self.patch_events(root)),2 if case=='fails' else 0)
+                self.assertNotIn('gateway-stop',(root/'events').read_text())
+
+    def test_core_step_starts_the_gateway_on_a_patched_core_so_the_patch_step_has_nothing_to_restart(self):
+        root,worker=self.dist_patch_fixture()
+        self.unsettle_core(root)
+        result=self.run_worker(worker,'openclaw_install')
+        self.assertEqual(result.returncode,0,result.stderr)
+        events=(root/'events').read_text().splitlines()
+        self.assertLess(events.index('gateway-stop'),events.index(next(e for e in events if e.startswith('patch '))))
+        self.assertLess(max(i for i,e in enumerate(events) if e.startswith('patch ')),events.index('system-start'))
+        (root/'events').write_text('')
+        result=self.run_worker(worker,'openclaw_patch')
+        self.assertEqual(result.returncode,0,result.stderr)
+        self.assertIn('the gateway kept running',result.stdout)
+        self.assertNotIn('gateway-stop',(root/'events').read_text())
+
     def test_concurrent_core_steps_never_overlap(self):
         root,worker,_=self.core_fixture()
         processes=[subprocess.Popen(['/bin/bash',str(worker),step],stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)

@@ -734,6 +734,28 @@ reapply_owner_core_patches() {
   done
 }
 
+# The version-keyed dist patches install-x64.sh's step_openclaw_patch applies
+# on a fresh install (TASK-2228 reasoning stream, TASK-2976 transcript seq), run
+# as the owner over the core the user gateway runs. Out of the verified MIRROR:
+# until rebuild_reboot the desktop checkout is still the previous release, whose
+# patches would not know a newly pinned core. Never fatal, like install-x64.sh.
+core_dist_patch() {
+  local script="$MIRROR/scripts/$1"
+  if [ ! -f "$script" ]; then
+    echo "  WARNING: $2 not applied: $script not found; $3"
+    return 0
+  fi
+  as_owner "$NODE_DIR/node" "$script" "$NPM_PREFIX/lib/node_modules/openclaw" </dev/null \
+    || echo "  WARNING: $2 not applied; $3"
+}
+
+apply_core_dist_patches() {
+  core_dist_patch openclaw-reasoning-stream-patch.mjs 'reasoning stream patch' \
+    'answers of reasoning models reach the chat in one piece'
+  core_dist_patch openclaw-transcript-seq-patch.mjs 'transcript seq patch' \
+    'a message right after another process wrote into its chat can fail'
+}
+
 update_openclaw() {
   local target current
   target=$(head -n 1 "$MIRROR/config/openclaw-target.txt")
@@ -748,6 +770,8 @@ update_openclaw() {
     replace_openclaw_core "${current:-none}" "$target" || return 1
   fi
   reapply_owner_core_patches || return $?
+  # Here too, so a new core starts patched and openclaw_patch finds nothing to do.
+  apply_core_dist_patches
   # Validate without rewriting configuration or running a second migration,
   # through the mirror's retry wrapper: the core refuses a config read while a
   # gateway start or a doctor run holds its state for maintenance and says to
@@ -782,8 +806,9 @@ openclaw_core_settled() {
   return 0
 }
 
+# $1: the core work to do (update_openclaw by default).
 with_gateway_stopped() {
-  local owns_guard=0 was_active=0 rc=0 stamp changed=
+  local work=${1:-update_openclaw} owns_guard=0 was_active=0 rc=0 stamp changed=
   exec 8>>/run/clawbox-x64-core.lock
   /usr/bin/flock -w 600 8 || return $?
   if openclaw_core_settled; then
@@ -791,7 +816,7 @@ with_gateway_stopped() {
     # patch that did change a core file needs the gateway restarted to load it:
     # only then does it go through the stop below.
     stamp=$(mktemp)
-    update_openclaw || rc=$?
+    "$work" || rc=$?
     changed=$(find "$NPM_PREFIX/lib/node_modules/openclaw/" -newer "$stamp" -type f -print -quit 2>/dev/null || true)
     rm -f "$stamp"
     [ "$rc" -eq 0 ] || return "$rc"
@@ -813,7 +838,7 @@ with_gateway_stopped() {
   if [ "$rc" -eq 0 ]; then
     /usr/local/libexec/clawbox/clawbox-x64-gateway.sh stop || rc=$?
   fi
-  if [ "$rc" -eq 0 ] && [ -z "$changed" ]; then update_openclaw || rc=$?; fi
+  if [ "$rc" -eq 0 ] && [ -z "$changed" ]; then "$work" || rc=$?; fi
   if [ "$owns_guard" -eq 1 ]; then
     /usr/local/libexec/clawbox/clawbox-gateway-maintenance.sh leave || return $?
     if [ "$was_active" -eq 1 ]; then /usr/bin/systemctl start clawbox-gateway.service || return $?; fi
@@ -935,7 +960,9 @@ PY
     ;;
   ffmpeg_install) DEBIAN_FRONTEND=noninteractive /usr/bin/apt-get install -y -qq ffmpeg ;;
   openclaw_install|openclaw_setup|openclaw_config) with_gateway_stopped ;;
-  openclaw_patch) echo 'OpenClaw 2 requires no legacy gateway patch' ;;
+  # Nothing else in an update restarts a running gateway: a patch that changed
+  # a core file restarts it here, the way the core step does.
+  openclaw_patch) with_gateway_stopped apply_core_dist_patches ;;
   gateway_setup) /usr/bin/systemctl daemon-reload; echo 'Existing user gateway remains managed through the x64 bridge' ;;
   rebuild_reboot) rebuild_ui ;;
   post_update)
