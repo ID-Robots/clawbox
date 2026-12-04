@@ -1696,8 +1696,9 @@ export interface CodingRun {
   /**
    * The role whose provider and model choice this run started under
    * (src/lib/coding-role-models.ts): `planner` for a team's planner and its
-   * lead. Frozen at start like `provider`. Null for a run that is not a
-   * team's, and on a record from before the field.
+   * lead, `worker` for a team's plan folded into one run. Frozen at start
+   * like `provider`. Null for any other run that is not a team's, and on a
+   * record from before the field.
    */
   modelRole: ModelRole | null;
   /**
@@ -2688,6 +2689,12 @@ export interface StartRunInput {
   freshSession?: boolean;
   /** Internal: set only by a coding team, for its planner and its workers. */
   team?: RunTeam | null;
+  /**
+   * Internal: the role whose provider, model and effort a run WITHOUT `team`
+   * starts on — a team's plan folded into one ordinary run is its worker.
+   * Ignored when `team` is set: the team role decides.
+   */
+  modelRole?: ModelRole | null;
   /** Internal: a read-only run (the team's planner). */
   readOnly?: boolean;
   /** Internal: appended to the headless brief — the role the team gave this run. */
@@ -14627,7 +14634,7 @@ export async function startRun(input: StartRunInput): Promise<CodingRun> {
   // choice, else the run being resumed, else — for a team's fresh run — its
   // role's, else the owner's default; the order applyProviderChoice and the
   // role step apply below, which have the last word.
-  const modelRole = input.team ? modelRoleOf(input.team.role) : null;
+  const modelRole = input.team ? modelRoleOf(input.team.role) : input.modelRole ?? null;
   const intendedProvider = isCodingProvider(input.provider)
     ? input.provider
     : previous?.provider ?? await ownerOrRoleProvider(modelRole);
