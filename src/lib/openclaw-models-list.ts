@@ -23,7 +23,7 @@
  */
 
 /** The OpenClaw version every copy in this module was checked against. */
-export const MODELS_LIST_CHECKED_AT = "2026.11.12";
+export const MODELS_LIST_CHECKED_AT = "2026.12.2";
 
 /**
  * What `openclaw models list --provider <p> --all --json [--refresh]` sends a
@@ -61,13 +61,18 @@ export interface CliModelsListJson {
   providerOutcomes?: Array<{ provider: unknown; profileId?: unknown; status: unknown; unlistedConfiguredModelIds?: unknown[] }>;
 }
 
-/** The core's `modelKey`: trimmed parts, an id that already names its provider kept as it is. */
+/**
+ * The core's `modelKey`: trimmed parts, an id that already names its provider kept as it
+ * is — except for ollama, whose model names may themselves start with `ollama/`, so from
+ * 2026.12.2 (`hasRedundantProviderPrefix`) an ollama id always gets the provider in front.
+ */
 function modelKey(provider: string, model: string): string {
   const providerId = provider.trim();
   const modelId = model.trim();
   if (!providerId) return modelId;
   if (!modelId) return providerId;
-  return modelId.toLowerCase().startsWith(`${providerId.toLowerCase()}/`) ? modelId : `${providerId}/${modelId}`;
+  const lower = providerId.toLowerCase();
+  return lower !== "ollama" && modelId.toLowerCase().startsWith(`${lower}/`) ? modelId : `${providerId}/${modelId}`;
 }
 
 function asRecord(value: unknown, what: string): Record<string, unknown> {
