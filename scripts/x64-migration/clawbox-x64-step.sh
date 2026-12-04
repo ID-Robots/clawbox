@@ -533,7 +533,25 @@ migrate_openclaw_state() {
   # migration obligation changed under it, and it asks for doctor --fix again
   # (install.sh's openclaw_install retries this failure class once too). One
   # more pass, never two, and not over a blocker; its verdict is the step's.
-  if [ "$rc" -ne 0 ] && ! grep -qiE "$blockers" <<<"$out" && grep -qF 'Plugin migration obligations changed during migration input publication' <<<"$out"; then
+  # A pass that ends leaving a plugin's data/settings upgrade unfinished says
+  # what comes first: 'Run "openclaw update repair", then "openclaw doctor
+  # --fix"' (pinned core, plugin-migration-availability). Doctor alone fails
+  # the same way again where a renamed config key (hooks.allowPromptInjection)
+  # meets the configured codex plugin ("Plugin codex Doctor source must be
+  # prepared before loading"); the repair's own doctor runs with the plugin
+  # sources prepared and finishes it. It runs as the record helper below runs
+  # it, external service policy, gateway still stopped (TASK-3084).
+  local repair=0
+  grep -qF 'Run "openclaw update repair", then "openclaw doctor --fix"' <<<"$out" && repair=1
+  if [ "$rc" -ne 0 ] && ! grep -qiE "$blockers" <<<"$out" \
+    && { [ "$repair" -eq 1 ] || grep -qF 'Plugin migration obligations changed during migration input publication' <<<"$out"; }; then
+    if [ "$repair" -eq 1 ]; then
+      echo 'Running openclaw update repair (doctor asked for it before doctor --fix again)...'
+      out=$(as_owner /usr/bin/env OPENCLAW_SERVICE_REPAIR_POLICY=external \
+        "$NPM_PREFIX/bin/openclaw" update repair --yes --json </dev/null 2>&1) || true
+      printf '%s\n' "$out"
+      printf '%s\n' "$out" | as_owner /bin/bash -c 'cat >>"$1"' _ "$point/doctor.log" || true
+    fi
     echo 'Running openclaw doctor --fix --non-interactive once more (doctor asked for it after a plugin migration obligation changed)...'
     rc=0
     out=$(as_owner /usr/bin/env OPENCLAW_SERVICE_REPAIR_POLICY=external \
