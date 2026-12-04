@@ -2,7 +2,9 @@ export const dynamic = "force-dynamic";
 
 import { NextResponse } from "next/server";
 import { cloudAiLockedResponse, isCloudAiLocked } from "@/lib/ai-cloud-lock";
+import { LOCAL_AI_CHANGE_GROUP, LOCAL_AI_CHANGE_KIND } from "@/lib/background-task-kinds";
 import { getActiveHarness } from "@/lib/harness";
+import { routeAsSettingsJob } from "@/lib/settings-jobs";
 import { resolveClawaiToken } from "@/lib/harness/credentials";
 import { GatewayNotReadyError, openclawIsAbsent, readConfig, restartGateway } from "@/lib/openclaw-config";
 import { clearOwnerChoice, noteOwnerChoice } from "@/lib/clawai-cloud-choice";
@@ -152,6 +154,25 @@ export async function POST(req: Request) {
       { status: 403 },
     );
   }
+  // Settings asks for a job of the box (TASK-2157): the restart outlives the window.
+  const job = await routeAsSettingsJob(req, {
+    path: "/setup-api/stt",
+    kind: LOCAL_AI_CHANGE_KIND,
+    group: LOCAL_AI_CHANGE_GROUP,
+    describe: (asked) => ({
+      subject: "whisper",
+      action: `primary:${String(asked.primary)}`,
+      label: "Speech to text",
+      title: "Switching the speech-to-text engine",
+      status: "Saving and restarting the assistant…",
+      done: "Speech to text is switched.",
+    }),
+    handler: setPrimary,
+  });
+  return job ?? setPrimary(req);
+}
+
+async function setPrimary(req: Request): Promise<Response> {
   let body: unknown;
   try {
     body = await req.json();

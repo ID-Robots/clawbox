@@ -14,6 +14,8 @@ import { CLAWBOX_AI_CHAT_MODEL, CLAWBOX_AI_PROVIDER } from "@/lib/clawbox-ai-mod
 import { DISABLED_PROVIDERS_KEY, parseDisabledProviders } from "@/lib/provider-status";
 import { readChatModelStateUnfiltered, POST as setChatModel } from "@/app/setup-api/chat/model/route";
 import { isSameOriginRequest } from "@/lib/same-origin";
+import { LOCAL_AI_CHANGE_GROUP, LOCAL_AI_CHANGE_KIND } from "@/lib/background-task-kinds";
+import { routeAsSettingsJob } from "@/lib/settings-jobs";
 
 const CLAWBOX_HOME_DIR = process.env.CLAWBOX_HOME_DIR || process.env.HOME || "/home/clawbox";
 
@@ -70,6 +72,25 @@ export async function POST(request: Request) {
   if (!isSameOriginRequest(request)) {
     return NextResponse.json({ error: "This can only be done from this ClawBox's own pages.", code: "cross_origin" }, { status: 403 });
   }
+  // Settings asks for a job of the box (TASK-2157): the change outlives the window.
+  const job = await routeAsSettingsJob(request, {
+    path: "/setup-api/local-ai",
+    kind: LOCAL_AI_CHANGE_KIND,
+    group: LOCAL_AI_CHANGE_GROUP,
+    describe: () => ({
+      subject: "llamacpp",
+      action: "disable",
+      label: "Local AI",
+      title: "Turning off Local AI",
+      status: "Stopping the local model and restarting the assistant…",
+      done: "Local AI is off.",
+    }),
+    handler: turnOff,
+  });
+  return job ?? turnOff(request);
+}
+
+async function turnOff(request: Request): Promise<Response> {
   let body: { action?: string };
   try {
     body = await request.json();

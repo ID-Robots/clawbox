@@ -7,7 +7,12 @@ import {
   liveBackgroundTasks,
   startBackgroundTask,
 } from "@/lib/background-tasks";
-import { WHISPER_ENGINE_INSTALL_KIND, WHISPER_SIZE_DOWNLOAD_KIND } from "@/lib/background-task-kinds";
+import {
+  LOCAL_AI_CHANGE_GROUP,
+  LOCAL_AI_CHANGE_KIND,
+  WHISPER_ENGINE_INSTALL_KIND,
+  WHISPER_SIZE_DOWNLOAD_KIND,
+} from "@/lib/background-task-kinds";
 import { clearOwnerChoice } from "@/lib/clawai-cloud-choice";
 import { checkInstallDisk, checkInstallDisks, dirBytes, diskRefusal } from "@/lib/install-disk";
 import { GatewayNotReadyError, openclawIsAbsent, restartGateway } from "@/lib/openclaw-config";
@@ -15,6 +20,7 @@ import { safeWhisperSize, whisperSize } from "@/lib/local-install";
 import { hasPersonSession } from "@/lib/owner-session";
 import { requireSession } from "@/lib/route-auth";
 import { isSameOriginRequest } from "@/lib/same-origin";
+import { routeAsSettingsJob } from "@/lib/settings-jobs";
 import { syncChannelAudio } from "@/lib/stt-channel";
 import { getSttPrimary, readStoredSttPrimary, setSttPrimary, sttEngineOrder } from "@/lib/stt-preference";
 import {
@@ -248,7 +254,30 @@ async function installEngine(): Promise<Response> {
 export async function DELETE(req: Request) {
   const refused = await guard(req, "Removing a speech model");
   if (refused) return refused;
+  // The engine's removal ends in a gateway restart: Settings asks for it as a
+  // job of the box (TASK-2157). A size's removal is a delete and stays in-request.
+  if (new URL(req.url).searchParams.get("scope") === "engine") {
+    const job = await routeAsSettingsJob(req, {
+      path: "/setup-api/whisper?scope=engine",
+      method: "DELETE",
+      kind: LOCAL_AI_CHANGE_KIND,
+      group: LOCAL_AI_CHANGE_GROUP,
+      describe: () => ({
+        subject: "whisper",
+        action: "uninstall",
+        label: "Speech to text",
+        title: "Removing speech on this box",
+        status: "Removing the speech engine and restarting the assistant…",
+        done: "Speech on this box is removed.",
+      }),
+      handler: removeSpeech,
+    });
+    if (job) return job;
+  }
+  return removeSpeech(req);
+}
 
+async function removeSpeech(req: Request): Promise<Response> {
   const params = new URL(req.url).searchParams;
   if (params.get("scope") === "engine") {
     // The whole engine, not one size. Refused while a size is being fetched —

@@ -3,6 +3,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("@/lib/config-store", () => ({
   get: vi.fn(),
   setMany: vi.fn(),
+  // Where a job of the box (TASK-2157) keeps its record.
+  resolveConfigRoot: () => process.env.CLAWBOX_ROOT || "/tmp",
 }));
 
 // The gateway applies a switch live unless a test says otherwise (TASK-1535):
@@ -172,6 +174,19 @@ describe("POST /setup-api/local-ai", () => {
       local_ai_model: undefined,
       local_ai_configured_at: undefined,
     });
+  });
+
+  it("asked as a job (TASK-2157): 202 at once, and the job turns Local AI off and ends with the same answer", async () => {
+    const tasks = await import("@/lib/background-tasks");
+    tasks.resetBackgroundTasksForTests();
+    const res = await localAiPost(jsonRequest({ action: "disable", background: true }));
+    expect(res.status).toBe(202);
+    const { taskId, task } = await res.json();
+    expect(task).toMatchObject({ kind: "local-ai-change", meta: { subject: "llamacpp", action: "disable" } });
+    await vi.waitFor(() => expect(tasks.getBackgroundTask(taskId)?.state).toBe("succeeded"));
+    expect(tasks.getBackgroundTask(taskId)?.result).toMatchObject({ success: true, httpStatus: 200 });
+    expect(mockStopLocalAiProvider).toHaveBeenCalledWith("llamacpp");
+    tasks.resetBackgroundTasksForTests();
   });
 
   it("restarts the gateway — without waiting for it — only when it could not take the clear live", async () => {

@@ -33,6 +33,8 @@ import { disarmLocalCompactionModel, isClawboxCompactionModel } from "@/lib/loca
 import { notifyProviderSetChanged } from "@/app/setup-api/ai-models/catalog/route";
 import { clawboxAiNonChatModelReason, isClawboxAiNonChatModelRef } from "@/lib/clawbox-ai-models";
 import { isSameOriginRequest } from "@/lib/same-origin";
+import { LOCAL_AI_CHANGE_GROUP, LOCAL_AI_CHANGE_KIND } from "@/lib/background-task-kinds";
+import { routeAsSettingsJob } from "@/lib/settings-jobs";
 
 const SAVED_PRIMARY_KEY = "local_only_saved_primary";
 const SAVED_FALLBACKS_KEY = "local_only_saved_fallbacks";
@@ -395,11 +397,26 @@ export async function GET() {
  * saving or removing the external engine each check the other's state, so
  * they must not overlap (src/lib/local-ai-transition-lock.ts).
  */
-export function POST(request: Request) {
+export async function POST(request: Request) {
   if (!isSameOriginRequest(request)) {
     return NextResponse.json({ error: "This can only be done from this ClawBox's own pages.", code: "cross_origin" }, { status: 403 });
   }
-  return withLocalAiTransitionLock(() => postLocalOnly(request));
+  // Settings asks for a job of the box (TASK-2157): the switch outlives the window.
+  const job = await routeAsSettingsJob(request, {
+    path: "/setup-api/local-ai/exclusive",
+    kind: LOCAL_AI_CHANGE_KIND,
+    group: LOCAL_AI_CHANGE_GROUP,
+    describe: (body) => ({
+      subject: "local-only",
+      action: body.enabled === true ? "enable" : "disable",
+      label: "Local-only",
+      title: body.enabled === true ? "Turning on Local-only" : "Turning off Local-only",
+      status: "Saving and restarting the assistant…",
+      done: "Local-only is switched.",
+    }),
+    handler: (req) => withLocalAiTransitionLock(() => postLocalOnly(req)),
+  });
+  return job ?? withLocalAiTransitionLock(() => postLocalOnly(request));
 }
 
 async function postLocalOnly(request: Request) {

@@ -6,7 +6,15 @@ import { formatBytes } from "@/lib/format-bytes";
 import { dispatchOpenApp, onStandaloneAppPage, notifyProvidersChanged } from "@/lib/ui-events";
 import type { LocalModelEntry, LocalModelsSnapshot, RunState } from "@/lib/local-models";
 import { fetchBackgroundTasks, followBackgroundTask, isLiveTask, notifyBackgroundTaskStarted, readTaskStream } from "@/lib/background-task-client";
-import { EMBED_MODEL_DOWNLOAD_KIND, KOKORO_INSTALL_KIND, LLAMACPP_INSTALL_KIND, WHISPER_ENGINE_INSTALL_KIND } from "@/lib/background-task-kinds";
+import {
+  EMBED_MODEL_DOWNLOAD_KIND,
+  KOKORO_INSTALL_KIND,
+  LLAMACPP_INSTALL_KIND,
+  LOCAL_AI_CHANGE_GROUP,
+  WHISPER_ENGINE_INSTALL_KIND,
+} from "@/lib/background-task-kinds";
+import { settingsJobFetch } from "@/lib/settings-job-client";
+import { useSettingsJobs } from "@/hooks/useSettingsJobs";
 import { isConfigBusyPayload } from "@/lib/config-conflict";
 import { ConfirmDialog } from "@/components/clawkeep-ui";
 import { BUTTON, FOCUS_RING as PANEL_FOCUS_RING, PRIMARY_BUTTON } from "@/components/local-ai/ui";
@@ -184,6 +192,13 @@ const NO_CONTROLS: RowControls = { install: null, toggle: null, uninstall: null,
 const post = (url: string, body: unknown) =>
   fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
 const del = (url: string) => fetch(url, { method: "DELETE" });
+/**
+ * A change the box runs as a job (TASK-2157, src/lib/settings-jobs.ts): it
+ * outlives the window, and the answer is the one the route gives in-request.
+ */
+const postJob = (url: string, body: unknown) =>
+  settingsJobFetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+const delJob = (url: string) => settingsJobFetch(url, { method: "DELETE" });
 
 /**
  * The installs that run as background tasks of the server, and the row each
@@ -581,7 +596,7 @@ export default function LocalAiPanel({ active, edition }: { active: boolean; edi
     setError(null);
     setNotice(null);
     try {
-      const res = await post("/setup-api/local-ai/exclusive", { enabled: next });
+      const res = await postJob("/setup-api/local-ai/exclusive", { enabled: next });
       const data = await res.json().catch(() => ({}));
       // That route answers 200 with a `warning` when the flip was written but
       // the gateway restart behind it was not — the one sentence explaining why
@@ -602,6 +617,19 @@ export default function LocalAiPanel({ active, edition }: { active: boolean; edi
     void refresh();
     void refreshRoles();
   }, [refresh, refreshRoles]);
+
+  // The changes above that the box runs as jobs (TASK-2157): a Settings
+  // reopened while one runs shows its row (or the Local-only switch) busy, and
+  // everything it changed is read again when it ends.
+  const onLocalAiJobsEnded = useCallback(() => {
+    afterInstall();
+    if (edition === "hermes") return;
+    fetch("/setup-api/local-ai/exclusive", { cache: "no-store" })
+      .then((r) => r.json())
+      .then((d) => setLocalOnly(!!d.enabled))
+      .catch(() => undefined);
+  }, [afterInstall, edition]);
+  const { running: localAiJob } = useSettingsJobs(LOCAL_AI_CHANGE_GROUP, { enabled: active, onEnded: onLocalAiJobsEnded });
 
   /**
    * What a row can do, decided from the same facts the row shows. Only verbs
@@ -673,7 +701,7 @@ export default function LocalAiPanel({ active, edition }: { active: boolean; edi
           toggle = { id: "enable", labelKey: "localModels.menu.enable", streams: true, run: () => post("/setup-api/llamacpp/install", { scope: "local" }) };
           menu.push(makePrimary);
         } else {
-          toggle = { id: "disable", labelKey: "localModels.menu.disable", destructive: true, run: () => post("/setup-api/local-ai", { action: "disable" }) };
+          toggle = { id: "disable", labelKey: "localModels.menu.disable", destructive: true, run: () => postJob("/setup-api/local-ai", { action: "disable" }) };
           if (roles.llm === "primary") {
             menu.push({ id: "fallback", labelKey: "localModels.menu.useAsFallback", run: () => post("/setup-api/providers/default", { provider: "clawai" }) });
           } else {
@@ -714,12 +742,12 @@ export default function LocalAiPanel({ active, edition }: { active: boolean; edi
           if (roles.stt === "primary") {
             // Only while there is a cloud engine to fall back to — see sttCloudReady.
             if (sttCloudReady) {
-              menu.push({ id: "fallback", labelKey: "localModels.menu.useAsFallback", run: () => post("/setup-api/stt", { primary: "cloud" }) });
+              menu.push({ id: "fallback", labelKey: "localModels.menu.useAsFallback", run: () => postJob("/setup-api/stt", { primary: "cloud" }) });
             }
           } else {
-            menu.push({ id: "primary", labelKey: "localModels.menu.makePrimary", run: () => post("/setup-api/stt", { primary: "local" }) });
+            menu.push({ id: "primary", labelKey: "localModels.menu.makePrimary", run: () => postJob("/setup-api/stt", { primary: "local" }) });
           }
-          uninstall = removal("/setup-api/whisper?scope=engine");
+          uninstall = { ...removal("/setup-api/whisper?scope=engine"), run: () => delJob("/setup-api/whisper?scope=engine") };
         } else {
           // The engine itself (faster-whisper and its unit); a size is picked
           // from the card under the row once it is here.
@@ -833,8 +861,8 @@ export default function LocalAiPanel({ active, edition }: { active: boolean; edi
             role="switch"
             aria-label={t("localModels.localOnly.title")}
             aria-checked={!!localOnly}
-            aria-busy={localOnly === null}
-            disabled={localOnly === null}
+            aria-busy={localOnly === null || localAiJob?.subject === "local-only"}
+            disabled={localOnly === null || localAiJob?.subject === "local-only"}
             onClick={() => void toggleLocalOnly(!localOnly)}
             data-testid="local-ai-local-only"
             className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors cursor-pointer disabled:opacity-50 shrink-0 ${FOCUS_RING} focus-visible:outline-offset-2 ${
@@ -865,7 +893,7 @@ export default function LocalAiPanel({ active, edition }: { active: boolean; edi
                 const role = roleFor(entry);
                 const controls = controlsFor(entry);
                 const actions = controls.menu;
-                const busy = pending.has(entry.id);
+                const busy = pending.has(entry.id) || localAiJob?.subject === entry.id;
                 const disk = formatBytes(entry.diskBytes);
                 const memory = formatBytes(entry.memoryBytes);
                 const open = menuFor === entry.id;

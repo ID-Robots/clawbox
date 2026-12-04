@@ -21,6 +21,8 @@ vi.mock("@/lib/config-store", () => ({
   get: vi.fn(),
   set: vi.fn(async () => {}),
   setMany: vi.fn(async () => {}),
+  // Where a job of the box (TASK-2157) keeps its record.
+  resolveConfigRoot: () => process.env.CLAWBOX_ROOT || "/tmp",
 }));
 
 // The catalogue is told out-of-band when a restore switches a provider plugin
@@ -151,6 +153,23 @@ describe("POST /setup-api/local-ai/exclusive — restoring the saved primary and
     }));
     expect(restartGateway).not.toHaveBeenCalled();
     expect(hot.restartGatewayAnsweringEarly).not.toHaveBeenCalled();
+  });
+
+  it("asked as a job (TASK-2157): 202 at once, and the job makes the same switch and ends with the same answer", async () => {
+    const tasks = await import("@/lib/background-tasks");
+    tasks.resetBackgroundTasksForTests();
+    const response = await POST(new Request("http://localhost/test", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ enabled: false, background: true }),
+    }));
+    expect(response.status).toBe(202);
+    const { taskId, task } = await response.json();
+    expect(task).toMatchObject({ kind: "local-ai-change", meta: { subject: "local-only", action: "disable" } });
+    await vi.waitFor(() => expect(tasks.getBackgroundTask(taskId)?.state).toBe("succeeded"));
+    expect(tasks.getBackgroundTask(taskId)?.result).toMatchObject({ enabled: false, httpStatus: 200 });
+    expect(runOpenclawConfigSetBatch).toHaveBeenCalledTimes(1);
+    tasks.resetBackgroundTasksForTests();
   });
 
   it("restarts — answered early — only when the gateway could not take the switch live", async () => {

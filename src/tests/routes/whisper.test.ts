@@ -699,6 +699,20 @@ describe("DELETE /setup-api/whisper?scope=engine", () => {
     expect(removed).not.toHaveBeenCalled();
   });
 
+  it("asked as a job (TASK-2157): 202 at once, and the job takes the engine off and ends with the same answer", async () => {
+    state.installed = false;
+    const { DELETE } = await load();
+    const tasks = await import("@/lib/background-tasks");
+    const res = await DELETE(new Request("http://localhost/setup-api/whisper?scope=engine&background=1", { method: "DELETE" }));
+    expect(res.status).toBe(202);
+    const { taskId, task } = await res.json();
+    expect(task).toMatchObject({ kind: "local-ai-change", meta: { subject: "whisper", action: "uninstall" } });
+    await vi.waitFor(() => expect(tasks.getBackgroundTask(taskId)?.state).toBe("succeeded"));
+    expect(tasks.getBackgroundTask(taskId)?.result).toMatchObject({ ok: true, freedBytes: 228 * 1024 * 1024, installed: false, httpStatus: 200 });
+    expect(uninstalled).toHaveBeenCalledTimes(1);
+    tasks.resetBackgroundTasksForTests();
+  });
+
   it("passes the device's refusal through with its code", async () => {
     uninstalled.mockResolvedValue({ ok: false, freedBytes: null, error: "Could not remove the service file.", code: "remove_failed" });
     const { DELETE } = await load();

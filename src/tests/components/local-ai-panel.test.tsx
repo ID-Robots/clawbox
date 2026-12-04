@@ -45,7 +45,7 @@ const WHISPER_STATE = {
 };
 const EMBED_STATUS = { installed: true, binaryAvailable: true, modelAvailable: true, modelBytes: 640 * 1024 * 1024, model: "qwen3-embedding-0.6b", engine: "llama.cpp" };
 
-function stubFetch(over: { external?: boolean; llmDefault?: boolean; llmWired?: boolean; ttsChoice?: string; sttPrimary?: string; sttCloud?: boolean; sttChain?: string[]; post?: PostAnswer; del?: PostAnswer; models?: unknown[]; embedStatus?: unknown; memorySource?: "cloud" | "local" } = {}) {
+function stubFetch(over: { external?: boolean; llmDefault?: boolean; llmWired?: boolean; ttsChoice?: string; sttPrimary?: string; sttCloud?: boolean; sttChain?: string[]; post?: PostAnswer; del?: PostAnswer; models?: unknown[]; embedStatus?: unknown; memorySource?: "cloud" | "local"; tasks?: unknown[] } = {}) {
   posts = [];
   deletes = [];
   const json = (body: unknown, status = 200) =>
@@ -63,6 +63,8 @@ function stubFetch(over: { external?: boolean; llmDefault?: boolean; llmWired?: 
       return (await over.del?.(url)) ?? json({ ok: true });
     }
     if (url.startsWith("/setup-api/local-models")) return json({ models: over.models ?? MODELS, unavailable: [] });
+    // The jobs of the box (TASK-2157), when a test gives some.
+    if (over.tasks && url.startsWith("/setup-api/background-jobs/tasks")) return json({ tasks: over.tasks });
     if (url.startsWith("/setup-api/providers/status")) {
       // ONE default: the external engine's, when it holds the slot.
       return json({ harness: "openclaw", degraded: false, defaultProvider: over.external ? "clawext" : over.llmDefault ? "llamacpp" : "clawai", providers: [
@@ -214,7 +216,7 @@ describe("LocalAiPanel", () => {
     fireEvent.click(screen.getByTestId("local-model-menu-whisper"));
     expect(await screen.findByTestId("local-model-action-whisper-enable")).toBeInTheDocument();
     fireEvent.click(screen.getByTestId("local-model-action-whisper-primary"));
-    await waitFor(() => expect(posts).toContainEqual({ url: "/setup-api/stt", body: { primary: "local" } }));
+    await waitFor(() => expect(posts).toContainEqual({ url: "/setup-api/stt", body: { primary: "local", background: true } }));
 
     // Kokoro is the fallback voice: the menu offers to make it primary, through the tts route.
     fireEvent.click(screen.getByTestId("local-model-menu-kokoro"));
@@ -252,7 +254,7 @@ describe("LocalAiPanel", () => {
 
     fireEvent.click(screen.getByTestId("local-model-menu-whisper"));
     fireEvent.click(await screen.findByTestId("local-model-action-whisper-fallback"));
-    await waitFor(() => expect(posts).toContainEqual({ url: "/setup-api/stt", body: { primary: "cloud" } }));
+    await waitFor(() => expect(posts).toContainEqual({ url: "/setup-api/stt", body: { primary: "cloud", background: true } }));
   });
 
   /**
@@ -357,7 +359,7 @@ describe("LocalAiPanel", () => {
     fireEvent.click(screen.getByTestId("local-model-menu-whisper"));
     fireEvent.click(await screen.findByTestId("local-model-action-whisper-primary"));
 
-    await waitFor(() => expect(posts).toContainEqual({ url: "/setup-api/stt", body: { primary: "local" } }));
+    await waitFor(() => expect(posts).toContainEqual({ url: "/setup-api/stt", body: { primary: "local", background: true } }));
     await waitFor(() => expect(screen.getByTestId("local-ai-notice")).toHaveTextContent("has not finished restarting"));
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
@@ -369,7 +371,7 @@ describe("LocalAiPanel", () => {
     await waitFor(() => expect(screen.getByTestId("local-model-role-llamacpp")).toHaveTextContent(/primary/i));
     // Disable is the row's own button, not a menu item.
     fireEvent.click(screen.getByTestId("local-model-action-llamacpp-disable"));
-    await waitFor(() => expect(posts).toContainEqual({ url: "/setup-api/local-ai", body: { action: "disable" } }));
+    await waitFor(() => expect(posts).toContainEqual({ url: "/setup-api/local-ai", body: { action: "disable", background: true } }));
     // The embedding row has no menu of its own — its one button opens the app
     // that owns the index. That is Memory Shard, not ClawKeep: ClawKeep only
     // keeps a card pointing there, which would be a second hop.
@@ -917,13 +919,26 @@ describe("LocalAiPanel", () => {
     expect(within(await screen.findByRole("dialog")).queryByTestId("local-ai-uninstall-gemma-note")).not.toBeInTheDocument();
   });
 
+  it("reopened while the box runs a Local AI change as a job, draws that row busy (TASK-2157)", async () => {
+    stubFetch({ tasks: [{
+      id: "job-1", kind: "local-ai-change", group: "local-ai-change", title: "Removing speech on this box", state: "running",
+      steps: [{ id: "apply", label: "Removing speech on this box", state: "running" }],
+      meta: { subject: "whisper", action: "uninstall", label: "Speech to text" },
+      status: null, error: null, result: null, startedAt: 1, finishedAt: null,
+    }] });
+    renderPanel();
+    await waitFor(() => expect(screen.getByTestId("local-model-whisper")).toHaveAttribute("aria-busy", "true"));
+    expect(screen.getByTestId("local-model-llamacpp")).toHaveAttribute("aria-busy", "false");
+  });
+
   it("routes each engine's uninstall to its own DELETE", async () => {
     stubFetch();
     renderPanel();
     await screen.findByTestId("local-ai-group-llm");
     const expected: Record<string, string> = {
       llamacpp: "/setup-api/llamacpp/models?engine=1",
-      whisper: "/setup-api/whisper?scope=engine",
+      // Asked as a job of the box (TASK-2157).
+      whisper: "/setup-api/whisper?scope=engine&background=1",
       embedding: "/setup-api/embed/install",
     };
     for (const [id, url] of Object.entries(expected)) {

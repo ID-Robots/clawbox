@@ -5,6 +5,7 @@ import { useT } from "@/lib/i18n";
 import { BUTTON, CARD, CardHeading, FOCUS_RING, PRIMARY_BUTTON } from "@/components/local-ai/ui";
 import { sendsKeyInClear } from "@/components/local-ai/ExternalEngineCard";
 import { externalEngineOrigin } from "@/lib/external-engine-shared";
+import { settingsJobFetch } from "@/lib/settings-job-client";
 
 /**
  * Settings → Local AI → Speech to text → Your speech server (TASK-2501 PR-D).
@@ -164,7 +165,8 @@ export default function SttEndpointCard({ onChanged, refreshSignal }: {
     setBusy("use");
     setOutcome(null);
     try {
-      const res = await fetch("/setup-api/stt", {
+      // A job of the box (TASK-2157): the restart behind it outlives the window.
+      const res = await settingsJobFetch("/setup-api/stt", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ primary: "endpoint" }),

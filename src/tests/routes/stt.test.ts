@@ -369,6 +369,21 @@ describe("POST /setup-api/stt — the write", () => {
     expect(body.chain).toEqual(["local", "cloud"]);
   });
 
+  it("asked as a job (TASK-2157): 202 at once, and the job makes the same switch and ends with the same answer", async () => {
+    const { POST } = await route();
+    const tasks = await import("@/lib/background-tasks");
+    tasks.resetBackgroundTasksForTests();
+    const res = await POST(post({ primary: "local", background: true }));
+    expect(res.status).toBe(202);
+    const { taskId, task } = await res.json();
+    expect(task).toMatchObject({ kind: "local-ai-change", meta: { subject: "whisper", action: "primary:local" } });
+    await vi.waitFor(() => expect(tasks.getBackgroundTask(taskId)?.state).toBe("succeeded"));
+    expect(tasks.getBackgroundTask(taskId)?.result).toMatchObject({ primary: "local", chain: ["local", "cloud"], httpStatus: 200 });
+    expect(restartMock).toHaveBeenCalledTimes(1);
+    expect(store.get("stt_primary")).toBe("local");
+    tasks.resetBackgroundTasksForTests();
+  });
+
   it("puts the cloud row first when the cloud is primary", async () => {
     store.set("stt_primary", "local");
     const { POST } = await route();

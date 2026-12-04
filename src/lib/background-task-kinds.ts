@@ -50,6 +50,15 @@ export const CHANNEL_SETUP_GROUP = "channel-setup";
 export const ASSISTANT_SETTING_KIND = "assistant-setting";
 export const ASSISTANT_SETTING_GROUP = "assistant-setting";
 /**
+ * Settings → Local AI changes that rewrite the assistant's model or speech
+ * setup and restart it: turning Local AI off, Local-only, the speech-to-text
+ * pick, removing the speech engine (POST /setup-api/local-ai,
+ * /local-ai/exclusive, /stt, DELETE /whisper?scope=engine, with `background:
+ * true`). One at a time on the box.
+ */
+export const LOCAL_AI_CHANGE_KIND = "local-ai-change";
+export const LOCAL_AI_CHANGE_GROUP = "local-ai-change";
+/**
  * Every kind that is a Settings action run as a job (src/lib/settings-jobs.ts):
  * `meta` carries `subject`/`action`/`label`, and the desktop's corner card
  * draws it with a turning ring.
@@ -58,4 +67,5 @@ export const SETTINGS_JOB_KINDS: readonly string[] = [
   ...PROVIDER_AUTH_KINDS,
   CHANNEL_SETUP_KIND,
   ASSISTANT_SETTING_KIND,
+  LOCAL_AI_CHANGE_KIND,
 ];
