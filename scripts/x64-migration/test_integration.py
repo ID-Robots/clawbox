@@ -374,7 +374,6 @@ ln -s ../lib/node_modules/openclaw/openclaw.mjs "$prefix/bin/openclaw"
         source=source.replace('/run/clawbox-x64-core.lock',str(root/'core.lock'))
         source=source.replace('/run/clawbox-gateway-maintenance',str(root/'guard'))
         source=source.replace('/run/clawbox-x64-gateway-restart-owed',str(root/'restart-owed'))
-        source=source.replace('/run/systemd/system/clawbox-gateway.service.d/99-clawbox-maintenance.conf',str(root/'dropin/guard.conf'))
         source=source.replace('/usr/local/libexec/clawbox/clawbox-gateway-maintenance.sh',str(maintenance))
         source=source.replace('/usr/local/libexec/clawbox/clawbox-x64-gateway.sh',str(gateway))
         source=source.replace('/usr/bin/systemctl',str(systemctl))
@@ -509,7 +508,7 @@ printf 'patched\\n' > "$1/patched-by-hook.js"
         (root/'gateway-state').write_text('active\n')
         (root/'gateway').write_text(f'''#!/bin/sh
 printf 'gateway-%s\\n' "$1" >> '{root}/events'
-# A step cut short after it stopped the gateway under its own guard, before it left it.
+# A step cut short after it stopped the gateway, before it started it again.
 if [ "$1" = stop ] && [ -f '{root}/cut-after-stop' ]; then rm -f '{root}/cut-after-stop'; kill -KILL "$PPID"; fi
 [ "$1" != is-active ] || [ "$(cat '{root}/gateway-state')" = active ]
 ''')
@@ -630,21 +629,24 @@ esac
         self.assertEqual((root/'gateway-state').read_text().strip(),'inactive')
         self.assertFalse((root/'restart-owed').exists())
 
-    def test_patch_step_cut_short_inside_its_own_guard_is_finished_by_the_retry(self):
-        """The guard it left would otherwise pass for another holder's: gateway down, exit 0."""
+    def test_patch_step_restart_takes_no_guard_so_a_run_cut_short_in_it_is_finished_by_the_retry(self):
+        """A guard left by the killed run would pass for another holder's: gateway down, exit 0."""
         root,worker=self.dist_patch_fixture()
         (root/'cut-after-stop').write_text('')
         result=self.run_worker(worker,'openclaw_patch')
         self.assertNotEqual(result.returncode,0)
-        self.assertTrue((root/'guard').is_dir())
         self.assertEqual((root/'gateway-state').read_text().strip(),'inactive')
+        # The guard helper reloads systemd on every enter and leave: it never ran.
+        self.assertNotIn('system-daemon-reload',(root/'events').read_text().splitlines())
+        self.assertFalse((root/'guard').exists())
         (root/'events').write_text('')
         result=self.run_worker(worker,'openclaw_patch')
         self.assertEqual(result.returncode,0,result.stderr)
         self.assertIn('Finishing the gateway restart',result.stdout)
-        self.assertIn('system-start',(root/'events').read_text().splitlines())
+        events=(root/'events').read_text().splitlines()
+        self.assertIn('system-start',events)
+        self.assertNotIn('system-daemon-reload',events)
         self.assertEqual((root/'gateway-state').read_text().strip(),'active')
-        self.assertFalse((root/'guard').exists())
         self.assertFalse((root/'restart-owed').exists())
 
     def test_patch_step_owing_a_start_leaves_another_holders_guard_alone(self):
