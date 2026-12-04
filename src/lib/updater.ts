@@ -7702,9 +7702,12 @@ async function runUpdate(steps: UpdateStepDef[], startFrom: number, options: Run
         // The desktop's core step archives and migrates the state when the
         // pin moves, which is minutes per gigabyte of agent database
         // (X64_DESKTOP_CORE_STEP_TIMEOUT_MS says why the budget is its own).
+        // Its patch step shares it: a patch that changed the core restarts the
+        // gateway there, behind the same core lock, and a stop waits out the
+        // gateway's own drain.
         const timeoutMs = desktopIntegration && step.id === "bootstrap_updater"
           ? 900_000
-          : desktopIntegration && step.id === "openclaw_install"
+          : desktopIntegration && (step.id === "openclaw_install" || step.id === "openclaw_patch")
             ? X64_DESKTOP_CORE_STEP_TIMEOUT_MS
             : step.id === "openclaw_install"
               ? await applianceOpenclawInstallTimeoutMs()

@@ -4466,6 +4466,21 @@ describe("updater", () => {
       expectNoApplianceMaintenance();
     });
 
+    it("gives the desktop patch step the core step's budget: a changed core restarts the gateway there", async () => {
+      setupExecFileMock({
+        // The run ends at the next fail-fast step, with nothing left running.
+        "clawbox-run-root-step.sh gateway_setup": new Error("Job for clawbox-root-update@gateway_setup.service failed"),
+        ping: { stdout: "", stderr: "" },
+        systemctl: { stdout: "", stderr: "" },
+      });
+      updater.startUpdate();
+      await vi.waitFor(() => expect(updater.getUpdateState().phase).toBe("failed"));
+      expect(updater.getUpdateState().steps.find((s) => s.id === "openclaw_patch")?.status).toBe("completed");
+      const patch = mockExecFile.mock.calls.find(([, args]) => (args as string[]).includes("openclaw_patch"));
+      expect(patch?.[2]).toEqual(expect.objectContaining({ timeout: 6_630_000 }));
+      expectNoApplianceMaintenance();
+    });
+
     it("reports a coding installer failure before cycling the desktop gateway", async () => {
       setupExecFileMock({
         "/usr/bin/setpriv": new Error("Claude Code checksum mismatch"),
