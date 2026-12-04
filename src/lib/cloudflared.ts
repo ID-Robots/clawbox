@@ -96,7 +96,7 @@ export async function namedTunnelConnected(timeoutMs = 2_000): Promise<boolean> 
   try {
     const addr = (await fs.readFile(TUNNEL_METRICS_FILE, "utf-8")).trim();
     if (!/^127\.0\.0\.1:\d{1,5}$/.test(addr)) return false;
-    const res = await fetch(`http://${addr}/ready`, { signal: AbortSignal.timeout(timeoutMs), cache: "no-store" });
+    const res = await fetch(`http://${addr}/ready`, { signal: AbortSignal.timeout(timeoutMs), cache: "no-store", redirect: "manual" });
     await res.body?.cancel();
     return res.status === 200;
   } catch {

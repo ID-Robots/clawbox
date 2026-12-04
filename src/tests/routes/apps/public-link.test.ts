@@ -378,6 +378,9 @@ describe("listing", () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     try {
       const listing = GET(req("GET"));
+      // The limit's timer is set as the status is asked for, after the route's own file reads.
+      for (let i = 0; i < 1000 && vi.mocked(getTunnelStatus).mock.calls.length === 0; i += 1) await new Promise((r) => setImmediate(r));
+      expect(getTunnelStatus).toHaveBeenCalled();
       await vi.advanceTimersByTimeAsync(STABLE_HOST_TIMEOUT_MS);
       const body = await (await listing).json();
       expect(body).toMatchObject({ stableAddress: false, links: [{ url: `https://calm-river.trycloudflare.com/?k=${token}`, stableAddress: false }] });
@@ -481,9 +484,19 @@ describe("a permanent link's stable address, /l/<id> (TASK-2278)", () => {
     const visits = [visit(id, `?k=${token}`), visit(id, `?k=${token}`), visit(id, `?k=${token}`)];
     for (let i = 0; i < 100 && vi.mocked(lookup).mock.calls.length === calls; i += 1) await new Promise((r) => setTimeout(r, 5));
     await new Promise((r) => setTimeout(r, 50));
+    // Still running past the window: no second one beside it.
+    expect(await Promise.race([stableLinkTarget(id, token, Date.now() + 2 * QUICK_LOOKUP_RETRY_MS), new Promise((r) => setTimeout(() => r("waiting"), 50))])).toBe("waiting");
+    expect(vi.mocked(lookup).mock.calls.length).toBe(calls + 1);
     answer({ address: "198.51.100.7", family: 4 });
     expect((await Promise.all(visits)).map((res) => res.status)).toEqual([302, 302, 302]);
     expect(vi.mocked(lookup).mock.calls.length).toBe(calls + 1);
+
+    // A failure is not remembered past a clock set back.
+    live(id, "https://after-clock-change.trycloudflare.com", Date.now() - 120_000);
+    vi.mocked(lookup).mockRejectedValueOnce(Object.assign(new Error("getaddrinfo ENOTFOUND"), { code: "ENOTFOUND" }));
+    await waits();
+    expect(await stableLinkTarget(id, token, Date.now() - 60_000)).toMatchObject({ kind: "redirect" });
+    expect(vi.mocked(lookup).mock.calls.length).toBe(calls + 3);
   });
 
   it("leads a visitor without the token to a password link's password page, never past it", async () => {

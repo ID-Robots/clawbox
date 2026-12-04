@@ -376,20 +376,24 @@ export const STABLE_REDIRECT_SETTLE_MS = 10_000;
 const resolvedQuickHosts = new Set<string>();
 
 /**
- * At most one lookup of a quick hostname per this long: every visitor shares
- * the one running, and one that failed answers for the rest of it.
+ * One lookup of a quick hostname at a time, and at most one per this long:
+ * every visitor shares the one running (getaddrinfo holds a thread of the
+ * server's small pool until it answers), and one that failed answers for the
+ * rest of it.
  */
 export const QUICK_LOOKUP_RETRY_MS = 5_000;
-const quickHostLookups = new Map<string, { at: number; resolves: Promise<boolean> }>();
+const quickHostLookups = new Map<string, { at: number; done: boolean; resolves: Promise<boolean> }>();
 
 async function quickHostResolves(origin: string, now: number): Promise<boolean> {
   const host = new URL(origin).hostname;
   if (resolvedQuickHosts.has(host)) return true;
   let last = quickHostLookups.get(host);
-  if (!last || now - last.at >= QUICK_LOOKUP_RETRY_MS) {
-    if (quickHostLookups.size >= 4 * MAX_LINKS) quickHostLookups.clear();
-    last = { at: now, resolves: lookup(host).then(() => true, () => false) };
-    quickHostLookups.set(host, last);
+  // `now < last.at`: the clock was set back since; that window is over too.
+  if (!last || (last.done && (now - last.at >= QUICK_LOOKUP_RETRY_MS || now < last.at))) {
+    if (quickHostLookups.size >= 4 * MAX_LINKS) for (const [h, l] of quickHostLookups) if (l.done) quickHostLookups.delete(h);
+    const entry = { at: now, done: false, resolves: Promise.resolve(false) };
+    entry.resolves = lookup(host).then(() => true, () => false).finally(() => { entry.done = true; });
+    quickHostLookups.set(host, (last = entry));
   }
   if (!(await last.resolves)) return false;
   quickHostLookups.delete(host);
