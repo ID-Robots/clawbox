@@ -1345,7 +1345,7 @@ OPENCLAW_RETRY=/usr/bin/env
 if [ -n "${SRC_DIR:-}" ] && [ -x "$SRC_DIR/scripts/openclaw-maintenance-retry.sh" ]; then
   OPENCLAW_RETRY="$SRC_DIR/scripts/openclaw-maintenance-retry.sh"
 fi
-OPENCLAW_VERSION="2026.11.12"
+OPENCLAW_VERSION="2026.12.2"
 
 # Pinned Hermes agent release, in the same spirit as $OPENCLAW_VERSION above:
 # the fleet runs the build WE chose instead of whatever
@@ -8681,7 +8681,8 @@ step_openclaw_install() {
     # finished it. One error class builds that sentence for every phase (input
     # publication, settlement, session archive publication, session source
     # retirement, config include publication), always advising doctor --fix
-    # again. Nothing else is retried: exit 2 ran no migration, and the other
+    # again. Nothing else is retried but a plugin upgrade doctor left for
+    # `update repair` first (below): exit 2 ran no migration, and the other
     # exit-1 states "cannot" be resolved by "repeating the same repair
     # invocation" (docs/cli/doctor/running.md). The verdict is the last pass's.
     local _oc_doctor_out
@@ -8743,10 +8744,24 @@ step_openclaw_install() {
       # conflict retry per run, also on the pass after the plugin turn-off.
       if [ "$_oc_doctor_conflict_retried" -ne 0 ] || [ "$_oc_doctor_rc" -ne 1 ] \
         || [ -n "$_oc_doctor_blocker" ] \
-        || [ -z "$_oc_doctor_conflict" ]; then
+        || { [ -z "$_oc_doctor_conflict" ] && ! grep -aqF 'Run "openclaw update repair", then "openclaw doctor --fix"' <<<"$_oc_doctor_out"; }; then
         break
       fi
       _oc_doctor_conflict_retried=1
+      # A plugin's data/settings upgrade left unfinished names what comes first:
+      # 'Run "openclaw update repair", then "openclaw doctor --fix"' (pinned core).
+      # Doctor alone fails the same way again where a renamed config key meets
+      # the configured codex plugin (TASK-3084); run as the record helper below
+      # runs it, the gateway still stopped. Its verdict is the next pass's.
+      if grep -aqF 'Run "openclaw update repair", then "openclaw doctor --fix"' <<<"$_oc_doctor_out"; then
+        _oc_doctor_conflict="${_oc_doctor_conflict:-a plugin data/settings upgrade doctor left unfinished, after openclaw update repair}"
+        echo "  Running openclaw update repair before doctor --fix again; $((SECONDS - _oc_step_started))s into the step"
+        as_clawbox -H env \
+          OPENCLAW_STATE_DIR="$CLAWBOX_HOME/.openclaw" \
+          OPENCLAW_CONFIG_PATH="$CLAWBOX_HOME/.openclaw/openclaw.json" \
+          OPENCLAW_SERVICE_REPAIR_POLICY="$OPENCLAW_SERVICE_REPAIR_POLICY" \
+          "$OPENCLAW_BIN" update repair --yes --json </dev/null || true
+      fi
       echo "  Running openclaw doctor --fix again (pass $((_oc_doctor_pass + 1)) of $((_oc_doctor_pass + 1))) after: $_oc_doctor_conflict; $((SECONDS - _oc_step_started))s into the step"
     done
     # Once more, whatever doctor answered: a dashboard write that straddled the

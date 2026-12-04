@@ -247,7 +247,13 @@ case "$1" in
     printf 'archive' > "$out/fixture-openclaw-backup.tar.gz"; printf '{"ok":true}\n' ;;
   doctor)
     printf 'doctor-start\n' >> '{root}/events'
+    watched='{root}/.openclaw/workspace/state/watch.json'; seen=$(cat "$watched" 2>/dev/null)
     sleep 0.15
+    # The pinned core's pre-repair copy refuses a file that changed under it, a
+    # warning the pass goes on past.
+    if [ -f "$watched" ] && [ "$(cat "$watched")" != "$seen" ]; then
+      printf 'Pre-repair recovery copy was unavailable: Original update capture failed; incomplete copy removed | Original update file changed before capture: %s.\n' "$watched"
+    fi
     [ ! -f '{root}/doctor-says' ] || cat '{root}/doctor-says'
     if [ -f '{root}/doctor-mutates' ]; then
       printf 'migrated-by-%s' "$version" > '{root}/.openclaw/agents/main/agent/openclaw-agent.sqlite'
@@ -269,6 +275,16 @@ case "$1" in
       printf 'Plugin migration obligations changed during migration input publication. expected=[codex], current=[codex], changed=[codex:command, codex:reason].\n'
       exit 1
     fi
+    # The configured codex plugin beside a renamed config key: every doctor
+    # pass leaves its data/settings upgrade pending and fails loading its
+    # Doctor source, until an `update repair` (unless codex-pending says sticky).
+    if [ -f '{root}/codex-pending' ]; then
+      printf -- '- Refreshed stale configured plugin "codex" from @openclaw/codex@%s.\n' "$version"
+      printf '[state-migrations] Plugin "codex" data/settings upgrade is unfinished: The configured plugin package is missing or has not converged. Your existing data and settings have been kept. Run "openclaw update repair", then "openclaw doctor --fix" to retry the upgrade.\n'
+      printf 'doctor-end\n' >> '{root}/events'
+      printf 'Doctor could not complete maintenance. Check the reported service state and resolve the failure.\nPlugin codex Doctor source must be prepared before loading\n'
+      exit 1
+    fi
     [ ! -f '{root}/doctor-hangs' ] || sleep 30
     printf 'doctor-end\n' >> '{root}/events'
     exit "$(cat '{root}/core-exit')" ;;
@@ -281,6 +297,7 @@ case "$1" in
     printf 'update-%s policy=%s\n' "$2" "${OPENCLAW_SERVICE_REPAIR_POLICY:-unset}" >> '{root}/events'
     if [ "$2" = status ] && [ -f '{root}/update-status.json' ]; then cat '{root}/update-status.json'; fi
     if [ "$2" = repair ]; then printf '{"status":"ok","mode":"repair","reconciledRuns":["run-1"]}\n'; fi
+    if [ "$2" = repair ] && [ "$(cat '{root}/codex-pending' 2>/dev/null)" != sticky ]; then rm -f '{root}/codex-pending'; fi
     exit 0 ;;
   *) exit 64 ;;
 esac
@@ -637,6 +654,42 @@ exit {code}
                 else:
                     self.assertNotEqual(result.returncode,0)
                     self.assertEqual(events.count('doctor-start'),doctors,events)
+                    self.assertIn('restoring OpenClaw 2026.8.1',result.stderr)
+                    self.assertEqual(self.core_version(root/'lib/node_modules/openclaw'),'2026.8.1')
+                    self.assertEqual((root/'.openclaw/agents/main/agent/openclaw-agent.sqlite').read_text(),'agent-2026.8.1')
+                    self.assertNotIn('validate-2026.9.1',events)
+                self.assertFalse((root/'.openclaw-migration-pending').exists())
+
+    def test_plugin_upgrade_left_pending_while_a_workspace_file_changes_gets_update_repair_then_one_more_pass(self):
+        """TASK-3084: the owner's writer breaks doctor's own copy (a warning); the pending upgrade earns update repair and one more doctor; still pending rolls back."""
+        for sticky in [False,True]:
+            with self.subTest(still_pending=sticky):
+                root,worker,_=self.core_fixture()
+                (root/'mirror/config/openclaw-target.txt').write_text('2026.9.1\n')
+                (root/'doctor-mutates').write_text('')
+                (root/'codex-pending').write_text('sticky' if sticky else '')
+                watched=root/'.openclaw/workspace/state/watch.json'
+                watched.parent.mkdir(parents=True); watched.write_text('0\n')
+                writer=subprocess.Popen(['/bin/sh','-c','n=0; while :; do n=$((n+1)); echo $n > "$1"; sleep 0.01; done','_',str(watched)])
+                try:
+                    result=self.run_worker(worker,'openclaw_install')
+                finally:
+                    writer.kill(); writer.wait()
+                events=(root/'events').read_text().splitlines()
+                log=(self.recovery_points(root)[0]/'doctor.log').read_text()
+                self.assertEqual(log.count('Original update file changed before capture'),2,log)
+                self.assertEqual(log.count('Refreshed stale configured plugin'),2 if sticky else 1,log)
+                self.assertEqual(log.count('"mode":"repair"'),1,log)
+                order=['doctor-start','doctor-end','update-repair policy=external','doctor-start','doctor-end']
+                self.assertEqual([e for e in events if e in order][:5],order,events)
+                if not sticky:
+                    self.assertEqual(result.returncode,0,result.stderr)
+                    self.assertEqual(events.count('doctor-start'),3,events)
+                    self.assertEqual(self.core_version(root/'lib/node_modules/openclaw'),'2026.9.1')
+                    self.assertIn('configuration accepted',result.stdout)
+                else:
+                    self.assertNotEqual(result.returncode,0)
+                    self.assertEqual(events.count('doctor-start'),2,events)
                     self.assertIn('restoring OpenClaw 2026.8.1',result.stderr)
                     self.assertEqual(self.core_version(root/'lib/node_modules/openclaw'),'2026.8.1')
                     self.assertEqual((root/'.openclaw/agents/main/agent/openclaw-agent.sqlite').read_text(),'agent-2026.8.1')

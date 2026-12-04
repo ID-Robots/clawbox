@@ -1860,6 +1860,8 @@ async function runAsSingleRun(team: LiveTeam, tasks: readonly TeamTask[], source
           source,
           extraBrief: repoMapBrief(board, null),
           effort: board.effort,
+          // The team's worker: on the owner's worker provider, model and effort.
+          modelRole: "worker",
         });
       } catch (err) {
         if (err instanceof SlotsFullError && Date.now() - waitingSince < RUN_BUDGET_MS) {
