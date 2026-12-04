@@ -5,9 +5,10 @@
  * carries the marker below; it lives in /etc next to the device secret, so a
  * factory reset (which wipes data/) keeps it. Every box that was set up before
  * this flow existed has no marker and keeps its behaviour exactly as it was:
- * same hotspot and same captive-probe answers. This flow never changes SSH or
- * the system password, on any box.
- * provision-device.sh refuses a box that already has an owner, so the marker
+ * same hotspot, same captive-probe answers and the same factory-reset password.
+ * On a provisioned box the initial system/SSH password is the sticker's Wi-Fi
+ * password (SSH stays on); the wizard replaces it and a factory reset puts it
+ * back. provision-device.sh refuses a box that already has an owner, so the marker
  * can never appear on a customer's box through an update.
  *
  * When the answer cannot be read the box counts as NOT provisioned, i.e. it

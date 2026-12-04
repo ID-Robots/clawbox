@@ -69,6 +69,8 @@ function runStep() {
   const script = [
     "set -uo pipefail",
     `PROJECT_DIR="${project}"`,
+    `CLAWBOX_ETC="${tmp}/etc"`,
+    `ROOT_LIBEXEC_DIR="${tmp}/libexec"`,
     'CLAWBOX_USER="clawbox"',
     // The service account removes the input file: here, this suite's user.
     'as_clawbox() { "$@"; }',
@@ -216,6 +218,19 @@ d("install.sh::step_chpasswd", () => {
     expect(r.asClawbox).toEqual([`rm -f -- ${inputFile}`]);
     // Root's one read of the record; nothing that changes the checkout.
     expect(r.rootInHome).toEqual([`cat ${inputFile}`]);
+  });
+
+  // TASK-1572: a sticker-password request that outlived its step would turn
+  // the wizard's next password into the sticker one, so it fails closed too.
+  it("step_chpasswd changes no password while a device request it could not remove stays on disk", () => {
+    const request = path.join(project, "data", ".chpasswd-device");
+    fs.writeFileSync(request, "device\n", { mode: 0o600 });
+    const r = runLocked("step_chpasswd", failRm);
+    expect(r.status).toBe(1);
+    expect(r.stderr).toBe(`Error: could not remove ${request}; the password was not changed\n`);
+    expect(r.rootInHome).toEqual([]);
+    expect(fedToChpasswd()).toBe("");
+    expect(fs.existsSync(request)).toBe(true);
   });
 
   it("step_chpasswd still refuses a symlinked input file with 64, and the account removes the link", () => {
@@ -481,5 +496,47 @@ d("root never evaluates a clawbox-writable data file", () => {
     // A WiFi PSK may contain almost anything, so the value is passed through
     // whole — it is only ever an argv element for nmcli, never evaluated.
     expect(r.stdout).toBe("p a$s w'ord");
+  });
+});
+
+d("step_chpasswd — provisioned boxes get their sticker password back (TASK-1572)", () => {
+  const etc = () => path.join(tmp, "etc");
+  const request = () => path.join(project, "data", ".chpasswd-device");
+  function fakeDeviceSecret() {
+    fs.mkdirSync(path.join(tmp, "libexec"), { recursive: true });
+    fs.writeFileSync(path.join(tmp, "libexec", "device-secret.sh"),
+      `#!/usr/bin/env bash\necho "device-secret $*" >> "${tmp}/device-calls"\n`, { mode: 0o755 });
+  }
+  const deviceCalls = () => (fs.existsSync(path.join(tmp, "device-calls")) ? fs.readFileSync(path.join(tmp, "device-calls"), "utf-8") : "");
+
+  it("refuses the device request on a box that was not provisioned, and feeds chpasswd nothing", () => {
+    fakeDeviceSecret();
+    fs.writeFileSync(request(), "device\n", { mode: 0o600 });
+    const r = runStep();
+    expect(r.status).toBe(66);
+    expect(fs.existsSync(request())).toBe(false);
+    expect(fedToChpasswd()).toBe("");
+    expect(deviceCalls()).toBe("");
+  });
+
+  it("sets the sticker password on a provisioned box", () => {
+    fakeDeviceSecret();
+    fs.mkdirSync(etc(), { recursive: true });
+    fs.writeFileSync(path.join(etc(), "provisioned"), "provisioned\n");
+    fs.writeFileSync(request(), "device\n", { mode: 0o600 });
+    const r = runStep();
+    expect(r.status).toBe(0);
+    expect(deviceCalls()).toContain("device-secret set-password");
+    expect(fedToChpasswd()).toBe("");
+    expect(fs.existsSync(request())).toBe(false);
+  });
+
+  it("an owner's own password clears the sticker-password marker", () => {
+    fs.mkdirSync(etc(), { recursive: true });
+    fs.writeFileSync(path.join(etc(), "password-is-device"), "P 2026-10-15\n");
+    fs.writeFileSync(inputFile, "clawbox:owner-chosen\n", { mode: 0o600 });
+    const r = runStep();
+    expect(r.status).toBe(0);
+    expect(fs.existsSync(path.join(etc(), "password-is-device"))).toBe(false);
   });
 });
