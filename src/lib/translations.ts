@@ -8,6 +8,7 @@ import { primeRadiantTranslations } from "./prime-radiant-translations";
 import { chatStepTranslations } from "./chat-step-translations";
 import { mailDraftTranslations } from "./mail-draft-translations";
 import { linkedBoxesTranslations } from "./linked-boxes-translations";
+import { localHttpsTranslations } from "./local-https-translations";
 
 // Merge setup + desktop + clawkeep + edition translations per locale.
 // Order matters: later sources override earlier ones, so a clawkeep-specific
@@ -25,6 +26,7 @@ function mergeTranslations(
   chatStep: Record<Locale, Record<string, string>>,
   mailDraft: Record<Locale, Record<string, string>>,
   linkedBoxes: Record<Locale, Record<string, string>>,
+  localHttps: Record<Locale, Record<string, string>>,
 ): Record<Locale, Record<string, string>> {
   const merged = {} as Record<Locale, Record<string, string>>;
   for (const locale of Object.keys(setup) as Locale[]) {
@@ -45,6 +47,8 @@ function mergeTranslations(
       ...mailDraft[locale],
       // Settings → Linked ClawBoxes and the desktop's box switcher (TASK-2519).
       ...linkedBoxes[locale],
+      // Settings → Network → Secure local address (Local HTTPS).
+      ...localHttps[locale],
     };
   }
   return merged;
@@ -10001,4 +10005,5 @@ export const translations = mergeTranslations(
   chatStepTranslations,
   mailDraftTranslations,
   linkedBoxesTranslations,
+  localHttpsTranslations,
 );

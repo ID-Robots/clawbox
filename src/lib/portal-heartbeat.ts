@@ -39,7 +39,8 @@ let inFlight: Promise<void> | null = null;
 // restart re-derives it from the next answer.
 let hostnameMismatch = false;
 
-async function getOrCreateDeviceId(): Promise<string> {
+/** The box's `dev_<16 hex>` portal identity — also what Local HTTPS names itself by. */
+export async function getOrCreateDeviceId(): Promise<string> {
   // Three-tier resolution, picked so the *same physical Pi* always
   // surfaces under the same portal entry even when state gets wiped:
   //
@@ -115,7 +116,7 @@ async function readPortalToken(key: string): Promise<string | null> {
  * account (Remote Control's tunnel hangs off it); it spends no AI, so the
  * link's token is as good an account credential here as the chat one.
  */
-async function readClawAiToken(): Promise<string | null> {
+export async function readClawAiToken(): Promise<string | null> {
   return (await readPortalToken(CLAWBOX_AI_TOKEN_CONFIG_KEY))
     ?? (await readPortalToken(SUBSCRIPTION_LINK_TOKEN_KEY));
 }
