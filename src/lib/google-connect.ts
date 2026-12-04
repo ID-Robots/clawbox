@@ -54,7 +54,7 @@ import {
   type GogSkillChange,
 } from "@/lib/openclaw-config";
 import { refreshSkillsCache } from "@/lib/openclaw-skill-info";
-import path, { untraced } from "@/lib/runtime-path";
+import path, { untraced } from "./runtime-path";
 
 export const GOOGLE_CONNECT_STATE_PATH = path.join(DATA_DIR, "google-connect-state.json");
 export const GOOGLE_CONNECT_RECORD_PATH = path.join(DATA_DIR, "google-connect.json");
@@ -211,6 +211,25 @@ function sameSecret(a: string, b: string): boolean {
   return x.length === y.length && crypto.timingSafeEqual(x, y);
 }
 
+// One start, callback or disconnect at a time: each sees the pending sign-in
+// and the record as the one before it left them, so a state is claimed once, a
+// callback never removes a newer start's state, and a disconnect waits for a
+// callback already exchanging its code instead of answering before it lands.
+// On `globalThis`, so every route bundle of this one server process shares it.
+// `finishing`: a callback matched its state and has not finished — still a
+// sign-in in progress.
+const FLOW_KEY = Symbol.for("clawbox.google-connect-flow");
+type Flow = { chain: Promise<unknown>; finishing: boolean };
+const flow: Flow = ((globalThis as unknown as Record<symbol, Flow | undefined>)[FLOW_KEY] ??= {
+  chain: Promise.resolve(),
+  finishing: false,
+});
+function serialized<T>(fn: () => Promise<T>): Promise<T> {
+  const run = flow.chain.then(fn, fn);
+  flow.chain = run.catch(() => {});
+  return run;
+}
+
 // ── The record of a connect ──
 
 interface ConnectRecord {
@@ -312,9 +331,9 @@ async function writeHermesGrant(
   return { clientSecretWritten: true };
 }
 
-async function removeHermesGrant(clientId: string): Promise<void> {
+async function removeHermesGrant(clientId: string, clientSecretWritten: boolean): Promise<void> {
   if ((await hermesGrantClient()) === clientId) await unlinkIfPresent(googleTokenPath());
-  if (clientIdOfSecretFile(await readJsonObject(googleClientSecretPath())) === clientId) {
+  if (clientSecretWritten && clientIdOfSecretFile(await readJsonObject(googleClientSecretPath())) === clientId) {
     await unlinkIfPresent(googleClientSecretPath());
   }
 }
@@ -452,6 +471,7 @@ async function connectGog(
   scopes: string[],
   password: string,
   newPassword: boolean,
+  progress: { keyringSet: boolean },
 ): Promise<GogConnectChange> {
   const gog = await ensureGog();
   if ((await gogAccounts(gog, password)).some((a) => sameEmail(a, email) && a.client !== GOG_CLIENT)) {
@@ -462,7 +482,10 @@ async function connectGog(
   // picked by name is theirs.
   const keyring = parseJson(await runGog(gog, ["--no-input", "--json", "auth", "keyring"], password));
   const keyringSet = keyring.keyring_backend === "auto" && keyring.source !== "env";
-  if (keyringSet) await runGog(gog, ["--no-input", "--json", "auth", "keyring", "file"], password);
+  if (keyringSet) {
+    await runGog(gog, ["--no-input", "--json", "auth", "keyring", "file"], password);
+    progress.keyringSet = true;
+  }
   await runGog(
     gog,
     ["--client", GOG_CLIENT, "--no-input", "--json", "auth", "credentials", "-"],
@@ -531,19 +554,22 @@ export interface GoogleConnectStatus {
 
 export async function readGoogleConnectStatus(config: GoogleConnectOAuthConfig | null): Promise<GoogleConnectStatus> {
   const here = harnessesHere();
-  const [record, pending, hermesClient] = await Promise.all([
+  const [stored, pending, hermesClient] = await Promise.all([
     readRecord(),
     readPending(),
     here.hermes ? hermesGrantClient() : Promise.resolve(null),
   ]);
+  // Until a callback is done, what it has written so far is not a connection yet.
+  const record = flow.finishing ? null : stored;
   return {
     configured: config !== null,
     connected: record !== null,
     email: record?.email ?? null,
     scopes: record?.scopes ?? [],
-    pending: record === null && pending !== null && isFresh(pending) && pending.clientId === config?.clientId,
+    pending: flow.finishing
+      || (record === null && pending !== null && isFresh(pending) && pending.clientId === config?.clientId),
     runtimes: here,
-    ownClient: record === null && hermesClient !== null,
+    ownClient: !flow.finishing && record === null && hermesClient !== null,
   };
 }
 
@@ -566,6 +592,10 @@ export async function startGoogleConnect(config: GoogleConnectOAuthConfig, origi
       error: "Google can be connected only from this ClawBox's local address, on the same network as the box.",
     };
   }
+  return serialized(() => startSignIn(config, origin));
+}
+
+async function startSignIn(config: GoogleConnectOAuthConfig, origin: string): Promise<GoogleStartResult> {
   const here = harnessesHere();
   if ((await readRecord()) !== null) {
     return { ok: false, status: 409, code: "already_connected", error: "A Google account is already connected. Disconnect it first." };
@@ -616,8 +646,9 @@ function fail(status: number, code: string, error: string): GoogleConnectResult 
 }
 
 /**
- * Ask Google to forget a grant: "revoked", "gone" (Google's 400: the token is
- * already revoked or expired) or "unreachable" (no answer, or Google's own error).
+ * Ask Google to forget a grant: "revoked", "gone" (Google's 400 `invalid_token`:
+ * the token is already revoked or expired) or "unreachable" (no answer, Google's
+ * own error, or a refusal that does not say the token is gone).
  */
 async function revokeAtGoogle(endpoint: string, token: string): Promise<"revoked" | "gone" | "unreachable"> {
   try {
@@ -625,10 +656,14 @@ async function revokeAtGoogle(endpoint: string, token: string): Promise<"revoked
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
       body: new URLSearchParams({ token }).toString(),
+      // The token is in the body: never let a redirect carry it anywhere else.
+      redirect: "error",
       signal: AbortSignal.timeout(10_000),
     });
     if (res.ok) return "revoked";
-    return res.status === 400 ? "gone" : "unreachable";
+    if (res.status !== 400) return "unreachable";
+    const body = await res.json().catch(() => null) as unknown;
+    return isRecord(body) && body.error === "invalid_token" ? "gone" : "unreachable";
   } catch {
     return "unreachable";
   }
@@ -671,16 +706,27 @@ async function lookupEmail(config: GoogleConnectOAuthConfig, accessToken: string
  * Finish a sign-in the relay brought back: the query Google sent to the relay,
  * unchanged. Never throws for a refusal; the reason travels on the result.
  */
-export async function finishGoogleConnect(
-  config: GoogleConnectOAuthConfig,
-  query: URLSearchParams,
-): Promise<GoogleConnectResult> {
+export function finishGoogleConnect(config: GoogleConnectOAuthConfig, query: URLSearchParams): Promise<GoogleConnectResult> {
+  return serialized(async () => {
+    try {
+      return await finishSignIn(config, query);
+    } finally {
+      flow.finishing = false;
+    }
+  });
+}
+
+/** Hermes did not take the new grant up (register-mcp.sh failed, or its running gateway did not restart). */
+class HermesNotAppliedError extends Error {}
+
+async function finishSignIn(config: GoogleConnectOAuthConfig, query: URLSearchParams): Promise<GoogleConnectResult> {
   const state = query.get("state") ?? "";
   const pending = await readPending();
   if (!pending) return fail(400, "no_session", "No Google sign-in is waiting on this ClawBox. Start again from Settings.");
   if (!state || !sameSecret(state, pending.state)) {
     return fail(403, "state_mismatch", "This answer from Google belongs to a different sign-in. Start again from Settings.");
   }
+  flow.finishing = true;
   await clearPending();
   if (!isFresh(pending)) return fail(400, "expired", "The Google sign-in took too long and expired. Start again.");
   if (pending.clientId !== config.clientId) {
@@ -705,6 +751,8 @@ export async function finishGoogleConnect(
         redirect_uri: pending.redirectUri,
         code_verifier: pending.codeVerifier,
       }).toString(),
+      // The client secret is in the body: a redirect must not carry it on.
+      redirect: "error",
       signal: AbortSignal.timeout(30_000),
     });
   } catch {
@@ -725,6 +773,12 @@ export async function finishGoogleConnect(
   // granted of ours, and refuse a grant with none of it.
   const granted = typeof data.scope === "string" ? data.scope.split(/\s+/).filter(Boolean) : [];
   const scopes = GOOGLE_CONNECT_SCOPES.filter((s) => granted.includes(s));
+  // calendar.events alone reads neither Drive's `about` nor the primary
+  // calendar, so it cannot say which account this is.
+  if (scopes.length && !scopes.includes(DRIVE_FILE) && !scopes.includes(CALENDAR_READ)) {
+    await revokeAtGoogle(config.revokeEndpoint, refreshToken);
+    return fail(400, "scope_too_narrow", "Google allowed only changing calendar events, which does not say which account this is. Start again and allow Drive or viewing your calendars too.");
+  }
   const email = scopes.length ? await lookupEmail(config, accessToken, scopes) : null;
   if (!email) {
     await revokeAtGoogle(config.revokeEndpoint, refreshToken);
@@ -758,17 +812,22 @@ export async function finishGoogleConnect(
   // The keyring password gog already opens with, or a new one for a keyring
   // that has none yet; known before the first gog write so a failure can undo it.
   let gogPassword = "";
+  // What gog was changed before a failure, so the undo puts its keyring backend back too.
+  const gogProgress = { keyringSet: false };
   try {
     if (here.openclaw) {
       const existing = await readGogKeyringPassword();
       gogPassword = existing ?? crypto.randomBytes(24).toString("base64url");
-      record.openclaw = await connectGog(config, email, refreshToken, scopes, gogPassword, existing === null);
+      record.openclaw = await connectGog(config, email, refreshToken, scopes, gogPassword, existing === null, gogProgress);
     }
     if (here.hermes) {
       const expiresIn = typeof data.expires_in === "number" ? data.expires_in : null;
       record.hermes = await writeHermesGrant(config, { accessToken, refreshToken, expiresIn, scopes });
     }
     await writePrivateJson(GOOGLE_CONNECT_RECORD_PATH, record);
+    // register-mcp.sh reads the record to release the skill, so it runs after
+    // the write; a connect Hermes did not take up is not reported as done.
+    if (record.hermes && !(await applyHermesSkill())) throw new HermesNotAppliedError();
   } catch (err) {
     await revokeAtGoogle(config.revokeEndpoint, refreshToken);
     if (err instanceof GogOwnAccountError) {
@@ -777,11 +836,15 @@ export async function finishGoogleConnect(
     console.error("[google-connect] storing the sign-in failed:", err instanceof Error ? err.message : err);
     if (record.openclaw) await disconnectGog(email, record.openclaw).catch(() => {});
     // Stopped inside gog: whatever of ClawBox's it stored goes; the config was not touched.
-    else if (gogPassword) await removeFromGog(email, gogPassword, false).catch(() => {});
-    if (here.hermes) await removeHermesGrant(config.clientId).catch(() => {});
+    else if (gogPassword) await removeFromGog(email, gogPassword, gogProgress.keyringSet).catch(() => {});
+    if (here.hermes) await removeHermesGrant(config.clientId, record.hermes?.clientSecretWritten === true).catch(() => {});
+    await unlinkIfPresent(GOOGLE_CONNECT_RECORD_PATH).catch(() => {});
+    if (err instanceof HermesNotAppliedError) {
+      await applyHermesSkill();
+      return fail(502, "apply_failed", "Google said yes, but Hermes could not take the sign-in up, so it was undone. Try again.");
+    }
     return fail(500, "store_failed", "Google said yes, but the sign-in could not be stored on this ClawBox, so it was undone. Try again.");
   }
-  if (record.hermes) await applyHermesSkill();
   return { ok: true, email, scopes };
 }
 
@@ -797,7 +860,11 @@ export type GoogleDisconnectResult =
  * accounts are left alone. When Google cannot be reached nothing is removed —
  * the record holds the only copy ClawBox could revoke with — and a retry works.
  */
-export async function disconnectGoogle(config: GoogleConnectOAuthConfig | null): Promise<GoogleDisconnectResult> {
+export function disconnectGoogle(config: GoogleConnectOAuthConfig | null): Promise<GoogleDisconnectResult> {
+  return serialized(() => disconnectAccount(config));
+}
+
+async function disconnectAccount(config: GoogleConnectOAuthConfig | null): Promise<GoogleDisconnectResult> {
   await clearPending();
   const record = await readRecord();
   if (!record) return { ok: true, revoked: false };
@@ -811,14 +878,29 @@ export async function disconnectGoogle(config: GoogleConnectOAuthConfig | null):
     };
   }
   const revoked = revoke === "revoked";
+  // The record stays until Hermes has taken the change up: it is what a retry
+  // of Disconnect starts from (the grant is revoked by then, so Google answers
+  // that it is gone and the steps below find nothing left to remove).
+  let applied = true;
   try {
     if (record.openclaw) await disconnectGog(record.email, record.openclaw);
-    if (record.hermes) await removeHermesGrant(record.clientId);
-    await unlinkIfPresent(GOOGLE_CONNECT_RECORD_PATH);
+    if (record.hermes) {
+      await removeHermesGrant(record.clientId, record.hermes.clientSecretWritten);
+      // A box switched to OpenClaw since has no Hermes to take anything up.
+      if (harnessesHere().hermes) applied = await applyHermesSkill();
+    }
+    if (applied) await unlinkIfPresent(GOOGLE_CONNECT_RECORD_PATH);
   } catch (err) {
     console.error("[google-connect] disconnect failed:", err instanceof Error ? err.message : err);
     return { ok: false, status: 500, code: "disconnect_failed", error: "The Google account could not be removed from this ClawBox. Try again." };
   }
-  if (record.hermes) await applyHermesSkill();
+  if (!applied) {
+    return {
+      ok: false,
+      status: 502,
+      code: "apply_failed",
+      error: "Google was signed out, but Hermes could not take the change up yet. Try Disconnect again.",
+    };
+  }
   return { ok: true, revoked };
 }

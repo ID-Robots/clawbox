@@ -18,7 +18,7 @@ vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
  * relay. Pinned: the card's routes stay shut until the box has the client;
  * only the owner, from this box's pages, can start; the consent asks for the
  * three scopes and nothing else (no Gmail), with PKCE and a state that names
- * the box's origin for the relay; the relay (simulated here exactly as
+ * the box's origin for the relay; the relay (its callback built as
  * docs/agents/google-connect.md specifies) brings Google's answer back, and the
  * grant reaches gog through gog's OWN commands (named client "clawbox") and
  * OpenClaw's `skills.entries.gog`, or Hermes' google-workspace files; a
@@ -215,8 +215,9 @@ async function started(origin = BOX): Promise<URL> {
 }
 
 /**
- * What the clawbox.com relay does (docs/agents/google-connect.md): read the
- * origin out of the state, keep Google's query byte for byte, fixed path.
+ * The callback the clawbox.com relay sends the browser to (docs/agents/google-connect.md):
+ * the origin read out of the state, the fixed path, Google's parameters. It
+ * rebuilds the query, so it does not check the relay's byte-for-byte copy.
  */
 function throughRelay(consent: URL, googleQuery: Record<string, string>): Request {
   const state = consent.searchParams.get("state") ?? "";
@@ -230,6 +231,31 @@ function throughRelay(consent: URL, googleQuery: Record<string, string>): Reques
 async function connect(): Promise<Response> {
   const consent = await started();
   return CALLBACK(throughRelay(consent, { code: "4/test-code", scope: google.scope }));
+}
+
+/** Hold Google's token endpoint: `reached` once a callback is exchanging its code, `release` lets it answer. */
+function holdTokenExchange(): { reached: Promise<void>; release: () => void } {
+  const fetchMock = vi.mocked(globalThis.fetch);
+  const real = fetchMock.getMockImplementation()!;
+  let reach!: () => void;
+  let open!: () => void;
+  const reached = new Promise<void>((resolve) => { reach = resolve; });
+  const gate = new Promise<void>((resolve) => { open = resolve; });
+  fetchMock.mockImplementation(async (input, init) => {
+    if (String(input) === "https://oauth2.googleapis.com/token") {
+      reach();
+      await gate;
+    }
+    return real(input, init);
+  });
+  return { reached, release: open };
+}
+
+/** Answer Google's revoke endpoint with `res`, everything else as before. */
+function revokeAnswers(res: () => Response): void {
+  const fetchMock = vi.mocked(globalThis.fetch);
+  const real = fetchMock.getMockImplementation()!;
+  fetchMock.mockImplementation(async (input, init) => (String(input).endsWith("/revoke") ? res() : real(input, init)));
 }
 
 beforeAll(async () => {
@@ -538,8 +564,39 @@ describe("OpenClaw: through the relay into gog", () => {
     expect(await res.text()).toContain('data-result="store_failed"');
     expect(google.revoked).toEqual(["test-refresh-token"]);
     expect(JSON.parse(fs.readFileSync(gogState(), "utf-8")).clients).toEqual([]);
+    // The file keyring it chose before the import failed goes back to gog's default too.
+    expect(JSON.parse(fs.readFileSync(gogState(), "utf-8")).backend).toBe("auto");
     expect(openclawConfig()).toEqual({ skills: { entries: { gog: { enabled: false } } } });
     expect(fs.existsSync(recordPath())).toBe(false);
+  });
+
+  it("leaves gog switched off when the owner turned it off while connected", async () => {
+    fs.writeFileSync(openclawJson(), JSON.stringify({ skills: { entries: { gog: { enabled: true } } } }));
+    expect((await connect()).status).toBe(200);
+    const config = openclawConfig() as { skills: { entries: { gog: Record<string, unknown> } } };
+    config.skills.entries.gog.enabled = false;
+    fs.writeFileSync(openclawJson(), JSON.stringify(config));
+    expect((await DISCONNECT(disconnectReq())).status).toBe(200);
+    expect(gogEntry()).toEqual({ enabled: false });
+  });
+
+  it("keeps everything when Google refuses the revoke without saying the token is gone", async () => {
+    await connect();
+    revokeAnswers(() => Response.json({ error: "invalid_request" }, { status: 400 }));
+    const res = await DISCONNECT(disconnectReq());
+    expect(res.status).toBe(502);
+    expect(await res.json()).toMatchObject({ code: "revoke_failed", connected: true });
+    expect(fs.existsSync(recordPath())).toBe(true);
+    expect(JSON.parse(fs.readFileSync(gogState(), "utf-8")).accounts).toHaveLength(1);
+  });
+
+  it("never lets a redirect carry the client secret or the refresh token on", async () => {
+    await connect();
+    await DISCONNECT(disconnectReq());
+    const posts = vi.mocked(globalThis.fetch).mock.calls
+      .filter(([input]) => ["https://oauth2.googleapis.com/token", "https://oauth2.googleapis.com/revoke"].includes(String(input)));
+    expect(posts).toHaveLength(2);
+    for (const [, init] of posts) expect(init?.redirect).toBe("error");
   });
 });
 
@@ -571,6 +628,17 @@ describe("callback refusals", () => {
     expect(fs.existsSync(statePath())).toBe(false);
   });
 
+  it("refuses, before any lookup, a grant of calendar events alone, which cannot say whose account it is", async () => {
+    google.scope = CAL_EVENTS;
+    const res = await connect();
+    expect(res.status).toBe(400);
+    expect(await res.text()).toContain('data-result="scope_too_narrow"');
+    expect(google.aboutAuth).toEqual([]);
+    expect(google.revoked).toEqual(["test-refresh-token"]);
+    expect(fs.existsSync(recordPath())).toBe(false);
+    expect(gogCalls()).toEqual([]);
+  });
+
   it("revokes a grant that allowed none of the scopes", async () => {
     google.scope = "openid";
     const res = await connect();
@@ -578,6 +646,59 @@ describe("callback refusals", () => {
     expect(google.revoked).toEqual(["test-refresh-token"]);
     expect(fs.existsSync(recordPath())).toBe(false);
     expect(gogCalls()).toEqual([]);
+  });
+});
+
+describe("one sign-in step at a time", () => {
+  it("keeps the card polling while a callback is still exchanging its code", async () => {
+    const consent = await started();
+    const hold = holdTokenExchange();
+    const callback = CALLBACK(throughRelay(consent, { code: "4/test-code", scope: google.scope }));
+    await hold.reached;
+    expect(await (await GET(getReq())).json()).toMatchObject({ pending: true, connected: false });
+    hold.release();
+    expect((await callback).status).toBe(200);
+    expect(await (await GET(getReq())).json()).toMatchObject({ pending: false, connected: true });
+  });
+
+  it("a disconnect waits for a callback already exchanging its code, then removes what it connected", async () => {
+    const consent = await started();
+    const hold = holdTokenExchange();
+    const callback = CALLBACK(throughRelay(consent, { code: "4/test-code", scope: google.scope }));
+    await hold.reached;
+    let answered = false;
+    const disconnect = DISCONNECT(disconnectReq()).then((res) => { answered = true; return res; });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(answered).toBe(false);
+    hold.release();
+    expect((await callback).status).toBe(200);
+    const res = await disconnect;
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ connected: false, revoked: true });
+    expect(google.revoked).toEqual(["test-refresh-token"]);
+    expect(fs.existsSync(recordPath())).toBe(false);
+  });
+
+  it("exchanges the code once when the same answer comes back twice at once", async () => {
+    const consent = await started();
+    const again = () => CALLBACK(throughRelay(consent, { code: "4/test-code", scope: google.scope }));
+    const statuses = (await Promise.all([again(), again()])).map((r) => r.status);
+    expect(statuses.sort()).toEqual([200, 400]);
+    expect(google.tokenBodies).toHaveLength(1);
+  });
+
+  it("a start while a callback is exchanging waits for it, and does not stack a second sign-in", async () => {
+    const consent = await started();
+    const hold = holdTokenExchange();
+    const callback = CALLBACK(throughRelay(consent, { code: "4/test-code", scope: google.scope }));
+    await hold.reached;
+    const second = START(startReq());
+    hold.release();
+    expect((await callback).status).toBe(200);
+    const res = await second;
+    expect(res.status).toBe(409);
+    expect((await res.json()).code).toBe("already_connected");
+    expect(fs.existsSync(statePath())).toBe(false);
   });
 });
 
@@ -641,5 +762,65 @@ withScript("Hermes: google-workspace's files, through the real register-mcp.sh",
     expect(res.status).toBe(409);
     expect((await res.json()).code).toBe("own_client");
     expect(JSON.parse(fs.readFileSync(tokenPath(), "utf-8"))).toEqual(own);
+  });
+
+  it("undoes a connect Hermes did not take up, and says so", async () => {
+    h.restart.mockResolvedValue(false);
+    const res = await connect();
+    expect(res.status).toBe(502);
+    expect(await res.text()).toContain('data-result="apply_failed"');
+    expect(google.revoked).toEqual(["test-refresh-token"]);
+    expect(fs.existsSync(recordPath())).toBe(false);
+    expect(fs.existsSync(tokenPath())).toBe(false);
+    expect(fs.existsSync(secretPath())).toBe(false);
+    expect(disabledSkills()).toContain("google-workspace");
+    expect(await (await GET(getReq())).json()).toMatchObject({ connected: false, pending: false });
+  });
+
+  it("keeps the record when Hermes did not take a disconnect up, so Disconnect again finishes it", async () => {
+    expect((await connect()).status).toBe(200);
+    h.restart.mockResolvedValue(false);
+    const res = await DISCONNECT(disconnectReq());
+    expect(res.status).toBe(502);
+    expect(await res.json()).toMatchObject({ code: "apply_failed", connected: true });
+    expect(fs.existsSync(recordPath())).toBe(true);
+    expect(fs.existsSync(tokenPath())).toBe(false);
+    // The retry: Google already forgot the token, Hermes takes the change up now.
+    h.restart.mockResolvedValue(null);
+    revokeAnswers(() => Response.json({ error: "invalid_token", error_description: "Token expired or revoked" }, { status: 400 }));
+    const retry = await DISCONNECT(disconnectReq());
+    expect(retry.status).toBe(200);
+    expect(await retry.json()).toMatchObject({ connected: false, revoked: false });
+    expect(fs.existsSync(recordPath())).toBe(false);
+    expect(disabledSkills()).toContain("google-workspace");
+  });
+
+  it("finishes a disconnect on a box switched to OpenClaw since, with no Hermes left to ask", async () => {
+    expect((await connect()).status).toBe(200);
+    setEdition("openclaw");
+    h.restart.mockResolvedValue(false);
+    const res = await DISCONNECT(disconnectReq());
+    expect(res.status).toBe(200);
+    expect(fs.existsSync(recordPath())).toBe(false);
+    expect(fs.existsSync(tokenPath())).toBe(false);
+  });
+
+  it("leaves a client file the connect did not write, even one that names ClawBox's client", async () => {
+    fs.writeFileSync(secretPath(), JSON.stringify({ installed: { client_id: "111-own.apps.googleusercontent.com" } }));
+    expect((await connect()).status).toBe(200);
+    const owners = { installed: { client_id: CLIENT_ID, client_secret: "owners-copy" } };
+    fs.writeFileSync(secretPath(), JSON.stringify(owners));
+    expect((await DISCONNECT(disconnectReq())).status).toBe(200);
+    expect(JSON.parse(fs.readFileSync(secretPath(), "utf-8"))).toEqual(owners);
+  });
+
+  it("keeps google-workspace off for a record that names no client", () => {
+    fs.writeFileSync(recordPath(), JSON.stringify({ email: "owner@example.com", refreshToken: "x", hermes: {} }));
+    fs.writeFileSync(tokenPath(), JSON.stringify({ refresh_token: "test-refresh-token" }));
+    execFileSync("/bin/bash", [path.join(root, "scripts", "register-mcp.sh")], {
+      env: { ...process.env, CLAWBOX_ROOT: root, HOME: home },
+      stdio: "ignore",
+    });
+    expect(disabledSkills()).toContain("google-workspace");
   });
 });

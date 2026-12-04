@@ -597,7 +597,9 @@ def google_connected():
     if not record or not isinstance(record.get("hermes"), dict) or not token:
         return False
     refresh = token.get("refresh_token")
-    return isinstance(refresh, str) and refresh.strip() != "" and token.get("client_id") == record.get("clientId")
+    client_id = record.get("clientId")
+    return (isinstance(refresh, str) and refresh.strip() != ""
+            and isinstance(client_id, str) and client_id.strip() != "" and token.get("client_id") == client_id)
 
 
 google_is_connected = google_connected()

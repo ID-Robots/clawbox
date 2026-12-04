@@ -3251,7 +3251,8 @@ export async function disconnectGogSkill(
     const skillEnv = isPlainObject(entry.env) ? entry.env : null;
     if (skillEnv && change.addedAccount && skillEnv.GOG_ACCOUNT === opts.account) delete skillEnv.GOG_ACCOUNT;
     if (skillEnv && Object.keys(skillEnv).length === 0) delete entry.env;
-    if (!opts.othersRemain) {
+    // Only the switch the connect left on: one the owner turned off since is theirs.
+    if (!opts.othersRemain && entry.enabled === true) {
       if (change.enabledBefore === null) delete entry.enabled;
       else entry.enabled = change.enabledBefore;
     }
