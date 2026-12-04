@@ -141,6 +141,31 @@ describe.skipIf(!hasPython3)("gateway-pre-start.sh channel security", () => {
       expect(out.changed).toBe(true);
     });
 
+    it("preserves an owned discord allowlist policy", () => {
+      // An owner who picks the allowlist over the pairing default has it
+      // re-applied by a box-side guard every 15 minutes. Deleting it at boot
+      // made the boot script and that guard fight over the same key.
+      const out = applyPolicy({
+        channels: { discord: { enabled: true, dmPolicy: "allowlist", allowFrom: [OWNER] } },
+      });
+      expect(out.channels.discord.dmPolicy).toBe("allowlist");
+      expect(out.channels.discord.allowFrom).toEqual([OWNER]);
+      expect(out.changed).toBe(false);
+    });
+
+    it("still strips a discord pairing policy, which the pairing default covers", () => {
+      const out = applyPolicy({ channels: { discord: { dmPolicy: "pairing", allowFrom: [OWNER] } } });
+      expect(out.channels.discord).not.toHaveProperty("dmPolicy");
+      expect(out.changed).toBe(true);
+    });
+
+    it("still strips an owned allowlist from telegram", () => {
+      // Only Discord owns this key; telegram keeps the pairing default.
+      const out = applyPolicy({ channels: { telegram: { dmPolicy: "allowlist" } } });
+      expect(out.channels.telegram).not.toHaveProperty("dmPolicy");
+      expect(out.changed).toBe(true);
+    });
+
     it("still strips every telegram allowFrom entry", () => {
       const out = applyPolicy({ channels: { telegram: { allowFrom: [OWNER] } } });
       expect(out.channels.telegram).not.toHaveProperty("allowFrom");
