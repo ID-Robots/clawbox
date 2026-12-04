@@ -17,11 +17,11 @@ One shared helper, built on the background tasks of TASK-2056 (`src/lib/backgrou
 
 | | Actions | Run as a job |
 |---|---|---|
-| Local AI and voice | 19 | 6 (TASK-2056) |
-| Updates, harness and system | 19 | 0 |
-| Provider sign-ins and AI settings (with the sign-out) | 17 | 5 (this PR) |
-| Messaging channels | 21 | 8 (this PR) |
-| Network, users, devices and appearance | 12 | 0 |
+| Local AI and voice | 19 | 10 (TASK-2056, TASK-2157) |
+| Updates, harness and system | 19 | 4 (TASK-2157) |
+| Provider sign-ins and AI settings (with the sign-out) | 17 | 5 (TASK-2148) |
+| Messaging channels | 21 | 8 (TASK-2148) |
+| Network, users, devices and appearance | 12 | 3 (TASK-2157) |
 
 Rows below that say **no** are the work of the next PRs. A row whose verdict is "— n/a" or "✅ survives" with nothing in the window to lose may still be judged instant or not worth a job; that judgement is per row, made when its area is converted.
 
@@ -37,7 +37,7 @@ Rows below that say **no** are the work of the next PRs. A row whose verdict is 
 | Action | Route | File | Closing Settings at `a2c1718af` | Runs as a job now |
 |---|---|---|---|---|
 | Gemma 4 (llama.cpp) install, enable, make primary | `POST /setup-api/llamacpp/install {scope:'local', activate?}` | `src/app/setup-api/llamacpp/install/route.ts` | ✅ survives | ✅ job (TASK-2056) |
-| Turn off Local AI (Gemma stop, fallback clear) | `POST /setup-api/local-ai {action:'disable'}` | `src/app/setup-api/local-ai/route.ts` | ⚠️ loses progress | no |
+| Turn off Local AI (Gemma stop, fallback clear) | `POST /setup-api/local-ai {action:'disable'}` | `src/app/setup-api/local-ai/route.ts` | ⚠️ loses progress | ✅ job (TASK-2157) |
 | Gemma 4 GGUF removal (uninstall) | `DELETE /setup-api/llamacpp/models?engine=1` | `src/app/setup-api/llamacpp/models/route.ts` | ⚠️ loses progress | no |
 | Box voice (Kokoro) install, Local AI row | `POST /setup-api/tts/install {}` | `src/app/setup-api/tts/install/route.ts` | ✅ survives | ✅ job (TASK-2056) |
 | Box voice (Kokoro) install, Voice tab 'fix' button | `POST /setup-api/tts/install {}` | `src/app/setup-api/tts/install/route.ts` | ⚠️ loses progress | ✅ job (TASK-2056), re-attach added in its second slice |
@@ -45,12 +45,12 @@ Rows below that say **no** are the work of the next PRs. A row whose verdict is 
 | Speech engine install (faster-whisper, CUDA build, base weights) | `POST /setup-api/whisper {action:'install-engine'}` | `src/app/setup-api/whisper/route.ts` | ✅ survives | ✅ job (TASK-2056) |
 | Speech model size download, then switch (weights fetch, then unit restart) | `POST /setup-api/whisper {size}` | `src/app/setup-api/whisper/route.ts` | ⚠️ loses progress | ✅ job (TASK-2056) |
 | Speech model size removal | `DELETE /setup-api/whisper?size=` | `src/app/setup-api/whisper/route.ts` | ⚠️ loses progress | no |
-| Speech-to-text engine removal (all sizes, stamp, unit) | `DELETE /setup-api/whisper?scope=engine` | `src/app/setup-api/whisper/route.ts` | ⚠️ loses progress | no |
+| Speech-to-text engine removal (all sizes, stamp, unit) | `DELETE /setup-api/whisper?scope=engine` | `src/app/setup-api/whisper/route.ts` | ⚠️ loses progress | ✅ job (TASK-2157) |
 | Memory-search embedder (Qwen3 GGUF) download, incl. 'Download again' | `POST /setup-api/embed/install {force}` | `src/app/setup-api/embed/install/route.ts` | ⚠️ loses progress | ✅ job (TASK-2056) |
 | Memory-search model removal | `DELETE /setup-api/embed/install` | `src/app/setup-api/embed/install/route.ts` | ⚠️ loses progress | no |
 | Kokoro or Whisper unit enable or disable (enable --now), and turn on while stopped | `POST /setup-api/local-models {id, enabled}` | `src/app/setup-api/local-models/route.ts` | ⚠️ loses progress | no |
-| Speech-to-text primary switch (on this box / ClawBox cloud) | `POST /setup-api/stt {primary}` | `src/app/setup-api/stt/route.ts` | ⚠️ loses progress | no |
-| Local-only mode switch (fallback list, session overrides, gateway settle) | `POST /setup-api/local-ai/exclusive {enabled}` | `src/app/setup-api/local-ai/exclusive/route.ts` | ⚠️ loses progress | no |
+| Speech-to-text primary switch (on this box / ClawBox cloud) | `POST /setup-api/stt {primary}` | `src/app/setup-api/stt/route.ts` | ⚠️ loses progress | ✅ job (TASK-2157) |
+| Local-only mode switch (fallback list, session overrides, gateway settle) | `POST /setup-api/local-ai/exclusive {enabled}` | `src/app/setup-api/local-ai/exclusive/route.ts` | ⚠️ loses progress | ✅ job (TASK-2157) |
 | Kokoro voice warm-up (model load after start) | `POST /setup-api/tts/warm` | `src/app/setup-api/tts/warm/route.ts` | ✅ survives | no |
 | Voice settings writes: engine select (incl. wiring), voice, language, auto-reply, auto-play, short answers | `POST /setup-api/tts {action:'select'\\|'voice'\\|'language'\\|'autoReply'\\|'autoPlayAll'\\|'shortSpoken'}` | `src/app/setup-api/tts/route.ts` | ⚠️ loses progress | no |
 | Voice sample ('Hear it') synthesis | `POST /setup-api/tts/sample {text, engine, voice}` | `src/app/setup-api/tts/sample/route.ts` | ⚠️ loses progress | no |
@@ -65,14 +65,14 @@ Rows below that say **no** are the work of the next PRs. A row whose verdict is 
 | Update branch pin (Beta channel switch, branch override Save, downgrade override) | `POST /setup-api/system/update-branch {branch\\|null[, downgrade override]}` | `src/app/setup-api/system/update-branch/route.ts` | ⚠️ loses progress | no |
 | Harness swap OpenClaw <-> Hermes (locked boxes; NDJSON stream around root unit harness_swap) | `POST /setup-api/harness/swap {harness}` | `src/app/setup-api/harness/swap/route.ts` | ⚠️ loses progress | no |
 | Runtime harness switch (dual edition with licence: identity sync, then flip) | `POST /setup-api/harness/select {harness}` | `src/app/setup-api/harness/select/route.ts` | ⚠️ loses progress | no |
-| ClawBox MCP device tools on/off | `POST /setup-api/harness/mcp {enabled}` | `src/app/setup-api/harness/mcp/route.ts` | ⚠️ loses progress | no |
-| Path-guard switch (protected-path guard) | `POST /setup-api/settings/path-guard {enabled}` | `src/app/setup-api/settings/path-guard/route.ts` | ⚠️ loses progress | no |
+| ClawBox MCP device tools on/off | `POST /setup-api/harness/mcp {enabled}` | `src/app/setup-api/harness/mcp/route.ts` | ⚠️ loses progress | ✅ job (TASK-2157) |
+| Path-guard switch (protected-path guard) | `POST /setup-api/settings/path-guard {enabled}` | `src/app/setup-api/settings/path-guard/route.ts` | ⚠️ loses progress | ✅ job (TASK-2157) |
 | Computer-use switch (Hermes desktop control; dormant unless CLAWBOX_COMPUTER_USE_SETTING=1) | `POST /setup-api/settings/computer-use {enabled}` | `src/app/setup-api/settings/computer-use/route.ts` | ⚠️ loses progress | no |
-| Background jobs switch (check-ins, memory review, skill learning; OpenClaw restart) | `POST /setup-api/background-jobs {id, enabled}` | `src/app/setup-api/background-jobs/route.ts` | ⚠️ loses progress | no |
+| Background jobs switch (check-ins, memory review, skill learning; OpenClaw restart) | `POST /setup-api/background-jobs {id, enabled}` | `src/app/setup-api/background-jobs/route.ts` | ⚠️ loses progress | ✅ job (TASK-2157) |
 | Desktop environment switch (boot target; takes effect at next boot) - NOT in the old inventory | `POST /setup-api/system/desktop {enabled}` | `src/app/setup-api/system/desktop/route.ts` | ⚠️ loses progress | no |
 | Performance mode (power profile) | `POST /setup-api/system/power-profile {mode}` | `src/app/setup-api/system/power-profile/route.ts` | ⚠️ loses progress | no |
 | Remote Access tunnel start, regenerate URL, and Cancel (clawbox-tunnel.service) | `POST /setup-api/portal/start (regenerate uses the same route); /setup-api/portal/stop (Cancel)` | `src/app/setup-api/portal/start/route.ts` | ✅ survives | no |
-| Install cloudflared (Remote Access) | `POST /setup-api/install/run-step {step:'cloudflared_install'}` | `src/app/setup-api/install/run-step/route.ts` | ⚠️ loses progress | no |
+| Install cloudflared (Remote Access) | `POST /setup-api/install/run-step {step:'cloudflared_install'}` | `src/app/setup-api/install/run-step/route.ts` | ⚠️ loses progress | ✅ job (TASK-2157) |
 | Plugin repair Retry ('Needs repair' badge; Channels and Providers) | `POST /setup-api/plugins/repair {pluginId}` | `src/app/setup-api/plugins/repair/route.ts` | ✅ survives | no |
 | OpenClaw agent database maintenance ('Run now') | `POST /setup-api/gateway/db-maintenance {action:'run'}` | `src/app/setup-api/gateway/db-maintenance/route.ts` | ✅ survives | no |
 | Factory reset (wipe and reboot) | `POST /setup-api/setup/reset {password, confirm}` | `src/app/setup-api/setup/reset/route.ts` | ⚠️ loses progress | no |
@@ -137,10 +137,10 @@ Rows below that say **no** are the work of the next PRs. A row whose verdict is 
 | Saved Wi-Fi network: change password or forget | `POST /setup-api/wifi/update {action:'update'\\|'forget', ssid, password?}` | `src/app/setup-api/wifi/update/route.ts` | ⚠️ loses progress | no |
 | Hotspot toggle, name and password (AP restart or stop) | `POST /setup-api/system/hotspot {enabled?, ssid, password?}` | `src/app/setup-api/system/hotspot/route.ts` | ⚠️ loses progress | no |
 | Reboot wait, then redirect to the new .local name | `GET (no-cors probe) none (probe of the new origin's /setup-api/setup/status)` | — | ❌ dies | no |
-| Create user account (Linux account via user_add root step) | `POST /setup-api/users {username,password}` | `src/app/setup-api/users/route.ts` | ⚠️ loses progress | no |
-| Remove user account and home (user_remove root step) | `DELETE /setup-api/users {username}` | `src/app/setup-api/users/route.ts` | ⚠️ loses progress | no |
+| Create user account (Linux account via user_add root step) | `POST /setup-api/users {username,password}` | `src/app/setup-api/users/route.ts` | ⚠️ loses progress | ✅ job (TASK-2157) |
+| Remove user account and home (user_remove root step) | `DELETE /setup-api/users {username}` | `src/app/setup-api/users/route.ts` | ⚠️ loses progress | ✅ job (TASK-2157) |
 | Monitor brightness writes over DDC/CI (ddcutil) | `POST (GET for reads) /setup-api/monitors/brightness {monitor, value}` | `src/app/setup-api/monitors/brightness/route.ts` | ✅ survives | no |
-| Pet install and select, or pet off (Hermes CLI, or direct Petdex download on OpenClaw) | `POST /setup-api/pets/select {slug} or {slug:null}` | `src/app/setup-api/pets/select/route.ts` | ⚠️ loses progress | no |
+| Pet install and select, or pet off (Hermes CLI, or direct Petdex download on OpenClaw) | `POST /setup-api/pets/select {slug} or {slug:null}` | `src/app/setup-api/pets/select/route.ts` | ⚠️ loses progress | ✅ job (TASK-2157) |
 | Pet thumbnail fetch (remote sheet, cropped and cached) | `GET /setup-api/pets/thumb?slug=` | `src/app/setup-api/pets/thumb/route.ts` | ✅ survives | no |
 | Wallpaper upload (client-only) | `none none` | `src/app/page.tsx` | — n/a | no |
 | System password change (chpasswd root step) *(coverage pass)* | `POST /setup-api/system/credentials` | `src/app/setup-api/system/credentials/route.ts` | ⚠️ loses progress | no |
