@@ -180,6 +180,8 @@ export const ClarifyPrompt = memo(function ClarifyPrompt({ card, onAnswer }: Cla
   // What is ticked but not yet sent, per qid. Ordered by the CHOICE order
   // rather than the click order, so the answer reads the way the question asked.
   const [ticked, setTicked] = useState<Record<string, string[]>>({});
+  // The folded answered line opens to the whole answer and folds again.
+  const [unfolded, setUnfolded] = useState(false);
 
   const setDraft = useCallback((qid: string, value: string) => {
     setDrafts((prev) => ({ ...prev, [qid]: value }));
@@ -268,14 +270,19 @@ export const ClarifyPrompt = memo(function ClarifyPrompt({ card, onAnswer }: Cla
   // with `answered` (TASK-3060). The full card with its questions stayed on
   // screen beside the rest of the turn. The questions stay on the line's
   // tooltip, and so does the whole answer, which a long typed one clips on
-  // the line; an expired or failed card keeps its full shape, which says why.
+  // the line: a click, a tap, Enter or Space unfolds the line to the whole
+  // answer and folds it again. An expired or failed card keeps its full
+  // shape, which says why.
   if (outstanding.length === 0 && !expired && !failed) {
     const skipped = t("chat.clarify.skipped");
     const line = t("chat.clarify.answered", {
       answer: questions.map((question) => describeClarifyAnswer(answered[question.qid], skipped)).join(" · "),
     });
     return (
-      <div
+      <button
+        type="button"
+        aria-expanded={unfolded}
+        onClick={() => setUnfolded((open) => !open)}
         data-testid="chat-clarify"
         data-request-id={requestId}
         data-compact="true"
@@ -284,13 +291,17 @@ export const ClarifyPrompt = memo(function ClarifyPrompt({ card, onAnswer }: Cla
           alignSelf: "flex-start",
           maxWidth: "100%",
           display: "flex",
-          alignItems: "center",
+          alignItems: unfolded ? "flex-start" : "center",
           gap: 6,
           padding: "4px 10px",
           borderRadius: 10,
           background: CARD_BG,
           border: CARD_BORDER,
           opacity: 0.75,
+          font: "inherit",
+          color: "inherit",
+          textAlign: "left",
+          cursor: "pointer",
         }}
       >
         <span className="material-symbols-rounded" aria-hidden="true" style={{ fontSize: 14, color: QUESTION_FG }}>
@@ -298,11 +309,13 @@ export const ClarifyPrompt = memo(function ClarifyPrompt({ card, onAnswer }: Cla
         </span>
         <span
           data-testid="chat-clarify-answered"
-          style={{ color: MUTED_FG, fontSize: 12, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
+          style={unfolded
+            ? { color: MUTED_FG, fontSize: 12, whiteSpace: "pre-wrap", overflowWrap: "anywhere" }
+            : { color: MUTED_FG, fontSize: 12, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
         >
           {line}
         </span>
-      </div>
+      </button>
     );
   }
 

@@ -110,6 +110,8 @@ export const AskUserPrompt = memo(function AskUserPrompt({ card, nowMs, onAnswer
   // `<label htmlFor>` targets instead of three labels pointing at the first.
   const idPrefix = useId();
   const [draft, setDraft] = useState<Draft>({});
+  // The folded answered line opens to the whole answer and folds again.
+  const [unfolded, setUnfolded] = useState(false);
 
   const { questions, status, expiresAtMs, busy, error, answers } = card;
   const actionable = questionIsActionable(card, nowMs);
@@ -183,8 +185,9 @@ export const AskUserPrompt = memo(function AskUserPrompt({ card, nowMs, onAnswer
   // comes first (TASK-3060). The full card with its question and "Answered:"
   // lines stayed in the transcript until a reload. The question stays on the
   // line's tooltip, and so does the whole answer, which a long typed one
-  // clips on the line; cancelled and expired keep the full card, which says
-  // why nothing was answered.
+  // clips on the line: a click, a tap, Enter or Space unfolds the line to the
+  // whole answer and folds it again. Cancelled and expired keep the full card,
+  // which says why nothing was answered.
   if (status === "answered") {
     const recorded = questions
       .map((question) => describeQuestionAnswer(
@@ -195,7 +198,10 @@ export const AskUserPrompt = memo(function AskUserPrompt({ card, nowMs, onAnswer
       ? t("chat.askUser.answered", { answer: recorded.join(" · ") })
       : t("chat.askUser.answeredUnknown");
     return (
-      <div
+      <button
+        type="button"
+        aria-expanded={unfolded}
+        onClick={() => setUnfolded((open) => !open)}
         data-testid="chat-ask-user"
         data-question-id={card.id}
         data-question-status="answered"
@@ -205,13 +211,17 @@ export const AskUserPrompt = memo(function AskUserPrompt({ card, nowMs, onAnswer
           alignSelf: "flex-start",
           maxWidth: "100%",
           display: "flex",
-          alignItems: "center",
+          alignItems: unfolded ? "flex-start" : "center",
           gap: 6,
           padding: "4px 10px",
           borderRadius: 10,
           background: CARD_BG,
           border: CARD_BORDER,
           opacity: 0.75,
+          font: "inherit",
+          color: "inherit",
+          textAlign: "left",
+          cursor: "pointer",
         }}
       >
         <span className="material-symbols-rounded" aria-hidden="true" style={{ fontSize: 14, color: TITLE_FG }}>
@@ -219,11 +229,13 @@ export const AskUserPrompt = memo(function AskUserPrompt({ card, nowMs, onAnswer
         </span>
         <span
           data-testid="chat-ask-user-answered"
-          style={{ color: MUTED_FG, fontSize: 12, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
+          style={unfolded
+            ? { color: MUTED_FG, fontSize: 12, whiteSpace: "pre-wrap", overflowWrap: "anywhere" }
+            : { color: MUTED_FG, fontSize: 12, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
         >
           {line}
         </span>
-      </div>
+      </button>
     );
   }
 

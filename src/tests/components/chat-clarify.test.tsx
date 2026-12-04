@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen, waitFor, fireEvent } from "@/tests/helpers/test-utils";
+import userEvent from "@testing-library/user-event";
 import ChatApp from "@/components/ChatApp";
 import { installHermesBox, mountHermesChat, type HermesBox } from "@/tests/helpers/hermes-chat-box";
 import { resetHarnessCache } from "@/lib/client-harness";
@@ -166,6 +167,48 @@ describe("a clarify the agent is parked on", () => {
     await waitFor(() => expect(screen.getByTestId("chat-clarify")).toHaveAttribute("data-compact", "true"));
     expect(screen.getByTestId("chat-clarify").getAttribute("title"))
       .toBe(`Deploy to production?\n${screen.getByTestId("chat-clarify-answered").textContent}`);
+  });
+
+  it("unfolds a long typed answer to all of it by click, keyboard and tap, and folds it again", async () => {
+    await askQuestion(SINGLE);
+    const long = `staging first ${"and keep production on the old build until the new one answers its health check ".repeat(3)}`.trim();
+    expect(long.length).toBeGreaterThan(200);
+    fireEvent.change(screen.getByTestId("chat-clarify-text"), { target: { value: long } });
+    fireEvent.click(screen.getByTestId("chat-clarify-submit"));
+    await waitFor(() => expect(screen.getByTestId("chat-clarify")).toHaveAttribute("data-compact", "true"));
+
+    // Folded by default: one clipped line, a real button that says it is shut.
+    const card = screen.getByTestId("chat-clarify");
+    const line = screen.getByTestId("chat-clarify-answered");
+    expect(card.tagName).toBe("BUTTON");
+    expect(card).toHaveAttribute("aria-expanded", "false");
+    expect(line.style.whiteSpace).toBe("nowrap");
+    expect(line.style.textOverflow).toBe("ellipsis");
+
+    const user = userEvent.setup();
+    // Mouse click opens it to the whole answer, wrapped; a second click folds it.
+    await user.click(card);
+    expect(card).toHaveAttribute("aria-expanded", "true");
+    expect(line.style.whiteSpace).toBe("pre-wrap");
+    expect(line.style.overflowWrap).toBe("anywhere");
+    expect(line.style.textOverflow).toBe("");
+    await user.click(card);
+    expect(card).toHaveAttribute("aria-expanded", "false");
+    expect(line.style.whiteSpace).toBe("nowrap");
+
+    // Keyboard: Tab reaches it, Enter and Space each toggle it.
+    card.blur();
+    while (document.activeElement !== card) await user.tab();
+    await user.keyboard("{Enter}");
+    expect(card).toHaveAttribute("aria-expanded", "true");
+    await user.keyboard(" ");
+    expect(card).toHaveAttribute("aria-expanded", "false");
+
+    // Touch: a tap with a touch pointer toggles it the same way.
+    await user.pointer({ keys: "[TouchA]", target: card });
+    expect(card).toHaveAttribute("aria-expanded", "true");
+    await user.pointer({ keys: "[TouchA]", target: card });
+    expect(card).toHaveAttribute("aria-expanded", "false");
   });
 
   it("sends a multi-select answer as a JSON array, in the order it was asked", async () => {
