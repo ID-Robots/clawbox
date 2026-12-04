@@ -91,9 +91,10 @@ if [[ " $* " == *" run "* ]]; then
   case "\${FAKE_NAMED:-ok}" in
     ok)
       echo "INF Starting tunnel tunnelID=abc token=\${TUNNEL_TOKEN}" >&2
+      echo "2026-12-04T18:46:17Z INF Starting metrics server on 127.0.0.1:20242/metrics" >&2
       echo "INF Registered tunnel connection connIndex=0 location=fra01 protocol=quic" >&2
       while true; do sleep 0.2; done ;;
-    die) echo "ERR failed to dial edge" >&2; exit 1 ;;
+    die) echo "INF Starting metrics server on 127.0.0.1:20243/metrics" >&2; echo "ERR failed to dial edge" >&2; exit 1 ;;
     refuse) echo "Provided Tunnel token is not valid." >&2; exit 1 ;;
     late) echo "INF Registered tunnel connection connIndex=0" >&2; sleep 1; exit 3 ;;
   esac
@@ -205,11 +206,14 @@ describe("run-tunnel.sh — named tunnel", () => {
     expect(run.output()).toContain("token=[redacted]");
     // The history records the stable URL, and only the URL.
     expect(readFileSync(cf("tunnel-url.log"), "utf-8")).toMatch(new RegExp(`Z https://${HOST.replace(/\./g, "\\.")}\\n$`));
+    // Where its /ready answers whether it is connected now (TASK-2278).
+    expect(readFileSync(cf("tunnel.metrics"), "utf-8")).toBe("127.0.0.1:20242\n");
 
     expect(await stop(run)).toBe(0);
     // A stop is not a failure: no quick tunnel was started behind it.
     expect(calls().match(/^argv:/gm)).toHaveLength(1);
     expect(existsSync(cf("tunnel.mode"))).toBe(false);
+    expect(existsSync(cf("tunnel.metrics"))).toBe(false);
     expect(existsSync(cf("named-tunnel"))).toBe(true);
   });
 
@@ -243,6 +247,8 @@ describe("run-tunnel.sh — named tunnel", () => {
     await waitFor(urlIs(QUICK_URL));
     expect(readFileSync(cf("tunnel.mode"), "utf-8").trim()).toBe("quick");
     expect(run.output()).toContain("falling back to the quick tunnel");
+    // The named run's /ready is gone with it.
+    expect(existsSync(cf("tunnel.metrics"))).toBe(false);
     // An early death is not a refusal: the credential stays for the next start.
     expect(readFileSync(cf("named-tunnel"), "utf-8")).toContain(TOKEN);
     expect(existsSync(cf("named-refused"))).toBe(false);

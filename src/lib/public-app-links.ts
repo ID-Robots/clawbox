@@ -55,6 +55,7 @@ import { createSerialLock } from "@/lib/serial-lock";
 import { PASSWORD_CONTROL_CHAR_RE, verifyPassword } from "@/lib/auth";
 import { API_ACCESS_VALUES, DEFAULT_API_PREFIX, opensAppApi, type PublicLinkApiAccess } from "@/lib/public-link-access";
 import { getTunnelStatus } from "@/lib/tunnel";
+import { namedTunnelConnected } from "@/lib/cloudflared";
 
 export const MAX_LINKS = 5;
 export const MIN_TTL_MINUTES = 1;
@@ -331,17 +332,33 @@ export function stableLinkUrl(hostname: string, link: Pick<StoredPublicLink, "id
   return `https://${hostname}/l/${link.id}?k=${link.token}`;
 }
 
+/** How long stableLinkHost may take before a listing goes on without the stable address. */
+export const STABLE_HOST_TIMEOUT_MS = 3_000;
+
 /**
  * `<boxHandle>.clawbox.tech` while the box's named tunnel is serving it —
  * Remote Access on, the named tunnel (not the quick fallback) running and
  * connected — else null. Only then does a stable address open anything.
  * `active`, not `activating`: a unit waiting out its restart delay after a
- * crash still has the files its last run could not clean up.
+ * crash still has the files its last run could not clean up. Connected means
+ * now, by cloudflared's own /ready: a named cloudflared that lost its
+ * connections keeps running, and its unit active, while it retries.
+ * Never longer than STABLE_HOST_TIMEOUT_MS: the link listing waits on this.
  */
 export async function stableLinkHost(): Promise<string | null> {
-  const status = await getTunnelStatus().catch(() => null);
-  if (status?.service !== "active" || status.mode !== "named" || !status.hostname) return null;
-  return status.tunnelUrl === `https://${status.hostname}` ? status.hostname : null;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), STABLE_HOST_TIMEOUT_MS); });
+  const serving = (async () => {
+    const status = await getTunnelStatus().catch(() => null);
+    if (status?.service !== "active" || status.mode !== "named" || !status.hostname) return null;
+    if (status.tunnelUrl !== `https://${status.hostname}`) return null;
+    return (await namedTunnelConnected()) ? status.hostname : null;
+  })().catch(() => null);
+  try {
+    return await Promise.race([serving, late]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 /**
@@ -358,10 +375,24 @@ export const STABLE_REDIRECT_SETTLE_MS = 10_000;
 /** Quick hostnames already seen to resolve; a handful at a time (one per live link). */
 const resolvedQuickHosts = new Set<string>();
 
-async function quickHostResolves(origin: string): Promise<boolean> {
+/**
+ * At most one lookup of a quick hostname per this long: every visitor shares
+ * the one running, and one that failed answers for the rest of it.
+ */
+export const QUICK_LOOKUP_RETRY_MS = 5_000;
+const quickHostLookups = new Map<string, { at: number; resolves: Promise<boolean> }>();
+
+async function quickHostResolves(origin: string, now: number): Promise<boolean> {
   const host = new URL(origin).hostname;
   if (resolvedQuickHosts.has(host)) return true;
-  if (!(await lookup(host).then(() => true, () => false))) return false;
+  let last = quickHostLookups.get(host);
+  if (!last || now - last.at >= QUICK_LOOKUP_RETRY_MS) {
+    if (quickHostLookups.size >= 4 * MAX_LINKS) quickHostLookups.clear();
+    last = { at: now, resolves: lookup(host).then(() => true, () => false) };
+    quickHostLookups.set(host, last);
+  }
+  if (!(await last.resolves)) return false;
+  quickHostLookups.delete(host);
   if (resolvedQuickHosts.size >= 4 * MAX_LINKS) resolvedQuickHosts.clear();
   resolvedQuickHosts.add(host);
   return true;
@@ -394,7 +425,7 @@ export async function stableLinkTarget(linkId: string, offered: string | null, n
   const rt = (await readRuntime())[link.id];
   const origin = typeof rt?.url === "string" && QUICK_ORIGIN_RE.test(rt.url) ? rt.url : null;
   const since = typeof rt?.updatedAt === "number" ? rt.updatedAt : 0;
-  if (!origin || rt?.state !== "live" || now - since < STABLE_REDIRECT_SETTLE_MS || !(await quickHostResolves(origin))) return { kind: "starting" };
+  if (!origin || rt?.state !== "live" || now - since < STABLE_REDIRECT_SETTLE_MS || !(await quickHostResolves(origin, now))) return { kind: "starting" };
   const url = publicLinkUrl(origin, link, await isServerApp(link.appId));
   return { kind: "redirect", location: offered === null ? url.slice(0, url.indexOf("?")) : url };
 }

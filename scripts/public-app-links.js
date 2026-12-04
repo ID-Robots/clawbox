@@ -895,6 +895,10 @@ function writeRuntime(root, entries) {
     fs.renameSync(tmp, runtime);
   } catch (err) {
     console.warn(`[public-app-links] could not write runtime state: ${err && err.message}`);
+    // What is left on disk describes an earlier moment: a tunnel that has
+    // exited since may still read live there, and /l/<id> would send visitors
+    // to it. No record is the honest one; every reader then waits (TASK-2278).
+    try { fs.rmSync(runtime, { force: true }); } catch {}
   }
 }
 

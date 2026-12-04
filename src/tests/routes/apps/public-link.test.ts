@@ -1,6 +1,8 @@
 // @vitest-environment node
 import { createRequire } from "module";
 import fs from "fs";
+import http from "http";
+import type net from "net";
 import path from "path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -19,7 +21,7 @@ import { getTunnelStatus } from "@/lib/tunnel";
 import { DATA_DIR } from "@/lib/config-store";
 import { DELETE, GET, PATCH, POST } from "@/app/setup-api/apps/public-link/route";
 import { GET as STABLE_GET } from "@/app/l/[linkId]/route";
-import { MAX_API_ALLOW, MAX_LINKS, STABLE_REDIRECT_SETTLE_MS, createPublicLink, disablePublicLink, listPublicLinks, parseApiAllow, setPublicLinkPassword, stableLinkHost, verifyLinkPasswordHash } from "@/lib/public-app-links";
+import { MAX_API_ALLOW, MAX_LINKS, QUICK_LOOKUP_RETRY_MS, STABLE_HOST_TIMEOUT_MS, STABLE_REDIRECT_SETTLE_MS, createPublicLink, disablePublicLink, listPublicLinks, parseApiAllow, setPublicLinkPassword, stableLinkHost, stableLinkTarget, verifyLinkPasswordHash } from "@/lib/public-app-links";
 
 /**
  * TASK-1478 — the owner's half of public app links: who may publish, what is
@@ -60,6 +62,26 @@ const BOX_HOST = "acme-box.clawbox.tech";
 const remoteAccessOff = { enabled: false, running: false, tunnelUrl: null, error: null, service: "inactive", managedBy: null, mode: null, hostname: null, target: null } as TunnelStatus;
 const namedTunnel = { ...remoteAccessOff, enabled: true, running: true, tunnelUrl: `https://${BOX_HOST}`, service: "active", managedBy: "systemd", mode: "named", hostname: BOX_HOST, target: "http://localhost:80" } as TunnelStatus;
 
+/**
+ * The named cloudflared's metrics server, where scripts/run-tunnel.sh recorded
+ * it: /ready answers `ready.status` (200 while a connection to Cloudflare is
+ * registered, 503 while none is), or nothing at all while `ready.silent`.
+ */
+const ready = { status: 200, silent: false };
+let metricsServer: http.Server | null = null;
+async function namedCloudflared(status: number) {
+  ready.status = status;
+  ready.silent = false;
+  metricsServer = http.createServer((req, res) => {
+    if (ready.silent) return;
+    res.writeHead(req.url === "/ready" ? ready.status : 404, { "content-type": "application/json" });
+    res.end(JSON.stringify({ status: ready.status, readyConnections: ready.status === 200 ? 4 : 0 }));
+  });
+  await new Promise<void>((resolve) => metricsServer!.listen(0, "127.0.0.1", resolve));
+  fs.mkdirSync(path.join(DATA_DIR, "cloudflared"), { recursive: true });
+  fs.writeFileSync(path.join(DATA_DIR, "cloudflared", "tunnel.metrics"), `127.0.0.1:${(metricsServer.address() as net.AddressInfo).port}\n`);
+}
+
 beforeEach(() => {
   fs.rmSync(DATA_DIR, { recursive: true, force: true });
   makeApp("notes");
@@ -70,8 +92,11 @@ beforeEach(() => {
   delete process.env.CLAWBOX_TEST_MODE;
 });
 
-afterEach(() => {
+afterEach(async () => {
   fs.rmSync(DATA_DIR, { recursive: true, force: true });
+  metricsServer?.closeAllConnections();
+  await new Promise((resolve) => (metricsServer ? metricsServer.close(resolve) : resolve(null)));
+  metricsServer = null;
 });
 
 describe("who may publish", () => {
@@ -270,6 +295,7 @@ describe("listing", () => {
     expect((await (await GET(req("GET"))).json()).stableAddress).toBe(false);
 
     vi.mocked(getTunnelStatus).mockResolvedValue(namedTunnel);
+    await namedCloudflared(200);
     const stable = `https://${BOX_HOST}/l/${id}?k=${token}`;
     expect((await listPublicLinks())[0]).toMatchObject({ state: "live", url: stable, stableAddress: true });
     const body = await (await GET(req("GET"))).json();
@@ -292,6 +318,7 @@ describe("listing", () => {
 
   it("keeps a temporary link on its quick tunnel, and offers no stable address unless the named tunnel is up and connected", async () => {
     vi.mocked(getTunnelStatus).mockResolvedValue(namedTunnel);
+    await namedCloudflared(200);
     await createPublicLink({ appId: "notes", mode: "temporary", ttlMinutes: 60 });
     const { id, token } = serving.readLinks(ROOT)[0];
     fs.writeFileSync(path.join(LINKS_DIR, "runtime.json"), JSON.stringify({ [id]: { url: "https://calm-river.trycloudflare.com", state: "live" } }));
@@ -312,6 +339,51 @@ describe("listing", () => {
     expect(await stableLinkHost()).toBeNull();
     vi.mocked(getTunnelStatus).mockRejectedValue(new Error("systemctl missing"));
     expect(await stableLinkHost()).toBeNull();
+  });
+
+  it("stops offering the stable address while the named tunnel has lost its connection, though its unit stays up and tunnel.url stays written", async () => {
+    vi.mocked(getTunnelStatus).mockResolvedValue(namedTunnel);
+    await createPublicLink({ appId: "notes", mode: "permanent" });
+    const { id, token } = serving.readLinks(ROOT)[0];
+    fs.writeFileSync(path.join(LINKS_DIR, "runtime.json"), JSON.stringify({ [id]: { url: "https://calm-river.trycloudflare.com", state: "live" } }));
+    const quick = { url: `https://calm-river.trycloudflare.com/?k=${token}`, stableAddress: false };
+
+    // cloudflared says so itself: every connection down, retrying.
+    await namedCloudflared(503);
+    expect(await stableLinkHost()).toBeNull();
+    expect((await listPublicLinks())[0]).toMatchObject(quick);
+    expect(await (await GET(req("GET"))).json()).toMatchObject({ stableAddress: false, links: [quick] });
+    // cloudflared does not answer at all (stalled), within the listing's limit.
+    ready.silent = true;
+    const asked = Date.now();
+    expect(await stableLinkHost()).toBeNull();
+    expect(Date.now() - asked).toBeLessThan(STABLE_HOST_TIMEOUT_MS + 500);
+    // Connected again: the same stable address as before.
+    ready.silent = false;
+    ready.status = 200;
+    expect(await stableLinkHost()).toBe(BOX_HOST);
+    expect((await listPublicLinks())[0]).toMatchObject({ url: `https://${BOX_HOST}/l/${id}?k=${token}`, stableAddress: true });
+    // An address off this box's loopback, or none on record: no.
+    fs.writeFileSync(path.join(DATA_DIR, "cloudflared", "tunnel.metrics"), "198.51.100.7:20241\n");
+    expect(await stableLinkHost()).toBeNull();
+    fs.rmSync(path.join(DATA_DIR, "cloudflared", "tunnel.metrics"));
+    expect(await stableLinkHost()).toBeNull();
+  }, 15_000);
+
+  it("never holds the listing on a Remote Access status that does not come back", async () => {
+    await createPublicLink({ appId: "notes", mode: "permanent" });
+    const { id, token } = serving.readLinks(ROOT)[0];
+    fs.writeFileSync(path.join(LINKS_DIR, "runtime.json"), JSON.stringify({ [id]: { url: "https://calm-river.trycloudflare.com", state: "live" } }));
+    vi.mocked(getTunnelStatus).mockReturnValue(new Promise(() => {}));
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const listing = GET(req("GET"));
+      await vi.advanceTimersByTimeAsync(STABLE_HOST_TIMEOUT_MS);
+      const body = await (await listing).json();
+      expect(body).toMatchObject({ stableAddress: false, links: [{ url: `https://calm-river.trycloudflare.com/?k=${token}`, stableAddress: false }] });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("drops expired temporary links from the list", async () => {
@@ -391,10 +463,27 @@ describe("a permanent link's stable address, /l/<id> (TASK-2278)", () => {
     live(id, "https://not-yet-there.trycloudflare.com");
     vi.mocked(lookup).mockRejectedValueOnce(Object.assign(new Error("getaddrinfo ENOTFOUND"), { code: "ENOTFOUND" }));
     await waits();
-    expect((await visit(id, `?k=${token}`)).status).toBe(302);
+    // …and this box remembers the failure for a moment: more visitors, no more lookups.
+    const failed = vi.mocked(lookup).mock.calls.length;
+    await waits();
+    await waits();
+    expect(vi.mocked(lookup).mock.calls.length).toBe(failed);
+    expect(await stableLinkTarget(id, token, Date.now() + QUICK_LOOKUP_RETRY_MS)).toMatchObject({ kind: "redirect" });
     const calls = vi.mocked(lookup).mock.calls.length;
+    expect(calls).toBe(failed + 1);
     expect((await visit(id, `?k=${token}`)).status).toBe(302);
     expect(vi.mocked(lookup).mock.calls.length).toBe(calls); // remembered once it resolved
+
+    // A slow lookup: everyone who arrives meanwhile waits on that one.
+    live(id, "https://slow-to-answer.trycloudflare.com");
+    let answer: (value: unknown) => void = () => {};
+    vi.mocked(lookup).mockImplementationOnce(() => new Promise((resolve) => { answer = resolve; }) as never);
+    const visits = [visit(id, `?k=${token}`), visit(id, `?k=${token}`), visit(id, `?k=${token}`)];
+    for (let i = 0; i < 100 && vi.mocked(lookup).mock.calls.length === calls; i += 1) await new Promise((r) => setTimeout(r, 5));
+    await new Promise((r) => setTimeout(r, 50));
+    answer({ address: "198.51.100.7", family: 4 });
+    expect((await Promise.all(visits)).map((res) => res.status)).toEqual([302, 302, 302]);
+    expect(vi.mocked(lookup).mock.calls.length).toBe(calls + 1);
   });
 
   it("leads a visitor without the token to a password link's password page, never past it", async () => {

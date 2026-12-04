@@ -477,6 +477,65 @@ describe("the supervisor", () => {
     }
   });
 
+  it("stamps each link's runtime record when that link changes, not when another one does", async () => {
+    const OTHER = "fedcba9876543210";
+    fs.mkdirSync(path.join(root, "data", "webapps", "other"), { recursive: true });
+    writeLinks([link(), link({ id: OTHER, appId: "other", token: OTHER_TOKEN })]);
+    const tunnels = new Map<number, FakeTunnel>();
+    const sup = links.startPublicAppLinks({
+      root,
+      pollMs: 20,
+      resolveApp: (_root: string, id: string) => ({ id, port: appPort, strip: false }),
+      spawnTunnel: (port: number) => { const t = new FakeTunnel(); tunnels.set(port, t); return t; },
+    });
+    const runtimeFile = links.linkPaths(root).runtime;
+    const record = (id: string) => (JSON.parse(fs.readFileSync(runtimeFile, "utf-8")) as Record<string, { state: string; updatedAt: number }>)[id];
+    const tunnelOf = (id: string) => tunnels.get(sup.entries.get(id)!.port!)!;
+    try {
+      await until(() => tunnels.size === 2 && record(LINK_ID)?.state === "starting" && record(OTHER)?.state === "starting");
+      const started = record(LINK_ID).updatedAt;
+      await new Promise((r) => setTimeout(r, 30));
+      const before = Date.now();
+      tunnelOf(LINK_ID).stderr.emit("data", Buffer.from("INF |  https://calm-river-test-words.trycloudflare.com  |"));
+      await until(() => record(LINK_ID)?.state === "live");
+      // Going live is the moment /l/<id> counts its settle window from.
+      const wentLive = record(LINK_ID).updatedAt;
+      expect(wentLive).toBeGreaterThanOrEqual(before);
+      expect(wentLive).toBeGreaterThan(started);
+      await new Promise((r) => setTimeout(r, 30));
+      tunnelOf(OTHER).stderr.emit("data", Buffer.from("INF |  https://quiet-lake-test-words.trycloudflare.com  |"));
+      await until(() => record(OTHER)?.state === "live");
+      // The file was rewritten for the other link; this one's stamp did not move.
+      expect(record(OTHER).updatedAt).toBeGreaterThan(wentLive);
+      expect(record(LINK_ID)).toMatchObject({ state: "live", updatedAt: wentLive });
+    } finally {
+      sup.stop();
+    }
+  });
+
+  it("leaves no runtime record behind, rather than a stale live one, when it cannot write the new one", async () => {
+    const tunnels: FakeTunnel[] = [];
+    const sup = links.startPublicAppLinks({ root, pollMs: 20, resolveApp: () => ({ id: APP, port: appPort, strip: false }), spawnTunnel: () => { const t = new FakeTunnel(); tunnels.push(t); return t; } });
+    const runtimeFile = links.linkPaths(root).runtime;
+    const blocker = `${runtimeFile}.${process.pid}.tmp`;
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      await until(() => tunnels.length === 1);
+      tunnels[0].stderr.emit("data", Buffer.from("INF |  https://calm-river-test-words.trycloudflare.com  |"));
+      await until(() => JSON.parse(fs.readFileSync(runtimeFile, "utf-8"))[LINK_ID]?.state === "live");
+      // The next write cannot land (its temp file's name is taken by a directory)…
+      fs.mkdirSync(blocker);
+      tunnels[0].emit("exit", 1);
+      // …and the tunnel that record named is gone: no record says it is live.
+      await until(() => !fs.existsSync(runtimeFile));
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining("could not write runtime state"));
+    } finally {
+      sup.stop();
+      warn.mockRestore();
+      fs.rmSync(blocker, { recursive: true, force: true });
+    }
+  });
+
   it("stops the tunnel of a temporary link when it expires and never starts an expired one", async () => {
     const tunnels: FakeTunnel[] = [];
     writeLinks([link({ mode: "temporary", expiresAt: Date.now() + 150 }), link({ id: "aaaaaaaaaaaaaaaa", appId: "old", mode: "temporary", expiresAt: Date.now() - 1 })]);

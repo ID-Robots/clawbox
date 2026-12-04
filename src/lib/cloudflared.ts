@@ -27,6 +27,11 @@ export const TUNNEL_URL_LOG_FILE = path.join(CLOUDFLARED_DIR, "tunnel-url.log");
  * and before this file nothing short of the journal said where it pointed.
  */
 export const TUNNEL_TARGET_FILE = path.join(CLOUDFLARED_DIR, "tunnel.target");
+/**
+ * `127.0.0.1:<port>` of the named tunnel's cloudflared metrics server, as
+ * scripts/run-tunnel.sh copied it from cloudflared's log; erased on every stop.
+ */
+export const TUNNEL_METRICS_FILE = path.join(CLOUDFLARED_DIR, "tunnel.metrics");
 export const TUNNEL_SERVICE = "clawbox-tunnel.service";
 
 /**
@@ -77,6 +82,25 @@ export async function readTunnelTarget(): Promise<string | null> {
     return protocol === "http:" || protocol === "https:" ? raw : null;
   } catch {
     return null;
+  }
+}
+
+/**
+ * Whether the named tunnel's cloudflared holds a connection to Cloudflare right
+ * now: its own /ready answers 200 only then (503 while every connection is
+ * down and being retried). `tunnel.url` cannot say: it is written at the first
+ * connection and stays while the process lives, connected or not (TASK-2278).
+ * No address on file, or no answer within `timeoutMs`, is no.
+ */
+export async function namedTunnelConnected(timeoutMs = 2_000): Promise<boolean> {
+  try {
+    const addr = (await fs.readFile(TUNNEL_METRICS_FILE, "utf-8")).trim();
+    if (!/^127\.0\.0\.1:\d{1,5}$/.test(addr)) return false;
+    const res = await fetch(`http://${addr}/ready`, { signal: AbortSignal.timeout(timeoutMs), cache: "no-store" });
+    await res.body?.cancel();
+    return res.status === 200;
+  } catch {
+    return false;
   }
 }
 
