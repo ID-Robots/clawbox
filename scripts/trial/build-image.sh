@@ -134,6 +134,10 @@ if [ "$KEEP_SSH_KEYS" -eq 0 ]; then
 fi
 if command -v cloud-init >/dev/null 2>&1; then cloud-init clean --logs >/dev/null 2>&1 || true; fi
 : > /etc/machine-id
+# systemd-random-seed saves a new seed when it is stopped, which the poweroff
+# would do after this cleanup: stopped now (its save goes with the file), so
+# the image carries no seed for every clone to start from.
+systemctl stop systemd-random-seed.service >/dev/null 2>&1 || true
 rm -f /var/lib/dbus/machine-id /var/lib/systemd/random-seed
 journalctl --rotate >/dev/null 2>&1 || true
 journalctl --vacuum-time=1s >/dev/null 2>&1 || true

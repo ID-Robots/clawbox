@@ -165,6 +165,15 @@ if [ -z "$current_ssh" ] || [ "$current_ssh" = "$recorded_ssh" ]; then
   current_ssh=$(ssh_fingerprint)
 fi
 
+# A random seed the image still carried (one booted again after its cleanup)
+# is every clone's: this machine saves its own from the kernel's pool now.
+if [ -e /var/lib/systemd/random-seed ]; then
+  rm -f /var/lib/systemd/random-seed
+  seed_tool=/usr/lib/systemd/systemd-random-seed
+  [ -x "$seed_tool" ] || seed_tool=/lib/systemd/systemd-random-seed
+  if [ -x "$seed_tool" ] && "$seed_tool" save; then log "new random seed"; else log "WARN: the random seed was not saved again"; fi
+fi
+
 wipe_clawbox_secrets
 log "ClawBox secrets removed; their owners mint new ones on start"
 
