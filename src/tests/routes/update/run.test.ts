@@ -130,6 +130,14 @@ describe("POST /setup-api/update/run", () => {
       expect(mockActiveAgentWork).not.toHaveBeenCalled();
     });
 
+    it("/updating's Resume and Try again skip the start check only: the run they start still waits", async () => {
+      mockActiveAgentWork.mockResolvedValue({ coding: 1, agents: 0, total: 1 });
+      const res = await updateRunPost(jsonRequest({ force: true, skipBusyCheck: true }));
+      expect(res.status).toBe(200);
+      expect(mockStartUpdate).toHaveBeenCalledWith({ allowHarnessDowngrade: false, ignoreBusy: false });
+      expect(mockActiveAgentWork).not.toHaveBeenCalled();
+    });
+
     it("a run that starts without ignoreBusy is told so, and still waits before its gateway stops", async () => {
       const res = await updateRunPost(jsonRequest({ force: true }));
       expect(res.status).toBe(200);
@@ -165,6 +173,8 @@ describe("POST /setup-api/update/run", () => {
       mockStartWouldOverlap.mockResolvedValue(true);
       const res = await updateRunPost(jsonRequest({ force: true, ignoreBusy: true }));
       expect(await res.json()).toEqual({ started: false, error: "Update already in progress" });
+      const resumed = await updateRunPost(jsonRequest({ force: true, skipBusyCheck: true }));
+      expect(await resumed.json()).toEqual({ started: false, error: "Update already in progress" });
       expect(mockReleaseBusyWait).not.toHaveBeenCalled();
       expect(mockStartUpdate).not.toHaveBeenCalled();
     });

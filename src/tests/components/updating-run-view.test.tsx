@@ -242,7 +242,7 @@ describe("/updating draws the System Update run view", () => {
     await advance();
     const release = box.fetchMock.mock.calls.filter(([u]) => String(u) === "/setup-api/update/run");
     expect(release).toHaveLength(1);
-    // Its own request, never a start: a plain ignoreBusy (Resume, the wizard) does not release a wait.
+    // Its own request, never a start: neither the wizard's ignoreBusy nor Resume's skipBusyCheck releases a wait.
     expect(JSON.parse(String(release[0]?.[1]?.body))).toEqual({ releaseBusyWait: true });
     // That wait is not offered again; the line is "don't power off" once more.
     expect(within(run).getByTestId("update-run-notice")).toHaveTextContent("Don't power off until this finishes.");
@@ -441,10 +441,11 @@ describe("/updating draws the System Update run view", () => {
     fireEvent.click(button);
     await advance();
     // The page's Resume request: /updating is the update's own screen, so it
-    // asks nothing about agent work and draws no busy dialog.
+    // asks nothing about agent work and draws no busy dialog — but it is no
+    // "Update anyway": the run it starts still waits before each gateway stop.
     expect(posts).toEqual(["/setup-api/update/run"]);
     const run = fetchMock.mock.calls.find(([u]) => String(u) === "/setup-api/update/run");
-    expect(JSON.parse(String(run?.[1]?.body))).toEqual({ force: true, ignoreBusy: true });
+    expect(JSON.parse(String(run?.[1]?.body))).toEqual({ force: true, skipBusyCheck: true });
     expect(view.getByTestId("update-run")).toHaveAttribute("data-status", "updating");
     await advance(2_000);
     expect(view.getByTestId("update-run")).toHaveAttribute("data-status", "updating");
@@ -996,6 +997,30 @@ describe("Update goes straight to /updating", () => {
     // The box took it before Cancel reached anything: that run is real, and shown.
     await cancelWhileReasking(app, () => box.answer(respond({ started: true })));
     expect(document.querySelector('[data-testid="update-handover"]')).not.toBeNull();
+  });
+
+  it("starts no poll for a re-ask the box takes after the window has closed", async () => {
+    let answerReask: ((res: Response) => void) | undefined;
+    let asks = 0;
+    const box = stubBox(
+      () => ({ body: IDLE, locked: false }),
+      () => (++asks === 1
+        ? Promise.resolve(respond({ started: false, busy: true, work: { coding: 1, agents: 0, total: 1 } }, {}, 409))
+        : new Promise<Response>((resolve) => { answerReask = resolve; })),
+    );
+    const app = render(<SystemUpdateApp />);
+    await advance();
+    fireEvent.click(app.getByRole("button", { name: "Update everything" }));
+    await advance();
+    fireEvent.click(within(app.getByRole("dialog")).getByRole("button", { name: "Wait until done" }));
+    await advance(15_000);
+    expect(answerReask).toBeDefined();
+    app.unmount();
+    const polls = box.statusPolls();
+
+    answerReask!(respond({ started: true }));
+    await advance(60_000);
+    expect(box.statusPolls()).toBe(polls);
   });
 
   it("a re-ask from a cancelled wait says nothing in the next wait: neither its failure nor its refusal", async () => {

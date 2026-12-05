@@ -155,7 +155,7 @@ async function claimAndRetry(
   // store that cannot be written is no reason to skip the retry this core owes.
   const due: PluginRepairEntry[] = [];
   for (const row of eligible) {
-    const claim = await claimPluginRepair(row.id, { retriedCore: release }).catch(() => null);
+    const claim = await claimPluginRepair(row.id, { retriedCore: release, atMs: row.atMs }).catch(() => null);
     if (claim === "busy") log(`the ${row.id} plugin is already being repaired; leaving it to that repair`);
     if (claim === "busy" || claim === "absent") continue;
     due.push(row);

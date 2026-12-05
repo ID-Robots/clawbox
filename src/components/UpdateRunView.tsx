@@ -15,7 +15,7 @@ import UpdateRawLog from "@/components/UpdateRawLog";
 import UpdateWhatsNewPanel from "@/components/UpdateWhatsNewPanel";
 import { SHOWCASE_NARROW_PX } from "@/components/UpdateWhatsNewShowcase";
 import type { RemoteReachability, UpdatePhase, UpdateState } from "@/lib/updater";
-import { INTERRUPTED_MESSAGE_PREFIX, RESTART_STEP_ID, UPDATE_IGNORE_BUSY_FLAG, UPDATE_LOCK_HEADER } from "@/lib/update-constants";
+import { INTERRUPTED_MESSAGE_PREFIX, RESTART_STEP_ID, UPDATE_IGNORE_BUSY_FLAG, UPDATE_LOCK_HEADER, UPDATE_SKIP_BUSY_CHECK_FLAG } from "@/lib/update-constants";
 import { isNamedChannel, normalizeVersion, updateWhatsNewPanel } from "@/lib/update-whats-new";
 import { useUpdateWhatsNew } from "@/lib/use-update-whats-new";
 import { DRIFT_RESOLVED_CODE, isDriftCode } from "@/lib/drift-codes";
@@ -446,6 +446,13 @@ export function useUpdateRun({ hold = false, onCompleted }: { hold?: boolean; on
   useEffect(() => {
     onCompletedRef.current = onCompleted;
   }, [onCompleted]);
+  // A start or re-ask still on its way when the screen goes away must not
+  // begin a poll that nothing would ever stop.
+  const mountedRef = useRef(false);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
 
   const stopPolling = useCallback(() => {
     if (pollRef.current !== null) {
@@ -464,7 +471,7 @@ export function useUpdateRun({ hold = false, onCompleted }: { hold?: boolean; on
    * once rather than after the first interval.
    */
   const startPolling = useCallback(({ seen = false, now = false }: { seen?: boolean; now?: boolean } = {}) => {
-    if (pollRef.current !== null) return;
+    if (pollRef.current !== null || !mountedRef.current) return;
     const controller = new AbortController();
     pollControllerRef.current = controller;
     let serverWentDown = false;
@@ -638,8 +645,12 @@ export function useUpdateRun({ hold = false, onCompleted }: { hold?: boolean; on
         body: JSON.stringify({
           force: true,
           ...(allowDowngrade === true ? { [HARNESS_DOWNGRADE_OVERRIDE_FLAG]: true } : {}),
-          // /updating is already the update's screen (a Resume): nothing to warn about there.
-          ...(ignoreBusy === true || hold ? { [UPDATE_IGNORE_BUSY_FLAG]: true } : {}),
+          // /updating is already the update's screen (a Resume): nothing to warn
+          // about there — but its run still waits for agent work before each
+          // gateway stop. Only the owner's "Update anyway" waives those waits.
+          ...(ignoreBusy === true
+            ? { [UPDATE_IGNORE_BUSY_FLAG]: true }
+            : hold ? { [UPDATE_SKIP_BUSY_CHECK_FLAG]: true } : {}),
         }),
       });
       if (!res.ok) {

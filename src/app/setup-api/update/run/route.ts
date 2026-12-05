@@ -10,7 +10,7 @@ import { PowerApprovalConflict, requestPowerApproval } from "@/lib/power-approva
 import { prefetchUpdateWhatsNew } from "@/lib/update-whats-new-server";
 import { HARNESS_DOWNGRADE_OVERRIDE_FLAG } from "@/lib/harness-downgrade";
 import { activeAgentWork } from "@/lib/update-busy";
-import { UPDATE_IGNORE_BUSY_FLAG, UPDATE_RELEASE_BUSY_WAIT_FLAG } from "@/lib/update-constants";
+import { UPDATE_IGNORE_BUSY_FLAG, UPDATE_RELEASE_BUSY_WAIT_FLAG, UPDATE_SKIP_BUSY_CHECK_FLAG } from "@/lib/update-constants";
 import { isSameOriginRequest } from "@/lib/same-origin";
 
 export async function POST(request: Request) {
@@ -47,12 +47,14 @@ export async function POST(request: Request) {
     // literal `true` counts: anything else is the refusal.
     let allowHarnessDowngrade = false;
     let ignoreBusy = false;
+    let skipBusyCheck = false;
     let releaseWait = false;
     try {
       const body = await request.json();
       force = !!body.force;
       allowHarnessDowngrade = body?.[HARNESS_DOWNGRADE_OVERRIDE_FLAG] === true;
       ignoreBusy = body?.[UPDATE_IGNORE_BUSY_FLAG] === true;
+      skipBusyCheck = body?.[UPDATE_SKIP_BUSY_CHECK_FLAG] === true;
       releaseWait = body?.[UPDATE_RELEASE_BUSY_WAIT_FLAG] === true;
     } catch {
       // No body or invalid JSON — that's fine
@@ -88,7 +90,8 @@ export async function POST(request: Request) {
     // running now would die mid-task (GitHub #1269). Say so first; the owner
     // waits, or updates anyway with `ignoreBusy`. A run that starts still
     // waits, bounded, before each gateway stop (withGatewayStopHeldForAgentWork).
-    if (!ignoreBusy) {
+    // /updating's Resume / Try again skip this check only: their run still waits.
+    if (!ignoreBusy && !skipBusyCheck) {
       const work = await activeAgentWork();
       if (work.total > 0) {
         return NextResponse.json({ started: false, busy: true, work }, { status: 409 });

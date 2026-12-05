@@ -579,6 +579,25 @@ describe("after a core update — the rows an older core left", () => {
     expect(box.events).toEqual([]);
   });
 
+  // CodeRabbit on #1645: a Settings Retry that fails during the wait re-files
+  // the row (new atMs, spec, stage). The rows read before the wait are stale.
+  it("leaves a row re-filed during the wait to its new filer: no retry of the old one, no failure", async () => {
+    writeMarker({ codex: CODEX_ROW });
+    const { retryPluginRepairsAfterCoreUpdate } = await load();
+    const refiled: Row = { ...CODEX_ROW, stage: "consent", spec: "npm:@openclaw/codex@2026.9.4", atMs: 50 };
+    const holdStop = async <T>(run: () => Promise<T>): Promise<T> => {
+      writeMarker({ codex: refiled });
+      return run();
+    };
+
+    const result = await retryPluginRepairsAfterCoreUpdate({ ...hooks(), holdStop });
+
+    expect(result).toEqual({ release: RELEASE, repaired: [], failed: [] });
+    expect(box.execCalls).toEqual([]);
+    expect(box.events).toEqual([]);
+    expect(marker().codex).toEqual(refiled);
+  });
+
   it("never waits on a box with no row due", async () => {
     const holdStop = async <T>(run: () => Promise<T>): Promise<T> => {
       box.events.push("hold");
