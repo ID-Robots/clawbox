@@ -758,6 +758,18 @@ describe("UpdateWhatsNewShowcase — the target release's clips", () => {
     expect(within(showcase).getByText(whatsNewEn[WHATS_NEW_HIGHLIGHTS[1].body])).toHaveAttribute("lang", "en");
   });
 
+  it("marks a catalogue highlight as English while the desktop keeps the English table (its own failed to load)", () => {
+    desktop.locale = "bg";
+    const { title, body } = WHATS_NEW_HIGHLIGHTS[1];
+    desktop.translated = { [title]: whatsNewEn[title], [body]: whatsNewEn[body] };
+    const showcase = mountNotes();
+    expect(within(showcase).getAllByRole("tab").map((chip) => chip.getAttribute("lang"))).toEqual(["en", "en", "en", "en"]);
+    pick(showcase, 1);
+    expect(within(showcase).getByRole("heading")).toHaveAttribute("lang", "en");
+    expect(within(showcase).getByTestId("whats-new-showcase-live")).toHaveAttribute("lang", "en");
+    expect(within(showcase).getByText(whatsNewEn[body])).toHaveAttribute("lang", "en");
+  });
+
   it("marks a highlight this build's catalogue translated with the desktop's language", () => {
     desktop.locale = "bg";
     const { title, body } = WHATS_NEW_HIGHLIGHTS[1];
