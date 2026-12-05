@@ -749,13 +749,33 @@ describe("UpdateWhatsNewShowcase — the target release's clips", () => {
     expect(chips.map((chip) => chip.getAttribute("lang"))).toEqual(["en", "bg", "en", "en"]);
     expect(within(showcase).getByRole("heading")).toHaveAttribute("lang", "en");
     expect(within(showcase).getByText(NOTES[0].body)).toHaveAttribute("lang", "en");
+    expect(within(showcase).getByTestId("whats-new-showcase-live")).toHaveAttribute("lang", "en");
     pick(showcase, 1);
     expect(within(showcase).getByRole("heading")).toHaveAttribute("lang", "bg");
+    expect(within(showcase).getByTestId("whats-new-showcase-live")).toHaveAttribute("lang", "bg");
     expect(within(showcase).getByText(whatsNewEn[WHATS_NEW_HIGHLIGHTS[1].body])).toHaveAttribute("lang", "bg");
   });
 
   it("waits, unheld, for a clip still loading: a stalled one reaches its fallback, then the show goes on", () => {
     const showcase = mountNotes();
+    advance(SHOWCASE_ADVANCE_MS);
+    expect(showcase).toHaveAttribute("data-index", "0");
+    expect(stage(showcase)).toHaveAttribute("data-view", "clip");
+    advance(SHOWCASE_MEDIA_TIMEOUT_MS - SHOWCASE_ADVANCE_MS);
+    expect(stage(showcase)).toHaveAttribute("data-view", "points");
+    advance(SHOWCASE_ADVANCE_MS);
+    expect(showcase).toHaveAttribute("data-index", "1");
+  });
+
+  it("waits again for a clip that loaded on an earlier visit and stalls when the show comes back to it", () => {
+    const showcase = mountNotes([NOTES[0], NOTES[2]]);
+    fireEvent.loadedData(showcase.querySelector("video")!);
+    advance(SHOWCASE_ADVANCE_MS);
+    expect(showcase).toHaveAttribute("data-index", "1");
+    advance(SHOWCASE_ADVANCE_MS);
+    expect(showcase).toHaveAttribute("data-index", "0");
+    expect(stage(showcase)).toHaveAttribute("data-view", "clip");
+    // No first frame this time: the show waits for the clip's own watchdog.
     advance(SHOWCASE_ADVANCE_MS);
     expect(showcase).toHaveAttribute("data-index", "0");
     expect(stage(showcase)).toHaveAttribute("data-view", "clip");

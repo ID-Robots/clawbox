@@ -936,8 +936,8 @@ export default function UpdateWhatsNewShowcase({
   const [held, setHeld] = useState(false);
   /** Clips, posters and screenshots that failed: never asked for again. */
   const [failed, setFailed] = useState<ReadonlySet<string>>(() => new Set());
-  /** Clips that showed their first frame. */
-  const [shownClips, setShownClips] = useState<ReadonlySet<string>>(() => new Set());
+  /** The clip on show (`kind:src`) once it showed its first frame — this visit only: moving to another slide clears it. */
+  const [shownClip, setShownClip] = useState<string | null>(null);
   const reduced = useMediaQuery(REDUCED_MOTION);
   const compactViewport = useMediaQuery(SHOWCASE_COMPACT_VIEWPORT);
   const [root, setRoot] = useState<HTMLDivElement | null>(null);
@@ -961,11 +961,15 @@ export default function UpdateWhatsNewShowcase({
    * for it, so a stalled clip reaches its fallback (its watchdog is longer
    * than a turn) instead of being cut off and fetched again every round.
    */
-  const loading = (activeView?.kind === "clip" || activeView?.kind === "frame") && !shownClips.has(activeView.media.src);
+  const clipKey = activeView?.kind === "clip" || activeView?.kind === "frame" ? `${activeView.kind}:${activeView.media.src}` : null;
+  const loading = clipKey !== null && shownClip !== clipKey;
 
   useEffect(() => {
     if (count < 2 || paused || loading) return;
-    const timer = setTimeout(() => setIndex((current + 1) % count), SHOWCASE_ADVANCE_MS);
+    const timer = setTimeout(() => {
+      setIndex((current + 1) % count);
+      setShownClip(null);
+    }, SHOWCASE_ADVANCE_MS);
     return () => clearTimeout(timer);
   }, [current, count, paused, loading]);
 
@@ -980,11 +984,12 @@ export default function UpdateWhatsNewShowcase({
   }, [current, narrow, reduced]);
 
   const markFailed = (src: string) => setFailed((prev) => (prev.has(src) ? prev : new Set(prev).add(src)));
-  const markShown = (src: string) => setShownClips((prev) => (prev.has(src) ? prev : new Set(prev).add(src)));
+  const markShown = () => setShownClip(clipKey);
 
   const show = (next: number, focusChip: boolean) => {
     const target = (next + count) % count;
     setIndex(target);
+    if (target !== current) setShownClip(null);
     if (focusChip) tabs.current[target]?.focus();
   };
 
@@ -1182,7 +1187,7 @@ export default function UpdateWhatsNewShowcase({
 
         {/* Said once per feature, and only while the owner is driving: a show
             that turns by itself every few seconds would talk over everything. */}
-        <p className="sr-only" aria-live={paused ? "polite" : "off"} aria-atomic="true" data-testid="whats-new-showcase-live">
+        <p className="sr-only" lang={item.lang} aria-live={paused ? "polite" : "off"} aria-atomic="true" data-testid="whats-new-showcase-live">
           {item.title}
         </p>
 
