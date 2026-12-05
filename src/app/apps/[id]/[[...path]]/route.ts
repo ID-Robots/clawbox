@@ -18,6 +18,7 @@ import {
 import { appStartFailureHtml, appStartFailureText, readAppStartFailure } from "@/lib/app-start-failure";
 import { hasOwnerSession } from "@/lib/owner-session";
 import { APP_PROXY_NEXT_URL_HEADER } from "@/lib/app-window";
+import { frameCaptureGuestTransform } from "@/lib/screenshot/frame-capture-guest";
 
 export const dynamic = "force-dynamic";
 
@@ -234,7 +235,19 @@ async function proxy(request: NextRequest, params: Promise<{ id: string; path?: 
   else if (routerFetch && allowOrigin) {
     out.set("access-control-expose-headers", exposeAllHeaders(out.get("access-control-expose-headers")));
   }
-  return new NextResponse(method === "HEAD" ? null : upstream.body, { status: upstream.status, statusText: upstream.statusText, headers: out });
+  // A page a window loads gets the Screenshot app's frame-capture guest
+  // (src/lib/screenshot/frame-capture-guest.ts, TASK-3124): the sandbox keeps
+  // the desktop from reading the window, so the page draws itself when asked.
+  // Documents only — never the app's own fetches, an App Router payload, or
+  // bytes still in an encoding this hop did not unwrap — streamed through, so
+  // a page that sends its shell first still shows it first.
+  let body = method === "HEAD" ? null : upstream.body;
+  const html = /^text\/html\b/i.test(out.get("content-type") ?? "");
+  if (body && method === "GET" && html && isDocumentRequest(request.headers) && !routerFetch && (upstreamEncoding === "" || upstreamEncoding === "identity" || bodyWasDecoded)) {
+    body = body.pipeThrough(frameCaptureGuestTransform());
+    out.delete("content-length");
+  }
+  return new NextResponse(body, { status: upstream.status, statusText: upstream.statusText, headers: out });
 }
 
 type Ctx = { params: Promise<{ id: string; path?: string[] }> };
