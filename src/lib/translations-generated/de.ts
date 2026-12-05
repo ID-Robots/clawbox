@@ -3971,6 +3971,7 @@ const table: Record<string, string> = {
   "settings.googleConnect.connect": "Google verbinden",
   "settings.googleConnect.connectedAs": "Verbunden als {email}",
   "settings.googleConnect.disconnect": "Trennen",
+  "settings.googleConnect.disconnectWarning": "„Trennen“ meldet dieses Google-Konto auf jeder ClawBox ab, die es nutzt, nicht nur auf dieser.",
   "settings.googleConnect.doneBody": "Du kannst diesen Tab schließen und zu ClawBox zurückkehren.",
   "settings.googleConnect.doneTitle": "Google ist verbunden",
   "settings.googleConnect.failBody": "Geh zurück zu den Einstellungen deiner ClawBox und versuche es erneut.",

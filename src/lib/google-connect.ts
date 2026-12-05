@@ -30,8 +30,10 @@
  *       that imports them, so they are written in the shapes its own setup
  *       leaves; register-mcp.sh takes the skill off `skills.disabled` while a
  *       grant made here is on the box.
- *  4. disconnect: revoke at Google, then gog's own `auth remove` /
- *     `auth credentials remove`, the Hermes files, and the config put back.
+ *  4. disconnect, only when the owner presses it: revoke at Google (one client
+ *     for every box, so this signs the account out of every ClawBox), then
+ *     gog's own `auth remove` / `auth credentials remove`, the Hermes files,
+ *     and the config put back. A refused sign-in is never revoked.
  *
  * data/google-connect.json is the record of what a connect did (0600, with the
  * refresh token so a disconnect can revoke it even when gog is gone).
@@ -793,8 +795,10 @@ async function finishSignIn(config: GoogleConnectOAuthConfig, query: URLSearchPa
   }
   const accessToken = nonEmpty(data.access_token);
   const refreshToken = nonEmpty(data.refresh_token);
+  // A sign-in refused from here on is never revoked at Google: every ClawBox
+  // shares one Google client, so a revoke would end this account's sign-in on
+  // every box. Only this box's new tokens are dropped; Disconnect revokes.
   if (!accessToken || !refreshToken) {
-    if (accessToken) await revokeAtGoogle(config.revokeEndpoint, accessToken);
     return fail(502, "no_refresh_token", "Google did not hand over a lasting sign-in. Start again.");
   }
   // Google lets the owner untick a scope on its consent screen: keep what was
@@ -804,12 +808,10 @@ async function finishSignIn(config: GoogleConnectOAuthConfig, query: URLSearchPa
   // calendar.events alone reads neither Drive's `about` nor the primary
   // calendar, so it cannot say which account this is.
   if (scopes.length && !scopes.includes(DRIVE_FILE) && !scopes.includes(CALENDAR_READ)) {
-    await revokeAtGoogle(config.revokeEndpoint, refreshToken);
     return fail(400, "scope_too_narrow", "Google allowed only changing calendar events, which does not say which account this is. Start again and allow Drive or viewing your calendars too.");
   }
   const email = scopes.length ? await lookupEmail(config, accessToken, scopes) : null;
   if (!email) {
-    await revokeAtGoogle(config.revokeEndpoint, refreshToken);
     return scopes.length
       ? fail(502, "no_email", "Google did not say which account this is. Start again and allow Drive or viewing your calendars.")
       : fail(400, "no_scopes", "Google allowed neither Calendar nor Drive, so nothing was connected. Start again and allow them.");
@@ -818,13 +820,11 @@ async function finishSignIn(config: GoogleConnectOAuthConfig, query: URLSearchPa
   // One account at a time: a second sign-in that finished while one is
   // connected (another tab) is handed back rather than stacked on it.
   if ((await readRecord()) !== null) {
-    await revokeAtGoogle(config.revokeEndpoint, refreshToken);
     return fail(409, "already_connected", "A Google account is already connected. Disconnect it first.");
   }
   const here = harnessesHere();
   // Checked at start too, but the owner may have set Hermes up by hand since.
   if (here.hermes && (await hermesGrantClient()) !== null) {
-    await revokeAtGoogle(config.revokeEndpoint, refreshToken);
     return fail(409, "own_client", "Hermes already holds a Google sign-in made with your own Google client. Remove it there first.");
   }
 
@@ -857,10 +857,9 @@ async function finishSignIn(config: GoogleConnectOAuthConfig, query: URLSearchPa
     // the write; a connect Hermes did not take up is not reported as done.
     if (record.hermes && !(await applyHermesSkill())) throw new HermesNotAppliedError();
   } catch (err) {
-    // The undo is done only when Google forgot the grant and every step below
-    // worked; otherwise the record stays, so the card shows the account and
-    // Disconnect (which retries the revoke and the cleanup) finishes it.
-    let undone = (await revokeAtGoogle(config.revokeEndpoint, refreshToken)) !== "unreachable";
+    // The undo is done only when every step below worked; otherwise the record
+    // stays, so the card shows the account and Disconnect finishes it.
+    let undone = true;
     if (!(err instanceof GogOwnAccountError)) {
       console.error("[google-connect] storing the sign-in failed:", err instanceof Error ? err.message : err);
       try {

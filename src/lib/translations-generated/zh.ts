@@ -3971,6 +3971,7 @@ const table: Record<string, string> = {
   "settings.googleConnect.connect": "连接 Google",
   "settings.googleConnect.connectedAs": "已连接为 {email}",
   "settings.googleConnect.disconnect": "断开连接",
+  "settings.googleConnect.disconnectWarning": "“断开连接”会让这个 Google 账号在所有使用它的 ClawBox 上退出登录，而不只是这一台。",
   "settings.googleConnect.doneBody": "你可以关闭此标签页并返回 ClawBox。",
   "settings.googleConnect.doneTitle": "Google 已连接",
   "settings.googleConnect.failBody": "请返回 ClawBox 的设置并重试。",

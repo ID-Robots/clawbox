@@ -929,6 +929,7 @@ export const desktopTranslations: Record<Locale, Record<string, string>> = {
     "settings.googleConnect.failTitle": "Google was not connected",
     "settings.googleConnect.failBody": "Go back to Settings on your ClawBox and try again.",
     "settings.googleConnect.undoIncomplete": "Google said yes, but this ClawBox could not finish undoing it. Press Disconnect in Settings to finish.",
+    "settings.googleConnect.disconnectWarning": "Disconnect signs this Google account out of every ClawBox that uses it, not only this one.",
     "settings.computerUse.title": "Computer use (desktop control)",
     "settings.computerUse.hint": "Lets the assistant take screenshots of this ClawBox's desktop and use its mouse and keyboard. Hermes turns it on by default.",
     "settings.computerUse.on": "On",

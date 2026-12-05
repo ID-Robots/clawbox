@@ -3971,6 +3971,7 @@ const table: Record<string, string> = {
   "settings.googleConnect.connect": "Connetti Google",
   "settings.googleConnect.connectedAs": "Connesso come {email}",
   "settings.googleConnect.disconnect": "Disconnetti",
+  "settings.googleConnect.disconnectWarning": "«Disconnetti» scollega questo account Google da ogni ClawBox che lo usa, non solo da questo.",
   "settings.googleConnect.doneBody": "Puoi chiudere questa scheda e tornare a ClawBox.",
   "settings.googleConnect.doneTitle": "Google è connesso",
   "settings.googleConnect.failBody": "Torna alle Impostazioni del tuo ClawBox e riprova.",

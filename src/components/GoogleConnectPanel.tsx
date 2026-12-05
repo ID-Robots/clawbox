@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 
+import { ConfirmDialog } from "@/components/clawkeep-ui";
 import { useT } from "@/lib/i18n";
 
 // The route's shape, declared here rather than imported: the server module
@@ -54,6 +55,8 @@ export default function GoogleConnectPanel() {
   const [authUrl, setAuthUrl] = useState<string | null>(null);
   // The route's own sentence for a refusal; "" for a failure without one.
   const [failed, setFailed] = useState<string | null>(null);
+  // Disconnect revokes at Google, which every ClawBox shares: asked first.
+  const [confirmDisconnect, setConfirmDisconnect] = useState(false);
 
   const refresh = useCallback(async (): Promise<GoogleConnectStatus | null> => {
     try {
@@ -214,7 +217,7 @@ export default function GoogleConnectPanel() {
             <button
               type="button"
               disabled={busy}
-              onClick={() => void disconnect()}
+              onClick={() => setConfirmDisconnect(true)}
               data-testid="google-connect-disconnect"
               className="shrink-0 px-3 py-1.5 rounded-lg bg-[var(--coral-bright)]/20 border border-[var(--coral-bright)]/40 text-xs font-semibold text-[var(--coral-bright)] cursor-pointer disabled:opacity-50"
             >
@@ -233,6 +236,19 @@ export default function GoogleConnectPanel() {
           )}
         </div>
       </div>
+      {confirmDisconnect && (
+        <ConfirmDialog
+          title={t("settings.googleConnect.disconnect")}
+          body={<p data-testid="google-connect-disconnect-warning">{t("settings.googleConnect.disconnectWarning")}</p>}
+          confirmLabel={t("settings.googleConnect.disconnect")}
+          danger
+          onCancel={() => setConfirmDisconnect(false)}
+          onConfirm={() => {
+            setConfirmDisconnect(false);
+            void disconnect();
+          }}
+        />
+      )}
     </div>
   );
 }

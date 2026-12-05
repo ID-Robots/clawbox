@@ -3971,6 +3971,7 @@ const table: Record<string, string> = {
   "settings.googleConnect.connect": "Google を接続",
   "settings.googleConnect.connectedAs": "{email} として接続済み",
   "settings.googleConnect.disconnect": "接続を解除",
+  "settings.googleConnect.disconnectWarning": "「接続を解除」を押すと、この Google アカウントはこの ClawBox だけでなく、それを使っているすべての ClawBox からサインアウトされます。",
   "settings.googleConnect.doneBody": "このタブを閉じて ClawBox に戻ってください。",
   "settings.googleConnect.doneTitle": "Google を接続しました",
   "settings.googleConnect.failBody": "ClawBox の設定に戻って、もう一度お試しください。",

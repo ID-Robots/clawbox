@@ -3971,6 +3971,7 @@ const table: Record<string, string> = {
   "settings.googleConnect.connect": "Anslut Google",
   "settings.googleConnect.connectedAs": "Ansluten som {email}",
   "settings.googleConnect.disconnect": "Koppla från",
+  "settings.googleConnect.disconnectWarning": "”Koppla från” loggar ut det här Google-kontot från varje ClawBox som använder det, inte bara den här.",
   "settings.googleConnect.doneBody": "Du kan stänga den här fliken och gå tillbaka till ClawBox.",
   "settings.googleConnect.doneTitle": "Google är anslutet",
   "settings.googleConnect.failBody": "Gå tillbaka till Inställningar på din ClawBox och försök igen.",

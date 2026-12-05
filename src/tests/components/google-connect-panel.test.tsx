@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 
 import GoogleConnectPanel from "@/components/GoogleConnectPanel";
 
@@ -131,13 +131,21 @@ describe("GoogleConnectPanel", () => {
     expect(screen.queryByTestId("google-connect-connect")).toBeNull();
   });
 
-  it("disconnects and draws the status the route answers", async () => {
+  it("warns that Disconnect signs the account out of every ClawBox, then disconnects and draws the status", async () => {
     const fetchMock = stubRoutes({
       "/setup-api/google/connect": () => json(CONNECTED),
       "/setup-api/google/connect/disconnect": () => json({ ...DISCONNECTED, revoked: true }),
     });
+    const posted = () => fetchMock.mock.calls.some(([input]) => String(input) === "/setup-api/google/connect/disconnect");
     render(<GoogleConnectPanel />);
     fireEvent.click(await screen.findByTestId("google-connect-disconnect"));
+    expect(screen.getByTestId("google-connect-disconnect-warning").textContent).toBe("settings.googleConnect.disconnectWarning");
+    expect(posted()).toBe(false);
+    fireEvent.click(within(screen.getByRole("dialog")).getByText("clawkeep.cancel"));
+    expect(screen.queryByTestId("google-connect-disconnect-warning")).toBeNull();
+    expect(posted()).toBe(false);
+    fireEvent.click(screen.getByTestId("google-connect-disconnect"));
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "settings.googleConnect.disconnect" }));
     expect(await screen.findByTestId("google-connect-connect")).toBeTruthy();
     expect(fetchMock).toHaveBeenCalledWith("/setup-api/google/connect/disconnect", expect.objectContaining({ method: "POST" }));
   });

@@ -3971,6 +3971,7 @@ const table: Record<string, string> = {
   "settings.googleConnect.connect": "Google koppelen",
   "settings.googleConnect.connectedAs": "Gekoppeld als {email}",
   "settings.googleConnect.disconnect": "Ontkoppelen",
+  "settings.googleConnect.disconnectWarning": "‘Ontkoppelen’ meldt dit Google-account af op elke ClawBox die het gebruikt, niet alleen op deze.",
   "settings.googleConnect.doneBody": "Je kunt dit tabblad sluiten en teruggaan naar ClawBox.",
   "settings.googleConnect.doneTitle": "Google is gekoppeld",
   "settings.googleConnect.failBody": "Ga terug naar Instellingen op je ClawBox en probeer het opnieuw.",
