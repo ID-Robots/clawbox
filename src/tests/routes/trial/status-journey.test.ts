@@ -11,9 +11,11 @@ import path from "path";
 
 const store = vi.hoisted(() => new Map<string, unknown>());
 const dataDir = vi.hoisted(() => {
+  /* eslint-disable @typescript-eslint/no-require-imports */
   const { mkdtempSync } = require("node:fs") as typeof import("node:fs");
   const { tmpdir } = require("node:os") as typeof import("node:os");
   const { join } = require("node:path") as typeof import("node:path");
+  /* eslint-enable @typescript-eslint/no-require-imports */
   return mkdtempSync(join(tmpdir(), "trial-journey-"));
 });
 const routeAuth = vi.hoisted(() => ({ requireSession: vi.fn() }));
