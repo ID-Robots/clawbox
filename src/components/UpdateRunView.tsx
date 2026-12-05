@@ -682,9 +682,10 @@ export function useUpdateRun({ hold = false, onCompleted }: { hold?: boolean; on
       }
       // The work is done and the box took it: from here on the answer is the
       // click's own. A wait the owner cancelled meanwhile is shown only a run
-      // the box really started (the poll follows it), never a refusal.
-      const cancelled = quiet && stale();
-      if (quiet && !cancelled) begin();
+      // the box really started (the poll follows it), never a refusal. A
+      // re-ask's screen moves only once the body says which: `started` is what
+      // readies the hand-over to /updating, and a refusal is said here.
+      //
       // A 200 can still say the click started nothing: another run holds the
       // box, or a database compaction does. Show the run if there is one — a
       // live one to join, or one that has just failed (an interrupted run's
@@ -695,10 +696,14 @@ export function useUpdateRun({ hold = false, onCompleted }: { hold?: boolean; on
         begun = await res.json();
       } catch { /* no body to read: the poll says what happened */ }
       if (begun?.started === false) {
-        if (cancelled) return;
+        if (quiet && stale()) return;
         const live = await fetch("/setup-api/update/status", { cache: "no-store" })
           .then((r) => (r.ok ? (r.json() as Promise<UpdateState>) : null))
           .catch(() => null);
+        if (quiet) {
+          if (stale()) return;
+          begin();
+        }
         if (live?.phase === "running" || live?.phase === "failed") {
           setState(live);
           if (live.phase === "running") startPolling({ seen: true });
@@ -710,7 +715,7 @@ export function useUpdateRun({ hold = false, onCompleted }: { hold?: boolean; on
         followAnyway();
         return;
       }
-      if (cancelled) begin();
+      if (quiet) begin();
       // /updating never gives up on "idle": whether a run owns the box is the
       // lock's to say, and the page leaves when it does.
       startPolling({ seen: hold });

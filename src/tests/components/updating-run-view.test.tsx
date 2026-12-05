@@ -999,6 +999,34 @@ describe("Update goes straight to /updating", () => {
     expect(document.querySelector('[data-testid="update-handover"]')).not.toBeNull();
   });
 
+  it("a re-ask the box answers 200 with started:false never readies the hand-over: its refusal is said here", async () => {
+    let answerBody: ((body: unknown) => void) | undefined;
+    let asks = 0;
+    stubBox(
+      () => ({ body: IDLE, locked: false }),
+      async () => (++asks === 1
+        ? respond({ started: false, busy: true, work: { coding: 1, agents: 0, total: 1 } }, {}, 409)
+        // The re-ask's body comes after the hand-over's minimum has run out.
+        : ({ ok: true, status: 200, headers: new Headers(), json: () => new Promise((resolve) => { answerBody = resolve; }) } as unknown as Response)),
+    );
+    const app = render(<SystemUpdateApp />);
+    await advance();
+    fireEvent.click(app.getByRole("button", { name: "Update everything" }));
+    await advance();
+    fireEvent.click(within(app.getByRole("dialog")).getByRole("button", { name: "Wait until done" }));
+    await advance(15_000);
+    expect(answerBody).toBeDefined();
+    await advance(HANDOVER_MIN_MS * 2);
+    expect(document.querySelector('[data-testid="update-handover"]')).toBeNull();
+    expect(app.getByTestId("update-busy-waiting")).toBeTruthy();
+
+    answerBody!({ started: false, error: "A database maintenance pass is running" });
+    await advance(HANDOVER_MIN_MS * 2);
+    expect(replace).not.toHaveBeenCalled();
+    expect(document.querySelector('[data-testid="update-handover"]')).toBeNull();
+    expect(app.getByTestId("update-error-reason")).toHaveTextContent("A database maintenance pass is running");
+  });
+
   it("starts no poll for a re-ask the box takes after the window has closed", async () => {
     let answerReask: ((res: Response) => void) | undefined;
     let asks = 0;
