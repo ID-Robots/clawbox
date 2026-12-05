@@ -498,10 +498,14 @@ export async function setPluginRepairInProgress(
  * and the boot script re-files the same rows from a third — a gateway start
  * that another press or update may have triggered — so the in-process turn
  * below only saves same-process callers from polling the lock file.
+ *
+ * `atMs` claims only the row version the caller read: one re-filed since — a
+ * Retry that failed while the updater waited out agent work — answers
+ * `absent`, so the updater never retries it with the old row's spec and stage.
  */
 export async function claimPluginRepair(
   id: string,
-  options: { retriedCore?: string } = {},
+  options: { retriedCore?: string; atMs?: number } = {},
 ): Promise<"claimed" | "busy" | "absent"> {
   return withStampLock(() => withPluginRepairLock(() => stampRows(id, true, options, { onlyWhenIdle: true })));
 }
@@ -521,7 +525,7 @@ function withStampLock<T>(operation: () => Promise<T>): Promise<T> {
 async function stampRows(
   id: string,
   running: boolean,
-  options: { retriedCore?: string },
+  options: { retriedCore?: string; atMs?: number },
   guard: { onlyWhenIdle: boolean },
 ): Promise<"claimed" | "busy" | "absent"> {
   const target = pluginRepairPath();
@@ -536,6 +540,9 @@ async function stampRows(
     if (running) {
       if (guard.onlyWhenIdle) {
         const parsed = parseEntry(key, row);
+        // A claim for the row a caller READ (`atMs`) is no claim on the row
+        // filed over it since: that one is nobody's yet, and nothing is written.
+        if (options.atMs !== undefined && parsed?.atMs !== options.atMs) return "absent";
         if (parsed && pluginRepairInProgress(parsed)) return "busy";
       }
       row.repairingSinceMs = Date.now();
