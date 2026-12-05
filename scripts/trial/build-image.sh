@@ -10,7 +10,7 @@
 #      /etc/clawbox/cloud-vm.env), the edition locked to OpenClaw;
 #   2. completes first setup with a random password nobody keeps;
 #   3. leaves ClawBox AI unset;
-#   4. installs the trial units (the clone first-boot step);
+#   4. installs the trial units (the clone first-boot step, the pool agent);
 #   5. cleans the VM for a snapshot and powers it off.
 # Snapshot the powered-off VM; do not start it again before the snapshot.
 #
@@ -113,11 +113,14 @@ src="$ROOT_EXEC_MIRROR"
 install -d -m 0755 "$TRIAL_LIBEXEC"
 install -o root -g root -m 0755 "$src/scripts/trial/clone-firstboot.sh" "$TRIAL_LIBEXEC/clone-firstboot.sh"
 install -o root -g root -m 0644 "$src/scripts/trial/clawbox-trial-firstboot.service" /etc/systemd/system/clawbox-trial-firstboot.service
+install -o root -g root -m 0644 "$src/scripts/trial/pool-agent.mjs" "$TRIAL_LIBEXEC/pool-agent.mjs"
+install -o root -g root -m 0644 "$src/scripts/trial/clawbox-trial-pool.service" /etc/systemd/system/clawbox-trial-pool.service
+install -o root -g root -m 0644 "$src/scripts/trial/clawbox-trial-pool.path" /etc/systemd/system/clawbox-trial-pool.path
 printf 'TRIAL_IMAGE_BRANCH=%s\nTRIAL_IMAGE_COMMIT=%s\nTRIAL_IMAGE_BUILT_AT=%s\n' \
   "$BRANCH" "$COMMIT" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > /etc/clawbox/trial-image
 chmod 0644 /etc/clawbox/trial-image
 systemctl daemon-reload
-systemctl enable clawbox-trial-firstboot.service
+systemctl enable clawbox-trial-firstboot.service clawbox-trial-pool.path
 
 say "5/5 Cleaning the VM for its snapshot"
 # Timers first, so nothing starts a unit again while the secrets go.

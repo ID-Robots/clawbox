@@ -1,0 +1,36 @@
+# ClawBox trial pool agent (TASK-3117): tunnel up, a ready ping every 60 s, a 25 s
+# long-poll for a claim, the claim applied on this box, an ack. Root, so the
+# portal's bearer in trial.env never reaches the clawbox account; it runs the
+# root-owned copy build-image.sh installed, never the checkout. Started by
+# clawbox-trial-pool.path; it stays "active (exited)" after the claim, so the
+# path unit does not start it again until the next boot, when the agent finds
+# /var/lib/clawbox/trial-claimed and exits at once.
+[Unit]
+Description=ClawBox trial pool agent
+After=network-online.target clawbox-trial-firstboot.service clawbox-setup.service clawbox-tunnel.service
+Wants=network-online.target clawbox-tunnel.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+EnvironmentFile=/etc/clawbox/trial.env
+ExecStart=/usr/bin/node /usr/local/libexec/clawbox/trial/pool-agent.mjs
+RemainAfterExit=yes
+Restart=on-failure
+RestartSec=10
+# Room for a claim in hand to be applied and acked when the unit is stopped.
+TimeoutStopSec=180
+RuntimeDirectory=clawbox-trial
+RuntimeDirectoryMode=0750
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/var/lib/clawbox
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+MemoryMax=192M
+StandardOutput=journal
+StandardError=journal
