@@ -15,6 +15,7 @@ const LATER = { name: "Matrix", slug: "openclaw-matrix", summary: "Matrix channe
 const OLD_SKILL = { name: "Weather Deck", slug: "weather-deck", summary: "Forecast cards.", category: "Utilities", rating: 4.5, installs: "2800+" };
 
 let answer: (url: URL) => unknown;
+let installAnswer: unknown;
 const lists: URL[] = [];
 const posts: unknown[] = [];
 
@@ -26,6 +27,7 @@ beforeEach(() => {
   lists.length = 0;
   posts.length = 0;
   answer = (u) => ({ total: 2, categories: [], apps: [SKILL, PLUGIN], nextCursor: null, kind: u.searchParams.get("kind") });
+  installAnswer = { ok: true, appId: "openclaw-whatsapp-plugin", kind: "plugin" };
   // The sentinel is always in view: a next page is asked for as soon as there is one.
   vi.stubGlobal("IntersectionObserver", class {
     constructor(private cb: IntersectionObserverCallback) {}
@@ -37,7 +39,7 @@ beforeEach(() => {
     const url = String(input);
     if (url.startsWith("/setup-api/apps/install")) {
       posts.push(JSON.parse(String(init?.body)));
-      return jsonResponse({ ok: true, appId: "openclaw-whatsapp-plugin", kind: "plugin" });
+      return jsonResponse(installAnswer);
     }
     if (url.startsWith("/setup-api/apps/store?slug=")) return jsonResponse({}, 404);
     if (url.startsWith("/setup-api/apps/store")) {
@@ -131,6 +133,41 @@ describe("the Store on the newer portal API", () => {
     expect(within(dialog).getByText(/This plugin is code that runs inside OpenClaw/)).toBeInTheDocument();
     fireEvent.click(within(dialog).getByRole("button", { name: "Install plugin" }));
     await waitFor(() => expect(posts).toEqual([{ appId: "openclaw-whatsapp-plugin", kind: "plugin", ref: "@openclaw/whatsapp" }]));
+  });
+
+  it("keeps a plugin OpenClaw left switched off on the desktop, and says how to turn it on instead of Installed", async () => {
+    const detail = "Installed, but OpenClaw left it switched off; it may need a setting first. Turn it on from the Terminal: openclaw plugins enable whatsapp";
+    installAnswer = { ok: true, appId: "openclaw-whatsapp-plugin", kind: "plugin", enabled: false, detail };
+    const onInstall = vi.fn();
+    const onUninstall = vi.fn();
+    const view = render(<AppStore installedAppIds={[]} onInstall={onInstall} onUninstall={onUninstall} />);
+    const card = await cardOf("WhatsApp");
+    fireEvent.click(within(card).getByRole("button", { name: "store.install" }));
+    fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Install plugin" }));
+    expect(await within(card).findByText(detail)).toBeInTheDocument();
+    expect(onInstall).toHaveBeenCalledWith(expect.objectContaining({ id: "openclaw-whatsapp-plugin" }));
+    expect(within(card).queryByText("store.installed")).toBeNull();
+    // On the desktop it is now installed: the detail view says it is off, not
+    // Installed, and Uninstall stays one click away.
+    view.rerender(<AppStore installedAppIds={["openclaw-whatsapp-plugin"]} onInstall={onInstall} onUninstall={onUninstall} />);
+    fireEvent.click(within(card).getByRole("button", { name: "WhatsApp" }));
+    expect(await screen.findByText(detail)).toBeInTheDocument();
+    expect(screen.queryByText("store.installed")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "store.uninstall" }));
+    expect(onUninstall).toHaveBeenCalledWith("openclaw-whatsapp-plugin");
+  });
+
+  it("applies the kind filter to the Installed view", async () => {
+    render(<AppStore installedAppIds={["openclaw-whatsapp-plugin", "self-improving-agent"]} onInstall={vi.fn()} onUninstall={vi.fn()} />);
+    await screen.findByText("WhatsApp");
+    fireEvent.click(screen.getByRole("button", { name: "store.installed" }));
+    expect(await screen.findByText("Self Improving")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Plugins" }));
+    await waitFor(() => expect(screen.queryByText("Self Improving")).toBeNull());
+    expect(screen.getByText("WhatsApp")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Skills" }));
+    await waitFor(() => expect(screen.queryByText("WhatsApp")).toBeNull());
+    expect(screen.getByText("Self Improving")).toBeInTheDocument();
   });
 });
 

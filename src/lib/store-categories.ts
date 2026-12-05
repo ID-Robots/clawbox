@@ -146,8 +146,11 @@ export interface InstalledMeta {
 }
 
 /** Shared by durable registration and the desktop's live registration paths. */
-export function webappRegistrationFlags(previous: Pick<InstalledMeta, "launch" | "public"> | undefined, manifestLaunch: unknown) {
+export function webappRegistrationFlags(previous: Pick<InstalledMeta, "launch" | "public" | "kind" | "ref"> | undefined, manifestLaunch: unknown) {
   return {
+    // A Store plugin under the same id stays one: apps/uninstall removes the
+    // plugin by this package, so a webapp registered over it must not drop it.
+    ...(previous?.kind === "plugin" && isPluginRef(previous.ref) ? { kind: "plugin" as const, ref: previous.ref } : {}),
     ...(previous && Object.hasOwn(previous, "launch") ? {
       // Corrupt flags must not drop the whole app during preference validation
       // or disappear in JSON and expose a manifest default on the next boot.

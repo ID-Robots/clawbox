@@ -3,7 +3,7 @@ import { execFile } from "child_process";
 import { promisify } from "util";
 import fs from "fs/promises";
 import path from "@/lib/runtime-path";
-import { getAll as configGetAll, setMany as configSetMany } from "@/lib/config-store";
+import { getAll as configGetAll, getKnown as configGetKnown, setMany as configSetMany } from "@/lib/config-store";
 import { setPreferences } from "@/lib/preference-store";
 import { clearSkillEntry, findOpenclawBin, OpenclawConfigUnreadableError, openclawSkillRoot } from "@/lib/openclaw-config";
 import { withOpenclawMaintenanceRetry } from "@/lib/openclaw-maintenance";
@@ -46,14 +46,16 @@ async function isRegisteredWebapp(appId: string): Promise<boolean> {
   }
 }
 
-/** The package a Store plugin was installed as (apps/install records it), else null. */
-async function installedPluginRef(appId: string): Promise<string | null> {
-  try {
-    const entry = ((await configGetAll())?.["pref:installed_meta"] as Record<string, { kind?: unknown; ref?: unknown }> | undefined)?.[appId];
-    return entry?.kind === "plugin" && isPluginRef(entry.ref) ? entry.ref : null;
-  } catch {
-    return null;
-  }
+/**
+ * The package a Store plugin was installed as (apps/install records it), null
+ * when the app is not one, undefined when the store could not be read: the
+ * cleanup below may read it the next moment and drop the only record of it.
+ */
+async function installedPluginRef(appId: string): Promise<string | null | undefined> {
+  const { value, known } = await configGetKnown("pref:installed_meta");
+  if (!known) return undefined;
+  const entry = (value as Record<string, { kind?: unknown; ref?: unknown }> | undefined)?.[appId];
+  return entry?.kind === "plugin" && isPluginRef(entry.ref) ? entry.ref : null;
 }
 
 /**
@@ -216,6 +218,21 @@ export async function POST(req: Request) {
       skillHalfChecked = false;
     }
 
+    // Whether it is a Store plugin, asked before anything is stopped or
+    // removed: a store that cannot be read says nothing about it, and the
+    // cleanup below could read it the next moment and drop the only record.
+    // Only where there is an OpenClaw to have one.
+    const pluginRef = skillRoot ? await installedPluginRef(appId) : null;
+    if (pluginRef === undefined) {
+      return NextResponse.json({
+        ok: false,
+        error: "The device's settings could not be read, so nothing was removed. Try again in a moment.",
+        code: "config_unreadable",
+        retryable: true,
+        appId,
+      }, { status: 503 });
+    }
+
     // An app with a server of its own (a Store app, or one the agent built,
     // registered with a port in data/webapps/<id>/meta.json) has it STOPPED
     // before any folder goes. Left running, it served on from a deleted folder
@@ -248,8 +265,7 @@ export async function POST(req: Request) {
 
     // A Store plugin goes through the core first; one that will not go stops
     // the uninstall with nothing else removed, as a server that will not stop
-    // does. Only where there is an OpenClaw to have it.
-    const pluginRef = skillRoot ? await installedPluginRef(appId) : null;
+    // does.
     if (pluginRef && await uninstallPlugin(pluginRef)) {
       return NextResponse.json({
         ok: false,

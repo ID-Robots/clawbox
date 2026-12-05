@@ -391,6 +391,9 @@ describe("/setup-api/apps/install", () => {
     const plugin = (ref: unknown) => install({ appId: "openclaw-whatsapp-plugin", kind: "plugin", ref });
 
     it("runs `openclaw plugins install <package>` with no consent or force flag, and skips the skill lookup", async () => {
+      const { readConfig } = await import("@/lib/openclaw-config");
+      vi.mocked(readConfig).mockResolvedValue({ plugins: { entries: { whatsapp: { enabled: true } } } });
+      exec.mockResolvedValue({ stdout: "Installed plugin: whatsapp", stderr: "" });
       const res = await POST(plugin("@openclaw/whatsapp"));
       const body = await res.json();
       expect(res.status).toBe(200);
@@ -483,11 +486,65 @@ describe("/setup-api/apps/install", () => {
       expect(written["pref:installed_meta"]["openclaw-whatsapp-plugin"]).toEqual({ name: "WhatsApp", color: "#000", iconUrl: "x", kind: "plugin", ref: "@openclaw/whatsapp" });
     });
 
-    it("answers a plugin that is already on the box as installed", async () => {
+    it("answers a plugin that is already on the box as installed, and says so when its state cannot be read", async () => {
+      // Every call refuses, the plugin list as well.
       exec.mockRejectedValue(new Error("plugin already exists: /home/clawbox/.openclaw/extensions/whatsapp (delete it first)"));
       const res = await POST(plugin("@openclaw/whatsapp"));
       expect(res.status).toBe(200);
-      expect((await res.json()).ok).toBe(true);
+      const body = await res.json();
+      expect(body).toMatchObject({ ok: true, enabled: false });
+      expect(body.detail).toContain("openclaw plugins list");
+    });
+
+    it("looks a freshly installed plugin up by its package when the output does not name it", async () => {
+      exec
+        .mockResolvedValueOnce({ stdout: "Applied in Gateway generation 4.", stderr: "" })
+        .mockResolvedValueOnce({ stdout: JSON.stringify({ plugins: [{ id: "whatsapp", name: "@openclaw/whatsapp" }] }), stderr: "" })
+        .mockResolvedValueOnce({ stdout: "", stderr: "" });
+      const body = await (await POST(plugin("@openclaw/whatsapp"))).json();
+      expect(exec.mock.calls.map((c) => c[1])).toEqual([["plugins", "install", "@openclaw/whatsapp"], ["plugins", "list", "--json"], ["plugins", "enable", "whatsapp"]]);
+      expect(body).toMatchObject({ ok: true });
+      expect(body.enabled).toBeUndefined();
+    });
+
+    it("enables a plugin already on the box, by the id its package is listed under", async () => {
+      const { readConfig } = await import("@/lib/openclaw-config");
+      vi.mocked(readConfig).mockResolvedValue({ plugins: { entries: { whatsapp: { enabled: false } } } });
+      // What the CLI lists: `name` is the manifest's display name, so the row is
+      // found by the folder the refusal named.
+      const listed = JSON.stringify({ plugins: [
+        { id: "matrix", name: "Matrix", rootDir: "/home/clawbox/.openclaw/extensions/matrix" },
+        { id: "whatsapp", name: "WhatsApp", rootDir: "/home/clawbox/.openclaw/extensions/whatsapp" },
+      ] });
+      exec
+        .mockRejectedValueOnce(new Error("plugin already exists: /home/clawbox/.openclaw/extensions/whatsapp (delete it first)"))
+        .mockResolvedValueOnce({ stdout: listed, stderr: "" })
+        .mockResolvedValueOnce({ stdout: "", stderr: "" });
+      let body = await (await POST(plugin("@openclaw/whatsapp"))).json();
+      expect(exec.mock.calls.map((c) => c[1])).toEqual([["plugins", "install", "@openclaw/whatsapp"], ["plugins", "list", "--json"], ["plugins", "enable", "whatsapp"]]);
+      expect(body).toMatchObject({ ok: true });
+      expect(body.enabled).toBeUndefined();
+      expect(body.clawhub.output).toBe("plugin already exists: /home/clawbox/.openclaw/extensions/whatsapp (delete it first)");
+
+      // OpenClaw would not: installed, off, and how to turn it on.
+      exec.mockReset();
+      exec
+        .mockRejectedValueOnce(new Error("plugin already exists: /home/clawbox/.openclaw/extensions/whatsapp (delete it first)"))
+        .mockResolvedValueOnce({ stdout: listed, stderr: "" })
+        .mockRejectedValueOnce(new Error("requires config"));
+      body = await (await POST(plugin("@openclaw/whatsapp"))).json();
+      expect(body).toMatchObject({ ok: true, enabled: false });
+      expect(body.detail).toContain("openclaw plugins enable whatsapp");
+
+      // A list that names neither its folder nor its package: not reported as switched on.
+      exec.mockReset();
+      exec
+        .mockRejectedValueOnce(new Error("plugin already exists: /home/clawbox/.openclaw/extensions/whatsapp (delete it first)"))
+        .mockResolvedValueOnce({ stdout: JSON.stringify({ plugins: [] }), stderr: "" });
+      body = await (await POST(plugin("@openclaw/whatsapp"))).json();
+      expect(body).toMatchObject({ ok: true, enabled: false });
+      expect(body.detail).toContain("openclaw plugins list");
+      expect(exec.mock.calls.map((c) => c[1])).not.toContainEqual(["plugins", "enable", "whatsapp"]);
     });
   });
 });

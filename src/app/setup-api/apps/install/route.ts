@@ -46,6 +46,11 @@ type ClawhubResult = {
 // publisher's result as the second's.
 const inFlightInstalls = new Map<string, Promise<ClawhubResult>>();
 
+/** The output of a plugin install the CLI refused because the plugin is already on the box. */
+const ALREADY_INSTALLED = "already installed";
+/** That refusal in the CLI's words, which name the plugin's folder. */
+const ALREADY_EXISTS_RE = /plugin already exists: (.+?) \(delete it first\)/i;
+
 // The id everything local is keyed by — the skill folder, the icon file, the
 // preference entries, the desktop's `installed-<id>` — is the bare slug, and
 // that is where the CLI puts an `@owner/slug` install too. Reject a leading
@@ -103,8 +108,14 @@ function parseInstallRequest(body: unknown): { appId: string; owner?: string; cl
  */
 async function installFromStore(appId: string): Promise<NextResponse> {
   let raw: unknown = null;
+  // The catalogue the Store listed it from when one is named
+  // (CLAWBOX_STORE_API_URL, a test portal), so the slug never resolves to
+  // another catalogue's app; else the portal. A relative package address is
+  // still the portal's (PORTAL_WEB), and a package that is not the listed one
+  // fails its checksum, so a test portal of ClawBox apps names both.
+  const catalogue = process.env.CLAWBOX_STORE_API_URL?.trim() ? storeApiUrl() : `${storePortalBase()}/api/store/apps`;
   try {
-    const res = await fetch(`${storePortalBase()}/api/store/apps/${encodeURIComponent(appId)}`, {
+    const res = await fetch(`${catalogue}/${encodeURIComponent(appId)}`, {
       headers: { Accept: "application/json" },
       signal: AbortSignal.timeout(8000),
     });
@@ -328,7 +339,7 @@ async function runOpenclawInstall(openclawBin: string, ref: string, plugin: bool
       const rawMsg = err instanceof Error ? err.message : String(err);
       // Without `--force` (which would also confirm a non-ClawHub source) the
       // CLI refuses a plugin that is already on the box: it IS installed.
-      if (plugin && /plugin already exists/i.test(rawMsg)) return { success: true, output: "already installed" };
+      if (plugin && /plugin already exists/i.test(rawMsg)) return { success: true, output: ALREADY_EXISTS_RE.exec(rawMsg)?.[0] ?? ALREADY_INSTALLED };
       // execFile's timeout kills the child with SIGTERM and says nothing about
       // a timeout in the message.
       const killed = !!(err as { killed?: boolean })?.killed;
@@ -352,17 +363,46 @@ async function runOpenclawInstall(openclawBin: string, ref: string, plugin: bool
 }
 
 /**
+ * The id of a plugin already on the box, from `plugins list --json`: the row
+ * whose folder (`rootDir`) the CLI's refusal named, else the one whose `name`
+ * is the package (`name` is the manifest's display name when it has one, so
+ * "Diffs" for @openclaw/diffs). Null when the list cannot be read or names
+ * neither.
+ */
+async function installedPluginId(openclawBin: string, ref: string, dir?: string): Promise<string | null> {
+  try {
+    const { stdout } = await withOpenclawMaintenanceRetry((timeout) => execFileAsync(openclawBin, ["plugins", "list", "--json"], {
+      timeout,
+      maxBuffer: 16 << 20,
+      env: { ...process.env, PATH: `${path.dirname(openclawBin)}:${process.env.PATH}` },
+    }), { timeoutMs: 60_000, label: "openclaw plugins list" });
+    const rows = (JSON.parse(stdout) as { plugins?: unknown } | null)?.plugins;
+    const row = Array.isArray(rows)
+      ? (rows as Array<{ id?: unknown; name?: unknown; rootDir?: unknown } | null>).find((r) => (dir !== undefined && r?.rootDir === dir) || r?.name === ref)
+      : undefined;
+    return typeof row?.id === "string" && /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(row.id) ? row.id : null;
+  } catch (err) {
+    console.warn("[apps/install] openclaw plugins list failed: %s", logSafe(err instanceof Error ? err.message : String(err)));
+    return null;
+  }
+}
+
+/**
  * OpenClaw enables what `plugins install` installs — except over the
  * `enabled: false` an earlier uninstall leaves behind, and for a plugin whose
  * required config is missing. A Store install is the owner asking for it on,
  * so a plugin not recorded as on (or a config that could not be read) is
  * enabled the documented way (`plugins enable <id>`, idempotent).
  * When OpenClaw would not, the plugin stays installed, off, and the answer
- * says how to turn it on.
+ * says how to turn it on. A plugin that was already on the box is held to the
+ * same: the CLI's refusal names only its folder, so its id is looked up, as it
+ * is when the install's output does not name it.
  */
-async function enableInstalledPlugin(openclawBin: string, output: string | undefined): Promise<string | null> {
-  const id = /^Installed plugin:\s*([A-Za-z0-9][A-Za-z0-9._-]*)/m.exec(output ?? "")?.[1];
-  if (!id || (await readConfig()).plugins?.entries?.[id.toLowerCase()]?.enabled === true) return null;
+async function enableInstalledPlugin(openclawBin: string, output: string | undefined, ref: string): Promise<string | null> {
+  const named = /^Installed plugin:\s*([A-Za-z0-9][A-Za-z0-9._-]*)/m.exec(output ?? "")?.[1];
+  const id = named ?? await installedPluginId(openclawBin, ref, ALREADY_EXISTS_RE.exec(output ?? "")?.[1]);
+  if (!id) return "Installed, but ClawBox could not tell whether OpenClaw has it switched on. Check from the Terminal: openclaw plugins list";
+  if ((await readConfig()).plugins?.entries?.[id.toLowerCase()]?.enabled === true) return null;
   try {
     await withOpenclawMaintenanceRetry((timeout) => execFileAsync(openclawBin, ["plugins", "enable", id], {
       timeout,
@@ -495,7 +535,7 @@ export async function POST(req: Request) {
         );
       }
       const [notEnabled, icon, syncError] = await Promise.all([
-        enableInstalledPlugin(openclawBin, result.output),
+        enableInstalledPlugin(openclawBin, result.output, parsed.plugin),
         downloadIcon(appId),
         syncInstalledPreferences(appId, storeDetail, parsed.plugin),
       ]);

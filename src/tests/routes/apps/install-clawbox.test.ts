@@ -90,6 +90,18 @@ describe("installing a ClawBox app", () => {
     expect(lookupClawhubOwner).not.toHaveBeenCalled();
   });
 
+  it("reads the record from the catalogue CLAWBOX_STORE_API_URL names, where the Store listed it", async () => {
+    vi.stubEnv("CLAWBOX_STORE_API_URL", "https://dev.example.com/api/store/apps/");
+    try {
+      fetchMock.mockImplementation(async (url: string) => (url === "https://dev.example.com/api/store/apps/hello-app" ? json(200, RECORD) : json(404, {})));
+      const res = await POST(post({ appId: "hello-app", source: "clawbox" }));
+      expect(res.status).toBe(200);
+      expect(installClawboxApp).toHaveBeenCalledWith(expect.objectContaining({ slug: "hello-app", sha256: RECORD.sha256 }));
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it("keeps the installer's refusal: a SHA-256 mismatch is 422, not retryable", async () => {
     fetchMock.mockResolvedValue(json(200, RECORD));
     installClawboxApp.mockResolvedValue({ ok: false, code: "sha256_mismatch", error: "The package does not match.", retryable: false, status: 422 });

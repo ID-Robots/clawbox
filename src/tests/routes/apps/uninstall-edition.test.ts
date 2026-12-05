@@ -57,6 +57,7 @@ vi.mock("@/lib/config-store", () => ({
     return dataDir;
   },
   getAll: vi.fn(async () => stored),
+  getKnown: vi.fn(async (key: string) => ({ value: stored[key], known: true })),
   setMany: vi.fn(async () => undefined),
 }));
 

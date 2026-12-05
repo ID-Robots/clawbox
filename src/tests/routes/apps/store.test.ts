@@ -246,6 +246,17 @@ describe("/setup-api/apps/store", () => {
       expect((await search("q=raw-skill&kind=all&scope=all")).body.apps).toEqual([RAW]);
     });
 
+    it("admits an exact match under an explicit kind only when it is that kind", async () => {
+      const SKILL = { slug: "weather-deck", kind: "skill" };
+      // An older portal names no kind on a skill.
+      const OLD_SKILL = { slug: "weather-old" };
+      portal({}, { "weather-deck": SKILL, "weather-old": OLD_SKILL });
+      expect((await search("q=weather-deck&kind=app")).body.apps).toEqual([]);
+      expect((await search("q=weather-deck&kind=skill")).body.apps).toEqual([SKILL]);
+      expect((await search("q=weather-old&kind=skill")).body.apps).toEqual([OLD_SKILL]);
+      expect((await search("q=weather-old&kind=plugin")).body.apps).toEqual([]);
+    });
+
     it("never pushes the query's own last result off a page when the exact record leads", async () => {
       portal({ "a-b": [{ slug: "x1" }, { slug: "x2" }] }, { "a-b": { slug: "a-b" } });
       const res = await GET(new Request("http://localhost/setup-api/apps/store?limit=2&q=a-b"));

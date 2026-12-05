@@ -25,11 +25,16 @@ vi.mock("@/lib/openclaw-config", () => ({
 vi.mock("@/lib/openclaw-skill-info", () => ({ refreshSkillsCache: vi.fn() }));
 vi.mock("@/lib/kv-store", () => ({ kvDelete: vi.fn() }));
 
-vi.mock("@/lib/config-store", () => ({
-  DATA_DIR: `/tmp/test-data-${process.pid}`,
-  getAll: vi.fn().mockResolvedValue({}),
-  setMany: vi.fn().mockResolvedValue(undefined),
-}));
+vi.mock("@/lib/config-store", () => {
+  const getAll = vi.fn().mockResolvedValue({});
+  return {
+    DATA_DIR: `/tmp/test-data-${process.pid}`,
+    getAll,
+    // The tri-state read of the same store.
+    getKnown: vi.fn(async (key: string) => ({ value: ((await getAll()) as Record<string, unknown> | undefined)?.[key], known: true })),
+    setMany: vi.fn().mockResolvedValue(undefined),
+  };
+});
 
 const PLUGIN_META = { name: "WhatsApp", color: "#000", iconUrl: "x", kind: "plugin", ref: "@openclaw/whatsapp" };
 
@@ -94,6 +99,18 @@ describe("/setup-api/apps/uninstall — a Store plugin", () => {
     expect(res.status).toBe(503);
     expect(await res.json()).toMatchObject({ ok: false, code: "plugin_remove_failed", retryable: true });
     const { setMany } = await import("@/lib/config-store");
+    expect(setMany).not.toHaveBeenCalled();
+  });
+
+  it("removes nothing when the installed meta cannot be read, and says so as retryable", async () => {
+    const { getKnown, setMany } = await import("@/lib/config-store");
+    vi.mocked(getKnown).mockResolvedValue({ value: undefined, known: false });
+    const res = await uninstall("openclaw-whatsapp-plugin");
+    expect(res.status).toBe(503);
+    expect(await res.json()).toMatchObject({ ok: false, code: "config_unreadable", retryable: true });
+    expect(exec).not.toHaveBeenCalled();
+    const fsMod = await import("fs/promises");
+    expect(fsMod.default.rm).not.toHaveBeenCalled();
     expect(setMany).not.toHaveBeenCalled();
   });
 

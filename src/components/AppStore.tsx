@@ -177,7 +177,8 @@ interface PublisherMatch {
 
 interface InstallProgress {
   appId: string;
-  status: "installing" | "success" | "error" | "ambiguous";
+  /** "disabled": a plugin installed but left switched off; `message` says how to turn it on. */
+  status: "installing" | "success" | "error" | "ambiguous" | "disabled";
   message?: string;
   rateLimited?: boolean;
   /** False when retrying the same request cannot succeed (Retry is hidden). */
@@ -600,6 +601,13 @@ export default function AppStore({ installedAppIds, onInstall, onUninstall }: Ap
         setTimeout(() => clearProgress(app.id), 2000);
         return;
       }
+      // A plugin OpenClaw left switched off is on the desktop, but not
+      // "Installed": the answer says how to turn it on, and it stays up.
+      if (app.plugin && data?.enabled === false) {
+        setInstallProgress(prev => ({ ...prev, [app.id]: { appId: app.id, status: "disabled", message: typeof data?.detail === "string" && data.detail ? data.detail : tr("store.pluginOff", "Installed, but switched off.") } }));
+        onInstall(app);
+        return;
+      }
       setInstallProgress(prev => ({ ...prev, [app.id]: { appId: app.id, status: "success" } }));
       onInstall(app);
       // Notify chat to refresh agent skills
@@ -613,7 +621,7 @@ export default function AppStore({ installedAppIds, onInstall, onUninstall }: Ap
       setInstallProgress(prev => ({ ...prev, [app.id]: { appId: app.id, status: "error", message: msg } }));
       setTimeout(() => clearProgress(app.id), 6000);
     }
-  }, [clearProgress, onInstall, t]);
+  }, [clearProgress, onInstall, t, tr]);
 
   const compactCount = useMemo(() => new Intl.NumberFormat(locale, { notation: "compact", maximumFractionDigits: 1 }), [locale]);
   const categoryTabs = ["All", ...categories.map(c => c.name)];
@@ -650,9 +658,9 @@ export default function AppStore({ installedAppIds, onInstall, onUninstall }: Ap
   // loaded catalogue.
   const displayApps = useMemo(() => {
     return category === "Installed"
-      ? apps.filter(app => installedAppIds.includes(app.id)).filter(app => !search || app.name.toLowerCase().includes(search.toLowerCase()))
+      ? apps.filter(app => installedAppIds.includes(app.id) && ofKind(app, kind)).filter(app => !search || app.name.toLowerCase().includes(search.toLowerCase()))
       : apps;
-  }, [apps, installedAppIds, search, category]);
+  }, [apps, installedAppIds, search, category, kind]);
 
   const renderInstallButton = (app: StoreApp, compact = false) => {
     const isInstalled = installedAppIds.includes(app.id);
@@ -681,6 +689,23 @@ export default function AppStore({ installedAppIds, onInstall, onUninstall }: Ap
               <div className="indeterminate-bar-tail rounded-full" style={{ backgroundColor: BRAND_ORANGE }} />
             </div>
           </div>
+        </div>
+      );
+    }
+    if (progress?.status === "disabled") {
+      return (
+        <div className="flex flex-col items-start gap-1.5 min-w-0">
+          <span className="flex items-start gap-1 text-xs text-yellow-200/80 break-words select-text min-w-0" title={progress.message} data-testid="plugin-disabled">
+            <span className="material-symbols-rounded shrink-0" style={{ fontSize: 14 }} aria-hidden="true">toggle_off</span>
+            <span className={`min-w-0 ${compact ? "line-clamp-3" : ""}`}>{progress.message}</span>
+          </span>
+          {/* It is installed: removing it stays one click away. */}
+          {isInstalled && (
+            <button onClick={(e) => { e.stopPropagation(); clearProgress(app.id); onUninstall(app.id); }}
+              className="px-3 py-1 rounded-md text-xs font-medium bg-red-500/10 text-red-400 hover:bg-red-500/20 transition-colors cursor-pointer">
+              {t("store.uninstall")}
+            </button>
+          )}
         </div>
       );
     }
@@ -882,7 +907,7 @@ export default function AppStore({ installedAppIds, onInstall, onUninstall }: Ap
               </div>
               <div className="mt-3 flex items-center gap-2">
                 {renderInstallButton(selectedApp)}
-                {isInstalled && (
+                {isInstalled && installProgress[selectedApp.id]?.status !== "disabled" && (
                   <span className="flex items-center gap-1 text-xs" style={{ color: BRAND_ORANGE_LIGHT }}>
                     <span className="material-symbols-rounded" style={{ fontSize: 14 }}>check_circle</span>
                     {t("store.installed")}
