@@ -46,11 +46,11 @@ const DEMO_HIGHLIGHTS = vi.hoisted(() =>
 );
 
 /** The desktop's language, as `useT` reports it; "en", as with no provider, unless a test sets it. */
-const desktop = vi.hoisted(() => ({ locale: "en", translated: {} as Record<string, string> }));
+const desktop = vi.hoisted(() => ({ locale: "en", tableLocale: "en", translated: {} as Record<string, string> }));
 
 vi.mock("@/lib/i18n", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/i18n")>()),
-  useT: () => ({ locale: desktop.locale, localeResolved: true, setLocale: () => {}, t: (key: string) => desktop.translated[key] ?? key }),
+  useT: () => ({ locale: desktop.locale, tableLocale: desktop.tableLocale, localeResolved: true, setLocale: () => {}, t: (key: string) => desktop.translated[key] ?? key }),
 }));
 
 vi.mock("@/lib/whats-new", async (importOriginal) => ({
@@ -740,6 +740,7 @@ describe("UpdateWhatsNewShowcase — the target release's clips", () => {
   afterEach(() => {
     vi.restoreAllMocks();
     desktop.locale = "en";
+    desktop.tableLocale = "en";
     desktop.translated = {};
   });
 
@@ -770,8 +771,23 @@ describe("UpdateWhatsNewShowcase — the target release's clips", () => {
     expect(within(showcase).getByText(whatsNewEn[body])).toHaveAttribute("lang", "en");
   });
 
+  it("marks a catalogue highlight with the language of the table it came from when the desktop keeps another (German)", () => {
+    desktop.locale = "bg";
+    desktop.tableLocale = "de";
+    const { title, body } = WHATS_NEW_HIGHLIGHTS[1];
+    desktop.translated = { [title]: "Ein Browser für Sie", [body]: "Derselbe Browser für Sie und Ihren Agenten." };
+    const showcase = mountNotes();
+    expect(within(showcase).getAllByRole("tab").map((chip) => chip.getAttribute("lang"))).toEqual(["en", "de", "en", "en"]);
+    pick(showcase, 1);
+    expect(within(showcase).getByRole("heading")).toHaveAttribute("lang", "de");
+    expect(within(showcase).getByRole("heading")).toHaveTextContent("Ein Browser für Sie");
+    expect(within(showcase).getByTestId("whats-new-showcase-live")).toHaveAttribute("lang", "de");
+    expect(within(showcase).getByText("Derselbe Browser für Sie und Ihren Agenten.")).toHaveAttribute("lang", "de");
+  });
+
   it("marks a highlight this build's catalogue translated with the desktop's language", () => {
     desktop.locale = "bg";
+    desktop.tableLocale = "bg";
     const { title, body } = WHATS_NEW_HIGHLIGHTS[1];
     desktop.translated = { [title]: "Един браузър за вас", [body]: "Същият браузър за вас и агента." };
     const showcase = mountNotes();

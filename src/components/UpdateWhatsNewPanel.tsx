@@ -236,7 +236,7 @@ function CardImage({ src, className }: { src: string; className: string }) {
  */
 function FeatureCards({ panel, compact, headingLevel }: { panel: Panel; compact: boolean; headingLevel: "h2" | "h3" }) {
   const tr = useFloor();
-  const { locale } = useT();
+  const { tableLocale = "en" } = useT();
   const Heading = headingLevel;
   const CardHeading = headingLevel === "h2" ? "h3" : "h4";
   const bundled = panel.kind === "bundled" || isWhatsNewVersion(panel.version);
@@ -297,10 +297,10 @@ function FeatureCards({ panel, compact, headingLevel }: { panel: Panel; compact:
         // A highlight this build's catalogue also tells: its key (the chip and
         // the demo over its screenshot) and its text in the owner's language.
         // Twice in the notes, it is that once and a plain item after. Its lang
-        // follows the text shown: English while no translation was loaded.
+        // is the loaded table's when that table translated it, else English.
         const title = known ? tr(known.title, whatsNewEn[known.title]) : "";
         return known && all.findIndex((other) => other.title === item.title) === index
-          ? { key: known.title, title, body: tr(known.body, whatsNewEn[known.body]), image: known.fullImage, media: item.media, lang: locale !== "en" && title !== whatsNewEn[known.title] ? locale : "en" }
+          ? { key: known.title, title, body: tr(known.body, whatsNewEn[known.body]), image: known.fullImage, media: item.media, lang: title !== whatsNewEn[known.title] ? tableLocale : "en" }
           : { key: `${index}:${item.title}`, title: item.title, body: item.body, image: null, media: item.media, lang: "en" };
       })
     : [];
