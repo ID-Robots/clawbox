@@ -21,7 +21,11 @@
 // read (a stylesheet or picture another origin will not hand over, a tainted
 // canvas, a frame of its own), so the desktop may prefer the box's rendering.
 // Nothing is fetched with credentials and nothing leaves the page but that
-// one answer.
+// one answer. Two things a browser does for a live page are done by hand: a
+// <canvas> is pinned to its live size (script is off in an SVG image, so a
+// canvas there is no replaced element, and an inline one has no size at all),
+// and the body's background is handed to the root when the root has none of
+// its own (the clone's root is no viewport for it to spread over).
 //
 // Dependency-free and server-safe (the routes import it). Plain JS in a
 // String.raw, so the regular expressions below keep their backslashes: no
@@ -164,7 +168,7 @@ const GUEST_JS = String.raw`
         return clone;
       }
       if (tag === "canvas") {
-        // Its live size, pinned: script is off in the picture, so a canvas there is no replaced element.
+        if (style.display === "inline") addStyle(clone, "display", "inline-block");
         addStyle(clone, "width", style.width);
         addStyle(clone, "height", style.height);
         var data = pixels(el, el.width, el.height);
@@ -367,7 +371,22 @@ const GUEST_JS = String.raw`
     var tree = cloneEl(root, ctx, null) || ctx.work.createElement("div");
     freeze(ctx);
     var rootStyle = getComputedStyle(root), backdrop = rootStyle.backgroundColor;
-    if (transparent(backdrop) && document.body) backdrop = getComputedStyle(document.body).backgroundColor;
+    var body = document.body, bodyClone = body && ctx.clones.get(body);
+    if (bodyClone && transparent(backdrop) && rootStyle.backgroundImage === "none") {
+      var bodyStyle = getComputedStyle(body);
+      if (!transparent(bodyStyle.backgroundColor) || bodyStyle.backgroundImage !== "none") {
+        ["background-color", "background-size", "background-repeat", "background-position", "background-origin", "background-clip"].forEach(function (p) {
+          addStyle(tree, p, bodyStyle.getPropertyValue(p));
+        });
+        var image = bodyStyle.backgroundImage;
+        if (image !== "none" && image.indexOf("url(") >= 0) ctx.styles.push({ clone: tree, prop: "background-image", value: image, shown: true });
+        else addStyle(tree, "background-image", image);
+        addStyle(tree, "min-height", height + "px");
+        addStyle(bodyClone, "background", "none");
+        ctx.styles = ctx.styles.filter(function (t) { return t.clone !== bodyClone; });
+      }
+    }
+    if (transparent(backdrop) && body) backdrop = getComputedStyle(body).backgroundColor;
     if (transparent(backdrop)) {
       var scheme = rootStyle.getPropertyValue("color-scheme");
       backdrop = scheme.indexOf("dark") >= 0 && scheme.indexOf("light") < 0 ? "#121212" : "#ffffff";

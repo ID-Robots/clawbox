@@ -196,6 +196,7 @@ describe("the guest — whom it answers", () => {
     window.dispatchEvent(new MessageEvent("message", { data, origin: init.origin ?? window.location.origin, source: init.source === undefined ? window : init.source }));
   const settle = () => new Promise((resolve) => setTimeout(resolve, 30));
   const ID = "0123456789abcdef";
+  let drawn = "";
 
   beforeEach(() => {
     replies = [];
@@ -206,7 +207,8 @@ describe("the guest — whom it answers", () => {
       class {
         onload: (() => void) | null = null;
         onerror: (() => void) | null = null;
-        set src(_: string) {
+        set src(url: string) {
+          drawn = decodeURIComponent(url.slice(url.indexOf(",") + 1));
           setTimeout(() => this.onload?.(), 0);
         }
       },
@@ -231,6 +233,19 @@ describe("the guest — whom it answers", () => {
     expect(replies).toHaveLength(1);
     expect(replies[0]).toMatchObject({ id: ID, ok: true, complete: true });
     expect(replies[0].png).toBeInstanceOf(Blob);
+  });
+
+  it("draws a canvas at its live size even inline — script is off in the picture, so a canvas there has no size of its own", async () => {
+    vi.spyOn(HTMLCanvasElement.prototype, "toDataURL").mockReturnValue("data:image/png;base64,CHART");
+    document.getElementById("g")!.insertAdjacentHTML("beforeend", '<canvas id="chart" width="460" height="200" style="width:460px;height:200px"></canvas>');
+    ask({ clawboxCapture: { id: ID, width: 640, height: 480, dpr: 1 } });
+    await settle();
+    expect(replies[0]).toMatchObject({ id: ID, ok: true });
+    const canvas = /<canvas[^>]*id="chart"[^>]*>/.exec(drawn)?.[0] ?? "";
+    expect(canvas).toContain("display:inline-block !important");
+    expect(canvas).toContain("width:460px !important");
+    expect(canvas).toContain("height:200px !important");
+    expect(canvas).toContain("data:image/png;base64,CHART");
   });
 
   it("says so when it cannot draw, rather than staying silent", async () => {
