@@ -76,8 +76,11 @@ const stdin = (() => { try { return fs.readFileSync(0, "utf-8"); } catch { retur
 fs.appendFileSync(process.env.HOME + "/gog-log.jsonl", JSON.stringify({ args, stdin, password: process.env.GOG_KEYRING_PASSWORD ?? null, env: Object.keys(process.env).sort() }) + "\\n");
 const file = process.env.HOME + "/gog-state.json";
 // gog-fail: the command prefix to fail; with several lines, each failure moves on to the next.
+// "after <prefix>": the command does its change and then fails.
 const failLines = fs.existsSync(process.env.HOME + "/gog-fail") ? fs.readFileSync(process.env.HOME + "/gog-fail", "utf-8").trim().split("\\n") : [];
-const failOn = failLines[0] ?? "";
+const failAfter = (failLines[0] ?? "").startsWith("after ");
+const failOn = failAfter ? failLines[0].slice(6) : failLines[0] ?? "";
+let failNow = false;
 const st = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf-8")) : { backend: null, clients: [], accounts: [] };
 let client = "default";
 const rest = [];
@@ -85,12 +88,16 @@ for (let i = 0; i < args.length; i++) {
   if (args[i] === "--client") client = args[++i];
   else if (!["--no-input", "--json", "--force"].includes(args[i])) rest.push(args[i]);
 }
-const out = (v) => { fs.writeFileSync(file, JSON.stringify(st)); process.stdout.write(JSON.stringify(v)); };
+const out = (v) => {
+  fs.writeFileSync(file, JSON.stringify(st));
+  if (failNow) { process.stderr.write("boom after the change\\n"); process.exit(1); }
+  process.stdout.write(JSON.stringify(v));
+};
 const sub = rest.slice(0, 3).join(" ");
 if (failOn && sub.startsWith(failOn)) {
   if (failLines.length > 1) fs.writeFileSync(process.env.HOME + "/gog-fail", failLines.slice(1).join("\\n"));
-  process.stderr.write("boom\\n");
-  process.exit(1);
+  if (failAfter) failNow = true;
+  else { process.stderr.write("boom\\n"); process.exit(1); }
 }
 if (sub === "auth keyring") out({ keyring_backend: st.backend ?? "auto", source: st.backend ? "config" : "default" });
 else if (sub === "auth keyring file" || sub === "auth keyring auto") { st.backend = rest[2]; out({ written: true }); }
@@ -607,6 +614,15 @@ describe("OpenClaw: through the relay into gog", () => {
     expect(await (await GET(getReq())).json()).toMatchObject({ connected: false, pending: false });
     fs.rmSync(path.join(home, "gog-fail"));
     expect((await connect()).status).toBe(200);
+  });
+
+  it("puts gog's keyring backend back when switching it to the file keyring changed it and then failed", async () => {
+    fs.writeFileSync(path.join(home, "gog-fail"), "after auth keyring file\nnever");
+    const res = await connect();
+    expect(res.status).toBe(500);
+    expect(await res.text()).toContain('data-result="store_failed"');
+    expect(JSON.parse(fs.readFileSync(gogState(), "utf-8"))).toMatchObject({ backend: "auto", clients: [], accounts: [] });
+    expect(fs.existsSync(recordPath())).toBe(false);
   });
 
   it("on a box with both runtimes, a connect that stopped inside gog marks only gog for Disconnect", async () => {

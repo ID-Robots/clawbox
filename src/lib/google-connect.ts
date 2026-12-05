@@ -522,8 +522,9 @@ async function connectGog(
   // Only reads so far: a failure before this line changed nothing in gog.
   progress.writing = true;
   if (keyringSet) {
-    await runGog(gog, ["--no-input", "--json", "auth", "keyring", "file"], password);
+    // Marked before the command: one that switched the backend and then failed must be put back too.
     progress.keyringSet = true;
+    await runGog(gog, ["--no-input", "--json", "auth", "keyring", "file"], password);
   }
   await runGog(
     gog,
