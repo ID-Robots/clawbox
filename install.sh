@@ -1205,6 +1205,21 @@ if [ -f /etc/clawbox/test-mode.env ]; then
   # shellcheck disable=SC1091
   source /etc/clawbox/test-mode.env
 fi
+# CLAWBOX_CLOUD_VM=1 is a plain Ubuntu cloud VM (the trial image,
+# scripts/trial/build-image.sh), recorded in the root-owned
+# /etc/clawbox/cloud-vm.env so every later `--step` dispatch sees it too. It has
+# no Jetson hardware, so the installer skips what test mode skips; but it is a
+# real box on the internet, so the web server never gets CLAWBOX_TEST_MODE
+# (which opens /setup-api without a session), cloudflared is installed and the
+# quick tunnel runs as its unit. The file exists only on such a VM.
+# The file is the only switch: an exported CLAWBOX_CLOUD_VM never arms it.
+CLAWBOX_CLOUD_VM=0
+if [ -f /etc/clawbox/cloud-vm.env ]; then
+  # shellcheck disable=SC1091
+  source /etc/clawbox/cloud-vm.env
+fi
+is_cloud_vm() { [ "$CLAWBOX_CLOUD_VM" = "1" ]; }
+if is_cloud_vm; then CLAWBOX_TEST_MODE=1; fi
 CLAWBOX_TEST_MODE="${CLAWBOX_TEST_MODE:-0}"
 is_test_mode() { [ "$CLAWBOX_TEST_MODE" = "1" ]; }
 # CLAWBOX_TEST_NO_GPU=1 is the e2e-install container saying "this host has no
@@ -4643,6 +4658,33 @@ dpkg_installed() {
   return 1
 }
 
+# A cloud VM (is_cloud_vm) starts from a plain Ubuntu server image, which lacks
+# what a Jetson image and the e2e-install container (e2e-install/Dockerfile)
+# already carry: unzip (bun's installer refuses without it), the small system
+# tools the steps call, and the runtime libraries the Playwright-managed
+# Chromium needs (test mode installs no snap Chromium). Only the missing ones,
+# and only names the archive knows, in one apt line; never on a Jetson.
+CLOUD_VM_PACKAGES=(
+  unzip ca-certificates wget gnupg lsb-release sudo locales tzdata procps less
+  iproute2 iputils-ping dnsutils polkitd openssh-client
+  libnss3 libnspr4 libdbus-1-3 libatk1.0-0 libatk-bridge2.0-0 libatspi2.0-0
+  libcups2 libxkbcommon0 libxcomposite1 libxdamage1 libxfixes3 libxrandr2
+  libgbm1 libpango-1.0-0 libcairo2 libasound2 libx11-xcb1 libxcb-dri3-0
+  libxshmfence1 fonts-liberation xdg-utils
+)
+ensure_cloud_vm_packages() {
+  local pkg
+  local -a missing=()
+  for pkg in "${CLOUD_VM_PACKAGES[@]}"; do
+    dpkg_installed "$pkg" && continue
+    apt-cache show "$pkg" >/dev/null 2>&1 || continue
+    missing+=("$pkg")
+  done
+  [ "${#missing[@]}" -gt 0 ] || return 0
+  echo "  Cloud VM: installing ${missing[*]}"
+  DEBIAN_FRONTEND=noninteractive apt-get install -y -qq "${missing[@]}"
+}
+
 # Ubuntu's logrotate and its daily timer, for step_apt_update. Jetson images can
 # ship without the package, and then rsyslog's /var/log/syslog, kern.log,
 # auth.log and ufw.log are never rotated (one board's syslog held 61 days in
@@ -4751,6 +4793,7 @@ step_apt_update() {
   # through the ACL config/clawbox-user-helper.sh `home_access` lays on it
   # (TASK-2377). Ubuntu images carry it already; naming it keeps it true.
   DEBIAN_FRONTEND=noninteractive apt-get install -y -qq git curl network-manager avahi-daemon iptables ufw iw python3 python3-pip python-is-python3 pipx gh build-essential cmake ninja-build pkg-config poppler-utils libreoffice-writer acl
+  if is_test_mode && is_cloud_vm; then ensure_cloud_vm_packages; fi
   # Never part of the line above: see ensure_logrotate.
   ensure_logrotate
   # Document libraries for the agent: Word (python-docx), Excel (openpyxl) and
@@ -10917,8 +10960,15 @@ step_directories_permissions() {
   # Propagate test mode into the project .env so clawbox-setup.service
   # (which loads EnvironmentFile=-/home/clawbox/clawbox/.env) sees it at
   # restart and the Next.js runtime's TEST_MODE checks fire.
+  # Never on a cloud VM: it skips the hardware steps like test mode, but its
+  # web server is on the internet, and test mode opens every /setup-api route
+  # without a session. A VM installed in plain test mode before has it off.
   if is_test_mode; then
-    ensure_env_setting "$ENV_FILE" "CLAWBOX_TEST_MODE" "1"
+    if is_cloud_vm; then
+      migrate_env_setting "$ENV_FILE" "CLAWBOX_TEST_MODE" "1" "0"
+    else
+      ensure_env_setting "$ENV_FILE" "CLAWBOX_TEST_MODE" "1"
+    fi
   fi
   ensure_env_setting "$ENV_FILE" "LLAMACPP_BASE_URL" "http://127.0.0.1:8080/v1"
   ensure_env_setting "$ENV_FILE" "LLAMACPP_MODEL" "gemma4-e2b-it-q4_0"
@@ -12078,6 +12128,12 @@ step_systemd_services() {
     # links, and the `enable --now` just below reloads once more to read them.
     systemctl enable --no-reload "$svc"
   done
+  # A cloud VM has no WiFi radio and no nvpmodel: the setup AP would act on its
+  # only network interface at every boot. step_start_services and
+  # step_validate_services already pass both by in test mode.
+  if is_test_mode && is_cloud_vm; then
+    systemctl disable --no-reload clawbox-ap.service clawbox-performance.service >/dev/null 2>&1 || true
+  fi
   # Start the heartbeat timer immediately so the portal sees the device
   # transition to Online without waiting for the next reboot.
   systemctl enable --now clawbox-heartbeat.timer
@@ -13140,12 +13196,19 @@ step_start_services() {
       || echo "  Warning: failed to restart $svc.service (validation below will catch it)"
   done
   # clawbox-tunnel.service is started on-demand from Settings → Remote Control,
-  # not at boot — skip it here.
+  # not at boot — skip it here. A cloud VM has no WiFi and no LAN: the quick
+  # tunnel is its only way in, so it runs as its unit from boot (the spawned
+  # /setup-api/tunnel/enable path hands over to a running unit).
+  if is_test_mode && is_cloud_vm && [ -x /usr/local/bin/cloudflared ]; then
+    systemctl enable clawbox-tunnel.service >/dev/null 2>&1 \
+      && systemctl restart clawbox-tunnel.service \
+      || echo "  Warning: clawbox-tunnel.service did not start on this cloud VM"
+  fi
   echo "  Services started"
 }
 
 step_cloudflared_install() {
-  if is_test_mode; then
+  if is_test_mode && ! is_cloud_vm; then
     echo "  CLAWBOX_TEST_MODE=1, skipping cloudflared install"
     return 0
   fi
