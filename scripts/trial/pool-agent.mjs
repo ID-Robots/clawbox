@@ -26,6 +26,7 @@
 // Logs never carry the bearer, the login token or the ClawBox AI token, nor a
 // response body (it could carry them); ids are shortened.
 
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -50,6 +51,8 @@ export const DEFAULTS = {
   claimFile: "claim.json",
   boxTunnelFile: "box-tunnel.json",
   claimedMarker: "/var/lib/clawbox/trial-claimed",
+  /** Read by clawbox-setup and clawbox-gateway (the drop-in clawbox-trial-clawai.conf). */
+  clawaiEnvFile: "/var/lib/clawbox/trial-clawai.env",
   checkoutDir: "/home/clawbox/clawbox",
   readyIntervalMs: 60_000,
   /** How long a switch to the named tunnel may take before the quick one is reported. */
@@ -204,6 +207,38 @@ export function writeClaimFile(dir, file, claim, gid = groupId("clawbox")) {
   fs.chownSync(tmp, 0, gid);
   fs.chmodSync(tmp, 0o640);
   fs.renameSync(tmp, target);
+}
+
+/**
+ * ClawBox AI on a trial VM talks to the portal that minted its token, never the
+ * production one the box defaults to: the overrides every ClawBox AI caller
+ * already reads (device-info, device-start/poll and the connect page, usage,
+ * and the /api/ai base the gateway's provider, images, speech and embeddings
+ * use), all on the portal's origin.
+ */
+export function clawaiEnvFor(portalUrl) {
+  const origin = new URL(portalUrl).origin;
+  return [
+    `CLAWBOX_AI_PROXY_URL=${origin}/api/ai`,
+    `CLAWBOX_AI_DEVICE_INFO_URL=${origin}/api/clawbox-ai/device-info`,
+    `CLAWBOX_AI_DEVICE_START_URL=${origin}/api/clawbox-ai/device-start`,
+    `CLAWBOX_AI_DEVICE_POLL_URL=${origin}/api/clawbox-ai/device-poll`,
+    `CLAWBOX_AI_VERIFICATION_URL=${origin}/portal/connect`,
+    `CLAWBOX_AI_USAGE_URL=${origin}/api/portal/usage`,
+    "",
+  ].join("\n");
+}
+
+/** Writes the file (root, 0644) when it does not say that already; true when it changed. */
+export function writeClawaiEnv(file, portalUrl) {
+  const content = clawaiEnvFor(portalUrl);
+  if (readSmallFile(file, 4096) === content) return false;
+  const tmp = `${file}.${process.pid}.tmp`;
+  fs.rmSync(tmp, { force: true });
+  fs.writeFileSync(tmp, content, { mode: 0o644, flag: "wx" });
+  fs.chmodSync(tmp, 0o644);
+  fs.renameSync(tmp, file);
+  return true;
 }
 
 function readVersion(checkoutDir) {
@@ -632,6 +667,23 @@ async function main() {
     // systemd starts it again (Restart=on-failure): once a minute, not every 10 s.
     await new Promise((resolve) => setTimeout(resolve, 60_000));
     process.exit(2);
+  }
+  // Before the first ready ping, so no claim reaches a web server that would
+  // send its ClawBox AI token to another portal. Started before the file was
+  // there (the first boot of a clone): the web server is restarted, waited for,
+  // and the gateway after it.
+  try {
+    if (writeClawaiEnv(DEFAULTS.clawaiEnvFile, parsed.config.portalUrl)) {
+      execFileSync("systemctl", ["try-restart", "clawbox-setup.service"], { stdio: "ignore", timeout: 120_000 });
+      execFileSync("systemctl", ["try-restart", "--no-block", "clawbox-gateway.service"], { stdio: "ignore", timeout: 30_000 });
+      console.log("[trial-pool] ClawBox AI set to the portal's origin; web server restarted");
+    }
+  } catch (err) {
+    console.error(`[trial-pool] ClawBox AI endpoints not set: ${err?.name || "error"}`);
+    // Not left looking done, and no claim taken: systemd starts the agent
+    // again (Restart=on-failure), which writes the file and restarts again.
+    try { fs.rmSync(DEFAULTS.clawaiEnvFile, { force: true }); } catch { /* as it was */ }
+    process.exit(1);
   }
   const controller = new AbortController();
   for (const sig of ["SIGTERM", "SIGINT"]) process.on(sig, () => controller.abort());

@@ -9,6 +9,7 @@ import {
   DEFAULTS,
   PORTAL,
   backoffMs,
+  clawaiEnvFor,
   parseClaim,
   readConfig,
   readBuildSha,
@@ -16,6 +17,7 @@ import {
   runAgent,
   runClaimed,
   validTunnelUrl,
+  writeClawaiEnv,
 } from "../../../scripts/trial/pool-agent.mjs";
 
 const SECRET = "pool-secret-0123456789abcdef";
@@ -172,6 +174,54 @@ describe("readTunnelUrl", () => {
     fs.symlinkSync(realDir, path.join(dir, "cloudflared"));
     expect(readTunnelUrl(path.join(realDir, "tunnel.url"))).toBe(TUNNEL);
     expect(readTunnelUrl(path.join(dir, "cloudflared", "tunnel.url"))).toBeNull();
+  });
+});
+
+// The token a trial claim carries was minted by the trial's portal, so every
+// ClawBox AI endpoint the box uses is on that portal's origin (dev E2E 05.12).
+describe("clawaiEnvFor / writeClawaiEnv", () => {
+  let dir: string;
+  beforeEach(() => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), "trial-clawai-"));
+  });
+  afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+  it("puts every ClawBox AI override on the portal's origin, never its path", () => {
+    expect(clawaiEnvFor("https://dev.clawbox.com/some/path").split("\n")).toEqual([
+      "CLAWBOX_AI_PROXY_URL=https://dev.clawbox.com/api/ai",
+      "CLAWBOX_AI_DEVICE_INFO_URL=https://dev.clawbox.com/api/clawbox-ai/device-info",
+      "CLAWBOX_AI_DEVICE_START_URL=https://dev.clawbox.com/api/clawbox-ai/device-start",
+      "CLAWBOX_AI_DEVICE_POLL_URL=https://dev.clawbox.com/api/clawbox-ai/device-poll",
+      "CLAWBOX_AI_VERIFICATION_URL=https://dev.clawbox.com/portal/connect",
+      "CLAWBOX_AI_USAGE_URL=https://dev.clawbox.com/api/portal/usage",
+      "",
+    ]);
+  });
+
+  it("names the variables the box's ClawBox AI callers read", () => {
+    const read = [
+      "src/lib/hermes-clawai.ts",
+      "src/app/setup-api/ai-models/configure/route.ts",
+      "src/lib/clawbox-ai-portal-tier.ts",
+      "src/lib/subscription-link.ts",
+      "src/app/setup-api/ai-models/clawai/start/route.ts",
+      "src/app/setup-api/ai-models/clawai/poll/route.ts",
+      "src/lib/clawai-usage-portal.ts",
+    ].map((f) => fs.readFileSync(path.join(__dirname, "../../..", f), "utf-8")).join("\n");
+    for (const line of clawaiEnvFor(PORTAL_URL).trim().split("\n")) {
+      expect(read).toContain(`process.env.${line.split("=")[0]}`);
+    }
+  });
+
+  it("writes the file 0644 once, and reports a change only when it has one", () => {
+    const file = path.join(dir, "trial-clawai.env");
+    expect(writeClawaiEnv(file, PORTAL_URL)).toBe(true);
+    expect(fs.readFileSync(file, "utf-8")).toBe(clawaiEnvFor(PORTAL_URL));
+    expect(fs.statSync(file).mode & 0o777).toBe(0o644);
+    expect(writeClawaiEnv(file, PORTAL_URL)).toBe(false);
+    expect(writeClawaiEnv(file, "https://other.example")).toBe(true);
+    expect(fs.readFileSync(file, "utf-8")).toContain("CLAWBOX_AI_PROXY_URL=https://other.example/api/ai");
+    expect(fs.readdirSync(dir)).toEqual(["trial-clawai.env"]);
   });
 });
 

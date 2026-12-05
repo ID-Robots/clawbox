@@ -10,7 +10,8 @@
 #      /etc/clawbox/cloud-vm.env), the edition locked to OpenClaw;
 #   2. completes first setup with a random password nobody keeps;
 #   3. leaves ClawBox AI unset;
-#   4. installs the trial units (the clone first-boot step, the pool agent);
+#   4. installs the trial units (the clone first-boot step, the pool agent,
+#      the drop-in that points ClawBox AI at the trial's portal);
 #   5. cleans the VM for a snapshot and powers it off.
 # Snapshot the powered-off VM; do not start it again before the snapshot.
 #
@@ -34,7 +35,7 @@ ROOT_EXEC_MIRROR=/var/lib/clawbox/root-exec-mirror
 
 say() { echo "[build-image] $*"; }
 die() { echo "[build-image] Error: $*" >&2; exit 1; }
-usage() { sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,23p' "$0" | sed 's/^# \{0,1\}//'; }
 as_clawbox() { runuser -u "$CLAWBOX_USER" -- "$@"; }
 
 while [ $# -gt 0 ]; do
@@ -85,8 +86,8 @@ unset PASSWORD
 # The web server keeps data/config.json in memory: stopped while it is edited.
 systemctl stop clawbox-setup.service
 say "3/5 ClawBox AI stays unset"
-as_clawbox python3 - "$PROJECT_DIR/data/config.json" <<'PY'
-import datetime, json, os, sys, tempfile
+as_clawbox python3 - "$PROJECT_DIR/data/config.json" "$PROJECT_DIR/src/lib/whats-new.ts" <<'PY'
+import datetime, json, os, re, sys, tempfile
 path = sys.argv[1]
 try:
     with open(path) as f:
@@ -95,6 +96,12 @@ except FileNotFoundError:
     cfg = {}
 now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
 cfg.update(setup_complete=True, setup_completed_at=now, password_configured=True, password_configured_at=now)
+# A trial VM is never updated in place (the pool rolls out new images): no
+# weekly update notice; and the What's new card is not shown over its first desktop.
+m = re.search(r'WHATS_NEW_RELEASE = "([^"]+)"', open(sys.argv[2]).read())
+if not m:
+    sys.exit("WHATS_NEW_RELEASE not found in " + sys.argv[2])
+cfg.update(update_weekly_check=False, whats_new_dismissed=m.group(1))
 for key in ("setup_progress_step", "clawai_token", "clawai_tier", "clawai_plan_tier", "subscription_link_token"):
     cfg.pop(key, None)
 os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -105,6 +112,9 @@ os.chmod(tmp, 0o600)
 os.replace(tmp, path)
 PY
 as_clawbox rm -f -- "$PROJECT_DIR/data/clawai-connect-state.json"
+# install.sh pinned the build branch as the update channel: the image follows
+# the release channel instead, never a feature branch.
+printf 'main\n' | as_clawbox sh -c 'cat > "$1.tmp" && mv -f "$1.tmp" "$1"' sh "$PROJECT_DIR/.update-branch"
 
 say "4/5 Installing the trial units"
 # From the root-owned mirror install.sh staged, the copy root may run.
@@ -116,6 +126,10 @@ install -o root -g root -m 0644 "$src/scripts/trial/clawbox-trial-firstboot.serv
 install -o root -g root -m 0644 "$src/scripts/trial/pool-agent.mjs" "$TRIAL_LIBEXEC/pool-agent.mjs"
 install -o root -g root -m 0644 "$src/scripts/trial/clawbox-trial-pool.service" /etc/systemd/system/clawbox-trial-pool.service
 install -o root -g root -m 0644 "$src/scripts/trial/clawbox-trial-pool.path" /etc/systemd/system/clawbox-trial-pool.path
+for unit in clawbox-setup clawbox-gateway; do
+  install -d -m 0755 "/etc/systemd/system/$unit.service.d"
+  install -o root -g root -m 0644 "$src/scripts/trial/clawbox-trial-clawai.conf" "/etc/systemd/system/$unit.service.d/clawbox-trial-clawai.conf"
+done
 printf 'TRIAL_IMAGE_BRANCH=%s\nTRIAL_IMAGE_COMMIT=%s\nTRIAL_IMAGE_BUILT_AT=%s\n' \
   "$BRANCH" "$COMMIT" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > /etc/clawbox/trial-image
 chmod 0644 /etc/clawbox/trial-image
