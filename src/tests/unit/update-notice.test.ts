@@ -46,6 +46,8 @@ vi.mock("@/lib/power-approval", () => {
 
 const activeAgentWork = vi.fn(async () => ({ coding: 0, agents: 0, total: 0 }));
 vi.mock("@/lib/update-busy", () => ({ activeAgentWork: () => activeAgentWork() }));
+const isTrialBox = vi.fn(async () => false);
+vi.mock("@/lib/trial", () => ({ isTrialBox: () => isTrialBox() }));
 
 let root: string;
 let notice: typeof import("@/lib/update-notice");
@@ -95,6 +97,7 @@ beforeEach(async () => {
   getUpdateState.mockReturnValue({ phase: "idle", steps: [] });
   updateInFlight.mockResolvedValue(false);
   activeAgentWork.mockResolvedValue({ coding: 0, agents: 0, total: 0 });
+  isTrialBox.mockResolvedValue(false);
   config = await import("@/lib/config-store");
   notice = await import("@/lib/update-notice");
   notice.resetForcedCheckForTests();
@@ -306,6 +309,22 @@ describe("the weekly run", () => {
     const state = await notice.readUpdateNoticeState();
     expect(state.lastCheckedWeek).toBeNull();
     expect(typeof readState().jitterS).toBe("number");
+  });
+});
+
+// TASK-3117: a trial VM is never updated in place (the pool rolls out new
+// images), so neither the weekly run nor /update ever offers it one.
+describe("a trial box", () => {
+  it("is current whatever the updater says, and the weekly run announces nothing", async () => {
+    isTrialBox.mockResolvedValue(true);
+    await expect(notice.checkForUpdate(true)).resolves.toEqual({
+      status: "current", current: "4.3.0", target: null, version: null, highlights: [],
+    });
+    await writeState({ lastCheckedWeek: "2026-11-02" });
+    const result = await notice.runWeeklyUpdateCheck(monday(10, 5));
+    expect(result).toMatchObject({ ran: true, outcome: "current" });
+    expect(sendOwnerTelegramButtons).not.toHaveBeenCalled();
+    expect(notifyOwner).not.toHaveBeenCalled();
   });
 });
 

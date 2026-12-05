@@ -4333,6 +4333,8 @@ const table: Record<string, string> = {
   "settings.security.showConfirmPassword": "Visa lösenordsbekräftelsen",
   "settings.security.showCurrentPassword": "Visa det nuvarande lösenordet",
   "settings.security.showNewPassword": "Visa det nya lösenordet",
+  "settings.security.trialPasswordHint": "Den här ClawBoxen har inget lösenord från dig än. Välj ett så att du kan logga in igen senare; det är också lösenordet för SSH och sudo.",
+  "settings.security.trialPasswordPrompt": "Ange ett lösenord för din ClawBox så att du kan logga in igen senare.",
   "settings.security.updatePassword": "Uppdatera lösenord",
   "settings.security.updateSuccess": "Lösenordet har uppdaterats. Använd det nya lösenordet nästa gång du loggar in eller använder SSH.",
   "settings.security.verificationFailed": "Verifieringen misslyckades",

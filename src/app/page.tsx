@@ -10,7 +10,7 @@ import { attachWebappKvBridge } from "@/lib/webapp-kv-bridge";
 import TierUpgradeCelebration from "@/components/TierUpgradeCelebration";
 import WhatsNewCard from "@/components/WhatsNewCard";
 import { OPEN_APP_EVENT, FIX_ERROR_EVENT, CHAT_MESSAGE_EVENT, OPEN_CHAT_EVENT, CHAT_ATTACH_EVENT,notifyCodingRunStarted, handoffCodingRun, type OpenAppDetail, notifyCodingTeamChanged, handoffCodingTeam, openNewAppCard, dispatchOpenApp } from "@/lib/ui-events";
-import { toastDetailForNotice } from "@/lib/notify-action";
+import { OPEN_SYSTEM_SETTINGS, toastDetailForNotice } from "@/lib/notify-action";
 import { noteBoxClock } from "@/lib/box-clock";
 import { useAutoHide } from "@/lib/use-auto-hide";
 import { useDesktopFileDrag } from "@/lib/use-desktop-file-drag";
@@ -71,6 +71,7 @@ import {
   renderedWallpaperId as resolveRenderedWallpaperId,
 } from "@/lib/builtin-wallpapers";
 import { TOAST_EVENT } from "@/components/ToastHost";
+import { claimTrialPasswordPrompt, trialDesktopFirstRender } from "@/lib/trial-client";
 import { UPDATE_LOCK_HEADER, UPDATING_PAGE } from "@/lib/update-constants";
 import { readChatFirstEnvironment, shouldOpenChatFirst } from "@/lib/mobile-chat-first";
 import { CHAT_MOBILE_BACK, runMobileBack, useMobileBackDepth } from "@/lib/mobile-back";
@@ -887,6 +888,33 @@ function ChromeDesktopInner() {
 
   // One-shot cleanup of stale chat localStorage from older builds.
   useEffect(() => { purgeLegacyChatCaches() }, []);
+
+  // A trial VM's first desktop after its sign-in link (TASK-3117): the portal
+  // hears "desktop" once, and an owner with no password of their own yet is
+  // asked for one. Nothing at all in a browser the trial link never signed in.
+  // Waits for the desktop to be drawn: ToastHost mounts with it, and a toast
+  // dispatched before that is lost (and the prompt is spent for the session).
+  const trialTrRef = useRef(tr);
+  useEffect(() => { trialTrRef.current = tr; }, [tr]);
+  const trialFirstRenderDone = useRef(false);
+  const desktopMountedRef = useRef(true);
+  useEffect(() => {
+    desktopMountedRef.current = true;
+    return () => { desktopMountedRef.current = false; };
+  }, []);
+  useEffect(() => {
+    if (trialFirstRenderDone.current || !setupChecked || setupRequired) return;
+    trialFirstRenderDone.current = true;
+    void trialDesktopFirstRender().then((prompt) => {
+      if (!desktopMountedRef.current || !prompt || !claimTrialPasswordPrompt()) return;
+      window.dispatchEvent(new CustomEvent(TOAST_EVENT, {
+        detail: {
+          message: trialTrRef.current("settings.security.trialPasswordPrompt", "Set a password for your ClawBox so you can sign in again later."),
+          action: OPEN_SYSTEM_SETTINGS,
+        },
+      }));
+    });
+  }, [setupChecked, setupRequired]);
 
   // Check if setup is complete. The desktop boots either way; incomplete
   // setups get the wizard opened as a window after the UI loads.

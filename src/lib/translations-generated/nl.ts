@@ -4333,6 +4333,8 @@ const table: Record<string, string> = {
   "settings.security.showConfirmPassword": "Wachtwoordbevestiging tonen",
   "settings.security.showCurrentPassword": "Huidig wachtwoord tonen",
   "settings.security.showNewPassword": "Nieuw wachtwoord tonen",
+  "settings.security.trialPasswordHint": "Deze ClawBox heeft nog geen wachtwoord van jou. Kies er een om later opnieuw in te loggen; het is ook het wachtwoord voor SSH en sudo.",
+  "settings.security.trialPasswordPrompt": "Stel een wachtwoord in voor je ClawBox, zodat je later opnieuw kunt inloggen.",
   "settings.security.updatePassword": "Wachtwoord wijzigen",
   "settings.security.updateSuccess": "Wachtwoord gewijzigd. Gebruik het nieuwe wachtwoord de volgende keer dat je inlogt of SSH gebruikt.",
   "settings.security.verificationFailed": "Verificatie mislukt",

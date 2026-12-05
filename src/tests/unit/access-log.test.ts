@@ -136,6 +136,12 @@ describe("access log — path sanitising", () => {
     expect(sanitizePath("/x?kind=chat&k2=v")).toBe("/x?kind=chat&k2=v");
   });
 
+  it("redacts a trial VM's one-time sign-in token (TASK-3117), and only a parameter named exactly t", () => {
+    expect(sanitizePath("/trial-login?t=abcDEF_123-xyz")).toBe("/trial-login?t=REDACTED");
+    expect(sanitizePath("/trial-login?T=abcDEF_123-xyz")).toBe("/trial-login?T=REDACTED");
+    expect(sanitizePath("/x?tab=chat&t2=v&at=1")).toBe("/x?tab=chat&t2=v&at=1");
+  });
+
   it("redacts a percent-encoded parameter name too", () => {
     expect(sanitizePath("/x?%74oken=secretvalue")).toBe("/x?%74oken=REDACTED");
   });

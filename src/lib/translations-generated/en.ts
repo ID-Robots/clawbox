@@ -4333,6 +4333,8 @@ const table: Record<string, string> = {
   "settings.security.showConfirmPassword": "Show confirm password",
   "settings.security.showCurrentPassword": "Show current password",
   "settings.security.showNewPassword": "Show new password",
+  "settings.security.trialPasswordHint": "This ClawBox has no password of yours yet. Choose one to sign in again later; it is also the password for SSH and sudo.",
+  "settings.security.trialPasswordPrompt": "Set a password for your ClawBox so you can sign in again later.",
   "settings.security.updatePassword": "Update password",
   "settings.security.updateSuccess": "Password updated. Use the new password next time you sign in or SSH.",
   "settings.security.verificationFailed": "Verification failed",

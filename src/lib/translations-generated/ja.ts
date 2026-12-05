@@ -4333,6 +4333,8 @@ const table: Record<string, string> = {
   "settings.security.showConfirmPassword": "確認用パスワードを表示する",
   "settings.security.showCurrentPassword": "現在のパスワードを表示する",
   "settings.security.showNewPassword": "新しいパスワードを表示する",
+  "settings.security.trialPasswordHint": "この ClawBox にはまだあなたのパスワードがありません。あとで再びログインできるよう設定してください。SSH と sudo のパスワードにもなります。",
+  "settings.security.trialPasswordPrompt": "あとで再びログインできるよう、ClawBox のパスワードを設定してください。",
   "settings.security.updatePassword": "パスワードを変更",
   "settings.security.updateSuccess": "パスワードを変更しました。次回のログインや SSH では新しいパスワードを使用してください。",
   "settings.security.verificationFailed": "確認に失敗しました",

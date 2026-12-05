@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { getVersionInfo, invalidateVersionCache } from "@/lib/updater";
+import { isTrialBox } from "@/lib/trial";
 
 export const dynamic = "force-dynamic";
 
@@ -18,6 +19,17 @@ export async function GET(request: Request) {
     const url = new URL(request.url);
     if (url.searchParams.get("force") === "1") invalidateVersionCache();
     const versions = await getVersionInfo();
+    // A trial VM is never updated in place: the trial pool rolls out new
+    // images, so nothing on it offers an update (TASK-3117).
+    if (await isTrialBox()) {
+      const none = <T extends { current: string | null }>(c: T): T => ({ ...c, target: c.current, updateAvailable: false });
+      return NextResponse.json({
+        ...versions,
+        clawbox: none(versions.clawbox),
+        openclaw: none(versions.openclaw),
+        ...(versions.hermes ? { hermes: none(versions.hermes) } : {}),
+      });
+    }
     return NextResponse.json(versions);
   } catch (err) {
     return NextResponse.json(

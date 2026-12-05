@@ -4333,6 +4333,8 @@ const table: Record<string, string> = {
   "settings.security.showConfirmPassword": "Покажи потвърждението на паролата",
   "settings.security.showCurrentPassword": "Покажи текущата парола",
   "settings.security.showNewPassword": "Покажи новата парола",
+  "settings.security.trialPasswordHint": "Този ClawBox още няма ваша парола. Изберете една, за да можете да влезете отново по-късно; тя е и паролата за SSH и sudo.",
+  "settings.security.trialPasswordPrompt": "Задайте парола за своя ClawBox, за да можете да влезете отново по-късно.",
   "settings.security.updatePassword": "Смени паролата",
   "settings.security.updateSuccess": "Паролата е сменена. Използвайте новата парола при следващото влизане или SSH.",
   "settings.security.verificationFailed": "Проверката не успя",
