@@ -81,6 +81,18 @@ import {
   withOpenclawMaintenanceRetry,
 } from "./openclaw-maintenance";
 import {
+  GATEWAY_DRAIN_MAX_MS,
+  activeAgentWork,
+  describeAgentRuns,
+  describeAgentWork,
+  drainGatewayForStop,
+  gatewayCall,
+  resumeGatewayAdmission,
+  updateBusyWaitMs,
+  waitForAgentWork,
+  type UpdateBusyWait,
+} from "./update-busy";
+import {
   X64_ROOT_STEPS_SKIPPED,
   classifyX64RootStepExit,
   classifyX64RootStepGap,
@@ -104,6 +116,13 @@ const UPDATE_INTERRUPTED_KEY = "update_interrupted_at";
  * note from that step must match to count (rebuildKeptBuild, TASK-2517).
  */
 const UPDATE_REBUILD_DISPATCHED_KEY = "update_rebuild_dispatched";
+/**
+ * The owner's "Update anyway" (`runtime.ignoreBusy`), beside
+ * `update_needs_continuation`: the restart ends the process that held it, and
+ * the continuation of the SAME run must not wait again. Written with every
+ * flag write, so no later run inherits it; read and cleared with the flag.
+ */
+const UPDATE_IGNORE_BUSY_KEY = "update_ignore_busy";
 /**
  * Beside the stamp: how the run was cut short and which step it was on, from
  * the lock holder's record (`{ cause, step? }`). Written before the stamp and
@@ -845,7 +864,16 @@ export interface UpdateState {
   errorCode?: HarnessDowngradeErrorCode;
   /** The harnesses and versions behind a `harness_downgrade` refusal. */
   downgrade?: HarnessDowngradeDetail;
+  /**
+   * Set while the runner holds a gateway stop back for active agent work
+   * (`withGatewayStopHeldForAgentWork`), so /updating can say so and offer
+   * "Update anyway". Absent the rest of the time.
+   */
+  busyWait?: UpdateBusyWait;
 }
+
+/** The card a run gets when it stopped the gateway with agent work still active. */
+export const UPDATE_BUSY_WAIT_EXPIRED = "update_busy_wait_expired";
 
 export { RESTART_STEP_ID } from "./update-constants";
 import { RESTART_STEP_ID } from "./update-constants";
@@ -1074,7 +1102,7 @@ async function waitForRebuildToTakeOver(dispatchedAt: number): Promise<never> {
   }
   // Either way the restart isn't coming — clear the flag so the next server
   // start doesn't "continue" a rebuild that never happened.
-  await setMany({ update_needs_continuation: undefined, [UPDATE_REBUILD_DISPATCHED_KEY]: undefined });
+  await setMany({ update_needs_continuation: undefined, [UPDATE_REBUILD_DISPATCHED_KEY]: undefined, [UPDATE_IGNORE_BUSY_KEY]: undefined });
   throw new Error(message);
 }
 
@@ -2084,6 +2112,7 @@ async function updateClawBoxAndReboot(): Promise<void> {
   await setMany({
     update_needs_continuation: (await readBuildId()) || "no-previous-build",
     [UPDATE_REBUILD_DISPATCHED_KEY]: { ...(await bootMoment()), at: rebuildDispatchedAt },
+    [UPDATE_IGNORE_BUSY_KEY]: runtime.ignoreBusy ? true : undefined,
   });
   try {
     await startRootServiceFireAndForget(REBUILD_ROOT_STEP);
@@ -2094,7 +2123,7 @@ async function updateClawBoxAndReboot(): Promise<void> {
     // start and background job off until the server next restarted. A dispatch
     // cut off by its own timeout may have queued the unit: that flag stays.
     if (!(err as { killed?: boolean }).killed) {
-      await setMany({ update_needs_continuation: undefined, [UPDATE_REBUILD_DISPATCHED_KEY]: undefined })
+      await setMany({ update_needs_continuation: undefined, [UPDATE_REBUILD_DISPATCHED_KEY]: undefined, [UPDATE_IGNORE_BUSY_KEY]: undefined })
         .catch((clearErr) => console.warn(
           "[Updater] Could not clear the continuation flag of a rebuild that never started:",
           clearErr instanceof Error ? clearErr.message : clearErr,
@@ -2127,6 +2156,7 @@ async function updateClawBoxAsOwner(): Promise<void> {
   await setMany({
     update_needs_continuation: (await readBuildId()) || "no-previous-build",
     [UPDATE_REBUILD_DISPATCHED_KEY]: undefined,
+    [UPDATE_IGNORE_BUSY_KEY]: runtime.ignoreBusy ? true : undefined,
   });
   try {
     await rebuildAsOwner(PROJECT_DIR, {
@@ -2140,7 +2170,7 @@ async function updateClawBoxAsOwner(): Promise<void> {
     // The previous build is back in place (or reclaimed on the next start), so
     // there is no restart to continue from — the same rule as
     // waitForRebuildToTakeOver.
-    await setMany({ update_needs_continuation: undefined, [UPDATE_REBUILD_DISPATCHED_KEY]: undefined });
+    await setMany({ update_needs_continuation: undefined, [UPDATE_REBUILD_DISPATCHED_KEY]: undefined, [UPDATE_IGNORE_BUSY_KEY]: undefined });
     throw new Error(`Rebuild failed: ${err instanceof Error ? err.message : String(err)}`);
   }
   await restartUiProcess();
@@ -4798,6 +4828,9 @@ async function retryPluginRepairsLeftByOlderCore(): Promise<boolean> {
   try {
     await retryPluginRepairsAfterCoreUpdate({
       release: currentCoreRelease,
+      // It stops a gateway that is serving again, so it waits for its runs
+      // too — before the rows are claimed, never inside the quiesce.
+      holdStop: (run) => withGatewayStopHeldForAgentWork("plugin_repair", { drain: true }, run),
       quiesce: withGatewayQuiesced,
       restartAndVerify: async () => {
         repairedGateway = true;
@@ -5202,8 +5235,136 @@ async function waitForRootStepToSettle(stepId: string): Promise<void> {
   throw new Error(`${stepId} did not settle before its root service timeout`);
 }
 
+/** Said once a gateway stop went ahead over agent work it had waited for: a card, and the journal. */
+async function warnStoppedOverAgentWork(stepId: string, active: number, waitedMs: number): Promise<void> {
+  const message = `The update waited ${formatWaited(waitedMs)} for ${describeAgentRuns(active)} to finish, `
+    + `then stopped the assistant anyway, which may have cut ${active === 1 ? "it" : "them"} short.`;
+  console.warn(`[Updater] ${stepId}: ${message}`);
+  if (!runtime.state.warnings) runtime.state.warnings = [];
+  const card = runtime.state.warnings.find((w) => w.code === UPDATE_BUSY_WAIT_EXPIRED);
+  if (card) card.message = message;
+  else runtime.state.warnings.push({ code: UPDATE_BUSY_WAIT_EXPIRED, message });
+  // A card the store would not keep must not stop the update, nor strand a drain lease.
+  await persistWarnings().catch((err) => {
+    console.warn(`[Updater] ${stepId}: could not save the card: ${err instanceof Error ? err.message : String(err)}`);
+  });
+}
+
+/**
+ * The gateway's own drain for a stop (`drainGatewayForStop`): admission
+ * closes, admitted work settles, bounded like `gateway restart --safe`.
+ * Returns the lease to resume once the stop is done, or null when none is held.
+ */
+async function drainGatewayBeforeStop(stepId: string): Promise<string | null> {
+  const startedAt = Date.now();
+  let lastActive = -1;
+  const outcome = await drainGatewayForStop({
+    call: gatewayCall,
+    requestId: `clawbox-update-${stepId}-${startedAt}`,
+    maxMs: GATEWAY_DRAIN_MAX_MS,
+    released: () => runtime.ignoreBusy === true,
+    onDraining: (active, waitedMs) => {
+      runtime.state.busyWait = {
+        phase: "draining", active, startedAt, until: startedAt + GATEWAY_DRAIN_MAX_MS, leftMs: Math.max(0, GATEWAY_DRAIN_MAX_MS - waitedMs),
+      };
+      showRunningStepDetail(`Waiting for ${describeAgentRuns(active)}…`);
+      if (active !== lastActive) {
+        lastActive = active;
+        console.log(`[Updater] ${stepId}: gateway admission closed, draining ${describeAgentRuns(active)} before the stop`);
+      }
+    },
+  });
+  switch (outcome.kind) {
+    case "unavailable":
+      console.log(`[Updater] ${stepId}: no gateway drain (${outcome.reason}) — stopping it the plain way`);
+      // A lease the drain took before it broke off is handed back after the stop.
+      return outcome.suspensionId ?? null;
+    case "ready":
+      console.log(`[Updater] ${stepId}: gateway drained${outcome.waitedMs >= 1_000 ? ` after ${formatWaited(outcome.waitedMs)}` : ""} — stopping it`);
+      return outcome.suspensionId;
+    case "expired":
+      await warnStoppedOverAgentWork(stepId, outcome.active, outcome.waitedMs);
+      return outcome.suspensionId;
+    case "released":
+      return outcome.suspensionId;
+  }
+}
+
+/**
+ * Hold a gateway stop back for the agent work it would cut short (GitHub
+ * #1269), then run `stop`.
+ *
+ * First the busy wait: up to `CLAWBOX_UPDATE_BUSY_WAIT_MS` (15 min) for the
+ * runs `activeAgentWork` counts, with admission open and the step saying
+ * "Waiting for N agent runs…". Then, with `drain`, the gateway's own drain
+ * (`drainGatewayBeforeStop`). A wait that runs out goes ahead and says so on a
+ * card; "Update anyway" (`runtime.ignoreBusy`, at start or mid-wait) skips
+ * whatever is left of both, and the stop is the plain one it always was.
+ *
+ * `drain: false` for a stop that comes long after this returns (the rebuild's
+ * build pause and its restart or reboot): a lease is two minutes, and closing
+ * admission for a whole build would take the owner's chat away for nothing.
+ *
+ * The drain lease is released when `stop` returns or throws. Its gateway has
+ * usually exited by then and taken the lease with it; one that was never
+ * stopped (the step failed first) gets its admission back at once instead of
+ * when the lease runs out.
+ */
+async function withGatewayStopHeldForAgentWork<T>(
+  stepId: string,
+  options: { drain: boolean },
+  stop: () => Promise<T>,
+): Promise<T> {
+  let lease: string | null = null;
+  if (runtime.ignoreBusy) {
+    console.log(`[Updater] ${stepId}: "Update anyway" — stopping the gateway without waiting for agent work`);
+  } else {
+    const maxMs = updateBusyWaitMs();
+    // What the owner is told is the latest stop: a drain may follow the wait.
+    const latestStopMs = maxMs + (options.drain ? GATEWAY_DRAIN_MAX_MS : 0);
+    const startedAt = Date.now();
+    let lastLogged = "";
+    try {
+      const waited = await waitForAgentWork({
+        maxMs,
+        read: () => activeAgentWork(),
+        released: () => runtime.ignoreBusy === true,
+        onWaiting: (work, waitedMs) => {
+          runtime.state.busyWait = {
+            phase: "waiting", active: work.total, startedAt, until: startedAt + latestStopMs, leftMs: Math.max(0, latestStopMs - waitedMs),
+          };
+          showRunningStepDetail(`Waiting for ${describeAgentRuns(work.total)}…`);
+          const described = describeAgentWork(work);
+          if (described !== lastLogged) {
+            lastLogged = described;
+            console.log(`[Updater] ${stepId}: waiting for ${described} to finish before the gateway stops (at most ${formatWaited(maxMs)})`);
+          }
+        },
+      });
+      if (waited.kind === "expired") await warnStoppedOverAgentWork(stepId, waited.work.total, waited.waitedMs);
+      if (waited.kind === "idle" && lastLogged) console.log(`[Updater] ${stepId}: agent work finished after ${formatWaited(waited.waitedMs)}`);
+      if (options.drain && waited.kind === "idle" && !runtime.ignoreBusy) lease = await drainGatewayBeforeStop(stepId);
+    } finally {
+      // Only a hold that said something takes its line back down.
+      if (runtime.state.busyWait) {
+        runtime.state.busyWait = undefined;
+        showRunningStepDetail(undefined);
+      }
+    }
+  }
+  try {
+    return await stop();
+  } finally {
+    if (lease) await resumeGatewayAdmission(lease);
+  }
+}
+
 /** Run root steps that mutate OpenClaw without a live gateway/SQLite writer. */
 async function execAsRootWithGatewayQuiesced(stepId: string, timeoutMs: number): Promise<void> {
+  await withGatewayStopHeldForAgentWork(stepId, { drain: true }, () => execAsRootQuiesced(stepId, timeoutMs));
+}
+
+async function execAsRootQuiesced(stepId: string, timeoutMs: number): Promise<void> {
   const startedAt = Date.now();
   await withGatewayQuiesced(async () => {
     gatewayNeedsRecovery = true;
@@ -5977,6 +6138,12 @@ interface UpdaterRuntime {
   continuationAskFailures?: number;
   /** The handover wait last got no answer from systemd, and has said so once. */
   handoverUnanswered?: boolean;
+  /**
+   * The owner's "Update anyway" for THIS run: set when it starts with
+   * `ignoreBusy`, or by `releaseBusyWait` while it is waiting. Set by every
+   * launch: the continuation's from `UPDATE_IGNORE_BUSY_KEY`.
+   */
+  ignoreBusy?: boolean;
 }
 const runtimeKey: unique symbol = Symbol.for("clawbox.updater.runtime.v1");
 const processRuntime = globalThis as typeof globalThis & { [runtimeKey]?: UpdaterRuntime };
@@ -6322,6 +6489,12 @@ interface RunOptions {
    * and goes ahead instead of being refused (see harnessDowngradePreflight).
    */
   allowHarnessDowngrade?: boolean;
+  /**
+   * The owner's "Update anyway" over active agent work: no busy wait and no
+   * drain before a gateway stop — the plain stop (see
+   * withGatewayStopHeldForAgentWork).
+   */
+  ignoreBusy?: boolean;
 }
 
 /**
@@ -6330,6 +6503,7 @@ interface RunOptions {
  * startOpenclawUpdate (scoped run with a different step list).
  */
 function launchUpdate(steps: UpdateStepDef[], startFrom: number, options: RunOptions): void {
+  runtime.ignoreBusy = options.ignoreBusy === true;
   runUpdate(steps, startFrom, options)
     .catch((err) => {
       console.error("[Updater] Unexpected error:", err);
@@ -6564,6 +6738,7 @@ async function resumeContinuation(): Promise<boolean> {
     await setMany({
       update_needs_continuation: undefined,
       [UPDATE_REBUILD_DISPATCHED_KEY]: undefined,
+      [UPDATE_IGNORE_BUSY_KEY]: undefined,
       [UPDATE_INTERRUPTED_KEY]: undefined,
       [UPDATE_INTERRUPTED_DETAIL_KEY]: undefined,
     });
@@ -6781,9 +6956,12 @@ async function resumeContinuation(): Promise<boolean> {
   // written by the rebuild step itself. So anything a reader stamped while that
   // replacement was under way describes the update's own normal path, and goes
   // with the flag rather than outliving it.
+  // The owner's "Update anyway" for this run, read before it goes with the flag.
+  const ignoreBusy = (await get(UPDATE_IGNORE_BUSY_KEY)) === true;
   await setMany({
     update_needs_continuation: undefined,
     [UPDATE_REBUILD_DISPATCHED_KEY]: undefined,
+    [UPDATE_IGNORE_BUSY_KEY]: undefined,
     [UPDATE_INTERRUPTED_KEY]: undefined,
     [UPDATE_INTERRUPTED_DETAIL_KEY]: undefined,
   });
@@ -6848,7 +7026,7 @@ async function resumeContinuation(): Promise<boolean> {
   }
   runtime.state.currentStepIndex = startFrom;
 
-  launchUpdate(steps, startFrom, { markCompleted: true });
+  launchUpdate(steps, startFrom, { markCompleted: true, ignoreBusy });
   return true;
 }
 
@@ -6859,7 +7037,7 @@ const DB_MAINTENANCE_BUSY =
 export const UPDATE_ALREADY_IN_PROGRESS = "Update already in progress";
 
 export function startUpdate(
-  opts: { allowHarnessDowngrade?: boolean } = {},
+  opts: { allowHarnessDowngrade?: boolean; ignoreBusy?: boolean } = {},
 ): { started: boolean; error?: string } {
   if (updateOwned()) {
     return { started: false, error: UPDATE_ALREADY_IN_PROGRESS };
@@ -6883,8 +7061,31 @@ export function startUpdate(
     markCompleted: true,
     resumeFromInterruption: true,
     allowHarnessDowngrade: opts.allowHarnessDowngrade === true,
+    ignoreBusy: opts.ignoreBusy === true,
   });
   return { started: true };
+}
+
+/**
+ * The owner's "Update anyway" for the run that is going on: a busy wait or a
+ * drain in progress ends at once, and the run's later gateway stops are the
+ * plain ones. False, changing nothing, unless a run is holding a gateway stop
+ * back right now.
+ */
+export function releaseBusyWait(): boolean {
+  if (!updateOwned() || !runtime.state.busyWait) return false;
+  if (!runtime.ignoreBusy) {
+    console.warn(`[Updater] the owner chose "Update anyway"${runtime.state.busyWait ? ` with ${describeAgentRuns(runtime.state.busyWait.active)} still active` : ""}`);
+  }
+  runtime.ignoreBusy = true;
+  // Past the rebuild's flag write, the continuation after the restart reads it from disk.
+  void get("update_needs_continuation")
+    .then((flag) => (flag ? set(UPDATE_IGNORE_BUSY_KEY, true) : undefined))
+    .catch((err) => console.warn(
+      "[Updater] Could not keep \"Update anyway\" for the continuation:",
+      err instanceof Error ? err.message : err,
+    ));
+  return true;
 }
 
 // Scoped update path: re-installs OpenClaw + re-applies the gateway patch
@@ -7692,8 +7893,17 @@ async function runUpdate(steps: UpdateStepDef[], startFrom: number, options: Run
         await syncCheckoutAsOwner();
       } else if (x64Install && step.id === RESTART_STEP_ID) {
         await updateClawBoxAsOwner();
+      } else if (step.customRun && step.id === RESTART_STEP_ID && !desktopIntegration) {
+        // The appliance's rebuild can pause the gateway for the build, then
+        // restarts the services or reboots, which ends every agent run in
+        // flight. No drain: those stops are a build away, far past a
+        // two-minute lease.
+        await withGatewayStopHeldForAgentWork(step.id, { drain: false }, step.customRun);
       } else if (step.customRun) {
         await step.customRun();
+      } else if (step.requiresRoot && x64Install && step.id === "openclaw_install") {
+        // install-x64.sh's core step stops and restarts the gateway itself.
+        await withGatewayStopHeldForAgentWork(step.id, { drain: true }, () => execX64InstallRootStep(step, stepStartedAt, x64Skipped));
       } else if (step.requiresRoot && x64Install) {
         await execX64InstallRootStep(step, stepStartedAt, x64Skipped);
       } else if (step.requiresRoot) {
@@ -7702,9 +7912,12 @@ async function runUpdate(steps: UpdateStepDef[], startFrom: number, options: Run
         // The desktop's core step archives and migrates the state when the
         // pin moves, which is minutes per gigabyte of agent database
         // (X64_DESKTOP_CORE_STEP_TIMEOUT_MS says why the budget is its own).
+        // Its patch step shares it: a patch that changed the core restarts the
+        // gateway there, behind the same core lock, and a stop waits out the
+        // gateway's own drain.
         const timeoutMs = desktopIntegration && step.id === "bootstrap_updater"
           ? 900_000
-          : desktopIntegration && step.id === "openclaw_install"
+          : desktopIntegration && (step.id === "openclaw_install" || step.id === "openclaw_patch")
             ? X64_DESKTOP_CORE_STEP_TIMEOUT_MS
             : step.id === "openclaw_install"
               ? await applianceOpenclawInstallTimeoutMs()
@@ -7717,6 +7930,10 @@ async function runUpdate(steps: UpdateStepDef[], startFrom: number, options: Run
           if (corePin) console.log(`[Updater] ${openclawSkippedLine(corePin)}`);
         } else if (!desktopIntegration && GATEWAY_QUIESCED_ROOT_STEPS.has(step.id) && !gatewayIsAbsent()) {
           await execAsRootWithGatewayQuiesced(step.id, timeoutMs);
+        } else if (desktopIntegration && step.id === "openclaw_install") {
+          // The desktop adapter's with_gateway_stopped stops the owner's user
+          // gateway itself, first thing: the wait and the drain come here.
+          await withGatewayStopHeldForAgentWork(step.id, { drain: true }, () => execAsRoot(step.id, timeoutMs));
         } else {
           await execAsRoot(step.id, timeoutMs);
         }

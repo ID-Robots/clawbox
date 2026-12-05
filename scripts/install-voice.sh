@@ -921,6 +921,9 @@ ctranslate2_cuda_present() {
   clawbox_python 'import ctranslate2; ctranslate2.get_supported_compute_types("cuda")' >/dev/null 2>&1
 }
 
+# v4.9.0 raised CTranslate2's CMake floor to 3.24; Ubuntu 22.04 has 3.22.1, so v4.8.5 is the last tag that configures.
+CTRANSLATE2_CUDA_TAG="v4.8.5"
+
 # Build CTranslate2 with CUDA and install it plus its python bindings.
 #
 # Replaces the prebuilt CPU wheel pip fetches for ctranslate2 — that wheel works
@@ -937,7 +940,7 @@ build_ctranslate2_cuda() {
   # gets OOM-killed halfway through, and the wall clock barely differs.
   if ! su - "$CLAWBOX_USER" -c "
     set -e
-    git clone --depth 1 -q https://github.com/OpenNMT/CTranslate2.git '$build_dir'
+    git clone --depth 1 -q --branch '$CTRANSLATE2_CUDA_TAG' https://github.com/OpenNMT/CTranslate2.git '$build_dir'
     cd '$build_dir'
     git submodule update --init --recursive -q 2>/dev/null || true
     mkdir -p build && cd build
@@ -1660,7 +1663,7 @@ if $HAS_CUDA; then
     rm -rf "$BUILD_DIR"
     su - "$CLAWBOX_USER" -c "
       cd /tmp
-      git clone --depth 1 https://github.com/OpenNMT/CTranslate2.git
+      git clone --depth 1 --branch $CTRANSLATE2_CUDA_TAG https://github.com/OpenNMT/CTranslate2.git
       cd CTranslate2
       git submodule update --init --recursive 2>/dev/null || true
       mkdir build && cd build

@@ -34,8 +34,12 @@
 // one. Errors, aborts, slow answers and writes are never folded.
 // CLAWBOX_ACCESS_LOG_POLLS=1 logs every one of them again.
 
-/** Query parameter names whose VALUE must never reach a log line. */
-const SENSITIVE_QUERY_KEY = /(token|secret|password|passwd|pwd|key|auth|code|sig)/i;
+/**
+ * Query parameter names whose VALUE must never reach a log line. `k` alone is
+ * a public app link's token, which a permanent link's stable address
+ * (`/l/<id>?k=…`, TASK-2278) carries to this server.
+ */
+const SENSITIVE_QUERY_KEY = /(token|secret|password|passwd|pwd|key|auth|code|sig)|^k$/i;
 
 /** Hard ceiling on the logged request target. Bounds a log-flood line. */
 const MAX_PATH_CHARS = 512;
