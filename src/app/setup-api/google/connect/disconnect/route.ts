@@ -18,7 +18,16 @@ export async function POST(req: Request) {
     );
   }
   const config = googleConnectOAuth();
-  const result = await disconnectGoogle(config);
+  // The account the owner confirmed Disconnect for (the card sends the one it showed):
+  // without it nothing is disconnected, so a revoke always names the account it is for.
+  const sent = (await req.json().catch(() => null) as { email?: unknown } | null)?.email;
+  if (typeof sent !== "string") {
+    return NextResponse.json(
+      { ...(await readGoogleConnectStatus(config)), error: "Say which Google account to disconnect.", code: "email_required" },
+      { status: 400 },
+    );
+  }
+  const result = await disconnectGoogle(config, sent);
   const status = await readGoogleConnectStatus(config);
   if (!result.ok) return NextResponse.json({ ...status, error: result.error, code: result.code }, { status: result.status });
   return NextResponse.json({ ...status, revoked: result.revoked });

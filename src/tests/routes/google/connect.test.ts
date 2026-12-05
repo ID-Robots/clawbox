@@ -210,8 +210,8 @@ function startReq(origin: string | null = BOX): Request {
 }
 
 const getReq = () => new Request(`${BOX}/setup-api/google/connect`);
-const disconnectReq = () => new Request(`${BOX}/setup-api/google/connect/disconnect`, {
-  method: "POST", headers: { origin: BOX }, body: "{}",
+const disconnectReq = (body = JSON.stringify({ email: "owner@example.com" })) => new Request(`${BOX}/setup-api/google/connect/disconnect`, {
+  method: "POST", headers: { origin: BOX }, body,
 });
 
 async function started(origin = BOX): Promise<URL> {
@@ -503,6 +503,25 @@ describe("OpenClaw: through the relay into gog", () => {
     // And a second connect sets it up again.
     expect((await connect()).status).toBe(200);
     expect(JSON.parse(fs.readFileSync(gogState(), "utf-8")).backend).toBe("file");
+  });
+
+  it("disconnects only the account the owner confirmed: another one connected since is left alone", async () => {
+    expect((await connect()).status).toBe(200);
+    const other = await DISCONNECT(disconnectReq(JSON.stringify({ email: "someone-else@example.com" })));
+    expect(other.status).toBe(409);
+    expect(await other.json()).toMatchObject({ code: "connection_changed", connected: true, email: "owner@example.com" });
+    expect(google.revoked).toEqual([]);
+    expect(fs.existsSync(recordPath())).toBe(true);
+    expect(JSON.parse(fs.readFileSync(gogState(), "utf-8")).accounts).toHaveLength(1);
+    // A request that names no account disconnects nothing.
+    const unnamed = await DISCONNECT(disconnectReq("{}"));
+    expect(unnamed.status).toBe(400);
+    expect(await unnamed.json()).toMatchObject({ code: "email_required", connected: true });
+    expect(google.revoked).toEqual([]);
+    const same = await DISCONNECT(disconnectReq(JSON.stringify({ email: "Owner@example.com" })));
+    expect(same.status).toBe(200);
+    expect(google.revoked).toEqual(["test-refresh-token"]);
+    expect(fs.existsSync(recordPath())).toBe(false);
   });
 
   it("keeps everything when Google cannot be reached to revoke, so a retry still can", async () => {

@@ -152,6 +152,25 @@ describe("GoogleConnectPanel", () => {
     expect(fetchMock).toHaveBeenCalledWith("/setup-api/google/connect/disconnect", expect.objectContaining({ method: "POST" }));
   });
 
+  it("confirms Disconnect for the account it shows, and asks again when another one is connected by then", async () => {
+    const fetchMock = stubRoutes({
+      "/setup-api/google/connect": () => json(CONNECTED),
+      "/setup-api/google/connect/disconnect": () => json(
+        { ...CONNECTED, email: "second@example.com", code: "connection_changed", error: "A different Google account is connected now." },
+        409,
+      ),
+    });
+    render(<GoogleConnectPanel />);
+    fireEvent.click(await screen.findByTestId("google-connect-disconnect"));
+    expect(screen.getByTestId("google-connect-disconnect-account").textContent).toBe("settings.googleConnect.connectedAs owner@example.com");
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "settings.googleConnect.disconnect" }));
+    await waitFor(() => expect(screen.getByTestId("google-connect-disconnect-account").textContent)
+      .toBe("settings.googleConnect.connectedAs second@example.com"));
+    const posted = fetchMock.mock.calls.filter(([input]) => String(input) === "/setup-api/google/connect/disconnect");
+    expect(posted.map((call) => JSON.parse(String(((call as unknown[])[1] as RequestInit).body)))).toEqual([{ email: "owner@example.com" }]);
+    expect(screen.getByTestId("google-connect-failed").textContent).toContain("A different Google account is connected now.");
+  });
+
   it("says why Connect is off while Hermes holds the owner's own Google sign-in", async () => {
     stubRoutes({ "/setup-api/google/connect": () => json({ ...DISCONNECTED, ownClient: true }) });
     render(<GoogleConnectPanel />);

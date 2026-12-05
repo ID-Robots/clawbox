@@ -927,13 +927,22 @@ export type GoogleDisconnectResult =
  * accounts are left alone. When Google cannot be reached nothing is removed —
  * the record holds the only copy ClawBox could revoke with — and a retry works.
  */
-export function disconnectGoogle(config: GoogleConnectOAuthConfig | null): Promise<GoogleDisconnectResult> {
-  return serialized(() => disconnectAccount(config));
+export function disconnectGoogle(config: GoogleConnectOAuthConfig | null, email?: string): Promise<GoogleDisconnectResult> {
+  return serialized(() => disconnectAccount(config, email));
 }
 
-async function disconnectAccount(config: GoogleConnectOAuthConfig | null): Promise<GoogleDisconnectResult> {
-  await clearPending();
+/** `email`: the account the owner confirmed for; another one connected since is left alone. */
+async function disconnectAccount(config: GoogleConnectOAuthConfig | null, email?: string): Promise<GoogleDisconnectResult> {
   const record = await readRecord();
+  if (record && email !== undefined && record.email.toLowerCase() !== email.toLowerCase()) {
+    return {
+      ok: false,
+      status: 409,
+      code: "connection_changed",
+      error: "A different Google account is connected now, so nothing was disconnected. Check the account and confirm again.",
+    };
+  }
+  await clearPending();
   if (!record) return { ok: true, revoked: false };
   const revoke = await revokeAtGoogle(config?.revokeEndpoint ?? DEFAULT_REVOKE_URI, record.refreshToken);
   if (revoke === "unreachable") {

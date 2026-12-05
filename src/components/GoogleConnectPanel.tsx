@@ -55,8 +55,9 @@ export default function GoogleConnectPanel() {
   const [authUrl, setAuthUrl] = useState<string | null>(null);
   // The route's own sentence for a refusal; "" for a failure without one.
   const [failed, setFailed] = useState<string | null>(null);
-  // Disconnect revokes at Google, which every ClawBox shares: asked first.
-  const [confirmDisconnect, setConfirmDisconnect] = useState(false);
+  // Disconnect revokes at Google, which every ClawBox shares: asked first, for
+  // the account shown (its email), which the server checks is still the one connected.
+  const [confirmDisconnect, setConfirmDisconnect] = useState<string | null>(null);
 
   const refresh = useCallback(async (): Promise<GoogleConnectStatus | null> => {
     try {
@@ -122,18 +123,22 @@ export default function GoogleConnectPanel() {
     }
   }
 
-  async function disconnect() {
+  async function disconnect(email: string) {
     setBusy(true);
     setFailed(null);
     try {
       const r = await fetch("/setup-api/google/connect/disconnect", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: "{}",
+        body: JSON.stringify({ email }),
       });
       const body: unknown = await r.json().catch(() => null);
       if (isStatus(body)) setStatus(body);
       if (!r.ok) setFailed(errorOf(body));
+      // Another tab changed the account since this was asked: ask again, for the one connected now.
+      if (r.status === 409 && (body as { code?: unknown } | null)?.code === "connection_changed" && isStatus(body) && body.email) {
+        setConfirmDisconnect(body.email);
+      }
     } catch {
       setFailed("");
     } finally {
@@ -217,7 +222,7 @@ export default function GoogleConnectPanel() {
             <button
               type="button"
               disabled={busy}
-              onClick={() => setConfirmDisconnect(true)}
+              onClick={() => setConfirmDisconnect(status.email)}
               data-testid="google-connect-disconnect"
               className="shrink-0 px-3 py-1.5 rounded-lg bg-[var(--coral-bright)]/20 border border-[var(--coral-bright)]/40 text-xs font-semibold text-[var(--coral-bright)] cursor-pointer disabled:opacity-50"
             >
@@ -236,17 +241,24 @@ export default function GoogleConnectPanel() {
           )}
         </div>
       </div>
-      {confirmDisconnect && (
+      {confirmDisconnect !== null && (
         <ConfirmDialog
           title={t("settings.googleConnect.disconnect")}
-          body={<p id="google-connect-disconnect-warning" data-testid="google-connect-disconnect-warning">{t("settings.googleConnect.disconnectWarning")}</p>}
+          body={(
+            <>
+              <p className="mb-2 font-medium" data-testid="google-connect-disconnect-account">
+                {t("settings.googleConnect.connectedAs", { email: confirmDisconnect })}
+              </p>
+              <p id="google-connect-disconnect-warning" data-testid="google-connect-disconnect-warning">{t("settings.googleConnect.disconnectWarning")}</p>
+            </>
+          )}
           describedBy="google-connect-disconnect-warning"
           confirmLabel={t("settings.googleConnect.disconnect")}
           danger
-          onCancel={() => setConfirmDisconnect(false)}
+          onCancel={() => setConfirmDisconnect(null)}
           onConfirm={() => {
-            setConfirmDisconnect(false);
-            void disconnect();
+            setConfirmDisconnect(null);
+            void disconnect(confirmDisconnect);
           }}
         />
       )}
