@@ -2,7 +2,7 @@
   "$schema": "https://mintlify.com/docs.json",
   "theme": "mint",
   "appearance": {
-    "default": "light"
+    "default": "dark"
   },
   "name": "ClawBox Docs",
   "description": "Official documentation for ClawBox — pre-configured AI hardware running OpenClaw or Hermes Agent. Setup guides, hardware specs, messaging channels, and troubleshooting.",
