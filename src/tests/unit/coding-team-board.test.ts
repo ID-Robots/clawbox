@@ -789,6 +789,52 @@ describe("readOnlyDenial", () => {
     ]) expect(lib.readOnlyDenial(action), action).toBe(false);
   });
 
+  // TASK-3113: a worker refused two greps after a `cd` into a Next.js
+  // `[locale]` folder of its own worktree had its task rejected and redone.
+  describe("a cd into a bracketed folder, and a grep pattern with quotes, pipes and brackets", () => {
+    const tree = "/home/clawbox/Projects/site/.clawbox/worktrees/t3-1/src/app";
+
+    it("takes the two refusals of the team log as read-only", () => {
+      for (const action of [
+        `Bash: cd ${tree}/\\[locale\\] && grep -ho "from ['\\"][^'\\"]*['\\"]" ai-* always-on-ai/* b2b/* chatgpt*/*`,
+        `Bash: cd "${tree}/[locale]"; grep -noE "bg-(blue|sky)-[0-9]+" ai-*/page.tsx b2b/page.tsx`,
+      ]) expect(lib.readOnlyDenial(action), action).toBe(true);
+    });
+
+    it("judges a cd quoted, escaped or bracketed the same, and reads |, ;, & and > inside quotes as the pattern", () => {
+      for (const action of [
+        `Bash: cd "src/app/[locale]" && grep -noE "bg-(blue|sky)-[0-9]+" ai-*/page.tsx`,
+        "Bash: cd 'src/app/[locale]' && grep -rn 'a;b' .",
+        "Bash: cd src/app/\\[locale\\] && grep -c \"x && y\" page.tsx",
+        "Bash: cd src/app/[locale] && grep -rn \"=> {\" . | head -5",
+        "Bash: grep -rnE '<Link|<a ' \"src/app/[locale]\" 2>/dev/null | wc -l",
+        "Bash: grep -rn '#' src/app/\\[locale\\] | head -3",
+      ]) expect(lib.readOnlyDenial(action), action).toBe(true);
+    });
+
+    it("still calls a write, a redirection or a substitution a write behind such a cd", () => {
+      for (const action of [
+        `Bash: cd "src/app/[locale]" && grep -l x ai-* > list.txt`,
+        `Bash: cd src/app/\\[locale\\] && sed -i "s/a|b/c/" page.tsx`,
+        `Bash: cd "src/app/[locale]"; rm -rf ai-x`,
+        `Bash: cd "src/app/[locale]" && grep "$(touch x)" page.tsx`,
+        "Bash: cd \"src/app/[locale]\" && grep \"`touch x`\" page.tsx",
+        `Bash: cd "src/app/[locale]" && find . "-delete"`,
+        `Bash: cd "src/app/[locale]" && git "push"`,
+        `Bash: cd "src/app/[locale]" && grep "unclosed page.tsx`,
+        `Bash: cd 'src/app/[locale] && grep x page.tsx`,
+        // A substitution in quotes may be stored and expanded later.
+        "Bash: echo '$(not run)'", "Bash: x='$(touch y)'; echo $x",
+        // What the reading does not model is not vouched for.
+        "Bash: ls # it's\nrm -rf x # don't",
+        "Bash: find . \\\n-delete",
+        "Bash: git diff \\\n--output=p.txt",
+        "Bash: find . $'-delete'",
+        `Bash: rg $"--pre=sh" TODO`,
+      ]) expect(lib.readOnlyDenial(action), action).toBe(false);
+    });
+  });
+
   // Bench, 2026-09-26: the harness points a run at its memory under its
   // project's state folder; the look there was refused, and was an alert.
   it("takes a listing of the run's own project-state folder: it only looks", () => {
@@ -821,12 +867,13 @@ describe("readOnlyDenial", () => {
   });
 
   it("takes a bare variable assignment, but none that steers the commands after it", () => {
-    for (const action of ["Bash: M=/tmp/x; ls \"$M\"", "Bash: A=1 B=\"$HOME/x\"; cat \"$B\"", "Bash: dir=out && ls $dir"]) {
+    // A quoted value with a space in it is still one word: `M="a b"` runs nothing.
+    for (const action of ["Bash: M=/tmp/x; ls \"$M\"", "Bash: A=1 B=\"$HOME/x\"; cat \"$B\"", "Bash: dir=out && ls $dir", "Bash: M=\"a b\"; ls"]) {
       expect(lib.readOnlyDenial(action), action).toBe(true);
     }
     for (const action of [
       "Bash: PATH=/tmp/bin; ls", "Bash: IFS=/; ls", "Bash: LD_PRELOAD=/tmp/x.so; ls", "Bash: GIT_EXTERNAL_DIFF=/tmp/x; git diff",
-      "Bash: PAGER=/tmp/x; git log", "Bash: path=/tmp; ls", "Bash: M=\"a b\"; ls", "Bash: M=$(rm x); ls", "Bash: FOO=1 ls",
+      "Bash: PAGER=/tmp/x; git log", "Bash: path=/tmp; ls", "Bash: M=a b; ls", "Bash: M=\"$(rm x)\"; ls", "Bash: M=$(rm x); ls", "Bash: FOO=1 ls",
     ]) expect(lib.readOnlyDenial(action), action).toBe(false);
   });
 });
