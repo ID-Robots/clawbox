@@ -316,6 +316,9 @@ function frameLabel(el: Element): string {
 
 /** A frame whose document is only a plugin (the PDF viewer): reachable, but with nothing in it to draw. */
 function isPluginDocument(doc: Document): boolean {
+  // Chrome's PDF viewer (158) leaves the frame's document EMPTY — the viewer
+  // lives outside it — so only the document's type says what it shows.
+  if (doc.contentType === "application/pdf") return true;
   const only = doc.body?.children.length === 1 ? doc.body.firstElementChild : null;
   return !!only && (only.localName === "embed" || only.localName === "object");
 }

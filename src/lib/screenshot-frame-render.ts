@@ -37,7 +37,7 @@ export const FRAME_RENDER_TIMEOUT_MS = 10_000;
 /** How long the page has to fire `load`. */
 const LOAD_TIMEOUT_MS = 6_000;
 /** After `load`: a script's first paint, the PDF viewer's first page. */
-const SETTLE_MS = 800;
+const SETTLE_MS = 1_000;
 /** The minted session's life: the picture takes seconds, and the context is gone after it. */
 const RENDER_SESSION_SECONDS = 120;
 const BROWSER_ID_RE = /\/devtools\/browser\/([A-Za-z0-9-]{1,128})$/;

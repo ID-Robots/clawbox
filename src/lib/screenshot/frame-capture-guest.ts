@@ -164,6 +164,9 @@ const GUEST_JS = String.raw`
         return clone;
       }
       if (tag === "canvas") {
+        // Its live size, pinned: script is off in the picture, so a canvas there is no replaced element.
+        addStyle(clone, "width", style.width);
+        addStyle(clone, "height", style.height);
         var data = pixels(el, el.width, el.height);
         if (data) paint(clone, data, "fill");
         else if (el.width > 0 && el.height > 0 && onScreen(el)) ctx.complete = false;
