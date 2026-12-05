@@ -18,9 +18,10 @@
 # the recorded machine's), and ClawBox's own secrets, which their owners mint
 # again on the next start: the session secret, the MCP / local-AI / internal
 # tokens, the device id, the tunnel records, the gateway user relay's device
-# key, the OpenClaw gateway token (gateway-pre-start.sh mints a new one), the
-# OpenClaw CLI's device identity and the ClawBox Vault's key (the vault
-# initialises a new store on its next start).
+# key, the OpenClaw gateway token (gateway-pre-start.sh mints a new one),
+# OpenClaw's device identity together with the shared state database it is
+# bound to (the gateway bootstraps both again on its next start) and the
+# ClawBox Vault's key (the vault initialises a new store on its next start).
 set -euo pipefail
 
 CLAWBOX_USER=clawbox
@@ -62,12 +63,27 @@ wipe_clawbox_secrets() {
   fi
   # The vault holds no owner data yet; its GnuPG key is per machine.
   as_clawbox rm -rf -- "$CLAWBOX_HOME/.clawbox-vault" || true
-  # The OpenClaw CLI's device identity (its private key) and device tokens: the
-  # CLI talks to the gateway with the gateway token and makes a new identity
-  # when it next needs one (proved on OpenClaw 2026.12.2).
-  as_clawbox rm -f -- "$CLAWBOX_HOME/.openclaw/client/credentials.sqlite" \
+  # OpenClaw's device identity (its private key), device tokens and native
+  # socket secret live in client/credentials.sqlite, whose migration receipt is
+  # bound to the shared state database (state/openclaw.sqlite). The two go
+  # together, or the gateway refuses to start ("Local credentials are
+  # missing", maintenance_required) and doctor --fix cannot rebind them on
+  # SQLite. With both gone the gateway's next start bootstraps a fresh shared
+  # database and binds a new credential store with a new identity to it
+  # (proved on OpenClaw 2026.12.2). The image's shared database holds no owner
+  # data (its plugin index is rebuilt from the manifests). Doctor's update
+  # captures of the image's state go too: they belong to the removed pair.
+  as_clawbox rm -f -- \
+    "$CLAWBOX_HOME/.openclaw/client/credentials.sqlite" \
+    "$CLAWBOX_HOME/.openclaw/client/credentials.sqlite-journal" \
     "$CLAWBOX_HOME/.openclaw/client/credentials.sqlite-wal" \
-    "$CLAWBOX_HOME/.openclaw/client/credentials.sqlite-shm" || true
+    "$CLAWBOX_HOME/.openclaw/client/credentials.sqlite-shm" \
+    "$CLAWBOX_HOME/.openclaw/state/openclaw.sqlite" \
+    "$CLAWBOX_HOME/.openclaw/state/openclaw.sqlite-journal" \
+    "$CLAWBOX_HOME/.openclaw/state/openclaw.sqlite-wal" \
+    "$CLAWBOX_HOME/.openclaw/state/openclaw.sqlite-shm" \
+    "$CLAWBOX_HOME/.openclaw/state/openclaw.sqlite.seal" || true
+  as_clawbox rm -rf -- "$CLAWBOX_HOME/.openclaw.update-captures" || true
   # The gateway token: gateway-pre-start.sh mints a strong one when it is
   # absent. Out of OpenClaw's own copies of the file too (.bak*, .last-good),
   # so no restore can bring the image's token back.
