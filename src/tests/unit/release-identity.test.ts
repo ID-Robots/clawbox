@@ -200,6 +200,7 @@ describe("the release-facing documents follow the release", () => {
     const notes442 = read("RELEASE-NOTES-4.4.2.md");
     expect(notes442.split("\n")[0]).toBe("# ClawBox 4.4.2");
     expect(notes442).toContain("OpenClaw is updated to 2026.12.2");
+    expect(read("docs-site/whats-new.mdx")).toContain("OpenClaw is updated to 2026.12.2");
     const notes441 = read("RELEASE-NOTES-4.4.1.md");
     expect(notes441.split("\n")[0]).toBe("# ClawBox 4.4.1");
     expect(notes441).toContain("Previous release: v4.4.0, 28 November 2026.");
@@ -220,5 +221,7 @@ describe("the release-facing documents follow the release", () => {
   it("the docs page marks the previous release as released", () => {
     expect(read("docs-site/whats-new.mdx")).toMatch(/^## ClawBox 4\.3\n\n\*\*Released November 6, 2026\*\*$/m);
     expect(read("docs-site/whats-new.mdx")).not.toContain("4.3.0 is being validated on beta devices");
+    // A patch release marks the one it follows released too, on the day its tag was made.
+    expect(read("docs-site/whats-new.mdx")).toMatch(/^## ClawBox 4\.4\.1\n\n\*\*Released December 3, 2026\*\*$/m);
   });
 });
