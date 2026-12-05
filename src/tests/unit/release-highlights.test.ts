@@ -18,6 +18,7 @@ import fs from "fs";
 import path from "path";
 import {
   capText,
+  checkReleaseMedia,
   MAX_BODY_CHARS,
   MAX_HIGHLIGHTS,
   MAX_TITLE_CHARS,
@@ -149,7 +150,7 @@ describe("parseReleaseHighlights on the releases this repo shipped", () => {
     const { whatsNewEn } = await import("@/lib/edition-translations/en-whats-new");
     const { WHATS_NEW_HIGHLIGHTS } = await import("@/lib/whats-new");
     expect(parseReleaseHighlights(notes("4.4.0"), 100)).toEqual(
-      WHATS_NEW_HIGHLIGHTS.map((item) => ({ title: whatsNewEn[item.title], body: whatsNewEn[item.body] })),
+      WHATS_NEW_HIGHLIGHTS.map((item) => ({ title: whatsNewEn[item.title], body: whatsNewEn[item.body], media: null })),
     );
   });
 
@@ -179,8 +180,8 @@ describe("parseReleaseHighlights on other shapes", () => {
       "* Harden gateway recovery after updates by @yalexx in https://github.com/ID-Robots/clawbox/pull/263",
     ].join("\n");
     expect(parseReleaseHighlights(body)).toEqual([
-      { title: "Hermes edition", body: "a single-harness SKU locked at install time (openclaw | hermes | dual)." },
-      { title: "Local model hardening", body: "Gemma 4 reasoning-effort handling." },
+      { title: "Hermes edition", body: "a single-harness SKU locked at install time (openclaw | hermes | dual).", media: null },
+      { title: "Local model hardening", body: "Gemma 4 reasoning-effort handling.", media: null },
     ]);
   });
 
@@ -202,14 +203,14 @@ describe("parseReleaseHighlights on other shapes", () => {
       "- **Not a highlight.** Upgrade text.",
     ].join("\r\n");
     expect(parseReleaseHighlights(body)).toEqual([
-      { title: "One", body: "First continues here." },
-      { title: "", body: "A bullet with no bold lead" },
+      { title: "One", body: "First continues here.", media: null },
+      { title: "", body: "A bullet with no bold lead", media: null },
     ]);
   });
 
   it("reduces links, images, HTML, emphasis and entities to their words", () => {
     const body = "## Highlights\n- **[Docs](https://x.y) & more:** Read <b>this</b> ![img](a.png) _now_ &amp; *then* &lt;ok&gt;.";
-    expect(parseReleaseHighlights(body)).toEqual([{ title: "Docs & more", body: "Read this img now & then <ok>." }]);
+    expect(parseReleaseHighlights(body)).toEqual([{ title: "Docs & more", body: "Read this img now & then <ok>.", media: null }]);
   });
 
   it("caps long titles and bodies with an ellipsis", () => {
@@ -262,5 +263,92 @@ describe("the helpers", () => {
 
   it("splitHighlight takes a colon lead as well as a full stop", () => {
     expect(splitHighlight("**Faster updates:** less waiting")).toEqual({ title: "Faster updates", body: "less waiting" });
+  });
+});
+
+/*
+ * TASK-3164: a highlight's clip — a line under its bullet made only of
+ * Markdown images — taken from https://docs.clawbox.com/whats-new/<version>/
+ * and from nowhere else.
+ */
+describe("parseReleaseHighlights — a highlight's clip", () => {
+  const BASE = "https://docs.clawbox.com/whats-new/4.4.3";
+  const withMedia = (line: string) => `## Highlights\n\n- **Record the screen.** One click records it. It lands in Files.\n  ${line}\n- **Next.** Text.\n`;
+
+  it("takes a video and its poster from the media line, and keeps the line out of the text", () => {
+    const [item, next] = parseReleaseHighlights(withMedia(`![Record the screen](${BASE}/record-screen.webm) ![](${BASE}/record-screen.webp)`));
+    expect(item).toEqual({
+      title: "Record the screen",
+      body: "One click records it. It lands in Files.",
+      media: { src: `${BASE}/record-screen.webm`, poster: `${BASE}/record-screen.webp`, kind: "video" },
+    });
+    expect(next.media).toBeNull();
+  });
+
+  it("takes an mp4 without a poster, and an animated webp or gif as a picture", () => {
+    expect(parseReleaseHighlights(withMedia(`![](${BASE}/a.mp4)`))[0].media).toEqual({ src: `${BASE}/a.mp4`, kind: "video" });
+    expect(parseReleaseHighlights(withMedia(`![](${BASE}/a.webp)`))[0].media).toEqual({ src: `${BASE}/a.webp`, kind: "image" });
+    expect(parseReleaseHighlights(withMedia(`![](${BASE}/a.gif)`))[0].media).toEqual({ src: `${BASE}/a.gif`, kind: "image" });
+    expect(parseReleaseHighlights(withMedia(`![](${BASE}/a.gif) ![](${BASE}/a-still.webp)`))[0].media)
+      .toEqual({ src: `${BASE}/a.gif`, poster: `${BASE}/a-still.webp`, kind: "image" });
+    // A pre-release's folder is a version too; the media line may follow a blank line.
+    const pre = "## Highlights\n\n- **A.** a\n\n  ![](https://docs.clawbox.com/whats-new/4.5.0-beta.1/clip.webm)\n";
+    expect(parseReleaseHighlights(pre)[0].media?.src).toBe("https://docs.clawbox.com/whats-new/4.5.0-beta.1/clip.webm");
+  });
+
+  it("ignores any address but docs.clawbox.com/whats-new/<version>/<file>", () => {
+    for (const url of [
+      "https://evil.example/whats-new/4.4.3/a.webm",
+      "http://docs.clawbox.com/whats-new/4.4.3/a.webm",
+      "https://docs.clawbox.com.evil.example/whats-new/4.4.3/a.webm",
+      "https://docs.clawbox.com@evil.example/whats-new/4.4.3/a.webm",
+      "https://docs.clawbox.com/whats-new/a.webm",
+      "https://docs.clawbox.com/whats-new/latest/a.webm",
+      "https://docs.clawbox.com/whats-new/4.4/a.webm",
+      "https://docs.clawbox.com/whats-new/4.4.3/../../a.webm",
+      "https://docs.clawbox.com/whats-new/4.4.3/sub/a.webm",
+      "https://docs.clawbox.com/whats-new/4.4.3/a.webm?x=1",
+      "https://docs.clawbox.com/whats-new/4.4.3/a.svg",
+      "https://docs.clawbox.com/whats-new/4.4.3/a.png",
+      "javascript:alert",
+      `${BASE}/${"a".repeat(300)}.webm`,
+    ]) {
+      const [item] = parseReleaseHighlights(withMedia(`![x](${url})`));
+      expect(item.media, url).toBeNull();
+      expect(item.body, url).toBe("One click records it. It lands in Files.");
+    }
+  });
+
+  it("takes a poster only after a video, and only an allowed .webp", () => {
+    expect(parseReleaseHighlights(withMedia(`![](${BASE}/a.webp) ![](${BASE}/a.webm)`))[0].media)
+      .toEqual({ src: `${BASE}/a.webm`, kind: "video" });
+    expect(parseReleaseHighlights(withMedia(`![](${BASE}/a.webm) ![](https://evil.example/whats-new/4.4.3/a.webp)`))[0].media)
+      .toEqual({ src: `${BASE}/a.webm`, kind: "video" });
+    expect(parseReleaseHighlights(withMedia(`![](${BASE}/a.webm) ![](${BASE}/a.gif)`))[0].media)
+      .toEqual({ src: `${BASE}/a.webm`, kind: "video" });
+  });
+
+  it("an image inside the text is still its words, never a clip; a nested bullet's line is not the highlight's", () => {
+    const inline = parseReleaseHighlights(`## Highlights\n- **A.** See ![the clip](${BASE}/a.webm) here.`)[0];
+    expect(inline).toEqual({ title: "A", body: "See the clip here.", media: null });
+    const nested = parseReleaseHighlights(`## Highlights\n- **A.** a\n  - nested\n    ![](${BASE}/a.webm)\n`)[0];
+    expect(nested.media).toBeNull();
+  });
+
+  it("another base is honoured only when the caller names it", () => {
+    const test = "http://127.0.0.1:8765/whats-new/";
+    const line = `![](${test}4.4.3/a.webm)`;
+    expect(parseReleaseHighlights(withMedia(line))[0].media).toBeNull();
+    expect(parseReleaseHighlights(withMedia(line), MAX_HIGHLIGHTS, test)[0].media).toEqual({ src: `${test}4.4.3/a.webm`, kind: "video" });
+  });
+
+  it("checkReleaseMedia passes a stored clip only as the parser would have made it", () => {
+    const media = { src: `${BASE}/a.webm`, poster: `${BASE}/a.webp`, kind: "video" };
+    expect(checkReleaseMedia(media)).toEqual(media);
+    expect(checkReleaseMedia({ ...media, kind: "image" })).toBeNull();
+    expect(checkReleaseMedia({ ...media, src: "https://evil.example/whats-new/4.4.3/a.webm" })).toBeNull();
+    expect(checkReleaseMedia({ ...media, poster: "https://evil.example/a.webp" })).toBeNull();
+    expect(checkReleaseMedia(media, "http://127.0.0.1:8765/whats-new/")).toBeNull();
+    for (const junk of [undefined, null, "x", 1, {}, { src: 1, kind: "video" }]) expect(checkReleaseMedia(junk)).toBeNull();
   });
 });

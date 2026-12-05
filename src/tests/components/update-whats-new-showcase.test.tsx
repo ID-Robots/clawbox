@@ -2,8 +2,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, within } from "@/tests/helpers/test-utils";
 import UpdateWhatsNewPanel from "@/components/UpdateWhatsNewPanel";
 import UpdateWhatsNewShowcase, {
+  bulletPoints,
   SHOWCASE_ADVANCE_MS,
   SHOWCASE_COMPACT_VIEWPORT,
+  SHOWCASE_MEDIA_TIMEOUT_MS,
   SHOWCASE_FEATURES,
   SHOWCASE_NARROW_PX,
   SHOWCASE_TYPE_MS,
@@ -686,5 +688,201 @@ describe("UpdateWhatsNewShowcase — narrow: a phone, a small window, Settings' 
     // Never zoomed out below a legible size: the demo's text is at least 10 px.
     for (const zoom of css.match(/--wns-pz:\d+/g)!) expect(Number(zoom.split(":")[1]) * 0.0115, zoom).toBeGreaterThanOrEqual(10);
     expect(css).toMatch(/\.wns\[data-layout="narrow"\] \.wns-scr :is\(\.wns-tag,\.wns-ver span\)\{font-size:max\(10px,\.8em\)\}/);
+  });
+});
+
+/*
+ * TASK-3164: a target release whose notes carry clips is shown from its OWN
+ * highlights, each slide playing its clip — and falling back, per slide, to
+ * this build's screenshot of the same highlight, else to its text as points.
+ */
+describe("UpdateWhatsNewShowcase — the target release's clips", () => {
+  const DOCS = "https://docs.clawbox.com/whats-new/4.5.0";
+  const KNOWN = whatsNewEn[WHATS_NEW_HIGHLIGHTS[1].title];
+  const NOTES = [
+    { title: "Record the screen", body: "One click records the desktop. The clip lands in Files. Share it with a link.", media: { src: `${DOCS}/record.webm`, poster: `${DOCS}/record.webp`, kind: "video" as const } },
+    { title: KNOWN, body: "The same browser for you and your agent.", media: { src: `${DOCS}/browser.mp4`, kind: "video" as const } },
+    { title: "Calmer chat", body: "Replies stream without jumping.", media: null },
+    { title: "Moving tiles", body: "Tiles move as you drag them.", media: { src: `${DOCS}/tiles.webp`, kind: "image" as const } },
+  ];
+
+  function mountNotes(highlights = NOTES) {
+    render(
+      <UpdateWhatsNewPanel
+        variant="grid"
+        headingLevel="h3"
+        panel={updateWhatsNewPanel({ version: "4.5.0", channel: "beta", source: "notes", highlights, releaseUrl: releasePageUrl("4.5.0") })}
+      />,
+    );
+    return screen.getByTestId("whats-new-showcase");
+  }
+
+  const stage = (showcase: HTMLElement) => within(showcase).getByTestId("whats-new-showcase-stage");
+  const pick = (showcase: HTMLElement, at: number) => fireEvent.click(within(showcase).getAllByRole("tab")[at]);
+  /** The stage is drawn for the eye only (aria-hidden): its points are read off the DOM. */
+  const points = (showcase: HTMLElement) => [...stage(showcase).querySelectorAll("li")].map((li) => li.textContent);
+  /** Held by the focus, so the show does not move on while a timer runs out. */
+  const hold = (showcase: HTMLElement) => act(() => within(showcase).getByTestId("whats-new-showcase-panel").focus());
+
+  beforeEach(() => {
+    vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+    vi.spyOn(HTMLMediaElement.prototype, "load").mockImplementation(() => {});
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("plays the active slide's clip, muted and looping, with its poster first — the only video on the page", () => {
+    const showcase = mountNotes();
+    expect(within(showcase).getByTestId("whats-new-showcase-count")).toHaveTextContent("01 / 04 · New in 4.5.0");
+    // The highlight this build's catalogue also tells keeps its chip; the others are named by their titles.
+    expect(within(showcase).getAllByRole("tab").map((chip) => chip.textContent)).toEqual(["Record the screen", CHIPS[1], "Calmer chat", "Moving tiles"]);
+    expect(stage(showcase)).toHaveAttribute("data-view", "clip");
+    const videos = showcase.querySelectorAll("video");
+    expect(videos).toHaveLength(1);
+    const video = videos[0];
+    expect(stage(showcase).contains(video)).toBe(true);
+    expect(video).toHaveAttribute("src", NOTES[0].media!.src);
+    expect(video).toHaveAttribute("poster", NOTES[0].media!.poster);
+    expect(video.muted).toBe(true);
+    expect(video.loop).toBe(true);
+    expect(video.autoplay).toBe(true);
+    expect(video).toHaveAttribute("playsinline");
+    expect(video).toHaveAttribute("preload", "metadata");
+    // No other slide's clip is fetched before it is on show: only posters wait.
+    expect(showcase.querySelector(`[src="${NOTES[1].media!.src}"]`)).toBeNull();
+    expect(showcase.querySelector(`[src="${NOTES[3].media!.src}"]`)).toBeNull();
+  });
+
+  it("stops the clip it leaves and starts the next one's: one video at a time", () => {
+    const showcase = mountNotes();
+    const first = showcase.querySelector("video")!;
+    fireEvent.loadedData(first);
+    pick(showcase, 1);
+    expect(HTMLMediaElement.prototype.pause).toHaveBeenCalled();
+    expect(first.hasAttribute("src")).toBe(false);
+    expect(first.isConnected).toBe(false);
+    const videos = showcase.querySelectorAll("video");
+    expect(videos).toHaveLength(1);
+    expect(videos[0]).toHaveAttribute("src", NOTES[1].media!.src);
+    // An animated picture plays as an <img>, and no video is left on the page.
+    pick(showcase, 3);
+    expect(showcase.querySelectorAll("video")).toHaveLength(0);
+    expect(stage(showcase).querySelector("img[data-showcase-clip]")).toHaveAttribute("src", NOTES[3].media!.src);
+  });
+
+  it("falls back, per slide, from the clip to this build's screenshot of the same highlight, then to points", () => {
+    const showcase = mountNotes();
+    pick(showcase, 1);
+    fireEvent.error(showcase.querySelector("video")!);
+    expect(stage(showcase)).toHaveAttribute("data-view", "image");
+    expect(within(showcase).getByTestId("update-whats-new-image")).toHaveAttribute("src", WHATS_NEW_HIGHLIGHTS[1].fullImage);
+    // Told as this build tells it: the owner's language, and its demo over the screenshot.
+    expect(stage(showcase)).toHaveAttribute("data-feature", "br");
+    expect(shownTitle(showcase)).toContain(TITLES[1]);
+    fireEvent.error(within(showcase).getByTestId("update-whats-new-image"));
+    expect(stage(showcase)).toHaveAttribute("data-view", "points");
+    expect(points(showcase)).toEqual(bulletPoints(whatsNewEn[WHATS_NEW_HIGHLIGHTS[1].body]));
+  });
+
+  it("shows a clip with no screenshot behind it as points when it fails, and its body only to a screen reader", () => {
+    const showcase = mountNotes();
+    fireEvent.error(showcase.querySelector("video")!);
+    expect(stage(showcase)).toHaveAttribute("data-view", "points");
+    expect(showcase.querySelector("video")).toBeNull();
+    expect(points(showcase))
+      .toEqual(["One click records the desktop.", "The clip lands in Files.", "Share it with a link."]);
+    expect(within(showcase).getByText(NOTES[0].body)).toHaveClass("sr-only");
+    // Never asked for again: coming back to it shows the points at once.
+    pick(showcase, 2);
+    pick(showcase, 0);
+    expect(stage(showcase)).toHaveAttribute("data-view", "points");
+    // A slide without a clip or a screenshot is points from the start; its text stays on show beside them.
+    pick(showcase, 2);
+    expect(stage(showcase)).toHaveAttribute("data-view", "points");
+  });
+
+  it("gives up on a clip that shows no first frame in time", () => {
+    const showcase = mountNotes();
+    hold(showcase);
+    advance(SHOWCASE_MEDIA_TIMEOUT_MS - 1);
+    expect(stage(showcase)).toHaveAttribute("data-view", "clip");
+    advance(1);
+    expect(stage(showcase)).toHaveAttribute("data-view", "points");
+  });
+
+  it("keeps a clip that showed its first frame, however long it plays", () => {
+    const showcase = mountNotes();
+    hold(showcase);
+    fireEvent.loadedData(showcase.querySelector("video")!);
+    advance(SHOWCASE_MEDIA_TIMEOUT_MS * 3);
+    expect(stage(showcase)).toHaveAttribute("data-view", "clip");
+  });
+
+  it("with motion off shows the poster, else the clip's first frame held, never a playing clip", () => {
+    reducedMotion(true);
+    const showcase = mountNotes();
+    hold(showcase);
+    expect(stage(showcase)).toHaveAttribute("data-view", "poster");
+    expect(showcase.querySelector("video")).toBeNull();
+    expect(stage(showcase).querySelector("img[data-showcase-poster]")).toHaveAttribute("src", NOTES[0].media!.poster);
+    // No poster: the video's first frame, not playing.
+    pick(showcase, 1);
+    expect(stage(showcase)).toHaveAttribute("data-view", "frame");
+    const video = showcase.querySelector("video")!;
+    expect(video.autoplay).toBe(false);
+    expect(video).toHaveAttribute("preload", "metadata");
+    fireEvent.loadedMetadata(video);
+    advance(SHOWCASE_MEDIA_TIMEOUT_MS * 2);
+    expect(stage(showcase)).toHaveAttribute("data-view", "frame");
+    // A poster that fails gives way to the first frame.
+    pick(showcase, 0);
+    fireEvent.error(stage(showcase).querySelector("img[data-showcase-poster]")!);
+    expect(stage(showcase)).toHaveAttribute("data-view", "frame");
+    expect(showcase.querySelector("video")).toHaveAttribute("src", NOTES[0].media!.src);
+    // An animated picture without a poster cannot be held still: its slide shows points.
+    pick(showcase, 3);
+    expect(stage(showcase)).toHaveAttribute("data-view", "points");
+  });
+
+  it("stops a playing clip when motion is turned off mid-show", () => {
+    const highlights = [{ ...NOTES[1], title: "No poster", media: { src: `${DOCS}/np.webm`, kind: "video" as const } }, NOTES[2]];
+    const { rerender } = render(
+      <UpdateWhatsNewPanel variant="grid" headingLevel="h3" panel={updateWhatsNewPanel({ version: "4.5.0", channel: "beta", source: "notes", highlights, releaseUrl: releasePageUrl("4.5.0") })} />,
+    );
+    const playing = screen.getByTestId("whats-new-showcase").querySelector("video")!;
+    expect(playing.autoplay).toBe(true);
+    reducedMotion(true);
+    rerender(<UpdateWhatsNewPanel variant="grid" headingLevel="h3" panel={updateWhatsNewPanel({ version: "4.5.0", channel: "beta", source: "notes", highlights: [...highlights], releaseUrl: releasePageUrl("4.5.0") })} />);
+    // The media query is read again on render: the playing clip is gone, a held frame in its place.
+    const held = screen.getByTestId("whats-new-showcase").querySelector("video")!;
+    expect(screen.getByTestId("whats-new-showcase-stage")).toHaveAttribute("data-view", "frame");
+    expect(held).not.toBe(playing);
+    expect(playing.isConnected).toBe(false);
+    expect(HTMLMediaElement.prototype.pause).toHaveBeenCalled();
+    expect(held.autoplay).toBe(false);
+  });
+
+  it("draws notes without a clip as before: cards for another release line, no showcase", () => {
+    render(
+      <UpdateWhatsNewPanel
+        variant="grid"
+        headingLevel="h3"
+        panel={updateWhatsNewPanel({ version: "4.5.0", channel: "beta", source: "notes", highlights: NOTES.map((item) => ({ ...item, media: null })), releaseUrl: releasePageUrl("4.5.0") })}
+      />,
+    );
+    expect(screen.queryByTestId("whats-new-showcase")).toBeNull();
+    expect(screen.getByText("Record the screen")).toBeInTheDocument();
+  });
+
+  it("bulletPoints makes 2–4 short points of a body", () => {
+    expect(bulletPoints("One. Two! Three? Four. Five. Six.")).toEqual(["One.", "Two!", "Three?", "Four. Five. Six."]);
+    expect(bulletPoints("Records the screen; saves it to Files — and shares it")).toEqual(["Records the screen", "saves it to Files", "and shares it"]);
+    expect(bulletPoints("Just one thing")).toEqual(["Just one thing"]);
+    expect(bulletPoints("One click records the whole desktop with its sound, saves the clip in Files and shares it with a link"))
+      .toEqual(["One click records the whole desktop with its sound", "saves the clip in Files and shares it with a link"]);
+    expect(bulletPoints("", "The title")).toEqual(["The title"]);
+    expect(bulletPoints("  ", "")).toEqual([]);
   });
 });

@@ -29,16 +29,29 @@
  * keeps what it was given in memory across the outage; the file is for the
  * server that comes back (a reload, a second device) and for a moment when git
  * cannot be read at all.
+ *
+ * CLIPS (TASK-3164). A highlight's clip is taken from `MEDIA_BASE` only.
+ * `CLAWBOX_WHATS_NEW_MEDIA_BASE` names another base for a hardware test, and
+ * is honoured ONLY while `data/whats-new-media-test.flag` exists: without the
+ * file the variable does nothing. Cached clips are checked against the base
+ * again when read, so one cached under a test base is gone with the file.
  */
 
 import { execFile } from "child_process";
 import { promisify } from "util";
+import { existsSync } from "fs";
 import { mkdir, open, readFile, rename, writeFile, type FileHandle } from "fs/promises";
 import path from "@/lib/runtime-path";
 import { resolveConfigRoot } from "@/lib/config-store";
 import { isSafeBranch } from "@/lib/update-branch";
 import { getUpdateState, resolveUpdateBranch } from "@/lib/updater";
-import { parseReleaseHighlights, type ReleaseHighlight } from "@/lib/release-highlights";
+import {
+  checkReleaseMedia,
+  MAX_HIGHLIGHTS,
+  MEDIA_BASE,
+  parseReleaseHighlights,
+  type ReleaseHighlight,
+} from "@/lib/release-highlights";
 import {
   CLAWBOX_REPO,
   normalizeVersion,
@@ -71,6 +84,25 @@ const SYNC_STEP_ID = "bootstrap_updater";
 /** Where an answer read from notes is kept across the restart. */
 export function updateWhatsNewCachePath(): string {
   return path.join(resolveConfigRoot(), "data", "update-whats-new.json");
+}
+
+/** A hardware test's own clip base; see the file header. */
+export const WHATS_NEW_MEDIA_BASE_ENV = "CLAWBOX_WHATS_NEW_MEDIA_BASE";
+
+/** Without this file `WHATS_NEW_MEDIA_BASE_ENV` is ignored. */
+export function whatsNewMediaTestFlagPath(): string {
+  return path.join(resolveConfigRoot(), "data", "whats-new-media-test.flag");
+}
+
+/** Where clips may come from: `MEDIA_BASE`, or a test's base while its flag file exists. */
+export function whatsNewMediaBase(): string {
+  const override = process.env[WHATS_NEW_MEDIA_BASE_ENV]?.trim();
+  if (!override || !/^https?:\/\/[A-Za-z0-9.-]+(?::\d{1,5})?\/(?:[A-Za-z0-9._-]+\/)*$/.test(override)) return MEDIA_BASE;
+  try {
+    return existsSync(whatsNewMediaTestFlagPath()) ? override : MEDIA_BASE;
+  } catch {
+    return MEDIA_BASE;
+  }
 }
 
 /**
@@ -225,7 +257,8 @@ async function resolveTarget(sources: UpdateWhatsNewSources): Promise<Target> {
 interface CachedAnswer {
   version: string;
   channel: string | null;
-  highlights: ReleaseHighlight[];
+  /** An answer cached before clips has no `media`: it is still a good answer. */
+  highlights: Array<Omit<ReleaseHighlight, "media"> & { media?: unknown }>;
   savedAt: number;
 }
 
@@ -265,12 +298,12 @@ async function writeCache(answer: CachedAnswer): Promise<void> {
   }
 }
 
-function fromCache(cached: CachedAnswer): UpdateWhatsNew {
+function fromCache(cached: CachedAnswer, mediaBase: string): UpdateWhatsNew {
   return {
     version: cached.version,
     channel: cached.channel,
     source: "notes",
-    highlights: cached.highlights,
+    highlights: cached.highlights.map(({ title, body, media }) => ({ title, body, media: checkReleaseMedia(media, mediaBase) })),
     releaseUrl: releasePageUrl(cached.version),
   };
 }
@@ -279,6 +312,7 @@ function fromCache(cached: CachedAnswer): UpdateWhatsNew {
 async function readHighlights(
   target: Target & { version: string },
   sources: UpdateWhatsNewSources,
+  mediaBase: string,
 ): Promise<ReleaseHighlight[]> {
   const file = `RELEASE-NOTES-${target.version}.md`;
   const local: Array<() => Promise<string | null>> = [
@@ -286,12 +320,16 @@ async function readHighlights(
     () => sources.readCheckout(file),
   ];
   for (const read of local) {
-    const highlights = parseReleaseHighlights(await read().catch(() => null));
+    const highlights = parseReleaseHighlights(await read().catch(() => null), MAX_HIGHLIGHTS, mediaBase);
     if (highlights.length) return highlights;
   }
   const missedAt = githubMisses.get(target.version);
   if (missedAt !== undefined && sources.now() - missedAt < GITHUB_MISS_RETRY_MS) return [];
-  const highlights = parseReleaseHighlights(await sources.releaseBody(`v${target.version}`).catch(() => null));
+  const highlights = parseReleaseHighlights(
+    await sources.releaseBody(`v${target.version}`).catch(() => null),
+    MAX_HIGHLIGHTS,
+    mediaBase,
+  );
   if (highlights.length) githubMisses.delete(target.version);
   else githubMisses.set(target.version, sources.now());
   return highlights;
@@ -303,16 +341,17 @@ const githubMisses = new Map<string, number>();
 async function compute(sources: UpdateWhatsNewSources): Promise<UpdateWhatsNew> {
   const target = await resolveTarget(sources);
   const cached = await readCache();
+  const mediaBase = whatsNewMediaBase();
 
   if (!target.version) {
     // Nothing names the target right now — git unreadable, mid-sync. An answer
     // this update already read still describes it; an old one does not.
-    if (cached && sources.now() - cached.savedAt < CACHE_FALLBACK_MAX_AGE_MS) return fromCache(cached);
+    if (cached && sources.now() - cached.savedAt < CACHE_FALLBACK_MAX_AGE_MS) return fromCache(cached, mediaBase);
     return unknownUpdateWhatsNew(null, target.channel);
   }
-  if (cached?.version === target.version) return fromCache({ ...cached, channel: target.channel ?? cached.channel });
+  if (cached?.version === target.version) return fromCache({ ...cached, channel: target.channel ?? cached.channel }, mediaBase);
 
-  const highlights = await readHighlights({ ...target, version: target.version }, sources);
+  const highlights = await readHighlights({ ...target, version: target.version }, sources, mediaBase);
   if (!highlights.length) return unknownUpdateWhatsNew(target.version, target.channel);
 
   const answer: CachedAnswer = {
@@ -322,7 +361,7 @@ async function compute(sources: UpdateWhatsNewSources): Promise<UpdateWhatsNew> 
     savedAt: sources.now(),
   };
   await writeCache(answer);
-  return fromCache(answer);
+  return fromCache(answer, mediaBase);
 }
 
 /** The read in flight, shared: the update route's prefetch and the screen's first ask usually overlap. */
