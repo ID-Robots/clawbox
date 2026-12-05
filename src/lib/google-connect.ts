@@ -242,10 +242,12 @@ async function claimPending(state: string): Promise<"claimed" | "gone" | "failed
 // `finishing`: a callback matched its state and has not finished — still a
 // sign-in in progress.
 const FLOW_KEY = Symbol.for("clawbox.google-connect-flow");
-type Flow = { chain: Promise<unknown>; finishing: boolean };
+/** `callbacks`: how many callbacks have started finishing, so a status read can tell one ran under it. */
+type Flow = { chain: Promise<unknown>; finishing: boolean; callbacks: number };
 const flow: Flow = ((globalThis as unknown as Record<symbol, Flow | undefined>)[FLOW_KEY] ??= {
   chain: Promise.resolve(),
   finishing: false,
+  callbacks: 0,
 });
 function serialized<T>(fn: () => Promise<T>): Promise<T> {
   const run = flow.chain.then(fn, fn);
@@ -589,22 +591,30 @@ export interface GoogleConnectStatus {
 
 export async function readGoogleConnectStatus(config: GoogleConnectOAuthConfig | null): Promise<GoogleConnectStatus> {
   const here = harnessesHere();
-  const [stored, pending, hermesClient] = await Promise.all([
+  const read = () => Promise.all([
     readRecord(),
     readPending(),
     here.hermes ? hermesGrantClient() : Promise.resolve(null),
   ]);
+  const before = { finishing: flow.finishing, callbacks: flow.callbacks };
+  let [stored, pending, hermesClient] = await read();
+  // A callback that was finishing, or ran, during the reads may have changed the
+  // files under them: once it is done, read once more rather than mix before and after.
+  if ((before.finishing || flow.callbacks !== before.callbacks) && !flow.finishing) {
+    [stored, pending, hermesClient] = await read();
+  }
+  const finishing = flow.finishing;
   // Until a callback is done, what it has written so far is not a connection yet.
-  const record = flow.finishing ? null : stored;
+  const record = finishing ? null : stored;
   return {
     configured: config !== null,
     connected: record !== null,
     email: record?.email ?? null,
     scopes: record?.scopes ?? [],
-    pending: flow.finishing
+    pending: finishing
       || (record === null && pending !== null && isFresh(pending) && pending.clientId === config?.clientId),
     runtimes: here,
-    ownClient: !flow.finishing && record === null && hermesClient !== null,
+    ownClient: !finishing && record === null && hermesClient !== null,
   };
 }
 
@@ -762,6 +772,7 @@ async function finishSignIn(config: GoogleConnectOAuthConfig, query: URLSearchPa
     return fail(403, "state_mismatch", "This answer from Google belongs to a different sign-in. Start again from Settings.");
   }
   flow.finishing = true;
+  flow.callbacks += 1;
   const claim = await claimPending(pending.state);
   if (claim === "gone") return fail(400, "no_session", "No Google sign-in is waiting on this ClawBox. Start again from Settings.");
   if (claim === "replaced") {

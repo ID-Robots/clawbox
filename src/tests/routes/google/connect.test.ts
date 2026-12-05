@@ -820,6 +820,40 @@ describe("one sign-in step at a time", () => {
     expect(await (await GET(getReq())).json()).toMatchObject({ pending: false, connected: true });
   });
 
+  it("keeps the card polling when the callback finishes while a status read is still under way", async () => {
+    const consent = await started();
+    const hold = holdTokenExchange();
+    const callback = CALLBACK(throughRelay(consent, { code: "4/test-code", scope: google.scope }));
+    await hold.reached;
+    // The status read takes the files as they are now (pending sign-in claimed, no
+    // record yet), but its answer arrives only after the callback has finished.
+    const realRead = fs.promises.readFile.bind(fs.promises);
+    const watched = new Set([recordPath(), statePath()]);
+    let callbackDone!: () => void;
+    const done = new Promise<void>((resolve) => { callbackDone = resolve; });
+    const read = vi.spyOn(fs.promises, "readFile").mockImplementation(async (...args: Parameters<typeof fs.promises.readFile>) => {
+      const file = String(args[0]);
+      if (!watched.delete(file)) return realRead(...args);
+      const result = await realRead(...args).then((value) => ({ value }), (error: unknown) => ({ error }));
+      await done;
+      if ("error" in result) throw result.error;
+      return result.value;
+    });
+    try {
+      const status = GET(getReq());
+      await vi.waitFor(() => expect(watched.size).toBe(0));
+      hold.release();
+      expect((await callback).status).toBe(200);
+      callbackDone();
+      const body = await (await status).json();
+      // Never "not connected and nothing pending" for a sign-in that just landed.
+      expect(body.pending || body.connected).toBe(true);
+      expect(body).toMatchObject({ connected: true, pending: false, email: "owner@example.com" });
+    } finally {
+      read.mockRestore();
+    }
+  });
+
   it("a disconnect waits for a callback already exchanging its code, then removes what it connected", async () => {
     const consent = await started();
     const hold = holdTokenExchange();
