@@ -899,7 +899,7 @@ async function finishSignIn(config: GoogleConnectOAuthConfig, query: URLSearchPa
       const kept = await writePrivateJson(GOOGLE_CONNECT_RECORD_PATH, retry).then(() => true, () => false)
         || (await readRecord()) !== null;
       if (!kept) {
-        return fail(500, "undo_unrecorded", "Google said yes, but this ClawBox could neither undo it nor keep a record to finish later. Connect Google again, then Disconnect.");
+        return fail(500, "undo_unrecorded", "Google said yes, but this ClawBox could neither undo the sign-in nor keep a record of it, so Disconnect cannot remove what is left. Contact ClawBox support.");
       }
       return fail(502, "undo_incomplete", "Google said yes, but this ClawBox could not finish undoing it. Press Disconnect to finish.");
     }

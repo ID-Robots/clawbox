@@ -622,6 +622,9 @@ describe("OpenClaw: through the relay into gog", () => {
     const page = await res.text();
     expect(page).toContain('data-result="undo_unrecorded"');
     expect(page).not.toContain("Press Disconnect");
+    // No record is left, so Disconnect cannot finish; and on Hermes a leftover token makes a new start own_client.
+    expect(page).not.toContain("Connect Google again");
+    expect(page).toContain("so Disconnect cannot remove what is left. Contact ClawBox support.");
     expect(fs.existsSync(recordPath())).toBe(false);
   });
 
