@@ -508,7 +508,7 @@ async function connectGog(
   scopes: string[],
   password: string,
   newPassword: boolean,
-  progress: { keyringSet: boolean },
+  progress: { keyringSet: boolean; writing: boolean },
 ): Promise<GogConnectChange> {
   const gog = await ensureGog();
   if ((await gogAccounts(gog, password)).some((a) => sameEmail(a, email) && a.client !== GOG_CLIENT)) {
@@ -519,6 +519,8 @@ async function connectGog(
   // picked by name is theirs.
   const keyring = parseJson(await runGog(gog, ["--no-input", "--json", "auth", "keyring"], password));
   const keyringSet = keyring.keyring_backend === "auto" && keyring.source !== "env";
+  // Only reads so far: a failure before this line changed nothing in gog.
+  progress.writing = true;
   if (keyringSet) {
     await runGog(gog, ["--no-input", "--json", "auth", "keyring", "file"], password);
     progress.keyringSet = true;
@@ -864,8 +866,11 @@ async function finishSignIn(config: GoogleConnectOAuthConfig, query: URLSearchPa
   // that has none yet; known before the first gog write so a failure can undo it.
   let gogPassword = "";
   let gogPasswordNew = false;
-  // What gog was changed before a failure, so the undo puts its keyring backend back too.
-  const gogProgress = { keyringSet: false };
+  // What gog was changed before a failure, so the undo puts its keyring backend back too;
+  // `writing`: a gog write was attempted (before that, there is nothing to undo).
+  const gogProgress = { keyringSet: false, writing: false };
+  // The Hermes files were being written (before that, there is nothing to undo).
+  let hermesWriting = false;
   try {
     if (here.openclaw) {
       const existing = await readGogKeyringPassword();
@@ -875,6 +880,7 @@ async function finishSignIn(config: GoogleConnectOAuthConfig, query: URLSearchPa
     }
     if (here.hermes) {
       const expiresIn = typeof data.expires_in === "number" ? data.expires_in : null;
+      hermesWriting = true;
       record.hermes = await writeHermesGrant(config, { accessToken, refreshToken, expiresIn, scopes });
     }
     await writePrivateJson(GOOGLE_CONNECT_RECORD_PATH, record);
@@ -890,8 +896,8 @@ async function finishSignIn(config: GoogleConnectOAuthConfig, query: URLSearchPa
       try {
         if (record.openclaw) await disconnectGog(email, record.openclaw);
         // Stopped inside gog: whatever of ClawBox's it stored goes; the config was not touched.
-        else if (gogPassword) await removeFromGog(email, gogPassword, gogProgress.keyringSet);
-        if (here.hermes) await removeHermesGrant(config.clientId, record.hermes?.clientSecretWritten === true);
+        else if (gogProgress.writing) await removeFromGog(email, gogPassword, gogProgress.keyringSet);
+        if (hermesWriting) await removeHermesGrant(config.clientId, record.hermes?.clientSecretWritten === true);
         if (err instanceof HermesNotAppliedError && !(await applyHermesSkill())) undone = false;
       } catch (undoErr) {
         console.error("[google-connect] undoing the sign-in failed:", undoErr instanceof Error ? undoErr.message : undoErr);
@@ -902,10 +908,10 @@ async function finishSignIn(config: GoogleConnectOAuthConfig, query: URLSearchPa
       // A half that stopped part-way goes on the record too, so Disconnect cleans what it wrote.
       const retry: ConnectRecord = {
         ...record,
-        ...(!record.openclaw && gogPassword
+        ...(!record.openclaw && gogProgress.writing
           ? { gogStarted: { password: gogPasswordNew ? gogPassword : null, keyringSet: gogProgress.keyringSet } }
           : {}),
-        ...(here.hermes && !record.hermes ? { hermesStarted: true } : {}),
+        ...(hermesWriting && !record.hermes ? { hermesStarted: true } : {}),
       };
       const kept = await writePrivateJson(GOOGLE_CONNECT_RECORD_PATH, retry).then(() => true, () => false)
         || (await readRecord()) !== null;

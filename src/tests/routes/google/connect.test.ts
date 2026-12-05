@@ -595,18 +595,30 @@ describe("OpenClaw: through the relay into gog", () => {
     expect(fs.existsSync(recordPath())).toBe(false);
   });
 
-  it("an undo step that fails answers undo_incomplete and keeps the record for Disconnect", async () => {
+  it("a gog failure before any gog write leaves nothing to undo: no record, no Disconnect asked, a new connect works", async () => {
+    // gog's first `auth list` fails: nothing was written to gog yet.
     fs.writeFileSync(path.join(home, "gog-fail"), "auth");
+    const res = await connect();
+    expect(res.status).toBe(500);
+    expect(await res.text()).toContain('data-result="store_failed"');
+    expect(google.revoked).toEqual([]);
+    expect(fs.existsSync(recordPath())).toBe(false);
+    expect(gogCalls().map((c) => c.args.join(" "))).toEqual(["--no-input --json auth list"]);
+    expect(await (await GET(getReq())).json()).toMatchObject({ connected: false, pending: false });
+    fs.rmSync(path.join(home, "gog-fail"));
+    expect((await connect()).status).toBe(200);
+  });
+
+  it("on a box with both runtimes, a connect that stopped inside gog marks only gog for Disconnect", async () => {
+    setEdition("dual");
+    fs.writeFileSync(path.join(home, "gog-fail"), "auth import\nauth credentials list");
     const res = await connect();
     expect(res.status).toBe(502);
     expect(await res.text()).toContain('data-result="undo_incomplete"');
-    expect(google.revoked).toEqual([]);
-    expect(fs.existsSync(recordPath())).toBe(true);
-    fs.rmSync(path.join(home, "gog-fail"));
-    expect((await DISCONNECT(disconnectReq())).status).toBe(200);
-    // Only the owner's Disconnect revokes at Google.
-    expect(google.revoked).toEqual(["test-refresh-token"]);
-    expect(fs.existsSync(recordPath())).toBe(false);
+    const record = JSON.parse(fs.readFileSync(recordPath(), "utf-8"));
+    expect(record.gogStarted).toMatchObject({ keyringSet: true });
+    // Hermes was never reached, so there is nothing of it to clean.
+    expect(record.hermesStarted).toBeUndefined();
   });
 
   it("a connect that stopped inside gog and could not be undone leaves Disconnect what it needs to clean gog", async () => {
@@ -626,7 +638,7 @@ describe("OpenClaw: through the relay into gog", () => {
   });
 
   it("does not promise Disconnect can finish an undo when the record for it cannot be written", async () => {
-    fs.writeFileSync(path.join(home, "gog-fail"), "auth");
+    fs.writeFileSync(path.join(home, "gog-fail"), "auth import\nauth credentials list");
     const rename = vi.spyOn(fs.promises, "rename").mockImplementation(async (from, to) => {
       if (String(to) === recordPath()) throw Object.assign(new Error("no space left"), { code: "ENOSPC" });
       return fs.renameSync(from, to);
