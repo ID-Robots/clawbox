@@ -265,6 +265,13 @@ interface ConnectRecord {
   openclaw: GogConnectChange | null;
   /** The Hermes half was done; `clientSecretWritten` = the client file is ours. */
   hermes: { clientSecretWritten: boolean } | null;
+  /**
+   * Only on an undo_incomplete record: a half the failed connect started and
+   * did not finish, so Disconnect cleans what it wrote. gog's keyring password
+   * when the connect made it up (no config holds it yet), and its keyring switch.
+   */
+  gogStarted?: { password: string | null; keyringSet: boolean };
+  hermesStarted?: boolean;
 }
 
 function isGogChange(value: unknown): value is GogConnectChange {
@@ -282,6 +289,9 @@ async function readRecord(): Promise<ConnectRecord | null> {
   if (!email || !refreshToken || !clientId) return null;
   const scopes = Array.isArray(raw.scopes) ? raw.scopes.filter((s): s is string => typeof s === "string") : [];
   const hermes = isRecord(raw.hermes) ? { clientSecretWritten: raw.hermes.clientSecretWritten === true } : null;
+  const gogStarted = isRecord(raw.gogStarted) && typeof raw.gogStarted.keyringSet === "boolean"
+    ? { password: nonEmpty(raw.gogStarted.password), keyringSet: raw.gogStarted.keyringSet }
+    : undefined;
   return {
     email,
     scopes,
@@ -290,6 +300,8 @@ async function readRecord(): Promise<ConnectRecord | null> {
     connectedAt: nonEmpty(raw.connectedAt) ?? "",
     openclaw: isGogChange(raw.openclaw) ? raw.openclaw : null,
     hermes,
+    ...(gogStarted ? { gogStarted } : {}),
+    ...(raw.hermesStarted === true ? { hermesStarted: true } : {}),
   };
 }
 
@@ -840,12 +852,14 @@ async function finishSignIn(config: GoogleConnectOAuthConfig, query: URLSearchPa
   // The keyring password gog already opens with, or a new one for a keyring
   // that has none yet; known before the first gog write so a failure can undo it.
   let gogPassword = "";
+  let gogPasswordNew = false;
   // What gog was changed before a failure, so the undo puts its keyring backend back too.
   const gogProgress = { keyringSet: false };
   try {
     if (here.openclaw) {
       const existing = await readGogKeyringPassword();
       gogPassword = existing ?? crypto.randomBytes(24).toString("base64url");
+      gogPasswordNew = existing === null;
       record.openclaw = await connectGog(config, email, refreshToken, scopes, gogPassword, existing === null, gogProgress);
     }
     if (here.hermes) {
@@ -874,7 +888,19 @@ async function finishSignIn(config: GoogleConnectOAuthConfig, query: URLSearchPa
       }
     }
     if (!undone) {
-      await writePrivateJson(GOOGLE_CONNECT_RECORD_PATH, record).catch(() => {});
+      // A half that stopped part-way goes on the record too, so Disconnect cleans what it wrote.
+      const retry: ConnectRecord = {
+        ...record,
+        ...(!record.openclaw && gogPassword
+          ? { gogStarted: { password: gogPasswordNew ? gogPassword : null, keyringSet: gogProgress.keyringSet } }
+          : {}),
+        ...(here.hermes && !record.hermes ? { hermesStarted: true } : {}),
+      };
+      const kept = await writePrivateJson(GOOGLE_CONNECT_RECORD_PATH, retry).then(() => true, () => false)
+        || (await readRecord()) !== null;
+      if (!kept) {
+        return fail(500, "undo_unrecorded", "Google said yes, but this ClawBox could neither undo it nor keep a record to finish later. Connect Google again, then Disconnect.");
+      }
       return fail(502, "undo_incomplete", "Google said yes, but this ClawBox could not finish undoing it. Press Disconnect to finish.");
     }
     await unlinkIfPresent(GOOGLE_CONNECT_RECORD_PATH).catch(() => {});
@@ -925,8 +951,12 @@ async function disconnectAccount(config: GoogleConnectOAuthConfig | null): Promi
   let applied = true;
   try {
     if (record.openclaw) await disconnectGog(record.email, record.openclaw);
-    if (record.hermes) {
-      await removeHermesGrant(record.clientId, record.hermes.clientSecretWritten);
+    // A failed connect that stopped inside gog: whatever of ClawBox's it stored there.
+    else if (record.gogStarted) {
+      await removeFromGog(record.email, record.gogStarted.password ?? (await readGogKeyringPassword()) ?? "", record.gogStarted.keyringSet);
+    }
+    if (record.hermes || record.hermesStarted) {
+      await removeHermesGrant(record.clientId, record.hermes?.clientSecretWritten === true);
       // A box switched to OpenClaw since has no Hermes to take anything up.
       if (harnessesHere().hermes) applied = await applyHermesSkill();
     }

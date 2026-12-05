@@ -75,7 +75,9 @@ const args = process.argv.slice(2);
 const stdin = (() => { try { return fs.readFileSync(0, "utf-8"); } catch { return ""; } })();
 fs.appendFileSync(process.env.HOME + "/gog-log.jsonl", JSON.stringify({ args, stdin, password: process.env.GOG_KEYRING_PASSWORD ?? null, env: Object.keys(process.env).sort() }) + "\\n");
 const file = process.env.HOME + "/gog-state.json";
-const failOn = fs.existsSync(process.env.HOME + "/gog-fail") ? fs.readFileSync(process.env.HOME + "/gog-fail", "utf-8").trim() : "";
+// gog-fail: the command prefix to fail; with several lines, each failure moves on to the next.
+const failLines = fs.existsSync(process.env.HOME + "/gog-fail") ? fs.readFileSync(process.env.HOME + "/gog-fail", "utf-8").trim().split("\\n") : [];
+const failOn = failLines[0] ?? "";
 const st = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf-8")) : { backend: null, clients: [], accounts: [] };
 let client = "default";
 const rest = [];
@@ -85,7 +87,11 @@ for (let i = 0; i < args.length; i++) {
 }
 const out = (v) => { fs.writeFileSync(file, JSON.stringify(st)); process.stdout.write(JSON.stringify(v)); };
 const sub = rest.slice(0, 3).join(" ");
-if (failOn && sub.startsWith(failOn)) { process.stderr.write("boom\\n"); process.exit(1); }
+if (failOn && sub.startsWith(failOn)) {
+  if (failLines.length > 1) fs.writeFileSync(process.env.HOME + "/gog-fail", failLines.slice(1).join("\\n"));
+  process.stderr.write("boom\\n");
+  process.exit(1);
+}
 if (sub === "auth keyring") out({ keyring_backend: st.backend ?? "auto", source: st.backend ? "config" : "default" });
 else if (sub === "auth keyring file" || sub === "auth keyring auto") { st.backend = rest[2]; out({ written: true }); }
 else if (sub === "auth credentials -") { st.clients = st.clients.filter((c) => c !== client).concat(client); out({ saved: true, client }); }
@@ -584,6 +590,41 @@ describe("OpenClaw: through the relay into gog", () => {
     expect(fs.existsSync(recordPath())).toBe(false);
   });
 
+  it("a connect that stopped inside gog and could not be undone leaves Disconnect what it needs to clean gog", async () => {
+    // The import fails after the keyring and the client were set up; the undo then fails too.
+    fs.writeFileSync(path.join(home, "gog-fail"), "auth import\nauth credentials list");
+    const res = await connect();
+    expect(res.status).toBe(502);
+    expect(await res.text()).toContain('data-result="undo_incomplete"');
+    expect(JSON.parse(fs.readFileSync(gogState(), "utf-8"))).toMatchObject({ backend: "file", clients: ["clawbox"], accounts: [] });
+    fs.rmSync(path.join(home, "gog-fail"));
+    expect((await DISCONNECT(disconnectReq())).status).toBe(200);
+    expect(JSON.parse(fs.readFileSync(gogState(), "utf-8"))).toMatchObject({ backend: "auto", clients: [], accounts: [] });
+    // The keyring password the connect made up (no config held it) opened gog for the cleanup too.
+    expect(new Set(gogCalls().map((c) => c.password)).size).toBe(1);
+    expect(openclawConfig()).toEqual({ skills: { entries: { gog: { enabled: false } } } });
+    expect(fs.existsSync(recordPath())).toBe(false);
+  });
+
+  it("does not promise Disconnect can finish an undo when the record for it cannot be written", async () => {
+    fs.writeFileSync(path.join(home, "gog-fail"), "auth");
+    const rename = vi.spyOn(fs.promises, "rename").mockImplementation(async (from, to) => {
+      if (String(to) === recordPath()) throw Object.assign(new Error("no space left"), { code: "ENOSPC" });
+      return fs.renameSync(from, to);
+    });
+    let res: Response;
+    try {
+      res = await connect();
+    } finally {
+      rename.mockRestore();
+    }
+    expect(res.status).toBe(500);
+    const page = await res.text();
+    expect(page).toContain('data-result="undo_unrecorded"');
+    expect(page).not.toContain("Press Disconnect");
+    expect(fs.existsSync(recordPath())).toBe(false);
+  });
+
   it("leaves gog switched off when the owner turned it off while connected", async () => {
     fs.writeFileSync(openclawJson(), JSON.stringify({ skills: { entries: { gog: { enabled: true } } } }));
     expect((await connect()).status).toBe(200);
@@ -885,6 +926,34 @@ withScript("Hermes: google-workspace's files, through the real register-mcp.sh",
     h.restart.mockResolvedValue(null);
     revokeAnswers(() => Response.json({ error: "invalid_token" }, { status: 400 }));
     expect((await DISCONNECT(disconnectReq())).status).toBe(200);
+    expect(fs.existsSync(recordPath())).toBe(false);
+    expect(disabledSkills()).toContain("google-workspace");
+  });
+
+  it("a connect that stopped inside the Hermes files and could not be undone leaves Disconnect what it needs to clean them", async () => {
+    const eacces = () => Object.assign(new Error("permission denied"), { code: "EACCES" });
+    // The token file is written, the client file is not; removing the token then fails too.
+    const rename = vi.spyOn(fs.promises, "rename").mockImplementation(async (from, to) => {
+      if (String(to) === secretPath()) throw eacces();
+      return fs.renameSync(from, to);
+    });
+    const unlink = vi.spyOn(fs.promises, "unlink").mockImplementation(async (file) => {
+      if (String(file) === tokenPath()) throw eacces();
+      return fs.unlinkSync(file);
+    });
+    let res: Response;
+    try {
+      res = await connect();
+    } finally {
+      rename.mockRestore();
+      unlink.mockRestore();
+    }
+    expect(res.status).toBe(502);
+    expect(await res.text()).toContain('data-result="undo_incomplete"');
+    expect(fs.existsSync(tokenPath())).toBe(true);
+    expect((await DISCONNECT(disconnectReq())).status).toBe(200);
+    expect(fs.existsSync(tokenPath())).toBe(false);
+    expect(fs.existsSync(secretPath())).toBe(false);
     expect(fs.existsSync(recordPath())).toBe(false);
     expect(disabledSkills()).toContain("google-workspace");
   });
