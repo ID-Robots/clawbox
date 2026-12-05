@@ -23,6 +23,13 @@ vi.mock("@/lib/coding-agent", async () => {
   return { ...actual, getRun, listRuns, waitForRun, stopRun, clearFinishedRuns, cancelQueuedRun };
 });
 
+// Who reads (TASK-3060): null leaves the real cookie check in charge.
+const ownerRead = vi.hoisted(() => ({ is: null as boolean | null }));
+vi.mock("@/lib/owner-session", async () => {
+  const actual = await vi.importActual<typeof import("@/lib/owner-session")>("@/lib/owner-session");
+  return { ...actual, hasOwnerSession: async (req: Request) => ownerRead.is ?? actual.hasOwnerSession(req) };
+});
+
 const RUN = { id: "run-k3x9q2ab", status: "completed", summary: "done", source: "agent" };
 const MCP_TOKEN = "mcp-bearer-token-for-the-agent-0123456789";
 
@@ -97,6 +104,30 @@ describe("GET runs", () => {
     expect(waitForRun).toHaveBeenCalledWith("run-k3x9q2ab", MAX_WAIT_MS);
     await GET(new Request("http://localhost/setup-api/coding-agent/runs?id=run-k3x9q2ab&wait=5"));
     expect(waitForRun).toHaveBeenLastCalledWith("run-k3x9q2ab", 5_000);
+  });
+
+  it("names the chat that asked for a run to the owner alone — never to the agent's bearer or a ClawBox user (TASK-3060)", async () => {
+    const asked = { ...RUN, originSessionKey: "agent:main:clawbox-abc123def456" };
+    listRuns.mockReturnValue([asked]);
+    getRun.mockReturnValue(asked);
+    const { beginCodingStart } = await import("@/lib/coding-run-starts");
+    beginCodingStart({ id: "run-start001", task: "Build it", source: "agent", originSessionKey: "main" });
+    try {
+      ownerRead.is = false;
+      const list = await (await GET(new Request("http://localhost/setup-api/coding-agent/runs?limit=5"))).json();
+      expect(list.runs[0]).not.toHaveProperty("originSessionKey");
+      expect(list.runs[0].id).toBe(asked.id);
+      expect(list.starting.find((x: { id: string }) => x.id === "run-start001")).not.toHaveProperty("originSessionKey");
+      expect((await (await GET(new Request("http://localhost/setup-api/coding-agent/runs?id=run-k3x9q2ab"))).json()).run).not.toHaveProperty("originSessionKey");
+      expect((await (await GET(new Request("http://localhost/setup-api/coding-agent/runs?history=1"))).json()).runs ?? []).not.toContainEqual(expect.objectContaining({ originSessionKey: expect.anything() }));
+      // The owner's chat filters on it.
+      ownerRead.is = true;
+      const mine = await (await GET(new Request("http://localhost/setup-api/coding-agent/runs?limit=5"))).json();
+      expect(mine.runs[0].originSessionKey).toBe(asked.originSessionKey);
+      expect(mine.starting.find((x: { id: string }) => x.id === "run-start001")?.originSessionKey).toBe("main");
+    } finally {
+      ownerRead.is = null;
+    }
   });
 
   it("answers an unknown id with a JSON 404 the MCP reads as resource-level", async () => {

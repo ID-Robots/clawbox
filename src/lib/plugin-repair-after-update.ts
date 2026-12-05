@@ -85,6 +85,13 @@ export interface AfterCoreUpdateRetryHooks {
    * quiesce here is followed by `restartAndVerify`.
    */
   quiesce: <T>(operation: () => Promise<T>) => Promise<T>;
+  /**
+   * Wait out whatever a gateway stop must not cut short, then `run` — the
+   * claim and the retry, whose first quiesce stops it at once. Called only once
+   * rows are due, BEFORE they are claimed: a wait inside `quiesce` would age
+   * the claim's stamp and spend the rows' retry while nothing runs yet.
+   */
+  holdStop?: <T>(run: () => Promise<T>) => Promise<T>;
   /** Restart the gateway and resolve only once it is READY; throw when it is not. */
   restartAndVerify: () => Promise<void>;
   log?: (line: string) => void;
@@ -129,7 +136,18 @@ export async function retryPluginRepairsAfterCoreUpdate(
   }
   const eligible = pluginRepairsDueAfterCoreUpdate(repairs, release, nowMs);
   if (eligible.length === 0) return { ...nothing, release };
+  const holdStop = hooks.holdStop ?? (<T>(run: () => Promise<T>) => run());
+  return holdStop(() => claimAndRetry(eligible, release, log, hooks));
+}
 
+/** Claim the rows `eligible` names and retry the ones claimed. */
+async function claimAndRetry(
+  eligible: PluginRepairEntry[],
+  release: string,
+  log: (line: string) => void,
+  hooks: AfterCoreUpdateRetryHooks,
+): Promise<AfterCoreUpdateRetryResult> {
+  const nothing: AfterCoreUpdateRetryResult = { release, repaired: [], failed: [] };
   // SPENT BEFORE IT RUNS, and said on the row so the panel reads "Repairing…"
   // rather than offering a Retry that would race this one — CLAIMED, not just
   // stamped: the check that no Retry got there first and the stamp are one
@@ -137,12 +155,12 @@ export async function retryPluginRepairsAfterCoreUpdate(
   // store that cannot be written is no reason to skip the retry this core owes.
   const due: PluginRepairEntry[] = [];
   for (const row of eligible) {
-    const claim = await claimPluginRepair(row.id, { retriedCore: release }).catch(() => null);
+    const claim = await claimPluginRepair(row.id, { retriedCore: release, atMs: row.atMs }).catch(() => null);
     if (claim === "busy") log(`the ${row.id} plugin is already being repaired; leaving it to that repair`);
     if (claim === "busy" || claim === "absent") continue;
     due.push(row);
   }
-  if (due.length === 0) return { ...nothing, release };
+  if (due.length === 0) return nothing;
 
   // EVERY CLAIMED ROW LEAVES THIS FUNCTION UNSTAMPED, however it leaves
   // (TASK-1198). The branches below end each row as they settle it, but a throw

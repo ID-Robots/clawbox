@@ -3,7 +3,8 @@ import { clearFinishedRuns, getRun, listOlderRuns, listRuns, MAX_WAIT_MS, transc
 import { listArtifacts } from "@/lib/coding-agent-artifacts";
 import { runSummaryLine, slimRun } from "@/lib/coding-agent-slim";
 import { listCodingStarts } from "@/lib/coding-run-starts";
-import { hasPersonSession } from "@/lib/owner-session";
+import { hasOwnerSession, hasPersonSession } from "@/lib/owner-session";
+import { withoutChatOrigin } from "@/lib/chat-tabs";
 import { isSameOriginRequest } from "@/lib/same-origin";
 
 export const dynamic = "force-dynamic";
@@ -98,6 +99,10 @@ export async function GET(request: Request) {
   const id = url.searchParams.get("id");
   const withArtifacts = url.searchParams.get("artifacts") === "1";
   const slim = url.searchParams.get("slim") === "1";
+  // Which of the owner's chats asked for a run is the owner's to read: the
+  // agent's bearer and a ClawBox user get the records without it (TASK-3060).
+  const owner = await hasOwnerSession(request);
+  const view = <T extends object>(record: T): T => (owner ? record : withoutChatOrigin(record));
 
   try {
     if (id) {
@@ -107,7 +112,7 @@ export async function GET(request: Request) {
       if (!run) {
         return NextResponse.json({ error: "There is no coding run with that id.", kind: "not_found" }, { status: 404 });
       }
-      return NextResponse.json({ run: withDerived(run, withArtifacts) });
+      return NextResponse.json({ run: view(withDerived(run, withArtifacts)) });
     }
     if (url.searchParams.get("history") === "1") {
       const offsetRaw = Number(url.searchParams.get("offset") ?? "0");
@@ -117,16 +122,16 @@ export async function GET(request: Request) {
       const projectRaw = url.searchParams.get("project");
       const project = projectRaw && projectRaw.startsWith("/") && projectRaw.length <= MAX_PROJECT_CHARS ? projectRaw : null;
       const page = listOlderRuns({ offset, limit, project });
-      return NextResponse.json({ runs: page.runs.map((run) => withDerived(run, withArtifacts)), total: page.total, offset });
+      return NextResponse.json({ runs: page.runs.map((run) => view(withDerived(run, withArtifacts))), total: page.total, offset });
     }
     const limitRaw = Number(url.searchParams.get("limit") ?? String(DEFAULT_LIMIT));
     const limit = Number.isFinite(limitRaw) ? Math.max(1, Math.min(Math.floor(limitRaw), MAX_LIMIT)) : DEFAULT_LIMIT;
     return NextResponse.json({
-      runs: listRuns(limit).map((run) => withDerived(slim ? slimRun(run) : run, withArtifacts)),
+      runs: listRuns(limit).map((run) => view(withDerived(slim ? slimRun(run) : run, withArtifacts))),
       // The starts on their way and the ones refused, beside the records and
       // never among them (src/lib/coding-run-starts.ts): what the cards draw
       // as "Starting…" — or the reason — before a record exists.
-      starting: listCodingStarts(),
+      starting: listCodingStarts().map(view),
     });
   } catch (err) {
     return NextResponse.json(

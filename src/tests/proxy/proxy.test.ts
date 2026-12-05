@@ -543,6 +543,26 @@ describe("proxy", () => {
       expect(response.status).toBe(200);
     });
 
+    // A permanent public link's stable address (TASK-2278): a visitor holds no
+    // session. Only GET/HEAD of exactly `/l/<16 hex>` — nothing below it, no
+    // write, and no other spelling.
+    it("lets a public link's stable address through without a session, and nothing around it", async () => {
+      process.env.SESSION_SECRET = "test-secret";
+      markSetupComplete();
+      vi.resetModules();
+      const mod = await import("@/proxy");
+
+      expect((await mod.proxy(createRequest("/l/0123456789abcdef?k=x"))).status).toBe(200);
+      const head = new NextRequest(new URL("/l/0123456789abcdef", "http://localhost"), { method: "HEAD", headers: { host: "localhost" } });
+      expect((await mod.proxy(head)).status).toBe(200);
+      for (const p of ["/l/0123456789abcdef/x", "/l/0123456789ABCDEF", "/l/0123456789abcde", "/l", "/l/", "/lx/0123456789abcdef"]) {
+        const res = await mod.proxy(createRequest(p));
+        expect([307, 308]).toContain(res.status);
+      }
+      const post = new NextRequest(new URL("/l/0123456789abcdef", "http://localhost"), { method: "POST", headers: { host: "localhost" } });
+      expect((await mod.proxy(post)).status).not.toBe(200);
+    });
+
     // `/fonts/` and `/images/` used to be public PREFIXES — and skipped by the
     // matcher outright — so a path nobody serves under either name went to the
     // gateway catch-all, which answered the Control UI shell to an anonymous

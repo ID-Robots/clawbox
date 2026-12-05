@@ -1,6 +1,7 @@
 import fs from "fs";
 import path from "@/lib/runtime-path";
 import { canonicalPath, filesBrowseRoot, isProtectedFilePath } from "@/lib/file-guard";
+import { RECORDINGS_DIR } from "@/lib/screenshot/recording-files";
 
 /**
  * WHOSE files the Files API serves, and the one fence every Files route asks
@@ -47,12 +48,18 @@ export interface FilesRoot {
 }
 
 export type FilesScope =
-  | { kind: "owner"; base: string }
+  | { kind: "owner"; base: string; ownerOnly?: readonly string[] }
   | { kind: "member"; username: string; roots: readonly FilesRoot[] };
 
-/** The owner's view: the browse root, unchanged. */
-export function ownerScope(base: string = filesBrowseRoot()): FilesScope {
-  return { kind: "owner", base: path.resolve(base) };
+/**
+ * The owner's view: the browse root, unchanged. `forOwner` false is the same
+ * root served to someone else (the agent's bearer, a user of a home box):
+ * the owner's screen recordings (TASK-2995) — `Recordings/` and the uploads
+ * still being written inside it — are carved out of it like a secret store.
+ */
+export function ownerScope(base: string = filesBrowseRoot(), forOwner = true): FilesScope {
+  const resolved = path.resolve(base);
+  return forOwner ? { kind: "owner", base: resolved } : { kind: "owner", base: resolved, ownerOnly: [path.join(resolved, RECORDINGS_DIR)] };
 }
 
 /** Where the shared folder lives: `<owner home>/Shared`. */
@@ -172,6 +179,15 @@ function memberFence(scope: Extract<FilesScope, { kind: "member" }>): FilesFence
 /** The owner half of {@link fenceFor}: the browse root, exactly the rule the routes always had. */
 function ownerFence(scope: Extract<FilesScope, { kind: "owner" }>): FilesFence {
   const base = scope.base;
+  // The owner's own folders, judged as typed and with every link resolved, so
+  // a link elsewhere in the root that leads into one is refused too.
+  const ownerOnly = (scope.ownerOnly ?? []).map((dir) => ({ dir, real: canonicalPath(dir) }));
+  const isOwnerOnly = (abs: string) => {
+    if (ownerOnly.length === 0) return false;
+    if (ownerOnly.some(({ dir }) => within(abs, dir))) return true;
+    const real = canonicalPath(abs);
+    return real !== null && ownerOnly.some(({ dir, real: dirReal }) => within(real, dir) || (dirReal !== null && within(real, dirReal)));
+  };
   return {
     scope,
     key: "owner",
@@ -189,13 +205,14 @@ function ownerFence(scope: Extract<FilesScope, { kind: "owner" }>): FilesFence {
       // The browse root is $HOME, so secret stores (.ssh, .openclaw, the data/
       // tokens) sit inside the sandbox — denied at this one chokepoint.
       if (isProtectedFilePath(resolved)) return null;
+      if (isOwnerOnly(resolved)) return null;
       return resolved;
     },
     relOf(abs) {
       return path.relative(base, abs).split(path.sep).join("/");
     },
     allows(abs) {
-      return !isProtectedFilePath(abs);
+      return !isProtectedFilePath(abs) && !isOwnerOnly(abs);
     },
     isRoot(abs) {
       return path.resolve(abs) === base;

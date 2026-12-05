@@ -130,3 +130,17 @@ export function interruptedStepError(detail: InterruptionDetail): string {
  * agent work running on the box (GitHub #1269; src/lib/update-busy.ts).
  */
 export const UPDATE_IGNORE_BUSY_FLAG = "ignoreBusy";
+
+/**
+ * The update/run request-body flag of /updating's Resume and Try again: they
+ * skip the start-time check for agent work (that screen asks nothing), but the
+ * run they start still waits before each gateway stop. Only
+ * {@link UPDATE_IGNORE_BUSY_FLAG} waives those waits.
+ */
+export const UPDATE_SKIP_BUSY_CHECK_FLAG = "skipBusyCheck";
+
+/**
+ * The update/run request-body flag that is /updating's "Update anyway" for the
+ * run holding a gateway stop back: it ends that wait and never starts a run.
+ */
+export const UPDATE_RELEASE_BUSY_WAIT_FLAG = "releaseBusyWait";

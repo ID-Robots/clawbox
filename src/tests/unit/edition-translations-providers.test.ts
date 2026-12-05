@@ -70,6 +70,11 @@ const RENDERED = [
   // A provider the box is connecting as a background task (TASK-2148): the
   // spinner's words on its row, also after Settings was closed and reopened.
   "settings.providers.connecting",
+  // Which credential runs (TASK-2055 keeps OpenAI to one row): the lane beside
+  // the connection state, so two credentials under one provider cannot look
+  // like one. Rendered by ProviderConnectionLabel, read through THIS catalogue.
+  "settings.providers.laneApiKey",
+  "settings.providers.laneSignIn",
 ];
 
 /** The sign-out strings that name the row they are on. */

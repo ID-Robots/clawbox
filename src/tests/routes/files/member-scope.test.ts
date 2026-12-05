@@ -290,3 +290,66 @@ describe("a home the web server cannot reach", () => {
     expect((await res.json()).code).toBe("home_unavailable");
   });
 });
+
+describe("the owner's screen recordings (TASK-2995)", () => {
+  const REC = path.join(OWNER, "Recordings");
+
+  beforeAll(() => {
+    fs.mkdirSync(path.join(REC, ".uploads", "u1"), { recursive: true });
+    fs.writeFileSync(path.join(REC, "clip.webm"), "owner's recording");
+    fs.writeFileSync(path.join(REC, ".uploads", "u1", "raw.webm"), "in progress");
+    // A link elsewhere in the root that leads into the folder.
+    fs.symlinkSync(REC, path.join(OWNER, "rec-link"));
+  });
+
+  const get = (rel: string) => one.GET(new NextRequest(url(`/setup-api/files/${rel}`)), ctx(rel.split("/")));
+  const del = (rel: string) => one.DELETE(new NextRequest(url(`/setup-api/files/${rel}`), { method: "DELETE" }), ctx(rel.split("/")));
+
+  it("are the owner's to read, list and find", async () => {
+    who.current = { username: "owner", isOwner: true };
+    const res = await get("Recordings/clip.webm");
+    expect(res.status).toBe(200);
+    expect(await res.text()).toBe("owner's recording");
+    expect(await names(await listing(""))).toContain("Recordings");
+    expect(await names(await listing("Recordings", "&hidden=1"))).toEqual([".uploads", "clip.webm"]);
+  });
+
+  it.each([
+    ["the agent's bearer", null, true],
+    ["a non-owner on a home box", { username: "ivan", isOwner: false }, false],
+  ])("are not served to %s: no read, list, search, upload, move or delete", async (_label, person, orgMode) => {
+    who.current = person;
+    org.mode = orgMode;
+    for (const rel of ["Recordings/clip.webm", "Recordings/.uploads/u1/raw.webm", "rec-link/clip.webm", "Recordings"]) {
+      expect((await get(rel)).status, rel).toBe(400);
+    }
+    for (const dir of ["Recordings", "Recordings/.uploads/u1", "rec-link"]) {
+      expect((await listing(dir, "&hidden=1")).status, dir).toBe(400);
+    }
+    const top = await names(await listing("", "&hidden=1"));
+    expect(top).toEqual(expect.arrayContaining(["clawbox", "backups"]));
+    expect(top).not.toContain("Recordings");
+    expect(top).not.toContain("rec-link");
+    const found = await listing("", "&search=clip&hidden=1");
+    expect(found.status).toBe(200);
+    expect((await found.json()).files).toEqual([]);
+    expect((await multipart("Recordings", "planted.webm", "x")).status).toBe(400);
+    expect((await post(new NextRequest(url("/setup-api/files?dir="), json({ action: "move", paths: ["Recordings/clip.webm"] })))).status).toBe(400);
+    // Nor a folder of theirs moved in to become it: refused alike whether or not it exists.
+    fs.mkdirSync(path.join(OWNER, "backups", "Recordings"), { recursive: true });
+    for (const conflict of ["fail", "skip", "rename"]) {
+      const moved = await post(new NextRequest(url("/setup-api/files?dir="), json({ action: "move", paths: ["backups/Recordings"], conflict })));
+      expect(moved.status, conflict).toBe(400);
+    }
+    expect(fs.existsSync(path.join(OWNER, "backups", "Recordings"))).toBe(true);
+    for (const rel of ["Recordings/clip.webm", "Recordings/.uploads/u1", "Recordings", "rec-link/clip.webm"]) {
+      expect((await del(rel)).status, rel).toBe(400);
+    }
+    expect(fs.readFileSync(path.join(REC, "clip.webm"), "utf8")).toBe("owner's recording");
+    expect(fs.existsSync(path.join(REC, ".uploads", "u1", "raw.webm"))).toBe(true);
+    expect(fs.existsSync(path.join(REC, "planted.webm"))).toBe(false);
+    expect(fs.existsSync(path.join(OWNER, "clip.webm"))).toBe(false);
+    // The rest of the owner's home is served to them as before.
+    expect((await get("backups/box.tar")).status).toBe(200);
+  });
+});

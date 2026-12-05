@@ -157,11 +157,30 @@ function runStep(opts: {
 printf 'npm %s\\n' "$*" >> ${JSON.stringify(path.join(dir, "calls"))}
 prev=""
 for a in "$@"; do case "$prev" in --prefix) stage="$a" ;; esac; prev="$a"; done
+# A plugin's native package, installed by name into its project (TASK-3083).
+case " $* " in *" --no-save "*)
+  [ ! -f ${JSON.stringify(path.join(dir, "npm-native.rc"))} ] || exit "$(cat ${JSON.stringify(path.join(dir, "npm-native.rc"))})"
+  spec="\${*: -1}"
+  mkdir -p "$stage/node_modules/\${spec%@*}" && echo '{}' > "$stage/node_modules/\${spec%@*}/package.json"
+  exit 0 ;;
+esac
 mkdir -p "$stage/bin" "$stage/lib/node_modules/openclaw"
 cat > "$stage/lib/node_modules/openclaw/openclaw.mjs" <<'EOF'
 #!/usr/bin/env bash
+if [ "\${1:-}" = plugins ]; then
+  printf 'openclaw %s\\n' "$*" >> ${JSON.stringify(path.join(dir, "calls"))}
+  [ ! -f ${JSON.stringify(path.join(dir, "plugins.rc"))} ] || exit "$(cat ${JSON.stringify(path.join(dir, "plugins.rc"))})"
+  # An id the core does not know fails the whole call, as on a board.
+  for a in "$@"; do ! grep -qxF -- "$a" ${JSON.stringify(path.join(dir, "plugins-unknown"))} 2>/dev/null || { echo "Plugin not installed: $a"; exit 1; }; done
+  : > ${JSON.stringify(path.join(dir, "plugins-disabled"))}
+  exit 0
+fi
 if [ "\${1:-}" = doctor ]; then
   ${doctorBody(opts.doctor)}
+fi
+if [ "\${1:-}" = update ]; then
+  printf 'update %s policy=%s\\n' "$*" "\${OPENCLAW_SERVICE_REPAIR_POLICY:-unset}" >> ${JSON.stringify(path.join(dir, "calls"))}
+  exit 0
 fi
 echo "OpenClaw 2026.10.3 (new)"
 EOF
@@ -525,6 +544,65 @@ describe.skipIf(!hasPython3)("step_openclaw_install: a second doctor pass for a 
     expect(calls()).not.toContain("systemctl start clawbox-gateway.service");
   });
 
+  // TASK-3084: a renamed config key beside the configured codex plugin in 2026.11.12. The
+  // pass left codex's upgrade unfinished, told the caller to run `openclaw update repair`
+  // first, and died loading codex's Doctor source; doctor alone fails the same way again.
+  // The owner's timers broke doctor's own pre-repair copy, a warning it went on past.
+  const updateCalls = () => calls().filter((c) => c.startsWith("update "));
+  const PENDING_PASS = [
+    "Pre-repair recovery copy was unavailable: Original update capture failed; incomplete copy removed | Original update file changed before capture: /state/workspace/state/watch.json.",
+    '  - Refreshed stale configured plugin "codex" from @openclaw/codex@2026.11.12.',
+    '[state-migrations] Plugin "codex" data/settings upgrade is unfinished: The configured plugin package is missing or has not converged. Your existing data and settings have been kept. Run "openclaw update repair", then "openclaw doctor --fix" to retry the upgrade.',
+    "Doctor could not complete maintenance. Check the reported service state and resolve the failure.",
+    "Plugin codex Doctor source must be prepared before loading",
+    "",
+  ].join("\n");
+
+  it("runs openclaw update repair, then doctor once more, when the first pass asks for both", () => {
+    const r = run([{ out: PENDING_PASS, rc: 1 }, { out: COMPLETE_PASS, rc: 0 }]);
+    expect(r.status, r.stdout).toBe(0);
+    expect(calls().filter((c) => c.startsWith("doctor ") || c.startsWith("update "))).toEqual([
+      "doctor doctor --fix --non-interactive policy=external",
+      "update update repair --yes --json policy=external",
+      "doctor doctor --fix --non-interactive policy=external",
+    ]);
+    expect(verdicts()).toEqual(["verdict complete"]);
+    expect(r.stdout).toMatch(/^  Running openclaw update repair before doctor --fix again; \d+s into the step$/m);
+    expect(r.stdout).toMatch(/^  Running openclaw doctor --fix again \(pass 2 of 2\) after: a plugin data\/settings upgrade doctor left unfinished, after openclaw update repair; \d+s into the step$/m);
+  });
+
+  it("stops after a repair and a second pass that still fail, and leaves the gateway stopped", () => {
+    const r = run([{ out: PENDING_PASS, rc: 1 }, { out: PENDING_PASS, rc: 1 }]);
+    expect(r.status).toBe(1);
+    expect(doctorCalls()).toHaveLength(2);
+    expect(updateCalls()).toHaveLength(1);
+    expect(verdicts()).toEqual(["verdict incomplete"]);
+    expect(lastLine(r.stdout)).toBe(`${PREFIX} Doctor: Doctor could not complete maintenance`);
+    expect(calls()).not.toContain("systemctl start clawbox-gateway.service");
+  });
+
+  it("runs the repair when the pass prints the conflict line and the repair advice both", () => {
+    const r = run([{ out: `${PENDING_PASS}${CONFLICT_PASS}`, rc: 1 }, { out: COMPLETE_PASS, rc: 0 }]);
+    expect(r.status, r.stdout).toBe(0);
+    expect(updateCalls()).toHaveLength(1);
+    expect(doctorCalls()).toHaveLength(2);
+    expect(r.stdout).toContain(`  Running openclaw doctor --fix again (pass 2 of 2) after: ${CONFLICT}; `);
+  });
+
+  it("runs no repair for the obligation conflict", () => {
+    const r = run([{ out: CONFLICT_PASS, rc: 1 }, { out: COMPLETE_PASS, rc: 0 }]);
+    expect(r.status, r.stdout).toBe(0);
+    expect(doctorCalls()).toHaveLength(2);
+    expect(updateCalls()).toEqual([]);
+  });
+
+  it("runs neither a repair nor another pass over a blocker phrase", () => {
+    const r = run([{ out: `startup migrations did not complete\n${PENDING_PASS}`, rc: 1 }, { out: COMPLETE_PASS, rc: 0 }]);
+    expect(r.status).toBe(1);
+    expect(doctorCalls()).toHaveLength(1);
+    expect(updateCalls()).toEqual([]);
+  });
+
   // A rerun cannot cure these (docs/cli/doctor/running.md), so they get one pass, as before.
   const ONE_PASS: Array<[string, { out: string; rc: number }, string]> = [
     ["exit 2", { out: "Doctor could not resolve the database target.\n", rc: 2 }, "doctor exited 2"],
@@ -578,5 +656,161 @@ describe.skipIf(!hasPython3)("step_openclaw_install: a second doctor pass for a 
     const gatePhrases = /_oc_doctor_blockers='([^']+)'/.exec(shellFunction("step_openclaw_install"))?.[1];
     expect(verdictPhrases).toBeTruthy();
     expect(gatePhrases).toBe(verdictPhrases);
+  });
+});
+
+/**
+ * TASK-3083. An npm plugin project (~/.openclaw/npm/projects/<encoded-package>)
+ * whose lockfile lists this box's native platform package as optional while npm
+ * left it out of node_modules (npm/cli#4828) made doctor's state-migration
+ * detection fail with "Cannot find native binding"; every migration after it was
+ * refused, and the step ended with the gateway stopped. Before doctor the step
+ * now installs each such package by name at its locked version; when that cannot
+ * be done and doctor fails on the binding, the plugin is turned off the pinned
+ * core's way and doctor runs again; and a sentence that reaches the owner names
+ * the plugin.
+ */
+describe.skipIf(!hasPython3)("step_openclaw_install: a plugin project missing its native platform package", () => {
+  const NATIVES = path.join(REPO, "scripts", "openclaw-plugin-native-packages.py");
+  const ARCH = process.arch === "arm64" ? "arm64" : "x64";
+  const NATIVE = `@lancedb/lancedb-linux-${ARCH}-gnu`;
+  const PREFIX = "Error: OpenClaw migration did not complete; leaving the gateway stopped.";
+  const DETECT = "Failed detecting Memory LanceDB per-agent isolation: Error: Cannot find native binding. npm has a bug related to optional dependencies (https://github.com/npm/cli/issues/4828). Please try `npm i` again after removing both package-lock.json and node_modules directory.";
+  // Doctor's own lines on a board where the package was missing, cut down.
+  const NATIVE_FAIL = [
+    `\u001b[33m- ${DETECT}\u001b[39m`,
+    "Doctor: maintenance release",
+    "Doctor stopped because a state migration refused to continue. Resolve the reported migration failure before retrying. Later repairs were not run.",
+    `Failing check migration-detection (step-refused): ${DETECT}`,
+    'Failing check device-auth (blocked-by-prior-refusal): Migration step "device-auth" was not run because prior step "migration-detection" refused execution.',
+    "",
+  ].join("\n");
+  const COMPLETE = "Doctor: maintenance release\n└  Doctor complete.\n";
+  const NPM_FLAGS = "--no-save --omit=dev --omit=peer --legacy-peer-deps --ignore-scripts --no-audit --no-fund";
+
+  let projectDir: string;
+  beforeEach(() => {
+    projectDir = path.join(home, ".openclaw", "npm", "projects", "openclaw-memory-lancedb-6a4d78c41e");
+    const plugin = path.join(projectDir, "node_modules", "@openclaw", "memory-lancedb");
+    mkdirSync(plugin, { recursive: true });
+    writeFileSync(path.join(plugin, "openclaw.plugin.json"), JSON.stringify({ id: "memory-lancedb" }));
+    writeFileSync(path.join(projectDir, "package.json"), JSON.stringify({ dependencies: { "@openclaw/memory-lancedb": "2026.11.12" } }));
+    const platform = (extra: Record<string, unknown>) => ({ version: "0.41.0", optional: true, ...extra });
+    writeFileSync(path.join(projectDir, "package-lock.json"), JSON.stringify({
+      lockfileVersion: 3,
+      packages: {
+        "": { dependencies: { "@openclaw/memory-lancedb": "2026.11.12" } },
+        "node_modules/@openclaw/memory-lancedb": { version: "2026.11.12" },
+        [`node_modules/${NATIVE}`]: platform({ os: ["linux"], cpu: [ARCH], libc: ["glibc"] }),
+        [`node_modules/@lancedb/lancedb-linux-${ARCH}-musl`]: platform({ os: ["linux"], cpu: [ARCH], libc: ["musl"] }),
+        // An npm that records no libc: read by the name.
+        [`node_modules/@other/native-linux-${ARCH}-musl`]: platform({ os: ["linux"], cpu: [ARCH] }),
+        "node_modules/@lancedb/lancedb-darwin-arm64": platform({ os: ["darwin"], cpu: ["arm64"] }),
+        [`node_modules/@lancedb/lancedb-win32-${ARCH}-msvc`]: platform({ os: ["win32"], cpu: [ARCH] }),
+        [`node_modules/@lancedb/lancedb-linux-${ARCH === "x64" ? "arm64" : "x64"}-gnu`]: platform({ os: ["linux"], cpu: [ARCH === "x64" ? "arm64" : "x64"] }),
+        // Never installed in a managed project (--omit=dev), and not at the top.
+        [`node_modules/@esbuild/linux-${ARCH}`]: platform({ dev: true, os: ["linux"], cpu: [ARCH] }),
+        [`node_modules/@openclaw/memory-lancedb/node_modules/@nested/native-linux-${ARCH}-gnu`]: platform({ os: ["linux"], cpu: [ARCH] }),
+      },
+    }));
+  });
+
+  const doctorCalls = () => calls().filter((c) => c.startsWith("doctor "));
+  const nativeInstalls = () => calls().filter((c) => c.startsWith("npm ") && c.includes(" --no-save "));
+  const lastLine = (out: string) => out.trimEnd().split("\n").pop() ?? "";
+  // Doctor fails on the binding until the package is in node_modules or the plugin is turned off;
+  // afterOff is the one pass after the turn-off.
+  const run = (opts: { npm?: number; disable?: number; afterOff?: string } = {}) => {
+    if (existsSync(NATIVES)) writeFileSync(path.join(src, "scripts", "openclaw-plugin-native-packages.py"), readFileSync(NATIVES, "utf-8"));
+    if (opts.npm !== undefined) writeFileSync(path.join(dir, "npm-native.rc"), String(opts.npm));
+    if (opts.disable !== undefined) writeFileSync(path.join(dir, "plugins.rc"), String(opts.disable));
+    writeFileSync(path.join(dir, "doctor-native.out"), NATIVE_FAIL);
+    writeFileSync(path.join(dir, "doctor-ok.out"), COMPLETE);
+    if (opts.afterOff !== undefined) writeFileSync(path.join(dir, "doctor-after-off.out"), opts.afterOff);
+    const q = (name: string) => JSON.stringify(path.join(dir, name));
+    writeFileSync(path.join(dir, "doctor.sh"), `printf 'doctor %s policy=%s\\n' "$*" "\${OPENCLAW_SERVICE_REPAIR_POLICY:-unset}" >> ${q("calls")}
+if [ -f ${q("plugins-disabled")} ] && [ -f ${q("doctor-after-off.out")} ]; then cat ${q("doctor-after-off.out")}; mv ${q("doctor-after-off.out")} ${q("doctor-after-off.used")}; exit 1; fi
+if [ -f ${JSON.stringify(path.join(projectDir, "node_modules", NATIVE, "package.json"))} ] || [ -f ${q("plugins-disabled")} ]; then cat ${q("doctor-ok.out")}; exit 0; fi
+cat ${q("doctor-native.out")}; exit 1
+`);
+    return runStep({ freeBytes: 1024 ** 4, doctor: "scripted", asDispatched: true });
+  };
+
+  it("installs the package its lockfile lists for this box at the locked version before doctor, and the migration completes", () => {
+    const r = run();
+    expect(r.status, r.stdout).toBe(0);
+    expect(nativeInstalls()).toEqual([`npm install --prefix ${projectDir} ${NPM_FLAGS} ${NATIVE}@0.41.0`]);
+    expect(existsSync(path.join(projectDir, "node_modules", NATIVE, "package.json"))).toBe(true);
+    expect(r.stdout).toContain(`  OpenClaw plugin memory-lancedb: its lockfile lists ${NATIVE}@0.41.0 for linux/${ARCH}/glibc, and npm left it out; installing it\n    installed\n`);
+    expect(doctorCalls()).toHaveLength(1);
+    expect(calls()).toContain("verdict complete");
+    expect(r.stdout).not.toMatch(/CLAWBOX-WARN|^Error:/m);
+  });
+
+  it("installs nothing and runs doctor once when the package is there", () => {
+    mkdirSync(path.join(projectDir, "node_modules", NATIVE), { recursive: true });
+    writeFileSync(path.join(projectDir, "node_modules", NATIVE, "package.json"), "{}");
+    const r = run();
+    expect(r.status, r.stdout).toBe(0);
+    expect(nativeInstalls()).toEqual([]);
+    expect(doctorCalls()).toHaveLength(1);
+    expect(r.stdout).not.toMatch(/native package|CLAWBOX-WARN/);
+  });
+
+  it("turns the plugin off the core's way when npm cannot install it, runs doctor again, and names it on a card", () => {
+    const r = run({ npm: 1 });
+    expect(r.status, r.stdout).toBe(0);
+    expect(calls()).toContain("openclaw plugins disable memory-lancedb");
+    expect(doctorCalls()).toHaveLength(2);
+    expect(calls().filter((c) => c.startsWith("verdict "))).toEqual(["verdict complete"]);
+    expect(r.stdout).toMatch(/^CLAWBOX-WARN\[openclaw-plugin-native-missing\]: OpenClaw plugin\(s\) memory-lancedb were turned off so OpenClaw could finish updating/m);
+  });
+
+  it("names the plugin on the Error line when doctor still fails on its native binding", () => {
+    const r = run({ npm: 1, disable: 1 });
+    expect(r.status).toBe(1);
+    expect(doctorCalls()).toHaveLength(1);
+    expect(lastLine(r.stdout)).toBe(`${PREFIX} Doctor: OpenClaw plugin(s) without their native package: memory-lancedb (Failed detecting Memory LanceDB per-agent isolation: Error: Cannot find native binding)`);
+    expect(calls()).not.toContain("systemctl start clawbox-gateway.service");
+  });
+
+  it("says the plugin was turned off when doctor still fails after it", () => {
+    const r = run({ npm: 1, afterOff: "Doctor could not complete maintenance. Check the reported service state and resolve the failure.\n" });
+    expect(r.status).toBe(1);
+    expect(doctorCalls()).toHaveLength(2);
+    expect(r.stdout).not.toContain("CLAWBOX-WARN");
+    expect(lastLine(r.stdout)).toBe(`${PREFIX} Doctor: Doctor could not complete maintenance; turned off for it: OpenClaw plugin(s) memory-lancedb`);
+  });
+
+  it("runs doctor once more when the pass after the turn-off ends on the obligation conflict", () => {
+    const conflict = "Plugin migration obligations changed during migration input publication";
+    const r = run({ npm: 1, afterOff: `Doctor: maintenance release\n${conflict}. expected=[codex], current=[codex], changed=[codex:command]. Retained inputs remain protected; run "openclaw doctor --fix" after the other repair finishes.\n` });
+    expect(r.status, r.stdout).toBe(0);
+    expect(doctorCalls()).toHaveLength(3);
+    expect(calls().filter((c) => c.startsWith("verdict "))).toEqual(["verdict complete"]);
+    expect(r.stdout).toMatch(new RegExp(`^  Running openclaw doctor --fix again \\(pass 3 of 3\\) after: ${conflict}; \\d+s into the step$`, "m"));
+    expect(r.stdout).toMatch(/^CLAWBOX-WARN\[openclaw-plugin-native-missing\]: OpenClaw plugin\(s\) memory-lancedb were turned off/m);
+  });
+
+  it("turns off the plugins the core knows when another id is unknown to it, and runs doctor again", () => {
+    // A project with no plugin manifest: the helper names it by its directory.
+    const ghost = path.join(home, ".openclaw", "npm", "projects", "openclaw-a-ghost-0001");
+    mkdirSync(path.join(ghost, "node_modules"), { recursive: true });
+    writeFileSync(path.join(ghost, "package.json"), JSON.stringify({ dependencies: { "a-ghost": "1.0.0" } }));
+    writeFileSync(path.join(ghost, "package-lock.json"), JSON.stringify({
+      lockfileVersion: 3,
+      packages: { [`node_modules/${NATIVE}`]: { version: "0.41.0", optional: true, os: ["linux"], cpu: [ARCH], libc: ["glibc"] } },
+    }));
+    writeFileSync(path.join(dir, "plugins-unknown"), "openclaw-a-ghost-0001\n");
+    const r = run({ npm: 1 });
+    expect(r.status, r.stdout).toBe(0);
+    expect(calls().filter((c) => c.startsWith("openclaw plugins "))).toEqual([
+      "openclaw plugins disable openclaw-a-ghost-0001",
+      "openclaw plugins disable memory-lancedb",
+    ]);
+    expect(r.stdout).toContain("  OpenClaw would not turn off plugin openclaw-a-ghost-0001\n");
+    expect(doctorCalls()).toHaveLength(2);
+    expect(calls().filter((c) => c.startsWith("verdict "))).toEqual(["verdict complete"]);
+    expect(r.stdout).toMatch(/^CLAWBOX-WARN\[openclaw-plugin-native-missing\]: OpenClaw plugin\(s\) memory-lancedb were turned off/m);
   });
 });

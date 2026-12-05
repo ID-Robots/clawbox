@@ -35,7 +35,8 @@ describe("the chat's View button on a coding run card", () => {
     // Whitespace-tolerant: a formatter re-wrapping the JSX is not a change.
     // A start only announced (no record yet) opens the app instead — the
     // branch before the run's own, which is still exactly this call.
-    expect(CHAT_POPUP).toMatch(/onOpen\s*=\s*\{(?:\s*run\.announced\s*\?\s*\(\s*\)\s*=>\s*openFromChat\(\s*\(\s*\)\s*=>\s*dispatchOpenApp\(\s*"coding"\s*\)\s*\)\s*:)?\s*\(\s*\)\s*=>\s*openFromChat\(\s*\(\s*\)\s*=>\s*dispatchOpenCodingRun\(\s*run\.id\s*\)\s*\)\s*\}/);
+    // Made once per run in the card's slot since TASK-3060 (stable handlers).
+    expect(CHAT_POPUP).toMatch(/openFromChat\(\s*announced\s*\?\s*\(\s*\)\s*=>\s*dispatchOpenApp\(\s*"coding"\s*\)\s*:\s*\(\s*\)\s*=>\s*dispatchOpenCodingRun\(\s*id\s*\)\s*\)/);
     // And no other chat-side caller sneaks the option back in.
     const calls = CHAT_POPUP.match(/dispatchOpenCodingRun\([^)]*\)/g) ?? [];
     expect(calls.length).toBeGreaterThan(0);

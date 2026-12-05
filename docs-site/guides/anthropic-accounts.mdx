@@ -11,8 +11,8 @@ limit resets. That includes a coding queue left running overnight, and the chat'
 scheduled tasks.
 
 Connect more than one Anthropic account and the box carries on. One account is
-**active** at a time. New coding runs, review passes and team workers start on it. Press
-**Use these accounts for the chat too** on the card and the chat, Telegram and your other
+**active** at a time. New coding runs, review passes and team workers start on it. On
+OpenClaw, press **Use these accounts for the chat too** on the card and the chat, Telegram and your other
 channels, its scheduled tasks and its check-ins run on the same accounts, with no sign-in
 of their own. When the active account hits its limit, everything on it moves to the next
 account together, and interrupted work continues where it was. A coding run already
@@ -64,8 +64,8 @@ tried last, after the accounts on this list.
 - **A model's own weekly limit moves only that model's work.** When an account has spent the
   week of one model but not its own week, coding runs on that model are passed to the next
   account, while the chat and runs on other models stay on it, and the active account does
-  not change. When the same model's week is spent on two accounts, the box waits for the
-  later of the two resets before it counts on that model again.
+  not change. When the same model's week is spent on two accounts, the box counts on that
+  model again at the earlier of the two resets.
 - **A refused sign-in moves everything too.** If Anthropic refuses an account (a 401,
   a revoked sign-in or key), the box first checks with Anthropic. If the sign-in really
   is dead, the account is marked **Needs re-authentication** and everything moves on. If
@@ -88,8 +88,8 @@ tried last, after the accounts on this list.
   Until then, a new coding run is refused with the reset time rather than started and cut
   off.
 - **Only a usage cap or a refused sign-in counts.** This covers the session (five-hour)
-  window, the weekly cap, an API key's rate limit, a prepaid key with no credit left and
-  Anthropic refusing the credential. Any other failure is a real failure and is not
+  window, the weekly cap, an API key's rate limit, a prepaid key with no credit left, a
+  subscription's monthly spend limit and Anthropic refusing the credential. Any other failure is a real failure and is not
   passed from account to account.
 - **A brief rate limit is not a cap.** When the chat has to leave an account on a
   rate limit, the box asks Anthropic whether that account's five-hour or weekly window is
@@ -106,8 +106,8 @@ length of a session window.
 
 <Steps>
   <Step title="Open the list">
-    Go to **Settings → Providers** and scroll to the **Anthropic accounts** card, at the
-    bottom of the page.
+    Go to **Settings → Providers** and press **Anthropic accounts** on the Anthropic row:
+    the card opens under it.
   </Step>
   <Step title="Connect a Claude account">
     Press **Connect an account**. Once you have one, the button reads **Connect another

@@ -109,3 +109,39 @@ describe("the link dialog", () => {
     }
   });
 });
+
+describe("a permanent link's address across restarts (TASK-2278)", () => {
+  const STABLE = "https://acme-box.clawbox.tech/l/0123456789abcdef?k=AbC123";
+  // The test i18n answers keys: what is pinned is which sentence is chosen.
+  const CHANGES = "publicLink.addressChanges";
+  const STAYS = "publicLink.addressStays";
+
+  function renderCreate(stableAddress: boolean | undefined) {
+    render(<PublicLinkDialog open appId="notes" appName="Notes" link={undefined} stableAddress={stableAddress} onCreate={async () => null} onSetPassword={async () => null} onClose={() => {}} />);
+    fireEvent.click(screen.getByTestId("public-link-mode-permanent"));
+    return screen.getByTestId("public-link-permanent-note").textContent;
+  }
+
+  it("tells the owner before creating whether a permanent link keeps its address", () => {
+    expect(renderCreate(undefined)).toBe("publicLink.permanentNote");
+    cleanup();
+    expect(renderCreate(true)).toBe("publicLink.permanentNoteStable");
+  });
+
+  it("says a stable address stays, in the dialog and in the menu, and the quick one still changes", () => {
+    const stable = live({ url: STABLE, stableAddress: true });
+    render(<PublicLinkDialog open appId="notes" appName="Notes" link={stable} onCreate={async () => null} onSetPassword={async () => null} onClose={() => {}} />);
+    expect((screen.getByTestId("public-link-url") as HTMLInputElement).value).toBe(STABLE);
+    expect(screen.getByTestId("public-link-address-note").textContent).toBe(STAYS);
+    cleanup();
+    renderMenu(stable);
+    expect(screen.getByTestId("ctx-public-link-address-note").textContent).toBe(STAYS);
+    cleanup();
+    renderMenu(live({}));
+    expect(screen.getByTestId("ctx-public-link-address-note").textContent).toBe(CHANGES);
+  });
+
+  it("hands on the stable address without the masked token on a password link", () => {
+    expect(shareableLinkUrl(live({ url: "https://acme-box.clawbox.tech/l/0123456789abcdef?k=••••••••", tokenMasked: true, passwordProtected: true, stableAddress: true }))).toBe("https://acme-box.clawbox.tech/l/0123456789abcdef");
+  });
+});

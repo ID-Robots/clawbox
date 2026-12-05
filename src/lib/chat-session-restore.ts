@@ -68,6 +68,20 @@ export const HISTORY_RETRY_DELAYS_MS: readonly number[] = [2_000, 4_000, 8_000, 
  */
 export const TRANSCRIPT_REFRESH_MS = 5_000;
 
+/**
+ * The re-read's ceiling (TASK-3060). A conversation nobody is adding to is
+ * asked about less and less often — every 5, 10, 20, then 30 s — and back at
+ * TRANSCRIPT_REFRESH_MS the moment it moves; the window coming back to the
+ * front still re-reads at once. Every five seconds for as long as the chat
+ * sat open was twelve reads a minute that found nothing new.
+ */
+export const TRANSCRIPT_REFRESH_MAX_MS = 30_000;
+
+/** The wait before the next re-read: the base when the transcript moved since the last one, else twice the last wait, up to the ceiling. */
+export function nextTranscriptRefreshMs(lastMs: number, moved: boolean): number {
+  return moved ? TRANSCRIPT_REFRESH_MS : Math.min(TRANSCRIPT_REFRESH_MAX_MS, Math.max(TRANSCRIPT_REFRESH_MS, lastMs) * 2);
+}
+
 /** Why a restore ended without the conversation. */
 export type RestoreFailureKind =
   /** The gateway kept saying "not yet" (rebuilding, restarting) past the deadline. */

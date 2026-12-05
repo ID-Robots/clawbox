@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync, 
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { execFileSync, spawnSync } from "node:child_process";
-import { HUNKS, PATCH_MARKER, SEQ_COLLISION, VERIFIED_VERSIONS, patchHunkSource, patchOpenClawRoot } from "../../../scripts/openclaw-transcript-seq-patch.mjs";
+import { HUNKS, HUNKS_BY_VERSION, PATCH_MARKER, SEQ_COLLISION, VERIFIED_VERSIONS, patchHunkSource, patchOpenClawRoot } from "../../../scripts/openclaw-transcript-seq-patch.mjs";
 
 // The CLI and installer cases start real node and bash processes; see
 // test-timeout-hygiene.test.ts for why the ceiling is declared per file.
@@ -29,8 +29,24 @@ const WORKER_CATCH_11_12 =
 const INPUT_COMMIT_11_12 =
   "const u={commandId:randomUUID(),phaseId:`${s}:${a.expectedSessionId}`,expectedState:a.expectedSessionState,lifecycle:{},turn:D};const d=await(s===`acceptInput`?O.acceptInput(u,r,{committed:e=>record(e.value.turn)}):O.adoptRun({...u,sessionId:a.expectedSessionId},r,{committed:e=>record(e.value)}));if(d.kind!==`committed`)throwSessionInputActorFailure(d,t);if(d.failure&&d.failure.origin!==`response`)throw Object.assign(new Error(d.failure.message),{name:d.failure.name});if(!i)throw new Error(`Input actor omitted its committed receipt`);return i.result})";
 
+/**
+ * openclaw@2026.12.2 (dist/session-actor.worker-Cvzb26g4.mjs and
+ * dist/session-accessor.sqlite-transcript-turn-BdxH7sB1.mjs), verbatim: the worker's
+ * reader and catch block are byte-identical to 2026.11.12's; the user-turn commit is the
+ * same code with the minifier's names moved. Upstream still has no fix of its own there.
+ */
+const INPUT_COMMIT_12_2 =
+  "const o={commandId:randomUUID(),phaseId:`${i}:${a.expectedSessionId}`,expectedState:a.expectedSessionState,lifecycle:{},turn:E};const s=await(i===`acceptInput`?D.acceptInput(o,n,{committed:e=>record(e.value.turn)}):D.adoptRun({...o,sessionId:a.expectedSessionId},n,{committed:e=>record(e.value)}));if(s.kind!==`committed`)throwSessionInputActorFailure(s,t);if(s.failure&&s.failure.origin!==`response`)throw Object.assign(new Error(s.failure.message),{name:s.failure.name});if(!r)throw new Error(`Input actor omitted its committed receipt`);return r.result})";
+
 const WORKER_FILE_11_12 = `import{x}from"./y.mjs";function createSessionActorWorker(){${WORKER_READER_11_12};…${WORKER_CATCH_11_12}close(){}}export{createSessionActorWorker};\n`;
 const INPUT_FILE_11_12 = `import{randomUUID}from"node:crypto";async function persist(){return e.run(async()=>{},async()=>{${INPUT_COMMIT_11_12}}\n`;
+const INPUT_FILE_12_2 = `import{randomUUID}from"node:crypto";async function persist(){return e.run(async()=>{},async()=>{${INPUT_COMMIT_12_2}}\n`;
+const INPUT_12_2 = HUNKS_BY_VERSION["2026.12.2"][1];
+
+/** Each version's minified names around the user-turn commit (see INPUT_COMMIT_*). */
+type InputNames = { start: string; receipt: string; phase: string; turn: string; actor: string; authority: string };
+const NAMES_11_12: InputNames = { start: "const u={commandId:randomUUID()", receipt: "i", phase: "s", turn: "D", actor: "O", authority: "r" };
+const NAMES_12_2: InputNames = { start: "const o={commandId:randomUUID()", receipt: "r", phase: "i", turn: "E", actor: "D", authority: "n" };
 
 const [WORKER, INPUT] = HUNKS;
 
@@ -70,9 +86,9 @@ function runWorkerCatch(source: string, opts: { error: Error; expected?: unknown
 type Outcome = { kind: string; error?: { name: string; message: string } };
 
 /** The user-turn commit, run as code against an actor that answers from a script. */
-async function runInputCommit(source: string, replies: Outcome[], phase = "adoptRun") {
-  const start = source.indexOf("const u={commandId:randomUUID()");
-  const end = source.indexOf("return i.result})") + "return i.result".length;
+async function runInputCommit(source: string, replies: Outcome[], phase = "adoptRun", names: InputNames = NAMES_11_12) {
+  const start = source.indexOf(names.start);
+  const end = source.indexOf(`return ${names.receipt}.result})`) + `return ${names.receipt}.result`.length;
   const body = source.slice(start, end);
   const issued: { method: string; command: Record<string, unknown> }[] = [];
   const answer = (method: string) => async (command: Record<string, unknown>, _r: unknown, hooks: { committed: (e: unknown) => void }) => {
@@ -83,11 +99,11 @@ async function runInputCommit(source: string, replies: Outcome[], phase = "adopt
   };
   let uuid = 0;
   const env = {
-    s: phase,
+    [names.phase]: phase,
     a: { expectedSessionId: "sess-1", expectedSessionState: { revision: 3 } },
-    D: { turn: "prepared" },
-    O: { adoptRun: answer("adoptRun"), acceptInput: answer("acceptInput") },
-    r: { authority: true },
+    [names.turn]: { turn: "prepared" },
+    [names.actor]: { adoptRun: answer("adoptRun"), acceptInput: answer("acceptInput") },
+    [names.authority]: { authority: true },
     t: undefined,
     randomUUID: () => `uuid-${++uuid}`,
     throwSessionInputActorFailure: (d: Outcome) => {
@@ -95,7 +111,7 @@ async function runInputCommit(source: string, replies: Outcome[], phase = "adopt
     },
   };
   const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor;
-  const fn = new AsyncFunction(...Object.keys(env), `"use strict";let i;const record=v=>{i=v};${body}`);
+  const fn = new AsyncFunction(...Object.keys(env), `"use strict";let ${names.receipt};const record=v=>{${names.receipt}=v};${body}`);
   try {
     return { result: await fn(...Object.values(env)), issued };
   } catch (error) {
@@ -199,6 +215,51 @@ describe("the user-turn commit edit", () => {
       expect(run.error).toBe(reply.error.message);
       expect(run.issued).toHaveLength(1);
     }
+  });
+});
+
+describe("the 2026.12.2 edits", () => {
+  it("use the 2026.11.12 worker edit unchanged", () => {
+    expect(HUNKS_BY_VERSION["2026.12.2"][0]).toBe(WORKER);
+  });
+
+  it("apply to the 2026.12.2 input actor exactly once, and a rerun leaves it as it is", () => {
+    const patched = patchHunkSource(INPUT_FILE_12_2, INPUT_12_2);
+    expect(patched.verdict).toBe("patch");
+    expect(patchHunkSource(patched.source, INPUT_12_2)).toEqual({ verdict: "patched", source: patched.source });
+    // Each version's shape is its own: neither edit matches the other version's code.
+    expect(patchHunkSource(INPUT_FILE_12_2, INPUT).verdict).toBe("absent");
+    expect(patchHunkSource(INPUT_FILE_11_12, INPUT_12_2).verdict).toBe("absent");
+  });
+
+  it("before: a collision refusal loses the message's turn", async () => {
+    const run = await runInputCommit(INPUT_FILE_12_2, [collisionRefusal(), { kind: "committed" }], "adoptRun", NAMES_12_2);
+    expect(run.error).toBe(SEQ_COLLISION);
+    expect(run.issued).toHaveLength(1);
+  });
+
+  it("after: the turn is issued once more, as a new command, and commits — for both phases", async () => {
+    const patched = patchHunkSource(INPUT_FILE_12_2, INPUT_12_2).source;
+    for (const phase of ["adoptRun", "acceptInput"]) {
+      const run = await runInputCommit(patched, [collisionRefusal(), { kind: "committed" }], phase, NAMES_12_2);
+      expect(run.result).toBe("turn-committed");
+      expect(run.issued.map((c) => c.method)).toEqual([phase, phase]);
+      const [first, second] = run.issued.map((c) => c.command);
+      expect(second.commandId).not.toBe(first.commandId);
+      expect({ ...second, commandId: undefined }).toEqual({ ...first, commandId: undefined });
+    }
+    const twice = await runInputCommit(patched, [collisionRefusal(), collisionRefusal(), { kind: "committed" }], "adoptRun", NAMES_12_2);
+    expect(twice.error).toBe(SEQ_COLLISION);
+    expect(twice.issued).toHaveLength(2);
+  });
+
+  it("patches a 2026.12.2 core's two files", () => {
+    const worker = "session-actor.worker-Cvzb26g4.mjs";
+    const input = "session-accessor.sqlite-transcript-turn-BdxH7sB1.mjs";
+    const root = openclawRoot("2026.12.2", { [worker]: WORKER_FILE_11_12, [input]: INPUT_FILE_12_2 });
+    expect(patchOpenClawRoot(root)).toEqual({ result: "patched", version: "2026.12.2", files: [`dist/${worker}`, `dist/${input}`] });
+    expect(read(root, input)).toBe(patchHunkSource(INPUT_FILE_12_2, INPUT_12_2).source);
+    expect(patchOpenClawRoot(root).result).toBe("already");
   });
 });
 

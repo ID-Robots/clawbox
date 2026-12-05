@@ -2824,8 +2824,9 @@ function ChromeDesktopInner() {
         });
       } else if (action.type === "coding_run") {
         // A run began (the run route says so, whoever asked): the chat's cards
-        // re-ask the box at once instead of waiting for their slow poll.
-        notifyCodingRunStarted();
+        // re-ask the box at once instead of waiting for their slow poll — on
+        // their quick start beat for a start, once for a refusal.
+        notifyCodingRunStarted({ phase: typeof action.phase === "string" ? action.phase : undefined, runId: typeof action.runId === "string" ? action.runId : undefined });
       } else if (action.type === "coding_team" && typeof action.teamId === "string") {
         // A team began or settled (the team route and coding-team.ts say so).
         // Settled: the same top-right FINISH CARD a run gets, with Open landing
@@ -2867,8 +2868,9 @@ function ChromeDesktopInner() {
         // A notice here can be the first this browser hears of a run — one
         // started from another device, or the server-side review pass that
         // follows a finish. Nudge the activity hook (idempotent: it only
-        // re-asks the runs route) so an open chat shows the run card too.
-        notifyCodingRunStarted();
+        // re-asks the runs route) so an open chat shows the run card too — and
+        // its card folds to its final line at once, not at the next poll.
+        notifyCodingRunStarted({ phase: "settled", runId });
       } else if (action.type === "notify") {
         // A notice may name where it takes the owner — the email-approval
         // toast opens Settings → Email. The destination is checked against the
@@ -4425,6 +4427,7 @@ function ChromeDesktopInner() {
           appId={publicLinkDialogApp}
           appName={installedMeta[publicLinkDialogApp]?.name ?? publicLinkDialogApp}
           link={publicAppLinks.links[publicLinkDialogApp]}
+          stableAddress={publicAppLinks.stableAddress}
           onCreate={publicAppLinks.create}
           onSetPassword={publicAppLinks.setPassword}
           onClose={() => setPublicLinkDialogApp(null)}
@@ -4531,7 +4534,7 @@ function ChromeDesktopInner() {
                 <>
                   <PublicLinkMenuItems
                     link={publicAppLinks.links[ctxMenu.appId!]}
-                    onCreate={() => setPublicLinkDialogApp(ctxMenu.appId!)}
+                    onCreate={() => { setPublicLinkDialogApp(ctxMenu.appId!); void publicAppLinks.refresh(); }}
                     onDisable={() => { void publicAppLinks.disable(ctxMenu.appId!); }}
                     onPassword={() => setPublicLinkDialogApp(ctxMenu.appId!)}
                   />
