@@ -45,6 +45,14 @@ const DEMO_HIGHLIGHTS = vi.hoisted(() =>
   })),
 );
 
+/** The desktop's language, as `useT` reports it; "en", as with no provider, unless a test sets it. */
+const desktop = vi.hoisted(() => ({ locale: "en" }));
+
+vi.mock("@/lib/i18n", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/i18n")>()),
+  useT: () => ({ locale: desktop.locale, localeResolved: true, setLocale: () => {}, t: (key: string) => key }),
+}));
+
 vi.mock("@/lib/whats-new", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/whats-new")>()),
   WHATS_NEW_HIGHLIGHTS: DEMO_HIGHLIGHTS,
@@ -731,6 +739,37 @@ describe("UpdateWhatsNewShowcase — the target release's clips", () => {
 
   afterEach(() => {
     vi.restoreAllMocks();
+    desktop.locale = "en";
+  });
+
+  it("marks release-note text as English and a highlight this build tells in the desktop's language", () => {
+    desktop.locale = "bg";
+    const showcase = mountNotes();
+    const chips = within(showcase).getAllByRole("tab");
+    expect(chips.map((chip) => chip.getAttribute("lang"))).toEqual(["en", "bg", "en", "en"]);
+    expect(within(showcase).getByRole("heading")).toHaveAttribute("lang", "en");
+    expect(within(showcase).getByText(NOTES[0].body)).toHaveAttribute("lang", "en");
+    pick(showcase, 1);
+    expect(within(showcase).getByRole("heading")).toHaveAttribute("lang", "bg");
+    expect(within(showcase).getByText(whatsNewEn[WHATS_NEW_HIGHLIGHTS[1].body])).toHaveAttribute("lang", "bg");
+  });
+
+  it("waits, unheld, for a clip still loading: a stalled one reaches its fallback, then the show goes on", () => {
+    const showcase = mountNotes();
+    advance(SHOWCASE_ADVANCE_MS);
+    expect(showcase).toHaveAttribute("data-index", "0");
+    expect(stage(showcase)).toHaveAttribute("data-view", "clip");
+    advance(SHOWCASE_MEDIA_TIMEOUT_MS - SHOWCASE_ADVANCE_MS);
+    expect(stage(showcase)).toHaveAttribute("data-view", "points");
+    advance(SHOWCASE_ADVANCE_MS);
+    expect(showcase).toHaveAttribute("data-index", "1");
+  });
+
+  it("moves on from a clip that showed its first frame as it does from a picture", () => {
+    const showcase = mountNotes();
+    fireEvent.loadedData(showcase.querySelector("video")!);
+    advance(SHOWCASE_ADVANCE_MS);
+    expect(showcase).toHaveAttribute("data-index", "1");
   });
 
   it("plays the active slide's clip, muted and looping, with its poster first — the only video on the page", () => {
@@ -827,20 +866,25 @@ describe("UpdateWhatsNewShowcase — the target release's clips", () => {
     expect(stage(showcase)).toHaveAttribute("data-view", "poster");
     expect(showcase.querySelector("video")).toBeNull();
     expect(stage(showcase).querySelector("img[data-showcase-poster]")).toHaveAttribute("src", NOTES[0].media!.poster);
-    // No poster: the video's first frame, not playing.
+    // No poster: the video's first frame, not playing, loaded in full so the frame can come.
     pick(showcase, 1);
     expect(stage(showcase)).toHaveAttribute("data-view", "frame");
     const video = showcase.querySelector("video")!;
     expect(video.autoplay).toBe(false);
-    expect(video).toHaveAttribute("preload", "metadata");
+    expect(video).toHaveAttribute("preload", "auto");
+    // Its metadata is not a frame: the watchdog still gives up on it.
     fireEvent.loadedMetadata(video);
-    advance(SHOWCASE_MEDIA_TIMEOUT_MS * 2);
-    expect(stage(showcase)).toHaveAttribute("data-view", "frame");
+    advance(SHOWCASE_MEDIA_TIMEOUT_MS);
+    expect(stage(showcase)).toHaveAttribute("data-view", "image");
     // A poster that fails gives way to the first frame.
     pick(showcase, 0);
     fireEvent.error(stage(showcase).querySelector("img[data-showcase-poster]")!);
     expect(stage(showcase)).toHaveAttribute("data-view", "frame");
     expect(showcase.querySelector("video")).toHaveAttribute("src", NOTES[0].media!.src);
+    // A frame that shows is kept.
+    fireEvent.loadedData(showcase.querySelector("video")!);
+    advance(SHOWCASE_MEDIA_TIMEOUT_MS * 2);
+    expect(stage(showcase)).toHaveAttribute("data-view", "frame");
     // An animated picture without a poster cannot be held still: its slide shows points.
     pick(showcase, 3);
     expect(stage(showcase)).toHaveAttribute("data-view", "points");

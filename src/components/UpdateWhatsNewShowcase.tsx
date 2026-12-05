@@ -16,6 +16,8 @@ export interface ShowcaseItem {
   image: string | null;
   /** The release's own clip for it (TASK-3164), played before the screenshot. */
   media?: ReleaseMedia | null;
+  /** The language of its text, where it is not the desktop's: `en` for release-note text. */
+  lang?: string;
 }
 
 /** How long one feature stays on screen before the next. */
@@ -787,10 +789,11 @@ export function bulletPoints(body: string, title = ""): string[] {
  * download (a Jetson decodes one clip at a time). A clip that fails, or shows
  * no first frame within {@link SHOWCASE_MEDIA_TIMEOUT_MS}, calls `onFailed`.
  */
-function Clip({ media, still, onFailed }: { media: ReleaseMedia; still: boolean; onFailed: () => void }) {
+function Clip({ media, still, onFailed, onShown }: { media: ReleaseMedia; still: boolean; onFailed: () => void; onShown: () => void }) {
   const video = useRef<HTMLVideoElement | null>(null);
   const fail = useRef(onFailed);
-  useLayoutEffect(() => { fail.current = onFailed; });
+  const showed = useRef(onShown);
+  useLayoutEffect(() => { fail.current = onFailed; showed.current = onShown; });
   const [ready, setReady] = useState(false);
   useEffect(() => {
     if (ready) return;
@@ -813,7 +816,10 @@ function Clip({ media, still, onFailed }: { media: ReleaseMedia; still: boolean;
       }
     };
   }, [media.src]);
-  const shown = () => setReady(true);
+  const shown = () => {
+    setReady(true);
+    showed.current();
+  };
   if (media.kind === "image") {
     // eslint-disable-next-line @next/next/no-img-element -- the release's own animated picture, from its one allowed host
     return <img src={media.src} alt="" width={1280} height={800} decoding="async" draggable={false} onLoad={shown} onError={() => fail.current()} data-showcase-clip="image" />;
@@ -827,17 +833,16 @@ function Clip({ media, still, onFailed }: { media: ReleaseMedia; still: boolean;
       loop
       playsInline
       autoPlay={!still}
-      preload="metadata"
+      preload={still ? "auto" : "metadata"}
       disablePictureInPicture
       onLoadedData={shown}
-      onLoadedMetadata={still ? shown : undefined}
       onError={() => fail.current()}
       data-showcase-clip={still ? "frame" : "video"}
     />
   );
 }
 
-function Stage({ item, view, feature, active, tr, reduced, onFailed }: { item: ShowcaseItem; view: StageView; feature: Feature; active: boolean; tr: Floor; reduced: boolean; onFailed: (src: string) => void }) {
+function Stage({ item, view, feature, active, tr, reduced, onFailed, onShown }: { item: ShowcaseItem; view: StageView; feature: Feature; active: boolean; tr: Floor; reduced: boolean; onFailed: (src: string) => void; onShown: (src: string) => void }) {
   const { Cam, Frame } = feature;
   const demo = view.kind === "image";
   // Waiting its turn, a clip's stage holds only its poster: no other slide's clip is fetched before it is on show.
@@ -883,7 +888,7 @@ function Stage({ item, view, feature, active, tr, reduced, onFailed }: { item: S
               />
             ) : active && (view.kind === "clip" || view.kind === "frame") && (
               // Keyed by the view: motion turned off mid-clip mounts a held frame, never a clip still playing.
-              <Clip key={view.kind} media={view.media} still={view.kind === "frame"} onFailed={() => onFailed(view.media.src)} />
+              <Clip key={view.kind} media={view.media} still={view.kind === "frame"} onFailed={() => onFailed(view.media.src)} onShown={() => onShown(view.media.src)} />
             )}
           </div>
         )}
@@ -931,6 +936,8 @@ export default function UpdateWhatsNewShowcase({
   const [held, setHeld] = useState(false);
   /** Clips, posters and screenshots that failed: never asked for again. */
   const [failed, setFailed] = useState<ReadonlySet<string>>(() => new Set());
+  /** Clips that showed their first frame. */
+  const [shownClips, setShownClips] = useState<ReadonlySet<string>>(() => new Set());
   const reduced = useMediaQuery(REDUCED_MOTION);
   const compactViewport = useMediaQuery(SHOWCASE_COMPACT_VIEWPORT);
   const [root, setRoot] = useState<HTMLDivElement | null>(null);
@@ -948,12 +955,19 @@ export default function UpdateWhatsNewShowcase({
   const views = items.map((entry) => stageView(entry, failed, reduced));
   /** The feature on show is told as points in its stage: its body is said there, and only read out here. */
   const pointed = views[current]?.kind === "points";
+  const activeView = views[current];
+  /**
+   * The clip on show has neither shown a frame nor failed yet: the show waits
+   * for it, so a stalled clip reaches its fallback (its watchdog is longer
+   * than a turn) instead of being cut off and fetched again every round.
+   */
+  const loading = (activeView?.kind === "clip" || activeView?.kind === "frame") && !shownClips.has(activeView.media.src);
 
   useEffect(() => {
-    if (count < 2 || paused) return;
+    if (count < 2 || paused || loading) return;
     const timer = setTimeout(() => setIndex((current + 1) % count), SHOWCASE_ADVANCE_MS);
     return () => clearTimeout(timer);
-  }, [current, count, paused]);
+  }, [current, count, paused, loading]);
 
   // The narrow chip row scrolls sideways: keep the chip that is on in sight.
   // The row only, never the page around it.
@@ -966,6 +980,7 @@ export default function UpdateWhatsNewShowcase({
   }, [current, narrow, reduced]);
 
   const markFailed = (src: string) => setFailed((prev) => (prev.has(src) ? prev : new Set(prev).add(src)));
+  const markShown = (src: string) => setShownClips((prev) => (prev.has(src) ? prev : new Set(prev).add(src)));
 
   const show = (next: number, focusChip: boolean) => {
     const target = (next + count) % count;
@@ -1075,7 +1090,7 @@ export default function UpdateWhatsNewShowcase({
             <p className="wns-count m-0 font-mono text-xs font-extrabold uppercase tracking-[0.2em] text-[#8d99ae]" data-testid="whats-new-showcase-count">
               <b className="text-[#e8edf5]">{pad(current + 1)}</b> / {pad(count)} · {tr("update.showcase.newIn", "New in {release}", { release })}
             </p>
-            <Heading className={`wns-title font-display font-bold leading-[1.12] tracking-[-0.01em] text-[#e8edf5] ${narrow ? "mb-2 mt-2.5 text-[24px]" : "mb-2.5 mt-3.5 min-h-[68px] text-[30px]"}`}>
+            <Heading lang={item.lang} className={`wns-title font-display font-bold leading-[1.12] tracking-[-0.01em] text-[#e8edf5] ${narrow ? "mb-2 mt-2.5 text-[24px]" : "mb-2.5 mt-3.5 min-h-[68px] text-[30px]"}`}>
               <span className="sr-only">{item.title}</span>
               {/* Narrow, the screenshot sits under the text: it is sized by the
                   longest title and body, so it stays put as the features turn. */}
@@ -1086,10 +1101,10 @@ export default function UpdateWhatsNewShowcase({
                 {items.map((entry, at) => (
                   <p key={at} aria-hidden="true" className="invisible col-start-1 row-start-1 m-0" data-showcase-reserve="">{entry.body}</p>
                 ))}
-                <p key={current} className={`wns-up col-start-1 row-start-1 m-0${pointed ? " sr-only" : ""}`}>{item.body}</p>
+                <p key={current} lang={item.lang} className={`wns-up col-start-1 row-start-1 m-0${pointed ? " sr-only" : ""}`}>{item.body}</p>
               </div>
             ) : (
-              <p key={current} className={`wns-body wns-up m-0 text-[13.5px] leading-normal text-[#b9c3d5]${pointed ? " sr-only" : ""}`}>{item.body}</p>
+              <p key={current} lang={item.lang} className={`wns-body wns-up m-0 text-[13.5px] leading-normal text-[#b9c3d5]${pointed ? " sr-only" : ""}`}>{item.body}</p>
             )}
           </div>
           <div className="wns-scene relative min-w-0">
@@ -1110,6 +1125,7 @@ export default function UpdateWhatsNewShowcase({
                   tr={tr}
                   reduced={reduced}
                   onFailed={markFailed}
+                  onShown={markShown}
                 />
               );
             })}
@@ -1139,6 +1155,7 @@ export default function UpdateWhatsNewShowcase({
                 ref={(element) => { tabs.current[at] = element; }}
                 type="button"
                 role="tab"
+                lang={entry.lang}
                 id={`${id}-tab-${at}`}
                 aria-selected={on}
                 aria-controls={`${id}-panel`}
