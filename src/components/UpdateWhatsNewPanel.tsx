@@ -236,7 +236,7 @@ function CardImage({ src, className }: { src: string; className: string }) {
  */
 function FeatureCards({ panel, compact, headingLevel }: { panel: Panel; compact: boolean; headingLevel: "h2" | "h3" }) {
   const tr = useFloor();
-  const { locale } = useT();
+  const { locale, t } = useT();
   const Heading = headingLevel;
   const CardHeading = headingLevel === "h2" ? "h3" : "h4";
   const bundled = panel.kind === "bundled" || isWhatsNewVersion(panel.version);
@@ -298,7 +298,7 @@ function FeatureCards({ panel, compact, headingLevel }: { panel: Panel; compact:
         // the demo over its screenshot) and its text in the owner's language.
         // Twice in the notes, it is that once and a plain item after.
         return known && all.findIndex((other) => other.title === item.title) === index
-          ? { key: known.title, title: tr(known.title, whatsNewEn[known.title]), body: tr(known.body, whatsNewEn[known.body]), image: known.fullImage, media: item.media, lang: locale }
+          ? { key: known.title, title: tr(known.title, whatsNewEn[known.title]), body: tr(known.body, whatsNewEn[known.body]), image: known.fullImage, media: item.media, lang: t(known.title) !== known.title ? locale : "en" }
           : { key: `${index}:${item.title}`, title: item.title, body: item.body, image: null, media: item.media, lang: "en" };
       })
     : [];

@@ -46,11 +46,11 @@ const DEMO_HIGHLIGHTS = vi.hoisted(() =>
 );
 
 /** The desktop's language, as `useT` reports it; "en", as with no provider, unless a test sets it. */
-const desktop = vi.hoisted(() => ({ locale: "en" }));
+const desktop = vi.hoisted(() => ({ locale: "en", translated: {} as Record<string, string> }));
 
 vi.mock("@/lib/i18n", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/i18n")>()),
-  useT: () => ({ locale: desktop.locale, localeResolved: true, setLocale: () => {}, t: (key: string) => key }),
+  useT: () => ({ locale: desktop.locale, localeResolved: true, setLocale: () => {}, t: (key: string) => desktop.translated[key] ?? key }),
 }));
 
 vi.mock("@/lib/whats-new", async (importOriginal) => ({
@@ -740,20 +740,35 @@ describe("UpdateWhatsNewShowcase — the target release's clips", () => {
   afterEach(() => {
     vi.restoreAllMocks();
     desktop.locale = "en";
+    desktop.translated = {};
   });
 
-  it("marks release-note text as English and a highlight this build tells in the desktop's language", () => {
+  it("marks release-note text as English, and a catalogue highlight too while its translation is not loaded", () => {
     desktop.locale = "bg";
     const showcase = mountNotes();
     const chips = within(showcase).getAllByRole("tab");
-    expect(chips.map((chip) => chip.getAttribute("lang"))).toEqual(["en", "bg", "en", "en"]);
+    expect(chips.map((chip) => chip.getAttribute("lang"))).toEqual(["en", "en", "en", "en"]);
     expect(within(showcase).getByRole("heading")).toHaveAttribute("lang", "en");
     expect(within(showcase).getByText(NOTES[0].body)).toHaveAttribute("lang", "en");
     expect(within(showcase).getByTestId("whats-new-showcase-live")).toHaveAttribute("lang", "en");
+    // The catalogue's English floor, shown for an untranslated key, is English.
+    pick(showcase, 1);
+    expect(within(showcase).getByRole("heading")).toHaveAttribute("lang", "en");
+    expect(within(showcase).getByTestId("whats-new-showcase-live")).toHaveAttribute("lang", "en");
+    expect(within(showcase).getByText(whatsNewEn[WHATS_NEW_HIGHLIGHTS[1].body])).toHaveAttribute("lang", "en");
+  });
+
+  it("marks a highlight this build's catalogue translated with the desktop's language", () => {
+    desktop.locale = "bg";
+    const { title, body } = WHATS_NEW_HIGHLIGHTS[1];
+    desktop.translated = { [title]: "Един браузър за вас", [body]: "Същият браузър за вас и агента." };
+    const showcase = mountNotes();
+    expect(within(showcase).getAllByRole("tab").map((chip) => chip.getAttribute("lang"))).toEqual(["en", "bg", "en", "en"]);
     pick(showcase, 1);
     expect(within(showcase).getByRole("heading")).toHaveAttribute("lang", "bg");
+    expect(within(showcase).getByRole("heading")).toHaveTextContent("Един браузър за вас");
     expect(within(showcase).getByTestId("whats-new-showcase-live")).toHaveAttribute("lang", "bg");
-    expect(within(showcase).getByText(whatsNewEn[WHATS_NEW_HIGHLIGHTS[1].body])).toHaveAttribute("lang", "bg");
+    expect(within(showcase).getByText("Същият браузър за вас и агента.")).toHaveAttribute("lang", "bg");
   });
 
   it("waits, unheld, for a clip still loading: a stalled one reaches its fallback, then the show goes on", () => {
