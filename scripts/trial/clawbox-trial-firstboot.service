@@ -1,0 +1,19 @@
+# ClawBox trial image (TASK-3117): a clone of the image gets its own machine id,
+# SSH host keys and ClawBox secrets before any ClawBox service starts. Installed
+# by scripts/trial/build-image.sh only (never by install.sh, never on a physical
+# box); runs at every boot and acts only on a machine it has not seen.
+[Unit]
+Description=ClawBox trial image: give a clone its own identity
+ConditionPathExists=/etc/clawbox/trial-image
+After=local-fs.target cloud-init-local.service systemd-machine-id-commit.service
+Before=ssh.service clawbox-setup.service clawbox-gateway.service clawbox-vault.service clawbox-tunnel.service clawbox-heartbeat.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/libexec/clawbox/trial/clone-firstboot.sh
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

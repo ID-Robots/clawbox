@@ -1,0 +1,147 @@
+#!/usr/bin/env bash
+# ClawBox trial image (TASK-3117): every clone of the image gets its own
+# identity before any ClawBox service starts.
+#
+# Installed root-owned by scripts/trial/build-image.sh as
+# /usr/local/libexec/clawbox/trial/clone-firstboot.sh and run by
+# clawbox-trial-firstboot.service at every boot of a trial image. It acts only
+# when this machine is not the one the per-machine secrets were made for: the
+# machine id and the cloud instance id are recorded after each regeneration,
+# and a clone differs in both (the image's /etc/machine-id is empty, and the
+# cloud gives every server its own instance id).
+#
+#   clone-firstboot.sh          at boot: regenerate when this is another machine
+#   clone-firstboot.sh --wipe   build-image.sh's snapshot cleanup: remove them
+#
+# Regenerated: /etc/machine-id (when the cloud says this is a new instance but
+# the id is still the recorded one), the SSH host keys (when missing or still
+# the recorded machine's), and ClawBox's own secrets, which their owners mint
+# again on the next start: the session secret, the MCP / local-AI / internal
+# tokens, the device id, the tunnel records, the gateway user relay's device
+# key, the OpenClaw gateway token (gateway-pre-start.sh mints a new one), the
+# OpenClaw CLI's device identity and the ClawBox Vault's key (the vault
+# initialises a new store on its next start).
+set -euo pipefail
+
+CLAWBOX_USER=clawbox
+CLAWBOX_HOME=/home/clawbox
+PROJECT_DIR="$CLAWBOX_HOME/clawbox"
+IDENTITY_FILE=/var/lib/clawbox/trial-clone-identity
+INSTANCE_ID_FILE=/var/lib/cloud/data/instance-id
+SSH_KEY_PUB=/etc/ssh/ssh_host_ed25519_key.pub
+
+log() { echo "[trial-firstboot] $*"; }
+
+# As the account that owns the tree: a root rm or rewrite under a directory
+# clawbox can write would follow any link put there.
+as_clawbox() { runuser -u "$CLAWBOX_USER" -- "$@"; }
+
+machine_id() { tr -d '[:space:]' < /etc/machine-id 2>/dev/null || true; }
+instance_id() { tr -d '[:space:]' < "$INSTANCE_ID_FILE" 2>/dev/null || true; }
+ssh_fingerprint() { ssh-keygen -lf "$SSH_KEY_PUB" 2>/dev/null | awk '{print $2}' || true; }
+
+wipe_clawbox_secrets() {
+  id -u "$CLAWBOX_USER" >/dev/null 2>&1 || return 0
+  local data="$PROJECT_DIR/data"
+  if [ -d "$data" ]; then
+    as_clawbox rm -f -- \
+      "$data/.session-secret" \
+      "$data/.mcp-token" \
+      "$data/.local-ai-token" \
+      "$data/internal-token.env" \
+      "$data/.gateway-user-relay-device.json" \
+      "$data/.chpasswd-input" \
+      "$data/cloudflared/device-id" \
+      "$data/cloudflared/tunnel.url" \
+      "$data/cloudflared/named-tunnel" \
+      "$data/cloudflared/named-refused" \
+      "$data/tunnel-url.txt" \
+      "$data/tunnel.pid" \
+      "$data/tunnel-state.json" \
+      "$data/clawai-connect-state.json" || true
+  fi
+  # The vault holds no owner data yet; its GnuPG key is per machine.
+  as_clawbox rm -rf -- "$CLAWBOX_HOME/.clawbox-vault" || true
+  # The OpenClaw CLI's device identity (its private key) and device tokens: the
+  # CLI talks to the gateway with the gateway token and makes a new identity
+  # when it next needs one (proved on OpenClaw 2026.12.2).
+  as_clawbox rm -f -- "$CLAWBOX_HOME/.openclaw/client/credentials.sqlite" \
+    "$CLAWBOX_HOME/.openclaw/client/credentials.sqlite-wal" \
+    "$CLAWBOX_HOME/.openclaw/client/credentials.sqlite-shm" || true
+  # The gateway token: gateway-pre-start.sh mints a strong one when it is
+  # absent. Out of OpenClaw's own copies of the file too (.bak*, .last-good),
+  # so no restore can bring the image's token back.
+  as_clawbox python3 - "$CLAWBOX_HOME/.openclaw" <<'PY' || log "WARN: the gateway token was not removed"
+import glob, json, os, sys, tempfile
+home = sys.argv[1]
+paths = [os.path.join(home, "openclaw.json")] + sorted(glob.glob(os.path.join(home, "openclaw.json.bak*"))) \
+    + [os.path.join(home, "openclaw.json.last-good")]
+for path in paths:
+    if os.path.islink(path) or not os.path.isfile(path):
+        continue
+    try:
+        with open(path) as f:
+            cfg = json.load(f)
+    except (OSError, ValueError):
+        continue
+    auth = (cfg.get("gateway") or {}).get("auth") if isinstance(cfg, dict) else None
+    if not isinstance(auth, dict) or "token" not in auth:
+        continue
+    del auth["token"]
+    mode = os.stat(path).st_mode & 0o777
+    fd, tmp = tempfile.mkstemp(dir=home, prefix=".openclaw.json.")
+    with os.fdopen(fd, "w") as f:
+        json.dump(cfg, f, indent=2)
+        f.write("\n")
+    os.chmod(tmp, mode)
+    os.replace(tmp, path)
+PY
+}
+
+if [ "${1:-}" = "--wipe" ]; then
+  wipe_clawbox_secrets
+  rm -f "$IDENTITY_FILE"
+  log "per-machine secrets removed for the snapshot"
+  exit 0
+fi
+
+mid=$(machine_id)
+iid=$(instance_id)
+recorded_mid="" recorded_iid="" recorded_ssh=""
+if [ -f "$IDENTITY_FILE" ]; then
+  read -r recorded_mid recorded_iid recorded_ssh < "$IDENTITY_FILE" || true
+fi
+if [ -n "$recorded_mid" ] && [ "$mid" = "$recorded_mid" ] && [ "${iid:-none}" = "$recorded_iid" ]; then
+  exit 0
+fi
+
+log "a new machine: giving it its own identity"
+# The image's /etc/machine-id is empty, so systemd gave this boot a new one. A
+# clone of an image that was booted again after its cleanup carries that boot's
+# id instead; the cloud's instance id is what tells the clone apart then.
+if [ -n "$mid" ] && [ "$mid" = "$recorded_mid" ] && [ -n "$iid" ] && [ "$iid" != "$recorded_iid" ]; then
+  if rm -f /etc/machine-id && systemd-machine-id-setup >/dev/null; then
+    mid=$(machine_id)
+    log "new machine id"
+  else
+    log "WARN: the machine id could not be replaced"
+  fi
+fi
+if [ -d /var/lib/dbus ]; then ln -sf /etc/machine-id /var/lib/dbus/machine-id || true; fi
+
+# cloud-init gives a new instance its own SSH host keys when it runs first; the
+# ones left are regenerated only when missing or still the recorded machine's.
+current_ssh=$(ssh_fingerprint)
+if [ -z "$current_ssh" ] || [ "$current_ssh" = "$recorded_ssh" ]; then
+  rm -f /etc/ssh/ssh_host_*
+  if ssh-keygen -A >/dev/null; then log "new SSH host keys"; else log "WARN: ssh-keygen -A failed"; fi
+  current_ssh=$(ssh_fingerprint)
+fi
+
+wipe_clawbox_secrets
+log "ClawBox secrets removed; their owners mint new ones on start"
+
+install -d -m 0755 "$(dirname "$IDENTITY_FILE")"
+printf '%s %s %s\n' "${mid:-none}" "${iid:-none}" "${current_ssh:-none}" > "$IDENTITY_FILE.tmp"
+chmod 0644 "$IDENTITY_FILE.tmp"
+mv -f "$IDENTITY_FILE.tmp" "$IDENTITY_FILE"
