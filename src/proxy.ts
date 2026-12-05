@@ -284,6 +284,8 @@ const PRE_AUTH_API_PATHS = new Set([
 const TRIAL_ENV_PATH = "/etc/clawbox/trial.env";
 const TRIAL_PUBLIC_PATHS = new Set([
   "/setup-api/trial/apply",
+  // The one-time sign-in link the portal sends the owner to after a claim.
+  "/trial-login",
 ]);
 
 function isTrialPublicPath(pathname: string): boolean {

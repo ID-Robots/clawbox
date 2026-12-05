@@ -90,6 +90,8 @@ export const nl: Record<string, string> = {
   "settings.security.errorInvalidChars": "Het wachtwoord bevat ongeldige tekens",
   "settings.security.verificationFailed": "Verificatie mislukt",
   "settings.security.updateSuccess": "Wachtwoord gewijzigd. Gebruik het nieuwe wachtwoord de volgende keer dat je inlogt of SSH gebruikt.",
+  "settings.security.trialPasswordHint": "Deze ClawBox heeft nog geen wachtwoord van jou. Kies er een om later opnieuw in te loggen; het is ook het wachtwoord voor SSH en sudo.",
+  "settings.security.trialPasswordPrompt": "Stel een wachtwoord in voor je ClawBox, zodat je later opnieuw kunt inloggen.",
   "settings.security.failed": "Mislukt",
 
   // === Saved Wi-Fi password editor ===

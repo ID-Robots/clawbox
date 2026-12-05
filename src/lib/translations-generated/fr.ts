@@ -4333,6 +4333,8 @@ const table: Record<string, string> = {
   "settings.security.showConfirmPassword": "Afficher la confirmation du mot de passe",
   "settings.security.showCurrentPassword": "Afficher le mot de passe actuel",
   "settings.security.showNewPassword": "Afficher le nouveau mot de passe",
+  "settings.security.trialPasswordHint": "Cette ClawBox n'a pas encore de mot de passe à vous. Choisissez-en un pour vous reconnecter plus tard ; c'est aussi le mot de passe pour SSH et sudo.",
+  "settings.security.trialPasswordPrompt": "Définissez un mot de passe pour votre ClawBox afin de pouvoir vous reconnecter plus tard.",
   "settings.security.updatePassword": "Modifier le mot de passe",
   "settings.security.updateSuccess": "Mot de passe modifié. Utilisez le nouveau mot de passe à votre prochaine connexion ou en SSH.",
   "settings.security.verificationFailed": "Échec de la vérification",

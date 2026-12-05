@@ -220,3 +220,76 @@ export async function applyTrialClaim(claim: TrialClaim, now = Date.now()): Prom
     return { ok: true, already: false, record };
   });
 }
+/**
+ * Spend the one-time login token: true exactly once, for the token whose
+ * SHA-256 the claim stored, before its expiry, on a trial box. The digests are
+ * compared in constant time.
+ */
+export async function consumeTrialLoginToken(token: string, now = Date.now()): Promise<boolean> {
+  if (typeof token !== "string" || !TRIAL_LOGIN_TOKEN_RE.test(token)) return false;
+  if (!(await isTrialBox())) return false;
+  return withTrialLock(async () => {
+    const record = await readTrialRecord();
+    if (!record) return false;
+    if (await get(TRIAL_LOGIN_USED_KEY)) return false;
+    const expires = Date.parse(record.loginTokenExpiresAt);
+    if (!Number.isFinite(expires) || now >= expires) return false;
+    const want = Buffer.from(record.loginTokenSha256, "hex");
+    const got = crypto.createHash("sha256").update(token, "utf-8").digest();
+    if (want.length !== got.length || !crypto.timingSafeEqual(want, got)) return false;
+    await set(TRIAL_LOGIN_USED_KEY, new Date(now).toISOString());
+    return true;
+  });
+}
+
+/**
+ * The owner signed in by the trial link and has not chosen a password of their
+ * own yet. Their first one ends it by itself: the credentials route records
+ * `password_configured_at` on every set, and one after the claim is theirs.
+ */
+export async function trialPasswordPending(): Promise<boolean> {
+  if (!(await isTrialBox())) return false;
+  if ((await get(TRIAL_PASSWORD_PENDING_KEY)) !== true) return false;
+  const record = await readTrialRecord();
+  const claimedAt = record ? Date.parse(record.claimedAt) : NaN;
+  const setAt = Date.parse(String((await get("password_configured_at")) ?? ""));
+  return !(Number.isFinite(claimedAt) && Number.isFinite(setAt) && setAt >= claimedAt);
+}
+
+/** Where the box tells the portal how far the owner's journey got. */
+export const TRIAL_JOURNEY_PATH = "/api/trial/journey";
+const JOURNEY_TIMEOUT_MS = 5_000;
+
+export type TrialJourneyResult = "sent" | "already" | "failed" | "not_trial";
+
+/**
+ * The owner's desktop is on screen: tell the portal once, best effort. The
+ * journey id is the event's only credential; nothing else of the box goes.
+ * Marked before it is sent, so two tabs send it once; a send that failed is
+ * unmarked, so a later render tries again.
+ */
+export async function recordTrialDesktopEvent(fetchImpl: typeof fetch = fetch, now = Date.now()): Promise<TrialJourneyResult> {
+  if (!(await isTrialBox())) return "not_trial";
+  const record = await withTrialLock(async () => {
+    const r = await readTrialRecord();
+    if (!r || await get(TRIAL_DESKTOP_EVENT_KEY)) return null;
+    await set(TRIAL_DESKTOP_EVENT_KEY, new Date(now).toISOString());
+    return r;
+  });
+  if (!record) return (await readTrialRecord()) ? "already" : "not_trial";
+  try {
+    const res = await fetchImpl(`${record.portalUrl}${TRIAL_JOURNEY_PATH}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ journeyId: record.journeyId, event: "desktop", at: new Date(now).toISOString() }),
+      redirect: "manual",
+      signal: AbortSignal.timeout(JOURNEY_TIMEOUT_MS),
+    });
+    if (res.ok) return "sent";
+    console.warn(`[trial] the portal did not take the desktop event: HTTP ${res.status}`);
+  } catch (err) {
+    console.warn("[trial] the desktop event was not sent:", err instanceof Error ? err.name : "error");
+  }
+  await setMany({ [TRIAL_DESKTOP_EVENT_KEY]: undefined });
+  return "failed";
+}

@@ -29,6 +29,7 @@ import {
   TRIAL_RECORD_KEY,
   applyTrialClaim,
   isTrialBox,
+  trialPasswordPending,
   parseTrialClaim,
   readTrialClaimFile,
   sha256Hex,
@@ -63,6 +64,25 @@ describe("isTrialBox", () => {
     stat.mockRejectedValueOnce(Object.assign(new Error("no"), { code: "ENOENT" }));
     await expect(isTrialBox()).resolves.toBe(false);
     expect(read).not.toHaveBeenCalled();
+  });
+});
+
+describe("trialPasswordPending", () => {
+  it("lasts from the claim until the owner's first password of their own", async () => {
+    const stat = vi.spyOn(fsp, "stat").mockResolvedValue({} as fs.Stats);
+    store.set(TRIAL_RECORD_KEY, { claimId: "c", journeyId: "j", claimedAt: new Date(NOW).toISOString(), loginTokenSha256: "0".repeat(64), loginTokenExpiresAt: new Date(NOW + 1).toISOString(), portalUrl: "https://p.example" });
+    store.set(TRIAL_PASSWORD_PENDING_KEY, true);
+    // The image's random password was recorded before the claim.
+    store.set("password_configured_at", new Date(NOW - 86_400_000).toISOString());
+    await expect(trialPasswordPending()).resolves.toBe(true);
+    store.set("password_configured_at", new Date(NOW + 60_000).toISOString());
+    await expect(trialPasswordPending()).resolves.toBe(false);
+    store.delete("password_configured_at");
+    store.delete(TRIAL_PASSWORD_PENDING_KEY);
+    await expect(trialPasswordPending()).resolves.toBe(false);
+    store.set(TRIAL_PASSWORD_PENDING_KEY, true);
+    stat.mockRejectedValue(Object.assign(new Error("ENOENT"), { code: "ENOENT" }));
+    await expect(trialPasswordPending()).resolves.toBe(false);
   });
 });
 

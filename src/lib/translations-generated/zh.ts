@@ -4333,6 +4333,8 @@ const table: Record<string, string> = {
   "settings.security.showConfirmPassword": "显示确认密码",
   "settings.security.showCurrentPassword": "显示当前密码",
   "settings.security.showNewPassword": "显示新密码",
+  "settings.security.trialPasswordHint": "这台 ClawBox 还没有你设置的密码。请设置一个，以便日后再次登录；它也是 SSH 和 sudo 的密码。",
+  "settings.security.trialPasswordPrompt": "为你的 ClawBox 设置密码，以便日后再次登录。",
   "settings.security.updatePassword": "更新密码",
   "settings.security.updateSuccess": "密码已更新。下次登录或使用 SSH 时请使用新密码。",
   "settings.security.verificationFailed": "验证失败",

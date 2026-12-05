@@ -1,5 +1,6 @@
 /**
- * A trial VM's doors in the request proxy (TASK-3117): public only on a box
+ * A trial VM's two doors in the request proxy (TASK-3117) — the pool agent's
+ * hand-over and the one-time sign-in link: public only on a box
  * with /etc/clawbox/trial.env; on every other box they answer exactly as an
  * unknown path of the same kind does.
  */
@@ -56,9 +57,22 @@ describe("proxy: the trial doors", () => {
     expect(await shape("/setup-api/trial/apply", "POST")).toEqual(unknown);
   });
 
-  it("opens the hand-over, and nothing beside it, on a trial box", async () => {
+  it("sends /trial-login to /login like any unknown page on a box without trial.env", async () => {
+    const unknown = await shape("/trial-unknown?t=abc");
+    const login = await shape("/trial-login?t=abc");
+    expect(login.status).toBe(unknown.status);
+    expect(login.next).toBeNull();
+    expect(new URL(login.location!, "http://localhost").pathname).toBe("/login");
+    expect(new URL(unknown.location!, "http://localhost").pathname).toBe("/login");
+  });
+
+  it("opens the two doors, and nothing beside them, on a trial box", async () => {
     trialOn = true;
     expect((await shape("/setup-api/trial/apply", "POST")).next).toBe("1");
+    expect((await shape("/trial-login?t=abc")).next).toBe("1");
     expect((await shape("/setup-api/trial/unknown", "POST")).status).toBe(401);
+    expect((await shape("/setup-api/trial")).status).toBe(401);
+    expect((await shape("/setup-api/trial/journey", "POST")).status).toBe(401);
+    expect((await shape("/trial-unknown")).next).toBeNull();
   });
 });

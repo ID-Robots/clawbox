@@ -101,6 +101,8 @@ export const zh: Record<string, string> = {
   "settings.security.errorInvalidChars": "密码包含无效字符",
   "settings.security.verificationFailed": "验证失败",
   "settings.security.updateSuccess": "密码已更新。下次登录或使用 SSH 时请使用新密码。",
+  "settings.security.trialPasswordHint": "这台 ClawBox 还没有你设置的密码。请设置一个，以便日后再次登录；它也是 SSH 和 sudo 的密码。",
+  "settings.security.trialPasswordPrompt": "为你的 ClawBox 设置密码，以便日后再次登录。",
   "settings.security.failed": "失败",
 
   // === Saved Wi-Fi password editor ===
