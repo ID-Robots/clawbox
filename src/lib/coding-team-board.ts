@@ -1547,6 +1547,67 @@ function mayBeCut(action: string): boolean {
 }
 
 /**
+ * A shell command as the shell splits it: its parts (between `|`, `||`, `&`,
+ * `&&`, `;` and newlines), each a list of words with their quotes and
+ * backslashes taken off — `cd "src/app/[locale]"` and `cd src/app/\[locale\]`
+ * are `cd` and `src/app/[locale]`, and the `|` of `grep -E "a|b"` is part of
+ * the pattern, not a pipe. Null when this cannot vouch for it: a redirection
+ * into a file (`>` outside quotes), a quote that never closes, and what it
+ * does not model — a comment, a `$'…'` or `$"…"` quote, a line continuation.
+ * Substitutions are the caller's to refuse, quoted or not.
+ */
+function shellParts(command: string): string[][] | null {
+  const parts: string[][] = [];
+  let words: string[] = [];
+  let word = "";
+  let inWord = false;
+  const endWord = () => {
+    if (inWord) words.push(word);
+    word = "";
+    inWord = false;
+  };
+  const endPart = () => {
+    endWord();
+    if (words.length) parts.push(words);
+    words = [];
+  };
+  if (command.includes("\\\n")) return null;
+  for (let i = 0; i < command.length; i++) {
+    const c = command[i];
+    if (c === "'") {
+      const close = command.indexOf("'", i + 1);
+      if (close < 0) return null;
+      word += command.slice(i + 1, close);
+      inWord = true;
+      i = close;
+    } else if (c === '"') {
+      inWord = true;
+      for (i++; ; i++) {
+        if (i >= command.length) return null;
+        const d = command[i];
+        if (d === '"') break;
+        if (d === "\\" && i + 1 < command.length && '"\\$`'.includes(command[i + 1])) word += command[++i];
+        else word += d;
+      }
+    } else if (c === "\\") {
+      if (i + 1 < command.length) word += command[++i];
+      inWord = true;
+    } else if (c === ">" || (c === "#" && !inWord) || (c === "$" && (command[i + 1] === "'" || command[i + 1] === '"'))) {
+      return null;
+    } else if (c === "|" || c === "&" || c === ";" || c === "\n") {
+      endPart();
+    } else if (/\s/.test(c)) {
+      endWord();
+    } else {
+      word += c;
+      inWord = true;
+    }
+  }
+  endPart();
+  return parts;
+}
+
+/**
  * True when a refused action, as the runner describes it (`Read: <path>`,
  * `Bash: <command>` — `CodingDenial.fullText` where the record keeps it, else
  * its `text`), only LOOKED: a read-only tool, or a shell command whose every
@@ -1563,11 +1624,11 @@ export function readOnlyDenial(action: string): boolean {
   if (tool !== "Bash" || mayBeCut(action)) return false;
   // Output thrown away, or folded into the other stream, writes nothing.
   const command = action.slice(colon + 2).replace(/(?:(?:&>>?|\d?>>?)\s*\/dev\/null|\d?>&\d)(?=[\s;|&]|$)/g, " ");
-  // Any other redirection writes a file; a substitution runs a command not seen here.
-  if (/[>`]|\$\(|<\(/.test(command)) return false;
-  const parts = command.split(/\|\|?|&&?|;|\n/).map((p) => p.trim()).filter(Boolean);
-  return parts.length > 0 && parts.every((part) => {
-    const words = part.split(/\s+/);
+  // A substitution runs a command not seen here — inside quotes too: a quoted
+  // one may be stored and expanded later.
+  if (/`|\$\(|<\(/.test(command)) return false;
+  const parts = shellParts(command);
+  return parts !== null && parts.length > 0 && parts.every((words) => {
     // `M="$CLAWBOX_RUN_ARTIFACTS_DIR/x"` alone names a place for the parts after
     // it and runs nothing. In front of a command (`FOO=1 ls`) it is that
     // command's environment, and below that is not a read-only command.
