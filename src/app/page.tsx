@@ -892,12 +892,21 @@ function ChromeDesktopInner() {
   // A trial VM's first desktop after its sign-in link (TASK-3117): the portal
   // hears "desktop" once, and an owner with no password of their own yet is
   // asked for one. Nothing at all in a browser the trial link never signed in.
+  // Waits for the desktop to be drawn: ToastHost mounts with it, and a toast
+  // dispatched before that is lost (and the prompt is spent for the session).
   const trialTrRef = useRef(tr);
   useEffect(() => { trialTrRef.current = tr; }, [tr]);
+  const trialFirstRenderDone = useRef(false);
+  const desktopMountedRef = useRef(true);
   useEffect(() => {
-    let live = true;
+    desktopMountedRef.current = true;
+    return () => { desktopMountedRef.current = false; };
+  }, []);
+  useEffect(() => {
+    if (trialFirstRenderDone.current || !setupChecked || setupRequired) return;
+    trialFirstRenderDone.current = true;
     void trialDesktopFirstRender().then((prompt) => {
-      if (!live || !prompt || !claimTrialPasswordPrompt()) return;
+      if (!desktopMountedRef.current || !prompt || !claimTrialPasswordPrompt()) return;
       window.dispatchEvent(new CustomEvent(TOAST_EVENT, {
         detail: {
           message: trialTrRef.current("settings.security.trialPasswordPrompt", "Set a password for your ClawBox so you can sign in again later."),
@@ -905,8 +914,7 @@ function ChromeDesktopInner() {
         },
       }));
     });
-    return () => { live = false; };
-  }, []);
+  }, [setupChecked, setupRequired]);
 
   // Check if setup is complete. The desktop boots either way; incomplete
   // setups get the wizard opened as a window after the UI loads.
