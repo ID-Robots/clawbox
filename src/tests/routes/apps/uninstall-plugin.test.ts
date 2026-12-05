@@ -1,0 +1,107 @@
+import { describe, expect, it, vi, beforeEach } from "vitest";
+
+// TASK-3160: a Store plugin is removed the OpenClaw way, by the package
+// apps/install recorded in its installed meta.
+
+// Only execFile is replaced: other modules the route loads use the rest.
+vi.mock("child_process", async (importOriginal) => ({ ...(await importOriginal<typeof import("child_process")>()), execFile: vi.fn() }));
+
+vi.mock("fs/promises", () => ({
+  default: {
+    rm: vi.fn().mockRejectedValue(Object.assign(new Error("ENOENT"), { code: "ENOENT" })),
+    readFile: vi.fn().mockRejectedValue(Object.assign(new Error("ENOENT"), { code: "ENOENT" })),
+  },
+}));
+
+vi.mock("@/lib/openclaw-config", () => ({
+  openclawSkillRoot: vi.fn().mockReturnValue("/home/clawbox/.openclaw/workspace/skills"),
+  findOpenclawBin: vi.fn(() => "/usr/local/bin/openclaw"),
+  clearSkillEntry: vi.fn().mockResolvedValue(false),
+  OpenclawConfigUnreadableError: class OpenclawConfigUnreadableError extends Error {
+    readonly code = "config_unreadable";
+  },
+}));
+
+vi.mock("@/lib/openclaw-skill-info", () => ({ refreshSkillsCache: vi.fn() }));
+vi.mock("@/lib/kv-store", () => ({ kvDelete: vi.fn() }));
+
+vi.mock("@/lib/config-store", () => ({
+  DATA_DIR: `/tmp/test-data-${process.pid}`,
+  getAll: vi.fn().mockResolvedValue({}),
+  setMany: vi.fn().mockResolvedValue(undefined),
+}));
+
+const PLUGIN_META = { name: "WhatsApp", color: "#000", iconUrl: "x", kind: "plugin", ref: "@openclaw/whatsapp" };
+
+describe("/setup-api/apps/uninstall — a Store plugin", () => {
+  let POST: (req: Request) => Promise<Response>;
+  // What the CLI was run with, and how it answers: a failure is an Error.
+  let exec: ReturnType<typeof vi.fn<(bin: string, args: string[], opts: unknown) => Promise<string>>>;
+
+  beforeEach(async () => {
+    vi.resetModules();
+    vi.clearAllMocks();
+    exec = vi.fn<(bin: string, args: string[], opts: unknown) => Promise<string>>().mockResolvedValue("Uninstalled plugin");
+    const { execFile } = await import("child_process");
+    vi.mocked(execFile).mockImplementation(((bin: string, args: string[], opts: unknown, cb: (err: Error | null, stdout?: string, stderr?: string) => void) => {
+      exec(bin, args, opts).then((out) => cb(null, out, ""), (err: Error) => cb(err));
+    }) as never);
+    const { openclawSkillRoot, findOpenclawBin, clearSkillEntry } = await import("@/lib/openclaw-config");
+    vi.mocked(openclawSkillRoot).mockReturnValue("/home/clawbox/.openclaw/workspace/skills");
+    vi.mocked(clearSkillEntry).mockResolvedValue(false);
+    vi.mocked(findOpenclawBin).mockReturnValue("/usr/local/bin/openclaw");
+    const fsMod = await import("fs/promises");
+    vi.mocked(fsMod.default.rm).mockRejectedValue(Object.assign(new Error("ENOENT"), { code: "ENOENT" }));
+    vi.mocked(fsMod.default.readFile).mockRejectedValue(Object.assign(new Error("ENOENT"), { code: "ENOENT" }));
+    const { getAll, setMany } = await import("@/lib/config-store");
+    vi.mocked(getAll).mockResolvedValue({
+      "pref:installed_apps": ["openclaw-whatsapp-plugin"],
+      "pref:installed_meta": { "openclaw-whatsapp-plugin": PLUGIN_META },
+    });
+    vi.mocked(setMany).mockResolvedValue(undefined);
+    POST = (await import("@/app/setup-api/apps/uninstall/route")).POST;
+  });
+
+  const uninstall = (appId: string) => POST(new Request("http://localhost/setup-api/apps/uninstall", {
+    method: "POST",
+    body: JSON.stringify({ appId }),
+  }));
+
+  it("runs `openclaw plugins uninstall <package> --force`, then drops the desktop entry", async () => {
+    const res = await uninstall("openclaw-whatsapp-plugin");
+    expect(res.status).toBe(200);
+    // Not "no skill of that name on disk": a plugin has no skill half to report on.
+    expect(await res.json()).toMatchObject({ ok: true, skillRemoved: null });
+    expect(exec).toHaveBeenCalledWith(
+      "/usr/local/bin/openclaw",
+      ["plugins", "uninstall", "@openclaw/whatsapp", "--force"],
+      expect.anything(),
+    );
+    const { setMany } = await import("@/lib/config-store");
+    const written = vi.mocked(setMany).mock.calls.map(([u]) => u as Record<string, unknown>);
+    expect(written.some((u) => Array.isArray(u["pref:installed_apps"]) && (u["pref:installed_apps"] as string[]).length === 0)).toBe(true);
+  });
+
+  it("treats a package the core no longer tracks as already gone", async () => {
+    exec.mockRejectedValue(new Error('Plugin "@openclaw/whatsapp" is not associated with a tracked package install.'));
+    const res = await uninstall("openclaw-whatsapp-plugin");
+    expect(res.status).toBe(200);
+  });
+
+  it("removes nothing when the core refuses, and says so as retryable", async () => {
+    exec.mockRejectedValue(new Error("Gateway busy"));
+    const res = await uninstall("openclaw-whatsapp-plugin");
+    expect(res.status).toBe(503);
+    expect(await res.json()).toMatchObject({ ok: false, code: "plugin_remove_failed", retryable: true });
+    const { setMany } = await import("@/lib/config-store");
+    expect(setMany).not.toHaveBeenCalled();
+  });
+
+  it("runs no plugin command for a skill, or for a recorded ref that is not a package name", async () => {
+    await uninstall("some-skill");
+    const { getAll } = await import("@/lib/config-store");
+    vi.mocked(getAll).mockResolvedValue({ "pref:installed_meta": { evil: { ...PLUGIN_META, ref: "--all" } } });
+    await uninstall("evil");
+    expect(exec).not.toHaveBeenCalled();
+  });
+});

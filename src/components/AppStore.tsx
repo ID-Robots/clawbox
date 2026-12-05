@@ -11,11 +11,11 @@ import { announceSkillChange } from "@/lib/skill-change-message";
 
 const STORE_API = "/setup-api/apps/store";
 const STORE_ICONS_BASE = "https://clawbox.com/store/icons";
-// Upstream `/api/store/apps` caps any single response at 200 apps and offers
-// no `offset`/`page` parameter, so on the "All" view we walk through each
-// category (also capped at 200) to surface more of the 6000+ catalogue as
-// the user scrolls. Per-category requests are deduped by slug against the
-// firehose page we already have.
+// Upstream `/api/store/apps` caps any single response at 200 apps. The newer
+// portal pages with `nextCursor`; an older one has no paging at all, so on its
+// "All" view we walk through each category (also capped at 200) to surface
+// more of the catalogue as the user scrolls. Either way later pages are
+// deduped by slug against what we already have.
 const STORE_PAGE_LIMIT = 200;
 
 // Brand orange from clawbox.com
@@ -45,6 +45,11 @@ interface StoreApp {
   /** What the desktop opens for a ClawBox app the install put there. */
   webappUrl?: string;
   launch?: "window";
+  /** Real ClawHub downloads; absent from an older portal. */
+  downloads?: number;
+  /** An OpenClaw plugin (installed by its package, `ref`) rather than a skill. */
+  plugin?: boolean;
+  ref?: string;
 }
 
 interface ApiApp {
@@ -61,35 +66,31 @@ interface ApiApp {
   channel?: string;
   /** A ClawBox app's record (src/lib/store-install.ts): its own description, no rating or installs yet. */
   source?: string;
+  /** "skill" | "plugin" from the newer portal (absent = skill); a ClawBox app's own kind otherwise. */
   kind?: string | null;
   description?: string;
+  downloads?: number;
+  /** A plugin's package name. */
+  ref?: string;
 }
 
-type SortBy = "popular" | "rating" | "name";
-
-/** Parse ClawHub's display install count ("5000+", "1.2k") into a sortable number. */
-function parseInstalls(installs?: string): number {
-  if (!installs) return 0;
-  const m = installs.replace(/,/g, "").match(/([\d.]+)\s*([kKmM]?)/);
-  if (!m) return 0;
-  const n = parseFloat(m[1]);
-  const unit = m[2].toLowerCase();
-  return unit === "k" ? n * 1e3 : unit === "m" ? n * 1e6 : n;
-}
+// ClawHub has no ratings, so there is no rating sort: "popular" is the
+// portal's own order (sort=downloads), "name" is A–Z.
+type SortBy = "popular" | "name";
+type KindFilter = "all" | "skill" | "plugin";
 
 // Ordering is applied when a list is BUILT (the fresh page, an explicit sort
 // pick, each load-more batch on its own) and never on render — re-sorting the
 // whole loaded set as batches arrive inserted newcomers above what the user
-// was reading. "popular" keeps ClawHub's own order (already roughly
-// install-count desc).
+// was reading.
 function sortApps(list: StoreApp[], sortBy: SortBy): StoreApp[] {
   if (sortBy === "popular") return list;
-  if (sortBy === "name") return [...list].sort((a, b) => a.name.localeCompare(b.name));
-  // rating: parse the install count once per app (tiebreak), not per comparison.
-  return list
-    .map(a => ({ a, installs: parseInstalls(a.installs) }))
-    .sort((x, y) => (y.a.rating - x.a.rating) || (y.installs - x.installs))
-    .map(x => x.a);
+  return [...list].sort((a, b) => a.name.localeCompare(b.name));
+}
+
+// An older portal ignores `kind` and answers skills: the filter holds anyway.
+function ofKind(app: StoreApp, kind: KindFilter): boolean {
+  return kind === "all" || (kind === "plugin") === !!app.plugin;
 }
 
 interface ApiCategory {
@@ -102,6 +103,10 @@ interface ApiResponse {
   total: number;
   categories: ApiCategory[];
   apps: ApiApp[];
+  /** The next page; null at the end; absent from an older portal, which has no paging. */
+  nextCursor?: string | null;
+  /** The kind it answered; absent from an older portal. */
+  kind?: string;
 }
 
 /** Richer per-skill metadata from the detail endpoint (not in the list). */
@@ -132,6 +137,8 @@ function apiToStoreApp(app: ApiApp): StoreApp {
     url: app.url,
     tags: app.tags,
     official: app.channel === "official",
+    ...(typeof app.downloads === "number" ? { downloads: app.downloads } : {}),
+    ...(app.kind === "plugin" ? { plugin: true, ref: app.ref } : {}),
     ...(clawbox ? { source: CLAWBOX_APP_SOURCE, kind: app.kind ?? null } : {}),
   };
 }
@@ -191,9 +198,19 @@ export default function AppStore({ installedAppIds, onInstall, onUninstall }: Ap
   const [search, setSearch] = useState("");
   const [installProgress, setInstallProgress] = useState<Record<string, InstallProgress>>({});
   const [category, setCategory] = useState<string>("All");
-  // Top rated on open: an unranked list of 9,000 skills is a list nobody can
-  // act on, and rating is the signal a first-time visitor actually wants.
-  const [sortBy, setSortBy] = useState<SortBy>("rating");
+  // Most downloaded on open (the portal's own order): an unranked list of
+  // 9,000 skills is a list nobody can act on.
+  const [sortBy, setSortBy] = useState<SortBy>("popular");
+  const [kind, setKind] = useState<KindFilter>("all");
+  // Off: only what the portal has validated. On: everything ClawHub lists.
+  const [showAll, setShowAll] = useState(false);
+  // The newer portal's next page; null when there is none (or no paging).
+  const [nextCursor, setNextCursor] = useState<string | null>(null);
+  // The list query the cursor belongs to, for the next page's request.
+  const listQueryRef = useRef("");
+  // The kind the portal says it answered; null from an older portal, which
+  // ignores `kind` and counts its whole skills catalogue.
+  const [answeredKind, setAnsweredKind] = useState<string | null>(null);
   const [apps, setApps] = useState<StoreApp[]>([]);
   const [categories, setCategories] = useState<ApiCategory[]>([]);
   const [loading, setLoading] = useState(true);
@@ -224,18 +241,22 @@ export default function AppStore({ installedAppIds, onInstall, onUninstall }: Ap
   // making either re-run on a sort change (same pattern as loadMoreRef below).
   const sortByRef = useRef(sortBy);
   const sentinelRef = useRef<HTMLDivElement | null>(null);
+  const loadMoreControllerRef = useRef<AbortController | null>(null);
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     if (category === "Installed") return;
     const controller = new AbortController();
     const doFetch = async () => {
+      // A page of the previous query still on its way must not land in this one.
+      loadMoreControllerRef.current?.abort();
       setLoading(true);
       setLoadError(false);
       try {
-        const params = new URLSearchParams({ limit: String(STORE_PAGE_LIMIT) });
+        const params = new URLSearchParams({ limit: String(STORE_PAGE_LIMIT), kind, scope: showAll ? "all" : "validated", sort: "downloads" });
         if (category && category !== "All") params.set("category", category);
         if (search) params.set("q", search);
+        listQueryRef.current = params.toString();
         const res = await fetch(`${STORE_API}?${params}`, { signal: controller.signal });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const data: ApiResponse = await res.json();
@@ -244,7 +265,7 @@ export default function AppStore({ installedAppIds, onInstall, onUninstall }: Ap
         // aborted, but a mock, cache hit, or fully-received body may still
         // resolve after cleanup has fired.
         if (controller.signal.aborted) return;
-        const fresh = sortApps(data.apps.map(apiToStoreApp), sortByRef.current);
+        const fresh = sortApps(data.apps.map(apiToStoreApp).filter(app => ofKind(app, kind)), sortByRef.current);
         setApps(fresh);
         seenSlugsRef.current = new Set(fresh.map(a => a.id));
         // "ClawBox Apps" first, named even before the portal's category list
@@ -255,11 +276,17 @@ export default function AppStore({ installedAppIds, onInstall, onUninstall }: Ap
         });
         // The header's count is the CATALOGUE size; a search/category fetch
         // answers the filter's total and must not rewrite it.
-        if (category === "All" && !search) setTotalApps(data.total);
-        // Only the firehose "All" view (no search) gets the per-category
+        if (category === "All" && !search) {
+          setTotalApps(data.total);
+          setAnsweredKind(typeof data.kind === "string" ? data.kind : null);
+        }
+        // A portal that pages says where the next page is. On one that does
+        // not, only the firehose "All" view (no search) gets the per-category
         // sweep — a category-filtered or search-filtered request already
         // exhausts what the upstream can return for that scope.
-        if (category === "All" && !search && data.categories.length > 0) {
+        const pages = data.nextCursor !== undefined;
+        setNextCursor(typeof data.nextCursor === "string" && data.nextCursor ? data.nextCursor : null);
+        if (!pages && category === "All" && !search && data.categories.length > 0) {
           setPendingCategories(data.categories.map(c => c.id));
         } else {
           setPendingCategories([]);
@@ -274,6 +301,7 @@ export default function AppStore({ installedAppIds, onInstall, onUninstall }: Ap
           setApps([]);
           seenSlugsRef.current = new Set();
           setPendingCategories([]);
+          setNextCursor(null);
         }
       } finally {
         // The replacement request owns loading now. Clearing it from this
@@ -283,7 +311,7 @@ export default function AppStore({ installedAppIds, onInstall, onUninstall }: Ap
     };
     const timer = setTimeout(doFetch, search ? 300 : 0);
     return () => { clearTimeout(timer); controller.abort(); };
-  }, [category, search, attempt]);
+  }, [category, search, attempt, kind, showAll]);
 
   /**
    * Complete the Installed view from its real source of truth: installed ids.
@@ -316,15 +344,14 @@ export default function AppStore({ installedAppIds, onInstall, onUninstall }: Ap
         if (res.status === 404) { unknownSlugsRef.current.add(id); return null; }
         if (!res.ok) return null;
         const app = await res.json() as Partial<ApiApp>;
-        // A ClawBox app has its own description and no rating or install
-        // count yet; a skill record without them is not one the Store wrote.
+        // A ClawBox app has its own description and no install count yet; a
+        // skill record without them is not one the Store wrote.
         const clawbox = isClawboxListing(app);
         if (
           app.slug !== id
           || typeof app.name !== "string"
           || (typeof app.summary !== "string" && !clawbox)
           || typeof app.category !== "string"
-          || (typeof app.rating !== "number" && !clawbox)
           || (typeof app.installs !== "string" && !clawbox)
         ) return null;
         return apiToStoreApp(app as ApiApp);
@@ -372,20 +399,21 @@ export default function AppStore({ installedAppIds, onInstall, onUninstall }: Ap
   // The fetch is cancellable so a pending request from the previous
   // category/search/filter resolves into setApps after the user has
   // already moved on.
-  const loadMoreControllerRef = useRef<AbortController | null>(null);
   const loadMore = useCallback(async () => {
     if (loadingMore || loading) return;
-    if (pendingCategories.length === 0) return;
+    if (!nextCursor && pendingCategories.length === 0) return;
     const nextCat = pendingCategories[0];
     setLoadingMore(true);
     loadMoreControllerRef.current?.abort();
     const ctrl = new AbortController();
     loadMoreControllerRef.current = ctrl;
     try {
-      const params = new URLSearchParams({
-        limit: String(STORE_PAGE_LIMIT),
-        category: nextCat,
-      });
+      // The newer portal: the same query, one page on. An older one: the next
+      // category of the sweep.
+      const params = nextCursor
+        ? new URLSearchParams(listQueryRef.current)
+        : new URLSearchParams({ limit: String(STORE_PAGE_LIMIT), category: nextCat });
+      if (nextCursor) params.set("cursor", nextCursor);
       const res = await fetch(`${STORE_API}?${params}`, { signal: ctrl.signal });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data: ApiResponse = await res.json();
@@ -393,9 +421,12 @@ export default function AppStore({ installedAppIds, onInstall, onUninstall }: Ap
       const additions: StoreApp[] = [];
       for (const raw of data.apps) {
         if (seenSlugsRef.current.has(raw.slug)) continue;
+        const app = apiToStoreApp(raw);
+        if (!ofKind(app, kind)) continue;
         seenSlugsRef.current.add(raw.slug);
-        additions.push(apiToStoreApp(raw));
+        additions.push(app);
       }
+      if (nextCursor) setNextCursor(typeof data.nextCursor === "string" && data.nextCursor ? data.nextCursor : null);
       if (additions.length > 0) {
         // Sorted within the batch, appended below everything already
         // rendered — never merged into it (see the pendingCategories comment).
@@ -413,12 +444,14 @@ export default function AppStore({ installedAppIds, onInstall, onUninstall }: Ap
       }
       if (!ctrl.signal.aborted) {
         // Drop the just-fetched category regardless of outcome — retrying
-        // the same category in a tight scroll loop wastes round trips.
-        setPendingCategories(prev => prev.slice(1));
+        // the same category in a tight scroll loop wastes round trips. A
+        // failed cursor page keeps its cursor: the observer asks again only
+        // when the sentinel comes back into view.
+        if (!nextCursor) setPendingCategories(prev => prev.slice(1));
       }
       setLoadingMore(false);
     }
-  }, [loading, loadingMore, pendingCategories]);
+  }, [loading, loadingMore, pendingCategories, nextCursor, kind]);
 
   // Stable observer callback via ref — without this, the IntersectionObserver
   // effect below was tearing down + rebuilding on every loadMore identity
@@ -434,7 +467,7 @@ export default function AppStore({ installedAppIds, onInstall, onUninstall }: Ap
     const sentinel = sentinelRef.current;
     const root = scrollContainerRef.current;
     if (!sentinel || !root) return;
-    if (pendingCategories.length === 0) return;
+    if (pendingCategories.length === 0 && !nextCursor) return;
     const obs = new IntersectionObserver((entries) => {
       if (entries.some(e => e.isIntersecting)) {
         loadMoreRef.current();
@@ -442,7 +475,9 @@ export default function AppStore({ installedAppIds, onInstall, onUninstall }: Ap
     }, { root, rootMargin: "400px" });
     obs.observe(sentinel);
     return () => obs.disconnect();
-  }, [pendingCategories.length]);
+    // selectedApp/category: the grid (and its sentinel) remounts after a
+    // detail view or the Installed tab, with the same cursor.
+  }, [pendingCategories.length, nextCursor, selectedApp, category]);
 
   // Cancel any in-flight load-more when the category/search filter changes
   // — those filters reset `pendingCategories` upstream, and a stale
@@ -452,7 +487,7 @@ export default function AppStore({ installedAppIds, onInstall, onUninstall }: Ap
       loadMoreControllerRef.current?.abort();
       loadMoreControllerRef.current = null;
     };
-  }, [category, search]);
+  }, [category, search, kind, showAll]);
 
   const requestInstall = useCallback((app: StoreApp) => {
     setConfirmInstall(app);
@@ -518,7 +553,10 @@ export default function AppStore({ installedAppIds, onInstall, onUninstall }: Ap
         // A ClawBox app is downloaded and unpacked as a project, not installed
         // through ClawHub (src/lib/store-install.ts); the route reads its
         // package and checksum from the Store itself.
-        body: JSON.stringify(app.source === CLAWBOX_APP_SOURCE ? { appId: app.id, source: CLAWBOX_APP_SOURCE } : { appId: ref ?? app.id }),
+        // A plugin installs by its package (`openclaw plugins install <ref>`).
+        body: JSON.stringify(app.source === CLAWBOX_APP_SOURCE ? { appId: app.id, source: CLAWBOX_APP_SOURCE }
+          : app.plugin ? { appId: app.id, kind: "plugin", ref: app.ref }
+          : { appId: ref ?? app.id }),
       });
       const data = await res.json().catch(() => null);
       if (!res.ok || data?.ok === false || (data?.clawhub && !data.clawhub.success)) {
@@ -566,8 +604,9 @@ export default function AppStore({ installedAppIds, onInstall, onUninstall }: Ap
       onInstall(app);
       // Notify chat to refresh agent skills
       // The store installs OpenClaw skills; it is registered on no other
-      // harness (`store` is OpenClaw-only), so the kind is not in doubt.
-      announceSkillChange({ action: 'install', name: app.name, id: app.id, kind: 'skill' });
+      // harness (`store` is OpenClaw-only), so the kind is not in doubt. A
+      // plugin is not a skill the agent could confirm it has.
+      if (!app.plugin) announceSkillChange({ action: 'install', name: app.name, id: app.id, kind: 'skill' });
       setTimeout(() => clearProgress(app.id), 2000);
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Network error";
@@ -576,6 +615,7 @@ export default function AppStore({ installedAppIds, onInstall, onUninstall }: Ap
     }
   }, [clearProgress, onInstall, t]);
 
+  const compactCount = useMemo(() => new Intl.NumberFormat(locale, { notation: "compact", maximumFractionDigits: 1 }), [locale]);
   const categoryTabs = ["All", ...categories.map(c => c.name)];
   const categoryIdMap: Record<string, string> = {};
   categories.forEach(c => { categoryIdMap[c.name] = c.id; });
@@ -729,7 +769,9 @@ export default function AppStore({ installedAppIds, onInstall, onUninstall }: Ap
           <div className="flex gap-2">
             <span className="material-symbols-rounded text-yellow-400 shrink-0" style={{ fontSize: 18 }} aria-hidden="true">warning</span>
             <p className="text-sm text-yellow-200/80">
-              {confirmInstall.source === CLAWBOX_APP_SOURCE ? t("store.clawboxConfirmMessage") : t("store.confirmMessage")}
+              {confirmInstall.source === CLAWBOX_APP_SOURCE ? t("store.clawboxConfirmMessage")
+                : confirmInstall.plugin ? tr("store.pluginConfirmMessage", "This plugin is code that runs inside OpenClaw. It is switched on straight away; some plugins need a setting or a key before they do anything.")
+                : t("store.confirmMessage")}
             </p>
           </div>
         </div>
@@ -747,7 +789,7 @@ export default function AppStore({ installedAppIds, onInstall, onUninstall }: Ap
             className="px-4 py-2 rounded-lg text-sm font-medium text-white transition-colors cursor-pointer"
             style={{ backgroundColor: BRAND_ORANGE }}
           >
-            {confirmInstall.source === CLAWBOX_APP_SOURCE ? t("store.installClawboxApp") : t("store.installAnyway")}
+            {confirmInstall.source === CLAWBOX_APP_SOURCE ? t("store.installClawboxApp") : confirmInstall.plugin ? tr("store.installPlugin", "Install plugin") : t("store.installAnyway")}
           </button>
         </div>
       </div>
@@ -822,12 +864,6 @@ export default function AppStore({ installedAppIds, onInstall, onUninstall }: Ap
               </div>
               <p className="text-sm text-white/50">{selectedApp.developer || t("store.unknownDeveloper")}</p>
               <div className="flex items-center gap-3 mt-2 flex-wrap">
-                {(selectedApp.source !== CLAWBOX_APP_SOURCE || selectedApp.rating > 0) && (
-                  <div className="flex items-center gap-1 text-yellow-400 text-sm">
-                    <span>★</span>
-                    <span className="font-semibold">{selectedApp.rating.toFixed(1)}</span>
-                  </div>
-                )}
                 {installDisplay && (
                   <span className="text-xs text-white/40">{t("store.installs", { count: installDisplay })}</span>
                 )}
@@ -886,7 +922,7 @@ export default function AppStore({ installedAppIds, onInstall, onUninstall }: Ap
             </div>
             <div className="bg-white/5 rounded-lg p-3">
               <span className="text-xs text-white/40">{t("store.downloads")}</span>
-              <div className="text-sm text-white/80 mt-0.5">{installDisplay || "—"}</div>
+              <div className="text-sm text-white/80 mt-0.5">{selectedApp.downloads !== undefined ? selectedApp.downloads.toLocaleString(locale) : installDisplay || "—"}</div>
             </div>
             <div className="bg-white/5 rounded-lg p-3">
               <span className="text-xs text-white/40">{t("store.version")}</span>
@@ -931,7 +967,11 @@ export default function AppStore({ installedAppIds, onInstall, onUninstall }: Ap
                 formatted in the UI's locale the way the detail view formats
                 installs — "9397" up here beside "18,389" down there read as
                 two conventions on one screen. */}
-            <p className="text-xs text-white/50">{totalApps > 0 ? t("store.poweredBy", { count: totalApps.toLocaleString(locale) }) : t("store.poweredByNoCount")}</p>
+            <p className="text-xs text-white/50">{totalApps <= 0 ? t("store.poweredByNoCount")
+              : answeredKind === "plugin" ? tr("store.poweredByPlugins", "Powered by ClawHub — {count} plugins", { count: totalApps.toLocaleString(locale) })
+              : answeredKind === "skill" ? tr("store.poweredBySkills", "Powered by ClawHub — {count} skills", { count: totalApps.toLocaleString(locale) })
+              : answeredKind ? tr("store.poweredByItems", "Powered by ClawHub — {count} skills and plugins", { count: totalApps.toLocaleString(locale) })
+              : t("store.poweredBy", { count: totalApps.toLocaleString(locale) })}</p>
           </div>
         </div>
 
@@ -957,11 +997,34 @@ export default function AppStore({ installedAppIds, onInstall, onUninstall }: Ap
             aria-label={t("store.sort")}
             className="h-9 px-2 shrink-0 bg-white/5 border border-white/10 rounded-lg text-xs text-white/80 focus:outline-none cursor-pointer"
           >
-            <option value="rating" className="bg-[var(--bg-elevated)]">{t("store.sortRating")}</option>
             <option value="popular" className="bg-[var(--bg-elevated)]">{t("store.sortPopular")}</option>
             <option value="name" className="bg-[var(--bg-elevated)]">{t("store.sortName")}</option>
           </select>
         </div>
+
+        {/* What to show: skills, plugins or both, and whether only what the
+            portal has validated (the default) or everything ClawHub lists. */}
+        <div className="flex items-center gap-2 mb-2 flex-wrap">
+          <div role="group" aria-label={tr("store.kind", "Kind")} className="flex rounded-lg bg-white/5 p-0.5">
+            {([["all", tr("store.allKinds", "Skills & plugins")], ["skill", tr("store.skills", "Skills")], ["plugin", tr("store.plugins", "Plugins")]] as const).map(([value, label]) => (
+              <button key={value} type="button" aria-pressed={kind === value} onClick={() => setKind(value)}
+                className={`px-3 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer ${kind === value ? "text-white" : "text-white/60 hover:text-white/80"}`}
+                style={kind === value ? { backgroundColor: BRAND_ORANGE } : undefined}>
+                {label}
+              </button>
+            ))}
+          </div>
+          <label className="ml-auto flex items-center gap-2 text-xs text-white/70 cursor-pointer select-none">
+            <input type="checkbox" role="switch" checked={showAll} onChange={(e) => setShowAll(e.target.checked)}
+              className="h-4 w-4 cursor-pointer" style={{ accentColor: BRAND_ORANGE }} />
+            {tr("store.showAll", "Show all")}
+          </label>
+        </div>
+        {showAll && (
+          <p className="text-[11px] text-yellow-200/70 mb-2">
+            {tr("store.showAllNote", "Show all includes skills and plugins nobody has checked. Install only what you trust.")}
+          </p>
+        )}
 
         {/* Fourteen categories wrapped to three rows on a phone and pushed the
             apps off the screen. Narrow: one row that scrolls sideways. Wide:
@@ -986,6 +1049,20 @@ export default function AppStore({ installedAppIds, onInstall, onUninstall }: Ap
 
       {/* App Grid */}
       <div ref={scrollContainerRef} className="flex-1 overflow-y-auto p-4 @container">
+        {/* The same words as clawbox.com/store. */}
+        {category !== "Installed" && (
+          <section className="mb-4 grid gap-3 @lg:grid-cols-2 text-xs text-white/60">
+            <h2 className="@lg:col-span-2 text-xs font-semibold text-white/40 uppercase tracking-wider">{tr("store.aboutKinds", "What are skills and plugins")}</h2>
+            <div className="rounded-xl border border-white/10 bg-white/[0.02] p-3">
+              <h3 className="text-sm font-medium text-white/90 mb-1">{tr("store.aboutSkillsTitle", "Skills: know-how for your AI")}</h3>
+              <p>{tr("store.aboutSkills", "A skill is a set of instructions (sometimes with small scripts) that teaches your assistant how to do one job, e.g. check the weather, work with GitHub, summarise your email. Light, installs in seconds, the AI reads it when the job comes up.")}</p>
+            </div>
+            <div className="rounded-xl border border-white/10 bg-white/[0.02] p-3">
+              <h3 className="text-sm font-medium text-white/90 mb-1">{tr("store.aboutPluginsTitle", "Plugins: new abilities for OpenClaw itself")}</h3>
+              <p>{tr("store.aboutPlugins", "A plugin is code that adds something the assistant could not do before: a new chat channel (WhatsApp, Discord, Matrix), a new AI model provider, long-term memory, web search. It runs inside OpenClaw and may need a setting or a key.")}</p>
+            </div>
+          </section>
+        )}
         {loading && apps.length === 0 ? (
           <div className="flex items-center justify-center py-12">
             <div className="w-6 h-6 border-2 border-white/20 rounded-full motion-safe:animate-spin" style={{ borderTopColor: BRAND_ORANGE }} />
@@ -1058,17 +1135,18 @@ export default function AppStore({ installedAppIds, onInstall, onUninstall }: Ap
                               </span>
                             )}
                           </div>
-                          <span className="block text-xs text-white/40 truncate">{categoryLabel(app.category)}</span>
+                          <span className="block text-xs text-white/40 truncate">{app.plugin && `${tr("store.plugin", "Plugin")} · `}{categoryLabel(app.category)}</span>
                         </div>
                         <div className="flex flex-col items-end gap-0.5 shrink-0">
-                          {/* A ClawBox app has no ratings yet: no star at all, rather than a 0.0 that reads as a bad one. */}
-                          {(app.source !== CLAWBOX_APP_SOURCE || app.rating > 0) && (
-                            <div className="flex items-center gap-0.5 text-yellow-400 text-xs">
-                              <span>★</span>
-                              <span>{app.rating.toFixed(1)}</span>
-                            </div>
-                          )}
-                          {app.installs && <span className="text-[10px] text-white/40">{app.installs}</span>}
+                          {/* Real downloads where the portal has them; an older one has only its install label. */}
+                          {app.downloads !== undefined ? (
+                            <span className="inline-flex items-center gap-0.5 text-[10px] text-white/40"
+                              title={tr("store.downloadCount", "{count} downloads", { count: app.downloads.toLocaleString(locale) })}
+                              aria-label={tr("store.downloadCount", "{count} downloads", { count: app.downloads.toLocaleString(locale) })}>
+                              <span className="material-symbols-rounded" style={{ fontSize: 12 }} aria-hidden="true">download</span>
+                              {compactCount.format(app.downloads)}
+                            </span>
+                          ) : app.installs && <span className="text-[10px] text-white/40">{app.installs}</span>}
                         </div>
                       </div>
                       <p className="text-xs text-white/50 mt-1 line-clamp-2">{app.description}</p>
@@ -1128,7 +1206,7 @@ export default function AppStore({ installedAppIds, onInstall, onUninstall }: Ap
 
         {/* Infinite-scroll sentinel + loading spinner. Only shown on the
             "All" view while there are still per-category pages to fetch. */}
-        {category === "All" && !search && pendingCategories.length > 0 && (
+        {category !== "Installed" && (nextCursor || (category === "All" && !search && pendingCategories.length > 0)) && (
           <div ref={sentinelRef} className="flex items-center justify-center py-6">
             {loadingMore && (
               <div className="w-5 h-5 border-2 border-white/20 rounded-full motion-safe:animate-spin" style={{ borderTopColor: BRAND_ORANGE }} />

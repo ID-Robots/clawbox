@@ -53,6 +53,24 @@ export function isClawboxListing(listing: { source?: unknown } | null | undefine
 }
 
 /**
+ * The Store's list API. `CLAWBOX_STORE_API_URL` points a box at another
+ * portal (dev, for a board test); read per call so no restart is needed.
+ */
+export function storeApiUrl(): string {
+  return (process.env.CLAWBOX_STORE_API_URL?.trim() || "https://clawbox.com/api/store/apps").replace(/\/+$/, "");
+}
+
+/**
+ * A plugin's package name (`@openclaw/whatsapp`, `lossless-claw`): what
+ * `openclaw plugins install` and `plugins uninstall` take. Lower-case, so it
+ * never starts with "-" and can never be read as a CLI flag.
+ */
+const PLUGIN_REF_RE = /^(@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/;
+export function isPluginRef(ref: unknown): ref is string {
+  return typeof ref === "string" && ref.length <= 214 && PLUGIN_REF_RE.test(ref);
+}
+
+/**
  * The category tabs with "ClawBox Apps" among them, FIRST: named and counted
  * even when the portal's category list does not carry it yet but the apps
  * do, and never twice. No ClawBox app anywhere, no tab — an empty one would
@@ -122,6 +140,9 @@ export interface InstalledMeta {
   // shared over the tunnel. Read-only serving of that one app's files only;
   // the middleware consults it and nothing else is opened by it.
   public?: boolean;
+  /** An OpenClaw plugin from the Store, and the package it was installed as. */
+  kind?: "plugin";
+  ref?: string;
 }
 
 /** Shared by durable registration and the desktop's live registration paths. */

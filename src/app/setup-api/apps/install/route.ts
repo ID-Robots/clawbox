@@ -5,8 +5,8 @@ import { promisify } from "util";
 import fs from "fs/promises";
 import path from "@/lib/runtime-path";
 import { getAll as configGetAll } from "@/lib/config-store";
-import { OpenclawConfigUnreadableError, openclawSkillRoot, findOpenclawBin, openclawSkillsAgentArgs } from "@/lib/openclaw-config";
-import { CATEGORY_COLORS, DEFAULT_CATEGORY_COLOR, type InstalledMeta } from "@/lib/store-categories";
+import { OpenclawConfigUnreadableError, openclawSkillRoot, findOpenclawBin, openclawSkillsAgentArgs, readConfig } from "@/lib/openclaw-config";
+import { CATEGORY_COLORS, DEFAULT_CATEGORY_COLOR, isPluginRef, storeApiUrl, type InstalledMeta } from "@/lib/store-categories";
 import { boundPreferenceText } from "@/lib/preference-schema";
 import { setPreferences } from "@/lib/preference-store";
 import { isClawhubHandle, lookupClawhubOwner, pickClawhubMatch } from "@/lib/clawhub-url";
@@ -17,7 +17,6 @@ import { CLAWBOX_APP_SOURCE } from "@/lib/store-categories";
 import { clawboxStoreAppFrom, installClawboxApp } from "@/lib/store-install";
 import { storePortalBase } from "@/lib/store-publish";
 
-const STORE_API = "https://clawbox.com/api/store/apps";
 const STORE_ICONS_BASE = "https://clawbox.com/store/icons";
 
 export const dynamic = "force-dynamic";
@@ -60,11 +59,20 @@ const REF = /^@([A-Za-z0-9][A-Za-z0-9._-]{0,39})\/([A-Za-z0-9_-]+)$/;
  * `{ appId, owner? }` where appId is a bare slug or a `@owner/slug` ref (what
  * ClawHub's ambiguity answer lists, and what app_search may hand the agent).
  * The owner is only ever the CLI argument; `appId` in the answer is the slug.
+ * A plugin is `{ appId: <store slug>, kind: "plugin", ref: <package> }`.
  */
-function parseInstallRequest(body: unknown): { appId: string; owner?: string; clawbox: boolean } | { error: string } {
-  const { appId, owner, source } = (body && typeof body === "object" ? body : {}) as { appId?: unknown; owner?: unknown; source?: unknown };
+function parseInstallRequest(body: unknown): { appId: string; owner?: string; clawbox: boolean; plugin?: string } | { error: string } {
+  const { appId, owner, source, kind, ref: pluginRef } = (body && typeof body === "object" ? body : {}) as { appId?: unknown; owner?: unknown; source?: unknown; kind?: unknown; ref?: unknown };
   if (typeof appId !== "string") return { error: "Invalid appId" };
   if (source !== undefined && source !== CLAWBOX_APP_SOURCE && source !== "clawhub") return { error: "Invalid source" };
+  if (kind !== undefined && kind !== "skill" && kind !== "plugin") return { error: "Invalid kind" };
+  if (kind === "plugin") {
+    if (!isPluginRef(pluginRef)) return { error: "Invalid plugin ref" };
+    const safeSlug = SLUG.test(appId) ? safeAppId(appId) : null;
+    if (!safeSlug) return { error: "Invalid appId" };
+    if (source !== undefined || owner !== undefined) return { error: "A plugin has no source or owner" };
+    return { appId: safeSlug, clawbox: false, plugin: pluginRef };
+  }
   let slug = appId;
   let refOwner: string | undefined;
   const ref = REF.exec(appId);
@@ -171,7 +179,7 @@ interface StoreDetail { slug?: string; name?: string; category?: string; develop
 // Started alongside the ClawHub lookup so the install pays one round trip.
 async function fetchStoreDetail(appId: string): Promise<StoreDetail | null> {
   try {
-    const res = await fetch(`${STORE_API}/${encodeURIComponent(appId)}`, {
+    const res = await fetch(`${storeApiUrl()}/${encodeURIComponent(appId)}`, {
       headers: { Accept: "application/json" },
       signal: AbortSignal.timeout(8000),
     });
@@ -248,16 +256,20 @@ const FAILURES: Array<{
   code: InstallFailureCode;
   status: number;
   retryable: boolean;
-  message: (ref: string) => string;
+  message: (ref: string, plugin: boolean) => string;
 }> = [
   { pattern: /\b429\b|rate ?limit/i, code: "rate_limited", status: 429, retryable: true,
     message: () => "ClawHub is rate-limiting installs. Please wait a moment and try again." },
-  { pattern: /failed \(404\)|Skill not found/i, code: "not_found", status: 404, retryable: false,
-    message: (ref) => `ClawHub has no skill named "${ref}".` },
+  { pattern: /failed \(404\)|Skill not found|Package not found/i, code: "not_found", status: 404, retryable: false,
+    message: (ref, plugin) => `ClawHub has no ${plugin ? "plugin" : "skill"} named "${ref}".` },
   { pattern: /blocked this release|DOWNLOAD_BLOCKED/i, code: "blocked", status: 422, retryable: false,
     message: () => "ClawHub has blocked this release, so it cannot be installed." },
-  { pattern: /Install cancelled|acknowledge-clawhub-risk|RISK_ACKNOWLEDGEMENT/i, code: "review_required", status: 422, retryable: false,
-    message: (ref) => `ClawHub flagged this release for review. Read its warning and, if you accept it, install from the Terminal: openclaw skills install ${ref} --acknowledge-clawhub-risk` },
+  // A plugin's own gate is OpenClaw's capability consent and install policy:
+  // refused without a TTY too, and never acknowledged from here either.
+  { pattern: /Install cancelled|acknowledge-clawhub-risk|RISK_ACKNOWLEDGEMENT|accept-capabilities|install-policy/i, code: "review_required", status: 422, retryable: false,
+    message: (ref, plugin) => plugin
+      ? `OpenClaw needs your consent for this plugin. Read its warning and, if you accept it, install from the Terminal: openclaw plugins install ${ref}`
+      : `ClawHub flagged this release for review. Read its warning and, if you accept it, install from the Terminal: openclaw skills install ${ref} --acknowledge-clawhub-risk` },
   { pattern: /failed \(5\d\d\)/, code: "upstream", status: 502, retryable: true,
     message: () => "ClawHub is having trouble right now. Try again in a few minutes." },
   { pattern: /timeout|ETIMEDOUT|timed out/i, code: "timeout", status: 504, retryable: true,
@@ -287,29 +299,36 @@ function httpStatusForInstallFailure(code: InstallFailureCode | undefined): numb
   return FAILURES.find((f) => f.code === code)?.status ?? UNKNOWN_FAILURE.status;
 }
 
-async function runOpenclawInstall(openclawBin: string, ref: string): Promise<ClawhubResult> {
+async function runOpenclawInstall(openclawBin: string, ref: string, plugin: boolean): Promise<ClawhubResult> {
+  // A plugin is the core's own: `openclaw plugins install <package>` applies it
+  // through the running gateway (or saves it for the next start) and enables
+  // it, so nothing is restarted here either. Plugins are not per agent.
+  const args = plugin ? ["plugins", "install", ref] : null;
   // Measured on a box with four agents: `skills install` refuses with the
   // multi-agent error BEFORE it looks at the ref, so every install failed
   // there. `--agent` is named only when the box has more than one — see
   // openclawSkillsAgentArgs. Resolved once, outside the retry loop: the
   // backoff is for ClawHub's 429 and nothing about the config changes between
   // attempts.
-  const agent = await openclawSkillsAgentArgs();
+  const agent = plugin ? [] : await openclawSkillsAgentArgs();
   for (let attempt = 0; ; attempt++) {
     try {
       // Asked again while the core's state is under offline maintenance (a
       // gateway start, a doctor run): see `@/lib/openclaw-maintenance`.
-      const { stdout, stderr } = await withOpenclawMaintenanceRetry((timeout) => execFileAsync(openclawBin, [
+      const { stdout, stderr } = await withOpenclawMaintenanceRetry((timeout) => execFileAsync(openclawBin, args ?? [
         "skills", "install", ref,
         ...agent,
         "--force",
       ], {
         timeout,
         env: { ...process.env, PATH: `${path.dirname(openclawBin)}:${process.env.PATH}` },
-      }), { timeoutMs: 60_000, label: "openclaw skills install" });
+      }), { timeoutMs: 60_000, label: plugin ? "openclaw plugins install" : "openclaw skills install" });
       return { success: true, output: stdout || stderr };
     } catch (err: unknown) {
       const rawMsg = err instanceof Error ? err.message : String(err);
+      // Without `--force` (which would also confirm a non-ClawHub source) the
+      // CLI refuses a plugin that is already on the box: it IS installed.
+      if (plugin && /plugin already exists/i.test(rawMsg)) return { success: true, output: "already installed" };
       // execFile's timeout kills the child with SIGTERM and says nothing about
       // a timeout in the message.
       const killed = !!(err as { killed?: boolean })?.killed;
@@ -320,10 +339,10 @@ async function runOpenclawInstall(openclawBin: string, ref: string): Promise<Cla
         await new Promise((r) => setTimeout(r, delay));
         continue;
       }
-      console.warn("[apps/install] openclaw skills install %s failed: %s", logSafe(ref), logSafe(rawMsg));
+      console.warn("[apps/install] openclaw %s install %s failed: %s", plugin ? "plugins" : "skills", logSafe(ref), logSafe(rawMsg));
       return {
         success: false,
-        error: failure.message(ref),
+        error: failure.message(ref, plugin),
         code: failure.code,
         retryable: failure.retryable,
         rateLimited: failure.code === "rate_limited",
@@ -332,17 +351,42 @@ async function runOpenclawInstall(openclawBin: string, ref: string): Promise<Cla
   }
 }
 
-async function installSkill(openclawBin: string, ref: string): Promise<ClawhubResult> {
+/**
+ * OpenClaw enables what `plugins install` installs — except over the
+ * `enabled: false` an earlier uninstall leaves behind, and for a plugin whose
+ * required config is missing. A Store install is the owner asking for it on,
+ * so a plugin not recorded as on (or a config that could not be read) is
+ * enabled the documented way (`plugins enable <id>`, idempotent).
+ * When OpenClaw would not, the plugin stays installed, off, and the answer
+ * says how to turn it on.
+ */
+async function enableInstalledPlugin(openclawBin: string, output: string | undefined): Promise<string | null> {
+  const id = /^Installed plugin:\s*([A-Za-z0-9][A-Za-z0-9._-]*)/m.exec(output ?? "")?.[1];
+  if (!id || (await readConfig()).plugins?.entries?.[id.toLowerCase()]?.enabled === true) return null;
+  try {
+    await withOpenclawMaintenanceRetry((timeout) => execFileAsync(openclawBin, ["plugins", "enable", id], {
+      timeout,
+      env: { ...process.env, PATH: `${path.dirname(openclawBin)}:${process.env.PATH}` },
+    }), { timeoutMs: 60_000, label: "openclaw plugins enable" });
+    return null;
+  } catch (err) {
+    console.warn("[apps/install] openclaw plugins enable %s failed: %s", logSafe(id), logSafe(err instanceof Error ? err.message : String(err)));
+    return `Installed, but OpenClaw left it switched off; it may need a setting first. Turn it on from the Terminal: openclaw plugins enable ${id}`;
+  }
+}
+
+async function installSkill(openclawBin: string, ref: string, plugin = false): Promise<ClawhubResult> {
   // Reuse the existing in-flight subprocess if one is already running for
   // this exact ref — see comment on `inFlightInstalls`.
-  const existing = inFlightInstalls.get(ref);
+  const key = plugin ? `plugin:${ref}` : ref;
+  const existing = inFlightInstalls.get(key);
   if (existing) return existing;
-  const promise = runOpenclawInstall(openclawBin, ref);
-  inFlightInstalls.set(ref, promise);
+  const promise = runOpenclawInstall(openclawBin, ref, plugin);
+  inFlightInstalls.set(key, promise);
   try {
     return await promise;
   } finally {
-    inFlightInstalls.delete(ref);
+    inFlightInstalls.delete(key);
   }
 }
 
@@ -352,7 +396,7 @@ async function installSkill(openclawBin: string, ref: string): Promise<ClawhubRe
 // the Store API on every install retry is worse. The install and uninstall
 // routes and the webapp registry (src/lib/webapp-registry.ts) are the only
 // writers of these two keys; the desktop reads them.
-async function syncInstalledPreferences(appId: string, detail: Promise<StoreDetail | null>): Promise<string | undefined> {
+async function syncInstalledPreferences(appId: string, detail: Promise<StoreDetail | null>, plugin?: string): Promise<string | undefined> {
   try {
     const all = await configGetAll();
     const list = Array.isArray(all["pref:installed_apps"]) ? (all["pref:installed_apps"] as string[]) : [];
@@ -364,8 +408,12 @@ async function syncInstalledPreferences(appId: string, detail: Promise<StoreDeta
     const hasMeta = !!metaMap[appId];
     const nextUpdates: Record<string, unknown> = {};
 
+    // A plugin's package is what apps/uninstall removes it by, so it is
+    // recorded even over meta an earlier install left.
     if (!hasMeta) {
-      nextUpdates["pref:installed_meta"] = { ...metaMap, [appId]: storeMeta(appId, await detail) };
+      nextUpdates["pref:installed_meta"] = { ...metaMap, [appId]: { ...storeMeta(appId, await detail), ...(plugin ? { kind: "plugin", ref: plugin } : {}) } };
+    } else if (plugin && (metaMap[appId].kind !== "plugin" || metaMap[appId].ref !== plugin)) {
+      nextUpdates["pref:installed_meta"] = { ...metaMap, [appId]: { ...metaMap[appId], kind: "plugin", ref: plugin } };
     }
     if (!alreadyListed) {
       nextUpdates["pref:installed_apps"] = [...list, appId];
@@ -438,6 +486,31 @@ export async function POST(req: Request) {
       );
     }
     const storeDetail = fetchStoreDetail(appId);
+    if (parsed.plugin) {
+      const result = await installSkill(openclawBin, parsed.plugin, true);
+      if (!result.success) {
+        return NextResponse.json(
+          { ok: false, error: result.error, code: result.code, retryable: result.retryable, appId, ref: parsed.plugin, kind: "plugin", clawhub: result },
+          { status: httpStatusForInstallFailure(result.code) },
+        );
+      }
+      const [notEnabled, icon, syncError] = await Promise.all([
+        enableInstalledPlugin(openclawBin, result.output),
+        downloadIcon(appId),
+        syncInstalledPreferences(appId, storeDetail, parsed.plugin),
+      ]);
+      return NextResponse.json({
+        ok: !syncError,
+        appId,
+        ref: parsed.plugin,
+        kind: "plugin",
+        ...(notEnabled ? { enabled: false, detail: notEnabled } : {}),
+        iconSaved: icon.saved,
+        iconPath: icon.saved ? `/setup-api/apps/icon/${appId}` : null,
+        clawhub: result,
+        preferenceSyncError: syncError,
+      });
+    }
     await fs.mkdir(skillRoot, { recursive: true });
 
     // `openclaw skills install` takes `@owner/slug`; handed a bare slug it asks

@@ -1,15 +1,20 @@
 import { NextResponse } from "next/server";
 import { openclawAppsGuard } from "@/lib/openclaw-apps-server";
 import { clawhubSkillUrl, lookupClawhubOwner, pickClawhubMatch } from "@/lib/clawhub-url";
-import { isClawboxListing } from "@/lib/store-categories";
+import { isClawboxListing, storeApiUrl } from "@/lib/store-categories";
 import { mergeSlugSearch, slugSearch, type SlugSearch } from "@/lib/store-search";
 
 export const dynamic = "force-dynamic";
 
-const STORE_API = "https://clawbox.com/api/store/apps";
 // Upstream caps any response at 200; reject anything outside [1, 200] rather
 // than forwarding arbitrary/malformed values to ClawHub.
 const MAX_LIMIT = 200;
+const LIST_FILTERS: Array<[string, RegExp]> = [
+  ["scope", /^(validated|all)$/],
+  ["kind", /^(skill|plugin|app|all)$/],
+  ["sort", /^(downloads|installs|updated)$/],
+  ["cursor", /^[A-Za-z0-9_-]{1,128}$/],
+];
 
 // Thin authenticated proxy to ClawHub so the desktop never talks to it directly.
 async function proxy(target: string, failMsg: string) {
@@ -43,9 +48,9 @@ async function slugAwareSearch(params: URLSearchParams, search: SlugSearch, limi
   };
   const asWordsParams = new URLSearchParams(params);
   asWordsParams.set("q", search.words);
-  const [asWords, exact] = [optional(`${STORE_API}?${asWordsParams}`), optional(`${STORE_API}/${search.slug}`)];
+  const [asWords, exact] = [optional(`${storeApiUrl()}?${asWordsParams}`), optional(`${storeApiUrl()}/${search.slug}`)];
   try {
-    const res = await fetch(`${STORE_API}?${params}`, {
+    const res = await fetch(`${storeApiUrl()}?${params}`, {
       headers: { "Accept": "application/json" },
       signal: AbortSignal.timeout(8000),
     });
@@ -53,7 +58,7 @@ async function slugAwareSearch(params: URLSearchParams, search: SlugSearch, limi
       return NextResponse.json({ error: "Store API error" }, { status: res.status });
     }
     const asTyped = await res.json() as Record<string, unknown>;
-    const merged = mergeSlugSearch({ slug: search.slug, limit, category, asTyped, asWords: await asWords, exact: await exact });
+    const merged = mergeSlugSearch({ slug: search.slug, limit, category, kind: params.get("kind"), scope: params.get("scope"), asTyped, asWords: await asWords, exact: await exact });
     return NextResponse.json({ ...asTyped, ...merged }, { headers: { "Cache-Control": "public, max-age=300" } });
   } catch (err) {
     console.error("[apps/store] proxy failed:", err);
@@ -77,7 +82,7 @@ async function slugAwareSearch(params: URLSearchParams, search: SlugSearch, limi
 async function detail(slug: string) {
   const lookup = lookupClawhubOwner(slug, { timeoutMs: 4_000 });
   try {
-    const res = await fetch(`${STORE_API}/${slug}`, {
+    const res = await fetch(`${storeApiUrl()}/${slug}`, {
       headers: { "Accept": "application/json" },
       signal: AbortSignal.timeout(8000),
     });
@@ -138,8 +143,17 @@ export async function GET(req: Request) {
   if (category) params.set("category", category);
   const q = url.searchParams.get("q");
   if (q) params.set("q", q);
+  // The portal's newer filters, forwarded only when asked and only with a
+  // value it knows. A portal that predates them ignores them and answers
+  // skills, as before; without `kind` the newer one answers skills too.
+  for (const [name, allowed] of LIST_FILTERS) {
+    const value = url.searchParams.get(name);
+    if (value === null) continue;
+    if (!allowed.test(value)) return NextResponse.json({ error: `Invalid ${name}` }, { status: 400 });
+    params.set(name, value);
+  }
 
   const search = q ? slugSearch(q) : null;
   if (search) return slugAwareSearch(params, search, limit, category);
-  return proxy(`${STORE_API}?${params}`, "Failed to fetch store");
+  return proxy(`${storeApiUrl()}?${params}`, "Failed to fetch store");
 }
