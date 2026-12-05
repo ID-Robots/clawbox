@@ -37,8 +37,8 @@ vi.mock("@/lib/edition-source", async (importOriginal) => ({
 }));
 
 describe("the release the box ships", () => {
-  it("is 4.4.1", () => {
-    expect(PACKAGE_VERSION).toBe("4.4.1");
+  it("is 4.4.2", () => {
+    expect(PACKAGE_VERSION).toBe("4.4.2");
   });
 
   it("is the release line the What's new card announces", () => {
@@ -176,8 +176,10 @@ describe("the release-facing documents follow the release", () => {
   });
 
   it("this release's notes name the release they follow", () => {
-    // 4.4.1 follows 4.4.0 on the same line; 4.4.0 followed the previous line.
-    expect(read(`RELEASE-NOTES-${PACKAGE_VERSION}.md`)).toContain("Previous release: v4.4.0, 28 November 2026.");
+    // 4.4.2 follows 4.4.1 and 4.4.1 followed 4.4.0, all on the same line;
+    // 4.4.0 followed the previous line.
+    expect(read(`RELEASE-NOTES-${PACKAGE_VERSION}.md`)).toContain("Previous release: v4.4.1, 3 December 2026.");
+    expect(read("RELEASE-NOTES-4.4.1.md")).toContain("Previous release: v4.4.0, 28 November 2026.");
     expect(read("RELEASE-NOTES-4.4.0.md")).toContain(`Previous release: v${PREVIOUS_RELEASE}.0, 6 November 2026.`);
   });
 
