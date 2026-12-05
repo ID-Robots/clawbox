@@ -5,7 +5,7 @@ import { useT } from "@/lib/i18n";
 import { whatsNewEn } from "@/lib/edition-translations/en-whats-new";
 import { isWhatsNewVersion, WHATS_NEW_HIGHLIGHTS, WHATS_NEW_RELEASE } from "@/lib/whats-new";
 import { isNamedChannel, type UpdateWhatsNewPanel as Panel } from "@/lib/update-whats-new";
-import UpdateWhatsNewShowcase, { type Floor } from "@/components/UpdateWhatsNewShowcase";
+import UpdateWhatsNewShowcase, { type Floor, type ShowcaseItem } from "@/components/UpdateWhatsNewShowcase";
 
 interface UpdateWhatsNewPanelProps {
   /** What to draw — `updateWhatsNewPanel()` of the route's answer. */
@@ -227,9 +227,16 @@ function CardImage({ src, className }: { src: string; className: string }) {
  * and the release page. The window was drawn with the Material Symbols font
  * before the box went down, unlike the /updating page, so the cards use the
  * catalogue's own glyphs; the showcase draws inline SVG only.
+ *
+ * A target whose notes carry clips (TASK-3164) is shown in the showcase from
+ * its OWN highlights, each with its clip: the release this build has never
+ * seen, before it is installed. A highlight this build's catalogue also has
+ * (the same English title) is told in the owner's language and keeps its
+ * screenshot, with its demo, for when the clip fails.
  */
 function FeatureCards({ panel, compact, headingLevel }: { panel: Panel; compact: boolean; headingLevel: "h2" | "h3" }) {
   const tr = useFloor();
+  const { tableLocale = "en" } = useT();
   const Heading = headingLevel;
   const CardHeading = headingLevel === "h2" ? "h3" : "h4";
   const bundled = panel.kind === "bundled" || isWhatsNewVersion(panel.version);
@@ -273,6 +280,45 @@ function FeatureCards({ panel, compact, headingLevel }: { panel: Panel; compact:
     </a>
   );
 
+  const showcaseLink = (
+    <a
+      href={panel.releaseUrl}
+      target="_blank"
+      rel="noopener noreferrer"
+      className="inline-flex items-center gap-1 text-[12.5px] font-medium text-orange-400 no-underline hover:text-orange-300"
+    >
+      {tr("update.whatsNewReleaseNotes", "Read the full release notes")}
+      <ExternalIcon />
+    </a>
+  );
+  const clips: ShowcaseItem[] = panel.kind === "notes" && panel.highlights.some((item) => item.media)
+    ? panel.highlights.map((item, index, all) => {
+        const known = WHATS_NEW_HIGHLIGHTS.find((entry) => item.title && whatsNewEn[entry.title] === item.title);
+        // A highlight this build's catalogue also tells: its key (the chip and
+        // the demo over its screenshot) and its text in the owner's language.
+        // Twice in the notes, it is that once and a plain item after. Its lang
+        // is the loaded table's when that table translated it, else English.
+        const title = known ? tr(known.title, whatsNewEn[known.title]) : "";
+        return known && all.findIndex((other) => other.title === item.title) === index
+          ? { key: known.title, title, body: tr(known.body, whatsNewEn[known.body]), image: known.fullImage, media: item.media, lang: title !== whatsNewEn[known.title] ? tableLocale : "en" }
+          : { key: `${index}:${item.title}`, title: item.title, body: item.body, image: null, media: item.media, lang: "en" };
+      })
+    : [];
+  if (!compact && clips.length > 0) {
+    return (
+      <section aria-label={title} data-testid="update-whats-new" data-kind={panel.kind} data-variant="grid" className="flex h-full min-w-0 flex-col">
+        <Heading className="sr-only">{title}</Heading>
+        <UpdateWhatsNewShowcase
+          items={clips}
+          release={panel.version ?? WHATS_NEW_RELEASE}
+          tr={tr}
+          headingLevel={CardHeading}
+          releaseLink={showcaseLink}
+        />
+      </section>
+    );
+  }
+
   if (!compact && bundled && WHATS_NEW_HIGHLIGHTS.length > 0) {
     return (
       <section aria-label={title} data-testid="update-whats-new" data-kind={panel.kind} data-variant="grid" className="flex h-full min-w-0 flex-col">
@@ -287,17 +333,7 @@ function FeatureCards({ panel, compact, headingLevel }: { panel: Panel; compact:
           release={WHATS_NEW_RELEASE}
           tr={tr}
           headingLevel={CardHeading}
-          releaseLink={
-            <a
-              href={panel.releaseUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center gap-1 text-[12.5px] font-medium text-orange-400 no-underline hover:text-orange-300"
-            >
-              {tr("update.whatsNewReleaseNotes", "Read the full release notes")}
-              <ExternalIcon />
-            </a>
-          }
+          releaseLink={showcaseLink}
         />
       </section>
     );
