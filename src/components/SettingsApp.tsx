@@ -52,6 +52,7 @@ import JobAlertsPanel from "./JobAlertsPanel";
 import DbMaintenancePanel from "./DbMaintenancePanel";
 import ClawboxMcpPanel from "./ClawboxMcpPanel";
 import PathGuardPanel from "./PathGuardPanel";
+import GoogleConnectPanel from "./GoogleConnectPanel";
 import ComputerUsePanel from "./ComputerUsePanel";
 import UsersPanel from "./UsersPanel";
 import { useSettledSessionUser } from "@/lib/use-session-user";
@@ -4826,6 +4827,10 @@ export default function SettingsApp({ ui, asPage = false }: SettingsAppProps) {
                 })}
               </div>
             </div>
+            {/* The owner's Google account for the assistant's Calendar and
+                Drive (TASK-1731): another outside account, so on this page.
+                Draws nothing until the box has ClawBox's Google client. */}
+            <GoogleConnectPanel />
           </div>
         )}
 

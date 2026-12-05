@@ -247,7 +247,13 @@ case "$1" in
     printf 'archive' > "$out/fixture-openclaw-backup.tar.gz"; printf '{"ok":true}\n' ;;
   doctor)
     printf 'doctor-start\n' >> '{root}/events'
+    watched='{root}/.openclaw/workspace/state/watch.json'; seen=$(cat "$watched" 2>/dev/null)
     sleep 0.15
+    # The pinned core's pre-repair copy refuses a file that changed under it, a
+    # warning the pass goes on past.
+    if [ -f "$watched" ] && [ "$(cat "$watched")" != "$seen" ]; then
+      printf 'Pre-repair recovery copy was unavailable: Original update capture failed; incomplete copy removed | Original update file changed before capture: %s.\n' "$watched"
+    fi
     [ ! -f '{root}/doctor-says' ] || cat '{root}/doctor-says'
     if [ -f '{root}/doctor-mutates' ]; then
       printf 'migrated-by-%s' "$version" > '{root}/.openclaw/agents/main/agent/openclaw-agent.sqlite'
@@ -269,6 +275,16 @@ case "$1" in
       printf 'Plugin migration obligations changed during migration input publication. expected=[codex], current=[codex], changed=[codex:command, codex:reason].\n'
       exit 1
     fi
+    # The configured codex plugin beside a renamed config key: every doctor
+    # pass leaves its data/settings upgrade pending and fails loading its
+    # Doctor source, until an `update repair` (unless codex-pending says sticky).
+    if [ -f '{root}/codex-pending' ]; then
+      printf -- '- Refreshed stale configured plugin "codex" from @openclaw/codex@%s.\n' "$version"
+      printf '[state-migrations] Plugin "codex" data/settings upgrade is unfinished: The configured plugin package is missing or has not converged. Your existing data and settings have been kept. Run "openclaw update repair", then "openclaw doctor --fix" to retry the upgrade.\n'
+      printf 'doctor-end\n' >> '{root}/events'
+      printf 'Doctor could not complete maintenance. Check the reported service state and resolve the failure.\nPlugin codex Doctor source must be prepared before loading\n'
+      exit 1
+    fi
     [ ! -f '{root}/doctor-hangs' ] || sleep 30
     printf 'doctor-end\n' >> '{root}/events'
     exit "$(cat '{root}/core-exit')" ;;
@@ -281,6 +297,7 @@ case "$1" in
     printf 'update-%s policy=%s\n' "$2" "${OPENCLAW_SERVICE_REPAIR_POLICY:-unset}" >> '{root}/events'
     if [ "$2" = status ] && [ -f '{root}/update-status.json' ]; then cat '{root}/update-status.json'; fi
     if [ "$2" = repair ]; then printf '{"status":"ok","mode":"repair","reconciledRuns":["run-1"]}\n'; fi
+    if [ "$2" = repair ] && [ "$(cat '{root}/codex-pending' 2>/dev/null)" != sticky ]; then rm -f '{root}/codex-pending'; fi
     exit 0 ;;
   *) exit 64 ;;
 esac
@@ -356,6 +373,7 @@ ln -s ../lib/node_modules/openclaw/openclaw.mjs "$prefix/bin/openclaw"
         source=worker.read_text().replace('/var/lib/clawbox/root-exec-mirror',str(root/'mirror'))
         source=source.replace('/run/clawbox-x64-core.lock',str(root/'core.lock'))
         source=source.replace('/run/clawbox-gateway-maintenance',str(root/'guard'))
+        source=source.replace('/run/clawbox-x64-gateway-restart-owed',str(root/'restart-owed'))
         source=source.replace('/usr/local/libexec/clawbox/clawbox-gateway-maintenance.sh',str(maintenance))
         source=source.replace('/usr/local/libexec/clawbox/clawbox-x64-gateway.sh',str(gateway))
         source=source.replace('/usr/bin/systemctl',str(systemctl))
@@ -462,6 +480,230 @@ printf 'patched\\n' > "$1/patched-by-hook.js"
         self.assertLess(events.index('patch-backup-sqlite'),events.index('gateway-stop'))
         self.assertIn('system-start',events)
         self.assertFalse((root/'guard').exists())
+
+    DIST_PATCHES=['openclaw-reasoning-stream-patch.mjs','openclaw-transcript-seq-patch.mjs']
+
+    def dist_patch_fixture(self,doctor_exit=0):
+        """The core fixture with both dist patches in the mirror; `node <patch> <core>` records who ran
+        which copy over which core, and writes the core once (patch-exit makes it fail instead)."""
+        root,worker,_=self.core_fixture(doctor_exit)
+        for name in self.DIST_PATCHES:
+            (root/'mirror/scripts'/name).write_text('// fixture\n')
+        # The mutable checkout is not where the patches come from.
+        (root/'scripts').mkdir(exist_ok=True)
+        for name in self.DIST_PATCHES:
+            (root/'scripts'/name).write_text('// checkout\n')
+        (root/'runuser').write_text('#!/bin/sh\nFIXTURE_AS=$2; export FIXTURE_AS\nshift 3\nexec "$@"\n')
+        node=root/'runtime/node'
+        node.write_text(node.read_text().replace('  *) exit 64 ;;',f'''  *-patch.mjs)
+    printf 'patch %s as=%s core=%s\\n' "$1" "$FIXTURE_AS" "$2" >> '{root}/events'
+    [ ! -f '{root}/patch-exit' ] || exit "$(cat '{root}/patch-exit')"
+    if [ -e "$2/$(basename "$1").done" ]; then echo already applied; else echo applied; touch "$2/$(basename "$1").done"; fi
+    # A step cut short right after a patch landed, before the gateway was stopped.
+    if [ -f '{root}/cut-after-patch' ] && [ "$(basename "$1")" = openclaw-transcript-seq-patch.mjs ]; then
+      rm -f '{root}/cut-after-patch'; kill -KILL "$PPID"
+    fi ;;
+  *) exit 64 ;;'''))
+        # The gateway's state follows the bridge: stopped by a stop, running after a start (unless start-fails).
+        (root/'gateway-state').write_text('active\n')
+        (root/'gateway').write_text(f'''#!/bin/sh
+printf 'gateway-%s\\n' "$1" >> '{root}/events'
+# A step cut short after it stopped the gateway, before it started it again.
+if [ "$1" = stop ] && [ -f '{root}/cut-after-stop' ]; then rm -f '{root}/cut-after-stop'; kill -KILL "$PPID"; fi
+[ "$1" = is-active ] || exit 0
+state=$(cat '{root}/gateway-state')
+# Something else starts the gateway right after the step's first look at it.
+if [ -f '{root}/started-meanwhile' ]; then rm -f '{root}/started-meanwhile'; echo active > '{root}/gateway-state'; fi
+[ "$state" = active ]
+''')
+        (root/'systemctl').write_text(f'''#!/bin/sh
+printf 'system-%s\\n' "$1" >> '{root}/events'
+case "$1" in
+  stop) echo inactive > '{root}/gateway-state' ;;
+  start) [ ! -f '{root}/start-fails' ] || exit 1; echo active > '{root}/gateway-state' ;;
+esac
+''')
+        (root/'events').write_text('')
+        return root,worker
+
+    def patch_events(self,root):
+        return [line for line in (root/'events').read_text().splitlines() if line.startswith('patch ')]
+
+    def test_patch_step_applies_both_dist_patches_as_owner_and_restarts_the_gateway_to_load_them(self):
+        """TASK-2976: openclaw_patch was an echo on this desktop, so an update never patched the core."""
+        root,worker=self.dist_patch_fixture()
+        result=self.run_worker(worker,'openclaw_patch')
+        self.assertEqual(result.returncode,0,result.stderr)
+        core=root/'lib/node_modules/openclaw'
+        self.assertEqual(self.patch_events(root),[f'patch {root}/mirror/scripts/{name} as=fixture core={core}' for name in self.DIST_PATCHES])
+        self.assertIn('restarting the gateway to load it',result.stdout)
+        events=(root/'events').read_text().splitlines()
+        self.assertLess(max(i for i,e in enumerate(events) if e.startswith('patch ')),events.index('gateway-stop'))
+        self.assertIn('system-start',events)
+        self.assertNotIn('validate-2026.8.1',events)
+        self.assertFalse((root/'guard').exists())
+        # Already applied: nothing changed, so the gateway runs on.
+        (root/'events').write_text('')
+        result=self.run_worker(worker,'openclaw_patch')
+        self.assertEqual(result.returncode,0,result.stderr)
+        self.assertEqual(len(self.patch_events(root)),2)
+        self.assertIn('the gateway kept running',result.stdout)
+        self.assertNotIn('gateway-stop',(root/'events').read_text())
+
+    def test_patch_step_failure_or_missing_patch_is_a_warning_never_the_steps(self):
+        for case in ['fails','missing']:
+            with self.subTest(case=case):
+                root,worker=self.dist_patch_fixture()
+                if case=='fails': (root/'patch-exit').write_text('1')
+                else:
+                    for name in self.DIST_PATCHES: (root/'mirror/scripts'/name).unlink()
+                result=self.run_worker(worker,'openclaw_patch')
+                self.assertEqual(result.returncode,0,result.stderr)
+                warnings=[line for line in result.stdout.splitlines() if 'WARNING:' in line]
+                self.assertEqual(len(warnings),2,result.stdout)
+                self.assertIn('transcript seq patch not applied',warnings[1])
+                if case=='missing': self.assertIn('not found',warnings[1])
+                self.assertEqual(len(self.patch_events(root)),2 if case=='fails' else 0)
+                self.assertNotIn('gateway-stop',(root/'events').read_text())
+
+    def test_core_step_starts_the_gateway_on_a_patched_core_so_the_patch_step_has_nothing_to_restart(self):
+        root,worker=self.dist_patch_fixture()
+        self.unsettle_core(root)
+        result=self.run_worker(worker,'openclaw_install')
+        self.assertEqual(result.returncode,0,result.stderr)
+        events=(root/'events').read_text().splitlines()
+        self.assertLess(events.index('gateway-stop'),events.index(next(e for e in events if e.startswith('patch '))))
+        self.assertLess(max(i for i,e in enumerate(events) if e.startswith('patch ')),events.index('system-start'))
+        (root/'events').write_text('')
+        result=self.run_worker(worker,'openclaw_patch')
+        self.assertEqual(result.returncode,0,result.stderr)
+        self.assertIn('the gateway kept running',result.stdout)
+        self.assertNotIn('gateway-stop',(root/'events').read_text())
+
+    def test_core_step_refused_by_validation_writes_no_patch_the_gateway_would_never_load(self):
+        """The failing step returns before its restart: a core patched then would run unpatched for good."""
+        root,worker=self.dist_patch_fixture(42)
+        result=self.run_worker(worker,'openclaw_install')
+        self.assertEqual(result.returncode,42,result.stderr)
+        self.assertEqual(self.patch_events(root),[])
+        self.assertNotIn('gateway-stop',(root/'events').read_text())
+
+    def test_patch_step_whose_start_failed_finishes_the_restart_on_the_retry(self):
+        """The retry finds the patch "already applied": the owed restart is what starts the gateway again."""
+        root,worker=self.dist_patch_fixture()
+        (root/'start-fails').write_text('')
+        result=self.run_worker(worker,'openclaw_patch')
+        self.assertNotEqual(result.returncode,0)
+        self.assertEqual((root/'gateway-state').read_text().strip(),'inactive')
+        (root/'start-fails').unlink(); (root/'events').write_text('')
+        result=self.run_worker(worker,'openclaw_patch')
+        self.assertEqual(result.returncode,0,result.stderr)
+        self.assertIn('already applied',result.stdout)
+        self.assertIn('Finishing the gateway restart',result.stdout)
+        self.assertIn('system-start',(root/'events').read_text().splitlines())
+        self.assertEqual((root/'gateway-state').read_text().strip(),'active')
+        self.assertFalse((root/'restart-owed').exists())
+
+    def test_patch_step_cut_short_after_the_patch_restarts_the_gateway_on_the_retry(self):
+        root,worker=self.dist_patch_fixture()
+        (root/'cut-after-patch').write_text('')
+        result=self.run_worker(worker,'openclaw_patch')
+        self.assertNotEqual(result.returncode,0)
+        self.assertNotIn('gateway-stop',(root/'events').read_text())
+        (root/'events').write_text('')
+        result=self.run_worker(worker,'openclaw_patch')
+        self.assertEqual(result.returncode,0,result.stderr)
+        events=(root/'events').read_text().splitlines()
+        self.assertLess(events.index('gateway-stop'),events.index('system-start'))
+        self.assertFalse((root/'restart-owed').exists())
+        # Done: the next run owes nothing and leaves the gateway running.
+        (root/'events').write_text('')
+        result=self.run_worker(worker,'openclaw_patch')
+        self.assertIn('the gateway kept running',result.stdout)
+        self.assertNotIn('gateway-stop',(root/'events').read_text())
+
+    def test_patch_step_never_starts_a_gateway_that_was_not_running(self):
+        root,worker=self.dist_patch_fixture()
+        (root/'gateway-state').write_text('inactive\n')
+        for _ in range(2):
+            result=self.run_worker(worker,'openclaw_patch')
+            self.assertEqual(result.returncode,0,result.stderr)
+            self.assertNotIn('system-start',(root/'events').read_text().splitlines())
+        self.assertEqual(len(self.patch_events(root)),4)
+        self.assertEqual((root/'gateway-state').read_text().strip(),'inactive')
+        self.assertFalse((root/'restart-owed').exists())
+
+    def test_patch_step_restart_takes_no_guard_so_a_run_cut_short_in_it_is_finished_by_the_retry(self):
+        """A guard left by the killed run would pass for another holder's: gateway down, exit 0."""
+        root,worker=self.dist_patch_fixture()
+        (root/'cut-after-stop').write_text('')
+        result=self.run_worker(worker,'openclaw_patch')
+        self.assertNotEqual(result.returncode,0)
+        self.assertEqual((root/'gateway-state').read_text().strip(),'inactive')
+        # The guard helper reloads systemd on every enter and leave: it never ran.
+        self.assertNotIn('system-daemon-reload',(root/'events').read_text().splitlines())
+        self.assertFalse((root/'guard').exists())
+        (root/'events').write_text('')
+        result=self.run_worker(worker,'openclaw_patch')
+        self.assertEqual(result.returncode,0,result.stderr)
+        self.assertIn('Finishing the gateway restart',result.stdout)
+        events=(root/'events').read_text().splitlines()
+        self.assertIn('system-start',events)
+        self.assertNotIn('system-daemon-reload',events)
+        self.assertEqual((root/'gateway-state').read_text().strip(),'active')
+        self.assertFalse((root/'restart-owed').exists())
+
+    def test_patch_step_owes_a_start_to_a_gateway_started_while_it_patched(self):
+        """Its record still said inactive: when the start then failed, the retry dropped it."""
+        root,worker=self.dist_patch_fixture()
+        (root/'gateway-state').write_text('inactive\n')
+        (root/'started-meanwhile').write_text(''); (root/'start-fails').write_text('')
+        result=self.run_worker(worker,'openclaw_patch')
+        self.assertNotEqual(result.returncode,0)
+        self.assertEqual((root/'gateway-state').read_text().strip(),'inactive')
+        (root/'start-fails').unlink()
+        result=self.run_worker(worker,'openclaw_patch')
+        self.assertEqual(result.returncode,0,result.stderr)
+        self.assertEqual((root/'gateway-state').read_text().strip(),'active')
+        self.assertFalse((root/'restart-owed').exists())
+
+    def test_patch_step_owing_a_start_leaves_another_holders_guard_alone(self):
+        root,worker=self.dist_patch_fixture()
+        (root/'start-fails').write_text('')
+        self.assertNotEqual(self.run_worker(worker,'openclaw_patch').returncode,0)
+        (root/'start-fails').unlink()
+        subprocess.run(['/bin/bash',str(root/'maintenance'),'enter'],check=True)
+        (root/'events').write_text('')
+        result=self.run_worker(worker,'openclaw_patch')
+        self.assertEqual(result.returncode,0,result.stderr)
+        self.assertTrue((root/'guard').is_dir())
+        self.assertNotIn('system-start',(root/'events').read_text().splitlines())
+        self.assertEqual((root/'restart-owed').read_text().split()[0],'active')
+
+    def test_patch_step_under_another_holders_guard_owes_no_restart_afterwards(self):
+        """The holder starts the gateway on the patched core: a record left behind would restart it again later."""
+        root,worker=self.dist_patch_fixture()
+        (root/'gateway-state').write_text('inactive\n'); (root/'guard').mkdir()
+        result=self.run_worker(worker,'openclaw_patch')
+        self.assertEqual(result.returncode,0,result.stderr)
+        self.assertNotIn('system-start',(root/'events').read_text().splitlines())
+        self.assertFalse((root/'restart-owed').exists())
+        (root/'guard').rmdir(); (root/'gateway-state').write_text('active\n'); (root/'events').write_text('')
+        result=self.run_worker(worker,'openclaw_patch')
+        self.assertIn('the gateway kept running',result.stdout)
+        self.assertNotIn('gateway-stop',(root/'events').read_text())
+
+    def test_patch_step_leaves_an_unsettled_core_and_its_gateway_alone(self):
+        root,worker=self.dist_patch_fixture()
+        self.unsettle_core(root)
+        result=self.run_worker(worker,'openclaw_patch')
+        self.assertEqual(result.returncode,0,result.stderr)
+        self.assertIn('WARNING: core dist patches not applied: the installed OpenClaw is not settled',result.stdout)
+        self.assertEqual(self.patch_events(root),[])
+        events=(root/'events').read_text().splitlines()
+        self.assertNotIn('gateway-stop',events)
+        self.assertNotIn('system-stop',events)
+        self.assertNotIn('system-start',events)
 
     def test_concurrent_core_steps_never_overlap(self):
         root,worker,_=self.core_fixture()
@@ -637,6 +879,42 @@ exit {code}
                 else:
                     self.assertNotEqual(result.returncode,0)
                     self.assertEqual(events.count('doctor-start'),doctors,events)
+                    self.assertIn('restoring OpenClaw 2026.8.1',result.stderr)
+                    self.assertEqual(self.core_version(root/'lib/node_modules/openclaw'),'2026.8.1')
+                    self.assertEqual((root/'.openclaw/agents/main/agent/openclaw-agent.sqlite').read_text(),'agent-2026.8.1')
+                    self.assertNotIn('validate-2026.9.1',events)
+                self.assertFalse((root/'.openclaw-migration-pending').exists())
+
+    def test_plugin_upgrade_left_pending_while_a_workspace_file_changes_gets_update_repair_then_one_more_pass(self):
+        """TASK-3084: the owner's writer breaks doctor's own copy (a warning); the pending upgrade earns update repair and one more doctor; still pending rolls back."""
+        for sticky in [False,True]:
+            with self.subTest(still_pending=sticky):
+                root,worker,_=self.core_fixture()
+                (root/'mirror/config/openclaw-target.txt').write_text('2026.9.1\n')
+                (root/'doctor-mutates').write_text('')
+                (root/'codex-pending').write_text('sticky' if sticky else '')
+                watched=root/'.openclaw/workspace/state/watch.json'
+                watched.parent.mkdir(parents=True); watched.write_text('0\n')
+                writer=subprocess.Popen(['/bin/sh','-c','n=0; while :; do n=$((n+1)); echo $n > "$1"; sleep 0.01; done','_',str(watched)])
+                try:
+                    result=self.run_worker(worker,'openclaw_install')
+                finally:
+                    writer.kill(); writer.wait()
+                events=(root/'events').read_text().splitlines()
+                log=(self.recovery_points(root)[0]/'doctor.log').read_text()
+                self.assertEqual(log.count('Original update file changed before capture'),2,log)
+                self.assertEqual(log.count('Refreshed stale configured plugin'),2 if sticky else 1,log)
+                self.assertEqual(log.count('"mode":"repair"'),1,log)
+                order=['doctor-start','doctor-end','update-repair policy=external','doctor-start','doctor-end']
+                self.assertEqual([e for e in events if e in order][:5],order,events)
+                if not sticky:
+                    self.assertEqual(result.returncode,0,result.stderr)
+                    self.assertEqual(events.count('doctor-start'),3,events)
+                    self.assertEqual(self.core_version(root/'lib/node_modules/openclaw'),'2026.9.1')
+                    self.assertIn('configuration accepted',result.stdout)
+                else:
+                    self.assertNotEqual(result.returncode,0)
+                    self.assertEqual(events.count('doctor-start'),2,events)
                     self.assertIn('restoring OpenClaw 2026.8.1',result.stderr)
                     self.assertEqual(self.core_version(root/'lib/node_modules/openclaw'),'2026.8.1')
                     self.assertEqual((root/'.openclaw/agents/main/agent/openclaw-agent.sqlite').read_text(),'agent-2026.8.1')

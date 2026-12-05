@@ -1,13 +1,13 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { memo, useState } from "react";
 import type { TeamActivity } from "@/lib/use-coding-agent-activity";
 import type { TeamStatus } from "@/lib/coding-team-status";
 import type { TeamStartStep } from "@/lib/coding-start-phase";
 import { isSettledTeamStatus } from "@/lib/coding-team-status";
 import { taskTitle } from "@/lib/task-title";
 import { teamModelsLabel } from "@/lib/coding-model-names";
-import { boxNowMs } from "@/lib/box-clock";
+import { useCardClock } from "@/lib/use-card-clock";
 import CodingModelChip from "./CodingModelChip";
 
 /**
@@ -116,7 +116,18 @@ function tokens(n: number): string {
   return String(n);
 }
 
-export default function CodingTeamActivityCard(
+/**
+ * How long the team has been at it, or took — ticking on the page's one
+ * shared second (use-card-clock.ts) while it is not settled. A leaf of its own
+ * (TASK-3060): held by the card, every second re-rendered the whole card to
+ * move one number.
+ */
+function TeamClock({ from, to, settled }: { from: number; to: number | null; settled: boolean }) {
+  const now = useCardClock(!settled);
+  return <>{elapsed(from, settled ? (to ?? now) : now)}</>;
+}
+
+function CodingTeamActivityCard(
   { team, labels, openLabel, onOpen, onDismiss, autoHiding = false }: {
     team: TeamActivity;
     labels: CodingTeamCardLabels;
@@ -131,13 +142,8 @@ export default function CodingTeamActivityCard(
   const settled = isSettledTeamStatus(team.status);
   const live = !settled && team.status !== "queued";
   // A queued team's clock runs too: it is time the owner is waiting. It is the
-  // box's clock (src/lib/box-clock.ts), as the team's start is stamped on it.
-  const [now, setNow] = useState(() => boxNowMs());
-  useEffect(() => {
-    if (settled) return;
-    const id = setInterval(() => setNow(boxNowMs()), 1000);
-    return () => clearInterval(id);
-  }, [settled]);
+  // box's clock (src/lib/box-clock.ts), as the team's start is stamped on it —
+  // ticked by the TeamClock leaf, not by the whole card.
   const [expanded, setExpanded] = useState(false);
   const toggle = () => setExpanded((v) => !v);
 
@@ -148,7 +154,7 @@ export default function CodingTeamActivityCard(
   const startLine = startStep ? (labels.startSteps?.[startStep] ?? START_STEP_FALLBACK[startStep]) : null;
   const statusColor = STATUS_TONE[team.status];
   const title = taskTitle(team.goal, TITLE_CHARS) || team.projectId || statusWord;
-  const took = elapsed(team.startedAt, settled ? (team.finishedAt ?? now) : now);
+  const took = <TeamClock from={team.startedAt} to={team.finishedAt} settled={settled} />;
   const total = team.tasksTotal;
   const done = team.tasksDone;
   const ratio = total > 0 ? Math.min(1, done / total) : 0;
@@ -164,7 +170,7 @@ export default function CodingTeamActivityCard(
   // the workers' model first, at most two names then "+N".
   const models = teamModelsLabel(team.agents);
 
-  const counters: string[] = [];
+  const counters: React.ReactNode[] = [];
   if (team.agents.length > 0 && labels.agents) counters.push(labels.agents.replaceAll("{n}", String(team.agents.length)));
   if (team.tokensUsed > 0 && labels.tokensWord) counters.push(`${tokens(team.tokensUsed)} ${labels.tokensWord}`);
   counters.push(took);
@@ -430,3 +436,6 @@ export default function CodingTeamActivityCard(
     </div>
   );
 }
+
+/** Memoized (TASK-3060): the same `team` object and stable handlers draw nothing new. */
+export default memo(CodingTeamActivityCard);

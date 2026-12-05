@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { artifactUrl, type CodingAgentActivity, type CodingTodo } from "@/lib/use-coding-agent-activity";
 import type { CodingRunStatus } from "@/lib/coding-agent-status";
 import type { RunCardStartStep } from "@/lib/coding-start-phase";
@@ -8,7 +8,7 @@ import { describeProgressLine, estimateRunProgress, type ProgressDescription, ty
 import { taskTitle } from "@/lib/task-title";
 import { runModelId } from "@/lib/coding-model-names";
 import { notifyCodingRunStarted } from "@/lib/ui-events";
-import { boxNowMs } from "@/lib/box-clock";
+import { useCardClock } from "@/lib/use-card-clock";
 import RunProgressBar, { RUN_TONE } from "./RunProgressBar";
 import { RunModelChip } from "./CodingModelChip";
 
@@ -230,6 +230,25 @@ function elapsed(from: number, to: number): string {
   return `${m}m ${s - m * 60}s`;
 }
 
+/** How long the run has been going, or took: ticking while it is live or queued, frozen once it ends. */
+function RunClock({ from, to, ticking }: { from: number; to: number | null | undefined; ticking: boolean }) {
+  const now = useCardClock(ticking);
+  return <>{elapsed(from, ticking ? now : (to ?? now))}</>;
+}
+
+/** The live run's bar, off its own plan, with the time left on the same clock. */
+function LiveRunProgressBar({ status, startedAt, todos, color, timeLeft }: {
+  status: CodingRunStatus;
+  startedAt: number;
+  todos: CodingTodo[];
+  color: string;
+  timeLeft: string;
+}) {
+  const now = useCardClock(true);
+  const est = estimateRunProgress({ status, startedAt, todos }, now);
+  return <RunProgressBar estimate={est} color={color} timeLeft={timeLeft} testId="coding-agent-progressbar" />;
+}
+
 /** "46k" / "1.3M" — the Coding Agent app's own compaction. */
 function tokens(n: number): string {
   if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
@@ -304,7 +323,7 @@ async function readErrorLine(res: Response, fallback: string): Promise<string> {
   }
 }
 
-export default function CodingAgentActivityPill(
+function CodingAgentActivityPill(
   { run, labels, openLabel, onOpen, onPreview, onDismiss, autoHiding = false, canControl = false, onChanged, pausedWhy = null }: {
     run: CodingAgentActivity;
     /**
@@ -407,14 +426,34 @@ export default function CodingAgentActivityPill(
   // A queued run's clock runs too: it is time the owner is waiting. It is the
   // box's clock (src/lib/box-clock.ts), as the run's start is stamped on it.
   const ticking = live || status === "queued";
-  const [now, setNow] = useState(() => boxNowMs());
-  useEffect(() => {
-    if (!ticking) return;
-    const id = setInterval(() => setNow(boxNowMs()), 1000);
-    return () => clearInterval(id);
-  }, [ticking]);
   const [expanded, setExpanded] = useState(false);
   const toggle = () => setExpanded((v) => !v);
+  // The final state arrived: the card folds to its one line by itself, even
+  // one the owner had opened while it ran (TASK-3060). Finished, failed and
+  // refused cards used to keep their full height until somebody pressed ×,
+  // and piled up in the transcript. Opening it again stays the owner's call.
+  // Before the paint.
+  const wasSettledRef = useRef(settled);
+  useLayoutEffect(() => {
+    const was = wasSettledRef.current;
+    wasSettledRef.current = settled;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- the record settled: fold before the paint
+    if (settled && !was) setExpanded(false);
+  }, [settled]);
+  // What the end of a run or the fold takes away (Pause, the live step chip,
+  // the details) hands the keyboard to the card's own toggle as it goes, when
+  // it held it: a focused control that unmounts drops the focus out of the
+  // chat. A ref's cleanup runs while the element is still in the document.
+  const toggleRef = useRef<HTMLDivElement>(null);
+  const handsFocusBack = useCallback((el: HTMLElement | null) => {
+    if (!el) return;
+    return () => {
+      if (typeof document !== "undefined" && el.contains(document.activeElement)) toggleRef.current?.focus();
+    };
+  }, []);
+  // The settled card, closed: ONE line — status, the run, the reason — with
+  // Open and × still on it. The chevron brings the whole card back.
+  const compact = settled && !expanded;
 
   const tone = RUN_TONE[status];
   // A run the OWNER started says so, so the assistant is not credited with
@@ -427,7 +466,6 @@ export default function CodingAgentActivityPill(
         ? labels.runningOwner
         : status === "queued" ? (labels.queued ?? labels.draft) : labels[status];
   const startLine = startStep ? (labels.startSteps?.[startStep] ?? START_STEP_FALLBACK[startStep]) : null;
-  const took = elapsed(run.startedAt, ticking ? now : (run.completedAt ?? now));
   const title = firstLine(run.task) || run.projectId || label;
 
   // Tolerate a record from before these fields existed (or a test's stub).
@@ -439,8 +477,6 @@ export default function CodingAgentActivityPill(
   const progress = run.progress ?? [];
   const screenshots = run.screenshots ?? [];
   const todos = run.todos ?? [];
-  // How far along, honestly — off the run's own plan, or not at all.
-  const est = estimateRunProgress({ status, startedAt: run.startedAt, todos }, now);
   const todosDone = todos.filter((t) => t.status === "completed").length;
   const activeTodo = todos.find((t) => t.status === "in_progress") ?? null;
   // What the run says it is doing, in its own present tense.
@@ -500,7 +536,7 @@ export default function CodingAgentActivityPill(
     meta.push(<span key="tokens">{`${tokens(used)} ${labels.tokensWord}`}</span>);
   }
   // aria-hidden lives on the clock's own span below.
-  meta.push(<span key="took" aria-hidden="true">{took}</span>);
+  meta.push(<span key="took" aria-hidden="true"><RunClock from={run.startedAt} to={run.completedAt} ticking={ticking} /></span>);
   if (settled && run.prNumber != null) {
     meta.push(
       <span
@@ -536,6 +572,7 @@ export default function CodingAgentActivityPill(
       data-run-id={run.id}
       data-status={status}
       data-expanded={expanded ? "true" : "false"}
+      data-compact={compact ? "true" : undefined}
       className={autoHiding ? "coding-agent-autohide" : undefined}
       role="status"
       // The elapsed time re-renders every second. Inside a polite live region
@@ -554,7 +591,7 @@ export default function CodingAgentActivityPill(
         display: "flex",
         flexDirection: "column",
         gap: 4,
-        padding: "10px 12px",
+        padding: compact ? "7px 12px" : "10px 12px",
         borderRadius: 14,
         background: "rgba(0,0,0,0.35)",
         border: "1px solid rgba(255,255,255,0.1)",
@@ -574,6 +611,7 @@ export default function CodingAgentActivityPill(
             aria-expanded carries the state and the tooltip says what a
             press does. Mouse clicks reach the card's own handler. */}
         <div
+          ref={toggleRef}
           data-testid="coding-agent-activity-toggle"
           role="button"
           tabIndex={0}
@@ -600,10 +638,44 @@ export default function CodingAgentActivityPill(
             overflow: "hidden",
             textOverflow: "ellipsis",
             whiteSpace: "nowrap",
-            flex: 1,
+            // Compact, the title shares the line with the outcome — and
+            // gives way to it: the reason is what the line is for.
+            flex: compact ? "0 1 auto" : 1,
+            maxWidth: compact ? "30%" : undefined,
           }}>
             {title}
           </span>
+          {compact ? (
+            <span
+              data-testid="coding-agent-activity-summary"
+              style={{ display: "flex", alignItems: "center", gap: 6, flex: "1 1 0", minWidth: 0, fontSize: 11.5, color: "rgba(255,255,255,0.5)", whiteSpace: "nowrap" }}
+            >
+              <span style={{ color: tone.color, flexShrink: 0 }}>{label}</span>
+              <span aria-hidden="true" style={{ flexShrink: 0 }}>·</span>
+              <span aria-hidden="true" style={{ flexShrink: 0 }}><RunClock from={run.startedAt} to={run.completedAt} ticking={false} /></span>
+              {run.prNumber != null ? (
+                <span
+                  data-testid="coding-agent-activity-pr"
+                  style={{ display: "inline-flex", alignItems: "center", height: 16, padding: "0 6px", borderRadius: 8, fontSize: 10.5, background: "rgba(255,255,255,0.08)", color: "rgba(255,255,255,0.8)", flexShrink: 0 }}
+                >
+                  {(labels.pr ?? "PR #{n}").replaceAll("{n}", String(run.prNumber))}
+                </span>
+              ) : null}
+              {resultLine ? (
+                <>
+                  <span aria-hidden="true" style={{ flexShrink: 0 }}>·</span>
+                  <span
+                    data-testid="coding-agent-activity-result"
+                    data-tone={status === "failed" ? "danger" : "result"}
+                    title={resultLine}
+                    style={{ overflow: "hidden", textOverflow: "ellipsis", minWidth: 0, color: bodyTone }}
+                  >
+                    {resultLine}
+                  </span>
+                </>
+              ) : null}
+            </span>
+          ) : null}
           {needsYou ? (
             // The run waits on the owner: the one chip the card ever wears.
             <span
@@ -631,6 +703,7 @@ export default function CodingAgentActivityPill(
           // click like Open does — pausing a run is not a request to expand
           // its card.
           <button
+            ref={handsFocusBack}
             type="button"
             onClick={(e) => { e.stopPropagation(); void act(control); }}
             disabled={busy !== null}
@@ -728,7 +801,7 @@ export default function CodingAgentActivityPill(
           </button>
         ) : null}
       </div>
-      {live && !startStep && <RunProgressBar estimate={est} color={tone.color} timeLeft={labels.timeLeft} testId="coding-agent-progressbar" />}
+      {live && !startStep && <LiveRunProgressBar status={status} startedAt={run.startedAt} todos={todos} color={tone.color} timeLeft={labels.timeLeft} />}
       {startLine ? (
         // Which step of the start it is on, and the id the run goes by —
         // the line the owner reads in the seconds before there is work to show.
@@ -751,15 +824,15 @@ export default function CodingAgentActivityPill(
           </span>
         </div>
       ) : null}
-      <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", columnGap: 6, rowGap: 2, color: "rgba(255,255,255,0.5)", fontSize: 11.5 }}>
+      {compact ? null : <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", columnGap: 6, rowGap: 2, color: "rgba(255,255,255,0.5)", fontSize: 11.5 }}>
         {meta.map((part, i) => (
           <span key={i} style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
             {i > 0 ? <span aria-hidden="true">·</span> : null}
             {part}
           </span>
         ))}
-      </div>
-      {bodyLine ? (
+      </div>}
+      {bodyLine && !compact ? (
         // The settled card's result, or a paused run's refused action — the
         // one sentence that answers "is it done, and what came of it".
         <div
@@ -819,7 +892,7 @@ export default function CodingAgentActivityPill(
         // last step. aria-live=off, not aria-hidden — the chip can be a
         // button, and a focusable thing hidden from the tree is a trap — so a
         // line that changes every few seconds is not narrated each time.
-        <div data-testid="coding-agent-activity-progress" aria-live="off" style={{ display: "flex", minWidth: 0 }}>
+        <div ref={handsFocusBack} data-testid="coding-agent-activity-progress" aria-live="off" style={{ display: "flex", minWidth: 0 }}>
           <StepChip
             step={lastStep}
             label={stepLabel(lastStep)}
@@ -840,6 +913,7 @@ export default function CodingAgentActivityPill(
         // them. The cursor below says the panel is not a control; this makes
         // that true.
         <div
+          ref={handsFocusBack}
           data-testid="coding-agent-activity-details"
           aria-live="off"
           onClick={(e) => e.stopPropagation()}
@@ -1009,3 +1083,11 @@ export default function CodingAgentActivityPill(
     </div>
   );
 }
+
+/**
+ * Memoized (TASK-3060): a card is handed the same `run` object while its record
+ * has not moved (the hook keeps it, `samePlainData`), and stable handlers from
+ * the host, so a poll that changed another card, or a streamed chunk of the
+ * chat, does not redraw this one.
+ */
+export default memo(CodingAgentActivityPill);

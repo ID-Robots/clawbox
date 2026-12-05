@@ -37,8 +37,8 @@ vi.mock("@/lib/edition-source", async (importOriginal) => ({
 }));
 
 describe("the release the box ships", () => {
-  it("is 4.4.1", () => {
-    expect(PACKAGE_VERSION).toBe("4.4.1");
+  it("is 4.4.2", () => {
+    expect(PACKAGE_VERSION).toBe("4.4.2");
   });
 
   it("is the release line the What's new card announces", () => {
@@ -176,23 +176,42 @@ describe("the release-facing documents follow the release", () => {
   });
 
   it("this release's notes name the release they follow", () => {
-    // 4.4.1 follows 4.4.0 on the same line; 4.4.0 followed the previous line.
-    expect(read(`RELEASE-NOTES-${PACKAGE_VERSION}.md`)).toContain("Previous release: v4.4.0, 28 November 2026.");
+    // 4.4.2 follows 4.4.1 and 4.4.1 followed 4.4.0, all on the same line;
+    // 4.4.0 followed the previous line.
+    expect(read(`RELEASE-NOTES-${PACKAGE_VERSION}.md`)).toContain("Previous release: v4.4.1, 3 December 2026.");
+    expect(read("RELEASE-NOTES-4.4.1.md")).toContain("Previous release: v4.4.0, 28 November 2026.");
     expect(read("RELEASE-NOTES-4.4.0.md")).toContain(`Previous release: v${PREVIOUS_RELEASE}.0, 6 November 2026.`);
   });
 
-  it("the newest release notes and the docs page name the pinned OpenClaw", () => {
+  it("the newest release notes and the docs page name an OpenClaw the pin has not fallen behind", () => {
     // config/openclaw-target.txt is what install.sh installs; the notes and the
-    // docs page must not announce an older pin. The move to 2026.11.12 came
-    // after 4.4.0 was tagged, so 4.4.1's notes carry it and 4.4.0's stay as
-    // they shipped.
-    const pinned = `OpenClaw is updated to ${read("config/openclaw-target.txt").trim()}`;
+    // docs page must not announce a NEWER core than the pin (a box would be
+    // promised a version it never gets). The pin may run ahead of the newest
+    // TAGGED notes on beta — 2026.12.2 came after v4.4.1 was tagged, so 4.4.1's
+    // notes and What's New section stay as they shipped (2026.11.12), and
+    // 4.4.2's announce 2026.12.2.
+    const pin = read("config/openclaw-target.txt").trim();
+    const asNumbers = (v: string) => v.split(".").map(Number);
+    const notAhead = (announced: string) => {
+      const [a, p] = [asNumbers(announced), asNumbers(pin)];
+      for (let i = 0; i < 3; i++) if (a[i] !== p[i]) return a[i] < p[i];
+      return true;
+    };
+    const notes442 = read("RELEASE-NOTES-4.4.2.md");
+    expect(notes442.split("\n")[0]).toBe("# ClawBox 4.4.2");
+    expect(notes442).toContain("OpenClaw is updated to 2026.12.2");
+    expect(read("docs-site/whats-new.mdx")).toContain("OpenClaw is updated to 2026.12.2");
     const notes441 = read("RELEASE-NOTES-4.4.1.md");
     expect(notes441.split("\n")[0]).toBe("# ClawBox 4.4.1");
     expect(notes441).toContain("Previous release: v4.4.0, 28 November 2026.");
-    expect(notes441).toContain(pinned);
+    expect(notes441).toContain("OpenClaw is updated to 2026.11.12");
     expect(read("RELEASE-NOTES-4.4.0.md")).toContain("OpenClaw is updated to 2026.11.5");
-    expect(read("docs-site/whats-new.mdx")).toContain(pinned);
+    expect(read("docs-site/whats-new.mdx")).toContain("OpenClaw is updated to 2026.11.12");
+    for (const doc of ["RELEASE-NOTES-4.4.2.md", "RELEASE-NOTES-4.4.1.md", "docs-site/whats-new.mdx"]) {
+      for (const [, announced] of read(doc).matchAll(/OpenClaw is updated to (\d{4}\.\d+\.\d+)/g)) {
+        expect(notAhead(announced), `${doc} announces OpenClaw ${announced}, past the pin ${pin}`).toBe(true);
+      }
+    }
   });
 
   it("the README still links the previous release's notes", () => {
@@ -202,5 +221,7 @@ describe("the release-facing documents follow the release", () => {
   it("the docs page marks the previous release as released", () => {
     expect(read("docs-site/whats-new.mdx")).toMatch(/^## ClawBox 4\.3\n\n\*\*Released November 6, 2026\*\*$/m);
     expect(read("docs-site/whats-new.mdx")).not.toContain("4.3.0 is being validated on beta devices");
+    // A patch release marks the one it follows released too, on the day its tag was made.
+    expect(read("docs-site/whats-new.mdx")).toMatch(/^## ClawBox 4\.4\.1\n\n\*\*Released December 3, 2026\*\*$/m);
   });
 });

@@ -177,6 +177,36 @@ describe("the build is pinned to the board's own architecture", () => {
   });
 });
 
+describe("the CTranslate2 checkout is pinned to a tag the box's CMake configures", () => {
+  // An unpinned clone took upstream's default branch. v4.9.0 (2026-11-10)
+  // raised cmake_minimum_required to 3.24, the box has CMake 3.22.1, so every
+  // build failed at configure, the install only warned, and Whisper stayed on
+  // the CPU wheel while Settings said "installed".
+  const TAG = /^CTRANSLATE2_CUDA_TAG="([^"]*)"$/m.exec(VOICE_SH)?.[1];
+
+  it("names one release tag below v4.9.0", () => {
+    expect(TAG, "CTRANSLATE2_CUDA_TAG is not assigned at the top level of install-voice.sh").toBeDefined();
+    const [, maj, min] = /^v(\d+)\.(\d+)\.\d+$/.exec(TAG ?? "") ?? [];
+    expect(maj, `${TAG} is not a vX.Y.Z release tag`).toBeDefined();
+    expect(Number(maj) * 1000 + Number(min), `${TAG} needs CMake >= 3.24`).toBeLessThan(4009);
+  });
+
+  it("is set before the mode dispatch that runs the build", () => {
+    // `set -u`: read before it is assigned, the variable aborts the install.
+    expect(VOICE_SH.indexOf("CTRANSLATE2_CUDA_TAG=")).toBeGreaterThan(-1);
+    expect(VOICE_SH.indexOf("CTRANSLATE2_CUDA_TAG=")).toBeLessThan(VOICE_SH.indexOf(ttsOnlyArm()));
+  });
+
+  it("every clone of CTranslate2 checks that tag out", () => {
+    // build_ctranslate2_cuda (Settings -> Local AI) and the full pipeline's step 3.
+    const clones = shellCode(VOICE_SH).split(NL).filter((l) => /git clone\b.*CTranslate2/.test(l));
+    expect(clones.length, "no git clone of CTranslate2 found").toBeGreaterThanOrEqual(2);
+    for (const clone of clones) {
+      expect(clone, `unpinned CTranslate2 clone: ${clone.trim()}`).toMatch(/--branch[= ]'?\$\{?CTRANSLATE2_CUDA_TAG\}?'?\s/);
+    }
+  });
+});
+
 describe("one writer for whisper-server.service", () => {
   it("the heredoc exists exactly once", () => {
     const heredocs = VOICE_SH.split("Description=Whisper STT Server").length - 1;

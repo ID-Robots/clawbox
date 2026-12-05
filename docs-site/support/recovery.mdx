@@ -115,7 +115,7 @@ The script defaults to `main`; `CLAWBOX_BRANCH` keeps a box on its own channel.
 **Three things deliberately survive**, because a reset box comes back up in hotspot mode with no
 internet and could not re-download them:
 
-- `data/network.env` and `data/llamacpp/models/` — the offline on-device model weights (several GB).
+- `data/network.env`, `data/llamacpp/models/` and `data/embed/models/` — the offline on-device model weights (several GB).
 - `~/.hermes/hermes-agent/`, `~/.hermes/installs/`, `~/.hermes/tools/` and the whole of `~/.hermes/bin/` on the Hermes edition — the agent checkout, the Python environment it runs on and the interpreter its launcher execs (`~/.local/bin/hermes` is a small launcher into them), plus everything in `bin/`, which is where the agent installs `tirith`, the pre-exec shell scanner it runs every command past. The scanner is downloaded from a GitHub release on first use, so a box that lost it and has no internet runs commands unscanned. The reset keeps `bin/` entire rather than filtering it down to `tirith`: nothing on the device has an authoritative inventory of that directory, so removing its other entries could brick a box with no internet to restore them.
 - `~/.cache/huggingface` voice models (only the `token` / `stored_tokens` credential files are removed).
 
@@ -123,6 +123,23 @@ The device's **portal identity is also not cleared**: the cached id in `data/clo
 is deleted, but it is re-derived from `/etc/machine-id`, so a reset box reappears in the ClawBox
 portal as the same device.
 </Info>
+
+<Warning>
+**The reset does not remove [ClawBox Vault](/guides/vault).** `~/.clawbox-vault` is left exactly as
+it was: the saved logins, the key that decrypts them, the vault PIN and the Activity list. The vault
+carries over to whoever has the box next, and its PIN does not keep them out: anyone with the box
+password can [remove the PIN](/guides/vault#reset-a-forgotten-pin), and the reset sets that password
+to `clawbox`. **Before you sell or give away the box, remove the vault yourself** — from
+**Terminal** before the reset, or in the SSH wipe below:
+
+```bash
+sudo systemctl stop clawbox-vault
+rm -rf ~/.clawbox-vault
+sudo systemctl start clawbox-vault
+```
+
+The vault then starts again empty, with no PIN, as on a new box.
+</Warning>
 
 ### From the UI (preferred)
 
@@ -173,11 +190,12 @@ step fails you can stop and retry without stranding the box.
     </Warning>
   </Step>
 
-  <Step title="Wipe device state, keeping the two entries the UI reset keeps">
+  <Step title="Wipe device state, keeping the three entries the UI reset keeps">
     ```bash
     cd /home/clawbox/clawbox/data
-    find . -maxdepth 1 -mindepth 1 ! -name network.env ! -name llamacpp -exec rm -rf {} +
+    find . -maxdepth 1 -mindepth 1 ! -name network.env ! -name llamacpp ! -name embed -exec rm -rf {} +
     find ./llamacpp -maxdepth 1 -mindepth 1 ! -name models -exec rm -rf {} + 2>/dev/null || true
+    find ./embed -maxdepth 1 -mindepth 1 ! -name models -exec rm -rf {} + 2>/dev/null || true
     ```
   </Step>
 
@@ -186,7 +204,7 @@ step fails you can stop and retry without stranding the box.
     # OpenClaw state and ClawKeep backup pairing (both editions — harmless if empty).
     find ~/.openclaw ~/.clawkeep -maxdepth 1 -mindepth 1 -exec rm -rf {} + 2>/dev/null || true
 
-    # Hermes edition only — everything except the agent install (the checkout,
+    # Hermes and dual editions — everything except the agent install (the checkout,
     # installs/ and tools/) and bin/, which holds the pre-exec shell scanner.
     # All four are kept whole, exactly as the UI reset keeps them.
     find ~/.hermes -maxdepth 1 -mindepth 1 ! -name hermes-agent ! -name installs ! -name tools ! -name bin -exec rm -rf {} +
@@ -201,12 +219,18 @@ step fails you can stop and retry without stranding the box.
   <Step title="Wipe previous-owner state in the home directory">
     ```bash
     rm -rf ~/.ssh ~/.codex ~/.config/clawbox-browser \
+           ~/.cache/clawbox/browser.env ~/.cache/clawbox/terminal-paste \
            ~/.bash_history ~/.zsh_history ~/.python_history ~/.node_repl_history \
            ~/.lesshst ~/.viminfo ~/.wget-hsts ~/.gitconfig ~/.netrc ~/.npmrc \
            ~/.cache/huggingface/token ~/.cache/huggingface/stored_tokens \
            ~/.local/share/code-server
-    find ~/Documents ~/Downloads ~/Desktop -maxdepth 1 -mindepth 1 -exec rm -rf {} + 2>/dev/null || true
+    find ~/Documents ~/Downloads ~/Desktop ~/Projects ~/Music ~/Pictures ~/Videos ~/Public ~/Templates -maxdepth 1 -mindepth 1 -exec rm -rf {} + 2>/dev/null || true
     crontab -r 2>/dev/null || true
+
+    # ClawBox Vault: the UI reset leaves it in place, so a box that changes hands
+    # must lose it here. The vault starts again empty after the reboot below.
+    sudo systemctl stop clawbox-vault
+    rm -rf ~/.clawbox-vault
     ```
 
     `~/.ssh` matters most: without it, the previous owner's `authorized_keys` would still let them
@@ -259,10 +283,10 @@ regenerates both — so they are left out of the SSH path.
     Wait ~2 minutes, then connect your phone or laptop to the **ClawBox-Setup** Wi-Fi network.
   </Step>
   <Step title="Open the wizard">
-    Browse to `http://10.42.0.1`. If a login is requested, the password is `clawbox`.
+    Browse to `http://clawbox.local`. The wizard opens without a login.
   </Step>
   <Step title="Run through setup">
-    Wi-Fi → new password → AI provider → Telegram — the same flow as [First Boot](/setup/first-boot).
+    Wi-Fi → update → new password → AI provider → Telegram — the same flow as [First Boot](/setup/first-boot).
   </Step>
 </Steps>
 
@@ -274,4 +298,4 @@ regenerates both — so they are left out of the SSH path.
 | Page won't load / assistant silent | **B**, then **C** |
 | Update failed or box half-updated | **C** |
 | Updates never appear (modified box) | **C** (the hard-sync clears local changes) |
-| Selling the box / start truly fresh / nothing else worked | **D** |
+| Selling the box / start truly fresh / nothing else worked | **D**, and remove ClawBox Vault yourself |

@@ -40,7 +40,7 @@ const NOW = Date.now();
 const run = (id: string, task: string, status: "running" | "completed") => ({
   id, projectId: "timer", task,
   startedAt: NOW - 30_000, completedAt: status === "running" ? null : NOW,
-  status, source: "agent" as const,
+  status, source: "agent" as const, originSessionKey: "main",
   subagentsTotal: 0, subagentsActive: 0, subagentsByType: {},
   tokensUsed: 0, thinkingTokens: 0, filesTouched: 0, numTurns: 0,
   progress: [], screenshots: [], todos: [],

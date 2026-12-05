@@ -43,6 +43,8 @@ export const sv: Record<string, string> = {
   "settings.providers.signOutTimedOut": "Boxen svarade inte i tid. Listan har lästs om — finns {name} inte längre med har utloggningen gått igenom.",
   "settings.providers.signedOut": "Utloggad från {name}. Logga in igen nedan för att använda det.",
   "settings.providers.empty": "Ingen leverantör är ansluten ännu — anslut en nedan.",
+  "settings.providers.laneApiKey": "med API-nyckel",
+  "settings.providers.laneSignIn": "med ChatGPT-inloggning",
 
   // === System password card ===
   "settings.security.passwordLabel": "Lösenord",

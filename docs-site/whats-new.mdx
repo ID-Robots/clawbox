@@ -15,6 +15,9 @@ the entry says so.
 Entries are grouped by release, newest first.
 
 <Columns cols={2}>
+  <Card title="4.4.2" href="#clawbox-442" icon="video">
+    Screen recording, public links that keep their address, updates that get past a broken plugin and OpenClaw 2026.12.2.
+  </Card>
   <Card title="4.4.1" href="#clawbox-441" icon="palette">
     Clawdle, a canvas you share with the assistant, question cards, your choice of browser for the assistant and OpenClaw 2026.11.12.
   </Card>
@@ -43,12 +46,92 @@ Looking for your installed version? Open **Settings → About**. To update, open
 **Settings → System Update**.
 </Tip>
 
-## ClawBox 4.4.1
+## ClawBox 4.4.2
 
 <Note>
-**Release status:** a box on `main` is offered 4.4.1 as `v4.4.1` once it is released; see
+**Release status:** a box on `main` is offered 4.4.2 as `v4.4.2` once it is released; see
 [Updating ClawBox](/support/updating).
 </Note>
+
+ClawBox 4.4.2 records the screen, with a switch for the microphone, and a Permanent public link to
+an app keeps its address when the box restarts. An update no longer stops when an OpenClaw plugin
+you added is missing a part it needs on your box, each chat shows only its own coding runs, and
+Whisper speech-to-text installs on the GPU again. On the OpenClaw edition the assistant moves to
+OpenClaw 2026.12.2, a one-way move listed under [Before you update to 4.4.2](#before-you-update-to-442).
+4.4.2 is on the 4.4 line, so once you have closed the **What's new in 4.4** card the desktop does
+not show it again.
+
+### Record the screen
+
+The Screenshot app has a **Record** button beside **Full screen** and **Region**. It asks the
+browser which screen, window or tab to share and records it as a video of at most 1080p and 30
+frames a second. A **Microphone** switch, off by default and remembered, adds the microphone; with
+it off, the video has no sound at all. While it records, the desktop shows a timer and **Stop**,
+also with the app closed or minimised, and a recording that reaches its limit or loses its share
+keeps what was recorded. Recordings are saved in a **Recordings** folder in Files, and the app
+lists the latest ones to play, download or delete. Recording needs a secure (https) connection:
+record on the box's own screen, or open the box through its Remote Access address.
+
+### Public links that keep their address
+
+A **Permanent** public link to an app keeps the same address when the box or its tunnel restarts,
+as long as Remote Access is on, and the link dialog says so. Without Remote Access the address
+still changes when the box restarts, as before. Temporary links are unchanged.
+
+### Updates get past a broken plugin
+
+On OpenClaw, an update no longer ends with the assistant stopped because an OpenClaw plugin you
+added is missing a part it needs on your box. The update installs the missing part first. If
+OpenClaw still cannot finish, the update turns that plugin off, finishes, and names the plugin:
+turn it back on after the next update that moves OpenClaw. An update that moves OpenClaw also
+runs the repair step OpenClaw asks for, as it can with the Codex plugin set up, instead of failing.
+
+### Each chat shows its own coding runs
+
+A chat shows only the coding runs and coding teams started from it, each chat tab its own. A run
+started in the Coding Agent app or by a scheduled job shows in the Coding Agent app, not in a chat.
+A finished, failed or refused run card folds to one line with its status, time, pull request and
+reason, and the arrow opens it again. An answered question card folds to one line as soon as you
+answer.
+
+### Smaller things
+
+- On OpenClaw, an update that has to stop the assistant first waits up to 15 minutes for the work
+  it is still doing, such as a chat reply or a coding run, and **Update anyway** skips the wait.
+  When you start an update while the assistant is busy, **System Update** offers **Wait until
+  done**, which starts the update by itself once the work is done.
+- On the OpenClaw edition, OpenClaw is updated to 2026.12.2. On the Hermes edition, Hermes Agent
+  is updated to v0.23.6.
+- On a ClawBox device, installing Whisper speech-to-text builds it for the GPU again. A Whisper
+  installed since 10 November 2026 transcribes on the processor until you uninstall it in
+  **Settings → Local AI** and install it again; the update does not reinstall it.
+- A box on which OpenClaw's own updater had already installed OpenClaw 2026.12.2 can take ClawBox
+  updates again.
+- On a PC that runs ClawBox with the x64 desktop integration package, an update applies ClawBox's
+  own fixes to OpenClaw and restarts the assistant to load them, once the package has been built
+  and installed again.
+- On OpenClaw, with both an OpenAI API key and a ChatGPT sign-in, the OpenAI row in **Settings →
+  Providers** says which one the chat uses, when the box can tell.
+- When a coding team's plan becomes one ordinary run, that run uses the model set for **Workers**
+  in **Models per team role**.
+- **X** closes a window snapped to one side of the screen on the first click.
+
+### Before you update to 4.4.2
+
+- Update from 4.4.1, or from 4.4.0 and earlier, in **Settings → System Update**. On the OpenClaw
+  edition `sudo bash install.sh` over SSH works too; on the Hermes edition System Update is the
+  only route.
+- **The move to 4.4.2 is one-way on OpenClaw.** The update moves OpenClaw from 2026.11.12 to
+  2026.12.2 and the assistant's data to the newer format 2026.12.2 uses, so a box on 4.4.2
+  cannot go back to 4.4.1 or an earlier release. A box updating from 4.4.0 goes straight from
+  2026.11.5 to 2026.12.2, and also makes the changes listed under
+  [Before you update to 4.4.1](#before-you-update-to-441); one updating from 4.3 goes straight
+  from 2026.10.9, and also makes those under [Before you update to 4.4](#before-you-update-to-44).
+- Your data is preserved, and the edition lock is untouched.
+
+## ClawBox 4.4.1
+
+**Released December 3, 2026**
 
 ClawBox 4.4.1 adds Clawdle, a canvas you and the assistant draw on together. The assistant asks
 for your decisions on a card, and you can choose which browser the assistant uses, and which
@@ -169,7 +252,8 @@ Nothing is saved or filled until you choose a vault PIN of at least six characte
 browser then offers **Save to ClawBox Vault?** when you sign in to a site and fills the logins you
 saved, and the assistant can sign in to a site for you without ever seeing the password. Every
 fill, save and delete is listed under **Activity**. ClawKeep does not back the vault up, and a
-factory reset removes it.
+factory reset does not remove it: [remove it yourself](/support/recovery#d-—-factory-reset-wipes-everything)
+before the box changes hands.
 
 ### Organisation mode, for a company's staff
 
@@ -217,7 +301,7 @@ password-protected file is turned away with a note that says why.
 - The Coding Agent can use Claude Fable 5.2, Sonnet 5.5 and Haiku 5.5.
 - When the assistant drafts an email through a mail tool you granted, the chat can show the draft
   for you to approve, with **Send**, **Keep as draft** and **Tell me what to change**. Off until
-  the owner turns it on in **Settings → Email**.
+  the owner turns it on in **Settings → Channels → Email**.
 - Memory search can use the larger Qwen3-Embedding-4B on a PC with an NVIDIA GPU.
 - In-app updates keep the chat down for much less time, reinstall only the OpenClaw plugins that
   need it, and offer **Try again** after a failure. **Full update log** shows everything the

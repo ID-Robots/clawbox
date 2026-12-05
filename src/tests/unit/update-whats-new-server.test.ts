@@ -38,6 +38,8 @@ import {
   readUpdateWhatsNew,
   resetUpdateWhatsNewMemo,
   updateWhatsNewCachePath,
+  WHATS_NEW_MEDIA_BASE_ENV,
+  whatsNewMediaTestFlagPath,
   type UpdateWhatsNewSources,
 } from "@/lib/update-whats-new-server";
 import { CLAWBOX_RELEASES_URL, releasePageUrl } from "@/lib/update-whats-new";
@@ -53,12 +55,13 @@ const NOTES_42 = [
   "## What's new by area",
 ].join("\n");
 const HIGHLIGHTS_42 = [
-  { title: "Faster updates", body: "The box downloads less and restarts once." },
-  { title: "Calmer chat", body: "Replies stream without jumping." },
+  { title: "Faster updates", body: "The box downloads less and restarts once.", media: null },
+  { title: "Calmer chat", body: "Replies stream without jumping.", media: null },
 ];
 
 let root: string;
 const savedRoot = process.env.CLAWBOX_ROOT;
+const savedMediaBase = process.env.CLAWBOX_WHATS_NEW_MEDIA_BASE;
 
 interface Fakes {
   upstream: string | null;
@@ -108,6 +111,8 @@ afterEach(() => {
   fs.rmSync(root, { recursive: true, force: true });
   if (savedRoot === undefined) delete process.env.CLAWBOX_ROOT;
   else process.env.CLAWBOX_ROOT = savedRoot;
+  if (savedMediaBase === undefined) delete process.env.CLAWBOX_WHATS_NEW_MEDIA_BASE;
+  else process.env.CLAWBOX_WHATS_NEW_MEDIA_BASE = savedMediaBase;
   vi.unstubAllGlobals();
 });
 
@@ -276,6 +281,89 @@ describe("readUpdateWhatsNew — the cache across the restart", () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     expect(await readUpdateWhatsNew(sources())).toMatchObject({ source: "notes", highlights: HIGHLIGHTS_42 });
     expect(warn).toHaveBeenCalled();
+  });
+});
+
+/*
+ * TASK-3164: each highlight's clip rides along — through the cache too — and
+ * a hardware test's own clip base is honoured only while its flag file exists.
+ */
+describe("readUpdateWhatsNew — the highlights' clips", () => {
+  const DOCS = "https://docs.clawbox.com/whats-new/4.4.3";
+  const TEST_BASE = "http://127.0.0.1:8765/whats-new/";
+  const notesWith = (line: string) => [
+    "## Highlights",
+    "",
+    "- **Record the screen.** One click records it.",
+    `  ${line}`,
+    "- **Calmer chat.** Replies stream without jumping.",
+  ].join("\n");
+  const CLIP = { src: `${DOCS}/record-screen.webm`, poster: `${DOCS}/record-screen.webp`, kind: "video" };
+
+  beforeEach(() => {
+    fakes.refs["origin/main:package.json"] = pkg("4.4.3");
+    delete process.env[WHATS_NEW_MEDIA_BASE_ENV];
+  });
+
+  const flag = () => {
+    fs.mkdirSync(path.dirname(whatsNewMediaTestFlagPath()), { recursive: true });
+    fs.writeFileSync(whatsNewMediaTestFlagPath(), "");
+  };
+
+  it("carries each highlight's clip on the wire and into the cache", async () => {
+    fakes.refs["origin/main:RELEASE-NOTES-4.4.3.md"] = notesWith(`![](${CLIP.src}) ![](${CLIP.poster})`);
+    const answer = await readUpdateWhatsNew(sources());
+    expect(answer.highlights.map((h) => h.media)).toEqual([CLIP, null]);
+    expect((readCacheFile()?.highlights as Array<{ media: unknown }>).map((h) => h.media)).toEqual([CLIP, null]);
+    // The server that comes back after the rebuild answers it from the cache.
+    gitShow.mockClear();
+    expect((await readUpdateWhatsNew(sources())).highlights.map((h) => h.media)).toEqual([CLIP, null]);
+    expect(gitShow).not.toHaveBeenCalledWith("origin/main", "RELEASE-NOTES-4.4.3.md");
+  });
+
+  it("reads a cache written before clips: still valid, every highlight without one", async () => {
+    fs.mkdirSync(path.dirname(updateWhatsNewCachePath()), { recursive: true });
+    fs.writeFileSync(updateWhatsNewCachePath(), JSON.stringify({
+      version: "4.4.3", channel: "main", savedAt: fakes.now,
+      highlights: [{ title: "Faster updates", body: "Less waiting." }],
+    }));
+    expect(await readUpdateWhatsNew(sources())).toMatchObject({
+      version: "4.4.3", source: "notes", highlights: [{ title: "Faster updates", body: "Less waiting.", media: null }],
+    });
+  });
+
+  it("drops a cached clip that is not from the allowed base", async () => {
+    fs.mkdirSync(path.dirname(updateWhatsNewCachePath()), { recursive: true });
+    fs.writeFileSync(updateWhatsNewCachePath(), JSON.stringify({
+      version: "4.4.3", channel: "main", savedAt: fakes.now,
+      highlights: [{ title: "A", body: "a", media: { src: "https://evil.example/whats-new/4.4.3/a.webm", kind: "video" } }],
+    }));
+    expect((await readUpdateWhatsNew(sources())).highlights).toEqual([{ title: "A", body: "a", media: null }]);
+  });
+
+  it("ignores the test base without its flag file, and honours it with one", async () => {
+    fakes.refs["origin/main:RELEASE-NOTES-4.4.3.md"] = notesWith(`![](${TEST_BASE}4.4.3/clip.webm) ![](${TEST_BASE}4.4.3/clip.webp)`);
+    process.env[WHATS_NEW_MEDIA_BASE_ENV] = TEST_BASE;
+    expect((await readUpdateWhatsNew(sources())).highlights[0].media).toBeNull();
+
+    fs.rmSync(updateWhatsNewCachePath(), { force: true });
+    flag();
+    expect((await readUpdateWhatsNew(sources())).highlights[0].media)
+      .toEqual({ src: `${TEST_BASE}4.4.3/clip.webm`, poster: `${TEST_BASE}4.4.3/clip.webp`, kind: "video" });
+    // With the flag gone, the clip cached under the test base is gone too.
+    fs.rmSync(whatsNewMediaTestFlagPath());
+    expect((await readUpdateWhatsNew(sources())).highlights[0].media).toBeNull();
+  });
+
+  it("never lets the flag file alone or a malformed base widen what is taken", async () => {
+    fakes.refs["origin/main:RELEASE-NOTES-4.4.3.md"] = notesWith(`![](${CLIP.src})`);
+    flag();
+    expect((await readUpdateWhatsNew(sources())).highlights[0].media).toEqual({ src: CLIP.src, kind: "video" });
+    for (const bad of ["javascript:alert", "http://127.0.0.1:8765/whats-new", "file:///tmp/", "http://a b/"]) {
+      fs.rmSync(updateWhatsNewCachePath(), { force: true });
+      process.env[WHATS_NEW_MEDIA_BASE_ENV] = bad;
+      expect((await readUpdateWhatsNew(sources())).highlights[0].media, bad).toEqual({ src: CLIP.src, kind: "video" });
+    }
   });
 });
 

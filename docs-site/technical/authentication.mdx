@@ -4,7 +4,7 @@ icon: "shield-halved"
 summary: "How the browser login, session cookies, gateway token, and service-to-service tokens work — and what each requires to function."
 ---
 
-ClawBox has **one human password** and several machine tokens. Understanding which is which resolves most "can't log in" confusion.
+ClawBox has **one owner password** (users added in **Settings → System → Users** have their own) and several machine tokens. Understanding which is which resolves most "can't log in" confusion.
 
 ## The one password
 
@@ -19,7 +19,7 @@ The browser/desktop login and SSH use the **same Linux system password** (accoun
 ```
 POST /login-api  { password, duration }
   → rate limit (lockout on repeated failures — wait ~5 min)
-  → verifyPassword: spawn /usr/sbin/unix_chkpwd <user> nullok  (password on stdin)
+  → verifyPassword: spawn /usr/sbin/unix_chkpwd <user> nonull  (password on stdin)
   → exit 0? → Set-Cookie: clawbox_session = base64(payload).HMAC-SHA256(secret)
 ```
 
@@ -34,9 +34,9 @@ The full diagnostic ladder for login failures is in [Troubleshooting](/support/t
 
 ### Session cookies
 
-`clawbox_session` is an HMAC-SHA256-signed expiry token (no server-side session store): `base64url({exp}) + "." + HMAC(payload, secret)`. Durations: 20 min, 6 h, 12 h, or 24 h. The signing secret persists in `data/.session-secret`. Cookies are `httpOnly`, `SameSite=Lax`, and non-`Secure` (the LAN UI is plain HTTP).
+`clawbox_session` is an HMAC-SHA256-signed expiry token (no server-side session store): `base64url({exp, gen, u[, sv]}) + "." + HMAC(payload, secret)`. Durations: 20 min, 6 h, 12 h, or 24 h. The signing secret persists in `data/.session-secret`. Cookies are `httpOnly`, `SameSite=Lax`, and `Secure` only over HTTPS such as the tunnel (the LAN UI is plain HTTP).
 
-Middleware enforces the cookie on every route except the public set (`/login`, `/setup`, static assets, captive-portal probes) — and skips enforcement entirely until first-boot setup completes.
+Middleware enforces the cookie on every route except the public set (`/login`, `/setup`, static assets, captive-portal probes) — and, until an owner password is set, lets through only the allow-listed `/setup-api` routes the wizard needs.
 
 ## Gateway token (machine, not human)
 

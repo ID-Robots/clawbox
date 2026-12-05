@@ -21,13 +21,84 @@
  * inside a narrow panel and the body came from the network. A release without
  * a Highlights section (the older "What's Changed" PR lists) answers none, and
  * the caller shows its generic line — never a PR list dressed up as highlights.
+ *
+ * A bullet may carry ONE clip (TASK-3164): a line under it made only of
+ * Markdown images, the clip first and its poster after it —
+ *
+ *   - **Record the screen.** One click records the desktop …
+ *     ![Record the screen](https://docs.clawbox.com/whats-new/4.4.3/record-screen.webm) ![](https://docs.clawbox.com/whats-new/4.4.3/record-screen.webp)
+ *
+ * Only files under `https://docs.clawbox.com/whats-new/<version>/` are taken
+ * (`MEDIA_BASE`); any other address on that line is ignored, and the line never
+ * reaches the text.
  */
+
+/** A highlight's clip: a video (webm, mp4) or an animated picture (webp, gif). */
+export interface ReleaseMedia {
+  src: string;
+  /** A still `.webp` shown before the clip plays, and instead of it with motion off. */
+  poster?: string;
+  kind: "video" | "image";
+}
 
 export interface ReleaseHighlight {
   /** The bold lead of the bullet, without its closing full stop. May be empty. */
   title: string;
   /** The rest of the bullet. May be empty. */
   body: string;
+  /** The clip under the bullet, from `MEDIA_BASE` only, or null. */
+  media: ReleaseMedia | null;
+}
+
+/** The one place a release's clips are taken from: `<MEDIA_BASE><version>/<file>`. */
+export const MEDIA_BASE = "https://docs.clawbox.com/whats-new/";
+/** Far longer than `<MEDIA_BASE>4.4.3/<a long slug>.webm`; anything past it is not a clip address. */
+export const MAX_MEDIA_URL_CHARS = 200;
+/** A media line holds a clip and its poster; past this it is not one. */
+const MAX_MEDIA_LINE_CHARS = 4 * MAX_MEDIA_URL_CHARS;
+/** A line made only of Markdown images. */
+const MEDIA_LINE = /^\s*(?:!\[[^\]]*\]\([^)\s]*\)\s*)+$/;
+const MEDIA_FILE = /^(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)\/([A-Za-z0-9][A-Za-z0-9_-]*)\.(webm|mp4|webp|gif)$/;
+
+/** The file's extension when `url` is a clip file directly under `<base><version>/`, else null. */
+function mediaExtension(url: unknown, base: string): string | null {
+  if (typeof url !== "string" || url.length > MAX_MEDIA_URL_CHARS || !url.startsWith(base)) return null;
+  const match = MEDIA_FILE.exec(url.slice(base.length));
+  return match ? match[3] : null;
+}
+
+/**
+ * A clip off a media line's addresses: the first video, else the first
+ * animated picture; its poster is the first `.webp` after it.
+ */
+export function mediaFromUrls(urls: readonly string[], base: string = MEDIA_BASE): ReleaseMedia | null {
+  const allowed = urls.map((src) => ({ src, ext: mediaExtension(src, base) })).filter((item) => item.ext);
+  const video = allowed.findIndex((item) => item.ext === "webm" || item.ext === "mp4");
+  if (video >= 0) {
+    const poster = allowed.slice(video + 1).find((item) => item.ext === "webp");
+    return poster ? { src: allowed[video].src, poster: poster.src, kind: "video" } : { src: allowed[video].src, kind: "video" };
+  }
+  const picture = allowed.findIndex((item) => item.ext === "webp" || item.ext === "gif");
+  if (picture < 0) return null;
+  const still = allowed.slice(picture + 1).find((item) => item.ext === "webp");
+  return still ? { src: allowed[picture].src, poster: still.src, kind: "image" } : { src: allowed[picture].src, kind: "image" };
+}
+
+/**
+ * A stored or wired clip, checked again against `base` — null for anything
+ * else, so a clip cached under another base never comes back.
+ */
+export function checkReleaseMedia(value: unknown, base: string = MEDIA_BASE): ReleaseMedia | null {
+  if (typeof value !== "object" || value === null) return null;
+  const media = value as Partial<ReleaseMedia>;
+  if (typeof media.src !== "string" || (media.poster !== undefined && typeof media.poster !== "string")) return null;
+  const checked = mediaFromUrls(media.poster ? [media.src, media.poster] : [media.src], base);
+  return checked && checked.src === media.src && checked.kind === media.kind && checked.poster === media.poster ? checked : null;
+}
+
+/** The addresses of a media line's images. */
+function mediaLineUrls(line: string): string[] {
+  return [...line.slice(0, MAX_MEDIA_LINE_CHARS).matchAll(/!\[[^\]]*\]\(([^)\s]*)\)/g)].map((match) => match[1]);
 }
 
 /**
@@ -119,7 +190,7 @@ export function plainInline(markdown: string): string {
  * `**Title.** body`, `**Title** — body` and `**Title**: body` give a title and a
  * body; a bullet with no bold lead is all body.
  */
-export function splitHighlight(text: string): ReleaseHighlight {
+export function splitHighlight(text: string): Omit<ReleaseHighlight, "media"> {
   const lead = /^\s*(\*\*|__)([\s\S]+?)\1\s*([\s\S]*)$/.exec(text);
   if (!lead) return { title: "", body: capText(plainInline(text), MAX_BODY_CHARS) };
   const title = plainInline(lead[2]).replace(/[.:]\s*$/, "").trim();
@@ -131,20 +202,26 @@ export function splitHighlight(text: string): ReleaseHighlight {
  * The Highlights of a release, from its notes, in the order they are listed.
  *
  * Never throws; anything that is not a string, or notes without a Highlights
- * section, answer an empty list.
+ * section, answer an empty list. `mediaBase` is `MEDIA_BASE` but in a test.
  */
-export function parseReleaseHighlights(markdown: unknown, max: number = MAX_HIGHLIGHTS): ReleaseHighlight[] {
+export function parseReleaseHighlights(
+  markdown: unknown,
+  max: number = MAX_HIGHLIGHTS,
+  mediaBase: string = MEDIA_BASE,
+): ReleaseHighlight[] {
   if (typeof markdown !== "string" || !markdown) return [];
   const lines = markdown.replace(/\r\n?/g, "\n").split("\n");
   const start = lines.findIndex((line) => HIGHLIGHTS_HEADING.test(line.trim()));
   if (start < 0) return [];
 
-  const items: string[] = [];
+  const items: Array<{ text: string; urls: string[] | null }> = [];
   let current: string[] | null = null;
+  let urls: string[] | null = null;
   let skippingNested = false;
   const flush = () => {
-    if (current) items.push(current.join(" "));
+    if (current) items.push({ text: current.join(" "), urls });
     current = null;
+    urls = null;
   };
 
   for (const line of lines.slice(start + 1)) {
@@ -158,6 +235,11 @@ export function parseReleaseHighlights(markdown: unknown, max: number = MAX_HIGH
       flush();
       skippingNested = false;
       current = [bullet[1]];
+      continue;
+    }
+    // The bullet's media line: its first one only, and never part of the text.
+    if (current && !skippingNested && line.length <= MAX_MEDIA_LINE_CHARS && MEDIA_LINE.test(line)) {
+      urls ??= mediaLineUrls(line);
       continue;
     }
     if (NESTED_BULLET.test(line)) {
@@ -177,7 +259,10 @@ export function parseReleaseHighlights(markdown: unknown, max: number = MAX_HIGH
 
   return items
     .slice(0, Math.max(0, max) * 4)
-    .map((text) => splitHighlight(text.slice(0, MAX_ITEM_SOURCE_CHARS)))
+    .map(({ text, urls: found }) => ({
+      ...splitHighlight(text.slice(0, MAX_ITEM_SOURCE_CHARS)),
+      media: found ? mediaFromUrls(found, mediaBase) : null,
+    }))
     .filter((item) => item.title || item.body)
     .slice(0, Math.max(0, max));
 }

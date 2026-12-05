@@ -13,9 +13,9 @@ import {
   type ChatMessage as BaseChatMessage,
 } from '@/lib/chat-history-cache'
 import { useChatToolCalls, ToolCallPills, isImageGenerationTool } from '@/lib/chat-tool-events'
-import { isCodingAgentTool } from '@/lib/use-coding-agent-activity'
+import { isCodingAgentTool, isCodingStartTool } from '@/lib/use-coding-agent-activity'
 import { isClawdleTool } from '@/lib/clawdle/use-clawdle-chat-cards'
-import { CodingChatCards, NewAppCardSlot, NewAppToggleButton, useCodingChatCards, useNewAppCard } from '@/components/CodingChatCards'
+import { cardsForChat, CodingChatCards, NewAppCardSlot, NewAppToggleButton, useCodingChatCards, useNewAppCard } from '@/components/CodingChatCards'
 import { pickSpinnerVerb } from '@/lib/spinner-verbs'
 import { readChatFirstEnvironment, shouldAutoFocusChatInput } from '@/lib/mobile-chat-first'
 import {
@@ -108,7 +108,7 @@ import { extractText, type GatewayLink } from '@/lib/harness/openclaw-gateway-ad
 import { advanceChatStream, createChatStreamCursor } from '@/lib/chat-stream-message'
 import { chatKeyUser, defaultTranscriptKeyFor } from '@/lib/chat-scope'
 import { useSessionUser } from '@/lib/use-session-user'
-import { CHAT_TABS_ROUTE, conversationToFollow, isChatTabKey, nextTabSeq, parseActiveRecord, parseTabList, sortTabs, tabLabelFromText, type ChatActiveRecord, type ChatTabRecord } from '@/lib/chat-tabs'
+import { CHAT_TABS_ROUTE, chatOriginKey, conversationToFollow, isChatTabKey, nextTabSeq, parseActiveRecord, parseTabList, sortTabs, tabLabelFromText, type ChatActiveRecord, type ChatTabRecord } from '@/lib/chat-tabs'
 import { HarnessError, type HarnessStatus, type TurnEvent, type TurnResult, type HarnessAdapter } from '@/lib/harness/transport'
 import { splitMediaDirectives, mediaFileName, mediaUrl, isImageMedia, boundedAudio } from '@/lib/chat-media'
 import { ChatMessageRow, NO_AUDIO_NOTES, StreamingReplyBubble } from '@/components/ChatMessageRow'
@@ -176,6 +176,7 @@ import {
   HISTORY_RESTORE_DEADLINE_MS,
   HISTORY_RETRY_DELAYS_MS,
   TRANSCRIPT_REFRESH_MS,
+  nextTranscriptRefreshMs,
   RECONNECT_DEADLINE_MS,
   RESTORE_HANDSHAKE_TIMEOUT_MS,
   classifyRestoreFailure,
@@ -728,6 +729,9 @@ const TAB_SYNC_TIMEOUT_MS = 10_000
  * opened on the phone while the desktop sat untouched in front of the owner.
  */
 const TAB_SYNC_POLL_MS = 60_000
+
+/** A ClawBox user's chat: no run or team cards to draw, so none asked for (TASK-3060); Clawdle's canvases still come. */
+const USER_CHAT_CARD_OPTIONS = { runs: false } as const
 
 /** The transcript, as the tab strip's one panel. */
 const TRANSCRIPT_PANEL_ID = 'chat-transcript-panel'
@@ -1299,11 +1303,14 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, onOpen
   // still in the document; moved once the chip is.
   const restoreChipRef = useRef<HTMLButtonElement>(null)
   const focusRestoreChipRef = useRef(false)
+  // A ClawBox user's chat draws no run card (`cardsForChat` names none for
+  // it), so it asks the box for none either; its Clawdle canvases still come.
   const codingCards = useCodingChatCards(isOpen && !orgMember, (id) => {
     const focused = document.activeElement?.closest('[data-testid="coding-agent-activity"], [data-testid="coding-team-activity"]')
     if (focused?.getAttribute('data-run-id') === id || (focused?.getAttribute('data-team-id') && `team:${focused.getAttribute('data-team-id')}` === id)) focusRestoreChipRef.current = true
-  })
+  }, chatUser === null ? undefined : USER_CHAT_CARD_OPTIONS)
   const nudgeCodingAgent = codingCards.nudge
+  const refreshCodingAgent = codingCards.refresh
   // Clawdle's canvas cards ride in the same host; a `clawdle_*` tool nudges them.
   const nudgeClawdleCards = codingCards.clawdle.nudge
   const dismissedCodingRuns = codingCards.dismissed
@@ -1513,6 +1520,9 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, onOpen
   // reader must not be told "generated image" after opening one the customer
   // sent, and the src alone cannot tell the two apart.
   const [preview, setPreview] = useState<{ src: string; alt: string } | null>(null)
+  // A run card's screenshot into that same preview: one function for the
+  // chat's life, so the coding cards (memoized) are not redrawn for a new one.
+  const previewRunShot = useCallback((src: string, alt: string) => setPreview({ src, alt }), [])
   const closePreview = useCallback(() => setPreview(null), [])
   // The desktop's one modal-dialog behaviour: focus in, Tab trapped, focus
   // restored, the page behind inerted, and Escape closing THIS and stopping
@@ -3431,7 +3441,9 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, onOpen
             // The moment a coding-agent tool goes by, ask the device what is
             // running. Cheaper and more certain than polling on a timer: the
             // one event that means "a run may have just started" is right here.
-            if (typeof toolData?.name === 'string' && isCodingAgentTool(toolData.name)) nudgeCodingAgent()
+            // A tool that STARTS something puts the cards on their quick
+            // start beat; any other coding tool (a status, a stop) is a re-read.
+            if (typeof toolData?.name === 'string' && isCodingAgentTool(toolData.name)) (isCodingStartTool(toolData.name) ? nudgeCodingAgent : refreshCodingAgent)()
             if (typeof toolData?.name === 'string' && isClawdleTool(toolData.name)) nudgeClawdleCards()
             // The gateway's own tool stream is where an OpenClaw-edition turn
             // reports `email_send`; the adapter callback never sees it,
@@ -4106,7 +4118,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, onOpen
     | { key: string; phase: 'failed'; kind: RestoreFailureKind }
     | null
   >(null)
-  const loadHistory = useCallback(async (opts?: { restore?: boolean }) => {
+  const loadHistory = useCallback(async (opts?: { restore?: boolean; change?: { moved: boolean } }) => {
     // A harness with no durable transcript has nothing to replay. Returning
     // before the bootstrap bookkeeping rather than calling and catching keeps
     // the auto-greet honest: there is no history read here that can be "empty".
@@ -4183,6 +4195,12 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, onOpen
       // failure — including a later ordinary one, once the gateway is free.
       setRestoreState(prev => (prev && prev.key === keyAtCall ? null : prev))
       if (imageGenerationFailed) imageFailedRef.current = true
+      // Whether this read moves what is on screen, for the refresh beat's
+      // back-off: asked here, because the updater runs at the next render.
+      if (opts?.change) {
+        const shown = messagesRef.current
+        opts.change.moved = mergeRestoredTranscript(shown, chatMsgs, { keepFailureNotes: true }) !== shown
+      }
       // Preserve any optimistic user turns appended after this load was
       // dispatched but before chat.history responded — they haven't reached
       // the server yet so chatMsgs doesn't include them.
@@ -6426,7 +6444,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, onOpen
         // `detail` (a shell step's command) is what names the app it reached.
         else if (event.kind === 'tool' && runIdRef.current === idempotencyKey) {
           applyToolEvent({ toolCallId: event.id, name: event.name, phase: event.phase, detail: event.detail })
-          if (isCodingAgentTool(event.name)) nudgeCodingAgent()
+          if (isCodingAgentTool(event.name)) (isCodingStartTool(event.name) ? nudgeCodingAgent : refreshCodingAgent)()
           if (isClawdleTool(event.name)) nudgeClawdleCards()
           // Remember that this turn asked to send mail. Noted on `start` as
           // well as on `result` because a tool that never reported a result —
@@ -6680,7 +6698,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, onOpen
     // where the batch card appears.
     void settleEmailDrafts()
     runIdRef.current = null
-  }, [adapter, applyToolEvent, nudgeCodingAgent, nudgeClawdleCards, clearToolCalls, clearClarifies, settleEmailDrafts, settleRun, applyStreaming, refreshChatModelState, noteConversationModel])
+  }, [adapter, applyToolEvent, nudgeCodingAgent, refreshCodingAgent, nudgeClawdleCards, clearToolCalls, clearClarifies, settleEmailDrafts, settleRun, applyStreaming, refreshChatModelState, noteConversationModel])
   useEffect(() => { dispatchTurnRef.current = dispatchTurn }, [dispatchTurn])
 
   // Follow a turn the box is still running for the conversation on screen
@@ -7508,21 +7526,40 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, onOpen
     // change can all land inside one read, and an older answer settling last
     // would paint over a newer transcript.
     let inFlight = false
-    const refresh = () => {
+    const read = (change?: { moved: boolean }) => {
       if (inFlight || document.visibilityState !== 'visible' || !replayedRef.current) return
       if (sendingRef.current || restoreAbortRef.current) return
       // The first conversation's auto-greet decides on its own read.
       if (caps.shouldOpenFirstConversation && !greetedRef.current) return
       inFlight = true
-      void loadHistory().finally(() => { inFlight = false })
+      return loadHistory({ change }).finally(() => { inFlight = false })
     }
+    const refresh = () => { void read() }
     document.addEventListener('visibilitychange', refresh)
     window.addEventListener('focus', refresh)
-    const tick = setInterval(refresh, TRANSCRIPT_REFRESH_MS)
+    // Slower while the transcript stands still, back to the base the moment
+    // it moves (nextTranscriptRefreshMs, TASK-3060) — decided once the beat's
+    // own read has answered, so the read that finds something new is
+    // followed on the base beat, not on the slow one set before it.
+    let wait = TRANSCRIPT_REFRESH_MS
+    let seen = messagesRef.current
+    let tick: ReturnType<typeof setTimeout> | null = null
+    let stopped = false
+    const beat = async () => {
+      tick = null
+      const change = { moved: false }
+      try { await read(change) } catch { /* loadHistory reports its own failures */ }
+      if (stopped) return
+      wait = nextTranscriptRefreshMs(wait, change.moved || messagesRef.current !== seen)
+      seen = messagesRef.current
+      tick = setTimeout(() => { void beat() }, wait)
+    }
+    tick = setTimeout(() => { void beat() }, TRANSCRIPT_REFRESH_MS)
     return () => {
+      stopped = true
       document.removeEventListener('visibilitychange', refresh)
       window.removeEventListener('focus', refresh)
-      clearInterval(tick)
+      if (tick) clearTimeout(tick)
     }
   }, [harnessLoaded, isOpen, caps, loadHistory])
 
@@ -8314,6 +8351,9 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, onOpen
   const activeTabEntry = activeTabKey === null ? undefined : tabs.find(tb => tb.key === activeTabKey)
   const activeTabLabel = activeTabEntry ? tabLabel(activeTabEntry) : 'ClawBox'
   const shownSessionKey = activeTabKey ?? mainSessionKey
+  // The coding cards this tab draws: the runs and teams asked for from it. A
+  // ClawBox user's chat is none the box records a run's origin for.
+  const chatCodingCards = cardsForChat(codingCards, chatUser === null ? chatOriginKey(activeTabKey) : null, activeTabKey === null)
   const stripActivity: 'busy' | 'unread' | null = [...busyKeys].some(k => !!k && k !== shownSessionKey)
     ? 'busy'
     : [...unreadKeys].some(k => !!k && k !== shownSessionKey) ? 'unread' : null
@@ -9038,26 +9078,22 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, onOpen
             — or five seconds after the chat saw its run finish cleanly —
             `autoHiddenCodingRuns`. The 🤖 chip at the end of the transcript
             brings only the second kind back, where it was. */}
-        {/* MAIN TAB ONLY. A run record carries no session key — the hook adopts
-            runs by START TIME, not by conversation — so a card drawn in every
-            tab claimed the run belonged to whichever chat happened to be open,
-            and survived a tab switch because switchSession blanks `messages`
-            and not `codingRuns`. `activeTabKey === null` is the predicate the
-            strip itself already uses for "main is selected" (the main session's
-            key is stored as null), so this is the same test, not a new one. */}
-        {activeTabKey === null && (
-          <CodingChatCards
-            cards={codingCards}
-            openFromChat={openFromChat}
-            // A run's screenshot opens in the SAME full-size preview the generated
-            // and attached images use (the portal at the end of this component).
-            onPreview={(src, alt) => setPreview({ src, alt })}
-            // Put away with the keyboard moved to the neighbouring card first.
-            onDismissRun={dismissCodingRun}
-            // Pause / Resume on a run's card: the owner's chat only.
-            canControl={chatUser === null}
-          />
-        )}
+        {/* THIS TAB'S OWN. The poll is box-wide; a run or team record names the
+            chat that asked for it (`originSessionKey`, TASK-3059), and each tab
+            draws only those — a card drawn in every tab claimed the work
+            belonged to whichever chat happened to be open. The main session's
+            key is stored as null here, `main` on the record (chatOriginKey). */}
+        <CodingChatCards
+          cards={chatCodingCards}
+          openFromChat={openFromChat}
+          // A run's screenshot opens in the SAME full-size preview the generated
+          // and attached images use (the portal at the end of this component).
+          onPreview={previewRunShot}
+          // Put away with the keyboard moved to the neighbouring card first.
+          onDismissRun={dismissCodingRun}
+          // Pause / Resume on a run's card: the owner's chat only.
+          canControl={chatUser === null}
+        />
 
         {/* Attached to the IN-FLIGHT turn, next to the pills, and never to a
             message: see the note on `clarifies` above for why this is the one
@@ -9312,8 +9348,8 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, onOpen
             composer wherever the owner has scrolled to — and because it is in
             the flow, not absolutely placed, it takes its own row under the
             newest message rather than covering it. 42px: a thumb target on a
-            phone. Main tab only, like the cards it stands in for. */}
-        {activeTabKey === null && autoHiddenCodingRunCount > 0 && (
+            phone. This tab's own count, like the cards it stands in for. */}
+        {chatCodingCards.autoHiddenCount > 0 && (
           <div
             data-testid="coding-agent-restore-row"
             style={{ position: 'sticky', bottom: 0, alignSelf: 'flex-end', display: 'flex', justifyContent: 'flex-end', zIndex: 1, pointerEvents: 'none' }}

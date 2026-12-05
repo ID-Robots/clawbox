@@ -167,3 +167,59 @@ describe("a run's start", () => {
     expect(one(listCodingStarts(), "run-queued42")).toBeUndefined();
   });
 });
+
+describe("the chat that asked for it (TASK-3059)", () => {
+  const TAB = "agent:main:clawbox-tab0001";
+
+  it("is kept on the announced start and on the record, and read back off disk", async () => {
+    const pending = lib.startOrQueueRun({ runId: "run-origin01", task: "Build a timer", directory: "alpha", source: "agent", originSessionKey: TAB });
+    expect(one(listCodingStarts(), "run-origin01")?.originSessionKey).toBe(TAB);
+    const { run } = await pending;
+    expect(run.originSessionKey).toBe(TAB);
+    fs.writeFileSync(flag, "go");
+    await lib.waitForRun(run.id, 20_000);
+    await lib._resetCodingAgentStateForTests();
+    expect(lib.getRun(run.id)?.originSessionKey).toBe(TAB);
+  });
+
+  it("is absent when no chat asked, or the key is none a chat can have", async () => {
+    const pending = lib.startOrQueueRun({ runId: "run-origin02", task: "Build a timer", directory: "alpha", source: "agent", originSessionKey: "agent:main:telegram:direct:1" });
+    expect(one(listCodingStarts(), "run-origin02")).not.toHaveProperty("originSessionKey");
+    const { run } = await pending;
+    expect(run).not.toHaveProperty("originSessionKey");
+  });
+
+  it("stays with a queued run, and a resume keeps the chat of the run it continues", async () => {
+    const first = await lib.startOrQueueRun({ task: "one", directory: "alpha", source: "agent", originSessionKey: TAB });
+    const queued = await lib.startOrQueueRun({ task: "two", directory: "beta", source: "agent", originSessionKey: "main" });
+    expect(queued.queued).toBe(true);
+    expect(queued.run.originSessionKey).toBe("main");
+    fs.writeFileSync(flag, "go");
+    await lib.waitForRun(first.run.id, 20_000);
+    await lib.waitForRun(queued.run.id, 20_000);
+    expect(lib.getRun(queued.run.id)?.originSessionKey).toBe("main");
+    // Resumed from the main conversation: still the tab's run.
+    const resumed = await lib.startOrQueueRun({ task: "carry on", resumeRunId: first.run.id, source: "agent", originSessionKey: "main" });
+    expect(resumed.run.id).not.toBe(first.run.id);
+    expect(resumed.run.originSessionKey).toBe(TAB);
+    // And it names the run it continues (TASK-3060), on disk too; a fresh run names none.
+    expect(resumed.run.resumedFrom).toBe(first.run.id);
+    expect(first.run.resumedFrom).toBeUndefined();
+    fs.writeFileSync(flag, "go");
+    await lib.waitForRun(resumed.run.id, 20_000);
+    await lib._resetCodingAgentStateForTests();
+    expect(lib.getRun(resumed.run.id)?.resumedFrom).toBe(first.run.id);
+  });
+
+  it("a continuation of a run no chat asked for stays the app's, whichever chat resumes it (TASK-3060)", async () => {
+    const first = await lib.startOrQueueRun({ task: "one", directory: "alpha", source: "agent" });
+    fs.writeFileSync(flag, "go");
+    await lib.waitForRun(first.run.id, 20_000);
+    expect(lib.getRun(first.run.id)).not.toHaveProperty("originSessionKey");
+    const resumed = await lib.startOrQueueRun({ task: "carry on", resumeRunId: first.run.id, source: "agent", originSessionKey: TAB });
+    expect(resumed.run).not.toHaveProperty("originSessionKey");
+    expect(resumed.run.resumedFrom).toBe(first.run.id);
+    fs.writeFileSync(flag, "go");
+    await lib.waitForRun(resumed.run.id, 20_000);
+  });
+});

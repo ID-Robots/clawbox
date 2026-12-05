@@ -799,19 +799,34 @@ export function onMemoryShardChanged(listener: () => void): () => void {
  */
 export const CODING_RUN_STARTED_EVENT = "clawbox:coding-run-started";
 
+/**
+ * What the desktop's ring notice said, when the signal comes from one
+ * (TASK-3060): the run route's `phase` (starting, started, queued, failed) or
+ * `settled` for a finish notice. The chat's cards go onto their quick start
+ * beat for a start only, and just re-read for an ending. No detail is a start.
+ */
+export interface CodingRunEventDetail {
+  phase?: string;
+  runId?: string;
+}
+
 /** Emit the signal above. Call it once the run route has ANSWERED that a run
  *  is on its way (202), or when the desktop hears that one finished — never
  *  on the click. */
-export function notifyCodingRunStarted(): void {
+export function notifyCodingRunStarted(detail?: CodingRunEventDetail): void {
   if (typeof window === "undefined") return;
-  window.dispatchEvent(new Event(CODING_RUN_STARTED_EVENT));
+  window.dispatchEvent(detail ? new CustomEvent<CodingRunEventDetail>(CODING_RUN_STARTED_EVENT, { detail }) : new Event(CODING_RUN_STARTED_EVENT));
 }
 
 /** Subscribe to "a coding run started" and return the unsubscribe. */
-export function onCodingRunStarted(listener: () => void): () => void {
+export function onCodingRunStarted(listener: (detail?: CodingRunEventDetail) => void): () => void {
   if (typeof window === "undefined") return () => {};
-  window.addEventListener(CODING_RUN_STARTED_EVENT, listener);
-  return () => window.removeEventListener(CODING_RUN_STARTED_EVENT, listener);
+  const handler = (event: Event) => {
+    const detail = (event as CustomEvent<CodingRunEventDetail | undefined>).detail;
+    listener(detail && typeof detail === "object" ? detail : undefined);
+  };
+  window.addEventListener(CODING_RUN_STARTED_EVENT, handler);
+  return () => window.removeEventListener(CODING_RUN_STARTED_EVENT, handler);
 }
 
 /**

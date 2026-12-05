@@ -446,6 +446,8 @@ function appWindowReopen(request: NextRequest, loginUrl: URL, hadSessionCookie: 
   });
 }
 
+const PUBLIC_LINK_ENTRY_RE = /^\/l\/[a-f0-9]{16}$/;
+
 function isPublicPath(pathname: string, method: string): boolean {
   // Every entry in PUBLIC_EXACT is something a browser READS — a manifest, a
   // service worker, an icon, one public page — so the opening is GET/HEAD, the
@@ -454,6 +456,9 @@ function isPublicPath(pathname: string, method: string): boolean {
   // handler and the gateway catch-all both answer GET only), which makes the
   // list safe by accident of what sits behind it rather than by construction.
   if (PUBLIC_EXACT.has(pathname)) return method === "GET" || method === "HEAD";
+  // A permanent public link's stable address (src/app/l/[linkId]/route.ts,
+  // TASK-2278): visitors hold no session, and it answers only a redirect.
+  if (PUBLIC_LINK_ENTRY_RE.test(pathname)) return method === "GET" || method === "HEAD";
   if (PRE_AUTH_API_PATHS.has(pathname)) return true;
   // `/setup-api/...` also starts with `/setup`, so this must not be a bare
   // prefix test — isWizardPagePath matches on a segment boundary.

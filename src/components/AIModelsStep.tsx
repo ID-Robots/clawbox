@@ -575,7 +575,9 @@ export default function AIModelsStep({
   /** A row's connection state, as a dot AND a word. */
   const rowStatus = useCallback((id: string) => {
     const row = statusById.get(id);
-    return row ? <ProviderConnectionLabel state={row.state} className="shrink-0" /> : null;
+    return row
+      ? <ProviderConnectionLabel state={row.state} lane={row.credentialLane} className="shrink-0" />
+      : null;
   }, [statusById]);
 
   // "Change model" sends the customer to the model picker they already know

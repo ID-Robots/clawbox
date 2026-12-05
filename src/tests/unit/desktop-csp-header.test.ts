@@ -75,6 +75,15 @@ describe("the desktop Content-Security-Policy", () => {
     expect(d.get("default-src")).toBe("'self'");
     expect(d.get("script-src")).not.toMatch(/https?:/);
   });
+
+  it("lets the update screen show the release's clips from docs.clawbox.com, and nothing else from there (TASK-3164)", async () => {
+    const d = await directives();
+    expect((d.get("img-src") ?? "").split(/\s+/)).toContain("https://docs.clawbox.com");
+    expect((d.get("media-src") ?? "").split(/\s+/)).toContain("https://docs.clawbox.com");
+    for (const directive of ["default-src", "script-src", "connect-src", "frame-src", "style-src", "font-src"]) {
+      expect(d.get(directive) ?? "", directive).not.toContain("docs.clawbox.com");
+    }
+  });
 });
 
 // The webapp DOCUMENT — HTML the agent wrote, served by GET /setup-api/webapps.

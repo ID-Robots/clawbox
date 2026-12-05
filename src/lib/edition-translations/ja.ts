@@ -49,6 +49,8 @@ export const ja: Record<string, string> = {
   "settings.providers.signOutTimedOut": "本体の応答が間に合いませんでした。一覧を読み直しました — {name} が一覧にない場合、サインアウトは完了しています。",
   "settings.providers.signedOut": "{name} からサインアウトしました。使うには下で再度サインインしてください。",
   "settings.providers.empty": "まだプロバイダーが接続されていません。下から接続してください。",
+  "settings.providers.laneApiKey": "APIキー使用中",
+  "settings.providers.laneSignIn": "ChatGPTサインイン使用中",
 
   // === System password card ===
   "settings.security.passwordLabel": "パスワード",

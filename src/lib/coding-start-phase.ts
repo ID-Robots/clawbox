@@ -15,6 +15,8 @@
  * Pure: the routes, the slim team card and the browser all read it.
  */
 
+import { isChatOriginKey } from "@/lib/chat-tabs";
+
 /** A run's steps BEFORE its record exists, in order. */
 export const RUN_START_STEPS = ["checking", "worktree", "launching"] as const;
 export type RunStartStep = (typeof RUN_START_STEPS)[number];
@@ -48,6 +50,8 @@ export interface CodingStartView {
   /** Why it did not start — its first line — once it failed; null while it is on its way. */
   error: string | null;
   failedAt: number | null;
+  /** The chat that asked for it (CodingRun.originSessionKey); absent when no chat did. */
+  originSessionKey?: string;
 }
 
 /**
@@ -72,6 +76,7 @@ export function readCodingStarts(raw: unknown): CodingStartView[] {
       step: isRunStartStep(s.step) ? s.step : RUN_START_STEPS[0],
       error: typeof s.error === "string" && s.error ? s.error : null,
       failedAt: typeof s.failedAt === "number" ? s.failedAt : null,
+      ...(isChatOriginKey(s.originSessionKey) ? { originSessionKey: s.originSessionKey } : {}),
     });
   }
   return out;
