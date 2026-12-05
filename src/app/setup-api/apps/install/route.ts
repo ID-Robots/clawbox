@@ -303,7 +303,6 @@ async function runOpenclawInstall(openclawBin: string, ref: string, plugin: bool
   // A plugin is the core's own: `openclaw plugins install <package>` applies it
   // through the running gateway (or saves it for the next start) and enables
   // it, so nothing is restarted here either. Plugins are not per agent.
-  const args = plugin ? ["plugins", "install", ref] : null;
   // Measured on a box with four agents: `skills install` refuses with the
   // multi-agent error BEFORE it looks at the ref, so every install failed
   // there. `--agent` is named only when the box has more than one — see
@@ -311,15 +310,16 @@ async function runOpenclawInstall(openclawBin: string, ref: string, plugin: bool
   // backoff is for ClawHub's 429 and nothing about the config changes between
   // attempts.
   const agent = plugin ? [] : await openclawSkillsAgentArgs();
+  // One literal argv per kind, so the harness-contract scan checks both
+  // against the pinned OpenClaw.
+  const args = plugin
+    ? ["plugins", "install", ref]
+    : ["skills", "install", ref, ...agent, "--force"];
   for (let attempt = 0; ; attempt++) {
     try {
       // Asked again while the core's state is under offline maintenance (a
       // gateway start, a doctor run): see `@/lib/openclaw-maintenance`.
-      const { stdout, stderr } = await withOpenclawMaintenanceRetry((timeout) => execFileAsync(openclawBin, args ?? [
-        "skills", "install", ref,
-        ...agent,
-        "--force",
-      ], {
+      const { stdout, stderr } = await withOpenclawMaintenanceRetry((timeout) => execFileAsync(openclawBin, args, {
         timeout,
         env: { ...process.env, PATH: `${path.dirname(openclawBin)}:${process.env.PATH}` },
       }), { timeoutMs: 60_000, label: plugin ? "openclaw plugins install" : "openclaw skills install" });
