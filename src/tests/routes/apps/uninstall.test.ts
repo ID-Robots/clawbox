@@ -38,6 +38,7 @@ vi.mock("@/lib/kv-store", () => ({
 vi.mock("@/lib/config-store", () => ({
   DATA_DIR: `/tmp/test-data-${process.pid}`,
   getAll: vi.fn().mockResolvedValue({}),
+  getKnown: vi.fn(async () => ({ value: undefined, known: true })),
   setMany: vi.fn().mockResolvedValue(undefined),
 }));
 

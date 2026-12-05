@@ -2279,7 +2279,7 @@ function ChromeDesktopInner() {
     // A ClawBox app from the Store is a web app the install registered: its
     // `webappUrl` is what makes a click open its window rather than a skill's
     // settings (src/lib/store-install.ts).
-    setInstalledMeta((prev) => ({ ...prev, [app.id]: { name: app.name, color: app.color, iconUrl: app.iconUrl, developer: app.developer, ...(app.webappUrl ? { webappUrl: app.webappUrl, ...webappRegistrationFlags(prev[app.id], app.launch) } : {}) } }));
+    setInstalledMeta((prev) => ({ ...prev, [app.id]: { name: app.name, color: app.color, iconUrl: app.iconUrl, developer: app.developer, ...(app.plugin ? { kind: "plugin" as const, ref: app.ref } : {}), ...(app.webappUrl ? { webappUrl: app.webappUrl, ...webappRegistrationFlags(prev[app.id], app.launch) } : {}) } }));
     setHiddenInstalledApps((prev) => prev.filter((id) => id !== app.id));
     setRecentlyInstalled(app.id);
     setTimeout(() => setRecentlyInstalled(null), 1000);
@@ -2335,7 +2335,9 @@ function ChromeDesktopInner() {
     // the next reload would put the icon back with no explanation. Retrying
     // is safe: a second uninstall of an app already gone answers `ok:true`.
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 10_000);
+    // A Store plugin is drained from the running gateway first, which took
+    // 13 s on a Nano: it gets the minute the route gives the CLI.
+    const timer = setTimeout(() => controller.abort(), removedMeta?.kind === "plugin" ? 70_000 : 10_000);
     // Read inside the try, said outside it: the route reports whether a store
     // skill of the same id went with the tile, and the sentence that mentions
     // it is dispatched after the state cleanup below.
@@ -2422,8 +2424,10 @@ function ChromeDesktopInner() {
     // reads the meta captured above, which is still the pre-prune copy.
     // `removed?.skillRemoved` is the route's own answer to "did a store skill
     // of this id go too" — one id can be both, and a line that mentions only
-    // the tile hides a capability the owner has just lost.
-    announceSkillChange(installedAppRemovedDetail(appId, removedMeta, skillRemoved));
+    // the tile hides a capability the owner has just lost. A Store plugin is
+    // neither a skill nor an app the agent could check for: the Store does
+    // not announce its install either.
+    if (removedMeta?.kind !== "plugin") announceSkillChange(installedAppRemovedDetail(appId, removedMeta, skillRemoved));
   }, []);
 
   // Get all apps including installed ones
@@ -2439,7 +2443,7 @@ function ChromeDesktopInner() {
       // or any openApp(id) path either, not just the desktop grid.
       if (meta && isInstalledAppVisible(meta, activeHarness)) {
         const isWebapp = !!meta.webappUrl;
-        const storeApp: StoreApp = { id: appId, name: meta.name, description: "", rating: 0, color: meta.color, category: "", iconUrl: meta.iconUrl, developer: meta.developer };
+        const storeApp: StoreApp = { id: appId, name: meta.name, description: "", rating: 0, color: meta.color, category: "", iconUrl: meta.iconUrl, developer: meta.developer, ...(meta.kind === "plugin" ? { plugin: true, ref: meta.ref } : {}) };
         installedAppDefs.push({
           id: `installed-${appId}`,
           name: meta.name,
