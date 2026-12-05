@@ -538,6 +538,16 @@ export default function AppStore({ installedAppIds, onInstall, onUninstall }: Ap
     }
   }, [selectedApp]);
 
+  // A plugin left switched off keeps its instruction until it is really gone:
+  // the desktop drops it from installedAppIds only once the uninstall
+  // succeeded, so a cancelled or failed one leaves it shown.
+  const [knownInstalled, setKnownInstalled] = useState(installedAppIds);
+  if (knownInstalled !== installedAppIds) {
+    setKnownInstalled(installedAppIds);
+    const gone = knownInstalled.filter((id) => !installedAppIds.includes(id) && installProgress[id]?.status === "disabled");
+    if (gone.length) setInstallProgress(prev => { const n = { ...prev }; for (const id of gone) delete n[id]; return n; });
+  }
+
   const clearProgress = useCallback((appId: string) => {
     setInstallProgress(prev => { const n = { ...prev }; delete n[appId]; return n; });
   }, []);
@@ -701,7 +711,7 @@ export default function AppStore({ installedAppIds, onInstall, onUninstall }: Ap
           </span>
           {/* It is installed: removing it stays one click away. */}
           {isInstalled && (
-            <button onClick={(e) => { e.stopPropagation(); clearProgress(app.id); onUninstall(app.id); }}
+            <button onClick={(e) => { e.stopPropagation(); onUninstall(app.id); }}
               className="px-3 py-1 rounded-md text-xs font-medium bg-red-500/10 text-red-400 hover:bg-red-500/20 transition-colors cursor-pointer">
               {t("store.uninstall")}
             </button>

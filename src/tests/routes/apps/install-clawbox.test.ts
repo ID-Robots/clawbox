@@ -31,6 +31,8 @@ vi.mock("@/lib/store-install", async (importOriginal) => ({
 }));
 
 const PORTAL = "https://portal.example";
+/** The catalogue the Store lists from when CLAWBOX_STORE_API_URL is unset. */
+const STORE = "https://clawbox.com/api/store/apps";
 const RECORD = {
   source: "clawbox",
   slug: "hello-app",
@@ -78,7 +80,7 @@ afterEach(() => {
 
 describe("installing a ClawBox app", () => {
   it("reads the record from the Store and installs that — not anything the caller sent", async () => {
-    fetchMock.mockImplementation(async (url: string) => (url === `${PORTAL}/api/store/apps/hello-app` ? json(200, RECORD) : json(404, {})));
+    fetchMock.mockImplementation(async (url: string) => (url === `${STORE}/hello-app` ? json(200, RECORD) : json(404, {})));
     const res = await POST(post({ appId: "hello-app", source: "clawbox", packageUrl: "https://evil.example/x.tgz", sha256: "b".repeat(64) }));
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({
@@ -97,6 +99,23 @@ describe("installing a ClawBox app", () => {
       const res = await POST(post({ appId: "hello-app", source: "clawbox" }));
       expect(res.status).toBe(200);
       expect(installClawboxApp).toHaveBeenCalledWith(expect.objectContaining({ slug: "hello-app", sha256: RECORD.sha256 }));
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("reads the record from the Store's catalogue, not the portal PORTAL_WEB names, when CLAWBOX_STORE_API_URL is unset", async () => {
+    vi.stubEnv("CLAWBOX_STORE_API_URL", "");
+    try {
+      const portalRecord = { ...RECORD, sha256: "c".repeat(64) };
+      fetchMock.mockImplementation(async (url: string) => (url === `${STORE}/hello-app` ? json(200, RECORD)
+        : url === `${PORTAL}/api/store/apps/hello-app` ? json(200, portalRecord)
+        : json(404, {})));
+      const res = await POST(post({ appId: "hello-app", source: "clawbox" }));
+      expect(res.status).toBe(200);
+      expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([`${STORE}/hello-app`]);
+      // The package address stays relative: the installer resolves it on the portal.
+      expect(installClawboxApp).toHaveBeenCalledWith(expect.objectContaining({ packageUrl: RECORD.packageUrl, sha256: RECORD.sha256 }));
     } finally {
       vi.unstubAllEnvs();
     }

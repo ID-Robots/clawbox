@@ -15,13 +15,16 @@ import { ICONS_DIR, isPng, readIconBytes, safeAppId, webappIconPath } from "@/li
 import { withOpenclawMaintenanceRetry } from "@/lib/openclaw-maintenance";
 import { CLAWBOX_APP_SOURCE } from "@/lib/store-categories";
 import { clawboxStoreAppFrom, installClawboxApp } from "@/lib/store-install";
-import { storePortalBase } from "@/lib/store-publish";
 
 const STORE_ICONS_BASE = "https://clawbox.com/store/icons";
 
 export const dynamic = "force-dynamic";
 
 const execFileAsync = promisify(execFile);
+
+// `openclaw plugins install @openclaw/diffs` took 88 s on a Nano, where 60 s
+// killed it and answered 504 while the plugin landed. Skills keep 60 s.
+const PLUGIN_INSTALL_TIMEOUT_MS = 180_000;
 
 // Worst-case backoff ≈26s — rides out ClawHub's typical 10–20s rate-limit window.
 const RATE_LIMIT_BACKOFF_MS = [3_000, 8_000, 15_000];
@@ -108,14 +111,13 @@ function parseInstallRequest(body: unknown): { appId: string; owner?: string; cl
  */
 async function installFromStore(appId: string): Promise<NextResponse> {
   let raw: unknown = null;
-  // The catalogue the Store listed it from when one is named
-  // (CLAWBOX_STORE_API_URL, a test portal), so the slug never resolves to
-  // another catalogue's app; else the portal. A relative package address is
-  // still the portal's (PORTAL_WEB), and a package that is not the listed one
-  // fails its checksum, so a test portal of ClawBox apps names both.
-  const catalogue = process.env.CLAWBOX_STORE_API_URL?.trim() ? storeApiUrl() : `${storePortalBase()}/api/store/apps`;
+  // The record comes from the catalogue the Store listed it from
+  // (storeApiUrl, CLAWBOX_STORE_API_URL or clawbox.com), so the slug never
+  // resolves to another catalogue's app. A relative package address is still
+  // the portal's (PORTAL_WEB, store-install.ts), and a package that is not the
+  // listed one fails its checksum, so a test portal of ClawBox apps names both.
   try {
-    const res = await fetch(`${catalogue}/${encodeURIComponent(appId)}`, {
+    const res = await fetch(`${storeApiUrl()}/${encodeURIComponent(appId)}`, {
       headers: { Accept: "application/json" },
       signal: AbortSignal.timeout(8000),
     });
@@ -333,7 +335,7 @@ async function runOpenclawInstall(openclawBin: string, ref: string, plugin: bool
       const { stdout, stderr } = await withOpenclawMaintenanceRetry((timeout) => execFileAsync(openclawBin, args, {
         timeout,
         env: { ...process.env, PATH: `${path.dirname(openclawBin)}:${process.env.PATH}` },
-      }), { timeoutMs: 60_000, label: plugin ? "openclaw plugins install" : "openclaw skills install" });
+      }), { timeoutMs: plugin ? PLUGIN_INSTALL_TIMEOUT_MS : 60_000, label: plugin ? "openclaw plugins install" : "openclaw skills install" });
       return { success: true, output: stdout || stderr };
     } catch (err: unknown) {
       const rawMsg = err instanceof Error ? err.message : String(err);
@@ -377,9 +379,10 @@ async function installedPluginId(openclawBin: string, ref: string, dir?: string)
       env: { ...process.env, PATH: `${path.dirname(openclawBin)}:${process.env.PATH}` },
     }), { timeoutMs: 60_000, label: "openclaw plugins list" });
     const rows = (JSON.parse(stdout) as { plugins?: unknown } | null)?.plugins;
-    const row = Array.isArray(rows)
-      ? (rows as Array<{ id?: unknown; name?: unknown; rootDir?: unknown } | null>).find((r) => (dir !== undefined && r?.rootDir === dir) || r?.name === ref)
-      : undefined;
+    const list = Array.isArray(rows) ? rows as Array<{ id?: unknown; name?: unknown; rootDir?: unknown } | null> : [];
+    // The folder first across every row: a row listed earlier whose display
+    // name happens to be the package is another plugin.
+    const row = (dir !== undefined ? list.find((r) => r?.rootDir === dir) : undefined) ?? list.find((r) => r?.name === ref);
     return typeof row?.id === "string" && /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(row.id) ? row.id : null;
   } catch (err) {
     console.warn("[apps/install] openclaw plugins list failed: %s", logSafe(err instanceof Error ? err.message : String(err)));

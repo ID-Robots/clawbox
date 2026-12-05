@@ -2335,9 +2335,10 @@ function ChromeDesktopInner() {
     // the next reload would put the icon back with no explanation. Retrying
     // is safe: a second uninstall of an app already gone answers `ok:true`.
     const controller = new AbortController();
-    // A Store plugin is drained from the running gateway first, which took
-    // 13 s on a Nano: it gets the minute the route gives the CLI.
-    const timer = setTimeout(() => controller.abort(), removedMeta?.kind === "plugin" ? 70_000 : 10_000);
+    // A Store plugin is drained from the running gateway first: by its id,
+    // after OpenClaw refused its package as untracked, that took over a
+    // minute on a Nano, and the route gives each CLI step up to three.
+    const timer = setTimeout(() => controller.abort(), removedMeta?.kind === "plugin" ? 300_000 : 10_000);
     // Read inside the try, said outside it: the route reports whether a store
     // skill of the same id went with the tile, and the sentence that mentions
     // it is dispatched after the state cleanup below.

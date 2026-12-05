@@ -51,6 +51,8 @@ describe("/setup-api/apps/uninstall — a Store plugin", () => {
     vi.mocked(execFile).mockImplementation(((bin: string, args: string[], opts: unknown, cb: (err: Error | null, stdout?: string, stderr?: string) => void) => {
       exec(bin, args, opts).then((out) => cb(null, out, ""), (err: Error) => cb(err));
     }) as never);
+    // promisify(execFile) answers { stdout, stderr }, as the real one does.
+    Object.assign(vi.mocked(execFile), { [Symbol.for("nodejs.util.promisify.custom")]: (bin: string, args: string[], opts: unknown) => exec(bin, args, opts).then((stdout) => ({ stdout, stderr: "" })) });
     const { openclawSkillRoot, findOpenclawBin, clearSkillEntry } = await import("@/lib/openclaw-config");
     vi.mocked(openclawSkillRoot).mockReturnValue("/home/clawbox/.openclaw/workspace/skills");
     vi.mocked(clearSkillEntry).mockResolvedValue(false);
@@ -87,10 +89,90 @@ describe("/setup-api/apps/uninstall — a Store plugin", () => {
     expect(written.some((u) => Array.isArray(u["pref:installed_apps"]) && (u["pref:installed_apps"] as string[]).length === 0)).toBe(true);
   });
 
-  it("treats a package the core no longer tracks as already gone", async () => {
-    exec.mockRejectedValue(new Error('Plugin "@openclaw/whatsapp" is not associated with a tracked package install.'));
-    const res = await uninstall("openclaw-whatsapp-plugin");
+  describe("a package the core refuses as untracked", () => {
+    const UNTRACKED = new Error('Plugin "@openclaw/whatsapp" is not associated with a tracked package install.');
+    // What the CLI lists: `name` is the manifest's display name, and the row
+    // whose folder holds the package's package.json is the plugin.
+    const list = (...ids: string[]) => JSON.stringify({ plugins: [
+      { id: "diffs", name: "@openclaw/whatsapp", rootDir: "/home/clawbox/.openclaw/extensions/diffs", origin: "global" },
+      ...ids.map((id) => ({ id, name: "WhatsApp", rootDir: `/home/clawbox/.openclaw/extensions/${id}`, origin: "global" })),
+    ] });
+    const calls = () => exec.mock.calls.map((c) => c[1]);
+
+    beforeEach(async () => {
+      const fsMod = await import("fs/promises");
+      vi.mocked(fsMod.default.readFile).mockImplementation((async (file: string) => {
+        if (file === "/home/clawbox/.openclaw/extensions/whatsapp/package.json") return JSON.stringify({ name: "@openclaw/whatsapp" });
+        if (file === "/home/clawbox/.openclaw/extensions/diffs/package.json") return JSON.stringify({ name: "@openclaw/diffs" });
+        throw Object.assign(new Error("ENOENT"), { code: "ENOENT" });
+      }) as never);
+    });
+
+    it("removes it by its id, and drops the entry once the core no longer lists it", async () => {
+      exec.mockRejectedValueOnce(UNTRACKED).mockResolvedValueOnce(list("whatsapp")).mockResolvedValueOnce("Uninstalled plugin").mockResolvedValueOnce(list());
+      const res = await uninstall("openclaw-whatsapp-plugin");
+      expect(res.status).toBe(200);
+      expect(calls()).toEqual([
+        ["plugins", "uninstall", "@openclaw/whatsapp", "--force"],
+        ["plugins", "list", "--json"],
+        ["plugins", "uninstall", "whatsapp", "--force"],
+        ["plugins", "list", "--json"],
+      ]);
+      const { setMany } = await import("@/lib/config-store");
+      expect(setMany).toHaveBeenCalled();
+    });
+
+    it("keeps the entry and says so when the plugin is still listed, or the list cannot be read", async () => {
+      const { setMany } = await import("@/lib/config-store");
+      exec.mockRejectedValueOnce(UNTRACKED).mockResolvedValueOnce(list("whatsapp")).mockResolvedValueOnce("Uninstalled plugin").mockResolvedValueOnce(list("whatsapp"));
+      let res = await uninstall("openclaw-whatsapp-plugin");
+      expect(res.status).toBe(503);
+      expect(await res.json()).toMatchObject({ ok: false, code: "plugin_remove_failed", retryable: true });
+
+      exec.mockReset();
+      exec.mockRejectedValueOnce(UNTRACKED).mockRejectedValueOnce(new Error("Gateway busy"));
+      res = await uninstall("openclaw-whatsapp-plugin");
+      expect(res.status).toBe(503);
+      expect(setMany).not.toHaveBeenCalled();
+    });
+
+    it("treats it as gone when no plugin on the box is that package", async () => {
+      exec.mockRejectedValueOnce(UNTRACKED).mockResolvedValueOnce(list());
+      const res = await uninstall("openclaw-whatsapp-plugin");
+      expect(res.status).toBe(200);
+      expect(calls()).not.toContainEqual(["plugins", "uninstall", "diffs", "--force"]);
+    });
+  });
+
+  it("removes nothing when the config is unreadable and a web app shares its id with a plugin, or may", async () => {
+    const { openclawSkillRoot, OpenclawConfigUnreadableError } = await import("@/lib/openclaw-config");
+    vi.mocked(openclawSkillRoot).mockImplementation(() => { throw new OpenclawConfigUnreadableError("EACCES"); });
+    const { getAll, getKnown, setMany } = await import("@/lib/config-store");
+    vi.mocked(getAll).mockResolvedValue({
+      "pref:installed_apps": ["openclaw-whatsapp-plugin"],
+      "pref:installed_meta": { "openclaw-whatsapp-plugin": { ...PLUGIN_META, webappUrl: "/setup-api/webapps?app=openclaw-whatsapp-plugin" } },
+    });
+    let res = await uninstall("openclaw-whatsapp-plugin");
+    expect(res.status).toBe(503);
+    expect(await res.json()).toMatchObject({ ok: false, code: "config_unreadable", retryable: true });
+
+    vi.mocked(getKnown).mockResolvedValueOnce({ value: undefined, known: false });
+    res = await uninstall("openclaw-whatsapp-plugin");
+    expect(res.status).toBe(503);
+
+    const fsMod = await import("fs/promises");
+    expect(fsMod.default.rm).not.toHaveBeenCalled();
+    expect(setMany).not.toHaveBeenCalled();
+    expect(exec).not.toHaveBeenCalled();
+
+    // A plain web app stays removable.
+    vi.mocked(getAll).mockResolvedValue({
+      "pref:installed_apps": ["my-page"],
+      "pref:installed_meta": { "my-page": { name: "My page", color: "#000", iconUrl: "x", webappUrl: "/setup-api/webapps?app=my-page" } },
+    });
+    res = await uninstall("my-page");
     expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ ok: true, skillHalfChecked: false });
   });
 
   it("removes nothing when the core refuses, and says so as retryable", async () => {

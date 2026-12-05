@@ -157,6 +157,44 @@ describe("the Store on the newer portal API", () => {
     expect(onUninstall).toHaveBeenCalledWith("openclaw-whatsapp-plugin");
   });
 
+  describe("keeps the switched-off state until the uninstall succeeds", () => {
+    const detail = "Installed, but OpenClaw left it switched off; it may need a setting first. Turn it on from the Terminal: openclaw plugins enable whatsapp";
+    const switchedOff = async (onUninstall: (id: string) => void) => {
+      installAnswer = { ok: true, appId: "openclaw-whatsapp-plugin", kind: "plugin", enabled: false, detail };
+      const view = render(<AppStore installedAppIds={[]} onInstall={vi.fn()} onUninstall={onUninstall} />);
+      const card = await cardOf("WhatsApp");
+      fireEvent.click(within(card).getByRole("button", { name: "store.install" }));
+      fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Install plugin" }));
+      await within(card).findByText(detail);
+      view.rerender(<AppStore installedAppIds={["openclaw-whatsapp-plugin"]} onInstall={vi.fn()} onUninstall={onUninstall} />);
+      return { view, card };
+    };
+
+    it("when the owner cancels the confirmation", async () => {
+      // Cancel in the desktop's dialog: the app stays in installedAppIds.
+      const { card } = await switchedOff(vi.fn());
+      fireEvent.click(within(card).getByRole("button", { name: "store.uninstall" }));
+      expect(within(card).getByText(detail)).toBeInTheDocument();
+      fireEvent.click(within(card).getByRole("button", { name: "WhatsApp" }));
+      expect(await screen.findByText(detail)).toBeInTheDocument();
+      expect(screen.queryByText("store.installed")).toBeNull();
+    });
+
+    it("when the uninstall fails, and drops it once the plugin is gone", async () => {
+      const onUninstall = vi.fn();
+      const { view, card } = await switchedOff(onUninstall);
+      fireEvent.click(within(card).getByRole("button", { name: "store.uninstall" }));
+      // A failed uninstall re-renders the desktop with the app still installed.
+      view.rerender(<AppStore installedAppIds={["openclaw-whatsapp-plugin"]} onInstall={vi.fn()} onUninstall={onUninstall} />);
+      expect(within(card).getByText(detail)).toBeInTheDocument();
+      expect(within(card).getByRole("button", { name: "store.uninstall" })).toBeInTheDocument();
+      // One that succeeded takes it off the desktop: the instruction goes with it.
+      view.rerender(<AppStore installedAppIds={[]} onInstall={vi.fn()} onUninstall={onUninstall} />);
+      await waitFor(() => expect(within(card).queryByText(detail)).toBeNull());
+      expect(within(card).getByRole("button", { name: "store.install" })).toBeInTheDocument();
+    });
+  });
+
   it("applies the kind filter to the Installed view", async () => {
     render(<AppStore installedAppIds={["openclaw-whatsapp-plugin", "self-improving-agent"]} onInstall={vi.fn()} onUninstall={vi.fn()} />);
     await screen.findByText("WhatsApp");

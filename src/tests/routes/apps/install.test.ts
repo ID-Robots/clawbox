@@ -546,5 +546,31 @@ describe("/setup-api/apps/install", () => {
       expect(body.detail).toContain("openclaw plugins list");
       expect(exec.mock.calls.map((c) => c[1])).not.toContainEqual(["plugins", "enable", "whatsapp"]);
     });
+
+    it("takes the row in the refused folder over an earlier row whose name is the package", async () => {
+      const { readConfig } = await import("@/lib/openclaw-config");
+      vi.mocked(readConfig).mockResolvedValue({ plugins: { entries: {} } });
+      const listed = JSON.stringify({ plugins: [
+        { id: "wa-fork", name: "@openclaw/whatsapp", rootDir: "/home/clawbox/.openclaw/extensions/wa-fork" },
+        { id: "whatsapp", name: "WhatsApp", rootDir: "/home/clawbox/.openclaw/extensions/whatsapp" },
+      ] });
+      exec
+        .mockRejectedValueOnce(new Error("plugin already exists: /home/clawbox/.openclaw/extensions/whatsapp (delete it first)"))
+        .mockResolvedValueOnce({ stdout: listed, stderr: "" })
+        .mockResolvedValueOnce({ stdout: "", stderr: "" });
+      await POST(plugin("@openclaw/whatsapp"));
+      expect(exec.mock.calls.map((c) => c[1])).toEqual([["plugins", "install", "@openclaw/whatsapp"], ["plugins", "list", "--json"], ["plugins", "enable", "whatsapp"]]);
+    });
+
+    it("gives a plugin install three minutes (88 s on a Nano), and a skill install still one", async () => {
+      exec.mockResolvedValue({ stdout: "Installed plugin: whatsapp", stderr: "" });
+      await POST(plugin("@openclaw/whatsapp"));
+      expect(exec.mock.calls[0][1]).toEqual(["plugins", "install", "@openclaw/whatsapp"]);
+      expect(exec.mock.calls[0][2]).toMatchObject({ timeout: 180_000 });
+      exec.mockClear();
+      await POST(install({ appId: "test-app" }));
+      const skill = exec.mock.calls.find((c) => (c[1] as string[])[0] === "skills");
+      expect(skill?.[2]).toMatchObject({ timeout: 60_000 });
+    });
   });
 });

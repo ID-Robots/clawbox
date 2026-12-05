@@ -58,25 +58,86 @@ async function installedPluginRef(appId: string): Promise<string | null | undefi
   return entry?.kind === "plugin" && isPluginRef(entry.ref) ? entry.ref : null;
 }
 
+/** Removing @openclaw/diffs by id took 46 s on a Nano: the minute the CLI had is too close. */
+const PLUGIN_UNINSTALL_TIMEOUT_MS = 180_000;
+
+type PluginRow = { id?: unknown; name?: unknown; rootDir?: unknown; origin?: unknown } | null;
+
+/** The plugins on the box that are not OpenClaw's own, from `plugins list --json`; null when it cannot be read. */
+async function installedPlugins(bin: string): Promise<PluginRow[] | null> {
+  try {
+    const { stdout } = await withOpenclawMaintenanceRetry((timeout) => promisify(execFile)(bin, ["plugins", "list", "--json"], {
+      timeout,
+      maxBuffer: 16 << 20,
+      env: { ...process.env, PATH: `${path.dirname(bin)}:${process.env.PATH}` },
+    }), { timeoutMs: 60_000, label: "openclaw plugins list" });
+    const rows = (JSON.parse(stdout) as { plugins?: unknown } | null)?.plugins;
+    return Array.isArray(rows) ? (rows as PluginRow[]).filter((r) => r?.origin !== "bundled") : null;
+  } catch (err) {
+    console.warn("[uninstall] openclaw plugins list failed:", JSON.stringify((err instanceof Error ? err.message : String(err)).slice(0, 200)));
+    return null;
+  }
+}
+
+/**
+ * The id of the installed plugin that IS this package: the row whose folder
+ * (`rootDir`) holds the package's package.json, first across every row, else
+ * one with no readable package.json whose `name` is the package (`name` is the
+ * manifest's display name when it has one, "Diffs" for @openclaw/diffs). Null
+ * when none is.
+ */
+async function pluginIdOf(rows: PluginRow[], ref: string): Promise<string | null> {
+  let row: PluginRow | undefined;
+  const unnamed: PluginRow[] = [];
+  for (const r of rows) {
+    const pkg = typeof r?.rootDir === "string"
+      ? await fs.readFile(path.join(r.rootDir, "package.json"), "utf8").then((t) => JSON.parse(t) as { name?: unknown } | null, () => null)
+      : null;
+    if (pkg?.name === ref) { row = r; break; }
+    if (typeof pkg?.name !== "string") unnamed.push(r);
+  }
+  row ??= unnamed.find((r) => r?.name === ref);
+  return typeof row?.id === "string" && /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(row.id) ? row.id : null;
+}
+
 /**
  * `openclaw plugins uninstall <package> --force` — the core drains it from the
- * running gateway and removes its settings and files. A package the core no
- * longer tracks is already gone, which is what this asked for.
+ * running gateway and removes its settings and files. A plugin the core does
+ * not know is already gone, which is what this asked for. A package the core
+ * refuses as untracked (an install killed before it recorded its owner, and
+ * seen on a Nano after a complete one too) is removed by its id, and counts
+ * as removed only once it is no longer listed.
  */
 async function uninstallPlugin(ref: string): Promise<string | null> {
   const bin = findOpenclawBin();
+  const uninstall = (target: string) => withOpenclawMaintenanceRetry((timeout) => promisify(execFile)(bin, ["plugins", "uninstall", target, "--force"], {
+    timeout,
+    env: { ...process.env, PATH: `${path.dirname(bin)}:${process.env.PATH}` },
+  }), { timeoutMs: PLUGIN_UNINSTALL_TIMEOUT_MS, label: "openclaw plugins uninstall" });
   try {
-    await withOpenclawMaintenanceRetry((timeout) => promisify(execFile)(bin, ["plugins", "uninstall", ref, "--force"], {
-      timeout,
-      env: { ...process.env, PATH: `${path.dirname(bin)}:${process.env.PATH}` },
-    }), { timeoutMs: 60_000, label: "openclaw plugins uninstall" });
+    await uninstall(ref);
     return null;
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
-    if (/not associated with a tracked package install|plugin not found/i.test(msg)) return null;
-    console.warn("[uninstall] openclaw plugins uninstall failed:", JSON.stringify(msg.slice(0, 200)));
+    if (/plugin not found/i.test(msg)) return null;
+    if (!/not associated with a tracked package install/i.test(msg)) {
+      console.warn("[uninstall] openclaw plugins uninstall failed:", JSON.stringify(msg.slice(0, 200)));
+      return msg;
+    }
+  }
+  const rows = await installedPlugins(bin);
+  if (!rows) return "OpenClaw's plugin list could not be read";
+  const id = await pluginIdOf(rows, ref);
+  if (!id) return null;
+  try {
+    await uninstall(id);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    console.warn("[uninstall] openclaw plugins uninstall by id failed:", JSON.stringify(msg.slice(0, 200)));
     return msg;
   }
+  const after = await installedPlugins(bin);
+  return after && !after.some((r) => r?.id === id) ? null : `OpenClaw still lists the plugin ${id}`;
 }
 
 export async function POST(req: Request) {
@@ -206,7 +267,10 @@ export async function POST(req: Request) {
     } catch (err) {
       if (!(err instanceof OpenclawConfigUnreadableError)) throw err;
       console.warn("[uninstall] Could not resolve the skills root:", err.message);
-      if (!isWebapp) {
+      // A web app that shares its id with a Store plugin (or whose meta cannot
+      // be read to say it does not) keeps the refusal: the plugin cannot be
+      // looked for without the config, and the cleanup would drop its record.
+      if (!isWebapp || (await installedPluginRef(appId)) !== null) {
         return NextResponse.json({
           ok: false,
           error: "The device's OpenClaw configuration could not be read, so nothing was removed. Try again in a moment.",
