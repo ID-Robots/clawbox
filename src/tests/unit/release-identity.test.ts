@@ -188,8 +188,8 @@ describe("the release-facing documents follow the release", () => {
     // docs page must not announce a NEWER core than the pin (a box would be
     // promised a version it never gets). The pin may run ahead of the newest
     // TAGGED notes on beta — 2026.12.2 came after v4.4.1 was tagged, so 4.4.1's
-    // notes and What's New stay as they shipped (2026.11.12), and the next
-    // release's notes announce 2026.12.2 when they are written.
+    // notes and What's New section stay as they shipped (2026.11.12), and
+    // 4.4.2's announce 2026.12.2.
     const pin = read("config/openclaw-target.txt").trim();
     const asNumbers = (v: string) => v.split(".").map(Number);
     const notAhead = (announced: string) => {
@@ -197,13 +197,16 @@ describe("the release-facing documents follow the release", () => {
       for (let i = 0; i < 3; i++) if (a[i] !== p[i]) return a[i] < p[i];
       return true;
     };
+    const notes442 = read("RELEASE-NOTES-4.4.2.md");
+    expect(notes442.split("\n")[0]).toBe("# ClawBox 4.4.2");
+    expect(notes442).toContain("OpenClaw is updated to 2026.12.2");
     const notes441 = read("RELEASE-NOTES-4.4.1.md");
     expect(notes441.split("\n")[0]).toBe("# ClawBox 4.4.1");
     expect(notes441).toContain("Previous release: v4.4.0, 28 November 2026.");
     expect(notes441).toContain("OpenClaw is updated to 2026.11.12");
     expect(read("RELEASE-NOTES-4.4.0.md")).toContain("OpenClaw is updated to 2026.11.5");
     expect(read("docs-site/whats-new.mdx")).toContain("OpenClaw is updated to 2026.11.12");
-    for (const doc of ["RELEASE-NOTES-4.4.1.md", "docs-site/whats-new.mdx"]) {
+    for (const doc of ["RELEASE-NOTES-4.4.2.md", "RELEASE-NOTES-4.4.1.md", "docs-site/whats-new.mdx"]) {
       for (const [, announced] of read(doc).matchAll(/OpenClaw is updated to (\d{4}\.\d+\.\d+)/g)) {
         expect(notAhead(announced), `${doc} announces OpenClaw ${announced}, past the pin ${pin}`).toBe(true);
       }

@@ -3,7 +3,7 @@
  * /updating screen's "What's new" panel.
  *
  * What is pinned here:
- *  - the real 4.4.0, 4.3.0, 4.2.0, 4.1.0 and 4.0.0 notes in this checkout
+ *  - the real 4.4.2, 4.4.0, 4.3.0, 4.2.0, 4.1.0 and 4.0.0 notes in this checkout
  *    (which are also the GitHub release bodies) give their Highlights, joined
  *    across wrapped lines and without a single Markdown mark, and the 4.4.0
  *    ones are word for word the desktop card's English copy;
@@ -33,6 +33,24 @@ const notes = (version: string) =>
   fs.readFileSync(path.join(process.cwd(), `RELEASE-NOTES-${version}.md`), "utf-8");
 
 describe("parseReleaseHighlights on the releases this repo shipped", () => {
+  it("reads the four 4.4.2 highlights the update screen shows while a box installs 4.4.2", () => {
+    const highlights = parseReleaseHighlights(notes("4.4.2"));
+    expect(highlights.map((h) => h.title)).toEqual([
+      "Record the screen",
+      "Public links that keep their address",
+      "Updates get past a broken plugin",
+      "Each chat shows its own coding runs",
+    ]);
+    // Four, and nothing past the panel's cap was cut to get there.
+    expect(parseReleaseHighlights(notes("4.4.2"), 100)).toEqual(highlights);
+    for (const h of highlights) {
+      expect(h.body).not.toBe("");
+      expect(`${h.title} ${h.body}`).not.toMatch(/\*\*|__|`|\[|\]\(|<|\s{2}|…/);
+      expect(h.title.length).toBeLessThan(MAX_TITLE_CHARS);
+      expect(h.body.length).toBeLessThan(MAX_BODY_CHARS);
+    }
+  });
+
   it("reads the five 4.4.0 highlights, title and body, in order, word for word the card's English copy", () => {
     const highlights = parseReleaseHighlights(notes("4.4.0"));
     expect(highlights.map((h) => h.title)).toEqual([
