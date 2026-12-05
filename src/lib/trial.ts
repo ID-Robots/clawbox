@@ -1,0 +1,222 @@
+/**
+ * The box side of a trial ClawBox on a cloud VM (TASK-3117, epic TASK-3116;
+ * docs/agents/trial-vm.md).
+ *
+ * A box is a trial box while `/etc/clawbox/trial.env` exists — root 0600, so
+ * the web server can see it but not read it. On every other box each function
+ * here answers as if there were no trial, and nothing it guards changes.
+ *
+ * The pool agent (scripts/trial/pool-agent.mjs, root) hands a claim over as a
+ * root-owned file in a root-owned directory: the clawbox account can read it
+ * but never write it, so the file itself is the proof the claim came from the
+ * agent. Applying it stores who claimed the box and the SHA-256 of the
+ * one-time login token, never the token.
+ */
+import crypto from "crypto";
+import { constants as fsConstants } from "fs";
+import fs from "fs/promises";
+import path from "./runtime-path";
+import { get, set, setMany } from "./config-store";
+
+export const TRIAL_ENV_PATH = "/etc/clawbox/trial.env";
+export const TRIAL_CLAIM_DIR = "/run/clawbox-trial";
+export const TRIAL_CLAIM_FILE = "claim.json";
+
+/** Written once, by the apply. */
+export const TRIAL_RECORD_KEY = "trial";
+/** Each written by its own writer, so no two read-modify-write the same value. */
+export const TRIAL_LOGIN_USED_KEY = "trial_login_used_at";
+export const TRIAL_PASSWORD_PENDING_KEY = "trial_password_pending";
+export const TRIAL_DESKTOP_EVENT_KEY = "trial_desktop_event_at";
+
+/** A login link the portal set to live longer is cut to this. */
+export const TRIAL_LOGIN_MAX_LIFETIME_MS = 24 * 60 * 60 * 1000;
+const MAX_CLAIM_BYTES = 16 * 1024;
+
+const ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
+export const TRIAL_LOGIN_TOKEN_RE = /^[A-Za-z0-9_-]{32,256}$/;
+const CLAWAI_TOKEN_RE = /^claw_[A-Za-z0-9_-]{8,512}$/;
+const CLAWAI_TIERS = new Set(["free", "flash", "pro"]);
+
+export type TrialClawaiTier = "free" | "flash" | "pro";
+
+export interface TrialClaim {
+  claimId: string;
+  journeyId: string;
+  loginToken: string;
+  loginTokenExpiresAt: string;
+  owner?: { name?: string; email?: string };
+  clawaiToken?: string;
+  clawaiTier?: TrialClawaiTier;
+  portalUrl: string;
+}
+
+export interface TrialRecord {
+  claimId: string;
+  journeyId: string;
+  claimedAt: string;
+  loginTokenSha256: string;
+  loginTokenExpiresAt: string;
+  owner?: { name?: string; email?: string };
+  portalUrl: string;
+}
+
+/** Does this box run as a trial VM? A stat, never a read. */
+export async function isTrialBox(): Promise<boolean> {
+  try {
+    await fs.stat(TRIAL_ENV_PATH);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function httpsOrigin(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  try {
+    const url = new URL(value);
+    if (url.protocol !== "https:" || url.username || url.password || url.search || url.hash) return null;
+    return url.origin + url.pathname.replace(/\/+$/, "");
+  } catch {
+    return null;
+  }
+}
+
+/** A claim as the box will apply it, or null. Checked again here: the agent's checks are its own. */
+export function parseTrialClaim(raw: unknown, now = Date.now()): TrialClaim | null {
+  if (!raw || typeof raw !== "object") return null;
+  const c = raw as Record<string, unknown>;
+  if (typeof c.claimId !== "string" || !ID_RE.test(c.claimId)) return null;
+  if (typeof c.journeyId !== "string" || !ID_RE.test(c.journeyId)) return null;
+  if (typeof c.loginToken !== "string" || !TRIAL_LOGIN_TOKEN_RE.test(c.loginToken)) return null;
+  const expires = typeof c.loginTokenExpiresAt === "string" ? Date.parse(c.loginTokenExpiresAt) : NaN;
+  if (!Number.isFinite(expires) || expires <= now) return null;
+  const portalUrl = httpsOrigin(c.portalUrl);
+  if (!portalUrl) return null;
+  const claim: TrialClaim = {
+    claimId: c.claimId,
+    journeyId: c.journeyId,
+    loginToken: c.loginToken,
+    loginTokenExpiresAt: new Date(Math.min(expires, now + TRIAL_LOGIN_MAX_LIFETIME_MS)).toISOString(),
+    portalUrl,
+  };
+  if (c.clawaiToken !== undefined && c.clawaiToken !== null && c.clawaiToken !== "") {
+    if (typeof c.clawaiToken !== "string" || !CLAWAI_TOKEN_RE.test(c.clawaiToken)) return null;
+    claim.clawaiToken = c.clawaiToken;
+    if (typeof c.clawaiTier === "string" && CLAWAI_TIERS.has(c.clawaiTier)) claim.clawaiTier = c.clawaiTier as TrialClawaiTier;
+  }
+  if (c.owner && typeof c.owner === "object") {
+    const o = c.owner as Record<string, unknown>;
+    const owner: { name?: string; email?: string } = {};
+    if (typeof o.name === "string" && o.name.trim()) owner.name = o.name.trim().slice(0, 120);
+    if (typeof o.email === "string" && /^[^\s@]{1,64}@[^\s@]{1,190}$/.test(o.email.trim())) owner.email = o.email.trim();
+    if (owner.name || owner.email) claim.owner = owner;
+  }
+  return claim;
+}
+
+function ownedAlone(st: { uid: number; mode: number }, uid: number): boolean {
+  return st.uid === uid && (st.mode & 0o022) === 0;
+}
+
+export type TrialClaimRead =
+  | { kind: "claim"; claim: TrialClaim }
+  | { kind: "none" }
+  | { kind: "untrusted" }
+  | { kind: "invalid" };
+
+/**
+ * The claim the pool agent left, trusted only as a regular root-owned file
+ * nobody else may write, in a root-owned directory nobody else may write.
+ */
+export async function readTrialClaimFile(dir = TRIAL_CLAIM_DIR, now = Date.now(), ownerUid = 0): Promise<TrialClaimRead> {
+  let dirStat;
+  try {
+    dirStat = await fs.lstat(dir);
+  } catch {
+    return { kind: "none" };
+  }
+  if (!dirStat.isDirectory() || !ownedAlone(dirStat, ownerUid)) return { kind: "untrusted" };
+  let handle;
+  try {
+    handle = await fs.open(path.join(dir, TRIAL_CLAIM_FILE), fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW | fsConstants.O_NONBLOCK);
+  } catch (err) {
+    return (err as NodeJS.ErrnoException)?.code === "ENOENT" ? { kind: "none" } : { kind: "untrusted" };
+  }
+  try {
+    const st = await handle.stat();
+    if (!st.isFile() || !ownedAlone(st, ownerUid)) return { kind: "untrusted" };
+    if (st.size > MAX_CLAIM_BYTES) return { kind: "invalid" };
+    const text = await handle.readFile("utf-8");
+    let raw: unknown;
+    try {
+      raw = JSON.parse(text);
+    } catch {
+      return { kind: "invalid" };
+    }
+    const claim = parseTrialClaim(raw, now);
+    return claim ? { kind: "claim", claim } : { kind: "invalid" };
+  } finally {
+    await handle.close();
+  }
+}
+
+export function sha256Hex(value: string): string {
+  return crypto.createHash("sha256").update(value, "utf-8").digest("hex");
+}
+
+export async function readTrialRecord(): Promise<TrialRecord | null> {
+  const value = await get(TRIAL_RECORD_KEY);
+  if (!value || typeof value !== "object") return null;
+  const r = value as Partial<TrialRecord>;
+  if (typeof r.claimId !== "string" || typeof r.loginTokenSha256 !== "string" || typeof r.loginTokenExpiresAt !== "string") return null;
+  return r as TrialRecord;
+}
+
+/**
+ * One lock for every copy of this module the box loads (Next can give route
+ * bundles their own module instances): the apply and the token's one use are
+ * each a read and a write that must not interleave with another.
+ */
+const LOCK_KEY = Symbol.for("clawbox.trial.lock");
+function withTrialLock<T>(fn: () => Promise<T>): Promise<T> {
+  const g = globalThis as unknown as Record<symbol, Promise<unknown> | undefined>;
+  const prev = g[LOCK_KEY] ?? Promise.resolve();
+  const run = prev.then(fn, fn);
+  g[LOCK_KEY] = run.catch(() => undefined);
+  return run;
+}
+
+export type TrialApplyResult =
+  | { ok: true; already: boolean; record: TrialRecord }
+  | { ok: false; code: "already_claimed" };
+
+/**
+ * Store the claim: who claimed the box, the login token's SHA-256 and expiry,
+ * the journey, and that the owner has yet to set a password of their own. The
+ * same claim twice is the same answer; another claim after it is refused.
+ */
+export async function applyTrialClaim(claim: TrialClaim, now = Date.now()): Promise<TrialApplyResult> {
+  return withTrialLock(async () => {
+    const existing = await readTrialRecord();
+    if (existing) {
+      return existing.claimId === claim.claimId ? { ok: true, already: true, record: existing } : { ok: false, code: "already_claimed" };
+    }
+    const record: TrialRecord = {
+      claimId: claim.claimId,
+      journeyId: claim.journeyId,
+      claimedAt: new Date(now).toISOString(),
+      loginTokenSha256: sha256Hex(claim.loginToken),
+      loginTokenExpiresAt: claim.loginTokenExpiresAt,
+      ...(claim.owner ? { owner: claim.owner } : {}),
+      portalUrl: claim.portalUrl,
+    };
+    await setMany({
+      [TRIAL_RECORD_KEY]: record,
+      [TRIAL_PASSWORD_PENDING_KEY]: true,
+      [TRIAL_LOGIN_USED_KEY]: undefined,
+      [TRIAL_DESKTOP_EVENT_KEY]: undefined,
+    });
+    return { ok: true, already: false, record };
+  });
+}

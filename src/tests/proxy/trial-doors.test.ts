@@ -1,0 +1,64 @@
+/**
+ * A trial VM's doors in the request proxy (TASK-3117): public only on a box
+ * with /etc/clawbox/trial.env; on every other box they answer exactly as an
+ * unknown path of the same kind does.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { NextRequest } from "next/server";
+import fs from "fs";
+import os from "os";
+import path from "path";
+
+const TRIAL_ENV = "/etc/clawbox/trial.env";
+
+describe("proxy: the trial doors", () => {
+  let tmpRoot: string;
+  let trialOn = false;
+  let proxy: typeof import("@/proxy").proxy;
+
+  beforeEach(async () => {
+    vi.resetModules();
+    tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "clawbox-trial-mw-"));
+    fs.mkdirSync(path.join(tmpRoot, "data"), { recursive: true });
+    fs.writeFileSync(path.join(tmpRoot, "data", "config.json"), JSON.stringify({ setup_complete: true }));
+    process.env.CLAWBOX_ROOT = tmpRoot;
+    process.env.SESSION_SECRET = "test-secret";
+    delete process.env.CLAWBOX_TEST_MODE;
+    trialOn = false;
+    const realStat = fs.statSync;
+    vi.spyOn(fs, "statSync").mockImplementation(((p: fs.PathLike, ...rest: unknown[]) => {
+      if (p === TRIAL_ENV) {
+        if (trialOn) return {} as fs.Stats;
+        throw Object.assign(new Error("ENOENT"), { code: "ENOENT" });
+      }
+      return (realStat as (...a: unknown[]) => unknown)(p, ...rest);
+    }) as typeof fs.statSync);
+    proxy = (await import("@/proxy")).proxy;
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    delete process.env.SESSION_SECRET;
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  });
+
+  const call = (pathname: string, method = "GET") =>
+    proxy(new NextRequest(new URL(`http://localhost${pathname}`), { method }));
+
+  async function shape(pathname: string, method = "GET") {
+    const res = await call(pathname, method);
+    return { status: res.status, location: res.headers.get("location"), next: res.headers.get("x-middleware-next") };
+  }
+
+  it("keeps the pool agent's hand-over behind the session gate on a box without trial.env", async () => {
+    const unknown = await shape("/setup-api/trial/unknown", "POST");
+    expect(unknown.status).toBe(401);
+    expect(await shape("/setup-api/trial/apply", "POST")).toEqual(unknown);
+  });
+
+  it("opens the hand-over, and nothing beside it, on a trial box", async () => {
+    trialOn = true;
+    expect((await shape("/setup-api/trial/apply", "POST")).next).toBe("1");
+    expect((await shape("/setup-api/trial/unknown", "POST")).status).toBe(401);
+  });
+});
