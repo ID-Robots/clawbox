@@ -20,8 +20,10 @@
 # tokens, the device id, the tunnel records, the gateway user relay's device
 # key, the OpenClaw gateway token (gateway-pre-start.sh mints a new one),
 # OpenClaw's device identity together with the shared state database it is
-# bound to (the gateway bootstraps both again on its next start) and the
-# ClawBox Vault's key (the vault initialises a new store on its next start).
+# bound to (the gateway bootstraps both again on its next start), the
+# ClawBox Vault's key (the vault initialises a new store on its next start),
+# OpenClaw's config-journal fingerprint key, the box browser's profile and
+# the Next.js / Chrome for Testing install ids.
 set -euo pipefail
 
 CLAWBOX_USER=clawbox
@@ -84,6 +86,15 @@ wipe_clawbox_secrets() {
     "$CLAWBOX_HOME/.openclaw/state/openclaw.sqlite-shm" \
     "$CLAWBOX_HOME/.openclaw/state/openclaw.sqlite.seal" || true
   as_clawbox rm -rf -- "$CLAWBOX_HOME/.openclaw.update-captures" || true
+  # Per-install ids and keys their owners mint again when missing: OpenClaw's
+  # config-journal HMAC key, the box browser's profile (launch-browser.sh makes
+  # a new one; it holds no owner data yet), Next.js' anonymous telemetry id and
+  # Chrome for Testing's crash-report client id.
+  as_clawbox rm -f -- "$CLAWBOX_HOME/.openclaw/config-journal-fingerprint.key" \
+    "$CLAWBOX_HOME/.config/nextjs-nodejs/config.json" || true
+  as_clawbox rm -rf -- "$CLAWBOX_HOME/.config/clawbox-browser" \
+    "$CLAWBOX_HOME/.cache/clawbox-browser" \
+    "$CLAWBOX_HOME/.config/google-chrome-for-testing" || true
   # The gateway token: gateway-pre-start.sh mints a strong one when it is
   # absent. Out of OpenClaw's own copies of the file too (.bak*, .last-good),
   # so no restore can bring the image's token back.
