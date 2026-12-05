@@ -882,6 +882,53 @@ describe("one sign-in step at a time", () => {
     }
   });
 
+  it("keeps the card polling when another sign-in finishes while the status read is re-reading", async () => {
+    const consent = await started();
+    const hold = holdTokenExchange();
+    const first = CALLBACK(throughRelay(consent, { code: "4/test-code", scope: google.scope }));
+    await hold.reached;
+    // Hold the status read's record and state reads, each round until its gate opens.
+    const realRead = fs.promises.readFile.bind(fs.promises);
+    const watched = [recordPath(), statePath()];
+    let armed: { left: number; gate: Promise<void> } | null = null;
+    const arm = () => {
+      let open!: () => void;
+      armed = { left: watched.length, gate: new Promise<void>((resolve) => { open = resolve; }) };
+      return open;
+    };
+    const read = vi.spyOn(fs.promises, "readFile").mockImplementation(async (...args: Parameters<typeof fs.promises.readFile>) => {
+      const round = armed;
+      if (!round || round.left === 0 || !watched.includes(String(args[0]))) return realRead(...args);
+      round.left -= 1;
+      const result = await realRead(...args).then((value) => ({ value }), (error: unknown) => ({ error }));
+      await round.gate;
+      if ("error" in result) throw result.error;
+      return result.value;
+    });
+    try {
+      const openFirst = arm();
+      const status = GET(getReq());
+      await vi.waitFor(() => expect(armed?.left).toBe(0));
+      // The first sign-in fails (no scope of ours), so the status read re-reads...
+      google.scope = "openid";
+      hold.release();
+      expect((await first).status).toBe(400);
+      const openRetry = arm();
+      openFirst();
+      await vi.waitFor(() => expect(armed?.left).toBe(0));
+      // ...and a second sign-in connects while that re-read is still under way.
+      google.scope = `${CAL_READ} ${CAL_EVENTS} ${DRIVE}`;
+      armed = null;
+      expect((await connect()).status).toBe(200);
+      openRetry();
+      const body = await (await status).json();
+      // Never "not connected and nothing pending" for a sign-in that just landed.
+      expect(body.pending || body.connected).toBe(true);
+    } finally {
+      read.mockRestore();
+    }
+  });
+
   it("a disconnect waits for a callback already exchanging its code, then removes what it connected", async () => {
     const consent = await started();
     const hold = holdTokenExchange();

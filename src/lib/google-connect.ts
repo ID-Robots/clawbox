@@ -603,10 +603,14 @@ export async function readGoogleConnectStatus(config: GoogleConnectOAuthConfig |
   let [stored, pending, hermesClient] = await read();
   // A callback that was finishing, or ran, during the reads may have changed the
   // files under them: once it is done, read once more rather than mix before and after.
+  let moved = false;
   if ((before.finishing || flow.callbacks !== before.callbacks) && !flow.finishing) {
+    const retryFrom = flow.callbacks;
     [stored, pending, hermesClient] = await read();
+    // Another callback ran under the re-read too: answer pending, the card's next poll reads again.
+    moved = flow.callbacks !== retryFrom;
   }
-  const finishing = flow.finishing;
+  const finishing = flow.finishing || moved;
   // Until a callback is done, what it has written so far is not a connection yet.
   const record = finishing ? null : stored;
   return {
