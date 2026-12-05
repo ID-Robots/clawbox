@@ -833,6 +833,36 @@ describe("readOnlyDenial", () => {
         `Bash: rg $"--pre=sh" TODO`,
       ]) expect(lib.readOnlyDenial(action), action).toBe(false);
     });
+
+    // CodeRabbit on #1656: a `<` glued to a word hid `-delete`; a variable hid writing options.
+    it("sees a writing option behind a glued redirection or inside a variable", () => {
+      for (const action of [
+        "Bash: 'find' . -delete</dev/null",
+        "Bash: find . -delete</dev/null",
+        "Bash: find . -delete 0</dev/null",
+        "Bash: find . -name x</dev/null >out.txt",
+        "Bash: find . -name x 2>err.txt",
+        "Bash: find . -name x>>out.txt",
+        "Bash: cat <<<x &>out.txt",
+        "Bash: cat <>page.tsx",
+        // The file a `<` reads is never the command: these run rm, touch, mkdir.
+        "Bash: <ls rm -rf x", "Bash: < file rm -rf x", "Bash: <'cat' touch y", "Bash: ls; <pwd mkdir z",
+        `Bash: ARGS="-delete -print"; find . $ARGS`,
+        `Bash: A=-delete; find . "$A"`,
+        `Bash: find . \${ARGS}`,
+        `Bash: P="--pre=./wipe.sh"; rg $P TODO`,
+        `Bash: O=--output=p.txt; git diff "$O"`,
+        `Bash: cd "src/app/[locale]" && find . $ARGS`,
+      ]) expect(lib.readOnlyDenial(action), action).toBe(false);
+      for (const action of [
+        `Bash: cd "src/app/[locale]" && grep -noE "bg-(blue|sky)-[0-9]+" ai-*/page.tsx`,
+        "Bash: find . -name x",
+        "Bash: find . -name x</dev/null",
+        "Bash: find . -name '$ARGS' 2>/dev/null",
+        "Bash: find . -name \\$ARGS",
+        `Bash: P=/tmp/p; git -C "$P" status --short; grep -rn x "$P"`,
+      ]) expect(lib.readOnlyDenial(action), action).toBe(true);
+    });
   });
 
   // Bench, 2026-09-26: the harness points a run at its memory under its
