@@ -239,7 +239,8 @@ export default function GoogleConnectPanel() {
       {confirmDisconnect && (
         <ConfirmDialog
           title={t("settings.googleConnect.disconnect")}
-          body={<p data-testid="google-connect-disconnect-warning">{t("settings.googleConnect.disconnectWarning")}</p>}
+          body={<p id="google-connect-disconnect-warning" data-testid="google-connect-disconnect-warning">{t("settings.googleConnect.disconnectWarning")}</p>}
+          describedBy="google-connect-disconnect-warning"
           confirmLabel={t("settings.googleConnect.disconnect")}
           danger
           onCancel={() => setConfirmDisconnect(false)}
