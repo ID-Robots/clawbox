@@ -1,10 +1,11 @@
 # ClawBox trial pool agent (TASK-3117): tunnel up, a ready ping every 60 s, a 25 s
-# long-poll for a claim, the claim applied on this box, an ack. Root, so the
-# portal's bearer in trial.env never reaches the clawbox account; it runs the
-# root-owned copy build-image.sh installed, never the checkout. Started by
-# clawbox-trial-pool.path; it stays "active (exited)" after the claim, so the
-# path unit does not start it again until the next boot, when the agent finds
-# /var/lib/clawbox/trial-claimed and exits at once.
+# long-poll for a claim, the claim applied on this box, an ack; after the claim
+# the ready ping goes on with state "claimed" and the owner's first desktop is
+# reported. Root, so the portal's bearer in trial.env never reaches the clawbox
+# account; it runs the root-owned copy build-image.sh installed, never the
+# checkout. Started by clawbox-trial-pool.path; a VM whose claim failed stays
+# "active (exited)", so the path unit does not start it again until the next
+# boot, when the agent finds /var/lib/clawbox/trial-claimed and exits at once.
 [Unit]
 Description=ClawBox trial pool agent
 After=network-online.target clawbox-trial-firstboot.service clawbox-setup.service clawbox-tunnel.service

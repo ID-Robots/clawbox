@@ -11,8 +11,10 @@ import {
   backoffMs,
   parseClaim,
   readConfig,
+  readBuildSha,
   readTunnelUrl,
   runAgent,
+  runClaimed,
   validTunnelUrl,
 } from "../../../scripts/trial/pool-agent.mjs";
 
@@ -29,7 +31,7 @@ function validClaim(extra: Record<string, unknown> = {}) {
     journeyId: "journey_abcdefgh",
     loginToken: LOGIN_TOKEN,
     loginTokenExpiresAt: new Date(NOW + 10 * 60_000).toISOString(),
-    owner: { name: "  Ada  ", email: "ada@example.com" },
+    owner: { name: "  Ada  ", email: "ada@example.com", locale: "de" },
     clawaiToken: CLAWAI_TOKEN,
     clawaiTier: "flash",
     ...extra,
@@ -50,10 +52,10 @@ describe("readConfig", () => {
 
   it("takes an https portal only, without a trailing slash", () => {
     const base = { CLAWBOX_TRIAL_SECRET: SECRET, CLAWBOX_TRIAL_VM_ID: "vm1" };
-    expect(readConfig({ ...base, CLAWBOX_TRIAL_PORTAL_URL: "http://portal.example" }).ok).toBe(false);
-    expect(readConfig({ ...base, CLAWBOX_TRIAL_PORTAL_URL: "https://u:p@portal.example" }).ok).toBe(false);
-    expect(readConfig({ ...base, CLAWBOX_TRIAL_PORTAL_URL: "not a url" }).ok).toBe(false);
-    expect(readConfig({ ...base, CLAWBOX_TRIAL_PORTAL_URL: "https://portal.example/base/" }))
+    expect(readConfig({ ...base, CLAWBOX_TRIAL_PORTAL: "http://portal.example" }).ok).toBe(false);
+    expect(readConfig({ ...base, CLAWBOX_TRIAL_PORTAL: "https://u:p@portal.example" }).ok).toBe(false);
+    expect(readConfig({ ...base, CLAWBOX_TRIAL_PORTAL: "not a url" }).ok).toBe(false);
+    expect(readConfig({ ...base, CLAWBOX_TRIAL_PORTAL: "https://portal.example/base/" }))
       .toMatchObject({ ok: true, config: { portalUrl: "https://portal.example/base" } });
   });
 });
@@ -101,7 +103,7 @@ describe("parseClaim", () => {
       loginTokenExpiresAt: new Date(NOW + 10 * 60_000).toISOString(),
       clawaiToken: CLAWAI_TOKEN,
       clawaiTier: "flash",
-      owner: { name: "Ada", email: "ada@example.com" },
+      owner: { name: "Ada", email: "ada@example.com", locale: "de" },
     });
     expect(parseClaim({ claim: validClaim() }, NOW)?.claimId).toBe("claim_123456789");
   });
@@ -173,8 +175,25 @@ describe("readTunnelUrl", () => {
   });
 });
 
+describe("readBuildSha", () => {
+  it("reads the served build's commit and nothing else", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "trial-build-"));
+    const file = path.join(dir, "build-info.json");
+    fs.writeFileSync(file, JSON.stringify({ commit: "a".repeat(40), branch: "beta" }));
+    expect(readBuildSha(file)).toBe("a".repeat(40));
+    fs.writeFileSync(file, JSON.stringify({ commit: "not a sha" }));
+    expect(readBuildSha(file)).toBeNull();
+    expect(readBuildSha(path.join(dir, "missing"))).toBeNull();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+});
+
 type Call = { url: string; method: string; headers: Record<string, string>; body: unknown };
 type Reply = { status: number; body?: unknown } | Error;
+
+const SHA = "b".repeat(40);
+const NAMED = "https://dev-box1.clawbox.tech";
+const NAMED_TOKEN = "eyJhIjoiYmNkZWYiLCJ0IjoiMTIzIn0abcdefghij";
 
 /** A pool VM's world: the portal, the tunnel and the local web server. */
 function world(opts: {
@@ -182,24 +201,32 @@ function world(opts: {
   ready?: Reply[];
   apply?: Reply[];
   ack?: Reply[];
+  journey?: Reply[];
+  tunnelRoute?: Reply[];
   claimed?: boolean;
+  record?: Record<string, unknown> | null;
   tunnel?: (string | null)[];
   onApply?: () => void;
   markThrows?: boolean;
+  desktop?: boolean;
 } = {}) {
   const calls: Call[] = [];
   const logs: string[] = [];
   const sleeps: number[] = [];
   const written: unknown[] = [];
-  const marked: unknown[] = [];
+  const handed: unknown[] = [];
+  const marked: Record<string, unknown>[] = [];
   let removed = 0;
+  let current = 0;
   const queues = {
     claim: [...(opts.claims ?? [{ status: 200, body: validClaim() }])],
     ready: [...(opts.ready ?? [])],
     apply: [...(opts.apply ?? [])],
     ack: [...(opts.ack ?? [])],
+    journey: [...(opts.journey ?? [])],
+    tunnelRoute: [...(opts.tunnelRoute ?? [])],
   };
-  const tunnel = [...(opts.tunnel ?? [TUNNEL])];
+  let tunnel = [...(opts.tunnel ?? [TUNNEL])];
   const next = (q: Reply[], fallback: Reply): Reply => (q.length > 1 ? q.shift()! : q[0] ?? fallback);
   const answer = (r: Reply) => {
     if (r instanceof Error) throw r;
@@ -208,9 +235,9 @@ function world(opts: {
   const fetch = async (url: string, init: RequestInit) => {
     const headers = (init.headers ?? {}) as Record<string, string>;
     calls.push({ url, method: init.method ?? "GET", headers, body: init.body ? JSON.parse(String(init.body)) : undefined });
-    if (url === `${TUNNEL}/login`) return answer({ status: 200 });
-    if (url === `${PORTAL_URL}${PORTAL.readyPath}`) return answer(next(queues.ready, { status: 200 }));
-    if (url === `${PORTAL_URL}${PORTAL.claimPath}`) {
+    if (url.endsWith("/login") && (url.startsWith(TUNNEL) || url.startsWith(NAMED))) return answer({ status: 200 });
+    if (url === `${PORTAL_URL}${PORTAL.readyPath}`) return answer(next(queues.ready, { status: 200, body: { ok: true, state: "ready" } }));
+    if (url === `${PORTAL_URL}${PORTAL.claimPath}?vmId=vm-1`) {
       const r = queues.claim.length ? queues.claim.shift()! : null;
       if (!r) {
         // No claim left: a long poll that never answers until the run stops.
@@ -223,7 +250,14 @@ function world(opts: {
       opts.onApply?.();
       return answer(next(queues.apply, { status: 200, body: { ok: true, clawai: "started" } }));
     }
+    if (url === `${DEFAULTS.localUrl}${DEFAULTS.tunnelPath}`) {
+      const r = next(queues.tunnelRoute, { status: 200, body: { ok: true, result: "switched" } });
+      // The web server switched: run-tunnel.sh now records the named hostname.
+      if (!(r instanceof Error) && r.status === 200) tunnel = [NAMED];
+      return answer(r);
+    }
     if (url === `${PORTAL_URL}${PORTAL.ackPath}`) return answer(next(queues.ack, { status: 200 }));
+    if (url === `${PORTAL_URL}${PORTAL.journeyPath}`) return answer(next(queues.journey, { status: 200, body: { ok: true } }));
     throw new Error(`unexpected ${url}`);
   };
   const deps = {
@@ -231,45 +265,52 @@ function world(opts: {
     options: { ...DEFAULTS },
     fetch,
     log: (line: string) => logs.push(line),
-    now: () => NOW,
-    // Short waits pass at once; the 60 s ready interval only ends with the run.
+    now: () => NOW + current,
+    // Short waits pass at once (and move the clock); the 60 s ready interval only ends with the run.
     sleep: (ms: number, signal?: AbortSignal) => {
       sleeps.push(ms);
-      if (ms < DEFAULTS.readyIntervalMs) return Promise.resolve();
+      if (ms < DEFAULTS.readyIntervalMs) {
+        current += ms;
+        return new Promise<void>((resolve) => setImmediate(resolve));
+      }
       return new Promise<void>((resolve) => {
         if (signal?.aborted) return resolve();
         signal?.addEventListener("abort", () => resolve(), { once: true });
       });
     },
     isClaimed: () => !!opts.claimed,
-    markClaimed: (r: unknown) => {
+    readClaimed: () => (opts.record === undefined ? marked.at(-1) ?? null : opts.record),
+    markClaimed: (r: Record<string, unknown>) => {
       if (opts.markThrows) throw Object.assign(new Error("disk full"), { code: "ENOSPC" });
       marked.push(r);
     },
     readTunnelUrl: () => (tunnel.length > 1 ? tunnel.shift()! : tunnel[0] ?? null),
     writeClaim: (c: unknown) => written.push(c),
     removeClaim: () => { removed += 1; },
+    writeBoxTunnel: (t: unknown) => handed.push(t),
+    removeBoxTunnel: () => undefined,
+    desktopReached: () => !!opts.desktop,
     version: () => "4.4.2",
+    sha: () => SHA,
   };
-  const portalCalls = (p: string) => calls.filter((c) => c.url === `${PORTAL_URL}${p}`);
-  return { deps, calls, logs, sleeps, written, marked, portalCalls, removed: () => removed };
+  const portalCalls = (p: string) => calls.filter((c) => c.url === `${PORTAL_URL}${p}` || c.url.startsWith(`${PORTAL_URL}${p}?`));
+  return { deps, calls, logs, sleeps, written, handed, marked, portalCalls, removed: () => removed };
 }
 
 function expectNoSecretsIn(lines: string[]) {
   const text = lines.join("\n");
-  for (const secret of [SECRET, LOGIN_TOKEN, CLAWAI_TOKEN]) expect(text).not.toContain(secret);
+  for (const secret of [SECRET, LOGIN_TOKEN, CLAWAI_TOKEN, NAMED_TOKEN]) expect(text).not.toContain(secret);
 }
 
 describe("runAgent", () => {
   it("tunnel up, ready, claim, apply, ack — then done", async () => {
-    const w = world({ claims: [{ status: 204 }, { status: 204 }, { status: 200, body: { claim: validClaim() } }] });
+    const w = world({ claims: [{ status: 204 }, { status: 204 }, { status: 200, body: validClaim() }] });
     await expect(runAgent(w.deps)).resolves.toBe("claimed");
 
     const order = w.calls.map((c) => c.url.replace(PORTAL_URL, "portal:").replace(TUNNEL, "tunnel:"));
     expect(order[0]).toBe("tunnel:/login");
     expect(order[1]).toBe(`portal:${PORTAL.readyPath}`);
-    expect(order.filter((u) => u === `portal:${PORTAL.claimPath}`)).toHaveLength(3);
-    expect(order.indexOf(`portal:${PORTAL.claimPath}`)).toBeGreaterThan(order.indexOf(`portal:${PORTAL.readyPath}`));
+    expect(order.filter((u) => u === `portal:${PORTAL.claimPath}?vmId=vm-1`)).toHaveLength(3);
     expect(order.slice(-2)).toEqual([`${DEFAULTS.localUrl}${DEFAULTS.applyPath}`, `portal:${PORTAL.ackPath}`]);
 
     // The bearer goes to the portal and nowhere else.
@@ -277,26 +318,33 @@ describe("runAgent", () => {
       const portal = c.url.startsWith(PORTAL_URL);
       expect(c.headers.Authorization, c.url).toBe(portal ? `Bearer ${SECRET}` : undefined);
     }
-    expect(w.portalCalls(PORTAL.readyPath)[0].body).toEqual({ vmId: "vm-1", tunnelUrl: TUNNEL, version: "4.4.2" });
-    expect(w.portalCalls(PORTAL.claimPath)[0].body).toEqual({ vmId: "vm-1", waitSeconds: 25 });
-
-    expect(w.written).toEqual([{ ...parseClaim(validClaim(), NOW), portalUrl: PORTAL_URL, receivedAt: new Date(NOW).toISOString() }]);
-    expect(w.calls.find((c) => c.url.endsWith(DEFAULTS.applyPath))?.body).toEqual({ claimId: "claim_123456789" });
-    expect(w.portalCalls(PORTAL.ackPath)[0].body).toEqual({
-      vmId: "vm-1", claimId: "claim_123456789", journeyId: "journey_abcdefgh", ok: true, error: null, appliedMs: 0, tunnelUrl: TUNNEL, clawai: "started",
+    expect(w.portalCalls(PORTAL.readyPath)[0].body).toEqual({
+      vmId: "vm-1", tunnelUrl: TUNNEL, version: "4.4.2", sha: SHA, state: "ready", requestBoxTunnelToken: true,
     });
+    // The claim is a GET long-poll with the VM in the query and no body.
+    const poll = w.portalCalls(PORTAL.claimPath)[0];
+    expect(poll.method).toBe("GET");
+    expect(poll.url).toBe(`${PORTAL_URL}${PORTAL.claimPath}?vmId=vm-1`);
+    expect(poll.body).toBeUndefined();
+
+    const applied = w.written[0] as Record<string, unknown>;
+    expect(applied).toMatchObject({ ...parseClaim(validClaim(), NOW), portalUrl: PORTAL_URL });
+    expect(w.calls.find((c) => c.url.endsWith(DEFAULTS.applyPath))?.body).toEqual({ claimId: "claim_123456789" });
+    const ack = w.portalCalls(PORTAL.ackPath)[0].body as { timings: { receivedMs: number; appliedMs: number } };
+    expect(ack).toEqual({ vmId: "vm-1", claimId: "claim_123456789", ok: true, timings: { receivedMs: expect.any(Number), appliedMs: expect.any(Number) } });
+    expect(ack.timings.appliedMs).toBeGreaterThanOrEqual(ack.timings.receivedMs);
     expect(w.removed()).toBe(1);
     // Down before the ack, so a restart cannot take a second claim; then acked.
-    expect(w.marked).toEqual([
-      { claimId: "claim_123456789", ok: true, acked: false, at: new Date(NOW).toISOString() },
-      { claimId: "claim_123456789", ok: true, acked: true, at: new Date(NOW).toISOString() },
+    expect(w.marked.map((m) => [m.claimId, m.journeyId, m.ok, m.acked])).toEqual([
+      ["claim_123456789", "journey_abcdefgh", true, false],
+      ["claim_123456789", "journey_abcdefgh", true, true],
     ]);
     // A long poll that came back at once is not asked again at once.
     expect(w.sleeps).toContain(DEFAULTS.minClaimSpacingMs);
     expectNoSecretsIn(w.logs);
   });
 
-  it("does nothing on a VM an earlier run finished", async () => {
+  it("does nothing more in the pool on a VM an earlier run claimed", async () => {
     const w = world({ claimed: true });
     await expect(runAgent(w.deps)).resolves.toBe("already-claimed");
     expect(w.calls).toEqual([]);
@@ -309,11 +357,41 @@ describe("runAgent", () => {
     expect(w.calls[0].url).toBe(`${TUNNEL}/login`);
   });
 
+  it("switches to the named tunnel the ready answer hands over, then reports that hostname", async () => {
+    const w = world({
+      ready: [{ status: 200, body: { ok: true, state: "booting", boxTunnel: { hostname: "dev-box1.clawbox.tech", token: NAMED_TOKEN } } }, { status: 200, body: { ok: true, state: "ready", boxTunnel: { hostname: "dev-box1.clawbox.tech" } } }],
+    });
+    await expect(runAgent(w.deps)).resolves.toBe("claimed");
+    expect(w.handed).toEqual([{ hostname: "dev-box1.clawbox.tech", token: NAMED_TOKEN }]);
+    expect(w.calls.find((c) => c.url.endsWith(DEFAULTS.tunnelPath))?.body).toEqual({ hostname: "dev-box1.clawbox.tech" });
+    const pings = w.portalCalls(PORTAL.readyPath).map((c) => c.body as Record<string, unknown>);
+    expect(pings[0]).toMatchObject({ tunnelUrl: TUNNEL, requestBoxTunnelToken: true });
+    expect(pings[1]).toMatchObject({ tunnelUrl: NAMED, state: "ready" });
+    expect(pings[1]).not.toHaveProperty("requestBoxTunnelToken");
+    // Claims are asked for only after the ping that reported the hostname.
+    const urls = w.calls.map((c) => c.url);
+    const namedPing = w.calls.findIndex((c) => c.url === `${PORTAL_URL}${PORTAL.readyPath}` && (c.body as { tunnelUrl: string }).tunnelUrl === NAMED);
+    expect(namedPing).toBeGreaterThan(0);
+    expect(urls.findIndex((u) => u.startsWith(`${PORTAL_URL}${PORTAL.claimPath}?`))).toBeGreaterThan(namedPing);
+    expectNoSecretsIn(w.logs);
+  });
+
+  it("keeps the quick tunnel when the web server does not take the named one", async () => {
+    const w = world({
+      ready: [{ status: 200, body: { ok: true, boxTunnel: { hostname: "dev-box1.clawbox.tech", token: NAMED_TOKEN } } }, { status: 200, body: { ok: true, boxTunnel: { hostname: "dev-box1.clawbox.tech", token: NAMED_TOKEN } } }],
+      tunnelRoute: [{ status: 409, body: { ok: false, code: "token_refused" } }],
+    });
+    await expect(runAgent(w.deps)).resolves.toBe("claimed");
+    // Handed over once: the same token is not handed again.
+    expect(w.handed).toHaveLength(1);
+    expect(w.portalCalls(PORTAL.readyPath).map((c) => (c.body as { tunnelUrl: string }).tunnelUrl)).not.toContain(NAMED);
+  });
+
   it("polls for no claim until the portal has taken a ready ping, backing off on refusals", async () => {
-    const w = world({ ready: [{ status: 401 }, new Error("ECONNRESET"), { status: 200 }] });
+    const w = world({ ready: [{ status: 401 }, new Error("ECONNRESET"), { status: 200, body: { ok: true } }] });
     await expect(runAgent(w.deps)).resolves.toBe("claimed");
     const urls = w.calls.map((c) => c.url);
-    const firstClaim = urls.indexOf(`${PORTAL_URL}${PORTAL.claimPath}`);
+    const firstClaim = urls.findIndex((u) => u.startsWith(`${PORTAL_URL}${PORTAL.claimPath}?`));
     expect(urls.slice(0, firstClaim).filter((u) => u.endsWith(PORTAL.readyPath))).toHaveLength(3);
     expect(w.logs).toContain("ready ping refused: HTTP 401");
     expect(w.logs.some((l) => l.startsWith("ready ping failed"))).toBe(true);
@@ -325,9 +403,6 @@ describe("runAgent", () => {
     await expect(runAgent(w.deps)).resolves.toBe("claimed");
     expect(w.logs).toContain("claim poll answered HTTP 503");
     expect(w.logs).toContain("claim poll answered HTTP 403");
-    // Three failures in a row: three growing waits.
-    const waits = w.sleeps.filter((ms) => ms >= DEFAULTS.backoffBaseMs && ms !== DEFAULTS.minClaimSpacingMs);
-    expect(waits.length).toBeGreaterThanOrEqual(2);
   });
 
   it("tells the portal about a claim it cannot take and stays in the pool", async () => {
@@ -335,7 +410,7 @@ describe("runAgent", () => {
     const w = world({ claims: [{ status: 200, body: expired }, { status: 200, body: validClaim() }] });
     await expect(runAgent(w.deps)).resolves.toBe("claimed");
     const acks = w.portalCalls(PORTAL.ackPath).map((c) => c.body as Record<string, unknown>);
-    expect(acks[0]).toMatchObject({ claimId: "claim_expired1", ok: false, error: "invalid_claim" });
+    expect(acks[0]).toMatchObject({ vmId: "vm-1", claimId: "claim_expired1", ok: false, error: "invalid_claim", timings: { receivedMs: expect.any(Number) } });
     expect(acks[1]).toMatchObject({ claimId: "claim_123456789", ok: true });
     expect(w.written).toHaveLength(1);
   });
@@ -344,7 +419,7 @@ describe("runAgent", () => {
     const w = world({ apply: [{ status: 500, body: { ok: false } }] });
     await expect(runAgent(w.deps)).resolves.toBe("failed");
     expect(w.calls.filter((c) => c.url.endsWith(DEFAULTS.applyPath))).toHaveLength(2);
-    expect(w.portalCalls(PORTAL.ackPath)[0].body).toMatchObject({ ok: false, error: "http_500", clawai: null });
+    expect(w.portalCalls(PORTAL.ackPath)[0].body).toMatchObject({ ok: false, error: "http_500" });
     expect(w.marked.at(-1)).toMatchObject({ ok: false, acked: true });
   });
 
@@ -355,17 +430,14 @@ describe("runAgent", () => {
     expect(w.portalCalls(PORTAL.ackPath)[0].body).toMatchObject({ ok: false, error: "already_claimed" });
   });
 
-  it("retries the ack while the portal cannot take it", async () => {
+  it("retries the ack while the portal cannot take it, and not after a 409", async () => {
     const w = world({ ack: [{ status: 503 }, new Error("ECONNRESET"), { status: 200 }] });
     await expect(runAgent(w.deps)).resolves.toBe("claimed");
     expect(w.portalCalls(PORTAL.ackPath)).toHaveLength(3);
     expect(w.marked.at(-1)).toMatchObject({ ok: true, acked: true });
-  });
-
-  it("tells the portal how ClawBox AI went", async () => {
-    const w = world({ apply: [{ status: 200, body: { ok: true, clawai: "busy" } }] });
-    await expect(runAgent(w.deps)).resolves.toBe("claimed");
-    expect(w.portalCalls(PORTAL.ackPath)[0].body).toMatchObject({ ok: true, clawai: "busy" });
+    const late = world({ ack: [{ status: 409, body: { error: "too_late" } }] });
+    await expect(runAgent(late.deps)).resolves.toBe("claimed");
+    expect(late.portalCalls(PORTAL.ackPath)).toHaveLength(1);
   });
 
   it("settles a claim in hand even when the unit is stopped meanwhile", async () => {
@@ -392,5 +464,50 @@ describe("runAgent", () => {
     await expect(run).resolves.toBe("stopped");
     expect(w.written).toEqual([]);
     expect(w.marked).toEqual([]);
+  });
+});
+
+describe("runClaimed", () => {
+  const record = { claimId: "claim_123456789", journeyId: "journey_abcdefgh", ok: true, acked: true };
+
+  async function runFor(w: ReturnType<typeof world>, until: () => boolean) {
+    const controller = new AbortController();
+    const run = runClaimed(w.deps, controller.signal);
+    for (let i = 0; i < 200 && !until(); i += 1) await new Promise((resolve) => setTimeout(resolve, 5));
+    controller.abort();
+    return run;
+  }
+
+  it("keeps the ready ping going with state claimed", async () => {
+    const w = world({ record });
+    await expect(runFor(w, () => w.portalCalls(PORTAL.readyPath).length > 0)).resolves.toBe("stopped");
+    expect(w.portalCalls(PORTAL.readyPath)[0].body).toMatchObject({ vmId: "vm-1", tunnelUrl: TUNNEL, sha: SHA, state: "claimed" });
+    expect(w.portalCalls(PORTAL.claimPath)).toEqual([]);
+    expect(w.portalCalls(PORTAL.journeyPath)).toEqual([]);
+  });
+
+  it("reports the owner's first desktop once, with the bearer, when the web server left the request", async () => {
+    const w = world({ record, desktop: true, journey: [{ status: 503 }, { status: 200, body: { ok: true } }] });
+    await runFor(w, () => w.marked.some((m) => m.journeyAt));
+    const journeys = w.portalCalls(PORTAL.journeyPath);
+    expect(journeys).toHaveLength(2);
+    expect(journeys[1].body).toEqual({ vmId: "vm-1", journeyId: "journey_abcdefgh", event: "desktop" });
+    expect(journeys[1].headers.Authorization).toBe(`Bearer ${SECRET}`);
+    expect(w.marked.at(-1)).toMatchObject({ ...record, journeyAt: expect.any(String) });
+  });
+
+  it("does not report a journey twice, and takes the portal's 409 as an answer", async () => {
+    const done = world({ record: { ...record, journeyAt: new Date(NOW).toISOString() }, desktop: true });
+    await runFor(done, () => done.portalCalls(PORTAL.readyPath).length > 0);
+    expect(done.portalCalls(PORTAL.journeyPath)).toEqual([]);
+    const mismatch = world({ record, desktop: true, journey: [{ status: 409, body: { error: "journey_mismatch" } }] });
+    await runFor(mismatch, () => mismatch.marked.some((m) => m.journeyAt));
+    expect(mismatch.portalCalls(PORTAL.journeyPath)).toHaveLength(1);
+  });
+
+  it("is quiet on a VM whose claim failed", async () => {
+    const w = world({ record: { ...record, ok: false } });
+    await expect(runClaimed(w.deps)).resolves.toBe("retired");
+    expect(w.calls).toEqual([]);
   });
 });

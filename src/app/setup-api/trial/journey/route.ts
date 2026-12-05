@@ -8,8 +8,9 @@ export const dynamic = "force-dynamic";
 
 /**
  * POST /setup-api/trial/journey `{event: "desktop"}` — the trial owner's first
- * desktop render, passed on to the portal once, best effort (TASK-3117,
- * src/lib/trial.ts `recordTrialDesktopEvent`).
+ * desktop render, left once for the pool agent, which reports it to the
+ * portal with the VM's bearer (TASK-3117, src/lib/trial.ts
+ * `recordTrialDesktopEvent`).
  */
 // Without /etc/clawbox/trial.env this path is not there: every method answers
 // as it did before the route existed — GET through the catch-all that answered

@@ -10,17 +10,31 @@
  * root-owned file in a root-owned directory: the clawbox account can read it
  * but never write it, so the file itself is the proof the claim came from the
  * agent. Applying it stores who claimed the box and the SHA-256 of the
- * one-time login token, never the token.
+ * one-time login token, never the token. The named tunnel the portal hands a
+ * pool VM arrives the same way. The other direction never needs the agent's
+ * bearer here: the owner's first desktop is a request file the agent reads.
  */
 import crypto from "crypto";
 import { constants as fsConstants } from "fs";
 import fs from "fs/promises";
 import path from "./runtime-path";
-import { get, set, setMany } from "./config-store";
+import { DATA_DIR, get, set, setMany } from "./config-store";
+import {
+  isBoxTunnelHostname,
+  isRefusedToken,
+  isValidTunnelToken,
+  readNamedTunnelCredential,
+  writeNamedTunnelCredential,
+} from "./named-tunnel";
 
 export const TRIAL_ENV_PATH = "/etc/clawbox/trial.env";
 export const TRIAL_CLAIM_DIR = "/run/clawbox-trial";
 export const TRIAL_CLAIM_FILE = "claim.json";
+export const TRIAL_BOX_TUNNEL_FILE = "box-tunnel.json";
+/** The owner's first desktop, left for the pool agent to report (it holds the bearer). */
+export function trialDesktopMarkerPath(): string {
+  return path.join(DATA_DIR, "trial-desktop-reached");
+}
 
 /** Written once, by the apply. */
 export const TRIAL_RECORD_KEY = "trial";
@@ -40,12 +54,18 @@ const CLAWAI_TIERS = new Set(["free", "flash", "pro"]);
 
 export type TrialClawaiTier = "free" | "flash" | "pro";
 
+export interface TrialOwner {
+  name?: string;
+  email?: string;
+  locale?: string;
+}
+
 export interface TrialClaim {
   claimId: string;
   journeyId: string;
   loginToken: string;
   loginTokenExpiresAt: string;
-  owner?: { name?: string; email?: string };
+  owner?: TrialOwner;
   clawaiToken?: string;
   clawaiTier?: TrialClawaiTier;
   portalUrl: string;
@@ -57,7 +77,7 @@ export interface TrialRecord {
   claimedAt: string;
   loginTokenSha256: string;
   loginTokenExpiresAt: string;
-  owner?: { name?: string; email?: string };
+  owner?: TrialOwner;
   portalUrl: string;
 }
 
@@ -107,10 +127,11 @@ export function parseTrialClaim(raw: unknown, now = Date.now()): TrialClaim | nu
   }
   if (c.owner && typeof c.owner === "object") {
     const o = c.owner as Record<string, unknown>;
-    const owner: { name?: string; email?: string } = {};
+    const owner: TrialOwner = {};
     if (typeof o.name === "string" && o.name.trim()) owner.name = o.name.trim().slice(0, 120);
     if (typeof o.email === "string" && /^[^\s@]{1,64}@[^\s@]{1,190}$/.test(o.email.trim())) owner.email = o.email.trim();
-    if (owner.name || owner.email) claim.owner = owner;
+    if (typeof o.locale === "string" && /^[A-Za-z]{2,3}(?:[-_][A-Za-z0-9]{2,8})?$/.test(o.locale)) owner.locale = o.locale;
+    if (owner.name || owner.email || owner.locale) claim.owner = owner;
   }
   return claim;
 }
@@ -125,11 +146,13 @@ export type TrialClaimRead =
   | { kind: "untrusted" }
   | { kind: "invalid" };
 
+type RootJsonRead = { kind: "json"; raw: unknown } | { kind: "none" } | { kind: "untrusted" } | { kind: "invalid" };
+
 /**
- * The claim the pool agent left, trusted only as a regular root-owned file
+ * A JSON file the pool agent left, trusted only as a regular root-owned file
  * nobody else may write, in a root-owned directory nobody else may write.
  */
-export async function readTrialClaimFile(dir = TRIAL_CLAIM_DIR, now = Date.now(), ownerUid = 0): Promise<TrialClaimRead> {
+async function readAgentFile(dir: string, file: string, ownerUid: number): Promise<RootJsonRead> {
   let dirStat;
   try {
     dirStat = await fs.lstat(dir);
@@ -139,7 +162,7 @@ export async function readTrialClaimFile(dir = TRIAL_CLAIM_DIR, now = Date.now()
   if (!dirStat.isDirectory() || !ownedAlone(dirStat, ownerUid)) return { kind: "untrusted" };
   let handle;
   try {
-    handle = await fs.open(path.join(dir, TRIAL_CLAIM_FILE), fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW | fsConstants.O_NONBLOCK);
+    handle = await fs.open(path.join(dir, file), fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW | fsConstants.O_NONBLOCK);
   } catch (err) {
     return (err as NodeJS.ErrnoException)?.code === "ENOENT" ? { kind: "none" } : { kind: "untrusted" };
   }
@@ -148,17 +171,56 @@ export async function readTrialClaimFile(dir = TRIAL_CLAIM_DIR, now = Date.now()
     if (!st.isFile() || !ownedAlone(st, ownerUid)) return { kind: "untrusted" };
     if (st.size > MAX_CLAIM_BYTES) return { kind: "invalid" };
     const text = await handle.readFile("utf-8");
-    let raw: unknown;
     try {
-      raw = JSON.parse(text);
+      return { kind: "json", raw: JSON.parse(text) };
     } catch {
       return { kind: "invalid" };
     }
-    const claim = parseTrialClaim(raw, now);
-    return claim ? { kind: "claim", claim } : { kind: "invalid" };
   } finally {
     await handle.close();
   }
+}
+
+/** The claim the pool agent left (see readAgentFile). */
+export async function readTrialClaimFile(dir = TRIAL_CLAIM_DIR, now = Date.now(), ownerUid = 0): Promise<TrialClaimRead> {
+  const read = await readAgentFile(dir, TRIAL_CLAIM_FILE, ownerUid);
+  if (read.kind !== "json") return read;
+  const claim = parseTrialClaim(read.raw, now);
+  return claim ? { kind: "claim", claim } : { kind: "invalid" };
+}
+
+export type TrialBoxTunnelRead =
+  | { kind: "tunnel"; hostname: string; token: string }
+  | { kind: "none" }
+  | { kind: "untrusted" }
+  | { kind: "invalid" };
+
+/** The named tunnel the ready answer handed the pool agent (see readAgentFile). */
+export async function readTrialBoxTunnelFile(dir = TRIAL_CLAIM_DIR, ownerUid = 0): Promise<TrialBoxTunnelRead> {
+  const read = await readAgentFile(dir, TRIAL_BOX_TUNNEL_FILE, ownerUid);
+  if (read.kind !== "json") return read;
+  const t = read.raw as { hostname?: unknown; token?: unknown } | null;
+  if (!t || !isBoxTunnelHostname(t.hostname) || !isValidTunnelToken(t.token)) return { kind: "invalid" };
+  return { kind: "tunnel", hostname: t.hostname, token: t.token };
+}
+
+export type TrialBoxTunnelResult = "switched" | "unchanged" | "refused";
+
+/**
+ * Switch to the named tunnel the way the device heartbeat does
+ * (src/lib/portal-heartbeat.ts): the credential through named-tunnel.ts, a
+ * token cloudflared already refused never stored again, the running tunnel
+ * restarted onto it. run-tunnel.sh falls back to the quick tunnel by itself
+ * when the named run fails.
+ */
+export async function applyTrialBoxTunnel(hostname: string, token: string): Promise<TrialBoxTunnelResult> {
+  if (await isRefusedToken(token)) return "refused";
+  const stored = await readNamedTunnelCredential();
+  if (stored?.hostname === hostname && stored.token === token) return "unchanged";
+  await writeNamedTunnelCredential({ hostname, token });
+  const { restartTunnelIfRunning } = await import("./portal-heartbeat");
+  await restartTunnelIfRunning("trial pool: named tunnel handed over");
+  return "switched";
 }
 
 export function sha256Hex(value: string): string {
@@ -256,19 +318,16 @@ export async function trialPasswordPending(): Promise<boolean> {
   return !(Number.isFinite(claimedAt) && Number.isFinite(setAt) && setAt >= claimedAt);
 }
 
-/** Where the box tells the portal how far the owner's journey got. */
-export const TRIAL_JOURNEY_PATH = "/api/trial/journey";
-const JOURNEY_TIMEOUT_MS = 5_000;
-
-export type TrialJourneyResult = "sent" | "already" | "failed" | "not_trial";
+export type TrialJourneyResult = "recorded" | "already" | "failed" | "not_trial";
 
 /**
- * The owner's desktop is on screen: tell the portal once, best effort. The
- * journey id is the event's only credential; nothing else of the box goes.
- * Marked before it is sent, so two tabs send it once; a send that failed is
- * unmarked, so a later render tries again.
+ * The owner's desktop is on screen. The portal's journey route takes the
+ * VM's bearer, which only the root pool agent holds, so this leaves the
+ * request for it: `data/trial-desktop-reached`, which the agent polls each
+ * second after the claim and reports once. Two tabs leave it once; a write
+ * that failed is unmarked, so a later render tries again.
  */
-export async function recordTrialDesktopEvent(fetchImpl: typeof fetch = fetch, now = Date.now()): Promise<TrialJourneyResult> {
+export async function recordTrialDesktopEvent(now = Date.now()): Promise<TrialJourneyResult> {
   if (!(await isTrialBox())) return "not_trial";
   const record = await withTrialLock(async () => {
     const r = await readTrialRecord();
@@ -278,17 +337,10 @@ export async function recordTrialDesktopEvent(fetchImpl: typeof fetch = fetch, n
   });
   if (!record) return (await readTrialRecord()) ? "already" : "not_trial";
   try {
-    const res = await fetchImpl(`${record.portalUrl}${TRIAL_JOURNEY_PATH}`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ journeyId: record.journeyId, event: "desktop", at: new Date(now).toISOString() }),
-      redirect: "manual",
-      signal: AbortSignal.timeout(JOURNEY_TIMEOUT_MS),
-    });
-    if (res.ok) return "sent";
-    console.warn(`[trial] the portal did not take the desktop event: HTTP ${res.status}`);
+    await fs.writeFile(trialDesktopMarkerPath(), `${new Date(now).toISOString()}\n`, { mode: 0o644 });
+    return "recorded";
   } catch (err) {
-    console.warn("[trial] the desktop event was not sent:", err instanceof Error ? err.name : "error");
+    console.warn("[trial] the desktop event was not left for the pool agent:", err instanceof Error ? err.name : "error");
   }
   await setMany({ [TRIAL_DESKTOP_EVENT_KEY]: undefined });
   return "failed";

@@ -31,6 +31,7 @@ import {
   isTrialBox,
   trialPasswordPending,
   parseTrialClaim,
+  readTrialBoxTunnelFile,
   readTrialClaimFile,
   sha256Hex,
 } from "@/lib/trial";
@@ -109,6 +110,12 @@ describe("parseTrialClaim", () => {
     }
   });
 
+  it("records the owner's locale the claim carries", () => {
+    expect(parseTrialClaim(raw({ owner: { name: "Ada", email: "ada@example.com", locale: "de" } }), NOW)?.owner)
+      .toEqual({ name: "Ada", email: "ada@example.com", locale: "de" });
+    expect(parseTrialClaim(raw({ owner: { name: "Ada", locale: "de; DROP" } }), NOW)?.owner).toEqual({ name: "Ada" });
+  });
+
   it("drops an unknown tier and an empty owner", () => {
     const c = parseTrialClaim(raw({ clawaiTier: "ultra", owner: { name: " ", email: "nope" } }), NOW);
     expect(c).not.toHaveProperty("clawaiTier");
@@ -130,6 +137,18 @@ describe("readTrialClaimFile", () => {
     fs.chmodSync(file, mode);
     return file;
   };
+
+  it("reads the named tunnel the agent handed over, by the same rules", async () => {
+    const file = path.join(dir, "box-tunnel.json");
+    fs.writeFileSync(file, JSON.stringify({ hostname: "dev-box1.clawbox.tech", token: "eyJhIjoiYmNkZWYiLCJ0IjoiMTIzIn0abcdefghij" }));
+    fs.chmodSync(file, 0o640);
+    await expect(readTrialBoxTunnelFile(dir, uid)).resolves.toEqual({
+      kind: "tunnel", hostname: "dev-box1.clawbox.tech", token: "eyJhIjoiYmNkZWYiLCJ0IjoiMTIzIn0abcdefghij",
+    });
+    await expect(readTrialBoxTunnelFile(dir, uid + 1)).resolves.toEqual({ kind: "untrusted" });
+    fs.writeFileSync(file, JSON.stringify({ hostname: "evil.example", token: "eyJhIjoiYmNkZWYiLCJ0IjoiMTIzIn0abcdefghij" }));
+    await expect(readTrialBoxTunnelFile(dir, uid)).resolves.toEqual({ kind: "invalid" });
+  });
 
   it("reads the claim its owner alone can write", async () => {
     write(JSON.stringify(raw()));

@@ -1,17 +1,26 @@
 /**
  * GET /setup-api/trial and POST /setup-api/trial/journey (TASK-3117): the
- * owner's pending password, and the portal's "desktop" journey event, sent
- * once and best effort.
+ * owner's pending password, and the owner's first desktop, left once as a
+ * request file for the pool agent (which holds the bearer the portal's
+ * journey route takes); the web server itself calls no portal.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import fsp from "fs/promises";
-import type { Stats } from "fs";
+import fs, { type Stats } from "fs";
+import path from "path";
 
 const store = vi.hoisted(() => new Map<string, unknown>());
+const dataDir = vi.hoisted(() => {
+  const { mkdtempSync } = require("node:fs") as typeof import("node:fs");
+  const { tmpdir } = require("node:os") as typeof import("node:os");
+  const { join } = require("node:path") as typeof import("node:path");
+  return mkdtempSync(join(tmpdir(), "trial-journey-"));
+});
 const routeAuth = vi.hoisted(() => ({ requireSession: vi.fn() }));
 const sameOrigin = vi.hoisted(() => ({ isSameOriginRequest: vi.fn() }));
 
 vi.mock("@/lib/config-store", () => ({
+  DATA_DIR: dataDir,
   get: vi.fn(async (key: string) => store.get(key)),
   set: vi.fn(async (key: string, value: unknown) => {
     store.set(key, value);
@@ -47,6 +56,7 @@ beforeEach(() => {
   sameOrigin.isSameOriginRequest.mockReset().mockReturnValue(true);
   portal.mockReset().mockResolvedValue(new Response(null, { status: 204 }));
   vi.stubGlobal("fetch", portal);
+  fs.rmSync(path.join(dataDir, "trial-desktop-reached"), { force: true });
   vi.spyOn(fsp, "stat").mockImplementation(async (p) => {
     if (p === "/etc/clawbox/trial.env" && trialOn) return {} as Stats;
     throw Object.assign(new Error("ENOENT"), { code: "ENOENT" });
@@ -93,30 +103,26 @@ describe("GET /setup-api/trial", () => {
 });
 
 describe("POST /setup-api/trial/journey", () => {
-  it("tells the portal once that the desktop is on screen", async () => {
-    await expect(journey()).resolves.toEqual({ status: 200, body: { ok: true, result: "sent" } });
-    expect(portal).toHaveBeenCalledTimes(1);
-    const [url, init] = portal.mock.calls[0];
-    expect(url).toBe("https://portal.example/api/trial/journey");
-    expect(JSON.parse(String(init?.body))).toMatchObject({ journeyId: "journey_1", event: "desktop" });
-    expect((init?.headers as Record<string, string>).Authorization).toBeUndefined();
+  const marker = path.join(dataDir, "trial-desktop-reached");
 
+  it("leaves the desktop request for the pool agent once, and calls no portal", async () => {
+    await expect(journey()).resolves.toEqual({ status: 200, body: { ok: true, result: "recorded" } });
+    expect(fs.existsSync(marker)).toBe(true);
     await expect(journey()).resolves.toEqual({ status: 200, body: { ok: true, result: "already" } });
-    expect(portal).toHaveBeenCalledTimes(1);
+    expect(portal).not.toHaveBeenCalled();
   });
 
-  it("sends it once when two tabs open at the same time", async () => {
+  it("leaves it once when two tabs open at the same time", async () => {
     const results = await Promise.all([journey(), journey()]);
-    expect(results.map((r) => r.body.result).sort()).toEqual(["already", "sent"]);
-    expect(portal).toHaveBeenCalledTimes(1);
+    expect(results.map((r) => r.body.result).sort()).toEqual(["already", "recorded"]);
   });
 
-  it("tries again on a later render when the portal did not take it", async () => {
-    portal.mockResolvedValueOnce(new Response(null, { status: 503 }));
+  it("tries again on a later render when the request could not be left", async () => {
+    vi.spyOn(fsp, "writeFile").mockRejectedValueOnce(Object.assign(new Error("EACCES"), { code: "EACCES" }));
     await expect(journey()).resolves.toEqual({ status: 200, body: { ok: false, result: "failed" } });
-    portal.mockRejectedValueOnce(new TypeError("fetch failed"));
-    await expect(journey()).resolves.toEqual({ status: 200, body: { ok: false, result: "failed" } });
-    await expect(journey()).resolves.toEqual({ status: 200, body: { ok: true, result: "sent" } });
+    expect(fs.existsSync(marker)).toBe(false);
+    await expect(journey()).resolves.toEqual({ status: 200, body: { ok: true, result: "recorded" } });
+    expect(fs.existsSync(marker)).toBe(true);
   });
 
   it("refuses another site, another event, and a box without trial.env", async () => {
@@ -126,6 +132,6 @@ describe("POST /setup-api/trial/journey", () => {
     trialOn = false;
     // Next's bare 405, as before the route existed.
     await expect(journey()).resolves.toEqual({ status: 405, body: null });
-    expect(portal).not.toHaveBeenCalled();
+    expect(fs.existsSync(marker)).toBe(false);
   });
 });

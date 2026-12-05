@@ -131,14 +131,15 @@ export async function POST(request: Request) {
       // box's own state, never by what the request carries; the
       // `password_configured_at` written below ends it.
       trialFirstSet = await trialPasswordPending();
-      if (!trialFirstSet) {
-        if (!currentPassword) {
-          return NextResponse.json({ error: "Current password is required" }, { status: 400 });
-        }
-        const ok = await verifyPassword(currentPassword);
-        if (!ok) {
-          return NextResponse.json({ error: "Current password is incorrect" }, { status: 401 });
-        }
+    }
+
+    if (passwordAlreadyConfigured && !trialFirstSet) {
+      if (!currentPassword) {
+        return NextResponse.json({ error: "Current password is required" }, { status: 400 });
+      }
+      const ok = await verifyPassword(currentPassword);
+      if (!ok) {
+        return NextResponse.json({ error: "Current password is incorrect" }, { status: 401 });
       }
     }
 
