@@ -172,6 +172,7 @@ const { mockRetryAfterCoreUpdate } = vi.hoisted(() => ({
   mockRetryAfterCoreUpdate: vi.fn<(hooks: {
     release: () => Promise<string | null>;
     quiesce: <T>(operation: () => Promise<T>) => Promise<T>;
+    holdStop?: <T>(run: () => Promise<T>) => Promise<T>;
     restartAndVerify: () => Promise<void>;
   }) => Promise<{ release: string | null; repaired: string[]; failed: string[] }>>(
     async () => ({ release: null, repaired: [], failed: [] }),
@@ -224,6 +225,26 @@ const { mockMainChatHistory } = vi.hoisted(() => ({
 vi.mock("@/lib/openclaw-gateway-ws", async (orig) => ({
   ...(await orig<typeof import("@/lib/openclaw-gateway-ws")>()),
   gatewayWsMainChatHistory: mockMainChatHistory,
+}));
+
+// The busy gate's real reads (GitHub #1269): the gateway's WebSocket and the
+// coding agent's store. Never the real ones here — a unit test must not ask
+// (let alone drain) whatever gateway is listening on this machine. By default
+// nothing is active and the gateway does not answer, so the stop is the plain
+// one every other case in this file expects. The wait and the drain themselves
+// are the real ones.
+const { mockActiveAgentWork, mockGatewayCall, mockResumeGatewayAdmission } = vi.hoisted(() => ({
+  mockActiveAgentWork: vi.fn(async () => ({ coding: 0, agents: 0, total: 0 })),
+  mockGatewayCall: vi.fn(async (method: string, _params: Record<string, unknown>): Promise<Record<string, unknown>> => {
+    throw new Error(`no gateway in this test (${method})`);
+  }),
+  mockResumeGatewayAdmission: vi.fn(async (_suspensionId: string) => {}),
+}));
+vi.mock("@/lib/update-busy", async (orig) => ({
+  ...(await orig<typeof import("@/lib/update-busy")>()),
+  activeAgentWork: mockActiveAgentWork,
+  gatewayCall: mockGatewayCall,
+  resumeGatewayAdmission: mockResumeGatewayAdmission,
 }));
 
 // The wait that lets a gateway still starting finish before a planned stop;
@@ -5231,6 +5252,315 @@ describe("updater", () => {
     });
   });
 
+  describe("the busy gate before a gateway stop (GitHub #1269)", () => {
+    const busy = (agents: number, coding = 0) => ({ coding, agents, total: agents + coding });
+    const commands = () => mockExecFile.mock.calls.map(([cmd, args]) => `${cmd} ${(args as string[]).join(" ")}`);
+    /** Where an execFile call whose command line includes `fragment` sits in the run, across every mock. */
+    const execOrder = (fragment: string) => {
+      const index = commands().findIndex((call) => call.includes(fragment));
+      return index < 0 ? -1 : mockExecFile.mock.invocationCallOrder[index];
+    };
+    const gatewayOrder = (method: string) => {
+      const index = mockGatewayCall.mock.calls.findIndex(([m]) => m === method);
+      return index < 0 ? -1 : mockGatewayCall.mock.invocationCallOrder[index];
+    };
+    const STOP = "systemctl stop clawbox-gateway.service";
+    const REBOOT_REFUSED = Object.assign(new Error("sudo: a password is required"), { stderr: "sudo: a password is required\n" });
+    const FAST_PATH = {
+      stdout: "  OpenClaw refresh: fast path (the core is at the pin and the gateway is serving) — no gateway stop\n",
+      stderr: "",
+    };
+
+    beforeEach(() => {
+      updater.resetUpdateState();
+      mockActiveAgentWork.mockReset().mockResolvedValue(busy(0));
+      mockGatewayCall.mockReset().mockRejectedValue(new Error("no gateway in this test"));
+      mockResumeGatewayAdmission.mockReset().mockResolvedValue(undefined);
+    });
+    afterEach(() => {
+      delete process.env.CLAWBOX_UPDATE_BUSY_WAIT_MS;
+    });
+
+    it("drains the gateway through its own fence before the stop, and releases the lease after", async () => {
+      mockGatewayCall.mockImplementation(async (method: string) => {
+        if (method === "gateway.suspend.prepare") return { status: "ready", suspensionId: "lease-1", activeCount: 0, expiresAtMs: Date.now() + 120_000 };
+        throw new Error(`unexpected ${method}`);
+      });
+      expect(updater.startOpenclawUpdate().started).toBe(true);
+      await vi.waitFor(() => expect(updater.getUpdateState().phase).toBe("completed"));
+
+      const prepare = mockGatewayCall.mock.calls.find(([m]) => m === "gateway.suspend.prepare");
+      expect(prepare?.[1]).toMatchObject({ drain: true, terminalPolicy: "terminate" });
+      expect(String(prepare?.[1].requestId)).toMatch(/^clawbox-update-openclaw_install-\d+$/);
+      // Counted, then drained, then masked and stopped — in that order.
+      expect(mockActiveAgentWork.mock.invocationCallOrder[0]).toBeLessThan(gatewayOrder("gateway.suspend.prepare"));
+      expect(gatewayOrder("gateway.suspend.prepare")).toBeLessThan(execOrder("clawbox-gateway-maintenance.sh enter"));
+      expect(execOrder("clawbox-gateway-maintenance.sh enter")).toBeLessThan(execOrder(STOP));
+      expect(mockResumeGatewayAdmission).toHaveBeenCalledWith("lease-1");
+      expect(mockResumeGatewayAdmission.mock.invocationCallOrder[0]).toBeGreaterThan(execOrder("clawbox-run-root-step.sh openclaw_install"));
+      expect(updater.getUpdateState().busyWait).toBeUndefined();
+    });
+
+    it("stops the plain way when the gateway has no drain to offer", async () => {
+      // The default fixture: the gateway does not answer.
+      expect(updater.startOpenclawUpdate().started).toBe(true);
+      await vi.waitFor(() => expect(updater.getUpdateState().phase).toBe("completed"));
+      expect(commands().some((call) => call.includes(STOP))).toBe(true);
+      expect(mockResumeGatewayAdmission).not.toHaveBeenCalled();
+      expect(updater.getUpdateState().warnings ?? []).toEqual([]);
+    });
+
+    it("stops anyway once the wait runs out, and says so on a card", async () => {
+      process.env.CLAWBOX_UPDATE_BUSY_WAIT_MS = "0";
+      mockActiveAgentWork.mockResolvedValue(busy(2));
+      expect(updater.startOpenclawUpdate().started).toBe(true);
+      await vi.waitFor(() => expect(updater.getUpdateState().phase).toBe("completed"));
+
+      expect(commands().some((call) => call.includes(STOP))).toBe(true);
+      // No drain after a wait that ran out: its budget is spent.
+      expect(mockGatewayCall).not.toHaveBeenCalled();
+      const card = (updater.getUpdateState().warnings ?? []).find((w) => w.code === updater.UPDATE_BUSY_WAIT_EXPIRED);
+      expect(card?.message).toMatch(/waited 0 s for 2 agent runs to finish, then stopped the assistant anyway/);
+    });
+
+    it("holds the stop while runs are active, shows it, and goes ahead at once on \"Update anyway\"", async () => {
+      mockActiveAgentWork.mockResolvedValue(busy(2, 1));
+      expect(updater.startOpenclawUpdate().started).toBe(true);
+
+      // The latest stop is the wait's 15 min plus the drain's 5 that may follow it.
+      await vi.waitFor(() => expect(updater.getUpdateState().busyWait).toMatchObject({ phase: "waiting", active: 3, leftMs: expect.closeTo(1_200_000, -3) }));
+      const running = updater.getUpdateState().steps.find((s) => s.id === "openclaw_install");
+      expect(running?.status).toBe("running");
+      expect(running?.detail).toBe("Waiting for 3 agent runs…");
+      expect(commands().some((call) => call.includes(STOP))).toBe(false);
+
+      expect(updater.releaseBusyWait()).toBe(true);
+      // The wait answers it within its one-second slice.
+      await vi.waitFor(() => expect(updater.getUpdateState().phase).toBe("completed"), { timeout: 5_000 });
+      expect(commands().some((call) => call.includes(STOP))).toBe(true);
+      // The owner's choice, not a timeout: no drain, no card.
+      expect(mockGatewayCall).not.toHaveBeenCalled();
+      expect(updater.getUpdateState().warnings ?? []).toEqual([]);
+      expect(updater.getUpdateState().busyWait).toBeUndefined();
+    });
+
+    it("goes on by itself once the work has finished, then drains", async () => {
+      mockActiveAgentWork.mockResolvedValueOnce(busy(1)).mockResolvedValue(busy(0));
+      mockGatewayCall.mockImplementation(async (method: string) => {
+        if (method === "gateway.suspend.prepare") return { status: "ready", suspensionId: "lease-2", activeCount: 0 };
+        throw new Error(`unexpected ${method}`);
+      });
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      try {
+        expect(updater.startOpenclawUpdate().started).toBe(true);
+        await vi.waitFor(() => expect(updater.getUpdateState().busyWait).toMatchObject({ phase: "waiting", active: 1 }));
+        expect(commands().some((call) => call.includes(STOP))).toBe(false);
+        await vi.advanceTimersByTimeAsync(10_000);
+        await vi.waitFor(() => expect(updater.getUpdateState().phase).toBe("completed"));
+      } finally {
+        vi.useRealTimers();
+      }
+      expect(mockActiveAgentWork).toHaveBeenCalledTimes(2);
+      expect(gatewayOrder("gateway.suspend.prepare")).toBeLessThan(execOrder(STOP));
+      expect(mockResumeGatewayAdmission).toHaveBeenCalledWith("lease-2");
+      expect(updater.getUpdateState().warnings ?? []).toEqual([]);
+    });
+
+    it("hands back a lease the drain took before it broke off, once the stop is done", async () => {
+      let statusCalls = 0;
+      mockGatewayCall.mockImplementation(async (method: string) => {
+        if (method === "gateway.suspend.prepare") return { status: "draining", suspensionId: "lease-broken", activeCount: 1, retryAfterMs: 1_000 };
+        if (method === "gateway.suspend.status") { statusCalls++; throw new Error("gateway.suspend.status timed out after 30000ms"); }
+        throw new Error(`unexpected ${method}`);
+      });
+      expect(updater.startOpenclawUpdate().started).toBe(true);
+      await vi.waitFor(() => expect(updater.getUpdateState().phase).toBe("completed"), { timeout: 15_000 });
+      expect(statusCalls).toBe(3);
+      expect(commands().some((call) => call.includes(STOP))).toBe(true);
+      expect(mockResumeGatewayAdmission).toHaveBeenCalledWith("lease-broken");
+      expect(mockResumeGatewayAdmission.mock.invocationCallOrder[0]).toBeGreaterThan(execOrder(STOP));
+    }, 20_000);
+
+    it("releaseBusyWait answers false when no update is running", () => {
+      expect(updater.releaseBusyWait()).toBe(false);
+    });
+
+    it("never counts or waits on a run started with ignoreBusy", async () => {
+      mockActiveAgentWork.mockResolvedValue(busy(4));
+      setupExecFileMock({ "--no-block rebuild_reboot": REBOOT_REFUSED, ping: { stdout: "", stderr: "" }, systemctl: { stdout: "", stderr: "" } });
+      expect(updater.startUpdate({ ignoreBusy: true }).started).toBe(true);
+      await vi.waitFor(() => expect(updater.getUpdateState().phase).toBe("failed"));
+      expect(mockActiveAgentWork).not.toHaveBeenCalled();
+      expect(mockGatewayCall).not.toHaveBeenCalled();
+      expect(commands().some((call) => call.includes("clawbox-run-root-step.sh --no-block rebuild_reboot"))).toBe(true);
+    });
+
+    it("waits before the appliance's rebuild-and-restart only, without a drain a build away from its stop", async () => {
+      process.env.CLAWBOX_UPDATE_BUSY_WAIT_MS = "0";
+      mockActiveAgentWork.mockResolvedValue(busy(1));
+      setupExecFileMock({
+        "--no-block rebuild_reboot": REBOOT_REFUSED,
+        "-u clawbox-root-update@openclaw_install_fast.service": FAST_PATH,
+        ping: { stdout: "", stderr: "" },
+        systemctl: { stdout: "", stderr: "" },
+      });
+      expect(updater.startUpdate().started).toBe(true);
+      await vi.waitFor(() => expect(updater.getUpdateState().phase).toBe("failed"));
+      // The fast path stopped nothing, and gateway_setup leaves a running
+      // gateway alone during an update: neither was counted. The rebuild was,
+      // once, with no drain after a wait that ran out, and a card for going ahead.
+      expect(commands().some((call) => call.includes(STOP))).toBe(false);
+      expect(mockActiveAgentWork).toHaveBeenCalledTimes(1);
+      expect(mockActiveAgentWork.mock.invocationCallOrder[0]).toBeGreaterThan(execOrder("clawbox-run-root-step.sh gateway_setup"));
+      expect(mockActiveAgentWork.mock.invocationCallOrder[0]).toBeLessThan(execOrder("--no-block rebuild_reboot"));
+      expect(mockGatewayCall).not.toHaveBeenCalled();
+      expect((updater.getUpdateState().warnings ?? []).some((w) => w.code === updater.UPDATE_BUSY_WAIT_EXPIRED)).toBe(true);
+    });
+
+    it("gates the x64 desktop's core step, which stops the owner's gateway inside the root adapter", async () => {
+      // A core that is not at the pin: the step is not skipped.
+      mockX64Integration.mockReturnValue(true);
+      mockGatewayCall.mockImplementation(async (method: string) => {
+        if (method === "gateway.suspend.prepare") return { status: "ready", suspensionId: "lease-desktop", activeCount: 0 };
+        throw new Error(`unexpected ${method}`);
+      });
+      setupExecFileMock({
+        "openclaw --version": { stdout: "OpenClaw 2026.1.1 (3f2a1bc)\n", stderr: "" },
+        "--no-block rebuild_reboot": REBOOT_REFUSED,
+        ping: { stdout: "", stderr: "" },
+        systemctl: { stdout: "", stderr: "" },
+      });
+      updater.startUpdate();
+      await vi.waitFor(() => expect(commands().some((call) => /clawbox-run-root-step\.sh openclaw_install$/.test(call))).toBe(true));
+      const dispatch = mockExecFile.mock.invocationCallOrder[commands().findIndex((call) => /clawbox-run-root-step\.sh openclaw_install$/.test(call))];
+      expect(gatewayOrder("gateway.suspend.prepare")).toBeGreaterThan(0);
+      expect(gatewayOrder("gateway.suspend.prepare")).toBeLessThan(dispatch);
+      await vi.waitFor(() => expect(mockResumeGatewayAdmission).toHaveBeenCalledWith("lease-desktop"));
+    });
+
+    it("leaves the x64 desktop's gateway running when its core is already at the pin: no adapter step, no wait, no drain (TASK-2164)", async () => {
+      // The core step is skipped before any dispatch (openclawStepSkip), so the
+      // root adapter that stops the owner's gateway first thing never runs, and
+      // nothing is counted or drained for a stop that does not happen.
+      mockX64Integration.mockReturnValue(true);
+      mockReadFile.mockImplementation(async (file) => {
+        const name = String(file);
+        if (name.endsWith("BUILD_ID")) return "rebuilt-build-id\n";
+        if (name.endsWith("config/openclaw-target.txt")) return `${PINNED_CORE}\n`;
+        if (name === "/etc/clawbox/x64-integration.env") return "INSTALL_HOME=/home/desk-owner\nNPM_PREFIX=/home/desk-owner/.npm-global\n"; // public-hygiene: allow a made-up account in a test fixture
+        throw new Error("ENOENT");
+      });
+      setupExecFileMock({
+        "openclaw --version": { stdout: `OpenClaw ${PINNED_CORE} (3f2a1bc)\n`, stderr: "" },
+        "--no-block rebuild_reboot": REBOOT_REFUSED,
+        ping: { stdout: "", stderr: "" },
+        systemctl: { stdout: "", stderr: "" },
+      });
+      updater.startUpdate();
+      await vi.waitFor(() => expect(updater.getUpdateState().phase).toBe("failed"));
+      expect(commands().some((call) => /clawbox-run-root-step\.sh openclaw_install$/.test(call))).toBe(false);
+      expect(updater.getUpdateState().steps.find((s) => s.id === "openclaw_install")?.status).toBe("completed");
+      expect(mockGatewayCall).not.toHaveBeenCalled();
+      expect(mockActiveAgentWork).not.toHaveBeenCalled();
+    });
+
+    describe("\"Update anyway\" across the restart: the continuation of the same run", () => {
+      // data/config.json: the first half writes it, the restarted server reads it.
+      let store: Map<string, unknown>;
+      const expiredCard = () => (updater.getUpdateState().warnings ?? []).some((w) => w.code === updater.UPDATE_BUSY_WAIT_EXPIRED);
+
+      beforeEach(() => {
+        store = new Map();
+        const write = (key: string, value: unknown) => (value === undefined ? store.delete(key) : store.set(key, value));
+        mockGet.mockImplementation(async (key: string) => store.get(key));
+        mockSet.mockImplementation(async (key: string, value: unknown) => { write(key, value); });
+        mockSetMany.mockImplementation(async (entries: Record<string, unknown>) => {
+          for (const [key, value] of Object.entries(entries)) write(key, value);
+        });
+        // The dispatch never returns: the unit it queued replaces this server.
+        setupExecFileMock({
+          "-u clawbox-root-update@openclaw_install_fast.service": FAST_PATH,
+          ping: { stdout: "", stderr: "" },
+          systemctl: { stdout: "", stderr: "" },
+        });
+        mockActiveAgentWork.mockResolvedValue(busy(0, 1));
+      });
+      afterEach(() => {
+        updater.resetUpdateState();
+      });
+
+      /** The first half has dispatched its rebuild; the server comes back on `buildId` and resumes. */
+      const continueOnNewBuild = async (recorded: string, buildId: string) => {
+        await vi.waitFor(() => expect(store.get("update_needs_continuation")).toBe(recorded));
+        // A wait from here on runs out at once, and leaves its card.
+        process.env.CLAWBOX_UPDATE_BUSY_WAIT_MS = "0";
+        mockRebuiltBox(buildId);
+        updater.resetUpdateState();
+        mockActiveAgentWork.mockClear();
+        expect(await updater.checkContinuation()).toBe(true);
+        await vi.waitFor(() => expect(updater.getUpdateState().phase).toBe("completed"));
+      };
+
+      it("keeps the owner's mid-wait \"Update anyway\": post_update after the restart does not wait again", async () => {
+        expect(updater.startUpdate().started).toBe(true);
+        // No drain follows the rebuild's wait: its latest stop is the wait's own bound.
+        await vi.waitFor(() => expect(updater.getUpdateState().busyWait).toMatchObject({ phase: "waiting", active: 1, leftMs: expect.closeTo(900_000, -3) }));
+        expect(updater.getUpdateState().steps.find((s) => s.id === "restart")?.status).toBe("running");
+        expect(updater.releaseBusyWait()).toBe(true);
+        // The wait answers it within its one-second slice.
+        await vi.waitFor(() => expect(store.get("update_ignore_busy")).toBe(true), { timeout: 5_000 });
+
+        await continueOnNewBuild("rebuilt-build-id", "next-build-id");
+        expect(updater.getUpdateState().steps.find((s) => s.id === "post_update")?.status).toBe("completed");
+        expect(mockActiveAgentWork).not.toHaveBeenCalled();
+        expect(expiredCard()).toBe(false);
+        // Gone with the flag.
+        expect(store.has("update_ignore_busy")).toBe(false);
+        expect(store.has("update_needs_continuation")).toBe(false);
+      });
+
+      it("refuses an \"Update anyway\" that lands once no wait is holding a stop back, and keeps nothing for the continuation", async () => {
+        process.env.CLAWBOX_UPDATE_BUSY_WAIT_MS = "0";
+        expect(updater.startUpdate().started).toBe(true);
+        await vi.waitFor(() => expect(store.get("update_needs_continuation")).toBe("rebuilt-build-id"));
+        expect(updater.getUpdateState().busyWait).toBeUndefined();
+        expect(updater.releaseBusyWait()).toBe(false);
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(store.has("update_ignore_busy")).toBe(false);
+
+        await continueOnNewBuild("rebuilt-build-id", "next-build-id");
+        expect(mockActiveAgentWork).toHaveBeenCalled();
+      });
+
+      it("keeps a run without \"Update anyway\" waiting after the restart", async () => {
+        process.env.CLAWBOX_UPDATE_BUSY_WAIT_MS = "0";
+        expect(updater.startUpdate().started).toBe(true);
+        await vi.waitFor(() => expect(store.get("update_needs_continuation")).toBe("rebuilt-build-id"));
+        expect(store.has("update_ignore_busy")).toBe(false);
+
+        await continueOnNewBuild("rebuilt-build-id", "next-build-id");
+        expect(mockActiveAgentWork).toHaveBeenCalled();
+        expect(expiredCard()).toBe(true);
+      });
+
+      it("does not hand an earlier run's \"Update anyway\" to the next update", async () => {
+        expect(updater.startUpdate({ ignoreBusy: true }).started).toBe(true);
+        await continueOnNewBuild("rebuilt-build-id", "build-2");
+        expect(mockActiveAgentWork).not.toHaveBeenCalled();
+        expect(store.has("update_ignore_busy")).toBe(false);
+
+        // The next update, a plain one: both halves wait again.
+        expect(updater.startUpdate().started).toBe(true);
+        await vi.waitFor(() => expect(store.get("update_needs_continuation")).toBe("build-2"));
+        expect(mockActiveAgentWork).toHaveBeenCalled();
+        expect(store.has("update_ignore_busy")).toBe(false);
+        await continueOnNewBuild("build-2", "build-3");
+        expect(mockActiveAgentWork).toHaveBeenCalled();
+        expect(expiredCard()).toBe(true);
+      });
+    });
+  });
+
   describe("startOpenclawUpdate", () => {
     it("keeps the gateway masked throughout the root package replacement", async () => {
       updater.resetUpdateState();
@@ -5764,7 +6094,8 @@ describe("updater", () => {
       // update HEALTHY — nothing in its journal for the journal-driven repair to
       // act on — and before this the two rows were never looked at again.
       updater.resetUpdateState();
-      mockGet.mockResolvedValue(true);
+      // A continuation without "Update anyway": its stops wait for agent work.
+      mockGet.mockImplementation(async (key: string) => key !== "update_ignore_busy");
       let hooks: Parameters<typeof mockRetryAfterCoreUpdate>[0] | undefined;
       mockRetryAfterCoreUpdate.mockImplementationOnce(async (given) => {
         hooks = given;
@@ -5782,11 +6113,20 @@ describe("updater", () => {
       // With the update's own quiesce, which masks and stops the gateway so the
       // store has one writer while plugins are installed.
       mockExecFile.mockClear();
+      mockActiveAgentWork.mockClear();
       expect(await hooks!.quiesce(async () => "ran")).toBe("ran");
       const calls = mockExecFile.mock.calls.map(([cmd, args]) => `${cmd} ${(args as string[]).join(" ")}`);
       expect(calls.some((call) => call.includes("clawbox-gateway-maintenance.sh enter"))).toBe(true);
       expect(calls.some((call) => call.includes("systemctl stop clawbox-gateway.service"))).toBe(true);
       expect(calls.some((call) => call.includes("clawbox-gateway-maintenance.sh leave"))).toBe(true);
+      // The wait for agent work (GitHub #1269) is NOT in the quiesce: the rows
+      // are claimed between the two, so it is the separate hold, run first.
+      expect(mockActiveAgentWork).not.toHaveBeenCalled();
+      mockExecFile.mockClear();
+      expect(await hooks!.holdStop!(async () => "held")).toBe("held");
+      expect(mockActiveAgentWork).toHaveBeenCalled();
+      // The hold itself stops nothing: the quiesce run inside it does.
+      expect(mockExecFile.mock.calls.some(([, args]) => (args as string[]).join(" ").includes("systemctl stop"))).toBe(false);
     });
 
     it("does not fail an update whose gateway is healthy because the plugin retry went wrong", async () => {

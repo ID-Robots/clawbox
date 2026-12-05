@@ -28,8 +28,24 @@
  *     unlock cookies with. Setting, changing or removing it never touches the
  *     link's id or token, so the address stays the same; a change makes a new
  *     key, so everyone who had typed the old password is asked again.
+ *
+ * A PERMANENT link's address (TASK-2278). Its quick tunnel gets a new random
+ * hostname on every start, so on its own the address it is shared under dies
+ * with every restart. When the box's own named tunnel is serving
+ * (`https://<boxHandle>.clawbox.tech`, Remote Access on), a permanent link is
+ * shared as `https://<boxHandle>.clawbox.tech/l/<id>?k=<token>` instead
+ * (src/app/l/[linkId]/route.ts): that address answers nothing but a redirect
+ * to wherever the link's tunnel is right now, so it outlives every restart
+ * while the app itself is still served only on its own quick-tunnel origin.
+ * The app is never served under the box's hostname: that origin is the
+ * desktop's, and an app's script there would run with the owner's session,
+ * while the desktop's sandbox for `/apps/<id>/` leaves the link's cookies
+ * (token, password) behind on every request the app makes. A temporary link,
+ * or any link while the named tunnel is not serving, is shared on its quick
+ * tunnel's address as before.
  */
 import { randomBytes, scrypt, timingSafeEqual } from "crypto";
+import { lookup } from "dns/promises";
 import fs from "fs/promises";
 import path from "@/lib/runtime-path";
 import { DATA_DIR } from "@/lib/config-store";
@@ -38,6 +54,8 @@ import { isReservedAppId } from "@/lib/webapp-registry";
 import { createSerialLock } from "@/lib/serial-lock";
 import { PASSWORD_CONTROL_CHAR_RE, verifyPassword } from "@/lib/auth";
 import { API_ACCESS_VALUES, DEFAULT_API_PREFIX, opensAppApi, type PublicLinkApiAccess } from "@/lib/public-link-access";
+import { getTunnelStatus } from "@/lib/tunnel";
+import { namedTunnelConnected } from "@/lib/cloudflared";
 
 export const MAX_LINKS = 5;
 export const MIN_TTL_MINUTES = 1;
@@ -89,6 +107,8 @@ export interface PublicLinkView {
   state: "starting" | "live" | "restarting" | "offline";
   /** The full link to hand out — tunnel origin, the app's path and the token — once there is one. */
   url: string | null;
+  /** `url` is the link's stable address on the box's own hostname, which outlives restarts (TASK-2278). */
+  stableAddress: boolean;
 }
 
 export class PublicLinkError extends Error {
@@ -277,6 +297,7 @@ async function audit(event: string, fields: Record<string, unknown>): Promise<vo
 interface RuntimeEntry {
   url?: unknown;
   state?: unknown;
+  updatedAt?: unknown;
 }
 
 async function readRuntime(): Promise<Record<string, RuntimeEntry>> {
@@ -288,7 +309,8 @@ async function readRuntime(): Promise<Record<string, RuntimeEntry>> {
   }
 }
 
-const QUICK_ORIGIN_RE = /^https:\/\/[a-z0-9-]+\.trycloudflare\.com$/;
+/** A link's quick-tunnel origin — never api.trycloudflare.com, the endpoint cloudflared names when it fails (TASK-2278). */
+const QUICK_ORIGIN_RE = /^https:\/\/(?!api\.trycloudflare\.com$)[a-z0-9-]+\.trycloudflare\.com$/;
 
 /** The link a visitor opens: the tunnel's origin, the app's own path, the token. */
 export function publicLinkUrl(origin: string, link: Pick<StoredPublicLink, "appId" | "token">, isServerApp: boolean): string {
@@ -305,6 +327,115 @@ async function isServerApp(appId: string): Promise<boolean> {
   }
 }
 
+/** A permanent link's address on the box's own hostname: the same after every restart (TASK-2278). */
+export function stableLinkUrl(hostname: string, link: Pick<StoredPublicLink, "id" | "token">): string {
+  return `https://${hostname}/l/${link.id}?k=${link.token}`;
+}
+
+/** How long stableLinkHost may take before a listing goes on without the stable address. */
+export const STABLE_HOST_TIMEOUT_MS = 3_000;
+
+/**
+ * `<boxHandle>.clawbox.tech` while the box's named tunnel is serving it —
+ * Remote Access on, the named tunnel (not the quick fallback) running and
+ * connected — else null. Only then does a stable address open anything.
+ * `active`, not `activating`: a unit waiting out its restart delay after a
+ * crash still has the files its last run could not clean up. Connected means
+ * now, by cloudflared's own /ready: a named cloudflared that lost its
+ * connections keeps running, and its unit active, while it retries.
+ * Never longer than STABLE_HOST_TIMEOUT_MS: the link listing waits on this.
+ */
+export async function stableLinkHost(): Promise<string | null> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), STABLE_HOST_TIMEOUT_MS); });
+  const serving = (async () => {
+    const status = await getTunnelStatus().catch(() => null);
+    if (status?.service !== "active" || status.mode !== "named" || !status.hostname) return null;
+    if (status.tunnelUrl !== `https://${status.hostname}`) return null;
+    return (await namedTunnelConnected()) ? status.hostname : null;
+  })().catch(() => null);
+  try {
+    return await Promise.race([serving, late]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * How long a link's tunnel has been live before its stable address sends
+ * visitors there, and the name must resolve from this box too. A quick
+ * tunnel's hostname is published as cloudflared prints it, before Cloudflare
+ * answers on it: usually 2-4 s later, but after a board's reboot a browser
+ * sent there 35 s after it went live still met an unknown name, which
+ * resolvers then remember for a minute (trycloudflare.com's negative TTL).
+ * Better a page that reloads itself here than that.
+ */
+export const STABLE_REDIRECT_SETTLE_MS = 10_000;
+
+/** Quick hostnames already seen to resolve; a handful at a time (one per live link). */
+const resolvedQuickHosts = new Set<string>();
+
+/**
+ * One lookup of a quick hostname at a time, and at most one per this long:
+ * every visitor shares the one running (getaddrinfo holds a thread of the
+ * server's small pool until it answers), and one that failed answers for the
+ * rest of it.
+ */
+export const QUICK_LOOKUP_RETRY_MS = 5_000;
+const quickHostLookups = new Map<string, { at: number; done: boolean; resolves: Promise<boolean> }>();
+
+async function quickHostResolves(origin: string, now: number): Promise<boolean> {
+  const host = new URL(origin).hostname;
+  if (resolvedQuickHosts.has(host)) return true;
+  let last = quickHostLookups.get(host);
+  // `now < last.at`: the clock was set back since; that window is over too.
+  if (!last || (last.done && (now - last.at >= QUICK_LOOKUP_RETRY_MS || now < last.at))) {
+    if (quickHostLookups.size >= 4 * MAX_LINKS) for (const [h, l] of quickHostLookups) if (l.done) quickHostLookups.delete(h);
+    const entry = { at: now, done: false, resolves: Promise.resolve(false) };
+    entry.resolves = lookup(host).then(() => true, () => false).finally(() => { entry.done = true; });
+    quickHostLookups.set(host, (last = entry));
+  }
+  if (!(await last.resolves)) return false;
+  quickHostLookups.delete(host);
+  if (resolvedQuickHosts.size >= 4 * MAX_LINKS) resolvedQuickHosts.clear();
+  resolvedQuickHosts.add(host);
+  return true;
+}
+
+export type StableLinkTarget =
+  | { kind: "redirect"; location: string }
+  | { kind: "starting" }
+  | { kind: "not_found" };
+
+function sameToken(given: string, expected: string): boolean {
+  const a = Buffer.from(given);
+  const b = Buffer.from(expected);
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
+/**
+ * Where a stable address (`/l/<id>?k=<token>`) sends its visitor: to the
+ * permanent link's address on its quick tunnel, the token with it — never
+ * anything of the app itself. The token is checked the way the link's own
+ * listener checks it: a wrong one opens nothing, and none at all opens only a
+ * link with a password, whose tunnel then asks for it (the address copied
+ * without the token, see shareableLinkUrl). Everything else about the visit
+ * — password, API paths, rate limits — is decided there, unchanged.
+ */
+export async function stableLinkTarget(linkId: string, offered: string | null, now = Date.now()): Promise<StableLinkTarget> {
+  const link = (await readStored()).find((l) => l.id === linkId && l.mode === "permanent");
+  if (!link) return { kind: "not_found" };
+  if (offered === null ? !hasPassword(link) : !sameToken(offered, link.token)) return { kind: "not_found" };
+  const rt = (await readRuntime())[link.id];
+  const origin = typeof rt?.url === "string" && QUICK_ORIGIN_RE.test(rt.url) ? rt.url : null;
+  const since = typeof rt?.updatedAt === "number" ? rt.updatedAt : 0;
+  // `now < since`: the clock was set back since the stamp; that wait is over too.
+  const settling = now >= since && now - since < STABLE_REDIRECT_SETTLE_MS;
+  if (!origin || rt?.state !== "live" || settling || !(await quickHostResolves(origin, now))) return { kind: "starting" };
+  const url = publicLinkUrl(origin, link, await isServerApp(link.appId));
+  return { kind: "redirect", location: offered === null ? url.slice(0, url.indexOf("?")) : url };
+}
+
 const withLinks = createSerialLock();
 
 /** Expired links are dropped from the file (the serving side already refuses them). */
@@ -317,7 +448,9 @@ async function pruneExpired(links: StoredPublicLink[], now: number): Promise<Sto
   return live;
 }
 
-export async function listPublicLinks(now = Date.now()): Promise<PublicLinkView[]> {
+/** `stableHost`: the box's named hostname while it serves (stableLinkHost), or null; looked up when not given. */
+export async function listPublicLinks(now = Date.now(), stableHost?: string | null): Promise<PublicLinkView[]> {
+  const host = stableHost === undefined ? await stableLinkHost() : stableHost;
   return withLinks(async () => {
     const links = await pruneExpired(await readStored(), now);
     const runtime = await readRuntime();
@@ -326,6 +459,8 @@ export async function listPublicLinks(now = Date.now()): Promise<PublicLinkView[
       const rt = runtime[l.id];
       const origin = typeof rt?.url === "string" && QUICK_ORIGIN_RE.test(rt.url) ? rt.url : null;
       const state = rt?.state === "live" || rt?.state === "starting" || rt?.state === "restarting" ? rt.state : (rt ? "starting" : "offline");
+      const live = origin !== null && state === "live";
+      const stable = live && host !== null && l.mode === "permanent";
       out.push({
         appId: l.appId,
         mode: l.mode,
@@ -334,8 +469,9 @@ export async function listPublicLinks(now = Date.now()): Promise<PublicLinkView[
         apiAllow: l.apiAllow,
         apiReadOnly: l.apiReadOnly === true,
         passwordProtected: hasPassword(l),
-        state: origin && state === "live" ? "live" : state === "live" ? "starting" : state,
-        url: origin && state === "live" ? publicLinkUrl(origin, l, await isServerApp(l.appId)) : null,
+        state: live ? "live" : state === "live" ? "starting" : state,
+        url: stable ? stableLinkUrl(host, l) : live ? publicLinkUrl(origin, l, await isServerApp(l.appId)) : null,
+        stableAddress: stable,
       });
     }
     return out;
@@ -398,7 +534,7 @@ export async function createPublicLink(input: CreatePublicLinkInput, now = Date.
     };
     await writeStored([...links, link]);
     await audit("created", { link: link.id, app: appId, mode, expiresAt, apiAllow, apiReadOnly, password: password !== null });
-    return { appId, mode, createdAt: now, expiresAt, apiAllow, apiReadOnly, passwordProtected: password !== null, state: "starting", url: null };
+    return { appId, mode, createdAt: now, expiresAt, apiAllow, apiReadOnly, passwordProtected: password !== null, state: "starting", url: null, stableAddress: false };
   });
 }
 

@@ -40,6 +40,13 @@ TUNNEL_URL_LOG_MAX=50
 # Where the running tunnel forwards to, for GET /setup-api/tunnel/status.
 # Erased with tunnel.url on every stop.
 TUNNEL_TARGET_FILE="$TUNNEL_DIR/tunnel.target"
+# Where the NAMED cloudflared's own metrics server listens (`127.0.0.1:<port>`,
+# as it logs it). Its /ready answers 200 only while a connection to Cloudflare
+# is registered: `tunnel.url` is written at the first one and stays while the
+# process lives, connected or not, so a permanent public link asks /ready
+# before it hands out the box's hostname (src/lib/public-app-links.ts,
+# TASK-2278). Erased with tunnel.url on every stop.
+TUNNEL_METRICS_FILE="$TUNNEL_DIR/tunnel.metrics"
 # The web UI's own unit, the one that sets the PORT the server listens on.
 WEB_UI_UNIT="${WEB_UI_UNIT:-clawbox-setup.service}"
 SYSTEMCTL_BIN="${SYSTEMCTL_BIN:-systemctl}"
@@ -140,14 +147,14 @@ if [ -z "${LOCAL_SERVICE_URL:-}" ]; then
 fi
 
 mkdir -p "$TUNNEL_DIR"
-rm -f "$TUNNEL_URL_FILE" "$TUNNEL_MODE_FILE" "$NAMED_REFUSAL_SEEN"
+rm -f "$TUNNEL_URL_FILE" "$TUNNEL_MODE_FILE" "$NAMED_REFUSAL_SEEN" "$TUNNEL_METRICS_FILE"
 printf '%s\n' "$LOCAL_SERVICE_URL" > "$TUNNEL_TARGET_FILE"
 # Rewritten on every start, so nothing left in it can steer the tunnel. Should
 # the write fail, /dev/null keeps the isolation at the cost of that ERR line.
 printf '{}\n' > "$ISOLATED_CONFIG" 2>/dev/null || ISOLATED_CONFIG=/dev/null
 
 cleanup() {
-  rm -f "$TUNNEL_URL_FILE" "$TUNNEL_MODE_FILE" "$NAMED_REFUSAL_SEEN" "$TUNNEL_TARGET_FILE"
+  rm -f "$TUNNEL_URL_FILE" "$TUNNEL_MODE_FILE" "$NAMED_REFUSAL_SEEN" "$TUNNEL_TARGET_FILE" "$TUNNEL_METRICS_FILE"
 }
 
 # A stop is not a failure. systemd stops this unit with SIGTERM, which kills
@@ -239,6 +246,10 @@ if read_named_credential; then
     if [ ! -s "$TUNNEL_URL_FILE" ] && [[ "$line" == *"Registered tunnel connection"* ]]; then
       record_url "https://$NAMED_HOSTNAME"
     fi
+    if [[ "$line" == *"Starting metrics server on "* ]]; then
+      metrics="${line##*Starting metrics server on }"
+      printf '%s\n' "${metrics%%/*}" > "$TUNNEL_METRICS_FILE"
+    fi
     if [[ "$line" =~ $NAMED_REFUSAL_RE ]]; then
       : > "$NAMED_REFUSAL_SEEN"
     fi
@@ -265,7 +276,7 @@ if read_named_credential; then
     exit "$STATUS"
   fi
   NAMED_TOKEN=""
-  rm -f "$TUNNEL_URL_FILE"
+  rm -f "$TUNNEL_URL_FILE" "$TUNNEL_METRICS_FILE"
 fi
 
 printf '%s\n' quick > "$TUNNEL_MODE_FILE"

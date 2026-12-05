@@ -548,6 +548,70 @@ describe("after a core update — the rows an older core left", () => {
     expect(marker().codex.repairingSinceMs).toBeUndefined();
     expect(marker().deepseek.repairingSinceMs).toBeUndefined();
   });
+
+  // GitHub #1269: the stop this retry makes waits for running agent work — up
+  // to 20 minutes with the drain. That wait comes BEFORE the claim: inside the
+  // quiesce it outlasted the claim's stamp with the retry already spent.
+  it("waits out agent work before it claims the rows, and stops the gateway right after", async () => {
+    writeMarker({ codex: CODEX_ROW });
+    const { retryPluginRepairsAfterCoreUpdate } = await load();
+    let seenWhileHeld: Record<string, Row> = {};
+    const holdStop = async <T>(run: () => Promise<T>): Promise<T> => {
+      box.events.push("hold");
+      seenWhileHeld = marker();
+      return run();
+    };
+
+    const result = await retryPluginRepairsAfterCoreUpdate({ ...hooks(), holdStop });
+
+    expect(result.repaired).toEqual(["codex"]);
+    expect(seenWhileHeld.codex).toEqual(CODEX_ROW);
+    expect(box.events).toEqual(["hold", "quiesce", "unquiesce", "restart:1"]);
+  });
+
+  it("leaves the rows unclaimed and their retry unspent when the wait itself fails", async () => {
+    writeMarker({ codex: CODEX_ROW });
+    const { retryPluginRepairsAfterCoreUpdate } = await load();
+    const holdStop = async <T>(): Promise<T> => { throw new Error("gateway call failed"); };
+
+    await expect(retryPluginRepairsAfterCoreUpdate({ ...hooks(), holdStop })).rejects.toThrow("gateway call failed");
+    expect(marker().codex).toEqual(CODEX_ROW);
+    expect(box.events).toEqual([]);
+  });
+
+  // CodeRabbit on #1645: a Settings Retry that fails during the wait re-files
+  // the row (new atMs, spec, stage). The rows read before the wait are stale.
+  it("leaves a row re-filed during the wait to its new filer: no retry of the old one, no failure", async () => {
+    writeMarker({ codex: CODEX_ROW });
+    const { retryPluginRepairsAfterCoreUpdate } = await load();
+    const refiled: Row = { ...CODEX_ROW, stage: "consent", spec: "npm:@openclaw/codex@2026.9.4", atMs: 50 };
+    const holdStop = async <T>(run: () => Promise<T>): Promise<T> => {
+      writeMarker({ codex: refiled });
+      return run();
+    };
+
+    const result = await retryPluginRepairsAfterCoreUpdate({ ...hooks(), holdStop });
+
+    expect(result).toEqual({ release: RELEASE, repaired: [], failed: [] });
+    expect(box.execCalls).toEqual([]);
+    expect(box.events).toEqual([]);
+    expect(marker().codex).toEqual(refiled);
+  });
+
+  it("never waits on a box with no row due", async () => {
+    const holdStop = async <T>(run: () => Promise<T>): Promise<T> => {
+      box.events.push("hold");
+      return run();
+    };
+    const { retryPluginRepairsAfterCoreUpdate } = await load();
+    // Nothing filed at all, then a row this core has already retried.
+    await retryPluginRepairsAfterCoreUpdate({ ...hooks(), holdStop });
+    writeMarker({ codex: { ...CODEX_ROW, retriedCore: RELEASE } });
+    await retryPluginRepairsAfterCoreUpdate({ ...hooks(), holdStop });
+
+    // Not even the hold: that is where the wait is.
+    expect(box.events).toEqual([]);
+  });
 });
 
 describe("after a core update — ClawBox AI on a core ClawHub has no build for (TASK-1302)", () => {
