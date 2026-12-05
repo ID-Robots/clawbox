@@ -19,8 +19,10 @@
 // What cannot be read is an iframe from another origin — every installed web
 // app is one, sandboxed to an opaque origin on purpose — and a plugin
 // document (the PDF viewer). No script on this page may look inside those, so
-// each is drawn as a labelled tile and REPORTED to the caller, which tells the
-// owner; it is never left as an unexplained blank.
+// such a frame is asked for its picture instead (frame-picture.ts, TASK-3124:
+// the frame draws itself, else the box's own Chrome draws its page); one that
+// still has none is drawn as a labelled tile and REPORTED to the caller, which
+// tells the owner; it is never left as an unexplained blank.
 //
 // Scroll offsets, form values and the current frame of running animations are
 // copied onto the clone, because none of them are in the markup.
@@ -41,6 +43,7 @@ import {
   rewriteFontFaces,
   sanitizeXml,
 } from "@/lib/screenshot/capture-css";
+import { framePicture } from "./frame-picture";
 
 /** Put on anything that must not appear in a capture: the app's own overlay, its countdown. */
 export const IGNORE_ATTRIBUTE = "data-screenshot-ignore";
@@ -114,6 +117,8 @@ interface FrameTask {
   label: string;
   rect: Rect;
   inner: Snapshot | null;
+  /** The picture asked of a frame this page cannot read; null when it was not asked. */
+  picture: Promise<string | null> | null;
 }
 
 interface Snapshot {
@@ -363,6 +368,7 @@ function cloneFrame(el: Element, clone: Element, snap: Snapshot, ctx: Context): 
   const size = { width: html.clientWidth || box.width, height: html.clientHeight || box.height };
   const rect = offsetRect(box, snap.origin);
   let inner: Snapshot | null = null;
+  let plugin = false;
   if ((el.localName === "iframe" || el.localName === "frame") && size.width >= 1 && size.height >= 1) {
     let innerDoc: Document | null = null;
     try {
@@ -370,7 +376,8 @@ function cloneFrame(el: Element, clone: Element, snap: Snapshot, ctx: Context): 
     } catch {
       innerDoc = null;
     }
-    if (innerDoc?.documentElement && innerDoc.body && innerDoc.defaultView && snap.depth < MAX_FRAME_DEPTH && !isPluginDocument(innerDoc)) {
+    plugin = !!innerDoc?.body && isPluginDocument(innerDoc);
+    if (innerDoc?.documentElement && innerDoc.body && innerDoc.defaultView && snap.depth < MAX_FRAME_DEPTH && !plugin) {
       try {
         inner = takeSnapshot(
           innerDoc,
@@ -385,8 +392,15 @@ function cloneFrame(el: Element, clone: Element, snap: Snapshot, ctx: Context): 
     }
   }
   const label = frameLabel(el);
-  if (!inner) report(ctx, "frame", label, rect);
-  snap.frames.push({ clone, size, label, rect, inner });
+  // Asked now, in the same frame as the snapshot, so the frame draws the same
+  // moment; only one on screen, and only an iframe (the guest lives in one).
+  const viewport = { x: 0, y: 0, width: ctx.viewport.width, height: ctx.viewport.height };
+  const picture =
+    !inner && el.localName === "iframe" && size.width >= 1 && size.height >= 1 && rectsIntersect(rect, viewport)
+      ? framePicture(el as HTMLIFrameElement, size, ctx.scale, plugin)
+      : null;
+  if (!inner && !picture) report(ctx, "frame", label, rect);
+  snap.frames.push({ clone, size, label, rect, inner, picture });
 }
 
 function cloneElement(el: Element, snap: Snapshot, ctx: Context, parentScroll: Point | null): Element | null {
@@ -728,6 +742,9 @@ async function finishFrames(snap: Snapshot, ctx: Context): Promise<void> {
           data = null;
           report(ctx, "frame", frame.label, frame.rect);
         }
+      } else if (frame.picture) {
+        data = await frame.picture;
+        if (!data) report(ctx, "frame", frame.label, frame.rect);
       }
       if (!data) data = blockedTile(frame.size, frame.label, ctx);
       if (data) paintBackground(frame.clone, data, "fill");

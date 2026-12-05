@@ -16,6 +16,7 @@ import path from "path";
 import type { AddressInfo } from "net";
 import { NextRequest } from "next/server";
 import { saveEnv } from "@/tests/helpers/env";
+import { FRAME_CAPTURE_GUEST_SNIPPET } from "@/lib/screenshot/frame-capture-guest";
 
 type Handler = (req: http.IncomingMessage, res: http.ServerResponse, body: string) => void;
 
@@ -111,7 +112,34 @@ describe("the app proxy", () => {
     expect(res.status).toBe(200);
     expect(res.headers.get("set-cookie")).toBeNull();
     expect(res.headers.getSetCookie()).toEqual([]);
-    expect(await res.text()).toBe("<p>page</p>");
+    expect(await res.text()).toBe(`${FRAME_CAPTURE_GUEST_SNIPPET}<p>page</p>`);
+  });
+
+  // TASK-3124: the sandbox keeps the desktop from reading the window, so the
+  // page a window loads carries the Screenshot app's guest, which draws it.
+  it("puts the Screenshot app's frame-capture guest into a page a window loads — after <head>, even split across chunks — and into nothing else", async () => {
+    meta("site");
+    handler = (r, res) => {
+      if (r.url === "/apps/site/data.json") {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end('{"html":"<head>"}');
+        return;
+      }
+      res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-length": "56" });
+      // The tag arrives in two pieces; the guest still goes straight after it.
+      res.write("<!doctype html><html><he");
+      setTimeout(() => res.end("ad><title>t</title></head><body>"), 20);
+    };
+    const page = await routes.GET(req("/apps/site/", { headers: { accept: "text/html,application/xhtml+xml" } }), ctx("site"));
+    expect(page.headers.get("content-length")).toBeNull();
+    expect(page.headers.get("content-security-policy")).toContain("sandbox");
+    expect(await page.text()).toBe(`<!doctype html><html><head>${FRAME_CAPTURE_GUEST_SNIPPET}<title>t</title></head><body>`);
+
+    // The app's own fetch of the same page (Accept */*), and its JSON, come back as the app sent them.
+    const fetched = await routes.GET(req("/apps/site/"), ctx("site"));
+    expect(await fetched.text()).toBe("<!doctype html><html><head><title>t</title></head><body>");
+    const json = await routes.GET(req("/apps/site/data.json", { headers: { accept: "text/html" } }), ctx("site", ["data.json"]));
+    expect(await json.text()).toBe('{"html":"<head>"}');
   });
 
   it("strips the base path when the manifest asks", async () => {
