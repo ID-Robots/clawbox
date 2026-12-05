@@ -96,6 +96,10 @@ answer.
 
 ### Smaller things
 
+- On OpenClaw, an update that has to stop the assistant first waits up to 15 minutes for the work
+  it is still doing, such as a chat reply or a coding run, and **Update anyway** skips the wait.
+  When you start an update while the assistant is busy, **System Update** offers **Wait until
+  done**, which starts the update by itself once the work is done.
 - On the OpenClaw edition, OpenClaw is updated to 2026.12.2. On the Hermes edition, Hermes Agent
   is updated to v0.23.6.
 - On a ClawBox device, installing Whisper speech-to-text builds it for the GPU again. A Whisper

@@ -1,12 +1,13 @@
 # ClawBox 4.4.2
 
-Previous release: v4.4.1, 3 December 2026. 14 commits.
+Previous release: v4.4.1, 3 December 2026. 15 commits.
 
 4.4.2 records the screen, with a switch for the microphone, and a Permanent
 public link to an app keeps its address when the box restarts. An update no
 longer stops when an OpenClaw plugin you added is missing a part it needs on
-your box. Each chat shows only the coding runs started from it, and finished
-cards fold to one line. Whisper speech-to-text installs on the GPU again. On
+your box, and on OpenClaw it waits for the assistant's running work before it
+stops the assistant. Each chat shows only the coding runs started from it, and
+finished cards fold to one line. Whisper speech-to-text installs on the GPU again. On
 the OpenClaw edition the assistant moves to OpenClaw 2026.12.2, a one-way
 move: see Before you update. Hermes Agent moves to v0.23.6.
 
@@ -76,6 +77,19 @@ move: see Before you update. Hermes Agent moves to v0.23.6.
   takes the task up again.
 - An answered question card folds to one line, "✓ Answered: …", as soon as
   you answer, on both editions.
+
+### Updates wait for running work
+
+- On OpenClaw, an update that has to stop the assistant first waits for the
+  work the assistant is still doing, such as a chat reply or a coding run, up
+  to 15 minutes each time it stops it. The update screen says "Waiting for N
+  agent runs…" with the time left, and **Update anyway** stops waiting. Then
+  OpenClaw gets up to 5 minutes to wind down cleanly before it is stopped.
+- When you start an update while the assistant is busy, **System Update**
+  offers **Wait until done** beside Cancel and **Update anyway**: the box
+  checks again every 15 seconds and starts the update by itself once the work
+  is done.
+- If the wait runs out, the update goes on and leaves a notice that it did.
 
 ## Improvements
 
