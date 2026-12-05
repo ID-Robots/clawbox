@@ -178,6 +178,14 @@ describe("renderFramePage", () => {
     expect(sockets).toEqual([]);
   });
 
+  it("draws nothing for a desktop that gave up before its turn came", async () => {
+    const gone = new AbortController();
+    gone.abort();
+    expect(await renderFramePage(REQ, gone.signal)).toBeNull();
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(sockets).toEqual([]);
+  });
+
   it("draws one picture at a time", async () => {
     const both = await Promise.all([renderFramePage(REQ), renderFramePage({ ...REQ, path: "/app/todo-list" })]);
     expect(both.every((png) => png?.equals(PNG))).toBe(true);

@@ -48,6 +48,11 @@ describe("desktopFramePath — only a page the desktop itself frames", () => {
       "/setup-api/files/",
       "/setup-api/files?dir=/",
       "/setup-api/files/Documents?zip=ticket",
+      // A file opened top-level would be a page on the box's own origin: the PDF viewer's PDF only.
+      "/setup-api/files/Documents/page.html",
+      "/setup-api/files/Documents/drawing.svg",
+      "/setup-api/files/Documents/notes.txt",
+      "/setup-api/files/a.pdf/../page.html",
       "javascript:alert(1)",
       "data:text/html,<p>",
       "",
@@ -101,6 +106,18 @@ describe("injectFrameCaptureGuest — first in the page, before anything of the 
     expect(text(injectFrameCaptureGuest(bytes("<html><body><header>h</header>")))).toBe(`<html>${G}<body><header>h</header>`);
   });
 
+  it("never pushes a leading <meta charset> out of the browser's 1 KiB prescan", async () => {
+    const page = '<!doctype html><html><head>\n  <meta charset="utf-8"><title>Caf\u00e9</title></head><body>x</body></html>';
+    const expected = page.replace('<meta charset="utf-8">', `<meta charset="utf-8">${G}`);
+    expect(text(injectFrameCaptureGuest(bytes(page)))).toBe(expected);
+    expect((await streamed([page.slice(0, 30), page.slice(30)])).out).toBe(expected);
+    const httpEquiv = '<html><head><meta http-equiv="Content-Type" content="text/html; charset=windows-1251"><title>t</title>';
+    expect(text(injectFrameCaptureGuest(bytes(httpEquiv)))).toBe(httpEquiv.replace("windows-1251\">", `windows-1251">${G}`));
+    // Past the prescan window a meta tag decides nothing: the guest goes after <head>.
+    const late = `<html><head><title>${"x".repeat(1100)}</title><meta charset="utf-8">`;
+    expect(text(injectFrameCaptureGuest(bytes(late)))).toBe(late.replace("<head>", `<head>${G}`));
+  });
+
   it("is one script that removes itself and carries nothing but ASCII", () => {
     expect(G.startsWith("<script>")).toBe(true);
     expect(G.endsWith("</script>")).toBe(true);
@@ -145,6 +162,12 @@ describe("frameCaptureGuestTransform — the same, for a page that streams", () 
     expect((await streamed(["<html>", "<body>x", "y</body>"])).out).toBe(`<html>${G}<body>xy</body>`);
     expect((await streamed(["<p>a", "b</p>"])).out).toBe(`${G}<p>ab</p>`);
     expect((await streamed([])).out).toBe("");
+  });
+
+  it("finds <head> in a page sent one byte at a time", async () => {
+    const page = `<!doctype html><html><!-- ${"c".repeat(3000)} --><head><title>t</title></head><body>b</body></html>`;
+    const { out } = await streamed(page.split(""));
+    expect(out).toBe(page.replace("<head>", `<head>${G}`));
   });
 
   it("stops looking after 64 KiB", async () => {

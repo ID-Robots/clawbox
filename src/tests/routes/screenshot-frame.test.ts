@@ -96,6 +96,7 @@ describe("POST /setup-api/screenshots/frame", () => {
       "/apps/x/../../setup-api/kv",
       "/apps/x/%2e%2e/%2e%2e/setup-api/kv",
       "/setup-api/files?dir=/",
+      "/setup-api/files/Documents/page.html",
       "/login",
       "apps/x/",
       "",

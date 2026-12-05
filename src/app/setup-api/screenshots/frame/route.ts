@@ -15,7 +15,7 @@ import { ownOrigin, renderFramePage } from "@/lib/screenshot-frame-render";
  * renders that frame's page at the frame's size (src/lib/screenshot-frame-render.ts).
  *
  * `src` is a PATH the desktop itself frames — /apps/<id>/…, /app/<id>,
- * /setup-api/webapps?app=<id>…, /setup-api/files/<path> — and never a URL of
+ * /setup-api/webapps?app=<id>…, /setup-api/files/<path>.pdf — and never a URL of
  * its own choosing: anything else, another host included, is a 400 and
  * nothing is loaded. `width` and `height` are the frame's CSS pixels (at most
  * MAX_FRAME_SIDE), `dpr` its scale; the picture keeps the capture's pixel budget.
@@ -54,9 +54,10 @@ export async function POST(req: Request) {
   const w = side(width);
   const h = side(height);
   if (!w || !h) return refuse("Invalid frame size", "invalid_size", 400);
-  const scale = typeof dpr === "number" && Number.isFinite(dpr) && dpr > 0 ? Math.min(dpr, 4, Math.sqrt(MAX_FRAME_PIXELS / (w * h))) : 1;
+  const asked = typeof dpr === "number" && Number.isFinite(dpr) && dpr > 0 ? dpr : 1;
+  const scale = Math.min(asked, 4, Math.sqrt(MAX_FRAME_PIXELS / (w * h)));
 
-  const png = await renderFramePage({ path, width: w, height: h, dpr: scale });
+  const png = await renderFramePage({ path, width: w, height: h, dpr: scale }, req.signal);
   if (!png) return NextResponse.json({ available: false }, { status: 503, headers: NO_STORE });
   return new Response(new Uint8Array(png), { headers: { ...NO_STORE, "Content-Type": "image/png" } });
 }

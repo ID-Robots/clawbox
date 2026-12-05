@@ -471,15 +471,28 @@ function binaryText(bytes: Uint8Array): string {
 }
 
 /**
- * Where the guest goes in a page: straight after `<head>`, else after
- * `<html>`, else after the doctype (never before it — that would put the page
- * in quirks mode), else at the very start; the same order the legacy-storage
- * layer keeps. Null while a page still being read may yet show its `<head>`.
+ * How much of a page a browser reads for a `<meta charset>` before it decodes
+ * anything (the HTML spec's prescan): the guest never goes in front of one
+ * there, or a page whose server names no charset would lose it.
  */
-function insertionPoint(text: string, final: boolean): number | null {
-  const head = /<head(?=[\s>/])[^>]*>/i.exec(text);
-  if (head) return head.index + head[0].length;
-  if (!final && !/<body[\s>/]/i.test(text)) return null;
+const CHARSET_PRESCAN_BYTES = 1024;
+const HEAD_RE = /<head(?=[\s>/])[^>]*>/i;
+const BODY_RE = /<body[\s>/]/i;
+const CHARSET_META_RE = /<meta\s[^>]*charset[^>]*>/i;
+
+/**
+ * Where the guest goes in a page: straight after `<head>` — or after the
+ * page's `<meta charset>` when that comes first in the prescan window — else
+ * after `<html>`, else after the doctype (never before it — that would put the
+ * page in quirks mode), else at the very start; the order the legacy-storage
+ * layer keeps.
+ */
+function insertionPoint(text: string): number {
+  const head = HEAD_RE.exec(text);
+  const meta = CHARSET_META_RE.exec(text.slice(0, CHARSET_PRESCAN_BYTES));
+  const metaEnd = meta ? meta.index + meta[0].length : -1;
+  if (head) return Math.max(head.index + head[0].length, metaEnd);
+  if (metaEnd >= 0) return metaEnd;
   const root = /<html(?=[\s>/])[^>]*>/i.exec(text);
   if (root) return root.index + root[0].length;
   const doctype = /^\s*<!doctype[^>]*>/i.exec(text);
@@ -501,32 +514,33 @@ function spliced(bytes: Uint8Array, at: number): Uint8Array<ArrayBuffer> {
  */
 export function injectFrameCaptureGuest(page: Uint8Array): Uint8Array<ArrayBuffer> {
   if (page.length === 0) return new Uint8Array(0);
-  const head = page.subarray(0, HEAD_SEARCH_BYTES);
-  return spliced(page, insertionPoint(binaryText(head), true) ?? 0);
+  return spliced(page, insertionPoint(binaryText(page.subarray(0, HEAD_SEARCH_BYTES))));
 }
 
 /**
  * The same, for a page that streams: bytes are held only until the place for
- * the guest is known (its `<head>`, its `<body>`, 64 KiB or the end), then
- * everything flows through as it arrives — a page that streams its shell first
- * still shows it first.
+ * the guest is known — its `<head>` and the charset prescan window both read,
+ * its `<body>` begun, 64 KiB, or the end — then everything flows through as
+ * it arrives, so a page that streams its shell first still shows it first.
+ * Each chunk is looked at once, with the kilobyte before it (a tag split
+ * across chunks), so many tiny chunks cost no more than a few big ones.
  */
 export function frameCaptureGuestTransform(): TransformStream<Uint8Array<ArrayBuffer>, Uint8Array<ArrayBuffer>> {
   let held: Uint8Array[] = [];
-  let size = 0;
+  let text = "";
+  let head = false;
+  let body = false;
   let placed = false;
-  const release = (controller: TransformStreamDefaultController<Uint8Array<ArrayBuffer>>, final: boolean) => {
-    const bytes = new Uint8Array(size);
+  const place = (controller: TransformStreamDefaultController<Uint8Array<ArrayBuffer>>) => {
+    const bytes = new Uint8Array(text.length);
     let offset = 0;
     for (const chunk of held) {
       bytes.set(chunk, offset);
       offset += chunk.length;
     }
-    const at = insertionPoint(binaryText(bytes), final || size >= HEAD_SEARCH_BYTES);
-    if (at === null) return;
     held = [];
     placed = true;
-    controller.enqueue(spliced(bytes, at));
+    controller.enqueue(spliced(bytes, insertionPoint(text)));
   };
   return new TransformStream<Uint8Array<ArrayBuffer>, Uint8Array<ArrayBuffer>>({
     transform(chunk, controller) {
@@ -535,12 +549,16 @@ export function frameCaptureGuestTransform(): TransformStream<Uint8Array<ArrayBu
         return;
       }
       held.push(chunk);
-      size += chunk.length;
-      release(controller, false);
+      const from = Math.max(0, text.length - 1024);
+      text += binaryText(chunk);
+      const recent = text.slice(from);
+      head ||= HEAD_RE.test(recent);
+      body ||= BODY_RE.test(recent);
+      if ((head && text.length >= CHARSET_PRESCAN_BYTES) || body || text.length >= HEAD_SEARCH_BYTES) place(controller);
     },
     flush(controller) {
       // An empty answer stays empty: there is no page to draw.
-      if (!placed && size > 0) release(controller, true);
+      if (!placed && text.length > 0) place(controller);
     },
   });
 }

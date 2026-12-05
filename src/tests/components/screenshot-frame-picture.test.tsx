@@ -173,9 +173,11 @@ describe("askFrame — what the desktop accepts as the frame's answer", () => {
 
   it("refuses a picture that claims more pixels than any frame has, without decoding it", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-    guest((req) => answer(req.id, png(50_000, 50_000, "bomb")));
-    fetchMock.mockResolvedValue(routeAnswer(new Blob([]), "application/json", 503));
-    expect(await pastTimeout(framePicture(frame, SIZE, 1))).toBeNull();
+    for (const [w, h] of [[50_000, 50_000], [8_000, 8_000]]) {
+      guest((req) => answer(req.id, png(w, h, "bomb")));
+      fetchMock.mockResolvedValue(routeAnswer(new Blob([]), "application/json", 503));
+      expect(await pastTimeout(framePicture(frame, SIZE, 1)), `${w}x${h}`).toBeNull();
+    }
   });
 
   it("stops listening once answered", async () => {

@@ -19,6 +19,7 @@ import {
   FRAME_CAPTURE_RESULT,
   FRAME_PICTURE_URL,
   MAX_FRAME_PICTURE_BYTES,
+  MAX_FRAME_PIXELS,
   desktopFramePath,
   pngSize,
 } from "@/lib/screenshot/frame-capture";
@@ -56,6 +57,8 @@ async function pictureDataUrl(png: Blob): Promise<string | null> {
   if (png.size === 0 || png.size > MAX_FRAME_PICTURE_BYTES) return null;
   const size = pngSize(new Uint8Array(await png.slice(0, 24).arrayBuffer()));
   if (!size || size.width < 1 || size.height < 1 || size.width > MAX_IMAGE_SIDE || size.height > MAX_IMAGE_SIDE) return null;
+  // Both makers keep the capture's pixel budget (rounding aside): more is not a picture of one frame.
+  if (size.width * size.height > MAX_FRAME_PIXELS * 1.1) return null;
   return blobToDataUrl(png.type === "image/png" ? png : new Blob([png], { type: "image/png" }));
 }
 

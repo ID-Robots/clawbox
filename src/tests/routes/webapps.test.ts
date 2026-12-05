@@ -140,7 +140,9 @@ describe("/setup-api/webapps", () => {
       mockReadFile.mockResolvedValue(latin1 as never);
       const res = await GET(new NextRequest(new URL("http://localhost/setup-api/webapps?app=myapp")));
       const bytes = Buffer.from(await res.arrayBuffer());
-      expect(bytes.equals(Buffer.concat([latin1.subarray(0, 12), Buffer.from(FRAME_CAPTURE_GUEST_SNIPPET), latin1.subarray(12)]))).toBe(true);
+      // After its <meta charset>, which must stay inside the browser's 1 KiB prescan.
+      const at = latin1.indexOf("<meta charset=iso-8859-1>") + "<meta charset=iso-8859-1>".length;
+      expect(bytes.equals(Buffer.concat([latin1.subarray(0, at), Buffer.from(FRAME_CAPTURE_GUEST_SNIPPET), latin1.subarray(at)]))).toBe(true);
     });
 
     it("serves an asset under the same sandbox too", async () => {

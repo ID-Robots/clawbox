@@ -33,7 +33,8 @@ const APP_ID = "[A-Za-z0-9_-]{1,64}";
 const PROXIED_APP_RE = new RegExp(`^/apps/${APP_ID}(?:/|$)`);
 const STANDALONE_APP_RE = new RegExp(`^/app/${APP_ID}$`);
 const APP_ID_RE = new RegExp(`^${APP_ID}$`);
-const OWN_FILE_RE = /^\/setup-api\/files\/[^/]/;
+/** A PDF only: the viewer is the one file the desktop frames, and any other file opened top-level would be a page on the box's own origin. */
+const OWN_FILE_RE = /^\/setup-api\/files\/[^/].*\.pdf$/i;
 
 /**
  * The path and query of `src` when it is a page the desktop itself puts in a
@@ -43,7 +44,7 @@ const OWN_FILE_RE = /^\/setup-api\/files\/[^/]/;
  *   /apps/<id>/…                    a project's own server, proxied
  *   /app/<id>                       the standalone page of an app
  *   /setup-api/webapps?app=<id>…    a web app's own document
- *   /setup-api/files/<path>         one of the owner's files (the PDF viewer)
+ *   /setup-api/files/<path>.pdf     one of the owner's PDFs (the PDF viewer)
  *
  * The URL is parsed, so dot segments, backslashes and their encodings are
  * resolved BEFORE the shape is checked; another origin, credentials in the

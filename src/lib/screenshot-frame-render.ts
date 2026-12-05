@@ -198,10 +198,12 @@ let queue: Promise<unknown> = Promise.resolve();
 /**
  * The PNG of `req.path` as the frame would show it, or null: no desktop
  * browser, a path the desktop does not frame, a page that did not load or
- * landed elsewhere, or past FRAME_RENDER_TIMEOUT_MS. Never throws.
+ * landed elsewhere, past FRAME_RENDER_TIMEOUT_MS, or `signal` aborted
+ * before its turn came. Never throws.
  */
-export function renderFramePage(req: FrameRenderRequest): Promise<Buffer | null> {
-  const run = queue.then(() => renderNow(req));
+export function renderFramePage(req: FrameRenderRequest, signal?: AbortSignal): Promise<Buffer | null> {
+  // A desktop that gave up waiting (its own timeout, the tab gone) is not drawn for.
+  const run = queue.then(() => (signal?.aborted ? null : renderNow(req)));
   queue = run.catch(() => null);
   return run;
 }
