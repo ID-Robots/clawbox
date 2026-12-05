@@ -570,6 +570,35 @@ describe("OpenClaw: through the relay into gog", () => {
     expect(fs.existsSync(recordPath())).toBe(false);
   });
 
+  it("keeps the record when Google cannot be reached to revoke a connect it undoes, so Disconnect finishes it", async () => {
+    fs.writeFileSync(path.join(home, "gog-fail"), "auth import");
+    revokeAnswers(() => new Response("busy", { status: 503 }));
+    const res = await connect();
+    expect(res.status).toBe(502);
+    expect(await res.text()).toContain('data-result="undo_incomplete"');
+    expect(fs.existsSync(recordPath())).toBe(true);
+    expect(await (await GET(getReq())).json()).toMatchObject({ connected: true, email: "owner@example.com", pending: false });
+    stubGoogle();
+    const disconnect = await DISCONNECT(disconnectReq());
+    expect(disconnect.status).toBe(200);
+    expect(google.revoked).toEqual(["test-refresh-token"]);
+    expect(fs.existsSync(recordPath())).toBe(false);
+    expect(JSON.parse(fs.readFileSync(gogState(), "utf-8"))).toMatchObject({ backend: "auto", clients: [], accounts: [] });
+    expect(openclawConfig()).toEqual({ skills: { entries: { gog: { enabled: false } } } });
+  });
+
+  it("an undo step that fails answers undo_incomplete and keeps the record for Disconnect", async () => {
+    fs.writeFileSync(path.join(home, "gog-fail"), "auth");
+    const res = await connect();
+    expect(res.status).toBe(502);
+    expect(await res.text()).toContain('data-result="undo_incomplete"');
+    expect(google.revoked).toEqual(["test-refresh-token"]);
+    expect(fs.existsSync(recordPath())).toBe(true);
+    fs.rmSync(path.join(home, "gog-fail"));
+    expect((await DISCONNECT(disconnectReq())).status).toBe(200);
+    expect(fs.existsSync(recordPath())).toBe(false);
+  });
+
   it("leaves gog switched off when the owner turned it off while connected", async () => {
     fs.writeFileSync(openclawJson(), JSON.stringify({ skills: { entries: { gog: { enabled: true } } } }));
     expect((await connect()).status).toBe(200);
@@ -637,6 +666,48 @@ describe("callback refusals", () => {
     expect(google.revoked).toEqual(["test-refresh-token"]);
     expect(fs.existsSync(recordPath())).toBe(false);
     expect(gogCalls()).toEqual([]);
+  });
+
+  it("refuses, without an exchange, a state another callback claimed first", async () => {
+    const consent = await started();
+    const rename = vi.spyOn(fs.promises, "rename").mockImplementation(async (from, to) => {
+      // Another server on the same data/ took it a moment earlier.
+      if (String(from) === statePath()) fs.rmSync(statePath());
+      return fs.renameSync(from, to);
+    });
+    try {
+      const res = await CALLBACK(throughRelay(consent, { code: "4/test-code", scope: google.scope }));
+      expect(res.status).toBe(400);
+      expect(await res.text()).toContain('data-result="no_session"');
+    } finally {
+      rename.mockRestore();
+    }
+    expect(google.tokenBodies).toHaveLength(0);
+    expect(fs.existsSync(recordPath())).toBe(false);
+  });
+
+  it("refuses, without an exchange, a state it cannot claim", async () => {
+    const consent = await started();
+    const denied = (file: unknown) => String(file) === statePath();
+    const eacces = () => Object.assign(new Error("permission denied"), { code: "EACCES" });
+    const rename = vi.spyOn(fs.promises, "rename").mockImplementation(async (from, to) => {
+      if (denied(from)) throw eacces();
+      return fs.renameSync(from, to);
+    });
+    const unlink = vi.spyOn(fs.promises, "unlink").mockImplementation(async (file) => {
+      if (denied(file)) throw eacces();
+      return fs.unlinkSync(file);
+    });
+    try {
+      const res = await CALLBACK(throughRelay(consent, { code: "4/test-code", scope: google.scope }));
+      expect(res.status).toBe(500);
+      expect(await res.text()).toContain('data-result="claim_failed"');
+    } finally {
+      rename.mockRestore();
+      unlink.mockRestore();
+    }
+    expect(google.tokenBodies).toHaveLength(0);
+    expect(fs.existsSync(recordPath())).toBe(false);
   });
 
   it("revokes a grant that allowed none of the scopes", async () => {
@@ -765,7 +836,7 @@ withScript("Hermes: google-workspace's files, through the real register-mcp.sh",
   });
 
   it("undoes a connect Hermes did not take up, and says so", async () => {
-    h.restart.mockResolvedValue(false);
+    h.restart.mockResolvedValueOnce(false);
     const res = await connect();
     expect(res.status).toBe(502);
     expect(await res.text()).toContain('data-result="apply_failed"');
@@ -775,6 +846,20 @@ withScript("Hermes: google-workspace's files, through the real register-mcp.sh",
     expect(fs.existsSync(secretPath())).toBe(false);
     expect(disabledSkills()).toContain("google-workspace");
     expect(await (await GET(getReq())).json()).toMatchObject({ connected: false, pending: false });
+  });
+
+  it("keeps the record when Hermes did not take the undo of a connect up either, so Disconnect finishes it", async () => {
+    h.restart.mockResolvedValue(false);
+    const res = await connect();
+    expect(res.status).toBe(502);
+    expect(await res.text()).toContain('data-result="undo_incomplete"');
+    expect(fs.existsSync(recordPath())).toBe(true);
+    expect(fs.existsSync(tokenPath())).toBe(false);
+    h.restart.mockResolvedValue(null);
+    revokeAnswers(() => Response.json({ error: "invalid_token" }, { status: 400 }));
+    expect((await DISCONNECT(disconnectReq())).status).toBe(200);
+    expect(fs.existsSync(recordPath())).toBe(false);
+    expect(disabledSkills()).toContain("google-workspace");
   });
 
   it("keeps the record when Hermes did not take a disconnect up, so Disconnect again finishes it", async () => {

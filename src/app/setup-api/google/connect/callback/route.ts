@@ -39,7 +39,9 @@ export async function GET(req: Request) {
   const t = translations[localeOf(req)];
   const title = t[result.ok ? "settings.googleConnect.doneTitle" : "settings.googleConnect.failTitle"];
   const body = t[result.ok ? "settings.googleConnect.doneBody" : "settings.googleConnect.failBody"];
-  const detail = result.ok ? result.email : result.error;
+  const detail = result.ok
+    ? result.email
+    : result.code === "undo_incomplete" ? t["settings.googleConnect.undoIncomplete"] : result.error;
   const html = `<!doctype html>
 <html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${escapeHtml(title)}</title></head>

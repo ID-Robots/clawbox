@@ -3984,6 +3984,7 @@ const table: Record<string, string> = {
   "settings.googleConnect.scopeCalendarRead": "Se dina kalendrar",
   "settings.googleConnect.scopeDrive": "Drive-filer den skapar eller som du öppnar med den",
   "settings.googleConnect.title": "Google Kalender och Drive",
+  "settings.googleConnect.undoIncomplete": "Google godkände, men den här ClawBoxen kunde inte ångra det helt. Tryck på ”Koppla från” i Inställningar för att slutföra.",
   "settings.googleConnect.waiting": "Slutför inloggningen på Google-fliken. Kortet uppdateras av sig självt.",
   "settings.googleConnect.working": "Arbetar…",
   "settings.gpu": "GPU",

@@ -3984,6 +3984,7 @@ const table: Record<string, string> = {
   "settings.googleConnect.scopeCalendarRead": "Преглед на календарите",
   "settings.googleConnect.scopeDrive": "Файлове в Drive, които създаде или отвориш с него",
   "settings.googleConnect.title": "Google Календар и Drive",
+  "settings.googleConnect.undoIncomplete": "Google потвърди, но този ClawBox не успя да го отмени докрай. Натисни „Прекъсни връзката“ в Настройки, за да завършиш.",
   "settings.googleConnect.waiting": "Завърши влизането в раздела на Google. Картата се обновява сама.",
   "settings.googleConnect.working": "Работи…",
   "settings.gpu": "Видеокарта",

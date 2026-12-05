@@ -3984,6 +3984,7 @@ const table: Record<string, string> = {
   "settings.googleConnect.scopeCalendarRead": "カレンダーの表示",
   "settings.googleConnect.scopeDrive": "作成した、またはアシスタントで開いたドライブのファイル",
   "settings.googleConnect.title": "Google カレンダーとドライブ",
+  "settings.googleConnect.undoIncomplete": "Google では許可されましたが、この ClawBox で取り消しを完了できませんでした。設定で「接続を解除」を押して完了してください。",
   "settings.googleConnect.waiting": "Google のタブでログインを完了してください。このカードは自動で更新されます。",
   "settings.googleConnect.working": "処理中…",
   "settings.gpu": "GPU",

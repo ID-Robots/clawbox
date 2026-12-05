@@ -211,6 +211,27 @@ function sameSecret(a: string, b: string): boolean {
   return x.length === y.length && crypto.timingSafeEqual(x, y);
 }
 
+/**
+ * Take the pending sign-in `state` names, exactly once: the file is renamed to
+ * a one-off name, which only one caller can do — in this process or in another
+ * server on the same data/. "gone": already taken; "failed": it could not be
+ * taken; "replaced": what was taken is a newer start's, put back unless newer
+ * still.
+ */
+async function claimPending(state: string): Promise<"claimed" | "gone" | "failed" | "replaced"> {
+  const claimed = untraced(`${GOOGLE_CONNECT_STATE_PATH}.claimed.${crypto.randomBytes(6).toString("hex")}`);
+  try {
+    await fs.rename(GOOGLE_CONNECT_STATE_PATH, claimed);
+  } catch (err) {
+    return (err as NodeJS.ErrnoException)?.code === "ENOENT" ? "gone" : "failed";
+  }
+  const taken = await readJsonObject(claimed);
+  const ours = typeof taken?.state === "string" && sameSecret(taken.state, state);
+  if (!ours) await fs.link(claimed, GOOGLE_CONNECT_STATE_PATH).catch(() => {});
+  await fs.rm(claimed, { force: true }).catch(() => {});
+  return ours ? "claimed" : "replaced";
+}
+
 // One start, callback or disconnect at a time: each sees the pending sign-in
 // and the record as the one before it left them, so a state is claimed once, a
 // callback never removes a newer start's state, and a disconnect waits for a
@@ -727,7 +748,14 @@ async function finishSignIn(config: GoogleConnectOAuthConfig, query: URLSearchPa
     return fail(403, "state_mismatch", "This answer from Google belongs to a different sign-in. Start again from Settings.");
   }
   flow.finishing = true;
-  await clearPending();
+  const claim = await claimPending(pending.state);
+  if (claim === "gone") return fail(400, "no_session", "No Google sign-in is waiting on this ClawBox. Start again from Settings.");
+  if (claim === "replaced") {
+    return fail(403, "state_mismatch", "This answer from Google belongs to a different sign-in. Start again from Settings.");
+  }
+  if (claim === "failed") {
+    return fail(500, "claim_failed", "This sign-in could not be taken up on this ClawBox, so nothing was exchanged. Start again from Settings.");
+  }
   if (!isFresh(pending)) return fail(400, "expired", "The Google sign-in took too long and expired. Start again.");
   if (pending.clientId !== config.clientId) {
     return fail(409, "client_changed", "ClawBox's Google client changed after this sign-in started. Start again.");
@@ -829,18 +857,32 @@ async function finishSignIn(config: GoogleConnectOAuthConfig, query: URLSearchPa
     // the write; a connect Hermes did not take up is not reported as done.
     if (record.hermes && !(await applyHermesSkill())) throw new HermesNotAppliedError();
   } catch (err) {
-    await revokeAtGoogle(config.revokeEndpoint, refreshToken);
+    // The undo is done only when Google forgot the grant and every step below
+    // worked; otherwise the record stays, so the card shows the account and
+    // Disconnect (which retries the revoke and the cleanup) finishes it.
+    let undone = (await revokeAtGoogle(config.revokeEndpoint, refreshToken)) !== "unreachable";
+    if (!(err instanceof GogOwnAccountError)) {
+      console.error("[google-connect] storing the sign-in failed:", err instanceof Error ? err.message : err);
+      try {
+        if (record.openclaw) await disconnectGog(email, record.openclaw);
+        // Stopped inside gog: whatever of ClawBox's it stored goes; the config was not touched.
+        else if (gogPassword) await removeFromGog(email, gogPassword, gogProgress.keyringSet);
+        if (here.hermes) await removeHermesGrant(config.clientId, record.hermes?.clientSecretWritten === true);
+        if (err instanceof HermesNotAppliedError && !(await applyHermesSkill())) undone = false;
+      } catch (undoErr) {
+        console.error("[google-connect] undoing the sign-in failed:", undoErr instanceof Error ? undoErr.message : undoErr);
+        undone = false;
+      }
+    }
+    if (!undone) {
+      await writePrivateJson(GOOGLE_CONNECT_RECORD_PATH, record).catch(() => {});
+      return fail(502, "undo_incomplete", "Google said yes, but this ClawBox could not finish undoing it. Press Disconnect to finish.");
+    }
+    await unlinkIfPresent(GOOGLE_CONNECT_RECORD_PATH).catch(() => {});
     if (err instanceof GogOwnAccountError) {
       return fail(409, "own_account", "This Google account is already set up in gog with your own Google client, so ClawBox leaves it alone.");
     }
-    console.error("[google-connect] storing the sign-in failed:", err instanceof Error ? err.message : err);
-    if (record.openclaw) await disconnectGog(email, record.openclaw).catch(() => {});
-    // Stopped inside gog: whatever of ClawBox's it stored goes; the config was not touched.
-    else if (gogPassword) await removeFromGog(email, gogPassword, gogProgress.keyringSet).catch(() => {});
-    if (here.hermes) await removeHermesGrant(config.clientId, record.hermes?.clientSecretWritten === true).catch(() => {});
-    await unlinkIfPresent(GOOGLE_CONNECT_RECORD_PATH).catch(() => {});
     if (err instanceof HermesNotAppliedError) {
-      await applyHermesSkill();
       return fail(502, "apply_failed", "Google said yes, but Hermes could not take the sign-in up, so it was undone. Try again.");
     }
     return fail(500, "store_failed", "Google said yes, but the sign-in could not be stored on this ClawBox, so it was undone. Try again.");

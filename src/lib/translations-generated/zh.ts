@@ -3984,6 +3984,7 @@ const table: Record<string, string> = {
   "settings.googleConnect.scopeCalendarRead": "查看你的日历",
   "settings.googleConnect.scopeDrive": "它创建的或你用它打开的云端硬盘文件",
   "settings.googleConnect.title": "Google 日历和云端硬盘",
+  "settings.googleConnect.undoIncomplete": "Google 已同意，但这台 ClawBox 未能完全撤销。请在设置中点击“断开连接”以完成。",
   "settings.googleConnect.waiting": "请在 Google 标签页中完成登录。此卡片会自动更新。",
   "settings.googleConnect.working": "处理中…",
   "settings.gpu": "GPU",

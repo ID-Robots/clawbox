@@ -3984,6 +3984,7 @@ const table: Record<string, string> = {
   "settings.googleConnect.scopeCalendarRead": "Kalender ansehen",
   "settings.googleConnect.scopeDrive": "Drive-Dateien, die er erstellt oder du mit ihm öffnest",
   "settings.googleConnect.title": "Google Kalender & Drive",
+  "settings.googleConnect.undoIncomplete": "Google hat zugestimmt, aber diese ClawBox konnte es nicht vollständig rückgängig machen. Tippe in den Einstellungen auf „Trennen“, um es abzuschließen.",
   "settings.googleConnect.waiting": "Schließe die Anmeldung im Google-Tab ab. Diese Karte aktualisiert sich selbst.",
   "settings.googleConnect.working": "Wird ausgeführt…",
   "settings.gpu": "Grafikkarte",

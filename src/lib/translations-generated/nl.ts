@@ -3984,6 +3984,7 @@ const table: Record<string, string> = {
   "settings.googleConnect.scopeCalendarRead": "Je agenda's bekijken",
   "settings.googleConnect.scopeDrive": "Drive-bestanden die hij maakt of die je ermee opent",
   "settings.googleConnect.title": "Google Agenda en Drive",
+  "settings.googleConnect.undoIncomplete": "Google gaf toestemming, maar deze ClawBox kon het niet helemaal ongedaan maken. Druk in Instellingen op ‘Ontkoppelen’ om het af te ronden.",
   "settings.googleConnect.waiting": "Rond de aanmelding af in het Google-tabblad. Deze kaart werkt zichzelf bij.",
   "settings.googleConnect.working": "Bezig…",
   "settings.gpu": "GPU",
