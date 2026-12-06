@@ -124,7 +124,7 @@ describe("registration", () => {
       "planner_effort", "planner_model", "planner_provider",
       "pr_body_includes_task", "review_pass",
       "reviewer_effort", "reviewer_model", "reviewer_provider",
-      "team_dynamic",
+      "team_dynamic", "teams_at_once", "teams_per_project",
       "worker_effort", "worker_model", "worker_provider",
     ]);
     // Every parameter optional: an empty call parses (the handler then refuses it).
@@ -143,6 +143,7 @@ describe("registration", () => {
     const body = settingsBodyFrom({
       effort: "low", planner_provider: "anthropic", worker_model: "economy", reviewer_effort: "low",
       review_pass: true, auto_pr: true, auto_merge: true, pr_body_includes_task: "none", team_dynamic: true,
+      teams_at_once: 2, teams_per_project: "multi",
       max_parallel_runs: 1, history_retention: "everything", generate_media: false, git_author_name: "Box", git_author_email: "box@example.com",
     });
     expect(Object.keys(body).sort()).toEqual([...AGENT_SETTABLE_FIELDS].sort());

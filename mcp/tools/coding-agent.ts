@@ -117,6 +117,8 @@ import {
 import {
   AGENT_EFFORT_LEVELS,
   AGENT_HISTORY_RETENTION_MODES,
+  AGENT_MAX_TEAMS_AT_ONCE,
+  AGENT_TEAMS_PER_PROJECT_MODES,
   OWNER_SETTING_KIND,
   ROLE_RESET_WORDS,
   SETTINGS_PAGE_SENTENCE,
@@ -1066,6 +1068,12 @@ interface SettingsPayload {
   prBodyIncludesTask: string;
   prBodyTaskModes: string[];
   teamDynamic: boolean;
+  /** Absent from an older server. */
+  teamsAtOnce?: number;
+  minTeamsAtOnce?: number;
+  maxTeamsAtOnce?: number;
+  teamsPerProject?: string;
+  teamsPerProjectModes?: string[];
   maxParallelRuns: number;
   minMaxParallelRuns: number;
   maxMaxParallelRuns: number;
@@ -1146,6 +1154,8 @@ export function settingsBodyFrom(args: Record<string, unknown>): Record<string, 
     auto_merge: "autoMerge",
     pr_body_includes_task: "prBodyIncludesTask",
     team_dynamic: "teamDynamic",
+    teams_at_once: "teamsAtOnce",
+    teams_per_project: "teamsPerProject",
     max_parallel_runs: "maxParallelRuns",
     history_retention: "historyRetention",
     generate_media: "generateMedia",
@@ -1181,6 +1191,11 @@ export function describeSettings(s: SettingsPayload): string {
   lines.push(
     `- review_pass: ${onOff(s.reviewPass)} · auto_pr: ${onOff(s.autoPr)} · auto_merge: ${onOff(s.autoMerge)} · pr_body_includes_task: ${s.prBodyIncludesTask} (${(s.prBodyTaskModes ?? []).join(", ")})`,
   );
+  if (typeof s.teamsAtOnce === "number") {
+    lines.push(
+      `- teams_at_once: ${s.teamsAtOnce} (${s.minTeamsAtOnce}–${s.maxTeamsAtOnce}; the others queue, and all their runs together stay within max_parallel_runs) · teams_per_project: ${s.teamsPerProject} (${(s.teamsPerProjectModes ?? []).join(", ")}; multi gives each extra team in a project a copy of its own)`,
+    );
+  }
   lines.push(
     `- team_dynamic: ${onOff(s.teamDynamic)} · max_parallel_runs: ${s.maxParallelRuns} (${s.minMaxParallelRuns}–${s.maxMaxParallelRuns} on this box) · history_retention: ${s.historyRetention} (${(s.historyRetentionModes ?? []).join(", ")}) · generate_media: ${onOff(s.generateMedia)}`,
   );
@@ -1954,7 +1969,7 @@ export function registerCodingAgentTools(reg: Registrar, ctx: Pick<McpContext, "
   // prompt-injected agent can grant itself what the owner did not.
   reg.tool(
     "coding_settings_get",
-    "Read the owner's coding-team settings — effort, each role's provider, model and effort, the review pass, pull requests and merging, runs at once, history, media, the commit identity — with the valid choices beside each. Call it before coding_settings_set, or when the user asks how their coding agent is set up.",
+    "Read the owner's coding-team settings — effort, each role's provider, model and effort, the review pass, pull requests and merging, runs at once, teams at once and per project, history, media, the commit identity — with the valid choices beside each. Call it before coding_settings_set, or when the user asks how their coding agent is set up.",
     {},
     { editions: ["openclaw", "hermes"], readOnly: true, maxChars: LIST_MAX_CHARS },
     async () => {
@@ -1965,7 +1980,7 @@ export function registerCodingAgentTools(reg: Registrar, ctx: Pick<McpContext, "
 
   reg.tool(
     "coding_settings_set",
-    "Change the owner's coding-team settings: effort, a role's provider/model/effort (planner_*, worker_*, reviewer_*), review pass, auto PR and merge, PR body, dynamic team, runs at once, history, media, commit identity. Only the fields given change. They are the owner's preferences: confirm before changing effort, a model or runs at once unless the user just asked for exactly that.",
+    "Change the owner's coding-team settings: effort, a role's provider/model/effort (planner_*, worker_*, reviewer_*), review pass, auto PR and merge, PR body, dynamic team, runs at once, team limits, history, media, commit identity. Only the fields given change. They are the owner's preferences: confirm before changing effort, a model or runs at once unless the user just asked for exactly that.",
     {
       effort: zEnumOf(AGENT_EFFORT_LEVELS, "How hard every run thinks. Costs more at each step up.").optional(),
       ...roleHalfParams("planner", "the planner (and the team's lead)", providers),
@@ -1976,6 +1991,8 @@ export function registerCodingAgentTools(reg: Registrar, ctx: Pick<McpContext, "
       auto_merge: z.boolean().optional().describe("May the box squash-merge a pull request its own review loop cleared? Never into main."),
       pr_body_includes_task: zEnumOf(PR_BODY_TASK_MODES, "How much of the task a pull request carries: a summary, all of it (redacted), or none.").optional(),
       team_dynamic: z.boolean().optional().describe("May a team's lead add or retire tasks while the team runs?"),
+      teams_at_once: z.number().int().min(1).max(AGENT_MAX_TEAMS_AT_ONCE).optional().describe("How many coding teams may work at once; the others queue. Applies to the next team that starts."),
+      teams_per_project: zEnumOf(AGENT_TEAMS_PER_PROJECT_MODES, "single: one working team per project, another waits; multi: several, each extra one in a copy of its own.").optional(),
       max_parallel_runs: z.number().int().min(1).max(MAX_PARALLEL_RUNS_CEILING).optional().describe("How many coding runs may go at once; coding_settings_get says this box's range."),
       history_retention: zEnumOf(AGENT_HISTORY_RETENTION_MODES, "What the box keeps of finished runs; \"everything\" also keeps Claude Code's transcripts.").optional(),
       generate_media: z.boolean().optional().describe("May a run have the box draw pictures and speak clips into its project?"),

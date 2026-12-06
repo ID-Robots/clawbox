@@ -58,6 +58,11 @@ import {
   setReviewPass,
   setRoleModels,
   setTeamDynamic,
+  setTeamsAtOnce,
+  setTeamsPerProject,
+  MAX_TEAMS_AT_ONCE,
+  MIN_TEAMS_AT_ONCE,
+  TEAMS_PER_PROJECT_MODES,
   type CodingAgentStatus,
   type HistoryRetentionChange,
 } from "./coding-agent";
@@ -112,6 +117,11 @@ export interface CodingSettingsView {
   prBodyIncludesTask: CodingAgentStatus["prBodyIncludesTask"];
   prBodyTaskModes: readonly string[];
   teamDynamic: boolean;
+  teamsAtOnce: number;
+  minTeamsAtOnce: number;
+  maxTeamsAtOnce: number;
+  teamsPerProject: CodingAgentStatus["teamsPerProject"];
+  teamsPerProjectModes: readonly string[];
   maxParallelRuns: number;
   minMaxParallelRuns: number;
   maxMaxParallelRuns: number;
@@ -145,6 +155,11 @@ export function settingsViewFrom(status: CodingAgentStatus): CodingSettingsView 
     prBodyIncludesTask: status.prBodyIncludesTask,
     prBodyTaskModes: PR_BODY_TASK_MODES,
     teamDynamic: status.teamDynamic,
+    teamsAtOnce: status.teamsAtOnce,
+    minTeamsAtOnce: status.minTeamsAtOnce,
+    maxTeamsAtOnce: status.maxTeamsAtOnce,
+    teamsPerProject: status.teamsPerProject,
+    teamsPerProjectModes: TEAMS_PER_PROJECT_MODES,
     maxParallelRuns: status.maxParallelRuns,
     minMaxParallelRuns: status.minMaxParallelRuns,
     maxMaxParallelRuns: status.maxMaxParallelRuns,
@@ -222,6 +237,15 @@ export async function checkCodingSettingsPatch(body: unknown, connectedProviders
     if (typeof runs !== "number" || !Number.isInteger(runs) || runs < MIN_MAX_PARALLEL_RUNS || runs > hostMaxParallelRuns()) {
       return refuse(`The number of runs at once must be a whole number between ${MIN_MAX_PARALLEL_RUNS} and ${hostMaxParallelRuns()}.`);
     }
+  }
+  if ("teamsAtOnce" in patch) {
+    const teams = patch.teamsAtOnce;
+    if (typeof teams !== "number" || !Number.isInteger(teams) || teams < MIN_TEAMS_AT_ONCE || teams > MAX_TEAMS_AT_ONCE) {
+      return refuse(`The number of teams at once must be a whole number between ${MIN_TEAMS_AT_ONCE} and ${MAX_TEAMS_AT_ONCE}.`);
+    }
+  }
+  if ("teamsPerProject" in patch && !(TEAMS_PER_PROJECT_MODES as readonly unknown[]).includes(patch.teamsPerProject)) {
+    return refuse(`Teams per project must be one of: ${TEAMS_PER_PROJECT_MODES.join(", ")}.`);
   }
   if ("historyRetention" in patch && !(HISTORY_RETENTION_MODES as readonly unknown[]).includes(patch.historyRetention)) {
     return refuse(`The run history setting must be one of: ${HISTORY_RETENTION_MODES.join(", ")}.`);
@@ -362,6 +386,17 @@ export async function applyCodingSettingsPatch(patch: CodingSettingsPatch, actor
     const saved = await setTeamDynamic(patch.teamDynamic);
     console.error(`[coding-agent] the coding team's lead switched ${saved ? "on" : "off"} ${by}`);
     changed.push("teamDynamic");
+  }
+  if ("teamsAtOnce" in patch) {
+    await setTeamsAtOnce(patch.teamsAtOnce);
+    // The number is not in the line, for the reason the runs at once give.
+    console.error(`[coding-agent] the number of coding teams at once was changed ${by}`);
+    changed.push("teamsAtOnce");
+  }
+  if ("teamsPerProject" in patch) {
+    const saved = await setTeamsPerProject(patch.teamsPerProject);
+    console.error(`[coding-agent] coding teams per project set to ${logSafe(saved)} ${by}`);
+    changed.push("teamsPerProject");
   }
 
   return { changed, transcripts, settings: await readCodingSettings() };

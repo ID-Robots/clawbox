@@ -81,6 +81,8 @@ import {
   getPrBodyIncludesTask,
   getRun,
   getTeamDynamic,
+  getTeamsAtOnce,
+  getTeamsPerProject,
   harnessStateDir,
   isCodingAgentEnabled,
   listRuns,
@@ -107,6 +109,7 @@ import {
   type CodingRunSource,
   type RunTeam,
   type TeamRoleModelMap,
+  type TeamsPerProjectMode,
 } from "@/lib/coding-agent";
 import { announceCodingTeam } from "@/lib/coding-agent-notify";
 import { effortRefusal, isOfferedEffort } from "@/lib/coding-effort";
@@ -129,7 +132,8 @@ import {
   type TeamRole,
 } from "@/lib/coding-team-messages";
 import { buildCommitMessage } from "@/lib/coding-git";
-import { addWorkerWorktree, adoptOwnBranchWork, changedFiles, committableFiles, ensureTeamBranch, gitIn, harvestWorktree, isGeneratedArtifact, mergeWorkerBranch, removeWorktree, workerBranchName, WORKTREES_DIR } from "@/lib/coding-team-worktree";
+import { addWorkerWorktree, adoptOwnBranchWork, changedFiles, committableFiles, ensureTeamBranch, gitIn, harvestWorktree, isGeneratedArtifact, mergeWorkerBranch, removeWorktree, teamBranchName, workerBranchName, WORKTREES_DIR } from "@/lib/coding-team-worktree";
+import { linkSharedNodeModules } from "@/lib/coding-run-worktree";
 import { hintInFolder, toFolderPaths } from "@/lib/coding-worktree-paths";
 import { isInside } from "@/lib/file-guard";
 import { healWorktreePaths } from "@/lib/coding-worktree-heal";
@@ -332,9 +336,11 @@ const live = teamStore.live;
 const sweeping = teamStore.sweeping;
 
 /**
- * Teams that may wait at once behind the one working. One team works at a
- * time — the box has one shell budget — and a queue is a promise to start
- * each of them unattended, in order; beyond this the caller is told to wait.
+ * Teams that may wait at once behind the ones working. As many teams work at
+ * a time as the owner's teams-at-once setting allows (one by default, one on
+ * battery), one per project unless teams per project is `multi` — and a queue
+ * is a promise to start each of them unattended, in order; beyond this the
+ * caller is told to wait.
  */
 export const MAX_QUEUED_TEAMS = 5;
 /** How soon a queued team is looked at again when its turn came while the coding agent was switched off. */
@@ -352,20 +358,83 @@ const worker = (id: string): Actor => ({ kind: "worker", id });
 // ─── Public API ──────────────────────────────────────────────────────────────
 
 export function activeTeamId(): string | null {
-  for (const [id, team] of live) if (!isSettledStatus(team.board.status)) return id;
+  return workingTeamIds()[0] ?? null;
+}
+
+/** Every team at work on this box: driven by this process, or claimed by the boot pass. */
+function workingTeamIds(): string[] {
+  const ids: string[] = [];
+  for (const [id, team] of live) if (!isSettledStatus(team.board.status)) ids.push(id);
   // A board the boot sweep is closing holds the box too: its workers may
   // still be running in their scopes (`closeOrphanedTeams`).
-  for (const id of sweeping.keys()) return id;
-  return null;
+  for (const id of sweeping.keys()) if (!ids.includes(id)) ids.push(id);
+  return ids;
 }
 
 /**
- * Start a team on a goal — or QUEUE it, while another team is working (one
- * team at a time: the box has one shell budget) or others already wait: the
- * board is saved `queued` and started by the box itself, in the order asked,
- * when the teams ahead of it settle (`startNextQueuedTeam`), across a restart
- * too. Refuses while the switch is off, for a folder a run could not be
- * pointed at, and past MAX_QUEUED_TEAMS waiting.
+ * The checkout a team's work shares: a code project's own folder, else the
+ * root of the git repository its folder is in — the main checkout of a copy
+ * (`copyOf`) — else the folder. Two teams in one repository's sub-folders
+ * share it: the team branch is checked out in the whole checkout.
+ */
+function projectKey(b: Pick<TeamBoard, "projectId" | "directory" | "copyOf">): string {
+  const dir = path.resolve(b.copyOf ?? b.directory);
+  return b.projectId ? dir : gitCommonRoot(dir) ?? dir;
+}
+
+/**
+ * Whether a team may have a copy of its own (`copyOf`): its folder is the
+ * root of a git repository's main checkout — the folders a run is given a
+ * worktree of. A code project sits in ClawBox's own checkout, and a plain
+ * folder, a sub-folder of a repository or a multi-folder project has no
+ * worktree to give.
+ */
+function canHaveCopy(b: Pick<TeamBoard, "projectId" | "directory">): boolean {
+  if (b.projectId) return false;
+  const dir = path.resolve(b.directory);
+  try {
+    return gitCommonRoot(dir) === dir && fs.statSync(path.join(dir, ".git")).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * May `b` start now, given the teams at work, the owner's teams at once
+ * (`limit`, read by the caller) and teams per project? `wait` is why not, as
+ * its queued line says it — the team in its project first, since it waits for
+ * that one whatever else settles; `copy` says it starts in a copy of its own:
+ * another team works in its project folder itself and teams per project is
+ * `multi`. Two teams never write to the same folder or branch, so a team whose
+ * folder cannot have a copy waits for that team in `multi` too.
+ */
+function teamTurn(b: Pick<TeamBoard, "projectId" | "directory">, limit: number, perProject: TeamsPerProjectMode): { wait: string } | { copy: boolean } {
+  const ids = workingTeamIds();
+  const key = projectKey(b);
+  const inProject = ids
+    .map((id) => live.get(id)?.board ?? loadBoard(id))
+    .filter((w): w is TeamBoard => !!w && (isInside(projectKey(w), key) || isInside(key, projectKey(w))));
+  const inFolder = inProject.filter((w) => !w.copyOf);
+  const holder = perProject === "multi" ? (canHaveCopy(b) ? undefined : inFolder[0]) : inProject[0];
+  if (holder) return { wait: `Waiting for team ${holder.id} to finish` };
+  if (ids.length >= limit) return { wait: ids.length === 1 ? `Waiting for team ${ids[0]} to finish` : `Waiting for one of teams ${ids.join(", ")} to finish` };
+  return { copy: inFolder.length > 0 };
+}
+
+/** The owner's teams at once as it stands now: one while the box is on battery, as a team's workers are. */
+async function teamsAtOnceNow(): Promise<number> {
+  return (await onBatteryPower()) ? 1 : getTeamsAtOnce();
+}
+
+/**
+ * Start a team on a goal — or QUEUE it, while the owner's teams at once are
+ * all working, a team works in its project (teams per project `single`, or a
+ * folder that cannot have a copy of its own), or others that may start wait
+ * ahead of it: the board is saved `queued` and started by the box itself, the
+ * oldest that may start first, when the teams ahead of it settle
+ * (`startNextQueuedTeam`), across a restart too. Refuses while the switch is
+ * off, for a folder a run could not be pointed at, and past MAX_QUEUED_TEAMS
+ * waiting.
  */
 export async function startTeam(input: StartTeamInput): Promise<TeamView> {
   if (!(await isCodingAgentEnabled())) {
@@ -394,23 +463,30 @@ export async function startTeam(input: StartTeamInput): Promise<TeamView> {
   // flips it while this team works changes the next team, not this one. A
   // queued team reads it again when its turn comes.
   const dynamic = await getTeamDynamic();
+  // The owner's two team settings as they stand NOW, like the lead's switch.
+  const limit = await teamsAtOnceNow();
+  const perProject = await getTeamsPerProject();
   // Read after the last await, with the board made in the same synchronous
   // step: two asks arriving together cannot both find the box free.
-  const busy = activeTeamId();
   const waiting = queuedBoards();
-  if ((busy || waiting.length) && waiting.length >= MAX_QUEUED_TEAMS) {
+  const turn = waiting.some((q) => "copy" in teamTurn(q, limit, perProject))
+    ? { wait: `Waiting behind ${waiting.length} queued team(s)` }
+    : teamTurn({ projectId, directory }, limit, perProject);
+  if ("wait" in turn && waiting.length >= MAX_QUEUED_TEAMS) {
     throw new CodingAgentError("busy", `There are already ${MAX_QUEUED_TEAMS} coding teams waiting on this ClawBox. Wait for the queue to move, or ask the owner to cancel one.`);
   }
 
   // The owner's team is created in the owner's name; the assistant's by the
   // system on its behalf — the audit says which, and the routes gate on it.
   const board = createBoard({ goal, projectId, directory, source: input.source, originSessionKey: input.originSessionKey, dynamic, effort }, input.source === "owner" ? OWNER : SYSTEM);
-  if (busy || waiting.length) {
-    setTeamStatus(board, SYSTEM, "queued", busy ? `Waiting for team ${busy} to finish` : `Waiting behind ${waiting.length} queued team(s)`);
+  if ("wait" in turn) {
+    setTeamStatus(board, SYSTEM, "queued", turn.wait);
     saveBoard(board);
     if (releasesHold) releaseOwnerStopHold({ directory, text: goal });
     return snapshot(board);
   }
+  // Its own copy is made before its planner reads anything (`runTeam`).
+  if (turn.copy) board.copyOf = directory;
   saveBoard(board);
   if (releasesHold) releaseOwnerStopHold({ directory, text: goal });
   launchTeam(board);
@@ -436,7 +512,7 @@ export interface OwnerStopWork {
  * or case, or one of its own runs resumed.
  */
 function isTeamsWork(board: TeamBoard, work: OwnerStopWork): boolean {
-  return isInside(work.directory, board.directory)
+  return isInside(work.directory, board.copyOf ?? board.directory)
     || sameWork(board.goal, work.text)
     || (!!work.runId && board.runs.some((ref) => ref.id === work.runId));
 }
@@ -642,7 +718,9 @@ async function postTeamFinishedToOwnerAgent(board: TeamBoard): Promise<void> {
 function teamMergeLine(board: TeamBoard): string {
   const branch = board.unlanded?.branch ?? (board.pr?.phase === "merged" ? null : board.branch);
   if (!branch) return "";
-  const where = board.unlanded ? ` The work is on branch ${branch}, not in the project folder.` : "";
+  const where = board.unlanded
+    ? ` The work is on branch ${branch}, not in the project folder.`
+    : board.copyOf ? ` The work is on branch ${branch}, in the team's own copy of the project, not in the project folder.` : "";
   return `${where} Whether to merge ${branch} is the owner's decision: tell them, and do not merge it, delete or move files, or clean up their project folder yourself unless they ask you to.`;
 }
 
@@ -652,13 +730,19 @@ function queuedBoards(): TeamBoard[] {
 }
 
 /**
- * Start the oldest QUEUED team, when no team is working — after a team
- * settles, and at boot (src/instrumentation.ts), since the queue is on disk.
- * With the coding agent switched off it keeps its place and is looked at
- * again in a minute. Answers the team it started, or null.
+ * Start the oldest QUEUED team that may start (`teamTurn`) — and the next,
+ * while the owner's teams at once leave room: a team that waits for the team
+ * in its project holds nobody else up. After a team settles, at boot
+ * (src/instrumentation.ts), since the queue is on disk, and after either team
+ * setting moved. With the coding agent switched off the queue keeps its place
+ * and is looked at again in a minute. Answers the first team it started, or
+ * null.
  */
 export async function startNextQueuedTeam(): Promise<TeamView | null> {
-  if (activeTeamId() || !queuedBoards().length) return null;
+  if (!queuedBoards().length) return null;
+  const limit = await teamsAtOnceNow();
+  const perProject = await getTeamsPerProject();
+  if (!queuedBoards().some((q) => "copy" in teamTurn(q, limit, perProject))) return null;
   if (!(await isCodingAgentEnabled())) {
     if (!teamStore.queueRetry) {
       teamStore.queueRetry = setTimeout(() => {
@@ -671,15 +755,26 @@ export async function startNextQueuedTeam(): Promise<TeamView | null> {
   }
   const dynamic = await getTeamDynamic();
   // Looked at again after the awaits, and launched in the same synchronous
-  // step: two settles racing here must not start two teams.
-  if (activeTeamId()) return null;
-  const next = queuedBoards()[0];
-  if (!next) return null;
-  next.dynamic = dynamic;
-  setTeamStatus(next, SYSTEM, "planning", "Its turn in the queue came");
-  saveBoard(next);
-  launchTeam(next);
-  return snapshot(next);
+  // step: two settles racing here must not start two teams for one turn. A
+  // launched team is live at once, so the next look counts it.
+  let first: TeamView | null = null;
+  for (;;) {
+    let next: { board: TeamBoard; copy: boolean } | null = null;
+    for (const q of queuedBoards()) {
+      const turn = teamTurn(q, limit, perProject);
+      if ("copy" in turn) {
+        next = { board: q, copy: turn.copy };
+        break;
+      }
+    }
+    if (!next) return first;
+    next.board.dynamic = dynamic;
+    if (next.copy) next.board.copyOf = next.board.directory;
+    setTeamStatus(next.board, SYSTEM, "planning", "Its turn in the queue came");
+    saveBoard(next.board);
+    launchTeam(next.board);
+    first ??= snapshot(next.board);
+  }
 }
 
 /**
@@ -787,7 +882,7 @@ export function _setSweepWaitForTests(ms: number): void {
  * Close every team the web server restarted under — at boot, after
  * `reconcileAfterRestart` has said which runs survived in their scopes and
  * before the queue pump (src/instrumentation.ts), one board at a time: the
- * one-team rule holds through it, since a worker of such a board may still be
+ * board counts as a team at work through it, since a worker of it may still be
  * running. Four of twenty-four boards failed on a restart while their workers
  * went on in their scopes (one for 53 minutes after its team "failed"), and
  * their worktrees were stranded with the work in them. Each board, in turn
@@ -858,16 +953,18 @@ export function claimOrphanedTeams(): string[] {
 }
 
 /**
- * Pick back up the team the web server restarted under — at boot, after
+ * Pick back up the teams the web server restarted under — at boot, after
  * `reconcileAfterRestart` has reattached the member runs that survived in
- * their scopes, and before the queue pump. The oldest board goes on where it
- * was (`continueTeam`): its planner, its single run, or its workers and
- * reviewers taken back, and the rest of its plan worked as if nothing had
+ * their scopes, and before the queue pump. Each board goes on where it was
+ * (`continueTeam`), oldest first: its planner, its single run, or its workers
+ * and reviewers taken back, and the rest of its plan worked as if nothing had
  * happened. A team used to be failed here ("The web server restarted while the
  * team was working") while its workers finished in their scopes and nothing
- * took their work back. Only one team works at a time, so any other board —
- * and one the owner stopped while it was claimed — is closed the old way
- * (`closeOrphanedTeams`). Answers how many boards it took on.
+ * took their work back. A restart is not a start: every team that was working
+ * goes on, whatever the owner's teams at once now say (they apply to the next
+ * start). A board the owner stopped while it was claimed — and one in the
+ * same folder itself as a board already taken on, which no box starts — is
+ * closed the old way (`closeOrphanedTeams`). Answers how many boards it took on.
  */
 export async function resumeOrphanedTeams(): Promise<number> {
   const orphans = orphanBoards();
@@ -876,7 +973,8 @@ export async function resumeOrphanedTeams(): Promise<number> {
   let resumed = 0;
   try {
     for (const board of orphans) {
-      if (resumed > 0 || sweeping.get(board.id)?.stopRequested) {
+      const clash = !board.copyOf && orphans.some((o) => o !== board && live.has(o.id) && !o.copyOf && (isInside(projectKey(o), projectKey(board)) || isInside(projectKey(board), projectKey(o))));
+      if (clash || sweeping.get(board.id)?.stopRequested) {
         toClose.push(board.id);
         continue;
       }
@@ -1477,6 +1575,28 @@ type TeamResume = { phase: "plan"; plannerRunId: string | null } | { phase: "wor
 
 async function runTeam(team: LiveTeam, source: CodingRunSource, resume: TeamResume | null = null): Promise<void> {
   const { board, bus } = team;
+  // A team that started beside another in its project folder (`copyOf`,
+  // teams per project `multi`) gets a copy of the project of its own before
+  // its planner reads anything: a git worktree on its own team branch, forked
+  // from the project's base like any team branch. From here on `directory` is
+  // the copy, so no run, merge or pull request of this team touches the folder
+  // or the branch of the team working there.
+  if (board.copyOf && board.directory === board.copyOf) {
+    const copy = path.join(board.copyOf, WORKTREES_DIR, board.id);
+    const made = await ensureTeamBranch(board.copyOf, board.id, recordedTeamBase, copy);
+    if (team.stopRequested) return;
+    if (!made.ok) {
+      setTeamStatus(board, SYSTEM, "failed", `Another team works in this project folder, and a copy of its own could not be made: ${firstLine(made.detail, 300)}`);
+      saveBoard(board);
+      return;
+    }
+    // Its suite and its workers' builds read the project's dependencies, as a run's copy does.
+    linkSharedNodeModules(board.copyOf, copy);
+    board.directory = copy;
+    board.base = made.base;
+    bus.send(SYSTEM, { type: "note", text: `Another team works in ${board.copyOf}, so this team works in a copy of its own on branch ${made.branch}: ${copy}.` });
+    saveBoard(board);
+  }
   // The box's real width — how many of the team's runs may go at once — is
   // told to the planner and written on the shape line: a plan for three on a
   // box that runs two only waited for a seat, in silence.
@@ -1512,6 +1632,16 @@ async function runTeam(team: LiveTeam, source: CodingRunSource, resume: TeamResu
       const why = catchAll && leftOut
         ? `${taskList(catchAll)} ${catchAll.length === 1 ? "names" : "name"} every file the other tasks own, and ${leftOut.runsLast ? `the others still overlap ${leftOut.overlapWithout ?? 0}% without ${catchAll.length === 1 ? "it" : "them"}` : `${catchAll.length === 1 ? "it does" : "they do"} not wait for all of them, so ${catchAll.length === 1 ? "it is" : "they are"} no integration step`}`
         : null;
+      // One ordinary run gets a copy of the project of its own, as every run
+      // does: the team's copy and its unused branch go, and the run starts
+      // from the project folder like any single run.
+      if (board.copyOf) {
+        await removeWorktree(board.copyOf, board.directory, { dropBranch: teamBranchName(board.id) });
+        board.directory = board.copyOf;
+        board.base = null;
+        delete board.copyOf;
+        saveBoard(board);
+      }
       await runAsSingleRun(team, board.tasks, source, advice?.reason === "overlap" ? { share: advice.overlap, why } : null);
       return;
     }
@@ -1519,8 +1649,10 @@ async function runTeam(team: LiveTeam, source: CodingRunSource, resume: TeamResu
     // The team's own branch in a folder project: workers get worktrees off it
     // and their branches merge back into it. A code project sits inside the
     // ClawBox checkout under rules of its own, so its workers work in place,
-    // one at a time, as v0 did.
-    if (!board.projectId) {
+    // one at a time, as v0 did. A team in a copy of its own is on its branch
+    // already: the copy was made on it.
+    if (!board.projectId && board.copyOf) board.branch = teamBranchName(board.id);
+    else if (!board.projectId) {
       const branched = await ensureTeamBranch(board.directory, board.id, recordedTeamBase);
       if (!branched.ok) {
         setTeamStatus(board, SYSTEM, "failed", branched.detail);

@@ -873,7 +873,7 @@ unnoticed is how a device ends up in a posture nobody chose.
 | `coding_secret_list` | Names — never values — of the owner's stored secrets and whether runs get them. |
 | `coding_project_import` | Bring an EXISTING project into the owner's project folder, only when the user asks: clone one of their GitHub repositories (`github_repo`, owner/name) or copy a folder on the box (`directory`, under the owner's home; `node_modules` left behind). Nothing is merged or overwritten; the reply ends `project_id: <id>`. The route's refusals come back typed — `exists`, `no_gh`/`not_connected` (connect GitHub in Settings), `refused` (outside the home, a credential store, the checkout), `too_big`/`no_space`. This replaced the app's Import panel on 2026-10-30; the app carries no inputs. |
 | `coding_project_create` · `coding_project_folder_add` · `coding_project_folder_remove` · `coding_project_folders` | MULTI-FOLDER projects (TASK-2757): one project name for several git repositories of the owner's project folder, kept in `coding_agent_project_folders` (`src/lib/project-folders.ts`) through `GET`/`POST /setup-api/coding-agent/project-folders` (owner cookie or the MCP bearer). `coding_agent_run` with that name as `project_id` gives the run a worktree of EACH repository side by side and, with auto-PR on, one pull request per repository that changed, each naming the others. Create, add or remove only when the user asks. |
-| `coding_settings_get` | The owner's coding-TEAM settings in one readable block, each with its valid choices beside it: effort (`effortLevels`), every role's stored provider/model/effort and what it resolves to right now (`roleModelMap`, with NOT READY and why), the review pass, auto PR and merge, the PR body mode, the dynamic team, runs at once and this box's range, history retention, media, the commit identity — and the connected providers with the models a role may be pinned to on each. Call it before `coding_settings_set`. |
+| `coding_settings_get` | The owner's coding-TEAM settings in one readable block, each with its valid choices beside it: effort (`effortLevels`), every role's stored provider/model/effort and what it resolves to right now (`roleModelMap`, with NOT READY and why), the review pass, auto PR and merge, the PR body mode, the dynamic team, runs at once and this box's range, teams at once (1–4) and teams per project (`single`/`multi`), history retention, media, the commit identity — and the connected providers with the models a role may be pinned to on each. Call it before `coding_settings_set`. |
 | `coding_settings_set` | Change any subset of those settings — one optional parameter per field; a role's halves as `planner_provider` / `planner_model` / `planner_effort`, `worker_*`, `reviewer_*`, where `auto` or `default` puts a half back to the role's default. Posts only the fields given to `POST /setup-api/coding-agent/settings` and answers what changed plus the final values. The description tells the assistant these are the owner's preferences and to CONFIRM before changing cost-bearing ones (effort, a model, runs at once) unless the user just asked for exactly that. A refused value comes back as BAD_ARGUMENT in the route's own sentence; a field the owner keeps (below) as CONFLICT naming the Settings page. |
 
 `app_publish` sits behind the same switch: it publishes one of the owner's
@@ -988,8 +988,8 @@ process's bearer for the AGENT-SETTABLE set alone
 `src/lib/coding-settings-shape.ts` so this server names the same fields):
 effort, each role's provider, model and effort (a role may be pinned only to
 a provider the owner CONNECTED), the review pass, auto PR and merge, the PR
-body mode, the dynamic team, runs at once, history retention, media and the
-commit identity — validated whole with the enable route's own validators
+body mode, the dynamic team, runs at once, teams at once and per project,
+history retention, media and the commit identity — validated whole with the enable route's own validators
 and written through its own setters. EXCLUDED on purpose, refused by name
 (400 `owner_setting`, naming the Settings page, which the tool turns into
 CONFLICT / do-not-retry): `enabled`, `defaultDirectory`, `provider` and
@@ -1198,9 +1198,13 @@ merged state. A team's runs never merge or push (`gh pr merge`, `gh api`,
 never when it says not to: "do not open a PR" is honoured as "do not merge"
 is) the ORCHESTRATOR opens it once every task is accepted, the suite is green
 and the final review passed, re-offers the tasks a red CI points at (two rounds at
-most) and merges only when the goal asks and every check passes. A second
-team is QUEUED behind the one working (`queue_position` in the list; the
-owner alone cancels one) and starts by itself, after a restart too. Every agent is a coding run, so the sandbox and
+most) and merges only when the goal asks and every check passes. As many
+teams work at once as the owner's teams at once allows (one by default, one
+on battery), one per project unless teams per project is `multi` — then each
+extra team in a project works in a copy of its own (a git worktree on its own
+branch), and a folder that cannot have one waits. Any other team is QUEUED
+(`queue_position` in the list; the owner alone cancels one) and starts by
+itself, the oldest that may start first, after a restart too. Every agent is a coding run, so the sandbox and
 the ceilings above apply unchanged; the one-run-at-a-time rule is between
 STRANGERS — a team's own runs share the box, a run of anyone else waits.
 

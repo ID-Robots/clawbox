@@ -22,6 +22,8 @@ export const AGENT_SETTABLE_FIELDS = [
   "historyRetention",
   "generateMedia",
   "teamDynamic",
+  "teamsAtOnce",
+  "teamsPerProject",
 ] as const;
 export type AgentSettableField = (typeof AGENT_SETTABLE_FIELDS)[number];
 
@@ -59,6 +61,10 @@ export const AGENT_EFFORT_LEVELS = ["low", "medium", "high", "xhigh", "max", "ul
 
 /** coding-run-history.ts's HISTORY_RETENTION_MODES, restated for the same reason and pinned by the same test. */
 export const AGENT_HISTORY_RETENTION_MODES = ["standard", "everything"] as const;
+
+/** coding-agent.ts's TEAMS_PER_PROJECT_MODES and MAX_TEAMS_AT_ONCE, restated for the same reason and pinned by the same test. */
+export const AGENT_TEAMS_PER_PROJECT_MODES = ["single", "multi"] as const;
+export const AGENT_MAX_TEAMS_AT_ONCE = 4;
 
 /** The MCP tool's way of saying "the role's default" for a half — either word maps to `ROLE_AUTO`. */
 export const ROLE_RESET_WORDS = ["auto", "default"] as const;

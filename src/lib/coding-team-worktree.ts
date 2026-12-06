@@ -48,11 +48,13 @@ const MAX_WORKTREE_APP_ID_CHARS = 64;
  * project to a temporary folder named like the app to get round it, or
  * reviewed a stale build (run-3mnuu230 and its review pass, 2026-11-10). The
  * id is REBUILT from the alphabet, never passed through: it goes into a
- * process environment and from there into a path.
+ * process environment and from there into a path. The OUTERMOST copy names
+ * it: a team working in a copy of its own (`ensureTeamBranch` with `copy`)
+ * gives its workers worktrees inside that copy, and they are still the app's.
  */
 export function worktreeAppId(directory: string): string | null {
   const parts = path.resolve(directory).split(path.sep);
-  for (let i = parts.length - 2; i >= 2; i--) {
+  for (let i = 2; i <= parts.length - 2; i++) {
     if (parts[i - 1] !== ".clawbox" || parts[i] !== "worktrees") continue;
     const name = parts[i - 2];
     if (!name || name.length > MAX_WORKTREE_APP_ID_CHARS) return null;
@@ -183,12 +185,17 @@ export async function forkBase(dir: string, recordedBase: (branch: string) => st
  * page's Create PR has the base to compare against. A repository with no
  * commits gets an empty first one, for the same reason startRunBranch does:
  * `checkout -b` on an unborn HEAD renames it rather than forking.
+ *
+ * `copy`: the branch is checked out THERE instead — a new worktree of the
+ * repository, for a team that works beside another team in the same project
+ * (coding-team.ts, teams per project `multi`). The main checkout is left on
+ * whatever it is on, so the team working in it keeps its folder and branch.
  */
-export function ensureTeamBranch(dir: string, teamId: string, recordedBase?: (branch: string) => string | null): Promise<{ ok: true; branch: string; base: string } | { ok: false; detail: string }> {
-  return withDirLock(dir, () => ensureTeamBranchNow(dir, teamId, recordedBase));
+export function ensureTeamBranch(dir: string, teamId: string, recordedBase?: (branch: string) => string | null, copy?: string): Promise<{ ok: true; branch: string; base: string } | { ok: false; detail: string }> {
+  return withDirLock(dir, () => ensureTeamBranchNow(dir, teamId, recordedBase, copy));
 }
 
-async function ensureTeamBranchNow(dir: string, teamId: string, recordedBase?: (branch: string) => string | null): Promise<{ ok: true; branch: string; base: string } | { ok: false; detail: string }> {
+async function ensureTeamBranchNow(dir: string, teamId: string, recordedBase?: (branch: string) => string | null, copy?: string): Promise<{ ok: true; branch: string; base: string } | { ok: false; detail: string }> {
   const inside = await git(dir, ["rev-parse", "--is-inside-work-tree"]);
   if (!ok(inside)) return { ok: false, detail: failureDetail(inside, "Reading the git repository", "Make the folder a git repository first.") };
   const head = await git(dir, ["rev-parse", "--verify", "HEAD"]);
@@ -201,8 +208,12 @@ async function ensureTeamBranchNow(dir: string, teamId: string, recordedBase?: (
   const fork = await forkBase(dir, recordedBase);
   if (!fork.ok) return fork;
   const branch = teamBranchName(teamId);
-  const made = await git(dir, fork.from ? ["checkout", "--no-track", "-b", branch, fork.from] : ["checkout", "-b", branch]);
+  if (copy) fs.mkdirSync(path.dirname(copy), { recursive: true });
+  const made = copy
+    ? await git(dir, ["worktree", "add", "--no-track", "-b", branch, copy, ...(fork.from ? [fork.from] : [])])
+    : await git(dir, fork.from ? ["checkout", "--no-track", "-b", branch, fork.from] : ["checkout", "-b", branch]);
   if (!ok(made)) return { ok: false, detail: failureDetail(made, `Creating the team branch ${branch}`) };
+  if (copy) writeRunMarker(copy, { kind: "team", id: teamId, project: dir });
   await excludeWorktrees(dir);
   return { ok: true, branch, base: fork.base };
 }
