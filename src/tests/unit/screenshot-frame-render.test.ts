@@ -13,7 +13,19 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { readSessionClaims } from "@/lib/auth";
 import { saveEnv } from "@/tests/helpers/env";
 
-const h = vi.hoisted(() => ({ generation: async () => 7 }));
+const h = vi.hoisted(() => ({
+  generation: async () => 7,
+  /** What a host name resolves to on this fake network; a name not here does not resolve. */
+  dns: {} as Record<string, string[]>,
+}));
+vi.mock("node:dns/promises", async (orig) => ({
+  ...(await orig<typeof import("node:dns/promises")>()),
+  lookup: async (name: string) => {
+    const addresses = h.dns[name];
+    if (!addresses) throw Object.assign(new Error(`getaddrinfo ENOTFOUND ${name}`), { code: "ENOTFOUND" });
+    return addresses.map((address) => ({ address, family: address.includes(":") ? 6 : 4 }));
+  },
+}));
 vi.mock("@/lib/auth", async (orig) => ({
   ...(await orig<typeof import("@/lib/auth")>()),
   getSessionSigningSecret: async () => "test-secret",
@@ -24,6 +36,8 @@ vi.mock("@/lib/desktop-browser-config", async (orig) => ({
   readDesktopBrowserConfig: async () => ({ cdpPort: 18800 }),
 }));
 
+import net from "node:net";
+import os from "node:os";
 import { renderFramePage } from "@/lib/screenshot-frame-render";
 
 const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 7, 7]);
@@ -31,13 +45,15 @@ const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 7, 7]);
 type Sent = { id: number; method: string; params: Record<string, unknown>; sessionId?: string };
 let sockets: FakeChrome[];
 let log: Sent[];
-let landed: string;
+/** Where the page lands; null: where it was sent. */
+let landed: string | null;
 let shot: string;
 let fail: string | null;
 /** What the page asks for once navigated, each paused for the guard. */
 let requests: string[];
 /** A frame of the page's own target that attaches, held until it is guarded. */
 let child: string | null;
+let childType: string;
 let childRefuses: boolean;
 let loads: boolean;
 
@@ -61,13 +77,13 @@ class FakeChrome extends EventTarget {
       "Target.createTarget": { targetId: "T1" },
       "Target.attachToTarget": { sessionId: "S1" },
       "Page.navigate": { frameId: "T1" },
-      "Page.getNavigationHistory": { currentIndex: 1, entries: [{ url: "about:blank" }, { url: landed }] },
+      "Page.getNavigationHistory": { currentIndex: 1, entries: [{ url: "about:blank" }, { url: landed ?? log.findLast((s) => s.method === "Page.navigate")?.params.url }] },
       "Page.captureScreenshot": { data: shot },
     };
     this.emit({ id: sent.id, result: results[sent.method] ?? {}, ...(sent.sessionId ? { sessionId: sent.sessionId } : {}) });
     if (sent.method !== "Page.navigate") return;
     requests.forEach((url, i) => this.emit({ method: "Fetch.requestPaused", sessionId: "S1", params: { requestId: `R${i}`, request: { url } } }));
-    if (child) this.emit({ method: "Target.attachedToTarget", sessionId: "S1", params: { sessionId: child, targetInfo: { type: "iframe" } } });
+    if (child) this.emit({ method: "Target.attachedToTarget", sessionId: "S1", params: { sessionId: child, targetInfo: { type: childType } } });
     if (loads) this.emit({ method: "Page.loadEventFired", sessionId: "S1", params: {} });
   }
   close() {
@@ -83,12 +99,14 @@ beforeEach(() => {
   delete process.env.PORT;
   sockets = [];
   log = [];
-  landed = "http://127.0.0.1/apps/dashboard/";
+  landed = null;
   shot = PNG.toString("base64");
   fail = null;
   requests = [];
   child = null;
+  childType = "iframe";
   childRefuses = false;
+  h.dns = { "cdn.example": ["93.184.215.14"] };
   loads = true;
   h.generation = async () => 7;
   fetchMock.mockReset();
@@ -105,6 +123,12 @@ afterEach(() => {
 });
 
 const methods = () => log.map((s) => s.method);
+/** The guard's answer to each paused request, in request order (a name's answer waits for its lookup). */
+const verdicts = () =>
+  log
+    .filter((s) => s.method === "Fetch.continueRequest" || s.method === "Fetch.failRequest")
+    .map((s) => [s.params.requestId, s.method, s.sessionId])
+    .sort((a, b) => Number(String(a[0]).slice(1)) - Number(String(b[0]).slice(1)));
 const sent = (method: string) => log.find((s) => s.method === method)!;
 const REQ = { path: "/apps/dashboard/", width: 800, height: 600, dpr: 2 };
 
@@ -130,7 +154,11 @@ describe("renderFramePage", () => {
       "Page.captureScreenshot",
       "Target.disposeBrowserContext",
     ]);
-    expect(sent("Target.createBrowserContext").params).toEqual({ disposeOnDetach: true });
+    expect(sent("Target.createBrowserContext").params).toEqual({
+      disposeOnDetach: true,
+      proxyServer: expect.stringMatching(/^http:\/\/127\.0\.0\.1:\d+$/),
+      proxyBypassList: "*;<-loopback>;127.0.0.1:80",
+    });
     expect(sent("Browser.setDownloadBehavior").params).toEqual({ behavior: "deny", browserContextId: "CTX1" });
     expect(sent("Target.createTarget").params).toMatchObject({ browserContextId: "CTX1", newWindow: true, background: true, windowState: "minimized" });
     expect(sent("Emulation.setDeviceMetricsOverride")).toMatchObject({ sessionId: "S1", params: { width: 800, height: 600, deviceScaleFactor: 2, mobile: false } });
@@ -216,8 +244,7 @@ describe("renderFramePage", () => {
       "chrome-extension://mhjfbmdgcfjbbpaeojofohoefgiehjai/index.html",
     ];
     expect((await renderFramePage(REQ))?.equals(PNG)).toBe(true);
-    const verdicts = log.filter((s) => s.method.startsWith("Fetch.") && s.method !== "Fetch.enable").map((s) => [s.params.requestId, s.method, s.sessionId]);
-    expect(verdicts).toEqual([
+    expect(verdicts()).toEqual([
       ["R0", "Fetch.continueRequest", "S1"],
       ["R1", "Fetch.continueRequest", "S1"],
       ["R2", "Fetch.failRequest", "S1"],
@@ -230,6 +257,98 @@ describe("renderFramePage", () => {
     expect(methods().indexOf("Fetch.enable")).toBeLessThan(methods().indexOf("Page.navigate"));
     expect(sent("Fetch.enable").params).toEqual({ patterns: [{ urlPattern: "*", requestStage: "Request" }] });
   });
+
+  it("refuses, on any origin but the framed one, the box itself and the hosts of its networks — by address, by name, or by what a name resolves to", async () => {
+    vi.spyOn(os, "networkInterfaces").mockReturnValue({
+      lo: [{ address: "127.0.0.1", netmask: "255.0.0.0", family: "IPv4", mac: "00:00:00:00:00:00", internal: true, cidr: "127.0.0.1/8" }],
+      eth0: [{ address: "203.0.113.7", netmask: "255.255.255.0", family: "IPv4", mac: "02:00:00:00:00:01", internal: false, cidr: "203.0.113.7/24" }],
+    });
+    h.dns = { "cdn.example": ["93.184.215.14"], "rebind.example": ["93.184.215.15", "127.0.0.1"], "lan.example": ["192.168.1.20"] }; // public-hygiene: allow private ranges the guard must refuse
+    const refused = [
+      "http://localhost:18789/",
+      "http://app.localhost/",
+      "http://127.0.0.2:9119/api/model/info",
+      "http://[::1]:3000/",
+      "http://[::ffff:127.0.0.1]:3000/",
+      "http://0x7f.1:8080/",
+      "http://clawbox.local/setup-api/kv",
+      "ws://clawbox.local/ws",
+      "http://203.0.113.7:3000/",
+      "http://192.168.1.1/", // public-hygiene: allow private ranges the guard must refuse
+      "http://10.0.0.5/", // public-hygiene: allow private ranges the guard must refuse
+      "http://172.20.0.1/", // public-hygiene: allow private ranges the guard must refuse
+      "http://100.100.100.100/",
+      "http://169.254.169.254/latest/meta-data/",
+      "http://[fd00::1]/", // public-hygiene: allow private ranges the guard must refuse
+      "http://[fe80::1]/", // public-hygiene: allow private ranges the guard must refuse
+      "http://router/",
+      "http://rebind.example/",
+      "http://lan.example/",
+      "http://gone.example/",
+    ];
+    const allowed = ["http://127.0.0.1/apps/dashboard/data.json", "https://cdn.example/app.css", "http://203.0.113.8/logo.png", "data:image/png;base64,AAAA"];
+    requests = [...refused, ...allowed];
+    expect((await renderFramePage(REQ))?.equals(PNG)).toBe(true);
+    const answers = verdicts().map(([id, method]) => `${requests[Number(String(id).slice(1))]} ${method}`);
+    expect(answers).toEqual([...refused.map((url) => `${url} Fetch.failRequest`), ...allowed.map((url) => `${url} Fetch.continueRequest`)]);
+  });
+
+  it("gives the context a proxy that drops every connection — for loopback, the framed origin aside — and closes it with the picture", async () => {
+    let port = 0;
+    let during: string | null = null;
+    vi.stubGlobal(
+      "WebSocket",
+      class extends FakeChrome {
+        send(data: string) {
+          const msg = JSON.parse(data) as Sent;
+          if (msg.method === "Target.createBrowserContext") port = Number(new URL(String(msg.params.proxyServer)).port);
+          if (msg.method !== "Page.captureScreenshot") return super.send(data);
+          // A WebSocket's handshake sent through the proxy: nothing comes back but the close.
+          const socket = net.connect(port, "127.0.0.1", () => socket.write("CONNECT 127.0.0.1:3000 HTTP/1.1\r\n\r\n"));
+          let answer = "";
+          socket.on("data", (chunk) => (answer += chunk));
+          socket.on("close", () => {
+            during = `closed, answered "${answer}"`;
+            super.send(data);
+          });
+        }
+      },
+    );
+    expect((await renderFramePage(REQ))?.equals(PNG)).toBe(true);
+    expect(during).toBe('closed, answered ""');
+    const after = await new Promise<string>((resolve) => net.connect(port, "127.0.0.1").on("error", (e: NodeJS.ErrnoException) => resolve(String(e.code))).on("connect", () => resolve("connected")));
+    expect(after).toBe("ECONNREFUSED");
+  });
+
+  it("lets a dedicated worker run once its own workers are held — its requests are the page's, judged above — though it has no Fetch domain", async () => {
+    child = "W1";
+    childType = "worker";
+    childRefuses = true;
+    requests = ["http://127.0.0.1:18789/from-the-worker"];
+    expect((await renderFramePage(REQ))?.equals(PNG)).toBe(true);
+    expect(log.filter((s) => s.sessionId === "W1").map((s) => s.method)).toEqual(["Fetch.enable", "Target.setAutoAttach", "Runtime.runIfWaitingForDebugger"]);
+    expect(log.find((s) => s.sessionId === "W1" && s.method === "Target.setAutoAttach")?.params).toEqual({ autoAttach: true, waitForDebuggerOnStart: true, flatten: true });
+    expect(verdicts()).toEqual([["R0", "Fetch.failRequest", "S1"]]);
+  });
+
+  it("keeps no picture of a page that landed on another app, web app or file than the window asked for", async () => {
+    for (const [path, to, kept] of [
+      ["/apps/dashboard/", "http://127.0.0.1/apps/dashboard/login?next=%2F", true],
+      ["/apps/dashboard/", "http://127.0.0.1/apps/bank/", false],
+      ["/apps/dashboard/", "http://127.0.0.1/setup-api/files/Documents/tax.pdf", false],
+      ["/apps/dashboard/", "http://127.0.0.1/app/dashboard", false],
+      ["/setup-api/webapps?app=todo", "http://127.0.0.1/setup-api/webapps?app=todo&page=2", true],
+      ["/setup-api/webapps?app=todo", "http://127.0.0.1/setup-api/webapps?app=bank", false],
+      ["/setup-api/files/Documents/report.pdf", "http://127.0.0.1/setup-api/files/Documents/report.pdf", true],
+      ["/setup-api/files/Documents/report.pdf", "http://127.0.0.1/setup-api/files/Documents/tax.pdf", false],
+      ["/app/todo-list", "http://127.0.0.1/app/notes", false],
+    ] as const) {
+      landed = to;
+      log = [];
+      expect((await renderFramePage({ ...REQ, path }))?.equals(PNG) ?? false, `${path} -> ${to}`).toBe(kept);
+      expect(methods().includes("Page.captureScreenshot"), `${path} -> ${to}`).toBe(kept);
+    }
+  }, 20_000);
 
   it("guards every frame the page opens before letting it run, and never runs one it could not guard", async () => {
     child = "C1";
