@@ -859,7 +859,8 @@ describe("readOnlyDenial", () => {
         // A quoted array splat is several words; `<>` opens /dev/null read-write and `-delete` still reaches find.
         `Bash: git -C "\${A[@]}" log`, `Bash: git -C "$@" log`,
         // Reading `/dev/tcp/…` opens a connection.
-        "Bash: cat </dev/tcp/example.com/80", "Bash: cat</dev/udp/10.0.0.1/53",
+        "Bash: cat </dev/tcp/example.com/80", "Bash: cat</dev/udp/192.0.2.1/53",
+        "Bash: cat </dev/'tcp'/example.com/80", `Bash: cat <"$D"`,
         "Bash: find . <>/dev/null -delete", "Bash: find . 0<>/dev/null -delete",
       ]) expect(lib.readOnlyDenial(action), action).toBe(false);
       for (const action of [

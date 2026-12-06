@@ -1559,7 +1559,8 @@ const unseen = (w: string) => w.includes(EXPANSION) || w.includes(SPLIT);
  * backslashes taken off — `cd "src/app/[locale]"` and `cd src/app/\[locale\]`
  * are `cd` and `src/app/[locale]`, and the `|` of `grep -E "a|b"` is part of
  * the pattern, not a pipe. A `<` outside quotes ends a word and the word after
- * it is dropped, so `find . -delete</dev/null` is `find . -delete`; an expanded `$` is
+ * it is dropped, so `find . -delete</dev/null` is `find . -delete` (null when
+ * that file is a `/dev/tcp` or `/dev/udp` socket or holds an expansion); an expanded `$` is
  * EXPANSION inside double quotes and SPLIT outside them, as is an unquoted `{`. Null when this cannot vouch for it: a redirection into a file
  * (`>` outside quotes), a quote that never closes, and what it does not model
  * — a comment, a `$'…'` or `$"…"` quote, a line continuation.
@@ -1572,7 +1573,10 @@ function shellParts(command: string): string[][] | null {
   let inWord = false;
   // The word after a `<` is the file read, not an argument: `<ls rm x` is `rm x`.
   let input = false;
+  // A file read that is a socket (`/dev/'tcp'/…`) or not seen here (`<"$D"`).
+  let unsafeInput = false;
   const endWord = () => {
+    if (inWord && input && (unseen(word) || /^\/dev\/(?:tcp|udp)\//.test(word))) unsafeInput = true;
     if (inWord && !input) words.push(word);
     if (inWord) input = false;
     word = "";
@@ -1622,7 +1626,7 @@ function shellParts(command: string): string[][] | null {
     }
   }
   endPart();
-  return parts;
+  return unsafeInput ? null : parts;
 }
 
 /**
