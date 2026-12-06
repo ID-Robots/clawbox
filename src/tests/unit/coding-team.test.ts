@@ -3528,7 +3528,10 @@ describe("a second team: queued, not refused", () => {
 
 describe("teams at once and teams per project", () => {
   const ONE_TASK = JSON.stringify([{ task_description: "Scaffold index.html", files_hint: ["index.html"] }]);
-  const BUILT = { summary: "index done", filesTouched: ["index.html"], writes: { "index.html": "<h1>1</h1>\n" } };
+  // One answer that serves a planner (its plan) and a single run (its file)
+  // alike: which team's run starts next is not fixed, and the fake runner
+  // hands outcomes out in start order.
+  const ANY = { summary: ONE_TASK, filesTouched: ["index.html"], writes: { "index.html": "<h1>1</h1>\n" } };
   const proj = (name: string) => path.join(root, "Projects", name);
 
   beforeEach(() => {
@@ -3556,7 +3559,7 @@ describe("teams at once and teams per project", () => {
 
   it("keeps today's one team at a time by default: a team for another project waits too", async () => {
     const gate = holdPlanners();
-    outcomes = [{ summary: ONE_TASK }, BUILT, { summary: ONE_TASK }, BUILT];
+    outcomes = [ANY, ANY, ANY, ANY];
     const first = await team.startTeam({ goal: "Build a", directory: "a", source: "owner" });
     const second = await team.startTeam({ goal: "Build b", directory: "b", source: "owner" });
     expect(second).toMatchObject({ status: "queued", queuePosition: 1 });
@@ -3571,13 +3574,13 @@ describe("teams at once and teams per project", () => {
   it("with two at once, works for two projects side by side", async () => {
     runner.getTeamsAtOnce.mockResolvedValue(2);
     const gate = holdPlanners();
-    outcomes = [{ summary: ONE_TASK }, { summary: ONE_TASK }, BUILT, BUILT];
+    outcomes = [ANY, ANY, ANY, ANY];
     const first = await team.startTeam({ goal: "Build a", directory: "a", source: "owner" });
     const second = await team.startTeam({ goal: "Build b", directory: "b", source: "owner" });
     expect(second.status).toBe("planning");
     // Both planners at work at once, each in its own project.
     await plannersHeld(gate, 2);
-    expect(starts.filter((s) => (s.team as { role?: string } | null)?.role === "planner").map((s) => s.directory)).toEqual([proj("a"), proj("b")]);
+    expect(starts.filter((s) => (s.team as { role?: string } | null)?.role === "planner").map((s) => s.directory).sort()).toEqual([proj("a"), proj("b")]);
     gate.release();
     expect((await finished(first.id)).status).toBe("done");
     expect((await finished(second.id)).status).toBe("done");
@@ -3586,8 +3589,7 @@ describe("teams at once and teams per project", () => {
   it("with one per project, a second team for the same project waits for the first while there is room, and starts when it settles", async () => {
     runner.getTeamsAtOnce.mockResolvedValue(2);
     const gate = holdPlanners();
-    // The two planners first, their single runs, then the second team for the folder.
-    outcomes = [{ summary: ONE_TASK }, { summary: ONE_TASK }, BUILT, BUILT, { summary: ONE_TASK }, BUILT];
+    outcomes = [ANY, ANY, ANY, ANY, ANY, ANY];
     const first = await team.startTeam({ goal: "Build it", directory: "site", source: "owner" });
     const second = await team.startTeam({ goal: "Build it again", directory: "site", source: "owner" });
     expect(second).toMatchObject({ status: "queued", queuePosition: 1 });
@@ -3621,7 +3623,7 @@ describe("teams at once and teams per project", () => {
     await plannersHeld(gate, 2);
     const copy = path.join(proj("site"), ".clawbox", "worktrees", second.id);
     // Its planner already read its copy, never the folder the first team works in.
-    expect(starts.filter((s) => (s.team as { id?: string; role?: string } | null)?.role === "planner").map((s) => s.directory)).toEqual([proj("site"), copy]);
+    expect(starts.filter((s) => (s.team as { id?: string; role?: string } | null)?.role === "planner").map((s) => s.directory).sort()).toEqual([proj("site"), copy].sort());
     expect(plumbing.ensureTeamBranch).toHaveBeenCalledWith(proj("site"), second.id, expect.any(Function), copy);
     gate.release();
     const a = await finished(first.id);
@@ -3646,7 +3648,7 @@ describe("teams at once and teams per project", () => {
   it("lowered while two work, stops neither: the new limit holds back the next start", async () => {
     runner.getTeamsAtOnce.mockResolvedValue(2);
     const gate = holdPlanners();
-    outcomes = [{ summary: ONE_TASK }, { summary: ONE_TASK }, BUILT, BUILT, { summary: ONE_TASK }, BUILT];
+    outcomes = [ANY, ANY, ANY, ANY, ANY, ANY];
     const first = await team.startTeam({ goal: "Build a", directory: "a", source: "owner" });
     const second = await team.startTeam({ goal: "Build b", directory: "b", source: "owner" });
     await plannersHeld(gate, 2);
@@ -3678,8 +3680,9 @@ describe("teams at once and teams per project", () => {
       left.push(b.id);
     }
     seq = 2;
-    outcomes = [BUILT, BUILT];
-    expect(team.claimOrphanedTeams()).toEqual(left);
+    outcomes = [ANY, ANY];
+    // Made in the same millisecond, the two are in no fixed order.
+    expect(team.claimOrphanedTeams().sort()).toEqual([...left].sort());
     expect(await team.resumeOrphanedTeams()).toBe(2);
     for (const id of left) {
       const done = await finished(id);
