@@ -71,7 +71,8 @@ export function writeRunMarker(worktree: string, marker: { kind: RunMarker["kind
 
 /** The marker in `dir`, or null when there is none or it is not one of ours. */
 export function readRunMarker(dir: string): RunMarker | null {
-  const raw = readSmall(path.join(dir, RUN_MARKER_FILE), 4096);
+  // Room for two paths and a team copy's base, each as long as a path may be.
+  const raw = readSmall(path.join(dir, RUN_MARKER_FILE), 16 * 1024);
   if (raw === null) return null;
   try {
     const m = JSON.parse(raw) as Partial<RunMarker>;
