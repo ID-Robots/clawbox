@@ -853,6 +853,9 @@ describe("readOnlyDenial", () => {
         `Bash: P="--pre=./wipe.sh"; rg $P TODO`,
         `Bash: O=--output=p.txt; git diff "$O"`,
         `Bash: cd "src/app/[locale]" && find . $ARGS`,
+        // An unquoted `$D` after `git -C` splits into more options; a brace expands into `-delete`.
+        `Bash: D='. log --output=out.txt --'; git -C $D log`,
+        "Bash: <input.txt find . -{delete,print}", "Bash: find . -{delete,print}",
       ]) expect(lib.readOnlyDenial(action), action).toBe(false);
       for (const action of [
         `Bash: cd "src/app/[locale]" && grep -noE "bg-(blue|sky)-[0-9]+" ai-*/page.tsx`,
@@ -861,6 +864,7 @@ describe("readOnlyDenial", () => {
         "Bash: find . -name '$ARGS' 2>/dev/null",
         "Bash: find . -name \\$ARGS",
         `Bash: P=/tmp/p; git -C "$P" status --short; grep -rn x "$P"`,
+        "Bash: find . -name '{a,b}'",
       ]) expect(lib.readOnlyDenial(action), action).toBe(true);
     });
   });

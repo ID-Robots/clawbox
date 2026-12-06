@@ -1548,6 +1548,10 @@ function mayBeCut(action: string): boolean {
 
 /** Stands, in a word of `shellParts`, for a `$` the shell expands (`$A`, `${A}`, outside single quotes): what it holds is not seen here. */
 const EXPANSION = "\u0000";
+/** The same outside any quotes, and an unquoted `{` (`-{delete,print}`): the shell may split it into several words. */
+const SPLIT = "\u0001";
+/** A word of `shellParts` that holds something only the shell sees. */
+const unseen = (w: string) => w.includes(EXPANSION) || w.includes(SPLIT);
 
 /**
  * A shell command as the shell splits it: its parts (between `|`, `||`, `&`,
@@ -1556,7 +1560,7 @@ const EXPANSION = "\u0000";
  * are `cd` and `src/app/[locale]`, and the `|` of `grep -E "a|b"` is part of
  * the pattern, not a pipe. A `<` outside quotes ends a word and the word after
  * it is dropped, so `find . -delete</dev/null` is `find . -delete`; an expanded `$` is
- * EXPANSION. Null when this cannot vouch for it: a redirection into a file
+ * EXPANSION inside double quotes and SPLIT outside them, as is an unquoted `{`. Null when this cannot vouch for it: a redirection into a file
  * (`>` outside quotes), a quote that never closes, and what it does not model
  * — a comment, a `$'…'` or `$"…"` quote, a line continuation.
  * Substitutions are the caller's to refuse, quoted or not.
@@ -1580,7 +1584,7 @@ function shellParts(command: string): string[][] | null {
     if (words.length) parts.push(words);
     words = [];
   };
-  if (command.includes("\\\n") || command.includes(EXPANSION)) return null;
+  if (command.includes("\\\n") || command.includes(EXPANSION) || command.includes(SPLIT)) return null;
   const expands = (at: number) => command[at] === "$" && /[\w{@*#?!$-]/.test(command[at + 1] ?? "");
   for (let i = 0; i < command.length; i++) {
     const c = command[i];
@@ -1612,7 +1616,7 @@ function shellParts(command: string): string[][] | null {
       endWord();
       input = true;
     } else {
-      word += expands(i) ? EXPANSION : c;
+      word += expands(i) || c === "{" ? SPLIT : c;
       inWord = true;
     }
   }
@@ -1650,13 +1654,17 @@ export function readOnlyDenial(action: string): boolean {
     let rest = words.slice(1);
     if (word === "git") {
       // `git -C <dir> log` is `git log` somewhere else.
-      while (rest[0] === "-C" && rest.length > 2) rest = rest.slice(2);
+      // An unquoted `$D` there may split into `. log --output=x --`.
+      while (rest[0] === "-C" && rest.length > 2) {
+        if (rest[1].includes(SPLIT)) return false;
+        rest = rest.slice(2);
+      }
       // `git log $ARGS` may hold `--output=…`.
-      return READ_ONLY_GIT.has(rest[0]) && !rest.some((w) => w.startsWith("--output") || w.includes(EXPANSION));
+      return READ_ONLY_GIT.has(rest[0]) && !rest.some((w) => w.startsWith("--output") || unseen(w));
     }
     if (!READ_ONLY_COMMANDS.has(word)) return false;
     // `find . $ARGS` or `rg $ARGS` may hold `-delete` or `--pre=…`.
-    if ((word === "find" || word === "rg") && rest.some((w) => w.includes(EXPANSION))) return false;
+    if ((word === "find" || word === "rg") && rest.some(unseen)) return false;
     // `rg --pre <cmd>` runs <cmd> on every file it searches.
     if (word === "rg") return !rest.some((w) => w.startsWith("--pre"));
     return word !== "find" || !rest.some((w) => FIND_WRITES.test(w));
