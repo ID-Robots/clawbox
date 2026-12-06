@@ -43,6 +43,7 @@ import {
   rewriteFontFaces,
   sanitizeXml,
 } from "@/lib/screenshot/capture-css";
+import { monotonicNow } from "@/lib/monotonic-clock";
 import { FRAME_PICTURES_BUDGET_MS } from "@/lib/screenshot/frame-capture";
 import { framePicture } from "./frame-picture";
 
@@ -144,7 +145,7 @@ interface Context {
   viewport: Size;
   skipped: SkippedSurface[];
   inlined: Map<string, Promise<string | null>>;
-  /** When the frames' pictures are given up (ms since the epoch): one budget for the whole capture. */
+  /** When the frames' pictures are given up (on `monotonicNow`'s clock): one budget for the whole capture. */
   framesDeadline: number;
 }
 
@@ -847,7 +848,7 @@ export async function captureDocument(options: DomCaptureOptions): Promise<DomCa
     viewport,
     skipped: [],
     inlined: new Map(),
-    framesDeadline: Date.now() + FRAME_PICTURES_BUDGET_MS,
+    framesDeadline: monotonicNow() + FRAME_PICTURES_BUDGET_MS,
   };
   await nextFrame();
   let snap: Snapshot;

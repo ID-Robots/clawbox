@@ -24,6 +24,7 @@ import {
   desktopFramePath,
   pngSize,
 } from "@/lib/screenshot/frame-capture";
+import { monotonicNow } from "@/lib/monotonic-clock";
 import { MAX_IMAGE_SIDE, type Size } from "@/lib/screenshot/geometry";
 
 /** The route answers within its own ~10 s; past this the tile is drawn. */
@@ -108,12 +109,13 @@ let renderQueue: Promise<unknown> = Promise.resolve();
  * The frame's page drawn by the box's own Chrome (owner-only route), or null.
  * One request at a time: the box draws one picture at a time, and a request
  * sent beside others would spend its own timeout waiting in the box's queue.
- * Never past `deadline` (the capture's, ms since the epoch): a turn that comes
- * after it asks nothing, and a request still out at it is given up.
+ * Never past `deadline` (the capture's, on `monotonicNow`'s clock: a step of
+ * the wall clock neither spends the budget nor stretches it): a turn that
+ * comes after it asks nothing, and a request still out at it is given up.
  */
-export function renderOnBox(path: string, size: Size, scale: number, deadline = Date.now() + FRAME_PICTURES_BUDGET_MS): Promise<Blob | null> {
+export function renderOnBox(path: string, size: Size, scale: number, deadline = monotonicNow() + FRAME_PICTURES_BUDGET_MS): Promise<Blob | null> {
   const run = renderQueue.then(() => {
-    const left = deadline - Date.now();
+    const left = Math.ceil(deadline - monotonicNow());
     return left > 0 ? renderOnBoxNow(path, size, scale, Math.min(FRAME_PICTURE_FETCH_TIMEOUT_MS, left)) : null;
   });
   renderQueue = run;
@@ -147,7 +149,7 @@ export async function framePicture(
   size: Size,
   scale: number,
   plugin = false,
-  deadline = Date.now() + FRAME_PICTURES_BUDGET_MS,
+  deadline = monotonicNow() + FRAME_PICTURES_BUDGET_MS,
 ): Promise<string | null> {
   const path = desktopFramePath(frame.src, window.location.origin);
   if (!path) return null;

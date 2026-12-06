@@ -11,6 +11,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { askFrame, framePicture, renderOnBox } from "@/components/screenshot/frame-picture";
 import { FRAME_BRIDGE_TIMEOUT_MS, FRAME_PICTURES_BUDGET_MS, FRAME_PICTURE_URL } from "@/lib/screenshot/frame-capture";
 import { FRAME_CAPTURE_GUEST_SNIPPET } from "@/lib/screenshot/frame-capture-guest";
+import { monotonicNow } from "@/lib/monotonic-clock";
 
 /** A PNG header for a `w` × `h` picture, `tag` after it so two pictures differ. */
 function png(w: number, h: number, tag: string): Blob {
@@ -153,7 +154,7 @@ describe("framePicture — the order", () => {
   });
 
   it("keeps ONE budget for a whole capture: a frame still waiting for the box past it keeps its own picture, or the tile", async () => {
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date", "performance"] });
     // The request's own timeout on the faked clock, so the budget can be watched run out.
     const timeouts: number[] = [];
     vi.spyOn(AbortSignal, "timeout").mockImplementation((ms: number) => {
@@ -182,11 +183,11 @@ describe("framePicture — the order", () => {
     const [first, second] = [pdf("a"), pdf("b")];
     const partial = png(640, 480, "partial");
     guest((req) => answer(req.id, partial, false));
-    const deadline = Date.now() + FRAME_PICTURES_BUDGET_MS;
+    const deadline = monotonicNow() + FRAME_PICTURES_BUDGET_MS;
     const settled: string[] = [];
     const pictures = [framePicture(first, SIZE, 1, true, deadline), framePicture(second, SIZE, 1, true, deadline), framePicture(frame, SIZE, 1, false, deadline)].map((p, i) =>
       p.then((picture) => {
-        settled.push(`frame ${i} at ${FRAME_PICTURES_BUDGET_MS - (deadline - Date.now())} ms`);
+        settled.push(`frame ${i} at ${FRAME_PICTURES_BUDGET_MS - (deadline - monotonicNow())} ms`);
         return picture;
       }),
     );
@@ -205,6 +206,22 @@ describe("framePicture — the order", () => {
     expect(c).toBe(await dataUrlOf(partial));
     first.remove();
     second.remove();
+  });
+
+  it("keeps the budget on the monotonic clock: a step of the wall clock neither spends it nor stretches it", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date", "performance"] });
+    fetchMock.mockImplementation(async () => routePng(png(640, 480, "box")));
+    // The box has no battery-backed clock: time sync steps it forward a minute while a capture is waiting its turn.
+    const stepped = renderOnBox("/setup-api/files/a.pdf", SIZE, 1);
+    vi.setSystemTime(Date.now() + 60_000);
+    expect(await stepped).not.toBeNull();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    // Stepped back, the budget still ends when 20 s have really passed.
+    const late = monotonicNow() + FRAME_PICTURES_BUDGET_MS;
+    await vi.advanceTimersByTimeAsync(FRAME_PICTURES_BUDGET_MS);
+    vi.setSystemTime(Date.now() - 120_000);
+    expect(await renderOnBox("/setup-api/files/b.pdf", SIZE, 1, late)).toBeNull();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
   it("takes from the box only a PNG it can size, never JSON or an empty body", async () => {
