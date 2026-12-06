@@ -184,3 +184,16 @@ describe("installed app settings — store link", () => {
     expect(link).toHaveAttribute("href", "https://clawbox.com/store/app/weather-forecast");
   });
 });
+
+// TASK-3160: a Store plugin is OpenClaw's, not a skill.
+describe("InstalledAppSettings — a Store plugin", () => {
+  it("never asks for skill info, says it is a plugin, and offers the uninstall", async () => {
+    const onUninstall = vi.fn();
+    render(<InstalledAppSettings appId="openclaw-whatsapp-plugin" storeApp={storeApp({ id: "openclaw-whatsapp-plugin", name: "WhatsApp", plugin: true, ref: "@openclaw/whatsapp" })} icon={null} onUninstall={onUninstall} />);
+    expect(await screen.findByText("Plugin")).toBeInTheDocument();
+    expect(screen.queryByText("installed.notInstalledBadge")).toBeNull();
+    expect(vi.mocked(fetch).mock.calls.some(([u]) => String(u).includes("skill-info"))).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: /store.uninstall/ }));
+    expect(onUninstall).toHaveBeenCalledWith("openclaw-whatsapp-plugin");
+  });
+});

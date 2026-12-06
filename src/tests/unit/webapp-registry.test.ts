@@ -69,6 +69,19 @@ describe("registerWebappInPreferences", () => {
     expect(arg["pref:installed_apps"]).toEqual(["todo"]);
   });
 
+  // apps/uninstall removes a Store plugin by the package its meta records.
+  it("keeps a Store plugin's kind and package when a webapp registers under its id", async () => {
+    mockGetAll.mockResolvedValue({
+      "pref:installed_apps": ["openclaw-whatsapp-plugin"],
+      "pref:installed_meta": { "openclaw-whatsapp-plugin": { name: "WhatsApp", color: "#000", iconUrl: "x", kind: "plugin", ref: "@openclaw/whatsapp" } },
+    });
+
+    await registerWebappInPreferences("openclaw-whatsapp-plugin", "My Page", { iconUrl: "y" });
+
+    const meta = (mockSetMany.mock.calls[0][0] as Record<string, Record<string, InstalledMeta>>)["pref:installed_meta"];
+    expect(meta["openclaw-whatsapp-plugin"]).toMatchObject({ name: "My Page", kind: "plugin", ref: "@openclaw/whatsapp" });
+  });
+
   it("defaults color and webappUrl when omitted, on empty prefs", async () => {
     mockGetAll.mockResolvedValue({});
 
