@@ -312,8 +312,8 @@ describe("the weekly run", () => {
   });
 });
 
-// TASK-3117: a trial VM is never updated in place (the pool rolls out new
-// images), so neither the weekly run nor /update ever offers it one.
+// TASK-3117: a trial is never offered an update, so neither the weekly run
+// nor /update ever offers it one.
 describe("a trial box", () => {
   it("is current whatever the updater says, and the weekly run announces nothing", async () => {
     isTrialBox.mockResolvedValue(true);

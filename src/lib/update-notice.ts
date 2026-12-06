@@ -153,7 +153,7 @@ export async function checkForUpdate(fresh: boolean): Promise<UpdateAvailability
     }
     const info = await updater.getVersionInfo();
     const current = displayVersion(info.clawbox.current);
-    // A trial VM is never updated in place: the trial pool rolls out new images (TASK-3117).
+    // A trial is never offered an update (TASK-3117); Settings -> System Update still runs one (TASK-3179).
     const { isTrialBox } = await import("@/lib/trial");
     if (await isTrialBox()) return { status: "current", current, target: null, version: null, highlights: [] };
     const target = info.clawbox.target;

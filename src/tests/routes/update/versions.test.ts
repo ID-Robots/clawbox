@@ -47,8 +47,8 @@ describe("GET /setup-api/update/versions", () => {
     expect(mockInvalidateVersionCache).not.toHaveBeenCalled();
   });
 
-  // TASK-3117: a trial VM is never updated in place (the pool rolls out new
-  // images), so the desktop's "Update available" card has nothing to offer.
+  // TASK-3117: a trial is never offered an update, so the desktop's "Update
+  // available" card has nothing to offer.
   it("offers no update on a trial box, every component on its current version", async () => {
     mockIsTrialBox.mockResolvedValue(true);
     mockGetVersionInfo.mockResolvedValue({

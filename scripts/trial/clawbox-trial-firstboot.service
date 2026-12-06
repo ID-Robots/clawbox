@@ -1,7 +1,8 @@
 # ClawBox trial image (TASK-3117): a clone of the image gets its own machine id,
 # SSH host keys and ClawBox secrets before any ClawBox service starts. Installed
-# by scripts/trial/build-image.sh only (never by install.sh, never on a physical
-# box); runs at every boot and acts only on a machine it has not seen.
+# by scripts/trial/build-image.sh, and again by install.sh on each update of a
+# trial image (step_trial_units; never on a physical box); runs at every boot
+# and acts only on a machine it has not seen.
 [Unit]
 Description=ClawBox trial image: give a clone its own identity
 ConditionPathExists=/etc/clawbox/trial-image

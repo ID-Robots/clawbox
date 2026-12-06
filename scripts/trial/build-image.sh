@@ -111,8 +111,8 @@ except FileNotFoundError:
     cfg = {}
 now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
 cfg.update(setup_complete=True, setup_completed_at=now, password_configured=True, password_configured_at=now)
-# A trial VM is never updated in place (the pool rolls out new images): no
-# weekly update notice; and the What's new card is not shown over its first desktop.
+# A trial is not asked to update (it still can, from Settings -> System Update):
+# no weekly update notice; and the What's new card is not shown over its first desktop.
 m = re.search(r'WHATS_NEW_RELEASE = "([^"]+)"', open(sys.argv[2]).read())
 if not m:
     sys.exit("WHATS_NEW_RELEASE not found in " + sys.argv[2])

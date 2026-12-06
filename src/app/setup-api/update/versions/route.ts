@@ -19,8 +19,8 @@ export async function GET(request: Request) {
     const url = new URL(request.url);
     if (url.searchParams.get("force") === "1") invalidateVersionCache();
     const versions = await getVersionInfo();
-    // A trial VM is never updated in place: the trial pool rolls out new
-    // images, so nothing on it offers an update (TASK-3117).
+    // A trial is never offered an update (TASK-3117); it still updates in
+    // place from Settings -> System Update (TASK-3179).
     if (await isTrialBox()) {
       const none = <T extends { current: string | null }>(c: T): T => ({ ...c, target: c.current, updateAvailable: false });
       return NextResponse.json({
