@@ -625,6 +625,20 @@ export function isDocumentRequest(headers: Headers): boolean {
   return accept.includes("text/html");
 }
 
+/**
+ * A window or frame NAVIGATING to a page, and nothing else: the one answer the
+ * Screenshot app's guest goes into (TASK-3124). Over plain HTTP a browser
+ * sends no fetch metadata, and `Accept: text/html` alone is also what an app's
+ * own fetch of an HTML fragment may send (htmx, Turbo, a partial loader) —
+ * a guest spliced into that would land in whatever the app swaps it into.
+ * Every browser marks a navigation `Upgrade-Insecure-Requests: 1`; a fetch or
+ * XHR does not.
+ */
+export function isNavigationRequest(headers: Headers): boolean {
+  if (!isDocumentRequest(headers)) return false;
+  return headers.has("sec-fetch-dest") || headers.get("upgrade-insecure-requests") === "1";
+}
+
 interface StoredMeta {
   name?: unknown;
   color?: unknown;

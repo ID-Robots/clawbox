@@ -16,6 +16,7 @@ import path from "path";
 import type { AddressInfo } from "net";
 import { NextRequest } from "next/server";
 import { saveEnv } from "@/tests/helpers/env";
+import { FRAME_CAPTURE_GUEST_SNIPPET } from "@/lib/screenshot/frame-capture-guest";
 
 type Handler = (req: http.IncomingMessage, res: http.ServerResponse, body: string) => void;
 
@@ -124,11 +125,79 @@ describe("the app proxy", () => {
       res.writeHead(200, { "content-type": "text/html" });
       res.end("<p>page</p>");
     };
-    const res = await routes.GET(req("/apps/site/", { headers: { accept: "text/html" }, cookie: "clawbox_session=owner" }), ctx("site"));
+    const res = await routes.GET(req("/apps/site/", { headers: { accept: "text/html", "upgrade-insecure-requests": "1" }, cookie: "clawbox_session=owner" }), ctx("site"));
     expect(res.status).toBe(200);
     expect(res.headers.get("set-cookie")).toBeNull();
     expect(res.headers.getSetCookie()).toEqual([]);
-    expect(await res.text()).toBe("<p>page</p>");
+    expect(await res.text()).toBe(`${FRAME_CAPTURE_GUEST_SNIPPET}<p>page</p>`);
+  });
+
+  // TASK-3124: the sandbox keeps the desktop from reading the window, so the
+  // page a window loads carries the Screenshot app's guest, which draws it.
+  it("puts the Screenshot app's frame-capture guest into a page a window loads — after <head>, even split across chunks — and into nothing else", async () => {
+    meta("site");
+    handler = (r, res) => {
+      if (r.url === "/apps/site/data.json") {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end('{"html":"<head>"}');
+        return;
+      }
+      res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-length": "56" });
+      // The tag arrives in two pieces; the guest still goes straight after it.
+      res.write("<!doctype html><html><he");
+      setTimeout(() => res.end("ad><title>t</title></head><body>"), 20);
+    };
+    const page = await routes.GET(req("/apps/site/", { headers: { accept: "text/html,application/xhtml+xml", "upgrade-insecure-requests": "1" } }), ctx("site"));
+    expect(page.headers.get("content-length")).toBeNull();
+    expect(page.headers.get("content-security-policy")).toContain("sandbox");
+    expect(await page.text()).toBe(`<!doctype html><html><head>${FRAME_CAPTURE_GUEST_SNIPPET}<title>t</title></head><body>`);
+
+    // The app's own fetch of the same page (Accept */*), and its JSON, come back as the app sent them.
+    const fetched = await routes.GET(req("/apps/site/"), ctx("site"));
+    expect(await fetched.text()).toBe("<!doctype html><html><head><title>t</title></head><body>");
+    const json = await routes.GET(req("/apps/site/data.json", { headers: { accept: "text/html" } }), ctx("site", ["data.json"]));
+    expect(await json.text()).toBe('{"html":"<head>"}');
+  });
+
+  it("puts no guest into an HTML fragment the app fetches itself with Accept: text/html — only a navigation gets one", async () => {
+    meta("site");
+    handler = (_r, res) => {
+      res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+      res.end('<li class="row">fragment</li>');
+    };
+    // Over plain HTTP no fetch metadata comes: htmx, Turbo or a hand-rolled loader asking for HTML.
+    const fetches: Record<string, string>[] = [{ accept: "text/html" }, { accept: "text/html, */*; q=0.01", "x-requested-with": "XMLHttpRequest" }, { accept: "text/html", "sec-fetch-dest": "empty", "sec-fetch-mode": "cors" }];
+    for (const headers of fetches) {
+      const fragment = await routes.GET(req("/apps/site/rows", { headers }), ctx("site", ["rows"]));
+      expect(await fragment.text(), JSON.stringify(headers)).toBe('<li class="row">fragment</li>');
+    }
+    // The same answer to a window's navigation, with or without fetch metadata, carries it.
+    const navigations: Record<string, string>[] = [{ accept: "text/html,application/xhtml+xml", "upgrade-insecure-requests": "1" }, { accept: "text/html", "sec-fetch-dest": "iframe", "sec-fetch-mode": "navigate" }];
+    for (const headers of navigations) {
+      const page = await routes.GET(req("/apps/site/rows", { headers }), ctx("site", ["rows"]));
+      expect(await page.text(), JSON.stringify(headers)).toBe(`${FRAME_CAPTURE_GUEST_SNIPPET}<li class="row">fragment</li>`);
+    }
+  });
+
+  it("puts no guest into a page the app sends as a download: the saved file is the app's own bytes", async () => {
+    meta("site");
+    const report = "<!doctype html><html><head><title>Q3</title></head><body>report</body></html>";
+    let disposition = 'attachment; filename="report.html"';
+    handler = (_r, res) => {
+      res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-disposition": disposition });
+      res.end(report);
+    };
+    // A click on an "Export" link is a navigation like any other.
+    const navigations: Record<string, string>[] = [{ accept: "text/html,application/xhtml+xml", "upgrade-insecure-requests": "1" }, { accept: "text/html", "sec-fetch-dest": "document", "sec-fetch-mode": "navigate" }];
+    for (const headers of navigations) {
+      const saved = await routes.GET(req("/apps/site/export", { headers }), ctx("site", ["export"]));
+      expect(saved.headers.get("content-disposition"), JSON.stringify(headers)).toBe(disposition);
+      expect(await saved.text(), JSON.stringify(headers)).toBe(report);
+    }
+    // Shown in the window (`inline`), the same page carries the guest.
+    disposition = "inline";
+    const shown = await routes.GET(req("/apps/site/export", { headers: navigations[0] }), ctx("site", ["export"]));
+    expect(await shown.text()).toContain(FRAME_CAPTURE_GUEST_SNIPPET);
   });
 
   it("strips the base path when the manifest asks", async () => {

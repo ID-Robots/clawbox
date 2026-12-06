@@ -38,9 +38,9 @@ import ChatFileCard from '@/components/ChatFileCard'
 import { extractImageFilesFromClipboard } from '@/lib/clipboard'
 import { useT } from '@/lib/i18n'
 import { useChatToolCalls, ToolCallPills } from '@/lib/chat-tool-events'
-import { isCodingAgentTool } from '@/lib/use-coding-agent-activity'
+import { isCodingAgentTool, isCodingStartTool } from '@/lib/use-coding-agent-activity'
 import { isClawdleTool } from '@/lib/clawdle/use-clawdle-chat-cards'
-import { CodingChatCards, NewAppCardSlot, NewAppToggleButton, useCodingChatCards, useNewAppCard } from '@/components/CodingChatCards'
+import { cardsForChat, CodingChatCards, NewAppCardSlot, NewAppToggleButton, useCodingChatCards, useNewAppCard } from '@/components/CodingChatCards'
 import { CHAT_ATTACH_EVENT, CHAT_MESSAGE_EVENT, type ChatAttachDetail, type ChatMessageDetail } from '@/lib/ui-events'
 import { useChatFullscreen, useChatTextScale, usePhoneViewport } from '@/lib/use-chat-phone-layout'
 import { ChatFullscreenButton, ChatHeaderStrip, ChatTextSizeBar, ChatTextSizeButton } from '@/components/ChatPhoneChrome'
@@ -165,12 +165,13 @@ import {
   HISTORY_RETRY_DELAYS_MS,
   RESTORE_HANDSHAKE_TIMEOUT_MS,
   TRANSCRIPT_REFRESH_MS,
+  nextTranscriptRefreshMs,
   classifyRestoreFailure,
   isRestoreAborted,
   restoreWithRetry,
   type RestoreFailureKind,
 } from '@/lib/chat-session-restore'
-import { CHAT_TABS_ROUTE } from '@/lib/chat-tabs'
+import { CHAT_TABS_ROUTE, MAIN_CHAT_ORIGIN } from '@/lib/chat-tabs'
 import { useTr } from '@/lib/i18n-floor'
 
 
@@ -199,6 +200,9 @@ const COMPOSER_OPTIONS_ID = 'chatapp-composer-options'
 // The pause before a dropped live chat opens a new socket — ChatPopup's
 // RETRY_DELAY: long enough that a gateway bouncing under it is not hammered.
 const DROP_RECONNECT_DELAY_MS = 3000
+
+/** The coding cards' poll here: no desktop ring tells this page of a run, so it keeps the slow idle beat (TASK-3060). */
+const CHAT_APP_CARD_OPTIONS = { idlePoll: true } as const
 
 type Translate = (key: string, params?: Record<string, string | number>) => string
 
@@ -515,8 +519,12 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
   // none of them. Only for the owner's own transcript: another user's chat
   // (`chatUser`) has no coding agent to watch, and the team route is the
   // owner's.
-  const codingCards = useCodingChatCards(chatUser === null)
+  // This page is the owner's main conversation: its cards are the runs and
+  // teams asked for from it (TASK-3059), not every one on the box.
+  // No ring of desktop notices reaches this page, so it keeps the slow idle beat.
+  const codingCards = cardsForChat(useCodingChatCards(chatUser === null, undefined, CHAT_APP_CARD_OPTIONS), MAIN_CHAT_ORIGIN)
   const nudgeCodingCards = codingCards.nudge
+  const refreshCodingCards = codingCards.refresh
   const nudgeClawdleCards = codingCards.clawdle.nudge
   // This page draws one app and no desktop, so "open this and get out of the
   // way" is just "open this": the desktop around /app/<id> is a plain link.
@@ -862,7 +870,11 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
 
   // Follow a turn the box is still running (set below, once `dispatchSend` exists).
   const attachTurnRef = useRef<() => void>(() => {})
-  const loadHistory = useCallback(async (opts?: { restore?: boolean }) => {
+  // The transcript as the re-read's back-off compares it: a merge that found
+  // nothing new hands back the same array (mergeRestoredTranscript).
+  const messagesRef = useRef(messages)
+  useEffect(() => { messagesRef.current = messages }, [messages])
+  const loadHistory = useCallback(async (opts?: { restore?: boolean; change?: { moved: boolean } }) => {
     const transport = adapterRef.current
     // A harness with no replay has nothing to read, and asking would be a call
     // the adapter's own contract answers `unsupported`.
@@ -922,7 +934,14 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
       // yet are kept as well: a reply this page painted live (until the box has
       // a reply for that turn), and this page's own notes (a failed turn, a
       // fallback model).
-      setMessages(prev => mergeRestoredTranscript(prev, chatMsgs, { keepLocalNotes: true, keepUnconfirmedReplies: true }))
+      const keep = { keepLocalNotes: true, keepUnconfirmedReplies: true }
+      // Whether this read moves what is on screen, for the refresh beat's
+      // back-off: asked here, because the updater runs at the next render.
+      if (opts?.change) {
+        const shown = messagesRef.current
+        opts.change.moved = mergeRestoredTranscript(shown, chatMsgs, keep) !== shown
+      }
+      setMessages(prev => mergeRestoredTranscript(prev, chatMsgs, keep))
       // Hermes is still answering here: the page was reloaded or opened while a
       // turn ran, perhaps parked on a question (TASK-2117, as ChatPopup). Follow
       // it, so its text, Stop and its question card come back.
@@ -1247,7 +1266,7 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
             const toolData = payload.data as Record<string, unknown> | undefined
             applyToolEvent(toolData)
             // A coding tool went past: the cards re-ask the box at once.
-            if (typeof toolData?.name === 'string' && isCodingAgentTool(toolData.name)) nudgeCodingCards()
+            if (typeof toolData?.name === 'string' && isCodingAgentTool(toolData.name)) (isCodingStartTool(toolData.name) ? nudgeCodingCards : refreshCodingCards)()
             if (typeof toolData?.name === 'string' && isClawdleTool(toolData.name)) nudgeClawdleCards()
           }
           const stuck = fallbackWatchRef.current.fromAgentFrame(payload, runFailureRef.current.peek(payload.runId))
@@ -1761,7 +1780,7 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
           // is handed over under that name, and `detail` (a shell step's
           // command) is what names the app the step reached.
           applyToolEvent({ toolCallId: event.id, name: event.name, phase: event.phase, detail: event.detail })
-          if (isCodingAgentTool(event.name)) nudgeCodingCards()
+          if (isCodingAgentTool(event.name)) (isCodingStartTool(event.name) ? nudgeCodingCards : refreshCodingCards)()
           if (isClawdleTool(event.name)) nudgeClawdleCards()
         } else if (event.kind === 'clarify' && runIdRef.current === idempotencyKey) {
           // Hermes parked on a question: one card per request id, so a replay
@@ -1868,7 +1887,7 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
     clearToolCalls()
     setSending(false)
     runIdRef.current = null
-  }, [applyStreaming, applyToolEvent, clearToolCalls, appendAssistantReply, nudgeCodingCards, nudgeClawdleCards])
+  }, [applyStreaming, applyToolEvent, clearToolCalls, appendAssistantReply, nudgeCodingCards, refreshCodingCards, nudgeClawdleCards])
 
   // Only while this page has no run of its own: a second follower would paint
   // the answer twice.
@@ -2067,19 +2086,37 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
     // change can all land inside one read, and an older answer settling last
     // would paint over a newer transcript.
     let inFlight = false
-    const refresh = () => {
+    const read = (change?: { moved: boolean }) => {
       if (inFlight || document.visibilityState !== 'visible' || !replayedRef.current) return
       if (sendingRef.current || restoreAbortRef.current) return
       inFlight = true
-      void loadHistory().finally(() => { inFlight = false })
+      return loadHistory({ change }).finally(() => { inFlight = false })
     }
+    const refresh = () => { void read() }
     document.addEventListener('visibilitychange', refresh)
     window.addEventListener('focus', refresh)
-    const tick = setInterval(refresh, TRANSCRIPT_REFRESH_MS)
+    // Slower while the transcript stands still, back to the base the moment
+    // it moves (nextTranscriptRefreshMs, TASK-3060) — decided once the beat's
+    // own read has answered, as the mascot chat does.
+    let wait = TRANSCRIPT_REFRESH_MS
+    let seen = messagesRef.current
+    let tick: ReturnType<typeof setTimeout> | null = null
+    let stopped = false
+    const beat = async () => {
+      tick = null
+      const change = { moved: false }
+      try { await read(change) } catch { /* loadHistory reports its own failures */ }
+      if (stopped) return
+      wait = nextTranscriptRefreshMs(wait, change.moved || messagesRef.current !== seen)
+      seen = messagesRef.current
+      tick = setTimeout(() => { void beat() }, wait)
+    }
+    tick = setTimeout(() => { void beat() }, TRANSCRIPT_REFRESH_MS)
     return () => {
+      stopped = true
       document.removeEventListener('visibilitychange', refresh)
       window.removeEventListener('focus', refresh)
-      clearInterval(tick)
+      if (tick) clearTimeout(tick)
     }
   }, [harnessLoaded, caps.hasLiveConnection, caps.canListHistory, loadHistory])
 

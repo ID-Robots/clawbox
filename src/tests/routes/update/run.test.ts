@@ -11,6 +11,13 @@ vi.mock("@/lib/updater", () => ({
   startUpdate: vi.fn(),
   isUpdateCompleted: vi.fn(),
   startWouldOverlapUpdate: vi.fn(),
+  releaseBusyWait: vi.fn(() => false),
+}));
+
+// The audit trail, watched: a mid-run "Update anyway" leaves a record too.
+vi.mock("@/lib/audit-log", async (orig) => ({
+  ...(await orig<typeof import("@/lib/audit-log")>()),
+  recordAudit: vi.fn(async () => {}),
 }));
 
 // The /updating screen's "What's new" prefetch (TASK-1205): git and GitHub,
@@ -19,15 +26,18 @@ vi.mock("@/lib/update-whats-new-server", () => ({
   prefetchUpdateWhatsNew: vi.fn(),
 }));
 
-import { startUpdate, isUpdateCompleted, startWouldOverlapUpdate } from "@/lib/updater";
+import { startUpdate, isUpdateCompleted, releaseBusyWait, startWouldOverlapUpdate } from "@/lib/updater";
 import { activeAgentWork } from "@/lib/update-busy";
 import { prefetchUpdateWhatsNew } from "@/lib/update-whats-new-server";
+import { recordAudit } from "@/lib/audit-log";
 
 const mockStartUpdate = vi.mocked(startUpdate);
 const mockIsUpdateCompleted = vi.mocked(isUpdateCompleted);
 const mockStartWouldOverlap = vi.mocked(startWouldOverlapUpdate);
 const mockPrefetch = vi.mocked(prefetchUpdateWhatsNew);
 const mockActiveAgentWork = vi.mocked(activeAgentWork);
+const mockReleaseBusyWait = vi.mocked(releaseBusyWait);
+const mockRecordAudit = vi.mocked(recordAudit);
 
 describe("POST /setup-api/update/run", () => {
   let updateRunPost: (req: Request) => Promise<Response>;
@@ -57,6 +67,7 @@ describe("POST /setup-api/update/run", () => {
     mockIsUpdateCompleted.mockResolvedValue(false);
     mockStartWouldOverlap.mockResolvedValue(false);
     mockPrefetch.mockResolvedValue(undefined);
+    mockReleaseBusyWait.mockReturnValue(false);
 
     const mod = await import("@/app/setup-api/update/run/route");
     updateRunPost = mod.POST;
@@ -115,8 +126,64 @@ describe("POST /setup-api/update/run", () => {
       mockActiveAgentWork.mockResolvedValue({ coding: 1, agents: 0, total: 1 });
       const res = await updateRunPost(jsonRequest({ force: true, ignoreBusy: true }));
       expect(res.status).toBe(200);
-      expect(mockStartUpdate).toHaveBeenCalled();
+      expect(mockStartUpdate).toHaveBeenCalledWith({ allowHarnessDowngrade: false, ignoreBusy: true });
       expect(mockActiveAgentWork).not.toHaveBeenCalled();
+    });
+
+    it("/updating's Resume and Try again skip the start check only: the run they start still waits", async () => {
+      mockActiveAgentWork.mockResolvedValue({ coding: 1, agents: 0, total: 1 });
+      const res = await updateRunPost(jsonRequest({ force: true, skipBusyCheck: true }));
+      expect(res.status).toBe(200);
+      expect(mockStartUpdate).toHaveBeenCalledWith({ allowHarnessDowngrade: false, ignoreBusy: false });
+      expect(mockActiveAgentWork).not.toHaveBeenCalled();
+    });
+
+    it("a run that starts without ignoreBusy is told so, and still waits before its gateway stops", async () => {
+      const res = await updateRunPost(jsonRequest({ force: true }));
+      expect(res.status).toBe(200);
+      expect(mockStartUpdate).toHaveBeenCalledWith({ allowHarnessDowngrade: false, ignoreBusy: false });
+    });
+
+    it("releaseBusyWait during a run that holds a gateway stop back is that run's \"Update anyway\", never a second run", async () => {
+      mockReleaseBusyWait.mockReturnValue(true);
+      mockStartWouldOverlap.mockResolvedValue(true);
+      const res = await updateRunPost(jsonRequest({ releaseBusyWait: true }));
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({ started: false, busyReleased: true });
+      expect(mockReleaseBusyWait).toHaveBeenCalledTimes(1);
+      expect(mockRecordAudit).toHaveBeenCalledWith(
+        expect.objectContaining({ event: "update_start", detail: { busyReleased: true } }),
+        expect.anything(),
+      );
+      expect(mockStartUpdate).not.toHaveBeenCalled();
+      expect(mockActiveAgentWork).not.toHaveBeenCalled();
+    });
+
+    it("a release that lands once no wait holds a stop back (the run ended, or its wait did) changes nothing and starts nothing", async () => {
+      const res = await updateRunPost(jsonRequest({ releaseBusyWait: true }));
+      expect(res.status).toBe(409);
+      expect(await res.json()).toMatchObject({ started: false, busyReleased: false });
+      expect(mockReleaseBusyWait).toHaveBeenCalledTimes(1);
+      expect(mockStartUpdate).not.toHaveBeenCalled();
+      expect(mockRecordAudit).not.toHaveBeenCalled();
+    });
+
+    it("ignoreBusy alone during a run is not the release: the wizard, Resume and Try again are told it is in progress", async () => {
+      mockReleaseBusyWait.mockReturnValue(true);
+      mockStartWouldOverlap.mockResolvedValue(true);
+      const res = await updateRunPost(jsonRequest({ force: true, ignoreBusy: true }));
+      expect(await res.json()).toEqual({ started: false, error: "Update already in progress" });
+      const resumed = await updateRunPost(jsonRequest({ force: true, skipBusyCheck: true }));
+      expect(await resumed.json()).toEqual({ started: false, error: "Update already in progress" });
+      expect(mockReleaseBusyWait).not.toHaveBeenCalled();
+      expect(mockStartUpdate).not.toHaveBeenCalled();
+    });
+
+    it("without ignoreBusy a running update's wait is left alone", async () => {
+      mockStartWouldOverlap.mockResolvedValue(true);
+      const res = await updateRunPost(jsonRequest({ force: true }));
+      expect(await res.json()).toEqual({ started: false, error: "Update already in progress" });
+      expect(mockReleaseBusyWait).not.toHaveBeenCalled();
     });
 
     it("only a literal true is the override", async () => {
@@ -149,11 +216,11 @@ describe("POST /setup-api/update/run", () => {
     // "Back up and update anyway" (src/lib/harness-downgrade.ts): without it the
     // updater refuses a run that would install an older harness.
     await updateRunPost(jsonRequest({ force: true }));
-    expect(mockStartUpdate).toHaveBeenLastCalledWith({ allowHarnessDowngrade: false });
+    expect(mockStartUpdate).toHaveBeenLastCalledWith({ allowHarnessDowngrade: false, ignoreBusy: false });
     await updateRunPost(jsonRequest({ force: true, allowHarnessDowngrade: "true" }));
-    expect(mockStartUpdate).toHaveBeenLastCalledWith({ allowHarnessDowngrade: false });
+    expect(mockStartUpdate).toHaveBeenLastCalledWith({ allowHarnessDowngrade: false, ignoreBusy: false });
     await updateRunPost(jsonRequest({ force: true, allowHarnessDowngrade: true }));
-    expect(mockStartUpdate).toHaveBeenLastCalledWith({ allowHarnessDowngrade: true });
+    expect(mockStartUpdate).toHaveBeenLastCalledWith({ allowHarnessDowngrade: true, ignoreBusy: false });
   });
 
   it("handles invalid JSON body gracefully", async () => {

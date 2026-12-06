@@ -8,7 +8,9 @@ import { fenceFor, memberRoots, ownerScope, type FilesFence } from "@/lib/files-
  * src/lib/files-scope.ts. SERVER ONLY.
  *
  *   - no person (the agent's MCP bearer), the owner, or any user of a HOME box
- *     (`org_mode` off): the owner's browse root, exactly as before;
+ *     (`org_mode` off): the owner's browse root, exactly as before — except
+ *     the owner's screen recordings (`Recordings/`), which only the owner is
+ *     served;
  *   - a member of staff on an ORGANISATION box: their own home and the shared
  *     folder, nothing else;
  *   - a signed-in user other than the owner on a box whose switch cannot be
@@ -102,13 +104,13 @@ export async function filesFenceFor(request: Request): Promise<FilesFenceAnswer>
     if (/(?:^|;\s*)clawbox_session=/.test(request.headers.get("cookie") ?? "")) {
       return refuse(503, "session_unknown", "Who is signed in could not be checked just now. Try again in a moment.");
     }
-    return { ok: true, fence: fenceFor(ownerScope()), limitedUser: null };
+    return { ok: true, fence: fenceFor(ownerScope(undefined, false)), limitedUser: null };
   }
   if (who.isOwner) return { ok: true, fence: fenceFor(ownerScope()), limitedUser: null };
   const { readOrgModeStrict } = await import("@/lib/org-mode-server");
   const on = await readOrgModeStrict();
   if (on === null) return refuse(503, "org_mode_unknown", "The box's settings could not be read just now. Try again in a moment.");
-  if (!on) return { ok: true, fence: fenceFor(ownerScope()), limitedUser: who.username };
+  if (!on) return { ok: true, fence: fenceFor(ownerScope(undefined, false)), limitedUser: who.username };
 
   const username = who.username;
   const home = await homeOf(username);

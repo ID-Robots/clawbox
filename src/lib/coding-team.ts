@@ -226,6 +226,10 @@ export const WORKER_BRIEF = [
   "You are ONE WORKER of a small coding team. The task you were given is one part of a larger goal; other workers do the other parts in their own sessions, before or after you.",
   "Do your task and only your task: do not redo, undo or 'improve' the parts that belong to others, and stay inside the files your task names unless the task cannot be done otherwise — say so in your report if you had to.",
   "Scratch files go in your evidence folder only — never in /tmp, never beside the project. A write anywhere else is refused, and a refused write counts against your task.",
+  // Claude Code cannot resolve a `cd` target with [ ] in it, so while any Read
+  // deny rule exists (fileDenyRules) it refuses every read after that cd — a
+  // PreToolUse allow does not lift it. The same read naming the path passes.
+  "Never `cd` into a folder whose name has [ ] in it (a Next.js `[locale]`): every command after that cd is refused. Name the path in the command instead (`grep -n x \"src/app/[locale]/page.tsx\"`), or use Grep and Glob.",
   "Your files count only once they are committed on your branch: the runner commits what you changed when you finish, and a `git add` and `git commit` of your files in your own folder before your final message is welcome.",
   "Your final message is read by the team's reviewer and quoted to the next worker: state what you changed (file names), how it can be checked, and anything you could not finish.",
   "Message a SIBLING with team_message (to=\"sibling\", its run id is in your task text under 'Teammates at work now') when your task needs a file, a name, a schema or an API shape that a teammate owns and that is not in your folder yet: ask for exactly that, in one message. If a teammate's message asks you for such a thing, answer it once with the exact answer (file name, field names, function signature) — that is the one reply that is not an acknowledgement.",
@@ -239,6 +243,8 @@ export interface StartTeamInput {
   projectId?: string | null;
   directory?: string | null;
   source: CodingRunSource;
+  /** The owner's chat that asked for the team (TeamBoard.originSessionKey): the team route's, from `findChatOrigin`. */
+  originSessionKey?: string | null;
   /**
    * How hard every run of the team thinks, as the CALLER sent it — one of
    * OFFERED_EFFORT_LEVELS, else `invalid`. Kept on the board and handed to
@@ -398,7 +404,7 @@ export async function startTeam(input: StartTeamInput): Promise<TeamView> {
 
   // The owner's team is created in the owner's name; the assistant's by the
   // system on its behalf — the audit says which, and the routes gate on it.
-  const board = createBoard({ goal, projectId, directory, source: input.source, dynamic, effort }, input.source === "owner" ? OWNER : SYSTEM);
+  const board = createBoard({ goal, projectId, directory, source: input.source, originSessionKey: input.originSessionKey, dynamic, effort }, input.source === "owner" ? OWNER : SYSTEM);
   if (busy || waiting.length) {
     setTeamStatus(board, SYSTEM, "queued", busy ? `Waiting for team ${busy} to finish` : `Waiting behind ${waiting.length} queued team(s)`);
     saveBoard(board);
@@ -1858,6 +1864,8 @@ async function runAsSingleRun(team: LiveTeam, tasks: readonly TeamTask[], source
           source,
           extraBrief: repoMapBrief(board, null),
           effort: board.effort,
+          // The team's worker: on the owner's worker provider, model and effort.
+          modelRole: "worker",
         });
       } catch (err) {
         if (err instanceof SlotsFullError && Date.now() - waitingSince < RUN_BUDGET_MS) {

@@ -5,6 +5,7 @@ import type { RemoteReachability, StepStatus, StepState, UpdatePhase, UpdateStat
 import { useT } from "@/lib/i18n";
 import { useTr } from "@/lib/i18n-floor";
 import { cleanVersion } from "@/lib/version-utils";
+import { UPDATE_IGNORE_BUSY_FLAG } from "@/lib/update-constants";
 import ReconnectingOverlay from "./ReconnectingOverlay";
 
 interface UpdateStepProps {
@@ -478,6 +479,11 @@ export default function UpdateStep({ onNext }: UpdateStepProps) {
       const res = await fetch("/setup-api/update/run", {
         method: "POST",
         signal: controller.signal,
+        // The first-boot wizard runs before any assistant is set up, so there
+        // is no agent run for the busy gate to protect, and a refusal here
+        // would only strand the wizard.
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ [UPDATE_IGNORE_BUSY_FLAG]: true }),
       });
       if (!res.ok) throw new Error(`Start update failed (${res.status})`);
       // A 200 can still say the click started nothing: another run holds the

@@ -1,8 +1,9 @@
 import type { CaptureEngineId } from "@/lib/screenshot/session";
 
 /**
- * The Screenshot app's two remembered options: "Capture with" (the engine) and
- * "Hide this window while capturing".
+ * The Screenshot app's remembered options: "Capture with" (the engine), "Hide
+ * this window while capturing" and the screen recorder's "Microphone" switch
+ * (TASK-2995, off unless the owner turned it on).
  *
  * They persist through the desktop's preferences (`/setup-api/preferences`,
  * one JSON value under `ui_screenshot_settings`), the store the Terminal keeps
@@ -20,11 +21,13 @@ export const SCREENSHOT_SETTINGS_KEY = "ui_screenshot_settings";
 export interface ScreenshotSettings {
   engine: CaptureEngineId;
   hideWindow: boolean;
+  microphone: boolean;
 }
 
 export const DEFAULT_SCREENSHOT_SETTINGS: Readonly<ScreenshotSettings> = Object.freeze({
   engine: "dom",
   hideWindow: true,
+  microphone: false,
 });
 
 const ENGINES: ReadonlySet<string> = new Set<CaptureEngineId>(["dom", "display"]);
@@ -45,6 +48,7 @@ export function normalizeScreenshotSettings(raw: unknown): ScreenshotSettings {
       ? (record.engine as CaptureEngineId)
       : DEFAULT_SCREENSHOT_SETTINGS.engine,
     hideWindow: typeof record.hideWindow === "boolean" ? record.hideWindow : DEFAULT_SCREENSHOT_SETTINGS.hideWindow,
+    microphone: record.microphone === true,
   };
 }
 

@@ -289,6 +289,11 @@ describe("merging a history read", () => {
     expect(mergeRestoredTranscript([], server)).toBe(server);
   });
 
+  it("hands back the empty list on screen when the read is empty too", () => {
+    const shown: ChatMessage[] = [];
+    expect(mergeRestoredTranscript(shown, [])).toBe(shown);
+  });
+
   it("hands back the list on screen when the read changed nothing", () => {
     const shown = [user("hi", 1, "r:user"), assistant("Hello", 2)];
     expect(mergeRestoredTranscript(shown, shown.map((m) => ({ ...m })))).toBe(shown);

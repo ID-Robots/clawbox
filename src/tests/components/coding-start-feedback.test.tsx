@@ -16,7 +16,7 @@ import CodingTeamActivityCard from "@/components/CodingTeamActivityCard";
 import CodingAgentLiveAgents from "@/components/CodingAgentLiveAgents";
 import { runCardLabels, teamCardLabels } from "@/components/CodingChatCards";
 import type { TeamView } from "@/components/CodingTeamPage";
-import { START_POLL_MS, START_WATCH_MS, useCodingAgentActivity, type CodingAgentActivity, type TeamActivity } from "@/lib/use-coding-agent-activity";
+import { AFTER_LIVE_MS, START_POLL_MS, START_WATCH_MS, useCodingAgentActivity, type CodingAgentActivity, type TeamActivity } from "@/lib/use-coding-agent-activity";
 import type { CodingStartView } from "@/lib/coding-start-phase";
 
 const en = translations.en;
@@ -209,11 +209,13 @@ describe("useCodingAgentActivity while something starts", () => {
     expect(runPolls(fetchMock)).toBe(3);
     const atWatchEnd = runPolls(fetchMock);
     await act(async () => { await vi.advanceTimersByTimeAsync(START_WATCH_MS + 6_000); });
+    expect(runPolls(fetchMock)).toBeGreaterThan(atWatchEnd);
+    // Past the watch: the few rounds owed after it (AFTER_LIVE_MS), then
+    // nothing at all — a quiet chat waits for the next signal (TASK-3060).
+    await act(async () => { await vi.advanceTimersByTimeAsync(AFTER_LIVE_MS.reduce((a, b) => a + b, 0) + 1_000); });
     const settled = runPolls(fetchMock);
-    // Past the watch: at most one more round, then nothing until the idle check.
-    await act(async () => { await vi.advanceTimersByTimeAsync(20_000); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
     expect(runPolls(fetchMock)).toBe(settled);
-    expect(settled).toBeGreaterThan(atWatchEnd);
   });
 });
 

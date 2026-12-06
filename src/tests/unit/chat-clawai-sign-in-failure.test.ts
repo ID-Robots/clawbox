@@ -7,6 +7,7 @@ import {
   EMPTY_RUN_TEXT,
 } from "@/lib/chat-error-text";
 import { projectGatewayHistory } from "@/lib/harness/openclaw-gateway-adapter";
+import { translations } from "@/lib/translations";
 import {
   isAckOnlyReply,
   isEmptyReply,
@@ -96,6 +97,35 @@ describe("a ClawBox AI turn the box's sign-in cannot serve", () => {
     const zero = "429 Too many requests. Requests per Minute (actual/limit): 0/0.";
     expect(chatFailureNote(zero, { provider: "xai", model: "xai/grok-4.6" })).toMatchObject({ variant: "notice" });
     expect(chatFailureNote(zero, { provider: "xai" }).actions).toBeUndefined();
+  });
+
+  it("says a Free account needs a verified card, with the portal link and no sign-in button (TASK-3020)", () => {
+    const line = "Free ClawBox AI needs a verified payment card in your ClawBox portal. Nothing is charged. https://clawbox.com/portal/dashboard";
+    const body = '{"valid":false,"error":"Free plan not activated: add a card in the portal","code":"free_plan_not_activated"}';
+    for (const [raw, context] of [
+      // The code in the provider's detail line, under the gateway's own shrug.
+      ["The agent run failed before producing a reply.", { provider: "deepseek", reason: "auth", detail: `HTTP 403: ${body}` }],
+      // The portal's words only, as an SDK keeps them from a string `error`.
+      ['402 "Free plan not activated: add a card in the portal"', { provider: "deepseek", reason: "billing" }],
+      // The body as the Hermes adapter relays it, with no context at all.
+      [`Error code: 403 - ${body}`, undefined],
+      // The code alone, underscores escaped as OpenClaw's history writes them.
+      ['HTTP 403: {"code":"free\\_plan\\_not\\_activated"}', undefined],
+    ] as const) {
+      expect(describeChatFailure(raw, context)).toBe(line);
+      expect(chatFailureNote(raw, context)).toEqual({ text: line });
+    }
+  });
+
+  it("says the verified-card line in the owner's language, with the same portal link (TASK-3020)", () => {
+    const raw = 'Error code: 403 - {"valid":false,"error":"Free plan not activated: add a card in the portal","code":"free_plan_not_activated"}';
+    const english = translations.en["paidGate.freePlanNeedsCard"];
+    for (const locale of ["bg", "de", "es", "fr", "it", "ja", "nl", "sv", "zh"] as const) {
+      const line = translations[locale]["paidGate.freePlanNeedsCard"];
+      expect(line, locale).not.toBe(english);
+      const words = { t: (key: string) => translations[locale][key] ?? key, locale };
+      expect(describeChatFailure(raw, undefined, words)).toBe(`${line} https://clawbox.com/portal/dashboard`);
+    }
   });
 });
 

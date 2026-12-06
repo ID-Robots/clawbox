@@ -16,7 +16,7 @@ const GATEWAY_URL = process.env.GATEWAY_URL || "http://127.0.0.1:18789";
 // shared by connect-src (fetch probes) and img-src (the handoff overlays'
 // <img> probes) so the two CSP directives can't drift apart.
 const LOCAL_LAN_SOURCES = "http://*.local http://*.local:* https://*.local https://*.local:*";
-// The build's own version, "v4.4.0": package.json's number with the "v" that
+// The build's own version, "v4.4.2": package.json's number with the "v" that
 // `readClawboxVersion` (updater.ts) puts on it for /setup-api/update/versions.
 // About falls back to this until that route answers, so the two must never
 // name different releases. It used to be `git describe --tags`, which names
@@ -259,14 +259,17 @@ const nextConfig: NextConfig = {
       // https://i.ytimg.com: the thumbnail of a YouTube card in the chat
       // (`[embed url=… /]`, src/lib/chat-markdown.tsx) — that one host only.
       // Its player frame is already covered by frame-src's https: below.
-      `img-src 'self' data: blob: ${LOCAL_LAN_SOURCES} https://i.ytimg.com`,
+      // https://docs.clawbox.com: the update screen's "What's new" clips and
+      // their posters (TASK-3164) — in img-src and media-src only, never
+      // connect-src or script-src.
+      `img-src 'self' data: blob: ${LOCAL_LAN_SOURCES} https://i.ytimg.com https://docs.clawbox.com`,
       "font-src 'self'",
       // media-src is not inherited from img-src: without it media
       // falls back to default-src 'self', and a blob: <audio> — the
       // Voice tab's sample clip, fetched as WAV and played from an
       // object URL — is refused by every browser ("Media load rejected
       // by URL safety check") while the request itself succeeded.
-      "media-src 'self' blob: data:",
+      "media-src 'self' blob: data: https://docs.clawbox.com",
       // `data:` in connect-src: the OpenClaw Control UI, served on
       // these paths through the gateway proxy, FETCHES its Font
       // Awesome icons as `data:image/svg+xml,…` rather than assigning

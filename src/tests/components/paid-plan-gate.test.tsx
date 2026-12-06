@@ -18,7 +18,7 @@
  * Pro and the internal `pro` is Max. Both pass.
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor } from "@/tests/helpers/test-utils";
+import { fireEvent, render, screen, waitFor, within } from "@/tests/helpers/test-utils";
 import { translations } from "@/lib/translations";
 import CodingAgentSetupWizard from "@/components/CodingAgentSetupWizard";
 import MemoryShardWizard from "@/components/MemoryShardWizard";
@@ -320,6 +320,28 @@ describe("the device handoff inside the gate", () => {
     await screen.findByTestId("paid-gate-connected", undefined, { timeout: 5_000 });
     expect(screen.queryByTestId("paid-gate-connect-start")).toBeNull();
     expect(screen.queryByTestId("paid-gate-connect-error")).toBeNull();
+  }, 10_000);
+
+  it("links the portal when the account needs a verified card (TASK-3020)", async () => {
+    const line = "Free ClawBox AI needs a verified payment card in your ClawBox portal. Nothing is charged.";
+    vi.stubGlobal("fetch", vi.fn(async (input: string | URL) => {
+      const url = input.toString();
+      if (url === "/setup-api/ai-models/status") return json({ clawaiConfigured: false, clawaiAccountTier: null });
+      if (url === "/setup-api/ai-models/clawai/start") {
+        return json({ user_code: "WDJB-MJHT", verification_url: "https://clawbox.com/portal/device", interval: 1 });
+      }
+      if (url === "/setup-api/ai-models/clawai/poll") return json({ status: "error", error: line });
+      return json({ installed: true, connected: false, login: null, paths: [] });
+    }));
+
+    render(<MemoryShardWizard onDone={vi.fn()} />);
+    await waitFor(() =>
+      expect(screen.getByTestId("paid-gate")).toHaveAttribute("data-face", "connect"));
+    fireEvent.click(screen.getByTestId("paid-gate-connect-start"));
+
+    const error = await screen.findByTestId("paid-gate-connect-error", undefined, { timeout: 5_000 });
+    expect(error).toHaveTextContent(line);
+    expect(within(error).getByRole("link")).toHaveAttribute("href", "https://clawbox.com/portal/dashboard");
   }, 10_000);
 
   it("stops polling when the owner cancels", async () => {

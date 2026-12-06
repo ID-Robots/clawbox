@@ -66,6 +66,18 @@ function hermesPayload(overrides: Record<string, unknown> = {}) {
   };
 }
 
+/**
+ * The fields a row may carry: the seven the strip renders plus the optional
+ * `credentialLane`. Stated once so the two contracts — settled and booting —
+ * cannot drift, and so adding a field is one edit here rather than three.
+ */
+const ROW_FIELDS = ["credentialHeld", "enabled", "id", "isDefault", "label", "section", "state"];
+function expectOnlyRowFields(row: Record<string, unknown>) {
+  for (const key of Object.keys(row)) expect(ROW_FIELDS.includes(key) || key === "credentialLane").toBe(true);
+  for (const key of ROW_FIELDS) expect(row).toHaveProperty(key);
+  if ("credentialLane" in row) expect(["api-key", "sign-in"]).toContain(row.credentialLane);
+}
+
 interface Row {
   id: string;
   label: string;
@@ -379,6 +391,58 @@ describe("GET /setup-api/providers/status — OpenClaw", () => {
     expect(rowFor(body, "openai")!.state).toBe("disconnected");
   });
 
+  it("says WHICH OpenAI credential runs, and says it as a word", async () => {
+    // A pasted API key beside an existing ChatGPT sign-in: both make the single
+    // `openai` row read Connected, and the owner could not tell which one was
+    // answering. The row names the store; the secret never appears.
+    readConfig.mockResolvedValue({
+      auth: {
+        profiles: {
+          "openai:chatgpt": { provider: "openai", mode: "oauth" },
+          "openai:manual": { provider: "openai", mode: "api_key" },
+        },
+        order: { openai: ["openai:manual", "openai:chatgpt"] },
+      },
+      agents: { defaults: { model: { primary: "anthropic/claude-sonnet-4-6" } } },
+    });
+    const raw = await (await GET()).text();
+    expect(raw).not.toMatch(/sk-[A-Za-z0-9_-]{8,}/);
+    const body = JSON.parse(raw);
+    expect(rowFor(body, "openai")).toMatchObject({ state: "connected", credentialLane: "api-key" });
+    // One row for the vendor, not one per credential (TASK-2055).
+    expect(body.providers.filter((r: { id: string }) => r.id === "openai")).toHaveLength(1);
+  });
+
+  it("names the sign-in when the sign-in is what runs", async () => {
+    readConfig.mockResolvedValue({
+      auth: {
+        profiles: { "codex:default": { provider: "codex", mode: "oauth" } },
+        order: { openai: ["codex:default"] },
+      },
+      agents: { defaults: { model: { primary: "anthropic/claude-sonnet-4-6" } } },
+    });
+    const body = await (await GET()).json();
+    // The legacy `codex` spelling folds onto the one `openai` row, and the lane
+    // travels with it.
+    expect(rowFor(body, "openai")).toMatchObject({ state: "connected", credentialLane: "sign-in" });
+  });
+
+  it("says nothing when the box cannot tell which credential runs", async () => {
+    readConfig.mockResolvedValue({
+      auth: {
+        profiles: {
+          "openai:chatgpt": { provider: "openai", mode: "oauth" },
+          "openai:manual": { provider: "openai", mode: "api_key" },
+        },
+      },
+      agents: { defaults: { model: { primary: "anthropic/claude-sonnet-4-6" } } },
+    });
+    const body = await (await GET()).json();
+    const row = rowFor(body, "openai");
+    expect(row!.state).toBe("connected");
+    expect(row).not.toHaveProperty("credentialLane");
+  });
+
   it("collapses the wire spellings of one vendor onto one row", async () => {
     // `deepseek` is ClawBox AI's provider id in openclaw.json, and `codex` is
     // the ChatGPT-subscription spelling of OpenAI. Two rows for one vendor in a
@@ -566,7 +630,10 @@ describe("the response carries statuses, never credentials", () => {
     for (const row of body.providers) {
       // `credentialHeld` is a yes/no, never the credential: it tells the two
       // "needs sign-in" rows apart for the row's sign-out (TASK-2114).
-      expect(Object.keys(row).sort()).toEqual(["credentialHeld", "enabled", "id", "isDefault", "label", "section", "state"]);
+      // `credentialLane` is optional and only the OpenAI row carries it (which
+      // store a turn spends), so the contract is "nothing outside this set"
+      // with the required five pinned below.
+      expectOnlyRowFields(row);
       expect(typeof row.isDefault).toBe("boolean");
       expect(typeof row.credentialHeld).toBe("boolean");
       expect(typeof row.enabled).toBe("boolean");
@@ -590,7 +657,7 @@ describe("the response carries statuses, never credentials", () => {
     );
     expect(body.providers.some((row: Row) => row.state === "checking")).toBe(true);
     for (const row of body.providers) {
-      expect(Object.keys(row).sort()).toEqual(["credentialHeld", "enabled", "id", "isDefault", "label", "section", "state"]);
+      expectOnlyRowFields(row);
       expect(["connected", "disconnected", "needs-reauth", "checking", "unknown"]).toContain(row.state);
     }
   });

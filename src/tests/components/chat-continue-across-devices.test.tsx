@@ -7,6 +7,7 @@ import { resetChatPhoneLayoutMemory } from "@/lib/chat-phone-layout";
 import { isChatTabKey, mergeTabInventory, parseActivity, parseTabList, type ChatTabInventory } from "@/lib/chat-tabs";
 import { installHermesBox, mountHermesChat } from "@/tests/helpers/hermes-chat-box";
 import { translations } from "@/lib/translations";
+import { TRANSCRIPT_REFRESH_MS } from "@/lib/chat-session-restore";
 import type { ReactNode } from "react";
 
 vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
@@ -622,5 +623,31 @@ describe("a box that pushes nothing", () => {
     await arrive();
     await screen.findByText("Sent from the phone");
     expect(box.historyReads.length).toBeGreaterThan(reads);
+  });
+
+  it.each(["mascot chat", "full page"])("follows a re-read that found something new on the quick beat, not the slow one set before it — %s", async (surface) => {
+    Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "visible" });
+    // The clock runs on its own too, so the mount's own waits still pass.
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldAdvanceTime: true });
+    try {
+      const box = installHermesBox();
+      if (surface === "full page") render(<ChatApp />);
+      else await mountHermesChat(box);
+      await screen.findByText("Earlier in this chat.");
+      // Nothing moves for a while: the beat is down to one read in 30 s.
+      await act(async () => { await vi.advanceTimersByTimeAsync(200_000); });
+      box.storedTranscript = [...box.storedTranscript, { role: "user", text: "Sent from the phone", timestamp: 10 }];
+      const reads = box.historyReads.length;
+      for (let s = 0; s < 31 && box.historyReads.length === reads; s++) {
+        await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
+      }
+      expect(box.historyReads.length).toBe(reads + 1);
+      await screen.findByText("Sent from the phone");
+      // That read moved the transcript: the next one is five seconds on, not thirty.
+      await act(async () => { await vi.advanceTimersByTimeAsync(TRANSCRIPT_REFRESH_MS + 1_000); });
+      expect(box.historyReads.length).toBe(reads + 2);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

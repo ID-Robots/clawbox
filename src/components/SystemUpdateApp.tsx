@@ -522,7 +522,40 @@ export default function SystemUpdateApp({ embedded = false }: { embedded?: boole
               {hero.subhead}
             </p>
 
-            {(status === "available" || status === "up-to-date" || status === "drift") && (
+            {run.busy?.waiting ? (
+              // "Wait until done": the hook asks again until the work is done
+              // and the update starts by itself; this is the way out.
+              <div
+                role="status"
+                data-testid="update-busy-waiting"
+                className="mt-6 w-full max-w-md rounded-xl border border-amber-500/30 bg-amber-500/10 px-5 py-4 text-left"
+              >
+                <p className="text-sm font-semibold text-amber-100">
+                  {run.busy.total === 1
+                    ? tr("update.busyWaitingOne", "Waiting for 1 agent run…")
+                    : tr("update.busyWaiting", "Waiting for {count} agent runs…", { count: run.busy.total })}
+                </p>
+                <p className="mt-1 text-sm leading-relaxed text-amber-100/80">
+                  {tr("update.busyWaitingHint", "The update starts by itself once that work is done.")}
+                </p>
+                <div className="mt-3 flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={run.clearBusy}
+                    className="px-4 py-2 rounded-full border border-[var(--border-subtle)] text-sm font-medium text-gray-200 hover:bg-white/5 cursor-pointer"
+                  >
+                    {tr("update.cancel", "Cancel")}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => { const allowDowngrade = run.busy?.allowDowngrade === true; run.clearBusy(); void startUpdate(allowDowngrade, true); }}
+                    className="px-4 py-2 rounded-full border border-[var(--border-subtle)] bg-white/[0.04] text-sm font-semibold text-gray-200 hover:bg-white/[0.08] cursor-pointer"
+                  >
+                    {tr("update.busyUpdateAnyway", "Update anyway")}
+                  </button>
+                </div>
+              </div>
+            ) : (status === "available" || status === "up-to-date" || status === "drift") && (
               <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
                 {(status === "available" || status === "drift") && (
                   <button
@@ -778,15 +811,19 @@ export default function SystemUpdateApp({ embedded = false }: { embedded?: boole
       )}
 
       {/* The box refused the click: agent work is running, and the update would
-          stop it mid-task (GitHub #1269). Cancel waits; the other updates anyway. */}
-      {run.busy && (
+          stop it mid-task (GitHub #1269). Cancel leaves it; "Wait until done"
+          starts the update by itself once the work is done; the last button
+          updates anyway. */}
+      {run.busy && !run.busy.waiting && (
         <ConfirmModal
           titleId="busy-confirm-title"
           title={tr("update.busyTitle", "Agents are working right now")}
           icon="pending_actions"
           confirmLabel={tr("update.busyUpdateAnyway", "Update anyway")}
+          secondaryLabel={tr("update.busyWait", "Wait until done")}
+          onSecondary={run.waitForBusy}
           onCancel={run.clearBusy}
-          onConfirm={() => { run.clearBusy(); void startUpdate(false, true); }}
+          onConfirm={() => { const allowDowngrade = run.busy?.allowDowngrade === true; run.clearBusy(); void startUpdate(allowDowngrade, true); }}
         >
           <p>
             {run.busy.total === 1
@@ -838,6 +875,8 @@ function ConfirmModal({
   confirmLabel,
   onConfirm,
   onCancel,
+  secondaryLabel,
+  onSecondary,
   children,
 }: {
   titleId: string;
@@ -846,6 +885,9 @@ function ConfirmModal({
   confirmLabel: string;
   onConfirm: () => void;
   onCancel: () => void;
+  /** An answer between Cancel and the confirmation, when there is one. */
+  secondaryLabel?: string;
+  onSecondary?: () => void;
   children: ReactNode;
 }) {
   const tr = useTr();
@@ -885,6 +927,15 @@ function ConfirmModal({
           >
             {tr("update.cancel", "Cancel")}
           </button>
+          {secondaryLabel && onSecondary && (
+            <button
+              type="button"
+              onClick={onSecondary}
+              className="px-4 py-2 rounded-lg text-sm font-semibold bg-amber-500/15 border border-amber-500/40 text-amber-100 hover:bg-amber-500/25 cursor-pointer"
+            >
+              {secondaryLabel}
+            </button>
+          )}
           <button
             type="button"
             onClick={onConfirm}

@@ -46,6 +46,8 @@ export const de: Record<string, string> = {
   "settings.providers.signOutTimedOut": "Die Box hat nicht rechtzeitig geantwortet. Die Liste wurde neu gelesen – steht {name} nicht mehr darin, war die Abmeldung erfolgreich.",
   "settings.providers.signedOut": "Von {name} abgemeldet. Melden Sie sich unten erneut an, um es zu nutzen.",
   "settings.providers.empty": "Noch kein Anbieter verbunden — verbinden Sie unten einen.",
+  "settings.providers.laneApiKey": "mit API-Schlüssel",
+  "settings.providers.laneSignIn": "mit ChatGPT-Anmeldung",
 
   // === System password card ===
   "settings.security.passwordLabel": "Passwort",
@@ -1475,6 +1477,7 @@ export const de: Record<string, string> = {
   "paidGate.requiresPlan": "Benötigt den Plan Pro oder Max",
   "paidGate.upgradeLink": "Upgrade",
   "paidGate.loading": "Ihr Plan wird geprüft …",
+  "paidGate.freePlanNeedsCard": "Das kostenlose ClawBox AI benötigt eine bestätigte Zahlungskarte in Ihrem ClawBox-Portal. Es wird nichts berechnet.",
 
   // === Local AI: install on click (owner's decision, 2026-09-14) ===
   "localModels.install.download": "Herunterladen",

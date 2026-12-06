@@ -34,6 +34,8 @@ export const bg: Record<string, string> = {
   "settings.providers.signOutTimedOut": "Кутията не отговори навреме. Списъкът е прочетен отново — ако {name} вече не е в него, изходът е успешен.",
   "settings.providers.signedOut": "Излязохте от {name}. Влезте отново по-долу, за да го използвате.",
   "settings.providers.empty": "Все още няма свързан доставчик — свържете един по-долу.",
+  "settings.providers.laneApiKey": "използва API ключ",
+  "settings.providers.laneSignIn": "използва вход с ChatGPT",
 
   // === System password card ===
   "settings.security.passwordLabel": "Парола",
@@ -1462,6 +1464,7 @@ export const bg: Record<string, string> = {
   "paidGate.requiresPlan": "Изисква план Pro или Max",
   "paidGate.upgradeLink": "Надграждане",
   "paidGate.loading": "Планът се проверява…",
+  "paidGate.freePlanNeedsCard": "Безплатният ClawBox AI изисква потвърдена платежна карта във вашия ClawBox портал. Нищо не се таксува.",
 
   // === Local AI: install on click (owner's decision, 2026-09-14) ===
   "localModels.install.download": "Изтегляне",

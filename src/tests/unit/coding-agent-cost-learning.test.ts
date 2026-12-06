@@ -357,6 +357,19 @@ describe("a team's roles on their own providers", () => {
     expect(handed(worker.id, "model")).toBe("claude-sonnet-5-5");
   });
 
+  it("starts a run named as the worker, with no team, on the owner's worker model and effort — a plain run on the provider default", async () => {
+    makePlainProject("plain");
+    writeConfig({ coding_agent_provider: "anthropic", coding_agent_role_models: { worker: { provider: "anthropic", model: "claude-opus-5-5", effort: "max" } } });
+    await connectAnthropic();
+    const plain = await lib.startRun({ task: "build it", directory: "plain", source: "owner" });
+    expect(plain).toMatchObject({ provider: "anthropic", requestedModel: "claude-sonnet-5-5", modelRole: null, team: null });
+    await finished(plain.id);
+    const folded = await lib.startRun({ task: "build it", directory: "plain", source: "owner", modelRole: "worker" });
+    expect(folded).toMatchObject({ provider: "anthropic", requestedModel: "claude-opus-5-5", effort: "max", modelRole: "worker", team: null });
+    await finished(folded.id);
+    expect(handed(folded.id, "model")).toBe("claude-opus-5-5");
+  });
+
   it("keeps a resumed run on the provider and model its session was opened on, whatever the role says now", async () => {
     makePlainProject("plain");
     writeConfig({ coding_agent_role_models: { reviewer: { provider: "anthropic", model: "claude-sonnet-5" } } });

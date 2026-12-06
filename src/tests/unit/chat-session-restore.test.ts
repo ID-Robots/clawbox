@@ -6,6 +6,9 @@ import {
   isRestoreAborted,
   isRetryableRestoreRefusal,
   restoreWithRetry,
+  nextTranscriptRefreshMs,
+  TRANSCRIPT_REFRESH_MAX_MS,
+  TRANSCRIPT_REFRESH_MS,
 } from "@/lib/chat-session-restore";
 import { gatewayFrameError } from "@/lib/chat-gateway-starting";
 import { HarnessError } from "@/lib/harness/transport";
@@ -199,5 +202,18 @@ describe("a turn the gateway never acknowledged", () => {
   it("leaves describeChatFailure's wording alone — a surface with no new chat must not promise one", () => {
     expect(describeChatFailure("Request timeout")).not.toBe(UNACKNOWLEDGED_TURN_TEXT);
     expect(describeChatFailure("Request exceeds the size limit")).toBe("Error: Request exceeds the size limit");
+  });
+});
+
+describe("the transcript re-read's back-off (TASK-3060)", () => {
+  it("doubles while the transcript stands still, to the ceiling, and is back at the base the moment it moves", () => {
+    const waits: number[] = [];
+    let wait = TRANSCRIPT_REFRESH_MS;
+    for (let i = 0; i < 5; i++) {
+      wait = nextTranscriptRefreshMs(wait, false);
+      waits.push(wait);
+    }
+    expect(waits).toEqual([10_000, 20_000, TRANSCRIPT_REFRESH_MAX_MS, TRANSCRIPT_REFRESH_MAX_MS, TRANSCRIPT_REFRESH_MAX_MS]);
+    expect(nextTranscriptRefreshMs(TRANSCRIPT_REFRESH_MAX_MS, true)).toBe(TRANSCRIPT_REFRESH_MS);
   });
 });

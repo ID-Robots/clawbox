@@ -9,6 +9,7 @@ import {
   exposeAllHeaders,
   isAppApiPath,
   isDocumentRequest,
+  isNavigationRequest,
   isNextRouterPreflight,
   isNextRouterRequest,
   isAppRewritableType,
@@ -28,6 +29,7 @@ import { getSessionGeneration, getSessionSigningSecret, getSystemUsername } from
 import { get as configGet } from "@/lib/config-store";
 import { USERS_CONFIG_KEY, parseUserRegistry, registryVersions } from "@/lib/session-identity";
 import { APP_TOKEN_MARK, mintAppToken, splitAppTokenPath, verifyAppToken } from "../../../../../scripts/app-proxy-token.js";
+import { frameCaptureGuestTransform } from "@/lib/screenshot/frame-capture-guest";
 
 export const dynamic = "force-dynamic";
 
@@ -305,7 +307,22 @@ async function proxy(request: NextRequest, params: Promise<{ id: string; path?: 
     isFlightType(contentType) ? rewriteFlightStream(b, id, t, boxOrigin)
       : page ? rewriteInlineFlightStream(rewriteAppBaseStream(b, id, t, boxOrigin, true), id, t, boxOrigin)
         : rewriteAppBaseStream(b, id, t, boxOrigin);
-  const body = method === "HEAD" || !upstream.body ? null : rewrite && token !== null ? rewritten(upstream.body, token) : upstream.body;
+  let body = method === "HEAD" || !upstream.body ? null : rewrite && token !== null ? rewritten(upstream.body, token) : upstream.body;
+  // A page a window loads gets the Screenshot app's frame-capture guest
+  // (src/lib/screenshot/frame-capture-guest.ts, TASK-3124): the sandbox keeps
+  // the desktop from reading the window, so the page draws itself when asked.
+  // Navigations only — never the app's own fetches (an HTML fragment asked
+  // for with `Accept: text/html` among them), an App Router payload, a file
+  // the app sends as a download (`Content-Disposition: attachment`: what is
+  // saved is the app's own bytes), or bytes still in an encoding this hop did
+  // not unwrap — streamed through, so a page that sends its shell first still
+  // shows it first.
+  const html = /^text\/html\b/i.test(out.get("content-type") ?? "");
+  const download = /^\s*attachment\b/i.test(out.get("content-disposition") ?? "");
+  if (body && method === "GET" && html && !download && isNavigationRequest(request.headers) && !routerFetch && (upstreamEncoding === "" || upstreamEncoding === "identity" || bodyWasDecoded)) {
+    body = body.pipeThrough(frameCaptureGuestTransform());
+    out.delete("content-length");
+  }
   return new NextResponse(body, { status: upstream.status, statusText: upstream.statusText, headers: out });
 }
 

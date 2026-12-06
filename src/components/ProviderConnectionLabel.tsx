@@ -1,7 +1,7 @@
 "use client";
 
 import { useT } from "@/lib/i18n";
-import type { ProviderConnectionState } from "@/lib/provider-status";
+import type { ProviderConnectionState, ProviderCredentialLane } from "@/lib/provider-status";
 
 /**
  * One provider's connection state, as a dot AND a word.
@@ -68,11 +68,19 @@ const STATE_STYLES: Record<
 interface ProviderConnectionLabelProps {
   state: ProviderConnectionState;
   className?: string;
+  /**
+   * Which of the provider's credentials is the one in use, when the box filed
+   * more than one under it. Rendered as the same word-and-dot line rather than
+   * a second row, because a second OpenAI row is how TASK-2055 went wrong.
+   * Absent changes nothing — the line reads exactly as it did before.
+   */
+  lane?: ProviderCredentialLane;
 }
 
 export default function ProviderConnectionLabel({
   state,
   className = "",
+  lane,
 }: ProviderConnectionLabelProps) {
   const { t } = useT();
   const style = STATE_STYLES[state];
@@ -88,6 +96,17 @@ export default function ProviderConnectionLabel({
         aria-hidden="true"
       />
       {t(style.labelKey)}
+      {/* The separator is part of the phrase, not padding: "Connected · using
+          API key" is one sentence about one row, and without the dot it reads
+          as two competing statuses. */}
+      {lane && (
+        <span
+          className="font-normal opacity-80"
+          data-testid={`provider-credential-lane-${lane}`}
+        >
+          · {t(lane === "sign-in" ? "settings.providers.laneSignIn" : "settings.providers.laneApiKey")}
+        </span>
+      )}
     </span>
   );
 }

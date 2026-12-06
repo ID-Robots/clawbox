@@ -58,6 +58,8 @@ export const zh: Record<string, string> = {
   "settings.providers.signOutTimedOut": "这台 ClawBox 未能及时响应。列表已重新读取 — 如果 {name} 不再列出，说明已成功退出。",
   "settings.providers.signedOut": "已退出 {name}。如需使用，请在下方重新登录。",
   "settings.providers.empty": "尚未连接任何提供商 — 请在下方连接一个。",
+  "settings.providers.laneApiKey": "使用 API 密钥",
+  "settings.providers.laneSignIn": "使用 ChatGPT 登录",
 
   // === System password card ===
   "settings.security.passwordLabel": "密码",
@@ -1486,6 +1488,7 @@ export const zh: Record<string, string> = {
   "paidGate.requiresPlan": "需要 Pro 或 Max 计划",
   "paidGate.upgradeLink": "升级",
   "paidGate.loading": "正在检查你的计划…",
+  "paidGate.freePlanNeedsCard": "免费版 ClawBox AI 需要在你的 ClawBox 门户中添加一张已验证的支付卡。不会收取任何费用。",
 
   // === Local AI: install on click (owner's decision, 2026-09-14) ===
   "localModels.install.download": "下载",
