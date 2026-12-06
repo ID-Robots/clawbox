@@ -43,12 +43,19 @@ const runner = vi.hoisted(() => ({
   getMaxParallelRuns: vi.fn(),
   getTeamsAtOnce: vi.fn(),
   getTeamsPerProject: vi.fn(),
+  getDefaultDirectory: vi.fn(),
 }));
 /** How many runs a team may have going at once: the box's own number unless a case says otherwise (read on every use, reset before each case). */
 const teamSlots = vi.hoisted(() => ({ value: null as number | null }));
 vi.mock("@/lib/coding-agent", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/coding-agent")>();
   return { ...actual, ...runner, get MAX_TEAM_WORKERS() { return teamSlots.value ?? actual.MAX_TEAM_WORKERS; } };
+});
+// The owner's multi-folder projects: none, unless a case names one.
+const multiFolders = vi.hoisted(() => ({ list: {} as Record<string, Array<{ folder: string; base?: string }>> }));
+vi.mock("@/lib/project-folders", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/project-folders")>();
+  return { ...actual, listProjectFolders: vi.fn(async () => ({ ...multiFolders.list })) };
 });
 // A roomy box: the spawn slot reads it once a worker is starting, and the
 // host's own meminfo is neither the fixture nor the same on every runner.
@@ -265,6 +272,8 @@ beforeEach(async () => {
   // The real spawn slot, watched: what a lead asks it is under test below.
   const actualAgent = await vi.importActual<typeof import("@/lib/coding-agent")>("@/lib/coding-agent");
   runner.teamSpawnSlot.mockImplementation(actualAgent.teamSpawnSlot);
+  runner.getDefaultDirectory.mockImplementation(actualAgent.getDefaultDirectory);
+  multiFolders.list = {};
   team = await import("@/lib/coding-team");
 });
 
@@ -3683,9 +3692,11 @@ describe("teams at once and teams per project", () => {
     expect(done).toMatchObject({ status: "done", error: null, singleRun: true, directory: copy, copyOf: proj("site"), branch: `clawbox/${f.id}` });
     expect(done.unlanded ?? null).toBeNull();
     expect(done.tasks[0]).toMatchObject({ status: "complete", review: { verdict: "accepted" } });
-    // Its one run: from the copy, forked from the team's branch the copy is on.
+    // Its one run: from the copy, forked from the team's branch the copy is on
+    // — a local branch, so its pull request is for the project's base the team
+    // recorded, never for the team's branch.
     const single = starts.filter((s) => !s.team);
-    expect(single).toEqual([expect.objectContaining({ directory: copy, baseBranch: `clawbox/${f.id}` })]);
+    expect(single).toEqual([expect.objectContaining({ directory: copy, baseBranch: `clawbox/${f.id}`, prBase: "master" })]);
     expect(fs.readFileSync(path.join(copy, "zeta.txt"), "utf8")).toBe("zeta\n");
     expect(fs.existsSync(path.join(proj("site"), "zeta.txt"))).toBe(false);
     // The copy and its branch stay: nothing of F's is removed.
@@ -3697,6 +3708,79 @@ describe("teams at once and teams per project", () => {
     const a = await finished(d.id);
     expect(a).toMatchObject({ status: "done", directory: proj("site"), branch: `clawbox/${d.id}` });
     for (const m of plumbing.mergeWorkerBranch.mock.calls) expect(m[0]).toBe(proj("site"));
+  });
+
+  it("with several per project, a multi-folder project's home gets no copy: a second team there waits for the first, then works in the folder", async () => {
+    runner.getTeamsAtOnce.mockResolvedValue(2);
+    runner.getTeamsPerProject.mockResolvedValue("multi");
+    // The home is one of the project's repositories, so a copy could be made of
+    // it — and a run started from that copy would get that one repository alone.
+    fs.mkdirSync(path.join(proj("home"), ".git"), { recursive: true });
+    runner.getDefaultDirectory.mockResolvedValue(path.join(root, "Projects"));
+    multiFolders.list = { home: [{ folder: "home" }, { folder: "api" }] };
+    const gate = holdPlanners();
+    outcomes = [ANY, ANY, ANY, ANY];
+    const first = await team.startTeam({ goal: "Build it", directory: "home", source: "owner" });
+    const second = await team.startTeam({ goal: "Build it again", directory: "home", source: "owner" });
+    expect(second).toMatchObject({ status: "queued", queuePosition: 1 });
+    expect(second.copyOf).toBeUndefined();
+    await plannersHeld(gate, 1);
+    gate.release();
+    expect((await finished(first.id)).status).toBe("done");
+    const done = await finished(second.id);
+    expect(done).toMatchObject({ status: "done", directory: proj("home") });
+    expect(done.copyOf).toBeUndefined();
+    expect(done.log.map((e) => e.message)).toContain(`Team → queued: Waiting for team ${first.id} to finish`);
+    expect(plumbing.ensureTeamBranch.mock.calls.filter((c) => c[3] !== undefined)).toEqual([]);
+  });
+
+  it("with several per project, a team stopped while its copy is made leaves neither the copy nor its branch behind", async () => {
+    runner.getTeamsAtOnce.mockResolvedValue(2);
+    runner.getTeamsPerProject.mockResolvedValue("multi");
+    fs.mkdirSync(path.join(proj("site"), ".git"), { recursive: true });
+    const gate = holdPlanners();
+    outcomes = [ANY, ANY];
+    // The copy is made only once the owner's stop is in.
+    let made: () => void = () => undefined;
+    const making = new Promise<void>((r) => { made = r; });
+    plumbing.ensureTeamBranch.mockImplementation(async (_dir: string, teamId: string, _recorded: unknown, copy?: string) => {
+      if (copy) await making;
+      return { ok: true, branch: `clawbox/${teamId}`, base: "master" };
+    });
+    const first = await team.startTeam({ goal: "Build it", directory: "site", source: "owner" });
+    const second = await team.startTeam({ goal: "Build it again", directory: "site", source: "owner" });
+    expect(second.copyOf).toBe(proj("site"));
+    const copy = path.join(proj("site"), ".clawbox", "worktrees", second.id);
+    expect(team.stopTeam(second.id).status).toBe("stopped");
+    made();
+    await vi.waitFor(() => expect(plumbing.removeWorktree).toHaveBeenCalledWith(proj("site"), copy, { dropBranch: `clawbox/${second.id}` }));
+    // No planner of its own started, and its board never named the copy.
+    expect(starts.filter((s) => (s.team as { id?: string } | null)?.id === second.id)).toEqual([]);
+    expect(team.getTeam(second.id)).toMatchObject({ status: "stopped", directory: proj("site") });
+    await plannersHeld(gate, 1);
+    gate.release();
+    expect((await finished(first.id)).status).toBe("done");
+  });
+
+  it("lowered while a queue pass waits, holds for that pass: the queued team stays queued", async () => {
+    const gate = holdPlanners();
+    outcomes = [ANY, ANY, ANY, ANY];
+    const first = await team.startTeam({ goal: "Build a", directory: "a", source: "owner" });
+    const second = await team.startTeam({ goal: "Build b", directory: "b", source: "owner" });
+    expect(second).toMatchObject({ status: "queued", queuePosition: 1 });
+    await plannersHeld(gate, 1);
+    // Raised to two — and back to one while the pass that raise started still
+    // reads the lead's switch, before it picks a team.
+    runner.getTeamsAtOnce.mockResolvedValue(2);
+    runner.getTeamDynamic.mockImplementationOnce(async () => {
+      runner.getTeamsAtOnce.mockResolvedValue(1);
+      return false;
+    });
+    expect(await team.startNextQueuedTeam()).toBeNull();
+    expect(team.getTeam(second.id)?.status).toBe("queued");
+    gate.release();
+    expect((await finished(first.id)).status).toBe("done");
+    expect((await finished(second.id)).status).toBe("done");
   });
 
   it("lowered while two work, stops neither: the new limit holds back the next start", async () => {

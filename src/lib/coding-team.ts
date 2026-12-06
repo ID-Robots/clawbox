@@ -77,6 +77,7 @@ import { processStore } from "@/lib/process-store";
 import {
   CodingAgentError,
   getAutoPr,
+  getDefaultDirectory,
   getMaxParallelRuns,
   getPrBodyIncludesTask,
   getRun,
@@ -136,6 +137,7 @@ import { addWorkerWorktree, adoptOwnBranchWork, changedFiles, committableFiles, 
 import { linkSharedNodeModules } from "@/lib/coding-run-worktree";
 import { hintInFolder, toFolderPaths } from "@/lib/coding-worktree-paths";
 import { isInside } from "@/lib/file-guard";
+import { listProjectFolders as listMultiFolderProjects } from "@/lib/project-folders";
 import { healWorktreePaths } from "@/lib/coding-worktree-heal";
 import { answerHead, FINAL_REVIEWER_BRIEF, finalReviewerTask, finalReviewRoom, parseVerdict, REVIEWER_BRIEF, REVIEWER_NUDGE, reviewerTask, SHELL_REVIEWER_BRIEF, type ReviewCheckout, type Verdict } from "@/lib/coding-team-reviewer";
 import { runProjectSuite, SUITE_GATE_TIMEOUT_MS, suiteFailure, suiteNote, suiteRejection } from "@/lib/coding-team-suite";
@@ -387,35 +389,51 @@ function projectKey(b: Pick<TeamBoard, "projectId" | "directory" | "copyOf">): s
  * root of a git repository's main checkout — the folders a run is given a
  * worktree of. A code project sits in ClawBox's own checkout, and a plain
  * folder, a sub-folder of a repository or a multi-folder project has no
- * worktree to give.
+ * worktree to give: a multi-folder project's home (`homes`, read by the
+ * caller) may be one of its repositories, but a run there gets a worktree of
+ * EACH of them, and one started from a copy of the home would get only that one.
  */
-function canHaveCopy(b: Pick<TeamBoard, "projectId" | "directory">): boolean {
+function canHaveCopy(b: Pick<TeamBoard, "projectId" | "directory">, homes: ReadonlySet<string>): boolean {
   if (b.projectId) return false;
   const dir = path.resolve(b.directory);
   try {
-    return gitCommonRoot(dir) === dir && fs.statSync(path.join(dir, ".git")).isDirectory();
+    return !homes.has(fs.realpathSync(dir)) && gitCommonRoot(dir) === dir && fs.statSync(path.join(dir, ".git")).isDirectory();
   } catch {
     return false;
   }
 }
 
 /**
+ * The homes of the owner's multi-folder projects (`<project folder>/<name>`,
+ * project-folders.ts), as `multiFolderListFor` in coding-agent.ts finds them:
+ * read before the synchronous turn, like the team settings.
+ */
+async function multiFolderHomes(): Promise<Set<string>> {
+  const names = Object.keys(await listMultiFolderProjects());
+  if (!names.length) return new Set();
+  const root = await getDefaultDirectory();
+  const realRoot = await fs.promises.realpath(root).catch(() => path.resolve(root));
+  return new Set(names.map((name) => path.join(realRoot, name)));
+}
+
+/**
  * May `b` start now, given the teams at work, the owner's teams at once
- * (`limit`, read by the caller) and teams per project? `wait` is why not, as
+ * (`limit`, read by the caller), teams per project and the multi-folder
+ * homes (`homes`, `canHaveCopy`)? `wait` is why not, as
  * its queued line says it — the team in its project first, since it waits for
  * that one whatever else settles; `copy` says it starts in a copy of its own:
  * another team works in its project folder itself and teams per project is
  * `multi`. Two teams never write to the same folder or branch, so a team whose
  * folder cannot have a copy waits for that team in `multi` too.
  */
-function teamTurn(b: Pick<TeamBoard, "projectId" | "directory">, limit: number, perProject: TeamsPerProjectMode): { wait: string } | { copy: boolean } {
+function teamTurn(b: Pick<TeamBoard, "projectId" | "directory">, limit: number, perProject: TeamsPerProjectMode, homes: ReadonlySet<string>): { wait: string } | { copy: boolean } {
   const ids = workingTeamIds();
   const key = projectKey(b);
   const inProject = ids
     .map((id) => live.get(id)?.board ?? loadBoard(id))
     .filter((w): w is TeamBoard => !!w && (isInside(projectKey(w), key) || isInside(key, projectKey(w))));
   const inFolder = inProject.filter((w) => !w.copyOf);
-  const holder = perProject === "multi" ? (canHaveCopy(b) ? undefined : inFolder[0]) : inProject[0];
+  const holder = perProject === "multi" ? (canHaveCopy(b, homes) ? undefined : inFolder[0]) : inProject[0];
   if (holder) return { wait: `Waiting for team ${holder.id} to finish` };
   if (ids.length >= limit) return { wait: ids.length === 1 ? `Waiting for team ${ids[0]} to finish` : `Waiting for one of teams ${ids.join(", ")} to finish` };
   return { copy: inFolder.length > 0 };
@@ -466,12 +484,13 @@ export async function startTeam(input: StartTeamInput): Promise<TeamView> {
   // The owner's two team settings as they stand NOW, like the lead's switch.
   const limit = await teamsAtOnceNow();
   const perProject = await getTeamsPerProject();
+  const homes = await multiFolderHomes();
   // Read after the last await, with the board made in the same synchronous
   // step: two asks arriving together cannot both find the box free.
   const waiting = queuedBoards();
-  const turn = waiting.some((q) => "copy" in teamTurn(q, limit, perProject))
+  const turn = waiting.some((q) => "copy" in teamTurn(q, limit, perProject, homes))
     ? { wait: `Waiting behind ${waiting.length} queued team(s)` }
-    : teamTurn({ projectId, directory }, limit, perProject);
+    : teamTurn({ projectId, directory }, limit, perProject, homes);
   if ("wait" in turn && waiting.length >= MAX_QUEUED_TEAMS) {
     throw new CodingAgentError("busy", `There are already ${MAX_QUEUED_TEAMS} coding teams waiting on this ClawBox. Wait for the queue to move, or ask the owner to cancel one.`);
   }
@@ -740,9 +759,10 @@ function queuedBoards(): TeamBoard[] {
  */
 export async function startNextQueuedTeam(): Promise<TeamView | null> {
   if (!queuedBoards().length) return null;
-  const limit = await teamsAtOnceNow();
-  const perProject = await getTeamsPerProject();
-  if (!queuedBoards().some((q) => "copy" in teamTurn(q, limit, perProject))) return null;
+  let limit = await teamsAtOnceNow();
+  let perProject = await getTeamsPerProject();
+  let homes = await multiFolderHomes();
+  if (!queuedBoards().some((q) => "copy" in teamTurn(q, limit, perProject, homes))) return null;
   if (!(await isCodingAgentEnabled())) {
     if (!teamStore.queueRetry) {
       teamStore.queueRetry = setTimeout(() => {
@@ -754,6 +774,11 @@ export async function startNextQueuedTeam(): Promise<TeamView | null> {
     return null;
   }
   const dynamic = await getTeamDynamic();
+  // The settings once more, as the last awaits: a limit the owner lowered
+  // while this pass waited above holds for what it starts below.
+  limit = await teamsAtOnceNow();
+  perProject = await getTeamsPerProject();
+  homes = await multiFolderHomes();
   // Looked at again after the awaits, and launched in the same synchronous
   // step: two settles racing here must not start two teams for one turn. A
   // launched team is live at once, so the next look counts it.
@@ -761,7 +786,7 @@ export async function startNextQueuedTeam(): Promise<TeamView | null> {
   for (;;) {
     let next: { board: TeamBoard; copy: boolean } | null = null;
     for (const q of queuedBoards()) {
-      const turn = teamTurn(q, limit, perProject);
+      const turn = teamTurn(q, limit, perProject, homes);
       if ("copy" in turn) {
         next = { board: q, copy: turn.copy };
         break;
@@ -1584,7 +1609,12 @@ async function runTeam(team: LiveTeam, source: CodingRunSource, resume: TeamResu
   if (board.copyOf && board.directory === board.copyOf) {
     const copy = path.join(board.copyOf, WORKTREES_DIR, board.id);
     const made = await ensureTeamBranch(board.copyOf, board.id, recordedTeamBase, copy);
-    if (team.stopRequested) return;
+    if (team.stopRequested) {
+      // Stopped while it was made: no planner read it and the board never
+      // named it, so it goes, its branch too — nothing else would remove it.
+      if (made.ok) await removeWorktree(board.copyOf, copy, { dropBranch: made.branch });
+      return;
+    }
     if (!made.ok) {
       setTeamStatus(board, SYSTEM, "failed", `Another team works in this project folder, and a copy of its own could not be made: ${firstLine(made.detail, 300)}`);
       saveBoard(board);
@@ -1989,8 +2019,10 @@ async function runAsSingleRun(team: LiveTeam, tasks: readonly TeamTask[], source
           task: singleRunTask(board, tasks),
           projectId: board.projectId,
           directory: board.directory,
-          // In a team's own copy: forked from, and merged home into, the team's branch the copy is on.
-          ...(board.copyOf && board.branch ? { baseBranch: board.branch } : {}),
+          // In a team's own copy: forked from, and merged home into, the team's
+          // branch the copy is on — a local branch, so its pull request is for
+          // the project's base the team recorded.
+          ...(board.copyOf && board.branch ? { baseBranch: board.branch, prBase: board.base } : {}),
           source,
           extraBrief: repoMapBrief(board, null),
           effort: board.effort,

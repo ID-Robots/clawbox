@@ -2724,6 +2724,13 @@ export interface StartRunInput {
    * branch does not exist, and when the run would get no worktree to fork.
    */
   baseBranch?: unknown;
+  /**
+   * Internal: the branch the run's automatic pull request targets, when it is
+   * not `baseBranch`. A coding team's run in the team's own copy forks from,
+   * and merges home into, the team's LOCAL branch; its pull request is for
+   * the project's base (coding-team.ts `runAsSingleRun`).
+   */
+  prBase?: string | null;
   /** Internal: set only by the automatic review pass, naming the run under review. */
   reviewOf?: string | null;
   /** Internal: set only by the review loop, naming the run whose pull request
@@ -14709,6 +14716,7 @@ export async function startRun(input: StartRunInput): Promise<CodingRun> {
   const givenExperience = requireExperience(input.experience);
   const givenEffort = requireEffort(input.effort);
   const givenBase = requireBaseBranch(input.baseBranch);
+  const givenPrBase = requireBaseBranch(input.prBase);
   // The local-only AI lock (TASK-2501) is asked by `assertCanSpawn` below, on
   // the provider this run will use and before anything of a run is touched (a
   // resume would otherwise put its worktree back on disk first); the check in
@@ -14983,7 +14991,7 @@ export async function startRun(input: StartRunInput): Promise<CodingRun> {
           number: null,
           url: null,
           branch,
-          base,
+          base: givenPrBase ?? base,
           checks: emptyChecks(),
           detail: null,
           startedAt: Date.now(),

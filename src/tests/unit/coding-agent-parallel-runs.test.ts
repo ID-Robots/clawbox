@@ -677,4 +677,16 @@ describe("a run's own copy of the project", () => {
     expect(git(dir, "rev-parse", "--abbrev-ref", "HEAD")).toBe("master");
     await finished(started.id);
   });
+
+  it("aims its pull request at the base it is given, not at the local branch its copy forks from", async () => {
+    // A coding team's run in the team's own copy: forked from, and merged home
+    // into, the team's local branch; its pull request is for the project's base.
+    const dir = makeGitProject("alpha");
+    git(dir, "branch", "clawbox/team-abcdefgh");
+    writeConfig({ clawai_token: "claw_test_token", coding_agent_enabled: true, coding_agent_default_directory: projects, coding_agent_auto_pr: true });
+    const started = await lib.startRun({ task: "ship it", directory: "alpha", source: "owner", baseBranch: "clawbox/team-abcdefgh", prBase: "master" });
+    expect(started.worktree?.base).toBe("clawbox/team-abcdefgh");
+    expect(started.pr).toMatchObject({ phase: "opening", branch: `clawbox/${started.id}`, base: "master" });
+    await finished(started.id);
+  });
 });

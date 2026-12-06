@@ -25,7 +25,7 @@ import fs from "fs";
 import { runChild, failureDetail, type ChildResult } from "./child-run";
 import { codingGitIdentityArgs } from "./coding-git-identity";
 import { BOX_FAVICONS } from "./project-icon";
-import { writeRunMarker } from "./coding-folder-kind";
+import { readRunMarker, writeRunMarker } from "./coding-folder-kind";
 
 const CALL_TIMEOUT_MS = 60_000;
 export const WORKTREES_DIR = path.join(".clawbox", "worktrees");
@@ -208,6 +208,13 @@ async function ensureTeamBranchNow(dir: string, teamId: string, recordedBase?: (
   const fork = await forkBase(dir, recordedBase);
   if (!fork.ok) return fork;
   const branch = teamBranchName(teamId);
+  // A copy made for this team before a restart the board did not see through
+  // (`runTeam` names it on the board only after this): taken as it stands —
+  // only when git lists it on the team's branch and its marker names this team.
+  if (copy && (await isTeamCopy(dir, teamId, branch, copy))) {
+    await excludeWorktrees(dir);
+    return { ok: true, branch, base: fork.base };
+  }
   if (copy) fs.mkdirSync(path.dirname(copy), { recursive: true });
   const made = copy
     ? await git(dir, ["worktree", "add", "--no-track", "-b", branch, copy, ...(fork.from ? [fork.from] : [])])
@@ -216,6 +223,21 @@ async function ensureTeamBranchNow(dir: string, teamId: string, recordedBase?: (
   if (copy) writeRunMarker(copy, { kind: "team", id: teamId, project: dir });
   await excludeWorktrees(dir);
   return { ok: true, branch, base: fork.base };
+}
+
+/** Is `copy` this team's own copy of `dir`: a worktree git lists on `branch`, marked as the team's? */
+async function isTeamCopy(dir: string, teamId: string, branch: string, copy: string): Promise<boolean> {
+  const marker = readRunMarker(copy);
+  if (marker?.kind !== "team" || marker.id !== teamId || marker.project !== path.resolve(dir) || marker.path !== path.resolve(copy)) return false;
+  const listed = await git(dir, ["worktree", "list", "--porcelain"]);
+  if (!ok(listed)) return false;
+  const real = (p: string) => { try { return fs.realpathSync(p); } catch { return path.resolve(p); } };
+  const target = real(copy);
+  return listed.stdout.split(/\n\s*\n/).some((record) => {
+    const lines = record.split("\n").map((l) => l.trim());
+    const at = lines.find((l) => l.startsWith("worktree "));
+    return !!at && real(at.slice("worktree ".length)) === target && lines.includes(`branch refs/heads/${branch}`);
+  });
 }
 
 /**
