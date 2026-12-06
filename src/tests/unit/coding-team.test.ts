@@ -3802,6 +3802,45 @@ describe("teams at once and teams per project", () => {
     expect((await finished(second.id)).status).toBe("done");
   });
 
+  it("lowered during a team start's last other read, holds for that start: teams at once is read last", async () => {
+    runner.getTeamsAtOnce.mockResolvedValue(2);
+    const gate = holdPlanners();
+    outcomes = [ANY, ANY, ANY, ANY];
+    const first = await team.startTeam({ goal: "Build a", directory: "a", source: "owner" });
+    await plannersHeld(gate, 1);
+    runner.getTeamsPerProject.mockImplementationOnce(async () => {
+      runner.getTeamsAtOnce.mockResolvedValue(1);
+      return "single";
+    });
+    const second = await team.startTeam({ goal: "Build b", directory: "b", source: "owner" });
+    expect(second).toMatchObject({ status: "queued", queuePosition: 1 });
+    gate.release();
+    expect((await finished(first.id)).status).toBe("done");
+    expect((await finished(second.id)).status).toBe("done");
+  });
+
+  it("lowered while a queue pass's last multi-folder read is pending, holds for that pass", async () => {
+    const gate = holdPlanners();
+    outcomes = [ANY, ANY, ANY, ANY];
+    const first = await team.startTeam({ goal: "Build a", directory: "a", source: "owner" });
+    const second = await team.startTeam({ goal: "Build b", directory: "b", source: "owner" });
+    expect(second).toMatchObject({ status: "queued", queuePosition: 1 });
+    await plannersHeld(gate, 1);
+    runner.getTeamsAtOnce.mockResolvedValue(2);
+    // The pass reads the homes twice: before its awaits, and again at the end.
+    let reads = 0;
+    multiFolders.onRead = () => {
+      if (++reads === 2) runner.getTeamsAtOnce.mockResolvedValue(1);
+    };
+    expect(await team.startNextQueuedTeam()).toBeNull();
+    expect(reads).toBe(2);
+    expect(team.getTeam(second.id)?.status).toBe("queued");
+    multiFolders.onRead = null;
+    gate.release();
+    expect((await finished(first.id)).status).toBe("done");
+    expect((await finished(second.id)).status).toBe("done");
+  });
+
   it("lowered while two work, stops neither: the new limit holds back the next start", async () => {
     runner.getTeamsAtOnce.mockResolvedValue(2);
     const gate = holdPlanners();

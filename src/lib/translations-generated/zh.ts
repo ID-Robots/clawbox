@@ -2174,7 +2174,7 @@ const table: Record<string, string> = {
   "codingAgent.teamsAtOnceHint": "可以同时工作的编程团队数量；其余团队排队等待。所有团队的运行合计仍受“同时运行的数量”限制。更改对下一个开始的团队生效。",
   "codingAgent.teamsAtOnceLabel": "同时工作的团队数",
   "codingAgent.teamsPerProjectFailed": "无法更改每个项目的团队设置。",
-  "codingAgent.teamsPerProjectHint": "一个：同一项目的另一个团队会等待正在工作的团队完成。多个：一旦“同时工作的团队数”有空位就会开始；如果另一个团队正在该文件夹中工作，它会在项目的副本中使用自己的分支工作（仅限 git 项目；其他文件夹和多文件夹项目仍需等待）。",
+  "codingAgent.teamsPerProjectHint": "一个：同一项目的另一个团队会等待正在工作的团队完成。多个：一旦“同时工作的团队数”有空位就会开始（使用电池时一次一个）；如果另一个团队正在该文件夹中工作，它会在项目的副本中使用自己的分支工作（仅限 git 项目；其他文件夹和多文件夹项目仍需等待）。",
   "codingAgent.teamsPerProjectLabel": "每个项目的团队",
   "codingAgent.teamsPerProjectMulti": "多个",
   "codingAgent.teamsPerProjectSingle": "一个",

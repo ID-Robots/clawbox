@@ -691,4 +691,18 @@ describe("a run's own copy of the project", () => {
     expect(started.pr).toMatchObject({ phase: "opening", branch: `clawbox/${started.id}`, base: "release+1" });
     await finished(started.id);
   });
+
+  it("keeps the pull-request base of the run it continues, not the local branch its copy forks from", async () => {
+    const dir = makeGitProject("alpha");
+    git(dir, "branch", "clawbox/team-abcdefgh");
+    writeConfig({ clawai_token: "claw_test_token", coding_agent_enabled: true, coding_agent_default_directory: projects, coding_agent_auto_pr: true });
+    installWrapper([`echo '${JSON.stringify({ type: "system", subtype: "init", session_id: "sess-7" })}'`, `echo '${result("first part")}'`, "exit 0"].join("\n"));
+    const started = await lib.startRun({ task: "ship it", directory: "alpha", source: "owner", baseBranch: "clawbox/team-abcdefgh", prBase: "master" });
+    await finished(started.id);
+    // A follow-up names only the run it continues, as the run route does.
+    const again = await lib.startRun({ task: "carry on", resumeRunId: started.id, source: "owner" });
+    expect(again.worktree?.base).toBe("clawbox/team-abcdefgh");
+    expect(again.pr).toMatchObject({ phase: "opening", base: "master" });
+    await finished(again.id);
+  });
 });

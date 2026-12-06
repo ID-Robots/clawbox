@@ -1083,7 +1083,7 @@ export const nl: Record<string, string> = {
   "codingAgent.teamsAtOnceHint": "Hoeveel codeteams tegelijk mogen werken; de rest wacht op zijn beurt. Al hun runs samen tellen nog steeds mee voor 'Runs tegelijk'. Een wijziging geldt voor het volgende team dat start.",
   "codingAgent.teamsAtOnceFailed": "Het aantal teams tegelijk kon niet worden gewijzigd.",
   "codingAgent.teamsPerProjectLabel": "Aantal teams per project",
-  "codingAgent.teamsPerProjectHint": "Eén: een ander team voor hetzelfde project wacht tot het werkende team klaar is. Meerdere: het start zodra 'Codeteams tegelijk' ruimte laat, in een kopie van het project op een eigen branch zolang een ander team in de map werkt (alleen git-projecten; andere mappen en projecten met meerdere mappen wachten nog steeds).",
+  "codingAgent.teamsPerProjectHint": "Eén: een ander team voor hetzelfde project wacht tot het werkende team klaar is. Meerdere: het start zodra 'Codeteams tegelijk' ruimte laat (op batterij één tegelijk), in een kopie van het project op een eigen branch zolang een ander team in de map werkt (alleen git-projecten; andere mappen en projecten met meerdere mappen wachten nog steeds).",
   "codingAgent.teamsPerProjectSingle": "Eén",
   "codingAgent.teamsPerProjectMulti": "Meerdere",
   "codingAgent.teamsPerProjectFailed": "De instelling voor teams per project kon niet worden gewijzigd.",

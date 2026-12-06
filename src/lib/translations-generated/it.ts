@@ -2174,7 +2174,7 @@ const table: Record<string, string> = {
   "codingAgent.teamsAtOnceHint": "Quanti team di programmazione possono lavorare nello stesso momento; gli altri aspettano il loro turno. Tutte le loro esecuzioni insieme contano comunque per «Esecuzioni contemporanee». Una modifica vale per il prossimo team che parte.",
   "codingAgent.teamsAtOnceLabel": "Team contemporanei",
   "codingAgent.teamsPerProjectFailed": "Non è stato possibile cambiare l'impostazione dei team per progetto.",
-  "codingAgent.teamsPerProjectHint": "Uno: un altro team per lo stesso progetto aspetta che quello al lavoro finisca. Più di uno: parte appena «Team contemporanei» lo consente, in una copia del progetto su un proprio branch mentre un altro team lavora nella cartella (solo progetti git; le altre cartelle e i progetti con più cartelle aspettano comunque).",
+  "codingAgent.teamsPerProjectHint": "Uno: un altro team per lo stesso progetto aspetta che quello al lavoro finisca. Più di uno: parte appena «Team contemporanei» lo consente (a batteria, uno alla volta), in una copia del progetto su un proprio branch mentre un altro team lavora nella cartella (solo progetti git; le altre cartelle e i progetti con più cartelle aspettano comunque).",
   "codingAgent.teamsPerProjectLabel": "Team per progetto",
   "codingAgent.teamsPerProjectMulti": "Più di uno",
   "codingAgent.teamsPerProjectSingle": "Uno",

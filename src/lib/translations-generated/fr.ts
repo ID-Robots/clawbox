@@ -2174,7 +2174,7 @@ const table: Record<string, string> = {
   "codingAgent.teamsAtOnceHint": "Combien d'équipes de code peuvent travailler en même temps ; les autres attendent leur tour. Toutes leurs exécutions ensemble comptent toujours dans « Exécutions simultanées ». Un changement s'applique à la prochaine équipe qui démarre.",
   "codingAgent.teamsAtOnceLabel": "Équipes simultanées",
   "codingAgent.teamsPerProjectFailed": "Impossible de modifier le réglage des équipes par projet.",
-  "codingAgent.teamsPerProjectHint": "Une : une autre équipe pour le même projet attend que celle au travail ait fini. Plusieurs : elle démarre dès que « Équipes simultanées » le permet, dans une copie du projet sur sa propre branche tant qu'une autre équipe travaille dans le dossier (projets git seulement ; les autres dossiers et les projets à plusieurs dossiers attendent toujours).",
+  "codingAgent.teamsPerProjectHint": "Une : une autre équipe pour le même projet attend que celle au travail ait fini. Plusieurs : elle démarre dès que « Équipes simultanées » le permet (une à la fois sur batterie), dans une copie du projet sur sa propre branche tant qu'une autre équipe travaille dans le dossier (projets git seulement ; les autres dossiers et les projets à plusieurs dossiers attendent toujours).",
   "codingAgent.teamsPerProjectLabel": "Équipes par projet",
   "codingAgent.teamsPerProjectMulti": "Plusieurs",
   "codingAgent.teamsPerProjectSingle": "Une",

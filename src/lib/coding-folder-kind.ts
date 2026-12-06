@@ -47,6 +47,8 @@ export interface RunMarker {
   /** Where the worktree was made — a copy of it carries the original's path. */
   path: string;
   createdAt: number;
+  /** A team's copy: the base its branch was forked from, for a copy taken back after a restart. */
+  base?: string;
 }
 
 const ID_RE = /^[A-Za-z0-9_-]{1,80}$/;
@@ -56,9 +58,9 @@ const ID_RE = /^[A-Za-z0-9_-]{1,80}$/;
  * is still found by `git worktree list`; the marker only matters for a COPY
  * of the worktree, which git no longer knows about.
  */
-export function writeRunMarker(worktree: string, marker: { kind: RunMarker["kind"]; id: string; project: string }, now = Date.now()): void {
+export function writeRunMarker(worktree: string, marker: { kind: RunMarker["kind"]; id: string; project: string; base?: string }, now = Date.now()): void {
   if (!ID_RE.test(marker.id)) return;
-  const body: RunMarker = { kind: marker.kind, id: marker.id, project: path.resolve(marker.project), path: path.resolve(worktree), createdAt: now };
+  const body: RunMarker = { kind: marker.kind, id: marker.id, project: path.resolve(marker.project), path: path.resolve(worktree), createdAt: now, ...(marker.base ? { base: marker.base } : {}) };
   try {
     fs.mkdirSync(path.join(worktree, ".clawbox"), { recursive: true });
     fs.writeFileSync(path.join(worktree, RUN_MARKER_FILE), `${JSON.stringify(body)}\n`, { mode: 0o644 });
@@ -76,7 +78,8 @@ export function readRunMarker(dir: string): RunMarker | null {
     if ((m.kind !== "run" && m.kind !== "team") || typeof m.id !== "string" || !ID_RE.test(m.id)) return null;
     if (typeof m.project !== "string" || !path.isAbsolute(m.project)) return null;
     if (typeof m.path !== "string" || !path.isAbsolute(m.path)) return null;
-    return { kind: m.kind, id: m.id, project: m.project, path: m.path, createdAt: typeof m.createdAt === "number" ? m.createdAt : 0 };
+    const base = typeof m.base === "string" && m.base && m.base.length <= 200 && !m.base.startsWith("-") ? { base: m.base } : {};
+    return { kind: m.kind, id: m.id, project: m.project, path: m.path, createdAt: typeof m.createdAt === "number" ? m.createdAt : 0, ...base };
   } catch {
     return null;
   }

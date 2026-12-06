@@ -1082,7 +1082,7 @@ export const de: Record<string, string> = {
   "codingAgent.teamsAtOnceHint": "Wie viele Coding-Teams gleichzeitig arbeiten dürfen; die übrigen warten, bis sie an der Reihe sind. Alle ihre Läufe zusammen zählen weiterhin gegen „Gleichzeitige Läufe“. Eine Änderung gilt für das nächste Team, das startet.",
   "codingAgent.teamsAtOnceFailed": "Die Zahl der gleichzeitigen Teams konnte nicht geändert werden.",
   "codingAgent.teamsPerProjectLabel": "Teams pro Projekt",
-  "codingAgent.teamsPerProjectHint": "Eines: Ein weiteres Team für dasselbe Projekt wartet, bis das arbeitende fertig ist. Mehrere: Es startet, sobald „Gleichzeitige Coding-Teams“ Platz lässt, in einer Kopie des Projekts auf einem eigenen Branch, solange ein anderes Team im Ordner arbeitet (nur Git-Projekte; andere Ordner und Projekte mit mehreren Ordnern warten weiterhin).",
+  "codingAgent.teamsPerProjectHint": "Eines: Ein weiteres Team für dasselbe Projekt wartet, bis das arbeitende fertig ist. Mehrere: Es startet, sobald „Gleichzeitige Coding-Teams“ Platz lässt (im Akkubetrieb nur eines), in einer Kopie des Projekts auf einem eigenen Branch, solange ein anderes Team im Ordner arbeitet (nur Git-Projekte; andere Ordner und Projekte mit mehreren Ordnern warten weiterhin).",
   "codingAgent.teamsPerProjectSingle": "Eines",
   "codingAgent.teamsPerProjectMulti": "Mehrere",
   "codingAgent.teamsPerProjectFailed": "Die Einstellung für Teams pro Projekt konnte nicht geändert werden.",

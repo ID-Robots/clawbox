@@ -1207,8 +1207,9 @@ free works in it), and a folder that cannot have one (not a repository's own
 checkout, a code project, a multi-folder project's home) waits. Any other team is QUEUED
 (`queue_position` in the list; the owner alone cancels one) and starts by
 itself, the oldest that may start first, after a restart too. Every agent is a coding run, so the sandbox and
-the ceilings above apply unchanged; the one-run-at-a-time rule is between
-STRANGERS — a team's own runs share the box, a run of anyone else waits.
+the ceilings above apply unchanged: every run on the box, a team's or anyone
+else's, counts against the owner's runs at once, so teams in separate folders
+run side by side up to that limit and the rest wait for a slot.
 
 What a team COSTS is on its answer too. By default the planner (and the lead)
 runs on the provider's best model and the workers and reviewers on its middle
@@ -1225,7 +1226,9 @@ goes on the board and into every worker's and reviewer's brief, so they do
 not re-explore. `coding_team_status` adds the tokens per role to its metrics,
 the repo map's size and test command, and the RUN-OR-TEAM advice: a plan of
 ONE task runs as one ordinary run (`singleRun`, no team branch, worktree or
-reviewer run — the run settles the owner's usual way), and a plan whose
+reviewer run — the run settles the owner's usual way; a team in a copy of its
+own keeps the copy and its branch: the run forks from the team branch, merges
+home there, and its pull request targets the team's recorded base), and a plan whose
 tasks' `files_hint` mostly overlap (60 % or more of the hinted files named by
 another task too) is said to have been cheaper as a single run; the list
 marks both (`single_run`, `advice`). `coding_team_run`'s description says

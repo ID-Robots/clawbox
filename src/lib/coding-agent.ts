@@ -14993,7 +14993,9 @@ export async function startRun(input: StartRunInput): Promise<CodingRun> {
           number: null,
           url: null,
           branch,
-          base: givenPrBase ?? base,
+          // A continuation keeps the pull-request base of the run it carries
+          // on: a team copy's run forks from the local team branch.
+          base: givenPrBase ?? previous?.pr?.base ?? base,
           checks: emptyChecks(),
           detail: null,
           startedAt: Date.now(),

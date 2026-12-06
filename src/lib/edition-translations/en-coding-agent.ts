@@ -648,7 +648,7 @@ export const codingAgentEn: Record<string, string> = {
   "codingAgent.teamsAtOnceHint": "How many coding teams may work at the same time; the others wait their turn. All their runs together still count against Coding runs at once. A change applies to the next team that starts.",
   "codingAgent.teamsAtOnceFailed": "Could not change the number of teams at once.",
   "codingAgent.teamsPerProjectLabel": "Teams per project",
-  "codingAgent.teamsPerProjectHint": "One: another team for the same project waits until the working one finishes. Several: it starts as soon as Coding teams at once has room, in a copy of the project on a branch of its own while another team works in the folder (git projects only; other folders and multi-folder projects still wait).",
+  "codingAgent.teamsPerProjectHint": "One: another team for the same project waits until the working one finishes. Several: it starts as soon as Coding teams at once has room (one at a time on battery), in a copy of the project on a branch of its own while another team works in the folder (git projects only; other folders and multi-folder projects still wait).",
   "codingAgent.teamsPerProjectSingle": "One",
   "codingAgent.teamsPerProjectMulti": "Several",
   "codingAgent.teamsPerProjectFailed": "Could not change the teams per project setting.",

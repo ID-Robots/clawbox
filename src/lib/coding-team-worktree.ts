@@ -25,7 +25,7 @@ import fs from "fs";
 import { runChild, failureDetail, type ChildResult } from "./child-run";
 import { codingGitIdentityArgs } from "./coding-git-identity";
 import { BOX_FAVICONS } from "./project-icon";
-import { readRunMarker, writeRunMarker } from "./coding-folder-kind";
+import { readRunMarker, RUN_MARKER_FILE, writeRunMarker } from "./coding-folder-kind";
 
 const CALL_TIMEOUT_MS = 60_000;
 export const WORKTREES_DIR = path.join(".clawbox", "worktrees");
@@ -210,34 +210,51 @@ async function ensureTeamBranchNow(dir: string, teamId: string, recordedBase?: (
   const branch = teamBranchName(teamId);
   // A copy made for this team before a restart the board did not see through
   // (`runTeam` names it on the board only after this): taken as it stands —
-  // only when git lists it on the team's branch and its marker names this team.
-  if (copy && (await isTeamCopy(dir, teamId, branch, copy))) {
+  // only when git lists it on the team's branch and its marker names this team
+  // — with the base it was made from, not what the folder is on now. One git
+  // made but the restart came before its marker: no run ever worked there and
+  // its checkout may be partial, so it goes, branch too, and is made again. A
+  // marker that names anything else is left alone, and the add below refuses.
+  const found = copy ? await teamCopy(dir, teamId, branch, copy) : null;
+  if (found?.kind === "mine") {
     await excludeWorktrees(dir);
-    return { ok: true, branch, base: fork.base };
+    return { ok: true, branch, base: found.base ?? fork.base };
+  }
+  if (copy && found?.kind === "unmarked") {
+    await git(dir, ["worktree", "remove", "--force", copy]);
+    await git(dir, ["worktree", "prune"]);
+    await git(dir, ["branch", "-D", branch]);
   }
   if (copy) fs.mkdirSync(path.dirname(copy), { recursive: true });
   const made = copy
     ? await git(dir, ["worktree", "add", "--no-track", "-b", branch, copy, ...(fork.from ? [fork.from] : [])])
     : await git(dir, fork.from ? ["checkout", "--no-track", "-b", branch, fork.from] : ["checkout", "-b", branch]);
   if (!ok(made)) return { ok: false, detail: failureDetail(made, `Creating the team branch ${branch}`) };
-  if (copy) writeRunMarker(copy, { kind: "team", id: teamId, project: dir });
+  if (copy) writeRunMarker(copy, { kind: "team", id: teamId, project: dir, base: fork.base });
   await excludeWorktrees(dir);
   return { ok: true, branch, base: fork.base };
 }
 
-/** Is `copy` this team's own copy of `dir`: a worktree git lists on `branch`, marked as the team's? */
-async function isTeamCopy(dir: string, teamId: string, branch: string, copy: string): Promise<boolean> {
-  const marker = readRunMarker(copy);
-  if (marker?.kind !== "team" || marker.id !== teamId || marker.project !== path.resolve(dir) || marker.path !== path.resolve(copy)) return false;
+/**
+ * What is at `copy` for this team: a worktree git lists on `branch` and marked
+ * as the team's (`mine`, with the base it was made from), the same with no
+ * marker at all (`unmarked`), or anything else (`none`).
+ */
+async function teamCopy(dir: string, teamId: string, branch: string, copy: string): Promise<{ kind: "mine"; base?: string } | { kind: "unmarked" | "none" }> {
   const listed = await git(dir, ["worktree", "list", "--porcelain"]);
-  if (!ok(listed)) return false;
+  if (!ok(listed)) return { kind: "none" };
   const real = (p: string) => { try { return fs.realpathSync(p); } catch { return path.resolve(p); } };
   const target = real(copy);
-  return listed.stdout.split(/\n\s*\n/).some((record) => {
+  const onBranch = listed.stdout.split(/\n\s*\n/).some((record) => {
     const lines = record.split("\n").map((l) => l.trim());
     const at = lines.find((l) => l.startsWith("worktree "));
     return !!at && real(at.slice("worktree ".length)) === target && lines.includes(`branch refs/heads/${branch}`);
   });
+  if (!onBranch) return { kind: "none" };
+  if (!fs.existsSync(path.join(copy, RUN_MARKER_FILE))) return { kind: "unmarked" };
+  const marker = readRunMarker(copy);
+  if (marker?.kind !== "team" || marker.id !== teamId || marker.project !== path.resolve(dir) || marker.path !== path.resolve(copy)) return { kind: "none" };
+  return marker.base ? { kind: "mine", base: marker.base } : { kind: "mine" };
 }
 
 /**

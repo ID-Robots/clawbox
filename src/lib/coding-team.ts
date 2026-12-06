@@ -482,9 +482,10 @@ export async function startTeam(input: StartTeamInput): Promise<TeamView> {
   // queued team reads it again when its turn comes.
   const dynamic = await getTeamDynamic();
   // The owner's two team settings as they stand NOW, like the lead's switch.
+  // Teams at once read last: a limit lowered during the other reads holds.
   const homes = await multiFolderHomes();
-  const limit = await teamsAtOnceNow();
   const perProject = await getTeamsPerProject();
+  const limit = await teamsAtOnceNow();
   // Read after the last await, with the board made in the same synchronous
   // step: two asks arriving together cannot both find the box free.
   const waiting = queuedBoards();
@@ -776,9 +777,9 @@ export async function startNextQueuedTeam(): Promise<TeamView | null> {
   const dynamic = await getTeamDynamic();
   // The settings once more, as the last awaits: a limit the owner lowered
   // while this pass waited above holds for what it starts below.
-  limit = await teamsAtOnceNow();
-  perProject = await getTeamsPerProject();
   homes = await multiFolderHomes();
+  perProject = await getTeamsPerProject();
+  limit = await teamsAtOnceNow();
   // Looked at again after the awaits, and launched in the same synchronous
   // step: two settles racing here must not start two teams for one turn. A
   // launched team is live at once, so the next look counts it.

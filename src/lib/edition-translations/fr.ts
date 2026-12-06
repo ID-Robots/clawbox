@@ -1083,7 +1083,7 @@ export const fr: Record<string, string> = {
   "codingAgent.teamsAtOnceHint": "Combien d'équipes de code peuvent travailler en même temps ; les autres attendent leur tour. Toutes leurs exécutions ensemble comptent toujours dans « Exécutions simultanées ». Un changement s'applique à la prochaine équipe qui démarre.",
   "codingAgent.teamsAtOnceFailed": "Impossible de modifier le nombre d'équipes simultanées.",
   "codingAgent.teamsPerProjectLabel": "Équipes par projet",
-  "codingAgent.teamsPerProjectHint": "Une : une autre équipe pour le même projet attend que celle au travail ait fini. Plusieurs : elle démarre dès que « Équipes simultanées » le permet, dans une copie du projet sur sa propre branche tant qu'une autre équipe travaille dans le dossier (projets git seulement ; les autres dossiers et les projets à plusieurs dossiers attendent toujours).",
+  "codingAgent.teamsPerProjectHint": "Une : une autre équipe pour le même projet attend que celle au travail ait fini. Plusieurs : elle démarre dès que « Équipes simultanées » le permet (une à la fois sur batterie), dans une copie du projet sur sa propre branche tant qu'une autre équipe travaille dans le dossier (projets git seulement ; les autres dossiers et les projets à plusieurs dossiers attendent toujours).",
   "codingAgent.teamsPerProjectSingle": "Une",
   "codingAgent.teamsPerProjectMulti": "Plusieurs",
   "codingAgent.teamsPerProjectFailed": "Impossible de modifier le réglage des équipes par projet.",

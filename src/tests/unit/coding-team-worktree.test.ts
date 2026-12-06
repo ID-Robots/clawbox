@@ -358,10 +358,32 @@ describe("a team's own copy of the project", () => {
     expect((await ensureTeamBranch(dir, "team-cccccccc", undefined, other)).ok).toBe(true);
     writeRunMarker(other, { kind: "team", id: "team-dddddddd", project: dir });
     expect(await ensureTeamBranch(dir, "team-cccccccc", undefined, other)).toMatchObject({ ok: false });
+    // ...and is left as it is.
+    expect(readRunMarker(other)).toMatchObject({ id: "team-dddddddd" });
+    expect(git(other, "rev-parse", "--abbrev-ref", "HEAD")).toBe("clawbox/team-cccccccc");
     // Nor is one moved off the team's branch.
     writeRunMarker(other, { kind: "team", id: "team-cccccccc", project: dir });
     git(other, "checkout", "-q", "-b", "elsewhere");
     expect(await ensureTeamBranch(dir, "team-cccccccc", undefined, other)).toMatchObject({ ok: false });
+  });
+
+  it("taken back, reports the base it was made from, not what the folder is on now", async () => {
+    const copy = copyOf("team-bbbbbbbb");
+    expect(await ensureTeamBranch(dir, "team-bbbbbbbb", undefined, copy)).toMatchObject({ ok: true, base: "master" });
+    // The owner moved the folder to another branch before the restart's retry.
+    git(dir, "checkout", "-q", "-b", "release");
+    expect(await ensureTeamBranch(dir, "team-bbbbbbbb", undefined, copy)).toEqual({ ok: true, branch: "clawbox/team-bbbbbbbb", base: "master" });
+  });
+
+  it("made but never marked (a restart between the two), is removed with its branch and made again", async () => {
+    const copy = copyOf("team-eeeeeeee");
+    expect((await ensureTeamBranch(dir, "team-eeeeeeee", undefined, copy)).ok).toBe(true);
+    fs.rmSync(path.join(copy, ".clawbox"), { recursive: true, force: true });
+    fs.writeFileSync(path.join(copy, "partial.txt"), "half a checkout\n");
+    expect(await ensureTeamBranch(dir, "team-eeeeeeee", undefined, copy)).toEqual({ ok: true, branch: "clawbox/team-eeeeeeee", base: "master" });
+    expect(fs.existsSync(path.join(copy, "partial.txt"))).toBe(false);
+    expect(readRunMarker(copy)).toMatchObject({ kind: "team", id: "team-eeeeeeee", base: "master" });
+    expect(git(copy, "rev-parse", "--abbrev-ref", "HEAD")).toBe("clawbox/team-eeeeeeee");
   });
 });
 
