@@ -12418,6 +12418,33 @@ report_optional_step_failures() {
   echo "CLAWBOX-WARN[post-update-fixups]: these system fixups failed and were skipped:$POST_UPDATE_FAILED_STEPS"
 }
 
+# A trial image (scripts/trial/build-image.sh, which records
+# /etc/clawbox/trial-image) keeps its trial units outside the checkout. A trial
+# updates in place (TASK-3179), so every update installs them again from the
+# new code, exactly as build-image.sh did: without this a trial box would keep
+# the image's pool agent and first-boot step under every later release.
+step_trial_units() {
+  [ -f /etc/clawbox/trial-image ] || return 0
+  local src="$SRC_DIR/scripts/trial" lib=/usr/local/libexec/clawbox/trial unit f
+  if [ ! -f "$src/pool-agent.mjs" ]; then
+    echo "Error: $src has no trial units; the trial's are left as they were" >&2
+    return 1
+  fi
+  install -d -m 0755 "$lib" || return 1
+  install -o root -g root -m 0755 "$src/clone-firstboot.sh" "$lib/clone-firstboot.sh" || return 1
+  install -o root -g root -m 0644 "$src/pool-agent.mjs" "$lib/pool-agent.mjs" || return 1
+  for f in clawbox-trial-firstboot.service clawbox-trial-pool.service clawbox-trial-pool.path; do
+    install -o root -g root -m 0644 "$src/$f" "/etc/systemd/system/$f" || return 1
+  done
+  for unit in clawbox-setup clawbox-gateway; do
+    install -d -m 0755 "/etc/systemd/system/$unit.service.d" || return 1
+    install -o root -g root -m 0644 "$src/clawbox-trial-clawai.conf" "/etc/systemd/system/$unit.service.d/clawbox-trial-clawai.conf" || return 1
+  done
+  systemctl daemon-reload || return 1
+  systemctl enable clawbox-trial-firstboot.service clawbox-trial-pool.path || return 1
+  echo "  Trial units refreshed from $src"
+}
+
 step_post_update() {
   # Reset per RUN, not per shell: the file-scope initialiser above is for
   # `set -u`, and a second call in one shell would otherwise re-report the
@@ -12489,6 +12516,7 @@ step_post_update() {
   # sudoers change the same way. The step is idempotent — cp, daemon-reload,
   # enable — and is exactly what fresh installs already run.
   optional_step systemd_services step_systemd_services
+  optional_step trial_units step_trial_units
   # After the units are in place: ClawBox Vault's packages and its unit, for a
   # box that got here without the updater's apt and rebuild steps.
   optional_step vault_service ensure_vault_service

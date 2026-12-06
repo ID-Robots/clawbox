@@ -12,7 +12,6 @@ import { HARNESS_DOWNGRADE_OVERRIDE_FLAG } from "@/lib/harness-downgrade";
 import { activeAgentWork } from "@/lib/update-busy";
 import { UPDATE_IGNORE_BUSY_FLAG, UPDATE_RELEASE_BUSY_WAIT_FLAG, UPDATE_SKIP_BUSY_CHECK_FLAG } from "@/lib/update-constants";
 import { isSameOriginRequest } from "@/lib/same-origin";
-import { isTrialBox } from "@/lib/trial";
 
 export async function POST(request: Request) {
   if (!isSameOriginRequest(request)) {
@@ -25,15 +24,6 @@ export async function POST(request: Request) {
   // longer start a root-privileged git-pull-and-rebuild. TASK-443/445.
   const unauthorized = await requireSession(request, { allowBootstrap: true });
   if (unauthorized) return unauthorized;
-
-  // A trial VM is never updated in place: the trial pool rolls out new images
-  // (TASK-3117, docs/agents/trial-vm.md).
-  if (await isTrialBox()) {
-    return NextResponse.json({
-      started: false, code: "trial_box",
-      error: "This trial ClawBox is kept up to date by ClawBox, so it is not updated here.",
-    }, { status: 409 });
-  }
 
   // The agent's MCP bearer is not a person: like update/request (the chat
   // path) it never starts the update, it asks the owner, and the update runs

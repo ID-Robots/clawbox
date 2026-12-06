@@ -5,7 +5,6 @@ import { useModalDialog } from "@/hooks/useModalDialog";
 import { useT } from "@/lib/i18n";
 import { useTr } from "@/lib/i18n-floor";
 import { useBuildIdentity } from "@/components/BuildIdentityPanel";
-import { useSessionUser } from "@/lib/use-session-user";
 import {
   AgentVersions,
   canResume,
@@ -201,7 +200,6 @@ export default function SystemUpdateApp({ embedded = false }: { embedded?: boole
   // code. Not polled: it shells out to git and only changes when the box
   // rebuilds.
   const identity = useBuildIdentity(true);
-  const trial = useSessionUser()?.trial === true;
   const driftDetected = !!identity?.drift?.detected;
 
   const fetchVersions = useCallback(async (force = false) => {
@@ -464,17 +462,7 @@ export default function SystemUpdateApp({ embedded = false }: { embedded?: boole
     <div className={embedded ? "relative w-full text-gray-200" : "relative h-full w-full overflow-y-auto bg-[var(--bg-app)] text-gray-200"} data-testid="system-update-app">
       <div className={embedded ? "w-full" : `min-h-full w-full flex items-start justify-center p-6 ${inRun ? "pt-8" : "pt-10"} bg-[var(--bg-deep)]`}>
         <div className={`w-full ${inRun ? "max-w-[1200px]" : "max-w-2xl"} space-y-4`}>
-          {trial ? (
-            // A trial VM is never updated in place: the pool rolls out new
-            // images (TASK-3179), so no button here starts or retries a run.
-            <div className={`${CARD} flex flex-col items-center text-center px-6 pt-10 pb-8`} data-testid="update-trial">
-              <span className="material-symbols-rounded text-emerald-300 mb-3" style={{ fontSize: 56, fontVariationSettings: "'FILL' 1, 'wght' 600" }} aria-hidden="true">verified</span>
-              <HeroHeading className="font-display text-3xl font-bold">{tr("update.trialHeadline", "Kept up to date by ClawBox")}</HeroHeading>
-              <p className="mt-1.5 max-w-md text-sm text-[var(--text-muted)] leading-relaxed">
-                {tr("update.trialSub", "This trial ClawBox is kept up to date by ClawBox, so there is nothing to update here.")}
-              </p>
-            </div>
-          ) : handover ? (
+          {handover ? (
             <UpdateHandover ready={!starting} />
           ) : inRun ? (
             <UpdateRunView
@@ -636,10 +624,10 @@ export default function SystemUpdateApp({ embedded = false }: { embedded?: boole
           {/* The weekly check's switch: on by default, and a notice the owner
               gets without opening this screen — so it sits in plain view,
               not behind Advanced. */}
-          {!trial && status !== "updating" && <WeeklyUpdateCheckCard />}
+          {status !== "updating" && <WeeklyUpdateCheckCard />}
 
           {/* ADVANCED */}
-          {!trial && status !== "updating" && (
+          {status !== "updating" && (
             <div className={CARD}>
               <button
                 type="button"
