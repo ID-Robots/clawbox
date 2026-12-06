@@ -1193,7 +1193,7 @@ export function describeSettings(s: SettingsPayload): string {
   );
   if (typeof s.teamsAtOnce === "number") {
     lines.push(
-      `- teams_at_once: ${s.teamsAtOnce} (${s.minTeamsAtOnce}–${s.maxTeamsAtOnce}; the others queue, and all their runs together stay within max_parallel_runs) · teams_per_project: ${s.teamsPerProject} (${(s.teamsPerProjectModes ?? []).join(", ")}; multi gives each extra team in a project a copy of its own)`,
+      `- teams_at_once: ${s.teamsAtOnce} (${s.minTeamsAtOnce}–${s.maxTeamsAtOnce}; the others queue, and all their runs together stay within max_parallel_runs) · teams_per_project: ${s.teamsPerProject} (${(s.teamsPerProjectModes ?? []).join(", ")}; multi gives a team a copy of its own while another works in its project folder)`,
     );
   }
   lines.push(
@@ -1992,7 +1992,7 @@ export function registerCodingAgentTools(reg: Registrar, ctx: Pick<McpContext, "
       pr_body_includes_task: zEnumOf(PR_BODY_TASK_MODES, "How much of the task a pull request carries: a summary, all of it (redacted), or none.").optional(),
       team_dynamic: z.boolean().optional().describe("May a team's lead add or retire tasks while the team runs?"),
       teams_at_once: z.number().int().min(1).max(AGENT_MAX_TEAMS_AT_ONCE).optional().describe("How many coding teams may work at once; the others queue. Applies to the next team that starts."),
-      teams_per_project: zEnumOf(AGENT_TEAMS_PER_PROJECT_MODES, "single: one working team per project, another waits; multi: several, each extra one in a copy of its own.").optional(),
+      teams_per_project: zEnumOf(AGENT_TEAMS_PER_PROJECT_MODES, "single: one working team per project, another waits; multi: several, one in a copy while another works in the folder.").optional(),
       max_parallel_runs: z.number().int().min(1).max(MAX_PARALLEL_RUNS_CEILING).optional().describe("How many coding runs may go at once; coding_settings_get says this box's range."),
       history_retention: zEnumOf(AGENT_HISTORY_RETENTION_MODES, "What the box keeps of finished runs; \"everything\" also keeps Claude Code's transcripts.").optional(),
       generate_media: z.boolean().optional().describe("May a run have the box draw pictures and speak clips into its project?"),

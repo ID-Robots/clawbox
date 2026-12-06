@@ -1084,7 +1084,7 @@ export const ja: Record<string, string> = {
   "codingAgent.teamsAtOnceHint": "同時に作業できるコーディングチームの数です。ほかのチームは順番を待ちます。すべてのチームの実行を合わせた数は、引き続き「同時に動かす実行の数」に収まります。変更は次に開始するチームから適用されます。",
   "codingAgent.teamsAtOnceFailed": "同時に動かすチームの数を変更できませんでした。",
   "codingAgent.teamsPerProjectLabel": "プロジェクトごとのチーム",
-  "codingAgent.teamsPerProjectHint": "1つ: 同じプロジェクトの別のチームは、作業中のチームが終わるまで待ちます。複数: すぐに開始し、プロジェクトのコピーで専用のブランチを使って作業します（git プロジェクトのみ。ほかのフォルダーは引き続き待ちます）。",
+  "codingAgent.teamsPerProjectHint": "1つ: 同じプロジェクトの別のチームは、作業中のチームが終わるまで待ちます。複数: 「同時に動かすチームの数」に空きができしだい開始し、別のチームがフォルダーで作業している間はプロジェクトのコピーで専用のブランチを使って作業します（git プロジェクトのみ。ほかのフォルダーや複数フォルダーのプロジェクトは引き続き待ちます）。",
   "codingAgent.teamsPerProjectSingle": "1つ",
   "codingAgent.teamsPerProjectMulti": "複数",
   "codingAgent.teamsPerProjectFailed": "プロジェクトごとのチームの設定を変更できませんでした。",

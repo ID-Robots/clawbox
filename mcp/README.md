@@ -1200,9 +1200,11 @@ is) the ORCHESTRATOR opens it once every task is accepted, the suite is green
 and the final review passed, re-offers the tasks a red CI points at (two rounds at
 most) and merges only when the goal asks and every check passes. As many
 teams work at once as the owner's teams at once allows (one by default, one
-on battery), one per project unless teams per project is `multi` — then each
-extra team in a project works in a copy of its own (a git worktree on its own
-branch), and a folder that cannot have one waits. Any other team is QUEUED
+on battery), one per project unless teams per project is `multi` — then a
+team that starts while another works in its project folder itself works in a
+copy of its own (a git worktree on its own branch; a team that finds the folder
+free works in it), and a folder that cannot have one (not a repository's own
+checkout, a code project, a multi-folder project's home) waits. Any other team is QUEUED
 (`queue_position` in the list; the owner alone cancels one) and starts by
 itself, the oldest that may start first, after a restart too. Every agent is a coding run, so the sandbox and
 the ceilings above apply unchanged; the one-run-at-a-time rule is between

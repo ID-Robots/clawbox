@@ -1078,7 +1078,7 @@ export const es: Record<string, string> = {
   "codingAgent.teamsAtOnceHint": "Cuántos equipos de código pueden trabajar al mismo tiempo; los demás esperan su turno. Todas sus ejecuciones juntas siguen contando para «Ejecuciones a la vez». Un cambio se aplica al próximo equipo que empiece.",
   "codingAgent.teamsAtOnceFailed": "No se pudo cambiar el número de equipos a la vez.",
   "codingAgent.teamsPerProjectLabel": "Equipos por proyecto",
-  "codingAgent.teamsPerProjectHint": "Uno: otro equipo para el mismo proyecto espera hasta que termine el que trabaja. Varios: empieza enseguida, en una copia del proyecto en una rama propia (solo proyectos git; las demás carpetas siguen esperando).",
+  "codingAgent.teamsPerProjectHint": "Uno: otro equipo para el mismo proyecto espera hasta que termine el que trabaja. Varios: empieza en cuanto «Equipos a la vez» deja sitio, en una copia del proyecto en una rama propia mientras otro equipo trabaja en la carpeta (solo proyectos git; las demás carpetas y los proyectos de varias carpetas siguen esperando).",
   "codingAgent.teamsPerProjectSingle": "Uno",
   "codingAgent.teamsPerProjectMulti": "Varios",
   "codingAgent.teamsPerProjectFailed": "No se pudo cambiar el ajuste de equipos por proyecto.",

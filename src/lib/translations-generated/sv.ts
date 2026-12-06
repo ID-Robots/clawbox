@@ -2174,7 +2174,7 @@ const table: Record<string, string> = {
   "codingAgent.teamsAtOnceHint": "Hur många kodteam som får arbeta samtidigt; de övriga väntar på sin tur. Alla deras körningar tillsammans räknas fortfarande mot ”Körningar samtidigt”. En ändring gäller nästa team som startar.",
   "codingAgent.teamsAtOnceLabel": "Kodteam samtidigt",
   "codingAgent.teamsPerProjectFailed": "Inställningen för team per projekt kunde inte ändras.",
-  "codingAgent.teamsPerProjectHint": "Ett: ett annat team för samma projekt väntar tills det som arbetar är klart. Flera: det startar direkt, i en kopia av projektet på en egen gren (endast git-projekt; andra mappar väntar fortfarande).",
+  "codingAgent.teamsPerProjectHint": "Ett: ett annat team för samma projekt väntar tills det som arbetar är klart. Flera: det startar så snart ”Kodteam samtidigt” ger plats, i en kopia av projektet på en egen gren medan ett annat team arbetar i mappen (endast git-projekt; andra mappar och projekt med flera mappar väntar fortfarande).",
   "codingAgent.teamsPerProjectLabel": "Team per projekt",
   "codingAgent.teamsPerProjectMulti": "Flera",
   "codingAgent.teamsPerProjectSingle": "Ett",

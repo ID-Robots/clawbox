@@ -2174,7 +2174,7 @@ const table: Record<string, string> = {
   "codingAgent.teamsAtOnceHint": "How many coding teams may work at the same time; the others wait their turn. All their runs together still count against Coding runs at once. A change applies to the next team that starts.",
   "codingAgent.teamsAtOnceLabel": "Coding teams at once",
   "codingAgent.teamsPerProjectFailed": "Could not change the teams per project setting.",
-  "codingAgent.teamsPerProjectHint": "One: another team for the same project waits until the working one finishes. Several: it starts at once, in a copy of the project on a branch of its own (git projects only; other folders still wait).",
+  "codingAgent.teamsPerProjectHint": "One: another team for the same project waits until the working one finishes. Several: it starts as soon as Coding teams at once has room, in a copy of the project on a branch of its own while another team works in the folder (git projects only; other folders and multi-folder projects still wait).",
   "codingAgent.teamsPerProjectLabel": "Teams per project",
   "codingAgent.teamsPerProjectMulti": "Several",
   "codingAgent.teamsPerProjectSingle": "One",
