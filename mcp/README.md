@@ -1206,7 +1206,8 @@ copy of its own (a git worktree on its own branch; a team that finds the folder
 free works in it), and a folder that cannot have one (not a repository's own
 checkout, a code project, a multi-folder project's home) waits. Any other team is QUEUED
 (`queue_position` in the list; the owner alone cancels one) and starts by
-itself, the oldest that may start first, after a restart too. Every agent is a coding run, so the sandbox and
+itself, the oldest that may start first, after a restart too. At most five
+teams wait at once: a start past that is refused (`busy`), not queued. Every agent is a coding run, so the sandbox and
 the ceilings above apply unchanged: every run on the box, a team's or anyone
 else's, counts against the owner's runs at once (all but the automatic review
 passes, which have a pool of their own), so teams in separate folders run side
