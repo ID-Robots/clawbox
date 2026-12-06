@@ -43,6 +43,7 @@ import {
   rewriteFontFaces,
   sanitizeXml,
 } from "@/lib/screenshot/capture-css";
+import { FRAME_PICTURES_BUDGET_MS } from "@/lib/screenshot/frame-capture";
 import { framePicture } from "./frame-picture";
 
 /** Put on anything that must not appear in a capture: the app's own overlay, its countdown. */
@@ -143,6 +144,8 @@ interface Context {
   viewport: Size;
   skipped: SkippedSurface[];
   inlined: Map<string, Promise<string | null>>;
+  /** When the frames' pictures are given up (ms since the epoch): one budget for the whole capture. */
+  framesDeadline: number;
 }
 
 /** Font files are static and large; one fetch serves every capture of the session. */
@@ -400,7 +403,7 @@ function cloneFrame(el: Element, clone: Element, snap: Snapshot, ctx: Context): 
   const viewport = { x: 0, y: 0, width: ctx.viewport.width, height: ctx.viewport.height };
   const picture =
     !inner && el.localName === "iframe" && size.width >= 1 && size.height >= 1 && rectsIntersect(rect, viewport)
-      ? framePicture(el as HTMLIFrameElement, size, ctx.scale, plugin)
+      ? framePicture(el as HTMLIFrameElement, size, ctx.scale, plugin, ctx.framesDeadline)
       : null;
   if (!inner && !picture) report(ctx, "frame", label, rect);
   snap.frames.push({ clone, size, label, rect, inner, picture });
@@ -844,6 +847,7 @@ export async function captureDocument(options: DomCaptureOptions): Promise<DomCa
     viewport,
     skipped: [],
     inlined: new Map(),
+    framesDeadline: Date.now() + FRAME_PICTURES_BUDGET_MS,
   };
   await nextFrame();
   let snap: Snapshot;

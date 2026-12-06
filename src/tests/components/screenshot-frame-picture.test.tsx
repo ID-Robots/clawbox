@@ -9,7 +9,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { askFrame, framePicture, renderOnBox } from "@/components/screenshot/frame-picture";
-import { FRAME_BRIDGE_TIMEOUT_MS, FRAME_PICTURE_URL } from "@/lib/screenshot/frame-capture";
+import { FRAME_BRIDGE_TIMEOUT_MS, FRAME_PICTURES_BUDGET_MS, FRAME_PICTURE_URL } from "@/lib/screenshot/frame-capture";
 import { FRAME_CAPTURE_GUEST_SNIPPET } from "@/lib/screenshot/frame-capture-guest";
 
 /** A PNG header for a `w` × `h` picture, `tag` after it so two pictures differ. */
@@ -152,6 +152,61 @@ describe("framePicture — the order", () => {
     expect(JSON.parse(fetchMock.mock.calls[1][1].body).src).toBe("/setup-api/files/b.pdf");
   });
 
+  it("keeps ONE budget for a whole capture: a frame still waiting for the box past it keeps its own picture, or the tile", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    // The request's own timeout on the faked clock, so the budget can be watched run out.
+    const timeouts: number[] = [];
+    vi.spyOn(AbortSignal, "timeout").mockImplementation((ms: number) => {
+      timeouts.push(ms);
+      const gone = new AbortController();
+      setTimeout(() => gone.abort(new DOMException("timed out", "TimeoutError")), ms);
+      return gone.signal;
+    });
+    // The box takes 12 s for every picture, unless the request is given up first.
+    fetchMock.mockImplementation(
+      (_url: string, init: RequestInit) =>
+        new Promise((resolve, reject) => {
+          const timer = setTimeout(() => resolve(routePng(png(640, 480, "box"))), 12_000);
+          init.signal?.addEventListener("abort", () => {
+            clearTimeout(timer);
+            reject(init.signal?.reason);
+          });
+        }),
+    );
+    const pdf = (name: string) => {
+      const viewer = document.createElement("iframe");
+      viewer.src = `/setup-api/files/Documents/${name}.pdf`;
+      document.body.appendChild(viewer);
+      return viewer;
+    };
+    const [first, second] = [pdf("a"), pdf("b")];
+    const partial = png(640, 480, "partial");
+    guest((req) => answer(req.id, partial, false));
+    const deadline = Date.now() + FRAME_PICTURES_BUDGET_MS;
+    const settled: string[] = [];
+    const pictures = [framePicture(first, SIZE, 1, true, deadline), framePicture(second, SIZE, 1, true, deadline), framePicture(frame, SIZE, 1, false, deadline)].map((p, i) =>
+      p.then((picture) => {
+        settled.push(`frame ${i} at ${FRAME_PICTURES_BUDGET_MS - (deadline - Date.now())} ms`);
+        return picture;
+      }),
+    );
+    await vi.advanceTimersByTimeAsync(FRAME_PICTURES_BUDGET_MS + 50);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(settled).toHaveLength(3);
+    // The two still waiting for the box are answered when the budget runs out, not a moment later.
+    expect(settled.filter((line) => !line.startsWith("frame 0")).sort()).toEqual([`frame 1 at ${FRAME_PICTURES_BUDGET_MS} ms`, `frame 2 at ${FRAME_PICTURES_BUDGET_MS} ms`]);
+    const [a, b, c] = await Promise.all(pictures);
+    expect(a).toBe(await dataUrlOf(png(640, 480, "box")));
+    // The second asked the box with only what was left of the budget, and was given up at its end.
+    expect(timeouts).toEqual([15_000, FRAME_PICTURES_BUDGET_MS - 12_000]);
+    expect(b).toBeNull();
+    // The third's turn came past the budget: the box was never asked, its own picture stands.
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(c).toBe(await dataUrlOf(partial));
+    first.remove();
+    second.remove();
+  });
+
   it("takes from the box only a PNG it can size, never JSON or an empty body", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     guest(() => null);
@@ -276,6 +331,27 @@ describe("the guest — whom it answers", () => {
     ask({ clawboxCapture: { id: ID, width: 640, height: 480, dpr: 1 } });
     await settle();
     expect(replies[1]).toMatchObject({ id: ID, ok: true, complete: false });
+  });
+
+  it("says so too when the host has no box of its own (display: contents) and only what its shadow root holds is drawn", async () => {
+    document.getElementById("g")!.insertAdjacentHTML("beforeend", '<div id="flat" style="display:contents"></div>');
+    const root = document.getElementById("flat")!.attachShadow({ mode: "open" });
+    root.innerHTML = "<p>Q3 report</p>";
+    const zero = { x: 0, y: 0, left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0, toJSON: () => ({}) };
+    // jsdom lays nothing out and has no Range#getBoundingClientRect: the root's content gets the box a browser gives it.
+    Object.defineProperty(Range.prototype, "getBoundingClientRect", {
+      configurable: true,
+      value(this: Range) {
+        return this.startContainer === root ? { ...zero, right: 400, bottom: 300, width: 400, height: 300 } : zero;
+      },
+    });
+    try {
+      ask({ clawboxCapture: { id: ID, width: 640, height: 480, dpr: 1 } });
+      await settle();
+      expect(replies[0]).toMatchObject({ id: ID, ok: true, complete: false });
+    } finally {
+      delete (Range.prototype as { getBoundingClientRect?: unknown }).getBoundingClientRect;
+    }
   });
 
   it("draws a style element's rules as they are now: its text only while it still says the same", async () => {

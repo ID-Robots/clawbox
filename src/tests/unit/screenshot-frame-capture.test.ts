@@ -104,6 +104,11 @@ describe("injectFrameCaptureGuest — first in the page, before anything of the 
     expect(text(injectFrameCaptureGuest(bytes("<p>x</p>")))).toBe(`${G}<p>x</p>`);
     // <header> is not <head>.
     expect(text(injectFrameCaptureGuest(bytes("<html><body><header>h</header>")))).toBe(`<html>${G}<body><header>h</header>`);
+    // A comment may come before the doctype — ended by `--!>` too, as the parser ends it — and the guest still goes after it.
+    expect(text(injectFrameCaptureGuest(bytes("<!-- banner --!><!doctype html><p>x")))).toBe(`<!-- banner --!><!doctype html>${G}<p>x`);
+    expect(text(injectFrameCaptureGuest(bytes("<!--><!-- a --><!doctype html><p>x")))).toBe(`<!--><!-- a --><!doctype html>${G}<p>x`);
+    // A doctype after a tag sets nothing.
+    expect(text(injectFrameCaptureGuest(bytes("<p>x<!doctype html>")))).toBe(`${G}<p>x<!doctype html>`);
   });
 
   it("never pushes a leading <meta charset> out of the browser's 1 KiB prescan", async () => {
@@ -134,6 +139,10 @@ describe("injectFrameCaptureGuest — first in the page, before anything of the 
     // A real charset after such a script still comes before the guest.
     const realAfter = `<head><script>"<meta charset=x>"</script><meta charset="utf-8"><title>t</title>`;
     expect(text(injectFrameCaptureGuest(bytes(realAfter)))).toBe(realAfter.replace('"utf-8">', `"utf-8">${G}`));
+    // A comment the parser ends at `--!>`: what follows it is read, so the guest stays after the doctype, after <head>.
+    const bang = "<!-- banner --!><!doctype html><html><head><title>x</title></head><body>x";
+    expect(text(injectFrameCaptureGuest(bytes(bang)))).toBe(bang.replace("<head>", `<head>${G}`));
+    expect((await streamed([bang.slice(0, 10), bang.slice(10)])).out).toBe(bang.replace("<head>", `<head>${G}`));
   });
 
   it("is one script that removes itself and carries nothing but ASCII", () => {
@@ -180,6 +189,13 @@ describe("frameCaptureGuestTransform — the same, for a page that streams", () 
     expect((await streamed(["<html>", "<body>x", "y</body>"])).out).toBe(`<html>${G}<body>xy</body>`);
     expect((await streamed(["<p>a", "b</p>"])).out).toBe(`${G}<p>ab</p>`);
     expect((await streamed([])).out).toBe("");
+  });
+
+  it("takes no <body> in a script's text for the page's — a <meta charset> in a later chunk still comes before the guest", async () => {
+    const page = `<!doctype html><html><head><script>var tpl = "<body>";</script><meta charset="windows-1251"><title>t</title></head><body>x</body>`;
+    const split = page.indexOf("<meta");
+    const { out } = await streamed([page.slice(0, split), page.slice(split)], true);
+    expect(out).toBe(page.replace('"windows-1251">', `"windows-1251">${G}`));
   });
 
   it("finds <head> in a page sent one byte at a time", async () => {

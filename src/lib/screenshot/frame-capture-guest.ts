@@ -67,6 +67,10 @@ const GUEST_JS = String.raw`
     var r = el.getBoundingClientRect();
     return r.width >= 16 && r.height >= 16 && r.right > 0 && r.bottom > 0 && r.left < innerWidth && r.top < innerHeight;
   }
+  // What a shadow root draws, wherever its host's own box is (display: contents has none).
+  function rootShown(root) {
+    try { var range = document.createRange(); range.selectNodeContents(root); return onScreen(range); } catch (e) { return false; }
+  }
   function asDataUrl(blob) {
     return new Promise(function (resolve) {
       var r = new FileReader();
@@ -204,8 +208,10 @@ const GUEST_JS = String.raw`
       }
       if (gutterX > 0.5) addStyle(clone, "padding-bottom", px(style.paddingBottom) + gutterX + "px");
     }
-    // An open shadow root's content is not copied: a picture without it is not the page.
-    if (el.shadowRoot && onScreen(el)) ctx.complete = false;
+    // An open shadow root's content is not copied: a picture without it is not
+    // the page, whether its host has a box on screen or only what the root
+    // holds is drawn (a host with display: contents has no box at all).
+    if (el.shadowRoot && (onScreen(el) || rootShown(el.shadowRoot))) ctx.complete = false;
     var inner = el.scrollLeft || el.scrollTop ? { x: el.scrollLeft, y: el.scrollTop } : null;
     for (var node = el.firstChild; node; node = node.nextSibling) {
       if (node.nodeType === 3) clone.appendChild(ctx.work.createTextNode(node.data));
@@ -495,6 +501,8 @@ const BODY_RE = /<body[\s>/]/i;
 /** Elements whose content is text up to their own end tag: a `<` in there opens no tag. */
 const RAW_TEXT = new Set(["script", "style", "textarea", "title", "xmp", "iframe", "noembed", "noframes", "noscript", "plaintext"]);
 const TAG_NAME_RE = /<(\/?)([A-Za-z][^\s/>]*)/y;
+/** A comment ends at `-->` or at `--!>`, as the HTML parser reads it. */
+const COMMENT_END_RE = /--!?>/g;
 const ATTR_VALUE_RE = /=\s*(?:"[^"]*"|'[^']*'|(?!["']))/y;
 
 /**
@@ -506,32 +514,41 @@ const ATTR_VALUE_RE = /=\s*(?:"[^"]*"|'[^']*'|(?!["']))/y;
  * one inside a comment, an attribute value or the text of a script, style or
  * other raw-text element — the guest's `</script>` there would end the app's
  * own script. A tag or raw text the text stops in the middle of ends the read.
+ * `body`: a real `<body>` start tag was read on the way.
  */
-function insertionPoint(text: string): number {
+function scanPage(text: string): { at: number; body: boolean } {
   let head = -1;
   let meta = -1;
   let root = -1;
   let doctype = -1;
+  let body = false;
+  // Only comments and white space so far: a doctype here still sets the page's mode.
+  let prelude = true;
   let i = 0;
-  // Past `<head>`, only as far as the prescan window, for a `<meta charset>` after it.
-  while (head < 0 || (meta < 0 && i < CHARSET_PRESCAN_BYTES)) {
+  // Past `<head>`, only as far as the prescan window, for a `<meta charset>` after it, and to a `<body>`.
+  while (head < 0 || (meta < 0 && i < CHARSET_PRESCAN_BYTES) || !body) {
     const lt = text.indexOf("<", i);
     if (lt < 0) break;
+    prelude &&= /^\s*$/.test(text.slice(i, lt));
     if (text.startsWith("<!--", lt)) {
-      const end = text.indexOf("-->", lt + 4);
+      // `<!-->` and `<!--->` are whole (empty) comments too.
+      const empty = /^-?>/.exec(text.slice(lt + 4, lt + 6));
+      COMMENT_END_RE.lastIndex = lt + 4;
+      const end = empty ? lt + 4 + empty[0].length : COMMENT_END_RE.exec(text) ? COMMENT_END_RE.lastIndex : -1;
       if (end < 0) break;
-      i = end + 3;
+      i = end;
       continue;
     }
     if (text[lt + 1] === "!" || text[lt + 1] === "?") {
       const end = text.indexOf(">", lt + 2);
       if (end < 0) break;
-      if (doctype < 0 && /^\s*$/.test(text.slice(0, lt)) && /^<!doctype/i.test(text.slice(lt, lt + 9))) doctype = end + 1;
+      if (doctype < 0 && prelude && /^<!doctype/i.test(text.slice(lt, lt + 9))) doctype = end + 1;
       i = end + 1;
       continue;
     }
     TAG_NAME_RE.lastIndex = lt;
     const name = TAG_NAME_RE.exec(text);
+    prelude = false;
     if (!name) {
       i = lt + 1;
       continue;
@@ -552,6 +569,7 @@ function insertionPoint(text: string): number {
     i = end;
     if (name[1]) continue;
     if (tag === "head" && head < 0) head = end;
+    else if (tag === "body") body = true;
     else if (tag === "html" && root < 0) root = end;
     else if (tag === "meta" && meta < 0 && end <= CHARSET_PRESCAN_BYTES && /charset/i.test(text.slice(lt, end))) meta = end;
     if (RAW_TEXT.has(tag)) {
@@ -561,11 +579,12 @@ function insertionPoint(text: string): number {
       i = close.lastIndex;
     }
   }
-  if (head >= 0) return Math.max(head, meta);
-  if (meta >= 0) return meta;
-  if (root >= 0) return root;
-  if (doctype >= 0) return doctype;
-  return 0;
+  const at = head >= 0 ? Math.max(head, meta) : meta >= 0 ? meta : root >= 0 ? root : doctype >= 0 ? doctype : 0;
+  return { at, body };
+}
+
+function insertionPoint(text: string): number {
+  return scanPage(text).at;
 }
 
 function spliced(bytes: Uint8Array, at: number): Uint8Array<ArrayBuffer> {
@@ -621,7 +640,11 @@ export function frameCaptureGuestTransform(): TransformStream<Uint8Array<ArrayBu
       text += binaryText(chunk);
       const recent = text.slice(from);
       head ||= HEAD_RE.test(recent);
-      body ||= BODY_RE.test(recent);
+      // Until the charset prescan window is all here, only a REAL `<body>` —
+      // read as insertionPoint reads, never one in a script's text — places
+      // the guest: an early place would push a `<meta charset>` still to come
+      // out of that window. Past it, the window is held whole and read anyway.
+      body ||= BODY_RE.test(recent) && (text.length >= CHARSET_PRESCAN_BYTES || scanPage(text).body);
       if ((head && text.length >= CHARSET_PRESCAN_BYTES) || body || text.length >= HEAD_SEARCH_BYTES) place(controller);
     },
     flush(controller) {

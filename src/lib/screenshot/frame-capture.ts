@@ -20,6 +20,12 @@ export const FRAME_CAPTURE_REQUEST = "clawboxCapture";
 export const FRAME_CAPTURE_RESULT = "clawboxCaptureResult";
 /** How long the desktop waits for a frame to draw itself before asking the box. */
 export const FRAME_BRIDGE_TIMEOUT_MS = 3_000;
+/**
+ * One capture's whole budget for its frames' pictures, the box's renders —
+ * one at a time — included: a frame still waiting for the box past it keeps
+ * its own incomplete picture, or the tile. The capture itself gives up at 30 s.
+ */
+export const FRAME_PICTURES_BUDGET_MS = 20_000;
 /** The owner-only fallback route: the frame's page drawn by the box's Chrome. */
 export const FRAME_PICTURE_URL = "/setup-api/screenshots/frame";
 /** A frame's picture larger than this is not a picture of one frame. */

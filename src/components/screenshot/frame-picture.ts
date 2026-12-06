@@ -18,6 +18,7 @@ import {
   FRAME_CAPTURE_REQUEST,
   FRAME_CAPTURE_RESULT,
   FRAME_PICTURE_URL,
+  FRAME_PICTURES_BUDGET_MS,
   MAX_FRAME_PICTURE_BYTES,
   MAX_FRAME_PIXELS,
   desktopFramePath,
@@ -107,21 +108,26 @@ let renderQueue: Promise<unknown> = Promise.resolve();
  * The frame's page drawn by the box's own Chrome (owner-only route), or null.
  * One request at a time: the box draws one picture at a time, and a request
  * sent beside others would spend its own timeout waiting in the box's queue.
+ * Never past `deadline` (the capture's, ms since the epoch): a turn that comes
+ * after it asks nothing, and a request still out at it is given up.
  */
-export function renderOnBox(path: string, size: Size, scale: number): Promise<Blob | null> {
-  const run = renderQueue.then(() => renderOnBoxNow(path, size, scale));
+export function renderOnBox(path: string, size: Size, scale: number, deadline = Date.now() + FRAME_PICTURES_BUDGET_MS): Promise<Blob | null> {
+  const run = renderQueue.then(() => {
+    const left = deadline - Date.now();
+    return left > 0 ? renderOnBoxNow(path, size, scale, Math.min(FRAME_PICTURE_FETCH_TIMEOUT_MS, left)) : null;
+  });
   renderQueue = run;
   return run;
 }
 
-async function renderOnBoxNow(path: string, size: Size, scale: number): Promise<Blob | null> {
+async function renderOnBoxNow(path: string, size: Size, scale: number, timeoutMs: number): Promise<Blob | null> {
   try {
     const res = await fetch(FRAME_PICTURE_URL, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ src: path, width: Math.round(size.width), height: Math.round(size.height), dpr: scale }),
       cache: "no-store",
-      signal: AbortSignal.timeout(FRAME_PICTURE_FETCH_TIMEOUT_MS),
+      signal: AbortSignal.timeout(timeoutMs),
     });
     if (!res.ok || res.headers.get("content-type") !== "image/png") return null;
     return await res.blob();
@@ -133,9 +139,16 @@ async function renderOnBoxNow(path: string, size: Size, scale: number): Promise<
 /**
  * A picture of `frame` as a data URL, by the order above, or null for the tile.
  * `plugin`: the frame is the PDF viewer (or another plugin document), which
- * runs no script of ours and is not asked.
+ * runs no script of ours and is not asked. `deadline`: the capture's, shared
+ * by all its frames (FRAME_PICTURES_BUDGET_MS from its start).
  */
-export async function framePicture(frame: HTMLIFrameElement, size: Size, scale: number, plugin = false): Promise<string | null> {
+export async function framePicture(
+  frame: HTMLIFrameElement,
+  size: Size,
+  scale: number,
+  plugin = false,
+  deadline = Date.now() + FRAME_PICTURES_BUDGET_MS,
+): Promise<string | null> {
   const path = desktopFramePath(frame.src, window.location.origin);
   if (!path) return null;
   let partial: string | null = null;
@@ -145,7 +158,7 @@ export async function framePicture(frame: HTMLIFrameElement, size: Size, scale: 
     if (picture && answer?.complete) return picture;
     partial = picture;
   }
-  const rendered = await renderOnBox(path, size, scale);
+  const rendered = await renderOnBox(path, size, scale, deadline);
   const picture = rendered ? await pictureDataUrl(rendered) : null;
   return picture ?? partial;
 }
