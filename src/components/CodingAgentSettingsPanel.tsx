@@ -1228,7 +1228,7 @@ export default function CodingAgentSettingsPanel() {
                   disabled={saving}
                   data-testid="coding-agent-teams-at-once"
                   onChange={(e) => void saveSetting({ teamsAtOnce: Number(e.target.value) }, "teamsAtOnce", t("codingAgent.teamsAtOnceFailed"))}
-                  className={`text-base sm:text-xs ${FIELD} w-28`}
+                  className={`text-base sm:text-xs ${FIELD} w-32`}
                 >
                   {Array.from(
                     { length: (status.maxTeamsAtOnce ?? 4) - (status.minTeamsAtOnce ?? 1) + 1 },
@@ -1257,7 +1257,7 @@ export default function CodingAgentSettingsPanel() {
                   disabled={saving}
                   data-testid="coding-agent-teams-per-project"
                   onChange={(e) => void saveSetting({ teamsPerProject: e.target.value }, "teamsPerProject", t("codingAgent.teamsPerProjectFailed"))}
-                  className={`text-base sm:text-xs ${FIELD} w-28`}
+                  className={`text-base sm:text-xs ${FIELD} w-32`}
                 >
                   <option value="single">{t("codingAgent.teamsPerProjectSingle")}</option>
                   <option value="multi">{t("codingAgent.teamsPerProjectMulti")}</option>
