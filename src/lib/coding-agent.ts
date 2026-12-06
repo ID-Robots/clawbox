@@ -14716,7 +14716,9 @@ export async function startRun(input: StartRunInput): Promise<CodingRun> {
   const givenExperience = requireExperience(input.experience);
   const givenEffort = requireEffort(input.effort);
   const givenBase = requireBaseBranch(input.baseBranch);
-  const givenPrBase = requireBaseBranch(input.prBase);
+  // Internal, and a branch git itself named (a team's recorded base): taken as
+  // it is, not through the base_branch rule a caller's name has to pass.
+  const givenPrBase = typeof input.prBase === "string" && input.prBase && !input.prBase.startsWith("-") ? input.prBase : null;
   // The local-only AI lock (TASK-2501) is asked by `assertCanSpawn` below, on
   // the provider this run will use and before anything of a run is touched (a
   // resume would otherwise put its worktree back on disk first); the check in

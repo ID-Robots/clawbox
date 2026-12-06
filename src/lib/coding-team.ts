@@ -482,9 +482,9 @@ export async function startTeam(input: StartTeamInput): Promise<TeamView> {
   // queued team reads it again when its turn comes.
   const dynamic = await getTeamDynamic();
   // The owner's two team settings as they stand NOW, like the lead's switch.
+  const homes = await multiFolderHomes();
   const limit = await teamsAtOnceNow();
   const perProject = await getTeamsPerProject();
-  const homes = await multiFolderHomes();
   // Read after the last await, with the board made in the same synchronous
   // step: two asks arriving together cannot both find the box free.
   const waiting = queuedBoards();

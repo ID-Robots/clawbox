@@ -52,10 +52,10 @@ vi.mock("@/lib/coding-agent", async (importOriginal) => {
   return { ...actual, ...runner, get MAX_TEAM_WORKERS() { return teamSlots.value ?? actual.MAX_TEAM_WORKERS; } };
 });
 // The owner's multi-folder projects: none, unless a case names one.
-const multiFolders = vi.hoisted(() => ({ list: {} as Record<string, Array<{ folder: string; base?: string }>> }));
+const multiFolders = vi.hoisted(() => ({ list: {} as Record<string, Array<{ folder: string; base?: string }>>, onRead: null as (() => void) | null }));
 vi.mock("@/lib/project-folders", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/project-folders")>();
-  return { ...actual, listProjectFolders: vi.fn(async () => ({ ...multiFolders.list })) };
+  return { ...actual, listProjectFolders: vi.fn(async () => { multiFolders.onRead?.(); return { ...multiFolders.list }; }) };
 });
 // A roomy box: the spawn slot reads it once a worker is starting, and the
 // host's own meminfo is neither the fixture nor the same on every runner.
@@ -274,6 +274,7 @@ beforeEach(async () => {
   runner.teamSpawnSlot.mockImplementation(actualAgent.teamSpawnSlot);
   runner.getDefaultDirectory.mockImplementation(actualAgent.getDefaultDirectory);
   multiFolders.list = {};
+  multiFolders.onRead = null;
   team = await import("@/lib/coding-team");
 });
 
@@ -3778,6 +3779,24 @@ describe("teams at once and teams per project", () => {
     });
     expect(await team.startNextQueuedTeam()).toBeNull();
     expect(team.getTeam(second.id)?.status).toBe("queued");
+    gate.release();
+    expect((await finished(first.id)).status).toBe("done");
+    expect((await finished(second.id)).status).toBe("done");
+  });
+
+  it("lowered while a team is being started, holds for that start: it is queued", async () => {
+    runner.getTeamsAtOnce.mockResolvedValue(2);
+    const gate = holdPlanners();
+    outcomes = [ANY, ANY, ANY, ANY];
+    const first = await team.startTeam({ goal: "Build a", directory: "a", source: "owner" });
+    await plannersHeld(gate, 1);
+    // Lowered to one while the second start still reads what it needs.
+    multiFolders.onRead = () => {
+      multiFolders.onRead = null;
+      runner.getTeamsAtOnce.mockResolvedValue(1);
+    };
+    const second = await team.startTeam({ goal: "Build b", directory: "b", source: "owner" });
+    expect(second).toMatchObject({ status: "queued", queuePosition: 1 });
     gate.release();
     expect((await finished(first.id)).status).toBe("done");
     expect((await finished(second.id)).status).toBe("done");
