@@ -2337,8 +2337,10 @@ function ChromeDesktopInner() {
     const controller = new AbortController();
     // A Store plugin is drained from the running gateway first: by its id,
     // after OpenClaw refused its package as untracked, that took over a
-    // minute on a Nano, and the route gives each CLI step up to three.
-    const timer = setTimeout(() => controller.abort(), removedMeta?.kind === "plugin" ? 300_000 : 10_000);
+    // minute on a Nano. The route's worst case is 8 minutes (two uninstalls
+    // of 3 and two lists of 1), so the desktop waits 10 and never gives up
+    // while the route is still removing it.
+    const timer = setTimeout(() => controller.abort(), removedMeta?.kind === "plugin" ? 600_000 : 10_000);
     // Read inside the try, said outside it: the route reports whether a store
     // skill of the same id went with the tile, and the sentence that mentions
     // it is dispatched after the state cleanup below.
