@@ -11,6 +11,7 @@ vi.mock("@/lib/root-step-runner", () => ({ rootStepRepairCommand: vi.fn(() => "s
 vi.mock("@/lib/same-origin", () => ({ isSameOriginRequest: vi.fn() }));
 vi.mock("@/lib/route-auth", () => ({ sessionIdentity: vi.fn() }));
 vi.mock("@/lib/auth", () => ({ getSystemUsername: vi.fn().mockReturnValue("clawbox") }));
+vi.mock("@/lib/trial", () => ({ isTrialBox: vi.fn(async () => false) }));
 vi.mock("@/lib/clawbox-users", async () => {
   const actual = await vi.importActual<typeof import("@/lib/clawbox-users")>("@/lib/clawbox-users");
   return {
@@ -28,6 +29,7 @@ import { isSameOriginRequest } from "@/lib/same-origin";
 import { sessionIdentity } from "@/lib/route-auth";
 import { createUser, listUsers, removeUser, UserAdminError, userHelperAvailable } from "@/lib/clawbox-users";
 import { getSystemUsername } from "@/lib/auth";
+import { isTrialBox } from "@/lib/trial";
 
 const ALICE = { username: "alice", createdAt: "2026-09-27T10:00:00.000Z", sv: "a1b2c3d4e5f60718" };
 
@@ -198,6 +200,14 @@ describe("/setup-api/users/me", () => {
     const { GET } = await import("@/app/setup-api/users/me/route");
     const res = await GET(new Request("http://localhost/setup-api/users/me"));
     expect(await res.json()).toEqual({ username: "alice", isOwner: false, multiUser: true, openclawShared: false, orgMode: false });
+  });
+
+  it("says so on a trial VM (TASK-3117), so its desktop offers no ClawBox AI login", async () => {
+    vi.mocked(sessionIdentity).mockResolvedValue({ username: "clawbox", isOwner: true });
+    vi.mocked(isTrialBox).mockResolvedValueOnce(true);
+    const { GET } = await import("@/app/setup-api/users/me/route");
+    const res = await GET(new Request("http://localhost/setup-api/users/me"));
+    expect(await res.json()).toMatchObject({ username: "clawbox", isOwner: true, trial: true });
   });
 
   it("answers 401 without a session (the MCP bearer is not a person)", async () => {

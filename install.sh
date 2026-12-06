@@ -1205,6 +1205,21 @@ if [ -f /etc/clawbox/test-mode.env ]; then
   # shellcheck disable=SC1091
   source /etc/clawbox/test-mode.env
 fi
+# CLAWBOX_CLOUD_VM=1 is a plain Ubuntu cloud VM (the trial image,
+# scripts/trial/build-image.sh), recorded in the root-owned
+# /etc/clawbox/cloud-vm.env so every later `--step` dispatch sees it too. It has
+# no Jetson hardware, so the installer skips what test mode skips; but it is a
+# real box on the internet, so the web server never gets CLAWBOX_TEST_MODE
+# (which opens /setup-api without a session), cloudflared is installed and the
+# quick tunnel runs as its unit. The file exists only on such a VM.
+# The file is the only switch: an exported CLAWBOX_CLOUD_VM never arms it.
+CLAWBOX_CLOUD_VM=0
+if [ -f /etc/clawbox/cloud-vm.env ]; then
+  # shellcheck disable=SC1091
+  source /etc/clawbox/cloud-vm.env
+fi
+is_cloud_vm() { [ "$CLAWBOX_CLOUD_VM" = "1" ]; }
+if is_cloud_vm; then CLAWBOX_TEST_MODE=1; fi
 CLAWBOX_TEST_MODE="${CLAWBOX_TEST_MODE:-0}"
 is_test_mode() { [ "$CLAWBOX_TEST_MODE" = "1" ]; }
 # CLAWBOX_TEST_NO_GPU=1 is the e2e-install container saying "this host has no
@@ -4439,6 +4454,13 @@ step_ensure_user() {
   else
     echo "  User '$CLAWBOX_USER' exists (uid=$(id -u "$CLAWBOX_USER"))"
   fi
+  # A cloud VM's account (build-image.sh's plain useradd, or the one above) is
+  # in no journal-reading group, so the web server saw only its own lines of a
+  # root step's journal and never the root-written reason it failed. A Jetson
+  # image's first account is in adm, which reads the journal already.
+  if is_cloud_vm && getent group systemd-journal &>/dev/null; then
+    usermod -aG systemd-journal "$CLAWBOX_USER" || echo "  Warning: could not add '$CLAWBOX_USER' to systemd-journal" >&2
+  fi
 }
 
 # Recover from interrupted dpkg state before any apt call.
@@ -4643,6 +4665,33 @@ dpkg_installed() {
   return 1
 }
 
+# A cloud VM (is_cloud_vm) starts from a plain Ubuntu server image, which lacks
+# what a Jetson image and the e2e-install container (e2e-install/Dockerfile)
+# already carry: unzip (bun's installer refuses without it), the small system
+# tools the steps call, and the runtime libraries the Playwright-managed
+# Chromium needs (test mode installs no snap Chromium). Only the missing ones,
+# and only names the archive knows, in one apt line; never on a Jetson.
+CLOUD_VM_PACKAGES=(
+  unzip ca-certificates wget gnupg lsb-release sudo locales tzdata procps less
+  iproute2 iputils-ping dnsutils polkitd openssh-client
+  libnss3 libnspr4 libdbus-1-3 libatk1.0-0 libatk-bridge2.0-0 libatspi2.0-0
+  libcups2 libxkbcommon0 libxcomposite1 libxdamage1 libxfixes3 libxrandr2
+  libgbm1 libpango-1.0-0 libcairo2 libasound2 libx11-xcb1 libxcb-dri3-0
+  libxshmfence1 fonts-liberation xdg-utils
+)
+ensure_cloud_vm_packages() {
+  local pkg
+  local -a missing=()
+  for pkg in "${CLOUD_VM_PACKAGES[@]}"; do
+    dpkg_installed "$pkg" && continue
+    apt-cache show "$pkg" >/dev/null 2>&1 || continue
+    missing+=("$pkg")
+  done
+  [ "${#missing[@]}" -gt 0 ] || return 0
+  echo "  Cloud VM: installing ${missing[*]}"
+  DEBIAN_FRONTEND=noninteractive apt-get install -y -qq "${missing[@]}"
+}
+
 # Ubuntu's logrotate and its daily timer, for step_apt_update. Jetson images can
 # ship without the package, and then rsyslog's /var/log/syslog, kern.log,
 # auth.log and ufw.log are never rotated (one board's syslog held 61 days in
@@ -4751,6 +4800,7 @@ step_apt_update() {
   # through the ACL config/clawbox-user-helper.sh `home_access` lays on it
   # (TASK-2377). Ubuntu images carry it already; naming it keeps it true.
   DEBIAN_FRONTEND=noninteractive apt-get install -y -qq git curl network-manager avahi-daemon iptables ufw iw python3 python3-pip python-is-python3 pipx gh build-essential cmake ninja-build pkg-config poppler-utils libreoffice-writer acl
+  if is_test_mode && is_cloud_vm; then ensure_cloud_vm_packages; fi
   # Never part of the line above: see ensure_logrotate.
   ensure_logrotate
   # Document libraries for the agent: Word (python-docx), Excel (openpyxl) and
@@ -10917,8 +10967,15 @@ step_directories_permissions() {
   # Propagate test mode into the project .env so clawbox-setup.service
   # (which loads EnvironmentFile=-/home/clawbox/clawbox/.env) sees it at
   # restart and the Next.js runtime's TEST_MODE checks fire.
+  # Never on a cloud VM: it skips the hardware steps like test mode, but its
+  # web server is on the internet, and test mode opens every /setup-api route
+  # without a session. A VM installed in plain test mode before has it off.
   if is_test_mode; then
-    ensure_env_setting "$ENV_FILE" "CLAWBOX_TEST_MODE" "1"
+    if is_cloud_vm; then
+      migrate_env_setting "$ENV_FILE" "CLAWBOX_TEST_MODE" "1" "0"
+    else
+      ensure_env_setting "$ENV_FILE" "CLAWBOX_TEST_MODE" "1"
+    fi
   fi
   ensure_env_setting "$ENV_FILE" "LLAMACPP_BASE_URL" "http://127.0.0.1:8080/v1"
   ensure_env_setting "$ENV_FILE" "LLAMACPP_MODEL" "gemma4-e2b-it-q4_0"
@@ -12078,6 +12135,12 @@ step_systemd_services() {
     # links, and the `enable --now` just below reloads once more to read them.
     systemctl enable --no-reload "$svc"
   done
+  # A cloud VM has no WiFi radio and no nvpmodel: the setup AP would act on its
+  # only network interface at every boot. step_start_services and
+  # step_validate_services already pass both by in test mode.
+  if is_test_mode && is_cloud_vm; then
+    systemctl disable --no-reload clawbox-ap.service clawbox-performance.service >/dev/null 2>&1 || true
+  fi
   # Start the heartbeat timer immediately so the portal sees the device
   # transition to Online without waiting for the next reboot.
   systemctl enable --now clawbox-heartbeat.timer
@@ -12355,6 +12418,33 @@ report_optional_step_failures() {
   echo "CLAWBOX-WARN[post-update-fixups]: these system fixups failed and were skipped:$POST_UPDATE_FAILED_STEPS"
 }
 
+# A trial image (scripts/trial/build-image.sh, which records
+# /etc/clawbox/trial-image) keeps its trial units outside the checkout. A trial
+# updates in place (TASK-3179), so every update installs them again from the
+# new code, exactly as build-image.sh did: without this a trial box would keep
+# the image's pool agent and first-boot step under every later release.
+step_trial_units() {
+  [ -f /etc/clawbox/trial-image ] || return 0
+  local src="$SRC_DIR/scripts/trial" lib=/usr/local/libexec/clawbox/trial unit f
+  if [ ! -f "$src/pool-agent.mjs" ]; then
+    echo "Error: $src has no trial units; the trial's are left as they were" >&2
+    return 1
+  fi
+  install -d -m 0755 "$lib" || return 1
+  install -o root -g root -m 0755 "$src/clone-firstboot.sh" "$lib/clone-firstboot.sh" || return 1
+  install -o root -g root -m 0644 "$src/pool-agent.mjs" "$lib/pool-agent.mjs" || return 1
+  for f in clawbox-trial-firstboot.service clawbox-trial-pool.service clawbox-trial-pool.path; do
+    install -o root -g root -m 0644 "$src/$f" "/etc/systemd/system/$f" || return 1
+  done
+  for unit in clawbox-setup clawbox-gateway; do
+    install -d -m 0755 "/etc/systemd/system/$unit.service.d" || return 1
+    install -o root -g root -m 0644 "$src/clawbox-trial-clawai.conf" "/etc/systemd/system/$unit.service.d/clawbox-trial-clawai.conf" || return 1
+  done
+  systemctl daemon-reload || return 1
+  systemctl enable clawbox-trial-firstboot.service clawbox-trial-pool.path || return 1
+  echo "  Trial units refreshed from $src"
+}
+
 step_post_update() {
   # Reset per RUN, not per shell: the file-scope initialiser above is for
   # `set -u`, and a second call in one shell would otherwise re-report the
@@ -12426,6 +12516,7 @@ step_post_update() {
   # sudoers change the same way. The step is idempotent — cp, daemon-reload,
   # enable — and is exactly what fresh installs already run.
   optional_step systemd_services step_systemd_services
+  optional_step trial_units step_trial_units
   # After the units are in place: ClawBox Vault's packages and its unit, for a
   # box that got here without the updater's apt and rebuild steps.
   optional_step vault_service ensure_vault_service
@@ -13140,12 +13231,19 @@ step_start_services() {
       || echo "  Warning: failed to restart $svc.service (validation below will catch it)"
   done
   # clawbox-tunnel.service is started on-demand from Settings → Remote Control,
-  # not at boot — skip it here.
+  # not at boot — skip it here. A cloud VM has no WiFi and no LAN: the quick
+  # tunnel is its only way in, so it runs as its unit from boot (the spawned
+  # /setup-api/tunnel/enable path hands over to a running unit).
+  if is_test_mode && is_cloud_vm && [ -x /usr/local/bin/cloudflared ]; then
+    systemctl enable clawbox-tunnel.service >/dev/null 2>&1 \
+      && systemctl restart clawbox-tunnel.service \
+      || echo "  Warning: clawbox-tunnel.service did not start on this cloud VM"
+  fi
   echo "  Services started"
 }
 
 step_cloudflared_install() {
-  if is_test_mode; then
+  if is_test_mode && ! is_cloud_vm; then
     echo "  CLAWBOX_TEST_MODE=1, skipping cloudflared install"
     return 0
   fi
@@ -16269,7 +16367,7 @@ rebuild_checkout_guard() {
 #   3. A ClawBox marker, /run/clawbox/reboot-required, one reason per line, for
 #      an install step that changes something only a boot applies. No step on the
 #      update path writes one today: the only `usermod -aG` is step_ensure_user's,
-#      for a user it has just created on a full install. /run is a tmpfs, so a
+#      on a full install only. /run is a tmpfs, so a
 #      marker never outlives the boot it asked for.
 #
 # Prints one reason per line, nothing when no boot is needed, and returns 0

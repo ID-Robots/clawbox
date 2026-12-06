@@ -1173,6 +1173,43 @@ describe("updater", () => {
       expect(aptStep?.error).toBe("E: Could not get lock /var/lib/dpkg/lock-frontend");
     });
 
+    it("never names install.sh's warning or saved-edits marker as the failure (TASK-3179)", async () => {
+      // A cloud VM's web server read only the clawbox-uid lines of the unit,
+      // and the last of them was where the local edits were saved: that path
+      // was the owner's "error" while git fetch's root-written fatal line was
+      // out of sight.
+      setupExecFileMock({
+        "clawbox-run-root-step.sh apt_update": new Error("systemctl failed"),
+        "show clawbox-root-update@apt_update.service": { stdout: "failed\n", stderr: "" },
+        "/usr/bin/journalctl": cannedJournal([
+          "Fetching origin/main",
+          "CLAWBOX-WARN[local-edits-saved]: This box had local changes to its code (1 changed file, 0 new files).",
+          "CLAWBOX-LOCAL-EDITS: /tmp/clawbox-local-edits/20261206T083944Z",
+          "CLAWBOX-WARN: something else the step said",
+          "clawbox-root-update@apt_update.service: Failed with result 'exit-code'.",
+        ]),
+        ping: { stdout: "", stderr: "" },
+        systemctl: { stdout: "", stderr: "" },
+        openclaw: { stdout: "1.0.0", stderr: "" },
+      });
+
+      vi.resetModules();
+      mockGet.mockResolvedValue(undefined);
+      mockSet.mockResolvedValue();
+      mockSetMany.mockResolvedValue();
+      mockRebuiltBox();
+      updater = await import("@/lib/updater");
+
+      updater.resetUpdateState();
+      updater.startUpdate();
+      await vi.waitFor(() => {
+        expect(updater.getUpdateState().steps.find((s) => s.id === "apt_update")?.status).toBe("failed");
+      });
+
+      const aptStep = updater.getUpdateState().steps.find((step) => step.id === "apt_update");
+      expect(aptStep?.error).toBe("Fetching origin/main");
+    });
+
     it("names the OOM kill rather than the progress line that happened to be last", async () => {
       // TASK-1022, reproduced on an 8 GB Jetson: the rebuild was killed for
       // memory, so the shell never reached its own `Error:` branch and there

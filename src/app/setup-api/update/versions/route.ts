@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { getVersionInfo, invalidateVersionCache } from "@/lib/updater";
+import { isTrialBox } from "@/lib/trial";
 
 export const dynamic = "force-dynamic";
 
@@ -18,6 +19,17 @@ export async function GET(request: Request) {
     const url = new URL(request.url);
     if (url.searchParams.get("force") === "1") invalidateVersionCache();
     const versions = await getVersionInfo();
+    // A trial is never offered an update (TASK-3117); it still updates in
+    // place from Settings -> System Update (TASK-3179).
+    if (await isTrialBox()) {
+      const none = <T extends { current: string | null }>(c: T): T => ({ ...c, target: c.current, updateAvailable: false });
+      return NextResponse.json({
+        ...versions,
+        clawbox: none(versions.clawbox),
+        openclaw: none(versions.openclaw),
+        ...(versions.hermes ? { hermes: none(versions.hermes) } : {}),
+      });
+    }
     return NextResponse.json(versions);
   } catch (err) {
     return NextResponse.json(

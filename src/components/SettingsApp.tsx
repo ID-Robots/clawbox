@@ -71,6 +71,7 @@ import { useSettingsJobs } from "@/hooks/useSettingsJobs";
 import { CHANNEL_SETUP_GROUP } from "@/lib/background-task-kinds";
 import { settingsJobFetch, type SettingsJob } from "@/lib/settings-job-client";
 import { customWallpaperId, customWallpaperIndex } from "@/lib/custom-wallpapers";
+import { fetchTrialPasswordPending } from "@/lib/trial-client";
 
 /* ── Types ── */
 
@@ -1217,6 +1218,16 @@ export default function SettingsApp({ ui, asPage = false }: SettingsAppProps) {
   const [hostnameRebootTo, setHostnameRebootTo] = useState<string | null>(null);
   const [sysCurrentPassword, setSysCurrentPassword] = useState("");
   const [sysCurrentVerified, setSysCurrentVerified] = useState(false);
+  // A trial VM's owner, signed in by the one-time link, has no password of
+  // their own yet (TASK-3117): the card asks for a new one without the
+  // current one. Asked only in a browser the trial link signed in.
+  const [trialPasswordPending, setTrialPasswordPending] = useState(false);
+  useEffect(() => {
+    let live = true;
+    void fetchTrialPasswordPending().then((pending) => { if (live) setTrialPasswordPending(pending); });
+    return () => { live = false; };
+  }, []);
+  const sysPasswordUnlocked = sysCurrentVerified || trialPasswordPending;
   const [sysVerifying, setSysVerifying] = useState(false);
   const [sysPassword, setSysPassword] = useState("");
   const [sysPasswordConfirm, setSysPasswordConfirm] = useState("");
@@ -1269,7 +1280,7 @@ export default function SettingsApp({ ui, asPage = false }: SettingsAppProps) {
   };
 
   const requestSystemPasswordChange = () => {
-    if (!sysCurrentVerified) return;
+    if (!sysPasswordUnlocked) return;
     const err = validateNewPassword();
     if (err) { setSysPasswordStatus({ type: "error", message: err }); return; }
     setSysPasswordStatus(null);
@@ -1278,7 +1289,7 @@ export default function SettingsApp({ ui, asPage = false }: SettingsAppProps) {
   };
 
   const saveSystemPassword = async () => {
-    if (!sysCurrentVerified) return;
+    if (!sysPasswordUnlocked) return;
     const err = validateNewPassword();
     if (err) { setSysPasswordStatus({ type: "error", message: err }); return; }
     setSysPasswordSaving(true);
@@ -1287,10 +1298,11 @@ export default function SettingsApp({ ui, asPage = false }: SettingsAppProps) {
       const r = await fetch("/setup-api/system/credentials", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ currentPassword: sysCurrentPassword, password: sysPassword }),
+        body: JSON.stringify(trialPasswordPending ? { password: sysPassword } : { currentPassword: sysCurrentPassword, password: sysPassword }),
       });
       const d = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(d.error || t("settings.security.failed"));
+      setTrialPasswordPending(false);
       resetSysPasswordForm();
       setSysPasswordStatus({ type: "success", message: t("settings.security.updateSuccess") });
     } catch (err) {
@@ -6915,7 +6927,11 @@ export default function SettingsApp({ ui, asPage = false }: SettingsAppProps) {
               <p className="text-[11px] text-[var(--text-muted)] opacity-60 mb-3 leading-relaxed">
                 {t("settings.security.passwordHintPrefix")} <span className="font-mono">sudo</span>{t("settings.security.passwordHintSuffix")}
               </p>
+              {trialPasswordPending && (
+                <p className="text-[12px] text-amber-200/90 mb-3 leading-relaxed" data-testid="trial-password-hint">{t("settings.security.trialPasswordHint")}</p>
+              )}
               <div className="space-y-2">
+                {!trialPasswordPending && (
                 <div className="flex items-stretch gap-2">
                   <div className="flex-1 flex items-center bg-white/[0.04] border border-white/[0.08] rounded-lg overflow-hidden focus-within:border-orange-400/60">
                     <label htmlFor="sys-current-password" className="sr-only">{t("settings.security.currentPassword")}</label>
@@ -6957,8 +6973,9 @@ export default function SettingsApp({ ui, asPage = false }: SettingsAppProps) {
                     </button>
                   )}
                 </div>
+                )}
 
-                {sysCurrentVerified && (
+                {sysPasswordUnlocked && (
                   <>
                     <div className="flex items-center bg-white/[0.04] border border-white/[0.08] rounded-lg overflow-hidden focus-within:border-orange-400/60">
                       <label htmlFor="sys-new-password" className="sr-only">{t("settings.security.newPassword")}</label>

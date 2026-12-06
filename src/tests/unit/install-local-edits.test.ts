@@ -445,6 +445,27 @@ d("scripts/preserve-local-edits.sh", () => {
     return { status: r.status ?? -1, out: `${r.stdout ?? ""}${r.stderr ?? ""}` };
   }
 
+  // TASK-3179: install.sh makes scripts/*.sh executable and some are 100644 in
+  // git, so on a checkout whose git counts the bit (a fresh clone: a cloud VM)
+  // every update said the box "had local changes (19 changed files…)".
+  it("does not count an executable bit as a local edit, nor save one", () => {
+    git(checkout, "config", "core.fileMode", "true");
+    fs.chmodSync(path.join(checkout, "scripts", "a.sh"), 0o755);
+    const clean = preserve();
+    expect(clean.status, clean.out).toBe(0);
+    expect(clean.out).toBe("");
+    expect(savedDirs()).toEqual([]);
+
+    write(path.join(checkout, "src", "app.ts"), "export const v = 2; // tuned on the box\n");
+    const edited = preserve();
+    expect(edited.status, edited.out).toBe(0);
+    expect(edited.out).toContain("(1 changed file, 0 new files)");
+    const [saved] = savedDirs();
+    const patch = fs.readFileSync(path.join(saves, saved, "tracked.patch"), "utf-8");
+    expect(patch).toContain("tuned on the box");
+    expect(patch).not.toMatch(/^(?:old|new) mode/m);
+  });
+
   it("keeps only the newest saves, and touches nothing it did not write", () => {
     fs.mkdirSync(saves, { recursive: true });
     const old = ["20260101T000000Z", "20260102T000000Z", "20260103T000000Z", "20260104T000000Z", "20260105T000000Z-2"];

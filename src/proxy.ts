@@ -277,6 +277,30 @@ const PRE_AUTH_API_PATHS = new Set([
   "/setup-api/portal/heartbeat-tick",
 ]);
 
+// A trial VM's doors (TASK-3117, docs/agents/trial-vm.md), public only on a box
+// with /etc/clawbox/trial.env: everywhere else they answer as any unknown path
+// did before them. One stat, and only for these paths. The pool agent's
+// hand-over holds no cookie; its route takes only this box's own loopback and
+// applies nothing but the root-owned claim file the agent wrote.
+const TRIAL_ENV_PATH = "/etc/clawbox/trial.env";
+const TRIAL_PUBLIC_PATHS = new Set([
+  "/setup-api/trial/apply",
+  // The pool agent's hand-over of the named tunnel; the same rules as apply.
+  "/setup-api/trial/tunnel",
+  // The one-time sign-in link the portal sends the owner to after a claim.
+  "/trial-login",
+]);
+
+function isTrialPublicPath(pathname: string): boolean {
+  if (!TRIAL_PUBLIC_PATHS.has(pathname)) return false;
+  try {
+    fs.statSync(TRIAL_ENV_PATH);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 // Loopback proxy paths used by openclaw (a separate process with no session
 // cookie) to reach llama.cpp / Ollama / the memory embedder through Next.js.
 // The proxy routes enforce their own service-to-service bearer-token check via
@@ -461,6 +485,7 @@ function isPublicPath(pathname: string, method: string): boolean {
   // TASK-2278): visitors hold no session, and it answers only a redirect.
   if (PUBLIC_LINK_ENTRY_RE.test(pathname)) return method === "GET" || method === "HEAD";
   if (PRE_AUTH_API_PATHS.has(pathname)) return true;
+  if (isTrialPublicPath(pathname)) return true;
   // `/setup-api/...` also starts with `/setup`, so this must not be a bare
   // prefix test — isWizardPagePath matches on a segment boundary.
   if (isWizardPagePath(pathname) && isBootstrapWindowOpen()) return true;

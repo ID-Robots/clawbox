@@ -1,0 +1,263 @@
+/**
+ * POST /setup-api/trial/apply (TASK-3117): the pool agent's hand-over of a
+ * claim. Inert on a box without trial.env, loopback only, the root-owned claim
+ * file the only authority, ClawBox AI started as the device-code poll's own
+ * sign-in task, all inside the 3 s the owner waits.
+ */
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const store = vi.hoisted(() => new Map<string, unknown>());
+const trial = vi.hoisted(() => ({ isTrialBox: vi.fn(), readTrialClaimFile: vi.fn() }));
+const configure = vi.hoisted(() => ({ POST: vi.fn() }));
+const tasks = vi.hoisted(() => ({ startProviderSignInTask: vi.fn() }));
+const harness = vi.hoisted(() => ({ getActiveHarness: vi.fn() }));
+const hermes = vi.hoisted(() => ({ applyClawaiToHermes: vi.fn() }));
+
+vi.mock("@/lib/config-store", () => ({
+  get: vi.fn(async (key: string) => store.get(key)),
+  set: vi.fn(async (key: string, value: unknown) => {
+    store.set(key, value);
+  }),
+  setMany: vi.fn(async (entries: Record<string, unknown>) => {
+    for (const [key, value] of Object.entries(entries)) {
+      if (value === undefined) store.delete(key);
+      else store.set(key, value);
+    }
+  }),
+}));
+vi.mock("@/lib/trial", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/trial")>()),
+  isTrialBox: trial.isTrialBox,
+  readTrialClaimFile: trial.readTrialClaimFile,
+}));
+vi.mock("@/app/setup-api/ai-models/configure/route", () => configure);
+vi.mock("@/lib/provider-auth-tasks", () => tasks);
+vi.mock("@/lib/harness", () => harness);
+vi.mock("@/lib/hermes-clawai", () => hermes);
+const prep = vi.hoisted(() => ({
+  saveOpenclawApiKey: vi.fn(),
+  readGatewayProviderAuth: vi.fn(),
+  deepseekPluginOnDisk: vi.fn(),
+  installDeepseekProviderPlugin: vi.fn(),
+  restartGateway: vi.fn(),
+  gatewayIsAbsent: vi.fn(() => false),
+}));
+vi.mock("@/lib/openclaw-auth-ops", () => ({ saveOpenclawApiKey: prep.saveOpenclawApiKey }));
+vi.mock("@/lib/openclaw-auth-store", () => ({ readGatewayProviderAuth: prep.readGatewayProviderAuth }));
+vi.mock("@/lib/openclaw-deepseek-plugin", () => ({
+  deepseekPluginOnDisk: prep.deepseekPluginOnDisk,
+  installDeepseekProviderPlugin: prep.installDeepseekProviderPlugin,
+}));
+vi.mock("@/lib/openclaw-config", () => ({
+  OPENCLAW_HOME: "/home/clawbox/.openclaw",
+  gatewayIsAbsent: prep.gatewayIsAbsent,
+  openclawSkillsAgentArgs: vi.fn(async () => []),
+  restartGateway: prep.restartGateway,
+}));
+const catchAll = vi.hoisted(() => ({ GET: vi.fn(async () => new Response(JSON.stringify({ error: "Not found" }), { status: 404 })) }));
+vi.mock("@/app/[...gateway]/route", () => catchAll);
+
+const NOW = Date.now();
+const TOKEN = "k".repeat(43);
+const CLAWAI = "claw_abcdefghijklmnop";
+
+function claim(extra: Record<string, unknown> = {}) {
+  return {
+    claimId: "claim_1",
+    journeyId: "journey_1",
+    loginToken: TOKEN,
+    loginTokenExpiresAt: new Date(NOW + 15 * 60_000).toISOString(),
+    portalUrl: "https://portal.example",
+    clawaiToken: CLAWAI,
+    clawaiTier: "pro",
+    ...extra,
+  };
+}
+
+function request(headers: Record<string, string> = { "x-clawbox-peer": "127.0.0.1" }, body?: unknown) {
+  return new Request("http://127.0.0.1/setup-api/trial/apply", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...headers },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+}
+
+async function apply(req: Request = request(undefined, { claimId: "claim_1" })) {
+  const mod = await import("@/app/setup-api/trial/apply/route");
+  const res = await mod.POST(req);
+  const text = await res.text();
+  return { status: res.status, body: text ? JSON.parse(text) : null };
+}
+
+beforeEach(() => {
+  store.clear();
+  vi.clearAllMocks();
+  trial.isTrialBox.mockResolvedValue(true);
+  trial.readTrialClaimFile.mockResolvedValue({ kind: "claim", claim: claim() });
+  harness.getActiveHarness.mockResolvedValue("openclaw");
+  tasks.startProviderSignInTask.mockReturnValue({ ok: true, started: true, task: { id: "task-1" } });
+  configure.POST.mockResolvedValue(new Response(JSON.stringify({ success: true, gatewayRestarting: true }), { status: 200 }));
+});
+
+describe("POST /setup-api/trial/apply", () => {
+  it("answers as before it existed on a box without trial.env", async () => {
+    trial.isTrialBox.mockResolvedValue(false);
+    // Next's bare 405, as for a POST to any path only the GET catch-all answered.
+    await expect(apply()).resolves.toEqual({ status: 405, body: null });
+    expect(trial.readTrialClaimFile).not.toHaveBeenCalled();
+    expect(store.size).toBe(0);
+  });
+
+  it("answers a GET through the catch-all, as before it existed", async () => {
+    const { GET } = await import("@/app/setup-api/trial/apply/route");
+    const req = new Request("http://127.0.0.1/setup-api/trial/apply") as unknown as Parameters<typeof GET>[0];
+    const res = await GET(req);
+    expect(res.status).toBe(404);
+    expect(catchAll.GET).toHaveBeenCalledWith(req);
+  });
+
+  it("takes this box's own loopback only, never the tunnel or a LAN peer", async () => {
+    const refused: Record<string, string>[] = [
+      {},
+      { "x-clawbox-peer": "192.0.2.7" },
+      { "x-clawbox-peer": "127.0.0.1", "cf-connecting-ip": "203.0.113.9" },
+    ];
+    for (const headers of refused) {
+      await expect(apply(request(headers))).resolves.toEqual({ status: 403, body: { ok: false, code: "loopback_only" } });
+    }
+    expect(store.size).toBe(0);
+    await expect(apply(request({ "x-clawbox-peer": "::1" }))).resolves.toMatchObject({ status: 200 });
+  });
+
+  it("applies only a claim file it trusts", async () => {
+    trial.readTrialClaimFile.mockResolvedValueOnce({ kind: "none" });
+    await expect(apply()).resolves.toEqual({ status: 404, body: { ok: false, code: "no_claim" } });
+    trial.readTrialClaimFile.mockResolvedValueOnce({ kind: "untrusted" });
+    await expect(apply()).resolves.toEqual({ status: 403, body: { ok: false, code: "untrusted_claim" } });
+    trial.readTrialClaimFile.mockResolvedValueOnce({ kind: "invalid" });
+    await expect(apply()).resolves.toEqual({ status: 400, body: { ok: false, code: "invalid_claim" } });
+    await expect(apply(request(undefined, { claimId: "claim_other" }))).resolves.toEqual({ status: 409, body: { ok: false, code: "claim_mismatch" } });
+    expect(store.size).toBe(0);
+  });
+
+  it("stores the claim and starts ClawBox AI in the background, inside the owner's 3 s", async () => {
+    const started = Date.now();
+    const { status, body } = await apply();
+    expect(Date.now() - started).toBeLessThan(3000);
+    expect(status).toBe(200);
+    expect(body).toMatchObject({ ok: true, claimId: "claim_1", already: false, clawai: "started" });
+    expect(body.appliedMs).toBeLessThan(3000);
+    expect(store.get("trial")).toMatchObject({ claimId: "claim_1", journeyId: "journey_1" });
+    expect(store.get("trial_password_pending")).toBe(true);
+    expect(JSON.stringify([...store.entries()])).not.toContain(TOKEN);
+
+    // Started, not awaited: the configure (and its gateway restart) runs in the task.
+    expect(configure.POST).not.toHaveBeenCalled();
+    expect(tasks.startProviderSignInTask).toHaveBeenCalledTimes(1);
+    const spec = tasks.startProviderSignInTask.mock.calls[0][0];
+    expect(spec).toMatchObject({ provider: "clawai", label: "ClawBox AI", ask: { trialClaim: "claim_1" } });
+
+    // The task's save is the poll's: the configure route, as a subscription.
+    await expect(spec.save({ id: "task-1" })).resolves.toMatchObject({ ok: true, body: { success: true } });
+    const sent = configure.POST.mock.calls[0][0] as Request;
+    expect(new URL(sent.url).pathname).toBe("/setup-api/ai-models/configure");
+    expect(await sent.json()).toEqual({ scope: "primary", provider: "clawai", apiKey: CLAWAI, authMode: "subscription", clawaiTier: "pro" });
+  });
+
+  it("names a configure that failed as the task's failure", async () => {
+    await apply();
+    configure.POST.mockResolvedValueOnce(new Response(JSON.stringify({ error: "nope" }), { status: 500 }));
+    const spec = tasks.startProviderSignInTask.mock.calls[0][0];
+    await expect(spec.save({ id: "task-1" })).resolves.toMatchObject({ ok: false, httpStatus: 500 });
+  });
+
+  it("sets ClawBox AI up through Hermes' own apply on a Hermes box", async () => {
+    harness.getActiveHarness.mockResolvedValue("hermes");
+    await apply();
+    const spec = tasks.startProviderSignInTask.mock.calls[0][0];
+    await expect(spec.save({ id: "task-1" })).resolves.toMatchObject({ ok: true });
+    expect(hermes.applyClawaiToHermes).toHaveBeenCalledWith(CLAWAI, expect.anything());
+    expect(configure.POST).not.toHaveBeenCalled();
+  });
+
+  it("applies a claim without ClawBox AI, and one while another provider change runs", async () => {
+    trial.readTrialClaimFile.mockResolvedValueOnce({ kind: "claim", claim: claim({ clawaiToken: undefined, clawaiTier: undefined }) });
+    await expect(apply()).resolves.toMatchObject({ status: 200, body: { ok: true, clawai: "none" } });
+    expect(tasks.startProviderSignInTask).not.toHaveBeenCalled();
+
+    store.clear();
+    tasks.startProviderSignInTask.mockReturnValueOnce({ ok: false, running: { id: "other" } });
+    await expect(apply()).resolves.toMatchObject({ status: 200, body: { ok: true, clawai: "busy" } });
+  });
+
+  it("answers the same claim again without doing it twice, and refuses another", async () => {
+    await apply();
+    await expect(apply()).resolves.toMatchObject({ status: 200, body: { ok: true, already: true, clawai: "none" } });
+    expect(tasks.startProviderSignInTask).toHaveBeenCalledTimes(1);
+    trial.readTrialClaimFile.mockResolvedValueOnce({ kind: "claim", claim: claim({ claimId: "claim_2" }) });
+    await expect(apply(request())).resolves.toEqual({ status: 409, body: { ok: false, code: "already_claimed" } });
+  });
+});
+
+describe("POST /setup-api/trial/apply {prepare: true}", () => {
+  const prepare = (headers?: Record<string, string>) => apply(request(headers, { prepare: true }));
+
+  beforeEach(() => {
+    prep.deepseekPluginOnDisk.mockResolvedValue(false);
+    prep.installDeepseekProviderPlugin.mockResolvedValue({ installed: "clawhub:@openclaw/deepseek-provider@2026.12.2", failures: [] });
+    prep.readGatewayProviderAuth.mockReturnValue({ kind: "no-store" });
+    prep.saveOpenclawApiKey.mockResolvedValue({ via: "cli", profileId: "deepseek:default" });
+    prep.restartGateway.mockResolvedValue(undefined);
+    prep.gatewayIsAbsent.mockReturnValue(false);
+  });
+
+  it("installs the provider plugin and holds deepseek:default before any claim, so the claim swaps only the token", async () => {
+    await expect(prepare()).resolves.toMatchObject({ status: 200, body: { ok: true, prepared: "prepared" } });
+    expect(prep.installDeepseekProviderPlugin).toHaveBeenCalledTimes(1);
+    // A placeholder in the shape of a ClawBox AI token, never a claim's: no claim is read.
+    expect(prep.saveOpenclawApiKey).toHaveBeenCalledWith("deepseek", "deepseek:default", expect.stringMatching(/^claw_/), undefined);
+    expect(prep.saveOpenclawApiKey.mock.calls[0][2]).not.toBe(CLAWAI);
+    expect(trial.readTrialClaimFile).not.toHaveBeenCalled();
+    expect(prep.restartGateway).not.toHaveBeenCalled();
+    expect(tasks.startProviderSignInTask).not.toHaveBeenCalled();
+    expect(store.size).toBe(0);
+  });
+
+  it("does nothing more on a box already prepared, and restarts for a plugin installed beside a held profile", async () => {
+    prep.deepseekPluginOnDisk.mockResolvedValue(true);
+    prep.readGatewayProviderAuth.mockReturnValue({ kind: "present", profiles: [{ profileId: "deepseek:default" }] });
+    await expect(prepare()).resolves.toMatchObject({ status: 200, body: { ok: true, prepared: "already" } });
+    expect(prep.installDeepseekProviderPlugin).not.toHaveBeenCalled();
+    expect(prep.saveOpenclawApiKey).not.toHaveBeenCalled();
+    expect(prep.restartGateway).not.toHaveBeenCalled();
+
+    prep.deepseekPluginOnDisk.mockResolvedValue(false);
+    await expect(prepare()).resolves.toMatchObject({ status: 200, body: { ok: true, prepared: "prepared" } });
+    expect(prep.saveOpenclawApiKey).not.toHaveBeenCalled();
+    expect(prep.restartGateway).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaves a claimed box, a Hermes box and a box without a gateway alone", async () => {
+    await apply();
+    await expect(prepare()).resolves.toMatchObject({ status: 200, body: { ok: true, prepared: "claimed" } });
+    store.clear();
+    harness.getActiveHarness.mockResolvedValue("hermes");
+    await expect(prepare()).resolves.toMatchObject({ status: 200, body: { ok: true, prepared: "skipped" } });
+    harness.getActiveHarness.mockResolvedValue("openclaw");
+    prep.gatewayIsAbsent.mockReturnValue(true);
+    await expect(prepare()).resolves.toMatchObject({ status: 200, body: { ok: true, prepared: "skipped" } });
+    expect(prep.installDeepseekProviderPlugin).not.toHaveBeenCalled();
+    expect(prep.saveOpenclawApiKey).not.toHaveBeenCalled();
+  });
+
+  it("answers a failure, and is the loopback's alone and absent without trial.env, like the apply", async () => {
+    prep.installDeepseekProviderPlugin.mockResolvedValue({ installed: null, failures: ["clawhub: timeout"] });
+    await expect(prepare()).resolves.toEqual({ status: 500, body: { ok: false, code: "prepare_failed" } });
+    expect(prep.saveOpenclawApiKey).not.toHaveBeenCalled();
+
+    await expect(prepare({ "x-clawbox-peer": "127.0.0.1", "cf-connecting-ip": "203.0.113.9" })).resolves.toMatchObject({ status: 403 });
+    trial.isTrialBox.mockResolvedValue(false);
+    await expect(prepare()).resolves.toEqual({ status: 405, body: null });
+    expect(prep.installDeepseekProviderPlugin).toHaveBeenCalledTimes(1);
+  });
+});

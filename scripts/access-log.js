@@ -37,9 +37,10 @@
 /**
  * Query parameter names whose VALUE must never reach a log line. `k` alone is
  * a public app link's token, which a permanent link's stable address
- * (`/l/<id>?k=…`, TASK-2278) carries to this server.
+ * (`/l/<id>?k=…`, TASK-2278) carries to this server; `t` alone is a trial
+ * VM's one-time sign-in token (`/trial-login?t=…`, TASK-3117).
  */
-const SENSITIVE_QUERY_KEY = /(token|secret|password|passwd|pwd|key|auth|code|sig)|^k$/i;
+const SENSITIVE_QUERY_KEY = /(token|secret|password|passwd|pwd|key|auth|code|sig)|^[kt]$/i;
 
 /** Hard ceiling on the logged request target. Bounds a log-flood line. */
 const MAX_PATH_CHARS = 512;
