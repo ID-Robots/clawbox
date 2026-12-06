@@ -37,6 +37,21 @@ say() { echo "[build-image] $*"; }
 die() { echo "[build-image] Error: $*" >&2; exit 1; }
 usage() { sed -n '2,23p' "$0" | sed 's/^# \{0,1\}//'; }
 as_clawbox() { runuser -u "$CLAWBOX_USER" -- "$@"; }
+# Every clone's first update runs `git fetch origin` in this checkout. A cut
+# history without a shallow marker (a clone from a mirror of a shallow
+# checkout) failed every one of them ("pack has 2 unresolved deltas"), so the
+# image is not made unless the history is whole and origin answers clawbox.
+verify_checkout() {
+  local url
+  [ "$(as_clawbox git -C "$PROJECT_DIR" rev-parse --is-shallow-repository)" = false ] \
+    || die "the checkout is shallow: build from a full clone"
+  as_clawbox git -C "$PROJECT_DIR" fsck --connectivity-only --no-progress >/dev/null \
+    || die "git fsck --connectivity-only failed: the checkout's history is cut (a clone of a shallow checkout?); build from a full clone"
+  url=$(as_clawbox git -C "$PROJECT_DIR" remote get-url origin) || die "the checkout has no origin"
+  as_clawbox git -C "$PROJECT_DIR" fetch origin --quiet \
+    || die "git fetch origin ($url) failed as $CLAWBOX_USER: every clone's update would fail the same way"
+  say "The checkout's history is whole and git fetch origin ($url) works"
+}
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -135,6 +150,8 @@ printf 'TRIAL_IMAGE_BRANCH=%s\nTRIAL_IMAGE_COMMIT=%s\nTRIAL_IMAGE_BUILT_AT=%s\n'
 chmod 0644 /etc/clawbox/trial-image
 systemctl daemon-reload
 systemctl enable clawbox-trial-firstboot.service clawbox-trial-pool.path
+
+verify_checkout
 
 say "5/5 Cleaning the VM for its snapshot"
 # Timers first, so nothing starts a unit again while the secrets go.
