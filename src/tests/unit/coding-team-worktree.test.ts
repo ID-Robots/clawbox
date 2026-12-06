@@ -427,6 +427,21 @@ describe("a team's own copy of the project", () => {
     expect(readRunMarker(copy)).toMatchObject({ kind: "team", id: "team-eeeeeeee", base: "master" });
     expect(git(copy, "rev-parse", "--abbrev-ref", "HEAD")).toBe("clawbox/team-eeeeeeee");
   });
+
+  it("whose marker was cut short mid-write (empty, or half of it), is made again; a whole marker that is not ours is kept", async () => {
+    for (const [id, cut] of [["team-hhhhhhhh", ""], ["team-iiiiiiii", '{"kind":"team","id":"team-ii']] as const) {
+      const copy = copyOf(id);
+      expect((await ensureTeamBranch(dir, id, undefined, copy)).ok).toBe(true);
+      fs.writeFileSync(path.join(copy, ".clawbox", "run.json"), cut);
+      expect(await ensureTeamBranch(dir, id, undefined, copy)).toEqual({ ok: true, branch: `clawbox/${id}`, base: "master" });
+      expect(readRunMarker(copy)).toMatchObject({ kind: "team", id, base: "master" });
+    }
+    const copy = copyOf("team-jjjjjjjj");
+    expect((await ensureTeamBranch(dir, "team-jjjjjjjj", undefined, copy)).ok).toBe(true);
+    fs.writeFileSync(path.join(copy, ".clawbox", "run.json"), '{"note":"not a marker of ours"}\n');
+    expect(await ensureTeamBranch(dir, "team-jjjjjjjj", undefined, copy)).toMatchObject({ ok: false });
+    expect(fs.readFileSync(path.join(copy, ".clawbox", "run.json"), "utf8")).toContain("not a marker of ours");
+  });
 });
 
 /**

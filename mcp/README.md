@@ -1208,8 +1208,9 @@ checkout, a code project, a multi-folder project's home) waits. Any other team i
 (`queue_position` in the list; the owner alone cancels one) and starts by
 itself, the oldest that may start first, after a restart too. Every agent is a coding run, so the sandbox and
 the ceilings above apply unchanged: every run on the box, a team's or anyone
-else's, counts against the owner's runs at once, so teams in separate folders
-run side by side up to that limit and the rest wait for a slot.
+else's, counts against the owner's runs at once (all but the automatic review
+passes, which have a pool of their own), so teams in separate folders run side
+by side up to that limit and the rest wait for a slot.
 
 What a team COSTS is on its answer too. By default the planner (and the lead)
 runs on the provider's best model and the workers and reviewers on its middle
