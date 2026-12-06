@@ -265,20 +265,28 @@ async function teamCopy(dir: string, teamId: string, branch: string, copy: strin
   if (!onBranch) return { kind: "none" };
   // A marker a restart cut short mid-write (empty, or not whole JSON) is no
   // marker either; one that reads whole is a marker, this team's or not.
-  const file = path.join(copy, RUN_MARKER_FILE);
-  if (!fs.existsSync(file) || cutShort(file)) return { kind: "unmarked" };
+  if (noWholeMarker(path.join(copy, RUN_MARKER_FILE))) return { kind: "unmarked" };
   const marker = readRunMarker(copy);
   if (marker?.kind !== "team" || marker.id !== teamId || marker.project !== path.resolve(dir) || marker.path !== path.resolve(copy)) return { kind: "none" };
   return marker.base ? { kind: "mine", base: marker.base } : { kind: "mine" };
 }
 
-/** A file of a marker's size that is not whole JSON. One that cannot be read says nothing. */
-function cutShort(file: string): boolean {
+/**
+ * No marker file, or one that is not whole JSON — read through one open, never
+ * checked first and read after. A file that cannot be read says nothing.
+ */
+function noWholeMarker(file: string): boolean {
+  let fd: number | null = null;
   try {
-    if (fs.statSync(file).size <= 16 * 1024) JSON.parse(fs.readFileSync(file, "utf8"));
+    fd = fs.openSync(file, "r");
+    const buf = Buffer.alloc(16 * 1024 + 1);
+    const n = fs.readSync(fd, buf, 0, buf.length, 0);
+    if (n < buf.length) JSON.parse(buf.toString("utf8", 0, n));
     return false;
   } catch (err) {
-    return err instanceof SyntaxError;
+    return err instanceof SyntaxError || ["ENOENT", "ENOTDIR"].includes((err as NodeJS.ErrnoException).code ?? "");
+  } finally {
+    if (fd !== null) fs.closeSync(fd);
   }
 }
 
