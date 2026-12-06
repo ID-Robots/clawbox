@@ -9,6 +9,7 @@ import fs from "fs";
 import os from "os";
 import path from "path";
 import { addWorkerWorktree, adoptOwnBranchWork, changedFiles, committableFiles, ensureTeamBranch, forkBase, harvestWorktree, isGeneratedArtifact, mergeWorkerBranch, ownBranchWork, readCheckout, removeWorktree, teamBranchName, workerBranchName, worktreeAppId } from "@/lib/coding-team-worktree";
+import { readRunMarker, writeRunMarker } from "@/lib/coding-folder-kind";
 
 // Starts a real process (bash / python3 / node / git): vitest's 5 s test and
 // 10 s hook defaults are not enough on a loaded CI runner. See
@@ -238,6 +239,8 @@ describe("the app a worktree is a copy of", () => {
     expect(worktreeAppId("/home/clawbox/Projects/audiobook-player/.clawbox/worktrees/t4-1")).toBe("audiobook-player");
     expect(worktreeAppId("/home/clawbox/Projects/notes/.clawbox/worktrees/review-t5-1/app/api")).toBe("notes");
     expect(worktreeAppId("/home/clawbox/Projects/notes/.clawbox/worktrees/run-a/")).toBe("notes");
+    // A worker of a team that works in a copy of its own: the outermost copy names the app.
+    expect(worktreeAppId("/home/clawbox/Projects/notes/.clawbox/worktrees/team-abcdefgh/.clawbox/worktrees/t1-1")).toBe("notes");
   });
 
   it("names nothing for a folder that is not a worktree, or a project whose name is no app id", () => {
@@ -302,6 +305,142 @@ describe("where a new team forks from", () => {
     // A branch that is not a team's is forked as it always was.
     git(dir, "checkout", "-q", "trunk");
     expect(await forkBase(dir)).toEqual({ ok: true, base: "trunk", from: null });
+  });
+});
+
+describe("a team's own copy of the project", () => {
+  const copyOf = (id: string) => path.join(dir, ".clawbox", "worktrees", id);
+
+  it("forks from the project's base while the checkout is on another team's branch, is marked as the team's, and nests its workers' worktrees", async () => {
+    const masterTip = git(dir, "rev-parse", "HEAD");
+    // Team A works in the folder itself, on its branch, with work not merged anywhere.
+    expect((await ensureTeamBranch(dir, "team-aaaaaaaa")).ok).toBe(true);
+    fs.writeFileSync(path.join(dir, "a-work.js"), "team a\n");
+    git(dir, "add", "-A");
+    git(dir, "commit", "-q", "-m", "team a at work");
+    const recorded: Record<string, string> = { "clawbox/team-aaaaaaaa": "master" };
+    const copy = copyOf("team-bbbbbbbb");
+    const made = await ensureTeamBranch(dir, "team-bbbbbbbb", (b) => recorded[b] ?? null, copy);
+    expect(made).toEqual({ ok: true, branch: "clawbox/team-bbbbbbbb", base: "master" });
+    // On its own branch, off master — never off team A's branch the checkout is on.
+    expect(git(copy, "rev-parse", "--abbrev-ref", "HEAD")).toBe("clawbox/team-bbbbbbbb");
+    expect(git(copy, "rev-parse", "HEAD")).toBe(masterTip);
+    expect(fs.existsSync(path.join(copy, "a-work.js"))).toBe(false);
+    // The folder stays on team A's branch, and the copy is not untracked noise in it.
+    expect(git(dir, "rev-parse", "--abbrev-ref", "HEAD")).toBe("clawbox/team-aaaaaaaa");
+    expect(git(dir, "status", "--porcelain")).toBe("");
+    expect(readRunMarker(copy)).toMatchObject({ kind: "team", id: "team-bbbbbbbb", project: dir, path: copy });
+    // A worker's worktree inside the copy, off the copy's branch, merged home into the copy alone.
+    const wt = await addWorkerWorktree(copy, "team-bbbbbbbb", "t1", 1);
+    if (!wt.ok) throw new Error(wt.detail);
+    expect(wt).toMatchObject({ path: path.join(copy, ".clawbox", "worktrees", "t1-1"), branch: "clawbox/team-bbbbbbbb-t1-1" });
+    expect(git(wt.path, "rev-parse", "HEAD")).toBe(masterTip);
+    fs.writeFileSync(path.join(wt.path, "b-work.js"), "team b\n");
+    git(wt.path, "add", "-A");
+    git(wt.path, "commit", "-q", "-m", "worker of team b");
+    expect(await mergeWorkerBranch(copy, wt.branch, "Coding team team-bbbbbbbb: t1")).toEqual({ ok: true, merged: true });
+    expect(fs.readFileSync(path.join(copy, "b-work.js"), "utf8")).toBe("team b\n");
+    expect(fs.existsSync(path.join(dir, "b-work.js"))).toBe(false);
+    expect(git(copy, "status", "--porcelain")).toBe("");
+  });
+
+  it("is taken as it stands when it is already there for the same team, and never when it is another team's", async () => {
+    const copy = copyOf("team-bbbbbbbb");
+    expect((await ensureTeamBranch(dir, "team-bbbbbbbb", undefined, copy)).ok).toBe(true);
+    const tip = git(copy, "rev-parse", "HEAD");
+    fs.writeFileSync(path.join(copy, "half.txt"), "begun\n");
+    // A restart came before the board named the copy: the same ask again adopts it, files and all.
+    expect(await ensureTeamBranch(dir, "team-bbbbbbbb", undefined, copy)).toEqual({ ok: true, branch: "clawbox/team-bbbbbbbb", base: "master" });
+    expect(git(copy, "rev-parse", "HEAD")).toBe(tip);
+    expect(fs.readFileSync(path.join(copy, "half.txt"), "utf8")).toBe("begun\n");
+    // A marker naming another team is not this team's copy.
+    const other = copyOf("team-cccccccc");
+    expect((await ensureTeamBranch(dir, "team-cccccccc", undefined, other)).ok).toBe(true);
+    writeRunMarker(other, { kind: "team", id: "team-dddddddd", project: dir });
+    expect(await ensureTeamBranch(dir, "team-cccccccc", undefined, other)).toMatchObject({ ok: false });
+    // ...and is left as it is.
+    expect(readRunMarker(other)).toMatchObject({ id: "team-dddddddd" });
+    expect(git(other, "rev-parse", "--abbrev-ref", "HEAD")).toBe("clawbox/team-cccccccc");
+    // Nor is one moved off the team's branch.
+    writeRunMarker(other, { kind: "team", id: "team-cccccccc", project: dir });
+    git(other, "checkout", "-q", "-b", "elsewhere");
+    expect(await ensureTeamBranch(dir, "team-cccccccc", undefined, other)).toMatchObject({ ok: false });
+  });
+
+  it("taken back, reports the base it was made from, not what the folder is on now", async () => {
+    const copy = copyOf("team-bbbbbbbb");
+    expect(await ensureTeamBranch(dir, "team-bbbbbbbb", undefined, copy)).toMatchObject({ ok: true, base: "master" });
+    // The owner moved the folder to another branch before the restart's retry.
+    git(dir, "checkout", "-q", "-b", "release");
+    expect(await ensureTeamBranch(dir, "team-bbbbbbbb", undefined, copy)).toEqual({ ok: true, branch: "clawbox/team-bbbbbbbb", base: "master" });
+  });
+
+  it("taken back, keeps a base whose name is longer than 200 characters", async () => {
+    const long = `release/${"x".repeat(230)}`;
+    git(dir, "checkout", "-q", "-b", long);
+    const copy = copyOf("team-ffffffff");
+    expect(await ensureTeamBranch(dir, "team-ffffffff", undefined, copy)).toMatchObject({ ok: true, base: long });
+    git(dir, "checkout", "-q", "master");
+    expect(await ensureTeamBranch(dir, "team-ffffffff", undefined, copy)).toEqual({ ok: true, branch: "clawbox/team-ffffffff", base: long });
+  });
+
+  it("taken back with the base on its marker even when the folder has no base to fork from any more", async () => {
+    const copy = copyOf("team-ffffffff");
+    expect(await ensureTeamBranch(dir, "team-ffffffff", undefined, copy)).toMatchObject({ ok: true, base: "master" });
+    // The folder is left on a team's branch, and the base it forked from is gone.
+    git(dir, "checkout", "-q", "-b", "clawbox/team-gggggggg");
+    git(dir, "branch", "-q", "-D", "master");
+    expect(await forkBase(dir)).toMatchObject({ ok: false });
+    expect(await ensureTeamBranch(dir, "team-ffffffff", undefined, copy)).toEqual({ ok: true, branch: "clawbox/team-ffffffff", base: "master" });
+  });
+
+  it("left as a branch with no worktree (a restart inside that repair), is made again on it; a branch with work of its own is kept", async () => {
+    const copy = copyOf("team-ffffffff");
+    expect((await ensureTeamBranch(dir, "team-ffffffff", undefined, copy)).ok).toBe(true);
+    // The repair removed the worktree; the restart came before its branch -D.
+    git(dir, "worktree", "remove", "--force", copy);
+    git(dir, "worktree", "prune");
+    expect(git(dir, "branch", "--list", "clawbox/team-ffffffff")).toContain("team-ffffffff");
+    expect(await ensureTeamBranch(dir, "team-ffffffff", undefined, copy)).toEqual({ ok: true, branch: "clawbox/team-ffffffff", base: "master" });
+    expect(git(copy, "rev-parse", "--abbrev-ref", "HEAD")).toBe("clawbox/team-ffffffff");
+    expect(readRunMarker(copy)).toMatchObject({ kind: "team", id: "team-ffffffff", base: "master" });
+    // A branch that holds a commit the start point lacks is never moved.
+    const other = copyOf("team-gggggggg");
+    expect((await ensureTeamBranch(dir, "team-gggggggg", undefined, other)).ok).toBe(true);
+    fs.writeFileSync(path.join(other, "work.txt"), "work\n");
+    git(other, "add", "work.txt");
+    git(other, "commit", "-q", "-m", "work");
+    const tip = git(other, "rev-parse", "HEAD");
+    git(dir, "worktree", "remove", "--force", other);
+    git(dir, "worktree", "prune");
+    expect(await ensureTeamBranch(dir, "team-gggggggg", undefined, other)).toMatchObject({ ok: false });
+    expect(git(dir, "rev-parse", "clawbox/team-gggggggg")).toBe(tip);
+  });
+
+  it("made but never marked (a restart between the two), is removed with its branch and made again", async () => {
+    const copy = copyOf("team-eeeeeeee");
+    expect((await ensureTeamBranch(dir, "team-eeeeeeee", undefined, copy)).ok).toBe(true);
+    fs.rmSync(path.join(copy, ".clawbox"), { recursive: true, force: true });
+    fs.writeFileSync(path.join(copy, "partial.txt"), "half a checkout\n");
+    expect(await ensureTeamBranch(dir, "team-eeeeeeee", undefined, copy)).toEqual({ ok: true, branch: "clawbox/team-eeeeeeee", base: "master" });
+    expect(fs.existsSync(path.join(copy, "partial.txt"))).toBe(false);
+    expect(readRunMarker(copy)).toMatchObject({ kind: "team", id: "team-eeeeeeee", base: "master" });
+    expect(git(copy, "rev-parse", "--abbrev-ref", "HEAD")).toBe("clawbox/team-eeeeeeee");
+  });
+
+  it("whose marker was cut short mid-write (empty, or half of it), is made again; a whole marker that is not ours is kept", async () => {
+    for (const [id, cut] of [["team-hhhhhhhh", ""], ["team-iiiiiiii", '{"kind":"team","id":"team-ii']] as const) {
+      const copy = copyOf(id);
+      expect((await ensureTeamBranch(dir, id, undefined, copy)).ok).toBe(true);
+      fs.writeFileSync(path.join(copy, ".clawbox", "run.json"), cut);
+      expect(await ensureTeamBranch(dir, id, undefined, copy)).toEqual({ ok: true, branch: `clawbox/${id}`, base: "master" });
+      expect(readRunMarker(copy)).toMatchObject({ kind: "team", id, base: "master" });
+    }
+    const copy = copyOf("team-jjjjjjjj");
+    expect((await ensureTeamBranch(dir, "team-jjjjjjjj", undefined, copy)).ok).toBe(true);
+    fs.writeFileSync(path.join(copy, ".clawbox", "run.json"), '{"note":"not a marker of ours"}\n');
+    expect(await ensureTeamBranch(dir, "team-jjjjjjjj", undefined, copy)).toMatchObject({ ok: false });
+    expect(fs.readFileSync(path.join(copy, ".clawbox", "run.json"), "utf8")).toContain("not a marker of ours");
   });
 });
 

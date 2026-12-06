@@ -818,6 +818,35 @@ export const CODING_AGENT_REAL_BROWSER_CONFIG_KEY = "coding_agent_real_browser";
 export const CODING_TEAM_DYNAMIC_CONFIG_KEY = "coding_team_dynamic";
 
 /**
+ * How many coding TEAMS may work at once; every other team is queued and
+ * started by the box in its turn (src/lib/coding-team.ts). ONE when absent —
+ * one team at a time is what every box did before the setting. The ceiling is
+ * small and fixed: a working team holds at least one of the
+ * `coding_agent_max_parallel_runs` slots, a Jetson offers four
+ * (MAX_MAX_PARALLEL_RUNS), and each team adds its own orchestrator and planner
+ * on top — a fifth team could only wait for a slot while counting as started.
+ * The runs of all teams together stay under `coding_agent_max_parallel_runs`,
+ * and on battery one team works at a time. Read when a team would start, so
+ * lowering it never stops a team at work.
+ */
+export const CODING_TEAMS_AT_ONCE_CONFIG_KEY = "coding_teams_at_once";
+export const DEFAULT_TEAMS_AT_ONCE = 1;
+export const MIN_TEAMS_AT_ONCE = 1;
+export const MAX_TEAMS_AT_ONCE = 4;
+
+/**
+ * May several teams work in ONE project at once? `single` when absent: at
+ * most one working team per project — another team for it waits, while teams
+ * for other projects start up to the limit above. `multi`: a team that starts
+ * while another works in its project folder gets a copy of its own (a git
+ * worktree on its own branch, src/lib/coding-team.ts), because two teams never
+ * write to the same folder or branch; a folder that cannot have one waits.
+ */
+export const CODING_TEAMS_PER_PROJECT_CONFIG_KEY = "coding_teams_per_project";
+export const TEAMS_PER_PROJECT_MODES = ["single", "multi"] as const;
+export type TeamsPerProjectMode = (typeof TEAMS_PER_PROJECT_MODES)[number];
+
+/**
 
 /**
  * The owner's standing answer to "may a run do this?" — the permission rules
@@ -868,6 +897,8 @@ export const CODING_AGENT_RESET_KEYS = [
   CODING_AGENT_GEN_AUDIO_CONFIG_KEY,
   CODING_AGENT_REAL_BROWSER_CONFIG_KEY,
   CODING_TEAM_DYNAMIC_CONFIG_KEY,
+  CODING_TEAMS_AT_ONCE_CONFIG_KEY,
+  CODING_TEAMS_PER_PROJECT_CONFIG_KEY,
   CODING_AGENT_ALLOW_RULES_CONFIG_KEY,
   // The commit identity is a SETTING — the owner chose who the box signs their
   // work as — so "start over" puts it back to the project's own git config and
@@ -1692,6 +1723,13 @@ export interface CodingRun {
    * run and on a record from before the field.
    */
   resumedFrom?: string;
+  /**
+   * The base its automatic pull request targets when that is not its copy's
+   * fork point (`StartRunInput.prBase`: a coding team's run in the team's own
+   * copy), kept whether or not a pull request was opened, and carried to a
+   * continuation, which names only the run it continues.
+   */
+  prBase?: string;
   status: CodingRunStatus;
   startedAt: number;
   completedAt: number | null;
@@ -2593,6 +2631,12 @@ export interface CodingAgentStatus {
   realBrowser: boolean;
   /** May a coding team's lead add or retire tasks while the team runs? Off unless the owner said so. */
   teamDynamic: boolean;
+  /** How many coding teams may work at once — see the config key — and the range the app offers. */
+  teamsAtOnce: number;
+  minTeamsAtOnce: number;
+  maxTeamsAtOnce: number;
+  /** One working team per project, or several each in a copy of its own — see the config key. */
+  teamsPerProject: TeamsPerProjectMode;
   /** The owner's standing permission rules, in the order they saved them. */
   allowRules: string[];
   /** How many they may keep, so the editor can say so without guessing. */
@@ -2687,6 +2731,13 @@ export interface StartRunInput {
    * branch does not exist, and when the run would get no worktree to fork.
    */
   baseBranch?: unknown;
+  /**
+   * Internal: the branch the run's automatic pull request targets, when it is
+   * not `baseBranch`. A coding team's run in the team's own copy forks from,
+   * and merges home into, the team's LOCAL branch; its pull request is for
+   * the project's base (coding-team.ts `runAsSingleRun`).
+   */
+  prBase?: string | null;
   /** Internal: set only by the automatic review pass, naming the run under review. */
   reviewOf?: string | null;
   /** Internal: set only by the review loop, naming the run whose pull request
@@ -3485,6 +3536,55 @@ export async function setTeamDynamic(on: unknown): Promise<boolean> {
   }
   await configSet(CODING_TEAM_DYNAMIC_CONFIG_KEY, on);
   return on;
+}
+
+/** How many teams may work at once, from the raw config value: the default for anything that is not a whole number in range. */
+function teamsAtOnceFrom(raw: unknown): number {
+  return typeof raw === "number" && Number.isInteger(raw) && raw >= MIN_TEAMS_AT_ONCE && raw <= MAX_TEAMS_AT_ONCE ? raw : DEFAULT_TEAMS_AT_ONCE;
+}
+
+export async function getTeamsAtOnce(): Promise<number> {
+  return teamsAtOnceFrom(await configGet(CODING_TEAMS_AT_ONCE_CONFIG_KEY));
+}
+
+export async function setTeamsAtOnce(teams: unknown): Promise<number> {
+  if (typeof teams !== "number" || !Number.isInteger(teams) || teams < MIN_TEAMS_AT_ONCE || teams > MAX_TEAMS_AT_ONCE) {
+    // Refused rather than clamped, like the runs at once.
+    throw new CodingAgentError("invalid", `The number of teams at once must be a whole number between ${MIN_TEAMS_AT_ONCE} and ${MAX_TEAMS_AT_ONCE}.`);
+  }
+  await configSet(CODING_TEAMS_AT_ONCE_CONFIG_KEY, teams);
+  pumpTeamQueue();
+  return teams;
+}
+
+/** One team per project unless it is exactly `multi` — see its config key. */
+function teamsPerProjectFrom(raw: unknown): TeamsPerProjectMode {
+  return raw === "multi" ? "multi" : "single";
+}
+
+export async function getTeamsPerProject(): Promise<TeamsPerProjectMode> {
+  return teamsPerProjectFrom(await configGet(CODING_TEAMS_PER_PROJECT_CONFIG_KEY));
+}
+
+export async function setTeamsPerProject(mode: unknown): Promise<TeamsPerProjectMode> {
+  if (!(TEAMS_PER_PROJECT_MODES as readonly unknown[]).includes(mode)) {
+    throw new CodingAgentError("invalid", `Teams per project must be one of: ${TEAMS_PER_PROJECT_MODES.join(", ")}.`);
+  }
+  await configSet(CODING_TEAMS_PER_PROJECT_CONFIG_KEY, mode);
+  pumpTeamQueue();
+  return mode as TeamsPerProjectMode;
+}
+
+/**
+ * Room the team queue may take at once after either setting above moved: the
+ * queue's own pump (coding-team.ts startNextQueuedTeam), which starts only
+ * what the new values allow and never stops a team at work. Imported when
+ * called — the team module imports this one.
+ */
+function pumpTeamQueue(): void {
+  void import("@/lib/coding-team")
+    .then((team) => team.startNextQueuedTeam())
+    .catch((err: unknown) => console.error("[coding-agent] could not start a queued team:", err instanceof Error ? err.message : err));
 }
 
 /**
@@ -4588,6 +4688,11 @@ export async function getCodingAgentStatus(): Promise<CodingAgentStatus> {
     generateMedia: !locked && generateImagesFrom(config[CODING_AGENT_GEN_IMAGES_CONFIG_KEY]) && generateAudioFrom(config[CODING_AGENT_GEN_AUDIO_CONFIG_KEY]),
     realBrowser: realBrowserFrom(config[CODING_AGENT_REAL_BROWSER_CONFIG_KEY]),
     teamDynamic: config[CODING_TEAM_DYNAMIC_CONFIG_KEY] === true,
+    // Absent means one team at a time, one per project: what every box did before.
+    teamsAtOnce: teamsAtOnceFrom(config[CODING_TEAMS_AT_ONCE_CONFIG_KEY]),
+    minTeamsAtOnce: MIN_TEAMS_AT_ONCE,
+    maxTeamsAtOnce: MAX_TEAMS_AT_ONCE,
+    teamsPerProject: teamsPerProjectFrom(config[CODING_TEAMS_PER_PROJECT_CONFIG_KEY]),
     // The home, so a harness-project rule is still on the list the panels
     // read; the full context's directory walk is not worth it here.
     allowRules: normalizeAllowRules(config[CODING_AGENT_ALLOW_RULES_CONFIG_KEY], allowRuleHomeContext()),
@@ -4757,6 +4862,7 @@ function normalizeRun(raw: CodingRun): CodingRun {
     source: raw.source === "owner" ? "owner" : "agent",
     ...(isChatOriginKey(raw.originSessionKey) ? { originSessionKey: raw.originSessionKey } : {}),
     ...(typeof raw.resumedFrom === "string" && /^run-[a-z0-9]{1,32}$/.test(raw.resumedFrom) ? { resumedFrom: raw.resumedFrom } : {}),
+    ...(typeof raw.prBase === "string" && raw.prBase && !raw.prBase.startsWith("-") ? { prBase: raw.prBase } : {}),
     status: raw.status,
     startedAt: raw.startedAt,
     completedAt: typeof raw.completedAt === "number" ? raw.completedAt : null,
@@ -14618,6 +14724,9 @@ export async function startRun(input: StartRunInput): Promise<CodingRun> {
   const givenExperience = requireExperience(input.experience);
   const givenEffort = requireEffort(input.effort);
   const givenBase = requireBaseBranch(input.baseBranch);
+  // Internal, and a branch git itself named (a team's recorded base): taken as
+  // it is, not through the base_branch rule a caller's name has to pass.
+  const givenPrBase = typeof input.prBase === "string" && input.prBase && !input.prBase.startsWith("-") ? input.prBase : null;
   // The local-only AI lock (TASK-2501) is asked by `assertCanSpawn` below, on
   // the provider this run will use and before anything of a run is touched (a
   // resume would otherwise put its worktree back on disk first); the check in
@@ -14830,6 +14939,8 @@ export async function startRun(input: StartRunInput): Promise<CodingRun> {
     const origin = startOrigin(input, previous);
     if (origin) run.originSessionKey = origin;
     if (previous) run.resumedFrom = previous.id;
+    const keptPrBase = givenPrBase ?? previous?.prBase;
+    if (keptPrBase) run.prBase = keptPrBase;
     await stageInputs(run, input.inputs);
     if (ciFixOf) {
       run.ciFixOf = ciFixOf;
@@ -14892,7 +15003,9 @@ export async function startRun(input: StartRunInput): Promise<CodingRun> {
           number: null,
           url: null,
           branch,
-          base,
+          // A continuation keeps the pull-request base of the run it carries
+          // on: a team copy's run forks from the local team branch.
+          base: run.prBase ?? previous?.pr?.base ?? base,
           checks: emptyChecks(),
           detail: null,
           startedAt: Date.now(),

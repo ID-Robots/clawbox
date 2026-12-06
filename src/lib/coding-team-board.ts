@@ -452,6 +452,14 @@ export interface TeamBoard {
   projectId: string | null;
   directory: string;
   /**
+   * The project folder, on a team that works in a copy of its own: started
+   * while another team worked in that folder, with teams per project set to
+   * `multi` (coding-team.ts). `directory` is then the copy, a git worktree
+   * under `<project>/.clawbox/worktrees/` on the team's own branch. Absent on
+   * a team that works in its project folder itself.
+   */
+  copyOf?: string;
+  /**
    * Who started it. An owner's team is the owner's to read and stop: the
    * MCP bearer — the assistant, and so anything that prompt-injected it —
    * may only see and stop the teams it started itself, the way an
@@ -679,6 +687,7 @@ function normalizeBoard(raw: unknown): TeamBoard | null {
     goal: b.goal,
     projectId: typeof b.projectId === "string" ? b.projectId : null,
     directory: b.directory,
+    ...(typeof b.copyOf === "string" ? { copyOf: b.copyOf } : {}),
     source: b.source === "agent" ? "agent" : "owner",
     ...(isChatOriginKey(b.originSessionKey) ? { originSessionKey: b.originSessionKey } : {}),
     status: b.status as TeamStatus,
