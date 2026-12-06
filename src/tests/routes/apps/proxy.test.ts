@@ -108,7 +108,7 @@ describe("the app proxy", () => {
       res.writeHead(200, { "content-type": "text/html" });
       res.end("<p>page</p>");
     };
-    const res = await routes.GET(req("/apps/site/", { headers: { accept: "text/html" }, cookie: "clawbox_session=owner" }), ctx("site"));
+    const res = await routes.GET(req("/apps/site/", { headers: { accept: "text/html", "upgrade-insecure-requests": "1" }, cookie: "clawbox_session=owner" }), ctx("site"));
     expect(res.status).toBe(200);
     expect(res.headers.get("set-cookie")).toBeNull();
     expect(res.headers.getSetCookie()).toEqual([]);
@@ -130,7 +130,7 @@ describe("the app proxy", () => {
       res.write("<!doctype html><html><he");
       setTimeout(() => res.end("ad><title>t</title></head><body>"), 20);
     };
-    const page = await routes.GET(req("/apps/site/", { headers: { accept: "text/html,application/xhtml+xml" } }), ctx("site"));
+    const page = await routes.GET(req("/apps/site/", { headers: { accept: "text/html,application/xhtml+xml", "upgrade-insecure-requests": "1" } }), ctx("site"));
     expect(page.headers.get("content-length")).toBeNull();
     expect(page.headers.get("content-security-policy")).toContain("sandbox");
     expect(await page.text()).toBe(`<!doctype html><html><head>${FRAME_CAPTURE_GUEST_SNIPPET}<title>t</title></head><body>`);
@@ -140,6 +140,26 @@ describe("the app proxy", () => {
     expect(await fetched.text()).toBe("<!doctype html><html><head><title>t</title></head><body>");
     const json = await routes.GET(req("/apps/site/data.json", { headers: { accept: "text/html" } }), ctx("site", ["data.json"]));
     expect(await json.text()).toBe('{"html":"<head>"}');
+  });
+
+  it("puts no guest into an HTML fragment the app fetches itself with Accept: text/html — only a navigation gets one", async () => {
+    meta("site");
+    handler = (_r, res) => {
+      res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+      res.end('<li class="row">fragment</li>');
+    };
+    // Over plain HTTP no fetch metadata comes: htmx, Turbo or a hand-rolled loader asking for HTML.
+    const fetches: Record<string, string>[] = [{ accept: "text/html" }, { accept: "text/html, */*; q=0.01", "x-requested-with": "XMLHttpRequest" }, { accept: "text/html", "sec-fetch-dest": "empty", "sec-fetch-mode": "cors" }];
+    for (const headers of fetches) {
+      const fragment = await routes.GET(req("/apps/site/rows", { headers }), ctx("site", ["rows"]));
+      expect(await fragment.text(), JSON.stringify(headers)).toBe('<li class="row">fragment</li>');
+    }
+    // The same answer to a window's navigation, with or without fetch metadata, carries it.
+    const navigations: Record<string, string>[] = [{ accept: "text/html,application/xhtml+xml", "upgrade-insecure-requests": "1" }, { accept: "text/html", "sec-fetch-dest": "iframe", "sec-fetch-mode": "navigate" }];
+    for (const headers of navigations) {
+      const page = await routes.GET(req("/apps/site/rows", { headers }), ctx("site", ["rows"]));
+      expect(await page.text(), JSON.stringify(headers)).toBe(`${FRAME_CAPTURE_GUEST_SNIPPET}<li class="row">fragment</li>`);
+    }
   });
 
   it("strips the base path when the manifest asks", async () => {

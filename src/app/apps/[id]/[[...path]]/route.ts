@@ -9,6 +9,7 @@ import {
   exposeAllHeaders,
   isAppApiPath,
   isDocumentRequest,
+  isNavigationRequest,
   isNextRouterPreflight,
   isNextRouterRequest,
   mergeExposedHeaders,
@@ -238,12 +239,13 @@ async function proxy(request: NextRequest, params: Promise<{ id: string; path?: 
   // A page a window loads gets the Screenshot app's frame-capture guest
   // (src/lib/screenshot/frame-capture-guest.ts, TASK-3124): the sandbox keeps
   // the desktop from reading the window, so the page draws itself when asked.
-  // Documents only — never the app's own fetches, an App Router payload, or
+  // Navigations only — never the app's own fetches (an HTML fragment asked
+  // for with `Accept: text/html` among them), an App Router payload, or
   // bytes still in an encoding this hop did not unwrap — streamed through, so
   // a page that sends its shell first still shows it first.
   let body = method === "HEAD" ? null : upstream.body;
   const html = /^text\/html\b/i.test(out.get("content-type") ?? "");
-  if (body && method === "GET" && html && isDocumentRequest(request.headers) && !routerFetch && (upstreamEncoding === "" || upstreamEncoding === "identity" || bodyWasDecoded)) {
+  if (body && method === "GET" && html && isNavigationRequest(request.headers) && !routerFetch && (upstreamEncoding === "" || upstreamEncoding === "identity" || bodyWasDecoded)) {
     body = body.pipeThrough(frameCaptureGuestTransform());
     out.delete("content-length");
   }
