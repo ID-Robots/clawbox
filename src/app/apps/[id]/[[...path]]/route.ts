@@ -9,6 +9,7 @@ import {
   exposeAllHeaders,
   isAppApiPath,
   isDocumentRequest,
+  isNavigationRequest,
   isNextRouterPreflight,
   isNextRouterRequest,
   mergeExposedHeaders,
@@ -18,6 +19,7 @@ import {
 import { appStartFailureHtml, appStartFailureText, readAppStartFailure } from "@/lib/app-start-failure";
 import { hasOwnerSession } from "@/lib/owner-session";
 import { APP_PROXY_NEXT_URL_HEADER } from "@/lib/app-window";
+import { frameCaptureGuestTransform } from "@/lib/screenshot/frame-capture-guest";
 
 export const dynamic = "force-dynamic";
 
@@ -234,7 +236,23 @@ async function proxy(request: NextRequest, params: Promise<{ id: string; path?: 
   else if (routerFetch && allowOrigin) {
     out.set("access-control-expose-headers", exposeAllHeaders(out.get("access-control-expose-headers")));
   }
-  return new NextResponse(method === "HEAD" ? null : upstream.body, { status: upstream.status, statusText: upstream.statusText, headers: out });
+  // A page a window loads gets the Screenshot app's frame-capture guest
+  // (src/lib/screenshot/frame-capture-guest.ts, TASK-3124): the sandbox keeps
+  // the desktop from reading the window, so the page draws itself when asked.
+  // Navigations only — never the app's own fetches (an HTML fragment asked
+  // for with `Accept: text/html` among them), an App Router payload, a file
+  // the app sends as a download (`Content-Disposition: attachment`: what is
+  // saved is the app's own bytes), or bytes still in an encoding this hop did
+  // not unwrap — streamed through, so a page that sends its shell first still
+  // shows it first.
+  let body = method === "HEAD" ? null : upstream.body;
+  const html = /^text\/html\b/i.test(out.get("content-type") ?? "");
+  const download = /^\s*attachment\b/i.test(out.get("content-disposition") ?? "");
+  if (body && method === "GET" && html && !download && isNavigationRequest(request.headers) && !routerFetch && (upstreamEncoding === "" || upstreamEncoding === "identity" || bodyWasDecoded)) {
+    body = body.pipeThrough(frameCaptureGuestTransform());
+    out.delete("content-length");
+  }
+  return new NextResponse(body, { status: upstream.status, statusText: upstream.statusText, headers: out });
 }
 
 type Ctx = { params: Promise<{ id: string; path?: string[] }> };

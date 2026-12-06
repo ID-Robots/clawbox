@@ -273,7 +273,8 @@ export function closeKioskTab(id: string): Promise<KioskAction> {
  */
 export const KIOSK_SCREENSHOT_TIMEOUT_MS = 5_000;
 
-const PNG_MAGIC = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+/** A PNG's first eight bytes; also how src/lib/screenshot-frame-render.ts checks its picture. */
+export const PNG_MAGIC = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 
 /**
  * The kiosk's desktop tab out of a `/json/list` answer: the first `page` on

@@ -22,6 +22,7 @@ import vm from "vm";
 import { NextRequest } from "next/server";
 import { saveEnv } from "@/tests/helpers/env";
 import { WEBAPP_KV_CLIENT_SNIPPET } from "@/lib/webapp-sandbox";
+import { FRAME_CAPTURE_GUEST_SNIPPET } from "@/lib/screenshot/frame-capture-guest";
 
 type Handler = (req: NextRequest) => Promise<Response>;
 type Guest = Record<string, unknown> & {
@@ -187,7 +188,9 @@ async function desktopFetch(input: unknown, init?: RequestInit): Promise<Respons
 async function serve(id: string): Promise<string> {
   const res = await desktopFetch(`/setup-api/webapps?app=${id}`);
   expect(res.status).toBe(200);
-  return res.text();
+  // The Screenshot app's frame-capture guest goes into every page (TASK-3124,
+  // webapps.test.ts); these cases are about the page the app wrote.
+  return (await res.text()).replace(FRAME_CAPTURE_GUEST_SNIPPET, "");
 }
 
 /**
