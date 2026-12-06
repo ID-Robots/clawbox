@@ -1126,6 +1126,14 @@ const SESSION_BOOKKEEPING_LINE =
   /^(?:pam_\w+\(|\(to \S+\) \S+ on |\S+ : (?:TTY|PWD|USER)=)/;
 
 /**
+ * install.sh's markers for the web server (a warning, where the local edits
+ * were saved): never the reason a step failed. With only the clawbox-uid lines
+ * of a unit readable, the saved-edits marker was the owner's "error" while git
+ * fetch's root-written `fatal:` line was out of sight (TASK-3179).
+ */
+const STEP_MARKER_LINE = /^CLAWBOX-(?:WARN\b|LOCAL-EDITS:)/;
+
+/**
  * The line that says WHY a root step failed.
  *
  * The LAST line never is: systemd's accounting epilogue always follows the
@@ -1149,6 +1157,7 @@ function getStepFailureLine(logText: string, unit: string, own?: RegExp): string
     .filter((line) => !line.startsWith(`${unit}:`)
       && !SYSTEMD_LIFECYCLE_LINE.test(line)
       && !SESSION_BOOKKEEPING_LINE.test(line)
+      && !STEP_MARKER_LINE.test(line)
       && !DISPATCH_VERDICT_LINE.test(line));
   const verdict = own ? lines.findLast((line) => own.test(line)) : undefined;
   if (verdict) return verdict;

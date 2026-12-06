@@ -4454,6 +4454,13 @@ step_ensure_user() {
   else
     echo "  User '$CLAWBOX_USER' exists (uid=$(id -u "$CLAWBOX_USER"))"
   fi
+  # A cloud VM's account (build-image.sh's plain useradd, or the one above) is
+  # in no journal-reading group, so the web server saw only its own lines of a
+  # root step's journal and never the root-written reason it failed. A Jetson
+  # image's first account is in adm, which reads the journal already.
+  if is_cloud_vm && getent group systemd-journal &>/dev/null; then
+    usermod -aG systemd-journal "$CLAWBOX_USER" || echo "  Warning: could not add '$CLAWBOX_USER' to systemd-journal" >&2
+  fi
 }
 
 # Recover from interrupted dpkg state before any apt call.
@@ -16332,7 +16339,7 @@ rebuild_checkout_guard() {
 #   3. A ClawBox marker, /run/clawbox/reboot-required, one reason per line, for
 #      an install step that changes something only a boot applies. No step on the
 #      update path writes one today: the only `usermod -aG` is step_ensure_user's,
-#      for a user it has just created on a full install. /run is a tmpfs, so a
+#      on a full install only. /run is a tmpfs, so a
 #      marker never outlives the boot it asked for.
 #
 # Prints one reason per line, nothing when no boot is needed, and returns 0
