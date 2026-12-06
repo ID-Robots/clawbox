@@ -105,6 +105,11 @@ describe("the notice cards", () => {
     expect(desktopNoticePolicy({ isOwner: false, orgMode: false }).clawAiOffer).toBe(true);
   });
 
+  it("hides the ClawBox AI offer on a trial VM, whose claim brings ClawBox AI (TASK-3117), and leaves the rest", () => {
+    expect(desktopNoticePolicy({ isOwner: true, orgMode: false, trial: true })).toEqual({ update: true, whatsNew: true, clawAiOffer: false });
+    expect(desktopNoticePolicy({ isOwner: true, orgMode: false, trial: false }).clawAiOffer).toBe(true);
+  });
+
   it("draws the update cards as the owner's until /users/me answers, and holds the offer: the box may be an organisation's", () => {
     expect(desktopNoticePolicy(null)).toEqual({ update: true, whatsNew: true, clawAiOffer: false });
     expect(desktopNoticePolicy(undefined)).toEqual({ update: true, whatsNew: true, clawAiOffer: false });

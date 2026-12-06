@@ -5,8 +5,12 @@ import { getActiveHarness } from "@/lib/harness";
 import { applyClawaiToHermes } from "@/lib/hermes-clawai";
 import { normalizeClawaiUiTier, uiTierToDeviceTier } from "@/lib/clawbox-ai-tiers";
 import { isTunnelRequest } from "@/lib/host-allowlist";
+import { saveOpenclawApiKey } from "@/lib/openclaw-auth-ops";
+import { readGatewayProviderAuth } from "@/lib/openclaw-auth-store";
+import { OPENCLAW_HOME, gatewayIsAbsent, openclawSkillsAgentArgs, restartGateway } from "@/lib/openclaw-config";
+import { deepseekPluginOnDisk, installDeepseekProviderPlugin } from "@/lib/openclaw-deepseek-plugin";
 import { startProviderSignInTask, type ProviderSaveOutcome } from "@/lib/provider-auth-tasks";
-import { applyTrialClaim, isTrialBox, readTrialClaimFile, type TrialClaim } from "@/lib/trial";
+import { applyTrialClaim, isTrialBox, readTrialClaimFile, readTrialRecord, type TrialClaim } from "@/lib/trial";
 
 export const dynamic = "force-dynamic";
 
@@ -75,6 +79,48 @@ function startTrialClawai(claim: TrialClaim): "started" | "busy" | "none" {
   return "started";
 }
 
+/**
+ * `{prepare: true}`: the pool agent, once, before its first ready ping. A first
+ * ClawBox AI save on the image cost the claim two full gateway restarts (about
+ * two minutes on the pool's VMs): the deepseek provider plugin was installed
+ * (plugin code is loaded only at start), and the token was the first key at
+ * `deepseek:default`, which the pinned core takes only offline, with the
+ * gateway stopped and started around it (`saveOpenclawApiKey`). Both are done
+ * here, while nobody waits, with a placeholder key that no models.providers
+ * entry uses; the claim's save then finds the plugin on disk and the profile
+ * held, so the running gateway takes the real token (`models.authSetApiKey`)
+ * and applies the rest without a restart.
+ */
+const POOL_PLACEHOLDER_KEY = "claw_trial_pool_placeholder";
+
+async function prepareTrialClawai(started: number): Promise<Response> {
+  if (await readTrialRecord()) return NextResponse.json({ ok: true, prepared: "claimed" });
+  if (gatewayIsAbsent() || (await getActiveHarness()) === "hermes") return NextResponse.json({ ok: true, prepared: "skipped" });
+  try {
+    let pluginInstalled = false;
+    if (!(await deepseekPluginOnDisk(OPENCLAW_HOME))) {
+      const plugin = await installDeepseekProviderPlugin();
+      if (!plugin.installed) throw new Error("the deepseek provider plugin was not installed");
+      pluginInstalled = true;
+    }
+    const read = readGatewayProviderAuth("deepseek");
+    const held = read.kind === "present" && read.profiles.some((p) => p.profileId === "deepseek:default");
+    if (!held) {
+      // Offline, with the gateway stopped and started again: that start loads the plugin too.
+      const [, agentId] = await openclawSkillsAgentArgs();
+      await saveOpenclawApiKey("deepseek", "deepseek:default", POOL_PLACEHOLDER_KEY, agentId);
+    } else if (pluginInstalled) {
+      await restartGateway();
+    }
+    const ms = Date.now() - started;
+    console.log(`[trial/apply] ClawBox AI prepared for a claim in ${ms} ms (plugin ${pluginInstalled ? "installed" : "on disk"}, profile ${held ? "held" : "placeholder"})`);
+    return NextResponse.json({ ok: true, prepared: pluginInstalled || !held ? "prepared" : "already", ms });
+  } catch (err) {
+    console.error("[trial/apply] ClawBox AI could not be prepared:", err instanceof Error ? err.message : "error");
+    return NextResponse.json({ ok: false, code: "prepare_failed" }, { status: 500 });
+  }
+}
+
 // Without /etc/clawbox/trial.env this path is not there: every method answers
 // as it did before the route existed — GET through the catch-all that answered
 // it then, any other method with Next's bare 405.
@@ -89,11 +135,15 @@ export async function POST(request: Request) {
     return NextResponse.json({ ok: false, code: "loopback_only" }, { status: 403 });
   }
   let asked: unknown = null;
+  let prepare = false;
   try {
-    asked = (await request.json() as { claimId?: unknown } | null)?.claimId ?? null;
+    const body = await request.json() as { claimId?: unknown; prepare?: unknown } | null;
+    asked = body?.claimId ?? null;
+    prepare = body?.prepare === true;
   } catch {
     // No body: apply whatever claim is waiting.
   }
+  if (prepare) return prepareTrialClawai(started);
 
   const read = await readTrialClaimFile();
   if (read.kind === "none") return NextResponse.json({ ok: false, code: "no_claim" }, { status: 404 });

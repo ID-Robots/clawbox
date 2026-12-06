@@ -60,6 +60,8 @@ export const ORG_USER_SETTINGS_SECTIONS: readonly string[] = ["appearance", "acc
 export interface DesktopViewer {
   isOwner: boolean;
   orgMode: boolean;
+  /** A trial VM (TASK-3117): ClawBox AI comes with the claim, so it is never offered. */
+  trial?: boolean;
 }
 
 /** A member of staff on an organisation box: the one person the org rules narrow. */
@@ -76,7 +78,8 @@ export function isOrgMember(viewer: DesktopViewer | null | undefined): boolean {
  *   - `whatsNew` — the "What's new" dialog after an update, which the box
  *     records as read for everyone once dismissed: the owner's alone too.
  *   - `clawAiOffer` — "Free backup with ClawBox AI / Login with ClawBox AI",
- *     and the other ClawBox AI upsells: nobody's on an organisation box.
+ *     and the other ClawBox AI upsells: nobody's on an organisation box, nor
+ *     on a trial VM, whose claim brings ClawBox AI (docs/agents/trial-vm.md).
  *
  * Until /users/me answers (`viewer` null/undefined) the update and What's new
  * cards are the owner's, exactly as a single-user box always has; the desktop
@@ -90,7 +93,7 @@ export function desktopNoticePolicy(viewer: DesktopViewer | null | undefined): {
   clawAiOffer: boolean;
 } {
   const owner = !viewer || viewer.isOwner;
-  return { update: owner, whatsNew: owner, clawAiOffer: !!viewer && !viewer.orgMode };
+  return { update: owner, whatsNew: owner, clawAiOffer: !!viewer && !viewer.orgMode && !viewer.trial };
 }
 
 // ─── The server's allow-list for a member of staff ──────────────────────────

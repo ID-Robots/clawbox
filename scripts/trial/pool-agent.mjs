@@ -67,6 +67,10 @@ export const DEFAULTS = {
   backoffMaxMs: 60_000,
   refusedBackoffMaxMs: 300_000,
   ackAttempts: 8,
+  /** The web server's ClawBox AI preparation (a plugin install and a gateway restart). */
+  prepareTimeoutMs: 300_000,
+  /** Tries while the web server is not answering yet (it was just restarted); an answered failure is tried twice. */
+  prepareAttempts: 10,
   /** Short enough that the whole ack settles inside the unit's stop timeout. */
   ackBackoffMaxMs: 10_000,
 };
@@ -417,6 +421,41 @@ async function ping(deps, st, signal) {
 }
 
 /**
+ * Before the first ready ping: has the web server get ClawBox AI ready for the
+ * claim's token (`POST /setup-api/trial/apply {prepare: true}`), so the claim
+ * swaps the token on a running gateway instead of restarting it twice. Never
+ * fatal: a box that could not prepare still takes its claim, the slow way.
+ * True when the web server answered that it is prepared.
+ */
+export async function prepareClawai(deps, signal = new AbortController().signal) {
+  const o = deps.options;
+  let answered = 0;
+  for (let attempt = 1; attempt <= o.prepareAttempts && !signal.aborted; attempt += 1) {
+    try {
+      const res = await request(deps, `${o.localUrl}${o.applyPath}`, { body: { prepare: true }, timeoutMs: o.prepareTimeoutMs, signal });
+      let body = null;
+      try {
+        body = await res.json();
+      } catch {
+        /* below */
+      }
+      if (res.ok && body?.ok === true) {
+        deps.log(`ClawBox AI prepared for a claim (${typeof body.prepared === "string" ? body.prepared : "ok"})`);
+        return true;
+      }
+      deps.log(`ClawBox AI not prepared: HTTP ${res.status}`);
+      answered += 1;
+      if (!retryable(res.status) || answered >= 2) return false;
+    } catch (err) {
+      if (signal.aborted) return false;
+      deps.log(`ClawBox AI prepare failed: ${err?.name || "error"}`);
+    }
+    if (attempt < o.prepareAttempts) await deps.sleep(o.tunnelRetryMs, signal);
+  }
+  return false;
+}
+
+/**
  * The pool phase of a VM. Resolves with how it ended: "claimed" (applied and
  * acked), "failed" (a claim the box could not apply), "already-claimed" (an
  * earlier run took a claim) or "stopped". After "claimed" and
@@ -688,6 +727,7 @@ async function main() {
   const controller = new AbortController();
   for (const sig of ["SIGTERM", "SIGINT"]) process.on(sig, () => controller.abort());
   const deps = systemDeps(parsed.config);
+  if (!deps.isClaimed()) await prepareClawai(deps, controller.signal);
   const outcome = await runAgent(deps, controller.signal);
   console.log(`[trial-pool] pool phase: ${outcome}`);
   if (outcome === "claimed" || outcome === "already-claimed") {

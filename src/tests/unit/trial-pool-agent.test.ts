@@ -11,6 +11,7 @@ import {
   backoffMs,
   clawaiEnvFor,
   parseClaim,
+  prepareClawai,
   readConfig,
   readBuildSha,
   readTunnelUrl,
@@ -559,5 +560,59 @@ describe("runClaimed", () => {
     const w = world({ record: { ...record, ok: false } });
     await expect(runClaimed(w.deps)).resolves.toBe("retired");
     expect(w.calls).toEqual([]);
+  });
+});
+
+describe("prepareClawai", () => {
+  function prepWorld(replies: (Error | { status: number; body?: unknown })[]) {
+    const calls: { url: string; body: unknown; headers: Record<string, string> }[] = [];
+    const logs: string[] = [];
+    const sleeps: number[] = [];
+    const deps = {
+      options: { ...DEFAULTS },
+      log: (line: string) => logs.push(line),
+      sleep: async (ms: number) => { sleeps.push(ms); },
+      fetch: async (url: string, init: RequestInit) => {
+        calls.push({ url, body: init.body ? JSON.parse(String(init.body)) : undefined, headers: (init.headers ?? {}) as Record<string, string> });
+        const r = replies.length > 1 ? replies.shift()! : replies[0];
+        if (r instanceof Error) throw r;
+        return new Response(r.body === undefined ? null : JSON.stringify(r.body), { status: r.status });
+      },
+    };
+    return { deps, calls, logs, sleeps };
+  }
+
+  it("asks the web server on loopback, without the bearer, once it answers", async () => {
+    const refused = Object.assign(new TypeError("fetch failed"), { name: "TypeError" });
+    const w = prepWorld([refused, refused, { status: 200, body: { ok: true, prepared: "prepared" } }]);
+    await expect(prepareClawai(w.deps)).resolves.toBe(true);
+    expect(w.calls).toHaveLength(3);
+    for (const c of w.calls) {
+      expect(c.url).toBe(`${DEFAULTS.localUrl}${DEFAULTS.applyPath}`);
+      expect(c.body).toEqual({ prepare: true });
+      expect(c.headers.Authorization).toBeUndefined();
+    }
+    expect(w.sleeps).toEqual([DEFAULTS.tunnelRetryMs, DEFAULTS.tunnelRetryMs]);
+    expect(w.logs.at(-1)).toBe("ClawBox AI prepared for a claim (prepared)");
+  });
+
+  it("gives up without blocking the pool: twice on a failure, at once on a refusal, after its tries when nothing answers", async () => {
+    const failing = prepWorld([{ status: 500, body: { ok: false, code: "prepare_failed" } }]);
+    await expect(prepareClawai(failing.deps)).resolves.toBe(false);
+    expect(failing.calls).toHaveLength(2);
+
+    const refused = prepWorld([{ status: 403, body: { ok: false, code: "loopback_only" } }]);
+    await expect(prepareClawai(refused.deps)).resolves.toBe(false);
+    expect(refused.calls).toHaveLength(1);
+
+    const silent = prepWorld([new TypeError("fetch failed")]);
+    await expect(prepareClawai(silent.deps)).resolves.toBe(false);
+    expect(silent.calls).toHaveLength(DEFAULTS.prepareAttempts);
+
+    const stopped = new AbortController();
+    stopped.abort();
+    const none = prepWorld([{ status: 200, body: { ok: true } }]);
+    await expect(prepareClawai(none.deps, stopped.signal)).resolves.toBe(false);
+    expect(none.calls).toHaveLength(0);
   });
 });
