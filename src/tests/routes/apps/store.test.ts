@@ -259,8 +259,14 @@ describe("/setup-api/apps/store", () => {
 
     it("never pushes the query's own last result off a page when the exact record leads", async () => {
       portal({ "a-b": [{ slug: "x1" }, { slug: "x2" }] }, { "a-b": { slug: "a-b" } });
-      const res = await GET(new Request("http://localhost/setup-api/apps/store?limit=2&q=a-b"));
+      const res = await GET(new Request("http://localhost/setup-api/apps/store?limit=2&q=a-b&sort=downloads"));
       expect((await res.json()).apps.map((a: { slug: string }) => a.slug)).toEqual(["a-b", "x1", "x2"]);
+    });
+
+    it("keeps the limit of a request without the paged list's parameters when the exact record leads", async () => {
+      portal({ "a-b": [{ slug: "x1" }, { slug: "x2" }] }, { "a-b": { slug: "a-b" } });
+      const res = await GET(new Request("http://localhost/setup-api/apps/store?limit=2&q=a-b"));
+      expect((await res.json()).apps.map((a: { slug: string }) => a.slug)).toEqual(["a-b", "x1"]);
     });
 
     it("keeps the limit", async () => {

@@ -84,9 +84,11 @@ async function installedPlugins(bin: string): Promise<PluginRow[] | null> {
  * (`rootDir`) holds the package's package.json, first across every row, else
  * one with no readable package.json whose `name` is the package (`name` is the
  * manifest's display name when it has one, "Diffs" for @openclaw/diffs). Null
- * when none is.
+ * only when every row is positively another package; undefined when one may be
+ * this package and its id cannot be told: a row with no readable package.json
+ * and another name, or a matching row with no usable id.
  */
-async function pluginIdOf(rows: PluginRow[], ref: string): Promise<string | null> {
+async function pluginIdOf(rows: PluginRow[], ref: string): Promise<string | null | undefined> {
   let row: PluginRow | undefined;
   const unnamed: PluginRow[] = [];
   for (const r of rows) {
@@ -97,7 +99,8 @@ async function pluginIdOf(rows: PluginRow[], ref: string): Promise<string | null
     if (typeof pkg?.name !== "string") unnamed.push(r);
   }
   row ??= unnamed.find((r) => r?.name === ref);
-  return typeof row?.id === "string" && /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(row.id) ? row.id : null;
+  if (!row) return unnamed.length ? undefined : null;
+  return typeof row.id === "string" && /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(row.id) ? row.id : undefined;
 }
 
 /**
@@ -106,7 +109,8 @@ async function pluginIdOf(rows: PluginRow[], ref: string): Promise<string | null
  * not know is already gone, which is what this asked for. A package the core
  * refuses as untracked (an install killed before it recorded its owner, and
  * seen on a Nano after a complete one too) is removed by its id, and counts
- * as removed only once it is no longer listed.
+ * as removed only once it is no longer listed — or as gone when no listed
+ * plugin can be it.
  */
 async function uninstallPlugin(ref: string): Promise<string | null> {
   const bin = findOpenclawBin();
@@ -128,7 +132,8 @@ async function uninstallPlugin(ref: string): Promise<string | null> {
   const rows = await installedPlugins(bin);
   if (!rows) return "OpenClaw's plugin list could not be read";
   const id = await pluginIdOf(rows, ref);
-  if (!id) return null;
+  if (id === null) return null;
+  if (id === undefined) return `OpenClaw lists a plugin that may be ${ref}, and its id could not be told`;
   try {
     await uninstall(id);
   } catch (err) {
@@ -297,14 +302,27 @@ export async function POST(req: Request) {
       }, { status: 503 });
     }
 
+    // A Store plugin goes through the core first, before a server of the same
+    // id is stopped; one that will not go stops the uninstall with nothing
+    // else touched, as a server that will not stop does.
+    if (pluginRef && await uninstallPlugin(pluginRef)) {
+      return NextResponse.json({
+        ok: false,
+        error: `OpenClaw could not remove the plugin ${pluginRef}, so nothing was removed. Try again in a moment.`,
+        code: "plugin_remove_failed",
+        retryable: true,
+        appId,
+      }, { status: 503 });
+    }
+
     // An app with a server of its own (a Store app, or one the agent built,
     // registered with a port in data/webapps/<id>/meta.json) has it STOPPED
     // before any folder goes. Left running, it served on from a deleted folder
     // and held the app's port, and the next install of the same app found the
     // port taken and started nothing. Outside the skill branch: a server app
     // is the same on every edition. A server that will not stop stops the
-    // uninstall with nothing removed, so the owner keeps the entry to retry
-    // from — the contract of the two refusals around it.
+    // uninstall with nothing else removed, so the owner keeps the entry to
+    // retry from — the contract of the two refusals around it.
     let serverStopped = false;
     // The app's own user `.service` units the stop went through: disabled
     // below only if the app's folder is removed (a Store app), never for an
@@ -317,7 +335,7 @@ export async function POST(req: Request) {
         console.warn(`[uninstall] Could not stop the app's server: ${stop.detail}`);
         return NextResponse.json({
           ok: false,
-          error: `The app's server could not be stopped, so nothing was removed. Try again in a moment. ${stop.detail}`,
+          error: `The app's server could not be stopped, so ${pluginRef ? `nothing but the plugin ${pluginRef} was removed` : "nothing was removed"}. Try again in a moment. ${stop.detail}`,
           code: "server_stop_failed",
           retryable: true,
           appId,
@@ -325,19 +343,6 @@ export async function POST(req: Request) {
       }
       serverStopped = stop.stopped;
       serverUnits = stop.units ?? [];
-    }
-
-    // A Store plugin goes through the core first; one that will not go stops
-    // the uninstall with nothing else removed, as a server that will not stop
-    // does.
-    if (pluginRef && await uninstallPlugin(pluginRef)) {
-      return NextResponse.json({
-        ok: false,
-        error: `OpenClaw could not remove the plugin ${pluginRef}, so nothing was removed. Try again in a moment.`,
-        code: "plugin_remove_failed",
-        retryable: true,
-        appId,
-      }, { status: 503 });
     }
 
     // What actually happened to the skill half, so the answer can say it.

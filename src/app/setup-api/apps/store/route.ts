@@ -58,7 +58,10 @@ async function slugAwareSearch(params: URLSearchParams, search: SlugSearch, limi
       return NextResponse.json({ error: "Store API error" }, { status: res.status });
     }
     const asTyped = await res.json() as Record<string, unknown>;
-    const merged = mergeSlugSearch({ slug: search.slug, limit, category, kind: params.get("kind"), scope: params.get("scope"), asTyped, asWords: await asWords, exact: await exact });
+    // A request on the newer list API pages (the Store asks its first page
+    // without a cursor); one without its parameters keeps the old answer.
+    const paged = LIST_FILTERS.some(([name]) => params.has(name));
+    const merged = mergeSlugSearch({ slug: search.slug, limit, category, kind: params.get("kind"), scope: params.get("scope"), paged, asTyped, asWords: await asWords, exact: await exact });
     return NextResponse.json({ ...asTyped, ...merged }, { headers: { "Cache-Control": "public, max-age=300" } });
   } catch (err) {
     console.error("[apps/store] proxy failed:", err);

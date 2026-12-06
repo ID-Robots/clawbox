@@ -266,9 +266,10 @@ export default function AppStore({ installedAppIds, onInstall, onUninstall }: Ap
         // aborted, but a mock, cache hit, or fully-received body may still
         // resolve after cleanup has fired.
         if (controller.signal.aborted) return;
-        const fresh = sortApps(data.apps.map(apiToStoreApp).filter(app => ofKind(app, kind)), sortByRef.current);
-        setApps(fresh);
-        seenSlugsRef.current = new Set(fresh.map(a => a.id));
+        const fetched = data.apps.map(apiToStoreApp).filter(app => ofKind(app, kind));
+        setApps(sortApps(fetched, sortByRef.current));
+        // In the order the apps came, whatever the sort: Popular goes back to it.
+        seenSlugsRef.current = new Set(fetched.map(a => a.id));
         // "ClawBox Apps" first, named even before the portal's category list
         // carries it (src/lib/store-categories.ts).
         setCategories((previous) => {
@@ -552,10 +553,17 @@ export default function AppStore({ installedAppIds, onInstall, onUninstall }: Ap
     setInstallProgress(prev => { const n = { ...prev }; delete n[appId]; return n; });
   }, []);
 
+  // The latest install attempt per app: an earlier attempt's timer must not
+  // clear what a retry shows (installing, or a plugin left switched off).
+  const attemptsRef = useRef(new Map<string, number>());
+
   // `ref` is the `@owner/slug` a publisher pick posts back; a first attempt
   // sends the bare slug and lets the route resolve the publisher.
   const handleInstall = useCallback(async (app: StoreApp, ref?: string) => {
     setConfirmInstall(null);
+    const attempt = (attemptsRef.current.get(app.id) ?? 0) + 1;
+    attemptsRef.current.set(app.id, attempt);
+    const clearLater = (ms: number) => setTimeout(() => { if (attemptsRef.current.get(app.id) === attempt) clearProgress(app.id); }, ms);
     setInstallProgress(prev => ({ ...prev, [app.id]: { appId: app.id, status: "installing" } }));
     try {
       const res = await fetch("/setup-api/apps/install", {
@@ -593,7 +601,7 @@ export default function AppStore({ installedAppIds, onInstall, onUninstall }: Ap
         setInstallProgress(prev => ({ ...prev, [app.id]: { appId: app.id, status: "error", message: errMsg, rateLimited, retryable } }));
         // Linger longer on rate-limit so the user has time to read it before
         // hitting Retry — the typical ClawHub bucket refills within ~10s.
-        setTimeout(() => clearProgress(app.id), rateLimited ? 12000 : 6000);
+        clearLater(rateLimited ? 12000 : 6000);
         return;
       }
       if (app.source === CLAWBOX_APP_SOURCE) {
@@ -603,12 +611,12 @@ export default function AppStore({ installedAppIds, onInstall, onUninstall }: Ap
         // registration over the files already there.
         if (data?.registered === false) {
           setInstallProgress(prev => ({ ...prev, [app.id]: { appId: app.id, status: "error", message: typeof data?.detail === "string" && data.detail ? data.detail : t("store.installFailed"), retryable: true } }));
-          setTimeout(() => clearProgress(app.id), 12000);
+          clearLater(12000);
           return;
         }
         setInstallProgress(prev => ({ ...prev, [app.id]: { appId: app.id, status: "success" } }));
         onInstall(typeof data?.webappUrl === "string" ? { ...app, webappUrl: data.webappUrl, launch: data.launch === "window" ? "window" : undefined } : app);
-        setTimeout(() => clearProgress(app.id), 2000);
+        clearLater(2000);
         return;
       }
       // A plugin OpenClaw left switched off is on the desktop, but not
@@ -625,11 +633,11 @@ export default function AppStore({ installedAppIds, onInstall, onUninstall }: Ap
       // harness (`store` is OpenClaw-only), so the kind is not in doubt. A
       // plugin is not a skill the agent could confirm it has.
       if (!app.plugin) announceSkillChange({ action: 'install', name: app.name, id: app.id, kind: 'skill' });
-      setTimeout(() => clearProgress(app.id), 2000);
+      clearLater(2000);
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Network error";
       setInstallProgress(prev => ({ ...prev, [app.id]: { appId: app.id, status: "error", message: msg } }));
-      setTimeout(() => clearProgress(app.id), 6000);
+      clearLater(6000);
     }
   }, [clearProgress, onInstall, t, tr]);
 
@@ -659,7 +667,12 @@ export default function AppStore({ installedAppIds, onInstall, onUninstall }: Ap
   const handleSortChange = (next: SortBy) => {
     setSortBy(next);
     sortByRef.current = next;
-    setApps(prev => sortApps(prev, next));
+    // Popular is the order the apps came in (the portal's download order; a
+    // record with no download count keeps its place), which seenSlugsRef keeps.
+    const arrival = new Map([...seenSlugsRef.current].map((id, i) => [id, i]));
+    setApps(prev => next === "popular"
+      ? [...prev].sort((a, b) => (arrival.get(a.id) ?? arrival.size) - (arrival.get(b.id) ?? arrival.size))
+      : sortApps(prev, next));
   };
 
   // ClawHub ignores sort params, so `apps` is kept sorted client-side as it is
@@ -1222,14 +1235,15 @@ export default function AppStore({ installedAppIds, onInstall, onUninstall }: Ap
                 ? t("store.noAppsFound")
                 : installedAppIds.length === 0
                   ? t("store.noInstalledApps")
-                  : search
+                  : search || apps.some(app => installedAppIds.includes(app.id))
                     // The Installed view is cut by the search box as well, so
                     // an empty list here is just as likely to mean "nothing
                     // you typed matched" — including a box whose installed
                     // apps ALL have store listings. Answering that with "these
                     // apps did not come from the store" states something the
                     // list does not show and that may be flatly untrue, so a
-                    // search gets the answer every other tab gives it.
+                    // search gets the answer every other tab gives it, and so
+                    // does a kind filter that hides installed Store apps.
                     ? t("store.noAppsFound")
                     : tr(
                       "store.installedNotFromStore",

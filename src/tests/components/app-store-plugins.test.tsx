@@ -5,7 +5,7 @@
  * and still whole on the older API, which ignores every new parameter.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor, within } from "@/tests/helpers/test-utils";
+import { act, fireEvent, render, screen, waitFor, within } from "@/tests/helpers/test-utils";
 import AppStore from "@/components/AppStore";
 
 const SKILL = { name: "Self Improving", slug: "self-improving-agent", summary: "Learns.", category: "ai-automation", rating: 0, installs: "18,559", kind: "skill", downloads: 497245, ref: "@pskoett/self-improving-agent" };
@@ -193,6 +193,52 @@ describe("the Store on the newer portal API", () => {
       await waitFor(() => expect(within(card).queryByText(detail)).toBeNull());
       expect(within(card).getByRole("button", { name: "store.install" })).toBeInTheDocument();
     });
+
+    it("when a failed attempt's timer runs out after a retry left it switched off", async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      try {
+        installAnswer = { ok: false, error: "Gateway busy", retryable: true };
+        store();
+        const card = await cardOf("WhatsApp");
+        fireEvent.click(within(card).getByRole("button", { name: "store.install" }));
+        fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Install plugin" }));
+        fireEvent.click(await within(card).findByRole("button", { name: "store.retry" }));
+        installAnswer = { ok: true, appId: "openclaw-whatsapp-plugin", kind: "plugin", enabled: false, detail };
+        fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Install plugin" }));
+        await within(card).findByText(detail);
+        // The failed attempt cleared its error after 6 s.
+        await act(async () => { vi.advanceTimersByTime(12_000); });
+        expect(within(card).getByText(detail)).toBeInTheDocument();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+  });
+
+  it("goes back to the download order when Popular follows Name, a record with no count keeping its place", async () => {
+    answer = () => ({ total: 3, categories: [], apps: [PLUGIN, OLD_SKILL, LATER], nextCursor: null });
+    const { container } = store();
+    await screen.findByText("Matrix");
+    const order = () => [...container.querySelectorAll<HTMLElement>("[data-app-open]")].map((node) => node.dataset.appOpen);
+    const popular = ["openclaw-whatsapp-plugin", "weather-deck", "openclaw-matrix"];
+    expect(order()).toEqual(popular);
+    const sort = screen.getByRole("combobox", { name: "store.sort" });
+    fireEvent.change(sort, { target: { value: "name" } });
+    expect(order()).toEqual(["openclaw-matrix", "weather-deck", "openclaw-whatsapp-plugin"]);
+    fireEvent.change(sort, { target: { value: "popular" } });
+    expect(order()).toEqual(popular);
+  });
+
+  it("says nothing matched when the kind filter hides every installed Store app, and keeps the not-from-the-store text for the rest", async () => {
+    const view = render(<AppStore installedAppIds={["self-improving-agent"]} onInstall={vi.fn()} onUninstall={vi.fn()} />);
+    await screen.findByText("WhatsApp");
+    fireEvent.click(screen.getByRole("button", { name: "store.installed" }));
+    expect(await screen.findByText("Self Improving")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Plugins" }));
+    expect(await screen.findByTestId("store-empty-state")).toHaveTextContent("store.noAppsFound");
+    // An installed id the Store has no listing for.
+    view.rerender(<AppStore installedAppIds={["my-local-app"]} onInstall={vi.fn()} onUninstall={vi.fn()} />);
+    await waitFor(() => expect(screen.getByTestId("store-empty-state")).toHaveTextContent(/did not come from the store/));
   });
 
   it("applies the kind filter to the Installed view", async () => {

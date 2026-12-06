@@ -24,6 +24,9 @@ vi.mock("@/lib/openclaw-config", () => ({
 
 vi.mock("@/lib/openclaw-skill-info", () => ({ refreshSkillsCache: vi.fn() }));
 vi.mock("@/lib/kv-store", () => ({ kvDelete: vi.fn() }));
+// A web app server registered under the same id, when a test says so.
+vi.mock("@/lib/app-proxy", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/app-proxy")>()), registeredServer: vi.fn() }));
+vi.mock("@/lib/app-server-start", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/app-server-start")>()), stopServerApp: vi.fn() }));
 
 vi.mock("@/lib/config-store", () => {
   const getAll = vi.fn().mockResolvedValue({});
@@ -66,6 +69,8 @@ describe("/setup-api/apps/uninstall — a Store plugin", () => {
       "pref:installed_meta": { "openclaw-whatsapp-plugin": PLUGIN_META },
     });
     vi.mocked(setMany).mockResolvedValue(undefined);
+    vi.mocked((await import("@/lib/app-proxy")).registeredServer).mockResolvedValue(null);
+    vi.mocked((await import("@/lib/app-server-start")).stopServerApp).mockResolvedValue({ ok: true, stopped: true, holder: null });
     POST = (await import("@/app/setup-api/apps/uninstall/route")).POST;
   });
 
@@ -142,6 +147,43 @@ describe("/setup-api/apps/uninstall — a Store plugin", () => {
       expect(res.status).toBe(200);
       expect(calls()).not.toContainEqual(["plugins", "uninstall", "diffs", "--force"]);
     });
+
+    it("keeps the entry when a listed plugin may be that package and its id cannot be told", async () => {
+      const { setMany } = await import("@/lib/config-store");
+      // Its package.json cannot be read, and its display name is not the package.
+      const unreadable = JSON.stringify({ plugins: [{ id: "whatsapp", name: "WhatsApp", rootDir: "/home/clawbox/.openclaw/extensions/wa", origin: "global" }] });
+      // The package's own row, with no id the CLI could take.
+      const idless = JSON.stringify({ plugins: [{ name: "WhatsApp", rootDir: "/home/clawbox/.openclaw/extensions/whatsapp", origin: "global" }] });
+      for (const rows of [unreadable, idless]) {
+        exec.mockReset();
+        exec.mockRejectedValueOnce(UNTRACKED).mockResolvedValueOnce(rows);
+        const res = await uninstall("openclaw-whatsapp-plugin");
+        expect(res.status).toBe(503);
+        expect(await res.json()).toMatchObject({ ok: false, code: "plugin_remove_failed", retryable: true });
+        expect(calls()).toEqual([["plugins", "uninstall", "@openclaw/whatsapp", "--force"], ["plugins", "list", "--json"]]);
+      }
+      expect(setMany).not.toHaveBeenCalled();
+    });
+  });
+
+  it("stops no server of the same id when the core refuses the plugin, and says what went when the server will not stop", async () => {
+    const { registeredServer } = await import("@/lib/app-proxy");
+    const { stopServerApp } = await import("@/lib/app-server-start");
+    vi.mocked(registeredServer).mockResolvedValue({ port: 4321, directory: null });
+    exec.mockRejectedValueOnce(new Error("Gateway busy"));
+    let res = await uninstall("openclaw-whatsapp-plugin");
+    expect(res.status).toBe(503);
+    expect(await res.json()).toMatchObject({ ok: false, code: "plugin_remove_failed", retryable: true });
+    expect(stopServerApp).not.toHaveBeenCalled();
+
+    vi.mocked(stopServerApp).mockResolvedValue({ ok: false, detail: "port still held" });
+    res = await uninstall("openclaw-whatsapp-plugin");
+    expect(res.status).toBe(503);
+    const body = await res.json();
+    expect(body).toMatchObject({ ok: false, code: "server_stop_failed", retryable: true });
+    expect(body.error).toContain("nothing but the plugin @openclaw/whatsapp was removed");
+    const { setMany } = await import("@/lib/config-store");
+    expect(setMany).not.toHaveBeenCalled();
   });
 
   it("removes nothing when the config is unreadable and a web app shares its id with a plugin, or may", async () => {
