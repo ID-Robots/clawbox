@@ -5185,6 +5185,8 @@ const table: Record<string, string> = {
   "update.stepsComplete": "{done} / {total} steg klara",
   "update.stuckHint": "Det här tar längre tid än en uppdatering brukar göra. Inget har gått förlorat. Om enheten inte kommer tillbaka av sig själv, starta om den — skrivbordet låses upp automatiskt vid nästa start.",
   "update.title": "Systemuppdatering",
+  "update.trialHeadline": "Hålls uppdaterad av ClawBox",
+  "update.trialSub": "Den här provversionen av ClawBox hålls uppdaterad av ClawBox, så det finns inget att uppdatera här.",
   "update.tryAgain": "Försök igen",
   "update.unknownError": "Okänt fel",
   "update.upToDate": "Systemet är uppdaterat",

@@ -38,7 +38,7 @@ It writes `cloud-vm.env` (`NETWORK_INTERFACE=wlan0`, a name no VM device has), c
 
 The desktop never offers "Free backup with ClawBox AI / Login with ClawBox AI" on a trial box: `GET /setup-api/users/me` adds `trial: true` there (only there), and `desktopNoticePolicy` (`src/lib/org-mode.ts`) turns the offer off for it, as on an organisation box; until `/users/me` answers the offer is held anyway.
 
-On a trial box `GET /setup-api/update/versions` reports every component on its current version with `updateAvailable: false`, so the desktop's "Update available" card never shows, and `checkForUpdate` (`src/lib/update-notice.ts`: the weekly notice, `/update` and its button) answers `current`: the pool rolls out new images. Settings → System Update (`/setup-api/update/status`) is not changed.
+On a trial box `GET /setup-api/update/versions` reports every component on its current version with `updateAvailable: false`, so the desktop's "Update available" card never shows, and `checkForUpdate` (`src/lib/update-notice.ts`: the weekly notice, `/update` and its button) answers `current`: the pool rolls out new images. `POST /setup-api/update/run` refuses with 409 (`code: "trial_box"`) and starts nothing, forced or not, and Settings → System Update says the trial ClawBox is kept up to date by ClawBox, with no update, retry or advanced options (`update.trialHeadline`, `update.trialSub`).
 
 `trial.env` (cloud-init writes it, SPEC section 1): `CLAWBOX_TRIAL_PORTAL` (https only, default `https://clawbox.com`), `CLAWBOX_TRIAL_VM_ID`, `CLAWBOX_TRIAL_SECRET` (the bearer).
 

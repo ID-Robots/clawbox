@@ -5185,6 +5185,8 @@ const table: Record<string, string> = {
   "update.stepsComplete": "{done} / {total} Schritte abgeschlossen",
   "update.stuckHint": "Das dauert länger, als ein Update normalerweise braucht. Es ist nichts verloren gegangen. Falls das Gerät nicht von selbst zurückkommt, starten Sie es neu — der Desktop entsperrt sich beim nächsten Start von allein.",
   "update.title": "Systemaktualisierung",
+  "update.trialHeadline": "Von ClawBox aktuell gehalten",
+  "update.trialSub": "Diese Test-ClawBox wird von ClawBox aktuell gehalten, hier gibt es also nichts zu aktualisieren.",
   "update.tryAgain": "Erneut versuchen",
   "update.unknownError": "Unbekannter Fehler",
   "update.upToDate": "System ist aktuell",

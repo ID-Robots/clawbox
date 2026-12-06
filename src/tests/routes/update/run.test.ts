@@ -26,10 +26,14 @@ vi.mock("@/lib/update-whats-new-server", () => ({
   prefetchUpdateWhatsNew: vi.fn(),
 }));
 
+// A trial VM (TASK-3179): not one unless a test says so.
+vi.mock("@/lib/trial", () => ({ isTrialBox: vi.fn(async () => false) }));
+
 import { startUpdate, isUpdateCompleted, releaseBusyWait, startWouldOverlapUpdate } from "@/lib/updater";
 import { activeAgentWork } from "@/lib/update-busy";
 import { prefetchUpdateWhatsNew } from "@/lib/update-whats-new-server";
 import { recordAudit } from "@/lib/audit-log";
+import { isTrialBox } from "@/lib/trial";
 
 const mockStartUpdate = vi.mocked(startUpdate);
 const mockIsUpdateCompleted = vi.mocked(isUpdateCompleted);
@@ -38,6 +42,7 @@ const mockPrefetch = vi.mocked(prefetchUpdateWhatsNew);
 const mockActiveAgentWork = vi.mocked(activeAgentWork);
 const mockReleaseBusyWait = vi.mocked(releaseBusyWait);
 const mockRecordAudit = vi.mocked(recordAudit);
+const mockIsTrialBox = vi.mocked(isTrialBox);
 
 describe("POST /setup-api/update/run", () => {
   let updateRunPost: (req: Request) => Promise<Response>;
@@ -68,6 +73,7 @@ describe("POST /setup-api/update/run", () => {
     mockStartWouldOverlap.mockResolvedValue(false);
     mockPrefetch.mockResolvedValue(undefined);
     mockReleaseBusyWait.mockReturnValue(false);
+    mockIsTrialBox.mockResolvedValue(false);
 
     const mod = await import("@/app/setup-api/update/run/route");
     updateRunPost = mod.POST;
@@ -89,6 +95,19 @@ describe("POST /setup-api/update/run", () => {
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ started: false, error: "Update already in progress" });
     expect(mockStartUpdate).not.toHaveBeenCalled();
+  });
+
+  // TASK-3179: a trial VM is never updated in place (the pool rolls out new
+  // images), so the route refuses with a sentence and starts nothing.
+  it("refuses on a trial box, even forced, starting nothing", async () => {
+    mockIsTrialBox.mockResolvedValue(true);
+    const res = await updateRunPost(jsonRequest({ force: true, ignoreBusy: true }));
+    expect(res.status).toBe(409);
+    const data = await res.json();
+    expect(data).toMatchObject({ started: false, code: "trial_box" });
+    expect(data.error).toMatch(/trial ClawBox is kept up to date by ClawBox/);
+    expect(mockStartUpdate).not.toHaveBeenCalled();
+    expect(mockRecordAudit).not.toHaveBeenCalled();
   });
 
   it("starts an update successfully", async () => {

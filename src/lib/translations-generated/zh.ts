@@ -5185,6 +5185,8 @@ const table: Record<string, string> = {
   "update.stepsComplete": "已完成 {done} / {total} 步",
   "update.stuckHint": "这比一次更新通常需要的时间更久。没有任何内容丢失。如果设备没有自行恢复，请重启它——桌面会在下次启动时自动解锁。",
   "update.title": "系统更新",
+  "update.trialHeadline": "由 ClawBox 保持最新",
+  "update.trialSub": "此试用版 ClawBox 由 ClawBox 保持最新，因此这里无需更新。",
   "update.tryAgain": "重试",
   "update.unknownError": "未知错误",
   "update.upToDate": "系统已是最新",

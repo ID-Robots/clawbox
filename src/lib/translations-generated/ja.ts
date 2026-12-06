@@ -5185,6 +5185,8 @@ const table: Record<string, string> = {
   "update.stepsComplete": "{done} / {total} ステップ完了",
   "update.stuckHint": "通常の更新より時間がかかっています。データは失われていません。端末が自分で戻ってこない場合は再起動してください。次回の起動時にデスクトップのロックは自動で解除されます。",
   "update.title": "システムアップデート",
+  "update.trialHeadline": "ClawBox が最新の状態に保ちます",
+  "update.trialSub": "この試用版 ClawBox は ClawBox が最新の状態に保つため、ここで更新するものはありません。",
   "update.tryAgain": "再試行",
   "update.unknownError": "不明なエラー",
   "update.upToDate": "システムは最新です",
