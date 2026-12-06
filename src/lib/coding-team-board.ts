@@ -1641,10 +1641,12 @@ export function readOnlyDenial(action: string): boolean {
   if (READ_ONLY_TOOLS.has(tool)) return true;
   if (tool !== "Bash" || mayBeCut(action)) return false;
   // Output thrown away, or folded into the other stream, writes nothing.
-  const command = action.slice(colon + 2).replace(/(?<!<)(?:(?:&>>?|\d?>>?)\s*\/dev\/null|\d?>&\d)(?=[\s;|&]|$)/g, " ");
+  const command = action.slice(colon + 2).replace(/(?<!(?<!\\)<)(?:(?:&>>?|\d?>>?)\s*\/dev\/null|\d?>&\d)(?=[\s;|&]|$)/g, " ");
   // A substitution runs a command not seen here — inside quotes too: a quoted
   // one may be stored and expanded later.
   if (/`|\$\(|<\(/.test(command)) return false;
+  // Bash opens a socket for `/dev/tcp/…` and `/dev/udp/…`: reading one is not only looking.
+  if (/\/dev\/(?:tcp|udp)\//.test(command)) return false;
   const parts = shellParts(command);
   return parts !== null && parts.length > 0 && parts.every((words) => {
     // `M="$CLAWBOX_RUN_ARTIFACTS_DIR/x"` alone names a place for the parts after

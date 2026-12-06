@@ -857,7 +857,9 @@ describe("readOnlyDenial", () => {
         `Bash: D='. log --output=out.txt --'; git -C $D log`,
         "Bash: <input.txt find . -{delete,print}", "Bash: find . -{delete,print}",
         // A quoted array splat is several words; `<>` opens /dev/null read-write and `-delete` still reaches find.
-        `Bash: A=(. log --output=out.txt --); git -C "\${A[@]}" log`, `Bash: git -C "$@" log`,
+        `Bash: git -C "\${A[@]}" log`, `Bash: git -C "$@" log`,
+        // Reading `/dev/tcp/…` opens a connection.
+        "Bash: cat </dev/tcp/example.com/80", "Bash: cat</dev/udp/10.0.0.1/53",
         "Bash: find . <>/dev/null -delete", "Bash: find . 0<>/dev/null -delete",
       ]) expect(lib.readOnlyDenial(action), action).toBe(false);
       for (const action of [
@@ -869,6 +871,8 @@ describe("readOnlyDenial", () => {
         `Bash: P=/tmp/p; git -C "$P" status --short; grep -rn x "$P"`,
         "Bash: find . -name '{a,b}'",
         `Bash: git -C "\${P}" status`, "Bash: grep -rn x . 2>/dev/null",
+        // An escaped `<` is a pattern, and its `>/dev/null` still throws output away.
+        "Bash: grep \\<>/dev/null README.md",
       ]) expect(lib.readOnlyDenial(action), action).toBe(true);
     });
   });
