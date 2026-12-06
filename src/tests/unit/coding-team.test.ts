@@ -3435,6 +3435,13 @@ describe("the worker's brief: when to use team_message", () => {
   it("puts scratch files in the evidence folder only — never in /tmp, never beside the project", () => {
     expect(team.WORKER_BRIEF).toContain("Scratch files go in your evidence folder only — never in /tmp, never beside the project. A write anywhere else is refused, and a refused write counts against your task.");
   });
+
+  // TASK-3113: Claude Code refuses every read after a `cd` into a [locale]
+  // folder while deny rules exist; naming the path in the command passes.
+  it("tells the worker never to cd into a folder with [ ] in its name, and what to do instead", () => {
+    expect(team.WORKER_BRIEF).toContain("Never `cd` into a folder whose name has [ ] in it (a Next.js `[locale]`)");
+    expect(team.WORKER_BRIEF).toContain("Name the path in the command instead");
+  });
 });
 
 describe("a second team: queued, not refused", () => {
