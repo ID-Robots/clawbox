@@ -1601,7 +1601,8 @@ function shellParts(command: string): string[][] | null {
         const d = command[i];
         if (d === '"') break;
         if (d === "\\" && i + 1 < command.length && '"\\$`'.includes(command[i + 1])) word += command[++i];
-        else word += expands(i) ? EXPANSION : d;
+        // `"$@"` and `"${A[@]}"` are several words, quoted or not.
+        else word += expands(i) ? (/^\$(?:@|\{(?:@|[^}]*\[@\]))/.test(command.slice(i)) ? SPLIT : EXPANSION) : d;
       }
     } else if (c === "\\") {
       if (i + 1 < command.length) word += command[++i];
@@ -1640,7 +1641,7 @@ export function readOnlyDenial(action: string): boolean {
   if (READ_ONLY_TOOLS.has(tool)) return true;
   if (tool !== "Bash" || mayBeCut(action)) return false;
   // Output thrown away, or folded into the other stream, writes nothing.
-  const command = action.slice(colon + 2).replace(/(?:(?:&>>?|\d?>>?)\s*\/dev\/null|\d?>&\d)(?=[\s;|&]|$)/g, " ");
+  const command = action.slice(colon + 2).replace(/(?<!<)(?:(?:&>>?|\d?>>?)\s*\/dev\/null|\d?>&\d)(?=[\s;|&]|$)/g, " ");
   // A substitution runs a command not seen here — inside quotes too: a quoted
   // one may be stored and expanded later.
   if (/`|\$\(|<\(/.test(command)) return false;

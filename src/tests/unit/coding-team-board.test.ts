@@ -856,6 +856,9 @@ describe("readOnlyDenial", () => {
         // An unquoted `$D` after `git -C` splits into more options; a brace expands into `-delete`.
         `Bash: D='. log --output=out.txt --'; git -C $D log`,
         "Bash: <input.txt find . -{delete,print}", "Bash: find . -{delete,print}",
+        // A quoted array splat is several words; `<>` opens /dev/null read-write and `-delete` still reaches find.
+        `Bash: A=(. log --output=out.txt --); git -C "\${A[@]}" log`, `Bash: git -C "$@" log`,
+        "Bash: find . <>/dev/null -delete", "Bash: find . 0<>/dev/null -delete",
       ]) expect(lib.readOnlyDenial(action), action).toBe(false);
       for (const action of [
         `Bash: cd "src/app/[locale]" && grep -noE "bg-(blue|sky)-[0-9]+" ai-*/page.tsx`,
@@ -865,6 +868,7 @@ describe("readOnlyDenial", () => {
         "Bash: find . -name \\$ARGS",
         `Bash: P=/tmp/p; git -C "$P" status --short; grep -rn x "$P"`,
         "Bash: find . -name '{a,b}'",
+        `Bash: git -C "\${P}" status`, "Bash: grep -rn x . 2>/dev/null",
       ]) expect(lib.readOnlyDenial(action), action).toBe(true);
     });
   });
