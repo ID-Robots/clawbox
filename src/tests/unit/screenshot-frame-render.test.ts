@@ -362,6 +362,28 @@ describe("renderFramePage", () => {
     expect(log.filter((s) => s.sessionId === "C1").map((s) => s.method)).toEqual(["Fetch.enable"]);
   });
 
+  it("closes the proxy when the DevTools socket went away under the picture: the cleanup does not wait on it", async () => {
+    let port = 0;
+    vi.stubGlobal(
+      "WebSocket",
+      class extends FakeChrome {
+        gone = false;
+        send(data: string) {
+          // A closed socket drops what is sent to it and answers nothing.
+          if (this.gone) return;
+          const msg = JSON.parse(data) as Sent;
+          if (msg.method === "Target.createBrowserContext") port = Number(new URL(String(msg.params.proxyServer)).port);
+          if (msg.method !== "Page.captureScreenshot") return super.send(data);
+          this.gone = true;
+          queueMicrotask(() => this.dispatchEvent(new Event("close")));
+        }
+      },
+    );
+    expect(await renderFramePage(REQ)).toBeNull();
+    const after = await new Promise<string>((resolve) => net.connect(port, "127.0.0.1").on("error", (e: NodeJS.ErrnoException) => resolve(String(e.code))).on("connect", () => resolve("connected")));
+    expect(after).toBe("ECONNREFUSED");
+  });
+
   it("keeps no picture of a page that never finished loading", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     loads = false;

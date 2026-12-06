@@ -153,9 +153,11 @@ class Cdp {
   private seq = 0;
   private readonly replies = new Map<number, (msg: CdpMessage) => void>();
   private readonly waiters = new Set<(msg: CdpMessage) => void>();
+  private closed = false;
   private constructor(private readonly ws: WebSocket) {
     // A socket that closes under a command fails it rather than leaving it to the deadline.
     ws.addEventListener("close", () => {
+      this.closed = true;
       for (const reply of this.replies.values()) reply({ error: { message: "devtools socket closed" } });
       this.replies.clear();
     });
@@ -189,6 +191,9 @@ class Cdp {
   }
 
   send(method: string, params: Record<string, unknown> = {}, sessionId?: string): Promise<Record<string, unknown>> {
+    // A closed socket drops what is sent and answers nothing: the command fails
+    // now, so the cleanup that follows it (the context, the proxy) still runs.
+    if (this.closed) return Promise.reject(new Error("devtools socket closed"));
     return new Promise((resolve, reject) => {
       const id = ++this.seq;
       this.replies.set(id, (msg) => (msg.error ? reject(new Error(msg.error.message ?? method)) : resolve(msg.result ?? {})));
