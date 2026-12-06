@@ -1014,8 +1014,9 @@ export default function AppStore({ installedAppIds, onInstall, onUninstall }: Ap
                 failed one) the subtitle carries no number at all. The count is
                 formatted in the UI's locale the way the detail view formats
                 installs — "9397" up here beside "18,389" down there read as
-                two conventions on one screen. */}
-            <p className="text-xs text-white/50">{totalApps <= 0 ? t("store.poweredByNoCount")
+                two conventions on one screen. A portal that did not answer
+                for plugins has no plugin count: the Plugins view shows none. */}
+            <p className="text-xs text-white/50">{totalApps <= 0 || (kind === "plugin" && answeredKind !== "plugin") ? t("store.poweredByNoCount")
               : answeredKind === "plugin" ? tr("store.poweredByPlugins", "Powered by ClawHub — {count} plugins", { count: totalApps.toLocaleString(locale) })
               : answeredKind === "skill" ? tr("store.poweredBySkills", "Powered by ClawHub — {count} skills", { count: totalApps.toLocaleString(locale) })
               : answeredKind ? tr("store.poweredByItems", "Powered by ClawHub — {count} skills and plugins", { count: totalApps.toLocaleString(locale) })

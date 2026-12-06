@@ -279,8 +279,12 @@ describe("the Store on the older portal API", () => {
     fireEvent.click(screen.getByRole("button", { name: "Plugins" }));
     expect(await screen.findByTestId("store-empty-state")).toHaveTextContent("store.noAppsFound");
     expect(screen.queryByText("Weather Deck")).toBeNull();
-    // Its count is its skills catalogue: never called plugins.
+    // Its count is its skills catalogue: not shown over the Plugins view.
     expect(screen.queryByText(/^Powered by ClawHub/)).toBeNull();
-    expect(screen.getByText("store.poweredBy")).toBeInTheDocument();
+    expect(screen.queryByText("store.poweredBy")).toBeNull();
+    expect(screen.getByText("store.poweredByNoCount")).toBeInTheDocument();
+    // The Skills view keeps it.
+    fireEvent.click(screen.getByRole("button", { name: "Skills" }));
+    expect(await screen.findByText("store.poweredBy")).toBeInTheDocument();
   });
 });
