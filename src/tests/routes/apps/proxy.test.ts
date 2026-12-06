@@ -162,6 +162,27 @@ describe("the app proxy", () => {
     }
   });
 
+  it("puts no guest into a page the app sends as a download: the saved file is the app's own bytes", async () => {
+    meta("site");
+    const report = "<!doctype html><html><head><title>Q3</title></head><body>report</body></html>";
+    let disposition = 'attachment; filename="report.html"';
+    handler = (_r, res) => {
+      res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-disposition": disposition });
+      res.end(report);
+    };
+    // A click on an "Export" link is a navigation like any other.
+    const navigations: Record<string, string>[] = [{ accept: "text/html,application/xhtml+xml", "upgrade-insecure-requests": "1" }, { accept: "text/html", "sec-fetch-dest": "document", "sec-fetch-mode": "navigate" }];
+    for (const headers of navigations) {
+      const saved = await routes.GET(req("/apps/site/export", { headers }), ctx("site", ["export"]));
+      expect(saved.headers.get("content-disposition"), JSON.stringify(headers)).toBe(disposition);
+      expect(await saved.text(), JSON.stringify(headers)).toBe(report);
+    }
+    // Shown in the window (`inline`), the same page carries the guest.
+    disposition = "inline";
+    const shown = await routes.GET(req("/apps/site/export", { headers: navigations[0] }), ctx("site", ["export"]));
+    expect(await shown.text()).toContain(FRAME_CAPTURE_GUEST_SNIPPET);
+  });
+
   it("strips the base path when the manifest asks", async () => {
     meta("site", { stripBasePath: true });
     await routes.GET(req("/apps/site/"), ctx("site"));
