@@ -354,6 +354,32 @@ describe("the guest — whom it answers", () => {
     }
   });
 
+  it("says so however little the shadow root draws: one 12 px line under a host with no box is still left out", async () => {
+    document.getElementById("g")!.insertAdjacentHTML("beforeend", '<div id="line" style="display:contents"></div>');
+    const root = document.getElementById("line")!.attachShadow({ mode: "open" });
+    root.innerHTML = "<small>Q3 total: 4 120</small>";
+    const zero = { x: 0, y: 0, left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0, toJSON: () => ({}) };
+    let box = { ...zero, left: 5000, right: 5120, bottom: 12, width: 120, height: 12 };
+    Object.defineProperty(Range.prototype, "getBoundingClientRect", {
+      configurable: true,
+      value(this: Range) {
+        return this.startContainer === root ? box : zero;
+      },
+    });
+    try {
+      // Drawn, but far past the right edge of the page: nothing of it is in the picture.
+      ask({ clawboxCapture: { id: ID, width: 640, height: 480, dpr: 1 } });
+      await settle();
+      expect(replies[0]).toMatchObject({ id: ID, ok: true, complete: true });
+      box = { ...zero, right: 120, bottom: 12, width: 120, height: 12 };
+      ask({ clawboxCapture: { id: ID, width: 640, height: 480, dpr: 1 } });
+      await settle();
+      expect(replies[1]).toMatchObject({ id: ID, ok: true, complete: false });
+    } finally {
+      delete (Range.prototype as { getBoundingClientRect?: unknown }).getBoundingClientRect;
+    }
+  });
+
   it("draws a style element's rules as they are now: its text only while it still says the same", async () => {
     document.getElementById("g")!.insertAdjacentHTML("beforeend", '<style id="kept">.kept{color:red}/* as written */</style><style id="edited">.edited{display:none}</style>');
     ((document.getElementById("edited") as HTMLStyleElement).sheet!.cssRules[0] as CSSStyleRule).style.display = "block";

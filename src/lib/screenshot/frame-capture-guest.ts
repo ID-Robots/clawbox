@@ -67,9 +67,15 @@ const GUEST_JS = String.raw`
     var r = el.getBoundingClientRect();
     return r.width >= 16 && r.height >= 16 && r.right > 0 && r.bottom > 0 && r.left < innerWidth && r.top < innerHeight;
   }
-  // What a shadow root draws, wherever its host's own box is (display: contents has none).
+  // What a shadow root draws, wherever its host's own box is (display: contents has none) and
+  // however small: one line of text left out of the picture is still left out.
   function rootShown(root) {
-    try { var range = document.createRange(); range.selectNodeContents(root); return onScreen(range); } catch (e) { return false; }
+    try {
+      var range = document.createRange();
+      range.selectNodeContents(root);
+      var r = range.getBoundingClientRect();
+      return r.width > 0 && r.height > 0 && r.right > 0 && r.bottom > 0 && r.left < innerWidth && r.top < innerHeight;
+    } catch (e) { return false; }
   }
   function asDataUrl(blob) {
     return new Promise(function (resolve) {
