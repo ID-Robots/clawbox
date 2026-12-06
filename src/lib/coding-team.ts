@@ -1632,16 +1632,12 @@ async function runTeam(team: LiveTeam, source: CodingRunSource, resume: TeamResu
       const why = catchAll && leftOut
         ? `${taskList(catchAll)} ${catchAll.length === 1 ? "names" : "name"} every file the other tasks own, and ${leftOut.runsLast ? `the others still overlap ${leftOut.overlapWithout ?? 0}% without ${catchAll.length === 1 ? "it" : "them"}` : `${catchAll.length === 1 ? "it does" : "they do"} not wait for all of them, so ${catchAll.length === 1 ? "it is" : "they are"} no integration step`}`
         : null;
-      // One ordinary run gets a copy of the project of its own, as every run
-      // does: the team's copy and its unused branch go, and the run starts
-      // from the project folder like any single run.
-      if (board.copyOf) {
-        await removeWorktree(board.copyOf, board.directory, { dropBranch: teamBranchName(board.id) });
-        board.directory = board.copyOf;
-        board.base = null;
-        delete board.copyOf;
-        saveBoard(board);
-      }
+      // A team in a copy of its own keeps it: its one run starts from the copy,
+      // forked from the team's branch, so its merge home lands there. Started
+      // from the project folder, it met the other team's branch checked out
+      // there and was refused while that team worked. `copyOf` stays, so the
+      // restart pass sees no second team in the folder itself.
+      if (board.copyOf) board.branch = teamBranchName(board.id);
       await runAsSingleRun(team, board.tasks, source, advice?.reason === "overlap" ? { share: advice.overlap, why } : null);
       return;
     }
@@ -1993,6 +1989,8 @@ async function runAsSingleRun(team: LiveTeam, tasks: readonly TeamTask[], source
           task: singleRunTask(board, tasks),
           projectId: board.projectId,
           directory: board.directory,
+          // In a team's own copy: forked from, and merged home into, the team's branch the copy is on.
+          ...(board.copyOf && board.branch ? { baseBranch: board.branch } : {}),
           source,
           extraBrief: repoMapBrief(board, null),
           effort: board.effort,

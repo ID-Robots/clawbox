@@ -3645,6 +3645,60 @@ describe("teams at once and teams per project", () => {
     }
   });
 
+  it("with several per project, a team in a copy whose plan is one run runs it from the copy, on its own branch, and is done", async () => {
+    // A lab board: team D works in the project folder (on its branch); team F
+    // starts beside it in a copy, its plan is one task. Its run started from
+    // the project folder, its merge home met D's branch there, and F failed.
+    runner.getTeamsAtOnce.mockResolvedValue(2);
+    runner.getTeamsPerProject.mockResolvedValue("multi");
+    fs.mkdirSync(path.join(proj("site"), ".git"), { recursive: true });
+    const inCopy = (dir: unknown) => /\/\.clawbox\/worktrees\/team-[a-z0-9]{8}$/.test(String(dir));
+    let first = "";
+    runner.startRun.mockImplementation(async (input: Record<string, unknown>) => {
+      const run = fakeRun(input);
+      const t = input.team as { role?: string } | null;
+      const at = Number(run.outcomeAt);
+      if (t?.role === "planner") outcomes[at] = { summary: inCopy(input.directory) ? JSON.stringify([{ task_description: "Create zeta.txt", files_hint: ["zeta.txt"] }]) : PLAN };
+      else if (!t) {
+        // The run's merge home as the real settle makes it: into the checkout
+        // it started from, onto the branch it forked from.
+        const dir = String(input.directory);
+        const base = typeof input.baseBranch === "string" ? input.baseBranch : null;
+        const worktree = { path: `${dir}/.clawbox/worktrees/${run.id}`, branch: `clawbox/${run.id}`, base: base ?? "master", project: dir, removed: true, branchRemoved: false };
+        outcomes[at] = inCopy(dir) && base === `clawbox/${path.basename(dir)}`
+          ? { summary: "Created zeta.txt.", writes: { "zeta.txt": "zeta\n" }, worktree: { ...worktree, result: { kind: "merged", reason: null, detail: null, base, commit: "abc1234" } } }
+          : { summary: "Created zeta.txt.", worktree: { ...worktree, result: { kind: "unmerged", reason: "not_on_base", detail: `the project is on clawbox/${first}, the branch of a coding team that is still working`, base: null, commit: null } } };
+      }
+      return run;
+    });
+    const gate = holdPlanners();
+    const d = await team.startTeam({ goal: "Build it", directory: "site", source: "owner" });
+    first = d.id;
+    const f = await team.startTeam({ goal: "Create zeta.txt", directory: "site", source: "agent" });
+    expect(f.copyOf).toBe(proj("site"));
+    await plannersHeld(gate, 2);
+    gate.release();
+    const copy = path.join(proj("site"), ".clawbox", "worktrees", f.id);
+    const done = await finished(f.id);
+    expect(done).toMatchObject({ status: "done", error: null, singleRun: true, directory: copy, copyOf: proj("site"), branch: `clawbox/${f.id}` });
+    expect(done.unlanded ?? null).toBeNull();
+    expect(done.tasks[0]).toMatchObject({ status: "complete", review: { verdict: "accepted" } });
+    // Its one run: from the copy, forked from the team's branch the copy is on.
+    const single = starts.filter((s) => !s.team);
+    expect(single).toEqual([expect.objectContaining({ directory: copy, baseBranch: `clawbox/${f.id}` })]);
+    expect(fs.readFileSync(path.join(copy, "zeta.txt"), "utf8")).toBe("zeta\n");
+    expect(fs.existsSync(path.join(proj("site"), "zeta.txt"))).toBe(false);
+    // The copy and its branch stay: nothing of F's is removed.
+    expect(plumbing.removeWorktree.mock.calls.filter((c) => c[0] === proj("site") && c[1] === copy)).toEqual([]);
+    // The chat is told where the work is.
+    await vi.waitFor(() => expect(gateway.gatewayWsChatSendMain).toHaveBeenCalledTimes(1));
+    expect(String((gateway.gatewayWsChatSendMain.mock.calls[0] as unknown[])[0])).toContain(`The work is on branch clawbox/${f.id}, in the team's own copy of the project, not in the project folder.`);
+    // D is untouched: done in the project folder, its merges there.
+    const a = await finished(d.id);
+    expect(a).toMatchObject({ status: "done", directory: proj("site"), branch: `clawbox/${d.id}` });
+    for (const m of plumbing.mergeWorkerBranch.mock.calls) expect(m[0]).toBe(proj("site"));
+  });
+
   it("lowered while two work, stops neither: the new limit holds back the next start", async () => {
     runner.getTeamsAtOnce.mockResolvedValue(2);
     const gate = holdPlanners();
