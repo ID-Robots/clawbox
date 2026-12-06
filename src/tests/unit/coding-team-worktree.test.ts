@@ -394,6 +394,29 @@ describe("a team's own copy of the project", () => {
     expect(await ensureTeamBranch(dir, "team-ffffffff", undefined, copy)).toEqual({ ok: true, branch: "clawbox/team-ffffffff", base: "master" });
   });
 
+  it("left as a branch with no worktree (a restart inside that repair), is made again on it; a branch with work of its own is kept", async () => {
+    const copy = copyOf("team-ffffffff");
+    expect((await ensureTeamBranch(dir, "team-ffffffff", undefined, copy)).ok).toBe(true);
+    // The repair removed the worktree; the restart came before its branch -D.
+    git(dir, "worktree", "remove", "--force", copy);
+    git(dir, "worktree", "prune");
+    expect(git(dir, "branch", "--list", "clawbox/team-ffffffff")).toContain("team-ffffffff");
+    expect(await ensureTeamBranch(dir, "team-ffffffff", undefined, copy)).toEqual({ ok: true, branch: "clawbox/team-ffffffff", base: "master" });
+    expect(git(copy, "rev-parse", "--abbrev-ref", "HEAD")).toBe("clawbox/team-ffffffff");
+    expect(readRunMarker(copy)).toMatchObject({ kind: "team", id: "team-ffffffff", base: "master" });
+    // A branch that holds a commit the start point lacks is never moved.
+    const other = copyOf("team-gggggggg");
+    expect((await ensureTeamBranch(dir, "team-gggggggg", undefined, other)).ok).toBe(true);
+    fs.writeFileSync(path.join(other, "work.txt"), "work\n");
+    git(other, "add", "work.txt");
+    git(other, "commit", "-q", "-m", "work");
+    const tip = git(other, "rev-parse", "HEAD");
+    git(dir, "worktree", "remove", "--force", other);
+    git(dir, "worktree", "prune");
+    expect(await ensureTeamBranch(dir, "team-gggggggg", undefined, other)).toMatchObject({ ok: false });
+    expect(git(dir, "rev-parse", "clawbox/team-gggggggg")).toBe(tip);
+  });
+
   it("made but never marked (a restart between the two), is removed with its branch and made again", async () => {
     const copy = copyOf("team-eeeeeeee");
     expect((await ensureTeamBranch(dir, "team-eeeeeeee", undefined, copy)).ok).toBe(true);

@@ -705,4 +705,18 @@ describe("a run's own copy of the project", () => {
     expect(again.pr).toMatchObject({ phase: "opening", base: "master" });
     await finished(again.id);
   });
+
+  it("keeps the pull-request base it was given with auto-PR off, for a continuation once auto-PR is on", async () => {
+    const dir = makeGitProject("alpha");
+    git(dir, "branch", "clawbox/team-abcdefgh");
+    installWrapper([`echo '${JSON.stringify({ type: "system", subtype: "init", session_id: "sess-8" })}'`, `echo '${result("first part")}'`, "exit 0"].join("\n"));
+    const started = await lib.startRun({ task: "ship it", directory: "alpha", source: "owner", baseBranch: "clawbox/team-abcdefgh", prBase: "master" });
+    expect(started.pr ?? null).toBeNull();
+    await finished(started.id);
+    writeConfig({ clawai_token: "claw_test_token", coding_agent_enabled: true, coding_agent_default_directory: projects, coding_agent_auto_pr: true });
+    const again = await lib.startRun({ task: "carry on", resumeRunId: started.id, source: "owner" });
+    expect(again.worktree?.base).toBe("clawbox/team-abcdefgh");
+    expect(again.pr).toMatchObject({ phase: "opening", base: "master" });
+    await finished(again.id);
+  });
 });

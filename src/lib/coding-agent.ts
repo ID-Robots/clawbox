@@ -1723,6 +1723,13 @@ export interface CodingRun {
    * run and on a record from before the field.
    */
   resumedFrom?: string;
+  /**
+   * The base its automatic pull request targets when that is not its copy's
+   * fork point (`StartRunInput.prBase`: a coding team's run in the team's own
+   * copy), kept whether or not a pull request was opened, and carried to a
+   * continuation, which names only the run it continues.
+   */
+  prBase?: string;
   status: CodingRunStatus;
   startedAt: number;
   completedAt: number | null;
@@ -4855,6 +4862,7 @@ function normalizeRun(raw: CodingRun): CodingRun {
     source: raw.source === "owner" ? "owner" : "agent",
     ...(isChatOriginKey(raw.originSessionKey) ? { originSessionKey: raw.originSessionKey } : {}),
     ...(typeof raw.resumedFrom === "string" && /^run-[a-z0-9]{1,32}$/.test(raw.resumedFrom) ? { resumedFrom: raw.resumedFrom } : {}),
+    ...(typeof raw.prBase === "string" && raw.prBase && !raw.prBase.startsWith("-") ? { prBase: raw.prBase } : {}),
     status: raw.status,
     startedAt: raw.startedAt,
     completedAt: typeof raw.completedAt === "number" ? raw.completedAt : null,
@@ -14931,6 +14939,8 @@ export async function startRun(input: StartRunInput): Promise<CodingRun> {
     const origin = startOrigin(input, previous);
     if (origin) run.originSessionKey = origin;
     if (previous) run.resumedFrom = previous.id;
+    const keptPrBase = givenPrBase ?? previous?.prBase;
+    if (keptPrBase) run.prBase = keptPrBase;
     await stageInputs(run, input.inputs);
     if (ciFixOf) {
       run.ciFixOf = ciFixOf;
@@ -14995,7 +15005,7 @@ export async function startRun(input: StartRunInput): Promise<CodingRun> {
           branch,
           // A continuation keeps the pull-request base of the run it carries
           // on: a team copy's run forks from the local team branch.
-          base: givenPrBase ?? previous?.pr?.base ?? base,
+          base: run.prBase ?? previous?.pr?.base ?? base,
           checks: emptyChecks(),
           detail: null,
           startedAt: Date.now(),

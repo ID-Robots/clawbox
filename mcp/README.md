@@ -1227,8 +1227,9 @@ not re-explore. `coding_team_status` adds the tokens per role to its metrics,
 the repo map's size and test command, and the RUN-OR-TEAM advice: a plan of
 ONE task runs as one ordinary run (`singleRun`, no team branch, worktree or
 reviewer run — the run settles the owner's usual way; a team in a copy of its
-own keeps the copy and its branch: the run forks from the team branch, merges
-home there, and its pull request targets the team's recorded base), and a plan whose
+own keeps the copy and its branch: the run forks from the team branch and
+merges home there — or, when it opens a pull request, targets the team's
+recorded base and leaves its work on the run's branch for it), and a plan whose
 tasks' `files_hint` mostly overlap (60 % or more of the hinted files named by
 another task too) is said to have been cheaper as a single run; the list
 marks both (`single_run`, `advice`). `coding_team_run`'s description says

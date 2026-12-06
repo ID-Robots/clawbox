@@ -393,7 +393,7 @@ function projectKey(b: Pick<TeamBoard, "projectId" | "directory" | "copyOf">): s
  * caller) may be one of its repositories, but a run there gets a worktree of
  * EACH of them, and one started from a copy of the home would get only that one.
  */
-function canHaveCopy(b: Pick<TeamBoard, "projectId" | "directory">, homes: ReadonlySet<string>): boolean {
+function canHaveCopy(b: Pick<TeamBoard, "projectId" | "directory">, homes: ReadonlyMap<string, readonly string[]>): boolean {
   if (b.projectId) return false;
   const dir = path.resolve(b.directory);
   try {
@@ -405,33 +405,49 @@ function canHaveCopy(b: Pick<TeamBoard, "projectId" | "directory">, homes: Reado
 
 /**
  * The homes of the owner's multi-folder projects (`<project folder>/<name>`,
- * project-folders.ts), as `multiFolderListFor` in coding-agent.ts finds them:
- * read before the synchronous turn, like the team settings.
+ * project-folders.ts), as `multiFolderListFor` in coding-agent.ts finds them,
+ * each with the member folders its runs write to: read before the synchronous
+ * turn, like the team settings.
  */
-async function multiFolderHomes(): Promise<Set<string>> {
-  const names = Object.keys(await listMultiFolderProjects());
-  if (!names.length) return new Set();
+async function multiFolderHomes(): Promise<Map<string, string[]>> {
+  const lists = await listMultiFolderProjects();
+  if (!Object.keys(lists).length) return new Map();
   const root = await getDefaultDirectory();
   const realRoot = await fs.promises.realpath(root).catch(() => path.resolve(root));
-  return new Set(names.map((name) => path.join(realRoot, name)));
+  return new Map(Object.entries(lists).map(([name, folders]) => [path.join(realRoot, name), folders.map((f) => path.join(realRoot, f.folder))]));
+}
+
+/**
+ * The checkouts a team's work writes to: its project (`projectKey`) and, for a
+ * multi-folder project's home, every member folder — a run there merges into
+ * each of them. Two teams are in one project when any of theirs overlap.
+ */
+function teamFolders(b: Pick<TeamBoard, "projectId" | "directory" | "copyOf">, homes: ReadonlyMap<string, readonly string[]>): string[] {
+  const real = (p: string) => { try { return fs.realpathSync(p); } catch { return path.resolve(p); } };
+  return [real(projectKey(b)), ...(homes.get(real(b.copyOf ?? b.directory)) ?? [])];
+}
+
+function sameProject(a: readonly string[], b: readonly string[]): boolean {
+  return a.some((x) => b.some((y) => isInside(x, y) || isInside(y, x)));
 }
 
 /**
  * May `b` start now, given the teams at work, the owner's teams at once
  * (`limit`, read by the caller), teams per project and the multi-folder
- * homes (`homes`, `canHaveCopy`)? `wait` is why not, as
+ * homes (`homes`: a home's team writes to its member folders, `teamFolders`;
+ * a home has no copy, `canHaveCopy`)? `wait` is why not, as
  * its queued line says it — the team in its project first, since it waits for
  * that one whatever else settles; `copy` says it starts in a copy of its own:
  * another team works in its project folder itself and teams per project is
  * `multi`. Two teams never write to the same folder or branch, so a team whose
  * folder cannot have a copy waits for that team in `multi` too.
  */
-function teamTurn(b: Pick<TeamBoard, "projectId" | "directory">, limit: number, perProject: TeamsPerProjectMode, homes: ReadonlySet<string>): { wait: string } | { copy: boolean } {
+function teamTurn(b: Pick<TeamBoard, "projectId" | "directory">, limit: number, perProject: TeamsPerProjectMode, homes: ReadonlyMap<string, readonly string[]>): { wait: string } | { copy: boolean } {
   const ids = workingTeamIds();
-  const key = projectKey(b);
+  const mine = teamFolders(b, homes);
   const inProject = ids
     .map((id) => live.get(id)?.board ?? loadBoard(id))
-    .filter((w): w is TeamBoard => !!w && (isInside(projectKey(w), key) || isInside(key, projectKey(w))));
+    .filter((w): w is TeamBoard => !!w && sameProject(teamFolders(w, homes), mine));
   const inFolder = inProject.filter((w) => !w.copyOf);
   const holder = perProject === "multi" ? (canHaveCopy(b, homes) ? undefined : inFolder[0]) : inProject[0];
   if (holder) return { wait: `Waiting for team ${holder.id} to finish` };
@@ -740,7 +756,7 @@ function teamMergeLine(board: TeamBoard): string {
   if (!branch) return "";
   const where = board.unlanded
     ? ` The work is on branch ${branch}, not in the project folder.`
-    : board.copyOf ? ` The work is on branch ${branch}, in the team's own copy of the project, not in the project folder.` : "";
+    : board.copyOf ? ` The work is on branch ${branch}, ${branch === teamBranchName(board.id) ? "in the team's own copy of the project" : "for its pull request"}, not in the project folder.` : "";
   return `${where} Whether to merge ${branch} is the owner's decision: tell them, and do not merge it, delete or move files, or clean up their project folder yourself unless they ask you to.`;
 }
 
@@ -998,8 +1014,10 @@ export async function resumeOrphanedTeams(): Promise<number> {
   const toClose: string[] = [];
   let resumed = 0;
   try {
+    // A store that cannot be read compares team folders alone, as before the lists.
+    const homes = await multiFolderHomes().catch(() => new Map<string, string[]>());
     for (const board of orphans) {
-      const clash = !board.copyOf && orphans.some((o) => o !== board && live.has(o.id) && !o.copyOf && (isInside(projectKey(o), projectKey(board)) || isInside(projectKey(board), projectKey(o))));
+      const clash = !board.copyOf && orphans.some((o) => o !== board && live.has(o.id) && !o.copyOf && sameProject(teamFolders(o, homes), teamFolders(board, homes)));
       if (clash || sweeping.get(board.id)?.stopRequested) {
         toClose.push(board.id);
         continue;
@@ -2066,6 +2084,12 @@ async function runAsSingleRun(team: LiveTeam, tasks: readonly TeamTask[], source
   const home = ok && settled ? ((await waitForRunHome(settled.id, SINGLE_RUN_SETTLE_WAIT_MS)) ?? settled) : null;
   if (team.stopRequested) return;
   const landing = ok && settled && home ? runLanding({ directory: settled.directory, worktree: home.worktree ?? settled.worktree, pr: home.pr ?? settled.pr }, board.directory) : null;
+  // A team in its own copy whose run opened a pull request: the run's settle
+  // parks its branch for that pull request instead of merging it into the
+  // team's, so the work is on the run's branch, and the board names that one.
+  const homeWt = home?.worktree ?? settled?.worktree;
+  const homePr = home?.pr ?? settled?.pr;
+  if (board.copyOf && landing?.landed && homeWt && homeWt.result?.kind !== "merged" && homePr && homePr.phase !== "failed") board.branch = homeWt.branch;
   // Each task's named files, looked for where the run's work is — before any
   // verdict, so one task's look never waits on another's review line.
   const gaps = new Map<string, { named: string[]; missing: string[]; removed: string[] }>();

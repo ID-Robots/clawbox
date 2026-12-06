@@ -227,9 +227,19 @@ async function ensureTeamBranchNow(dir: string, teamId: string, recordedBase?: (
     await git(dir, ["worktree", "prune"]);
     await git(dir, ["branch", "-D", branch]);
   }
+  // The team's branch left with no worktree, by a restart inside the repair
+  // above (between its worktree remove and its branch -D): no run worked on it
+  // — the board names a copy only after this step — so the copy is made on it
+  // again from the start point (-B), but only when it holds nothing that point
+  // lacks. Anything else keeps the branch and fails on -b, as before.
+  let takeOver = false;
+  if (copy && ok(await git(dir, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`]))) {
+    const extra = await git(dir, ["rev-list", "--count", `${fork.from ?? "HEAD"}..refs/heads/${branch}`]);
+    takeOver = ok(extra) && out(extra) === "0";
+  }
   if (copy) fs.mkdirSync(path.dirname(copy), { recursive: true });
   const made = copy
-    ? await git(dir, ["worktree", "add", "--no-track", "-b", branch, copy, ...(fork.from ? [fork.from] : [])])
+    ? await git(dir, ["worktree", "add", "--no-track", takeOver ? "-B" : "-b", branch, copy, ...(fork.from ? [fork.from] : [])])
     : await git(dir, fork.from ? ["checkout", "--no-track", "-b", branch, fork.from] : ["checkout", "-b", branch]);
   if (!ok(made)) return { ok: false, detail: failureDetail(made, `Creating the team branch ${branch}`) };
   if (copy) writeRunMarker(copy, { kind: "team", id: teamId, project: dir, base: fork.base });
