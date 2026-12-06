@@ -113,6 +113,11 @@ class Cdp {
     });
   }
 
+  /** Every event, for as long as the connection lives. */
+  on(listener: (msg: CdpMessage) => void): void {
+    this.waiters.add(listener);
+  }
+
   /** The next event `match` accepts, or null after `ms`. */
   event(match: (msg: CdpMessage) => boolean, ms: number): Promise<CdpMessage | null> {
     return new Promise((resolve) => {
@@ -175,10 +180,40 @@ async function render(cdp: Cdp, req: FrameRenderRequest, cookie: string): Promis
     if (typeof sessionId !== "string") return null;
     await cdp.send("Emulation.setDeviceMetricsOverride", { width: req.width, height: req.height, deviceScaleFactor: req.dpr, mobile: false }, sessionId);
     await cdp.send("Page.enable", {}, sessionId);
+    // The minted session is a cookie of the box's HOST, and a cookie does not
+    // tell ports apart: a redirect the app answers with, or a navigation it
+    // starts, to another listener on that host would carry it there. Every
+    // request of the page, and of every frame or worker it opens (each held
+    // until it is guarded), waits here; one for that host on any other origin
+    // is refused before it leaves the browser.
+    const host = new URL(origin).hostname;
+    const guard = async (session: string) => {
+      await cdp.send("Fetch.enable", { patterns: [{ urlPattern: "*", requestStage: "Request" }] }, session);
+      await cdp.send("Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: true, flatten: true }, session);
+    };
+    cdp.on((msg) => {
+      const params = msg.params ?? {};
+      if (msg.method === "Fetch.requestPaused" && typeof params.requestId === "string") {
+        let off = true;
+        try {
+          const to = new URL(String((params.request as { url?: unknown } | undefined)?.url));
+          off = to.hostname === host && to.origin !== origin;
+        } catch {
+          // Unreadable: refused.
+        }
+        const reply = off ? { requestId: params.requestId, errorReason: "BlockedByClient" } : { requestId: params.requestId };
+        cdp.send(off ? "Fetch.failRequest" : "Fetch.continueRequest", reply, msg.sessionId).catch(() => undefined);
+      } else if (msg.method === "Target.attachedToTarget" && typeof params.sessionId === "string") {
+        const child = params.sessionId;
+        // A child that could not be guarded is never let run.
+        guard(child).then(() => cdp.send("Runtime.runIfWaitingForDebugger", {}, child), () => undefined).catch(() => undefined);
+      }
+    });
+    await guard(sessionId);
     const loaded = cdp.event((msg) => msg.method === "Page.loadEventFired" && msg.sessionId === sessionId, LOAD_TIMEOUT_MS);
     const nav = (await cdp.send("Page.navigate", { url: `${origin}${req.path}` }, sessionId)) as { errorText?: unknown };
     if (nav.errorText) return null;
-    await loaded;
+    if (!(await loaded)) return null;
     await new Promise((resolve) => setTimeout(resolve, SETTLE_MS));
     // Where the page landed must still be one the desktop frames: a session
     // that did not take ends on /login, and that is no picture of the frame.
@@ -218,8 +253,8 @@ async function renderNow(req: FrameRenderRequest): Promise<Buffer | null> {
   let cdp: Cdp | null = null;
   try {
     cdp = await Cdp.open(url, deadline);
-    const cookie = createSessionCookie(RENDER_SESSION_SECONDS, secret, await getSessionGeneration());
     const timedOut = new Promise<null>((resolve) => deadline.addEventListener("abort", () => resolve(null), { once: true }));
+    const cookie = createSessionCookie(RENDER_SESSION_SECONDS, secret, await getSessionGeneration());
     return await Promise.race([render(cdp, req, cookie), timedOut]);
   } catch {
     return null;

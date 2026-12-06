@@ -8,7 +8,7 @@
  * or top window, from the page's own origin, with a well-formed id.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { askFrame, framePicture } from "@/components/screenshot/frame-picture";
+import { askFrame, framePicture, renderOnBox } from "@/components/screenshot/frame-picture";
 import { FRAME_BRIDGE_TIMEOUT_MS, FRAME_PICTURE_URL } from "@/lib/screenshot/frame-capture";
 import { FRAME_CAPTURE_GUEST_SNIPPET } from "@/lib/screenshot/frame-capture-guest";
 
@@ -138,6 +138,20 @@ describe("framePicture — the order", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
+  it("asks the box one frame at a time, so a frame's timeout never runs while it waits behind another", async () => {
+    let answerFirst!: (value: unknown) => void;
+    fetchMock.mockImplementationOnce(() => new Promise((resolve) => (answerFirst = resolve))).mockResolvedValue(routePng(png(640, 480, "second")));
+    const first = renderOnBox("/setup-api/files/a.pdf", SIZE, 1);
+    const second = renderOnBox("/setup-api/files/b.pdf", SIZE, 1);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(fetchMock).toHaveBeenCalledOnce();
+    answerFirst(routePng(png(640, 480, "first")));
+    expect(await first).toBeInstanceOf(Blob);
+    expect(await second).toBeInstanceOf(Blob);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(JSON.parse(fetchMock.mock.calls[1][1].body).src).toBe("/setup-api/files/b.pdf");
+  });
+
   it("takes from the box only a PNG it can size, never JSON or an empty body", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     guest(() => null);
@@ -248,6 +262,33 @@ describe("the guest — whom it answers", () => {
     expect(canvas).toContain("width:460px !important");
     expect(canvas).toContain("height:200px !important");
     expect(canvas).toContain("data:image/png;base64,CHART");
+  });
+
+  it("says its picture is incomplete when an open shadow root on screen was left out", async () => {
+    const g = document.getElementById("g")!;
+    g.insertAdjacentHTML("beforeend", '<div id="report"></div><div id="tiny"></div>');
+    for (const id of ["report", "tiny"]) document.getElementById(id)!.attachShadow({ mode: "open" }).innerHTML = "<p>Q3 report</p>";
+    // Off screen (jsdom's zero box), a shadow host costs the picture nothing.
+    ask({ clawboxCapture: { id: ID, width: 640, height: 480, dpr: 1 } });
+    await settle();
+    expect(replies[0]).toMatchObject({ id: ID, ok: true, complete: true });
+    vi.spyOn(document.getElementById("report")!, "getBoundingClientRect").mockReturnValue({ x: 0, y: 0, left: 0, top: 0, right: 400, bottom: 300, width: 400, height: 300, toJSON: () => ({}) });
+    ask({ clawboxCapture: { id: ID, width: 640, height: 480, dpr: 1 } });
+    await settle();
+    expect(replies[1]).toMatchObject({ id: ID, ok: true, complete: false });
+  });
+
+  it("draws a style element's rules as they are now: its text only while it still says the same", async () => {
+    document.getElementById("g")!.insertAdjacentHTML("beforeend", '<style id="kept">.kept{color:red}/* as written */</style><style id="edited">.edited{display:none}</style>');
+    ((document.getElementById("edited") as HTMLStyleElement).sheet!.cssRules[0] as CSSStyleRule).style.display = "block";
+    ask({ clawboxCapture: { id: ID, width: 640, height: 480, dpr: 1 } });
+    await settle();
+    expect(replies[0]).toMatchObject({ id: ID, ok: true });
+    expect(drawn).toContain(".kept{color:red}/* as written */");
+    expect(drawn).toContain(".edited { display: block; }");
+    expect(drawn).not.toContain("display:none");
+    document.getElementById("kept")?.remove();
+    document.getElementById("edited")?.remove();
   });
 
   it("says so when it cannot draw, rather than staying silent", async () => {

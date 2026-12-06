@@ -118,6 +118,24 @@ describe("injectFrameCaptureGuest — first in the page, before anything of the 
     expect(text(injectFrameCaptureGuest(bytes(late)))).toBe(late.replace("<head>", `<head>${G}`));
   });
 
+  it("goes only between real tags: never into a script's text, a comment or an attribute value", async () => {
+    const inScript = `<head><script>const tpl = '<meta charset="utf-8">';window.ready=true;</script><body>`;
+    expect(text(injectFrameCaptureGuest(bytes(inScript)))).toBe(inScript.replace("<head>", `<head>${G}`));
+    expect((await streamed([inScript.slice(0, 20), inScript.slice(20)])).out).toBe(inScript.replace("<head>", `<head>${G}`));
+    // No <head> at all: a charset or <head> in script text still decides nothing.
+    const noHead = `<!doctype html><html><script>var a = "<head>", b = '<meta charset=x>';</script><p>x`;
+    expect(text(injectFrameCaptureGuest(bytes(noHead)))).toBe(noHead.replace("<html>", `<html>${G}`));
+    const comment = "<!doctype html><!-- <head> --><html><head><title>t</title>";
+    expect(text(injectFrameCaptureGuest(bytes(comment)))).toBe(comment.replace("<html><head>", `<html><head>${G}`));
+    const attribute = `<html data-x="<head>" data-y='<meta charset="x">'><head><title>a > b</title>`;
+    expect(text(injectFrameCaptureGuest(bytes(attribute)))).toBe(attribute.replace("'><head>", `'><head>${G}`));
+    const style = "<html><style>/* <head> */</style><HEAD><title>t</title>";
+    expect(text(injectFrameCaptureGuest(bytes(style)))).toBe(style.replace("<HEAD>", `<HEAD>${G}`));
+    // A real charset after such a script still comes before the guest.
+    const realAfter = `<head><script>"<meta charset=x>"</script><meta charset="utf-8"><title>t</title>`;
+    expect(text(injectFrameCaptureGuest(bytes(realAfter)))).toBe(realAfter.replace('"utf-8">', `"utf-8">${G}`));
+  });
+
   it("is one script that removes itself and carries nothing but ASCII", () => {
     expect(G.startsWith("<script>")).toBe(true);
     expect(G.endsWith("</script>")).toBe(true);

@@ -13,10 +13,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { readSessionClaims } from "@/lib/auth";
 import { saveEnv } from "@/tests/helpers/env";
 
+const h = vi.hoisted(() => ({ generation: async () => 7 }));
 vi.mock("@/lib/auth", async (orig) => ({
   ...(await orig<typeof import("@/lib/auth")>()),
   getSessionSigningSecret: async () => "test-secret",
-  getSessionGeneration: async () => 7,
+  getSessionGeneration: () => h.generation(),
 }));
 vi.mock("@/lib/desktop-browser-config", async (orig) => ({
   ...(await orig<typeof import("@/lib/desktop-browser-config")>()),
@@ -33,6 +34,12 @@ let log: Sent[];
 let landed: string;
 let shot: string;
 let fail: string | null;
+/** What the page asks for once navigated, each paused for the guard. */
+let requests: string[];
+/** A frame of the page's own target that attaches, held until it is guarded. */
+let child: string | null;
+let childRefuses: boolean;
+let loads: boolean;
 
 class FakeChrome extends EventTarget {
   closed = false;
@@ -47,6 +54,7 @@ class FakeChrome extends EventTarget {
   send(data: string) {
     const sent = JSON.parse(data) as Sent;
     log.push(sent);
+    if (sent.sessionId === child && childRefuses && sent.method === "Fetch.enable") return this.emit({ id: sent.id, error: { message: "refused" } });
     if (sent.method === fail) return this.emit({ id: sent.id, error: { message: `${fail} refused` } });
     const results: Record<string, unknown> = {
       "Target.createBrowserContext": { browserContextId: "CTX1" },
@@ -57,7 +65,10 @@ class FakeChrome extends EventTarget {
       "Page.captureScreenshot": { data: shot },
     };
     this.emit({ id: sent.id, result: results[sent.method] ?? {}, ...(sent.sessionId ? { sessionId: sent.sessionId } : {}) });
-    if (sent.method === "Page.navigate") this.emit({ method: "Page.loadEventFired", sessionId: "S1", params: {} });
+    if (sent.method !== "Page.navigate") return;
+    requests.forEach((url, i) => this.emit({ method: "Fetch.requestPaused", sessionId: "S1", params: { requestId: `R${i}`, request: { url } } }));
+    if (child) this.emit({ method: "Target.attachedToTarget", sessionId: "S1", params: { sessionId: child, targetInfo: { type: "iframe" } } });
+    if (loads) this.emit({ method: "Page.loadEventFired", sessionId: "S1", params: {} });
   }
   close() {
     this.closed = true;
@@ -75,6 +86,11 @@ beforeEach(() => {
   landed = "http://127.0.0.1/apps/dashboard/";
   shot = PNG.toString("base64");
   fail = null;
+  requests = [];
+  child = null;
+  childRefuses = false;
+  loads = true;
+  h.generation = async () => 7;
   fetchMock.mockReset();
   fetchMock.mockImplementation(async () => Response.json({ webSocketDebuggerUrl: "ws://192.0.2.9:9222/devtools/browser/abc-123" }));
   vi.stubGlobal("fetch", fetchMock);
@@ -84,6 +100,8 @@ beforeEach(() => {
 afterEach(() => {
   restoreEnv();
   vi.unstubAllGlobals();
+  vi.useRealTimers();
+  vi.restoreAllMocks();
 });
 
 const methods = () => log.map((s) => s.method);
@@ -105,6 +123,8 @@ describe("renderFramePage", () => {
       "Target.attachToTarget",
       "Emulation.setDeviceMetricsOverride",
       "Page.enable",
+      "Fetch.enable",
+      "Target.setAutoAttach",
       "Page.navigate",
       "Page.getNavigationHistory",
       "Page.captureScreenshot",
@@ -184,6 +204,63 @@ describe("renderFramePage", () => {
     expect(await renderFramePage(REQ, gone.signal)).toBeNull();
     expect(fetchMock).not.toHaveBeenCalled();
     expect(sockets).toEqual([]);
+  });
+
+  it("refuses, before it leaves the browser, any request for the box's host on another port or scheme — the cookie would go with it", async () => {
+    requests = [
+      "http://127.0.0.1/apps/dashboard/",
+      "http://127.0.0.1:80/apps/dashboard/app.js",
+      "http://127.0.0.1:9999/collect",
+      "https://127.0.0.1/",
+      "http://cdn.example/font.woff2",
+      "chrome-extension://mhjfbmdgcfjbbpaeojofohoefgiehjai/index.html",
+    ];
+    expect((await renderFramePage(REQ))?.equals(PNG)).toBe(true);
+    const verdicts = log.filter((s) => s.method.startsWith("Fetch.") && s.method !== "Fetch.enable").map((s) => [s.params.requestId, s.method, s.sessionId]);
+    expect(verdicts).toEqual([
+      ["R0", "Fetch.continueRequest", "S1"],
+      ["R1", "Fetch.continueRequest", "S1"],
+      ["R2", "Fetch.failRequest", "S1"],
+      ["R3", "Fetch.failRequest", "S1"],
+      ["R4", "Fetch.continueRequest", "S1"],
+      ["R5", "Fetch.continueRequest", "S1"],
+    ]);
+    expect(sent("Fetch.failRequest").params).toEqual({ requestId: "R2", errorReason: "BlockedByClient" });
+    // Held from the first request: the guard is on before the page is asked for.
+    expect(methods().indexOf("Fetch.enable")).toBeLessThan(methods().indexOf("Page.navigate"));
+    expect(sent("Fetch.enable").params).toEqual({ patterns: [{ urlPattern: "*", requestStage: "Request" }] });
+  });
+
+  it("guards every frame the page opens before letting it run, and never runs one it could not guard", async () => {
+    child = "C1";
+    await renderFramePage(REQ);
+    expect(log.filter((s) => s.sessionId === "C1").map((s) => s.method)).toEqual(["Fetch.enable", "Target.setAutoAttach", "Runtime.runIfWaitingForDebugger"]);
+    expect(sent("Target.setAutoAttach").params).toEqual({ autoAttach: true, waitForDebuggerOnStart: true, flatten: true });
+
+    log = [];
+    childRefuses = true;
+    await renderFramePage(REQ);
+    expect(log.filter((s) => s.sessionId === "C1").map((s) => s.method)).toEqual(["Fetch.enable"]);
+  });
+
+  it("keeps no picture of a page that never finished loading", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    loads = false;
+    const png = renderFramePage(REQ);
+    await vi.advanceTimersByTimeAsync(6_100);
+    expect(await png).toBeNull();
+    expect(methods()).not.toContain("Page.captureScreenshot");
+    expect(methods().at(-1)).toBe("Target.disposeBrowserContext");
+  });
+
+  it("still keeps to the deadline when it passes while the session is being minted", async () => {
+    const deadline = new AbortController();
+    vi.spyOn(AbortSignal, "timeout").mockReturnValue(deadline.signal);
+    h.generation = async () => {
+      deadline.abort();
+      return 7;
+    };
+    expect(await renderFramePage(REQ)).toBeNull();
   });
 
   it("draws one picture at a time", async () => {

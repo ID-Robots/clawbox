@@ -101,8 +101,20 @@ export function askFrame(frame: HTMLIFrameElement, size: Size, scale: number, ti
   });
 }
 
-/** The frame's page drawn by the box's own Chrome (owner-only route), or null. */
-export async function renderOnBox(path: string, size: Size, scale: number): Promise<Blob | null> {
+let renderQueue: Promise<unknown> = Promise.resolve();
+
+/**
+ * The frame's page drawn by the box's own Chrome (owner-only route), or null.
+ * One request at a time: the box draws one picture at a time, and a request
+ * sent beside others would spend its own timeout waiting in the box's queue.
+ */
+export function renderOnBox(path: string, size: Size, scale: number): Promise<Blob | null> {
+  const run = renderQueue.then(() => renderOnBoxNow(path, size, scale));
+  renderQueue = run;
+  return run;
+}
+
+async function renderOnBoxNow(path: string, size: Size, scale: number): Promise<Blob | null> {
   try {
     const res = await fetch(FRAME_PICTURE_URL, {
       method: "POST",

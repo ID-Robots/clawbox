@@ -204,6 +204,8 @@ const GUEST_JS = String.raw`
       }
       if (gutterX > 0.5) addStyle(clone, "padding-bottom", px(style.paddingBottom) + gutterX + "px");
     }
+    // An open shadow root's content is not copied: a picture without it is not the page.
+    if (el.shadowRoot && onScreen(el)) ctx.complete = false;
     var inner = el.scrollLeft || el.scrollTop ? { x: el.scrollLeft, y: el.scrollTop } : null;
     for (var node = el.firstChild; node; node = node.nextSibling) {
       if (node.nodeType === 3) clone.appendChild(ctx.work.createTextNode(node.data));
@@ -302,11 +304,23 @@ const GUEST_JS = String.raw`
     }
     return text;
   }
+  // The text as written parses to the live rules: a rule the page changed
+  // through the CSSOM since leaves the text behind, and then the rules are the truth.
+  function sameRules(raw, sheet) {
+    try {
+      var copy = new CSSStyleSheet();
+      copy.replaceSync(raw);
+      var a = copy.cssRules, b = sheet.cssRules;
+      if (a.length !== b.length) return false;
+      for (var i = 0; i < a.length; i++) if (a[i].cssText !== b[i].cssText) return false;
+      return true;
+    } catch (e) { return false; }
+  }
   function sheetText(sheet) {
     var owner = sheet.ownerNode;
     if (owner && owner.nodeType === 1 && owner.localName === "style") {
       var raw = owner.textContent || "";
-      if (raw.trim() && !/@import/i.test(raw)) return Promise.resolve(raw);
+      if (raw.trim() && !/@import/i.test(raw) && sameRules(raw, sheet)) return Promise.resolve(raw);
     }
     var parsed = rulesText(sheet, 0);
     if (parsed !== null) return Promise.resolve(parsed);
@@ -478,25 +492,79 @@ function binaryText(bytes: Uint8Array): string {
 const CHARSET_PRESCAN_BYTES = 1024;
 const HEAD_RE = /<head(?=[\s>/])[^>]*>/i;
 const BODY_RE = /<body[\s>/]/i;
-const CHARSET_META_RE = /<meta\s[^>]*charset[^>]*>/i;
+/** Elements whose content is text up to their own end tag: a `<` in there opens no tag. */
+const RAW_TEXT = new Set(["script", "style", "textarea", "title", "xmp", "iframe", "noembed", "noframes", "noscript", "plaintext"]);
+const TAG_NAME_RE = /<(\/?)([A-Za-z][^\s/>]*)/y;
+const ATTR_VALUE_RE = /=\s*(?:"[^"]*"|'[^']*'|(?!["']))/y;
 
 /**
  * Where the guest goes in a page: straight after `<head>` — or after the
  * page's `<meta charset>` when that comes first in the prescan window — else
  * after `<html>`, else after the doctype (never before it — that would put the
  * page in quirks mode), else at the very start; the order the legacy-storage
- * layer keeps.
+ * layer keeps. Only real tags count, read as the browser reads them: never
+ * one inside a comment, an attribute value or the text of a script, style or
+ * other raw-text element — the guest's `</script>` there would end the app's
+ * own script. A tag or raw text the text stops in the middle of ends the read.
  */
 function insertionPoint(text: string): number {
-  const head = HEAD_RE.exec(text);
-  const meta = CHARSET_META_RE.exec(text.slice(0, CHARSET_PRESCAN_BYTES));
-  const metaEnd = meta ? meta.index + meta[0].length : -1;
-  if (head) return Math.max(head.index + head[0].length, metaEnd);
-  if (metaEnd >= 0) return metaEnd;
-  const root = /<html(?=[\s>/])[^>]*>/i.exec(text);
-  if (root) return root.index + root[0].length;
-  const doctype = /^\s*<!doctype[^>]*>/i.exec(text);
-  if (doctype) return doctype[0].length;
+  let head = -1;
+  let meta = -1;
+  let root = -1;
+  let doctype = -1;
+  let i = 0;
+  // Past `<head>`, only as far as the prescan window, for a `<meta charset>` after it.
+  while (head < 0 || (meta < 0 && i < CHARSET_PRESCAN_BYTES)) {
+    const lt = text.indexOf("<", i);
+    if (lt < 0) break;
+    if (text.startsWith("<!--", lt)) {
+      const end = text.indexOf("-->", lt + 4);
+      if (end < 0) break;
+      i = end + 3;
+      continue;
+    }
+    if (text[lt + 1] === "!" || text[lt + 1] === "?") {
+      const end = text.indexOf(">", lt + 2);
+      if (end < 0) break;
+      if (doctype < 0 && /^\s*$/.test(text.slice(0, lt)) && /^<!doctype/i.test(text.slice(lt, lt + 9))) doctype = end + 1;
+      i = end + 1;
+      continue;
+    }
+    TAG_NAME_RE.lastIndex = lt;
+    const name = TAG_NAME_RE.exec(text);
+    if (!name) {
+      i = lt + 1;
+      continue;
+    }
+    // The tag ends at the first `>` outside a quoted attribute value.
+    let j = TAG_NAME_RE.lastIndex;
+    while (j < text.length && text[j] !== ">") {
+      if (text[j] !== "=") {
+        j++;
+        continue;
+      }
+      ATTR_VALUE_RE.lastIndex = j;
+      j = ATTR_VALUE_RE.exec(text) ? ATTR_VALUE_RE.lastIndex : text.length;
+    }
+    if (j >= text.length) break;
+    const end = j + 1;
+    const tag = name[2].toLowerCase();
+    i = end;
+    if (name[1]) continue;
+    if (tag === "head" && head < 0) head = end;
+    else if (tag === "html" && root < 0) root = end;
+    else if (tag === "meta" && meta < 0 && end <= CHARSET_PRESCAN_BYTES && /charset/i.test(text.slice(lt, end))) meta = end;
+    if (RAW_TEXT.has(tag)) {
+      const close = new RegExp(`</${tag}(?=[\\s/>])`, "gi");
+      close.lastIndex = end;
+      if (tag === "plaintext" || !close.exec(text)) break;
+      i = close.lastIndex;
+    }
+  }
+  if (head >= 0) return Math.max(head, meta);
+  if (meta >= 0) return meta;
+  if (root >= 0) return root;
+  if (doctype >= 0) return doctype;
   return 0;
 }
 
