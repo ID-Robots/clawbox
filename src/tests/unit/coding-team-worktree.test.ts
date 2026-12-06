@@ -375,6 +375,25 @@ describe("a team's own copy of the project", () => {
     expect(await ensureTeamBranch(dir, "team-bbbbbbbb", undefined, copy)).toEqual({ ok: true, branch: "clawbox/team-bbbbbbbb", base: "master" });
   });
 
+  it("taken back, keeps a base whose name is longer than 200 characters", async () => {
+    const long = `release/${"x".repeat(230)}`;
+    git(dir, "checkout", "-q", "-b", long);
+    const copy = copyOf("team-ffffffff");
+    expect(await ensureTeamBranch(dir, "team-ffffffff", undefined, copy)).toMatchObject({ ok: true, base: long });
+    git(dir, "checkout", "-q", "master");
+    expect(await ensureTeamBranch(dir, "team-ffffffff", undefined, copy)).toEqual({ ok: true, branch: "clawbox/team-ffffffff", base: long });
+  });
+
+  it("taken back with the base on its marker even when the folder has no base to fork from any more", async () => {
+    const copy = copyOf("team-ffffffff");
+    expect(await ensureTeamBranch(dir, "team-ffffffff", undefined, copy)).toMatchObject({ ok: true, base: "master" });
+    // The folder is left on a team's branch, and the base it forked from is gone.
+    git(dir, "checkout", "-q", "-b", "clawbox/team-gggggggg");
+    git(dir, "branch", "-q", "-D", "master");
+    expect(await forkBase(dir)).toMatchObject({ ok: false });
+    expect(await ensureTeamBranch(dir, "team-ffffffff", undefined, copy)).toEqual({ ok: true, branch: "clawbox/team-ffffffff", base: "master" });
+  });
+
   it("made but never marked (a restart between the two), is removed with its branch and made again", async () => {
     const copy = copyOf("team-eeeeeeee");
     expect((await ensureTeamBranch(dir, "team-eeeeeeee", undefined, copy)).ok).toBe(true);

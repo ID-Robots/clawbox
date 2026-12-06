@@ -78,7 +78,7 @@ export function readRunMarker(dir: string): RunMarker | null {
     if ((m.kind !== "run" && m.kind !== "team") || typeof m.id !== "string" || !ID_RE.test(m.id)) return null;
     if (typeof m.project !== "string" || !path.isAbsolute(m.project)) return null;
     if (typeof m.path !== "string" || !path.isAbsolute(m.path)) return null;
-    const base = typeof m.base === "string" && m.base && m.base.length <= 200 && !m.base.startsWith("-") ? { base: m.base } : {};
+    const base = typeof m.base === "string" && m.base && m.base.length <= 4096 && !m.base.startsWith("-") ? { base: m.base } : {};
     return { kind: m.kind, id: m.id, project: m.project, path: m.path, createdAt: typeof m.createdAt === "number" ? m.createdAt : 0, ...base };
   } catch {
     return null;

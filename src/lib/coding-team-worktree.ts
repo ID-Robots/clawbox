@@ -205,8 +205,6 @@ async function ensureTeamBranchNow(dir: string, teamId: string, recordedBase?: (
     const seeded = await git(dir, [...as.args, "commit", "--allow-empty", "-m", "Initial commit"]);
     if (!ok(seeded)) return { ok: false, detail: failureDetail(seeded, "Making the first commit") };
   }
-  const fork = await forkBase(dir, recordedBase);
-  if (!fork.ok) return fork;
   const branch = teamBranchName(teamId);
   // A copy made for this team before a restart the board did not see through
   // (`runTeam` names it on the board only after this): taken as it stands —
@@ -216,9 +214,13 @@ async function ensureTeamBranchNow(dir: string, teamId: string, recordedBase?: (
   // its checkout may be partial, so it goes, branch too, and is made again. A
   // marker that names anything else is left alone, and the add below refuses.
   const found = copy ? await teamCopy(dir, teamId, branch, copy) : null;
+  // A copy whose marker has its base asks the folder for none: it is taken
+  // back even when the folder has no base to fork from any more.
+  const fork = found?.kind === "mine" && found.base ? { ok: true as const, base: found.base, from: null } : await forkBase(dir, recordedBase);
+  if (!fork.ok) return fork;
   if (found?.kind === "mine") {
     await excludeWorktrees(dir);
-    return { ok: true, branch, base: found.base ?? fork.base };
+    return { ok: true, branch, base: fork.base };
   }
   if (copy && found?.kind === "unmarked") {
     await git(dir, ["worktree", "remove", "--force", copy]);
