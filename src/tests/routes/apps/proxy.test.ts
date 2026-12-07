@@ -725,6 +725,10 @@ describe("the window's token (scripts/app-proxy-token.js)", () => {
     const image = await routes.GET(req(`${tokened}/logo.png`, { headers: { range: "bytes=0-3" } }), ctx("notes"));
     expect(image.status).toBe(206);
     expect(await image.text()).toBe("png-");
+    // Still a part without a Range, or one a request with a body cannot ask for again: not passed on.
+    handler = (_r, res) => { res.writeHead(206, { "content-type": "text/css", "content-range": "bytes 0-3/9" }); res.end(".a{b"); };
+    expect((await routes.GET(req(`${tokened}/a.css`, { headers: { range: "bytes=0-3" } }), ctx("notes"))).status).toBe(502);
+    expect((await routes.POST(req(`${tokened}/a.css`, { method: "POST", body: "x", headers: { range: "bytes=0-3" } }), ctx("notes"))).status).toBe(502);
   });
 
   it("resolves a `../<id>/…` from the app's root folder against the app's base, so it stays under the token", async () => {

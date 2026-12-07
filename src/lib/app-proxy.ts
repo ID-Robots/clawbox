@@ -464,15 +464,16 @@ function markupScanner(xml = false) {
   let push = -1;
   let comment = "";
   let commentLength = 0;
-  // The tag so far ends in `/`: `<x/>` closes itself in XML (an XHTML or SVG document) and in an HTML page's `<svg>` or `<math>`.
+  // The tag so far ends in `/`: `<x/>` closes itself in XML (an XHTML or SVG document).
   let slash = false;
-  // How deep an HTML page's `<svg>`/`<math>` are open: a `<style>` or `<script>` in one is no raw text, as in XML.
-  let foreign = 0;
+  // An HTML page has opened an `<svg>`/`<math>`, where a `<style>` or `<script>` is no raw text, as in XML. Never
+  // undone: the browser can ignore a `</svg>` (in its `<foreignObject>`) or keep one out of sight (after `<title/>`).
+  let foreign = false;
   // A `<style>` or `<script>` there has had a `&` (a character reference the browser decodes) or a `<` (markup) so far:
   // where a URL in it starts is not read here — none is the box's.
   let rawDoubt: boolean | null = null;
   const endOfTag = (pos: number) => {
-    if (!xml && !slash && (tag === "svg" || tag === "math")) foreign = Math.max(0, foreign + (endTag ? -1 : 1));
+    if (!xml && !endTag && (tag === "svg" || tag === "math")) foreign = true;
     if (endTag || !RAW_TEXT.has(tag) || (xml && slash)) { state = 0; return; }
     state = 13;
     raw = tag;
@@ -480,7 +481,7 @@ function markupScanner(xml = false) {
     rawEnd = "";
     push = tag === "script" ? 0 : -1;
     css = tag === "style" ? cssScanner() : null;
-    rawDoubt = xml || foreign > 0 ? false : null;
+    rawDoubt = xml || foreign ? false : null;
   };
   const step = (c: string, pos: number): void => {
     for (;;) {

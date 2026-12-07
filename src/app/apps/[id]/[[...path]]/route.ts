@@ -238,12 +238,14 @@ async function proxy(request: NextRequest, params: Promise<{ id: string; path?: 
     redirect: "manual",
     signal: control.signal,
   } as RequestInit);
+  // A byte range of an answer a window gets rewritten (below) would be the
+  // app's own bytes, without the token: the whole answer is asked for
+  // instead, and rewritten. A GET or HEAD only — never a body sent twice;
+  // still a range after that, it is not passed on at all.
+  const partialRewrite = () => upstream.status === 206 && token !== null && isAppRewritableType(upstream.headers.get("content-type")) && !/^\s*attachment\b/i.test(upstream.headers.get("content-disposition") ?? "");
   try {
     upstream = await send();
-    // A byte range of an answer a window gets rewritten (below) would be the
-    // app's own bytes, without the token: the whole answer is asked for
-    // instead, and rewritten. A GET or HEAD only — never a body sent twice.
-    if (upstream.status === 206 && token !== null && !hasBody && isAppRewritableType(upstream.headers.get("content-type")) && !/^\s*attachment\b/i.test(upstream.headers.get("content-disposition") ?? "")) {
+    if (partialRewrite() && !hasBody) {
       await upstream.body?.cancel();
       headers.delete("range");
       headers.delete("if-range");
@@ -255,6 +257,10 @@ async function proxy(request: NextRequest, params: Promise<{ id: string; path?: 
     return plain(`The app's server on port ${target.port} did not answer (${detail}). Start it in its project folder — its clawbox.json says how.`, 502);
   }
   clearTimeout(timer);
+  if (partialRewrite()) {
+    await upstream.body?.cancel();
+    return plain("The app answered with part of a page or script, which is only served whole.", 502);
+  }
 
   const upstreamEncoding = (upstream.headers.get("content-encoding") ?? "").trim().toLowerCase();
   const bodyWasDecoded = upstreamEncoding !== "" && upstreamEncoding.split(",").every((part) => DECODED_BY_FETCH.has(part.trim()));

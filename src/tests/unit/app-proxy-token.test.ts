@@ -246,13 +246,16 @@ describe("the window's rewrite", () => {
     const theirs = [
       "<svg><style>.a{background:url(&quot;https://cdn.example/a),url(/apps/notes/z)&quot;)}</style></svg>",
       '<svg><script>fetch("&#47;/cdn.example/apps/notes/z")</script></svg>',
+      // Still in the <svg>: the browser ignores a `</svg>` in its <foreignObject>'s <div>, and one inside `<title/>`'s would-be text closes the inner <svg>.
+      "<svg><foreignObject><div></svg></div></foreignObject><style>.a{background:url(&quot;https://cdn.example/a),url(/apps/notes/z)&quot;)}</style></svg>",
+      "<svg><title/><svg></title></svg><style>.a{background:url(&quot;https://cdn.example/a),url(/apps/notes/z)&quot;)}</style></svg>",
     ];
     for (const page of theirs) {
       await everySplit(page, markup, page);
       await everySplit(page, xml, page);
     }
-    // With neither, and an HTML `<style>` after the `<svg>` as before.
-    const own = '<svg><style>.a{background:url(/apps/notes/z)}</style></svg><style>.b::after{content:"&"}.a{background:url(/apps/notes/z)}</style>';
+    // With neither, and an HTML `<style>` before any `<svg>` as before.
+    const own = '<style>.b::after{content:"&"}.a{background:url(/apps/notes/z)}</style><svg><style>.a{background:url(/apps/notes/z)}</style></svg>';
     await everySplit(own, markup, own.replaceAll("/apps/notes/z", `${T2}/z`));
   });
 
