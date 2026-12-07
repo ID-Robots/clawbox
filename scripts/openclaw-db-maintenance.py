@@ -1474,15 +1474,21 @@ def openclaw_log_files(config_path, overrides):
         files = [os.path.expanduser(configured.strip())] if isinstance(configured, str) and configured.strip() else []
         tmp = os.environ.get("TMPDIR") or "/tmp"
         dirs = ["/tmp/openclaw", os.path.join(tmp, "openclaw"), os.path.join(tmp, "openclaw-%d" % os.getuid())]
+    # Only a directory and log file of this user's or root's, not a symlink: one
+    # another local user made (under /tmp, say) could plant a `gateway ready`
+    # that lets the rollback copies go.
+    mine = (os.getuid(), 0)
     seen = set(files)
     for directory in dirs:
         try:
-            names = sorted(os.listdir(directory))
+            st = os.lstat(directory)
+            names = sorted(os.listdir(directory)) if stat.S_ISDIR(st.st_mode) and st.st_uid in mine else []
         except OSError:
             continue
         for name in names:
             full = os.path.join(directory, name)
-            if name.startswith("openclaw") and name.endswith(".log") and full not in seen:
+            st = regular_file(full) if name.startswith("openclaw") and name.endswith(".log") and full not in seen else None
+            if st and st.st_uid in mine:
                 seen.add(full)
                 files.append(full)
     return files
