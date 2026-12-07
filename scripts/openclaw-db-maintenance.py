@@ -1201,8 +1201,8 @@ def cleanup(args, dbs, core, status, record, deadline):
     # The captures kept are counted, not listed: a box can keep many of them
     # for a long time, and a line each was most of what every gateway start
     # printed.
-    unchecked_n = no_dbs_n = unstarted_n = kept_bytes = unknown_age_n = gone_n = 0
-    waiting_on, gone_from = [], []
+    unchecked_n = no_dbs_n = unstarted_n = kept_bytes = unknown_age_n = gone_n = unlisted_n = stray_n = 0
+    waiting_on, gone_from, stray_in = [], [], []
     oldest = None
     live = {os.path.realpath(db["path"]) for db in dbs}
     for run in runs:
@@ -1214,10 +1214,24 @@ def cleanup(args, dbs, core, status, record, deadline):
         written, size = written_and_size(run)
         # What it holds: the databases its manifest names (the core keeps them
         # as payload/<n>), and any laid out in it the way discovery finds the live ones.
-        listed = (read_json(os.path.join(run, "manifest.json")) or {}).get("databases")
+        manifest = read_json(os.path.join(run, "manifest.json")) or {}
+        listed = manifest.get("databases")
         held = [d.get("path") for d in listed if isinstance(d, dict)] if isinstance(listed, list) else []
         held += [os.path.join(args.state_dir, os.path.relpath(d["path"], run)) for d in discover(run, None)]
         gone = [p for p in held if isinstance(p, str) and "\0" not in p and os.path.realpath(p) not in live]
+        # A payload/ the manifest does not account for (an interrupted capture
+        # leaves payload/<n> before its manifest) may hold a database no longer
+        # live: every payload/<n> must be an entry's archivePath.
+        payload = os.path.join(run, "payload")
+        stray = []
+        if os.path.lexists(payload) and isinstance(listed, list):
+            entries = manifest.get("entries") if isinstance(manifest.get("entries"), list) else []
+            named = {str(e.get("archivePath")).split("/")[1] for e in entries
+                     if isinstance(e, dict) and str(e.get("archivePath")).startswith("payload/")}
+            try:
+                stray = ["%s/payload/%s" % (os.path.basename(run), n) for n in sorted(os.listdir(payload)) if n not in named]
+            except OSError:
+                stray = ["%s/payload (unreadable)" % os.path.basename(run)]
         if not dbs:
             no_dbs_n += 1
         elif gone:
@@ -1225,6 +1239,11 @@ def cleanup(args, dbs, core, status, record, deadline):
             for p in gone:
                 if p not in gone_from:
                     gone_from.append(p)
+        elif os.path.lexists(payload) and not isinstance(listed, list):
+            unlisted_n += 1
+        elif stray:
+            stray_n += 1
+            stray_in += stray
         elif not written or not started_since(guard, written):
             unstarted_n += 1
         else:
@@ -1246,7 +1265,7 @@ def cleanup(args, dbs, core, status, record, deadline):
             oldest = written if oldest is None else min(oldest, written)
         else:
             unknown_age_n += 1
-    kept = unchecked_n + no_dbs_n + unstarted_n + gone_n
+    kept = unchecked_n + no_dbs_n + unstarted_n + gone_n + unlisted_n + stray_n
     if kept:
         def waits(n):
             return "%d %s" % (n, "waits" if n == 1 else "wait")
@@ -1258,6 +1277,10 @@ def cleanup(args, dbs, core, status, record, deadline):
             reasons.append("%d kept with no databases left (it may be the only copy there is)" % no_dbs_n)
         if gone_n:
             reasons.append("%d kept holding a database that is no longer live (it may be its only copy: %s)" % (gone_n, ", ".join(gone_from)))
+        if unlisted_n:
+            reasons.append("%d kept with a payload but no readable manifest listing its databases (it may hold one no longer live)" % unlisted_n)
+        if stray_n:
+            reasons.append("%d kept with a payload entry its manifest does not account for (%s)" % (stray_n, ", ".join(stray_in)))
         if unstarted_n:
             reasons.append("%s for a gateway start on the migrated databases" % waits(unstarted_n))
         ages = []

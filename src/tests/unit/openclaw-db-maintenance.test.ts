@@ -774,12 +774,14 @@ describe.skipIf(!hasPython3)("openclaw-db-maintenance.py prestart — rollback c
     const captures = `${stateDir}.update-captures`;
     mkdirSync(captures);
     writeFileSync(path.join(captures, ".openclaw-private-update-capture"), "openclaw-private-update-capture-v1\n");
-    // The core's layout: each database copied to payload/<n> and named in manifest.json.
+    // The core's layout: each database copied to payload/<n>, named in
+    // manifest.json's databases and its entry's archivePath.
     const manifestRun = (name: string, held: { role: string; agentId?: string; path: string }[]) => {
       const run = path.join(captures, name);
       mkdirSync(path.join(run, "payload"), { recursive: true });
       held.forEach((_, i) => writeFileSync(path.join(run, "payload", String(i)), "y".repeat(5_000)));
-      writeFileSync(path.join(run, "manifest.json"), JSON.stringify({ schemaVersion: 2, kind: "update-recovery", stateDir, databases: held }));
+      const entries = held.map((d, i) => ({ kind: "file", sourcePath: d.path, archivePath: `payload/${i}`, sqlite: true }));
+      writeFileSync(path.join(run, "manifest.json"), JSON.stringify({ schemaVersion: 2, kind: "update-recovery", stateDir, databases: held, entries }));
       return run;
     };
     const both = manifestRun("run-1", [
@@ -813,6 +815,48 @@ describe.skipIf(!hasPython3)("openclaw-db-maintenance.py prestart — rollback c
     expect(r.out).toMatch(/removed the update capture run-3 /);
     expect(r.out).not.toMatch(/removed the update capture run-[12] /);
     expect(maintenanceLog()).toMatch(new RegExp(`update captures: 2 kept \\([^)]*\\): 2 kept holding a database that is no longer live \\(it may be its only copy: ${agentDb("ops").replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\);`));
+  });
+
+  it("keeps an update capture whose payload its manifest does not account for, each case with its own reason", () => {
+    makeDb(agentDb("main"), { userVersion: AGENT_SCHEMA, rows: 10 });
+    const captures = `${stateDir}.update-captures`;
+    mkdirSync(captures);
+    writeFileSync(path.join(captures, ".openclaw-private-update-capture"), "openclaw-private-update-capture-v1\n");
+    // The core's real layout: payload/<n> for each entry's archivePath — the
+    // databases and openclaw.json — and entries for roots that were missing.
+    const entries = [
+      { kind: "file", sourcePath: agentDb("main"), archivePath: "payload/0", sqlite: true },
+      { kind: "missing", sourcePath: path.join(stateDir, "client", "credentials.sqlite"), sqlite: true },
+      { kind: "file", sourcePath: path.join(stateDir, "openclaw.json"), archivePath: "payload/2", sqlite: false },
+      { kind: "file", sourcePath: stateDb(), archivePath: "payload/1", sqlite: true },
+    ];
+    const databases = [{ role: "agent", agentId: "main", path: agentDb("main") }, { role: "global", path: stateDb() }];
+    const run = (name: string, payload: string[], manifest?: string) => {
+      const dir = path.join(captures, name);
+      mkdirSync(path.join(dir, "payload"), { recursive: true });
+      for (const n of payload) writeFileSync(path.join(dir, "payload", n), "y".repeat(5_000));
+      if (manifest !== undefined) writeFileSync(path.join(dir, "manifest.json"), manifest);
+      return dir;
+    };
+    const interrupted = run("run-1", ["0"]);
+    const unreadable = run("run-2", ["0"], "{");
+    const unlisted = run("run-3", ["0"], JSON.stringify({ schemaVersion: 2, kind: "update-recovery", stateDir, entries }));
+    const stray = run("run-4", ["0", "1", "2", "3"], JSON.stringify({ schemaVersion: 2, kind: "update-recovery", stateDir, databases, entries }));
+    const covered = run("run-5", ["0", "1", "2"], JSON.stringify({ schemaVersion: 2, kind: "update-recovery", stateDir, databases, entries }));
+    gatewayStartedSince();
+
+    const r = prestart();
+
+    expect(r.status).toBe(0);
+    for (const kept of [interrupted, unreadable, unlisted, stray]) expect(existsSync(kept)).toBe(true);
+    expect(existsSync(covered)).toBe(false);
+    expect(r.out).toMatch(/removed the update capture run-5 /);
+    expect(r.out).not.toMatch(/removed the update capture run-[1-4] /);
+    expect(maintenanceLog()).toMatch(/update captures: 4 kept \([^)]*\): 3 kept/);
+    expect(maintenanceLog()).toContain(
+      "): 3 kept with a payload but no readable manifest listing its databases (it may hold one no longer live)"
+        + ", 1 kept with a payload entry its manifest does not account for (run-4/payload/3);",
+    );
   });
 
   it("keeps the copies until the gateway has started on the migrated databases", () => {
