@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { spawn, spawnSync } from "node:child_process";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
@@ -127,8 +127,32 @@ const LATER_PY = [
   "runpy.run_path(sys.argv[0], run_name='__main__')",
 ].join("\n");
 
+/**
+ * LATER_PY, and every read-only integrity check the helper starts is written
+ * to $OC_CHECKS; with OC_STALL=1 its first wait times out, as a check on a
+ * database too big for the start's budget would.
+ */
+const CHECKS_PY = [
+  "import os, runpy, subprocess, sys, time",
+  "real, shift = time.time, float(sys.argv[1])",
+  "time.time = lambda: real() + shift",
+  "wait = subprocess.Popen.communicate",
+  "def communicate(self, input=None, timeout=None):",
+  "    if self.args[2:3] == ['-c'] and 'quick_check' in self.args[3] and not hasattr(self, 'seen'):",
+  "        self.seen = True",
+  "        with open(os.environ['OC_CHECKS'], 'a') as fh:",
+  "            fh.write(self.args[4] + '\\n')",
+  "        if os.environ.get('OC_STALL') == '1':",
+  "            raise subprocess.TimeoutExpired(self.args, timeout)",
+  "    return wait(self, input, timeout)",
+  "subprocess.Popen.communicate = communicate",
+  "sys.argv = sys.argv[2:]",
+  "runpy.run_path(sys.argv[0], run_name='__main__')",
+].join("\n");
+
 function run(cmd: string, args: string[], extra: Record<string, string> = {}, days = 0) {
-  const argv = days ? ["-I", "-c", LATER_PY, String(days * 86400), HELPER, cmd, ...args] : ["-I", HELPER, cmd, ...args];
+  const shim = extra.OC_CHECKS ? CHECKS_PY : LATER_PY;
+  const argv = days || extra.OC_CHECKS ? ["-I", "-c", shim, String(days * 86400), HELPER, cmd, ...args] : ["-I", HELPER, cmd, ...args];
   const r = spawnSync("python3", argv, { encoding: "utf-8", env: env(extra), timeout: 50_000 });
   return { status: r.status, stdout: r.stdout ?? "", stderr: r.stderr ?? "", out: `${r.stdout ?? ""}${r.stderr ?? ""}` };
 }
@@ -784,6 +808,65 @@ describe.skipIf(!hasPython3)("openclaw-db-maintenance.py prestart — rollback c
     expect(existsSync(run)).toBe(false);
     expect(r.out).toMatch(/removed the pre-migration copy of agent main \(50 KB\)/);
     expect(r.out).toMatch(/removed the update capture run-1 \(5 KB\)/);
+  });
+
+  it("dates a copy by its ctime too: one with an mtime from before the gateway's start stays until a later start", () => {
+    // A copy can keep its source's mtime; its ctime says when it was made.
+    makeDb(agentDb("main"), { userVersion: AGENT_SCHEMA, rows: 100, deleted: 1 });
+    const now = Date.now() / 1000;
+    const bak = backup(agentDb("main"));
+    utimesSync(bak, now - 7200, now - 7200);
+    gatewayStartedAt(now - 3600);
+
+    const r = prestart();
+
+    expect(statSync(bak).mtimeMs / 1000).toBeLessThan(now - 3600);
+    expect(existsSync(bak)).toBe(true);
+    expect(calledWith()).toEqual([]);
+    expect(r.out).toMatch(/rollback copy of agent main kept until the gateway has started on the migrated database/);
+
+    gatewayStartedSince();
+    expect(prestart().out).toMatch(/removed the pre-migration copy of agent main \(50 KB\)/);
+    expect(existsSync(bak)).toBe(false);
+  });
+
+  it("does not check a database again for 24 h after its check did not finish, and keeps its copies until one does", () => {
+    makeDb(agentDb("main"), { userVersion: AGENT_SCHEMA, rows: 100, deleted: 1 });
+    const bak = backup(agentDb("main"));
+    gatewayStartedSince();
+    const checks = path.join(root, "checks.log");
+    const checked = () => (existsSync(checks) ? readFileSync(checks, "utf-8").trim().split("\n").filter(Boolean) : []);
+    const deferred = () => record().integrityCheckDeferred?.[agentDb("main")];
+
+    // The check outruns the time this start has left: stopped, copies kept, and remembered.
+    let r = prestart([], { OC_CHECKS: checks, OC_STALL: "1" });
+    expect(r.status).toBe(0);
+    expect(checked()).toEqual([agentDb("main")]);
+    expect(existsSync(bak)).toBe(true);
+    expect(calledWith()).toEqual([]);
+    const at = deferred();
+    expect(at).toBeGreaterThan(Date.now() / 1000 - 120);
+    expect(r.out).toMatch(/rollback copy of agent main kept: its integrity check did not finish in the \d+ s left in this gateway start; next try at the first gateway start after \d{4}-\d\d-\d\dT[\d:]+Z — /);
+
+    // 23 h later: no check at all, the copies stay, one line says when the next try is.
+    r = prestart([], { OC_CHECKS: checks }, 23 / 24);
+    expect(r.status).toBe(0);
+    expect(checked()).toHaveLength(1);
+    expect(existsSync(bak)).toBe(true);
+    expect(calledWith()).toEqual([]);
+    expect(deferred()).toBe(at);
+    const next = new Date((at + 86400) * 1000).toISOString().replace(/\.\d+Z$/, "Z");
+    const line = `rollback copy of agent main kept: its integrity check could not finish at an earlier gateway start; next try at the first gateway start after ${next} — ${bak} (50000 bytes)`;
+    expect(r.out).toContain(line);
+    expect(maintenanceLog().split("\n").filter((l) => l.includes("next try"))).toHaveLength(2);
+
+    // 25 h later: checked again, it passes, and the copies go.
+    r = prestart([], { OC_CHECKS: checks }, 25 / 24);
+    expect(r.status).toBe(0);
+    expect(checked()).toEqual([agentDb("main"), agentDb("main")]);
+    expect(existsSync(bak)).toBe(false);
+    expect(r.out).toMatch(/removed the pre-migration copy of agent main \(50 KB\)/);
+    expect(deferred()).toBeUndefined();
   });
 
   // Root reads a mode-000 directory all the same, so only a non-root run can

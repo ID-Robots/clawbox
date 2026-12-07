@@ -965,22 +965,42 @@ INTEGRITY_CHECK_PY = (
 )
 
 
-def integrity_problem(db, deadline):
+INTEGRITY_RETRY_S = 24 * 3600
+
+
+def integrity_problem(db, deadline, record):
     """None when the database passes the read-only check now, else why not.
-    Checked at most once per run."""
+    Checked at most once per run. A check that did not finish, or found no
+    time left, is not run again for INTEGRITY_RETRY_S (the record's
+    `integrityCheckDeferred`, path → time): a database too big to check in a
+    start's budget would otherwise hold up every gateway start for nothing."""
     if "integrityProblem" not in db:
+        deferred = record.get("integrityCheckDeferred")
+        deferred = dict(deferred) if isinstance(deferred, dict) else {}
+        at, now = deferred.get(db["path"]), time.time()
         left = int(deadline - time.monotonic() - KILL_GRACE_S)
-        if left < 1:
+        if isinstance(at, (int, float)) and not isinstance(at, bool) and 0 <= now - at < INTEGRITY_RETRY_S:
+            db["integrityProblem"] = "its integrity check could not finish at an earlier gateway start"
+        elif left < 1:
+            at = deferred[db["path"]] = now
             db["integrityProblem"] = "no time left in this gateway start for its integrity check"
         else:
             rc, out, err = _run(sys.executable or "python3", ["-I", "-c", INTEGRITY_CHECK_PY, db["path"]], left)
+            deferred.pop(db["path"], None)
             if rc == 0 and out.strip() == "ok":
                 db["integrityProblem"] = None
             elif rc is None:
+                at = deferred[db["path"]] = now
                 db["integrityProblem"] = "its integrity check did not finish in the %d s left in this gateway start" % left
             else:
                 tail = (err.strip().splitlines() or out.strip().splitlines() or ["exit %s" % rc])[-1][:300]
                 db["integrityProblem"] = "its integrity check failed: %s" % tail
+        if db["path"] in deferred:
+            db["integrityProblem"] += "; next try at the first gateway start after %s" % iso(at + INTEGRITY_RETRY_S)
+        if deferred:
+            record["integrityCheckDeferred"] = deferred
+        else:
+            record.pop("integrityCheckDeferred", None)
     return db["integrityProblem"]
 
 
@@ -1108,7 +1128,7 @@ def cleanup(args, dbs, core, status, record, deadline):
         if not started_since(guard, max(b["mtime"] for b in db["backups"])):
             log("rollback copy of %s kept until the gateway has started on the migrated database — %s" % (label(db), copies_of([db])))
             continue
-        problem = integrity_problem(db, deadline)
+        problem = integrity_problem(db, deadline, record)
         if problem:
             log("rollback copy of %s kept: %s — %s" % (label(db), problem, copies_of([db])))
             continue
@@ -1169,7 +1189,7 @@ def cleanup(args, dbs, core, status, record, deadline):
         elif not written or not started_since(guard, written):
             unstarted_n += 1
         else:
-            failing = next(((db, p) for db in dbs for p in [integrity_problem(db, deadline)] if p), None)
+            failing = next(((db, p) for db in dbs for p in [integrity_problem(db, deadline, record)] if p), None)
             if not failing:
                 freed = remove_tree(run)
                 removed += freed
