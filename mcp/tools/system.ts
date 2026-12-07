@@ -250,8 +250,8 @@ const BACKUP_RULES: ErrorRule[] = [
     code: "ENDPOINT_DOWN",
     message:
       "The backup was not uploaded: the device could not check how much cloud storage is in use. Older snapshots "
-      + "beyond the keep-last setting may have been removed to make room first, but never a locked one or the "
-      + "newest ones it keeps.",
+      + "beyond the keep-last setting may have been removed to make room first; the newest ones keep-last keeps "
+      + "are not, and locked snapshots are skipped.",
     next: "Do not start another one now. Tell the user to check the internet connection and try again later.",
   },
   {
@@ -430,17 +430,18 @@ function backupNotes(body: BackupStatusBody, protection: Protection | null): str
       + "encrypted backup, quotaBytes the plan and usedBytes what the account held, all in bytes — say them in "
       + "GB or MB. If neededBytes is larger than quotaBytes only a larger plan helps; otherwise the user can "
       + "delete snapshots they no longer need or upgrade. Nothing was uploaded; before refusing, the device "
-      + "may have removed unlocked snapshots beyond the keep-last setting, as retention would, but never a locked "
-      + "one or the newest ones it keeps. Starting another backup will be refused the same way.",
+      + "may have removed older snapshots beyond the keep-last setting, as retention would; the newest ones "
+      + "keep-last keeps are not, and locked snapshots are skipped. Starting another backup will be refused the "
+      + "same way.",
     );
   }
   if (body.lastHeartbeatStatus === "error" && body.lastRefusal?.kind === "usage_unverified") {
     notes.push(
       "lastRefusal: the last backup was NOT uploaded because the device could not check how much cloud storage "
       + "is in use, so it uploaded nothing rather than guess (usedBytes is 0 because it is unknown). Before "
-      + "that, the device may have removed unlocked snapshots beyond the keep-last setting to make room, but "
-      + "never a locked one or the newest ones it keeps. Tell the user to check the internet connection; the "
-      + "next scheduled run tries again.",
+      + "that, the device may have removed older snapshots beyond the keep-last setting to make room; the "
+      + "newest ones keep-last keeps are not, and locked snapshots are skipped. Tell the user to check the "
+      + "internet connection; the next scheduled run tries again.",
     );
   }
   // What the last archive left out, and what it still carried. Nothing is

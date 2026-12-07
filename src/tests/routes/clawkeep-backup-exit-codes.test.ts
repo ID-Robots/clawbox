@@ -219,7 +219,8 @@ describe("a backup the daemon refused before uploading says why, with sizes a pe
     expect(body.code).toBe("quota_full");
     expect(body.error).toMatch(/needs 1\.2 GB, but only 307 MB of the 5\.0 GB/);
     expect(body.error).toMatch(/nothing was uploaded; older snapshots beyond the keep-last setting may have been removed/);
-    expect(body.error).toMatch(/never locked ones or the newest ones that setting keeps/);
+    expect(body.error).toMatch(/the newest ones that setting keeps are not, and locked snapshots are skipped/);
+    expect(body.error).not.toMatch(/never/);
     expect(body.error).not.toMatch(/untouched/);
     expect(body.error).toMatch(/Delete snapshots you no longer need or upgrade the plan/);
     // Readable units only — the byte counts are data, never the sentence.

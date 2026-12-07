@@ -1218,6 +1218,60 @@ def test_encrypted_size_admission_preserves_snapshots(
         assert " bytes" not in error["error"]
 
 
+def test_a_prune_that_failed_part_way_is_reported_as_unknown_not_as_none(
+    isolate_state: Path, tmp_path: Path,
+) -> None:
+    """Retention deleted something, then failed; meanwhile another device
+    uploaded, so the snapshot count is unchanged. That is no proof nothing was
+    removed: the refusal must not say so."""
+    from dataclasses import replace
+
+    with (
+        patch("clawkeep.runner.api.mint_credentials",
+              return_value=replace(CREDS, quotaBytes=100, cloudBytes=0)),
+        patch("clawkeep.runner.api.heartbeat") as heartbeat,
+        patch("clawkeep.runner.agent.create_archive", return_value=_archive(tmp_path)),
+        patch("clawkeep.runner.crypto.encrypt_file", side_effect=_encrypt_to(41)),
+        patch("clawkeep.runner.s3.stats", side_effect=[
+            CloudStats(80, 4), CloudStats(80, 4), CloudStats(70, 4),
+        ]),
+        patch("clawkeep.runner.s3.upload") as put,
+        patch("clawkeep.runner.apply_retention", side_effect=S3Error("delete failed part-way")),
+    ):
+        result = runner.run_once(_cfg(tmp_path), "claw_x")
+    assert result == runner.EXIT_QUOTA_FULL
+    put.assert_not_called()
+    error = heartbeat.call_args.kwargs["error"]
+    assert "some old snapshots beyond the keep-last setting may have been removed" in error
+    assert "Nothing was uploaded or removed" not in error
+
+
+def test_an_upload_that_fails_after_a_prune_says_what_the_prune_removed(
+    isolate_state: Path, tmp_path: Path,
+) -> None:
+    from dataclasses import replace
+
+    with (
+        patch("clawkeep.runner.api.mint_credentials",
+              return_value=replace(CREDS, quotaBytes=100, cloudBytes=0)),
+        patch("clawkeep.runner.api.heartbeat") as heartbeat,
+        patch("clawkeep.runner.agent.create_archive", return_value=_archive(tmp_path)),
+        patch("clawkeep.runner.crypto.encrypt_file", side_effect=_encrypt_to(30)),
+        patch("clawkeep.runner.s3.stats", side_effect=[
+            CloudStats(80, 4), CloudStats(80, 4), CloudStats(50, 2),
+        ]),
+        patch("clawkeep.runner.s3.upload", side_effect=S3Error("connection reset " * 60)),
+        patch("clawkeep.runner.apply_retention", return_value=["old-1", "old-2"]),
+    ):
+        result = runner.run_once(_cfg(tmp_path), "claw_x")
+    assert result == runner.EXIT_UPLOAD
+    error = heartbeat.call_args.kwargs["error"]
+    assert error.startswith("upload: connection reset")
+    # The long upload error is cut, never the sentence about the prune.
+    assert error.endswith("Before it, 2 old snapshots beyond the keep-last setting removed to make room")
+    assert len(error) <= 500
+
+
 def test_credentials_that_state_no_quota_stop_the_run_before_it_builds(
     isolate_state: Path, tmp_path: Path,
 ) -> None:
