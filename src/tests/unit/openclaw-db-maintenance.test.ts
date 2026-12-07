@@ -129,21 +129,26 @@ const LATER_PY = [
 
 /**
  * LATER_PY, and every read-only integrity check the helper starts is written
- * to $OC_CHECKS; with OC_STALL=1 its first wait times out, as a check on a
- * database too big for the start's budget would.
+ * to $OC_CHECKS; with OC_STALL=1 (or OC_STALL=<that database's path>) its
+ * first wait times out, as a check on a database too big for the start's
+ * budget would; with OC_OUT_OF_TIME=1 the start's time is up once a check ran.
  */
 const CHECKS_PY = [
   "import os, runpy, subprocess, sys, time",
   "real, shift = time.time, float(sys.argv[1])",
   "time.time = lambda: real() + shift",
+  "mono, spent = time.monotonic, []",
+  "time.monotonic = lambda: mono() + 3600 * len(spent)",
   "wait = subprocess.Popen.communicate",
   "def communicate(self, input=None, timeout=None):",
   "    if self.args[2:3] == ['-c'] and 'quick_check' in self.args[3] and not hasattr(self, 'seen'):",
   "        self.seen = True",
   "        with open(os.environ['OC_CHECKS'], 'a') as fh:",
   "            fh.write(self.args[4] + '\\n')",
-  "        if os.environ.get('OC_STALL') == '1':",
+  "        if os.environ.get('OC_STALL') in ('1', self.args[4]):",
   "            raise subprocess.TimeoutExpired(self.args, timeout)",
+  "        if os.environ.get('OC_OUT_OF_TIME') == '1':",
+  "            spent.append(1)",
   "    return wait(self, input, timeout)",
   "subprocess.Popen.communicate = communicate",
   "sys.argv = sys.argv[2:]",
@@ -925,6 +930,53 @@ describe.skipIf(!hasPython3)("openclaw-db-maintenance.py prestart — rollback c
     expect(r.out).toMatch(/removed the pre-migration copy of agent main \(50 KB\)/);
     expect(record().integrityCheckDeferred).toBeUndefined();
     expect(record().integrityCheckFailed).toBeUndefined();
+  });
+
+  it("keeps the reason a check failed with when a later start has no time for the check, or the check does not finish", () => {
+    // agent ops: a row whose parent is missing. agent main passes, and is checked first.
+    makeDb(agentDb("main"), { userVersion: AGENT_SCHEMA, rows: 10 });
+    makeDb(agentDb("ops"), { userVersion: AGENT_SCHEMA, rows: 10 });
+    sh(
+      [
+        "import sqlite3, sys",
+        "c = sqlite3.connect(sys.argv[1])",
+        "c.execute('CREATE TABLE parent(id INTEGER PRIMARY KEY)')",
+        "c.execute('CREATE TABLE child(id INTEGER PRIMARY KEY, parent_id INTEGER REFERENCES parent(id))')",
+        "c.execute('INSERT INTO child VALUES (1, 42)')",
+        "c.commit()",
+      ].join("\n"),
+      [agentDb("ops")],
+    );
+    const run = captureRun();
+    gatewayStartedSince();
+    const checks = path.join(root, "checks.log");
+    const why = "foreign_key_check: a child row refers to a missing parent row";
+    const failedWhy = () => record().integrityCheckFailed?.[agentDb("ops")];
+    const earlier = `agent ops: its integrity check failed at an earlier gateway start: ${why}; next try at`;
+
+    // The check finishes and fails: remembered with the reason.
+    let r = prestart([], { OC_CHECKS: checks });
+    expect(failedWhy()).toBe(why);
+
+    // 25 h later agent main's check takes the rest of the start: none is left for agent ops.
+    r = prestart([], { OC_CHECKS: checks, OC_OUT_OF_TIME: "1" }, 25 / 24);
+    expect(r.status).toBe(0);
+    expect(r.out).toMatch(/agent ops: no time left in this gateway start for its integrity check; next try at/);
+    expect(failedWhy()).toBe(why);
+    // The next start still names the failure, not a check that could not finish.
+    r = prestart([], { OC_CHECKS: checks }, 26 / 24);
+    expect(r.out).toContain(earlier);
+    expect(r.out).not.toMatch(/could not finish/);
+
+    // 50 h: agent ops' check does not finish.
+    r = prestart([], { OC_CHECKS: checks, OC_STALL: agentDb("ops") }, 50 / 24);
+    expect(r.status).toBe(0);
+    expect(r.out).toMatch(/agent ops: its integrity check did not finish in the \d+ s left in this gateway start; next try at/);
+    expect(failedWhy()).toBe(why);
+    r = prestart([], { OC_CHECKS: checks }, 51 / 24);
+    expect(r.out).toContain(earlier);
+    expect(r.out).not.toMatch(/could not finish/);
+    expect(existsSync(run)).toBe(true);
   });
 
   // Root reads a mode-000 directory all the same, so only a non-root run can

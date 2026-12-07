@@ -975,7 +975,8 @@ def integrity_problem(db, deadline, record):
     `integrityCheckDeferred`, path → time, and `integrityCheckFailed`, path →
     why): a database too big to check in a start's budget, or one that fails
     it, would otherwise hold up every gateway start for nothing. Only a pass
-    clears it."""
+    clears it; a later start with no time for the check, or a check that does
+    not finish, keeps the reason the last finished check failed with."""
     if "integrityProblem" not in db:
         deferred = record.get("integrityCheckDeferred")
         deferred = dict(deferred) if isinstance(deferred, dict) else {}
@@ -997,14 +998,13 @@ def integrity_problem(db, deadline, record):
             else:
                 db["integrityProblem"] = "its integrity check could not finish at an earlier gateway start"
         elif left < 1:
-            failed.pop(db["path"], None)
             at = deferred[db["path"]] = now
             db["integrityProblem"] = "no time left in this gateway start for its integrity check"
         else:
             rc, out, err = _run(sys.executable or "python3", ["-I", "-c", INTEGRITY_CHECK_PY, db["path"]], left)
             deferred.pop(db["path"], None)
-            failed.pop(db["path"], None)
             if rc == 0 and out.strip() == "ok":
+                failed.pop(db["path"], None)
                 db["integrityProblem"] = None
             elif rc is None:
                 at = deferred[db["path"]] = now
