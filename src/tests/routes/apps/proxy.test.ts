@@ -222,6 +222,8 @@ describe("the app proxy", () => {
     expect(csp).toContain("img-src 'self'");
     expect(csp).toContain("sandbox allow-scripts allow-forms");
     expect(csp).not.toContain("allow-same-origin");
+    // No <base> on another site: the window's tokened paths would resolve there.
+    expect(csp).toContain("base-uri 'self'");
     expect(await html.text()).toBe("<h1>hi</h1>");
     const json = await routes.GET(req("/apps/site/data.json"), ctx("site", ["data.json"]));
     expect(json.headers.get("content-security-policy")).toContain("sandbox allow-scripts");
@@ -701,6 +703,28 @@ describe("the window's token (scripts/app-proxy-token.js)", () => {
     const saved = await routes.GET(req(`${tokened}/export`), ctx("notes"));
     expect(await saved.text()).toBe(report);
     expect(saved.headers.get("content-length")).toBe(String(report.length));
+  });
+
+  it("answers a byte range of a text it rewrites with the whole answer, rewritten; an image keeps its range", async () => {
+    meta("notes");
+    const { token } = await tokenedWindow("notes");
+    const tokened = `/apps/notes/~s/${token}`;
+    const full = { "/apps/notes/a.css": ".a{background:url(/apps/notes/bg.png)}", "/apps/notes/logo.png": "png-bytes" } as Record<string, string>;
+    handler = (r, res) => {
+      const type = r.url!.endsWith(".css") ? "text/css" : "image/png";
+      if (r.headers.range) { res.writeHead(206, { "content-type": type, "content-range": `bytes 0-3/${full[r.url!].length}` }); res.end(full[r.url!].slice(0, 4)); return; }
+      res.writeHead(200, { "content-type": type });
+      res.end(full[r.url!]);
+    };
+    const sheet = await routes.GET(req(`${tokened}/a.css`, { headers: { range: "bytes=0-3", "if-range": '"v1"' } }), ctx("notes"));
+    expect(sheet.status).toBe(200);
+    expect(sheet.headers.get("content-range")).toBeNull();
+    expect(await sheet.text()).toBe(`.a{background:url(${tokened}/bg.png)}`);
+    expect(seen.at(-1)?.headers.range).toBeUndefined();
+    expect(seen.at(-1)?.headers["if-range"]).toBeUndefined();
+    const image = await routes.GET(req(`${tokened}/logo.png`, { headers: { range: "bytes=0-3" } }), ctx("notes"));
+    expect(image.status).toBe(206);
+    expect(await image.text()).toBe("png-");
   });
 
   it("resolves a `../<id>/…` from the app's root folder against the app's base, so it stays under the token", async () => {

@@ -228,6 +228,34 @@ describe("the window's rewrite", () => {
     await everySplit(own, markup, own.replaceAll("/apps/notes/z", `${T2}/z`));
   });
 
+  const xml = (body: ReadableStream<Uint8Array>, appId: string, token: string, origin?: string) => rewriteAppBaseStream(body, appId, token, origin, "xml");
+
+  it("reads an XML document's `<title/>`, `<style/>` as closed: what follows is markup, not their text", async () => {
+    const T2 = `/apps/notes/~s/${T}`;
+    // Read as `<style/>`'s CSS, a comment from `<desc>` would end inside cdn.example's URL and the `"` there start a string.
+    const theirs = `<svg xmlns="http://www.w3.org/2000/svg"><style/><desc>/*</desc><image href='https://cdn.example/*/"/apps/notes/z'/></svg>`;
+    await everySplit(theirs, xml, theirs);
+    const own = '<svg xmlns="http://www.w3.org/2000/svg"><title/><image href="/apps/notes/a.png"/></svg>';
+    await everySplit(own, xml, own.replace("/apps/notes/a.png", `${T2}/a.png`));
+    // An HTML page's `<title/>` is still raw text to its end tag.
+    await everySplit('<title/><a href="/apps/notes/x"></title>', markup, '<title/><a href="/apps/notes/x"></title>');
+  });
+
+  it("leaves an SVG `<style>` or `<script>` alone after a character reference or markup in it: the browser decodes those there", async () => {
+    const T2 = `/apps/notes/~s/${T}`;
+    const theirs = [
+      "<svg><style>.a{background:url(&quot;https://cdn.example/a),url(/apps/notes/z)&quot;)}</style></svg>",
+      '<svg><script>fetch("&#47;/cdn.example/apps/notes/z")</script></svg>',
+    ];
+    for (const page of theirs) {
+      await everySplit(page, markup, page);
+      await everySplit(page, xml, page);
+    }
+    // With neither, and an HTML `<style>` after the `<svg>` as before.
+    const own = '<svg><style>.a{background:url(/apps/notes/z)}</style></svg><style>.b::after{content:"&"}.a{background:url(/apps/notes/z)}</style>';
+    await everySplit(own, markup, own.replaceAll("/apps/notes/z", `${T2}/z`));
+  });
+
   it("tokens only the box's path when another site's URL ends right before it: url(…),url(…), a srcset's candidates, a Link's targets", async () => {
     const T2 = `/apps/notes/~s/${T}`;
     const sheet = ".a{background:url(https://cdn.example/a.png),url(/apps/notes/b.png)}.b{background:url(\"https://cdn.example/a.png\"),url(\"/apps/notes/c.png\")}";

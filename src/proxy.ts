@@ -707,10 +707,7 @@ export async function proxy(request: NextRequest) {
   // loopback included; a fetch with a stale cookie gets that same 401, never
   // the login page. A page the frame navigates to with a stale token is
   // reopened by the desktop, which carries the cookie (appWindowReopen, step 5).
-  // Without a SESSION_SECRET (a dev start: production-server.js always sets
-  // one) auth is off (step 3) and no token could be checked here; the route
-  // signs and checks its own (getSessionSigningSecret).
-  if (process.env.SESSION_SECRET && isAppProxyPath(request.nextUrl.pathname)) {
+  if (isAppProxyPath(request.nextUrl.pathname)) {
     const tokenPath = splitAppTokenPath(request.nextUrl.pathname);
     const subRequest = !isDocumentRequest(request.headers) || isOpaqueFrameRequest(request.headers);
     if (subRequest || tokenPath) {
@@ -765,7 +762,7 @@ export async function proxy(request: NextRequest) {
 
   // 3. If no session secret configured, auth is not active (pre-setup)
   if (!process.env.SESSION_SECRET) {
-    return NextResponse.next();
+    return isAppProxyPath(request.nextUrl.pathname) ? passToAppProxy(request) : NextResponse.next();
   }
 
   // 3a. First-boot bootstrap — production-server.js always provisions

@@ -1355,12 +1355,17 @@ describe("proxy", () => {
         expect(passes(await mw(request(`/apps/notes/~s/${t}/notes/2`, { headers: { accept: PAGE_ACCEPT } })))).toBe(true);
       });
 
-      it("lets a dev start with no SESSION_SECRET through, as every other route (auth is off): the route checks its own token", async () => {
+      it("still refuses the window's requests with no SESSION_SECRET, and keeps Next-Url on what it lets through", async () => {
         const mw = await load();
         delete process.env.SESSION_SECRET;
         for (const pathname of ["/apps/notes/assets/index.js", `/apps/notes/~s/${appToken("notes", { secret: "file-secret" })}/assets/index.js`]) {
-          expect(passes(await mw(request(pathname, { headers: { accept: "*/*", origin: "null" } }))), pathname).toBe(true);
+          const res = await mw(request(pathname, { headers: { accept: "*/*", origin: "null" } }));
+          expect(res.status, pathname).toBe(401);
+          expect(passes(res), pathname).toBe(false);
         }
+        const page = await mw(request("/apps/notes/books/2", { headers: { accept: PAGE_ACCEPT, "next-url": "/books" } }));
+        expect(passes(page)).toBe(true);
+        expect(page.headers.get("x-middleware-request-x-clawbox-next-url")).toBe("/books");
       });
 
       it("refuses another app's token, an expired one, one from before a password change, a forged one and an empty one", async () => {

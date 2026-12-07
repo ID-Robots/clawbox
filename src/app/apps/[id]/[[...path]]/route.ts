@@ -229,16 +229,26 @@ async function proxy(request: NextRequest, params: Promise<{ id: string; path?: 
   const onClientAbort = () => control.abort(new Error("client went away"));
   request.signal?.addEventListener("abort", onClientAbort, { once: true });
   let upstream: Response;
+  const send = () => fetch(url, {
+    method,
+    headers,
+    body: hasBody ? request.body : undefined,
+    // A streamed request body needs this in Node's fetch.
+    ...(hasBody ? { duplex: "half" } : {}),
+    redirect: "manual",
+    signal: control.signal,
+  } as RequestInit);
   try {
-    upstream = await fetch(url, {
-      method,
-      headers,
-      body: hasBody ? request.body : undefined,
-      // A streamed request body needs this in Node's fetch.
-      ...(hasBody ? { duplex: "half" } : {}),
-      redirect: "manual",
-      signal: control.signal,
-    } as RequestInit);
+    upstream = await send();
+    // A byte range of an answer a window gets rewritten (below) would be the
+    // app's own bytes, without the token: the whole answer is asked for
+    // instead, and rewritten. A GET or HEAD only — never a body sent twice.
+    if (upstream.status === 206 && token !== null && !hasBody && isAppRewritableType(upstream.headers.get("content-type")) && !/^\s*attachment\b/i.test(upstream.headers.get("content-disposition") ?? "")) {
+      await upstream.body?.cancel();
+      headers.delete("range");
+      headers.delete("if-range");
+      upstream = await send();
+    }
   } catch (err) {
     clearTimeout(timer);
     const detail = err instanceof Error ? err.message : String(err);
@@ -312,7 +322,7 @@ async function proxy(request: NextRequest, params: Promise<{ id: string; path?: 
   }
   const contentType = upstream.headers.get("content-type");
   const page = /^\s*(text\/html|application\/xhtml\+xml)\s*(;|$)/i.test(contentType ?? "");
-  const kind = page || /^\s*image\/svg\+xml\s*(;|$)/i.test(contentType ?? "") ? "markup" : /^\s*text\/css\s*(;|$)/i.test(contentType ?? "") ? "css" : "code";
+  const kind = /^\s*[^\s;]+\+xml\s*(;|$)/i.test(contentType ?? "") ? "xml" : page ? "markup" : /^\s*text\/css\s*(;|$)/i.test(contentType ?? "") ? "css" : "code";
   const rewritten = (b: ReadableStream<Uint8Array>, t: string) =>
     isFlightType(contentType) ? rewriteFlightStream(b, id, t, boxOrigin)
       : page ? rewriteInlineFlightStream(rewriteAppBaseStream(b, id, t, boxOrigin, kind, root), id, t, boxOrigin)

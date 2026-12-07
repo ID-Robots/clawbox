@@ -68,8 +68,14 @@ import { registerWebappInPreferences } from "@/lib/webapp-registry";
 
 export const APP_PROXY_PREFIX = "/apps/";
 
-/** The sandbox every proxied response is served under — everything but allow-same-origin. */
-export const APP_PROXY_CSP = "sandbox allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-modals allow-downloads allow-pointer-lock allow-orientation-lock";
+/**
+ * The sandbox every proxied response is served under — everything but
+ * allow-same-origin — and no `<base>` on another site: it would resolve the
+ * window's tokened `/apps/<id>/~s/<token>/…` references there. `'self'` is
+ * the document URL's origin (CSP3's self-origin), not the sandbox's opaque
+ * one, so an app's own `<base href="/…">` still applies.
+ */
+export const APP_PROXY_CSP = "sandbox allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-modals allow-downloads allow-pointer-lock allow-orientation-lock; base-uri 'self'";
 
 /**
  * The content types a proxied response may be read cross-origin as — and the
@@ -435,7 +441,7 @@ const IN_SCRIPT = -2;
  * comment, that only looks like them (pushAt); those rows are
  * rewriteInlineFlightStream's.
  */
-function markupScanner() {
+function markupScanner(xml = false) {
   // 0 text, 1 `<`, 2 `</`, 3 a tag's name, 4 before an attribute, 5 its name, 6 after it, 7 before its value,
   // 8 the value, 9 a bogus comment (`<!x`, `<?x`), 10 `<!`, 11 `<!-`, 12 a comment, 13 raw text.
   let state = 0;
@@ -458,14 +464,23 @@ function markupScanner() {
   let push = -1;
   let comment = "";
   let commentLength = 0;
+  // The tag so far ends in `/`: `<x/>` closes itself in XML (an XHTML or SVG document) and in an HTML page's `<svg>` or `<math>`.
+  let slash = false;
+  // How deep an HTML page's `<svg>`/`<math>` are open: a `<style>` or `<script>` in one is no raw text, as in XML.
+  let foreign = 0;
+  // A `<style>` or `<script>` there has had a `&` (a character reference the browser decodes) or a `<` (markup) so far:
+  // where a URL in it starts is not read here — none is the box's.
+  let rawDoubt: boolean | null = null;
   const endOfTag = (pos: number) => {
-    if (endTag || !RAW_TEXT.has(tag)) { state = 0; return; }
+    if (!xml && !slash && (tag === "svg" || tag === "math")) foreign = Math.max(0, foreign + (endTag ? -1 : 1));
+    if (endTag || !RAW_TEXT.has(tag) || (xml && slash)) { state = 0; return; }
     state = 13;
     raw = tag;
     rawStart = pos + 1;
     rawEnd = "";
     push = tag === "script" ? 0 : -1;
     css = tag === "style" ? cssScanner() : null;
+    rawDoubt = xml || foreign > 0 ? false : null;
   };
   const step = (c: string, pos: number): void => {
     for (;;) {
@@ -476,26 +491,27 @@ function markupScanner() {
         case 1:
           if (c === "!") state = 10;
           else if (c === "/") state = 2;
-          else if (/[a-z]/i.test(c)) { state = 3; tag = c.toLowerCase(); endTag = false; }
+          else if (/[a-z]/i.test(c)) { state = 3; tag = c.toLowerCase(); endTag = false; slash = false; }
           else if (c === "?") state = 9;
           else { state = 0; continue; }
           return;
         case 2:
-          if (/[a-z]/i.test(c)) { state = 3; tag = c.toLowerCase(); endTag = true; }
+          if (/[a-z]/i.test(c)) { state = 3; tag = c.toLowerCase(); endTag = true; slash = false; }
           else state = c === ">" ? 0 : 9;
           return;
         case 3:
-          if (HTML_SPACE.test(c) || c === "/") state = 4;
+          if (HTML_SPACE.test(c) || c === "/") { state = 4; slash = c === "/"; }
           else if (c === ">") endOfTag(pos);
           else tag += c.toLowerCase();
           return;
         case 4:
           if (c === ">") endOfTag(pos);
           else if (!HTML_SPACE.test(c) && c !== "/") { state = 5; attr = c.toLowerCase(); }
+          slash = c === "/";
           return;
         case 5:
           if (HTML_SPACE.test(c)) state = 6;
-          else if (c === "/") state = 4;
+          else if (c === "/") { state = 4; slash = true; }
           else if (c === "=") state = 7;
           else if (c === ">") endOfTag(pos);
           else attr += c.toLowerCase();
@@ -553,6 +569,7 @@ function markupScanner() {
         default:
           if (push >= 0 && push < FLIGHT_PUSH.length) push = c === FLIGHT_PUSH[push] ? push + 1 : -1;
           css?.step(c, pos);
+          if (rawDoubt === false && (c === "&" || c === "<")) rawDoubt = true;
           if (raw === "plaintext") return;
           // The element's own end tag: `</name` and white space, `/` or `>`.
           if (rawEnd.length === raw.length + 2) {
@@ -579,7 +596,7 @@ function markupScanner() {
     start(): number {
       // A `style` value with a character reference before: its whole value so far, which parsedLead reads as the browser decodes it.
       if (state === 8) return css ? (styleRef ? valueStart : css.start()) : srcset === -1 ? valueStart : srcset === 1 ? srcStart : -1;
-      if (state !== 13) return -1;
+      if (state !== 13 || rawDoubt) return -1;
       if (raw === "script") return push === FLIGHT_PUSH.length ? -1 : IN_SCRIPT;
       return css ? css.start() : -1;
     },
@@ -587,7 +604,7 @@ function markupScanner() {
     pushAt: (at: number) => state === 13 && raw === "script" && rawStart === at,
     /** The index in `text`, from `i`, of the next character that can change anything: text, raw text and a plain quoted value are skipped to their next `<` or quote. */
     skip(text: string, i: number): number {
-      const plainRaw = state === 13 && raw !== "plaintext" && !css && rawEnd === "" && (push === -1 || push === FLIGHT_PUSH.length);
+      const plainRaw = state === 13 && raw !== "plaintext" && !css && rawEnd === "" && rawDoubt !== false && (push === -1 || push === FLIGHT_PUSH.length);
       const stop = state === 0 || plainRaw ? "<" : state === 8 && quote && !css && srcset === -1 ? quote : "";
       if (!stop) return i;
       const at = text.indexOf(stop, i);
@@ -710,15 +727,16 @@ const latin1Bytes = (text: string) => new Uint8Array(Buffer.from(text, "latin1")
  * first reference that cannot be decided yet is held back for the next
  * chunk — never more than one reference and its look-ahead — and the text
  * already passed on is kept, as it came, for the look back. `kind`: how the
- * body is read for where a URL starts — `markup` (HTML, SVG: markupScanner),
- * `css` (cssScanner) or `code` (read back, codeLead). `root`: see rewriteRefs.
+ * body is read for where a URL starts — `markup` (HTML: markupScanner), `xml`
+ * (XHTML, SVG: markupScanner as XML), `css` (cssScanner) or `code` (read
+ * back, codeLead). `root`: see rewriteRefs.
  */
-export function rewriteAppBaseStream(body: ReadableStream<Uint8Array>, appId: string, token: string, origin = "", kind: "markup" | "css" | "code" = "code", root = false): ReadableStream<Uint8Array> {
+export function rewriteAppBaseStream(body: ReadableStream<Uint8Array>, appId: string, token: string, origin = "", kind: "markup" | "xml" | "css" | "code" = "code", root = false): ReadableStream<Uint8Array> {
   let seen = "";
   let carry = "";
   // The absolute offset of `seen`'s first character.
   let base = 0;
-  const scan = kind === "code" ? null : reader(kind === "css" ? cssScanner() : markupScanner());
+  const scan = kind === "code" ? null : reader(kind === "css" ? cssScanner() : markupScanner(kind === "xml"));
   const step = (chunk: string, final: boolean): string => {
     const text = seen + carry + chunk;
     const leadAt = (at: number): string | null => {
