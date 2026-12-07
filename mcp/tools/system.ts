@@ -249,7 +249,9 @@ const BACKUP_RULES: ErrorRule[] = [
     match: /"code"\s*:\s*"usage_unverified"/,
     code: "ENDPOINT_DOWN",
     message:
-      "The backup was not uploaded: the device could not check how much cloud storage is in use. Nothing was changed.",
+      "The backup was not uploaded: the device could not check how much cloud storage is in use. Older snapshots "
+      + "beyond the keep-last setting may have been removed to make room first, but never a locked one or the "
+      + "newest ones it keeps.",
     next: "Do not start another one now. Tell the user to check the internet connection and try again later.",
   },
   {
@@ -435,9 +437,10 @@ function backupNotes(body: BackupStatusBody, protection: Protection | null): str
   if (body.lastHeartbeatStatus === "error" && body.lastRefusal?.kind === "usage_unverified") {
     notes.push(
       "lastRefusal: the last backup was NOT uploaded because the device could not check how much cloud storage "
-      + "is in use, so it uploaded nothing rather than guess (usedBytes is 0 because it is unknown). Nothing "
-      + "was removed; earlier backups are untouched. Tell the user to check the internet connection; the next "
-      + "scheduled run tries again.",
+      + "is in use, so it uploaded nothing rather than guess (usedBytes is 0 because it is unknown). Before "
+      + "that, the device may have removed unlocked snapshots beyond the keep-last setting to make room, but "
+      + "never a locked one or the newest ones it keeps. Tell the user to check the internet connection; the "
+      + "next scheduled run tries again.",
     );
   }
   // What the last archive left out, and what it still carried. Nothing is

@@ -218,7 +218,9 @@ describe("a backup the daemon refused before uploading says why, with sizes a pe
     expect(res.status).toBe(507);
     expect(body.code).toBe("quota_full");
     expect(body.error).toMatch(/needs 1\.2 GB, but only 307 MB of the 5\.0 GB/);
-    expect(body.error).toMatch(/nothing was uploaded and earlier backups are untouched/);
+    expect(body.error).toMatch(/nothing was uploaded; older snapshots beyond the keep-last setting may have been removed/);
+    expect(body.error).toMatch(/never locked ones or the newest ones that setting keeps/);
+    expect(body.error).not.toMatch(/untouched/);
     expect(body.error).toMatch(/Delete snapshots you no longer need or upgrade the plan/);
     // Readable units only — the byte counts are data, never the sentence.
     expect(body.error).not.toMatch(/\d{7,}/);
@@ -302,7 +304,8 @@ describe("a backup the daemon refused before uploading says why, with sizes a pe
     expect(res.status).toBe(503);
     expect(body.code).toBe("usage_unverified");
     expect(body.error).toMatch(/could not check how much cloud storage is in use/);
-    expect(body.error).toMatch(/earlier backups are untouched/);
+    expect(body.error).toMatch(/older snapshots beyond the keep-last setting may have been removed/);
+    expect(body.error).not.toMatch(/untouched/);
     expect(body.error).not.toMatch(/portal/i);
     expect(body.refusal).toMatchObject({ kind: "usage_unverified", neededBytes: 3 * GB });
   });

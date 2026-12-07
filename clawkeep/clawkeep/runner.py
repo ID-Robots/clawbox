@@ -634,6 +634,14 @@ def apply_retention(creds: api.Credentials, keep_last: int) -> list[str]:
         # never delete a locked object even if the partition logic regressed.
         if snap.locked:
             continue
+        # `clawkeep lock` is not serialised with this run: the owner may have
+        # locked it since the listing. The lock as the manifest holds it NOW
+        # decides — this narrows that window, it does not close it.
+        current = s3.read_manifest(creds).get("snapshots")
+        entry = current.get(snap.name) if isinstance(current, dict) else None
+        if isinstance(entry, dict) and bool(entry.get("locked", False)):
+            log.info("retention: kept %s, locked since it was listed", snap.name)
+            continue
         s3.delete_snapshot(creds, snap.name)
         log.info("retention: deleted old snapshot %s", snap.name)
         deleted.append(snap.name)

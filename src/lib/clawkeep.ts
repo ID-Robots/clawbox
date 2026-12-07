@@ -1496,7 +1496,8 @@ export function backupExitError(
         // daemon declined to upload against a usage it could not count.
         return new ClawKeepError(
           "ClawKeep could not check how much cloud storage is in use, so the backup was not uploaded"
-            + " — earlier backups are untouched. Check the internet connection and try again",
+            + " — older snapshots beyond the keep-last setting may have been removed to make room, but never"
+            + " locked ones or the newest ones that setting keeps. Check the internet connection and try again",
           503,
           "usage_unverified",
         );
@@ -1610,7 +1611,11 @@ function quotaRefusalSentence(refusal: BackupRefusal): string {
     refusal.neededBytes,
     Math.max(0, refusal.quotaBytes - refusal.usedBytes),
   );
-  return `This backup needs ${needed}, but only ${free} of the ${quota} of ClawKeep storage is free — ${untouched}.`
+  // Unlike the case above, the daemon may have pruned to make room before it
+  // refused: snapshots beyond keep-last, never a locked one (runner._make_room).
+  return `This backup needs ${needed}, but only ${free} of the ${quota} of ClawKeep storage is free — nothing was`
+    + " uploaded; older snapshots beyond the keep-last setting may have been removed to make room, but never"
+    + " locked ones or the newest ones that setting keeps."
     + " Delete snapshots you no longer need or upgrade the plan, then back up again";
 }
 

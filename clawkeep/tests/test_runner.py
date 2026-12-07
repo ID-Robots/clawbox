@@ -658,6 +658,30 @@ def test_apply_retention_boundary_keeps_all_when_at_limit() -> None:
     assert deleted == []
 
 
+def test_apply_retention_keeps_a_snapshot_locked_after_the_listing() -> None:
+    """The owner locks s2 between the listing (which saw it unlocked) and its
+    delete: the lock in the manifest at delete time wins, and its entry stays."""
+    snaps = [_snap("s3", ms=3), _snap("s2", ms=2), _snap("s1", ms=1)]
+    deleted: list[str] = []
+    written: list[dict] = []
+    with (
+        patch("clawkeep.runner.s3.list_snapshots", return_value=snaps),
+        patch(
+            "clawkeep.runner.s3.delete_snapshot",
+            side_effect=lambda creds, name: deleted.append(name),
+        ),
+        patch(
+            "clawkeep.runner.s3.read_manifest",
+            side_effect=lambda creds: {"version": 1, "snapshots": {"s2": {"label": "moved", "locked": True}}},
+        ),
+        patch("clawkeep.runner.s3.write_manifest", side_effect=lambda creds, m: written.append(m)),
+    ):
+        result = runner.apply_retention(CREDS, keep_last=1)
+    assert deleted == ["s1"]
+    assert result == ["s1"]
+    assert written == []  # nothing to drop: s2's lock entry stays as the owner wrote it
+
+
 def test_apply_retention_disabled_when_keep_last_zero() -> None:
     with (
         patch("clawkeep.runner.s3.list_snapshots") as ls,
