@@ -427,8 +427,9 @@ function backupNotes(body: BackupStatusBody, protection: Protection | null): str
       "lastRefusal: the last backup was NOT uploaded because it does not fit in the account. neededBytes is the "
       + "encrypted backup, quotaBytes the plan and usedBytes what the account held, all in bytes — say them in "
       + "GB or MB. If neededBytes is larger than quotaBytes only a larger plan helps; otherwise the user can "
-      + "delete snapshots they no longer need or upgrade. Nothing was uploaded or removed; earlier backups are "
-      + "untouched. Starting another backup will be refused the same way.",
+      + "delete snapshots they no longer need or upgrade. Nothing was uploaded; before refusing, the device "
+      + "may have removed unlocked snapshots beyond the keep-last setting, as retention would, but never a locked "
+      + "one or the newest ones it keeps. Starting another backup will be refused the same way.",
     );
   }
   if (body.lastHeartbeatStatus === "error" && body.lastRefusal?.kind === "usage_unverified") {

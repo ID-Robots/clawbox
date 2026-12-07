@@ -343,10 +343,16 @@ def _note_refusal(st: state.State, kind: str, *, needed: int, used: int, quota: 
     st.last_refusal_quota_bytes = max(0, int(quota))
 
 
-def _quota_refusal_message(needed: int, used: int, quota: int) -> str:
+def _quota_refusal_message(needed: int, used: int, quota: int, *, removed: int = 0) -> str:
     """The sentence for a backup that does not fit, in the three shapes the
-    remedy differs for. Sizes in readable units: the portal shows this text."""
+    remedy differs for. Sizes in readable units: the portal shows this text.
+    `removed` is how many old snapshots were pruned to make room first."""
     kept = "Nothing was uploaded or removed"
+    if removed:
+        kept = (
+            f"Nothing was uploaded; {removed} old snapshot{'s' if removed != 1 else ''} "
+            "beyond the keep-last setting removed to make room"
+        )
     if quota <= 0:
         return (
             f"quota full: the account has no cloud storage to back up into, so this "
@@ -365,8 +371,39 @@ def _quota_refusal_message(needed: int, used: int, quota: int) -> str:
         f"quota full: this backup needs {backup} encrypted, but only "
         f"{free} of {_human_bytes(quota)} is free "
         f"({_human_bytes(used)} used). Increase storage or review and remove unneeded "
-        f"snapshots, then retry. {kept}; retention runs only after a successful backup."
+        f"snapshots, then retry. {kept}; locked snapshots and the ones the keep-last "
+        "setting keeps are never removed to make room."
     )
+
+
+def _make_room(
+    st: state.State, creds: api.Credentials, usage: s3.CloudStats,
+) -> tuple[s3.CloudStats | None, int]:
+    """Prune what retention would prune after this upload anyway — unlocked
+    snapshots beyond the owner's keep-last — and count the prefix again, for a
+    backup that does not fit. Without it a full account never recovered: the
+    quota refused the upload, and retention ran only after a successful one.
+
+    Locked snapshots and the newest keep-last are never touched, so the last
+    good backup stays; keep-last off (<= 0) prunes nothing. Returns the fresh
+    usage (None when it could not be counted) and how many snapshots went (-1:
+    a prune failed part-way and the count could not be made either)."""
+    keep_last = _retention_keep_last()
+    if keep_last <= 0:
+        return usage, 0
+    try:
+        removed = len(apply_retention(creds, keep_last))
+    except s3.S3Error as e:
+        log.warning("could not prune old snapshots to make room (continuing): %s", e)
+        removed = -1  # some may have gone before the failure
+    if removed == 0:
+        return usage, 0
+    fresh = _admission_usage(st, creds)
+    if removed < 0 and fresh is not None:
+        removed = max(0, usage.snapshot_count - fresh.snapshot_count)
+    if removed > 0:
+        log.info("pruned %d old snapshot(s) beyond keep-last %d to make room", removed, keep_last)
+    return fresh, removed
 
 
 #: When one failure incident — from the first failed run to the next one that
@@ -867,7 +904,10 @@ def _run_once_locked(cfg: Config, token: str, *, label: str | None = None) -> in
         # Admission uses the actual ciphertext size and a fresh remote listing,
         # not the portal's possibly stale heartbeat counter. Never assume that
         # post-upload retention will free space: doing so would exceed quota
-        # temporarily, and pruning first could destroy the last good backup.
+        # temporarily. A backup that does not fit (but would fit the plan)
+        # first prunes what that retention would — never a locked snapshot,
+        # never below keep-last, so the last good backup stays — and is
+        # admitted against a fresh listing (`_make_room`).
         # This is not a cross-device reservation; simultaneous writers still
         # require an atomic server-side admission protocol.
         #
@@ -878,12 +918,20 @@ def _run_once_locked(cfg: Config, token: str, *, label: str | None = None) -> in
         # recorded from this branch was undone within the hour while the
         # backup still did not fit.
         admission = _admission_usage(st, creds)
+        removed = 0
+        if (admission is not None
+                and admission.cloud_bytes + encrypted_size > creds.quotaBytes
+                and encrypted_size <= creds.quotaBytes):
+            admission, removed = _make_room(st, creds, admission)
         if admission is None:
+            gone = (" or removed" if removed == 0 else
+                    f"; {removed} old snapshot(s) were pruned first" if removed > 0 else
+                    "; old snapshots beyond keep-last may have been pruned first")
             message = (
                 "quota check unavailable: could not verify cloud usage within "
                 f"{ADMISSION_LIST_ATTEMPTS} attempts and {ADMISSION_LIST_DEADLINE:.0f}s, so "
                 f"this backup ({_human_bytes(encrypted_size)} encrypted) was not uploaded. "
-                "Nothing was uploaded or removed. Check connectivity and retry."
+                f"Nothing was uploaded{gone}. Check connectivity and retry."
             )
             log.error(message)
             ok = _report_error(cfg.server, token, st, error=message)
@@ -896,7 +944,7 @@ def _run_once_locked(cfg: Config, token: str, *, label: str | None = None) -> in
             return EXIT_NETWORK
         if admission.cloud_bytes + encrypted_size > creds.quotaBytes:
             message = _quota_refusal_message(
-                encrypted_size, admission.cloud_bytes, creds.quotaBytes,
+                encrypted_size, admission.cloud_bytes, creds.quotaBytes, removed=removed,
             )
             log.error(
                 "%s (needs %d bytes; %d of %d bytes used)",

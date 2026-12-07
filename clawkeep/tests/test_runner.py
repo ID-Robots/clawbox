@@ -1145,8 +1145,9 @@ def test_encrypted_size_admission_preserves_snapshots(
             CloudStats(0, 0), CloudStats(used, 2), CloudStats(used + size, 3),
         ]),
         patch("clawkeep.runner.s3.upload", side_effect=upload) as put,
+        # Nothing is beyond keep-last here: a prune to make room removes nothing.
         patch("clawkeep.runner.apply_retention",
-              side_effect=lambda *a: events.append("retention")) as retention,
+              side_effect=lambda *a: events.append("retention") or []),
         patch("clawkeep.runner.s3.delete_snapshot") as delete,
         patch("clawkeep.runner.s3.write_manifest") as manifest,
     ):
@@ -1170,7 +1171,8 @@ def test_encrypted_size_admission_preserves_snapshots(
     else:
         assert result == runner.EXIT_QUOTA_FULL
         put.assert_not_called()
-        retention.assert_not_called()
+        # Pruning is tried first only where it could make room at all.
+        assert events == (["retention"] if size <= quota else [])
         manifest.assert_not_called()
         assert existing == before
         assert final.last_backup_at_ms == 0
