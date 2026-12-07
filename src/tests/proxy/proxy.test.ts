@@ -1355,6 +1355,14 @@ describe("proxy", () => {
         expect(passes(await mw(request(`/apps/notes/~s/${t}/notes/2`, { headers: { accept: PAGE_ACCEPT } })))).toBe(true);
       });
 
+      it("lets a dev start with no SESSION_SECRET through, as every other route (auth is off): the route checks its own token", async () => {
+        const mw = await load();
+        delete process.env.SESSION_SECRET;
+        for (const pathname of ["/apps/notes/assets/index.js", `/apps/notes/~s/${appToken("notes", { secret: "file-secret" })}/assets/index.js`]) {
+          expect(passes(await mw(request(pathname, { headers: { accept: "*/*", origin: "null" } }))), pathname).toBe(true);
+        }
+      });
+
       it("refuses another app's token, an expired one, one from before a password change, a forged one and an empty one", async () => {
         const mw = await load();
         const now = Math.floor(Date.now() / 1000);

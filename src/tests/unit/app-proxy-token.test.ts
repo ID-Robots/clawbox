@@ -6,7 +6,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { APP_TOKEN_TTL_S, mintAppToken, splitAppTokenPath, verifyAppToken } from "../../../scripts/app-proxy-token.js";
-import { isAppRewritableType, isFlightType, rewriteAppBase, rewriteAppBaseStream, rewriteFlightStream, rewriteInlineFlightStream } from "@/lib/app-proxy";
+import { isAppRewritableType, isFlightType, rewriteAppBase, rewriteAppBaseStream, rewriteAppHeader, rewriteFlightStream, rewriteInlineFlightStream } from "@/lib/app-proxy";
 
 const SECRET = "unit-secret";
 const NOW = 1_800_000_000_000;
@@ -186,6 +186,82 @@ describe("the window's rewrite", () => {
     expect(rewriteAppBase('<img src="//box.local/apps/notes/a.png">', "notes", T, "https://box.local")).toBe(`<img src="//box.local/apps/notes/~s/${T}/a.png">`);
   });
 
+  const markup = (body: ReadableStream<Uint8Array>, appId: string, token: string, origin?: string) => rewriteAppBaseStream(body, appId, token, origin, "markup");
+  const css = (body: ReadableStream<Uint8Array>, appId: string, token: string, origin?: string) => rewriteAppBaseStream(body, appId, token, origin, "css");
+  /** The body whole, and split in two at every character. */
+  async function everySplit(text: string, rewrite: typeof markup, expected: string, host = "http://box.local") {
+    expect(await streamed([text], "notes", T, host, rewrite), `${text} whole`).toBe(expected);
+    for (let i = 1; i < text.length; i++) expect(await streamed([text.slice(0, i), text.slice(i)], "notes", T, host, rewrite), `${text} @${i}`).toBe(expected);
+  }
+
+  it("parses a page, a stylesheet and a header for where a URL starts: a quote or `>` inside another site's URL starts none", async () => {
+    const tok = (s: string) => s.replace(/\/apps\/notes(?=[/"'\s>)])/g, `/apps/notes/~s/${T}`);
+    // A: a `>`, B: a quote, each inside another site's URL right before the box's path.
+    const pages = [
+      "<a href=\"https://cdn.example/>/apps/notes/x\">",
+      "<img src='https://cdn.example/\"/apps/notes/x.png'>",
+      "<img src=\"https://cdn.example/'/apps/notes/x.png\">",
+      "<img src=https://cdn.example/\"/apps/notes/x.png>",
+      // A character reference this does not decode, a tab the URL drops: in doubt, not the box's.
+      "<img src=\"&#47;&#47;cdn.example/apps/notes/a.png\"><img src=\"ht\ttps:cdn.example/apps/notes/b.png\">",
+    ];
+    for (const page of pages) await everySplit(page, markup, page);
+    for (const sheet of [".a{background:url('https://cdn.example/\"/apps/notes/x.png')}", ".a{background:url(https://cdn.example/>/apps/notes/x.png)}", ".a{background:url(\\2f\\2f cdn.example/apps/notes/x.png)}"]) {
+      await everySplit(sheet, css, sheet);
+    }
+    for (const [name, value] of [["Location", "https://cdn.example/>/apps/notes/x"], ["Location", "https://cdn.example/\"/apps/notes/x"], ["Link", "<https://cdn.example/>/apps/notes/x>; rel=preload"], ["Link", "<https://cdn.example/a.css>; title=\"</apps/notes/b>\""]]) {
+      expect(rewriteAppHeader(name, value, "notes", T, "http://box.local"), value).toBe(value);
+    }
+    // The box's own, wherever the attribute's quote is.
+    const own = "<a href='/apps/notes/x' title=\"a>b\"><img src=/apps/notes/y.png><div style=\"background-image:url(&quot;/apps/notes/z.png&quot;)\"></div>";
+    await everySplit(own, markup, tok(own));
+    expect(rewriteAppHeader("Location", "/apps/notes/login", "notes", T)).toBe(`/apps/notes/~s/${T}/login`);
+    expect(rewriteAppHeader("location", "http://box.local/apps/notes/login", "notes", T, "http://box.local")).toBe(`http://box.local/apps/notes/~s/${T}/login`);
+  });
+
+  it("tokens only the box's path when another site's URL ends right before it: url(…),url(…), a srcset's candidates, a Link's targets", async () => {
+    const T2 = `/apps/notes/~s/${T}`;
+    const sheet = ".a{background:url(https://cdn.example/a.png),url(/apps/notes/b.png)}.b{background:url(\"https://cdn.example/a.png\"),url(\"/apps/notes/c.png\")}";
+    await everySplit(sheet, css, sheet.replace("/apps/notes/b", `${T2}/b`).replace("/apps/notes/c", `${T2}/c`));
+    const page = [
+      '<img srcset="https://cdn.example/a.png 1x,/apps/notes/b.png 2x">',
+      '<img srcset="https://cdn.example/a.png 1x, /apps/notes/c.png 2x">',
+      // One URL that holds a comma: another site's.
+      '<img srcset="https://cdn.example/a.png,/apps/notes/d.png 2x">',
+      '<div style="background:url(https://cdn.example/a.png),url(/apps/notes/e.png)"></div>',
+      "<style>.f{background:url(https://cdn.example/a.png),url(/apps/notes/f.png)}</style>",
+      // Text is not a URL, and neither is a comment.
+      "<p>/apps/notes/g</p><!-- <img src=\"/apps/notes/h.png\"> -->",
+    ].join("");
+    const expected = page.replace(/\/apps\/notes\/(?=[bcef]\.png)/g, `${T2}/`);
+    await everySplit(page, markup, expected);
+    expect(rewriteAppHeader("Link", "<https://cdn.example/a.css>,</apps/notes/b.css>; rel=preload, </apps/notes/c.css>; rel=\"preload, x\"", "notes", T))
+      .toBe(`<https://cdn.example/a.css>,<${T2}/b.css>; rel=preload, <${T2}/c.css>; rel="preload, x"`);
+  });
+
+  it("finds a stylesheet's url(…) however long the text before it, quote or no quote", async () => {
+    const T2 = `/apps/notes/~s/${T}`;
+    for (const before of [`/*${"x".repeat(3000)}*/`, ".a{b:c}".repeat(500)]) {
+      const sheet = `${before}.hero{background:url(/apps/notes/bg.png)}`;
+      const expected = sheet.replace("/apps/notes/", `${T2}/`);
+      expect(await streamed([sheet], "notes", T, "http://box.local", css)).toBe(expected);
+      for (const i of [1, 2047, 2048, 2049, sheet.length - 30, sheet.length - 1]) expect(await streamed([sheet.slice(0, i), sheet.slice(i)], "notes", T, "http://box.local", css), `@${i}`).toBe(expected);
+      const page = `<style>${sheet}</style>`;
+      expect(await streamed([page.slice(0, 1500), page.slice(1500)], "notes", T, "http://box.local", markup)).toBe(`<style>${expected}</style>`);
+    }
+  });
+
+  it("resolves a `../<id>/…` that climbs out of the token from the app's root folder against the app's own base", async () => {
+    const T2 = `/apps/notes/~s/${T}`;
+    const atRoot = (body: ReadableStream<Uint8Array>, appId: string, token: string, origin?: string) => rewriteAppBaseStream(body, appId, token, origin, "markup", true);
+    const page = '<a href="../notes/api/items">a</a><script>fetch("../notes/api/items?x=1")</script><a href="x/../notes/y">b</a><a href="../notes2/z">c</a>';
+    await everySplit(page, atRoot, page.replace('"../notes/api/items"', `"${T2}/api/items"`).replace('"../notes/api/items?x=1"', `"${T2}/api/items?x=1"`));
+    // From a deeper folder it stays under the token by itself.
+    await everySplit(page, markup, page);
+    expect(rewriteAppHeader("Location", "../notes/login", "notes", T, "", true)).toBe(`${T2}/login`);
+    expect(rewriteAppHeader("Location", "../notes/login", "notes", T)).toBe("../notes/login");
+  });
+
   it("rewrites the RSC rows a Next.js page inlines row by row: a long string's declared length is its new one", async () => {
     const long = `${"x".repeat(1100)}<a href="/apps/notes/b">é</a>`;
     const rows = (s: string) => `1:T${Buffer.byteLength(s).toString(16)},${s}2:I["/apps/notes/_next/static/chunks/a.js"]\n`;
@@ -196,7 +272,7 @@ describe("the window's rewrite", () => {
     const page = `<link rel="stylesheet" href="/apps/notes/a.css">${push(payload.slice(0, 600))}<img src="/apps/notes/c.png">${push(payload.slice(600))}`;
     const expectedRows = rows(long.replace("/apps/notes/b", `/apps/notes/~s/${T}/b`)).replace("/apps/notes/_next", `/apps/notes/~s/${T}/_next`);
     const html = (body: ReadableStream<Uint8Array>, appId: string, token: string, origin?: string) =>
-      rewriteInlineFlightStream(rewriteAppBaseStream(body, appId, token, origin, true), appId, token, origin);
+      rewriteInlineFlightStream(rewriteAppBaseStream(body, appId, token, origin, "markup"), appId, token, origin);
     for (let i = 0; i <= page.length; i += 37) {
       const out = await streamed([page.slice(0, i), page.slice(i)], "notes", T, "http://box.local", html);
       const decoded = [...out.matchAll(/self\.__next_f\.push\((.*?)\)<\/script>/g)].map((m) => JSON.parse(m[1]) as [number, string]);
@@ -208,7 +284,7 @@ describe("the window's rewrite", () => {
   });
 
   const pageRewrite = (body: ReadableStream<Uint8Array>, appId: string, token: string, origin?: string) =>
-    rewriteInlineFlightStream(rewriteAppBaseStream(body, appId, token, origin, true), appId, token, origin);
+    rewriteInlineFlightStream(rewriteAppBaseStream(body, appId, token, origin, "markup"), appId, token, origin);
 
   it("passes a push it cannot decode on as it came, and rewrites the rest of the page", async () => {
     const bad = `<script>self.__next_f.push([1,"a\\xb /apps/notes/x"])</script>`;
@@ -221,10 +297,15 @@ describe("the window's rewrite", () => {
 
   it("takes only a push that is a <script>'s content for RSC rows: a page showing one keeps its markup in place", async () => {
     const cases = [
-      // Page text that shows a push.
+      // Page text that shows a push (text, which is no URL either).
       [
         `<pre>self.__next_f.push([1,"unterminated /apps/notes/x</pre><img src="/apps/notes/c.png"><script>self.__next_f.push([1,""])</script>`,
-        `<pre>self.__next_f.push([1,"unterminated /apps/notes/~s/${T}/x</pre><img src="/apps/notes/~s/${T}/c.png"><script>self.__next_f.push([1,""])</script>`,
+        `<pre>self.__next_f.push([1,"unterminated /apps/notes/x</pre><img src="/apps/notes/~s/${T}/c.png"><script>self.__next_f.push([1,""])</script>`,
+      ],
+      // A comment that shows one, string unterminated: the real push after it is still a row.
+      [
+        `<!--<script>self.__next_f.push([1,"--><script>self.__next_f.push([1,"0:[\\"/apps/notes/a.js\\"]\\n"])</script>`,
+        `<!--<script>self.__next_f.push([1,"--><script>self.__next_f.push([1,"0:[\\"/apps/notes/~s/${T}/a.js\\"]\\n"])</script>`,
       ],
       // A string the browser's </script> ends: what follows it is markup.
       [
