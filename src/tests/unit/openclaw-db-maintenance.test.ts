@@ -516,6 +516,24 @@ describe.skipIf(!hasPython3)("openclaw-db-maintenance.py prestart — the migrat
     expect(r.out).toMatch(/migration rollback copies kept: the gateway's start-loop recovery has not settled/);
   });
 
+  it("keeps every copy while a start-loop recovery older than a week has not settled", () => {
+    makeDb(agentDb("main"), { userVersion: AGENT_SCHEMA, rows: 100, deleted: 1 });
+    const bak = backup(agentDb("main"));
+    const now = Date.now() / 1000;
+    // A start after the copy, then a recovery, and no start since: eight days on,
+    // that earlier start still proves nothing about the recovered state.
+    writeFileSync(path.join(dataDir, "openclaw-start-guard.json"), JSON.stringify({
+      version: 1,
+      provenAt: now + 1,
+      episode: { stage: "restored", actedFrom: now + 2, actedTo: now + 3 },
+    }));
+
+    const r = prestart([], {}, 8);
+
+    expect(existsSync(bak)).toBe(true);
+    expect(r.out).toMatch(/migration rollback copies kept: the gateway's start-loop recovery has not settled/);
+  });
+
   it("keeps every copy while any database is still behind the declared schema", () => {
     makeDb(agentDb("main"), { userVersion: AGENT_SCHEMA, rows: 100, deleted: 1 });
     makeDb(agentDb("ops"), { userVersion: 21 });

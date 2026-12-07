@@ -1435,12 +1435,13 @@ def started_since(guard, moment):
 
 
 def recovery_unsettled(guard, now):
-    """A start-loop recovery that the gateway has not yet started after."""
+    """A start-loop recovery that the gateway has not yet started after. It
+    holds however old it is: only a start after the last recovery step settles
+    it, so an earlier start never proves a copy can go."""
     episode = guard.get("episode")
     if not isinstance(episode, dict) or episode.get("settledAt"):
         return False
-    acted = episode.get("actedTo")
-    return isinstance(acted, (int, float)) and now - acted < COPY_PROOF_MAX_AGE_S
+    return isinstance(episode.get("actedTo"), (int, float))
 
 
 def _parse_time(value):
