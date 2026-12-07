@@ -103,11 +103,17 @@ describe("Settings → Network", () => {
     onMascotToggle: vi.fn(), onWallpaperUpload: vi.fn(), onCustomWallpaperDelete: vi.fn(),
   };
 
+  // The hotspot as the box reports it: its name and password fields show only
+  // while it is on, "Stop it now" only while it is off but still broadcasting.
+  let hotspot = { enabled: false, active: false };
+
   beforeEach(() => {
+    hotspot = { enabled: false, active: false };
     stubFetch((url) => {
-      if (url === "/setup-api/system/hotspot") return { ssid: "ClawBox-Setup", hasPassword: true, blockedBy: null, enabled: false, active: false };
+      if (url === "/setup-api/system/hotspot") return { ssid: "ClawBox-Setup", hasPassword: true, blockedBy: null, ...hotspot };
       if (url === "/setup-api/wifi/ethernet") return { connected: true, iface: "eth0" };
       if (url === "/setup-api/wifi/status") return { connected: false, ssid: null };
+      if (url === "/setup-api/wifi/saved") return { profiles: [{ name: "HomeNet", device: null }] };
       if (url.startsWith("/setup-api/wifi/scan")) return [];
       if (url === "/setup-api/setup/status") return { setup_complete: true };
       return {};
@@ -149,6 +155,152 @@ describe("Settings → Network", () => {
     await waitFor(() => expect(postedTo("/setup-api/wifi/scan")).toHaveLength(1));
     expect(screen.queryByTestId("real-clawbox-only-dialog")).toBeNull();
   });
+
+  /** The manual join form, reached through the scan's "Other network". */
+  async function fillJoinForm() {
+    fireEvent.click(await screen.findByRole("button", { name: /settings\.otherNetwork/ }));
+    fireEvent.change(screen.getByPlaceholderText("settings.enterNetworkName"), { target: { value: "Cafe" } });
+    const password = screen.getByPlaceholderText("settings.enterPassword");
+    fireEvent.change(password, { target: { value: "cafe-pass-1" } });
+    return password;
+  }
+
+  // The join form only opens from a scan's answer, and a settled trial box
+  // never scans: the one way to it is a scan pressed before /users/me answered.
+  it("on a trial box, Connect (button or Enter) opens the pop-up and sends no join", async () => {
+    trial = true;
+    let answerMe!: () => void;
+    const meHeld = new Promise<void>((resolve) => { answerMe = resolve; });
+    const fetchMock = vi.mocked(fetch);
+    const base = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation(async (input, init) => {
+      if (input.toString().startsWith("/setup-api/users/me")) await meHeld;
+      return base(input, init);
+    });
+    await openNetwork();
+    fireEvent.click(screen.getByRole("button", { name: /settings\.availableNetworks/ }));
+    const password = await fillJoinForm();
+    answerMe();
+    await wait(50);
+
+    fireEvent.click(screen.getByRole("button", { name: /settings\.connect$/ }));
+    expect((await dialog()).dataset.feature).toBe("network");
+    fireEvent.click(screen.getByTestId("real-clawbox-only-close"));
+    await waitFor(() => expect(screen.queryByTestId("real-clawbox-only-dialog")).toBeNull());
+    fireEvent.keyDown(password, { key: "Enter" });
+    expect((await dialog()).dataset.feature).toBe("network");
+    await wait(50);
+    expect(postedTo("/setup-api/wifi/connect")).toEqual([]);
+  });
+
+  it("on any other box, Connect sends the join as before", async () => {
+    await openNetwork();
+    fireEvent.click(screen.getByRole("button", { name: /settings\.availableNetworks/ }));
+    await fillJoinForm();
+    fireEvent.click(screen.getByRole("button", { name: /settings\.connect$/ }));
+    await waitFor(() => expect(postedTo("/setup-api/wifi/connect")).toEqual([{ url: "/setup-api/wifi/connect", body: { ssid: "Cafe", password: "cafe-pass-1" } }]));
+    expect(screen.queryByTestId("real-clawbox-only-dialog")).toBeNull();
+  });
+
+  /** A saved network's new password, typed and saved. */
+  async function saveNewPassword() {
+    fireEvent.click(await screen.findByRole("button", { name: "settings.editPasswordFor" }));
+    fireEvent.change(screen.getByPlaceholderText("settings.security.newPassword"), { target: { value: "new-secret-1" } });
+    fireEvent.click(screen.getByRole("button", { name: "save" }));
+  }
+
+  it("on a trial box, a saved network's new password and Forget open the pop-up and send nothing", async () => {
+    trial = true;
+    const confirm = vi.fn(() => true);
+    vi.stubGlobal("confirm", confirm);
+    await openNetwork();
+    await saveNewPassword();
+    expect((await dialog()).dataset.feature).toBe("network");
+    fireEvent.click(screen.getByTestId("real-clawbox-only-close"));
+    await waitFor(() => expect(screen.queryByTestId("real-clawbox-only-dialog")).toBeNull());
+
+    fireEvent.click(screen.getByRole("button", { name: "settings.forgetNetworkFor" }));
+    expect((await dialog()).dataset.feature).toBe("network");
+    await wait(50);
+    // Gated before its "are you sure": nothing to confirm for a function that is not here.
+    expect(confirm).not.toHaveBeenCalled();
+    expect(postedTo("/setup-api/wifi/update")).toEqual([]);
+  });
+
+  it("on any other box, a saved network's new password and Forget act as before", async () => {
+    vi.stubGlobal("confirm", vi.fn(() => true));
+    await openNetwork();
+    await saveNewPassword();
+    await waitFor(() => expect(postedTo("/setup-api/wifi/update")).toEqual([{ url: "/setup-api/wifi/update", body: { ssid: "HomeNet", password: "new-secret-1", action: "update" } }]));
+    await waitFor(() => expect(screen.getByRole("button", { name: "settings.forgetNetworkFor" })).not.toBeDisabled());
+    fireEvent.click(screen.getByRole("button", { name: "settings.forgetNetworkFor" }));
+    await waitFor(() => expect(postedTo("/setup-api/wifi/update")).toContainEqual({ url: "/setup-api/wifi/update", body: { ssid: "HomeNet", action: "forget" } }));
+    expect(screen.queryByTestId("real-clawbox-only-dialog")).toBeNull();
+  });
+
+  /** The hotspot's name field and the Save beside it. */
+  async function hotspotName() {
+    const input = await screen.findByPlaceholderText("ClawBox-Setup");
+    return { input, save: within(input.parentElement!).getByRole("button", { name: "settings.save" }) };
+  }
+
+  /** The hotspot's password field and the Save beside it (past the show/hide eye). */
+  function hotspotPassword() {
+    const input = screen.getByPlaceholderText("••••••••");
+    return { input, save: within(input.parentElement!.parentElement!).getByRole("button", { name: "settings.save" }) };
+  }
+
+  it("on a trial box, saving the hotspot's name or password opens the pop-up and sends nothing", async () => {
+    trial = true;
+    hotspot = { enabled: true, active: true };
+    await openNetwork();
+    const name = await hotspotName();
+    fireEvent.change(name.input, { target: { value: "MyClawBox" } });
+    fireEvent.click(name.save);
+    expect((await dialog()).dataset.feature).toBe("network");
+    fireEvent.click(screen.getByTestId("real-clawbox-only-close"));
+    await waitFor(() => expect(screen.queryByTestId("real-clawbox-only-dialog")).toBeNull());
+
+    const password = hotspotPassword();
+    fireEvent.change(password.input, { target: { value: "new-secret-1" } });
+    fireEvent.click(password.save);
+    expect((await dialog()).dataset.feature).toBe("network");
+    await wait(50);
+    expect(postedTo("/setup-api/system/hotspot")).toEqual([]);
+  });
+
+  it("on any other box, saving the hotspot's password and name acts as before", async () => {
+    hotspot = { enabled: true, active: true };
+    await openNetwork();
+    const password = hotspotPassword();
+    fireEvent.change(password.input, { target: { value: "new-secret-1" } });
+    fireEvent.click(password.save);
+    await waitFor(() => expect(postedTo("/setup-api/system/hotspot")).toEqual([{ url: "/setup-api/system/hotspot", body: { ssid: "ClawBox-Setup", password: "new-secret-1", enabled: true } }]));
+
+    const name = await hotspotName();
+    fireEvent.change(name.input, { target: { value: "MyClawBox" } });
+    fireEvent.click(name.save);
+    await waitFor(() => expect(postedTo("/setup-api/system/hotspot")).toContainEqual({ url: "/setup-api/system/hotspot", body: { ssid: "MyClawBox", enabled: true } }));
+    expect(screen.queryByTestId("real-clawbox-only-dialog")).toBeNull();
+  });
+
+  it("on a trial box, \"Stop it now\" under a hotspot still broadcasting opens the pop-up and sends nothing", async () => {
+    trial = true;
+    hotspot = { enabled: false, active: true };
+    await openNetwork();
+    fireEvent.click(await screen.findByRole("button", { name: "Stop it now" }));
+    expect((await dialog()).dataset.feature).toBe("network");
+    await wait(50);
+    expect(postedTo("/setup-api/system/hotspot")).toEqual([]);
+  });
+
+  it("on any other box, \"Stop it now\" stops it as before", async () => {
+    hotspot = { enabled: false, active: true };
+    await openNetwork();
+    fireEvent.click(await screen.findByRole("button", { name: "Stop it now" }));
+    await waitFor(() => expect(postedTo("/setup-api/system/hotspot")).toEqual([{ url: "/setup-api/system/hotspot", body: { ssid: "ClawBox-Setup", enabled: false } }]));
+    expect(screen.queryByTestId("real-clawbox-only-dialog")).toBeNull();
+  });
 });
 
 describe("Settings → Local AI", () => {
@@ -162,10 +314,23 @@ describe("Settings → Local AI", () => {
     absent("whisper", "Whisper", "stt"),
     absent("embedding", "Memory embeddings", "embedding"),
   ];
+  // Installed and wired to nothing: Gemma offers Enable and Make primary,
+  // Kokoro (unit off) Enable and Make primary, Whisper (unit on, not running)
+  // Turn on, Make primary, Disable and Uninstall.
+  const here = (id: string, name: string, kind: string, over: Record<string, unknown>) =>
+    ({ ...absent(id, name, kind), installed: true, running: "idle", detail: "Installed.", ...over });
+  const INSTALLED = [
+    here("llamacpp", "Gemma 4", "llm", { managedBy: "localAi" }),
+    here("kokoro", "Kokoro", "tts", { control: "user-unit", enabled: false }),
+    here("whisper", "Whisper", "stt", { control: "user-unit", enabled: true }),
+    absent("embedding", "Memory embeddings", "embedding"),
+  ];
+  let models = MODELS;
 
   beforeEach(() => {
+    models = MODELS;
     stubFetch((url) => {
-      if (url.startsWith("/setup-api/local-models")) return { models: MODELS, unavailable: [] };
+      if (url.startsWith("/setup-api/local-models")) return { models, unavailable: [] };
       if (url.startsWith("/setup-api/providers/status")) return { harness: "openclaw", degraded: false, defaultProvider: "clawai", providers: [] };
       if (url.startsWith("/setup-api/whisper")) return { installed: false, running: false, active: null, sizes: [], freeBytes: 0, reserveBytes: 0 };
       if (url.startsWith("/setup-api/embed/status")) return { installed: false, binaryAvailable: true, modelAvailable: false, modelBytes: null, model: "qwen3-embedding-0.6b", engine: "llama.cpp" };
@@ -225,6 +390,75 @@ describe("Settings → Local AI", () => {
     await wait(50);
     expect(screen.queryByTestId("real-clawbox-only-dialog")).toBeNull();
     expect(posts).toEqual([]);
+  });
+
+  // [row, verb, behind the row's "more" menu, what a box that has it is sent]
+  const STARTS: [string, string, boolean, { url: string; body: unknown }][] = [
+    ["llamacpp", "enable", false, { url: "/setup-api/llamacpp/install", body: { scope: "local" } }],
+    ["llamacpp", "primary", true, { url: "/setup-api/llamacpp/install", body: { scope: "local", activate: true } }],
+    ["kokoro", "enable", false, { url: "/setup-api/local-models", body: { id: "kokoro", enabled: true } }],
+    ["kokoro", "primary", true, { url: "/setup-api/tts", body: { action: "select", choice: "local" } }],
+    ["whisper", "turn-on", true, { url: "/setup-api/local-models", body: { id: "whisper", enabled: true } }],
+    ["whisper", "primary", true, { url: "/setup-api/stt", body: { primary: "local" } }],
+  ];
+
+  async function press(id: string, verb: string, inMenu: boolean) {
+    // A row's buttons ignore a press while an action of its own is in flight.
+    await waitFor(() => expect(screen.getByTestId(`local-model-${id}`)).toHaveAttribute("aria-busy", "false"));
+    if (inMenu) fireEvent.click(screen.getByTestId(`local-model-menu-${id}`));
+    fireEvent.click(await screen.findByTestId(`local-model-action-${id}-${verb}`));
+  }
+
+  it("on a trial box, Enable, Turn on and Make primary on an installed model open the pop-up and start nothing", async () => {
+    trial = true;
+    models = INSTALLED;
+    render(<LocalAiPanel active edition="openclaw" />);
+    await screen.findByTestId("local-model-llamacpp");
+    await wait(50);
+    for (const [id, verb, inMenu] of STARTS) {
+      await press(id, verb, inMenu);
+      expect((await dialog()).dataset.feature, `${id} ${verb}`).toBe("localAi");
+      fireEvent.click(screen.getByTestId("real-clawbox-only-close"));
+      await waitFor(() => expect(screen.queryByTestId("real-clawbox-only-dialog")).toBeNull());
+    }
+    expect(posts).toEqual([]);
+  });
+
+  it("on any other box, Enable, Turn on and Make primary send their requests as before", async () => {
+    models = INSTALLED;
+    render(<LocalAiPanel active edition="openclaw" />);
+    await screen.findByTestId("local-model-llamacpp");
+    for (const [id, verb, inMenu, sent] of STARTS) {
+      await press(id, verb, inMenu);
+      await waitFor(() => expect(posts, `${id} ${verb}`).toContainEqual(sent));
+    }
+    expect(screen.queryByTestId("real-clawbox-only-dialog")).toBeNull();
+  });
+
+  it("on a trial box, Disable and Uninstall still send their requests and open no pop-up", async () => {
+    trial = true;
+    models = INSTALLED;
+    const fetchMock = vi.mocked(fetch);
+    const base = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation(async (input, init) => {
+      // Gemma wired as the fallback: its row offers Disable.
+      if (input.toString().startsWith("/setup-api/providers/status")) {
+        return json({ harness: "openclaw", degraded: false, defaultProvider: "clawai", providers: [{ id: "llamacpp", section: "localAi", state: "connected", isDefault: false }] });
+      }
+      return base(input, init);
+    });
+    render(<LocalAiPanel active edition="openclaw" />);
+    await screen.findByTestId("local-model-action-llamacpp-disable");
+    await wait(50);
+
+    await press("llamacpp", "disable", false);
+    await waitFor(() => expect(posts).toContainEqual({ url: "/setup-api/local-ai", body: { action: "disable" } }));
+    await press("whisper", "disable", false);
+    await waitFor(() => expect(posts).toContainEqual({ url: "/setup-api/local-models", body: { id: "whisper", enabled: false } }));
+    await press("whisper", "uninstall", false);
+    fireEvent.click(await screen.findByRole("button", { name: "localModels.uninstall.confirm" }));
+    await waitFor(() => expect(fetchMock.mock.calls.some(([u, init]) => String(u) === "/setup-api/whisper?scope=engine" && init?.method === "DELETE")).toBe(true));
+    expect(screen.queryByTestId("real-clawbox-only-dialog")).toBeNull();
   });
 });
 
