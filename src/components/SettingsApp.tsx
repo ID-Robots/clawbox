@@ -56,6 +56,7 @@ import GoogleConnectPanel from "./GoogleConnectPanel";
 import ComputerUsePanel from "./ComputerUsePanel";
 import UsersPanel from "./UsersPanel";
 import { useSettledSessionUser } from "@/lib/use-session-user";
+import { useRealClawBoxOnly } from "./RealClawBoxOnlyDialog";
 import { isOrgMember, ORG_USER_SETTINGS_SECTIONS } from "@/lib/org-mode";
 import { useLinkedBoxesFlag } from "@/lib/use-box-switcher";
 import OwnPasswordCard from "./OwnPasswordCard";
@@ -716,6 +717,9 @@ export default function SettingsApp({ ui, asPage = false }: SettingsAppProps) {
   // A lookup that failed (null) is asked again each time System opens: the
   // Cluster tab is drawn only for a settled owner.
   const sessionUser = useSettledSessionUser(systemPaneVisible);
+  // A trial box (TASK-3232): WiFi and the hotspot open "Available only on the
+  // real ClawBox" instead of acting; every other box acts as before.
+  const realOnly = useRealClawBoxOnly();
   const usersAllowed: boolean | null = sessionUser === undefined ? null : sessionUser?.isOwner !== false;
   // Which sections this person is drawn. Until /users/me answers, the owner's
   // set (as the desktop draws), minus Account, which is a user's alone. A
@@ -1101,6 +1105,7 @@ export default function SettingsApp({ ui, asPage = false }: SettingsAppProps) {
   const [showManualWifi, setShowManualWifi] = useState(false);
 
   const scanWifiNetworks = async () => {
+    if (realOnly.gate("network")) return;
     setWifiScanning(true);
     try {
       // Try live scan first, fall back to cached scan (live fails in AP mode)
@@ -1169,6 +1174,7 @@ export default function SettingsApp({ ui, asPage = false }: SettingsAppProps) {
   };
   useEffect(() => { if (boxReads) void refreshSavedNetworks(); }, [boxReads]);
   const updateSavedPassword = async (name: string) => {
+    if (realOnly.gate("network")) return;
     if (savedNewPassword.length < 8 || savedNewPassword.length > 63) {
       setSavedStatus({ type: "error", message: t("settings.security.wifiPasswordLength") });
       return;
@@ -1190,6 +1196,7 @@ export default function SettingsApp({ ui, asPage = false }: SettingsAppProps) {
     }
   };
   const forgetSavedNetwork = async (name: string) => {
+    if (realOnly.gate("network")) return;
     if (!window.confirm(`Forget WiFi network "${name}"? You'll need its password to reconnect.`)) return;
     setSavedBusy(name); setSavedStatus(null);
     try {
@@ -1480,6 +1487,7 @@ export default function SettingsApp({ ui, asPage = false }: SettingsAppProps) {
   };
 
   const performHotspotToggle = async (newEnabled: boolean) => {
+    if (realOnly.gate("network")) return;
     // A read still in flight from before this toggle answers for the old state.
     hotspotStatusGen.current++;
     setHotspotToggling(true);
@@ -1506,6 +1514,7 @@ export default function SettingsApp({ ui, asPage = false }: SettingsAppProps) {
   };
 
   const toggleHotspot = () => {
+    if (realOnly.gate("network")) return;
     const newEnabled = !hotspotEnabled;
     // Enabling the AP while WiFi is the uplink will drop the WiFi connection
     // (single radio). Confirm so the user isn't surprised.
@@ -1517,6 +1526,7 @@ export default function SettingsApp({ ui, asPage = false }: SettingsAppProps) {
   };
 
   const saveHotspotSSID = async () => {
+    if (realOnly.gate("network")) return;
     const next = hotspotSSIDInput.trim();
     if (!next) {
       setHotspotSSIDStatus({ type: "error", message: t("settings.hotspotNameRequired") });
@@ -1558,6 +1568,7 @@ export default function SettingsApp({ ui, asPage = false }: SettingsAppProps) {
   };
 
   const saveHotspotPassword = async () => {
+    if (realOnly.gate("network")) return;
     if (hotspotPassword.length < 8) {
       setHotspotPasswordStatus({ type: "error", message: t("credentials.hotspotPasswordMinLength") });
       return;
@@ -1593,6 +1604,7 @@ export default function SettingsApp({ ui, asPage = false }: SettingsAppProps) {
   };
 
   const connectWifi = async () => {
+    if (realOnly.gate("network")) return;
     const target = ssid.trim();
     // Enter in the password field reaches here too: one switch at a time.
     if (!target || wifiConnecting) return;
@@ -7502,6 +7514,7 @@ export default function SettingsApp({ ui, asPage = false }: SettingsAppProps) {
         </div>
       )}
 
+        {realOnly.dialog}
         {resetOverlay}
       </div>
     );
@@ -7645,6 +7658,7 @@ export default function SettingsApp({ ui, asPage = false }: SettingsAppProps) {
       )}
 
 
+      {realOnly.dialog}
       {resetOverlay}
     </div>
   );

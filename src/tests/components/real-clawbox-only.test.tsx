@@ -1,0 +1,280 @@
+import type { ReactNode } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { fireEvent, render, screen, waitFor, within } from "@/tests/helpers/test-utils";
+import SettingsApp, { type UISettings } from "@/components/SettingsApp";
+import LocalAiPanel from "@/components/LocalAiPanel";
+import SystemProfilePanel from "@/components/SystemProfilePanel";
+import VoiceOutputPanel from "@/components/VoiceOutputPanel";
+import { RealClawBoxOnlyDialog } from "@/components/RealClawBoxOnlyDialog";
+import { CLAWBOX_BUY_URL } from "@/lib/trial-banner";
+import { _resetSessionUserForTest } from "@/lib/use-session-user";
+
+/**
+ * "Available only on the real ClawBox" (TASK-3232, docs/agents/trial-vm.md):
+ * on a trial box (/users/me `trial: true`) every hardware-only function opens
+ * the one shared pop-up INSTEAD of acting — WiFi and the hotspot in Settings →
+ * Network, Local AI's on-device models (and the Voice tab's repair, which is
+ * the same Kokoro install), Desktop & power's two switches — and sends the box
+ * nothing; on any other box each acts exactly as before.
+ */
+
+// Mounts the whole Settings app for the Network cases.
+vi.setConfig({ testTimeout: 20_000 });
+
+vi.mock("@/lib/i18n", () => ({
+  LANGUAGES: [{ code: "en", name: "English" }],
+  I18nProvider: ({ children }: { children: ReactNode }) => <>{children}</>,
+  useT: () => ({ t: (key: string) => key, locale: "en", localeResolved: true, setLocale: vi.fn() }),
+}));
+
+vi.mock("next/image", () => ({ default: () => null }));
+
+const OWNER = { username: "clawbox", isOwner: true, multiUser: false };
+
+let trial = false;
+let posts: { url: string; body: unknown }[] = [];
+
+const json = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+
+/** /users/me answers per `trial`; `get` answers the panel's own reads; every POST is recorded and answered ok. */
+function stubFetch(get: (url: string) => unknown) {
+  vi.stubGlobal("fetch", vi.fn(async (input: string | URL, init?: RequestInit) => {
+    const url = input.toString();
+    if (url.startsWith("/setup-api/users/me")) return json(trial ? { ...OWNER, trial: true } : OWNER);
+    if (init?.method === "POST") {
+      let body: unknown = null;
+      try { body = JSON.parse(String(init.body)); } catch { body = init.body ?? null; }
+      posts.push({ url, body });
+      return json({ ok: true, success: true });
+    }
+    const answer = get(url);
+    return answer === undefined ? json({ error: "unexpected" }, 404) : json(answer);
+  }));
+}
+
+const dialog = () => screen.findByTestId("real-clawbox-only-dialog");
+const postedTo = (prefix: string) => posts.filter((p) => p.url.startsWith(prefix));
+const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+beforeEach(() => {
+  _resetSessionUserForTest();
+  posts = [];
+  trial = false;
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+describe("the pop-up itself", () => {
+  it("says it is the real ClawBox's, one line why, links to the shop in a new tab, and closes", () => {
+    const onClose = vi.fn();
+    render(<RealClawBoxOnlyDialog feature="network" onClose={onClose} />);
+    const panel = screen.getByRole("dialog", { name: "desktop.trial.onlyRealTitle" });
+    expect(panel).toHaveTextContent("desktop.trial.onlyRealNetwork");
+    const buy = within(panel).getByRole("link", { name: "desktop.trial.getClawBox" });
+    expect(buy).toHaveAttribute("href", CLAWBOX_BUY_URL);
+    expect(buy).toHaveAttribute("target", "_blank");
+    fireEvent.click(within(panel).getByRole("button", { name: "desktop.trial.close" }));
+    expect(onClose).toHaveBeenCalledTimes(1);
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(onClose).toHaveBeenCalledTimes(2);
+  });
+
+  it("gives each kind of function its own reason", () => {
+    const { rerender } = render(<RealClawBoxOnlyDialog feature="localAi" onClose={() => {}} />);
+    expect(screen.getByRole("dialog")).toHaveTextContent("desktop.trial.onlyRealLocalAi");
+    rerender(<RealClawBoxOnlyDialog feature="device" onClose={() => {}} />);
+    expect(screen.getByRole("dialog")).toHaveTextContent("desktop.trial.onlyRealDevice");
+  });
+});
+
+describe("Settings → Network", () => {
+  const ui: UISettings = {
+    wallpaperId: "default", wpFit: "fill", wpBgColor: "#000000", wpOpacity: 100, mascotHidden: false,
+    wallpapers: [{ id: "default", name: "Default" }], customWallpapers: [],
+    onWallpaperChange: vi.fn(), onWpFitChange: vi.fn(), onWpBgColorChange: vi.fn(), onWpOpacityChange: vi.fn(),
+    onMascotToggle: vi.fn(), onWallpaperUpload: vi.fn(), onCustomWallpaperDelete: vi.fn(),
+  };
+
+  beforeEach(() => {
+    stubFetch((url) => {
+      if (url === "/setup-api/system/hotspot") return { ssid: "ClawBox-Setup", hasPassword: true, blockedBy: null, enabled: false, active: false };
+      if (url === "/setup-api/wifi/ethernet") return { connected: true, iface: "eth0" };
+      if (url === "/setup-api/wifi/status") return { connected: false, ssid: null };
+      if (url.startsWith("/setup-api/wifi/scan")) return [];
+      if (url === "/setup-api/setup/status") return { setup_complete: true };
+      return {};
+    });
+  });
+
+  async function openNetwork() {
+    const { container } = render(<SettingsApp ui={ui} />);
+    const nav = container.querySelector("nav");
+    const network = [...(nav?.querySelectorAll(":scope > button") ?? [])].find((b) => (b.textContent ?? "").includes("settings.network"));
+    if (!network) throw new Error("Network nav entry did not render");
+    fireEvent.click(network);
+    const hotspot = await screen.findByRole("switch", { name: "settings.hotspot" });
+    // Let /users/me settle, as it has long before anyone reaches this pane.
+    await wait(50);
+    return hotspot;
+  }
+
+  it("on a trial box, the hotspot switch and the WiFi scan open the pop-up and send nothing", async () => {
+    trial = true;
+    const hotspot = await openNetwork();
+    fireEvent.click(hotspot);
+    expect((await dialog()).dataset.feature).toBe("network");
+    fireEvent.click(screen.getByTestId("real-clawbox-only-close"));
+    await waitFor(() => expect(screen.queryByTestId("real-clawbox-only-dialog")).toBeNull());
+
+    fireEvent.click(screen.getByRole("button", { name: /settings\.availableNetworks/ }));
+    expect((await dialog()).dataset.feature).toBe("network");
+    await wait(50);
+    expect(postedTo("/setup-api/system/hotspot")).toEqual([]);
+    expect(postedTo("/setup-api/wifi/")).toEqual([]);
+  });
+
+  it("on any other box, they act as before", async () => {
+    const hotspot = await openNetwork();
+    fireEvent.click(hotspot);
+    await waitFor(() => expect(postedTo("/setup-api/system/hotspot")).toEqual([{ url: "/setup-api/system/hotspot", body: { ssid: "ClawBox-Setup", enabled: true } }]));
+    fireEvent.click(screen.getByRole("button", { name: /settings\.availableNetworks/ }));
+    await waitFor(() => expect(postedTo("/setup-api/wifi/scan")).toHaveLength(1));
+    expect(screen.queryByTestId("real-clawbox-only-dialog")).toBeNull();
+  });
+});
+
+describe("Settings → Local AI", () => {
+  const absent = (id: string, name: string, kind: string) => ({
+    id, name, kind, runtime: "x", installed: false, enabled: null, running: "not-installed",
+    diskBytes: null, memoryBytes: null, control: "none", detail: "Not installed.",
+  });
+  const MODELS = [
+    absent("llamacpp", "Gemma 4", "llm"),
+    absent("kokoro", "Kokoro", "tts"),
+    absent("whisper", "Whisper", "stt"),
+    absent("embedding", "Memory embeddings", "embedding"),
+  ];
+
+  beforeEach(() => {
+    stubFetch((url) => {
+      if (url.startsWith("/setup-api/local-models")) return { models: MODELS, unavailable: [] };
+      if (url.startsWith("/setup-api/providers/status")) return { harness: "openclaw", degraded: false, defaultProvider: "clawai", providers: [] };
+      if (url.startsWith("/setup-api/whisper")) return { installed: false, running: false, active: null, sizes: [], freeBytes: 0, reserveBytes: 0 };
+      if (url.startsWith("/setup-api/embed/status")) return { installed: false, binaryAvailable: true, modelAvailable: false, modelBytes: null, model: "qwen3-embedding-0.6b", engine: "llama.cpp" };
+      if (url.startsWith("/setup-api/tts")) return { choice: "auto", engines: [{ id: "cloud", configured: true }] };
+      if (url.startsWith("/setup-api/stt")) return { primary: "cloud", engines: { cloud: { configured: true, label: "c" } }, chain: ["cloud"] };
+      if (url.startsWith("/setup-api/local-ai/exclusive")) return { enabled: false };
+      if (url.startsWith("/setup-api/local-ai/external")) return { configured: false, activeHarness: "openclaw", localOnlyMode: false, hermesMinContextWindow: 64000, unsupported: [] };
+      if (url.startsWith("/setup-api/background-jobs/tasks")) return { tasks: [] };
+      return undefined;
+    });
+  });
+
+  async function install(id: string) {
+    fireEvent.click(await screen.findByTestId(`local-model-action-${id}-install`));
+  }
+
+  it("on a trial box, installing Gemma, Kokoro or Whisper opens the pop-up and starts nothing", async () => {
+    trial = true;
+    render(<LocalAiPanel active edition="openclaw" />);
+    await wait(50);
+    for (const id of ["llamacpp", "kokoro", "whisper"]) {
+      await install(id);
+      expect((await dialog()).dataset.feature, id).toBe("localAi");
+      fireEvent.click(screen.getByTestId("real-clawbox-only-close"));
+      await waitFor(() => expect(screen.queryByTestId("real-clawbox-only-dialog")).toBeNull());
+    }
+    expect(posts).toEqual([]);
+  });
+
+  it("on a trial box, the memory embedder still installs (it runs on any processor)", async () => {
+    trial = true;
+    render(<LocalAiPanel active edition="openclaw" />);
+    await wait(50);
+    await install("embedding");
+    await waitFor(() => expect(postedTo("/setup-api/embed/install")).toHaveLength(1));
+    expect(screen.queryByTestId("real-clawbox-only-dialog")).toBeNull();
+  });
+
+  it("on any other box, Install starts the install as before", async () => {
+    render(<LocalAiPanel active edition="openclaw" />);
+    await install("whisper");
+    await waitFor(() => expect(postedTo("/setup-api/whisper")).toEqual([{ url: "/setup-api/whisper", body: { action: "install-engine" } }]));
+    expect(screen.queryByTestId("real-clawbox-only-dialog")).toBeNull();
+  });
+});
+
+describe("Settings → Voice: the channel voice repair", () => {
+  beforeEach(() => {
+    stubFetch(() => ({
+      choice: "auto", activeProviderId: "openai", activeEngine: "cloud", preferredEngine: "cloud", drifted: false,
+      engines: [
+        { id: "local", providerId: "tts-local-cli", label: "On this box", configured: false, detail: "x" },
+        { id: "cloud", providerId: "openai", label: "ClawBox cloud", configured: true, detail: "y" },
+      ],
+      warning: null, disclosure: { kind: "uses-cloud", providers: ["ClawBox AI"], primaryIsLocal: false },
+      language: "en", voice: { local: "af_heart", cloud: "alloy" },
+      channels: { supportedOnEdition: true, voiceNoteReady: false }, autoReply: true,
+    }));
+  });
+
+  it("on a trial box opens the pop-up instead of installing the box's voice", async () => {
+    trial = true;
+    render(<VoiceOutputPanel active />);
+    const fix = await screen.findByTestId("voice-channel-voice-notes-fix");
+    await wait(50);
+    fireEvent.click(fix);
+    expect((await dialog()).dataset.feature).toBe("localAi");
+    expect(postedTo("/setup-api/tts/install")).toEqual([]);
+  });
+
+  it("on any other box repairs it as before", async () => {
+    render(<VoiceOutputPanel active />);
+    fireEvent.click(await screen.findByTestId("voice-channel-voice-notes-fix"));
+    await waitFor(() => expect(postedTo("/setup-api/tts/install")).toHaveLength(1));
+    expect(screen.queryByTestId("real-clawbox-only-dialog")).toBeNull();
+  });
+});
+
+describe("Settings → Desktop & power", () => {
+  function stubProfile(supported: boolean) {
+    stubFetch((url) => {
+      if (url === "/setup-api/system/desktop") return { supported, enabled: true, active: true, rebootRequired: false, defaultTarget: "graphical.target", displayManager: "gdm3" };
+      if (url === "/setup-api/system/power-profile") return { supported, mode: "balanced", nvpmodelId: supported ? 0 : null, nvpmodelName: supported ? "MAXN" : "", clocksPinned: false };
+      return undefined;
+    });
+  }
+
+  it("on a trial box both switches open the pop-up, even where the box reads them as unsupported, and change nothing", async () => {
+    trial = true;
+    stubProfile(false);
+    render(<SystemProfilePanel />);
+    const perf = await screen.findByRole("switch", { name: "systemProfile.performanceLabel" });
+    await waitFor(() => expect(perf).not.toBeDisabled());
+    fireEvent.click(perf);
+    expect((await dialog()).dataset.feature).toBe("device");
+    fireEvent.click(screen.getByTestId("real-clawbox-only-close"));
+    await waitFor(() => expect(screen.queryByTestId("real-clawbox-only-dialog")).toBeNull());
+    fireEvent.click(screen.getByRole("switch", { name: "systemProfile.desktopLabel" }));
+    expect((await dialog()).dataset.feature).toBe("device");
+    expect(posts).toEqual([]);
+  });
+
+  it("on any other box an unsupported switch stays greyed out, and a supported one acts as before", async () => {
+    stubProfile(false);
+    const { unmount } = render(<SystemProfilePanel />);
+    const perf = await screen.findByRole("switch", { name: "systemProfile.performanceLabel" });
+    await wait(50);
+    expect(perf).toBeDisabled();
+    unmount();
+
+    stubProfile(true);
+    render(<SystemProfilePanel />);
+    fireEvent.click(await screen.findByRole("switch", { name: "systemProfile.performanceLabel" }));
+    await waitFor(() => expect(postedTo("/setup-api/system/power-profile")).toEqual([{ url: "/setup-api/system/power-profile", body: { mode: "performance" } }]));
+    expect(screen.queryByTestId("real-clawbox-only-dialog")).toBeNull();
+  });
+});
