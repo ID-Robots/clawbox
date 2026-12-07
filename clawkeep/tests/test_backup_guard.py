@@ -405,6 +405,68 @@ def test_detach_skips_a_link_that_changed_after_the_scan(tmp_path: Path) -> None
     assert not journal.exists()
 
 
+# ── Doctor's pre-migration database copies ──────────────────────────────────
+
+def _seed_migration_copies(state: Path) -> tuple[Path, list[Path]]:
+    """An agent database with the copies two core updates left beside it."""
+    db = state / "agents" / "main" / "agent" / "openclaw-agent.sqlite"
+    db.parent.mkdir(parents=True)
+    sqlite3.connect(db).close()
+    copies = [
+        db.with_name(f"{db.name}.pre-startup-migration-0000000{n}-7d88-82c9-81d7-3b86b962f8a7.bak")
+        for n in (1, 2)
+    ]
+    for copy in copies:
+        copy.write_bytes(b"x" * 4096)
+    return db, copies
+
+
+def _calls(calls: Path) -> list[list[str]]:
+    return [json.loads(line) for line in calls.read_text().splitlines()]
+
+
+def test_the_archive_and_its_dry_run_leave_the_pre_migration_copies_out(
+    box: dict[str, Path],
+) -> None:
+    db, copies = _seed_migration_copies(box["state"])
+
+    made = backup_guard.create_archive(_cfg(box["cli"]), output_dir=box["out"])
+
+    names = _names(made.path)
+    assert _ap(db) in names
+    for copy in copies:
+        assert _ap(copy) not in names
+        assert copy.exists(), "left out of the archive, not removed from the box"
+    calls = _calls(box["calls"])
+    assert [c for c in calls if "--dry-run" in c], "the pre-flight plans the same archive"
+    assert all("--exclude-migration-backups" in c for c in calls)
+
+
+def test_a_core_without_the_option_still_backs_up_the_box(
+    box: dict[str, Path], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A core before 2026.11.12 refuses the option as unknown; the backup is
+    taken the way it always was, copies and all, instead of failing."""
+    monkeypatch.setenv("FAKE_OPENCLAW_OLD_CORE", "1")
+    db, copies = _seed_migration_copies(box["state"])
+
+    made = backup_guard.create_archive(_cfg(box["cli"]), output_dir=box["out"])
+
+    names = _names(made.path)
+    assert _ap(db) in names and all(_ap(c) in names for c in copies)
+    calls = _calls(box["calls"])
+    refused = [c for c in calls if "--exclude-migration-backups" in c]
+    assert len(refused) == 2, "once for the dry-run, once for the archive"
+    assert len(calls) == 4 and _creates(box["calls"]) == 2
+
+
+def test_a_failure_that_only_names_the_option_is_not_retried(box: dict[str, Path]) -> None:
+    box["failures"].write_text("disk full while writing --exclude-migration-backups output\n")
+    with pytest.raises(OpenclawError, match="disk full"):
+        openclaw.create_archive(str(box["cli"]), output_dir=box["out"])
+    assert _creates(box["calls"]) == 1
+
+
 # ── duplicate logical paths ─────────────────────────────────────────────────
 
 def test_two_sources_for_one_archive_path_are_refused_before_the_archiver_runs(
