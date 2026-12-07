@@ -16,7 +16,7 @@ import {
   isFlightType,
   mergeExposedHeaders,
   resolveAppProxyTarget,
-  rewriteAppBase,
+  rewriteAppHeader,
   rewriteAppBaseStream,
   rewriteFlightStream,
   rewriteInlineFlightStream,
@@ -248,10 +248,14 @@ async function proxy(request: NextRequest, params: Promise<{ id: string; path?: 
 
   const upstreamEncoding = (upstream.headers.get("content-encoding") ?? "").trim().toLowerCase();
   const bodyWasDecoded = upstreamEncoding !== "" && upstreamEncoding.split(",").every((part) => DECODED_BY_FETCH.has(part.trim()));
+  const download = /^\s*attachment\b/i.test(upstream.headers.get("content-disposition") ?? "");
   // A window's answer keeps it under its token (see rewriteAppBase): the
-  // app's own `/apps/<id>` references in a text body, never in a byte range
-  // or in bytes still encoded.
-  const rewrite = token !== null && upstream.status !== 206 && (upstreamEncoding === "" || bodyWasDecoded) && isAppRewritableType(upstream.headers.get("content-type"));
+  // app's own `/apps/<id>` references in a text body, never in a byte range,
+  // in bytes still encoded, or in a file the app hands over as a download
+  // (a saved page would carry the token wherever the file goes).
+  const rewrite = token !== null && upstream.status !== 206 && !download && (upstreamEncoding === "" || upstreamEncoding === "identity" || bodyWasDecoded) && isAppRewritableType(upstream.headers.get("content-type"));
+  // The answer's own folder is the app's root, where `../<id>/…` climbs out of the token (see rewriteRefs).
+  const root = !rest.slice(1).includes("/");
   const out = new Headers();
   upstream.headers.forEach((value, key) => {
     if (HOP_BY_HOP.has(key)) return;
@@ -269,8 +273,12 @@ async function proxy(request: NextRequest, params: Promise<{ id: string; path?: 
     // upstream's, the length is still true, and dropping it would take the
     // total off a download's progress bar for nothing.
     if (bodyWasDecoded && (key === "content-encoding" || key === "content-length")) return;
-    if (rewrite && key === "content-length") return;
-    out.append(key, token !== null ? rewriteAppBase(value, id, token, boxOrigin) : value);
+    // A rewritten body is not the app's bytes: no range of it can be asked
+    // for, and no strong validator vouches for it — a resumed download would
+    // splice the app's own bytes into it.
+    if (rewrite && (key === "content-length" || key === "accept-ranges")) return;
+    if (rewrite && key === "etag" && !/^\s*W\//.test(value)) { out.append(key, `W/${value.trim()}`); return; }
+    out.append(key, token !== null ? rewriteAppHeader(key, value, id, token, boxOrigin, root) : value);
   });
   // The containment (see app-proxy.ts): an opaque origin for EVERY response
   // — a document whatever its declared type says, and it costs an asset
@@ -303,10 +311,11 @@ async function proxy(request: NextRequest, params: Promise<{ id: string; path?: 
   }
   const contentType = upstream.headers.get("content-type");
   const page = /^\s*(text\/html|application\/xhtml\+xml)\s*(;|$)/i.test(contentType ?? "");
+  const kind = page || /^\s*image\/svg\+xml\s*(;|$)/i.test(contentType ?? "") ? "markup" : /^\s*text\/css\s*(;|$)/i.test(contentType ?? "") ? "css" : "code";
   const rewritten = (b: ReadableStream<Uint8Array>, t: string) =>
     isFlightType(contentType) ? rewriteFlightStream(b, id, t, boxOrigin)
-      : page ? rewriteInlineFlightStream(rewriteAppBaseStream(b, id, t, boxOrigin, true), id, t, boxOrigin)
-        : rewriteAppBaseStream(b, id, t, boxOrigin);
+      : page ? rewriteInlineFlightStream(rewriteAppBaseStream(b, id, t, boxOrigin, kind, root), id, t, boxOrigin)
+        : rewriteAppBaseStream(b, id, t, boxOrigin, kind, root);
   let body = method === "HEAD" || !upstream.body ? null : rewrite && token !== null ? rewritten(upstream.body, token) : upstream.body;
   // A page a window loads gets the Screenshot app's frame-capture guest
   // (src/lib/screenshot/frame-capture-guest.ts, TASK-3124): the sandbox keeps
@@ -318,7 +327,6 @@ async function proxy(request: NextRequest, params: Promise<{ id: string; path?: 
   // not unwrap — streamed through, so a page that sends its shell first still
   // shows it first.
   const html = /^text\/html\b/i.test(out.get("content-type") ?? "");
-  const download = /^\s*attachment\b/i.test(out.get("content-disposition") ?? "");
   if (body && method === "GET" && html && !download && isNavigationRequest(request.headers) && !routerFetch && (upstreamEncoding === "" || upstreamEncoding === "identity" || bodyWasDecoded)) {
     body = body.pipeThrough(frameCaptureGuestTransform());
     out.delete("content-length");
