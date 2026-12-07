@@ -725,11 +725,46 @@ describe("the window's token (scripts/app-proxy-token.js)", () => {
     const image = await routes.GET(req(`${tokened}/logo.png`, { headers: { range: "bytes=0-3" } }), ctx("notes"));
     expect(image.status).toBe(206);
     expect(await image.text()).toBe("png-");
-    // Still a part without a Range, or one a request with a body cannot ask for again: not passed on.
+    // Still a part without a Range: not passed on.
     handler = (_r, res) => { res.writeHead(206, { "content-type": "text/css", "content-range": "bytes 0-3/9" }); res.end(".a{b"); };
     expect((await routes.GET(req(`${tokened}/a.css`, { headers: { range: "bytes=0-3" } }), ctx("notes"))).status).toBe(502);
-    expect((await routes.POST(req(`${tokened}/a.css`, { method: "POST", body: "x", headers: { range: "bytes=0-3" } }), ctx("notes"))).status).toBe(502);
   });
+
+  it("asks for the whole answer instead of several ranges too, and passes on no ranges still", async () => {
+    meta("notes");
+    const { token } = await tokenedWindow("notes");
+    const tokened = `/apps/notes/~s/${token}`;
+    const sheet = ".a{background:url(/apps/notes/bg.png)}";
+    const parts = `--B\r\nContent-Type: text/css\r\nContent-Range: bytes 0-3/${sheet.length}\r\n\r\n.a{b\r\n--B\r\nContent-Type: text/css\r\nContent-Range: bytes 18-36/${sheet.length}\r\n\r\n/apps/notes/bg.png)\r\n--B--\r\n`;
+    let servesWhole = true;
+    handler = (r, res) => {
+      if (r.headers.range || !servesWhole) { res.writeHead(206, { "content-type": "multipart/byteranges; boundary=B" }); res.end(parts); return; }
+      res.writeHead(200, { "content-type": "text/css" });
+      res.end(sheet);
+    };
+    const whole = await routes.GET(req(`${tokened}/a.css`, { headers: { range: "bytes=0-3,18-36" } }), ctx("notes"));
+    expect(whole.status).toBe(200);
+    expect(await whole.text()).toBe(`.a{background:url(${tokened}/bg.png)}`);
+    expect(seen.at(-1)?.headers.range).toBeUndefined();
+    servesWhole = false;
+    expect((await routes.GET(req(`${tokened}/a.css`, { headers: { range: "bytes=0-3,18-36" } }), ctx("notes"))).status).toBe(502);
+  });
+
+  // Bytes this hop cannot decode are never rewritten, and a body is never sent twice: either keeps its range, asked for once.
+  for (const [what, method, encoding] of [["in bytes this hop cannot decode", "GET", "x-custom"], ["to a request with a body", "POST", ""]]) {
+    it(`passes a range of a text it rewrites on as it came, asked for once, ${what}`, async () => {
+      meta("notes");
+      const { token } = await tokenedWindow("notes");
+      const tokened = `/apps/notes/~s/${token}`;
+      handler = (_r, res) => { res.writeHead(206, { "content-type": "text/css", "content-range": "bytes 0-3/9", ...(encoding ? { "content-encoding": encoding } : {}) }); res.end(".a{b"); };
+      const asked = seen.length;
+      const route = method === "GET" ? routes.GET : routes.POST;
+      const res = await route(req(`${tokened}/a.css`, { method, ...(method === "POST" ? { body: "x" } : {}), headers: { range: "bytes=0-3" } }), ctx("notes"));
+      expect(res.status).toBe(206);
+      expect(await res.text()).toBe(".a{b");
+      expect(seen.length).toBe(asked + 1);
+    });
+  }
 
   it("resolves a `../<id>/…` from the app's root folder against the app's base, so it stays under the token", async () => {
     meta("notes");

@@ -472,6 +472,14 @@ function markupScanner(xml = false) {
   // A `<style>` or `<script>` there has had a `&` (a character reference the browser decodes) or a `<` (markup) so far:
   // where a URL in it starts is not read here — none is the box's.
   let rawDoubt: boolean | null = null;
+  // There, the `<`s so far outside a CDATA section (`<![CDATA[…]]>`, text either way), the text since the last one, and
+  // the end of the section it is in (null: none). A `<` other than the end tag's, or a section open at it, may be markup
+  // that ends the element elsewhere (or a `</style` inside another site's URL): from there on where anything is in the
+  // page is not known — no URL starts, and no script, for the rest of it (`lost`). A `&` alone leaves the end tag where it is.
+  let rawLt = 0;
+  let rawOpen = "";
+  let cdataEnd: string | null = null;
+  let lost = false;
   const endOfTag = (pos: number) => {
     if (!xml && !endTag && (tag === "svg" || tag === "math")) foreign = true;
     if (endTag || !RAW_TEXT.has(tag) || (xml && slash)) { state = 0; return; }
@@ -482,6 +490,9 @@ function markupScanner(xml = false) {
     push = tag === "script" ? 0 : -1;
     css = tag === "style" ? cssScanner() : null;
     rawDoubt = xml || foreign ? false : null;
+    rawLt = 0;
+    rawOpen = "";
+    cdataEnd = null;
   };
   const step = (c: string, pos: number): void => {
     for (;;) {
@@ -571,10 +582,23 @@ function markupScanner(xml = false) {
           if (push >= 0 && push < FLIGHT_PUSH.length) push = c === FLIGHT_PUSH[push] ? push + 1 : -1;
           css?.step(c, pos);
           if (rawDoubt === false && (c === "&" || c === "<")) rawDoubt = true;
+          if (rawDoubt !== null) {
+            // A `<` before anything but a letter, `!`, `/` or `?` (`i < 3`) is text to the browser either way.
+            if (cdataEnd === null && rawOpen === "<" && !/[a-z!/?]/i.test(c)) { rawLt--; rawOpen = ""; }
+            if (cdataEnd !== null) {
+              cdataEnd = (cdataEnd + c).slice(-3);
+              if (cdataEnd === "]]>") cdataEnd = null;
+            } else if (c === "<") { rawLt++; rawOpen = c; }
+            else if (rawOpen && "<![CDATA[".startsWith(rawOpen + c)) {
+              rawOpen += c;
+              if (rawOpen === "<![CDATA[") { rawLt--; rawOpen = ""; cdataEnd = ""; }
+            } else rawOpen = "";
+          }
           if (raw === "plaintext") return;
           // The element's own end tag: `</name` and white space, `/` or `>`.
           if (rawEnd.length === raw.length + 2) {
             if (HTML_SPACE.test(c) || c === "/" || c === ">") {
+              if (rawLt > 1 || cdataEnd !== null) lost = true;
               css = null;
               tag = raw;
               endTag = true;
@@ -595,6 +619,7 @@ function markupScanner(xml = false) {
     step,
     /** The absolute offset the URL holding the position read to starts at; -1 for none, IN_SCRIPT in a script's code. */
     start(): number {
+      if (lost) return -1;
       // A `style` value with a character reference before: its whole value so far, which parsedLead reads as the browser decodes it.
       if (state === 8) return css ? (styleRef ? valueStart : css.start()) : srcset === -1 ? valueStart : srcset === 1 ? srcStart : -1;
       if (state !== 13 || rawDoubt) return -1;
@@ -602,10 +627,12 @@ function markupScanner(xml = false) {
       return css ? css.start() : -1;
     },
     /** Is absolute offset `at`, read to, where a `<script>`'s content starts? */
-    pushAt: (at: number) => state === 13 && raw === "script" && rawStart === at,
+    pushAt: (at: number) => !lost && state === 13 && raw === "script" && rawStart === at,
     /** The index in `text`, from `i`, of the next character that can change anything: text, raw text and a plain quoted value are skipped to their next `<` or quote. */
     skip(text: string, i: number): number {
-      const plainRaw = state === 13 && raw !== "plaintext" && !css && rawEnd === "" && rawDoubt !== false && (push === -1 || push === FLIGHT_PUSH.length);
+      if (lost) return text.length;
+      // Not an SVG `<style>` or `<script>`: each character of one counts (rawLt, cdataEnd).
+      const plainRaw = state === 13 && raw !== "plaintext" && !css && rawEnd === "" && rawDoubt === null && (push === -1 || push === FLIGHT_PUSH.length);
       const stop = state === 0 || plainRaw ? "<" : state === 8 && quote && !css && srcset === -1 ? quote : "";
       if (!stop) return i;
       const at = text.indexOf(stop, i);
@@ -744,7 +771,8 @@ export function rewriteAppBaseStream(body: ReadableStream<Uint8Array>, appId: st
       if (!scan) return codeLead(text, at, false);
       scan.to(text, base, base + at + 1);
       const start = scan.start();
-      if (start === IN_SCRIPT) return codeLead(text, at, false);
+      // A script's code is read back from the reference (codeLead): never for a `../<id>`, whose lead is all of its URL before it.
+      if (start === IN_SCRIPT) return root && text.startsWith("../", at) ? null : codeLead(text, at, false);
       // In no URL, or in one that started too long ago to read.
       return start < base ? null : parsedLead(text.slice(start - base, at));
     };

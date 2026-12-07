@@ -259,6 +259,36 @@ describe("the window's rewrite", () => {
     await everySplit(own, markup, own.replaceAll("/apps/notes/z", `${T2}/z`));
   });
 
+  it("reads no URL after an SVG `<style>` or `<script>` that held markup: where the browser ended it is not known", async () => {
+    const T2 = `/apps/notes/~s/${T}`;
+    const theirs = [
+      // The `<img>` is the browser's (it leaves the <svg>), and the `</style` and the rest are in its cdn.example URL.
+      '<svg><style><img src="https://cdn.example/</style y=/apps/notes/x">',
+      '<svg><style><img src="https://cdn.example/</style><img src=/apps/notes/x>',
+      // In a CDATA section the `</style` is the stylesheet's text.
+      '<svg><style><![CDATA[.a{background:url("https://cdn.example/</style y=/apps/notes/x")}]]></style></svg><img src="/apps/notes/y">',
+      '<svg><script>"<img src=\'https://cdn.example/</script y=/apps/notes/x\'>"</script></svg><img src="/apps/notes/y">',
+    ];
+    for (const page of theirs) {
+      await everySplit(page, markup, page);
+      await everySplit(page, xml, page);
+    }
+    // …nor a script there for RSC rows.
+    const push = '<svg><style><img src="https://cdn.example/</style><script>self.__next_f.push([1,"0:[\\"/apps/notes/a.js\\"]\\n"])</script>">';
+    expect(await streamed([push], "notes", T, "http://box.local", pageRewrite)).toBe(push);
+    // A character reference alone, or a whole CDATA section, leaves the end tag where it is: what follows is read as before.
+    const own = [
+      '<svg><style>a{content:"&"}</style></svg><img src="/apps/notes/x">',
+      '<svg><style><![CDATA[.a{fill:red}]]></style></svg><img src="/apps/notes/x">',
+      // …and so does a `<` that starts no markup, in a script after the <svg> (which may still be open).
+      '<svg></svg><script>for (let i = 0; i < 3; i++) {}</script><img src="/apps/notes/x">',
+    ];
+    for (const page of own) await everySplit(page, markup, page.replace('"/apps/notes/x"', `"${T2}/x"`));
+    // One that may (`<n`, a tag in the <svg>) leaves the rest of the page as it came: a 401, never a leak.
+    const unsure = '<svg></svg><script>for(i=0;i<n;i++){}</script><img src="/apps/notes/x">';
+    await everySplit(unsure, markup, unsure);
+  });
+
   it("tokens only the box's path when another site's URL ends right before it: url(…),url(…), a srcset's candidates, a Link's targets", async () => {
     const T2 = `/apps/notes/~s/${T}`;
     const sheet = ".a{background:url(https://cdn.example/a.png),url(/apps/notes/b.png)}.b{background:url(\"https://cdn.example/a.png\"),url(\"/apps/notes/c.png\")}";
@@ -295,7 +325,10 @@ describe("the window's rewrite", () => {
     const T2 = `/apps/notes/~s/${T}`;
     const atRoot = (body: ReadableStream<Uint8Array>, appId: string, token: string, origin?: string) => rewriteAppBaseStream(body, appId, token, origin, "markup", true);
     const page = '<a href="../notes/api/items">a</a><script>fetch("../notes/api/items?x=1")</script><a href="x/../notes/y">b</a><a href="../notes2/z">c</a>';
-    await everySplit(page, atRoot, page.replace('"../notes/api/items"', `"${T2}/api/items"`).replace('"../notes/api/items?x=1"', `"${T2}/api/items?x=1"`));
+    // Not in a script's code, read back from the reference: there a quote inside another site's URL could look like its start.
+    await everySplit(page, atRoot, page.replace('"../notes/api/items"', `"${T2}/api/items"`));
+    const script = `<script>fetch("https://cdn.example/'../notes/api/items")</script>`;
+    await everySplit(script, atRoot, script);
     // From a deeper folder it stays under the token by itself.
     await everySplit(page, markup, page);
     expect(rewriteAppHeader("Location", "../notes/login", "notes", T, "", true)).toBe(`${T2}/login`);
