@@ -3740,6 +3740,9 @@ function ChromeDesktopInner() {
           zIndex: noticeZIndex,
           right: NOTICE_MARGIN + mainIns.right,
           top: noticeTop,
+          // The phone stylesheet's own top replaces `top`; it adds this, so
+          // the bubbles stay under a trial box's banner there too (0px elsewhere).
+          ...({ "--trial-banner-inset": `${trialBannerInset}px` } as React.CSSProperties),
           // On a phone the bottom is bounded as well — wherever the top is:
           // the touch-phone stylesheet moves it under the app/chat header
           // (globals.css, `.desktop-notice-stack`). The box is see-through
@@ -4482,8 +4485,10 @@ function ChromeDesktopInner() {
           style={{
             zIndex: DESKTOP_LAYERS.menu,
             left: Math.min(ctxMenu.x, window.innerWidth - 220),
-            top: Math.min(ctxMenu.y, window.innerHeight - 400),
-            maxHeight: "calc(100vh - 80px)",
+            // Never above the desktop's top (the kiosk bar and a trial box's
+            // banner sit there), and as much shorter as that top is low.
+            top: Math.max(kioskBarInset + trialBannerInset, Math.min(ctxMenu.y, window.innerHeight - 400)),
+            maxHeight: `calc(100vh - ${80 + kioskBarInset + trialBannerInset}px)`,
           }}
           onClick={() => setCtxMenu(null)}
         >

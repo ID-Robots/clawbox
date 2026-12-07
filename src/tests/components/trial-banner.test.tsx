@@ -143,4 +143,30 @@ describe("the top of the desktop under the banner", () => {
     expect(el.style.top).toBe("0px");
     expect(el.style.height).toContain("56px");
   });
+
+  it("keeps the desktop's context menu below it on a short screen, and hands its height to the phone's notice rule", async () => {
+    Object.defineProperty(window, "innerHeight", { value: 400, configurable: true });
+    installFetch({ ...OWNER, trial: true });
+    render(<ChromeDesktop />);
+    await screen.findByTestId("trial-banner");
+    const stack = await screen.findByTestId("desktop-notice-stack");
+    await vi.waitFor(() => expect(stack.style.getPropertyValue("--trial-banner-inset")).toBe(`${BANNER_H}px`));
+    // innerHeight - 400 is 0: under the banner, before the clamp.
+    fireEvent.contextMenu(screen.getByTestId("desktop-surface"), { clientX: 300, clientY: 10 });
+    const menu = await screen.findByTestId("desktop-context-menu");
+    expect(menu.style.top).toBe(`${BANNER_H}px`);
+    expect(menu.style.maxHeight).toBe(`calc(100vh - ${80 + BANNER_H}px)`);
+  });
+
+  it("leaves the context menu where it was on a box with no banner", async () => {
+    Object.defineProperty(window, "innerHeight", { value: 400, configurable: true });
+    installFetch(OWNER);
+    render(<ChromeDesktop />);
+    const stack = await screen.findByTestId("desktop-notice-stack");
+    expect(stack.style.getPropertyValue("--trial-banner-inset")).toBe("0px");
+    fireEvent.contextMenu(screen.getByTestId("desktop-surface"), { clientX: 300, clientY: 10 });
+    const menu = await screen.findByTestId("desktop-context-menu");
+    expect(menu.style.top).toBe("0px");
+    expect(menu.style.maxHeight).toBe("calc(100vh - 80px)");
+  });
 });
