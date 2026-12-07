@@ -164,6 +164,12 @@ interface Action {
    * says why it is greyed out reads as a step.
    */
   blockedKey?: string;
+  /**
+   * Follows a task already running on the box (the panel re-attaching on
+   * open) instead of starting one: nothing new is started, so the trial
+   * box's real-ClawBox-only gate never stands in its way.
+   */
+  follows?: true;
 }
 
 /**
@@ -470,7 +476,7 @@ export default function LocalAiPanel({ active, edition }: { active: boolean; edi
     // row button keeps its own focus.
     if (from === "menu") triggerRefs.current.get(entry.id)?.focus();
     setMenuFor(null);
-    if (entry.kind !== "embedding" && ON_DEVICE_STARTS.has(action.id) && realOnlyGate("localAi")) return;
+    if (!action.follows && entry.kind !== "embedding" && ON_DEVICE_STARTS.has(action.id) && realOnlyGate("localAi")) return;
     pendingRef.current.add(entry.id);
     setPending((p) => new Set(p).add(entry.id));
     setError(null);
@@ -576,6 +582,7 @@ export default function LocalAiPanel({ active, edition }: { active: boolean; edi
           id: "install",
           labelKey: "localModels.menu.install",
           streams: true,
+          follows: true,
           run: () => followBackgroundTask(task.id),
         });
       }

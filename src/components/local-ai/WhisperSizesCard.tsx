@@ -8,6 +8,7 @@ import { WHISPER_SIZE_DOWNLOAD_KIND } from "@/lib/background-task-kinds";
 import { BackgroundTaskInline } from "@/components/BackgroundTaskProgress";
 import { BUTTON, CARD, CardHeading, DiskNote, InstallOutcomeView, InstallProgressView, PRIMARY_BUTTON } from "@/components/local-ai/ui";
 import { describeRefusal, useStreamedInstall } from "@/components/local-ai/use-streamed-install";
+import { useRealClawBoxOnly } from "@/components/RealClawBoxOnlyDialog";
 
 /**
  * Settings → Local AI → the size this box transcribes with.
@@ -57,6 +58,9 @@ export default function WhisperSizesCard({ onChanged }: { onChanged?: () => void
   const [removing, setRemoving] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const install = useStreamedInstall();
+  // Download/Use put an on-device model to work: on a trial box they open the
+  // real-ClawBox-only pop-up instead (Remove only frees disk, and stays).
+  const { gate: realOnlyGate, dialog: realOnlyDialog } = useRealClawBoxOnly();
 
   const refresh = useCallback(async () => {
     try {
@@ -90,6 +94,7 @@ export default function WhisperSizesCard({ onChanged }: { onChanged?: () => void
   }, [follow, onChanged, refresh]);
 
   const use = async (size: string) => {
+    if (realOnlyGate("localAi")) return;
     setNote(null);
     const ok = await install.run(size, (signal) => fetch("/setup-api/whisper", {
       method: "POST",
@@ -208,6 +213,7 @@ export default function WhisperSizesCard({ onChanged }: { onChanged?: () => void
           </p>
         )}
       </div>
+      {realOnlyDialog}
     </div>
   );
 }

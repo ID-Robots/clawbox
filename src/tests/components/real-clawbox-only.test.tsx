@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor, within } from "@/tests/helpers/test-utils";
 import SettingsApp, { type UISettings } from "@/components/SettingsApp";
 import LocalAiPanel from "@/components/LocalAiPanel";
+import WhisperSizesCard from "@/components/local-ai/WhisperSizesCard";
 import SystemProfilePanel from "@/components/SystemProfilePanel";
 import VoiceOutputPanel from "@/components/VoiceOutputPanel";
 import { RealClawBoxOnlyDialog } from "@/components/RealClawBoxOnlyDialog";
@@ -21,11 +22,15 @@ import { _resetSessionUserForTest } from "@/lib/use-session-user";
 // Mounts the whole Settings app for the Network cases.
 vi.setConfig({ testTimeout: 20_000 });
 
-vi.mock("@/lib/i18n", () => ({
-  LANGUAGES: [{ code: "en", name: "English" }],
-  I18nProvider: ({ children }: { children: ReactNode }) => <>{children}</>,
-  useT: () => ({ t: (key: string) => key, locale: "en", localeResolved: true, setLocale: vi.fn() }),
-}));
+// One `t` for every render: a new one each call re-runs every effect keyed on it.
+vi.mock("@/lib/i18n", () => {
+  const i18n = { t: (key: string) => key, locale: "en", localeResolved: true, setLocale: () => {} };
+  return {
+    LANGUAGES: [{ code: "en", name: "English" }],
+    I18nProvider: ({ children }: { children: ReactNode }) => <>{children}</>,
+    useT: () => i18n,
+  };
+});
 
 vi.mock("next/image", () => ({ default: () => null }));
 
@@ -203,6 +208,68 @@ describe("Settings → Local AI", () => {
     render(<LocalAiPanel active edition="openclaw" />);
     await install("whisper");
     await waitFor(() => expect(postedTo("/setup-api/whisper")).toEqual([{ url: "/setup-api/whisper", body: { action: "install-engine" } }]));
+    expect(screen.queryByTestId("real-clawbox-only-dialog")).toBeNull();
+  });
+
+  it("on a trial box, re-attaching to an install already running follows it and opens no pop-up", async () => {
+    trial = true;
+    const fetchMock = vi.mocked(fetch);
+    const base = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation(async (input, init) => {
+      const url = input.toString();
+      if (url === "/setup-api/background-jobs/tasks") return json({ tasks: [{ id: "t1", kind: "whisper-engine-install", state: "running" }] });
+      return base(input, init);
+    });
+    render(<LocalAiPanel active edition="openclaw" />);
+    await waitFor(() => expect(fetchMock.mock.calls.some(([u]) => String(u).startsWith("/setup-api/background-jobs/tasks/follow?id=t1"))).toBe(true));
+    await wait(50);
+    expect(screen.queryByTestId("real-clawbox-only-dialog")).toBeNull();
+    expect(posts).toEqual([]);
+  });
+});
+
+describe("Settings → Local AI → Whisper sizes", () => {
+  beforeEach(() => {
+    stubFetch((url) => {
+      if (url.startsWith("/setup-api/whisper")) {
+        return {
+          installed: true, running: true, active: "base", freeBytes: 10e9, reserveBytes: 0,
+          sizes: [
+            { id: "base", bytes: 1e8, cached: true, diskBytes: 1e8 },
+            { id: "small", bytes: 5e8, cached: false, diskBytes: null },
+            { id: "tiny", bytes: 7e7, cached: true, diskBytes: 7e7 },
+          ],
+        };
+      }
+      if (url.startsWith("/setup-api/background-jobs/tasks")) return { tasks: [] };
+      return undefined;
+    });
+  });
+
+  it("on a trial box, Download and Use open the pop-up and send nothing; Remove still works", async () => {
+    trial = true;
+    render(<WhisperSizesCard />);
+    const download = await screen.findByTestId("local-ai-whisper-use-small");
+    await wait(50);
+    fireEvent.click(download);
+    expect((await dialog()).dataset.feature).toBe("localAi");
+    fireEvent.click(screen.getByTestId("real-clawbox-only-close"));
+    await waitFor(() => expect(screen.queryByTestId("real-clawbox-only-dialog")).toBeNull());
+    fireEvent.click(screen.getByTestId("local-ai-whisper-use-tiny"));
+    expect((await dialog()).dataset.feature).toBe("localAi");
+    fireEvent.click(screen.getByTestId("real-clawbox-only-close"));
+    await wait(50);
+    expect(postedTo("/setup-api/whisper")).toEqual([]);
+
+    fireEvent.click(screen.getByTestId("local-ai-whisper-remove-tiny"));
+    await waitFor(() => expect(vi.mocked(fetch).mock.calls.some(([u, init]) => String(u) === "/setup-api/whisper?size=tiny" && init?.method === "DELETE")).toBe(true));
+    expect(screen.queryByTestId("real-clawbox-only-dialog")).toBeNull();
+  });
+
+  it("on any other box, Download fetches the size as before", async () => {
+    render(<WhisperSizesCard />);
+    fireEvent.click(await screen.findByTestId("local-ai-whisper-use-small"));
+    await waitFor(() => expect(postedTo("/setup-api/whisper")).toEqual([{ url: "/setup-api/whisper", body: { size: "small" } }]));
     expect(screen.queryByTestId("real-clawbox-only-dialog")).toBeNull();
   });
 });
