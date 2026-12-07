@@ -714,6 +714,15 @@ describe("the window's token (scripts/app-proxy-token.js)", () => {
     expect(await (await routes.GET(req(`${tokened}/books/2`), ctx("notes"))).text()).toBe(page);
   });
 
+  it("leaves a `../<id>/…` in a root-level script alone: it resolves against the page that loads the script, not the script's folder", async () => {
+    meta("notes");
+    const { token } = await tokenedWindow("notes");
+    const tokened = `/apps/notes/~s/${token}`;
+    const script = 'fetch("../notes/api/items")';
+    handler = (_r, res) => { res.writeHead(200, { "content-type": "text/javascript" }); res.end(script); };
+    expect(await (await routes.GET(req(`${tokened}/app.js`), ctx("notes"))).text()).toBe(script);
+  });
+
   it("sends a window to a tokened address only for an id the token rule accepts, so a bad one cannot loop", async () => {
     const res = await routes.GET(req("/apps/my.app/", { cookie: await ownerCookie(), headers: { accept: "text/html", "sec-fetch-dest": "iframe" } }), ctx("my.app"));
     expect(res.status).toBe(404);

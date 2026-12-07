@@ -219,6 +219,15 @@ describe("the window's rewrite", () => {
     expect(rewriteAppHeader("location", "http://box.local/apps/notes/login", "notes", T, "http://box.local")).toBe(`http://box.local/apps/notes/~s/${T}/login`);
   });
 
+  it("reads a style attribute as the browser decodes it: a quote written as a character reference opens one string, another site's", async () => {
+    const T2 = `/apps/notes/~s/${T}`;
+    // One string URL on cdn.example once `&quot;` is decoded, not url(…),url(/apps/notes/…).
+    const theirs = ['<div style="background:url(&quot;https://cdn.example/a),url(/apps/notes/z)&quot;)"></div>', '<div style="background:url(&#x27;//cdn.example/a),url(/apps/notes/z)&#x27;)"></div>'];
+    for (const page of theirs) await everySplit(page, markup, page);
+    const own = '<div style="background-image:url(&quot;/apps/notes/z&quot;)"></div><div style="background:url(/apps/notes/z)"></div>';
+    await everySplit(own, markup, own.replaceAll("/apps/notes/z", `${T2}/z`));
+  });
+
   it("tokens only the box's path when another site's URL ends right before it: url(…),url(…), a srcset's candidates, a Link's targets", async () => {
     const T2 = `/apps/notes/~s/${T}`;
     const sheet = ".a{background:url(https://cdn.example/a.png),url(/apps/notes/b.png)}.b{background:url(\"https://cdn.example/a.png\"),url(\"/apps/notes/c.png\")}";

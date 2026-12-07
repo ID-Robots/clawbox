@@ -255,6 +255,7 @@ async function proxy(request: NextRequest, params: Promise<{ id: string; path?: 
   // (a saved page would carry the token wherever the file goes).
   const rewrite = token !== null && upstream.status !== 206 && !download && (upstreamEncoding === "" || upstreamEncoding === "identity" || bodyWasDecoded) && isAppRewritableType(upstream.headers.get("content-type"));
   // The answer's own folder is the app's root, where `../<id>/…` climbs out of the token (see rewriteRefs).
+  // Not for code (a script, JSON): its URLs resolve against the page that loads it, wherever that is.
   const root = !rest.slice(1).includes("/");
   const out = new Headers();
   upstream.headers.forEach((value, key) => {
@@ -315,7 +316,7 @@ async function proxy(request: NextRequest, params: Promise<{ id: string; path?: 
   const rewritten = (b: ReadableStream<Uint8Array>, t: string) =>
     isFlightType(contentType) ? rewriteFlightStream(b, id, t, boxOrigin)
       : page ? rewriteInlineFlightStream(rewriteAppBaseStream(b, id, t, boxOrigin, kind, root), id, t, boxOrigin)
-        : rewriteAppBaseStream(b, id, t, boxOrigin, kind, root);
+        : rewriteAppBaseStream(b, id, t, boxOrigin, kind, root && kind !== "code");
   let body = method === "HEAD" || !upstream.body ? null : rewrite && token !== null ? rewritten(upstream.body, token) : upstream.body;
   // A page a window loads gets the Screenshot app's frame-capture guest
   // (src/lib/screenshot/frame-capture-guest.ts, TASK-3124): the sandbox keeps

@@ -426,7 +426,10 @@ const IN_SCRIPT = -2;
  * where a quote can sit inside another site's URL
  * (`<img src='https://cdn.example/"/apps/<id>/…'>`): an attribute's value
  * from its first character (`srcset`: each candidate's URL; `style`: as a
- * stylesheet), a `<style>` as a stylesheet, a `<script>` as code. Text, a
+ * stylesheet, but from its first character again after a `&` — the browser
+ * decodes a character reference before the stylesheet is read, and
+ * `url(&quot;https://cdn.example/a),url(/apps/<id>/…&quot;)` is one string,
+ * that site's), a `<style>` as a stylesheet, a `<script>` as code. Text, a
  * comment or the inside of a tag holds none. It also tells the RSC rows a
  * Next.js page inlines (`<script>self.__next_f.push(…)`) from text, or a
  * comment, that only looks like them (pushAt); those rows are
@@ -442,6 +445,8 @@ function markupScanner() {
   let quote = "";
   let valueStart = -1;
   let css: ReturnType<typeof cssScanner> | null = null;
+  // A `style` value has had a `&` so far: a character reference the stylesheet's tokens are read without.
+  let styleRef = false;
   // A srcset value: -1 none, 0 between candidates, 1 in a candidate's URL, 2 in its descriptors.
   let srcset = -1;
   let srcStart = -1;
@@ -507,6 +512,7 @@ function markupScanner() {
           quote = c === '"' || c === "'" ? c : "";
           valueStart = quote ? pos + 1 : pos;
           css = attr === "style" ? cssScanner() : null;
+          styleRef = false;
           srcset = attr === "srcset" || attr === "imagesrcset" ? 0 : -1;
           if (quote) return;
           continue;
@@ -516,8 +522,10 @@ function markupScanner() {
             srcset = -1;
             if (c === ">") endOfTag(pos);
             else state = 4;
-          } else if (css) css.step(c, pos);
-          else if (srcset === 0) {
+          } else if (css) {
+            if (c === "&") styleRef = true;
+            css.step(c, pos);
+          } else if (srcset === 0) {
             if (!HTML_SPACE.test(c) && c !== ",") { srcset = 1; srcStart = pos; srcLast = c; }
           } else if (srcset === 1) {
             // A URL ends at white space; one that ends in a comma has no descriptors.
@@ -569,7 +577,8 @@ function markupScanner() {
     step,
     /** The absolute offset the URL holding the position read to starts at; -1 for none, IN_SCRIPT in a script's code. */
     start(): number {
-      if (state === 8) return css ? css.start() : srcset === -1 ? valueStart : srcset === 1 ? srcStart : -1;
+      // A `style` value with a character reference before: its whole value so far, which parsedLead reads as the browser decodes it.
+      if (state === 8) return css ? (styleRef ? valueStart : css.start()) : srcset === -1 ? valueStart : srcset === 1 ? srcStart : -1;
       if (state !== 13) return -1;
       if (raw === "script") return push === FLIGHT_PUSH.length ? -1 : IN_SCRIPT;
       return css ? css.start() : -1;
