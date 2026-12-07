@@ -758,7 +758,7 @@ describe.skipIf(!hasPython3)("openclaw-db-maintenance.py prestart — rollback c
     expect(existsSync(stateBak)).toBe(false);
     expect(r.out).toMatch(/rollback copy of agent main kept: its integrity check failed: quick_check: /);
     const logged = maintenanceLog();
-    expect(logged).toContain(`rollback copy of agent ops kept: its integrity check failed: foreign_key_check: a child row refers to a missing parent row — ${opsBak} (50000 bytes)`);
+    expect(logged).toMatch(new RegExp(`rollback copy of agent ops kept: its integrity check failed: foreign_key_check: a child row refers to a missing parent row; next try at the first gateway start after \\S+ — ${opsBak.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} \\(50000 bytes\\)`));
     expect(logged).toMatch(new RegExp(`rollback copy of agent main kept: its integrity check failed: quick_check: .* — ${mainBak.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} \\(50000 bytes\\)`));
     expect(logged).toMatch(/update captures: 1 kept \(5 KB, oldest 0 days\): 1 waits for every database to pass its integrity check \(agent main: its integrity check failed: quick_check: /);
   });
@@ -867,6 +867,64 @@ describe.skipIf(!hasPython3)("openclaw-db-maintenance.py prestart — rollback c
     expect(existsSync(bak)).toBe(false);
     expect(r.out).toMatch(/removed the pre-migration copy of agent main \(50 KB\)/);
     expect(deferred()).toBeUndefined();
+  });
+
+  it("does not check a database again for 24 h after its check failed, keeps its copies saying why, and only a pass clears it", () => {
+    // A row whose parent is missing: the core may carry on over it, the check fails it.
+    makeDb(agentDb("main"), { userVersion: AGENT_SCHEMA, rows: 10 });
+    const orphan = [
+      "import sqlite3, sys",
+      "c = sqlite3.connect(sys.argv[1])",
+      "c.execute('CREATE TABLE parent(id INTEGER PRIMARY KEY)')",
+      "c.execute('CREATE TABLE child(id INTEGER PRIMARY KEY, parent_id INTEGER REFERENCES parent(id))')",
+      "c.execute('INSERT INTO child VALUES (1, 42)')",
+      "c.commit()",
+    ].join("\n");
+    sh(orphan, [agentDb("main")]);
+    const bak = backup(agentDb("main"));
+    gatewayStartedSince();
+    const checks = path.join(root, "checks.log");
+    const checked = () => (existsSync(checks) ? readFileSync(checks, "utf-8").trim().split("\n").filter(Boolean) : []);
+    const deferred = () => record().integrityCheckDeferred?.[agentDb("main")];
+    const nextTry = (at: number) => new Date((at + 86400) * 1000).toISOString().replace(/\.\d+Z$/, "Z");
+    const why = "foreign_key_check: a child row refers to a missing parent row";
+
+    // The check finishes and fails: copies kept, and remembered with the reason.
+    let r = prestart([], { OC_CHECKS: checks });
+    expect(r.status).toBe(0);
+    expect(checked()).toEqual([agentDb("main")]);
+    expect(existsSync(bak)).toBe(true);
+    const at = deferred();
+    expect(at).toBeGreaterThan(Date.now() / 1000 - 120);
+    expect(r.out).toContain(`rollback copy of agent main kept: its integrity check failed: ${why}; next try at the first gateway start after ${nextTry(at)} — ${bak} (50000 bytes)`);
+
+    // 23 h later: no check at all, the copies stay, with the earlier start's reason.
+    r = prestart([], { OC_CHECKS: checks }, 23 / 24);
+    expect(r.status).toBe(0);
+    expect(checked()).toHaveLength(1);
+    expect(existsSync(bak)).toBe(true);
+    expect(calledWith()).toEqual([]);
+    expect(deferred()).toBe(at);
+    expect(r.out).toContain(`rollback copy of agent main kept: its integrity check failed at an earlier gateway start: ${why}; next try at the first gateway start after ${nextTry(at)} — ${bak} (50000 bytes)`);
+    expect(r.out).not.toMatch(/could not finish/);
+
+    // 25 h later: checked again; it still fails, so it is put off from now.
+    r = prestart([], { OC_CHECKS: checks }, 25 / 24);
+    expect(r.status).toBe(0);
+    expect(checked()).toEqual([agentDb("main"), agentDb("main")]);
+    expect(existsSync(bak)).toBe(true);
+    expect(deferred()).toBeGreaterThan(at + 86400);
+    expect(r.out).toContain(`rollback copy of agent main kept: its integrity check failed: ${why}; next try at the first gateway start after ${nextTry(deferred())} — `);
+
+    // The row's parent comes back; 25 h after that, the check passes and the copies go.
+    sh("import sqlite3, sys\nc = sqlite3.connect(sys.argv[1])\nc.execute('INSERT INTO parent VALUES (42)')\nc.commit()", [agentDb("main")]);
+    r = prestart([], { OC_CHECKS: checks }, 50 / 24);
+    expect(r.status).toBe(0);
+    expect(checked()).toHaveLength(3);
+    expect(existsSync(bak)).toBe(false);
+    expect(r.out).toMatch(/removed the pre-migration copy of agent main \(50 KB\)/);
+    expect(record().integrityCheckDeferred).toBeUndefined();
+    expect(record().integrityCheckFailed).toBeUndefined();
   });
 
   // Root reads a mode-000 directory all the same, so only a non-root run can

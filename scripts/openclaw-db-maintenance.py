@@ -970,13 +970,17 @@ INTEGRITY_RETRY_S = 24 * 3600
 
 def integrity_problem(db, deadline, record):
     """None when the database passes the read-only check now, else why not.
-    Checked at most once per run. A check that did not finish, or found no
-    time left, is not run again for INTEGRITY_RETRY_S (the record's
-    `integrityCheckDeferred`, path → time): a database too big to check in a
-    start's budget would otherwise hold up every gateway start for nothing."""
+    Checked at most once per run. A check that did not finish, found no time
+    left, or failed is not run again for INTEGRITY_RETRY_S (the record's
+    `integrityCheckDeferred`, path → time, and `integrityCheckFailed`, path →
+    why): a database too big to check in a start's budget, or one that fails
+    it, would otherwise hold up every gateway start for nothing. Only a pass
+    clears it."""
     if "integrityProblem" not in db:
         deferred = record.get("integrityCheckDeferred")
         deferred = dict(deferred) if isinstance(deferred, dict) else {}
+        failed = record.get("integrityCheckFailed")
+        failed = dict(failed) if isinstance(failed, dict) else {}
         at, now = deferred.get(db["path"]), time.time()
         try:
             at = float(at) if isinstance(at, (int, float)) and not isinstance(at, bool) else None
@@ -987,13 +991,19 @@ def integrity_problem(db, deadline, record):
             at = deferred[db["path"]] = now
         left = int(deadline - time.monotonic() - KILL_GRACE_S)
         if at is not None and now - at < INTEGRITY_RETRY_S:
-            db["integrityProblem"] = "its integrity check could not finish at an earlier gateway start"
+            why = failed.get(db["path"])
+            if isinstance(why, str):
+                db["integrityProblem"] = "its integrity check failed at an earlier gateway start: %s" % why[:300]
+            else:
+                db["integrityProblem"] = "its integrity check could not finish at an earlier gateway start"
         elif left < 1:
+            failed.pop(db["path"], None)
             at = deferred[db["path"]] = now
             db["integrityProblem"] = "no time left in this gateway start for its integrity check"
         else:
             rc, out, err = _run(sys.executable or "python3", ["-I", "-c", INTEGRITY_CHECK_PY, db["path"]], left)
             deferred.pop(db["path"], None)
+            failed.pop(db["path"], None)
             if rc == 0 and out.strip() == "ok":
                 db["integrityProblem"] = None
             elif rc is None:
@@ -1001,6 +1011,8 @@ def integrity_problem(db, deadline, record):
                 db["integrityProblem"] = "its integrity check did not finish in the %d s left in this gateway start" % left
             else:
                 tail = (err.strip().splitlines() or out.strip().splitlines() or ["exit %s" % rc])[-1][:300]
+                at = deferred[db["path"]] = now
+                failed[db["path"]] = tail
                 db["integrityProblem"] = "its integrity check failed: %s" % tail
         if db["path"] in deferred:
             db["integrityProblem"] += "; next try at the first gateway start after %s" % iso(at + INTEGRITY_RETRY_S)
@@ -1008,6 +1020,10 @@ def integrity_problem(db, deadline, record):
             record["integrityCheckDeferred"] = deferred
         else:
             record.pop("integrityCheckDeferred", None)
+        if failed:
+            record["integrityCheckFailed"] = failed
+        else:
+            record.pop("integrityCheckFailed", None)
     return db["integrityProblem"]
 
 
