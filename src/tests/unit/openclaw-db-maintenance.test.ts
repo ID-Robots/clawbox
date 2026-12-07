@@ -786,6 +786,31 @@ describe.skipIf(!hasPython3)("openclaw-db-maintenance.py prestart — rollback c
     expect(r.out).toMatch(/removed the update capture run-1 \(5 KB\)/);
   });
 
+  // Root reads a mode-000 directory all the same, so only a non-root run can
+  // make one unreadable.
+  it.skipIf(process.getuid?.() === 0)("keeps an update capture with a directory it cannot read, as one of unknown age", () => {
+    // The walk that dates a capture passed over what it could not list, and
+    // the part it did see was older than the gateway's start.
+    makeDb(agentDb("main"), { userVersion: AGENT_SCHEMA, rows: 100, deleted: 1 });
+    const run = captureRun();
+    const nested = path.join(run, "state");
+    mkdirSync(nested);
+    writeFileSync(path.join(nested, "openclaw.sqlite"), "z".repeat(5_000));
+    chmodSync(nested, 0o000);
+    gatewayStartedSince();
+    try {
+      const r = prestart();
+
+      expect(r.status).toBe(0);
+      expect(existsSync(path.join(run, "openclaw.sqlite"))).toBe(true);
+      expect(r.out).toMatch(/update captures: 1 kept \(5 KB, 1 of unknown age\): 1 waits for a gateway start on the migrated databases/);
+      expect(r.out).not.toMatch(/removed the update capture|could not remove/);
+    } finally {
+      chmodSync(nested, 0o755);
+    }
+    expect(existsSync(path.join(nested, "openclaw.sqlite"))).toBe(true);
+  });
+
   it("keeps the copies after a failed or rolled-back update", () => {
     makeDb(agentDb("main"), { userVersion: AGENT_SCHEMA, rows: 100, deleted: 1 });
     const bak = backup(agentDb("main"));

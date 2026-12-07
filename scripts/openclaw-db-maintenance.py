@@ -1136,17 +1136,21 @@ def cleanup(args, dbs, core, status, record, deadline):
     def written_and_size(run):
         # tree_time() and tree_bytes() in ONE walk: every kept capture is
         # walked on every gateway start, and its size is only for the line below.
+        # Anything the walk cannot list or lstat makes the age unknown (0.0):
+        # what it did not see may have been written after any start.
+        failed = []
         latest, total = 0.0, 0
-        for base, dirs, files in os.walk(run, followlinks=False):
+        for base, dirs, files in os.walk(run, onerror=failed.append, followlinks=False):
             for name in [""] + files + dirs:
                 try:
                     st = os.lstat(os.path.join(base, name) if name else base)
-                except OSError:
+                except OSError as exc:
+                    failed.append(exc)
                     continue
                 latest = max(latest, st.st_mtime, st.st_ctime)
                 if stat.S_ISREG(st.st_mode):
                     total += st.st_size
-        return latest, total
+        return (0.0 if failed else latest), total
 
     # The captures kept are counted, not listed: a box can keep many of them
     # for a long time, and a line each was most of what every gateway start
@@ -1158,7 +1162,7 @@ def cleanup(args, dbs, core, status, record, deadline):
         # A capture is a copy of the whole state: it goes only when EVERY
         # database passes its integrity check — and never when there are no
         # databases left, where it may be the only copy there is. One the walk
-        # could not read (0.0) is of unknown age: no start is proven after it.
+        # could not read in full (0.0) is of unknown age: no start is proven after it.
         written, size = written_and_size(run)
         if not dbs:
             no_dbs_n += 1
