@@ -968,9 +968,10 @@ INTEGRITY_CHECK_PY = (
 INTEGRITY_RETRY_S = 24 * 3600
 
 
-def integrity_problem(db, deadline, record):
+def integrity_problem(db, deadline, record, check=True):
     """None when the database passes the read-only check now, else why not.
-    Checked at most once per run. A check that did not finish, found no time
+    Checked at most once per run; with check=False not at all, and None
+    unless the problem is already known (this run, or put off as below). A check that did not finish, found no time
     left, or failed is not run again for INTEGRITY_RETRY_S (the record's
     `integrityCheckDeferred`, path → time, and `integrityCheckFailed`, path →
     why): a database too big to check in a start's budget, or one that fails
@@ -997,6 +998,8 @@ def integrity_problem(db, deadline, record):
                 db["integrityProblem"] = "its integrity check failed at an earlier gateway start: %s" % why[:300]
             else:
                 db["integrityProblem"] = "its integrity check could not finish at an earlier gateway start"
+        elif not check:
+            return None
         elif left < 1:
             at = deferred[db["path"]] = now
             db["integrityProblem"] = "no time left in this gateway start for its integrity check"
@@ -1225,7 +1228,9 @@ def cleanup(args, dbs, core, status, record, deadline):
         elif not written or not started_since(guard, written):
             unstarted_n += 1
         else:
-            failing = next(((db, p) for db in dbs for p in [integrity_problem(db, deadline, record)] if p), None)
+            # A database whose check is put off keeps the capture anyway: then
+            # no other database is checked for it.
+            failing = next(((db, p) for check in (False, True) for db in dbs for p in [integrity_problem(db, deadline, record, check)] if p), None)
             if not failing:
                 freed = remove_tree(run)
                 removed += freed

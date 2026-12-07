@@ -1026,6 +1026,47 @@ describe.skipIf(!hasPython3)("openclaw-db-maintenance.py prestart — rollback c
     expect(existsSync(run)).toBe(true);
   });
 
+  it("checks no other database for an update capture while one's check is put off, or failed, within 24 h", () => {
+    makeDb(agentDb("main"), { userVersion: AGENT_SCHEMA, rows: 10 });
+    makeDb(agentDb("ops"), { userVersion: AGENT_SCHEMA, rows: 10 });
+    const run = captureRun();
+    gatewayStartedSince();
+    const checks = path.join(root, "checks.log");
+    const checked = () => (existsSync(checks) ? readFileSync(checks, "utf-8").trim().split("\n").filter(Boolean) : []);
+
+    // agent main passes; agent ops' check does not finish, and is put off.
+    let r = prestart([], { OC_CHECKS: checks, OC_STALL: agentDb("ops") });
+    expect(checked()).toEqual([agentDb("main"), agentDb("ops")]);
+    expect(existsSync(run)).toBe(true);
+
+    // An hour later the capture stays for agent ops, and agent main is not checked again for it.
+    r = prestart([], { OC_CHECKS: checks }, 1 / 24);
+    expect(r.status).toBe(0);
+    expect(checked()).toHaveLength(2);
+    expect(existsSync(run)).toBe(true);
+    expect(r.out).toMatch(/update captures: 1 kept \(5 KB, oldest 0 days\): 1 waits for every database to pass its integrity check \(agent ops: its integrity check could not finish at an earlier gateway start; next try at /);
+
+    // The same while a finished check of agent ops failed.
+    sh(
+      [
+        "import sqlite3, sys",
+        "c = sqlite3.connect(sys.argv[1])",
+        "c.execute('CREATE TABLE parent(id INTEGER PRIMARY KEY)')",
+        "c.execute('CREATE TABLE child(id INTEGER PRIMARY KEY, parent_id INTEGER REFERENCES parent(id))')",
+        "c.execute('INSERT INTO child VALUES (1, 42)')",
+        "c.commit()",
+      ].join("\n"),
+      [agentDb("ops")],
+    );
+    r = prestart([], { OC_CHECKS: checks }, 25 / 24);
+    expect(checked()).toEqual([agentDb("main"), agentDb("ops"), agentDb("main"), agentDb("ops")]);
+    r = prestart([], { OC_CHECKS: checks }, 26 / 24);
+    expect(r.status).toBe(0);
+    expect(checked()).toHaveLength(4);
+    expect(existsSync(run)).toBe(true);
+    expect(r.out).toMatch(/1 waits for every database to pass its integrity check \(agent ops: its integrity check failed at an earlier gateway start: foreign_key_check: /);
+  });
+
   // Root reads a mode-000 directory all the same, so only a non-root run can
   // make one unreadable.
   it.skipIf(process.getuid?.() === 0)("keeps an update capture with a directory it cannot read, as one of unknown age", () => {
