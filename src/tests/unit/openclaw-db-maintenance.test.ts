@@ -768,6 +768,53 @@ describe.skipIf(!hasPython3)("openclaw-db-maintenance.py prestart — rollback c
     expect(logged).toMatch(/update captures: 1 kept \(5 KB, oldest 0 days\): 1 waits for every database to pass its integrity check \(agent main: its integrity check failed: quick_check: /);
   });
 
+  it("keeps an update capture that holds a database no longer live, saying why: it may be its only copy", () => {
+    makeDb(agentDb("main"), { userVersion: AGENT_SCHEMA, rows: 10 });
+    makeDb(agentDb("ops"), { userVersion: AGENT_SCHEMA, rows: 10 });
+    const captures = `${stateDir}.update-captures`;
+    mkdirSync(captures);
+    writeFileSync(path.join(captures, ".openclaw-private-update-capture"), "openclaw-private-update-capture-v1\n");
+    // The core's layout: each database copied to payload/<n> and named in manifest.json.
+    const manifestRun = (name: string, held: { role: string; agentId?: string; path: string }[]) => {
+      const run = path.join(captures, name);
+      mkdirSync(path.join(run, "payload"), { recursive: true });
+      held.forEach((_, i) => writeFileSync(path.join(run, "payload", String(i)), "y".repeat(5_000)));
+      writeFileSync(path.join(run, "manifest.json"), JSON.stringify({ schemaVersion: 2, kind: "update-recovery", stateDir, databases: held }));
+      return run;
+    };
+    const both = manifestRun("run-1", [
+      { role: "agent", agentId: "main", path: agentDb("main") },
+      { role: "agent", agentId: "ops", path: agentDb("ops") },
+      { role: "global", path: stateDb() },
+    ]);
+    // A capture laid out like the state directory itself.
+    const tree = path.join(captures, "run-2");
+    for (const id of ["main", "ops"]) {
+      mkdirSync(path.join(tree, "agents", id, "agent"), { recursive: true });
+      writeFileSync(path.join(tree, "agents", id, "agent", "openclaw-agent.sqlite"), "y".repeat(5_000));
+    }
+    // The control: a capture of the databases that are still live (and an
+    // entry that names no path a file can have).
+    const survivors = manifestRun("run-3", [
+      { role: "agent", agentId: "main", path: agentDb("main") },
+      { role: "global", path: stateDb() },
+      { role: "agent", agentId: "x", path: `${agentDb("x")}\u0000` },
+    ]);
+    // Agent ops is removed; the gateway has started since the captures, and agent main passes.
+    rmSync(path.join(stateDir, "agents", "ops"), { recursive: true });
+    gatewayStartedSince();
+
+    const r = prestart();
+
+    expect(r.status).toBe(0);
+    expect(existsSync(both)).toBe(true);
+    expect(existsSync(tree)).toBe(true);
+    expect(existsSync(survivors)).toBe(false);
+    expect(r.out).toMatch(/removed the update capture run-3 /);
+    expect(r.out).not.toMatch(/removed the update capture run-[12] /);
+    expect(maintenanceLog()).toMatch(new RegExp(`update captures: 2 kept \\([^)]*\\): 2 kept holding a database that is no longer live \\(it may be its only copy: ${agentDb("ops").replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\);`));
+  });
+
   it("keeps the copies until the gateway has started on the migrated databases", () => {
     makeDb(agentDb("main"), { userVersion: AGENT_SCHEMA, rows: 100, deleted: 1 });
     // The last start the guard saw was BEFORE the migration made its copies.

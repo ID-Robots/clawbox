@@ -1198,17 +1198,30 @@ def cleanup(args, dbs, core, status, record, deadline):
     # The captures kept are counted, not listed: a box can keep many of them
     # for a long time, and a line each was most of what every gateway start
     # printed.
-    unchecked_n = no_dbs_n = unstarted_n = kept_bytes = unknown_age_n = 0
-    waiting_on = []
+    unchecked_n = no_dbs_n = unstarted_n = kept_bytes = unknown_age_n = gone_n = 0
+    waiting_on, gone_from = [], []
     oldest = None
+    live = {os.path.realpath(db["path"]) for db in dbs}
     for run in runs:
         # A capture is a copy of the whole state: it goes only when EVERY
         # database passes its integrity check — and never when there are no
-        # databases left, where it may be the only copy there is. One the walk
-        # could not read in full (0.0) is of unknown age: no start is proven after it.
+        # databases left, or when a database it holds is no longer live: it
+        # may be the only copy there is. One the walk could not read in full
+        # (0.0) is of unknown age: no start is proven after it.
         written, size = written_and_size(run)
+        # What it holds: the databases its manifest names (the core keeps them
+        # as payload/<n>), and any laid out in it the way discovery finds the live ones.
+        listed = (read_json(os.path.join(run, "manifest.json")) or {}).get("databases")
+        held = [d.get("path") for d in listed if isinstance(d, dict)] if isinstance(listed, list) else []
+        held += [os.path.join(args.state_dir, os.path.relpath(d["path"], run)) for d in discover(run, None)]
+        gone = [p for p in held if isinstance(p, str) and "\0" not in p and os.path.realpath(p) not in live]
         if not dbs:
             no_dbs_n += 1
+        elif gone:
+            gone_n += 1
+            for p in gone:
+                if p not in gone_from:
+                    gone_from.append(p)
         elif not written or not started_since(guard, written):
             unstarted_n += 1
         else:
@@ -1228,7 +1241,7 @@ def cleanup(args, dbs, core, status, record, deadline):
             oldest = written if oldest is None else min(oldest, written)
         else:
             unknown_age_n += 1
-    kept = unchecked_n + no_dbs_n + unstarted_n
+    kept = unchecked_n + no_dbs_n + unstarted_n + gone_n
     if kept:
         def waits(n):
             return "%d %s" % (n, "waits" if n == 1 else "wait")
@@ -1238,6 +1251,8 @@ def cleanup(args, dbs, core, status, record, deadline):
             reasons.append("%s for every database to pass its integrity check (%s)" % (waits(unchecked_n), "; ".join(waiting_on)))
         if no_dbs_n:
             reasons.append("%d kept with no databases left (it may be the only copy there is)" % no_dbs_n)
+        if gone_n:
+            reasons.append("%d kept holding a database that is no longer live (it may be its only copy: %s)" % (gone_n, ", ".join(gone_from)))
         if unstarted_n:
             reasons.append("%s for a gateway start on the migrated databases" % waits(unstarted_n))
         ages = []
