@@ -22,6 +22,7 @@ import {
 } from "@/lib/window-snap";
 import { setDeskScreens, type DeskScreen } from "@/lib/desktop-screens";
 import { KIOSK_BAR_VAR } from "@/lib/kiosk-bar-inset";
+import { setTrialBannerInset } from "@/lib/trial-banner";
 
 /**
  * Snapping, maximizing, clamping and fitting over a ROW of monitors (monitor
@@ -314,6 +315,21 @@ describe("over a row of monitors", () => {
       setBar(40);
       mountShelf(78);
       expect(workArea(ROW_MAIN_RIGHT[1], 300)).toEqual({ x: MON_W, y: 40, width: MON_W - 300, height: MON_H - 78 - 40 });
+    });
+
+    it("starts another monitor below a trial box's banner when its top is under it; shelf and chat stay main-only", () => {
+      setDeskScreens(ROW_MAIN_LEFT);
+      mountShelf(78);
+      setTrialBannerInset(32);
+      try {
+        expect(workArea(ROW_MAIN_LEFT[1], 300)).toEqual({ x: MON_W, y: 32, width: MON_W, height: MON_H - 32 });
+        expect(workArea(ROW_MAIN_LEFT[0], 300)).toEqual({ x: 0, y: 32, width: MON_W - 300, height: MON_H - 78 - 32 });
+        // A monitor lower than the banner is untouched; one partly under it loses only the overlap.
+        expect(workArea(scr("low", MON_W, 100, MON_W, MON_H))).toEqual({ x: MON_W, y: 100, width: MON_W, height: MON_H });
+        expect(workArea(scr("part", MON_W, 20, MON_W, MON_H))).toEqual({ x: MON_W, y: 32, width: MON_W, height: MON_H - 12 });
+      } finally {
+        setTrialBannerInset(0);
+      }
     });
   });
 

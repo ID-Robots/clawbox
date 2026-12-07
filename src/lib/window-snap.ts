@@ -150,10 +150,15 @@ export function desktopTop(): number {
  * The part of a screen windows may fill. The MAIN screen (the only one there
  * is without a monitor layout) starts under the kiosk bar, stops above the
  * shelf and, beside a docked chat, short of the strip the chat takes
- * (`rInset`); another monitor of a multi-monitor desktop is all window space.
+ * (`rInset`); another monitor of a multi-monitor desktop is all window space,
+ * except a trial box's banner: it spans the page's whole width, so a monitor
+ * whose top sits under it starts below it too.
  */
 export function workArea(screen: DeskScreen, rInset = 0): DeskRect {
-  if (!screen.main) return { x: screen.x, y: screen.y, width: screen.width, height: screen.height };
+  if (!screen.main) {
+    const cut = Math.max(0, trialBannerInset() - screen.y);
+    return { x: screen.x, y: screen.y + cut, width: screen.width, height: screen.height - cut };
+  }
   const top = desktopTop();
   return {
     x: screen.x,
