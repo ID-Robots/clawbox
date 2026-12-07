@@ -8793,10 +8793,10 @@ step_openclaw_install() {
     elif [ -n "$_oc_native_missing" ]; then
       echo "CLAWBOX-WARN[openclaw-plugin-native-missing]: OpenClaw plugin(s) $_oc_native_missing cannot load: npm did not install their native package for this box. The next update that moves OpenClaw tries again."
     fi
-    # Complete: the gateway's pre-start retires the copies once every database
-    # has passed a compaction's integrity check — compacted by the pre-start
-    # itself only when the owner turned nightly maintenance on, otherwise by
-    # the owner's own "Run now"; until then the copies stay. The core's own
+    # Complete: the gateway's pre-start retires the copies once the gateway
+    # has started on the migrated databases and each passes a read-only
+    # integrity check, whether or not the owner turned nightly maintenance
+    # on; until then the copies stay. The core's own
     # standalone `doctor --fix` retires its sealed standalone Doctor captures
     # once they are over 30 days old, and never an incomplete capture or an
     # update capture (pinned docs, docs/cli/update/repair-and-recovery.md

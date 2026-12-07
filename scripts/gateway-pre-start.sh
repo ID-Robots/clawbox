@@ -11515,9 +11515,9 @@ fi
 #     box's 9.8 GB agent database as free pages that incremental auto_vacuum
 #     never returns (5.0 GB after compaction, 4 min on a Nano);
 #   - removes the migration's rollback copies once every database is on the
-#     declared schema and has passed a compaction's integrity checks — with the
-#     switch off too, but then only on a check already recorded (a "Run now"):
-#     nothing is compacted to earn one, and an unchecked copy stays.
+#     declared schema, the gateway has started on the migrated databases and
+#     the database passes a read-only quick_check and foreign_key_check at this
+#     start — with the switch off too: that check only reads.
 #
 # LAST in the script, so it is budgeted against the time the rest of this
 # pre-start has already taken: the unit kills ExecStartPre at TimeoutStartSec
