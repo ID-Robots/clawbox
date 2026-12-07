@@ -11,6 +11,7 @@
  */
 
 import { kioskBarInset } from "./kiosk-bar-inset";
+import { trialBannerInset } from "./trial-banner";
 import { hasNeighbour, mainScreen, screenAt, screenForRect, getDeskScreens, deskScreens, type DeskRect, type DeskScreen } from "./desktop-screens";
 
 export type SnapZone =
@@ -136,12 +137,13 @@ export function shelfHeight(): number {
 /**
  * The top of the desktop: 0, or the height of the kiosk bar the laptop's
  * kiosk extension draws over the page while other tabs are open
- * (`kiosk-bar-inset.ts`). Everything that lays a surface against the top edge
- * starts here, or the title bar it puts there is under the bar and cannot be
- * grabbed.
+ * (`kiosk-bar-inset.ts`), plus a trial box's banner under it
+ * (`trial-banner.ts`, 0 on every other box). Everything that lays a surface
+ * against the top edge starts here, or the title bar it puts there is under
+ * the bar and cannot be grabbed.
  */
 export function desktopTop(): number {
-  return kioskBarInset();
+  return kioskBarInset() + trialBannerInset();
 }
 
 /**

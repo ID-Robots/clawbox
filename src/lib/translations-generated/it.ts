@@ -2348,6 +2348,8 @@ const table: Record<string, string> = {
   "desktop.telegramRequestTitle": "Nuova richiesta di accesso da Telegram",
   "desktop.toast.dismiss": "Ignora",
   "desktop.toast.openSettings": "Apri Impostazioni → {section}",
+  "desktop.trial.bannerBuy": "Ottieni il ClawBox completo",
+  "desktop.trial.bannerText": "Questa è la versione di prova di ClawBox.",
   "files.actionsFor": "Azioni per {name}",
   "files.binaryFile": "Questo sembra un file binario e non può essere modificato come testo.",
   "files.cannotUndo": "Questa azione non può essere annullata.",

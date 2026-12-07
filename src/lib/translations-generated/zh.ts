@@ -2348,6 +2348,8 @@ const table: Record<string, string> = {
   "desktop.telegramRequestTitle": "新的 Telegram 访问申请",
   "desktop.toast.dismiss": "关闭",
   "desktop.toast.openSettings": "打开设置 → {section}",
+  "desktop.trial.bannerBuy": "获取完整版 ClawBox",
+  "desktop.trial.bannerText": "这是 ClawBox 的测试版。",
   "files.actionsFor": "{name} 的操作",
   "files.binaryFile": "这似乎是二进制文件，无法作为文本编辑。",
   "files.cannotUndo": "此操作无法撤销。",

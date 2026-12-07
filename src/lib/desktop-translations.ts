@@ -272,6 +272,8 @@ export const desktopTranslations: Record<Locale, Record<string, string>> = {
     "tray.batteryMinutes": "{minutes} min",
     "desktop.toast.dismiss": "Dismiss",
     "desktop.toast.openSettings": "Open Settings → {section}",
+    "desktop.trial.bannerText": "This is the test version of ClawBox.",
+    "desktop.trial.bannerBuy": "Get the full ClawBox",
     "desktop.chromeNotInstalled": "Google Chrome is not installed on this ClawBox. To install it, open the Terminal in the ClawBox folder and run: sudo bash install.sh --step google_chrome_install",
 
     // === ChatApp ===

@@ -533,6 +533,7 @@ import { typedReplyAutoPlays } from '@/lib/spoken-reply-autoplay'
 import SnapPreviewOverlay from '@/components/SnapPreviewOverlay'
 import { DESKTOP_GAP, DESKTOP_LAYERS, clampFloatingRect, desktopTop, dockedChatMaxWidth, dockedChatWidth, getSnapRect, MIN_DOCKED_CHAT_WIDTH, getSnapZone, snapTargetAt, type SnapTarget } from '@/lib/window-snap'
 import { useKioskBarInset } from '@/lib/kiosk-bar-inset'
+import { useTrialBannerInset } from '@/lib/trial-banner'
 import { mainInsets, mainScreen } from '@/lib/desktop-screens'
 import { useDeskScreens } from '@/lib/use-desk-screens'
 import { extractImageFilesFromClipboard } from '@/lib/clipboard'
@@ -1027,9 +1028,9 @@ function shownCodingCardIds(transcript: HTMLElement | null): string[] {
 function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, onOpenFull, onOpenSettingsSection, onThinkingChange, onPanelModeChange, initialPanelWidth, floatingZIndex, onFocus, mascotX, mobile = false, trayMode = false }: ChatPopupProps) {
   const { t, locale } = useT()
   const tr = useTr()
-  // The kiosk bar's height on the laptop (0 everywhere else): the docked panel
-  // starts under it.
-  const barInset = useKioskBarInset()
+  // The kiosk bar's height on the laptop, and a trial box's banner's (0
+  // everywhere else): the docked panel starts under them.
+  const barInset = useKioskBarInset() + useTrialBannerInset()
   // The main monitor when the desktop is spread over several (null with one
   // screen): the chat docks to ITS right edge and floats above the crab on it.
   const deskScreens = useDeskScreens()
@@ -7947,7 +7948,8 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, onOpen
         bottom: `calc(${SHELF_HEIGHT_PX + DESKTOP_GAP + ins.bottom}px + env(safe-area-inset-bottom, 0px))`,
       }
     : mobile
-      ? { left: 0, top: 0, right: 0, bottom: 0 }
+      // Full screen on a phone, under a trial box's banner (0 everywhere else).
+      ? { left: 0, top: barInset, right: 0, bottom: 0 }
       : pos
         ? { left: pos.x, top: pos.y, bottom: 'auto' }
         : trayMode
@@ -8498,8 +8500,9 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, onOpen
                 // Full-screen on a phone, the installed app included: the header
                 // must clear the status bar / notch and the composer — with the
                 // big microphone in it — the gesture bar, or the one control a
-                // driver reaches for sits under the system's own.
-                paddingTop: 'env(safe-area-inset-top, 0px)',
+                // driver reaches for sits under the system's own. Under a
+                // trial box's banner (`barInset`) the banner already clears it.
+                paddingTop: barInset > 0 ? 0 : 'env(safe-area-inset-top, 0px)',
                 paddingBottom: 'env(safe-area-inset-bottom, 0px)',
                 boxSizing: 'border-box',
               }

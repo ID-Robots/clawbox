@@ -2348,6 +2348,8 @@ const table: Record<string, string> = {
   "desktop.telegramRequestTitle": "Ny åtkomstbegäran via Telegram",
   "desktop.toast.dismiss": "Stäng",
   "desktop.toast.openSettings": "Öppna Inställningar → {section}",
+  "desktop.trial.bannerBuy": "Skaffa fullversionen av ClawBox",
+  "desktop.trial.bannerText": "Det här är testversionen av ClawBox.",
   "files.actionsFor": "Åtgärder för {name}",
   "files.binaryFile": "Det här ser ut som en binärfil och kan inte redigeras som text.",
   "files.cannotUndo": "Den här åtgärden går inte att ångra.",
