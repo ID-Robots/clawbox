@@ -978,8 +978,15 @@ def integrity_problem(db, deadline, record):
         deferred = record.get("integrityCheckDeferred")
         deferred = dict(deferred) if isinstance(deferred, dict) else {}
         at, now = deferred.get(db["path"]), time.time()
+        try:
+            at = float(at) if isinstance(at, (int, float)) and not isinstance(at, bool) else None
+        except OverflowError:
+            at = None
+        if at is not None and at > now:
+            # The clock was set back since: the 24 h count from now, not never.
+            at = deferred[db["path"]] = now
         left = int(deadline - time.monotonic() - KILL_GRACE_S)
-        if isinstance(at, (int, float)) and not isinstance(at, bool) and 0 <= now - at < INTEGRITY_RETRY_S:
+        if at is not None and now - at < INTEGRITY_RETRY_S:
             db["integrityProblem"] = "its integrity check could not finish at an earlier gateway start"
         elif left < 1:
             at = deferred[db["path"]] = now
