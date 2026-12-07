@@ -295,7 +295,33 @@ describe("the source build goes into a tree of its own", () => {
     expect(r.code).toBe(0);
     const tree = path.join(tmp, "llama.cpp", `build-${PIN.slice(0, 12)}-cpu`);
     expect(r.out).toContain(`TREE=${tree}`);
-    expect(calls()).toContain(`-B ${tree} -DCMAKE_BUILD_TYPE=Release -DGGML_CUDA=OFF\n`);
+    expect(calls()).toContain(`-B ${tree} -DCMAKE_BUILD_TYPE=Release -DGGML_CUDA=OFF -DLLAMA_BUILD_UI=OFF -DLLAMA_USE_PREBUILT_UI=OFF\n`);
+  });
+
+  // TASK-3216: on a shallow checkout llama.cpp counts its build number from the
+  // commits it has (b3025 instead of b12233) and fetched that build's web UI,
+  // whose files the pin's check refused — and a retry used the same assets
+  // again from the tree. llama-server runs with --no-webui here.
+  it("neither fetches nor builds the web UI, and drops a UI an earlier attempt left in the tree", () => {
+    const tree = path.join(tmp, "llama.cpp", `build-${PIN.slice(0, 12)}-cuda`);
+    fs.mkdirSync(path.join(tree, "tools", "ui", "dist"), { recursive: true });
+    fs.writeFileSync(path.join(tree, "tools", "ui", ".ui-stamp"), "ggml-org/llama-ui|b3025");
+    fs.writeFileSync(path.join(tree, "tools", "ui", "dist", "index.html"), "old");
+    const r = run(`
+      as_clawbox_login() {
+        echo "LOGIN $*" >> "${tmp}/calls"
+        case "$*" in
+          *"cmake -S "*) bash -c "\${*%%&& cd *}" ;;
+          *"cmake --build "*) mkdir -p "${tree}/bin"; printf '#!/bin/sh\\n' > "${tree}/bin/llama-server"; chmod +x "${tree}/bin/llama-server" ;;
+        esac
+      }
+      as_clawbox() { if [ "$1" = git ]; then echo "${PIN}"; else "$@"; fi; }
+      mkdir -p "${tmp}/llama.cpp/.git"
+      build_llamacpp_from_source "${tmp}/llama.cpp" ${PIN} ON
+    `);
+    expect(r.code).toBe(0);
+    expect(calls()).toContain(`-DGGML_CUDA=ON -DCMAKE_CUDA_ARCHITECTURES=87 -DLLAMA_BUILD_UI=OFF -DLLAMA_USE_PREBUILT_UI=OFF\n`);
+    expect(fs.existsSync(path.join(tree, "tools", "ui"))).toBe(false);
   });
 
   it("refuses to build anything but the pin — no 'whatever is checked out'", () => {

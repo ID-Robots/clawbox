@@ -13967,10 +13967,16 @@ build_llamacpp_from_source() {
   if [ "$want_cuda" = "ON" ]; then
     flags+=(-DCMAKE_CUDA_ARCHITECTURES=87)
   fi
+  # No web UI: llama-server runs with --no-webui here. llama.cpp fetches the UI
+  # of the build NUMBER it counts from the checkout's history, and a shallow
+  # checkout (what installs before the pin made) counts thousands too few: the
+  # UI of that older build failed the pin's asset check, and every retry used
+  # the same assets again from $tree/tools/ui. So that goes with the cache.
+  flags+=(-DLLAMA_BUILD_UI=OFF -DLLAMA_USE_PREBUILT_UI=OFF)
   jobs="$(llamacpp_build_jobs)"
   started=$SECONDS
   echo "  Installing llama.cpp server (CUDA=$want_cuda): llama.cpp ${pin:0:9} into $(basename "$tree"), $jobs compile jobs..."
-  as_clawbox_login "rm -f $tree/CMakeCache.txt && rm -rf $tree/CMakeFiles && cd $llama_dir && cmake -S . -B $tree ${flags[*]}" || return 1
+  as_clawbox_login "rm -f $tree/CMakeCache.txt && rm -rf $tree/CMakeFiles $tree/tools/ui && cd $llama_dir && cmake -S . -B $tree ${flags[*]}" || return 1
   # nice: the gateway and the web server are running beside an update's build.
   as_clawbox_login "cd $llama_dir && nice -n 10 cmake --build $tree --config Release -j$jobs --target llama-server" || return 1
   [ -x "$tree/bin/llama-server" ] || return 1
