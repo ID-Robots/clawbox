@@ -156,7 +156,8 @@ export function desktopTop(): number {
  */
 export function workArea(screen: DeskScreen, rInset = 0): DeskRect {
   if (!screen.main) {
-    const cut = Math.max(0, trialBannerInset() - screen.y);
+    const bannerBottom = trialBannerInset() > 0 ? desktopTop() : 0;
+    const cut = Math.max(0, bannerBottom - screen.y);
     return { x: screen.x, y: screen.y + cut, width: screen.width, height: screen.height - cut };
   }
   const top = desktopTop();

@@ -331,6 +331,18 @@ describe("over a row of monitors", () => {
         setTrialBannerInset(0);
       }
     });
+
+    it("starts another monitor below the banner's bottom edge when the banner sits under the kiosk bar", () => {
+      setDeskScreens(ROW_MAIN_LEFT);
+      setBar(40);
+      setTrialBannerInset(32);
+      try {
+        expect(workArea(ROW_MAIN_LEFT[1])).toEqual({ x: MON_W, y: 72, width: MON_W, height: MON_H - 72 });
+      } finally {
+        setTrialBannerInset(0);
+        setBar(0);
+      }
+    });
   });
 
   describe("maximizedRect", () => {
