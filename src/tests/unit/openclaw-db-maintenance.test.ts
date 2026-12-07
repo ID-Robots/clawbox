@@ -750,6 +750,19 @@ describe.skipIf(!hasPython3)("openclaw-db-maintenance.py prestart — rollback c
     expect(logged).toContain(`removed the update capture run-1 (5 KB): every database passed its integrity check — ${run}, 5000 bytes`);
   });
 
+  it("skips the core's own cleanup when the integrity check used up the start's time", () => {
+    makeDb(agentDb("main"), { userVersion: AGENT_SCHEMA, rows: 10 });
+    const bak = backup(agentDb("main"));
+    gatewayStartedSince();
+
+    const r = prestart([], { OC_CHECKS: path.join(root, "checks.log"), OC_OUT_OF_TIME: "1" });
+
+    expect(r.status).toBe(0);
+    expect(calledWith()).not.toContain("update cleanup --yes --json");
+    expect(r.out).toMatch(/openclaw update cleanup skipped: no time left in this gateway start/);
+    expect(existsSync(bak)).toBe(false);
+  });
+
   it("keeps the copies of a database that fails the integrity check, and the update capture, saying why", () => {
     // agent main: a b-tree page overwritten (quick_check); agent ops: a row
     // whose parent is missing (foreign_key_check). The state database is fine.

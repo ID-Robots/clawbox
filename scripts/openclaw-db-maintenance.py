@@ -1165,10 +1165,16 @@ def cleanup(args, dbs, core, status, record, deadline):
             # that is all of them — but whatever it does retire is retired by
             # its owner, manifests and all.
             binary = args.openclaw_bin
-            rc, out, err = _run(binary, ["update", "cleanup", "--yes", "--json"], int(min(120, deadline - time.monotonic() - KILL_GRACE_S)))
-            report = last_json_object(out) or {}
-            totals = report.get("totals") if isinstance(report.get("totals"), dict) else {}
-            log("openclaw update cleanup: exit %s%s" % (rc, (", removed %s" % human(totals.get("removedBytes"))) if totals.get("removedBytes") else ""))
+            # A check before it may have used up the start: _run gives at least
+            # 1 s plus its kill grace, which would run past the deadline.
+            left = int(min(120, deadline - time.monotonic() - KILL_GRACE_S))
+            if left < 1:
+                log("openclaw update cleanup skipped: no time left in this gateway start")
+            else:
+                rc, out, err = _run(binary, ["update", "cleanup", "--yes", "--json"], left)
+                report = last_json_object(out) or {}
+                totals = report.get("totals") if isinstance(report.get("totals"), dict) else {}
+                log("openclaw update cleanup: exit %s%s" % (rc, (", removed %s" % human(totals.get("removedBytes"))) if totals.get("removedBytes") else ""))
             for other in pending:
                 other["backups"], other["capturing"] = backups_beside(other["path"])
             if not db["backups"]:
