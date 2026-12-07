@@ -23,21 +23,20 @@ carry, and this is ClawBox's half of each, driving OpenClaw's OWN commands:
        leaves behind, which OpenClaw's routine incremental auto_vacuum never
        returns to the filesystem. Also every database a schema migration has
        left a ``*.pre-startup-migration-*.bak`` group beside, whatever its
-       free pages: that run is the integrity check the clean-up below needs.
-       Only when the filesystem has at least the database's size free, and
+       free pages. Only when the filesystem has at least the database's size free, and
        only while the time budget the pre-start passes lasts.
     3. Removes the migration's rollback copies (the ``.bak`` groups beside the
        databases, and ``<state-dir>.update-captures/``) once the migration is
        VERIFIED: every database on the declared schema, no incomplete doctor
-       run recorded for this core, and a successful compaction — which runs
-       OpenClaw's ``quick_check``/``integrity_check``/``foreign_key_check`` —
-       of the database AFTER its copy was taken. And only once the gateway has
-       STARTED on the migrated databases (``start-guard`` below records that):
-       a database can pass every SQLite check and still hold a row the core
-       refuses at startup, and the copy is then the way back. Runs with the
-       switch off too, because it compacts nothing itself: the compaction it
-       counts is one already recorded — a "Run now", or a start while the
-       switch was on — and with none recorded since the copy, the copy stays.
+       run recorded for this core, no start-loop recovery still unsettled, and
+       the database passing a READ-ONLY ``quick_check`` and
+       ``foreign_key_check`` at this start (an update capture: every database).
+       And only once the gateway has STARTED on the migrated databases
+       (``start-guard`` below records that): a database can pass every SQLite
+       check and still hold a row the core refuses at startup, and the copy is
+       then the way back. Runs with the switch off too: the check only reads.
+       What it removes (path, bytes) and what it keeps, and why, also goes to
+       ``data/openclaw-db-maintenance.log``.
        The core's own standalone ``doctor --fix`` retires its sealed standalone
        Doctor captures once they are over 30 days old, and "incomplete
        captures and update captures are never retired automatically" (pinned
@@ -946,6 +945,50 @@ def migration_verified(dbs, core, status):
     return True, None
 
 
+# The clean-up's integrity check of a migrated database: READ-ONLY, the
+# database as it is now, whatever the owner's compaction switch says. The
+# core's migration checks default to a whole-database quick_check plus the
+# foreign-key check (pinned docs, docs/cli/doctor/running.md), and it has no
+# check-only command for every database (`--state-sqlite` has only `compact`),
+# so the clean-up asks SQLite the same two questions. In a child process, so
+# the start's deadline can stop it on any SQLite version.
+INTEGRITY_CHECK_PY = (
+    "import sqlite3, sys, urllib.parse\n"
+    "con = sqlite3.connect('file:' + urllib.parse.quote(sys.argv[1]) + '?mode=ro', uri=True, timeout=2)\n"
+    "row = con.execute('PRAGMA quick_check(1)').fetchone()\n"
+    "if not row or row[0] != 'ok':\n"
+    "    sys.exit('quick_check: %s' % (' '.join(str(row[0]).split()) if row else 'no answer'))\n"
+    "row = con.execute('PRAGMA foreign_key_check').fetchone()\n"
+    "if row:\n"
+    "    sys.exit('foreign_key_check: a %s row refers to a missing %s row' % (row[0], row[2]))\n"
+    "print('ok')\n"
+)
+
+
+def integrity_problem(db, deadline):
+    """None when the database passes the read-only check now, else why not.
+    Checked at most once per run."""
+    if "integrityProblem" not in db:
+        left = int(deadline - time.monotonic() - KILL_GRACE_S)
+        if left < 1:
+            db["integrityProblem"] = "no time left in this gateway start for its integrity check"
+        else:
+            rc, out, err = _run(sys.executable or "python3", ["-I", "-c", INTEGRITY_CHECK_PY, db["path"]], left)
+            if rc == 0 and out.strip() == "ok":
+                db["integrityProblem"] = None
+            elif rc is None:
+                db["integrityProblem"] = "its integrity check did not finish in the %d s left in this gateway start" % left
+            else:
+                tail = (err.strip().splitlines() or out.strip().splitlines() or ["exit %s" % rc])[-1][:300]
+                db["integrityProblem"] = "its integrity check failed: %s" % tail
+    return db["integrityProblem"]
+
+
+def copies_of(dbs):
+    """The rollback copies beside these databases, for the log: path and bytes."""
+    return ", ".join("%s (%d bytes)" % (b["path"], b["bytes"]) for db in dbs for b in db["backups"])
+
+
 def remove_files(paths):
     removed = 0
     for path in paths:
@@ -1033,32 +1076,41 @@ def remove_tree(root):
 
 def cleanup(args, dbs, core, status, record, deadline):
     """Retire the migration's rollback copies once the migration is verified."""
+    global _LOG_FH
     pending = [db for db in dbs if db["backups"]]
     root, runs = capture_dirs(args.state_dir)
     if not pending and not runs:
         return
+    # What goes and what stays, and why, is kept in the maintenance log too.
+    if _LOG_FH is None:
+        _LOG_FH = open_log(os.path.join(args.data_dir, MAINTAIN_LOG_FILE))
+
+    def kept_all(why):
+        log("migration rollback copies kept%s%s" % (why, (" — " + copies_of(pending)) if pending else ""))
+
     if deadline - time.monotonic() - KILL_GRACE_S < 30:
-        log("migration rollback copies kept for the next gateway start: no time left in this one")
+        kept_all(" for the next gateway start: no time left in this one")
         return
     ok, why = migration_verified(dbs, core, status)
     if not ok:
-        log("migration rollback copies kept: %s" % why)
+        kept_all(": %s" % why)
         return
     guard = read_json(os.path.join(args.data_dir, GUARD_FILE)) or {}
     if recovery_unsettled(guard, time.time()):
-        log("migration rollback copies kept: the gateway's start-loop recovery has not settled")
+        kept_all(": the gateway's start-loop recovery has not settled")
         return
     native_tried = False
     removed = 0
     for db in pending:
         if db["capturing"]:
-            log("rollback copy of %s kept: a copy is still being written" % label(db))
-            continue
-        if not verified_after_backup(db, record):
-            log("rollback copy of %s kept until a compaction has checked its integrity" % label(db))
+            log("rollback copy of %s kept: a copy is still being written — %s" % (label(db), copies_of([db])))
             continue
         if not started_since(guard, max(b["mtime"] for b in db["backups"])):
-            log("rollback copy of %s kept until the gateway has started on the migrated database" % label(db))
+            log("rollback copy of %s kept until the gateway has started on the migrated database — %s" % (label(db), copies_of([db])))
+            continue
+        problem = integrity_problem(db, deadline)
+        if problem:
+            log("rollback copy of %s kept: %s — %s" % (label(db), problem, copies_of([db])))
             continue
         if not native_tried:
             native_tried = True
@@ -1075,9 +1127,11 @@ def cleanup(args, dbs, core, status, record, deadline):
                 other["backups"], other["capturing"] = backups_beside(other["path"])
             if not db["backups"]:
                 continue
-        freed = remove_files([b["path"] for b in db["backups"]])
-        removed += freed
-        log("removed the pre-migration copy of %s (%s): the migrated database passed its integrity check" % (label(db), human(freed)))
+        for b in db["backups"]:
+            freed = remove_files([b["path"]])
+            removed += freed
+            if not os.path.lexists(b["path"]):
+                log("removed the pre-migration copy of %s (%s): the migrated database passed its integrity check — %s, %d bytes" % (label(db), human(freed), b["path"], freed))
 
     def written_and_size(run):
         # tree_time() and tree_bytes() in ONE walk: every kept capture is
@@ -1094,31 +1148,33 @@ def cleanup(args, dbs, core, status, record, deadline):
                     total += st.st_size
         return latest, total
 
-    # The captures kept are counted, not listed: with compaction off (the
-    # default) this keeps every one of them, and a line each was most of what
-    # every gateway start printed.
+    # The captures kept are counted, not listed: a box can keep many of them
+    # for a long time, and a line each was most of what every gateway start
+    # printed.
     unchecked_n = no_dbs_n = unstarted_n = kept_bytes = unknown_age_n = 0
     waiting_on = []
     oldest = None
     for run in runs:
         # A capture is a copy of the whole state: it goes only when EVERY
-        # database passed a compaction after it was written — and never when
-        # there are no databases left, where it may be the only copy there is.
+        # database passes its integrity check — and never when there are no
+        # databases left, where it may be the only copy there is. One the walk
+        # could not read (0.0) is of unknown age: no start is proven after it.
         written, size = written_and_size(run)
-        unchecked = [db for db in dbs if not verified_since(db, record, written)]
         if not dbs:
             no_dbs_n += 1
-        elif unchecked:
-            unchecked_n += 1
-            if label(unchecked[0]) not in waiting_on:
-                waiting_on.append(label(unchecked[0]))
-        elif not started_since(guard, written):
+        elif not written or not started_since(guard, written):
             unstarted_n += 1
         else:
-            freed = remove_tree(run)
-            removed += freed
-            log("removed the update capture %s (%s)" % (os.path.basename(run), human(freed)))
-            continue
+            failing = next(((db, p) for db in dbs for p in [integrity_problem(db, deadline)] if p), None)
+            if not failing:
+                freed = remove_tree(run)
+                removed += freed
+                log("removed the update capture %s (%s): every database passed its integrity check — %s, %d bytes" % (os.path.basename(run), human(freed), run, freed))
+                continue
+            unchecked_n += 1
+            note = "%s: %s" % (label(failing[0]), failing[1])
+            if note not in waiting_on:
+                waiting_on.append(note)
         kept_bytes += size
         # 0.0 is a capture the walk could not read, not one from 1970.
         if written > 0:
@@ -1132,7 +1188,7 @@ def cleanup(args, dbs, core, status, record, deadline):
 
         reasons = []
         if unchecked_n:
-            reasons.append("%s for a compaction's integrity check (%s)" % (waits(unchecked_n), ", ".join(waiting_on)))
+            reasons.append("%s for every database to pass its integrity check (%s)" % (waits(unchecked_n), "; ".join(waiting_on)))
         if no_dbs_n:
             reasons.append("%d kept with no databases left (it may be the only copy there is)" % no_dbs_n)
         if unstarted_n:

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { spawn, spawnSync } from "node:child_process";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
@@ -336,17 +336,6 @@ describe.skipIf(!hasPython3)("openclaw-db-maintenance.py prestart — the owner'
     expect(statSync(agentDb("main")).size).toBeLessThan(before / 2);
   });
 
-  it("keeps a migration's rollback copy it would have had to compact to check, compacting nothing", () => {
-    makeDb(agentDb("main"), { userVersion: AGENT_SCHEMA, rows: 100, deleted: 1 });
-    const bak = `${agentDb("main")}.pre-startup-migration-20261020T101010Z-abc.bak`;
-    writeFileSync(bak, "x".repeat(50_000));
-    writeFileSync(path.join(dataDir, "openclaw-start-guard.json"), JSON.stringify({ version: 1, provenAt: Date.now() / 1000 + 1 }));
-    const r = prestart();
-    expect(calledWith()).toEqual([]);
-    expect(existsSync(bak)).toBe(true);
-    expect(r.out).toMatch(/rollback copy of agent main kept until a compaction has checked its integrity/);
-  });
-
   it("still retires a rollback copy whose database already passed a recorded integrity check after it", () => {
     // The check came from a compaction the owner asked for (a "Run now", or a
     // start while the switch was on: both record `lastCompact` the same way),
@@ -466,16 +455,6 @@ describe.skipIf(!hasPython3)("openclaw-db-maintenance.py prestart — the migrat
     expect(calledWith()).not.toContain("update cleanup --yes --json");
   });
 
-  it("keeps a copy whose compaction exited 0 but reported no integrity verdict", () => {
-    makeDb(agentDb("main"), { userVersion: AGENT_SCHEMA, rows: 100, deleted: 1 });
-    const bak = backup(agentDb("main"));
-    gatewayStartedSince();
-    const r = prestart([], { OC_NO_VERDICT: "1" });
-    expect(record().databases["agent:main"].lastCompact).toMatchObject({ ok: true, exit: 0, integrity: "unreported" });
-    expect(existsSync(bak)).toBe(true);
-    expect(r.out).toMatch(/rollback copy of agent main kept until a compaction has checked its integrity/);
-  });
-
   it("keeps every copy while a start-loop recovery has not settled", () => {
     makeDb(agentDb("main"), { userVersion: AGENT_SCHEMA, rows: 100, deleted: 1 });
     const bak = backup(agentDb("main"));
@@ -503,16 +482,13 @@ describe.skipIf(!hasPython3)("openclaw-db-maintenance.py prestart — the migrat
     expect(calledWith()).not.toContain("update cleanup --yes --json");
   });
 
-  it("keeps a copy whose compaction failed, and one still being captured", () => {
-    makeDb(agentDb("main"), { userVersion: AGENT_SCHEMA, rows: 100, deleted: 1 });
+  it("keeps a copy while another is still being captured", () => {
     makeDb(agentDb("ops"), { userVersion: AGENT_SCHEMA, rows: 100, deleted: 1 });
-    const failed = backup(agentDb("main"));
     const capturing = backup(agentDb("ops"));
     writeFileSync(`${agentDb("ops")}.pre-startup-migration-next.bak.capturing`, "");
-    const r = prestart([], { OC_COMPACT_EXIT: "1" });
-    expect(existsSync(failed)).toBe(true);
+    gatewayStartedSince();
+    const r = prestart();
     expect(existsSync(capturing)).toBe(true);
-    expect(r.out).toMatch(/rollback copy of agent main kept until a compaction has checked its integrity/);
     expect(r.out).toMatch(/rollback copy of agent ops kept: a copy is still being written/);
   });
 
@@ -523,22 +499,6 @@ describe.skipIf(!hasPython3)("openclaw-db-maintenance.py prestart — the migrat
     const r = prestart();
     expect(existsSync(bak)).toBe(true);
     expect(r.out).toMatch(/kept: the last doctor --fix for this core did not complete/);
-  });
-
-  it("never counts a compaction from before the copy was taken", () => {
-    makeDb(agentDb("main"), { userVersion: AGENT_SCHEMA, rows: 400, deleted: 300 });
-    prestart();
-    expect(record().databases["agent:main"].lastCompact.ok).toBe(true);
-    // The copy arrives later — but carrying an OLD mtime, the way a copy that
-    // preserves its source's times would. Its ctime still says when it landed.
-    const bak = backup(agentDb("main"));
-    const past = new Date(Date.now() - 86_400_000);
-    utimesSync(bak, past, past);
-    writeFileSync(calls, "");
-    // No time for another compaction in this start: the copy must stay.
-    const r = prestart(["--budget-seconds", "70", "--cli-overhead-seconds", "100"]);
-    expect(existsSync(bak)).toBe(true);
-    expect(r.out).toMatch(/rollback copy of agent main kept until a compaction has checked its integrity/);
   });
 
   it("checks every database after an update capture, and only then retires it — with no .bak anywhere", () => {
@@ -560,16 +520,6 @@ describe.skipIf(!hasPython3)("openclaw-db-maintenance.py prestart — the migrat
     expect(existsSync(path.join(captures, "run-1"))).toBe(false);
     expect(existsSync(captures)).toBe(false);
     expect(r.out).toMatch(/removed the update capture run-1/);
-  });
-
-  it("keeps an update capture while any database has not passed its check since", () => {
-    makeDb(agentDb("main"), { userVersion: AGENT_SCHEMA, rows: 100, deleted: 1 });
-    const captures = `${stateDir}.update-captures`;
-    mkdirSync(path.join(captures, "run-1"), { recursive: true });
-    writeFileSync(path.join(captures, "run-1", ".openclaw-private-update-capture"), "openclaw-private-update-capture-v1\n");
-    const r = prestart([], { OC_COMPACT_EXIT: "1" });
-    expect(existsSync(path.join(captures, "run-1"))).toBe(true);
-    expect(r.out).toMatch(/update captures: 1 kept \(.*\): 1 waits for a compaction's integrity check \(agent main\)/);
   });
 
   it("never retires an update capture when there are no databases left — it may be the only copy", () => {
@@ -618,7 +568,7 @@ describe.skipIf(!hasPython3)("openclaw-db-maintenance.py prestart — the migrat
     const r = prestart([], { OC_COMPACT_EXIT: "1" });
 
     const [line] = captureLines(r.out);
-    expect(line).toContain("update captures: 5 kept (25 KB, oldest 0 days): 5 wait for a compaction's integrity check (agent main)");
+    expect(line).toContain("update captures: 5 kept (25 KB, oldest 0 days): 5 wait for a gateway start on the migrated databases");
     expect(line).toContain("OpenClaw's own standalone doctor --fix retires sealed Doctor captures once they are over 30 days old");
     // Not every host's update runs a standalone doctor (an x64 one at the pin
     // runs none), so the line names the doctor run, never the update.
@@ -668,25 +618,6 @@ describe.skipIf(!hasPython3)("openclaw-db-maintenance.py prestart — the migrat
     ]);
   });
 
-  it("never counts a compaction from before an update capture was written", () => {
-    makeDb(agentDb("main"), { userVersion: AGENT_SCHEMA, rows: 400, deleted: 300 });
-    makeDb(stateDb(), { userVersion: STATE_SCHEMA, rows: 300, deleted: 200 });
-    prestart();
-    expect(record().databases["agent:main"].lastCompact.ok).toBe(true);
-    expect(record().databases.state.lastCompact.ok).toBe(true);
-    // The capture arrives later, carrying OLD mtimes the way a copy that keeps
-    // its source's times would; its ctime still says when it landed.
-    const [run] = captureRuns(1);
-    const past = new Date(Date.now() - 86_400_000);
-    utimesSync(path.join(run, "openclaw.sqlite"), past, past);
-    utimesSync(run, past, past);
-    gatewayStartedSince();
-    // No time for another compaction in this start: the capture must stay.
-    const r = prestart(["--budget-seconds", "70", "--cli-overhead-seconds", "100"]);
-    expect(existsSync(run)).toBe(true);
-    expect(r.out).toMatch(/update captures: 1 kept \(5 KB, oldest 0 days\): 1 waits for a compaction's integrity check \(agent main\)/);
-  });
-
   it("retires the core's marked update captures once everything is verified, and nothing unmarked", () => {
     makeDb(agentDb("main"), { userVersion: AGENT_SCHEMA, rows: 100, deleted: 1 });
     backup(agentDb("main"));
@@ -703,6 +634,148 @@ describe.skipIf(!hasPython3)("openclaw-db-maintenance.py prestart — the migrat
     expect(existsSync(path.join(captures, "run-1"))).toBe(false);
     expect(existsSync(path.join(captures, "someone-elses", "keep.txt"))).toBe(true);
     expect(r.out).toMatch(/removed the update capture run-1 \(20 KB\)/);
+  });
+});
+
+describe.skipIf(!hasPython3)("openclaw-db-maintenance.py prestart — rollback copies with compaction off (the default)", () => {
+  // No switch saved: the pre-start compacts nothing, and the clean-up's own
+  // read-only integrity check is what lets a verified update's copies go.
+  const maintenanceLog = () => readFileSync(path.join(dataDir, "openclaw-db-maintenance.log"), "utf-8");
+
+  function backup(db: string, id = "20261020T101010Z-abc"): string {
+    const bak = `${db}.pre-startup-migration-${id}.bak`;
+    writeFileSync(bak, "x".repeat(50_000));
+    return bak;
+  }
+
+  /** One marked update capture `run-1` holding a 5,000-byte file. */
+  function captureRun(): string {
+    const captures = `${stateDir}.update-captures`;
+    const run = path.join(captures, "run-1");
+    mkdirSync(run, { recursive: true });
+    writeFileSync(path.join(captures, ".openclaw-private-update-capture"), "openclaw-private-update-capture-v1\n");
+    writeFileSync(path.join(run, "openclaw.sqlite"), "y".repeat(5_000));
+    return run;
+  }
+
+  /** What start-guard records once the gateway reached `gateway ready` at `at` (seconds). */
+  function gatewayStartedAt(at: number): void {
+    writeFileSync(path.join(dataDir, "openclaw-start-guard.json"), JSON.stringify({ version: 1, provenAt: at }));
+  }
+  const gatewayStartedSince = () => gatewayStartedAt(Date.now() / 1000 + 1);
+
+  it("removes the copies once the gateway has started on the migrated databases and they pass the check, compacting nothing", () => {
+    makeDb(agentDb("main"), { userVersion: AGENT_SCHEMA, rows: 100, deleted: 1 });
+    const bak = backup(agentDb("main"));
+    const stateBak = backup(stateDb(), "20261020T101010Z-def");
+    const run = captureRun();
+    gatewayStartedSince();
+
+    const r = prestart();
+
+    expect(r.status).toBe(0);
+    expect(r.out).toMatch(/compaction is off/);
+    expect(calledWith()).toEqual(["update cleanup --yes --json"]);
+    expect(record().databases?.["agent:main"]?.lastCompact).toBeUndefined();
+    expect(existsSync(bak)).toBe(false);
+    expect(existsSync(stateBak)).toBe(false);
+    expect(existsSync(run)).toBe(false);
+    expect(existsSync(agentDb("main"))).toBe(true);
+    expect(record().cleanup.removedBytes).toBe(105_000);
+    const logged = maintenanceLog();
+    expect(logged).toContain(`removed the pre-migration copy of agent main (50 KB): the migrated database passed its integrity check — ${bak}, 50000 bytes`);
+    expect(logged).toContain(`removed the pre-migration copy of the shared state database (50 KB): the migrated database passed its integrity check — ${stateBak}, 50000 bytes`);
+    expect(logged).toContain(`removed the update capture run-1 (5 KB): every database passed its integrity check — ${run}, 5000 bytes`);
+  });
+
+  it("keeps the copies of a database that fails the integrity check, and the update capture, saying why", () => {
+    // agent main: a b-tree page overwritten (quick_check); agent ops: a row
+    // whose parent is missing (foreign_key_check). The state database is fine.
+    makeDb(agentDb("main"), { userVersion: AGENT_SCHEMA, rows: 40 });
+    sh("import sys\nwith open(sys.argv[1], 'r+b') as f:\n    f.seek(4096 * 5)\n    f.write(b'\\xff' * 16)", [agentDb("main")]);
+    makeDb(agentDb("ops"), { userVersion: AGENT_SCHEMA, rows: 10 });
+    sh(
+      [
+        "import sqlite3, sys",
+        "c = sqlite3.connect(sys.argv[1])",
+        "c.execute('CREATE TABLE parent(id INTEGER PRIMARY KEY)')",
+        "c.execute('CREATE TABLE child(id INTEGER PRIMARY KEY, parent_id INTEGER REFERENCES parent(id))')",
+        "c.execute('INSERT INTO child VALUES (1, 42)')",
+        "c.commit()",
+      ].join("\n"),
+      [agentDb("ops")],
+    );
+    const mainBak = backup(agentDb("main"));
+    const opsBak = backup(agentDb("ops"));
+    const stateBak = backup(stateDb());
+    const run = captureRun();
+    gatewayStartedSince();
+
+    const r = prestart();
+
+    expect(existsSync(mainBak)).toBe(true);
+    expect(existsSync(opsBak)).toBe(true);
+    expect(existsSync(run)).toBe(true);
+    expect(existsSync(stateBak)).toBe(false);
+    expect(r.out).toMatch(/rollback copy of agent main kept: its integrity check failed: quick_check: /);
+    const logged = maintenanceLog();
+    expect(logged).toContain(`rollback copy of agent ops kept: its integrity check failed: foreign_key_check: a child row refers to a missing parent row — ${opsBak} (50000 bytes)`);
+    expect(logged).toMatch(new RegExp(`rollback copy of agent main kept: its integrity check failed: quick_check: .* — ${mainBak.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} \\(50000 bytes\\)`));
+    expect(logged).toMatch(/update captures: 1 kept \(5 KB, oldest 0 days\): 1 waits for every database to pass its integrity check \(agent main: its integrity check failed: quick_check: /);
+  });
+
+  it("keeps the copies until the gateway has started on the migrated databases", () => {
+    makeDb(agentDb("main"), { userVersion: AGENT_SCHEMA, rows: 100, deleted: 1 });
+    // The last start the guard saw was BEFORE the migration made its copies.
+    gatewayStartedAt(Date.now() / 1000 - 3600);
+    const bak = backup(agentDb("main"));
+    const run = captureRun();
+
+    const r = prestart();
+
+    expect(existsSync(bak)).toBe(true);
+    expect(existsSync(run)).toBe(true);
+    expect(calledWith()).toEqual([]);
+    expect(r.out).toMatch(/rollback copy of agent main kept until the gateway has started on the migrated database/);
+    const logged = maintenanceLog();
+    expect(logged).toContain(`rollback copy of agent main kept until the gateway has started on the migrated database — ${bak} (50000 bytes)`);
+    expect(logged).toMatch(/update captures: 1 kept \(5 KB, oldest 0 days\): 1 waits for a gateway start on the migrated databases/);
+  });
+
+  it("keeps the copies after a failed or rolled-back update", () => {
+    makeDb(agentDb("main"), { userVersion: AGENT_SCHEMA, rows: 100, deleted: 1 });
+    const bak = backup(agentDb("main"));
+    const capture = captureRun();
+    gatewayStartedSince();
+    const pkg = readFileSync(corePkg, "utf-8");
+
+    // Rolled back to the older core: the databases are newer than it declares.
+    writeFileSync(corePkg, JSON.stringify({ name: "openclaw", version: "2026.10.2", openclaw: { schemaVersions: { state: STATE_SCHEMA, agent: AGENT_SCHEMA - 1 } } }));
+    expect(prestart().out).toMatch(/migration rollback copies kept: agent main is not on the declared schema/);
+    expect(status()).toMatchObject({ state: "degraded", reason: "schema-newer" });
+
+    // The update's doctor --fix for this core did not complete.
+    writeFileSync(corePkg, pkg);
+    run("record-doctor", ["--state-dir", stateDir, "--data-dir", dataDir, "--core-pkg", corePkg, "--verdict", "incomplete"]);
+    expect(prestart().out).toMatch(/migration rollback copies kept: the last doctor --fix for this core did not complete/);
+
+    // A start loop put a rollback copy back, and no start has come after it.
+    run("record-doctor", ["--state-dir", stateDir, "--data-dir", dataDir, "--core-pkg", corePkg, "--verdict", "complete"]);
+    const now = Date.now() / 1000;
+    writeFileSync(path.join(dataDir, "openclaw-start-guard.json"), JSON.stringify({
+      version: 1,
+      provenAt: now + 1,
+      episode: { stage: "restored", actedFrom: now + 2, actedTo: now + 3 },
+    }));
+    expect(prestart().out).toMatch(/migration rollback copies kept: the gateway's start-loop recovery has not settled/);
+
+    expect(existsSync(bak)).toBe(true);
+    expect(existsSync(capture)).toBe(true);
+    expect(calledWith()).toEqual([]);
+    const logged = maintenanceLog();
+    for (const why of ["agent main is not on the declared schema", "the last doctor --fix for this core did not complete", "the gateway's start-loop recovery has not settled"]) {
+      expect(logged).toContain(`migration rollback copies kept: ${why} — ${bak} (50000 bytes)`);
+    }
   });
 });
 
