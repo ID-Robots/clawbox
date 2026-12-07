@@ -1337,12 +1337,11 @@ def doctor_fix_seconds(database_bytes):
 
 
 def started_since(guard, moment):
-    """The gateway is known to have started after `moment` — or `moment` is
-    over a week old, past which nothing here can still tell."""
+    """The gateway is known to have started after `moment`: `start-guard`
+    recorded a `provenAt` later than it. Age alone proves nothing — a copy is
+    kept however old it is until the gateway has started on what it copied."""
     proven = guard.get("provenAt")
-    if isinstance(proven, (int, float)) and proven > moment:
-        return True
-    return time.time() - moment > COPY_PROOF_MAX_AGE_S
+    return isinstance(proven, (int, float)) and proven > moment
 
 
 def recovery_unsettled(guard, now):

@@ -114,12 +114,26 @@ function env(extra: Record<string, string> = {}): NodeJS.ProcessEnv {
   return { NODE_ENV: "test", PATH: `${binDir}:/usr/bin:/bin`, OC_CALLS: calls, OPENCLAW_STATE_DIR: stateDir, HOME: root, ...extra };
 }
 
-function run(cmd: string, args: string[], extra: Record<string, string> = {}) {
-  const r = spawnSync("python3", ["-I", HELPER, cmd, ...args], { encoding: "utf-8", env: env(extra), timeout: 50_000 });
+/**
+ * The helper run `days` from now: the clock it reads is moved on, every file's
+ * mtime and ctime stays where it is — a ctime cannot be set back, so this is how
+ * a copy taken now is a week old.
+ */
+const LATER_PY = [
+  "import runpy, sys, time",
+  "real, shift = time.time, float(sys.argv[1])",
+  "time.time = lambda: real() + shift",
+  "sys.argv = sys.argv[2:]",
+  "runpy.run_path(sys.argv[0], run_name='__main__')",
+].join("\n");
+
+function run(cmd: string, args: string[], extra: Record<string, string> = {}, days = 0) {
+  const argv = days ? ["-I", "-c", LATER_PY, String(days * 86400), HELPER, cmd, ...args] : ["-I", HELPER, cmd, ...args];
+  const r = spawnSync("python3", argv, { encoding: "utf-8", env: env(extra), timeout: 50_000 });
   return { status: r.status, stdout: r.stdout ?? "", stderr: r.stderr ?? "", out: `${r.stdout ?? ""}${r.stderr ?? ""}` };
 }
 
-function prestart(extraArgs: string[] = [], extra: Record<string, string> = {}) {
+function prestart(extraArgs: string[] = [], extra: Record<string, string> = {}, days = 0) {
   return run(
     "prestart",
     [
@@ -129,6 +143,7 @@ function prestart(extraArgs: string[] = [], extra: Record<string, string> = {}) 
       ...extraArgs,
     ],
     extra,
+    days,
   );
 }
 
@@ -740,6 +755,35 @@ describe.skipIf(!hasPython3)("openclaw-db-maintenance.py prestart — rollback c
     const logged = maintenanceLog();
     expect(logged).toContain(`rollback copy of agent main kept until the gateway has started on the migrated database — ${bak} (50000 bytes)`);
     expect(logged).toMatch(/update captures: 1 kept \(5 KB, oldest 0 days\): 1 waits for a gateway start on the migrated databases/);
+  });
+
+  it("keeps copies over a week old until the gateway has started on the migrated databases", () => {
+    // Age proves nothing: a gateway that has not reached `gateway ready` on the
+    // migrated databases may never have run on them at all.
+    makeDb(agentDb("main"), { userVersion: AGENT_SCHEMA, rows: 100, deleted: 1 });
+    const bak = backup(agentDb("main"));
+    const run = captureRun();
+
+    // No start recorded at all, then only one from before the copies.
+    for (const startedAt of [null, Date.now() / 1000 - 3600]) {
+      if (startedAt !== null) gatewayStartedAt(startedAt);
+      const r = prestart([], {}, 8);
+
+      expect(r.status).toBe(0);
+      expect(existsSync(bak)).toBe(true);
+      expect(existsSync(run)).toBe(true);
+      expect(r.out).toMatch(/rollback copy of agent main kept until the gateway has started on the migrated database/);
+      expect(r.out).toMatch(/update captures: 1 kept \(5 KB, oldest 8 days\): 1 waits for a gateway start on the migrated databases/);
+    }
+    expect(calledWith()).toEqual([]);
+
+    // The gateway's start on them is what lets them go.
+    gatewayStartedSince();
+    const r = prestart([], {}, 8);
+    expect(existsSync(bak)).toBe(false);
+    expect(existsSync(run)).toBe(false);
+    expect(r.out).toMatch(/removed the pre-migration copy of agent main \(50 KB\)/);
+    expect(r.out).toMatch(/removed the update capture run-1 \(5 KB\)/);
   });
 
   it("keeps the copies after a failed or rolled-back update", () => {
