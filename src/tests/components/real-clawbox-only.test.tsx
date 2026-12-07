@@ -266,6 +266,22 @@ describe("Settings → Local AI → Whisper sizes", () => {
     expect(screen.queryByTestId("real-clawbox-only-dialog")).toBeNull();
   });
 
+  it("on a trial box, re-attaching to a size download already running follows it and opens no pop-up", async () => {
+    trial = true;
+    const fetchMock = vi.mocked(fetch);
+    const base = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation(async (input, init) => {
+      const url = input.toString();
+      if (url === "/setup-api/background-jobs/tasks") return json({ tasks: [{ id: "s1", kind: "whisper-size-download", state: "running", meta: { size: "small" } }] });
+      return base(input, init);
+    });
+    render(<WhisperSizesCard />);
+    await waitFor(() => expect(fetchMock.mock.calls.some(([u]) => String(u).startsWith("/setup-api/background-jobs/tasks/follow?id=s1"))).toBe(true));
+    await wait(50);
+    expect(screen.queryByTestId("real-clawbox-only-dialog")).toBeNull();
+    expect(posts).toEqual([]);
+  });
+
   it("on any other box, Download fetches the size as before", async () => {
     render(<WhisperSizesCard />);
     fireEvent.click(await screen.findByTestId("local-ai-whisper-use-small"));
