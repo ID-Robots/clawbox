@@ -48,7 +48,7 @@ Every change goes **from its branch into `beta` first, never straight into `main
 | `beta` | Integration branch. All PRs land here, and it is tested on real ClawBox devices. | The core team, from your PR |
 | `main` | Tagged releases only. It receives `beta` when a release is cut. | The core team, from `beta` |
 
-So: branch off `beta`, open your PR against `beta`, and keep it up to date with `beta`. Once the next release has put the retarget workflow on `main`, a PR from a fork opened against `main` is moved to `beta` automatically (with a comment); rebase onto `beta` only if it then conflicts. Until then, change the base to `beta` yourself.
+So: branch off `beta`, open your PR against `beta`, and keep it up to date with `beta`. Once the next release has put the retarget workflow on `main`, a PR from a fork opened against `main` is moved to `beta` automatically (with a comment); then bring your branch up to date with `beta` (rebase or merge), resolving any conflicts. Until then, change the base to `beta` yourself.
 
 ### Bug reports
 
