@@ -261,6 +261,14 @@ export interface RunChatOrigin {
   key: string | null;
   /** When it was recorded — the box's clock. */
   at: number;
+  /**
+   * True when this chat was the ONLY owner chat with a turn running: then it is
+   * the chat that asked. Several busy, or the owner's last send standing in for
+   * a gateway that could not say, is a guess — good enough for where the
+   * finish notice goes, not for which chat draws the work (TASK-3060). Never
+   * stored with the record.
+   */
+  sole?: boolean;
 }
 
 interface ChatNoticeRecord extends RunChatOrigin {
@@ -363,12 +371,12 @@ export async function findChatOrigin(now = Date.now()): Promise<RunChatOrigin | 
         .filter((key) => key === DESKTOP_TRANSCRIPT_KEY || isOwnerChatTabKey(key))
         .map((key) => (key === DESKTOP_TRANSCRIPT_KEY ? null : key));
       const key = busiestChat(busy, active);
-      return key === undefined ? null : { harness, key, at: now };
+      return key === undefined ? null : { harness, key, at: now, sole: new Set(busy).size === 1 };
     }
     const busy = await openClawBusyChats();
     if (busy !== null) {
       const key = busiestChat(busy, active);
-      return key === undefined ? null : { harness, key, at: now };
+      return key === undefined ? null : { harness, key, at: now, sole: new Set(busy).size === 1 };
     }
     // The gateway could not say: the owner's last send stands for the turn.
     if (!active || now - active.at > CHAT_ORIGIN_WINDOW_MS || !isOriginKey(active.key)) return null;

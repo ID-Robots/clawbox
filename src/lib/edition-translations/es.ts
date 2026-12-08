@@ -42,6 +42,8 @@ export const es: Record<string, string> = {
   "settings.providers.signOutTimedOut": "La caja tardó demasiado en responder. Se ha vuelto a leer la lista: si {name} ya no aparece, la sesión se cerró.",
   "settings.providers.signedOut": "Sesión cerrada en {name}. Vuelve a iniciar sesión abajo para usarlo.",
   "settings.providers.empty": "Aún no hay ningún proveedor conectado — conecta uno más abajo.",
+  "settings.providers.laneApiKey": "con clave de API",
+  "settings.providers.laneSignIn": "con inicio de sesión de ChatGPT",
 
   // === System password card ===
   "settings.security.passwordLabel": "Contraseña",
@@ -1072,6 +1074,14 @@ export const es: Record<string, string> = {
   "codingAgent.teamDynamicLabel": "Permitir que el líder del equipo añada o retire tareas mientras el equipo trabaja",
   "codingAgent.teamDynamicHint": "Cada vez que termina un trabajador, el planificador del equipo puede añadir o retirar tareas; cada vistazo es una ejecución de pago más.",
   "codingAgent.teamDynamicFailed": "No se pudo cambiar el ajuste del líder del equipo.",
+  "codingAgent.teamsAtOnceLabel": "Equipos a la vez",
+  "codingAgent.teamsAtOnceHint": "Cuántos equipos de código pueden trabajar al mismo tiempo; los demás esperan su turno. Todas sus ejecuciones juntas siguen contando para «Ejecuciones a la vez». Un cambio se aplica al próximo equipo que empiece.",
+  "codingAgent.teamsAtOnceFailed": "No se pudo cambiar el número de equipos a la vez.",
+  "codingAgent.teamsPerProjectLabel": "Equipos por proyecto",
+  "codingAgent.teamsPerProjectHint": "Uno: otro equipo para el mismo proyecto espera hasta que termine el que trabaja. Varios: empieza en cuanto «Equipos a la vez» deja sitio (con batería, de uno en uno), en una copia del proyecto en una rama propia mientras otro equipo trabaja en la carpeta (solo proyectos git; las demás carpetas y los proyectos de varias carpetas siguen esperando).",
+  "codingAgent.teamsPerProjectSingle": "Uno",
+  "codingAgent.teamsPerProjectMulti": "Varios",
+  "codingAgent.teamsPerProjectFailed": "No se pudo cambiar el ajuste de equipos por proyecto.",
   "codingAgent.roleModelsLabel": "Modelos por rol del equipo",
   "codingAgent.roleModelsHint": "Con qué cuenta, modelo y esfuerzo trabaja cada rol de un equipo. Predeterminado deja la elección al dispositivo: el planificador y los revisores leen y juzgan, los trabajadores escriben el código.",
   "codingAgent.roleModels.planner": "Planificador",

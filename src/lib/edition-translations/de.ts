@@ -46,6 +46,8 @@ export const de: Record<string, string> = {
   "settings.providers.signOutTimedOut": "Die Box hat nicht rechtzeitig geantwortet. Die Liste wurde neu gelesen – steht {name} nicht mehr darin, war die Abmeldung erfolgreich.",
   "settings.providers.signedOut": "Von {name} abgemeldet. Melden Sie sich unten erneut an, um es zu nutzen.",
   "settings.providers.empty": "Noch kein Anbieter verbunden — verbinden Sie unten einen.",
+  "settings.providers.laneApiKey": "mit API-Schlüssel",
+  "settings.providers.laneSignIn": "mit ChatGPT-Anmeldung",
 
   // === System password card ===
   "settings.security.passwordLabel": "Passwort",
@@ -1076,6 +1078,14 @@ export const de: Record<string, string> = {
   "codingAgent.teamDynamicLabel": "Die Teamleitung darf Aufgaben ergänzen oder zurückziehen, während ein Team arbeitet",
   "codingAgent.teamDynamicHint": "Nach jedem fertigen Worker darf der Planer des Teams Aufgaben ergänzen oder zurückziehen — jeder Blick ist ein weiterer bezahlter Lauf.",
   "codingAgent.teamDynamicFailed": "Die Einstellung für die Teamleitung konnte nicht geändert werden.",
+  "codingAgent.teamsAtOnceLabel": "Gleichzeitige Coding-Teams",
+  "codingAgent.teamsAtOnceHint": "Wie viele Coding-Teams gleichzeitig arbeiten dürfen; die übrigen warten, bis sie an der Reihe sind. Alle ihre Läufe zusammen zählen weiterhin gegen „Gleichzeitige Läufe“. Eine Änderung gilt für das nächste Team, das startet.",
+  "codingAgent.teamsAtOnceFailed": "Die Zahl der gleichzeitigen Teams konnte nicht geändert werden.",
+  "codingAgent.teamsPerProjectLabel": "Teams pro Projekt",
+  "codingAgent.teamsPerProjectHint": "Eines: Ein weiteres Team für dasselbe Projekt wartet, bis das arbeitende fertig ist. Mehrere: Es startet, sobald „Gleichzeitige Coding-Teams“ Platz lässt (im Akkubetrieb nur eines), in einer Kopie des Projekts auf einem eigenen Branch, solange ein anderes Team im Ordner arbeitet (nur Git-Projekte; andere Ordner und Projekte mit mehreren Ordnern warten weiterhin).",
+  "codingAgent.teamsPerProjectSingle": "Eines",
+  "codingAgent.teamsPerProjectMulti": "Mehrere",
+  "codingAgent.teamsPerProjectFailed": "Die Einstellung für Teams pro Projekt konnte nicht geändert werden.",
   "codingAgent.roleModelsLabel": "Modelle pro Teamrolle",
   "codingAgent.roleModelsHint": "Mit welchem Konto, Modell und Aufwand jede Rolle eines Teams läuft. Standard überlässt die Wahl dem Gerät: Planer und Prüfer lesen und urteilen, Arbeiter schreiben den Code.",
   "codingAgent.roleModels.planner": "Planer",

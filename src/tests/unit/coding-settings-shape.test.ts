@@ -5,12 +5,14 @@
  * copies safe: a change to either side fails here.
  */
 import { describe, expect, it } from "vitest";
-import { HISTORY_RETENTION_MODES, OFFERED_EFFORT_LEVELS } from "@/lib/coding-agent";
+import { HISTORY_RETENTION_MODES, MAX_TEAMS_AT_ONCE, OFFERED_EFFORT_LEVELS, TEAMS_PER_PROJECT_MODES } from "@/lib/coding-agent";
 import { ROLE_AUTO } from "@/lib/coding-role-models";
 import {
   AGENT_EFFORT_LEVELS,
   AGENT_HISTORY_RETENTION_MODES,
+  AGENT_MAX_TEAMS_AT_ONCE,
   AGENT_SETTABLE_FIELDS,
+  AGENT_TEAMS_PER_PROJECT_MODES,
   OWNER_ONLY_FIELDS,
   ROLE_RESET_WORDS,
 } from "@/lib/coding-settings-shape";
@@ -23,6 +25,11 @@ describe("the restated lists", () => {
 
   it("offers exactly the history modes the box keeps", () => {
     expect([...AGENT_HISTORY_RETENTION_MODES]).toEqual([...HISTORY_RETENTION_MODES]);
+  });
+
+  it("offers exactly the teams-per-project modes and the teams-at-once ceiling the box has", () => {
+    expect([...AGENT_TEAMS_PER_PROJECT_MODES]).toEqual([...TEAMS_PER_PROJECT_MODES]);
+    expect(AGENT_MAX_TEAMS_AT_ONCE).toBe(MAX_TEAMS_AT_ONCE);
   });
 
   it("maps its reset words onto the panel's auto", () => {

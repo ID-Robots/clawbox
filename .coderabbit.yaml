@@ -9,8 +9,8 @@ reviews:
   request_changes_workflow: true
   fail_commit_status: true
   auto_review:
-    enabled: true
-    # One review per PR: re-reviewing every push burns the per-seat review limit.
+    # One review per PR, requested only by the review pool (it picks the seat); never automatic.
+    enabled: false
     auto_incremental_review: false
     drafts: false
     base_branches:

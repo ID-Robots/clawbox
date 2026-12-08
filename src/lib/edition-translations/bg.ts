@@ -34,6 +34,8 @@ export const bg: Record<string, string> = {
   "settings.providers.signOutTimedOut": "Кутията не отговори навреме. Списъкът е прочетен отново — ако {name} вече не е в него, изходът е успешен.",
   "settings.providers.signedOut": "Излязохте от {name}. Влезте отново по-долу, за да го използвате.",
   "settings.providers.empty": "Все още няма свързан доставчик — свържете един по-долу.",
+  "settings.providers.laneApiKey": "използва API ключ",
+  "settings.providers.laneSignIn": "използва вход с ChatGPT",
 
   // === System password card ===
   "settings.security.passwordLabel": "Парола",
@@ -1063,6 +1065,14 @@ export const bg: Record<string, string> = {
   "codingAgent.teamDynamicLabel": "Ръководителят на екипа да добавя или оттегля задачи, докато екипът работи",
   "codingAgent.teamDynamicHint": "След като всеки работник приключи, планиращият на екипа може да добави или оттегли задачи — всеки преглед е още едно платено изпълнение.",
   "codingAgent.teamDynamicFailed": "Настройката за ръководителя на екипа не можа да бъде променена.",
+  "codingAgent.teamsAtOnceLabel": "Едновременни екипи",
+  "codingAgent.teamsAtOnceHint": "Колко екипа могат да работят едновременно; останалите чакат реда си. Всичките им изпълнения заедно пак се броят към „Едновременни изпълнения“. Промяната важи за следващия екип, който започне.",
+  "codingAgent.teamsAtOnceFailed": "Броят едновременни екипи не можа да бъде променен.",
+  "codingAgent.teamsPerProjectLabel": "Екипи на проект",
+  "codingAgent.teamsPerProjectHint": "Един: друг екип за същия проект чака, докато работещият приключи. Няколко: започва веднага щом „Едновременни екипи“ позволи (на батерия — един по един), в копие на проекта в собствен клон, докато друг екип работи в папката (само за git проекти; другите папки и проектите с няколко папки пак чакат).",
+  "codingAgent.teamsPerProjectSingle": "Един",
+  "codingAgent.teamsPerProjectMulti": "Няколко",
+  "codingAgent.teamsPerProjectFailed": "Настройката за екипи на проект не можа да бъде променена.",
   "codingAgent.roleModelsLabel": "Модели по роля в екипа",
   "codingAgent.roleModelsHint": "С кой акаунт, модел и усилие работи всяка роля в екипа. „По подразбиране“ оставя избора на устройството: планиращият и проверяващите четат и преценяват, работниците пишат кода.",
   "codingAgent.roleModels.planner": "Планировчик",

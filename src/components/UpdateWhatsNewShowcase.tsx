@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type FocusEvent, type KeyboardEvent, type ReactNode, type TouchEvent } from "react";
+import type { ReleaseMedia } from "@/lib/release-highlights";
 
 /** The panel's `tr`: the catalogue's text, else the English floor — never the raw key. */
 export type Floor = (key: string, english: string, params?: Record<string, string>) => string;
@@ -11,12 +12,18 @@ export interface ShowcaseItem {
   key: string;
   title: string;
   body: string;
-  /** The full-resolution screenshot (`fullImage`, 16:10) from public/. */
-  image: string;
+  /** The full-resolution screenshot (`fullImage`, 16:10) from public/, or null when this build has none. */
+  image: string | null;
+  /** The release's own clip for it (TASK-3164), played before the screenshot. */
+  media?: ReleaseMedia | null;
+  /** The language of its text, where it is not the desktop's: `en` for release-note text. */
+  lang?: string;
 }
 
 /** How long one feature stays on screen before the next. */
 export const SHOWCASE_ADVANCE_MS = 7500;
+/** A clip that has not shown its first frame by now gives way to the slide's next picture. */
+export const SHOWCASE_MEDIA_TIMEOUT_MS = 8000;
 /** One letter of the title per this many ms. */
 export const SHOWCASE_TYPE_MS = 34;
 /** The live demo's timeline, the keyframes' `7s`: it settles before the next feature comes. */
@@ -487,6 +494,11 @@ const SHOWCASE_CSS = `
 .wns-scr{position:relative;overflow:hidden;width:100%;aspect-ratio:16/10;border-radius:10px;background:#000;box-shadow:0 24px 60px #0008;font-size:1.15cqw;line-height:1.5;color:#e8edf5}
 .wns-cam{position:absolute;inset:0;transform-origin:50% 50%}
 .wns-cam>img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:block}
+.wns-clip{position:absolute;inset:0}
+.wns-clip>:is(video,img){position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:block}
+.wns-pts{position:absolute;inset:0;margin:0;padding:6% 8%;list-style:none;display:flex;flex-direction:column;justify-content:center;gap:.9em;background:radial-gradient(120% 90% at 0 0,#f9731626,#0000 60%),#0d1420;font-size:clamp(13px,2.4cqw,17px);line-height:1.45;color:#e8edf5}
+.wns-pts li{position:relative;padding-left:1.3em}
+.wns-pts li::before{content:"";position:absolute;left:0;top:.5em;width:.45em;height:.45em;border-radius:50%;background:#f97316}
 .wns-o{position:absolute;pointer-events:none}
 .wns-cur{width:2.1%;aspect-ratio:12/19;z-index:9;filter:drop-shadow(0 2px 3px #000b)}
 .wns-cur svg{width:100%;height:100%;display:block}
@@ -737,28 +749,150 @@ function TypedTitle({ title, reduced, reserve = [] }: { title: string; reduced: 
  * Hiding a stage stops its camera; showing it starts it again from the top,
  * and its demo is mounted afresh.
  */
-function Stage({ item, feature, active, tr, reduced, onBroken }: { item: ShowcaseItem; feature: Feature; active: boolean; tr: Floor; reduced: boolean; onBroken: () => void }) {
+/**
+ * What a feature's stage shows (TASK-3164), best first: the release's clip
+ * (with motion off its poster, else the clip's first frame, held), else this
+ * build's screenshot, else the highlight's text as points. `null` is a
+ * screenshot-only feature whose screenshot failed: its text, without a frame.
+ */
+export type StageView =
+  | { kind: "clip"; media: ReleaseMedia }
+  | { kind: "poster"; src: string }
+  | { kind: "frame"; media: ReleaseMedia }
+  | { kind: "image"; src: string }
+  | { kind: "points" };
+
+export function stageView(item: ShowcaseItem, failed: ReadonlySet<string>, reduced: boolean): StageView | null {
+  const media = item.media && !failed.has(item.media.src) ? item.media : null;
+  if (media && !reduced) return { kind: "clip", media };
+  if (media?.poster && !failed.has(media.poster)) return { kind: "poster", src: media.poster };
+  if (media?.kind === "video") return { kind: "frame", media };
+  if (item.image && !failed.has(item.image)) return { kind: "image", src: item.image };
+  return item.media || !item.image ? { kind: "points" } : null;
+}
+
+/** A highlight's text as 2–4 short points: its sentences, else its clauses. */
+export function bulletPoints(body: string, title = ""): string[] {
+  const text = (body.trim() || title.trim()).replace(/\s+/g, " ");
+  if (!text) return [];
+  let parts = text.split(/(?<=[.!?])\s+(?=\S)/);
+  if (parts.length < 2) parts = text.split(/;\s+|\s+[—–]\s+|:\s+/);
+  // One long sentence with no other break: at its commas.
+  if (parts.length < 2 && text.length > 80) parts = text.split(/,\s+/);
+  const points = parts.map((part) => part.trim()).filter(Boolean);
+  return points.length > 4 ? [...points.slice(0, 3), points.slice(3).join(" ")] : points;
+}
+
+/**
+ * The clip on the feature on show — the ONLY video on the page: it is mounted
+ * for the active feature alone, and leaving it pauses it and drops its
+ * download (a Jetson decodes one clip at a time). A clip that fails, or shows
+ * no first frame within {@link SHOWCASE_MEDIA_TIMEOUT_MS}, calls `onFailed`.
+ */
+function Clip({ media, still, onFailed, onShown }: { media: ReleaseMedia; still: boolean; onFailed: () => void; onShown: () => void }) {
+  const video = useRef<HTMLVideoElement | null>(null);
+  const fail = useRef(onFailed);
+  const showed = useRef(onShown);
+  useLayoutEffect(() => { fail.current = onFailed; showed.current = onShown; });
+  const [ready, setReady] = useState(false);
+  useEffect(() => {
+    if (ready) return;
+    const timer = window.setTimeout(() => fail.current(), SHOWCASE_MEDIA_TIMEOUT_MS);
+    return () => window.clearTimeout(timer);
+  }, [ready]);
+  useEffect(() => {
+    const element = video.current;
+    // Mounted again after a teardown (React's Strict Mode does so in
+    // development): the address the teardown took is put back.
+    if (element && !element.hasAttribute("src")) element.setAttribute("src", media.src);
+    return () => {
+      if (!element) return;
+      try {
+        element.pause();
+        element.removeAttribute("src");
+        element.load();
+      } catch {
+        // Nothing to stop.
+      }
+    };
+  }, [media.src]);
+  const shown = () => {
+    setReady(true);
+    showed.current();
+  };
+  if (media.kind === "image") {
+    // eslint-disable-next-line @next/next/no-img-element -- the release's own animated picture, from its one allowed host
+    return <img src={media.src} alt="" width={1280} height={800} decoding="async" draggable={false} onLoad={shown} onError={() => fail.current()} data-showcase-clip="image" />;
+  }
+  return (
+    <video
+      ref={video}
+      src={media.src}
+      poster={media.poster}
+      muted
+      loop
+      playsInline
+      autoPlay={!still}
+      preload={still ? "auto" : "metadata"}
+      disablePictureInPicture
+      onLoadedData={shown}
+      onError={() => fail.current()}
+      data-showcase-clip={still ? "frame" : "video"}
+    />
+  );
+}
+
+function Stage({ item, view, feature, active, tr, reduced, onFailed, onShown }: { item: ShowcaseItem; view: StageView; feature: Feature; active: boolean; tr: Floor; reduced: boolean; onFailed: (src: string) => void; onShown: (src: string) => void }) {
   const { Cam, Frame } = feature;
+  const demo = view.kind === "image";
+  // Waiting its turn, a clip's stage holds only its poster: no other slide's clip is fetched before it is on show.
+  const still = view.kind === "poster" ? view.src : view.kind === "clip" && !active ? view.media.poster : undefined;
   return (
     <div className="wns-float" aria-hidden="true" hidden={!active}>
-      <div className={`wns-scr wns-${feature.id}`} data-testid={active ? "whats-new-showcase-stage" : undefined} data-feature={feature.id}>
-        <div className="wns-cam">
-          {/* eslint-disable-next-line @next/next/no-img-element -- a fixed asset from public/, kept loaded for the whole show */}
-          <img
-            src={item.image}
-            alt=""
-            width={1920}
-            height={1200}
-            loading="eager"
-            decoding="async"
-            draggable={false}
-            onError={onBroken}
-            data-showcase-image=""
-            data-testid={active ? "update-whats-new-image" : undefined}
-          />
-          {active && Cam && <Cam tr={tr} reduced={reduced} />}
-        </div>
-        {active && Frame && <Frame tr={tr} reduced={reduced} />}
+      <div className={`wns-scr wns-${demo ? feature.id : "media"}`} data-testid={active ? "whats-new-showcase-stage" : undefined} data-feature={feature.id} data-view={view.kind}>
+        {view.kind === "image" ? (
+          <div className="wns-cam">
+            {/* eslint-disable-next-line @next/next/no-img-element -- a fixed asset from public/, kept loaded for the whole show */}
+            <img
+              src={view.src}
+              alt=""
+              width={1920}
+              height={1200}
+              loading="eager"
+              decoding="async"
+              draggable={false}
+              onError={() => onFailed(view.src)}
+              data-showcase-image=""
+              data-testid={active ? "update-whats-new-image" : undefined}
+            />
+            {active && Cam && <Cam tr={tr} reduced={reduced} />}
+          </div>
+        ) : view.kind === "points" ? (
+          <ul className="wns-pts" data-testid={active ? "whats-new-showcase-points" : undefined}>
+            {bulletPoints(item.body, item.title).map((point, at) => <li key={at}>{point}</li>)}
+          </ul>
+        ) : (
+          <div className="wns-clip">
+            {still ? (
+              // eslint-disable-next-line @next/next/no-img-element -- the clip's poster, from its one allowed host
+              <img
+                src={still}
+                alt=""
+                width={1280}
+                height={800}
+                loading="eager"
+                decoding="async"
+                draggable={false}
+                onError={view.kind === "poster" ? () => onFailed(view.src) : undefined}
+                data-showcase-poster=""
+              />
+            ) : active && (view.kind === "clip" || view.kind === "frame") && (
+              // Keyed by the view: motion turned off mid-clip mounts a held frame, never a clip still playing.
+              <Clip key={view.kind} media={view.media} still={view.kind === "frame"} onFailed={() => onFailed(view.media.src)} onShown={() => onShown(view.media.src)} />
+            )}
+          </div>
+        )}
+        {active && demo && Frame && <Frame tr={tr} reduced={reduced} />}
       </div>
     </div>
   );
@@ -800,7 +934,10 @@ export default function UpdateWhatsNewShowcase({
   const [focused, setFocused] = useState(false);
   /** Held by a tap, until the next one. */
   const [held, setHeld] = useState(false);
-  const [broken, setBroken] = useState<ReadonlySet<string>>(() => new Set());
+  /** Clips, posters and screenshots that failed: never asked for again. */
+  const [failed, setFailed] = useState<ReadonlySet<string>>(() => new Set());
+  /** The clip on show (`kind:src`) once it showed its first frame — this visit only: moving to another slide clears it. */
+  const [shownClip, setShownClip] = useState<string | null>(null);
   const reduced = useMediaQuery(REDUCED_MOTION);
   const compactViewport = useMediaQuery(SHOWCASE_COMPACT_VIEWPORT);
   const [root, setRoot] = useState<HTMLDivElement | null>(null);
@@ -815,12 +952,26 @@ export default function UpdateWhatsNewShowcase({
   const paused = hovered || focused || held;
   const item = items[current] as ShowcaseItem | undefined;
   const feature = featureOf(item?.key ?? "");
+  const views = items.map((entry) => stageView(entry, failed, reduced));
+  /** The feature on show is told as points in its stage: its body is said there, and only read out here. */
+  const pointed = views[current]?.kind === "points";
+  const activeView = views[current];
+  /**
+   * The clip on show has neither shown a frame nor failed yet: the show waits
+   * for it, so a stalled clip reaches its fallback (its watchdog is longer
+   * than a turn) instead of being cut off and fetched again every round.
+   */
+  const clipKey = activeView?.kind === "clip" || activeView?.kind === "frame" ? `${activeView.kind}:${activeView.media.src}` : null;
+  const loading = clipKey !== null && shownClip !== clipKey;
 
   useEffect(() => {
-    if (count < 2 || paused) return;
-    const timer = setTimeout(() => setIndex((current + 1) % count), SHOWCASE_ADVANCE_MS);
+    if (count < 2 || paused || loading) return;
+    const timer = setTimeout(() => {
+      setIndex((current + 1) % count);
+      setShownClip(null);
+    }, SHOWCASE_ADVANCE_MS);
     return () => clearTimeout(timer);
-  }, [current, count, paused]);
+  }, [current, count, paused, loading]);
 
   // The narrow chip row scrolls sideways: keep the chip that is on in sight.
   // The row only, never the page around it.
@@ -832,11 +983,13 @@ export default function UpdateWhatsNewShowcase({
     row.scrollTo?.({ left, behavior: reduced ? "auto" : "smooth" });
   }, [current, narrow, reduced]);
 
-  const markBroken = (src: string) => setBroken((prev) => (prev.has(src) ? prev : new Set(prev).add(src)));
+  const markFailed = (src: string) => setFailed((prev) => (prev.has(src) ? prev : new Set(prev).add(src)));
+  const markShown = () => setShownClip(clipKey);
 
   const show = (next: number, focusChip: boolean) => {
     const target = (next + count) % count;
     setIndex(target);
+    if (target !== current) setShownClip(null);
     if (focusChip) tabs.current[target]?.focus();
   };
 
@@ -942,7 +1095,7 @@ export default function UpdateWhatsNewShowcase({
             <p className="wns-count m-0 font-mono text-xs font-extrabold uppercase tracking-[0.2em] text-[#8d99ae]" data-testid="whats-new-showcase-count">
               <b className="text-[#e8edf5]">{pad(current + 1)}</b> / {pad(count)} · {tr("update.showcase.newIn", "New in {release}", { release })}
             </p>
-            <Heading className={`wns-title font-display font-bold leading-[1.12] tracking-[-0.01em] text-[#e8edf5] ${narrow ? "mb-2 mt-2.5 text-[24px]" : "mb-2.5 mt-3.5 min-h-[68px] text-[30px]"}`}>
+            <Heading lang={item.lang} className={`wns-title font-display font-bold leading-[1.12] tracking-[-0.01em] text-[#e8edf5] ${narrow ? "mb-2 mt-2.5 text-[24px]" : "mb-2.5 mt-3.5 min-h-[68px] text-[30px]"}`}>
               <span className="sr-only">{item.title}</span>
               {/* Narrow, the screenshot sits under the text: it is sized by the
                   longest title and body, so it stays put as the features turn. */}
@@ -953,10 +1106,10 @@ export default function UpdateWhatsNewShowcase({
                 {items.map((entry, at) => (
                   <p key={at} aria-hidden="true" className="invisible col-start-1 row-start-1 m-0" data-showcase-reserve="">{entry.body}</p>
                 ))}
-                <p key={current} className="wns-up col-start-1 row-start-1 m-0">{item.body}</p>
+                <p key={current} lang={item.lang} className={`wns-up col-start-1 row-start-1 m-0${pointed ? " sr-only" : ""}`}>{item.body}</p>
               </div>
             ) : (
-              <p key={current} className="wns-body wns-up m-0 text-[13.5px] leading-normal text-[#b9c3d5]">{item.body}</p>
+              <p key={current} lang={item.lang} className={`wns-body wns-up m-0 text-[13.5px] leading-normal text-[#b9c3d5]${pointed ? " sr-only" : ""}`}>{item.body}</p>
             )}
           </div>
           <div className="wns-scene relative min-w-0">
@@ -965,17 +1118,22 @@ export default function UpdateWhatsNewShowcase({
                 <Glyph><path d="M9 5v14M15 5v14" /></Glyph>
               </span>
             )}
-            {items.map((entry, at) => !broken.has(entry.image) && (
-              <Stage
-                key={entry.key}
-                item={entry}
-                feature={featureOf(entry.key)}
-                active={at === current}
-                tr={tr}
-                reduced={reduced}
-                onBroken={() => markBroken(entry.image)}
-              />
-            ))}
+            {items.map((entry, at) => {
+              const view = views[at];
+              return view && (
+                <Stage
+                  key={entry.key}
+                  item={entry}
+                  view={view}
+                  feature={featureOf(entry.key)}
+                  active={at === current}
+                  tr={tr}
+                  reduced={reduced}
+                  onFailed={markFailed}
+                  onShown={markShown}
+                />
+              );
+            })}
           </div>
         </div>
 
@@ -1002,6 +1160,7 @@ export default function UpdateWhatsNewShowcase({
                 ref={(element) => { tabs.current[at] = element; }}
                 type="button"
                 role="tab"
+                lang={entry.lang}
                 id={`${id}-tab-${at}`}
                 aria-selected={on}
                 aria-controls={`${id}-panel`}
@@ -1028,7 +1187,7 @@ export default function UpdateWhatsNewShowcase({
 
         {/* Said once per feature, and only while the owner is driving: a show
             that turns by itself every few seconds would talk over everything. */}
-        <p className="sr-only" aria-live={paused ? "polite" : "off"} aria-atomic="true" data-testid="whats-new-showcase-live">
+        <p className="sr-only" lang={item.lang} aria-live={paused ? "polite" : "off"} aria-atomic="true" data-testid="whats-new-showcase-live">
           {item.title}
         </p>
 

@@ -100,7 +100,7 @@ export default function ProviderDefaultHero({
               </span>
             )}
 
-            <ProviderConnectionLabel state={row.state} className="mt-[2px]" />
+            <ProviderConnectionLabel state={row.state} lane={row.credentialLane} className="mt-[2px]" />
           </div>
         </div>
 

@@ -5,7 +5,7 @@ import {
   CLI_STDERR_OUTCOMES_REVERSED,
   CLI_STDOUT,
   GATEWAY_ANSWER,
-} from "../fixtures/openclaw-models-list-2026.11.12";
+} from "../fixtures/openclaw-models-list-2026.12.2";
 
 /**
  * The gateway's `models.list` answer, projected to exactly what the pinned
@@ -37,6 +37,9 @@ describe("cliJsonFromModelsList", () => {
     expect(only({ models: [{ provider: " OpenAI ", id: "openai/gpt-x" }] }).key).toBe("openai/gpt-x");
     expect(only({ models: [{ provider: "", id: "gpt-x" }] }).key).toBe("gpt-x");
     expect(only({ models: [{ provider: "openai", id: " " }] }).key).toBe("openai");
+    // 2026.12.2: never for ollama, whose model names may start with "ollama/" themselves.
+    expect(only({ models: [{ provider: "ollama", id: "ollama/qwen3:8b" }] }).key).toBe("ollama/ollama/qwen3:8b");
+    expect(only({ models: [{ provider: " Ollama ", id: "qwen3:8b" }] }).key).toBe("Ollama/qwen3:8b");
   });
 
   it("prints null for what the gateway did not say, and contextTokens only when it did", () => {

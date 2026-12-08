@@ -2,10 +2,10 @@
   "$schema": "https://mintlify.com/docs.json",
   "theme": "mint",
   "appearance": {
-    "default": "light"
+    "default": "dark"
   },
   "name": "ClawBox Docs",
-  "description": "Official documentation for ClawBox — pre-configured AI hardware running OpenClaw. Setup guides, hardware specs, messaging channels, and troubleshooting.",
+  "description": "Official documentation for ClawBox — pre-configured AI hardware running OpenClaw or Hermes Agent. Setup guides, hardware specs, messaging channels, and troubleshooting.",
   "colors": {
     "primary": "#C44F00",
     "light": "#FF8A4C",
@@ -156,6 +156,18 @@
       "website": "https://clawbox.com",
       "discord": "https://discord.gg/vsTsaY4Tuk",
       "github": "https://github.com/ID-Robots"
+    }
+  },
+  "seo": {
+    "metatags": {
+      "og:site_name": "ClawBox Docs",
+      "og:description": "Step-by-step guides to set up, use, update and troubleshoot your ClawBox personal AI assistant.",
+      "og:image": "https://docs.clawbox.com/images/og/docs-1200x630.jpg",
+      "og:image:width": "1200",
+      "og:image:height": "630",
+      "twitter:card": "summary_large_image",
+      "twitter:description": "Step-by-step guides to set up, use, update and troubleshoot your ClawBox personal AI assistant.",
+      "twitter:image": "https://docs.clawbox.com/images/og/docs-1200x630.jpg"
     }
   }
 }

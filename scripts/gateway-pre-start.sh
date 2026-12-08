@@ -8955,13 +8955,26 @@ desired = {
         "CLAWBOX_MCP_TOKEN": token,
     },
 }
-mcp_servers = cfg.setdefault("mcp", {}).setdefault("servers", {})
-if mcp_servers.get("clawbox") == desired:
+mcp_cfg = cfg.setdefault("mcp", {})
+mcp_servers = mcp_cfg.setdefault("servers", {})
+# TASK-2938: OpenClaw keeps one MCP session runtime (client, schemas, tool
+# catalog) per chat session for as long as the gateway lives unless
+# mcp.sessionIdleTtlMs is set; it defaults to 0, no idle sweep, and the
+# gateway heap grows with every session ever opened. 15 minutes, written only
+# when the key is absent: an owner's own value, 0 included, is kept.
+ttl_added = "sessionIdleTtlMs" not in mcp_cfg
+if ttl_added:
+    mcp_cfg["sessionIdleTtlMs"] = 900000
+registration_current = mcp_servers.get("clawbox") == desired
+if registration_current and not ttl_added:
     print("  MCP server registration already current, skipping write")
     sys.exit(0)
 mcp_servers["clawbox"] = desired
 write_atomically(cfg)
-print("  Updated MCP server registration with bearer token")
+if not registration_current:
+    print("  Updated MCP server registration with bearer token")
+if ttl_added:
+    print("  Set mcp.sessionIdleTtlMs to 900000 (idle MCP session runtimes are closed after 15 min)")
 PY
 then
   echo "  WARN: could not write the MCP server registration; the ClawBox MCP tools are unavailable this boot" >&2
@@ -11512,9 +11525,9 @@ fi
 #     box's 9.8 GB agent database as free pages that incremental auto_vacuum
 #     never returns (5.0 GB after compaction, 4 min on a Nano);
 #   - removes the migration's rollback copies once every database is on the
-#     declared schema and has passed a compaction's integrity checks — with the
-#     switch off too, but then only on a check already recorded (a "Run now"):
-#     nothing is compacted to earn one, and an unchecked copy stays.
+#     declared schema, the gateway has started on the migrated databases and
+#     the database passes a read-only quick_check and foreign_key_check at this
+#     start — with the switch off too: that check only reads.
 #
 # LAST in the script, so it is budgeted against the time the rest of this
 # pre-start has already taken: the unit kills ExecStartPre at TimeoutStartSec

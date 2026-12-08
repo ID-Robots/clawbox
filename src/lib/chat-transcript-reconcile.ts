@@ -626,7 +626,8 @@ export function mergeRestoredTranscript(
   fromServer: ChatMessage[],
   opts?: { keepLocalNotes?: boolean; keepUnconfirmedReplies?: boolean; keepFailureNotes?: boolean },
 ): ChatMessage[] {
-  if (previous.length === 0) return fromServer;
+  // An empty read over an empty screen changed nothing: the same array.
+  if (previous.length === 0) return fromServer.length === 0 ? previous : fromServer;
   // Carry an event that beat the disk/history read across this one
   // reconcile. One-to-one occurrence matching is essential here: a map
   // keyed by text put the newest recording on every historical "Sure.".

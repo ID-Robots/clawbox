@@ -1,4 +1,4 @@
-import { useCallback, useId, useMemo, useState } from "react";
+import { memo, useCallback, useId, useMemo, useState } from "react";
 import { useT } from "@/lib/i18n";
 import { plainTextForLabel } from "@/lib/chat-markdown";
 import {
@@ -99,12 +99,19 @@ export interface AskUserPromptProps {
   onAnswer: (card: QuestionCard, answers: Record<string, string[]>) => void | Promise<void>;
 }
 
-export function AskUserPrompt({ card, nowMs, onAnswer }: AskUserPromptProps) {
+/**
+ * Memoized: the chat re-renders on every streamed chunk and every coding-card
+ * poll, and a card whose `card`, `nowMs` and `onAnswer` did not change has
+ * nothing new to draw (TASK-3060).
+ */
+export const AskUserPrompt = memo(function AskUserPrompt({ card, nowMs, onAnswer }: AskUserPromptProps) {
   const { t } = useT();
   // Stable per-card prefix so a three-question request gets three distinct
   // `<label htmlFor>` targets instead of three labels pointing at the first.
   const idPrefix = useId();
   const [draft, setDraft] = useState<Draft>({});
+  // The folded answered line opens to the whole answer and folds again.
+  const [unfolded, setUnfolded] = useState(false);
 
   const { questions, status, expiresAtMs, busy, error, answers } = card;
   const actionable = questionIsActionable(card, nowMs);
@@ -173,6 +180,65 @@ export function AskUserPrompt({ card, nowMs, onAnswer }: AskUserPromptProps) {
 
   if (questions.length === 0) return null;
 
+  // ANSWERED: done with, so it folds to one line the moment the answer lands —
+  // the resolve's own reply or the gateway's `question.resolved`, whichever
+  // comes first (TASK-3060). The full card with its question and "Answered:"
+  // lines stayed in the transcript until a reload. The question stays on the
+  // line's tooltip, and so does the whole answer, which a long typed one
+  // clips on the line: a click, a tap, Enter or Space unfolds the line to the
+  // whole answer and folds it again. Cancelled and expired keep the full card,
+  // which says why nothing was answered.
+  if (status === "answered") {
+    const recorded = questions
+      .map((question) => describeQuestionAnswer(
+        answers && Object.hasOwn(answers, question.questionId) ? answers[question.questionId] : undefined,
+      ))
+      .filter((value): value is string => Boolean(value));
+    const line = recorded.length > 0
+      ? t("chat.askUser.answered", { answer: recorded.join(" · ") })
+      : t("chat.askUser.answeredUnknown");
+    return (
+      <button
+        type="button"
+        aria-expanded={unfolded}
+        onClick={() => setUnfolded((open) => !open)}
+        data-testid="chat-ask-user"
+        data-question-id={card.id}
+        data-question-status="answered"
+        data-compact="true"
+        title={[...questions.map((question) => plainTextForLabel(question.question)), line].join("\n")}
+        style={{
+          alignSelf: "flex-start",
+          maxWidth: "100%",
+          display: "flex",
+          alignItems: unfolded ? "flex-start" : "center",
+          gap: 6,
+          padding: "4px 10px",
+          borderRadius: 10,
+          background: CARD_BG,
+          border: CARD_BORDER,
+          opacity: 0.75,
+          font: "inherit",
+          color: "inherit",
+          textAlign: "left",
+          cursor: "pointer",
+        }}
+      >
+        <span className="material-symbols-rounded" aria-hidden="true" style={{ fontSize: 14, color: TITLE_FG }}>
+          check_circle
+        </span>
+        <span
+          data-testid="chat-ask-user-answered"
+          style={unfolded
+            ? { color: MUTED_FG, fontSize: 12, whiteSpace: "pre-wrap", overflowWrap: "anywhere" }
+            : { color: MUTED_FG, fontSize: 12, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
+        >
+          {line}
+        </span>
+      </button>
+    );
+  }
+
   return (
     <div
       data-testid="chat-ask-user"
@@ -210,10 +276,6 @@ export function AskUserPrompt({ card, nowMs, onAnswer }: AskUserPromptProps) {
         // Markdown source must never become an accessible name — it is read
         // out character for character. See plainTextForLabel.
         const spoken = plainTextForLabel(question.question);
-        const recorded = describeQuestionAnswer(
-          answers && Object.hasOwn(answers, question.questionId) ? answers[question.questionId] : undefined,
-        );
-
         return (
           <div
             key={question.questionId}
@@ -247,17 +309,9 @@ export function AskUserPrompt({ card, nowMs, onAnswer }: AskUserPromptProps) {
                 data-testid="chat-ask-user-answered"
                 style={{ color: MUTED_FG, fontSize: 12.5, wordBreak: "break-word" }}
               >
-                {status === "answered"
-                  // A recorded answer this could not read leaves the sentence
-                  // with a dangling colon, so the ending that says only THAT
-                  // it was answered is its own line rather than an empty
-                  // interpolation.
-                  ? (recorded
-                    ? t("chat.askUser.answered", { answer: recorded })
-                    : t("chat.askUser.answeredUnknown"))
-                  : status === "cancelled"
-                    ? t("chat.askUser.cancelled")
-                    : t("chat.askUser.expired")}
+                {/* Answered folds the whole card to one line (above); a settled
+                    card here was cancelled or ran out of time. */}
+                {status === "cancelled" ? t("chat.askUser.cancelled") : t("chat.askUser.expired")}
               </div>
             ) : (
               <>
@@ -478,4 +532,4 @@ export function AskUserPrompt({ card, nowMs, onAnswer }: AskUserPromptProps) {
       )}
     </div>
   );
-}
+});

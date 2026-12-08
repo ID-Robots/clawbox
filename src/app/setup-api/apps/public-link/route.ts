@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { sessionIdentity } from "@/lib/route-auth";
-import { PublicLinkError, createPublicLink, disablePublicLink, listPublicLinks, setPublicLinkPassword } from "@/lib/public-app-links";
+import { PublicLinkError, createPublicLink, disablePublicLink, listPublicLinks, setPublicLinkPassword, stableLinkHost } from "@/lib/public-app-links";
 import { isSameOriginRequest } from "@/lib/same-origin";
 
 export const dynamic = "force-dynamic";
@@ -11,6 +11,8 @@ export const dynamic = "force-dynamic";
  * scripts/public-app-links.js.
  *
  *   GET                       every link, with its URL once the tunnel is up
+ *                             (a permanent one's stable address while the
+ *                             box's named tunnel serves, TASK-2278)
  *   POST   {appId, mode, ttlMinutes?, apiAccess?, apiAllow?, password?}   publish
  *                             (apiAccess: read — the default, the app's /api
  *                             answers GET/HEAD — full, or none; apiAllow adds
@@ -65,8 +67,10 @@ export async function GET(request: Request) {
   const who = await personOnly(request);
   if ("denied" in who) return who.denied;
   try {
-    const links = await listPublicLinks();
-    return NextResponse.json({ links: links.map((link) => forViewer(who.owner, link)) }, { headers: NO_STORE });
+    // `stableAddress`: a permanent link made now would keep its address across restarts (TASK-2278).
+    const host = await stableLinkHost();
+    const links = await listPublicLinks(undefined, host);
+    return NextResponse.json({ links: links.map((link) => forViewer(who.owner, link)), stableAddress: host !== null }, { headers: NO_STORE });
   } catch (err) {
     return failure(err);
   }

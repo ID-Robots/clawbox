@@ -36,7 +36,7 @@ type Status = "running" | "completed" | "failed";
 const run = (id: string, task: string, status: Status, prPhase: string | null = null) => ({
   id, projectId: "timer", task,
   startedAt: NOW - 30_000, completedAt: status === "running" ? null : NOW,
-  status, source: "agent" as const,
+  status, source: "agent" as const, originSessionKey: "main",
   subagentsTotal: 0, subagentsActive: 0, subagentsByType: {},
   tokensUsed: 0, thinkingTokens: 0, filesTouched: 0, numTurns: 0,
   progress: [], screenshots: [], todos: [],

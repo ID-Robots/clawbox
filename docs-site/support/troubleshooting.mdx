@@ -122,7 +122,7 @@ There is **no separate admin password** — the browser login uses the same syst
     Sets a brand-new password that both SSH and the browser use immediately. Use simple ASCII characters, then retest in a private window.
   </Step>
   <Step title="Rebuild the web app (a half-finished update can serve a stale build)">
-    Run the safe reinstall — [Recovery, option C](/support/recovery#c--safe-reinstall-1015-minutes-no-data-loss) (10–15 minutes; settings and keys are kept) — then retest in a private window. If even a fresh password on a fresh build fails, contact support with the outputs of steps 3–5.
+    Run the safe reinstall — [Recovery, option C](/support/recovery#c-—-safe-reinstall-10–15-minutes-no-data-loss) (10–15 minutes; settings and keys are kept) — then retest in a private window. If even a fresh password on a fresh build fails, contact support with the outputs of steps 3–5.
   </Step>
 </Steps>
 
@@ -420,7 +420,7 @@ cat /etc/clawbox/edition.env        # CLAWBOX_EDITION=openclaw | hermes | dual
   <Accordion title="'Incorrect API key … sk-proj-…' after switching OpenAI to the ChatGPT subscription">
     Cause: OpenAI has two separate lanes with different credentials, and after a switch an old dead API key can keep being used — recurring `401` on every reply, returning after each restart. (Full explanation: [AI Providers](/technical/ai-providers).)
 
-    **Fix:** open **Settings → Providers**, choose **ChatGPT (sign in with ChatGPT)** and complete
+    **Fix:** open **Settings → Providers**, choose **OpenAI GPT** → **Subscription** and complete
     the sign-in again, then reboot once and confirm it still works after the restart. The box also
     [self-heals this on boot](/technical/ai-providers#self-healing-on-boot-beta-channel); if the
     manual fix doesn't stick, contact support.
@@ -444,8 +444,8 @@ cat /etc/clawbox/edition.env        # CLAWBOX_EDITION=openclaw | hermes | dual
     network. The box keeps trying the saved network while it brings its own hotspot up, so it is
     never left with neither.
 
-    **Fix:** join **`ClawBox-Setup`** from a phone or laptop, open `http://10.42.0.1` (or
-    `http://10.43.0.1`), sign in, and pick your network in **Settings → Network**. Plugging in
+    **Fix:** join **`ClawBox-Setup`** from a phone or laptop, open `http://clawbox.local`,
+    sign in, and pick your network in **Settings → Network**. Plugging in
     Ethernet also brings it back online at once.
   </Accordion>
   <Accordion title="Wi-Fi will not connect">

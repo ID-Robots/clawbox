@@ -120,6 +120,8 @@ export interface TeamView {
   goal: string;
   projectId: string | null;
   directory: string;
+  /** The project folder, on a team that works in a copy of its own (`directory`). */
+  copyOf?: string;
   status: "queued" | "planning" | "working" | "reviewing" | "done" | "failed" | "stopped";
   /** A queued team's place in line (1 is next). Absent from an older server, and on any other team. */
   queuePosition?: number;

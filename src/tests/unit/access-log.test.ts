@@ -130,6 +130,21 @@ describe("access log — path sanitising", () => {
     );
   });
 
+  it("redacts a project app window's token in its path", () => {
+    const token = "eyJhIjoibm90ZXMifQ.c2lnbmF0dXJlLXZhbHVlLXRoYXQtaXMtNDMtY2hhcmFjdGVycy0";
+    expect(sanitizePath(`/apps/notes/~s/${token}/api/items?page=2`)).toBe("/apps/notes/~s/REDACTED/api/items?page=2");
+    expect(sanitizePath(`/apps/notes/~s/${token}`)).toBe("/apps/notes/~s/REDACTED");
+    expect(sanitizePath(`/apps/notes/~s/${token}?token=x`)).toBe("/apps/notes/~s/REDACTED?token=REDACTED");
+    // Nothing else under /apps/ changes.
+    expect(sanitizePath("/apps/notes/api/~s/x")).toBe("/apps/notes/api/~s/x");
+  });
+
+  it("redacts a public link's token on its stable address (TASK-2278), and only a parameter named exactly k", () => {
+    expect(sanitizePath("/l/0123456789abcdef?k=tok_secret")).toBe("/l/0123456789abcdef?k=REDACTED");
+    expect(sanitizePath("/l/0123456789abcdef?K=tok_secret")).toBe("/l/0123456789abcdef?K=REDACTED");
+    expect(sanitizePath("/x?kind=chat&k2=v")).toBe("/x?kind=chat&k2=v");
+  });
+
   it("redacts a percent-encoded parameter name too", () => {
     expect(sanitizePath("/x?%74oken=secretvalue")).toBe("/x?%74oken=REDACTED");
   });

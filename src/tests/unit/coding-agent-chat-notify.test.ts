@@ -159,9 +159,9 @@ describe("which chat asked for the run", () => {
   it("OpenClaw: the owner's chat the gateway says is running a turn — the main conversation or a tab", async () => {
     const now = 50_000_000;
     gatewayBusy(MAIN);
-    await expect(findChatOrigin(now)).resolves.toEqual({ harness: "openclaw", key: null, at: now });
+    await expect(findChatOrigin(now)).resolves.toEqual({ harness: "openclaw", key: null, at: now, sole: true });
     gatewayBusy(TAB);
-    await expect(findChatOrigin(now)).resolves.toEqual({ harness: "openclaw", key: TAB, at: now });
+    await expect(findChatOrigin(now)).resolves.toEqual({ harness: "openclaw", key: TAB, at: now, sole: true });
     expect(gateway.gatewayWsActiveSessions).toHaveBeenCalledWith(expect.objectContaining({ timeoutMs: expect.any(Number) }));
   });
 
@@ -175,9 +175,10 @@ describe("which chat asked for the run", () => {
   it("OpenClaw: of two busy chats, the one the owner last sent in, else the newest", async () => {
     const now = 50_000_000;
     gatewayBusy(TAB, MAIN);
-    await expect(findChatOrigin(now)).resolves.toMatchObject({ key: TAB });
+    // A guess, for the finish notice only: not `sole`, so no chat draws the work (TASK-3060).
+    await expect(findChatOrigin(now)).resolves.toMatchObject({ key: TAB, sole: false });
     ownerSentIn(null, now - 60_000);
-    await expect(findChatOrigin(now)).resolves.toMatchObject({ key: null });
+    await expect(findChatOrigin(now)).resolves.toMatchObject({ key: null, sole: false });
   });
 
   it("OpenClaw: no chat when only a channel's, a cron job's or a ClawBox user's session is busy — even right after an owner send", async () => {
@@ -193,9 +194,10 @@ describe("which chat asked for the run", () => {
     gatewaySilent();
     const now = 50_000_000;
     ownerSentIn(TAB, now - 90_000);
-    await expect(findChatOrigin(now)).resolves.toEqual({ harness: "openclaw", key: TAB, at: now });
+    await expect(findChatOrigin(now)).resolves.toStrictEqual({ harness: "openclaw", key: TAB, at: now });
     ownerSentIn(null, now - 90_000);
-    await expect(findChatOrigin(now)).resolves.toEqual({ harness: "openclaw", key: null, at: now });
+    // The last send is a guess: never `sole` (TASK-3060).
+    await expect(findChatOrigin(now)).resolves.toStrictEqual({ harness: "openclaw", key: null, at: now });
   });
 
   it("OpenClaw: a gateway that does not answer holds the run's start no longer than the budget, then the last send stands", async () => {
@@ -228,13 +230,13 @@ describe("which chat asked for the run", () => {
     const now = 50_000_000;
     ownerSentIn(null, now - 1_000);
     liveTurn(HERMES_TAB, now - 5_000);
-    await expect(findChatOrigin(now)).resolves.toEqual({ harness: "hermes", key: HERMES_TAB, at: now });
+    await expect(findChatOrigin(now)).resolves.toEqual({ harness: "hermes", key: HERMES_TAB, at: now, sole: true });
   });
 
   it("Hermes: the main conversation is null, as on OpenClaw", async () => {
     getActiveHarness.mockResolvedValue("hermes");
     liveTurn("desktop", 1_000);
-    await expect(findChatOrigin(2_000)).resolves.toEqual({ harness: "hermes", key: null, at: 2_000 });
+    await expect(findChatOrigin(2_000)).resolves.toEqual({ harness: "hermes", key: null, at: 2_000, sole: true });
   });
 
   it("Hermes: of two running turns, the one the owner last sent in, else the newest", async () => {
@@ -242,9 +244,9 @@ describe("which chat asked for the run", () => {
     const now = 50_000_000;
     liveTurn("desktop", now - 9_000);
     liveTurn(HERMES_TAB, now - 1_000);
-    await expect(findChatOrigin(now)).resolves.toMatchObject({ key: HERMES_TAB });
+    await expect(findChatOrigin(now)).resolves.toMatchObject({ key: HERMES_TAB, sole: false });
     ownerSentIn(null, now - 9_000);
-    await expect(findChatOrigin(now)).resolves.toMatchObject({ key: null });
+    await expect(findChatOrigin(now)).resolves.toMatchObject({ key: null, sole: false });
   });
 
   it("Hermes: no chat when no owner turn is running — Telegram, a cron job, a ClawBox user's chat", async () => {

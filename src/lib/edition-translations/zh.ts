@@ -58,6 +58,8 @@ export const zh: Record<string, string> = {
   "settings.providers.signOutTimedOut": "这台 ClawBox 未能及时响应。列表已重新读取 — 如果 {name} 不再列出，说明已成功退出。",
   "settings.providers.signedOut": "已退出 {name}。如需使用，请在下方重新登录。",
   "settings.providers.empty": "尚未连接任何提供商 — 请在下方连接一个。",
+  "settings.providers.laneApiKey": "使用 API 密钥",
+  "settings.providers.laneSignIn": "使用 ChatGPT 登录",
 
   // === System password card ===
   "settings.security.passwordLabel": "密码",
@@ -1087,6 +1089,14 @@ export const zh: Record<string, string> = {
   "codingAgent.teamDynamicLabel": "允许团队负责人在团队运行时添加或撤销任务",
   "codingAgent.teamDynamicHint": "每个工作者完成后，团队的规划者可以添加或撤销任务——每次检查都是一次额外的付费运行。",
   "codingAgent.teamDynamicFailed": "无法更改团队负责人设置。",
+  "codingAgent.teamsAtOnceLabel": "同时工作的团队数",
+  "codingAgent.teamsAtOnceHint": "可以同时工作的编程团队数量；其余团队排队等待。所有团队的运行合计仍受“同时运行的数量”限制。更改对下一个开始的团队生效。",
+  "codingAgent.teamsAtOnceFailed": "无法更改同时工作的团队数。",
+  "codingAgent.teamsPerProjectLabel": "每个项目的团队",
+  "codingAgent.teamsPerProjectHint": "一个：同一项目的另一个团队会等待正在工作的团队完成。多个：一旦“同时工作的团队数”有空位就会开始（使用电池时一次一个）；如果另一个团队正在该文件夹中工作，它会在项目的副本中使用自己的分支工作（仅限 git 项目；其他文件夹和多文件夹项目仍需等待）。",
+  "codingAgent.teamsPerProjectSingle": "一个",
+  "codingAgent.teamsPerProjectMulti": "多个",
+  "codingAgent.teamsPerProjectFailed": "无法更改每个项目的团队设置。",
   "codingAgent.roleModelsLabel": "团队各角色的模型",
   "codingAgent.roleModelsHint": "团队中每个角色使用哪个账户、模型和投入程度。“默认”由设备为该角色选择：规划者和审阅者负责阅读和判断，工作者负责编写代码。",
   "codingAgent.roleModels.planner": "规划者",

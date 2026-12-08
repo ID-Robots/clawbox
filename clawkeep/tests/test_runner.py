@@ -658,6 +658,30 @@ def test_apply_retention_boundary_keeps_all_when_at_limit() -> None:
     assert deleted == []
 
 
+def test_apply_retention_keeps_a_snapshot_locked_after_the_listing() -> None:
+    """The owner locks s2 between the listing (which saw it unlocked) and its
+    delete: the lock in the manifest at delete time wins, and its entry stays."""
+    snaps = [_snap("s3", ms=3), _snap("s2", ms=2), _snap("s1", ms=1)]
+    deleted: list[str] = []
+    written: list[dict] = []
+    with (
+        patch("clawkeep.runner.s3.list_snapshots", return_value=snaps),
+        patch(
+            "clawkeep.runner.s3.delete_snapshot",
+            side_effect=lambda creds, name: deleted.append(name),
+        ),
+        patch(
+            "clawkeep.runner.s3.read_manifest",
+            side_effect=lambda creds: {"version": 1, "snapshots": {"s2": {"label": "moved", "locked": True}}},
+        ),
+        patch("clawkeep.runner.s3.write_manifest", side_effect=lambda creds, m: written.append(m)),
+    ):
+        result = runner.apply_retention(CREDS, keep_last=1)
+    assert deleted == ["s1"]
+    assert result == ["s1"]
+    assert written == []  # nothing to drop: s2's lock entry stays as the owner wrote it
+
+
 def test_apply_retention_disabled_when_keep_last_zero() -> None:
     with (
         patch("clawkeep.runner.s3.list_snapshots") as ls,
@@ -1145,8 +1169,9 @@ def test_encrypted_size_admission_preserves_snapshots(
             CloudStats(0, 0), CloudStats(used, 2), CloudStats(used + size, 3),
         ]),
         patch("clawkeep.runner.s3.upload", side_effect=upload) as put,
+        # Nothing is beyond keep-last here: a prune to make room removes nothing.
         patch("clawkeep.runner.apply_retention",
-              side_effect=lambda *a: events.append("retention")) as retention,
+              side_effect=lambda *a: events.append("retention") or []),
         patch("clawkeep.runner.s3.delete_snapshot") as delete,
         patch("clawkeep.runner.s3.write_manifest") as manifest,
     ):
@@ -1170,7 +1195,8 @@ def test_encrypted_size_admission_preserves_snapshots(
     else:
         assert result == runner.EXIT_QUOTA_FULL
         put.assert_not_called()
-        retention.assert_not_called()
+        # Pruning is tried first only where it could make room at all.
+        assert events == (["retention"] if size <= quota else [])
         manifest.assert_not_called()
         assert existing == before
         assert final.last_backup_at_ms == 0
@@ -1190,6 +1216,60 @@ def test_encrypted_size_admission_preserves_snapshots(
         assert "Nothing was uploaded or removed" in error["error"]
         # Readable units only: no raw byte count reaches the portal.
         assert " bytes" not in error["error"]
+
+
+def test_a_prune_that_failed_part_way_is_reported_as_unknown_not_as_none(
+    isolate_state: Path, tmp_path: Path,
+) -> None:
+    """Retention deleted something, then failed; meanwhile another device
+    uploaded, so the snapshot count is unchanged. That is no proof nothing was
+    removed: the refusal must not say so."""
+    from dataclasses import replace
+
+    with (
+        patch("clawkeep.runner.api.mint_credentials",
+              return_value=replace(CREDS, quotaBytes=100, cloudBytes=0)),
+        patch("clawkeep.runner.api.heartbeat") as heartbeat,
+        patch("clawkeep.runner.agent.create_archive", return_value=_archive(tmp_path)),
+        patch("clawkeep.runner.crypto.encrypt_file", side_effect=_encrypt_to(41)),
+        patch("clawkeep.runner.s3.stats", side_effect=[
+            CloudStats(80, 4), CloudStats(80, 4), CloudStats(70, 4),
+        ]),
+        patch("clawkeep.runner.s3.upload") as put,
+        patch("clawkeep.runner.apply_retention", side_effect=S3Error("delete failed part-way")),
+    ):
+        result = runner.run_once(_cfg(tmp_path), "claw_x")
+    assert result == runner.EXIT_QUOTA_FULL
+    put.assert_not_called()
+    error = heartbeat.call_args.kwargs["error"]
+    assert "some old snapshots beyond the keep-last setting may have been removed" in error
+    assert "Nothing was uploaded or removed" not in error
+
+
+def test_an_upload_that_fails_after_a_prune_says_what_the_prune_removed(
+    isolate_state: Path, tmp_path: Path,
+) -> None:
+    from dataclasses import replace
+
+    with (
+        patch("clawkeep.runner.api.mint_credentials",
+              return_value=replace(CREDS, quotaBytes=100, cloudBytes=0)),
+        patch("clawkeep.runner.api.heartbeat") as heartbeat,
+        patch("clawkeep.runner.agent.create_archive", return_value=_archive(tmp_path)),
+        patch("clawkeep.runner.crypto.encrypt_file", side_effect=_encrypt_to(30)),
+        patch("clawkeep.runner.s3.stats", side_effect=[
+            CloudStats(80, 4), CloudStats(80, 4), CloudStats(50, 2),
+        ]),
+        patch("clawkeep.runner.s3.upload", side_effect=S3Error("connection reset " * 60)),
+        patch("clawkeep.runner.apply_retention", return_value=["old-1", "old-2"]),
+    ):
+        result = runner.run_once(_cfg(tmp_path), "claw_x")
+    assert result == runner.EXIT_UPLOAD
+    error = heartbeat.call_args.kwargs["error"]
+    assert error.startswith("upload: connection reset")
+    # The long upload error is cut, never the sentence about the prune.
+    assert error.endswith("Before it, 2 old snapshots beyond the keep-last setting removed to make room")
+    assert len(error) <= 500
 
 
 def test_credentials_that_state_no_quota_stop_the_run_before_it_builds(

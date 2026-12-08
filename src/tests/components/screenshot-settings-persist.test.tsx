@@ -112,7 +112,7 @@ describe("the Screenshot app's capture options", () => {
     expect(hideBox().checked).toBe(false);
 
     // The choice reached the store, under a name the route accepts.
-    await waitFor(() => expect(store.get(KEY)).toEqual({ engine: "display", hideWindow: false }));
+    await waitFor(() => expect(store.get(KEY)).toEqual({ engine: "display", hideWindow: false, microphone: false }));
     expect(writes.length).toBeGreaterThan(0);
     first.unmount();
 
@@ -146,7 +146,7 @@ describe("the Screenshot app's capture options", () => {
 
     // Ticking the box saves it, and the Browser choice stays saved beside it.
     fireEvent.click(hideBox());
-    await waitFor(() => expect(store.get(KEY)).toEqual({ engine: "display", hideWindow: true }));
+    await waitFor(() => expect(store.get(KEY)).toEqual({ engine: "display", hideWindow: true, microphone: false }));
   });
 
   it("never lets a failed save take the choice back or block a capture", async () => {

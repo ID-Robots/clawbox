@@ -294,8 +294,9 @@ describe("the Clawdle card in the chat", () => {
     const src = (f: string) => fs.readFileSync(path.resolve(__dirname, "../../components", f), "utf8");
     for (const file of ["ChatPopup.tsx", "ChatApp.tsx"]) {
       const text = src(file);
-      expect(text.match(/isCodingAgentTool\(toolData\.name\)\) nudge\w+\(\)\n\s+if \(typeof toolData\?\.name === 'string' && isClawdleTool\(toolData\.name\)\) nudgeClawdleCards\(\)/g)).toHaveLength(1);
-      expect(text.match(/isCodingAgentTool\(event\.name\)\) nudge\w+\(\)\n\s+if \(isClawdleTool\(event\.name\)\) nudgeClawdleCards\(\)/g)).toHaveLength(1);
+      // The coding cards' line: a start nudges, any other coding tool re-reads (TASK-3060).
+      expect(text.match(/isCodingAgentTool\(toolData\.name\)\) \(isCodingStartTool\(toolData\.name\) \? nudge\w+ : refresh\w+\)\(\)\n\s+if \(typeof toolData\?\.name === 'string' && isClawdleTool\(toolData\.name\)\) nudgeClawdleCards\(\)/g)).toHaveLength(1);
+      expect(text.match(/isCodingAgentTool\(event\.name\)\) \(isCodingStartTool\(event\.name\) \? nudge\w+ : refresh\w+\)\(\)\n\s+if \(isClawdleTool\(event\.name\)\) nudgeClawdleCards\(\)/g)).toHaveLength(1);
       expect(text).toContain("window.addEventListener(CHAT_ATTACH_EVENT,");
     }
   });

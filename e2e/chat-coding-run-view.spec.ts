@@ -128,6 +128,8 @@ const RUN = {
   // A transcript is what gives the live view its terminal tab.
   transcriptPath: "/home/clawbox/.claude-ds/projects/timer/session.jsonl",
   sessionId: "session-e2eview1",
+  // Started from the main conversation, so its card shows there.
+  originSessionKey: "main",
 };
 
 async function installDevice(page: Page) {

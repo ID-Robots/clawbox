@@ -49,6 +49,8 @@ export const ja: Record<string, string> = {
   "settings.providers.signOutTimedOut": "本体の応答が間に合いませんでした。一覧を読み直しました — {name} が一覧にない場合、サインアウトは完了しています。",
   "settings.providers.signedOut": "{name} からサインアウトしました。使うには下で再度サインインしてください。",
   "settings.providers.empty": "まだプロバイダーが接続されていません。下から接続してください。",
+  "settings.providers.laneApiKey": "APIキー使用中",
+  "settings.providers.laneSignIn": "ChatGPTサインイン使用中",
 
   // === System password card ===
   "settings.security.passwordLabel": "パスワード",
@@ -1078,6 +1080,14 @@ export const ja: Record<string, string> = {
   "codingAgent.teamDynamicLabel": "チーム実行中にリードがタスクを追加・取り下げできるようにする",
   "codingAgent.teamDynamicHint": "ワーカーが終わるたびに、チームのプランナーがタスクを追加または取り下げることがあります。見直しのたびに有料の実行が 1 回増えます。",
   "codingAgent.teamDynamicFailed": "チームのリードの設定を変更できませんでした。",
+  "codingAgent.teamsAtOnceLabel": "同時に動かすチームの数",
+  "codingAgent.teamsAtOnceHint": "同時に作業できるコーディングチームの数です。ほかのチームは順番を待ちます。すべてのチームの実行を合わせた数は、引き続き「同時に動かす実行の数」に収まります。変更は次に開始するチームから適用されます。",
+  "codingAgent.teamsAtOnceFailed": "同時に動かすチームの数を変更できませんでした。",
+  "codingAgent.teamsPerProjectLabel": "プロジェクトごとのチーム",
+  "codingAgent.teamsPerProjectHint": "1つ: 同じプロジェクトの別のチームは、作業中のチームが終わるまで待ちます。複数: 「同時に動かすチームの数」に空きができしだい開始し（バッテリー駆動中は1つずつ）、別のチームがフォルダーで作業している間はプロジェクトのコピーで専用のブランチを使って作業します（git プロジェクトのみ。ほかのフォルダーや複数フォルダーのプロジェクトは引き続き待ちます）。",
+  "codingAgent.teamsPerProjectSingle": "1つ",
+  "codingAgent.teamsPerProjectMulti": "複数",
+  "codingAgent.teamsPerProjectFailed": "プロジェクトごとのチームの設定を変更できませんでした。",
   "codingAgent.roleModelsLabel": "チームの役割ごとのモデル",
   "codingAgent.roleModelsHint": "チームの各ロールがどのアカウント・モデル・努力度で動くか。デフォルトでは本体がロールに応じて選びます。プランナーとレビュアーは読んで判断し、ワーカーがコードを書きます。",
   "codingAgent.roleModels.planner": "プランナー",

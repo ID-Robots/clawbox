@@ -110,6 +110,17 @@ Environment=NODE_ENV=production
 Environment=BUN_ENV=production
 Environment=OPENAI_TTS_BASE_URL=http://localhost:8880/v1
 Environment=OPENCLAW_VERBOSE=1
+# glibc gives every thread its own malloc arena (up to 8 per core), and the
+# gateway starts and retires worker threads all day (about 265 an hour on a
+# four-agent Jetson, mostly session-transcript workers). The native memory left
+# fragmented in those arenas is kept, not handed back: on a lab board under
+# chat load they held ~570 MB after two hours and were still growing, against a
+# flat ~230 MB with two arenas, and that is memory the memory embedder's wake
+# bar needs (TASK-2938). Two arenas is what OpenClaw's own service template sets
+# from 2026.12.1 (openclaw#202407); this unit is ClawBox's, so it never inherits
+# that default. Children (node MCP servers, tools) inherit it; musl and bun
+# ignore it.
+Environment=MALLOC_ARENA_MAX=2
 EnvironmentFile=-/home/clawbox/clawbox/data/network.env
 # Discord's channel config references its credential by env var
 # (channels.discord.token = {source:"env", id:"DISCORD_BOT_TOKEN"}) rather than

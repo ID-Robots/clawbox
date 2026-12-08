@@ -319,6 +319,14 @@ function ChromeWindow({
   const handleDragStart = useCallback((e: React.MouseEvent | React.TouchEvent) => {
     // The app's own controls in the bar are buttons, not a grip.
     if ((e.target as HTMLElement | null)?.closest?.("[data-window-titlebar-actions]")) return;
+    // Nor are the window's own: a press on X of a SNAPPED window un-snapped it
+    // below and re-centred its free size on the cursor before the release, so
+    // the click never reached X — and beside a docked chat half the window was
+    // left under the panel. Focus stays put, as on the drag path.
+    if ((e.target as HTMLElement | null)?.closest?.("[data-window-controls]")) {
+      if (!("touches" in e)) e.preventDefault();
+      return;
+    }
     if (maximized) {
       // No drag from a maximized bar — but a mousedown's other default, moving
       // focus, is still refused, as the drag path below refuses it: that is
@@ -866,7 +874,7 @@ function ChromeWindow({
         onMouseDown={handleDragStart}
         onTouchStart={handleDragStart}
         onDoubleClick={(e) => {
-          if ((e.target as HTMLElement | null)?.closest?.("[data-window-titlebar-actions]")) return;
+          if ((e.target as HTMLElement | null)?.closest?.("[data-window-titlebar-actions], [data-window-controls]")) return;
           handleMaximize();
         }}
       >
@@ -879,7 +887,7 @@ function ChromeWindow({
         <div ref={setActionsEl} data-window-titlebar-actions="true" className="flex items-center gap-1 ml-2 empty:hidden" />
 
         {/* Right: window controls — ChromeOS circular buttons */}
-        <div className="flex items-center gap-1.5 ml-2">
+        <div data-window-controls="true" className="flex items-center gap-1.5 ml-2">
           {/* Minimize — only for a window the shelf can bring back. */}
           {onMinimize && (
             <button

@@ -2279,7 +2279,7 @@ function ChromeDesktopInner() {
     // A ClawBox app from the Store is a web app the install registered: its
     // `webappUrl` is what makes a click open its window rather than a skill's
     // settings (src/lib/store-install.ts).
-    setInstalledMeta((prev) => ({ ...prev, [app.id]: { name: app.name, color: app.color, iconUrl: app.iconUrl, developer: app.developer, ...(app.webappUrl ? { webappUrl: app.webappUrl, ...webappRegistrationFlags(prev[app.id], app.launch) } : {}) } }));
+    setInstalledMeta((prev) => ({ ...prev, [app.id]: { name: app.name, color: app.color, iconUrl: app.iconUrl, developer: app.developer, ...(app.plugin ? { kind: "plugin" as const, ref: app.ref } : {}), ...(app.webappUrl ? { webappUrl: app.webappUrl, ...webappRegistrationFlags(prev[app.id], app.launch) } : {}) } }));
     setHiddenInstalledApps((prev) => prev.filter((id) => id !== app.id));
     setRecentlyInstalled(app.id);
     setTimeout(() => setRecentlyInstalled(null), 1000);
@@ -2335,7 +2335,12 @@ function ChromeDesktopInner() {
     // the next reload would put the icon back with no explanation. Retrying
     // is safe: a second uninstall of an app already gone answers `ok:true`.
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 10_000);
+    // A Store plugin is drained from the running gateway first: by its id,
+    // after OpenClaw refused its package as untracked, that took over a
+    // minute on a Nano. The route's worst case is 8 minutes (two uninstalls
+    // of 3 and two lists of 1), so the desktop waits 10 and never gives up
+    // while the route is still removing it.
+    const timer = setTimeout(() => controller.abort(), removedMeta?.kind === "plugin" ? 600_000 : 10_000);
     // Read inside the try, said outside it: the route reports whether a store
     // skill of the same id went with the tile, and the sentence that mentions
     // it is dispatched after the state cleanup below.
@@ -2422,8 +2427,10 @@ function ChromeDesktopInner() {
     // reads the meta captured above, which is still the pre-prune copy.
     // `removed?.skillRemoved` is the route's own answer to "did a store skill
     // of this id go too" — one id can be both, and a line that mentions only
-    // the tile hides a capability the owner has just lost.
-    announceSkillChange(installedAppRemovedDetail(appId, removedMeta, skillRemoved));
+    // the tile hides a capability the owner has just lost. A Store plugin is
+    // neither a skill nor an app the agent could check for: the Store does
+    // not announce its install either.
+    if (removedMeta?.kind !== "plugin") announceSkillChange(installedAppRemovedDetail(appId, removedMeta, skillRemoved));
   }, []);
 
   // Get all apps including installed ones
@@ -2439,7 +2446,7 @@ function ChromeDesktopInner() {
       // or any openApp(id) path either, not just the desktop grid.
       if (meta && isInstalledAppVisible(meta, activeHarness)) {
         const isWebapp = !!meta.webappUrl;
-        const storeApp: StoreApp = { id: appId, name: meta.name, description: "", rating: 0, color: meta.color, category: "", iconUrl: meta.iconUrl, developer: meta.developer };
+        const storeApp: StoreApp = { id: appId, name: meta.name, description: "", rating: 0, color: meta.color, category: "", iconUrl: meta.iconUrl, developer: meta.developer, ...(meta.kind === "plugin" ? { plugin: true, ref: meta.ref } : {}) };
         installedAppDefs.push({
           id: `installed-${appId}`,
           name: meta.name,
@@ -2824,8 +2831,9 @@ function ChromeDesktopInner() {
         });
       } else if (action.type === "coding_run") {
         // A run began (the run route says so, whoever asked): the chat's cards
-        // re-ask the box at once instead of waiting for their slow poll.
-        notifyCodingRunStarted();
+        // re-ask the box at once instead of waiting for their slow poll — on
+        // their quick start beat for a start, once for a refusal.
+        notifyCodingRunStarted({ phase: typeof action.phase === "string" ? action.phase : undefined, runId: typeof action.runId === "string" ? action.runId : undefined });
       } else if (action.type === "coding_team" && typeof action.teamId === "string") {
         // A team began or settled (the team route and coding-team.ts say so).
         // Settled: the same top-right FINISH CARD a run gets, with Open landing
@@ -2867,8 +2875,9 @@ function ChromeDesktopInner() {
         // A notice here can be the first this browser hears of a run — one
         // started from another device, or the server-side review pass that
         // follows a finish. Nudge the activity hook (idempotent: it only
-        // re-asks the runs route) so an open chat shows the run card too.
-        notifyCodingRunStarted();
+        // re-asks the runs route) so an open chat shows the run card too — and
+        // its card folds to its final line at once, not at the next poll.
+        notifyCodingRunStarted({ phase: "settled", runId });
       } else if (action.type === "notify") {
         // A notice may name where it takes the owner — the email-approval
         // toast opens Settings → Email. The destination is checked against the
@@ -4425,6 +4434,7 @@ function ChromeDesktopInner() {
           appId={publicLinkDialogApp}
           appName={installedMeta[publicLinkDialogApp]?.name ?? publicLinkDialogApp}
           link={publicAppLinks.links[publicLinkDialogApp]}
+          stableAddress={publicAppLinks.stableAddress}
           onCreate={publicAppLinks.create}
           onSetPassword={publicAppLinks.setPassword}
           onClose={() => setPublicLinkDialogApp(null)}
@@ -4531,7 +4541,7 @@ function ChromeDesktopInner() {
                 <>
                   <PublicLinkMenuItems
                     link={publicAppLinks.links[ctxMenu.appId!]}
-                    onCreate={() => setPublicLinkDialogApp(ctxMenu.appId!)}
+                    onCreate={() => { setPublicLinkDialogApp(ctxMenu.appId!); void publicAppLinks.refresh(); }}
                     onDisable={() => { void publicAppLinks.disable(ctxMenu.appId!); }}
                     onPassword={() => setPublicLinkDialogApp(ctxMenu.appId!)}
                   />

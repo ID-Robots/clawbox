@@ -20,6 +20,7 @@ import { get as configGet } from "@/lib/config-store";
 import { legacyWebappDocument } from "@/lib/webapp-legacy-storage";
 import { isReservedAppId } from "@/lib/webapp-registry";
 import { WEBAPP_DOCUMENT_CSP } from "@/lib/webapp-sandbox";
+import { injectFrameCaptureGuest } from "@/lib/screenshot/frame-capture-guest";
 
 /**
  * One desktop registration at a time.
@@ -176,9 +177,24 @@ async function answerForLegacyStub(appId: string, html: string): Promise<NextRes
  * route test can see), and is harmless when the config's value wins.
  */
 export async function GET(request: NextRequest) {
-  const res = await serveWebappFile(request);
+  const res = await withFrameCaptureGuest(await serveWebappFile(request));
   res.headers.set("Content-Security-Policy", WEBAPP_DOCUMENT_CSP);
   return res;
+}
+
+/**
+ * Every HTML page this route serves — the app's own documents, the legacy
+ * layer's, the stub pages — carries the Screenshot app's frame-capture guest
+ * (src/lib/screenshot/frame-capture-guest.ts, TASK-3124): the sandboxed frame
+ * cannot be read by the desktop, so it draws itself when the desktop asks.
+ * Inserted into the bytes, so the page's own charset is left alone.
+ */
+async function withFrameCaptureGuest(res: NextResponse): Promise<NextResponse> {
+  if (!/^text\/html\b/i.test(res.headers.get("Content-Type") ?? "") || !res.body) return res;
+  const page = injectFrameCaptureGuest(new Uint8Array(await res.arrayBuffer()));
+  const headers = new Headers(res.headers);
+  headers.delete("Content-Length");
+  return new NextResponse(page, { status: res.status, statusText: res.statusText, headers });
 }
 
 async function serveWebappFile(request: NextRequest): Promise<NextResponse> {

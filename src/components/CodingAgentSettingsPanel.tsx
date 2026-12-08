@@ -173,6 +173,13 @@ export interface AgentStatus {
    *  Optional: an older server does not answer with it. OFF by default, so
    *  the fallback below is `?? false`. */
   teamDynamic?: boolean;
+  /** How many coding teams may work at once, and the range offered. Optional:
+   *  an older server does not answer with them, and the control is not drawn. */
+  teamsAtOnce?: number;
+  minTeamsAtOnce?: number;
+  maxTeamsAtOnce?: number;
+  /** One working team per project ("single", the default) or several ("multi"). Optional for the same reason. */
+  teamsPerProject?: "single" | "multi";
   /**
    * A team's provider, model and effort per role, "auto" for the role's
    * default (src/lib/coding-role-models.ts roleModelsView). Optional: a server
@@ -1198,6 +1205,65 @@ export default function CodingAgentSettingsPanel() {
                 onChange={(next) => void saveSetting({ teamDynamic: next }, "teamDynamic", t("codingAgent.teamDynamicFailed"))}
               />
             </div>
+
+            {/* How many teams work at once, and whether two may work in one
+                project — each extra one then in a copy of its own. Read when a
+                team would start, so a change never stops a team at work. Hidden
+                on a server that answers with no field. */}
+            {typeof status?.teamsAtOnce === "number" && (
+              <div className="flex items-start justify-between gap-4 mt-4">
+                <div className="min-w-0 flex items-center gap-1.5">
+                  <label htmlFor="coding-agent-teams-at-once" className="text-xs font-medium text-[var(--text-secondary)]">
+                    {t("codingAgent.teamsAtOnceLabel")}
+                  </label>
+                  <HelpTip
+                    text={t("codingAgent.teamsAtOnceHint")}
+                    label={t("codingAgent.teamsAtOnceLabel")}
+                    testId="coding-agent-teams-at-once-help"
+                  />
+                </div>
+                <select
+                  id="coding-agent-teams-at-once"
+                  value={String(status.teamsAtOnce)}
+                  disabled={saving}
+                  data-testid="coding-agent-teams-at-once"
+                  onChange={(e) => void saveSetting({ teamsAtOnce: Number(e.target.value) }, "teamsAtOnce", t("codingAgent.teamsAtOnceFailed"))}
+                  className={`text-base sm:text-xs ${FIELD} w-32`}
+                >
+                  {Array.from(
+                    { length: (status.maxTeamsAtOnce ?? 4) - (status.minTeamsAtOnce ?? 1) + 1 },
+                    (_, i) => (status.minTeamsAtOnce ?? 1) + i,
+                  ).map((n) => (
+                    <option key={n} value={n}>{String(n)}</option>
+                  ))}
+                </select>
+              </div>
+            )}
+            {status?.teamsPerProject && (
+              <div className="flex items-start justify-between gap-4 mt-4">
+                <div className="min-w-0 flex items-center gap-1.5">
+                  <label htmlFor="coding-agent-teams-per-project" className="text-xs font-medium text-[var(--text-secondary)]">
+                    {t("codingAgent.teamsPerProjectLabel")}
+                  </label>
+                  <HelpTip
+                    text={t("codingAgent.teamsPerProjectHint")}
+                    label={t("codingAgent.teamsPerProjectLabel")}
+                    testId="coding-agent-teams-per-project-help"
+                  />
+                </div>
+                <select
+                  id="coding-agent-teams-per-project"
+                  value={status.teamsPerProject}
+                  disabled={saving}
+                  data-testid="coding-agent-teams-per-project"
+                  onChange={(e) => void saveSetting({ teamsPerProject: e.target.value }, "teamsPerProject", t("codingAgent.teamsPerProjectFailed"))}
+                  className={`text-base sm:text-xs ${FIELD} w-32`}
+                >
+                  <option value="single">{t("codingAgent.teamsPerProjectSingle")}</option>
+                  <option value="multi">{t("codingAgent.teamsPerProjectMulti")}</option>
+                </select>
+              </div>
+            )}
 
             {/* What each role of a team runs on: the account that pays, the
                 model there, and the effort. A planner reads and plans (and

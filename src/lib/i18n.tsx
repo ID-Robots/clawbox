@@ -43,13 +43,19 @@ interface I18nContextValue {
   localeResolved: boolean;
   setLocale: (locale: Locale) => void;
   t: (key: string, params?: Record<string, string | number>) => string;
+  /**
+   * The language of the table `t` reads, which can lag `locale` or stay
+   * behind it: a load that failed (offline mid-update) keeps the previous
+   * table. "en" while none, or only the English base, is loaded.
+   */
+  tableLocale?: Locale;
 }
 
 const I18nContext = createContext<I18nContextValue | null>(null);
 
 const fallbackT = (key: string) => key;
 // No provider above us: "en" is not provisional here, it is final.
-const fallbackCtx: I18nContextValue = { locale: "en", localeResolved: true, setLocale: () => {}, t: fallbackT };
+const fallbackCtx: I18nContextValue = { locale: "en", localeResolved: true, setLocale: () => {}, t: fallbackT, tableLocale: "en" };
 
 export function useT() {
   const ctx = useContext(I18nContext);
@@ -90,6 +96,7 @@ export function I18nProvider({ children }: { children: ReactNode }) {
   const [locale, setLocaleState] = useState<Locale>("en");
   const [localeResolved, setLocaleResolved] = useState(false);
   const [translations, setTranslations] = useState<Record<string, string> | null>(null);
+  const [tableLocale, setTableLocale] = useState<Locale>("en");
   // Read BEFORE this provider's own value is published, so it sees the parent
   // context (null when this is the outermost provider on the page).
   useSyncHtmlLang(locale, useContext(I18nContext) === null);
@@ -141,12 +148,17 @@ export function I18nProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     let cancelled = false;
     loadLocaleTable(locale)
+      .then((table) => ({ table, loaded: locale }))
       .catch(() => import("@/lib/translations").then((mod) => {
         const enBase = mod.translations.en ?? {};
         const active = mod.translations[locale] ?? enBase;
-        return { ...enBase, ...active };
+        return { table: { ...enBase, ...active }, loaded: mod.translations[locale] ? locale : ("en" as Locale) };
       }))
-      .then((table) => { if (!cancelled) setTranslations(table); })
+      .then(({ table, loaded }) => {
+        if (cancelled) return;
+        setTranslations(table);
+        setTableLocale(loaded);
+      })
       // A chunk load can fail for reasons that are not bugs: the device is
       // offline mid-update, or the page is being torn down while this is in
       // flight. Keep whatever copy is already in state (English, or the raw
@@ -185,7 +197,7 @@ export function I18nProvider({ children }: { children: ReactNode }) {
   );
 
   return (
-    <I18nContext.Provider value={{ locale, localeResolved, setLocale, t }}>
+    <I18nContext.Provider value={{ locale, localeResolved, setLocale, t, tableLocale }}>
       {children}
     </I18nContext.Provider>
   );
