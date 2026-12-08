@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor, within } from "@/tests/helpers/test-utils";
-import { renderText, type CommandLabels } from "@/lib/chat-markdown";
+import { commandRunnable, renderText, type CommandLabels } from "@/lib/chat-markdown";
 
 vi.mock("@/lib/clipboard", () => ({ copyToClipboard: vi.fn(async () => true) }));
 import { copyToClipboard } from "@/lib/clipboard";
@@ -226,6 +226,13 @@ describe("command cards", () => {
   ])("still offers Run for a plain command: %j", (command) => {
     draw(`\`\`\`bash\n${command}\n\`\`\``);
     expect(screen.getByTestId("chat-command-run")).toBeInTheDocument();
+  });
+
+  it("checks a long line of separators in linear time (no rescan per `|-`)", () => {
+    const line = `printf '%s' '${"|-".repeat(16_000)}'`;
+    const started = performance.now();
+    commandRunnable(line);
+    expect(performance.now() - started).toBeLessThan(250);
   });
 
   it("draws a reply still streaming as a card with no buttons", () => {
