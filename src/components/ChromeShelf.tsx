@@ -173,6 +173,8 @@ interface ChromeShelfProps {
     /** Why the last backup was refused, when it was. Said only beside an
      *  `error` verdict — it is that verdict's reason, not one of its own. */
     refusal?: ShieldRefusal | null;
+    /** ClawKeep's security scan is running: a small spinner in the tray. */
+    scanRunning?: boolean;
   };
   onPinApp?: (id: string) => void;
   onUnpinApp?: (id: string) => void;
@@ -558,6 +560,23 @@ export default function ChromeShelf({
         </button>
       )}
       {renderShieldButton(SHED_LAST)}
+      {/* ClawKeep's security scan, while it runs (TASK-3301): the desktop's
+          bottom-right corner, off the shield's own 5 s answer. A still ring
+          for an owner who asked for reduced motion. */}
+      {clawkeepStatus.scanRunning && (
+        <span
+          role="status"
+          className="flex items-center justify-center w-8 h-10"
+          title={t("clawkeep.securityScan.running")}
+          aria-label={t("clawkeep.securityScan.running")}
+          data-testid="shelf-security-scan-spinner"
+        >
+          <span
+            aria-hidden="true"
+            className="block w-4 h-4 rounded-full border-2 border-white/25 border-t-emerald-300 motion-safe:animate-spin"
+          />
+        </span>
+      )}
       <ShelfScreenshotButton iconSize={phone ? 22 : 18} className={SHED_FIRST} />
       {/* The laptop's battery, left of the clock; renders nothing on a box
           without one. */}

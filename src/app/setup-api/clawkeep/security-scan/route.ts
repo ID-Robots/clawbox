@@ -1,0 +1,84 @@
+import { NextResponse } from "next/server";
+
+import { runRepair } from "@/lib/gateway-repair";
+import { hasPersonSession } from "@/lib/owner-session";
+import { isSameOriginRequest } from "@/lib/same-origin";
+import { getSecurityScanStatus, setAutoFix, startSecurityScan } from "@/lib/security-scan";
+
+export const dynamic = "force-dynamic";
+
+const NO_STORE = { "Cache-Control": "no-store" };
+
+// GET /setup-api/clawkeep/security-scan — the ClawKeep app's Security scan
+// section: running or not, when it started, "Enable auto fixes", the last
+// result and the last OpenClaw repair (src/lib/security-scan.ts).
+export async function GET() {
+  try {
+    return NextResponse.json(await getSecurityScanStatus(), { headers: NO_STORE });
+  } catch (err) {
+    return NextResponse.json(
+      { error: err instanceof Error ? err.message : "Failed to read the security scan" },
+      { status: 500, headers: NO_STORE },
+    );
+  }
+}
+
+/** The owner's own browser on this box's pages: the agent's bearer and other sites are refused. */
+async function refused(request: Request): Promise<NextResponse | null> {
+  if (await hasPersonSession(request) && isSameOriginRequest(request)) return null;
+  return NextResponse.json(
+    {
+      error: "The security scan needs a signed-in browser session on this ClawBox's own pages.",
+      code: "owner_only",
+      kind: "owner_only",
+    },
+    { status: 403, headers: NO_STORE },
+  );
+}
+
+// POST { action: "scan" } — "Scan now"; { action: "repair" } — "Repair now".
+// Both single-flight: a second press while one runs starts nothing and is
+// answered `started: false`.
+export async function POST(request: Request) {
+  const denied = await refused(request);
+  if (denied) return denied;
+  let action: unknown;
+  try {
+    action = ((await request.json()) as { action?: unknown })?.action;
+  } catch {
+    action = undefined;
+  }
+  if (action === "scan") {
+    const { started, startedAtMs } = startSecurityScan("owner");
+    return NextResponse.json({ started, running: true, startedAtMs }, { status: started ? 202 : 200, headers: NO_STORE });
+  }
+  if (action === "repair") {
+    const { started } = runRepair("owner");
+    return NextResponse.json({ started, running: true }, { status: started ? 202 : 200, headers: NO_STORE });
+  }
+  return NextResponse.json({ error: "Unknown action", code: "invalid_action" }, { status: 400, headers: NO_STORE });
+}
+
+// PUT { autoFix: boolean } — the "Enable auto fixes" checkbox.
+export async function PUT(request: Request) {
+  const denied = await refused(request);
+  if (denied) return denied;
+  let autoFix: unknown;
+  try {
+    autoFix = ((await request.json()) as { autoFix?: unknown })?.autoFix;
+  } catch {
+    autoFix = undefined;
+  }
+  if (typeof autoFix !== "boolean") {
+    return NextResponse.json({ error: "autoFix must be true or false", code: "invalid_body" }, { status: 400, headers: NO_STORE });
+  }
+  try {
+    await setAutoFix(autoFix);
+    return NextResponse.json({ autoFix }, { headers: NO_STORE });
+  } catch (err) {
+    return NextResponse.json(
+      { error: err instanceof Error ? err.message : "Could not save the setting" },
+      { status: 500, headers: NO_STORE },
+    );
+  }
+}

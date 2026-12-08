@@ -275,6 +275,11 @@ const PRE_AUTH_API_PATHS = new Set([
   // it through pre-auth keeps the timer working on a freshly-booted
   // device before the user has logged in (or after they've logged out).
   "/setup-api/portal/heartbeat-tick",
+  // The daily kick of ClawKeep's security scan from clawbox-security-scan.timer
+  // (curl on loopback, like the heartbeat). The handler starts a scan only for
+  // a request carrying the per-install internal token and answers 401 to
+  // anything else, so pre-auth here is not anonymous.
+  "/setup-api/clawkeep/security-scan/tick",
 ]);
 
 // Loopback proxy paths used by openclaw (a separate process with no session

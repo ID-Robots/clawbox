@@ -1,0 +1,208 @@
+import { describe, expect, it, vi } from "vitest";
+
+// The real doctor, restart and unit reads are what the deps stand in for.
+vi.mock("@/lib/openclaw-config", () => ({
+  CONFIG_PATH: "/nonexistent/openclaw.json",
+  restartGateway: vi.fn(),
+  runOpenclawDoctorFix: vi.fn(),
+}));
+
+import {
+  checkGateway,
+  cleanLogLine,
+  detectStuck,
+  errorLines,
+  isRepairRunning,
+  readLastRepair,
+  runRepair,
+  type RepairDeps,
+} from "@/lib/gateway-repair";
+
+/** A gateway that answers once `healthyAfter` calls of `probe` have been made (Infinity = never). */
+function deps(over: Partial<RepairDeps> & { healthyAfter?: number } = {}): RepairDeps & { calls: string[] } {
+  const calls: string[] = [];
+  let probes = 0;
+  const healthyAfter = over.healthyAfter ?? Infinity;
+  return {
+    calls,
+    probe: vi.fn(async () => { probes += 1; return probes > healthyAfter; }),
+    unitState: vi.fn(async () => ({ failed: false, breaker: false, looping: false })),
+    doctor: vi.fn(async () => { calls.push("doctor"); return "completed"; }),
+    restartGateway: vi.fn(async () => { calls.push("restartGateway"); }),
+    clawboxHealthy: vi.fn(async () => { calls.push("clawboxHealthy"); return true; }),
+    restartClawbox: vi.fn(async () => { calls.push("restartClawbox"); }),
+    backupConfig: vi.fn(async () => { calls.push("backup"); return "openclaw.json.bak"; }),
+    sleep: vi.fn(async () => undefined),
+    isOpenclaw: vi.fn(async () => true),
+    restartInFlight: vi.fn(() => false),
+    ...over,
+  };
+}
+
+describe("detectStuck", () => {
+  it("is not stuck as soon as one health check answers", async () => {
+    const d = deps({ healthyAfter: 1 });
+    expect(await detectStuck(d)).toEqual({ stuck: false });
+    expect(d.probe).toHaveBeenCalledTimes(2);
+  });
+
+  it("is stuck after three failed checks about 30 s apart", async () => {
+    const d = deps();
+    expect(await detectStuck(d)).toEqual({ stuck: true, reason: "no_answer" });
+    expect(d.probe).toHaveBeenCalledTimes(3);
+    expect(d.sleep).toHaveBeenCalledTimes(2);
+    expect(d.sleep).toHaveBeenCalledWith(30_000);
+  });
+
+  it("is not stuck while ClawBox itself is restarting the gateway", async () => {
+    const d = deps({ restartInFlight: vi.fn(() => true) });
+    expect(await detectStuck(d)).toEqual({ stuck: false });
+  });
+
+  it("is stuck at once when the unit failed or its restart breaker tripped", async () => {
+    const failed = deps({ unitState: vi.fn(async () => ({ failed: true, breaker: false, looping: false })) });
+    expect(await detectStuck(failed)).toEqual({ stuck: true, reason: "unit_failed" });
+    expect(failed.probe).not.toHaveBeenCalled();
+    const loop = deps({ unitState: vi.fn(async () => ({ failed: false, breaker: true, looping: true })) });
+    expect(await detectStuck(loop)).toEqual({ stuck: true, reason: "restart_loop" });
+  });
+});
+
+describe("runRepair", () => {
+  it("runs no step on a healthy gateway", async () => {
+    const d = deps({ healthyAfter: 0 });
+    const report = await runRepair("owner", d).done;
+    expect(report).toMatchObject({ healthyBefore: true, healthyAfter: true, steps: [] });
+    expect(d.calls).toEqual([]);
+  });
+
+  it("runs the steps in order and stops as soon as the gateway answers", async () => {
+    // probe 1 = before, 2 = after doctor (still down), 3 = after the restart (up).
+    const d = deps({ healthyAfter: 2 });
+    const report = await runRepair("owner", d).done;
+    expect(d.calls).toEqual(["backup", "doctor", "restartGateway"]);
+    expect(report?.steps).toEqual([
+      { id: "doctor", status: "ok", detail: "completed", healthyAfter: false },
+      { id: "restartGateway", status: "ok", healthyAfter: true },
+    ]);
+    expect(report).toMatchObject({ healthyBefore: false, healthyAfter: true, configBackup: "openclaw.json.bak" });
+    expect(await readLastRepair()).toMatchObject({ trigger: "owner", healthyAfter: true });
+  });
+
+  it("stops after doctor when that alone brought it back", async () => {
+    const d = deps({ healthyAfter: 1 });
+    const report = await runRepair("scan", d).done;
+    expect(d.calls).toEqual(["backup", "doctor"]);
+    expect(report?.steps.map((s) => s.id)).toEqual(["doctor"]);
+  });
+
+  it("restarts ClawBox only when its own health check fails", async () => {
+    const healthyClawbox = deps();
+    const a = await runRepair("owner", healthyClawbox).done;
+    expect(healthyClawbox.calls).toEqual(["backup", "doctor", "restartGateway", "clawboxHealthy"]);
+    expect(a?.steps.at(-1)).toMatchObject({ id: "restartClawbox", status: "skipped" });
+
+    const sickClawbox = deps({ clawboxHealthy: vi.fn(async () => false) });
+    const b = await runRepair("owner", sickClawbox).done;
+    expect(sickClawbox.restartClawbox).toHaveBeenCalledTimes(1);
+    expect(b?.steps.map((s) => s.id)).toEqual(["doctor", "restartGateway", "restartClawbox"]);
+  });
+
+  it("never stops a gateway ClawBox is in the middle of restarting", async () => {
+    const d = deps({ restartInFlight: vi.fn(() => true) });
+    const report = await runRepair("owner", d).done;
+    expect(report).toMatchObject({ healthyBefore: false, steps: [], note: "restart_in_flight" });
+    expect(d.calls).toEqual([]);
+  });
+
+  it("writes what it knows before restarting ClawBox, which ends the process", async () => {
+    const order: string[] = [];
+    const d = deps({
+      clawboxHealthy: vi.fn(async () => false),
+      restartClawbox: vi.fn(async () => { order.push("restartClawbox"); }),
+    });
+    await runRepair("scan", d, { beforeClawboxRestart: async (r) => { order.push(`saved:${r.steps.map((s) => s.id).join(",")}`); } }).done;
+    expect(order).toEqual(["saved:doctor,restartGateway,restartClawbox", "restartClawbox"]);
+  });
+
+  it("does not run doctor when openclaw.json could not be copied first", async () => {
+    const d = deps({ healthyAfter: 2, backupConfig: vi.fn(async () => { throw new Error("EACCES"); }) });
+    const report = await runRepair("owner", d).done;
+    expect(d.doctor).not.toHaveBeenCalled();
+    expect(report?.steps[0]).toMatchObject({ id: "doctor", status: "skipped" });
+    expect(d.restartGateway).toHaveBeenCalledTimes(1);
+  });
+
+  it("is single-flight: a second Repair now joins the one running", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => { release = r; });
+    const d = deps({ healthyAfter: 1, doctor: vi.fn(async () => { await gate; return "completed"; }) });
+    const first = runRepair("owner", d);
+    const second = runRepair("owner", d);
+    expect(first.started).toBe(true);
+    expect(second.started).toBe(false);
+    expect(isRepairRunning()).toBe(true);
+    release();
+    expect(await second.done).toBe(await first.done);
+    expect(d.doctor).toHaveBeenCalledTimes(1);
+    expect(isRepairRunning()).toBe(false);
+  });
+
+  it("is not available on a box that does not run OpenClaw", async () => {
+    const d = deps({ isOpenclaw: vi.fn(async () => false) });
+    expect(await runRepair("owner", d).done).toBeNull();
+    expect(d.probe).not.toHaveBeenCalled();
+  });
+});
+
+describe("checkGateway (the scan's part)", () => {
+  it("healthy: no repair step runs", async () => {
+    const d = deps({ healthyAfter: 0 });
+    const check = await checkGateway(true, d);
+    expect(check).toMatchObject({ available: true, stuck: false, repair: null });
+    expect(d.calls).toEqual([]);
+  });
+
+  it("stuck with auto fixes off: reported, nothing repaired", async () => {
+    const d = deps();
+    const check = await checkGateway(false, d);
+    expect(check).toMatchObject({ available: true, stuck: true, reason: "no_answer", repair: null });
+    expect(d.calls).toEqual([]);
+  });
+
+  it("stuck with auto fixes on: the repair runs", async () => {
+    // 3 failed detection probes, then before (down), after doctor (down), after restart (up).
+    const d = deps({ healthyAfter: 5 });
+    const check = await checkGateway(true, d);
+    expect(check.stuck).toBe(true);
+    expect(check.repair?.healthyAfter).toBe(true);
+    expect(d.calls).toEqual(["backup", "doctor", "restartGateway"]);
+  });
+
+  it("on Hermes: not available, no detection", async () => {
+    const d = deps({ isOpenclaw: vi.fn(async () => false) });
+    const check = await checkGateway(true, d);
+    expect(check).toMatchObject({ available: false, stuck: false, repair: null });
+    expect(d.probe).not.toHaveBeenCalled();
+  });
+});
+
+describe("log lines", () => {
+  it("keeps error lines only, newest last, with credentials redacted", () => {
+    const text = [
+      "Dec 08 info: all good",
+      "Dec 08 startup trace: plugin loadFailedCount=0.0",
+      "Dec 08 error: auth failed for token sk-ant-api03-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "Dec 08 warn: retrying",
+      "Dec 08 Error: listen EADDRINUSE 127.0.0.1:18789",
+    ].join("\n");
+    const lines = errorLines(text, 2);
+    expect(lines).toHaveLength(2);
+    expect(lines[1]).toContain("EADDRINUSE");
+    expect(errorLines(text, 10).join("\n")).not.toContain("loadFailedCount");
+    const redacted = errorLines(text, 10).join("\n");
+    expect(redacted).not.toContain("sk-ant-api03-AAAA");
+    // The cap, plus the one-character ellipsis sanitizeText marks a cut with.
+    expect(cleanLogLine("x".repeat(1000)).length).toBeLessThanOrEqual(301);
+  });
+});
