@@ -538,8 +538,8 @@ d("register-mcp.sh — bundled email-skill distractors", () => {
     expect(disabledSkills()).toEqual(["himalaya", "email-inbox-triage"]);
   });
 
-  it("leaves skills.disabled alone when the record is a shape it cannot read", () => {
-    fs.writeFileSync(configPath, "clawbox:\n  skills_disabled_once: himalaya\n");
+  it.each(["himalaya", "true", "1"])("leaves skills.disabled alone when the record is a shape it cannot read (%s)", (value) => {
+    fs.writeFileSync(configPath, `clawbox:\n  skills_disabled_once: ${value}\n`);
     const r = run();
     expect(r.status).toBe(0);
     expect(disabledSkills()).toBeUndefined();

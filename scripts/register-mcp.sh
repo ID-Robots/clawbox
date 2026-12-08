@@ -655,7 +655,7 @@ if isinstance(skills_cfg, dict):
             print("[register-mcp] WARNING: clawbox.skills_disabled_once is not a list; "
                   "leaving skills.disabled as it is.", file=sys.stderr)
         names = None
-    record = [str(n) for n in raw_record or []]
+    record = [str(n) for n in raw_record] if isinstance(raw_record, list) else []
     missing = [] if names is None else [n for n in distractors if n not in names and n not in record]
     # Once connected, the entry an earlier run of this script wrote comes back
     # out, or the box that just connected Google keeps the skill hidden for
