@@ -190,6 +190,7 @@ function runAt(now: number, env: Record<string, string> = {}) {
       CLAWBOX_RUN_DIR: runDir,
       CLAWBOX_GATEWAY_MAINTENANCE_GUARD: path.join(box, "maintenance"),
       CLAWBOX_WATCHDOG_CLOCK: String(now),
+      CLAWBOX_WATCHDOG_PROC: path.join(box, "proc"),
       // One attempt per run unless a case is about the retries: each retry
       // sleeps a quarter of a second.
       CLAWBOX_WATCHDOG_PROBE_ATTEMPTS: "1",
@@ -566,5 +567,286 @@ describe("gateway liveness watchdog — when it stands down", () => {
     expect(curlCalls()).toBe(0);
     expect(restarts()).toEqual([]);
     expect(journal()).toMatch(/gateway-unit-guard\.sh missing or unreadable/);
+  });
+});
+
+/**
+ * TASK-2938. An OpenClaw gateway that answers but has grown for days holds the
+ * memory the memory embedder needs to wake (2,300 MB of MemAvailable), and every
+ * memory search answers 502. The watchdog recycles such a gateway — only when
+ * the box is short of memory, the gateway is the one holding it, it has been up
+ * for hours, nobody is using the box, and it was not already recycled for memory
+ * in the last twelve hours. /proc and the stores it reads are faked here.
+ */
+describe("gateway memory recycle — when the box is idle and the gateway holds the memory", () => {
+  const MT = 30_000; // the unit has been up since 100 s: 29,900 s, past the six hours
+  const MIN = 60_000;
+  let proc: string;
+  let state: string;
+
+  function sqlite(file: string, sql: string): void {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.rmSync(file, { force: true });
+    const r = spawnSync(
+      "python3",
+      ["-c", "import sqlite3, sys\nc = sqlite3.connect(sys.argv[1])\nc.executescript(sys.argv[2])\nc.commit()", file, sql],
+      { encoding: "utf-8" },
+    );
+    expect(r.status, r.stderr).toBe(0);
+  }
+
+  /** MemAvailable, and the gateway's (PID 4242) RSS and swap, in MB. */
+  function setMemory(m: { availMb?: number; rssMb?: number; swapMb?: number } = {}): void {
+    fs.writeFileSync(
+      path.join(proc, "meminfo"),
+      `MemTotal:        7999000 kB\nMemFree:          300000 kB\nMemAvailable:    ${(m.availMb ?? 2000) * 1024} kB\n`,
+    );
+    fs.writeFileSync(
+      path.join(proc, "4242", "status"),
+      `Name:\topenclaw-gatewa\nVmRSS:\t ${(m.rssMb ?? 2400) * 1024} kB\nVmSwap:\t ${(m.swapMb ?? 100) * 1024} kB\n`,
+    );
+  }
+
+  /** A process under the gateway (pid 4242), with its comm and argv. */
+  function setChild(pid: number, comm: string, argv: string[]): void {
+    fs.mkdirSync(path.join(proc, String(pid), "task", String(pid)), { recursive: true });
+    fs.writeFileSync(path.join(proc, String(pid), "comm"), `${comm}\n`);
+    fs.writeFileSync(path.join(proc, String(pid), "cmdline"), `${argv.join("\0")}\0`);
+    fs.writeFileSync(path.join(proc, String(pid), "task", String(pid), "children"), "");
+    const kids = path.join(proc, "4242", "task", "4242", "children");
+    fs.writeFileSync(kids, `${fs.readFileSync(kids, "utf-8").trim()} ${pid}`.trim() + " ");
+  }
+
+  /** The last transcript event, minutes ago, and how many messages are queued. */
+  function setTurns(lastMinAgo: number | null, queued = 0): void {
+    const rows = [
+      lastMinAgo === null ? "" : `INSERT INTO transcript_events VALUES ('s1', 1, ${Date.now() - lastMinAgo * MIN});`,
+      // A finished input stays behind with a terminal state: it is not a queued one.
+      "INSERT INTO session_pending_inputs VALUES (1, 'interrupted');",
+      ...Array.from({ length: queued }, (_, i) => `INSERT INTO session_pending_inputs VALUES (${i + 2}, 'queued');`),
+    ];
+    sqlite(
+      path.join(state, "agents", "main", "agent", "openclaw-agent.sqlite"),
+      `CREATE TABLE transcript_events (session_id TEXT, seq INTEGER, created_at INTEGER);
+       CREATE TABLE session_pending_inputs (seq INTEGER, state TEXT);
+       ${rows.join("\n")}`,
+    );
+  }
+
+  /** The cron store: each job's state, `due`/`ran` in minutes from now. */
+  function setCron(jobs: { dueInMin?: number; running?: boolean; enabled?: boolean }[]): void {
+    const values = jobs.map((j, i) => {
+      const s: Record<string, number> = { lastRunAtMs: Date.now() - 20 * MIN, lastDurationMs: 6_737 };
+      if (j.dueInMin !== undefined) s.nextRunAtMs = Date.now() + j.dueInMin * MIN;
+      if (j.running) s.runningAtMs = Date.now() - MIN;
+      return `('job-${i}', ${j.enabled === false ? 0 : 1}, '${JSON.stringify(s)}')`;
+    });
+    sqlite(
+      path.join(state, "state", "openclaw.sqlite"),
+      `CREATE TABLE cron_jobs (job_id TEXT, enabled INTEGER, state_json TEXT);
+       ${values.length ? `INSERT INTO cron_jobs VALUES ${values.join(", ")};` : ""}`,
+    );
+  }
+
+  function setRuns(runs: Record<string, unknown>[] | string): void {
+    fs.writeFileSync(path.join(root, "data", "coding-agent-runs.json"), typeof runs === "string" ? runs : JSON.stringify(runs));
+  }
+
+  function memoryRecycles(): string[] {
+    return journal().split("\n").filter((l) => l.startsWith("RECYCLING"));
+  }
+
+  beforeEach(() => {
+    proc = path.join(box, "proc");
+    // The default the script derives from CLAWBOX_ROOT: the OpenClaw state
+    // directory beside the checkout, in the clawbox user's home.
+    state = path.join(box, ".openclaw");
+    fs.mkdirSync(path.join(proc, "4242", "task", "4242"), { recursive: true });
+    fs.writeFileSync(path.join(proc, "4242", "task", "4242", "children"), "");
+    setMemory();
+    // An idle box: the last turn 45 minutes ago, the heartbeat due in 25, a
+    // Coding Agent run that finished yesterday, and the gateway's own workers.
+    setTurns(45);
+    setCron([{ dueInMin: 25 }, { dueInMin: 600 }, { dueInMin: 1, enabled: false }]);
+    setRuns([{ id: "r1", status: "completed", startedAt: Date.now() - 1440 * MIN, completedAt: Date.now() - 1400 * MIN, lastActivityAt: Date.now() - 1400 * MIN }]);
+    setChild(4300, "MainThread", ["/usr/bin/node", "/home/clawbox/.npm-global/lib/node_modules/openclaw/dist/process/spawn-broker/worker.js"]);
+  });
+
+  it("recycles once when every condition holds, and says why with the numbers", () => {
+    runAt(MT);
+    expect(restarts()).toHaveLength(1);
+    expect(restarts()[0]).toMatch(/--no-block --job-mode=fail try-restart clawbox-gateway\.service/);
+    const said = journal().split("\n").filter(Boolean);
+    expect(said).toHaveLength(1);
+    expect(said[0]).toMatch(
+      /^RECYCLING clawbox-gateway\.service to free memory: MemAvailable 2000 MB \(under 2600\), gateway PID 4242 holds 2500 MB \(RSS 2400 \+ swap 100; at least 2000\), up 29900s, box idle for 45 min/,
+    );
+    // Its own cap, apart from the hang restarts'.
+    expect(fs.existsSync(path.join(runDir, "gateway-watchdog.memory-recycled"))).toBe(true);
+    expect(fs.existsSync(path.join(runDir, "gateway-watchdog.restarts"))).toBe(false);
+  });
+
+  it("writes nothing and restarts nothing on a box with memory to spare", () => {
+    setMemory({ availMb: 3000 });
+    for (let t = MT; t < MT + 600; t += 60) runAt(t);
+    expect(restarts()).toEqual([]);
+    expect(journal()).toBe("");
+  });
+
+  it.each([
+    ["the box short of memory but the gateway small (something else holds it)", () => setMemory({ rssMb: 1500, swapMb: 0 })],
+    ["MemAvailable exactly at the threshold", () => setMemory({ availMb: 2600 })],
+    ["a gateway up for less than six hours", () => setUnit({ enteredAt: MT - 6 * 3600 + 400 })],
+    ["MemAvailable unreadable", () => fs.rmSync(path.join(proc, "meminfo"))],
+  ])("is silent with %s", (_, setup) => {
+    setup();
+    for (let t = MT; t < MT + 300; t += 60) runAt(t);
+    expect(restarts()).toEqual([]);
+    expect(journal()).toBe("");
+  });
+
+  it.each([
+    ["a chat turn 5 minutes ago", () => setTurns(5), /the last activity was 5 min ago/],
+    ["a chat message queued for its turn", () => setTurns(45, 1), /a chat message is queued for its turn/],
+    ["a cron job or heartbeat running", () => setCron([{ dueInMin: 25, running: true }]), /a cron job or heartbeat is running/],
+    ["a cron job due in 5 minutes", () => setCron([{ dueInMin: 25 }, { dueInMin: 5 }]), /a cron job or heartbeat is due in 4 min/],
+    ["a cron job overdue", () => setCron([{ dueInMin: -3 }]), /a cron job or heartbeat is due in 0 min/],
+    ["an active Coding Agent run", () => setRuns([{ id: "r2", status: "running", startedAt: Date.now() - 90 * MIN, lastActivityAt: Date.now() - 40 * MIN }]), /a Coding Agent run is active/],
+    ["a queued Coding Agent run", () => setRuns([{ id: "r3", status: "queued", startedAt: Date.now() }]), /a Coding Agent run is active/],
+    ["a Coding Agent run that finished 10 minutes ago", () => setRuns([{ id: "r4", status: "completed", startedAt: Date.now() - 60 * MIN, completedAt: Date.now() - 10 * MIN, lastActivityAt: Date.now() - 10 * MIN }]), /the last activity was 10 min ago/],
+    ["a claude process under the gateway", () => setChild(5000, "MainThread", ["/usr/bin/node", "/home/clawbox/.npm-global/bin/claude", "-p"]), /a claude or codex process runs under the gateway/],
+    ["a codex process under the gateway", () => setChild(5001, "codex", ["codex", "exec"]), /a claude or codex process runs under the gateway/],
+  ])("waits while the box is busy: %s", (_, setup, reason) => {
+    setup();
+    for (let t = MT; t < MT + 300; t += 60) runAt(t);
+    expect(restarts()).toEqual([]);
+    // Said once, not once a minute.
+    const said = journal().split("\n").filter(Boolean);
+    expect(said).toHaveLength(1);
+    expect(said[0]).toMatch(/^Waiting to recycle clawbox-gateway\.service for memory \(MemAvailable 2000 MB/);
+    expect(said[0]).toMatch(reason);
+  });
+
+  it.each([
+    ["no agent database", () => fs.rmSync(path.join(state, "agents"), { recursive: true }), /no OpenClaw agent database to read/],
+    ["an agent database that is not one", () => fs.writeFileSync(path.join(state, "agents", "main", "agent", "openclaw-agent.sqlite"), "garbage"), /an OpenClaw agent database could not be read/],
+    ["no cron store", () => fs.rmSync(path.join(state, "state"), { recursive: true }), /the OpenClaw cron store could not be read/],
+    ["a cron store of another shape", () => sqlite(path.join(state, "state", "openclaw.sqlite"), "CREATE TABLE jobs (x TEXT);"), /the OpenClaw cron store could not be read/],
+    ["a Coding Agent run list that is not JSON", () => setRuns("{not json"), /the Coding Agent run list could not be read/],
+    ["a Coding Agent run list that is not a list", () => setRuns('{"runs": []}'), /the Coding Agent run list could not be read/],
+    ["the gateway's processes unreadable", () => fs.rmSync(path.join(proc, "4242", "task"), { recursive: true }), /the gateway's processes could not be listed/],
+    ["no OpenClaw state directory", () => fs.rmSync(state, { recursive: true }), /the OpenClaw state directory could not be read/],
+  ])("fails closed — a signal it cannot read is busy: %s", (_, setup, reason) => {
+    setup();
+    for (let t = MT; t < MT + 300; t += 60) runAt(t);
+    expect(restarts()).toEqual([]);
+    expect(journal()).toMatch(reason);
+  });
+
+  it("a box with no Coding Agent run list at all has no runs (a box that never ran one)", () => {
+    fs.rmSync(path.join(root, "data", "coding-agent-runs.json"));
+    runAt(MT);
+    expect(memoryRecycles()).toHaveLength(1);
+  });
+
+  it("recycles once the box goes idle after waiting, and says so", () => {
+    setCron([{ dueInMin: 5 }]);
+    for (let t = MT; t < MT + 300; t += 60) runAt(t);
+    expect(restarts()).toEqual([]);
+    setCron([{ dueInMin: 28 }]);
+    runAt(MT + 300);
+    expect(restarts()).toHaveLength(1);
+    expect(memoryRecycles()).toHaveLength(1);
+  });
+
+  it("recycles at most once per twelve hours, says the refusal once, and again once the window has passed", () => {
+    runAt(MT);
+    expect(restarts()).toHaveLength(1);
+    // The new gateway, still short of memory past its own uptime floor.
+    setUnit({ invocation: "inv-b", enteredAt: MT });
+    const env = { CLAWBOX_WATCHDOG_MEM_MIN_UPTIME: "60" };
+    for (let t = MT + 300; t < MT + 900; t += 60) runAt(t, env);
+    expect(restarts()).toHaveLength(1);
+    const refusals = journal().split("\n").filter((l) => l.startsWith("NOT recycling"));
+    expect(refusals).toHaveLength(1);
+    expect(refusals[0]).toMatch(/already recycled for memory 300s ago, and at most once per 43200s/);
+    // A run before the twelve hours is still refused; the first one after is not.
+    runAt(MT + 43_200 - 60, env);
+    expect(restarts()).toHaveLength(1);
+    runAt(MT + 43_200, env);
+    expect(restarts()).toHaveLength(2);
+    expect(memoryRecycles()).toHaveLength(2);
+  });
+
+  it("its cap is its own: a hung gateway right after a memory recycle is still restarted", () => {
+    runAt(MT);
+    expect(restarts()).toHaveLength(1);
+    setUnit({ invocation: "inv-b", enteredAt: MT });
+    setCurl(28);
+    silentFor(MT + 300, 5);
+    expect(restarts()).toHaveLength(2);
+    expect(journal()).toMatch(/RESTARTING clawbox-gateway\.service: no HTTP answer/);
+  });
+
+  it("leaves a hung gateway to the hang path: no memory recycle without an answer", () => {
+    setCurl(28);
+    silentFor(MT, 4);
+    expect(restarts()).toEqual([]);
+    expect(memoryRecycles()).toEqual([]);
+    expect(journal()).toMatch(/failed probe 4/);
+  });
+
+  it("every threshold can be moved from the unit's environment", () => {
+    setMemory({ availMb: 5000, rssMb: 900, swapMb: 0 });
+    setUnit({ enteredAt: MT - 400 });
+    setTurns(3);
+    setCron([{ dueInMin: 3 }]);
+    const env = {
+      CLAWBOX_WATCHDOG_MEM_AVAILABLE_MB: "99999",
+      CLAWBOX_WATCHDOG_MEM_GATEWAY_MB: "500",
+      CLAWBOX_WATCHDOG_MEM_MIN_UPTIME: "1",
+      CLAWBOX_WATCHDOG_IDLE_FOR: "120",
+      CLAWBOX_WATCHDOG_CRON_LOOKAHEAD: "60",
+    };
+    runAt(MT, env);
+    expect(memoryRecycles()).toHaveLength(1);
+    expect(memoryRecycles()[0]).toMatch(/MemAvailable 5000 MB \(under 99999\), gateway PID 4242 holds 900 MB .*at least 500\), up 400s, box idle for 3 min/);
+    // And a window shorter than the default lets the next one through sooner.
+    setUnit({ invocation: "inv-b", enteredAt: MT });
+    runAt(MT + 600, { ...env, CLAWBOX_WATCHDOG_MEM_RECYCLE_WINDOW: "500" });
+    expect(memoryRecycles()).toHaveLength(2);
+  });
+
+  it("withdraws the recycle from its cap when systemd refuses it", () => {
+    fs.writeFileSync(path.join(box, "try-restart-rc"), "1\n");
+    runAt(MT);
+    expect(memoryRecycles()).toEqual([]);
+    expect(journal()).toMatch(/Wanted to recycle clawbox-gateway\.service for memory .* but no restart happened/);
+    expect(fs.existsSync(path.join(runDir, "gateway-watchdog.memory-recycled"))).toBe(false);
+    fs.writeFileSync(path.join(box, "try-restart-rc"), "0\n");
+    runAt(MT + 60);
+    expect(memoryRecycles()).toHaveLength(1);
+  });
+
+  it.each([
+    ["the maintenance guard", () => fs.mkdirSync(path.join(box, "maintenance")), /maintenance guard is up/],
+    ["an update in progress", () => setConfig({ setup_complete: true, update_in_progress: true, update_lock_holder: { pid: 1, at: new Date().toISOString() } }), /an update is in progress/],
+    ["a root step running", () => fs.writeFileSync(path.join(box, "root-steps"), "clawbox-root-update@post_update.service loaded activating start start ClawBox Root Update Step\n"), /a root step is running/],
+    ["a fresh harness swap request", () => fs.writeFileSync(path.join(root, "data", "harness-swap.env"), `TARGET_EDITION=hermes\nREQUESTED_AT=${Math.floor(Date.now() / 1000) - 30}\n`), /a harness change was requested/],
+    ["setup not complete", () => setConfig({ setup_complete: false }), /setup is not complete/],
+    ["a unit that is stopping", () => setUnit({ active: "deactivating", sub: "stop-sigterm" }), /not running/],
+  ])("the stand-downs still win: %s", (_, setup, said) => {
+    setup();
+    for (let t = MT; t < MT + 300; t += 60) runAt(t);
+    expect(restarts()).toEqual([]);
+    expect(memoryRecycles()).toEqual([]);
+    expect(journal()).toMatch(said);
+  });
+
+  it("does nothing at all on a Hermes box (the gateway unit masked)", () => {
+    fs.writeFileSync(path.join(box, "load-state"), "masked\n");
+    for (let t = MT; t < MT + 300; t += 60) runAt(t);
+    expect(restarts()).toEqual([]);
+    expect(journal()).toBe("");
   });
 });
