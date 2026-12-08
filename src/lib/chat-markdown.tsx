@@ -210,8 +210,9 @@ const RUN_INTERPRETER_RE = /^(?:sh|bash|zsh|dash|ash|ksh|csh|tcsh|fish|python|py
 // No item runs over a separator `|;&()<>`: a long `|-|-…` line would make every separator restart the scan.
 // A redirection takes all the space and the target after it, never part (`(?=(x))\1` cannot backtrack), so
 // `<\t-\t<…` splits one way: no exponential backtracking.
-// The `&` of `>&`/`<&` is part of a redirection, not a separator: a `1>&2 1>&2 …` chain starts no new scans.
-const DOT_COMMAND_RE = /(?:^|[|;(]|(?<![<>])&|\b(?:if|then|do|else|elif|while|until|time|builtin|command)\s)\s*(?:(?:[A-Za-z_]\w*\+?=(?:\([^()]*\)|[^\s|;&()<>])*|(?:env|nohup|nice|timeout|setsid|stdbuf|command|builtin|time)|-[^\s|;&()<>]*|\d*[<>]+&?(?=(\s*))\1(?=([^\s|;&()<>]*))\2|\d[^\s|;&()<>]*)\s+)*\.\s/m;
+// Every `&` is a separator, also in `>&` (the item stops before it): a quoted `'>'&` cannot hide one, and
+// a `1>&2 1>&2 …` chain stays linear, each scan ends at the next `&`. A real `>& . f` loses Run: harmless.
+const DOT_COMMAND_RE = /(?:^|[|;&(]|\b(?:if|then|do|else|elif|while|until|time|builtin|command)\s)\s*(?:(?:[A-Za-z_]\w*\+?=(?:\([^()]*\)|[^\s|;&()<>])*|(?:env|nohup|nice|timeout|setsid|stdbuf|command|builtin|time)|-[^\s|;&()<>]*|\d*[<>]+(?=(\s*))\1(?=([^\s|;&()<>]*))\2|\d[^\s|;&()<>]*)\s+)*\.\s/m;
 export function commandRunnable(command: string): boolean {
   // Over 4 KB: no Run. Nobody reads that much before a click, and it bounds the checks below on a crafted line.
   if (command.length > 4096) return false;

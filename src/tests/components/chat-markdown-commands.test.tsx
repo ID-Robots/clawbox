@@ -191,6 +191,7 @@ describe("command cards", () => {
     ["&>/dev/null . ./setup"],
     ["echo '>'& . ./setup"],
     ["echo \">\"& . ./setup"],
+    ["# '\necho 'abc\n>'& . ./setup"],
     ["MODE=\"a\nb\" . ./setup"],
     ["# don't\nMODE=\"a b\" . ./setup\necho 'x'"],
     ["lua5.4 -e 'os.execute(\"id\")'"],
@@ -229,7 +230,7 @@ describe("command cards", () => {
     "ls -la", "df -h", "git status", "npm run build", "openclaw status", "git add .", "cd ~/project && ls ./src", "env | grep PATH",
     // A `.` that is an argument, also after assignments or a wrapper.
     "git add . && git commit -m wip", "MODE=test git add .", "MODE=\"a b\" git add .", "env -i MODE=test git add .", "command -p git add .",
-    "timeout 5 git add .", "git add . 2>/dev/null", "ls -la > out.txt", "nice -n 5 make -C . all", "git add env . && git commit -m wip", "cp -r timeout . && ls",
+    "timeout 5 git add .", "git add . 2>/dev/null", "git add . 2>&1", "make 2>&1 | tee log", "ls -la > out.txt", "nice -n 5 make -C . all", "git add env . && git commit -m wip", "cp -r timeout . && ls",
   ])("still offers Run for a plain command: %j", (command) => {
     draw(`\`\`\`bash\n${command}\n\`\`\``);
     expect(screen.getByTestId("chat-command-run")).toBeInTheDocument();
