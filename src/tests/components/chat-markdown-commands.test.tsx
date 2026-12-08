@@ -187,6 +187,8 @@ describe("command cards", () => {
     ["2>/dev/null . ./setup"],
     ["> out . ./setup"],
     ["MODE=x 2>&1 . ./setup"],
+    ["make 2>&1 && . ./setup"],
+    ["&>/dev/null . ./setup"],
     ["MODE=\"a\nb\" . ./setup"],
     ["# don't\nMODE=\"a b\" . ./setup\necho 'x'"],
     ["lua5.4 -e 'os.execute(\"id\")'"],
@@ -233,7 +235,7 @@ describe("command cards", () => {
 
   it("checks a long line of separators in linear time (no rescan per `|-`)", () => {
     const lines = ["|-", "|>", "|2>"].map((piece) => `printf '%s' '${piece.repeat(16_000)}'`)
-      .concat(["\t\t<", "\t-\t<", "\t5\t<", "\tA=b\t<"].map((piece) => `<${piece.repeat(28)}`), "command ".repeat(500));
+      .concat(["\t\t<", "\t-\t<", "\t5\t<", "\tA=b\t<"].map((piece) => `<${piece.repeat(28)}`), "command ".repeat(500), "1>&2 ".repeat(819));
     for (const line of lines) {
       const started = performance.now();
       commandRunnable(line);
