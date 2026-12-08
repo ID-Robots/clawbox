@@ -208,7 +208,8 @@ const RUN_INTERPRETER_RE = /^(?:sh|bash|zsh|dash|ash|ksh|csh|tcsh|fish|python|py
 // assignments (`A=b`, `A+=b`, `A=(b c)`), wrappers, options (`-p`, `--`), redirections (`2>/dev/null`,
 // `> out`) and a number (`timeout 5`).
 // No item runs over a separator `|;&()<>`: a long `|-|-…` line would make every separator restart the scan.
-const DOT_COMMAND_RE = /(?:^|[|;&(]|\b(?:if|then|do|else|elif|while|until|time|builtin|command)\s)\s*(?:(?:[A-Za-z_]\w*\+?=(?:\([^()]*\)|[^\s|;&()<>])*|(?:env|nohup|nice|timeout|setsid|stdbuf|command|builtin|time)|-[^\s|;&()<>]*|\d*[<>]+&?\s*[^\s|;&()<>]*|\d[^\s|;&()<>]*)\s+)*\.\s/m;
+// A redirection's space belongs to it only before its target, so `<\t\t<…` splits one way (no exponential backtracking).
+const DOT_COMMAND_RE = /(?:^|[|;&(]|\b(?:if|then|do|else|elif|while|until|time|builtin|command)\s)\s*(?:(?:[A-Za-z_]\w*\+?=(?:\([^()]*\)|[^\s|;&()<>])*|(?:env|nohup|nice|timeout|setsid|stdbuf|command|builtin|time)|-[^\s|;&()<>]*|\d*[<>]+&?(?:\s*[^\s|;&()<>]+)?|\d[^\s|;&()<>]*)\s+)*\.\s/m;
 export function commandRunnable(command: string): boolean {
   // A `$ ` line left in it is a transcript's prompt beside its output: Run would run the output.
   if (/[`\\$*?[\]{}!]|^\s*\^/m.test(command)) return false;

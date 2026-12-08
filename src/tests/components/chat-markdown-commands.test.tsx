@@ -232,8 +232,8 @@ describe("command cards", () => {
   });
 
   it("checks a long line of separators in linear time (no rescan per `|-`)", () => {
-    for (const piece of ["|-", "|>", "|2>"]) {
-      const line = `printf '%s' '${piece.repeat(16_000)}'`;
+    const lines = ["|-", "|>", "|2>"].map((piece) => `printf '%s' '${piece.repeat(16_000)}'`).concat(`<${"\t\t<".repeat(28)}`);
+    for (const line of lines) {
       const started = performance.now();
       commandRunnable(line);
       expect(performance.now() - started).toBeLessThan(250);
