@@ -4351,6 +4351,7 @@ const table: Record<string, string> = {
   "settings.setupBot": "Setup Bot",
   "settings.setupBotBelow": "Set up a Telegram bot below",
   "settings.showMascot": "Show Mascot",
+  "settings.starOnGitHub": "Star ClawBox on GitHub",
   "settings.startingSetup": "Starting setup wizard...",
   "settings.status": "Status",
   "settings.statusUnavailable": "Could not check",

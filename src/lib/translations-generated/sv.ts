@@ -4351,6 +4351,7 @@ const table: Record<string, string> = {
   "settings.setupBot": "Konfigurera bot",
   "settings.setupBotBelow": "Konfigurera en Telegram-bot nedan",
   "settings.showMascot": "Visa maskot",
+  "settings.starOnGitHub": "Ge ClawBox en stjärna på GitHub",
   "settings.startingSetup": "Startar installationsguiden...",
   "settings.status": "Status",
   "settings.statusUnavailable": "Kunde inte kontrollera",

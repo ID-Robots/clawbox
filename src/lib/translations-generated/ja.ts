@@ -4351,6 +4351,7 @@ const table: Record<string, string> = {
   "settings.setupBot": "ボットを設定",
   "settings.setupBotBelow": "以下で Telegram ボットを設定してください",
   "settings.showMascot": "マスコットを表示",
+  "settings.starOnGitHub": "GitHub で ClawBox にスターを付ける",
   "settings.startingSetup": "セットアップウィザードを起動中...",
   "settings.status": "ステータス",
   "settings.statusUnavailable": "確認できませんでした",
