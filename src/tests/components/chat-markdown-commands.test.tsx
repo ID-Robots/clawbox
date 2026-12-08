@@ -243,6 +243,18 @@ describe("command cards", () => {
     }
   });
 
+  it("checks a `1>&2 ` chain in time that grows linearly with its length (4x longer: well under 16x slower)", () => {
+    // Fastest of 15 runs, so a busy runner's pause does not count.
+    const fastest = (line: string) => Math.min(...Array.from({ length: 15 }, () => {
+      const started = performance.now();
+      commandRunnable(line);
+      return performance.now() - started;
+    }));
+    const short = fastest("1>&2 ".repeat(200));
+    const long = fastest("1>&2 ".repeat(800));
+    expect(long / Math.max(short, 0.1)).toBeLessThan(10);
+  });
+
   it("offers no Run for a command over 4 KB, still Copy and Open in Terminal", () => {
     draw(`\`\`\`bash\necho ${"a".repeat(4100)}\n\`\`\``);
     expect(screen.queryByTestId("chat-command-run")).toBeNull();
