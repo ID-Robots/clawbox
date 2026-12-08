@@ -1,0 +1,39 @@
+name: Retarget external PRs to beta
+
+# Every change goes from its branch into `beta` first; `main` only receives
+# `beta` when a release is cut (CONTRIBUTING.md, "Which branch?"). GitHub
+# preselects `main` because it is the default branch, so a PR from a fork that
+# targets `main` is moved to `beta` here, with a comment saying why.
+#
+# pull_request_target runs this file from the BASE branch with a write token.
+# It is safe only because it never checks out or runs anything from the PR:
+# it reads the PR number from the event and calls the API, nothing else.
+# Keep it that way.
+#
+# Release PRs (beta -> main) come from this repository, not a fork, and are
+# never touched.
+
+on:
+  pull_request_target:
+    types: [opened, reopened, edited]
+    branches: [main]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  retarget:
+    if: github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Move the PR base from main to beta
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          gh api -X PATCH "repos/$REPO/pulls/$PR" -f base=beta --silent
+          gh pr comment "$PR" -R "$REPO" --body "This PR targeted \`main\`, so it was moved to \`beta\` automatically. Every change goes into \`beta\` first; \`main\` only receives \`beta\` when a release is cut (see [CONTRIBUTING.md](https://github.com/$REPO/blob/beta/CONTRIBUTING.md#which-branch)). Nothing else to do unless your branch conflicts with \`beta\`; then rebase it onto \`beta\`."
