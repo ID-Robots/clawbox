@@ -526,6 +526,18 @@ d("register-mcp.sh — bundled email-skill distractors", () => {
     expect(record()).toEqual(DISTRACTORS);
   });
 
+  it("keeps google-workspace enabled after a disconnect when the owner had enabled it before connecting", () => {
+    fs.writeFileSync(configPath, "model:\n  default: x\n");
+    run();
+    ownerEnables("google-workspace");
+    connectGoogle();
+    run();
+    expect(record()).toEqual(DISTRACTORS);
+    fs.rmSync(path.join(home, ".hermes", "google_token.json"));
+    run();
+    expect(disabledSkills()).toEqual(["himalaya", "email-inbox-triage"]);
+  });
+
   it("leaves skills.disabled alone when the record is a shape it cannot read", () => {
     fs.writeFileSync(configPath, "clawbox:\n  skills_disabled_once: himalaya\n");
     const r = run();

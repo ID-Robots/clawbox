@@ -666,7 +666,7 @@ if isinstance(skills_cfg, dict):
         skills_cfg["disabled"] = [n for n in names if n not in released] + missing
         changed = True
     if names is not None:
-        applied = ([n for n in record if not (google_is_connected and n == GOOGLE_SKILL)]
+        applied = ([n for n in record if n not in released]
                    + [n for n in distractors if n not in record])
         if applied != record:
             if clawbox_cfg is None:
