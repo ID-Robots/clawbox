@@ -553,7 +553,8 @@ the Next.js proxy's redirect-origin reflection).
 
 Pull requests are welcome:
 
-- **Target the `beta` branch** — it's the integration branch; `main` carries tagged releases.
+- **Target the `beta` branch, never `main`.** Branch off `beta` and open your PR against `beta`: it's the integration branch and is tested on real devices; `main` only carries tagged releases and receives `beta` when a release is cut. GitHub preselects `main` (the default branch), so switch the base to `beta` when you open the PR.
+- New here? [CONTRIBUTING.md](CONTRIBUTING.md) walks through fork, setup, local checks and review.
 - Every PR runs CI (unit tests + e2e + a full-install e2e) and an automated CodeRabbit review.
 - Keep PRs focused — one issue or feature per PR.
 - 🌍 The UI ships in 10 languages — a new string goes into every locale. The catalogues are split by area: `src/lib/translations.ts`, `src/lib/desktop-translations*.ts`, `src/lib/clawkeep-translations.ts` and `src/lib/edition-translations/`. A parity test fails if a locale is missing a key.
