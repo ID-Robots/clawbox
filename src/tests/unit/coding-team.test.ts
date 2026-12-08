@@ -3655,6 +3655,43 @@ describe("teams at once and teams per project", () => {
     }
   });
 
+  it("with several per project, the second team's copy gets the project's node_modules as hard links: an install there leaves the project's untouched", async () => {
+    // Its copy had a LINK to the project's node_modules, so a package install
+    // in the copy rewrote the project's own tree; a run's copy never did.
+    runner.getTeamsAtOnce.mockResolvedValue(2);
+    runner.getTeamsPerProject.mockResolvedValue("multi");
+    fs.mkdirSync(path.join(proj("site"), ".git"), { recursive: true });
+    const theirs = path.join(proj("site"), "node_modules", "left-pad", "index.js");
+    fs.mkdirSync(path.dirname(theirs), { recursive: true });
+    fs.writeFileSync(theirs, "module.exports = 1;\n");
+    const before = fs.readFileSync(theirs);
+    // The copy is a folder once its branch is made, as a real worktree is.
+    plumbing.ensureTeamBranch.mockImplementation(async (_dir: string, teamId: string, _recorded: unknown, copy?: string) => {
+      if (copy) fs.mkdirSync(copy, { recursive: true });
+      return { ok: true, branch: `clawbox/${teamId}`, base: "master" };
+    });
+    const gate = holdPlanners();
+    outcomes = [{ summary: PLAN }, { summary: PLAN }];
+    const first = await team.startTeam({ goal: "Build it", directory: "site", source: "owner" });
+    const second = await team.startTeam({ goal: "Build it again", directory: "site", source: "owner" });
+    expect(second.copyOf).toBe(proj("site"));
+    await plannersHeld(gate, 2);
+    const tree = path.join(proj("site"), ".clawbox", "worktrees", second.id, "node_modules");
+    // A real folder inside the copy, not a link out of it...
+    expect(fs.lstatSync(tree).isSymbolicLink()).toBe(false);
+    expect(fs.lstatSync(tree).isDirectory()).toBe(true);
+    // ...whose files are the project's own bytes on disk (one inode, two names)...
+    const mine = path.join(tree, "left-pad", "index.js");
+    expect(fs.statSync(mine).ino).toBe(fs.statSync(theirs).ino);
+    // ...so an install there, which replaces a file (unlink, then write), leaves the project's as it was.
+    fs.unlinkSync(mine);
+    fs.writeFileSync(mine, "module.exports = 2;\n");
+    expect(fs.readFileSync(theirs).equals(before)).toBe(true);
+    gate.release();
+    expect((await finished(first.id)).status).toBe("done");
+    expect((await finished(second.id)).status).toBe("done");
+  });
+
   it("with several per project, a team in a copy whose plan is one run runs it from the copy, on its own branch, and is done", async () => {
     // A lab board: team D works in the project folder (on its branch); team F
     // starts beside it in a copy, its plan is one task. Its run started from

@@ -146,6 +146,24 @@ describe("a run's worktree", () => {
     expect(linkSharedNodeModules(dir, made.path)).toBe(false);
   });
 
+  it("copies the files directly in node_modules instead of linking them: npm rewrites its hidden lockfile in place", async () => {
+    // `npm install` in a team's copy wrote node_modules/.package-lock.json in
+    // place (open, truncate, write) — through a hard link, the project's own.
+    fs.mkdirSync(path.join(dir, "node_modules", "left-pad"), { recursive: true });
+    const theirs = path.join(dir, "node_modules", ".package-lock.json");
+    fs.writeFileSync(theirs, '{"packages":{}}\n');
+    fs.writeFileSync(path.join(dir, "node_modules", "left-pad", "index.js"), "module.exports = 1;\n");
+    const made = await addRunWorktree({ projectDir: dir, runId: "run-lockfile", protectedRoot: PROTECTED });
+    if (!made.ok) throw new Error(made.detail);
+    const tree = path.join(made.path, "node_modules");
+    const mine = path.join(tree, ".package-lock.json");
+    expect(fs.readFileSync(mine, "utf8")).toBe('{"packages":{}}\n');
+    fs.writeFileSync(mine, '{"packages":{"node_modules/is-odd":{}}}\n');
+    expect(fs.readFileSync(theirs, "utf8")).toBe('{"packages":{}}\n');
+    // A package's files are still the project's own bytes on disk.
+    expect(fs.statSync(path.join(tree, "left-pad", "index.js")).ino).toBe(fs.statSync(path.join(dir, "node_modules", "left-pad", "index.js")).ino);
+  });
+
   it("falls back to the link when the tree cannot be made, and leaves no half of one", async () => {
     // The project's node_modules is itself a link (a workspace's): not a tree to copy.
     const real = fs.mkdtempSync(path.join(os.tmpdir(), "run-wt-nm-"));

@@ -273,7 +273,9 @@ const MAX_HARDLINKED_ENTRIES = 250_000;
  * inodes, gone with the worktree. A package manager's install in the
  * worktree REPLACES files (unlink, then write), so it never reaches the
  * project's own; with the old link the same install rewrote the project's
- * tree in place.
+ * tree in place. The files directly in `node_modules` are a package
+ * manager's record of the tree (npm's `.package-lock.json`, yarn's
+ * `.yarn-integrity`), which npm rewrites IN PLACE: those few are copies.
  *
  * Links inside the tree (`.bin`, a package manager's own store) are copied
  * as links, with the target as written. Anything that is not a file, a
@@ -309,7 +311,7 @@ export async function hardlinkSharedNodeModules(projectDir: string, worktreePath
       const b = path.join(to, entry.name);
       if (entry.isDirectory()) folders.push(entry.name);
       else if (entry.isSymbolicLink()) await fs.promises.symlink(await fs.promises.readlink(a), b);
-      else if (entry.isFile()) await fs.promises.link(a, b);
+      else if (entry.isFile()) await (from === source ? fs.promises.copyFile(a, b) : fs.promises.link(a, b));
     }));
     // One folder at a time: a wide tree opened all at once runs out of descriptors.
     for (const name of folders) await copy(path.join(from, name), path.join(to, name));
@@ -324,7 +326,7 @@ export async function hardlinkSharedNodeModules(projectDir: string, worktreePath
 }
 
 /** A worktree's dependencies: the hard-linked tree where it can be made, the link where it cannot. */
-async function shareNodeModules(projectDir: string, worktreePath: string): Promise<void> {
+export async function shareNodeModules(projectDir: string, worktreePath: string): Promise<void> {
   if (!(await hardlinkSharedNodeModules(projectDir, worktreePath))) linkSharedNodeModules(projectDir, worktreePath);
 }
 

@@ -134,7 +134,7 @@ import {
 } from "@/lib/coding-team-messages";
 import { buildCommitMessage } from "@/lib/coding-git";
 import { addWorkerWorktree, adoptOwnBranchWork, changedFiles, committableFiles, ensureTeamBranch, gitIn, harvestWorktree, isGeneratedArtifact, mergeWorkerBranch, removeWorktree, teamBranchName, workerBranchName, WORKTREES_DIR } from "@/lib/coding-team-worktree";
-import { linkSharedNodeModules } from "@/lib/coding-run-worktree";
+import { shareNodeModules } from "@/lib/coding-run-worktree";
 import { hintInFolder, toFolderPaths } from "@/lib/coding-worktree-paths";
 import { isInside } from "@/lib/file-guard";
 import { listProjectFolders as listMultiFolderProjects } from "@/lib/project-folders";
@@ -1639,8 +1639,11 @@ async function runTeam(team: LiveTeam, source: CodingRunSource, resume: TeamResu
       saveBoard(board);
       return;
     }
-    // Its suite and its workers' builds read the project's dependencies, as a run's copy does.
-    linkSharedNodeModules(board.copyOf, copy);
+    // Its suite and its workers' builds read the project's dependencies the
+    // way a run's copy does: a tree of hard links, so an install in the copy
+    // replaces files there and never rewrites the project's own node_modules;
+    // the link only where that tree cannot be made.
+    await shareNodeModules(board.copyOf, copy);
     board.directory = copy;
     board.base = made.base;
     bus.send(SYSTEM, { type: "note", text: `Another team works in ${board.copyOf}, so this team works in a copy of its own on branch ${made.branch}: ${copy}.` });
