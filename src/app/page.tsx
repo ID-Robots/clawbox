@@ -557,6 +557,7 @@ const WindowContent = memo(function WindowContent({ app, meta, windowId, termina
       return (
         <TerminalTabs
           initialCommand={meta?.command}
+          pasteCommand={meta?.paste}
           persisted={terminal}
           onStateChange={onTerminalState}
         />
@@ -2732,7 +2733,15 @@ function ChromeDesktopInner() {
   // removed the listener either.
   useEffect(() => {
     const handleOpenTerminal = (e: Event) => {
-      const command = (e as CustomEvent<{ command?: string }>).detail?.command;
+      const detail = (e as CustomEvent<{ command?: string; paste?: string }>).detail;
+      // `paste`: a chat command card's Open in Terminal — the command put at
+      // the new window's prompt, NOT run (TerminalApp's `pasteCommand`).
+      const paste = detail?.paste;
+      if (typeof paste === "string" && paste) {
+        openAppRef.current("terminal", true, { paste });
+        return;
+      }
+      const command = detail?.command;
       if (typeof command !== "string" || !command) return;
       // forceNew: a second run must get its own terminal rather than typing
       // into one already busy following the first. The command rides on THAT

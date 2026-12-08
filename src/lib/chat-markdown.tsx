@@ -1,5 +1,6 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { EMBED_PENDING_RE, EMBED_SHORTCODE_RE, embedAttributes, withoutEmbedShortcodes } from "@/lib/speech-text";
+import { copyToClipboard } from "@/lib/clipboard";
 
 function isSafeHref(url: string): boolean {
   try {
@@ -145,7 +146,7 @@ export function renderInline(text: string, keyPrefix: string) {
  * so whatever follows becomes its own block instead of being swallowed.
  */
 type MdBlock =
-  | { kind: "code"; code: string }
+  | { kind: "code"; code: string; lang: string }
   | { kind: "details"; summary: string; body: string }
   | { kind: "heading"; level: number; text: string }
   | { kind: "table"; header: string[] | null; rows: string[][] }
@@ -156,6 +157,101 @@ type MdBlock =
 type EmbedAttrs = ReturnType<typeof embedAttributes>;
 
 const FENCE_RE = /^\s*```/;
+
+/**
+ * Shell commands as cards (TASK-3218). A code block is a command when its
+ * fence is tagged bash, sh or shell, or when every line of it starts with
+ * `sudo ` or `$ ` (with cards on, such a line on its own outside a fence is a
+ * block too). The command is its text as written, minus a leading `$ ` prompt
+ * marker per line and the line ending at its end; null for anything else.
+ */
+const SHELL_LANGS = new Set(["bash", "sh", "shell"]);
+const COMMAND_LINE_RE = /^\s*(?:sudo|\$) /;
+function commandText(code: string, lang: string): string | null {
+  const lines = code.split("\n");
+  const shaped = lines.some((line) => line.trim()) && lines.every((line) => !line.trim() || COMMAND_LINE_RE.test(line));
+  if (!SHELL_LANGS.has(lang.toLowerCase()) && !shaped) return null;
+  const command = lines.map((line) => line.replace(/^(\s*)\$ /, "$1")).join("\n").replace(/\n+$/, "");
+  return command.trim() ? command : null;
+}
+
+/**
+ * The word sudo anywhere in a command — any line, after `&&`, `|` or `;`,
+ * inside `$( )` — also when quotes or backslashes split it (`s\udo`, `su""do`).
+ * Such a command is never offered Run.
+ */
+function mentionsSudo(command: string): boolean {
+  return /\bsudo\b/i.test(command.replace(/["'\\]/g, ""));
+}
+
+/**
+ * What a command card says, handed in like `embedLabels`. Given, shell blocks
+ * are drawn as cards with Copy; `openInTerminal` and `run` add those buttons,
+ * so a page with no desktop to open a Terminal on (`/app/<id>`) leaves them out.
+ */
+export type CommandLabels = { card: string; copy: string; copied: string; openInTerminal?: string; run?: string };
+
+const COMMAND_BUTTON = "inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11.5px] font-medium cursor-pointer";
+
+/**
+ * One command: Copy; Open in Terminal — a NEW Terminal window with the
+ * command at its prompt, unsent, for the owner to read, run with Enter and
+ * give a sudo password to; and Run — typed and run in a new Terminal, in
+ * sight — only for a command without sudo. Both go through the desktop's
+ * `clawbox:open-terminal` (page.tsx). A reply still streaming gets no
+ * buttons: half a command must not be runnable.
+ */
+function CommandCard({ command, labels, streaming }: { command: string; labels: CommandLabels; streaming: boolean }) {
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    if (!copied) return;
+    const timer = setTimeout(() => setCopied(false), 1600);
+    return () => clearTimeout(timer);
+  }, [copied]);
+  const openTerminal = (detail: { paste: string } | { command: string }) => {
+    window.dispatchEvent(new CustomEvent("clawbox:open-terminal", { detail }));
+  };
+  return (
+    <div role="group" aria-label={labels.card} data-testid="chat-command-card" className="bg-white/[0.06] rounded-lg my-1.5">
+      <pre data-testid="chat-command-text" className="px-3 py-2 text-xs overflow-x-auto whitespace-pre-wrap break-words">{command}</pre>
+      {!streaming && (
+        <div className="flex flex-wrap gap-1.5 px-2 pb-2">
+          <button
+            type="button"
+            data-testid="chat-command-copy"
+            className={`${COMMAND_BUTTON} border-white/15 bg-white/[0.06] text-white/80 hover:bg-white/[0.12]`}
+            onClick={() => { void copyToClipboard(command).then((ok) => { if (ok) setCopied(true); }); }}
+          >
+            <span aria-hidden="true" className="material-symbols-rounded" style={{ fontSize: 14 }}>{copied ? "check" : "content_copy"}</span>
+            {copied ? labels.copied : labels.copy}
+          </button>
+          {labels.openInTerminal && (
+            <button
+              type="button"
+              data-testid="chat-command-open"
+              className={`${COMMAND_BUTTON} border-white/15 bg-white/[0.06] text-white/80 hover:bg-white/[0.12]`}
+              onClick={() => openTerminal({ paste: command })}
+            >
+              <span aria-hidden="true" className="material-symbols-rounded" style={{ fontSize: 14 }}>terminal</span>
+              {labels.openInTerminal}
+            </button>
+          )}
+          {labels.run && !mentionsSudo(command) && (
+            <button
+              type="button"
+              data-testid="chat-command-run"
+              className={`${COMMAND_BUTTON} border-[#f97316]/50 bg-[#f97316]/10 text-[#fdba74] hover:bg-[#f97316]/20`}
+              onClick={() => openTerminal({ command })}
+            >
+              <span aria-hidden="true" className="material-symbols-rounded" style={{ fontSize: 14 }}>play_arrow</span>
+              {labels.run}
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
 
 /**
  * Where an `[embed … /]` (speech-text.ts) starts on this line, and what it is:
@@ -450,7 +546,7 @@ function splitTableRow(line: string): string[] {
 /** A line that is nothing but a list, heading or quote marker. */
 const LONE_MARKER_RE = /^\s*(?:[-*+]|\d{1,9}[.)]|#{1,6}|>)?\s*$/;
 
-function parseBlocks(text: string, detailsLabel: string, embeds: boolean, streaming: boolean): MdBlock[] {
+function parseBlocks(text: string, detailsLabel: string, embeds: boolean, streaming: boolean, commands = false): MdBlock[] {
   const lines = text.split("\n");
   const blocks: MdBlock[] = [];
   let para: string[] = [];
@@ -469,6 +565,7 @@ function parseBlocks(text: string, detailsLabel: string, embeds: boolean, stream
     // halves as prose with stray backticks.
     if (FENCE_RE.test(line)) {
       flushPara();
+      const lang = line.replace(/^\s*`+/, "").trim().split(/\s+/)[0];
       const body: string[] = [];
       i++;
       while (i < lines.length && !FENCE_RE.test(lines[i])) {
@@ -476,7 +573,7 @@ function parseBlocks(text: string, detailsLabel: string, embeds: boolean, stream
         i++;
       }
       // `i` rests on the closing fence (or past the end); the loop steps over it.
-      blocks.push({ kind: "code", code: body.join("\n") });
+      blocks.push({ kind: "code", code: body.join("\n"), lang });
       continue;
     }
 
@@ -611,6 +708,17 @@ function parseBlocks(text: string, detailsLabel: string, embeds: boolean, stream
       continue;
     }
 
+    // With command cards on, `sudo …` / `$ …` lines on their own are a block
+    // of their own, the way a fence holding them would be.
+    if (commands && COMMAND_LINE_RE.test(line)) {
+      flushPara();
+      const run: string[] = [];
+      while (i < lines.length && COMMAND_LINE_RE.test(lines[i])) run.push(lines[i++]);
+      i--;
+      blocks.push({ kind: "code", code: run.join("\n"), lang: "" });
+      continue;
+    }
+
     para.push(line);
   }
   flushPara();
@@ -631,13 +739,14 @@ function parseBlocks(text: string, detailsLabel: string, embeds: boolean, stream
  * would make appending a turn reshuffle what is open.
  */
 function DetailsBlock(
-  { summary, body, tableLabel, detailsLabel, embedLabels, streaming, spaced }: {
+  { summary, body, tableLabel, detailsLabel, embedLabels, streaming, spaced, commandLabels }: {
     summary: string;
     body: string;
     tableLabel: string;
     detailsLabel: string;
     embedLabels: EmbedLabels | undefined;
     streaming: boolean;
+    commandLabels: CommandLabels | undefined;
     spaced: boolean;
   },
 ) {
@@ -667,7 +776,7 @@ function DetailsBlock(
       </button>
       {open && body && (
         <div data-testid="chat-markdown-details-body" className="mt-1 pl-4 border-l border-white/10">
-          {renderText(body, tableLabel, detailsLabel, embedLabels, streaming)}
+          {renderText(body, tableLabel, detailsLabel, embedLabels, streaming, commandLabels)}
         </div>
       )}
     </div>
@@ -683,6 +792,9 @@ function DetailsBlock(
  * assistant's chat bubbles pass them, the surface the shortcode is for.
  * `streaming` says the text is a reply still arriving, so a half-written
  * shortcode at its end is held back instead of flashing.
+ *
+ * `commandLabels` turns on command cards (CommandCard): only the two chats
+ * pass them, for an assistant's text.
  */
 export function renderText(
   text: string,
@@ -690,16 +802,20 @@ export function renderText(
   detailsLabel = "Details",
   embedLabels?: EmbedLabels,
   streaming = false,
+  commandLabels?: CommandLabels,
 ) {
-  return parseBlocks(text, detailsLabel, Boolean(embedLabels), streaming).map((block, i) => {
+  return parseBlocks(text, detailsLabel, Boolean(embedLabels), streaming, Boolean(commandLabels)).map((block, i) => {
     // The first block sits flush against the top of the bubble; every later
     // one keeps the spacing its kind had before.
     const spaced = i > 0;
     switch (block.kind) {
-      case "code":
+      case "code": {
+        const command = commandLabels ? commandText(block.code, block.lang) : null;
+        if (command !== null) return <CommandCard key={i} command={command} labels={commandLabels!} streaming={streaming} />;
         return (
           <pre key={i} className="bg-white/[0.06] rounded-lg px-3 py-2 my-1.5 text-xs overflow-x-auto whitespace-pre-wrap break-words">{block.code}</pre>
         );
+      }
       case "details":
         return (
           <DetailsBlock
@@ -711,6 +827,7 @@ export function renderText(
             embedLabels={embedLabels}
             streaming={streaming}
             spaced={spaced}
+            commandLabels={commandLabels}
           />
         );
       case "embed":

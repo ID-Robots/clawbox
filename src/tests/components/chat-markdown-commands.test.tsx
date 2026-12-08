@@ -1,0 +1,137 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { fireEvent, render, screen, waitFor, within } from "@/tests/helpers/test-utils";
+import { renderText, type CommandLabels } from "@/lib/chat-markdown";
+
+vi.mock("@/lib/clipboard", () => ({ copyToClipboard: vi.fn(async () => true) }));
+import { copyToClipboard } from "@/lib/clipboard";
+
+/**
+ * Command cards in an assistant's reply (TASK-3218). A shell block — a fence
+ * tagged bash, sh or shell, or lines that start with `sudo ` / `$ ` — is a card
+ * with Copy, Open in Terminal (the command put at a new Terminal's prompt,
+ * unsent) and Run (only without sudo). Opt-in: a caller that hands in no
+ * labels renders exactly what it always did.
+ */
+
+const LABELS: CommandLabels = { card: "Command", copy: "Copy", copied: "Copied", openInTerminal: "Open in Terminal", run: "Run" };
+
+function draw(text: string, labels: CommandLabels | undefined = LABELS, streaming = false) {
+  return render(<div data-testid="bubble">{renderText(text, "Table", "Details", undefined, streaming, labels)}</div>);
+}
+
+const cards = () => screen.queryAllByTestId("chat-command-card");
+
+/** What `clawbox:open-terminal` was asked for, in order. */
+let opened: unknown[] = [];
+const onOpen = (e: Event) => { opened.push((e as CustomEvent).detail); };
+beforeEach(() => {
+  opened = [];
+  vi.mocked(copyToClipboard).mockClear();
+  window.addEventListener("clawbox:open-terminal", onOpen);
+});
+afterEach(() => window.removeEventListener("clawbox:open-terminal", onOpen));
+
+describe("command cards", () => {
+  it.each(["bash", "sh", "shell", "Bash"])("draws a ```%s fence as a card with Copy, Open in Terminal and Run", (lang) => {
+    draw(`Install it:\n\n\`\`\`${lang}\nnpm install --global pnpm\n\`\`\`\nThen go on.`);
+    expect(cards()).toHaveLength(1);
+    const card = cards()[0];
+    expect(within(card).getByTestId("chat-command-text").textContent).toBe("npm install --global pnpm");
+    expect(within(card).getByTestId("chat-command-copy")).toHaveTextContent("Copy");
+    expect(within(card).getByTestId("chat-command-open")).toHaveTextContent("Open in Terminal");
+    expect(within(card).getByTestId("chat-command-run")).toHaveTextContent("Run");
+    expect(card).toHaveAttribute("aria-label", "Command");
+    // The prose around it is kept.
+    expect(screen.getByTestId("bubble").textContent).toContain("Install it:");
+    expect(screen.getByTestId("bubble").textContent).toContain("Then go on.");
+  });
+
+  it("draws an untagged or otherwise tagged fence whose lines start with `sudo ` or `$ ` as a card", () => {
+    draw("```\nsudo apt update\nsudo apt install -y htop\n```\n\n```console\n$ df -h\n$ free -m\n```");
+    expect(cards()).toHaveLength(2);
+    expect(cards().map((card) => within(card).getByTestId("chat-command-text").textContent)).toEqual([
+      "sudo apt update\nsudo apt install -y htop",
+      "df -h\nfree -m",
+    ]);
+  });
+
+  it("draws a stand-alone `sudo ` or `$ ` line outside a fence as a card, the prose around it as prose", () => {
+    draw("Restart the service:\nsudo systemctl restart nginx\nand check it with\n\n$ systemctl status nginx");
+    expect(cards().map((card) => within(card).getByTestId("chat-command-text").textContent)).toEqual([
+      "sudo systemctl restart nginx",
+      "systemctl status nginx",
+    ]);
+    const text = screen.getByTestId("bubble").textContent ?? "";
+    expect(text).toContain("Restart the service:");
+    expect(text).toContain("and check it with");
+  });
+
+  it("draws only the shell block as a card: another language's block, and a fence of output, stay a plain <pre>", () => {
+    draw("```python\nprint('hi')\n```\n\n```bash\nuptime\n```\n\n```\n$ ls\nREADME.md\n```\n\n```js\nconsole.log(1)\n```");
+    expect(cards().map((card) => within(card).getByTestId("chat-command-text").textContent)).toEqual(["uptime"]);
+    const pres = [...screen.getByTestId("bubble").querySelectorAll("pre")].filter((pre) => !pre.closest('[data-testid="chat-command-card"]'));
+    expect(pres.map((pre) => pre.textContent)).toEqual(["print('hi')", "$ ls\nREADME.md", "console.log(1)"]);
+  });
+
+  it("draws cards only for a caller that turns them on; without the labels the text renders exactly as before", () => {
+    const text = "Do this:\nsudo apt update\n\n```bash\n$ make\n```";
+    draw(text);
+    expect(cards()).toHaveLength(2);
+
+    const before = render(<div data-testid="plain">{renderText(text, "Table", "Details")}</div>);
+    const plain = before.getByTestId("plain");
+    expect(plain.querySelector('[data-testid="chat-command-card"]')).toBeNull();
+    expect(plain.querySelectorAll("pre")).toHaveLength(1);
+    expect(plain.querySelector("pre")!.textContent).toBe("$ make");
+    // The sudo line stays in its paragraph, after a line break.
+    expect(plain.textContent).toBe("Do this:sudo apt update$ make");
+    expect(plain.querySelectorAll("br")).toHaveLength(1);
+  });
+
+  it("copies the exact command with the `$ ` prompt markers taken off", async () => {
+    draw("```\n$ cd ~/project\n$ git pull --rebase\n```");
+    fireEvent.click(screen.getByTestId("chat-command-copy"));
+    expect(copyToClipboard).toHaveBeenCalledWith("cd ~/project\ngit pull --rebase");
+    await waitFor(() => expect(screen.getByTestId("chat-command-copy")).toHaveTextContent("Copied"));
+  });
+
+  it.each([
+    ["sudo apt update"],
+    ["apt update && sudo apt upgrade -y"],
+    ["ls | sudo tee /tmp/listing"],
+    ["make; sudo make install"],
+    ["echo $(sudo cat /etc/hostname)"],
+    ["apt list --upgradable\nsudo apt upgrade"],
+    ["s\\udo reboot"],
+  ])("offers no Run for a command with sudo in it: %j", (command) => {
+    draw(`\`\`\`bash\n${command}\n\`\`\``);
+    expect(cards()).toHaveLength(1);
+    expect(screen.queryByTestId("chat-command-run")).toBeNull();
+    expect(screen.getByTestId("chat-command-copy")).toBeInTheDocument();
+    expect(screen.getByTestId("chat-command-open")).toBeInTheDocument();
+  });
+
+  it("asks the desktop for a Terminal with the exact command put at the prompt, not run, on Open in Terminal", () => {
+    draw("```bash\nsudo apt update\nsudo apt install -y htop\n```");
+    fireEvent.click(screen.getByTestId("chat-command-open"));
+    expect(opened).toEqual([{ paste: "sudo apt update\nsudo apt install -y htop" }]);
+  });
+
+  it("asks for a Terminal that runs the command on Run, the existing typed-and-run path", () => {
+    draw("```sh\n$ uptime\n```");
+    fireEvent.click(screen.getByTestId("chat-command-run"));
+    expect(opened).toEqual([{ command: "uptime" }]);
+  });
+
+  it("draws a reply still streaming as a card with no buttons", () => {
+    draw("```bash\nsudo apt upd", LABELS, true);
+    expect(cards()).toHaveLength(1);
+    expect(within(cards()[0]).getByTestId("chat-command-text").textContent).toBe("sudo apt upd");
+    expect(screen.queryByRole("button")).toBeNull();
+  });
+
+  it("offers Copy alone when the caller hands in no Terminal labels (a page with no desktop)", () => {
+    draw("```bash\nuptime\n```", { card: "Command", copy: "Copy", copied: "Copied" });
+    expect(screen.getAllByRole("button").map((b) => b.getAttribute("data-testid"))).toEqual(["chat-command-copy"]);
+  });
+});

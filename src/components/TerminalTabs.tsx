@@ -51,6 +51,8 @@ import TerminalSettingsSheet from "./TerminalSettingsSheet";
 export interface TerminalTabsProps {
   /** Typed into the FIRST tab's shell once it is alive — see TerminalApp. */
   initialCommand?: string;
+  /** Put at the FIRST tab's prompt once, unsent — TerminalApp's `pasteCommand`. Never saved with the tab. */
+  pasteCommand?: string;
   /** The tabs a restored window had, each with the session its shell runs in. Read once. */
   persisted?: SavedTerminalTabs;
   /**
@@ -63,6 +65,8 @@ export interface TerminalTabsProps {
 interface Tab {
   id: number;
   command?: string;
+  /** Put at its first shell's prompt, unsent; never saved, so a restored tab has none. */
+  paste?: string;
   /** A name the owner gave it; otherwise it is named by what it runs or its number. */
   title?: string;
   /** The shell rang the bell while another tab was in front. */
@@ -171,11 +175,11 @@ interface TabMenuState { id: number; x: number; y: number }
 const TAB_MENU_W = 220;
 const TAB_MENU_H = 170;
 
-export default function TerminalTabs({ initialCommand, persisted, onStateChange }: TerminalTabsProps) {
+export default function TerminalTabs({ initialCommand, pasteCommand, persisted, onStateChange }: TerminalTabsProps) {
   const { t } = useT();
   const tr = useTr();
   const [state, setState] = useState<TabState>(() => restoredTabs(persisted) ?? {
-    tabs: [{ id: 1, command: initialCommand?.trim() || undefined }],
+    tabs: [{ id: 1, command: initialCommand?.trim() || undefined, paste: pasteCommand || undefined }],
     activeId: 1,
     nextId: 2,
   });
@@ -585,6 +589,7 @@ export default function TerminalTabs({ initialCommand, persisted, onStateChange 
         >
           <TerminalApp
             initialCommand={tab.command}
+            pasteCommand={tab.paste}
             active={tab.id === activeId}
             onTabAction={onTabAction}
             onOpenSettings={() => setSettingsOpen(true)}

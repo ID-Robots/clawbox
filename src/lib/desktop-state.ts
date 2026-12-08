@@ -173,8 +173,9 @@ function cleanMeta(value: unknown): Record<string, string> | undefined {
   let n = 0;
   for (const [key, raw] of Object.entries(value)) {
     if (n >= MAX_META_ENTRIES) break;
-    // `maximize` is a one-shot request (openApp's), never a property to replay.
-    if (key === "maximize" || !META_KEY_RE.test(key) || typeof raw !== "string" || raw.length > MAX_META_VALUE) continue;
+    // `maximize` is a one-shot request (openApp's), never a property to replay;
+    // so is a Terminal's `paste` (a chat command card's, put at the prompt once).
+    if (key === "maximize" || key === "paste" || !META_KEY_RE.test(key) || typeof raw !== "string" || raw.length > MAX_META_VALUE) continue;
     out[key] = raw;
     n++;
   }
