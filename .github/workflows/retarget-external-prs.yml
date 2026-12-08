@@ -36,4 +36,4 @@ jobs:
         run: |
           set -euo pipefail
           gh api -X PATCH "repos/$REPO/pulls/$PR" -f base=beta --silent
-          gh pr comment "$PR" -R "$REPO" --body "This PR targeted \`main\`, so it was moved to \`beta\` automatically. Every change goes into \`beta\` first; \`main\` only receives \`beta\` when a release is cut (see [CONTRIBUTING.md](https://github.com/$REPO/blob/beta/CONTRIBUTING.md#which-branch)). Nothing else to do unless your branch conflicts with \`beta\`; then rebase it onto \`beta\`."
+          gh pr comment "$PR" -R "$REPO" --body "This PR targeted \`main\`, so it was moved to \`beta\` automatically. Every change goes into \`beta\` first; \`main\` only receives \`beta\` when a release is cut (see [CONTRIBUTING.md](https://github.com/$REPO/blob/beta/CONTRIBUTING.md#which-branch)). Please bring your branch up to date with \`beta\` (rebase or merge) and resolve any conflicts."
