@@ -142,10 +142,9 @@ describe("the desktop opening a Terminal for a chat command card", () => {
     expect(saved).toContain('"appId":"terminal"');
     expect(saved).not.toContain("pasted-once");
     expect(saved).not.toContain("run-once");
-    const posted = fetchStub.mock.calls.map(([, init]) => String(init?.body ?? "")).join("\n");
     // The desktop-state request went, with the windows and without what they deliver.
     await waitFor(() => expect(fetchStub.mock.calls.some(([url, init]) => String(url).includes("/setup-api/desktop/state") && String(init?.body ?? "").includes('"appId":"terminal"'))).toBe(true), { timeout: 5000 });
-    expect(fetchStub.mock.calls.map(([, init]) => String(init?.body ?? "")).join("\n")).not.toContain("pasted-once");
+    const posted = fetchStub.mock.calls.map(([, init]) => String(init?.body ?? "")).join("\n");
     expect(posted).not.toContain("pasted-once");
     expect(posted).not.toContain("run-once");
   });

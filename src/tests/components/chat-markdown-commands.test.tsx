@@ -189,6 +189,8 @@ describe("command cards", () => {
     ["MODE=x 2>&1 . ./setup"],
     ["make 2>&1 && . ./setup"],
     ["&>/dev/null . ./setup"],
+    ["echo '>'& . ./setup"],
+    ["echo \">\"& . ./setup"],
     ["MODE=\"a\nb\" . ./setup"],
     ["# don't\nMODE=\"a b\" . ./setup\necho 'x'"],
     ["lua5.4 -e 'os.execute(\"id\")'"],
