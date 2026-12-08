@@ -188,18 +188,31 @@ function commandText(code: string, lang: string): string | null {
 }
 
 /**
- * Whether a command may be offered Run (typed and run at once). Not when it
- * names a way to raise privileges (sudo, su, doas, pkexec, runuser — on any
- * line, after `&&`, `|` or `;`, also split by quotes: `su""do`; sudoedit), nor when it
- * holds something that can spell one out only once the shell reads it: a
- * command substitution (`$(`, a backtick), a parameter expansion (`${`), eval,
- * exec, or a backslash escape (`\x73udo`). Such a command still gets Copy and
- * Open in Terminal, where the owner reads it before pressing Enter.
+ * Whether a command may be offered Run (typed and run at once): only when what
+ * runs is the text as written. Not when it names a way to raise privileges
+ * (sudo, su, doas, pkexec, runuser, run0, dzdo — on any line, after `&&`, `|`
+ * or `;`, also split by quotes: `su""do`; sudoedit), nor when the shell can rewrite it into
+ * another command: any `$` (variables `$a$b`, `$(`, `${`), a backtick, a
+ * backslash escape (`\x73udo`), a glob or brace expansion (`* ? [ ] { }`:
+ * `/usr/bin/sud?`, `/usr/bin/{sudo,x}`), history expansion (`!`, a leading
+ * `^`), eval, exec, nor when it hands text to a shell or interpreter to run (sh,
+ * bash, zsh, dash, ash, ksh, csh, tcsh, fish, python, perl, ruby, node, awk,
+ * php, lua, tclsh, expect, busybox, xargs, source, fc — also with a version:
+ * lua5.4; `.` as a command; `env -S`) — as any word of it, by name or by path,
+ * so `… | base64 -d | sh` and `nohup bash -c …` are caught too.
+ * Such a command still gets Copy and Open in Terminal, where the owner reads it
+ * before pressing Enter.
  */
+const RUN_INTERPRETER_RE = /^(?:sh|bash|zsh|dash|ash|ksh|csh|tcsh|fish|python|pypy|perl|ruby|node|nodejs|awk|gawk|mawk|nawk|php|lua|tclsh|expect|busybox|xargs|source|fc)[\d.]*$/i;
 export function commandRunnable(command: string): boolean {
   // A `$ ` line left in it is a transcript's prompt beside its output: Run would run the output.
-  if (/[`\\]|\$\(|\$\{|^\s*\$ /m.test(command)) return false;
-  return !/\b(?:sudo\w*|su|doas|pkexec|runuser|eval|exec)\b/i.test(command.replace(/["']/g, ""));
+  if (/[`\\$*?[\]{}!]|^\s*\^/m.test(command)) return false;
+  const words = command.replace(/["']/g, "");
+  if (/\b(?:sudo\w*|su|doas|pkexec|runuser|run0|dzdo|eval|exec)\b/i.test(words)) return false;
+  if (words.split(/[\s|;&()<>=]+/).some((word) => RUN_INTERPRETER_RE.test(word.replace(/^.*\//, "")))) return false;
+  // `. file` runs the file in this shell (also after a keyword: `then . file`); `env -S`
+  // (or any prefix of --split-string) splits its text into a command line.
+  return !/(?:^|[|;&(]|\b(?:if|then|do|else|elif|while|until|time|builtin|command)\s)\s*\.\s|\benv\b[^|;&\n]*\s(?:-[a-zA-Z]*S|--s)/m.test(words);
 }
 
 /**

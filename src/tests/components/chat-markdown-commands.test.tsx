@@ -141,6 +141,39 @@ describe("command cards", () => {
     ["printf '\\x41'"],
     ["sudoedit /etc/hosts"],
     ["$ ls\nREADME.md\n$ make"],
+    // The shell rewrites these into another command before it runs: globs, braces, variables, history.
+    ["/usr/bin/sud? reboot"],
+    ["/usr/bin/s[u]do reboot"],
+    ["/usr/bin/s*do reboot"],
+    ["/usr/bin/{sudo,x} reboot"],
+    ["/usr/bin/s{u,}do reboot"],
+    ["a=s; b=udo; $a$b reboot"],
+    ["$X reboot"],
+    ["!sud"],
+    ["^update^reboot"],
+    // A shell or interpreter handed text to run.
+    ["echo c3Vkbw== | base64 -d | sh"],
+    ["bash -c 'id'"],
+    ["sh -c 'id'"],
+    ["nohup /bin/bash -c 'id'"],
+    ["python3 -c 'import os; os.system(\"id\")'"],
+    ["perl -e 'system(\"id\")'"],
+    ["ruby -e 'system(\"id\")'"],
+    ["node -e 'require(\"child_process\").execSync(\"id\")'"],
+    ["echo | awk 'system(\"id\")'"],
+    ["echo reboot | xargs echo"],
+    ["source ./run-me"],
+    [". ./run-me"],
+    ["cd /tmp && . ./run-me"],
+    ["env -S 'id -u'"],
+    ["fc -s"],
+    ["if true; then . ./run-me; fi"],
+    ["builtin . ./run-me"],
+    ["lua5.4 -e 'os.execute(\"id\")'"],
+    ["php8.3 -r 'system(\"id\");'"],
+    ["ksh93 -c id"],
+    ["env --split 'id -u'"],
+    ["run0 id"],
   ])("offers no Run for a command that raises privileges or can spell something out: %j", (command) => {
     draw(`\`\`\`bash\n${command}\n\`\`\``);
     expect(cards()).toHaveLength(1);
@@ -167,7 +200,10 @@ describe("command cards", () => {
     expect(opened).toEqual([{ run: "uptime" }]);
   });
 
-  it.each(["ls -la /tmp", "git status && git log --oneline -3", "echo 'summary: done'"])("still offers Run for a plain command: %j", (command) => {
+  it.each([
+    "ls -la /tmp", "git status && git log --oneline -3", "echo 'summary: done'",
+    "ls -la", "df -h", "git status", "npm run build", "openclaw status", "git add .", "cd ~/project && ls ./src", "env | grep PATH",
+  ])("still offers Run for a plain command: %j", (command) => {
     draw(`\`\`\`bash\n${command}\n\`\`\``);
     expect(screen.getByTestId("chat-command-run")).toBeInTheDocument();
   });
