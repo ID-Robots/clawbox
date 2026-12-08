@@ -7053,6 +7053,14 @@ const HARNESS_STATE_SECRETS = [
 ];
 
 /**
+ * Byte budget for one harness folder's entry-by-entry denials. argv + env must
+ * fit in ARG_MAX (2 MiB on Linux) or the spawn fails E2BIG; at 256 KiB even
+ * all three `HARNESS_STATE_SUBTREES` expanded stay under 0.8 MiB, which leaves
+ * well over 1 MiB for the brief, the other rules and the environment.
+ */
+const MAX_UNLOCKED_STATE_RULE_BYTES = 256 * 1024;
+
+/**
  * Claude Code's Read/Edit/Write rules for the paths a run must not open.
  * `//` = absolute path in that rule syntax (a single leading slash would mean
  * "relative to the project root").
@@ -7143,12 +7151,21 @@ export function fileDenyRules(allowRules: readonly string[] = []): string[] {
       denyTree(root);
       continue;
     }
+    const start = rules.length;
     // Pass one: the harness's own state beside `projects` stays shut.
     denyEntries(root, HARNESS_STATE_SECRETS, (entry) => open.some((o) => o.entry === entry));
     // Pass two: every project EXCEPT the ones the owner named. A project that
     // does not exist on disk yet gets no rule either way — there is nothing to
     // deny, and the allow rule is what would open it once it appears.
     for (const { dir } of open) denyEntries(dir, [], (entry) => unlocked.includes(path.join(dir, entry)));
+    // Too many entries to list: the whole tree is denied after all and the
+    // owner's rule opens nothing this run (fail closed, never E2BIG).
+    const bytes = rules.slice(start).reduce((sum, rule) => sum + Buffer.byteLength(rule) + 1, 0);
+    if (bytes > MAX_UNLOCKED_STATE_RULE_BYTES) {
+      rules.length = start;
+      denyTree(root);
+      console.warn(`[coding-agent] allow rule inside ${root} skipped: folder too large to list (${bytes} bytes of deny rules)`);
+    }
   }
   // A harness state folder its override moved (harnessStateDir) is not where
   // the list above looks: denied whole wherever it is, unless it is one of the
