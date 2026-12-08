@@ -762,7 +762,7 @@ export async function proxy(request: NextRequest) {
 
   // 3. If no session secret configured, auth is not active (pre-setup)
   if (!process.env.SESSION_SECRET) {
-    return NextResponse.next();
+    return isAppProxyPath(request.nextUrl.pathname) ? passToAppProxy(request) : NextResponse.next();
   }
 
   // 3a. First-boot bootstrap — production-server.js always provisions

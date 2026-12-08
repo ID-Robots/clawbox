@@ -68,8 +68,14 @@ import { registerWebappInPreferences } from "@/lib/webapp-registry";
 
 export const APP_PROXY_PREFIX = "/apps/";
 
-/** The sandbox every proxied response is served under — everything but allow-same-origin. */
-export const APP_PROXY_CSP = "sandbox allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-modals allow-downloads allow-pointer-lock allow-orientation-lock";
+/**
+ * The sandbox every proxied response is served under — everything but
+ * allow-same-origin — and no `<base>` on another site: it would resolve the
+ * window's tokened `/apps/<id>/~s/<token>/…` references there. `'self'` is
+ * the document URL's origin (CSP3's self-origin), not the sandbox's opaque
+ * one, so an app's own `<base href="/…">` still applies.
+ */
+export const APP_PROXY_CSP = "sandbox allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-modals allow-downloads allow-pointer-lock allow-orientation-lock; base-uri 'self'";
 
 /**
  * The content types a proxied response may be read cross-origin as — and the
@@ -252,7 +258,9 @@ export function appUpstreamOrigin(requestOrigin: string | null, headers: Headers
 // scripts/app-proxy-token.js), and every request it makes must stay under
 // that path: the sandbox leaves it no cookie, and the middleware refuses an
 // app request that brings neither. Relative URLs resolve there by
-// themselves; an app built for its base path also writes `/apps/<id>/…`
+// themselves — all but one that climbs out of the app's root folder
+// (`../<id>/api` from `/apps/<id>/`), which the rewrite resolves against the
+// app's own base instead; an app built for its base path also writes `/apps/<id>/…`
 // absolutely (Next.js `basePath`, Vite `base`), and the proxy rewrites those
 // references in the app's code — HTML, scripts, styles, SVG, the RSC payload
 // — and its headers (`Location`, `Link`): a path, or a URL on the box's own
@@ -286,13 +294,15 @@ export function isFlightType(contentType: string | null): boolean {
 }
 
 /**
- * Whose a reference is, read back from it to the real start of the URL it is
- * part of: the quote that opens the string or attribute it sits in, a `<` or
- * `>` of the markup (a `Link` header's `<…>`), or the start of the text (a
- * `Location` header). Not `(`, `'`, `,`, `=` or white space: a URL can hold
- * each of them, and a browser drops a tab or newline from one. No further
- * than this either: a reference with no start this close before it is left
- * alone.
+ * Whose a reference in code (a script, JSON, an RSC row) is, read back from it
+ * to the real start of the URL it is part of: the quote that opens the string
+ * it sits in, a `<` or `>` of markup a script writes, or the start of the
+ * text. Not `(`, `'`, `,`, `=` or white space: a URL can hold each of them,
+ * and a browser drops a tab or newline from one. No further than this either:
+ * a reference with no start this close before it is left alone. A page, a
+ * stylesheet and a header are not read back but parsed (markupScanner,
+ * cssScanner, rewriteAppHeader): there a quote or a `>` can sit inside
+ * another site's URL.
  */
 const URL_SCAN = 2048;
 /** A special scheme (a browser reads `https:host/…` as that host), or a `//` that does not sit inside a path (browsers read `\` as `/`). */
@@ -309,94 +319,436 @@ function unescapedQuote(text: string, i: number): boolean {
 }
 
 /**
- * Is the reference at `at` the box's own: a path, or an absolute URL on the
- * box's origin (`origin`, `<scheme>://<host>` as the browser addressed it;
- * a scheme-less `//<host>` too)? Never one inside another site's URL — its
- * path or a query handing the path on — which would give that site the
- * token. In doubt it is not: a reference left alone is a 401, a token handed
- * out is a hole. `json`: the text is JSON (an RSC row), where only a quote
- * starts a URL — a `<` there can be part of one.
+ * The text a reference in code follows in its URL, read back to the URL's
+ * start (see URL_SCAN); null when no start is that close. `json`: the text is
+ * JSON (an RSC row), where only a quote starts a URL — a `<` there can be
+ * part of one.
  */
-function boxReference(text: string, at: number, origin: string, json: boolean): boolean {
+function codeLead(text: string, at: number, json: boolean): string | null {
   let start = at;
   while (start > 0 && at - start < URL_SCAN) {
     const c = text[start - 1];
     if (unescapedQuote(text, start - 1) || (!json && (c === "<" || c === ">"))) break;
     start--;
   }
-  if (at - start >= URL_SCAN) return false;
-  const lead = text.slice(start, at);
-  if (!ABSOLUTE_LEAD.test(`${lead}/`)) return true;
-  const m = ORIGIN_LEAD.exec(lead);
+  return at - start >= URL_SCAN ? null : text.slice(start, at);
+}
+
+/**
+ * Is a reference whose URL has `lead` before it the box's own: a path, or an
+ * absolute URL on the box's origin (`origin`, `<scheme>://<host>` as the
+ * browser addressed it; a scheme-less `//<host>` too)? Never one inside
+ * another site's URL — its path or a query handing the path on — which would
+ * give that site the token. In doubt it is not: a reference left alone is a
+ * 401, a token handed out is a hole. Read as the browser reads a URL, without
+ * the tabs and newlines it drops (`ht<tab>tps:`).
+ */
+function boxLead(lead: string, origin: string): boolean {
+  const url = lead.replace(/[\t\n\r]/g, "");
+  if (!ABSOLUTE_LEAD.test(`${url}/`)) return true;
+  const m = ORIGIN_LEAD.exec(url);
   const box = /^([a-z][a-z0-9+.-]*):\/\/([^/]+)$/i.exec(origin);
   if (!m || !box || m[2].toLowerCase() !== box[2].toLowerCase()) return false;
   return m[1] === undefined || m[1].toLowerCase() === box[1].toLowerCase();
 }
 
-/** `json`: see boxReference. `html`: a page, whose inline RSC rows are left alone (inFlightPush); `pushOpen`: whether `text` starts inside one. */
-type RewriteMode = { json?: boolean; html?: boolean; pushOpen?: boolean };
+/**
+ * The lead of a reference whose URL start was parsed (a page, a stylesheet, a
+ * header) as the browser reads it: a quote written as a character reference
+ * (React's `url(&quot;…&quot;)`) is a quote; any other reference or escape
+ * (`&#47;`, CSS's `\2f`) is a character this does not decode — null, so in
+ * doubt not the box's.
+ */
+function parsedLead(lead: string): string | null {
+  const plain = lead.replace(/&(?:quot|apos|#0*3[49]|#x0*2[27]);/gi, "'");
+  return /[&\\]/.test(plain) ? null : plain;
+}
 
 const FLIGHT_PUSH = "self.__next_f.push(";
-/** How far back from a push its `<script>` start tag is looked for. */
-const TAG_SCAN = 1024;
-/** Does the push at `p` start a `<script>` element's content, right after its start tag? */
-const scriptPush = (text: string, p: number) => /<script(?:[\t\n\f\r ][^<>]*)?>$/i.test(text.slice(Math.max(0, p - TAG_SCAN), p));
+const HTML_SPACE = /[\t\n\f\r ]/;
+
 /**
- * Is `at` inside the RSC rows a Next.js page inlines in its HTML
- * (`<script>self.__next_f.push([1,"…"])</script>`)? Those are not rewritten
- * as text: a long string there is a `T` row React reads by its declared byte
- * length, so rewriteInlineFlightStream rewrites them row by row instead. Only
- * a push that opens a `<script>` (scriptPush) is one; a page that shows the
- * text is page text.
+ * Where the URL a reference in a stylesheet sits in starts, read forward the
+ * way the browser tokenizes CSS: a `url(…)` holds one from its first
+ * character, and so does a string (`@import "…"`, `image-set("…")`); a
+ * comment and the rules themselves hold none. However long the text before it
+ * is, and whatever URL ends right before it (`url(…),url(/apps/<id>/…)`).
  */
-function inFlightPush(text: string, at: number, pushOpen: boolean): boolean {
-  let push = text.lastIndexOf(FLIGHT_PUSH, at);
-  const close = text.lastIndexOf("</script", at);
-  while (push > close && !scriptPush(text, push)) push = push > 0 ? text.lastIndexOf(FLIGHT_PUSH, push - 1) : -1;
-  return push === -1 && close === -1 ? pushOpen : push > close;
+function cssScanner() {
+  // 0 rules, 1 a comment, 2 a string, 3 `url(` before its URL, 4 an unquoted URL, 5 the rest of a `url(…)` (or a bad one).
+  let state = 0;
+  let quote = "";
+  let name = "";
+  let prev = "";
+  let escaped = false;
+  // The escaped character was a CR: an LF right after it is the same newline (CSS reads a CRLF as one), escaped too.
+  let escapedCr = false;
+  let start = -1;
+  return {
+    /** The absolute offset of the string or `url(…)` the position read to is in; -1 when it is in neither. */
+    start: () => (state === 2 || state === 4 ? start : -1),
+    step(c: string, pos: number): void {
+      if (escapedCr) {
+        escapedCr = false;
+        if (c === "\n") { prev = ""; return; }
+      }
+      if (escaped) {
+        escaped = false;
+        escapedCr = c === "\r";
+        prev = "";
+        return;
+      }
+      switch (state) {
+        case 0:
+          if (c === "*" && prev === "/") { state = 1; c = ""; break; }
+          if (c === '"' || c === "'") { state = 2; quote = c; start = pos + 1; }
+          else if (c === "(" && name === "url") state = 3;
+          else if (c === "\\") escaped = true;
+          name = /[\w-]/.test(c) ? (name + c.toLowerCase()).slice(-4) : "";
+          break;
+        case 1:
+          if (c === "/" && prev === "*") { state = 0; c = ""; }
+          break;
+        case 2:
+          if (c === "\\") escaped = true;
+          else if (c === quote || c === "\n" || c === "\r" || c === "\f") state = 0;
+          break;
+        case 3:
+          if (c === '"' || c === "'") { state = 2; quote = c; start = pos + 1; }
+          else if (c === ")") state = 0;
+          else if (!HTML_SPACE.test(c)) { state = 4; start = pos; escaped = c === "\\"; }
+          break;
+        default:
+          if (c === "\\") escaped = true;
+          else if (c === ")") state = 0;
+          else if (/[\t\n\f\r "'(]/.test(c)) state = 5;
+      }
+      prev = c;
+    },
+  };
+}
+
+/** The elements whose content is text up to their own end tag: none of it is markup. */
+const RAW_TEXT = new Set(["script", "style", "textarea", "title", "xmp", "iframe", "noembed", "noframes", "noscript", "plaintext"]);
+/** What markupScanner's `start()` says of a script's code: read back there (codeLead). */
+const IN_SCRIPT = -2;
+
+/**
+ * Where the URL a reference in a page (HTML, SVG) sits in starts, read forward
+ * the way the browser tokenizes the page — never back from the reference,
+ * where a quote can sit inside another site's URL
+ * (`<img src='https://cdn.example/"/apps/<id>/…'>`): an attribute's value
+ * from its first character (`srcset`: each candidate's URL; `style`: as a
+ * stylesheet, but from its first character again after a `&` — the browser
+ * decodes a character reference before the stylesheet is read, and
+ * `url(&quot;https://cdn.example/a),url(/apps/<id>/…&quot;)` is one string,
+ * that site's), a `<style>` as a stylesheet, a `<script>` as code. Text, a
+ * comment or the inside of a tag holds none. It also tells the RSC rows a
+ * Next.js page inlines (`<script>self.__next_f.push(…)`) from text, or a
+ * comment, that only looks like them (pushAt); those rows are
+ * rewriteInlineFlightStream's.
+ */
+function markupScanner(xml = false) {
+  // 0 text, 1 `<`, 2 `</`, 3 a tag's name, 4 before an attribute, 5 its name, 6 after it, 7 before its value,
+  // 8 the value, 9 a bogus comment (`<!x`, `<?x`), 10 `<!`, 11 `<!-`, 12 a comment, 13 raw text.
+  let state = 0;
+  let tag = "";
+  let endTag = false;
+  let attr = "";
+  let quote = "";
+  let valueStart = -1;
+  let css: ReturnType<typeof cssScanner> | null = null;
+  // A `style` value has had a `&` so far: a character reference the stylesheet's tokens are read without.
+  let styleRef = false;
+  // A srcset value: -1 none, 0 between candidates, 1 in a candidate's URL, 2 in its descriptors.
+  let srcset = -1;
+  let srcStart = -1;
+  let srcLast = "";
+  let raw = "";
+  let rawStart = -1;
+  let rawEnd = "";
+  // How much of FLIGHT_PUSH a script's content starts with; -1 when it does not.
+  let push = -1;
+  let comment = "";
+  let commentLength = 0;
+  // The tag so far ends in `/`: `<x/>` closes itself in XML (an XHTML or SVG document).
+  let slash = false;
+  // An HTML page has opened an `<svg>`/`<math>`, where a `<style>` or `<script>` is no raw text, as in XML. Never
+  // undone: the browser can ignore a `</svg>` (in its `<foreignObject>`) or keep one out of sight (after `<title/>`).
+  let foreign = false;
+  // A `<style>` or `<script>` there has had a `&` (a character reference the browser decodes) or a `<` (markup) so far:
+  // where a URL in it starts is not read here — none is the box's.
+  let rawDoubt: boolean | null = null;
+  // There, the `<`s so far outside a CDATA section (`<![CDATA[…]]>`, text either way), the text since the last one, and
+  // the end of the section it is in (null: none). A `<` other than the end tag's, or a section open at it, may be markup
+  // that ends the element elsewhere (or a `</style` inside another site's URL): from there on where anything is in the
+  // page is not known — no URL starts, and no script, for the rest of it (`lost`). A `&` alone leaves the end tag where it is.
+  let rawLt = 0;
+  let rawOpen = "";
+  let cdataEnd: string | null = null;
+  let lost = false;
+  const endOfTag = (pos: number) => {
+    if (!xml && !endTag && (tag === "svg" || tag === "math")) foreign = true;
+    if (endTag || !RAW_TEXT.has(tag) || (xml && slash)) { state = 0; return; }
+    state = 13;
+    raw = tag;
+    rawStart = pos + 1;
+    rawEnd = "";
+    push = tag === "script" ? 0 : -1;
+    css = tag === "style" ? cssScanner() : null;
+    rawDoubt = xml || foreign ? false : null;
+    rawLt = 0;
+    rawOpen = "";
+    cdataEnd = null;
+  };
+  const step = (c: string, pos: number): void => {
+    for (;;) {
+      switch (state) {
+        case 0:
+          if (c === "<") state = 1;
+          return;
+        case 1:
+          if (c === "!") state = 10;
+          else if (c === "/") state = 2;
+          else if (/[a-z]/i.test(c)) { state = 3; tag = c.toLowerCase(); endTag = false; slash = false; }
+          else if (c === "?") state = 9;
+          else { state = 0; continue; }
+          return;
+        case 2:
+          if (/[a-z]/i.test(c)) { state = 3; tag = c.toLowerCase(); endTag = true; slash = false; }
+          else state = c === ">" ? 0 : 9;
+          return;
+        case 3:
+          if (HTML_SPACE.test(c) || c === "/") { state = 4; slash = c === "/"; }
+          else if (c === ">") endOfTag(pos);
+          else tag += c.toLowerCase();
+          return;
+        case 4:
+          if (c === ">") endOfTag(pos);
+          else if (!HTML_SPACE.test(c) && c !== "/") { state = 5; attr = c.toLowerCase(); }
+          slash = c === "/";
+          return;
+        case 5:
+          if (HTML_SPACE.test(c)) state = 6;
+          else if (c === "/") { state = 4; slash = true; }
+          else if (c === "=") state = 7;
+          else if (c === ">") endOfTag(pos);
+          else attr += c.toLowerCase();
+          return;
+        case 6:
+          if (HTML_SPACE.test(c)) return;
+          if (c === "=") { state = 7; return; }
+          state = 4;
+          continue;
+        case 7:
+          if (HTML_SPACE.test(c)) return;
+          if (c === ">") { endOfTag(pos); return; }
+          state = 8;
+          quote = c === '"' || c === "'" ? c : "";
+          valueStart = quote ? pos + 1 : pos;
+          css = attr === "style" ? cssScanner() : null;
+          styleRef = false;
+          srcset = attr === "srcset" || attr === "imagesrcset" ? 0 : -1;
+          if (quote) return;
+          continue;
+        case 8:
+          if (quote ? c === quote : HTML_SPACE.test(c) || c === ">") {
+            css = null;
+            srcset = -1;
+            if (c === ">") endOfTag(pos);
+            else state = 4;
+          } else if (css) {
+            if (c === "&") styleRef = true;
+            css.step(c, pos);
+          } else if (srcset === 0) {
+            if (!HTML_SPACE.test(c) && c !== ",") { srcset = 1; srcStart = pos; srcLast = c; }
+          } else if (srcset === 1) {
+            // A URL ends at white space; one that ends in a comma has no descriptors.
+            if (HTML_SPACE.test(c)) srcset = srcLast === "," ? 0 : 2;
+            else srcLast = c;
+          } else if (srcset === 2 && c === ",") srcset = 0;
+          return;
+        case 9:
+          if (c === ">") state = 0;
+          return;
+        case 10:
+        case 11:
+          if (c === "-") {
+            if (state === 11) { comment = ""; commentLength = 0; }
+            state = state === 10 ? 11 : 12;
+            return;
+          }
+          state = 9;
+          continue;
+        case 12:
+          // `-->`, `--!>`, and the abrupt `<!-->` and `<!--->`.
+          if (c === ">" && (commentLength === 0 || (commentLength === 1 && comment === "-") || comment.endsWith("--") || comment.endsWith("--!"))) state = 0;
+          else { comment = (comment + c).slice(-3); commentLength++; }
+          return;
+        default:
+          if (push >= 0 && push < FLIGHT_PUSH.length) push = c === FLIGHT_PUSH[push] ? push + 1 : -1;
+          css?.step(c, pos);
+          if (rawDoubt === false && (c === "&" || c === "<")) rawDoubt = true;
+          if (rawDoubt !== null) {
+            // A `<` before anything but a letter, `!`, `/` or `?` (`i < 3`) is text to the browser either way.
+            if (cdataEnd === null && rawOpen === "<" && !/[a-z!/?]/i.test(c)) { rawLt--; rawOpen = ""; }
+            if (cdataEnd !== null) {
+              cdataEnd = (cdataEnd + c).slice(-3);
+              if (cdataEnd === "]]>") cdataEnd = null;
+            } else if (c === "<") { rawLt++; rawOpen = c; }
+            else if (rawOpen && "<![CDATA[".startsWith(rawOpen + c)) {
+              rawOpen += c;
+              if (rawOpen === "<![CDATA[") { rawLt--; rawOpen = ""; cdataEnd = ""; }
+            } else rawOpen = "";
+          }
+          if (raw === "plaintext") return;
+          // The element's own end tag: `</name` and white space, `/` or `>`.
+          if (rawEnd.length === raw.length + 2) {
+            if (HTML_SPACE.test(c) || c === "/" || c === ">") {
+              if (rawLt > 1 || cdataEnd !== null) lost = true;
+              css = null;
+              tag = raw;
+              endTag = true;
+              state = c === ">" ? 0 : 4;
+              return;
+            }
+            rawEnd = "";
+          }
+          if (c === "<") rawEnd = "<";
+          else if (rawEnd === "<" && c === "/") rawEnd = "</";
+          else if (rawEnd.length >= 2 && c.toLowerCase() === raw[rawEnd.length - 2]) rawEnd += c.toLowerCase();
+          else rawEnd = "";
+          return;
+      }
+    }
+  };
+  return {
+    step,
+    /** The absolute offset the URL holding the position read to starts at; -1 for none, IN_SCRIPT in a script's code. */
+    start(): number {
+      if (lost) return -1;
+      // A `style` value with a character reference before: its whole value so far, which parsedLead reads as the browser decodes it.
+      if (state === 8) return css ? (styleRef ? valueStart : css.start()) : srcset === -1 ? valueStart : srcset === 1 ? srcStart : -1;
+      if (state !== 13 || rawDoubt) return -1;
+      if (raw === "script") return push === FLIGHT_PUSH.length ? -1 : IN_SCRIPT;
+      return css ? css.start() : -1;
+    },
+    /** Is absolute offset `at`, read to, where a `<script>`'s content starts? */
+    pushAt: (at: number) => !lost && state === 13 && raw === "script" && rawStart === at,
+    /** The index in `text`, from `i`, of the next character that can change anything: text, raw text and a plain quoted value are skipped to their next `<` or quote. */
+    skip(text: string, i: number): number {
+      if (lost) return text.length;
+      // Not an SVG `<style>` or `<script>`: each character of one counts (rawLt, cdataEnd).
+      const plainRaw = state === 13 && raw !== "plaintext" && !css && rawEnd === "" && rawDoubt === null && (push === -1 || push === FLIGHT_PUSH.length);
+      const stop = state === 0 || plainRaw ? "<" : state === 8 && quote && !css && srcset === -1 ? quote : "";
+      if (!stop) return i;
+      const at = text.indexOf(stop, i);
+      return at === -1 ? text.length : at;
+    },
+  };
+}
+
+/** A scanner read forward through a body that arrives in pieces: `to` reads it on to absolute offset `end` of `text`, whose first character is at `base`. */
+function reader<S extends { step(c: string, pos: number): void; skip?(text: string, i: number): number }>(scan: S): S & { to(text: string, base: number, end: number): void } {
+  let pos = 0;
+  return Object.assign(scan, {
+    to(text: string, base: number, end: number) {
+      while (pos < end) {
+        if (scan.skip) pos = Math.min(end, base + scan.skip(text, pos - base));
+        if (pos === end) return;
+        scan.step(text[pos - base], pos);
+        pos++;
+      }
+    },
+  });
 }
 
 /**
- * `text` from `from` on (what comes before is there for boxReference to read
- * back into) with each of the box's own `/apps/<id>` references — a whole
- * path segment, not already under a token — made `/apps/<id>/~s/<token>`.
- * Unless `final`, it stops at the first reference it cannot decide yet:
- * one whose next characters have not all arrived, or the start of one at the
- * very end. Each reference is decided on all the text there is, so the part
- * returned never cuts the look-ahead of one in it.
+ * `text` from `from` on (what comes before is there to read back into) with
+ * each of the box's own `/apps/<id>` references — a whole path segment, not
+ * already under a token — made `/apps/<id>/~s/<token>`. `leadAt` answers
+ * the text from the start of a reference's URL to it, or null when it is in
+ * none (or in doubt). With `root` (the answer's own folder is the app's
+ * root), a URL that starts `../<id>` climbs out of the token from there, and
+ * is resolved against the app's base as it was meant to: made the same. Unless
+ * `final`, it stops at the first reference it cannot decide yet: one whose
+ * next characters have not all arrived, or the start of one at the very end.
+ * Each reference is decided on all the text there is, so the part returned
+ * never cuts the look-ahead of one in it.
  */
-function rewriteRefs(text: string, from: number, appId: string, token: string, origin: string, final: boolean, mode: RewriteMode = {}): { out: string; end: number } {
+function rewriteRefs(text: string, from: number, appId: string, token: string, origin: string, final: boolean, leadAt: (at: number) => string | null, root = false): { out: string; end: number } {
   const ref = `/apps/${appId}`;
+  const up = `../${appId}`;
   const to = `${ref}/~s/${token}`;
+  const find = (i: number) => {
+    const a = text.indexOf(ref, i);
+    const b = root ? text.indexOf(up, i) : -1;
+    return a === -1 || (b !== -1 && b < a) ? b : a;
+  };
   let out = "";
   let last = from;
-  let at = text.indexOf(ref, from);
+  let at = find(from);
   while (at !== -1) {
-    const next = text.slice(at + ref.length, at + ref.length + 4);
+    const climb = text.startsWith(up, at);
+    const length = climb ? up.length : ref.length;
+    const next = text.slice(at + length, at + length + 4);
     // Another name (`/apps/notes2`) or a file (`/apps/notes.json`), not the app's base.
     const elsewhere = /^[\w.-]/.test(next);
     // Whether a token follows (`/~s/`) is not known yet.
     if (!elsewhere && !final && next.length < 4 && "/~s/".startsWith(next)) return { out: out + text.slice(last, at), end: at };
-    if (elsewhere || next === "/~s/" || (mode.html && inFlightPush(text, at, mode.pushOpen === true)) || !boxReference(text, at, origin, mode.json === true)) {
-      at = text.indexOf(ref, at + 1);
+    const lead = elsewhere || next === "/~s/" ? null : leadAt(at);
+    if (lead === null || !(climb ? lead.replace(/[\t\n\r]/g, "") === "" : boxLead(lead, origin))) {
+      at = find(at + 1);
       continue;
     }
     out += text.slice(last, at) + to;
-    last = at + ref.length;
-    at = text.indexOf(ref, last);
+    last = at + length;
+    at = find(last);
   }
   let end = text.length;
   if (!final) {
     for (let j = Math.max(last, text.length - ref.length + 1); j < text.length; j++) {
-      if (ref.startsWith(text.slice(j))) { end = j; break; }
+      if (ref.startsWith(text.slice(j)) || (root && up.startsWith(text.slice(j)))) { end = j; break; }
     }
   }
   return { out: out + text.slice(last, end), end };
 }
 
-/** Every one of the box's own `/apps/<id>` references in `text` → `/apps/<id>/~s/<token>`; `origin` is the box's, `<scheme>://<host>`. */
+/** Every one of the box's own `/apps/<id>` references in code `text` → `/apps/<id>/~s/<token>`; `origin` is the box's, `<scheme>://<host>`. `json`: see codeLead. */
 export function rewriteAppBase(text: string, appId: string, token: string, origin = "", json = false): string {
-  return rewriteRefs(text, 0, appId, token, origin, true, { json }).out;
+  return rewriteRefs(text, 0, appId, token, origin, true, (at) => codeLead(text, at, json)).out;
+}
+
+/**
+ * A response header's value with the box's own `/apps/<id>` references made
+ * the window's. A header is parsed, not read back from the reference: its
+ * URL is the whole value (`Location`), or each `<…>` of a `Link` — never what
+ * a `>` or a quote inside another site's URL seems to start
+ * (`Location: https://cdn.example/>/apps/<id>/…` is that site's). `root`: see
+ * rewriteRefs.
+ */
+export function rewriteAppHeader(name: string, value: string, appId: string, token: string, origin = "", root = false): string {
+  const urls = name.toLowerCase() === "link" ? linkTargets(value) : [[0, value.length]];
+  return rewriteRefs(value, 0, appId, token, origin, true, (at) => {
+    const url = urls.find(([start, end]) => start <= at && at < end);
+    return url ? parsedLead(value.slice(url[0], at)) : null;
+  }, root).out;
+}
+
+/** The `<…>` targets of a `Link` header, as [start, end) offsets: each link's URL, never one of its parameters. Nothing after a link it cannot read. */
+function linkTargets(value: string): number[][] {
+  const targets: number[][] = [];
+  let i = 0;
+  for (;;) {
+    while (i < value.length && (HTML_SPACE.test(value[i]) || value[i] === ",")) i++;
+    const close = value[i] === "<" ? value.indexOf(">", i) : -1;
+    if (close === -1) return targets;
+    targets.push([i + 1, close]);
+    // Its parameters, to the comma that ends the link: a quoted one may hold a comma.
+    for (i = close + 1; i < value.length && value[i] !== ","; i++) {
+      if (value[i] === '"') for (i++; i < value.length && value[i] !== '"'; i++) if (value[i] === "\\") i++;
+    }
+  }
 }
 
 const latin1 = (chunk: Uint8Array) => Buffer.from(chunk.buffer, chunk.byteOffset, chunk.byteLength).toString("latin1");
@@ -409,24 +761,34 @@ const latin1Bytes = (text: string) => new Uint8Array(Buffer.from(text, "latin1")
  * ASCII, which no multi-byte UTF-8 sequence contains. Only the tail from the
  * first reference that cannot be decided yet is held back for the next
  * chunk — never more than one reference and its look-ahead — and the text
- * already passed on is kept, as it came, for the look back.
+ * already passed on is kept, as it came, for the look back. `kind`: how the
+ * body is read for where a URL starts — `markup` (HTML: markupScanner), `xml`
+ * (XHTML, SVG: markupScanner as XML), `css` (cssScanner) or `code` (read
+ * back, codeLead). `root`: see rewriteRefs.
  */
-export function rewriteAppBaseStream(body: ReadableStream<Uint8Array>, appId: string, token: string, origin = "", html = false): ReadableStream<Uint8Array> {
+export function rewriteAppBaseStream(body: ReadableStream<Uint8Array>, appId: string, token: string, origin = "", kind: "markup" | "xml" | "css" | "code" = "code", root = false): ReadableStream<Uint8Array> {
   let seen = "";
   let carry = "";
-  let pushOpen = false;
+  // The absolute offset of `seen`'s first character.
+  let base = 0;
+  const scan = kind === "code" ? null : reader(kind === "css" ? cssScanner() : markupScanner(kind === "xml"));
   const step = (chunk: string, final: boolean): string => {
     const text = seen + carry + chunk;
-    const { out, end } = rewriteRefs(text, seen.length, appId, token, origin, final, { html, pushOpen });
-    let keep = Math.max(0, end - URL_SCAN);
-    if (html && keep > 0) {
-      // Never keep a push without the tag before it (scriptPush): start at that tag's `<`.
-      const lt = text.lastIndexOf("<", keep);
-      if (lt !== -1 && keep - lt <= TAG_SCAN) keep = lt;
-      if (keep > 0) pushOpen = inFlightPush(text, keep - 1, pushOpen);
-    }
+    const leadAt = (at: number): string | null => {
+      if (!scan) return codeLead(text, at, false);
+      scan.to(text, base, base + at + 1);
+      const start = scan.start();
+      // A script's code is read back from the reference (codeLead): never for a `../<id>`, whose lead is all of its URL before it.
+      if (start === IN_SCRIPT) return root && text.startsWith("../", at) ? null : codeLead(text, at, false);
+      // In no URL, or in one that started too long ago to read.
+      return start < base ? null : parsedLead(text.slice(start - base, at));
+    };
+    const { out, end } = rewriteRefs(text, seen.length, appId, token, origin, final, leadAt, root);
+    scan?.to(text, base, base + end);
+    const keep = Math.max(0, end - URL_SCAN);
     carry = text.slice(end);
     seen = text.slice(keep, end);
+    base += keep;
     return out;
   };
   return body.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
@@ -527,15 +889,18 @@ const htmlEscapeJson = (json: string) => json.replace(/[&><\u2028\u2029]/g, (c) 
  * arrive in two pushes — and the result is written back the way Next.js
  * writes it. A push may come out shorter, or empty, when a row runs on into
  * the next one. Only a push that is a `<script>`'s content is one: right
- * after the start tag (scriptPush), a string the script's end tag does not
+ * after the start tag, as the page is parsed (markupScanner — not text, and
+ * not a comment, that shows one), a string the script's end tag does not
  * cut. A push it cannot decode, like everything else in the page, passes as
  * it came (the page itself is rewritten by rewriteAppBaseStream, which leaves
- * these alone).
+ * these alone). `xml`: the page is XHTML, parsed the way rewriteAppBaseStream's
+ * `xml` reads it.
  */
-export function rewriteInlineFlightStream(body: ReadableStream<Uint8Array>, appId: string, token: string, origin = ""): ReadableStream<Uint8Array> {
+export function rewriteInlineFlightStream(body: ReadableStream<Uint8Array>, appId: string, token: string, origin = "", xml = false): ReadableStream<Uint8Array> {
   const rows = flightRows(appId, token, origin);
-  // `before`: the page's last characters already passed on, for scriptPush to read back into.
-  let before = "";
+  const scan = reader(markupScanner(xml));
+  // The absolute offset of `carry`'s first character.
+  let base = 0;
   let carry = "";
   const push = (bytes: Buffer): string => {
     const text = bytes.toString("utf8");
@@ -544,9 +909,9 @@ export function rewriteInlineFlightStream(body: ReadableStream<Uint8Array>, appI
   };
   return body.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
     transform(chunk, controller) {
-      const text = before + carry + latin1(chunk);
+      const text = carry + latin1(chunk);
       let out = "";
-      let i = before.length;
+      let i = 0;
       for (;;) {
         const p = text.indexOf(FLIGHT_PUSH, i);
         if (p === -1) {
@@ -561,7 +926,8 @@ export function rewriteInlineFlightStream(body: ReadableStream<Uint8Array>, appI
         const open = p + FLIGHT_PUSH.length;
         if (text.length < open + 4) { out += text.slice(i, p); i = p; break; }
         const kind = /^\[([13]),"/.exec(text.slice(open, open + 4));
-        if (!kind || !scriptPush(text, p)) { out += text.slice(i, open); i = open; continue; }
+        scan.to(text, base, base + p);
+        if (!kind || !scan.pushAt(base + p)) { out += text.slice(i, open); i = open; continue; }
         // The string's closing quote: the first one no backslash escapes.
         let q = open + 4;
         while (q < text.length && text[q] !== '"') q += text[q] === "\\" ? 2 : 1;
@@ -575,8 +941,9 @@ export function rewriteInlineFlightStream(body: ReadableStream<Uint8Array>, appI
         out += text.slice(i, open) + push(Buffer.from(rows.take(bytes.toString("latin1")), "latin1"));
         i = q + 1;
       }
+      scan.to(text, base, base + i);
       carry = text.slice(i);
-      before = text.slice(Math.max(0, i - TAG_SCAN), i);
+      base += i;
       if (out) controller.enqueue(latin1Bytes(out));
     },
     flush(controller) {

@@ -222,6 +222,8 @@ describe("the app proxy", () => {
     expect(csp).toContain("img-src 'self'");
     expect(csp).toContain("sandbox allow-scripts allow-forms");
     expect(csp).not.toContain("allow-same-origin");
+    // No <base> on another site: the window's tokened paths would resolve there.
+    expect(csp).toContain("base-uri 'self'");
     expect(await html.text()).toBe("<h1>hi</h1>");
     const json = await routes.GET(req("/apps/site/data.json"), ctx("site", ["data.json"]));
     expect(json.headers.get("content-security-policy")).toContain("sandbox allow-scripts");
@@ -653,6 +655,173 @@ describe("the window's token (scripts/app-proxy-token.js)", () => {
     expect(await page.text()).toBe(`<img src="https://cdn.example/(/apps/notes/icon.svg"><img src="https://box.local/apps/notes/x.png"><img src="http://box.local${tokened}/y.png">`);
     expect((await routes.GET(req(`${tokened}/away`), ctx("notes"))).headers.get("location")).toBe("https://cdn.example/(/apps/notes/cb");
     expect((await routes.GET(req(`${tokened}/other-scheme`), ctx("notes"))).headers.get("location")).toBe("https://box.local/apps/notes/cb");
+  });
+
+  it("parses its headers and pages for where a URL starts: another site's URL keeps its bytes, the box's path right after one gets the token", async () => {
+    meta("notes");
+    const { token } = await tokenedWindow("notes");
+    const tokened = `/apps/notes/~s/${token}`;
+    // A: a `>`, B: a quote inside another site's URL; C: the box's path right after another site's URL.
+    const page = `<a href="https://cdn.example/>/apps/notes/y">y</a><img src='https://cdn.example/"/apps/notes/x.png'><img srcset="https://cdn.example/a.png 1x,/apps/notes/b.png 2x">`;
+    const sheet = ".a{background:url(https://cdn.example/a.png),url(/apps/notes/b.png)}";
+    handler = (r, res) => {
+      if (r.url === "/apps/notes/away") { res.writeHead(302, { location: "https://cdn.example/>/apps/notes/cb" }); res.end(); return; }
+      if (r.url === "/apps/notes/a.css") { res.writeHead(200, { "content-type": "text/css" }); res.end(sheet); return; }
+      res.writeHead(200, { "content-type": "text/html; charset=utf-8", link: "<https://cdn.example/a.css>,</apps/notes/b.css>; rel=preload" });
+      res.end(page);
+    };
+    const html = await routes.GET(req(`${tokened}/`, { headers: { accept: "text/html" } }), ctx("notes"));
+    expect(html.headers.get("link")).toBe(`<https://cdn.example/a.css>,<${tokened}/b.css>; rel=preload`);
+    expect(await html.text()).toBe(page.replace("/apps/notes/b.png", `${tokened}/b.png`));
+    expect(await (await routes.GET(req(`${tokened}/a.css`), ctx("notes"))).text()).toBe(sheet.replace("/apps/notes/b.png", `${tokened}/b.png`));
+    expect((await routes.GET(req(`${tokened}/away`), ctx("notes"))).headers.get("location")).toBe("https://cdn.example/>/apps/notes/cb");
+  });
+
+  it("rewrites a text answer labelled `identity`, never a download, and takes byte ranges and the strong validator off what it rewrites", async () => {
+    meta("notes");
+    const { token } = await tokenedWindow("notes");
+    const tokened = `/apps/notes/~s/${token}`;
+    const report = '<a href="/apps/notes/x">x</a>';
+    handler = (r, res) => {
+      if (r.url === "/apps/notes/a.css") {
+        res.writeHead(200, { "content-type": "text/css", "content-encoding": "identity", etag: '"v1"', "accept-ranges": "bytes" });
+        res.end(".a{background:url(/apps/notes/bg.png)}");
+        return;
+      }
+      if (r.url === "/apps/notes/logo.png") { res.writeHead(200, { "content-type": "image/png", etag: '"v2"', "accept-ranges": "bytes" }); res.end("png"); return; }
+      res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-disposition": 'attachment; filename="report.html"', "content-length": String(report.length) });
+      res.end(report);
+    };
+    const sheet = await routes.GET(req(`${tokened}/a.css`), ctx("notes"));
+    expect(await sheet.text()).toBe(`.a{background:url(${tokened}/bg.png)}`);
+    expect(sheet.headers.get("etag")).toBe('W/"v1"');
+    expect(sheet.headers.get("accept-ranges")).toBeNull();
+    // Not rewritten: as the app sent it.
+    const image = await routes.GET(req(`${tokened}/logo.png`), ctx("notes"));
+    expect(image.headers.get("etag")).toBe('"v2"');
+    expect(image.headers.get("accept-ranges")).toBe("bytes");
+    const saved = await routes.GET(req(`${tokened}/export`), ctx("notes"));
+    expect(await saved.text()).toBe(report);
+    expect(saved.headers.get("content-length")).toBe(String(report.length));
+  });
+
+  it("answers a byte range of a text it rewrites with the whole answer, rewritten; an image keeps its range", async () => {
+    meta("notes");
+    const { token } = await tokenedWindow("notes");
+    const tokened = `/apps/notes/~s/${token}`;
+    const full = { "/apps/notes/a.css": ".a{background:url(/apps/notes/bg.png)}", "/apps/notes/logo.png": "png-bytes" } as Record<string, string>;
+    handler = (r, res) => {
+      const type = r.url!.endsWith(".css") ? "text/css" : "image/png";
+      if (r.headers.range) { res.writeHead(206, { "content-type": type, "content-range": `bytes 0-3/${full[r.url!].length}` }); res.end(full[r.url!].slice(0, 4)); return; }
+      res.writeHead(200, { "content-type": type });
+      res.end(full[r.url!]);
+    };
+    const sheet = await routes.GET(req(`${tokened}/a.css`, { headers: { range: "bytes=0-3", "if-range": '"v1"' } }), ctx("notes"));
+    expect(sheet.status).toBe(200);
+    expect(sheet.headers.get("content-range")).toBeNull();
+    expect(await sheet.text()).toBe(`.a{background:url(${tokened}/bg.png)}`);
+    expect(seen.at(-1)?.headers.range).toBeUndefined();
+    expect(seen.at(-1)?.headers["if-range"]).toBeUndefined();
+    const image = await routes.GET(req(`${tokened}/logo.png`, { headers: { range: "bytes=0-3" } }), ctx("notes"));
+    expect(image.status).toBe(206);
+    expect(await image.text()).toBe("png-");
+    // Still a part without a Range: not passed on.
+    handler = (_r, res) => { res.writeHead(206, { "content-type": "text/css", "content-range": "bytes 0-3/9" }); res.end(".a{b"); };
+    expect((await routes.GET(req(`${tokened}/a.css`, { headers: { range: "bytes=0-3" } }), ctx("notes"))).status).toBe(502);
+  });
+
+  it("asks for the whole answer instead of several ranges too, and passes on no ranges still", async () => {
+    meta("notes");
+    const { token } = await tokenedWindow("notes");
+    const tokened = `/apps/notes/~s/${token}`;
+    const sheet = ".a{background:url(/apps/notes/bg.png)}";
+    const parts = `--B\r\nContent-Type: text/css\r\nContent-Range: bytes 0-3/${sheet.length}\r\n\r\n.a{b\r\n--B\r\nContent-Type: text/css\r\nContent-Range: bytes 18-36/${sheet.length}\r\n\r\n/apps/notes/bg.png)\r\n--B--\r\n`;
+    let servesWhole = true;
+    handler = (r, res) => {
+      if (r.headers.range || !servesWhole) { res.writeHead(206, { "content-type": "multipart/byteranges; boundary=B" }); res.end(parts); return; }
+      res.writeHead(200, { "content-type": "text/css" });
+      res.end(sheet);
+    };
+    const whole = await routes.GET(req(`${tokened}/a.css`, { headers: { range: "bytes=0-3,18-36" } }), ctx("notes"));
+    expect(whole.status).toBe(200);
+    expect(await whole.text()).toBe(`.a{background:url(${tokened}/bg.png)}`);
+    expect(seen.at(-1)?.headers.range).toBeUndefined();
+    servesWhole = false;
+    expect((await routes.GET(req(`${tokened}/a.css`, { headers: { range: "bytes=0-3,18-36" } }), ctx("notes"))).status).toBe(502);
+  });
+
+  it("passes several ranges of a file it never rewrites on as they came, asked for once", async () => {
+    meta("notes");
+    const { token } = await tokenedWindow("notes");
+    const tokened = `/apps/notes/~s/${token}`;
+    const parts = "--B\r\nContent-Type: image/png\r\nContent-Range: bytes 0-3/9\r\n\r\npng-\r\n--B\r\nContent-Type: image/png\r\nContent-Range: bytes 6-8/9\r\n\r\ntes\r\n--B--\r\n";
+    handler = (r, res) => {
+      if (r.headers.range) { res.writeHead(206, { "content-type": "multipart/byteranges; boundary=B" }); res.end(parts); return; }
+      res.writeHead(200, { "content-type": "image/png" });
+      res.end("png-bytes");
+    };
+    const asked = seen.length;
+    const image = await routes.GET(req(`${tokened}/logo.png`, { headers: { range: "bytes=0-3,6-8" } }), ctx("notes"));
+    expect(image.status).toBe(206);
+    expect(image.headers.get("content-type")).toBe("multipart/byteranges; boundary=B");
+    expect(await image.text()).toBe(parts);
+    expect(seen.length).toBe(asked + 1);
+    expect(seen.at(-1)?.headers.range).toBe("bytes=0-3,6-8");
+    // Parts that arrive in many small pieces, the first part's headers cut anywhere, come through whole too.
+    handler = (r, res) => {
+      res.writeHead(206, { "content-type": "multipart/byteranges; boundary=B" });
+      const send = (i: number) => { if (i >= parts.length) { res.end(); return; } res.write(parts.slice(i, i + 7)); setTimeout(() => send(i + 7), 1); };
+      send(0);
+    };
+    const pieces = await routes.GET(req(`${tokened}/logo.png`, { headers: { range: "bytes=0-3,6-8" } }), ctx("notes"));
+    expect(pieces.status).toBe(206);
+    expect(await pieces.text()).toBe(parts);
+    expect(seen.length).toBe(asked + 2);
+  });
+
+  it("rewrites an XHTML page's inline RSC rows read as XML: a `<title/>` before them is closed", async () => {
+    meta("notes");
+    const { token } = await tokenedWindow("notes");
+    const tokened = `/apps/notes/~s/${token}`;
+    const page = (t: string) => `<html xmlns="http://www.w3.org/1999/xhtml"><head><title/></head><body><img src="${t}/c.png"/><script>self.__next_f.push([1,"0:[\\"${t}/a.js\\"]\\n"])</script></body></html>`;
+    handler = (_r, res) => { res.writeHead(200, { "content-type": "application/xhtml+xml" }); res.end(page("/apps/notes")); };
+    expect(await (await routes.GET(req(`${tokened}/`), ctx("notes"))).text()).toBe(page(tokened));
+  });
+
+  // Bytes this hop cannot decode are never rewritten, and a body is never sent twice: either keeps its range, asked for once.
+  for (const [what, method, encoding] of [["in bytes this hop cannot decode", "GET", "x-custom"], ["to a request with a body", "POST", ""]]) {
+    it(`passes a range of a text it rewrites on as it came, asked for once, ${what}`, async () => {
+      meta("notes");
+      const { token } = await tokenedWindow("notes");
+      const tokened = `/apps/notes/~s/${token}`;
+      handler = (_r, res) => { res.writeHead(206, { "content-type": "text/css", "content-range": "bytes 0-3/9", ...(encoding ? { "content-encoding": encoding } : {}) }); res.end(".a{b"); };
+      const asked = seen.length;
+      const route = method === "GET" ? routes.GET : routes.POST;
+      const res = await route(req(`${tokened}/a.css`, { method, ...(method === "POST" ? { body: "x" } : {}), headers: { range: "bytes=0-3" } }), ctx("notes"));
+      expect(res.status).toBe(206);
+      expect(await res.text()).toBe(".a{b");
+      expect(seen.length).toBe(asked + 1);
+    });
+  }
+
+  it("resolves a `../<id>/…` from the app's root folder against the app's base, so it stays under the token", async () => {
+    meta("notes");
+    const { token } = await tokenedWindow("notes");
+    const tokened = `/apps/notes/~s/${token}`;
+    const page = '<a href="../notes/api/items">items</a>';
+    handler = (_r, res) => { res.writeHead(200, { "content-type": "text/html" }); res.end(page); };
+    expect(await (await routes.GET(req(`${tokened}/`), ctx("notes"))).text()).toBe(`<a href="${tokened}/api/items">items</a>`);
+    // A folder down, the browser's own resolution stays under the token.
+    expect(await (await routes.GET(req(`${tokened}/books/2`), ctx("notes"))).text()).toBe(page);
+  });
+
+  it("leaves a `../<id>/…` in a root-level script alone: it resolves against the page that loads the script, not the script's folder", async () => {
+    meta("notes");
+    const { token } = await tokenedWindow("notes");
+    const tokened = `/apps/notes/~s/${token}`;
+    const script = 'fetch("../notes/api/items")';
+    handler = (_r, res) => { res.writeHead(200, { "content-type": "text/javascript" }); res.end(script); };
+    expect(await (await routes.GET(req(`${tokened}/app.js`), ctx("notes"))).text()).toBe(script);
   });
 
   it("sends a window to a tokened address only for an id the token rule accepts, so a bad one cannot loop", async () => {
