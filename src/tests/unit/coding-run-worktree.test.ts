@@ -221,6 +221,36 @@ describe("a run's worktree", () => {
     expect(fs.readlinkSync(path.join(tree, "app", "gone"))).toBe("missing/../../../shared");
   });
 
+  it("keeps a link through a missing folder unresolved in the copy: `hop/../valid` is not folded into `valid`", async () => {
+    const nm = path.join(dir, "node_modules");
+    fs.mkdirSync(path.join(nm, "app"), { recursive: true });
+    fs.writeFileSync(path.join(nm, "app", "valid"), "module.exports = 1;\n");
+    // `hop` leads to a folder that is not there: the kernel cannot walk through it, whatever follows.
+    fs.symlinkSync(path.join(dir, "no-such-folder"), path.join(nm, "app", "hop"));
+    fs.symlinkSync("hop/../valid", path.join(nm, "app", "broken"));
+    expect(fs.existsSync(path.join(nm, "app", "broken"))).toBe(false);
+    const made = await addRunWorktree({ projectDir: dir, runId: "run-hopgone", protectedRoot: PROTECTED });
+    if (!made.ok) throw new Error(made.detail);
+    const broken = path.join(made.path, "node_modules", "app", "broken");
+    expect(fs.readlinkSync(broken)).toBe(`${path.join(fs.realpathSync(dir), "node_modules", "app", "hop")}/../valid`);
+    expect(fs.existsSync(broken)).toBe(false);
+  });
+
+  it("keeps `..` after a missing folder as written once the walk has left the tree: the copy dangles like the source", async () => {
+    const nm = path.join(dir, "node_modules");
+    fs.mkdirSync(path.join(nm, "app", "sub"), { recursive: true });
+    // `outside/valid` is there, `outside/missing` is not: the kernel stops at `missing`.
+    fs.mkdirSync(path.join(dir, "outside"));
+    fs.writeFileSync(path.join(dir, "outside", "valid"), "module.exports = 1;\n");
+    fs.symlinkSync("../../../outside/missing/../valid", path.join(nm, "app", "sub", "x"));
+    expect(fs.existsSync(path.join(nm, "app", "sub", "x"))).toBe(false);
+    const made = await addRunWorktree({ projectDir: dir, runId: "run-outgone", protectedRoot: PROTECTED });
+    if (!made.ok) throw new Error(made.detail);
+    const x = path.join(made.path, "node_modules", "app", "sub", "x");
+    expect(fs.readlinkSync(x)).toBe(`${path.join(fs.realpathSync(dir), "outside", "missing")}/../valid`);
+    expect(fs.existsSync(x)).toBe(false);
+  });
+
   it("builds the tree beside the worktree's node_modules and renames it into place: never a half tree at the target", async () => {
     fs.mkdirSync(path.join(dir, "node_modules", "left-pad"), { recursive: true });
     fs.writeFileSync(path.join(dir, "node_modules", "left-pad", "index.js"), "module.exports = 1;\n");

@@ -325,11 +325,12 @@ export async function hardlinkSharedNodeModules(projectDir: string, worktreePath
       const next = parts[i] === ".." ? path.dirname(at) : path.join(at, parts[i]);
       const stat = parts[i] === ".." || i === parts.length - 1 ? null : await fs.promises.lstat(next).catch(() => undefined);
       // A way the kernel cannot walk (a missing folder on it) stays as written: dangling in the copy too.
-      if (stat === undefined) return left ? path.resolve(next, ...parts.slice(i + 1)) : written;
+      // Written absolute from there, the `..` after it kept: path.resolve would fold it away and the copy could resolve.
+      if (stat === undefined) return left ? [next, ...parts.slice(i + 1)].join(path.sep) : written;
       if (stat?.isSymbolicLink()) {
         if (path.isAbsolute(await linkTarget(next, hops + 1))) left = true;
         const real = await fs.promises.realpath(next).catch(() => null);
-        if (real === null) return left ? path.resolve(next, ...parts.slice(i + 1)) : written;
+        if (real === null) return left ? [next, ...parts.slice(i + 1)].join(path.sep) : written;
         at = real;
       } else at = next;
       if (!inTree(at) && at !== projectFolder) left = true;
