@@ -476,7 +476,7 @@ mem_say_once() {
   local key="$invocation $1" last=""
   read -r last 2>/dev/null < "$MEM_SAID_FILE" || true
   [ "$last" = "$key" ] && return 0
-  printf '%s\n' "$key" > "$MEM_SAID_FILE" 2>/dev/null || true
+  printf '%s\n' "$key" 2>/dev/null > "$MEM_SAID_FILE" || true
   log "$2"
 }
 
@@ -485,9 +485,11 @@ mem_say_once() {
 # gateway, which would itself be activity. It FAILS CLOSED: a signal that
 # cannot be read is "busy", so a store whose shape changes can only stop
 # recycles, never cause one. The signals:
-#   * chat and agent turns: the newest transcript event in each agent's
-#     database (OpenClaw 2026.12: agents/<id>/agent/openclaw-agent.sqlite),
-#     and a message still queued for its turn. Webchat, Telegram, the API, a
+#   * chat and agent turns: the newest transcript write in each agent's
+#     database (OpenClaw 2026.12: agents/<id>/agent/openclaw-agent.sqlite,
+#     session_windows.transcript_updated_at — one row per session window, not
+#     a scan of the transcript itself), and a message still queued for its
+#     turn (session_pending_inputs in state 'queued'). Webchat, Telegram, the API, a
 #     cron job's own turn and a heartbeat that did something all write there;
 #     a heartbeat that only answered HEARTBEAT_OK is pruned and leaves no trace,
 #     which is right: nobody waits on it, and with the default 30-minute
@@ -515,6 +517,8 @@ def busy(why):
 
 try:
     st = os.stat(state)
+    if st.st_uid == 0:
+        raise PermissionError
     if os.geteuid() == 0:
         os.setgroups([])
         os.setgid(st.st_gid)
@@ -524,6 +528,14 @@ except Exception:
 
 now = time.time() * 1000
 newest = 0
+
+def ms(value, what):
+    # A time that is there but is not a number is a store this cannot read.
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        busy(what + " could not be read")
+    return value
 
 def ro(path):
     return sqlite3.connect("file:%s?mode=ro" % urllib.parse.quote(path), uri=True, timeout=5)
@@ -537,11 +549,10 @@ try:
         try:
             if c.execute("SELECT COUNT(*) FROM session_pending_inputs WHERE state = 'queued'").fetchone()[0]:
                 busy("a chat message is queued for its turn")
-            last = c.execute("SELECT MAX(created_at) FROM transcript_events").fetchone()[0]
+            last = c.execute("SELECT MAX(transcript_updated_at) FROM session_windows").fetchone()[0]
         finally:
             c.close()
-        if isinstance(last, (int, float)):
-            newest = max(newest, last)
+        newest = max(newest, ms(last, "an OpenClaw agent database") or 0)
 except Exception:
     busy("an OpenClaw agent database could not be read")
 
@@ -557,10 +568,10 @@ try:
 except Exception:
     busy("the OpenClaw cron store could not be read")
 for j in jobs:
-    if isinstance(j.get("runningAtMs"), (int, float)):
+    if ms(j.get("runningAtMs"), "the OpenClaw cron store") is not None:
         busy("a cron job or heartbeat is running")
-    due = j.get("nextRunAtMs")
-    if isinstance(due, (int, float)) and due <= now + lookahead * 1000:
+    due = ms(j.get("nextRunAtMs"), "the OpenClaw cron store")
+    if due is not None and due <= now + lookahead * 1000:
         busy("a cron job or heartbeat is due in %d min" % max(0, (due - now) // 60000))
 
 try:
@@ -574,18 +585,20 @@ if not isinstance(runs, list):
     busy("the Coding Agent run list could not be read")
 for r in runs:
     if not isinstance(r, dict):
-        continue
+        busy("the Coding Agent run list could not be read")
     if r.get("status") in ("running", "queued"):
         busy("a Coding Agent run is active")
     for key in ("lastActivityAt", "completedAt"):
-        if isinstance(r.get(key), (int, float)):
-            newest = max(newest, r[key])
+        newest = max(newest, ms(r.get(key), "the Coding Agent run list") or 0)
 
 def children(p):
     out = []
     for t in os.listdir("%s/%s/task" % (proc, p)):
-        with open("%s/%s/task/%s/children" % (proc, p, t)) as fh:
-            out += fh.read().split()
+        try:
+            with open("%s/%s/task/%s/children" % (proc, p, t)) as fh:
+                out += fh.read().split()
+        except FileNotFoundError:
+            pass  # that thread ended meanwhile; the process's others still count
     return out
 
 try:
@@ -595,21 +608,23 @@ except Exception:
 seen = set()
 while todo:
     p = todo.pop()
-    if p in seen or len(seen) > 5000:
+    if p in seen:
         continue
+    if len(seen) >= 5000:
+        busy("the gateway's processes could not be listed")
     seen.add(p)
     try:
         with open("%s/%s/comm" % (proc, p)) as fh:
             names = [fh.read().strip()]
         with open("%s/%s/cmdline" % (proc, p), "rb") as fh:
             names += [os.path.basename(a.decode("utf-8", "replace")) for a in fh.read().split(b"\0")[:2]]
+        if any(n.startswith(("claude", "codex")) for n in names):
+            busy("a claude or codex process runs under the gateway")
         todo += children(p)
     except OSError as e:
         if e.errno in (errno.ENOENT, errno.ESRCH):
             continue  # ended meanwhile
         busy("the gateway's processes could not be listed")
-    if any(n.startswith(("claude", "codex")) for n in names):
-        busy("a claude or codex process runs under the gateway")
 
 if newest > now + 300000:
     busy("the last activity is dated in the future")
@@ -663,7 +678,7 @@ memory_recycle() {
 
   # Recorded BEFORE the request, as the hang restarts are; withdrawn if no
   # restart happened (the one before it is past the window, so nothing is lost).
-  if ! { printf '%s\n' "$NOW" > "$MEM_RECYCLED_FILE.new" 2>/dev/null \
+  if ! { printf '%s\n' "$NOW" 2>/dev/null > "$MEM_RECYCLED_FILE.new" \
          && mv -f "$MEM_RECYCLED_FILE.new" "$MEM_RECYCLED_FILE" 2>/dev/null; }; then
     rm -f "$MEM_RECYCLED_FILE.new" 2>/dev/null || true
     mem_say_once unrecorded "NOT recycling $UNIT for memory ($readings): the recycle could not be recorded in $MEM_RECYCLED_FILE, so its cap could not hold"
@@ -673,6 +688,10 @@ memory_recycle() {
   if [ "$restart_seen" -eq 1 ]; then
     rm -f "$MEM_SAID_FILE" 2>/dev/null
     log "RECYCLING $UNIT to free memory: $readings, box $idle_said — asked systemd for a restart (the next memory recycle no sooner than ${MEM_RECYCLE_WINDOW}s)"
+  elif [ "$restart_rc" -eq 0 ] && [ "$after_rc" -ne 0 ]; then
+    # Accepted, then systemctl could not say what became of it: it may well
+    # have restarted, so it stays on the cap.
+    log "Asked systemd to recycle $UNIT for memory ($readings) but could not confirm it: systemctl did not answer afterwards — counted against the cap all the same"
   else
     rm -f "$MEM_RECYCLED_FILE" 2>/dev/null
     log "Wanted to recycle $UNIT for memory ($readings) but no restart happened — systemd refused it, or the unit stopped meanwhile; not counted"

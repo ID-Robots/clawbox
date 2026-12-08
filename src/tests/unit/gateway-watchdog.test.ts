@@ -589,7 +589,8 @@ describe("gateway memory recycle — when the box is idle and the gateway holds 
     fs.rmSync(file, { force: true });
     const r = spawnSync(
       "python3",
-      ["-c", "import sqlite3, sys\nc = sqlite3.connect(sys.argv[1])\nc.executescript(sys.argv[2])\nc.commit()", file, sql],
+      // WAL, as the gateway keeps its stores.
+      ["-c", "import sqlite3, sys\nc = sqlite3.connect(sys.argv[1])\nc.execute('PRAGMA journal_mode=WAL')\nc.executescript(sys.argv[2])\nc.commit()", file, sql],
       { encoding: "utf-8" },
     );
     expect(r.status, r.stderr).toBe(0);
@@ -617,26 +618,29 @@ describe("gateway memory recycle — when the box is idle and the gateway holds 
     fs.writeFileSync(kids, `${fs.readFileSync(kids, "utf-8").trim()} ${pid}`.trim() + " ");
   }
 
-  /** The last transcript event, minutes ago, and how many messages are queued. */
-  function setTurns(lastMinAgo: number | null, queued = 0): void {
+  /** The last transcript write, minutes ago, and how many messages are queued. */
+  function setTurns(lastMinAgo: number | null | string, queued = 0): void {
+    const at = typeof lastMinAgo === "number" ? Date.now() - lastMinAgo * MIN : lastMinAgo === null ? "NULL" : `'${lastMinAgo}'`;
     const rows = [
-      lastMinAgo === null ? "" : `INSERT INTO transcript_events VALUES ('s1', 1, ${Date.now() - lastMinAgo * MIN});`,
+      // A cron job's parent window that never wrote a transcript, and the one that did.
+      "INSERT INTO session_windows VALUES ('cron-parent', NULL);",
+      `INSERT INTO session_windows VALUES ('s1', ${at});`,
       // A finished input stays behind with a terminal state: it is not a queued one.
       "INSERT INTO session_pending_inputs VALUES (1, 'interrupted');",
       ...Array.from({ length: queued }, (_, i) => `INSERT INTO session_pending_inputs VALUES (${i + 2}, 'queued');`),
     ];
     sqlite(
       path.join(state, "agents", "main", "agent", "openclaw-agent.sqlite"),
-      `CREATE TABLE transcript_events (session_id TEXT, seq INTEGER, created_at INTEGER);
+      `CREATE TABLE session_windows (session_id TEXT, transcript_updated_at INTEGER);
        CREATE TABLE session_pending_inputs (seq INTEGER, state TEXT);
        ${rows.join("\n")}`,
     );
   }
 
   /** The cron store: each job's state, `due`/`ran` in minutes from now. */
-  function setCron(jobs: { dueInMin?: number; running?: boolean; enabled?: boolean }[]): void {
+  function setCron(jobs: { dueInMin?: number; running?: boolean; enabled?: boolean; extra?: Record<string, unknown> }[]): void {
     const values = jobs.map((j, i) => {
-      const s: Record<string, number> = { lastRunAtMs: Date.now() - 20 * MIN, lastDurationMs: 6_737 };
+      const s: Record<string, unknown> = { lastRunAtMs: Date.now() - 20 * MIN, lastDurationMs: 6_737, ...j.extra };
       if (j.dueInMin !== undefined) s.nextRunAtMs = Date.now() + j.dueInMin * MIN;
       if (j.running) s.runningAtMs = Date.now() - MIN;
       return `('job-${i}', ${j.enabled === false ? 0 : 1}, '${JSON.stringify(s)}')`;
@@ -648,8 +652,14 @@ describe("gateway memory recycle — when the box is idle and the gateway holds 
     );
   }
 
-  function setRuns(runs: Record<string, unknown>[] | string): void {
+  function setRuns(runs: unknown[] | string): void {
     fs.writeFileSync(path.join(root, "data", "coding-agent-runs.json"), typeof runs === "string" ? runs : JSON.stringify(runs));
+  }
+
+  /** One run that must write nothing to stderr — the unit's stderr is the journal too. */
+  function quietAt(now: number, env: Record<string, string> = {}): void {
+    const r = runAt(now, env);
+    expect(r.stderr).toBe("");
   }
 
   function memoryRecycles(): string[] {
@@ -673,7 +683,7 @@ describe("gateway memory recycle — when the box is idle and the gateway holds 
   });
 
   it("recycles once when every condition holds, and says why with the numbers", () => {
-    runAt(MT);
+    quietAt(MT);
     expect(restarts()).toHaveLength(1);
     expect(restarts()[0]).toMatch(/--no-block --job-mode=fail try-restart clawbox-gateway\.service/);
     const said = journal().split("\n").filter(Boolean);
@@ -688,7 +698,9 @@ describe("gateway memory recycle — when the box is idle and the gateway holds 
 
   it("writes nothing and restarts nothing on a box with memory to spare", () => {
     setMemory({ availMb: 3000 });
-    for (let t = MT; t < MT + 600; t += 60) runAt(t);
+    for (let t = MT; t < MT + 600; t += 60) quietAt(t);
+    // Judged (probed) every run, and quiet.
+    expect(curlCalls()).toBe(10);
     expect(restarts()).toEqual([]);
     expect(journal()).toBe("");
   });
@@ -700,7 +712,8 @@ describe("gateway memory recycle — when the box is idle and the gateway holds 
     ["MemAvailable unreadable", () => fs.rmSync(path.join(proc, "meminfo"))],
   ])("is silent with %s", (_, setup) => {
     setup();
-    for (let t = MT; t < MT + 300; t += 60) runAt(t);
+    for (let t = MT; t < MT + 300; t += 60) quietAt(t);
+    expect(curlCalls()).toBe(5);
     expect(restarts()).toEqual([]);
     expect(journal()).toBe("");
   });
@@ -716,9 +729,17 @@ describe("gateway memory recycle — when the box is idle and the gateway holds 
     ["a Coding Agent run that finished 10 minutes ago", () => setRuns([{ id: "r4", status: "completed", startedAt: Date.now() - 60 * MIN, completedAt: Date.now() - 10 * MIN, lastActivityAt: Date.now() - 10 * MIN }]), /the last activity was 10 min ago/],
     ["a claude process under the gateway", () => setChild(5000, "MainThread", ["/usr/bin/node", "/home/clawbox/.npm-global/bin/claude", "-p"]), /a claude or codex process runs under the gateway/],
     ["a codex process under the gateway", () => setChild(5001, "codex", ["codex", "exec"]), /a claude or codex process runs under the gateway/],
+    [
+      "a claude process whose threads are going",
+      () => {
+        setChild(5002, "claude", ["claude"]);
+        fs.rmSync(path.join(proc, "5002", "task"), { recursive: true });
+      },
+      /a claude or codex process runs under the gateway/,
+    ],
   ])("waits while the box is busy: %s", (_, setup, reason) => {
     setup();
-    for (let t = MT; t < MT + 300; t += 60) runAt(t);
+    for (let t = MT; t < MT + 300; t += 60) quietAt(t);
     expect(restarts()).toEqual([]);
     // Said once, not once a minute.
     const said = journal().split("\n").filter(Boolean);
@@ -736,50 +757,54 @@ describe("gateway memory recycle — when the box is idle and the gateway holds 
     ["a Coding Agent run list that is not a list", () => setRuns('{"runs": []}'), /the Coding Agent run list could not be read/],
     ["the gateway's processes unreadable", () => fs.rmSync(path.join(proc, "4242", "task"), { recursive: true }), /the gateway's processes could not be listed/],
     ["no OpenClaw state directory", () => fs.rmSync(state, { recursive: true }), /the OpenClaw state directory could not be read/],
+    ["a transcript time that is not a number", () => setTurns("yesterday"), /an OpenClaw agent database could not be read/],
+    ["a cron time that is not a number", () => setCron([{ dueInMin: 25, extra: { runningAtMs: "now" } }]), /the OpenClaw cron store could not be read/],
+    ["a Coding Agent run time that is not a number", () => setRuns([{ id: "r5", status: "completed", startedAt: 1, lastActivityAt: "late" }]), /the Coding Agent run list could not be read/],
+    ["a Coding Agent run that is not a record", () => setRuns(["r6"]), /the Coding Agent run list could not be read/],
   ])("fails closed — a signal it cannot read is busy: %s", (_, setup, reason) => {
     setup();
-    for (let t = MT; t < MT + 300; t += 60) runAt(t);
+    for (let t = MT; t < MT + 300; t += 60) quietAt(t);
     expect(restarts()).toEqual([]);
     expect(journal()).toMatch(reason);
   });
 
   it("a box with no Coding Agent run list at all has no runs (a box that never ran one)", () => {
     fs.rmSync(path.join(root, "data", "coding-agent-runs.json"));
-    runAt(MT);
+    quietAt(MT);
     expect(memoryRecycles()).toHaveLength(1);
   });
 
   it("recycles once the box goes idle after waiting, and says so", () => {
     setCron([{ dueInMin: 5 }]);
-    for (let t = MT; t < MT + 300; t += 60) runAt(t);
+    for (let t = MT; t < MT + 300; t += 60) quietAt(t);
     expect(restarts()).toEqual([]);
     setCron([{ dueInMin: 28 }]);
-    runAt(MT + 300);
+    quietAt(MT + 300);
     expect(restarts()).toHaveLength(1);
     expect(memoryRecycles()).toHaveLength(1);
   });
 
   it("recycles at most once per twelve hours, says the refusal once, and again once the window has passed", () => {
-    runAt(MT);
+    quietAt(MT);
     expect(restarts()).toHaveLength(1);
     // The new gateway, still short of memory past its own uptime floor.
     setUnit({ invocation: "inv-b", enteredAt: MT });
     const env = { CLAWBOX_WATCHDOG_MEM_MIN_UPTIME: "60" };
-    for (let t = MT + 300; t < MT + 900; t += 60) runAt(t, env);
+    for (let t = MT + 300; t < MT + 900; t += 60) quietAt(t, env);
     expect(restarts()).toHaveLength(1);
     const refusals = journal().split("\n").filter((l) => l.startsWith("NOT recycling"));
     expect(refusals).toHaveLength(1);
     expect(refusals[0]).toMatch(/already recycled for memory 300s ago, and at most once per 43200s/);
     // A run before the twelve hours is still refused; the first one after is not.
-    runAt(MT + 43_200 - 60, env);
+    quietAt(MT + 43_200 - 60, env);
     expect(restarts()).toHaveLength(1);
-    runAt(MT + 43_200, env);
+    quietAt(MT + 43_200, env);
     expect(restarts()).toHaveLength(2);
     expect(memoryRecycles()).toHaveLength(2);
   });
 
   it("its cap is its own: a hung gateway right after a memory recycle is still restarted", () => {
-    runAt(MT);
+    quietAt(MT);
     expect(restarts()).toHaveLength(1);
     setUnit({ invocation: "inv-b", enteredAt: MT });
     setCurl(28);
@@ -808,24 +833,37 @@ describe("gateway memory recycle — when the box is idle and the gateway holds 
       CLAWBOX_WATCHDOG_IDLE_FOR: "120",
       CLAWBOX_WATCHDOG_CRON_LOOKAHEAD: "60",
     };
-    runAt(MT, env);
+    quietAt(MT, env);
     expect(memoryRecycles()).toHaveLength(1);
     expect(memoryRecycles()[0]).toMatch(/MemAvailable 5000 MB \(under 99999\), gateway PID 4242 holds 900 MB .*at least 500\), up 400s, box idle for 3 min/);
     // And a window shorter than the default lets the next one through sooner.
     setUnit({ invocation: "inv-b", enteredAt: MT });
-    runAt(MT + 600, { ...env, CLAWBOX_WATCHDOG_MEM_RECYCLE_WINDOW: "500" });
+    quietAt(MT + 600, { ...env, CLAWBOX_WATCHDOG_MEM_RECYCLE_WINDOW: "500" });
     expect(memoryRecycles()).toHaveLength(2);
   });
 
   it("withdraws the recycle from its cap when systemd refuses it", () => {
     fs.writeFileSync(path.join(box, "try-restart-rc"), "1\n");
-    runAt(MT);
+    quietAt(MT);
     expect(memoryRecycles()).toEqual([]);
     expect(journal()).toMatch(/Wanted to recycle clawbox-gateway\.service for memory .* but no restart happened/);
     expect(fs.existsSync(path.join(runDir, "gateway-watchdog.memory-recycled"))).toBe(false);
     fs.writeFileSync(path.join(box, "try-restart-rc"), "0\n");
-    runAt(MT + 60);
+    quietAt(MT + 60);
     expect(memoryRecycles()).toHaveLength(1);
+  });
+
+  it("keeps a recycle on its cap when systemd accepted it but could not say what became of it", () => {
+    fs.writeFileSync(path.join(box, "restart-noop"), "");
+    fs.writeFileSync(path.join(box, "show-fails-once"), "");
+    quietAt(MT);
+    expect(memoryRecycles()).toEqual([]);
+    expect(journal()).toMatch(/could not confirm it: systemctl did not answer afterwards — counted against the cap/);
+    expect(fs.existsSync(path.join(runDir, "gateway-watchdog.memory-recycled"))).toBe(true);
+    fs.rmSync(path.join(box, "restart-noop"));
+    quietAt(MT + 60);
+    expect(restarts()).toHaveLength(1);
+    expect(journal()).toMatch(/NOT recycling clawbox-gateway\.service for memory .*already recycled for memory 60s ago/);
   });
 
   it.each([
