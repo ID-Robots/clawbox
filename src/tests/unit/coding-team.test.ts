@@ -3836,6 +3836,42 @@ describe("teams at once and teams per project", () => {
     expect((await finished(first.id)).status).toBe("done");
   });
 
+  it("with several per project, a team stopped while its copy's node_modules is laid in removes that copy and never names it", async () => {
+    runner.getTeamsAtOnce.mockResolvedValue(2);
+    runner.getTeamsPerProject.mockResolvedValue("multi");
+    fs.mkdirSync(path.join(proj("site"), ".git"), { recursive: true });
+    fs.mkdirSync(path.join(proj("site"), "node_modules", "left-pad"), { recursive: true });
+    plumbing.ensureTeamBranch.mockImplementation(async (_dir: string, teamId: string, _recorded: unknown, copy?: string) => {
+      if (copy) fs.mkdirSync(copy, { recursive: true });
+      return { ok: true, branch: `clawbox/${teamId}`, base: "master" };
+    });
+    const gate = holdPlanners();
+    outcomes = [ANY, ANY];
+    const first = await team.startTeam({ goal: "Build it", directory: "site", source: "owner" });
+    // The owner's stop lands while the copy's node_modules is being read.
+    const sourceTree = path.join(proj("site"), "node_modules");
+    const readdir = fs.promises.readdir;
+    let stopId = "";
+    const spy = vi.spyOn(fs.promises, "readdir").mockImplementation(((dir: fs.PathLike, opts?: unknown) => {
+      if (stopId && String(dir) === sourceTree) { team.stopTeam(stopId); stopId = ""; }
+      return (readdir as (d: fs.PathLike, o?: unknown) => Promise<unknown>)(dir, opts);
+    }) as typeof fs.promises.readdir);
+    try {
+      const second = await team.startTeam({ goal: "Build it again", directory: "site", source: "owner" });
+      stopId = second.id;
+      expect(second.copyOf).toBe(proj("site"));
+      const copy = path.join(proj("site"), ".clawbox", "worktrees", second.id);
+      await vi.waitFor(() => expect(plumbing.removeWorktree).toHaveBeenCalledWith(proj("site"), copy, { dropBranch: `clawbox/${second.id}` }));
+      expect(starts.filter((s) => (s.team as { id?: string } | null)?.id === second.id)).toEqual([]);
+      expect(team.getTeam(second.id)).toMatchObject({ status: "stopped", directory: proj("site") });
+    } finally {
+      spy.mockRestore();
+    }
+    await plannersHeld(gate, 1);
+    gate.release();
+    expect((await finished(first.id)).status).toBe("done");
+  });
+
   it("lowered while a queue pass waits, holds for that pass: the queued team stays queued", async () => {
     const gate = holdPlanners();
     outcomes = [ANY, ANY, ANY, ANY];

@@ -1644,6 +1644,11 @@ async function runTeam(team: LiveTeam, source: CodingRunSource, resume: TeamResu
     // replaces files there and never rewrites the project's own node_modules;
     // the link only where that tree cannot be made.
     await shareNodeModules(board.copyOf, copy);
+    if (team.stopRequested) {
+      // Stopped while its dependencies were laid in: still unnamed, so it goes as above.
+      await removeWorktree(board.copyOf, copy, { dropBranch: made.branch });
+      return;
+    }
     board.directory = copy;
     board.base = made.base;
     bus.send(SYSTEM, { type: "note", text: `Another team works in ${board.copyOf}, so this team works in a copy of its own on branch ${made.branch}: ${copy}.` });

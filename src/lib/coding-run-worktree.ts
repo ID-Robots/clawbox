@@ -300,27 +300,51 @@ export async function hardlinkSharedNodeModules(projectDir: string, worktreePath
     if ((err as NodeJS.ErrnoException).code !== "ENOENT") return false;
   }
   let entries = 0;
+  // A relative link that leaves the tree (`local -> ../../shared`) would point
+  // somewhere else from the copy: it keeps the place it named, written absolute.
+  const linkTarget = async (a: string): Promise<string> => {
+    const written = await fs.promises.readlink(a);
+    if (path.isAbsolute(written)) return written;
+    const resolved = path.resolve(path.dirname(a), written);
+    const inside = path.relative(source, resolved);
+    if (inside === ".." || inside.startsWith(`..${path.sep}`) || path.isAbsolute(inside)) return resolved;
+    // Back inside, but by a way above the project's own folder: from the copy that way leads elsewhere.
+    const depth = path.relative(source, path.dirname(a)).split(path.sep).filter(Boolean).length;
+    const climbs = path.normalize(written).split(path.sep).findIndex((part) => part !== "..");
+    return (climbs === -1 ? path.normalize(written).split(path.sep).length : climbs) > depth + 1 ? resolved : written;
+  };
   const copy = async (from: string, to: string): Promise<void> => {
     await fs.promises.mkdir(to);
     const listed = await fs.promises.readdir(from, { withFileTypes: true });
     entries += listed.length;
     if (entries > MAX_HARDLINKED_ENTRIES) throw new Error("too many entries");
     const folders: string[] = [];
-    await Promise.all(listed.map(async (entry) => {
+    // Every entry settled before a failure is passed on: the clean-up must not race one still being made.
+    const made = await Promise.allSettled(listed.map(async (entry) => {
       const a = path.join(from, entry.name);
       const b = path.join(to, entry.name);
       if (entry.isDirectory()) folders.push(entry.name);
-      else if (entry.isSymbolicLink()) await fs.promises.symlink(await fs.promises.readlink(a), b);
+      else if (entry.isSymbolicLink()) await fs.promises.symlink(await linkTarget(a), b);
       else if (entry.isFile()) await (from === source ? fs.promises.copyFile(a, b) : fs.promises.link(a, b));
     }));
+    const failed = made.find((r): r is PromiseRejectedResult => r.status === "rejected");
+    if (failed) throw failed.reason;
     // One folder at a time: a wide tree opened all at once runs out of descriptors.
     for (const name of folders) await copy(path.join(from, name), path.join(to, name));
   };
+  // Made in a folder of its own beside the target and renamed into place
+  // whole: a crash midway leaves no half `node_modules` for a resume to take
+  // as made. The tree inside is still named node_modules, so git and the
+  // harvest leave a leftover of it alone.
+  let staging: string | null = null;
   try {
-    await copy(source, target);
+    staging = await fs.promises.mkdtemp(path.join(path.dirname(target), ".node_modules-"));
+    await copy(source, path.join(staging, "node_modules"));
+    await fs.promises.rename(path.join(staging, "node_modules"), target);
+    await fs.promises.rmdir(staging).catch(() => undefined);
     return true;
   } catch {
-    await fs.promises.rm(target, { recursive: true, force: true }).catch(() => undefined);
+    if (staging) await fs.promises.rm(staging, { recursive: true, force: true }).catch(() => undefined);
     return false;
   }
 }
