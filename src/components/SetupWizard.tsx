@@ -405,6 +405,18 @@ function SetupCompletionOverlay({
               {hermes ? t("wizard.completionHermesWait") : t("telegram.pleaseWait")}
             </p>
           )}
+          {completed && (
+            <a
+              href="https://github.com/ID-Robots/clawbox"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="flex items-center justify-center gap-2 h-9 px-3 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-secondary)] text-xs font-semibold hover:text-[var(--text-primary)] transition-colors mt-2 setup-finish-fade-in"
+              style={{ animationDelay: "0.3s" }}
+            >
+              <span className="material-symbols-rounded" style={{ fontSize: 16 }} aria-hidden="true">star</span>
+              <span>{t("settings.starOnGitHub")}</span>
+            </a>
+          )}
         </div>
       </div>
     </div>

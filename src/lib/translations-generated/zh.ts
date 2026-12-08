@@ -4351,6 +4351,7 @@ const table: Record<string, string> = {
   "settings.setupBot": "设置机器人",
   "settings.setupBotBelow": "在下方设置 Telegram 机器人",
   "settings.showMascot": "显示吉祥物",
+  "settings.starOnGitHub": "在 GitHub 上为 ClawBox 加星标",
   "settings.startingSetup": "正在启动设置向导...",
   "settings.status": "状态",
   "settings.statusUnavailable": "无法检查",
