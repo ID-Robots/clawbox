@@ -232,12 +232,20 @@ describe("command cards", () => {
   });
 
   it("checks a long line of separators in linear time (no rescan per `|-`)", () => {
-    const lines = ["|-", "|>", "|2>"].map((piece) => `printf '%s' '${piece.repeat(16_000)}'`).concat(`<${"\t\t<".repeat(28)}`);
+    const lines = ["|-", "|>", "|2>"].map((piece) => `printf '%s' '${piece.repeat(16_000)}'`)
+      .concat(["\t\t<", "\t-\t<", "\t5\t<", "\tA=b\t<"].map((piece) => `<${piece.repeat(28)}`), "command ".repeat(500));
     for (const line of lines) {
       const started = performance.now();
       commandRunnable(line);
       expect(performance.now() - started).toBeLessThan(250);
     }
+  });
+
+  it("offers no Run for a command over 4 KB, still Copy and Open in Terminal", () => {
+    draw(`\`\`\`bash\necho ${"a".repeat(4100)}\n\`\`\``);
+    expect(screen.queryByTestId("chat-command-run")).toBeNull();
+    expect(screen.getByTestId("chat-command-copy")).toBeInTheDocument();
+    expect(screen.getByTestId("chat-command-open")).toBeInTheDocument();
   });
 
   it("draws a reply still streaming as a card with no buttons", () => {
