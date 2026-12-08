@@ -13,8 +13,9 @@ We welcome pull requests from the community. External contributors can open PRs 
    ```bash
    git clone git@github.com:<you>/clawbox.git
    cd clawbox
-   git checkout beta
-   git checkout -b my-change
+   git remote add upstream git@github.com:ID-Robots/clawbox.git
+   git fetch upstream beta
+   git checkout -b my-change upstream/beta
    ```
    Start your branch from `beta`, not `main` (see [Which branch?](#which-branch) below).
 3. **Set up** the dev environment (see [README.md](README.md) and [CLAUDE.md](CLAUDE.md)):
@@ -47,7 +48,7 @@ Every change goes **from its branch into `beta` first, never straight into `main
 | `beta` | Integration branch. All PRs land here, and it is tested on real ClawBox devices. | The core team, from your PR |
 | `main` | Tagged releases only. It receives `beta` when a release is cut. | The core team, from `beta` |
 
-So: branch off `beta`, open your PR against `beta`, and keep it up to date with `beta`. A PR from a fork opened against `main` is moved to `beta` automatically (with a comment); rebase onto `beta` only if it then conflicts.
+So: branch off `beta`, open your PR against `beta`, and keep it up to date with `beta`. Once the next release has put the retarget workflow on `main`, a PR from a fork opened against `main` is moved to `beta` automatically (with a comment); rebase onto `beta` only if it then conflicts. Until then, change the base to `beta` yourself.
 
 ### Bug reports
 
