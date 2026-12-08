@@ -63,6 +63,51 @@ const HOP_BY_HOP = new Set(["connection", "keep-alive", "proxy-authenticate", "p
 const DECODED_BY_FETCH = new Set(["gzip", "deflate", "br", "zstd", "x-gzip"]);
 /** How long the app has to ANSWER — its headers. The body streams for as long as it likes (a download, an event stream); only the client going away ends it. */
 const HEADERS_TIMEOUT_MS = 120_000;
+/** How far into a `multipart/byteranges` answer its first part's headers are looked for (byterangesType). */
+const PART_HEADERS_MAX = 16 * 1024;
+
+/**
+ * The type a `multipart/byteranges` answer holds ranges of — its first part's
+ * Content-Type, the selected representation's, which every part shares —
+ * read off the front of its body; null when that part's headers do not come
+ * within PART_HEADERS_MAX bytes, or name none. The answer is handed back with
+ * its body whole, as it came.
+ */
+async function byterangesType(res: Response): Promise<{ type: string | null; res: Response }> {
+  const boundary = /;\s*boundary=(?:"([^"]+)"|([^\s;]+))/i.exec(res.headers.get("content-type") ?? "");
+  if (!res.body || !boundary) return { type: null, res };
+  const delimiter = `--${boundary[1] ?? boundary[2]}`;
+  const reader = res.body.getReader();
+  const read: Uint8Array[] = [];
+  let text = "";
+  let type: string | null = null;
+  for (;;) {
+    const at = text.indexOf(delimiter);
+    if (at !== -1) {
+      // The delimiter's line, then the part's header lines up to the blank one: only whole lines.
+      const lines = text.slice(at).split("\n").slice(1, -1).map((line) => line.replace(/\r$/, ""));
+      const end = lines.indexOf("");
+      if (end !== -1) {
+        type = lines.slice(0, end).map((line) => /^content-type:[ \t]*(.*)$/i.exec(line)?.[1].trim()).find((t) => t) ?? null;
+        break;
+      }
+    }
+    if (text.length > PART_HEADERS_MAX) break;
+    const { done, value } = await reader.read();
+    if (done) break;
+    read.push(value);
+    text += Buffer.from(value).toString("latin1");
+  }
+  const body = new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      const next = read.shift() ?? (await reader.read()).value;
+      if (next) controller.enqueue(next);
+      else controller.close();
+    },
+    cancel: (reason) => reader.cancel(reason),
+  });
+  return { type, res: new Response(body, { status: res.status, statusText: res.statusText, headers: res.headers }) };
+}
 
 function plain(text: string, status: number): NextResponse {
   return new NextResponse(text, { status, headers: { "content-type": "text/plain; charset=utf-8", "content-security-policy": APP_PROXY_CSP } });
@@ -225,7 +270,8 @@ async function proxy(request: NextRequest, params: Promise<{ id: string; path?: 
   // (cleared the moment its headers arrive — the body is never cut for
   // being long), and the client going away (kept for the body's lifetime).
   const control = new AbortController();
-  const timer = setTimeout(() => control.abort(new Error("headers timeout")), HEADERS_TIMEOUT_MS);
+  const headersTimer = () => setTimeout(() => control.abort(new Error("headers timeout")), HEADERS_TIMEOUT_MS);
+  let timer = headersTimer();
   const onClientAbort = () => control.abort(new Error("client went away"));
   request.signal?.addEventListener("abort", onClientAbort, { once: true });
   let upstream: Response;
@@ -241,23 +287,36 @@ async function proxy(request: NextRequest, params: Promise<{ id: string; path?: 
   // A byte range of an answer a window gets rewritten (below) would be the
   // app's own bytes, without the token: the whole answer is asked for
   // instead, and rewritten. Several ranges (`multipart/byteranges`) may be
-  // parts of one too. A GET or HEAD only — never a body sent twice, which
-  // gets its answer as it came — and only bytes this hop can decode; still a
-  // range after that, it is not passed on at all.
-  const partialRewrite = () => {
+  // parts of one too, when the type their parts name is one (byterangesType:
+  // ranges of an image pass as they came). A GET or HEAD only — never a body
+  // sent twice, which gets its answer as it came — and only bytes this hop
+  // can decode; still a range after that, it is not passed on at all.
+  const partialRewrite = async () => {
     if (hasBody || token === null || upstream.status !== 206) return false;
     const encoding = (upstream.headers.get("content-encoding") ?? "").trim().toLowerCase();
     if (encoding !== "" && encoding !== "identity" && !encoding.split(",").every((part) => DECODED_BY_FETCH.has(part.trim()))) return false;
+    if (/^\s*attachment\b/i.test(upstream.headers.get("content-disposition") ?? "")) return false;
     const type = upstream.headers.get("content-type");
-    return (isAppRewritableType(type) || /^\s*multipart\/byteranges\s*(;|$)/i.test(type ?? "")) && !/^\s*attachment\b/i.test(upstream.headers.get("content-disposition") ?? "");
+    if (isAppRewritableType(type)) return true;
+    if (!/^\s*multipart\/byteranges\s*(;|$)/i.test(type ?? "")) return false;
+    // Its headers are here: reading its body is never cut for taking long.
+    clearTimeout(timer);
+    const parts = await byterangesType(upstream);
+    upstream = parts.res;
+    // Parts whose type is not known are taken for a text's.
+    return parts.type === null || isAppRewritableType(parts.type);
   };
+  let stillPartial = false;
   try {
     upstream = await send();
-    if (partialRewrite()) {
+    if (await partialRewrite()) {
       await upstream.body?.cancel();
       headers.delete("range");
       headers.delete("if-range");
+      clearTimeout(timer);
+      timer = headersTimer();
       upstream = await send();
+      stillPartial = await partialRewrite();
     }
   } catch (err) {
     clearTimeout(timer);
@@ -265,7 +324,7 @@ async function proxy(request: NextRequest, params: Promise<{ id: string; path?: 
     return plain(`The app's server on port ${target.port} did not answer (${detail}). Start it in its project folder — its clawbox.json says how.`, 502);
   }
   clearTimeout(timer);
-  if (partialRewrite()) {
+  if (stillPartial) {
     await upstream.body?.cancel();
     return plain("The app answered with part of a page or script, which is only served whole.", 502);
   }
@@ -339,7 +398,7 @@ async function proxy(request: NextRequest, params: Promise<{ id: string; path?: 
   const kind = /^\s*[^\s;]+\+xml\s*(;|$)/i.test(contentType ?? "") ? "xml" : page ? "markup" : /^\s*text\/css\s*(;|$)/i.test(contentType ?? "") ? "css" : "code";
   const rewritten = (b: ReadableStream<Uint8Array>, t: string) =>
     isFlightType(contentType) ? rewriteFlightStream(b, id, t, boxOrigin)
-      : page ? rewriteInlineFlightStream(rewriteAppBaseStream(b, id, t, boxOrigin, kind, root), id, t, boxOrigin)
+      : page ? rewriteInlineFlightStream(rewriteAppBaseStream(b, id, t, boxOrigin, kind, root), id, t, boxOrigin, kind === "xml")
         : rewriteAppBaseStream(b, id, t, boxOrigin, kind, root && kind !== "code");
   let body = method === "HEAD" || !upstream.body ? null : rewrite && token !== null ? rewritten(upstream.body, token) : upstream.body;
   // A page a window loads gets the Screenshot app's frame-capture guest

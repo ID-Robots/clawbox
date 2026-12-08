@@ -750,6 +750,44 @@ describe("the window's token (scripts/app-proxy-token.js)", () => {
     expect((await routes.GET(req(`${tokened}/a.css`, { headers: { range: "bytes=0-3,18-36" } }), ctx("notes"))).status).toBe(502);
   });
 
+  it("passes several ranges of a file it never rewrites on as they came, asked for once", async () => {
+    meta("notes");
+    const { token } = await tokenedWindow("notes");
+    const tokened = `/apps/notes/~s/${token}`;
+    const parts = "--B\r\nContent-Type: image/png\r\nContent-Range: bytes 0-3/9\r\n\r\npng-\r\n--B\r\nContent-Type: image/png\r\nContent-Range: bytes 6-8/9\r\n\r\ntes\r\n--B--\r\n";
+    handler = (r, res) => {
+      if (r.headers.range) { res.writeHead(206, { "content-type": "multipart/byteranges; boundary=B" }); res.end(parts); return; }
+      res.writeHead(200, { "content-type": "image/png" });
+      res.end("png-bytes");
+    };
+    const asked = seen.length;
+    const image = await routes.GET(req(`${tokened}/logo.png`, { headers: { range: "bytes=0-3,6-8" } }), ctx("notes"));
+    expect(image.status).toBe(206);
+    expect(image.headers.get("content-type")).toBe("multipart/byteranges; boundary=B");
+    expect(await image.text()).toBe(parts);
+    expect(seen.length).toBe(asked + 1);
+    expect(seen.at(-1)?.headers.range).toBe("bytes=0-3,6-8");
+    // Parts that arrive in many small pieces, the first part's headers cut anywhere, come through whole too.
+    handler = (r, res) => {
+      res.writeHead(206, { "content-type": "multipart/byteranges; boundary=B" });
+      const send = (i: number) => { if (i >= parts.length) { res.end(); return; } res.write(parts.slice(i, i + 7)); setTimeout(() => send(i + 7), 1); };
+      send(0);
+    };
+    const pieces = await routes.GET(req(`${tokened}/logo.png`, { headers: { range: "bytes=0-3,6-8" } }), ctx("notes"));
+    expect(pieces.status).toBe(206);
+    expect(await pieces.text()).toBe(parts);
+    expect(seen.length).toBe(asked + 2);
+  });
+
+  it("rewrites an XHTML page's inline RSC rows read as XML: a `<title/>` before them is closed", async () => {
+    meta("notes");
+    const { token } = await tokenedWindow("notes");
+    const tokened = `/apps/notes/~s/${token}`;
+    const page = (t: string) => `<html xmlns="http://www.w3.org/1999/xhtml"><head><title/></head><body><img src="${t}/c.png"/><script>self.__next_f.push([1,"0:[\\"${t}/a.js\\"]\\n"])</script></body></html>`;
+    handler = (_r, res) => { res.writeHead(200, { "content-type": "application/xhtml+xml" }); res.end(page("/apps/notes")); };
+    expect(await (await routes.GET(req(`${tokened}/`), ctx("notes"))).text()).toBe(page(tokened));
+  });
+
   // Bytes this hop cannot decode are never rewritten, and a body is never sent twice: either keeps its range, asked for once.
   for (const [what, method, encoding] of [["in bytes this hop cannot decode", "GET", "x-custom"], ["to a request with a body", "POST", ""]]) {
     it(`passes a range of a text it rewrites on as it came, asked for once, ${what}`, async () => {

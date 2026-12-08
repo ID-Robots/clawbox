@@ -321,6 +321,24 @@ describe("the window's rewrite", () => {
     }
   });
 
+  it("reads an escaped CRLF in a stylesheet's string as one newline: the string goes on, and a url( in it is that site's", async () => {
+    const T2 = `/apps/notes/~s/${T}`;
+    const escapedCrlf = "\\\r\n";
+    // One string on cdn.example: the backslash escapes the whole CRLF, the newline the browser reads.
+    const theirs = `.a{background:url("https://cdn.example/a${escapedCrlf})b url(/apps/notes/x)")}`;
+    await everySplit(theirs, css, theirs);
+    for (const page of [`<style>${theirs}</style>`, `<div style='${theirs.slice(3, -1)}'></div>`]) await everySplit(page, markup, page);
+    // Three chunks: cut before the backslash, between it and the CR, and between the CR and the LF.
+    const at = theirs.indexOf(escapedCrlf);
+    for (const cuts of [[at, at + 1], [at, at + 2], [at + 1, at + 2], [at - 5, at + 2], [at + 2, at + 3]]) {
+      const chunks = [theirs.slice(0, cuts[0]), theirs.slice(cuts[0], cuts[1]), theirs.slice(cuts[1])];
+      expect(await streamed(chunks, "notes", T, "http://box.local", css), `cuts ${cuts}`).toBe(theirs);
+    }
+    // Every other byte as it came, and the box's own URL after the string still tokened.
+    const own = `${theirs}.b{background:url(/apps/notes/y)}`;
+    await everySplit(own, css, own.replace("/apps/notes/y", `${T2}/y`));
+  });
+
   it("resolves a `../<id>/…` that climbs out of the token from the app's root folder against the app's own base", async () => {
     const T2 = `/apps/notes/~s/${T}`;
     const atRoot = (body: ReadableStream<Uint8Array>, appId: string, token: string, origin?: string) => rewriteAppBaseStream(body, appId, token, origin, "markup", true);
@@ -358,6 +376,18 @@ describe("the window's rewrite", () => {
 
   const pageRewrite = (body: ReadableStream<Uint8Array>, appId: string, token: string, origin?: string) =>
     rewriteInlineFlightStream(rewriteAppBaseStream(body, appId, token, origin, "markup"), appId, token, origin);
+
+  it("reads an XHTML page's RSC rows as XML too: a `<title/>` before the push is closed, not raw text", async () => {
+    const xhtmlRewrite = (body: ReadableStream<Uint8Array>, appId: string, token: string, origin?: string) =>
+      rewriteInlineFlightStream(rewriteAppBaseStream(body, appId, token, origin, "xml"), appId, token, origin, true);
+    const page = (t: string) => `<html xmlns="http://www.w3.org/1999/xhtml"><head><title/></head><body><script>self.__next_f.push([1,"0:[\\"${t}/a.js\\"]\\n"])</script></body></html>`;
+    for (let i = 0; i <= page("/apps/notes").length; i++) {
+      const text = page("/apps/notes");
+      expect(await streamed([text.slice(0, i), text.slice(i)], "notes", T, "http://box.local", xhtmlRewrite), `split @${i}`).toBe(page(`/apps/notes/~s/${T}`));
+    }
+    // The same bytes as an HTML page: `<title/>` is raw text to its end tag, and the push in it no row.
+    expect(await streamed([page("/apps/notes")], "notes", T, "http://box.local", pageRewrite)).toBe(page("/apps/notes"));
+  });
 
   it("passes a push it cannot decode on as it came, and rewrites the rest of the page", async () => {
     const bad = `<script>self.__next_f.push([1,"a\\xb /apps/notes/x"])</script>`;

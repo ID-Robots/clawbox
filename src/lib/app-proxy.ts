@@ -381,13 +381,20 @@ function cssScanner() {
   let name = "";
   let prev = "";
   let escaped = false;
+  // The escaped character was a CR: an LF right after it is the same newline (CSS reads a CRLF as one), escaped too.
+  let escapedCr = false;
   let start = -1;
   return {
     /** The absolute offset of the string or `url(…)` the position read to is in; -1 when it is in neither. */
     start: () => (state === 2 || state === 4 ? start : -1),
     step(c: string, pos: number): void {
+      if (escapedCr) {
+        escapedCr = false;
+        if (c === "\n") { prev = ""; return; }
+      }
       if (escaped) {
         escaped = false;
+        escapedCr = c === "\r";
         prev = "";
         return;
       }
@@ -886,11 +893,12 @@ const htmlEscapeJson = (json: string) => json.replace(/[&><\u2028\u2029]/g, (c) 
  * not a comment, that shows one), a string the script's end tag does not
  * cut. A push it cannot decode, like everything else in the page, passes as
  * it came (the page itself is rewritten by rewriteAppBaseStream, which leaves
- * these alone).
+ * these alone). `xml`: the page is XHTML, parsed the way rewriteAppBaseStream's
+ * `xml` reads it.
  */
-export function rewriteInlineFlightStream(body: ReadableStream<Uint8Array>, appId: string, token: string, origin = ""): ReadableStream<Uint8Array> {
+export function rewriteInlineFlightStream(body: ReadableStream<Uint8Array>, appId: string, token: string, origin = "", xml = false): ReadableStream<Uint8Array> {
   const rows = flightRows(appId, token, origin);
-  const scan = reader(markupScanner());
+  const scan = reader(markupScanner(xml));
   // The absolute offset of `carry`'s first character.
   let base = 0;
   let carry = "";
