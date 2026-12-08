@@ -272,6 +272,14 @@ export const desktopTranslations: Record<Locale, Record<string, string>> = {
     "tray.batteryMinutes": "{minutes} min",
     "desktop.toast.dismiss": "Dismiss",
     "desktop.toast.openSettings": "Open Settings → {section}",
+    "desktop.trial.bannerText": "This is the test version of ClawBox.",
+    "desktop.trial.bannerBuy": "Get the full ClawBox",
+    "desktop.trial.onlyRealTitle": "Available only on the real ClawBox",
+    "desktop.trial.onlyRealNetwork": "WiFi and the hotspot need the ClawBox's own radio, and this test version runs on a cloud server.",
+    "desktop.trial.onlyRealLocalAi": "Local AI runs on the ClawBox's own AI chip, and this test version runs on a cloud server.",
+    "desktop.trial.onlyRealDevice": "Performance mode and the desktop on a connected screen need the ClawBox's own hardware, and this test version runs on a cloud server.",
+    "desktop.trial.getClawBox": "Get ClawBox",
+    "desktop.trial.close": "Close",
     "desktop.chromeNotInstalled": "Google Chrome is not installed on this ClawBox. To install it, open the Terminal in the ClawBox folder and run: sudo bash install.sh --step google_chrome_install",
 
     // === ChatApp ===

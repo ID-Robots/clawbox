@@ -15,6 +15,7 @@ import EmbeddingModelCard from "@/components/local-ai/EmbeddingModelCard";
 import WhisperSizesCard from "@/components/local-ai/WhisperSizesCard";
 import SttEndpointCard from "@/components/local-ai/SttEndpointCard";
 import ExternalEngineCard from "@/components/local-ai/ExternalEngineCard";
+import { useRealClawBoxOnly } from "@/components/RealClawBoxOnlyDialog";
 import { EXTERNAL_ENGINE_PROVIDER } from "@/lib/external-engine-shared";
 
 /**
@@ -163,6 +164,12 @@ interface Action {
    * says why it is greyed out reads as a step.
    */
   blockedKey?: string;
+  /**
+   * Follows a task already running on the box (the panel re-attaching on
+   * open) instead of starting one: nothing new is started, so the trial
+   * box's real-ClawBox-only gate never stands in its way.
+   */
+  follows?: true;
 }
 
 /**
@@ -180,6 +187,8 @@ interface RowControls {
 }
 
 const NO_CONTROLS: RowControls = { install: null, toggle: null, uninstall: null, menu: [] };
+/** The verbs that bring an on-device model up — a trial box answers them with the real-ClawBox-only pop-up (TASK-3232). */
+const ON_DEVICE_STARTS: ReadonlySet<string> = new Set(["install", "enable", "turn-on", "primary"]);
 
 const post = (url: string, body: unknown) =>
   fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
@@ -271,6 +280,10 @@ export default function LocalAiPanel({ active, edition }: { active: boolean; edi
   // One entry per row with a request in flight — two rows can be busy at
   // once, and each keeps its own spinner until its own request settles.
   const [pending, setPending] = useState<ReadonlySet<string>>(() => new Set());
+  // A trial box (TASK-3232): what brings Gemma, Kokoro or Whisper up on the
+  // box opens "Available only on the real ClawBox" instead; removals, the
+  // memory embedder and an external engine act as on every other box.
+  const { gate: realOnlyGate, dialog: realOnlyDialog } = useRealClawBoxOnly();
   // The last progress line of a streaming action, by row.
   const [progress, setProgress] = useState<Record<string, string>>({});
   // Rows whose install is waiting its turn behind another (TASK-2128), with
@@ -463,6 +476,7 @@ export default function LocalAiPanel({ active, edition }: { active: boolean; edi
     // row button keeps its own focus.
     if (from === "menu") triggerRefs.current.get(entry.id)?.focus();
     setMenuFor(null);
+    if (!action.follows && entry.kind !== "embedding" && ON_DEVICE_STARTS.has(action.id) && realOnlyGate("localAi")) return;
     pendingRef.current.add(entry.id);
     setPending((p) => new Set(p).add(entry.id));
     setError(null);
@@ -536,7 +550,7 @@ export default function LocalAiPanel({ active, edition }: { active: boolean; edi
       void refresh();
       void refreshRoles();
     }
-  }, [applySnapshot, failureText, locale, refresh, refreshRoles, t]);
+  }, [applySnapshot, failureText, locale, realOnlyGate, refresh, refreshRoles, t]);
 
   // RE-ATTACH. An install started here runs as a background task of the
   // server (src/lib/background-tasks.ts), so a Settings closed mid-install comes
@@ -568,6 +582,7 @@ export default function LocalAiPanel({ active, edition }: { active: boolean; edi
           id: "install",
           labelKey: "localModels.menu.install",
           streams: true,
+          follows: true,
           run: () => followBackgroundTask(task.id),
         });
       }
@@ -1092,6 +1107,7 @@ export default function LocalAiPanel({ active, edition }: { active: boolean; edi
           />
         );
       })()}
+      {realOnlyDialog}
     </div>
   );
 }

@@ -53,6 +53,7 @@ import { fetchSessionUser, mayUseOwnerApis, useMayUseOwnerApis, useSettledSessio
 import { useFollowSessionSwitch } from "@/lib/session-switch";
 import { KIOSK_PAGES_APP_ID, kioskPageTabs, openInKiosk, useKioskTabs } from "@/lib/kiosk-tabs-client";
 import { useKioskBarInset } from "@/lib/kiosk-bar-inset";
+import { useTrialBannerInset } from "@/lib/trial-banner";
 import { mainInsets, mainScreen } from "@/lib/desktop-screens";
 import { useDeskScreens } from "@/lib/use-desk-screens";
 import { DESKTOP_CHROME_APP_ID, onBoxScreen, openDesktopChrome, useDesktopChrome } from "@/lib/desktop-chrome-client";
@@ -83,6 +84,7 @@ import { samePairingRequests, sameSelection, type PairingRequestCard } from "@/l
 import { mergeDesktopApps, knownSetChanged } from "@/lib/desktop-app-merge";
 import { PublicLinkBadge, PublicLinkDialog, PublicLinkMenuItems, usePublicAppLinks } from "@/components/PublicAppLink";
 import BoxSwitcherIndicator from "@/components/BoxSwitcherIndicator";
+import TrialBanner from "@/components/TrialBanner";
 import { useBoxSwitcher, useLinkedBoxesFlag } from "@/lib/use-box-switcher";
 import {
   layoutIcons,
@@ -814,6 +816,10 @@ function ChromeDesktopInner() {
   // under it, and it is how this page knows it IS the kiosk.
   const kioskBarInset = useKioskBarInset();
   const onKiosk = kioskBarInset > 0;
+  // A trial box's banner (TASK-3231, `TrialBanner.tsx`): its own strip at the
+  // top, 0 on every other box. Never part of the kiosk bar's number above,
+  // which says whether this page is the kiosk.
+  const trialBannerInset = useTrialBannerInset();
   // Monitor mode: the desktop spread over a row of monitors (null with one
   // screen — every other desktop). The shelf, the chat, the icons and the
   // notices live on the MAIN monitor; windows maximize on the one they are on.
@@ -1680,8 +1686,8 @@ function ChromeDesktopInner() {
   // column count (a width derivative) could trigger an arrange, so shrinking a
   // window vertically left the icons laid out for the old height.
   const [gridDims, setGridDims] = useState({ cols: 10, cellW: 100, mobile: false, rowsPerColumn: 6 });
-  // The kiosk bar's room above the icons (0 without one).
-  const kioskIconReserve = kioskBarInset;
+  // The kiosk bar's room above the icons, and a trial box's banner's (0 without either).
+  const kioskIconReserve = kioskBarInset + trialBannerInset;
   useEffect(() => {
     const update = () => {
       // The icons live on the main monitor (the viewport with one screen).
@@ -3650,7 +3656,7 @@ function ChromeDesktopInner() {
     fixedChatSlot: chatOpen && (isMobile || chatPanelInset > 0) ? chatZIndex : null,
     phoneWindowSlot: phoneWindow ? phoneWindow.zIndex : null,
   });
-  const noticeTop = NOTICE_MARGIN + kioskBarInset + mainIns.top;
+  const noticeTop = NOTICE_MARGIN + kioskBarInset + trialBannerInset + mainIns.top;
 
   if (!setupChecked || setupRequired) {
     return <div className="bg-[var(--bg-deep)]" style={{ height: '100dvh' }} />;
@@ -3693,7 +3699,7 @@ function ChromeDesktopInner() {
       )}
       {/* Upload status toast */}
       {uploadStatus && (
-        <div className="fixed left-1/2 -translate-x-1/2 min-w-[220px] rounded-lg bg-[var(--bg-elevated)] border border-white/10 text-sm text-white shadow-lg overflow-hidden" style={{ zIndex: DESKTOP_LAYERS.notice, top: 16 + kioskBarInset + mainIns.top, ...(mainRect ? { left: mainRect.x + mainRect.width / 2 } : {}) }}>
+        <div className="fixed left-1/2 -translate-x-1/2 min-w-[220px] rounded-lg bg-[var(--bg-elevated)] border border-white/10 text-sm text-white shadow-lg overflow-hidden" style={{ zIndex: DESKTOP_LAYERS.notice, top: 16 + kioskBarInset + trialBannerInset + mainIns.top, ...(mainRect ? { left: mainRect.x + mainRect.width / 2 } : {}) }}>
           <div className="px-4 py-2">{uploadStatus}</div>
           {uploadProgress < 100 && (
             <div className="h-1 bg-white/5">
@@ -3708,7 +3714,11 @@ function ChromeDesktopInner() {
       {boxApis && <ScreenshotOverlay />}
       {deskScreens && <MonitorIdentifyOverlay screens={deskScreens} />}
       {boxApis && <PowerApprovalPrompt />}
-      <BoxSwitcherIndicator indicator={boxSwitcher.indicator} top={kioskBarInset + mainIns.top} onDone={boxSwitcher.dismiss} />
+      <BoxSwitcherIndicator indicator={boxSwitcher.indicator} top={kioskBarInset + trialBannerInset + mainIns.top} onDone={boxSwitcher.dismiss} />
+      {/* A trial box (TASK-3231): the orange strip at the very top, not
+          closable. Nothing until /users/me has answered, so a physical box
+          never draws it, not even for a moment. */}
+      {settledSessionUser?.trial === true && <TrialBanner />}
       {/* "What's new in 4.4": a dialog over the desktop and the chat, with the
           notice column held back while it is up. */}
       {whatsNew.visible && whatsNew.state && (
@@ -3730,6 +3740,9 @@ function ChromeDesktopInner() {
           zIndex: noticeZIndex,
           right: NOTICE_MARGIN + mainIns.right,
           top: noticeTop,
+          // The phone stylesheet's own top replaces `top`; it adds this, so
+          // the bubbles stay under a trial box's banner there too (0px elsewhere).
+          ...({ "--trial-banner-inset": `${trialBannerInset}px` } as React.CSSProperties),
           // On a phone the bottom is bounded as well — wherever the top is:
           // the touch-phone stylesheet moves it under the app/chat header
           // (globals.css, `.desktop-notice-stack`). The box is see-through
@@ -4247,7 +4260,7 @@ function ChromeDesktopInner() {
               key={top.id}
               data-testid="mobile-app-window"
               className="mobile-app-window fixed inset-0 flex flex-col bg-[#0d1117] animate-slide-up"
-              style={{ zIndex: PHONE_WINDOW_LAYER, paddingBottom: 'calc(56px + env(safe-area-inset-bottom))', paddingTop: 'env(safe-area-inset-top)' }}
+              style={{ zIndex: PHONE_WINDOW_LAYER, paddingBottom: 'calc(56px + env(safe-area-inset-bottom))', paddingTop: trialBannerInset > 0 ? trialBannerInset : 'env(safe-area-inset-top)' }}
               // A tap in the app is a press on its window: it goes in front of
               // the bubbles, as a window does on the desktop (no-op while it
               // already is).
@@ -4472,8 +4485,10 @@ function ChromeDesktopInner() {
           style={{
             zIndex: DESKTOP_LAYERS.menu,
             left: Math.min(ctxMenu.x, window.innerWidth - 220),
-            top: Math.min(ctxMenu.y, window.innerHeight - 400),
-            maxHeight: "calc(100vh - 80px)",
+            // Never above the desktop's top (the kiosk bar and a trial box's
+            // banner sit there), and as much shorter as that top is low.
+            top: Math.max(kioskBarInset + trialBannerInset, Math.min(ctxMenu.y, window.innerHeight - 400)),
+            maxHeight: `calc(100vh - ${80 + kioskBarInset + trialBannerInset}px)`,
           }}
           onClick={() => setCtxMenu(null)}
         >
