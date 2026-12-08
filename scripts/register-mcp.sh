@@ -570,6 +570,17 @@ else:
 # its setup.py -> a clarify question nothing could answer. Same shape of trap:
 # a connector CLI that is not provisioned on this image, outbidding the
 # device's own email tools.
+#
+# ONCE PER BOX, not every boot (TASK-3299): an owner who enables one of these
+# from the Hermes backend means it, and re-adding it at the next restart took
+# the mail tool away from a customer who had set himalaya up. Each name this
+# script has disabled is recorded under `clawbox.skills_disabled_once` in the
+# same config.yaml — beside the state it stands for, so a reset ~/.hermes loses
+# both and is judged afresh (the drift §4 below warns of) — and a recorded name
+# is never re-added. A box from an older build already carrying the entries
+# records them as applied and keeps them. The Google connect is the exception
+# it always was: releasing google-workspace also drops it from the record, so a
+# disconnect puts it back once more.
 DISTRACTOR_SKILLS = ["himalaya", "email-inbox-triage", "google-workspace"]
 GOOGLE_SKILL = "google-workspace"
 
@@ -635,7 +646,17 @@ if isinstance(skills_cfg, dict):
         names = None
         print("[register-mcp] WARNING: skills.disabled is not a list or a string; "
               "leaving the bundled email skills enabled.", file=sys.stderr)
-    missing = [] if names is None else [n for n in distractors if n not in names]
+    clawbox_cfg = cfg.get("clawbox")
+    raw_record = clawbox_cfg.get("skills_disabled_once") if isinstance(clawbox_cfg, dict) else None
+    if (clawbox_cfg is not None and not isinstance(clawbox_cfg, dict)) or not isinstance(raw_record, (list, type(None))):
+        # Without the record this script cannot tell the owner's enable from a
+        # box it never touched, and guessing is the bug this record fixes.
+        if names is not None:
+            print("[register-mcp] WARNING: clawbox.skills_disabled_once is not a list; "
+                  "leaving skills.disabled as it is.", file=sys.stderr)
+        names = None
+    record = [str(n) for n in raw_record or []]
+    missing = [] if names is None else [n for n in distractors if n not in names and n not in record]
     # Once connected, the entry an earlier run of this script wrote comes back
     # out, or the box that just connected Google keeps the skill hidden for
     # good: connecting through the button is the owner asking for it, so this
@@ -644,6 +665,15 @@ if isinstance(skills_cfg, dict):
     if missing or released:
         skills_cfg["disabled"] = [n for n in names if n not in released] + missing
         changed = True
+    if names is not None:
+        applied = ([n for n in record if not (google_is_connected and n == GOOGLE_SKILL)]
+                   + [n for n in distractors if n not in record])
+        if applied != record:
+            if clawbox_cfg is None:
+                clawbox_cfg = {}
+                cfg["clawbox"] = clawbox_cfg
+            clawbox_cfg["skills_disabled_once"] = applied
+            changed = True
     if missing:
         print("[register-mcp] disabled bundled email skills: " + ", ".join(missing)
               + " — mailbox requests go through the ClawBox email_* tools")
