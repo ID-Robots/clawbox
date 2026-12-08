@@ -17,6 +17,7 @@ import { useDesktopFileDrag } from "@/lib/use-desktop-file-drag";
 import { useWhatsNew } from "@/lib/use-whats-new";
 import { DESKTOP_LAYERS, dockedChatWidth, shelfHeight, type SnapZone } from "@/lib/window-snap";
 import { desktopLayoutKey, restoreDesktopWindows, snapshotDesktop, type SavedRect, type SavedTerminalTabs } from "@/lib/desktop-state";
+import { commandRunnable } from "@/lib/chat-markdown";
 import { createDesktopStateSaver, loadDesktopState, type DesktopStateSaver } from "@/lib/desktop-state-client";
 import { endTerminalSession } from "@/lib/terminal-sessions";
 import { purgeLegacyChatCaches } from "@/lib/chat-history-cache";
@@ -557,6 +558,8 @@ const WindowContent = memo(function WindowContent({ app, meta, windowId, termina
       return (
         <TerminalTabs
           initialCommand={meta?.command}
+          pasteCommand={meta?.paste}
+          runCommand={meta?.run}
           persisted={terminal}
           onStateChange={onTerminalState}
         />
@@ -2483,6 +2486,9 @@ function ChromeDesktopInner() {
   // installed app's AppDef is built fresh by every call, and a window handed a
   // new one re-renders with its app (see DesktopWindow).
   const allApps = useMemo(() => getAllApps(), [getAllApps]);
+  // A chat command card offers Open in Terminal and Run only where this
+  // person's desktop has a Terminal (a member of staff's has none).
+  const terminalAvailable = useMemo(() => allApps.some((a) => a.id === "terminal"), [allApps]);
 
   const getActiveWindowId = useCallback(() => {
     // A window whose app is not on this desktop — restored from a saved state
@@ -2732,7 +2738,24 @@ function ChromeDesktopInner() {
   // removed the listener either.
   useEffect(() => {
     const handleOpenTerminal = (e: Event) => {
-      const command = (e as CustomEvent<{ command?: string }>).detail?.command;
+      const detail = (e as CustomEvent<{ command?: string; paste?: string; run?: string }>).detail;
+      // `run`: a chat command card's Run — pasted and run ONCE in the new
+      // window (TerminalApp's `runCommand`), never typed again by a reconnect
+      // or a new shell. A command Run is not for (commandRunnable) is only
+      // put at the prompt, whoever sent it.
+      const run = detail?.run;
+      if (typeof run === "string" && run) {
+        openAppRef.current("terminal", true, commandRunnable(run) ? { run } : { paste: run });
+        return;
+      }
+      // `paste`: a chat command card's Open in Terminal — the command put at
+      // the new window's prompt, NOT run (TerminalApp's `pasteCommand`).
+      const paste = detail?.paste;
+      if (typeof paste === "string" && paste) {
+        openAppRef.current("terminal", true, { paste });
+        return;
+      }
+      const command = detail?.command;
       if (typeof command !== "string" || !command) return;
       // forceNew: a second run must get its own terminal rather than typing
       // into one already busy following the first. The command rides on THAT
@@ -4201,6 +4224,7 @@ function ChromeDesktopInner() {
           onClose={closeChat}
           chatUser={chatUser}
           orgMember={orgMember}
+          terminal={terminalAvailable}
           onOpenSettingsSection={openSettingsSection}
           onPanelModeChange={handleChatPanelModeChange}
           initialPanelWidth={chatPanelWidth}

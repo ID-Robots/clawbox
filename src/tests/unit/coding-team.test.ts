@@ -3655,6 +3655,43 @@ describe("teams at once and teams per project", () => {
     }
   });
 
+  it("with several per project, the second team's copy gets the project's node_modules as hard links: an install there leaves the project's untouched", async () => {
+    // Its copy had a LINK to the project's node_modules, so a package install
+    // in the copy rewrote the project's own tree; a run's copy never did.
+    runner.getTeamsAtOnce.mockResolvedValue(2);
+    runner.getTeamsPerProject.mockResolvedValue("multi");
+    fs.mkdirSync(path.join(proj("site"), ".git"), { recursive: true });
+    const theirs = path.join(proj("site"), "node_modules", "left-pad", "index.js");
+    fs.mkdirSync(path.dirname(theirs), { recursive: true });
+    fs.writeFileSync(theirs, "module.exports = 1;\n");
+    const before = fs.readFileSync(theirs);
+    // The copy is a folder once its branch is made, as a real worktree is.
+    plumbing.ensureTeamBranch.mockImplementation(async (_dir: string, teamId: string, _recorded: unknown, copy?: string) => {
+      if (copy) fs.mkdirSync(copy, { recursive: true });
+      return { ok: true, branch: `clawbox/${teamId}`, base: "master" };
+    });
+    const gate = holdPlanners();
+    outcomes = [{ summary: PLAN }, { summary: PLAN }];
+    const first = await team.startTeam({ goal: "Build it", directory: "site", source: "owner" });
+    const second = await team.startTeam({ goal: "Build it again", directory: "site", source: "owner" });
+    expect(second.copyOf).toBe(proj("site"));
+    await plannersHeld(gate, 2);
+    const tree = path.join(proj("site"), ".clawbox", "worktrees", second.id, "node_modules");
+    // A real folder inside the copy, not a link out of it...
+    expect(fs.lstatSync(tree).isSymbolicLink()).toBe(false);
+    expect(fs.lstatSync(tree).isDirectory()).toBe(true);
+    // ...whose files are the project's own bytes on disk (one inode, two names)...
+    const mine = path.join(tree, "left-pad", "index.js");
+    expect(fs.statSync(mine).ino).toBe(fs.statSync(theirs).ino);
+    // ...so an install there, which replaces a file (unlink, then write), leaves the project's as it was.
+    fs.unlinkSync(mine);
+    fs.writeFileSync(mine, "module.exports = 2;\n");
+    expect(fs.readFileSync(theirs).equals(before)).toBe(true);
+    gate.release();
+    expect((await finished(first.id)).status).toBe("done");
+    expect((await finished(second.id)).status).toBe("done");
+  });
+
   it("with several per project, a team in a copy whose plan is one run runs it from the copy, on its own branch, and is done", async () => {
     // A lab board: team D works in the project folder (on its branch); team F
     // starts beside it in a copy, its plan is one task. Its run started from
@@ -3794,6 +3831,42 @@ describe("teams at once and teams per project", () => {
     // No planner of its own started, and its board never named the copy.
     expect(starts.filter((s) => (s.team as { id?: string } | null)?.id === second.id)).toEqual([]);
     expect(team.getTeam(second.id)).toMatchObject({ status: "stopped", directory: proj("site") });
+    await plannersHeld(gate, 1);
+    gate.release();
+    expect((await finished(first.id)).status).toBe("done");
+  });
+
+  it("with several per project, a team stopped while its copy's node_modules is laid in removes that copy and never names it", async () => {
+    runner.getTeamsAtOnce.mockResolvedValue(2);
+    runner.getTeamsPerProject.mockResolvedValue("multi");
+    fs.mkdirSync(path.join(proj("site"), ".git"), { recursive: true });
+    fs.mkdirSync(path.join(proj("site"), "node_modules", "left-pad"), { recursive: true });
+    plumbing.ensureTeamBranch.mockImplementation(async (_dir: string, teamId: string, _recorded: unknown, copy?: string) => {
+      if (copy) fs.mkdirSync(copy, { recursive: true });
+      return { ok: true, branch: `clawbox/${teamId}`, base: "master" };
+    });
+    const gate = holdPlanners();
+    outcomes = [ANY, ANY];
+    const first = await team.startTeam({ goal: "Build it", directory: "site", source: "owner" });
+    // The owner's stop lands while the copy's node_modules is being read.
+    const sourceTree = path.join(proj("site"), "node_modules");
+    const readdir = fs.promises.readdir;
+    let stopId = "";
+    const spy = vi.spyOn(fs.promises, "readdir").mockImplementation(((dir: fs.PathLike, opts?: unknown) => {
+      if (stopId && String(dir) === sourceTree) { team.stopTeam(stopId); stopId = ""; }
+      return (readdir as (d: fs.PathLike, o?: unknown) => Promise<unknown>)(dir, opts);
+    }) as typeof fs.promises.readdir);
+    try {
+      const second = await team.startTeam({ goal: "Build it again", directory: "site", source: "owner" });
+      stopId = second.id;
+      expect(second.copyOf).toBe(proj("site"));
+      const copy = path.join(proj("site"), ".clawbox", "worktrees", second.id);
+      await vi.waitFor(() => expect(plumbing.removeWorktree).toHaveBeenCalledWith(proj("site"), copy, { dropBranch: `clawbox/${second.id}` }));
+      expect(starts.filter((s) => (s.team as { id?: string } | null)?.id === second.id)).toEqual([]);
+      expect(team.getTeam(second.id)).toMatchObject({ status: "stopped", directory: proj("site") });
+    } finally {
+      spy.mockRestore();
+    }
     await plannersHeld(gate, 1);
     gate.release();
     expect((await finished(first.id)).status).toBe("done");

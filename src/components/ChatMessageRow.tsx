@@ -11,7 +11,7 @@ import { splitEmailRefs, streamingEmailRefsText } from '@/lib/chat-email-refs'
 import { EmailCard } from '@/lib/chat-email'
 import { splitDraftRefs, streamingDraftRefsText } from '@/lib/chat-email-draft-refs'
 import { EmailDraftCard } from '@/lib/chat-email-draft'
-import { renderText, audioLabel } from '@/lib/chat-markdown'
+import { renderText, audioLabel, type CommandLabels } from '@/lib/chat-markdown'
 import SpokenReplyPlayer from '@/components/SpokenReplyPlayer'
 import ChatNoticeActions from '@/components/ChatNoticeActions'
 import { samePlainData } from '@/lib/same-plain-data'
@@ -37,6 +37,13 @@ import { samePlainData } from '@/lib/same-plain-data'
 export type ChatRowMessage = BaseChatMessage & { variant?: 'success' | 'error' | 'stopped' | 'notice' }
 
 type Translate = (key: string, params?: Record<string, string | number>) => string
+
+/** What an assistant reply's command cards say (chat-markdown's CommandCard). */
+/** Copy alone where the desktop has no Terminal for this person (`terminal` false). */
+const commandLabels = (t: Translate, terminal = true): CommandLabels => ({
+  card: t("chat.command.card"), copy: t("chat.command.copy"), copied: t("chat.command.copied"),
+  ...(terminal ? { openInTerminal: t("chat.command.openInTerminal"), run: t("chat.command.run") } : {}),
+})
 
 // Past this, a pasted user message folds behind "Show more".
 export const USER_CLAMP_CHARS = 700
@@ -64,6 +71,8 @@ export interface ChatMessageRowProps {
   onOpenProviders?: () => void
   /** A notice's one-click switch to another provider. Stable. */
   onSwitchTo?: (target: { model: string; label: string; provider: string | null }) => void
+  /** Whether a Terminal can be opened here; false: command cards offer Copy alone. */
+  terminal?: boolean
 }
 
 // Messages are compared by VALUE: a history reconcile rebuilds EVERY message
@@ -89,7 +98,7 @@ function sameRowProps(prev: ChatMessageRowProps, next: ChatMessageRowProps): boo
 }
 
 function ChatMessageRowImpl({
-  msg, longKey, expanded, onToggleExpand, served, t, onPreview, onOpenEmail, cloudSpoken, autoplayBlocked, onOpenProviders, onSwitchTo,
+  msg, longKey, expanded, onToggleExpand, served, t, onPreview, onOpenEmail, cloudSpoken, autoplayBlocked, onOpenProviders, onSwitchTo, terminal = true,
 }: ChatMessageRowProps) {
   const isSuccess = msg.variant === 'success';
   // A fact about the owner's account (no API quota right now), not a fault:
@@ -214,7 +223,7 @@ function ChatMessageRowImpl({
             })}
           </div>
         )}
-        {bodyText ? (isUser ? shownText : renderText(bodyText, t("chat.table"), t("chat.detailsSummary"), { play: t("chat.embed.play"), openOnYouTube: t("chat.embed.openOnYouTube"), untitled: t("chat.embed.untitled") })) : null}
+        {bodyText ? (isUser ? shownText : renderText(bodyText, t("chat.table"), t("chat.detailsSummary"), { play: t("chat.embed.play"), openOnYouTube: t("chat.embed.openOnYouTube"), untitled: t("chat.embed.untitled") }, false, msg.role === 'assistant' ? commandLabels(t, terminal) : undefined)) : null}
         {isSystem && msg.actions && <ChatNoticeActions actions={msg.actions} t={t} onOpenProviders={onOpenProviders} onSwitchTo={onSwitchTo} />}
         {isLongUser && (
           <button
@@ -383,7 +392,7 @@ export const StreamingReplyBubble = memo(function StreamingReplyBubble({ text, t
       }}>
         {/* Lifted out HERE, not on the way into state, so an interrupted
             turn keeps the directive and can still become cards. */}
-        {renderText(streamingDraftRefsText(streamingEmailRefsText(text)), t("chat.table"), t("chat.detailsSummary"), { play: t("chat.embed.play"), openOnYouTube: t("chat.embed.openOnYouTube"), untitled: t("chat.embed.untitled") }, true)}
+        {renderText(streamingDraftRefsText(streamingEmailRefsText(text)), t("chat.table"), t("chat.detailsSummary"), { play: t("chat.embed.play"), openOnYouTube: t("chat.embed.openOnYouTube"), untitled: t("chat.embed.untitled") }, true, commandLabels(t))}
         <span style={{ display: 'inline-block', width: 6, height: 14, background: '#f97316', borderRadius: 1, marginLeft: 2, animation: 'blink 1s step-end infinite', verticalAlign: 'text-bottom' }} />
         <style>{`@keyframes blink { 50% { opacity: 0 } }`}</style>
       </div>
