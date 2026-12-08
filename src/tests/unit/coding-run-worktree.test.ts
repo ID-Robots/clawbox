@@ -192,6 +192,35 @@ describe("a run's worktree", () => {
     expect(fs.readlinkSync(path.join(tree, "@site", "pad"))).toBe("../../node_modules/left-pad");
   });
 
+  it("classifies a link through another link as the filesystem walks it: `hop/..` goes up from where hop leads", async () => {
+    const nm = path.join(dir, "node_modules");
+    fs.mkdirSync(path.join(nm, "app"), { recursive: true });
+    fs.mkdirSync(path.join(nm, "store", "deep", "real"), { recursive: true });
+    fs.mkdirSync(path.join(nm, "sec"));
+    fs.writeFileSync(path.join(nm, "sec", "index.js"), "module.exports = 'tree';\n");
+    // A `sec` at the project's top too: the place the lexical reading of the link names.
+    fs.mkdirSync(path.join(dir, "sec"));
+    fs.writeFileSync(path.join(dir, "sec", "index.js"), "module.exports = 'top';\n");
+    fs.mkdirSync(path.join(dir, "shared"));
+    fs.symlinkSync("../store/deep/real", path.join(nm, "app", "hop"));
+    // From hop's target three folders up is node_modules: this one stays inside the tree.
+    fs.symlinkSync("hop/../../../sec", path.join(nm, "app", "local"));
+    // Four up is the project's folder: this one leaves the tree, for the project's `shared`.
+    fs.symlinkSync("hop/../../../../shared", path.join(nm, "app", "out"));
+    // Through a folder that is not there: the kernel cannot walk it, so it stays as written (dangling).
+    fs.symlinkSync("missing/../../../shared", path.join(nm, "app", "gone"));
+    const made = await addRunWorktree({ projectDir: dir, runId: "run-hoplink", protectedRoot: PROTECTED });
+    if (!made.ok) throw new Error(made.detail);
+    const tree = path.join(made.path, "node_modules");
+    expect(fs.lstatSync(tree).isSymbolicLink()).toBe(false);
+    expect(fs.readlinkSync(path.join(tree, "app", "local"))).toBe("hop/../../../sec");
+    // The kernel's walk (Node's own realpathSync reads a link's text lexically).
+    expect(fs.realpathSync.native(path.join(tree, "app", "local"))).toBe(fs.realpathSync.native(path.join(tree, "sec")));
+    expect(fs.readFileSync(path.join(tree, "app", "local", "index.js"), "utf8")).toBe("module.exports = 'tree';\n");
+    expect(fs.readlinkSync(path.join(tree, "app", "out"))).toBe(path.join(fs.realpathSync(dir), "shared"));
+    expect(fs.readlinkSync(path.join(tree, "app", "gone"))).toBe("missing/../../../shared");
+  });
+
   it("builds the tree beside the worktree's node_modules and renames it into place: never a half tree at the target", async () => {
     fs.mkdirSync(path.join(dir, "node_modules", "left-pad"), { recursive: true });
     fs.writeFileSync(path.join(dir, "node_modules", "left-pad", "index.js"), "module.exports = 1;\n");

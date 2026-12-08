@@ -302,16 +302,39 @@ export async function hardlinkSharedNodeModules(projectDir: string, worktreePath
   let entries = 0;
   // A relative link that leaves the tree (`local -> ../../shared`) would point
   // somewhere else from the copy: it keeps the place it named, written absolute.
-  const linkTarget = async (a: string): Promise<string> => {
+  // Walked as the filesystem walks it: `hop/../x` goes up from where the link
+  // `hop` leads, not from `hop`'s folder; a missing end is taken as written.
+  // Leaving at any step counts — up to the project's folder is fine only to come
+  // back down its node_modules (the copy's own) — and so does passing a link the
+  // copy holds absolute: from the copy, either way leads elsewhere.
+  const realSource = await fs.promises.realpath(source).catch(() => source);
+  const projectFolder = path.dirname(realSource);
+  const inTree = (p: string) => {
+    const inside = path.relative(realSource, p);
+    return inside !== ".." && !inside.startsWith(`..${path.sep}`) && !path.isAbsolute(inside);
+  };
+  const linkTarget = async (a: string, hops = 0): Promise<string> => {
     const written = await fs.promises.readlink(a);
     if (path.isAbsolute(written)) return written;
-    const resolved = path.resolve(path.dirname(a), written);
-    const inside = path.relative(source, resolved);
-    if (inside === ".." || inside.startsWith(`..${path.sep}`) || path.isAbsolute(inside)) return resolved;
-    // Back inside, but by a way above the project's own folder: from the copy that way leads elsewhere.
-    const depth = path.relative(source, path.dirname(a)).split(path.sep).filter(Boolean).length;
-    const climbs = path.normalize(written).split(path.sep).findIndex((part) => part !== "..");
-    return (climbs === -1 ? path.normalize(written).split(path.sep).length : climbs) > depth + 1 ? resolved : written;
+    if (hops > 40) throw new Error("too many links");
+    const parts = written.split(path.sep).filter((part) => part && part !== ".");
+    let at = await fs.promises.realpath(path.dirname(a));
+    let left = false;
+    for (let i = 0; i < parts.length; i++) {
+      if (at === projectFolder && parts[i] !== "node_modules") left = true;
+      const next = parts[i] === ".." ? path.dirname(at) : path.join(at, parts[i]);
+      const stat = parts[i] === ".." || i === parts.length - 1 ? null : await fs.promises.lstat(next).catch(() => undefined);
+      // A way the kernel cannot walk (a missing folder on it) stays as written: dangling in the copy too.
+      if (stat === undefined) return left ? path.resolve(next, ...parts.slice(i + 1)) : written;
+      if (stat?.isSymbolicLink()) {
+        if (path.isAbsolute(await linkTarget(next, hops + 1))) left = true;
+        const real = await fs.promises.realpath(next).catch(() => null);
+        if (real === null) return left ? path.resolve(next, ...parts.slice(i + 1)) : written;
+        at = real;
+      } else at = next;
+      if (!inTree(at) && at !== projectFolder) left = true;
+    }
+    return left || !inTree(at) ? at : written;
   };
   const copy = async (from: string, to: string): Promise<void> => {
     await fs.promises.mkdir(to);
