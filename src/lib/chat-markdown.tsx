@@ -204,15 +204,23 @@ function commandText(code: string, lang: string): string | null {
  * before pressing Enter.
  */
 const RUN_INTERPRETER_RE = /^(?:sh|bash|zsh|dash|ash|ksh|csh|tcsh|fish|python|pypy|perl|ruby|node|nodejs|awk|gawk|mawk|nawk|php|lua|tclsh|expect|busybox|xargs|source|fc)[\d.]*$/i;
+// A `.` word where a command goes: after a line start, `|;&(` or a keyword, and then only
+// assignments (`A=b`, `A+=b`, `A=(b c)`), wrappers, options (`-p`, `--`) and a number (`timeout 5`).
+const DOT_COMMAND_RE = /(?:^|[|;&(]|\b(?:if|then|do|else|elif|while|until|time|builtin|command)\s)\s*(?:(?:[A-Za-z_]\w*\+?=(?:\([^()]*\)|[^\s|;&()<>])*|(?:env|nohup|nice|timeout|setsid|stdbuf|command|builtin|time)|-\S*|\d\S*)\s+)*\.\s/m;
 export function commandRunnable(command: string): boolean {
   // A `$ ` line left in it is a transcript's prompt beside its output: Run would run the output.
   if (/[`\\$*?[\]{}!]|^\s*\^/m.test(command)) return false;
   const words = command.replace(/["']/g, "");
   if (/\b(?:sudo\w*|su|doas|pkexec|runuser|run0|dzdo|eval|exec)\b/i.test(words)) return false;
   if (words.split(/[\s|;&()<>=]+/).some((word) => RUN_INTERPRETER_RE.test(word.replace(/^.*\//, "")))) return false;
-  // `. file` runs the file in this shell (also after a keyword: `then . file`); `env -S`
-  // (or any prefix of --split-string) splits its text into a command line.
-  return !/(?:^|[|;&(]|\b(?:if|then|do|else|elif|while|until|time|builtin|command)\s)\s*\.\s|\benv\b[^|;&\n]*\s(?:-[a-zA-Z]*S|--s)/m.test(words);
+  // `. file` runs the file in this shell (also after a keyword, assignments or a wrapper and its
+  // options: `then . file`, `A=b . file`, `command -- . file`); `env -S` (or any prefix of
+  // --split-string) splits its text into a command line. `kept` holds a quoted span in one
+  // piece (one line, or any number: a stray quote in a comment pairs differently), so the
+  // space in `A="b c" . file` ends no word.
+  const kept = (spans: RegExp) => command.replace(spans, (span) => span.slice(1, -1).replace(/[\s|;&()<>]/g, "_")).replace(/["']/g, "");
+  return !DOT_COMMAND_RE.test(words) && !DOT_COMMAND_RE.test(kept(/"[^"\n]*"|'[^'\n]*'/g)) && !DOT_COMMAND_RE.test(kept(/"[^"]*"|'[^']*'/g))
+    && !/\benv\b[^|;&\n]*\s(?:-[a-zA-Z]*S|--s)/m.test(words);
 }
 
 /**

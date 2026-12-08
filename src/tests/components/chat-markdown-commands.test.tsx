@@ -169,6 +169,23 @@ describe("command cards", () => {
     ["fc -s"],
     ["if true; then . ./run-me; fi"],
     ["builtin . ./run-me"],
+    // The same command after assignments, wrapper options or a keyword.
+    ["MODE=test . ./setup"],
+    ["command -- . ./setup"],
+    ["A=1 B=2 . ./setup"],
+    ["MODE=\"a b\" . ./setup"],
+    ["MODE='a;b' . ./setup"],
+    ["cd /tmp && MODE=test . ./setup"],
+    ["if true; then MODE=test . ./setup; fi"],
+    ["command -p . ./setup"],
+    ["time -p . ./setup"],
+    ["env -i MODE=test . ./setup"],
+    ["nohup . ./setup"],
+    ["timeout 5 . ./setup"],
+    ["nice -n 5 . ./setup"],
+    ["A=1 command -- . ./setup"],
+    ["MODE=\"a\nb\" . ./setup"],
+    ["# don't\nMODE=\"a b\" . ./setup\necho 'x'"],
     ["lua5.4 -e 'os.execute(\"id\")'"],
     ["php8.3 -r 'system(\"id\");'"],
     ["ksh93 -c id"],
@@ -203,6 +220,9 @@ describe("command cards", () => {
   it.each([
     "ls -la /tmp", "git status && git log --oneline -3", "echo 'summary: done'",
     "ls -la", "df -h", "git status", "npm run build", "openclaw status", "git add .", "cd ~/project && ls ./src", "env | grep PATH",
+    // A `.` that is an argument, also after assignments or a wrapper.
+    "git add . && git commit -m wip", "MODE=test git add .", "MODE=\"a b\" git add .", "env -i MODE=test git add .", "command -p git add .",
+    "timeout 5 git add .", "nice -n 5 make -C . all", "git add env . && git commit -m wip", "cp -r timeout . && ls",
   ])("still offers Run for a plain command: %j", (command) => {
     draw(`\`\`\`bash\n${command}\n\`\`\``);
     expect(screen.getByTestId("chat-command-run")).toBeInTheDocument();
