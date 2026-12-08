@@ -7117,9 +7117,9 @@ export default function SettingsApp({ ui, asPage = false }: SettingsAppProps) {
               rel="noopener noreferrer"
               className="flex items-center gap-3 bg-white/5 rounded-xl px-4 py-3 text-sm text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors no-underline"
             >
-              <span className="material-symbols-rounded" style={{ fontSize: 20 }}>star</span>
+              <span className="material-symbols-rounded" style={{ fontSize: 20 }} aria-hidden="true">star</span>
               {t("settings.starOnGitHub")}
-              <span className="material-symbols-rounded ml-auto" style={{ fontSize: 16 }}>open_in_new</span>
+              <span className="material-symbols-rounded ml-auto" style={{ fontSize: 16 }} aria-hidden="true">open_in_new</span>
             </a>
 
             {/* Only the ClawBox System Update tile is exposed. OpenClaw is
