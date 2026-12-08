@@ -167,6 +167,9 @@ function cleanRect(value: unknown): SavedRect | undefined {
   return x === undefined || y === undefined || width === undefined || height === undefined ? undefined : { x, y, width, height };
 }
 
+/** A Terminal's one-shot meta keys (a chat command card's): delivered by the live window, never saved. */
+const ONE_SHOT_META: ReadonlySet<string> = new Set(["paste", "run"]);
+
 function cleanMeta(value: unknown): Record<string, string> | undefined {
   if (!isRecord(value)) return undefined;
   const out: Record<string, string> = {};
@@ -174,8 +177,8 @@ function cleanMeta(value: unknown): Record<string, string> | undefined {
   for (const [key, raw] of Object.entries(value)) {
     if (n >= MAX_META_ENTRIES) break;
     // `maximize` is a one-shot request (openApp's), never a property to replay;
-    // so is a Terminal's `paste` (a chat command card's, put at the prompt once).
-    if (key === "maximize" || key === "paste" || !META_KEY_RE.test(key) || typeof raw !== "string" || raw.length > MAX_META_VALUE) continue;
+    // so are a Terminal's `paste` and `run` (a chat command card's, given once).
+    if (key === "maximize" || ONE_SHOT_META.has(key) || !META_KEY_RE.test(key) || typeof raw !== "string" || raw.length > MAX_META_VALUE) continue;
     out[key] = raw;
     n++;
   }
@@ -293,7 +296,10 @@ export function snapshotDesktop(
     if (w.maximized) out.maximized = true;
     if (w.snapped) out.snapped = w.snapped;
     if (w.restore && (w.maximized || w.snapped)) out.restore = { ...w.restore };
-    if (w.meta && Object.keys(w.meta).length > 0) out.meta = { ...w.meta };
+    // A chat command card's `paste` / `run` stays with the live window that
+    // delivers it, never in what is saved: not in localStorage, not on the box.
+    const meta = w.meta ? Object.fromEntries(Object.entries(w.meta).filter(([key]) => !ONE_SHOT_META.has(key))) : {};
+    if (Object.keys(meta).length > 0) out.meta = meta;
     if (w.terminal) out.terminal = { ...w.terminal, tabs: w.terminal.tabs.map((tab) => ({ ...tab })) };
     return out;
   });

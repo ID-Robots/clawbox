@@ -55,15 +55,40 @@ describe("command cards", () => {
     ]);
   });
 
-  it("draws a stand-alone `sudo ` or `$ ` line outside a fence as a card, the prose around it as prose", () => {
-    draw("Restart the service:\nsudo systemctl restart nginx\nand check it with\n\n$ systemctl status nginx");
+  it("draws a stand-alone `sudo ` line outside a fence as a card, the prose around it as prose", () => {
+    draw("Restart the service:\nsudo systemctl restart nginx\nand check it with\n\nsystemctl status nginx");
     expect(cards().map((card) => within(card).getByTestId("chat-command-text").textContent)).toEqual([
       "sudo systemctl restart nginx",
-      "systemctl status nginx",
     ]);
     const text = screen.getByTestId("bubble").textContent ?? "";
     expect(text).toContain("Restart the service:");
     expect(text).toContain("and check it with");
+  });
+
+  it("keeps a `$ ` line outside a fence as prose: only inside a fence is it a prompt", () => {
+    draw("The plan costs\n$ 20 per month\nand the add-on\n$ 5 more.\n\n```\n$ ls -la\n```");
+    expect(cards().map((card) => within(card).getByTestId("chat-command-text").textContent)).toEqual(["ls -la"]);
+    const text = screen.getByTestId("bubble").textContent ?? "";
+    expect(text).toContain("$ 20 per month");
+    expect(text).toContain("$ 5 more.");
+  });
+
+  it("takes the `$ ` markers off only a transcript (every line a prompt); otherwise the text stays exactly as written", () => {
+    draw("```bash\ncat > prices.txt <<'EOF'\n$ amount due\n$ 20\nEOF\n```");
+    expect(within(cards()[0]).getByTestId("chat-command-text").textContent).toBe("cat > prices.txt <<'EOF'\n$ amount due\n$ 20\nEOF");
+    fireEvent.click(screen.getByTestId("chat-command-copy"));
+    expect(copyToClipboard).toHaveBeenCalledWith("cat > prices.txt <<'EOF'\n$ amount due\n$ 20\nEOF");
+  });
+
+  it("reads ~~~ fences like ``` ones: ~~~bash is a card, a ~~~console body of output is not taken apart, and a fence closes only on its own kind", () => {
+    draw("~~~bash\nuname -a\n~~~\n\n~~~console\nsudo ls /root\nls: cannot open directory\n~~~\n\n````sh\necho one\n~~~\n```\necho two\n````");
+    expect(cards().map((card) => within(card).getByTestId("chat-command-text").textContent)).toEqual([
+      "uname -a",
+      "echo one\n~~~\n```\necho two",
+    ]);
+    const pres = [...screen.getByTestId("bubble").querySelectorAll("pre")].filter((pre) => !pre.closest('[data-testid="chat-command-card"]'));
+    expect(pres.map((pre) => pre.textContent)).toEqual(["sudo ls /root\nls: cannot open directory"]);
+    expect(screen.getByTestId("bubble").textContent).not.toContain("~~~console");
   });
 
   it("draws only the shell block as a card: another language's block, and a fence of output, stay a plain <pre>", () => {
@@ -103,7 +128,20 @@ describe("command cards", () => {
     ["echo $(sudo cat /etc/hostname)"],
     ["apt list --upgradable\nsudo apt upgrade"],
     ["s\\udo reboot"],
-  ])("offers no Run for a command with sudo in it: %j", (command) => {
+    ["doas ls"],
+    ["pkexec visudo"],
+    ["su -c 'rm -rf /srv/old'"],
+    ["runuser -u postgres -- psql"],
+    ["$(printf '\\x73udo') reboot"],
+    ["$(echo hi)"],
+    ["S=su; ${S}do reboot"],
+    ["echo `whoami`"],
+    ["eval \"$CMD\""],
+    ["exec bash"],
+    ["printf '\\x41'"],
+    ["sudoedit /etc/hosts"],
+    ["$ ls\nREADME.md\n$ make"],
+  ])("offers no Run for a command that raises privileges or can spell something out: %j", (command) => {
     draw(`\`\`\`bash\n${command}\n\`\`\``);
     expect(cards()).toHaveLength(1);
     expect(screen.queryByTestId("chat-command-run")).toBeNull();
@@ -117,10 +155,21 @@ describe("command cards", () => {
     expect(opened).toEqual([{ paste: "sudo apt update\nsudo apt install -y htop" }]);
   });
 
-  it("asks for a Terminal that runs the command on Run, the existing typed-and-run path", () => {
+  it("closes a fence only on a line of fence characters alone: ```bash inside an open fence is its text", () => {
+    draw("```sh\necho a\n```bash\necho b\n```\nAfter.");
+    expect(cards().map((card) => within(card).getByTestId("chat-command-text").textContent)).toEqual(["echo a\n```bash\necho b"]);
+    expect(screen.getByTestId("bubble").textContent).toContain("After.");
+  });
+
+  it("asks for a Terminal that runs the command ONCE on Run (`run`, not the app launch `command`)", () => {
     draw("```sh\n$ uptime\n```");
     fireEvent.click(screen.getByTestId("chat-command-run"));
-    expect(opened).toEqual([{ command: "uptime" }]);
+    expect(opened).toEqual([{ run: "uptime" }]);
+  });
+
+  it.each(["ls -la /tmp", "git status && git log --oneline -3", "echo 'summary: done'"])("still offers Run for a plain command: %j", (command) => {
+    draw(`\`\`\`bash\n${command}\n\`\`\``);
+    expect(screen.getByTestId("chat-command-run")).toBeInTheDocument();
   });
 
   it("draws a reply still streaming as a card with no buttons", () => {

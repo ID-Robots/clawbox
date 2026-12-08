@@ -156,32 +156,50 @@ type MdBlock =
 
 type EmbedAttrs = ReturnType<typeof embedAttributes>;
 
-const FENCE_RE = /^\s*```/;
+/** A ``` or ~~~ fence: group 1 is its run of fence characters. */
+const FENCE_RE = /^\s*(`{3,}|~{3,})/;
+
+/** Whether `line` closes the fence opened by `open`: the same character, at least as many, and nothing after them. */
+function closesFence(line: string, open: string): boolean {
+  const run = /^\s*(`{3,}|~{3,})\s*$/.exec(line)?.[1];
+  return !!run && run[0] === open[0] && run.length >= open.length;
+}
 
 /**
  * Shell commands as cards (TASK-3218). A code block is a command when its
  * fence is tagged bash, sh or shell, or when every line of it starts with
- * `sudo ` or `$ ` (with cards on, such a line on its own outside a fence is a
- * block too). The command is its text as written, minus a leading `$ ` prompt
- * marker per line and the line ending at its end; null for anything else.
+ * `sudo ` or `$ ` (with cards on, a `sudo ` line on its own outside a fence is
+ * a block too; a `$ ` line there is prose — "$ 20 per month"). The command is
+ * its text as written and without the line ending at its end; a block whose
+ * every line starts with `$ ` is a transcript, and loses those prompt markers.
+ * Null for anything else.
  */
 const SHELL_LANGS = new Set(["bash", "sh", "shell"]);
 const COMMAND_LINE_RE = /^\s*(?:sudo|\$) /;
+const SUDO_LINE_RE = /^\s*sudo /;
+const PROMPT_LINE_RE = /^\s*\$ /;
 function commandText(code: string, lang: string): string | null {
   const lines = code.split("\n");
   const shaped = lines.some((line) => line.trim()) && lines.every((line) => !line.trim() || COMMAND_LINE_RE.test(line));
   if (!SHELL_LANGS.has(lang.toLowerCase()) && !shaped) return null;
-  const command = lines.map((line) => line.replace(/^(\s*)\$ /, "$1")).join("\n").replace(/\n+$/, "");
+  const transcript = lines.every((line) => !line.trim() || PROMPT_LINE_RE.test(line));
+  const command = (transcript ? lines.map((line) => line.replace(/^(\s*)\$ /, "$1")) : lines).join("\n").replace(/\n+$/, "");
   return command.trim() ? command : null;
 }
 
 /**
- * The word sudo anywhere in a command — any line, after `&&`, `|` or `;`,
- * inside `$( )` — also when quotes or backslashes split it (`s\udo`, `su""do`).
- * Such a command is never offered Run.
+ * Whether a command may be offered Run (typed and run at once). Not when it
+ * names a way to raise privileges (sudo, su, doas, pkexec, runuser — on any
+ * line, after `&&`, `|` or `;`, also split by quotes: `su""do`; sudoedit), nor when it
+ * holds something that can spell one out only once the shell reads it: a
+ * command substitution (`$(`, a backtick), a parameter expansion (`${`), eval,
+ * exec, or a backslash escape (`\x73udo`). Such a command still gets Copy and
+ * Open in Terminal, where the owner reads it before pressing Enter.
  */
-function mentionsSudo(command: string): boolean {
-  return /\bsudo\b/i.test(command.replace(/["'\\]/g, ""));
+export function commandRunnable(command: string): boolean {
+  // A `$ ` line left in it is a transcript's prompt beside its output: Run would run the output.
+  if (/[`\\]|\$\(|\$\{|^\s*\$ /m.test(command)) return false;
+  return !/\b(?:sudo\w*|su|doas|pkexec|runuser|eval|exec)\b/i.test(command.replace(/["']/g, ""));
 }
 
 /**
@@ -196,8 +214,8 @@ const COMMAND_BUTTON = "inline-flex items-center gap-1 rounded-md border px-2 py
 /**
  * One command: Copy; Open in Terminal — a NEW Terminal window with the
  * command at its prompt, unsent, for the owner to read, run with Enter and
- * give a sudo password to; and Run — typed and run in a new Terminal, in
- * sight — only for a command without sudo. Both go through the desktop's
+ * give a sudo password to; and Run — pasted and run ONCE in a new Terminal,
+ * in sight — only for a command `commandRunnable` allows. Both go through the desktop's
  * `clawbox:open-terminal` (page.tsx). A reply still streaming gets no
  * buttons: half a command must not be runnable.
  */
@@ -208,7 +226,7 @@ function CommandCard({ command, labels, streaming }: { command: string; labels: 
     const timer = setTimeout(() => setCopied(false), 1600);
     return () => clearTimeout(timer);
   }, [copied]);
-  const openTerminal = (detail: { paste: string } | { command: string }) => {
+  const openTerminal = (detail: { paste: string } | { run: string }) => {
     window.dispatchEvent(new CustomEvent("clawbox:open-terminal", { detail }));
   };
   return (
@@ -236,12 +254,12 @@ function CommandCard({ command, labels, streaming }: { command: string; labels: 
               {labels.openInTerminal}
             </button>
           )}
-          {labels.run && !mentionsSudo(command) && (
+          {labels.run && commandRunnable(command) && (
             <button
               type="button"
               data-testid="chat-command-run"
               className={`${COMMAND_BUTTON} border-[#f97316]/50 bg-[#f97316]/10 text-[#fdba74] hover:bg-[#f97316]/20`}
-              onClick={() => openTerminal({ command })}
+              onClick={() => openTerminal({ run: command })}
             >
               <span aria-hidden="true" className="material-symbols-rounded" style={{ fontSize: 14 }}>play_arrow</span>
               {labels.run}
@@ -563,12 +581,13 @@ function parseBlocks(text: string, detailsLabel: string, embeds: boolean, stream
     // Fences are consumed at BLOCK level so a blank line inside one survives.
     // Splitting on blank lines first tore such a block in two and rendered the
     // halves as prose with stray backticks.
-    if (FENCE_RE.test(line)) {
+    const fence = FENCE_RE.exec(line)?.[1];
+    if (fence) {
       flushPara();
-      const lang = line.replace(/^\s*`+/, "").trim().split(/\s+/)[0];
+      const lang = line.replace(/^\s*(?:`+|~+)/, "").trim().split(/\s+/)[0];
       const body: string[] = [];
       i++;
-      while (i < lines.length && !FENCE_RE.test(lines[i])) {
+      while (i < lines.length && !closesFence(lines[i], fence)) {
         body.push(lines[i]);
         i++;
       }
@@ -708,12 +727,13 @@ function parseBlocks(text: string, detailsLabel: string, embeds: boolean, stream
       continue;
     }
 
-    // With command cards on, `sudo …` / `$ …` lines on their own are a block
-    // of their own, the way a fence holding them would be.
-    if (commands && COMMAND_LINE_RE.test(line)) {
+    // With command cards on, `sudo …` lines on their own are a block of their
+    // own, the way a fence holding them would be. A `$ …` line outside a fence
+    // stays prose: "$ 20 per month" is a price, not a prompt.
+    if (commands && SUDO_LINE_RE.test(line)) {
       flushPara();
       const run: string[] = [];
-      while (i < lines.length && COMMAND_LINE_RE.test(lines[i])) run.push(lines[i++]);
+      while (i < lines.length && SUDO_LINE_RE.test(lines[i])) run.push(lines[i++]);
       i--;
       blocks.push({ kind: "code", code: run.join("\n"), lang: "" });
       continue;

@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, render, screen, waitFor } from "@/tests/helpers/test-utils";
 import TerminalTabs from "@/components/TerminalTabs";
 import { PASTE_MODE_WAIT_MS } from "@/components/TerminalApp";
-import { DESKTOP_STATE_VERSION, sanitizeDesktopState } from "@/lib/desktop-state";
+import { DESKTOP_STATE_VERSION, sanitizeDesktopState, snapshotDesktop } from "@/lib/desktop-state";
 
 /**
  * A chat command card's Open in Terminal (TASK-3218): the window's
@@ -43,10 +43,13 @@ interface FakeTerm {
   lines: string[];
   modes: { bracketedPasteMode: boolean };
   press: (ev: Partial<KeyboardEvent>) => boolean | undefined;
+  /** What the owner types, as xterm hands it on. */
+  type: (data: string) => void;
 }
 const terms: FakeTerm[] = [];
 function makeTerm(): FakeTerm {
   let keyHandler: ((ev: KeyboardEvent) => boolean) | null = null;
+  let dataHandler: ((data: string) => void) | null = null;
   const term = {
     cols: 80, rows: 24,
     lines: [] as string[],
@@ -57,7 +60,8 @@ function makeTerm(): FakeTerm {
     writeln: (d: string) => { term.lines.push(d); },
     clear: () => {}, reset: () => { term.lines.length = 0; },
     getSelection: () => "",
-    onData: () => ({ dispose: () => {} }),
+    onData: (fn: (data: string) => void) => { dataHandler = fn; return { dispose: () => {} }; },
+    type: (data: string) => dataHandler?.(data),
     attachCustomKeyEventHandler: (fn: (ev: KeyboardEvent) => boolean) => { keyHandler = fn; },
     press: (ev: Partial<KeyboardEvent>) => keyHandler?.({ type: "keydown", preventDefault: () => {}, ...ev } as KeyboardEvent),
   };
@@ -173,6 +177,61 @@ describe("a Terminal opened from a chat command card", () => {
     expect(typed()).toEqual(["df -h"]);
   });
 
+  it("drops a pending paste when the owner types first, and says so: it would land in their line", async () => {
+    render(<TerminalTabs pasteCommand={"cd /srv\nmake install"} onStateChange={() => {}} />);
+    await waitFor(() => expect(shellSockets()).toHaveLength(1));
+    await newShell(0, "Welcome\r\n");
+    // Waiting for bracketed paste mode, the owner starts typing.
+    act(() => { terms[0].type("l"); });
+    expect(screen.getByTestId("terminal-notice")).toHaveTextContent(/not put at the prompt/);
+    bracketed = true;
+    await act(async () => { sockets[0].message({ type: "output", data: "\x1b[?2004h$ " }); });
+    expect(typed()).toEqual(["l"]);
+  });
+
+  it("keeps a pending paste through xterm's own answers to the shell's queries: they are not the owner typing", async () => {
+    render(<TerminalTabs pasteCommand={"cd /srv\nmake install"} onStateChange={() => {}} />);
+    await waitFor(() => expect(shellSockets()).toHaveLength(1));
+    await newShell(0, "Welcome\r\n");
+    act(() => {
+      terms[0].type("\x1b[?1;2c");
+      terms[0].type("\x1b[24;1R");
+      terms[0].type("\x1b]11;rgb:0000/0000/0000\x1b\\");
+      terms[0].type("\x1b[I");
+    });
+    expect(screen.queryByTestId("terminal-notice")).toBeNull();
+    bracketed = true;
+    await act(async () => { sockets[0].message({ type: "output", data: "\x1b[?2004h$ " }); });
+    expect(typed().at(-1)).toBe("\x1b[200~cd /srv\nmake install\x1b[201~");
+  });
+
+  it("says so when the connection dropped before a pending paste went, and the new shell gets nothing", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    render(<TerminalTabs pasteCommand={"cd /srv\nmake install"} />);
+    await waitFor(() => expect(shellSockets()).toHaveLength(1));
+    await newShell(0, "Welcome\r\n");
+    await act(async () => { sockets[0].drop(1006); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(3100); });
+    await waitFor(() => expect(shellSockets()).toHaveLength(2));
+    expect(screen.getByTestId("terminal-notice")).toHaveTextContent(/not put at the prompt/);
+    bracketed = true;
+    await newShell(1, "\x1b[?2004h$ ");
+    expect(typed()).toEqual([]);
+  });
+
+  it("drops a one-line paste too when a key reaches the shell before the shell's first output", async () => {
+    render(<TerminalTabs pasteCommand="uptime" onStateChange={() => {}} />);
+    await waitFor(() => expect(shellSockets()).toHaveLength(1));
+    await act(async () => {
+      sockets[0].open();
+      sockets[0].message({ type: "started", session: SESSION_NEW, shell: "/bin/bash", cwd: "/" });
+    });
+    act(() => { terms[0].type("x"); });
+    await act(async () => { sockets[0].message({ type: "output", data: "$ " }); });
+    expect(typed()).toEqual(["x"]);
+    expect(screen.getByTestId("terminal-notice")).toHaveTextContent(/not put at the prompt/);
+  });
+
   it("is a one-shot of the window's record: a restored window carries no paste", () => {
     const state = sanitizeDesktopState({
       v: DESKTOP_STATE_VERSION,
@@ -181,5 +240,69 @@ describe("a Terminal opened from a chat command card", () => {
       focusedId: null,
     });
     expect(state?.windows[0].meta).toEqual({ command: "htop" });
+  });
+});
+
+describe("a Terminal opened by a chat command card's Run", () => {
+  it("pastes the command as ONE bracketed paste (a tab is text), then a separate Enter, once the shell asks for that mode", async () => {
+    render(<TerminalTabs runCommand={"printf 'a\tb\\n'"} onStateChange={() => {}} />);
+    await waitFor(() => expect(shellSockets()).toHaveLength(1));
+    await newShell(0, "Welcome\r\n");
+    expect(typed()).toEqual([]);
+    bracketed = true;
+    await act(async () => { sockets[0].message({ type: "output", data: "\x1b[?2004h$ " }); });
+    expect(typed()).toEqual(["\x1b[200~printf 'a\tb\\n'\x1b[201~", "\r"]);
+    await act(async () => { sockets[0].message({ type: "output", data: "a\tb\r\n$ " }); });
+    expect(typed()).toHaveLength(2);
+  });
+
+  it("never runs it again: Enter after the shell ended starts a plain shell, and the tab is saved without it", async () => {
+    bracketed = true;
+    const onStateChange = vi.fn();
+    render(<TerminalTabs runCommand="uptime" onStateChange={onStateChange} />);
+    await waitFor(() => expect(shellSockets()).toHaveLength(1));
+    await newShell(0, "$ ");
+    expect(typed()).toEqual(["\x1b[200~uptime\x1b[201~", "\r"]);
+    await waitFor(() => expect(onStateChange).toHaveBeenLastCalledWith({ tabs: [{ id: 1, session: SESSION_NEW }], activeId: 1, nextId: 2 }));
+    await act(async () => {
+      sockets[0].message({ type: "exit", code: 0 });
+      sockets[0].drop(1000);
+    });
+    act(() => { terms[0].press({ key: "Enter" }); });
+    await waitFor(() => expect(shellSockets()).toHaveLength(2));
+    await newShell(1, "$ ");
+    expect(typed()).toEqual(["\x1b[200~uptime\x1b[201~", "\r"]);
+  });
+
+  it("never runs it in the new shell a dropped connection brings", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    bracketed = true;
+    render(<TerminalTabs runCommand="df -h" />);
+    await waitFor(() => expect(shellSockets()).toHaveLength(1));
+    await newShell(0, "$ ");
+    expect(typed()).toEqual(["\x1b[200~df -h\x1b[201~", "\r"]);
+    await act(async () => { sockets[0].drop(1006); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(3100); });
+    await waitFor(() => expect(shellSockets()).toHaveLength(2));
+    await newShell(1, "$ ");
+    expect(typed()).toHaveLength(2);
+  });
+
+  it("is dropped, with no Enter, when the owner types before it went", async () => {
+    render(<TerminalTabs runCommand="make test" onStateChange={() => {}} />);
+    await waitFor(() => expect(shellSockets()).toHaveLength(1));
+    await newShell(0, "Welcome\r\n");
+    act(() => { terms[0].type("q"); });
+    bracketed = true;
+    await act(async () => { sockets[0].message({ type: "output", data: "\x1b[?2004h$ " }); });
+    expect(typed()).toEqual(["q"]);
+    expect(screen.getByTestId("terminal-notice")).toHaveTextContent(/not put at the prompt/);
+  });
+
+  it("strips the window's `run` and `paste` from a saved desktop: a restored window runs nothing", () => {
+    const snap = snapshotDesktop([{ id: "terminal-1", appId: "terminal", minimized: false, zIndex: 1, meta: { run: "make deploy", paste: "sudo reboot", command: "htop" } }], { savedAt: 1 });
+    expect(snap.windows[0].meta).toEqual({ command: "htop" });
+    const state = sanitizeDesktopState({ ...snap, windows: [{ ...snap.windows[0], meta: { run: "make deploy" } }] });
+    expect(state?.windows[0].meta).toBeUndefined();
   });
 });

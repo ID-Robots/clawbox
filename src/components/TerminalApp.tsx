@@ -97,9 +97,17 @@ export interface TerminalAppProps {
    * one bracketed paste, once the shell has turned that mode on; a shell that
    * does not within PASTE_MODE_WAIT_MS gets nothing, and neither does a text
    * holding a control character. Never again: not on a reconnect, a reattach,
-   * or a new shell after a gone or ended one. Read once.
+   * or a new shell after a gone or ended one. Read once. If the owner types
+   * before it goes, it is dropped (and said so): it would land in their line.
    */
   pasteCommand?: string;
+  /**
+   * A chat command card's Run: the same one-shot as `pasteCommand` — the
+   * first shell only, read once, never on a reconnect, a reattach or a new
+   * shell, never saved — but always as one bracketed paste (a literal tab is
+   * text, not completion), followed by a separate Enter that runs it.
+   */
+  runCommand?: string;
   /**
    * Whether this terminal is the one on screen. A tab strip keeps every
    * terminal mounted so its shell survives a switch; the one that just became
@@ -416,6 +424,13 @@ const FOREGROUND_WAIT_MS = 400;
 /** An answer is reused this long, on `performance.now()`: a held key asks once. */
 const FOREGROUND_REUSE_MS = 500;
 
+/**
+ * What xterm sends the shell on its own, answering a query (device
+ * attributes, cursor position, status, a mode report, a colour, focus): not
+ * the owner typing, so it leaves a pending paste alone.
+ */
+const TERMINAL_REPLY_RE = /^(?:\x1b\[[?>=]?[\d;]*(?:c|R|n|\$y)|\x1b\[[IO]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1bP[^\x1b]*\x1b\\)$/;
+
 /** How long a multi-line `pasteCommand` waits, from the shell's first output, for it to turn bracketed paste on. */
 export const PASTE_MODE_WAIT_MS = 10_000;
 
@@ -429,7 +444,7 @@ function commandForPrompt(command: string): string | null {
   return text.trim() && !/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/.test(text) ? text : null;
 }
 
-function TerminalInner({ initialCommand, pasteCommand, active = true, onTabAction, onOpenSettings, onBell, persist = false, session, onSession }: TerminalAppProps) {
+function TerminalInner({ initialCommand, pasteCommand, runCommand, active = true, onTabAction, onOpenSettings, onBell, persist = false, session, onSession }: TerminalAppProps) {
   const tr = useTr();
   // Read through a ref for the same reason `initialCommand` is: `connect` must
   // not change identity — and with it the live socket's handlers — because the
@@ -521,7 +536,9 @@ function TerminalInner({ initialCommand, pasteCommand, active = true, onTabActio
   }, [initialCommand]);
   // `pasteCommand`: handed to the first socket and never again; that socket
   // holds it as pending until its shell's output lets it go (or drops it).
-  const pasteRef = useRef<string | null>(pasteCommand || null);
+  const pasteRef = useRef<string | null>(runCommand || pasteCommand || null);
+  // Whether that text is a Run's: an Enter follows the paste.
+  const pasteRunsRef = useRef(Boolean(runCommand));
   const pendingPasteRef = useRef<string | null>(null);
   const pasteTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -554,6 +571,16 @@ function TerminalInner({ initialCommand, pasteCommand, active = true, onTabActio
     noticeTimerRef.current = null;
     if (mountedRef.current) setNotice(null);
   }, []);
+  // A pending paste not put at the prompt, and said so; Copy on the card
+  // still has it. Also when the owner types before it went: it would land in
+  // the middle of their line, and a Run's Enter would run that.
+  const dropPendingPaste = useCallback(() => {
+    if (pendingPasteRef.current === null) return;
+    pendingPasteRef.current = null;
+    if (pasteTimerRef.current) clearTimeout(pasteTimerRef.current);
+    pasteTimerRef.current = null;
+    showNotice(trRef.current("terminal.pasteNotSafe", "The command was not put at the prompt: it cannot go there safely as one paste. Copy it from the chat instead."), true);
+  }, [showNotice]);
 
   // Counts what the shell has been sent. An answer to "which program is in
   // front?" is only good while this stands still: anything typed can start
@@ -565,9 +592,10 @@ function TerminalInner({ initialCommand, pasteCommand, active = true, onTabActio
   const sendToShell = useCallback((data: string) => {
     const ws = wsRef.current;
     if (!ws || ws.readyState !== WebSocket.OPEN) return;
+    dropPendingPaste();
     if (data !== CTRL_V) inputGenerationRef.current += 1;
     ws.send(JSON.stringify({ type: "input", data }));
-  }, []);
+  }, [dropPendingPaste]);
 
   // A plain Ctrl+V the browser has been let have (see the key handler): the
   // shell is owed its ^V unless the paste event that follows carries a picture
@@ -1125,6 +1153,8 @@ function TerminalInner({ initialCommand, pasteCommand, active = true, onTabActio
     }
     wsRef.current = ws;
     pendingCommandRef.current = initialCommandRef.current?.trim() || null;
+    // One the last socket never delivered goes unsaid no more; this socket gets only a first one.
+    dropPendingPaste();
     pendingPasteRef.current = pasteRef.current;
     pasteRef.current = null;
     // Called once the output in front of it has been drawn: one line goes as
@@ -1135,7 +1165,8 @@ function TerminalInner({ initialCommand, pasteCommand, active = true, onTabActio
       const pending = pendingPasteRef.current;
       if (pending === null || wsRef.current !== ws || ws.readyState !== WebSocket.OPEN) return;
       const text = commandForPrompt(pending);
-      const oneLine = text !== null && !/[\n\t]/.test(text);
+      const runIt = pasteRunsRef.current;
+      const oneLine = !runIt && text !== null && !/[\n\t]/.test(text);
       if (text !== null && !oneLine && !term.modes.bracketedPasteMode) {
         pasteTimerRef.current ??= setTimeout(() => {
           pasteTimerRef.current = null;
@@ -1149,12 +1180,10 @@ function TerminalInner({ initialCommand, pasteCommand, active = true, onTabActio
       pasteTimerRef.current = null;
       inputGenerationRef.current += 1;
       ws.send(JSON.stringify({ type: "input", data: oneLine ? text : bracketedPaste(text) }));
+      // A Run's Enter, on its own: the paste is the shell's line, then it runs.
+      if (runIt) ws.send(JSON.stringify({ type: "input", data: "\r" }));
     };
-    // Not pasted, and said so; Copy on the card still has it.
-    const dropPaste = () => {
-      pendingPasteRef.current = null;
-      showNotice(trRef.current("terminal.pasteNotSafe", "The command was not put at the prompt: it cannot go there safely as one paste. Copy it from the chat instead."), true);
-    };
+    const dropPaste = dropPendingPaste;
     updateStatus("connecting");
 
     ws.onopen = () => {
@@ -1170,6 +1199,8 @@ function TerminalInner({ initialCommand, pasteCommand, active = true, onTabActio
       // Forward terminal input → server
       inputDisposableRef.current = term.onData((data: string) => {
         if (ws.readyState === WebSocket.OPEN) {
+          // xterm's own answers to the shell's queries come this way too: not typing.
+          if (!TERMINAL_REPLY_RE.test(data)) dropPendingPaste();
           inputGenerationRef.current += 1;
           ws.send(JSON.stringify({ type: "input", data }));
         }
@@ -1268,7 +1299,7 @@ function TerminalInner({ initialCommand, pasteCommand, active = true, onTabActio
         }
       }
     };
-  }, [wsUrl, updateStatus, releaseAfterFailedConnect, wireTerminal, ensureWebgl, snapCells, copyAndTell, armCtrlV, flushCtrlV, answerForeground, showNotice]);
+  }, [wsUrl, updateStatus, releaseAfterFailedConnect, wireTerminal, ensureWebgl, snapCells, copyAndTell, armCtrlV, flushCtrlV, answerForeground, dropPendingPaste]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -1554,11 +1585,12 @@ function TerminalInner({ initialCommand, pasteCommand, active = true, onTabActio
       else if (e.ctrlKey && e.key.length === 1) data = String.fromCharCode(e.key.toUpperCase().charCodeAt(0) - 64);
       if (data) {
         e.preventDefault();
+        dropPendingPaste();
         inputGenerationRef.current += 1;
         ws.send(JSON.stringify({ type: "input", data }));
       }
     }
-  }, []);
+  }, [dropPendingPaste]);
 
   const theme = terminalThemeFor(settings.theme);
   const colors = theme.colors;

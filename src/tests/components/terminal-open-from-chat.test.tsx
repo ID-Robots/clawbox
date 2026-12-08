@@ -10,7 +10,7 @@ import { _resetSessionUserForTest } from "@/lib/use-session-user";
 // and-run `initialCommand`; `command` (the card's Run, the Coding Agent) is
 // what it always was.
 
-const { tabsProps } = vi.hoisted(() => ({ tabsProps: [] as Array<{ mount: number; props: Record<string, unknown> }> }));
+const { tabsProps, popupProps } = vi.hoisted(() => ({ tabsProps: [] as Array<{ mount: number; props: Record<string, unknown> }>, popupProps: [] as Array<Record<string, unknown>> }));
 vi.mock("@/components/TerminalTabs", async () => {
   const { useState } = await import("react");
   let mounts = 0;
@@ -24,7 +24,7 @@ vi.mock("@/components/TerminalTabs", async () => {
 });
 vi.mock("@/components/Mascot", () => ({ default: () => null }));
 vi.mock("@/components/ChatPopup", () => ({
-  default: () => null,
+  default: (props: Record<string, unknown>) => { popupProps.push(props); return null; },
   CHAT_PANEL_GAP: 12,
 }));
 vi.mock("@/components/TimezoneAdopter", () => ({ default: () => null }));
@@ -33,6 +33,8 @@ vi.mock("@/components/TimezoneAdopter", () => ({ default: () => null }));
 vi.setConfig({ testTimeout: 20_000, hookTimeout: 20_000 });
 
 const OWNER = { username: "clawbox", isOwner: true, multiUser: false };
+let me: Record<string, unknown> = OWNER;
+let fetchStub: ReturnType<typeof vi.fn<(input: unknown, init?: RequestInit) => Promise<unknown>>>;
 
 function answer(body: unknown, statusCode = 200) {
   return {
@@ -50,15 +52,18 @@ beforeEach(() => {
   resetHarnessCache();
   _resetSessionUserForTest();
   tabsProps.length = 0;
+  popupProps.length = 0;
+  me = OWNER;
   localStorage.clear();
-  vi.stubGlobal("fetch", vi.fn(async (input: unknown) => {
+  fetchStub = vi.fn<(input: unknown, init?: RequestInit) => Promise<unknown>>(async (input) => {
     const url = String(input);
-    if (url.includes("/setup-api/users/me")) return answer(OWNER);
+    if (url.includes("/setup-api/users/me")) return answer(me);
     if (url.includes("/setup-api/setup/status")) return answer({ setup_complete: true });
     if (url.includes("/setup-api/harness/active")) return answer({ active: "openclaw", edition: "openclaw", activeKnown: true });
     if (url.includes("/setup-api/kv?key=ui:pending-actions")) return answer({ value: "[]" });
     return answer({});
-  }));
+  });
+  vi.stubGlobal("fetch", fetchStub);
   vi.stubGlobal("matchMedia", (query: string) => ({
     matches: false,
     media: query,
@@ -103,5 +108,58 @@ describe("the desktop opening a Terminal for a chat command card", () => {
     await waitFor(() => expect(windows()).toHaveLength(2));
     expect(windows()[1].initialCommand).toBe("uptime");
     expect(windows()[1].pasteCommand).toBeUndefined();
+  });
+
+  it("hands Run's command to a new window to run ONCE (`runCommand`), never as the window's typed-again `initialCommand`", async () => {
+    render(<ChromeDesktop />);
+    await waitFor(() => expect(document.querySelector("[data-desktop-icon-id]")).not.toBeNull());
+    openTerminal({ run: "uptime" });
+    await waitFor(() => expect(windows()).toHaveLength(1));
+    expect(windows()[0].runCommand).toBe("uptime");
+    expect(windows()[0].initialCommand).toBeUndefined();
+    expect(windows()[0].pasteCommand).toBeUndefined();
+  });
+
+  it("runs nothing it was asked to Run that Run is not for: such a command is only put at the prompt", async () => {
+    render(<ChromeDesktop />);
+    await waitFor(() => expect(document.querySelector("[data-desktop-icon-id]")).not.toBeNull());
+    openTerminal({ run: "$(printf '\\x73udo') reboot" });
+    await waitFor(() => expect(windows()).toHaveLength(1));
+    expect(windows()[0].runCommand).toBeUndefined();
+    expect(windows()[0].pasteCommand).toBe("$(printf '\\x73udo') reboot");
+  });
+
+  it("keeps a card's paste and run out of the saved desktop: the live window has them, localStorage never does", async () => {
+    render(<ChromeDesktop />);
+    await waitFor(() => expect(document.querySelector("[data-desktop-icon-id]")).not.toBeNull());
+    openTerminal({ paste: "echo pasted-once" });
+    openTerminal({ run: "echo run-once" });
+    await waitFor(() => expect(windows()).toHaveLength(2));
+    expect(windows()[0].pasteCommand).toBe("echo pasted-once");
+    expect(windows()[1].runCommand).toBe("echo run-once");
+    await wait(700);
+    const saved = Object.keys(localStorage).map((key) => localStorage.getItem(key) ?? "").join("\n");
+    expect(saved).toContain('"appId":"terminal"');
+    expect(saved).not.toContain("pasted-once");
+    expect(saved).not.toContain("run-once");
+    const posted = fetchStub.mock.calls.map(([, init]) => String(init?.body ?? "")).join("\n");
+    // The desktop-state request went, with the windows and without what they deliver.
+    await waitFor(() => expect(fetchStub.mock.calls.some(([url, init]) => String(url).includes("/setup-api/desktop/state") && String(init?.body ?? "").includes('"appId":"terminal"'))).toBe(true), { timeout: 5000 });
+    expect(fetchStub.mock.calls.map(([, init]) => String(init?.body ?? "")).join("\n")).not.toContain("pasted-once");
+    expect(posted).not.toContain("pasted-once");
+    expect(posted).not.toContain("run-once");
+  });
+
+  it("tells the chat whether this desktop has a Terminal: an owner's has, a member of staff's has not", async () => {
+    const { unmount } = render(<ChromeDesktop />);
+    await waitFor(() => expect(popupProps.length).toBeGreaterThan(0));
+    await waitFor(() => expect(popupProps[popupProps.length - 1].terminal).toBe(true));
+    unmount();
+    _resetSessionUserForTest();
+    popupProps.length = 0;
+    me = { username: "staff", isOwner: false, multiUser: true, orgMode: true };
+    render(<ChromeDesktop />);
+    await waitFor(() => expect(popupProps.length).toBeGreaterThan(0));
+    await waitFor(() => expect(popupProps[popupProps.length - 1].terminal).toBe(false));
   });
 });
