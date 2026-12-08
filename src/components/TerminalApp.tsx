@@ -624,6 +624,9 @@ function TerminalInner({ initialCommand, pasteCommand, runCommand, active = true
     ctrlVOwedRef.current.clear();
   }, [takeCtrlV, sendToShell]);
   const armCtrlV = useCallback((repeat: boolean) => {
+    // The owner pressed a key: a pending paste must not go (nor a Run's Enter)
+    // in the moment before this press's ^V or picture reaches the shell.
+    dropPendingPaste();
     // The press before this one got no paste event: its ^V goes first.
     if (takeCtrlV()) sendToShell(CTRL_V);
     ctrlVRepeatRef.current = repeat;
@@ -631,7 +634,7 @@ function TerminalInner({ initialCommand, pasteCommand, runCommand, active = true
       ctrlVTimerRef.current = null;
       sendToShell(CTRL_V);
     }, CTRL_V_PASTE_WAIT_MS);
-  }, [takeCtrlV, sendToShell]);
+  }, [takeCtrlV, sendToShell, dropPendingPaste]);
 
   // May a pasted picture go to the program in front? The box says (the PTY
   // server's `foreground` answer, scripts/terminal-foreground.mjs). One

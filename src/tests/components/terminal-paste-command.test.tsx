@@ -299,6 +299,21 @@ describe("a Terminal opened by a chat command card's Run", () => {
     expect(screen.getByTestId("terminal-notice")).toHaveTextContent(/not put at the prompt/);
   });
 
+  it("is dropped, with no Enter, the moment the owner presses Ctrl+V: not when the press's ^V goes 120 ms later", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    render(<TerminalTabs runCommand="make test" onStateChange={() => {}} />);
+    await waitFor(() => expect(shellSockets()).toHaveLength(1));
+    await newShell(0, "Welcome\r\n");
+    act(() => { terms[0].press({ key: "v", code: "KeyV", ctrlKey: true }); });
+    // The shell turns bracketed paste on before the press's ^V went.
+    bracketed = true;
+    await act(async () => { sockets[0].message({ type: "output", data: "\x1b[?2004h$ " }); });
+    expect(typed()).toEqual([]);
+    expect(screen.getByTestId("terminal-notice")).toHaveTextContent(/not put at the prompt/);
+    await act(async () => { await vi.advanceTimersByTimeAsync(200); });
+    expect(typed()).toEqual(["\x16"]);
+  });
+
   it("strips the window's `run` and `paste` from a saved desktop: a restored window runs nothing", () => {
     const snap = snapshotDesktop([{ id: "terminal-1", appId: "terminal", minimized: false, zIndex: 1, meta: { run: "make deploy", paste: "sudo reboot", command: "htop" } }], { savedAt: 1 });
     expect(snap.windows[0].meta).toEqual({ command: "htop" });
