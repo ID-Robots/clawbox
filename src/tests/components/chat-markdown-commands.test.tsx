@@ -184,6 +184,9 @@ describe("command cards", () => {
     ["timeout 5 . ./setup"],
     ["nice -n 5 . ./setup"],
     ["A=1 command -- . ./setup"],
+    ["2>/dev/null . ./setup"],
+    ["> out . ./setup"],
+    ["MODE=x 2>&1 . ./setup"],
     ["MODE=\"a\nb\" . ./setup"],
     ["# don't\nMODE=\"a b\" . ./setup\necho 'x'"],
     ["lua5.4 -e 'os.execute(\"id\")'"],
@@ -222,17 +225,19 @@ describe("command cards", () => {
     "ls -la", "df -h", "git status", "npm run build", "openclaw status", "git add .", "cd ~/project && ls ./src", "env | grep PATH",
     // A `.` that is an argument, also after assignments or a wrapper.
     "git add . && git commit -m wip", "MODE=test git add .", "MODE=\"a b\" git add .", "env -i MODE=test git add .", "command -p git add .",
-    "timeout 5 git add .", "nice -n 5 make -C . all", "git add env . && git commit -m wip", "cp -r timeout . && ls",
+    "timeout 5 git add .", "git add . 2>/dev/null", "ls -la > out.txt", "nice -n 5 make -C . all", "git add env . && git commit -m wip", "cp -r timeout . && ls",
   ])("still offers Run for a plain command: %j", (command) => {
     draw(`\`\`\`bash\n${command}\n\`\`\``);
     expect(screen.getByTestId("chat-command-run")).toBeInTheDocument();
   });
 
   it("checks a long line of separators in linear time (no rescan per `|-`)", () => {
-    const line = `printf '%s' '${"|-".repeat(16_000)}'`;
-    const started = performance.now();
-    commandRunnable(line);
-    expect(performance.now() - started).toBeLessThan(250);
+    for (const piece of ["|-", "|>", "|2>"]) {
+      const line = `printf '%s' '${piece.repeat(16_000)}'`;
+      const started = performance.now();
+      commandRunnable(line);
+      expect(performance.now() - started).toBeLessThan(250);
+    }
   });
 
   it("draws a reply still streaming as a card with no buttons", () => {

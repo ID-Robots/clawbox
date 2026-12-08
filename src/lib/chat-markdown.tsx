@@ -205,9 +205,10 @@ function commandText(code: string, lang: string): string | null {
  */
 const RUN_INTERPRETER_RE = /^(?:sh|bash|zsh|dash|ash|ksh|csh|tcsh|fish|python|pypy|perl|ruby|node|nodejs|awk|gawk|mawk|nawk|php|lua|tclsh|expect|busybox|xargs|source|fc)[\d.]*$/i;
 // A `.` word where a command goes: after a line start, `|;&(` or a keyword, and then only
-// assignments (`A=b`, `A+=b`, `A=(b c)`), wrappers, options (`-p`, `--`) and a number (`timeout 5`).
+// assignments (`A=b`, `A+=b`, `A=(b c)`), wrappers, options (`-p`, `--`), redirections (`2>/dev/null`,
+// `> out`) and a number (`timeout 5`).
 // No item runs over a separator `|;&()<>`: a long `|-|-…` line would make every separator restart the scan.
-const DOT_COMMAND_RE = /(?:^|[|;&(]|\b(?:if|then|do|else|elif|while|until|time|builtin|command)\s)\s*(?:(?:[A-Za-z_]\w*\+?=(?:\([^()]*\)|[^\s|;&()<>])*|(?:env|nohup|nice|timeout|setsid|stdbuf|command|builtin|time)|-[^\s|;&()<>]*|\d[^\s|;&()<>]*)\s+)*\.\s/m;
+const DOT_COMMAND_RE = /(?:^|[|;&(]|\b(?:if|then|do|else|elif|while|until|time|builtin|command)\s)\s*(?:(?:[A-Za-z_]\w*\+?=(?:\([^()]*\)|[^\s|;&()<>])*|(?:env|nohup|nice|timeout|setsid|stdbuf|command|builtin|time)|-[^\s|;&()<>]*|\d*[<>]+&?\s*[^\s|;&()<>]*|\d[^\s|;&()<>]*)\s+)*\.\s/m;
 export function commandRunnable(command: string): boolean {
   // A `$ ` line left in it is a transcript's prompt beside its output: Run would run the output.
   if (/[`\\$*?[\]{}!]|^\s*\^/m.test(command)) return false;
