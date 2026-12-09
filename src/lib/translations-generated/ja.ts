@@ -403,6 +403,7 @@ const table: Record<string, string> = {
   "chat.clarify.submit": "回答を送信",
   "chat.clarify.submitFor": "この質問に回答を送信: {question}",
   "chat.clarify.title": "アシスタントが回答を待っています",
+  "chat.clawaiGettingReady": "ClawBox AI を準備しています。少々お待ちください…",
   "chat.closePreview": "プレビューを閉じる",
   "chat.composer.options": "チャットの設定",
   "chat.connectingGateway": "ゲートウェイに接続中...",

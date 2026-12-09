@@ -74,7 +74,9 @@ import {
   type EmailGesture,
 } from '@/lib/chat-email-batch'
 import { installPendingRefresh } from '@/lib/email-pending-refresh'
-import { chatFailureNote, describeChatFailure, describeFallbackReply, describeImageFailure, EMPTY_RUN_TEXT, isUnacknowledgedTurn, UNACKNOWLEDGED_TURN_TEXT, userChatLimitSentence } from '@/lib/chat-error-text'
+import { chatFailureNote, describeChatFailure, describeFallbackReply, describeImageFailure, EMPTY_RUN_TEXT, isUnacknowledgedTurn, TRIAL_CLAWAI_NOT_READY_TEXT, UNACKNOWLEDGED_TURN_TEXT, userChatLimitSentence } from '@/lib/chat-error-text'
+import { TrialClawaiNotReadyError, waitForTrialClawai } from '@/lib/trial-client'
+import { useSettledSessionUser } from '@/lib/use-session-user'
 import {
   SESSION_EXPIRED_CHAT_MESSAGE,
   SESSION_EXPIRED_EVENT,
@@ -502,7 +504,9 @@ interface ChatModelState {
 // see a raw fully-qualified model id. When the provider has multiple
 // curated models a secondary dropdown appears next to this one for
 // model selection (see renderProviderModelPicker).
-function getChatModelOptionText(option: ChatModelState['options'][number]) {
+function getChatModelOptionText(option: ChatModelState['options'][number], trial = false) {
+  // A trial's ClawBox AI is the claim's to set up, never the visitor's (TASK-3377).
+  if (trial && option.provider === 'clawai' && (option.reauthRequired || !option.available)) return `${option.label} - Not ready yet`
   if (option.reauthRequired) return `${option.label} - Sign in again in Settings`
   if (!option.available) return `${option.label} - Set up in Settings`
   return option.label || option.id
@@ -522,8 +526,8 @@ function thinkingSnapDue(state: ChatModelState, current: ThinkingLevel): boolean
   return readPersistedThinkingLevel(provider, cfg) !== current
 }
 
-function getProviderPillText(option: ChatModelState['options'][number]): string {
-  const full = getChatModelOptionText(option)
+function getProviderPillText(option: ChatModelState['options'][number], trial = false): string {
+  const full = getChatModelOptionText(option, trial)
   if (!option.available) return full
   return chatProviderPillLabel(option.label ?? '') ?? full
 }
@@ -1038,10 +1042,16 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, onOpen
   // handlers outlive the render that created them and must still speak the
   // owner's current language.
   const clawaiUsageSnapshot = useClawaiUsageSnapshot()
+  // A trial ClawBox (TASK-3377): its ClawBox AI is the claim's, so a message
+  // waits for that setup and a refused connection is never the visitor's to
+  // sign in again. Not answered yet is not a trial.
+  const trial = useSettledSessionUser()?.trial === true
+  const trialRef = useRef(trial)
   const failureWordsRef = useRef<ChatFailureWords>({ t, locale })
   useEffect(() => {
-    failureWordsRef.current = { t, locale, clawaiUsage: clawaiUsageSnapshot.usage, timeZone: clawaiUsageSnapshot.timeZone }
-  }, [t, locale, clawaiUsageSnapshot])
+    trialRef.current = trial
+    failureWordsRef.current = { t, locale, clawaiUsage: clawaiUsageSnapshot.usage, timeZone: clawaiUsageSnapshot.timeZone, ...(trial ? { trial } : {}) }
+  }, [t, locale, clawaiUsageSnapshot, trial])
   const [panelWidth, setPanelWidth] = useState<number | null>(initialPanelWidth && initialPanelWidth > 0 ? initialPanelWidth : null)
   // A PHONE never draws the docked panel. Its geometry is a desktop one — a
   // column anchored to the right edge at a width chosen on a big screen — which
@@ -6487,6 +6497,23 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, onOpen
       const startingUp = failureWordsRef.current.t('chat.startingUp')
       const startingWait = new AbortController()
       startingWaitsRef.current.set(keyAtSend, startingWait)
+      // A trial ClawBox's claim may still be setting up ClawBox AI (TASK-3377):
+      // hold the message under "Getting ClawBox AI ready…" and send it once,
+      // when that is done; a wait that runs out says so instead. Stop ends it.
+      if (!attach && trialRef.current) {
+        const gettingReady = failureWordsRef.current.t('chat.clawaiGettingReady')
+        try {
+          await waitForTrialClawai(true, {
+            signal: startingWait.signal,
+            onWaiting: () => { if (runIdRef.current === idempotencyKey) setTurnStatus(gettingReady) },
+          })
+        } catch (err) {
+          if (startingWaitsRef.current.get(keyAtSend) === startingWait) startingWaitsRef.current.delete(keyAtSend)
+          throw err instanceof Error && err.name === 'AbortError' ? new HarnessError('aborted', 'Stopped.') : err
+        } finally {
+          setTurnStatus(prev => (prev === gettingReady ? null : prev))
+        }
+      }
       result = attach
         ? await (adapter.attachLiveTurn?.(onEvent) ?? Promise.resolve(null))
         : await retryWhileAgentStarting(() => adapter.sendTurn({
@@ -6533,7 +6560,9 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, onOpen
         ? undefined
         : unacknowledged
           ? UNACKNOWLEDGED_TURN_TEXT
-          : describeChatFailure(err instanceof Error ? err.message : undefined, undefined, failureWordsRef.current)
+          : err instanceof TrialClawaiNotReadyError
+            ? TRIAL_CLAWAI_NOT_READY_TEXT
+            : describeChatFailure(err instanceof Error ? err.message : undefined, undefined, failureWordsRef.current)
       settleRun(keyAtSend, failure)
       // It failed in a tab the owner has left: the composer, the caret and
       // the pills on screen belong to the tab they are looking at now, and
@@ -7222,6 +7251,15 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, onOpen
     if (!target) return
 
     if (!target.available || !target.model) {
+      // A trial's ClawBox AI: nothing in Settings would help (TASK-3377).
+      if (trialRef.current && target.provider === 'clawai') {
+        setMessages(prev => [...prev, {
+          role: 'system',
+          text: `${target.label} is not ready on this trial ClawBox yet, and there is nothing to set up. Try it again in a few minutes.`,
+          timestamp: Date.now(),
+        }])
+        return
+      }
       // Settings is an app window like any other: on a phone it would open
       // under the full-screen chat. The note below is still there when the
       // owner comes back to the conversation.
@@ -8130,11 +8168,11 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, onOpen
       ?? (unselectableActive ? '' : (chatModelState.options[0]?.id ?? ''))
     const activeOption = chatModelState.options.find(o => o.id === activeId)
     const triggerLabel = activeOption
-      ? getProviderPillText(activeOption)
+      ? getProviderPillText(activeOption, trial)
       : (unselectableActive ? (chatModelState.activeLabel ?? t('chat.noChatModel')) : activeId)
     const options = chatModelState.options.map((option) => ({
       id: option.id,
-      label: getChatModelOptionText(option),
+      label: getChatModelOptionText(option, trial),
     }))
     return { activeId, triggerLabel, options }
   })()

@@ -7,7 +7,8 @@ import Link from 'next/link'
 import { buildDeviceConnectParams } from '@/lib/gateway-device-identity'
 import * as kv from '@/lib/client-kv'
 import { useSettledSessionUser } from '@/lib/use-session-user'
-import { chatFailureNote, describeChatFailure, describeFallbackReply, EMPTY_RUN_TEXT } from '@/lib/chat-error-text'
+import { chatFailureNote, describeChatFailure, describeFallbackReply, EMPTY_RUN_TEXT, TRIAL_CLAWAI_NOT_READY_TEXT } from '@/lib/chat-error-text'
+import { TrialClawaiNotReadyError, waitForTrialClawai } from '@/lib/trial-client'
 import {
   SESSION_EXPIRED_CHAT_MESSAGE,
   SESSION_EXPIRED_EVENT,
@@ -419,13 +420,20 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
     onPhoneChromeHiddenChange?.(fullscreenChat)
   }, [fullscreenChat, onPhoneChromeHiddenChange])
   const headerHidden = fullscreenChat && !headerPeek
+  // Who is looking, once the box has said. A trial ClawBox (TASK-3377) holds a
+  // message while the claim sets up ClawBox AI and never offers its sign-in;
+  // not answered yet is not a trial.
+  const viewer = useSettledSessionUser()
+  const trial = viewer?.trial === true
+  const trialRef = useRef(trial)
   // The words a failed turn is said in — a ref, for the handlers that
   // outlive the render that created them.
   const clawaiUsageSnapshot = useClawaiUsageSnapshot()
   const failureWordsRef = useRef<ChatFailureWords>({ t, locale })
   useEffect(() => {
-    failureWordsRef.current = { t, locale, clawaiUsage: clawaiUsageSnapshot.usage, timeZone: clawaiUsageSnapshot.timeZone }
-  }, [t, locale, clawaiUsageSnapshot])
+    trialRef.current = trial
+    failureWordsRef.current = { t, locale, clawaiUsage: clawaiUsageSnapshot.usage, timeZone: clawaiUsageSnapshot.timeZone, ...(trial ? { trial } : {}) }
+  }, [t, locale, clawaiUsageSnapshot, trial])
   const [status, setStatus] = useState<'connecting' | 'connected' | 'error'>('connecting')
   // Welcome-to-portal banner: show in the chat empty state when the user
   // hasn't signed in to a ClawBox account yet. Dismissible, persisted in
@@ -435,9 +443,9 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
   const clawboxLogin = useClawboxLogin()
   // Never on an organisation box (src/lib/org-mode.ts): the ClawBox AI offers
   // are hidden for everyone there — and not before the box has said who is
-  // looking, which is the only way to know it is not one.
-  const viewer = useSettledSessionUser()
-  const offerAllowed = viewer != null && viewer.orgMode !== true
+  // looking, which is the only way to know it is not one. Nor on a trial box,
+  // as `desktopNoticePolicy` (src/lib/org-mode.ts) has it for the desktop.
+  const offerAllowed = viewer != null && viewer.orgMode !== true && !trial
   const [welcomeDismissed, setWelcomeDismissed] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false
     return kv.get('clawbox-portal-welcome-dismissed') === '1'
@@ -511,6 +519,8 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
   }, [questions, questionNow])
   // The send is waiting out a gateway that is still starting (dispatchSend).
   const [startingUp, setStartingUp] = useState(false)
+  // The send is held while a trial's claim sets up ClawBox AI (dispatchSend).
+  const [clawaiGettingReady, setClawaiGettingReady] = useState(false)
   const { toolCalls, applyToolEvent, clearToolCalls } = useChatToolCalls()
   // The coding cards — one per run of its own, one per team, live then
   // settled — and the Create card over the composer, the SAME host the mascot
@@ -1791,6 +1801,22 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
           setClarifies(prev => expireClarifyCard(prev, event.requestId))
         }
       }
+      // A trial ClawBox's claim may still be setting up ClawBox AI (TASK-3377):
+      // hold the message under "Getting ClawBox AI ready…" and send it once,
+      // when that is done; a wait that runs out says so instead. Stop ends it.
+      if (!attach && trialRef.current) {
+        try {
+          await waitForTrialClawai(true, {
+            signal: startingWait.signal,
+            onWaiting: () => { if (runIdRef.current === idempotencyKey) setClawaiGettingReady(true) },
+          })
+        } catch (err) {
+          if (startingWaitRef.current === startingWait) startingWaitRef.current = null
+          throw err instanceof Error && err.name === 'AbortError' ? new HarnessError('aborted', 'Stopped.') : err
+        } finally {
+          setClawaiGettingReady(false)
+        }
+      }
       result = await (attach
         ? (transport.attachLiveTurn?.(onEvent) ?? Promise.resolve(null))
         : retryWhileAgentStarting(() => transport.sendTurn({
@@ -1821,7 +1847,9 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
       // the customer's transcript (TASK-440).
       const failure = err instanceof HarnessError && err.code === 'aborted'
         ? undefined
-        : describeChatFailure(err instanceof Error ? err.message : undefined, undefined, failureWordsRef.current)
+        : err instanceof TrialClawaiNotReadyError
+          ? TRIAL_CLAWAI_NOT_READY_TEXT
+          : describeChatFailure(err instanceof Error ? err.message : undefined, undefined, failureWordsRef.current)
       // What the box managed to write is the OWNER'S. Read, clear, THEN append,
       // all outside any updater, and before the failure line so the answer stays
       // above it. Only a harness that streams on this promise ever arrives here
@@ -2538,8 +2566,8 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
                   animation: `chatapp-bounce-dot 1s ${delay}s ease-in-out infinite`,
                 }} />
               ))}
-              {startingUp && (
-                <span role="status" style={{ marginLeft: 6, fontSize: 12, color: 'rgba(255,255,255,0.6)' }}>{t('chat.startingUp')}</span>
+              {(startingUp || clawaiGettingReady) && (
+                <span role="status" style={{ marginLeft: 6, fontSize: 12, color: 'rgba(255,255,255,0.6)' }}>{t(clawaiGettingReady ? 'chat.clawaiGettingReady' : 'chat.startingUp')}</span>
               )}
             </div>
           </div>
