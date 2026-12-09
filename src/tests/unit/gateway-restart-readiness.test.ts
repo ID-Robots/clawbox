@@ -605,6 +605,44 @@ describe("restartGateway when the restart outlives its client", () => {
     quiet.forEach((s) => s.mockRestore());
   });
 
+  it("keeps a restart systemd never answered about in flight for the repair too, until the job settles", async () => {
+    // The client gave up and `systemctl show` answered nothing: the caller
+    // hears a failure, but the job may still be pending, so no doctor yet.
+    const { restartGateway } = await load();
+    const { DEFAULT_REPAIR_DEPS } = await import("@/lib/gateway-repair");
+    let answers = false;
+    execFileMock.mockImplementation((_cmd: string, args: string[], _opts: unknown, cb: ExecCallback) => {
+      if (args.includes("restart")) {
+        cb(timedOut());
+        return;
+      }
+      if (args.includes("show")) {
+        if (answers) cb(null, { stdout: "Job=\nActiveState=active\nSubState=running\nResult=success\n", stderr: "" });
+        else cb(new Error("Failed to connect to bus"));
+        return;
+      }
+      cb(null, { stdout: "", stderr: "" });
+    });
+    const quiet = [vi.spyOn(console, "warn"), vi.spyOn(console, "error")].map((s) => s.mockImplementation(() => {}));
+    const restarted = restartGateway().then(() => null, (e: unknown) => e);
+    await vi.advanceTimersByTimeAsync(35_000);
+    expect(await restarted).toMatchObject({ name: "GatewayRestartFailedError" });
+    expect(DEFAULT_REPAIR_DEPS.restartInFlight()).toBe(true);
+    answers = true;
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(DEFAULT_REPAIR_DEPS.restartInFlight()).toBe(false);
+
+    // Never answered at all: let go at the unit's stop-and-start budget.
+    answers = false;
+    const again = restartGateway().then(() => null, (e: unknown) => e);
+    await vi.advanceTimersByTimeAsync(35_000);
+    expect(await again).toMatchObject({ name: "GatewayRestartFailedError" });
+    expect(DEFAULT_REPAIR_DEPS.restartInFlight()).toBe(true);
+    await vi.advanceTimersByTimeAsync(365_000);
+    expect(DEFAULT_REPAIR_DEPS.restartInFlight()).toBe(false);
+    quiet.forEach((s) => s.mockRestore());
+  });
+
   it("still fails at once on a restart systemd refused", async () => {
     const { restartGateway } = await load();
     execFileMock.mockImplementation((_cmd: string, args: string[], _opts: unknown, cb: ExecCallback) => {

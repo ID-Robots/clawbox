@@ -4607,11 +4607,12 @@ let heldRestart: Promise<void> | null = null;
  * A restart systemd still holds when the answer gave up (the job outlasted the
  * client and the settle budget) stays in flight for the tracker until the job
  * is over, so the repair's doctor never stops a gateway whose restart is still
- * pending. Bounded by the unit's whole stop-and-start budget; any other
+ * pending. One systemd never answered about counts too: it may be pending all
+ * the same. Bounded by the unit's whole stop-and-start budget; any other
  * outcome is over when the call is.
  */
 function trackPendingRestart(outcome: UnitJobOutcome, options: UnitJobOptions): void {
-  if (outcome.kind !== "in-flight" || !outcome.state) return;
+  if (outcome.kind !== "in-flight") return;
   const over = markGatewayRestartBegun();
   waitForUnitJob({ ...options, settleBudgetMs: UNIT_JOB_SETTLE_BUDGET_MS }).then(over, over);
 }
