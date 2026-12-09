@@ -466,7 +466,13 @@ describe("step_hermes_install — behaviour, driven against a fake HOME", () => 
     tmp = fs.mkdtempSync(path.join(os.tmpdir(), "hermes-guard-"));
     // Stands in for the venv interpreter: all it has to do here is exist, be
     // executable, and answer --version.
-    fs.writeFileSync(path.join(tmp, "fake-py"), "#!/bin/sh\necho 'Hermes 9.9.9'\n", { mode: 0o755 });
+    // A `config …` call is logged with systemd's, so its order against the
+    // dashboard restart is observable.
+    fs.writeFileSync(
+      path.join(tmp, "fake-py"),
+      "#!/bin/sh\n[ \"$1\" != config ] || printf 'hermes %s\\n' \"$*\" >> \"$SYSTEMCTL_LOG\"\necho 'Hermes 9.9.9'\n",
+      { mode: 0o755 },
+    );
   });
   afterEach(() => fs.rmSync(tmp, { recursive: true, force: true }));
 
@@ -1221,6 +1227,32 @@ describe("step_hermes_install — behaviour, driven against a fake HOME", () => 
     expect(r.out).toMatch(/Restarted clawbox-hermes-dashboard\.service on the new agent/);
     expect(r.out).toMatch(/Restarted clawbox-hermes-dashboard-proxy\.service on the new agent/);
     expect(r.out).not.toMatch(WARN);
+  });
+
+  it("a pinned upgrade keeps the dashboard's chats in its own process before restarting it", () => {
+    // Hermes v1.0.0 relays a dashboard's chats to the gateway unless
+    // dashboard.sessions is legacy, and the unit on disk is still the old one.
+    giveShim();
+    giveAgent({ venv: true, head: OTHER_COMMIT });
+
+    const r = run({ ...UP });
+
+    expect(r.code).toBe(0);
+    const set = r.systemctl.indexOf("hermes config set dashboard.sessions legacy");
+    expect(set).toBeGreaterThanOrEqual(0);
+    expect(set).toBeLessThan(r.systemctl.indexOf("try-restart clawbox-hermes-dashboard.service"));
+  });
+
+  it("the dashboard unit re-asserts dashboard.sessions legacy on every start, after the auth script", () => {
+    // A factory reset wipes config.yaml, and only this unit re-creates it.
+    const pre = readFileSync(path.join(REPO, "config/clawbox-hermes-dashboard.service"), "utf-8")
+      .split(NL)
+      .filter((l) => l.startsWith("ExecStartPre="));
+    const auth = pre.findIndex((l) => l.includes("setup-hermes-dashboard-auth.sh"));
+    const legacy = pre.findIndex((l) => / config set dashboard\.sessions legacy$/.test(l));
+    expect(auth).toBeGreaterThanOrEqual(0);
+    expect(legacy).toBeGreaterThan(auth);
+    expect(pre[legacy]).toMatch(/^ExecStartPre=-/);
   });
 
   it("a pid alone is not the bounce — a unit that forks and dies is not reported as restarted", () => {
