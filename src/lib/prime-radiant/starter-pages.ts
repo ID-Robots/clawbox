@@ -23,9 +23,9 @@ import fs from "fs/promises";
 import { createHash } from "crypto";
 import path from "@/lib/runtime-path";
 import { serializePage } from "./frontmatter";
-import { git, restorePaths } from "./git";
+import { git, restorePaths, trackedAtHead } from "./git";
 import { withPluginFields } from "./plugin-compat";
-import { isKnowledgePage, vaultDir } from "./paths";
+import { isKnowledgePage, pageAbsPath, vaultDir } from "./paths";
 import type { Claim, PageFrontmatter, PageType } from "./schema";
 import { stateDbExists, withStateDb } from "./state-db";
 import { INDEX_FILE, vaultInitialised, vaultOperation } from "./vault";
@@ -285,6 +285,12 @@ export async function seedStarterPagesOnce(vault: string = vaultDir(), now: () =
       if (await pageEverCommitted(vault)) return { seeded: [] as string[], hadPages: true };
       const snapshot = await tx.snapshot();
       const pages = starterPages(at);
+      // A page git does not see (one .gitignore hides), or anything at a starter path, is the owner's: never
+      // written over (nor deleted by a rollback). No seed and no decision.
+      const taken = await Promise.all(pages.map((p) => fs.lstat(pageAbsPath(vault, p.path)).then(() => true, (err) => (err as NodeJS.ErrnoException).code !== "ENOENT")));
+      // So is an index.md HEAD does not have (an untracked, ignored one).
+      const ownIndex = (await fs.lstat(path.join(vault, INDEX_FILE)).then(() => true, () => false)) && !(await trackedAtHead(vault, INDEX_FILE));
+      if (snapshot.pages.length > 0 || taken.some(Boolean) || ownIndex) return { seeded: [] as string[], hadPages: false };
       const files = pages.map((p) => ({ path: p.path, text: serializePage(withPluginFields(p.path, p.frontmatter), p.body) }));
       files.push({ path: INDEX_FILE, text: addToIndex(snapshot.indexBody, pages.map((p) => ({ path: p.path, title: p.frontmatter.title }))) });
       // Written before the first file and removed after the commit: what an interrupted seed left is known as ours.

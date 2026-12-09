@@ -206,6 +206,63 @@ describe("starter pages: when they are written", () => {
     expect(await commitCount(vault)).toBe(1);
   });
 
+  it("an owner page .gitignore hides is never written over, and nothing is decided", async () => {
+    const vault = newVault();
+    await ensureVault(vault);
+    fs.appendFileSync(path.join(vault, ".gitignore"), "entities/\n");
+    await git(vault, ["commit", "--quiet", "-am", "ignore entities"]);
+    fs.mkdirSync(path.join(vault, "entities"));
+    const own = path.join(vault, "entities", "clawbox.md");
+    const text = pageText({ title: "Our own ClawBox notes", sources: ["notes.txt"] }, "The owner's page.\n");
+    fs.writeFileSync(own, text);
+    expect((await git(vault, ["status", "--porcelain", "--untracked-files=all"])).stdout.trim()).toBe("");
+    expect(await seedStarterPagesOnce(vault, () => NOW)).toEqual({ seeded: [], commit: null });
+    expect(fs.readFileSync(own, "utf8")).toBe(text);
+    expect(starterPagesDone(vault)).toBe(false);
+    expect(await commitCount(vault)).toBe(2);
+  });
+
+  it("an ignored owner page at any other path stops the seed too", async () => {
+    const vault = newVault();
+    await ensureVault(vault);
+    fs.appendFileSync(path.join(vault, ".gitignore"), "notes/\n");
+    await git(vault, ["commit", "--quiet", "-am", "ignore notes"]);
+    fs.mkdirSync(path.join(vault, "notes"));
+    fs.writeFileSync(path.join(vault, "notes", "private.md"), pageText({ title: "Private notes", sources: ["notes.txt"] }, "The owner's page.\n"));
+    expect(await seedStarterPagesOnce(vault, () => NOW)).toEqual({ seeded: [], commit: null });
+    for (const p of STARTER_PAGE_PATHS) expect(fs.existsSync(path.join(vault, ...p.split("/")))).toBe(false);
+    expect(starterPagesDone(vault)).toBe(false);
+    expect(await commitCount(vault)).toBe(2);
+  });
+
+  it("an index.md HEAD does not have (untracked, ignored) is the owner's: kept, nothing seeded or decided", async () => {
+    const vault = newVault();
+    await ensureVault(vault);
+    await git(vault, ["rm", "--quiet", "--cached", "index.md"]);
+    fs.appendFileSync(path.join(vault, ".gitignore"), "/index.md\n");
+    await git(vault, ["commit", "--quiet", "-am", "keep index.md private"]);
+    const index = path.join(vault, "index.md");
+    fs.writeFileSync(index, "# My own index\n\nPrivate.\n");
+    expect((await git(vault, ["status", "--porcelain", "--untracked-files=all"])).stdout.trim()).toBe("");
+    expect(await seedStarterPagesOnce(vault, () => NOW)).toEqual({ seeded: [], commit: null });
+    expect(fs.readFileSync(index, "utf8")).toBe("# My own index\n\nPrivate.\n");
+    expect(starterPagesDone(vault)).toBe(false);
+  });
+
+  it("anything already at a starter path (an ignored symlink) stays, and nothing is decided", async () => {
+    const vault = newVault();
+    await ensureVault(vault);
+    fs.appendFileSync(path.join(vault, ".gitignore"), "entities/\n");
+    await git(vault, ["commit", "--quiet", "-am", "ignore entities"]);
+    fs.mkdirSync(path.join(vault, "entities"));
+    const link = path.join(vault, "entities", "clawbox.md");
+    fs.symlinkSync(path.join(base, "elsewhere.md"), link);
+    expect(await seedStarterPagesOnce(vault, () => NOW)).toEqual({ seeded: [], commit: null });
+    expect(fs.lstatSync(link).isSymbolicLink()).toBe(true);
+    expect(fs.existsSync(path.join(vault, "entities", "openclaw.md"))).toBe(false);
+    expect(starterPagesDone(vault)).toBe(false);
+  });
+
   it("a deleted starter page is never added again", async () => {
     const vault = newVault();
     await ensureVault(vault);
