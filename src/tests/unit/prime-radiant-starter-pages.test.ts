@@ -143,6 +143,22 @@ describe("starter pages: when they are written", () => {
     expect(starterPagesDone(vault)).toBe(true);
   });
 
+  it("an uncommitted owner edit stops the seed, is kept, and leaves the decision for a clean tree", async () => {
+    const vault = newVault();
+    await ensureVault(vault);
+    const index = path.join(vault, "index.md");
+    fs.appendFileSync(index, "\nA draft line of the owner's.\n");
+    const draft = fs.readFileSync(index, "utf8");
+    expect(await seedStarterPagesOnce(vault, () => NOW)).toEqual({ seeded: [], commit: null });
+    expect(fs.readFileSync(index, "utf8")).toBe(draft);
+    expect(starterPagesDone(vault)).toBe(false);
+    expect(await commitCount(vault)).toBe(1);
+    // Once the owner commits it, the next look seeds, the draft kept.
+    await git(vault, ["commit", "--quiet", "-am", "owner draft"]);
+    expect((await seedStarterPagesOnce(vault, () => NOW)).seeded).toEqual(STARTER_PAGE_PATHS);
+    expect(fs.readFileSync(index, "utf8")).toContain("A draft line of the owner's.");
+  });
+
   it("a deleted starter page is never added again", async () => {
     const vault = newVault();
     await ensureVault(vault);

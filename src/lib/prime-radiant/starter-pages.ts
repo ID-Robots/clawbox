@@ -271,6 +271,9 @@ export async function seedStarterPagesOnce(vault: string = vaultDir(), now: () =
       // Read under the lock: a page written a moment ago counts.
       const snapshot = await tx.snapshot();
       if (starterPagesDone(vault)) return { seeded: [] as string[], hadPages: false };
+      // An owner's uncommitted change (an edited index.md) is never folded into our commit, nor undone by
+      // its rollback: no seed and no decision, so it is tried again on a clean tree.
+      if ((await git(vault, ["status", "--porcelain", "--untracked-files=all"])).stdout.trim() !== "") return { seeded: [] as string[], hadPages: false };
       // A vault emptied by its owner (pages in its history, none now) had pages too.
       if (snapshot.pages.length > 0 || (await pageEverCommitted(vault))) return { seeded: [] as string[], hadPages: true };
       const pages = starterPages(at);
