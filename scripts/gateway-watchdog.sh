@@ -488,8 +488,9 @@ mem_say_once() {
 # cannot be read is "busy", so a store whose shape changes can only stop
 # recycles, never cause one. The signals:
 #   * chat and agent turns: the newest transcript write in each agent's
-#     database (OpenClaw 2026.12: agents/<id>/agent/openclaw-agent.sqlite,
-#     session_windows.transcript_updated_at — one row per session window, not
+#     database (OpenClaw 2026.12: agents/<id>/agent/openclaw-agent.sqlite, or
+#     <agentDir>/openclaw-agent.sqlite for an agent the config keeps elsewhere;
+#     session_windows.transcript_updated_at in epoch ms — one row per session window, not
 #     a scan of the transcript itself), and a message still queued for its
 #     turn (session_pending_inputs in state 'queued'). Webchat, Telegram, the API, a
 #     cron job's own turn and a heartbeat that did something all write there;
@@ -506,12 +507,25 @@ mem_say_once() {
 #     agent backend or a coding tool the gateway started).
 # The stores are clawbox's, written by clawbox: they are read with the
 # privileges of the OpenClaw state directory's owner, never as root.
+# The config the gateway reads: OPENCLAW_CONFIG_PATH from its unit's
+# environment, else openclaw.json in the state directory.
+gateway_config_path() {
+  local env word
+  env="$(systemctl show -p Environment --value "$UNIT" 2>/dev/null)" || return 1
+  for word in $env; do
+    case "$word" in OPENCLAW_CONFIG_PATH=?*) printf '%s' "${word#*=}"; return 0 ;; esac
+  done
+  printf '%s' "$OPENCLAW_STATE_DIR/openclaw.json"
+}
 box_idle() {
+  local config
+  config="$(gateway_config_path)" || { printf 'busy the OpenClaw config could not be located'; return 0; }
   timeout 20 python3 -I - "$OPENCLAW_STATE_DIR" "$ROOT" "$PROC_DIR" "$main_pid" \
-    "$IDLE_FOR" "$CRON_LOOKAHEAD" <<'PY' 2>/dev/null || printf 'busy its activity could not be read'
-import errno, json, os, sqlite3, sys, time, urllib.parse
+    "$IDLE_FOR" "$CRON_LOOKAHEAD" "$config" <<'PY' 2>/dev/null || printf 'busy its activity could not be read'
+import errno, json, os, pwd, re, sqlite3, sys, time, urllib.parse
 state, root, proc, pid = sys.argv[1:5]
 idle_for, lookahead = int(sys.argv[5]), int(sys.argv[6])
+config = sys.argv[7]
 
 def busy(why):
     print("busy " + why)
@@ -562,6 +576,50 @@ except FileNotFoundError:
     pass
 except Exception:
     busy("an OpenClaw agent directory could not be searched")
+# And the agents the gateway's config keeps elsewhere, agents.entries.<id>.agentDir
+# (the set configuredAgentDirs in src/lib/openclaw-state-store.ts reads), "~"
+# being the state owner's home. No config is the default tree alone; one that is
+# there and cannot be read, or has another shape, is busy.
+try:
+    with open(config, encoding="utf-8") as fh:
+        cfg = json.load(fh)
+except FileNotFoundError:
+    cfg = {}
+except Exception:
+    busy("the OpenClaw config could not be read")
+try:
+    entries = cfg.get("agents", {})
+    entries = entries.get("entries", {})
+    if not isinstance(entries, dict):
+        raise ValueError
+    home = pwd.getpwuid(st.st_uid).pw_dir
+    configured = []
+    for aid, entry in sorted(entries.items()):
+        d = entry.get("agentDir")
+        if d is not None and not isinstance(d, str):
+            raise ValueError
+        if d and d.strip() and re.match(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$", aid):
+            d = d.strip()
+            configured.append(home + d[1:] if d == "~" or d.startswith("~/") else d)
+except Exception:
+    busy("the OpenClaw config could not be read")
+for d in configured:
+    db = os.path.join(d, "openclaw-agent.sqlite")
+    try:
+        os.stat(db)
+    except (FileNotFoundError, NotADirectoryError):
+        continue
+    except Exception:
+        busy("an OpenClaw agent directory could not be searched")
+    dbs.append(db)
+# One database once, however many ways it is named.
+seen, unique = set(), []
+for db in dbs:
+    real = os.path.realpath(db)
+    if real not in seen:
+        seen.add(real)
+        unique.append(db)
+dbs = unique
 if not dbs:
     busy("no OpenClaw agent database to read")
 try:
@@ -573,7 +631,12 @@ try:
             last = c.execute("SELECT MAX(transcript_updated_at) FROM session_windows").fetchone()[0]
         finally:
             c.close()
-        newest = max(newest, ms(last, "an OpenClaw agent database") or 0)
+        last = ms(last, "an OpenClaw agent database") or 0
+        # Epoch milliseconds (OpenClaw 2026.12); a time in any other unit is a
+        # store this cannot read.
+        if 0 < last < 1e12:
+            raise ValueError("transcript time not in milliseconds")
+        newest = max(newest, last)
 except Exception:
     busy("an OpenClaw agent database could not be read")
 

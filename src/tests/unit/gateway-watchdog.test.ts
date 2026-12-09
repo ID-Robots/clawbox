@@ -832,6 +832,88 @@ describe("gateway memory recycle — when the box is idle and the gateway holds 
     expect(journal()).toMatch(/an OpenClaw agent directory could not be searched/);
   });
 
+  // An agent the config keeps outside the default tree (agents.entries.<id>.agentDir),
+  // its database at <agentDir>/openclaw-agent.sqlite, the config where the
+  // gateway reads it: openclaw.json in the state directory.
+  function externalAgent(lastMinAgo: number, queued = 0, agentDir?: string): string {
+    const dir = path.join(box, "elsewhere", "ext-agent");
+    sqlite(
+      path.join(dir, "openclaw-agent.sqlite"),
+      `CREATE TABLE session_windows (session_id TEXT, transcript_updated_at INTEGER);
+       CREATE TABLE session_pending_inputs (seq INTEGER, state TEXT);
+       INSERT INTO session_windows VALUES ('e1', ${Date.now() - lastMinAgo * MIN});
+       ${Array.from({ length: queued }, (_, i) => `INSERT INTO session_pending_inputs VALUES (${i + 1}, 'queued');`).join("\n")}`,
+    );
+    fs.writeFileSync(
+      path.join(state, "openclaw.json"),
+      JSON.stringify({ agents: { entries: { main: {}, ext: { agentDir: agentDir ?? dir } } } }),
+    );
+    return dir;
+  }
+
+  function waitsFor(reason: RegExp): void {
+    for (let t = MT; t < MT + 300; t += 60) quietAt(t);
+    expect(restarts()).toEqual([]);
+    const said = journal().split("\n").filter(Boolean);
+    expect(said).toHaveLength(1);
+    expect(said[0]).toMatch(/^Waiting to recycle clawbox-gateway\.service for memory/);
+    expect(said[0]).toMatch(reason);
+  }
+
+  it("an agent the config keeps elsewhere: a turn 5 minutes ago is activity", () => {
+    externalAgent(5);
+    waitsFor(/the last activity was 5 min ago/);
+  });
+
+  it("an agent the config keeps elsewhere: a message queued for its turn is activity", () => {
+    externalAgent(50, 1);
+    waitsFor(/a chat message is queued for its turn/);
+  });
+
+  it("an agent the config keeps elsewhere: quiet, the box recycles", () => {
+    externalAgent(50);
+    quietAt(MT);
+    expect(memoryRecycles()).toHaveLength(1);
+    expect(memoryRecycles()[0]).toMatch(/box idle for 45 min/);
+  });
+
+  it("an agentDir under \"~\" is under the state owner's home", () => {
+    const target = path.join(box, "elsewhere", "ext-agent");
+    externalAgent(5, 0, `~/${path.relative(os.userInfo().homedir, target)}`);
+    waitsFor(/the last activity was 5 min ago/);
+  });
+
+  it("fails closed on a config that is there and cannot be parsed", () => {
+    fs.writeFileSync(path.join(state, "openclaw.json"), "{ agents: ");
+    for (let t = MT; t < MT + 300; t += 60) quietAt(t);
+    expect(restarts()).toEqual([]);
+    expect(journal()).toMatch(/the OpenClaw config could not be read/);
+  });
+
+  it.skipIf(process.getuid?.() === 0)("fails closed on a configured agent directory it cannot search", () => {
+    const dir = externalAgent(50);
+    fs.chmodSync(dir, 0o600);
+    try {
+      for (let t = MT; t < MT + 300; t += 60) quietAt(t);
+    } finally {
+      fs.chmodSync(dir, 0o755);
+    }
+    expect(restarts()).toEqual([]);
+    expect(journal()).toMatch(/an OpenClaw agent directory could not be searched/);
+  });
+
+  it("fails closed on a transcript time that is not in milliseconds", () => {
+    sqlite(
+      path.join(state, "agents", "main", "agent", "openclaw-agent.sqlite"),
+      `CREATE TABLE session_windows (session_id TEXT, transcript_updated_at INTEGER);
+       CREATE TABLE session_pending_inputs (seq INTEGER, state TEXT);
+       INSERT INTO session_windows VALUES ('s1', ${Math.floor(Date.now() / 1000) - 45 * 60});`,
+    );
+    for (let t = MT; t < MT + 300; t += 60) quietAt(t);
+    expect(restarts()).toEqual([]);
+    expect(journal()).toMatch(/an OpenClaw agent database could not be read/);
+  });
+
   it("a box with no Coding Agent run list at all has no runs (a box that never ran one)", () => {
     fs.rmSync(path.join(root, "data", "coding-agent-runs.json"));
     quietAt(MT);
