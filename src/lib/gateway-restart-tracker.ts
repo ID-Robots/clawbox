@@ -18,7 +18,7 @@
 
 const STATE_KEY = Symbol.for("clawbox.gateway-restarts-in-flight");
 
-type TrackerState = { inFlight: number };
+type TrackerState = { inFlight: number; held?: Promise<void> | null };
 
 function state(): TrackerState {
   const holder = globalThis as unknown as Record<symbol, TrackerState | undefined>;
@@ -48,4 +48,28 @@ export function markGatewayRestartBegun(): () => void {
 /** True while any restart this process issued has not returned yet. */
 export function gatewayRestartInFlight(): boolean {
   return state().inFlight > 0;
+}
+
+/**
+ * Hold back every restart this process issues until the returned function is
+ * called (calling it twice is harmless). The gateway repair holds it, in the
+ * same synchronous stretch as its last `gatewayRestartInFlight()` check, for
+ * as long as its doctor runs: doctor's `systemctl stop` must not cancel a
+ * settings restart, nor the restart the stop, so a restart asked for meanwhile
+ * reaches systemd only after doctor is over.
+ */
+export function holdGatewayRestarts(): () => void {
+  const current = state();
+  let release: () => void = () => {};
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  current.held = held;
+  return () => {
+    if (current.held === held) current.held = null;
+    release();
+  };
+}
+
+/** The hold a restart has to wait for first, or null when there is none. */
+export function gatewayRestartHold(): Promise<void> | null {
+  return state().held ?? null;
 }

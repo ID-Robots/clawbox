@@ -457,6 +457,7 @@ function healthyOpenclaw(): Record<string, string> {
     "clawbox-ap-watchdog.timer": "enabled:active",
     "clawbox-gateway-watchdog.timer": "enabled:active",
     "clawbox-codex-auth-sync.timer": "enabled:active",
+    "clawbox-security-scan.timer": "enabled:active",
     "clawbox-vault.service": "enabled:active",
     "clawbox-heartbeat.service": "static:inactive",
     "clawbox-browser.service": "disabled:inactive",
@@ -467,6 +468,7 @@ function healthyOpenclaw(): Record<string, string> {
     "clawbox-gateway-watchdog.service": "static:inactive",
     "clawbox-wifi-failover.service": "static:inactive",
     "clawbox-codex-auth-sync.service": "static:inactive",
+    "clawbox-security-scan.service": "static:inactive",
     "clawbox-build-heal.service": "enabled:inactive",
   };
 }
@@ -521,6 +523,7 @@ d("step_validate_services sees units belonging to another edition", () => {
       "clawbox-heartbeat.timer": "enabled:active",
       "clawbox-ap-watchdog.timer": "enabled:active",
       "clawbox-codex-auth-sync.timer": "enabled:active",
+      "clawbox-security-scan.timer": "enabled:active",
       "clawbox-vault.service": "enabled:active",
       "clawbox-hermes-dashboard.service": "enabled:active",
       "clawbox-hermes-dashboard-proxy.service": "enabled:active",
@@ -532,6 +535,7 @@ d("step_validate_services sees units belonging to another edition", () => {
       "clawbox-ap-watchdog.service": "static:inactive",
       "clawbox-wifi-failover.service": "static:inactive",
       "clawbox-codex-auth-sync.service": "static:inactive",
+      "clawbox-security-scan.service": "static:inactive",
       "clawbox-build-heal.service": "enabled:inactive",
       "clawbox-gateway.service": "enabled:active",
     };
@@ -553,8 +557,9 @@ d("step_validate_services sees units belonging to another edition", () => {
     // enabled, clawbox-build-heal.service, the boot-time oneshot of TASK-1316,
     // and the watchdog's oneshot) + 1 probe (test mode drops the WiFi probe)
     // + 1 on-device TTS verdict (openclaw only — Hermes has no TTS step) + 3
-    // foreign-unit checks.
-    expect(Number(total)).toBe(22);
+    // foreign-unit checks + ClawKeep's security scan timer and its oneshot
+    // (TASK-3301).
+    expect(Number(total)).toBe(24);
   });
 });
 

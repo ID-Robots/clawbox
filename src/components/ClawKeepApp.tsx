@@ -13,6 +13,7 @@ import { boxNowMs } from "@/lib/box-clock";
 import { deriveProtection, isBackupRunning, type ProtectionState } from "@/lib/clawkeep-protection";
 import { BTN_DANGER, BTN_PRIMARY, BTN_SECONDARY, FIELD } from "./coding-agent-ui";
 import ClawKeepWizard from "./ClawKeepWizard";
+import ClawKeepSecurityScan from "./ClawKeepSecurityScan";
 import { PairChallengeCard, type PairStartResponse } from "./ClawKeepPairChallengeCard";
 import {
   CARD,
@@ -916,6 +917,10 @@ export default function ClawKeepApp() {
           )}
 
           {(!archiverReady(status) || !status.daemonInstalled) && <SystemCard status={status} />}
+
+          {/* The daily security scan (TASK-3301): its own card and its own
+              route, paired or not — it shares nothing with the backup. */}
+          {!pairChallenge && <ClawKeepSecurityScan />}
 
           {backupResult && <BackupResultCard result={backupResult} />}
           {restoreResult && <RestoreResultCard result={restoreResult} />}

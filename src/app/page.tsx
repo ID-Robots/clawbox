@@ -1318,6 +1318,7 @@ function ChromeDesktopInner() {
     busy: clawkeepBusy,
     restoring: clawkeepRestoring,
     refusal: clawkeepRefusal,
+    scanRunning: clawkeepScanRunning,
   } = useClawkeepShieldStatus(boxApis);
 
   // Memoized with the wallpaper layers below, which take it as a dependency.
@@ -4569,7 +4570,7 @@ function ChromeDesktopInner() {
         }}
         // ClawKeep (backups) is the owner's on an organisation box: no shield.
         onClawKeepShieldClick={orgMember ? undefined : openClawKeepOrAiProvider}
-        clawkeepStatus={{ protection: clawkeepProtection, unconfigured: clawkeepUnconfigured, busy: clawkeepBusy, restoring: clawkeepRestoring, refusal: clawkeepRefusal }}
+        clawkeepStatus={{ protection: clawkeepProtection, unconfigured: clawkeepUnconfigured, busy: clawkeepBusy, restoring: clawkeepRestoring, refusal: clawkeepRefusal, scanRunning: clawkeepScanRunning }}
         onPowerClick={() => {
           setLauncherOpen(false);
           setTrayOpen((prev) => !prev);

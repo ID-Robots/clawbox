@@ -1,0 +1,17 @@
+[Unit]
+Description=Daily ClawKeep security scan
+# No Requires= on the service (the heartbeat timer has one): that would start a
+# scan every time the timer is started — at every boot and every update.
+
+[Timer]
+# Its own timer, apart from the backup schedule (which the web server keeps).
+# Jitter so a fleet does not scan, and ask its AI review, at the same minute;
+# Persistent catches up a day the box was off.
+OnCalendar=daily
+RandomizedDelaySec=2h
+Persistent=true
+AccuracySec=5min
+Unit=clawbox-security-scan.service
+
+[Install]
+WantedBy=timers.target

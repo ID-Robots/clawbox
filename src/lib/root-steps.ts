@@ -99,6 +99,16 @@ export const WEB_ROOT_STEPS: readonly string[] = [
   "post_update",
   "rebuild_reboot",
   "restart_ap",
+  // ClawKeep → Security scan → "Enable auto fixes" (TASK-3301): installs the
+  // pending distro SECURITY updates. A capability of the clawbox account like
+  // every name here, and bounded by reading nothing that account can write:
+  // install.sh decides the packages (a `-security` pocket only), the exclusions
+  // (held, NVIDIA/L4T/CUDA, kernel, firmware, boot loaders), refuses a plan
+  // that would change anything else, never waits on a busy apt and never
+  // reboots. The worst a stray start can do is install those updates. Started
+  // only by the scan when the owner ticked the box; off UI_ROOT_STEPS, so
+  // `install/run-step` (the agent's bearer) cannot.
+  "security_updates",
   "set_hostname",
   // The owner's timezone, applied to the OS with `timedatectl set-timezone`.
   //

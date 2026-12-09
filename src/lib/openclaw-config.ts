@@ -24,13 +24,16 @@ import { DISABLED_PROVIDERS_KEY, parseDisabledProviders } from "@/lib/provider-s
 import { ANTHROPIC_PLUGIN_ENABLED_KEY } from "@/lib/provider-plugin-ops";
 import { isDiscordSnowflake, isSafeDiscordToken } from "@/lib/discord-api";
 import { envPort, waitForPortOpen } from "@/lib/port-probe";
-import { markGatewayRestartBegun } from "@/lib/gateway-restart-tracker";
+import { gatewayRestartHold, markGatewayRestartBegun } from "@/lib/gateway-restart-tracker";
 import {
   GatewayRestartFailedError,
   describeUnitState,
   readUnitState,
   runUnitJob,
   unitIsStopped,
+  UNIT_JOB_SETTLE_BUDGET_MS,
+  waitForUnitJob,
+  type UnitJobOptions,
   type UnitJobOutcome,
   type UnitState,
 } from "@/lib/gateway-unit-job";
@@ -4478,6 +4481,12 @@ export interface RestartGatewayOptions {
    * job is queued, and the answer is GatewayNotReadyError.
    */
   restartClientMs?: number;
+  /**
+   * The gateway repair's own restart right after its doctor: when restarts
+   * that doctor's hold kept back are already on their way, take the outcome
+   * of the one restart they share instead of asking systemd a second time.
+   */
+  joinHeldRestart?: boolean;
 }
 
 /** See {@link RestartGatewayOptions.restartSettleMs}: with the 60 s client, under a tunnel's ~100 s. */
@@ -4563,11 +4572,74 @@ export async function restartGateway(options: RestartGatewayOptions = {}): Promi
   // page waiting on a restart it was answered early about would otherwise
   // mistake for the gateway being back (see `@/lib/gateway-restart-tracker`).
   const restartOver = markGatewayRestartBegun();
+  let queued: Promise<void> | null = null;
   try {
-    await restartGatewayOnce(options);
+    if (!gatewayRestartHold() && !(options.joinHeldRestart && heldRestart)) {
+      await restartGatewayOnce(options);
+      return;
+    }
+    // The gateway repair's doctor is stopping the gateway: ask systemd only
+    // once it is over, so neither job cancels the other. Every restart it kept
+    // back, and the repair's own after it, share ONE `systemctl restart` (the
+    // first one let go asks, with its options): two reaching systemd together
+    // kill each other's pre-start. Each of them wrote its config before it
+    // waited, so the one restart picks up all of it. One that joins takes its
+    // outcome, then waits for the port itself when it asked to.
+    const holdOver = (async () => {
+      for (let held = gatewayRestartHold(); held; held = gatewayRestartHold()) await held;
+    })();
+    queued = holdOver.then(async () => {
+      if (heldRestart) {
+        await heldRestart;
+        await awaitGatewayReady(options);
+        return;
+      }
+      const run = restartGatewayOnce(options);
+      heldRestart = run;
+      const done = () => { if (heldRestart === run) heldRestart = null; };
+      run.then(done, done);
+      await run;
+    });
+    // Doctor can outlast a request (67-69 s on a Jetson): the caller waits on
+    // the hold no longer than its own settle budget, then hears "not back yet"
+    // while its restart stays queued and still happens, shared, after doctor.
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const inTime = await Promise.race([
+      holdOver.then(() => true),
+      new Promise<boolean>((resolve) => { timer = setTimeout(() => resolve(false), options.restartSettleMs ?? GATEWAY_RESTART_SETTLE_MS); }),
+    ]);
+    clearTimeout(timer);
+    if (!inTime) {
+      queued.catch((err) => {
+        console.error("[openclaw-config] the restart held back for the gateway repair failed:", err instanceof Error ? err.message : err);
+      });
+      throw new GatewayNotReadyError(
+        "the gateway repair is still running; the gateway restarts once it is over and comes back on its own",
+      );
+    }
+    await queued;
   } finally {
-    restartOver();
+    // A restart still queued behind doctor is still in flight for the tracker.
+    if (queued) queued.then(restartOver, restartOver);
+    else restartOver();
   }
+}
+
+/** The one restart the callers a hold kept back share, while it runs. */
+let heldRestart: Promise<void> | null = null;
+
+/**
+ * A restart systemd still holds when the answer gave up (the job outlasted the
+ * client and the settle budget) stays in flight for the tracker until the job
+ * is over, so the repair's doctor never stops a gateway whose restart is still
+ * pending. One systemd never answered about counts too: it may be pending all
+ * the same. Bounded by the unit's whole stop-and-start budget; any other
+ * outcome is over when the call is.
+ */
+function trackPendingRestart(outcome: UnitJobOutcome, options: UnitJobOptions): void {
+  if (outcome.kind !== "in-flight") return;
+  const over = markGatewayRestartBegun();
+  waitForUnitJob({ ...options, settleBudgetMs: UNIT_JOB_SETTLE_BUDGET_MS }).then(over, over);
 }
 
 async function restartGatewayOnce(options: RestartGatewayOptions): Promise<void> {
@@ -4587,11 +4659,13 @@ async function restartGatewayOnce(options: RestartGatewayOptions): Promise<void>
     /* older sudoers, or nothing to reset — the restart below tells the truth */
   }
   try {
-    const restart = await runUnitJob("/usr/bin/sudo", ["/usr/bin/systemctl", "restart", "clawbox-gateway.service"], {
+    const job: UnitJobOptions = {
       unit: "clawbox-gateway.service",
       timeoutMs: options.restartClientMs ?? GATEWAY_RESTART_CLIENT_MS,
       settleBudgetMs: options.restartSettleMs ?? GATEWAY_RESTART_SETTLE_MS,
-    });
+    };
+    const restart = await runUnitJob("/usr/bin/sudo", ["/usr/bin/systemctl", "restart", "clawbox-gateway.service"], job);
+    trackPendingRestart(restart, job);
     assertRestartLanded(restart, "clawbox-gateway.service");
     await awaitGatewayReady(options);
     // The SECOND bump: everything read while this restart was in flight belongs
@@ -4610,7 +4684,7 @@ async function restartGatewayOnce(options: RestartGatewayOptions): Promise<void>
       /clawbox-gateway\.service[^\n]*(?:not found|could not be found)/i.test(message);
     if (!systemGatewayMasked && systemGatewayMissing) {
       try {
-        const restart = await runUnitJob("systemctl", ["--user", "restart", "openclaw-gateway.service"], {
+        const job: UnitJobOptions = {
           unit: "openclaw-gateway.service",
           user: true,
           timeoutMs: options.restartClientMs ?? GATEWAY_RESTART_CLIENT_MS,
@@ -4620,7 +4694,9 @@ async function restartGatewayOnce(options: RestartGatewayOptions): Promise<void>
             HOME: process.env.HOME || "/home/clawbox",
             XDG_RUNTIME_DIR: process.env.XDG_RUNTIME_DIR || `/run/user/${process.getuid?.() ?? 1000}`,
           },
-        });
+        };
+        const restart = await runUnitJob("systemctl", ["--user", "restart", "openclaw-gateway.service"], job);
+        trackPendingRestart(restart, job);
         assertRestartLanded(restart, "openclaw-gateway.service");
         // The legacy user unit serves the same port, so it owes the same proof.
         await awaitGatewayReady(options);
