@@ -1176,6 +1176,13 @@ export const desktopTranslations: Record<Locale, Record<string, string>> = {
     // Sitzung". They keep the namespace of the surface that renders them.
     "app.backToDesktop": "Back to Desktop",
     "window.switchApp": "Switch app",
+    // The phone layout's gesture navigation (TASK-3302).
+    "shelf.back": "Back",
+    "shelf.home": "Home",
+    "shelf.recents": "Recent apps",
+    "shelf.recentsEmpty": "No recent apps",
+    "shelf.recentsSwitchTo": "Switch to {name}",
+    "shelf.recentsClose": "Close {name}",
     "launcher.page": "Page {n}",
     "mascot.openChat": "Open chat",
     "mascot.menuSleep": "Sleep",

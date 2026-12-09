@@ -103,7 +103,7 @@ else
   BUN=""
 fi
 
-OPENCLAW_VERSION="2026.12.2"
+OPENCLAW_VERSION="2026.12.6"
 NPM_PREFIX="$CLAWBOX_HOME/.npm-global"
 OPENCLAW_BIN="$NPM_PREFIX/bin/openclaw"
 GATEWAY_DIST="$NPM_PREFIX/lib/node_modules/openclaw/dist"

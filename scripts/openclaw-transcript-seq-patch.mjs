@@ -60,8 +60,9 @@ const WORKER_INSERT =
   `${PATCH_MARKER}if(o&&e instanceof Error&&e.message.includes(\`${SEQ_COLLISION}\`)){n.drop(a.sessionKey);try{const cbxState=read(o,a);const cbxOutcome={kind:\`stale-version\`,expected:t.input.expected??cbxState.hot.version,postimage:structuredClone(cbxState.hot),error:errorFacts(e)};i.settled(\`stale-version\`);return cbxOutcome}catch{n.drop(a.sessionKey)}}`;
 
 // 2. The input actor's user-turn commit (acceptInput for a new session, adoptRun after).
-// The same code in both verified versions; only the minifier's names moved
-// (2026.11.12 → 2026.12.2: phase s→i, command u→o, outcome d→s, actor O→D, authority r→n, turn D→E).
+// The same code in every verified version; only the minifier's names moved
+// (2026.11.12 → 2026.12.2: phase s→i, command u→o, outcome d→s, actor O→D, authority r→n, turn D→E;
+// 2026.12.6 keeps 2026.12.2's names).
 function inputHunk({ phase, command, outcome, actor, authority, turn }) {
   const before = `const ${command}={commandId:randomUUID(),phaseId:\`\${${phase}}:\${a.expectedSessionId}\`,expectedState:a.expectedSessionState,lifecycle:{},turn:${turn}};`;
   const issue = (cmd) =>
@@ -81,11 +82,12 @@ const WORKER_HUNK = {
 
 /**
  * The edits for each OpenClaw version this was verified on, against the published
- * package. The worker block is byte-identical in both; the input commit is renamed.
+ * package. The worker block is byte-identical in all; the input commit is renamed.
  */
 export const HUNKS_BY_VERSION = {
   "2026.11.12": [WORKER_HUNK, inputHunk({ phase: "s", command: "u", outcome: "d", actor: "O", authority: "r", turn: "D" })],
   "2026.12.2": [WORKER_HUNK, inputHunk({ phase: "i", command: "o", outcome: "s", actor: "D", authority: "n", turn: "E" })],
+  "2026.12.6": [WORKER_HUNK, inputHunk({ phase: "i", command: "o", outcome: "s", actor: "D", authority: "n", turn: "E" })],
 };
 
 /** OpenClaw versions this was verified on, against the published package. */

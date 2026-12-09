@@ -263,6 +263,28 @@ describe("the 2026.12.2 edits", () => {
   });
 });
 
+/**
+ * openclaw@2026.12.6 (dist/session-actor.worker-RYjUsAPj.mjs and
+ * dist/session-accessor.sqlite-transcript-turn-ih2sDWk4.mjs): the worker's reader and catch
+ * block and the user-turn commit are verbatim 2026.12.2's, names included; upstream's fix
+ * (openclaw/openclaw#207645) is still open.
+ */
+describe("the 2026.12.6 edits", () => {
+  it("are the 2026.12.2 edits", () => {
+    expect(HUNKS_BY_VERSION["2026.12.6"][0]).toBe(WORKER);
+    expect(HUNKS_BY_VERSION["2026.12.6"][1]).toEqual(INPUT_12_2);
+  });
+
+  it("patches a 2026.12.6 core's two files", () => {
+    const worker = "session-actor.worker-RYjUsAPj.mjs";
+    const input = "session-accessor.sqlite-transcript-turn-ih2sDWk4.mjs";
+    const root = openclawRoot("2026.12.6", { [worker]: WORKER_FILE_11_12, [input]: INPUT_FILE_12_2 });
+    expect(patchOpenClawRoot(root)).toEqual({ result: "patched", version: "2026.12.6", files: [`dist/${worker}`, `dist/${input}`] });
+    expect(read(root, input)).toBe(patchHunkSource(INPUT_FILE_12_2, INPUT_12_2).source);
+    expect(patchOpenClawRoot(root).result).toBe("already");
+  });
+});
+
 const roots: string[] = [];
 afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
