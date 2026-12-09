@@ -171,6 +171,10 @@ STATUS_FILE = "openclaw-migration-status.json"
 DOWNGRADE_AUTHORIZATION_FILE = "harness-downgrade.json"
 DOWNGRADE_AUTHORIZATION_TTL_S = 12 * 3600
 SET_ASIDE_DIR = "openclaw-newer-schema"
+# Bound by its receipt to the state database it was copied from: an older core
+# refuses it beside a fresh one ("Existing client credentials belong to a
+# previous shared database"), so it goes wherever that database goes.
+CLIENT_CREDENTIALS_DB = os.path.join("client", "credentials.sqlite")
 RECORD_FILE = "openclaw-db-maintenance.json"
 # The owner's switch in the device store (src/lib/openclaw-db-maintenance.ts
 # DB_MAINTENANCE_KEY): `{enabled, time}`, written only by Settings.
@@ -2020,6 +2024,72 @@ def set_aside(dbs, state_dir, dest):
     return moved, None
 
 
+def stamp_is_newer(version, touched):
+    """Whether OpenClaw `version` counts as older than the config stamp
+    `touched`, the way the core's own guard orders them: by the numeric
+    release, then by a numeric correction (-1); a named prerelease of the same
+    release is not newer. False for whatever cannot be ordered."""
+    def parse(v):
+        m = re.match(r"^v?(\d+(?:\.\d+)*)(?:-([0-9A-Za-z.-]+))?$", v.strip()) if isinstance(v, str) else None
+        return ((([int(x) for x in m.group(1).split(".")] + [0] * 8)[:8]), m.group(2)) if m else None
+    have, wrote = parse(version), parse(touched)
+    if not have or not wrote:
+        return False
+    if have[0] != wrote[0]:
+        return have[0] < wrote[0]
+    return bool(wrote[1] and wrote[1].isdigit() and (have[1] is None or have[1].isdigit()) and int(wrote[1]) > int(have[1] or 0))
+
+
+def lower_config_stamp(config_path, version, dest):
+    """Every older core refuses to start its gateway on a config a newer one
+    last wrote ("Refusing to run gateway state preparation because this
+    OpenClaw binary (<old>) is older than the config last written by OpenClaw
+    <new>"), and reads that from `meta.lastTouchedVersion` alone. Under the
+    owner's authorisation for `version`, a stamp newer than it is set to it:
+    that one value is changed in the file's own text, the rest is left byte for
+    byte, and the file as it was is kept beside the set-aside databases first.
+    True when the stamp was lowered."""
+    try:
+        with open(config_path, "r", encoding="utf-8") as fh:
+            raw = fh.read()
+        config = json.loads(raw)
+        touched = config["meta"].get("lastTouchedVersion") if isinstance(config.get("meta"), dict) else None
+    except FileNotFoundError:
+        return False
+    except Exception as exc:
+        warn("could not read %s to set its version stamp back to OpenClaw %s (%s: %s); an older gateway refuses a config a newer core wrote"
+             % (config_path, version, type(exc).__name__, exc))
+        return False
+    if not stamp_is_newer(version, touched):
+        return False
+    pattern = re.compile(r'("lastTouchedVersion"\s*:\s*)"%s"' % re.escape(touched))
+    text, count = pattern.subn(lambda m: m.group(1) + json.dumps(version), raw)
+    config["meta"]["lastTouchedVersion"] = version
+    tmp = config_path + ".tmp-%d" % os.getpid()
+    try:
+        if count != 1 or json.loads(text) != config:
+            raise ValueError("the stamp is not the file's one lastTouchedVersion")
+        keep = os.path.join(dest, SET_ASIDE_DIR, os.path.basename(config_path))
+        os.makedirs(os.path.dirname(keep), exist_ok=True)
+        shutil.copy2(config_path, keep)
+        # Owner-only from its first byte: the file carries the gateway's tokens.
+        with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w", encoding="utf-8") as fh:
+            fh.write(text)
+        shutil.copymode(config_path, tmp)
+        os.replace(tmp, config_path)
+    except Exception as exc:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        warn("could not set the config's version stamp %s back to OpenClaw %s (%s: %s); the older gateway refuses it"
+             % (touched, version, type(exc).__name__, exc))
+        return False
+    log("%s was last written by OpenClaw %s; its stamp now names %s (the file as it was: %s)"
+        % (config_path, touched, version, keep))
+    return True
+
+
 def cmd_preflight(args):
     core = core_schema(args.core_pkg)
     if not core or core.get("agent") is None or core.get("state") is None:
@@ -2033,29 +2103,54 @@ def cmd_preflight(args):
     # was backed up first; then exactly those databases are set aside, beside that
     # backup, and the older core starts on fresh ones.
     newer = [db for db in dbs if schema_position(db, core) == "newer"]
+    backup = downgrade_authorization(args.data_dir, core)
     if newer:
-        backup = downgrade_authorization(args.data_dir, core)
         if not backup:
             print(newer_schema_sentence(newer, core), flush=True)
             return 3
-        moved, error = set_aside(newer, args.state_dir, backup)
+        # The client credentials just before the state database they belong to,
+        # and back beside it when it could not follow: never one without the other.
+        aside = [db for db in newer if db["kind"] != "state"]
+        credentials = os.path.join(args.state_dir, CLIENT_CREDENTIALS_DB)
+        state = [db for db in newer if db["kind"] == "state"]
+        if state and os.path.lexists(credentials):
+            aside.append({"kind": "client", "agentId": None, "path": credentials})
+        aside += state
+        moved, error = set_aside(aside, args.state_dir, backup)
+        if error and moved and moved[-1][0] == credentials:
+            try:
+                for suffix in ("", "-journal", "-shm", "-wal"):
+                    if os.path.lexists(moved[-1][1] + suffix):
+                        shutil.move(moved[-1][1] + suffix, credentials + suffix)
+                moved.pop()
+            except Exception as back:
+                warn("could not put %s back beside its state database (%s: %s); it is at %s"
+                     % (credentials, type(back).__name__, back, moved[-1][1]))
         for src, dst in moved:
             log("set aside %s (newer than OpenClaw %s) as %s" % (src, core.get("version"), dst))
         if error:
             print(
                 "The OpenClaw databases this older version cannot open could not all be set aside (%s), so it was not "
                 "installed; %d of %d were moved into %s."
-                % (error, len(moved), len(newer), os.path.join(backup, SET_ASIDE_DIR)),
+                % (error, len(moved), len(aside), os.path.join(backup, SET_ASIDE_DIR)),
                 flush=True,
             )
             return 3
         print(
             "CLAWBOX-WARN[harness-downgrade-set-aside]: OpenClaw %s cannot open %d database(s) a newer OpenClaw wrote; "
             "as you chose, they were moved into %s, beside the backup taken first, and it starts with fresh ones."
-            % (core.get("version"), len(moved), os.path.join(backup, SET_ASIDE_DIR)),
+            % (core.get("version"), len(newer), os.path.join(backup, SET_ASIDE_DIR)),
             flush=True,
         )
         dbs = [db for db in dbs if all(db is not n for n in newer)]
+
+    def done(rc):
+        # Once nothing below refuses the core: a stamp lowered for a core that
+        # is not installed after all would be a change the refusal denies.
+        if backup:
+            lower_config_stamp(args.config, core.get("version"), backup)
+        return rc
+
     behind = [db for db in dbs if schema_position(db, core) == "behind"]
     unknown = [db for db in dbs if schema_position(db, core) == "unknown"]
     for db in unknown:
@@ -2068,7 +2163,7 @@ def cmd_preflight(args):
             status["preflight"] = None
             status["updatedAt"] = iso(time.time())
             write_json(status_path, status)
-        return 0
+        return done(0)
     need = migration_need(behind, args.factor, args.margin_bytes)
     avail = behind[0].get("avail")
     total = sum(db["bytes"] for db in behind)
@@ -2081,10 +2176,10 @@ def cmd_preflight(args):
             status["preflight"] = None
             status["updatedAt"] = iso(time.time())
             write_json(status_path, status)
-        return 0
+        return done(0)
     if avail is None:
         warn("the free space beside the databases could not be measured; the migration disk check stands down")
-        return 0
+        return done(0)
     status.update({
         "version": 1,
         "updatedAt": iso(time.time()),

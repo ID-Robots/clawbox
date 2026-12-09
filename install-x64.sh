@@ -745,6 +745,19 @@ PATHEOF
       as_user_runtime python3 -I "$PROJECT_DIR/scripts/openclaw-plugin-native-packages.py" \
         "$CLAWBOX_HOME/.openclaw/npm/projects" >/dev/null || true
     fi
+    # The owner's "Back up and update anyway" (data/harness-downgrade.json, written
+    # once the data was backed up, for this core only): the databases an older
+    # core cannot open, its client credentials and its config stamp are set aside
+    # beside that backup before doctor meets them, as install.sh's preflight does.
+    # No authorisation naming this core, nothing here runs (the helper checks the rest).
+    if grep -qF "\"openclaw\": \"$TARGET\"" "$PROJECT_DIR/data/harness-downgrade.json" 2>/dev/null \
+      && [ -f "$PROJECT_DIR/scripts/openclaw-db-maintenance.py" ]; then
+      as_user_runtime python3 -I "$PROJECT_DIR/scripts/openclaw-db-maintenance.py" preflight \
+        --core-pkg "$NPM_PREFIX/lib/node_modules/openclaw/package.json" \
+        --state-dir "$CLAWBOX_HOME/.openclaw" --config "$CLAWBOX_HOME/.openclaw/openclaw.json" \
+        --data-dir "$PROJECT_DIR/data" </dev/null \
+        || echo "  Warning: the OpenClaw data this older core cannot open could not be set aside"
+    fi
     # Say WHICH failure this was, like install.sh's twin (TASK-737/741). A bare
     # `|| echo Warning` over a doctor that migrated NOTHING is the false-success
     # shape this repo keeps producing, and the commonest reason it exits
