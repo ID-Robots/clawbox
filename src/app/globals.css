@@ -2704,11 +2704,11 @@ input[type="range"].appearance-none::-moz-range-track {
  * target: the padding keeps the target, `content-box` paints the disc. The
  * recording ring grows out of that disc. Landscape and the desktop are as
  * before. */
-[data-chat-portrait] .chat-composer-primary > .chat-voice-large:not(.chat-voice-large--recording):not(.chat-voice-large--busy) {
+[data-chat-portrait] .chat-composer-primary .chat-voice-large:not(.chat-voice-large--recording):not(.chat-voice-large--busy) {
   background: transparent;
   color: rgba(255, 255, 255, 0.72);
 }
-[data-chat-portrait] .chat-composer-primary > .chat-voice-large:not(.chat-voice-large--recording):not(.chat-voice-large--busy):active:not(:disabled) {
+[data-chat-portrait] .chat-composer-primary .chat-voice-large:not(.chat-voice-large--recording):not(.chat-voice-large--busy):active:not(:disabled) {
   background: rgba(255, 255, 255, 0.08);
 }
 [data-chat-portrait] .chat-composer-primary > .chat-voice-large .material-symbols-rounded { font-size: 22px !important; }
