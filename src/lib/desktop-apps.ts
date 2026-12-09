@@ -81,7 +81,7 @@ export const apps: AppDef[] = [
   // The owner's own Google Chrome as a native window on the ClawBox Desktop
   // session's screen (src/lib/desktop-chrome.ts): their profile and logins,
   // not the kiosk's, while the session is up (`useDesktopChrome`); every other
-  // desktop draws it as a plain link that opens Google in a new tab.
+  // desktop hides it (no plain link to Google).
   { id: "chrome", name: "Google Chrome", color: "#f1f3f4", type: "chrome", pinned: false },
   { id: "vnc", name: "app.remoteDesktop", color: "#7c3aed", type: "vnc", pinned: false, defaultWidth: 1000, defaultHeight: 700 },
   // Capture the desktop and mark it up (TASK-1475). On the desktop, off the

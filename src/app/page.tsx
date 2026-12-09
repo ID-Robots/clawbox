@@ -1020,7 +1020,8 @@ function ChromeDesktopInner() {
       ...hiddenAppIdsForHarness(activeHarness),
       // A kiosk-only app (Web) exists on the laptop's kiosk desktop alone.
       ...(onKiosk ? [] : apps.filter((a) => a.kioskOnly).map((a) => a.id)),
-      ...(desktopChrome !== "hidden" ? [] : [DESKTOP_CHROME_APP_ID]),
+      // No icon where Chrome cannot open natively: a mere link to Google is no app.
+      ...(desktopChrome === "hidden" || desktopChrome === "link" ? [DESKTOP_CHROME_APP_ID] : []),
       ...(isOwner ? [] : ownerOnlyAppIds(openclawShared)),
       // An organisation box: a member of staff sees Chat, Files and Settings.
       ...(orgMember ? orgHiddenAppIds(BUILT_IN_APP_IDS) : []),
