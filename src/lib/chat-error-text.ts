@@ -580,8 +580,8 @@ export interface ChatFailureWords {
   clawaiUsage?: ClawaiUsage | null;
   /**
    * A trial ClawBox (`/setup-api/users/me` said `trial: true`; unknown is not
-   * one): a ClawBox AI connection that is missing or refused reads as
-   * `TRIAL_CLAWAI_FAILURE_TEXT`, with no sign-in button.
+   * one): a ClawBox AI connection that is missing or refused, or a plan it
+   * refused, reads as `TRIAL_CLAWAI_FAILURE_TEXT`, with no sign-in button.
    */
   trial?: boolean;
 }
@@ -851,7 +851,8 @@ export function describeChatFailure(raw: unknown, context?: ChatRunFailureContex
   // cover: the remedy is the ClawBox AI sign-in, which the chat offers as a
   // button under this line (`chatFailureNote`).
   const clawai = clawaiSignInFailure(text, context);
-  if (clawai) return words?.trial && clawai !== "subscription" ? TRIAL_CLAWAI_FAILURE_TEXT : CLAWAI_SIGN_IN_SENTENCE[clawai];
+  // On a trial none of them is the visitor's to sign in again, the plan's included.
+  if (clawai) return words?.trial ? TRIAL_CLAWAI_FAILURE_TEXT : CLAWAI_SIGN_IN_SENTENCE[clawai];
   // Before the sanitizer: the raw rate-limit wording would itself pass the leak
   // rules ("API rate limit reached…" carries no path or handle), so without
   // this the customer would get that bare operator line instead of the calm,
@@ -904,8 +905,8 @@ export function chatFailureNote(raw: unknown, context?: ChatRunFailureContext, w
   const text = describeChatFailure(raw, context, words);
   if (isAccountQuotaFailure(raw, context)) return { text, variant: "notice" };
   const clawai = clawaiSignInFailure(raw, context);
-  // A trial's missing or refused connection is not the visitor's to sign in again.
-  if (clawai && !(words?.trial && clawai !== "subscription")) return { text, actions: { signInClawai: true } };
+  // A trial's missing or refused connection, or its plan, is not the visitor's to sign in again.
+  if (clawai && !words?.trial) return { text, actions: { signInClawai: true } };
   return { text };
 }
 
