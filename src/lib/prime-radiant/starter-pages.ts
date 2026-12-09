@@ -324,8 +324,10 @@ function sha256(text: string): string {
  * Take out what a seed interrupted before its commit left: only a starter
  * page or index.md that is uncommitted and still exactly as the seed wrote
  * it. Anything else (an owner's edit since) stays, and makes the tree dirty.
+ * Callers hold the vault's lock (a seed, and the memory-wiki adoption before
+ * it commits index.md).
  */
-async function cleanInterruptedSeed(vault: string): Promise<void> {
+export async function cleanInterruptedSeed(vault: string): Promise<void> {
   let listed: unknown;
   try {
     listed = (JSON.parse(await fs.readFile(pendingFile(vault), "utf8")) as { files?: unknown }).files;

@@ -50,6 +50,7 @@ import { buildClaimIndex } from "./claims";
 import { adoptPluginFrontmatter } from "./plugin-compat";
 import { isPluginFormatFrontmatter } from "./plugin-files";
 import { scanSecrets } from "./redact";
+import { cleanInterruptedSeed } from "./starter-pages";
 import { validateFrontmatter } from "./schema";
 import { readRetiredLedger, stateDbExists, withStateDb } from "./state-db";
 import { INDEX_FILE, readVaultSnapshot, vaultInitialised, vaultOperation } from "./vault";
@@ -320,6 +321,8 @@ export async function adoptPluginPages(vault: string = vaultDir(), now: () => Da
   const op = await vaultOperation(
     (paths: string[]) => `${ADOPT_COMMIT_PREFIX} (${paths.length})`,
     async (tx) => {
+      // An interrupted starter seed's files go first: its links never ride along in this commit's index.md.
+      await cleanInterruptedSeed(vault);
       // Read under the lock: what the commit changes is what is on disk now.
       const snapshot = await tx.snapshot();
       const valid = snapshot.pages.flatMap((p) => (p.parsed.ok ? [{ path: p.path, frontmatter: p.parsed.frontmatter }] : []));

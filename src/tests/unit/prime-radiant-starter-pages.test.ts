@@ -36,9 +36,27 @@ import {
   starterPagesDone,
 } from "@/lib/prime-radiant/starter-pages";
 import { ensureVault, readVaultSnapshot, vaultOperation } from "@/lib/prime-radiant/vault";
+import { adoptPluginPages } from "@/lib/prime-radiant/plugin-repair";
 import { pageText } from "../helpers/prime-radiant-fixtures";
 
 vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
+
+/** A page as memory-wiki's create_synthesis writes it (its own frontmatter): what the adoption converts. */
+const PLUGIN_SYNTHESIS = [
+  "---",
+  "pageType: synthesis",
+  "id: synthesis.acme-roadmap",
+  "title: Acme roadmap",
+  "sourceIds:",
+  "  - source.acme-plan",
+  "status: active",
+  'updatedAt: "2026-03-02T09:00:00.000Z"',
+  "---",
+  "# Acme roadmap",
+  "",
+  "Acme Widgets Ltd plans the green widget for the third quarter.",
+  "",
+].join("\n");
 
 const base = fs.mkdtempSync(path.join(os.tmpdir(), "prime-radiant-starter-"));
 let n = 0;
@@ -338,6 +356,22 @@ describe("starter pages: when they are written", () => {
     expect((await seedStarterPagesOnce(vault, () => NOW)).seeded).toEqual(STARTER_PAGE_PATHS);
     expect((await git(vault, ["status", "--porcelain", "--untracked-files=all"])).stdout.trim()).toBe("");
     expect(fs.readdirSync(outside).sort()).toEqual(outsideBefore);
+  });
+
+  it("memory-wiki's adoption takes out an interrupted seed's files first: its commit links no missing starter page", async () => {
+    const vault = newVault();
+    await ensureVault(vault);
+    crash.on = true;
+    await expect(seedStarterPagesOnce(vault, () => NOW)).rejects.toThrow("process died");
+    crash.on = false;
+    fs.mkdirSync(path.join(vault, "syntheses"));
+    fs.writeFileSync(path.join(vault, "syntheses", "acme-roadmap.md"), PLUGIN_SYNTHESIS);
+    expect((await adoptPluginPages(vault, () => NOW)).adopted).toEqual(["syntheses/acme-roadmap.md"]);
+    const committed = (await git(vault, ["show", "HEAD:index.md"])).stdout;
+    expect(committed).toContain("[[syntheses/acme-roadmap]]");
+    expect(committed).not.toContain("[[entities/clawbox]]");
+    for (const p of STARTER_PAGE_PATHS) expect(fs.existsSync(path.join(vault, ...p.split("/")))).toBe(false);
+    expect((await git(vault, ["status", "--porcelain", "--untracked-files=all"])).stdout.trim()).toBe("");
   });
 
   it("a deleted starter page is never added again", async () => {
