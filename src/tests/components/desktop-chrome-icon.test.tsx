@@ -10,8 +10,8 @@ import { apps } from "@/lib/desktop-apps";
 // the box has a Chrome to start: with one a click opens it exactly as before,
 // without one the click raises a toast that says Chrome is not installed and
 // how to get it — never the kiosk's own browser, never a dead icon. Every other
-// desktop draws the same icon as a plain link: Google in a new tab, and the
-// server never asked to start Chrome.
+// desktop (and that screen while the session cannot open Chrome) draws no
+// Chrome icon at all: a mere link to Google is not an app.
 
 vi.mock("@/components/Mascot", () => ({ default: () => null }));
 vi.mock("@/components/ChatPopup", () => ({
@@ -35,7 +35,6 @@ let launch: { status: number; body: unknown } = { status: 200, body: { available
 let prefs: unknown = {};
 /** The owner-notice ring (`ui:pending-actions`) the desktop polls. */
 let ring: unknown[] = [];
-const GOOGLE_TAB = ["https://www.google.com/", "_blank", "noopener,noreferrer"];
 
 /** The page's own address: jsdom's, or a laptop's on the LAN. */
 const START_URL = window.location.href;
@@ -107,6 +106,11 @@ async function chromeIcon(): Promise<HTMLButtonElement> {
 }
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** The desktop is drawn (Files is there), whether or not Chrome is. */
+async function desktopDrawn(): Promise<void> {
+  await waitFor(() => expect(document.querySelector('[data-desktop-icon-id="desktop-files"] button')).not.toBeNull());
+}
 let windowOpen: ReturnType<typeof vi.spyOn>;
 
 beforeEach(() => {
@@ -204,35 +208,21 @@ describe("the Google Chrome icon in Monitor Mode", () => {
     expect(screen.queryByText(/Google Chrome is not installed/)).toBeNull();
   });
 
-  it("is a plain link on the box's screen while the session cannot open Chrome: Google in a new tab, no POST", async () => {
-    status = { available: false };
-    render(<ChromeDesktop />);
-    const icon = await chromeIcon();
-    expect(icon.textContent).toContain("Google Chrome");
-    fireEvent.click(icon);
-    await waitFor(() => expect(windowOpen).toHaveBeenCalledWith(...GOOGLE_TAB));
-    await wait(50);
-    expect(launches()).toEqual([]);
-    expect(screen.queryByText(/Google Chrome is not installed/)).toBeNull();
-  });
-
-  it("is a link too when the server cannot be asked", async () => {
-    status = new TypeError("Failed to fetch");
-    render(<ChromeDesktop />);
-    fireEvent.click(await chromeIcon());
-    await waitFor(() => expect(windowOpen).toHaveBeenCalledWith(...GOOGLE_TAB));
-    expect(launches()).toEqual([]);
-  });
-
-  it("off the box's screen (a laptop or a phone on the LAN) is a link that never asks the server about Chrome", async () => {
-    loadFrom("http://192.0.2.20/");
+  it.each([
+    ["on the box's screen while the session cannot open Chrome", null, { available: false }],
+    ["on the box's screen when the server cannot be asked", null, new TypeError("Failed to fetch")],
     // What the session's own screen would be told; this page does not ask.
-    status = { available: true, installed: true };
+    ["off the box's screen (a laptop or a phone on the LAN)", "http://192.0.2.20/", { available: true, installed: true }],
+  ])("draws no icon %s — no link to Google", async (_, url, answerBody) => {
+    if (url) loadFrom(url);
+    status = answerBody;
     render(<ChromeDesktop />);
-    fireEvent.click(await chromeIcon());
-    await waitFor(() => expect(windowOpen).toHaveBeenCalledWith(...GOOGLE_TAB));
-    await wait(50);
-    expect(chromeRequests()).toBe(0);
+    await desktopDrawn();
+    await wait(100);
+    expect(document.querySelector(CHROME_ICON)).toBeNull();
+    expect(launches()).toEqual([]);
+    expect(windowOpen).not.toHaveBeenCalled();
+    if (url) expect(chromeRequests()).toBe(0);
   });
 
   it("on the box's screen draws nothing until the server has answered — never the link first", async () => {
@@ -262,14 +252,14 @@ describe("the Google Chrome icon in Monitor Mode", () => {
     ["saved before 4.3 and not loaded since", { desktop_apps: ["settings", "files"], desktop_apps_shed: 1 }],
   ])("is drawn on a desktop with a layout %s", async (_, saved) => {
     prefs = saved;
-    status = { available: false };
+    status = { available: true, installed: true };
     render(<ChromeDesktop />);
     // The loaded layout is the one drawn: the desktop writes it back once
     // applied, the saved list as it was and any new built-in after it.
     await waitFor(() => expect(writtenDesktopApps()).toContain("chrome"), { timeout: 5_000 });
     expect((writtenDesktopApps() as string[]).slice(0, saved.desktop_apps.length)).toEqual(saved.desktop_apps);
     fireEvent.click(await chromeIcon());
-    await waitFor(() => expect(windowOpen).toHaveBeenCalledWith(...GOOGLE_TAB));
+    await waitFor(() => expect(launches()).toEqual([{}]));
   });
 
   it("stays off a desktop whose owner removed it after the re-offer", async () => {
@@ -287,12 +277,13 @@ describe("the Google Chrome icon in Monitor Mode", () => {
   // ring. Files, pushed after it, shows the poll has handled the Chrome entry.
   it.each([
     ["the session's own screen opens the native window", null, [{}]],
-    ["a desktop off loopback opens nothing: its icon is a link, not one for a poll to pop up", "http://192.0.2.20/", []],
+    ["a desktop off loopback opens nothing: it has no Chrome icon, nor a tab for a poll to pop up", "http://192.0.2.20/", []],
   ])("on an agent's Chrome open, %s", async (_, url, expected) => {
     if (url) loadFrom(url);
     status = { available: true, installed: true };
     render(<ChromeDesktop />);
-    await chromeIcon();
+    if (url) await desktopDrawn();
+    else await chromeIcon();
     expect(screen.queryByTestId("chrome-window-files")).toBeNull();
     ring = [
       { id: "open-chrome", ts: Date.now(), type: "open_app", appId: "chrome" },
@@ -305,10 +296,10 @@ describe("the Google Chrome icon in Monitor Mode", () => {
     expect(windowOpen).not.toHaveBeenCalled();
   });
 
-  it("on an agent's Chrome open, the box's screen whose icon is a link opens nothing: no Google tab, no POST", async () => {
+  it("on an agent's Chrome open, the box's screen that cannot open Chrome opens nothing: no Google tab, no POST", async () => {
     status = new TypeError("Failed to fetch");
     render(<ChromeDesktop />);
-    await chromeIcon();
+    await desktopDrawn();
     ring = [
       { id: "open-chrome", ts: Date.now(), type: "open_app", appId: "chrome" },
       { id: "open-files", ts: Date.now(), type: "open_app", appId: "files" },
@@ -328,6 +319,7 @@ describe("the Google Chrome icon in Monitor Mode", () => {
         ...(ownerLaunch !== undefined ? { launch: ownerLaunch } : {}),
       } },
     };
+    status = { available: true, installed: true };
     render(<ChromeDesktop />);
     await chromeIcon();
     const icon = () => document.querySelector<HTMLButtonElement>('[data-desktop-icon-id="review-app"] button')!;
