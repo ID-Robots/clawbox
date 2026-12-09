@@ -7,8 +7,8 @@
  *
  * Once looked at, a vault is marked in the state database (`pass_state`
  * `starter_pages`) whatever was found: deleted starter pages are never added
- * again, and a vault that already had pages is never touched, even if it is
- * emptied later.
+ * again, and a vault that has pages, or ever committed one (an owner emptied
+ * it), is never touched.
  *
  * Every fact comes from the public ClawBox documentation (docs.clawbox.com)
  * or OpenClaw's (docs.openclaw.ai): no prices, versions or dates.
@@ -16,7 +16,8 @@
  * SERVER ONLY.
  */
 
-import { vaultDir } from "./paths";
+import { git } from "./git";
+import { isKnowledgePage, vaultDir } from "./paths";
 import type { Claim, PageFrontmatter, PageType } from "./schema";
 import { stateDbExists, withStateDb } from "./state-db";
 import { INDEX_FILE, vaultInitialised, vaultOperation } from "./vault";
@@ -53,10 +54,10 @@ const SPECS: readonly StarterSpec[] = [
     title: "ClawBox",
     entity: "clawbox",
     summary:
-      "ClawBox is a compact, always-on AI assistant box for your desk. It runs one AI agent, OpenClaw or Hermes Agent depending on its edition, and its desktop opens in a browser at http://clawbox.local.",
-    sources: [`${DOCS}/quickstart`, `${DOCS}/editions/overview`, `${DOCS}/hardware/clawbox-connect`],
+      "ClawBox is a small, pre-configured AI computer that runs your own AI assistant. Its edition decides the agent, OpenClaw or Hermes Agent, and its desktop opens in a browser at http://clawbox.local.",
+    sources: [DOCS, `${DOCS}/quickstart`, `${DOCS}/editions/overview`, `${DOCS}/hardware/clawbox-connect`],
     facts: [
-      { slug: "always-on-box", text: "ClawBox is a compact, low-power, always-on AI assistant box built on NVIDIA Jetson hardware.", source: `${DOCS}/hardware/clawbox-connect` },
+      { slug: "ai-computer", text: "ClawBox is a small, pre-configured AI computer you can reach from Telegram, the web and your other chat apps.", source: DOCS },
       { slug: "editions", text: "Every ClawBox ships as one edition: OpenClaw (the standard product), Hermes, or Dual. The edition decides which AI agent runs the box.", source: `${DOCS}/editions/overview` },
       { slug: "desktop-address", text: "The ClawBox desktop opens in a browser at http://clawbox.local.", source: `${DOCS}/quickstart` },
       { slug: "setup-hotspot", text: "On first boot ClawBox hosts an open Wi-Fi network named ClawBox-Setup, and its setup wizard opens at http://clawbox.local.", source: `${DOCS}/quickstart` },
@@ -83,7 +84,7 @@ const SPECS: readonly StarterSpec[] = [
     facts: [
       { slug: "self-hosted-gateway", text: "OpenClaw is a self-hosted gateway that connects chat apps to AI agents, run as a single Gateway process on your own machine.", source: OPENCLAW_DOCS },
       { slug: "multi-channel", text: "One OpenClaw Gateway serves Discord, Signal, Slack, Telegram, WhatsApp and other chat apps at the same time.", source: OPENCLAW_DOCS },
-      { slug: "any-model", text: "OpenClaw works with any model: its providers include local model services.", source: OPENCLAW_DOCS },
+      { slug: "any-model", text: "OpenClaw works with any model, from cloud providers to local model services.", source: OPENCLAW_DOCS },
       { slug: "open-source", text: "OpenClaw is open source, under the MIT licence.", source: OPENCLAW_DOCS },
       { slug: "single-source-of-truth", text: "The OpenClaw Gateway is the single source of truth for sessions, routing and channel connections.", source: OPENCLAW_DOCS },
       { slug: "clawbox-default-edition", text: "OpenClaw is the agent of the standard ClawBox edition, and a box installed with no edition specified is an OpenClaw box.", source: `${DOCS}/editions/overview` },
@@ -135,7 +136,7 @@ const SPECS: readonly StarterSpec[] = [
     ],
     more: [
       "[[entities/clawbox|ClawBox]], the box it powers",
-      "[[entities/prime-radiant|Prime Radiant]], which writes its pages with it",
+      "[[entities/prime-radiant|Prime Radiant]], which can write its pages with it",
       `[ClawBox AI](${DOCS}/guides/clawbox-ai)`,
     ],
   },
@@ -153,10 +154,10 @@ const SPECS: readonly StarterSpec[] = [
       { slug: "nightly", text: "Every night Prime Radiant tidies the wiki, looks for facts that contradict each other, and runs its checks.", source: `${DOCS}/guides/prime-radiant` },
       { slug: "review", text: "The Review tab holds the questions the wiki cannot answer alone; keeping or writing an answer marks the fact as verified by you.", source: `${DOCS}/guides/prime-radiant` },
       { slug: "verified-pages", text: "A page you have verified is never rewritten by the nightly pass without asking you first.", source: `${DOCS}/guides/prime-radiant` },
-      { slug: "history", text: "Each change to the wiki is one commit in the page's History, where it can be seen and undone.", source: `${DOCS}/guides/prime-radiant` },
+      { slug: "history", text: "Each change to the wiki is one commit in the page's History; most changes can be undone there, a verification cannot.", source: `${DOCS}/guides/prime-radiant` },
     ],
     more: [
-      "[[entities/clawbox-ai|ClawBox AI]], which writes the pages",
+      "[[entities/clawbox-ai|ClawBox AI]], one of the models that can write the pages",
       "[[entities/clawbox|ClawBox]], the box it lives on",
       "[[concepts/getting-help|Getting help]]",
       `[Prime Radiant](${DOCS}/guides/prime-radiant)`,
@@ -269,7 +270,9 @@ export async function seedStarterPagesOnce(vault: string = vaultDir(), now: () =
     async (tx) => {
       // Read under the lock: a page written a moment ago counts.
       const snapshot = await tx.snapshot();
-      if (snapshot.pages.length > 0 || starterPagesDone(vault)) return { seeded: [] as string[], hadPages: snapshot.pages.length > 0 };
+      if (starterPagesDone(vault)) return { seeded: [] as string[], hadPages: false };
+      // A vault emptied by its owner (pages in its history, none now) had pages too.
+      if (snapshot.pages.length > 0 || (await pageEverCommitted(vault))) return { seeded: [] as string[], hadPages: true };
       const pages = starterPages(at);
       for (const p of pages) await tx.writePage(p.path, p.frontmatter, p.body);
       await tx.write(INDEX_FILE, addToIndex(snapshot.indexBody, pages.map((p) => ({ path: p.path, title: p.frontmatter.title }))));
@@ -277,7 +280,18 @@ export async function seedStarterPagesOnce(vault: string = vaultDir(), now: () =
     },
     { vault, now: at },
   );
-  if (op.result.seeded.length > 0) recordStarterPagesDone(vault, "seeded", at.toISOString());
-  else if (op.result.hadPages) recordStarterPagesDone(vault, "had-pages", at.toISOString());
+  try {
+    if (op.result.seeded.length > 0) recordStarterPagesDone(vault, "seeded", at.toISOString());
+    else if (op.result.hadPages) recordStarterPagesDone(vault, "had-pages", at.toISOString());
+  } catch (err) {
+    // The pages are committed: the next look finds them (or their history) and marks the vault then.
+    console.warn(`[prime-radiant] starter pages could not be recorded: ${err instanceof Error ? err.message : String(err)}`);
+  }
   return { seeded: op.result.seeded, commit: op.commit };
+}
+
+/** Whether any knowledge page was ever committed on the vault's current branch. */
+async function pageEverCommitted(vault: string): Promise<boolean> {
+  const added = await git(vault, ["log", "-z", "--diff-filter=A", "--name-only", "--format=", "HEAD"]);
+  return added.stdout.split(/[\0\n]/).some((rel) => rel !== "" && isKnowledgePage(rel.trim()));
 }

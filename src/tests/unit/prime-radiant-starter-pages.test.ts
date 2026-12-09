@@ -111,6 +111,23 @@ describe("starter pages: when they are written", () => {
     expect((await readVaultSnapshot(vault)).pages).toEqual([]);
   });
 
+  it("a vault its owner emptied before any look is not seeded either (its history had pages)", async () => {
+    const vault = newVault();
+    await vaultOperation("ingest: own", async (tx) => {
+      await tx.write("concepts/own.md", pageText({ title: "Own page", sources: ["notes.txt"] }, "An owner's page.\n"));
+      await tx.write("index.md", "# Index\n\n- [[concepts/own]]\n");
+    }, { vault });
+    await vaultOperation("delete: own", async (tx) => {
+      await tx.remove("concepts/own.md");
+      await tx.write("index.md", "# Index\n");
+    }, { vault });
+    expect(starterPagesDone(vault)).toBe(false);
+    const before = await commitCount(vault);
+    expect(await seedStarterPagesOnce(vault, () => NOW)).toEqual({ seeded: [], commit: null });
+    expect(await commitCount(vault)).toBe(before);
+    expect(starterPagesDone(vault)).toBe(true);
+  });
+
   it("a deleted starter page is never added again", async () => {
     const vault = newVault();
     await ensureVault(vault);
