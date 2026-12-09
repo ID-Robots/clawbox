@@ -214,4 +214,39 @@ describe("the phone's Recents overview", () => {
     view.rerender(<Desktop shown={false} open ids={["w1", "w2"]} />);
     expect(within(screen.getAllByTestId("phone-recents-card")[0]).getByTestId("phone-recents-placeholder")).toBeInTheDocument();
   });
+
+  it("takes the focus as it opens, keeps Tab on its cards and the bar's navigation, and gives the focus back as it closes", () => {
+    function Phone() {
+      const [open, setOpen] = useState(false);
+      return (
+        <>
+          <FakeWindow id="w1"><button type="button">Save</button></FakeWindow>
+          <div data-phone-nav="">
+            <button type="button">Back</button>
+            <button type="button" onClick={() => setOpen((o) => !o)}>Recents</button>
+          </div>
+          <PhoneRecents open={open} windows={[win("w1", "Files")]} onSwitch={noop} onClose={noop} onDismiss={() => setOpen(false)} />
+        </>
+      );
+    }
+    render(<Phone />);
+    const opener = screen.getByRole("button", { name: "Recents" });
+    opener.focus();
+    fireEvent.click(opener);
+    const overview = screen.getByRole("dialog", { name: EN["shelf.recents"] });
+    expect(overview).toHaveFocus();
+
+    const tab = (shiftKey = false) => {
+      fireEvent.keyDown(document.activeElement ?? document.body, { key: "Tab", shiftKey });
+      return (document.activeElement as HTMLElement | null)?.getAttribute("aria-label") ?? document.activeElement?.textContent;
+    };
+    // Round the card and the bar's buttons; never the app underneath, nor the
+    // inert copy of it on the card.
+    expect([tab(), tab(), tab(), tab(), tab()]).toEqual(["Close Files", "Switch to Files", "Back", "Recents", "Close Files"]);
+    expect(tab(true)).toBe("Recents");
+
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
+    expect(screen.queryByTestId("phone-recents")).not.toBeInTheDocument();
+    expect(opener).toHaveFocus();
+  });
 });

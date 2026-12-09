@@ -351,11 +351,36 @@ export default function PhoneRecents({ open, windows, onSwitch, onClose, onDismi
 
   const dismissRef = useRef(onDismiss);
   useEffect(() => { dismissRef.current = onDismiss; });
+  const dialogRef = useRef<HTMLDivElement>(null);
+  // A dialog to the keyboard too: the focus moves in as it opens, Tab goes
+  // round its cards and the bar's navigation (`data-phone-nav`, still up
+  // beside it) — never to the app underneath, which stays mounted — and the
+  // focus goes back where it was as it closes.
   useEffect(() => {
     if (!open) return;
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") dismissRef.current(); };
+    const dialog = dialogRef.current;
+    const before = document.activeElement;
+    dialog?.focus({ preventScroll: true });
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") dismissRef.current();
+      if (e.key !== "Tab" || !dialog) return;
+      e.preventDefault();
+      const stops = [dialog, ...document.querySelectorAll<HTMLElement>("[data-phone-nav]")]
+        .flatMap((root) => Array.from(root.querySelectorAll<HTMLElement>("button:not([disabled]), [href], [tabindex]:not([tabindex='-1'])")))
+        .filter((el) => !el.closest("[inert]"));
+      if (stops.length === 0) return;
+      const at = stops.indexOf(document.activeElement as HTMLElement);
+      const next = at === -1 ? (e.shiftKey ? stops.length - 1 : 0) : (at + (e.shiftKey ? -1 : 1) + stops.length) % stops.length;
+      stops[next].focus();
+    };
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      const now = document.activeElement;
+      if (before instanceof HTMLElement && before !== document.body && before.isConnected && (!now || now === document.body || dialog?.contains(now))) {
+        before.focus({ preventScroll: true });
+      }
+    };
   }, [open]);
 
   if (!open) return null;
@@ -371,11 +396,13 @@ export default function PhoneRecents({ open, windows, onSwitch, onClose, onDismi
 
   return (
     <div
+      ref={dialogRef}
       data-testid="phone-recents"
       role="dialog"
       aria-modal="true"
       aria-label={t("shelf.recents")}
-      className="fixed inset-0 flex flex-col"
+      tabIndex={-1}
+      className="fixed inset-0 flex flex-col outline-none"
       style={{
         // Over every window and the home grid, under the bar: the handle and
         // the recents button stay reachable while it is up.

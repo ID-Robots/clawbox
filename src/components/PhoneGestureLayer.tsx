@@ -299,6 +299,8 @@ export function PhoneNavHandle({ compact = false, recentsOpen = false, onHome, o
     <div
       ref={zoneRef}
       data-testid="shelf-phone-nav"
+      // What Tab may reach beside the Recents overview (PhoneRecents).
+      data-phone-nav=""
       data-compact={compact || undefined}
       className={compact
         ? "flex w-full min-w-0 items-center justify-between select-none"
