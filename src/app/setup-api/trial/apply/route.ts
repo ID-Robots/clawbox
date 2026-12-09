@@ -11,6 +11,7 @@ import { OPENCLAW_HOME, gatewayIsAbsent, openclawSkillsAgentArgs, restartGateway
 import { deepseekPluginOnDisk, installDeepseekProviderPlugin } from "@/lib/openclaw-deepseek-plugin";
 import { startProviderSignInTask, type ProviderSaveOutcome } from "@/lib/provider-auth-tasks";
 import { applyTrialClaim, isTrialBox, readTrialClaimFile, readTrialRecord, type TrialClaim } from "@/lib/trial";
+import { prepareTrialDefaults, runTrialClaimDefaults } from "@/lib/trial-defaults";
 
 export const dynamic = "force-dynamic";
 
@@ -71,6 +72,12 @@ function startTrialClawai(claim: TrialClaim): "started" | "busy" | "none" {
     label: "ClawBox AI",
     ask: { trialClaim: claim.claimId },
     save: () => saveTrialClawai(token, claim.clawaiTier),
+    // The trial's own defaults (src/lib/trial-defaults.ts) once ClawBox AI is
+    // in, DETACHED: the task — and the chat's "getting ready" that ends with
+    // it — never waits for them, and they restart nothing.
+    onEnd: (end) => {
+      if (end.ok) void runTrialClaimDefaults(token);
+    },
   });
   if (!start.ok || !start.started) {
     console.warn("[trial/apply] ClawBox AI not started: another provider change holds the box");
@@ -112,9 +119,13 @@ async function prepareTrialClawai(started: number): Promise<Response> {
     } else if (pluginInstalled) {
       await restartGateway();
     }
+    // The trial defaults' own pool-time steps (src/lib/trial-defaults.ts):
+    // Memory Shard's cloud embedder and an empty index, so the claim starts
+    // its first index without stopping the gateway.
+    const defaults = await prepareTrialDefaults(POOL_PLACEHOLDER_KEY);
     const ms = Date.now() - started;
-    console.log(`[trial/apply] ClawBox AI prepared for a claim in ${ms} ms (plugin ${pluginInstalled ? "installed" : "on disk"}, profile ${held ? "held" : "placeholder"})`);
-    return NextResponse.json({ ok: true, prepared: pluginInstalled || !held ? "prepared" : "already", ms });
+    console.log(`[trial/apply] ClawBox AI prepared for a claim in ${ms} ms (plugin ${pluginInstalled ? "installed" : "on disk"}, profile ${held ? "held" : "placeholder"}, memory ${defaults.memory ?? "-"})`);
+    return NextResponse.json({ ok: true, prepared: pluginInstalled || !held ? "prepared" : "already", ...defaults, ms });
   } catch (err) {
     console.error("[trial/apply] ClawBox AI could not be prepared:", err instanceof Error ? err.message : "error");
     return NextResponse.json({ ok: false, code: "prepare_failed" }, { status: 500 });

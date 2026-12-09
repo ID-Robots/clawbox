@@ -26,7 +26,10 @@ const h = vi.hoisted(() => ({
   updateLocked: vi.fn(async () => false),
   restart: vi.fn(async () => ({ back: Promise.resolve(true) })),
   apply: vi.fn<(options?: unknown) => Promise<{ moved: string[]; failed: unknown[] }>>(async () => ({ moved: [], failed: [] })),
+  /** `/etc/clawbox/trial.env` (TASK-3380): absent, as on every physical ClawBox, unless a case says so. */
+  trial: vi.fn(async () => false),
 }));
+vi.mock("@/lib/trial", () => ({ isTrialBox: h.trial }));
 
 vi.mock("@/lib/harness", () => ({ getActiveHarness: h.harness }));
 vi.mock("@/lib/openclaw-config", () => ({ gatewayIsAbsent: h.gatewayAbsent, readConfig: h.rawConfig }));
@@ -82,6 +85,7 @@ beforeEach(async () => {
   h.updateLocked.mockResolvedValue(false);
   h.restart.mockImplementation(async () => ({ back: Promise.resolve(true) }));
   h.apply.mockResolvedValue({ moved: [], failed: [] });
+  h.trial.mockResolvedValue(false);
   follow = await import("@/lib/clawai-plan-follow");
 });
 
@@ -345,5 +349,38 @@ describe("followClawaiPlanChange — under the local-only AI lock (TASK-2501)", 
     h.rawConfig.mockResolvedValue(ARMED);
     await follow.followClawaiPlanChange({ previous: "pro", next: "free" });
     expect(h.order).toEqual(["restart"]);
+  });
+});
+
+describe("a trial ClawBox (TASK-3380)", () => {
+  beforeEach(() => {
+    h.voiceConfig.mockResolvedValue(ARMED);
+    h.rawConfig.mockResolvedValue(ARMED);
+    h.trial.mockResolvedValue(true);
+  });
+
+  it("keeps its cloud voice over a plan word without it: no restart, and the plan's defaults still apply", async () => {
+    await follow.followClawaiPlanChange({ previous: null, next: "flash" });
+    expect(h.order).toEqual(["apply"]);
+    h.store.clawai_plan_tier = "free";
+    await follow.followClawaiPlanOnRecord();
+    expect(h.order).toEqual(["apply"]);
+  });
+
+  it("is never withdrawable on the store's reading, where the same plan is on a physical box", async () => {
+    const { readClawaiSpeechWithdrawable } = await import("@/lib/clawai-plan-tier");
+    h.store.clawai_plan_tier = "flash";
+    expect(await readClawaiSpeechWithdrawable("pro")).toBe(false);
+    h.trial.mockResolvedValue(false);
+    expect(await readClawaiSpeechWithdrawable("pro")).toBe(true);
+  });
+
+  it("is entitled to the Hermes cloud voice on the Pro tier, where a physical box is not", async () => {
+    const { speechEntitledTier } = await import("@/lib/hermes-tts");
+    h.store.clawai_tier = "flash";
+    h.store.clawai_plan_tier = "flash";
+    expect(await speechEntitledTier()).toBe(true);
+    h.trial.mockResolvedValue(false);
+    expect(await speechEntitledTier()).toBe(false);
   });
 });

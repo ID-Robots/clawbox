@@ -94,6 +94,31 @@ describe("resolveClawaiCloudDefaults", () => {
     expect(noRoute.tts.source).toBe("cloud");
     expect(noRoute.embeddings.source).toBe("local");
   });
+
+  it("speaks in the cloud on a linked trial ClawBox whatever tier word its claim carried (TASK-3380)", () => {
+    for (const entitlement of ["free", "flash", "pro", null] as const) {
+      expect(resolveClawaiCloudDefaults(facts({ entitlement, trial: true })).tts).toEqual({ source: "cloud", reason: null });
+      // The physical twin: the same facts without the trial flag keep the plan rule.
+      if (entitlement !== "pro") {
+        expect(resolveClawaiCloudDefaults(facts({ entitlement })).tts).toEqual({ source: "local", reason: "plan" });
+      }
+    }
+    // A trial that is not linked has no cloud to speak through.
+    expect(resolveClawaiCloudDefaults(facts({ linked: false, trial: true })).tts).toEqual({ source: "local", reason: "not_linked" });
+  });
+
+  it("embeds in the cloud on a linked trial ClawBox whatever tier word its claim carried, once the route answered (TASK-3378)", () => {
+    for (const entitlement of ["free", null] as const) {
+      expect(resolveClawaiCloudDefaults(facts({ entitlement, trial: true })).embeddings).toEqual({ source: "cloud", reason: null });
+      // The physical twin keeps the plan rule.
+      expect(resolveClawaiCloudDefaults(facts({ entitlement })).embeddings).toEqual({ source: "local", reason: "plan" });
+    }
+    // The route still has to answer, and the kill switch still holds.
+    expect(resolveClawaiCloudDefaults(facts({ entitlement: "free", trial: true, embeddingsRouteReady: false })).embeddings)
+      .toEqual({ source: "local", reason: "route_unavailable" });
+    expect(resolveClawaiCloudDefaults(facts({ trial: true, embeddingsSupported: false })).embeddings)
+      .toEqual({ source: "local", reason: "edition" });
+  });
 });
 
 describe("ownerChoiceFrom", () => {

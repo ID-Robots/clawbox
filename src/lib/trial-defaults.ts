@@ -1,0 +1,278 @@
+/**
+ * A trial ClawBox's defaults at the claim (TASK-3374, docs/agents/trial-vm.md
+ * "Defaults at the claim"): what the visitor finds already on, with no setting
+ * touched, on the first open of the desktop. One function per card, run in
+ * order by {@link runTrialClaimDefaults}.
+ *
+ * WHEN: once ClawBox AI's sign-in task has ended well (the apply route's
+ * `onEnd`), DETACHED — the task, and the chat's "getting ready" state that
+ * ends with it, never waits for anything here. Every write is one the running
+ * gateway applies by itself (pinned core 2026.12.2: `tts` is a shared channel
+ * prefix, never a restart; `memory.search` reloads the memory-core plugin's
+ * index service): nothing here stops or restarts the gateway or the web
+ * server. Slow work belongs in the pool-time prepare step instead.
+ *
+ * Inert without `/etc/clawbox/trial.env`: a physical ClawBox never reaches it,
+ * and checks again here.
+ *
+ * SERVER ONLY.
+ */
+
+import { isDeepStrictEqual } from "node:util";
+import { applyClawaiCloudDefaults } from "@/lib/clawai-cloud-defaults";
+import { cloudEmbeddingsUrl } from "@/lib/clawai-cloud-embeddings";
+import {
+  DEFAULT_MEMORY_SCHEDULE,
+  invalidateMemoryStatusCache,
+  readMemorySchedule,
+  resetOpenclawMemoryIndex,
+  writeMemorySchedule,
+} from "@/lib/clawkeep-memory";
+import { refresh as refreshMemoryScheduler } from "@/lib/clawkeep-memory-scheduler";
+import { getKnown } from "@/lib/config-store";
+import { getActiveHarness } from "@/lib/harness";
+import { CLAWBOX_AI_PROXY_URL } from "@/lib/harness/credentials";
+import { embedEndpointAllowed } from "@/lib/memory-embedder";
+import {
+  openclawEmbeddingConfigHome,
+  readEmbeddingPlacement,
+  setMemoryShardEnabled,
+  setMemoryShardSetupComplete,
+  switchToCloudEmbeddings,
+} from "@/lib/memory-shard";
+import { MEMORY_SHARD_SETUP_KEY } from "@/lib/memory-shard-state";
+import { withOpenclawGatewayStopped } from "@/lib/openclaw-auth-ops";
+import { openclawIsAbsent, readConfig, runOpenclawConfigSetBatch } from "@/lib/openclaw-config";
+import { isTrialBox } from "@/lib/trial";
+import { CLAWBOX_SPEECH_MANAGED_KEY } from "@/lib/voice-output";
+import { enableVoiceAutoReplyIfUnset, ttsHomeOf } from "@/lib/voice-reply";
+
+/** What one card's step did. */
+export type TrialStepResult = "applied" | "already" | "failed";
+
+/** The context every card's step is handed. */
+export interface TrialClaimContext {
+  /** The claim's ClawBox AI token, saved by the sign-in task that just ended. */
+  token: string;
+  harness: Awaited<ReturnType<typeof getActiveHarness>>;
+}
+
+/**
+ * The one speech model the ClawBox AI proxy serves — the boot script's
+ * `CLAWBOX_SPEECH_MODEL_ID`, which the suite pins this to.
+ */
+export const TRIAL_CLOUD_SPEECH_MODEL = "gpt-4o-mini-tts";
+
+type Json = Record<string, unknown>;
+
+function isObject(value: unknown): value is Json {
+  return !!value && typeof value === "object" && !Array.isArray(value);
+}
+
+/**
+ * The ClawBox AI cloud voice entry, written NOW rather than at the next gateway
+ * start: `gateway-pre-start.sh` is what writes it on every other box, and the
+ * claim restarts nothing, so after it there was no entry for the cloud
+ * defaults to select. The entry the boot script writes, field for field — the
+ * proxy the chat provider was given, the one speech model, the claim's token,
+ * our stamp — so its next start finds nothing to change. Only into an EMPTY
+ * slot or the one ClawBox stamped: an OpenAI-compatible voice the owner set up
+ * is left alone. Answers whether it wrote.
+ */
+async function writeCloudVoiceEntry(token: string): Promise<boolean> {
+  const raw = await readConfig();
+  const config = raw as Json;
+  const home = ttsHomeOf(raw);
+  const block = home === "tts" ? config.tts : isObject(config.messages) ? config.messages.tts : undefined;
+  const providers = isObject(block) ? block.providers : undefined;
+  const current = isObject(providers) ? providers.openai : undefined;
+  if (current !== undefined && !(isObject(current) && current[CLAWBOX_SPEECH_MANAGED_KEY] === true)) return false;
+  const chatProvider = isObject(config.models) && isObject(config.models.providers) ? config.models.providers.deepseek : undefined;
+  const chatBase = isObject(chatProvider) && typeof chatProvider.baseUrl === "string" ? chatProvider.baseUrl.trim() : "";
+  const entry: Json = {
+    ...(isObject(current) ? current : {}),
+    baseUrl: (chatBase || CLAWBOX_AI_PROXY_URL).replace(/\/+$/, ""),
+    model: TRIAL_CLOUD_SPEECH_MODEL,
+    apiKey: token,
+    [CLAWBOX_SPEECH_MANAGED_KEY]: true,
+  };
+  if (isDeepStrictEqual(current, entry)) return false;
+  await runOpenclawConfigSetBatch([[`${home}.providers.openai`, JSON.stringify(entry), "--json"]]);
+  return true;
+}
+
+/**
+ * VOICE (TASK-3380): speech in and spoken replies on the ClawBox AI cloud.
+ *
+ * Transcription needs nothing here: the cloud defaults put any linked box on
+ * the cloud for it. The cloud VOICE needs its entry (above) — the defaults then
+ * select it, as a trial is covered for it (`facts.trial`) — and spoken replies
+ * need the switch on, written only where nothing is stored.
+ */
+export async function applyTrialVoiceDefaults({ token, harness }: TrialClaimContext): Promise<TrialStepResult> {
+  let wrote = false;
+  if (harness === "openclaw" && !openclawIsAbsent()) wrote = await writeCloudVoiceEntry(token);
+  if (await enableVoiceAutoReplyIfUnset(harness)) wrote = true;
+  return wrote ? "applied" : "already";
+}
+
+/**
+ * The schedule a fresh Memory Shard wizard run saves: its own defaults —
+ * daily at 03:00 — switched on (`saveSchedule` in MemoryShardWizard.tsx).
+ */
+export const TRIAL_MEMORY_SCHEDULE = { ...DEFAULT_MEMORY_SCHEDULE, enabled: true };
+
+/** `memory.search` (or the legacy home) out of openclaw.json. */
+function memorySearchOf(config: unknown, home: string): Json | undefined {
+  let node: unknown = config;
+  for (const part of home.split(".")) node = isObject(node) ? node[part] : undefined;
+  return isObject(node) ? node : undefined;
+}
+
+let preparingMemory: Promise<"prepared" | "already" | "skipped"> | null = null;
+
+/**
+ * POOL TIME (the apply route's `{prepare: true}`, before the VM is offered):
+ * OpenClaw's memory index made ready for a claim that restarts nothing.
+ *
+ * At the claim the cloud embedder could only be moved to with a full pass, and
+ * OpenClaw runs a full pass with the gateway STOPPED — so a paid claim used to
+ * take the chat down for the pass (`promoteEmbeddings`). Done here instead,
+ * inside one gateway-stopped window while nobody waits: the image's index —
+ * built with no embedder, which the cloud one would read as another identity
+ * and pause vector search over — is cleared (`memory reset`), `memory.search`
+ * names the ClawBox AI cloud embedder with the pool's placeholder key (the
+ * cloud placement is then recorded, so the claim's cloud defaults have no move
+ * and no pass to make), and memory search is held OFF (`enabled: false`), so
+ * the gateway makes no embedding request with a key the portal refuses — and
+ * keeps no retry backoff from one — before the claim. The claim turns it on
+ * with the real key ({@link applyTrialMemoryDefaults}); the core's
+ * memory-core-index service reloads on that, finds an index with no identity
+ * and no chunks, and builds it in place while the gateway serves.
+ *
+ * One run at a time: the pool agent asks again when a slow answer timed out.
+ */
+export function prepareTrialMemory(placeholderKey: string): Promise<"prepared" | "already" | "skipped"> {
+  preparingMemory ??= prepareMemoryOnce(placeholderKey).finally(() => {
+    preparingMemory = null;
+  });
+  return preparingMemory;
+}
+
+async function prepareMemoryOnce(placeholderKey: string): Promise<"prepared" | "already" | "skipped"> {
+  if (openclawIsAbsent()) return "skipped";
+  const home = await openclawEmbeddingConfigHome();
+  const search = memorySearchOf(await readConfig(), home);
+  const placement = await readEmbeddingPlacement("cloud");
+  if (placement.recorded && placement.source === "cloud" && search?.enabled === false) return "already";
+  await withOpenclawGatewayStopped(async () => {
+    const reset = await resetOpenclawMemoryIndex();
+    if (!reset.ok) throw new Error(`the memory index could not be cleared (${reset.detail})`);
+    await switchToCloudEmbeddings(cloudEmbeddingsUrl(), placeholderKey);
+    await runOpenclawConfigSetBatch([[`${home}.enabled`, "false", "--json"]]);
+  }, { waitOutStop: true });
+  invalidateMemoryStatusCache();
+  return "prepared";
+}
+
+/**
+ * Every card's pool-time step, from the apply route's `{prepare: true}` on a
+ * box with a gateway and OpenClaw as its harness. Throws when one failed: the
+ * pool agent asks again on a 5xx, and every step answers `already` for what it
+ * finished.
+ */
+export async function prepareTrialDefaults(placeholderKey: string): Promise<Record<string, string>> {
+  if (!(await isTrialBox())) return {};
+  return { memory: await prepareTrialMemory(placeholderKey) };
+}
+
+/**
+ * OpenClaw's memory search, held off at pool time, turned ON with the claim's
+ * key in one write (hot: the core's memory-core-index service reloads, the
+ * gateway keeps serving). Only where it is held off and points at THIS box's
+ * ClawBox AI endpoint; a key that is not a plain string is left as it is.
+ */
+async function releaseHeldMemorySearch(token: string): Promise<boolean> {
+  if (openclawIsAbsent()) return false;
+  const home = await openclawEmbeddingConfigHome();
+  const search = memorySearchOf(await readConfig(), home);
+  if (search?.enabled !== false) return false;
+  const remote = isObject(search.remote) ? search.remote : {};
+  if (typeof remote.baseUrl !== "string" || !embedEndpointAllowed("cloud", remote.baseUrl.trim())) return false;
+  const keyIsPlain = remote.apiKey === undefined || typeof remote.apiKey === "string";
+  await runOpenclawConfigSetBatch([
+    ...(keyIsPlain ? [[`${home}.remote.apiKey`, token]] : []),
+    [`${home}.enabled`, "true", "--json"],
+  ]);
+  invalidateMemoryStatusCache();
+  return true;
+}
+
+/**
+ * MEMORY SHARD (TASK-3378): on, on the ClawBox AI cloud embedder, as a fresh
+ * wizard run leaves it, with its first index built by the running gateway.
+ *
+ * The switch and the setup flag on, and the wizard's schedule — only on a box
+ * whose setup flag nobody has written (an owner's own answer, either way, is
+ * never overwritten), and without the paid-plan gate the enable route asks: a
+ * trial's claim covers it whatever tier word it carries. No folders beyond the
+ * default sources (the wizard adds none unless the owner picks one). What the
+ * enable route does beside the switch is done too: the scheduler re-armed, the
+ * Prime Radiant vault caught up (none on a new box). The embedder is the pool
+ * step's; here it gets the claim's key and memory search goes on. On the
+ * edition without OpenClaw the cloud defaults that run after this pin the
+ * cloud embedder and run the first pass in process — the switch has to be on
+ * by then.
+ */
+export async function applyTrialMemoryDefaults({ token }: TrialClaimContext): Promise<TrialStepResult> {
+  let wrote = await releaseHeldMemorySearch(token);
+  const setup = await getKnown(MEMORY_SHARD_SETUP_KEY).catch(() => ({ value: undefined, known: false }));
+  if (setup.known && typeof setup.value !== "boolean") {
+    const schedule = await readMemorySchedule();
+    if (!schedule.enabled) await writeMemorySchedule({ ...schedule, ...TRIAL_MEMORY_SCHEDULE });
+    await setMemoryShardEnabled(true);
+    await refreshMemoryScheduler();
+    void import("@/lib/prime-radiant/shard-index")
+      .then((m) => m.reindexPrimeRadiantVault())
+      .catch((err) => {
+        console.warn("[trial-defaults] vault index catch-up did not finish:", err instanceof Error ? err.message : "error");
+      });
+    await setMemoryShardSetupComplete(true);
+    wrote = true;
+  }
+  return wrote ? "applied" : "already";
+}
+
+/** The cards, in the order they run. A card's own step is one line here. */
+const CLAIM_STEPS: readonly (readonly [string, (context: TrialClaimContext) => Promise<TrialStepResult>])[] = [
+  ["voice", applyTrialVoiceDefaults],
+  ["memory", applyTrialMemoryDefaults],
+];
+
+/**
+ * Every card's claim-time default, then the ClawBox AI cloud defaults once for
+ * all of them, so what the steps wrote is selected — the cloud voice, and the
+ * cloud transcription any linked box gets — on Hermes as on OpenClaw (the
+ * Hermes claim's save runs no applier of its own). Never rejects: each card is
+ * attempted on its own, and a failure is logged and answered, never thrown.
+ */
+export async function runTrialClaimDefaults(token: string): Promise<Record<string, TrialStepResult>> {
+  const done: Record<string, TrialStepResult> = {};
+  try {
+    if (!token.trim() || !(await isTrialBox())) return done;
+    const context: TrialClaimContext = { token: token.trim(), harness: await getActiveHarness() };
+    for (const [card, step] of CLAIM_STEPS) {
+      try {
+        done[card] = await step(context);
+      } catch (err) {
+        done[card] = "failed";
+        console.warn(`[trial-defaults] ${card} could not be set up:`, err instanceof Error ? err.message : "error");
+      }
+    }
+    await applyClawaiCloudDefaults({ trigger: "link" });
+    console.log(`[trial-defaults] claim defaults: ${Object.entries(done).map(([card, result]) => `${card} ${result}`).join(", ")}`);
+  } catch (err) {
+    console.warn("[trial-defaults] the claim defaults did not finish:", err instanceof Error ? err.message : "error");
+  }
+  return done;
+}
