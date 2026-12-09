@@ -2,7 +2,9 @@
  * A trial ClawBox's defaults at the claim (TASK-3374, docs/agents/trial-vm.md
  * "Defaults at the claim"): what the visitor finds already on, with no setting
  * touched, on the first open of the desktop. One function per card, run in
- * order by {@link runTrialClaimDefaults}.
+ * order by {@link runTrialClaimDefaults} — except ClawKeep's
+ * ({@link connectTrialClawkeep}), which needs no ClawBox AI and runs in the
+ * apply itself.
  *
  * WHEN: once ClawBox AI's sign-in task has ended well (the apply route's
  * `onEnd`), DETACHED — the task, and the chat's "getting ready" state that
@@ -22,6 +24,16 @@ import { isDeepStrictEqual } from "node:util";
 import { applyClawaiCloudDefaults } from "@/lib/clawai-cloud-defaults";
 import { cloudEmbeddingsUrl } from "@/lib/clawai-cloud-embeddings";
 import {
+  CLAWKEEP_SETUP_CONFIG_KEY,
+  DEFAULT_SCHEDULE,
+  readScheduleSnapshot,
+  readToken,
+  setClawKeepSetupComplete,
+  writeConfigServer,
+  writeSchedule,
+  writeToken,
+} from "@/lib/clawkeep";
+import {
   DEFAULT_MEMORY_SCHEDULE,
   invalidateMemoryStatusCache,
   readMemorySchedule,
@@ -29,6 +41,7 @@ import {
   writeMemorySchedule,
 } from "@/lib/clawkeep-memory";
 import { refresh as refreshMemoryScheduler } from "@/lib/clawkeep-memory-scheduler";
+import { refresh as refreshClawkeepScheduler } from "@/lib/clawkeep-scheduler";
 import { getKnown } from "@/lib/config-store";
 import { getActiveHarness } from "@/lib/harness";
 import { CLAWBOX_AI_PROXY_URL } from "@/lib/harness/credentials";
@@ -43,7 +56,7 @@ import {
 import { MEMORY_SHARD_SETUP_KEY } from "@/lib/memory-shard-state";
 import { withOpenclawGatewayStopped } from "@/lib/openclaw-auth-ops";
 import { openclawIsAbsent, readConfig, runOpenclawConfigSetBatch } from "@/lib/openclaw-config";
-import { isTrialBox } from "@/lib/trial";
+import { isTrialBox, type TrialClaim } from "@/lib/trial";
 import { CLAWBOX_SPEECH_MANAGED_KEY } from "@/lib/voice-output";
 import { enableVoiceAutoReplyIfUnset, ttsHomeOf } from "@/lib/voice-reply";
 
@@ -241,6 +254,67 @@ export async function applyTrialMemoryDefaults({ token }: TrialClaimContext): Pr
     wrote = true;
   }
   return wrote ? "applied" : "already";
+}
+
+/** What the claim did for ClawKeep, as the apply answers it. */
+export type TrialClawkeepResult = "connected" | "none" | "failed";
+
+/**
+ * The schedule a trial's ClawKeep runs on: ClawKeep's own default slot and
+ * retention (daily at 02:00, the newest 10 snapshots kept), switched on.
+ */
+export const TRIAL_CLAWKEEP_SCHEDULE = { ...DEFAULT_SCHEDULE, enabled: true };
+
+/**
+ * CLAWKEEP (TASK-3381): connected to the trial owner's portal account, with
+ * scheduled backups on.
+ *
+ * AT THE APPLY, not after ClawBox AI's sign-in: ClawKeep holds its OWN
+ * credential — the claim's optional `clawkeepToken` — and the apply's answer
+ * says what happened. In order: config.toml's `server` set to the claim's
+ * portal origin (the one place the daemon reads its portal from, so the token
+ * is never sent to another one), the token stored where a device-code pairing
+ * stores it (`~/.clawkeep/token`), ClawKeep marked set up (no wizard), and
+ * auto-backup switched on at the default slot and retention and armed — the
+ * schedule route's own sequence. Files and one store key the web server reads
+ * as it goes: nothing stops or restarts the gateway or the web server. Each is
+ * written only when it changes something, so the same claim twice changes
+ * nothing and a second apply finishes a first that stopped half-way; an
+ * auto-backup already on is left as it is.
+ *
+ * Not done: no passphrase — an open owner decision, so the first scheduled
+ * run stops at ClawKeep's own "set a passphrase" state — and no listing of the
+ * account's snapshots (a new trial account has none). A claim without the
+ * field leaves ClawKeep exactly as it is. Never throws: a failure is logged
+ * without the token or any body, answered `failed`, and the claim applies.
+ */
+export async function connectTrialClawkeep(claim: Pick<TrialClaim, "clawkeepToken" | "portalUrl">): Promise<TrialClawkeepResult> {
+  const token = claim.clawkeepToken;
+  if (!token) return "none";
+  try {
+    if (!(await isTrialBox())) return "none";
+    const wrote: string[] = [];
+    if (await writeConfigServer(claim.portalUrl)) wrote.push("server");
+    if ((await readToken()) !== token) {
+      await writeToken(token);
+      wrote.push("token");
+    }
+    if ((await getKnown(CLAWKEEP_SETUP_CONFIG_KEY)).value !== true) {
+      await setClawKeepSetupComplete(true);
+      wrote.push("set up");
+    }
+    if (!(await readScheduleSnapshot()).schedule.enabled) {
+      const saved = await writeSchedule(TRIAL_CLAWKEEP_SCHEDULE);
+      await refreshClawkeepScheduler(saved.schedule, saved.quotaHoldSinceMs);
+      wrote.push("schedule");
+    }
+    console.log(`[trial-defaults] ClawKeep connected to the trial's portal (${wrote.join(", ") || "already"})`);
+    return "connected";
+  } catch (err) {
+    const code = (err as { code?: unknown } | null)?.code;
+    console.warn("[trial-defaults] ClawKeep could not be connected:", typeof code === "string" ? code : err instanceof Error ? err.name : "error");
+    return "failed";
+  }
 }
 
 /** The cards, in the order they run. A card's own step is one line here. */

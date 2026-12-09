@@ -937,6 +937,49 @@ export async function readConfigToml(): Promise<string> {
   return fs.readFile(CLAWKEEP_CONFIG_PATH, "utf8");
 }
 
+/**
+ * Point the daemon at `server` (an https origin): the top-level `server` of
+ * config.toml, the one place clawkeepd reads its portal from
+ * (`clawkeep/clawkeep/config.py`), set in place — or added above the first
+ * table when the file has none — with every other line left byte for byte.
+ * Written only when it changes; answers whether it wrote. A trial box's claim
+ * (TASK-3381, src/lib/trial-defaults.ts) is the only caller.
+ */
+export async function writeConfigServer(server: string): Promise<boolean> {
+  const origin = new URL(server).origin;
+  if (!origin.startsWith("https://")) throw new ClawKeepError("refusing a ClawKeep server that is not https", 400);
+  const toml = await readConfigToml();
+  const lines = toml.split(/(\r?\n)/);
+  let at = -1;
+  let tableAt = lines.length;
+  for (let i = 0; i < lines.length; i += 2) {
+    if (lines[i].trim().startsWith("[")) {
+      tableAt = i;
+      break;
+    }
+    if (/^\s*server\s*=/.test(lines[i])) {
+      at = i;
+      break;
+    }
+  }
+  const line = `server = "${origin}"`;
+  if (at >= 0) {
+    const m = lines[at].match(/^(\s*server\s*=\s*")([^"]*)(".*)$/);
+    if (m && m[2] === origin) return false;
+    lines[at] = m ? `${m[1]}${origin}${m[3]}` : line;
+  } else if (tableAt < lines.length) {
+    lines.splice(tableAt, 0, line, "\n");
+  } else {
+    // At the end: after a newline of its own when the file does not end in one.
+    if (lines[lines.length - 1] !== "") lines.push("\n", "");
+    lines.splice(lines.length - 1, 0, line, "\n");
+  }
+  const tmp = untraced(`${CLAWKEEP_CONFIG_PATH}.tmp.${process.pid}.server`);
+  await fs.writeFile(tmp, lines.join(""), { mode: 0o644 });
+  await fs.rename(tmp, CLAWKEEP_CONFIG_PATH);
+  return true;
+}
+
 interface StateFile {
   last_heartbeat_at_ms?: number;
   last_heartbeat_status?: string;

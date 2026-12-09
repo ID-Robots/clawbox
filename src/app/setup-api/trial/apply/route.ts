@@ -11,7 +11,7 @@ import { OPENCLAW_HOME, gatewayIsAbsent, openclawSkillsAgentArgs, restartGateway
 import { deepseekPluginOnDisk, installDeepseekProviderPlugin } from "@/lib/openclaw-deepseek-plugin";
 import { startProviderSignInTask, type ProviderSaveOutcome } from "@/lib/provider-auth-tasks";
 import { applyTrialClaim, isTrialBox, readTrialClaimFile, readTrialRecord, type TrialClaim } from "@/lib/trial";
-import { prepareTrialDefaults, runTrialClaimDefaults } from "@/lib/trial-defaults";
+import { connectTrialClawkeep, prepareTrialDefaults, runTrialClaimDefaults, type TrialClawkeepResult } from "@/lib/trial-defaults";
 
 export const dynamic = "force-dynamic";
 
@@ -76,6 +76,10 @@ function startTrialClawai(claim: TrialClaim): "started" | "busy" | "none" {
     // in, DETACHED: the task — and the chat's "getting ready" that ends with
     // it — never waits for them, and they restart nothing.
     onEnd: (end) => {
+      // The configure route unpairs ClawKeep when a PREVIOUS ClawBox AI token
+      // differs from the one it saves; ClawKeep is connected again after the
+      // save, which changes nothing unless the save undid it (TASK-3381).
+      void connectTrialClawkeep(claim);
       if (end.ok) void runTrialClaimDefaults(token);
     },
   });
@@ -172,6 +176,10 @@ export async function POST(request: Request) {
   if (!applied.ok) {
     return NextResponse.json({ ok: false, code: applied.code }, { status: 409 });
   }
+  // ClawKeep (TASK-3381) on its own credential, before ClawBox AI's save
+  // starts; on every apply of the claim, as it changes nothing twice. Never
+  // throws, never fails the claim.
+  const clawkeep: TrialClawkeepResult = await connectTrialClawkeep(claim);
   let clawai: "started" | "busy" | "none" | "failed" = "none";
   if (!applied.already) {
     try {
@@ -182,6 +190,6 @@ export async function POST(request: Request) {
     }
   }
   const appliedMs = Date.now() - started;
-  console.log(`[trial/apply] claim ${claim.claimId.slice(0, 8)}… ${applied.already ? "already applied" : "applied"} in ${appliedMs} ms (ClawBox AI: ${clawai})`);
-  return NextResponse.json({ ok: true, claimId: claim.claimId, already: applied.already, clawai, appliedMs });
+  console.log(`[trial/apply] claim ${claim.claimId.slice(0, 8)}… ${applied.already ? "already applied" : "applied"} in ${appliedMs} ms (ClawBox AI: ${clawai}, ClawKeep: ${clawkeep})`);
+  return NextResponse.json({ ok: true, claimId: claim.claimId, already: applied.already, clawai, clawkeep, appliedMs });
 }
