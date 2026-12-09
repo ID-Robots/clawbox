@@ -2115,6 +2115,18 @@ function ChromeDesktopInner() {
     setIconPositions(layoutIcons(allIconIds, {}, storageGeometry(iconGeometry), iconCanonicalOrder));
   }, [allIconIds, iconGeometry, iconCanonicalOrder, isMobile, phoneCellsUser, setPhoneCells]);
 
+  // "Reset position" on the phone forgets those icons' own cells too: they
+  // take the first free cells again, and keep them after a reload.
+  const resetPhoneCells = useCallback((ids: Iterable<string>) => {
+    if (!isMobile || !phoneCells) return;
+    const cells = { ...phoneCells.cells };
+    for (const id of ids) delete cells[id];
+    if (Object.keys(cells).length === Object.keys(phoneCells.cells).length) return;
+    const stored = { cols: phoneCells.cols, cells };
+    setPhoneCells(stored);
+    if (phoneCellsUser) writePhoneCells(phoneCellsUser, stored);
+  }, [isMobile, phoneCells, phoneCellsUser, setPhoneCells]);
+
   // `measured`: the grid's rect as a drag read it when it began. Nothing moves
   // the grid while an icon is dragged, and reading it on every pointer move —
   // right after the move before it had changed the page — forced a layout each
@@ -4638,6 +4650,7 @@ function ChromeDesktopInner() {
                   selectedIcons.forEach(id => { delete next[id]; });
                   return next;
                 });
+                resetPhoneCells(selectedIcons);
                 setSelectedIcons(new Set());
               }} className="w-full px-4 py-2 text-left hover:bg-white/10 flex items-center gap-3">
                 <span className="material-symbols-rounded" style={{ fontSize: 16 }}>grid_view</span> {t("desktop.ctx.resetPositions")}
@@ -4721,6 +4734,7 @@ function ChromeDesktopInner() {
                   delete next[ctxMenu.appId!];
                   return next;
                 });
+                if (ctxMenu.appId) resetPhoneCells([ctxMenu.appId]);
               }} className="w-full px-4 py-2 text-left hover:bg-white/10 flex items-center gap-3">
                 <span className="material-symbols-rounded" style={{ fontSize: 16 }}>grid_view</span> {t("desktop.ctx.resetPosition")}
               </button>
