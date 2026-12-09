@@ -60,7 +60,7 @@ describe("Reset position on the phone", () => {
     // row, second column (390 px: four columns of 85 px, rows of 110 px).
     window.localStorage.setItem(phoneCellsKey("clawbox"), JSON.stringify({
       cols: 4,
-      cells: { "desktop-settings": { row: 0, col: 0 }, "desktop-chrome": { row: 0, col: 1 }, "desktop-files": { row: 3, col: 1 } },
+      cells: { "desktop-settings": { row: 0, col: 0 }, "desktop-files": { row: 3, col: 1 } },
     }));
     render(<ChromeDesktop />);
     const files = () => document.querySelector<HTMLElement>('[data-desktop-icon-id="desktop-files"]');
@@ -70,10 +70,10 @@ describe("Reset position on the phone", () => {
     fireEvent.contextMenu(files()!.firstElementChild ?? files()!, { clientX: 200, clientY: 400 });
     fireEvent.click(await screen.findByText("Reset position"));
 
-    // Back in the first free cell, after Settings and Chrome.
+    // Back in the first free cell, after Settings.
     await waitFor(() => expect(files()!.style.top).toBe("0px"));
-    expect(files()!.style.left).toBe("170px");
+    expect(files()!.style.left).toBe("85px");
     const kept = JSON.parse(window.localStorage.getItem(phoneCellsKey("clawbox")) ?? "null") as { cells: Record<string, unknown> } | null;
-    expect(kept?.cells).toEqual({ "desktop-settings": { row: 0, col: 0 }, "desktop-chrome": { row: 0, col: 1 } });
+    expect(kept?.cells).toEqual({ "desktop-settings": { row: 0, col: 0 } });
   });
 });
