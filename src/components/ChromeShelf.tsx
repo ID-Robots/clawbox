@@ -620,8 +620,10 @@ export default function ChromeShelf({
           paddingBottom: "env(safe-area-inset-bottom)",
           // A flat tint, not frosted glass (see SHELF_FILL), and a more opaque
           // one on a phone, where the icon grid scrolls under the bar.
-          background: isMobile ? (phoneAppOpen ? "transparent" : PHONE_BAR_FILL) : SHELF_FILL,
-          borderTop: isMobile && phoneAppOpen ? "none" : "1px solid rgba(255, 255, 255, 0.1)",
+          background: isMobile ? PHONE_BAR_FILL : SHELF_FILL,
+          borderTop: "1px solid rgba(255, 255, 255, 0.1)",
+          // Under a full-screen app the handle strip is see-through, no hairline.
+          ...(isMobile && phoneAppOpen ? { background: "transparent", borderTop: "none" } : {}),
         }}
         onContextMenu={(e) => {
           e.preventDefault();
