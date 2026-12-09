@@ -1241,9 +1241,9 @@ describe("step_hermes_install — behaviour, driven against a fake HOME", () => 
     const set = r.systemctl.indexOf("hermes config set dashboard.sessions legacy");
     expect(set).toBeGreaterThanOrEqual(0);
     expect(set).toBeLessThan(r.systemctl.indexOf("try-restart clawbox-hermes-dashboard.service"));
-    // Locked and bounded like the unit's write: a hung CLI must not hold the update.
+    // Under the writers' shared lock, like the unit's write.
     expect(HERMES_CODE).toMatch(
-      /flock -w 30 "\$CLAWBOX_HOME\/\.hermes\/config\.yaml\.lock" timeout -k 5 60\s+"\$CLAWBOX_HOME\/\.local\/bin\/hermes" config set dashboard\.sessions legacy/,
+      /flock -w 30 "\$CLAWBOX_HOME\/\.hermes\/config\.yaml\.lock"\s+"\$CLAWBOX_HOME\/\.local\/bin\/hermes" config set dashboard\.sessions legacy/,
     );
   });
 
@@ -1269,8 +1269,8 @@ describe("step_hermes_install — behaviour, driven against a fake HOME", () => 
     expect(auth).toBeGreaterThanOrEqual(0);
     expect(legacy).toBeGreaterThan(auth);
     expect(pre[legacy]).toMatch(/^ExecStartPre=-/);
-    // Waits out a register-mcp.sh run, and stays inside TimeoutStartSec.
-    expect(pre[legacy]).toContain("flock -w 90 /home/clawbox/.hermes/config.yaml.lock /usr/bin/timeout -k 5 60 ");
+    // Bounded, so the start chain stays inside TimeoutStartSec and a restart is not held up.
+    expect(pre[legacy]).toContain("flock -w 30 /home/clawbox/.hermes/config.yaml.lock /usr/bin/timeout -k 5 60 ");
   });
 
   it("a pid alone is not the bounce — a unit that forks and dies is not reported as restarted", () => {

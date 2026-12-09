@@ -6412,11 +6412,11 @@ step_hermes_install() {
     # build's until step_hermes_edition installs ours, and a v1.0.0 dashboard
     # with `dashboard.sessions` unset relays chats to the gateway and may start
     # one beside hermes-gateway.service (config/clawbox-hermes-dashboard.service).
-    # Under the writers' shared lock and bounded, as in that unit: the previous
-    # dashboard is still running here, and a CLI that hangs must not hold a
-    # root update.
+    # Under the writers' shared lock, as in that unit: the previous dashboard
+    # is still running here. The 30 s bound is on the wait for the lock only,
+    # never on the write; a lock that stays busy leaves the write to the unit.
     runuser -u "$CLAWBOX_USER" -- env HOME="$CLAWBOX_HOME" \
-      flock -w 30 "$CLAWBOX_HOME/.hermes/config.yaml.lock" timeout -k 5 60 \
+      flock -w 30 "$CLAWBOX_HOME/.hermes/config.yaml.lock" \
       "$CLAWBOX_HOME/.local/bin/hermes" config set dashboard.sessions legacy >/dev/null 2>&1 \
       || echo "  Warning: could not set dashboard.sessions to legacy; the dashboard unit sets it on its next start" >&2
     hermes_dashboard_restart_after_install
