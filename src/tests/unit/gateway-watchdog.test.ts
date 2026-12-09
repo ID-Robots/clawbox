@@ -4,6 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
+import { RUN_STATUSES } from "@/lib/coding-agent-status";
 import { testEnv } from "@/tests/helpers/env";
 
 /**
@@ -102,6 +103,8 @@ case " $* " in
   *" list-units "*) [ -f "$B/list-units-fails" ] && exit 1; [ -f "$B/root-steps" ] && cat "$B/root-steps"; exit 0 ;;
   *" list-jobs "*)
     [ -f "$B/list-jobs-fails" ] && exit 1
+    # After an accepted restart: the job query fails once, if asked to.
+    if [ -f "$B/list-jobs-fails-once" ] && grep -q try-restart "$B/systemctl.log"; then rm -f "$B/list-jobs-fails-once"; exit 1; fi
     [ -f "$B/jobs" ] && cat "$B/jobs"
     # The job an accepted try-restart queued, seen once, by the run that asked.
     if [ -f "$B/jobs-once" ]; then cat "$B/jobs-once"; rm -f "$B/jobs-once"; fi
@@ -375,9 +378,12 @@ describe("gateway liveness watchdog — when it restarts", () => {
     expect(fs.readFileSync(path.join(runDir, "gateway-watchdog.restarts"), "utf-8").trim()).toBe("");
   });
 
-  it("an empty invocation from a failed status query is not evidence of a restart", () => {
+  it.each([
+    ["an empty invocation from a failed status query", "show-fails-once"],
+    ["an empty job list from a failed job query", "list-jobs-fails-once"],
+  ])("%s is not evidence of a restart, nor of none", (_, fault) => {
     fs.writeFileSync(path.join(box, "restart-noop"), "");
-    fs.writeFileSync(path.join(box, "show-fails-once"), "");
+    fs.writeFileSync(path.join(box, fault), "");
     setCurl(28);
     silentFor(T0, 5);
     expect(journal()).not.toMatch(/RESTARTING/);
@@ -761,11 +767,69 @@ describe("gateway memory recycle — when the box is idle and the gateway holds 
     ["a cron time that is not a number", () => setCron([{ dueInMin: 25, extra: { runningAtMs: "now" } }]), /the OpenClaw cron store could not be read/],
     ["a Coding Agent run time that is not a number", () => setRuns([{ id: "r5", status: "completed", startedAt: 1, lastActivityAt: "late" }]), /the Coding Agent run list could not be read/],
     ["a Coding Agent run that is not a record", () => setRuns(["r6"]), /the Coding Agent run list could not be read/],
+    ["an empty Coding Agent run record", () => setRuns([{}]), /the Coding Agent run list could not be read/],
+    ["a Coding Agent run without a status", () => setRuns([{ id: "r7", startedAt: Date.now() - 1440 * MIN }]), /the Coding Agent run list could not be read/],
+    ["a Coding Agent run with a status it does not know", () => setRuns([{ id: "r8", status: "starting", startedAt: Date.now() - 1440 * MIN }]), /the Coding Agent run list could not be read/],
+    ["a Coding Agent run without its start time", () => setRuns([{ id: "r9", status: "completed", completedAt: Date.now() - 1400 * MIN }]), /the Coding Agent run list could not be read/],
   ])("fails closed — a signal it cannot read is busy: %s", (_, setup, reason) => {
     setup();
     for (let t = MT; t < MT + 300; t += 60) quietAt(t);
     expect(restarts()).toEqual([]);
     expect(journal()).toMatch(reason);
+  });
+
+  it.each(RUN_STATUSES.filter((s) => s !== "running" && s !== "queued"))("a Coding Agent run that is %s long since is not activity", (status) => {
+    setRuns([{ id: "r10", status, startedAt: Date.now() - 1440 * MIN }]);
+    quietAt(MT);
+    expect(memoryRecycles()).toHaveLength(1);
+  });
+
+  it("a Coding Agent run that started 10 minutes ago counts as activity", () => {
+    setRuns([{ id: "r11", status: "paused", startedAt: Date.now() - 10 * MIN }]);
+    quietAt(MT);
+    expect(restarts()).toEqual([]);
+    expect(journal()).toMatch(/the last activity was 10 min ago/);
+  });
+
+  // Every agent's database is read, the main one's included: one more agent
+  // that has its own, an agent without one yet and a stray file beside them.
+  function secondAgent(lastMinAgo: number): void {
+    sqlite(
+      path.join(state, "agents", "helper", "agent", "openclaw-agent.sqlite"),
+      `CREATE TABLE session_windows (session_id TEXT, transcript_updated_at INTEGER);
+       CREATE TABLE session_pending_inputs (seq INTEGER, state TEXT);
+       INSERT INTO session_windows VALUES ('h1', ${Date.now() - lastMinAgo * MIN});`,
+    );
+    fs.mkdirSync(path.join(state, "agents", "fresh", "agent"), { recursive: true });
+    fs.writeFileSync(path.join(state, "agents", "notes.txt"), "");
+  }
+
+  it("reads every agent's database: idle ones are eligible", () => {
+    secondAgent(50);
+    quietAt(MT);
+    expect(memoryRecycles()).toHaveLength(1);
+    expect(memoryRecycles()[0]).toMatch(/box idle for 45 min/);
+  });
+
+  it("reads every agent's database: a recent turn on another agent is activity", () => {
+    secondAgent(5);
+    quietAt(MT);
+    expect(restarts()).toEqual([]);
+    expect(journal()).toMatch(/the last activity was 5 min ago/);
+  });
+
+  // Root reads every directory, so a mode cannot make one unsearchable for it.
+  it.skipIf(process.getuid?.() === 0)("fails closed on an agent directory it cannot search, though another agent's database reads", () => {
+    secondAgent(50);
+    const helper = path.join(state, "agents", "helper");
+    fs.chmodSync(helper, 0o600);
+    try {
+      for (let t = MT; t < MT + 300; t += 60) quietAt(t);
+    } finally {
+      fs.chmodSync(helper, 0o755);
+    }
+    expect(restarts()).toEqual([]);
+    expect(journal()).toMatch(/an OpenClaw agent directory could not be searched/);
   });
 
   it("a box with no Coding Agent run list at all has no runs (a box that never ran one)", () => {
@@ -853,9 +917,12 @@ describe("gateway memory recycle — when the box is idle and the gateway holds 
     expect(memoryRecycles()).toHaveLength(1);
   });
 
-  it("keeps a recycle on its cap when systemd accepted it but could not say what became of it", () => {
+  it.each([
+    ["its status query failed", "show-fails-once"],
+    ["its job query failed (a queued restart is not seen)", "list-jobs-fails-once"],
+  ])("keeps a recycle on its cap when systemd accepted it but could not say what became of it: %s", (_, fault) => {
     fs.writeFileSync(path.join(box, "restart-noop"), "");
-    fs.writeFileSync(path.join(box, "show-fails-once"), "");
+    fs.writeFileSync(path.join(box, fault), "");
     quietAt(MT);
     expect(memoryRecycles()).toEqual([]);
     expect(journal()).toMatch(/could not confirm it: systemctl did not answer afterwards — counted against the cap/);

@@ -450,9 +450,11 @@ proc_state() {
 ask_restart() {
   restart_rc=0
   systemctl --no-block --job-mode=fail try-restart "$UNIT" >/dev/null 2>&1 || restart_rc=$?
-  restart_seen=0 after_state="" after_rc=0
+  restart_seen=0 after_state="" after_rc=0 jobs_rc=0
   if [ "$restart_rc" -eq 0 ]; then
-    jobs_after="$(unit_jobs)" || jobs_after=""
+    # A job list that could not be had is unknown, as a failed show is: never
+    # "no job queued".
+    jobs_after="$(unit_jobs)" || { jobs_rc=$?; jobs_after=""; }
     after="$(systemctl show -p ActiveState -p InvocationID "$UNIT" 2>/dev/null)" || after_rc=$?
     after_state="$(printf '%s\n' "$after" | sed -n 's/^ActiveState=//p' | head -n 1)"
     after_inv="$(printf '%s\n' "$after" | sed -n 's/^InvocationID=//p' | head -n 1)"
@@ -507,7 +509,7 @@ mem_say_once() {
 box_idle() {
   timeout 20 python3 -I - "$OPENCLAW_STATE_DIR" "$ROOT" "$PROC_DIR" "$main_pid" \
     "$IDLE_FOR" "$CRON_LOOKAHEAD" <<'PY' 2>/dev/null || printf 'busy its activity could not be read'
-import errno, glob, json, os, sqlite3, sys, time, urllib.parse
+import errno, json, os, sqlite3, sys, time, urllib.parse
 state, root, proc, pid = sys.argv[1:5]
 idle_for, lookahead = int(sys.argv[5]), int(sys.argv[6])
 
@@ -540,7 +542,26 @@ def ms(value, what):
 def ro(path):
     return sqlite3.connect("file:%s?mode=ro" % urllib.parse.quote(path), uri=True, timeout=5)
 
-dbs = glob.glob(os.path.join(glob.escape(state), "agents", "*", "agent", "openclaw-agent.sqlite"))
+# Each agent's database, looked for one agent at a time: a glob skips an agent
+# directory it cannot search without a word, and that agent's activity with it.
+# Only "not there" passes (an agent without a database, a stray file); any
+# other error is a store this cannot read.
+dbs = []
+try:
+    agents = os.path.join(state, "agents")
+    for name in sorted(os.listdir(agents)):
+        if name.startswith("."):
+            continue
+        db = os.path.join(agents, name, "agent", "openclaw-agent.sqlite")
+        try:
+            os.stat(db)
+        except (FileNotFoundError, NotADirectoryError):
+            continue
+        dbs.append(db)
+except FileNotFoundError:
+    pass
+except Exception:
+    busy("an OpenClaw agent directory could not be searched")
 if not dbs:
     busy("no OpenClaw agent database to read")
 try:
@@ -583,12 +604,17 @@ except Exception:
     busy("the Coding Agent run list could not be read")
 if not isinstance(runs, list):
     busy("the Coding Agent run list could not be read")
+# Every status a run record can carry (RUN_STATUSES, src/lib/coding-agent-status.ts).
+# A record without one of them, or without its start time, is not one this can
+# call inactive.
+RUN_STATUSES = ("running", "completed", "failed", "stopped", "paused", "draft", "gave_up", "queued")
 for r in runs:
-    if not isinstance(r, dict):
+    if not isinstance(r, dict) or r.get("status") not in RUN_STATUSES \
+            or ms(r.get("startedAt"), "the Coding Agent run list") is None:
         busy("the Coding Agent run list could not be read")
     if r.get("status") in ("running", "queued"):
         busy("a Coding Agent run is active")
-    for key in ("lastActivityAt", "completedAt"):
+    for key in ("startedAt", "lastActivityAt", "completedAt"):
         newest = max(newest, ms(r.get(key), "the Coding Agent run list") or 0)
 
 def children(p):
@@ -688,7 +714,7 @@ memory_recycle() {
   if [ "$restart_seen" -eq 1 ]; then
     rm -f "$MEM_SAID_FILE" 2>/dev/null
     log "RECYCLING $UNIT to free memory: $readings, box $idle_said — asked systemd for a restart (the next memory recycle no sooner than ${MEM_RECYCLE_WINDOW}s)"
-  elif [ "$restart_rc" -eq 0 ] && [ "$after_rc" -ne 0 ]; then
+  elif [ "$restart_rc" -eq 0 ] && { [ "$after_rc" -ne 0 ] || [ "$jobs_rc" -ne 0 ]; }; then
     # Accepted, then systemctl could not say what became of it: it may well
     # have restarted, so it stays on the cap.
     log "Asked systemd to recycle $UNIT for memory ($readings) but could not confirm it: systemctl did not answer afterwards — counted against the cap all the same"
@@ -780,7 +806,7 @@ else
   if [ "$restart_rc" -ne 0 ]; then
     write_record "$invocation" "$first" "$NOW" "$count" "$capped"
     log "Wanted to restart $UNIT (no HTTP answer for ${outage}s, $why) but systemd refused the request — another job for the unit, or it stopped meanwhile; trying again next run"
-  elif [ "$after_rc" -ne 0 ]; then
+  elif [ "$after_rc" -ne 0 ] || [ "$jobs_rc" -ne 0 ]; then
     # Accepted, but systemctl could not then say what became of it: unknown,
     # not "nothing happened". The count is kept, so the next run either sees a
     # new invocation (and starts over) or the same silence (and asks again).
