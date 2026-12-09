@@ -45,6 +45,7 @@ async function openPhone(page: Page, windows: SavedWindow[]) {
     preferences: { ui_mascot_hidden: 1 },
     desktopState,
     chatFacts: { onboardingArmed: false },
+    timeoutCapMs: 300_000,
   });
   await page.goto("/");
   await expect(page.getByTestId("chat-popup")).toBeVisible();
