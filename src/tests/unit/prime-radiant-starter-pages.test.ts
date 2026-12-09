@@ -1,0 +1,143 @@
+/**
+ * The starter pages (starter-pages.ts): a new or empty vault gets them once,
+ * linted clean and listed in index.md; a vault with pages is never touched;
+ * a deleted starter page never comes back. Real git in a tmp dir.
+ */
+import fs from "fs";
+import os from "os";
+import path from "path";
+import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
+
+const shard = vi.hoisted(() => ({ scheduleReindexAfterCommit: vi.fn() }));
+vi.mock("@/lib/prime-radiant/shard-index", () => shard);
+
+import { commitCount, headCommit } from "@/lib/prime-radiant/git";
+import { lintVault } from "@/lib/prime-radiant/lint";
+import { validateFrontmatter } from "@/lib/prime-radiant/schema";
+import {
+  seedStarterPagesOnce,
+  STARTER_COMMIT_MESSAGE,
+  STARTER_PAGE_PATHS,
+  STARTER_STALE_DAYS,
+  starterPages,
+  starterPagesDone,
+} from "@/lib/prime-radiant/starter-pages";
+import { ensureVault, readVaultSnapshot, vaultOperation } from "@/lib/prime-radiant/vault";
+import { pageText } from "../helpers/prime-radiant-fixtures";
+
+vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
+
+const base = fs.mkdtempSync(path.join(os.tmpdir(), "prime-radiant-starter-"));
+let n = 0;
+/** Each vault in a folder of its own: the state database sits beside it. */
+const newVault = () => path.join(base, `case-${++n}`, "vault");
+const NOW = new Date("2026-03-01T10:00:00Z");
+
+afterEach(() => {
+  delete process.env.PRIME_RADIANT_STARTER_PAGES;
+});
+afterAll(() => fs.rmSync(base, { recursive: true, force: true }));
+
+describe("starter pages: content", () => {
+  it("is valid frontmatter, sourced from the docs, unverified, with a stale_after", () => {
+    const pages = starterPages(NOW);
+    expect(pages.map((p) => p.path)).toEqual(STARTER_PAGE_PATHS);
+    expect(pages.length).toBeGreaterThanOrEqual(5);
+    for (const p of pages) {
+      expect(validateFrontmatter(p.frontmatter)).toMatchObject({ ok: true });
+      expect(p.frontmatter.verified).toBeNull();
+      expect(p.frontmatter.claims.every((c) => !c.verified && c.status !== "verified")).toBe(true);
+      expect(p.frontmatter.stale_after).toBe(new Date(NOW.getTime() + STARTER_STALE_DAYS * 86_400_000).toISOString().slice(0, 10));
+      expect(p.frontmatter.sources.length).toBeGreaterThan(0);
+      for (const s of p.frontmatter.sources) expect(s).toMatch(/^https:\/\/(docs\.clawbox\.com|docs\.openclaw\.ai)(\/|$)/);
+      expect(p.frontmatter.claims.length).toBeGreaterThanOrEqual(3);
+      expect(p.frontmatter.claims.length).toBeLessThanOrEqual(6);
+      expect(p.body).toContain("## More");
+    }
+  });
+
+  it("names no prices, no IP address and the box only as clawbox.local", () => {
+    const text = starterPages(NOW).map((p) => `${JSON.stringify(p.frontmatter.claims)}\n${p.body}`).join("\n");
+    expect(text).not.toMatch(/[€$£]\s?\d|\d\s?(€|EUR|USD)/);
+    expect(text).not.toMatch(/\b\d{1,3}(\.\d{1,3}){3}\b/);
+    expect(text).toContain("http://clawbox.local");
+  });
+});
+
+describe("starter pages: when they are written", () => {
+  it("a fresh vault gets them in one Prime Radiant commit, listed in index.md, lint clean", async () => {
+    const vault = newVault();
+    await ensureVault(vault);
+    const res = await seedStarterPagesOnce(vault, () => NOW);
+    expect(res.seeded).toEqual(STARTER_PAGE_PATHS);
+    expect(res.commit).toMatch(/^[0-9a-f]{7,}$/);
+    expect(await headCommit(vault)).toMatchObject({ subject: STARTER_COMMIT_MESSAGE, author: "Prime Radiant" });
+    expect(await commitCount(vault)).toBe(2);
+
+    const snap = await readVaultSnapshot(vault);
+    expect(snap.pages.map((p) => p.path).sort()).toEqual([...STARTER_PAGE_PATHS].sort());
+    expect(snap.pages.every((p) => p.parsed.ok)).toBe(true);
+    for (const p of STARTER_PAGE_PATHS) expect(snap.indexBody).toContain(`[[${p.replace(/\.md$/, "")}]]`);
+    const report = lintVault(snap, { now: NOW });
+    expect(report.findings).toEqual([]);
+    expect(report).toMatchObject({ errors: 0, warnings: 0, ok: true });
+    expect(starterPagesDone(vault)).toBe(true);
+  });
+
+  it("an initialised vault with no pages gets them once: a second call writes nothing", async () => {
+    const vault = newVault();
+    await ensureVault(vault);
+    expect((await seedStarterPagesOnce(vault, () => NOW)).seeded).toHaveLength(STARTER_PAGE_PATHS.length);
+    expect(await seedStarterPagesOnce(vault, () => NOW)).toEqual({ seeded: [], commit: null });
+    expect(await commitCount(vault)).toBe(2);
+  });
+
+  it("a vault that has pages is never touched, not even once it is emptied", async () => {
+    const vault = newVault();
+    await vaultOperation("ingest: own", async (tx) => {
+      await tx.write("concepts/own.md", pageText({ title: "Own page", sources: ["notes.txt"] }, "An owner's page.\n"));
+      await tx.write("index.md", "# Index\n\n- [[concepts/own]]\n");
+    }, { vault });
+    const before = await commitCount(vault);
+    expect(await seedStarterPagesOnce(vault, () => NOW)).toEqual({ seeded: [], commit: null });
+    expect(await commitCount(vault)).toBe(before);
+    expect(starterPagesDone(vault)).toBe(true);
+
+    await vaultOperation("delete: own", async (tx) => {
+      await tx.remove("concepts/own.md");
+      await tx.write("index.md", "# Index\n");
+    }, { vault });
+    expect((await seedStarterPagesOnce(vault, () => NOW)).seeded).toEqual([]);
+    expect((await readVaultSnapshot(vault)).pages).toEqual([]);
+  });
+
+  it("a deleted starter page is never added again", async () => {
+    const vault = newVault();
+    await ensureVault(vault);
+    await seedStarterPagesOnce(vault, () => NOW);
+    await vaultOperation("delete: all starter pages", async (tx) => {
+      for (const p of STARTER_PAGE_PATHS) await tx.remove(p);
+      await tx.write("index.md", "# Index\n");
+    }, { vault });
+    const after = await commitCount(vault);
+    expect(await seedStarterPagesOnce(vault, () => NOW)).toEqual({ seeded: [], commit: null });
+    expect((await readVaultSnapshot(vault)).pages).toEqual([]);
+    expect(await commitCount(vault)).toBe(after);
+  });
+
+  it("leaves a vault that does not exist yet alone, and unmarked", async () => {
+    const vault = newVault();
+    expect(await seedStarterPagesOnce(vault, () => NOW)).toEqual({ seeded: [], commit: null });
+    expect(fs.existsSync(vault)).toBe(false);
+  });
+
+  it("is switched off by PRIME_RADIANT_STARTER_PAGES=0 without marking the vault", async () => {
+    const vault = newVault();
+    await ensureVault(vault);
+    process.env.PRIME_RADIANT_STARTER_PAGES = "0";
+    expect((await seedStarterPagesOnce(vault, () => NOW)).seeded).toEqual([]);
+    expect(starterPagesDone(vault)).toBe(false);
+    delete process.env.PRIME_RADIANT_STARTER_PAGES;
+    expect((await seedStarterPagesOnce(vault, () => NOW)).seeded).toEqual(STARTER_PAGE_PATHS);
+  });
+});

@@ -143,7 +143,8 @@ export default function PrimeRadiantApp() {
     initRequest.current ??= prJson(`${API}/init`, jsonInit("POST", {}));
     void initRequest.current
       .then(async (res) => {
-        const touched = noteRepair(res, signal);
+        const starter = (res as { starter?: unknown } | null)?.starter;
+        const touched = noteRepair(res, signal) + (Array.isArray(starter) ? starter.length : 0);
         const after = await prJson<PrimeRadiantStatus>(`${API}/status`, { signal });
         if (signal?.aborted || !isDrawableStatus(after) || !after.initialised) return;
         setStatus(after);
@@ -170,7 +171,8 @@ export default function PrimeRadiantApp() {
     if (s.initialised) {
       pickStartTab(s);
       setPhase("ready");
-      if (s.plugin.state === "needs-write") rewire(signal);
+      // An empty wiki gets its starter pages from init (once per vault; init writes nothing after that).
+      if (s.plugin.state === "needs-write" || s.vault.pages === 0) rewire(signal);
       return;
     }
     setPhase("initialising");

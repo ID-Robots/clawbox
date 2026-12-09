@@ -222,6 +222,8 @@ let inMemory: { on: { pages: boolean; pageBodies: boolean; searchVectors: boolea
 let structureSettings: { enabled: boolean; company: string; enrichTop: number; modelFallback: number } | null;
 /** What `POST init` says its one-time memory-wiki repair did. */
 let initRepair: Record<string, unknown> | null;
+/** The starter pages `POST init` says it wrote (the list then holds one page). */
+let initStarter: string[];
 /** What `GET pages?…` lists. */
 let listed: unknown[];
 /** The box's UI language, as `GET preferences` answers it. */
@@ -245,7 +247,11 @@ function installFetch() {
     if (url === `${p}/init` && method === "POST") {
       const created = !status.initialised;
       status = { ...status, initialised: true, plugin: { state: "wired", vault: "/tmp/vault" } };
-      return ok({ created, plugin: { state: "wired", wrote: true }, repair: initRepair });
+      if (initStarter.length > 0) {
+        status = { ...status, vault: { ...(status.vault as Record<string, unknown>), pages: initStarter.length } };
+        listed = [LIST_ENTRY];
+      }
+      return ok({ created, plugin: { state: "wired", wrote: true }, repair: initRepair, starter: initStarter });
     }
     if (url.startsWith(`${p}/pages?`)) return ok({ total: listed.length, pages: listed });
     if (url === `${p}/graph`) return ok(listed.length > 0 ? GRAPH : { revision: null, truncated: false, nodes: [], edges: [] });
@@ -435,6 +441,7 @@ beforeEach(() => {
   structureSettings = null;
   modelServer = null;
   initRepair = { ran: true, cleaned: [], removed: [], commit: null };
+  initStarter = [];
   window.localStorage.removeItem("clawbox.primeRadiant.repairNoticeSeen");
   listed = [LIST_ENTRY];
   uiLanguage = "en";
@@ -566,6 +573,15 @@ describe("PrimeRadiantApp", () => {
     const empty = await screen.findByTestId("prime-radiant-map-empty");
     fireEvent.click(within(empty).getByRole("button"));
     expect(await screen.findByTestId("prime-radiant-tab-ingest")).toHaveAttribute("aria-selected", "true");
+  });
+
+  it("asks init for the starter pages when an initialised wiki is empty, and lists what it wrote", async () => {
+    status = { ...STATUS, vault: { ...STATUS.vault, pages: 0, claims: 0, verifiedPages: 0, domains: [] } };
+    listed = [];
+    initStarter = ["entities/acme-widgets.md"];
+    await mount();
+    expect(await screen.findByTestId("prime-radiant-page-row")).toBeInTheDocument();
+    expect(calls.filter((c) => c.url.endsWith("/init") && c.method === "POST")).toHaveLength(1);
   });
 
   it("opens a page from the Map in Browse, and Back returns to the Map", async () => {
