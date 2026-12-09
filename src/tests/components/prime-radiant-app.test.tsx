@@ -224,6 +224,10 @@ let structureSettings: { enabled: boolean; company: string; enrichTop: number; m
 let initRepair: Record<string, unknown> | null;
 /** The starter pages `POST init` says it wrote (the list then holds one page). */
 let initStarter: string[];
+/** Another window's init wrote the starter pages: this one answers `starter: []`, the list then holds one page. */
+let seededElsewhere: boolean;
+/** Holds `POST init`'s answer until released (null: answers at once). */
+let initGate: Promise<void> | null;
 /** What `GET pages?…` lists. */
 let listed: unknown[];
 /** The box's UI language, as `GET preferences` answers it. */
@@ -245,10 +249,11 @@ function installFetch() {
     const p = "/setup-api/prime-radiant";
     if (url === `${p}/status`) return ok(status);
     if (url === `${p}/init` && method === "POST") {
+      if (initGate) await initGate;
       const created = !status.initialised;
       status = { ...status, initialised: true, plugin: { state: "wired", vault: "/tmp/vault" } };
-      if (initStarter.length > 0) {
-        status = { ...status, vault: { ...(status.vault as Record<string, unknown>), pages: initStarter.length } };
+      if (initStarter.length > 0 || seededElsewhere) {
+        status = { ...status, vault: { ...(status.vault as Record<string, unknown>), pages: Math.max(1, initStarter.length) } };
         listed = [LIST_ENTRY];
       }
       return ok({ created, plugin: { state: "wired", wrote: true }, repair: initRepair, starter: initStarter });
@@ -442,6 +447,8 @@ beforeEach(() => {
   modelServer = null;
   initRepair = { ran: true, cleaned: [], removed: [], commit: null };
   initStarter = [];
+  seededElsewhere = false;
+  initGate = null;
   window.localStorage.removeItem("clawbox.primeRadiant.repairNoticeSeen");
   listed = [LIST_ENTRY];
   uiLanguage = "en";
@@ -580,6 +587,20 @@ describe("PrimeRadiantApp", () => {
     listed = [];
     initStarter = ["entities/acme-widgets.md"];
     await mount();
+    expect(await screen.findByTestId("prime-radiant-page-row")).toBeInTheDocument();
+    expect(calls.filter((c) => c.url.endsWith("/init") && c.method === "POST")).toHaveLength(1);
+  });
+
+  it("lists the starter pages another window's init wrote, though this init answered none", async () => {
+    status = { ...STATUS, vault: { ...STATUS.vault, pages: 0, claims: 0, verifiedPages: 0, domains: [] } };
+    listed = [];
+    seededElsewhere = true;
+    let release = () => {};
+    initGate = new Promise<void>((r) => { release = r; });
+    await mount();
+    // The list was read empty before init answered.
+    expect(await screen.findByTestId("prime-radiant-empty")).toBeInTheDocument();
+    release();
     expect(await screen.findByTestId("prime-radiant-page-row")).toBeInTheDocument();
     expect(calls.filter((c) => c.url.endsWith("/init") && c.method === "POST")).toHaveLength(1);
   });
