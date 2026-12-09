@@ -24,6 +24,7 @@ import {
 const SECRET = "pool-secret-0123456789abcdef";
 const LOGIN_TOKEN = "L".repeat(43);
 const CLAWAI_TOKEN = "claw_abcdefghijklmnop";
+const CLAWKEEP_TOKEN = "claw_trialclawkeepplaceholder01";
 const PORTAL_URL = "https://portal.example";
 const TUNNEL = "https://quiet-river-1234.trycloudflare.com";
 const NOW = Date.parse("2026-12-05T12:00:00Z");
@@ -128,6 +129,17 @@ describe("parseClaim", () => {
     expect(parseClaim({ ...validClaim(), loginToken: [LOGIN_TOKEN] }, NOW)).toBeNull();
     expect(parseClaim({ ...validClaim(), clawaiToken: [CLAWAI_TOKEN] }, NOW)).toBeNull();
     expect(parseClaim({ ...validClaim(), loginTokenExpiresAt: NOW + 60_000 }, NOW)).toBeNull();
+  });
+
+  it("keeps ClawKeep's own token, and refuses a malformed one as it does ClawBox AI's (TASK-3381)", () => {
+    expect(parseClaim(validClaim({ clawkeepToken: CLAWKEEP_TOKEN }), NOW)?.clawkeepToken).toBe(CLAWKEEP_TOKEN);
+    expect(parseClaim(validClaim({ clawaiToken: undefined, clawkeepToken: CLAWKEEP_TOKEN }), NOW)?.clawkeepToken).toBe(CLAWKEEP_TOKEN);
+    for (const none of [undefined, null, ""]) {
+      expect(parseClaim(validClaim({ clawkeepToken: none }), NOW)).not.toHaveProperty("clawkeepToken");
+    }
+    for (const bad of ["sk-not-ours-1234567", "claw_short", [CLAWKEEP_TOKEN], 12345678]) {
+      expect(parseClaim(validClaim({ clawkeepToken: bad }), NOW)).toBeNull();
+    }
   });
 
   it("takes a claim without ClawBox AI, and an unknown tier as none", () => {
@@ -350,7 +362,7 @@ function world(opts: {
 
 function expectNoSecretsIn(lines: string[]) {
   const text = lines.join("\n");
-  for (const secret of [SECRET, LOGIN_TOKEN, CLAWAI_TOKEN, NAMED_TOKEN]) expect(text).not.toContain(secret);
+  for (const secret of [SECRET, LOGIN_TOKEN, CLAWAI_TOKEN, CLAWKEEP_TOKEN, NAMED_TOKEN]) expect(text).not.toContain(secret);
 }
 
 describe("runAgent", () => {
@@ -392,6 +404,13 @@ describe("runAgent", () => {
     ]);
     // A long poll that came back at once is not asked again at once.
     expect(w.sleeps).toContain(DEFAULTS.minClaimSpacingMs);
+    expectNoSecretsIn(w.logs);
+  });
+
+  it("hands ClawKeep's own token to the box in the claim file, never in a log (TASK-3381)", async () => {
+    const w = world({ claims: [{ status: 200, body: validClaim({ clawkeepToken: CLAWKEEP_TOKEN }) }] });
+    await expect(runAgent(w.deps)).resolves.toBe("claimed");
+    expect(w.written[0]).toMatchObject({ clawkeepToken: CLAWKEEP_TOKEN, portalUrl: PORTAL_URL });
     expectNoSecretsIn(w.logs);
   });
 
