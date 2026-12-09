@@ -563,8 +563,11 @@ const FIX_STEP_TIMEOUT_MS = 45 * 60_000;
 const SAFE_PACKAGE_RE = /^[a-z0-9][a-z0-9+.:-]{0,127}$/;
 const SAFE_VERSION_RE = /^[A-Za-z0-9.+~:-]{1,128}$/;
 
-/** Rebuild the record field by field; null when it is not one. */
-export function parseFixRecord(raw: string, notBeforeMs: number): AutoFixReport | null {
+/**
+ * Rebuild the record field by field; null when it is not one, or (with
+ * `invocation`) when another run of the unit wrote it.
+ */
+export function parseFixRecord(raw: string, notBeforeMs: number, invocation?: string | null): AutoFixReport | null {
   let obj: Record<string, unknown>;
   try {
     obj = JSON.parse(raw) as Record<string, unknown>;
@@ -576,6 +579,7 @@ export function parseFixRecord(raw: string, notBeforeMs: number): AutoFixReport 
   const status = statuses.find((s) => s === obj.status);
   // A record older than this run is the last run's, not this one's.
   if (!status || typeof obj.atMs !== "number" || obj.atMs < notBeforeMs) return null;
+  if (invocation && obj.invocation !== invocation) return null;
   const list = (v: unknown) => (Array.isArray(v) ? v.slice(0, 200) : []);
   const fixes = list(obj.fixes).flatMap((f): AppliedFix[] => {
     const r = f as Record<string, unknown>;
@@ -603,6 +607,8 @@ const FIX_START_GRACE_MS = 30_000;
 export interface FixWaitDeps {
   start: () => Promise<void>;
   unitRunning: () => Promise<boolean | null>;
+  /** systemd's InvocationID of the unit while it runs; null when it does not or cannot be read. */
+  invocation?: () => Promise<string | null>;
   readRecord: () => Promise<string>;
   sleep: (ms: number) => Promise<void>;
   now: () => number;
@@ -614,6 +620,12 @@ const DEFAULT_FIX_DEPS: FixWaitDeps = {
     const unit = await readUnitState(FIX_UNIT);
     if (!unit) return null;
     return unit.job !== "" || unit.activeState === "activating" || unit.activeState === "active" || unit.activeState === "deactivating";
+  },
+  invocation: async () => {
+    const ran = await runCommand("systemctl", ["show", FIX_UNIT, "-p", "ActiveState", "-p", "InvocationID", "--no-pager"], { timeoutMs: 15_000 });
+    const state = /^ActiveState=(.*)$/m.exec(ran?.stdout ?? "")?.[1];
+    const id = /^InvocationID=([0-9a-f]{32})$/m.exec(ran?.stdout ?? "")?.[1];
+    return id && (state === "activating" || state === "active") ? id : null;
   },
   readRecord: () => fs.readFile(/* turbopackIgnore: true */ SECURITY_FIXES_RECORD, "utf8"),
   sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
@@ -642,10 +654,15 @@ export async function applySecurityFixes(deps: FixWaitDeps = DEFAULT_FIX_DEPS): 
       ? { status: "unavailable", fixes: [], skipped: [], failures: ["this install has no security-update step"] }
       : failed("the security-update step could not run");
   }
+  // The run this start began, or joined while it still ran: once it is seen
+  // running, only its record is this start's answer. A previous run that
+  // outlived the 45-minute wait (the unit allows two hours) can write its own
+  // between the baseline read above and this start.
+  let invocation: string | null = null;
   const record = async () => {
     try {
       const raw = await deps.readRecord();
-      return raw === before ? null : parseFixRecord(raw, startedAtMs - 5_000);
+      return raw === before ? null : parseFixRecord(raw, startedAtMs - 5_000, invocation);
     } catch {
       return null;
     }
@@ -653,6 +670,7 @@ export async function applySecurityFixes(deps: FixWaitDeps = DEFAULT_FIX_DEPS): 
   let sawRunning = false;
   while (deps.now() - startedAtMs < FIX_STEP_TIMEOUT_MS) {
     await deps.sleep(FIX_POLL_MS);
+    invocation ??= (await deps.invocation?.().catch(() => null)) ?? null;
     const done = await record();
     if (done) return done;
     const running = await deps.unitRunning().catch(() => null);

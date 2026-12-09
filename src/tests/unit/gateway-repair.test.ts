@@ -170,6 +170,32 @@ describe("runRepair", () => {
     expect(await scan.done).toBe(await owner.done);
   });
 
+  it("a scan joining while the repair's record is written is still saved before ClawBox restarts", async () => {
+    let writing!: () => void;
+    const recordWriting = new Promise<void>((r) => { writing = r; });
+    let releaseFirst!: () => void;
+    const firstGate = new Promise<void>((r) => { releaseFirst = r; });
+    let releaseJoined!: () => void;
+    const joinedGate = new Promise<void>((r) => { releaseJoined = r; });
+    const order: string[] = [];
+    const d = deps({
+      clawboxHealthy: vi.fn(async () => false),
+      restartClawbox: vi.fn(async () => { order.push("restartClawbox"); }),
+    });
+    const owner = runRepair("scan", d, { beforeClawboxRestart: async () => { writing(); await firstGate; order.push("first saved"); } });
+    await recordWriting;
+    const joined = runRepair("scan", d, { beforeClawboxRestart: async () => { await joinedGate; order.push("joined saved"); } });
+    expect(joined.started).toBe(false);
+    releaseFirst();
+    // The first save is done; the joined one still runs: no restart yet.
+    await new Promise((r) => setTimeout(r, 20));
+    expect(order).toEqual(["first saved"]);
+    releaseJoined();
+    await owner.done;
+    expect(order).toEqual(["first saved", "joined saved", "restartClawbox"]);
+    expect(await joined.done).toBe(await owner.done);
+  });
+
   it("a scan joining after the restart began saves its result at once, then waits for the repair", async () => {
     let release!: () => void;
     const gate = new Promise<void>((r) => { release = r; });

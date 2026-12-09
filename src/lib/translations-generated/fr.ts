@@ -1129,6 +1129,7 @@ const table: Record<string, string> = {
   "clawkeep.securityScan.cause": "Cause probable : {cause}",
   "clawkeep.securityScan.firewallOff": "Aucun pare-feu actif trouvé",
   "clawkeep.securityScan.firewallOn": "Pare-feu activé",
+  "clawkeep.securityScan.firewallUnknown": "L'état du pare-feu n'a pas pu être vérifié",
   "clawkeep.securityScan.fixBusy": "apt était occupé, aucune mise à jour n'a donc été installée cette fois",
   "clawkeep.securityScan.fixed": "Corrigé : {count}",
   "clawkeep.securityScan.freed": "Le nettoyage a libéré {size} ({count} fichiers)",

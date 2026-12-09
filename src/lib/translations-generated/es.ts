@@ -1129,6 +1129,7 @@ const table: Record<string, string> = {
   "clawkeep.securityScan.cause": "Causa probable: {cause}",
   "clawkeep.securityScan.firewallOff": "No se encontró ningún cortafuegos activo",
   "clawkeep.securityScan.firewallOn": "Cortafuegos activado",
+  "clawkeep.securityScan.firewallUnknown": "No se pudo comprobar el estado del cortafuegos",
   "clawkeep.securityScan.fixBusy": "apt estaba ocupado, así que esta vez no se instalaron actualizaciones",
   "clawkeep.securityScan.fixed": "Corregido: {count}",
   "clawkeep.securityScan.freed": "La limpieza liberó {size} ({count} archivos)",

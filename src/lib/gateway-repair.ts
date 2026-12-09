@@ -344,14 +344,25 @@ export function runRepair(
     // Restarting ClawBox ends this process: what is known is written first —
     // this repair's record, and (from each scan waiting on it) the scan's
     // result so far; each is tried whether or not another one failed.
+    // A scan that joins while these are written is written before the restart
+    // too: `restarting` (best effort from then on) is set only once nothing is
+    // left to wait for, right before the restart is asked for.
     const record = async (r: RepairReport) => {
+      let taken = state.checkpoints.length;
+      let saves = [writeRecord(r), ...state.checkpoints.map((c) => c(r))];
+      let first = true;
+      while (saves.length > 0) {
+        const results = await Promise.allSettled(saves);
+        results.forEach((res, i) => {
+          if (res.status === "rejected") {
+            console.error(`[gateway-repair] ${first && i === 0 ? "the repair record" : "a scan's result"} could not be saved before the restart:`, res.reason instanceof Error ? res.reason.message : res.reason);
+          }
+        });
+        first = false;
+        saves = state.checkpoints.slice(taken).map((c) => c(r));
+        taken = state.checkpoints.length;
+      }
       state.restarting = r;
-      const results = await Promise.allSettled([writeRecord(r), ...state.checkpoints.map((c) => c(r))]);
-      results.forEach((res, i) => {
-        if (res.status === "rejected") {
-          console.error(`[gateway-repair] ${i === 0 ? "the repair record" : "a scan's result"} could not be saved before the restart:`, res.reason instanceof Error ? res.reason.message : res.reason);
-        }
-      });
     };
     const report = await repairSteps(trigger, deps, record);
     await writeRecord(report).catch(() => undefined);

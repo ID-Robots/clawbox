@@ -1129,6 +1129,7 @@ const table: Record<string, string> = {
   "clawkeep.securityScan.cause": "Waarschijnlijke oorzaak: {cause}",
   "clawkeep.securityScan.firewallOff": "Geen actieve firewall gevonden",
   "clawkeep.securityScan.firewallOn": "Firewall aan",
+  "clawkeep.securityScan.firewallUnknown": "Firewallstatus kon niet worden gecontroleerd",
   "clawkeep.securityScan.fixBusy": "apt was bezig, dus deze keer zijn er geen updates geïnstalleerd",
   "clawkeep.securityScan.fixed": "Opgelost: {count}",
   "clawkeep.securityScan.freed": "Opruimen maakte {size} vrij ({count} bestanden)",

@@ -109,6 +109,35 @@ describe("the ClawKeep Security scan card", () => {
     expect(screen.getByTestId("clawkeep-security-scan-now")).toHaveTextContent(clawkeepTranslations.en["clawkeep.securityScan.scanning"]);
   });
 
+  it("says the firewall could not be checked when ufw or nftables could not be read, never that none is active", async () => {
+    const last = (firewall: Record<string, { installed: boolean; active: boolean | null }>) => ({
+      startedAtMs: 1, finishedAtMs: Date.now(), trigger: "owner",
+      facts: { updates: { checked: true, total: 0, security: 0, packages: [] }, portsChecked: false, ports: [], firewall },
+      autoFix: { status: "off", fixes: [], skipped: [], failures: [] },
+      gateway: { available: false, stuck: false, logs: [] },
+      cleanup: { freedBytes: 0, fileCount: 0 },
+      review: null,
+    });
+    const show = (firewall: Record<string, { installed: boolean; active: boolean | null }>) => {
+      vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ ...idle, last: last(firewall) }), { status: 200 })));
+      return render(<ClawKeepSecurityScan />);
+    };
+    const UNKNOWN = clawkeepTranslations.en["clawkeep.securityScan.firewallUnknown"];
+    const OFF = clawkeepTranslations.en["clawkeep.securityScan.firewallOff"];
+    const unreadableUfw = show({ ufw: { installed: true, active: null }, nftables: { installed: false, active: false }, iptables: { installed: true, active: null } });
+    expect(await screen.findByText(UNKNOWN)).toBeInTheDocument();
+    expect(screen.queryByText(OFF)).not.toBeInTheDocument();
+    unreadableUfw.unmount();
+    // iptables' null means inactive: that alone is "no active firewall".
+    const inactive = show({ ufw: { installed: false, active: false }, nftables: { installed: true, active: false }, iptables: { installed: true, active: null } });
+    expect(await screen.findByText(OFF)).toBeInTheDocument();
+    expect(screen.queryByText(UNKNOWN)).not.toBeInTheDocument();
+    inactive.unmount();
+    // One probe that confirms it wins over one that could not be read.
+    show({ ufw: { installed: true, active: null }, nftables: { installed: true, active: true }, iptables: { installed: false, active: false } });
+    expect(await screen.findByText(clawkeepTranslations.en["clawkeep.securityScan.firewallOn"])).toBeInTheDocument();
+  });
+
   it("says a repair waited for a restart already under way, not that OpenClaw was fine", async () => {
     const lastRepair = { atMs: Date.now(), trigger: "owner", healthyBefore: false, healthyAfter: false, steps: [], note: "restart_in_flight" };
     vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ ...idle, lastRepair }), { status: 200 })));

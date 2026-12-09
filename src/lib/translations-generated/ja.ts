@@ -1129,6 +1129,7 @@ const table: Record<string, string> = {
   "clawkeep.securityScan.cause": "考えられる原因: {cause}",
   "clawkeep.securityScan.firewallOff": "有効なファイアウォールが見つかりません",
   "clawkeep.securityScan.firewallOn": "ファイアウォール: オン",
+  "clawkeep.securityScan.firewallUnknown": "ファイアウォールの状態を確認できませんでした",
   "clawkeep.securityScan.fixBusy": "apt が使用中だったため、今回はアップデートをインストールしませんでした",
   "clawkeep.securityScan.fixed": "修正済み: {count}",
   "clawkeep.securityScan.freed": "クリーンアップで {size} を解放しました（{count} ファイル）",

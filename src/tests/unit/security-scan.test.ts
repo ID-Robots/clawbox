@@ -163,12 +163,13 @@ describe("parseFixRecord", () => {
 });
 
 describe("applySecurityFixes — waiting for the root step", () => {
-  function fixDeps(over: { record?: (n: number) => string | null; running?: (n: number) => boolean | null; start?: () => Promise<void> } = {}) {
+  function fixDeps(over: { record?: (n: number) => string | null; running?: (n: number) => boolean | null; start?: () => Promise<void>; invocation?: () => string | null } = {}) {
     let clock = 1_000_000;
     let polls = 0;
     return {
       start: vi.fn(over.start ?? (async () => undefined)),
       unitRunning: vi.fn(async () => (over.running ? over.running(polls) : true)),
+      ...(over.invocation ? { invocation: vi.fn(async () => over.invocation!()) } : {}),
       readRecord: vi.fn(async () => {
         polls += 1;
         const r = over.record ? over.record(polls) : null;
@@ -197,6 +198,23 @@ describe("applySecurityFixes — waiting for the root step", () => {
   it("ignores a record the previous run wrote just before this one started", async () => {
     const earlier = JSON.stringify({ status: "applied", fixes: [{ package: "curl", from: "1", to: "2" }], skipped: [], failures: [], atMs: 1_000_000 - 2_000 });
     const d = fixDeps({ record: (n) => (n >= 4 ? applied(1_000_000 + 20_000) : earlier), running: () => true });
+    expect(await applySecurityFixes(d)).toMatchObject({ status: "applied", fixes: [{ package: "openssl" }] });
+  });
+
+  it("takes only the record of the run it saw running, not one a previous run wrote just after the baseline", async () => {
+    // A run that outlived the 45-minute wait finishes between the baseline
+    // read and this start, which then begins a new run.
+    const ours = "0123456789abcdef0123456789abcdef";
+    const stale = JSON.stringify({ status: "applied", fixes: [{ package: "curl", from: "1", to: "2" }], skipped: [], failures: [], atMs: 1_000_000 + 100, invocation: "f".repeat(32) });
+    const mine = JSON.stringify({ status: "nothing", fixes: [], skipped: [], failures: [], atMs: 1_000_000 + 20_000, invocation: ours });
+    const d = fixDeps({ record: (n) => (n === 1 ? applied(1) : n >= 5 ? mine : stale), running: () => true, invocation: () => ours });
+    expect(await applySecurityFixes(d)).toMatchObject({ status: "nothing", fixes: [] });
+  });
+
+  it("follows the run a start joined: its record names the invocation that was running", async () => {
+    const running = "0123456789abcdef0123456789abcdef";
+    const rec = JSON.stringify({ status: "applied", fixes: [{ package: "openssl", from: "1", to: "2" }], skipped: [], failures: [], atMs: 1_000_000 + 10_000, invocation: running });
+    const d = fixDeps({ record: (n) => (n >= 3 ? rec : null), running: () => true, invocation: () => running });
     expect(await applySecurityFixes(d)).toMatchObject({ status: "applied", fixes: [{ package: "openssl" }] });
   });
 

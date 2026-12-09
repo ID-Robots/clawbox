@@ -1,4 +1,4 @@
-import { spawnSync } from "child_process";
+import { spawn, spawnSync } from "child_process";
 import fs from "fs";
 import os from "os";
 import path from "path";
@@ -73,7 +73,7 @@ beforeEach(() => {
     // The simulation: every package asked for, plus whatever the test planted.
     `  *" -s "*) for p in "$@"; do case "$p" in -*|install|Debug::*) ;; *) echo "Inst \${p%%=*} [1] (2 Ubuntu:22.04/jammy-security [arm64])" ;; esac; done; [ -f "${dir}/extra" ] && cat "${dir}/extra"; [ -f "${dir}/frontend-ran" ] && echo "Package: other" >> "${dir}/dpkg-status"; exit 0 ;;`,
     // apt's DPkg::Pre-Invoke hooks run before dpkg; one that fails installs nothing.
-    `  *" install "*) [ -f "${dir}/frontend-late" ] && echo "Package: late" >> "${dir}/dpkg-status"; for a in "$@"; do case "$a" in DPkg::Pre-Invoke::=*) sh -c "\${a#DPkg::Pre-Invoke::=}" || exit 100 ;; esac; done; [ -x "${dir}/policy-rc.d" ] && cp "${dir}/policy-rc.d" "${dir}/policy-copy"; [ -x "${dir}/policy-rc.d" ] && { sh "${dir}/policy-rc.d" ssh restart; [ $? -eq 101 ]; } && echo held > "${dir}/policy-seen"; for p in "$@"; do p="\${p%%=*}"; [ -f "${dir}/versions/$p" ] && echo "3.0.2-0ubuntu1.19" > "${dir}/versions/$p"; done; exit 0 ;;`,
+    `  *" install "*) [ -f "${dir}/frontend-late" ] && echo "Package: late" >> "${dir}/dpkg-status"; [ -f "${dir}/frontend-upgraded" ] && { echo "Package: late" >> "${dir}/dpkg-status"; echo "3.0.2-0ubuntu1.19" > "${dir}/versions/openssl"; }; for a in "$@"; do case "$a" in DPkg::Pre-Invoke::=*) sh -c "\${a#DPkg::Pre-Invoke::=}" || exit 100 ;; esac; done; [ -x "${dir}/policy-rc.d" ] && cp "${dir}/policy-rc.d" "${dir}/policy-copy"; [ -x "${dir}/policy-rc.d" ] && { sh "${dir}/policy-rc.d" ssh restart; [ $? -eq 101 ]; } && echo held > "${dir}/policy-seen"; for p in "$@"; do p="\${p%%=*}"; [ -f "${dir}/versions/$p" ] && echo "3.0.2-0ubuntu1.19" > "${dir}/versions/$p"; done; exit 0 ;;`,
     `esac`,
   ].join("\n"));
 });
@@ -82,11 +82,12 @@ afterEach(() => {
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
-function runStep(): { status: number; out: string } {
-  const script = `set -euo pipefail\n${STEP}\nstep_security_updates\n`;
+function runStep(env: Record<string, string> = {}): { status: number; out: string } {
+  // The lock's descriptor never outlives the step, whichever way it returned.
+  const script = `set -euo pipefail\n${STEP}\nstep_security_updates\nif { : >&9; } 2>/dev/null; then echo "fd 9 left open" >&2; exit 9; fi\n`;
   const r = spawnSync("bash", ["-c", script], {
     encoding: "utf-8",
-    env: { PATH: `${bin}:/usr/bin:/bin`, NODE_ENV: process.env.NODE_ENV, CLAWBOX_SECURITY_FIXES_RECORD: record, CLAWBOX_POLICY_RC_D: path.join(dir, "policy-rc.d"), CLAWBOX_DPKG_STATUS: path.join(dir, "dpkg-status"), CLAWBOX_SECURITY_FIX_LOCK: lock },
+    env: { PATH: `${bin}:/usr/bin:/bin`, NODE_ENV: process.env.NODE_ENV, CLAWBOX_SECURITY_FIXES_RECORD: record, CLAWBOX_POLICY_RC_D: path.join(dir, "policy-rc.d"), CLAWBOX_DPKG_STATUS: path.join(dir, "dpkg-status"), CLAWBOX_SECURITY_FIX_LOCK: lock, ...env },
   });
   return { status: r.status ?? -1, out: `${r.stdout}${r.stderr}` };
 }
@@ -138,7 +139,7 @@ describe("step_security_updates", () => {
 
   it("removes its own policy-rc.d that a hard stop left behind, never another one", () => {
     const policy = path.join(dir, "policy-rc.d");
-    const ours = `#!/bin/sh\n# ClawBox security_updates step: holds service starts back only while the step runs\nflock -n -E 101 '${lock}' true 2>/dev/null\n[ $? -ne 101 ] || exit 101\nexit 0\n`;
+    const ours = `#!/bin/sh\n# ClawBox security_updates step: holds service starts back only while the step runs\n[ -e '${lock}' ] || exit 0\nflock -n -E 101 '${lock}' true 2>/dev/null\n[ $? -ne 101 ] || exit 101\nexit 0\n`;
     fs.writeFileSync(policy, ours, { mode: 0o755 });
     fs.writeFileSync(path.join(dir, "upgradable.txt"), "Listing... Done\n");
     expect(runStep().status).toBe(0);
@@ -149,14 +150,12 @@ describe("step_security_updates", () => {
   });
 
   it("runs no apt install when the policy-rc.d cannot be put in place", () => {
-    // A directory where the policy should go: the write fails.
-    const policyDir = path.join(dir, "ro");
-    fs.mkdirSync(policyDir, { mode: 0o555 });
-    const r = spawnSync("bash", ["-c", `set -euo pipefail\n${STEP}\nstep_security_updates\n`], {
-      encoding: "utf-8",
-      env: { PATH: `${bin}:/usr/bin:/bin`, NODE_ENV: process.env.NODE_ENV, CLAWBOX_SECURITY_FIXES_RECORD: record, CLAWBOX_POLICY_RC_D: path.join(policyDir, "policy-rc.d"), CLAWBOX_DPKG_STATUS: path.join(dir, "dpkg-status"), CLAWBOX_SECURITY_FIX_LOCK: lock },
-    });
-    expect(r.status, `${r.stdout}${r.stderr}`).toBe(0);
+    // A regular file where the policy's folder should be: the write fails for
+    // any UID, root included.
+    const notADir = path.join(dir, "not-a-dir");
+    fs.writeFileSync(notADir, "");
+    const r = runStep({ CLAWBOX_POLICY_RC_D: path.join(notADir, "policy-rc.d") });
+    expect(r.status, r.out).toBe(0);
     expect(calls().split("\n").some((l) => l.startsWith("apt-get ") && / install /.test(l) && !/ -s /.test(l))).toBe(false);
     const rec = readRecord();
     expect(rec.status).toBe("failed");
@@ -208,6 +207,11 @@ describe("step_security_updates", () => {
     const leftover = path.join(dir, "policy-copy");
     const r = spawnSync("sh", [leftover, "ssh", "restart"], { encoding: "utf-8", env: { PATH: "/usr/bin:/bin" } });
     expect(r.status).toBe(0);
+    // With no lock file (a reboot emptied /run) it allows and creates none, so
+    // no lock file other accounts could open is ever made by the policy.
+    fs.rmSync(lock);
+    expect(spawnSync("sh", [leftover, "ssh", "restart"], { encoding: "utf-8", env: { PATH: "/usr/bin:/bin" } }).status).toBe(0);
+    expect(fs.existsSync(lock)).toBe(false);
   });
 
   it("does not overwrite a policy-rc.d that appears after its check, and counts it as foreign", () => {
@@ -235,6 +239,64 @@ describe("step_security_updates", () => {
     expect(rec.status).toBe("failed");
     expect(rec.fixes).toEqual([]);
     expect(rec.failures[0]).toContain("libnew");
+  });
+
+  it("removes nothing and installs nothing while another run holds the lock, and takes the leftover once it is let go", async () => {
+    // A live run has written its policy and holds the lock; apt has not taken
+    // its own locks yet, so only the step's lock tells it is live.
+    const policy = path.join(dir, "policy-rc.d");
+    const ours = `#!/bin/sh\n# ClawBox security_updates step: holds service starts back only while the step runs\n[ -e '${lock}' ] || exit 0\nflock -n -E 101 '${lock}' true 2>/dev/null\n[ $? -ne 101 ] || exit 101\nexit 0\n`;
+    fs.writeFileSync(policy, ours, { mode: 0o755 });
+    fs.mkdirSync(path.dirname(lock), { recursive: true });
+    // Its own process group: the lock is let go only once every holder of the descriptor is gone.
+    const holder = spawn("/usr/bin/flock", [lock, "-c", "echo held; exec sleep 60"], { stdio: ["ignore", "pipe", "ignore"], detached: true });
+    try {
+      await new Promise<void>((resolve) => holder.stdout!.once("data", () => resolve()));
+      const r = runStep();
+      expect(r.status, r.out).toBe(0);
+      expect(fs.readFileSync(policy, "utf-8")).toBe(ours);
+      expect(liveInstalls()).toEqual([]);
+      expect(calls()).not.toMatch(/^apt/m);
+      expect(readRecord()).toMatchObject({ status: "busy", fixes: [] });
+    } finally {
+      const exited = new Promise((resolve) => holder.once("exit", resolve));
+      process.kill(-holder.pid!, "SIGKILL");
+      await exited;
+    }
+    // The holder is gone (a hard stop lets go of the lock with it): the policy
+    // is a leftover now, removed, and the updates go in.
+    const r = runStep();
+    expect(r.status, r.out).toBe(0);
+    expect(fs.existsSync(policy)).toBe(false);
+    expect(readRecord()).toMatchObject({ status: "applied" });
+    expect(liveInstalls()).toHaveLength(1);
+  });
+
+  it("creates its lock root-only (0600), and makes an existing one so before taking it", () => {
+    expect(runStep().status).toBe(0);
+    expect(fs.statSync(lock).mode & 0o777).toBe(0o600);
+    fs.chmodSync(lock, 0o666);
+    expect(runStep().status).toBe(0);
+    expect(fs.statSync(lock).mode & 0o777).toBe(0o600);
+    // The record stays readable by the web server.
+    expect(fs.statSync(record).mode & 0o777).toBe(0o644);
+  });
+
+  it("credits nothing after a refusal before apt ran, even a candidate another package manager upgraded meanwhile", () => {
+    fs.writeFileSync(path.join(dir, "frontend-upgraded"), "");
+    expect(runStep().status).toBe(0);
+    // Moved by the other package manager, not by this step.
+    expect(fs.readFileSync(path.join(dir, "versions", "openssl"), "utf-8").trim()).toBe("3.0.2-0ubuntu1.19");
+    const rec = readRecord();
+    expect(rec).toMatchObject({ status: "failed", fixes: [] });
+    expect(rec.failures.join(" ")).toContain("installed packages changed");
+  });
+
+  it("names the systemd invocation that wrote the record, and nothing else there", () => {
+    expect(runStep({ INVOCATION_ID: "0123456789abcdef0123456789abcdef" }).status).toBe(0);
+    expect(readRecord().invocation).toBe("0123456789abcdef0123456789abcdef");
+    expect(runStep({ INVOCATION_ID: "not-an-id\"" }).status).toBe(0);
+    expect(readRecord().invocation).toBe("");
   });
 
   it("says there was nothing to do when no security update is pending", () => {

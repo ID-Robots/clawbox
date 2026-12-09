@@ -1129,6 +1129,7 @@ const table: Record<string, string> = {
   "clawkeep.securityScan.cause": "可能原因：{cause}",
   "clawkeep.securityScan.firewallOff": "未找到已启用的防火墙",
   "clawkeep.securityScan.firewallOn": "防火墙已开启",
+  "clawkeep.securityScan.firewallUnknown": "无法检查防火墙状态",
   "clawkeep.securityScan.fixBusy": "apt 正忙，因此本次未安装任何更新",
   "clawkeep.securityScan.fixed": "已修复：{count}",
   "clawkeep.securityScan.freed": "清理释放了 {size}（{count} 个文件）",

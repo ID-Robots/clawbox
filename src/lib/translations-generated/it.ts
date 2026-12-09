@@ -1129,6 +1129,7 @@ const table: Record<string, string> = {
   "clawkeep.securityScan.cause": "Causa probabile: {cause}",
   "clawkeep.securityScan.firewallOff": "Nessun firewall attivo trovato",
   "clawkeep.securityScan.firewallOn": "Firewall attivo",
+  "clawkeep.securityScan.firewallUnknown": "Non è stato possibile verificare lo stato del firewall",
   "clawkeep.securityScan.fixBusy": "apt era occupato, quindi questa volta non è stato installato alcun aggiornamento",
   "clawkeep.securityScan.fixed": "Corretti: {count}",
   "clawkeep.securityScan.freed": "La pulizia ha liberato {size} ({count} file)",

@@ -5161,6 +5161,7 @@ SECURITY_FIX_LOCK="${CLAWBOX_SECURITY_FIX_LOCK:-/run/clawbox/security-updates.lo
 # start is allowed again without waiting for another run of this step.
 SECURITY_FIX_POLICY_BODY="#!/bin/sh
 # ClawBox security_updates step: holds service starts back only while the step runs
+[ -e '$SECURITY_FIX_LOCK' ] || exit 0
 flock -n -E 101 '$SECURITY_FIX_LOCK' true 2>/dev/null
 [ \$? -ne 101 ] || exit 101
 exit 0"
@@ -5169,10 +5170,13 @@ SECURITY_FIX_EXCLUDE_RE='(nvidia|l4t|jetson|cuda|cudnn|tensorrt|nvinfer|^linux-|
 # security_fix_record STATUS FIXES SKIPPED FAILURES — the three lists as JSON
 # arrays. Every value in them passed a character check before it was put in.
 security_fix_record() {
-  local tmp=""
+  local tmp="" invocation="${INVOCATION_ID:-}"
+  # systemd's id for this run of the unit: the web server takes a record as
+  # its start's answer only when it names the invocation it saw running.
+  [ "${#invocation}" -eq 32 ] && [[ "$invocation" =~ ^[0-9a-f]+$ ]] || invocation=""
   if mkdir -p "$(dirname "$SECURITY_FIXES_RECORD")" 2>/dev/null \
     && tmp="$(mktemp "$(dirname "$SECURITY_FIXES_RECORD")/.security-fixes.XXXXXX" 2>/dev/null)" \
-    && printf '{"status":"%s","fixes":%s,"skipped":%s,"failures":%s,"atMs":%s}\n' "$1" "$2" "$3" "$4" "$(date +%s%3N)" > "$tmp" \
+    && printf '{"status":"%s","fixes":%s,"skipped":%s,"failures":%s,"atMs":%s,"invocation":"%s"}\n' "$1" "$2" "$3" "$4" "$(date +%s%3N)" "$invocation" > "$tmp" \
     && chmod 0644 "$tmp" && mv -fT "$tmp" "$SECURITY_FIXES_RECORD" 2>/dev/null; then
     return 0
   fi
@@ -5189,9 +5193,30 @@ step_security_updates() {
   local -a candidates=() skipped=() fixes=() failures=()
   local -A was=()
   local -a pins=()
-  local line name suites newv oldv held sim extra pkg now status dpkg_state rc=0
+  local line name suites newv oldv held sim extra pkg now status dpkg_state mask rc=0
   if fuser /var/lib/dpkg/lock-frontend /var/lib/dpkg/lock /var/lib/apt/lists/lock /var/cache/apt/archives/lock >/dev/null 2>&1; then
     echo "  apt or dpkg is busy; no security updates installed this time"
+    security_fix_record busy "[]" "[]" "[]"
+    return 0
+  fi
+  # The lock before anything else, held on fd 9 until the transaction and its
+  # policy cleanup are over (closed on every return below): a run started
+  # beside a live one must not take the policy that one has just put in place
+  # for a leftover. Root's alone (0600), or any account could hold it and keep
+  # a leftover policy answering 101. A run that held it and was stopped hard
+  # let go of it with its process.
+  mask="$(umask)"
+  if ! { mkdir -p "$(dirname "$SECURITY_FIX_LOCK")" && { [ ! -e "$SECURITY_FIX_LOCK" ] || chmod 0600 "$SECURITY_FIX_LOCK"; } \
+    && umask 077 && exec 9>"$SECURITY_FIX_LOCK"; } 2>/dev/null; then
+    umask "$mask"
+    failures+=('"the policy-rc.d that holds service restarts back could not be written; nothing was installed"')
+    security_fix_record failed "[]" "[]" "$(security_fix_json_list "${failures[@]}")"
+    return 0
+  fi
+  umask "$mask"
+  if ! flock -n 9; then
+    exec 9>&-
+    echo "  Another security update run is under way; no security updates installed this time"
     security_fix_record busy "[]" "[]" "[]"
     return 0
   fi
@@ -5200,7 +5225,7 @@ step_security_updates() {
     echo "  Removing a policy-rc.d an interrupted earlier run left behind"
     rm -f "$SECURITY_FIX_POLICY_RC_D"
   fi
-  if ! DEBIAN_FRONTEND=noninteractive apt-get -qq -o DPkg::Lock::Timeout=0 update >/dev/null 2>&1; then
+  if ! DEBIAN_FRONTEND=noninteractive apt-get -qq -o DPkg::Lock::Timeout=0 update >/dev/null 2>&1 9>&-; then
     failures+=('"the package lists could not be refreshed; the ones on the box were used"')
   fi
   held=" $(apt-mark showhold 2>/dev/null | tr '\n' ' ') "
@@ -5219,8 +5244,9 @@ step_security_updates() {
     [[ "$newv$oldv" =~ ^[A-Za-z0-9.+~:-]+$ ]] || continue
     candidates+=("$name")
     pins+=("$name=$newv")
-  done < <(LANG=C apt list --upgradable 2>/dev/null || true)
+  done < <(LANG=C apt list --upgradable 2>/dev/null 9>&- || true)
   if [ "${#candidates[@]}" -eq 0 ]; then
+    exec 9>&-
     echo "  No security updates to install"
     security_fix_record nothing "[]" "$(security_fix_json_list "${skipped[@]}")" "$(security_fix_json_list "${failures[@]}")"
     return 0
@@ -5229,13 +5255,15 @@ step_security_updates() {
   # to run over anything else (exit 96), so another package manager that ran
   # and let go of the lock in between cannot change the set apt resolves.
   dpkg_state="$(sha256sum 2>/dev/null < "$SECURITY_FIX_DPKG_STATUS" || true)"
-  if ! sim="$(LANG=C apt-get -s -o Debug::NoLocking=1 install --only-upgrade --no-install-recommends "${pins[@]}" 2>/dev/null)"; then
+  if ! sim="$(LANG=C apt-get -s -o Debug::NoLocking=1 install --only-upgrade --no-install-recommends "${pins[@]}" 2>/dev/null 9>&-)"; then
+    exec 9>&-
     failures+=('"apt could not plan the security updates; nothing was installed"')
     security_fix_record failed "[]" "$(security_fix_json_list "${skipped[@]}")" "$(security_fix_json_list "${failures[@]}")"
     return 0
   fi
   extra="$(printf '%s\n' "$sim" | awk -v keep=" ${candidates[*]} " '/^Remv /{print $2; next} /^Inst /{n=$2; sub(/:.*/, "", n); if (index(keep, " " n " ") == 0) print $2}' | head -n 5 | tr '\n' ' ' | tr -cd 'a-z0-9+.:\- ')"
   if [ -n "$extra" ]; then
+    exec 9>&-
     echo "  The security updates would change other packages too (${extra% }); left for a full update"
     failures+=("\"the security updates would also change other packages (${extra% }); nothing was installed\"")
     security_fix_record failed "[]" "$(security_fix_json_list "${skipped[@]}")" "$(security_fix_json_list "${failures[@]}")"
@@ -5263,8 +5291,8 @@ step_security_updates() {
       exit 98
     fi
     trap 'exit 143' TERM INT HUP
+    # The lock this function holds on fd 9 is this subshell's too.
     changed="$SECURITY_FIX_LOCK.changed"
-    { mkdir -p "$(dirname "$SECURITY_FIX_LOCK")" && exec 9>"$SECURITY_FIX_LOCK" && flock -n 9; } 2>/dev/null || exit 97
     if ! ( set -C; printf '%s\n' "$SECURITY_FIX_POLICY_BODY" > "$SECURITY_FIX_POLICY_RC_D" ) 2>/dev/null; then
       if [ -e "$SECURITY_FIX_POLICY_RC_D" ] || [ -L "$SECURITY_FIX_POLICY_RC_D" ]; then exit 98; fi
       exit 97
@@ -5282,6 +5310,7 @@ step_security_updates() {
       exit "$rc"
     }
   ) || rc=$?
+  exec 9>&-
   if [ "$rc" -eq 98 ]; then
     failures+=('"a policy-rc.d ClawBox did not write is in place; it was left alone and nothing was installed"')
   elif [ "$rc" -eq 97 ]; then
@@ -5291,6 +5320,9 @@ step_security_updates() {
   elif [ "$rc" -ne 0 ]; then
     failures+=('"apt-get did not install every security update"')
   fi
+  # Refused before apt ran (96-98): nothing this step did changed a package,
+  # so a version another package manager moved meanwhile is not credited.
+  if [ "$rc" -ge 96 ] && [ "$rc" -le 98 ]; then candidates=(); fi
   for pkg in "${candidates[@]}"; do
     now="$(dpkg-query -W -f='${Version}' "$pkg" 2>/dev/null || true)"
     if [ -n "$now" ] && [ "$now" != "${was[$pkg]}" ] && [[ "${was[$pkg]}$now" =~ ^[A-Za-z0-9.+~:-]+$ ]]; then

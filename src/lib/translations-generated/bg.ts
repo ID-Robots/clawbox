@@ -1129,6 +1129,7 @@ const table: Record<string, string> = {
   "clawkeep.securityScan.cause": "Вероятна причина: {cause}",
   "clawkeep.securityScan.firewallOff": "Не е открита активна защитна стена",
   "clawkeep.securityScan.firewallOn": "Защитната стена е включена",
+  "clawkeep.securityScan.firewallUnknown": "Състоянието на защитната стена не можа да бъде проверено",
   "clawkeep.securityScan.fixBusy": "apt беше зает, затова този път не бяха инсталирани обновления",
   "clawkeep.securityScan.fixed": "Поправени: {count}",
   "clawkeep.securityScan.freed": "Почистването освободи {size} ({count} файла)",

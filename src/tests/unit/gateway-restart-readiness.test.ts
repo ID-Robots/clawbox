@@ -565,6 +565,47 @@ describe("restartGateway when the restart outlives its client", () => {
     expect(restarts).toBe(2);
   });
 
+  it("answers a settings save held behind a long doctor within its budget, and still restarts ONCE after doctor", async () => {
+    // Doctor ran 67-69 s on a board: a save waiting on it unbounded answered
+    // after 97-112 s, past a tunnel's ~100 s.
+    const { restartGateway, GatewayNotReadyError } = await load();
+    const { holdGatewayRestarts, gatewayRestartInFlight } = await import("@/lib/gateway-restart-tracker");
+    const { DEFAULT_REPAIR_DEPS } = await import("@/lib/gateway-repair");
+    let restarts = 0;
+    let restartThrough = null as (() => void) | null;
+    execFileMock.mockImplementation((_cmd: string, args: string[], _opts: unknown, cb: ExecCallback) => {
+      if (args.includes("restart")) {
+        restarts += 1;
+        restartThrough = () => cb(null, { stdout: "", stderr: "" });
+        return;
+      }
+      cb(null, { stdout: "", stderr: "" });
+    });
+    const quiet = vi.spyOn(console, "error").mockImplementation(() => {});
+    const release = holdGatewayRestarts();
+    let saved: unknown = "pending";
+    try {
+      restartGateway().then(() => { saved = null; }, (e: unknown) => { saved = e; });
+      await vi.advanceTimersByTimeAsync(31_000);
+      expect(saved).toBeInstanceOf(GatewayNotReadyError);
+      expect((saved as Error).message).toMatch(/repair is still running/);
+      // Not handed to systemd while doctor holds it, and still on its way.
+      expect(restarts).toBe(0);
+      expect(gatewayRestartInFlight()).toBe(true);
+    } finally {
+      release();
+    }
+    await vi.advanceTimersByTimeAsync(0);
+    expect(restarts).toBe(1);
+    // The repair's own restart after doctor shares it.
+    const repair = DEFAULT_REPAIR_DEPS.restartGateway();
+    await vi.advanceTimersByTimeAsync(1_000);
+    restartThrough?.();
+    await expect(repair).resolves.toBeUndefined();
+    expect(restarts).toBe(1);
+    quiet.mockRestore();
+  });
+
   it("keeps a restart systemd still holds in flight for the repair after the answer gave up, until the job settles", async () => {
     // Client (60 s) and settle budget (30 s) both outlasted: the caller hears
     // "still restarting", but doctor's stop must not cancel the pending job.

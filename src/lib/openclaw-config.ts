@@ -4572,6 +4572,7 @@ export async function restartGateway(options: RestartGatewayOptions = {}): Promi
   // page waiting on a restart it was answered early about would otherwise
   // mistake for the gateway being back (see `@/lib/gateway-restart-tracker`).
   const restartOver = markGatewayRestartBegun();
+  let queued: Promise<void> | null = null;
   try {
     if (!gatewayRestartHold() && !(options.joinHeldRestart && heldRestart)) {
       await restartGatewayOnce(options);
@@ -4584,19 +4585,43 @@ export async function restartGateway(options: RestartGatewayOptions = {}): Promi
     // kill each other's pre-start. Each of them wrote its config before it
     // waited, so the one restart picks up all of it. One that joins takes its
     // outcome, then waits for the port itself when it asked to.
-    for (let held = gatewayRestartHold(); held; held = gatewayRestartHold()) await held;
-    if (heldRestart) {
-      await heldRestart;
-      await awaitGatewayReady(options);
-      return;
+    const holdOver = (async () => {
+      for (let held = gatewayRestartHold(); held; held = gatewayRestartHold()) await held;
+    })();
+    queued = holdOver.then(async () => {
+      if (heldRestart) {
+        await heldRestart;
+        await awaitGatewayReady(options);
+        return;
+      }
+      const run = restartGatewayOnce(options);
+      heldRestart = run;
+      const done = () => { if (heldRestart === run) heldRestart = null; };
+      run.then(done, done);
+      await run;
+    });
+    // Doctor can outlast a request (67-69 s on a Jetson): the caller waits on
+    // the hold no longer than its own settle budget, then hears "not back yet"
+    // while its restart stays queued and still happens, shared, after doctor.
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const inTime = await Promise.race([
+      holdOver.then(() => true),
+      new Promise<boolean>((resolve) => { timer = setTimeout(() => resolve(false), options.restartSettleMs ?? GATEWAY_RESTART_SETTLE_MS); }),
+    ]);
+    clearTimeout(timer);
+    if (!inTime) {
+      queued.catch((err) => {
+        console.error("[openclaw-config] the restart held back for the gateway repair failed:", err instanceof Error ? err.message : err);
+      });
+      throw new GatewayNotReadyError(
+        "the gateway repair is still running; the gateway restarts once it is over and comes back on its own",
+      );
     }
-    const run = restartGatewayOnce(options);
-    heldRestart = run;
-    const done = () => { if (heldRestart === run) heldRestart = null; };
-    run.then(done, done);
-    await run;
+    await queued;
   } finally {
-    restartOver();
+    // A restart still queued behind doctor is still in flight for the tracker.
+    if (queued) queued.then(restartOver, restartOver);
+    else restartOver();
   }
 }
 

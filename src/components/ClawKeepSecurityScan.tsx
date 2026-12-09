@@ -180,6 +180,8 @@ function ScanResult({ result, locale }: { result: SecurityScanResult; locale: st
   const exposed = result.facts.ports.filter((p) => !p.loopback).length;
   const fw = result.facts.firewall;
   const firewallOn = fw.ufw.active === true || fw.nftables.active === true || fw.iptables.active === true;
+  // ufw and nftables answer null only when their state could not be read; iptables' null is "inactive".
+  const firewallUnknown = !firewallOn && (fw.ufw.active === null || fw.nftables.active === null);
   return (
     <div className="space-y-2 text-sm" data-testid="clawkeep-security-scan-result">
       <p className="text-xs text-[var(--text-muted)]">{t("clawkeep.securityScan.lastRun", { ago: timeAgo(result.finishedAtMs, t) })}</p>
@@ -206,7 +208,7 @@ function ScanResult({ result, locale }: { result: SecurityScanResult; locale: st
             : t("clawkeep.securityScan.updatesUnchecked")}
         </li>
         {result.facts.portsChecked && <li>{t("clawkeep.securityScan.ports", { exposed, total: result.facts.ports.length })}</li>}
-        <li>{firewallOn ? t("clawkeep.securityScan.firewallOn") : t("clawkeep.securityScan.firewallOff")}</li>
+        <li>{firewallOn ? t("clawkeep.securityScan.firewallOn") : firewallUnknown ? t("clawkeep.securityScan.firewallUnknown") : t("clawkeep.securityScan.firewallOff")}</li>
         <li data-testid="clawkeep-security-scan-freed">
           {t("clawkeep.securityScan.freed", { size: formatBytes(result.cleanup.freedBytes, locale), count: result.cleanup.fileCount })}
         </li>

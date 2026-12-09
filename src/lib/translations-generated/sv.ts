@@ -1129,6 +1129,7 @@ const table: Record<string, string> = {
   "clawkeep.securityScan.cause": "Trolig orsak: {cause}",
   "clawkeep.securityScan.firewallOff": "Ingen aktiv brandvägg hittades",
   "clawkeep.securityScan.firewallOn": "Brandvägg på",
+  "clawkeep.securityScan.firewallUnknown": "Brandväggens status kunde inte kontrolleras",
   "clawkeep.securityScan.fixBusy": "apt var upptaget, så inga uppdateringar installerades den här gången",
   "clawkeep.securityScan.fixed": "Åtgärdat: {count}",
   "clawkeep.securityScan.freed": "Städningen frigjorde {size} ({count} filer)",
