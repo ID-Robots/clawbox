@@ -1,6 +1,12 @@
 /**
  * ONE `models.list` answer from the pinned gateway, and what the pinned CLI prints for it.
  *
+ * OpenClaw 2026.12.6, unchanged from the 2026.12.2 one. RE-CHECKED for 2026.12.6 against the
+ * published package: `list.list-command` and `catalog-warnings` differ from 2026.12.2's only in
+ * the names of the chunks they import, the `modelKey` and `sanitizeTerminalText` modules are
+ * byte-identical, the model protocol schemas read the same, and `GATEWAY_ANSWER` passes
+ * 2026.12.6's own `ModelsListResultSchema` (typebox `Value.Check`).
+ *
  * OpenClaw 2026.12.2, unchanged from the 2026.11.12 one. RE-CHECKED for 2026.12.2 against
  * the published package: `list.list-command` and `catalog-warnings` differ from 2026.11.12's
  * only in import order (the request, `toCliModelRow`, the `--json` printer and every stderr
