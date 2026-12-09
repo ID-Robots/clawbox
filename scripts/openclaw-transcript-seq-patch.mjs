@@ -60,7 +60,7 @@ const WORKER_INSERT =
   `${PATCH_MARKER}if(o&&e instanceof Error&&e.message.includes(\`${SEQ_COLLISION}\`)){n.drop(a.sessionKey);try{const cbxState=read(o,a);const cbxOutcome={kind:\`stale-version\`,expected:t.input.expected??cbxState.hot.version,postimage:structuredClone(cbxState.hot),error:errorFacts(e)};i.settled(\`stale-version\`);return cbxOutcome}catch{n.drop(a.sessionKey)}}`;
 
 // 2. The input actor's user-turn commit (acceptInput for a new session, adoptRun after).
-// The same code in both verified versions; only the minifier's names moved
+// The same code in every verified version; only the minifier's names moved
 // (2026.11.12 → 2026.12.2: phase s→i, command u→o, outcome d→s, actor O→D, authority r→n, turn D→E;
 // 2026.12.6 keeps 2026.12.2's names).
 function inputHunk({ phase, command, outcome, actor, authority, turn }) {
