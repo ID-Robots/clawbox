@@ -23,7 +23,7 @@
 
 import { execFile as execFileCb } from "child_process";
 import { promisify } from "util";
-import { mkdir, readFile, rename, rm, writeFile } from "fs/promises";
+import { chmod, copyFile, lstat, mkdir, readFile, rename, rm, stat, writeFile } from "fs/promises";
 import os from "node:os";
 import path from "./runtime-path";
 import { HARNESS_LABEL, type HarnessDowngrade } from "./harness-downgrade";
@@ -216,4 +216,129 @@ export async function downgradeAuthorizedFor(openclaw: string, now: Date = new D
   } catch {
     return false;
   }
+}
+
+/** The backup directory of a standing authorisation for this OpenClaw core, else null. */
+export async function downgradeBackupDirFor(openclaw: string, now: Date = new Date()): Promise<string | null> {
+  if (!(await downgradeAuthorizedFor(openclaw, now))) return null;
+  try {
+    const { backupDir } = JSON.parse(await readFile(downgradeAuthorizationFile(), "utf-8")) as Partial<DowngradeAuthorization>;
+    return typeof backupDir === "string" && path.isAbsolute(backupDir) && await exists(backupDir) ? backupDir : null;
+  } catch {
+    return null;
+  }
+}
+
+/*
+ * WHAT THE INSTALLER'S SET-ASIDE MAY NOT DO ITSELF (TASK-3349). From step 1 on,
+ * the root steps run the TARGET branch's install.sh and
+ * scripts/openclaw-db-maintenance.py; this process is still the branch the box
+ * is leaving. A target that predates these two repairs sets the newer
+ * databases aside but (1) leaves the client credentials store, bound by its
+ * receipt to the state database just moved, which the older core's
+ * `doctor --fix` then refuses ("Existing client credentials belong to a
+ * previous shared database"), and (2) leaves `meta.lastTouchedVersion` in
+ * openclaw.json, over which every older gateway refuses to start. The updater
+ * does both, under the same authorisation, around that step.
+ */
+const SET_ASIDE_DIR = "openclaw-newer-schema";
+const CLIENT_CREDENTIALS = path.join("client", "credentials.sqlite");
+const SQLITE_FILES = ["-wal", "-shm", "-journal", ""];
+
+async function moveSqlite(from: string, to: string): Promise<boolean> {
+  if (!(await exists(from))) return false;
+  await mkdir(path.dirname(to), { recursive: true, mode: 0o700 });
+  const done: string[] = [];
+  try {
+    // The database last, its sidecars put back if it cannot follow them.
+    for (const suffix of SQLITE_FILES) {
+      if (!(await exists(from + suffix))) continue;
+      await rename(from + suffix, to + suffix);
+      done.push(suffix);
+    }
+  } catch (err) {
+    for (const suffix of done.reverse()) {
+      await rename(to + suffix, from + suffix).catch((back: unknown) => {
+        console.warn(`[Updater] could not put ${from + suffix} back (${back instanceof Error ? back.message : back}); it is at ${to + suffix}`);
+      });
+    }
+    throw err;
+  }
+  return true;
+}
+
+async function exists(p: string): Promise<boolean> {
+  return lstat(p).then(() => true, () => false);
+}
+
+/**
+ * Before the older core's install, with the gateway stopped: the client
+ * credentials store goes where the installer is about to put the state
+ * database. True when it was moved.
+ */
+export async function setAsideClientCredentials(stateDir: string, backupDir: string): Promise<boolean> {
+  return moveSqlite(path.join(stateDir, CLIENT_CREDENTIALS), path.join(backupDir, SET_ASIDE_DIR, CLIENT_CREDENTIALS));
+}
+
+/**
+ * After an install that failed: the store comes back unless its state database
+ * was set aside too (or a new one already took its place), so the core the box
+ * keeps finds the pair it had.
+ */
+export async function putBackClientCredentials(stateDir: string, backupDir: string): Promise<boolean> {
+  const live = path.join(stateDir, CLIENT_CREDENTIALS);
+  const aside = path.join(backupDir, SET_ASIDE_DIR);
+  if (await exists(path.join(aside, "state", "openclaw.sqlite")) || await exists(live)) return false;
+  return moveSqlite(path.join(aside, CLIENT_CREDENTIALS), live);
+}
+
+/**
+ * Whether OpenClaw `version` counts as older than the config stamp `touched`,
+ * the way the core's own guard orders them: by the numeric release, then by a
+ * numeric correction (-1); a named prerelease of the same release is not newer.
+ */
+function stampIsNewer(version: string, touched: unknown): boolean {
+  const parse = (v: unknown) => {
+    const m = typeof v === "string" ? /^v?(\d+(?:\.\d+)*)(?:-([0-9A-Za-z.-]+))?$/.exec(v.trim()) : null;
+    return m ? { main: [...m[1].split(".").map(Number), 0, 0, 0, 0, 0, 0, 0, 0].slice(0, 8), suffix: m[2] } : null;
+  };
+  const have = parse(version);
+  const wrote = parse(touched);
+  if (!have || !wrote) return false;
+  const i = have.main.findIndex((n, k) => n !== wrote.main[k]);
+  if (i >= 0) return have.main[i] < wrote.main[i];
+  const numeric = (x: string | undefined) => x === undefined || /^\d+$/.test(x);
+  return wrote.suffix !== undefined && numeric(wrote.suffix) && numeric(have.suffix) && Number(wrote.suffix) > Number(have.suffix ?? 0);
+}
+
+/**
+ * Lower openclaw.json's `meta.lastTouchedVersion` to `version` when a newer
+ * core wrote it: that one value, in the file's own text, after a copy of the
+ * file as it was is kept beside the set-aside databases. True when lowered.
+ */
+export async function lowerConfigStamp(configPath: string, version: string, backupDir: string): Promise<boolean> {
+  let raw: string;
+  let touched: unknown;
+  try {
+    raw = await readFile(configPath, "utf-8");
+    touched = (JSON.parse(raw) as { meta?: { lastTouchedVersion?: unknown } }).meta?.lastTouchedVersion;
+  } catch {
+    return false;
+  }
+  if (!stampIsNewer(version, touched)) return false;
+  const stamp = new RegExp(`("lastTouchedVersion"\\s*:\\s*)"${String(touched).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}"`, "g");
+  if ((raw.match(stamp) ?? []).length !== 1) return false;
+  const keep = path.join(backupDir, SET_ASIDE_DIR, path.basename(configPath));
+  await mkdir(path.dirname(keep), { recursive: true, mode: 0o700 });
+  await copyFile(configPath, keep);
+  const tmp = `${configPath}.tmp-${process.pid}`;
+  try {
+    await writeFile(tmp, raw.replace(stamp, (_m, key: string) => `${key}${JSON.stringify(version)}`), { mode: 0o600 });
+    await chmod(tmp, (await stat(configPath)).mode & 0o777);
+    await rename(tmp, configPath);
+  } catch (err) {
+    await rm(tmp, { force: true }).catch(() => {});
+    throw err;
+  }
+  return true;
 }
