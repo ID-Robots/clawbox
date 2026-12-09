@@ -546,6 +546,17 @@ d("register-mcp.sh — bundled email-skill distractors", () => {
     expect(r.stderr).toContain("clawbox.skills_disabled_once is not a list");
     expect(clawboxEntry().enabled).toBe(true);
   });
+
+  it.each(["true", "[a]"])("leaves skills.disabled and the clawbox key alone when clawbox is not a mapping (%s)", (value) => {
+    fs.writeFileSync(configPath, `clawbox: ${value}\n`);
+    const before = readConfig().clawbox;
+    const r = run();
+    expect(r.status).toBe(0);
+    expect(disabledSkills()).toBeUndefined();
+    expect(readConfig().clawbox).toEqual(before);
+    expect(r.stderr).toContain("clawbox.skills_disabled_once is not a list");
+    expect(clawboxEntry().enabled).toBe(true);
+  });
 });
 
 // Hermes parks the agent's worker thread on a clarify for `agent.clarify_timeout`
