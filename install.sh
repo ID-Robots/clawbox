@@ -5151,9 +5151,19 @@ step_set_timezone() {
 SECURITY_FIXES_RECORD="${CLAWBOX_SECURITY_FIXES_RECORD:-/run/clawbox/security-fixes.json}"
 SECURITY_FIX_POLICY_RC_D="${CLAWBOX_POLICY_RC_D:-/usr/sbin/policy-rc.d}"
 SECURITY_FIX_DPKG_STATUS="${CLAWBOX_DPKG_STATUS:-/var/lib/dpkg/status}"
+# Held by the running step for as long as it may install: the policy below
+# answers 101 only while someone holds it.
+SECURITY_FIX_LOCK="${CLAWBOX_SECURITY_FIX_LOCK:-/run/clawbox/security-updates.lock}"
 # The policy this step writes, byte for byte: a later run removes exactly this
-# one when a hard stop (power loss) left it behind, and never anyone else's.
-SECURITY_FIX_POLICY_BODY=$'#!/bin/sh\n# ClawBox security_updates step: removed when the step ends\nexit 101'
+# one when a hard stop (power loss, SIGKILL) left it behind, and never anyone
+# else's. Left behind it holds nothing back: with the step gone nobody holds
+# the lock (a /run file is gone after a power cut anyway), so every service
+# start is allowed again without waiting for another run of this step.
+SECURITY_FIX_POLICY_BODY="#!/bin/sh
+# ClawBox security_updates step: holds service starts back only while the step runs
+flock -n -E 101 '$SECURITY_FIX_LOCK' true 2>/dev/null
+[ \$? -ne 101 ] || exit 101
+exit 0"
 SECURITY_FIX_EXCLUDE_RE='(nvidia|l4t|jetson|cuda|cudnn|tensorrt|nvinfer|^linux-|kernel|firmware|grub|u-boot|uboot|shim|efibootmgr|flash-kernel|initramfs|bootloader|^dkms$)'
 
 # security_fix_record STATUS FIXES SKIPPED FAILURES — the three lists as JSON
@@ -5242,21 +5252,35 @@ step_security_updates() {
   # there is someone else's: what it allows for which service cannot be told
   # from outside, so nothing is installed and it is left alone (exit 98). apt
   # does not run without our policy holding restarts back (exit 97), nor over
-  # a dpkg state other than the one simulated (exit 96). The exact
+  # a dpkg state other than the one simulated (exit 96): checked here, and
+  # again by apt's own DPkg::Pre-Invoke hook, under apt's lock, right before
+  # dpkg runs, which no other package manager can slip in front of. The exact
   # versions simulated, and no removal, so a package list refreshed in between
-  # cannot make apt do more than the plan.
+  # cannot make apt do more than the plan. The policy is written only where
+  # nothing is (noclobber): a file that appears meanwhile is someone else's.
   (
     if [ -e "$SECURITY_FIX_POLICY_RC_D" ] || [ -L "$SECURITY_FIX_POLICY_RC_D" ]; then
       exit 98
     fi
-    trap 'rm -f "$SECURITY_FIX_POLICY_RC_D"' EXIT
     trap 'exit 143' TERM INT HUP
-    { printf '%s\n' "$SECURITY_FIX_POLICY_BODY" > "$SECURITY_FIX_POLICY_RC_D" \
-      && chmod 0755 "$SECURITY_FIX_POLICY_RC_D"; } || exit 97
+    changed="$SECURITY_FIX_LOCK.changed"
+    { mkdir -p "$(dirname "$SECURITY_FIX_LOCK")" && exec 9>"$SECURITY_FIX_LOCK" && flock -n 9; } 2>/dev/null || exit 97
+    if ! ( set -C; printf '%s\n' "$SECURITY_FIX_POLICY_BODY" > "$SECURITY_FIX_POLICY_RC_D" ) 2>/dev/null; then
+      if [ -e "$SECURITY_FIX_POLICY_RC_D" ] || [ -L "$SECURITY_FIX_POLICY_RC_D" ]; then exit 98; fi
+      exit 97
+    fi
+    trap 'rm -f "$SECURITY_FIX_POLICY_RC_D" "$changed"' EXIT
+    chmod 0755 "$SECURITY_FIX_POLICY_RC_D" || exit 97
     [ -n "$dpkg_state" ] && [ "$(sha256sum 2>/dev/null < "$SECURITY_FIX_DPKG_STATUS" || true)" = "$dpkg_state" ] || exit 96
+    rm -f "$changed"
     DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l NEEDRESTART_SUSPEND=1 \
       apt-get -y -q -o DPkg::Lock::Timeout=0 -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold \
-      install --only-upgrade --no-install-recommends --no-remove "${pins[@]}"
+      -o "DPkg::Pre-Invoke::=[ \"\$(sha256sum < '$SECURITY_FIX_DPKG_STATUS' 2>/dev/null)\" = '$dpkg_state' ] || { : > '$changed'; exit 1; }" \
+      install --only-upgrade --no-install-recommends --no-remove "${pins[@]}" 9>&- || {
+      rc=$?
+      [ ! -e "$changed" ] || exit 96
+      exit "$rc"
+    }
   ) || rc=$?
   if [ "$rc" -eq 98 ]; then
     failures+=('"a policy-rc.d ClawBox did not write is in place; it was left alone and nothing was installed"')

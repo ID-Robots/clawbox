@@ -152,7 +152,8 @@ export const DEFAULT_REPAIR_DEPS: RepairDeps = {
       release();
     }
   },
-  restartGateway: () => restartGateway({ awaitReady: true }),
+  // A settings restart doctor's hold let go is already on its way: share it.
+  restartGateway: () => restartGateway({ awaitReady: true, joinHeldRestart: true }),
   clawboxHealthy: clawboxAnswers,
   restartClawbox: () => new Promise((resolve, reject) => {
     execFile("/usr/bin/sudo", ["-n", "/usr/bin/systemctl", "restart", "clawbox-setup.service"], { cwd: "/", timeout: 60_000 }, (err) => (err ? reject(err) : resolve()));
