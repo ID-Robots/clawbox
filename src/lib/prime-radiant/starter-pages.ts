@@ -345,6 +345,14 @@ async function cleanInterruptedSeed(vault: string): Promise<void> {
     if (sha256(text) !== f.sha256) continue;
     // Committed as it is: the seed's commit went through.
     if ((await git(vault, ["status", "--porcelain", "--", f.path])).stdout.trim() === "") continue;
+    // What is staged must be the seed's or HEAD's too (no entry only where HEAD has none): an owner's staged
+    // draft (`MM`), staged deletion or unmerged entry is never reset.
+    const entries = (await git(vault, ["ls-files", "-s", "--", f.path])).stdout.trim().split("\n").filter(Boolean);
+    if (entries.length > 1) continue;
+    const staged = entries[0]?.split(/\s+/)[1] ?? "";
+    const seedBlob = (await git(vault, ["hash-object", "--", f.path])).stdout.trim();
+    const headBlob = (await git(vault, ["rev-parse", "--verify", "--quiet", `HEAD:${f.path}`], { allowFail: true })).stdout.trim();
+    if (staged !== seedBlob && staged !== headBlob) continue;
     ours.push(f.path);
   }
   await restorePaths(vault, ours);

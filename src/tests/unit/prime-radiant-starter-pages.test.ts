@@ -263,6 +263,37 @@ describe("starter pages: when they are written", () => {
     expect(starterPagesDone(vault)).toBe(false);
   });
 
+  it("never resets an owner's staged draft of an interrupted seed's file (MM), and nothing is seeded or decided", async () => {
+    const vault = newVault();
+    await ensureVault(vault);
+    crash.on = true;
+    await expect(seedStarterPagesOnce(vault, () => NOW)).rejects.toThrow("process died");
+    crash.on = false;
+    const index = path.join(vault, "index.md");
+    const seedText = fs.readFileSync(index, "utf8");
+    fs.writeFileSync(index, `${seedText}\nThe owner's staged draft.\n`);
+    await git(vault, ["add", "index.md"]);
+    fs.writeFileSync(index, seedText);
+    expect((await git(vault, ["status", "--porcelain", "--", "index.md"])).stdout).toContain("MM index.md");
+    expect(await seedStarterPagesOnce(vault, () => NOW)).toEqual({ seeded: [], commit: null });
+    expect((await git(vault, ["show", ":index.md"])).stdout).toContain("The owner's staged draft.");
+    expect(starterPagesDone(vault)).toBe(false);
+    expect(await commitCount(vault)).toBe(1);
+  });
+
+  it("never resets an owner's staged deletion of an interrupted seed's index.md", async () => {
+    const vault = newVault();
+    await ensureVault(vault);
+    crash.on = true;
+    await expect(seedStarterPagesOnce(vault, () => NOW)).rejects.toThrow("process died");
+    crash.on = false;
+    await git(vault, ["rm", "--quiet", "--cached", "index.md"]);
+    expect(await seedStarterPagesOnce(vault, () => NOW)).toEqual({ seeded: [], commit: null });
+    expect((await git(vault, ["ls-files", "--", "index.md"])).stdout.trim()).toBe("");
+    expect(starterPagesDone(vault)).toBe(false);
+    expect(await commitCount(vault)).toBe(1);
+  });
+
   it("a deleted starter page is never added again", async () => {
     const vault = newVault();
     await ensureVault(vault);
