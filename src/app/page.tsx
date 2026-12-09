@@ -1722,16 +1722,18 @@ function ChromeDesktopInner() {
   useEffect(() => {
     if (phonePortrait) setLauncherOpen(false);
   }, [phonePortrait]);
-  // On a phone the chat's last state is where the next load lands upright
-  // (TASK-3386, src/lib/mobile-chat-first.ts): closed, the home screen; open,
-  // the chat. Changes only — the first render's closed chat is nobody's choice.
+  // Upright on a phone the chat's last state is where the next upright load
+  // lands (TASK-3386, src/lib/mobile-chat-first.ts): closed, the home screen;
+  // open, the chat. Changes only — the first render's closed chat is nobody's
+  // choice — and upright only: a landscape load that opens the chat by itself
+  // does not undo a choice made upright.
   const chatOpenSeen = useRef<boolean | null>(null);
   useEffect(() => {
     const was = chatOpenSeen.current;
     chatOpenSeen.current = chatOpen;
-    if (was === null || was === chatOpen || !isMobile) return;
+    if (was === null || was === chatOpen || !phonePortrait) return;
     rememberPhoneChatClosed(!chatOpen);
-  }, [chatOpen, isMobile]);
+  }, [chatOpen, phonePortrait]);
   const GRID_ROWS = 6;
   const CELL_W = gridDims.cellW;
 
@@ -2298,6 +2300,9 @@ function ChromeDesktopInner() {
     const grid = gridRef.current;
     if (!phonePortrait || !grid || (e.pointerType === "mouse" && e.button !== 0)) return;
     pagerSwiped.current = false;
+    // A new press: an earlier icon's long press is over (an icon pressed now
+    // sets it again when it lifts).
+    longPressFired.current = false;
     if (e.pointerType === "mouse" && (e.target as Element).closest?.("[data-desktop-icon-id]")) return;
     const width = grid.offsetWidth;
     if (!(width > 0)) return;
@@ -2352,6 +2357,9 @@ function ChromeDesktopInner() {
       samples.push({ x: ev.clientX, t: ev.timeStamp });
       const speed = swipeSpeed(samples);
       settle(snapPhonePage(pagerPos.current, speed, width, pagerPages, fromPage), speed);
+      // The click a mouse swipe ends with comes in this same task; a finger's
+      // swipe has none, and a later Enter on an icon must still open it.
+      setTimeout(() => { pagerSwiped.current = false; }, 0);
     };
     const onCancel = (ev: PointerEvent) => {
       if (ev.pointerId !== pointerId) return;
@@ -4650,7 +4658,7 @@ function ChromeDesktopInner() {
               aria-label={t("launcher.page", { n: i + 1 })}
               aria-current={i === phonePage ? "true" : undefined}
               data-testid="phone-page-dot"
-              className="pointer-events-auto h-full px-1 flex items-center cursor-pointer"
+              className="pointer-events-auto h-full px-2.5 flex items-center cursor-pointer"
             >
               <span
                 aria-hidden="true"

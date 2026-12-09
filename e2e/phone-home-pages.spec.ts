@@ -168,6 +168,17 @@ test.describe("on a phone held upright", () => {
     await expect(dots(page)).toHaveCount(2);
     await page.screenshot({ path: testInfo.outputPath("3-reload-home.png") });
 
+    // On its side the page still lands in the chat — and that does not undo
+    // the choice made upright.
+    await page.setViewportSize({ width: 740, height: 360 });
+    await page.reload();
+    await chatOpen(page);
+    await page.setViewportSize({ width: W, height: H });
+    await page.reload();
+    await expect(page.locator("[data-desktop-icon-id]").first()).toBeVisible();
+    await page.waitForTimeout(1500);
+    await expect(page.getByTestId("chat-popup")).toHaveCount(0);
+
     // Opened again, the chat is where the next load lands.
     await page.getByTestId("shelf-chat-button").click();
     await chatOpen(page);
@@ -207,6 +218,11 @@ test.describe("on a phone held upright", () => {
     await expect(dots(page).nth(1)).toHaveAttribute("aria-current", "true");
     await page.waitForTimeout(400);
     await page.screenshot({ path: testInfo.outputPath("5-icon-dropped-on-page-2.png") });
+
+    // After a long press, a swipe that starts on empty space still turns the page.
+    await swipe(page, cdp, { x: 100, y: 700 }, { x: 330, y: 700 }, 8, 12);
+    await expect(dots(page).nth(0)).toHaveAttribute("aria-current", "true");
+    await expect.poll(() => surfaceScroll(page)).toBe(0);
   });
 
   test("the composer's microphone is a ghost and Send takes the accent only with text, in 44px targets", async ({ page }, testInfo) => {

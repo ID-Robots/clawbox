@@ -63,8 +63,8 @@ describe("chat-first on a phone", () => {
 
   it("remembers on a phone whether the chat was left closed, for the next load (TASK-3386)", () => {
     // A change of the chat only — never the first render's closed chat — and
-    // only in the phone layout.
-    expect(src).toMatch(/const was = chatOpenSeen\.current;\s*chatOpenSeen\.current = chatOpen;\s*if \(was === null \|\| was === chatOpen \|\| !isMobile\) return;\s*rememberPhoneChatClosed\(!chatOpen\);\s*\}, \[chatOpen, isMobile\]\);/);
+    // only upright: a landscape load's own chat-first open undoes nothing.
+    expect(src).toMatch(/const was = chatOpenSeen\.current;\s*chatOpenSeen\.current = chatOpen;\s*if \(was === null \|\| was === chatOpen \|\| !phonePortrait\) return;\s*rememberPhoneChatClosed\(!chatOpen\);\s*\}, \[chatOpen, phonePortrait\]\);/);
   });
 
   it("lets Android's Back take a phone from the chat to the desktop", () => {
