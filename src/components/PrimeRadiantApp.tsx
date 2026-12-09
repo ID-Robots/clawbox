@@ -172,8 +172,8 @@ export default function PrimeRadiantApp() {
     if (s.initialised) {
       pickStartTab(s);
       setPhase("ready");
-      // An empty wiki gets its starter pages from init (once per vault; init writes nothing after that).
-      if (s.plugin.state === "needs-write" || s.vault.pages === 0) rewire(signal, s.vault.pages);
+      // Init makes the one-time starter-pages decision (seeds an empty wiki); once made, it is not asked again.
+      if (s.plugin.state === "needs-write" || s.starterPagesDone === false) rewire(signal, s.vault.pages);
       return;
     }
     setPhase("initialising");

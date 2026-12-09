@@ -26,7 +26,7 @@ import { vaultDir, safePagePath, isKnowledgePage } from "./paths";
 import { readSettings } from "./settings";
 import { readRetiredLedger } from "./state-db";
 import { readStaleClaims, type StaleClaimNote } from "./verify";
-import { seedStarterPagesOnce } from "./starter-pages";
+import { seedStarterPagesOnce, starterPagesDone } from "./starter-pages";
 import {
   ensureVault,
   listEntry,
@@ -54,6 +54,8 @@ export interface PrimeRadiantStatus {
   lint: { errors: number; warnings: number; ok: boolean };
   /** Meaningful links per content page (links.ts `linkDensity`): the median, and the target it should reach. */
   links: LinkDensity;
+  /** Whether the one-time starter-pages decision was made (starter-pages.ts): the app asks init for it only while it was not. */
+  starterPagesDone: boolean;
 }
 
 function ledger(vault: string): string[] {
@@ -75,6 +77,15 @@ function staleNotes(vault: string): StaleClaimNote[] {
     return readStaleClaims(vault);
   } catch {
     return [];
+  }
+}
+
+/** Whether the starter-pages decision was made; false when the state database cannot be read. */
+function starterDecided(vault: string): boolean {
+  try {
+    return starterPagesDone(vault);
+  } catch {
+    return false;
   }
 }
 
@@ -117,6 +128,7 @@ export async function getStatus(vault: string = vaultDir()): Promise<PrimeRadian
       plugin: await memoryWikiWiringStatus(vault),
       lint: { errors: 0, warnings: 0, ok: true },
       links: { pages: 0, median: 0, mean: 0, atTarget: 0, target: LINKS_PER_PAGE_TARGET },
+      starterPagesDone: false,
     };
   }
   const snapshot = await readVaultSnapshot(vault);
@@ -144,6 +156,7 @@ export async function getStatus(vault: string = vaultDir()): Promise<PrimeRadian
     plugin,
     lint: { errors: report.errors, warnings: report.warnings, ok: report.ok },
     links: statusLinkDensity(vault, snapshot),
+    starterPagesDone: starterDecided(vault),
   };
 }
 

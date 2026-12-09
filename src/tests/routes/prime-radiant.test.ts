@@ -120,6 +120,7 @@ describe("GET routes on a vault that does not exist yet", () => {
       git: { branch: null, head: null, commits: 0 },
       plugin: { state: "needs-write" },
       lint: { errors: 0, warnings: 0, ok: true },
+      starterPagesDone: false,
     });
 
     expect(await (await pagesGET(req("/pages"))).json()).toEqual({ total: 0, pages: [] });
@@ -159,7 +160,7 @@ describe("POST /init", () => {
     // A new vault starts with the starter pages, in one commit of their own after the vault's first.
     expect(body.starter).toEqual(STARTER_PAGE_PATHS);
     const status = await (await statusGET(req("/status"))).json();
-    expect(status).toMatchObject({ initialised: true, vault: { pages: STARTER_PAGE_PATHS.length, invalidPages: 0 }, lint: { errors: 0, warnings: 0 } });
+    expect(status).toMatchObject({ initialised: true, vault: { pages: STARTER_PAGE_PATHS.length, invalidPages: 0 }, lint: { errors: 0, warnings: 0 }, starterPagesDone: true });
     expect(status.git).toMatchObject({ branch: "main", commits: 2, head: { subject: STARTER_COMMIT_MESSAGE, author: "Prime Radiant" } });
 
     // The config now says what we wrote: a second init makes and writes nothing.

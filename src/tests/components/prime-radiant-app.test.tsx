@@ -583,7 +583,7 @@ describe("PrimeRadiantApp", () => {
   });
 
   it("asks init for the starter pages when an initialised wiki is empty, and lists what it wrote", async () => {
-    status = { ...STATUS, vault: { ...STATUS.vault, pages: 0, claims: 0, verifiedPages: 0, domains: [] } };
+    status = { ...STATUS, vault: { ...STATUS.vault, pages: 0, claims: 0, verifiedPages: 0, domains: [] }, starterPagesDone: false };
     listed = [];
     initStarter = ["entities/acme-widgets.md"];
     await mount();
@@ -591,8 +591,16 @@ describe("PrimeRadiantApp", () => {
     expect(calls.filter((c) => c.url.endsWith("/init") && c.method === "POST")).toHaveLength(1);
   });
 
+  it("does not ask init again once the starter-pages decision was made, even for an empty wiki", async () => {
+    status = { ...STATUS, vault: { ...STATUS.vault, pages: 0, claims: 0, verifiedPages: 0, domains: [] }, starterPagesDone: true };
+    listed = [];
+    await mount();
+    expect(await screen.findByTestId("prime-radiant-empty")).toBeInTheDocument();
+    expect(calls.some((c) => c.url.endsWith("/init"))).toBe(false);
+  });
+
   it("lists the starter pages another window's init wrote, though this init answered none", async () => {
-    status = { ...STATUS, vault: { ...STATUS.vault, pages: 0, claims: 0, verifiedPages: 0, domains: [] } };
+    status = { ...STATUS, vault: { ...STATUS.vault, pages: 0, claims: 0, verifiedPages: 0, domains: [] }, starterPagesDone: false };
     listed = [];
     seededElsewhere = true;
     let release = () => {};
