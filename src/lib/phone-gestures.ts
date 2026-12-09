@@ -165,9 +165,11 @@ export class HandleSwipe {
   move(p: Sample): "recents" | null {
     this.samples = keepRecent(this.samples, p);
     this.travel = Math.max(this.travel, distance(this.start, p));
+    const wasBelowHome = this.lift < HOME_LIFT_PX;
     this.lift = Math.max(0, upward(this.start, p));
-    // Moving on resets the hold; wandering a little does not.
-    if (distance(this.anchor, p) > HOLD_STILL_PX) this.anchor = p;
+    // Moving on resets the hold; wandering a little does not. Below the Home
+    // distance there is no hold yet: it starts where the lift reaches it.
+    if (wasBelowHome || distance(this.anchor, p) > HOLD_STILL_PX) this.anchor = p;
     return this.tick(p.t);
   }
 

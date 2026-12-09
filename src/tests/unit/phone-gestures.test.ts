@@ -165,6 +165,16 @@ describe("a swipe on the bottom handle", () => {
     expect(s.end(at(195, 815, 40 + HOLD_MS * 3))).toBe("cancel");
   });
 
+  it("starts the hold when the lift first reaches the Home distance, not at a pause just below it", () => {
+    const s = new HandleSwipe(at(195, 830, 0));
+    s.move(at(195, 790, 50));
+    // Paused 40px up, then on to 48px: within HOLD_STILL_PX of the pause.
+    expect(s.move(at(195, 782, 1_000))).toBeNull();
+    expect(s.holdDue).toBe(1_000 + HOLD_MS);
+    expect(s.tick(1_000 + HOLD_MS - 1)).toBeNull();
+    expect(s.tick(1_000 + HOLD_MS)).toBe("recents");
+  });
+
   it("is Recents when let go exactly as the hold comes due", () => {
     const s = new HandleSwipe(at(195, 830, 0));
     s.move(at(195, 760, 60));
