@@ -84,6 +84,7 @@ export function snapshotOf(source: HTMLElement): HTMLElement {
   copy.style.animation = "none";
   // A window kept mounted off screen (page.tsx) is hidden; its picture is not.
   copy.style.visibility = "";
+  copy.style.opacity = "";
   return copy;
 }
 

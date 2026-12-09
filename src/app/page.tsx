@@ -4409,7 +4409,10 @@ function ChromeDesktopInner() {
                 paddingBottom: `calc(${PHONE_HANDLE_PX}px + env(safe-area-inset-bottom))`,
                 paddingLeft: 'env(safe-area-inset-left)',
                 paddingRight: 'env(safe-area-inset-right)',
-                ...(shown ? {} : { visibility: 'hidden' as const }),
+                // Opacity too: a child with `transition-all` (a Files entry)
+                // would otherwise stay drawn over Home while its inherited
+                // visibility transitions.
+                ...(shown ? {} : { visibility: 'hidden' as const, opacity: 0 }),
               }}
               // A tap in the app is a press on its window: it goes in front of
               // the bubbles, as a window does on the desktop (no-op while it

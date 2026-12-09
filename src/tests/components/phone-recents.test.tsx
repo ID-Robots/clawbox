@@ -218,7 +218,7 @@ describe("the phone's Recents overview", () => {
   it("draws a window kept mounted off screen, hidden, as a visible picture (TASK-3385)", () => {
     render(
       <>
-        <div ref={phoneWindowRef("w1")} inert className="mobile-app-window fixed inset-0" style={{ visibility: "hidden" }}>
+        <div ref={phoneWindowRef("w1")} inert className="mobile-app-window fixed inset-0" style={{ visibility: "hidden", opacity: 0 }}>
           <p>Unsaved draft</p>
         </div>
         <PhoneRecents open windows={[win("w1", "Files")]} onSwitch={noop} onClose={noop} onDismiss={noop} />
@@ -227,6 +227,7 @@ describe("the phone's Recents overview", () => {
     const copy = screen.getByTestId("phone-recents-card").querySelector(".mobile-app-window") as HTMLElement;
     expect(copy).toHaveTextContent("Unsaved draft");
     expect(copy.style.visibility).toBe("");
+    expect(copy.style.opacity).toBe("");
     expect(copy).toHaveAttribute("inert");
   });
 

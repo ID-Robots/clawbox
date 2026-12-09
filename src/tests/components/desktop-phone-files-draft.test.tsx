@@ -90,7 +90,9 @@ describe("an unsaved Files edit on the phone", () => {
 
     fireEvent.click(screen.getByTestId("shelf-home-handle"));
     await waitFor(() => expect(screen.queryByTestId("mobile-app-window")).toBeNull());
-    // Off screen: nothing in it can be reached, and its Back level is let go.
+    // Off screen: not drawn (opacity too, so no child with a transition
+    // shows through), nothing in it can be reached, and its Back level is let go.
+    expect(document.querySelector(".mobile-app-window[inert]")).toHaveStyle({ visibility: "hidden", opacity: "0" });
     expect(screen.queryByRole("textbox", { name: "notes.txt" })).toBeNull();
     expect(mobileBackDepth()).toBe(0);
 
