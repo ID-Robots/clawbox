@@ -433,6 +433,47 @@ describe("the phone bar", () => {
       expect(onPhoneHome).not.toHaveBeenCalled();
       expect(onPhoneRecents).not.toHaveBeenCalled();
     });
+
+    it("follows a mouse drag that leaves the 20px strip on its first move, and still answers plain clicks", () => {
+      // A mouse pointer is not captured on its own: the browser sends each of
+      // its events to the element under it, or to the element holding it.
+      const holder = new Map<number, Element>();
+      Object.assign(Element.prototype, {
+        setPointerCapture(this: Element, id: number) { holder.set(id, this); },
+        hasPointerCapture(this: Element, id: number) { return holder.get(id) === this; },
+        releasePointerCapture(this: Element, id: number) { if (holder.get(id) === this) holder.delete(id); },
+      });
+      try {
+        const onPhoneHome = vi.fn();
+        const onPhoneRecents = vi.fn();
+        render(<ChromeShelf {...baseProps} phoneAppOpen onPhoneHome={onPhoneHome} onPhoneRecents={onPhoneRecents} />);
+        const handle = screen.getByTestId("shelf-home-handle");
+        const mouse = (from: Element, type: "pointerDown" | "pointerMove" | "pointerUp", y: number, at: number, pointerId = 1) => {
+          now = at;
+          fireEvent[type](type === "pointerDown" ? from : holder.get(pointerId) ?? document.body, { pointerId, pointerType: "mouse", button: 0, clientX: 195, clientY: y });
+        };
+        // Straight up and out of the strip: every move and the release land above it.
+        mouse(handle, "pointerDown", 834, 1_000);
+        mouse(handle, "pointerMove", 800, 1_030);
+        mouse(handle, "pointerMove", 780, 1_060);
+        mouse(handle, "pointerUp", 776, 1_080);
+        expect(onPhoneHome).toHaveBeenCalledTimes(1);
+        // Nothing is left holding the handle: the next drag goes Home too …
+        mouse(handle, "pointerDown", 834, 2_000, 2);
+        mouse(handle, "pointerMove", 790, 2_030, 2);
+        mouse(handle, "pointerUp", 780, 2_060, 2);
+        expect(onPhoneHome).toHaveBeenCalledTimes(2);
+        // … and a plain click on a button is still that button's.
+        const recents = screen.getByTestId("shelf-recents-button");
+        mouse(recents, "pointerDown", 834, 3_000, 3);
+        mouse(recents, "pointerUp", 834, 3_080, 3);
+        fireEvent.click(recents);
+        expect(onPhoneRecents).toHaveBeenCalledTimes(1);
+        expect(onPhoneHome).toHaveBeenCalledTimes(2);
+      } finally {
+        for (const name of ["setPointerCapture", "hasPointerCapture", "releasePointerCapture"]) delete (Element.prototype as unknown as Record<string, unknown>)[name];
+      }
+    });
   });
 
   it("fills the phone bar more opaquely than the desktop shelf, so the icons scrolling under it do not read through", () => {

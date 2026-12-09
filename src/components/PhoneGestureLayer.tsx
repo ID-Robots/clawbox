@@ -242,6 +242,11 @@ export function PhoneNavHandle({ compact = false, recentsOpen = false, onHome, o
     swallowClick.current = false;
     pointerRef.current = e.pointerId;
     swipeRef.current = new HandleSwipe(sampleOf(e));
+    // Held from the press — a mouse is not, on its own — so a drag that leaves
+    // the strip on its first move is still followed to its release. Held by
+    // the button pressed, whose click a tap still is.
+    const pressed = e.target instanceof Element ? e.target.closest("button") : null;
+    (pressed ?? e.currentTarget).setPointerCapture?.(e.pointerId);
   };
   const onPointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
     const swipe = swipeRef.current;
