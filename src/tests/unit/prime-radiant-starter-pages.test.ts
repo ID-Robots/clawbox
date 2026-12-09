@@ -294,6 +294,52 @@ describe("starter pages: when they are written", () => {
     expect(await commitCount(vault)).toBe(1);
   });
 
+  it("takes out the temp file an interrupted seed's write left, and then seeds; an owner's own stays", async () => {
+    const vault = newVault();
+    await ensureVault(vault);
+    crash.on = true;
+    await expect(seedStarterPagesOnce(vault, () => NOW)).rejects.toThrow("process died");
+    crash.on = false;
+    // Stopped before its rename: the page is not there yet, only its half-written temp file.
+    fs.rmSync(path.join(vault, "entities", "prime-radiant.md"));
+    const tmp = path.join(vault, "entities", "prime-radiant.md.tmp-4242-1765000000000");
+    fs.writeFileSync(tmp, "---\ntype: ent");
+    // Not the seed's: a temp-like name of a path the seed never wrote, one the owner staged, and near misses
+    // beside a listed path (not the exact temp name, not a plain file).
+    const other = path.join(vault, "entities", "own.md.tmp-4242-1765000000000");
+    fs.writeFileSync(other, "owner notes\n");
+    const staged = path.join(vault, "entities", "hermes-agent.md.tmp-7-8");
+    fs.writeFileSync(staged, "staged by the owner\n");
+    await git(vault, ["add", "entities/hermes-agent.md.tmp-7-8"]);
+    const nearName = path.join(vault, "entities", "clawbox.md.tmp-old");
+    fs.writeFileSync(nearName, "owner\n");
+    const nearLink = path.join(vault, "entities", "openclaw.md.tmp-1-2");
+    fs.symlinkSync(path.join(base, "elsewhere.md"), nearLink);
+    // A listed folder that is a symlink out of the vault is never gone into: what is there stays.
+    const outside = path.join(path.dirname(vault), "outside-concepts");
+    fs.renameSync(path.join(vault, "concepts"), outside);
+    fs.symlinkSync(outside, path.join(vault, "concepts"));
+    fs.writeFileSync(path.join(outside, "getting-help.md.tmp-4242-1765000000000"), "elsewhere\n");
+    const outsideBefore = fs.readdirSync(outside).sort();
+
+    expect(await seedStarterPagesOnce(vault, () => NOW)).toEqual({ seeded: [], commit: null });
+    expect(fs.existsSync(tmp)).toBe(false);
+    expect(fs.readFileSync(other, "utf8")).toBe("owner notes\n");
+    expect(fs.readFileSync(staged, "utf8")).toBe("staged by the owner\n");
+    expect(fs.readFileSync(nearName, "utf8")).toBe("owner\n");
+    expect(fs.lstatSync(nearLink).isSymbolicLink()).toBe(true);
+    expect(fs.readdirSync(outside).sort()).toEqual(outsideBefore);
+    expect(starterPagesDone(vault)).toBe(false);
+
+    // The owner's own gone, the next look seeds once.
+    for (const f of [other, nearName, nearLink, path.join(vault, "concepts")]) fs.rmSync(f);
+    await git(vault, ["rm", "--quiet", "--cached", "entities/hermes-agent.md.tmp-7-8"]);
+    fs.rmSync(staged);
+    expect((await seedStarterPagesOnce(vault, () => NOW)).seeded).toEqual(STARTER_PAGE_PATHS);
+    expect((await git(vault, ["status", "--porcelain", "--untracked-files=all"])).stdout.trim()).toBe("");
+    expect(fs.readdirSync(outside).sort()).toEqual(outsideBefore);
+  });
+
   it("a deleted starter page is never added again", async () => {
     const vault = newVault();
     await ensureVault(vault);
