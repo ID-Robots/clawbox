@@ -292,6 +292,6 @@ export async function seedStarterPagesOnce(vault: string = vaultDir(), now: () =
 
 /** Whether any knowledge page was ever committed on the vault's current branch. */
 async function pageEverCommitted(vault: string): Promise<boolean> {
-  const added = await git(vault, ["log", "-z", "--diff-filter=A", "--name-only", "--format=", "HEAD"]);
+  const added = await git(vault, ["log", "-z", "--no-renames", "--diff-filter=A", "--name-only", "--format=", "HEAD"]);
   return added.stdout.split(/[\0\n]/).some((rel) => rel !== "" && isKnowledgePage(rel.trim()));
 }

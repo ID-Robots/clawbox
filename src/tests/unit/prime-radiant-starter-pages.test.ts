@@ -11,7 +11,7 @@ import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 const shard = vi.hoisted(() => ({ scheduleReindexAfterCommit: vi.fn() }));
 vi.mock("@/lib/prime-radiant/shard-index", () => shard);
 
-import { commitCount, headCommit } from "@/lib/prime-radiant/git";
+import { commitCount, git, headCommit } from "@/lib/prime-radiant/git";
 import { lintVault } from "@/lib/prime-radiant/lint";
 import { validateFrontmatter } from "@/lib/prime-radiant/schema";
 import {
@@ -125,6 +125,21 @@ describe("starter pages: when they are written", () => {
     const before = await commitCount(vault);
     expect(await seedStarterPagesOnce(vault, () => NOW)).toEqual({ seeded: [], commit: null });
     expect(await commitCount(vault)).toBe(before);
+    expect(starterPagesDone(vault)).toBe(true);
+  });
+
+  it("a page that came in through a rename counts as one the vault had", async () => {
+    const vault = newVault();
+    await ensureVault(vault);
+    fs.writeFileSync(path.join(vault, "notes.txt"), "An owner's page.\n");
+    await git(vault, ["add", "notes.txt"]);
+    await git(vault, ["commit", "--quiet", "-m", "notes"]);
+    fs.mkdirSync(path.join(vault, "concepts"));
+    await git(vault, ["mv", "notes.txt", "concepts/own.md"]);
+    await git(vault, ["commit", "--quiet", "-m", "rename"]);
+    await git(vault, ["rm", "--quiet", "concepts/own.md"]);
+    await git(vault, ["commit", "--quiet", "-m", "delete"]);
+    expect(await seedStarterPagesOnce(vault, () => NOW)).toEqual({ seeded: [], commit: null });
     expect(starterPagesDone(vault)).toBe(true);
   });
 
