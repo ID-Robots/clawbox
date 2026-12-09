@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 
 import { runRepair } from "@/lib/gateway-repair";
-import { hasPersonSession } from "@/lib/owner-session";
+import { hasOwnerSession } from "@/lib/owner-session";
 import { isSameOriginRequest } from "@/lib/same-origin";
 import { getSecurityScanStatus, setAutoFix, startSecurityScan } from "@/lib/security-scan";
 
@@ -23,12 +23,12 @@ export async function GET() {
   }
 }
 
-/** The owner's own browser on this box's pages: the agent's bearer and other sites are refused. */
+/** The owner's own browser on this box's pages: other signed-in users, the agent's bearer and other sites are refused. */
 async function refused(request: Request): Promise<NextResponse | null> {
-  if (await hasPersonSession(request) && isSameOriginRequest(request)) return null;
+  if (await hasOwnerSession(request) && isSameOriginRequest(request)) return null;
   return NextResponse.json(
     {
-      error: "The security scan needs a signed-in browser session on this ClawBox's own pages.",
+      error: "The security scan needs the owner's signed-in browser session on this ClawBox's own pages.",
       code: "owner_only",
       kind: "owner_only",
     },

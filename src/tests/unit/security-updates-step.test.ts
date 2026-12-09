@@ -66,8 +66,8 @@ beforeEach(() => {
     `case " $* " in`,
     `  *" update "*) exit 0 ;;`,
     // The simulation: every package asked for, plus whatever the test planted.
-    `  *" -s "*) for p in "$@"; do case "$p" in -*|install|Debug::*) ;; *) echo "Inst $p [1] (2 Ubuntu:22.04/jammy-security [arm64])" ;; esac; done; [ -f "${dir}/extra" ] && cat "${dir}/extra"; exit 0 ;;`,
-    `  *" install "*) [ -x "${dir}/policy-rc.d" ] && grep -q "exit 101" "${dir}/policy-rc.d" && echo held > "${dir}/policy-seen"; for p in "$@"; do [ -f "${dir}/versions/$p" ] && echo "3.0.2-0ubuntu1.19" > "${dir}/versions/$p"; done; exit 0 ;;`,
+    `  *" -s "*) for p in "$@"; do case "$p" in -*|install|Debug::*) ;; *) echo "Inst \${p%%=*} [1] (2 Ubuntu:22.04/jammy-security [arm64])" ;; esac; done; [ -f "${dir}/extra" ] && cat "${dir}/extra"; exit 0 ;;`,
+    `  *" install "*) [ -x "${dir}/policy-rc.d" ] && grep -q "exit 101" "${dir}/policy-rc.d" && echo held > "${dir}/policy-seen"; for p in "$@"; do p="\${p%%=*}"; [ -f "${dir}/versions/$p" ] && echo "3.0.2-0ubuntu1.19" > "${dir}/versions/$p"; done; exit 0 ;;`,
     `esac`,
   ].join("\n"));
 });
@@ -94,7 +94,8 @@ describe("step_security_updates", () => {
     expect(r.status, r.out).toBe(0);
     const installs = calls().split("\n").filter((l) => l.startsWith("apt-get ") && / install /.test(l) && !/ -s /.test(l));
     expect(installs).toHaveLength(1);
-    expect(installs[0]).toMatch(/ openssl libssl3$/);
+    // The exact versions the simulation planned, and nothing removed.
+    expect(installs[0]).toMatch(/ --no-remove openssl=3\.0\.2-0ubuntu1\.19 libssl3=3\.0\.2-0ubuntu1\.19$/);
     for (const never of ["curl", "nvidia-l4t-core", "linux-image", "grub-efi-arm64", "libheld"]) expect(installs[0]).not.toContain(never);
     // Non-interactive, keeping existing config files, never waiting on a lock.
     expect(installs[0]).toContain("-o DPkg::Lock::Timeout=0");
@@ -121,6 +122,41 @@ describe("step_security_updates", () => {
     fs.writeFileSync(path.join(dir, "policy-rc.d"), "#!/bin/sh\nexit 101\n", { mode: 0o755 });
     expect(runStep().status).toBe(0);
     expect(fs.readFileSync(path.join(dir, "policy-rc.d"), "utf-8")).toBe("#!/bin/sh\nexit 101\n");
+  });
+
+  it("removes its own policy-rc.d that a hard stop left behind, never another one", () => {
+    const policy = path.join(dir, "policy-rc.d");
+    const ours = "#!/bin/sh\n# ClawBox security_updates step: removed when the step ends\nexit 101\n";
+    fs.writeFileSync(policy, ours, { mode: 0o755 });
+    fs.writeFileSync(path.join(dir, "upgradable.txt"), "Listing... Done\n");
+    expect(runStep().status).toBe(0);
+    expect(fs.existsSync(policy)).toBe(false);
+    fs.writeFileSync(policy, `${ours}# local addition\n`, { mode: 0o755 });
+    expect(runStep().status).toBe(0);
+    expect(fs.readFileSync(policy, "utf-8")).toBe(`${ours}# local addition\n`);
+  });
+
+  it("runs no apt install when the policy-rc.d cannot be put in place", () => {
+    // A directory where the policy should go: the write fails.
+    const policyDir = path.join(dir, "ro");
+    fs.mkdirSync(policyDir, { mode: 0o555 });
+    const r = spawnSync("bash", ["-c", `set -euo pipefail\n${STEP}\nstep_security_updates\n`], {
+      encoding: "utf-8",
+      env: { PATH: `${bin}:/usr/bin:/bin`, NODE_ENV: process.env.NODE_ENV, CLAWBOX_SECURITY_FIXES_RECORD: record, CLAWBOX_POLICY_RC_D: path.join(policyDir, "policy-rc.d") },
+    });
+    expect(r.status, `${r.stdout}${r.stderr}`).toBe(0);
+    expect(calls().split("\n").some((l) => l.startsWith("apt-get ") && / install /.test(l) && !/ -s /.test(l))).toBe(false);
+    const rec = readRecord();
+    expect(rec.status).toBe("failed");
+    expect(rec.failures.join(" ")).toContain("policy");
+  });
+
+  it("runs no apt install beside a policy-rc.d already there that allows restarts", () => {
+    fs.writeFileSync(path.join(dir, "policy-rc.d"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+    expect(runStep().status).toBe(0);
+    expect(calls().split("\n").some((l) => l.startsWith("apt-get ") && / install /.test(l) && !/ -s /.test(l))).toBe(false);
+    expect(readRecord()).toMatchObject({ status: "failed", fixes: [] });
+    expect(fs.readFileSync(path.join(dir, "policy-rc.d"), "utf-8")).toBe("#!/bin/sh\nexit 0\n");
   });
 
   it("skips a busy apt or dpkg without calling apt at all", () => {

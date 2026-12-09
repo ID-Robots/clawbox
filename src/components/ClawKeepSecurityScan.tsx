@@ -12,6 +12,7 @@ import { CARD, formatBytes, timeAgo } from "./clawkeep-ui";
 const SCAN_URL = "/setup-api/clawkeep/security-scan";
 /** While a scan or a repair runs, how often the card asks how it is going. */
 const RUNNING_POLL_MS = 3_000;
+const IDLE_POLL_MS = 30_000;
 
 const RISK_STYLE = {
   ok: "border-emerald-500/30 bg-emerald-500/10 text-emerald-200",
@@ -39,9 +40,10 @@ const STEP_STATUS_KEY: Record<RepairStep["status"], string> = {
 
 /**
  * ClawKeep → Security scan (TASK-3301): the last result, "Scan now", "Enable
- * auto fixes" and, on OpenClaw, "Repair now". Asks only on mount, after a
- * press, and every 3 s while something runs; the desktop's corner spinner
- * reads the ClawKeep status poll instead.
+ * auto fixes" and, on OpenClaw, "Repair now". Asks on mount, after a press,
+ * every 3 s while something runs and every 30 s otherwise (a scan the timer or
+ * another tab started, a first look that failed); the desktop's corner
+ * spinner reads the ClawKeep status poll instead.
  */
 export default function ClawKeepSecurityScan() {
   const { t, locale } = useT();
@@ -63,10 +65,10 @@ export default function ClawKeepSecurityScan() {
       setStatus(next);
       busy.current = next.running || next.repairRunning;
     } catch {
-      // Leave what is shown. While something ran, keep asking: a web server
-      // restarting under the card must not leave it on "Scanning…" for good.
+      // Leave what is shown and ask again: a web server restarting under the
+      // card must not leave it on "Scanning…", or a first look on nothing, for good.
     }
-    if (alive.current && busy.current) timer.current = window.setTimeout(() => { void load(); }, RUNNING_POLL_MS);
+    if (alive.current) timer.current = window.setTimeout(() => { void load(); }, busy.current ? RUNNING_POLL_MS : IDLE_POLL_MS);
   }, []);
 
   useEffect(() => {
@@ -275,7 +277,9 @@ function RepairSection({
             {timeAgo(report.atMs, t)}
           </p>
           {report.steps.length === 0 ? (
-            <p className="text-[var(--text-muted)]">{t("clawkeep.securityScan.repairNotNeeded")}</p>
+            <p className="text-[var(--text-muted)]">
+              {t(report.note === "restart_in_flight" ? "clawkeep.securityScan.repairDeferred" : "clawkeep.securityScan.repairNotNeeded")}
+            </p>
           ) : (
             <ol className="list-decimal pl-5 space-y-0.5">
               {report.steps.map((s) => (

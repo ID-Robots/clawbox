@@ -5150,6 +5150,9 @@ step_set_timezone() {
 # readable by all, which the web server reads back.
 SECURITY_FIXES_RECORD="${CLAWBOX_SECURITY_FIXES_RECORD:-/run/clawbox/security-fixes.json}"
 SECURITY_FIX_POLICY_RC_D="${CLAWBOX_POLICY_RC_D:-/usr/sbin/policy-rc.d}"
+# The policy this step writes, byte for byte: a later run removes exactly this
+# one when a hard stop (power loss) left it behind, and never anyone else's.
+SECURITY_FIX_POLICY_BODY=$'#!/bin/sh\n# ClawBox security_updates step: removed when the step ends\nexit 101'
 SECURITY_FIX_EXCLUDE_RE='(nvidia|l4t|jetson|cuda|cudnn|tensorrt|nvinfer|^linux-|kernel|firmware|grub|u-boot|uboot|shim|efibootmgr|flash-kernel|initramfs|bootloader|^dkms$)'
 
 # security_fix_record STATUS FIXES SKIPPED FAILURES — the three lists as JSON
@@ -5174,11 +5177,17 @@ security_fix_json_list() {
 step_security_updates() {
   local -a candidates=() skipped=() fixes=() failures=()
   local -A was=()
-  local line name suites newv oldv held sim extra pkg now status
+  local -a pins=()
+  local line name suites newv oldv held sim extra pkg now status rc=0
   if fuser /var/lib/dpkg/lock-frontend /var/lib/dpkg/lock /var/lib/apt/lists/lock /var/cache/apt/archives/lock >/dev/null 2>&1; then
     echo "  apt or dpkg is busy; no security updates installed this time"
     security_fix_record busy "[]" "[]" "[]"
     return 0
+  fi
+  if [ -f "$SECURITY_FIX_POLICY_RC_D" ] && [ ! -L "$SECURITY_FIX_POLICY_RC_D" ] \
+    && [ "$(cat -- "$SECURITY_FIX_POLICY_RC_D" 2>/dev/null)" = "$SECURITY_FIX_POLICY_BODY" ]; then
+    echo "  Removing a policy-rc.d an interrupted earlier run left behind"
+    rm -f "$SECURITY_FIX_POLICY_RC_D"
   fi
   if ! DEBIAN_FRONTEND=noninteractive apt-get -qq -o DPkg::Lock::Timeout=0 update >/dev/null 2>&1; then
     failures+=('"the package lists could not be refreshed; the ones on the box were used"')
@@ -5198,13 +5207,14 @@ step_security_updates() {
     fi
     [[ "$newv$oldv" =~ ^[A-Za-z0-9.+~:-]+$ ]] || continue
     candidates+=("$name")
+    pins+=("$name=$newv")
   done < <(LANG=C apt list --upgradable 2>/dev/null || true)
   if [ "${#candidates[@]}" -eq 0 ]; then
     echo "  No security updates to install"
     security_fix_record nothing "[]" "$(security_fix_json_list "${skipped[@]}")" "$(security_fix_json_list "${failures[@]}")"
     return 0
   fi
-  if ! sim="$(LANG=C apt-get -s -o Debug::NoLocking=1 install --only-upgrade --no-install-recommends "${candidates[@]}" 2>/dev/null)"; then
+  if ! sim="$(LANG=C apt-get -s -o Debug::NoLocking=1 install --only-upgrade --no-install-recommends "${pins[@]}" 2>/dev/null)"; then
     failures+=('"apt could not plan the security updates; nothing was installed"')
     security_fix_record failed "[]" "$(security_fix_json_list "${skipped[@]}")" "$(security_fix_json_list "${failures[@]}")"
     return 0
@@ -5224,18 +5234,27 @@ step_security_updates() {
   # network or SSH under the owner. policy-rc.d answering 101 ("not now") is
   # what invoke-rc.d and deb-systemd-invoke honour; one this step put there is
   # taken away when the subshell ends, stopped or not, and one that was already
-  # there is left alone.
-  if ! (
+  # there is left alone, but must answer 101 itself. apt does not run without
+  # a policy that holds restarts back (exit 97). The exact
+  # versions simulated, and no removal, so a package list refreshed in between
+  # cannot make apt do more than the plan.
+  (
     if [ ! -e "$SECURITY_FIX_POLICY_RC_D" ]; then
       trap 'rm -f "$SECURITY_FIX_POLICY_RC_D"' EXIT
       trap 'exit 143' TERM INT HUP
-      printf '#!/bin/sh\nexit 101\n' > "$SECURITY_FIX_POLICY_RC_D"
-      chmod 0755 "$SECURITY_FIX_POLICY_RC_D"
+      { printf '%s\n' "$SECURITY_FIX_POLICY_BODY" > "$SECURITY_FIX_POLICY_RC_D" \
+        && chmod 0755 "$SECURITY_FIX_POLICY_RC_D"; } || exit 97
+    else
+      "$SECURITY_FIX_POLICY_RC_D" clawbox-security-updates restart </dev/null >/dev/null 2>&1
+      [ "$?" -eq 101 ] || exit 97
     fi
     DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l NEEDRESTART_SUSPEND=1 \
       apt-get -y -q -o DPkg::Lock::Timeout=0 -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold \
-      install --only-upgrade --no-install-recommends "${candidates[@]}"
-  ); then
+      install --only-upgrade --no-install-recommends --no-remove "${pins[@]}"
+  ) || rc=$?
+  if [ "$rc" -eq 97 ]; then
+    failures+=('"no policy-rc.d held service restarts back (one could not be written, or the one already there allows them); nothing was installed"')
+  elif [ "$rc" -ne 0 ]; then
     failures+=('"apt-get did not install every security update"')
   fi
   for pkg in "${candidates[@]}"; do

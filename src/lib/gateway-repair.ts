@@ -212,6 +212,11 @@ async function repairSteps(trigger: RepairReport["trigger"], deps: RepairDeps, r
   } catch (err) {
     report.steps.push({ id: "doctor", status: "skipped", detail: `openclaw.json could not be copied, so doctor was not run: ${shortReason(err)}` });
   }
+  // A settings save may have started a restart while the copy was made.
+  if (report.steps.length === 0 && deps.restartInFlight()) {
+    report.note = "restart_in_flight";
+    return report;
+  }
   if (report.steps.length === 0) {
     try {
       const outcome = await deps.doctor();
@@ -258,11 +263,17 @@ async function repairSteps(trigger: RepairReport["trigger"], deps: RepairDeps, r
 
 // ── single-flight, and the record ───────────────────────────────────────────
 
+type Checkpoint = (report: RepairReport) => Promise<void>;
+
 interface RepairState {
   running: Promise<RepairReport | null> | null;
+  /** The scans waiting on the running repair: written before it restarts ClawBox. */
+  checkpoints: Checkpoint[];
+  /** The running repair's pre-restart report, once written: ClawBox may end at any moment. */
+  restarting: RepairReport | null;
 }
 
-const state = processStore<RepairState>("gateway-repair", () => ({ running: null }));
+const state = processStore<RepairState>("gateway-repair", () => ({ running: null, checkpoints: [], restarting: null }));
 
 function recordPath(): string {
   return path.join(DATA_DIR, "gateway-repair.json");
@@ -299,14 +310,37 @@ export function runRepair(
   deps: RepairDeps = DEFAULT_REPAIR_DEPS,
   opts: { beforeClawboxRestart?: (report: RepairReport) => Promise<void> } = {},
 ): { started: boolean; done: Promise<RepairReport | null> } {
-  if (state.running) return { started: false, done: state.running };
+  const checkpoint = opts.beforeClawboxRestart;
+  if (state.running) {
+    const running = state.running;
+    if (!checkpoint) return { started: false, done: running };
+    // A scan joining the running repair keeps its checkpoint: written before
+    // that repair restarts ClawBox, or at once when the restart already began
+    // (best effort — ClawBox may end first; the next scan collects it again).
+    if (!state.restarting) {
+      state.checkpoints.push(checkpoint);
+      return { started: false, done: running };
+    }
+    const saved = checkpoint(state.restarting).catch((err) => {
+      console.error("[gateway-repair] the scan's result could not be saved before the restart:", err instanceof Error ? err.message : err);
+    });
+    return { started: false, done: saved.then(() => running) };
+  }
+  state.checkpoints = checkpoint ? [checkpoint] : [];
+  state.restarting = null;
   const run: Promise<RepairReport | null> = (async () => {
     if (!(await deps.isOpenclaw().catch(() => false))) return null;
     // Restarting ClawBox ends this process: what is known is written first —
-    // this repair's record, and (from the scan) the scan's result so far.
+    // this repair's record, and (from each scan waiting on it) the scan's
+    // result so far; each is tried whether or not another one failed.
     const record = async (r: RepairReport) => {
-      await writeRecord(r);
-      if (opts.beforeClawboxRestart) await opts.beforeClawboxRestart(r);
+      state.restarting = r;
+      const results = await Promise.allSettled([writeRecord(r), ...state.checkpoints.map((c) => c(r))]);
+      results.forEach((res, i) => {
+        if (res.status === "rejected") {
+          console.error(`[gateway-repair] ${i === 0 ? "the repair record" : "a scan's result"} could not be saved before the restart:`, res.reason instanceof Error ? res.reason.message : res.reason);
+        }
+      });
     };
     const report = await repairSteps(trigger, deps, record);
     await writeRecord(report).catch(() => undefined);
@@ -317,7 +351,11 @@ export function runRepair(
       return null;
     })
     .finally(() => {
-      if (state.running === run) state.running = null;
+      if (state.running === run) {
+        state.running = null;
+        state.checkpoints = [];
+        state.restarting = null;
+      }
     });
   state.running = run;
   return { started: true, done: run };
@@ -353,7 +391,11 @@ async function openclawLogTail(now = new Date()): Promise<string> {
   try {
     // Opened first, never through a link (O_NOFOLLOW), and judged by the open
     // file itself: nothing can change between the check and the read.
-    const handle = await fs.open(/* turbopackIgnore: true */ file, fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW);
+    // /tmp is shared: the folder must be a real one of our own, and a FIFO
+    // (O_NONBLOCK) cannot hold the open.
+    const dir = await fs.lstat(/* turbopackIgnore: true */ path.dirname(file));
+    if (!dir.isDirectory() || dir.uid !== process.getuid?.()) return "";
+    const handle = await fs.open(/* turbopackIgnore: true */ file, fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW | fsConstants.O_NONBLOCK);
     try {
       const st = await handle.stat();
       if (!st.isFile()) return "";

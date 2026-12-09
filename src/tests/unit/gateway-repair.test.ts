@@ -7,6 +7,10 @@ vi.mock("@/lib/openclaw-config", () => ({
   runOpenclawDoctorFix: vi.fn(),
 }));
 
+import fs from "node:fs";
+import path from "node:path";
+
+import { DATA_DIR } from "@/lib/config-store";
 import {
   checkGateway,
   cleanLogLine,
@@ -146,6 +150,71 @@ describe("runRepair", () => {
     expect(await second.done).toBe(await first.done);
     expect(d.doctor).toHaveBeenCalledTimes(1);
     expect(isRepairRunning()).toBe(false);
+  });
+
+  it("a scan joining a running repair still saves its result before ClawBox restarts", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => { release = r; });
+    const order: string[] = [];
+    const d = deps({
+      doctor: vi.fn(async () => { await gate; return "completed"; }),
+      clawboxHealthy: vi.fn(async () => false),
+      restartClawbox: vi.fn(async () => { order.push("restartClawbox"); }),
+    });
+    const owner = runRepair("owner", d);
+    const scan = runRepair("scan", d, { beforeClawboxRestart: async () => { order.push("scan saved"); } });
+    expect(scan.started).toBe(false);
+    release();
+    await scan.done;
+    expect(order).toEqual(["scan saved", "restartClawbox"]);
+    expect(await scan.done).toBe(await owner.done);
+  });
+
+  it("a scan joining after the restart began saves its result at once, then waits for the repair", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => { release = r; });
+    let restartAsked!: () => void;
+    const asked = new Promise<void>((r) => { restartAsked = r; });
+    const d = deps({
+      clawboxHealthy: vi.fn(async () => false),
+      restartClawbox: vi.fn(async () => { restartAsked(); await gate; }),
+    });
+    const owner = runRepair("owner", d);
+    await asked;
+    const saved: string[] = [];
+    const scan = runRepair("scan", d, { beforeClawboxRestart: async (r) => { saved.push(r.steps.map((s) => s.id).join(",")); } });
+    expect(scan.started).toBe(false);
+    await Promise.resolve();
+    expect(saved).toEqual(["doctor,restartGateway,restartClawbox"]);
+    release();
+    expect(await scan.done).toBe(await owner.done);
+  });
+
+  it("tries the scan's checkpoint even when the repair record cannot be written", async () => {
+    const recordFile = path.join(DATA_DIR, "gateway-repair.json");
+    fs.rmSync(recordFile, { recursive: true, force: true });
+    // A non-empty folder where the record goes: the rename onto it fails.
+    fs.mkdirSync(path.join(recordFile, "x"), { recursive: true });
+    try {
+      const saved: string[] = [];
+      const d = deps({ clawboxHealthy: vi.fn(async () => false) });
+      await runRepair("scan", d, { beforeClawboxRestart: async () => { saved.push("scan"); } }).done;
+      expect(saved).toEqual(["scan"]);
+      expect(d.restartClawbox).toHaveBeenCalledTimes(1);
+    } finally {
+      fs.rmSync(recordFile, { recursive: true, force: true });
+    }
+  });
+
+  it("runs no doctor when ClawBox began restarting the gateway while openclaw.json was copied", async () => {
+    let inFlight = false;
+    const d = deps({
+      restartInFlight: vi.fn(() => inFlight),
+      backupConfig: vi.fn(async () => { inFlight = true; return "openclaw.json.bak"; }),
+    });
+    const report = await runRepair("owner", d).done;
+    expect(d.doctor).not.toHaveBeenCalled();
+    expect(report).toMatchObject({ steps: [], note: "restart_in_flight" });
   });
 
   it("is not available on a box that does not run OpenClaw", async () => {

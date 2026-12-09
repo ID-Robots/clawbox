@@ -27,6 +27,7 @@ import {
   parseReview,
   parseSsListening,
   readLastScan,
+  reviewFindings,
   reviewInput,
   startSecurityScan,
   ufwEnabled,
@@ -116,6 +117,28 @@ describe("the review's answer and input", () => {
     expect(stuck).toContain("EADDRINUSE");
     expect(stuck).toContain("not run (auto fixes are off)");
   });
+
+  it("gives each review its own credential handoff and cleans up only that one", async () => {
+    const accounts = await import("@/lib/anthropic-accounts");
+    vi.mocked(accounts.writeCredentialHandoff).mockClear();
+    vi.mocked(accounts.removeCredentialHandoffs).mockClear();
+    vi.mocked(accounts.prepareAccount).mockResolvedValue({ prepared: { credential: { kind: "api_key", secret: "placeholder" } } } as never);
+    const home = await fs.mkdtemp(path.join(os.tmpdir(), "clawbox-scan-review-"));
+    await fs.mkdir(path.join(home, ".local", "bin"), { recursive: true });
+    await fs.writeFile(path.join(home, ".local", "bin", "claude-ds"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+    const facts: SecurityFacts = { updates: { checked: true, total: 0, security: 0, packages: [] }, portsChecked: true, ports: [], firewall: { ufw: { installed: false, active: false }, nftables: { installed: false, active: false }, iptables: { installed: false, active: false } } };
+    try {
+      await reviewFindings(facts, { freedBytes: 0, fileCount: 0 }, {}, { home });
+      await reviewFindings(facts, { freedBytes: 0, fileCount: 0 }, {}, { home });
+      const written = vi.mocked(accounts.writeCredentialHandoff).mock.calls.map((c) => c[0]);
+      expect(written).toHaveLength(2);
+      expect(written[0]).not.toBe(written[1]);
+      expect(vi.mocked(accounts.removeCredentialHandoffs).mock.calls.map((c) => c[0])).toEqual(written);
+    } finally {
+      vi.mocked(accounts.prepareAccount).mockResolvedValue({ prepared: null } as never);
+      await fs.rm(home, { recursive: true, force: true });
+    }
+  });
 });
 
 describe("parseFixRecord", () => {
@@ -169,6 +192,12 @@ describe("applySecurityFixes — waiting for the root step", () => {
     const d = fixDeps({ record: (n) => (n >= 3 ? applied(1_000_000 + 10_000) : applied(1)), running: () => true });
     expect((await applySecurityFixes(d)).status).toBe("applied");
     expect(d.readRecord.mock.calls.length).toBeGreaterThanOrEqual(3);
+  });
+
+  it("ignores a record the previous run wrote just before this one started", async () => {
+    const earlier = JSON.stringify({ status: "applied", fixes: [{ package: "curl", from: "1", to: "2" }], skipped: [], failures: [], atMs: 1_000_000 - 2_000 });
+    const d = fixDeps({ record: (n) => (n >= 4 ? applied(1_000_000 + 20_000) : earlier), running: () => true });
+    expect(await applySecurityFixes(d)).toMatchObject({ status: "applied", fixes: [{ package: "openssl" }] });
   });
 
   it("fails when the unit ended without a record", async () => {
@@ -271,6 +300,20 @@ describe("cleanJunk — the allow-list", () => {
     expect(await exists(trashFiles)).toBe(true);
     expect(await exists(thumbs)).toBe(true);
     expect(report).toEqual({ freedBytes: 100 + 200 + 10 + 300 + 400, fileCount: 5 });
+  });
+
+  it("keeps a trashed item's .trashinfo while the item is still in the Trash", async () => {
+    const trashFiles = path.join(home, ".local/share/Trash/files");
+    const trashInfo = path.join(home, ".local/share/Trash/info");
+    await file(path.join(trashFiles, "recent.txt"), NEW);
+    await file(path.join(trashFiles, "emptied/old.txt"), OLD);
+    await fs.utimes(path.join(trashFiles, "emptied"), OLD, OLD);
+    await file(path.join(trashFiles, "gone-this-run.txt"), OLD);
+    const keptInfo = [await file(path.join(trashInfo, "recent.txt.trashinfo"), OLD), await file(path.join(trashInfo, "emptied.trashinfo"), OLD)];
+    const goneInfo = [await file(path.join(trashInfo, "gone-this-run.txt.trashinfo"), OLD), await file(path.join(trashInfo, "gone-long-ago.trashinfo"), OLD)];
+    await cleanJunk({ home, tmpDir: tmp, nowMs: now });
+    for (const p of keptInfo) expect(await exists(p), p).toBe(true);
+    for (const p of goneInfo) expect(await exists(p), p).toBe(false);
   });
 
   it("keeps old files inside an item trashed recently", async () => {

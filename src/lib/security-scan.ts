@@ -44,6 +44,7 @@
  */
 
 import { spawn } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { constants as fsConstants, promises as fs } from "node:fs";
 import os from "node:os";
 
@@ -330,13 +331,14 @@ async function collectFirewall(): Promise<FirewallFacts> {
     binaryPresent("ufw"),
     binaryPresent("nft"),
     binaryPresent("iptables"),
-    fs.readFile(/* turbopackIgnore: true */ "/etc/ufw/ufw.conf", "utf8").catch(() => ""),
+    fs.readFile(/* turbopackIgnore: true */ "/etc/ufw/ufw.conf", "utf8").catch(() => null),
     runCommand("systemctl", ["is-active", "nftables.service", "netfilter-persistent.service"], { timeoutMs: 15_000 }),
   ]);
-  const states = (units?.stdout ?? "").split("\n").map((s) => s.trim());
+  // A reading that could not be taken is unknown (null), never "off".
+  const states = units && !units.timedOut ? units.stdout.split("\n").map((s) => s.trim()) : [];
   return {
-    ufw: { installed: ufwBin, active: ufwBin ? ufwEnabled(conf) : false },
-    nftables: { installed: nftBin, active: nftBin ? states[0] === "active" : false },
+    ufw: { installed: ufwBin, active: ufwBin ? (conf === null ? null : ufwEnabled(conf)) : false },
+    nftables: { installed: nftBin, active: nftBin ? (states[0] ? states[0] === "active" : null) : false },
     // The rules themselves need root to read; a service that loads them is the
     // one thing the box account can see.
     iptables: { installed: iptBin, active: iptBin ? (states[1] === "active" ? true : null) : false },
@@ -378,13 +380,15 @@ interface CleanupRoot {
   itemAge?: boolean;
   /** /tmp: skip open files, locks, pid files. */
   tmp?: boolean;
+  /** The Trash's info: a `.trashinfo` stays while its item is still in this folder. */
+  payloadDir?: string;
 }
 
 /** THE allow-list. Nothing outside these folders is ever looked at. */
 export function cleanupRoots(home: string, tmpDir: string = "/tmp"): CleanupRoot[] {
   return [
     { dir: path.join(home, ".local", "share", "Trash", "files"), base: home, depth: Infinity, itemAge: true },
-    { dir: path.join(home, ".local", "share", "Trash", "info"), base: home, depth: 1 },
+    { dir: path.join(home, ".local", "share", "Trash", "info"), base: home, depth: 1, payloadDir: path.join(home, ".local", "share", "Trash", "files") },
     { dir: path.join(home, ".cache", "thumbnails"), base: home, depth: Infinity },
     { dir: tmpDir, base: tmpDir, depth: 1, tmp: true },
   ];
@@ -436,7 +440,9 @@ export interface CleanupOptions {
  * last seven days (the newer of mtime and ctime, so a file trashed yesterday
  * counts from yesterday), no part of its path below the root names a
  * protected word, and — in the Trash's files — the trashed item it belongs to
- * is that old as well. In /tmp only the folder's own files are considered,
+ * is that old as well; a trashed item's `.trashinfo` goes only once the item
+ * itself is gone (the files are cleaned first, so one emptied this run counts
+ * as gone; an emptied folder that stays keeps it). In /tmp only the folder's own files are considered,
  * and one that a process holds open, a lock, a pid file or a socket is kept;
  * when /proc cannot be read /tmp is skipped altogether.
  *
@@ -510,6 +516,10 @@ export async function cleanJunk(opts: CleanupOptions = {}): Promise<CleanupRepor
         // process holding one of this account's /tmp files is not seen (the
         // inode lives on for it, only the name goes).
         if (root.tmp && (TMP_KEEP_RE.test(name) || open?.has(full))) continue;
+        if (root.payloadDir && name.endsWith(".trashinfo")) {
+          const item = path.join(root.payloadDir, name.slice(0, -".trashinfo".length));
+          if (await fs.lstat(/* turbopackIgnore: true */ item).then(() => true, () => false)) continue;
+        }
         try {
           await fs.unlink(/* turbopackIgnore: true */ full);
           report.freedBytes += st.size;
@@ -616,6 +626,8 @@ const DEFAULT_FIX_DEPS: FixWaitDeps = {
 export async function applySecurityFixes(deps: FixWaitDeps = DEFAULT_FIX_DEPS): Promise<AutoFixReport> {
   const startedAtMs = deps.now();
   const failed = (why: string): AutoFixReport => ({ status: "failed", fixes: [], skipped: [], failures: [why] });
+  // The record on disk before this run: never this run's answer, however recent.
+  const before = await deps.readRecord().catch(() => null);
   try {
     await deps.start();
   } catch (err) {
@@ -626,7 +638,8 @@ export async function applySecurityFixes(deps: FixWaitDeps = DEFAULT_FIX_DEPS): 
   }
   const record = async () => {
     try {
-      return parseFixRecord(await deps.readRecord(), startedAtMs - 5_000);
+      const raw = await deps.readRecord();
+      return raw === before ? null : parseFixRecord(raw, startedAtMs - 5_000);
     } catch {
       return null;
     }
@@ -742,12 +755,12 @@ export function reviewInput(facts: SecurityFacts, cleanup: CleanupReport, extras
 }
 
 /** Which account answers the review. See the header. */
-async function reviewProvider(): Promise<{ provider: CodingProvider; credentialFile?: string }> {
+async function reviewProvider(handoffId: string): Promise<{ provider: CodingProvider; credentialFile?: string }> {
   if (await cloudAiLockOn()) return { provider: "local" };
   try {
     const { prepared } = await prepareAccount({ fallback: false });
     if (prepared) {
-      return { provider: "anthropic", credentialFile: writeCredentialHandoff(HANDOFF_ID, prepared.credential) };
+      return { provider: "anthropic", credentialFile: writeCredentialHandoff(handoffId, prepared.credential) };
     }
   } catch {
     // An unreadable pool is no Anthropic account: ClawBox AI answers.
@@ -772,7 +785,9 @@ export async function reviewFindings(
   }
   const deadline = Date.now() + (opts.timeoutMs ?? REVIEW_TIMEOUT_MS);
   let choice: { provider: CodingProvider; credentialFile?: string };
-  const choosing = reviewProvider();
+  // This review's own: a late cleanup of an earlier one never takes its credential.
+  const handoffId = `${HANDOFF_ID}-${randomBytes(6).toString("hex")}`;
+  const choosing = reviewProvider(handoffId);
   try {
     choice = await Promise.race([
       choosing,
@@ -781,7 +796,7 @@ export async function reviewFindings(
   } catch {
     // A pick that lands after the deadline may still have left a credential
     // for the wrapper: nobody will read it, so it goes as soon as it exists.
-    void choosing.then((late) => { if (late.credentialFile) removeCredentialHandoffs(HANDOFF_ID); }, () => undefined);
+    void choosing.then((late) => { if (late.credentialFile) removeCredentialHandoffs(handoffId); }, () => undefined);
     return { review: null, reason: "timeout" };
   }
   const user = process.env.USER || process.env.LOGNAME || path.basename(home);
@@ -828,7 +843,7 @@ export async function reviewFindings(
     const review = parseReview(text);
     return review ? { review } : { review: null, reason: "invalid_answer" };
   } finally {
-    if (choice.credentialFile) removeCredentialHandoffs(HANDOFF_ID);
+    if (choice.credentialFile) removeCredentialHandoffs(handoffId);
   }
 }
 

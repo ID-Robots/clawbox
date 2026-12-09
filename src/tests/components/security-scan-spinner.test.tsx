@@ -1,10 +1,11 @@
-import { renderHook, waitFor } from "@testing-library/react";
+import { act, renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { render, screen } from "@/tests/helpers/test-utils";
 import ChromeShelf from "@/components/ChromeShelf";
-import { useClawkeepShieldStatus } from "@/hooks/useClawkeepShieldStatus";
+import ClawKeepSecurityScan from "@/components/ClawKeepSecurityScan";
+import { refreshClawkeepStatus, useClawkeepShieldStatus } from "@/hooks/useClawkeepShieldStatus";
 import { clawkeepTranslations } from "@/lib/clawkeep-translations";
 
 /**
@@ -74,12 +75,45 @@ describe("useClawkeepShieldStatus — scanRunning", () => {
     await waitFor(() => expect(result.current.scanRunning).toBe(true));
     // Only the one status request: the spinner costs the box nothing extra.
     expect(fetchMock.mock.calls.every(([url]) => url === "/setup-api/clawkeep")).toBe(true);
-    unmount();
 
+    // The same mounted hook drops it on the next poll.
     running = false;
-    const again = renderHook(() => useClawkeepShieldStatus());
-    await waitFor(() => expect(fetchMock.mock.calls.length).toBeGreaterThan(1));
-    await waitFor(() => expect(again.result.current.scanRunning).toBe(false));
-    again.unmount();
+    const before = fetchMock.mock.calls.length;
+    await act(async () => { await refreshClawkeepStatus(); });
+    expect(fetchMock.mock.calls.length).toBeGreaterThan(before);
+    await waitFor(() => expect(result.current.scanRunning).toBe(false));
+    unmount();
+  });
+});
+
+describe("the ClawKeep Security scan card", () => {
+  const idle = { running: false, startedAtMs: null, autoFix: false, repairRunning: false, repairAvailable: true, last: null, lastRepair: null };
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  it("recovers from a failed first look, and sees a scan started elsewhere, on its idle poll", async () => {
+    vi.useFakeTimers();
+    let answer: Response | null = null;
+    vi.stubGlobal("fetch", vi.fn(async () => answer ?? new Response("down", { status: 502 })));
+    render(<ClawKeepSecurityScan />);
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(screen.getByTestId("clawkeep-security-scan-now")).toBeDisabled();
+    answer = new Response(JSON.stringify(idle), { status: 200 });
+    await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
+    expect(screen.getByTestId("clawkeep-security-scan-now")).toBeEnabled();
+    answer = new Response(JSON.stringify({ ...idle, running: true, startedAtMs: 1 }), { status: 200 });
+    await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
+    expect(screen.getByTestId("clawkeep-security-scan-now")).toHaveTextContent(clawkeepTranslations.en["clawkeep.securityScan.scanning"]);
+  });
+
+  it("says a repair waited for a restart already under way, not that OpenClaw was fine", async () => {
+    const lastRepair = { atMs: Date.now(), trigger: "owner", healthyBefore: false, healthyAfter: false, steps: [], note: "restart_in_flight" };
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ ...idle, lastRepair }), { status: 200 })));
+    render(<ClawKeepSecurityScan />);
+    expect(await screen.findByText(clawkeepTranslations.en["clawkeep.securityScan.repairDeferred"])).toBeInTheDocument();
+    expect(screen.queryByText(clawkeepTranslations.en["clawkeep.securityScan.repairNotNeeded"])).not.toBeInTheDocument();
   });
 });

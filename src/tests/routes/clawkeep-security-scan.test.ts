@@ -9,6 +9,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const h = vi.hoisted(() => ({
   ownerSession: true,
+  personSession: true,
   sameOrigin: true,
   internal: false,
   running: false,
@@ -16,7 +17,10 @@ const h = vi.hoisted(() => ({
   repairs: 0,
 }));
 
-vi.mock("@/lib/owner-session", () => ({ hasPersonSession: vi.fn(async () => h.ownerSession) }));
+vi.mock("@/lib/owner-session", () => ({
+  hasOwnerSession: vi.fn(async () => h.ownerSession),
+  hasPersonSession: vi.fn(async () => h.personSession),
+}));
 vi.mock("@/lib/same-origin", () => ({ isSameOriginRequest: vi.fn(() => h.sameOrigin) }));
 vi.mock("@/lib/internal-token", () => ({ isInternalRequest: vi.fn(() => h.internal) }));
 vi.mock("@/lib/gateway-repair", () => ({
@@ -49,6 +53,7 @@ function req(method: string, body?: unknown): Request {
 
 beforeEach(() => {
   h.ownerSession = true;
+  h.personSession = true;
   h.sameOrigin = true;
   h.internal = false;
   h.running = false;
@@ -80,6 +85,7 @@ describe("/setup-api/clawkeep/security-scan", () => {
 
   it("refuses the agent's bearer and other sites, before anything runs", async () => {
     h.ownerSession = false;
+    h.personSession = false;
     const res = await POST(req("POST", { action: "scan" }));
     expect(res.status).toBe(403);
     expect(await res.json()).toMatchObject({ code: "owner_only" });
@@ -87,6 +93,17 @@ describe("/setup-api/clawkeep/security-scan", () => {
     h.sameOrigin = false;
     expect((await PUT(req("PUT", { autoFix: true }))).status).toBe(403);
     expect(h.running).toBe(false);
+    expect(h.autoFix).toEqual([]);
+  });
+
+  it("refuses another signed-in user: no scan, no repair, no auto-fix switch", async () => {
+    h.ownerSession = false;
+    h.personSession = true;
+    expect((await POST(req("POST", { action: "scan" }))).status).toBe(403);
+    expect((await POST(req("POST", { action: "repair" }))).status).toBe(403);
+    expect((await PUT(req("PUT", { autoFix: true }))).status).toBe(403);
+    expect(h.running).toBe(false);
+    expect(h.repairs).toBe(0);
     expect(h.autoFix).toEqual([]);
   });
 
