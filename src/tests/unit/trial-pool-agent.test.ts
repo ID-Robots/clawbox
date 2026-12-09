@@ -132,8 +132,8 @@ describe("parseClaim", () => {
   });
 
   it("keeps ClawKeep's own token, and refuses a malformed one as it does ClawBox AI's (TASK-3381)", () => {
-    expect(parseClaim(validClaim({ clawkeepToken: CLAWKEEP_TOKEN }), NOW)?.clawkeepToken).toBe(CLAWKEEP_TOKEN);
-    expect(parseClaim(validClaim({ clawaiToken: undefined, clawkeepToken: CLAWKEEP_TOKEN }), NOW)?.clawkeepToken).toBe(CLAWKEEP_TOKEN);
+    expect(parseClaim(validClaim({ clawkeepToken: CLAWKEEP_TOKEN }), NOW)).toMatchObject({ clawkeepToken: CLAWKEEP_TOKEN });
+    expect(parseClaim(validClaim({ clawaiToken: undefined, clawkeepToken: CLAWKEEP_TOKEN }), NOW)).toMatchObject({ clawkeepToken: CLAWKEEP_TOKEN });
     for (const none of [undefined, null, ""]) {
       expect(parseClaim(validClaim({ clawkeepToken: none }), NOW)).not.toHaveProperty("clawkeepToken");
     }
