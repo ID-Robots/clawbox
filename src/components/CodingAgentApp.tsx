@@ -920,6 +920,20 @@ export default function CodingAgentApp({ meta }: { meta?: Record<string, string>
     const id = setTimeout(() => { void load(); }, POLL_MS);
     return () => clearTimeout(id);
   }, [anyRunning, anyStarting, load]);
+  // A trial ClawBox whose ClawBox AI is still coming with its claim
+  // (TASK-3379): the token lands within a minute and nothing else re-reads
+  // an idle window, so the "setting up" line would stay for as long as the
+  // window is open. Read on the live poll's beat until the flag is gone; a
+  // hidden page waits for its visible edge. No flag (every physical box), no timer.
+  const clawaiPending = status?.readiness?.clawaiPending === true;
+  useEffect(() => {
+    if (!clawaiPending) return;
+    const id = setInterval(() => {
+      if (document.visibilityState === "hidden") return;
+      void load({ tick: true });
+    }, POLL_MS);
+    return () => clearInterval(id);
+  }, [clawaiPending, load]);
   // The clock the progress estimate reads. Held in state, ticking once a
   // second while a run is live (as the activity pill does), so the bar
   // moves between polls and render stays pure — a Date.now() in render

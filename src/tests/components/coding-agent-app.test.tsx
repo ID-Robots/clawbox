@@ -667,6 +667,62 @@ describe("CodingAgentApp", () => {
       expect(screen.getByTestId("coding-agent-readiness-settings")).toBeInTheDocument();
       expect(screen.queryByTestId("coding-agent-readiness-pending")).toBeNull();
     });
+
+    const statusReads = () => vi.mocked(globalThis.fetch).mock.calls
+      .filter(([input]) => input.toString().startsWith("/setup-api/coding-agent/status")).length;
+    const advance = async (ms: number) => { await act(async () => { await vi.advanceTimersByTimeAsync(ms); }); };
+
+    it("re-reads the status while it is setting up, and the line goes by itself once the token lands", async () => {
+      // An open window had nothing that re-read the box, so a visitor who
+      // opened the app before the claim's token landed kept the spinner for
+      // as long as the window stayed open. No event, no visibility change here.
+      vi.useFakeTimers();
+      try {
+        const box = {
+          enabled: true,
+          readiness: { ...SIGNED_OUT, clawaiPending: true, problems: ["ClawBox AI is still being set up on this trial ClawBox. Try again in a minute."] } as typeof NOT_READY,
+        };
+        stubFetch(box);
+        render(<CodingAgentApp />);
+        await advance(50);
+        expect(screen.getByTestId("coding-agent-readiness-pending")).toBeInTheDocument();
+        const mounted = statusReads();
+
+        await advance(5_000);
+        expect(statusReads()).toBe(mounted + 1);
+        expect(screen.getByTestId("coding-agent-readiness-pending")).toBeInTheDocument();
+
+        // The claim's token lands: the box answers ready.
+        box.readiness = READY;
+        await advance(5_000);
+        expect(screen.queryByTestId("coding-agent-readiness-pending")).toBeNull();
+        expect(screen.queryByTestId("coding-agent-readiness-line")).toBeNull();
+
+        // With the flag gone the reads stop.
+        const settled = statusReads();
+        await advance(60_000);
+        expect(statusReads()).toBe(settled);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("a physical box with no token reads nothing more on its own over the same time", async () => {
+      vi.useFakeTimers();
+      try {
+        stubFetch({ enabled: true, readiness: SIGNED_OUT as typeof NOT_READY });
+        render(<CodingAgentApp />);
+        await advance(50);
+        expect(screen.getByTestId("coding-agent-readiness-line")).toBeInTheDocument();
+        const mounted = statusReads();
+
+        await advance(70_000);
+        expect(statusReads()).toBe(mounted);
+        expect(screen.getByTestId("coding-agent-readiness-line")).toBeInTheDocument();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
   });
 
   /**
