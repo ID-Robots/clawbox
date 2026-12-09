@@ -470,7 +470,7 @@ describe("step_hermes_install — behaviour, driven against a fake HOME", () => 
     // dashboard restart is observable.
     fs.writeFileSync(
       path.join(tmp, "fake-py"),
-      "#!/bin/sh\n[ \"$1\" != config ] || printf 'hermes %s\\n' \"$*\" >> \"$SYSTEMCTL_LOG\"\necho 'Hermes 9.9.9'\n",
+      "#!/bin/sh\nif [ \"$1\" = config ]; then printf 'hermes %s\\n' \"$*\" >> \"$SYSTEMCTL_LOG\"; [ ! -e \"${SYSTEMCTL_LOG%/*}/hermes-config-fails\" ] || exit 1; fi\necho 'Hermes 9.9.9'\n",
       { mode: 0o755 },
     );
   });
@@ -1241,6 +1241,22 @@ describe("step_hermes_install — behaviour, driven against a fake HOME", () => 
     const set = r.systemctl.indexOf("hermes config set dashboard.sessions legacy");
     expect(set).toBeGreaterThanOrEqual(0);
     expect(set).toBeLessThan(r.systemctl.indexOf("try-restart clawbox-hermes-dashboard.service"));
+    // Locked and bounded like the unit's write: a hung CLI must not hold the update.
+    expect(HERMES_CODE).toMatch(
+      /flock -w 30 "\$CLAWBOX_HOME\/\.hermes\/config\.yaml\.lock" timeout -k 5 60\s+"\$CLAWBOX_HOME\/\.local\/bin\/hermes" config set dashboard\.sessions legacy/,
+    );
+  });
+
+  it("a dashboard.sessions write that fails warns and still restarts the dashboard", () => {
+    giveShim();
+    giveAgent({ venv: true, head: OTHER_COMMIT });
+    fs.writeFileSync(path.join(tmp, "hermes-config-fails"), "");
+
+    const r = run({ ...UP });
+
+    expect(r.code).toBe(0);
+    expect(r.out).toContain("could not set dashboard.sessions to legacy");
+    expect(r.systemctl).toContain("try-restart clawbox-hermes-dashboard.service");
   });
 
   it("the dashboard unit re-asserts dashboard.sessions legacy on every start, after the auth script", () => {
@@ -1253,6 +1269,8 @@ describe("step_hermes_install — behaviour, driven against a fake HOME", () => 
     expect(auth).toBeGreaterThanOrEqual(0);
     expect(legacy).toBeGreaterThan(auth);
     expect(pre[legacy]).toMatch(/^ExecStartPre=-/);
+    // Waits out a register-mcp.sh run, and stays inside TimeoutStartSec.
+    expect(pre[legacy]).toContain("flock -w 90 /home/clawbox/.hermes/config.yaml.lock /usr/bin/timeout -k 5 60 ");
   });
 
   it("a pid alone is not the bounce — a unit that forks and dies is not reported as restarted", () => {

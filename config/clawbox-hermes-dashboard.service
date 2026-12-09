@@ -31,8 +31,10 @@ ExecStartPre=-/bin/bash /home/clawbox/clawbox/scripts/setup-hermes-dashboard-aut
 # Here, on every start, because a factory reset wipes config.yaml; after the
 # auth script, which creates ~/.hermes and the writers' shared lock file.
 # Bounded, so the start chain stays inside TimeoutStartSec after the auth
-# script's own 120 s lock wait.
-ExecStartPre=-/usr/bin/flock -w 30 /home/clawbox/.hermes/config.yaml.lock /usr/bin/timeout -k 5 60 /home/clawbox/.local/bin/hermes config set dashboard.sessions legacy
+# script's own 120 s lock wait. The 90 s wait is what that budget leaves, so
+# a slow register-mcp.sh run holding the lock is waited out: a start that
+# gives up on the lock serves chats through the gateway until the next restart.
+ExecStartPre=-/usr/bin/flock -w 90 /home/clawbox/.hermes/config.yaml.lock /usr/bin/timeout -k 5 60 /home/clawbox/.local/bin/hermes config set dashboard.sessions legacy
 # Bind 127.0.0.2, NOT 127.0.0.1: Hermes only engages its cookie-session auth
 # gate on a non-loopback bind (plain loopback uses a legacy shared-token mode
 # that ignores session cookies, which a reverse proxy can't satisfy). 127.0.0.2
