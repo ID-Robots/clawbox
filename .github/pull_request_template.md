@@ -40,7 +40,7 @@ per harness this PR touches; delete the ones it does not.
 
 ## Checklist
 
-- [ ] Branch is up to date with the target branch
+- [ ] This PR targets `beta` (not `main`) and the branch is up to date with `beta`
 - [ ] Follows the conventions in [CLAUDE.md](../CLAUDE.md) and [CONTRIBUTING.md](../CONTRIBUTING.md)
 - [ ] No secrets, tokens, or credentials committed
 - [ ] Added/updated tests where it makes sense
