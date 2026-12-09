@@ -7,8 +7,11 @@
  *
  * Once looked at, a vault is marked in the state database (`pass_state`
  * `starter_pages`) whatever was found: deleted starter pages are never added
- * again, and a vault that has pages, or ever committed one (an owner emptied
- * it), is never touched.
+ * again, and a vault that ever committed a page (an owner may have emptied
+ * it since) is never touched. Only what is committed decides: a working tree
+ * with any uncommitted change is left alone, undecided, and the files of a
+ * seed interrupted before its commit are known by a note written beside the
+ * vault first, and taken out on the next look.
  *
  * Every fact comes from the public ClawBox documentation (docs.clawbox.com)
  * or OpenClaw's (docs.openclaw.ai): no prices, versions or dates.
@@ -16,7 +19,12 @@
  * SERVER ONLY.
  */
 
-import { git } from "./git";
+import fs from "fs/promises";
+import { createHash } from "crypto";
+import path from "@/lib/runtime-path";
+import { serializePage } from "./frontmatter";
+import { git, restorePaths } from "./git";
+import { withPluginFields } from "./plugin-compat";
 import { isKnowledgePage, vaultDir } from "./paths";
 import type { Claim, PageFrontmatter, PageType } from "./schema";
 import { stateDbExists, withStateDb } from "./state-db";
@@ -254,8 +262,8 @@ export interface StarterPagesResult {
 }
 
 /**
- * Write the starter pages into `vault` when it is initialised, holds no
- * knowledge page and was never looked at before; then mark it, so this never
+ * Write the starter pages into `vault` when it is initialised, never
+ * committed a knowledge page and was never looked at before; then mark it, so this never
  * happens twice. A vault that does not exist yet is left alone and not marked.
  * Throws when the commit fails (nothing is marked then, so it is tried again).
  */
@@ -268,17 +276,20 @@ export async function seedStarterPagesOnce(vault: string = vaultDir(), now: () =
   const op = await vaultOperation(
     STARTER_COMMIT_MESSAGE,
     async (tx) => {
-      // Read under the lock: a page written a moment ago counts.
-      const snapshot = await tx.snapshot();
       if (starterPagesDone(vault)) return { seeded: [] as string[], hadPages: false };
+      await cleanInterruptedSeed(vault);
       // An owner's uncommitted change (an edited index.md) is never folded into our commit, nor undone by
       // its rollback: no seed and no decision, so it is tried again on a clean tree.
       if ((await git(vault, ["status", "--porcelain", "--untracked-files=all"])).stdout.trim() !== "") return { seeded: [] as string[], hadPages: false };
-      // A vault emptied by its owner (pages in its history, none now) had pages too.
-      if (snapshot.pages.length > 0 || (await pageEverCommitted(vault))) return { seeded: [] as string[], hadPages: true };
+      // Decided from what is committed only (the tree is clean): a vault emptied by its owner had pages too.
+      if (await pageEverCommitted(vault)) return { seeded: [] as string[], hadPages: true };
+      const snapshot = await tx.snapshot();
       const pages = starterPages(at);
-      for (const p of pages) await tx.writePage(p.path, p.frontmatter, p.body);
-      await tx.write(INDEX_FILE, addToIndex(snapshot.indexBody, pages.map((p) => ({ path: p.path, title: p.frontmatter.title }))));
+      const files = pages.map((p) => ({ path: p.path, text: serializePage(withPluginFields(p.path, p.frontmatter), p.body) }));
+      files.push({ path: INDEX_FILE, text: addToIndex(snapshot.indexBody, pages.map((p) => ({ path: p.path, title: p.frontmatter.title }))) });
+      // Written before the first file and removed after the commit: what an interrupted seed left is known as ours.
+      await fs.writeFile(pendingFile(vault), JSON.stringify({ files: files.map((f) => ({ path: f.path, sha256: sha256(f.text) })) }), { mode: 0o600 });
+      for (const f of files) await tx.write(f.path, f.text);
       return { seeded: pages.map((p) => p.path), hadPages: false };
     },
     { vault, now: at },
@@ -290,7 +301,48 @@ export async function seedStarterPagesOnce(vault: string = vaultDir(), now: () =
     // The pages are committed: the next look finds them (or their history) and marks the vault then.
     console.warn(`[prime-radiant] starter pages could not be recorded: ${err instanceof Error ? err.message : String(err)}`);
   }
+  if (op.result.seeded.length > 0) await fs.rm(pendingFile(vault), { force: true });
   return { seeded: op.result.seeded, commit: op.commit };
+}
+
+/** Beside the vault, like the state database: never a file of the vault's own. */
+function pendingFile(vault: string): string {
+  return path.join(path.dirname(vault), "starter-pages.pending.json");
+}
+
+function sha256(text: string): string {
+  return createHash("sha256").update(text).digest("hex");
+}
+
+/**
+ * Take out what a seed interrupted before its commit left: only a starter
+ * page or index.md that is uncommitted and still exactly as the seed wrote
+ * it. Anything else (an owner's edit since) stays, and makes the tree dirty.
+ */
+async function cleanInterruptedSeed(vault: string): Promise<void> {
+  let listed: unknown;
+  try {
+    listed = (JSON.parse(await fs.readFile(pendingFile(vault), "utf8")) as { files?: unknown }).files;
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") return;
+    listed = [];
+  }
+  const ours: string[] = [];
+  for (const f of Array.isArray(listed) ? (listed as Array<{ path?: unknown; sha256?: unknown }>) : []) {
+    if (typeof f?.path !== "string" || (f.path !== INDEX_FILE && !STARTER_PAGE_PATHS.includes(f.path))) continue;
+    let text: string;
+    try {
+      text = await fs.readFile(path.join(vault, ...f.path.split("/")), "utf8");
+    } catch {
+      continue;
+    }
+    if (sha256(text) !== f.sha256) continue;
+    // Committed as it is: the seed's commit went through.
+    if ((await git(vault, ["status", "--porcelain", "--", f.path])).stdout.trim() === "") continue;
+    ours.push(f.path);
+  }
+  await restorePaths(vault, ours);
+  await fs.rm(pendingFile(vault), { force: true });
 }
 
 /** Whether any knowledge page was ever committed on the vault's current branch. */

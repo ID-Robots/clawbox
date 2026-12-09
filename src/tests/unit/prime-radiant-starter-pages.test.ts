@@ -10,6 +10,19 @@ import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 
 const shard = vi.hoisted(() => ({ scheduleReindexAfterCommit: vi.fn() }));
 vi.mock("@/lib/prime-radiant/shard-index", () => shard);
+/** A process that dies between writing the starter files and committing them: no commit, nothing put back. */
+const crash = vi.hoisted(() => ({ on: false }));
+vi.mock("@/lib/prime-radiant/git", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/prime-radiant/git")>();
+  return {
+    ...actual,
+    commitPaths: async (...args: Parameters<typeof actual.commitPaths>) => {
+      if (crash.on) throw new Error("process died");
+      return actual.commitPaths(...args);
+    },
+    restorePaths: async (...args: Parameters<typeof actual.restorePaths>) => (crash.on ? undefined : actual.restorePaths(...args)),
+  };
+});
 
 import { commitCount, git, headCommit } from "@/lib/prime-radiant/git";
 import { lintVault } from "@/lib/prime-radiant/lint";
@@ -35,6 +48,7 @@ const NOW = new Date("2026-03-01T10:00:00Z");
 
 afterEach(() => {
   delete process.env.PRIME_RADIANT_STARTER_PAGES;
+  crash.on = false;
 });
 afterAll(() => fs.rmSync(base, { recursive: true, force: true }));
 
@@ -157,6 +171,39 @@ describe("starter pages: when they are written", () => {
     await git(vault, ["commit", "--quiet", "-am", "owner draft"]);
     expect((await seedStarterPagesOnce(vault, () => NOW)).seeded).toEqual(STARTER_PAGE_PATHS);
     expect(fs.readFileSync(index, "utf8")).toContain("A draft line of the owner's.");
+  });
+
+  it("a seed interrupted before its commit is taken out and done again, once", async () => {
+    const vault = newVault();
+    await ensureVault(vault);
+    crash.on = true;
+    await expect(seedStarterPagesOnce(vault, () => NOW)).rejects.toThrow("process died");
+    crash.on = false;
+    expect((await readVaultSnapshot(vault)).pages).toHaveLength(STARTER_PAGE_PATHS.length);
+    expect(await commitCount(vault)).toBe(1);
+    expect(starterPagesDone(vault)).toBe(false);
+
+    const res = await seedStarterPagesOnce(vault, () => NOW);
+    expect(res.seeded).toEqual(STARTER_PAGE_PATHS);
+    expect(await commitCount(vault)).toBe(2);
+    expect((await git(vault, ["status", "--porcelain"])).stdout.trim()).toBe("");
+    expect((await readVaultSnapshot(vault)).indexBody?.match(/\[\[entities\/clawbox\]\]/g)).toHaveLength(1);
+    expect(await seedStarterPagesOnce(vault, () => NOW)).toEqual({ seeded: [], commit: null });
+  });
+
+  it("never takes out a leftover the owner changed since: it stays, and nothing is seeded or decided", async () => {
+    const vault = newVault();
+    await ensureVault(vault);
+    crash.on = true;
+    await expect(seedStarterPagesOnce(vault, () => NOW)).rejects.toThrow("process died");
+    crash.on = false;
+    const edited = path.join(vault, "entities", "openclaw.md");
+    fs.appendFileSync(edited, "\nThe owner's own line.\n");
+    expect(await seedStarterPagesOnce(vault, () => NOW)).toEqual({ seeded: [], commit: null });
+    expect(fs.readFileSync(edited, "utf8")).toContain("The owner's own line.");
+    expect(fs.existsSync(path.join(vault, "entities", "clawbox.md"))).toBe(false);
+    expect(starterPagesDone(vault)).toBe(false);
+    expect(await commitCount(vault)).toBe(1);
   });
 
   it("a deleted starter page is never added again", async () => {
