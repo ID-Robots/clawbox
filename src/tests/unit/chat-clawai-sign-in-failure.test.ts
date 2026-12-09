@@ -178,9 +178,18 @@ describe("on a trial ClawBox", () => {
       .toBe(describeChatFailure("HTTP 403: Invalid token", { provider: "openai" }));
   });
 
-  it("leaves the plan, allowance, rate-limit, zero-quota and verified-card lines as they were", () => {
+  it("says a plan ClawBox AI refused plainly too, with no sign-in button", () => {
+    const note = chatFailureNote("HTTP 402: Payment Required", { provider: "deepseek" }, trial);
+    notTheirs(note.text);
+    expect(note.actions).toBeUndefined();
+    // The physical twin: the plan sentence and its sign-in button, as before.
+    expect(chatFailureNote("HTTP 402: Payment Required", { provider: "deepseek" }, physical))
+      .toEqual(chatFailureNote("HTTP 402: Payment Required", { provider: "deepseek" }));
+    expect(chatFailureNote("HTTP 402: Payment Required", { provider: "deepseek" }, physical).actions).toEqual({ signInClawai: true });
+  });
+
+  it("leaves the allowance, rate-limit, zero-quota and verified-card lines as they were", () => {
     for (const [raw, context] of [
-      ["HTTP 402: Payment Required", { provider: "deepseek" }],
       ['HTTP 429: {"error":{"type":"usage_limit","code":"weekly_limit_exceeded"}}', { provider: "deepseek" }],
       ["429 Too Many Requests: rate limit reached", { provider: "deepseek" }],
       ["429 Too many requests. Requests per Minute (actual/limit): 0/0.", { provider: "deepseek" }],
@@ -188,7 +197,6 @@ describe("on a trial ClawBox", () => {
     ] as const) {
       expect(chatFailureNote(raw, context, trial)).toEqual(chatFailureNote(raw, context, physical));
     }
-    expect(chatFailureNote("HTTP 402: Payment Required", { provider: "deepseek" }, trial).actions).toEqual({ signInClawai: true });
   });
 
   it("words the box's stored copy of the failure the same way when the read is a trial's", () => {
