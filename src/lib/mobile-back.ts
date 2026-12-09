@@ -18,7 +18,7 @@
  * one when the back gesture walks history, which is how a second Back used to
  * leave the app instead of closing the next thing.
  */
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { createContext, useContext, useEffect, useRef, useState, useSyncExternalStore } from "react";
 
 type Entry = { id: number; run: () => void; owner?: string };
 
@@ -29,6 +29,12 @@ type Entry = { id: number; run: () => void; owner?: string };
  * app's level behind the chat is never run by a Back the chat should take.
  */
 export const CHAT_MOBILE_BACK = "chat";
+
+/**
+ * True inside a phone window kept mounted off screen (page.tsx, TASK-3385):
+ * its screens claim no Back until it is the window on screen again.
+ */
+export const MobileBackSuspended = createContext(false);
 
 let nextId = 1;
 let stack: Entry[] = [];
@@ -82,7 +88,8 @@ export function useMobileBackDepth(): number {
 export function useMobileBack(active: boolean, onBack: () => void, levels = 1, owner?: string): void {
   const ref = useRef(onBack);
   useEffect(() => { ref.current = onBack; });
-  const count = active ? Math.max(0, Math.floor(levels)) : 0;
+  const suspended = useContext(MobileBackSuspended);
+  const count = active && !suspended ? Math.max(0, Math.floor(levels)) : 0;
   useEffect(() => {
     if (count === 0) return;
     const offs = Array.from({ length: count }, () => registerMobileBack(() => ref.current(), owner));
