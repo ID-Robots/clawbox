@@ -1366,8 +1366,8 @@ OPENCLAW_VERSION="2026.12.6"
 # Bump the default in a PR, ship it through beta -> main, and the fleet
 # follows on its next update.
 #
-# Current pin: upstream tag v0.23.6 == "Hermes Agent v0.23.6".
-HERMES_PIN_COMMIT="${HERMES_PIN_COMMIT:-a6d60eda2aa6d0bf59189a79647ca8e35600a141}"
+# Current pin: upstream tag v1.0.0 == "Hermes Agent v1.0.0".
+HERMES_PIN_COMMIT="${HERMES_PIN_COMMIT:-2e0157dd930767521e3f9ed1a7f61a7b59a0576d}"
 
 # WHO OWNS THE GATEWAY SERVICE, said to the core rather than left for it to
 # guess. ClawBox supervises the gateway itself, as the SYSTEM unit
@@ -6407,6 +6407,18 @@ step_hermes_install() {
     # documents as an OOM-kill target during updates (run_next_build). The
     # settle inside the restart serialises the first seconds of it, and serving
     # deleted code for five more minutes is the worse trade.
+    #
+    # Before the restart: the dashboard unit on disk is still the previous
+    # build's until step_hermes_edition installs ours, and a v1.0.0 dashboard
+    # with `dashboard.sessions` unset relays chats to the gateway and may start
+    # one beside hermes-gateway.service (config/clawbox-hermes-dashboard.service).
+    # Under the writers' shared lock, as in that unit: the previous dashboard
+    # is still running here. The 30 s bound is on the wait for the lock only,
+    # never on the write; a lock that stays busy leaves the write to the unit.
+    runuser -u "$CLAWBOX_USER" -- env HOME="$CLAWBOX_HOME" \
+      flock -w 30 "$CLAWBOX_HOME/.hermes/config.yaml.lock" \
+      "$CLAWBOX_HOME/.local/bin/hermes" config set dashboard.sessions legacy >/dev/null 2>&1 \
+      || echo "  Warning: could not set dashboard.sessions to legacy; the dashboard unit sets it on its next start" >&2
     hermes_dashboard_restart_after_install
 
     # The upgrade above is a move-aside plus a FRESH clone, and the bridge's

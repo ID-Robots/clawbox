@@ -28,7 +28,7 @@ export { bounceHermesDashboardShared, _resetHermesPluginReloadStateForTests };
  * ── THE MECHANISM IS HERMES' OWN, AND IT IS A RESTART ────────────────────────
  *
  * Hermes has NO runtime plugin reload, and this was checked before anything here
- * was written rather than assumed. Skills have `/reload-skills`; MCP has
+ * was written rather than assumed. Skills have `/reload skills`; MCP has
  * `reload.mcp` on the dashboard socket, which ClawBox already drives
  * (`src/lib/hermes-mcp-reload.ts`); the dashboard even has
  * `/api/dashboard/plugins/rescan` — but that one re-scans the dashboard's own UI
