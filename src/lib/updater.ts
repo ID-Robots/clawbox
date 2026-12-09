@@ -6,6 +6,7 @@ import path from "./runtime-path";
 import { openclawSkippedLine, openclawUpdateSkip, type OpenclawUpdateSkip } from "./openclaw-update-skip";
 import { get, getKnown, set, setMany } from "./config-store";
 import {
+  CONFIG_PATH,
   findOpenclawBin,
   GATEWAY_PORT,
   restartGateway,
@@ -161,7 +162,7 @@ import {
 } from "./drift-codes";
 import type { AuthProfileEntries } from "./subscription-surface";
 import { OFFICIAL_CHANNEL_PLUGINS } from "./openclaw-channels";
-import { readAgentSchemaVersions, readStateSchemaVersion, statePath } from "./openclaw-state-store";
+import { openclawStateDir, readAgentSchemaVersions, readStateSchemaVersion, statePath } from "./openclaw-state-store";
 import {
   assessHarnessDowngrade,
   HARNESS_DOWNGRADE_BACKUP_FAILED_CODE,
@@ -177,6 +178,10 @@ import {
   backUpBeforeDowngrade,
   clearDowngradeAuthorization,
   downgradeAuthorizedFor,
+  downgradeBackupDirFor,
+  lowerConfigStamp,
+  putBackClientCredentials,
+  setAsideClientCredentials,
   writeDowngradeAuthorization,
 } from "./harness-downgrade-backup";
 import {
@@ -5370,6 +5375,7 @@ async function execAsRootQuiesced(stepId: string, timeoutMs: number): Promise<vo
   const startedAt = Date.now();
   await withGatewayQuiesced(async () => {
     gatewayNeedsRecovery = true;
+    const olderCore = stepId === "openclaw_install" ? await prepareOlderCoreInstall() : null;
     try {
       await execAsRoot(stepId, timeoutMs);
     } catch (err) {
@@ -5385,8 +5391,55 @@ async function execAsRootQuiesced(stepId: string, timeoutMs: number): Promise<vo
         );
       }
       throw err;
+    } finally {
+      if (olderCore) await finishOlderCoreInstall(olderCore);
     }
   });
+}
+
+/**
+ * The owner's "Back up and update anyway" to an older OpenClaw, around the
+ * install the TARGET branch's scripts run (harness-downgrade-backup.ts says
+ * why this side does it): with the gateway stopped, the client credentials go
+ * aside when the state database is on a schema the older core cannot open (the
+ * installer sets that one aside next); afterwards they come back if it did not,
+ * and the config's version stamp is lowered to the core now installed. Only
+ * under an authorisation that names exactly the core this step installs.
+ */
+async function prepareOlderCoreInstall(): Promise<{ target: string; backupDir: string; stateDir: string } | null> {
+  let older: { target: string; backupDir: string; stateDir: string };
+  let move: boolean;
+  try {
+    const target = await readPinnedOpenclawVersion();
+    const backupDir = await downgradeBackupDirFor(target);
+    if (!backupDir) return null;
+    older = { target, backupDir, stateDir: openclawStateDir() };
+    const onDisk = statePath() ? readStateSchemaVersion() : null;
+    const supported = openclawStateSchemaFor(target);
+    move = onDisk !== null && supported !== null && onDisk > supported;
+  } catch (err) {
+    console.warn("[Updater] could not set the client credentials aside for the older core:", err instanceof Error ? err.message : err);
+    return null;
+  }
+  // A move that fails stops the step here, before the installer moves the state
+  // database without them (moveSqlite has put back whatever it had moved).
+  if (move && await setAsideClientCredentials(older.stateDir, older.backupDir)) {
+    console.log(`[Updater] set aside ${path.join(older.stateDir, "client", "credentials.sqlite")} with the state database OpenClaw ${older.target} cannot open`);
+  }
+  return older;
+}
+
+async function finishOlderCoreInstall(older: { target: string; backupDir: string; stateDir: string }): Promise<void> {
+  try {
+    if (await putBackClientCredentials(older.stateDir, older.backupDir)) {
+      console.log("[Updater] the state database stayed in place, so its client credentials were put back beside it");
+    }
+    if (await readPkgVersion(OPENCLAW_PKG) === older.target && await lowerConfigStamp(CONFIG_PATH, older.target, older.backupDir)) {
+      console.log(`[Updater] ${CONFIG_PATH}'s version stamp now names OpenClaw ${older.target}; the file as it was is in ${older.backupDir}`);
+    }
+  } catch (err) {
+    console.warn("[Updater] could not finish the older core's switch:", err instanceof Error ? err.message : err);
+  }
 }
 
 /**
