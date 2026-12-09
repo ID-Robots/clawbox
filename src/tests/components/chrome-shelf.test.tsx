@@ -300,25 +300,180 @@ describe("the phone bar", () => {
     Object.defineProperty(window, "innerHeight", { value: 768, configurable: true });
   });
 
-  it("draws Settings and the apps that are open, so an app switched away from can be reached again", () => {
-    // `pinnedApps`/`unpinnedApps` were filtered for the phone and never drawn:
-    // the bar was launcher, fullscreen and power, nothing said which apps were
-    // open, and an app minimized with "Switch app" vanished without a trace.
-    const onAppClick = vi.fn();
+  it("draws the gesture handle and the recents button where the open-apps row was, between the launcher and the tray", () => {
+    // TASK-3302: every open app, minimized ones included, is a card in
+    // Recents; the home bar keeps the launcher, the chat crab and power.
+    const onPhoneHome = vi.fn();
+    const onPhoneRecents = vi.fn();
     const files = { ...makeApp("files", "Files"), isOpen: true, isPinned: false };
-    // Pinned on the desktop shelf but closed: the phone's home grid already has it.
-    const terminal = makeApp("terminal", "Terminal");
-    render(
-      <ChromeShelf {...baseProps} apps={[makeApp("settings", "Settings"), files, terminal]} onAppClick={onAppClick} />,
+    const { container } = render(
+      <ChromeShelf
+        {...baseProps}
+        apps={[makeApp("settings", "Settings"), files]}
+        showChatButton
+        onChatClick={vi.fn()}
+        onPhoneHome={onPhoneHome}
+        onPhoneRecents={onPhoneRecents}
+      />,
     );
 
-    const row = screen.getByTestId("shelf-mobile-apps");
-    expect(row).toContainElement(screen.getByTestId("shelf-app-settings"));
-    expect(row).toContainElement(screen.getByTestId("shelf-app-files"));
-    expect(screen.queryByTestId("shelf-app-terminal")).not.toBeInTheDocument();
+    const nav = screen.getByTestId("shelf-phone-nav");
+    expect(screen.queryByTestId("shelf-mobile-apps")).not.toBeInTheDocument();
+    expect(container.querySelector('[data-testid^="shelf-app-"]')).toBeNull();
+    for (const id of ["shelf-launcher-button", "shelf-chat-button", "shelf-power-button"]) {
+      expect(screen.getByTestId(id)).toBeInTheDocument();
+      expect(nav).not.toContainElement(screen.getByTestId(id));
+    }
+    // In flow, after the launcher and before the tray.
+    const launcher = screen.getByTestId("shelf-launcher-button");
+    const tray = screen.getByTestId("shelf-tray");
+    expect(launcher.compareDocumentPosition(nav) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(nav.compareDocumentPosition(tray) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // The gesture zone takes the touch from the browser; no back button at home.
+    expect(nav.style.touchAction).toBe("none");
+    expect(screen.queryByTestId("shelf-back-button")).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByTestId("shelf-app-files"));
-    expect(onAppClick).toHaveBeenCalledWith("files");
+    // Every gesture has a named button.
+    const handle = screen.getByRole("button", { name: EN["shelf.home"] });
+    expect(handle).toBe(screen.getByTestId("shelf-home-handle"));
+    fireEvent.click(handle);
+    expect(onPhoneHome).toHaveBeenCalledTimes(1);
+    const recents = screen.getByRole("button", { name: EN["shelf.recents"] });
+    expect(recents).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(recents);
+    expect(onPhoneRecents).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps its outer height at home and collapses to the handle strip while an app is open", () => {
+    const onPhoneBack = vi.fn();
+    const props = { ...baseProps, showChatButton: true, onChatClick: vi.fn(), onPhoneBack };
+    const { container, rerender } = render(<ChromeShelf {...props} />);
+    const bar = container.querySelector("[data-mascot-ground]") as HTMLElement;
+    // The phone's icon grid relies on this height.
+    expect(bar.style.height).toBe("calc(56px + env(safe-area-inset-bottom))");
+
+    rerender(<ChromeShelf {...props} phoneAppOpen phoneRecentsOpen />);
+    expect(bar.style.height).toBe("calc(20px + env(safe-area-inset-bottom))");
+    expect(bar.style.background).toBe("transparent");
+    const nav = screen.getByTestId("shelf-phone-nav");
+    expect(nav).toHaveAttribute("data-compact", "true");
+    // Only the strip: no launcher, no tray — back, the handle and recents.
+    expect(screen.queryByTestId("shelf-launcher-button")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("shelf-tray")).not.toBeInTheDocument();
+    expect(screen.getByTestId("shelf-home-handle")).toBeInTheDocument();
+    expect(screen.getByTestId("shelf-recents-button")).toHaveAttribute("aria-expanded", "true");
+    const back = screen.getByRole("button", { name: EN["shelf.back"] });
+    fireEvent.click(back);
+    expect(onPhoneBack).toHaveBeenCalledTimes(1);
+
+    // Home again: the full bar, at its height.
+    rerender(<ChromeShelf {...props} />);
+    expect(bar.style.height).toBe("calc(56px + env(safe-area-inset-bottom))");
+    expect(screen.getByTestId("shelf-power-button")).toBeInTheDocument();
+  });
+
+  describe("gestures on the handle", () => {
+    let now = 0;
+    beforeEach(() => {
+      now = 1_000;
+      vi.spyOn(performance, "now").mockImplementation(() => now);
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+      vi.restoreAllMocks();
+    });
+    const press = (el: Element, type: "pointerDown" | "pointerMove" | "pointerUp", y: number, at: number) => {
+      now = at;
+      fireEvent[type](el, { pointerId: 7, button: 0, clientX: 195, clientY: y });
+    };
+
+    it("goes Home on a swipe up, and the click that ends the drag is not a second tap", () => {
+      const onPhoneHome = vi.fn();
+      const onPhoneRecents = vi.fn();
+      render(<ChromeShelf {...baseProps} phoneAppOpen onPhoneHome={onPhoneHome} onPhoneRecents={onPhoneRecents} />);
+      const handle = screen.getByTestId("shelf-home-handle");
+      press(handle, "pointerDown", 830, 1_000);
+      press(handle, "pointerMove", 800, 1_040);
+      press(handle, "pointerMove", 760, 1_080);
+      press(handle, "pointerUp", 750, 1_100);
+      expect(onPhoneHome).toHaveBeenCalledTimes(1);
+      fireEvent.click(handle);
+      expect(onPhoneHome).toHaveBeenCalledTimes(1);
+      // The next plain tap is a tap again.
+      fireEvent.click(handle);
+      expect(onPhoneHome).toHaveBeenCalledTimes(2);
+      expect(onPhoneRecents).not.toHaveBeenCalled();
+    });
+
+    it("opens Recents when the swipe up pauses, while the finger is still down", () => {
+      const onPhoneHome = vi.fn();
+      const onPhoneRecents = vi.fn();
+      render(<ChromeShelf {...baseProps} phoneAppOpen onPhoneHome={onPhoneHome} onPhoneRecents={onPhoneRecents} />);
+      const handle = screen.getByTestId("shelf-home-handle");
+      press(handle, "pointerDown", 830, 1_000);
+      press(handle, "pointerMove", 790, 1_040);
+      press(handle, "pointerMove", 760, 1_080);
+      now = 1_080 + 400;
+      act(() => { vi.advanceTimersByTime(400); });
+      expect(onPhoneRecents).toHaveBeenCalledTimes(1);
+      press(handle, "pointerUp", 760, 1_600);
+      expect(onPhoneHome).not.toHaveBeenCalled();
+      expect(onPhoneRecents).toHaveBeenCalledTimes(1);
+    });
+
+    it("does nothing for a short slow drag", () => {
+      const onPhoneHome = vi.fn();
+      const onPhoneRecents = vi.fn();
+      render(<ChromeShelf {...baseProps} phoneAppOpen onPhoneHome={onPhoneHome} onPhoneRecents={onPhoneRecents} />);
+      const handle = screen.getByTestId("shelf-home-handle");
+      press(handle, "pointerDown", 830, 1_000);
+      press(handle, "pointerMove", 818, 1_300);
+      press(handle, "pointerUp", 815, 1_700);
+      expect(onPhoneHome).not.toHaveBeenCalled();
+      expect(onPhoneRecents).not.toHaveBeenCalled();
+    });
+
+    it("follows a mouse drag that leaves the 20px strip on its first move, and still answers plain clicks", () => {
+      // A mouse pointer is not captured on its own: the browser sends each of
+      // its events to the element under it, or to the element holding it.
+      const holder = new Map<number, Element>();
+      Object.assign(Element.prototype, {
+        setPointerCapture(this: Element, id: number) { holder.set(id, this); },
+        hasPointerCapture(this: Element, id: number) { return holder.get(id) === this; },
+        releasePointerCapture(this: Element, id: number) { if (holder.get(id) === this) holder.delete(id); },
+      });
+      try {
+        const onPhoneHome = vi.fn();
+        const onPhoneRecents = vi.fn();
+        render(<ChromeShelf {...baseProps} phoneAppOpen onPhoneHome={onPhoneHome} onPhoneRecents={onPhoneRecents} />);
+        const handle = screen.getByTestId("shelf-home-handle");
+        const mouse = (from: Element, type: "pointerDown" | "pointerMove" | "pointerUp", y: number, at: number, pointerId = 1) => {
+          now = at;
+          fireEvent[type](type === "pointerDown" ? from : holder.get(pointerId) ?? document.body, { pointerId, pointerType: "mouse", button: 0, clientX: 195, clientY: y });
+        };
+        // Straight up and out of the strip: every move and the release land above it.
+        mouse(handle, "pointerDown", 834, 1_000);
+        mouse(handle, "pointerMove", 800, 1_030);
+        mouse(handle, "pointerMove", 780, 1_060);
+        mouse(handle, "pointerUp", 776, 1_080);
+        expect(onPhoneHome).toHaveBeenCalledTimes(1);
+        // Nothing is left holding the handle: the next drag goes Home too …
+        mouse(handle, "pointerDown", 834, 2_000, 2);
+        mouse(handle, "pointerMove", 790, 2_030, 2);
+        mouse(handle, "pointerUp", 780, 2_060, 2);
+        expect(onPhoneHome).toHaveBeenCalledTimes(2);
+        // … and a plain click on a button is still that button's.
+        const recents = screen.getByTestId("shelf-recents-button");
+        mouse(recents, "pointerDown", 834, 3_000, 3);
+        mouse(recents, "pointerUp", 834, 3_080, 3);
+        fireEvent.click(recents);
+        expect(onPhoneRecents).toHaveBeenCalledTimes(1);
+        expect(onPhoneHome).toHaveBeenCalledTimes(2);
+      } finally {
+        for (const name of ["setPointerCapture", "hasPointerCapture", "releasePointerCapture"]) delete (Element.prototype as unknown as Record<string, unknown>)[name];
+      }
+    });
   });
 
   it("fills the phone bar more opaquely than the desktop shelf, so the icons scrolling under it do not read through", () => {
@@ -327,7 +482,7 @@ describe("the phone bar", () => {
     // text, where the old blur left only a glow — so the phone bar is 0.93.
     const { container } = render(<ChromeShelf {...baseProps} />);
     const bar = container.querySelector("[data-mascot-ground]") as HTMLElement;
-    expect(screen.getByTestId("shelf-mobile-apps")).toBeInTheDocument();
+    expect(screen.getByTestId("shelf-phone-nav")).toBeInTheDocument();
     expect(bar.style.background).toBe("rgba(17, 24, 39, 0.93)");
     expect(bar.getAttribute("style")).not.toMatch(/backdrop/);
     // The same hairline as the desktop shelf.
@@ -348,15 +503,8 @@ describe("the phone bar", () => {
       Object.defineProperty(window, "innerHeight", { value: 768, configurable: true });
       window.dispatchEvent(new Event("resize"));
     });
-    expect(screen.queryByTestId("shelf-mobile-apps")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("shelf-phone-nav")).not.toBeInTheDocument();
     expect(bar.style.background).toBe("rgba(17, 24, 39, 0.8)");
-  });
-
-  it("still draws an open Settings the owner unpinned", () => {
-    const settings = { ...makeApp("settings", "Settings"), isOpen: true, isPinned: false };
-    render(<ChromeShelf {...baseProps} apps={[settings]} />);
-
-    expect(screen.getByTestId("shelf-app-settings")).toBeInTheDocument();
   });
 
   it("draws the chat button on a portrait phone too — the way back to the chat from the desktop", () => {
@@ -368,7 +516,7 @@ describe("the phone bar", () => {
     render(<ChromeShelf {...baseProps} apps={[makeApp("settings", "Settings")]} showChatButton onChatClick={onChatClick} />);
 
     const chat = screen.getByTestId("shelf-chat-button");
-    expect(screen.getByTestId("shelf-mobile-apps")).not.toContainElement(chat);
+    expect(screen.getByTestId("shelf-phone-nav")).not.toContainElement(chat);
     fireEvent.click(chat);
     expect(onChatClick).toHaveBeenCalledTimes(1);
   });
@@ -388,7 +536,7 @@ describe("the phone bar", () => {
     );
 
     const chat = screen.getByTestId("shelf-chat-button");
-    expect(screen.getByTestId("shelf-mobile-apps")).not.toContainElement(chat);
+    expect(screen.getByTestId("shelf-phone-nav")).not.toContainElement(chat);
     // Ahead of the clock, where the desktop bar keeps it.
     const tray = screen.getByTestId("shelf-tray-button");
     expect(chat.compareDocumentPosition(tray) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
@@ -583,7 +731,7 @@ describe("the fullscreen button", () => {
     setWindowSize("innerWidth", 390);
     setWindowSize("innerHeight", 844);
     render(<ChromeShelf {...baseProps} />);
-    expect(screen.getByTestId("shelf-mobile-apps")).toBeInTheDocument();
+    expect(screen.getByTestId("shelf-phone-nav")).toBeInTheDocument();
     expect(screen.getByTestId("shelf-fullscreen-button")).toBeInTheDocument();
 
     setFullscreenElement(document.documentElement);

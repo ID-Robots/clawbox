@@ -57,8 +57,9 @@ const SCENARIOS = {
     pinned: Object.fromEntries([...DEFAULT_PINNED.map((id) => [id, false]), ["settings", true], ["files", true], ["store", true]]),
     open: ["settings", "files", "store"],
   },
-  // Every default pin, six more pinned, and a dozen windows open — on the phone
-  // bar that is Settings and every OPEN app.
+  // Every default pin, six more pinned, and a dozen windows open — none of
+  // them on the phone bar, whose middle is the gesture handle and the recents
+  // button (TASK-3302): the open apps are cards in Recents.
   many: {
     pinned: Object.fromEntries(EXTRA_APPS.map((id) => [id, true])),
     open: ["settings", "files", "store", "terminal", "browser", "coding", "clawkeep", "memory-shard", "prime-radiant", "openclaw", "vnc", "screenshot"],
@@ -81,6 +82,8 @@ interface Measure {
   trayButtons: Array<Box & { id: string; covered: string }>;
   /** App buttons wholly inside the row, and whether a click at their centre reaches them. */
   apps: Array<Box & { id: string; covered: string }>;
+  /** The phone bar's handle and recents button, and whether a tap at their centre reaches them. */
+  navButtons: Array<Box & { id: string; covered: string }>;
   appCount: number;
   /** The row's first app, wherever it is: at scrollLeft 0 it must not start left of the row. */
   firstApp: Box | null;
@@ -112,7 +115,7 @@ function measure(page: Page): Promise<Measure> {
       return hit ? `${hit.tagName.toLowerCase()}[${hit.getAttribute("data-testid") ?? hit.className}]` : "nothing";
     };
     const bar = document.querySelector("[data-mascot-ground]");
-    const row = bar?.querySelector('[data-testid="shelf-desktop-apps"], [data-testid="shelf-mobile-apps"]') ?? null;
+    const row = bar?.querySelector('[data-testid="shelf-desktop-apps"], [data-testid="shelf-phone-nav"]') ?? null;
     const tray = bar?.querySelector('[data-testid="shelf-tray"]') ?? null;
     const launcher = bar?.querySelector('[data-testid="shelf-launcher-button"]') ?? null;
     const rowBox = row ? box(row) : null;
@@ -130,11 +133,15 @@ function measure(page: Page): Promise<Measure> {
         }).map((el) => ({ ...box(el), id: el.getAttribute("data-testid") ?? "?", covered: covered(el) }))
       : [];
     const firstApp = row?.querySelector('[data-testid^="shelf-app-"]');
+    const navButtons = row?.getAttribute("data-testid") === "shelf-phone-nav"
+      ? Array.from(row.querySelectorAll("button")).filter(shown).map((el) => ({ ...box(el), id: el.getAttribute("data-testid") ?? "?", covered: covered(el) }))
+      : [];
     return {
+      navButtons,
       firstApp: firstApp ? box(firstApp) : null,
       rowScrollLeft: row ? row.scrollLeft : 0,
       width: window.innerWidth,
-      flavour: row?.getAttribute("data-testid") === "shelf-mobile-apps" ? "phone" : row ? "desktop" : "none",
+      flavour: row?.getAttribute("data-testid") === "shelf-phone-nav" ? "phone" : row ? "desktop" : "none",
       bar: bar ? box(bar) : null,
       launcher: launcher ? box(launcher) : null,
       row: rowBox,
@@ -192,19 +199,19 @@ for (const [name, scenario] of Object.entries(SCENARIOS)) {
       await settle(page);
       // The bar re-renders on `resize`; wait for the one this width asks for
       // instead of assuming two frames were enough.
-      await expect(page.getByTestId(width < 768 ? "shelf-mobile-apps" : "shelf-desktop-apps"), `${name} apps at ${width}x${height}: the bar for this width`).toBeVisible();
+      await expect(page.getByTestId(width < 768 ? "shelf-phone-nav" : "shelf-desktop-apps"), `${name} apps at ${width}x${height}: the bar for this width`).toBeVisible();
       const m = await measure(page);
       const at = `${name} apps at ${width}x${height}`;
 
       // The 768 switch: below it the phone bar, from it the desktop one.
       expect(m.flavour, `${at}: which bar`).toBe(width < 768 ? "phone" : "desktop");
       expect(m.bar, `${at}: the bar is drawn`).not.toBeNull();
-      expect(m.row && m.tray && m.launcher, `${at}: launcher, app row and tray are all there`).toBeTruthy();
+      expect(m.row && m.tray && m.launcher, `${at}: launcher, app row (the phone's handle) and tray are all there`).toBeTruthy();
 
       // The tray takes part in layout: nothing is drawn on top of the apps by
       // lifting the tray out of the row.
       expect(m.trayPosition, `${at}: the tray is in flow`).not.toBe("absolute");
-      expect(m.rowOverflowX, `${at}: the app row scrolls instead of overflowing`).toBe("auto");
+      if (width >= 768) expect(m.rowOverflowX, `${at}: the app row scrolls instead of overflowing`).toBe("auto");
 
       const { launcher, row, tray } = m as { launcher: Box; row: Box; tray: Box };
       // Bounded on both sides: the launcher, then the apps, then the tray.
@@ -235,7 +242,19 @@ for (const [name, scenario] of Object.entries(SCENARIOS)) {
       for (const b of [...m.trayButtons, ...m.apps]) {
         expect(b.covered, `${at}: what answers a click on ${b.id} instead of it`).toBe("");
       }
-      expect(m.apps.length, `${at}: some app is in view`).toBeGreaterThan(0);
+      if (width >= 768) {
+        expect(m.apps.length, `${at}: some app is in view`).toBeGreaterThan(0);
+      } else {
+        // The phone bar names no app: its handle and recents button are
+        // there, between the launcher and the tray, and answer a tap.
+        expect(m.appCount, `${at}: no app buttons on the phone bar`).toBe(0);
+        expect(m.navButtons.map((b) => b.id), `${at}: the handle and the recents button`).toEqual(["shelf-home-handle", "shelf-recents-button"]);
+        for (const b of m.navButtons) {
+          expect(b.covered, `${at}: what answers a tap on ${b.id} instead of it`).toBe("");
+          expect(b.l, `${at}: ${b.id} after the launcher`).toBeGreaterThanOrEqual(launcher.r - 0.5);
+          expect(b.r, `${at}: ${b.id} before the tray`).toBeLessThanOrEqual(firstTray.l + 0.5);
+        }
+      }
 
       // A row that has more apps than room is a scroller, not a pile — and one
       // that starts at its FIRST app (`justify-center-safe`): a plain `center`

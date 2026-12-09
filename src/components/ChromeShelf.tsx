@@ -13,6 +13,8 @@ import { desktopOverlayMounted, quickCaptureRequest, requestCapture, subscribeOv
 import { captureShortcutKeys } from "@/lib/screenshot/shortcuts";
 import { useCanRequestFullscreen, useIsFullscreen } from "@/lib/use-is-fullscreen";
 import BatteryIndicator from "./BatteryIndicator";
+import { PhoneNavHandle } from "./PhoneGestureLayer";
+import { PHONE_HANDLE_PX } from "@/lib/phone-gestures";
 
 /** The reasons that put a shield in an at-risk state. `ok` is not among them. */
 type AtRiskReason = Exclude<ProtectionReason, "ok">;
@@ -188,6 +190,18 @@ interface ChromeShelfProps {
    * a single-user shelf is unchanged. Opens the tray, where "Switch user" is.
    */
   sessionUser?: { username: string; isOwner: boolean } | null;
+  /**
+   * The phone layout's navigation (TASK-3302, under 768px only). While an app
+   * or the Recents overview fills the screen the bar collapses to the gesture
+   * handle (`phoneAppOpen`); on the home screen it keeps its height, the
+   * launcher and the tray, with the handle and the recents button where the
+   * open-apps row was.
+   */
+  phoneAppOpen?: boolean;
+  phoneRecentsOpen?: boolean;
+  onPhoneHome?: () => void;
+  onPhoneRecents?: () => void;
+  onPhoneBack?: () => void;
 }
 
 /**
@@ -248,6 +262,11 @@ export default function ChromeShelf({
   showChatButton,
   clawAiAuthenticated = false,
   sessionUser = null,
+  phoneAppOpen = false,
+  phoneRecentsOpen = false,
+  onPhoneHome,
+  onPhoneRecents,
+  onPhoneBack,
 }: ChromeShelfProps) {
   const { t } = useT();
   const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number; app: ShelfApp } | null>(null);
@@ -313,19 +332,10 @@ export default function ChromeShelf({
     };
   }, [ctxMenu, shelfMenu]);
 
-  // Pinned apps already live on the mobile home grid; the bottom bar would
-  // overflow past the visible area on narrow phones if we duplicated them
-  // here. On mobile keep only Settings pinned (frequent system access),
-  // show full set on desktop.
-  const pinnedApps = isMobile
-    ? apps.filter(a => a.id === "settings" && a.isPinned !== false)
-    : apps.filter(a => a.isPinned !== false);
-  // Every OPEN app on the phone, whether the desktop shelf pins it or not —
-  // an unpinned Settings is still open, and an open app the bar does not draw
-  // is one that vanishes the moment it is switched away from.
-  const unpinnedApps = isMobile
-    ? apps.filter(a => a.isOpen && !pinnedApps.some(p => p.id === a.id))
-    : apps.filter(a => a.isPinned === false);
+  // The phone bar draws no app buttons (TASK-3302): pinned apps live on its
+  // home grid and in the launcher, and every open one is a card in Recents.
+  const pinnedApps = isMobile ? [] : apps.filter(a => a.isPinned !== false);
+  const unpinnedApps = isMobile ? [] : apps.filter(a => a.isPinned === false);
   // Offered only while there is a fullscreen to ENTER, in a browser that can
   // be asked for one (an iPhone's Safari cannot). Once the page fills the
   // screen — its own request, F11, or a kiosk's window — the button is gone
@@ -601,12 +611,19 @@ export default function ChromeShelf({
           // On the main monitor when the desktop is spread over several.
           ...(mainIns ? { left: mainIns.left, right: mainIns.right, bottom: mainIns.bottom } : {}),
           zIndex: DESKTOP_LAYERS.shelf,
-          height: "calc(56px + env(safe-area-inset-bottom))",
+          // The home bar's outer height is what the phone's icon grid leaves
+          // free under it; under a full-screen app the bar is only the handle
+          // strip, see-through to the app's own background.
+          height: isMobile && phoneAppOpen
+            ? `calc(${PHONE_HANDLE_PX}px + env(safe-area-inset-bottom))`
+            : "calc(56px + env(safe-area-inset-bottom))",
           paddingBottom: "env(safe-area-inset-bottom)",
           // A flat tint, not frosted glass (see SHELF_FILL), and a more opaque
           // one on a phone, where the icon grid scrolls under the bar.
           background: isMobile ? PHONE_BAR_FILL : SHELF_FILL,
           borderTop: "1px solid rgba(255, 255, 255, 0.1)",
+          // Under a full-screen app the handle strip is see-through, no hairline.
+          ...(isMobile && phoneAppOpen ? { background: "transparent", borderTop: "none" } : {}),
         }}
         onContextMenu={(e) => {
           e.preventDefault();
@@ -619,13 +636,16 @@ export default function ChromeShelf({
             row of launcher, apps and tray, all in flow, so what the tray takes
             is what the apps do not get. */}
         <div className="@container flex w-full min-w-0 items-center">
-        {isMobile ? (
+        {isMobile && phoneAppOpen ? (
+          // A full-screen app: back, the handle (Home, or Recents held) and
+          // the recents button, in a strip of PHONE_HANDLE_PX.
+          <PhoneNavHandle compact recentsOpen={phoneRecentsOpen} onHome={onPhoneHome} onRecents={onPhoneRecents} onBack={onPhoneBack} />
+        ) : isMobile ? (
           <>
             {/* Every mobile bar button shares a 40×40 container for a single
                 baseline. Three in-flow flex items rather than two absolute
-                clusters around a centred one: the app row in the middle has
-                to be bounded by the launcher and the tray, or a fifth open app
-                would sit under the power button. */}
+                clusters around a centred one: the handle in the middle is
+                bounded by the launcher and the tray. */}
             <div className="flex-none flex items-center">
               <button
                 onClick={onLauncherClick}
@@ -639,20 +659,10 @@ export default function ChromeShelf({
                 </div>
               </button>
             </div>
-            {/* Settings and the apps that are OPEN — the row `pinnedApps` and
-                `unpinnedApps` are filtered for above and that this bar never
-                drew: nothing said which apps were open, and an app minimized
-                with "Switch app" vanished without a trace. It scrolls past
-                what it cannot fit (`APP_ROW`). */}
-            <div
-              className={`flex-1 ${APP_ROW}`}
-              data-testid="shelf-mobile-apps"
-              onWheel={scrollRowWithWheel}
-              onScroll={() => setAppTip(null)}
-            >
-              {pinnedApps.map(renderApp)}
-              {unpinnedApps.map(renderApp)}
-            </div>
+            {/* The gesture handle and the recents button, where the open-apps
+                row was: every open app, minimized ones too, is a card in
+                Recents (PhoneRecents). */}
+            <PhoneNavHandle recentsOpen={phoneRecentsOpen} onHome={onPhoneHome} onRecents={onPhoneRecents} />
             {/* The tray, in the desktop bar's order. The chat crab sits HERE,
                 fixed, never in the row: with a handful of apps open the row
                 overflows, and the one button that opens the assistant would

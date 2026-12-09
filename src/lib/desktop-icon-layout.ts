@@ -34,6 +34,10 @@
  * Narrow viewports draw row-by-row (`row` flow) but are still SAVED column-major
  * (`STORAGE_FLOW`), so one encoding round-trips everywhere and rotating a phone
  * or crossing the mobile breakpoint reflows the icons without reordering them.
+ *
+ * The phone layout lets an icon stand in any cell (TASK-3302): those cells are
+ * this browser's own, drawn over the dense row layout by
+ * src/lib/phone-icon-grid.ts, and never written into `icon_grid`.
  */
 
 export type IconSlot = { row: number; col: number };
