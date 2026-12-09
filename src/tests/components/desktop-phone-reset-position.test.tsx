@@ -57,22 +57,23 @@ afterEach(() => {
 describe("Reset position on the phone", () => {
   it("forgets the icon's own phone cell, in the page and in storage", async () => {
     // A phone drop keeps every icon's cell; Files was dragged to the fourth
-    // row, second column (390 px: four columns of 85 px, rows of 110 px).
+    // row, second column. Upright (390x844) the home screen is pages of four
+    // columns and six rows, each cell a share of its page (TASK-3386).
     window.localStorage.setItem(phoneCellsKey("clawbox"), JSON.stringify({
       cols: 4,
       cells: { "desktop-settings": { row: 0, col: 0 }, "desktop-chrome": { row: 0, col: 1 }, "desktop-files": { row: 3, col: 1 } },
     }));
     render(<ChromeDesktop />);
     const files = () => document.querySelector<HTMLElement>('[data-desktop-icon-id="desktop-files"]');
-    await waitFor(() => expect(files()?.style.top).toBe("330px"));
-    expect(files()!.style.left).toBe("85px");
+    await waitFor(() => expect(files()?.style.top).toBe("50%"));
+    expect(files()!.style.left).toBe("25%");
 
     fireEvent.contextMenu(files()!.firstElementChild ?? files()!, { clientX: 200, clientY: 400 });
     fireEvent.click(await screen.findByText("Reset position"));
 
     // Back in the first free cell, after Settings and Chrome.
-    await waitFor(() => expect(files()!.style.top).toBe("0px"));
-    expect(files()!.style.left).toBe("170px");
+    await waitFor(() => expect(files()!.style.top).toBe("0%"));
+    expect(files()!.style.left).toBe("50%");
     const kept = JSON.parse(window.localStorage.getItem(phoneCellsKey("clawbox")) ?? "null") as { cells: Record<string, unknown> } | null;
     expect(kept?.cells).toEqual({ "desktop-settings": { row: 0, col: 0 }, "desktop-chrome": { row: 0, col: 1 } });
   });
