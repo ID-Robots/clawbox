@@ -58,6 +58,7 @@ import { readEmbeddingPlacement, refreshCloudEmbeddingsKey, switchToCloudEmbeddi
 import type { EmbeddingSource } from "@/lib/memory-shard-state";
 import { openclawIsAbsent } from "@/lib/openclaw-config";
 import { createSerialLock } from "@/lib/serial-lock";
+import { isTrialBox } from "@/lib/trial";
 import { syncChannelAudio } from "@/lib/stt-channel";
 import { localSttInstalled } from "@/lib/stt-local";
 import { getSttPrimary, setSttPrimary, sttEngineOrder, STT_PRIMARY_KEY } from "@/lib/stt-preference";
@@ -109,10 +110,11 @@ async function embeddingsRouteReady(linked: boolean, plan: ClawboxAiPlanTier | n
 
 /** The four facts the rule is a function of. */
 export async function readCloudDefaultsFacts(): Promise<CloudDefaultsFacts> {
-  const [account, aiToken, entitlement] = await Promise.all([
+  const [account, aiToken, entitlement, trial] = await Promise.all([
     resolveClawaiEntitlementToken(),
     resolveClawaiToken(),
     readClawaiEntitlementTier(),
+    isTrialBox(),
   ]);
   // Linked is about the account, so the local-only AI lock (TASK-2501) does not
   // change it. The route probe below sends a request with the credential FOR
@@ -132,6 +134,8 @@ export async function readCloudDefaultsFacts(): Promise<CloudDefaultsFacts> {
     entitlement,
     embeddingsSupported,
     embeddingsRouteReady: aiToken !== null && await embeddingsRouteReady(linked, entitlement, embeddingsSupported),
+    // Only said where it is true, so every other box reads the facts it read before.
+    ...(trial ? { trial: true } : {}),
   };
 }
 

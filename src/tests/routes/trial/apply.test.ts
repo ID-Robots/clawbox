@@ -12,6 +12,7 @@ const configure = vi.hoisted(() => ({ POST: vi.fn() }));
 const tasks = vi.hoisted(() => ({ startProviderSignInTask: vi.fn() }));
 const harness = vi.hoisted(() => ({ getActiveHarness: vi.fn() }));
 const hermes = vi.hoisted(() => ({ applyClawaiToHermes: vi.fn() }));
+const defaults = vi.hoisted(() => ({ runTrialClaimDefaults: vi.fn() }));
 
 vi.mock("@/lib/config-store", () => ({
   get: vi.fn(async (key: string) => store.get(key)),
@@ -34,6 +35,7 @@ vi.mock("@/app/setup-api/ai-models/configure/route", () => configure);
 vi.mock("@/lib/provider-auth-tasks", () => tasks);
 vi.mock("@/lib/harness", () => harness);
 vi.mock("@/lib/hermes-clawai", () => hermes);
+vi.mock("@/lib/trial-defaults", () => defaults);
 const prep = vi.hoisted(() => ({
   saveOpenclawApiKey: vi.fn(),
   readGatewayProviderAuth: vi.fn(),
@@ -106,6 +108,8 @@ describe("POST /setup-api/trial/apply", () => {
     await expect(apply()).resolves.toEqual({ status: 405, body: null });
     expect(trial.readTrialClaimFile).not.toHaveBeenCalled();
     expect(store.size).toBe(0);
+    expect(tasks.startProviderSignInTask).not.toHaveBeenCalled();
+    expect(defaults.runTrialClaimDefaults).not.toHaveBeenCalled();
   });
 
   it("answers a GET through the catch-all, as before it existed", async () => {
@@ -162,6 +166,20 @@ describe("POST /setup-api/trial/apply", () => {
     const sent = configure.POST.mock.calls[0][0] as Request;
     expect(new URL(sent.url).pathname).toBe("/setup-api/ai-models/configure");
     expect(await sent.json()).toEqual({ scope: "primary", provider: "clawai", apiKey: CLAWAI, authMode: "subscription", clawaiTier: "pro" });
+  });
+
+  it("starts the trial's claim defaults once the sign-in task ended well, never holding the task for them (TASK-3374)", async () => {
+    await apply();
+    const spec = tasks.startProviderSignInTask.mock.calls[0][0];
+    expect(defaults.runTrialClaimDefaults).not.toHaveBeenCalled();
+    // Never awaited: a defaults run that never settles still lets the task end.
+    defaults.runTrialClaimDefaults.mockReturnValue(new Promise(() => {}));
+    expect(spec.onEnd({ ok: true, result: { success: true } })).toBeUndefined();
+    expect(defaults.runTrialClaimDefaults).toHaveBeenCalledWith(CLAWAI);
+    // A sign-in that failed has no ClawBox AI to set anything up on.
+    defaults.runTrialClaimDefaults.mockClear();
+    spec.onEnd({ ok: false, error: "nope" });
+    expect(defaults.runTrialClaimDefaults).not.toHaveBeenCalled();
   });
 
   it("names a configure that failed as the task's failure", async () => {

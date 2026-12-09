@@ -94,6 +94,18 @@ describe("resolveClawaiCloudDefaults", () => {
     expect(noRoute.tts.source).toBe("cloud");
     expect(noRoute.embeddings.source).toBe("local");
   });
+
+  it("speaks in the cloud on a linked trial ClawBox whatever tier word its claim carried (TASK-3380)", () => {
+    for (const entitlement of ["free", "flash", "pro", null] as const) {
+      expect(resolveClawaiCloudDefaults(facts({ entitlement, trial: true })).tts).toEqual({ source: "cloud", reason: null });
+      // The physical twin: the same facts without the trial flag keep the plan rule.
+      if (entitlement !== "pro") {
+        expect(resolveClawaiCloudDefaults(facts({ entitlement })).tts).toEqual({ source: "local", reason: "plan" });
+      }
+    }
+    // A trial that is not linked has no cloud to speak through.
+    expect(resolveClawaiCloudDefaults(facts({ linked: false, trial: true })).tts).toEqual({ source: "local", reason: "not_linked" });
+  });
 });
 
 describe("ownerChoiceFrom", () => {

@@ -65,6 +65,26 @@ export async function setVoiceAutoReply(enabled: boolean): Promise<void> {
   await set(VOICE_AUTO_REPLY_KEY, enabled);
 }
 
+/**
+ * Spoken replies ON for a trial ClawBox's claim (TASK-3380, called from
+ * `@/lib/trial-defaults` alone): written only where NOTHING is stored, so an
+ * answer the owner gave — either way — is never overwritten, and an
+ * unreadable store writes nothing. The same two halves, in the same order, as
+ * the tts route's switch: OpenClaw's `tts.auto` first (`inbound`, hot-applied,
+ * never a restart) where OpenClaw is the harness, then the store. Answers
+ * whether it wrote.
+ */
+export async function enableVoiceAutoReplyIfUnset(harness: "openclaw" | "hermes"): Promise<boolean> {
+  const stored = await getKnown(VOICE_AUTO_REPLY_KEY).catch(() => ({ value: undefined, known: false }));
+  if (!stored.known || stored.value !== undefined) return false;
+  const { openclawIsAbsent, readConfig, runOpenclawConfigSet } = await import("@/lib/openclaw-config");
+  if (harness === "openclaw" && !openclawIsAbsent()) {
+    await runOpenclawConfigSet([`${ttsHomeOf(await readConfig())}.auto`, ttsAutoModeFor(true)]);
+  }
+  await set(VOICE_AUTO_REPLY_KEY, true);
+  return true;
+}
+
 /** The config-store key of the second switch: auto-play every spoken reply. */
 export const VOICE_AUTO_PLAY_ALL_KEY = "voice_auto_play_all";
 

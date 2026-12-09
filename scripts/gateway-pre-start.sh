@@ -4822,7 +4822,16 @@ _clawai_plan_tier, _clawai_device_tier = _clawai_tier_stamps()
 # belongs on THIS side alone: arming is recoverable (our own fields, our own
 # values, taken back by the next boot once the plan is on record), and every box
 # in the field has no plan recorded until its first successful status poll.
-_clawai_speech_entitled = (
+#
+# A TRIAL ClawBox (a cloud VM with /etc/clawbox/trial.env, TASK-3380) is
+# entitled whatever tier word its claim carried and never withdrawn: the trial
+# is sold as Pro with a usage cap, its claim's token is what the portal serves
+# speech to, and a VM has no voice of its own to fall back to. The same rule
+# as `facts.trial` in src/lib/clawai-cloud-defaults-state.ts and
+# `readClawaiSpeechWithdrawable`. The path is a binding so the suite can point
+# it at a temporary file; the shell never sets it.
+_clawai_trial_box = os.path.exists(globals().get("CLAWBOX_TRIAL_ENV_PATH", "/etc/clawbox/trial.env"))
+_clawai_speech_entitled = _clawai_trial_box or (
     _clawai_plan_tier or _clawai_device_tier
 ) == CLAWBOX_SPEECH_DEVICE_TIER
 
@@ -4832,7 +4841,7 @@ _clawai_speech_entitled = (
 # with the customer's configuration gone. A box whose plan is not on record
 # keeps what it has. The cost of holding is a refused round trip per spoken
 # reply until the next poll; the cost of deleting is a Max subscriber's voice.
-_clawai_speech_withdrawable = bool(
+_clawai_speech_withdrawable = not _clawai_trial_box and bool(
     _clawai_plan_tier and _clawai_plan_tier != CLAWBOX_SPEECH_DEVICE_TIER
 )
 

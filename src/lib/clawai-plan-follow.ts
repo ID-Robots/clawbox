@@ -173,6 +173,11 @@ async function withdrawOpenclawCloudVoice(): Promise<boolean> {
   ]);
   const config = await readConfig();
   if (withoutClawboxCloudVoice(config, clawboxAiProxyUrls()) === config) return false;
+  // A trial ClawBox keeps its cloud voice whatever plan word the portal
+  // answers (TASK-3380), and its boot script withdraws nothing: a restart
+  // here would take the chat down for nothing.
+  const { isTrialBox } = await import("@/lib/trial");
+  if (await isTrialBox()) return false;
   return await restartGatewayForBootScript("withdraws the cloud voice the plan no longer covers");
 }
 

@@ -11,6 +11,7 @@ import { OPENCLAW_HOME, gatewayIsAbsent, openclawSkillsAgentArgs, restartGateway
 import { deepseekPluginOnDisk, installDeepseekProviderPlugin } from "@/lib/openclaw-deepseek-plugin";
 import { startProviderSignInTask, type ProviderSaveOutcome } from "@/lib/provider-auth-tasks";
 import { applyTrialClaim, isTrialBox, readTrialClaimFile, readTrialRecord, type TrialClaim } from "@/lib/trial";
+import { runTrialClaimDefaults } from "@/lib/trial-defaults";
 
 export const dynamic = "force-dynamic";
 
@@ -71,6 +72,12 @@ function startTrialClawai(claim: TrialClaim): "started" | "busy" | "none" {
     label: "ClawBox AI",
     ask: { trialClaim: claim.claimId },
     save: () => saveTrialClawai(token, claim.clawaiTier),
+    // The trial's own defaults (src/lib/trial-defaults.ts) once ClawBox AI is
+    // in, DETACHED: the task — and the chat's "getting ready" that ends with
+    // it — never waits for them, and they restart nothing.
+    onEnd: (end) => {
+      if (end.ok) void runTrialClaimDefaults(token);
+    },
   });
   if (!start.ok || !start.started) {
     console.warn("[trial/apply] ClawBox AI not started: another provider change holds the box");
