@@ -118,6 +118,7 @@ import {
   easeOutCubic,
   edgeTurn,
   isPhonePortrait,
+  landscapeCellsToStore,
   phonePageCellBox,
   phonePageCount,
   phonePageOf,
@@ -2121,10 +2122,11 @@ function ChromeDesktopInner() {
     () => (isMobile ? placePhoneIcons(phoneHomeIds, phonePortrait ? rebasePhoneCells(phoneCells, phonePageRowCount) : phoneCells, GRID_COLS, iconLayout) : null),
     [isMobile, phoneHomeIds, phonePortrait, phoneCells, phonePageRowCount, GRID_COLS, iconLayout],
   );
-  // What a drop keeps: upright, the rows of a page too, so each icon stays on its page.
+  // What a drop keeps: upright, the rows of a page too, so each icon stays on
+  // its page; on its side, also the stored rows and the upright-only cells.
   const phoneCellsToStore = useCallback(
-    (cells: IconLayout): PhoneIconCells => (phonePortrait ? { cols: GRID_COLS, rows: phonePageRowCount, cells } : { cols: GRID_COLS, cells }),
-    [phonePortrait, GRID_COLS, phonePageRowCount],
+    (cells: IconLayout): PhoneIconCells => (phonePortrait ? { cols: GRID_COLS, rows: phonePageRowCount, cells } : landscapeCellsToStore(phoneCells, cells, GRID_COLS)),
+    [phonePortrait, GRID_COLS, phonePageRowCount, phoneCells],
   );
 
   // What gets SAVED. Always the column encoding, even while a phone draws the

@@ -23,6 +23,7 @@ import {
   snapPhonePage,
   swipeSpeed,
 } from "@/lib/phone-home-pages";
+import * as homePages from "@/lib/phone-home-pages";
 
 /**
  * The phone's home screen as pages (TASK-3386): every app on pages of a fixed
@@ -249,5 +250,41 @@ describe("the swipe", () => {
     expect(edgeTurn(W - PAGE_EDGE_ZONE_PX, W)).toBe(1);
     expect(edgeTurn(W - 1, W)).toBe(1);
     expect(edgeTurn(10, 0)).toBe(0);
+  });
+});
+
+describe("a drop on the phone on its side (landscape)", () => {
+  // Upright: Files alone on page 2 (row 7 with six rows a page); Terminal is
+  // an app only the upright home pages draw. On its side the grid is 8 wide.
+  const upright: PhoneIconCells = {
+    cols: COLS,
+    rows: ROWS,
+    cells: { "desktop-settings": { row: 0, col: 0 }, "desktop-files": { row: 7, col: 1 }, "desktop-terminal": { row: 9, col: 2 } },
+  };
+
+  it("keeps the stored page height and the cells of apps landscape does not draw", () => {
+    // Landscape draws Settings and Files only; Settings is dragged to the second column.
+    const landscape: IconLayout = { "desktop-settings": { row: 0, col: 1 }, "desktop-files": { row: 7, col: 1 } };
+    const kept = homePages.landscapeCellsToStore(upright, landscape, 8);
+    expect(kept).toEqual({
+      cols: 8,
+      rows: ROWS,
+      cells: { "desktop-settings": { row: 0, col: 1 }, "desktop-files": { row: 7, col: 1 }, "desktop-terminal": { row: 9, col: 2 } },
+    });
+    // It round-trips through storage, and upright again every icon keeps its page.
+    const parsed = parsePhoneCells(JSON.stringify(kept));
+    expect(parsed?.rows).toBe(ROWS);
+    const ids = ["desktop-settings", "desktop-files", "desktop-terminal"];
+    const back = placePhoneIcons(ids, rebasePhoneCells(parsed, ROWS), COLS, dense(ids));
+    expect(phonePageOf(back["desktop-files"], ROWS).page).toBe(1);
+    expect(back["desktop-terminal"]).toEqual({ row: 9, col: 2 });
+    // A later screen height still re-bases them per page.
+    expect(rebasePhoneCells(parsed, 7)?.cells["desktop-files"]).toEqual({ row: 8, col: 1 });
+  });
+
+  it("writes what landscape drew over a stale stored cell, and no rows where none were stored", () => {
+    const kept = homePages.landscapeCellsToStore({ cols: COLS, cells: { a: { row: 3, col: 0 } } }, { a: { row: 0, col: 5 } }, 8);
+    expect(kept).toEqual({ cols: 8, cells: { a: { row: 0, col: 5 } } });
+    expect(homePages.landscapeCellsToStore(null, { a: { row: 0, col: 0 } }, 8)).toEqual({ cols: 8, cells: { a: { row: 0, col: 0 } } });
   });
 });

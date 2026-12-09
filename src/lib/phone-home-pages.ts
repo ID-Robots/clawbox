@@ -112,6 +112,20 @@ export function rebasePhoneCells(stored: PhoneIconCells | null, rows: number): P
 }
 
 /**
+ * What a drop on the phone ON ITS SIDE keeps: the landscape grid's cells, plus
+ * what only the upright pages know — the page height already stored (so
+ * `rebasePhoneCells` still keeps each icon on its page) and the cells of apps
+ * landscape does not draw (those standing only on the home pages).
+ */
+export function landscapeCellsToStore(stored: PhoneIconCells | null, cells: IconLayout, cols: number): PhoneIconCells {
+  const kept: IconLayout = {};
+  for (const [id, cell] of Object.entries(stored?.cells ?? {})) {
+    if (!Object.prototype.hasOwnProperty.call(cells, id)) kept[id] = cell;
+  }
+  return { cols, ...(stored?.rows !== undefined ? { rows: stored.rows } : {}), cells: { ...kept, ...cells } };
+}
+
+/**
  * The cell under a point on the pager. `rect` is the first page's box where it
  * stands NOW (its left moves with the pages); a point right of it falls on a
  * later page. Null outside the pages' height or left of the first page.
