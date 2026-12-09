@@ -23,7 +23,7 @@
  *  4. The helper sub-agents run on a model the answering account HAS.
  *     `deepseek-v4-flash` is not a name Anthropic knows.
  */
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const configGet = vi.hoisted(() => vi.fn());
 const configGetAll = vi.hoisted(() => vi.fn());
@@ -53,6 +53,16 @@ vi.mock("@/lib/coding-openai", async (importOriginal) => ({
   getOpenAIConnection,
 }));
 
+// A trial ClawBox is `/etc/clawbox/trial.env` (TASK-3379); off unless a case says so.
+const isTrialBox = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/trial", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/trial")>()),
+  isTrialBox,
+}));
+
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import {
   ANTHROPIC_MODELS,
   CODING_AGENT_PROVIDER_CONFIG_KEY,
@@ -73,6 +83,7 @@ import {
 } from "@/lib/coding-provider";
 import { codexHome } from "@/lib/coding-openai";
 import {
+  CLAWAI_TRIAL_PENDING,
   CodingAgentError,
   HELPER_MODEL,
   buildRunArgs,
@@ -94,6 +105,7 @@ beforeEach(() => {
   getAnthropicConnection.mockReset().mockResolvedValue(DISCONNECTED);
   hasAnthropicLogin.mockReset().mockReturnValue(false);
   getOpenAIConnection.mockReset().mockResolvedValue(OPENAI_OFF);
+  isTrialBox.mockReset().mockResolvedValue(false);
 });
 
 describe("the vocabulary", () => {
@@ -675,5 +687,120 @@ describe("readiness, per provider", () => {
     expect(openai.problems.join(" ")).not.toMatch(/Claude Code|claude-ds/);
     if (out.capabilityDropAvailable && out.harnessHealthy) expect(openai.ready).toBe(true);
     expect(out.ready).toBe(openai.ready);
+  });
+});
+
+/**
+ * A trial ClawBox (TASK-3379): ClawBox AI is the trial's own account and the
+ * claim brings its token, so the Coding Agent never sends the visitor to a
+ * sign-in, a wizard or an upgrade. Each case runs on a box whose own half is in
+ * place — Claude Code, the wrapper and setpriv in a home of the test's own — so
+ * the token is the only thing that differs, and each has its physical twin.
+ */
+describe("a trial ClawBox", () => {
+  let home: string;
+  let savedHome: string | undefined;
+
+  beforeEach(() => {
+    savedHome = process.env.HOME;
+    home = mkdtempSync(path.join(os.tmpdir(), "clawbox-trial-coding-"));
+    const bin = path.join(home, ".local", "bin");
+    mkdirSync(bin, { recursive: true });
+    for (const name of ["claude", "claude-ds", "setpriv"]) {
+      writeFileSync(path.join(bin, name), "#!/bin/sh\nexit 0\n", "utf-8");
+      chmodSync(path.join(bin, name), 0o755);
+    }
+    process.env.HOME = home;
+  });
+
+  afterEach(() => {
+    if (savedHome === undefined) delete process.env.HOME;
+    else process.env.HOME = savedHome;
+    rmSync(home, { recursive: true, force: true });
+  });
+
+  async function readiness(config: Record<string, unknown>, trial: boolean) {
+    isTrialBox.mockResolvedValue(trial);
+    configGetAll.mockResolvedValue(config);
+    const lib = await import("@/lib/coding-agent");
+    return lib.checkReadiness();
+  }
+
+  it("is getting ready, not signed out, while the claim's token is on its way", async () => {
+    const out = await readiness({}, true);
+    const clawai = out.providers.find((p) => p.id === "clawbox-ai")!;
+    expect(out.claudeInstalled).toBe(true);
+    expect(clawai.problems).toEqual([CLAWAI_TRIAL_PENDING]);
+    expect(out.problems).toEqual([CLAWAI_TRIAL_PENDING]);
+    expect(out.problems.join(" ")).not.toMatch(/sign in/i);
+    // Not ready: a run waits for the token. But the MCP probe registers on it.
+    expect(out.ready).toBe(false);
+    expect(out.anyProviderReady).toBe(false);
+    expect(out.clawaiPending).toBe(true);
+  });
+
+  it("a physical box with no token is unchanged: signed out, sent to sign in, no pending flag", async () => {
+    const out = await readiness({}, false);
+    expect(out.providers.find((p) => p.id === "clawbox-ai")!.problems.join(" ")).toMatch(/ClawBox AI is not connected.*sign in to ClawBox AI/);
+    expect(out.ready).toBe(false);
+    expect("clawaiPending" in out).toBe(false);
+  });
+
+  it("is ready once the token is saved, on a trial box as on any other", async () => {
+    for (const trial of [true, false]) {
+      const out = await readiness({ clawai_token: "claw_token" }, trial);
+      expect(out.ready, `trial=${trial}`).toBe(true);
+      expect("clawaiPending" in out).toBe(false);
+    }
+  });
+
+  it("is not pending while anything else is in the way: the tools wait for the harness as anywhere", async () => {
+    rmSync(path.join(home, ".local", "bin", "claude-ds"));
+    const out = await readiness({}, true);
+    expect(out.wrapperInstalled).toBe(false);
+    expect("clawaiPending" in out).toBe(false);
+  });
+
+  it("refuses a run until the token lands, in words that send nobody to a sign-in", async () => {
+    configGet.mockImplementation(async (key: string) => (key === "coding_agent_enabled" ? true : undefined));
+    const lib = await import("@/lib/coding-agent");
+    const refusal = async (trial: boolean) => {
+      isTrialBox.mockResolvedValue(trial);
+      configGetAll.mockResolvedValue({ coding_agent_enabled: true });
+      const err = await lib.startRun({ task: "Do the thing", directory: "/nonexistent-for-this-test", source: "owner", provider: "clawbox-ai" })
+        .then(() => null, (e: unknown) => e);
+      expect(err).toBeInstanceOf(CodingAgentError);
+      return err as CodingAgentError;
+    };
+    const trial = await refusal(true);
+    expect(trial.kind).toBe("not_ready");
+    expect(trial.message).toBe(CLAWAI_TRIAL_PENDING);
+    // The physical twin: the same refusal, still pointing at the sign-in.
+    const physical = await refusal(false);
+    expect(physical.kind).toBe("not_ready");
+    expect(physical.message).toMatch(/sign in to ClawBox AI/);
+  });
+
+  it("opens on the app's home, with the plan gate satisfied whatever tier the claim carries", async () => {
+    const lib = await import("@/lib/coding-agent");
+    const status = async (config: Record<string, unknown>, trial: boolean) => {
+      isTrialBox.mockResolvedValue(trial);
+      configGetAll.mockResolvedValue(config);
+      return lib.getCodingAgentStatus();
+    };
+    for (const tier of [undefined, "free", "flash", "pro"]) {
+      const config = tier ? { clawai_plan_tier: tier } : {};
+      const trial = await status(config, true);
+      expect(trial.setupComplete, `tier=${tier}`).toBe(true);
+      expect(trial.planGate.satisfied, `tier=${tier}`).toBe(true);
+      expect(trial.enabled).toBe(true);
+    }
+    // A Reset on a trial box is still the owner's: the explicit flag wins.
+    expect((await status({ coding_agent_setup_complete: false }, true)).setupComplete).toBe(false);
+    // The physical twin: the wizard, and the gate on the plan as before.
+    const physical = await status({ clawai_plan_tier: "free" }, false);
+    expect(physical.setupComplete).toBe(false);
+    expect(physical.planGate.satisfied).toBe(false);
+    expect((await status({ clawai_plan_tier: "flash" }, false)).planGate.satisfied).toBe(true);
   });
 });

@@ -635,6 +635,41 @@ describe("CodingAgentApp", () => {
   });
 
   /**
+   * A trial ClawBox (TASK-3379): its ClawBox AI comes with the claim, so while
+   * the token is on its way the app says it is getting ready — one calm line,
+   * no checklist, no amber sign-in sentence, no way to a sign-in.
+   */
+  describe("on a trial ClawBox whose ClawBox AI is still on its way", () => {
+    const SIGNED_OUT = {
+      ready: false, wrapperInstalled: true, claudeInstalled: true, clawaiConnected: false,
+      problems: ["ClawBox AI is not connected. Open Settings → AI Models and sign in to ClawBox AI first."],
+    };
+
+    it("says it is setting up ClawBox AI, and nothing else", async () => {
+      stubFetch({
+        enabled: true,
+        readiness: { ...SIGNED_OUT, clawaiPending: true, problems: ["ClawBox AI is still being set up on this trial ClawBox. Try again in a minute."] } as typeof NOT_READY,
+      });
+      render(<CodingAgentApp />);
+      const row = await screen.findByTestId("coding-agent-readiness-pending");
+      expect(within(row).getByRole("status").textContent).toBe(t("ai.settingUp", { provider: t("codingAgent.clawai") }));
+      expect(screen.queryByTestId("coding-agent-readiness-line")).toBeNull();
+      expect(screen.queryByTestId("coding-agent-readiness-settings")).toBeNull();
+      expect(screen.queryByRole("alert")).toBeNull();
+      expect(document.body.textContent).not.toMatch(/sign in/i);
+    });
+
+    it("a physical box with no token is unchanged: not connected, and the way to Settings", async () => {
+      stubFetch({ enabled: true, readiness: SIGNED_OUT as typeof NOT_READY });
+      render(<CodingAgentApp />);
+      const line = await screen.findByTestId("coding-agent-readiness-line");
+      expect(line.textContent).toBe(t("codingAgent.notReady", { what: `${t("codingAgent.clawai")} · ${t("codingAgent.notConnected")}` }));
+      expect(screen.getByTestId("coding-agent-readiness-settings")).toBeInTheDocument();
+      expect(screen.queryByTestId("coding-agent-readiness-pending")).toBeNull();
+    });
+  });
+
+  /**
    * The state nothing on the box could describe: everything installed,
    * everything connected, and runs dying on arrival because the model the
    * harness asks for is not one this plan can have.

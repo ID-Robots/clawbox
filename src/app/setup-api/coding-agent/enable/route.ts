@@ -32,8 +32,10 @@ import {
   setRoleModels,
   setSetupComplete,
   setTeamDynamic,
+  trialPlanGate,
 } from "@/lib/coding-agent";
 import { PR_BODY_TASK_MODES } from "@/lib/coding-pr-body";
+import { isTrialBox } from "@/lib/trial";
 import { isSameOriginRequest } from "@/lib/same-origin";
 
 export const dynamic = "force-dynamic";
@@ -269,7 +271,8 @@ export async function POST(request: Request) {
   // account cannot do is turn it on or mark setup complete, which is what
   // stops a new box from getting through the wizard.
   if (bodyWouldEnable(fields)) {
-    const gate = await readPlanGate();
+    // A trial ClawBox comes with it, whatever its claim's tier (TASK-3379).
+    const gate = trialPlanGate(await readPlanGate(), await isTrialBox());
     if (!gate.satisfied) return refusePaidPlan("coding_agent", gate);
   }
   if (typeof fields.defaultDirectory === "string" && fields.defaultDirectory.length > MAX_DIRECTORY_CHARS) {

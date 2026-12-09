@@ -215,6 +215,7 @@ import { registerOrStartServerApp } from "@/lib/app-server-start";
 import { APP_ID_RE } from "@/lib/code-projects";
 import { taskTitle } from "@/lib/task-title";
 import { planGateFor, type PlanGate } from "@/lib/paid-plan-gate";
+import { isTrialBox } from "@/lib/trial";
 import { planEntitlementFromStore } from "@/lib/plan-entitlement";
 import {
   concretePrefix,
@@ -2527,6 +2528,15 @@ export interface CodingHarnessReadiness {
    * the tools away from a caller that would have named it.
    */
   anyProviderReady: boolean;
+  /**
+   * A trial ClawBox (TASK-3379) whose ClawBox AI token is the ONE thing in the
+   * way of a ClawBox AI run: the claim brings it (pool time has none), so this
+   * is "getting ready", not "sign in". The MCP probe registers the coding
+   * tools on it — its server starts before the claim and the claim's save
+   * restarts nothing — and a run still answers not-ready until the token is
+   * saved. Present only on a trial box.
+   */
+  clawaiPending?: true;
 }
 
 /** One role of a coding team as its next fresh run would start: the answer `startRun` gives it. */
@@ -3220,12 +3230,13 @@ export async function checkRoleModelsPatch(patch: unknown): Promise<string | nul
  * verdict the spawn gate reaches for that provider — nothing new is checked.
  */
 export async function teamRoleModelMap(): Promise<TeamRoleModelMap> {
-  const [config, locked] = await Promise.all([configGetAll(), cloudAiLockOn()]);
+  const [config, locked, trial] = await Promise.all([configGetAll(), cloudAiLockOn(), isTrialBox()]);
   const readiness = await readinessWith(
     config.clawai_token,
     config[HARNESS_FAULT_CONFIG_KEY],
     lockedDefaultProvider(codingProviderFrom(config[CODING_AGENT_PROVIDER_CONFIG_KEY]), locked),
     locked,
+    trial,
   );
   return roleModelMapFrom(config, readiness, locked);
 }
@@ -4242,12 +4253,13 @@ export async function clearHarnessFault(): Promise<void> {
 }
 
 export async function checkReadiness(): Promise<CodingHarnessReadiness> {
-  const [config, locked] = await Promise.all([configGetAll(), cloudAiLockOn()]);
+  const [config, locked, trial] = await Promise.all([configGetAll(), cloudAiLockOn(), isTrialBox()]);
   return readinessWith(
     config.clawai_token,
     config[HARNESS_FAULT_CONFIG_KEY],
     lockedDefaultProvider(codingProviderFrom(config[CODING_AGENT_PROVIDER_CONFIG_KEY]), locked),
     locked,
+    trial,
   );
 }
 
@@ -4257,6 +4269,13 @@ const ANTHROPIC_MISSING =
 
 const CLAWAI_MISSING =
   "ClawBox AI is not connected. Open Settings → AI Models and sign in to ClawBox AI first.";
+
+/**
+ * The same fact on a trial ClawBox (TASK-3379): its ClawBox AI comes with the
+ * claim, so there is nothing to sign in to — only a moment to wait.
+ */
+export const CLAWAI_TRIAL_PENDING =
+  "ClawBox AI is still being set up on this trial ClawBox. Try again in a minute.";
 
 /** Why an `openai` run cannot start, in the owner's words. */
 const OPENAI_MISSING =
@@ -4279,7 +4298,7 @@ const CODEX_MISSING =
  * unconnected on the other. `ready` is the box's half plus the DEFAULT
  * provider's, because that is the run a caller who names nothing gets.
  */
-async function readinessWith(token: unknown, faultRaw: unknown, defaultProvider: CodingProvider, locked: boolean): Promise<CodingHarnessReadiness> {
+async function readinessWith(token: unknown, faultRaw: unknown, defaultProvider: CodingProvider, locked: boolean, trial: boolean): Promise<CodingHarnessReadiness> {
   const [wrapperInstalled, claudePath, setprivPath, anthropic, openai, scope, localEngine] = await Promise.all([
     isExecutableFile(wrapperPath()),
     findExecutableOnPath("claude"),
@@ -4343,7 +4362,7 @@ async function readinessWith(token: unknown, faultRaw: unknown, defaultProvider:
       if (!openai.codexInstalled) return [CODEX_MISSING];
       return openai.connected ? [] : [OPENAI_MISSING];
     }
-    return clawaiConnected ? [] : [CLAWAI_MISSING];
+    return clawaiConnected ? [] : [trial ? CLAWAI_TRIAL_PENDING : CLAWAI_MISSING];
   };
   // The Claude Code half is shared by every provider but `openai`. Carried into
   // `shared` when any of the providers it stops is one the box would run — the
@@ -4367,6 +4386,11 @@ async function readinessWith(token: unknown, faultRaw: unknown, defaultProvider:
   });
   const forDefault = providers.find((p) => p.id === defaultProvider) ?? providers[0];
   const anyProviderReady = providers.some((p) => p.ready);
+  // A trial box whose ClawBox AI run waits on the claim's token and on nothing
+  // else (TASK-3379). Never on a physical box, whose payload stays as it was.
+  const clawai = providers.find((p) => p.id === "clawbox-ai");
+  const clawaiPending = trial && shared.length === 0 && clawai !== undefined
+    && clawai.problems.length === 1 && clawai.problems[0] === CLAWAI_TRIAL_PENDING;
   return {
     ready: forDefault.ready,
     wrapperInstalled,
@@ -4387,6 +4411,7 @@ async function readinessWith(token: unknown, faultRaw: unknown, defaultProvider:
     problems: [...shared, ...forDefault.problems],
     providers,
     anyProviderReady,
+    ...(clawaiPending ? { clawaiPending: true as const } : {}),
   };
 }
 
@@ -4533,7 +4558,7 @@ async function assertProviderReady(provider: CodingProvider): Promise<void> {
   }
   const token = await configGet("clawai_token");
   if (typeof token !== "string" || token.trim() === "") {
-    throw new CodingAgentError("not_ready", CLAWAI_MISSING);
+    throw new CodingAgentError("not_ready", (await isTrialBox()) ? CLAWAI_TRIAL_PENDING : CLAWAI_MISSING);
   }
 }
 
@@ -4542,14 +4567,14 @@ export async function getCodingAgentStatus(): Promise<CodingAgentStatus> {
   // polls this, and each getter above opens and parses the file on its own.
   // The lock is its own read: it fails CLOSED on a store it cannot read,
   // which a snapshot that came back empty cannot say.
-  const [config, locked] = await Promise.all([configGetAll(), cloudAiLockOn()]);
+  const [config, locked, trial] = await Promise.all([configGetAll(), cloudAiLockOn(), isTrialBox()]);
   const enabled = codingAgentEnabledFrom(config[CODING_AGENT_CONFIG_KEY]);
   const defaultDirectory = defaultDirectoryFrom(config[CODING_AGENT_DIR_CONFIG_KEY]);
   const effort = effortFrom(config[CODING_AGENT_EFFORT_CONFIG_KEY]);
   const storedProvider = codingProviderFrom(config[CODING_AGENT_PROVIDER_CONFIG_KEY]);
   const provider = lockedDefaultProvider(storedProvider, locked);
   const [readiness, projectFolders, localEngine] = await Promise.all([
-    readinessWith(config.clawai_token, config[HARNESS_FAULT_CONFIG_KEY], provider, locked),
+    readinessWith(config.clawai_token, config[HARNESS_FAULT_CONFIG_KEY], provider, locked, trial),
     readFolderNames(defaultDirectory),
     localCodingEngine(),
   ]);
@@ -4561,8 +4586,9 @@ export async function getCodingAgentStatus(): Promise<CodingAgentStatus> {
     // we already hold. `planEntitlementFromStore` is the same rule over the
     // snapshot — the ClawBox AI plan/badge pair, or a subscription linked for
     // its plan alone (TASK-2501) — so this cannot disagree with the routes
-    // that refuse on it.
-    planGate: planGateFor(planEntitlementFromStore(config).tier),
+    // that refuse on it. A trial ClawBox comes with the Coding Agent whatever
+    // tier its claim carries (TASK-3379), as the enable route agrees.
+    planGate: trialPlanGate(planGateFor(planEntitlementFromStore(config).tier), trial),
     defaultDirectory,
     suggestedDirectory: suggestedDefaultDirectory(),
     ready: enabled && readiness.ready,
@@ -4648,8 +4674,16 @@ export async function getCodingAgentStatus(): Promise<CodingAgentStatus> {
       ? config[CODING_AGENT_SETUP_CONFIG_KEY] === true
       // An explicit `true` only: the switch is ON by default now, and an absent
       // key is a box nobody has set up, not one set up before the wizard.
-      : config[CODING_AGENT_CONFIG_KEY] === true,
+      // A trial ClawBox is set up for its visitor (TASK-3379): the wizard's
+      // first step is a ClawBox AI sign-in or an upgrade, and a trial has
+      // neither to offer. An explicit flag (a Reset) still wins.
+      : config[CODING_AGENT_CONFIG_KEY] === true || trial,
   };
+}
+
+/** The Coding Agent's plan gate on a trial ClawBox: satisfied, whatever the claim's tier (TASK-3379). */
+export function trialPlanGate(gate: PlanGate, trial: boolean): PlanGate {
+  return trial ? { ...gate, satisfied: true } : gate;
 }
 
 // ─── The runs store ──────────────────────────────────────────────────────────

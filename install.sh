@@ -15215,7 +15215,13 @@ step_coding_harness() {
   # Test mode has no network for claude.ai and no reason to download a binary,
   # but the wrapper is a file copy — install it so e2e-install exercises the
   # real delivery path instead of skipping the whole step.
-  if is_test_mode; then
+  # A cloud VM (is_cloud_vm, the trial image) runs in test mode for the Jetson
+  # steps alone: it is a real box on the internet whose Coding Agent needs
+  # Claude Code, so it downloads it and reports the verdict below like any
+  # ClawBox (TASK-3379). The e2e container (test mode, no cloud-vm.env) still
+  # skips. post_update calls this step too, so an image built before this gets
+  # Claude Code with its next update.
+  if is_test_mode && ! is_cloud_vm; then
     echo "  CLAWBOX_TEST_MODE=1, skipping the Claude Code download"
   else
     # Still swallowed here: a download that failed is not the verdict, the
@@ -15226,7 +15232,7 @@ step_coding_harness() {
   install_claude_ds_wrapper || true
   ensure_clawbox_bashrc_path
 
-  if is_test_mode; then
+  if is_test_mode && ! is_cloud_vm; then
     return 0
   fi
 
