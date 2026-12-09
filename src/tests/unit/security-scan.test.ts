@@ -493,6 +493,21 @@ describe("startSecurityScan", () => {
     expect(status).toMatchObject({ aiReview: false, aiReviewer: null });
   });
 
+  it("names ClawBox AI, not the Anthropic account, when no account in the pool can answer", async () => {
+    const accounts = await import("@/lib/anthropic-accounts");
+    await setAiReview(true);
+    try {
+      vi.mocked(accounts.readAccounts).mockResolvedValueOnce([{ id: "a1", status: "expired", limitedUntil: null }] as never);
+      expect((await getSecurityScanStatus()).aiReviewer).toBe("clawbox-ai");
+      vi.mocked(accounts.readAccounts).mockResolvedValueOnce([{ id: "a1", status: "limited", limitedUntil: Date.now() + 3_600_000 }] as never);
+      expect((await getSecurityScanStatus()).aiReviewer).toBe("clawbox-ai");
+      vi.mocked(accounts.readAccounts).mockResolvedValueOnce([{ id: "a1", status: "ok", limitedUntil: null }] as never);
+      expect((await getSecurityScanStatus()).aiReviewer).toBe("anthropic");
+    } finally {
+      await configSet(AI_REVIEW_CONFIG_KEY, undefined);
+    }
+  });
+
   it("with the opt-in on hands the review today's findings, and off again sends nothing from the next scan", async () => {
     await setAiReview(true);
     try {

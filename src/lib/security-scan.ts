@@ -49,6 +49,7 @@ import { constants as fsConstants, promises as fs } from "node:fs";
 import os from "node:os";
 
 import { prepareAccount, readAccounts, removeCredentialHandoffs, writeCredentialHandoff } from "./anthropic-accounts";
+import { isUsableFor } from "./anthropic-limit";
 import { DATA_DIR, get as configGet, set as configSet } from "./config-store";
 import { economyModelForProvider, type CodingProvider } from "./coding-provider";
 import { cloudAiLockOn } from "./feature-engine";
@@ -926,10 +927,13 @@ export async function getSecurityScanStatus(): Promise<SecurityScanStatus> {
     DEFAULT_REPAIR_DEPS.isOpenclaw().catch(() => false),
   ]);
   // Who reviewProvider() hands the findings to: the box's own model under the
-  // local-only lock, else the owner's Anthropic account, else ClawBox AI.
+  // local-only lock, else a usable Anthropic account (the same rule its
+  // prepareAccount pick uses: an expired, revoked or limited one is skipped),
+  // else ClawBox AI.
   let aiReviewer: SecurityScanStatus["aiReviewer"] = null;
   if (aiReview) {
-    aiReviewer = (await cloudAiLockOn()) ? "local" : (await readAccounts().catch(() => [])).length > 0 ? "anthropic" : "clawbox-ai";
+    const now = Date.now();
+    aiReviewer = (await cloudAiLockOn()) ? "local" : (await readAccounts().catch(() => [])).some((a) => isUsableFor(a, now)) ? "anthropic" : "clawbox-ai";
   }
   return {
     running: isSecurityScanRunning(),
