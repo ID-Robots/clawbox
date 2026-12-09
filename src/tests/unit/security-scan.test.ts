@@ -303,6 +303,8 @@ describe("cleanJunk — the allow-list", () => {
       // locks and pid files in /tmp
       await file(path.join(tmp, "app.lock"), OLD),
       await file(path.join(tmp, "daemon.pid"), OLD),
+      // an X display's lock: the server wrote its pid and closed it, so no fd holds it open
+      await file(path.join(tmp, ".X99-lock"), OLD),
     ];
     // Links into `outside`, old ones too: never followed, never removed.
     const links = [path.join(trashFiles, "link-to-victim"), path.join(tmp, "link-to-victim"), path.join(thumbs, "link-to-dir")];

@@ -372,8 +372,8 @@ export async function collectFacts(): Promise<SecurityFacts> {
  * "junk", even in the Trash.
  */
 const PROTECTED_NAME_RE = /clawkeep|openclaw|hermes|clawbox|claude|backup|session/i;
-/** In /tmp only: things a running program keeps by name. */
-const TMP_KEEP_RE = /\.(lock|pid|sock|socket)$|^\.?lock$/i;
+/** In /tmp only: things a running program keeps by name (an X display's `.X99-lock` too). */
+const TMP_KEEP_RE = /[.-]lock$|\.(pid|sock|socket)$|^\.?lock$/i;
 
 interface CleanupRoot {
   /** Absolute folder. */
