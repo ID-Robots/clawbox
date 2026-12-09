@@ -2053,12 +2053,13 @@ def lower_config_stamp(config_path, version, dest):
         with open(config_path, "r", encoding="utf-8") as fh:
             raw = fh.read()
         config = json.loads(raw)
-        touched = config["meta"]["lastTouchedVersion"]
+        touched = config["meta"].get("lastTouchedVersion") if isinstance(config.get("meta"), dict) else None
     except FileNotFoundError:
         return False
-    except Exception:
-        touched = None
-        config = None
+    except Exception as exc:
+        warn("could not read %s to set its version stamp back to OpenClaw %s (%s: %s); an older gateway refuses a config a newer core wrote"
+             % (config_path, version, type(exc).__name__, exc))
+        return False
     if not stamp_is_newer(version, touched):
         return False
     pattern = re.compile(r'("lastTouchedVersion"\s*:\s*)"%s"' % re.escape(touched))
@@ -2071,7 +2072,8 @@ def lower_config_stamp(config_path, version, dest):
         keep = os.path.join(dest, SET_ASIDE_DIR, os.path.basename(config_path))
         os.makedirs(os.path.dirname(keep), exist_ok=True)
         shutil.copy2(config_path, keep)
-        with open(tmp, "w", encoding="utf-8") as fh:
+        # Owner-only from its first byte: the file carries the gateway's tokens.
+        with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w", encoding="utf-8") as fh:
             fh.write(text)
         shutil.copymode(config_path, tmp)
         os.replace(tmp, config_path)

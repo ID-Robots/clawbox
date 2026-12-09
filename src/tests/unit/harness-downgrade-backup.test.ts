@@ -181,6 +181,21 @@ describe("the older core's switch, done by the branch the box is leaving", () =>
     expect(existsSync(aside("openclaw.json"))).toBe(false);
   });
 
+  it("says so when it cannot read the config, and leaves it as it was", async () => {
+    const config = path.join(state(), "openclaw.json");
+    const text = `{"meta": {"lastTouchedVersion": "2026.12.6"},}`;
+    writeFileSync(config, text);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      expect(await lowerConfigStamp(config, "2026.12.2", backup())).toBe(false);
+      expect(warn.mock.calls.map((c) => String(c[0])).join("\n")).toMatch(/could not read .*openclaw\.json to set its version stamp back to OpenClaw 2026\.12\.2/);
+    } finally {
+      warn.mockRestore();
+    }
+    expect(readFileSync(config, "utf-8")).toBe(text);
+    expect(existsSync(aside("openclaw.json"))).toBe(false);
+  });
+
   it("is authorised only for the core the owner chose, with its backup still there", async () => {
     const auth = path.join(home, "data", "harness-downgrade.json");
     const originalRoot = process.env.CLAWBOX_ROOT;

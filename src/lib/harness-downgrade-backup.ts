@@ -322,12 +322,18 @@ export async function lowerConfigStamp(configPath: string, version: string, back
   try {
     raw = await readFile(configPath, "utf-8");
     touched = (JSON.parse(raw) as { meta?: { lastTouchedVersion?: unknown } }).meta?.lastTouchedVersion;
-  } catch {
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== "ENOENT") {
+      console.warn(`[Updater] could not read ${configPath} to set its version stamp back to OpenClaw ${version} (${err instanceof Error ? err.message : err}); an older gateway refuses a config a newer core wrote`);
+    }
     return false;
   }
   if (!stampIsNewer(version, touched)) return false;
   const stamp = new RegExp(`("lastTouchedVersion"\\s*:\\s*)"${String(touched).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}"`, "g");
-  if ((raw.match(stamp) ?? []).length !== 1) return false;
+  if ((raw.match(stamp) ?? []).length !== 1) {
+    console.warn(`[Updater] ${configPath}'s version stamp ${String(touched)} is not its one lastTouchedVersion, so it was left; an older gateway refuses it`);
+    return false;
+  }
   const keep = path.join(backupDir, SET_ASIDE_DIR, path.basename(configPath));
   await mkdir(path.dirname(keep), { recursive: true, mode: 0o700 });
   await copyFile(configPath, keep);

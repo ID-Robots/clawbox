@@ -5407,21 +5407,26 @@ async function execAsRootQuiesced(stepId: string, timeoutMs: number): Promise<vo
  * under an authorisation that names exactly the core this step installs.
  */
 async function prepareOlderCoreInstall(): Promise<{ target: string; backupDir: string; stateDir: string } | null> {
+  let older: { target: string; backupDir: string; stateDir: string };
+  let move: boolean;
   try {
     const target = await readPinnedOpenclawVersion();
     const backupDir = await downgradeBackupDirFor(target);
     if (!backupDir) return null;
-    const stateDir = openclawStateDir();
+    older = { target, backupDir, stateDir: openclawStateDir() };
     const onDisk = statePath() ? readStateSchemaVersion() : null;
     const supported = openclawStateSchemaFor(target);
-    if (onDisk !== null && supported !== null && onDisk > supported && await setAsideClientCredentials(stateDir, backupDir)) {
-      console.log(`[Updater] set aside ${path.join(stateDir, "client", "credentials.sqlite")} with the state database OpenClaw ${target} cannot open`);
-    }
-    return { target, backupDir, stateDir };
+    move = onDisk !== null && supported !== null && onDisk > supported;
   } catch (err) {
     console.warn("[Updater] could not set the client credentials aside for the older core:", err instanceof Error ? err.message : err);
     return null;
   }
+  // A move that fails stops the step here, before the installer moves the state
+  // database without them (moveSqlite has put back whatever it had moved).
+  if (move && await setAsideClientCredentials(older.stateDir, older.backupDir)) {
+    console.log(`[Updater] set aside ${path.join(older.stateDir, "client", "credentials.sqlite")} with the state database OpenClaw ${older.target} cannot open`);
+  }
+  return older;
 }
 
 async function finishOlderCoreInstall(older: { target: string; backupDir: string; stateDir: string }): Promise<void> {
