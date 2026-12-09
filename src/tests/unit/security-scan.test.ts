@@ -316,6 +316,21 @@ describe("cleanJunk — the allow-list", () => {
     for (const p of goneInfo) expect(await exists(p), p).toBe(false);
   });
 
+  it.skipIf(process.getuid?.() === 0)("keeps a .trashinfo whose item cannot be looked at", async () => {
+    // Trash/files unreadable: an lstat that fails with EACCES is no proof the item is gone.
+    const trashFiles = path.join(home, ".local/share/Trash/files");
+    await file(path.join(trashFiles, "kept.txt"), OLD);
+    const info = await file(path.join(home, ".local/share/Trash/info/kept.txt.trashinfo"), OLD);
+    await fs.chmod(trashFiles, 0o000);
+    try {
+      await cleanJunk({ home, tmpDir: tmp, nowMs: now });
+    } finally {
+      await fs.chmod(trashFiles, 0o755);
+    }
+    expect(await exists(info)).toBe(true);
+    expect(await exists(path.join(trashFiles, "kept.txt"))).toBe(true);
+  });
+
   it("keeps old files inside an item trashed recently", async () => {
     const trashFiles = path.join(home, ".local/share/Trash/files");
     const inner = await file(path.join(trashFiles, "just-trashed/very-old.txt"), OLD);

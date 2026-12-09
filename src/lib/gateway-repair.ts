@@ -31,7 +31,7 @@ import { execFile } from "node:child_process";
 import { constants as fsConstants, promises as fs } from "node:fs";
 
 import { DATA_DIR } from "./config-store";
-import { gatewayRestartInFlight } from "./gateway-restart-tracker";
+import { gatewayRestartInFlight, holdGatewayRestarts } from "./gateway-restart-tracker";
 import { getGatewayServiceHealth } from "./gateway-health";
 import { getActiveHarness, getEdition } from "./harness";
 import { sanitizeText } from "./incident-sanitize";
@@ -141,7 +141,17 @@ export const DEFAULT_REPAIR_DEPS: RepairDeps = {
       looping: h.subState === "auto-restart",
     };
   },
-  doctor: () => runOpenclawDoctorFix(),
+  // The hold is taken before the first await, in the same synchronous stretch
+  // as repairSteps' last restartInFlight() check: a restart asked for after it
+  // waits until doctor (and its stop) is over.
+  doctor: async () => {
+    const release = holdGatewayRestarts();
+    try {
+      return await runOpenclawDoctorFix();
+    } finally {
+      release();
+    }
+  },
   restartGateway: () => restartGateway({ awaitReady: true }),
   clawboxHealthy: clawboxAnswers,
   restartClawbox: () => new Promise((resolve, reject) => {

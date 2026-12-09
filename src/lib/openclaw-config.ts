@@ -24,7 +24,7 @@ import { DISABLED_PROVIDERS_KEY, parseDisabledProviders } from "@/lib/provider-s
 import { ANTHROPIC_PLUGIN_ENABLED_KEY } from "@/lib/provider-plugin-ops";
 import { isDiscordSnowflake, isSafeDiscordToken } from "@/lib/discord-api";
 import { envPort, waitForPortOpen } from "@/lib/port-probe";
-import { markGatewayRestartBegun } from "@/lib/gateway-restart-tracker";
+import { gatewayRestartHold, markGatewayRestartBegun } from "@/lib/gateway-restart-tracker";
 import {
   GatewayRestartFailedError,
   describeUnitState,
@@ -4564,6 +4564,9 @@ export async function restartGateway(options: RestartGatewayOptions = {}): Promi
   // mistake for the gateway being back (see `@/lib/gateway-restart-tracker`).
   const restartOver = markGatewayRestartBegun();
   try {
+    // The gateway repair's doctor is stopping the gateway: ask systemd only
+    // once it is over, so neither job cancels the other.
+    for (let held = gatewayRestartHold(); held; held = gatewayRestartHold()) await held;
     await restartGatewayOnce(options);
   } finally {
     restartOver();

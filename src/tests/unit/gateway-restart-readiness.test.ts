@@ -480,6 +480,40 @@ describe("restartGateway when the restart outlives its client", () => {
     expect(doctorSpawned()).toBe(true);
   });
 
+  it("holds a settings restart until the repair's doctor, whose stop came first, is over", async () => {
+    // The repair's stop is still on its way to systemd (sudo not yet through)
+    // when a settings save restarts the gateway: the restart must not reach
+    // systemd first, where the stop would cancel it.
+    const { restartGateway } = await load();
+    const { DEFAULT_REPAIR_DEPS } = await import("@/lib/gateway-repair");
+    const order: string[] = [];
+    let stopThrough: (() => void) | null = null;
+    execFileMock.mockImplementation((_cmd: string, args: string[], _opts: unknown, cb: ExecCallback) => {
+      if (args.includes("stop")) {
+        order.push("stop asked");
+        stopThrough = () => { order.push("stop through"); cb(null, { stdout: "", stderr: "" }); };
+        return;
+      }
+      if (args.includes("restart")) order.push("restart");
+      if (args.includes("show")) {
+        cb(null, { stdout: "Job=\nActiveState=inactive\nSubState=dead\nResult=success\n", stderr: "" });
+        return;
+      }
+      cb(null, { stdout: "", stderr: "" });
+    });
+    let doctorOver = false;
+    const doctor = DEFAULT_REPAIR_DEPS.doctor().then((o) => { doctorOver = true; order.push("doctor over"); return o; });
+    const restart = restartGateway({ awaitReady: false });
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(order).toEqual(["stop asked"]);
+    stopThrough!();
+    await vi.advanceTimersByTimeAsync(1_000);
+    await expect(doctor).resolves.toBe("completed");
+    await restart;
+    expect(doctorOver).toBe(true);
+    expect(order).toEqual(["stop asked", "stop through", "doctor over", "restart"]);
+  });
+
   it("still fails at once on a restart systemd refused", async () => {
     const { restartGateway } = await load();
     execFileMock.mockImplementation((_cmd: string, args: string[], _opts: unknown, cb: ExecCallback) => {

@@ -518,7 +518,13 @@ export async function cleanJunk(opts: CleanupOptions = {}): Promise<CleanupRepor
         if (root.tmp && (TMP_KEEP_RE.test(name) || open?.has(full))) continue;
         if (root.payloadDir && name.endsWith(".trashinfo")) {
           const item = path.join(root.payloadDir, name.slice(0, -".trashinfo".length));
-          if (await fs.lstat(/* turbopackIgnore: true */ item).then(() => true, () => false)) continue;
+          // Only a payload that is not there counts as gone; one that cannot
+          // be looked at (EACCES, EIO) may well still be in the Trash.
+          const gone = await fs.lstat(/* turbopackIgnore: true */ item).then(
+            () => false,
+            (err: NodeJS.ErrnoException) => err?.code === "ENOENT" || err?.code === "ENOTDIR",
+          );
+          if (!gone) continue;
         }
         try {
           await fs.unlink(/* turbopackIgnore: true */ full);
