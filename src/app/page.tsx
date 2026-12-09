@@ -75,6 +75,9 @@ import { TOAST_EVENT } from "@/components/ToastHost";
 import { UPDATE_LOCK_HEADER, UPDATING_PAGE } from "@/lib/update-constants";
 import { readChatFirstEnvironment, shouldOpenChatFirst } from "@/lib/mobile-chat-first";
 import { CHAT_MOBILE_BACK, runMobileBack, useMobileBackDepth } from "@/lib/mobile-back";
+import PhoneGestureLayer from "@/components/PhoneGestureLayer";
+import PhoneRecents, { phoneWindowRef } from "@/components/PhoneRecents";
+import { PHONE_HANDLE_PX } from "@/lib/phone-gestures";
 import { isBoxOwnScreen, setVisibleInterval } from "@/lib/visible-interval";
 import { pairingPollCadence } from "@/lib/pairing-poll-cadence";
 import { confirmSessionStillValid } from "@/lib/session-expiry";
@@ -765,12 +768,6 @@ const DesktopWindow = memo(function DesktopWindow({ win, app, title, isActive, r
 
 function ChromeDesktopInner() {
   const { t } = useT();
-  // English is the floor for a key the locale packs do not carry yet: a raw
-  // `window.switchApp` in an aria-label is what a screen reader would read out.
-  const tr = useCallback((key: string, english: string) => {
-    const value = t(key);
-    return value === key ? english : value;
-  }, [t]);
   const resolveAppName = (app: AppDef) => t(app.name) || app.name;
   const [setupChecked, setSetupChecked] = useState(false);
   const [setupRequired, setSetupRequired] = useState(false);
@@ -2744,9 +2741,12 @@ function ChromeDesktopInner() {
   // is pushed. On a string that is a TypeError (it once replaced the desktop
   // with Next's error page and made the back gesture do nothing at all).
   const inAppBackDepth = useMobileBackDepth();
+  // The phone's Recents overview (PhoneRecents) is one level of its own.
+  const [recentsOpen, setRecentsOpen] = useState(false);
+  const phoneRecentsOpen = isMobile && recentsOpen;
   const visibleWindowCount = openWindows.filter(w => !w.minimized).length;
   const backDepth = (launcherOpen ? 1 : 0) + (trayOpen ? 1 : 0) + (isMobile && chatOpen ? 1 : 0)
-    + visibleWindowCount + inAppBackDepth;
+    + (phoneRecentsOpen ? 1 : 0) + visibleWindowCount + inAppBackDepth;
   const historyDepthRef = useRef(0);
   const ignoredPopsRef = useRef(0);
   useEffect(() => {
@@ -2779,6 +2779,7 @@ function ChromeDesktopInner() {
       historyDepthRef.current = landed;
 
       // Close things in priority order
+      if (phoneRecentsOpen) { setRecentsOpen(false); return; }
       if (launcherOpen) { setLauncherOpen(false); return; }
       if (trayOpen) { setTrayOpen(false); return; }
       // On a phone the chat is full-screen and above every window, so it is
@@ -2800,7 +2801,7 @@ function ChromeDesktopInner() {
 
     window.addEventListener("popstate", handleBack);
     return () => window.removeEventListener("popstate", handleBack);
-  }, [launcherOpen, trayOpen, openWindows, closeWindow, isMobile, chatOpen]);
+  }, [launcherOpen, trayOpen, openWindows, closeWindow, isMobile, chatOpen, phoneRecentsOpen]);
 
   // ─── Poll for MCP-triggered UI actions (open app, notify, etc.) ───
   const openAppRef = useRef(openApp);
@@ -3453,6 +3454,33 @@ function ChromeDesktopInner() {
       prev.map((w) => (w.id === windowId ? { ...w, minimized: true } : w))
     );
   }, []);
+
+  // ─── Phone navigation (TASK-3302) ───
+  // Home: every window minimized — each stays a card in Recents — and the
+  // chat, the launcher, the tray and the overview closed.
+  const goPhoneHome = useCallback(() => {
+    setLauncherOpen(false);
+    setTrayOpen(false);
+    closeChat();
+    setRecentsOpen(false);
+    setOpenWindows((prev) => (prev.some((w) => !w.minimized) ? prev.map((w) => (w.minimized ? w : { ...w, minimized: true })) : prev));
+  }, [closeChat]);
+  const togglePhoneRecents = useCallback(() => {
+    setLauncherOpen(false);
+    setTrayOpen(false);
+    closeChat();
+    setRecentsOpen((open) => !open);
+  }, [closeChat]);
+  // A card tapped in Recents: that window, restored and in front.
+  const switchPhoneWindow = useCallback((windowId: string) => {
+    setRecentsOpen(false);
+    setOpenWindows((prev) => prev.map((w) => (w.id === windowId && w.minimized ? { ...w, minimized: false } : w)));
+    focusWindow(windowId);
+  }, [focusWindow]);
+  // Back from a gesture or the bar's button: one history step, so the
+  // popstate handler closes the next thing in its order and the history
+  // depth stays in step with what is open.
+  const phoneBack = useCallback(() => { window.history.back(); }, []);
 
   const handleShelfAppClick = useCallback((appId: string) => {
     vibrate(10);
@@ -4344,51 +4372,25 @@ function ChromeDesktopInner() {
           return (
             <div
               key={top.id}
+              ref={phoneWindowRef(top.id)}
               data-testid="mobile-app-window"
               className="mobile-app-window fixed inset-0 flex flex-col bg-[#0d1117] animate-slide-up"
-              style={{ zIndex: PHONE_WINDOW_LAYER, paddingBottom: 'calc(56px + env(safe-area-inset-bottom))', paddingTop: 'env(safe-area-inset-top)' }}
+              // Full screen (TASK-3302): no header over the app. It gives up
+              // only the safe-area insets and the bar's handle strip at the
+              // bottom; Back is the edge swipe, the bar's back button or the
+              // system's own, and switching apps is Recents.
+              style={{
+                zIndex: PHONE_WINDOW_LAYER,
+                paddingTop: 'env(safe-area-inset-top)',
+                paddingBottom: `calc(${PHONE_HANDLE_PX}px + env(safe-area-inset-bottom))`,
+                paddingLeft: 'env(safe-area-inset-left)',
+                paddingRight: 'env(safe-area-inset-right)',
+              }}
               // A tap in the app is a press on its window: it goes in front of
               // the bubbles, as a window does on the desktop (no-op while it
               // already is).
               onPointerDownCapture={() => focusWindow(top.id)}
             >
-              {/* Mobile window header */}
-              <div className="flex items-center gap-3 px-3 py-2 bg-[#161b22] border-b border-white/[0.06] shrink-0">
-                <button
-                  onClick={() => { vibrate(10); if (!runMobileBack()) closeWindow(top.id); }}
-                  // Icon-only, and it is the phone's ONLY way out of an app:
-                  // unnamed, a screen reader announced nothing but "button".
-                  title={t("back")}
-                  aria-label={t("back")}
-                  data-testid="mobile-window-back"
-                  className="w-10 h-10 -ml-1 flex items-center justify-center rounded-lg hover:bg-white/10 text-white/70 cursor-pointer"
-                >
-                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round"><path d="M15 18l-6-6 6-6" /></svg>
-                </button>
-                <div className="w-6 h-6 rounded flex items-center justify-center shrink-0" style={{ backgroundColor: app.color }}>
-                  {/* `storeApp` — not `type === "installed"`. An installed WEB
-                      APP has type "webapp", so it fell through to AppIcon,
-                      which knows no `installed-*` id and drew nothing: the
-                      launcher, the shelf and this header showed bare coloured
-                      discs, two of which were the same orange. */}
-                  {app.storeApp
-                    ? <InstalledAppIcon appId={app.storeApp.id} iconUrl={app.storeApp.iconUrl} name={app.storeApp.name} size="w-3 h-3" />
-                    : <AppIcon id={app.id} size="w-3 h-3" />}
-                </div>
-                <span className="text-sm font-medium text-white/80 truncate flex-1">{resolveAppName(app)}</span>
-                {phoneWindows.length > 1 && (
-                  <button
-                    onClick={() => minimizeWindow(top.id)}
-                    className="w-10 h-10 flex items-center justify-center rounded-lg hover:bg-white/10 text-white/60 cursor-pointer"
-                    // Was an English `title` on a shelf that speaks ten
-                    // languages, and no accessible name at all.
-                    title={tr("window.switchApp", "Switch app")}
-                    aria-label={tr("window.switchApp", "Switch app")}
-                  >
-                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M8 3H5a2 2 0 00-2 2v3m18 0V5a2 2 0 00-2-2h-3m0 18h3a2 2 0 002-2v-3M3 16v3a2 2 0 002 2h3" /></svg>
-                  </button>
-                )}
-              </div>
               {/* Mobile window content */}
               <div className="flex-1 overflow-hidden">
                 <WindowContent
@@ -4429,6 +4431,36 @@ function ChromeDesktopInner() {
           );
         })
       )}
+
+      {/* The phone's navigation (TASK-3302): Recents over the app on screen,
+          which stays mounted under it, and the edge swipe for Back while
+          anything is open. */}
+      {isMobile && (
+        <PhoneRecents
+          open={phoneRecentsOpen}
+          windows={openWindows
+            .filter((w) => allApps.some((a) => a.id === w.appId))
+            .sort((a, b) => b.zIndex - a.zIndex)
+            .map((w) => {
+              const app = allApps.find((a) => a.id === w.appId)!;
+              return {
+                id: w.id,
+                title: resolveAppName(app),
+                icon: (
+                  <span className="w-6 h-6 rounded flex items-center justify-center" style={{ backgroundColor: app.color }}>
+                    {app.storeApp
+                      ? <InstalledAppIcon appId={app.storeApp.id} iconUrl={app.storeApp.iconUrl} name={app.storeApp.name} size="w-3.5 h-3.5" />
+                      : <AppIcon id={app.id} size="w-3.5 h-3.5" />}
+                  </span>
+                ),
+              };
+            })}
+          onSwitch={switchPhoneWindow}
+          onClose={closeWindow}
+          onDismiss={() => setRecentsOpen(false)}
+        />
+      )}
+      {isMobile && backDepth > 0 && <PhoneGestureLayer onBack={phoneBack} />}
 
       {/* App Launcher */}
       {/* Every prop keeps its identity while it means the same thing (see
@@ -4545,6 +4577,11 @@ function ChromeDesktopInner() {
         showChatButton={mascotHidden || isMobile}
         clawAiAuthenticated={clawAiAuthenticated}
         sessionUser={sessionUser && (sessionUser.multiUser || !sessionUser.isOwner) ? sessionUser : null}
+        phoneAppOpen={!!phoneWindow || phoneRecentsOpen}
+        phoneRecentsOpen={phoneRecentsOpen}
+        onPhoneHome={goPhoneHome}
+        onPhoneRecents={togglePhoneRecents}
+        onPhoneBack={phoneBack}
       />
 
 
