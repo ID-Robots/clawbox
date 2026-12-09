@@ -107,10 +107,11 @@ export interface CloudDefaultsFacts {
   embeddingsSupported: boolean;
   /**
    * This box is a trial ClawBox on a cloud VM (`/etc/clawbox/trial.env`,
-   * TASK-3374). Its claim's ClawBox AI covers the cloud voice whatever tier
-   * word the claim carries: the trial is sold as Pro with a usage cap, and a
-   * VM has no voice of its own to fall back to. Absent on every other box,
-   * which keeps the plan rules below exactly as they were.
+   * TASK-3374). Its claim's ClawBox AI covers the cloud voice and the cloud
+   * embedder whatever tier word the claim carries: the trial is sold as Pro
+   * with a usage cap, and a VM has no voice and no embedding model of its own
+   * to fall back to. Absent on every other box, which keeps the plan rules
+   * below exactly as they were.
    */
   trial?: boolean;
 }
@@ -153,7 +154,8 @@ function paid(entitlement: ClawboxAiPlanTier | null): boolean {
  *  - EMBEDDINGS need a paid plan and a proxy route that answers. Unknown
  *    entitlement is LOCAL here rather than cloud, because moving the index off
  *    the device invalidates its fingerprint and costs a full reindex — not
- *    something to spend on a guess.
+ *    something to spend on a guess. A trial ClawBox is covered whatever its
+ *    tier word (`facts.trial`); the route still has to answer.
  */
 export function resolveClawaiCloudDefaults(facts: CloudDefaultsFacts): CloudDefaults {
   return {
@@ -167,7 +169,7 @@ export function resolveClawaiCloudDefaults(facts: CloudDefaultsFacts): CloudDefa
       ? local("not_linked")
       : !facts.embeddingsSupported
         ? local("edition")
-        : !paid(facts.entitlement)
+        : !paid(facts.entitlement) && facts.trial !== true
           ? local("plan")
           : facts.embeddingsRouteReady
             ? CLOUD

@@ -102,9 +102,10 @@ export interface CloudDefaultsApplied {
  * device cannot use the cloud embedder whatever the route says, and a request
  * per boot on every such box is a request per boot for nothing.
  */
-async function embeddingsRouteReady(linked: boolean, plan: ClawboxAiPlanTier | null, supported: boolean) {
+async function embeddingsRouteReady(linked: boolean, plan: ClawboxAiPlanTier | null, supported: boolean, trial: boolean) {
   if (!linked || !supported) return false;
-  if (plan !== "flash" && plan !== "pro") return false;
+  // A trial ClawBox is covered whatever its tier word (`facts.trial`).
+  if (plan !== "flash" && plan !== "pro" && !trial) return false;
   return await probeCloudEmbeddings();
 }
 
@@ -133,7 +134,7 @@ export async function readCloudDefaultsFacts(): Promise<CloudDefaultsFacts> {
     linked,
     entitlement,
     embeddingsSupported,
-    embeddingsRouteReady: aiToken !== null && await embeddingsRouteReady(linked, entitlement, embeddingsSupported),
+    embeddingsRouteReady: aiToken !== null && await embeddingsRouteReady(linked, entitlement, embeddingsSupported, trial),
     // Only said where it is true, so every other box reads the facts it read before.
     ...(trial ? { trial: true } : {}),
   };

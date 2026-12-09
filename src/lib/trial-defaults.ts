@@ -20,8 +20,28 @@
 
 import { isDeepStrictEqual } from "node:util";
 import { applyClawaiCloudDefaults } from "@/lib/clawai-cloud-defaults";
+import { cloudEmbeddingsUrl } from "@/lib/clawai-cloud-embeddings";
+import {
+  DEFAULT_MEMORY_SCHEDULE,
+  invalidateMemoryStatusCache,
+  readMemorySchedule,
+  resetOpenclawMemoryIndex,
+  writeMemorySchedule,
+} from "@/lib/clawkeep-memory";
+import { refresh as refreshMemoryScheduler } from "@/lib/clawkeep-memory-scheduler";
+import { getKnown } from "@/lib/config-store";
 import { getActiveHarness } from "@/lib/harness";
 import { CLAWBOX_AI_PROXY_URL } from "@/lib/harness/credentials";
+import { embedEndpointAllowed } from "@/lib/memory-embedder";
+import {
+  openclawEmbeddingConfigHome,
+  readEmbeddingPlacement,
+  setMemoryShardEnabled,
+  setMemoryShardSetupComplete,
+  switchToCloudEmbeddings,
+} from "@/lib/memory-shard";
+import { MEMORY_SHARD_SETUP_KEY } from "@/lib/memory-shard-state";
+import { withOpenclawGatewayStopped } from "@/lib/openclaw-auth-ops";
 import { openclawIsAbsent, readConfig, runOpenclawConfigSetBatch } from "@/lib/openclaw-config";
 import { isTrialBox } from "@/lib/trial";
 import { CLAWBOX_SPEECH_MANAGED_KEY } from "@/lib/voice-output";
@@ -96,9 +116,137 @@ export async function applyTrialVoiceDefaults({ token, harness }: TrialClaimCont
   return wrote ? "applied" : "already";
 }
 
+/**
+ * The schedule a fresh Memory Shard wizard run saves: its own defaults —
+ * daily at 03:00 — switched on (`saveSchedule` in MemoryShardWizard.tsx).
+ */
+export const TRIAL_MEMORY_SCHEDULE = { ...DEFAULT_MEMORY_SCHEDULE, enabled: true };
+
+/** `memory.search` (or the legacy home) out of openclaw.json. */
+function memorySearchOf(config: unknown, home: string): Json | undefined {
+  let node: unknown = config;
+  for (const part of home.split(".")) node = isObject(node) ? node[part] : undefined;
+  return isObject(node) ? node : undefined;
+}
+
+let preparingMemory: Promise<"prepared" | "already" | "skipped"> | null = null;
+
+/**
+ * POOL TIME (the apply route's `{prepare: true}`, before the VM is offered):
+ * OpenClaw's memory index made ready for a claim that restarts nothing.
+ *
+ * At the claim the cloud embedder could only be moved to with a full pass, and
+ * OpenClaw runs a full pass with the gateway STOPPED — so a paid claim used to
+ * take the chat down for the pass (`promoteEmbeddings`). Done here instead,
+ * inside one gateway-stopped window while nobody waits: the image's index —
+ * built with no embedder, which the cloud one would read as another identity
+ * and pause vector search over — is cleared (`memory reset`), `memory.search`
+ * names the ClawBox AI cloud embedder with the pool's placeholder key (the
+ * cloud placement is then recorded, so the claim's cloud defaults have no move
+ * and no pass to make), and memory search is held OFF (`enabled: false`), so
+ * the gateway makes no embedding request with a key the portal refuses — and
+ * keeps no retry backoff from one — before the claim. The claim turns it on
+ * with the real key ({@link applyTrialMemoryDefaults}); the core's
+ * memory-core-index service reloads on that, finds an index with no identity
+ * and no chunks, and builds it in place while the gateway serves.
+ *
+ * One run at a time: the pool agent asks again when a slow answer timed out.
+ */
+export function prepareTrialMemory(placeholderKey: string): Promise<"prepared" | "already" | "skipped"> {
+  preparingMemory ??= prepareMemoryOnce(placeholderKey).finally(() => {
+    preparingMemory = null;
+  });
+  return preparingMemory;
+}
+
+async function prepareMemoryOnce(placeholderKey: string): Promise<"prepared" | "already" | "skipped"> {
+  if (openclawIsAbsent()) return "skipped";
+  const home = await openclawEmbeddingConfigHome();
+  const search = memorySearchOf(await readConfig(), home);
+  const placement = await readEmbeddingPlacement("cloud");
+  if (placement.recorded && placement.source === "cloud" && search?.enabled === false) return "already";
+  await withOpenclawGatewayStopped(async () => {
+    const reset = await resetOpenclawMemoryIndex();
+    if (!reset.ok) throw new Error(`the memory index could not be cleared (${reset.detail})`);
+    await switchToCloudEmbeddings(cloudEmbeddingsUrl(), placeholderKey);
+    await runOpenclawConfigSetBatch([[`${home}.enabled`, "false", "--json"]]);
+  }, { waitOutStop: true });
+  invalidateMemoryStatusCache();
+  return "prepared";
+}
+
+/**
+ * Every card's pool-time step, from the apply route's `{prepare: true}` on a
+ * box with a gateway and OpenClaw as its harness. Throws when one failed: the
+ * pool agent asks again on a 5xx, and every step answers `already` for what it
+ * finished.
+ */
+export async function prepareTrialDefaults(placeholderKey: string): Promise<Record<string, string>> {
+  if (!(await isTrialBox())) return {};
+  return { memory: await prepareTrialMemory(placeholderKey) };
+}
+
+/**
+ * OpenClaw's memory search, held off at pool time, turned ON with the claim's
+ * key in one write (hot: the core's memory-core-index service reloads, the
+ * gateway keeps serving). Only where it is held off and points at THIS box's
+ * ClawBox AI endpoint; a key that is not a plain string is left as it is.
+ */
+async function releaseHeldMemorySearch(token: string): Promise<boolean> {
+  if (openclawIsAbsent()) return false;
+  const home = await openclawEmbeddingConfigHome();
+  const search = memorySearchOf(await readConfig(), home);
+  if (search?.enabled !== false) return false;
+  const remote = isObject(search.remote) ? search.remote : {};
+  if (typeof remote.baseUrl !== "string" || !embedEndpointAllowed("cloud", remote.baseUrl.trim())) return false;
+  const keyIsPlain = remote.apiKey === undefined || typeof remote.apiKey === "string";
+  await runOpenclawConfigSetBatch([
+    ...(keyIsPlain ? [[`${home}.remote.apiKey`, token]] : []),
+    [`${home}.enabled`, "true", "--json"],
+  ]);
+  invalidateMemoryStatusCache();
+  return true;
+}
+
+/**
+ * MEMORY SHARD (TASK-3378): on, on the ClawBox AI cloud embedder, as a fresh
+ * wizard run leaves it, with its first index built by the running gateway.
+ *
+ * The switch and the setup flag on, and the wizard's schedule — only on a box
+ * whose setup flag nobody has written (an owner's own answer, either way, is
+ * never overwritten), and without the paid-plan gate the enable route asks: a
+ * trial's claim covers it whatever tier word it carries. No folders beyond the
+ * default sources (the wizard adds none unless the owner picks one). What the
+ * enable route does beside the switch is done too: the scheduler re-armed, the
+ * Prime Radiant vault caught up (none on a new box). The embedder is the pool
+ * step's; here it gets the claim's key and memory search goes on. On the
+ * edition without OpenClaw the cloud defaults that run after this pin the
+ * cloud embedder and run the first pass in process — the switch has to be on
+ * by then.
+ */
+export async function applyTrialMemoryDefaults({ token }: TrialClaimContext): Promise<TrialStepResult> {
+  let wrote = await releaseHeldMemorySearch(token);
+  const setup = await getKnown(MEMORY_SHARD_SETUP_KEY).catch(() => ({ value: undefined, known: false }));
+  if (setup.known && typeof setup.value !== "boolean") {
+    const schedule = await readMemorySchedule();
+    if (!schedule.enabled) await writeMemorySchedule({ ...schedule, ...TRIAL_MEMORY_SCHEDULE });
+    await setMemoryShardEnabled(true);
+    await refreshMemoryScheduler();
+    void import("@/lib/prime-radiant/shard-index")
+      .then((m) => m.reindexPrimeRadiantVault())
+      .catch((err) => {
+        console.warn("[trial-defaults] vault index catch-up did not finish:", err instanceof Error ? err.message : "error");
+      });
+    await setMemoryShardSetupComplete(true);
+    wrote = true;
+  }
+  return wrote ? "applied" : "already";
+}
+
 /** The cards, in the order they run. A card's own step is one line here. */
 const CLAIM_STEPS: readonly (readonly [string, (context: TrialClaimContext) => Promise<TrialStepResult>])[] = [
   ["voice", applyTrialVoiceDefaults],
+  ["memory", applyTrialMemoryDefaults],
 ];
 
 /**

@@ -561,6 +561,36 @@ describe("a trial ClawBox (TASK-3380)", () => {
     expect(writeProvider).not.toHaveBeenCalled();
   });
 
+  it("asks the embeddings route on an unpaid tier word only on a trial box (TASK-3378)", async () => {
+    entitlement.mockResolvedValue("free");
+    expect((await readCloudDefaultsFacts()).embeddingsRouteReady).toBe(false);
+    expect(routeReady).not.toHaveBeenCalled();
+    trialBox.mockResolvedValue(true);
+    expect((await readCloudDefaultsFacts()).embeddingsRouteReady).toBe(true);
+    expect(routeReady).toHaveBeenCalledTimes(1);
+  });
+
+  it("makes no move and no full pass for an embedder the pool step already put on the cloud, where a physical paid link stops the gateway for one (TASK-3378)", async () => {
+    // What a paid link does today: the embedder moves and a FULL pass is asked
+    // for, which on OpenClaw runs with the gateway stopped.
+    await applyClawaiCloudDefaults({ trigger: "link" });
+    expect(switchToCloud).toHaveBeenCalledTimes(1);
+    expect(startIndex).toHaveBeenCalledWith("full", "manual", { embedderChanged: true });
+
+    // A trial claim after the pool step: the cloud placement is recorded, the
+    // key is handed over, and nothing is moved or rebuilt.
+    vi.clearAllMocks();
+    trialBox.mockResolvedValue(true);
+    entitlement.mockResolvedValue("flash");
+    placement.mockResolvedValue({ source: "cloud", recorded: true });
+    refreshKey.mockResolvedValue(true);
+    const applied = await applyClawaiCloudDefaults({ trigger: "link" });
+    expect(applied.moved).not.toContain("embeddings");
+    expect(refreshKey).toHaveBeenCalledWith("claw_test");
+    expect(switchToCloud).not.toHaveBeenCalled();
+    expect(startIndex).not.toHaveBeenCalled();
+  });
+
   it("says trial in the facts only on a trial box", async () => {
     expect(await readCloudDefaultsFacts()).not.toHaveProperty("trial");
     trialBox.mockResolvedValue(true);

@@ -12,7 +12,7 @@ const configure = vi.hoisted(() => ({ POST: vi.fn() }));
 const tasks = vi.hoisted(() => ({ startProviderSignInTask: vi.fn() }));
 const harness = vi.hoisted(() => ({ getActiveHarness: vi.fn() }));
 const hermes = vi.hoisted(() => ({ applyClawaiToHermes: vi.fn() }));
-const defaults = vi.hoisted(() => ({ runTrialClaimDefaults: vi.fn() }));
+const defaults = vi.hoisted(() => ({ runTrialClaimDefaults: vi.fn(), prepareTrialDefaults: vi.fn() }));
 
 vi.mock("@/lib/config-store", () => ({
   get: vi.fn(async (key: string) => store.get(key)),
@@ -227,6 +227,17 @@ describe("POST /setup-api/trial/apply {prepare: true}", () => {
     prep.saveOpenclawApiKey.mockResolvedValue({ via: "cli", profileId: "deepseek:default" });
     prep.restartGateway.mockResolvedValue(undefined);
     prep.gatewayIsAbsent.mockReturnValue(false);
+    defaults.prepareTrialDefaults.mockResolvedValue({ memory: "prepared" });
+  });
+
+  it("prepares Memory Shard's cloud embedder and empty index with the pool's placeholder key, after ClawBox AI (TASK-3378)", async () => {
+    await expect(prepare()).resolves.toMatchObject({ status: 200, body: { ok: true, prepared: "prepared", memory: "prepared" } });
+    expect(defaults.prepareTrialDefaults).toHaveBeenCalledWith(prep.saveOpenclawApiKey.mock.calls[0][2]);
+    expect(prep.saveOpenclawApiKey.mock.invocationCallOrder[0]).toBeLessThan(defaults.prepareTrialDefaults.mock.invocationCallOrder[0]);
+    expect(defaults.prepareTrialDefaults.mock.calls[0][0]).not.toBe(CLAWAI);
+
+    defaults.prepareTrialDefaults.mockRejectedValueOnce(new Error("the memory index could not be cleared"));
+    await expect(prepare()).resolves.toEqual({ status: 500, body: { ok: false, code: "prepare_failed" } });
   });
 
   it("installs the provider plugin and holds deepseek:default before any claim, so the claim swaps only the token", async () => {
@@ -266,6 +277,7 @@ describe("POST /setup-api/trial/apply {prepare: true}", () => {
     await expect(prepare()).resolves.toMatchObject({ status: 200, body: { ok: true, prepared: "skipped" } });
     expect(prep.installDeepseekProviderPlugin).not.toHaveBeenCalled();
     expect(prep.saveOpenclawApiKey).not.toHaveBeenCalled();
+    expect(defaults.prepareTrialDefaults).not.toHaveBeenCalled();
   });
 
   it("answers a failure, and is the loopback's alone and absent without trial.env, like the apply", async () => {
@@ -277,5 +289,6 @@ describe("POST /setup-api/trial/apply {prepare: true}", () => {
     trial.isTrialBox.mockResolvedValue(false);
     await expect(prepare()).resolves.toEqual({ status: 405, body: null });
     expect(prep.installDeepseekProviderPlugin).toHaveBeenCalledTimes(1);
+    expect(defaults.prepareTrialDefaults).not.toHaveBeenCalled();
   });
 });
