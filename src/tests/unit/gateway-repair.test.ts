@@ -196,6 +196,46 @@ describe("runRepair", () => {
     expect(await joined.done).toBe(await owner.done);
   });
 
+  it("a scan joining the moment the checkpoints are drained starts no save of its own before the restart is asked for", async () => {
+    // The process-wide repair state: join from the very continuation that
+    // marks the restart as begun, the boundary a joining scan used to fall in.
+    const store = (globalThis as unknown as Record<symbol, Map<string, { restarting: unknown }>>)[Symbol.for("clawbox.process-store")].get("gateway-repair")!;
+    const order: string[] = [];
+    const d = deps({
+      clawboxHealthy: vi.fn(async () => false),
+      restartClawbox: vi.fn(async () => { order.push("restartClawbox"); }),
+    });
+    let joined: ReturnType<typeof runRepair> | null = null;
+    let value = store.restarting;
+    Object.defineProperty(store, "restarting", {
+      configurable: true,
+      get: () => value,
+      set: (v) => {
+        value = v;
+        if (v && !joined) {
+          queueMicrotask(() => {
+            joined = runRepair("scan", d, {
+              beforeClawboxRestart: async () => {
+                order.push("joined save begun");
+                await new Promise((r) => setTimeout(r, 5));
+                order.push("joined saved");
+              },
+            });
+          });
+        }
+      },
+    });
+    try {
+      const owner = runRepair("scan", d, { beforeClawboxRestart: async () => { order.push("first saved"); } });
+      await owner.done;
+      await joined!.done;
+    } finally {
+      Object.defineProperty(store, "restarting", { configurable: true, enumerable: true, writable: true, value });
+    }
+    // Never a save begun while the restart was not yet asked for and left behind.
+    expect(order).toEqual(["first saved", "restartClawbox", "joined save begun", "joined saved"]);
+  });
+
   it("a scan joining after the restart began saves its result at once, then waits for the repair", async () => {
     let release!: () => void;
     const gate = new Promise<void>((r) => { release = r; });

@@ -204,7 +204,7 @@ function shortReason(err: unknown): string {
   return sanitizeText(said.split("\n")[0] ?? "", { maxChars: 200 });
 }
 
-async function repairSteps(trigger: RepairReport["trigger"], deps: RepairDeps, record: (r: RepairReport) => Promise<void>): Promise<RepairReport> {
+async function repairSteps(trigger: RepairReport["trigger"], deps: RepairDeps, record: (r: RepairReport, restart: () => Promise<void>) => Promise<void>): Promise<RepairReport> {
   const report: RepairReport = { atMs: Date.now(), trigger, healthyBefore: await healthyNow(deps), healthyAfter: false, steps: [] };
   if (report.healthyBefore) {
     report.healthyAfter = true;
@@ -262,9 +262,8 @@ async function repairSteps(trigger: RepairReport["trigger"], deps: RepairDeps, r
     return report;
   }
   report.steps.push({ id: "restartClawbox", status: "ok", detail: "restart requested" });
-  await record(report).catch(() => undefined);
   try {
-    await deps.restartClawbox();
+    await record(report, deps.restartClawbox);
   } catch (err) {
     report.steps[report.steps.length - 1] = { id: "restartClawbox", status: "failed", detail: shortReason(err) };
   }
@@ -346,8 +345,9 @@ export function runRepair(
     // result so far; each is tried whether or not another one failed.
     // A scan that joins while these are written is written before the restart
     // too: `restarting` (best effort from then on) is set only once nothing is
-    // left to wait for, right before the restart is asked for.
-    const record = async (r: RepairReport) => {
+    // left to wait for, and the restart is asked for in that same step, so no
+    // scan can join in between.
+    const record = async (r: RepairReport, restart: () => Promise<void>) => {
       let taken = state.checkpoints.length;
       let saves = [writeRecord(r), ...state.checkpoints.map((c) => c(r))];
       let first = true;
@@ -363,6 +363,7 @@ export function runRepair(
         taken = state.checkpoints.length;
       }
       state.restarting = r;
+      return restart();
     };
     const report = await repairSteps(trigger, deps, record);
     await writeRecord(report).catch(() => undefined);
