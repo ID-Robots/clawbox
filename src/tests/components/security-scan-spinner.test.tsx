@@ -2,7 +2,7 @@ import { act, renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { render, screen } from "@/tests/helpers/test-utils";
+import { fireEvent, render, screen } from "@/tests/helpers/test-utils";
 import ChromeShelf from "@/components/ChromeShelf";
 import ClawKeepSecurityScan from "@/components/ClawKeepSecurityScan";
 import { refreshClawkeepStatus, useClawkeepShieldStatus } from "@/hooks/useClawkeepShieldStatus";
@@ -19,7 +19,8 @@ vi.mock("@/lib/i18n", async () => {
   const { desktopTranslations } = await import("@/lib/desktop-translations");
   return {
     useT: () => ({
-      t: (key: string) => clawkeepTranslations.en[key] ?? desktopTranslations.en[key] ?? key,
+      t: (key: string, params?: Record<string, string | number>) =>
+        (clawkeepTranslations.en[key] ?? desktopTranslations.en[key] ?? key).replace(/\{(\w+)\}/g, (m: string, k: string) => String(params?.[k] ?? m)),
     }),
   };
 });
@@ -136,6 +137,41 @@ describe("the ClawKeep Security scan card", () => {
     // One probe that confirms it wins over one that could not be read.
     show({ ufw: { installed: true, active: null }, nftables: { installed: true, active: true }, iptables: { installed: false, active: false } });
     expect(await screen.findByText(clawkeepTranslations.en["clawkeep.securityScan.firewallOn"])).toBeInTheDocument();
+  });
+
+  it("asks before any finding goes to an AI, and names the AI that reads them once it is on", async () => {
+    const en = clawkeepTranslations.en;
+    const last = {
+      startedAtMs: 1, finishedAtMs: Date.now(), trigger: "timer",
+      facts: { updates: { checked: true, total: 2, security: 1, packages: [] }, portsChecked: false, ports: [], firewall: { ufw: { installed: false, active: false }, nftables: { installed: false, active: false }, iptables: { installed: false, active: false } } },
+      autoFix: { status: "off", fixes: [], skipped: [], failures: [] },
+      gateway: { available: false, stuck: false, logs: [] },
+      cleanup: { freedBytes: 0, fileCount: 0 },
+      review: null,
+      reviewUnavailable: "off",
+    };
+    let answer: Record<string, unknown> = { ...idle, aiReview: false, aiReviewer: null, last };
+    const fetchMock = vi.fn(async (_url: string, init?: RequestInit) => {
+      if (init?.method === "PUT") {
+        answer = { ...answer, aiReview: true, aiReviewer: "anthropic" };
+        return new Response(JSON.stringify({ aiReview: true }), { status: 200 });
+      }
+      return new Response(JSON.stringify(answer), { status: 200 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    render(<ClawKeepSecurityScan />);
+    const box = await screen.findByTestId("clawkeep-security-ai-review");
+    // Off by default: the findings are shown, and "off" is no "unavailable".
+    expect(box).not.toBeChecked();
+    expect(screen.getByText(en["clawkeep.securityScan.aiReview"])).toBeInTheDocument();
+    expect(screen.getByTestId("clawkeep-security-ai-review-hint")).toHaveTextContent(en["clawkeep.securityScan.aiReviewOff"]);
+    expect(screen.getByTestId("clawkeep-security-scan-result")).toBeInTheDocument();
+    expect(screen.queryByTestId("clawkeep-security-scan-review-unavailable")).not.toBeInTheDocument();
+    fireEvent.click(box);
+    await waitFor(() => expect(screen.getByTestId("clawkeep-security-ai-review")).toBeChecked());
+    expect(fetchMock).toHaveBeenCalledWith("/setup-api/clawkeep/security-scan", expect.objectContaining({ method: "PUT", body: JSON.stringify({ aiReview: true }) }));
+    await waitFor(() => expect(screen.getByTestId("clawkeep-security-ai-review-hint")).toHaveTextContent(en["clawkeep.securityScan.aiAnthropic"]));
+    expect(screen.getByTestId("clawkeep-security-ai-review-hint")).toHaveTextContent("Sent: pending update names");
   });
 
   it("says a repair waited for a restart already under way, not that OpenClaw was fine", async () => {

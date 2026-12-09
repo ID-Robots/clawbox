@@ -48,7 +48,7 @@ import { randomBytes } from "node:crypto";
 import { constants as fsConstants, promises as fs } from "node:fs";
 import os from "node:os";
 
-import { prepareAccount, removeCredentialHandoffs, writeCredentialHandoff } from "./anthropic-accounts";
+import { prepareAccount, readAccounts, removeCredentialHandoffs, writeCredentialHandoff } from "./anthropic-accounts";
 import { DATA_DIR, get as configGet, set as configSet } from "./config-store";
 import { economyModelForProvider, type CodingProvider } from "./coding-provider";
 import { cloudAiLockOn } from "./feature-engine";
@@ -130,7 +130,8 @@ export interface SecurityReview {
   cause?: string;
 }
 
-export type ReviewUnavailable = "no_harness" | "failed" | "timeout" | "invalid_answer";
+/** `off`: the owner has not ticked "Explain the findings with AI"; nothing was sent. */
+export type ReviewUnavailable = "off" | "no_harness" | "failed" | "timeout" | "invalid_answer";
 
 export interface AppliedFix {
   package: string;
@@ -169,6 +170,10 @@ export interface SecurityScanStatus {
   running: boolean;
   startedAtMs: number | null;
   autoFix: boolean;
+  /** "Explain the findings with AI": off unless the owner ticked it. */
+  aiReview: boolean;
+  /** While it is on: who reads the findings (`local` = the model on this box). */
+  aiReviewer: "local" | "anthropic" | "clawbox-ai" | null;
   repairRunning: boolean;
   /** "Repair now" is offered only where it can run: a box on OpenClaw. */
   repairAvailable: boolean;
@@ -557,6 +562,21 @@ export async function setAutoFix(on: boolean): Promise<void> {
   await configSet(AUTO_FIX_CONFIG_KEY, on === true);
 }
 
+/** The owner's opt-in to the AI review: no scan fact goes to any AI unless it is true. */
+export const AI_REVIEW_CONFIG_KEY = "clawkeep_security_ai_review";
+
+export async function getAiReview(): Promise<boolean> {
+  try {
+    return (await configGet(AI_REVIEW_CONFIG_KEY)) === true;
+  } catch {
+    return false;
+  }
+}
+
+export async function setAiReview(on: boolean): Promise<void> {
+  await configSet(AI_REVIEW_CONFIG_KEY, on === true);
+}
+
 /** The root step's record (install.sh `security_fix_record`), read back. */
 export const SECURITY_FIXES_RECORD = "/run/clawbox/security-fixes.json";
 const FIX_STEP_TIMEOUT_MS = 45 * 60_000;
@@ -898,16 +918,25 @@ export async function readLastScan(): Promise<SecurityScanResult | null> {
 }
 
 export async function getSecurityScanStatus(): Promise<SecurityScanStatus> {
-  const [autoFix, last, lastRepair, repairAvailable] = await Promise.all([
+  const [autoFix, aiReview, last, lastRepair, repairAvailable] = await Promise.all([
     getAutoFix(),
+    getAiReview(),
     readLastScan(),
     readLastRepair(),
     DEFAULT_REPAIR_DEPS.isOpenclaw().catch(() => false),
   ]);
+  // Who reviewProvider() hands the findings to: the box's own model under the
+  // local-only lock, else the owner's Anthropic account, else ClawBox AI.
+  let aiReviewer: SecurityScanStatus["aiReviewer"] = null;
+  if (aiReview) {
+    aiReviewer = (await cloudAiLockOn()) ? "local" : (await readAccounts().catch(() => [])).length > 0 ? "anthropic" : "clawbox-ai";
+  }
   return {
     running: isSecurityScanRunning(),
     startedAtMs: state.startedAtMs,
     autoFix,
+    aiReview,
+    aiReviewer,
     repairRunning: isRepairRunning(),
     repairAvailable,
     last,
@@ -934,6 +963,7 @@ const EMPTY_FIREWALL: FirewallFacts = {
 export interface ScanSteps {
   collect: () => Promise<SecurityFacts>;
   autoFixOn: () => Promise<boolean>;
+  reviewOn: () => Promise<boolean>;
   fix: () => Promise<AutoFixReport>;
   gateway: (autoFix: boolean, beforeClawboxRestart: (repair: RepairReport) => Promise<void>) => Promise<GatewayCheck>;
   clean: () => Promise<CleanupReport>;
@@ -943,6 +973,7 @@ export interface ScanSteps {
 const DEFAULT_STEPS: ScanSteps = {
   collect: collectFacts,
   autoFixOn: getAutoFix,
+  reviewOn: getAiReview,
   fix: () => applySecurityFixes(),
   gateway: (autoFix, beforeClawboxRestart) => checkGateway(autoFix, DEFAULT_REPAIR_DEPS, { beforeClawboxRestart }),
   clean: () => cleanJunk(),
@@ -973,7 +1004,7 @@ async function runScan(trigger: SecurityScanResult["trigger"], startedAtMs: numb
   }
   // The repair's last step restarts ClawBox, which ends this scan: the result
   // so far is written before it, so the owner still sees what happened.
-  const beforeClawboxRestart = (repair: RepairReport) => writeResult({
+  const beforeClawboxRestart = async (repair: RepairReport) => writeResult({
     startedAtMs,
     finishedAtMs: Date.now(),
     trigger,
@@ -982,11 +1013,14 @@ async function runScan(trigger: SecurityScanResult["trigger"], startedAtMs: numb
     gateway: { available: true, stuck: true, logs: [], repair },
     cleanup: { freedBytes: 0, fileCount: 0 },
     review: null,
-    reviewUnavailable: "failed",
+    reviewUnavailable: (await steps.reviewOn().catch(() => false)) ? "failed" : "off",
   });
   const gateway = await steps.gateway(autoFixOn, beforeClawboxRestart).catch((): GatewayCheck => ({ available: false, stuck: false, logs: [], repair: null }));
   const cleanup = await steps.clean().catch((): CleanupReport => ({ freedBytes: 0, fileCount: 0 }));
-  const reviewed = await steps.review(facts, cleanup, { autoFix, gateway }).catch(() => ({ review: null, reason: "failed" as const }));
+  // Off (the default): the review is not entered and no fact goes to any AI.
+  const reviewed = (await steps.reviewOn().catch(() => false))
+    ? await steps.review(facts, cleanup, { autoFix, gateway }).catch(() => ({ review: null, reason: "failed" as const }))
+    : { review: null, reason: "off" as const };
   const result: SecurityScanResult = {
     startedAtMs,
     finishedAtMs: Date.now(),

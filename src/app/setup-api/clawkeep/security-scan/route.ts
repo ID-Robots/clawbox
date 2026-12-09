@@ -3,7 +3,7 @@ import { NextResponse } from "next/server";
 import { runRepair } from "@/lib/gateway-repair";
 import { hasOwnerSession } from "@/lib/owner-session";
 import { isSameOriginRequest } from "@/lib/same-origin";
-import { getSecurityScanStatus, setAutoFix, startSecurityScan } from "@/lib/security-scan";
+import { getSecurityScanStatus, setAiReview, setAutoFix, startSecurityScan } from "@/lib/security-scan";
 
 export const dynamic = "force-dynamic";
 
@@ -63,12 +63,29 @@ export async function POST(request: Request) {
 export async function PUT(request: Request) {
   const denied = await refused(request);
   if (denied) return denied;
-  let autoFix: unknown;
+  let body: { autoFix?: unknown; aiReview?: unknown } | null;
   try {
-    autoFix = ((await request.json()) as { autoFix?: unknown })?.autoFix;
+    body = (await request.json()) as { autoFix?: unknown; aiReview?: unknown } | null;
   } catch {
-    autoFix = undefined;
+    body = null;
   }
+  // "Explain the findings with AI": the owner's opt-in, the same way as auto fixes.
+  if (body && typeof body === "object" && "aiReview" in body) {
+    const aiReview = body.aiReview;
+    if (typeof aiReview !== "boolean") {
+      return NextResponse.json({ error: "aiReview must be true or false", code: "invalid_body" }, { status: 400, headers: NO_STORE });
+    }
+    try {
+      await setAiReview(aiReview);
+      return NextResponse.json({ aiReview }, { headers: NO_STORE });
+    } catch (err) {
+      return NextResponse.json(
+        { error: err instanceof Error ? err.message : "Could not save the setting" },
+        { status: 500, headers: NO_STORE },
+      );
+    }
+  }
+  const autoFix = body?.autoFix;
   if (typeof autoFix !== "boolean") {
     return NextResponse.json({ error: "autoFix must be true or false", code: "invalid_body" }, { status: 400, headers: NO_STORE });
   }

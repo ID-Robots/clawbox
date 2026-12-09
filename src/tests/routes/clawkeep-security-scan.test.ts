@@ -14,6 +14,7 @@ const h = vi.hoisted(() => ({
   internal: false,
   running: false,
   autoFix: [] as boolean[],
+  aiReview: [] as boolean[],
   repairs: 0,
 }));
 
@@ -33,6 +34,7 @@ vi.mock("@/lib/gateway-repair", () => ({
 vi.mock("@/lib/security-scan", () => ({
   getSecurityScanStatus: vi.fn(async () => ({ running: h.running, startedAtMs: null, autoFix: false, repairRunning: false, repairAvailable: true, last: null, lastRepair: null })),
   setAutoFix: vi.fn(async (on: boolean) => { h.autoFix.push(on); }),
+  setAiReview: vi.fn(async (on: boolean) => { h.aiReview.push(on); }),
   startSecurityScan: vi.fn(() => {
     const started = !h.running;
     h.running = true;
@@ -58,6 +60,7 @@ beforeEach(() => {
   h.internal = false;
   h.running = false;
   h.autoFix = [];
+  h.aiReview = [];
   h.repairs = 0;
 });
 
@@ -111,6 +114,20 @@ describe("/setup-api/clawkeep/security-scan", () => {
     expect((await PUT(req("PUT", { autoFix: true }))).status).toBe(200);
     expect((await PUT(req("PUT", { autoFix: "yes" }))).status).toBe(400);
     expect(h.autoFix).toEqual([true]);
+  });
+
+  it("stores the AI-review opt-in for the owner only, booleans only", async () => {
+    expect((await PUT(req("PUT", { aiReview: true }))).status).toBe(200);
+    expect((await PUT(req("PUT", { aiReview: "yes" }))).status).toBe(400);
+    expect((await PUT(req("PUT", { aiReview: null }))).status).toBe(400);
+    h.ownerSession = false;
+    expect((await PUT(req("PUT", { aiReview: true }))).status).toBe(403);
+    h.ownerSession = true;
+    h.sameOrigin = false;
+    expect((await PUT(req("PUT", { aiReview: true }))).status).toBe(403);
+    expect(h.aiReview).toEqual([true]);
+    // The auto-fix switch is not touched by it.
+    expect(h.autoFix).toEqual([]);
   });
 
   it("refuses an unknown action", async () => {

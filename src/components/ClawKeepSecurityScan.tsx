@@ -32,6 +32,12 @@ const STEP_KEY: Record<RepairStep["id"], string> = {
   restartClawbox: "clawkeep.securityScan.stepRestartClawbox",
 };
 
+const AI_REVIEWER_KEY = {
+  local: "clawkeep.securityScan.aiLocal",
+  anthropic: "clawkeep.securityScan.aiAnthropic",
+  "clawbox-ai": "clawkeep.securityScan.aiClawboxAi",
+} as const;
+
 const STEP_STATUS_KEY: Record<RepairStep["status"], string> = {
   ok: "clawkeep.securityScan.stepOk",
   failed: "clawkeep.securityScan.stepFailed",
@@ -116,6 +122,23 @@ export default function ClawKeepSecurityScan() {
     }
   };
 
+  const toggleAiReview = async (on: boolean) => {
+    setError(null);
+    try {
+      const res = await fetch(SCAN_URL, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ aiReview: on }),
+      });
+      if (!res.ok) throw new Error(String(res.status));
+      setStatus((prev) => (prev ? { ...prev, aiReview: on } : prev));
+      // Who reads the findings comes with the status.
+      await load();
+    } catch {
+      setError(t("clawkeep.securityScan.saveFailed"));
+    }
+  };
+
   const running = !!status?.running;
   const repairing = !!status?.repairRunning;
   const last = status?.last ?? null;
@@ -153,6 +176,25 @@ export default function ClawKeepSecurityScan() {
         <span>
           {t("clawkeep.securityScan.autoFix")}
           <span className="block text-xs text-[var(--text-muted)] leading-relaxed">{t("clawkeep.securityScan.autoFixHint")}</span>
+        </span>
+      </label>
+
+      <label className="flex items-start gap-2 text-sm cursor-pointer">
+        <input
+          type="checkbox"
+          className="mt-0.5"
+          checked={!!status?.aiReview}
+          disabled={!status}
+          onChange={(e) => { void toggleAiReview(e.target.checked); }}
+          data-testid="clawkeep-security-ai-review"
+        />
+        <span>
+          {t("clawkeep.securityScan.aiReview")}
+          <span className="block text-xs text-[var(--text-muted)] leading-relaxed" data-testid="clawkeep-security-ai-review-hint">
+            {status?.aiReview && status.aiReviewer
+              ? t("clawkeep.securityScan.aiReviewBy", { ai: t(AI_REVIEWER_KEY[status.aiReviewer]) })
+              : t("clawkeep.securityScan.aiReviewOff")}
+          </span>
         </span>
       </label>
 
@@ -198,7 +240,7 @@ function ScanResult({ result, locale }: { result: SecurityScanResult; locale: st
             </ul>
           )}
         </div>
-      ) : (
+      ) : result.reviewUnavailable === "off" ? null : (
         <p className="text-[var(--text-muted)]" data-testid="clawkeep-security-scan-review-unavailable">{t("clawkeep.securityScan.aiUnavailable")}</p>
       )}
       <ul className="space-y-1 text-xs text-[var(--text-secondary,inherit)]">

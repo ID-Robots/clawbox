@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 // none of it is what these tests are about.
 vi.mock("@/lib/anthropic-accounts", () => ({
   prepareAccount: vi.fn(async () => ({ prepared: null })),
+  readAccounts: vi.fn(async () => []),
   writeCredentialHandoff: vi.fn(() => "/nonexistent"),
   removeCredentialHandoffs: vi.fn(),
 }));
@@ -17,10 +18,14 @@ vi.mock("@/lib/gateway-repair", () => ({
   readLastRepair: async () => null,
 }));
 
+import { get as configGet, set as configSet } from "@/lib/config-store";
 import {
   _runningScanForTests,
+  AI_REVIEW_CONFIG_KEY,
   applySecurityFixes,
   cleanJunk,
+  getAiReview,
+  getSecurityScanStatus,
   isSecurityScanRunning,
   parseAptUpgradable,
   parseFixRecord,
@@ -29,6 +34,7 @@ import {
   readLastScan,
   reviewFindings,
   reviewInput,
+  setAiReview,
   startSecurityScan,
   ufwEnabled,
   type AutoFixReport,
@@ -411,6 +417,7 @@ function steps(over: Partial<ScanSteps> = {}): ScanSteps & { calls: string[] } {
     calls,
     collect: vi.fn(async () => { calls.push("collect"); return FACTS; }),
     autoFixOn: vi.fn(async () => false),
+    reviewOn: vi.fn(async () => true),
     fix: vi.fn(async (): Promise<AutoFixReport> => { calls.push("fix"); return { status: "nothing", fixes: [], skipped: [], failures: [] }; }),
     gateway: vi.fn(async (autoFix: boolean) => { calls.push(`gateway:${autoFix}`); return { available: false, stuck: false, logs: [], repair: null }; }),
     clean: vi.fn(async () => { calls.push("clean"); return { freedBytes: 5, fileCount: 1 }; }),
@@ -466,6 +473,49 @@ describe("startSecurityScan", () => {
     await _runningScanForTests();
     expect(s.calls).toEqual(["collect", "fix", "collect", "gateway:true", "clean", "review"]);
     expect((await readLastScan())?.autoFix.fixes).toEqual([{ package: "openssl", from: "1", to: "2" }]);
+  });
+
+  it("sends nothing to any AI by default: a config without the opt-in never enters the review", async () => {
+    await configSet(AI_REVIEW_CONFIG_KEY, undefined);
+    expect(await configGet(AI_REVIEW_CONFIG_KEY)).toBeUndefined();
+    expect(await getAiReview()).toBe(false);
+    const s = steps({ reviewOn: getAiReview });
+    startSecurityScan("timer", s);
+    await _runningScanForTests();
+    expect(s.review).not.toHaveBeenCalled();
+    expect(s.calls).toEqual(["collect", "gateway:false", "clean"]);
+    const last = await readLastScan();
+    // The findings are all there; "off" is not an error.
+    expect(last?.facts).toEqual(FACTS);
+    expect(last?.review).toBeNull();
+    expect(last?.reviewUnavailable).toBe("off");
+    const status = await getSecurityScanStatus();
+    expect(status).toMatchObject({ aiReview: false, aiReviewer: null });
+  });
+
+  it("with the opt-in on hands the review today's findings, and off again sends nothing from the next scan", async () => {
+    await setAiReview(true);
+    try {
+      const on = steps({ reviewOn: getAiReview });
+      startSecurityScan("owner", on);
+      await _runningScanForTests();
+      expect(on.review).toHaveBeenCalledTimes(1);
+      expect(on.review).toHaveBeenCalledWith(FACTS, { freedBytes: 5, fileCount: 1 }, {
+        autoFix: { status: "off", fixes: [], skipped: [], failures: [] },
+        gateway: { available: false, stuck: false, logs: [], repair: null },
+      });
+      // The card names who reads them.
+      const status = await getSecurityScanStatus();
+      expect(status.aiReview).toBe(true);
+      expect(["local", "anthropic", "clawbox-ai"]).toContain(status.aiReviewer);
+      await setAiReview(false);
+      const off = steps({ reviewOn: getAiReview });
+      startSecurityScan("owner", off);
+      await _runningScanForTests();
+      expect(off.review).not.toHaveBeenCalled();
+    } finally {
+      await configSet(AI_REVIEW_CONFIG_KEY, undefined);
+    }
   });
 
   it("finishes with the raw findings when a step fails", async () => {
