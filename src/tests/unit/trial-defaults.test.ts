@@ -47,7 +47,9 @@ const mem = vi.hoisted(() => ({
   vault: vi.fn(),
 }));
 vi.mock("@/lib/config-store", () => ({
+  get: vi.fn(async (key: string) => mem.store.get(key)),
   getKnown: vi.fn(async (key: string) => ({ value: mem.store.get(key), known: mem.known })),
+  set: vi.fn(async () => undefined),
 }));
 vi.mock("@/lib/clawkeep-memory", () => ({
   DEFAULT_MEMORY_SCHEDULE: { enabled: false, frequency: "daily", timeOfDay: "03:00", weekday: 0 },
