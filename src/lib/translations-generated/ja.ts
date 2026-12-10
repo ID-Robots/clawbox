@@ -1731,6 +1731,8 @@ const table: Record<string, string> = {
   "codingAgent.newProjectLabel": "プロジェクト",
   "codingAgent.newProjectRequired": "プロジェクトを選んでください。",
   "codingAgent.newProjectsLoading": "プロジェクトを読み込み中…",
+  "codingAgent.newStackLabel": "技術スタック",
+  "codingAgent.newStackPlaceholder": "任意 — 例: Vue、Svelte、素の JS",
   "codingAgent.newStartTeam": "チームを開始",
   "codingAgent.newTeamHint": "プランナーが目標を分割し、ワーカーがタスクを並行して進め、レビュアーがそれぞれを確認します。",
   "codingAgent.newTeamSwitch": "コーディングチームとして実行",

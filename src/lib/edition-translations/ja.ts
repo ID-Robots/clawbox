@@ -1067,6 +1067,8 @@ export const ja: Record<string, string> = {
   "codingAgent.newTemplateLabel": "ひな形",
   "codingAgent.newTemplateApp": "スターターアプリ — HTML・CSS・JS ファイル",
   "codingAgent.newTemplateBlank": "空白ページ — HTML ファイル1つ",
+  "codingAgent.newStackLabel": "技術スタック",
+  "codingAgent.newStackPlaceholder": "任意 — 例: Vue、Svelte、素の JS",
   "codingAgent.newTemplateNextjs": "Next.js フルスタックアプリ — ページ、API ルート、TypeScript（既定）",
   "codingAgent.newTemplateReact": "React アプリ — Vite、TypeScript",
   "codingAgent.newCreate": "作成",

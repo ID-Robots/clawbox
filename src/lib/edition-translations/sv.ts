@@ -1062,6 +1062,8 @@ export const sv: Record<string, string> = {
   "codingAgent.newTemplateLabel": "Utgå från",
   "codingAgent.newTemplateApp": "Startapp – HTML-, CSS- och JS-filer",
   "codingAgent.newTemplateBlank": "Tom sida – en enda HTML-fil",
+  "codingAgent.newStackLabel": "Teknikstack",
+  "codingAgent.newStackPlaceholder": "Valfritt – t.ex. Vue, Svelte, ren JS",
   "codingAgent.newTemplateNextjs": "Next.js fullstack-app — sidor, API-rutter, TypeScript (standard)",
   "codingAgent.newTemplateReact": "React-app — med Vite och TypeScript",
   "codingAgent.newCreate": "Skapa",

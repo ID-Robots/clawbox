@@ -75,7 +75,7 @@ import {
 import { TOAST_EVENT } from "@/components/ToastHost";
 import { claimTrialPasswordPrompt, trialDesktopFirstRender } from "@/lib/trial-client";
 import { UPDATE_LOCK_HEADER, UPDATING_PAGE } from "@/lib/update-constants";
-import { readChatFirstEnvironment, shouldOpenChatFirst } from "@/lib/mobile-chat-first";
+import { readChatFirstEnvironment, rememberPhoneChatClosed, shouldOpenChatFirst } from "@/lib/mobile-chat-first";
 import { CHAT_MOBILE_BACK, MobileBackSuspended, runMobileBack, useMobileBackDepth } from "@/lib/mobile-back";
 import PhoneGestureLayer from "@/components/PhoneGestureLayer";
 import PhoneRecents, { phoneWindowRef } from "@/components/PhoneRecents";
@@ -113,6 +113,27 @@ import {
   writePhoneCells,
   type PhoneIconCells,
 } from "@/lib/phone-icon-grid";
+import {
+  PAGE_EDGE_HOLD_MS,
+  PAGE_SWIPE_SLOP_PX,
+  PHONE_BAR_PX,
+  PHONE_PAGE_DOTS_PX,
+  easeOutCubic,
+  edgeTurn,
+  isPhonePortrait,
+  landscapeCellsToStore,
+  phonePageCellBox,
+  phonePageCount,
+  phonePageOf,
+  phonePageRows,
+  phonePagedCellAt,
+  rebasePhoneCells,
+  rubberBand,
+  snapDuration,
+  snapPhonePage,
+  swipeSpeed,
+  type PageSample,
+} from "@/lib/phone-home-pages";
 
 
 const Mascot = dynamic(() => import("@/components/Mascot"), { ssr: false });
@@ -289,6 +310,7 @@ const PAIRING_NO_BOT_POLL_MS = 20_000;
 // `rowsPerColumn` without reaching into the component.
 const CELL_H = 110; // px — one icon cell, label included
 const TASKBAR_RESERVE = 72; // px kept clear at the bottom for the taskbar
+const PHONE_HOME_TOP_PX = 24; // px — the icon surface's top padding (`desktop-surface`)
 // The top-right notice column's distance from the screen's corner, on both
 // sides. Fixed: the column is never placed against the chat — it stands in the
 // corner and takes its turn in the stacking order (src/lib/notice-layer.ts).
@@ -1707,7 +1729,9 @@ function ChromeDesktopInner() {
   // used to be sampled from window.innerHeight at arrange time while only the
   // column count (a width derivative) could trigger an arrange, so shrinking a
   // window vertically left the icons laid out for the old height.
-  const [gridDims, setGridDims] = useState({ cols: 10, cellW: 100, mobile: false, rowsPerColumn: 6 });
+  // `portrait` and `pageRows`: the phone held upright draws its home screen as
+  // pages of `pageRows` rows (TASK-3386, src/lib/phone-home-pages.ts).
+  const [gridDims, setGridDims] = useState({ cols: 10, cellW: 100, mobile: false, rowsPerColumn: 6, portrait: false, pageRows: 6 });
   // The kiosk bar's room above the icons, and a trial box's banner's (0 without either).
   const kioskIconReserve = kioskBarInset + trialBannerInset;
   useEffect(() => {
@@ -1719,10 +1743,12 @@ function ChromeDesktopInner() {
       const cols = Math.max(3, Math.floor(w / cellW));
       // On the laptop's kiosk the rows fit under the kiosk bar.
       const rowsPerColumn = Math.max(1, Math.floor((area.height - TASKBAR_RESERVE - kioskIconReserve) / CELL_H));
+      const portrait = isPhonePortrait(w, area.height);
+      const pageRows = phonePageRows(area.height, PHONE_HOME_TOP_PX + kioskIconReserve, CELL_H);
       setGridDims((prev) =>
-        prev.cols === cols && prev.cellW === cellW && prev.mobile === w < 768 && prev.rowsPerColumn === rowsPerColumn
+        prev.cols === cols && prev.cellW === cellW && prev.mobile === w < 768 && prev.rowsPerColumn === rowsPerColumn && prev.portrait === portrait && prev.pageRows === pageRows
           ? prev
-          : { cols, cellW, mobile: w < 768, rowsPerColumn },
+          : { cols, cellW, mobile: w < 768, rowsPerColumn, portrait, pageRows },
       );
     };
     update();
@@ -1731,6 +1757,25 @@ function ChromeDesktopInner() {
   }, [kioskIconReserve, deskScreens]);
   const GRID_COLS = gridDims.cols;
   const isMobile = gridDims.mobile;
+  // The phone held upright (TASK-3386): its home screen is every app, on pages.
+  const phonePortrait = isMobile && gridDims.portrait;
+  const phonePageRowCount = gridDims.pageRows;
+  // …and no launcher: one left open in landscape closes as the phone turns.
+  useEffect(() => {
+    if (phonePortrait) setLauncherOpen(false);
+  }, [phonePortrait]);
+  // Upright on a phone the chat's last state is where the next upright load
+  // lands (TASK-3386, src/lib/mobile-chat-first.ts): closed, the home screen;
+  // open, the chat. Changes only — the first render's closed chat is nobody's
+  // choice — and upright only: a landscape load that opens the chat by itself
+  // does not undo a choice made upright.
+  const chatOpenSeen = useRef<boolean | null>(null);
+  useEffect(() => {
+    const was = chatOpenSeen.current;
+    chatOpenSeen.current = chatOpen;
+    if (was === null || was === chatOpen || !phonePortrait) return;
+    rememberPhoneChatClosed(!chatOpen);
+  }, [chatOpen, phonePortrait]);
   const GRID_ROWS = 6;
   const CELL_W = gridDims.cellW;
 
@@ -2087,11 +2132,41 @@ function ChromeDesktopInner() {
     [allIconIds, iconPositions, iconGeometry, iconCanonicalOrder],
   );
 
+  // The phone held upright draws EVERY app on its home pages (TASK-3386), as
+  // an iPhone does — the launcher is gone there: the desktop's icons first,
+  // then installed apps removed from the desktop and the other built-in apps,
+  // under the ids the desktop gives them. Never saved in `icon_grid`.
+  const phoneHomeInstalledIds = useMemo(
+    () => (!phonePortrait ? visibleInstalledAppIds : [
+      ...visibleInstalledAppIds,
+      ...(orgMember ? [] : installedApps.filter((id) => !visibleInstalledAppIds.includes(id) && isInstalledAppVisible(installedMeta[id], activeHarness))),
+    ]),
+    [phonePortrait, visibleInstalledAppIds, orgMember, installedApps, installedMeta, activeHarness],
+  );
+  const phoneHomeBuiltinIds = useMemo(
+    () => (!phonePortrait ? visibleDesktopApps : [
+      ...visibleDesktopApps,
+      ...apps.filter((a) => !harnessHiddenAppIds.includes(a.id) && !visibleDesktopApps.includes(a.id)).map((a) => a.id),
+    ]),
+    [phonePortrait, visibleDesktopApps, harnessHiddenAppIds],
+  );
+  const phoneHomeIds = useMemo(
+    () => (!phonePortrait ? allIconIds : [...phoneHomeInstalledIds, ...phoneHomeBuiltinIds.map((id) => `desktop-${id}`)]),
+    [phonePortrait, allIconIds, phoneHomeInstalledIds, phoneHomeBuiltinIds],
+  );
+
   // The phone draws its own free cells over that dense row layout (TASK-3302);
-  // null on a wider screen, which draws `iconLayout` as before.
+  // null on a wider screen, which draws `iconLayout` as before. Upright, the
+  // cells are read for pages of `phonePageRowCount` rows (TASK-3386).
   const phoneIconLayout = useMemo(
-    () => (isMobile ? placePhoneIcons(allIconIds, phoneCells, GRID_COLS, iconLayout) : null),
-    [isMobile, allIconIds, phoneCells, GRID_COLS, iconLayout],
+    () => (isMobile ? placePhoneIcons(phoneHomeIds, phonePortrait ? rebasePhoneCells(phoneCells, phonePageRowCount) : phoneCells, GRID_COLS, iconLayout) : null),
+    [isMobile, phoneHomeIds, phonePortrait, phoneCells, phonePageRowCount, GRID_COLS, iconLayout],
+  );
+  // What a drop keeps: upright, the rows of a page too, so each icon stays on
+  // its page; on its side, also the stored rows and the upright-only cells.
+  const phoneCellsToStore = useCallback(
+    (cells: IconLayout, dropped?: string): PhoneIconCells => (phonePortrait ? { cols: GRID_COLS, rows: phonePageRowCount, cells } : landscapeCellsToStore(phoneCells, cells, GRID_COLS, dropped)),
+    [phonePortrait, GRID_COLS, phonePageRowCount, phoneCells],
   );
 
   // What gets SAVED. Always the column encoding, even while a phone draws the
@@ -2117,6 +2192,8 @@ function ChromeDesktopInner() {
   // the grid draws — at least the screen's, more when a cell stands lower.
   const phoneTile = phoneIconLayout && showCreateTile ? phoneTileCell(phoneIconLayout, GRID_COLS) : null;
   const phoneRows = phoneIconLayout ? phoneGridRows(phoneIconLayout, gridDims.rowsPerColumn, phoneTile) : 0;
+  // Upright: the home screen's pages, every one an icon or the tile stands on.
+  const phonePages = phonePortrait && phoneIconLayout ? phonePageCount(phoneIconLayout, phonePageRowCount, phoneTile) : 0;
   // The tile's press: the Create planner — or, until the owner has been
   // through the Coding Agent's wizard (or while its switch is off), the
   // Coding Agent app itself, where that is the first thing on screen. The
@@ -2144,6 +2221,11 @@ function ChromeDesktopInner() {
     (appId: string) => (phoneIconLayout ?? iconLayout)[appId] ?? iconPositions[appId] ?? { row: 0, col: 0 },
     [phoneIconLayout, iconLayout, iconPositions],
   );
+  // Where a cell is drawn: in px on the desktop and the phone's scrolling
+  // grid; upright, as a share of its page, on that page (TASK-3386).
+  const cellBox = (pos: { row: number; col: number }) => (phonePortrait
+    ? phonePageCellBox(pos, GRID_COLS, phonePageRowCount)
+    : { left: pos.col * CELL_W, top: pos.row * CELL_H, width: CELL_W, height: CELL_H });
 
   // "Arrange icons" means: forget the hand-made order and go back to the
   // declared one. Compacting is no longer something the user has to ask for —
@@ -2164,10 +2246,196 @@ function ChromeDesktopInner() {
     const cells = { ...phoneCells.cells };
     for (const id of ids) delete cells[id];
     if (Object.keys(cells).length === Object.keys(phoneCells.cells).length) return;
-    const stored = { cols: phoneCells.cols, cells };
+    const stored = { ...phoneCells, cells };
     setPhoneCells(stored);
     if (phoneCellsUser) writePhoneCells(phoneCellsUser, stored);
   }, [isMobile, phoneCells, phoneCellsUser, setPhoneCells]);
+
+  // ─── The phone's home pages (TASK-3386) ───
+  // Upright, the icons stand on pages side by side and the icon surface is
+  // SCROLLED to the page on screen — by this code alone: it clips, so the
+  // browser never scrolls it for a finger. Scrolled rather than transformed,
+  // so a lifted icon (`position: fixed`) still stands under the finger while
+  // the pages turn beneath it. The rubber band past the first or the last
+  // page is a transform on the grid, only while a finger pulls it there.
+  // Every rule (snap, flick, rubber band) is in src/lib/phone-home-pages.ts.
+  const surfaceRef = useRef<HTMLDivElement>(null);
+  const [phonePage, setPhonePage] = useState(0);
+  // Pages the pager spans: one more than the icons need while a lifted icon
+  // was carried onto a new, empty page at the end.
+  const pagerPages = Math.max(1, phonePages, phonePage + 1);
+  const pagerPos = useRef(0); // where the pages stand: px from the first page
+  const pagerTarget = useRef(0); // where they are going
+  const pagerFrame = useRef<number | null>(null);
+  const pagerWidth = useRef(0); // a page's width when they were last placed (0: no pages)
+  const pagerSwiped = useRef(false); // the last press was a swipe: its click opens nothing
+  const placePager = useCallback((pos: number, max: number) => {
+    const surface = surfaceRef.current;
+    const grid = gridRef.current;
+    if (!surface || !grid) return;
+    const scroll = Math.min(Math.max(0, max), Math.max(0, pos));
+    surface.scrollLeft = scroll;
+    grid.style.transform = pos === scroll ? "" : `translateX(${scroll - pos}px)`;
+    pagerPos.current = pos;
+  }, []);
+  const stopPager = useCallback(() => {
+    if (pagerFrame.current !== null) cancelAnimationFrame(pagerFrame.current);
+    pagerFrame.current = null;
+  }, []);
+  // The snap: from where the pages stand to `to`, easing out from the finger's
+  // `speed` (px/ms) — the momentum a flick leaves. Without motion, at once.
+  const runPager = useCallback((to: number, speed: number, max: number) => {
+    stopPager();
+    pagerTarget.current = to;
+    const from = pagerPos.current;
+    const duration = snapDuration(to - from, speed);
+    if (!duration || window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
+      placePager(to, max);
+      return;
+    }
+    const start = performance.now();
+    const step = (now: number) => {
+      const k = easeOutCubic((now - start) / duration);
+      placePager(from + (to - from) * k, max);
+      pagerFrame.current = k < 1 ? requestAnimationFrame(step) : null;
+    };
+    pagerFrame.current = requestAnimationFrame(step);
+  }, [placePager, stopPager]);
+  useEffect(() => stopPager, [stopPager]);
+  // The pages follow `phonePage`: a new page glides in (unless a swipe's own
+  // snap is already on its way there), a new width — a rotation, or the
+  // desktop drawn at last once setup has been checked — is placed at once, and
+  // leaving portrait puts the surface back as the grid had it.
+  const desktopDrawn = setupChecked && !setupRequired;
+  useLayoutEffect(() => {
+    const surface = surfaceRef.current;
+    const grid = gridRef.current;
+    if (!phonePortrait || !surface || !grid) {
+      if (pagerWidth.current && surface && grid) {
+        stopPager();
+        surface.scrollLeft = 0;
+        grid.style.transform = "";
+      }
+      pagerWidth.current = 0;
+      return;
+    }
+    const width = grid.offsetWidth;
+    const max = (pagerPages - 1) * width;
+    const target = phonePage * width;
+    if (pagerWidth.current !== width) {
+      pagerWidth.current = width;
+      stopPager();
+      pagerTarget.current = target;
+      placePager(target, max);
+    } else if (pagerTarget.current !== target) {
+      runPager(target, 0, max);
+    }
+  }, [phonePortrait, phonePage, pagerPages, gridDims, desktopDrawn, placePager, runPager, stopPager]);
+  // Fewer pages (an app gone, an icon carried back): never past the last one.
+  useEffect(() => {
+    if (phonePortrait && !draggingIcon && phonePage > Math.max(0, phonePages - 1)) setPhonePage(Math.max(0, phonePages - 1));
+  }, [phonePortrait, draggingIcon, phonePage, phonePages]);
+  // A swipe across the home screen, by finger or mouse: the pages follow it,
+  // and letting go snaps to a page — the next one for a flick or past half.
+  // A finger on an icon swipes until the long press lifts the icon; a mouse
+  // on one drags the icon, as before (TASK-3302).
+  const handlePagerPointerDown = useCallback((e: React.PointerEvent) => {
+    const grid = gridRef.current;
+    if (!phonePortrait || !grid || (e.pointerType === "mouse" && e.button !== 0)) return;
+    pagerSwiped.current = false;
+    // A new press: an earlier icon's long press is over (an icon pressed now
+    // sets it again when it lifts).
+    longPressFired.current = false;
+    if (e.pointerType === "mouse" && (e.target as Element).closest?.("[data-desktop-icon-id]")) return;
+    const width = grid.offsetWidth;
+    if (!(width > 0)) return;
+    const max = (pagerPages - 1) * width;
+    const caught = pagerFrame.current !== null;
+    stopPager();
+    const startPos = pagerPos.current;
+    const fromPage = Math.round(pagerTarget.current / width);
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const pointerId = e.pointerId;
+    const samples: PageSample[] = [{ x: e.clientX, t: e.timeStamp }];
+    let swiping = false;
+    const detach = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onCancel);
+    };
+    const settle = (page: number, speed: number) => {
+      setPhonePage(page);
+      runPager(page * width, speed, max);
+    };
+    const onMove = (ev: PointerEvent) => {
+      if (ev.pointerId !== pointerId) return;
+      const dx = ev.clientX - startX;
+      const dy = ev.clientY - startY;
+      if (!swiping) {
+        // An icon the long press lifted is the finger's now; an upward or
+        // downward drag is not a page turn.
+        const lifted = longPressFired.current;
+        if (!lifted && Math.abs(dx) < PAGE_SWIPE_SLOP_PX && Math.abs(dy) < PAGE_SWIPE_SLOP_PX) return;
+        if (lifted || Math.abs(dy) >= Math.abs(dx)) {
+          detach();
+          if (caught) settle(fromPage, 0);
+          return;
+        }
+        swiping = true;
+        pagerSwiped.current = true;
+      }
+      samples.push({ x: ev.clientX, t: ev.timeStamp });
+      if (samples.length > 32) samples.shift();
+      placePager(rubberBand(startPos - dx, max), max);
+    };
+    const onUp = (ev: PointerEvent) => {
+      if (ev.pointerId !== pointerId) return;
+      detach();
+      // A tap: pages caught on their way go on to where they were going.
+      if (!swiping) {
+        if (caught) settle(fromPage, 0);
+        return;
+      }
+      samples.push({ x: ev.clientX, t: ev.timeStamp });
+      const speed = swipeSpeed(samples);
+      settle(snapPhonePage(pagerPos.current, speed, width, pagerPages, fromPage), speed);
+      // The click a mouse swipe ends with comes in this same task; a finger's
+      // swipe has none, and a later Enter on an icon must still open it.
+      setTimeout(() => { pagerSwiped.current = false; }, 0);
+    };
+    const onCancel = (ev: PointerEvent) => {
+      if (ev.pointerId !== pointerId) return;
+      detach();
+      if (swiping || caught) settle(fromPage, 0);
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onCancel);
+  }, [phonePortrait, pagerPages, placePager, runPager, stopPager]);
+  // The click that ends a swipe is no tap on the icon it ends over.
+  const handlePagerClick = useCallback((e: React.MouseEvent) => {
+    if (!pagerSwiped.current) return;
+    pagerSwiped.current = false;
+    e.preventDefault();
+    e.stopPropagation();
+  }, []);
+  // Tab (or a screen reader) on an icon of another page turns to that page;
+  // the browser's own scroll to it is put back (`handlePagerScroll`).
+  const handlePagerFocus = useCallback((e: React.FocusEvent) => {
+    if (!phonePortrait || !phoneIconLayout) return;
+    const target = e.target as Element;
+    const id = target.closest?.("[data-desktop-icon-id]")?.getAttribute("data-desktop-icon-id");
+    const slot = id ? phoneIconLayout[id] : target.closest?.("[data-testid='desktop-create-app-tile']") ? phoneTile : null;
+    if (slot) setPhonePage(phonePageOf(slot, phonePageRowCount).page);
+  }, [phonePortrait, phoneIconLayout, phoneTile, phonePageRowCount]);
+  const handlePagerScroll = useCallback(() => {
+    const surface = surfaceRef.current;
+    const width = pagerWidth.current;
+    if (!phonePortrait || !surface || !width) return;
+    const max = (pagerPages - 1) * width;
+    if (Math.abs(surface.scrollLeft - Math.min(max, Math.max(0, pagerPos.current))) > 1) placePager(pagerPos.current, max);
+  }, [phonePortrait, pagerPages, placePager]);
 
   // `measured`: the grid's rect as a drag read it when it began. Nothing moves
   // the grid while an icon is dragged, and reading it on every pointer move —
@@ -2214,9 +2482,42 @@ function ChromeDesktopInner() {
     // the touch was at when the system took it.
     let seen = anchor;
     let gridRect: DOMRect | null = null;
+    // Upright (TASK-3386): where the pages stood when `gridRect` was read, so
+    // the cell under the finger follows the pages as they turn under it; and
+    // the page turn a lifted icon held at the screen's side is waiting for.
+    let rectPos = 0;
+    let edgeTimer: ReturnType<typeof setTimeout> | undefined;
+    let edgeDir: -1 | 0 | 1 = 0;
+    const pagedCellAt = (x: number, y: number, rect: DOMRect | null, shift = 0) =>
+      rect ? phonePagedCellAt(x, y, { left: rect.left - shift, top: rect.top, width: rect.width, height: rect.height }, GRID_COLS, phonePageRowCount) : null;
+    const stopEdgeTurn = () => {
+      if (edgeTimer) clearTimeout(edgeTimer);
+      edgeTimer = undefined;
+      edgeDir = 0;
+    };
+    const armEdgeTurn = (x: number) => {
+      const dir = edgeTurn(x, window.innerWidth);
+      if (dir === edgeDir) return;
+      stopEdgeTurn();
+      edgeDir = dir;
+      if (!dir) return;
+      const turn = () => {
+        const width = pagerWidth.current;
+        const page = width ? Math.round(pagerTarget.current / width) : 0;
+        // One page further, as far as one new page after the last.
+        const next = Math.min(phonePages, Math.max(0, page + edgeDir));
+        if (next !== page) {
+          setDragGhost(null);
+          setPhonePage(next);
+        }
+        edgeTimer = setTimeout(turn, PAGE_EDGE_HOLD_MS);
+      };
+      edgeTimer = setTimeout(turn, PAGE_EDGE_HOLD_MS);
+    };
     // Every way this gesture ends takes all three listeners off: the drop, a
     // cancel, and the long press that turns it into a menu.
     const detach = () => {
+      stopEdgeTurn();
       phoneTouchRef.current = false;
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
@@ -2235,6 +2536,7 @@ function ChromeDesktopInner() {
         longPressFired.current = true;
         vibrate(15);
         gridRect = gridRef.current?.getBoundingClientRect() ?? null;
+        rectPos = pagerPos.current;
         dragged = desktopIconElement(gridRef.current, appId);
         flushSync(() => {
           setDraggingIcon(appId);
@@ -2273,6 +2575,7 @@ function ChromeDesktopInner() {
         // Measured before the commit below lifts the icon: the page has not
         // changed since the last frame, so this costs no extra layout.
         gridRect = gridRef.current?.getBoundingClientRect() ?? null;
+        rectPos = pagerPos.current;
         dragged = desktopIconElement(gridRef.current, appId);
         anchor = { x: ev.clientX, y: ev.clientY };
         seen = anchor;
@@ -2287,7 +2590,10 @@ function ChromeDesktopInner() {
         dragged.style.transform = `translate(${ev.clientX - anchor.x}px, ${ev.clientY - anchor.y}px)${lifted ? ` ${PHONE_LIFT_SCALE}` : ""}`;
         seen = { x: ev.clientX, y: ev.clientY };
       }
-      const s = phoneIconLayout
+      if (phonePortrait) armEdgeTurn(ev.clientX);
+      const s = phonePortrait
+        ? pagedCellAt(ev.clientX, ev.clientY, gridRect, pagerPos.current - rectPos)
+        : phoneIconLayout
         ? gridRect && phoneCellAt(ev.clientX, ev.clientY, gridRect, CELL_W, CELL_H, GRID_COLS, phoneRows)
         : snapToGrid(ev.clientX, ev.clientY, gridRect);
       // A new cell is a new ghost; the same cell keeps the object it has, so
@@ -2317,8 +2623,11 @@ function ChromeDesktopInner() {
         // moves it: the icon glides from where it was seen to its cell, as it
         // did when React placed it on every move. The transform comes off in
         // the same breath, and a style read (no layout) makes the browser take
-        // the drop point as where that glide starts.
-        flushSync(() => setDragPos({ x: ev.clientX, y: ev.clientY }));
+        // the drop point as where that glide starts. Upright the glide runs in
+        // the grid's box, a page or more from the screen's: the point is
+        // handed back in it, so the glide starts under the finger.
+        const pagesRect = phonePortrait ? gridRef.current?.getBoundingClientRect() ?? null : null;
+        flushSync(() => setDragPos(pagesRect ? { x: ev.clientX - pagesRect.left, y: ev.clientY - pagesRect.top } : { x: ev.clientX, y: ev.clientY }));
         if (dragged) {
           dragged.style.transform = "";
           void getComputedStyle(dragged).opacity;
@@ -2327,11 +2636,13 @@ function ChromeDesktopInner() {
         // an empty cell moves it alone, an occupied one swaps the two, and
         // `icon_grid` — the desktop's order — is left alone.
         const phoneRect = phoneIconLayout ? gridRef.current?.getBoundingClientRect() : undefined;
-        const phoneTarget = phoneRect ? phoneCellAt(ev.clientX, ev.clientY, phoneRect, CELL_W, CELL_H, GRID_COLS, phoneRows) : null;
+        const phoneTarget = !phoneRect ? null
+          : phonePortrait ? pagedCellAt(ev.clientX, ev.clientY, phoneRect)
+          : phoneCellAt(ev.clientX, ev.clientY, phoneRect, CELL_W, CELL_H, GRID_COLS, phoneRows);
         if (phoneIconLayout && phoneTarget) {
           const cells = dropPhoneIcon(phoneIconLayout, appId, phoneTarget);
           if (cells !== phoneIconLayout) {
-            const stored = { cols: GRID_COLS, cells };
+            const stored = phoneCellsToStore(cells, appId);
             setPhoneCells(stored);
             if (phoneCellsUser) writePhoneCells(phoneCellsUser, stored);
           }
@@ -2401,8 +2712,9 @@ function ChromeDesktopInner() {
       if (!isDragging && !lifted) return;
       // The drop's own hand-back, without the drop: React takes the point it
       // was seen at, the transform comes off, and a style read makes that
-      // point where the glide home starts.
-      flushSync(() => setDragPos(seen));
+      // point where the glide home starts (upright, in the grid's box).
+      const pagesRect = phonePortrait ? gridRef.current?.getBoundingClientRect() ?? null : null;
+      flushSync(() => setDragPos(pagesRect ? { x: seen.x - pagesRect.left, y: seen.y - pagesRect.top } : seen));
       if (dragged) {
         dragged.style.transform = "";
         void getComputedStyle(dragged).opacity;
@@ -2414,7 +2726,7 @@ function ChromeDesktopInner() {
     window.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", onUp);
     window.addEventListener("pointercancel", onCancel);
-  }, [snapToGrid, selectedIcons, isMobile, allIconIds, iconGeometry, iconCanonicalOrder, vibrate, phoneIconLayout, phoneRows, phoneCellsUser, setPhoneCells, GRID_COLS, CELL_W]);
+  }, [snapToGrid, selectedIcons, isMobile, allIconIds, iconGeometry, iconCanonicalOrder, vibrate, phoneIconLayout, phoneRows, phoneCellsUser, setPhoneCells, GRID_COLS, CELL_W, phonePortrait, phonePageRowCount, phonePages, phoneCellsToStore]);
 
 
   // The clock is not here: the shelf and the power menu read it themselves
@@ -3658,7 +3970,8 @@ function ChromeDesktopInner() {
 
   // Installed store apps drawn on the desktop. Uses the SAME visibility memo as
   // the layout maths above — if the two disagree, a hidden app keeps its slot.
-  const installedAppDefs = visibleInstalledAppIds
+  // Upright on a phone, every installed app (the home pages, TASK-3386).
+  const installedAppDefs = phoneHomeInstalledIds
     .map((appId) => {
       const meta = installedMeta[appId];
       if (!meta) return null;
@@ -3666,8 +3979,9 @@ function ChromeDesktopInner() {
     })
     .filter((a): a is StoreApp => a !== null);
 
-  // Built-in apps with desktop shortcuts (hide the other harness's apps).
-  const desktopBuiltinApps = visibleDesktopApps
+  // Built-in apps with desktop shortcuts (hide the other harness's apps);
+  // upright on a phone, every built-in app.
+  const desktopBuiltinApps = phoneHomeBuiltinIds
     .map((appId) => apps.find((a) => a.id === appId))
     .filter((a): a is AppDef => !!a);
 
@@ -4187,8 +4501,13 @@ function ChromeDesktopInner() {
       {/* Hidden file input for wallpaper upload */}
       <input ref={wallpaperInputRef} type="file" accept="image/*" className="hidden" onChange={handleWallpaperUpload} />
       {/* Desktop icon grid — draggable + right-click surface */}
-      <div data-testid="desktop-surface" className="absolute inset-0 z-[1] flex justify-center" style={{ paddingBottom: 56, paddingTop: 24 + kioskIconReserve, overflowY: isMobile || (showCreateTile && allIconIds.length >= GRID_COLS * gridDims.rowsPerColumn) ? "auto" : "visible", ...(mainRect ? { left: mainRect.x, top: mainRect.y, width: mainRect.width, height: mainRect.height, right: "auto", bottom: "auto" } : {}) }} onContextMenu={handleDesktopContextMenu} onPointerDown={handleGridPointerDown}>
-      <div ref={gridRef} className="relative" style={{ width: GRID_COLS * CELL_W, maxWidth: "100%", height: isMobile ? `${phoneRows * CELL_H}px` : undefined, minHeight: isMobile ? "100%" : undefined }}>
+      {/* Upright on a phone (TASK-3386) the surface is the home screen's pager:
+          the pages side by side in the grid, scrolled by `placePager` alone,
+          the dots' strip and the bar kept clear below. */}
+      <div ref={surfaceRef} data-testid="desktop-surface" className="absolute inset-0 z-[1] flex justify-center" style={{ paddingBottom: 56, paddingTop: PHONE_HOME_TOP_PX + kioskIconReserve, overflowY: isMobile || (showCreateTile && allIconIds.length >= GRID_COLS * gridDims.rowsPerColumn) ? "auto" : "visible", ...(mainRect ? { left: mainRect.x, top: mainRect.y, width: mainRect.width, height: mainRect.height, right: "auto", bottom: "auto" } : {}), ...(phonePortrait ? { paddingBottom: `calc(${PHONE_BAR_PX + PHONE_PAGE_DOTS_PX}px + env(safe-area-inset-bottom))`, overflowX: "hidden", overflowY: "hidden", touchAction: "none" } : {}) }} onContextMenu={handleDesktopContextMenu} onPointerDown={handleGridPointerDown} onPointerDownCapture={phonePortrait ? handlePagerPointerDown : undefined} onClickCapture={phonePortrait ? handlePagerClick : undefined} onFocusCapture={phonePortrait ? handlePagerFocus : undefined} onScroll={phonePortrait ? handlePagerScroll : undefined}>
+      <div ref={gridRef} data-testid={phonePortrait ? "phone-home-pages" : undefined} className="relative" style={phonePortrait ? { width: "100%", height: "100%" } : { width: GRID_COLS * CELL_W, maxWidth: "100%", height: isMobile ? `${phoneRows * CELL_H}px` : undefined, minHeight: isMobile ? "100%" : undefined }}>
+        {/* The last page's width, so the pager can stand on it even where its icons end early. */}
+        {phonePortrait && <div aria-hidden="true" className="pointer-events-none absolute top-0" style={{ left: `${(pagerPages - 1) * 100}%`, width: "100%", height: 1 }} />}
         {installedAppDefs.map((app) => {
           const pos = getIconPosition(app.id);
           const isBeingDragged = draggingIcon === app.id;
@@ -4210,19 +4529,13 @@ function ChromeDesktopInner() {
                 transition: "none",
               } : isGroupMemberDragged ? {
                 position: "absolute",
-                left: pos.col * CELL_W,
-                top: pos.row * CELL_H,
-                width: CELL_W,
-                height: CELL_H,
+                ...cellBox(pos),
                 opacity: 0.4,
                 pointerEvents: "none",
                 transition: "opacity 0.15s",
               } : {
                 position: "absolute",
-                left: pos.col * CELL_W,
-                top: pos.row * CELL_H,
-                width: CELL_W,
-                height: CELL_H,
+                ...cellBox(pos),
                 transition: "left 0.2s, top 0.2s",
               }}
               className="flex items-center justify-center pointer-events-auto"
@@ -4278,19 +4591,13 @@ function ChromeDesktopInner() {
                 transition: "none",
               } : isGroupMemberDragged ? {
                 position: "absolute",
-                left: pos.col * CELL_W,
-                top: pos.row * CELL_H,
-                width: CELL_W,
-                height: CELL_H,
+                ...cellBox(pos),
                 opacity: 0.4,
                 pointerEvents: "none",
                 transition: "opacity 0.15s",
               } : {
                 position: "absolute",
-                left: pos.col * CELL_W,
-                top: pos.row * CELL_H,
-                width: CELL_W,
-                height: CELL_H,
+                ...cellBox(pos),
                 transition: "left 0.2s, top 0.2s",
               }}
               className="flex items-center justify-center pointer-events-auto"
@@ -4326,7 +4633,7 @@ function ChromeDesktopInner() {
           return (
             <div
               data-testid="desktop-create-app-tile"
-              style={{ position: "absolute", left: pos.col * CELL_W, top: pos.row * CELL_H, width: CELL_W, height: CELL_H, transition: "left 0.2s, top 0.2s" }}
+              style={{ position: "absolute", ...cellBox(pos), transition: "left 0.2s, top 0.2s" }}
               className="flex items-center justify-center pointer-events-auto"
             >
               <button
@@ -4379,10 +4686,7 @@ function ChromeDesktopInner() {
             <div
               style={{
                 position: "absolute",
-                left: dragGhost.col * CELL_W,
-                top: dragGhost.row * CELL_H,
-                width: CELL_W,
-                height: CELL_H,
+                ...cellBox(dragGhost),
               }}
               className="flex items-center justify-center pointer-events-none"
             >
@@ -4403,6 +4707,33 @@ function ChromeDesktopInner() {
           />
         )}
       </div>
+
+      {/* The home pages' dots, above the bar (TASK-3386): where you are, and a
+          tap on one turns to its page. */}
+      {phonePortrait && pagerPages > 1 && (
+        <div
+          data-testid="phone-page-dots"
+          className="absolute left-0 right-0 z-[1] flex items-center justify-center pointer-events-none"
+          style={{ bottom: `calc(${PHONE_BAR_PX}px + env(safe-area-inset-bottom))`, height: PHONE_PAGE_DOTS_PX }}
+        >
+          {Array.from({ length: pagerPages }, (_, i) => (
+            <button
+              key={i}
+              type="button"
+              onClick={() => setPhonePage(i)}
+              aria-label={t("launcher.page", { n: i + 1 })}
+              aria-current={i === phonePage ? "true" : undefined}
+              data-testid="phone-page-dot"
+              className="pointer-events-auto h-full px-2.5 flex items-center cursor-pointer"
+            >
+              <span
+                aria-hidden="true"
+                className={`block rounded-full shadow-[0_0_4px_rgba(0,0,0,0.45)] transition-all duration-200 ${i === phonePage ? "w-5 h-2 bg-white/85" : "w-2 h-2 bg-white/40"}`}
+              />
+            </button>
+          ))}
+        </div>
+      )}
 
       {/* Mascot - tapping toggles chat popup. It stays on the desktop even when
           the chat is docked as a vertical panel; the Mascot slides itself clear
@@ -4814,6 +5145,9 @@ function ChromeDesktopInner() {
               }} className="w-full px-4 py-2 text-left hover:bg-white/10 flex items-center gap-3">
                 <span className="material-symbols-rounded" style={{ fontSize: 16 }}>grid_view</span> {t("desktop.ctx.resetPosition")}
               </button>
+              {/* Upright on a phone every app is on the home pages
+                  (TASK-3386): there is no desktop to remove it from. */}
+              {!phonePortrait && <>
               <div className="border-t border-white/10 my-1" />
               <button onClick={() => {
                 if (!ctxMenu.appId) return;
@@ -4829,6 +5163,7 @@ function ChromeDesktopInner() {
               }} className="w-full px-4 py-2 text-left hover:bg-white/10 flex items-center gap-3 text-red-400">
                 <span className="material-symbols-rounded" style={{ fontSize: 16 }}>visibility_off</span> {t("desktop.ctx.removeFromDesktop")}
               </button>
+              </>}
             </>
             ); })() : (
             <>

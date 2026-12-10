@@ -1066,6 +1066,8 @@ export const fr: Record<string, string> = {
   "codingAgent.newTemplateLabel": "Partir de",
   "codingAgent.newTemplateApp": "App de départ – fichiers HTML, CSS et JS",
   "codingAgent.newTemplateBlank": "Page vierge – un seul fichier HTML",
+  "codingAgent.newStackLabel": "Technologies",
+  "codingAgent.newStackPlaceholder": "Facultatif – p. ex. Vue, Svelte, JS pur",
   "codingAgent.newTemplateNextjs": "App Next.js full-stack — pages, routes API, TypeScript (par défaut)",
   "codingAgent.newTemplateReact": "App React — avec Vite et TypeScript",
   "codingAgent.newCreate": "Créer",

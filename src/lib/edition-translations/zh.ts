@@ -1076,6 +1076,8 @@ export const zh: Record<string, string> = {
   "codingAgent.newTemplateLabel": "起始模板",
   "codingAgent.newTemplateApp": "入门应用 — HTML、CSS 和 JS 文件",
   "codingAgent.newTemplateBlank": "空白页面 — 单个 HTML 文件",
+  "codingAgent.newStackLabel": "技术栈",
+  "codingAgent.newStackPlaceholder": "可选 — 例如 Vue、Svelte、纯 JS",
   "codingAgent.newTemplateNextjs": "Next.js 全栈应用 — 页面、API 路由、TypeScript（默认）",
   "codingAgent.newTemplateReact": "React 应用 — Vite、TypeScript",
   "codingAgent.newCreate": "创建",

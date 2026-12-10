@@ -1731,6 +1731,8 @@ const table: Record<string, string> = {
   "codingAgent.newProjectLabel": "Проект",
   "codingAgent.newProjectRequired": "Изберете проект.",
   "codingAgent.newProjectsLoading": "Четене на проектите…",
+  "codingAgent.newStackLabel": "Технологии",
+  "codingAgent.newStackPlaceholder": "По избор – напр. Vue, Svelte, чист JS",
   "codingAgent.newStartTeam": "Стартирай екип",
   "codingAgent.newTeamHint": "Планиращ разделя целта, работници изпълняват задачите паралелно, рецензент проверява всяка.",
   "codingAgent.newTeamSwitch": "Изпълни като екип за програмиране",

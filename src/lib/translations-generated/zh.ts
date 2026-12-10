@@ -1731,6 +1731,8 @@ const table: Record<string, string> = {
   "codingAgent.newProjectLabel": "项目",
   "codingAgent.newProjectRequired": "请选择一个项目。",
   "codingAgent.newProjectsLoading": "正在读取项目…",
+  "codingAgent.newStackLabel": "技术栈",
+  "codingAgent.newStackPlaceholder": "可选 — 例如 Vue、Svelte、纯 JS",
   "codingAgent.newStartTeam": "启动团队",
   "codingAgent.newTeamHint": "规划者拆分目标，工作者并行完成任务，审核者检查每一项。",
   "codingAgent.newTeamSwitch": "以编码团队方式运行",

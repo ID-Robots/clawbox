@@ -206,14 +206,18 @@ for (const [name, scenario] of Object.entries(SCENARIOS)) {
       // The 768 switch: below it the phone bar, from it the desktop one.
       expect(m.flavour, `${at}: which bar`).toBe(width < 768 ? "phone" : "desktop");
       expect(m.bar, `${at}: the bar is drawn`).not.toBeNull();
-      expect(m.row && m.tray && m.launcher, `${at}: launcher, app row (the phone's handle) and tray are all there`).toBeTruthy();
+      // Upright the phone bar has no launcher: the home screen is every app on
+      // pages (TASK-3386). Its left edge stands where the launcher ended.
+      const upright = width < 768 && height >= width;
+      expect(m.row && m.tray && (upright ? m.launcher === null : m.launcher), `${at}: launcher (none upright), app row (the phone's handle) and tray are all there`).toBeTruthy();
 
       // The tray takes part in layout: nothing is drawn on top of the apps by
       // lifting the tray out of the row.
       expect(m.trayPosition, `${at}: the tray is in flow`).not.toBe("absolute");
       if (width >= 768) expect(m.rowOverflowX, `${at}: the app row scrolls instead of overflowing`).toBe("auto");
 
-      const { launcher, row, tray } = m as { launcher: Box; row: Box; tray: Box };
+      const { row, tray } = m as { row: Box; tray: Box };
+      const launcher: Box = m.launcher ?? { ...m.bar!, r: m.bar!.l };
       // Bounded on both sides: the launcher, then the apps, then the tray.
       expect(launcher.r, `${at}: the apps start after the launcher`).toBeLessThanOrEqual(row.l + 0.5);
       const firstTray = m.trayButtons[0];
@@ -238,7 +242,7 @@ for (const [name, scenario] of Object.entries(SCENARIOS)) {
           expect(overlaps(m.trayButtons[i], m.trayButtons[j]), `${at}: ${m.trayButtons[i].id} over ${m.trayButtons[j].id}`).toBe(false);
         }
       }
-      expect(m.launcherCovered, `${at}: what answers a click on the launcher instead of it`).toBe("");
+      expect(m.launcherCovered, `${at}: what answers a click on the launcher instead of it`).toBe(upright ? "no launcher" : "");
       for (const b of [...m.trayButtons, ...m.apps]) {
         expect(b.covered, `${at}: what answers a click on ${b.id} instead of it`).toBe("");
       }

@@ -16,6 +16,13 @@
  *    is wider than the phone breakpoint. A desktop browser's installed app has a
  *    fine pointer and keeps the desktop exactly as it was.
  *
+ * Not every time, though (TASK-3386): a phone held upright whose owner CLOSED
+ * the chat lands on the home screen's icons next time, until the chat is open
+ * again when the page goes. The choice is this browser's, in localStorage
+ * (`rememberPhoneChatClosed`); with nothing remembered — the first load — the
+ * page still lands in the chat. Landscape, a tablet and the desktop are as
+ * before.
+ *
  * Pure and window-free at its core so the routing decision is testable without
  * a DOM; `readChatFirstEnvironment` is the one place that touches `window`.
  */
@@ -26,6 +33,10 @@ export const PHONE_MAX_WIDTH = 768;
 export interface ChatFirstEnvironment {
   /** `window.innerWidth`. */
   width: number;
+  /** `window.innerHeight` (unknown: 0, which is never upright). */
+  height?: number;
+  /** The chat was closed when this browser last left it on a phone (`readPhoneChatClosed`). */
+  chatClosed?: boolean;
   /** Launched as an installed app (standalone, fullscreen or minimal-ui). */
   standalone: boolean;
   /** The primary pointer is coarse — a finger rather than a mouse. */
@@ -36,7 +47,14 @@ export function isPhoneViewport(width: number): boolean {
   return Number.isFinite(width) && width > 0 && width < PHONE_MAX_WIDTH;
 }
 
+/** A phone-sized viewport held upright: at least as tall as it is wide (CSS's `orientation: portrait`). */
+export function isPhonePortraitViewport(width: number, height: number): boolean {
+  return isPhoneViewport(width) && Number.isFinite(height) && height >= width;
+}
+
 export function shouldOpenChatFirst(env: ChatFirstEnvironment): boolean {
+  // Closed last time on an upright phone: the home screen, not the chat.
+  if (env.chatClosed === true && isPhonePortraitViewport(env.width, env.height ?? 0)) return false;
   if (isPhoneViewport(env.width)) return true;
   return env.standalone && env.coarsePointer;
 }
@@ -59,9 +77,45 @@ export function shouldAutoFocusChatInput(env: Pick<ChatFirstEnvironment, "width"
 const INSTALLED_DISPLAY_MODES = ["standalone", "fullscreen", "minimal-ui"] as const;
 
 type MatchMediaWindow = Pick<Window, "innerWidth"> & {
+  innerHeight?: number;
   matchMedia?: (query: string) => { matches: boolean };
   navigator?: Navigator & { standalone?: boolean };
+  localStorage?: Pick<Storage, "getItem">;
 };
+
+/** This browser's memory of the phone chat: "1" while it was left closed, nothing otherwise. */
+export const PHONE_CHAT_CLOSED_KEY = "clawbox:phone-chat-closed:v1";
+
+type ClosedStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;
+
+function browserStorage(): ClosedStorage | null {
+  try {
+    return typeof window !== "undefined" && window.localStorage ? window.localStorage : null;
+  } catch {
+    // A browser with storage switched off throws on the property itself.
+    return null;
+  }
+}
+
+/** Whether the chat was left closed on a phone in this browser. Unreadable storage remembers nothing. */
+export function readPhoneChatClosed(storage: Pick<Storage, "getItem"> | null | undefined = browserStorage()): boolean {
+  try {
+    return storage?.getItem(PHONE_CHAT_CLOSED_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+/** Remember that the phone chat was closed (true) or opened (false) — what the next load on an upright phone does. */
+export function rememberPhoneChatClosed(closed: boolean, storage: ClosedStorage | null = browserStorage()): void {
+  if (!storage) return;
+  try {
+    if (closed) storage.setItem(PHONE_CHAT_CLOSED_KEY, "1");
+    else storage.removeItem(PHONE_CHAT_CLOSED_KEY);
+  } catch {
+    // Quota, or storage switched off: the next load lands in the chat, as before.
+  }
+}
 
 function mediaMatches(win: MatchMediaWindow, query: string): boolean {
   try {
@@ -76,9 +130,18 @@ export function readChatFirstEnvironment(win: MatchMediaWindow): ChatFirstEnviro
     INSTALLED_DISPLAY_MODES.some((mode) => mediaMatches(win, `(display-mode: ${mode})`)) ||
     // iOS Safari's home-screen launch predates the display-mode query.
     win.navigator?.standalone === true;
+  let storage: Pick<Storage, "getItem"> | undefined;
+  try {
+    storage = win.localStorage;
+  } catch {
+    storage = undefined;
+  }
   return {
     width: win.innerWidth,
+    height: win.innerHeight,
     standalone,
     coarsePointer: mediaMatches(win, "(pointer: coarse)"),
+    // Only said when it was: nothing remembered is the first load's chat.
+    ...(readPhoneChatClosed(storage) ? { chatClosed: true } : {}),
   };
 }

@@ -1,8 +1,12 @@
 import { describe, expect, it } from "vitest";
 import {
+  PHONE_CHAT_CLOSED_KEY,
   PHONE_MAX_WIDTH,
+  isPhonePortraitViewport,
   isPhoneViewport,
   readChatFirstEnvironment,
+  readPhoneChatClosed,
+  rememberPhoneChatClosed,
   shouldAutoFocusChatInput,
   shouldOpenChatFirst,
 } from "@/lib/mobile-chat-first";
@@ -115,5 +119,86 @@ describe("readChatFirstEnvironment", () => {
     expect(readChatFirstEnvironment({ innerWidth: 390 })).toEqual({ width: 390, standalone: false, coarsePointer: false });
     const throwing = { innerWidth: 390, matchMedia: () => { throw new Error("nope"); } };
     expect(readChatFirstEnvironment(throwing)).toEqual({ width: 390, standalone: false, coarsePointer: false });
+  });
+});
+
+/**
+ * Not always the chat (TASK-3386): an upright phone whose owner closed the chat
+ * lands on the home screen's icons next time; the first load, landscape, a
+ * tablet and the desktop are as before.
+ */
+describe("the phone chat closed last time", () => {
+  function memoryStorage(seed: Record<string, string> = {}) {
+    const data = new Map(Object.entries(seed));
+    return {
+      data,
+      getItem: (key: string) => data.get(key) ?? null,
+      setItem: (key: string, value: string) => { data.set(key, value); },
+      removeItem: (key: string) => { data.delete(key); },
+    };
+  }
+
+  it("lands on the home screen on an upright phone", () => {
+    expect(shouldOpenChatFirst({ width: 390, height: 844, standalone: false, coarsePointer: true, chatClosed: true })).toBe(false);
+    expect(shouldOpenChatFirst({ width: 412, height: 915, standalone: true, coarsePointer: true, chatClosed: true })).toBe(false);
+  });
+
+  it("still lands in the chat on the first load, when nothing was closed", () => {
+    expect(shouldOpenChatFirst({ width: 390, height: 844, standalone: false, coarsePointer: true })).toBe(true);
+    expect(shouldOpenChatFirst({ width: 390, height: 844, standalone: false, coarsePointer: true, chatClosed: false })).toBe(true);
+  });
+
+  it("changes nothing in landscape, on a tablet or on the desktop", () => {
+    expect(shouldOpenChatFirst({ width: 740, height: 360, standalone: false, coarsePointer: true, chatClosed: true })).toBe(true);
+    expect(shouldOpenChatFirst({ width: 1024, height: 1366, standalone: true, coarsePointer: true, chatClosed: true })).toBe(true);
+    expect(shouldOpenChatFirst({ width: 1440, height: 900, standalone: false, coarsePointer: false, chatClosed: true })).toBe(false);
+    // No height known is no upright phone: the chat, as before.
+    expect(shouldOpenChatFirst({ width: 390, standalone: false, coarsePointer: true, chatClosed: true })).toBe(true);
+  });
+
+  it("calls a phone upright when it is at least as tall as it is wide", () => {
+    expect(isPhonePortraitViewport(390, 844)).toBe(true);
+    expect(isPhonePortraitViewport(500, 500)).toBe(true);
+    expect(isPhonePortraitViewport(844, 390)).toBe(false);
+    expect(isPhonePortraitViewport(800, 1280)).toBe(false);
+    expect(isPhonePortraitViewport(390, Number.NaN)).toBe(false);
+  });
+
+  it("remembers closed, forgets it when the chat is opened again, in this browser", () => {
+    const storage = memoryStorage();
+    expect(readPhoneChatClosed(storage)).toBe(false);
+    rememberPhoneChatClosed(true, storage);
+    expect(storage.data.get(PHONE_CHAT_CLOSED_KEY)).toBe("1");
+    expect(readPhoneChatClosed(storage)).toBe(true);
+    rememberPhoneChatClosed(false, storage);
+    expect(storage.data.has(PHONE_CHAT_CLOSED_KEY)).toBe(false);
+    expect(readPhoneChatClosed(storage)).toBe(false);
+  });
+
+  it("survives storage that is missing or throws: nothing remembered, the chat as before", () => {
+    const throwing = {
+      getItem: () => { throw new Error("denied"); },
+      setItem: () => { throw new Error("quota"); },
+      removeItem: () => { throw new Error("denied"); },
+    };
+    expect(readPhoneChatClosed(throwing)).toBe(false);
+    expect(() => rememberPhoneChatClosed(true, throwing)).not.toThrow();
+    expect(readPhoneChatClosed(null)).toBe(false);
+    expect(() => rememberPhoneChatClosed(true, null)).not.toThrow();
+  });
+
+  it("is read from the live window by readChatFirstEnvironment", () => {
+    const win = (width: number, height: number, stored: Record<string, string>) => ({
+      innerWidth: width,
+      innerHeight: height,
+      matchMedia: (query: string) => ({ matches: query === "(pointer: coarse)" }),
+      localStorage: memoryStorage(stored),
+    });
+    const closed = { [PHONE_CHAT_CLOSED_KEY]: "1" };
+    expect(readChatFirstEnvironment(win(390, 844, closed))).toEqual({ width: 390, height: 844, standalone: false, coarsePointer: true, chatClosed: true });
+    expect(shouldOpenChatFirst(readChatFirstEnvironment(win(390, 844, closed)))).toBe(false);
+    expect(shouldOpenChatFirst(readChatFirstEnvironment(win(390, 844, {})))).toBe(true);
+    // A phone in landscape lands in the chat, closed or not.
+    expect(shouldOpenChatFirst(readChatFirstEnvironment(win(740, 360, closed)))).toBe(true);
   });
 });

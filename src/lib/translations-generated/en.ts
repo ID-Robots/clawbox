@@ -1731,6 +1731,8 @@ const table: Record<string, string> = {
   "codingAgent.newProjectLabel": "Project",
   "codingAgent.newProjectRequired": "Pick a project.",
   "codingAgent.newProjectsLoading": "Reading your projects…",
+  "codingAgent.newStackLabel": "Stack",
+  "codingAgent.newStackPlaceholder": "Optional — e.g. Vue, Svelte, plain JS",
   "codingAgent.newStartTeam": "Start a team",
   "codingAgent.newTeamHint": "A planner splits the goal, workers do the tasks in parallel, a reviewer checks each.",
   "codingAgent.newTeamSwitch": "Run as a coding team",
