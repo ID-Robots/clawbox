@@ -851,6 +851,8 @@ export default function NewAppWizardCard({
     setStack("");
     setError(null);
     writeDraft(null);
+    // Storage holds no draft now: the same text typed again must be written.
+    writtenRef.current = "";
     setSavedAt(null);
     editorRef.current?.focus();
   };

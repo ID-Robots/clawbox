@@ -622,6 +622,20 @@ describe("NewAppWizardCard — the planner", () => {
     expect(screen.getByTestId("coding-agent-new-stack")).toHaveValue("");
   });
 
+  it("saves a stack pasted again inside the debounce after Clear", async () => {
+    const first = render(<NewAppWizardCard onClose={() => {}} />);
+    fireEvent.change(screen.getByTestId("coding-agent-new-stack"), { target: { value: "Vue" } });
+    await waitFor(() => expect(window.localStorage.getItem(PLANNER_DRAFT_KEY)).toContain("Vue"));
+    const clear = screen.getByTestId("coding-agent-planner-clear");
+    fireEvent.click(clear);
+    fireEvent.click(clear);
+    expect(window.localStorage.getItem(PLANNER_DRAFT_KEY)).toBeNull();
+    fireEvent.change(screen.getByTestId("coding-agent-new-stack"), { target: { value: "Vue" } });
+    first.unmount();
+    render(<NewAppWizardCard onClose={() => {}} />);
+    expect(screen.getByTestId("coding-agent-new-stack")).toHaveValue("Vue");
+  });
+
   it("refuses a brief over the run's ceiling and says so", () => {
     render(<NewAppWizardCard onClose={() => {}} maxTaskChars={10} />);
     fireEvent.change(screen.getByTestId("coding-agent-new-name"), { target: { value: "Shop" } });
