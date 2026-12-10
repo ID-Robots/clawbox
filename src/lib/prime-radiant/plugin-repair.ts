@@ -50,11 +50,11 @@ import { buildClaimIndex } from "./claims";
 import { adoptPluginFrontmatter } from "./plugin-compat";
 import { isPluginFormatFrontmatter } from "./plugin-files";
 import { scanSecrets } from "./redact";
-import { cleanInterruptedSeed } from "./starter-pages";
+import { cleanInterruptedSeed, starterPages } from "./starter-pages";
 import { validateFrontmatter } from "./schema";
 import { readRetiredLedger, stateDbExists, withStateDb } from "./state-db";
 import { INDEX_FILE, readVaultSnapshot, vaultInitialised, vaultOperation } from "./vault";
-import { addToIndex, removeFromIndex } from "./writer";
+import { addToIndex, indexLine, removeFromIndex } from "./writer";
 
 /** The `pass_state` key that says the repair has run on this vault. */
 export const REPAIR_STATE_KEY = "memory_wiki_repair";
@@ -322,9 +322,25 @@ export async function adoptPluginPages(vault: string = vaultDir(), now: () => Da
     (paths: string[]) => `${ADOPT_COMMIT_PREFIX} (${paths.length})`,
     async (tx) => {
       // An interrupted starter seed's files go first: its links never ride along in this commit's index.md.
-      const cleaned = await cleanInterruptedSeed(vault);
+      await cleanInterruptedSeed(vault);
       // Read under the lock: what the commit changes is what is on disk now.
       const snapshot = await tx.snapshot();
+      // A list line linking a starter page an interrupted seed left (never committed, not on disk: still known on a
+      // later pass, after the first cleanup took the seed's record) goes only when it is the line the seed wrote.
+      // One the owner wrote on defers the adoption to a later pass: nothing written, no note lost, no link dangling.
+      // A page HEAD's index.md links already is the owner's (the seed never adds a second line for it).
+      let index = snapshot.indexBody;
+      if (index !== null) {
+        const headIndex = (await showFileAt(vault, "HEAD", INDEX_FILE)) ?? "";
+        for (const p of starterPages(now())) {
+          const link = `[[${p.path.replace(/\.md$/, "")}]]`;
+          const lines = index.split("\n").filter((line) => /^\s*[-*]\s/.test(line) && line.includes(link));
+          if (lines.length === 0 || headIndex.includes(link) || !(await absent(abs(vault, p.path)))) continue;
+          if ((await git(vault, ["log", "-1", "--format=%H", "--", p.path], { allowFail: true })).stdout.trim() !== "") continue;
+          if (lines.some((line) => line.replace(/\r$/, "") !== indexLine(p.path, p.frontmatter.title))) return [];
+          index = removeFromIndex(index, p.path);
+        }
+      }
       const valid = snapshot.pages.flatMap((p) => (p.parsed.ok ? [{ path: p.path, frontmatter: p.parsed.frontmatter }] : []));
       const claimIndex = buildClaimIndex(valid, ledger);
       const adopted: Array<{ path: string; title: string }> = [];
@@ -340,12 +356,6 @@ export async function adoptPluginPages(vault: string = vaultDir(), now: () => Da
         adopted.push({ path: page.path, title: frontmatter.title });
       }
       if (adopted.length > 0) {
-        let index = snapshot.indexBody;
-        // An index.md cleanup kept (the owner changed it since) still links the starter pages it took out:
-        // those links go, the owner's own text stays.
-        if (index !== null && !cleaned.includes(INDEX_FILE)) {
-          for (const rel of cleaned) if (!(await fs.lstat(abs(vault, rel)).then(() => true, () => false))) index = removeFromIndex(index, rel);
-        }
         const next = addToIndex(index, adopted);
         if (next !== snapshot.indexBody) await tx.write(INDEX_FILE, next);
       }

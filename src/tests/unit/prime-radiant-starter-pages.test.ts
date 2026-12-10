@@ -476,6 +476,40 @@ describe("starter pages: when they are written", () => {
     }
   });
 
+  it("memory-wiki's adoption over an interrupted seed's index.md with the owner's note on a starter page's line: waits (the note kept, no link to a missing page committed), adopts once the line is the seed's again", async () => {
+    const vault = newVault();
+    await ensureVault(vault);
+    await git(vault, ["rm", "--quiet", "index.md"]);
+    await git(vault, ["commit", "--quiet", "-m", "no index.md"]);
+    crash.on = true;
+    await expect(seedStarterPagesOnce(vault, () => NOW)).rejects.toThrow("process died");
+    crash.on = false;
+    const indexPath = path.join(vault, "index.md");
+    const seeded = fs.readFileSync(indexPath, "utf8");
+    const seedLine = "- [[entities/clawbox]] — ClawBox\n";
+    expect(seeded).toContain(seedLine);
+    fs.writeFileSync(indexPath, `${seeded.replace(seedLine, "- [[entities/clawbox]] — ClawBox  the owner's note\n")}\nThe owner's own line.\n`);
+    fs.mkdirSync(path.join(vault, "syntheses"));
+    fs.writeFileSync(path.join(vault, "syntheses", "acme-roadmap.md"), PLUGIN_SYNTHESIS);
+    const head = (await git(vault, ["rev-parse", "HEAD"])).stdout.trim();
+    // Twice: the second pass has no record of the seed left (the first one's cleanup took it), and still waits.
+    for (let pass = 0; pass < 2; pass++) {
+      expect(await adoptPluginPages(vault, () => NOW)).toEqual({ adopted: [], commit: null });
+      expect((await git(vault, ["rev-parse", "HEAD"])).stdout.trim()).toBe(head);
+      expect(fs.readFileSync(indexPath, "utf8")).toContain("- [[entities/clawbox]] — ClawBox  the owner's note\n");
+    }
+    // The owner takes the note off: that line is the seed's again and goes with the others.
+    fs.writeFileSync(indexPath, fs.readFileSync(indexPath, "utf8").replace("ClawBox  the owner's note\n", "ClawBox\n"));
+    expect((await adoptPluginPages(vault, () => NOW)).adopted).toEqual(["syntheses/acme-roadmap.md"]);
+    const committed = (await git(vault, ["show", "HEAD:index.md"])).stdout;
+    expect(committed).toContain("The owner's own line.");
+    expect(committed).toContain("[[syntheses/acme-roadmap]]");
+    for (const p of STARTER_PAGE_PATHS) {
+      expect(fs.existsSync(path.join(vault, ...p.split("/")))).toBe(false);
+      expect(committed).not.toContain(`[[${p.replace(/\.md$/, "")}]]`);
+    }
+  });
+
   it("a deleted starter page is never added again", async () => {
     const vault = newVault();
     await ensureVault(vault);
