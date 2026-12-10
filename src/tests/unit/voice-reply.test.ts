@@ -237,7 +237,7 @@ describe("enableVoiceAutoReplyIfUnset (a trial ClawBox's claim, TASK-3380)", () 
     configSetMock.mockImplementation(async () => { order.push("mode"); });
     setMock.mockImplementation(async () => { order.push("store"); });
     expect(await enableVoiceAutoReplyIfUnset("openclaw")).toBe(true);
-    expect(configSetMock).toHaveBeenCalledWith(["tts.auto", "inbound"]);
+    expect(configSetMock).toHaveBeenCalledWith(["tts.auto", "inbound"], { gatewayApplyWaitMs: 3_000 });
     expect(setMock).toHaveBeenCalledWith("voice_auto_reply", true);
     expect(order).toEqual(["mode", "store"]);
     // A hot write: the boot repair's whole-file write is never used for it.
@@ -248,7 +248,7 @@ describe("enableVoiceAutoReplyIfUnset (a trial ClawBox's claim, TASK-3380)", () 
     readLiveConfigMock.mockResolvedValue({ messages: { tts: { providers: { openai: {} } } } });
     const { enableVoiceAutoReplyIfUnset } = await lib();
     await enableVoiceAutoReplyIfUnset("openclaw");
-    expect(configSetMock).toHaveBeenCalledWith(["messages.tts.auto", "inbound"]);
+    expect(configSetMock).toHaveBeenCalledWith(["messages.tts.auto", "inbound"], { gatewayApplyWaitMs: 3_000 });
   });
 
   it("never overwrites an answer the owner stored, either way, nor writes on a store it cannot read", async () => {

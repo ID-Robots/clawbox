@@ -98,7 +98,8 @@ async function enableIfUnsetLocked(harness: "openclaw" | "hermes"): Promise<bool
   if (!stored.known || stored.value !== undefined) return false;
   const { openclawIsAbsent, readConfig, runOpenclawConfigSet } = await import("@/lib/openclaw-config");
   if (harness === "openclaw" && !openclawIsAbsent()) {
-    await runOpenclawConfigSet([`${ttsHomeOf(await readConfig())}.auto`, ttsAutoModeFor(true)]);
+    // The tts route's own short apply wait: the owner's switch waits on this lock.
+    await runOpenclawConfigSet([`${ttsHomeOf(await readConfig())}.auto`, ttsAutoModeFor(true)], { gatewayApplyWaitMs: 3_000 });
   }
   await set(VOICE_AUTO_REPLY_KEY, true);
   return true;
