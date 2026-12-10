@@ -238,7 +238,7 @@ describe("keyboard and screen-reader reach", () => {
     // insets and the bar's handle strip.
     expect(src).not.toMatch(/data-testid="mobile-window-back"/);
     expect(src).not.toMatch(/Mobile window header/);
-    expect(src).toMatch(/data-testid="mobile-app-window"\s+className="mobile-app-window fixed inset-0 /);
+    expect(src).toMatch(/data-testid=\{shown \? "mobile-app-window" : undefined\}\s+inert=\{!shown\}\s+className="mobile-app-window fixed inset-0 /);
     expect(src).toMatch(/paddingBottom: `calc\(\$\{PHONE_HANDLE_PX\}px \+ env\(safe-area-inset-bottom\)\)`/);
     expect(src).not.toMatch(/paddingBottom: 'calc\(56px \+ env\(safe-area-inset-bottom\)\)'/);
   });
