@@ -957,14 +957,15 @@ export async function writeConfigServer(server: string): Promise<boolean> {
       tableAt = i;
       break;
     }
-    if (/^\s*server\s*=/.test(lines[i])) {
+    // The bare key or its quoted spellings: TOML reads all three as one key.
+    if (/^\s*(?:server|"server"|'server')\s*=/.test(lines[i])) {
       at = i;
       break;
     }
   }
   const line = `server = "${origin}"`;
   if (at >= 0) {
-    const m = lines[at].match(/^(\s*server\s*=\s*")([^"]*)(".*)$/);
+    const m = lines[at].match(/^(\s*(?:server|"server"|'server')\s*=\s*")([^"]*)(".*)$/);
     if (m && m[2] === origin) return false;
     lines[at] = m ? `${m[1]}${origin}${m[3]}` : line;
   } else if (tableAt < lines.length) {

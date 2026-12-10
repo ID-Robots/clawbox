@@ -205,6 +205,17 @@ describe("writeConfigServer", () => {
     await expect(clawkeep.writeConfigServer("https://portal.example")).resolves.toBe(false);
   });
 
+  it("recognises the quoted spellings of the key, and never adds a second one", async () => {
+    await fs.mkdir(DATA_DIR, { recursive: true });
+    await fs.writeFile(CONFIG, `"server" = "https://clawbox.com"\n[openclaw]\n`);
+    await expect(clawkeep.writeConfigServer("https://portal.example")).resolves.toBe(true);
+    expect(await fs.readFile(CONFIG, "utf8")).toBe(`"server" = "https://portal.example"\n[openclaw]\n`);
+    await expect(clawkeep.writeConfigServer("https://portal.example")).resolves.toBe(false);
+    await fs.writeFile(CONFIG, `'server' = 'https://clawbox.com'\n[openclaw]\n`);
+    await expect(clawkeep.writeConfigServer("https://portal.example")).resolves.toBe(true);
+    expect(await fs.readFile(CONFIG, "utf8")).toBe(`server = "https://portal.example"\n[openclaw]\n`);
+  });
+
   it("adds one above the first table when there is none, and refuses a server that is not https", async () => {
     await fs.mkdir(DATA_DIR, { recursive: true });
     await fs.writeFile(CONFIG, `schedule = "daily"\n[openclaw]\nbinary = "openclaw"`);
