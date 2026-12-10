@@ -60,6 +60,10 @@ vi.mock("@/lib/trial", async (importOriginal) => ({
   isTrialBox,
 }));
 
+// The claim's ClawBox AI setup as GET /setup-api/trial reads it (TASK-3377); none unless a case says so.
+const claimClawaiState = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/trial-clawai-state", () => ({ claimClawaiState }));
+
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -83,6 +87,7 @@ import {
 } from "@/lib/coding-provider";
 import { codexHome } from "@/lib/coding-openai";
 import {
+  CLAWAI_TRIAL_FAILED,
   CLAWAI_TRIAL_PENDING,
   CodingAgentError,
   HELPER_MODEL,
@@ -106,6 +111,7 @@ beforeEach(() => {
   hasAnthropicLogin.mockReset().mockReturnValue(false);
   getOpenAIConnection.mockReset().mockResolvedValue(OPENAI_OFF);
   isTrialBox.mockReset().mockResolvedValue(false);
+  claimClawaiState.mockReset().mockResolvedValue("none");
 });
 
 describe("the vocabulary", () => {
@@ -779,6 +785,30 @@ describe("a trial ClawBox", () => {
     const physical = await refusal(false);
     expect(physical.kind).toBe("not_ready");
     expect(physical.message).toMatch(/sign in to ClawBox AI/);
+  });
+
+  it("says plainly that the setup failed, and stops waiting, once the claim's sign-in failed without a token", async () => {
+    claimClawaiState.mockResolvedValue("failed");
+    const out = await readiness({}, true);
+    expect(out.providers.find((p) => p.id === "clawbox-ai")!.problems).toEqual([CLAWAI_TRIAL_FAILED]);
+    expect(out.problems).toEqual([CLAWAI_TRIAL_FAILED]);
+    expect(out.ready).toBe(false);
+    // No "getting ready" card and no poll for a token that is not coming.
+    expect("clawaiPending" in out).toBe(false);
+
+    configGet.mockImplementation(async (key: string) => (key === "coding_agent_enabled" ? true : undefined));
+    configGetAll.mockResolvedValue({ coding_agent_enabled: true });
+    const lib = await import("@/lib/coding-agent");
+    const err = await lib.startRun({ task: "Do the thing", directory: "/nonexistent-for-this-test", source: "owner", provider: "clawbox-ai" })
+      .then(() => null, (e: unknown) => e);
+    expect((err as CodingAgentError).message).toBe(CLAWAI_TRIAL_FAILED);
+  });
+
+  it("never asks about the claim's setup on a physical box, nor on a trial box that holds its token", async () => {
+    claimClawaiState.mockResolvedValue("failed");
+    await readiness({}, false);
+    await readiness({ clawai_token: "claw_token" }, true);
+    expect(claimClawaiState).not.toHaveBeenCalled();
   });
 
   it("opens on the app's home, with the plan gate satisfied whatever tier the claim carries", async () => {

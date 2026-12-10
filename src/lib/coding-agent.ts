@@ -4277,6 +4277,19 @@ const CLAWAI_MISSING =
 export const CLAWAI_TRIAL_PENDING =
   "ClawBox AI is still being set up on this trial ClawBox. Try again in a minute.";
 
+/**
+ * The claim's ClawBox AI sign-in ended without a token (TASK-3377 `failed`):
+ * nothing is on its way, so the page stops saying "getting ready".
+ */
+export const CLAWAI_TRIAL_FAILED =
+  "ClawBox AI could not be set up on this trial ClawBox. Open Settings → AI Models and sign in to ClawBox AI.";
+
+/** Trial only, and only without a token: did the claim's ClawBox AI setup fail? */
+async function trialClawaiFailed(): Promise<boolean> {
+  const { claimClawaiState } = await import("@/lib/trial-clawai-state");
+  return (await claimClawaiState().catch(() => "none")) === "failed";
+}
+
 /** Why an `openai` run cannot start, in the owner's words. */
 const OPENAI_MISSING =
   "Your OpenAI account is not connected. Open the Coding Agent app → Settings and save an OpenAI API key, or sign in with ChatGPT there.";
@@ -4315,6 +4328,7 @@ async function readinessWith(token: unknown, faultRaw: unknown, defaultProvider:
   const claudeInstalled = claudePath !== null;
   const capabilityDropAvailable = setprivPath !== null;
   const clawaiConnected = typeof token === "string" && token.trim() !== "";
+  const trialFailed = trial && !clawaiConnected && (await trialClawaiFailed());
   const shared: string[] = [];
   // Claude Code and its wrapper are in the way of every provider that runs on
   // them — every one but `openai`, whose runs are the Codex CLI. They stay in
@@ -4362,7 +4376,7 @@ async function readinessWith(token: unknown, faultRaw: unknown, defaultProvider:
       if (!openai.codexInstalled) return [CODEX_MISSING];
       return openai.connected ? [] : [OPENAI_MISSING];
     }
-    return clawaiConnected ? [] : [trial ? CLAWAI_TRIAL_PENDING : CLAWAI_MISSING];
+    return clawaiConnected ? [] : [trial ? (trialFailed ? CLAWAI_TRIAL_FAILED : CLAWAI_TRIAL_PENDING) : CLAWAI_MISSING];
   };
   // The Claude Code half is shared by every provider but `openai`. Carried into
   // `shared` when any of the providers it stops is one the box would run — the
@@ -4558,7 +4572,7 @@ async function assertProviderReady(provider: CodingProvider): Promise<void> {
   }
   const token = await configGet("clawai_token");
   if (typeof token !== "string" || token.trim() === "") {
-    throw new CodingAgentError("not_ready", (await isTrialBox()) ? CLAWAI_TRIAL_PENDING : CLAWAI_MISSING);
+    throw new CodingAgentError("not_ready", (await isTrialBox()) ? ((await trialClawaiFailed()) ? CLAWAI_TRIAL_FAILED : CLAWAI_TRIAL_PENDING) : CLAWAI_MISSING);
   }
 }
 

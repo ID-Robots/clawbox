@@ -1,31 +1,10 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { GET as unknownPathGET } from "@/app/[...gateway]/route";
-import { isLiveBackgroundTask, listBackgroundTasks } from "@/lib/background-tasks";
-import { PROVIDER_SIGN_IN_KIND } from "@/lib/background-task-kinds";
-import { get } from "@/lib/config-store";
 import { requireSession } from "@/lib/route-auth";
-import { settingsJobMetaOf } from "@/lib/settings-jobs";
 import { isTrialBox, trialPasswordPending } from "@/lib/trial";
-import type { TrialClawaiState } from "@/lib/trial-client";
+import { claimClawaiState } from "@/lib/trial-clawai-state";
 
 export const dynamic = "force-dynamic";
-
-/**
- * The claim's ClawBox AI setup (TASK-3377), read off the box as it stands —
- * the apply route records nothing for it: a ClawBox AI sign-in task still
- * running (the claim's, `startProviderSignInTask`) is `starting`; a stored
- * token with none running is `ready`; the newest such task failed and left no
- * token is `failed`; anything else is `none`.
- */
-async function claimClawaiState(): Promise<TrialClawaiState> {
-  const tasks = listBackgroundTasks({ kind: PROVIDER_SIGN_IN_KIND })
-    .filter((task) => settingsJobMetaOf(task)?.subject === "clawai");
-  if (tasks.some((task) => isLiveBackgroundTask(task))) return "starting";
-  const token = await get("clawai_token").catch(() => undefined);
-  if (typeof token === "string" && token.trim()) return "ready";
-  const newest = tasks[0];
-  return newest && (newest.state === "failed" || newest.state === "interrupted") ? "failed" : "none";
-}
 
 /**
  * GET /setup-api/trial — the owner's view of a trial VM (TASK-3117): whether
