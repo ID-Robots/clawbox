@@ -340,7 +340,13 @@ export const TRIAL_CLAWKEEP_SCHEDULE = { ...DEFAULT_SCHEDULE, enabled: true };
  * field leaves ClawKeep exactly as it is. Never throws: a failure is logged
  * without the token or any body, answered `failed`, and the claim applies.
  */
-export async function connectTrialClawkeep(claim: Pick<TrialClaim, "clawkeepToken" | "portalUrl">): Promise<TrialClawkeepResult> {
+export async function connectTrialClawkeep(
+  claim: Pick<TrialClaim, "clawkeepToken" | "portalUrl">,
+  // The sign-in task's reconnect after an account-switch unpair: the pairing
+  // only. The schedule is the apply's, and an owner who switched auto-backup
+  // off since then keeps it off.
+  opts: { pairingOnly?: boolean } = {},
+): Promise<TrialClawkeepResult> {
   const token = claim.clawkeepToken;
   if (!token) return "none";
   try {
@@ -355,7 +361,10 @@ export async function connectTrialClawkeep(claim: Pick<TrialClaim, "clawkeepToke
       await setClawKeepSetupComplete(true);
       wrote.push("set up");
     }
-    if (!(await readScheduleSnapshot()).schedule.enabled) {
+    const current = opts.pairingOnly ? null : await readScheduleSnapshot();
+    // A schedule file that is there but cannot be read is not "off": left as it is.
+    if (current?.unreadable) throw Object.assign(new Error("schedule unreadable"), { code: "schedule_unreadable" });
+    if (current && !current.schedule.enabled) {
       const saved = await writeSchedule(TRIAL_CLAWKEEP_SCHEDULE);
       await refreshClawkeepScheduler(saved.schedule, saved.quotaHoldSinceMs);
       wrote.push("schedule");

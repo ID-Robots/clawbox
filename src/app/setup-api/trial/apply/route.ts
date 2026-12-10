@@ -79,7 +79,7 @@ function startTrialClawai(claim: TrialClaim): "started" | "busy" | "none" {
       // The configure route unpairs ClawKeep when a PREVIOUS ClawBox AI token
       // differs from the one it saves; ClawKeep is connected again after the
       // save, which changes nothing unless the save undid it (TASK-3381).
-      void connectTrialClawkeep(claim);
+      void connectTrialClawkeep(claim, { pairingOnly: true });
       if (end.ok) void runTrialClaimDefaults(token);
     },
   });

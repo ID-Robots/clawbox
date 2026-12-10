@@ -201,7 +201,8 @@ describe("POST /setup-api/trial/apply", () => {
     defaults.connectTrialClawkeep.mockReturnValueOnce(new Promise(() => {}));
     expect(spec.onEnd({ ok: false, error: "nope" })).toBeUndefined();
     expect(defaults.connectTrialClawkeep).toHaveBeenCalledTimes(2);
-    expect(defaults.connectTrialClawkeep).toHaveBeenLastCalledWith(withClawkeep);
+    // The pairing only: the schedule is the apply's, and an owner's switch-off since stays.
+    expect(defaults.connectTrialClawkeep).toHaveBeenLastCalledWith(withClawkeep, { pairingOnly: true });
 
     // The same claim again: asked again (it changes nothing twice) and answered.
     await expect(apply()).resolves.toMatchObject({ status: 200, body: { ok: true, already: true, clawai: "none", clawkeep: "connected" } });

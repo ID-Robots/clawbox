@@ -137,6 +137,30 @@ describe("connectTrialClawkeep", () => {
     expect(await fs.readFile(SCHEDULE_FILE, "utf8")).toBe(schedule);
   });
 
+  it("keeps an auto-backup the owner switched off when the sign-in task's reconnect puts the token back", async () => {
+    await defaults.connectTrialClawkeep(CLAIM);
+    const off = { ...(await clawkeep.readScheduleSnapshot()).schedule, enabled: false };
+    await clawkeep.writeSchedule(off);
+    await scheduler.refresh(off);
+    await clawkeep.unpairLocal({ clearStats: true });
+
+    await expect(defaults.connectTrialClawkeep(CLAIM, { pairingOnly: true })).resolves.toBe("connected");
+    await expect(clawkeep.readToken()).resolves.toBe(CLAWKEEP_TOKEN);
+    expect((await clawkeep.readScheduleSnapshot()).schedule.enabled).toBe(false);
+    expect(scheduler.nextRunAtMs()).toBe(0);
+  });
+
+  it("never replaces a schedule it cannot read, and answers failed", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    await fs.mkdir(DATA_DIR, { recursive: true });
+    const unreadable = `{"enabled": true, "frequency": "weekly"`;
+    await fs.writeFile(SCHEDULE_FILE, unreadable);
+    await expect(defaults.connectTrialClawkeep(CLAIM)).resolves.toBe("failed");
+    expect(warn).toHaveBeenCalledWith("[trial-defaults] ClawKeep could not be connected:", "schedule_unreadable");
+    expect(await fs.readFile(SCHEDULE_FILE, "utf8")).toBe(unreadable);
+    expect(scheduler.nextRunAtMs()).toBe(0);
+  });
+
   it("leaves an auto-backup that is already on as it is", async () => {
     await clawkeep.writeSchedule({ enabled: true, frequency: "weekly", timeOfDay: "04:30", weekday: 3, retentionKeepLast: 4 });
     await expect(defaults.connectTrialClawkeep(CLAIM)).resolves.toBe("connected");
