@@ -371,6 +371,41 @@ describe("starter pages: when they are written", () => {
     expect(fs.readdirSync(outside).sort()).toEqual(outsideBefore);
   });
 
+  it("takes out a temp file the seed's write stopped in (a cut-off byte prefix of its text), and then seeds once", async () => {
+    const vault = newVault();
+    await ensureVault(vault);
+    crash.on = true;
+    await expect(seedStarterPagesOnce(vault, () => NOW)).rejects.toThrow("process died");
+    crash.on = false;
+    // Cut inside a multi-byte character ("→"): the write stops at any byte.
+    const page = path.join(vault, "entities", "clawbox.md");
+    const bytes = fs.readFileSync(page);
+    const cut = bytes.indexOf(Buffer.from("→")) + 1;
+    expect(cut).toBeGreaterThan(0);
+    fs.rmSync(page);
+    const tmp = path.join(vault, "entities", "clawbox.md.tmp-4242-1765000000000");
+    fs.writeFileSync(tmp, bytes.subarray(0, cut));
+    expect((await seedStarterPagesOnce(vault, () => NOW)).seeded).toEqual(STARTER_PAGE_PATHS);
+    expect(fs.existsSync(tmp)).toBe(false);
+    expect(await commitCount(vault)).toBe(2);
+    expect((await git(vault, ["status", "--porcelain", "--untracked-files=all"])).stdout.trim()).toBe("");
+  });
+
+  it("takes out an empty temp file (the seed's write stopped before its first byte), and then seeds once", async () => {
+    const vault = newVault();
+    await ensureVault(vault);
+    crash.on = true;
+    await expect(seedStarterPagesOnce(vault, () => NOW)).rejects.toThrow("process died");
+    crash.on = false;
+    fs.rmSync(path.join(vault, "entities", "prime-radiant.md"));
+    const tmp = path.join(vault, "entities", "prime-radiant.md.tmp-4242-1765000000000");
+    fs.writeFileSync(tmp, "");
+    expect((await seedStarterPagesOnce(vault, () => NOW)).seeded).toEqual(STARTER_PAGE_PATHS);
+    expect(fs.existsSync(tmp)).toBe(false);
+    expect(await commitCount(vault)).toBe(2);
+    expect((await git(vault, ["status", "--porcelain", "--untracked-files=all"])).stdout.trim()).toBe("");
+  });
+
   it("keeps a file named like the seed's temp file that does not hold the seed's text (an owner's)", async () => {
     const vault = newVault();
     await ensureVault(vault);
