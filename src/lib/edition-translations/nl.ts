@@ -1064,6 +1064,8 @@ export const nl: Record<string, string> = {
   "codingAgent.newTemplateLabel": "Beginnen met",
   "codingAgent.newTemplateApp": "Starter-app – HTML-, CSS- en JS-bestanden",
   "codingAgent.newTemplateBlank": "Lege pagina – één HTML-bestand",
+  "codingAgent.newStackLabel": "Technologie",
+  "codingAgent.newStackPlaceholder": "Optioneel – bijv. Vue, Svelte, gewone JS",
   "codingAgent.newTemplateNextjs": "Next.js full-stack-app — pagina's, API-routes, TypeScript (standaard)",
   "codingAgent.newTemplateReact": "React-app — met Vite en TypeScript",
   "codingAgent.newCreate": "Aanmaken",

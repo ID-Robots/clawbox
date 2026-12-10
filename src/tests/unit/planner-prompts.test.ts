@@ -40,4 +40,13 @@ describe("the planner's prompts", () => {
     expect(p).toContain('effort "ultracode"');
     expect(buildNewAppPrompt({ name: "S", description: "x", template: "app" })).not.toContain(PLAN_FIRST_SENTENCE);
   });
+
+  it("names the owner's stack right after the scaffold step, and leaves the prompt alone without one", () => {
+    const plain = buildNewAppPrompt({ name: "Shop", description: "x", template: "nextjs" });
+    const lines = buildNewAppPrompt({ name: "Shop", description: "x", template: "nextjs", stack: "  Vue 3 +\n Pinia. " }).split("\n");
+    expect(lines.slice(0, 2)).toEqual(plain.split("\n"));
+    expect(lines[2]).toBe("Build it with this stack: Vue 3 + Pinia. Use it in place of any framework the step above names, keep everything else that step asks for, and name the stack in the task you give the coding agent.");
+    expect(lines).toHaveLength(3);
+    for (const stack of ["", "   ", undefined]) expect(buildNewAppPrompt({ name: "Shop", description: "x", template: "nextjs", stack })).toBe(plain);
+  });
 });

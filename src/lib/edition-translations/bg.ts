@@ -1050,6 +1050,8 @@ export const bg: Record<string, string> = {
   "codingAgent.newTemplateLabel": "Започни от",
   "codingAgent.newTemplateApp": "Начално приложение – HTML, CSS и JS файлове",
   "codingAgent.newTemplateBlank": "Празна страница – един HTML файл",
+  "codingAgent.newStackLabel": "Технологии",
+  "codingAgent.newStackPlaceholder": "По избор – напр. Vue, Svelte, чист JS",
   "codingAgent.newTemplateNextjs": "Next.js full-stack приложение — страници, API маршрути, TypeScript (по подразбиране)",
   "codingAgent.newTemplateReact": "React приложение — Vite, TypeScript",
   "codingAgent.newCreate": "Създай",
