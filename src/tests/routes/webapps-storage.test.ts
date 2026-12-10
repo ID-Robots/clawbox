@@ -13,6 +13,7 @@ import os from "os";
 import path from "path";
 import { NextRequest } from "next/server";
 import { saveEnv } from "@/tests/helpers/env";
+import { FRAME_CAPTURE_GUEST_SNIPPET } from "@/lib/screenshot/frame-capture-guest";
 
 type Handler = (req: NextRequest) => Promise<Response>;
 
@@ -201,7 +202,8 @@ describe("serving a legacy app's page", () => {
     await migrate();
     const res = await webappsGET(new NextRequest("http://clawbox.local/setup-api/webapps?app=timer"));
     expect(res.headers.get("Cache-Control")).toBe("no-store");
-    const html = await res.text();
+    // Without the Screenshot app's frame-capture guest every page carries (TASK-3124, webapps.test.ts).
+    const html = (await res.text()).replace(FRAME_CAPTURE_GUEST_SNIPPET, "");
     const shim = html.slice(0, html.indexOf("var saved"));
     expect(shim).toContain("__clawboxLegacyStorage");
     expect(shim).toContain("\\u003c/script\\u003e");
@@ -243,6 +245,6 @@ describe("serving a legacy app's page", () => {
     expect(await asset.text()).toBe("localStorage.getItem('x')");
     installApp("plain", "<!doctype html><html><head></head><body>hi</body></html>");
     const plain = await webappsGET(new NextRequest("http://clawbox.local/setup-api/webapps?app=plain"));
-    expect(await plain.text()).toBe("<!doctype html><html><head></head><body>hi</body></html>");
+    expect(await plain.text()).toBe(`<!doctype html><html><head>${FRAME_CAPTURE_GUEST_SNIPPET}</head><body>hi</body></html>`);
   });
 });

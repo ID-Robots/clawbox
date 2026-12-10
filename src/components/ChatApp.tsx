@@ -30,7 +30,7 @@ import {
 import { useStickToBottom } from '@/lib/use-stick-to-bottom'
 import { samePlainData } from '@/lib/same-plain-data'
 
-import { renderText, audioLabel } from '@/lib/chat-markdown'
+import { renderText, audioLabel, type CommandLabels } from '@/lib/chat-markdown'
 import { PROGRESS_CARD_CHANGED_EVENT, useGatewayProgressCard } from '@/lib/chat-progress-card'
 import { ChatProgressCard } from '@/components/ChatProgressCard'
 import SpokenReplyPlayer from '@/components/SpokenReplyPlayer'
@@ -42,7 +42,7 @@ import { useChatToolCalls, ToolCallPills } from '@/lib/chat-tool-events'
 import { isCodingAgentTool, isCodingStartTool } from '@/lib/use-coding-agent-activity'
 import { isClawdleTool } from '@/lib/clawdle/use-clawdle-chat-cards'
 import { cardsForChat, CodingChatCards, NewAppCardSlot, NewAppToggleButton, useCodingChatCards, useNewAppCard } from '@/components/CodingChatCards'
-import { CHAT_ATTACH_EVENT, CHAT_MESSAGE_EVENT, type ChatAttachDetail, type ChatMessageDetail } from '@/lib/ui-events'
+import { CHAT_ATTACH_EVENT, CHAT_MESSAGE_EVENT, onStandaloneAppPage, type ChatAttachDetail, type ChatMessageDetail } from '@/lib/ui-events'
 import { useChatFullscreen, useChatTextScale, usePhoneViewport } from '@/lib/use-chat-phone-layout'
 import { ChatFullscreenButton, ChatHeaderStrip, ChatTextSizeBar, ChatTextSizeButton } from '@/components/ChatPhoneChrome'
 import { prettifyAssistantText, isSentinel, isInterSessionEnvelope } from '@/lib/chat-sentinels'
@@ -207,6 +207,15 @@ const CHAT_APP_CARD_OPTIONS = { idlePoll: true } as const
 
 type Translate = (key: string, params?: Record<string, string | number>) => string
 
+/**
+ * What an assistant reply's command cards say (chat-markdown's CommandCard).
+ * On `/app/<id>` no desktop listens for a Terminal to open, so Copy only.
+ */
+const commandLabels = (t: Translate): CommandLabels => ({
+  card: t("chat.command.card"), copy: t("chat.command.copy"), copied: t("chat.command.copied"),
+  ...(onStandaloneAppPage() ? {} : { openInTerminal: t("chat.command.openInTerminal"), run: t("chat.command.run") }),
+})
+
 // ── One bubble of this page's transcript ──
 //
 // A component of its own so React can SKIP it, for the reason the mascot
@@ -305,7 +314,7 @@ const ChatAppMessageRow = memo(function ChatAppMessageRow({ msg, t, onOpenEmail,
             ))}
           </div>
         )}
-        {msg.role === 'user' ? msg.text : renderText(bodyText, t("chat.table"), t("chat.detailsSummary"), { play: t("chat.embed.play"), openOnYouTube: t("chat.embed.openOnYouTube"), untitled: t("chat.embed.untitled") })}
+        {msg.role === 'user' ? msg.text : renderText(bodyText, t("chat.table"), t("chat.detailsSummary"), { play: t("chat.embed.play"), openOnYouTube: t("chat.embed.openOnYouTube"), untitled: t("chat.embed.untitled") }, false, msg.role === 'assistant' ? commandLabels(t) : undefined)}
         {msg.role === 'system' && msg.actions && <ChatNoticeActions actions={msg.actions} t={t} onOpenProviders={onOpenProviders} onSwitchTo={onSwitchTo} />}
         {files.length > 0 && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: bodyText ? 8 : 0, minWidth: 0 }}>
@@ -384,7 +393,7 @@ const ChatAppStreamingBubble = memo(function ChatAppStreamingBubble({ text, t }:
             still agree, which is the property that matters; there is no
             `dropUnfinishedDirective` equivalent for media, and the
             mascot chat accepts the same token. */}
-        {renderText(streamingDraftRefsText(streamingEmailRefsText(splitMediaDirectives(text).text)), t("chat.table"), t("chat.detailsSummary"), { play: t("chat.embed.play"), openOnYouTube: t("chat.embed.openOnYouTube"), untitled: t("chat.embed.untitled") }, true)}
+        {renderText(streamingDraftRefsText(streamingEmailRefsText(splitMediaDirectives(text).text)), t("chat.table"), t("chat.detailsSummary"), { play: t("chat.embed.play"), openOnYouTube: t("chat.embed.openOnYouTube"), untitled: t("chat.embed.untitled") }, true, commandLabels(t))}
         <span style={{ display: 'inline-block', width: 6, height: 14, background: '#f97316', borderRadius: 1, marginLeft: 2, animation: 'chatapp-blink 1s step-end infinite', verticalAlign: 'text-bottom' }} />
       </div>
     </div>

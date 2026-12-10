@@ -116,7 +116,8 @@ function safeDecode(value) {
  */
 function sanitizePath(rawUrl) {
   if (typeof rawUrl !== "string" || rawUrl === "") return "-";
-  const clean = stripControl(rawUrl);
+  // A project app window's token (`/apps/<id>/~s/<token>/…`, scripts/app-proxy-token.js) is a credential too.
+  const clean = stripControl(rawUrl).replace(/^(\/apps\/[^/?#]+\/~s\/)[^/?#]*/, "$1REDACTED");
   const q = clean.indexOf("?");
   if (q < 0) return truncate(clean, MAX_PATH_CHARS);
 

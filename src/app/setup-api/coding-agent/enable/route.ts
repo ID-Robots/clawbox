@@ -33,6 +33,11 @@ import {
   setSetupComplete,
   setTeamDynamic,
   trialPlanGate,
+  setTeamsAtOnce,
+  setTeamsPerProject,
+  MAX_TEAMS_AT_ONCE,
+  MIN_TEAMS_AT_ONCE,
+  TEAMS_PER_PROJECT_MODES,
 } from "@/lib/coding-agent";
 import { PR_BODY_TASK_MODES } from "@/lib/coding-pr-body";
 import { isTrialBox } from "@/lib/trial";
@@ -86,6 +91,11 @@ function forbidden() {
  * POST { teamDynamic: boolean } → may a coding team's lead add or retire tasks
  * while the team runs (one short read-only run after each worker settles).
  * OFF when absent; a team reads it when it starts.
+ * POST { teamsAtOnce: number } → how many coding teams may work at once (1 to
+ * MAX_TEAMS_AT_ONCE; ONE when absent); the others are queued. Refused rather
+ * than clamped; read when a team would start, so it never stops one at work.
+ * POST { teamsPerProject: "single"|"multi" } → one working team per project
+ * (the default), or several, each extra one in a copy of its own.
  * POST { providers: ["clawbox-ai" | "anthropic", …] } → the providers the
  * owner CONNECTED to the coding agent (the whole list each time; never empty:
  * the last one cannot be disconnected). The default provider follows the list
@@ -197,6 +207,8 @@ export async function POST(request: Request) {
     generateMedia?: unknown;
     realBrowser?: unknown;
     teamDynamic?: unknown;
+    teamsAtOnce?: unknown;
+    teamsPerProject?: unknown;
     setupComplete?: unknown;
     clearHarnessFault?: unknown;
     provider?: unknown;
@@ -215,6 +227,9 @@ export async function POST(request: Request) {
   const hasGenMedia = typeof fields.generateMedia === "boolean";
   const hasRealBrowser = typeof fields.realBrowser === "boolean";
   const hasTeamDynamic = typeof fields.teamDynamic === "boolean";
+  // Presence decides, like the history setting: a wrong type is refused below.
+  const hasTeamsAtOnce = "teamsAtOnce" in fields;
+  const hasTeamsPerProject = "teamsPerProject" in fields;
   // Only `true`. `false` is not the other half of a switch here — it would
   // mean "record a fault", and nothing outside the runner may do that.
   const clearsFault = fields.clearHarnessFault === true;
@@ -240,7 +255,7 @@ export async function POST(request: Request) {
   // A team's per-role model and effort (src/lib/coding-role-models.ts):
   // presence decides, and a wrong shape is refused below, whole.
   const hasRoleModels = "roleModels" in fields;
-  if (!hasEnabled && !hasDirectory && !hasEffort && !hasProvider && !hasProviders && !hasReviewPass && !hasSetupComplete && !hasAutoPr && !hasPrBodyIncludesTask && !hasAutoMerge && !hasMaxParallelRuns && !hasGenMedia && !hasRealBrowser && !hasTeamDynamic && !hasGitAuthorName && !hasGitAuthorEmail && !hasHistoryRetention && !hasRoleModels && !clearsFault) {
+  if (!hasEnabled && !hasDirectory && !hasEffort && !hasProvider && !hasProviders && !hasReviewPass && !hasSetupComplete && !hasAutoPr && !hasPrBodyIncludesTask && !hasAutoMerge && !hasMaxParallelRuns && !hasGenMedia && !hasRealBrowser && !hasTeamDynamic && !hasTeamsAtOnce && !hasTeamsPerProject && !hasGitAuthorName && !hasGitAuthorEmail && !hasHistoryRetention && !hasRoleModels && !clearsFault) {
     return NextResponse.json(
       {
         error:
@@ -249,6 +264,7 @@ export async function POST(request: Request) {
           + "{ reviewPass: boolean }, "
           + "{ generateMedia: boolean }, "
           + "{ realBrowser: boolean }, { teamDynamic: boolean }, "
+          + "{ teamsAtOnce: number }, { teamsPerProject: string }, "
           + "{ autoMerge: boolean }, "
           + "{ maxParallelRuns: number }, "
           + "{ historyRetention: string }, "
@@ -290,6 +306,23 @@ export async function POST(request: Request) {
       || (fields.maxParallelRuns as number) > hostMaxParallelRuns())) {
     return NextResponse.json(
       { error: `The number of runs at once must be a whole number between ${MIN_MAX_PARALLEL_RUNS} and ${hostMaxParallelRuns()}.`, kind: "invalid" },
+      { status: 400 },
+    );
+  }
+  // The two team settings, checked before any setter runs for the same reason.
+  if (hasTeamsAtOnce
+    && (typeof fields.teamsAtOnce !== "number"
+      || !Number.isInteger(fields.teamsAtOnce)
+      || fields.teamsAtOnce < MIN_TEAMS_AT_ONCE
+      || fields.teamsAtOnce > MAX_TEAMS_AT_ONCE)) {
+    return NextResponse.json(
+      { error: `The number of teams at once must be a whole number between ${MIN_TEAMS_AT_ONCE} and ${MAX_TEAMS_AT_ONCE}.`, kind: "invalid" },
+      { status: 400 },
+    );
+  }
+  if (hasTeamsPerProject && !(TEAMS_PER_PROJECT_MODES as readonly unknown[]).includes(fields.teamsPerProject)) {
+    return NextResponse.json(
+      { error: `Teams per project must be one of: ${TEAMS_PER_PROJECT_MODES.join(", ")}.`, kind: "invalid" },
       { status: 400 },
     );
   }
@@ -438,6 +471,15 @@ export async function POST(request: Request) {
     if (hasTeamDynamic) {
       const saved = await setTeamDynamic(fields.teamDynamic);
       console.error(`[coding-agent] the coding team's lead switched ${saved ? "on" : "off"} by the owner`);
+    }
+    if (hasTeamsAtOnce) {
+      await setTeamsAtOnce(fields.teamsAtOnce);
+      // The number is not in the line, for the reason the runs at once give.
+      console.error("[coding-agent] the number of coding teams at once was changed by the owner");
+    }
+    if (hasTeamsPerProject) {
+      const saved = await setTeamsPerProject(fields.teamsPerProject);
+      console.error(`[coding-agent] coding teams per project set to ${logSafe(saved)} by the owner`);
     }
     if (clearsFault) {
       await clearHarnessFault();

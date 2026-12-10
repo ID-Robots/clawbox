@@ -23,21 +23,20 @@ carry, and this is ClawBox's half of each, driving OpenClaw's OWN commands:
        leaves behind, which OpenClaw's routine incremental auto_vacuum never
        returns to the filesystem. Also every database a schema migration has
        left a ``*.pre-startup-migration-*.bak`` group beside, whatever its
-       free pages: that run is the integrity check the clean-up below needs.
-       Only when the filesystem has at least the database's size free, and
+       free pages. Only when the filesystem has at least the database's size free, and
        only while the time budget the pre-start passes lasts.
     3. Removes the migration's rollback copies (the ``.bak`` groups beside the
        databases, and ``<state-dir>.update-captures/``) once the migration is
        VERIFIED: every database on the declared schema, no incomplete doctor
-       run recorded for this core, and a successful compaction — which runs
-       OpenClaw's ``quick_check``/``integrity_check``/``foreign_key_check`` —
-       of the database AFTER its copy was taken. And only once the gateway has
-       STARTED on the migrated databases (``start-guard`` below records that):
-       a database can pass every SQLite check and still hold a row the core
-       refuses at startup, and the copy is then the way back. Runs with the
-       switch off too, because it compacts nothing itself: the compaction it
-       counts is one already recorded — a "Run now", or a start while the
-       switch was on — and with none recorded since the copy, the copy stays.
+       run recorded for this core, no start-loop recovery still unsettled, and
+       the database passing a READ-ONLY ``quick_check`` and
+       ``foreign_key_check`` at this start (an update capture: every database).
+       And only once the gateway has STARTED on the migrated databases
+       (``start-guard`` below records that): a database can pass every SQLite
+       check and still hold a row the core refuses at startup, and the copy is
+       then the way back. Runs with the switch off too: the check only reads.
+       What it removes (path, bytes) and what it keeps, and why, also goes to
+       ``data/openclaw-db-maintenance.log``.
        The core's own standalone ``doctor --fix`` retires its sealed standalone
        Doctor captures once they are over 30 days old, and "incomplete
        captures and update captures are never retired automatically" (pinned
@@ -172,6 +171,10 @@ STATUS_FILE = "openclaw-migration-status.json"
 DOWNGRADE_AUTHORIZATION_FILE = "harness-downgrade.json"
 DOWNGRADE_AUTHORIZATION_TTL_S = 12 * 3600
 SET_ASIDE_DIR = "openclaw-newer-schema"
+# Bound by its receipt to the state database it was copied from: an older core
+# refuses it beside a fresh one ("Existing client credentials belong to a
+# previous shared database"), so it goes wherever that database goes.
+CLIENT_CREDENTIALS_DB = os.path.join("client", "credentials.sqlite")
 RECORD_FILE = "openclaw-db-maintenance.json"
 # The owner's switch in the device store (src/lib/openclaw-db-maintenance.ts
 # DB_MAINTENANCE_KEY): `{enabled, time}`, written only by Settings.
@@ -946,6 +949,96 @@ def migration_verified(dbs, core, status):
     return True, None
 
 
+# The clean-up's integrity check of a migrated database: READ-ONLY, the
+# database as it is now, whatever the owner's compaction switch says. The
+# core's migration checks default to a whole-database quick_check plus the
+# foreign-key check (pinned docs, docs/cli/doctor/running.md), and it has no
+# check-only command for every database (`--state-sqlite` has only `compact`),
+# so the clean-up asks SQLite the same two questions. In a child process, so
+# the start's deadline can stop it on any SQLite version.
+INTEGRITY_CHECK_PY = (
+    "import sqlite3, sys, urllib.parse\n"
+    "con = sqlite3.connect('file:' + urllib.parse.quote(sys.argv[1]) + '?mode=ro', uri=True, timeout=2)\n"
+    "row = con.execute('PRAGMA quick_check(1)').fetchone()\n"
+    "if not row or row[0] != 'ok':\n"
+    "    sys.exit('quick_check: %s' % (' '.join(str(row[0]).split()) if row else 'no answer'))\n"
+    "row = con.execute('PRAGMA foreign_key_check').fetchone()\n"
+    "if row:\n"
+    "    sys.exit('foreign_key_check: a %s row refers to a missing %s row' % (row[0], row[2]))\n"
+    "print('ok')\n"
+)
+
+
+INTEGRITY_RETRY_S = 24 * 3600
+
+
+def integrity_problem(db, deadline, record, check=True):
+    """None when the database passes the read-only check now, else why not.
+    Checked at most once per run; with check=False not at all, and None
+    unless the problem is already known (this run, or put off as below). A check that did not finish, found no time
+    left, or failed is not run again for INTEGRITY_RETRY_S (the record's
+    `integrityCheckDeferred`, path → time, and `integrityCheckFailed`, path →
+    why): a database too big to check in a start's budget, or one that fails
+    it, would otherwise hold up every gateway start for nothing. Only a pass
+    clears it; a later start with no time for the check, or a check that does
+    not finish, keeps the reason the last finished check failed with."""
+    if "integrityProblem" not in db:
+        deferred = record.get("integrityCheckDeferred")
+        deferred = dict(deferred) if isinstance(deferred, dict) else {}
+        failed = record.get("integrityCheckFailed")
+        failed = dict(failed) if isinstance(failed, dict) else {}
+        at, now = deferred.get(db["path"]), time.time()
+        try:
+            at = float(at) if isinstance(at, (int, float)) and not isinstance(at, bool) else None
+        except OverflowError:
+            at = None
+        if at is not None and at > now:
+            # The clock was set back since: the 24 h count from now, not never.
+            at = deferred[db["path"]] = now
+        left = int(deadline - time.monotonic() - KILL_GRACE_S)
+        if at is not None and now - at < INTEGRITY_RETRY_S:
+            why = failed.get(db["path"])
+            if isinstance(why, str):
+                db["integrityProblem"] = "its integrity check failed at an earlier gateway start: %s" % why[:300]
+            else:
+                db["integrityProblem"] = "its integrity check could not finish at an earlier gateway start"
+        elif not check:
+            return None
+        elif left < 1:
+            at = deferred[db["path"]] = now
+            db["integrityProblem"] = "no time left in this gateway start for its integrity check"
+        else:
+            rc, out, err = _run(sys.executable or "python3", ["-I", "-c", INTEGRITY_CHECK_PY, db["path"]], left)
+            deferred.pop(db["path"], None)
+            if rc == 0 and out.strip() == "ok":
+                failed.pop(db["path"], None)
+                db["integrityProblem"] = None
+            elif rc is None:
+                at = deferred[db["path"]] = now
+                db["integrityProblem"] = "its integrity check did not finish in the %d s left in this gateway start" % left
+            else:
+                tail = (err.strip().splitlines() or out.strip().splitlines() or ["exit %s" % rc])[-1][:300]
+                at = deferred[db["path"]] = now
+                failed[db["path"]] = tail
+                db["integrityProblem"] = "its integrity check failed: %s" % tail
+        if db["path"] in deferred:
+            db["integrityProblem"] += "; next try at the first gateway start after %s" % iso(at + INTEGRITY_RETRY_S)
+        if deferred:
+            record["integrityCheckDeferred"] = deferred
+        else:
+            record.pop("integrityCheckDeferred", None)
+        if failed:
+            record["integrityCheckFailed"] = failed
+        else:
+            record.pop("integrityCheckFailed", None)
+    return db["integrityProblem"]
+
+
+def copies_of(dbs):
+    """The rollback copies beside these databases, for the log: path and bytes."""
+    return ", ".join("%s (%d bytes)" % (b["path"], b["bytes"]) for db in dbs for b in db["backups"])
+
+
 def remove_files(paths):
     removed = 0
     for path in paths:
@@ -1033,32 +1126,41 @@ def remove_tree(root):
 
 def cleanup(args, dbs, core, status, record, deadline):
     """Retire the migration's rollback copies once the migration is verified."""
+    global _LOG_FH
     pending = [db for db in dbs if db["backups"]]
     root, runs = capture_dirs(args.state_dir)
     if not pending and not runs:
         return
+    # What goes and what stays, and why, is kept in the maintenance log too.
+    if _LOG_FH is None:
+        _LOG_FH = open_log(os.path.join(args.data_dir, MAINTAIN_LOG_FILE))
+
+    def kept_all(why):
+        log("migration rollback copies kept%s%s" % (why, (" — " + copies_of(pending)) if pending else ""))
+
     if deadline - time.monotonic() - KILL_GRACE_S < 30:
-        log("migration rollback copies kept for the next gateway start: no time left in this one")
+        kept_all(" for the next gateway start: no time left in this one")
         return
     ok, why = migration_verified(dbs, core, status)
     if not ok:
-        log("migration rollback copies kept: %s" % why)
+        kept_all(": %s" % why)
         return
     guard = read_json(os.path.join(args.data_dir, GUARD_FILE)) or {}
     if recovery_unsettled(guard, time.time()):
-        log("migration rollback copies kept: the gateway's start-loop recovery has not settled")
+        kept_all(": the gateway's start-loop recovery has not settled")
         return
     native_tried = False
     removed = 0
     for db in pending:
         if db["capturing"]:
-            log("rollback copy of %s kept: a copy is still being written" % label(db))
-            continue
-        if not verified_after_backup(db, record):
-            log("rollback copy of %s kept until a compaction has checked its integrity" % label(db))
+            log("rollback copy of %s kept: a copy is still being written — %s" % (label(db), copies_of([db])))
             continue
         if not started_since(guard, max(b["mtime"] for b in db["backups"])):
-            log("rollback copy of %s kept until the gateway has started on the migrated database" % label(db))
+            log("rollback copy of %s kept until the gateway has started on the migrated database — %s" % (label(db), copies_of([db])))
+            continue
+        problem = integrity_problem(db, deadline, record)
+        if problem:
+            log("rollback copy of %s kept: %s — %s" % (label(db), problem, copies_of([db])))
             continue
         if not native_tried:
             native_tried = True
@@ -1067,74 +1169,128 @@ def cleanup(args, dbs, core, status, record, deadline):
             # that is all of them — but whatever it does retire is retired by
             # its owner, manifests and all.
             binary = args.openclaw_bin
-            rc, out, err = _run(binary, ["update", "cleanup", "--yes", "--json"], int(min(120, deadline - time.monotonic() - KILL_GRACE_S)))
-            report = last_json_object(out) or {}
-            totals = report.get("totals") if isinstance(report.get("totals"), dict) else {}
-            log("openclaw update cleanup: exit %s%s" % (rc, (", removed %s" % human(totals.get("removedBytes"))) if totals.get("removedBytes") else ""))
+            # A check before it may have used up the start: _run gives at least
+            # 1 s plus its kill grace, which would run past the deadline.
+            left = int(min(120, deadline - time.monotonic() - KILL_GRACE_S))
+            if left < 1:
+                log("openclaw update cleanup skipped: no time left in this gateway start")
+            else:
+                rc, out, err = _run(binary, ["update", "cleanup", "--yes", "--json"], left)
+                report = last_json_object(out) or {}
+                totals = report.get("totals") if isinstance(report.get("totals"), dict) else {}
+                log("openclaw update cleanup: exit %s%s" % (rc, (", removed %s" % human(totals.get("removedBytes"))) if totals.get("removedBytes") else ""))
             for other in pending:
                 other["backups"], other["capturing"] = backups_beside(other["path"])
             if not db["backups"]:
                 continue
-        freed = remove_files([b["path"] for b in db["backups"]])
-        removed += freed
-        log("removed the pre-migration copy of %s (%s): the migrated database passed its integrity check" % (label(db), human(freed)))
+        for b in db["backups"]:
+            freed = remove_files([b["path"]])
+            removed += freed
+            if not os.path.lexists(b["path"]):
+                log("removed the pre-migration copy of %s (%s): the migrated database passed its integrity check — %s, %d bytes" % (label(db), human(freed), b["path"], freed))
 
     def written_and_size(run):
         # tree_time() and tree_bytes() in ONE walk: every kept capture is
         # walked on every gateway start, and its size is only for the line below.
+        # Anything the walk cannot list or lstat makes the age unknown (0.0):
+        # what it did not see may have been written after any start.
+        failed = []
         latest, total = 0.0, 0
-        for base, dirs, files in os.walk(run, followlinks=False):
+        for base, dirs, files in os.walk(run, onerror=failed.append, followlinks=False):
             for name in [""] + files + dirs:
                 try:
                     st = os.lstat(os.path.join(base, name) if name else base)
-                except OSError:
+                except OSError as exc:
+                    failed.append(exc)
                     continue
                 latest = max(latest, st.st_mtime, st.st_ctime)
                 if stat.S_ISREG(st.st_mode):
                     total += st.st_size
-        return latest, total
+        return (0.0 if failed else latest), total
 
-    # The captures kept are counted, not listed: with compaction off (the
-    # default) this keeps every one of them, and a line each was most of what
-    # every gateway start printed.
-    unchecked_n = no_dbs_n = unstarted_n = kept_bytes = unknown_age_n = 0
-    waiting_on = []
+    # The captures kept are counted, not listed: a box can keep many of them
+    # for a long time, and a line each was most of what every gateway start
+    # printed.
+    unchecked_n = no_dbs_n = unstarted_n = kept_bytes = unknown_age_n = gone_n = unlisted_n = stray_n = 0
+    waiting_on, gone_from, stray_in = [], [], []
     oldest = None
+    live = {os.path.realpath(db["path"]) for db in dbs}
     for run in runs:
         # A capture is a copy of the whole state: it goes only when EVERY
-        # database passed a compaction after it was written — and never when
-        # there are no databases left, where it may be the only copy there is.
+        # database passes its integrity check — and never when there are no
+        # databases left, or when a database it holds is no longer live: it
+        # may be the only copy there is. One the walk could not read in full
+        # (0.0) is of unknown age: no start is proven after it.
         written, size = written_and_size(run)
-        unchecked = [db for db in dbs if not verified_since(db, record, written)]
+        # What it holds: the databases its manifest names (the core keeps them
+        # as payload/<n>), and any laid out in it the way discovery finds the live ones.
+        manifest = read_json(os.path.join(run, "manifest.json")) or {}
+        listed = manifest.get("databases")
+        held = [d.get("path") for d in listed if isinstance(d, dict)] if isinstance(listed, list) else []
+        held += [os.path.join(args.state_dir, os.path.relpath(d["path"], run)) for d in discover(run, None)]
+        gone = [p for p in held if isinstance(p, str) and "\0" not in p and os.path.realpath(p) not in live]
+        # A payload/ the manifest does not account for (an interrupted capture
+        # leaves payload/<n> before its manifest) may hold a database no longer
+        # live: every payload/<n> must be an entry's archivePath.
+        payload = os.path.join(run, "payload")
+        stray = []
+        if os.path.lexists(payload) and isinstance(listed, list):
+            entries = manifest.get("entries") if isinstance(manifest.get("entries"), list) else []
+            named = {str(e.get("archivePath")).split("/")[1] for e in entries
+                     if isinstance(e, dict) and str(e.get("archivePath")).startswith("payload/")}
+            try:
+                stray = ["%s/payload/%s" % (os.path.basename(run), n) for n in sorted(os.listdir(payload)) if n not in named]
+            except OSError:
+                stray = ["%s/payload (unreadable)" % os.path.basename(run)]
         if not dbs:
             no_dbs_n += 1
-        elif unchecked:
-            unchecked_n += 1
-            if label(unchecked[0]) not in waiting_on:
-                waiting_on.append(label(unchecked[0]))
-        elif not started_since(guard, written):
+        elif gone:
+            gone_n += 1
+            for p in gone:
+                if p not in gone_from:
+                    gone_from.append(p)
+        elif os.path.lexists(payload) and not isinstance(listed, list):
+            unlisted_n += 1
+        elif stray:
+            stray_n += 1
+            stray_in += stray
+        elif not written or not started_since(guard, written):
             unstarted_n += 1
         else:
-            freed = remove_tree(run)
-            removed += freed
-            log("removed the update capture %s (%s)" % (os.path.basename(run), human(freed)))
-            continue
+            # A database whose check is put off keeps the capture anyway: then
+            # no other database is checked for it.
+            failing = next(((db, p) for check in (False, True) for db in dbs for p in [integrity_problem(db, deadline, record, check)] if p), None)
+            if not failing:
+                freed = remove_tree(run)
+                removed += freed
+                log("removed the update capture %s (%s): every database passed its integrity check — %s, %d bytes" % (os.path.basename(run), human(freed), run, freed))
+                continue
+            unchecked_n += 1
+            note = "%s: %s" % (label(failing[0]), failing[1])
+            if note not in waiting_on:
+                waiting_on.append(note)
         kept_bytes += size
         # 0.0 is a capture the walk could not read, not one from 1970.
         if written > 0:
             oldest = written if oldest is None else min(oldest, written)
         else:
             unknown_age_n += 1
-    kept = unchecked_n + no_dbs_n + unstarted_n
+    kept = unchecked_n + no_dbs_n + unstarted_n + gone_n + unlisted_n + stray_n
     if kept:
         def waits(n):
             return "%d %s" % (n, "waits" if n == 1 else "wait")
 
         reasons = []
         if unchecked_n:
-            reasons.append("%s for a compaction's integrity check (%s)" % (waits(unchecked_n), ", ".join(waiting_on)))
+            reasons.append("%s for every database to pass its integrity check (%s)" % (waits(unchecked_n), "; ".join(waiting_on)))
         if no_dbs_n:
             reasons.append("%d kept with no databases left (it may be the only copy there is)" % no_dbs_n)
+        if gone_n:
+            reasons.append("%d kept holding a database that is no longer live (it may be its only copy: %s)" % (gone_n, ", ".join(gone_from)))
+        if unlisted_n:
+            reasons.append("%d kept with a payload but no readable manifest listing its databases (it may hold one no longer live)" % unlisted_n)
+        if stray_n:
+            reasons.append("%d kept with a payload entry its manifest does not account for (%s)" % (stray_n, ", ".join(stray_in)))
         if unstarted_n:
             reasons.append("%s for a gateway start on the migrated databases" % waits(unstarted_n))
         ages = []
@@ -1281,21 +1437,21 @@ def doctor_fix_seconds(database_bytes):
 
 
 def started_since(guard, moment):
-    """The gateway is known to have started after `moment` — or `moment` is
-    over a week old, past which nothing here can still tell."""
+    """The gateway is known to have started after `moment`: `start-guard`
+    recorded a `provenAt` later than it. Age alone proves nothing — a copy is
+    kept however old it is until the gateway has started on what it copied."""
     proven = guard.get("provenAt")
-    if isinstance(proven, (int, float)) and proven > moment:
-        return True
-    return time.time() - moment > COPY_PROOF_MAX_AGE_S
+    return isinstance(proven, (int, float)) and proven > moment
 
 
 def recovery_unsettled(guard, now):
-    """A start-loop recovery that the gateway has not yet started after."""
+    """A start-loop recovery that the gateway has not yet started after. It
+    holds however old it is: only a start after the last recovery step settles
+    it, so an earlier start never proves a copy can go."""
     episode = guard.get("episode")
     if not isinstance(episode, dict) or episode.get("settledAt"):
         return False
-    acted = episode.get("actedTo")
-    return isinstance(acted, (int, float)) and now - acted < COPY_PROOF_MAX_AGE_S
+    return isinstance(episode.get("actedTo"), (int, float))
 
 
 def _parse_time(value):
@@ -1372,15 +1528,21 @@ def openclaw_log_files(config_path, overrides):
         files = [os.path.expanduser(configured.strip())] if isinstance(configured, str) and configured.strip() else []
         tmp = os.environ.get("TMPDIR") or "/tmp"
         dirs = ["/tmp/openclaw", os.path.join(tmp, "openclaw"), os.path.join(tmp, "openclaw-%d" % os.getuid())]
+    # Only a directory and log file of this user's or root's, not a symlink: one
+    # another local user made (under /tmp, say) could plant a `gateway ready`
+    # that lets the rollback copies go.
+    mine = (os.getuid(), 0)
     seen = set(files)
     for directory in dirs:
         try:
-            names = sorted(os.listdir(directory))
+            st = os.lstat(directory)
+            names = sorted(os.listdir(directory)) if stat.S_ISDIR(st.st_mode) and st.st_uid in mine else []
         except OSError:
             continue
         for name in names:
             full = os.path.join(directory, name)
-            if name.startswith("openclaw") and name.endswith(".log") and full not in seen:
+            st = regular_file(full) if name.startswith("openclaw") and name.endswith(".log") and full not in seen else None
+            if st and st.st_uid in mine:
                 seen.add(full)
                 files.append(full)
     return files
@@ -1862,6 +2024,72 @@ def set_aside(dbs, state_dir, dest):
     return moved, None
 
 
+def stamp_is_newer(version, touched):
+    """Whether OpenClaw `version` counts as older than the config stamp
+    `touched`, the way the core's own guard orders them: by the numeric
+    release, then by a numeric correction (-1); a named prerelease of the same
+    release is not newer. False for whatever cannot be ordered."""
+    def parse(v):
+        m = re.match(r"^v?(\d+(?:\.\d+)*)(?:-([0-9A-Za-z.-]+))?$", v.strip()) if isinstance(v, str) else None
+        return ((([int(x) for x in m.group(1).split(".")] + [0] * 8)[:8]), m.group(2)) if m else None
+    have, wrote = parse(version), parse(touched)
+    if not have or not wrote:
+        return False
+    if have[0] != wrote[0]:
+        return have[0] < wrote[0]
+    return bool(wrote[1] and wrote[1].isdigit() and (have[1] is None or have[1].isdigit()) and int(wrote[1]) > int(have[1] or 0))
+
+
+def lower_config_stamp(config_path, version, dest):
+    """Every older core refuses to start its gateway on a config a newer one
+    last wrote ("Refusing to run gateway state preparation because this
+    OpenClaw binary (<old>) is older than the config last written by OpenClaw
+    <new>"), and reads that from `meta.lastTouchedVersion` alone. Under the
+    owner's authorisation for `version`, a stamp newer than it is set to it:
+    that one value is changed in the file's own text, the rest is left byte for
+    byte, and the file as it was is kept beside the set-aside databases first.
+    True when the stamp was lowered."""
+    try:
+        with open(config_path, "r", encoding="utf-8") as fh:
+            raw = fh.read()
+        config = json.loads(raw)
+        touched = config["meta"].get("lastTouchedVersion") if isinstance(config.get("meta"), dict) else None
+    except FileNotFoundError:
+        return False
+    except Exception as exc:
+        warn("could not read %s to set its version stamp back to OpenClaw %s (%s: %s); an older gateway refuses a config a newer core wrote"
+             % (config_path, version, type(exc).__name__, exc))
+        return False
+    if not stamp_is_newer(version, touched):
+        return False
+    pattern = re.compile(r'("lastTouchedVersion"\s*:\s*)"%s"' % re.escape(touched))
+    text, count = pattern.subn(lambda m: m.group(1) + json.dumps(version), raw)
+    config["meta"]["lastTouchedVersion"] = version
+    tmp = config_path + ".tmp-%d" % os.getpid()
+    try:
+        if count != 1 or json.loads(text) != config:
+            raise ValueError("the stamp is not the file's one lastTouchedVersion")
+        keep = os.path.join(dest, SET_ASIDE_DIR, os.path.basename(config_path))
+        os.makedirs(os.path.dirname(keep), exist_ok=True)
+        shutil.copy2(config_path, keep)
+        # Owner-only from its first byte: the file carries the gateway's tokens.
+        with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w", encoding="utf-8") as fh:
+            fh.write(text)
+        shutil.copymode(config_path, tmp)
+        os.replace(tmp, config_path)
+    except Exception as exc:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        warn("could not set the config's version stamp %s back to OpenClaw %s (%s: %s); the older gateway refuses it"
+             % (touched, version, type(exc).__name__, exc))
+        return False
+    log("%s was last written by OpenClaw %s; its stamp now names %s (the file as it was: %s)"
+        % (config_path, touched, version, keep))
+    return True
+
+
 def cmd_preflight(args):
     core = core_schema(args.core_pkg)
     if not core or core.get("agent") is None or core.get("state") is None:
@@ -1875,29 +2103,54 @@ def cmd_preflight(args):
     # was backed up first; then exactly those databases are set aside, beside that
     # backup, and the older core starts on fresh ones.
     newer = [db for db in dbs if schema_position(db, core) == "newer"]
+    backup = downgrade_authorization(args.data_dir, core)
     if newer:
-        backup = downgrade_authorization(args.data_dir, core)
         if not backup:
             print(newer_schema_sentence(newer, core), flush=True)
             return 3
-        moved, error = set_aside(newer, args.state_dir, backup)
+        # The client credentials just before the state database they belong to,
+        # and back beside it when it could not follow: never one without the other.
+        aside = [db for db in newer if db["kind"] != "state"]
+        credentials = os.path.join(args.state_dir, CLIENT_CREDENTIALS_DB)
+        state = [db for db in newer if db["kind"] == "state"]
+        if state and os.path.lexists(credentials):
+            aside.append({"kind": "client", "agentId": None, "path": credentials})
+        aside += state
+        moved, error = set_aside(aside, args.state_dir, backup)
+        if error and moved and moved[-1][0] == credentials:
+            try:
+                for suffix in ("", "-journal", "-shm", "-wal"):
+                    if os.path.lexists(moved[-1][1] + suffix):
+                        shutil.move(moved[-1][1] + suffix, credentials + suffix)
+                moved.pop()
+            except Exception as back:
+                warn("could not put %s back beside its state database (%s: %s); it is at %s"
+                     % (credentials, type(back).__name__, back, moved[-1][1]))
         for src, dst in moved:
             log("set aside %s (newer than OpenClaw %s) as %s" % (src, core.get("version"), dst))
         if error:
             print(
                 "The OpenClaw databases this older version cannot open could not all be set aside (%s), so it was not "
                 "installed; %d of %d were moved into %s."
-                % (error, len(moved), len(newer), os.path.join(backup, SET_ASIDE_DIR)),
+                % (error, len(moved), len(aside), os.path.join(backup, SET_ASIDE_DIR)),
                 flush=True,
             )
             return 3
         print(
             "CLAWBOX-WARN[harness-downgrade-set-aside]: OpenClaw %s cannot open %d database(s) a newer OpenClaw wrote; "
             "as you chose, they were moved into %s, beside the backup taken first, and it starts with fresh ones."
-            % (core.get("version"), len(moved), os.path.join(backup, SET_ASIDE_DIR)),
+            % (core.get("version"), len(newer), os.path.join(backup, SET_ASIDE_DIR)),
             flush=True,
         )
         dbs = [db for db in dbs if all(db is not n for n in newer)]
+
+    def done(rc):
+        # Once nothing below refuses the core: a stamp lowered for a core that
+        # is not installed after all would be a change the refusal denies.
+        if backup:
+            lower_config_stamp(args.config, core.get("version"), backup)
+        return rc
+
     behind = [db for db in dbs if schema_position(db, core) == "behind"]
     unknown = [db for db in dbs if schema_position(db, core) == "unknown"]
     for db in unknown:
@@ -1910,7 +2163,7 @@ def cmd_preflight(args):
             status["preflight"] = None
             status["updatedAt"] = iso(time.time())
             write_json(status_path, status)
-        return 0
+        return done(0)
     need = migration_need(behind, args.factor, args.margin_bytes)
     avail = behind[0].get("avail")
     total = sum(db["bytes"] for db in behind)
@@ -1923,10 +2176,10 @@ def cmd_preflight(args):
             status["preflight"] = None
             status["updatedAt"] = iso(time.time())
             write_json(status_path, status)
-        return 0
+        return done(0)
     if avail is None:
         warn("the free space beside the databases could not be measured; the migration disk check stands down")
-        return 0
+        return done(0)
     status.update({
         "version": 1,
         "updatedAt": iso(time.time()),

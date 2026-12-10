@@ -24,9 +24,9 @@
  */
 
 import { displayVersion, isWhatsNewVersion } from "@/lib/whats-new";
-import type { ReleaseHighlight } from "@/lib/release-highlights";
+import type { ReleaseHighlight, ReleaseMedia } from "@/lib/release-highlights";
 
-export type { ReleaseHighlight } from "@/lib/release-highlights";
+export type { ReleaseHighlight, ReleaseMedia } from "@/lib/release-highlights";
 
 /** The repository every ClawBox updates from; install.sh clones the same one. */
 export const CLAWBOX_REPO = "ID-Robots/clawbox";
@@ -68,7 +68,10 @@ export interface UpdateWhatsNew {
   channel: string | null;
   /** `notes` when `highlights` came from the release's notes; `none` when nothing could be read. */
   source: "notes" | "none";
-  /** Plain text, capped, in the order the notes list them. Empty unless `source` is `notes`. */
+  /**
+   * Plain text, capped, in the order the notes list them, each with its clip
+   * or null (TASK-3164). Empty unless `source` is `notes`.
+   */
   highlights: ReleaseHighlight[];
   /** Where the full notes are: the tag's release page, else the releases list. */
   releaseUrl: string;
@@ -80,10 +83,25 @@ export function unknownUpdateWhatsNew(version: string | null = null, channel: st
   return { version: bare, channel, source: "none", highlights: [], releaseUrl: releasePageUrl(bare) };
 }
 
+/** An http(s) address, which is all the page needs to know: the server took it from its one allowed base. */
+function isMediaUrl(value: unknown): value is string {
+  return typeof value === "string" && /^https?:\/\/[^\s"'<>]+$/.test(value);
+}
+
+function isMedia(value: unknown): value is ReleaseMedia {
+  if (typeof value !== "object" || value === null) return false;
+  const media = value as Partial<ReleaseMedia>;
+  return isMediaUrl(media.src)
+    && (media.kind === "video" || media.kind === "image")
+    && (media.poster === undefined || isMediaUrl(media.poster));
+}
+
+/** A highlight off the wire; one from a server that predates clips has no `media`, and stays valid. */
 function isHighlight(value: unknown): value is ReleaseHighlight {
   if (typeof value !== "object" || value === null) return false;
   const item = value as Partial<ReleaseHighlight>;
-  return typeof item.title === "string" && typeof item.body === "string";
+  return typeof item.title === "string" && typeof item.body === "string"
+    && (item.media === undefined || item.media === null || isMedia(item.media));
 }
 
 /**
@@ -120,7 +138,9 @@ export function updateWhatsNewPanel(answer: UpdateWhatsNew | null): UpdateWhatsN
   const version = normalizeVersion(answer.version);
   const releaseUrl = releasePageUrl(version);
   const channel = answer.channel;
-  const highlights = answer.highlights.filter((item) => item.title || item.body);
+  const highlights = answer.highlights
+    .filter((item) => item.title || item.body)
+    .map((item) => ({ ...item, media: item.media ?? null }));
   if (answer.source === "notes" && highlights.length) {
     return { kind: "notes", version, channel, highlights, releaseUrl };
   }

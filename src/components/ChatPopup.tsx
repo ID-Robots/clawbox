@@ -349,6 +349,8 @@ interface ChatPopupProps {
    * app", no owner's email drafts, whose routes answer them 403.
    */
   orgMember?: boolean
+  /** Whether this person's desktop has a Terminal: without one, command cards offer Copy alone. */
+  terminal?: boolean
   onOpenFull?: () => void
   onOpenSettingsSection?: (section: 'ai' | 'localAi') => void
   onThinkingChange?: (thinking: boolean) => void
@@ -1029,7 +1031,7 @@ function shownCodingCardIds(transcript: HTMLElement | null): string[] {
   return Array.from(transcript.querySelectorAll(CODING_CARD_SELECTOR), el => el.getAttribute('data-run-id') ?? '')
 }
 
-function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, onOpenFull, onOpenSettingsSection, onThinkingChange, onPanelModeChange, initialPanelWidth, floatingZIndex, onFocus, mascotX, mobile = false, trayMode = false }: ChatPopupProps) {
+function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, terminal = true, onOpenFull, onOpenSettingsSection, onThinkingChange, onPanelModeChange, initialPanelWidth, floatingZIndex, onFocus, mascotX, mobile = false, trayMode = false }: ChatPopupProps) {
   const { t, locale } = useT()
   const tr = useTr()
   // The kiosk bar's height on the laptop, and a trial box's banner's (0
@@ -9102,6 +9104,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, onOpen
               autoplayBlocked={hasAudio ? autoplayBlocked : NO_AUDIO_NOTES}
               onOpenProviders={openProvidersFromNotice}
               onSwitchTo={switchFromNotice}
+              terminal={terminal}
             />
           );
         })}

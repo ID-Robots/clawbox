@@ -23,6 +23,7 @@
   <a href="https://docs.clawbox.com"><img alt="Docs" src="https://img.shields.io/badge/📖_Docs-docs.clawbox.com-F26B21?style=flat-square" /></a>
   <a href="https://discord.gg/vsTsaY4Tuk"><img alt="Discord" src="https://img.shields.io/badge/Discord-Join_Community-5865F2?style=flat-square&logo=discord&logoColor=white" /></a>
   <a href="https://github.com/ID-Robots/clawbox/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/ID-Robots/clawbox?style=flat-square&color=success" /></a>
+  <a href="https://github.com/ID-Robots/clawbox/stargazers"><img alt="GitHub stars" src="https://img.shields.io/github/stars/ID-Robots/clawbox?style=flat-square" /></a>
   <a href="LICENSE"><img alt="License" src="https://img.shields.io/badge/license-Source_Available-blue?style=flat-square" /></a>
 </p>
 
@@ -31,6 +32,10 @@
   <img alt="Next.js" src="https://img.shields.io/badge/Next.js_16-black?style=flat-square&logo=next.js" />
   <img alt="TypeScript" src="https://img.shields.io/badge/TypeScript-3178c6?style=flat-square&logo=typescript&logoColor=white" />
   <img alt="Bun" src="https://img.shields.io/badge/Bun-fbf0df?style=flat-square&logo=bun&logoColor=black" />
+</p>
+
+<p align="center">
+  If ClawBox is useful to you, a star on GitHub helps other people find it.
 </p>
 
 <p align="center">
@@ -553,7 +558,8 @@ the Next.js proxy's redirect-origin reflection).
 
 Pull requests are welcome:
 
-- **Target the `beta` branch** — it's the integration branch; `main` carries tagged releases.
+- **Target the `beta` branch, never `main`.** Branch off `beta` and open your PR against `beta`: it's the integration branch and is tested on real devices; `main` only carries tagged releases and receives `beta` when a release is cut. GitHub preselects `main` (the default branch), so switch the base to `beta` when you open the PR.
+- New here? [CONTRIBUTING.md](CONTRIBUTING.md) walks through fork, setup, local checks and review.
 - Every PR runs CI (unit tests + e2e + a full-install e2e) and an automated CodeRabbit review.
 - Keep PRs focused — one issue or feature per PR.
 - 🌍 The UI ships in 10 languages — a new string goes into every locale. The catalogues are split by area: `src/lib/translations.ts`, `src/lib/desktop-translations*.ts`, `src/lib/clawkeep-translations.ts` and `src/lib/edition-translations/`. A parity test fails if a locale is missing a key.
@@ -588,6 +594,14 @@ Only from **[clawbox.com](https://clawbox.com)**. ID Robots ships to 108 countri
 
 **Can I run OpenClaw OS on my own Jetson?**
 Yes — this repository is source-available and installs on an NVIDIA Jetson Orin Nano Super 8GB (or an Orin Nano 8GB developer kit on JetPack 6.2). See [Quick Start](#-quick-start). Buying a ClawBox gets you the assembled, tested device with case, NVMe storage, warranty and support.
+
+---
+
+## ⭐ Star history
+
+<a href="https://star-history.com/#ID-Robots/clawbox&Date">
+  <img src="https://api.star-history.com/svg?repos=ID-Robots/clawbox&type=Date" alt="Star history chart for ID-Robots/clawbox" width="600" />
+</a>
 
 ---
 

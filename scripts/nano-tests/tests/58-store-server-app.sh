@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # timeout: 900
 # covers: src/lib/project-folder.ts src/lib/store-install.ts src/lib/store-install-receipt.ts src/lib/store-search.ts
-# covers: src/lib/app-proxy.ts src/lib/app-server-start.ts src/lib/app-start-failure.ts src/lib/webapp-icon.ts scripts/app-port.js
+# covers: src/lib/app-proxy.ts src/lib/app-server-start.ts src/lib/app-start-failure.ts src/lib/webapp-icon.ts scripts/app-port.js scripts/app-proxy-token.js
 # covers: src/app/setup-api/apps/* src/app/setup-api/webapps/* src/app/apps/*
 # covers: src/lib/app-window.ts src/components/WebappFrame.tsx
 #
@@ -14,7 +14,9 @@
 #      ~/Projects/<id>, carrying the Store's receipt.
 #   4. Its desktop address sends the frame on to /apps/<id>/ with a redirect,
 #      and that document opens with the owner's session — not the box's login
-#      page — once the app answers; without a session it still asks to log in.
+#      page — once the app answers, sent on to its address under the app token
+#      (scripts/app-proxy-token.js); without a session it still asks to log in,
+#      and a fetch of the app with neither the token nor a session is a 401.
 #   5. Uninstall removes it, and a reinstall answers ok again, into the same
 #      folder, with the same redirect (its build is not waited for a second
 #      time: one build of a Next app is most of the deadline on a Nano).
@@ -107,6 +109,22 @@ doc() {
     "$DASHBOARD$1" 2>/dev/null
 }
 
+# opened PATH — a desktop window loading PATH, redirects followed (the window
+# is sent on to its address under the app token, scripts/app-proxy-token.js):
+# "<status> <final path>", the token itself left out.
+opened() {
+  printf "%s\n" "header = \"Cookie: clawbox_session=$COOKIE\"" | curl -sS -L -o /dev/null -w "%{http_code} %{url_effective}" --max-time 30 -K - \
+    -H "Sec-Fetch-Dest: iframe" -H "Sec-Fetch-Mode: navigate" -H "Sec-Fetch-Site: same-origin" -H "Accept: text/html" \
+    "$DASHBOARD$1" 2>/dev/null | sed -E "s#https?://[^/]+##; s#/~s/[^/?]+#/~s/…#"
+}
+
+# tokened PATH — PATH under the token the window of the owner gets for it (not printed).
+tokened() {
+  local to
+  to=$(doc "$1" | cut -d" " -f2- | sed -E "s#https?://[^/]+##")
+  case "$to" in "/apps/$APP/~s/"*) printf "%s" "$to" ;; *) printf "%s" "$1" ;; esac
+}
+
 # top PATH — a visitor typing the address: a top-level navigation, no cookie.
 top() {
   curl -sS -o /dev/null -w "%{http_code} %{redirect_url}" --max-time 30 \
@@ -165,7 +183,7 @@ wait_open() {
   local end=$(( T0 + $1 )) first second
   while :; do
     first=$(doc "/setup-api/webapps?app=$APP")
-    second=$(doc "/apps/$APP/")
+    second=$(opened "/apps/$APP/")
     case "$second" in 200*) break ;; esac
     [ "$(date +%s)" -ge "$end" ] && break
     sleep 10
@@ -188,7 +206,7 @@ trap cleanup EXIT
 window_says() {
   local out code
   out=$(mktemp)
-  code=$(printf "%s\n" "header = \"Cookie: clawbox_session=$COOKIE\"" | curl -sS -o "$out" -w "%{http_code}" --max-time 30 -K - \
+  code=$(printf "%s\n" "header = \"Cookie: clawbox_session=$COOKIE\"" | curl -sS -L -o "$out" -w "%{http_code}" --max-time 30 -K - \
     -H "Sec-Fetch-Dest: iframe" -H "Sec-Fetch-Mode: navigate" -H "Sec-Fetch-Site: same-origin" -H "Accept: text/html" \
     "$DASHBOARD/apps/$APP/" 2>/dev/null)
   if grep -q "data-clawbox-app-start-failed=\"$APP\"" "$out"; then printf "%s page" "${code:-000}"
@@ -357,7 +375,7 @@ for round in install reinstall; do
         *) say "not ok - $round: the app window did not open: $OPEN" ;;
       esac
     else
-      OPEN="$(doc "/setup-api/webapps?app=$APP") | $(doc "/apps/$APP/")"
+      OPEN="$(doc "/setup-api/webapps?app=$APP") | $(opened "/apps/$APP/")"
       case "$OPEN" in
         "302 "*"/apps/$APP/ | "*"/login"*) say "not ok - $round: the app window lands on the login page: $OPEN" ;;
         "302 "*"/apps/$APP/ | "*) say "ok - $round: the desktop address redirects to /apps/$APP/ again ($OPEN)" ;;
@@ -375,22 +393,28 @@ for round in install reinstall; do
       *) say "not ok - a page the app frame opens itself answered: $(printf "%s" "$REOPEN" | head -c 160)" ;;
     esac
     if [ "$RUNNING" = yes ]; then
-      case "$(doc "/apps/$APP/?nano=1")" in
-        200*) say "ok - the window reopening that page with the owner session opens it" ;;
-        *) say "not ok - the window reopening that page answered $(doc "/apps/$APP/?nano=1")" ;;
+      case "$(opened "/apps/$APP/?nano=1")" in
+        "200 /apps/$APP/~s/"*) say "ok - the window reopening that page with the owner session opens it, under its token" ;;
+        *) say "not ok - the window reopening that page answered $(opened "/apps/$APP/?nano=1")" ;;
       esac
-      PRE=$(opaque -X OPTIONS -H "Access-Control-Request-Method: GET" -H "Access-Control-Request-Headers: next-router-state-tree,next-url,rsc" "/apps/$APP/")
+      WINDOW=$(tokened "/apps/$APP/")
+      PRE=$(opaque -X OPTIONS -H "Access-Control-Request-Method: GET" -H "Access-Control-Request-Headers: next-router-state-tree,next-url,rsc" "$WINDOW")
       case "$PRE" in
         "204 null"*) say "ok - the App Router preflight from the app frame is answered for its opaque origin" ;;
         *) say "not ok - the App Router preflight from the app frame answered: $PRE" ;;
       esac
-      RSC=$(opaque -H "RSC: 1" "/apps/$APP/?_rsc=")
+      RSC=$(opaque -H "RSC: 1" "$WINDOW?_rsc=")
       case "$RSC" in
         "200 null text/x-component"*) say "ok - an App Router fetch from the app frame is readable by it" ;;
         *) say "not ok - an App Router fetch from the app frame answered: $RSC" ;;
       esac
+      BARE=$(opaque -H "RSC: 1" "/apps/$APP/?_rsc=")
+      case "$BARE" in
+        401*) say "ok - the same fetch without the window token or a session is refused (401)" ;;
+        *) say "not ok - the same fetch without the window token or a session answered: $BARE" ;;
+      esac
     else
-      RSC=$(opaque -H "RSC: 1" "/apps/$APP/?_rsc=")
+      RSC=$(opaque -H "RSC: 1" "$(tokened "/apps/$APP/")?_rsc=")
       case "$RSC" in
         "503 "*"text/plain"*) say "ok - an App Router fetch of the app that did not start is told so (503), not 404" ;;
         *) say "not ok - an App Router fetch of the app that did not start answered: $RSC" ;;

@@ -26,6 +26,8 @@ const setRealBrowser = vi.hoisted(() => vi.fn());
 const setTeamDynamic = vi.hoisted(() => vi.fn());
 const clearHarnessFault = vi.hoisted(() => vi.fn());
 const setAutoMerge = vi.hoisted(() => vi.fn());
+const setTeamsAtOnce = vi.hoisted(() => vi.fn());
+const setTeamsPerProject = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/coding-agent", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/coding-agent")>()),
   setCodingAgentEnabled: setEnabled,
@@ -38,6 +40,8 @@ vi.mock("@/lib/coding-agent", async (importOriginal) => ({
   setTeamDynamic,
   clearHarnessFault,
   setAutoMerge,
+  setTeamsAtOnce,
+  setTeamsPerProject,
 }));
 
 // The reload is mocked at its own seam rather than at the refresh helper's, so
@@ -104,6 +108,8 @@ beforeEach(async () => {
   setGenerateMedia.mockResolvedValue(false);
   setRealBrowser.mockResolvedValue(false);
   setTeamDynamic.mockImplementation(async (on: boolean) => on);
+  setTeamsAtOnce.mockImplementation(async (n: number) => n);
+  setTeamsPerProject.mockImplementation(async (mode: string) => mode);
   clearHarnessFault.mockResolvedValue(undefined);
   const route = await import("@/app/setup-api/coding-agent/enable/route");
   POST = route.POST;
@@ -307,6 +313,70 @@ describe("the body", () => {
     const res = await POST(request({ cookie: ownerCookie(), body: { effort: "high", maxParallelRuns: 9 } }));
     expect(res.status).toBe(400);
     expect(setEffort).not.toHaveBeenCalled();
+  });
+
+  it("refuses a teams-at-once value that is not a whole number from 1 to 4, before any setter in the same body runs", async () => {
+    for (const body of [{ teamsAtOnce: 1.5 }, { teamsAtOnce: 0 }, { teamsAtOnce: 5 }, { teamsAtOnce: "2" }, { effort: "low", teamsAtOnce: 5 }]) {
+      const res = await POST(request({ cookie: ownerCookie(), body }));
+      expect(res.status, JSON.stringify(body)).toBe(400);
+      const answer = await res.json();
+      expect(answer.kind, JSON.stringify(body)).toBe("invalid");
+      expect(answer.error as string).toContain("teams at once must be a whole number between 1 and 4");
+    }
+    expect(setTeamsAtOnce).not.toHaveBeenCalled();
+    expect(setEffort).not.toHaveBeenCalled();
+    expect(configSet).not.toHaveBeenCalled();
+    expect(configSetMany).not.toHaveBeenCalled();
+  });
+
+  it("refuses an unknown teams-per-project mode, before any setter in the same body runs", async () => {
+    for (const body of [{ teamsPerProject: "many" }, { effort: "low", teamsPerProject: "many" }]) {
+      const res = await POST(request({ cookie: ownerCookie(), body }));
+      expect(res.status, JSON.stringify(body)).toBe(400);
+      const answer = await res.json();
+      expect(answer.kind, JSON.stringify(body)).toBe("invalid");
+      expect(answer.error as string).toContain("Teams per project must be one of: single, multi");
+    }
+    expect(setTeamsPerProject).not.toHaveBeenCalled();
+    expect(setEffort).not.toHaveBeenCalled();
+    expect(configSet).not.toHaveBeenCalled();
+    expect(configSetMany).not.toHaveBeenCalled();
+  });
+
+  it("knows the team settings by presence: null is that field's own refusal, and a body without one leaves its setter alone", async () => {
+    // `null` is a value sent, not a field left out: answered in the field's
+    // own words rather than the catch-all, and never passed over as absent.
+    const atOnce = await POST(request({ cookie: ownerCookie(), body: { teamsAtOnce: null } }));
+    expect(atOnce.status).toBe(400);
+    const atOnceAnswer = await atOnce.json();
+    expect(atOnceAnswer.kind).toBe("invalid");
+    expect(atOnceAnswer.error as string).toContain("teams at once");
+    expect(atOnceAnswer.error as string).not.toContain("Invalid body");
+    const perProject = await POST(request({ cookie: ownerCookie(), body: { teamsPerProject: null } }));
+    expect(perProject.status).toBe(400);
+    const perProjectAnswer = await perProject.json();
+    expect(perProjectAnswer.kind).toBe("invalid");
+    expect(perProjectAnswer.error as string).toContain("Teams per project");
+    expect(perProjectAnswer.error as string).not.toContain("Invalid body");
+    expect(setTeamsAtOnce).not.toHaveBeenCalled();
+    expect(setTeamsPerProject).not.toHaveBeenCalled();
+
+    const other = await POST(request({ cookie: ownerCookie(), body: { effort: "low" } }));
+    expect(other.status).toBe(200);
+    expect(setEffort).toHaveBeenCalledWith("low");
+    expect(setTeamsAtOnce).not.toHaveBeenCalled();
+    expect(setTeamsPerProject).not.toHaveBeenCalled();
+  });
+
+  it("takes a valid teams-at-once and teams-per-project through their setters", async () => {
+    const atOnce = await POST(request({ cookie: ownerCookie(), body: { teamsAtOnce: 2 } }));
+    expect(atOnce.status).toBe(200);
+    expect(setTeamsAtOnce).toHaveBeenCalledWith(2);
+    expect(setTeamsPerProject).not.toHaveBeenCalled();
+    const perProject = await POST(request({ cookie: ownerCookie(), body: { teamsPerProject: "multi" } }));
+    expect(perProject.status).toBe(200);
+    expect(setTeamsPerProject).toHaveBeenCalledWith("multi");
+    expect(setTeamsAtOnce).toHaveBeenCalledTimes(1);
   });
 
   it("refuses the agent the merge switch — a consent it must not give itself", async () => {

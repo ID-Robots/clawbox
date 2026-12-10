@@ -23,6 +23,7 @@ import {
 import { sessionExpiredHeaders } from "@/lib/session-expiry";
 import { ORG_MODE_KEY, orgModeFrom } from "@/lib/org-mode";
 import { APP_PROXY_NEXT_URL_HEADER, APP_REOPEN_PAGE_CSP, appReopenPage } from "@/lib/app-window";
+import { splitAppTokenPath, verifyAppToken } from "../scripts/app-proxy-token.js";
 
 // ─── Setup completion ────────────────────────────────────────────────────────
 //
@@ -274,6 +275,11 @@ const PRE_AUTH_API_PATHS = new Set([
   // it through pre-auth keeps the timer working on a freshly-booted
   // device before the user has logged in (or after they've logged out).
   "/setup-api/portal/heartbeat-tick",
+  // The daily kick of ClawKeep's security scan from clawbox-security-scan.timer
+  // (curl on loopback, like the heartbeat). The handler starts a scan only for
+  // a request carrying the per-install internal token and answers 401 to
+  // anything else, so pre-auth here is not anonymous.
+  "/setup-api/clawkeep/security-scan/tick",
 ]);
 
 // A trial VM's doors (TASK-3117, docs/agents/trial-vm.md), public only on a box
@@ -613,7 +619,9 @@ export async function proxy(request: NextRequest) {
     // — anything with a segment after the id is a request the app answers as
     // typed — so this cannot loop with the strip, which skips every
     // /apps/<id>/… path.
-    if (isAppProxyPath(raw) && !raw.endsWith("/") && !raw.slice(APP_PROXY_PREFIX.length).includes("/")) {
+    // The same base path under a window's app token (`/apps/<id>/~s/<token>`,
+    // step 2b) is moved the same way.
+    if (isAppProxyPath(raw) && !raw.endsWith("/") && (!raw.slice(APP_PROXY_PREFIX.length).includes("/") || splitAppTokenPath(raw)?.rest === "")) {
       const url = new URL(request.url);
       url.pathname = `${url.pathname}/`;
       return NextResponse.redirect(url, {
@@ -716,32 +724,52 @@ export async function proxy(request: NextRequest) {
   }
 
   // 2b. A project's own server under /apps/<id>/ (src/lib/app-proxy.ts).
-  // Every DOCUMENT there still needs the owner's session — the line below
-  // this block redirects it to /login like any page. But the document is
-  // served under a CSP sandbox that gives it an opaque origin, so the
-  // requests it then makes for its assets and its own API carry no cookie
-  // at all, and a cookie gate on those would break every proxied app. They
-  // pass, which exposes the app's routes to whoever has the address the way
-  // its port on 0.0.0.0 is exposed on the LAN today — and nothing of the
-  // box's: the proxy reaches the app's port and nothing else. A form the
-  // document posts is one of those requests too (isOpaqueFrameRequest); a
-  // page it navigates to is not, and is reopened by the desktop instead
-  // (appWindowReopen, step 5).
-  if (isAppProxyPath(request.nextUrl.pathname) && (!isDocumentRequest(request.headers) || isOpaqueFrameRequest(request.headers))) {
-    // An organisation box's member of staff has no apps (src/lib/org-mode.ts):
-    // a request that carries THEIR cookie is refused. The sandboxed document's
-    // own requests carry none, so the owner's apps are untouched.
-    const appCookie = request.cookies.get("clawbox_session")?.value;
-    if (appCookie && readConfigCached().orgMode) {
-      const who = await verifySessionCookie(appCookie, currentSessionGeneration());
-      if (who && !who.isOwner) {
+  // Every DOCUMENT there still needs the session — the session gate below
+  // judges it like any page. But the document is served under a CSP sandbox
+  // that gives it an opaque origin, so the requests it then makes for its
+  // assets, its own API and its forms (isOpaqueFrameRequest) carry no cookie
+  // at all. They carry the app token instead (scripts/app-proxy-token.js):
+  // the proxy answers the signed-in document with a redirect to
+  // `/apps/<id>/~s/<token>/…`, and everything the document asks for is under
+  // that path. A request with a valid token for THIS app passes; one without
+  // goes to the session gate when it brings a valid cookie, and is refused
+  // when it brings neither — whoever sent it and from wherever, the tunnel and
+  // loopback included; a fetch with a stale cookie gets that same 401, never
+  // the login page. A page the frame navigates to with a stale token is
+  // reopened by the desktop, which carries the cookie (appWindowReopen, step 5).
+  if (isAppProxyPath(request.nextUrl.pathname)) {
+    const tokenPath = splitAppTokenPath(request.nextUrl.pathname);
+    const subRequest = !isDocumentRequest(request.headers) || isOpaqueFrameRequest(request.headers);
+    if (subRequest || tokenPath) {
+      const ownerOnly = () => NextResponse.json(
+        { error: "Only the box owner can open this.", code: "owner_only" },
+        { status: 403, headers: { "cache-control": "no-store" } },
+      );
+      // An organisation box's member of staff has no apps (src/lib/org-mode.ts):
+      // a request that carries THEIR cookie is refused.
+      const appCookie = request.cookies.get("clawbox_session")?.value;
+      if (appCookie && readConfigCached().orgMode) {
+        const who = await verifySessionCookie(appCookie, currentSessionGeneration());
+        if (who && !who.isOwner) return ownerOnly();
+      }
+      if (tokenPath) {
+        const who = verifyAppToken(tokenPath.token, {
+          secret: process.env.SESSION_SECRET,
+          appId: tokenPath.id,
+          sessionGen: currentSessionGeneration(),
+          owner: ownerUsername(),
+          users: readConfigCached().users,
+        });
+        if (who && !who.isOwner && readConfigCached().orgMode) return ownerOnly();
+        if (who) return passToAppProxy(request);
+      }
+      if (subRequest && !(appCookie && (await verifySessionCookie(appCookie, currentSessionGeneration())))) {
         return NextResponse.json(
-          { error: "Only the box owner can open this.", code: "owner_only" },
-          { status: 403, headers: { "cache-control": "no-store" } },
+          { error: "Open this app from the ClawBox desktop.", code: "app_auth_required" },
+          { status: 401, headers: { "cache-control": "no-store" } },
         );
       }
     }
-    return passToAppProxy(request);
   }
 
   // 2a. The Control UI's own static files — /assets, /themes, /fonts,
@@ -764,7 +792,7 @@ export async function proxy(request: NextRequest) {
 
   // 3. If no session secret configured, auth is not active (pre-setup)
   if (!process.env.SESSION_SECRET) {
-    return NextResponse.next();
+    return isAppProxyPath(request.nextUrl.pathname) ? passToAppProxy(request) : NextResponse.next();
   }
 
   // 3a. First-boot bootstrap — production-server.js always provisions
@@ -878,7 +906,8 @@ export async function proxy(request: NextRequest) {
         );
       }
     }
-    const res = NextResponse.next();
+    // An app request on the cookie keeps its Next-Url, as on the token (step 2b).
+    const res = isAppProxyPath(request.nextUrl.pathname) ? passToAppProxy(request) : NextResponse.next();
     if (updateInProgress && isSetupApiPath(pathname)) {
       res.headers.set(UPDATE_LOCK_HEADER, "1");
     }

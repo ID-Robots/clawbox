@@ -187,9 +187,9 @@ describe("the release-facing documents follow the release", () => {
     // config/openclaw-target.txt is what install.sh installs; the notes and the
     // docs page must not announce a NEWER core than the pin (a box would be
     // promised a version it never gets). The pin may run ahead of the newest
-    // TAGGED notes on beta — 2026.12.2 came after v4.4.1 was tagged, so 4.4.1's
-    // notes and What's New section stay as they shipped (2026.11.12), and
-    // 4.4.2's announce 2026.12.2.
+    // TAGGED notes on beta — 2026.12.6 came after v4.4.2 was tagged, so 4.4.2's
+    // notes and What's New section stay as they shipped (2026.12.2), as 4.4.1's
+    // stay on 2026.11.12.
     const pin = read("config/openclaw-target.txt").trim();
     const asNumbers = (v: string) => v.split(".").map(Number);
     const notAhead = (announced: string) => {

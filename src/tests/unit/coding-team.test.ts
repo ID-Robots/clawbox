@@ -41,12 +41,21 @@ const runner = vi.hoisted(() => ({
   suiteSandbox: vi.fn(),
   teamRoleModelMap: vi.fn(),
   getMaxParallelRuns: vi.fn(),
+  getTeamsAtOnce: vi.fn(),
+  getTeamsPerProject: vi.fn(),
+  getDefaultDirectory: vi.fn(),
 }));
 /** How many runs a team may have going at once: the box's own number unless a case says otherwise (read on every use, reset before each case). */
 const teamSlots = vi.hoisted(() => ({ value: null as number | null }));
 vi.mock("@/lib/coding-agent", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/coding-agent")>();
   return { ...actual, ...runner, get MAX_TEAM_WORKERS() { return teamSlots.value ?? actual.MAX_TEAM_WORKERS; } };
+});
+// The owner's multi-folder projects: none, unless a case names one.
+const multiFolders = vi.hoisted(() => ({ list: {} as Record<string, Array<{ folder: string; base?: string }>>, onRead: null as (() => void) | null }));
+vi.mock("@/lib/project-folders", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/project-folders")>();
+  return { ...actual, listProjectFolders: vi.fn(async () => { multiFolders.onRead?.(); return { ...multiFolders.list }; }) };
 });
 // A roomy box: the spawn slot reads it once a worker is starting, and the
 // host's own meminfo is neither the fixture nor the same on every runner.
@@ -217,6 +226,9 @@ beforeEach(async () => {
   runner.teamRoleModelMap.mockImplementation(async () => roleMap());
   // The owner's limit on runs at once: roomy, so a team's own shape is what bounds it, unless a case says otherwise.
   runner.getMaxParallelRuns.mockResolvedValue(16);
+  // The owner's team settings as on every box that never touched them: one team at a time, one per project.
+  runner.getTeamsAtOnce.mockResolvedValue(1);
+  runner.getTeamsPerProject.mockResolvedValue("single");
   // The project's own suite runs through `env` instead of `setpriv`, which a
   // test runner cannot use; only a case with a suite on disk ever asks.
   runner.suiteSandbox.mockResolvedValue({ bin: "/usr/bin/env", args: ["PYTHONDONTWRITEBYTECODE=1"], env: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: root } });
@@ -260,6 +272,9 @@ beforeEach(async () => {
   // The real spawn slot, watched: what a lead asks it is under test below.
   const actualAgent = await vi.importActual<typeof import("@/lib/coding-agent")>("@/lib/coding-agent");
   runner.teamSpawnSlot.mockImplementation(actualAgent.teamSpawnSlot);
+  runner.getDefaultDirectory.mockImplementation(actualAgent.getDefaultDirectory);
+  multiFolders.list = {};
+  multiFolders.onRead = null;
   team = await import("@/lib/coding-team");
 });
 
@@ -3435,6 +3450,13 @@ describe("the worker's brief: when to use team_message", () => {
   it("puts scratch files in the evidence folder only — never in /tmp, never beside the project", () => {
     expect(team.WORKER_BRIEF).toContain("Scratch files go in your evidence folder only — never in /tmp, never beside the project. A write anywhere else is refused, and a refused write counts against your task.");
   });
+
+  // TASK-3113: Claude Code refuses every read after a `cd` into a [locale]
+  // folder while deny rules exist; naming the path in the command passes.
+  it("tells the worker never to cd into a folder with [ ] in its name, and what to do instead", () => {
+    expect(team.WORKER_BRIEF).toContain("Never `cd` into a folder whose name has [ ] in it (a Next.js `[locale]`)");
+    expect(team.WORKER_BRIEF).toContain("Name the path in the command instead");
+  });
 });
 
 describe("a second team: queued, not refused", () => {
@@ -3513,6 +3535,527 @@ describe("a second team: queued, not refused", () => {
   });
 });
 
+
+describe("teams at once and teams per project", () => {
+  const ONE_TASK = JSON.stringify([{ task_description: "Scaffold index.html", files_hint: ["index.html"] }]);
+  // One answer that serves a planner (its plan) and a single run (its file)
+  // alike: which team's run starts next is not fixed, and the fake runner
+  // hands outcomes out in start order.
+  const ANY = { summary: ONE_TASK, filesTouched: ["index.html"], writes: { "index.html": "<h1>1</h1>\n" } };
+  const proj = (name: string) => path.join(root, "Projects", name);
+
+  beforeEach(() => {
+    // A folder name is a folder of its own in the project folder.
+    runner.resolveWorkingDirectory.mockImplementation(async (input: { directory?: string | null }) => ({ directory: proj(String(input.directory)), projectId: null }));
+  });
+
+  /** Every planner's wait held until `release()`: the teams stay at work meanwhile. */
+  function holdPlanners(): { release: () => void; held: () => number } {
+    const waiting: Array<() => void> = [];
+    let open = false;
+    const plain = runner.waitForRun.getMockImplementation()!;
+    runner.waitForRun.mockImplementation((id: string, ms: number) => {
+      const role = (runs.get(id)?.team as { role?: string } | null)?.role;
+      if (open || role !== "planner") return plain(id, ms);
+      return new Promise((r) => waiting.push(() => r(plain(id, ms))));
+    });
+    return { release: () => { open = true; waiting.splice(0).forEach((go) => go()); }, held: () => waiting.length };
+  }
+
+  async function plannersHeld(gate: { held: () => number }, n: number): Promise<void> {
+    for (let i = 0; i < 500 && gate.held() < n; i++) await new Promise((r) => setTimeout(r, 10));
+    expect(gate.held()).toBe(n);
+  }
+
+  it("keeps today's one team at a time by default: a team for another project waits too", async () => {
+    const gate = holdPlanners();
+    outcomes = [ANY, ANY, ANY, ANY];
+    const first = await team.startTeam({ goal: "Build a", directory: "a", source: "owner" });
+    const second = await team.startTeam({ goal: "Build b", directory: "b", source: "owner" });
+    expect(second).toMatchObject({ status: "queued", queuePosition: 1 });
+    await plannersHeld(gate, 1);
+    gate.release();
+    expect((await finished(first.id)).status).toBe("done");
+    const done = await finished(second.id);
+    expect(done.status).toBe("done");
+    expect(done.log.map((e) => e.message)).toContain(`Team → queued: Waiting for team ${first.id} to finish`);
+  });
+
+  it("with two at once, works for two projects side by side", async () => {
+    runner.getTeamsAtOnce.mockResolvedValue(2);
+    const gate = holdPlanners();
+    outcomes = [ANY, ANY, ANY, ANY];
+    const first = await team.startTeam({ goal: "Build a", directory: "a", source: "owner" });
+    const second = await team.startTeam({ goal: "Build b", directory: "b", source: "owner" });
+    expect(second.status).toBe("planning");
+    // Both planners at work at once, each in its own project.
+    await plannersHeld(gate, 2);
+    expect(starts.filter((s) => (s.team as { role?: string } | null)?.role === "planner").map((s) => s.directory).sort()).toEqual([proj("a"), proj("b")]);
+    gate.release();
+    expect((await finished(first.id)).status).toBe("done");
+    expect((await finished(second.id)).status).toBe("done");
+  });
+
+  it("with one per project, a second team for the same project waits for the first while there is room, and starts when it settles", async () => {
+    runner.getTeamsAtOnce.mockResolvedValue(2);
+    const gate = holdPlanners();
+    outcomes = [ANY, ANY, ANY, ANY, ANY, ANY];
+    const first = await team.startTeam({ goal: "Build it", directory: "site", source: "owner" });
+    const second = await team.startTeam({ goal: "Build it again", directory: "site", source: "owner" });
+    expect(second).toMatchObject({ status: "queued", queuePosition: 1 });
+    // A team for another project is not held up by the one waiting for its project.
+    const other = await team.startTeam({ goal: "Build b", directory: "b", source: "owner" });
+    expect(other.status).toBe("planning");
+    await plannersHeld(gate, 2);
+    gate.release();
+    expect((await finished(first.id)).status).toBe("done");
+    expect((await finished(other.id)).status).toBe("done");
+    const done = await finished(second.id);
+    expect(done.status).toBe("done");
+    expect(done.directory).toBe(proj("site"));
+    expect(done.log.map((e) => e.message)).toEqual(expect.arrayContaining([
+      `Team → queued: Waiting for team ${first.id} to finish`,
+      "Team → planning: Its turn in the queue came",
+    ]));
+  });
+
+  it("with several per project, both work in one project at once, the second in a copy of its own on its own branch", async () => {
+    runner.getTeamsAtOnce.mockResolvedValue(2);
+    runner.getTeamsPerProject.mockResolvedValue("multi");
+    // The project is a git repository's own checkout: a copy can be made of it.
+    fs.mkdirSync(path.join(proj("site"), ".git"), { recursive: true });
+    const gate = holdPlanners();
+    outcomes = [{ summary: PLAN }, { summary: PLAN }];
+    const first = await team.startTeam({ goal: "Build it", directory: "site", source: "owner" });
+    const second = await team.startTeam({ goal: "Build it again", directory: "site", source: "owner" });
+    expect(second.status).toBe("planning");
+    expect(second.copyOf).toBe(proj("site"));
+    await plannersHeld(gate, 2);
+    const copy = path.join(proj("site"), ".clawbox", "worktrees", second.id);
+    // Its planner already read its copy, never the folder the first team works in.
+    expect(starts.filter((s) => (s.team as { id?: string; role?: string } | null)?.role === "planner").map((s) => s.directory).sort()).toEqual([proj("site"), copy].sort());
+    expect(plumbing.ensureTeamBranch).toHaveBeenCalledWith(proj("site"), second.id, expect.any(Function), copy);
+    gate.release();
+    const a = await finished(first.id);
+    const b = await finished(second.id);
+    expect([a.status, b.status]).toEqual(["done", "done"]);
+    expect(a.directory).toBe(proj("site"));
+    expect(b).toMatchObject({ directory: copy, copyOf: proj("site"), branch: `clawbox/${second.id}` });
+    // The first made its branch in the project folder itself; the second was on its own from the copy.
+    expect(plumbing.ensureTeamBranch.mock.calls.filter((c) => c[1] === first.id)).toEqual([[proj("site"), first.id, expect.any(Function)]]);
+    expect(plumbing.ensureTeamBranch.mock.calls.filter((c) => c[1] === second.id)).toHaveLength(1);
+    // Never the same folder or branch: each team's workers and merges stay in its own checkout.
+    for (const [t, dir] of [[a, proj("site")], [b, copy]] as const) {
+      const workers = starts.filter((s) => (s.team as { id?: string; role?: string } | null)?.id === t.id && (s.team as { role?: string }).role === "worker");
+      expect(workers.length).toBe(2);
+      for (const w of workers) expect(String(w.directory).startsWith(`${dir}/.clawbox/worktrees/t`)).toBe(true);
+      const merges = plumbing.mergeWorkerBranch.mock.calls.filter((c) => String(c[1]).startsWith(`clawbox/${t.id}-`));
+      expect(merges.length).toBe(2);
+      for (const m of merges) expect(m[0]).toBe(dir);
+    }
+  });
+
+  it("with several per project, the second team's copy gets the project's node_modules as hard links: an install there leaves the project's untouched", async () => {
+    // Its copy had a LINK to the project's node_modules, so a package install
+    // in the copy rewrote the project's own tree; a run's copy never did.
+    runner.getTeamsAtOnce.mockResolvedValue(2);
+    runner.getTeamsPerProject.mockResolvedValue("multi");
+    fs.mkdirSync(path.join(proj("site"), ".git"), { recursive: true });
+    const theirs = path.join(proj("site"), "node_modules", "left-pad", "index.js");
+    fs.mkdirSync(path.dirname(theirs), { recursive: true });
+    fs.writeFileSync(theirs, "module.exports = 1;\n");
+    const before = fs.readFileSync(theirs);
+    // The copy is a folder once its branch is made, as a real worktree is.
+    plumbing.ensureTeamBranch.mockImplementation(async (_dir: string, teamId: string, _recorded: unknown, copy?: string) => {
+      if (copy) fs.mkdirSync(copy, { recursive: true });
+      return { ok: true, branch: `clawbox/${teamId}`, base: "master" };
+    });
+    const gate = holdPlanners();
+    outcomes = [{ summary: PLAN }, { summary: PLAN }];
+    const first = await team.startTeam({ goal: "Build it", directory: "site", source: "owner" });
+    const second = await team.startTeam({ goal: "Build it again", directory: "site", source: "owner" });
+    expect(second.copyOf).toBe(proj("site"));
+    await plannersHeld(gate, 2);
+    const tree = path.join(proj("site"), ".clawbox", "worktrees", second.id, "node_modules");
+    // A real folder inside the copy, not a link out of it...
+    expect(fs.lstatSync(tree).isSymbolicLink()).toBe(false);
+    expect(fs.lstatSync(tree).isDirectory()).toBe(true);
+    // ...whose files are the project's own bytes on disk (one inode, two names)...
+    const mine = path.join(tree, "left-pad", "index.js");
+    expect(fs.statSync(mine).ino).toBe(fs.statSync(theirs).ino);
+    // ...so an install there, which replaces a file (unlink, then write), leaves the project's as it was.
+    fs.unlinkSync(mine);
+    fs.writeFileSync(mine, "module.exports = 2;\n");
+    expect(fs.readFileSync(theirs).equals(before)).toBe(true);
+    gate.release();
+    expect((await finished(first.id)).status).toBe("done");
+    expect((await finished(second.id)).status).toBe("done");
+  });
+
+  it("with several per project, a team in a copy whose plan is one run runs it from the copy, on its own branch, and is done", async () => {
+    // A lab board: team D works in the project folder (on its branch); team F
+    // starts beside it in a copy, its plan is one task. Its run started from
+    // the project folder, its merge home met D's branch there, and F failed.
+    runner.getTeamsAtOnce.mockResolvedValue(2);
+    runner.getTeamsPerProject.mockResolvedValue("multi");
+    fs.mkdirSync(path.join(proj("site"), ".git"), { recursive: true });
+    const inCopy = (dir: unknown) => /\/\.clawbox\/worktrees\/team-[a-z0-9]{8}$/.test(String(dir));
+    let first = "";
+    runner.startRun.mockImplementation(async (input: Record<string, unknown>) => {
+      const run = fakeRun(input);
+      const t = input.team as { role?: string } | null;
+      const at = Number(run.outcomeAt);
+      if (t?.role === "planner") outcomes[at] = { summary: inCopy(input.directory) ? JSON.stringify([{ task_description: "Create zeta.txt", files_hint: ["zeta.txt"] }]) : PLAN };
+      else if (!t) {
+        // The run's merge home as the real settle makes it: into the checkout
+        // it started from, onto the branch it forked from.
+        const dir = String(input.directory);
+        const base = typeof input.baseBranch === "string" ? input.baseBranch : null;
+        const worktree = { path: `${dir}/.clawbox/worktrees/${run.id}`, branch: `clawbox/${run.id}`, base: base ?? "master", project: dir, removed: true, branchRemoved: false };
+        outcomes[at] = inCopy(dir) && base === `clawbox/${path.basename(dir)}`
+          ? { summary: "Created zeta.txt.", writes: { "zeta.txt": "zeta\n" }, worktree: { ...worktree, result: { kind: "merged", reason: null, detail: null, base, commit: "abc1234" } } }
+          : { summary: "Created zeta.txt.", worktree: { ...worktree, result: { kind: "unmerged", reason: "not_on_base", detail: `the project is on clawbox/${first}, the branch of a coding team that is still working`, base: null, commit: null } } };
+      }
+      return run;
+    });
+    const gate = holdPlanners();
+    const d = await team.startTeam({ goal: "Build it", directory: "site", source: "owner" });
+    first = d.id;
+    const f = await team.startTeam({ goal: "Create zeta.txt", directory: "site", source: "agent" });
+    expect(f.copyOf).toBe(proj("site"));
+    await plannersHeld(gate, 2);
+    gate.release();
+    const copy = path.join(proj("site"), ".clawbox", "worktrees", f.id);
+    const done = await finished(f.id);
+    expect(done).toMatchObject({ status: "done", error: null, singleRun: true, directory: copy, copyOf: proj("site"), branch: `clawbox/${f.id}` });
+    expect(done.unlanded ?? null).toBeNull();
+    expect(done.tasks[0]).toMatchObject({ status: "complete", review: { verdict: "accepted" } });
+    // Its one run: from the copy, forked from the team's branch the copy is on
+    // — a local branch, so its pull request is for the project's base the team
+    // recorded, never for the team's branch.
+    const single = starts.filter((s) => !s.team);
+    expect(single).toEqual([expect.objectContaining({ directory: copy, baseBranch: `clawbox/${f.id}`, prBase: "master" })]);
+    expect(fs.readFileSync(path.join(copy, "zeta.txt"), "utf8")).toBe("zeta\n");
+    expect(fs.existsSync(path.join(proj("site"), "zeta.txt"))).toBe(false);
+    // The copy and its branch stay: nothing of F's is removed.
+    expect(plumbing.removeWorktree.mock.calls.filter((c) => c[0] === proj("site") && c[1] === copy)).toEqual([]);
+    // The chat is told where the work is.
+    await vi.waitFor(() => expect(gateway.gatewayWsChatSendMain).toHaveBeenCalledTimes(1));
+    expect(String((gateway.gatewayWsChatSendMain.mock.calls[0] as unknown[])[0])).toContain(`The work is on branch clawbox/${f.id}, in the team's own copy of the project, not in the project folder.`);
+    // D is untouched: done in the project folder, its merges there.
+    const a = await finished(d.id);
+    expect(a).toMatchObject({ status: "done", directory: proj("site"), branch: `clawbox/${d.id}` });
+    for (const m of plumbing.mergeWorkerBranch.mock.calls) expect(m[0]).toBe(proj("site"));
+  });
+
+  it("with several per project, a copy team's one run that opens a pull request: the board and the chat name the run's branch, for its pull request", async () => {
+    // Its settle parks the run's branch for the pull request instead of
+    // merging it into the team's branch, so the team's branch does not hold it.
+    runner.getTeamsAtOnce.mockResolvedValue(2);
+    runner.getTeamsPerProject.mockResolvedValue("multi");
+    fs.mkdirSync(path.join(proj("site"), ".git"), { recursive: true });
+    const inCopy = (dir: unknown) => /\/\.clawbox\/worktrees\/team-[a-z0-9]{8}$/.test(String(dir));
+    let single = "";
+    runner.startRun.mockImplementation(async (input: Record<string, unknown>) => {
+      const run = fakeRun(input);
+      const t = input.team as { role?: string } | null;
+      const at = Number(run.outcomeAt);
+      if (t?.role === "planner") outcomes[at] = { summary: inCopy(input.directory) ? JSON.stringify([{ task_description: "Create zeta.txt", files_hint: ["zeta.txt"] }]) : PLAN };
+      else if (!t) {
+        single = String(run.id);
+        const dir = String(input.directory);
+        Object.assign(run, { pr: { phase: "waiting", number: 7, url: "https://github.com/o/r/pull/7", branch: `clawbox/${run.id}`, base: "master" } });
+        outcomes[at] = { summary: "Created zeta.txt.", writes: { "zeta.txt": "zeta\n" }, worktree: { path: `${dir}/.clawbox/worktrees/${run.id}`, branch: `clawbox/${run.id}`, base: String(input.baseBranch), project: dir, removed: true, branchRemoved: false } };
+      }
+      return run;
+    });
+    const gate = holdPlanners();
+    const d = await team.startTeam({ goal: "Build it", directory: "site", source: "owner" });
+    const f = await team.startTeam({ goal: "Create zeta.txt", directory: "site", source: "agent" });
+    expect(f.copyOf).toBe(proj("site"));
+    await plannersHeld(gate, 2);
+    gate.release();
+    const done = await finished(f.id);
+    expect(done).toMatchObject({ status: "done", singleRun: true, copyOf: proj("site"), branch: `clawbox/${single}` });
+    await vi.waitFor(() => expect(gateway.gatewayWsChatSendMain).toHaveBeenCalledTimes(1));
+    const line = String((gateway.gatewayWsChatSendMain.mock.calls[0] as unknown[])[0]);
+    expect(line).toContain(`The work is on branch clawbox/${single}, for its pull request, not in the project folder.`);
+    expect(line).not.toContain("in the team's own copy");
+    expect((await finished(d.id)).status).toBe("done");
+  });
+
+  it("with several per project, a multi-folder project's home gets no copy: a second team there waits for the first, then works in the folder", async () => {
+    runner.getTeamsAtOnce.mockResolvedValue(2);
+    runner.getTeamsPerProject.mockResolvedValue("multi");
+    // The home is one of the project's repositories, so a copy could be made of
+    // it — and a run started from that copy would get that one repository alone.
+    fs.mkdirSync(path.join(proj("home"), ".git"), { recursive: true });
+    runner.getDefaultDirectory.mockResolvedValue(path.join(root, "Projects"));
+    multiFolders.list = { home: [{ folder: "home" }, { folder: "api" }] };
+    const gate = holdPlanners();
+    outcomes = [ANY, ANY, ANY, ANY];
+    const first = await team.startTeam({ goal: "Build it", directory: "home", source: "owner" });
+    const second = await team.startTeam({ goal: "Build it again", directory: "home", source: "owner" });
+    expect(second).toMatchObject({ status: "queued", queuePosition: 1 });
+    expect(second.copyOf).toBeUndefined();
+    await plannersHeld(gate, 1);
+    gate.release();
+    expect((await finished(first.id)).status).toBe("done");
+    const done = await finished(second.id);
+    expect(done).toMatchObject({ status: "done", directory: proj("home") });
+    expect(done.copyOf).toBeUndefined();
+    expect(done.log.map((e) => e.message)).toContain(`Team → queued: Waiting for team ${first.id} to finish`);
+    expect(plumbing.ensureTeamBranch.mock.calls.filter((c) => c[3] !== undefined)).toEqual([]);
+  });
+
+  it("with several per project, a team stopped while its copy is made leaves neither the copy nor its branch behind", async () => {
+    runner.getTeamsAtOnce.mockResolvedValue(2);
+    runner.getTeamsPerProject.mockResolvedValue("multi");
+    fs.mkdirSync(path.join(proj("site"), ".git"), { recursive: true });
+    const gate = holdPlanners();
+    outcomes = [ANY, ANY];
+    // The copy is made only once the owner's stop is in.
+    let made: () => void = () => undefined;
+    const making = new Promise<void>((r) => { made = r; });
+    plumbing.ensureTeamBranch.mockImplementation(async (_dir: string, teamId: string, _recorded: unknown, copy?: string) => {
+      if (copy) await making;
+      return { ok: true, branch: `clawbox/${teamId}`, base: "master" };
+    });
+    const first = await team.startTeam({ goal: "Build it", directory: "site", source: "owner" });
+    const second = await team.startTeam({ goal: "Build it again", directory: "site", source: "owner" });
+    expect(second.copyOf).toBe(proj("site"));
+    const copy = path.join(proj("site"), ".clawbox", "worktrees", second.id);
+    expect(team.stopTeam(second.id).status).toBe("stopped");
+    made();
+    await vi.waitFor(() => expect(plumbing.removeWorktree).toHaveBeenCalledWith(proj("site"), copy, { dropBranch: `clawbox/${second.id}` }));
+    // No planner of its own started, and its board never named the copy.
+    expect(starts.filter((s) => (s.team as { id?: string } | null)?.id === second.id)).toEqual([]);
+    expect(team.getTeam(second.id)).toMatchObject({ status: "stopped", directory: proj("site") });
+    await plannersHeld(gate, 1);
+    gate.release();
+    expect((await finished(first.id)).status).toBe("done");
+  });
+
+  it("with several per project, a team stopped while its copy's node_modules is laid in removes that copy and never names it", async () => {
+    runner.getTeamsAtOnce.mockResolvedValue(2);
+    runner.getTeamsPerProject.mockResolvedValue("multi");
+    fs.mkdirSync(path.join(proj("site"), ".git"), { recursive: true });
+    fs.mkdirSync(path.join(proj("site"), "node_modules", "left-pad"), { recursive: true });
+    plumbing.ensureTeamBranch.mockImplementation(async (_dir: string, teamId: string, _recorded: unknown, copy?: string) => {
+      if (copy) fs.mkdirSync(copy, { recursive: true });
+      return { ok: true, branch: `clawbox/${teamId}`, base: "master" };
+    });
+    const gate = holdPlanners();
+    outcomes = [ANY, ANY];
+    const first = await team.startTeam({ goal: "Build it", directory: "site", source: "owner" });
+    // The owner's stop lands while the copy's node_modules is being read.
+    const sourceTree = path.join(proj("site"), "node_modules");
+    const readdir = fs.promises.readdir;
+    let stopId = "";
+    const spy = vi.spyOn(fs.promises, "readdir").mockImplementation(((dir: fs.PathLike, opts?: unknown) => {
+      if (stopId && String(dir) === sourceTree) { team.stopTeam(stopId); stopId = ""; }
+      return (readdir as (d: fs.PathLike, o?: unknown) => Promise<unknown>)(dir, opts);
+    }) as typeof fs.promises.readdir);
+    try {
+      const second = await team.startTeam({ goal: "Build it again", directory: "site", source: "owner" });
+      stopId = second.id;
+      expect(second.copyOf).toBe(proj("site"));
+      const copy = path.join(proj("site"), ".clawbox", "worktrees", second.id);
+      await vi.waitFor(() => expect(plumbing.removeWorktree).toHaveBeenCalledWith(proj("site"), copy, { dropBranch: `clawbox/${second.id}` }));
+      expect(starts.filter((s) => (s.team as { id?: string } | null)?.id === second.id)).toEqual([]);
+      expect(team.getTeam(second.id)).toMatchObject({ status: "stopped", directory: proj("site") });
+    } finally {
+      spy.mockRestore();
+    }
+    await plannersHeld(gate, 1);
+    gate.release();
+    expect((await finished(first.id)).status).toBe("done");
+  });
+
+  it("lowered while a queue pass waits, holds for that pass: the queued team stays queued", async () => {
+    const gate = holdPlanners();
+    outcomes = [ANY, ANY, ANY, ANY];
+    const first = await team.startTeam({ goal: "Build a", directory: "a", source: "owner" });
+    const second = await team.startTeam({ goal: "Build b", directory: "b", source: "owner" });
+    expect(second).toMatchObject({ status: "queued", queuePosition: 1 });
+    await plannersHeld(gate, 1);
+    // Raised to two — and back to one while the pass that raise started still
+    // reads the lead's switch, before it picks a team.
+    runner.getTeamsAtOnce.mockResolvedValue(2);
+    runner.getTeamDynamic.mockImplementationOnce(async () => {
+      runner.getTeamsAtOnce.mockResolvedValue(1);
+      return false;
+    });
+    expect(await team.startNextQueuedTeam()).toBeNull();
+    expect(team.getTeam(second.id)?.status).toBe("queued");
+    gate.release();
+    expect((await finished(first.id)).status).toBe("done");
+    expect((await finished(second.id)).status).toBe("done");
+  });
+
+  it("lowered while a team is being started, holds for that start: it is queued", async () => {
+    runner.getTeamsAtOnce.mockResolvedValue(2);
+    const gate = holdPlanners();
+    outcomes = [ANY, ANY, ANY, ANY];
+    const first = await team.startTeam({ goal: "Build a", directory: "a", source: "owner" });
+    await plannersHeld(gate, 1);
+    // Lowered to one while the second start still reads what it needs.
+    multiFolders.onRead = () => {
+      multiFolders.onRead = null;
+      runner.getTeamsAtOnce.mockResolvedValue(1);
+    };
+    const second = await team.startTeam({ goal: "Build b", directory: "b", source: "owner" });
+    expect(second).toMatchObject({ status: "queued", queuePosition: 1 });
+    gate.release();
+    expect((await finished(first.id)).status).toBe("done");
+    expect((await finished(second.id)).status).toBe("done");
+  });
+
+  it("lowered during a team start's last other read, holds for that start: teams at once is read last", async () => {
+    runner.getTeamsAtOnce.mockResolvedValue(2);
+    const gate = holdPlanners();
+    outcomes = [ANY, ANY, ANY, ANY];
+    const first = await team.startTeam({ goal: "Build a", directory: "a", source: "owner" });
+    await plannersHeld(gate, 1);
+    runner.getTeamsPerProject.mockImplementationOnce(async () => {
+      runner.getTeamsAtOnce.mockResolvedValue(1);
+      return "single";
+    });
+    const second = await team.startTeam({ goal: "Build b", directory: "b", source: "owner" });
+    expect(second).toMatchObject({ status: "queued", queuePosition: 1 });
+    gate.release();
+    expect((await finished(first.id)).status).toBe("done");
+    expect((await finished(second.id)).status).toBe("done");
+  });
+
+  it("lowered while a queue pass's last multi-folder read is pending, holds for that pass", async () => {
+    const gate = holdPlanners();
+    outcomes = [ANY, ANY, ANY, ANY];
+    const first = await team.startTeam({ goal: "Build a", directory: "a", source: "owner" });
+    const second = await team.startTeam({ goal: "Build b", directory: "b", source: "owner" });
+    expect(second).toMatchObject({ status: "queued", queuePosition: 1 });
+    await plannersHeld(gate, 1);
+    runner.getTeamsAtOnce.mockResolvedValue(2);
+    // The pass reads the homes twice: before its awaits, and again at the end.
+    let reads = 0;
+    multiFolders.onRead = () => {
+      if (++reads === 2) runner.getTeamsAtOnce.mockResolvedValue(1);
+    };
+    expect(await team.startNextQueuedTeam()).toBeNull();
+    expect(reads).toBe(2);
+    expect(team.getTeam(second.id)?.status).toBe("queued");
+    multiFolders.onRead = null;
+    gate.release();
+    expect((await finished(first.id)).status).toBe("done");
+    expect((await finished(second.id)).status).toBe("done");
+  });
+
+  it("lowered while two work, stops neither: the new limit holds back the next start", async () => {
+    runner.getTeamsAtOnce.mockResolvedValue(2);
+    const gate = holdPlanners();
+    outcomes = [ANY, ANY, ANY, ANY, ANY, ANY];
+    const first = await team.startTeam({ goal: "Build a", directory: "a", source: "owner" });
+    const second = await team.startTeam({ goal: "Build b", directory: "b", source: "owner" });
+    await plannersHeld(gate, 2);
+    runner.getTeamsAtOnce.mockResolvedValue(1);
+    expect(await team.startNextQueuedTeam()).toBeNull();
+    const third = await team.startTeam({ goal: "Build c", directory: "c", source: "owner" });
+    expect(third).toMatchObject({ status: "queued", queuePosition: 1 });
+    expect(team.getTeam(third.id)?.log.map((e) => e.message)).toContain(`Team → queued: Waiting for one of teams ${first.id}, ${second.id} to finish`);
+    expect(team.getTeam(first.id)?.status).toBe("planning");
+    expect(team.getTeam(second.id)?.status).toBe("planning");
+    expect(runner.stopRun).not.toHaveBeenCalled();
+    gate.release();
+    expect((await finished(first.id)).status).toBe("done");
+    expect((await finished(second.id)).status).toBe("done");
+    expect((await finished(third.id)).status).toBe("done");
+  });
+
+  /** A multi-folder project `bundle` whose runs write to `api` and `web`. */
+  function bundle(): void {
+    for (const name of ["bundle", "api", "web", "other"]) fs.mkdirSync(proj(name), { recursive: true });
+    runner.getDefaultDirectory.mockResolvedValue(path.join(root, "Projects"));
+    multiFolders.list = { bundle: [{ folder: "api" }, { folder: "web" }] };
+  }
+
+  for (const [firstDir, secondDir] of [["bundle", "api"], ["api", "bundle"]] as const) {
+    it(`with one per project, a team in ${secondDir} waits for the team in ${firstDir}: a multi-folder home writes to its member folders`, async () => {
+      runner.getTeamsAtOnce.mockResolvedValue(2);
+      bundle();
+      const gate = holdPlanners();
+      outcomes = [ANY, ANY, ANY, ANY];
+      const first = await team.startTeam({ goal: "Build one", directory: firstDir, source: "owner" });
+      const second = await team.startTeam({ goal: "Build two", directory: secondDir, source: "owner" });
+      expect(second).toMatchObject({ status: "queued", queuePosition: 1 });
+      await plannersHeld(gate, 1);
+      gate.release();
+      expect((await finished(first.id)).status).toBe("done");
+      const done = await finished(second.id);
+      expect(done.status).toBe("done");
+      expect(done.log.map((e) => e.message)).toContain(`Team → queued: Waiting for team ${first.id} to finish`);
+    });
+  }
+
+  it("with one per project, a multi-folder home and a project outside its member folders work side by side", async () => {
+    runner.getTeamsAtOnce.mockResolvedValue(2);
+    bundle();
+    const gate = holdPlanners();
+    outcomes = [ANY, ANY, ANY, ANY];
+    const first = await team.startTeam({ goal: "Build one", directory: "bundle", source: "owner" });
+    const second = await team.startTeam({ goal: "Build two", directory: "other", source: "owner" });
+    expect(second.status).toBe("planning");
+    await plannersHeld(gate, 2);
+    gate.release();
+    expect((await finished(first.id)).status).toBe("done");
+    expect((await finished(second.id)).status).toBe("done");
+  });
+
+  it("after a restart, a multi-folder home's team and a team in one of its member folders: one goes on, the other is closed", async () => {
+    bundle();
+    const board = await import("@/lib/coding-team-board");
+    const left: string[] = [];
+    for (const [name, n] of [["bundle", 1], ["api", 2]] as const) {
+      const b = board.createBoard({ goal: `Build ${name}`, projectId: null, directory: proj(name), source: "owner" }, { kind: "owner" });
+      const planner = `run-0000000${n}`;
+      b.plannerRunId = planner;
+      b.runs.push({ id: planner, role: "planner", taskId: null });
+      board.saveBoard(b);
+      runs.set(planner, { id: planner, status: "completed", summary: ONE_TASK, directory: proj(name), team: { id: b.id, role: "planner", taskId: null }, readOnly: true, tokensUsed: 10 });
+      left.push(b.id);
+    }
+    seq = 2;
+    outcomes = [ANY, ANY];
+    expect(team.claimOrphanedTeams().sort()).toEqual([...left].sort());
+    expect(await team.resumeOrphanedTeams()).toBe(2);
+    const ends = await Promise.all(left.map((id) => finished(id)));
+    expect(ends.map((e) => e.status).sort()).toEqual(["done", "failed"]);
+  });
+
+  it("picks both back up after a restart with two teams at work", async () => {
+    const board = await import("@/lib/coding-team-board");
+    const left: string[] = [];
+    for (const [name, n] of [["a", 1], ["b", 2]] as const) {
+      const b = board.createBoard({ goal: `Build ${name}`, projectId: null, directory: proj(name), source: "owner" }, { kind: "owner" });
+      const planner = `run-0000000${n}`;
+      b.plannerRunId = planner;
+      b.runs.push({ id: planner, role: "planner", taskId: null });
+      board.saveBoard(b);
+      // Its planner finished while the box was down.
+      runs.set(planner, { id: planner, status: "completed", summary: ONE_TASK, directory: proj(name), team: { id: b.id, role: "planner", taskId: null }, readOnly: true, tokensUsed: 10 });
+      left.push(b.id);
+    }
+    seq = 2;
+    outcomes = [ANY, ANY];
+    // Made in the same millisecond, the two are in no fixed order.
+    expect(team.claimOrphanedTeams().sort()).toEqual([...left].sort());
+    expect(await team.resumeOrphanedTeams()).toBe(2);
+    for (const id of left) {
+      const done = await finished(id);
+      expect(done.status).toBe("done");
+      expect(done.error).toBeNull();
+    }
+  });
+});
 
 describe("the pull request the goal asks for: the orchestrator's, never a worker's", () => {
   const GREEN = { state: "OPEN", mergeable: "MERGEABLE", checks: { total: 2, passed: 2, failed: 0, pending: 0 }, noChecks: false, isDraft: false, labels: [] };

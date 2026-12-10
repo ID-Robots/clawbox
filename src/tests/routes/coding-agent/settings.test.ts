@@ -27,6 +27,8 @@ const setters = vi.hoisted(() => ({
   setAutoMerge: vi.fn(),
   setPrBodyIncludesTask: vi.fn(),
   setTeamDynamic: vi.fn(),
+  setTeamsAtOnce: vi.fn(),
+  setTeamsPerProject: vi.fn(),
   setMaxParallelRuns: vi.fn(),
   setHistoryRetention: vi.fn(),
   setGenerateMedia: vi.fn(),
@@ -159,6 +161,8 @@ beforeEach(async () => {
   }
   setters.setPrBodyIncludesTask.mockImplementation(async (m: string) => m);
   setters.setMaxParallelRuns.mockImplementation(async (n: number) => n);
+  setters.setTeamsAtOnce.mockImplementation(async (n: number) => n);
+  setters.setTeamsPerProject.mockImplementation(async (mode: string) => mode);
   setters.setHistoryRetention.mockImplementation(async (mode: string) => ({
     policy: { mode },
     transcripts: [{ file: "/srv/home/box/.claude-ds/settings.json", state: mode === "everything" ? "pinned" : "released" }],
@@ -314,6 +318,8 @@ describe("each settable field round-trips through the enable route's own setter"
     ["prBodyIncludesTask", { prBodyIncludesTask: "none" }, () => setters.setPrBodyIncludesTask, "none"],
     ["teamDynamic", { teamDynamic: true }, () => setters.setTeamDynamic, true],
     ["maxParallelRuns", { maxParallelRuns: 3 }, () => setters.setMaxParallelRuns, 3],
+    ["teamsAtOnce", { teamsAtOnce: 2 }, () => setters.setTeamsAtOnce, 2],
+    ["teamsPerProject", { teamsPerProject: "multi" }, () => setters.setTeamsPerProject, "multi"],
     ["generateMedia", { generateMedia: false }, () => setters.setGenerateMedia, false],
   ] as const)("%s", async (field, body, setter, value) => {
     const res = await POST(post(body, agent()));
@@ -324,6 +330,13 @@ describe("each settable field round-trips through the enable route's own setter"
     expect(json.changed).toEqual([field]);
     expect(json.settings).toMatchObject({ effort: "xhigh" });
     expect(json.settings).not.toHaveProperty("enabled");
+  });
+
+  it("leaves the team settings' setters alone when the body does not name them", async () => {
+    const res = await POST(post({ reviewPass: true }, agent()));
+    expect(res.status).toBe(200);
+    expect(setters.setTeamsAtOnce).not.toHaveBeenCalled();
+    expect(setters.setTeamsPerProject).not.toHaveBeenCalled();
   });
 
   it("sets the commit identity in ONE setter call for both halves, and clears a half with null or an empty string", async () => {
@@ -391,6 +404,14 @@ describe("a bad value is refused whole, before any setter runs, in the enable ro
     [{ maxParallelRuns: 5 }, /between 1 and 4/],
     [{ maxParallelRuns: 2.5 }, /whole number/],
     [{ maxParallelRuns: "2" }, /whole number/],
+    // Known by presence: null is this field's own refusal, never read as left out.
+    [{ teamsAtOnce: 1.5 }, /teams at once must be a whole number between 1 and 4/],
+    [{ teamsAtOnce: 0 }, /teams at once must be a whole number between 1 and 4/],
+    [{ teamsAtOnce: 5 }, /teams at once must be a whole number between 1 and 4/],
+    [{ teamsAtOnce: "2" }, /teams at once must be a whole number between 1 and 4/],
+    [{ teamsAtOnce: null }, /teams at once must be a whole number between 1 and 4/],
+    [{ teamsPerProject: "many" }, /Teams per project must be one of: single, multi/],
+    [{ teamsPerProject: null }, /Teams per project must be one of: single, multi/],
     [{ historyRetention: "archive" }, /run history setting must be one of: standard, everything/],
     [{ gitAuthorName: "<script>" }, /without angle brackets/],
     [{ gitAuthorEmail: "not-an-address" }, /e-mail address/],

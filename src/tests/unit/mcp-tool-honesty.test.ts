@@ -1102,7 +1102,8 @@ describe("ClawKeep is gated on the edition that can actually run it", () => {
     expect(out.isError).toBe(true);
     if (!out.isError) return;
     expect(out.error.message).toMatch(/could not check how much cloud storage is in use/i);
-    expect(out.error.message).toMatch(/nothing was changed/i);
+    expect(out.error.message).toMatch(/may have been removed to make room/i);
+    expect(out.error.message).not.toMatch(/nothing was changed/i);
     expect(out.error.next).toMatch(/do not start another one/i);
     expect(out.error.next).toMatch(/internet connection/i);
   });

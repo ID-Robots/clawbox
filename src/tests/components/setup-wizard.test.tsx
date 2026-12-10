@@ -470,4 +470,42 @@ describe("SetupWizard", () => {
     expect(called(fetchMock, "/setup-api/gateway/health")).toBe(false);
     expect(called(fetchMock, "/setup-api/hermes/models")).toBe(true);
   });
+
+  it("offers the GitHub star link on the finished screen, in a new tab", async () => {
+    const onComplete = vi.fn();
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      const url = input.toString();
+      if (url === "/setup-api/setup/status") {
+        return jsonResponse({
+          setup_complete: false,
+          wifi_configured: true,
+          update_completed: true,
+          password_configured: true,
+          ai_model_configured: true,
+          local_ai_configured: true,
+          telegram_configured: false,
+          setup_progress_step: 5,
+        });
+      }
+      if (url === "/setup-api/setup/progress") return jsonResponse({ success: true, step: 5 });
+      if (url === "/setup-api/setup/complete") return jsonResponse({ success: true });
+      if (url === "/setup-api/gateway/health") return jsonResponse({ available: true });
+      if (url === "/setup-api/harness/active") return jsonResponse({ active: "openclaw", edition: "openclaw" });
+      return jsonResponse({});
+    }));
+
+    render(<SetupWizard onComplete={onComplete} />);
+    fireEvent.click(await screen.findByText("telegram-next"));
+
+    // Still finishing: not there yet.
+    expect(await screen.findByTestId("setup-completion-overlay")).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /settings\.starOnGitHub/ })).toBeNull();
+
+    await advance(FIRST_PHASE_MS);
+    const link = await screen.findByRole("link", { name: /settings\.starOnGitHub/ });
+    expect(link).toHaveAttribute("href", "https://github.com/ID-Robots/clawbox");
+    expect(link).toHaveAttribute("target", "_blank");
+    expect(link.getAttribute("rel")).toContain("noopener");
+    expect(onComplete).not.toHaveBeenCalled();
+  });
 });

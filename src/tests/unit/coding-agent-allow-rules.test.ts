@@ -202,6 +202,49 @@ describe("fileDenyRules with one soft rule", () => {
   });
 });
 
+describe("fileDenyRules with a soft rule in a huge projects folder (spawn E2BIG)", () => {
+  const rule = (h: string) => `Read(/${pathMod.join(h, ".claude-ds", "projects", "app")}/**)`;
+  /** `count` project folders named the way worktree runs leave them. */
+  function fillProjects(count: number) {
+    for (let i = 0; i < count; i++) {
+      const name = `-home-clawbox-clawbox-data-code-projects-app--clawbox-worktrees-run-${String(i).padStart(8, "0")}`;
+      fsSync.mkdirSync(pathMod.join(home, ".claude-ds", "projects", name));
+    }
+  }
+
+  it("denies the whole harness folder once the listing would be too large", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      fillProjects(3500);
+      const { fileDenyRules } = await import("@/lib/coding-agent");
+      const rules = fileDenyRules([rule(home)]);
+      const harness = pathMod.join(home, ".claude-ds");
+      expect(rules).toContain(`Read(/${harness}/**)`);
+      // Fail closed: the project the rule named stays shut with the rest.
+      expect(denied(rules, pathMod.join(harness, "projects", "app", "memory", "notes.md"))).toBe(true);
+      expect(denied(rules, pathMod.join(harness, ".credentials.json"))).toBe(true);
+      // One tree rule per tool instead of six per folder.
+      expect(rules.filter((r) => r.includes(`/${harness}/`) || r.includes(`/${harness})`))).toHaveLength(6);
+      expect(rules.reduce((sum, r) => sum + r.length + 1, 0)).toBeLessThan(256 * 1024);
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining("folder too large"));
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it("still lists every folder one by one under the limit", async () => {
+    fillProjects(100);
+    const { fileDenyRules } = await import("@/lib/coding-agent");
+    const rules = fileDenyRules([rule(home)]);
+    const projects = pathMod.join(home, ".claude-ds", "projects");
+    expect(rules).not.toContain(`Read(/${pathMod.join(home, ".claude-ds")}/**)`);
+    expect(denied(rules, pathMod.join(projects, "app", "memory", "notes.md"))).toBe(false);
+    const listed = rules.filter((r) => r.startsWith(`Read(/${projects}/`));
+    // The 100 run folders and `other`; `app` is the one left open.
+    expect(listed).toHaveLength(101);
+  });
+});
+
 describe("buildRunArgs carries both halves", () => {
   /** The values of one repeated flag, up to the next flag. */
   function valuesOf(args: string[], flag: string): string[] {

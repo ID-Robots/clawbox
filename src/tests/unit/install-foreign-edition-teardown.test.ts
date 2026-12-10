@@ -502,6 +502,7 @@ function healthyOpenclaw(): Record<string, string> {
     "clawbox-ap-watchdog.timer": "enabled:active",
     "clawbox-gateway-watchdog.timer": "enabled:active",
     "clawbox-codex-auth-sync.timer": "enabled:active",
+    "clawbox-security-scan.timer": "enabled:active",
     "clawbox-vault.service": "enabled:active",
     "clawbox-heartbeat.service": "static:inactive",
     "clawbox-browser.service": "disabled:inactive",
@@ -512,6 +513,7 @@ function healthyOpenclaw(): Record<string, string> {
     "clawbox-gateway-watchdog.service": "static:inactive",
     "clawbox-wifi-failover.service": "static:inactive",
     "clawbox-codex-auth-sync.service": "static:inactive",
+    "clawbox-security-scan.service": "static:inactive",
     "clawbox-build-heal.service": "enabled:inactive",
   };
 }
@@ -562,7 +564,8 @@ d("the validator now says what to run, not just what is wrong", () => {
     // 22 with the supervised WiFi worker among the installed-but-on-demand units,
     // clawbox-build-heal.service (TASK-1316), the boot-time oneshot, the
     // gateway liveness watchdog's timer and oneshot (TASK-2490), and
-    // clawbox-vault.service, the built-in password manager, among the active ones.
-    expect(r.stdout).toMatch(/All 22 checks healthy/);
+    // clawbox-vault.service, the built-in password manager, among the active ones,
+    // and ClawKeep's security scan timer and oneshot (TASK-3301): 24.
+    expect(r.stdout).toMatch(/All 24 checks healthy/);
   });
 });

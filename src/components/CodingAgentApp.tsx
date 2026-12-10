@@ -364,9 +364,9 @@ function runBelongsTo(r: Run, pr: Project): boolean {
   return (r.worktree?.project ?? r.multiFolder?.project ?? r.directory) === pr.directory;
 }
 
-/** The project a team works in: a code project by its id, a folder by its path. */
+/** The project a team works in: a code project by its id, a folder by its path — a copy of its own files under the project it copies. */
 function teamBelongsTo(team: TeamView, pr: Project): boolean {
-  return pr.kind === "codeProject" ? team.projectId === pr.folder : team.directory === pr.directory;
+  return pr.kind === "codeProject" ? team.projectId === pr.folder : (team.copyOf ?? team.directory) === pr.directory;
 }
 
 /**
@@ -1385,7 +1385,7 @@ export default function CodingAgentApp({ meta }: { meta?: Record<string, string>
     const atWork = (pr: Project) =>
       pr.latestRun?.status === "running"
       || runs.some((r) => runBelongsTo(r, pr) && isLive(r.status))
-      || teams.some((x) => isTeamActive(x.status) && (pr.kind === "codeProject" ? x.projectId === pr.folder : x.directory === pr.directory));
+      || teams.some((x) => isTeamActive(x.status) && teamBelongsTo(x, pr));
     return [...projects].sort((a, b) => Number(atWork(b)) - Number(atWork(a)));
   }, [projects, runs, teams]);
   /**
