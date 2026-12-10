@@ -363,7 +363,8 @@ export async function cleanInterruptedSeed(vault: string): Promise<void> {
     // What is staged must be the seed's or HEAD's too (no entry only where HEAD has none): an owner's staged
     // draft (`MM`), staged deletion or unmerged entry is never reset.
     const entries = (await git(vault, ["ls-files", "-s", "--", f.path])).stdout.trim().split("\n").filter(Boolean);
-    if (entries.length > 1) continue;
+    // Any stage but 0 is an unmerged entry, a single stage-1 one whose blob is HEAD's included.
+    if (entries.some((e) => e.split(/\s+/)[2] !== "0")) continue;
     const staged = entries[0]?.split(/\s+/)[1] ?? "";
     const seedBlob = (await git(vault, ["hash-object", "--", f.path])).stdout.trim();
     const headBlob = (await git(vault, ["rev-parse", "--verify", "--quiet", `HEAD:${f.path}`], { allowFail: true })).stdout.trim();

@@ -312,6 +312,20 @@ describe("starter pages: when they are written", () => {
     expect(await commitCount(vault)).toBe(1);
   });
 
+  it("never clears an unmerged entry, a single stage-1 one whose blob is HEAD's included", async () => {
+    const vault = newVault();
+    await ensureVault(vault);
+    crash.on = true;
+    await expect(seedStarterPagesOnce(vault, () => NOW)).rejects.toThrow("process died");
+    crash.on = false;
+    const headBlob = (await git(vault, ["rev-parse", "HEAD:index.md"])).stdout.trim();
+    await git(vault, ["update-index", "--index-info"], { input: `0 ${"0".repeat(40)}\tindex.md\n100644 ${headBlob} 1\tindex.md\n` });
+    expect((await git(vault, ["ls-files", "-s", "--", "index.md"])).stdout.trim()).toBe(`100644 ${headBlob} 1\tindex.md`);
+    expect(await seedStarterPagesOnce(vault, () => NOW)).toEqual({ seeded: [], commit: null });
+    expect((await git(vault, ["ls-files", "-s", "--", "index.md"])).stdout.trim()).toBe(`100644 ${headBlob} 1\tindex.md`);
+    expect(starterPagesDone(vault)).toBe(false);
+  });
+
   it("takes out the temp file an interrupted seed's write left, and then seeds; an owner's own stays", async () => {
     const vault = newVault();
     await ensureVault(vault);
