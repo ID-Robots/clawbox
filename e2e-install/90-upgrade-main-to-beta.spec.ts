@@ -81,6 +81,14 @@ const UPGRADE_BRANCH = process.env.CLAWBOX_UPGRADE_TARGET_BRANCH ?? "beta";
  * planAdmittedConfigRepair, then the obligation rewrite, then
  * commitAutomaticConfigRepair). A config the new core accepts never takes
  * that path.
+ *
+ * That order is asserted only when the pass could have ordered it. When codex's
+ * package convergence is deferred — the updating parent still holds the plugin's
+ * install records, so doctor records the obligation but cannot converge it —
+ * doctor commits the repair first and the installer keeps the deferred plugin's
+ * config across the write (`preserveDeferredPluginMigrationConfig`). The path is
+ * exercised either way, so the helper accepts the deferred order and the last
+ * check proves the obligation completed from the core's own row.
  */
 const CODEX_ARM_MODEL = "openai/gpt-5.5";
 const CODEX_ARM_PATH = `agents.defaults.models[${JSON.stringify(CODEX_ARM_MODEL)}].agentRuntime.id`;
@@ -713,7 +721,8 @@ test.describe(`in-app upgrade: main → ${UPGRADE_BRANCH}`, () => {
     );
     expect(doctor?.entries ?? 0, "no openclaw_install journal after the trigger: the core crossing never ran").toBeGreaterThan(0);
     // The trigger: the first pass met the retired key and took the repair that
-    // follows codex's obligation rewrite. Without it this case proves only the
+    // follows codex's obligation rewrite — or precedes it when the pass recorded
+    // that convergence was deferred. Without it this case proves only the
     // convergence a valid config already had.
     if (retiredKeySet) {
       expect(retiredKeyPathMissed(doctor?.passes[0]), "the retired-key path in the first doctor pass").toBeNull();
