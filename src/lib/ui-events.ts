@@ -380,6 +380,23 @@ export interface NewAppRequest {
   name: string;
   description: string;
   template: NewAppTemplate;
+  /**
+   * The owner's own stack, in their words ("Vue", "Svelte", "plain JS"), free
+   * text. Empty or missing leaves the message exactly as the starter writes it.
+   */
+  stack?: string;
+}
+
+/**
+ * The line a typed stack adds after the scaffold sentence: the stack replaces
+ * the starter's framework, everything else that sentence asks for stays, and
+ * the assistant passes it on to the coding agent. Empty for no stack.
+ */
+function stackLines(stack: string | undefined): string[] {
+  const text = (stack ?? "").replace(/\s+/gu, " ").trim();
+  if (!text) return [];
+  const one = text.replace(/[.\s]+$/u, "") || text;
+  return [`Build it with this stack: ${one}. Where the step above names a different framework or language, use this stack instead; keep everything else that step asks for, and name the stack in the task you give the coding agent.`];
 }
 
 /**
@@ -482,6 +499,7 @@ export function buildNewAppPrompt(req: NewAppRequest, opts: PromptOptions = {}):
   return [
     ...briefLines(`Create a new ClawBox app called "${name}"`, req.description),
     SCAFFOLD_SENTENCE[req.template],
+    ...stackLines(req.stack),
     // With the team toggle on the scaffold is still the assistant's; the
     // build itself goes to a team in the folder it made.
     ...(opts.team ? [NEW_APP_TEAM_SENTENCE] : []),

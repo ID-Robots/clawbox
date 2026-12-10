@@ -1730,6 +1730,8 @@ const table: Record<string, string> = {
   "codingAgent.newProjectLabel": "Projekt",
   "codingAgent.newProjectRequired": "Välj ett projekt.",
   "codingAgent.newProjectsLoading": "Läser dina projekt…",
+  "codingAgent.newStackLabel": "Teknikstack",
+  "codingAgent.newStackPlaceholder": "Valfritt – t.ex. Vue, Svelte, ren JS",
   "codingAgent.newStartTeam": "Starta ett team",
   "codingAgent.newTeamHint": "En planerare delar upp målet, arbetare gör uppgifterna parallellt, en granskare kontrollerar varje.",
   "codingAgent.newTeamSwitch": "Kör som kodningsteam",

@@ -61,6 +61,46 @@ describe("NewAppWizardCard", () => {
       stop();
     }
   });
+
+  // TASK-2626: an optional free-text stack. Typed, it reaches the message the
+  // assistant gets; left empty, the message is the starter's, word for word.
+  it("puts the typed stack in the message, and sends the plain message when the field is empty", () => {
+    const { heard, stop } = listenToChat();
+    try {
+      const fill = (stack: string) => {
+        const view = render(<NewAppWizardCard onClose={() => {}} />);
+        fireEvent.change(screen.getByTestId("coding-agent-new-name"), { target: { value: "Shop" } });
+        fireEvent.change(screen.getByTestId("coding-agent-new-what"), { target: { value: "An invoice generator" } });
+        expect(screen.getByTestId("coding-agent-new-stack")).toHaveValue("");
+        if (stack) fireEvent.change(screen.getByTestId("coding-agent-new-stack"), { target: { value: stack } });
+        fireEvent.click(screen.getByTestId("coding-agent-new-create"));
+        view.unmount();
+      };
+      fill("Svelte with plain JS");
+      expect(heard[0]).toContain("\nBuild it with this stack: Svelte with plain JS. Where the step above names a different framework or language, use this stack instead;");
+      fill("");
+      expect(heard[1]).toBe(buildNewAppPrompt({ name: "Shop", description: "An invoice generator", template: "nextjs" }));
+      expect(heard[1]).not.toContain("Build it with this stack");
+    } finally {
+      stop();
+    }
+  });
+
+  it("keeps the stack in the draft — even with nothing else typed — and offers it only for a new app", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("[]", { status: 200, headers: { "content-type": "application/json" } })));
+    try {
+      const first = render(<NewAppWizardCard onClose={() => {}} />);
+      fireEvent.change(screen.getByTestId("coding-agent-new-stack"), { target: { value: "Vue" } });
+      first.unmount();
+      render(<NewAppWizardCard onClose={() => {}} />);
+      expect(screen.getByTestId("coding-agent-new-stack")).toHaveValue("Vue");
+      fireEvent.click(screen.getByTestId("coding-agent-new-mode-existing"));
+      await screen.findByTestId("coding-agent-new-project");
+      expect(screen.queryByTestId("coding-agent-new-stack")).toBeNull();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });
 
 /**
@@ -570,6 +610,7 @@ describe("NewAppWizardCard — the planner", () => {
   it("clears everything only on a second press", () => {
     render(<NewAppWizardCard onClose={() => {}} />);
     fireEvent.change(screen.getByTestId("coding-agent-new-name"), { target: { value: "Shop" } });
+    fireEvent.change(screen.getByTestId("coding-agent-new-stack"), { target: { value: "Vue" } });
     type("Something");
     const clear = screen.getByTestId("coding-agent-planner-clear");
     fireEvent.click(clear);
@@ -578,6 +619,21 @@ describe("NewAppWizardCard — the planner", () => {
     fireEvent.click(clear);
     expect(brief().value).toBe("");
     expect((screen.getByTestId("coding-agent-new-name") as HTMLInputElement).value).toBe("");
+    expect(screen.getByTestId("coding-agent-new-stack")).toHaveValue("");
+  });
+
+  it("saves a stack pasted again inside the debounce after Clear", async () => {
+    const first = render(<NewAppWizardCard onClose={() => {}} />);
+    fireEvent.change(screen.getByTestId("coding-agent-new-stack"), { target: { value: "Vue" } });
+    await waitFor(() => expect(window.localStorage.getItem(PLANNER_DRAFT_KEY)).toContain("Vue"));
+    const clear = screen.getByTestId("coding-agent-planner-clear");
+    fireEvent.click(clear);
+    fireEvent.click(clear);
+    expect(window.localStorage.getItem(PLANNER_DRAFT_KEY)).toBeNull();
+    fireEvent.change(screen.getByTestId("coding-agent-new-stack"), { target: { value: "Vue" } });
+    first.unmount();
+    render(<NewAppWizardCard onClose={() => {}} />);
+    expect(screen.getByTestId("coding-agent-new-stack")).toHaveValue("Vue");
   });
 
   it("refuses a brief over the run's ceiling and says so", () => {
