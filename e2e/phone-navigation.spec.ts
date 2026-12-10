@@ -223,7 +223,8 @@ test("Recents: cards newest first, opened by the button or a held swipe, tap to 
   await cards.nth(1).getByTestId("phone-recents-switch").tap();
   await expect(overview).toHaveCount(0);
   await expect(appWindow(page)).toBeVisible();
-  await expect(page.getByTestId("files-app")).toHaveCount(0);
+  // Files stays mounted off screen, hidden, with whatever is in it (TASK-3385).
+  await expect(page.getByTestId("files-app")).toBeHidden();
   await page.screenshot({ path: testInfo.outputPath("phone-4-switched-to-store.png") });
 
   // Close both from the overview: its empty state.

@@ -82,6 +82,9 @@ export function snapshotOf(source: HTMLElement): HTMLElement {
   copy.setAttribute("inert", "");
   copy.setAttribute("aria-hidden", "true");
   copy.style.animation = "none";
+  // A window kept mounted off screen (page.tsx) is hidden; its picture is not.
+  copy.style.visibility = "";
+  copy.style.opacity = "";
   return copy;
 }
 
@@ -129,6 +132,11 @@ function forgetClosed(open: ReadonlySet<string>) {
   for (const map of [liveWindows, snapshots, windowRefs]) {
     for (const id of [...map.keys()]) if (!open.has(id)) map.delete(id);
   }
+}
+
+/** Test seam: the windows Recents still holds an element or a picture of. */
+export function heldPhoneWindowsForTests(): string[] {
+  return [...new Set([...liveWindows.keys(), ...snapshots.keys()])];
 }
 
 /** Test seam. */
@@ -343,8 +351,9 @@ interface PhoneRecentsProps {
 export default function PhoneRecents({ open, windows, onSwitch, onClose, onDismiss }: PhoneRecentsProps) {
   const { t } = useT();
   const openKey = windows.map((w) => w.id).join("\n");
-  // Mounted for as long as the phone layout is, so the snapshots of windows
-  // closed by any route — Back, a card, the app itself — are let go.
+  // Mounted for as long as the desktop is, phone layout or not, so the
+  // snapshots of windows closed by any route — Back, a card, the app itself,
+  // a desktop window after the phone layout widened — are let go.
   useEffect(() => {
     forgetClosed(new Set(openKey ? openKey.split("\n") : []));
   }, [openKey]);

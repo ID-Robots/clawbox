@@ -74,7 +74,7 @@ import {
 import { TOAST_EVENT } from "@/components/ToastHost";
 import { UPDATE_LOCK_HEADER, UPDATING_PAGE } from "@/lib/update-constants";
 import { readChatFirstEnvironment, rememberPhoneChatClosed, shouldOpenChatFirst } from "@/lib/mobile-chat-first";
-import { CHAT_MOBILE_BACK, runMobileBack, useMobileBackDepth } from "@/lib/mobile-back";
+import { CHAT_MOBILE_BACK, MobileBackSuspended, runMobileBack, useMobileBackDepth } from "@/lib/mobile-back";
 import PhoneGestureLayer from "@/components/PhoneGestureLayer";
 import PhoneRecents, { phoneWindowRef } from "@/components/PhoneRecents";
 import { PHONE_HANDLE_PX } from "@/lib/phone-gestures";
@@ -4095,6 +4095,22 @@ function ChromeDesktopInner() {
   // leave the screen empty).
   const phoneWindows = isMobile ? openWindows.filter((w) => !w.minimized && allApps.some((a) => a.id === w.appId)) : [];
   const phoneWindow = phoneWindows.length === 0 ? null : phoneWindows.reduce((a, b) => (a.zIndex > b.zIndex ? a : b));
+  // The Files windows that have been on the phone's screen on this page
+  // (TASK-3385): they stay mounted, hidden, while Home or another app is up,
+  // so an unsaved edit is still there when they come back. Only Files: every
+  // other app unmounts off screen as before (a Vault back at its PIN gate, an
+  // app frame's bridge gone). A window that closes is let go.
+  const phoneKeepId = phoneWindow?.appId === "files" ? phoneWindow.id : null;
+  const openWindowIds = openWindows.map((w) => w.id).join("\n");
+  const [phoneKept, setPhoneKept] = useState<ReadonlySet<string>>(() => new Set());
+  useEffect(() => {
+    const open = new Set(openWindowIds ? openWindowIds.split("\n") : []);
+    setPhoneKept((prev) => {
+      const next = new Set([...prev].filter((id) => open.has(id)));
+      if (phoneKeepId) next.add(phoneKeepId);
+      return next.size === prev.size && [...next].every((id) => prev.has(id)) ? prev : next;
+    });
+  }, [phoneKeepId, openWindowIds]);
   const noticeZIndex = noticeLayerZIndex({
     slot: noticeSlot,
     next: nextZIndex,
@@ -4707,18 +4723,21 @@ function ChromeDesktopInner() {
 
       {/* Windows — mobile: fullscreen, desktop: ChromeWindow */}
       {isMobile ? (
-        // Mobile: render only the topmost non-minimized window as fullscreen
-        (() => {
-          // `phoneWindow`: the topmost window whose app is on this desktop.
-          const top = phoneWindow;
-          if (!top) return null;
+        // Mobile: the topmost non-minimized window (`phoneWindow`) full
+        // screen. A Files window that has been on screen and is not now stays
+        // mounted, hidden and inert, its in-app Back levels and modal effects
+        // suspended (TASK-3385).
+        openWindows.map((top) => {
+          const shown = top.id === phoneWindow?.id;
+          if (!shown && !phoneKept.has(top.id)) return null;
           const app = allApps.find(a => a.id === top.appId);
           if (!app) return null;
           return (
             <div
               key={top.id}
               ref={phoneWindowRef(top.id)}
-              data-testid="mobile-app-window"
+              data-testid={shown ? "mobile-app-window" : undefined}
+              inert={!shown}
               className="mobile-app-window fixed inset-0 flex flex-col bg-[#0d1117] animate-slide-up"
               // Full screen (TASK-3302): no header over the app. It gives up
               // only the safe-area insets and the bar's handle strip at the
@@ -4730,6 +4749,10 @@ function ChromeDesktopInner() {
                 paddingBottom: `calc(${PHONE_HANDLE_PX}px + env(safe-area-inset-bottom))`,
                 paddingLeft: 'env(safe-area-inset-left)',
                 paddingRight: 'env(safe-area-inset-right)',
+                // Opacity too: a child with `transition-all` (a Files entry)
+                // would otherwise stay drawn over Home while its inherited
+                // visibility transitions.
+                ...(shown ? {} : { visibility: 'hidden' as const, opacity: 0 }),
               }}
               // A tap in the app is a press on its window: it goes in front of
               // the bubbles, as a window does on the desktop (no-op while it
@@ -4738,19 +4761,21 @@ function ChromeDesktopInner() {
             >
               {/* Mobile window content */}
               <div className="flex-1 overflow-hidden">
-                <WindowContent
-                  app={app}
-                  meta={top.meta}
-                  windowId={top.id}
-                  terminal={top.terminal}
-                  settingsUi={app.type === "settings" ? settingsUi : undefined}
-                  installedApps={app.type === "store" ? installedApps : undefined}
-                  actions={windowActions}
-                />
+                <MobileBackSuspended value={!shown}>
+                  <WindowContent
+                    app={app}
+                    meta={top.meta}
+                    windowId={top.id}
+                    terminal={top.terminal}
+                    settingsUi={app.type === "settings" ? settingsUi : undefined}
+                    installedApps={app.type === "store" ? installedApps : undefined}
+                    actions={windowActions}
+                  />
+                </MobileBackSuspended>
               </div>
             </div>
           );
-        })()
+        })
       ) : (
         // Desktop: normal ChromeWindow rendering. Each window is a memoized
         // DesktopWindow given only values that keep their identity while they
@@ -4779,32 +4804,32 @@ function ChromeDesktopInner() {
 
       {/* The phone's navigation (TASK-3302): Recents over the app on screen,
           which stays mounted under it, and the edge swipe for Back while
-          anything is open. */}
-      {isMobile && (
-        <PhoneRecents
-          open={phoneRecentsOpen}
-          windows={openWindows
-            .filter((w) => allApps.some((a) => a.id === w.appId))
-            .sort((a, b) => b.zIndex - a.zIndex)
-            .map((w) => {
-              const app = allApps.find((a) => a.id === w.appId)!;
-              return {
-                id: w.id,
-                title: resolveAppName(app),
-                icon: (
-                  <span className="w-6 h-6 rounded flex items-center justify-center" style={{ backgroundColor: app.color }}>
-                    {app.storeApp
-                      ? <InstalledAppIcon appId={app.storeApp.id} iconUrl={app.storeApp.iconUrl} name={app.storeApp.name} size="w-3.5 h-3.5" />
-                      : <AppIcon id={app.id} size="w-3.5 h-3.5" />}
-                  </span>
-                ),
-              };
-            })}
-          onSwitch={switchPhoneWindow}
-          onClose={closeWindow}
-          onDismiss={() => setRecentsOpen(false)}
-        />
-      )}
+          anything is open. Recents stays mounted on a desktop too (shut), so
+          a window photographed as the phone layout widened is let go when it
+          closes there. */}
+      <PhoneRecents
+        open={phoneRecentsOpen}
+        windows={openWindows
+          .filter((w) => allApps.some((a) => a.id === w.appId))
+          .sort((a, b) => b.zIndex - a.zIndex)
+          .map((w) => {
+            const app = allApps.find((a) => a.id === w.appId)!;
+            return {
+              id: w.id,
+              title: resolveAppName(app),
+              icon: (
+                <span className="w-6 h-6 rounded flex items-center justify-center" style={{ backgroundColor: app.color }}>
+                  {app.storeApp
+                    ? <InstalledAppIcon appId={app.storeApp.id} iconUrl={app.storeApp.iconUrl} name={app.storeApp.name} size="w-3.5 h-3.5" />
+                    : <AppIcon id={app.id} size="w-3.5 h-3.5" />}
+                </span>
+              ),
+            };
+          })}
+        onSwitch={switchPhoneWindow}
+        onClose={closeWindow}
+        onDismiss={() => setRecentsOpen(false)}
+      />
       {isMobile && backDepth > 0 && <PhoneGestureLayer onBack={phoneBack} />}
 
       {/* App Launcher */}
