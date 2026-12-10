@@ -17,6 +17,7 @@ const oc = vi.hoisted(() => ({
 }));
 const voice = vi.hoisted(() => ({ enableVoiceAutoReplyIfUnset: vi.fn() }));
 const cloud = vi.hoisted(() => ({ applyClawaiCloudDefaults: vi.fn() }));
+const gw = vi.hoisted(() => ({ ask: vi.fn() }));
 
 vi.mock("@/lib/trial", () => trial);
 vi.mock("@/lib/harness", () => harness);
@@ -67,7 +68,9 @@ vi.mock("@/lib/memory-shard", () => ({
   setMemoryShardSetupComplete: mem.setSetup,
   switchToCloudEmbeddings: mem.switchToCloud,
 }));
+vi.mock("@/lib/openclaw-default-agent", () => ({ openclawDefaultAgentId: vi.fn(async () => "main") }));
 vi.mock("@/lib/openclaw-auth-ops", () => ({
+  askOpenclawGateway: gw.ask,
   withOpenclawGatewayStopped: vi.fn(async (work: () => Promise<unknown>, options: unknown) => {
     order.push("stop");
     mem.stopped(options);
@@ -80,7 +83,14 @@ vi.mock("@/lib/openclaw-auth-ops", () => ({
 }));
 vi.mock("@/lib/prime-radiant/shard-index", () => ({ reindexPrimeRadiantVault: mem.vault }));
 
-import { prepareTrialDefaults, runTrialClaimDefaults, TRIAL_CLOUD_SPEECH_MODEL, TRIAL_MEMORY_SCHEDULE } from "@/lib/trial-defaults";
+import {
+  FIRST_INDEX_PAUSE_MS,
+  FIRST_INDEX_TRIES,
+  prepareTrialDefaults,
+  runTrialClaimDefaults,
+  TRIAL_CLOUD_SPEECH_MODEL,
+  TRIAL_MEMORY_SCHEDULE,
+} from "@/lib/trial-defaults";
 
 const TOKEN = "claw_trial_claim_token";
 const PROXY = "https://portal.example/api/ai";
@@ -112,6 +122,7 @@ beforeEach(() => {
   mem.writeSchedule.mockImplementation(async () => { order.push("schedule"); });
   mem.refreshScheduler.mockImplementation(async () => { order.push("scheduler"); });
   mem.vault.mockResolvedValue(null);
+  gw.ask.mockResolvedValue({ answered: true, result: { results: [] } });
 });
 
 describe("runTrialClaimDefaults on a box without trial.env", () => {
@@ -125,6 +136,7 @@ describe("runTrialClaimDefaults on a box without trial.env", () => {
     expect(oc.runOpenclawConfigSetBatch).not.toHaveBeenCalled();
     expect(voice.enableVoiceAutoReplyIfUnset).not.toHaveBeenCalled();
     expect(cloud.applyClawaiCloudDefaults).not.toHaveBeenCalled();
+    expect(gw.ask).not.toHaveBeenCalled();
     // Memory Shard stays as the owner left it: off, no schedule, nothing reset.
     expect(mem.setEnabled).not.toHaveBeenCalled();
     expect(mem.setSetup).not.toHaveBeenCalled();
@@ -233,6 +245,35 @@ describe("runTrialClaimDefaults: Memory Shard (TASK-3378)", () => {
     // No pass of its own, and nothing stopped: the running gateway builds the index.
     expect(mem.reset).not.toHaveBeenCalled();
     expect(mem.stopped).not.toHaveBeenCalled();
+  });
+
+  it("then asks the running gateway for one memory search, which builds the empty index in place, asked again while the reload lands", async () => {
+    vi.useFakeTimers();
+    try {
+      oc.readConfig.mockResolvedValue(held());
+      gw.ask.mockRejectedValueOnce(new Error("Memory provider unavailable"));
+      await runTrialClaimDefaults(TOKEN);
+      // Detached, after a pause: the claim's defaults never wait for it.
+      expect(gw.ask).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(FIRST_INDEX_PAUSE_MS);
+      expect(gw.ask).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(FIRST_INDEX_PAUSE_MS);
+      expect(gw.ask).toHaveBeenCalledTimes(2);
+      expect(gw.ask).toHaveBeenLastCalledWith("memory.search", { agentId: "main", query: "ClawBox", maxResults: 1 }, expect.any(Number));
+      // Answered once: asked no more, and nothing was stopped for it.
+      await vi.advanceTimersByTimeAsync(FIRST_INDEX_PAUSE_MS * FIRST_INDEX_TRIES);
+      expect(gw.ask).toHaveBeenCalledTimes(2);
+      expect(mem.stopped).not.toHaveBeenCalled();
+
+      // Memory search nobody held off (not a pool-prepared trial) is not searched.
+      gw.ask.mockClear();
+      oc.readConfig.mockResolvedValue({ ...VOICE, memory: { search: { provider: "openai", remote: { baseUrl: PROXY, apiKey: TOKEN } } } });
+      await runTrialClaimDefaults(TOKEN);
+      await vi.advanceTimersByTimeAsync(FIRST_INDEX_PAUSE_MS * (FIRST_INDEX_TRIES + 1));
+      expect(gw.ask).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("never overwrites an owner's own answer, a schedule they saved, or memory search nobody held off", async () => {
