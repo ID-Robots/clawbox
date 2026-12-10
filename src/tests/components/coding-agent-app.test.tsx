@@ -659,6 +659,42 @@ describe("CodingAgentApp", () => {
       expect(document.body.textContent).not.toMatch(/sign in/i);
     });
 
+    it("keeps an Anthropic default's own missing key in view: the ClawBox AI token will not connect it", async () => {
+      const anthropicMissing = "Your Anthropic account is not connected. Open the Coding Agent app → Settings and save an Anthropic API key, or run `claude` in the Terminal app and sign in.";
+      stubFetch({
+        enabled: true,
+        readiness: {
+          ...SIGNED_OUT,
+          clawaiPending: true,
+          problems: [anthropicMissing],
+          providers: [
+            { id: "clawbox-ai", ready: false, problems: ["ClawBox AI is still being set up on this trial ClawBox. Try again in a minute."] },
+            { id: "anthropic", ready: false, problems: [anthropicMissing] },
+          ],
+        } as typeof NOT_READY,
+      });
+      render(<CodingAgentApp />);
+      expect(await screen.findByTestId("coding-agent-readiness-line")).toBeInTheDocument();
+      expect(screen.getByRole("alert").textContent).toBe(anthropicMissing);
+      expect(screen.queryByTestId("coding-agent-readiness-pending")).toBeNull();
+    });
+
+    it("still says it is setting up where ClawBox AI is the default and its token all that is missing", async () => {
+      const pending = "ClawBox AI is still being set up on this trial ClawBox. Try again in a minute.";
+      stubFetch({
+        enabled: true,
+        readiness: {
+          ...SIGNED_OUT,
+          clawaiPending: true,
+          problems: [pending],
+          providers: [{ id: "clawbox-ai", ready: false, problems: [pending] }, { id: "anthropic", ready: false, problems: ["Your Anthropic account is not connected."] }],
+        } as typeof NOT_READY,
+      });
+      render(<CodingAgentApp />);
+      expect(await screen.findByTestId("coding-agent-readiness-pending")).toBeInTheDocument();
+      expect(screen.queryByTestId("coding-agent-readiness-line")).toBeNull();
+    });
+
     it("a physical box with no token is unchanged: not connected, and the way to Settings", async () => {
       stubFetch({ enabled: true, readiness: SIGNED_OUT as typeof NOT_READY });
       render(<CodingAgentApp />);

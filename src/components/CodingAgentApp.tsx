@@ -1445,6 +1445,12 @@ export default function CodingAgentApp({ meta }: { meta?: Record<string, string>
   if (loading) return <div className={`h-full ${APP_GROUND}`} data-testid="coding-agent-panel" />;
 
   const readiness = status?.readiness;
+  // The "setting up ClawBox AI" card only where ClawBox AI's token is all that
+  // stands in the DEFAULT provider's way: an Anthropic default with no key of
+  // its own keeps its ordinary line, as the token will not connect Anthropic.
+  const clawaiOwn = readiness?.providers?.find((p) => p.id === "clawbox-ai")?.problems;
+  const clawaiSettingUp = readiness?.clawaiPending === true
+    && (!clawaiOwn || readiness.problems.every((m) => clawaiOwn.includes(m)));
   // Only what is missing is ever listed, so a check carries only the words
   // for that.
   const checks: { label: string; ok: boolean; badText: string }[] = readiness
@@ -2373,13 +2379,13 @@ export default function CodingAgentApp({ meta }: { meta?: Record<string, string>
             the way to Settings. */}
         {/* A trial ClawBox whose ClawBox AI is still coming with its claim
             (TASK-3379): one calm line — no checklist, no way to a sign-in. */}
-        {readiness && !readiness.ready && readiness.clawaiPending === true && (
+        {readiness && !readiness.ready && clawaiSettingUp && (
           <div className={`mt-3 ${CARD_SURFACE} px-3 py-2 flex items-center gap-3`} data-testid="coding-agent-readiness-pending">
             <span className="material-symbols-rounded text-[var(--text-muted)] shrink-0 animate-spin" style={{ fontSize: 18 }} aria-hidden="true">progress_activity</span>
             <p className="min-w-0 text-xs text-[var(--text-primary)]" role="status">{t("ai.settingUp", { provider: t("codingAgent.clawai") })}</p>
           </div>
         )}
-        {readiness && !readiness.ready && readiness.clawaiPending !== true && (() => {
+        {readiness && !readiness.ready && !clawaiSettingUp && (() => {
           const failing = checks.find((c) => !c.ok);
           const what = failing ? `${failing.label} · ${failing.badText}` : (readiness.problems[0] ?? "");
           return (
