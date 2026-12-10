@@ -38,6 +38,16 @@ vi.mock("@/lib/route-auth", () => routeAuth);
 vi.mock("@/lib/same-origin", () => sameOrigin);
 const catchAll = vi.hoisted(() => ({ GET: vi.fn(async () => new Response(JSON.stringify({ error: "Not found" }), { status: 404 })) }));
 vi.mock("@/app/[...gateway]/route", () => catchAll);
+// The box's background tasks, as the claim's ClawBox AI sign-in leaves them.
+const tasks = vi.hoisted(() => ({ list: vi.fn() }));
+vi.mock("@/lib/background-tasks", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/background-tasks")>()),
+  listBackgroundTasks: tasks.list,
+}));
+
+function signInTask(state: string, subject = "clawai") {
+  return { kind: "provider-sign-in", state, startedAt: 1, meta: { subject, action: "sign-in", label: subject } };
+}
 
 let trialOn = true;
 const portal = vi.fn<typeof fetch>();
@@ -54,6 +64,7 @@ beforeEach(() => {
   });
   store.set("trial_password_pending", true);
   trialOn = true;
+  tasks.list.mockReset().mockReturnValue([]);
   routeAuth.requireSession.mockReset().mockResolvedValue(null);
   sameOrigin.isSameOriginRequest.mockReset().mockReturnValue(true);
   portal.mockReset().mockResolvedValue(new Response(null, { status: 204 }));
@@ -89,9 +100,9 @@ async function journey(body: unknown = { event: "desktop" }) {
 
 describe("GET /setup-api/trial", () => {
   it("says whether the owner has a password of their own yet", async () => {
-    await expect(status()).resolves.toEqual({ status: 200, body: { trial: true, passwordPending: true } });
+    await expect(status()).resolves.toEqual({ status: 200, body: { trial: true, passwordPending: true, clawai: "none" } });
     store.delete("trial_password_pending");
-    await expect(status()).resolves.toEqual({ status: 200, body: { trial: true, passwordPending: false } });
+    await expect(status()).resolves.toEqual({ status: 200, body: { trial: true, passwordPending: false, clawai: "none" } });
     expect(routeAuth.requireSession).toHaveBeenCalledWith(expect.any(Request), { ownerOnly: true });
   });
 
@@ -101,6 +112,35 @@ describe("GET /setup-api/trial", () => {
     trialOn = false;
     await expect(status()).resolves.toEqual({ status: 404, body: { error: "Not found" } });
     expect(catchAll.GET).toHaveBeenCalledTimes(1);
+    // A physical box reads neither the tasks nor the token for it.
+    expect(tasks.list).not.toHaveBeenCalled();
+  });
+
+  it("says how far the claim's ClawBox AI setup is (TASK-3377)", async () => {
+    const clawai = async () => (await status()).body.clawai;
+    // The claim's sign-in task runs: starting, even once the token is saved.
+    tasks.list.mockReturnValue([signInTask("running")]);
+    await expect(clawai()).resolves.toBe("starting");
+    store.set("clawai_token", "claw_trial_token");
+    tasks.list.mockReturnValue([signInTask("queued")]);
+    await expect(clawai()).resolves.toBe("starting");
+    // Done, with the token stored: ready.
+    tasks.list.mockReturnValue([signInTask("succeeded")]);
+    await expect(clawai()).resolves.toBe("ready");
+    tasks.list.mockReturnValue([]);
+    await expect(clawai()).resolves.toBe("ready");
+    // Failed and no token: failed; nothing started and no token: none.
+    store.delete("clawai_token");
+    tasks.list.mockReturnValue([signInTask("failed")]);
+    await expect(clawai()).resolves.toBe("failed");
+    tasks.list.mockReturnValue([signInTask("interrupted")]);
+    await expect(clawai()).resolves.toBe("failed");
+    tasks.list.mockReturnValue([]);
+    await expect(clawai()).resolves.toBe("none");
+    // Another provider's sign-in is not the claim's.
+    tasks.list.mockReturnValue([signInTask("running", "anthropic")]);
+    await expect(clawai()).resolves.toBe("none");
+    expect(tasks.list).toHaveBeenCalledWith({ kind: "provider-sign-in" });
   });
 });
 

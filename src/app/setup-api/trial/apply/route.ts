@@ -11,6 +11,7 @@ import { OPENCLAW_HOME, gatewayIsAbsent, openclawSkillsAgentArgs, restartGateway
 import { deepseekPluginOnDisk, installDeepseekProviderPlugin } from "@/lib/openclaw-deepseek-plugin";
 import { startProviderSignInTask, type ProviderSaveOutcome } from "@/lib/provider-auth-tasks";
 import { applyTrialClaim, isTrialBox, readTrialClaimFile, readTrialRecord, type TrialClaim } from "@/lib/trial";
+import { connectTrialClawkeep, prepareTrialDefaults, runTrialClaimDefaults, type TrialClawkeepResult } from "@/lib/trial-defaults";
 
 export const dynamic = "force-dynamic";
 
@@ -71,6 +72,16 @@ function startTrialClawai(claim: TrialClaim): "started" | "busy" | "none" {
     label: "ClawBox AI",
     ask: { trialClaim: claim.claimId },
     save: () => saveTrialClawai(token, claim.clawaiTier),
+    // The trial's own defaults (src/lib/trial-defaults.ts) once ClawBox AI is
+    // in, DETACHED: the task — and the chat's "getting ready" that ends with
+    // it — never waits for them, and they restart nothing.
+    onEnd: (end) => {
+      // The configure route unpairs ClawKeep when a PREVIOUS ClawBox AI token
+      // differs from the one it saves; ClawKeep is connected again after the
+      // save, which changes nothing unless the save undid it (TASK-3381).
+      void connectTrialClawkeep(claim, { pairingOnly: true });
+      if (end.ok) void runTrialClaimDefaults(token);
+    },
   });
   if (!start.ok || !start.started) {
     console.warn("[trial/apply] ClawBox AI not started: another provider change holds the box");
@@ -112,9 +123,13 @@ async function prepareTrialClawai(started: number): Promise<Response> {
     } else if (pluginInstalled) {
       await restartGateway();
     }
+    // The trial defaults' own pool-time steps (src/lib/trial-defaults.ts):
+    // Memory Shard's cloud embedder and an empty index, so the claim starts
+    // its first index without stopping the gateway.
+    const defaults = await prepareTrialDefaults(POOL_PLACEHOLDER_KEY);
     const ms = Date.now() - started;
-    console.log(`[trial/apply] ClawBox AI prepared for a claim in ${ms} ms (plugin ${pluginInstalled ? "installed" : "on disk"}, profile ${held ? "held" : "placeholder"})`);
-    return NextResponse.json({ ok: true, prepared: pluginInstalled || !held ? "prepared" : "already", ms });
+    console.log(`[trial/apply] ClawBox AI prepared for a claim in ${ms} ms (plugin ${pluginInstalled ? "installed" : "on disk"}, profile ${held ? "held" : "placeholder"}, memory ${defaults.memory ?? "-"})`);
+    return NextResponse.json({ ok: true, prepared: pluginInstalled || !held ? "prepared" : "already", ...defaults, ms });
   } catch (err) {
     console.error("[trial/apply] ClawBox AI could not be prepared:", err instanceof Error ? err.message : "error");
     return NextResponse.json({ ok: false, code: "prepare_failed" }, { status: 500 });
@@ -161,6 +176,10 @@ export async function POST(request: Request) {
   if (!applied.ok) {
     return NextResponse.json({ ok: false, code: applied.code }, { status: 409 });
   }
+  // ClawKeep (TASK-3381) on its own credential, before ClawBox AI's save
+  // starts; on every apply of the claim, as it changes nothing twice. Never
+  // throws, never fails the claim.
+  const clawkeep: TrialClawkeepResult = await connectTrialClawkeep(claim);
   let clawai: "started" | "busy" | "none" | "failed" = "none";
   if (!applied.already) {
     try {
@@ -171,6 +190,6 @@ export async function POST(request: Request) {
     }
   }
   const appliedMs = Date.now() - started;
-  console.log(`[trial/apply] claim ${claim.claimId.slice(0, 8)}… ${applied.already ? "already applied" : "applied"} in ${appliedMs} ms (ClawBox AI: ${clawai})`);
-  return NextResponse.json({ ok: true, claimId: claim.claimId, already: applied.already, clawai, appliedMs });
+  console.log(`[trial/apply] claim ${claim.claimId.slice(0, 8)}… ${applied.already ? "already applied" : "applied"} in ${appliedMs} ms (ClawBox AI: ${clawai}, ClawKeep: ${clawkeep})`);
+  return NextResponse.json({ ok: true, claimId: claim.claimId, already: applied.already, clawai, clawkeep, appliedMs });
 }

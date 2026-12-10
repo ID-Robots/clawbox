@@ -65,6 +65,46 @@ export async function setVoiceAutoReply(enabled: boolean): Promise<void> {
   await set(VOICE_AUTO_REPLY_KEY, enabled);
 }
 
+/**
+ * One lock for the switch's two halves (the gateway's mode, then the store),
+ * shared by the owner's setter and the trial claim's first write — and by
+ * every copy of this module the box loads — so the claim never writes `true`
+ * over an answer the owner gave while it was writing.
+ */
+const AUTO_REPLY_LOCK = Symbol.for("clawbox.voice-auto-reply.lock");
+export function withVoiceAutoReplyLock<T>(fn: () => Promise<T>): Promise<T> {
+  const g = globalThis as unknown as Record<symbol, Promise<unknown> | undefined>;
+  const prev = g[AUTO_REPLY_LOCK] ?? Promise.resolve();
+  const run = prev.then(fn, fn);
+  g[AUTO_REPLY_LOCK] = run.catch(() => undefined);
+  return run;
+}
+
+/**
+ * Spoken replies ON for a trial ClawBox's claim (TASK-3380, called from
+ * `@/lib/trial-defaults` alone): written only where NOTHING is stored, so an
+ * answer the owner gave — either way — is never overwritten, and an
+ * unreadable store writes nothing. The same two halves, in the same order, as
+ * the tts route's switch: OpenClaw's `tts.auto` first (`inbound`, hot-applied,
+ * never a restart) where OpenClaw is the harness, then the store. Answers
+ * whether it wrote.
+ */
+export function enableVoiceAutoReplyIfUnset(harness: "openclaw" | "hermes"): Promise<boolean> {
+  return withVoiceAutoReplyLock(() => enableIfUnsetLocked(harness));
+}
+
+async function enableIfUnsetLocked(harness: "openclaw" | "hermes"): Promise<boolean> {
+  const stored = await getKnown(VOICE_AUTO_REPLY_KEY).catch(() => ({ value: undefined, known: false }));
+  if (!stored.known || stored.value !== undefined) return false;
+  const { openclawIsAbsent, readConfig, runOpenclawConfigSet } = await import("@/lib/openclaw-config");
+  if (harness === "openclaw" && !openclawIsAbsent()) {
+    // The tts route's own short apply wait: the owner's switch waits on this lock.
+    await runOpenclawConfigSet([`${ttsHomeOf(await readConfig())}.auto`, ttsAutoModeFor(true)], { gatewayApplyWaitMs: 3_000 });
+  }
+  await set(VOICE_AUTO_REPLY_KEY, true);
+  return true;
+}
+
 /** The config-store key of the second switch: auto-play every spoken reply. */
 export const VOICE_AUTO_PLAY_ALL_KEY = "voice_auto_play_all";
 

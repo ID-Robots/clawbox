@@ -87,6 +87,8 @@ interface Options {
   v2?: boolean;
   /** More device-store keys — the local-only AI lock (TASK-2501). */
   extraStore?: Record<string, unknown>;
+  /** A trial ClawBox: `/etc/clawbox/trial.env` exists (TASK-3380). Bound to a temp path either way. */
+  trial?: boolean;
 }
 
 /**
@@ -106,7 +108,11 @@ function migrate(cfg: Config, opts: Options = {}): { cfg: Config; changed: boole
     storeBody,
     v2 = false,
     extraStore = {},
+    trial = false,
   } = opts;
+  const trialEnv = path.join(dir, "trial.env");
+  if (trial) writeFileSync(trialEnv, "");
+  else rmSync(trialEnv, { force: true });
   const file = path.join(dir, "config.json");
   writeFileSync(file, JSON.stringify(cfg));
   const store = path.join(dir, "device-store.json");
@@ -134,6 +140,7 @@ function migrate(cfg: Config, opts: Options = {}): { cfg: Config; changed: boole
     SAME_ENDPOINT,
     LOCK_READER,
     ...(v2 ? ["CLAWBOX_OPENCLAW_V2 = True"] : []),
+    `CLAWBOX_TRIAL_ENV_PATH = ${JSON.stringify(trialEnv)}`,
     POLICY,
     "print(json.dumps({'cfg': cfg, 'changed': changed, 'heldToRemove': globals().get('_clawbox_tts_held_to_remove'), 'lockApplied': globals().get('_clawbox_lock_applied', False)}))",
   ].join("\n");
@@ -150,6 +157,24 @@ function speech(cfg: Config): SpeechEntry | undefined {
 }
 
 describe.skipIf(!hasPython3)("gateway-pre-start.sh ClawBox AI cloud voice migration", () => {
+  it("arms a trial ClawBox on the Pro tier its claim carries, which a physical box on that tier is not (TASK-3380)", () => {
+    for (const planTier of [null, "flash", "free"]) {
+      const physical = migrate({}, { deviceTier: PRO_DEVICE_TIER, planTier });
+      expect(speech(physical.cfg)).toBeUndefined();
+      const trial = migrate({}, { deviceTier: PRO_DEVICE_TIER, planTier, trial: true });
+      expect(speech(trial.cfg)).toEqual({ baseUrl: PROXY, model: SPEECH_MODEL, apiKey: TOKEN, ...MANAGED });
+    }
+  });
+
+  it("never withdraws a trial ClawBox's cloud voice over a plan word, and still does on a physical box (TASK-3380)", () => {
+    const armed = { messages: { tts: { providers: { openai: { baseUrl: PROXY, model: SPEECH_MODEL, apiKey: TOKEN, ...MANAGED } } } } };
+    const trial = migrate(structuredClone(armed), { deviceTier: PRO_DEVICE_TIER, planTier: "flash", trial: true });
+    expect(trial.changed).toBe(false);
+    expect(speech(trial.cfg)).toEqual({ baseUrl: PROXY, model: SPEECH_MODEL, apiKey: TOKEN, ...MANAGED });
+    const physical = migrate(structuredClone(armed), { deviceTier: PRO_DEVICE_TIER, planTier: "flash" });
+    expect(speech(physical.cfg)).toBeUndefined();
+  });
+
   it("points the cloud voice at the proxy, pins the model and carries the token", () => {
     const { cfg, changed } = migrate({});
 

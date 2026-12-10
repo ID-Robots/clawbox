@@ -403,6 +403,7 @@ const table: Record<string, string> = {
   "chat.clarify.submit": "Antwoord versturen",
   "chat.clarify.submitFor": "Antwoord versturen op: {question}",
   "chat.clarify.title": "De assistent wacht op een antwoord",
+  "chat.clawaiGettingReady": "ClawBox AI wordt klaargezet, een moment…",
   "chat.closePreview": "Voorbeeld sluiten",
   "chat.composer.options": "Chatopties",
   "chat.connectingGateway": "Verbinden met gateway...",

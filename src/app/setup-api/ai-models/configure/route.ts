@@ -8,6 +8,7 @@ import path, { untraced } from "@/lib/runtime-path";
 import { getAll, set as setConfigKey, setMany } from "@/lib/config-store";
 import { externalEngineSelected } from "@/lib/external-engine";
 import { withLocalAiTransitionLock } from "@/lib/local-ai-transition-lock";
+import { withProviderChangeLock } from "@/lib/provider-change-lock";
 import { HANDOFF_TOKENS_PATH, HANDOFF_TTL_MS } from "@/lib/oauth-handoff";
 import {
   restartGateway,
@@ -3131,7 +3132,7 @@ async function configureModel(request: Request, gateway: GatewayTracker): Promis
     if (clawaiTokenRejected) {
       if (previousClawaiToken && previousClawaiToken === clawboxAiToken) {
         try {
-          await setConfigKey(CLAWBOX_AI_TOKEN_CONFIG_KEY, undefined);
+          await withProviderChangeLock(() => setConfigKey(CLAWBOX_AI_TOKEN_CONFIG_KEY, undefined));
         } catch (err) {
           console.warn("[configure] Could not clear the rejected ClawBox AI token:", err);
         }
@@ -4457,7 +4458,9 @@ async function configureModel(request: Request, gateway: GatewayTracker): Promis
     // the false-success shape: an outcome reported before it happened.
     let hermesWarning: string | undefined;
     if (isLocalScope) {
-      await setMany({
+      // Under the provider-change lock when it carries a ClawBox AI token, as
+      // the cloud save below does.
+      const saveLocalRecords = () => setMany({
         local_ai_configured: true,
         local_ai_provider: ocProvider,
         local_ai_model: config.defaultModel,
@@ -4479,6 +4482,7 @@ async function configureModel(request: Request, gateway: GatewayTracker): Promis
         // exactly as it is.
         ...clawaiPlanForStore,
       });
+      await (isClawAI ? withProviderChangeLock(saveLocalRecords) : saveLocalRecords());
       // Everything above configures OpenClaw. On a Hermes device that left the
       // model running and unreachable: Settings said "configured" while the
       // chat's provider picker had never heard of it, because Hermes keeps its
@@ -4514,7 +4518,11 @@ async function configureModel(request: Request, gateway: GatewayTracker): Promis
           providerPickToForget,
         )
         : null;
-      await setMany({
+      // A ClawBox AI token is written under the provider-change lock: a trial's
+      // detached defaults (src/lib/trial-defaults.ts) read the token and write
+      // it into a credential entry as one step under it, so the account change
+      // lands before that read or after that write, never between them.
+      const saveRecords = () => setMany({
         ai_model_configured: true,
         ai_model_provider: ocProvider,
         ai_model_configured_at: new Date().toISOString(),
@@ -4540,6 +4548,7 @@ async function configureModel(request: Request, gateway: GatewayTracker): Promis
               ? { [EXPLICIT_MODEL_PICKS_KEY]: clawaiPicksToStore }
               : {}),
       });
+      await (isClawAI ? withProviderChangeLock(saveRecords) : saveRecords());
       // The cloud save has landed — see `forgetLocalWasDefault`.
       await forgetLocalWasDefault();
       // A ClawBox AI save is the owner doing the thing a harness fault told

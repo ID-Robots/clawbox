@@ -335,6 +335,11 @@ interface CodingAgentStatusPayload {
      * whole truth.
      */
     anyProviderReady?: boolean;
+    /**
+     * A trial ClawBox whose ClawBox AI token is the one thing missing: the
+     * claim brings it, and this server started before the claim (TASK-3379).
+     */
+    clawaiPending?: boolean;
   };
   /** The providers the box offers — under the local-only AI lock, `local` alone. */
   providers?: unknown;
@@ -352,7 +357,11 @@ async function probeCodingAgent(): Promise<{ ready: boolean; providers: string[]
   // "can this box run at all" — ANY provider where the device answers that,
   // the default's verdict on a server that does not.
   const any = status.readiness?.anyProviderReady;
-  return { ready: typeof any === "boolean" ? any : status.ready === true, providers: codingProvidersFrom(status) };
+  // A trial box registers without waiting for its token: the claim saves it hot,
+  // with no restart to rebuild this list, and until it lands a run answers
+  // not-ready in words that send nobody to a sign-in.
+  const pending = status.readiness?.clawaiPending === true;
+  return { ready: (typeof any === "boolean" ? any : status.ready === true) || pending, providers: codingProvidersFrom(status) };
 }
 
 /**

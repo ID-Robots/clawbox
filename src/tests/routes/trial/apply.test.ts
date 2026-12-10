@@ -12,6 +12,7 @@ const configure = vi.hoisted(() => ({ POST: vi.fn() }));
 const tasks = vi.hoisted(() => ({ startProviderSignInTask: vi.fn() }));
 const harness = vi.hoisted(() => ({ getActiveHarness: vi.fn() }));
 const hermes = vi.hoisted(() => ({ applyClawaiToHermes: vi.fn() }));
+const defaults = vi.hoisted(() => ({ runTrialClaimDefaults: vi.fn(), prepareTrialDefaults: vi.fn(), connectTrialClawkeep: vi.fn() }));
 
 vi.mock("@/lib/config-store", () => ({
   get: vi.fn(async (key: string) => store.get(key)),
@@ -34,6 +35,7 @@ vi.mock("@/app/setup-api/ai-models/configure/route", () => configure);
 vi.mock("@/lib/provider-auth-tasks", () => tasks);
 vi.mock("@/lib/harness", () => harness);
 vi.mock("@/lib/hermes-clawai", () => hermes);
+vi.mock("@/lib/trial-defaults", () => defaults);
 const prep = vi.hoisted(() => ({
   saveOpenclawApiKey: vi.fn(),
   readGatewayProviderAuth: vi.fn(),
@@ -60,6 +62,7 @@ vi.mock("@/app/[...gateway]/route", () => catchAll);
 const NOW = Date.now();
 const TOKEN = "k".repeat(43);
 const CLAWAI = "claw_abcdefghijklmnop";
+const CLAWKEEP = "claw_trialclawkeepplaceholder01";
 
 function claim(extra: Record<string, unknown> = {}) {
   return {
@@ -97,6 +100,7 @@ beforeEach(() => {
   harness.getActiveHarness.mockResolvedValue("openclaw");
   tasks.startProviderSignInTask.mockReturnValue({ ok: true, started: true, task: { id: "task-1" } });
   configure.POST.mockResolvedValue(new Response(JSON.stringify({ success: true, gatewayRestarting: true }), { status: 200 }));
+  defaults.connectTrialClawkeep.mockResolvedValue("none");
 });
 
 describe("POST /setup-api/trial/apply", () => {
@@ -106,6 +110,9 @@ describe("POST /setup-api/trial/apply", () => {
     await expect(apply()).resolves.toEqual({ status: 405, body: null });
     expect(trial.readTrialClaimFile).not.toHaveBeenCalled();
     expect(store.size).toBe(0);
+    expect(tasks.startProviderSignInTask).not.toHaveBeenCalled();
+    expect(defaults.runTrialClaimDefaults).not.toHaveBeenCalled();
+    expect(defaults.connectTrialClawkeep).not.toHaveBeenCalled();
   });
 
   it("answers a GET through the catch-all, as before it existed", async () => {
@@ -164,6 +171,52 @@ describe("POST /setup-api/trial/apply", () => {
     expect(await sent.json()).toEqual({ scope: "primary", provider: "clawai", apiKey: CLAWAI, authMode: "subscription", clawaiTier: "pro" });
   });
 
+  it("starts the trial's claim defaults once the sign-in task ended well, never holding the task for them (TASK-3374)", async () => {
+    await apply();
+    const spec = tasks.startProviderSignInTask.mock.calls[0][0];
+    expect(defaults.runTrialClaimDefaults).not.toHaveBeenCalled();
+    // Never awaited: a defaults run that never settles still lets the task end.
+    defaults.runTrialClaimDefaults.mockReturnValue(new Promise(() => {}));
+    expect(spec.onEnd({ ok: true, result: { success: true } })).toBeUndefined();
+    expect(defaults.runTrialClaimDefaults).toHaveBeenCalledWith(CLAWAI);
+    // A sign-in that failed has no ClawBox AI to set anything up on.
+    defaults.runTrialClaimDefaults.mockClear();
+    spec.onEnd({ ok: false, error: "nope" });
+    expect(defaults.runTrialClaimDefaults).not.toHaveBeenCalled();
+  });
+
+  it("connects ClawKeep on the claim's own token before ClawBox AI's save starts, and says so (TASK-3381)", async () => {
+    const withClawkeep = claim({ clawkeepToken: CLAWKEEP });
+    trial.readTrialClaimFile.mockResolvedValue({ kind: "claim", claim: withClawkeep });
+    defaults.connectTrialClawkeep.mockResolvedValue("connected");
+    await expect(apply()).resolves.toMatchObject({ status: 200, body: { ok: true, clawai: "started", clawkeep: "connected" } });
+    expect(defaults.connectTrialClawkeep).toHaveBeenCalledWith(withClawkeep);
+    expect(defaults.connectTrialClawkeep.mock.invocationCallOrder[0]).toBeLessThan(tasks.startProviderSignInTask.mock.invocationCallOrder[0]);
+    // Never in the trial record.
+    expect(JSON.stringify([...store.entries()])).not.toContain(CLAWKEEP);
+
+    // After the save — which unpairs ClawKeep when a previous ClawBox AI token
+    // differs — it is connected again, whatever the save's end, never awaited.
+    const spec = tasks.startProviderSignInTask.mock.calls[0][0];
+    defaults.connectTrialClawkeep.mockReturnValueOnce(new Promise(() => {}));
+    expect(spec.onEnd({ ok: false, error: "nope" })).toBeUndefined();
+    expect(defaults.connectTrialClawkeep).toHaveBeenCalledTimes(2);
+    // The pairing only: the schedule is the apply's, and an owner's switch-off since stays.
+    expect(defaults.connectTrialClawkeep).toHaveBeenLastCalledWith(withClawkeep, { pairingOnly: true });
+
+    // The same claim again: asked again (it changes nothing twice) and answered.
+    await expect(apply()).resolves.toMatchObject({ status: 200, body: { ok: true, already: true, clawai: "none", clawkeep: "connected" } });
+    expect(tasks.startProviderSignInTask).toHaveBeenCalledTimes(1);
+  });
+
+  it("applies the claim when ClawKeep could not be connected, and without the field (TASK-3381)", async () => {
+    defaults.connectTrialClawkeep.mockResolvedValueOnce("failed");
+    await expect(apply()).resolves.toMatchObject({ status: 200, body: { ok: true, already: false, clawai: "started", clawkeep: "failed" } });
+    expect(store.get("trial")).toMatchObject({ claimId: "claim_1" });
+    store.clear();
+    await expect(apply()).resolves.toMatchObject({ status: 200, body: { ok: true, clawkeep: "none" } });
+  });
+
   it("names a configure that failed as the task's failure", async () => {
     await apply();
     configure.POST.mockResolvedValueOnce(new Response(JSON.stringify({ error: "nope" }), { status: 500 }));
@@ -209,6 +262,17 @@ describe("POST /setup-api/trial/apply {prepare: true}", () => {
     prep.saveOpenclawApiKey.mockResolvedValue({ via: "cli", profileId: "deepseek:default" });
     prep.restartGateway.mockResolvedValue(undefined);
     prep.gatewayIsAbsent.mockReturnValue(false);
+    defaults.prepareTrialDefaults.mockResolvedValue({ memory: "prepared" });
+  });
+
+  it("prepares Memory Shard's cloud embedder and empty index with the pool's placeholder key, after ClawBox AI (TASK-3378)", async () => {
+    await expect(prepare()).resolves.toMatchObject({ status: 200, body: { ok: true, prepared: "prepared", memory: "prepared" } });
+    expect(defaults.prepareTrialDefaults).toHaveBeenCalledWith(prep.saveOpenclawApiKey.mock.calls[0][2]);
+    expect(prep.saveOpenclawApiKey.mock.invocationCallOrder[0]).toBeLessThan(defaults.prepareTrialDefaults.mock.invocationCallOrder[0]);
+    expect(defaults.prepareTrialDefaults.mock.calls[0][0]).not.toBe(CLAWAI);
+
+    defaults.prepareTrialDefaults.mockRejectedValueOnce(new Error("the memory index could not be cleared"));
+    await expect(prepare()).resolves.toEqual({ status: 500, body: { ok: false, code: "prepare_failed" } });
   });
 
   it("installs the provider plugin and holds deepseek:default before any claim, so the claim swaps only the token", async () => {
@@ -248,6 +312,7 @@ describe("POST /setup-api/trial/apply {prepare: true}", () => {
     await expect(prepare()).resolves.toMatchObject({ status: 200, body: { ok: true, prepared: "skipped" } });
     expect(prep.installDeepseekProviderPlugin).not.toHaveBeenCalled();
     expect(prep.saveOpenclawApiKey).not.toHaveBeenCalled();
+    expect(defaults.prepareTrialDefaults).not.toHaveBeenCalled();
   });
 
   it("answers a failure, and is the loopback's alone and absent without trial.env, like the apply", async () => {
@@ -259,5 +324,6 @@ describe("POST /setup-api/trial/apply {prepare: true}", () => {
     trial.isTrialBox.mockResolvedValue(false);
     await expect(prepare()).resolves.toEqual({ status: 405, body: null });
     expect(prep.installDeepseekProviderPlugin).toHaveBeenCalledTimes(1);
+    expect(defaults.prepareTrialDefaults).not.toHaveBeenCalled();
   });
 });

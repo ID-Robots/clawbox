@@ -635,6 +635,133 @@ describe("CodingAgentApp", () => {
   });
 
   /**
+   * A trial ClawBox (TASK-3379): its ClawBox AI comes with the claim, so while
+   * the token is on its way the app says it is getting ready — one calm line,
+   * no checklist, no amber sign-in sentence, no way to a sign-in.
+   */
+  describe("on a trial ClawBox whose ClawBox AI is still on its way", () => {
+    const SIGNED_OUT = {
+      ready: false, wrapperInstalled: true, claudeInstalled: true, clawaiConnected: false,
+      problems: ["ClawBox AI is not connected. Open Settings → AI Models and sign in to ClawBox AI first."],
+    };
+
+    it("says it is setting up ClawBox AI, and nothing else", async () => {
+      stubFetch({
+        enabled: true,
+        readiness: { ...SIGNED_OUT, clawaiPending: true, problems: ["ClawBox AI is still being set up on this trial ClawBox. Try again in a minute."] } as typeof NOT_READY,
+      });
+      render(<CodingAgentApp />);
+      const row = await screen.findByTestId("coding-agent-readiness-pending");
+      expect(within(row).getByRole("status").textContent).toBe(t("ai.settingUp", { provider: t("codingAgent.clawai") }));
+      expect(screen.queryByTestId("coding-agent-readiness-line")).toBeNull();
+      expect(screen.queryByTestId("coding-agent-readiness-settings")).toBeNull();
+      expect(screen.queryByRole("alert")).toBeNull();
+      expect(document.body.textContent).not.toMatch(/sign in/i);
+    });
+
+    it("keeps an Anthropic default's own missing key in view: the ClawBox AI token will not connect it", async () => {
+      const anthropicMissing = "Your Anthropic account is not connected. Open the Coding Agent app → Settings and save an Anthropic API key, or run `claude` in the Terminal app and sign in.";
+      stubFetch({
+        enabled: true,
+        readiness: {
+          ...SIGNED_OUT,
+          clawaiPending: true,
+          problems: [anthropicMissing],
+          providers: [
+            { id: "clawbox-ai", ready: false, problems: ["ClawBox AI is still being set up on this trial ClawBox. Try again in a minute."] },
+            { id: "anthropic", ready: false, problems: [anthropicMissing] },
+          ],
+        } as typeof NOT_READY,
+      });
+      render(<CodingAgentApp />);
+      expect(await screen.findByTestId("coding-agent-readiness-line")).toBeInTheDocument();
+      expect(screen.getByRole("alert").textContent).toBe(anthropicMissing);
+      expect(screen.queryByTestId("coding-agent-readiness-pending")).toBeNull();
+    });
+
+    it("still says it is setting up where ClawBox AI is the default and its token all that is missing", async () => {
+      const pending = "ClawBox AI is still being set up on this trial ClawBox. Try again in a minute.";
+      stubFetch({
+        enabled: true,
+        readiness: {
+          ...SIGNED_OUT,
+          clawaiPending: true,
+          problems: [pending],
+          providers: [{ id: "clawbox-ai", ready: false, problems: [pending] }, { id: "anthropic", ready: false, problems: ["Your Anthropic account is not connected."] }],
+        } as typeof NOT_READY,
+      });
+      render(<CodingAgentApp />);
+      expect(await screen.findByTestId("coding-agent-readiness-pending")).toBeInTheDocument();
+      expect(screen.queryByTestId("coding-agent-readiness-line")).toBeNull();
+    });
+
+    it("a physical box with no token is unchanged: not connected, and the way to Settings", async () => {
+      stubFetch({ enabled: true, readiness: SIGNED_OUT as typeof NOT_READY });
+      render(<CodingAgentApp />);
+      const line = await screen.findByTestId("coding-agent-readiness-line");
+      expect(line.textContent).toBe(t("codingAgent.notReady", { what: `${t("codingAgent.clawai")} · ${t("codingAgent.notConnected")}` }));
+      expect(screen.getByTestId("coding-agent-readiness-settings")).toBeInTheDocument();
+      expect(screen.queryByTestId("coding-agent-readiness-pending")).toBeNull();
+    });
+
+    const statusReads = () => vi.mocked(globalThis.fetch).mock.calls
+      .filter(([input]) => input.toString().startsWith("/setup-api/coding-agent/status")).length;
+    const advance = async (ms: number) => { await act(async () => { await vi.advanceTimersByTimeAsync(ms); }); };
+
+    it("re-reads the status while it is setting up, and the line goes by itself once the token lands", async () => {
+      // An open window had nothing that re-read the box, so a visitor who
+      // opened the app before the claim's token landed kept the spinner for
+      // as long as the window stayed open. No event, no visibility change here.
+      vi.useFakeTimers();
+      try {
+        const box = {
+          enabled: true,
+          readiness: { ...SIGNED_OUT, clawaiPending: true, problems: ["ClawBox AI is still being set up on this trial ClawBox. Try again in a minute."] } as typeof NOT_READY,
+        };
+        stubFetch(box);
+        render(<CodingAgentApp />);
+        await advance(50);
+        expect(screen.getByTestId("coding-agent-readiness-pending")).toBeInTheDocument();
+        const mounted = statusReads();
+
+        await advance(5_000);
+        expect(statusReads()).toBe(mounted + 1);
+        expect(screen.getByTestId("coding-agent-readiness-pending")).toBeInTheDocument();
+
+        // The claim's token lands: the box answers ready.
+        box.readiness = READY;
+        await advance(5_000);
+        expect(screen.queryByTestId("coding-agent-readiness-pending")).toBeNull();
+        expect(screen.queryByTestId("coding-agent-readiness-line")).toBeNull();
+
+        // With the flag gone the reads stop.
+        const settled = statusReads();
+        await advance(60_000);
+        expect(statusReads()).toBe(settled);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("a physical box with no token reads nothing more on its own over the same time", async () => {
+      vi.useFakeTimers();
+      try {
+        stubFetch({ enabled: true, readiness: SIGNED_OUT as typeof NOT_READY });
+        render(<CodingAgentApp />);
+        await advance(50);
+        expect(screen.getByTestId("coding-agent-readiness-line")).toBeInTheDocument();
+        const mounted = statusReads();
+
+        await advance(70_000);
+        expect(statusReads()).toBe(mounted);
+        expect(screen.getByTestId("coding-agent-readiness-line")).toBeInTheDocument();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+  });
+
+  /**
    * The state nothing on the box could describe: everything installed,
    * everything connected, and runs dying on arrival because the model the
    * harness asks for is not one this plan can have.

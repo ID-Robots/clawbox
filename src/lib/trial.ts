@@ -68,6 +68,8 @@ export interface TrialClaim {
   owner?: TrialOwner;
   clawaiToken?: string;
   clawaiTier?: TrialClawaiTier;
+  /** ClawKeep's own credential for the trial owner's portal account (TASK-3381); never in the record. */
+  clawkeepToken?: string;
   portalUrl: string;
 }
 
@@ -124,6 +126,10 @@ export function parseTrialClaim(raw: unknown, now = Date.now()): TrialClaim | nu
     if (typeof c.clawaiToken !== "string" || !CLAWAI_TOKEN_RE.test(c.clawaiToken)) return null;
     claim.clawaiToken = c.clawaiToken;
     if (typeof c.clawaiTier === "string" && CLAWAI_TIERS.has(c.clawaiTier)) claim.clawaiTier = c.clawaiTier as TrialClawaiTier;
+  }
+  if (c.clawkeepToken !== undefined && c.clawkeepToken !== null && c.clawkeepToken !== "") {
+    if (typeof c.clawkeepToken !== "string" || !CLAWAI_TOKEN_RE.test(c.clawkeepToken)) return null;
+    claim.clawkeepToken = c.clawkeepToken;
   }
   if (c.owner && typeof c.owner === "object") {
     const o = c.owner as Record<string, unknown>;

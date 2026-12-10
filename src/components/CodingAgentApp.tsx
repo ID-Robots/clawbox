@@ -920,6 +920,20 @@ export default function CodingAgentApp({ meta }: { meta?: Record<string, string>
     const id = setTimeout(() => { void load(); }, POLL_MS);
     return () => clearTimeout(id);
   }, [anyRunning, anyStarting, load]);
+  // A trial ClawBox whose ClawBox AI is still coming with its claim
+  // (TASK-3379): the token lands within a minute and nothing else re-reads
+  // an idle window, so the "setting up" line would stay for as long as the
+  // window is open. Read on the live poll's beat until the flag is gone; a
+  // hidden page waits for its visible edge. No flag (every physical box), no timer.
+  const clawaiPending = status?.readiness?.clawaiPending === true;
+  useEffect(() => {
+    if (!clawaiPending) return;
+    const id = setInterval(() => {
+      if (document.visibilityState === "hidden") return;
+      void load({ tick: true });
+    }, POLL_MS);
+    return () => clearInterval(id);
+  }, [clawaiPending, load]);
   // The clock the progress estimate reads. Held in state, ticking once a
   // second while a run is live (as the activity pill does), so the bar
   // moves between polls and render stays pure — a Date.now() in render
@@ -1431,6 +1445,12 @@ export default function CodingAgentApp({ meta }: { meta?: Record<string, string>
   if (loading) return <div className={`h-full ${APP_GROUND}`} data-testid="coding-agent-panel" />;
 
   const readiness = status?.readiness;
+  // The "setting up ClawBox AI" card only where ClawBox AI's token is all that
+  // stands in the DEFAULT provider's way: an Anthropic default with no key of
+  // its own keeps its ordinary line, as the token will not connect Anthropic.
+  const clawaiOwn = readiness?.providers?.find((p) => p.id === "clawbox-ai")?.problems;
+  const clawaiSettingUp = readiness?.clawaiPending === true
+    && (!clawaiOwn || readiness.problems.every((m) => clawaiOwn.includes(m)));
   // Only what is missing is ever listed, so a check carries only the words
   // for that.
   const checks: { label: string; ok: boolean; badText: string }[] = readiness
@@ -2357,7 +2377,15 @@ export default function CodingAgentApp({ meta }: { meta?: Record<string, string>
             (2026-10-30 — the four-row checklist went), the box's own sentence
             on how to fix it, Retry for the one fault clearable from here and
             the way to Settings. */}
-        {readiness && !readiness.ready && (() => {
+        {/* A trial ClawBox whose ClawBox AI is still coming with its claim
+            (TASK-3379): one calm line — no checklist, no way to a sign-in. */}
+        {readiness && !readiness.ready && clawaiSettingUp && (
+          <div className={`mt-3 ${CARD_SURFACE} px-3 py-2 flex items-center gap-3`} data-testid="coding-agent-readiness-pending">
+            <span className="material-symbols-rounded text-[var(--text-muted)] shrink-0 animate-spin" style={{ fontSize: 18 }} aria-hidden="true">progress_activity</span>
+            <p className="min-w-0 text-xs text-[var(--text-primary)]" role="status">{t("ai.settingUp", { provider: t("codingAgent.clawai") })}</p>
+          </div>
+        )}
+        {readiness && !readiness.ready && !clawaiSettingUp && (() => {
           const failing = checks.find((c) => !c.ok);
           const what = failing ? `${failing.label} · ${failing.badText}` : (readiness.problems[0] ?? "");
           return (

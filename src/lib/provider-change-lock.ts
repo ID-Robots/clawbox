@@ -13,6 +13,12 @@
  * own automatic switches go through the first). A writer that waits behind a
  * sign-out then reads the box as it is afterwards: the provider signed out.
  *
+ * A ClawBox AI account change takes it too, for its `clawai_token` store write
+ * alone (ai-models/configure, hermes/clawai, `applyClawaiToHermes`): a trial's
+ * detached claim defaults (src/lib/trial-defaults.ts) read that token and
+ * write it into a credential entry as one step under this lock, so an account
+ * switch or sign-out lands before the read or after the write, never between.
+ *
  * NOT re-entrant, and nothing that holds it calls another holder: the sign-out
  * writes no default, and neither writer signs anything out.
  *

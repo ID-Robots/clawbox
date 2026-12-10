@@ -140,6 +140,11 @@ export function parseClaim(body, now = Date.now()) {
     claim.clawaiToken = c.clawaiToken;
     if (CLAWAI_TIERS.has(c.clawaiTier)) claim.clawaiTier = c.clawaiTier;
   }
+  // ClawKeep's own credential for the owner's portal account: a ClawBox AI token's format.
+  if (c.clawkeepToken !== undefined && c.clawkeepToken !== null && c.clawkeepToken !== "") {
+    if (!matches(CLAWAI_TOKEN_RE, c.clawkeepToken)) return null;
+    claim.clawkeepToken = c.clawkeepToken;
+  }
   const owner = {};
   if (c.owner && typeof c.owner === "object") {
     if (typeof c.owner.name === "string" && c.owner.name.trim()) owner.name = c.owner.name.trim().slice(0, 120);

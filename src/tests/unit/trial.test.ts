@@ -116,6 +116,19 @@ describe("parseTrialClaim", () => {
     expect(parseTrialClaim(raw({ owner: { name: "Ada", locale: "de; DROP" } }), NOW)?.owner).toEqual({ name: "Ada" });
   });
 
+  it("keeps ClawKeep's own token and refuses a malformed one as it does ClawBox AI's (TASK-3381)", () => {
+    const keep = "claw_trialclawkeepplaceholder01";
+    expect(parseTrialClaim(raw({ clawkeepToken: keep }), NOW)).toEqual({ ...raw(), clawkeepToken: keep });
+    for (const none of [undefined, null, ""]) {
+      expect(parseTrialClaim(raw({ clawkeepToken: none }), NOW)).not.toHaveProperty("clawkeepToken");
+    }
+    // Without ClawBox AI too: the two are separate credentials.
+    expect(parseTrialClaim(raw({ clawaiToken: undefined, clawkeepToken: keep }), NOW)?.clawkeepToken).toBe(keep);
+    for (const bad of ["sk-not-ours-1234567", "claw_short", `claw_${"a".repeat(20)}/x`, [keep], 12345678]) {
+      expect(parseTrialClaim(raw({ clawkeepToken: bad }), NOW)).toBeNull();
+    }
+  });
+
   it("drops an unknown tier and an empty owner", () => {
     const c = parseTrialClaim(raw({ clawaiTier: "ultra", owner: { name: " ", email: "nope" } }), NOW);
     expect(c).not.toHaveProperty("clawaiTier");
@@ -207,6 +220,13 @@ describe("applyTrialClaim", () => {
     expect(everything).not.toContain(TOKEN);
     expect(everything).not.toContain("claw_abcdefghijkl");
     expect(sha256Hex(TOKEN)).toBe((store.get(TRIAL_RECORD_KEY) as { loginTokenSha256: string }).loginTokenSha256);
+  });
+
+  it("never writes ClawKeep's token to the record or the store (TASK-3381)", async () => {
+    const keep = "claw_trialclawkeepplaceholder01";
+    await applyTrialClaim(parseTrialClaim(raw({ clawkeepToken: keep }), NOW)!, NOW);
+    expect(store.get(TRIAL_RECORD_KEY)).not.toHaveProperty("clawkeepToken");
+    expect(JSON.stringify([...store.entries()])).not.toContain(keep);
   });
 
   it("answers the same claim twice the same way and refuses another", async () => {

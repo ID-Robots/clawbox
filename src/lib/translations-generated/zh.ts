@@ -403,6 +403,7 @@ const table: Record<string, string> = {
   "chat.clarify.submit": "发送答案",
   "chat.clarify.submitFor": "发送对该问题的答案：{question}",
   "chat.clarify.title": "助手正在等待你的回答",
+  "chat.clawaiGettingReady": "正在准备 ClawBox AI，请稍候…",
   "chat.closePreview": "关闭预览",
   "chat.composer.options": "聊天选项",
   "chat.connectingGateway": "正在连接网关...",

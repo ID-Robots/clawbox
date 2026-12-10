@@ -58,6 +58,135 @@ export async function trialDesktopFirstRender(): Promise<boolean> {
   return fetchTrialPasswordPending();
 }
 
+/**
+ * The claim's ClawBox AI setup (TASK-3377), as `GET /setup-api/trial` reads it:
+ * `starting` while its sign-in task runs, `ready` once a token is stored and
+ * nothing runs, `failed` when the task failed and left no token, `none` when
+ * the claim started none (and for every answer that is not one of these).
+ */
+export type TrialClawaiState = "starting" | "ready" | "failed" | "none";
+
+/** How long a held message waits for the claim's ClawBox AI setup. */
+export const TRIAL_CLAWAI_WAIT_MS = 180_000;
+/** How often the box is asked again while it is still setting up. */
+export const TRIAL_CLAWAI_POLL_MS = 2_000;
+
+/** The message was held for the whole wait and the setup still ran: it was not sent. */
+export class TrialClawaiNotReadyError extends Error {
+  constructor() {
+    super("ClawBox AI is still being set up on this trial ClawBox.");
+    this.name = "TrialClawaiNotReadyError";
+  }
+}
+
+// Once the box has said `ready` this page does not ask again.
+let clawaiReady = false;
+
+/** Test-only: forget the `ready` this page heard. */
+export function _resetTrialClawaiForTest(): void {
+  clawaiReady = false;
+}
+
+/**
+ * The claim's ClawBox AI setup. `trial` is the desktop's own trial flag
+ * (`useSettledSessionUser()?.trial`): without it nothing is asked and the
+ * answer is `none`, so a physical box's chat makes no request.
+ */
+export async function fetchTrialClawaiState(trial: boolean, signal?: AbortSignal): Promise<TrialClawaiState> {
+  if (!trial) return "none";
+  if (clawaiReady) return "ready";
+  try {
+    const res = await fetch("/setup-api/trial", signal ? { cache: "no-store", signal } : { cache: "no-store" });
+    if (!res.ok) return "none";
+    const body = await res.json() as { clawai?: unknown };
+    const state = body?.clawai;
+    if (state === "ready") clawaiReady = true;
+    return state === "starting" || state === "ready" || state === "failed" ? state : "none";
+  } catch {
+    return "none";
+  }
+}
+
+function abortError(): Error {
+  const err = new Error("Called off.");
+  err.name = "AbortError";
+  return err;
+}
+
+function abortableSleep(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) { reject(abortError()); return; }
+    const onAbort = () => { clearTimeout(timer); reject(abortError()); };
+    const timer = setTimeout(() => { signal?.removeEventListener("abort", onAbort); resolve(); }, ms);
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
+/**
+ * One status request bounded by Stop and by what is left of the wait: a
+ * request (or body read) that stalls is called off, and settles as an
+ * `AbortError` (Stop) or a `TrialClawaiNotReadyError` (the deadline), never
+ * as an answer the chat would send on.
+ */
+async function askWithin(remainingMs: number, stop?: AbortSignal): Promise<TrialClawaiState> {
+  const ask = new AbortController();
+  let timedOut = false;
+  const timer = setTimeout(() => { timedOut = true; ask.abort(); }, remainingMs);
+  const onStop = () => ask.abort();
+  stop?.addEventListener("abort", onStop, { once: true });
+  try {
+    return await new Promise<TrialClawaiState>((resolve, reject) => {
+      const settle = () => reject(timedOut && !stop?.aborted ? new TrialClawaiNotReadyError() : abortError());
+      if (ask.signal.aborted) { settle(); return; }
+      ask.signal.addEventListener("abort", settle, { once: true });
+      fetchTrialClawaiState(true, ask.signal).then(resolve, reject);
+    });
+  } finally {
+    clearTimeout(timer);
+    stop?.removeEventListener("abort", onStop);
+  }
+}
+
+export interface TrialClawaiWaitOptions {
+  /** Ends the wait with an `AbortError` (the owner pressed Stop). */
+  signal?: AbortSignal;
+  /** Called once, when the first answer is `starting`: the chat says it is getting ready. */
+  onWaiting?: () => void;
+  deadlineMs?: number;
+  pollMs?: number;
+  /** Injected for tests. */
+  now?: () => number;
+  sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
+}
+
+/**
+ * Hold a chat message while the claim's ClawBox AI setup runs: answers the
+ * state the box settled on (anything but `starting`) — at once, with no
+ * request, when `trial` is false — or throws `TrialClawaiNotReadyError` when
+ * it was still `starting` after `deadlineMs`.
+ */
+export async function waitForTrialClawai(trial: boolean, opts: TrialClawaiWaitOptions = {}): Promise<TrialClawaiState> {
+  if (!trial) return "none";
+  const now = opts.now ?? Date.now;
+  const sleep = opts.sleep ?? abortableSleep;
+  const deadlineMs = opts.deadlineMs ?? TRIAL_CLAWAI_WAIT_MS;
+  const pollMs = opts.pollMs ?? TRIAL_CLAWAI_POLL_MS;
+  const started = now();
+  let told = false;
+  for (;;) {
+    if (opts.signal?.aborted) throw abortError();
+    const state = await askWithin(Math.max(0, deadlineMs - (now() - started)), opts.signal);
+    if (opts.signal?.aborted) throw abortError();
+    if (state !== "starting") return state;
+    if (now() - started >= deadlineMs) throw new TrialClawaiNotReadyError();
+    if (!told) {
+      told = true;
+      opts.onWaiting?.();
+    }
+    await sleep(pollMs, opts.signal);
+  }
+}
+
 /** True the first time in a browser session: the desktop prompts for a password once per session. */
 export function claimTrialPasswordPrompt(): boolean {
   try {

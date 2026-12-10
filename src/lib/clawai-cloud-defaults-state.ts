@@ -105,6 +105,15 @@ export interface CloudDefaultsFacts {
    * SKU is no longer a reason to keep a subscriber off what they pay for.
    */
   embeddingsSupported: boolean;
+  /**
+   * This box is a trial ClawBox on a cloud VM (`/etc/clawbox/trial.env`,
+   * TASK-3374). Its claim's ClawBox AI covers the cloud voice and the cloud
+   * embedder whatever tier word the claim carries: the trial is sold as Pro
+   * with a usage cap, and a VM has no voice and no embedding model of its own
+   * to fall back to. Absent on every other box, which keeps the plan rules
+   * below exactly as they were.
+   */
+  trial?: boolean;
 }
 
 /** One capability's verdict. */
@@ -140,25 +149,27 @@ function paid(entitlement: ClawboxAiPlanTier | null): boolean {
  *  - TTS is Max-only on the proxy, which answers 403 to Free and Pro. Pointing
  *    an unentitled box at it would be worse than leaving it alone: every spoken
  *    reply would pay a failed round trip before falling back to the voice the
- *    box already has.
+ *    box already has. A trial ClawBox is covered whatever its tier word
+ *    (`facts.trial`).
  *  - EMBEDDINGS need a paid plan and a proxy route that answers. Unknown
  *    entitlement is LOCAL here rather than cloud, because moving the index off
  *    the device invalidates its fingerprint and costs a full reindex — not
- *    something to spend on a guess.
+ *    something to spend on a guess. A trial ClawBox is covered whatever its
+ *    tier word (`facts.trial`); the route still has to answer.
  */
 export function resolveClawaiCloudDefaults(facts: CloudDefaultsFacts): CloudDefaults {
   return {
     stt: facts.linked ? CLOUD : local("not_linked"),
     tts: !facts.linked
       ? local("not_linked")
-      : facts.entitlement === CLOUD_TTS_ENTITLED_TIER
+      : facts.entitlement === CLOUD_TTS_ENTITLED_TIER || facts.trial === true
         ? CLOUD
         : local("plan"),
     embeddings: !facts.linked
       ? local("not_linked")
       : !facts.embeddingsSupported
         ? local("edition")
-        : !paid(facts.entitlement)
+        : !paid(facts.entitlement) && facts.trial !== true
           ? local("plan")
           : facts.embeddingsRouteReady
             ? CLOUD

@@ -778,11 +778,16 @@ export const CLAWBOX_AI_SPEECH_TIER = "pro";
  * and claiming one would put the panel back to calling a 403 a configured
  * voice. That is the right direction HERE and not in the boot scripts' delete
  * arms, which must be told before they destroy anything.
+ *
+ * A trial ClawBox is entitled whatever its tier word (TASK-3380): its claim
+ * covers the cloud voice, as `resolveClawaiCloudDefaults` says for it.
  */
 export async function speechEntitledTier(): Promise<boolean> {
   try {
     const { readClawaiEntitlementTier } = await import("@/lib/clawai-plan-tier");
-    return (await readClawaiEntitlementTier()) === CLAWBOX_AI_SPEECH_TIER;
+    if ((await readClawaiEntitlementTier()) === CLAWBOX_AI_SPEECH_TIER) return true;
+    const { isTrialBox } = await import("@/lib/trial");
+    return await isTrialBox();
   } catch {
     return false;
   }
