@@ -151,7 +151,11 @@ export function landscapeCellsToStore(stored: PhoneIconCells | null, cells: Icon
     kept[id] = place;
     taken.add(at(place));
   }
-  return { cols, ...(stored?.rows !== undefined ? { rows: stored.rows } : {}), cells: { ...kept, ...written } };
+  const merged = { ...kept, ...written };
+  // A kept cell may stand right of a narrower grid's edge: the stored column
+  // count covers it, or the write is rejected (`parsePhoneCells`).
+  const width = Object.values(merged).reduce((w, cell) => Math.max(w, cell.col + 1), cols);
+  return { cols: width, ...(stored?.rows !== undefined ? { rows: stored.rows } : {}), cells: merged };
 }
 
 /**

@@ -354,4 +354,14 @@ describe("a drop on the phone on its side (landscape)", () => {
     expect(kept.cells["desktop-files"]).toEqual({ row: 9, col: 2 });
     expect(kept.cells["desktop-terminal"]).toEqual({ row: 7, col: 1 });
   });
+
+  it("stores a column count that covers a kept cell right of a narrower grid's edge", () => {
+    // Upright (4 wide) Terminal stands in the last column; on its side the grid is only 3 wide.
+    const stored: PhoneIconCells = { cols: COLS, rows: ROWS, cells: { "desktop-settings": { row: 0, col: 0 }, "desktop-terminal": { row: 1, col: COLS - 1 } } };
+    const kept = homePages.landscapeCellsToStore(stored, { "desktop-settings": { row: 0, col: 1 } }, COLS - 1, "desktop-settings");
+    expect(kept.cells["desktop-terminal"]).toEqual({ row: 1, col: COLS - 1 });
+    expect(kept.cols).toBeGreaterThan(COLS - 1);
+    // So the write is not rejected: it parses back whole.
+    expect(parsePhoneCells(JSON.stringify(kept))?.cells).toEqual(kept.cells);
+  });
 });
