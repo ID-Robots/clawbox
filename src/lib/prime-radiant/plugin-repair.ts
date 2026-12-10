@@ -54,7 +54,7 @@ import { cleanInterruptedSeed } from "./starter-pages";
 import { validateFrontmatter } from "./schema";
 import { readRetiredLedger, stateDbExists, withStateDb } from "./state-db";
 import { INDEX_FILE, readVaultSnapshot, vaultInitialised, vaultOperation } from "./vault";
-import { addToIndex } from "./writer";
+import { addToIndex, removeFromIndex } from "./writer";
 
 /** The `pass_state` key that says the repair has run on this vault. */
 export const REPAIR_STATE_KEY = "memory_wiki_repair";
@@ -322,7 +322,7 @@ export async function adoptPluginPages(vault: string = vaultDir(), now: () => Da
     (paths: string[]) => `${ADOPT_COMMIT_PREFIX} (${paths.length})`,
     async (tx) => {
       // An interrupted starter seed's files go first: its links never ride along in this commit's index.md.
-      await cleanInterruptedSeed(vault);
+      const cleaned = await cleanInterruptedSeed(vault);
       // Read under the lock: what the commit changes is what is on disk now.
       const snapshot = await tx.snapshot();
       const valid = snapshot.pages.flatMap((p) => (p.parsed.ok ? [{ path: p.path, frontmatter: p.parsed.frontmatter }] : []));
@@ -340,7 +340,13 @@ export async function adoptPluginPages(vault: string = vaultDir(), now: () => Da
         adopted.push({ path: page.path, title: frontmatter.title });
       }
       if (adopted.length > 0) {
-        const next = addToIndex(snapshot.indexBody, adopted);
+        let index = snapshot.indexBody;
+        // An index.md cleanup kept (the owner changed it since) still links the starter pages it took out:
+        // those links go, the owner's own text stays.
+        if (index !== null && !cleaned.includes(INDEX_FILE)) {
+          for (const rel of cleaned) if (!(await fs.lstat(abs(vault, rel)).then(() => true, () => false))) index = removeFromIndex(index, rel);
+        }
+        const next = addToIndex(index, adopted);
         if (next !== snapshot.indexBody) await tx.write(INDEX_FILE, next);
       }
       return adopted.map((a) => a.path);

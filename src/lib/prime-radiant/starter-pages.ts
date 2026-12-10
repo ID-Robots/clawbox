@@ -325,14 +325,14 @@ function sha256(text: string): string {
  * page or index.md that is uncommitted and still exactly as the seed wrote
  * it. Anything else (an owner's edit since) stays, and makes the tree dirty.
  * Callers hold the vault's lock (a seed, and the memory-wiki adoption before
- * it commits index.md).
+ * it commits index.md). Returns the paths it put back or took out.
  */
-export async function cleanInterruptedSeed(vault: string): Promise<void> {
+export async function cleanInterruptedSeed(vault: string): Promise<string[]> {
   let listed: unknown;
   try {
     listed = (JSON.parse(await fs.readFile(pendingFile(vault), "utf8")) as { files?: unknown }).files;
   } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === "ENOENT") return;
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") return [];
     listed = [];
   }
   const ours: string[] = [];
@@ -377,6 +377,7 @@ export async function cleanInterruptedSeed(vault: string): Promise<void> {
   }
   await restorePaths(vault, ours);
   await fs.rm(pendingFile(vault), { force: true });
+  return ours;
 }
 
 /** Whether any knowledge page was ever committed on the vault's current branch. */

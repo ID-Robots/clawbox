@@ -455,6 +455,27 @@ describe("starter pages: when they are written", () => {
     expect((await git(vault, ["status", "--porcelain", "--untracked-files=all"])).stdout.trim()).toBe("");
   });
 
+  it("memory-wiki's adoption over an interrupted seed's index.md the owner changed since (not in HEAD): keeps the owner's text, links no missing starter page", async () => {
+    const vault = newVault();
+    await ensureVault(vault);
+    await git(vault, ["rm", "--quiet", "index.md"]);
+    await git(vault, ["commit", "--quiet", "-m", "no index.md"]);
+    crash.on = true;
+    await expect(seedStarterPagesOnce(vault, () => NOW)).rejects.toThrow("process died");
+    crash.on = false;
+    fs.appendFileSync(path.join(vault, "index.md"), "\nThe owner's own line.\n");
+    fs.mkdirSync(path.join(vault, "syntheses"));
+    fs.writeFileSync(path.join(vault, "syntheses", "acme-roadmap.md"), PLUGIN_SYNTHESIS);
+    expect((await adoptPluginPages(vault, () => NOW)).adopted).toEqual(["syntheses/acme-roadmap.md"]);
+    const committed = (await git(vault, ["show", "HEAD:index.md"])).stdout;
+    expect(committed).toContain("The owner's own line.");
+    expect(committed).toContain("[[syntheses/acme-roadmap]]");
+    for (const p of STARTER_PAGE_PATHS) {
+      expect(fs.existsSync(path.join(vault, ...p.split("/")))).toBe(false);
+      expect(committed).not.toContain(`[[${p.replace(/\.md$/, "")}]]`);
+    }
+  });
+
   it("a deleted starter page is never added again", async () => {
     const vault = newVault();
     await ensureVault(vault);
