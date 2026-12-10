@@ -848,6 +848,7 @@ export default function NewAppWizardCard({
     setImages([]);
     setBrief("");
     setName("");
+    setStack("");
     setError(null);
     writeDraft(null);
     setSavedAt(null);

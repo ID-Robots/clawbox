@@ -610,6 +610,7 @@ describe("NewAppWizardCard — the planner", () => {
   it("clears everything only on a second press", () => {
     render(<NewAppWizardCard onClose={() => {}} />);
     fireEvent.change(screen.getByTestId("coding-agent-new-name"), { target: { value: "Shop" } });
+    fireEvent.change(screen.getByTestId("coding-agent-new-stack"), { target: { value: "Vue" } });
     type("Something");
     const clear = screen.getByTestId("coding-agent-planner-clear");
     fireEvent.click(clear);
@@ -618,6 +619,7 @@ describe("NewAppWizardCard — the planner", () => {
     fireEvent.click(clear);
     expect(brief().value).toBe("");
     expect((screen.getByTestId("coding-agent-new-name") as HTMLInputElement).value).toBe("");
+    expect(screen.getByTestId("coding-agent-new-stack")).toHaveValue("");
   });
 
   it("refuses a brief over the run's ceiling and says so", () => {
