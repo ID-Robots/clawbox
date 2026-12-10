@@ -45,7 +45,7 @@ describe("the planner's prompts", () => {
     const plain = buildNewAppPrompt({ name: "Shop", description: "x", template: "nextjs" });
     const lines = buildNewAppPrompt({ name: "Shop", description: "x", template: "nextjs", stack: "  Vue 3 +\n Pinia. " }).split("\n");
     expect(lines.slice(0, 2)).toEqual(plain.split("\n"));
-    expect(lines[2]).toBe("Build it with this stack: Vue 3 + Pinia. Use it in place of any framework the step above names, keep everything else that step asks for, and name the stack in the task you give the coding agent.");
+    expect(lines[2]).toBe("Build it with this stack: Vue 3 + Pinia. Where the step above names a different framework or language, use this stack instead; keep everything else that step asks for, and name the stack in the task you give the coding agent.");
     expect(lines).toHaveLength(3);
     for (const stack of ["", "   ", undefined]) expect(buildNewAppPrompt({ name: "Shop", description: "x", template: "nextjs", stack })).toBe(plain);
   });

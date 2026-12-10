@@ -77,7 +77,7 @@ describe("NewAppWizardCard", () => {
         view.unmount();
       };
       fill("Svelte with plain JS");
-      expect(heard[0]).toContain("\nBuild it with this stack: Svelte with plain JS. Use it in place of any framework the step above names");
+      expect(heard[0]).toContain("\nBuild it with this stack: Svelte with plain JS. Where the step above names a different framework or language, use this stack instead;");
       fill("");
       expect(heard[1]).toBe(buildNewAppPrompt({ name: "Shop", description: "An invoice generator", template: "nextjs" }));
       expect(heard[1]).not.toContain("Build it with this stack");
@@ -86,11 +86,10 @@ describe("NewAppWizardCard", () => {
     }
   });
 
-  it("keeps the stack in the draft, and offers it only for a new app", async () => {
+  it("keeps the stack in the draft — even with nothing else typed — and offers it only for a new app", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => new Response("[]", { status: 200, headers: { "content-type": "application/json" } })));
     try {
       const first = render(<NewAppWizardCard onClose={() => {}} />);
-      fireEvent.change(screen.getByTestId("coding-agent-new-name"), { target: { value: "Shop" } });
       fireEvent.change(screen.getByTestId("coding-agent-new-stack"), { target: { value: "Vue" } });
       first.unmount();
       render(<NewAppWizardCard onClose={() => {}} />);

@@ -396,7 +396,7 @@ function stackLines(stack: string | undefined): string[] {
   const text = (stack ?? "").replace(/\s+/gu, " ").trim();
   if (!text) return [];
   const one = text.replace(/[.\s]+$/u, "") || text;
-  return [`Build it with this stack: ${one}. Use it in place of any framework the step above names, keep everything else that step asks for, and name the stack in the task you give the coding agent.`];
+  return [`Build it with this stack: ${one}. Where the step above names a different framework or language, use this stack instead; keep everything else that step asks for, and name the stack in the task you give the coding agent.`];
 }
 
 /**

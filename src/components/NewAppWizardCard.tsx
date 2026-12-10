@@ -150,9 +150,9 @@ function writeDraft(draft: PlannerDraft | null): void {
   }
 }
 
-/** Nothing worth keeping: no name, no brief, no pictures. */
-function draftIsEmpty(d: Pick<PlannerDraft, "name" | "brief" | "images">): boolean {
-  return !d.name.trim() && !d.brief.trim() && d.images.length === 0;
+/** Nothing worth keeping: no name, no brief, no stack, no pictures. */
+function draftIsEmpty(d: Pick<PlannerDraft, "name" | "brief" | "stack" | "images">): boolean {
+  return !d.name.trim() && !d.brief.trim() && !d.stack.trim() && d.images.length === 0;
 }
 
 /**
