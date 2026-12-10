@@ -89,8 +89,13 @@ function isObject(value: unknown): value is Json {
  * is never overwritten with the claim's token. Asked right before each write.
  */
 async function claimTokenIsCurrent(token: string): Promise<boolean> {
+  return (await currentClawaiToken()) === token;
+}
+
+/** The box's ClawBox AI credential as it is now (`clawai_token`), or null. */
+async function currentClawaiToken(): Promise<string | null> {
   const { value } = await getKnown("clawai_token");
-  return typeof value === "string" && value.trim() === token;
+  return typeof value === "string" && value.trim() ? value.trim() : null;
 }
 
 /**
@@ -226,9 +231,14 @@ async function releaseHeldMemorySearch(token: string): Promise<boolean> {
   const remote = isObject(search.remote) ? search.remote : {};
   if (typeof remote.baseUrl !== "string" || !embedEndpointAllowed("cloud", remote.baseUrl.trim())) return false;
   const keyIsPlain = remote.apiKey === undefined || typeof remote.apiKey === "string";
-  if (keyIsPlain && !(await claimTokenIsCurrent(token))) return false;
+  // The key is the box's ClawBox AI credential as it is NOW: the claim's token,
+  // or the account the owner connected since the sign-in ended — never the
+  // claim's over a newer one. Search still goes on with it.
+  const key = keyIsPlain ? await currentClawaiToken() : null;
+  if (keyIsPlain && !key) return false;
+  if (key && key !== token) console.log("[trial-defaults] memory search takes the ClawBox AI account connected since the claim");
   await runOpenclawConfigSetBatch([
-    ...(keyIsPlain ? [[`${home}.remote.apiKey`, token]] : []),
+    ...(keyIsPlain && key ? [[`${home}.remote.apiKey`, key]] : []),
     [`${home}.enabled`, "true", "--json"],
   ]);
   invalidateMemoryStatusCache();

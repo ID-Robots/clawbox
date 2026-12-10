@@ -318,12 +318,22 @@ describe("runTrialClaimDefaults: Memory Shard (TASK-3378)", () => {
     expect(oc.runOpenclawConfigSetBatch).toHaveBeenCalledWith([["memory.search.enabled", "true", "--json"]]);
   });
 
-  it("never hands memory search the claim's token once another ClawBox AI account is connected", async () => {
+  it("turns memory search on with the account the owner connected since, never the claim's token over it", async () => {
     mem.store.set("clawai_token", "claw_owner_account_b");
     oc.readConfig.mockResolvedValue(held());
     await runTrialClaimDefaults(TOKEN);
+    expect(oc.runOpenclawConfigSetBatch).toHaveBeenCalledWith([
+      ["memory.search.remote.apiKey", "claw_owner_account_b"],
+      ["memory.search.enabled", "true", "--json"],
+    ]);
+    expect(JSON.stringify(oc.runOpenclawConfigSetBatch.mock.calls)).not.toContain(TOKEN);
+  });
+
+  it("holds memory search off when the box has been signed out of ClawBox AI since", async () => {
+    mem.store.delete("clawai_token");
+    oc.readConfig.mockResolvedValue(held());
+    await runTrialClaimDefaults(TOKEN);
     expect(oc.runOpenclawConfigSetBatch).not.toHaveBeenCalled();
-    expect(gw.ask).not.toHaveBeenCalled();
   });
 
   it("on the edition without OpenClaw only switches Memory Shard on, before the cloud defaults pin the embedder and run the pass", async () => {
