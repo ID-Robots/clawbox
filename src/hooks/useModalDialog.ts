@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useRef, type RefObject } from "react";
+import { useContext, useEffect, useRef, type RefObject } from "react";
+import { MobileBackSuspended } from "@/lib/mobile-back";
 
 // One modal-dialog behaviour for the whole desktop.
 //
@@ -193,8 +194,15 @@ export function useModalDialog<T extends HTMLElement = HTMLDivElement>({
     closeRef.current = onClose;
   }, [onClose]);
 
+  // In a phone window kept mounted off screen (page.tsx, TASK-3385) the dialog
+  // stays open but lets go of the page: nothing outside it stays inert, and
+  // Tab and Escape belong to the window on screen. It takes them back when its
+  // window does.
+  const offScreen = useContext(MobileBackSuspended);
+  const active = open && !offScreen;
+
   useEffect(() => {
-    if (!open) return;
+    if (!active) return;
     const panel = panelRef.current;
     if (!panel) {
       // Silence here would mean a dialog with no trap and no signal — the worst
@@ -278,7 +286,7 @@ export function useModalDialog<T extends HTMLElement = HTMLDivElement>({
       // case where the trigger itself was removed by the action just taken.
       if (restoreTarget && restoreTarget.isConnected) restoreTarget.focus?.();
     };
-  }, [open]);
+  }, [active]);
 
   return panelRef;
 }

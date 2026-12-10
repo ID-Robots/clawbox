@@ -20,7 +20,7 @@
  */
 import { createContext, useContext, useEffect, useRef, useState, useSyncExternalStore } from "react";
 
-type Entry = { id: number; run: () => void; owner?: string };
+type Entry = { id: number; run: () => void; owner?: string; suspended: boolean };
 
 /**
  * The owner the phone chat's own overlays (its menu and its bottom sheets)
@@ -32,7 +32,11 @@ export const CHAT_MOBILE_BACK = "chat";
 
 /**
  * True inside a phone window kept mounted off screen (page.tsx, TASK-3385):
- * its screens claim no Back until it is the window on screen again.
+ * its screens claim no Back until it is the window on screen again. Their
+ * levels keep their place in the stack meanwhile and are only skipped, so on
+ * return the deepest screen is still on top — re-registering them would order
+ * them by effect order instead, a child's (the Files editor) before its
+ * parent's (the folder).
  */
 export const MobileBackSuspended = createContext(false);
 
@@ -44,30 +48,40 @@ function emit() {
   for (const l of listeners) l();
 }
 
-export function registerMobileBack(run: () => void, owner?: string): () => void {
-  const entry: Entry = { id: nextId++, run, owner };
+function addEntry(run: () => void, owner: string | undefined, suspended: boolean): Entry {
+  const entry: Entry = { id: nextId++, run, owner, suspended };
   stack = [...stack, entry];
-  emit();
-  return () => {
-    const before = stack.length;
-    stack = stack.filter((e) => e.id !== entry.id);
-    if (stack.length !== before) emit();
-  };
+  if (!suspended) emit();
+  return entry;
+}
+
+function removeEntry(entry: Entry) {
+  const before = stack.length;
+  stack = stack.filter((e) => e.id !== entry.id);
+  if (stack.length !== before && !entry.suspended) emit();
+}
+
+export function registerMobileBack(run: () => void, owner?: string): () => void {
+  const entry = addEntry(run, owner, false);
+  return () => removeEntry(entry);
 }
 
 /**
  * Runs the deepest in-app Back. Returns false when no screen claimed it. With
  * an `owner`, only a deepest level registered under that owner counts.
+ * Suspended levels (a window kept off screen) are passed over.
  */
 export function runMobileBack(owner?: string): boolean {
-  const top = stack[stack.length - 1];
+  const top = stack.findLast((e) => !e.suspended);
   if (!top || (owner !== undefined && top.owner !== owner)) return false;
   top.run();
   return true;
 }
 
 export function mobileBackDepth(): number {
-  return stack.length;
+  let depth = 0;
+  for (const e of stack) if (!e.suspended) depth++;
+  return depth;
 }
 
 export function subscribeMobileBack(listener: () => void): () => void {
@@ -89,12 +103,27 @@ export function useMobileBack(active: boolean, onBack: () => void, levels = 1, o
   const ref = useRef(onBack);
   useEffect(() => { ref.current = onBack; });
   const suspended = useContext(MobileBackSuspended);
-  const count = active && !suspended ? Math.max(0, Math.floor(levels)) : 0;
+  const suspendedRef = useRef(suspended);
+  const mine = useRef<Entry[]>([]);
+  const count = active ? Math.max(0, Math.floor(levels)) : 0;
   useEffect(() => {
     if (count === 0) return;
-    const offs = Array.from({ length: count }, () => registerMobileBack(() => ref.current(), owner));
-    return () => { for (const off of offs.reverse()) off(); };
+    const entries = Array.from({ length: count }, () => addEntry(() => ref.current(), owner, suspendedRef.current));
+    mine.current = entries;
+    return () => {
+      mine.current = [];
+      for (const entry of entries.reverse()) removeEntry(entry);
+    };
   }, [count, owner]);
+  // Hidden or shown again: the same entries, in the same place.
+  useEffect(() => {
+    suspendedRef.current = suspended;
+    let changed = false;
+    for (const entry of mine.current) {
+      if (entry.suspended !== suspended) { entry.suspended = suspended; changed = true; }
+    }
+    if (changed) emit();
+  }, [suspended]);
 }
 
 /** The width below which the desktop draws every app full-screen (page.tsx). */

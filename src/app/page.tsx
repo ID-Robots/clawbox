@@ -3781,14 +3781,22 @@ function ChromeDesktopInner() {
   // leave the screen empty).
   const phoneWindows = isMobile ? openWindows.filter((w) => !w.minimized && allApps.some((a) => a.id === w.appId)) : [];
   const phoneWindow = phoneWindows.length === 0 ? null : phoneWindows.reduce((a, b) => (a.zIndex > b.zIndex ? a : b));
-  // The windows that have been on the phone's screen on this page (TASK-3385):
-  // they stay mounted, hidden, while Home or another app is up, so what is in
-  // them — an unsaved Files edit — is still there when they come back.
-  const phoneWindowId = phoneWindow?.id ?? null;
+  // The Files windows that have been on the phone's screen on this page
+  // (TASK-3385): they stay mounted, hidden, while Home or another app is up,
+  // so an unsaved edit is still there when they come back. Only Files: every
+  // other app unmounts off screen as before (a Vault back at its PIN gate, an
+  // app frame's bridge gone). A window that closes is let go.
+  const phoneKeepId = phoneWindow?.appId === "files" ? phoneWindow.id : null;
+  const openWindowIds = openWindows.map((w) => w.id).join("\n");
   const [phoneKept, setPhoneKept] = useState<ReadonlySet<string>>(() => new Set());
   useEffect(() => {
-    if (phoneWindowId) setPhoneKept((prev) => (prev.has(phoneWindowId) ? prev : new Set(prev).add(phoneWindowId)));
-  }, [phoneWindowId]);
+    const open = new Set(openWindowIds ? openWindowIds.split("\n") : []);
+    setPhoneKept((prev) => {
+      const next = new Set([...prev].filter((id) => open.has(id)));
+      if (phoneKeepId) next.add(phoneKeepId);
+      return next.size === prev.size && [...next].every((id) => prev.has(id)) ? prev : next;
+    });
+  }, [phoneKeepId, openWindowIds]);
   const noticeZIndex = noticeLayerZIndex({
     slot: noticeSlot,
     next: nextZIndex,
@@ -4385,8 +4393,9 @@ function ChromeDesktopInner() {
       {/* Windows — mobile: fullscreen, desktop: ChromeWindow */}
       {isMobile ? (
         // Mobile: the topmost non-minimized window (`phoneWindow`) full
-        // screen. One that has been on screen and is not now stays mounted,
-        // hidden and inert, its in-app Back levels let go (TASK-3385).
+        // screen. A Files window that has been on screen and is not now stays
+        // mounted, hidden and inert, its in-app Back levels and modal effects
+        // suspended (TASK-3385).
         openWindows.map((top) => {
           const shown = top.id === phoneWindow?.id;
           if (!shown && !phoneKept.has(top.id)) return null;

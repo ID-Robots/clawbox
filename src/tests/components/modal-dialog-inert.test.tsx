@@ -2,6 +2,7 @@ import { useState } from "react";
 import { describe, expect, it } from "vitest";
 import { fireEvent, render, screen } from "@/tests/helpers/test-utils";
 import { useModalDialog } from "@/hooks/useModalDialog";
+import { MobileBackSuspended } from "@/lib/mobile-back";
 
 /**
  * Where `inert` / `aria-hidden` may and may not be applied.
@@ -89,5 +90,40 @@ describe("useModalDialog — background inerting", () => {
     // The control inside the dialog has to stay reachable by role, or the
     // dialog is as unusable as the page it is covering.
     expect(screen.getByRole("button", { name: "dialog control" })).toBeInTheDocument();
+  });
+
+  // TASK-3385: a Files window kept mounted off screen on the phone keeps its
+  // dialog open, but must not keep the shelf inert or trap Tab meanwhile.
+  it("lets go of the page while its window is kept off screen, and takes it back when shown", () => {
+    const tree = (offScreen: boolean, onClose: () => void) => (
+      <div>
+        <button type="button">shelf control</button>
+        <MobileBackSuspended value={offScreen}>
+          <Harness open onClose={onClose} />
+        </MobileBackSuspended>
+      </div>
+    );
+    let closed = 0;
+    const onClose = () => { closed++; };
+    const { rerender } = render(tree(false, onClose));
+    const shelf = screen.getByText("shelf control");
+    expect(shelf).toHaveAttribute("inert");
+
+    rerender(tree(true, onClose));
+    expect(shelf).not.toHaveAttribute("inert");
+    expect(shelf).not.toHaveAttribute("aria-hidden");
+    // Still open, its state kept — but Escape is not its to take.
+    expect(document.querySelector('[role="dialog"]')).toBeInTheDocument();
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(closed).toBe(0);
+    shelf.focus();
+    fireEvent.keyDown(document, { key: "Tab" });
+    expect(document.activeElement).toBe(shelf);
+
+    rerender(tree(false, onClose));
+    expect(shelf).toHaveAttribute("inert");
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "dialog control" }));
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(closed).toBe(1);
   });
 });

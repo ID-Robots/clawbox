@@ -248,10 +248,6 @@ describe("keyboard and screen-reader reach", () => {
     // so the popstate order runs and the depth stays in step.
     expect(src).toMatch(/const phoneBack = useCallback\(\(\) => \{ window\.history\.back\(\); \}, \[\]\);/);
     expect(src).toMatch(/\+ \(phoneRecentsOpen \? 1 : 0\) \+ visibleWindowCount \+ inAppBackDepth;/);
-    // Mounted on a desktop too, so a window photographed as the phone layout
-    // widened lets its picture go when it closes there (TASK-3385).
-    expect(src).toMatch(/<PhoneRecents\n/);
-    expect(src).not.toMatch(/isMobile && \(\s*<PhoneRecents/);
     const handler = src.match(/const handleBack = [\s\S]*?window\.addEventListener\("popstate", handleBack\);/)?.[0] ?? "";
     expect(handler.indexOf("if (phoneRecentsOpen) { setRecentsOpen(false); return; }")).toBeGreaterThan(-1);
     expect(handler.indexOf("phoneRecentsOpen")).toBeLessThan(handler.indexOf("closeWindow(top.id)"));

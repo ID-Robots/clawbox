@@ -134,6 +134,11 @@ function forgetClosed(open: ReadonlySet<string>) {
   }
 }
 
+/** Test seam: the windows Recents still holds an element or a picture of. */
+export function heldPhoneWindowsForTests(): string[] {
+  return [...new Set([...liveWindows.keys(), ...snapshots.keys()])];
+}
+
 /** Test seam. */
 export function resetPhoneSnapshotsForTests() {
   liveWindows.clear();
