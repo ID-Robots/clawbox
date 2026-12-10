@@ -320,4 +320,38 @@ describe("a drop on the phone on its side (landscape)", () => {
     expect(shared(back)).toBe(0);
     expect(back["desktop-terminal"]).toEqual({ row: 0, col: 1 });
   });
+
+  it("keeps the upright-only app's cell when landscape placed a new app on it by itself and the user dragged another icon", () => {
+    // Upright: Terminal (drawn upright only) holds the first row's second cell.
+    const stored: PhoneIconCells = { cols: COLS, rows: ROWS, cells: { "desktop-settings": { row: 0, col: 0 }, "desktop-terminal": { row: 0, col: 1 }, "desktop-files": { row: 7, col: 1 } } };
+    // On its side a newly installed app with no cell is placed in the first free
+    // cell — Terminal's, which landscape does not draw.
+    const landscapeIds = ["desktop-settings", "desktop-files", "desktop-new"];
+    const drawn = placePhoneIcons(landscapeIds, stored, 8, dense(landscapeIds));
+    expect(drawn["desktop-new"]).toEqual({ row: 0, col: 1 });
+    // The user drags a DIFFERENT icon: Settings to the third row's last upright column.
+    const moved = dropPhoneIcon(drawn, "desktop-settings", { row: 2, col: 3 });
+    const kept = homePages.landscapeCellsToStore(stored, moved, 8, "desktop-settings");
+    expect(shared(kept.cells)).toBe(0);
+    expect(kept.cells["desktop-terminal"]).toEqual({ row: 0, col: 1 });
+    expect(kept.cells["desktop-settings"]).toEqual({ row: 2, col: 3 });
+    expect(kept.cells).not.toHaveProperty("desktop-new");
+    // Upright again: Terminal is where it was, the new app takes a free cell, nothing shared.
+    const ids = ["desktop-settings", "desktop-terminal", "desktop-files", "desktop-new"];
+    const back = placePhoneIcons(ids, rebasePhoneCells(parsePhoneCells(JSON.stringify(kept)), ROWS), COLS, dense(ids));
+    expect(shared(back)).toBe(0);
+    expect(back["desktop-terminal"]).toEqual({ row: 0, col: 1 });
+    expect(back["desktop-settings"]).toEqual({ row: 2, col: 3 });
+    expect(back["desktop-files"]).toEqual({ row: 7, col: 1 });
+    expect(back["desktop-new"]).toEqual({ row: 0, col: 0 });
+  });
+
+  it("still lets the icon the user dropped there displace the upright-only app (a swap)", () => {
+    const landscapeIds = ["desktop-settings", "desktop-files"];
+    const drawn = placePhoneIcons(landscapeIds, upright, 8, dense(landscapeIds));
+    const kept = homePages.landscapeCellsToStore(upright, dropPhoneIcon(drawn, "desktop-files", { row: 9, col: 2 }), 8, "desktop-files");
+    expect(shared(kept.cells)).toBe(0);
+    expect(kept.cells["desktop-files"]).toEqual({ row: 9, col: 2 });
+    expect(kept.cells["desktop-terminal"]).toEqual({ row: 7, col: 1 });
+  });
 });

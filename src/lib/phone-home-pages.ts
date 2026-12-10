@@ -121,9 +121,16 @@ export function rebasePhoneCells(stored: PhoneIconCells | null, rows: number): P
  * such an app held (dropped onto it), the two swap — the app takes that icon's
  * previous stored cell. When that cell is not free either, the app keeps no
  * cell and takes the first free one upright (`placePhoneIcons`).
+ *
+ * Only `dropped` — the icon the user let go of — may displace such an app. Any
+ * other landscape icon on its cell (one landscape placed by itself, e.g. a new
+ * app with no cell yet) is not written: the app keeps its cell, and that icon
+ * takes the first free cell upright. With no `dropped` given, every icon on
+ * such a cell counts as dropped.
  */
-export function landscapeCellsToStore(stored: PhoneIconCells | null, cells: IconLayout, cols: number): PhoneIconCells {
+export function landscapeCellsToStore(stored: PhoneIconCells | null, cells: IconLayout, cols: number, dropped?: string): PhoneIconCells {
   const kept: IconLayout = {};
+  const written: IconLayout = { ...cells };
   const at = (slot: IconSlot) => `${slot.row}:${slot.col}`;
   const taken = new Set(Object.values(cells).map(at));
   const storedCells = stored?.cells ?? {};
@@ -132,6 +139,11 @@ export function landscapeCellsToStore(stored: PhoneIconCells | null, cells: Icon
     let place: IconSlot | undefined = cell;
     if (taken.has(at(cell))) {
       const over = Object.keys(cells).find((other) => at(cells[other]) === at(cell));
+      if (over && dropped !== undefined && over !== dropped) {
+        delete written[over];
+        kept[id] = cell;
+        continue;
+      }
       const previous = over && Object.prototype.hasOwnProperty.call(storedCells, over) ? storedCells[over] : undefined;
       place = previous && !taken.has(at(previous)) ? previous : undefined;
     }
@@ -139,7 +151,7 @@ export function landscapeCellsToStore(stored: PhoneIconCells | null, cells: Icon
     kept[id] = place;
     taken.add(at(place));
   }
-  return { cols, ...(stored?.rows !== undefined ? { rows: stored.rows } : {}), cells: { ...kept, ...cells } };
+  return { cols, ...(stored?.rows !== undefined ? { rows: stored.rows } : {}), cells: { ...kept, ...written } };
 }
 
 /**

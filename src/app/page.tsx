@@ -2125,7 +2125,7 @@ function ChromeDesktopInner() {
   // What a drop keeps: upright, the rows of a page too, so each icon stays on
   // its page; on its side, also the stored rows and the upright-only cells.
   const phoneCellsToStore = useCallback(
-    (cells: IconLayout): PhoneIconCells => (phonePortrait ? { cols: GRID_COLS, rows: phonePageRowCount, cells } : landscapeCellsToStore(phoneCells, cells, GRID_COLS)),
+    (cells: IconLayout, dropped?: string): PhoneIconCells => (phonePortrait ? { cols: GRID_COLS, rows: phonePageRowCount, cells } : landscapeCellsToStore(phoneCells, cells, GRID_COLS, dropped)),
     [phonePortrait, GRID_COLS, phonePageRowCount, phoneCells],
   );
 
@@ -2602,7 +2602,7 @@ function ChromeDesktopInner() {
         if (phoneIconLayout && phoneTarget) {
           const cells = dropPhoneIcon(phoneIconLayout, appId, phoneTarget);
           if (cells !== phoneIconLayout) {
-            const stored = phoneCellsToStore(cells);
+            const stored = phoneCellsToStore(cells, appId);
             setPhoneCells(stored);
             if (phoneCellsUser) writePhoneCells(phoneCellsUser, stored);
           }
