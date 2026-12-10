@@ -66,6 +66,21 @@ export async function setVoiceAutoReply(enabled: boolean): Promise<void> {
 }
 
 /**
+ * One lock for the switch's two halves (the gateway's mode, then the store),
+ * shared by the owner's setter and the trial claim's first write — and by
+ * every copy of this module the box loads — so the claim never writes `true`
+ * over an answer the owner gave while it was writing.
+ */
+const AUTO_REPLY_LOCK = Symbol.for("clawbox.voice-auto-reply.lock");
+export function withVoiceAutoReplyLock<T>(fn: () => Promise<T>): Promise<T> {
+  const g = globalThis as unknown as Record<symbol, Promise<unknown> | undefined>;
+  const prev = g[AUTO_REPLY_LOCK] ?? Promise.resolve();
+  const run = prev.then(fn, fn);
+  g[AUTO_REPLY_LOCK] = run.catch(() => undefined);
+  return run;
+}
+
+/**
  * Spoken replies ON for a trial ClawBox's claim (TASK-3380, called from
  * `@/lib/trial-defaults` alone): written only where NOTHING is stored, so an
  * answer the owner gave — either way — is never overwritten, and an
@@ -74,7 +89,11 @@ export async function setVoiceAutoReply(enabled: boolean): Promise<void> {
  * never a restart) where OpenClaw is the harness, then the store. Answers
  * whether it wrote.
  */
-export async function enableVoiceAutoReplyIfUnset(harness: "openclaw" | "hermes"): Promise<boolean> {
+export function enableVoiceAutoReplyIfUnset(harness: "openclaw" | "hermes"): Promise<boolean> {
+  return withVoiceAutoReplyLock(() => enableIfUnsetLocked(harness));
+}
+
+async function enableIfUnsetLocked(harness: "openclaw" | "hermes"): Promise<boolean> {
   const stored = await getKnown(VOICE_AUTO_REPLY_KEY).catch(() => ({ value: undefined, known: false }));
   if (!stored.known || stored.value !== undefined) return false;
   const { openclawIsAbsent, readConfig, runOpenclawConfigSet } = await import("@/lib/openclaw-config");

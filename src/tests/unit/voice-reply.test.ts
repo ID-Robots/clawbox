@@ -263,6 +263,26 @@ describe("enableVoiceAutoReplyIfUnset (a trial ClawBox's claim, TASK-3380)", () 
     expect(setMock).not.toHaveBeenCalled();
   });
 
+  it("keeps an owner's off saved while the claim was writing: the owner's setter waits, and the claim never writes over it", async () => {
+    const { enableVoiceAutoReplyIfUnset, setVoiceAutoReply, withVoiceAutoReplyLock } = await lib();
+    const store = new Map<string, unknown>();
+    knownMock.mockImplementation(async (key: string) => ({ value: store.get(key), known: true }));
+    setMock.mockImplementation(async (key: string, value: unknown) => { store.set(key, value); });
+    let release!: () => void;
+    configSetMock.mockImplementationOnce(() => new Promise<void>((resolve) => { release = resolve; }));
+    const claim = enableVoiceAutoReplyIfUnset("openclaw");
+    await vi.waitFor(() => expect(configSetMock).toHaveBeenCalledTimes(1));
+    // The owner switches spoken replies off while the claim's mode write runs.
+    const owner = withVoiceAutoReplyLock(() => setVoiceAutoReply(false));
+    release();
+    await Promise.all([claim, owner]);
+    expect(store.get("voice_auto_reply")).toBe(false);
+    // And a claim that comes after the owner's answer writes nothing.
+    configSetMock.mockClear();
+    await expect(enableVoiceAutoReplyIfUnset("openclaw")).resolves.toBe(false);
+    expect(configSetMock).not.toHaveBeenCalled();
+  });
+
   it("writes the store alone on Hermes, which has no gateway mode", async () => {
     const { enableVoiceAutoReplyIfUnset } = await lib();
     expect(await enableVoiceAutoReplyIfUnset("hermes")).toBe(true);
