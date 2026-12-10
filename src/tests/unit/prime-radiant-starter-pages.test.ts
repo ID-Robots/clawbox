@@ -318,10 +318,9 @@ describe("starter pages: when they are written", () => {
     crash.on = true;
     await expect(seedStarterPagesOnce(vault, () => NOW)).rejects.toThrow("process died");
     crash.on = false;
-    // Stopped before its rename: the page is not there yet, only its half-written temp file.
-    fs.rmSync(path.join(vault, "entities", "prime-radiant.md"));
+    // Stopped before its rename: the page is not there yet, only its temp file with the seed's text.
     const tmp = path.join(vault, "entities", "prime-radiant.md.tmp-4242-1765000000000");
-    fs.writeFileSync(tmp, "---\ntype: ent");
+    fs.renameSync(path.join(vault, "entities", "prime-radiant.md"), tmp);
     // Not the seed's: a temp-like name of a path the seed never wrote, one the owner staged, and near misses
     // beside a listed path (not the exact temp name, not a plain file).
     const other = path.join(vault, "entities", "own.md.tmp-4242-1765000000000");
@@ -356,6 +355,39 @@ describe("starter pages: when they are written", () => {
     expect((await seedStarterPagesOnce(vault, () => NOW)).seeded).toEqual(STARTER_PAGE_PATHS);
     expect((await git(vault, ["status", "--porcelain", "--untracked-files=all"])).stdout.trim()).toBe("");
     expect(fs.readdirSync(outside).sort()).toEqual(outsideBefore);
+  });
+
+  it("keeps a file named like the seed's temp file that does not hold the seed's text (an owner's)", async () => {
+    const vault = newVault();
+    await ensureVault(vault);
+    crash.on = true;
+    await expect(seedStarterPagesOnce(vault, () => NOW)).rejects.toThrow("process died");
+    crash.on = false;
+    const tmp = path.join(vault, "entities", "prime-radiant.md.tmp-4242-1765000000000");
+    fs.renameSync(path.join(vault, "entities", "prime-radiant.md"), tmp);
+    fs.appendFileSync(tmp, "\nThe owner's own line.\n");
+    expect(await seedStarterPagesOnce(vault, () => NOW)).toEqual({ seeded: [], commit: null });
+    expect(fs.readFileSync(tmp, "utf8")).toContain("The owner's own line.");
+    expect(starterPagesDone(vault)).toBe(false);
+  });
+
+  it("keeps a temp-named file HEAD has that the owner untracked (git rm --cached)", async () => {
+    const vault = newVault();
+    await ensureVault(vault);
+    crash.on = true;
+    await expect(seedStarterPagesOnce(vault, () => NOW)).rejects.toThrow("process died");
+    crash.on = false;
+    // The seed's exact text, so only the HEAD check keeps it.
+    const rel = "entities/prime-radiant.md.tmp-1-2";
+    const tmp = path.join(vault, ...rel.split("/"));
+    fs.copyFileSync(path.join(vault, "entities", "prime-radiant.md"), tmp);
+    await git(vault, ["add", rel]);
+    await git(vault, ["commit", "--quiet", "-m", "owner's file"]);
+    await git(vault, ["rm", "--quiet", "--cached", rel]);
+    expect((await git(vault, ["ls-files", "--", rel])).stdout.trim()).toBe("");
+    expect(await seedStarterPagesOnce(vault, () => NOW)).toEqual({ seeded: [], commit: null });
+    expect(fs.existsSync(tmp)).toBe(true);
+    expect(starterPagesDone(vault)).toBe(false);
   });
 
   it("memory-wiki's adoption takes out an interrupted seed's files first: its commit links no missing starter page", async () => {

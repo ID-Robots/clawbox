@@ -339,7 +339,7 @@ export async function cleanInterruptedSeed(vault: string): Promise<void> {
   for (const f of Array.isArray(listed) ? (listed as Array<{ path?: unknown; sha256?: unknown }>) : []) {
     if (typeof f?.path !== "string" || (f.path !== INDEX_FILE && !STARTER_PAGE_PATHS.includes(f.path))) continue;
     // The atomic write's temp file of this path (vault.ts: `<file>.tmp-<pid>-<ms>`), left when the seed stopped
-    // before its rename: only a plain file nobody staged or committed.
+    // before its rename: only a plain file nobody staged or committed (HEAD included), holding the seed's text.
     const abs = path.join(vault, ...f.path.split("/"));
     // Never through a symlinked folder (one out of the vault included): only the vault's own folders are gone into.
     if ((await fs.realpath(path.dirname(abs)).catch(() => null)) !== path.join(await fs.realpath(vault), path.dirname(f.path))) continue;
@@ -347,7 +347,8 @@ export async function cleanInterruptedSeed(vault: string): Promise<void> {
     for (const entry of await fs.readdir(path.dirname(abs)).catch(() => [] as string[])) {
       if (!entry.startsWith(`${name}.tmp-`) || !/^\d+-\d+$/.test(entry.slice(name.length + 5))) continue;
       const tmpRel = f.path.includes("/") ? `${f.path.slice(0, f.path.lastIndexOf("/"))}/${entry}` : entry;
-      if (!(await fs.lstat(path.join(path.dirname(abs), entry))).isFile() || (await git(vault, ["ls-files", "--", tmpRel])).stdout.trim() !== "") continue;
+      if (!(await fs.lstat(path.join(path.dirname(abs), entry))).isFile() || (await git(vault, ["ls-files", "--", tmpRel])).stdout.trim() !== "" || (await trackedAtHead(vault, tmpRel))) continue;
+      if (sha256(await fs.readFile(path.join(path.dirname(abs), entry), "utf8")) !== f.sha256) continue;
       await fs.rm(path.join(path.dirname(abs), entry), { force: true });
     }
     let text: string;
