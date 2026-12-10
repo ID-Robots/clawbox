@@ -26,6 +26,7 @@ import { vaultDir, safePagePath, isKnowledgePage } from "./paths";
 import { readSettings } from "./settings";
 import { readRetiredLedger } from "./state-db";
 import { readStaleClaims, type StaleClaimNote } from "./verify";
+import { seedStarterPagesOnce, starterPagesDone } from "./starter-pages";
 import {
   ensureVault,
   listEntry,
@@ -53,6 +54,8 @@ export interface PrimeRadiantStatus {
   lint: { errors: number; warnings: number; ok: boolean };
   /** Meaningful links per content page (links.ts `linkDensity`): the median, and the target it should reach. */
   links: LinkDensity;
+  /** Whether the one-time starter-pages decision was made (starter-pages.ts): the app asks init for it only while it was not. */
+  starterPagesDone: boolean;
 }
 
 function ledger(vault: string): string[] {
@@ -74,6 +77,15 @@ function staleNotes(vault: string): StaleClaimNote[] {
     return readStaleClaims(vault);
   } catch {
     return [];
+  }
+}
+
+/** Whether the starter-pages decision was made; false when the state database cannot be read. */
+function starterDecided(vault: string): boolean {
+  try {
+    return starterPagesDone(vault);
+  } catch {
+    return false;
   }
 }
 
@@ -116,6 +128,7 @@ export async function getStatus(vault: string = vaultDir()): Promise<PrimeRadian
       plugin: await memoryWikiWiringStatus(vault),
       lint: { errors: 0, warnings: 0, ok: true },
       links: { pages: 0, median: 0, mean: 0, atTarget: 0, target: LINKS_PER_PAGE_TARGET },
+      starterPagesDone: false,
     };
   }
   const snapshot = await readVaultSnapshot(vault);
@@ -143,6 +156,7 @@ export async function getStatus(vault: string = vaultDir()): Promise<PrimeRadian
     plugin,
     lint: { errors: report.errors, warnings: report.warnings, ok: report.ok },
     links: statusLinkDensity(vault, snapshot),
+    starterPagesDone: starterDecided(vault),
   };
 }
 
@@ -274,10 +288,13 @@ export interface InitialiseResult {
    * the nightly pass tries again).
    */
   repair: PluginRepairResult | null;
+  /** The starter pages this call wrote (starter-pages.ts): only into a vault with no page, once per vault. */
+  starter: string[];
 }
 
 /**
- * Make the vault and point memory-wiki at it. Idempotent: a second call makes
+ * Make the vault and point memory-wiki at it; a vault with no page gets the
+ * starter pages, once (starter-pages.ts). Idempotent: a second call makes
  * nothing and writes no config. The wiring never overwrites an owner's own
  * memory-wiki setting (that is reported as a `conflict`). Also called on an
  * initialised vault whose wiring still needs a write (the keys a newer
@@ -303,7 +320,14 @@ export async function initialise(vault: string = vaultDir()): Promise<Initialise
   } catch (err) {
     console.warn(`[prime-radiant] memory-wiki's own pages could not be converted: ${err instanceof Error ? err.message : String(err)}`);
   }
-  return { created, plugin, repair };
+  // Last, so memory-wiki's adopted pages count as pages: only a vault with none gets the starter pages, once.
+  let starter: string[] = [];
+  try {
+    starter = (await seedStarterPagesOnce(vault)).seeded;
+  } catch (err) {
+    console.warn(`[prime-radiant] starter pages could not be written: ${err instanceof Error ? err.message : String(err)}`);
+  }
+  return { created, plugin, repair, starter };
 }
 
 /** The vault is there; the memory-wiki config write is what failed. */
