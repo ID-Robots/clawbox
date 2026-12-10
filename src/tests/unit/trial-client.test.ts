@@ -136,7 +136,7 @@ describe("waitForTrialClawai", () => {
     expect(onWaiting).toHaveBeenCalledTimes(1);
     expect(c.slept).toEqual([TRIAL_CLAWAI_POLL_MS, TRIAL_CLAWAI_POLL_MS]);
     expect(fetchMock).toHaveBeenCalledTimes(3);
-    expect(fetchMock).toHaveBeenCalledWith("/setup-api/trial", { cache: "no-store" });
+    expect(fetchMock).toHaveBeenCalledWith("/setup-api/trial", expect.objectContaining({ cache: "no-store" }));
     // Ready is remembered: the next message is not held and asks nothing.
     await expect(waitForTrialClawai(true, { onWaiting })).resolves.toBe("ready");
     expect(fetchMock).toHaveBeenCalledTimes(3);
@@ -170,5 +170,32 @@ describe("waitForTrialClawai", () => {
     const waiting = waitForTrialClawai(true, { signal: stop.signal, now: c.now, sleep: c.sleep, onWaiting: () => stop.abort() });
     await expect(waiting).rejects.toMatchObject({ name: "AbortError" });
     expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  /** A status request that never answers, until its signal calls it off. */
+  function stalls() {
+    fetchMock.mockImplementation((_url, init) => new Promise<Response>((_resolve, reject) => {
+      init?.signal?.addEventListener("abort", () => reject(Object.assign(new Error("aborted"), { name: "AbortError" })));
+    }));
+  }
+
+  it("a stalled status request runs out with the deadline: the message is not sent", async () => {
+    stalls();
+    await expect(waitForTrialClawai(true, { deadlineMs: 20 })).rejects.toBeInstanceOf(TrialClawaiNotReadyError);
+    expect(fetchMock.mock.calls[0][1]?.signal?.aborted).toBe(true);
+  });
+
+  it("Stop ends a stalled status request at once", async () => {
+    stalls();
+    const stop = new AbortController();
+    const waiting = waitForTrialClawai(true, { signal: stop.signal });
+    setTimeout(() => stop.abort(), 10);
+    await expect(waiting).rejects.toMatchObject({ name: "AbortError" });
+    expect(fetchMock.mock.calls[0][1]?.signal?.aborted).toBe(true);
+  });
+
+  it("a status request whose body never arrives is held to the deadline too", async () => {
+    fetchMock.mockImplementation(async () => ({ ok: true, json: () => new Promise(() => undefined) }) as unknown as Response);
+    await expect(waitForTrialClawai(true, { deadlineMs: 20 })).rejects.toBeInstanceOf(TrialClawaiNotReadyError);
   });
 });

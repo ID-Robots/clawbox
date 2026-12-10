@@ -92,11 +92,11 @@ export function _resetTrialClawaiForTest(): void {
  * (`useSettledSessionUser()?.trial`): without it nothing is asked and the
  * answer is `none`, so a physical box's chat makes no request.
  */
-export async function fetchTrialClawaiState(trial: boolean): Promise<TrialClawaiState> {
+export async function fetchTrialClawaiState(trial: boolean, signal?: AbortSignal): Promise<TrialClawaiState> {
   if (!trial) return "none";
   if (clawaiReady) return "ready";
   try {
-    const res = await fetch("/setup-api/trial", { cache: "no-store" });
+    const res = await fetch("/setup-api/trial", signal ? { cache: "no-store", signal } : { cache: "no-store" });
     if (!res.ok) return "none";
     const body = await res.json() as { clawai?: unknown };
     const state = body?.clawai;
@@ -120,6 +120,31 @@ function abortableSleep(ms: number, signal?: AbortSignal): Promise<void> {
     const timer = setTimeout(() => { signal?.removeEventListener("abort", onAbort); resolve(); }, ms);
     signal?.addEventListener("abort", onAbort, { once: true });
   });
+}
+
+/**
+ * One status request bounded by Stop and by what is left of the wait: a
+ * request (or body read) that stalls is called off, and settles as an
+ * `AbortError` (Stop) or a `TrialClawaiNotReadyError` (the deadline), never
+ * as an answer the chat would send on.
+ */
+async function askWithin(remainingMs: number, stop?: AbortSignal): Promise<TrialClawaiState> {
+  const ask = new AbortController();
+  let timedOut = false;
+  const timer = setTimeout(() => { timedOut = true; ask.abort(); }, remainingMs);
+  const onStop = () => ask.abort();
+  stop?.addEventListener("abort", onStop, { once: true });
+  try {
+    return await new Promise<TrialClawaiState>((resolve, reject) => {
+      const settle = () => reject(timedOut && !stop?.aborted ? new TrialClawaiNotReadyError() : abortError());
+      if (ask.signal.aborted) { settle(); return; }
+      ask.signal.addEventListener("abort", settle, { once: true });
+      fetchTrialClawaiState(true, ask.signal).then(resolve, reject);
+    });
+  } finally {
+    clearTimeout(timer);
+    stop?.removeEventListener("abort", onStop);
+  }
 }
 
 export interface TrialClawaiWaitOptions {
@@ -150,7 +175,7 @@ export async function waitForTrialClawai(trial: boolean, opts: TrialClawaiWaitOp
   let told = false;
   for (;;) {
     if (opts.signal?.aborted) throw abortError();
-    const state = await fetchTrialClawaiState(true);
+    const state = await askWithin(Math.max(0, deadlineMs - (now() - started)), opts.signal);
     if (opts.signal?.aborted) throw abortError();
     if (state !== "starting") return state;
     if (now() - started >= deadlineMs) throw new TrialClawaiNotReadyError();
