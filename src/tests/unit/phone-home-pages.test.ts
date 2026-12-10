@@ -287,4 +287,37 @@ describe("a drop on the phone on its side (landscape)", () => {
     expect(kept).toEqual({ cols: 8, cells: { a: { row: 0, col: 5 } } });
     expect(homePages.landscapeCellsToStore(null, { a: { row: 0, col: 0 } }, 8)).toEqual({ cols: 8, cells: { a: { row: 0, col: 0 } } });
   });
+
+  const shared = (layout: IconLayout) => {
+    const keys = Object.values(layout).map((c) => `${c.row}:${c.col}`);
+    return keys.length - new Set(keys).size;
+  };
+
+  it("swaps when a landscape icon is dropped on the cell of an app landscape does not draw: portrait, landscape, portrait", () => {
+    // On its side the grid draws Settings and Files; Files is dragged onto the
+    // empty-looking cell where Terminal (upright only) stands on page 2.
+    const landscapeIds = ["desktop-settings", "desktop-files"];
+    const drawn = placePhoneIcons(landscapeIds, upright, 8, dense(landscapeIds));
+    const dropped = dropPhoneIcon(drawn, "desktop-files", { row: 9, col: 2 });
+    const kept = homePages.landscapeCellsToStore(upright, dropped, 8);
+    expect(shared(kept.cells)).toBe(0);
+    // Files takes the cell, Terminal takes Files' previous cell — a swap, on the same page.
+    expect(kept.cells["desktop-files"]).toEqual({ row: 9, col: 2 });
+    expect(kept.cells["desktop-terminal"]).toEqual({ row: 7, col: 1 });
+    // Upright again every icon stands where it was stored, none moved elsewhere.
+    const ids = ["desktop-settings", "desktop-files", "desktop-terminal"];
+    const back = placePhoneIcons(ids, rebasePhoneCells(parsePhoneCells(JSON.stringify(kept)), ROWS), COLS, dense(ids));
+    expect(shared(back)).toBe(0);
+    expect(back).toEqual({ "desktop-settings": { row: 0, col: 0 }, "desktop-files": { row: 9, col: 2 }, "desktop-terminal": { row: 7, col: 1 } });
+  });
+
+  it("leaves the displaced app no cell when the dropped icon had none stored: upright it takes the first free cell", () => {
+    const stored: PhoneIconCells = { cols: COLS, rows: ROWS, cells: { "desktop-settings": { row: 0, col: 0 }, "desktop-terminal": { row: 9, col: 2 } } };
+    const kept = homePages.landscapeCellsToStore(stored, { "desktop-settings": { row: 0, col: 0 }, "desktop-files": { row: 9, col: 2 } }, 8);
+    expect(kept.cells).toEqual({ "desktop-settings": { row: 0, col: 0 }, "desktop-files": { row: 9, col: 2 } });
+    const ids = ["desktop-settings", "desktop-files", "desktop-terminal"];
+    const back = placePhoneIcons(ids, rebasePhoneCells(parsePhoneCells(JSON.stringify(kept)), ROWS), COLS, dense(ids));
+    expect(shared(back)).toBe(0);
+    expect(back["desktop-terminal"]).toEqual({ row: 0, col: 1 });
+  });
 });

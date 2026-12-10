@@ -116,11 +116,28 @@ export function rebasePhoneCells(stored: PhoneIconCells | null, rows: number): P
  * what only the upright pages know — the page height already stored (so
  * `rebasePhoneCells` still keeps each icon on its page) and the cells of apps
  * landscape does not draw (those standing only on the home pages).
+ *
+ * No two apps ever share a cell: where a landscape icon now stands on a cell
+ * such an app held (dropped onto it), the two swap — the app takes that icon's
+ * previous stored cell. When that cell is not free either, the app keeps no
+ * cell and takes the first free one upright (`placePhoneIcons`).
  */
 export function landscapeCellsToStore(stored: PhoneIconCells | null, cells: IconLayout, cols: number): PhoneIconCells {
   const kept: IconLayout = {};
-  for (const [id, cell] of Object.entries(stored?.cells ?? {})) {
-    if (!Object.prototype.hasOwnProperty.call(cells, id)) kept[id] = cell;
+  const at = (slot: IconSlot) => `${slot.row}:${slot.col}`;
+  const taken = new Set(Object.values(cells).map(at));
+  const storedCells = stored?.cells ?? {};
+  for (const [id, cell] of Object.entries(storedCells)) {
+    if (Object.prototype.hasOwnProperty.call(cells, id)) continue;
+    let place: IconSlot | undefined = cell;
+    if (taken.has(at(cell))) {
+      const over = Object.keys(cells).find((other) => at(cells[other]) === at(cell));
+      const previous = over && Object.prototype.hasOwnProperty.call(storedCells, over) ? storedCells[over] : undefined;
+      place = previous && !taken.has(at(previous)) ? previous : undefined;
+    }
+    if (!place) continue;
+    kept[id] = place;
+    taken.add(at(place));
   }
   return { cols, ...(stored?.rows !== undefined ? { rows: stored.rows } : {}), cells: { ...kept, ...cells } };
 }
