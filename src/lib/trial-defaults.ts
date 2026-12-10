@@ -54,8 +54,9 @@ import {
   switchToCloudEmbeddings,
 } from "@/lib/memory-shard";
 import { MEMORY_SHARD_SETUP_KEY } from "@/lib/memory-shard-state";
-import { withOpenclawGatewayStopped } from "@/lib/openclaw-auth-ops";
+import { askOpenclawGateway, withOpenclawGatewayStopped } from "@/lib/openclaw-auth-ops";
 import { openclawIsAbsent, readConfig, runOpenclawConfigSetBatch } from "@/lib/openclaw-config";
+import { openclawDefaultAgentId } from "@/lib/openclaw-default-agent";
 import { isTrialBox, type TrialClaim } from "@/lib/trial";
 import { CLAWBOX_SPEECH_MANAGED_KEY } from "@/lib/voice-output";
 import { enableVoiceAutoReplyIfUnset, ttsHomeOf } from "@/lib/voice-reply";
@@ -160,8 +161,9 @@ let preparingMemory: Promise<"prepared" | "already" | "skipped"> | null = null;
  * the gateway makes no embedding request with a key the portal refuses — and
  * keeps no retry backoff from one — before the claim. The claim turns it on
  * with the real key ({@link applyTrialMemoryDefaults}); the core's
- * memory-core-index service reloads on that, finds an index with no identity
- * and no chunks, and builds it in place while the gateway serves.
+ * memory-core-index service reloads on that, and the claim's one memory search
+ * ({@link startFirstMemoryIndex}) builds the empty index in place while the
+ * gateway serves.
  *
  * One run at a time: the pool agent asks again when a slow answer timed out.
  */
@@ -221,6 +223,43 @@ async function releaseHeldMemorySearch(token: string): Promise<boolean> {
   return true;
 }
 
+/** The first index at the claim: how often the gateway is asked, the pause before each ask, and its timeout. */
+export const FIRST_INDEX_TRIES = 10;
+export const FIRST_INDEX_PAUSE_MS = 3_000;
+const FIRST_INDEX_TIMEOUT_MS = 120_000;
+
+/**
+ * The first index, built by the RUNNING gateway once memory search is on.
+ * Turning it on (a hot `memory.search` reload) builds nothing by itself: on a
+ * board the index stayed empty, with no identity — Memory Shard read "The
+ * index fingerprint is missing. Run a full reindex.", whose pass stops the
+ * gateway — until the first memory search, which syncs the index in place
+ * before it answers. So the claim asks the gateway for one `memory.search`,
+ * asked again while the reload is still landing ("Memory provider
+ * unavailable"). Detached and never thrown: when no ask is answered, the
+ * chat's first memory search builds it, as before.
+ */
+async function startFirstMemoryIndex(): Promise<void> {
+  try {
+    const agentId = await openclawDefaultAgentId();
+    for (let attempt = 1; attempt <= FIRST_INDEX_TRIES; attempt++) {
+      await new Promise((resolve) => setTimeout(resolve, FIRST_INDEX_PAUSE_MS));
+      try {
+        const answer = await askOpenclawGateway("memory.search", { agentId, query: "ClawBox", maxResults: 1 }, FIRST_INDEX_TIMEOUT_MS);
+        if (!answer.answered) break;
+        invalidateMemoryStatusCache();
+        console.log(`[trial-defaults] the first memory index was built by the running gateway (ask ${attempt})`);
+        return;
+      } catch {
+        // The reload has not landed yet: asked again after the pause.
+      }
+    }
+  } catch {
+    // No agent to name: left to the chat's first memory search.
+  }
+  console.warn("[trial-defaults] the first memory index was not built at the claim; the chat's first memory search builds it");
+}
+
 /**
  * MEMORY SHARD (TASK-3378): on, on the ClawBox AI cloud embedder, as a fresh
  * wizard run leaves it, with its first index built by the running gateway.
@@ -239,6 +278,7 @@ async function releaseHeldMemorySearch(token: string): Promise<boolean> {
  */
 export async function applyTrialMemoryDefaults({ token }: TrialClaimContext): Promise<TrialStepResult> {
   let wrote = await releaseHeldMemorySearch(token);
+  if (wrote) void startFirstMemoryIndex();
   const setup = await getKnown(MEMORY_SHARD_SETUP_KEY).catch(() => ({ value: undefined, known: false }));
   if (setup.known && typeof setup.value !== "boolean") {
     const schedule = await readMemorySchedule();
