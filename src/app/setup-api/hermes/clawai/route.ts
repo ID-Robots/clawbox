@@ -24,6 +24,7 @@ import {
 } from "@/lib/hermes-clawai";
 import { normalizeClawboxAiTier, type ClawboxAiTier } from "@/lib/clawbox-ai-models";
 import { normalizeClawaiUiTier, uiTierToDeviceTier } from "@/lib/clawbox-ai-tiers";
+import { withProviderChangeLock } from "@/lib/provider-change-lock";
 import { isSameOriginRequest } from "@/lib/same-origin";
 
 async function readToken(): Promise<string> {
@@ -187,7 +188,9 @@ export async function POST(request: Request): Promise<Response> {
     const picksWithoutClawai = replacedAccount
       ? picksWithoutProvider(await readExplicitModelPicks(), CLAWAI_PROVIDER)
       : null;
-    await setMany({
+    // Under the provider-change lock, as every `clawai_token` write is: see
+    // `claimTokenIsCurrent` in src/lib/trial-defaults.ts.
+    await withProviderChangeLock(() => setMany({
       clawai_token: suppliedToken,
       ...(picksWithoutClawai ? { [EXPLICIT_MODEL_PICKS_KEY]: picksWithoutClawai } : {}),
       // The recorded PLAN goes in THIS batch too, for the reason the picks do:
@@ -201,7 +204,7 @@ export async function POST(request: Request): Promise<Response> {
       // the same rule, so a re-paste of the same token or a tier-pill change
       // leaves a plan that is still true exactly where it is.
       ...(replacedAccount ? { [CLAWAI_PLAN_TIER_KEY]: undefined } : {}),
-    });
+    }));
     // A refusal the proxy gave the token being replaced is about that token,
     // not this one. Dropped here as well as in `applyClawaiToHermes`, because a
     // paste that never reaches the apply still changed the credential — and

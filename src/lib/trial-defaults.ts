@@ -57,6 +57,7 @@ import { MEMORY_SHARD_SETUP_KEY } from "@/lib/memory-shard-state";
 import { askOpenclawGateway, withOpenclawGatewayStopped } from "@/lib/openclaw-auth-ops";
 import { openclawIsAbsent, readConfig, runOpenclawConfigSetBatch } from "@/lib/openclaw-config";
 import { openclawDefaultAgentId } from "@/lib/openclaw-default-agent";
+import { withProviderChangeLock } from "@/lib/provider-change-lock";
 import { isTrialBox, type TrialClaim } from "@/lib/trial";
 import { CLAWBOX_SPEECH_MANAGED_KEY } from "@/lib/voice-output";
 import { enableVoiceAutoReplyIfUnset, ttsHomeOf } from "@/lib/voice-reply";
@@ -86,7 +87,12 @@ function isObject(value: unknown): value is Json {
 /**
  * Is the claim's token still this box's ClawBox AI credential? The defaults run
  * detached, after the sign-in task: an account the owner connected since then
- * is never overwritten with the claim's token. Asked right before each write.
+ * is never overwritten with the claim's token. Asked right before each write,
+ * and the ask and the write are ONE step under the provider-change lock
+ * (src/lib/provider-change-lock.ts), which the sign-out holds across its
+ * removal and every `clawai_token` writer takes for its store write: no account
+ * change can land between the token read here and the credential's write. One
+ * that comes later finds the written entry and carries it over itself.
  */
 async function claimTokenIsCurrent(token: string): Promise<boolean> {
   return (await currentClawaiToken()) === token;
@@ -141,7 +147,7 @@ async function writeCloudVoiceEntry(token: string): Promise<boolean> {
  */
 export async function applyTrialVoiceDefaults({ token, harness }: TrialClaimContext): Promise<TrialStepResult> {
   let wrote = false;
-  if (harness === "openclaw" && !openclawIsAbsent()) wrote = await writeCloudVoiceEntry(token);
+  if (harness === "openclaw" && !openclawIsAbsent()) wrote = await withProviderChangeLock(() => writeCloudVoiceEntry(token));
   if (await enableVoiceAutoReplyIfUnset(harness)) wrote = true;
   return wrote ? "applied" : "already";
 }
@@ -299,7 +305,8 @@ async function startFirstMemoryIndex(): Promise<void> {
  * by then.
  */
 export async function applyTrialMemoryDefaults({ token }: TrialClaimContext): Promise<TrialStepResult> {
-  let wrote = await releaseHeldMemorySearch(token);
+  // The key's read and its write under one lock: see `claimTokenIsCurrent`.
+  let wrote = await withProviderChangeLock(() => releaseHeldMemorySearch(token));
   if (wrote) void startFirstMemoryIndex();
   const setup = await getKnown(MEMORY_SHARD_SETUP_KEY).catch(() => ({ value: undefined, known: false }));
   if (setup.known && typeof setup.value !== "boolean") {

@@ -45,10 +45,16 @@ const mem = vi.hoisted(() => ({
   placement: vi.fn(),
   stopped: vi.fn(),
   vault: vi.fn(),
+  /** Run after `clawai_token` is read and before the read answers: the pause between a read and its write. */
+  onTokenRead: undefined as (() => Promise<void>) | undefined,
 }));
 vi.mock("@/lib/config-store", () => ({
   get: vi.fn(async (key: string) => mem.store.get(key)),
-  getKnown: vi.fn(async (key: string) => ({ value: mem.store.get(key), known: mem.known })),
+  getKnown: vi.fn(async (key: string) => {
+    const value = mem.store.get(key);
+    if (key === "clawai_token") await mem.onTokenRead?.();
+    return { value, known: mem.known };
+  }),
   set: vi.fn(async () => undefined),
 }));
 vi.mock("@/lib/clawkeep-memory", () => ({
@@ -85,6 +91,7 @@ vi.mock("@/lib/openclaw-auth-ops", () => ({
 }));
 vi.mock("@/lib/prime-radiant/shard-index", () => ({ reindexPrimeRadiantVault: mem.vault }));
 
+import { withProviderChangeLock } from "@/lib/provider-change-lock";
 import {
   FIRST_INDEX_PAUSE_MS,
   FIRST_INDEX_TRIES,
@@ -117,6 +124,7 @@ beforeEach(() => {
   // The sign-in task saved the claim's token: it is the box's ClawBox AI credential.
   mem.store.set("clawai_token", TOKEN);
   mem.known = true;
+  mem.onTokenRead = undefined;
   mem.schedule = { enabled: false, frequency: "daily", timeOfDay: "03:00", weekday: 0 };
   mem.reset.mockImplementation(async () => { order.push("reset"); return { ok: true, detail: "" }; });
   mem.switchToCloud.mockImplementation(async () => { order.push("switch"); });
@@ -334,6 +342,42 @@ describe("runTrialClaimDefaults: Memory Shard (TASK-3378)", () => {
     oc.readConfig.mockResolvedValue(held());
     await runTrialClaimDefaults(TOKEN);
     expect(oc.runOpenclawConfigSetBatch).not.toHaveBeenCalled();
+  });
+
+  it("lets no account switch land between the token read and the credential write: no stale token is written", async () => {
+    // No voice entry yet, memory search held off: both cards write a credential.
+    oc.readConfig.mockResolvedValue({ memory: held().memory });
+    const pause = () => new Promise((resolve) => setTimeout(resolve, 5));
+    // The owner switches account right after each token read, the way every
+    // `clawai_token` writer does it (under the provider-change lock), and the
+    // defaults pause there before they write.
+    const switches: Promise<void>[] = [];
+    mem.onTokenRead = async () => {
+      const account = `claw_owner_account_${switches.length + 1}`;
+      switches.push(withProviderChangeLock(async () => { mem.store.set("clawai_token", account); }));
+      await pause();
+    };
+    // What each credential write carried, and the box's token once it landed.
+    const writes: { wrote: unknown; current: unknown }[] = [];
+    oc.runOpenclawConfigSetBatch.mockImplementation(async (batch: string[][]) => {
+      await pause();
+      const [path, value] = batch[0];
+      const wrote = path === "tts.providers.openai" ? JSON.parse(value).apiKey : value;
+      writes.push({ wrote, current: mem.store.get("clawai_token") });
+    });
+
+    try {
+      await expect(runTrialClaimDefaults(TOKEN)).resolves.toMatchObject({ voice: "applied", memory: "applied" });
+    } finally {
+      // Never left queued for a later case.
+      await Promise.all(switches);
+    }
+    expect(writes).toEqual([
+      { wrote: TOKEN, current: TOKEN },
+      { wrote: "claw_owner_account_1", current: "claw_owner_account_1" },
+    ]);
+    // Every switch landed, after the write it waited for.
+    expect(mem.store.get("clawai_token")).toBe("claw_owner_account_2");
   });
 
   it("on the edition without OpenClaw only switches Memory Shard on, before the cloud defaults pin the embedder and run the pass", async () => {
