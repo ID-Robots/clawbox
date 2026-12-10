@@ -201,6 +201,16 @@ describe("parsePhoneCells", () => {
     expect(parsePhoneCells(JSON.stringify(good))).toEqual(good);
   });
 
+  it("reads back the rows of a home page (TASK-3386), and writes them", () => {
+    const paged = { ...good, rows: 6 };
+    expect(parsePhoneCells(JSON.stringify(paged))).toEqual(paged);
+    const storage = memoryStorage();
+    writePhoneCells("clawbox", paged, storage);
+    expect(JSON.parse(storage.data.get(phoneCellsKey("clawbox")) ?? "null")).toEqual(paged);
+    writePhoneCells("clawbox", good, storage);
+    expect(JSON.parse(storage.data.get(phoneCellsKey("clawbox")) ?? "null")).toEqual(good);
+  });
+
   it.each([
     ["nothing", null],
     ["an empty string", ""],
@@ -217,6 +227,10 @@ describe("parsePhoneCells", () => {
     ["a col past its own column count", JSON.stringify({ cols: 4, cells: { a: { row: 0, col: 4 } } })],
     ["a row past the cap", JSON.stringify({ cols: 4, cells: { a: { row: 200, col: 0 } } })],
     ["a string row", JSON.stringify({ cols: 4, cells: { a: { row: "1", col: 0 } } })],
+    ["a page height of 0", JSON.stringify({ cols: 4, rows: 0, cells: {} })],
+    ["a fractional page height", JSON.stringify({ cols: 4, rows: 5.5, cells: {} })],
+    ["a page height past the cap", JSON.stringify({ cols: 4, rows: 201, cells: {} })],
+    ["a string page height", JSON.stringify({ cols: 4, rows: "6", cells: {} })],
   ])("ignores %s", (_label, raw) => {
     expect(parsePhoneCells(raw)).toBeNull();
   });

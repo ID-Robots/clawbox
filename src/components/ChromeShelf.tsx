@@ -15,6 +15,7 @@ import { useCanRequestFullscreen, useIsFullscreen } from "@/lib/use-is-fullscree
 import BatteryIndicator from "./BatteryIndicator";
 import { PhoneNavHandle } from "./PhoneGestureLayer";
 import { PHONE_HANDLE_PX } from "@/lib/phone-gestures";
+import { usePortrait } from "@/lib/use-portrait";
 
 /** The reasons that put a shield in an at-risk state. `ok` is not among them. */
 type AtRiskReason = Exclude<ProtectionReason, "ok">;
@@ -277,6 +278,8 @@ export default function ChromeShelf({
   const isFullscreen = useIsFullscreen();
   const canFullscreen = useCanRequestFullscreen();
   const [isMobile, setIsMobile] = useState(false);
+  // Upright, the home screen is every app on pages (TASK-3386): no launcher.
+  const phonePortrait = usePortrait(isMobile) && isMobile;
   // The app whose name is showing, drawn below at the bar's level (see
   // `renderApp`): not inside the app row, which scrolls and so would clip it.
   const [appTip, setAppTip] = useState<{ id: string; name: string; x: number; y: number } | null>(null);
@@ -665,7 +668,7 @@ export default function ChromeShelf({
                 baseline. Three in-flow flex items rather than two absolute
                 clusters around a centred one: the handle in the middle is
                 bounded by the launcher and the tray. */}
-            <div className="flex-none flex items-center">
+            {!phonePortrait && <div className="flex-none flex items-center">
               <button
                 onClick={onLauncherClick}
                 className="w-10 h-10 flex items-center justify-center rounded-full hover:bg-white/10 active:bg-white/15 transition-colors cursor-pointer"
@@ -677,7 +680,7 @@ export default function ChromeShelf({
                   <span className="material-symbols-rounded text-white/80" style={{ fontSize: 20 }}>apps</span>
                 </div>
               </button>
-            </div>
+            </div>}
             {/* The gesture handle and the recents button, where the open-apps
                 row was: every open app, minimized ones too, is a card in
                 Recents (PhoneRecents). */}

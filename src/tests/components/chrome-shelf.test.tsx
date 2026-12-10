@@ -300,9 +300,24 @@ describe("the phone bar", () => {
     Object.defineProperty(window, "innerHeight", { value: 768, configurable: true });
   });
 
+  it("has no launcher upright: the home screen is every app on pages (TASK-3386)", () => {
+    render(<ChromeShelf {...baseProps} showChatButton onChatClick={vi.fn()} />);
+    const nav = screen.getByTestId("shelf-phone-nav");
+    expect(screen.queryByTestId("shelf-launcher-button")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: EN["shelf.appLauncher"] })).not.toBeInTheDocument();
+    // The handle, the recents button, the chat crab and power stay.
+    expect(screen.getByTestId("shelf-home-handle")).toBeInTheDocument();
+    expect(screen.getByTestId("shelf-recents-button")).toBeInTheDocument();
+    for (const id of ["shelf-chat-button", "shelf-power-button"]) expect(screen.getByTestId(id)).toBeInTheDocument();
+    expect(nav.compareDocumentPosition(screen.getByTestId("shelf-tray")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
   it("draws the gesture handle and the recents button where the open-apps row was, between the launcher and the tray", () => {
     // TASK-3302: every open app, minimized ones included, is a card in
-    // Recents; the home bar keeps the launcher, the chat crab and power.
+    // Recents; the home bar keeps the launcher, the chat crab and power —
+    // in landscape (upright has no launcher, TASK-3386).
+    Object.defineProperty(window, "innerWidth", { value: 740, configurable: true });
+    Object.defineProperty(window, "innerHeight", { value: 360, configurable: true });
     const onPhoneHome = vi.fn();
     const onPhoneRecents = vi.fn();
     const files = { ...makeApp("files", "Files"), isOpen: true, isPinned: false };

@@ -31,8 +31,12 @@
 
 import type { IconLayout, IconSlot } from "@/lib/desktop-icon-layout";
 
-/** The phone's cells as stored: where each icon stands, and the column count that was drawn. */
-export type PhoneIconCells = { cols: number; cells: IconLayout };
+/**
+ * The phone's cells as stored: where each icon stands, and the column count that
+ * was drawn — and, from the home screen's pages (TASK-3386), the rows of one
+ * page, so each icon stays on its page (src/lib/phone-home-pages.ts).
+ */
+export type PhoneIconCells = { cols: number; rows?: number; cells: IconLayout };
 
 /** How long a finger rests on an icon before it lifts (vibrates, grows) and can be dragged. */
 export const PHONE_LIFT_MS = 450;
@@ -93,8 +97,10 @@ export function parsePhoneCells(raw: unknown): PhoneIconCells | null {
   }
   if (!isRecord(value)) return null;
   const cols = own(value, "cols");
+  const rows = own(value, "rows");
   const cells = own(value, "cells");
   if (typeof cols !== "number" || !Number.isInteger(cols) || cols < 1 || cols > MAX_PHONE_COLS) return null;
+  if (rows !== undefined && (typeof rows !== "number" || !Number.isInteger(rows) || rows < 1 || rows > MAX_PHONE_ROWS)) return null;
   if (!isRecord(cells)) return null;
   const entries = Object.entries(cells);
   if (entries.length > MAX_PHONE_ICONS) return null;
@@ -107,7 +113,7 @@ export function parsePhoneCells(raw: unknown): PhoneIconCells | null {
     rebuilt.push([id, { row, col }]);
   }
   // fromEntries defines own properties, so an id such as `__proto__` stays an id.
-  return { cols, cells: Object.fromEntries(rebuilt) };
+  return { cols, ...(rows !== undefined ? { rows: rows as number } : {}), cells: Object.fromEntries(rebuilt) };
 }
 
 /** This browser's cells for `user`, or null (none, unreadable, or not ours). */
@@ -123,7 +129,7 @@ export function readPhoneCells(user: string, storage: StorageLike | null = brows
 /** Keep `value` for `user` in this browser. A value the reader would ignore is not written. */
 export function writePhoneCells(user: string, value: PhoneIconCells, storage: StorageLike | null = browserStorage()): void {
   if (!storage || !user) return;
-  const raw = JSON.stringify({ cols: value.cols, cells: value.cells });
+  const raw = JSON.stringify({ cols: value.cols, ...(value.rows !== undefined ? { rows: value.rows } : {}), cells: value.cells });
   if (!parsePhoneCells(raw)) return;
   try {
     storage.setItem(phoneCellsKey(user), raw);

@@ -57,8 +57,14 @@ describe("the docked chat's layout", () => {
 
 describe("chat-first on a phone", () => {
   it("opens the chat once on load where src/lib/mobile-chat-first.ts says the page lands in it", () => {
-    expect(src).toMatch(/import \{ readChatFirstEnvironment, shouldOpenChatFirst \} from "@\/lib\/mobile-chat-first";/);
+    expect(src).toMatch(/import \{ readChatFirstEnvironment, rememberPhoneChatClosed, shouldOpenChatFirst \} from "@\/lib\/mobile-chat-first";/);
     expect(src).toMatch(/useEffect\(\(\) => \{\s*if \(shouldOpenChatFirst\(readChatFirstEnvironment\(window\)\)\) setChatOpen\(true\);\s*\}, \[\]\);/);
+  });
+
+  it("remembers on a phone whether the chat was left closed, for the next load (TASK-3386)", () => {
+    // A change of the chat only — never the first render's closed chat — and
+    // only upright: a landscape load's own chat-first open undoes nothing.
+    expect(src).toMatch(/const was = chatOpenSeen\.current;\s*chatOpenSeen\.current = chatOpen;\s*if \(was === null \|\| was === chatOpen \|\| !phonePortrait\) return;\s*rememberPhoneChatClosed\(!chatOpen\);\s*\}, \[chatOpen, phonePortrait\]\);/);
   });
 
   it("lets Android's Back take a phone from the chat to the desktop", () => {

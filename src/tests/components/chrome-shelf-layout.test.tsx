@@ -89,7 +89,9 @@ describe("the shelf's tray and app row, at every width", () => {
           // recents button (TASK-3302); on the desktop bar, the apps.
           const row = screen.getByTestId(width < 768 ? "shelf-phone-nav" : "shelf-desktop-apps");
           const tray = screen.getByTestId("shelf-tray");
-          const launcher = screen.getByTestId("shelf-launcher-button");
+          // Upright (900px tall) the phone bar has no launcher: the home
+          // screen is every app on pages (TASK-3386).
+          const launcher = screen.queryByTestId("shelf-launcher-button");
 
           // The tray is a flex item, not a box lifted out of the row...
           expect(classesOf(tray)).not.toContain("absolute");
@@ -98,7 +100,8 @@ describe("the shelf's tray and app row, at every width", () => {
           // what the apps do not get.
           const barRow = tray.parentElement!;
           expect(barRow).toContainElement(row);
-          expect(barRow).toContainElement(launcher);
+          if (width < 768) expect(launcher).toBeNull();
+          else expect(barRow).toContainElement(launcher);
           expect(row.parentElement).toBe(barRow);
           expect(barRow.className).toContain("flex");
           // Wide enough for its buttons: never squeezed below them.
