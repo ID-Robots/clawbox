@@ -139,11 +139,18 @@ function hideOutside(panel: HTMLElement): () => void {
   return () => {
     // Order is irrelevant: each level's siblings are disjoint from the next
     // level's (which are their ancestors), so no element appears twice.
+    // Only where the marking is still ours: a value changed meanwhile belongs
+    // to its owner — a hidden phone window brought back on screen under the
+    // dialog (page.tsx, TASK-3385) is not made inert again.
     for (const { el, inert, ariaHidden } of touched) {
-      if (inert === null) el.removeAttribute("inert");
-      else el.setAttribute("inert", inert);
-      if (ariaHidden === null) el.removeAttribute("aria-hidden");
-      else el.setAttribute("aria-hidden", ariaHidden);
+      if (el.getAttribute("inert") === "") {
+        if (inert === null) el.removeAttribute("inert");
+        else el.setAttribute("inert", inert);
+      }
+      if (el.getAttribute("aria-hidden") === "true") {
+        if (ariaHidden === null) el.removeAttribute("aria-hidden");
+        else el.setAttribute("aria-hidden", ariaHidden);
+      }
     }
   };
 }

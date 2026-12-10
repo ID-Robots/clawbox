@@ -126,4 +126,27 @@ describe("useModalDialog — background inerting", () => {
     fireEvent.keyDown(document, { key: "Escape" });
     expect(closed).toBe(1);
   });
+
+  // A kept phone window's `inert` is React's (page.tsx): one hidden when the
+  // dialog opened and brought back on screen under it must not be made inert
+  // again when the dialog closes.
+  it("leaves alone a sibling whose marking changed while it was open", () => {
+    const { rerender } = render(
+      <div>
+        <div data-testid="kept" inert>kept window</div>
+        <Harness open />
+      </div>,
+    );
+    const kept = screen.getByTestId("kept");
+    expect(kept).toHaveAttribute("aria-hidden", "true");
+    kept.removeAttribute("inert");
+    rerender(
+      <div>
+        <div data-testid="kept" inert>kept window</div>
+        <Harness open={false} />
+      </div>,
+    );
+    expect(kept).not.toHaveAttribute("inert");
+    expect(kept).not.toHaveAttribute("aria-hidden");
+  });
 });
