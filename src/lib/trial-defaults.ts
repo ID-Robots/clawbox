@@ -84,6 +84,16 @@ function isObject(value: unknown): value is Json {
 }
 
 /**
+ * Is the claim's token still this box's ClawBox AI credential? The defaults run
+ * detached, after the sign-in task: an account the owner connected since then
+ * is never overwritten with the claim's token. Asked right before each write.
+ */
+async function claimTokenIsCurrent(token: string): Promise<boolean> {
+  const { value } = await getKnown("clawai_token");
+  return typeof value === "string" && value.trim() === token;
+}
+
+/**
  * The ClawBox AI cloud voice entry, written NOW rather than at the next gateway
  * start: `gateway-pre-start.sh` is what writes it on every other box, and the
  * claim restarts nothing, so after it there was no entry for the cloud
@@ -111,6 +121,7 @@ async function writeCloudVoiceEntry(token: string): Promise<boolean> {
     [CLAWBOX_SPEECH_MANAGED_KEY]: true,
   };
   if (isDeepStrictEqual(current, entry)) return false;
+  if (!(await claimTokenIsCurrent(token))) return false;
   await runOpenclawConfigSetBatch([[`${home}.providers.openai`, JSON.stringify(entry), "--json"]]);
   return true;
 }
@@ -215,6 +226,7 @@ async function releaseHeldMemorySearch(token: string): Promise<boolean> {
   const remote = isObject(search.remote) ? search.remote : {};
   if (typeof remote.baseUrl !== "string" || !embedEndpointAllowed("cloud", remote.baseUrl.trim())) return false;
   const keyIsPlain = remote.apiKey === undefined || typeof remote.apiKey === "string";
+  if (keyIsPlain && !(await claimTokenIsCurrent(token))) return false;
   await runOpenclawConfigSetBatch([
     ...(keyIsPlain ? [[`${home}.remote.apiKey`, token]] : []),
     [`${home}.enabled`, "true", "--json"],

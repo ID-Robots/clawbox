@@ -114,6 +114,8 @@ beforeEach(() => {
   mem.store.clear();
   // The memory card has nothing to do unless a case says so: its setup flag answered.
   mem.store.set("memory_shard_setup_complete", true);
+  // The sign-in task saved the claim's token: it is the box's ClawBox AI credential.
+  mem.store.set("clawai_token", TOKEN);
   mem.known = true;
   mem.schedule = { enabled: false, frequency: "daily", timeOfDay: "03:00", weekday: 0 };
   mem.reset.mockImplementation(async () => { order.push("reset"); return { ok: true, detail: "" }; });
@@ -191,6 +193,13 @@ describe("runTrialClaimDefaults: voice (TASK-3380)", () => {
     expect(oc.runOpenclawConfigSetBatch).not.toHaveBeenCalled();
   });
 
+  it("never writes the claim's token over a ClawBox AI account the owner connected since", async () => {
+    mem.store.set("clawai_token", "claw_owner_account_b");
+    await runTrialClaimDefaults(TOKEN);
+    expect(oc.runOpenclawConfigSetBatch).not.toHaveBeenCalled();
+    expect(cloud.applyClawaiCloudDefaults).toHaveBeenCalledWith({ trigger: "link" });
+  });
+
   it("on Hermes writes no OpenClaw entry, and still runs the cloud defaults", async () => {
     harness.getActiveHarness.mockResolvedValue("hermes");
     await runTrialClaimDefaults(TOKEN);
@@ -229,6 +238,7 @@ describe("runTrialClaimDefaults: Memory Shard (TASK-3378)", () => {
 
   beforeEach(() => {
     mem.store.clear();
+    mem.store.set("clawai_token", TOKEN);
     voice.enableVoiceAutoReplyIfUnset.mockResolvedValue(false);
   });
 
@@ -306,6 +316,14 @@ describe("runTrialClaimDefaults: Memory Shard (TASK-3378)", () => {
     oc.readConfig.mockResolvedValue(held({ remote: { baseUrl: PROXY, apiKey: { source: "env", id: "KEY" } } }));
     await runTrialClaimDefaults(TOKEN);
     expect(oc.runOpenclawConfigSetBatch).toHaveBeenCalledWith([["memory.search.enabled", "true", "--json"]]);
+  });
+
+  it("never hands memory search the claim's token once another ClawBox AI account is connected", async () => {
+    mem.store.set("clawai_token", "claw_owner_account_b");
+    oc.readConfig.mockResolvedValue(held());
+    await runTrialClaimDefaults(TOKEN);
+    expect(oc.runOpenclawConfigSetBatch).not.toHaveBeenCalled();
+    expect(gw.ask).not.toHaveBeenCalled();
   });
 
   it("on the edition without OpenClaw only switches Memory Shard on, before the cloud defaults pin the embedder and run the pass", async () => {
