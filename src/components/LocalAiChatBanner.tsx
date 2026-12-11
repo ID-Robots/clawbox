@@ -103,9 +103,10 @@ export function useLocalAiLoadingLabel(): string {
  * skills (the clawbox-local-lean plugins), and without a word in the chat an
  * owner who had just enabled skills took the short list for a fault.
  *
- * Not closable: it is true for as long as the model is. One line, so it never
- * pushes the conversation down by more; a tap shows the whole sentence where
- * it does not fit (the whole sentence is the button's name either way).
+ * Not closable: it is true for as long as the model is. Two lines at most, so
+ * a phone still reads "no skills" and what to do about it; a tap shows the
+ * whole sentence where a longer language does not fit (the whole sentence is
+ * the button's name either way).
  */
 export function LocalAiLeanNote() {
   const tr = useTr();
@@ -130,7 +131,7 @@ export function LocalAiLeanNote() {
       <span
         style={open
           ? { flex: 1, minWidth: 0 }
-          : { flex: 1, minWidth: 0, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}
+          : { flex: 1, minWidth: 0, display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical", overflow: "hidden" }}
       >
         {tr("localModels.chatLeanNote", localModelsEn["localModels.chatLeanNote"])}
       </span>

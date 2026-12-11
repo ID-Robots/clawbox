@@ -280,7 +280,7 @@ describe("the chat on Local AI", () => {
     expect(line).toHaveTextContent(LEAN_NOTE);
     // Its name is the sentence alone, not the icon's ligature.
     expect(screen.getByRole("button", { name: LEAN_NOTE })).toBe(line);
-    // One line until tapped, then the whole sentence; it never goes away.
+    // Two lines at most until tapped, then the whole sentence; it never goes away.
     expect(line).toHaveAttribute("aria-expanded", "false");
     fireEvent.click(line);
     expect(line).toHaveAttribute("aria-expanded", "true");
