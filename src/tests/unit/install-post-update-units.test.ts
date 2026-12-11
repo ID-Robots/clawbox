@@ -1,5 +1,7 @@
-import { describe, it, expect } from "vitest";
-import { readFileSync } from "node:fs";
+import { describe, it, expect, vi } from "vitest";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import os from "node:os";
 import path from "node:path";
 
 // Unit files live in config/ but only reach a device when step_systemd_services
@@ -13,6 +15,9 @@ import path from "node:path";
 // then died on any box that updated rather than reinstalled. These tests pin
 // the delivery path and the timeout relationship so neither can silently
 // regress.
+
+// The cloud-VM block below runs real bash: see src/tests/unit/test-timeout-hygiene.test.ts.
+vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
 
 const REPO = process.cwd();
 const INSTALL_SH = readFileSync(path.join(REPO, "install.sh"), "utf-8");
@@ -235,5 +240,86 @@ describe("llamacpp install timeouts", () => {
     // If the route gave up first it would report failure while the unit kept
     // installing in the background, and a retry would collide with it.
     expect(routeTimeoutMs).toBeGreaterThanOrEqual(unitTimeoutSec * 1000);
+  });
+});
+
+// A cloud VM has no radio: the AP, its watchdog and nvpmodel stay off, also on
+// a clone of the trial image, whose first boot (empty /etc/machine-id) enables
+// every unit no preset disables. The shipped block runs with systemctl stubbed.
+describe("the setup AP on a cloud VM", () => {
+  function runBlock(cloudVm: boolean, testMode = cloudVm) {
+    const step = extractShellFunction("step_systemd_services");
+    const start = step.indexOf("  # A cloud VM has no WiFi radio");
+    const end = step.indexOf("  fi\n", step.indexOf("systemctl enable --now clawbox-ap-watchdog.timer"));
+    expect(start).toBeGreaterThan(-1);
+    expect(end).toBeGreaterThan(start);
+    const dir = mkdtempSync(path.join(os.tmpdir(), "clawbox-vm-ap-"));
+    try {
+      const script = [
+        "set -euo pipefail",
+        `CLAWBOX_TEST_MODE=${testMode ? 1 : 0} CLAWBOX_CLOUD_VM=${cloudVm ? 1 : 0}`,
+        'is_test_mode() { [ "$CLAWBOX_TEST_MODE" = "1" ]; }',
+        'is_cloud_vm() { [ "$CLAWBOX_CLOUD_VM" = "1" ]; }',
+        `systemctl() { echo "systemctl $*" >> ${JSON.stringify(path.join(dir, "calls"))}; }`,
+        step.slice(start, end + 5).replaceAll("/etc/systemd/system-preset", path.join(dir, "preset")),
+      ].join("\n");
+      const r = spawnSync("bash", ["-c", script], { encoding: "utf-8" });
+      expect(r.status, r.stderr).toBe(0);
+      const read = (f: string) => { try { return readFileSync(path.join(dir, f), "utf-8"); } catch { return ""; } };
+      return { calls: read("calls"), preset: read("preset/40-clawbox-cloud-vm.preset") };
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  it("a cloud VM disables the AP and its watchdog, and a preset keeps a clone from enabling them", () => {
+    const { calls, preset } = runBlock(true);
+    expect(calls).toContain("systemctl disable --no-reload clawbox-ap.service clawbox-performance.service");
+    expect(calls).toContain("systemctl disable --now clawbox-ap-watchdog.timer");
+    expect(calls).not.toContain("enable --now clawbox-ap-watchdog.timer");
+    expect(preset.split("\n")).toEqual([
+      "disable clawbox-ap.service",
+      "disable clawbox-performance.service",
+      "disable clawbox-ap-watchdog.timer",
+      "",
+    ]);
+  });
+
+  it.each([["a physical box", false], ["the e2e container (test mode, no cloud-vm.env)", true]])(
+    "%s still starts the AP watchdog and writes no preset",
+    (_box, testMode) => {
+      const { calls, preset } = runBlock(false, testMode);
+      expect(calls).toContain("systemctl enable --now clawbox-ap-watchdog.timer");
+      expect(calls).not.toContain("disable");
+      expect(preset).toBe("");
+    },
+  );
+
+  // The install's last check must not then count the watchdog it left off as failed.
+  function expectedActive(testMode: boolean, cloudVm: boolean): string[] {
+    const step = extractShellFunction("step_validate_services");
+    const start = step.indexOf("  local -a active_services=()");
+    const end = step.indexOf("  done\n", start);
+    expect(start).toBeGreaterThan(-1);
+    const script = [
+      "set -euo pipefail",
+      `CLAWBOX_TEST_MODE=${testMode ? 1 : 0} CLAWBOX_CLOUD_VM=${cloudVm ? 1 : 0}`,
+      'is_test_mode() { [ "$CLAWBOX_TEST_MODE" = "1" ]; }',
+      'is_cloud_vm() { [ "$CLAWBOX_CLOUD_VM" = "1" ]; }',
+      "EXPECTED_ACTIVE_SERVICES=(clawbox-setup.service clawbox-ap.service clawbox-performance.service clawbox-ap-watchdog.timer)",
+      `f() {\n${step.slice(start, end + 7)}\nprintf "%s\\n" "\${active_services[@]}"\n}`,
+      "f",
+    ].join("\n");
+    const r = spawnSync("bash", ["-c", script], { encoding: "utf-8" });
+    expect(r.status, r.stderr).toBe(0);
+    return r.stdout.trim().split("\n");
+  }
+
+  it("validation expects no AP watchdog on a cloud VM, and still does elsewhere", () => {
+    expect(expectedActive(true, true)).toEqual(["clawbox-setup.service"]);
+    expect(expectedActive(true, false)).toEqual(["clawbox-setup.service", "clawbox-ap-watchdog.timer"]);
+    expect(expectedActive(false, false)).toEqual([
+      "clawbox-setup.service", "clawbox-ap.service", "clawbox-performance.service", "clawbox-ap-watchdog.timer",
+    ]);
   });
 });
