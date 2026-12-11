@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   DEFAULTS,
   PORTAL,
+  activateClawaiEnv,
   backoffMs,
   clawaiEnvActive,
   clawaiEnvActiveFile,
@@ -265,6 +266,42 @@ describe("clawaiEnvFor / writeClawaiEnv", () => {
     // A again; stopped before the restarts: the services still run on B.
     writeClawaiEnv(file, PORTAL_URL);
     expect(clawaiEnvActive(file, PORTAL_URL)).toBe(false);
+  });
+
+  it("notes the file active only once the gateway's restart has ended well, not when it was queued", () => {
+    const file = path.join(dir, "trial-clawai.env");
+    const marker = path.join(dir, "trial-claimed");
+    const calls: string[][] = [];
+    const failing = (cmd: string, args: string[]) => {
+      calls.push([cmd, ...args]);
+      if (args.includes("clawbox-gateway.service")) throw new Error("Job for clawbox-gateway.service failed");
+    };
+    expect(() => activateClawaiEnv(file, PORTAL_URL, marker, failing)).toThrow();
+    expect(calls).toEqual([
+      ["systemctl", "try-restart", "clawbox-setup.service"],
+      ["systemctl", "try-restart", "clawbox-gateway.service"],
+    ]);
+    expect(clawaiEnvActive(file, PORTAL_URL)).toBe(false);
+
+    // The next start: the file is unchanged but not active, so both are restarted again.
+    calls.length = 0;
+    expect(activateClawaiEnv(file, PORTAL_URL, marker, (cmd: string, args: string[]) => { calls.push([cmd, ...args]); })).toBe(true);
+    expect(calls).toHaveLength(2);
+    expect(clawaiEnvActive(file, PORTAL_URL)).toBe(true);
+    calls.length = 0;
+    expect(activateClawaiEnv(file, PORTAL_URL, marker, (cmd: string, args: string[]) => { calls.push([cmd, ...args]); })).toBe(false);
+    expect(calls).toEqual([]);
+  });
+
+  it("restarts nothing on a claimed VM whose file is unchanged, and notes it active", () => {
+    const file = path.join(dir, "trial-clawai.env");
+    const marker = path.join(dir, "trial-claimed");
+    writeClawaiEnv(file, PORTAL_URL);
+    fs.writeFileSync(marker, "{}");
+    const calls: string[][] = [];
+    expect(activateClawaiEnv(file, PORTAL_URL, marker, (cmd: string, args: string[]) => { calls.push([cmd, ...args]); })).toBe(false);
+    expect(calls).toEqual([]);
+    expect(clawaiEnvActive(file, PORTAL_URL)).toBe(true);
   });
 });
 

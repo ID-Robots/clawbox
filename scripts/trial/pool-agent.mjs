@@ -284,6 +284,35 @@ export function markClawaiEnvActive(file, portalUrl) {
   fs.renameSync(tmp, target);
 }
 
+/**
+ * Write the ClawBox AI endpoints file and restart the services onto it (`main`,
+ * before the first ready ping); true when it restarted them. The services have
+ * the file's contents only once they were restarted after it was written: the
+ * note (`markClawaiEnvActive`) is kept apart from the file itself and written
+ * only after both restarts ENDED well — the gateway's waited for, not queued
+ * (`--no-block` said only that a job was submitted) — so an agent stopped
+ * between them, or a restart that failed (it throws), restarts them on its
+ * next start. Not on a claimed VM whose file is unchanged (an agent from
+ * before the note, an update): no claim is taken there any more, and the
+ * owner's services are not restarted for it.
+ */
+export function activateClawaiEnv(file, portalUrl, claimedMarker, run = execFileSync) {
+  const changed = writeClawaiEnv(file, portalUrl);
+  const active = clawaiEnvActive(file, portalUrl);
+  if (changed || (!active && !fs.existsSync(claimedMarker))) {
+    run("systemctl", ["try-restart", "clawbox-setup.service"], { stdio: "ignore", timeout: 120_000 });
+    // Its start job ends once gateway-pre-start.sh (TimeoutStartSec=600) has
+    // run and the gateway was started with this environment.
+    run("systemctl", ["try-restart", "clawbox-gateway.service"], { stdio: "ignore", timeout: 720_000 });
+    markClawaiEnvActive(file, portalUrl);
+    return true;
+  }
+  if (!active) {
+    try { markClawaiEnvActive(file, portalUrl); } catch { /* noted on a later start */ }
+  }
+  return false;
+}
+
 function readVersion(checkoutDir) {
   try {
     const version = JSON.parse(readSmallFile(path.join(checkoutDir, "package.json"), 65_536) ?? "null")?.version;
@@ -961,21 +990,8 @@ async function main() {
   // there (the first boot of a clone): the web server is restarted, waited for,
   // and the gateway after it.
   try {
-    const changed = writeClawaiEnv(DEFAULTS.clawaiEnvFile, parsed.config.portalUrl);
-    // The services have this file's contents only once they were restarted
-    // after it was written: kept apart from the file itself, so an agent
-    // stopped between the two restarts them on its next start. Not on a
-    // claimed VM whose file is unchanged (an agent from before the note, an
-    // update): no claim is taken there any more, and the owner's web server
-    // is not restarted for it.
-    const active = clawaiEnvActive(DEFAULTS.clawaiEnvFile, parsed.config.portalUrl);
-    if (changed || (!active && !fs.existsSync(DEFAULTS.claimedMarker))) {
-      execFileSync("systemctl", ["try-restart", "clawbox-setup.service"], { stdio: "ignore", timeout: 120_000 });
-      execFileSync("systemctl", ["try-restart", "--no-block", "clawbox-gateway.service"], { stdio: "ignore", timeout: 30_000 });
-      markClawaiEnvActive(DEFAULTS.clawaiEnvFile, parsed.config.portalUrl);
-      console.log("[trial-pool] ClawBox AI set to the portal's origin; web server restarted");
-    } else if (!active) {
-      try { markClawaiEnvActive(DEFAULTS.clawaiEnvFile, parsed.config.portalUrl); } catch { /* noted on a later start */ }
+    if (activateClawaiEnv(DEFAULTS.clawaiEnvFile, parsed.config.portalUrl, DEFAULTS.claimedMarker)) {
+      console.log("[trial-pool] ClawBox AI set to the portal's origin; web server and gateway restarted");
     }
   } catch (err) {
     console.error(`[trial-pool] ClawBox AI endpoints not set: ${err?.name || "error"}`);
