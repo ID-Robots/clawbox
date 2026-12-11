@@ -77,6 +77,7 @@ function runStep(opts: {
   existingFile?: "active" | "present" | "none";
   swaponFails?: boolean;
   testMode?: boolean;
+  cloudVm?: boolean;
   container?: boolean;
   /**
    * Which of the configured marker paths actually exists. Default: both.
@@ -152,7 +153,9 @@ function runStep(opts: {
     "set -uo pipefail",
     `CLAWBOX_TEST_MODE=${opts.testMode ? 1 : 0}`,
     `CLAWBOX_CONTAINER_MARKERS=${JSON.stringify(markers.join(" "))}`,
+    `CLAWBOX_CLOUD_VM=${opts.cloudVm ? 1 : 0}`,
     "is_test_mode() { [ \"$CLAWBOX_TEST_MODE\" = \"1\" ]; }",
+    "is_cloud_vm() { [ \"$CLAWBOX_CLOUD_VM\" = \"1\" ]; }",
     'SWAPFILE_SIZE_GB=8',
     'SWAPFILE_DISK_RESERVE_GB=20',
     'SWAPFILE_PRIORITY=1',
@@ -314,6 +317,14 @@ describe("step_swapfile stands down rather than harming the box", () => {
     expect(r.status).toBe(0);
     expect(r.out).toMatch(/Skipping swapfile: test mode/);
     expect(r.calls).toBe("");
+  });
+
+  it("still provisions a cloud VM, which runs in test mode but is a real machine", () => {
+    const r = runStep({ availGb: 400, testMode: true, cloudVm: true });
+    expect(r.status).toBe(0);
+    expect(r.out).not.toMatch(/Skipping swapfile/);
+    expect(r.calls).toMatch(/swapon --priority 1/);
+    expect(r.fstab).toMatch(/ none swap sw,pri=1 /);
   });
 
   it("removes the file and carries on when swapon refuses it", () => {

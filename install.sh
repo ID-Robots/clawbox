@@ -11307,7 +11307,9 @@ step_swapfile() {
   # A container cannot swapon at all, and the CI harness is only one kind of
   # container: check the machine, not just our own test flag, BEFORE anything
   # touches the disk — an 8 GB file written and then refused is 8 GB wasted.
-  if is_test_mode; then
+  # A cloud VM runs in test mode for the Jetson steps alone; it is a real
+  # machine that can swapon, without the Jetson's zram, so it gets the file.
+  if is_test_mode && ! is_cloud_vm; then
     echo "  Skipping swapfile: test mode (a container cannot swapon)"
     return 0
   fi
