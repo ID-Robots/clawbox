@@ -27,16 +27,21 @@ function dropCookie(name: string): void {
  * and the box is not asked again.
  */
 export async function fetchTrialPasswordPending(): Promise<boolean> {
+  return (await readTrialPasswordPending()) === true;
+}
+
+/** The same, with `null` when the box could not be asked (an HTTP error, no answer, a bad body). */
+export async function readTrialPasswordPending(): Promise<boolean | null> {
   if (!hasCookie(TRIAL_COOKIE)) return false;
   try {
     const res = await fetch("/setup-api/trial", { cache: "no-store" });
-    if (!res.ok) return false;
+    if (!res.ok) return null;
     const body = await res.json() as { passwordPending?: unknown };
     if (body?.passwordPending === true) return true;
     dropCookie(TRIAL_COOKIE);
     return false;
   } catch {
-    return false;
+    return null;
   }
 }
 
@@ -44,10 +49,10 @@ export async function fetchTrialPasswordPending(): Promise<boolean> {
  * The desktop's first render: the portal's "desktop" journey event (best
  * effort, never awaited), then whether the owner still has to choose a password.
  * The journey cookie goes once the box said it has the event (`recorded`, or
- * `already`); after a failure it stays, and a later render asks again.
+ * `already`); after a failure it stays, and a later render asks again — on its
+ * own, after the password cookie went too.
  */
 export async function trialDesktopFirstRender(): Promise<boolean> {
-  if (!hasCookie(TRIAL_COOKIE)) return false;
   if (hasCookie(TRIAL_JOURNEY_COOKIE)) {
     void fetch("/setup-api/trial/journey", {
       method: "POST",

@@ -59,8 +59,11 @@ export default function CodingAgentSetupWizard({
   const clawboxLogin = useClawboxLogin(PAID_GATE_POLL_MS);
   // A trial ClawBox comes with the Coding Agent whatever its tier (TASK-3379):
   // the server's gate says so — satisfied without a paid plan — and the wizard
-  // a Reset reopens follows it, as the enable route does.
-  const exempt = status.planGate?.satisfied === true && !isPaidPlan(status.planGate.plan);
+  // a Reset reopens follows it, as the enable route does. `trial` says so
+  // outright: a trial's recorded plan may be a paid one, and the plan poll
+  // that would read it may fail.
+  const exempt = status.planGate?.trial === true
+    || (status.planGate?.satisfied === true && !isPaidPlan(status.planGate.plan));
   const gated = !exempt && paidGateFace(clawboxLogin) !== "satisfied";
   const [chosenStep, setStep] = useState<Step>("intro");
   const [startedBusy, setBusy] = useState<string | null>(null);

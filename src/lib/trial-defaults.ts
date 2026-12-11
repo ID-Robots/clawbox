@@ -374,16 +374,23 @@ export async function connectTrialClawkeep(
   if (!token) return "none";
   try {
     if (!(await isTrialBox())) return "none";
-    if (opts.afterAccountSwitchSince !== undefined
-        && (!unpairedOnlyByAccountSwitchSince(opts.afterAccountSwitchSince) || (await readToken()) !== null)) {
-      return "none";
-    }
     const wrote: string[] = [];
-    if (await writeConfigServer(claim.portalUrl)) wrote.push("server");
-    if ((await readToken()) !== token) {
-      await writeToken(token);
-      wrote.push("token");
-    }
+    const pair = async () => {
+      if (opts.afterAccountSwitchSince !== undefined
+          && (!unpairedOnlyByAccountSwitchSince(opts.afterAccountSwitchSince) || (await readToken()) !== null)) {
+        return false;
+      }
+      if (await writeConfigServer(claim.portalUrl)) wrote.push("server");
+      if ((await readToken()) !== token) {
+        await writeToken(token);
+        wrote.push("token");
+      }
+      return true;
+    };
+    // The reconnect's guard and its token write under the lock the owner's
+    // ClawKeep pair and unpair routes take: neither lands between them. The
+    // apply's own connect has no guard and does not wait for the lock.
+    if (!(await (opts.afterAccountSwitchSince !== undefined ? withProviderChangeLock(pair) : pair()))) return "none";
     if ((await getKnown(CLAWKEEP_SETUP_CONFIG_KEY)).value !== true) {
       await setClawKeepSetupComplete(true);
       wrote.push("set up");

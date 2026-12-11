@@ -72,7 +72,7 @@ import { useSettingsJobs } from "@/hooks/useSettingsJobs";
 import { CHANNEL_SETUP_GROUP } from "@/lib/background-task-kinds";
 import { settingsJobFetch, type SettingsJob } from "@/lib/settings-job-client";
 import { customWallpaperId, customWallpaperIndex } from "@/lib/custom-wallpapers";
-import { fetchTrialPasswordPending } from "@/lib/trial-client";
+import { readTrialPasswordPending } from "@/lib/trial-client";
 
 /* ── Types ── */
 
@@ -1229,15 +1229,23 @@ export default function SettingsApp({ ui, asPage = false }: SettingsAppProps) {
   // their own yet (TASK-3117): the card asks for a new one without the
   // current one. Asked only in a browser the trial link signed in.
   // Asked again each time System opens, so a read that failed once (it
-  // answers false) is not the last word; a confirmed "no" drops the cookie
+  // answers null) is not the last word; a confirmed "no" drops the cookie
   // and asks nothing more.
   const [trialPasswordPending, setTrialPasswordPending] = useState(false);
+  // A read that failed is not a "no": the card says so and offers to ask again.
+  const [trialPasswordUnread, setTrialPasswordUnread] = useState(false);
+  const [trialPasswordAsk, setTrialPasswordAsk] = useState(0);
   useEffect(() => {
     if (!systemPaneVisible) return;
     let live = true;
-    void fetchTrialPasswordPending().then((pending) => { if (live) setTrialPasswordPending(pending); });
+    void readTrialPasswordPending().then((pending) => {
+      if (!live) return;
+      // A failed read changes nothing the card already knew.
+      if (pending !== null) setTrialPasswordPending(pending);
+      setTrialPasswordUnread(pending === null);
+    });
     return () => { live = false; };
-  }, [systemPaneVisible]);
+  }, [systemPaneVisible, trialPasswordAsk]);
   const sysPasswordUnlocked = sysCurrentVerified || trialPasswordPending;
   const [sysVerifying, setSysVerifying] = useState(false);
   const [sysPassword, setSysPassword] = useState("");
@@ -6945,6 +6953,12 @@ export default function SettingsApp({ ui, asPage = false }: SettingsAppProps) {
               </p>
               {trialPasswordPending && (
                 <p className="text-[12px] text-amber-200/90 mb-3 leading-relaxed" data-testid="trial-password-hint">{t("settings.security.trialPasswordHint")}</p>
+              )}
+              {trialPasswordUnread && (
+                <p className="text-[12px] text-amber-200/90 mb-3 leading-relaxed" data-testid="trial-password-unread">
+                  {tr("settings.security.trialPasswordUnread", "ClawBox could not check whether this trial still needs a password of yours.")}{" "}
+                  <button type="button" onClick={() => setTrialPasswordAsk((n) => n + 1)} className="underline hover:text-amber-100">{t("settings.retry")}</button>
+                </p>
               )}
               <div className="space-y-2">
                 {!trialPasswordPending && (

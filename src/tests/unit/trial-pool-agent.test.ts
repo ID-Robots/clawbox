@@ -253,7 +253,18 @@ describe("clawaiEnvFor / writeClawaiEnv", () => {
     // Another portal: the file changes, and is not active until noted again.
     writeClawaiEnv(file, "https://other.example");
     expect(clawaiEnvActive(file, "https://other.example")).toBe(false);
-    expect(fs.readdirSync(dir).sort()).toEqual(["trial-clawai.env", "trial-clawai.env.active"]);
+    expect(fs.readdirSync(dir)).toEqual(["trial-clawai.env"]);
+  });
+
+  it("drops the note before the file changes: A noted, B written, A written again is not active", () => {
+    const file = path.join(dir, "trial-clawai.env");
+    writeClawaiEnv(file, PORTAL_URL);
+    markClawaiEnvActive(file, PORTAL_URL);
+    // B written and the services restarted onto it; stopped before the note.
+    writeClawaiEnv(file, "https://other.example");
+    // A again; stopped before the restarts: the services still run on B.
+    writeClawaiEnv(file, PORTAL_URL);
+    expect(clawaiEnvActive(file, PORTAL_URL)).toBe(false);
   });
 });
 
@@ -679,6 +690,15 @@ describe("runClaimed", () => {
     expect(w.marked.at(-1)).not.toHaveProperty("ack");
   });
 
+  it("keeps sending an owed ack while it waits for the tunnel", async () => {
+    const ack = { claimId: "claim_123456789", ok: true, timings: { receivedMs: NOW, appliedMs: NOW + 900 } };
+    const w = world({ record: { ...record, acked: false, ack }, tunnel: [null], ack: [{ status: 503 }, { status: 200 }] });
+    await expect(runFor(w, () => w.marked.some((m) => m.acked === true))).resolves.toBe("stopped");
+    expect(w.portalCalls(PORTAL.ackPath)).toHaveLength(2);
+    expect(w.portalCalls(PORTAL.readyPath)).toEqual([]);
+    expect(w.marked.at(-1)).toMatchObject({ claimId: "claim_123456789", acked: true });
+  });
+
   it("sends a failed claim's owed ack, then retires", async () => {
     const ack = { claimId: "claim_123456789", ok: false, error: "http_500", timings: { receivedMs: NOW, appliedMs: NOW + 900 } };
     const w = world({ record: { ...record, ok: false, acked: false, ack }, ack: [{ status: 502 }, { status: 200 }] });
@@ -779,6 +799,22 @@ describe("prepareClawai", () => {
     await run;
     expect(w.portalCalls(PORTAL.ackPath)).toHaveLength(1);
     expect(w.marked.at(-1)).not.toHaveProperty("ack");
+  });
+
+  it("after a restart without a marker, asks past its tries until the web server has read the claim state", async () => {
+    const down = Object.assign(new TypeError("fetch failed"), { name: "TypeError" });
+    const held = { status: 200, body: { ok: true, prepared: "claimed", claimId: "claim_123456789", journeyId: "journey_abcdefgh" } };
+    const w = world({ apply: [...Array.from({ length: DEFAULTS.prepareAttempts + 2 }, () => down), { status: 500 }, held] });
+    await expect(prepareClawai(w.deps, undefined, { untilClaimState: true })).resolves.toBe(true);
+    expect(w.calls.filter((c) => c.url === `${DEFAULTS.localUrl}${DEFAULTS.applyPath}`)).toHaveLength(DEFAULTS.prepareAttempts + 4);
+    expect(w.marked).toEqual([expect.objectContaining({ claimId: "claim_123456789", reconciled: true })]);
+    await expect(runAgent(w.deps)).resolves.toBe("already-claimed");
+    expect(w.portalCalls(PORTAL.readyPath)).toEqual([]);
+    expect(w.portalCalls(PORTAL.claimPath)).toEqual([]);
+    // "prepare_failed" is answered after the read: no claim held, the pool goes on.
+    const failed = world({ apply: [{ status: 500, body: { ok: false, code: "prepare_failed" } }] });
+    await expect(prepareClawai(failed.deps, undefined, { untilClaimState: true })).resolves.toBe(false);
+    expect(failed.calls).toHaveLength(2);
   });
 
   it("gives up without blocking the pool: twice on a failure, at once on a refusal, after its tries when nothing answers", async () => {

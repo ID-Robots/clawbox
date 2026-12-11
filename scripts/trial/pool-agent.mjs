@@ -247,6 +247,9 @@ export function clawaiEnvFor(portalUrl) {
 export function writeClawaiEnv(file, portalUrl) {
   const content = clawaiEnvFor(portalUrl);
   if (readSmallFile(file, 4096) === content) return false;
+  // The services' note goes first: an agent stopped after the new file and
+  // before the restarts must not find a note that says the same (A, B, A).
+  fs.rmSync(clawaiEnvActiveFile(file), { force: true });
   const tmp = `${file}.${process.pid}.tmp`;
   fs.rmSync(tmp, { force: true });
   fs.writeFileSync(tmp, content, { mode: 0o644, flag: "wx" });
@@ -356,8 +359,8 @@ async function tunnelAnswers(deps, url, signal) {
   }
 }
 
-/** Wait until the tunnel's URL is recorded and reaches this box's web server. */
-async function waitForTunnel(deps, signal) {
+/** Wait until the tunnel's URL is recorded and reaches this box's web server; `meanwhile` runs between looks. */
+async function waitForTunnel(deps, signal, meanwhile) {
   let said = false;
   while (!signal.aborted) {
     const url = deps.readTunnelUrl();
@@ -366,6 +369,7 @@ async function waitForTunnel(deps, signal) {
       deps.log("waiting for the tunnel to come up");
       said = true;
     }
+    if (meanwhile && !signal.aborted) await meanwhile();
     await deps.sleep(deps.options.tunnelRetryMs, signal);
   }
   return null;
@@ -558,11 +562,17 @@ async function ping(deps, st, signal) {
  * swaps the token on a running gateway instead of restarting it twice. Never
  * fatal: a box that could not prepare still takes its claim, the slow way.
  * True when the web server answered that it is prepared.
+ *
+ * `untilClaimState` (`main`, with no claimed marker): the web server's answer
+ * also says whether it holds a claim, so it is asked past `prepareAttempts`,
+ * slower, until an answer shows it read that state (prepared, or
+ * "prepare_failed", which it answers after the read); only then may the agent
+ * say ready or poll for a claim.
  */
-export async function prepareClawai(deps, signal = new AbortController().signal) {
+export async function prepareClawai(deps, signal = new AbortController().signal, { untilClaimState = false } = {}) {
   const o = deps.options;
   let answered = 0;
-  for (let attempt = 1; attempt <= o.prepareAttempts && !signal.aborted; attempt += 1) {
+  for (let attempt = 1; (attempt <= o.prepareAttempts || untilClaimState) && !signal.aborted; attempt += 1) {
     try {
       const res = await request(deps, `${o.localUrl}${o.applyPath}`, { body: { prepare: true }, timeoutMs: o.prepareTimeoutMs, signal });
       let body = null;
@@ -589,12 +599,13 @@ export async function prepareClawai(deps, signal = new AbortController().signal)
       }
       deps.log(`ClawBox AI not prepared: HTTP ${res.status}`);
       answered += 1;
-      if (!retryable(res.status) || answered >= 2) return false;
+      if ((!untilClaimState || body?.code === "prepare_failed") && (!retryable(res.status) || answered >= 2)) return false;
     } catch (err) {
       if (signal.aborted) return false;
       deps.log(`ClawBox AI prepare failed: ${err?.name || "error"}`);
     }
     if (attempt < o.prepareAttempts) await deps.sleep(o.tunnelRetryMs, signal);
+    else if (untilClaimState) await deps.sleep(backoffMs(attempt - o.prepareAttempts + 1, { maxMs: o.backoffMaxMs }), signal);
   }
   return false;
 }
@@ -826,9 +837,9 @@ export async function runClaimed(deps, signal = new AbortController().signal) {
     return signal.aborted ? "stopped" : "retired";
   }
   // The ack goes to the portal, not through the tunnel: tried once before
-  // the tunnel is waited for, then on its own schedule in the loop.
+  // the tunnel is waited for, then on its own schedule, during that wait too.
   if (!signal.aborted) await replayAck();
-  const st = { tunnelUrl: await waitForTunnel(deps, signal), state: "claimed", handedTokens: new Set() };
+  const st = { tunnelUrl: await waitForTunnel(deps, signal, replayAck), state: "claimed", handedTokens: new Set() };
   if (!st.tunnelUrl) return "stopped";
   let journeyDone = typeof record.journeyAt === "string" || !matches(ID_RE, record.journeyId);
   let journeyFailures = 0;
@@ -921,7 +932,7 @@ async function main() {
   const controller = new AbortController();
   for (const sig of ["SIGTERM", "SIGINT"]) process.on(sig, () => controller.abort());
   const deps = systemDeps(parsed.config);
-  if (!deps.isClaimed()) await prepareClawai(deps, controller.signal);
+  if (!deps.isClaimed()) await prepareClawai(deps, controller.signal, { untilClaimState: true });
   const outcome = await runAgent(deps, controller.signal);
   console.log(`[trial-pool] pool phase: ${outcome}`);
   // A failed claim too: its ack, when the portal has not answered it yet.

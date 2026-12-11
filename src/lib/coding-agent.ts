@@ -4806,7 +4806,7 @@ export async function getCodingAgentStatus(): Promise<CodingAgentStatus> {
 
 /** The Coding Agent's plan gate on a trial ClawBox: satisfied, whatever the claim's tier (TASK-3379). */
 export function trialPlanGate(gate: PlanGate, trial: boolean): PlanGate {
-  return trial ? { ...gate, satisfied: true } : gate;
+  return trial ? { ...gate, satisfied: true, trial: true } : gate;
 }
 
 // ─── The runs store ──────────────────────────────────────────────────────────

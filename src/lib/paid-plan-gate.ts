@@ -61,6 +61,8 @@ export interface PlanGate {
   satisfied: boolean;
   /** The entitlement tier on record, or null for Free / not connected. */
   plan: string | null;
+  /** A trial ClawBox's gate (TASK-3379): satisfied whatever `plan` says. */
+  trial?: boolean;
 }
 
 /** One of the two PAID tiers — i.e. the Pro plan or the Max plan. */

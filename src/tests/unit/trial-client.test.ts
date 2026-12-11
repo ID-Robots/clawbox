@@ -88,6 +88,24 @@ describe("trialDesktopFirstRender", () => {
     expect(fetchMock.mock.calls.filter(([url]) => url === "/setup-api/trial/journey")).toHaveLength(2);
   });
 
+  it("asks again for a failed journey report on its own once the password cookie is gone", async () => {
+    jar.set("clawbox_trial", "1");
+    jar.set("clawbox_trial_journey", "1");
+    let result = "failed";
+    fetchMock.mockImplementation(async (url) => (String(url) === "/setup-api/trial/journey"
+      ? new Response(JSON.stringify({ ok: result !== "failed", result }), { status: result === "failed" ? 503 : 200 })
+      : new Response(JSON.stringify({ trial: true, passwordPending: false }), { status: 200 })));
+    await expect(trialDesktopFirstRender()).resolves.toBe(false);
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(jar.has("clawbox_trial")).toBe(false);
+    expect(jar.has("clawbox_trial_journey")).toBe(true);
+    result = "recorded";
+    await expect(trialDesktopFirstRender()).resolves.toBe(false);
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(fetchMock.mock.calls.filter(([url]) => url === "/setup-api/trial/journey")).toHaveLength(2);
+    expect(jar.has("clawbox_trial_journey")).toBe(false);
+  });
+
   it("prompts once per browser session", () => {
     expect(claimTrialPasswordPrompt()).toBe(true);
     expect(claimTrialPasswordPrompt()).toBe(false);

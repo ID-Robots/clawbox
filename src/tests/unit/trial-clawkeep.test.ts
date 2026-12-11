@@ -35,6 +35,9 @@ vi.mock("@/lib/openclaw-auth-ops", () => ({}));
 vi.mock("@/lib/openclaw-config", () => ({}));
 vi.mock("@/lib/voice-output", () => ({}));
 vi.mock("@/lib/voice-reply", () => ({}));
+// The owner's unpair route, as a signed-in browser on the box's own page.
+vi.mock("@/lib/owner-session", () => ({ hasPersonSession: vi.fn(async () => true) }));
+vi.mock("@/lib/same-origin", () => ({ isSameOriginRequest: () => true }));
 
 const ROOT = path.join(os.tmpdir(), `clawbox-trial-clawkeep-${process.pid}-${Date.now()}`);
 const DATA_DIR = path.join(ROOT, "clawkeep");
@@ -165,6 +168,31 @@ describe("connectTrialClawkeep", () => {
     await expect(clawkeep.readToken()).resolves.toBe("claw_ownersotheraccount0001");
   });
 
+  it("lets an owner's unpair that comes after the reconnect's guard land after its token write, never under it", async () => {
+    await defaults.connectTrialClawkeep(CLAIM);
+    const mark = defaults.clawkeepUnpairMark();
+    await clawkeep.unpairLocal({ clearStats: true, accountSwitch: true });
+    // The reconnect has a server to write: the owner unpairs while it does, the guard already passed.
+    await fs.writeFile(CONFIG, `server = "https://other.example"\n`);
+    const { POST: unpair } = await import("@/app/setup-api/clawkeep/unpair/route");
+    const rename = fs.rename;
+    let owner: Promise<Response> | null = null;
+    vi.spyOn(fs, "rename").mockImplementation(async (from, to) => {
+      if (to === CONFIG && !owner) {
+        owner = unpair(new Request("http://localhost/setup-api/clawkeep/unpair", { method: "POST" }));
+        let done = false;
+        void owner.then(() => { done = true; });
+        // Unserialized, the unpair ends here; serialized, it waits for the reconnect.
+        for (let i = 0; i < 50 && !done; i += 1) await new Promise((resolve) => setImmediate(resolve));
+      }
+      return rename(from, to);
+    });
+    await expect(defaults.connectTrialClawkeep(CLAIM, { pairingOnly: true, afterAccountSwitchSince: mark })).resolves.toBe("connected");
+    expect(owner).not.toBeNull();
+    expect((await owner!).status).toBe(200);
+    await expect(clawkeep.readToken()).resolves.toBeNull();
+  });
+
   it("keeps an auto-backup the owner switched off when the sign-in task's reconnect puts the token back", async () => {
     await defaults.connectTrialClawkeep(CLAIM);
     const off = { ...(await clawkeep.readScheduleSnapshot()).schedule, enabled: false };
@@ -252,6 +280,20 @@ describe("writeConfigServer", () => {
     await fs.writeFile(CONFIG, `server = "https://old\\u002eexample"\n`);
     await expect(clawkeep.writeConfigServer("https://portal.example")).resolves.toBe(true);
     expect(await fs.readFile(CONFIG, "utf8")).toBe(`server = "https://portal.example"\n`);
+  });
+
+  it("replaces a multi-line string value whole, through the line that closes it", async () => {
+    await fs.mkdir(DATA_DIR, { recursive: true });
+    await fs.writeFile(CONFIG, `# mine\nserver = """\nhttps://old.example"""\nschedule = "daily"\n[openclaw]\n`);
+    await expect(clawkeep.writeConfigServer("https://portal.example")).resolves.toBe(true);
+    expect(await fs.readFile(CONFIG, "utf8")).toBe(`# mine\nserver = "https://portal.example"\nschedule = "daily"\n[openclaw]\n`);
+    await fs.writeFile(CONFIG, `server = '''\nhttps://old\n.example\n'''\n`);
+    await expect(clawkeep.writeConfigServer("https://portal.example")).resolves.toBe(true);
+    expect(await fs.readFile(CONFIG, "utf8")).toBe(`server = "https://portal.example"\n`);
+    // One never closed: no other line goes with it.
+    await fs.writeFile(CONFIG, `server = """\nhttps://old.example\n[openclaw]\n`);
+    await expect(clawkeep.writeConfigServer("https://portal.example")).resolves.toBe(true);
+    expect(await fs.readFile(CONFIG, "utf8")).toBe(`server = "https://portal.example"\nhttps://old.example\n[openclaw]\n`);
   });
 
   it("adds one above the first table when there is none, and refuses a server that is not https", async () => {

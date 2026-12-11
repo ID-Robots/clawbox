@@ -997,6 +997,15 @@ export async function writeConfigServer(server: string): Promise<boolean> {
     // other spelling (a multi-line `"""` string, escapes) is replaced whole.
     const m = lines[at].match(/^(\s*(["']?)server\2\s*=\s*")([^"\\]*)("\s*(#.*)?)$/);
     if (m && m[3] === origin) return false;
+    // A multi-line string not closed on its own line: the lines up to its close
+    // go with it (one never closed takes nothing more: no other line is lost).
+    const value = lines[at].slice(lines[at].indexOf("=") + 1).trim();
+    const quote = value.slice(0, 3);
+    if (!m && (quote === `"""` || quote === "'''") && !value.slice(3).includes(quote)) {
+      let end = at + 2;
+      while (end < lines.length && !lines[end].includes(quote)) end += 2;
+      if (end < lines.length) lines.splice(at + 1, end - at);
+    }
     lines[at] = m ? `${m[1]}${origin}${m[4]}` : line;
   } else if (tableAt < lines.length) {
     lines.splice(tableAt, 0, line, "\n");

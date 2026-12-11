@@ -823,6 +823,7 @@ describe("a trial ClawBox", () => {
       const trial = await status(config, true);
       expect(trial.setupComplete, `tier=${tier}`).toBe(true);
       expect(trial.planGate.satisfied, `tier=${tier}`).toBe(true);
+      expect(trial.planGate.trial, `tier=${tier}`).toBe(true);
       expect(trial.enabled).toBe(true);
     }
     // A Reset on a trial box is still the owner's: the explicit flag wins.
@@ -831,6 +832,7 @@ describe("a trial ClawBox", () => {
     const physical = await status({ clawai_plan_tier: "free" }, false);
     expect(physical.setupComplete).toBe(false);
     expect(physical.planGate.satisfied).toBe(false);
+    expect(physical.planGate.trial).toBeUndefined();
     expect((await status({ clawai_plan_tier: "flash" }, false)).planGate.satisfied).toBe(true);
   });
 
