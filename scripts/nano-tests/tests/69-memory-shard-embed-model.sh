@@ -10,9 +10,8 @@
 # runtime the board runs (OpenClaw or Hermes):
 #
 #   * Qwen3-Embedding-4B is offered as UNAVAILABLE here, with the plain
-#     Jetson reason (not_x86 on a cloud VM, the ARM64 trial image) — in
-#     /setup-api/embed/status, in the provider GET and in the MCP server's
-#     memory_shard_provider_get;
+#     Jetson reason — in /setup-api/embed/status, in the provider GET and in
+#     the MCP server's memory_shard_provider_get;
 #   * every way of asking for it is refused and changes nothing: the
 #     provider POST as the owner and as the assistant (409
 #     local_model_unavailable, confirm or not), its download (409), and
@@ -24,6 +23,14 @@
 #     the test's note — through ClawBox's search route on Hermes, through
 #     `openclaw memory search` on OpenClaw — with the embedder answering as
 #     qwen3-embedding-0.6b.
+#
+# On a cloud VM (TASK-3413) no model on the box is offered at all — it has no
+# llama.cpp engine: embed/status says so (localOffered false, cloud_vm, the
+# sentence), every model, the 0.6B included, is unavailable for the cloud_vm
+# reason, the owner's download of any model and the move onto the box are
+# refused with that reason (never local_not_installed), no GGUF appears and no
+# embed_model root step runs. The index/search half is then SKIPPED, saying
+# why: there is no model on the box to index or search with.
 #
 # Put back on the way out: the folder, the source, the provider and Memory
 # Shard's switch as they were. An index that was in the cloud is moved back
@@ -40,9 +47,12 @@ LARGE=qwen3-embedding-4b
 RUNTIME=$(board_runtime 2>/dev/null || echo unknown)
 note "runtime: $RUNTIME"
 # The reason this box truly has for the 4B, and the word its refusal names it by.
-REASON=jetson REASON_WORD=Jetson
-if board_is_cloud_vm; then REASON=not_x86 REASON_WORD=x86; fi
+# A cloud VM's is cloud_vm, for every model (TASK-3413).
+REASON=jetson REASON_WORD=Jetson CLOUD_VM=0
+if board_is_cloud_vm; then REASON=cloud_vm REASON_WORD="real ClawBox" CLOUD_VM=1; fi
 note "4B reason expected here: $REASON"
+# The one line the box says on a cloud VM (CLOUD_VM_LOCAL_EMBEDDING_DETAIL).
+VM_SENTENCE="Local memory search needs the real ClawBox. Here, memory search runs in the cloud with ClawBox AI."
 
 # ---- 1. the 4B is unavailable on this box, with the reason ----------------------
 
@@ -59,7 +69,18 @@ if [ "$(jq -r '.available' <<<"$ROW_4B" 2>/dev/null)" = false ] && [ "$(jq -r '.
 else
   not_ok "embed/status does not mark $LARGE unavailable for the $REASON reason: ${ROW_4B:-no row}"
 fi
-if [ "$(api_json --arg id "$SMALL" '(.models // [])[] | select(.id == $id) | .available')" = true ]; then
+if [ "$CLOUD_VM" = 1 ]; then
+  if [ "$(api_json '"\(.localOffered) \(.reason)"')" = "false cloud_vm" ] && [ "$(api_json '.detail')" = "$VM_SENTENCE" ]; then
+    ok "embed/status says local memory search is not offered on this cloud VM (cloud_vm): $(api_json '.detail')"
+  else
+    not_ok "embed/status does not say local memory search is not offered here: $(printf '%s' "$EMBED_STATUS" | head -c 300)"
+  fi
+  if [ "$(api_json --arg id "$SMALL" '(.models // [])[] | select(.id == $id) | "\(.available) \(.reason)"')" = "false cloud_vm" ]; then
+    ok "embed/status offers $SMALL as unavailable here too (cloud_vm)"
+  else
+    not_ok "embed/status does not mark $SMALL unavailable for the cloud_vm reason: $(printf '%s' "$EMBED_STATUS" | head -c 300)"
+  fi
+elif [ "$(api_json --arg id "$SMALL" '(.models // [])[] | select(.id == $id) | .available')" = true ]; then
   ok "embed/status offers $SMALL as available"
 else
   not_ok "embed/status does not offer $SMALL: $(printf '%s' "$EMBED_STATUS" | head -c 300)"
@@ -78,22 +99,67 @@ if [ "$BEFORE_MODEL" = "$SMALL" ] \
 else
   not_ok "the provider GET does not say local model $SMALL with $LARGE unavailable: $(printf '%s' "$API_BODY" | head -c 400)"
 fi
+if [ "$CLOUD_VM" = 1 ]; then
+  if [ "$(api_json --arg id "$SMALL" '(.localModels // [])[] | select(.id == $id) | "\(.available) \(.reason)"')" = "false cloud_vm" ]; then
+    ok "the provider GET: $SMALL unavailable here too (cloud_vm)"
+  else
+    not_ok "the provider GET does not mark $SMALL unavailable for the cloud_vm reason: $(printf '%s' "$API_BODY" | head -c 400)"
+  fi
+fi
 
 # ---- 2. every way of asking for the 4B is refused -------------------------------
 
-expect_refused() {  # LABEL STATUS KIND
-  if [ "$API_STATUS" = "$2" ] && [ "$(api_json '.kind')" = "$3" ]; then
+# On a cloud VM: what is on disk and what the root step last ran, before any
+# refusal, so "nothing was fetched" is a comparison rather than a guess.
+if [ "$CLOUD_VM" = 1 ]; then
+  # shellcheck disable=SC2016  # expanded on the board
+  VM_BEFORE=$(board '
+    echo "since=$(date +%s)"
+    echo "files=$(ls -A "$REPO/data/embed/models" 2>/dev/null | sort | tr "\n" " ")"
+    echo "step=$(systemctl show -p InvocationID --value clawbox-root-update@embed_model.service 2>/dev/null)"
+  ')
+  VM_SINCE=$(sed -n 's/^since=//p' <<<"$VM_BEFORE" | tail -n 1)
+  note "before the refusals: $(grep -E '^(files|step)=' <<<"$VM_BEFORE" | tr '\n' ' ')"
+fi
+
+expect_refused() {  # LABEL STATUS KIND [REASON]
+  if [ "$API_STATUS" = "$2" ] && [ "$(api_json '.kind')" = "$3" ] && { [ -z "${4:-}" ] || [ "$(api_json '.reason')" = "$4" ]; }; then
     ok "$1 is refused: $API_STATUS $3 ($(api_json '.reason // empty'): $(api_json '.error' | head -c 160))"
   else
-    not_ok "$1 was not refused with $2 $3: $API_STATUS $(printf '%s' "$API_BODY" | head -c 300)"
+    not_ok "$1 was not refused with $2 $3${4:+ ($4)}: $API_STATUS $(printf '%s' "$API_BODY" | head -c 300)"
   fi
 }
+# The reason every refusal must name on a cloud VM; elsewhere the kind is the check, as before.
+VM_REASON=
+[ "$CLOUD_VM" = 1 ] && VM_REASON=cloud_vm
 board_owner_api POST /setup-api/clawkeep/memory/provider "{\"source\":\"local\",\"localModel\":\"$LARGE\"}"
-expect_refused "the owner's switch to $LARGE" 409 local_model_unavailable
+expect_refused "the owner's switch to $LARGE" 409 local_model_unavailable "$VM_REASON"
 board_api POST /setup-api/clawkeep/memory/provider "{\"source\":\"local\",\"localModel\":\"$LARGE\",\"confirm\":true}"
-expect_refused "the assistant's switch to $LARGE with confirm: true" 409 local_model_unavailable
+expect_refused "the assistant's switch to $LARGE with confirm: true" 409 local_model_unavailable "$VM_REASON"
 board_owner_api POST /setup-api/embed/install "{\"model\":\"$LARGE\"}"
-expect_refused "the owner's download of $LARGE" 409 local_model_unavailable
+expect_refused "the owner's download of $LARGE" 409 local_model_unavailable "$VM_REASON"
+
+# A cloud VM refuses the 0.6B and the move onto the box as well, in its one
+# sentence — never `local_not_installed`, which would point at a download.
+if [ "$CLOUD_VM" = 1 ]; then
+  expect_vm_sentence() {  # LABEL
+    if [ "$(api_json '.error')" = "$VM_SENTENCE" ]; then
+      ok "$1 says why: $(api_json '.error')"
+    else
+      not_ok "$1 does not say the cloud-VM sentence: $(api_json '.error' | head -c 200)"
+    fi
+  }
+  board_owner_api POST /setup-api/embed/install
+  expect_refused "the owner's download of the model the box is set to" 409 local_model_unavailable cloud_vm
+  expect_vm_sentence "the owner's download of the model the box is set to"
+  board_owner_api POST /setup-api/embed/install "{\"model\":\"$SMALL\",\"force\":true}"
+  expect_refused "the owner's download of $SMALL (Download again)" 409 local_model_unavailable cloud_vm
+  board_owner_api POST /setup-api/clawkeep/memory/provider '{"source":"local"}'
+  expect_refused "the owner's move of the index onto the box" 409 local_model_unavailable cloud_vm
+  expect_vm_sentence "the owner's move of the index onto the box"
+  board_api POST /setup-api/clawkeep/memory/provider '{"source":"local","confirm":true}'
+  expect_refused "the assistant's move of the index onto the box with confirm: true" 409 local_model_unavailable cloud_vm
+fi
 
 # The box's own MCP server, started over stdio as a harness starts it.
 # shellcheck disable=SC2016  # JavaScript, not shell
@@ -127,6 +193,13 @@ else
   else
     not_ok "memory_shard_provider_get does not report $LARGE as not running here: $(printf '%s' "$GET_TEXT" | head -c 300)"
   fi
+  if [ "$CLOUD_VM" = 1 ]; then
+    if [ "$(jq -r '.on_box_model_on_offer' <<<"$GET_TEXT" 2>/dev/null)" = false ]; then
+      ok "memory_shard_provider_get: no model on the box on offer — $(jq -r '.on_box_not_on_offer_because' <<<"$GET_TEXT" | head -c 160)"
+    else
+      not_ok "memory_shard_provider_get does not say no model on the box is on offer: $(printf '%s' "$GET_TEXT" | head -c 300)"
+    fi
+  fi
   if [ "$(jq -r '.set.isError' <<<"$MCP")" = true ] && grep -qiE "NOT_SUPPORTED_HERE|$REASON_WORD" <<<"$(jq -r '.set.text' <<<"$MCP")"; then
     ok "memory_shard_provider_set local_model $LARGE is refused: $(jq -r '.set.text' <<<"$MCP" | tr '\n' ' ' | head -c 200)"
   else
@@ -145,6 +218,33 @@ if [[ $LEFT == "pick=none files=0" || $LEFT == "pick=$SMALL files=0" ]]; then
   ok "nothing was written by the refusals ($LEFT)"
 else
   not_ok "a refusal left something behind: $LEFT"
+fi
+
+# ---- on a cloud VM: nothing fetched, no root step, and no index/search half ------
+if [ "$CLOUD_VM" = 1 ]; then
+  # shellcheck disable=SC2016  # expanded on the board
+  VM_AFTER=$(board '
+    echo "files=$(ls -A "$REPO/data/embed/models" 2>/dev/null | sort | tr "\n" " ")"
+    echo "step=$(systemctl show -p InvocationID --value clawbox-root-update@embed_model.service 2>/dev/null)"
+    echo "lines=$(journalctl -u clawbox-root-update@embed_model.service --since "@$1" --no-pager -q -o cat 2>/dev/null | wc -l)"
+  ' "${VM_SINCE:-0}")
+  files_before=$(sed -n 's/^files=//p' <<<"$VM_BEFORE" | tail -n 1)
+  files_after=$(sed -n 's/^files=//p' <<<"$VM_AFTER" | tail -n 1)
+  if [ -n "$VM_SINCE" ] && [ "$files_after" = "$files_before" ]; then
+    ok "no GGUF appeared: data/embed/models is as it was (${files_after:-empty})"
+  else
+    not_ok "data/embed/models changed during the refusals: before '${files_before}', after '${files_after}'"
+  fi
+  step_before=$(sed -n 's/^step=//p' <<<"$VM_BEFORE" | tail -n 1)
+  step_after=$(sed -n 's/^step=//p' <<<"$VM_AFTER" | tail -n 1)
+  step_lines=$(sed -n 's/^lines=//p' <<<"$VM_AFTER" | tail -n 1)
+  if [ -n "$VM_SINCE" ] && [ "$step_after" = "$step_before" ] && [ "${step_lines:-x}" = 0 ]; then
+    ok "no embed_model root step ran (its unit's invocation unchanged, no journal line since the first refusal)"
+  else
+    not_ok "an embed_model root step ran: invocation '${step_before}' -> '${step_after}', ${step_lines:-unreadable} journal line(s)"
+  fi
+  skip "index and search with the model on this box: local memory search is not offered on a cloud VM (no llama.cpp engine, TASK-3413) — memory search here runs in the cloud with ClawBox AI"
+  finish
 fi
 
 # ---- 3. the 0.6B installs, indexes and searches as before -----------------------

@@ -8,6 +8,10 @@
  *
  *  - Qwen3-Embedding-0.6B runs everywhere it ran before: the gate never
  *    refuses it, so no box loses the model it has.
+ *  - EXCEPT a cloud VM (TASK-3413, the owner's decision): it has no llama.cpp
+ *    engine, so no model on the box can run there — the 0.6B included. Every
+ *    model is refused `cloud_vm`, with the one line the owner reads; memory
+ *    search there is the ClawBox AI cloud's.
  *  - Qwen3-Embedding-4B needs an x86 PC with an NVIDIA GPU holding at least
  *    6 GB of free memory. Q8_0 (4.3 GB) when 8 GB or more is free, Q4_K_M
  *    (2.5 GB) otherwise — the quant only decides what is DOWNLOADED; a variant
@@ -40,10 +44,20 @@ export interface EmbedHardware {
   jetson: boolean;
   /** The first NVIDIA GPU nvidia-smi reports, or null when it reports none. */
   gpu: { name: string; totalMiB: number; freeMiB: number } | null;
+  /** A ClawBox cloud VM (/etc/clawbox/cloud-vm.env, src/lib/cloud-vm.ts). */
+  cloudVm?: boolean;
 }
 
 /** Why the 4B is not on offer, in words a caller can branch on. */
-export type LocalModelUnavailableReason = "jetson" | "not_x86" | "no_gpu" | "gpu_memory";
+export type LocalModelUnavailableReason = "jetson" | "not_x86" | "no_gpu" | "gpu_memory" | "cloud_vm";
+
+/**
+ * Why a cloud VM offers no model on the box, in the owner's words: the one line
+ * the API, the assistant and the installer say (TASK-3413). The cards say it as
+ * `localModels.embed.unavailable.cloudVm`, in every locale.
+ */
+export const CLOUD_VM_LOCAL_EMBEDDING_DETAIL =
+  "Local memory search needs the real ClawBox. Here, memory search runs in the cloud with ClawBox AI.";
 
 export interface LocalModelGate {
   available: boolean;
@@ -64,6 +78,11 @@ export function gateLocalEmbeddingModel(
   hw: EmbedHardware,
   opts: { active?: boolean } = {},
 ): LocalModelGate {
+  // Before everything, the model the box is set to included: nothing can run
+  // it here, so nothing is offered or downloaded.
+  if (hw.cloudVm) {
+    return { available: false, quant: null, reason: "cloud_vm", detail: CLOUD_VM_LOCAL_EMBEDDING_DETAIL };
+  }
   if (id === DEFAULT_LOCAL_EMBEDDING_MODEL_ID) {
     return { available: true, quant: "Q8_0", reason: null, detail: null };
   }
@@ -126,7 +145,16 @@ export interface LocalEmbeddingModelOption {
   detail: string | null;
 }
 
-const REASONS: readonly LocalModelUnavailableReason[] = ["jetson", "not_x86", "no_gpu", "gpu_memory"];
+const REASONS: readonly LocalModelUnavailableReason[] = ["jetson", "not_x86", "no_gpu", "gpu_memory", "cloud_vm"];
+
+/**
+ * False on a cloud VM, where the gate refuses every model `cloud_vm`: there is
+ * no "on this box" to offer, download or switch to (TASK-3413). Read off the
+ * rows a route already answers, so a card needs no second request.
+ */
+export function localEmbeddingOffered(models: readonly Pick<LocalEmbeddingModelOption, "reason">[]): boolean {
+  return !models.some((m) => m.reason === "cloud_vm");
+}
 
 /** Read the `localModels` rows defensively; an older server sends none. */
 export function parseLocalEmbeddingModelOptions(raw: unknown): LocalEmbeddingModelOption[] {

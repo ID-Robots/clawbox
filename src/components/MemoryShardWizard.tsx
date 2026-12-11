@@ -17,6 +17,7 @@ import {
   type ProvisionPhase,
   TIME_OF_DAY,
 } from "@/lib/memory-shard-state";
+import { localEmbeddingOffered } from "@/lib/local-embedding-gating";
 import { useClawboxLogin } from "@/lib/use-clawbox-login";
 
 /**
@@ -149,6 +150,8 @@ export default function MemoryShardWizard({ onDone }: { onDone: () => void }) {
   // The cloud is the DEFAULT wherever it can be picked, which includes a box
   // whose index is already embedded there but whose probe has not answered.
   const cloudPickable = embedder !== null && cloudEmbedderPickable(embedder);
+  // False on a cloud VM (TASK-3413): no model on the box is offered there.
+  const localOffered = embedder === null || localEmbeddingOffered(embedder.localModels);
   const source: EmbeddingSource = pickedSource ?? (cloudPickable ? "cloud" : "local");
 
   // ─── Step 4: the model, then the first index ───
@@ -195,9 +198,12 @@ export default function MemoryShardWizard({ onDone }: { onDone: () => void }) {
         setDetail(null);
         const status = await fetch("/setup-api/embed/status", { cache: "no-store", signal })
           .then((r) => (r.ok ? r.json() : null))
-          .catch(() => null) as { installed?: boolean } | null;
+          .catch(() => null) as { installed?: boolean; localOffered?: boolean } | null;
         // The probe swallows its own failure; an abort is the one it must not.
         if (signal.aborted) return;
+        // A cloud VM (TASK-3413): no model on the box can run there, and its
+        // download is refused. Said in one line; nothing is fetched or switched.
+        if (status?.localOffered === false) throw new Error(t("localModels.embed.unavailable.cloudVm"));
 
         if (!status?.installed) {
           setPhase("pulling-model");
@@ -493,7 +499,7 @@ export default function MemoryShardWizard({ onDone }: { onDone: () => void }) {
           {embedder?.cloudSupported && (
             <div className="mt-3" data-testid="memory-shard-source">
               <div className={SEGMENTED_TRACK} role="radiogroup" aria-label={t("clawkeep.memory.embedder.title")}>
-                {(["cloud", "local"] as const).map((option) => (
+                {(localOffered ? (["cloud", "local"] as const) : (["cloud"] as const)).map((option) => (
                   <button
                     key={option}
                     type="button"
@@ -509,8 +515,15 @@ export default function MemoryShardWizard({ onDone }: { onDone: () => void }) {
                 ))}
               </div>
               <p className="mt-2 text-[11px] leading-relaxed text-[var(--text-muted)]" data-testid="memory-shard-source-hint">
-                {t(source === "cloud" ? "clawkeep.memory.embedder.cloudHint" : "clawkeep.memory.embedder.localHint")}
+                {t(!localOffered && source === "local"
+                  ? "localModels.embed.unavailable.cloudVm"
+                  : source === "cloud" ? "clawkeep.memory.embedder.cloudHint" : "clawkeep.memory.embedder.localHint")}
               </p>
+              {!localOffered && source === "cloud" && (
+                <p className="mt-1 text-[11px] leading-relaxed text-[var(--text-muted)]" data-testid="memory-shard-source-local-not-offered">
+                  {t("localModels.embed.unavailable.cloudVm")}
+                </p>
+              )}
               {!cloudPickable && (
                 <p className="mt-1 text-[11px] leading-relaxed text-[var(--text-muted)]" data-testid="memory-shard-source-cloud-unavailable">
                   {t(cloudUnavailableNoteKey(embedder.cloudReason))}

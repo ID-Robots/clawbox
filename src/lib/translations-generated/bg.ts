@@ -2706,6 +2706,7 @@ const table: Record<string, string> = {
   "localModels.embed.sourceUnknown": "Все още не можа да се разбере къде работи търсенето в паметта, затова смяната изчаква; кутията ще бъде попитана отново след малко.",
   "localModels.embed.switchHint": "Смяната на модела вгражда всеки файл наново; файлът на другия модел остава, докато не го премахнеш.",
   "localModels.embed.title": "Модел за търсене в паметта",
+  "localModels.embed.unavailable.cloudVm": "Локалното търсене в паметта изисква истинския ClawBox. Тук търсенето в паметта работи в облака с ClawBox AI.",
   "localModels.embed.unavailable.gpuMemory": "Нужни са 6 GB свободна видеопамет, а в момента има по-малко. Спри другите локални модели и опитай пак.",
   "localModels.embed.unavailable.jetson": "Не се побира на Jetson Orin Nano Super: неговите 8 GB се споделят от системата, асистента и всички модели, а само този модел иска около 5 GB.",
   "localModels.embed.unavailable.noGpu": "Нужна е NVIDIA видеокарта с 6 GB свободна памет. Само с процесора повторното вграждане на всички файлове отнема часове.",

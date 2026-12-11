@@ -34,7 +34,7 @@ let posts: { url: string; body: unknown; signal?: AbortSignal | null }[] = [];
  */
 type Plan = "flash" | "pro" | "free" | "none";
 
-function stub(opts: { modelPresent?: boolean; indexStatus?: number; pullHangs?: boolean; pullFails?: boolean; pullTruncated?: boolean; plan?: Plan; provider?: unknown; holdProvider?: Promise<void> } = {}) {
+function stub(opts: { modelPresent?: boolean; localOffered?: boolean; indexStatus?: number; pullHangs?: boolean; pullFails?: boolean; pullTruncated?: boolean; plan?: Plan; provider?: unknown; holdProvider?: Promise<void> } = {}) {
   posts = [];
   vi.stubGlobal("fetch", vi.fn(async (input: string | URL, init?: RequestInit) => {
     const url = input.toString();
@@ -63,7 +63,11 @@ function stub(opts: { modelPresent?: boolean; indexStatus?: number; pullHangs?: 
       return opts.provider === undefined ? json({ error: "not here" }, 404) : json(opts.provider);
     }
     if (url.startsWith("/setup-api/embed/status")) {
-      return json({ supported: true, installed: !!opts.modelPresent, model: "qwen3-embedding-0.6b", engine: "llama.cpp" });
+      return json({
+        supported: true, installed: !!opts.modelPresent, model: "qwen3-embedding-0.6b", engine: "llama.cpp",
+        // A cloud VM (TASK-3413) says no model on the box is offered; unset, a server that predates the field.
+        ...(opts.localOffered === undefined ? {} : { localOffered: opts.localOffered }),
+      });
     }
     if (url === "/setup-api/embed/install" && init?.method === "POST") {
       posts.push({ url, body: null, signal: init.signal });
@@ -464,5 +468,57 @@ describe("MemoryShardWizard", () => {
     expect(pull?.signal?.aborted).toBe(true);
     expect(done).not.toHaveBeenCalled();
     expect(posts.find((p) => p.url === "/setup-api/clawkeep/memory/provider")).toBeUndefined();
+  });
+});
+
+describe("MemoryShardWizard on a cloud VM (TASK-3413)", () => {
+  const CLOUD_VM = "localModels.embed.unavailable.cloudVm";
+  const vmRows = [
+    { id: "qwen3-embedding-0.6b", active: true, installed: false, available: false, reason: "cloud_vm" },
+    { id: "qwen3-embedding-4b", active: false, installed: false, available: false, reason: "cloud_vm" },
+  ];
+
+  async function atProvision(localOffered: boolean, provider: unknown) {
+    stub({ localOffered, provider });
+    const done = vi.fn();
+    render(<MemoryShardWizard onDone={done} />);
+    await leaveIntro();
+    fireEvent.click(screen.getByTestId("memory-shard-next-schedule"));
+    fireEvent.click(screen.getByTestId("memory-shard-next-provision"));
+    await waitFor(() => expect(screen.getByTestId("memory-shard-index-now")).not.toBeDisabled());
+    return done;
+  }
+
+  it("never calls the download on the local path: it says the one line and stops", async () => {
+    // No plan: the cloud cannot be picked, so the wizard is on the local path.
+    const done = await atProvision(false, { source: "local", cloudSupported: true, cloudAvailable: false, cloudReason: "plan", localInstalled: false, localModels: vmRows });
+    expect(screen.queryByTestId("memory-shard-source-local")).toBeNull();
+    expect(screen.getByTestId("memory-shard-source-hint")).toHaveTextContent(CLOUD_VM);
+    fireEvent.click(screen.getByTestId("memory-shard-index-now"));
+    expect(await screen.findByText(CLOUD_VM)).toBeInTheDocument();
+    expect(posts.find((p) => p.url === "/setup-api/embed/install")).toBeUndefined();
+    expect(posts.find((p) => p.url === "/setup-api/clawkeep/memory/provider")).toBeUndefined();
+    expect(posts.find((p) => p.url === "/setup-api/clawkeep/memory/enable")).toBeUndefined();
+    expect(done).not.toHaveBeenCalled();
+    expect(clawkeepTranslations.en[CLOUD_VM]).toMatch(/real ClawBox/);
+  });
+
+  it("runs on the ClawBox AI cloud there, with the line beside it and no download", async () => {
+    const done = await atProvision(false, { source: "local", cloudSupported: true, cloudAvailable: true, localInstalled: false, localModels: vmRows });
+    expect(screen.getByTestId("memory-shard-source-cloud")).toHaveAttribute("aria-checked", "true");
+    expect(screen.queryByTestId("memory-shard-source-local")).toBeNull();
+    expect(screen.getByTestId("memory-shard-source-local-not-offered")).toHaveTextContent(CLOUD_VM);
+    fireEvent.click(screen.getByTestId("memory-shard-index-now"));
+    await waitFor(() => expect(done).toHaveBeenCalled());
+    expect(posts.find((p) => p.url === "/setup-api/embed/install")).toBeUndefined();
+    expect(posts.find((p) => p.url === "/setup-api/clawkeep/memory/provider")?.body).toEqual({ source: "cloud" });
+  });
+
+  it("downloads on the local path as before on a physical box", async () => {
+    const done = await atProvision(true, { source: "local", cloudSupported: true, cloudAvailable: false, cloudReason: "plan", localInstalled: false });
+    expect(screen.getByTestId("memory-shard-source-local")).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("memory-shard-index-now"));
+    await waitFor(() => expect(done).toHaveBeenCalled());
+    expect(posts.find((p) => p.url === "/setup-api/embed/install")).toBeDefined();
   });
 });

@@ -12,6 +12,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor } from "@/tests/helpers/test-utils";
 import { notifyMemoryShardChanged } from "@/lib/ui-events";
 import { I18nProvider } from "@/lib/i18n";
+import { clawkeepTranslations } from "@/lib/clawkeep-translations";
 import EmbeddingModelCard from "@/components/local-ai/EmbeddingModelCard";
 import WhisperSizesCard from "@/components/local-ai/WhisperSizesCard";
 
@@ -170,6 +171,31 @@ describe("EmbeddingModelCard", () => {
     fireEvent.click(await screen.findByTestId("local-ai-embed-download"));
     await waitFor(() => expect(calls.some((c) => c.method === "POST")).toBe(true));
     expect(calls.find((c) => c.method === "POST")?.body).toEqual({ force: false });
+  });
+
+  // TASK-3413: a cloud VM offers no model on the box, so the card has nothing
+  // to download, use or remove — it says why in one line.
+  it("offers no download on a cloud VM and says the one line, in the owner's language", async () => {
+    const VM_ROW = { label: "x", dimensions: 1024, installed: false, bytes: null, quant: null, available: false, reason: "cloud_vm", detail: "synthetic" };
+    stub(() => json({
+      ...PRESENT, installed: false, modelAvailable: false, modelBytes: null, binaryAvailable: false,
+      localOffered: false, reason: "cloud_vm", detail: "synthetic",
+      models: [{ ...VM_ROW, id: "qwen3-embedding-0.6b", active: true }, { ...VM_ROW, id: "qwen3-embedding-4b", active: false }],
+    }));
+    render(<I18nProvider><EmbeddingModelCard /></I18nProvider>);
+    const line = await screen.findByTestId("local-ai-embed-not-offered");
+    expect(line.textContent).toBe(clawkeepTranslations.en["localModels.embed.unavailable.cloudVm"]);
+    expect(screen.queryByTestId("local-ai-embed-download")).toBeNull();
+    expect(screen.queryByTestId("local-ai-embed-models")).toBeNull();
+    expect(screen.queryByRole("button")).toBeNull();
+    expect(calls.some((c) => c.method !== "GET")).toBe(false);
+  });
+
+  it("offers the download as before on a physical box that says so", async () => {
+    stub(() => json({ ...PRESENT, installed: false, modelAvailable: false, modelBytes: null, localOffered: true, reason: null, detail: null }));
+    render(<I18nProvider><EmbeddingModelCard /></I18nProvider>);
+    expect(await screen.findByTestId("local-ai-embed-download")).not.toBeDisabled();
+    expect(screen.queryByTestId("local-ai-embed-not-offered")).toBeNull();
   });
 
   describe("which model (TASK-2411)", () => {

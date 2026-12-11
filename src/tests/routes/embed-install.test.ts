@@ -17,6 +17,9 @@ import { resetBackgroundTasksForTests } from "@/lib/background-tasks";
 let modelPath: string;
 const owner = { value: true };
 vi.mock("@/lib/owner-session", () => ({ hasPersonSession: async () => owner.value }));
+/** /etc/clawbox/cloud-vm.env says CLAWBOX_CLOUD_VM=1 (TASK-3413). */
+const cloudVm = { value: false };
+vi.mock("@/lib/cloud-vm", () => ({ isCloudVm: async () => cloudVm.value }));
 /** What the gate says about the 4B on this box (TASK-2411). */
 const gate4b = { value: { available: false, quant: null as string | null, reason: "jetson" as string | null, detail: "Qwen3-Embedding-4B does not fit on a Jetson Orin Nano Super." as string | null } };
 vi.mock("@/lib/local-embedding-model", () => ({
@@ -64,6 +67,7 @@ beforeEach(() => {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), "clawbox-embed-"));
   modelPath = path.join(dir, "qwen3-embedding.gguf");
   owner.value = true;
+  cloudVm.value = false;
   gate4b.value = { available: false, quant: null, reason: "jetson", detail: "Qwen3-Embedding-4B does not fit on a Jetson Orin Nano Super." };
   followed.mockReset().mockResolvedValue({ ok: true, error: undefined });
   stopped.mockClear();
@@ -245,6 +249,55 @@ describe("which model (TASK-2411)", () => {
     const { DELETE } = await load();
     const res = await DELETE(new Request("http://localhost/setup-api/embed/install?model=..%2Fconfig", { method: "DELETE" }));
     expect(res.status).toBe(400);
+  });
+});
+
+describe("on a cloud VM (TASK-3413)", () => {
+  const SENTENCE = "Local memory search needs the real ClawBox. Here, memory search runs in the cloud with ClawBox AI.";
+
+  for (const [what, body] of [
+    ["the model the box is set to (no body)", undefined],
+    ["the 0.6B, Download again included", { model: "qwen3-embedding-0.6b", force: true }],
+    ["the 4B", { model: "qwen3-embedding-4b" }],
+  ] as const) {
+    it(`refuses ${what} with the reason and the sentence, and starts nothing`, async () => {
+      cloudVm.value = true;
+      const { POST } = await load();
+      const res = await POST(post(body));
+      expect(res.status).toBe(409);
+      expect(await res.json()).toEqual({ error: SENTENCE, kind: "local_model_unavailable", reason: "cloud_vm" });
+      // No background task, so no root step: nothing was fetched or written.
+      const { liveBackgroundTask } = await import("@/lib/background-tasks");
+      expect(liveBackgroundTask("embed-model")).toBeNull();
+      expect(followed).not.toHaveBeenCalled();
+      expect(fs.readdirSync(dir)).toEqual([]);
+    });
+  }
+
+  it("still answers the owner and same-origin checks first", async () => {
+    cloudVm.value = true;
+    const { POST } = await load();
+    owner.value = false;
+    expect((await POST(post())).status).toBe(403);
+    owner.value = true;
+    const cross = new Request("http://localhost/x", { method: "POST", headers: { Origin: "http://evil.example" } });
+    expect((await POST(cross)).status).toBe(403);
+  });
+
+  it("fetches as before on a physical box", async () => {
+    cloudVm.value = false;
+    const { POST } = await load();
+    await readStream(await POST(post()));
+    expect(followed).toHaveBeenCalledWith("embed_model", expect.anything());
+  });
+
+  it("still takes a copy back off the disk", async () => {
+    cloudVm.value = true;
+    fs.writeFileSync(modelPath, "weights");
+    const { DELETE } = await load();
+    const res = await DELETE(new Request("http://localhost/setup-api/embed/install", { method: "DELETE" }));
+    expect(res.status).toBe(200);
+    expect(fs.existsSync(modelPath)).toBe(false);
   });
 });
 

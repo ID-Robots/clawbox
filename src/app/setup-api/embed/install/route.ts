@@ -27,6 +27,8 @@ import {
   type LocalEmbeddingModelId,
 } from "@/lib/embed-runtime-ids";
 import { partPathOf } from "@/lib/embed-model-fetch";
+import { isCloudVm } from "@/lib/cloud-vm";
+import { CLOUD_VM_LOCAL_EMBEDDING_DETAIL } from "@/lib/local-embedding-gating";
 
 /**
  * POST /setup-api/embed/install → fetch the memory-search model, streamed.
@@ -82,6 +84,15 @@ export async function POST(req: Request) {
   }
   if (!isSameOriginRequest(req)) {
     return NextResponse.json({ error: "Setting up the memory model only works from this ClawBox's own pages.", kind: "cross_origin" }, { status: 403 });
+  }
+  // A cloud VM (TASK-3413): no llama.cpp engine, so no model fetched here could
+  // ever run — local memory search is not offered at all. Refused before any
+  // task or root step, for every model: the default slot never asks the gate.
+  if (await isCloudVm()) {
+    return NextResponse.json(
+      { error: CLOUD_VM_LOCAL_EMBEDDING_DETAIL, kind: "local_model_unavailable", reason: "cloud_vm" },
+      { status: 409 },
+    );
   }
   // A download already running (or queued) is the one this request wants: follow it.
   const running = liveBackgroundTask(EMBED_GROUP);

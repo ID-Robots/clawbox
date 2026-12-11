@@ -187,6 +187,9 @@ const NEXT: Record<string, { code: ToolErrorCode; next: string }> = {
   cloud_unavailable: { code: "CONFLICT", next: "Keep the index on this box, or tell the user the cloud embedder needs a ClawBox AI plan and a reachable service." },
   local_not_installed: { code: "CONFLICT", next: `Tell the user to choose "On this box" in Memory Shard's settings (${OPEN_APP}), which downloads the model and moves the index.` },
   local_model_unavailable: { code: "NOT_SUPPORTED_HERE", next: "This box cannot run that model. Do not retry; tell the user why in plain words and keep the model it has." },
+  // Not a `kind` but the `reason` the refusal above carries on a cloud VM
+  // (TASK-3413), where no model on the box is offered at all.
+  cloud_vm: { code: "NOT_SUPPORTED_HERE", next: "Local memory search is not offered on this box. Do not retry, and do not tell the user to download or install a model: tell them local memory search needs the real ClawBox, and that memory search here runs in the cloud with ClawBox AI." },
   read_failed: { code: "ENDPOINT_DOWN", next: "Try once more; if it fails again, tell the user the folder list could not be read." },
   write_failed: { code: "ENDPOINT_DOWN", next: "Try once more; if it fails again, tell the user it could not be saved." },
   unreadable: { code: "ENDPOINT_DOWN", next: "Call clawbox_health, then retry once. If it fails again, tell the user." },
@@ -198,14 +201,14 @@ const NEXT: Record<string, { code: ToolErrorCode; next: string }> = {
 };
 
 function refusalOf(err: ApiError): ToolError | null {
-  let body: { error?: unknown; message?: unknown; kind?: unknown; code?: unknown };
+  let body: { error?: unknown; message?: unknown; kind?: unknown; code?: unknown; reason?: unknown };
   try {
     body = JSON.parse(err.body) as typeof body;
   } catch {
     return null;
   }
   const kind = typeof body.kind === "string" ? body.kind : typeof body.code === "string" ? body.code : "";
-  const rule = NEXT[kind] ?? (err.status === 400 || kind === "invalid" ? { code: "BAD_ARGUMENT" as const, next: "Fix that argument and call once more." } : null);
+  const rule = (body.reason === "cloud_vm" ? NEXT.cloud_vm : undefined) ?? NEXT[kind] ?? (err.status === 400 || kind === "invalid" ? { code: "BAD_ARGUMENT" as const, next: "Fix that argument and call once more." } : null);
   if (!rule) return null;
   // The paid-plan refusal puts its sentence in `message`; its `error` is the code.
   const said = [body.message, body.error].find((v) => typeof v === "string" && v.trim() !== "" && v !== kind) as string | undefined;
@@ -569,6 +572,11 @@ function localModelOut(m: LocalModelRow): Record<string, unknown> {
 
 const WHERE = { cloud: "the ClawBox AI cloud", local: "the model on this box" } as const;
 
+/** The row that says no model on this box is offered at all (a cloud VM, TASK-3413), if one does. */
+function notOfferedRow(rows: LocalModelRow[] | undefined): LocalModelRow | undefined {
+  return Array.isArray(rows) ? rows.find((m) => m.reason === "cloud_vm") : undefined;
+}
+
 function registerSettingTools(reg: Registrar): void {
   reg.tool(
     "memory_shard_schedule_get",
@@ -631,12 +639,15 @@ function registerSettingTools(reg: Registrar): void {
     READ,
     async () => {
       const r = await call<ProviderBody>("GET", "/provider");
+      const notOffered = notOfferedRow(r.localModels);
       return json({
         embedded: r.source === "cloud" || r.source === "local" ? WHERE[r.source] : "unknown",
         source: r.source ?? "unknown",
         chosen_by_owner: r.recorded ?? "unknown",
         cloud_on_offer: r.cloudAvailable ?? "unknown",
         ...(r.cloudReason ? { cloud_not_on_offer_because: r.cloudReason } : {}),
+        // A cloud VM offers no model on the box at all: said, never a download hint.
+        ...(notOffered ? { on_box_model_on_offer: false, on_box_not_on_offer_because: notOffered.detail ?? "this box cannot run a model of its own" } : {}),
         on_box_model_downloaded: r.localInstalled ?? "unknown",
         // Which model on this box, and which others this box could run. An
         // older server sends neither, and could only run the 0.6B.
@@ -660,6 +671,12 @@ function registerSettingTools(reg: Registrar): void {
         throw new ToolError("BAD_ARGUMENT", "local_model goes with source local only.", "Call again with source local, or without local_model.");
       }
       const current = await call<ProviderBody>("GET", "/provider");
+      // A cloud VM offers no model on the box (TASK-3413): refused before
+      // anything else, "already there" included. The route refuses it too.
+      const notOffered = a.source === "local" ? notOfferedRow(current.localModels) : undefined;
+      if (notOffered) {
+        throw new ToolError("NOT_SUPPORTED_HERE", notOffered.detail ?? "Local memory search is not offered on this box.", NEXT.cloud_vm.next);
+      }
       const currentModel = current.localModel ?? "qwen3-embedding-0.6b";
       const modelChange = a.source === "local" && a.local_model !== undefined && a.local_model !== currentModel;
       if (current.source === a.source && !modelChange) {

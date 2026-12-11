@@ -81,6 +81,9 @@ interface EmbedBody {
   modelAvailable?: boolean;
   model?: string;
   unit?: { present?: boolean; active?: boolean; failed?: boolean };
+  /** False on a cloud VM (TASK-3413): no model on the box is offered there; absent from an older server. */
+  localOffered?: boolean;
+  detail?: string | null;
 }
 
 const KIND_WORDS: Record<string, string> = {
@@ -131,12 +134,17 @@ export function registerLocalAiTools(reg: Registrar): void {
         wants("kokoro") ? apiTry<VoiceBody>("/setup-api/tts", { timeoutMs: 10_000 }) : Promise.resolve(null),
         wants("whisper") ? apiTry<TranscriptionBody>("/setup-api/stt", { timeoutMs: 10_000 }) : Promise.resolve(null),
         engine === "whisper" ? apiTry<WhisperBody>("/setup-api/whisper", { timeoutMs: 10_000 }) : Promise.resolve(null),
-        engine === "embeddings" ? apiTry<EmbedBody>("/setup-api/embed/status", { timeoutMs: 10_000 }) : Promise.resolve(null),
+        // Wherever memory search is asked about: on a cloud VM its model is
+        // not offered (TASK-3413), and "not installed" would read as "install it".
+        wants("embeddings") ? apiTry<EmbedBody>("/setup-api/embed/status", { timeoutMs: 10_000 }) : Promise.resolve(null),
       ]);
+      const embedNotOffered = embed?.localOffered === false;
       const rows = (Array.isArray(inventory.models) ? inventory.models : [])
         .filter((m) => m && (engine === "all" || m.id === engine))
         .map(engineRow);
-      const missing = rows.filter((r) => r.installed === false && r.state !== "not-on-this-edition").map((r) => r.name);
+      const missing = rows
+        .filter((r) => r.installed === false && r.state !== "not-on-this-edition" && !(embedNotOffered && r.id === "embeddings"))
+        .map((r) => r.name);
       const unreadable = (inventory.unavailable ?? []).filter((id) => engine === "all" || id === engine);
       // The inventory leaves the embeddings row OUT until the device has asked
       // the memory index once (a cold peek answers nothing, and the Local AI tab
@@ -193,8 +201,11 @@ export function registerLocalAiTools(reg: Registrar): void {
             ...(typeof whisper.freeBytes === "number" ? { free_disk_gb: Math.round((whisper.freeBytes / 1024 ** 3) * 10) / 10 } : {}),
           }
           : {}),
-        ...(embed
+        ...(embed && engine === "embeddings"
           ? { embedding_service: embed.unit?.failed ? "failed" : embed.unit?.active ? "running" : embed.unit?.present ? "stopped" : "not set up", ...(embed.model ? { embedding_model: embed.model } : {}) }
+          : {}),
+        ...(embedNotOffered
+          ? { local_memory_search: `not offered on this box: ${embed?.detail ?? "it needs the real ClawBox."} There is nothing to install or download for it here.` }
           : {}),
         guidance: missing.length
           ? `Not installed here: ${missing.join(", ")}. The owner installs an engine with Install in Settings → Local AI — it runs as root and downloads the model, so the ClawBox takes it only from them and there is no tool for it. Tell them what it would give them and where the button is.`

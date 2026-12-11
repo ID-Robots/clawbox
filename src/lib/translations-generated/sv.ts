@@ -2706,6 +2706,7 @@ const table: Record<string, string> = {
   "localModels.embed.sourceUnknown": "Det gick ännu inte att läsa var minnessökningen körs, så bytet väntar; boxen tillfrågas igen om en stund.",
   "localModels.embed.switchHint": "Att byta modell bäddar in varje fil på nytt; den andra modellens fil finns kvar tills du tar bort den.",
   "localModels.embed.title": "Modell för minnessökning",
+  "localModels.embed.unavailable.cloudVm": "Lokal minnessökning kräver en riktig ClawBox. Här körs minnessökningen i molnet med ClawBox AI.",
   "localModels.embed.unavailable.gpuMemory": "Kräver 6 GB ledigt grafikminne, och just nu är det mindre. Stoppa andra lokala modeller och försök igen.",
   "localModels.embed.unavailable.jetson": "Får inte plats på en Jetson Orin Nano Super: dess 8 GB delas av systemet, assistenten och alla modeller, och den här modellen behöver ensam omkring 5 GB.",
   "localModels.embed.unavailable.noGpu": "Kräver ett NVIDIA-grafikkort med 6 GB ledigt minne. Med bara processorn tar det timmar att bädda in alla filer igen.",

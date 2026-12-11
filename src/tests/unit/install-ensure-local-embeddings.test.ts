@@ -260,7 +260,8 @@ describe("step_embed_model — driven against stubs", () => {
       ].join(NL),
       { mode: 0o755 },
     );
-    // pipx: record the argv; an install puts `hf` on the account's PATH.
+    // pipx: record the argv; an install puts `hf` on the account's PATH. The
+    // step must never call it (TASK-3413): a call is the proof it did.
     fs.writeFileSync(
       path.join(tmp, "bin", "pipx"),
       ["#!/bin/sh", 'printf "pipx %s\\n" "$*" >> "$LOG"', ': > "$LOG.hf-installed"'].join(NL),
@@ -414,25 +415,25 @@ describe("step_embed_model — driven against stubs", () => {
     });
   }
 
-  // TASK-3413: a cloud VM runs the installer in test mode for the Jetson steps
-  // alone. The owner's Install click is the only way here, and there it must
-  // download; test mode never ran step_llamacpp_install, which brings `hf`.
-  it("downloads on a cloud VM, in test mode, on the owner's click", () => {
-    const r = run({ testMode: true, cloudVm: true });
-    expect(r.out).toContain("RC=0");
-    expect(r.calls).toEqual([expect.stringMatching(/^hf download Qwen\/Qwen3-Embedding-0\.6B-GGUF /)]);
-    expect(r.cached).toBe(true);
-  });
-
-  it("installs the Hugging Face CLI first on a cloud VM that has none", () => {
-    const r = run({ testMode: true, cloudVm: true, hf: false });
-    expect(r.out).toContain("RC=0");
-    expect(r.calls).toEqual([
-      "pipx install --force huggingface_hub[cli]",
-      expect.stringMatching(/^hf download Qwen\/Qwen3-Embedding-0\.6B-GGUF /),
-    ]);
-    expect(r.cached).toBe(true);
-  });
+  // TASK-3413 (the owner's decision): a cloud VM has no llama.cpp engine, so a
+  // model fetched there could never run, and local memory search is not
+  // offered at all. The step fetches nothing, installs no Hugging Face CLI
+  // (the pipx stub would record it) and says why in one line — with `hf` on
+  // the account's PATH or without. A physical box is the first case above.
+  for (const [name, opts] of [
+    ["a cloud VM", { testMode: true, cloudVm: true }],
+    ["a cloud VM without the Hugging Face CLI", { testMode: true, cloudVm: true, hf: false }],
+  ] as const) {
+    it(`downloads nothing and installs no Hugging Face CLI on ${name}, saying why`, () => {
+      const r = run(opts);
+      expect(r.out).toContain("RC=0");
+      expect(r.out.split(NL).filter((l) => l.includes("Local memory search needs the real ClawBox"))).toHaveLength(1);
+      expect(r.out).toMatch(/runs in the cloud with ClawBox AI/);
+      expect(r.calls).toEqual([]);
+      expect(fs.existsSync(`${path.join(tmp, "calls.log")}.hf-installed`)).toBe(false);
+      expect(r.cached).toBe(false);
+    });
+  }
 });
 
 describe("ensure_local_embeddings never fails the update", () => {

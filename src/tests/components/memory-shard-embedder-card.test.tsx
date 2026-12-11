@@ -266,3 +266,50 @@ describe("MemoryShardEmbedderCard — which model, chosen before the switch (TAS
     expect(calls.find((c) => c.url === "/setup-api/clawkeep/memory/provider")?.body).toEqual({ source: "local" });
   });
 });
+
+describe("MemoryShardEmbedderCard — on a cloud VM (TASK-3413)", () => {
+  const SENTENCE = clawkeepTranslations.en["localModels.embed.unavailable.cloudVm"];
+  const row = (id: string, active: boolean, reason: string | null) => ({
+    id, label: id, active, installed: false, available: reason === null, reason,
+    detail: reason ? "Local memory search needs the real ClawBox. Here, memory search runs in the cloud with ClawBox AI." : null,
+  });
+  const onVm = (source: "cloud" | "local") => {
+    choice = {
+      ...choice, source, localInstalled: false, localModel: "qwen3-embedding-0.6b",
+      localModels: [row("qwen3-embedding-0.6b", true, "cloud_vm"), row("qwen3-embedding-4b", false, "cloud_vm")],
+    } as Choice;
+  };
+
+  for (const source of ["cloud", "local"] as const) {
+    it(`offers no "On this box" and says the one line, with the index on ${source}`, async () => {
+      onVm(source);
+      render(<I18nProvider><MemoryShardEmbedderCard /></I18nProvider>);
+      expect(await screen.findByTestId("memory-shard-embedder-cloud")).toBeInTheDocument();
+      expect(screen.queryByTestId("memory-shard-embedder-local")).toBeNull();
+      expect(screen.queryByTestId("memory-shard-embedder-model")).toBeNull();
+      expect(screen.getByTestId("memory-shard-embedder-local-not-offered").textContent).toBe(SENTENCE);
+      // Never the hint that promises a 640 MB download.
+      expect(screen.queryByText(clawkeepTranslations.en["clawkeep.memory.embedder.localHint"])).toBeNull();
+      expect(urls()).not.toContain("/setup-api/embed/install");
+    });
+  }
+
+  it("says it in every locale, in words of its own", () => {
+    for (const [locale, table] of Object.entries(clawkeepTranslations)) {
+      expect(table["localModels.embed.unavailable.cloudVm"], locale).toMatch(/ClawBox AI/);
+      if (locale !== "en") expect(table["localModels.embed.unavailable.cloudVm"], locale).not.toBe(SENTENCE);
+    }
+  });
+
+  it("still offers it, and downloads first, on a physical box", async () => {
+    choice = {
+      ...choice, source: "cloud", localInstalled: false, localModel: "qwen3-embedding-0.6b",
+      localModels: [row("qwen3-embedding-0.6b", true, null), row("qwen3-embedding-4b", false, "jetson")],
+    } as Choice;
+    render(<I18nProvider><MemoryShardEmbedderCard /></I18nProvider>);
+    fireEvent.click(await screen.findByTestId("memory-shard-embedder-local"));
+    await waitFor(() => expect(urls()).toContain("/setup-api/clawkeep/memory/index"));
+    expect(urls()[0]).toBe("/setup-api/embed/install");
+    expect(screen.queryByTestId("memory-shard-embedder-local-not-offered")).toBeNull();
+  });
+});

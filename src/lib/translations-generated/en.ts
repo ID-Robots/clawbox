@@ -2706,6 +2706,7 @@ const table: Record<string, string> = {
   "localModels.embed.sourceUnknown": "Where memory search runs could not be read yet, so switching waits; the box is asked again in a moment.",
   "localModels.embed.switchHint": "Switching models embeds every file again; the other model's file stays until you remove it.",
   "localModels.embed.title": "Memory search model",
+  "localModels.embed.unavailable.cloudVm": "Local memory search needs the real ClawBox. Here, memory search runs in the cloud with ClawBox AI.",
   "localModels.embed.unavailable.gpuMemory": "Needs 6 GB of free GPU memory, and less is free right now. Stop other local models and try again.",
   "localModels.embed.unavailable.jetson": "Does not fit on a Jetson Orin Nano Super: its 8 GB is shared by the system, the assistant and every model, and this model alone needs about 5 GB.",
   "localModels.embed.unavailable.noGpu": "Needs an NVIDIA GPU with 6 GB of free memory. On the CPU alone, embedding every file again takes hours.",

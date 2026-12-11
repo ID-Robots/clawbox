@@ -2706,6 +2706,7 @@ const table: Record<string, string> = {
   "localModels.embed.sourceUnknown": "Non è stato ancora possibile leggere dove gira la ricerca nella memoria, quindi il cambio attende; la box viene interrogata di nuovo tra poco.",
   "localModels.embed.switchHint": "Cambiare modello rielabora ogni file; il file dell'altro modello resta finché non lo rimuovi.",
   "localModels.embed.title": "Modello di ricerca nella memoria",
+  "localModels.embed.unavailable.cloudVm": "La ricerca locale nella memoria richiede il vero ClawBox. Qui la ricerca nella memoria funziona nel cloud con ClawBox AI.",
   "localModels.embed.unavailable.gpuMemory": "Richiede 6 GB di memoria GPU libera e ora ce n'è meno. Ferma gli altri modelli locali e riprova.",
   "localModels.embed.unavailable.jetson": "Non entra in una Jetson Orin Nano Super: i suoi 8 GB sono condivisi da sistema, assistente e tutti i modelli, e questo modello da solo richiede circa 5 GB.",
   "localModels.embed.unavailable.noGpu": "Richiede una GPU NVIDIA con 6 GB liberi. Con la sola CPU, rielaborare tutti i file richiede ore.",

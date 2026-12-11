@@ -472,6 +472,51 @@ describe("the embedder", () => {
   it("refuses a source that is not one", () => {
     expect(parse(harness(), "memory_shard_provider_set", { source: "elsewhere" }).success).toBe(false);
   });
+
+  // TASK-3413: a cloud VM offers no model on the box; the assistant says so
+  // and never sends the user to a download.
+  describe("on a cloud VM", () => {
+    const LINE = "Local memory search needs the real ClawBox. Here, memory search runs in the cloud with ClawBox AI.";
+    const vmRow = (id: string, active: boolean) => ({ id, active, installed: false, available: false, reason: "cloud_vm", detail: LINE });
+    const VM = { ...PROVIDER, source: "cloud", localInstalled: false, localModel: "qwen3-embedding-0.6b", localModels: [vmRow("qwen3-embedding-0.6b", true), vmRow("qwen3-embedding-4b", false)] };
+
+    it("reads that no model on the box is on offer, and why", async () => {
+      routes({ [`GET ${BASE}/provider`]: VM });
+      const out = await harness().call("memory_shard_provider_get", {});
+      if (out.isError) throw new Error(JSON.stringify(out.error));
+      expect(JSON.parse(out.text)).toMatchObject({ on_box_model_on_offer: false, on_box_not_on_offer_because: LINE });
+    });
+
+    it("refuses a move onto the box before the route, without a download hint", async () => {
+      for (const args of [{ source: "local" }, { source: "local", local_model: "qwen3-embedding-0.6b", confirm: true }]) {
+        routes({ [`GET ${BASE}/provider`]: VM });
+        const out = await harness().call("memory_shard_provider_set", args);
+        if (!out.isError) throw new Error("expected a refusal");
+        expect(out.error.code).toBe("NOT_SUPPORTED_HERE");
+        expect(out.error.message).toBe(LINE);
+        expect(out.error.next).toMatch(/real ClawBox/);
+        expect(out.error.next).not.toMatch(/On this box|downloads the model/);
+        expect(api.mock.calls.some(([, o]) => (o as { method?: string } | undefined)?.method === "POST")).toBe(false);
+      }
+    });
+
+    it("reads the route's own cloud-VM refusal the same way", async () => {
+      routes({
+        [`GET ${BASE}/provider`]: PROVIDER,
+        [`POST ${BASE}/provider`]: refusal(409, { kind: "local_model_unavailable", reason: "cloud_vm", error: LINE }),
+      });
+      const out = await harness().call("memory_shard_provider_set", { source: "local", local_model: "qwen3-embedding-4b", confirm: true });
+      if (!out.isError) throw new Error("expected a refusal");
+      expect(out.error).toMatchObject({ code: "NOT_SUPPORTED_HERE", message: LINE });
+      expect(out.error.next).toMatch(/real ClawBox/);
+    });
+
+    it("on a physical box still asks the route, and relays its download instruction", async () => {
+      routes({ [`GET ${BASE}/provider`]: { ...PROVIDER, source: "cloud", localInstalled: false }, [`POST ${BASE}/provider`]: refusal(409, { kind: "local_not_installed", error: "The embedding model for this box is not downloaded yet." }) });
+      const out = await harness().call("memory_shard_provider_set", { source: "local" });
+      expect(out.isError && out.error.next).toMatch(/On this box/);
+    });
+  });
 });
 
 describe("memory_shard_enable", () => {

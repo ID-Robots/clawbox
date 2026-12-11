@@ -9,6 +9,7 @@
  *    as one entry, and never able to name a path;
  *  - the gate: the 0.6B everywhere, the 4B only on x86 with an NVIDIA GPU and
  *    6 GB free (Q8_0 from 8 GB), refused on a Jetson and on a CPU-only PC;
+ *    and no model at all on a cloud VM (TASK-3413), read from cloud-vm.env;
  *  - the index identity names the model and its width, so a switch is
  *    `embedder_changed`, while an index stamped before the width joined is
  *    still this embedder's;
@@ -29,10 +30,13 @@ import {
   localEmbeddingVariant,
 } from "@/lib/embed-runtime-ids";
 import {
+  CLOUD_VM_LOCAL_EMBEDDING_DETAIL,
   gateLocalEmbeddingModel,
+  localEmbeddingOffered,
   parseLocalEmbeddingModelOptions,
   type EmbedHardware,
 } from "@/lib/local-embedding-gating";
+import { unavailableReasonKey } from "@/lib/local-embedding-client";
 import {
   LOCAL_EMBEDDING_DIMENSIONS,
   LOCAL_EMBEDDING_MODEL,
@@ -241,6 +245,77 @@ describe("the gate", () => {
 
   it("does not refuse the 4B that is already running for the memory its own weights hold", () => {
     expect(gateLocalEmbeddingModel("qwen3-embedding-4b", x86(1500), { active: true })).toMatchObject({ available: true });
+  });
+
+  // TASK-3413: a cloud VM has no llama.cpp engine, so no model on the box runs
+  // there — the default one and the one the box is set to included.
+  it("refuses every model on a cloud VM with the one line, whatever the hardware", () => {
+    const vms: EmbedHardware[] = [
+      { ...x86(null), cloudVm: true },
+      { ...x86(12000), cloudVm: true },
+      { arch: "arm64", jetson: false, gpu: null, cloudVm: true },
+    ];
+    for (const hw of vms) {
+      for (const id of ["qwen3-embedding-0.6b", "qwen3-embedding-4b"] as const) {
+        for (const active of [false, true]) {
+          expect(gateLocalEmbeddingModel(id, hw, { active })).toEqual({
+            available: false, quant: null, reason: "cloud_vm", detail: CLOUD_VM_LOCAL_EMBEDDING_DETAIL,
+          });
+        }
+      }
+    }
+    expect(CLOUD_VM_LOCAL_EMBEDDING_DETAIL).toBe(
+      "Local memory search needs the real ClawBox. Here, memory search runs in the cloud with ClawBox AI.",
+    );
+  });
+
+  it("gates the same hardware as before when it is not a cloud VM", () => {
+    expect(gateLocalEmbeddingModel("qwen3-embedding-0.6b", { ...x86(null), cloudVm: false })).toMatchObject({ available: true, quant: "Q8_0" });
+    expect(gateLocalEmbeddingModel("qwen3-embedding-4b", { ...x86(12000), cloudVm: false })).toMatchObject({ available: true, quant: "Q8_0" });
+    expect(gateLocalEmbeddingModel("qwen3-embedding-4b", { arch: "arm64", jetson: false, gpu: null, cloudVm: false }).reason).toBe("not_x86");
+  });
+
+  it("says a model is offered on the box unless a row carries the cloud-VM reason", () => {
+    expect(localEmbeddingOffered([])).toBe(true);
+    expect(localEmbeddingOffered([{ reason: null }, { reason: "jetson" }])).toBe(true);
+    expect(localEmbeddingOffered([{ reason: "cloud_vm" }, { reason: "cloud_vm" }])).toBe(false);
+    expect(parseLocalEmbeddingModelOptions([{ id: "qwen3-embedding-0.6b", available: false, reason: "cloud_vm" }])[0].reason).toBe("cloud_vm");
+    expect(unavailableReasonKey("cloud_vm")).toBe("localModels.embed.unavailable.cloudVm");
+  });
+});
+
+describe("the cloud-VM switch (TASK-3413)", () => {
+  let dir: string;
+  beforeEach(() => { dir = fs.mkdtempSync(path.join(os.tmpdir(), "cloud-vm-")); });
+  afterEach(() => {
+    fs.rmSync(dir, { recursive: true, force: true });
+    vi.doUnmock("@/lib/cloud-vm");
+  });
+
+  it("reads CLAWBOX_CLOUD_VM=1 from the file the way install.sh sources it", async () => {
+    const { isCloudVm } = await import("@/lib/cloud-vm");
+    const file = path.join(dir, "cloud-vm.env");
+    expect(await isCloudVm(file)).toBe(false);
+    for (const [text, want] of [
+      ["CLAWBOX_CLOUD_VM=1\n", true],
+      ['CLAWBOX_CLOUD_VM="1"\n', true],
+      ["export CLAWBOX_CLOUD_VM=1\n", true],
+      ["CLAWBOX_CLOUD_VM=0\n", false],
+      ["CLAWBOX_CLOUD_VM=1\nCLAWBOX_CLOUD_VM=0\n", false],
+      ["# CLAWBOX_CLOUD_VM=1\n", false],
+      ["", false],
+    ] as const) {
+      fs.writeFileSync(file, text);
+      expect(await isCloudVm(file), text).toBe(want);
+    }
+  });
+
+  it("is one of the facts the gate is handed", async () => {
+    vi.doMock("@/lib/cloud-vm", () => ({ isCloudVm: async () => true }));
+    vi.resetModules();
+    const m = await import("@/lib/local-embedding-model");
+    m.resetEmbedHardwareCache();
+    expect((await m.readEmbedHardware()).cloudVm).toBe(true);
   });
 });
 

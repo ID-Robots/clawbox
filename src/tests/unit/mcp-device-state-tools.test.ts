@@ -288,6 +288,25 @@ describe("local_ai_status", () => {
     expect(JSON.parse(warm.text)).not.toHaveProperty("not_read_yet");
   });
 
+  // TASK-3413: on a cloud VM the memory-search model is not offered, so it is
+  // never named as something the owner could install.
+  it("never lists memory search as installable on a cloud VM, and says why", async () => {
+    const LINE = "Local memory search needs the real ClawBox. Here, memory search runs in the cloud with ClawBox AI.";
+    const absent = { models: INVENTORY.models.map((m) => (m.id === "embeddings" ? { ...m, installed: false, running: "not-installed", detail: "Not installed. Set it up in Memory Shard." } : m)), unavailable: [] };
+    for (const [localOffered, listed] of [[false, false], [true, true]] as const) {
+      apiGet.mockResolvedValue(absent);
+      apiTry.mockImplementation(async (path: string) => (path === "/setup-api/embed/status"
+        ? { installed: false, modelAvailable: false, model: "qwen3-embedding-0.6b", localOffered, ...(localOffered ? {} : { reason: "cloud_vm", detail: LINE }) }
+        : null));
+      const out = await harness("openclaw").call("local_ai_status", { engine: "all" });
+      if (out.isError) throw new Error("expected a status");
+      const s = JSON.parse(out.text) as { guidance: string; local_memory_search?: string };
+      expect(s.guidance.includes("Memory search"), `localOffered ${localOffered}`).toBe(listed);
+      if (localOffered) expect(s).not.toHaveProperty("local_memory_search");
+      else expect(s.local_memory_search).toContain(LINE);
+    }
+  });
+
   it("narrows to one engine and adds what only that engine's route knows", async () => {
     apiGet.mockResolvedValue(INVENTORY);
     apiTry.mockImplementation(async (path: string) => {

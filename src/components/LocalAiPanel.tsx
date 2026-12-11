@@ -284,6 +284,9 @@ export default function LocalAiPanel({ active, edition }: { active: boolean; edi
   // box opens "Available only on the real ClawBox" instead; removals, the
   // memory embedder and an external engine act as on every other box.
   const { gate: realOnlyGate, dialog: realOnlyDialog } = useRealClawBoxOnly();
+  // A cloud VM (TASK-3413): no model for memory search is offered on the box,
+  // so its row has no Install and says why (embed/status `localOffered`).
+  const [embedNotOffered, setEmbedNotOffered] = useState(false);
   // The last progress line of a streaming action, by row.
   const [progress, setProgress] = useState<Record<string, string>>({});
   // Rows whose install is waiting its turn behind another (TASK-2128), with
@@ -396,6 +399,13 @@ export default function LocalAiPanel({ active, edition }: { active: boolean; edi
     if (!active) return;
     void refresh();
     void refreshRoles();
+    // Once: a box does not become a cloud VM while the tab is open. Only an
+    // answer of `false` hides Install — a failed read or an older server
+    // leaves the row as it always was.
+    fetch("/setup-api/embed/status", { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => setEmbedNotOffered(d?.localOffered === false))
+      .catch(() => {});
     if (edition !== "hermes") {
       fetch("/setup-api/local-ai/exclusive", { cache: "no-store" })
         .then((r) => r.json())
@@ -746,7 +756,8 @@ export default function LocalAiPanel({ active, edition }: { active: boolean; edi
         // An embedder somewhere else has nothing on this box to remove.
         if (isCloudEmbedding(entry)) break;
         if (entry.installed) uninstall = removal("/setup-api/embed/install");
-        else install = { id: "install", labelKey: "localModels.menu.install", streams: true, run: () => post("/setup-api/embed/install", {}) };
+        // A cloud VM offers no model on the box (TASK-3413): nothing to install.
+        else if (!embedNotOffered) install = { id: "install", labelKey: "localModels.menu.install", streams: true, run: () => post("/setup-api/embed/install", {}) };
         break;
       }
     }
@@ -886,7 +897,11 @@ export default function LocalAiPanel({ active, edition }: { active: boolean; edi
                 const open = menuFor === entry.id;
                 const name = rowText(t, "localModels.name", entry.nameCode, entry.params, entry.name);
                 const runtime = rowText(t, "localModels.runtime", entry.runtimeCode, entry.params, entry.runtime);
-                const detail = rowText(t, "localModels.detail", entry.detailCode, entry.params, entry.detail);
+                // On a cloud VM the memory row's "Set it up" would point at a
+                // download the box refuses: it says why there is none instead.
+                const detail = entry.kind === "embedding" && embedNotOffered && !isCloudEmbedding(entry)
+                  ? t("localModels.embed.unavailable.cloudVm")
+                  : rowText(t, "localModels.detail", entry.detailCode, entry.params, entry.detail);
                 return (
                   <li key={entry.id} className="relative flex items-center gap-3 px-4 py-3" aria-busy={busy} data-testid={`local-model-${entry.id}`}>
                     <div className="flex-1 min-w-0">

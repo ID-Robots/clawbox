@@ -2706,6 +2706,7 @@ const table: Record<string, string> = {
   "localModels.embed.sourceUnknown": "Waar geheugenzoeken draait kon nog niet worden gelezen, dus het wisselen wacht; de box wordt zo opnieuw gevraagd.",
   "localModels.embed.switchHint": "Van model wisselen embedt elk bestand opnieuw; het bestand van het andere model blijft tot je het verwijdert.",
   "localModels.embed.title": "Model voor geheugenzoeken",
+  "localModels.embed.unavailable.cloudVm": "Lokaal zoeken in het geheugen heeft de echte ClawBox nodig. Hier werkt zoeken in het geheugen in de cloud met ClawBox AI.",
   "localModels.embed.unavailable.gpuMemory": "Heeft 6 GB vrij gpu-geheugen nodig en er is nu minder vrij. Stop andere lokale modellen en probeer het opnieuw.",
   "localModels.embed.unavailable.jetson": "Past niet op een Jetson Orin Nano Super: de 8 GB wordt gedeeld door het systeem, de assistent en alle modellen, en dit model alleen heeft ongeveer 5 GB nodig.",
   "localModels.embed.unavailable.noGpu": "Heeft een NVIDIA-gpu met 6 GB vrij geheugen nodig. Op alleen de cpu duurt het opnieuw embedden van alle bestanden uren.",

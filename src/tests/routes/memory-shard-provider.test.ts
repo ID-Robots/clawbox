@@ -32,6 +32,8 @@ const h = vi.hoisted(() => ({
   gate4b: { available: true, quant: "Q8_0", reason: null, detail: null } as { available: boolean; quant: string | null; reason: string | null; detail: string | null },
   /** The 4B quant on disk, or null when it is not downloaded. */
   installed4b: null as string | null,
+  /** /etc/clawbox/cloud-vm.env says CLAWBOX_CLOUD_VM=1 (TASK-3413). */
+  cloudVm: false,
   switchLocal: vi.fn(async (..._a: unknown[]) => {}),
   switchCloud: vi.fn(async (..._a: unknown[]) => {}),
   note: vi.fn(async (..._a: unknown[]) => {}),
@@ -40,6 +42,7 @@ const h = vi.hoisted(() => ({
 }));
 
 vi.mock("@/lib/owner-session", () => ({ hasPersonSession: async () => h.owner }));
+vi.mock("@/lib/cloud-vm", () => ({ isCloudVm: async () => h.cloudVm }));
 vi.mock("@/lib/ai-cloud-lock", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/ai-cloud-lock")>()),
   isCloudAiLocked: async () => h.locked,
@@ -110,6 +113,7 @@ beforeEach(() => {
   h.active = { id: "qwen3-embedding-0.6b", quant: "Q8_0" };
   h.gate4b = { available: true, quant: "Q8_0", reason: null, detail: null };
   h.installed4b = null;
+  h.cloudVm = false;
   for (const fn of [h.switchLocal, h.switchCloud, h.note, h.invalidate]) fn.mockClear();
   h.facts.mockReset().mockImplementation(async () => {
     if (h.factsThrow) throw new Error("probe failed");
@@ -368,6 +372,43 @@ describe("POST — the local-only AI lock (TASK-2501)", () => {
     h.locked = true;
     h.installed = true;
     const res = await (await route()).POST(post({ source: "local" }));
+    expect(res.status).toBe(200);
+    expect(h.switchLocal).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("POST — on a cloud VM (TASK-3413)", () => {
+  const SENTENCE = "Local memory search needs the real ClawBox. Here, memory search runs in the cloud with ClawBox AI.";
+
+  for (const [what, body] of [
+    ["a bodyless POST (the model on this box)", undefined],
+    ["source local", { source: "local" }],
+    ["the 0.6B, already on disk", { source: "local", localModel: "qwen3-embedding-0.6b" }],
+    ["the 4B", { source: "local", localModel: "qwen3-embedding-4b", confirm: true }],
+  ] as const) {
+    it(`refuses the owner ${what} with the reason, never local_not_installed, and writes nothing`, async () => {
+      h.cloudVm = true;
+      h.installed = true;
+      const res = await (await route()).POST(post(body));
+      expect(res.status).toBe(409);
+      const out = await res.json();
+      expect(out).toMatchObject({ kind: "local_model_unavailable", reason: "cloud_vm", error: SENTENCE });
+      expect(out.error).not.toMatch(/download/i);
+      expect(h.switchLocal).not.toHaveBeenCalled();
+      expect(h.note).not.toHaveBeenCalled();
+    });
+  }
+
+  it("still moves the index onto the ClawBox AI cloud", async () => {
+    h.cloudVm = true;
+    const res = await (await route()).POST(post({ source: "cloud" }));
+    expect(res.status).toBe(200);
+    expect(h.switchCloud).toHaveBeenCalledTimes(1);
+  });
+
+  it("switches onto the box as before on a physical one", async () => {
+    h.installed = true;
+    const res = await (await route()).POST(post({ source: "local", localModel: "qwen3-embedding-0.6b" }));
     expect(res.status).toBe(200);
     expect(h.switchLocal).toHaveBeenCalledTimes(1);
   });

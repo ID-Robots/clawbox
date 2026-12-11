@@ -2706,6 +2706,7 @@ const table: Record<string, string> = {
   "localModels.embed.sourceUnknown": "メモリ検索の実行場所をまだ読み取れないため、切り替えは待機中です。まもなく再確認します。",
   "localModels.embed.switchHint": "モデルを切り替えると全ファイルを埋め込み直します。もう一方のモデルのファイルは削除するまで残ります。",
   "localModels.embed.title": "記憶検索のモデル",
+  "localModels.embed.unavailable.cloudVm": "ローカルのメモリ検索には本物の ClawBox が必要です。ここではメモリ検索は ClawBox AI のクラウドで動作します。",
   "localModels.embed.unavailable.gpuMemory": "GPU の空きメモリが 6 GB 必要ですが、現在は不足しています。他のローカルモデルを停止してから再試行してください。",
   "localModels.embed.unavailable.jetson": "Jetson Orin Nano Super には収まりません。8 GB をシステム、アシスタント、すべてのモデルで共有しており、このモデルだけで約 5 GB 必要です。",
   "localModels.embed.unavailable.noGpu": "空きメモリ 6 GB の NVIDIA GPU が必要です。CPU だけでは全ファイルの埋め込み直しに何時間もかかります。",

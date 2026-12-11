@@ -2706,6 +2706,7 @@ const table: Record<string, string> = {
   "localModels.embed.sourceUnknown": "暂时无法读取记忆搜索在何处运行，因此切换需等待；稍后会再次查询。",
   "localModels.embed.switchHint": "切换模型会重新嵌入所有文件；另一个模型的文件会保留，直到你将其移除。",
   "localModels.embed.title": "记忆搜索模型",
+  "localModels.embed.unavailable.cloudVm": "本地记忆搜索需要真正的 ClawBox。在这里，记忆搜索通过 ClawBox AI 在云端运行。",
   "localModels.embed.unavailable.gpuMemory": "需要 6 GB 空闲显存，目前不足。请停止其他本地模型后重试。",
   "localModels.embed.unavailable.jetson": "无法在 Jetson Orin Nano Super 上运行：它的 8 GB 由系统、助手和所有模型共享，而仅这个模型就需要约 5 GB。",
   "localModels.embed.unavailable.noGpu": "需要一块有 6 GB 空闲显存的 NVIDIA 显卡。仅用 CPU 重新嵌入所有文件需要数小时。",
