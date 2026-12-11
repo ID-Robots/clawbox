@@ -94,9 +94,10 @@ function urlHref(raw: string): string | null {
 
 /**
  * A page that shows third-party text (a skill's documentation) allows https
- * links only. The rule is applied here, where a link is drawn, so it holds
- * however the address was written: a markdown link, an address in the text or
- * one in a code span.
+ * links only. The rule is applied here, where a link is drawn from an address
+ * in the text or in a code span, so it holds however the address was written.
+ * A markdown link is not drawn through it: that page rewrites those itself
+ * before rendering (`hardenMarkdownLinks`).
  */
 export const HttpsLinksOnly = React.createContext(false);
 
@@ -159,7 +160,7 @@ export function renderInline(text: string, keyPrefix: string) {
     const linkMatch = seg.match(/^\[([^\]]+)\]\(([^)]+)\)$/);
     if (linkMatch) {
       const href = isSafeHref(linkMatch[2]) ? linkMatch[2] : "#";
-      return <LinkGate key={`${keyPrefix}-${j}`} href={href} text={linkMatch[1]} link={<a href={href} target="_blank" rel="noopener noreferrer" className="text-[#f97316] underline">{linkMatch[1]}</a>} />;
+      return <a key={`${keyPrefix}-${j}`} href={href} target="_blank" rel="noopener noreferrer" className="text-[#f97316] underline">{linkMatch[1]}</a>;
     }
     return <span key={`${keyPrefix}-${j}`}>{linkifyPlain(seg, `${keyPrefix}-${j}`)}</span>;
   });
