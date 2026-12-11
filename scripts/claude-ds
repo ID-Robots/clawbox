@@ -321,8 +321,9 @@ LOCAL_ENGINE="$(printf '%s' "$CREDS" | sed -n 6p)"
 TIER_MODEL="deepseek-v4-flash"
 
 # Claude Code does not know these model names, so on a plain `deepseek-v4-flash`
-# it warns once and assumes a 200k window for auto-compact. That warning is left
-# in place deliberately. `[1m]` is accepted upstream for flash too, but accepted
+# it warns once; that warning is left in place deliberately. The window it
+# assumes is not left to it: see A PLAIN NAME COMPACTS AT 200k below.
+# `[1m]` is accepted upstream for flash too, but accepted
 # is not the same as honoured, and declaring a window the model does not have
 # turns an early compact — a nuisance — into a failed request. Anyone who
 # measures the real flash window can set CLAUDE_DS_MODEL=deepseek-v4-flash[1m].
@@ -346,6 +347,14 @@ TIER_MODEL="deepseek-v4-flash"
 # more: compaction at ~847k, ~169k below the cap less a 32k reply, room for a
 # whole turn of tool results to land after the last check.
 #
+# A PLAIN NAME COMPACTS AT 200k (TASK-3413). Claude Code 2.1.283 assumed a
+# 200k window for a model it does not know; 2.1.345 assumes about 1M. The same
+# scripted session over files, against a stand-in upstream: 2.1.283 compacted
+# at ~173k of context, 2.1.345 climbed to ~955k before its first compaction,
+# and a delegated run on it peaked at 567k with none. A plain name is given the
+# 200k window the older versions assumed, so it compacts where it always did,
+# on either.
+#
 # CLAUDE_DS_AUTOCOMPACT_WINDOW overrides it: a number of tokens, or `off` for
 # Claude Code's own default. An inherited CLAUDE_CODE_AUTO_COMPACT_WINDOW never
 # decides it on this branch.
@@ -359,12 +368,13 @@ autocompact_window_for() {
   esac
   case "$1" in
     *"[1m]") printf '%s' $(( CLAUDE_DS_1M_WINDOW * 84 / 100 )) ;;
+    *) printf '%s' "$CLAUDE_DS_200K_WINDOW" ;;
   esac
 }
 
 # A READ THAT CANNOT REFILL A 200k WINDOW IN ONE TURN (TASK-2638).
 #
-# A model Claude Code does not know compacts at ~167k of the 200k it believes.
+# A plain model name compacts at ~167k of the 200k window it is given above.
 # Its Read tool takes a file up to 25,000 tokens whole and a model reads several
 # in one message, so a delegated run over ~24 files of ~20k tokens added ~70k a
 # turn: it was back at the compaction line two turns after each compact, and
