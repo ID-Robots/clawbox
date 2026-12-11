@@ -275,6 +275,43 @@ describe("POST /setup-api/trial/apply", () => {
     }
   });
 
+  it("starts the sign-in once on a replay after another provider change outlasted the 15 min queue", async () => {
+    // The file read as the box reads it: the claim's 15 min login link has expired by the replay.
+    trial.readTrialClaimFile.mockImplementation(async (_dir?: string, now = Date.now()) => {
+      const parsed = parseTrialClaim(claim(), now);
+      return parsed ? { kind: "claim", claim: parsed } : { kind: "invalid" };
+    });
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(NOW);
+      tasks.startProviderSignInTask.mockReturnValue({ ok: false, running: { id: "other" } });
+      tasks.runningProviderAuthTask.mockReturnValue({ id: "other" });
+      await expect(apply()).resolves.toMatchObject({ status: 200, body: { ok: true, clawai: "queued" } });
+      const queued = Symbol.for("clawbox.trial.clawaiQueued");
+      // The other change holds the box past the queue's 15 min: the queue gives up, nothing started, still owed.
+      await vi.advanceTimersByTimeAsync(16 * 60_000);
+      expect((globalThis as unknown as Record<symbol, unknown>)[queued]).toBeUndefined();
+      expect(tasks.startProviderSignInTask).toHaveBeenCalledTimes(1);
+      expect(store.get("trial_clawai_pending")).toBe("claim_1");
+      // The agent's replay (it kept the claim file) queues the sign-in again while the box is still held.
+      await expect(apply(request(undefined, { claimId: "claim_1", clawaiOnly: true }))).resolves.toMatchObject({ status: 200, body: { ok: true, already: true, clawai: "queued" } });
+      expect(tasks.startProviderSignInTask).toHaveBeenCalledTimes(2);
+      expect((globalThis as unknown as Record<symbol, unknown>)[queued]).toBe("claim_1");
+      // The other change ends: the sign-in starts, once.
+      tasks.runningProviderAuthTask.mockReturnValue(null);
+      tasks.startProviderSignInTask.mockReturnValue({ ok: true, started: true, task: { id: "task-1" } });
+      await vi.advanceTimersByTimeAsync(3_000);
+      expect(tasks.startProviderSignInTask).toHaveBeenCalledTimes(3);
+      expect(tasks.startProviderSignInTask.mock.calls[2][0]).toMatchObject({ provider: "clawai", ask: { trialClaim: "claim_1" } });
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(tasks.startProviderSignInTask).toHaveBeenCalledTimes(3);
+      expect(tasks.startProviderSignInTask.mock.results.filter((r) => (r.value as { ok: boolean }).ok)).toHaveLength(1);
+      expect((globalThis as unknown as Record<symbol, unknown>)[queued]).toBeUndefined();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("starts ClawBox AI on a replay of the claim until its sign-in ran to its end", async () => {
     await apply();
     expect(store.get("trial_clawai_pending")).toBe("claim_1");
