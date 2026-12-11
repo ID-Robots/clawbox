@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor } from "@/tests/helpers/test-utils";
 import ChatPopup from "@/components/ChatPopup";
+import ChatApp from "@/components/ChatApp";
 import {
   _resetLocalAiBannerForTest,
   chatOnLocalAi,
@@ -315,6 +316,56 @@ describe("the chat on Local AI", () => {
     expect(screen.queryByTestId("chat-local-ai-lean-note")).toBeNull();
   });
 
+  // The full-page chat (/app/clawbox): no picker of its own, the same line on
+  // the same rule, and it follows a switch made elsewhere once the tab is back.
+  it("the full-page chat keeps the line on the on-device model, and drops it after a switch to a cloud model", async () => {
+    render(<ChatApp />);
+    expect(await screen.findByTestId("chat-local-ai-lean-note")).toHaveTextContent(LEAN_NOTE);
+
+    activeSource = "primary";
+    const reads = modelReads;
+    await act(async () => { window.dispatchEvent(new Event("focus")); });
+    await waitFor(() => expect(modelReads).toBeGreaterThan(reads));
+    await waitFor(() => expect(screen.queryByTestId("chat-local-ai-lean-note")).toBeNull());
+  });
+
+  it("the full-page chat reads the model again after a turn: a switch made while it ran shows without a reload", async () => {
+    render(<ChatApp />);
+    await screen.findByTestId("chat-local-ai-lean-note");
+    await send("hi");
+    activeSource = "primary";
+    releaseFirstToken();
+    releaseFinal();
+    await waitFor(() => expect(screen.queryByTestId("chat-local-ai-lean-note")).toBeNull());
+  });
+
+  it("the full-page chat shows no line on a cloud model, an Ollama model or an external engine", async () => {
+    const settle = async () => {
+      await waitFor(() => expect(modelReads).toBeGreaterThan(0));
+      await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+    };
+    activeSource = "primary";
+    const cloud = render(<ChatApp />);
+    await settle();
+    expect(screen.queryByTestId("chat-local-ai-lean-note")).toBeNull();
+    cloud.unmount();
+
+    activeSource = "local";
+    localModel = "ollama/llama3.2";
+    modelReads = 0;
+    const ollama = render(<ChatApp />);
+    await settle();
+    expect(screen.queryByTestId("chat-local-ai-lean-note")).toBeNull();
+    ollama.unmount();
+
+    localModel = "clawext/qwen3-32b";
+    localExternal = true;
+    modelReads = 0;
+    render(<ChatApp />);
+    await settle();
+    expect(screen.queryByTestId("chat-local-ai-lean-note")).toBeNull();
+  });
+
   it("says the local model is loading until the turn's first token, then goes back to its usual words", async () => {
     await mount();
     await send("hello");
@@ -454,6 +505,60 @@ describe("the short tool set line on Hermes", () => {
     await screen.findByTestId("chat-local-ai-lean-note");
     await openConversationOn(box, "clawai", "deepseek-v4-flash");
     await waitFor(() => expect(screen.queryByTestId("chat-local-ai-lean-note")).toBeNull());
+  });
+
+  // The full-page chat has no header picker: its turns go out on the box's
+  // configured provider, which is what decides the line there.
+  it("the full-page chat keeps the line on the box's clawlocal, and drops it after a switch to a cloud provider", async () => {
+    const box = installHermesBox();
+    render(<ChatApp />);
+    expect(await screen.findByTestId("chat-local-ai-lean-note")).toHaveTextContent(
+      "This on-device model works with a short set of tools and no skills.",
+    );
+
+    headerOnCloud(box);
+    await act(async () => { window.dispatchEvent(new Event("focus")); });
+    await waitFor(() => expect(screen.queryByTestId("chat-local-ai-lean-note")).toBeNull());
+  });
+
+  // What a box answers a turn sent with no provider: the model, and no provider.
+  it("on the full-page chat a conversation held on the on-device model keeps the line after the box moves to a cloud provider", async () => {
+    const box = installHermesBox();
+    render(<ChatApp />);
+    await screen.findByTestId("chat-local-ai-lean-note");
+    await openConversationOn(box, "", "gemma");
+
+    headerOnCloud(box);
+    const cloud = globalThis.fetch;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: unknown, init?: RequestInit) =>
+        String(input).includes("/setup-api/hermes/models?provider=clawlocal")
+          ? { ok: true, json: async () => ({ provider: "clawlocal", models: [{ id: "gemma" }] }) }
+          : cloud(input as RequestInfo, init)),
+    );
+    const reads = box.fetchedUrls.length;
+    await act(async () => { window.dispatchEvent(new Event("focus")); });
+    await waitFor(() => expect(box.fetchedUrls.slice(reads).some((u) => u.includes("/setup-api/hermes/models"))).toBe(true));
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+    expect(screen.getByTestId("chat-local-ai-lean-note")).toBeInTheDocument();
+  });
+
+  it("on the full-page chat a conversation held on a cloud model shows no line while the box is on clawlocal", async () => {
+    const box = installHermesBox();
+    render(<ChatApp />);
+    await screen.findByTestId("chat-local-ai-lean-note");
+    await openConversationOn(box, "", "deepseek-v4-flash");
+    await waitFor(() => expect(screen.queryByTestId("chat-local-ai-lean-note")).toBeNull());
+  });
+
+  it("the full-page chat shows no line on a cloud provider", async () => {
+    const box = installHermesBox();
+    headerOnCloud(box);
+    render(<ChatApp />);
+    await waitFor(() => expect(box.fetchedUrls.some((u) => u.includes("/setup-api/hermes/models"))).toBe(true));
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+    expect(screen.queryByTestId("chat-local-ai-lean-note")).toBeNull();
   });
 });
 

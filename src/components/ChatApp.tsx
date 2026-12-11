@@ -41,7 +41,9 @@ import { useChatToolCalls, ToolCallPills } from '@/lib/chat-tool-events'
 import { isCodingAgentTool, isCodingStartTool } from '@/lib/use-coding-agent-activity'
 import { isClawdleTool } from '@/lib/clawdle/use-clawdle-chat-cards'
 import { cardsForChat, CodingChatCards, NewAppCardSlot, NewAppToggleButton, useCodingChatCards, useNewAppCard } from '@/components/CodingChatCards'
-import { CHAT_ATTACH_EVENT, CHAT_MESSAGE_EVENT, onStandaloneAppPage, type ChatAttachDetail, type ChatMessageDetail } from '@/lib/ui-events'
+import { CHAT_ATTACH_EVENT, CHAT_MESSAGE_EVENT, onProvidersChanged, onStandaloneAppPage, type ChatAttachDetail, type ChatMessageDetail } from '@/lib/ui-events'
+import { LocalAiLeanNote, chatOnLocalAi } from '@/components/LocalAiChatBanner'
+import { HERMES_LOCAL_REASONING_PROVIDER } from '@/lib/hermes-reasoning'
 import { useChatFullscreen, useChatTextScale, usePhoneViewport } from '@/lib/use-chat-phone-layout'
 import { ChatFullscreenButton, ChatHeaderStrip, ChatTextSizeBar, ChatTextSizeButton } from '@/components/ChatPhoneChrome'
 import { prettifyAssistantText, isSentinel, isInterSessionEnvelope } from '@/lib/chat-sentinels'
@@ -807,6 +809,72 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
   // adapter was current on the first render — before the box had answered.
   const adapterRef = useRef<HarnessAdapter>(adapter)
   useEffect(() => { adapterRef.current = adapter }, [adapter])
+  // The line about the on-device model's short tool set (LocalAiLeanNote), on
+  // the chat window's rule (ChatPopup's `localAiLean`): on OpenClaw an active
+  // model on the `llamacpp` provider; on Hermes `clawlocal` for the model this
+  // conversation answers with. This page has no picker, so a Hermes turn here
+  // goes out on the box's configured provider, and that is what stands in until
+  // a turn has told the adapter what the conversation holds. Read from the
+  // routes the chat window reads: on load, whenever this tab comes back into
+  // view (a switch made in the desktop's chat or in Settings), on a provider
+  // signal, and after every turn.
+  const [leanModel, setLeanModel] = useState<string | null>(null)
+  const readLeanModelRef = useRef<() => void>(() => {})
+  useEffect(() => {
+    if (!harnessLoaded) return
+    const hermes = harnessId === 'hermes'
+    let latest = 0
+    let stopped = false
+    const read = async () => {
+      const mine = ++latest
+      try {
+        const res = await fetch(hermes ? '/setup-api/hermes/models' : '/setup-api/chat/model', { cache: 'no-store' })
+        if (!res.ok) return
+        const data = await res.json() as { provider?: unknown; activeModel?: unknown }
+        let value = hermes ? data.provider : data.activeModel
+        const held = hermes ? adapterRef.current.conversationModel?.(sessionKeyRef.current) : null
+        if (held?.provider) {
+          value = held.provider
+        } else if (held?.model) {
+          // A turn sent from here names no provider, and the box then answers
+          // with the model alone. A resumed conversation keeps that model
+          // whatever the box moves to, so the box's own provider is asked
+          // whether the model is one of its own.
+          const own = await fetch(`/setup-api/hermes/models?provider=${HERMES_LOCAL_REASONING_PROVIDER}`, { cache: 'no-store' })
+          if (own.ok) {
+            const { models } = await own.json() as { models?: { id?: unknown }[] }
+            value = (models ?? []).some(m => m.id === held.model) ? HERMES_LOCAL_REASONING_PROVIDER : ''
+          }
+        }
+        if (!stopped && mine === latest) setLeanModel(typeof value === 'string' ? value : null)
+      } catch {
+        // Keep what is on screen; the next view or turn reads again.
+      }
+    }
+    readLeanModelRef.current = () => { void read() }
+    void read()
+    const onView = () => { if (document.visibilityState === 'visible') void read() }
+    document.addEventListener('visibilitychange', onView)
+    window.addEventListener('focus', onView)
+    const offProviders = onProvidersChanged(() => { void read() })
+    return () => {
+      stopped = true
+      readLeanModelRef.current = () => {}
+      document.removeEventListener('visibilitychange', onView)
+      window.removeEventListener('focus', onView)
+      offProviders()
+    }
+  }, [harnessLoaded, harnessId])
+  // After every turn: the model it was answered on is held now, and a switch
+  // made elsewhere while it ran shows from here.
+  const wasSendingRef = useRef(false)
+  useEffect(() => {
+    if (wasSendingRef.current && !sending) readLeanModelRef.current()
+    wasSendingRef.current = sending
+  }, [sending])
+  const localAiLean = harnessLoaded && (harnessId === 'hermes'
+    ? chatOnLocalAi(harnessId, leanModel, null)
+    : (leanModel ?? '').startsWith('llamacpp/'))
   // The gateway's status is produced by the socket handlers below; publish it so
   // the adapter's subscribers see one stream whichever harness is running.
   useEffect(() => {
@@ -2393,6 +2461,8 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
       {phone && textSizeOpen && (
         <ChatTextSizeBar id={TEXT_SIZE_BAR_ID} scale={textScalePref} onChange={setTextScalePref} />
       )}
+
+      {localAiLean && <LocalAiLeanNote />}
 
       {/* Messages area */}
       <div ref={transcriptRef} data-testid="chatapp-transcript" data-chat-text-scale={textScale !== 1 ? textScale : undefined} style={{
