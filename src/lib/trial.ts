@@ -230,8 +230,11 @@ export async function applyTrialBoxTunnel(hostname: string, token: string): Prom
   const stored = await readNamedTunnelCredential();
   const held = stored?.hostname === hostname && stored.token === token;
   if (held && (await get(TRIAL_TUNNEL_RESTART_PENDING_KEY)) !== true) return "unchanged";
-  if (!held) await writeNamedTunnelCredential({ hostname, token });
+  // The restart intent first: an intent that cannot be written leaves the old
+  // credential in place, and one written stays until the restart succeeded,
+  // so a hand-over that failed after the credential changed is finished on retry.
   await set(TRIAL_TUNNEL_RESTART_PENDING_KEY, true);
+  if (!held) await writeNamedTunnelCredential({ hostname, token });
   const { restartTunnelIfRunning } = await import("./portal-heartbeat");
   if (!(await restartTunnelIfRunning("trial pool: named tunnel handed over"))) return "restart_failed";
   await setMany({ [TRIAL_TUNNEL_RESTART_PENDING_KEY]: undefined });
