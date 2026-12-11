@@ -1203,6 +1203,24 @@ async function syncLocked(opts: { force?: boolean; noWindow?: boolean } = {}): P
   const leadingId = (effective ?? []).find((id) => held.has(id)) ?? (targetHeld ? targetId : null) ?? (backFirst ? poolProfileId(backFirst.id) : null) ?? [...held][0] ?? null;
   const leading = leadingId ? pool.accounts.find((a) => poolProfileId(a.id) === leadingId) ?? null : null;
   const leadingHeld = leadingId ? final.profiles.find((p) => p.profileId === leadingId) : undefined;
+  // A move left `pending` by a window that could not start the gateway again
+  // is done only once the gateway answers: credentials and an order on disk do
+  // not say it came back, and with nothing to paste no window starts it
+  // (TASK-3422). The keeper's pass starts it again; the minute pass
+  // (`noWindow`) never stops the gateway.
+  let unanswered = false;
+  if (pool.gateway?.pending && leadOk && !offlineFailed && d.ready) {
+    unanswered = !(await d.ready());
+    if (unanswered && !noWindow && d.offline) {
+      try {
+        runtime().windowRan = true;
+        await d.offline(async () => {});
+        unanswered = !(await d.ready());
+      } catch (err) {
+        console.error("[anthropic-gateway] the gateway could not be started again:", err instanceof Error ? err.message : err);
+      }
+    }
+  }
   if (leading && leadingHeld?.fingerprint) {
     const mirror = pool.gateway;
     const fingerprint = leadingHeld.fingerprint;
@@ -1210,7 +1228,7 @@ async function syncLocked(opts: { force?: boolean; noWindow?: boolean } = {}): P
     // A gateway that could not be started again around the pastes is not on
     // the account yet, whatever its store holds: the swap's line must not say
     // it switched (TASK-3422, setGatewayMirror).
-    const pending = !leadOk || offlineFailed;
+    const pending = !leadOk || offlineFailed || unanswered;
     // When the gateway's order started leading with THIS account: kept while
     // it does, so the card's "since" means what it says. Written only when it
     // changed — the keeper passes every ten minutes.
@@ -1221,7 +1239,7 @@ async function syncLocked(opts: { force?: boolean; noWindow?: boolean } = {}): P
     // Every account out for the owner's sign-in: the chat is still the
     // pool's, on the account back first.
     const mirror = pool.gateway;
-    const pending = !leadOk || offlineFailed;
+    const pending = !leadOk || offlineFailed || unanswered;
     if (!mirror || mirror.accountId !== backFirst.id || mirror.pending !== pending) {
       await setGatewayMirror({ accountId: backFirst.id, fingerprint: mirror?.accountId === backFirst.id ? mirror.fingerprint : NO_TOKEN_HELD, expiresAt: null, at: mirror && mirror.accountId === backFirst.id ? mirror.at : now, pending });
     }

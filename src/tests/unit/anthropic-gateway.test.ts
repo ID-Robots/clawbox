@@ -127,6 +127,8 @@ function fakeCore() {
     unansweredCalls: 0,
     /** How often the box waited for the gateway to answer again. */
     readyWaits: 0,
+    /** The gateway does not answer when the box waits for it. */
+    notReady: false,
     /** Claude CLI chat sessions (chatTurn): the session's automatic pick, and the profile and credential its CLI session is bound to. */
     sessions: new Map<string, ChatSession>(),
   };
@@ -219,7 +221,7 @@ function fakeCore() {
       core.readyWaits += 1;
       if (core.refuseOrderUntilReady) core.refuseOrder = false;
       core.unansweredCalls = 0;
-      return true;
+      return !core.notReady;
     },
     call: async (method, params) => {
       if (core.unansweredCalls > 0) {
@@ -449,6 +451,30 @@ describe("the pool in the gateway", () => {
     // …and the mirror says a write is still owed, so a swap's "could not be
     // switched" is not turned into "switched" by this pass (TASK-3422).
     expect((await pool.readPoolState()).gateway?.pending).toBe(true);
+  });
+
+  it("keeps the move pending until the gateway answers after a failed restart, starting it again meanwhile (TASK-3422)", async () => {
+    const core = fakeCore();
+    core.offlineFails = true;
+    const { work } = await twoClaudeAccounts();
+    await gw.keepGatewayMirror();
+    expect((await pool.readPoolState()).gateway).toMatchObject({ accountId: work.id, pending: true });
+
+    // The credentials and the order are on disk, nothing is left to paste —
+    // but the gateway still does not answer: the move stays pending, and the
+    // keeper starts the gateway again rather than waiting on a paste.
+    core.offlineFails = false;
+    core.notReady = true;
+    const windows = offlineWindows;
+    await gw.keepGatewayMirror();
+    expect(core.pastes.length).toBe(2);
+    expect(offlineWindows).toBe(windows + 1);
+    expect((await pool.readPoolState()).gateway).toMatchObject({ accountId: work.id, pending: true });
+
+    // Answering again: the move is done.
+    core.notReady = false;
+    await gw.keepGatewayMirror();
+    expect((await pool.readPoolState()).gateway).toMatchObject({ accountId: work.id, pending: false });
   });
 
   it("moves the order when the pool moves — a limit seen elsewhere, the owner's new order — and never restarts anything", async () => {
