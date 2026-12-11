@@ -544,6 +544,29 @@ describe("the short tool set line on Hermes", () => {
     expect(screen.getByTestId("chat-local-ai-lean-note")).toBeInTheDocument();
   });
 
+  it("on the full-page chat the line stays as it is when the box's own provider does not answer", async () => {
+    const box = installHermesBox();
+    render(<ChatApp />);
+    await screen.findByTestId("chat-local-ai-lean-note");
+    await openConversationOn(box, "", "gemma");
+
+    headerOnCloud(box);
+    const cloud = globalThis.fetch;
+    let asked = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: unknown, init?: RequestInit) => {
+        if (!String(input).includes("/setup-api/hermes/models?provider=clawlocal")) return cloud(input as RequestInfo, init);
+        asked++;
+        return { ok: false, status: 503, json: async () => ({}) };
+      }),
+    );
+    await act(async () => { window.dispatchEvent(new Event("focus")); });
+    await waitFor(() => expect(asked).toBeGreaterThan(0));
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+    expect(screen.getByTestId("chat-local-ai-lean-note")).toBeInTheDocument();
+  });
+
   it("on the full-page chat a conversation held on a cloud model shows no line while the box is on clawlocal", async () => {
     const box = installHermesBox();
     render(<ChatApp />);

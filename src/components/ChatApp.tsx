@@ -841,10 +841,9 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
           // whatever the box moves to, so the box's own provider is asked
           // whether the model is one of its own.
           const own = await fetch(`/setup-api/hermes/models?provider=${HERMES_LOCAL_REASONING_PROVIDER}`, { cache: 'no-store' })
-          if (own.ok) {
-            const { models } = await own.json() as { models?: { id?: unknown }[] }
-            value = (models ?? []).some(m => m.id === held.model) ? HERMES_LOCAL_REASONING_PROVIDER : ''
-          }
+          if (!own.ok) return
+          const { models } = await own.json() as { models?: { id?: unknown }[] }
+          value = (models ?? []).some(m => m.id === held.model) ? HERMES_LOCAL_REASONING_PROVIDER : ''
         }
         if (!stopped && mine === latest) setLeanModel(typeof value === 'string' ? value : null)
       } catch {
