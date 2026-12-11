@@ -10,8 +10,9 @@
 # runtime the board runs (OpenClaw or Hermes):
 #
 #   * Qwen3-Embedding-4B is offered as UNAVAILABLE here, with the plain
-#     Jetson reason — in /setup-api/embed/status, in the provider GET and in
-#     the MCP server's memory_shard_provider_get;
+#     Jetson reason (not_x86 on a cloud VM, the ARM64 trial image) — in
+#     /setup-api/embed/status, in the provider GET and in the MCP server's
+#     memory_shard_provider_get;
 #   * every way of asking for it is refused and changes nothing: the
 #     provider POST as the owner and as the assistant (409
 #     local_model_unavailable, confirm or not), its download (409), and
@@ -38,8 +39,12 @@ SMALL=qwen3-embedding-0.6b
 LARGE=qwen3-embedding-4b
 RUNTIME=$(board_runtime 2>/dev/null || echo unknown)
 note "runtime: $RUNTIME"
+# The reason this box truly has for the 4B, and the word its refusal names it by.
+REASON=jetson REASON_WORD=Jetson
+if board_is_cloud_vm; then REASON=not_x86 REASON_WORD=x86; fi
+note "4B reason expected here: $REASON"
 
-# ---- 1. the 4B is unavailable on a Jetson, with the reason ----------------------
+# ---- 1. the 4B is unavailable on this box, with the reason ----------------------
 
 board_owner_api GET /setup-api/embed/status
 if [ "$API_STATUS" != 200 ]; then
@@ -49,10 +54,10 @@ fi
 EMBED_STATUS=$API_BODY
 note "embed/status: model $(api_json '.model') ($(api_json '.modelId // "no id"') $(api_json '.quant // ""')), installed $(api_json '.installed')"
 ROW_4B=$(api_json --arg id "$LARGE" '(.models // [])[] | select(.id == $id) | {available, reason, detail} | tostring')
-if [ "$(jq -r '.available' <<<"$ROW_4B" 2>/dev/null)" = false ] && [ "$(jq -r '.reason' <<<"$ROW_4B" 2>/dev/null)" = jetson ]; then
-  ok "embed/status offers $LARGE as unavailable on this Jetson: $(jq -r '.detail' <<<"$ROW_4B")"
+if [ "$(jq -r '.available' <<<"$ROW_4B" 2>/dev/null)" = false ] && [ "$(jq -r '.reason' <<<"$ROW_4B" 2>/dev/null)" = "$REASON" ]; then
+  ok "embed/status offers $LARGE as unavailable here ($REASON): $(jq -r '.detail' <<<"$ROW_4B")"
 else
-  not_ok "embed/status does not mark $LARGE unavailable for the Jetson reason: ${ROW_4B:-no row}"
+  not_ok "embed/status does not mark $LARGE unavailable for the $REASON reason: ${ROW_4B:-no row}"
 fi
 if [ "$(api_json --arg id "$SMALL" '(.models // [])[] | select(.id == $id) | .available')" = true ]; then
   ok "embed/status offers $SMALL as available"
@@ -68,8 +73,8 @@ fi
 BEFORE_SOURCE=$(api_json '.source')
 BEFORE_MODEL=$(api_json '.localModel // empty')
 if [ "$BEFORE_MODEL" = "$SMALL" ] \
-  && [ "$(api_json --arg id "$LARGE" '(.localModels // [])[] | select(.id == $id) | "\(.available) \(.reason)"')" = "false jetson" ]; then
-  ok "the provider GET: index on $BEFORE_SOURCE, local model $BEFORE_MODEL, $LARGE unavailable (jetson)"
+  && [ "$(api_json --arg id "$LARGE" '(.localModels // [])[] | select(.id == $id) | "\(.available) \(.reason)"')" = "false $REASON" ]; then
+  ok "the provider GET: index on $BEFORE_SOURCE, local model $BEFORE_MODEL, $LARGE unavailable ($REASON)"
 else
   not_ok "the provider GET does not say local model $SMALL with $LARGE unavailable: $(printf '%s' "$API_BODY" | head -c 400)"
 fi
@@ -122,7 +127,7 @@ else
   else
     not_ok "memory_shard_provider_get does not report $LARGE as not running here: $(printf '%s' "$GET_TEXT" | head -c 300)"
   fi
-  if [ "$(jq -r '.set.isError' <<<"$MCP")" = true ] && grep -qiE "NOT_SUPPORTED_HERE|Jetson" <<<"$(jq -r '.set.text' <<<"$MCP")"; then
+  if [ "$(jq -r '.set.isError' <<<"$MCP")" = true ] && grep -qiE "NOT_SUPPORTED_HERE|$REASON_WORD" <<<"$(jq -r '.set.text' <<<"$MCP")"; then
     ok "memory_shard_provider_set local_model $LARGE is refused: $(jq -r '.set.text' <<<"$MCP" | tr '\n' ' ' | head -c 200)"
   else
     not_ok "memory_shard_provider_set local_model $LARGE was not refused: $(jq -c '.set' <<<"$MCP" | head -c 300)"

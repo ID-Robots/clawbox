@@ -216,6 +216,19 @@ board_runtime() {
   printf '%s' "$BOARD_RUNTIME"
 }
 
+# board_is_cloud_vm — 0 on a ClawBox cloud VM (the trial image), 1 on any other
+# box, 2 when the board did not answer. Asked the way install.sh's is_cloud_vm
+# reads it, from /etc/clawbox/cloud-vm.env; kept for the rest of the test.
+BOARD_CLOUD_VM=
+board_is_cloud_vm() {
+  if [ -z "$BOARD_CLOUD_VM" ]; then
+    # shellcheck disable=SC2016  # expanded on the board
+    BOARD_CLOUD_VM=$(board '(CLAWBOX_CLOUD_VM=0; [ -f /etc/clawbox/cloud-vm.env ] && . /etc/clawbox/cloud-vm.env; [ "$CLAWBOX_CLOUD_VM" = 1 ]) >/dev/null 2>&1 && echo yes || echo no' | tail -n 1)
+    case "$BOARD_CLOUD_VM" in yes|no) ;; *) BOARD_CLOUD_VM=; return 2 ;; esac
+  fi
+  [ "$BOARD_CLOUD_VM" = yes ]
+}
+
 # openclaw_only WHAT — the first line of a test that only means something with
 # the OpenClaw gateway (port 18789, the `openclaw` CLI's agent turns, its
 # /healthz): on a Hermes box, whose gateway unit is masked on purpose, it is a
