@@ -3133,7 +3133,13 @@ async function configureModel(request: Request, gateway: GatewayTracker): Promis
     if (clawaiTokenRejected) {
       if (previousClawaiToken && previousClawaiToken === clawboxAiToken) {
         try {
-          await withProviderChangeLock(() => setConfigKey(CLAWBOX_AI_TOKEN_CONFIG_KEY, undefined));
+          // Read again under the lock: a token saved while this request waited
+          // for it is not the one the portal refused.
+          await withProviderChangeLock(async () => {
+            if ((await getAll())[CLAWBOX_AI_TOKEN_CONFIG_KEY] === clawboxAiToken) {
+              await setConfigKey(CLAWBOX_AI_TOKEN_CONFIG_KEY, undefined);
+            }
+          });
         } catch (err) {
           console.warn("[configure] Could not clear the rejected ClawBox AI token:", err);
         }
@@ -3243,7 +3249,10 @@ async function configureModel(request: Request, gateway: GatewayTracker): Promis
         previousClawaiToken && clawboxAiToken && previousClawaiToken !== clawboxAiToken,
       );
       const storedPicks = explicitPicksFrom(configStore[EXPLICIT_MODEL_PICKS_KEY]);
-      if (clawaiAccountChanged && storedPicks.clawai) {
+      // On any account change, not only when this snapshot holds a pick: one
+      // recorded while the save waits for the provider-change lock is the
+      // previous account's too (`picksUpdate` drops it from the current map).
+      if (clawaiAccountChanged) {
         delete storedPicks.clawai;
         clawaiPicksToStore = storedPicks;
       }
