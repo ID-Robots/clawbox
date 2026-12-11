@@ -86,6 +86,12 @@ describe("links in a skill's documentation", () => {
     expect(document.body.textContent).toContain("printer.local/setup, http://example.com/plain, http://example.com/code, clawbox.local and");
   });
 
+  it("keeps an https link whose target has a space in front", () => {
+    renderDetail("done", "See [docs]( https://example.com/docs) and [guide]( http://example.com/guide).");
+    const hrefs = [...document.querySelectorAll("[data-testid=skill-detail] a")].map((a) => a.getAttribute("href")?.trim());
+    expect(hrefs).toEqual(["https://example.com/docs"]);
+  });
+
   it("leaves a markdown link inside a code span as it was written", () => {
     renderDetail("done", "Write `prefix [guide](printer.local)` and\n```\n[more](http://example.com/more)\n```\nthere.");
     const codes = [...document.querySelectorAll("[data-testid=skill-detail] code")].map((c) => c.textContent);

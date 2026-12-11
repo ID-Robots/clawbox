@@ -102,7 +102,7 @@ export const HttpsLinksOnly = React.createContext(false);
 
 /** Draws `link`, or only its `text` when the page allows https links only and `href` is not one. */
 function LinkGate({ href, link, text }: { href: string; link: React.ReactNode; text: React.ReactNode }) {
-  return <>{React.useContext(HttpsLinksOnly) && !/^https:\/\//i.test(href) ? text : link}</>;
+  return <>{React.useContext(HttpsLinksOnly) && !/^https:\/\//i.test(href.trim()) ? text : link}</>;
 }
 
 function linkifyPlain(text: string, keyPrefix: string): React.ReactNode {
