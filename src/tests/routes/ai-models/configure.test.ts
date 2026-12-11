@@ -3849,6 +3849,32 @@ describe("POST /setup-api/ai-models/configure", () => {
       expect(mockFs.unlink).not.toHaveBeenCalled();
     });
 
+    it("refuses a well-formed model in no Claude catalogue before anything is stored, as the old save did; one on it still signs in", async () => {
+      // The box's enumerated Anthropic catalogue, as the catalog route cached it.
+      const { promises: nodeFsp } = await import("fs");
+      const realRead = nodeFsp.readFile.bind(nodeFsp);
+      const surfaceRead = vi.spyOn(nodeFsp, "readFile").mockImplementation((async (file: Parameters<typeof realRead>[0], ...rest: unknown[]) =>
+        /catalog-cache[\\/]anthropic\.json$/.test(String(file))
+          ? JSON.stringify({ models: [{ id: "claude-opus-5-5" }] })
+          : (realRead as (...args: unknown[]) => Promise<unknown>)(file, ...rest)) as typeof nodeFsp.readFile);
+      try {
+        const res = await configurePost(jsonRequest({ provider: "anthropic", authMode: "subscription", oauthHandoff: true, model: "claude-imaginary-9" }));
+
+        expect(res.status).toBe(400);
+        expect((await res.json()).error).toMatch(/^claude-imaginary-9 is not (on the Claude subscription surface|in the Anthropic model catalogue)/);
+        expect(accountList.addOAuthAccount).not.toHaveBeenCalled();
+        expect(accountList.putChatOnPool).not.toHaveBeenCalled();
+        expect(accountList.connectAnthropicForCoding).not.toHaveBeenCalled();
+        expect(mockFs.unlink).not.toHaveBeenCalled();
+
+        const onSurface = await configurePost(signIn());
+        expect(onSurface.status).toBe(200);
+        expect(accountList.addOAuthAccount).toHaveBeenCalledTimes(1);
+      } finally {
+        surfaceRead.mockRestore();
+      }
+    });
+
     it("leaves a box whose chat runs on Hermes to the save it always had", async () => {
       accountList.harness.value = "hermes";
 

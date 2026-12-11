@@ -2667,6 +2667,12 @@ async function signChatInThroughAccountListLocked(model: string): Promise<Respon
   if (model && !isValidModelId("anthropic", model)) {
     return NextResponse.json({ error: `Invalid anthropic model ID: ${model}` }, { status: 400 });
   }
+  // So is one well-formed but in no Claude catalogue this box knows. This
+  // sign-in is a subscription one by definition.
+  if (model) {
+    const offSurface = await offSurfaceClaudeModelMessage("anthropic", model, () => true);
+    if (offSurface) return NextResponse.json({ error: offSurface }, { status: 400 });
+  }
   const handoff = await readHandoffTokens();
   if (!handoff.ok) return NextResponse.json({ error: handoff.error }, { status: 400 });
   // Positively Anthropic's: a handoff that names no provider is the device
