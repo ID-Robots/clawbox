@@ -276,7 +276,7 @@ describe("clawaiEnvFor / writeClawaiEnv", () => {
       calls.push([cmd, ...args]);
       if (args.includes("clawbox-gateway.service")) throw new Error("Job for clawbox-gateway.service failed");
     };
-    expect(() => activateClawaiEnv(file, PORTAL_URL, marker, failing)).toThrow();
+    expect(() => activateClawaiEnv(file, PORTAL_URL, marker, failing as never)).toThrow();
     expect(calls).toEqual([
       ["systemctl", "try-restart", "clawbox-setup.service"],
       ["systemctl", "try-restart", "clawbox-gateway.service"],
@@ -285,11 +285,11 @@ describe("clawaiEnvFor / writeClawaiEnv", () => {
 
     // The next start: the file is unchanged but not active, so both are restarted again.
     calls.length = 0;
-    expect(activateClawaiEnv(file, PORTAL_URL, marker, (cmd: string, args: string[]) => { calls.push([cmd, ...args]); })).toBe(true);
+    expect(activateClawaiEnv(file, PORTAL_URL, marker, ((cmd: string, args: string[]) => { calls.push([cmd, ...args]); }) as never)).toBe(true);
     expect(calls).toHaveLength(2);
     expect(clawaiEnvActive(file, PORTAL_URL)).toBe(true);
     calls.length = 0;
-    expect(activateClawaiEnv(file, PORTAL_URL, marker, (cmd: string, args: string[]) => { calls.push([cmd, ...args]); })).toBe(false);
+    expect(activateClawaiEnv(file, PORTAL_URL, marker, ((cmd: string, args: string[]) => { calls.push([cmd, ...args]); }) as never)).toBe(false);
     expect(calls).toEqual([]);
   });
 
@@ -299,7 +299,7 @@ describe("clawaiEnvFor / writeClawaiEnv", () => {
     writeClawaiEnv(file, PORTAL_URL);
     fs.writeFileSync(marker, "{}");
     const calls: string[][] = [];
-    expect(activateClawaiEnv(file, PORTAL_URL, marker, (cmd: string, args: string[]) => { calls.push([cmd, ...args]); })).toBe(false);
+    expect(activateClawaiEnv(file, PORTAL_URL, marker, ((cmd: string, args: string[]) => { calls.push([cmd, ...args]); }) as never)).toBe(false);
     expect(calls).toEqual([]);
     expect(clawaiEnvActive(file, PORTAL_URL)).toBe(true);
   });

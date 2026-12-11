@@ -13,6 +13,7 @@ import { spawnSync } from "node:child_process";
 import fs, { readFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { testEnv } from "@/tests/helpers/env";
 
 // Starts a real bash: see src/tests/unit/test-timeout-hygiene.test.ts.
 vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
@@ -62,7 +63,7 @@ function wipe(failOn = ""): { status: number; out: string } {
     .replace("IDENTITY_FILE=/var/lib/clawbox/trial-clone-identity", `IDENTITY_FILE=${JSON.stringify(path.join(dir, "identity"))}`));
   const r = spawnSync("bash", [script, "--wipe"], {
     encoding: "utf-8",
-    env: { PATH: `${path.join(dir, "bin")}:${process.env.PATH}`, FAIL_ON: failOn },
+    env: testEnv({ PATH: `${path.join(dir, "bin")}:${process.env.PATH ?? ""}`, FAIL_ON: failOn }),
   });
   return { status: r.status ?? -1, out: `${r.stdout}${r.stderr}` };
 }
