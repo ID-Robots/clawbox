@@ -220,6 +220,66 @@ d("sync_repo_to_update_target on a trial box (TASK-3179)", () => {
     expect(p.status, p.out).toBe(0);
     expect(git(checkout, "rev-parse", "HEAD")).toBe(plain);
   });
+
+  /**
+   * Origin/beta gains trial support; returns [the commit without it, the one with it].
+   * The git shim logs every argv, refuses a plain `checkout <branch>` (so the
+   * branch is made with `-b`), and, with MOVE_TO set, moves origin/beta there
+   * the moment the trial-support check has passed: a version check's fetch
+   * landing between the check and the reset.
+   */
+  function trialRelease(): [string, string] {
+    const without = git(origin, "rev-parse", "beta");
+    git(origin, "checkout", "-q", "beta");
+    write(path.join(origin, "scripts", "trial", "pool-agent.mjs"), "// pool agent\n");
+    git(origin, "add", "-A");
+    git(origin, "commit", "-q", "-m", "beta with trial support");
+    git(origin, "checkout", "-q", "main");
+    const real = spawnSync("bash", ["-c", "command -v git"], { encoding: "utf-8" }).stdout.trim();
+    write(path.join(shims, "git"), [
+      "#!/usr/bin/env bash",
+      `printf '%s\\n' "$*" >> ${JSON.stringify(path.join(tmp, "git.log"))}`,
+      'if [ "${3:-}" = -C ] && [ "${5:-}" = checkout ] && [ "$#" = 6 ]; then exit 1; fi',
+      'if [ "${3:-}" = -C ] && [ "${5:-}" = cat-file ]; then',
+      `  ${real} "$@" || exit $?`,
+      `  [ -z "\${MOVE_TO:-}" ] || ${real} -C "$4" update-ref refs/remotes/origin/beta "$MOVE_TO"`,
+      "  exit 0",
+      "fi",
+      `exec ${real} "$@"`,
+      "",
+    ].join("\n"));
+    fs.chmodSync(path.join(shims, "git"), 0o755);
+    // No local beta: the sync has to create it.
+    git(checkout, "checkout", "-q", "--detach");
+    git(checkout, "branch", "-q", "-D", "beta");
+    return [without, git(origin, "rev-parse", "beta")];
+  }
+  const gitLog = (sub: string) => fs.readFileSync(path.join(tmp, "git.log"), "utf-8").split("\n")
+    .filter((l) => l.split(" ").includes(sub));
+
+  it("checks, checks out and resets to one resolved commit", () => {
+    write(path.join(tmp, "trial.env"), "");
+    const [, target] = trialRelease();
+
+    const r = runStep1({ CLAWBOX_BRANCH: "beta" });
+    expect(r.status, r.out).toBe(0);
+    expect(git(checkout, "rev-parse", "HEAD")).toBe(target);
+    expect(gitLog("cat-file").map((l) => l.split(" ").pop())).toEqual([`${target}:scripts/trial/pool-agent.mjs`]);
+    expect(gitLog("checkout").filter((l) => l.includes(" -b ")).map((l) => l.split(" ").slice(-2).join(" "))).toEqual([`beta ${target}`]);
+    expect(gitLog("reset").map((l) => l.split(" ").slice(-2).join(" "))).toEqual(["--hard HEAD", `--hard ${target}`]);
+  });
+
+  it("installs the commit it checked, not one origin/beta moved to after the check", () => {
+    write(path.join(tmp, "trial.env"), "");
+    const [without, target] = trialRelease();
+
+    const r = runStep1({ CLAWBOX_BRANCH: "beta", MOVE_TO: without });
+    expect(r.status, r.out).toBe(0);
+    // The ref did move: the reset still took the commit the check read.
+    expect(git(checkout, "rev-parse", "origin/beta")).toBe(without);
+    expect(git(checkout, "rev-parse", "HEAD")).toBe(target);
+    expect(fs.existsSync(path.join(checkout, "scripts", "trial", "pool-agent.mjs"))).toBe(true);
+  });
 });
 
 d("sync_repo_to_update_target saves the owner's edits, then updates a clean tree", () => {

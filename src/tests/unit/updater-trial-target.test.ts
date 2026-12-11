@@ -83,10 +83,18 @@ import * as updater from "@/lib/updater";
 
 const OFFLINE = /No internet connection/;
 const POOL_AGENT = "scripts/trial/pool-agent.mjs";
+/** What origin/main resolves to until the pool agent is asked of it, and after. */
+const CHECKED_SHA = "1111111111111111111111111111111111111111";
+const MOVED_SHA = "2222222222222222222222222222222222222222";
 let calls: string[] = [];
 
-/** `targetHasTrial`: one answer, or one per ask in turn (the last repeats). */
-function box({ trial, targetHasTrial, online = false }: { trial: boolean; targetHasTrial: boolean | boolean[]; online?: boolean }): void {
+/**
+ * `targetHasTrial`: one answer, or one per ask in turn (the last repeats).
+ * `noLocalBranch`: `checkout main` fails, so the checkout is made with `-b`.
+ * origin/main moves (a version check's fetch) the moment the restart has asked
+ * the pool agent of the commit it resolved: a later rev-parse answers another.
+ */
+function box({ trial, targetHasTrial, online = false, noLocalBranch = false }: { trial: boolean; targetHasTrial: boolean | boolean[]; online?: boolean; noLocalBranch?: boolean }): void {
   const answers = Array.isArray(targetHasTrial) ? [...targetHasTrial] : [targetHasTrial];
   writeFileSync(path.join(root, ".update-branch"), "main\n");
   mkdirSync(path.join(root, "config"), { recursive: true });
@@ -94,12 +102,16 @@ function box({ trial, targetHasTrial, online = false }: { trial: boolean; target
   if (trial) writeFileSync(path.join(root, "trial.env"), "");
   else rmSync(path.join(root, "trial.env"), { force: true });
   calls = [];
+  let moved = false;
   vi.mocked(childProcess.execFile).mockImplementation(((cmd: string, args: string[], ...rest: unknown[]) => {
     const cb = rest[rest.length - 1] as (err: Error | null, out?: unknown) => void;
     calls.push([cmd, ...args].join(" "));
     const ok = (stdout = "") => cb(null, { stdout, stderr: "" });
     if (cmd === "git") {
+      if (args.includes("rev-parse") && args.includes("origin/main^{commit}")) return ok(`${moved ? MOVED_SHA : CHECKED_SHA}\n`);
+      if (noLocalBranch && args.includes("checkout") && !args.includes("-b")) return cb(new Error("error: pathspec 'main' did not match"));
       if (args.some((a) => a.endsWith(`:${POOL_AGENT}`))) {
+        if (args.some((a) => a.startsWith(`${CHECKED_SHA}:`))) moved = true;
         const has = answers.length > 1 ? answers.shift()! : answers[0];
         return has ? ok("// pool agent\n") : cb(new Error(`fatal: path '${POOL_AGENT}' does not exist in 'origin/main'`));
       }
@@ -205,12 +217,31 @@ describe("a trial box's update target (TASK-3179)", () => {
 
     const state = await runToVerdict();
 
-    expect(calls.filter((c) => c.startsWith("git ") && c.includes(`origin/main:${POOL_AGENT}`))).toHaveLength(2);
+    // Before step 1 of origin/main; at the restart of the commit it resolved to.
+    expect(calls.filter((c) => c.startsWith("git ") && c.includes(`origin/main:${POOL_AGENT}`))).toHaveLength(1);
+    expect(calls.filter((c) => c.startsWith("git ") && c.includes(`${CHECKED_SHA}:${POOL_AGENT}`))).toHaveLength(1);
     expect(state.error).toBe("This version is not available for trial ClawBoxes yet. Your trial keeps running as it is.");
     // Refused before the checkout moved.
     expect(gitCalls("reset")).toEqual([]);
     expect(gitCalls("checkout")).toEqual([]);
     expect(gitCalls("clean")).toEqual([]);
+  });
+
+  it("resets the restart's checkout to the very commit it asked, even when origin/main moves in between", async () => {
+    box({ trial: true, targetHasTrial: true, online: true, noLocalBranch: true });
+    vi.mocked(get).mockImplementation((async (key: string) => {
+      if (key === "update_interrupted_at") return "2026-12-10T10:00:00.000Z";
+      if (key === "update_interrupted_detail") return { cause: "reboot", step: "restart" };
+      return undefined;
+    }) as never);
+
+    expect(updater.startUpdate()).toEqual({ started: true });
+    await vi.waitFor(() => expect(gitCalls("clean")).not.toEqual([]), { timeout: 10_000 });
+
+    expect(calls.some((c) => c.startsWith("git ") && c.endsWith(`show ${CHECKED_SHA}:${POOL_AGENT}`))).toBe(true);
+    expect(gitCalls("checkout").filter((c) => c.includes(" -b "))).toEqual([expect.stringMatching(new RegExp(`checkout -b main ${CHECKED_SHA}$`))]);
+    expect(gitCalls("reset").map((c) => c.split(" ").slice(-2).join(" "))).toEqual(["--hard HEAD", `--hard ${CHECKED_SHA}`]);
+    expect(calls.some((c) => c.includes(MOVED_SHA))).toBe(false);
   });
 
   it("does not ask a box that is not a trial", async () => {

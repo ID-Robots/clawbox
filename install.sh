@@ -5715,6 +5715,15 @@ sync_repo_to_update_target() {
     git -c safe.directory="$PROJECT_DIR" -C "$PROJECT_DIR")
 
   git_with_retry -c safe.directory="$PROJECT_DIR" -C "$PROJECT_DIR" fetch origin
+  # The target is resolved ONCE, to a commit: the trial-support check and the
+  # checkout/reset below all take this sha, so a ref moved in between (a version
+  # check's fetch) cannot make the reset install a commit that was never checked.
+  local target_sha
+  if ! target_sha=$("${run_git[@]}" rev-parse --verify "${upstream_branch}^{commit}" 2>/dev/null); then
+    echo "Error: the update target '$upstream_branch' is not on this ClawBox after the fetch" >&2
+    GIT_RUNNER=()
+    exit 1
+  fi
   # Nothing older than the harness that wrote this box's data, unless the owner
   # chose it and the data was backed up first: asked of the fetched target,
   # before anything below moves the tree. The bootstrap block asked first; this
@@ -5725,9 +5734,9 @@ sync_repo_to_update_target() {
   fi
   # A trial box never moves onto code without trial support (TASK-3179). The
   # updater asked before step 1, but the fetch above may have moved the target
-  # since: asked again of the very ref the reset below takes.
+  # since: asked again of the very commit the reset below takes.
   if [ -f /etc/clawbox/trial.env ] \
-    && ! "${run_git[@]}" cat-file -e "$upstream_branch:scripts/trial/pool-agent.mjs" 2>/dev/null; then
+    && ! "${run_git[@]}" cat-file -e "$target_sha:scripts/trial/pool-agent.mjs" 2>/dev/null; then
     echo "Error: this version is not available for trial ClawBoxes yet; the trial keeps running as it is" >&2
     GIT_RUNNER=()
     exit 1
@@ -5749,13 +5758,13 @@ sync_repo_to_update_target() {
   # overwritten" when the tree has uncommitted edits — saved just above.
   "${run_git[@]}" reset --hard HEAD 2>/dev/null || true
   if ! "${run_git[@]}" checkout "$target_branch" 2>/dev/null; then
-    if ! "${run_git[@]}" checkout -b "$target_branch" "$upstream_branch" 2>/dev/null; then
+    if ! "${run_git[@]}" checkout -b "$target_branch" "$target_sha" 2>/dev/null; then
       echo "Error: failed to checkout branch '$target_branch'" >&2
       GIT_RUNNER=()
       exit 1
     fi
   fi
-  "${run_git[@]}" reset --hard "$upstream_branch"
+  "${run_git[@]}" reset --hard "$target_sha"
   # ...and the untracked, non-ignored files, which `reset --hard` leaves behind:
   # a clean tree, the one src/lib/updater.ts's own `clean -fd` produces — and
   # it is what makes the About screen's "the code on disk has uncommitted
