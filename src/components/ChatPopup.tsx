@@ -5365,12 +5365,18 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
    * whose owner hand-edited `tts.auto: "always"`), and where the box has not
    * said it has no voice at all. The switch itself is `speakReply`'s own first
    * line, so it is checked in exactly one place for both callers.
+   *
+   * Never on a trial ClawBox (TASK-3380): there the reply follows the input —
+   * a typed question gets text alone, a spoken one is still spoken back (that
+   * is `aloud`, which never asks this), and its Hermes chat route attaches no
+   * clip either.
    */
   const chatOwesAClip = useCallback((asked: boolean, audio: string[]) => (
     asked
     && spokenReplyTriggerRef.current === 'chat'
     && audio.length === 0
     && voiceCanSpeakRef.current !== false
+    && !trialRef.current
   ), [])
   /**
    * Give a reply that has landed whatever voice it is owed.
@@ -5528,7 +5534,8 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
       live: true,
       present: ownerAtTheChat(),
       autoPlayAll: voiceAutoPlayAllRef.current,
-      hasClip: spokenReplyTriggerRef.current === 'box',
+      // A trial box's Hermes route attaches none (see chatOwesAClip).
+      hasClip: spokenReplyTriggerRef.current === 'box' && !trialRef.current,
       owedAClip: chatOwesAClip(asked, []),
     })) return
     // A reply whose answer has not settled this far in is a wall of code or

@@ -82,6 +82,13 @@ vi.mock("@/lib/local-models", async (importOriginal) => ({
   hasLocalTtsEngine: async () => ttsInstalled,
 }));
 
+/** A trial ClawBox (TASK-3380): `/etc/clawbox/trial.env` on the disk. */
+let trialBox = false;
+vi.mock("@/lib/trial", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/trial")>()),
+  isTrialBox: async () => trialBox,
+}));
+
 /** Hermes' own speak endpoint. */
 let speakCalls: Array<{ path: string; body: unknown }> = [];
 let speakReply: () => Response = () => new Response("", { status: 500 });
@@ -136,6 +143,7 @@ beforeEach(() => {
   speakCalls = [];
   speakReply = spokenOk;
   ttsInstalled = true;
+  trialBox = false;
   stdoutReply = "The lantern is green.";
   stderrBanner = "session_id: 20260810_221825_609d1e";
   root = fs.mkdtempSync(path.join(os.tmpdir(), "clawbox-hermesspeak-"));
@@ -274,6 +282,22 @@ describe("the owner's spoken-replies switch, on a Hermes box", () => {
     expect(speakCalls.map((c) => c.path)).toContain("/api/audio/speak");
     const assistant = transcript().filter((m) => m.role === "assistant").pop();
     expect(assistant.audio).toHaveLength(1);
+  });
+});
+
+describe("a Hermes reply on a trial ClawBox (TASK-3380)", () => {
+  it("comes back as text alone with the switch on: no clip, and no call to the voice", async () => {
+    // The route cannot tell a typed question from a spoken one, and on a
+    // trial box a typed question gets a typed answer. The chat asks for a
+    // SPOKEN question's clip itself, as it does on OpenClaw.
+    trialBox = true;
+    const res = await post({ message: "what colour" });
+
+    expect(res.status).toBe(200);
+    expect(speakCalls.map((c) => c.path)).not.toContain("/api/audio/speak");
+    const assistant = transcript().filter((m) => m.role === "assistant").pop();
+    expect(assistant.text).toBe("The lantern is green.");
+    expect(assistant.audio).toBeUndefined();
   });
 });
 
