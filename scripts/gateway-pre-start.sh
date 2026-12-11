@@ -11216,6 +11216,27 @@ if [ -d "$CLAWBOX_WORKSPACE" ]; then
     clawbox_agents_append "$CLAWBOX_AGENTS_QUESTIONS_RULE" "$CLAWBOX_AGENTS_QUESTIONS_RULE_TEXT" \
       "Appended the owner-questions rule to AGENTS.md" \
       "could not append the owner-questions rule to AGENTS.md"
+
+    # APPS GO TO THE TOOLS THAT MAKE ONE (TASK-3423). Asked for an app, the
+    # assistant wrote a script folder in its workspace and called that the app.
+    # Not in the MCP server's instructions: OpenClaw prints those only while one
+    # of the server's tools is directly visible, and behind tool search none is.
+    # The text is config/clawbox-apps-rule.json, which Hermes reads too
+    # (clawbox_local_lean), rendered the way src/lib/clawbox-agents-sections.ts
+    # renders it; the trailing "." keeps $( ) from eating the final newline.
+    CLAWBOX_AGENTS_APPS_RULE_SRC="$CLAWBOX_ROOT/config/clawbox-apps-rule.json"
+    if CLAWBOX_AGENTS_APPS_RULE_TEXT=$(python3 -c 'import json, sys
+r = json.load(open(sys.argv[1], encoding="utf-8"))
+sys.stdout.write("\n\n" + r["heading"] + "\n\n" + "\n\n".join(r["paragraphs"]) + "\n.")' "$CLAWBOX_AGENTS_APPS_RULE_SRC" 2>/dev/null); then
+      CLAWBOX_AGENTS_APPS_RULE_TEXT=${CLAWBOX_AGENTS_APPS_RULE_TEXT%.}
+      CLAWBOX_AGENTS_APPS_RULE=${CLAWBOX_AGENTS_APPS_RULE_TEXT#$'\n\n'}
+      CLAWBOX_AGENTS_APPS_RULE=${CLAWBOX_AGENTS_APPS_RULE%%$'\n'*}
+      clawbox_agents_append "$CLAWBOX_AGENTS_APPS_RULE" "$CLAWBOX_AGENTS_APPS_RULE_TEXT" \
+        "Appended the apps rule to AGENTS.md" \
+        "could not append the apps rule to AGENTS.md"
+    else
+      echo "  WARNING: could not read $CLAWBOX_AGENTS_APPS_RULE_SRC; the apps rule is not in AGENTS.md" >&2
+    fi
   fi
 
   # --- clawbox language re-apply ---

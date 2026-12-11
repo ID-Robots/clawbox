@@ -91,11 +91,14 @@ let guide: string;
  */
 function runRaw(
   template = TEMPLATE,
-  opts: { prelude?: string[] } = {},
+  opts: { prelude?: string[]; appsRule?: string } = {},
 ): { status: number | null; stdout: string; stderr: string } {
   const root = mkdtempSync(path.join(dir, "root-"));
   mkdirSync(path.join(root, "config"), { recursive: true });
   writeFileSync(path.join(root, "config/clawbox-workspace-guide.md"), readFileSync(template, "utf-8"));
+  // `appsRule: ""` leaves the apps rule's file out of the box.
+  const appsRule = opts.appsRule ?? readFileSync(path.resolve(process.cwd(), "config/clawbox-apps-rule.json"), "utf-8");
+  if (appsRule) writeFileSync(path.join(root, "config/clawbox-apps-rule.json"), appsRule);
   const script = [
     "set -euo pipefail",
     ...(opts.prelude ?? []),
@@ -141,7 +144,7 @@ function helperStatus(fn: string, file: string, ...args: string[]): number | nul
 }
 
 /** The same run, asserting the exit code the systemd unit demands. */
-function run(template = TEMPLATE, opts: { prelude?: string[] } = {}): { stdout: string; stderr: string } {
+function run(template = TEMPLATE, opts: { prelude?: string[]; appsRule?: string } = {}): { stdout: string; stderr: string } {
   const res = runRaw(template, opts);
   if (res.status !== 0) {
     throw new Error(`pre-start block exited ${res.status}\n${res.stdout}\n${res.stderr}`);
@@ -1218,7 +1221,8 @@ describe("gateway-pre-start puts the rule where the harness loads it", () => {
       + "## OpenClaw updates on this ClawBox\r\n\r\nMine.\r\n"
       + "## Voice notes on this ClawBox\r\n\r\nMine too.\r\n"
       + "## Thinking level on this ClawBox\r\n\r\nMine as well.\r\n"
-      + "## Questions for the owner on this ClawBox\r\n\r\nMine as well.\r\n";
+      + "## Questions for the owner on this ClawBox\r\n\r\nMine as well.\r\n"
+      + "## Apps on this ClawBox\r\n\r\nMine as well.\r\n";
     writeFileSync(agents, existing);
 
     const { stdout } = run();
@@ -1363,7 +1367,8 @@ describe("gateway-pre-start tells the agent how speech-to-text is turned on", ()
       + "## OpenClaw updates on this ClawBox\n\nMine.\n\n"
       + `${VOICE_RULE}\n\nAnswer voice notes in Bulgarian.\n\n`
       + "## Thinking level on this ClawBox\n\nMine.\n\n"
-      + "## Questions for the owner on this ClawBox\n\nMine.\n";
+      + "## Questions for the owner on this ClawBox\n\nMine.\n\n"
+      + "## Apps on this ClawBox\n\nMine.\n";
     writeFileSync(agents, existing);
 
     const { stdout } = run();
@@ -1439,7 +1444,8 @@ describe("gateway-pre-start tells the agent where its thinking level is", () => 
       + "## OpenClaw updates on this ClawBox\n\nMine.\n\n"
       + "## Voice notes on this ClawBox\n\nMine too.\n\n"
       + `${THINKING_RULE}\n\nAlways think at High.\n\n`
-      + "## Questions for the owner on this ClawBox\n\nMine.\n";
+      + "## Questions for the owner on this ClawBox\n\nMine.\n\n"
+      + "## Apps on this ClawBox\n\nMine.\n";
     writeFileSync(agents, existing);
 
     const { stdout } = run();
@@ -1505,6 +1511,45 @@ describe("gateway-pre-start tells the agent to ask the owner's decisions on the 
     expect(second.stdout).not.toContain("Appended the owner-questions rule");
     expect(readFileSync(agents, "utf-8")).toBe(afterFirst);
     expect(afterFirst.split(QUESTIONS_RULE)).toHaveLength(2);
+  });
+});
+
+describe("gateway-pre-start sends app requests to webapp_create or coding_agent_run (TASK-3423)", () => {
+  const APPS_RULE = "## Apps on this ClawBox";
+  let agents: string;
+
+  beforeEach(() => {
+    agents = path.join(workspace, "AGENTS.md");
+    writeFileSync(guide, readFileSync(TEMPLATE, "utf-8"));
+  });
+
+  it("appends the rule from config/clawbox-apps-rule.json, once, however many times the gateway starts", () => {
+    writeFileSync(agents, "# AGENTS\n");
+
+    const first = run();
+    const afterFirst = readFileSync(agents, "utf-8");
+    const second = run();
+
+    expect(first.stdout).toContain("Appended the apps rule to AGENTS.md");
+    expect(second.stdout).not.toContain("Appended the apps rule");
+    expect(readFileSync(agents, "utf-8")).toBe(afterFirst);
+    expect(afterFirst.split(APPS_RULE)).toHaveLength(2);
+    expect(afterFirst).toMatch(/One page that needs no build goes to `webapp_create`/);
+    expect(afterFirst).toMatch(/goes to `coding_agent_run`/);
+    expect(afterFirst).toMatch(/turn it on in the Coding Agent app on the desktop/);
+  });
+
+  it("starts the gateway without the rule, and says so, when its file is missing or unreadable", () => {
+    for (const appsRule of ["", "{ not json"]) {
+      writeFileSync(agents, "# AGENTS\n");
+
+      const { stdout, stderr } = run(TEMPLATE, { appsRule });
+
+      expect(stderr).toMatch(/could not read .*clawbox-apps-rule\.json; the apps rule is not in AGENTS\.md/);
+      expect(readFileSync(agents, "utf-8")).not.toContain(APPS_RULE);
+      // The sections before it still land.
+      expect(stdout).toContain("Appended the owner-questions rule to AGENTS.md");
+    }
   });
 });
 

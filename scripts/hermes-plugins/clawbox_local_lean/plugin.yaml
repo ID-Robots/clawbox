@@ -1,6 +1,6 @@
 name: clawbox_local_lean
 version: 1.0.0
-description: "Gives model calls on the box's own llama.cpp model a short system prompt, six tools and thinking off unless asked, instead of Hermes' full prompt and tool list."
+description: "Gives model calls on the box's own llama.cpp model a short system prompt, six tools and thinking off unless asked, instead of Hermes' full prompt and tool list; on every other model, adds ClawBox's apps rule (config/clawbox-apps-rule.json) to the system prompt."
 author: ID-Robots
 kind: standalone
 # `hermes plugins doctor` compares this against what register() adds, as it
