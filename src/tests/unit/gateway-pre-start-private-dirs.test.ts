@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -58,7 +58,7 @@ let home: string;
 let stateDir: string;
 let tmpRoot: string;
 
-function run(): { status: number; stdout: string; stderr: string } {
+function run(extraEnv: Record<string, string> = {}): { status: number; stdout: string; stderr: string } {
   const program = [
     "set -euo pipefail",
     `CLAWBOX_HOME_DIR=${JSON.stringify(home)}`,
@@ -68,7 +68,7 @@ function run(): { status: number; stdout: string; stderr: string } {
   ].join("\n");
   const r = spawnSync("bash", ["-c", program], {
     encoding: "utf-8",
-    env: testEnv({ PATH: process.env.PATH ?? "/usr/bin:/bin" }),
+    env: testEnv({ PATH: process.env.PATH ?? "/usr/bin:/bin", ...extraEnv }),
     timeout: 60_000,
   });
   return { status: r.status ?? -1, stdout: r.stdout ?? "", stderr: r.stderr ?? "" };
@@ -146,15 +146,22 @@ d("private directories before the gateway starts", () => {
   });
 
   it("does not fail the boot when the mode cannot be changed", () => {
-    // A directory this user does not own: chmod answers EPERM.
+    // A chmod that answers EPERM for this one directory: a `chmod` first on
+    // PATH fails for it and passes every other call through, so the block runs
+    // for real and only that directory is refused. (A directory owned by
+    // another user is the same shape, but a test that runs as root in a
+    // container can chmod it anyway, which is how this case used to skip.)
     chmodSync(tmpRoot, 0o775);
-    const owner = statSync(tmpRoot).uid;
-    if (owner === process.getuid?.()) {
-      // Root in a container would succeed at the chmod; nothing to pin then.
-      return;
-    }
-    const r = run();
+    const bin = path.join(dir, "bin");
+    mkdirSync(bin, { recursive: true });
+    writeFileSync(
+      path.join(bin, "chmod"),
+      `#!/bin/sh\nfor a in "$@"; do if [ "$a" = ${JSON.stringify(tmpRoot)} ]; then echo "chmod: cannot change" >&2; exit 1; fi; done\nexec /bin/chmod "$@"\n`,
+      { mode: 0o755 },
+    );
+    const r = run({ PATH: `${bin}:${process.env.PATH ?? "/usr/bin:/bin"}` });
     expect(r.status).toBe(0);
     expect(r.stderr).toContain("could not be changed");
+    expect(mode(tmpRoot)).toBe(0o775);
   });
 });
