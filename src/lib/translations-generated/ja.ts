@@ -2663,6 +2663,7 @@ const table: Record<string, string> = {
   "localModels.chatBannerDismiss": "このお知らせを閉じる",
   "localModels.chatBannerTitle": "この ClawBox 上で動作しています。",
   "localModels.chatCompacting": "ローカルモデル向けに会話を短縮中…",
+  "localModels.chatLeanNote": "このデバイス上のモデルは限られたツールだけを使い、スキルは使いません。すべて使うには、チャットをクラウドモデルに切り替えてください。",
   "localModels.chatLoading": "ローカルモデルを読み込み中…",
   "localModels.detail.embeddingsCloud": "クラウドでメモリを検索しています。",
   "localModels.detail.embeddingsCloudLocalFailed": "クラウドでメモリを検索しています。このボックスのモデルはエラーで停止しました: {reason}",

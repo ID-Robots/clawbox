@@ -1784,6 +1784,7 @@ export const nl: Record<string, string> = {
   "localModels.chatBannerTitle": "Draait op deze ClawBox.",
   "localModels.chatBannerBody": "Het eerste antwoord kan tot een minuut duren terwijl het lokale model laadt. Daarna gaat het sneller.",
   "localModels.chatBannerDismiss": "Deze melding verbergen",
+  "localModels.chatLeanNote": "Dit model op het apparaat werkt met een beperkte set tools en zonder skills. Zet de chat op een cloudmodel voor de volledige set.",
   "localModels.chatLoading": "Lokaal model laden…",
   "localModels.chatCompacting": "Gesprek inkorten voor het lokale model…",
   // A long conversation switched to Local AI (TASK-2127): the card and its notes.

@@ -143,6 +143,9 @@ export const localModelsEn: Record<string, string> = {
   "localModels.chatBannerTitle": "Running on this box.",
   "localModels.chatBannerBody": "The first reply can take up to a minute while the local model loads. After that it's faster.",
   "localModels.chatBannerDismiss": "Dismiss this note",
+  // The line that stays while the box's llama.cpp model answers: its turns
+  // get a short tool list and no skills (the local-lean plugins).
+  "localModels.chatLeanNote": "This on-device model works with a short set of tools and no skills. Switch the chat to a cloud model for the full set.",
   "localModels.chatLoading": "Loading the local model…",
   "localModels.chatCompacting": "Shortening the conversation for the local model…",
 

@@ -558,7 +558,7 @@ import {
   ChatPhoneSheet, ChatPhoneSheetAction, ChatTextSizeBar, ChatTextSizeButton,
   type ChatPhoneMenuChat, type ChatPhonePicker,
 } from '@/components/ChatPhoneChrome'
-import LocalAiChatBanner, { chatOnLocalAi, useLocalAiBannerDismissed, useLocalAiLoadingLabel } from '@/components/LocalAiChatBanner'
+import LocalAiChatBanner, { LocalAiLeanNote, chatOnLocalAi, useLocalAiBannerDismissed, useLocalAiLoadingLabel } from '@/components/LocalAiChatBanner'
 import LocalAiLongChatOffer from '@/components/LocalAiLongChatOffer'
 import { useLocalAiLongChat } from '@/lib/use-local-ai-long-chat'
 import { localModelsEn } from '@/lib/edition-translations/en-local-models'
@@ -2679,6 +2679,15 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     { provider: hermesProvider, model: hermesModel },
     conversationModelFor(conversationModels, adapter, activeTabKey ?? mainSessionKey),
   )
+  // The line about the on-device model's short tool set (LocalAiLeanNote),
+  // shown exactly when the local-lean plugins shape the turn: on OpenClaw an
+  // active model on the `llamacpp` provider (not Ollama, not an external
+  // engine); on Hermes `clawlocal` for the model this conversation answers
+  // with, since a threaded conversation keeps the model it began on.
+  const heldModel = conversationModelFor(conversationModels, adapter, activeTabKey ?? mainSessionKey)
+  const localAiLean = harnessLoaded && (harnessId === 'hermes'
+    ? chatOnLocalAi(harnessId, heldModel?.provider || hermesProvider, null)
+    : (chatModelState?.activeModel ?? '').startsWith('llamacpp/'))
   // The gateway's status is produced by the socket handlers below; publish it
   // so the adapter's subscribers see one stream whichever harness is running.
   useEffect(() => {
@@ -8932,6 +8941,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
       {onLocalAi && !localAiBannerDismissed && (
         <LocalAiChatBanner onDismiss={dismissLocalAiBanner} />
       )}
+      {localAiLean && <LocalAiLeanNote />}
 
       {/* Messages area — sits under the header bar in the flow, so it needs
           no clearance beyond its own breathing room.

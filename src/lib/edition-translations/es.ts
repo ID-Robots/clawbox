@@ -1779,6 +1779,7 @@ export const es: Record<string, string> = {
   "localModels.chatBannerTitle": "Funciona en esta ClawBox.",
   "localModels.chatBannerBody": "La primera respuesta puede tardar hasta un minuto mientras se carga el modelo local. Después es más rápido.",
   "localModels.chatBannerDismiss": "Ocultar este aviso",
+  "localModels.chatLeanNote": "Este modelo del dispositivo trabaja con pocas herramientas y sin habilidades. Cambia el chat a un modelo en la nube para tenerlas todas.",
   "localModels.chatLoading": "Cargando el modelo local…",
   "localModels.chatCompacting": "Acortando la conversación para el modelo local…",
   // A long conversation switched to Local AI (TASK-2127): the card and its notes.

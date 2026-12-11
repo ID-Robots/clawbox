@@ -2663,6 +2663,7 @@ const table: Record<string, string> = {
   "localModels.chatBannerDismiss": "Dölj den här notisen",
   "localModels.chatBannerTitle": "Körs på den här ClawBoxen.",
   "localModels.chatCompacting": "Kortar samtalet för den lokala modellen…",
+  "localModels.chatLeanNote": "Den här modellen på enheten har bara ett fåtal verktyg och inga skills. Byt chatten till en molnmodell för alla verktyg.",
   "localModels.chatLoading": "Laddar den lokala modellen…",
   "localModels.detail.embeddingsCloud": "Söker i ditt minne i molnet.",
   "localModels.detail.embeddingsCloudLocalFailed": "Söker i ditt minne i molnet. Modellen på den här boxen stoppades efter ett fel: {reason}",

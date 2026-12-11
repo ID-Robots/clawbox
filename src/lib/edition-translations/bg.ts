@@ -1770,6 +1770,7 @@ export const bg: Record<string, string> = {
   "localModels.chatBannerTitle": "Работи на тази ClawBox.",
   "localModels.chatBannerBody": "Първият отговор може да отнеме до минута, докато локалният модел се зареди. След това е по-бързо.",
   "localModels.chatBannerDismiss": "Скрий тази бележка",
+  "localModels.chatLeanNote": "Този модел на устройството работи с малък набор инструменти и без умения. За пълния набор превключете чата на облачен модел.",
   "localModels.chatLoading": "Зареждане на локалния модел…",
   "localModels.chatCompacting": "Съкращаване на разговора за локалния модел…",
   // A long conversation switched to Local AI (TASK-2127): the card and its notes.
