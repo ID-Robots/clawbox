@@ -6899,9 +6899,19 @@ ensure_embed_model_cached() {
 # the feature on, so the main install flow keeps asking `has_openclaw_harness`
 # before it calls this.
 step_embed_model() {
-  if is_test_mode; then
+  # A cloud VM runs in test mode for the Jetson steps alone. Only the owner's
+  # Install click reaches this step (the install defers it), so there it
+  # downloads as on any ClawBox, as step_coding_harness downloads Claude Code.
+  # The e2e container (test mode, no cloud-vm.env) still skips.
+  if is_test_mode && ! is_cloud_vm; then
     echo "  CLAWBOX_TEST_MODE=1, skipping the memory-search model cache"
     return 0
+  fi
+  # A cloud VM never ran step_llamacpp_install (test mode), which brings `hf`.
+  if is_cloud_vm && ! as_clawbox_login "command -v hf" &>/dev/null; then
+    echo "  Installing Hugging Face CLI via pipx"
+    { ensure_pipx && as_clawbox_login "pipx install --force 'huggingface_hub[cli]'"; } \
+      || echo "  Warning: could not install the Hugging Face CLI" >&2
   fi
   # `hf` is installed by step_llamacpp_install. Without it there is nothing
   # this step can do — say so instead of failing on a missing binary; the
