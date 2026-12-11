@@ -5951,6 +5951,70 @@ PY
   then
     echo "  WARN: could not patch the deepseek plugin JSON with xhigh reasoning effort; the gateway starts without it" >&2
   fi
+  # TASK-3433: the plugin's usage hook reads api.deepseek.com/user/balance with
+  # whatever key provider `deepseek` holds and ignores its baseUrl, so on a
+  # ClawBox AI box OpenClaw's Usage panel and `openclaw status --usage` showed
+  # "DeepSeek — HTTP 401" and sent the claw_ device key to DeepSeek on every
+  # read (measured on 2026.12.6; the hook is the same through
+  # 2026.12.12-beta.1). A plugin of ours cannot own the usage hooks for
+  # `deepseek` (the core refuses a second registration: "provider already
+  # registered: deepseek") and no setting turns one provider's usage off, so
+  # the hook is guarded where it lives: a provider pointed anywhere but
+  # api.deepseek.com, or a claw_ key, answers `{ handled: true }`, which is no
+  # row and no request (no key at all too: the core's generic fallback would
+  # only look again where the plugin looked). A DeepSeek key on
+  # api.deepseek.com keeps its balance row. The guard reads the live config on
+  # every call, so a provider switch the gateway hot-applies is followed
+  # without a restart. Like the patch above: idempotent, a hook in any other
+  # form is left as shipped, and a failure warns instead of stopping the
+  # gateway.
+  if ! python3 - "$(dirname "$DEEPSEEK_PLUGIN_JSON")/dist/index.js" <<'PY'
+import os, re, stat, sys, tempfile
+
+path = sys.argv[1]
+try:
+    with open(path, encoding="utf-8") as f:
+        src = f.read()
+except OSError:
+    sys.exit(0)  # not an OpenClaw 2 payload (a core-bundled plugin): nothing to guard
+
+marker = "clawbox-usage-guard"
+shipped = "resolveUsageAuth: (ctx) => resolveProviderUsageApiKeyAuth(ctx, [ctx.env.DEEPSEEK_API_KEY]),"
+guarded = (
+    "resolveUsageAuth: async (ctx) => { /* " + marker + " (ClawBox) */ "
+    "const base = ctx.config?.models?.providers?.deepseek?.baseUrl; "
+    r"if (typeof base === 'string' && base.trim() && !/^https:\/\/api\.deepseek\.com(?::443)?(?:[\/?#]|$)/i.test(base.trim())) return { handled: true }; "
+    "const auth = await resolveProviderUsageApiKeyAuth(ctx, [ctx.env.DEEPSEEK_API_KEY]); "
+    "return !auth || auth.token?.startsWith('claw_') ? { handled: true } : auth; },"
+)
+# The hook is one line: as shipped, or guarded by this block (an earlier
+# guard is replaced by the current one, as the manifest patch above rewrites a
+# value that differs from its target).
+hooks = re.findall(r"resolveUsageAuth: [^\n]*", src)
+if len(hooks) != 1 or (hooks[0] != shipped and marker not in hooks[0]):
+    print("  NOTE: the DeepSeek plugin's usage hook is not in the form this guard knows; left as shipped", file=sys.stderr)
+    sys.exit(0)
+if hooks[0] == guarded:
+    print("  DeepSeek usage hook already guarded, skipping write")
+    sys.exit(0)
+
+tmp_fd, tmp_path = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".index.", suffix=".tmp")
+try:
+    with os.fdopen(tmp_fd, "w", encoding="utf-8") as f:
+        f.write(src.replace(hooks[0], guarded))
+    os.chmod(tmp_path, stat.S_IMODE(os.stat(path).st_mode))
+    os.replace(tmp_path, path)
+except Exception:
+    try:
+        os.unlink(tmp_path)
+    except Exception:
+        pass
+    raise
+print("  Guarded the DeepSeek usage hook: no DeepSeek balance read for a ClawBox AI provider")
+PY
+  then
+    echo "  WARN: could not guard the DeepSeek plugin's usage hook; the gateway starts without it" >&2
+  fi
 done <<DEEPSEEK_PLUGIN_JSONS_EOF
 $DEEPSEEK_PLUGIN_JSONS
 DEEPSEEK_PLUGIN_JSONS_EOF
