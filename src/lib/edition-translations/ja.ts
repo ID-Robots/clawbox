@@ -1784,6 +1784,7 @@ export const ja: Record<string, string> = {
   "localModels.chatBannerTitle": "この ClawBox 上で動作しています。",
   "localModels.chatBannerBody": "ローカルモデルの読み込み中は、最初の返信に最大 1 分ほどかかることがあります。その後は速くなります。",
   "localModels.chatBannerDismiss": "このお知らせを閉じる",
+  "localModels.chatLeanNote": "このデバイス上のモデルは限られたツールだけを使い、スキルは使いません。すべて使うには、チャットをクラウドモデルに切り替えてください。",
   "localModels.chatLoading": "ローカルモデルを読み込み中…",
   "localModels.chatCompacting": "ローカルモデル向けに会話を短縮中…",
   // A long conversation switched to Local AI (TASK-2127): the card and its notes.

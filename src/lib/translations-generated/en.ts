@@ -2663,6 +2663,7 @@ const table: Record<string, string> = {
   "localModels.chatBannerDismiss": "Dismiss this note",
   "localModels.chatBannerTitle": "Running on this box.",
   "localModels.chatCompacting": "Shortening the conversation for the local model…",
+  "localModels.chatLeanNote": "This on-device model works with a short set of tools and no skills. Switch the chat to a cloud model for the full set.",
   "localModels.chatLoading": "Loading the local model…",
   "localModels.detail.embeddingsCloud": "Searching your memory in the cloud.",
   "localModels.detail.embeddingsCloudLocalFailed": "Searching your memory in the cloud. The model on this box stopped after an error: {reason}",

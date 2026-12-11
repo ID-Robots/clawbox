@@ -2663,6 +2663,7 @@ const table: Record<string, string> = {
   "localModels.chatBannerDismiss": "Nascondi questa nota",
   "localModels.chatBannerTitle": "Funziona su questo ClawBox.",
   "localModels.chatCompacting": "Accorcio la conversazione per il modello locale…",
+  "localModels.chatLeanNote": "Questo modello sul dispositivo usa pochi strumenti e nessuna competenza. Passa la chat a un modello cloud per averli tutti.",
   "localModels.chatLoading": "Caricamento del modello locale…",
   "localModels.detail.embeddingsCloud": "Cerca nella tua memoria nel cloud.",
   "localModels.detail.embeddingsCloudLocalFailed": "Cerca nella tua memoria nel cloud. Il modello su questo box si è arrestato dopo un errore: {reason}",

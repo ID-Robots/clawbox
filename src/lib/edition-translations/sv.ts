@@ -1780,6 +1780,7 @@ export const sv: Record<string, string> = {
   "localModels.chatBannerTitle": "Körs på den här ClawBoxen.",
   "localModels.chatBannerBody": "Det första svaret kan ta upp till en minut medan den lokala modellen laddas. Sedan går det snabbare.",
   "localModels.chatBannerDismiss": "Dölj den här notisen",
+  "localModels.chatLeanNote": "Den här modellen på enheten har bara ett fåtal verktyg och inga skills. Byt chatten till en molnmodell för alla verktyg.",
   "localModels.chatLoading": "Laddar den lokala modellen…",
   "localModels.chatCompacting": "Kortar samtalet för den lokala modellen…",
   // A long conversation switched to Local AI (TASK-2127): the card and its notes.

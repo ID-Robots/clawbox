@@ -2663,6 +2663,7 @@ const table: Record<string, string> = {
   "localModels.chatBannerDismiss": "Скрий тази бележка",
   "localModels.chatBannerTitle": "Работи на тази ClawBox.",
   "localModels.chatCompacting": "Съкращаване на разговора за локалния модел…",
+  "localModels.chatLeanNote": "Този модел на устройството работи с малък набор инструменти и без умения. За пълния набор превключете чата на облачен модел.",
   "localModels.chatLoading": "Зареждане на локалния модел…",
   "localModels.detail.embeddingsCloud": "Търси в паметта ви в облака.",
   "localModels.detail.embeddingsCloudLocalFailed": "Търси в паметта ви в облака. Моделът на тази кутия спря след грешка: {reason}",

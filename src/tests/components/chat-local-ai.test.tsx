@@ -7,6 +7,7 @@ import {
   LOCAL_AI_BANNER_DISMISSED_KEY,
 } from "@/components/LocalAiChatBanner";
 import { resetHarnessCache } from "@/lib/client-harness";
+import { installHermesBox, mountHermesChat } from "@/tests/helpers/hermes-chat-box";
 
 // The same ceiling the sibling chat suites take.
 vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
@@ -32,6 +33,9 @@ type Frame = Record<string, unknown>;
 
 const sentFrames: Frame[] = [];
 let activeSource: "local" | "primary" = "local";
+/** The model in the Local AI slot, and whether the slot is an external engine. */
+let localModel = "llamacpp/gemma4-e2b-it-q4_0";
+let localExternal = false;
 /** Held until resolved: the turn's first token (a delta), then its final. */
 let firstToken: Promise<void> = Promise.resolve();
 let finalReply: Promise<void> = Promise.resolve();
@@ -131,7 +135,7 @@ class FakeGatewayWs {
 }
 
 function modelState() {
-  const local = { id: "llamacpp/gemma4-e2b-it-q4_0", label: "Gemma 4 Local", model: "llamacpp/gemma4-e2b-it-q4_0", provider: "llamacpp", available: true, settingsSection: "localAi", isLocal: true };
+  const local = { id: localModel, label: "Gemma 4 Local", model: localModel, provider: localModel.split("/")[0], available: true, settingsSection: "localAi", isLocal: true };
   const cloud = { id: "anthropic/claude-sonnet-4-6", label: "Anthropic Claude", model: "anthropic/claude-sonnet-4-6", provider: "anthropic", available: true, settingsSection: "ai", isLocal: false };
   const active = activeSource === "local" ? local : cloud;
   return {
@@ -141,7 +145,7 @@ function modelState() {
     activeLabel: active.label,
     options: [cloud, local],
     primary: { available: true, label: cloud.label, model: cloud.model },
-    local: { available: true, label: local.label, model: local.model, contextWindow: 32768 },
+    local: { available: true, label: local.label, model: local.model, contextWindow: 32768, ...(localExternal ? { external: true } : {}) },
   };
 }
 
@@ -198,6 +202,8 @@ describe("the chat on Local AI", () => {
     sentFrames.length = 0;
     modelReads = 0;
     activeSource = "local";
+    localModel = "llamacpp/gemma4-e2b-it-q4_0";
+    localExternal = false;
     firstToken = new Promise((resolve) => { releaseFirstToken = resolve; });
     finalReply = new Promise((resolve) => { releaseFinal = resolve; });
     mainTokens = 0;
@@ -264,6 +270,51 @@ describe("the chat on Local AI", () => {
     expect(screen.queryByTestId("chat-local-ai-banner")).toBeNull();
   });
 
+  // The on-device llama.cpp model gets a short tool list and no skills (the
+  // local-lean plugins); the chat keeps a line saying so, never closable.
+  const LEAN_NOTE = "This on-device model works with a short set of tools and no skills. Switch the chat to a cloud model for the full set.";
+
+  it("keeps a line about the short tool set while the on-device model answers", async () => {
+    await mount();
+    const line = await screen.findByTestId("chat-local-ai-lean-note");
+    expect(line).toHaveTextContent(LEAN_NOTE);
+    // Its name is the sentence alone, not the icon's ligature.
+    expect(screen.getByRole("button", { name: LEAN_NOTE })).toBe(line);
+    // Two lines at most until tapped, then the whole sentence; it never goes away.
+    expect(line).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(line);
+    expect(line).toHaveAttribute("aria-expanded", "true");
+    fireEvent.click(line);
+    expect(screen.getByTestId("chat-local-ai-lean-note")).toBeInTheDocument();
+  });
+
+  it("the line stays after the first-reply note was closed", async () => {
+    await mount();
+    fireEvent.click(await screen.findByRole("button", { name: "Dismiss this note" }));
+    expect(screen.queryByTestId("chat-local-ai-banner")).toBeNull();
+    expect(screen.getByTestId("chat-local-ai-lean-note")).toHaveTextContent(LEAN_NOTE);
+  });
+
+  it("no such line on a cloud model, an Ollama model or an external engine", async () => {
+    activeSource = "primary";
+    const cloud = await mount();
+    expect(screen.queryByTestId("chat-local-ai-lean-note")).toBeNull();
+    cloud.unmount();
+
+    // Ollama runs the full prompt and tools: the lean plugins key on llama.cpp.
+    activeSource = "local";
+    localModel = "ollama/llama3.2";
+    const ollama = await mount();
+    expect(screen.getByTestId("chat-local-ai-banner")).toBeInTheDocument();
+    expect(screen.queryByTestId("chat-local-ai-lean-note")).toBeNull();
+    ollama.unmount();
+
+    localModel = "clawext/qwen3-32b";
+    localExternal = true;
+    await mount();
+    expect(screen.queryByTestId("chat-local-ai-lean-note")).toBeNull();
+  });
+
   it("says the local model is loading until the turn's first token, then goes back to its usual words", async () => {
     await mount();
     await send("hello");
@@ -314,6 +365,98 @@ describe("the chat on Local AI", () => {
   });
 });
 
+describe("the short tool set line on Hermes", () => {
+  beforeEach(() => {
+    resetHarnessCache();
+    window.localStorage.clear();
+    _resetLocalAiBannerForTest();
+    Element.prototype.scrollIntoView = vi.fn();
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.clearAllMocks();
+    resetHarnessCache();
+  });
+
+  it("shows while the header is on the box's own clawlocal", async () => {
+    await mountHermesChat(installHermesBox());
+    expect(await screen.findByTestId("chat-local-ai-lean-note")).toHaveTextContent(
+      "This on-device model works with a short set of tools and no skills.",
+    );
+  });
+
+  /** The header on ClawBox AI, with the box's own model still offered. */
+  function headerOnCloud(box: ReturnType<typeof installHermesBox>) {
+    const inner = globalThis.fetch;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: unknown, init?: RequestInit) => {
+        if (String(input).includes("/setup-api/hermes/models")) {
+          box.fetchedUrls.push(String(input));
+          return {
+            ok: true,
+            json: async () => ({
+              providers: [
+                { id: "clawai", name: "ClawBox AI", authenticated: true },
+                { id: "clawlocal", name: "On this box", authenticated: true },
+              ],
+              models: [{ id: "deepseek-v4-flash", name: "DeepSeek V4 Flash" }],
+              provider: "clawai",
+              current: "deepseek-v4-flash",
+              defaultModel: "deepseek-v4-flash",
+              reasoning: "off",
+            }),
+          };
+        }
+        return inner(input as RequestInfo, init);
+      }),
+    );
+  }
+
+  /** One turn whose session the box opens on `provider`, whatever the header says. */
+  async function openConversationOn(box: ReturnType<typeof installHermesBox>, provider: string, model: string) {
+    box.chatResponse = () => ({
+      ok: true,
+      json: async () => ({ text: "hello back", sessionId: box.sessionIdFor("desktop"), provider, model }),
+    });
+    const textarea = screen.getByRole("textbox");
+    await waitFor(() => expect(textarea).not.toBeDisabled());
+    fireEvent.change(textarea, { target: { value: "hi" } });
+    fireEvent.keyDown(textarea, { key: "Enter", shiftKey: false });
+    await waitFor(() => expect(box.chatPosts.length).toBe(1));
+    await screen.findByText("hello back");
+  }
+
+  it("no line while the header is on a cloud provider", async () => {
+    const box = installHermesBox();
+    headerOnCloud(box);
+    await mountHermesChat(box);
+    await act(async () => {});
+    expect(screen.queryByTestId("chat-local-ai-lean-note")).toBeNull();
+  });
+
+  // A threaded conversation keeps the model it began on, so the line follows
+  // that model and not the header.
+  it("shows for a conversation held to clawlocal while the header is on a cloud provider", async () => {
+    const box = installHermesBox();
+    headerOnCloud(box);
+    await mountHermesChat(box);
+    await act(async () => {});
+    expect(screen.queryByTestId("chat-local-ai-lean-note")).toBeNull();
+    await openConversationOn(box, "clawlocal", "gemma");
+    expect(await screen.findByTestId("chat-local-ai-lean-note")).toBeInTheDocument();
+  });
+
+  it("no line for a conversation held to a cloud provider while the header is on clawlocal", async () => {
+    const box = installHermesBox();
+    await mountHermesChat(box);
+    await screen.findByTestId("chat-local-ai-lean-note");
+    await openConversationOn(box, "clawai", "deepseek-v4-flash");
+    await waitFor(() => expect(screen.queryByTestId("chat-local-ai-lean-note")).toBeNull());
+  });
+});
+
 describe("chatOnLocalAi", () => {
   it("reads OpenClaw's active model source", () => {
     expect(chatOnLocalAi("openclaw", "", "local")).toBe(true);
@@ -350,6 +493,8 @@ describe("a long conversation switched to Local AI (TASK-2127)", () => {
     sentFrames.length = 0;
     modelReads = 0;
     activeSource = "local";
+    localModel = "llamacpp/gemma4-e2b-it-q4_0";
+    localExternal = false;
     firstToken = new Promise((resolve) => { releaseFirstToken = resolve; });
     finalReply = new Promise((resolve) => { releaseFinal = resolve; });
     mainTokens = 100460;

@@ -1792,6 +1792,7 @@ export const zh: Record<string, string> = {
   "localModels.chatBannerTitle": "在这台 ClawBox 上运行。",
   "localModels.chatBannerBody": "本地模型加载时，第一条回复可能需要最多一分钟。之后会更快。",
   "localModels.chatBannerDismiss": "关闭此提示",
+  "localModels.chatLeanNote": "这个设备端模型只使用少量工具，不使用技能。如需全部工具，请把聊天切换到云端模型。",
   "localModels.chatLoading": "正在加载本地模型…",
   "localModels.chatCompacting": "正在为本地模型缩短对话…",
   // A long conversation switched to Local AI (TASK-2127): the card and its notes.
