@@ -466,14 +466,15 @@ describe("the pool in the gateway", () => {
     core.offlineFails = false;
     core.notReady = true;
     const windows = offlineWindows;
-    await gw.keepGatewayMirror();
+    expect(await gw.keepGatewayMirror()).toBe("failed");
     expect(core.pastes.length).toBe(2);
     expect(offlineWindows).toBe(windows + 1);
     expect((await pool.readPoolState()).gateway).toMatchObject({ accountId: work.id, pending: true });
 
-    // Answering again: the move is done.
+    // Answering again, at the keeper's next pass after its back-off: the move is done.
     core.notReady = false;
-    await gw.keepGatewayMirror();
+    vi.setSystemTime(Date.now() + 21 * 60_000);
+    expect(await gw.keepGatewayMirror()).not.toBe("failed");
     expect((await pool.readPoolState()).gateway).toMatchObject({ accountId: work.id, pending: false });
   });
 

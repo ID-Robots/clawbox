@@ -2692,9 +2692,10 @@ async function signChatInThroughAccountListLocked(model: string): Promise<Respon
   await clearHandoffTokens();
   console.log(`[configure] the chat's Claude sign-in is in the box's Anthropic accounts (${accountId})`);
   // The account just signed in is the one the chat goes on: first in the
-  // list's order, which makes it the active one the way the card's own
-  // reorder does — the add alone appends it and leaves another account active.
-  // Renewed or new alike. A reorder that fails costs the lead, not the sign-in.
+  // list's order, which makes it the active one (when it can answer — a
+  // renewed row keeps a limit) the way the card's own reorder does: the add
+  // alone appends it and leaves another account active. Renewed or new alike.
+  // A reorder that fails costs the lead, not the sign-in.
   try {
     const ids = (await readAccounts()).map((a) => a.id);
     await reorderAccounts([accountId, ...ids.filter((id) => id !== accountId)]);

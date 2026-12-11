@@ -1207,7 +1207,8 @@ async function syncLocked(opts: { force?: boolean; noWindow?: boolean } = {}): P
   // is done only once the gateway answers: credentials and an order on disk do
   // not say it came back, and with nothing to paste no window starts it
   // (TASK-3422). The keeper's pass starts it again; the minute pass
-  // (`noWindow`) never stops the gateway.
+  // (`noWindow`) never stops the gateway. Unanswered, the pass fails, so the
+  // keeper's back-off spaces the restarts out.
   let unanswered = false;
   if (pool.gateway?.pending && leadOk && !offlineFailed && d.ready) {
     unanswered = !(await d.ready());
@@ -1250,7 +1251,7 @@ async function syncLocked(opts: { force?: boolean; noWindow?: boolean } = {}): P
     const first = target ? `${target.id} first` : onSignIn ? `none of them in the order, every one limited: the owner's own sign-in (${order[0]}) first` : "none first";
     console.error(`[anthropic-gateway] the gateway holds ${held.size} Anthropic account(s) of the pool, ${first}${owed.length > 0 ? `; still owed: ${owed.join(", ")}` : ""}`);
   }
-  if (offlineFailed) return outcome("failed", "gateway_restart_failed", held.size);
+  if (offlineFailed || unanswered) return outcome("failed", "gateway_restart_failed", held.size);
   if (!leadOk) return outcome("failed", "write_failed", held.size);
   if (active && active.kind !== "oauth") return outcome("skipped", "not_transferable", held.size);
   // `pending` is the keeper's to finish without failing the move it serves.
