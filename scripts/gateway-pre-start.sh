@@ -69,6 +69,45 @@ export OPENCLAW_SERVICE_REPAIR_POLICY="external"
 unset OPENCLAW_HOME
 HOSTNAME_ENV="${HOSTNAME_ENV:-$CLAWBOX_ROOT/data/hostname.env}"
 
+# ── The directories the core insists are private ───────────────────────────
+# OpenClaw 2026.12.x refuses to start when a directory above its private temp
+# root is writable by group or others and has no sticky bit: it tries the state
+# fallback, then dies with "No safe directory is available" and the box shows
+# nothing but the login page. Boxes provisioned with `umask 002` were left with
+# ~/.cache and ~/.openclaw/tmp at 775 from the day they were installed, so the
+# upgrade to 2026.12.6 bricked them: no gateway, the agent-database migration
+# stopped at "1 of 2", and every later update refused with "recorded the
+# migration as incomplete (degraded)". A customer cannot repair that from the
+# UI, and the mode is not a preference — it is the mode the core requires. So
+# it is corrected here, before the gateway starts, and said out loud once.
+CLAWBOX_PRIVATE_DIRS=(
+  "$CLAWBOX_HOME_DIR"
+  "$CLAWBOX_HOME_DIR/.cache"
+  "$OPENCLAW_STATE_DIR"
+  "$OPENCLAW_STATE_DIR/tmp"
+  # The core's preferred temp root. The override exists so the test suite can
+  # point this at its own directory instead of the runner's /tmp.
+  "${CLAWBOX_OPENCLAW_TMP_ROOT:-/tmp/openclaw}"
+)
+for _pdir in "${CLAWBOX_PRIVATE_DIRS[@]}"; do
+  [ -d "$_pdir" ] || continue
+  # A symlinked dir is followed by the core; chmod would change the link's
+  # target under a name the core never checked.
+  if [ -L "$_pdir" ]; then continue; fi
+  _pmode="$(stat -c %a -- "$_pdir" 2>/dev/null || true)"
+  case "$_pmode" in ''|*[!0-7]*) continue ;; esac
+  # Group/other write with no sticky bit is exactly what the core rejects.
+  if [ "$(( 0$_pmode & 0022 ))" -ne 0 ] && [ "$(( 0$_pmode & 01000 ))" -eq 0 ]; then
+    if chmod go-w -- "$_pdir" 2>/dev/null; then
+      echo "  Permissions: $_pdir was $_pmode, now $(stat -c %a -- "$_pdir" 2>/dev/null || echo unknown) — the gateway only starts where the group cannot write"
+    else
+      echo "  WARN: $_pdir is group-writable ($_pmode) and could not be changed; the gateway will refuse to start" >&2
+    fi
+  fi
+done
+unset _pdir _pmode
+# ── End of the private-directory check ─────────────────────────────────────
+
 # Pinned OpenClaw target — external plugins (e.g. @openclaw/codex) must stay
 # locked to the same version as the core, or they drift ahead via @latest and
 # crash at runtime against the pinned core. Read from the repo pin file, same
