@@ -94,10 +94,9 @@ function urlHref(raw: string): string | null {
 
 /**
  * A page that shows third-party text (a skill's documentation) allows https
- * links only. The rule is applied here, where a link is drawn from an address
- * in the text or in a code span, so it holds however the address was written.
- * A markdown link is not drawn through it: that page rewrites those itself
- * before rendering (`hardenMarkdownLinks`).
+ * links only. The rule is applied here, where a link is drawn, so it holds
+ * however the address was written: a markdown link, an address in the text or
+ * one in a code span.
  */
 export const HttpsLinksOnly = React.createContext(false);
 
@@ -136,7 +135,7 @@ function linkifyPlain(text: string, keyPrefix: string): React.ReactNode {
 
 export function renderInline(text: string, keyPrefix: string) {
   const parts = text.split(/(```[\s\S]*?```|`[^`\n]+`|\*\*[^*]+\*\*|\*[^*]+\*|\[[^\]]+\]\([^)]+\))/g);
-  return parts.map((seg, j) => {
+  const drawn = parts.map((seg, j) => {
     if (seg.startsWith('```') && seg.endsWith('```')) {
       const code = seg.slice(3, -3).replace(/^\w*\n/, '');
       return <pre key={`${keyPrefix}-${j}`} className="bg-white/[0.06] rounded-lg px-3 py-2 my-1.5 text-xs overflow-x-auto whitespace-pre-wrap break-words">{code}</pre>;
@@ -148,7 +147,7 @@ export function renderInline(text: string, keyPrefix: string) {
       // code look; a command or a path around it (`curl https://x`) is not.
       const href = WHOLE_URL_RE.test(inner) && trimUrlTail(inner) === inner ? urlHref(inner) : null;
       if (!href) return code;
-      return <LinkGate key={`${keyPrefix}-${j}`} href={href} text={code} link={<a href={href} target="_blank" rel="noopener noreferrer" className="text-[#f97316] underline break-all">{code}</a>} />;
+      return <a key={`${keyPrefix}-${j}`} href={href} target="_blank" rel="noopener noreferrer" className="text-[#f97316] underline break-all">{code}</a>;
     }
     // Emphasis renders its own contents: `**Gravity `-11`**` reached the bubble
     // with its backticks intact — the one code span on the page drawn as
@@ -164,6 +163,13 @@ export function renderInline(text: string, keyPrefix: string) {
     }
     return <span key={`${keyPrefix}-${j}`}>{linkifyPlain(seg, `${keyPrefix}-${j}`)}</span>;
   });
+  // A link drawn above (a markdown link, a code span that is one address)
+  // goes through the https-only gate, like the addresses linkifyPlain links.
+  return drawn.map((node) =>
+    React.isValidElement<{ href: string; children: React.ReactNode }>(node) && node.type === "a"
+      ? <LinkGate key={node.key} href={node.props.href} text={node.props.children} link={node} />
+      : node,
+  );
 }
 
 /**

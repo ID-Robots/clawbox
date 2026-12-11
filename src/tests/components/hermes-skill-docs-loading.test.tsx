@@ -93,6 +93,12 @@ describe("links in a skill's documentation", () => {
     expect(document.querySelector("[data-testid=skill-detail] pre")?.textContent).toContain("[more](http://example.com/more)");
     expect(document.querySelectorAll("[data-testid=skill-detail] a")).toHaveLength(0);
   });
+
+  it("draws no link for a markdown link that the rewrite took for code", () => {
+    renderDetail("done", "**a `b** [x](http://example.com/x) `c` and **a `b** [y](mailto:a@example.com) `c` and **a `b** [z](/setup) `c`");
+    expect(document.querySelectorAll("[data-testid=skill-detail] a")).toHaveLength(0);
+    expect(document.body.textContent).toContain(" x ");
+  });
 });
 
 describe("Documentation section while the phase-2 fetch runs", () => {
