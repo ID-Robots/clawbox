@@ -817,6 +817,18 @@ describe("prepareClawai", () => {
     expect(failed.calls).toHaveLength(2);
   });
 
+  it("after a restart without a marker, keeps asking while the web server's store is unreadable, then reports the claim it holds", async () => {
+    const unknown = { status: 503, body: { ok: false, code: "claim_state_unknown" } };
+    const held = { status: 200, body: { ok: true, prepared: "claimed", claimId: "claim_123456789", journeyId: "journey_abcdefgh" } };
+    const w = world({ apply: [...Array.from({ length: DEFAULTS.prepareAttempts + 2 }, () => unknown), held] });
+    await expect(prepareClawai(w.deps, undefined, { untilClaimState: true })).resolves.toBe(true);
+    expect(w.calls.filter((c) => c.url === `${DEFAULTS.localUrl}${DEFAULTS.applyPath}`)).toHaveLength(DEFAULTS.prepareAttempts + 3);
+    expect(w.marked).toEqual([expect.objectContaining({ claimId: "claim_123456789", reconciled: true })]);
+    await expect(runAgent(w.deps)).resolves.toBe("already-claimed");
+    expect(w.portalCalls(PORTAL.readyPath)).toEqual([]);
+    expect(w.portalCalls(PORTAL.claimPath)).toEqual([]);
+  });
+
   it("gives up without blocking the pool: twice on a failure, at once on a refusal, after its tries when nothing answers", async () => {
     const failing = prepWorld([{ status: 500, body: { ok: false, code: "prepare_failed" } }]);
     await expect(prepareClawai(failing.deps)).resolves.toBe(false);

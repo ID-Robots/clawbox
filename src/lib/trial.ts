@@ -243,7 +243,16 @@ export function sha256Hex(value: string): string {
 }
 
 export async function readTrialRecord(): Promise<TrialRecord | null> {
-  const value = await get(TRIAL_RECORD_KEY);
+  return asTrialRecord(await get(TRIAL_RECORD_KEY));
+}
+
+/** `readTrialRecord`, strictly: `known: false` when the store could not be read, which is not "no claim". */
+export async function readTrialRecordKnown(): Promise<{ record: TrialRecord | null; known: boolean }> {
+  const { value, known } = await getKnown(TRIAL_RECORD_KEY);
+  return { record: asTrialRecord(value), known };
+}
+
+function asTrialRecord(value: unknown): TrialRecord | null {
   if (!value || typeof value !== "object") return null;
   const r = value as Partial<TrialRecord>;
   if (typeof r.claimId !== "string" || typeof r.loginTokenSha256 !== "string" || typeof r.loginTokenExpiresAt !== "string") return null;

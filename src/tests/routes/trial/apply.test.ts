@@ -7,6 +7,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const store = vi.hoisted(() => new Map<string, unknown>());
+const storeState = vi.hoisted(() => ({ unreadable: false }));
 const trial = vi.hoisted(() => ({ isTrialBox: vi.fn(), readTrialClaimFile: vi.fn() }));
 const configure = vi.hoisted(() => ({ POST: vi.fn() }));
 const tasks = vi.hoisted(() => ({ startProviderSignInTask: vi.fn(), runningProviderAuthTask: vi.fn() }));
@@ -15,7 +16,9 @@ const hermes = vi.hoisted(() => ({ applyClawaiToHermes: vi.fn() }));
 const defaults = vi.hoisted(() => ({ runTrialClaimDefaults: vi.fn(), prepareTrialDefaults: vi.fn(), connectTrialClawkeep: vi.fn(), clawkeepUnpairMark: vi.fn() }));
 
 vi.mock("@/lib/config-store", () => ({
-  get: vi.fn(async (key: string) => store.get(key)),
+  // An unreadable store: get() forgives it as empty, getKnown() says so.
+  get: vi.fn(async (key: string) => (storeState.unreadable ? undefined : store.get(key))),
+  getKnown: vi.fn(async (key: string) => (storeState.unreadable ? { value: undefined, known: false } : { value: store.get(key), known: true })),
   set: vi.fn(async (key: string, value: unknown) => {
     store.set(key, value);
   }),
@@ -94,6 +97,7 @@ async function apply(req: Request = request(undefined, { claimId: "claim_1" })) 
 
 beforeEach(() => {
   store.clear();
+  storeState.unreadable = false;
   vi.clearAllMocks();
   trial.isTrialBox.mockResolvedValue(true);
   trial.readTrialClaimFile.mockResolvedValue({ kind: "claim", claim: claim() });
@@ -366,6 +370,22 @@ describe("POST /setup-api/trial/apply {prepare: true}", () => {
     expect(prep.installDeepseekProviderPlugin).not.toHaveBeenCalled();
     expect(prep.saveOpenclawApiKey).not.toHaveBeenCalled();
     expect(defaults.prepareTrialDefaults).not.toHaveBeenCalled();
+  });
+
+  it("answers a retryable claim_state_unknown, and does nothing else, while the store cannot be read", async () => {
+    await apply();
+    storeState.unreadable = true;
+    for (const harnessName of ["openclaw", "hermes"]) {
+      harness.getActiveHarness.mockResolvedValue(harnessName);
+      await expect(prepare()).resolves.toEqual({ status: 503, body: { ok: false, code: "claim_state_unknown" } });
+    }
+    expect(prep.deepseekPluginOnDisk).not.toHaveBeenCalled();
+    expect(prep.installDeepseekProviderPlugin).not.toHaveBeenCalled();
+    expect(prep.saveOpenclawApiKey).not.toHaveBeenCalled();
+    expect(defaults.prepareTrialDefaults).not.toHaveBeenCalled();
+    // Readable again: the held claim is reported.
+    storeState.unreadable = false;
+    await expect(prepare()).resolves.toMatchObject({ status: 200, body: { ok: true, prepared: "claimed", claimId: "claim_1", journeyId: "journey_1" } });
   });
 
   it("answers a failure, and is the loopback's alone and absent without trial.env, like the apply", async () => {

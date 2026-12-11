@@ -8,6 +8,7 @@ import {
   claimTrialPasswordPrompt,
   fetchTrialClawaiState,
   fetchTrialPasswordPending,
+  readTrialPasswordPending,
   TRIAL_CLAWAI_POLL_MS,
   TRIAL_CLAWAI_WAIT_MS,
   TrialClawaiNotReadyError,
@@ -127,6 +128,16 @@ describe("trialDesktopFirstRender", () => {
     fetchMock.mockResolvedValueOnce(new Response("{}", { status: 404 }));
     await expect(fetchTrialPasswordPending()).resolves.toBe(false);
     expect(jar.has("clawbox_trial")).toBe(true);
+  });
+
+  it("keeps the trial cookie for a 200 without a boolean passwordPending, and asks again", async () => {
+    jar.set("clawbox_trial", "1");
+    for (const body of [{}, { trial: true, passwordPending: "false" }, null]) {
+      fetchMock.mockResolvedValueOnce(new Response(JSON.stringify(body), { status: 200 }));
+      await expect(readTrialPasswordPending()).resolves.toBeNull();
+      expect(jar.has("clawbox_trial")).toBe(true);
+    }
+    await expect(readTrialPasswordPending()).resolves.toBe(true);
   });
 });
 

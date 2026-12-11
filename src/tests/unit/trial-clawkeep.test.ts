@@ -290,6 +290,13 @@ describe("writeConfigServer", () => {
     await fs.writeFile(CONFIG, `server = '''\nhttps://old\n.example\n'''\n`);
     await expect(clawkeep.writeConfigServer("https://portal.example")).resolves.toBe(true);
     expect(await fs.readFile(CONFIG, "utf8")).toBe(`server = "https://portal.example"\n`);
+    // An escaped \""" is a quote inside a basic string, not its close; a literal ''' string has no escapes.
+    await fs.writeFile(CONFIG, `server = """\nhttps://old.example/\\"""still in string\nlast"""\nschedule = "daily"\n`);
+    await expect(clawkeep.writeConfigServer("https://portal.example")).resolves.toBe(true);
+    expect(await fs.readFile(CONFIG, "utf8")).toBe(`server = "https://portal.example"\nschedule = "daily"\n`);
+    await fs.writeFile(CONFIG, `server = '''\nhttps://old.example\\'''\nschedule = "daily"\n`);
+    await expect(clawkeep.writeConfigServer("https://portal.example")).resolves.toBe(true);
+    expect(await fs.readFile(CONFIG, "utf8")).toBe(`server = "https://portal.example"\nschedule = "daily"\n`);
     // One never closed: no other line goes with it.
     await fs.writeFile(CONFIG, `server = """\nhttps://old.example\n[openclaw]\n`);
     await expect(clawkeep.writeConfigServer("https://portal.example")).resolves.toBe(true);

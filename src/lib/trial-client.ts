@@ -38,6 +38,8 @@ export async function readTrialPasswordPending(): Promise<boolean | null> {
     if (!res.ok) return null;
     const body = await res.json() as { passwordPending?: unknown };
     if (body?.passwordPending === true) return true;
+    // Only an exact "no" drops the cookie: a body without the field is no answer.
+    if (body?.passwordPending !== false) return null;
     dropCookie(TRIAL_COOKIE);
     return false;
   } catch {

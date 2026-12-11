@@ -11,7 +11,7 @@ import { OPENCLAW_HOME, gatewayIsAbsent, openclawSkillsAgentArgs, restartGateway
 import { deepseekPluginOnDisk, installDeepseekProviderPlugin } from "@/lib/openclaw-deepseek-plugin";
 import { get, set, setMany } from "@/lib/config-store";
 import { runningProviderAuthTask, startProviderSignInTask, type ProviderSaveOutcome, type ProviderSignInSpec } from "@/lib/provider-auth-tasks";
-import { TRIAL_CLAWAI_PENDING_KEY, applyTrialClaim, isTrialBox, readTrialClaimFile, readTrialRecord, type TrialClaim } from "@/lib/trial";
+import { TRIAL_CLAWAI_PENDING_KEY, applyTrialClaim, isTrialBox, readTrialClaimFile, readTrialRecordKnown, type TrialClaim } from "@/lib/trial";
 import { clawkeepUnpairMark, connectTrialClawkeep, prepareTrialDefaults, runTrialClaimDefaults, type TrialClawkeepResult } from "@/lib/trial-defaults";
 
 export const dynamic = "force-dynamic";
@@ -152,7 +152,10 @@ const PREPARE_RELOAD_PENDING_KEY = "trial_prepare_reload_pending";
 async function prepareTrialClawai(started: number): Promise<Response> {
   // The claim's ids (no secret in them): the agent puts back a claimed marker
   // it could not write, so it reports this claim instead of polling for another.
-  const claimed = await readTrialRecord();
+  // Read strictly: a store that cannot be read is not "no claim", and the agent
+  // asks again on this answer until it is.
+  const { record: claimed, known } = await readTrialRecordKnown();
+  if (!known) return NextResponse.json({ ok: false, code: "claim_state_unknown" }, { status: 503 });
   if (claimed) return NextResponse.json({ ok: true, prepared: "claimed", claimId: claimed.claimId, journeyId: claimed.journeyId, claimedAt: claimed.claimedAt });
   if (gatewayIsAbsent() || (await getActiveHarness()) === "hermes") return NextResponse.json({ ok: true, prepared: "skipped" });
   try {

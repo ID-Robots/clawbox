@@ -1001,9 +1001,19 @@ export async function writeConfigServer(server: string): Promise<boolean> {
     // go with it (one never closed takes nothing more: no other line is lost).
     const value = lines[at].slice(lines[at].indexOf("=") + 1).trim();
     const quote = value.slice(0, 3);
-    if (!m && (quote === `"""` || quote === "'''") && !value.slice(3).includes(quote)) {
+    // A basic `"""` string closes at a `"""` no backslash escapes (`\"""` is a
+    // quote inside the value); a literal `'''` string has no escapes.
+    const closes = (text: string): boolean => {
+      if (quote === "'''") return text.includes(quote);
+      for (let i = 0; i < text.length; i += 1) {
+        if (text[i] === "\\") i += 1;
+        else if (text.startsWith(quote, i)) return true;
+      }
+      return false;
+    };
+    if (!m && (quote === `"""` || quote === "'''") && !closes(value.slice(3))) {
       let end = at + 2;
-      while (end < lines.length && !lines[end].includes(quote)) end += 2;
+      while (end < lines.length && !closes(lines[end])) end += 2;
       if (end < lines.length) lines.splice(at + 1, end - at);
     }
     lines[at] = m ? `${m[1]}${origin}${m[4]}` : line;
