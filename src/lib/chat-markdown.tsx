@@ -20,12 +20,13 @@ function isSafeHref(url: string): boolean {
  * ("create one at myaccount.google.com/apppasswords") when its host ends in
  * one of WEB_ENDINGS. Chat is full of `index.js`, `page.tsx` and
  * `config.json`, so the endings are a short list of web endings that are not
- * file extensions or words (no js, md, py, sh, me, it): a filename stays text.
+ * file extensions or words (no js, md, py, sh, me, it), and no `info`, which
+ * would link `console.info` and `logger.info`: a filename stays text.
  * A host glued to `@`, `/`, `.`, `~` or a letter (any script, so `münchen.de`
  * is not cut to `nchen.de`) is not one: a mail address, a path, `done.Next`;
  * endings match lowercase only.
  */
-const WEB_ENDINGS = "com|org|net|io|dev|ai|app|co|eu|bg|de|uk|info|tech|cloud|local";
+const WEB_ENDINGS = "com|org|net|io|dev|ai|app|co|eu|bg|de|uk|tech|cloud|local";
 const WORDISH = "\\w\\u0080-\\uffff";
 const BARE_HOST_SRC =
   `(?<![${WORDISH}@./~:-])(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?\\.)+(?:${WEB_ENDINGS})(?![${WORDISH}@-]|\\.[${WORDISH}-])` +

@@ -131,7 +131,7 @@ describe("addresses written without a scheme", () => {
     "notes.txt", "next.config.js", "package-lock.json", "v4.4.2", "1.2.3", "e.g. this",
     "i.e. that", "Node.js", "me@example.com", "me@sub.example.com", "alex.dev@example.com", "münchen.de", "zürich.com",
     "src/clawbox.com/x", "~/.clawbox.dev/x", "path:clawbox.com", "done.Next step", "works.It", "src/app/page.tsx",
-    "~/.config/app.json", "192.0.2.5", "foo.bar", "javascript:alert(1)",
+    "~/.config/app.json", "192.0.2.5", "foo.bar", "console.info", "logger.info(\"x\")", "`console.info`", "javascript:alert(1)",
     "javascript://example.com/%0aalert(1)", "`open clawbox.com/setup now`", "`src/app/page.tsx`",
     "`index.js`",
   ])("does not link %j", (input) => {
