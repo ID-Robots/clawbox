@@ -2655,13 +2655,18 @@ function signChatInThroughAccountList(model: string): Promise<Response> {
 }
 
 async function signChatInThroughAccountListLocked(model: string): Promise<Response> {
-  const [{ readHandoffTokens, clearHandoffTokens }, { addOAuthAccount, AnthropicAccountError, noteChatJoinedSwap }, { putChatOnPool }, { POST: setDefaultProvider }, { POST: setChatModel }] = await Promise.all([
+  const [{ readHandoffTokens, clearHandoffTokens }, { addOAuthAccount, AnthropicAccountError, noteChatJoinedSwap, readAccounts, reorderAccounts }, { putChatOnPool }, { POST: setDefaultProvider }, { POST: setChatModel }] = await Promise.all([
     import("@/lib/oauth-handoff"),
     import("@/lib/anthropic-accounts"),
     import("@/lib/anthropic-gateway"),
     import("@/app/setup-api/providers/default/route"),
     import("@/app/setup-api/chat/model/route"),
   ]);
+  // A model named but malformed is refused, as the old save refused it —
+  // before anything is stored, the handoff kept for the retry.
+  if (model && !isValidModelId("anthropic", model)) {
+    return NextResponse.json({ error: `Invalid anthropic model ID: ${model}` }, { status: 400 });
+  }
   const handoff = await readHandoffTokens();
   if (!handoff.ok) return NextResponse.json({ error: handoff.error }, { status: 400 });
   // Positively Anthropic's: a handoff that names no provider is the device
@@ -2686,6 +2691,16 @@ async function signChatInThroughAccountListLocked(model: string): Promise<Respon
   }
   await clearHandoffTokens();
   console.log(`[configure] the chat's Claude sign-in is in the box's Anthropic accounts (${accountId})`);
+  // The account just signed in is the one the chat goes on: first in the
+  // list's order, which makes it the active one the way the card's own
+  // reorder does — the add alone appends it and leaves another account active.
+  // Renewed or new alike. A reorder that fails costs the lead, not the sign-in.
+  try {
+    const ids = (await readAccounts()).map((a) => a.id);
+    await reorderAccounts([accountId, ...ids.filter((id) => id !== accountId)]);
+  } catch (err) {
+    console.warn("[configure] could not put the signed-in Claude account first:", err instanceof Error ? logSafe(err.message) : err);
+  }
   try {
     const { connectAnthropicForCoding } = await import("@/lib/coding-agent");
     await connectAnthropicForCoding();
@@ -2700,7 +2715,7 @@ async function signChatInThroughAccountListLocked(model: string): Promise<Respon
   }
   // The model the owner named, unless it is the provider's newest — the
   // default, which is not recorded as a pick (the same rule as the old save).
-  const named = model && isValidModelId("anthropic", model) ? model : "";
+  const named = model;
   const automatic = !named || (followsNewestModel("anthropic") && (await readNewestModelId("anthropic").catch(() => null)) === named);
   let warning: string | undefined;
   const result = await putChatOnPool(async () => {

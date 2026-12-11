@@ -318,17 +318,27 @@ vi.mock("@/lib/local-ai-token", () => ({
 const accountList = vi.hoisted(() => ({
   addOAuthAccount: vi.fn(),
   noteChatJoinedSwap: vi.fn(),
+  reorderAccounts: vi.fn(),
+  /** The list's order as the sign-in case reads it; null: the real list. */
+  order: { value: null as string[] | null },
   putChatOnPool: vi.fn(),
   setDefaultProvider: vi.fn(),
   setChatModel: vi.fn(),
   connectAnthropicForCoding: vi.fn(),
   harness: { value: null as null | "openclaw" | "hermes" },
 }));
-vi.mock("@/lib/anthropic-accounts", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/lib/anthropic-accounts")>()),
-  addOAuthAccount: accountList.addOAuthAccount,
-  noteChatJoinedSwap: accountList.noteChatJoinedSwap,
-}));
+vi.mock("@/lib/anthropic-accounts", async (importOriginal) => {
+  const real = await importOriginal<typeof import("@/lib/anthropic-accounts")>();
+  return {
+    ...real,
+    addOAuthAccount: accountList.addOAuthAccount,
+    noteChatJoinedSwap: accountList.noteChatJoinedSwap,
+    readAccounts: () => (accountList.order.value
+      ? Promise.resolve(accountList.order.value.map((id) => ({ id }) as Awaited<ReturnType<typeof real.readAccounts>>[number]))
+      : real.readAccounts()),
+    reorderAccounts: (ids: unknown) => (accountList.order.value ? accountList.reorderAccounts(ids) : real.reorderAccounts(ids)),
+  };
+});
 vi.mock("@/lib/anthropic-gateway", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/anthropic-gateway")>()),
   putChatOnPool: accountList.putChatOnPool,
@@ -3649,6 +3659,12 @@ describe("POST /setup-api/ai-models/configure", () => {
       );
       accountList.addOAuthAccount.mockReset().mockResolvedValue({ id: "cccccccc" });
       accountList.noteChatJoinedSwap.mockReset().mockResolvedValue(undefined);
+      // Another account is already on the list, first and active.
+      accountList.order.value = ["aaaaaaaa", "bbbbbbbb"];
+      accountList.reorderAccounts.mockReset().mockImplementation(async (ids: string[]) => {
+        accountList.order.value = [...ids];
+        return ids.map((id) => ({ id }));
+      });
       accountList.connectAnthropicForCoding.mockReset().mockResolvedValue(undefined);
       accountList.setDefaultProvider.mockReset().mockImplementation(async () =>
         new Response(JSON.stringify({ ok: true, provider: "anthropic", model: "anthropic/claude-opus-5-5" }), { status: 200 }));
@@ -3664,6 +3680,7 @@ describe("POST /setup-api/ai-models/configure", () => {
 
     afterEach(() => {
       accountList.harness.value = null;
+      accountList.order.value = null;
     });
 
     it("puts the account in the list — its one holder — and the chat on the list, with no chat credential of its own", async () => {
@@ -3748,6 +3765,55 @@ describe("POST /setup-api/ai-models/configure", () => {
       expect(accountList.addOAuthAccount).not.toHaveBeenCalled();
       expect(accountList.putChatOnPool).not.toHaveBeenCalled();
       expect(mockFs.unlink).toHaveBeenCalledWith(expect.stringContaining("oauth-device-tokens.json"));
+    });
+
+    it("makes the account just signed in the list's active one: first in the order, before the chat moves onto the list", async () => {
+      accountList.order.value = ["aaaaaaaa", "bbbbbbbb", "cccccccc"];
+      accountList.putChatOnPool.mockImplementation(async (setModel: () => Promise<{ ok: true }>) => {
+        // The order the gateway is built from leads with the new account.
+        expect(accountList.order.value?.[0]).toBe("cccccccc");
+        await setModel();
+        return { ok: true, outcome: { status: "ok", code: "switched", count: 1 } };
+      });
+
+      const res = await configurePost(signIn());
+
+      expect(res.status).toBe(200);
+      expect(accountList.reorderAccounts).toHaveBeenCalledWith(["cccccccc", "aaaaaaaa", "bbbbbbbb"]);
+      expect(accountList.putChatOnPool).toHaveBeenCalledTimes(1);
+    });
+
+    it("puts a renewed account — the same row, signed in again — first too", async () => {
+      accountList.order.value = ["aaaaaaaa", "cccccccc", "bbbbbbbb"];
+
+      const res = await configurePost(signIn());
+
+      expect(res.status).toBe(200);
+      expect(accountList.order.value).toEqual(["cccccccc", "aaaaaaaa", "bbbbbbbb"]);
+    });
+
+    it("keeps the sign-in when the list cannot be reordered: the account is stored and the chat still moves", async () => {
+      const { AnthropicAccountError } = await import("@/lib/anthropic-accounts");
+      accountList.order.value = ["aaaaaaaa", "cccccccc"];
+      accountList.reorderAccounts.mockRejectedValue(new AnthropicAccountError("store_unavailable", "The store would not write."));
+      const warn = vi.spyOn(console, "warn");
+
+      const res = await configurePost(signIn());
+
+      expect(res.status).toBe(200);
+      expect(accountList.putChatOnPool).toHaveBeenCalledTimes(1);
+      expect(lines(warn)).toContain("could not put the signed-in Claude account first");
+    });
+
+    it("refuses a malformed model before anything is stored, the handoff kept for the retry", async () => {
+      const res = await configurePost(jsonRequest({ provider: "anthropic", authMode: "subscription", oauthHandoff: true, model: "not a model!" }));
+
+      expect(res.status).toBe(400);
+      expect((await res.json()).error).toBe("Invalid anthropic model ID: not a model!");
+      expect(accountList.addOAuthAccount).not.toHaveBeenCalled();
+      expect(accountList.putChatOnPool).not.toHaveBeenCalled();
+      expect(accountList.setDefaultProvider).not.toHaveBeenCalled();
+      expect(mockFs.unlink).not.toHaveBeenCalled();
     });
 
     it("leaves a box whose chat runs on Hermes to the save it always had", async () => {
