@@ -4465,6 +4465,12 @@ step_ensure_user() {
   if is_cloud_vm && getent group systemd-journal &>/dev/null; then
     usermod -aG systemd-journal "$CLAWBOX_USER" || echo "  Warning: could not add '$CLAWBOX_USER' to systemd-journal" >&2
   fi
+  # A Jetson's account has a systemd user manager from its desktop login; a
+  # cloud VM's has none, so a coding run could not get a scope of its own and
+  # died with the web server. Lingering gives it one, with no login, for good.
+  if is_cloud_vm; then
+    loginctl enable-linger "$CLAWBOX_USER" || echo "  Warning: could not enable lingering for '$CLAWBOX_USER'; coding runs will not survive a web server restart" >&2
+  fi
 }
 
 # Recover from interrupted dpkg state before any apt call.
