@@ -92,6 +92,20 @@ function urlHref(raw: string): string | null {
   }
 }
 
+/**
+ * A page that shows third-party text (a skill's documentation) allows https
+ * links only. The rule is applied here, where a link is drawn, so it holds
+ * however the address was written: a markdown link, an address in the text or
+ * one in a code span.
+ */
+export const HttpsLinksOnly = React.createContext(false);
+
+function Anchor({ href, className, children }: { href: string; className: string; children: React.ReactNode }) {
+  const httpsOnly = React.useContext(HttpsLinksOnly);
+  if (httpsOnly && !/^https:\/\//i.test(href)) return <>{children}</>;
+  return <a href={href} target="_blank" rel="noopener noreferrer" className={className}>{children}</a>;
+}
+
 function linkifyPlain(text: string, keyPrefix: string): React.ReactNode {
   if (!text) return text;
   BARE_URL_RE.lastIndex = 0;
@@ -107,15 +121,9 @@ function linkifyPlain(text: string, keyPrefix: string): React.ReactNode {
     if (!href) continue;
     if (m.index > last) out.push(text.slice(last, m.index));
     out.push(
-      <a
-        key={`${keyPrefix}-url-${m.index}`}
-        href={href}
-        target="_blank"
-        rel="noopener noreferrer"
-        className="text-[#f97316] underline break-all"
-      >
+      <Anchor key={`${keyPrefix}-url-${m.index}`} href={href} className="text-[#f97316] underline break-all">
         {raw}
-      </a>,
+      </Anchor>,
     );
     last = m.index + raw.length;
   }
@@ -137,7 +145,7 @@ export function renderInline(text: string, keyPrefix: string) {
       // code look; a command or a path around it (`curl https://x`) is not.
       const href = WHOLE_URL_RE.test(inner) && trimUrlTail(inner) === inner ? urlHref(inner) : null;
       if (!href) return code;
-      return <a key={`${keyPrefix}-${j}`} href={href} target="_blank" rel="noopener noreferrer" className="text-[#f97316] underline break-all">{code}</a>;
+      return <Anchor key={`${keyPrefix}-${j}`} href={href} className="text-[#f97316] underline break-all">{code}</Anchor>;
     }
     // Emphasis renders its own contents: `**Gravity `-11`**` reached the bubble
     // with its backticks intact — the one code span on the page drawn as
@@ -149,7 +157,7 @@ export function renderInline(text: string, keyPrefix: string) {
     const linkMatch = seg.match(/^\[([^\]]+)\]\(([^)]+)\)$/);
     if (linkMatch) {
       const href = isSafeHref(linkMatch[2]) ? linkMatch[2] : "#";
-      return <a key={`${keyPrefix}-${j}`} href={href} target="_blank" rel="noopener noreferrer" className="text-[#f97316] underline">{linkMatch[1]}</a>;
+      return <Anchor key={`${keyPrefix}-${j}`} href={href} className="text-[#f97316] underline">{linkMatch[1]}</Anchor>;
     }
     return <span key={`${keyPrefix}-${j}`}>{linkifyPlain(seg, `${keyPrefix}-${j}`)}</span>;
   });

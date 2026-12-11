@@ -78,6 +78,13 @@ describe("links in a skill's documentation", () => {
     expect(hrefs).toEqual(["https://example.com/docs"]);
     expect(document.body.textContent).toContain("the guide (<http://example.com/guide>)");
   });
+
+  it("draws no link that is not https, however the address is written", () => {
+    renderDetail("done", "Open [printer.local](http://printer.local), printer.local/setup, http://example.com/plain, `http://example.com/code`, `clawbox.local` and `prefix [guide](printer.local)`. Then example.com/ok and `https://example.com/code`.");
+    const hrefs = [...document.querySelectorAll("[data-testid=skill-detail] a")].map((a) => a.getAttribute("href"));
+    expect(hrefs).toEqual(["https://example.com/ok", "https://example.com/code"]);
+    expect(document.body.textContent).toContain("printer.local/setup, http://example.com/plain, http://example.com/code, clawbox.local and");
+  });
 });
 
 describe("Documentation section while the phase-2 fetch runs", () => {

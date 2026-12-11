@@ -9,7 +9,7 @@ import {
   formatBytes,
   trustMeta,
 } from '@/lib/hermes-skills';
-import { renderText } from '@/lib/chat-markdown';
+import { HttpsLinksOnly, renderText } from '@/lib/chat-markdown';
 import { platformName, useCopy } from './copy';
 import {
   Alert,
@@ -41,7 +41,9 @@ const COLLAPSE_ABOVE = 1500;
  * literal target. Done here rather than in chat-markdown because the chat
  * renderer legitimately needs mailto:. The target goes in `<…>`: chat-markdown
  * links a code span that holds one address and nothing else, and a rejected
- * target must not come back as a link that way.
+ * target must not come back as a link that way. Whatever still becomes a link
+ * (an address in the text, a link label) is held to https by `HttpsLinksOnly`
+ * around the rendered body.
  */
 function hardenMarkdownLinks(markdown: string): string {
   return markdown.replace(/\[([^\]\n]+)\]\(([^)\n]+)\)/g, (match, text: string, href: string) => {
@@ -138,7 +140,7 @@ function DocumentBody({
           expanded ? '' : 'max-h-64 overflow-hidden relative'
         }`}
       >
-        {rendered}
+        <HttpsLinksOnly.Provider value>{rendered}</HttpsLinksOnly.Provider>
         {!expanded && (
           <div className="absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-[var(--bg-deep)] to-transparent" />
         )}
