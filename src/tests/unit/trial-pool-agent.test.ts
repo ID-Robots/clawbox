@@ -595,9 +595,41 @@ describe("runAgent", () => {
   it("acks a failed apply and leaves the pool", async () => {
     const w = world({ apply: [{ status: 500, body: { ok: false } }] });
     await expect(runAgent(w.deps)).resolves.toBe("failed");
-    expect(w.calls.filter((c) => c.url.endsWith(DEFAULTS.applyPath))).toHaveLength(2);
+    // Two applies, then the claim state asked twice (no answer either time).
+    expect(w.calls.filter((c) => c.url.endsWith(DEFAULTS.applyPath)).map((c) => c.body)).toEqual([
+      { claimId: "claim_123456789" }, { claimId: "claim_123456789" }, { prepare: true }, { prepare: true },
+    ]);
     expect(w.portalCalls(PORTAL.ackPath)[0].body).toMatchObject({ ok: false, error: "http_500" });
     expect(w.marked.at(-1)).toMatchObject({ ok: false, acked: true });
+  });
+
+  it("reads the box's claim state after applies that got no answer, and reports a claim the box holds as applied", async () => {
+    const timeout = Object.assign(new Error("timed out"), { name: "TimeoutError" });
+    const held = { status: 200, body: { ok: true, prepared: "claimed", claimId: "claim_123456789", journeyId: "journey_abcdefgh", claimedAt: new Date(NOW).toISOString() } };
+    const w = world({ apply: [timeout, timeout, held] });
+    await expect(runAgent(w.deps)).resolves.toBe("claimed");
+    expect(w.calls.filter((c) => c.url.endsWith(DEFAULTS.applyPath)).map((c) => c.body)).toEqual([
+      { claimId: "claim_123456789" }, { claimId: "claim_123456789" }, { prepare: true },
+    ]);
+    expect(w.portalCalls(PORTAL.ackPath)[0].body).toMatchObject({ claimId: "claim_123456789", ok: true });
+    expect(w.portalCalls(PORTAL.ackPath)[0].body).not.toHaveProperty("error");
+    // Its ClawBox AI part is the replays': the claim file stays for them.
+    expect(w.marked.at(-1)).toMatchObject({ ok: true, acked: true, clawaiReplayUntil: expect.any(Number) });
+    expect(w.removed()).toBe(0);
+
+    // A success whose body was lost is no answer either.
+    const lost = world({ apply: [{ status: 200 }, held] });
+    await expect(runAgent(lost.deps)).resolves.toBe("claimed");
+    expect(lost.portalCalls(PORTAL.ackPath)[0].body).toMatchObject({ ok: true });
+  });
+
+  it("still acks a failure when the box says it holds no claim after applies that got no answer", async () => {
+    const timeout = Object.assign(new Error("timed out"), { name: "TimeoutError" });
+    const w = world({ apply: [timeout, timeout, { status: 500, body: { ok: false, code: "prepare_failed" } }] });
+    await expect(runAgent(w.deps)).resolves.toBe("failed");
+    expect(w.calls.filter((c) => c.url.endsWith(DEFAULTS.applyPath))).toHaveLength(3);
+    expect(w.portalCalls(PORTAL.ackPath)[0].body).toMatchObject({ ok: false, error: "apply_unreachable" });
+    expect(w.removed()).toBe(1);
   });
 
   it("names the route's refusal in the ack without retrying it", async () => {
@@ -850,6 +882,106 @@ describe("runClaimed", () => {
     expect(silent.removed()).toBe(1);
     expect(silent.deps.now() - NOW).toBeGreaterThanOrEqual(DEFAULTS.clawaiReplayMs);
     expect(applies.length).toBeGreaterThan(2);
+  });
+
+  it("keeps the claim file when a replay's success lost its body, and asks again", async () => {
+    const w = world({
+      apply: [
+        { status: 200, body: { ok: true, already: false, clawai: "started" } },
+        { status: 200 },
+        { status: 200, body: { ok: true, already: true, clawai: "none" } },
+      ],
+    });
+    const { applies } = await claimThenReplay(w);
+    expect(applies).toHaveLength(3);
+    expect(w.removed()).toBe(1);
+    expect(w.marked.at(-1)).not.toHaveProperty("clawaiReplayUntil");
+  });
+
+  /** A claim file /run will not let go of until `release()`. */
+  function stuckClaimFile(w: ReturnType<typeof world>) {
+    let stuck = true;
+    let removed = 0;
+    w.deps.removeClaim = () => {
+      if (stuck) throw Object.assign(new Error("read-only"), { code: "EROFS" });
+      removed += 1;
+    };
+    return { release: () => { stuck = false; }, removed: () => removed };
+  }
+
+  it("removes a claim file whose removal failed again later, without another apply", async () => {
+    // At settlement (nothing owed for ClawBox AI).
+    const w = world();
+    const file = stuckClaimFile(w);
+    await expect(runAgent(w.deps)).resolves.toBe("claimed");
+    expect(w.marked.at(-1)).toMatchObject({ ok: true, acked: true, claimFileLeft: true });
+    expect(w.logs).toContain("could not remove the claim file: EROFS");
+    w.deps.options.readyIntervalMs = 1_000;
+    let pings = 0;
+    await runFor(w, () => {
+      pings = w.portalCalls(PORTAL.readyPath).length;
+      if (pings >= 2) file.release();
+      return file.removed() > 0 && w.marked.at(-1)?.claimFileLeft === undefined;
+    });
+    expect(file.removed()).toBe(1);
+    expect(w.marked.at(-1)).toMatchObject({ ok: true, acked: true });
+    expect(w.marked.at(-1)).not.toHaveProperty("claimFileLeft");
+    expect(w.calls.filter((c) => c.url.endsWith(DEFAULTS.applyPath))).toHaveLength(1);
+
+    // At the end of the replays.
+    const r = world({ apply: [{ status: 200, body: { ok: true, clawai: "started" } }, { status: 200, body: { ok: true, already: true, clawai: "none" } }] });
+    const rFile = stuckClaimFile(r);
+    await expect(runAgent(r.deps)).resolves.toBe("claimed");
+    r.deps.options.readyIntervalMs = 1_000;
+    await runFor(r, () => {
+      if (r.marked.at(-1)?.claimFileLeft === true) rFile.release();
+      return rFile.removed() > 0;
+    });
+    expect(rFile.removed()).toBe(1);
+    expect(r.marked.at(-1)).not.toHaveProperty("claimFileLeft");
+    expect(r.marked.at(-1)).not.toHaveProperty("clawaiReplayUntil");
+    expect(r.calls.filter((c) => c.url.endsWith(DEFAULTS.applyPath))).toHaveLength(2);
+
+    // A failed claim's file too: its claimed phase goes on until it is removed.
+    const f = world({ apply: [{ status: 409, body: { ok: false, code: "already_claimed" } }] });
+    const fFile = stuckClaimFile(f);
+    await expect(runAgent(f.deps)).resolves.toBe("failed");
+    expect(f.marked.at(-1)).toMatchObject({ ok: false, acked: true, claimFileLeft: true });
+    f.deps.options.readyIntervalMs = 1_000;
+    const done = runClaimed(f.deps);
+    for (let i = 0; i < 20 && fFile.removed() === 0; i += 1) {
+      if (i === 3) fFile.release();
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    await expect(done).resolves.toBe("retired");
+    expect(fFile.removed()).toBe(1);
+    expect(f.marked.at(-1)).not.toHaveProperty("claimFileLeft");
+  });
+
+  it("does not report a tunnel URL that moved again while it was probed", async () => {
+    const OTHER = "https://silent-lake-9999.trycloudflare.com";
+    const w = world({ record });
+    w.deps.options.readyIntervalMs = 1_000;
+    let tunnel = TUNNEL;
+    let namedProbed = false;
+    w.deps.readTunnelUrl = () => tunnel;
+    const fetch = w.deps.fetch;
+    w.deps.fetch = async (url: string, init: RequestInit) => {
+      // The first ready ping went out on TUNNEL: the record moves to NAMED,
+      // and moves on to OTHER while NAMED is being probed.
+      if (url === `${PORTAL_URL}${PORTAL.readyPath}` && tunnel === TUNNEL) tunnel = NAMED;
+      if (url === `${NAMED}/login`) {
+        namedProbed = true;
+        tunnel = OTHER;
+      }
+      return fetch(url, init);
+    };
+    await runFor(w, () => namedProbed && w.sleeps.filter((ms) => ms === DEFAULTS.tunnelRetryMs).length >= 3);
+    expect(namedProbed).toBe(true);
+    const urls = w.portalCalls(PORTAL.readyPath).map((c) => (c.body as { tunnelUrl: string }).tunnelUrl);
+    expect(urls[0]).toBe(TUNNEL);
+    expect(urls).not.toContain(NAMED);
+    expect(w.logs).not.toContain(`tunnel moved: ${NAMED}`);
   });
 });
 

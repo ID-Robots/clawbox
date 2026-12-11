@@ -490,12 +490,57 @@ async function postApply(deps, claimId, extra = {}) {
   return { status: res.status, ok: res.ok && body?.ok === true, body };
 }
 
+/**
+ * Remove the claim file (it holds the owner's tokens). False when it could not
+ * be: the marker then says so (`claimFileLeft`) and runClaimed removes it
+ * again each ready interval, without asking the box anything.
+ */
 function removeClaimFile(deps) {
   try {
     deps.removeClaim();
-  } catch {
-    /* /run is cleared at boot anyway */
+    return true;
+  } catch (err) {
+    deps.log(`could not remove the claim file: ${err?.code || err?.name || "error"}`);
+    return false;
   }
+}
+
+/** The marker with `claimFileLeft` set when `removed` is false, or cleared. */
+function withClaimFileLeft(record, removed) {
+  const rest = { ...record };
+  delete rest.claimFileLeft;
+  return removed ? rest : { ...rest, claimFileLeft: true };
+}
+
+/**
+ * The box's claim state after an apply that got no answer (it timed out or
+ * failed on the way, a 5xx, a success whose body was lost): the route may have
+ * committed the claim before it could answer. Read as `main` reads it —
+ * `{prepare: true}` answers the claim the box holds before any prepare work,
+ * and `prepare_failed` only after reading that it holds none. True when the
+ * box holds `claimId`, false when it said it holds none (or another), null
+ * when it could not say. Leaves the ack its time before `settleBy`.
+ */
+async function boxHoldsClaim(deps, claimId, settleBy) {
+  const o = deps.options;
+  for (let attempt = 1; attempt <= 2; attempt += 1) {
+    if (settleBy - deps.now() <= 2 * o.requestTimeoutMs) return null;
+    try {
+      const res = await request(deps, `${o.localUrl}${o.applyPath}`, { body: { prepare: true } });
+      let body = null;
+      try {
+        body = await res.json();
+      } catch {
+        /* below */
+      }
+      if (res.ok && body?.ok === true) return body.prepared === "claimed" && body.claimId === claimId;
+      if (body?.code === "prepare_failed") return false;
+    } catch (err) {
+      deps.log(`claim state not read: ${err?.name || "error"}`);
+    }
+    if (attempt < 2) await deps.sleep(2_000);
+  }
+  return null;
 }
 
 /** The ack a marker still owes the portal, or null. */
@@ -580,6 +625,11 @@ async function ping(deps, st, signal) {
   if (current !== st.tunnelUrl) {
     if (!current || !(await tunnelAnswers(deps, current, signal))) {
       if (!st.deferred) deps.log("the tunnel is moving: ready pings wait until it answers");
+      st.deferred = true;
+      return { ok: false, deferred: true };
+    }
+    // Moved again while it was probed: the URL that answered is not the record's any more.
+    if (deps.readTunnelUrl() !== current) {
       st.deferred = true;
       return { ok: false, deferred: true };
     }
@@ -800,6 +850,8 @@ export async function runAgent(deps, signal = new AbortController().signal) {
   // The box has the claim's ClawBox AI sign-in still to start or to end well:
   // any answer but `none`. The claim file stays for runClaimed's replays.
   let clawaiOwed = false;
+  // The last apply got no answer the box could have given only before the claim was committed.
+  let unanswered = false;
   try {
     deps.writeClaim({ ...claim, portalUrl: config.portalUrl, receivedAt: new Date(receivedMs).toISOString() });
     for (let attempt = 1; attempt <= 2 && !ok; attempt += 1) {
@@ -809,12 +861,22 @@ export async function runAgent(deps, signal = new AbortController().signal) {
         ok = res.ok;
         clawaiOwed = ok && !!claim.clawaiToken && body.clawai !== "none";
         error = ok ? null : (typeof body?.code === "string" ? body.code : `http_${res.status}`);
+        unanswered = !ok && (retryable(res.status) || (res.status >= 200 && res.status < 300));
         if (!ok && !retryable(res.status)) break;
       } catch (err) {
         error = "apply_unreachable";
+        unanswered = true;
         deps.log(`apply request failed: ${err?.name || "error"}`);
       }
       if (!ok && attempt < 2) await deps.sleep(2_000);
+    }
+    // Not a failure before the box's claim state says so: the same claim held
+    // is the claim applied (its ClawBox AI part settled by runClaimed's replays).
+    if (!ok && unanswered && (await boxHoldsClaim(deps, claim.claimId, settleBy)) === true) {
+      deps.log("the box holds the claim: applied");
+      ok = true;
+      error = null;
+      clawaiOwed = !!claim.clawaiToken;
     }
   } catch (err) {
     error = "claim_file";
@@ -839,9 +901,9 @@ export async function runAgent(deps, signal = new AbortController().signal) {
   }
   deps.log(outcome === "acked" ? "acked" : outcome === "refused" ? "the portal refused the ack" : "the portal did not take the ack yet: it is sent again");
 
-  if (!clawaiOwed || outcome === "refused") removeClaimFile(deps);
-  if (outcome !== "retry") {
-    record = { ...ackSettled(record, outcome), at: new Date(deps.now()).toISOString() };
+  const fileLeft = (!clawaiOwed || outcome === "refused") && !removeClaimFile(deps);
+  if (outcome !== "retry" || fileLeft) {
+    record = withClaimFileLeft({ ...(outcome !== "retry" ? ackSettled(record, outcome) : record), at: new Date(deps.now()).toISOString() }, !fileLeft);
     saveClaimed(deps, record);
   }
   return ok ? "claimed" : "failed";
@@ -878,8 +940,8 @@ export async function runClaimed(deps, signal = new AbortController().signal) {
       return;
     }
     deps.log(outcome === "acked" ? "acked" : "the portal refused the ack");
-    save({ ...ackSettled(record, outcome), at: new Date(deps.now()).toISOString() });
-    if (outcome === "refused") removeClaimFile(deps);
+    const left = outcome === "refused" ? !removeClaimFile(deps) : record.claimFileLeft === true;
+    save(withClaimFileLeft({ ...ackSettled(record, outcome), at: new Date(deps.now()).toISOString() }, !left));
   };
   // The claim's ClawBox AI sign-in the box has not taken to its end (runAgent):
   // the apply is replayed each ready interval, the claim file kept for it,
@@ -898,26 +960,37 @@ export async function runClaimed(deps, signal = new AbortController().signal) {
         deps.log(`apply replay failed: ${err?.name || "error"}`);
         return;
       }
-      if (res.ok ? res.body.clawai !== "none" : retryable(res.status)) return;
+      // A success whose body was lost or unreadable is no answer: asked again.
+      if (res.ok ? res.body.clawai !== "none" : retryable(res.status) || (res.status >= 200 && res.status < 300)) return;
     }
     deps.log(res?.ok ? "ClawBox AI: nothing left to start for the claim" : res ? `apply replay answered HTTP ${res.status}` : "ClawBox AI: the claim's sign-in was not taken to its end in time");
-    removeClaimFile(deps);
+    const removed = removeClaimFile(deps);
     const rest = { ...record };
     delete rest.clawaiReplayUntil;
-    save({ ...rest, at: new Date(deps.now()).toISOString() });
+    save(withClaimFileLeft({ ...rest, at: new Date(deps.now()).toISOString() }, removed));
+  };
+  // A claim file whose removal failed (`claimFileLeft`): removed again, and
+  // nothing more — no apply is sent for it.
+  const retryClaimFile = () => {
+    if (record.claimFileLeft !== true || !removeClaimFile(deps)) return;
+    save(withClaimFileLeft({ ...record, at: new Date(deps.now()).toISOString() }, true));
+    deps.log("the claim file is removed");
   };
   const owed = async () => {
     await replayAck();
     await replayApply();
+    if (typeof record.clawaiReplayUntil !== "number") retryClaimFile();
   };
   const sleepUntil = (when) => deps.sleep(Math.max(0, when - deps.now()), signal);
 
   if (record.ok !== true) {
-    // A failed claim reports nothing more than its ack.
-    while (!signal.aborted && pendingAck(record)) {
+    // A failed claim reports nothing more than its ack, and removes its claim file.
+    while (!signal.aborted && (pendingAck(record) || record.claimFileLeft === true)) {
       await replayAck();
+      retryClaimFile();
       persistClaimed(deps);
-      if (pendingAck(record)) await sleepUntil(nextAck);
+      if (pendingAck(record)) await sleepUntil(record.claimFileLeft === true ? Math.min(nextAck, deps.now() + o.readyIntervalMs) : nextAck);
+      else if (record.claimFileLeft === true) await sleepUntil(deps.now() + o.readyIntervalMs);
     }
     return signal.aborted ? "stopped" : "retired";
   }
