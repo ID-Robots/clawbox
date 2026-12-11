@@ -478,6 +478,26 @@ describe("the pool in the gateway", () => {
     expect((await pool.readPoolState()).gateway).toMatchObject({ accountId: work.id, pending: false });
   });
 
+  it("starts an unanswering gateway again in the keeper's pass only: any other pass leaves the move pending (TASK-3422)", async () => {
+    const core = fakeCore();
+    core.offlineFails = true;
+    const { work } = await twoClaudeAccounts();
+    await gw.keepGatewayMirror();
+    core.offlineFails = false;
+    core.notReady = true;
+
+    // A pass outside the keeper's schedule stops nothing, and says it failed.
+    const windows = offlineWindows;
+    expect(await gw.syncGatewayNow()).toMatchObject({ status: "failed", code: "gateway_restart_failed" });
+    expect(offlineWindows).toBe(windows);
+    expect((await pool.readPoolState()).gateway).toMatchObject({ accountId: work.id, pending: true });
+
+    // The keeper's pass opens exactly one window.
+    expect(await gw.keepGatewayMirror()).toBe("failed");
+    expect(offlineWindows).toBe(windows + 1);
+    expect((await pool.readPoolState()).gateway).toMatchObject({ accountId: work.id, pending: true });
+  });
+
   it("moves the order when the pool moves — a limit seen elsewhere, the owner's new order — and never restarts anything", async () => {
     const core = fakeCore();
     gw.startGatewaySwap();

@@ -695,8 +695,12 @@ async function writeOrderMarker(next: OrderMarker): Promise<boolean> {
  * a paste it finds owed stays owed for the keeper, whose back-off covers a
  * paste core keeps refusing. Without it, a refused renewal beside a limited
  * account still held would stop the assistant every minute.
+ *
+ * `restartUnanswered`: the keeper's pass (keepGatewayMirror) only. A pending
+ * move whose gateway does not answer is started again in an empty window
+ * there, on the keeper's back-off; every other pass leaves it pending.
  */
-async function syncLocked(opts: { force?: boolean; noWindow?: boolean } = {}): Promise<SwapConsumerOutcome> {
+async function syncLocked(opts: { force?: boolean; noWindow?: boolean; restartUnanswered?: boolean } = {}): Promise<SwapConsumerOutcome> {
   const d = deps();
   if (d.absent()) return outcome("skipped", "no_gateway");
   // A memory index pass holds the gateway stopped, for as long as a full
@@ -1206,13 +1210,13 @@ async function syncLocked(opts: { force?: boolean; noWindow?: boolean } = {}): P
   // A move left `pending` by a window that could not start the gateway again
   // is done only once the gateway answers: credentials and an order on disk do
   // not say it came back, and with nothing to paste no window starts it
-  // (TASK-3422). The keeper's pass starts it again; the minute pass
-  // (`noWindow`) never stops the gateway. Unanswered, the pass fails, so the
-  // keeper's back-off spaces the restarts out.
+  // (TASK-3422). Only the keeper's pass starts it again
+  // (`restartUnanswered`); no other pass stops the gateway for it. Unanswered,
+  // the pass fails, so the keeper's back-off spaces the restarts out.
   let unanswered = false;
   if (pool.gateway?.pending && leadOk && !offlineFailed && d.ready) {
     unanswered = !(await d.ready());
-    if (unanswered && !noWindow && d.offline) {
+    if (unanswered && opts.restartUnanswered === true && !noWindow && d.offline) {
       try {
         runtime().windowRan = true;
         await d.offline(async () => {});
@@ -1630,7 +1634,7 @@ export function keepGatewayMirror(): Promise<KeeperResult> {
     // still owed beside a gateway that is fine costs no back-off.
     const state = runtime();
     if (state.keeperFailures >= 2 && now - state.keeperFailedAt < Math.min(KEEPER_MS * 2 ** (state.keeperFailures - 1), MAX_KEEPER_BACKOFF_MS)) return "failed";
-    const result = await syncLocked();
+    const result = await syncLocked({ restartUnanswered: true });
     await bindCronsLocked();
     const failing = result.status === "failed" || result.code === "order_owed";
     state.keeperFailures = failing ? state.keeperFailures + 1 : 0;
