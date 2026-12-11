@@ -83,8 +83,9 @@ function trialSignIn(claim: TrialClaim, token: string): ProviderSignInSpec {
     // in, DETACHED: the task — and the chat's "getting ready" that ends with
     // it — never waits for them, and they restart nothing.
     onEnd: (end) => {
-      // Ended well: a replay of the claim does not start it again. Ended not
-      // ok: kept, so the pool agent's replay starts it again (trialClawaiOwed).
+      // Ended well: a replay of the claim does not start it again (the save
+      // that answered ok cleared the key already). A save that did not answer
+      // ok keeps it, so the pool agent's replay starts it again (trialClawaiOwed).
       if (end.ok) void setMany({ [TRIAL_CLAWAI_PENDING_KEY]: undefined }).catch(() => undefined);
       // The configure route unpairs ClawKeep when a PREVIOUS ClawBox AI token
       // differs from the one it saves; ClawKeep is connected again after the

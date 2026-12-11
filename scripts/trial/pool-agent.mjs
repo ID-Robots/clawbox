@@ -301,9 +301,10 @@ export function activateClawaiEnv(file, portalUrl, claimedMarker, run = execFile
   const active = clawaiEnvActive(file, portalUrl);
   if (changed || (!active && !fs.existsSync(claimedMarker))) {
     run("systemctl", ["try-restart", "clawbox-setup.service"], { stdio: "ignore", timeout: 120_000 });
-    // Its start job ends once gateway-pre-start.sh (TimeoutStartSec=600) has
-    // run and the gateway was started with this environment.
-    run("systemctl", ["try-restart", "clawbox-gateway.service"], { stdio: "ignore", timeout: 720_000 });
+    // Its job ends once the old gateway stopped (TimeoutStopSec=330) and
+    // gateway-pre-start.sh ran and the gateway was started with this
+    // environment (TimeoutStartSec=600): systemd's own limits, then a margin.
+    run("systemctl", ["try-restart", "clawbox-gateway.service"], { stdio: "ignore", timeout: 990_000 });
     markClawaiEnvActive(file, portalUrl);
     return true;
   }
@@ -510,37 +511,6 @@ function withClaimFileLeft(record, removed) {
   const rest = { ...record };
   delete rest.claimFileLeft;
   return removed ? rest : { ...rest, claimFileLeft: true };
-}
-
-/**
- * The box's claim state after an apply that got no answer (it timed out or
- * failed on the way, a 5xx, a success whose body was lost): the route may have
- * committed the claim before it could answer. Read as `main` reads it —
- * `{prepare: true}` answers the claim the box holds before any prepare work,
- * and `prepare_failed` only after reading that it holds none. True when the
- * box holds `claimId`, false when it said it holds none (or another), null
- * when it could not say. Leaves the ack its time before `settleBy`.
- */
-async function boxHoldsClaim(deps, claimId, settleBy) {
-  const o = deps.options;
-  for (let attempt = 1; attempt <= 2; attempt += 1) {
-    if (settleBy - deps.now() <= 2 * o.requestTimeoutMs) return null;
-    try {
-      const res = await request(deps, `${o.localUrl}${o.applyPath}`, { body: { prepare: true } });
-      let body = null;
-      try {
-        body = await res.json();
-      } catch {
-        /* below */
-      }
-      if (res.ok && body?.ok === true) return body.prepared === "claimed" && body.claimId === claimId;
-      if (body?.code === "prepare_failed") return false;
-    } catch (err) {
-      deps.log(`claim state not read: ${err?.name || "error"}`);
-    }
-    if (attempt < 2) await deps.sleep(2_000);
-  }
-  return null;
 }
 
 /** The ack a marker still owes the portal, or null. */
@@ -850,11 +820,16 @@ export async function runAgent(deps, signal = new AbortController().signal) {
   // The box has the claim's ClawBox AI sign-in still to start or to end well:
   // any answer but `none`. The claim file stays for runClaimed's replays.
   let clawaiOwed = false;
-  // The last apply got no answer the box could have given only before the claim was committed.
-  let unanswered = false;
+  // No answer (a timeout or a failure on the way, a 5xx, a success whose body
+  // was lost) is not a failure: the route may have committed the claim before
+  // it could answer. The apply is asked again — it is idempotent: a claim the
+  // box holds answers `already: true`, with ClawKeep connected and its ClawBox
+  // AI state — while the settle window leaves the ack its time; only then is
+  // a failure acked. An answer that refuses the claim is final at once.
   try {
     deps.writeClaim({ ...claim, portalUrl: config.portalUrl, receivedAt: new Date(receivedMs).toISOString() });
-    for (let attempt = 1; attempt <= 2 && !ok; attempt += 1) {
+    for (let attempt = 1; !ok; attempt += 1) {
+      let unanswered = false;
       try {
         const res = await postApply(deps, claim.claimId);
         const body = res.body;
@@ -862,21 +837,14 @@ export async function runAgent(deps, signal = new AbortController().signal) {
         clawaiOwed = ok && !!claim.clawaiToken && body.clawai !== "none";
         error = ok ? null : (typeof body?.code === "string" ? body.code : `http_${res.status}`);
         unanswered = !ok && (retryable(res.status) || (res.status >= 200 && res.status < 300));
-        if (!ok && !retryable(res.status)) break;
       } catch (err) {
         error = "apply_unreachable";
         unanswered = true;
         deps.log(`apply request failed: ${err?.name || "error"}`);
       }
-      if (!ok && attempt < 2) await deps.sleep(2_000);
-    }
-    // Not a failure before the box's claim state says so: the same claim held
-    // is the claim applied (its ClawBox AI part settled by runClaimed's replays).
-    if (!ok && unanswered && (await boxHoldsClaim(deps, claim.claimId, settleBy)) === true) {
-      deps.log("the box holds the claim: applied");
-      ok = true;
-      error = null;
-      clawaiOwed = !!claim.clawaiToken;
+      if (ok || !unanswered) break;
+      if (attempt >= 2 && settleBy - deps.now() <= 2 * o.requestTimeoutMs + 2_000) break;
+      await deps.sleep(2_000);
     }
   } catch (err) {
     error = "claim_file";
@@ -969,10 +937,13 @@ export async function runClaimed(deps, signal = new AbortController().signal) {
     delete rest.clawaiReplayUntil;
     save(withClaimFileLeft({ ...rest, at: new Date(deps.now()).toISOString() }, removed));
   };
-  // A claim file whose removal failed (`claimFileLeft`): removed again, and
-  // nothing more — no apply is sent for it.
+  // A claim file whose removal failed (`claimFileLeft`): removed again once a
+  // ready interval, and nothing more — no apply is sent for it.
+  let nextClaimFileTry = 0;
   const retryClaimFile = () => {
-    if (record.claimFileLeft !== true || !removeClaimFile(deps)) return;
+    if (record.claimFileLeft !== true || deps.now() < nextClaimFileTry) return;
+    nextClaimFileTry = deps.now() + o.readyIntervalMs;
+    if (!removeClaimFile(deps)) return;
     save(withClaimFileLeft({ ...record, at: new Date(deps.now()).toISOString() }, true));
     deps.log("the claim file is removed");
   };
