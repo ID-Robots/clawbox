@@ -115,6 +115,7 @@ cat > "$STUB_DIR/app-check.cjs" <<"EOF"
 const { chromium } = require("playwright");
 const [runId, name, exe] = process.argv.slice(2);
 const out = (line) => process.stdout.write(line + "\n");
+const started = Date.now();
 (async () => {
   const browser = await chromium.launch({ headless: true, executablePath: exe, args: ["--no-sandbox"] });
   try {
@@ -123,6 +124,9 @@ const out = (line) => process.stdout.write(line + "\n");
     const page = await context.newPage();
     await page.goto("http://127.0.0.1/app/coding", { waitUntil: "domcontentloaded", timeout: 60000 });
     const deadline = Date.now() + 240000;
+    // What the app showed while the run was live, for the verdict below.
+    const began = Date.now();
+    const seen = { looks: 0, line: false, card: false, call: false, first: "" };
     while (Date.now() < deadline) {
       await page.evaluate((id) => window.dispatchEvent(new CustomEvent("clawbox:open-coding-run", { detail: { runId: id } })), runId);
       await page.waitForTimeout(2500);
@@ -137,6 +141,11 @@ const out = (line) => process.stdout.write(line + "\n");
       // The board tool answers after 30 s, so its call sits on the live card,
       // drawn as a tool step, while the run waits for the answer.
       const call = cardText.includes("nano board read");
+      if (status === "running") {
+        seen.looks += 1;
+        if (!seen.first) seen.first = Math.round((Date.now() - began) / 1000) + "s";
+        seen.line = seen.line || Boolean(line); seen.card = seen.card || Boolean(cardText); seen.call = seen.call || call;
+      }
       if (line && status === "running" && call) {
         // A step drawn as the bare mcp__ name, not the agent prose that may
         // mention one: an element of the timeline holding that name alone.
@@ -152,7 +161,9 @@ const out = (line) => process.stdout.write(line + "\n");
         return;
       }
       if (status !== "running") {
-        out("APP settled-before-seen status=" + status + " line=" + (line ? "yes" : "no") + " card=" + (cardText ? "yes" : "no") + " call=" + (call ? "yes" : "no"));
+        out("APP settled-before-seen status=" + status + " line=" + (line ? "yes" : "no") + " card=" + (cardText ? "yes" : "no") + " call=" + (call ? "yes" : "no")
+          + "; while running: looks=" + seen.looks + " first=" + (seen.first || "never") + " line=" + (seen.line ? "yes" : "no")
+          + " card=" + (seen.card ? "yes" : "no") + " call=" + (seen.call ? "yes" : "no") + " app-up=" + Math.round((began - started) / 1000) + "s");
         return;
       }
     }
