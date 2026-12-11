@@ -8879,17 +8879,20 @@ step_openclaw_install() {
     # incomplete, and every later update refuses. The mode is not a preference,
     # it is what the core requires, so it is corrected here, as root; a refused
     # chmod is a warning, never a failed step.
+    # Run as the owner, never as root: these paths live under the clawbox home,
+    # which that account can rename under a root chmod between the check and the
+    # call. As the owner, a swapped path can only ever reach what it already owns.
     local _pdir="" _pmode=""
     for _pdir in "$CLAWBOX_HOME" "$CLAWBOX_HOME/.cache" "$CLAWBOX_HOME/.openclaw" \
       "$CLAWBOX_HOME/.openclaw/tmp" "${CLAWBOX_OPENCLAW_TMP_ROOT:-/tmp/openclaw}"; do
       [ -d "$_pdir" ] || continue
       # A symlink is followed by the core; chmod would change a target it never checked.
       [ -L "$_pdir" ] && continue
-      _pmode="$(stat -c %a -- "$_pdir" 2>/dev/null || true)"
+      _pmode="$(as_clawbox stat -c %a -- "$_pdir" 2>/dev/null || true)"
       case "$_pmode" in ''|*[!0-7]*) continue ;; esac
       if [ "$(( 0$_pmode & 0022 ))" -ne 0 ] && [ "$(( 0$_pmode & 01000 ))" -eq 0 ]; then
-        if chmod go-w -- "$_pdir" 2>/dev/null; then
-          echo "  Permissions: $_pdir was $_pmode, now $(stat -c %a -- "$_pdir" 2>/dev/null || echo unknown) — OpenClaw only starts where the group cannot write"
+        if as_clawbox chmod go-w -- "$_pdir" 2>/dev/null; then
+          echo "  Permissions: $_pdir was $_pmode, now $(as_clawbox stat -c %a -- "$_pdir" 2>/dev/null || echo unknown) — OpenClaw only starts where the group cannot write"
         else
           echo "  WARN: $_pdir is group-writable ($_pmode) and could not be changed; OpenClaw will refuse to start" >&2
         fi

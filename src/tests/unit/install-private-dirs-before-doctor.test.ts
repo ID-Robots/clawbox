@@ -38,6 +38,9 @@ function run(tmpRoot: string): { status: number; stdout: string; stderr: string 
     `CLAWBOX_HOME=${JSON.stringify(home)}`,
     `CLAWBOX_OPENCLAW_TMP_ROOT=${JSON.stringify(tmpRoot)}`,
     // `local` is a function builtin: the block lives inside step_openclaw_install.
+    // install.sh runs the stat/chmod through as_clawbox so root never chmods a
+    // path the account can rename; run it as the same user here.
+    "as_clawbox() { \"$@\"; }",
     `wrapper() {\n${block()}\n}`,
     "wrapper",
   ].join("\n");
@@ -91,6 +94,16 @@ describe("the install step closes the private directories before doctor", () => 
     expect(r.status).toBe(0);
     expect(mode(tmpRoot)).toBe(0o1777);
     expect(r.stdout).not.toContain(`${tmpRoot} was`);
+  });
+
+  it("never runs the stat or the chmod as root", () => {
+    // A root chmod on a path under the clawbox home is a rename race: the block
+    // must go through as_clawbox, which the block itself states.
+    const b = block();
+    expect(b).toContain("as_clawbox stat -c %a");
+    expect(b).toContain("as_clawbox chmod go-w");
+    expect(b).not.toMatch(/^\s*chmod go-w/m);
+    expect(b).not.toMatch(/^\s*stat -c/m);
   });
 
   it("is silent on a box that is already private", () => {
