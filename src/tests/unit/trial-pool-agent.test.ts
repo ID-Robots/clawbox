@@ -13,6 +13,7 @@ import {
   backoffMs,
   clawaiEnvActive,
   clawaiEnvActiveFile,
+  clawaiEnvPendingFile,
   clawaiEnvFor,
   markClawaiEnvActive,
   parseClaim,
@@ -302,6 +303,85 @@ describe("clawaiEnvFor / writeClawaiEnv", () => {
     expect(activateClawaiEnv(file, PORTAL_URL, marker, ((cmd: string, args: string[]) => { calls.push([cmd, ...args]); }) as never)).toBe(false);
     expect(calls).toEqual([]);
     expect(clawaiEnvActive(file, PORTAL_URL)).toBe(true);
+    expect(fs.existsSync(clawaiEnvPendingFile(file))).toBe(false);
+  });
+
+  it("restarts a claimed VM whose file it changed before being stopped, and clears the pending note only then", () => {
+    const file = path.join(dir, "trial-clawai.env");
+    const marker = path.join(dir, "trial-claimed");
+    const other = "https://other.example";
+    writeClawaiEnv(file, PORTAL_URL);
+    markClawaiEnvActive(file, PORTAL_URL);
+    fs.writeFileSync(marker, "{}");
+    const calls: string[][] = [];
+    const record = ((cmd: string, args: string[]) => { calls.push([cmd, ...args]); }) as never;
+
+    // Another portal: the file changes, and the gateway's restart throws (an
+    // agent stopped there is the same): the pending note stays.
+    const failing = (cmd: string, args: string[]) => {
+      calls.push([cmd, ...args]);
+      if (args.includes("clawbox-gateway.service")) throw new Error("stopped");
+    };
+    expect(() => activateClawaiEnv(file, other, marker, failing as never)).toThrow();
+    expect(calls).toHaveLength(2);
+    expect(fs.readFileSync(file, "utf-8")).toBe(clawaiEnvFor(other));
+    expect(fs.existsSync(clawaiEnvPendingFile(file))).toBe(true);
+    expect(clawaiEnvActive(file, other)).toBe(false);
+
+    // The next start: claimed, the file unchanged, the note pending: both restarted.
+    calls.length = 0;
+    expect(activateClawaiEnv(file, other, marker, record)).toBe(true);
+    expect(calls).toEqual([
+      ["systemctl", "try-restart", "clawbox-setup.service"],
+      ["systemctl", "try-restart", "clawbox-gateway.service"],
+    ]);
+    expect(clawaiEnvActive(file, other)).toBe(true);
+    expect(fs.existsSync(clawaiEnvPendingFile(file))).toBe(false);
+
+    // And the start after that restarts nothing.
+    calls.length = 0;
+    expect(activateClawaiEnv(file, other, marker, record)).toBe(false);
+    expect(calls).toEqual([]);
+  });
+
+  it("has the pending note down by the time a claimed VM's new file is restarted onto", () => {
+    const file = path.join(dir, "trial-clawai.env");
+    const marker = path.join(dir, "trial-claimed");
+    fs.writeFileSync(marker, "{}");
+    const seen: boolean[] = [];
+    // Stopped at the first restart: the file is already new, the note is there.
+    const stopped = (() => {
+      seen.push(fs.existsSync(clawaiEnvPendingFile(file)) && fs.readFileSync(file, "utf-8") === clawaiEnvFor(PORTAL_URL));
+      throw new Error("stopped");
+    }) as never;
+    expect(() => activateClawaiEnv(file, PORTAL_URL, marker, stopped)).toThrow();
+    expect(seen).toEqual([true]);
+    expect(fs.existsSync(clawaiEnvPendingFile(file))).toBe(true);
+  });
+
+  it("changes no file when the pending note cannot be written, and replaces a link instead of following it", () => {
+    const file = path.join(dir, "trial-clawai.env");
+    const marker = path.join(dir, "trial-claimed");
+    writeClawaiEnv(file, PORTAL_URL);
+    markClawaiEnvActive(file, PORTAL_URL);
+    fs.writeFileSync(marker, "{}");
+    const calls: string[][] = [];
+    const record = ((cmd: string, args: string[]) => { calls.push([cmd, ...args]); }) as never;
+
+    // The note goes down first: when it cannot, the file still says the old portal.
+    fs.mkdirSync(path.join(clawaiEnvPendingFile(file), "x"), { recursive: true });
+    expect(() => activateClawaiEnv(file, "https://other.example", marker, record)).toThrow();
+    expect(fs.readFileSync(file, "utf-8")).toBe(clawaiEnvFor(PORTAL_URL));
+    expect(calls).toEqual([]);
+
+    // A link where the note goes is replaced; what it points at is left as it was.
+    fs.rmSync(clawaiEnvPendingFile(file), { recursive: true });
+    const victim = path.join(dir, "victim");
+    fs.writeFileSync(victim, "keep\n");
+    fs.symlinkSync(victim, clawaiEnvPendingFile(file));
+    expect(activateClawaiEnv(file, "https://other.example", marker, record)).toBe(true);
+    expect(fs.readFileSync(victim, "utf-8")).toBe("keep\n");
+    expect(fs.existsSync(clawaiEnvPendingFile(file))).toBe(false);
   });
 });
 

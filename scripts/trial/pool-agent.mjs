@@ -276,6 +276,11 @@ export function clawaiEnvActive(file, portalUrl) {
   return readSmallFile(file, 4096) === content && readSmallFile(clawaiEnvActiveFile(file), 4096) === content;
 }
 
+/** Where the agent notes that it is changing the file and has not restarted the services onto it yet. */
+export function clawaiEnvPendingFile(file) {
+  return `${file}.pending`;
+}
+
 export function markClawaiEnvActive(file, portalUrl) {
   const target = clawaiEnvActiveFile(file);
   const tmp = `${target}.${process.pid}.tmp`;
@@ -294,18 +299,31 @@ export function markClawaiEnvActive(file, portalUrl) {
  * between them, or a restart that failed (it throws), restarts them on its
  * next start. Not on a claimed VM whose file is unchanged (an agent from
  * before the note, an update): no claim is taken there any more, and the
- * owner's services are not restarted for it.
+ * owner's services are not restarted for it — unless this agent changed the
+ * file and was stopped before both restarts returned: the pending note
+ * (`clawaiEnvPendingFile`), written before the file changes and removed only
+ * after the restarts, says so.
  */
 export function activateClawaiEnv(file, portalUrl, claimedMarker, run = execFileSync) {
+  const pendingFile = clawaiEnvPendingFile(file);
+  if (readSmallFile(file, 4096) !== clawaiEnvFor(portalUrl)) {
+    // Replaced, never written through: a link in its place is not followed.
+    const tmp = `${pendingFile}.${process.pid}.tmp`;
+    fs.rmSync(tmp, { force: true });
+    fs.writeFileSync(tmp, "", { mode: 0o644, flag: "wx" });
+    fs.renameSync(tmp, pendingFile);
+  }
   const changed = writeClawaiEnv(file, portalUrl);
+  const pending = fs.existsSync(pendingFile);
   const active = clawaiEnvActive(file, portalUrl);
-  if (changed || (!active && !fs.existsSync(claimedMarker))) {
+  if (changed || pending || (!active && !fs.existsSync(claimedMarker))) {
     run("systemctl", ["try-restart", "clawbox-setup.service"], { stdio: "ignore", timeout: 120_000 });
     // Its job ends once the old gateway stopped (TimeoutStopSec=330) and
     // gateway-pre-start.sh ran and the gateway was started with this
     // environment (TimeoutStartSec=600): systemd's own limits, then a margin.
     run("systemctl", ["try-restart", "clawbox-gateway.service"], { stdio: "ignore", timeout: 990_000 });
     markClawaiEnvActive(file, portalUrl);
+    fs.rmSync(pendingFile, { force: true });
     return true;
   }
   if (!active) {
