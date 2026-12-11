@@ -401,10 +401,11 @@ describe("POST /setup-api/trial/apply", () => {
 
   it("(e) never starts a sign-in that completed again, also when the server stopped before its end was written", async () => {
     await apply();
-    // The save stored the claim's token; the task's end (which clears pending) never ran.
+    // The save answered ok (it stored the claim's token); the task's end never ran.
     store.set("clawai_token", CLAWAI);
-    await expect(apply()).resolves.toMatchObject({ status: 200, body: { ok: true, already: true, clawai: "none" } });
+    await tasks.startProviderSignInTask.mock.calls[0][0].save();
     expect(store.has("trial_clawai_pending")).toBe(false);
+    await expect(apply()).resolves.toMatchObject({ status: 200, body: { ok: true, already: true, clawai: "none" } });
     await expect(apply()).resolves.toMatchObject({ status: 200, body: { ok: true, already: true, clawai: "none" } });
     expect(tasks.startProviderSignInTask).toHaveBeenCalledTimes(1);
 
@@ -413,6 +414,75 @@ describe("POST /setup-api/trial/apply", () => {
     store.set("clawai_token", "claw_ownersowntoken01");
     await expect(apply()).resolves.toMatchObject({ status: 200, body: { clawai: "none" } });
     expect(tasks.startProviderSignInTask).toHaveBeenCalledTimes(1);
+  });
+
+  it("starts the sign-in again when its save stored the claim's token and then failed", async () => {
+    await apply();
+    // The configure route wrote the token, then its openclaw.json commit failed.
+    store.set("clawai_token", CLAWAI);
+    configure.POST.mockResolvedValueOnce(new Response(JSON.stringify({ error: "commit failed" }), { status: 500 }));
+    await expect(tasks.startProviderSignInTask.mock.calls[0][0].save()).resolves.toMatchObject({ ok: false });
+    tasks.startProviderSignInTask.mock.calls[0][0].onEnd({ ok: false, error: "ClawBox AI could not be set up on this box." });
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(store.get("trial_clawai_pending")).toBe("claim_1");
+    await expect(apply()).resolves.toMatchObject({ status: 200, body: { ok: true, already: true, clawai: "started" } });
+    expect(tasks.startProviderSignInTask).toHaveBeenCalledTimes(2);
+    expect(store.get("clawai_token")).toBe(CLAWAI);
+  });
+
+  it("does not start a queued sign-in over a token the owner saved while it waited", async () => {
+    vi.useFakeTimers();
+    try {
+      tasks.startProviderSignInTask.mockReturnValueOnce({ ok: false, running: { id: "other" } });
+      tasks.runningProviderAuthTask.mockReturnValue({ id: "other" });
+      await expect(apply()).resolves.toMatchObject({ status: 200, body: { ok: true, clawai: "queued" } });
+      // The owner's own ClawBox AI sign-in ends; the trial's pending key is still set.
+      store.set("clawai_token", "claw_ownersowntoken01");
+      tasks.runningProviderAuthTask.mockReturnValue(null);
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(tasks.startProviderSignInTask).toHaveBeenCalledTimes(1);
+      expect((globalThis as unknown as Record<symbol, unknown>)[Symbol.for("clawbox.trial.clawaiQueued")]).toBeUndefined();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not start a queued sign-in when the queue's last wait ended past its deadline", async () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(NOW);
+      tasks.startProviderSignInTask.mockReturnValueOnce({ ok: false, running: { id: "other" } });
+      tasks.runningProviderAuthTask.mockReturnValue({ id: "other" });
+      await expect(apply()).resolves.toMatchObject({ status: 200, body: { ok: true, clawai: "queued" } });
+      // The other change ends after the queue's last look before its 15 min limit.
+      await vi.advanceTimersByTimeAsync(15 * 60_000 - 1_000);
+      tasks.runningProviderAuthTask.mockReturnValue(null);
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(tasks.startProviderSignInTask).toHaveBeenCalledTimes(1);
+      expect((globalThis as unknown as Record<symbol, unknown>)[Symbol.for("clawbox.trial.clawaiQueued")]).toBeUndefined();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("stores the time it read the claim at, so a replay still reads a claim whose login link expired meanwhile", async () => {
+    const expiresAt = NOW + 15 * 60_000;
+    trial.readTrialClaimFile.mockImplementation(async (_dir?: string, now = Date.now()) => {
+      const parsed = parseTrialClaim(claim({ loginTokenExpiresAt: new Date(expiresAt).toISOString() }), now);
+      // The first read takes until just past the login link's expiry (a busy box, the trial lock).
+      if (Date.now() < expiresAt) vi.setSystemTime(expiresAt + 5);
+      return parsed ? { kind: "claim", claim: parsed } : { kind: "invalid" };
+    });
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(expiresAt - 5);
+      await expect(apply()).resolves.toMatchObject({ status: 200, body: { ok: true, already: false } });
+      tasks.startProviderSignInTask.mock.calls[0][0].onEnd({ ok: false, error: "nope" });
+      await new Promise((resolve) => setImmediate(resolve));
+      await expect(apply()).resolves.toMatchObject({ status: 200, body: { ok: true, already: true, clawai: "started" } });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

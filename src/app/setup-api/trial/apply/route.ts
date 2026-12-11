@@ -71,7 +71,14 @@ function trialSignIn(claim: TrialClaim, token: string): ProviderSignInSpec {
     provider: "clawai",
     label: "ClawBox AI",
     ask: { trialClaim: claim.claimId },
-    save: () => saveTrialClawai(token, claim.clawaiTier),
+    // A save that answered ok clears the claim's pending key at once: the mark
+    // of a completed save, which a save that stored the token and then failed
+    // never writes (trialClawaiOwed starts that one again).
+    save: async () => {
+      const saved = await saveTrialClawai(token, claim.clawaiTier);
+      if (saved.ok) await setMany({ [TRIAL_CLAWAI_PENDING_KEY]: undefined }).catch(() => undefined);
+      return saved;
+    },
     // The trial's own defaults (src/lib/trial-defaults.ts) once ClawBox AI is
     // in, DETACHED: the task — and the chat's "getting ready" that ends with
     // it — never waits for them, and they restart nothing.
@@ -110,6 +117,10 @@ function queueTrialClawai(claim: TrialClaim, token: string, retryUntil: number):
         await new Promise((resolve) => setTimeout(resolve, QUEUE_POLL_MS));
         if (runningProviderAuthTask()) continue;
         if ((await get(TRIAL_CLAWAI_PENDING_KEY).catch(() => undefined)) !== claim.claimId) return;
+        // A token the owner signed in with while the queue waited is never replaced.
+        if (await ownerTokenStored(claim)) return;
+        // The deadline again: the last wait may have ended past it.
+        if (Date.now() >= until) break;
         if (startProviderSignInTask(trialSignIn(claim, token)).ok) {
           console.log("[trial/apply] ClawBox AI started after the other provider change ended");
           return;
@@ -132,25 +143,34 @@ function queueTrialClawai(claim: TrialClaim, token: string, retryUntil: number):
 const TRIAL_CLAWAI_RETRY_MS = 30 * 60_000;
 
 /**
- * A replay of the claim: is its ClawBox AI sign-in still to start? Not once it
- * ended well, nor when the token is the box's already (saved, and the server
- * stopped before the task's end was written), nor past TRIAL_CLAWAI_RETRY_MS
- * with no provider change running: the pending key is cleared then, the answer
- * is `none`, and the agent removes the claim file. "unknown": the store could
- * not be read, and the agent asks again.
+ * A stored ClawBox AI token that is not the claim's own: one the owner signed
+ * in with since the claim, never replaced. Unreadable counts as stored.
+ */
+async function ownerTokenStored(claim: TrialClaim): Promise<boolean | "unknown"> {
+  const stored = await getKnown("clawai_token").catch(() => ({ known: false as const, value: undefined }));
+  if (!stored.known) return "unknown";
+  return typeof stored.value === "string" && stored.value.trim() !== "" && stored.value !== claim.clawaiToken;
+}
+
+/**
+ * A replay of the claim: is its ClawBox AI sign-in still to start? Not once its
+ * save completed (the pending key is cleared then), nor over a token the owner
+ * signed in with since, nor past TRIAL_CLAWAI_RETRY_MS with no provider change
+ * running: the pending key is cleared then, the answer is `none`, and the agent
+ * removes the claim file. The claim's own token stored with the key still
+ * pending is a save that failed after storing it: started again. "unknown":
+ * the store could not be read, and the agent asks again.
  */
 async function trialClawaiOwed(claim: TrialClaim, claimedAt: string): Promise<boolean | "unknown"> {
   if (!claim.clawaiToken) return false;
   const pending = await getKnown(TRIAL_CLAWAI_PENDING_KEY);
   if (!pending.known) return "unknown";
   if (pending.value !== claim.claimId) return false;
-  const stored = await getKnown("clawai_token");
-  if (!stored.known) return "unknown";
-  // Any token: the claim's, saved, or one the owner signed in with since — never overwritten.
-  const saved = typeof stored.value === "string" && stored.value.trim() !== "";
-  if (!saved && Date.now() - Date.parse(claimedAt) < TRIAL_CLAWAI_RETRY_MS) return true;
-  if (!saved && runningProviderAuthTask()) return true;
-  if (!saved) console.warn("[trial/apply] ClawBox AI not started again: the claim's retry time is over");
+  const owners = await ownerTokenStored(claim);
+  if (owners === "unknown") return "unknown";
+  if (!owners && Date.now() - Date.parse(claimedAt) < TRIAL_CLAWAI_RETRY_MS) return true;
+  if (!owners && runningProviderAuthTask()) return true;
+  if (!owners) console.warn("[trial/apply] ClawBox AI not started again: the claim's retry time is over");
   await setMany({ [TRIAL_CLAWAI_PENDING_KEY]: undefined });
   return false;
 }
@@ -256,8 +276,11 @@ export async function POST(request: Request) {
   // Read strictly: a store that cannot be read is not "no claim held"; the agent asks again.
   const { record: held, known } = await readTrialRecordKnown();
   if (!known) return NextResponse.json({ ok: false, code: "claim_state_unknown" }, { status: 503 });
+  // One time for the first read and the `claimedAt` it stores: a later reading
+  // past the login link's expiry would make every replay read the claim expired.
+  const now = Date.now();
   const heldAt = held ? Date.parse(held.claimedAt) : NaN;
-  const read = await readTrialClaimFile(undefined, Number.isFinite(heldAt) ? heldAt : undefined);
+  const read = await readTrialClaimFile(undefined, Number.isFinite(heldAt) ? heldAt : now);
   if (read.kind === "none") return NextResponse.json({ ok: false, code: "no_claim" }, { status: 404 });
   if (read.kind === "untrusted") {
     console.error("[trial/apply] refused a claim file that is not root's alone");
@@ -269,7 +292,7 @@ export async function POST(request: Request) {
     return NextResponse.json({ ok: false, code: "claim_mismatch" }, { status: 409 });
   }
 
-  const applied = await applyTrialClaim(claim);
+  const applied = await applyTrialClaim(claim, now);
   if (!applied.ok) {
     return NextResponse.json({ ok: false, code: applied.code }, { status: 409 });
   }
