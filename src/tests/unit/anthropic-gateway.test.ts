@@ -76,6 +76,8 @@ function fakeCore() {
     /** What core says when it refuses a paste. */
     pasteRefusalText: "the auth store is busy",
     refuseOrder: false,
+    /** The order is refused until the gateway has answered a readiness wait (core settling after a restart). */
+    refuseOrderUntilReady: false,
     /**
      * OpenClaw 2026.11.3's `models.authOrderSet`: with no stored order and a
      * config one, the config one is core's order and no stored one is taken over it.
@@ -215,6 +217,7 @@ function fakeCore() {
     usage: async (access) => core.usage.get(access) ?? null,
     ready: async () => {
       core.readyWaits += 1;
+      if (core.refuseOrderUntilReady) core.refuseOrder = false;
       core.unansweredCalls = 0;
       return true;
     },
@@ -1463,6 +1466,23 @@ describe("the owner's switch: use these accounts for the chat too", () => {
     // And the keeper that follows keeps them.
     await gw.keepGatewayMirror();
     expect(core.logouts).toEqual([]);
+  });
+
+  it("asks again for the order core refused while the gateway settled after the pastes, and sets the model (TASK-3422)", async () => {
+    const core = fakeCore();
+    core.chatOnClaude = false;
+    const { work } = await twoClaudeAccounts();
+    core.refuseOrder = true;
+    core.refuseOrderUntilReady = true;
+    const setModel = vi.fn(async () => {
+      core.chatOnClaude = true;
+      return { ok: true as const };
+    });
+    expect(await gw.putChatOnPool(setModel)).toMatchObject({ ok: true });
+    expect(setModel).toHaveBeenCalledTimes(1);
+    expect(core.order?.[0]).toBe(p(work.id));
+    // The tokens went in once: the second pass wrote only the order.
+    expect(core.pastes.length).toBe(2);
   });
 
   it("refuses with no Claude account to give, and sets no model", async () => {

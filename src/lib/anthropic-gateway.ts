@@ -1358,7 +1358,19 @@ async function putChatOnPoolLocked(setModel: () => Promise<{ ok: true } | { ok: 
   if (!pool.accounts.some((a) => a.kind === "oauth" && effectiveStatus(a, now) !== "expired" && effectiveStatus(a, now) !== "revoked")) {
     return { ok: false, code: "no_claude_account", error: "No Anthropic subscription account on this box can answer: the chat can only use one signed in here.", status: 409 } as const;
   }
-  const synced = await syncLocked({ force: true });
+  let synced = await syncLocked({ force: true });
+  // The pass that pasted had the gateway stopped and started again around the
+  // pastes, and core can refuse the order while it settles ("prepared model auth
+  // owner is unavailable", on the box: TASK-3422). With the accounts' tokens in
+  // (the mirror names one), it is asked again once the gateway answers — the
+  // automations' binding after a window does the same — instead of failing a
+  // sign-in that landed. Nothing is pasted again: the tokens are held.
+  const d = deps();
+  for (let attempt = 1; synced.status !== "ok" && synced.code !== "not_transferable" && synced.code !== "agent_unsupported"
+    && runtime().windowRan && d.ready && !d.absent() && (await readPoolState()).gateway !== null && attempt <= POST_WINDOW_BIND_ATTEMPTS; attempt += 1) {
+    if (!(await d.ready())) break;
+    synced = await syncLocked({ force: true });
+  }
   if (synced.code === "agent_unsupported") {
     return { ok: false, code: "agent_unsupported", error: "This box's assistant runs as an agent other than main, which the accounts cannot be given to from here.", status: 409 } as const;
   }
