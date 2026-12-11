@@ -211,6 +211,26 @@ describe("a move of the active account", () => {
     expect(await gatewayOutcome()).toEqual({ status: "ok", code: "switched", count: null });
   });
 
+  it("reads switched on a chat sign-in's own add once that sign-in put the chat on the account (TASK-3422)", async () => {
+    // The add's swap ran while the chat was still on another provider; the
+    // same sign-in then put the chat on the account.
+    const since = Date.now();
+    consumer("gateway", { status: "skipped", code: "not_subscription", count: null });
+    const account = await pool.addOAuthAccount({ email: "owner@example.com", tokens: { access: "sk-ant-oat01-swap-test-access", refresh: "sk-ant-ort01-swap-test-refresh", expires: Date.now() + 3_600_000 } });
+    await swap.whenSwapsSettled();
+    const gatewayLine = async () => (await pool.describePool()).lastSwap?.consumers.gateway;
+    expect(await gatewayLine()).toMatchObject({ status: "skipped", code: "not_subscription" });
+
+    // Not another account's, and not a swap from before the sign-in began —
+    // a later "use for chat" leaves an older swap's line as it was.
+    await pool.noteChatJoinedSwap("ffffffff", since);
+    await pool.noteChatJoinedSwap(account.id, Date.now() + 60_000);
+    expect(await gatewayLine()).toMatchObject({ status: "skipped", code: "not_subscription" });
+
+    await pool.noteChatJoinedSwap(account.id, since);
+    expect(await gatewayLine()).toEqual({ status: "ok", code: "switched", count: null });
+  });
+
   it("files a consumer that throws as failed and carries on with the next", async () => {
     const { work } = await twoAccounts();
     consumer("coding", async () => { throw new Error("boom"); });

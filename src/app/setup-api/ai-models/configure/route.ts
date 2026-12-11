@@ -2655,7 +2655,7 @@ function signChatInThroughAccountList(model: string): Promise<Response> {
 }
 
 async function signChatInThroughAccountListLocked(model: string): Promise<Response> {
-  const [{ readHandoffTokens, clearHandoffTokens }, { addOAuthAccount, AnthropicAccountError }, { putChatOnPool }, { POST: setDefaultProvider }, { POST: setChatModel }] = await Promise.all([
+  const [{ readHandoffTokens, clearHandoffTokens }, { addOAuthAccount, AnthropicAccountError, noteChatJoinedSwap }, { putChatOnPool }, { POST: setDefaultProvider }, { POST: setChatModel }] = await Promise.all([
     import("@/lib/oauth-handoff"),
     import("@/lib/anthropic-accounts"),
     import("@/lib/anthropic-gateway"),
@@ -2671,6 +2671,7 @@ async function signChatInThroughAccountListLocked(model: string): Promise<Respon
     return NextResponse.json({ error: "The sign-in that just completed was not an Anthropic one. Start it again." }, { status: 400 });
   }
   const { accessToken, refreshToken, expiresIn, accountEmail } = handoff.tokens;
+  const signedAt = Date.now();
   let accountId: string;
   try {
     accountId = (await addOAuthAccount({
@@ -2735,6 +2736,9 @@ async function signChatInThroughAccountListLocked(model: string): Promise<Respon
     return NextResponse.json({ error: result.error, code: result.code }, { status: result.status });
   }
   if (result.warning) warning = result.warning;
+  // The swap this add recorded while the chat was elsewhere: the chat is on
+  // the account now, which is that swap's outcome ("Last swap", TASK-3422).
+  await noteChatJoinedSwap(accountId, signedAt).catch(() => {});
   return NextResponse.json({ success: true, ...(warning ? { warning } : {}) });
 }
 

@@ -317,6 +317,7 @@ vi.mock("@/lib/local-ai-token", () => ({
 // active harness is the real one unless a case names it.
 const accountList = vi.hoisted(() => ({
   addOAuthAccount: vi.fn(),
+  noteChatJoinedSwap: vi.fn(),
   putChatOnPool: vi.fn(),
   setDefaultProvider: vi.fn(),
   setChatModel: vi.fn(),
@@ -326,6 +327,7 @@ const accountList = vi.hoisted(() => ({
 vi.mock("@/lib/anthropic-accounts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/anthropic-accounts")>()),
   addOAuthAccount: accountList.addOAuthAccount,
+  noteChatJoinedSwap: accountList.noteChatJoinedSwap,
 }));
 vi.mock("@/lib/anthropic-gateway", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/anthropic-gateway")>()),
@@ -3646,6 +3648,7 @@ describe("POST /setup-api/ai-models/configure", () => {
         String(file).endsWith("oauth-device-tokens.json") ? handoffFile() : JSON.stringify({ version: 1, profiles: {} }),
       );
       accountList.addOAuthAccount.mockReset().mockResolvedValue({ id: "cccccccc" });
+      accountList.noteChatJoinedSwap.mockReset().mockResolvedValue(undefined);
       accountList.connectAnthropicForCoding.mockReset().mockResolvedValue(undefined);
       accountList.setDefaultProvider.mockReset().mockImplementation(async () =>
         new Response(JSON.stringify({ ok: true, provider: "anthropic", model: "anthropic/claude-opus-5-5" }), { status: 200 }));
@@ -3698,6 +3701,8 @@ describe("POST /setup-api/ai-models/configure", () => {
       // The handoff is consumed, and a coding run may start on the account.
       expect(mockFs.unlink).toHaveBeenCalledWith(expect.stringContaining("oauth-device-tokens.json"));
       expect(accountList.connectAnthropicForCoding).toHaveBeenCalledTimes(1);
+      // The add's swap reads the outcome of this same gesture: switched.
+      expect(accountList.noteChatJoinedSwap).toHaveBeenCalledWith("cccccccc", expect.any(Number));
       // Never a token in the answer or in a log line.
       const said = [text, lines(log), lines(warn), lines(error)].join("\n");
       for (const secret of [ACCESS, REFRESH, tokenFingerprint(ACCESS), tokenFingerprint(REFRESH)]) expect(said).not.toContain(secret);
@@ -3725,6 +3730,8 @@ describe("POST /setup-api/ai-models/configure", () => {
 
       expect(res.status).toBe(400);
       expect(body).toEqual({ error: "That model is not offered on this box.", code: "model_not_set" });
+      // The chat did not move, so the add's swap keeps "not affected".
+      expect(accountList.noteChatJoinedSwap).not.toHaveBeenCalled();
       expect(accountList.addOAuthAccount).toHaveBeenCalledTimes(1);
       expect(mockFs.unlink).toHaveBeenCalledWith(expect.stringContaining("oauth-device-tokens.json"));
       expect(mockFs.writeFile).not.toHaveBeenCalled();

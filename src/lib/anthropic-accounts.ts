@@ -1409,6 +1409,27 @@ export async function updateSwapConsumer(eventId: string, name: SwapConsumerName
 }
 
 /**
+ * A chat sign-in (TASK-3422) added `accountId` and then put the chat on it in
+ * the same gesture. The swap the add recorded said the chat was not affected
+ * (`not_subscription`): at that instant the chat was still on another
+ * provider. Its final outcome is "switched". Only a swap to that account
+ * recorded since the sign-in began (`since`), and only that recorded skip: a
+ * later "Use these accounts for the chat too" leaves an older swap's line
+ * alone, because the chat really was not affected by that swap.
+ */
+export async function noteChatJoinedSwap(accountId: string, since: number): Promise<void> {
+  await mutate((file, _now, ctx) => {
+    const swap = file.lastSwap;
+    const seen = swap?.consumers.gateway;
+    if (!swap || swap.toId !== accountId || swap.at < since || seen?.status !== "skipped" || seen.code !== "not_subscription") {
+      ctx.unchanged = true;
+      return;
+    }
+    swap.consumers = { ...swap.consumers, gateway: { status: "ok", code: "switched", count: null } };
+  });
+}
+
+/**
  * Where the chat stands on the pool (src/lib/anthropic-gateway.ts); null when it does not run on it.
  *
  * It is also the swap's FINAL word for the chat (TASK-3422): a gateway pass
