@@ -5723,6 +5723,15 @@ sync_repo_to_update_target() {
     GIT_RUNNER=()
     exit 1
   fi
+  # A trial box never moves onto code without trial support (TASK-3179). The
+  # updater asked before step 1, but the fetch above may have moved the target
+  # since: asked again of the very ref the reset below takes.
+  if [ -f /etc/clawbox/trial.env ] \
+    && ! "${run_git[@]}" cat-file -e "$upstream_branch:scripts/trial/pool-agent.mjs" 2>/dev/null; then
+    echo "Error: this version is not available for trial ClawBoxes yet; the trial keeps running as it is" >&2
+    GIT_RUNNER=()
+    exit 1
+  fi
   # SAVE, then discard. The resets below align the device with upstream, which
   # is the updater's whole purpose — but "discard" used to mean "lose": an
   # owner's edited file went with no trace and no word. It is copied out of the

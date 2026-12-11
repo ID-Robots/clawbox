@@ -175,13 +175,52 @@ function runStep1(extra: Record<string, string> = {}, srcDir: string = REPO): { 
     fn("recover_detached_branch"),
     fn("resolve_update_branch"),
     fn("refuse_unresolved_update_target"),
-    fn("sync_repo_to_update_target"),
+    // A trial box is one with this file: the fixture's own, never the host's.
+    fn("sync_repo_to_update_target").split("/etc/clawbox/trial.env").join(path.join(tmp, "trial.env")),
     fn("step_bootstrap_updater"),
     "step_bootstrap_updater",
   ].join("\n");
   const r = spawnSync("bash", ["-c", script], { encoding: "utf-8", env: env(extra) });
   return { status: r.status ?? -1, out: `${r.stdout ?? ""}${r.stderr ?? ""}` };
 }
+
+d("sync_repo_to_update_target on a trial box (TASK-3179)", () => {
+  it("refuses, with the tree untouched, a fetched target that has no trial support", () => {
+    write(path.join(tmp, "trial.env"), "");
+    const before = git(checkout, "rev-parse", "HEAD");
+    release();
+
+    const r = runStep1();
+    expect(r.status).not.toBe(0);
+    expect(r.out).toContain("this version is not available for trial ClawBoxes yet");
+    expect(git(checkout, "rev-parse", "HEAD")).toBe(before);
+    expect(r.out).not.toContain("manifest-refreshed");
+  });
+
+  it("updates onto a fetched target with trial support, and asks no box that is not a trial", () => {
+    write(path.join(tmp, "trial.env"), "");
+    git(origin, "checkout", "-q", "beta");
+    write(path.join(origin, "scripts", "trial", "pool-agent.mjs"), "// pool agent\n");
+    git(origin, "add", "-A");
+    git(origin, "commit", "-q", "-m", "beta with trial support");
+    git(origin, "checkout", "-q", "main");
+    const target = git(origin, "rev-parse", "beta");
+    const r = runStep1();
+    expect(r.status, r.out).toBe(0);
+    expect(git(checkout, "rev-parse", "HEAD")).toBe(target);
+
+    // Not a trial: a target without trial support is installed as before.
+    fs.rmSync(path.join(tmp, "trial.env"));
+    git(origin, "checkout", "-q", "beta");
+    git(origin, "rm", "-q", "-r", "scripts/trial");
+    git(origin, "commit", "-q", "-m", "beta without trial support");
+    git(origin, "checkout", "-q", "main");
+    const plain = git(origin, "rev-parse", "beta");
+    const p = runStep1();
+    expect(p.status, p.out).toBe(0);
+    expect(git(checkout, "rev-parse", "HEAD")).toBe(plain);
+  });
+});
 
 d("sync_repo_to_update_target saves the owner's edits, then updates a clean tree", () => {
   it("updates a DETACHED HEAD with no .update-branch, and keeps every edit outside the tree", () => {

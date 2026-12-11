@@ -2334,6 +2334,12 @@ async function syncCheckoutToUpstream(local: string, upstream: string, savedCode
       + "run the update again, and if it keeps failing, GitHub may be refusing this address's anonymous requests.",
     );
   }
+  // A trial box never moves onto code without trial support (TASK-3179): asked
+  // again of the very ref the reset below takes, which a fetch since the run's
+  // check before step 1 (step 1's own) may have moved. Nothing is touched yet.
+  if (existsSync(TRIAL_ENV_PATH) && (await showAtRef(upstream, "scripts/trial/pool-agent.mjs")) === null) {
+    throw new Error(TRIAL_TARGET_UNSUPPORTED_MESSAGE);
+  }
   // SAVE, then reset and clean. Step 1 already saved whatever the tree held
   // when the update started (install.sh runs the same script before its own
   // resets); this catches anything written since, so nothing the two commands

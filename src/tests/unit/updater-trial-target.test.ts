@@ -85,7 +85,9 @@ const OFFLINE = /No internet connection/;
 const POOL_AGENT = "scripts/trial/pool-agent.mjs";
 let calls: string[] = [];
 
-function box({ trial, targetHasTrial, online = false }: { trial: boolean; targetHasTrial: boolean; online?: boolean }): void {
+/** `targetHasTrial`: one answer, or one per ask in turn (the last repeats). */
+function box({ trial, targetHasTrial, online = false }: { trial: boolean; targetHasTrial: boolean | boolean[]; online?: boolean }): void {
+  const answers = Array.isArray(targetHasTrial) ? [...targetHasTrial] : [targetHasTrial];
   writeFileSync(path.join(root, ".update-branch"), "main\n");
   mkdirSync(path.join(root, "config"), { recursive: true });
   writeFileSync(path.join(root, "config", "openclaw-target.txt"), "2026.12.2\n");
@@ -98,7 +100,8 @@ function box({ trial, targetHasTrial, online = false }: { trial: boolean; target
     const ok = (stdout = "") => cb(null, { stdout, stderr: "" });
     if (cmd === "git") {
       if (args.some((a) => a.endsWith(`:${POOL_AGENT}`))) {
-        return targetHasTrial ? ok("// pool agent\n") : cb(new Error(`fatal: path '${POOL_AGENT}' does not exist in 'origin/main'`));
+        const has = answers.length > 1 ? answers.shift()! : answers[0];
+        return has ? ok("// pool agent\n") : cb(new Error(`fatal: path '${POOL_AGENT}' does not exist in 'origin/main'`));
       }
       if (args.some((a) => a.endsWith(":config/openclaw-target.txt"))) return ok("2026.12.2\n");
       return ok();
@@ -188,6 +191,26 @@ describe("a trial box's update target (TASK-3179)", () => {
     expect(askedForPoolAgent()).toBe(true);
     expect(dispatched("bootstrap_updater")).toBe(false);
     expect(gitCalls("reset")).toEqual([]);
+  });
+
+  it("asks again of the very ref the restart resets to, and refuses one that lost trial support since", async () => {
+    // Resumed at the restart: the check before step 1 passes, then a fetch
+    // moved origin/main to a commit without trial support before the reset.
+    box({ trial: true, targetHasTrial: [true, false], online: true });
+    vi.mocked(get).mockImplementation((async (key: string) => {
+      if (key === "update_interrupted_at") return "2026-12-10T10:00:00.000Z";
+      if (key === "update_interrupted_detail") return { cause: "reboot", step: "restart" };
+      return undefined;
+    }) as never);
+
+    const state = await runToVerdict();
+
+    expect(calls.filter((c) => c.startsWith("git ") && c.includes(`origin/main:${POOL_AGENT}`))).toHaveLength(2);
+    expect(state.error).toBe("This version is not available for trial ClawBoxes yet. Your trial keeps running as it is.");
+    // Refused before the checkout moved.
+    expect(gitCalls("reset")).toEqual([]);
+    expect(gitCalls("checkout")).toEqual([]);
+    expect(gitCalls("clean")).toEqual([]);
   });
 
   it("does not ask a box that is not a trial", async () => {
