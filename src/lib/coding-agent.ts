@@ -4571,6 +4571,25 @@ export async function getConnectedProviders(): Promise<CodingProvider[]> {
 }
 
 /**
+ * The owner just signed a Claude account in to the box's account list — on
+ * the accounts card or for the chat (TASK-3422): Anthropic joins the connected
+ * providers, so a coding run can start on that account with no second step in
+ * Settings → Coding agent. Only added, never reordered: the DEFAULT provider
+ * stays the owner's, because it decides which account pays for every run
+ * nobody names one for. Never throws; under the local-only AI lock it changes
+ * nothing (no cloud sign-in lands then anyway).
+ */
+export async function connectAnthropicForCoding(): Promise<void> {
+  try {
+    const current = await getConnectedProviders();
+    if (current.includes("anthropic")) return;
+    await setConnectedProviders([...current, "anthropic"]);
+  } catch (err) {
+    console.warn("[coding-agent] could not connect Anthropic for coding runs:", err instanceof Error ? err.message : err);
+  }
+}
+
+/**
  * The shape a stored model id may have. Not the OFFERED list — see below —
  * but a floor, because this value is handed to the CLI through an environment
  * variable and the file it comes from is the only thing vouching for it.

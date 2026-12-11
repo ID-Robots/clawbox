@@ -54,6 +54,7 @@ import {
   buildRunArgs,
   buildRunEnv,
   CodingAgentError,
+  connectAnthropicForCoding,
   getCodingAgentStatus,
   getCodingProvider,
   getConnectedProviders,
@@ -197,6 +198,27 @@ describe("with no lock, nothing changes for a normal box", () => {
     const status = await getCodingAgentStatus();
     expect(status.readiness.providers.find((p) => p.id === "local")!.problems).toEqual([NO_ENGINE_ERROR]);
     expect(status.localEngineModel).toBeNull();
+  });
+});
+
+describe("a Claude sign-in connects Anthropic for coding runs (TASK-3422)", () => {
+  const FRESH_BOX = { coding_agent_enabled: true, clawai_token: "claw_token", [CODING_AGENT_PROVIDER_CONFIG_KEY]: "clawbox-ai", coding_agent_providers: ["clawbox-ai"] };
+
+  it("adds Anthropic to the connected providers and leaves the owner's default where it was", async () => {
+    configGet.mockImplementation(async (key: string) => (FRESH_BOX as Record<string, unknown>)[key]);
+    configGetAll.mockResolvedValue(FRESH_BOX);
+    await connectAnthropicForCoding();
+    expect(configSet).toHaveBeenCalledWith("coding_agent_providers", ["clawbox-ai", "anthropic"]);
+    expect(configSet).not.toHaveBeenCalledWith(CODING_AGENT_PROVIDER_CONFIG_KEY, expect.anything());
+  });
+
+  it("writes nothing when Anthropic is already connected, or under the local-only AI lock", async () => {
+    await connectAnthropicForCoding();
+    expect(configSet).not.toHaveBeenCalled();
+    configGetAll.mockResolvedValue(FRESH_BOX);
+    cloudAiLockOn.mockResolvedValue(true);
+    await connectAnthropicForCoding();
+    expect(configSet).not.toHaveBeenCalled();
   });
 });
 

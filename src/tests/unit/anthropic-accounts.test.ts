@@ -115,6 +115,20 @@ describe("migrating the single legacy credential", () => {
     expect(prepared?.credential).toEqual({ kind: "api_key", secret: LEGACY_KEY });
   });
 
+  it("leaves a box whose chat holds its own Claude sign-in as it was: nothing imported, nothing moved (TASK-3422)", async () => {
+    // A box set up before one sign-in served the whole box: the chat's Claude
+    // sign-in is the gateway's own, the list is empty. An update changes nothing.
+    const before = { ai_model_provider: "anthropic", ai_model: "anthropic/claude-opus-5-5", clawai_token: "claw_keep_me" };
+    writeConfig(before);
+    const state = await pool.readPoolState();
+    expect(state.accounts).toEqual([]);
+    expect(state.activeId).toBeNull();
+    expect(state.gateway).toBeNull();
+    expect(secretsText()).toBe("");
+    const after = readConfig();
+    expect(Object.fromEntries(Object.keys(before).map((k) => [k, after[k]]))).toEqual(before);
+  });
+
   it("puts the owner's `claude` sign-in after the key, with its email", async () => {
     writeConfig({ anthropic_api_key: LEGACY_KEY });
     signInWithClaude("me@example.com");

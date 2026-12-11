@@ -191,6 +191,26 @@ describe("a move of the active account", () => {
     expect(gateway.map((c) => c.change.toId)).toEqual([third.id]);
   });
 
+  it("says the final outcome once the gateway takes the account after its pass failed (TASK-3422)", async () => {
+    // On the box: an account added while the gateway was restarting; the pass
+    // failed, and the keeper's next one put the account in 43 s later.
+    const { work, personal } = await twoAccounts();
+    consumer("gateway", { status: "failed", code: "write_failed", count: null });
+    await pool.markLimited(work.id, Date.now() + 60_000, "session");
+    await swap.whenSwapsSettled();
+    const gatewayOutcome = async () => (await pool.describePool()).lastSwap?.consumers.gateway;
+    expect(await gatewayOutcome()).toMatchObject({ status: "failed" });
+
+    // A gateway on another account, or one with a write still owed, is not it.
+    await gatewayOn(work.id);
+    expect(await gatewayOutcome()).toMatchObject({ status: "failed" });
+    await gatewayOn(personal.id, true);
+    expect(await gatewayOutcome()).toMatchObject({ status: "failed" });
+
+    await gatewayOn(personal.id);
+    expect(await gatewayOutcome()).toEqual({ status: "ok", code: "switched", count: null });
+  });
+
   it("files a consumer that throws as failed and carries on with the next", async () => {
     const { work } = await twoAccounts();
     consumer("coding", async () => { throw new Error("boom"); });

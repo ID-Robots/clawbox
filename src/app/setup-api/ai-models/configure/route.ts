@@ -2622,6 +2622,85 @@ async function withGatewayOfflineHint(response: Response): Promise<Response> {
   return NextResponse.json({ ...body, error }, { status: response.status });
 }
 
+/**
+ * ONE CLAUDE SIGN-IN FOR THE WHOLE BOX (TASK-3422). A Claude subscription
+ * sign-in made for the chat, on a box whose chat runs on OpenClaw, is taken
+ * into the box's Anthropic account list (src/lib/anthropic-accounts.ts) — the
+ * ONE holder of the tokens, the one that refreshes them — and the chat is put
+ * on that list exactly as the accounts card's "Use these accounts for the
+ * chat too" puts it (`putChatOnPool`): the gateway holds the list's accounts
+ * as bearer profiles it never refreshes, and the chat's model is set through
+ * Settings' own "make this the default". No `anthropic:default` OAuth profile
+ * is written, so core keeps no second copy of the refresh token to race the
+ * list's renewals, and the Coding Agent runs on the same account with no
+ * second sign-in. The same account signed in again is the same row, renewed.
+ *
+ * The handoff is consumed only once the account is stored, like the card's
+ * own `connect_oauth`. Nothing answered or logged carries a token.
+ */
+async function signChatInThroughAccountList(): Promise<Response> {
+  const [{ readHandoffTokens, clearHandoffTokens }, { addOAuthAccount, AnthropicAccountError }, { putChatOnPool }, { POST: setDefaultProvider }] = await Promise.all([
+    import("@/lib/oauth-handoff"),
+    import("@/lib/anthropic-accounts"),
+    import("@/lib/anthropic-gateway"),
+    import("@/app/setup-api/providers/default/route"),
+  ]);
+  const handoff = await readHandoffTokens();
+  if (!handoff.ok) return NextResponse.json({ error: handoff.error }, { status: 400 });
+  // Positively Anthropic's: a handoff that names no provider is the device
+  // flow's older shape, which meant OpenAI — never filed as a Claude account.
+  if (handoff.tokens.provider !== "anthropic") {
+    await clearHandoffTokens();
+    return NextResponse.json({ error: "The sign-in that just completed was not an Anthropic one. Start it again." }, { status: 400 });
+  }
+  const { accessToken, refreshToken, expiresIn, accountEmail } = handoff.tokens;
+  let accountId: string;
+  try {
+    accountId = (await addOAuthAccount({
+      email: accountEmail,
+      tokens: { access: accessToken, refresh: refreshToken, expires: expiresIn !== null ? Date.now() + expiresIn * 1000 : null },
+    })).id;
+  } catch (err) {
+    if (err instanceof AnthropicAccountError) {
+      return NextResponse.json({ error: err.message, code: err.code }, { status: err.code === "store_unavailable" ? 503 : 409 });
+    }
+    throw err;
+  }
+  await clearHandoffTokens();
+  console.log(`[configure] the chat's Claude sign-in is in the box's Anthropic accounts (${accountId})`);
+  try {
+    const { connectAnthropicForCoding } = await import("@/lib/coding-agent");
+    await connectAnthropicForCoding();
+  } catch (err) {
+    console.warn("[configure] could not connect Anthropic for coding runs:", err instanceof Error ? logSafe(err.message) : err);
+  }
+  let warning: string | undefined;
+  const result = await putChatOnPool(async () => {
+    const res = await setDefaultProvider(new Request("http://localhost/setup-api/providers/default", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ provider: "anthropic" }),
+    }));
+    const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+    if (res.ok) {
+      if (typeof data.warning === "string" && data.warning) warning = data.warning;
+      return { ok: true as const };
+    }
+    const error = data.kind === "provider_disabled"
+      ? "Anthropic is switched off in Settings → Providers. Switch it on first."
+      : typeof data.error === "string" && data.error.trim() && data.error !== "provider_unconfigured"
+        ? data.error
+        : "The chat's model could not be set. See the box's log.";
+    return { ok: false as const, error, status: res.status };
+  });
+  if (!result.ok) {
+    // The account stays on the list for coding runs; the chat is where it was.
+    return NextResponse.json({ error: result.error, code: result.code }, { status: result.status });
+  }
+  if (result.warning) warning = result.warning;
+  return NextResponse.json({ success: true, ...(warning ? { warning } : {}) });
+}
+
 async function configureModel(request: Request, gateway: GatewayTracker): Promise<Response> {
   // Hoisted so the catch can classify the failure without re-parsing the body —
   // a local-model or wrong-edition failure must not be reported as a credential
@@ -2766,6 +2845,19 @@ async function configureModel(request: Request, gateway: GatewayTracker): Promis
     }
     requestProvider = provider;
     requestScope = scope;
+    // A Claude sign-in for the chat on a box whose chat runs on OpenClaw goes
+    // into the box's Anthropic account list (TASK-3422): see the function.
+    // Hermes holds its own Claude sign-in, so a box on Hermes is not routed here.
+    if (
+      provider === "anthropic"
+      && authMode === "subscription"
+      && pendingHandoffTokensPath
+      && scope === "primary"
+      && !openclawIsAbsent()
+      && (await getActiveHarness().catch(() => null)) === "openclaw"
+    ) {
+      return await signChatInThroughAccountList();
+    }
     // `clawaiTier` arrives in the plan picker's vocabulary — from the panel's
     // save and from `clawai/poll` forwarding the session's tier — where Free is
     // a plan the device runs on "flash", as `uiTierToDeviceTier` and both Hermes

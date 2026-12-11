@@ -38,7 +38,8 @@ vi.mock("@/lib/anthropic-accounts", async (importOriginal) => ({
 }));
 
 const simulateAnthropicLimit = vi.hoisted(() => vi.fn());
-vi.mock("@/lib/coding-agent", () => ({ simulateAnthropicLimit }));
+const connectAnthropicForCoding = vi.hoisted(() => vi.fn(async () => undefined));
+vi.mock("@/lib/coding-agent", () => ({ simulateAnthropicLimit, connectAnthropicForCoding }));
 
 const announceAnthropicLimit = vi.hoisted(() => vi.fn(async () => undefined));
 vi.mock("@/lib/coding-agent-notify", () => ({ announceAnthropicLimit }));
@@ -194,6 +195,9 @@ describe("changing the pool", () => {
     expect(text).not.toContain(ACCESS);
     expect(text).not.toContain(REFRESH);
     expect(JSON.parse(text).accountId).toBe("cccccccc");
+    // TASK-3422: one sign-in is enough for a coding run on it — Anthropic is
+    // connected for the coding agent, with no trip to its settings.
+    expect(connectAnthropicForCoding).toHaveBeenCalledTimes(1);
   });
 
   it("keeps the handoff for a retry when the account could not be stored", async () => {
@@ -202,6 +206,7 @@ describe("changing the pool", () => {
     const res = await post({ action: "connect_oauth" });
     expect(res.status).toBe(503);
     expect(handoff.clearHandoffTokens).not.toHaveBeenCalled();
+    expect(connectAnthropicForCoding).not.toHaveBeenCalled();
   });
 
   it("refuses a sign-in that was not Anthropic's, or that is not there", async () => {

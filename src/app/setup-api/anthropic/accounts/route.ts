@@ -23,7 +23,7 @@ import { syncGatewayNow, putChatOnPool } from "@/lib/anthropic-gateway";
 import { getActiveHarness } from "@/lib/harness";
 import { startAnthropicSwap } from "@/lib/anthropic-swap";
 import { looksLikeAnthropicKey, MAX_ANTHROPIC_KEY_CHARS, verifyAnthropicKey } from "@/lib/coding-anthropic";
-import { simulateAnthropicLimit } from "@/lib/coding-agent";
+import { connectAnthropicForCoding, simulateAnthropicLimit } from "@/lib/coding-agent";
 import { clearHandoffTokens, readHandoffTokens } from "@/lib/oauth-handoff";
 import { gatewayIsAbsent, openclawIsAbsent } from "@/lib/openclaw-config";
 import { hasPersonSession } from "@/lib/owner-session";
@@ -268,6 +268,7 @@ export async function POST(request: Request) {
         await clearHandoffTokens();
         extra.accountId = account.id;
         console.error(`[anthropic-accounts] the owner connected a Claude account (${account.id})`);
+        await connectAnthropicForCoding();
         break;
       }
       case "reauth_oauth": {

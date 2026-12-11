@@ -1408,10 +1408,23 @@ export async function updateSwapConsumer(eventId: string, name: SwapConsumerName
   });
 }
 
-/** Where the chat stands on the pool (src/lib/anthropic-gateway.ts); null when it does not run on it. */
+/**
+ * Where the chat stands on the pool (src/lib/anthropic-gateway.ts); null when it does not run on it.
+ *
+ * It is also the swap's FINAL word for the chat (TASK-3422): a gateway pass
+ * that failed — the account was added while the gateway was restarting — is
+ * followed by the keeper's next pass, which puts the account in. Once the
+ * gateway leads with the swap's account and nothing is owed, the "could not be
+ * switched" the fan-out recorded is history, and the card says it switched.
+ */
 export async function setGatewayMirror(mirror: GatewayMirror | null): Promise<void> {
   await mutate((file) => {
     file.gateway = mirror && file.accounts.some((a) => a.id === mirror.accountId) ? { ...mirror } : null;
+    const swap = file.lastSwap;
+    const seen = swap?.consumers.gateway;
+    if (swap && seen && (seen.status === "failed" || seen.status === "pending") && file.gateway && !file.gateway.pending && file.gateway.accountId === swap.toId) {
+      swap.consumers = { ...swap.consumers, gateway: { status: "ok", code: "switched", count: null } };
+    }
   });
 }
 
