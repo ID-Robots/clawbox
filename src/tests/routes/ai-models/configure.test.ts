@@ -3792,17 +3792,50 @@ describe("POST /setup-api/ai-models/configure", () => {
       expect(accountList.order.value).toEqual(["cccccccc", "aaaaaaaa", "bbbbbbbb"]);
     });
 
-    it("keeps the sign-in when the list cannot be reordered: the account is stored and the chat still moves", async () => {
+    it("keeps the sign-in when the list cannot be reordered: the account is stored, tried again on a fresh list, and the answer says the chat stayed", async () => {
       const { AnthropicAccountError } = await import("@/lib/anthropic-accounts");
       accountList.order.value = ["aaaaaaaa", "cccccccc"];
-      accountList.reorderAccounts.mockRejectedValue(new AnthropicAccountError("store_unavailable", "The store would not write."));
+      // The list changes under the first reorder (an account added meanwhile).
+      accountList.reorderAccounts.mockImplementationOnce(async () => {
+        accountList.order.value = ["aaaaaaaa", "cccccccc", "dddddddd"];
+        throw new AnthropicAccountError("invalid", "The new order must name every account exactly once.");
+      }).mockRejectedValueOnce(new AnthropicAccountError("store_unavailable", "The store would not write."));
       const warn = vi.spyOn(console, "warn");
+
+      const res = await configurePost(signIn());
+      const body = await res.json();
+
+      expect(res.status).toBe(200);
+      expect(accountList.reorderAccounts).toHaveBeenCalledTimes(2);
+      expect(accountList.reorderAccounts.mock.calls[0][0]).toEqual(["cccccccc", "aaaaaaaa"]);
+      expect(accountList.reorderAccounts.mock.calls[1][0]).toEqual(["cccccccc", "aaaaaaaa", "dddddddd"]);
+      expect(accountList.putChatOnPool).toHaveBeenCalledTimes(1);
+      expect(lines(warn)).toContain("could not put the signed-in Claude account first");
+      expect(body).toEqual({ success: true, warning: expect.stringContaining("the chat stayed on the account that was active before") });
+    });
+
+    it("keeps the reorder's warning first beside the model step's own", async () => {
+      const { AnthropicAccountError } = await import("@/lib/anthropic-accounts");
+      accountList.reorderAccounts.mockRejectedValue(new AnthropicAccountError("store_unavailable", "The store would not write."));
+      accountList.setChatModel.mockResolvedValue(new Response(JSON.stringify({ model: "anthropic/claude-opus-5-5", warning: "The gateway is still restarting." }), { status: 502 }));
+
+      const body = await (await configurePost(signIn())).json();
+
+      expect(body.success).toBe(true);
+      expect(body.warning).toMatch(/^The Claude sign-in is saved, but the chat stayed on the account that was active before.* The gateway is still restarting\.$/);
+    });
+
+    it("first reorder fails, the retry succeeds: no warning, new account first", async () => {
+      const { AnthropicAccountError } = await import("@/lib/anthropic-accounts");
+      const reorder = accountList.reorderAccounts.getMockImplementation()!;
+      accountList.reorderAccounts.mockRejectedValueOnce(new AnthropicAccountError("store_unavailable", "The store would not write.")).mockImplementation(reorder);
 
       const res = await configurePost(signIn());
 
       expect(res.status).toBe(200);
-      expect(accountList.putChatOnPool).toHaveBeenCalledTimes(1);
-      expect(lines(warn)).toContain("could not put the signed-in Claude account first");
+      expect(await res.json()).toEqual({ success: true });
+      expect(accountList.reorderAccounts).toHaveBeenCalledTimes(2);
+      expect(accountList.order.value).toEqual(["cccccccc", "aaaaaaaa", "bbbbbbbb"]);
     });
 
     it("refuses a malformed model before anything is stored, the handoff kept for the retry", async () => {

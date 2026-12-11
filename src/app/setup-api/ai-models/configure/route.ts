@@ -2695,12 +2695,22 @@ async function signChatInThroughAccountListLocked(model: string): Promise<Respon
   // list's order, which makes it the active one (when it can answer — a
   // renewed row keeps a limit) the way the card's own reorder does: the add
   // alone appends it and leaves another account active. Renewed or new alike.
-  // A reorder that fails costs the lead, not the sign-in.
-  try {
-    const ids = (await readAccounts()).map((a) => a.id);
-    await reorderAccounts([accountId, ...ids.filter((id) => id !== accountId)]);
-  } catch (err) {
-    console.warn("[configure] could not put the signed-in Claude account first:", err instanceof Error ? logSafe(err.message) : err);
+  // A reorder that fails costs the lead, not the sign-in. It is tried once
+  // more on a fresh read (the reorder refuses an order that misses an account
+  // added or removed in between); failing again, the answer says the chat
+  // stayed on the account that was active.
+  let reorderWarning: string | undefined;
+  for (let attempt = 1; attempt <= 2; attempt += 1) {
+    try {
+      const ids = (await readAccounts()).map((a) => a.id);
+      await reorderAccounts([accountId, ...ids.filter((id) => id !== accountId)]);
+      break;
+    } catch (err) {
+      console.warn("[configure] could not put the signed-in Claude account first:", err instanceof Error ? logSafe(err.message) : err);
+      if (attempt === 2) {
+        reorderWarning = "The Claude sign-in is saved, but the chat stayed on the account that was active before: the account list could not put it first. Move it to the top of the Anthropic accounts to use it for the chat.";
+      }
+    }
   }
   try {
     const { connectAnthropicForCoding } = await import("@/lib/coding-agent");
@@ -2755,7 +2765,9 @@ async function signChatInThroughAccountListLocked(model: string): Promise<Respon
   // The swap this add recorded while the chat was elsewhere: the chat is on
   // the account now, which is that swap's outcome ("Last swap", TASK-3422).
   await noteChatJoinedSwap(accountId, signedAt).catch(() => {});
-  return NextResponse.json({ success: true, ...(warning ? { warning } : {}) });
+  // The reorder's word first: neither the model's nor its own is lost.
+  const said = [reorderWarning, warning].filter(Boolean).join(" ");
+  return NextResponse.json({ success: true, ...(said ? { warning: said } : {}) });
 }
 
 async function configureModel(request: Request, gateway: GatewayTracker): Promise<Response> {
