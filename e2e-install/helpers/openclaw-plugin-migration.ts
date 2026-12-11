@@ -199,6 +199,14 @@ export interface DoctorPass {
   rewriteAt: number;
   /** Doctor committed the automatic legacy-config repair planned from its earlier snapshot. */
   automaticRepairAt: number;
+  /**
+   * Doctor recorded codex's obligation but held package convergence because the
+   * updating parent still owned its install records ("Package convergence must
+   * wait until…"). That is the one case where the repair may land before the
+   * obligation rewrite: the installer carries the deferred plugin's config
+   * across the write instead of replaying the rewrite after it.
+   */
+  deferredConvergence: boolean;
   migratedLegacyKeys: boolean;
   /** Doctor deferred the heartbeat repair because the cron partition was not ready. */
   cronDeferral: boolean;
@@ -230,6 +238,8 @@ function readPass(lines: JournalLine[]): DoctorPass {
     refreshed: /Refreshed stale configured plugin "codex"/.test(text),
     rewriteAt: text.search(/"codex" data\/settings upgrade is unfinished: The installed plugin has not confirmed/),
     automaticRepairAt: text.indexOf("Doctor: automatic config repair"),
+    deferredConvergence: /"codex" data\/settings upgrade is unfinished: Package convergence must wait until the updating parent releases its install records/
+      .test(text),
     migratedLegacyKeys: text.includes("Migrated legacy config keys in the active openclaw.json"),
     cronDeferral: /select the cron partition and migrate heartbeat settings|cron and heartbeat data migration is deferred/
       .test(text),
@@ -255,11 +265,18 @@ export function summarizeDoctor(lines: JournalLine[]): DoctorSummary {
 
 /**
  * Why the first pass did NOT exercise the path a retired config key opens, or
- * null when it did. The path, in the pinned core's order: the config holds a
- * key the new core does not know, so doctor plans an automatic repair from a
- * snapshot; it refreshes the stale codex and records its obligation; it then
- * rewrites that obligation; and only after that commits the repair, carrying
- * the obligation list of the earlier snapshot.
+ * null when it did. The path: the config holds a key the new core does not
+ * know, so doctor plans an automatic repair from a snapshot; it refreshes the
+ * stale codex and records its obligation; it then rewrites that obligation;
+ * and after that commits the repair, carrying the obligation list of the
+ * earlier snapshot.
+ *
+ * The order is strict only when the pass could have ordered it. With codex's
+ * package convergence deferred — the updating parent still holds the plugin's
+ * install records — the rewrite cannot precede the repair, and the installer
+ * keeps the deferred plugin's config across the write instead
+ * (preserveDeferredPluginMigrationConfig). The obligation itself still has to
+ * complete, which the spec proves from the core's own row.
  */
 export function retiredKeyPathMissed(pass: DoctorPass | undefined): string | null {
   if (!pass) return "fixture: no doctor pass in openclaw_install's journal after the trigger";
@@ -270,10 +287,12 @@ export function retiredKeyPathMissed(pass: DoctorPass | undefined): string | nul
     return "fixture: the config held no key the new core retires; the conflict path was not exercised";
   }
   if (!pass.refreshed) return "fixture: doctor did not refresh the stale codex plugin in its first pass";
-  if (pass.rewriteAt < 0 || pass.automaticRepairAt < pass.rewriteAt) {
-    return "fixture: the config repair did not follow codex's obligation rewrite; the conflict path was not exercised";
-  }
-  return null;
+  if (pass.rewriteAt < 0) return "fixture: doctor never recorded codex's obligation in its first pass";
+  if (pass.automaticRepairAt >= pass.rewriteAt) return null;
+  // Repair before rewrite is the contract's own order when convergence was
+  // deferred; anywhere else it means the conflict path was not exercised.
+  if (pass.deferredConvergence) return null;
+  return "fixture: the config repair did not follow codex's obligation rewrite; the conflict path was not exercised";
 }
 
 /** One line per pass, for the job log and the annotations. */
@@ -282,6 +301,7 @@ export function describePass(pass: DoctorPass, index: number): string {
   return `pass ${index + 1}: exit ${pass.exit ?? "not printed by this installer"}; ` +
     `retired key at start ${yes(pass.retiredKey)}; codex refreshed ${yes(pass.refreshed)}; ` +
     `obligation rewrite ${yes(pass.rewriteAt >= 0)}; automatic config repair ${yes(pass.automaticRepairAt >= 0)}; ` +
+    `convergence deferred ${yes(pass.deferredConvergence)}; ` +
     `legacy keys migrated ${yes(pass.migratedLegacyKeys)}; cron deferral ${yes(pass.cronDeferral)}; ` +
     `conflict ${pass.conflictPhase ? `during ${pass.conflictPhase}` : "none"}; doctor complete ${yes(pass.complete)}`;
 }
