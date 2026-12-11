@@ -217,6 +217,18 @@ describe("waitForTrialClawai", () => {
     expect(fetchMock).toHaveBeenCalledTimes(4);
   });
 
+  it("keeps holding through a 200 without a known state once the box said it is setting up", async () => {
+    let i = 0;
+    fetchMock.mockImplementation(async () => {
+      i += 1;
+      if (i === 2) return new Response("{}", { status: 200 });
+      return new Response(JSON.stringify({ trial: true, clawai: i === 1 ? "starting" : "ready" }), { status: 200 });
+    });
+    const c = clock();
+    await expect(waitForTrialClawai(true, { now: c.now, sleep: c.sleep })).resolves.toBe("ready");
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
   it("gives up after about three minutes, and the message is not sent", async () => {
     answers("starting");
     const c = clock();

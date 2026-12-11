@@ -118,7 +118,9 @@ async function readTrialClawaiState(signal?: AbortSignal): Promise<TrialClawaiSt
     const body = await res.json() as { clawai?: unknown };
     const state = body?.clawai;
     if (state === "ready") clawaiReady = true;
-    return state === "starting" || state === "ready" || state === "failed" ? state : "none";
+    // Only an explicit `none` is the box's answer: a body without a known
+    // `clawai` is no answer, and does not end a hold the box said to keep.
+    return state === "starting" || state === "ready" || state === "failed" || state === "none" ? state : "unanswered";
   } catch (err) {
     // Stop's own abort is not an answer either way: askWithin settles it.
     if (signal?.aborted) throw err;
