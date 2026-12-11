@@ -45,6 +45,11 @@ export async function POST(request: Request) {
   try {
     const result = await applyTrialBoxTunnel(read.hostname, read.token);
     if (result === "refused") return NextResponse.json({ ok: false, code: "token_refused" }, { status: 409 });
+    // Stored, but the tunnel is not on it: retryable, and the next hand-over restarts it.
+    if (result === "restart_failed") {
+      console.error("[trial/tunnel] the named tunnel was stored but the tunnel did not restart onto it");
+      return NextResponse.json({ ok: false, code: "restart_failed" }, { status: 503 });
+    }
     console.log(`[trial/tunnel] named tunnel ${result}`);
     return NextResponse.json({ ok: true, result });
   } catch (err) {

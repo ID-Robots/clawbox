@@ -85,7 +85,7 @@ const OFFLINE = /No internet connection/;
 const POOL_AGENT = "scripts/trial/pool-agent.mjs";
 let calls: string[] = [];
 
-function box({ trial, targetHasTrial }: { trial: boolean; targetHasTrial: boolean }): void {
+function box({ trial, targetHasTrial, online = false }: { trial: boolean; targetHasTrial: boolean; online?: boolean }): void {
   writeFileSync(path.join(root, ".update-branch"), "main\n");
   mkdirSync(path.join(root, "config"), { recursive: true });
   writeFileSync(path.join(root, "config", "openclaw-target.txt"), "2026.12.2\n");
@@ -103,7 +103,7 @@ function box({ trial, targetHasTrial }: { trial: boolean; targetHasTrial: boolea
       if (args.some((a) => a.endsWith(":config/openclaw-target.txt"))) return ok("2026.12.2\n");
       return ok();
     }
-    if (cmd.includes("ping")) return cb(new Error("ping: unreachable"));
+    if (cmd.includes("ping")) return online ? ok() : cb(new Error("ping: unreachable"));
     return ok();
   }) as never);
   vi.stubGlobal("fetch", vi.fn(async () => { throw new Error("offline"); }));
@@ -170,6 +170,24 @@ describe("a trial box's update target (TASK-3179)", () => {
     expect(askedForPoolAgent()).toBe(true);
     expect(state.errorCode).toBeUndefined();
     expect(state.error).toMatch(OFFLINE);
+  });
+
+  it("refuses a run resumed at the restart step whose branch no longer has trial support", async () => {
+    // An earlier run was interrupted at the restart (which resets the checkout
+    // to the update branch); the owner changed the branch since.
+    box({ trial: true, targetHasTrial: false, online: true });
+    vi.mocked(get).mockImplementation((async (key: string) => {
+      if (key === "update_interrupted_at") return "2026-12-10T10:00:00.000Z";
+      if (key === "update_interrupted_detail") return { cause: "reboot", step: "restart" };
+      return undefined;
+    }) as never);
+
+    const state = await runToVerdict();
+
+    expect(state.errorCode).toBe("trial_target_unsupported");
+    expect(askedForPoolAgent()).toBe(true);
+    expect(dispatched("bootstrap_updater")).toBe(false);
+    expect(gitCalls("reset")).toEqual([]);
   });
 
   it("does not ask a box that is not a trial", async () => {

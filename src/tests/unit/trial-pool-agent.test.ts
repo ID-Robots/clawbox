@@ -1,3 +1,4 @@
+import { getEventListeners } from "node:events";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -9,7 +10,10 @@ import {
   DEFAULTS,
   PORTAL,
   backoffMs,
+  clawaiEnvActive,
+  clawaiEnvActiveFile,
   clawaiEnvFor,
+  markClawaiEnvActive,
   parseClaim,
   prepareClawai,
   readConfig,
@@ -17,6 +21,7 @@ import {
   readTunnelUrl,
   runAgent,
   runClaimed,
+  systemDeps,
   validTunnelUrl,
   writeClawaiEnv,
 } from "../../../scripts/trial/pool-agent.mjs";
@@ -236,6 +241,54 @@ describe("clawaiEnvFor / writeClawaiEnv", () => {
     expect(fs.readFileSync(file, "utf-8")).toContain("CLAWBOX_AI_PROXY_URL=https://other.example/api/ai");
     expect(fs.readdirSync(dir)).toEqual(["trial-clawai.env"]);
   });
+
+  it("tells a file the services were restarted onto from one only written", () => {
+    const file = path.join(dir, "trial-clawai.env");
+    writeClawaiEnv(file, PORTAL_URL);
+    // Written, then the agent was stopped before the restarts: not active.
+    expect(clawaiEnvActive(file, PORTAL_URL)).toBe(false);
+    markClawaiEnvActive(file, PORTAL_URL);
+    expect(clawaiEnvActive(file, PORTAL_URL)).toBe(true);
+    expect(fs.readFileSync(clawaiEnvActiveFile(file), "utf-8")).toBe(clawaiEnvFor(PORTAL_URL));
+    // Another portal: the file changes, and is not active until noted again.
+    writeClawaiEnv(file, "https://other.example");
+    expect(clawaiEnvActive(file, "https://other.example")).toBe(false);
+    expect(fs.readdirSync(dir).sort()).toEqual(["trial-clawai.env", "trial-clawai.env.active"]);
+  });
+});
+
+describe("systemDeps markClaimed", () => {
+  it("replaces the marker whole, and leaves the previous one when a write fails", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "trial-marker-"));
+    try {
+      const marker = path.join(dir, "trial-claimed");
+      const deps = systemDeps({ secret: SECRET, vmId: "vm-1", portalUrl: PORTAL_URL }, { claimedMarker: marker });
+      deps.markClaimed({ claimId: "claim_1", ok: true, acked: false });
+      // The next write cannot be made (its temporary path is taken by a directory).
+      fs.mkdirSync(`${marker}.${process.pid}.tmp`);
+      expect(() => deps.markClaimed({ claimId: "claim_1", ok: true, acked: true })).toThrow();
+      expect(deps.readClaimed()).toEqual({ claimId: "claim_1", ok: true, acked: false });
+      fs.rmdirSync(`${marker}.${process.pid}.tmp`);
+      deps.markClaimed({ claimId: "claim_1", ok: true, acked: true });
+      expect(deps.readClaimed()).toEqual({ claimId: "claim_1", ok: true, acked: true });
+      expect(fs.readdirSync(dir)).toEqual(["trial-claimed"]);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("systemDeps sleep", () => {
+  it("leaves no abort listener behind once a sleep ends", async () => {
+    const { sleep } = systemDeps({ secret: SECRET, vmId: "vm-1", portalUrl: PORTAL_URL });
+    const controller = new AbortController();
+    for (let i = 0; i < 5; i += 1) await sleep(1, controller.signal);
+    expect(getEventListeners(controller.signal, "abort")).toHaveLength(0);
+    const pending = sleep(60_000, controller.signal);
+    expect(getEventListeners(controller.signal, "abort")).toHaveLength(1);
+    controller.abort();
+    await pending;
+  });
 });
 
 describe("readBuildSha", () => {
@@ -270,6 +323,7 @@ function world(opts: {
   record?: Record<string, unknown> | null;
   tunnel?: (string | null)[];
   onApply?: () => void;
+  onAck?: () => void;
   markThrows?: boolean;
   desktop?: boolean;
 } = {}) {
@@ -319,7 +373,10 @@ function world(opts: {
       if (!(r instanceof Error) && r.status === 200) tunnel = [NAMED];
       return answer(r);
     }
-    if (url === `${PORTAL_URL}${PORTAL.ackPath}`) return answer(next(queues.ack, { status: 200 }));
+    if (url === `${PORTAL_URL}${PORTAL.ackPath}`) {
+      opts.onAck?.();
+      return answer(next(queues.ack, { status: 200 }));
+    }
     if (url === `${PORTAL_URL}${PORTAL.journeyPath}`) return answer(next(queues.journey, { status: 200, body: { ok: true } }));
     throw new Error(`unexpected ${url}`);
   };
@@ -367,7 +424,8 @@ function expectNoSecretsIn(lines: string[]) {
 
 describe("runAgent", () => {
   it("tunnel up, ready, claim, apply, ack — then done", async () => {
-    const w = world({ claims: [{ status: 204 }, { status: 204 }, { status: 200, body: validClaim() }] });
+    const markedAtAck: number[] = [];
+    const w = world({ claims: [{ status: 204 }, { status: 204 }, { status: 200, body: validClaim() }], onAck: () => markedAtAck.push(w.marked.length) });
     await expect(runAgent(w.deps)).resolves.toBe("claimed");
 
     const order = w.calls.map((c) => c.url.replace(PORTAL_URL, "portal:").replace(TUNNEL, "tunnel:"));
@@ -398,6 +456,7 @@ describe("runAgent", () => {
     expect(ack.timings.appliedMs).toBeGreaterThanOrEqual(ack.timings.receivedMs);
     expect(w.removed()).toBe(1);
     // Down before the ack, so a restart cannot take a second claim; then acked.
+    expect(markedAtAck).toEqual([1]);
     expect(w.marked.map((m) => [m.claimId, m.journeyId, m.ok, m.acked])).toEqual([
       ["claim_123456789", "journey_abcdefgh", true, false],
       ["claim_123456789", "journey_abcdefgh", true, true],
@@ -519,10 +578,43 @@ describe("runAgent", () => {
     expect(w.marked.at(-1)).toMatchObject({ acked: true });
   });
 
-  it("ends normally when the marker cannot be written", async () => {
-    const w = world({ markThrows: true });
+  it("ends normally when the marker cannot be written, and keeps reporting the claim it holds", async () => {
+    const opts = { markThrows: true, record: undefined };
+    const w = world(opts);
     await expect(runAgent(w.deps)).resolves.toBe("claimed");
     expect(w.logs).toContain("could not record the claim: ENOSPC");
+    // No marker on disk: the live process still knows it is claimed.
+    await expect(runAgent(w.deps)).resolves.toBe("already-claimed");
+    const controller = new AbortController();
+    const run = runClaimed(w.deps, controller.signal);
+    for (let i = 0; i < 100 && w.portalCalls(PORTAL.readyPath).every((c) => (c.body as { state: string }).state !== "claimed"); i += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    // The disk takes it again: the marker is written then.
+    opts.markThrows = false;
+    for (let i = 0; i < 100 && !w.marked.length; i += 1) await new Promise((resolve) => setTimeout(resolve, 5));
+    controller.abort();
+    await expect(run).resolves.toBe("stopped");
+    expect(w.portalCalls(PORTAL.readyPath).at(-1)?.body).toMatchObject({ state: "claimed" });
+    expect(w.marked.at(-1)).toMatchObject({ claimId: "claim_123456789", ok: true, acked: true });
+  });
+
+  it("settles within its deadline and keeps an unanswered ack in the marker", async () => {
+    const w = world({ ack: [{ status: 503 }] });
+    w.deps.options.settleDeadlineMs = 5_000;
+    const start = w.deps.now();
+    await expect(runAgent(w.deps)).resolves.toBe("claimed");
+    expect(w.deps.now() - start).toBeLessThanOrEqual(5_000);
+    expect(w.portalCalls(PORTAL.ackPath).length).toBeLessThan(DEFAULTS.ackAttempts);
+    expect(w.marked.at(-1)).toMatchObject({ ok: true, acked: false, ack: { claimId: "claim_123456789", ok: true } });
+    expect(w.logs).toContain("the portal did not take the ack yet: it is sent again");
+  });
+
+  it("does not keep an ack the portal refused for good", async () => {
+    const w = world({ ack: [{ status: 409, body: { error: "too_late" } }] });
+    await expect(runAgent(w.deps)).resolves.toBe("claimed");
+    expect(w.marked.at(-1)).toMatchObject({ acked: false, ackRefused: true });
+    expect(w.marked.at(-1)).not.toHaveProperty("ack");
   });
 
   it("stops polling when the unit is stopped", async () => {
@@ -575,6 +667,58 @@ describe("runClaimed", () => {
     expect(mismatch.portalCalls(PORTAL.journeyPath)).toHaveLength(1);
   });
 
+  it("sends an ack the pool phase could not deliver, then reports", async () => {
+    const ack = { claimId: "claim_123456789", ok: true, timings: { receivedMs: NOW, appliedMs: NOW + 900 } };
+    const w = world({ record: { ...record, acked: false, ack }, ack: [{ status: 503 }, new Error("ECONNRESET"), { status: 200 }] });
+    await runFor(w, () => w.marked.some((m) => m.acked === true));
+    const acks = w.portalCalls(PORTAL.ackPath);
+    expect(acks).toHaveLength(3);
+    expect(acks[2].body).toEqual({ vmId: "vm-1", ...ack });
+    expect(acks[2].headers.Authorization).toBe(`Bearer ${SECRET}`);
+    expect(w.marked.at(-1)).toMatchObject({ claimId: "claim_123456789", acked: true });
+    expect(w.marked.at(-1)).not.toHaveProperty("ack");
+  });
+
+  it("sends a failed claim's owed ack, then retires", async () => {
+    const ack = { claimId: "claim_123456789", ok: false, error: "http_500", timings: { receivedMs: NOW, appliedMs: NOW + 900 } };
+    const w = world({ record: { ...record, ok: false, acked: false, ack }, ack: [{ status: 502 }, { status: 200 }] });
+    await expect(runClaimed(w.deps)).resolves.toBe("retired");
+    expect(w.portalCalls(PORTAL.ackPath)).toHaveLength(2);
+    expect(w.portalCalls(PORTAL.readyPath)).toEqual([]);
+  });
+
+  it("keeps the desktop event pending through a long outage, slower", async () => {
+    const outage = Array.from({ length: 12 }, () => ({ status: 503 }));
+    const w = world({ record, desktop: true, journey: [...outage, { status: 200, body: { ok: true } }] });
+    await runFor(w, () => w.marked.some((m) => m.journeyAt));
+    expect(w.portalCalls(PORTAL.journeyPath)).toHaveLength(13);
+    expect(w.marked.at(-1)).toMatchObject({ journeyAt: expect.any(String) });
+    expect(w.logs).toContain("journey: the portal did not take the desktop event yet: trying again, slower");
+  });
+
+  it("reports only a tunnel URL that answers: it waits while the record is missing or moving", async () => {
+    const OTHER = "https://silent-lake-9999.trycloudflare.com";
+    const w = world({ record, tunnel: [TUNNEL, null, null, OTHER, OTHER, NAMED] });
+    await runFor(w, () => w.portalCalls(PORTAL.readyPath).length > 0);
+    const urls = w.portalCalls(PORTAL.readyPath).map((c) => (c.body as { tunnelUrl: string }).tunnelUrl);
+    expect(urls[0]).toBe(NAMED);
+    expect(urls).not.toContain(TUNNEL);
+    expect(urls).not.toContain(OTHER);
+    expect(w.logs).toContain("the tunnel is moving: ready pings wait until it answers");
+  });
+
+  it("hands the named tunnel over again after a failure on the way, and not after the web server took it", async () => {
+    const offer = { status: 200, body: { ok: true, boxTunnel: { hostname: "dev-box1.clawbox.tech", token: NAMED_TOKEN } } };
+    const w = world({ record, ready: [offer, offer, offer], tunnelRoute: [{ status: 503 }, { status: 200, body: { ok: true, result: "switched" } }] });
+    w.deps.options.readyIntervalMs = 1_000;
+    await runFor(w, () => w.portalCalls(PORTAL.readyPath).some((c) => (c.body as { tunnelUrl: string }).tunnelUrl === NAMED));
+    // Once on the 503, once more on the next ready answer; never after it was taken.
+    expect(w.handed).toHaveLength(2);
+    expect(w.calls.filter((c) => c.url.endsWith(DEFAULTS.tunnelPath))).toHaveLength(2);
+    expect(w.logs).toContain("the web server did not take the named tunnel: HTTP 503");
+    expectNoSecretsIn(w.logs);
+  });
+
   it("is quiet on a VM whose claim failed", async () => {
     const w = world({ record: { ...record, ok: false } });
     await expect(runClaimed(w.deps)).resolves.toBe("retired");
@@ -613,6 +757,28 @@ describe("prepareClawai", () => {
     }
     expect(w.sleeps).toEqual([DEFAULTS.tunnelRetryMs, DEFAULTS.tunnelRetryMs]);
     expect(w.logs.at(-1)).toBe("ClawBox AI prepared for a claim (prepared)");
+  });
+
+  it("puts back the marker of a claim the web server holds, and polls for no other", async () => {
+    const claimedAt = new Date(NOW - 5_000).toISOString();
+    const w = world({ apply: [{ status: 200, body: { ok: true, prepared: "claimed", claimId: "claim_123456789", journeyId: "journey_abcdefgh", claimedAt } }], ack: [{ status: 409, body: { error: "too_late" } }] });
+    await expect(prepareClawai(w.deps)).resolves.toBe(true);
+    // Its ack is owed too: kept in the marker for runClaimed.
+    const at = Date.parse(claimedAt);
+    expect(w.marked).toEqual([expect.objectContaining({
+      claimId: "claim_123456789", journeyId: "journey_abcdefgh", ok: true, reconciled: true, acked: false,
+      ack: { claimId: "claim_123456789", ok: true, timings: { receivedMs: at, appliedMs: at } },
+    })]);
+    await expect(runAgent(w.deps)).resolves.toBe("already-claimed");
+    expect(w.portalCalls(PORTAL.claimPath)).toEqual([]);
+    // runClaimed sends it before it waits for the tunnel; a portal that has it already answers 409, which ends it.
+    const controller = new AbortController();
+    const run = runClaimed(w.deps, controller.signal);
+    for (let i = 0; i < 100 && !w.marked.some((m) => m.ackRefused); i += 1) await new Promise((resolve) => setTimeout(resolve, 5));
+    controller.abort();
+    await run;
+    expect(w.portalCalls(PORTAL.ackPath)).toHaveLength(1);
+    expect(w.marked.at(-1)).not.toHaveProperty("ack");
   });
 
   it("gives up without blocking the pool: twice on a failure, at once on a refusal, after its tries when nothing answers", async () => {

@@ -9,10 +9,10 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const store = vi.hoisted(() => new Map<string, unknown>());
 const trial = vi.hoisted(() => ({ isTrialBox: vi.fn(), readTrialClaimFile: vi.fn() }));
 const configure = vi.hoisted(() => ({ POST: vi.fn() }));
-const tasks = vi.hoisted(() => ({ startProviderSignInTask: vi.fn() }));
+const tasks = vi.hoisted(() => ({ startProviderSignInTask: vi.fn(), runningProviderAuthTask: vi.fn() }));
 const harness = vi.hoisted(() => ({ getActiveHarness: vi.fn() }));
 const hermes = vi.hoisted(() => ({ applyClawaiToHermes: vi.fn() }));
-const defaults = vi.hoisted(() => ({ runTrialClaimDefaults: vi.fn(), prepareTrialDefaults: vi.fn(), connectTrialClawkeep: vi.fn() }));
+const defaults = vi.hoisted(() => ({ runTrialClaimDefaults: vi.fn(), prepareTrialDefaults: vi.fn(), connectTrialClawkeep: vi.fn(), clawkeepUnpairMark: vi.fn() }));
 
 vi.mock("@/lib/config-store", () => ({
   get: vi.fn(async (key: string) => store.get(key)),
@@ -101,6 +101,8 @@ beforeEach(() => {
   tasks.startProviderSignInTask.mockReturnValue({ ok: true, started: true, task: { id: "task-1" } });
   configure.POST.mockResolvedValue(new Response(JSON.stringify({ success: true, gatewayRestarting: true }), { status: 200 }));
   defaults.connectTrialClawkeep.mockResolvedValue("none");
+  defaults.clawkeepUnpairMark.mockReturnValue(7);
+  tasks.runningProviderAuthTask.mockReturnValue(null);
 });
 
 describe("POST /setup-api/trial/apply", () => {
@@ -201,8 +203,9 @@ describe("POST /setup-api/trial/apply", () => {
     defaults.connectTrialClawkeep.mockReturnValueOnce(new Promise(() => {}));
     expect(spec.onEnd({ ok: false, error: "nope" })).toBeUndefined();
     expect(defaults.connectTrialClawkeep).toHaveBeenCalledTimes(2);
-    // The pairing only: the schedule is the apply's, and an owner's switch-off since stays.
-    expect(defaults.connectTrialClawkeep).toHaveBeenLastCalledWith(withClawkeep, { pairingOnly: true });
+    // The pairing only: the schedule is the apply's, and an owner's switch-off since stays;
+    // and only after the save's own account-switch unpair since the task started.
+    expect(defaults.connectTrialClawkeep).toHaveBeenLastCalledWith(withClawkeep, { pairingOnly: true, afterAccountSwitchSince: 7 });
 
     // The same claim again: asked again (it changes nothing twice) and answered.
     await expect(apply()).resolves.toMatchObject({ status: 200, body: { ok: true, already: true, clawai: "none", clawkeep: "connected" } });
@@ -238,13 +241,50 @@ describe("POST /setup-api/trial/apply", () => {
     await expect(apply()).resolves.toMatchObject({ status: 200, body: { ok: true, clawai: "none" } });
     expect(tasks.startProviderSignInTask).not.toHaveBeenCalled();
 
-    store.clear();
-    tasks.startProviderSignInTask.mockReturnValueOnce({ ok: false, running: { id: "other" } });
-    await expect(apply()).resolves.toMatchObject({ status: 200, body: { ok: true, clawai: "busy" } });
+    expect(store.has("trial_clawai_pending")).toBe(false);
+  });
+
+  it("queues ClawBox AI behind another provider change and starts it once that has ended", async () => {
+    vi.useFakeTimers();
+    try {
+      tasks.startProviderSignInTask.mockReturnValueOnce({ ok: false, running: { id: "other" } });
+      tasks.runningProviderAuthTask.mockReturnValue({ id: "other" });
+      await expect(apply()).resolves.toMatchObject({ status: 200, body: { ok: true, clawai: "queued" } });
+      expect(store.get("trial_clawai_pending")).toBe("claim_1");
+      // What claimClawaiState (src/lib/trial-clawai-state.ts) answers "starting" on.
+      const queued = Symbol.for("clawbox.trial.clawaiQueued");
+      expect((globalThis as unknown as Record<symbol, unknown>)[queued]).toBe("claim_1");
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(tasks.startProviderSignInTask).toHaveBeenCalledTimes(1);
+      tasks.runningProviderAuthTask.mockReturnValue(null);
+      await vi.advanceTimersByTimeAsync(3_000);
+      expect(tasks.startProviderSignInTask).toHaveBeenCalledTimes(2);
+      expect(tasks.startProviderSignInTask.mock.calls[1][0]).toMatchObject({ provider: "clawai", ask: { trialClaim: "claim_1" } });
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(tasks.startProviderSignInTask).toHaveBeenCalledTimes(2);
+      expect((globalThis as unknown as Record<symbol, unknown>)[queued]).toBeUndefined();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("starts ClawBox AI on a replay of the claim until its sign-in ran to its end", async () => {
+    await apply();
+    expect(store.get("trial_clawai_pending")).toBe("claim_1");
+    // The server stopped before the task ran, or it is still running: asked again (one task per ask).
+    await expect(apply()).resolves.toMatchObject({ status: 200, body: { ok: true, already: true, clawai: "started" } });
+    expect(tasks.startProviderSignInTask).toHaveBeenCalledTimes(2);
+    tasks.startProviderSignInTask.mock.calls[0][0].onEnd({ ok: false, error: "nope" });
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(store.has("trial_clawai_pending")).toBe(false);
+    await expect(apply()).resolves.toMatchObject({ status: 200, body: { ok: true, already: true, clawai: "none" } });
+    expect(tasks.startProviderSignInTask).toHaveBeenCalledTimes(2);
   });
 
   it("answers the same claim again without doing it twice, and refuses another", async () => {
     await apply();
+    tasks.startProviderSignInTask.mock.calls[0][0].onEnd({ ok: true, result: { success: true } });
+    await new Promise((resolve) => setImmediate(resolve));
     await expect(apply()).resolves.toMatchObject({ status: 200, body: { ok: true, already: true, clawai: "none" } });
     expect(tasks.startProviderSignInTask).toHaveBeenCalledTimes(1);
     trial.readTrialClaimFile.mockResolvedValueOnce({ kind: "claim", claim: claim({ claimId: "claim_2" }) });
@@ -301,9 +341,22 @@ describe("POST /setup-api/trial/apply {prepare: true}", () => {
     expect(prep.restartGateway).toHaveBeenCalledTimes(1);
   });
 
+  it("restarts the gateway again for a plugin installed by a prepare whose restart failed", async () => {
+    prep.readGatewayProviderAuth.mockReturnValue({ kind: "present", profiles: [{ profileId: "deepseek:default" }] });
+    prep.restartGateway.mockRejectedValueOnce(new Error("gateway did not come back"));
+    await expect(prepare()).resolves.toEqual({ status: 500, body: { ok: false, code: "prepare_failed" } });
+    // The plugin is on disk now; the restart is still owed.
+    prep.deepseekPluginOnDisk.mockResolvedValue(true);
+    await expect(prepare()).resolves.toMatchObject({ status: 200, body: { ok: true, prepared: "prepared" } });
+    expect(prep.restartGateway).toHaveBeenCalledTimes(2);
+    await expect(prepare()).resolves.toMatchObject({ status: 200, body: { ok: true, prepared: "already" } });
+    expect(prep.restartGateway).toHaveBeenCalledTimes(2);
+  });
+
   it("leaves a claimed box, a Hermes box and a box without a gateway alone", async () => {
     await apply();
-    await expect(prepare()).resolves.toMatchObject({ status: 200, body: { ok: true, prepared: "claimed" } });
+    // The claim's ids, so an agent without its marker reports this claim and polls for no other.
+    await expect(prepare()).resolves.toMatchObject({ status: 200, body: { ok: true, prepared: "claimed", claimId: "claim_1", journeyId: "journey_1", claimedAt: expect.any(String) } });
     store.clear();
     harness.getActiveHarness.mockResolvedValue("hermes");
     await expect(prepare()).resolves.toMatchObject({ status: 200, body: { ok: true, prepared: "skipped" } });

@@ -18,7 +18,7 @@ import crypto from "crypto";
 import { constants as fsConstants } from "fs";
 import fs from "fs/promises";
 import path from "./runtime-path";
-import { DATA_DIR, get, set, setMany } from "./config-store";
+import { DATA_DIR, get, getKnown, set, setMany } from "./config-store";
 import {
   isBoxTunnelHostname,
   isRefusedToken,
@@ -42,6 +42,10 @@ export const TRIAL_RECORD_KEY = "trial";
 export const TRIAL_LOGIN_USED_KEY = "trial_login_used_at";
 export const TRIAL_PASSWORD_PENDING_KEY = "trial_password_pending";
 export const TRIAL_DESKTOP_EVENT_KEY = "trial_desktop_event_at";
+/** A named tunnel stored whose tunnel restart has not succeeded yet (`applyTrialBoxTunnel`). */
+export const TRIAL_TUNNEL_RESTART_PENDING_KEY = "trial_tunnel_restart_pending";
+/** The claim whose ClawBox AI sign-in has yet to run to its end (the apply route). */
+export const TRIAL_CLAWAI_PENDING_KEY = "trial_clawai_pending";
 
 /** A login link the portal set to live longer is cut to this. */
 export const TRIAL_LOGIN_MAX_LIFETIME_MS = 24 * 60 * 60 * 1000;
@@ -210,22 +214,27 @@ export async function readTrialBoxTunnelFile(dir = TRIAL_CLAIM_DIR, ownerUid = 0
   return { kind: "tunnel", hostname: t.hostname, token: t.token };
 }
 
-export type TrialBoxTunnelResult = "switched" | "unchanged" | "refused";
+export type TrialBoxTunnelResult = "switched" | "unchanged" | "refused" | "restart_failed";
 
 /**
  * Switch to the named tunnel the way the device heartbeat does
  * (src/lib/portal-heartbeat.ts): the credential through named-tunnel.ts, a
  * token cloudflared already refused never stored again, the running tunnel
  * restarted onto it. run-tunnel.sh falls back to the quick tunnel by itself
- * when the named run fails.
+ * when the named run fails. A restart that failed is "restart_failed" and
+ * stays pending: the same credential handed over again restarts the tunnel
+ * then, instead of being "unchanged".
  */
 export async function applyTrialBoxTunnel(hostname: string, token: string): Promise<TrialBoxTunnelResult> {
   if (await isRefusedToken(token)) return "refused";
   const stored = await readNamedTunnelCredential();
-  if (stored?.hostname === hostname && stored.token === token) return "unchanged";
-  await writeNamedTunnelCredential({ hostname, token });
+  const held = stored?.hostname === hostname && stored.token === token;
+  if (held && (await get(TRIAL_TUNNEL_RESTART_PENDING_KEY)) !== true) return "unchanged";
+  if (!held) await writeNamedTunnelCredential({ hostname, token });
+  await set(TRIAL_TUNNEL_RESTART_PENDING_KEY, true);
   const { restartTunnelIfRunning } = await import("./portal-heartbeat");
-  await restartTunnelIfRunning("trial pool: named tunnel handed over");
+  if (!(await restartTunnelIfRunning("trial pool: named tunnel handed over"))) return "restart_failed";
+  await setMany({ [TRIAL_TUNNEL_RESTART_PENDING_KEY]: undefined });
   return "switched";
 }
 
@@ -284,6 +293,7 @@ export async function applyTrialClaim(claim: TrialClaim, now = Date.now()): Prom
       [TRIAL_PASSWORD_PENDING_KEY]: true,
       [TRIAL_LOGIN_USED_KEY]: undefined,
       [TRIAL_DESKTOP_EVENT_KEY]: undefined,
+      [TRIAL_CLAWAI_PENDING_KEY]: claim.clawaiToken ? claim.claimId : undefined,
     });
     return { ok: true, already: false, record };
   });
@@ -299,7 +309,9 @@ export async function consumeTrialLoginToken(token: string, now = Date.now()): P
   return withTrialLock(async () => {
     const record = await readTrialRecord();
     if (!record) return false;
-    if (await get(TRIAL_LOGIN_USED_KEY)) return false;
+    // Fail closed: a used-marker that cannot be read is never "unused".
+    const used = await getKnown(TRIAL_LOGIN_USED_KEY);
+    if (!used.known || used.value) return false;
     const expires = Date.parse(record.loginTokenExpiresAt);
     if (!Number.isFinite(expires) || now >= expires) return false;
     const want = Buffer.from(record.loginTokenSha256, "hex");
@@ -330,24 +342,24 @@ export type TrialJourneyResult = "recorded" | "already" | "failed" | "not_trial"
  * The owner's desktop is on screen. The portal's journey route takes the
  * VM's bearer, which only the root pool agent holds, so this leaves the
  * request for it: `data/trial-desktop-reached`, which the agent polls each
- * second after the claim and reports once. Two tabs leave it once; a write
- * that failed is unmarked, so a later render tries again.
+ * second after the claim and reports once. Two tabs leave it once (under the
+ * trial lock); it counts as done only once the file is down, and a key whose
+ * file is missing (the server stopped between the two) leaves it again.
  */
 export async function recordTrialDesktopEvent(now = Date.now()): Promise<TrialJourneyResult> {
   if (!(await isTrialBox())) return "not_trial";
-  const record = await withTrialLock(async () => {
-    const r = await readTrialRecord();
-    if (!r || await get(TRIAL_DESKTOP_EVENT_KEY)) return null;
-    await set(TRIAL_DESKTOP_EVENT_KEY, new Date(now).toISOString());
-    return r;
-  });
-  if (!record) return (await readTrialRecord()) ? "already" : "not_trial";
-  try {
-    await fs.writeFile(trialDesktopMarkerPath(), `${new Date(now).toISOString()}\n`, { mode: 0o644 });
+  return withTrialLock(async (): Promise<TrialJourneyResult> => {
+    if (!(await readTrialRecord())) return "not_trial";
+    const done = await get(TRIAL_DESKTOP_EVENT_KEY);
+    const marker = trialDesktopMarkerPath();
+    if (done && (await fs.access(marker).then(() => true, () => false))) return "already";
+    try {
+      await fs.writeFile(marker, `${new Date(now).toISOString()}\n`, { mode: 0o644 });
+    } catch (err) {
+      console.warn("[trial] the desktop event was not left for the pool agent:", err instanceof Error ? err.name : "error");
+      return "failed";
+    }
+    if (!done) await set(TRIAL_DESKTOP_EVENT_KEY, new Date(now).toISOString());
     return "recorded";
-  } catch (err) {
-    console.warn("[trial] the desktop event was not left for the pool agent:", err instanceof Error ? err.name : "error");
-  }
-  await setMany({ [TRIAL_DESKTOP_EVENT_KEY]: undefined });
-  return "failed";
+  });
 }

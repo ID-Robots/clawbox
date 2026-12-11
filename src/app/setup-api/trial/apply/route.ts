@@ -9,9 +9,10 @@ import { saveOpenclawApiKey } from "@/lib/openclaw-auth-ops";
 import { readGatewayProviderAuth } from "@/lib/openclaw-auth-store";
 import { OPENCLAW_HOME, gatewayIsAbsent, openclawSkillsAgentArgs, restartGateway } from "@/lib/openclaw-config";
 import { deepseekPluginOnDisk, installDeepseekProviderPlugin } from "@/lib/openclaw-deepseek-plugin";
-import { startProviderSignInTask, type ProviderSaveOutcome } from "@/lib/provider-auth-tasks";
-import { applyTrialClaim, isTrialBox, readTrialClaimFile, readTrialRecord, type TrialClaim } from "@/lib/trial";
-import { connectTrialClawkeep, prepareTrialDefaults, runTrialClaimDefaults, type TrialClawkeepResult } from "@/lib/trial-defaults";
+import { get, set, setMany } from "@/lib/config-store";
+import { runningProviderAuthTask, startProviderSignInTask, type ProviderSaveOutcome, type ProviderSignInSpec } from "@/lib/provider-auth-tasks";
+import { TRIAL_CLAWAI_PENDING_KEY, applyTrialClaim, isTrialBox, readTrialClaimFile, readTrialRecord, type TrialClaim } from "@/lib/trial";
+import { clawkeepUnpairMark, connectTrialClawkeep, prepareTrialDefaults, runTrialClaimDefaults, type TrialClawkeepResult } from "@/lib/trial-defaults";
 
 export const dynamic = "force-dynamic";
 
@@ -64,10 +65,9 @@ async function saveTrialClawai(token: string, tier: string | undefined): Promise
   }
 }
 
-function startTrialClawai(claim: TrialClaim): "started" | "busy" | "none" {
-  const token = claim.clawaiToken;
-  if (!token) return "none";
-  const start = startProviderSignInTask({
+function trialSignIn(claim: TrialClaim, token: string): ProviderSignInSpec {
+  const unpairMark = clawkeepUnpairMark();
+  return {
     provider: "clawai",
     label: "ClawBox AI",
     ask: { trialClaim: claim.claimId },
@@ -76,18 +76,61 @@ function startTrialClawai(claim: TrialClaim): "started" | "busy" | "none" {
     // in, DETACHED: the task — and the chat's "getting ready" that ends with
     // it — never waits for them, and they restart nothing.
     onEnd: (end) => {
+      // Ran to its end: a replay of the claim does not start it again.
+      void setMany({ [TRIAL_CLAWAI_PENDING_KEY]: undefined }).catch(() => undefined);
       // The configure route unpairs ClawKeep when a PREVIOUS ClawBox AI token
       // differs from the one it saves; ClawKeep is connected again after the
-      // save, which changes nothing unless the save undid it (TASK-3381).
-      void connectTrialClawkeep(claim, { pairingOnly: true });
+      // save only when that guard unpaired it, and not after an owner's
+      // unpair or pairing since the task started (TASK-3381).
+      void connectTrialClawkeep(claim, { pairingOnly: true, afterAccountSwitchSince: unpairMark });
       if (end.ok) void runTrialClaimDefaults(token);
     },
-  });
-  if (!start.ok || !start.started) {
-    console.warn("[trial/apply] ClawBox AI not started: another provider change holds the box");
-    return "busy";
-  }
-  return "started";
+  };
+}
+
+/** The flag claimClawaiState (src/lib/trial-clawai-state.ts) reads as "starting". */
+const TRIAL_CLAWAI_QUEUE_KEY = Symbol.for("clawbox.trial.clawaiQueued");
+
+/** How long a claim's ClawBox AI waits for another provider change to end, and how often it looks. */
+const QUEUE_MAX_MS = 15 * 60_000;
+const QUEUE_POLL_MS = 3_000;
+
+/**
+ * Another provider change holds the box: the claim's sign-in starts as soon as
+ * it has ended (one wait per process; the chat says "getting ready" meanwhile).
+ */
+function queueTrialClawai(claim: TrialClaim, token: string): void {
+  const g = globalThis as unknown as Record<symbol, string | undefined>;
+  if (g[TRIAL_CLAWAI_QUEUE_KEY]) return;
+  g[TRIAL_CLAWAI_QUEUE_KEY] = claim.claimId;
+  void (async () => {
+    try {
+      for (const until = Date.now() + QUEUE_MAX_MS; Date.now() < until;) {
+        await new Promise((resolve) => setTimeout(resolve, QUEUE_POLL_MS));
+        if (runningProviderAuthTask()) continue;
+        if ((await get(TRIAL_CLAWAI_PENDING_KEY).catch(() => undefined)) !== claim.claimId) return;
+        if (startProviderSignInTask(trialSignIn(claim, token)).ok) {
+          console.log("[trial/apply] ClawBox AI started after the other provider change ended");
+          return;
+        }
+      }
+      console.warn("[trial/apply] ClawBox AI not started: another provider change held the box too long");
+    } catch (err) {
+      console.error("[trial/apply] ClawBox AI did not start:", err instanceof Error ? err.name : "error");
+    } finally {
+      g[TRIAL_CLAWAI_QUEUE_KEY] = undefined;
+    }
+  })();
+}
+
+function startTrialClawai(claim: TrialClaim): "started" | "queued" | "none" {
+  const token = claim.clawaiToken;
+  if (!token) return "none";
+  // The same claim's sign-in already running is answered as started (one task per ask).
+  if (startProviderSignInTask(trialSignIn(claim, token)).ok) return "started";
+  console.warn("[trial/apply] ClawBox AI queued: another provider change holds the box");
+  queueTrialClawai(claim, token);
+  return "queued";
 }
 
 /**
@@ -103,33 +146,43 @@ function startTrialClawai(claim: TrialClaim): "started" | "busy" | "none" {
  * and applies the rest without a restart.
  */
 const POOL_PLACEHOLDER_KEY = "claw_trial_pool_placeholder";
+/** A plugin installed beside a held profile whose gateway restart has not succeeded yet. */
+const PREPARE_RELOAD_PENDING_KEY = "trial_prepare_reload_pending";
 
 async function prepareTrialClawai(started: number): Promise<Response> {
-  if (await readTrialRecord()) return NextResponse.json({ ok: true, prepared: "claimed" });
+  // The claim's ids (no secret in them): the agent puts back a claimed marker
+  // it could not write, so it reports this claim instead of polling for another.
+  const claimed = await readTrialRecord();
+  if (claimed) return NextResponse.json({ ok: true, prepared: "claimed", claimId: claimed.claimId, journeyId: claimed.journeyId, claimedAt: claimed.claimedAt });
   if (gatewayIsAbsent() || (await getActiveHarness()) === "hermes") return NextResponse.json({ ok: true, prepared: "skipped" });
   try {
     let pluginInstalled = false;
     if (!(await deepseekPluginOnDisk(OPENCLAW_HOME))) {
+      // Noted before the install: a gateway restart that fails after it is
+      // tried again by the next prepare, which finds the plugin on disk.
+      await set(PREPARE_RELOAD_PENDING_KEY, true);
       const plugin = await installDeepseekProviderPlugin();
       if (!plugin.installed) throw new Error("the deepseek provider plugin was not installed");
       pluginInstalled = true;
     }
+    const reloadPending = pluginInstalled || (await get(PREPARE_RELOAD_PENDING_KEY)) === true;
     const read = readGatewayProviderAuth("deepseek");
     const held = read.kind === "present" && read.profiles.some((p) => p.profileId === "deepseek:default");
     if (!held) {
       // Offline, with the gateway stopped and started again: that start loads the plugin too.
       const [, agentId] = await openclawSkillsAgentArgs();
       await saveOpenclawApiKey("deepseek", "deepseek:default", POOL_PLACEHOLDER_KEY, agentId);
-    } else if (pluginInstalled) {
+    } else if (reloadPending) {
       await restartGateway();
     }
+    if (reloadPending) await setMany({ [PREPARE_RELOAD_PENDING_KEY]: undefined });
     // The trial defaults' own pool-time steps (src/lib/trial-defaults.ts):
     // Memory Shard's cloud embedder and an empty index, so the claim starts
     // its first index without stopping the gateway.
     const defaults = await prepareTrialDefaults(POOL_PLACEHOLDER_KEY);
     const ms = Date.now() - started;
-    console.log(`[trial/apply] ClawBox AI prepared for a claim in ${ms} ms (plugin ${pluginInstalled ? "installed" : "on disk"}, profile ${held ? "held" : "placeholder"}, memory ${defaults.memory ?? "-"})`);
-    return NextResponse.json({ ok: true, prepared: pluginInstalled || !held ? "prepared" : "already", ...defaults, ms });
+    console.log(`[trial/apply] ClawBox AI prepared for a claim in ${ms} ms (plugin ${pluginInstalled ? "installed" : reloadPending ? "on disk, reloaded" : "on disk"}, profile ${held ? "held" : "placeholder"}, memory ${defaults.memory ?? "-"})`);
+    return NextResponse.json({ ok: true, prepared: reloadPending || !held ? "prepared" : "already", ...defaults, ms });
   } catch (err) {
     console.error("[trial/apply] ClawBox AI could not be prepared:", err instanceof Error ? err.message : "error");
     return NextResponse.json({ ok: false, code: "prepare_failed" }, { status: 500 });
@@ -180,8 +233,10 @@ export async function POST(request: Request) {
   // starts; on every apply of the claim, as it changes nothing twice. Never
   // throws, never fails the claim.
   const clawkeep: TrialClawkeepResult = await connectTrialClawkeep(claim);
-  let clawai: "started" | "busy" | "none" | "failed" = "none";
-  if (!applied.already) {
+  let clawai: "started" | "queued" | "none" | "failed" = "none";
+  // The first apply, and a replay while the claim's ClawBox AI sign-in has
+  // not run to its end (refused as busy, or the server stopped before it).
+  if (!applied.already || (claim.clawaiToken && (await get(TRIAL_CLAWAI_PENDING_KEY).catch(() => undefined)) === claim.claimId)) {
     try {
       clawai = startTrialClawai(claim);
     } catch (err) {

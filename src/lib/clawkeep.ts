@@ -804,6 +804,8 @@ export async function deleteToken(): Promise<void> {
  * keeps config.toml / passphrase / schedule so a re-pair against a new account
  * reuses the same encryption + schedule. Shared by the unpair route and the
  * ClawBox-AI-account-change reset so the two stay in lockstep.
+ * `accountSwitch` names the latter: `unpairedOnlyByAccountSwitchSince` tells it
+ * from an owner's unpair.
  *
  * `clearStats` controls what happens to the historical "last successful"
  * numbers (last backup time / cloud size / snapshot count):
@@ -813,7 +815,10 @@ export async function deleteToken(): Promise<void> {
  *    account, so leaving them would make the new account's "you're protected"
  *    screen show the old account's snapshot count and size.
  */
-export async function unpairLocal(opts: { clearStats?: boolean } = {}): Promise<void> {
+export async function unpairLocal(opts: { clearStats?: boolean; accountSwitch?: boolean } = {}): Promise<void> {
+  const log = unpairLog();
+  log.count += 1;
+  if (!opts.accountSwitch) log.lastOther = log.count;
   await deleteToken();
   if (opts.clearStats) {
     await fs.rm(STATE_PATH, { force: true }).catch((err) => {
@@ -824,6 +829,29 @@ export async function unpairLocal(opts: { clearStats?: boolean } = {}): Promise<
       console.warn("[clawkeep] could not reset state.json during unpair (continuing):", err);
     });
   }
+}
+
+/**
+ * The unpairs this process made, counted on one object for every copy of the
+ * module (Next can give route bundles their own instances): how many, and the
+ * count at the last one that was not a ClawBox AI account switch (an owner's).
+ */
+type UnpairLog = { count: number; lastOther: number };
+const UNPAIR_LOG_KEY = Symbol.for("clawbox.clawkeep.unpairLog");
+function unpairLog(): UnpairLog {
+  const g = globalThis as unknown as Record<symbol, UnpairLog | undefined>;
+  return (g[UNPAIR_LOG_KEY] ??= { count: 0, lastOther: 0 });
+}
+
+/** A mark to compare later unpairs against (`unpairedOnlyByAccountSwitchSince`). */
+export function clawkeepUnpairMark(): number {
+  return unpairLog().count;
+}
+
+/** Was ClawKeep unpaired since `mark`, and only by an account switch (no owner unpair since)? */
+export function unpairedOnlyByAccountSwitchSince(mark: number): boolean {
+  const log = unpairLog();
+  return log.count > mark && log.lastOther <= mark;
 }
 
 /**
@@ -965,7 +993,9 @@ export async function writeConfigServer(server: string): Promise<boolean> {
   }
   const line = `server = "${origin}"`;
   if (at >= 0) {
-    const m = lines[at].match(/^(\s*(["']?)server\2\s*=\s*")([^"]*)(".*)$/);
+    // A plain basic string (and a comment after it) is edited in place; any
+    // other spelling (a multi-line `"""` string, escapes) is replaced whole.
+    const m = lines[at].match(/^(\s*(["']?)server\2\s*=\s*")([^"\\]*)("\s*(?:#.*)?)$/);
     if (m && m[3] === origin) return false;
     lines[at] = m ? `${m[1]}${origin}${m[4]}` : line;
   } else if (tableAt < lines.length) {

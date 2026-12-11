@@ -26,6 +26,7 @@ function extractShellFunction(name: string): string {
 }
 
 const STEP = extractShellFunction("step_trial_units");
+const INSTALL_ROOT_FILE = extractShellFunction("install_root_file");
 const TRIAL_FILES = [
   "clone-firstboot.sh", "pool-agent.mjs", "clawbox-trial-firstboot.service",
   "clawbox-trial-pool.service", "clawbox-trial-pool.path", "clawbox-trial-clawai.conf",
@@ -36,8 +37,10 @@ let dir: string;
 beforeEach(() => {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), "trial-units-"));
   fs.mkdirSync(path.join(dir, "bin"));
-  for (const name of ["install", "systemctl"]) {
-    fs.writeFileSync(path.join(dir, "bin", name), `#!/bin/bash${NL}echo "${name} $*" >> "${dir}/calls"${NL}`);
+  for (const name of ["install", "systemctl", "mv", "rm"]) {
+    // FAIL_ON: an install whose arguments contain it fails, as a full disk would.
+    const fail = name === "install" ? `if [ -n "$FAIL_ON" ] && [[ "$*" == *"$FAIL_ON"* ]]; then exit 1; fi${NL}` : "";
+    fs.writeFileSync(path.join(dir, "bin", name), `#!/bin/bash${NL}echo "${name} $*" >> "${dir}/calls"${NL}${fail}`);
     fs.chmodSync(path.join(dir, "bin", name), 0o755);
   }
 });
@@ -46,7 +49,7 @@ afterEach(() => {
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
-function run({ trialImage, srcHasTrial }: { trialImage: boolean; srcHasTrial: boolean }): { status: number; calls: string[] } {
+function run({ trialImage, srcHasTrial, failOn = "" }: { trialImage: boolean; srcHasTrial: boolean; failOn?: string }): { status: number; calls: string[] } {
   const src = path.join(dir, "src");
   fs.mkdirSync(path.join(src, "scripts", "trial"), { recursive: true });
   if (srcHasTrial) for (const f of TRIAL_FILES) fs.writeFileSync(path.join(src, "scripts", "trial", f), "x");
@@ -54,6 +57,8 @@ function run({ trialImage, srcHasTrial }: { trialImage: boolean; srcHasTrial: bo
   if (trialImage) fs.writeFileSync(marker, "TRIAL_IMAGE_BRANCH=feat\n");
   const script = [
     `SRC_DIR=${JSON.stringify(src)}`,
+    `export FAIL_ON=${JSON.stringify(failOn)}`,
+    INSTALL_ROOT_FILE,
     STEP.split("/etc/clawbox/trial-image").join(marker),
     "step_trial_units",
   ].join(NL);
@@ -70,20 +75,34 @@ describe("step_trial_units (TASK-3179)", () => {
     const { status, calls } = run({ trialImage: true, srcHasTrial: true });
     expect(status).toBe(0);
     const t = path.join(dir, "src", "scripts", "trial");
+    // Each through install_root_file: a staged copy renamed into place.
+    const staged = (mode: string, from: string, to: string) => [`install -o root -g root -m ${mode} ${t}/${from} ${to}.new`, `mv -f ${to}.new ${to}`];
     expect(calls).toEqual([
       "install -d -m 0755 /usr/local/libexec/clawbox/trial",
-      `install -o root -g root -m 0755 ${t}/clone-firstboot.sh /usr/local/libexec/clawbox/trial/clone-firstboot.sh`,
-      `install -o root -g root -m 0644 ${t}/pool-agent.mjs /usr/local/libexec/clawbox/trial/pool-agent.mjs`,
-      `install -o root -g root -m 0644 ${t}/clawbox-trial-firstboot.service /etc/systemd/system/clawbox-trial-firstboot.service`,
-      `install -o root -g root -m 0644 ${t}/clawbox-trial-pool.service /etc/systemd/system/clawbox-trial-pool.service`,
-      `install -o root -g root -m 0644 ${t}/clawbox-trial-pool.path /etc/systemd/system/clawbox-trial-pool.path`,
+      ...staged("0755", "clone-firstboot.sh", "/usr/local/libexec/clawbox/trial/clone-firstboot.sh"),
+      ...staged("0644", "pool-agent.mjs", "/usr/local/libexec/clawbox/trial/pool-agent.mjs"),
+      ...staged("0644", "clawbox-trial-firstboot.service", "/etc/systemd/system/clawbox-trial-firstboot.service"),
+      ...staged("0644", "clawbox-trial-pool.service", "/etc/systemd/system/clawbox-trial-pool.service"),
+      ...staged("0644", "clawbox-trial-pool.path", "/etc/systemd/system/clawbox-trial-pool.path"),
       "install -d -m 0755 /etc/systemd/system/clawbox-setup.service.d",
-      `install -o root -g root -m 0644 ${t}/clawbox-trial-clawai.conf /etc/systemd/system/clawbox-setup.service.d/clawbox-trial-clawai.conf`,
+      ...staged("0644", "clawbox-trial-clawai.conf", "/etc/systemd/system/clawbox-setup.service.d/clawbox-trial-clawai.conf"),
       "install -d -m 0755 /etc/systemd/system/clawbox-gateway.service.d",
-      `install -o root -g root -m 0644 ${t}/clawbox-trial-clawai.conf /etc/systemd/system/clawbox-gateway.service.d/clawbox-trial-clawai.conf`,
+      ...staged("0644", "clawbox-trial-clawai.conf", "/etc/systemd/system/clawbox-gateway.service.d/clawbox-trial-clawai.conf"),
       "systemctl daemon-reload",
       "systemctl enable clawbox-trial-firstboot.service clawbox-trial-pool.path",
     ]);
+  });
+
+  it("leaves the working pool agent in place when its new copy cannot be written", () => {
+    const { status, calls } = run({ trialImage: true, srcHasTrial: true, failOn: "pool-agent.mjs" });
+    expect(status).toBe(1);
+    const agent = "/usr/local/libexec/clawbox/trial/pool-agent.mjs";
+    // Only the staged copy was written (and cleared); the target was never replaced or removed.
+    expect(calls.filter((c) => c.includes(agent))).toEqual([
+      `install -o root -g root -m 0644 ${path.join(dir, "src", "scripts", "trial")}/pool-agent.mjs ${agent}.new`,
+      `rm -f ${agent}.new`,
+    ]);
+    expect(calls).not.toContain("systemctl daemon-reload");
   });
 
   it("does nothing on a box that is not a trial image", () => {

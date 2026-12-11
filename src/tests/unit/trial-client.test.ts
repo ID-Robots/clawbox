@@ -40,7 +40,9 @@ beforeEach(() => {
   fetchMock.mockReset().mockImplementation(async (url) =>
     String(url) === "/setup-api/trial"
       ? new Response(JSON.stringify({ trial: true, passwordPending: true }), { status: 200 })
-      : new Response("{}", { status: 200 }));
+      : String(url) === "/setup-api/trial/journey"
+        ? new Response(JSON.stringify({ ok: true, result: "recorded" }), { status: 200 })
+        : new Response("{}", { status: 200 }));
   vi.stubGlobal("fetch", fetchMock);
   _resetTrialClawaiForTest();
 });
@@ -62,10 +64,28 @@ describe("trialDesktopFirstRender", () => {
     const journeys = fetchMock.mock.calls.filter(([url]) => url === "/setup-api/trial/journey");
     expect(journeys).toHaveLength(1);
     expect(JSON.parse(String(journeys[0][1]?.body))).toEqual({ event: "desktop" });
+    await new Promise((resolve) => setImmediate(resolve));
     expect(jar.has("clawbox_trial_journey")).toBe(false);
 
     await expect(trialDesktopFirstRender()).resolves.toBe(true);
     expect(fetchMock.mock.calls.filter(([url]) => url === "/setup-api/trial/journey")).toHaveLength(1);
+  });
+
+  it("keeps the journey cookie until the box has the event, and asks again on a later render", async () => {
+    jar.set("clawbox_trial", "1");
+    jar.set("clawbox_trial_journey", "1");
+    const journey = (result: string, status = 200) => new Response(JSON.stringify({ ok: result !== "failed", result }), { status });
+    const base = fetchMock.getMockImplementation()!;
+    let reply = journey("failed");
+    fetchMock.mockImplementation(async (url, init) => (String(url) === "/setup-api/trial/journey" ? reply : base(url, init)));
+    await trialDesktopFirstRender();
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(jar.has("clawbox_trial_journey")).toBe(true);
+    reply = journey("already");
+    await trialDesktopFirstRender();
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(jar.has("clawbox_trial_journey")).toBe(false);
+    expect(fetchMock.mock.calls.filter(([url]) => url === "/setup-api/trial/journey")).toHaveLength(2);
   });
 
   it("prompts once per browser session", () => {
@@ -153,6 +173,19 @@ describe("waitForTrialClawai", () => {
     await expect(fetchTrialClawaiState(true)).resolves.toBe("none");
     fetchMock.mockRejectedValueOnce(new TypeError("offline"));
     await expect(fetchTrialClawaiState(true)).resolves.toBe("none");
+  });
+
+  it("keeps holding through a failed status request once the box said it is setting up", async () => {
+    let i = 0;
+    fetchMock.mockImplementation(async () => {
+      i += 1;
+      if (i === 2) return new Response("{}", { status: 503 });
+      if (i === 3) throw new TypeError("offline");
+      return new Response(JSON.stringify({ trial: true, clawai: i === 1 ? "starting" : "ready" }), { status: 200 });
+    });
+    const c = clock();
+    await expect(waitForTrialClawai(true, { now: c.now, sleep: c.sleep })).resolves.toBe("ready");
+    expect(fetchMock).toHaveBeenCalledTimes(4);
   });
 
   it("gives up after about three minutes, and the message is not sent", async () => {

@@ -833,4 +833,16 @@ describe("a trial ClawBox", () => {
     expect(physical.planGate.satisfied).toBe(false);
     expect((await status({ clawai_plan_tier: "flash" }, false)).planGate.satisfied).toBe(true);
   });
+
+  it("a Reset on a trial box leaves setup explicitly not done, so the wizard runs again", async () => {
+    const lib = await import("@/lib/coding-agent");
+    isTrialBox.mockResolvedValue(true);
+    await lib.resetCodingAgentSetup();
+    const writes = configSet.mock.calls.filter(([key]) => key === "coding_agent_setup_complete").map(([, value]) => value);
+    expect(writes).toEqual([undefined, false]);
+    configSet.mockClear();
+    isTrialBox.mockResolvedValue(false);
+    await lib.resetCodingAgentSetup();
+    expect(configSet).not.toHaveBeenCalledWith("coding_agent_setup_complete", false);
+  });
 });

@@ -89,15 +89,35 @@ export function RealClawBoxOnlyDialog({ feature, onClose }: { feature: RealClawB
  * box — and until `/users/me` has answered — it answers false. Render
  * `dialog` once, anywhere in the component; `trial` is for a control that is
  * greyed out where the hardware is missing, so a trial box can still press it.
+ *
+ * `strictGate` is `gate` for a control whose change outlives the session (the
+ * boot target): while `/users/me` has not answered, or could not be read, it
+ * answers true too — the control does nothing — and asks again, so an
+ * unknown box is never taken for a real one.
  */
-export function useRealClawBoxOnly(): { trial: boolean; gate: (feature: RealClawBoxOnlyFeature) => boolean; dialog: ReactNode } {
-  const trial = useSettledSessionUser()?.trial === true;
+export function useRealClawBoxOnly(): {
+  trial: boolean;
+  gate: (feature: RealClawBoxOnlyFeature) => boolean;
+  strictGate: (feature: RealClawBoxOnlyFeature) => boolean;
+  dialog: ReactNode;
+} {
+  const [askAgain, setAskAgain] = useState(0);
+  const user = useSettledSessionUser(askAgain);
+  const settled = !!user;
+  const trial = user?.trial === true;
   const [feature, setFeature] = useState<RealClawBoxOnlyFeature | null>(null);
   const gate = useCallback((next: RealClawBoxOnlyFeature) => {
     if (!trial) return false;
     setFeature(next);
     return true;
   }, [trial]);
+  const strictGate = useCallback((next: RealClawBoxOnlyFeature) => {
+    if (!settled) {
+      setAskAgain((n) => n + 1);
+      return true;
+    }
+    return gate(next);
+  }, [settled, gate]);
   const close = useCallback(() => setFeature(null), []);
-  return { trial, gate, dialog: feature ? <RealClawBoxOnlyDialog feature={feature} onClose={close} /> : null };
+  return { trial, gate, strictGate, dialog: feature ? <RealClawBoxOnlyDialog feature={feature} onClose={close} /> : null };
 }

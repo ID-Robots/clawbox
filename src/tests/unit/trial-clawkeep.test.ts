@@ -137,6 +137,34 @@ describe("connectTrialClawkeep", () => {
     expect(await fs.readFile(SCHEDULE_FILE, "utf8")).toBe(schedule);
   });
 
+  it("puts the token back after the sign-in task only when the save's account switch unpaired it, never after the owner's unpair or pairing", async () => {
+    await defaults.connectTrialClawkeep(CLAIM);
+    // The save's account-switch guard unpaired it: put back.
+    let mark = defaults.clawkeepUnpairMark();
+    await clawkeep.unpairLocal({ clearStats: true, accountSwitch: true });
+    await expect(defaults.connectTrialClawkeep(CLAIM, { pairingOnly: true, afterAccountSwitchSince: mark })).resolves.toBe("connected");
+    await expect(clawkeep.readToken()).resolves.toBe(CLAWKEEP_TOKEN);
+
+    // Nothing unpaired since the task started: nothing to put back.
+    mark = defaults.clawkeepUnpairMark();
+    await expect(defaults.connectTrialClawkeep(CLAIM, { pairingOnly: true, afterAccountSwitchSince: mark })).resolves.toBe("none");
+
+    // The owner unpaired while the task ran (the save's unpair too, or not): stays unpaired.
+    mark = defaults.clawkeepUnpairMark();
+    await clawkeep.unpairLocal({ clearStats: true, accountSwitch: true });
+    await clawkeep.unpairLocal();
+    await expect(defaults.connectTrialClawkeep(CLAIM, { pairingOnly: true, afterAccountSwitchSince: mark })).resolves.toBe("none");
+    await expect(clawkeep.readToken()).resolves.toBeNull();
+
+    // The save unpaired it and the owner paired another account since: theirs stays.
+    await defaults.connectTrialClawkeep(CLAIM);
+    mark = defaults.clawkeepUnpairMark();
+    await clawkeep.unpairLocal({ clearStats: true, accountSwitch: true });
+    await clawkeep.writeToken("claw_ownersotheraccount0001");
+    await expect(defaults.connectTrialClawkeep(CLAIM, { pairingOnly: true, afterAccountSwitchSince: mark })).resolves.toBe("none");
+    await expect(clawkeep.readToken()).resolves.toBe("claw_ownersotheraccount0001");
+  });
+
   it("keeps an auto-backup the owner switched off when the sign-in task's reconnect puts the token back", async () => {
     await defaults.connectTrialClawkeep(CLAIM);
     const off = { ...(await clawkeep.readScheduleSnapshot()).schedule, enabled: false };
@@ -214,6 +242,16 @@ describe("writeConfigServer", () => {
     await fs.writeFile(CONFIG, `'server' = 'https://clawbox.com'\n[openclaw]\n`);
     await expect(clawkeep.writeConfigServer("https://portal.example")).resolves.toBe(true);
     expect(await fs.readFile(CONFIG, "utf8")).toBe(`server = "https://portal.example"\n[openclaw]\n`);
+  });
+
+  it("replaces a value it would not edit in place whole, leaving valid TOML", async () => {
+    await fs.mkdir(DATA_DIR, { recursive: true });
+    await fs.writeFile(CONFIG, `server = """https://old.example"""\n[openclaw]\n`);
+    await expect(clawkeep.writeConfigServer("https://portal.example")).resolves.toBe(true);
+    expect(await fs.readFile(CONFIG, "utf8")).toBe(`server = "https://portal.example"\n[openclaw]\n`);
+    await fs.writeFile(CONFIG, `server = "https://old\\u002eexample"\n`);
+    await expect(clawkeep.writeConfigServer("https://portal.example")).resolves.toBe(true);
+    expect(await fs.readFile(CONFIG, "utf8")).toBe(`server = "https://portal.example"\n`);
   });
 
   it("adds one above the first table when there is none, and refuses a server that is not https", async () => {

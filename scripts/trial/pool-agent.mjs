@@ -71,8 +71,13 @@ export const DEFAULTS = {
   prepareTimeoutMs: 300_000,
   /** Tries while the web server is not answering yet (it was just restarted); an answered failure is tried twice. */
   prepareAttempts: 10,
-  /** Short enough that the whole ack settles inside the unit's stop timeout. */
   ackBackoffMaxMs: 10_000,
+  /**
+   * The apply and the ack together, from the claim in hand: under the unit's
+   * TimeoutStopSec=180 with room to spare. An ack still unanswered then is
+   * kept in the marker and sent again by `runClaimed`, after a restart too.
+   */
+  settleDeadlineMs: 150_000,
 };
 
 const ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
@@ -250,6 +255,25 @@ export function writeClawaiEnv(file, portalUrl) {
   return true;
 }
 
+/** Where the agent notes that the services were restarted onto the file's contents. */
+export function clawaiEnvActiveFile(file) {
+  return `${file}.active`;
+}
+
+/** Were the services restarted after the file said what it says now? */
+export function clawaiEnvActive(file, portalUrl) {
+  const content = clawaiEnvFor(portalUrl);
+  return readSmallFile(file, 4096) === content && readSmallFile(clawaiEnvActiveFile(file), 4096) === content;
+}
+
+export function markClawaiEnvActive(file, portalUrl) {
+  const target = clawaiEnvActiveFile(file);
+  const tmp = `${target}.${process.pid}.tmp`;
+  fs.rmSync(tmp, { force: true });
+  fs.writeFileSync(tmp, clawaiEnvFor(portalUrl), { mode: 0o644, flag: "wx" });
+  fs.renameSync(tmp, target);
+}
+
 function readVersion(checkoutDir) {
   try {
     const version = JSON.parse(readSmallFile(path.join(checkoutDir, "package.json"), 65_536) ?? "null")?.version;
@@ -268,10 +292,13 @@ export function systemDeps(config, overrides = {}) {
     fetch: globalThis.fetch,
     log: (line) => console.log(`[trial-pool] ${line}`),
     now: () => Date.now(),
+    // The abort listener goes with the timer: a claimed VM sleeps on the same
+    // signal every second, and listeners left behind would pile up.
     sleep: (ms, signal) => new Promise((resolve) => {
       if (signal?.aborted) return resolve();
-      const timer = setTimeout(resolve, ms);
-      signal?.addEventListener("abort", () => { clearTimeout(timer); resolve(); }, { once: true });
+      const onAbort = () => { clearTimeout(timer); resolve(); };
+      const timer = setTimeout(() => { signal?.removeEventListener("abort", onAbort); resolve(); }, ms);
+      signal?.addEventListener("abort", onAbort, { once: true });
     }),
     isClaimed: () => fs.existsSync(o.claimedMarker),
     readClaimed: () => {
@@ -281,9 +308,18 @@ export function systemDeps(config, overrides = {}) {
         return null;
       }
     },
+    // A new file renamed over the old: a write that fails (a full disk)
+    // leaves the previous marker whole, never a truncated one.
     markClaimed: (record) => {
       fs.mkdirSync(path.dirname(o.claimedMarker), { recursive: true });
-      fs.writeFileSync(o.claimedMarker, `${JSON.stringify(record)}\n`, { mode: 0o644 });
+      const tmp = `${o.claimedMarker}.${process.pid}.tmp`;
+      try {
+        fs.writeFileSync(tmp, `${JSON.stringify(record)}\n`, { mode: 0o644 });
+        fs.renameSync(tmp, o.claimedMarker);
+      } catch (err) {
+        try { fs.rmSync(tmp, { force: true }); } catch { /* the marker's own error is the one */ }
+        throw err;
+      }
     },
     readTunnelUrl: () => readTunnelUrl(o.tunnelUrlFile),
     writeClaim: (claim) => writeClaimFile(o.claimDir, o.claimFile, claim),
@@ -339,6 +375,80 @@ function retryable(status) {
   return status === 408 || status === 425 || status === 429 || status >= 500;
 }
 
+/**
+ * The claimed marker as this process last settled it. The file is the durable
+ * copy; when it cannot be written (a full disk), the live process still has
+ * the record, reports from it, and writes the file again until it can.
+ */
+const settledRecords = new WeakMap();
+
+function saveClaimed(deps, record) {
+  const entry = { record, persisted: false };
+  settledRecords.set(deps, entry);
+  try {
+    deps.markClaimed(record);
+    entry.persisted = true;
+  } catch (err) {
+    deps.log(`could not record the claim: ${err?.code || err?.name || "error"}`);
+  }
+  return entry.persisted;
+}
+
+function claimedRecord(deps) {
+  return settledRecords.get(deps)?.record ?? deps.readClaimed();
+}
+
+function claimedAlready(deps) {
+  return settledRecords.has(deps) || deps.isClaimed();
+}
+
+/** A marker the file does not hold yet, written again (`runClaimed`, each ready interval). */
+function persistClaimed(deps) {
+  const entry = settledRecords.get(deps);
+  if (!entry || entry.persisted) return;
+  try {
+    deps.markClaimed(entry.record);
+    entry.persisted = true;
+    deps.log("the claim is recorded");
+  } catch {
+    /* tried again next interval */
+  }
+}
+
+/**
+ * One try at the claim's ack, `{vmId, claimId, ok, error?, timings}`:
+ * "acked" when the portal took it, "refused" when it answered for good (a 409:
+ * too late), "retry" otherwise.
+ */
+async function sendAck(deps, body, timeoutMs) {
+  const { config } = deps;
+  try {
+    const res = await request(deps, `${config.portalUrl}${PORTAL.ackPath}`, {
+      bearer: config.secret,
+      body: { vmId: config.vmId, ...body },
+      ...(timeoutMs ? { timeoutMs } : {}),
+    });
+    if (res.ok) return "acked";
+    deps.log(`ack answered HTTP ${res.status}`);
+    return retryable(res.status) ? "retry" : "refused";
+  } catch (err) {
+    deps.log(`ack failed: ${err?.name || "error"}`);
+    return "retry";
+  }
+}
+
+/** The ack a marker still owes the portal, or null. */
+function pendingAck(record) {
+  return record && record.acked === false && record.ack && typeof record.ack === "object" && matches(ID_RE, record.ack.claimId) ? record.ack : null;
+}
+
+/** The marker after an ack's answer: acked, or answered for good (no ack left to send). */
+function ackSettled(record, outcome) {
+  const rest = { ...record };
+  delete rest.ack;
+  return outcome === "acked" ? { ...rest, acked: true } : { ...rest, acked: false, ackRefused: true };
+}
+
 const BOX_TUNNEL_HOST_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.clawbox\.tech$/;
 const BOX_TUNNEL_TOKEN_RE = /^[A-Za-z0-9+/=_-]{20,4096}$/;
 
@@ -348,21 +458,28 @@ const BOX_TUNNEL_TOKEN_RE = /^[A-Za-z0-9+/=_-]{20,4096}$/;
  * the device heartbeat uses, from a root-owned file it can read and never
  * write. Then the agent waits for the tunnel to serve `https://<hostname>`;
  * when it does not within `namedWaitMs`, the quick tunnel stays.
+ *
+ * A token is never handed twice once the web server answered for it (taken,
+ * or refused for good); a hand-over that failed on the way (the file, the
+ * loopback request, a 5xx while the web server restarts) is tried again with
+ * the next ready answer that carries it, a ready interval later. Answers
+ * whether the web server took it.
  */
 async function switchToNamedTunnel(deps, st, hostname, token, signal) {
   const o = deps.options;
   const target = `https://${hostname}`;
-  st.handedTokens.add(token);
   try {
     deps.writeBoxTunnel({ hostname, token });
     const res = await request(deps, `${o.localUrl}${o.tunnelPath}`, { body: { hostname } });
     if (!res.ok) {
       deps.log(`the web server did not take the named tunnel: HTTP ${res.status}`);
-      return;
+      if (!retryable(res.status)) st.handedTokens.add(token);
+      return false;
     }
+    st.handedTokens.add(token);
   } catch (err) {
     deps.log(`could not hand the named tunnel over: ${err?.code || err?.name || "error"}`);
-    return;
+    return false;
   } finally {
     try {
       deps.removeBoxTunnel();
@@ -376,11 +493,12 @@ async function switchToNamedTunnel(deps, st, hostname, token, signal) {
     if (deps.readTunnelUrl() === target && (await tunnelAnswers(deps, target, signal))) {
       st.tunnelUrl = target;
       deps.log(`tunnel up: ${target}`);
-      return;
+      return true;
     }
     await deps.sleep(o.tunnelRetryMs, signal);
   }
   deps.log("the named tunnel did not come up; the quick tunnel stays");
+  return true;
 }
 
 /**
@@ -388,14 +506,24 @@ async function switchToNamedTunnel(deps, st, hostname, token, signal) {
  * `requestBoxTunnelToken` while the box is not on a named hostname. A
  * `boxTunnel` in the answer is switched to before the next ping, which then
  * reports that hostname. Answers whether the portal took the ping.
+ *
+ * Only a URL that answered is reported: when the tunnel's record names
+ * another URL (or none, while the tunnel restarts), the ping waits until that
+ * URL reaches this box (`{deferred: true}`), and never sends the old one.
  */
 async function ping(deps, st, signal) {
   const { config } = deps;
   const current = deps.readTunnelUrl();
-  if (current && current !== st.tunnelUrl) {
+  if (current !== st.tunnelUrl) {
+    if (!current || !(await tunnelAnswers(deps, current, signal))) {
+      if (!st.deferred) deps.log("the tunnel is moving: ready pings wait until it answers");
+      st.deferred = true;
+      return { ok: false, deferred: true };
+    }
     deps.log(`tunnel moved: ${current}`);
     st.tunnelUrl = current;
   }
+  st.deferred = false;
   const onNamed = /\.clawbox\.tech$/.test(st.tunnelUrl ?? "");
   const res = await request(deps, `${config.portalUrl}${PORTAL.readyPath}`, {
     bearer: config.secret,
@@ -419,8 +547,7 @@ async function ping(deps, st, signal) {
   const bt = body?.boxTunnel;
   if (bt && matches(BOX_TUNNEL_HOST_RE, bt.hostname) && st.tunnelUrl !== `https://${bt.hostname}`
       && matches(BOX_TUNNEL_TOKEN_RE, bt.token) && !st.handedTokens.has(bt.token)) {
-    await switchToNamedTunnel(deps, st, bt.hostname, bt.token, signal);
-    return { ok: true, switched: true };
+    if (await switchToNamedTunnel(deps, st, bt.hostname, bt.token, signal)) return { ok: true, switched: true };
   }
   return { ok: true };
 }
@@ -446,6 +573,18 @@ export async function prepareClawai(deps, signal = new AbortController().signal)
       }
       if (res.ok && body?.ok === true) {
         deps.log(`ClawBox AI prepared for a claim (${typeof body.prepared === "string" ? body.prepared : "ok"})`);
+        // The web server holds a claim this box has no marker for (the marker
+        // could not be written, then the agent restarted): the box is that
+        // claim's, so the marker is put back and no other claim is polled for.
+        // Its ack is owed too (the agent may have stopped before it): sent
+        // again by runClaimed; a portal that has it answers 409, which ends it.
+        if (body.prepared === "claimed" && matches(ID_RE, body.claimId) && matches(ID_RE, body.journeyId) && !claimedAlready(deps)) {
+          deps.log(`claim ${short(body.claimId)} is already applied here: reporting it`);
+          const claimedAt = typeof body.claimedAt === "string" ? Date.parse(body.claimedAt) : NaN;
+          const at = Number.isFinite(claimedAt) ? claimedAt : deps.now();
+          const ack = { claimId: body.claimId, ok: true, timings: { receivedMs: at, appliedMs: at } };
+          saveClaimed(deps, { claimId: body.claimId, journeyId: body.journeyId, ok: true, acked: false, ack, reconciled: true, at: new Date(deps.now()).toISOString() });
+        }
         return true;
       }
       deps.log(`ClawBox AI not prepared: HTTP ${res.status}`);
@@ -468,7 +607,7 @@ export async function prepareClawai(deps, signal = new AbortController().signal)
  */
 export async function runAgent(deps, signal = new AbortController().signal) {
   const { config, options: o } = deps;
-  if (deps.isClaimed()) {
+  if (claimedAlready(deps)) {
     deps.log("this VM has been claimed already");
     return "already-claimed";
   }
@@ -492,7 +631,9 @@ export async function runAgent(deps, signal = new AbortController().signal) {
       try {
         const r = await ping(deps, st, readySignal);
         if (r.ok && r.switched) continue;
-        if (r.ok) {
+        if (r.deferred) {
+          wait = o.tunnelRetryMs;
+        } else if (r.ok) {
           if (failures > 0 || !readySeen) deps.log("ready");
           failures = 0;
           readySeen = true;
@@ -579,6 +720,9 @@ export async function runAgent(deps, signal = new AbortController().signal) {
   // being stopped (each call keeps its own timeout), so a claim the portal
   // handed out is always applied and answered, and the marker is down before
   // the ack, so no restart can take a second claim on a box that already has one.
+  // Both within `settleDeadlineMs`, under the unit's stop timeout; an ack the
+  // portal has not answered by then stays in the marker for `runClaimed`.
+  const settleBy = deps.now() + o.settleDeadlineMs;
   deps.log(`claim ${short(claim.claimId)} (journey ${short(claim.journeyId)}): applying`);
   let ok = false;
   let error = null;
@@ -608,42 +752,32 @@ export async function runAgent(deps, signal = new AbortController().signal) {
   }
   const appliedMs = deps.now();
   deps.log(ok ? `applied in ${appliedMs - receivedMs} ms` : `apply failed (${error}) after ${appliedMs - receivedMs} ms`);
-  const record = { claimId: claim.claimId, journeyId: claim.journeyId, ok };
-  const mark = (acked) => {
-    try {
-      deps.markClaimed({ ...record, acked, at: new Date(deps.now()).toISOString() });
-    } catch (err) {
-      deps.log(`could not record the claim: ${err?.code || err?.name || "error"}`);
-    }
-  };
-  mark(false);
+  // The ack goes into the marker with it, until the portal answers it.
+  const ack = { claimId: claim.claimId, ok, ...(error ? { error } : {}), timings: { receivedMs, appliedMs } };
+  let record = { claimId: claim.claimId, journeyId: claim.journeyId, ok, acked: false, ack, at: new Date(appliedMs).toISOString() };
+  saveClaimed(deps, record);
 
-  let acked = false;
-  for (let attempt = 1; attempt <= o.ackAttempts && !acked; attempt += 1) {
-    try {
-      const res = await request(deps, portal(PORTAL.ackPath), {
-        bearer: config.secret,
-        body: { vmId: config.vmId, claimId: claim.claimId, ok, ...(error ? { error } : {}), timings: { receivedMs, appliedMs } },
-      });
-      if (res.ok) {
-        acked = true;
-        break;
-      }
-      deps.log(`ack answered HTTP ${res.status}`);
-      if (!retryable(res.status)) break;
-    } catch (err) {
-      deps.log(`ack failed: ${err?.name || "error"}`);
+  let outcome = "retry";
+  for (let attempt = 1; attempt <= o.ackAttempts && outcome === "retry"; attempt += 1) {
+    const left = settleBy - deps.now();
+    if (left <= 0) break;
+    outcome = await sendAck(deps, ack, Math.max(1_000, Math.min(o.requestTimeoutMs, left)));
+    if (outcome === "retry" && attempt < o.ackAttempts) {
+      const wait = Math.min(backoffMs(attempt, { maxMs: o.ackBackoffMaxMs }), settleBy - deps.now());
+      if (wait > 0) await deps.sleep(wait);
     }
-    if (attempt < o.ackAttempts) await deps.sleep(backoffMs(attempt, { maxMs: o.ackBackoffMaxMs }));
   }
-  deps.log(acked ? "acked" : "the portal did not take the ack");
+  deps.log(outcome === "acked" ? "acked" : outcome === "refused" ? "the portal refused the ack" : "the portal did not take the ack yet: it is sent again");
 
   try {
     deps.removeClaim();
   } catch {
     /* /run is cleared at boot anyway */
   }
-  if (acked) mark(true);
+  if (outcome !== "retry") {
+    record = { ...ackSettled(record, outcome), at: new Date(deps.now()).toISOString() };
+    saveClaimed(deps, record);
+  }
   return ok ? "claimed" : "failed";
 }
 
@@ -652,54 +786,96 @@ export async function runAgent(deps, signal = new AbortController().signal) {
  * state "claimed", and the owner's first desktop reported once to the
  * journey route, `{vmId, journeyId, event: "desktop"}` with the bearer. The web
  * server (which never sees the bearer) only leaves the request: the file
- * `data/trial-desktop-reached`. A failed claim reports nothing more.
+ * `data/trial-desktop-reached`. An ack the pool phase could not deliver is
+ * sent first (a failed claim's too, and nothing more for it), and a marker
+ * the disk did not take is written again.
  */
 export async function runClaimed(deps, signal = new AbortController().signal) {
   const { config, options: o } = deps;
-  const record = deps.readClaimed();
-  if (!record || record.ok !== true) return "retired";
+  let record = claimedRecord(deps);
+  if (!record) return "retired";
+  const save = (next) => {
+    record = next;
+    saveClaimed(deps, record);
+  };
+  // The ack the pool phase could not get to the portal (it was down, or the
+  // unit stopped mid-settlement): sent again, slower, until it is answered.
+  let ackFailures = 0;
+  let nextAck = 0;
+  const replayAck = async () => {
+    const ack = pendingAck(record);
+    if (!ack || deps.now() < nextAck) return;
+    const outcome = await sendAck(deps, ack);
+    if (outcome === "retry") {
+      ackFailures += 1;
+      nextAck = deps.now() + backoffMs(ackFailures, { maxMs: o.backoffMaxMs });
+      return;
+    }
+    deps.log(outcome === "acked" ? "acked" : "the portal refused the ack");
+    save({ ...ackSettled(record, outcome), at: new Date(deps.now()).toISOString() });
+  };
+  const sleepUntil = (when) => deps.sleep(Math.max(0, when - deps.now()), signal);
+
+  if (record.ok !== true) {
+    // A failed claim reports nothing more than its ack.
+    while (!signal.aborted && pendingAck(record)) {
+      await replayAck();
+      persistClaimed(deps);
+      if (pendingAck(record)) await sleepUntil(nextAck);
+    }
+    return signal.aborted ? "stopped" : "retired";
+  }
+  // The ack goes to the portal, not through the tunnel: tried once before
+  // the tunnel is waited for, then on its own schedule in the loop.
+  if (!signal.aborted) await replayAck();
   const st = { tunnelUrl: await waitForTunnel(deps, signal), state: "claimed", handedTokens: new Set() };
   if (!st.tunnelUrl) return "stopped";
   let journeyDone = typeof record.journeyAt === "string" || !matches(ID_RE, record.journeyId);
   let journeyFailures = 0;
+  let nextJourney = 0;
   let nextPing = 0;
   while (!signal.aborted) {
+    await replayAck();
     if (deps.now() >= nextPing) {
       nextPing = deps.now() + o.readyIntervalMs;
+      persistClaimed(deps);
       try {
         const r = await ping(deps, st, signal);
-        if (!r.ok) deps.log(`ready ping refused: HTTP ${r.status}`);
+        if (r.deferred) nextPing = deps.now() + o.tunnelRetryMs;
+        else if (!r.ok) deps.log(`ready ping refused: HTTP ${r.status}`);
       } catch (err) {
         if (!signal.aborted) deps.log(`ready ping failed: ${err?.name || "error"}`);
       }
     }
-    if (!journeyDone && deps.desktopReached()) {
+    if (!journeyDone && deps.now() >= nextJourney && deps.desktopReached()) {
+      let answered = false;
       try {
         const res = await request(deps, `${config.portalUrl}${PORTAL.journeyPath}`, {
           bearer: config.secret,
           body: { vmId: config.vmId, journeyId: record.journeyId, event: "desktop" },
           signal,
         });
-        if (res.ok || !retryable(res.status)) {
+        answered = res.ok || !retryable(res.status);
+        if (answered) {
           journeyDone = true;
           deps.log(res.ok ? "journey: desktop reported" : `journey answered HTTP ${res.status}`);
-          try {
-            deps.markClaimed({ ...record, journeyAt: new Date(deps.now()).toISOString() });
-          } catch {
-            /* reported once more after a restart at worst; the portal keeps the first */
-          }
-        } else {
-          journeyFailures += 1;
+          // Reported once more after a restart at worst; the portal keeps the first.
+          save({ ...record, journeyAt: new Date(deps.now()).toISOString() });
         }
-      } catch (err) {
-        if (!signal.aborted) journeyFailures += 1;
+      } catch {
+        /* below */
       }
-      if (journeyFailures >= 10) {
-        journeyDone = true;
-        deps.log("journey: the portal did not take the desktop event");
+      if (!answered && !signal.aborted) {
+        journeyFailures += 1;
+        // Each check at first; then slower, until the portal answers.
+        if (journeyFailures === 10) deps.log("journey: the portal did not take the desktop event yet: trying again, slower");
+        if (journeyFailures >= 10) nextJourney = deps.now() + backoffMs(journeyFailures - 9, { maxMs: o.backoffMaxMs });
       }
     }
-    await deps.sleep(journeyDone ? Math.max(0, nextPing - deps.now()) : o.journeyCheckMs, signal);
+    let until = nextPing;
+    if (!journeyDone) until = Math.min(until, Math.max(nextJourney, deps.now() + o.journeyCheckMs));
+    if (pendingAck(record)) until = Math.min(until, nextAck);
+    await sleepUntil(until);
   }
   return "stopped";
 }
@@ -717,16 +893,29 @@ async function main() {
   // there (the first boot of a clone): the web server is restarted, waited for,
   // and the gateway after it.
   try {
-    if (writeClawaiEnv(DEFAULTS.clawaiEnvFile, parsed.config.portalUrl)) {
+    const changed = writeClawaiEnv(DEFAULTS.clawaiEnvFile, parsed.config.portalUrl);
+    // The services have this file's contents only once they were restarted
+    // after it was written: kept apart from the file itself, so an agent
+    // stopped between the two restarts them on its next start. Not on a
+    // claimed VM whose file is unchanged (an agent from before the note, an
+    // update): no claim is taken there any more, and the owner's web server
+    // is not restarted for it.
+    const active = clawaiEnvActive(DEFAULTS.clawaiEnvFile, parsed.config.portalUrl);
+    if (changed || (!active && !fs.existsSync(DEFAULTS.claimedMarker))) {
       execFileSync("systemctl", ["try-restart", "clawbox-setup.service"], { stdio: "ignore", timeout: 120_000 });
       execFileSync("systemctl", ["try-restart", "--no-block", "clawbox-gateway.service"], { stdio: "ignore", timeout: 30_000 });
+      markClawaiEnvActive(DEFAULTS.clawaiEnvFile, parsed.config.portalUrl);
       console.log("[trial-pool] ClawBox AI set to the portal's origin; web server restarted");
+    } else if (!active) {
+      try { markClawaiEnvActive(DEFAULTS.clawaiEnvFile, parsed.config.portalUrl); } catch { /* noted on a later start */ }
     }
   } catch (err) {
     console.error(`[trial-pool] ClawBox AI endpoints not set: ${err?.name || "error"}`);
     // Not left looking done, and no claim taken: systemd starts the agent
     // again (Restart=on-failure), which writes the file and restarts again.
-    try { fs.rmSync(DEFAULTS.clawaiEnvFile, { force: true }); } catch { /* as it was */ }
+    for (const file of [DEFAULTS.clawaiEnvFile, clawaiEnvActiveFile(DEFAULTS.clawaiEnvFile)]) {
+      try { fs.rmSync(file, { force: true }); } catch { /* as it was */ }
+    }
     process.exit(1);
   }
   const controller = new AbortController();
@@ -735,7 +924,8 @@ async function main() {
   if (!deps.isClaimed()) await prepareClawai(deps, controller.signal);
   const outcome = await runAgent(deps, controller.signal);
   console.log(`[trial-pool] pool phase: ${outcome}`);
-  if (outcome === "claimed" || outcome === "already-claimed") {
+  // A failed claim too: its ack, when the portal has not answered it yet.
+  if (outcome !== "stopped") {
     console.log(`[trial-pool] done: ${await runClaimed(deps, controller.signal)}`);
   }
 }

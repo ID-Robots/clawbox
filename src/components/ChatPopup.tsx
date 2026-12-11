@@ -6626,12 +6626,15 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
       // recorded anywhere, so no history read brings it back. Tagged with its
       // run, the read a harness without a live connection repeats every few
       // seconds carries it (`keepFailureNotes`) instead of dropping it, which
-      // on Hermes took the notice off screen at once (TASK-2826).
+      // on Hermes took the notice off screen at once (TASK-2826). The trial's
+      // "ClawBox AI is not ready, the message was not sent" is never recorded
+      // either (the turn was held, never sent): tagged the same way.
+      const neverSent = userChatLimitSentence(failure) || err instanceof TrialClawaiNotReadyError
       setMessages(prev => [...prev, {
         role: 'system',
         text: failure,
         timestamp: Date.now(),
-        ...(userChatLimitSentence(failure) ? { failedRun: idempotencyKey } : {}),
+        ...(neverSent ? { failedRun: idempotencyKey } : {}),
       }])
       // The gateway never acknowledged the turn: the conversation is busy
       // behind something else on the box (TASK-1158 — held for 40 minutes on a

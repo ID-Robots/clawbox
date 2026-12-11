@@ -580,6 +580,30 @@ describe("Settings → Desktop & power", () => {
     expect(posts).toEqual([]);
   });
 
+  it("changes no boot target while /users/me could not be read, and asks again", async () => {
+    trial = true;
+    stubProfile(true);
+    const fetchMock = vi.mocked(fetch);
+    const base = fetchMock.getMockImplementation()!;
+    let meDown = true;
+    fetchMock.mockImplementation(async (input, init) => {
+      if (input.toString().startsWith("/setup-api/users/me") && meDown) return json({ error: "down" }, 503);
+      return base(input, init);
+    });
+    render(<SystemProfilePanel />);
+    const desktop = await screen.findByRole("switch", { name: "systemProfile.desktopLabel" });
+    await wait(50);
+    meDown = false;
+    fireEvent.click(desktop);
+    await wait(50);
+    expect(posts).toEqual([]);
+    expect(screen.queryByTestId("real-clawbox-only-dialog")).toBeNull();
+    // Asked again on that press: now known to be a trial, the next press opens the pop-up.
+    fireEvent.click(desktop);
+    expect((await dialog()).dataset.feature).toBe("device");
+    expect(posts).toEqual([]);
+  });
+
   it("on any other box an unsupported switch stays greyed out, and a supported one acts as before", async () => {
     stubProfile(false);
     const { unmount } = render(<SystemProfilePanel />);

@@ -792,7 +792,7 @@ const DesktopWindow = memo(function DesktopWindow({ win, app, title, isActive, r
 });
 
 function ChromeDesktopInner() {
-  const { t } = useT();
+  const { t, locale, localeResolved, tableLocale } = useT();
   // English is the floor for a key the locale packs do not carry yet (the trial
   // password prompt, TASK-3117): the caller's English, not the raw key.
   const tr = useCallback((key: string, english: string) => {
@@ -950,19 +950,35 @@ function ChromeDesktopInner() {
     desktopMountedRef.current = true;
     return () => { desktopMountedRef.current = false; };
   }, []);
+  // The prompt is said in the owner's language: it waits for that table (the
+  // toast keeps the text it was given, and the prompt is once per session),
+  // and after a few seconds goes in what is loaded, for a table that fails.
+  const [trialPromptDue, setTrialPromptDue] = useState(false);
+  const trialTableReady = localeResolved && (tableLocale ?? "en") === locale;
+  const [trialTableWaitOver, setTrialTableWaitOver] = useState(false);
+  useEffect(() => {
+    if (!trialPromptDue || trialTableReady) return;
+    const timer = setTimeout(() => setTrialTableWaitOver(true), 4_000);
+    return () => clearTimeout(timer);
+  }, [trialPromptDue, trialTableReady]);
   useEffect(() => {
     if (trialFirstRenderDone.current || !setupChecked || setupRequired) return;
     trialFirstRenderDone.current = true;
     void trialDesktopFirstRender().then((prompt) => {
-      if (!desktopMountedRef.current || !prompt || !claimTrialPasswordPrompt()) return;
-      window.dispatchEvent(new CustomEvent(TOAST_EVENT, {
-        detail: {
-          message: trialTrRef.current("settings.security.trialPasswordPrompt", "Set a password for your ClawBox so you can sign in again later."),
-          action: OPEN_SYSTEM_SETTINGS,
-        },
-      }));
+      if (desktopMountedRef.current && prompt) setTrialPromptDue(true);
     });
   }, [setupChecked, setupRequired]);
+  useEffect(() => {
+    if (!trialPromptDue || !(trialTableReady || trialTableWaitOver)) return;
+    setTrialPromptDue(false);
+    if (!desktopMountedRef.current || !claimTrialPasswordPrompt()) return;
+    window.dispatchEvent(new CustomEvent(TOAST_EVENT, {
+      detail: {
+        message: trialTrRef.current("settings.security.trialPasswordPrompt", "Set a password for your ClawBox so you can sign in again later."),
+        action: OPEN_SYSTEM_SETTINGS,
+      },
+    }));
+  }, [trialPromptDue, trialTableReady, trialTableWaitOver]);
 
   // Check if setup is complete. The desktop boots either way; incomplete
   // setups get the wizard opened as a window after the UI loads.

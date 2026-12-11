@@ -3778,6 +3778,10 @@ export async function resetCodingAgentSetup(): Promise<number> {
   for (const key of CODING_AGENT_RESET_KEYS) {
     await configSet(key, undefined);
   }
+  // A trial ClawBox counts an absent setup key as done (TASK-3379, the
+  // status's `setupComplete`): a Reset says "not done" in so many words, so
+  // the wizard it promises runs again there too.
+  if (await isTrialBox()) await configSet(CODING_AGENT_SETUP_CONFIG_KEY, false);
   // The list above withdraws the owner's consent for injection too — a
   // switch-off the secrets' audit trail records like the owner's own, once the
   // config has actually been cleared.

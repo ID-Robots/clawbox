@@ -16,6 +16,7 @@ const audit = vi.hoisted(() => ({ recordAudit: vi.fn(async () => undefined) }));
 vi.mock("@/lib/config-store", () => ({
   DATA_DIR: "/nonexistent/clawbox-trial-test/data",
   get: vi.fn(async (key: string) => store.get(key)),
+  getKnown: vi.fn(async (key: string) => ({ value: store.get(key), known: true })),
   set: vi.fn(async (key: string, value: unknown) => {
     store.set(key, value);
   }),

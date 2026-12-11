@@ -26,9 +26,11 @@ import { cloudEmbeddingsUrl } from "@/lib/clawai-cloud-embeddings";
 import {
   CLAWKEEP_SETUP_CONFIG_KEY,
   DEFAULT_SCHEDULE,
+  clawkeepUnpairMark,
   readScheduleSnapshot,
   readToken,
   setClawKeepSetupComplete,
+  unpairedOnlyByAccountSwitchSince,
   writeConfigServer,
   writeSchedule,
   writeToken,
@@ -361,13 +363,21 @@ export async function connectTrialClawkeep(
   claim: Pick<TrialClaim, "clawkeepToken" | "portalUrl">,
   // The sign-in task's reconnect after an account-switch unpair: the pairing
   // only. The schedule is the apply's, and an owner who switched auto-backup
-  // off since then keeps it off.
-  opts: { pairingOnly?: boolean } = {},
+  // off since then keeps it off. `afterAccountSwitchSince` (a
+  // `clawkeepUnpairMark()` taken when the task started): only when the
+  // save's account-switch guard unpaired ClawKeep since, the owner did not
+  // unpair it since, and no token is there now — an owner's unpair or
+  // pairing is never undone.
+  opts: { pairingOnly?: boolean; afterAccountSwitchSince?: number } = {},
 ): Promise<TrialClawkeepResult> {
   const token = claim.clawkeepToken;
   if (!token) return "none";
   try {
     if (!(await isTrialBox())) return "none";
+    if (opts.afterAccountSwitchSince !== undefined
+        && (!unpairedOnlyByAccountSwitchSince(opts.afterAccountSwitchSince) || (await readToken()) !== null)) {
+      return "none";
+    }
     const wrote: string[] = [];
     if (await writeConfigServer(claim.portalUrl)) wrote.push("server");
     if ((await readToken()) !== token) {
@@ -428,3 +438,6 @@ export async function runTrialClaimDefaults(token: string): Promise<Record<strin
   }
   return done;
 }
+
+/** The mark `connectTrialClawkeep`'s `afterAccountSwitchSince` compares against. */
+export { clawkeepUnpairMark };

@@ -194,7 +194,9 @@ export default function SystemProfilePanel() {
           busy={busy === "desktop"}
           disabled={!desktop?.supported && !realOnly.trial}
           label={t("systemProfile.desktopLabel")}
-          onChange={(next) => { if (!realOnly.gate("device")) void toggleDesktop(next); }}
+          // strictGate: the boot target outlives the session, so a box not yet
+          // known to be real (/users/me unanswered or failed) changes nothing.
+          onChange={(next) => { if (!realOnly.strictGate("device")) void toggleDesktop(next); }}
         />
       </div>
 

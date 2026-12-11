@@ -10,8 +10,14 @@ import path from "node:path";
 import { createHash } from "node:crypto";
 
 const store = vi.hoisted(() => new Map<string, unknown>());
+const unreadable = vi.hoisted(() => new Set<string>());
+const dataDir = vi.hoisted(() => ({ path: "" }));
 vi.mock("@/lib/config-store", () => ({
-  get: vi.fn(async (key: string) => store.get(key)),
+  get DATA_DIR() {
+    return dataDir.path;
+  },
+  get: vi.fn(async (key: string) => (unreadable.has(key) ? undefined : store.get(key))),
+  getKnown: vi.fn(async (key: string) => (unreadable.has(key) ? { value: undefined, known: false } : { value: store.get(key), known: true })),
   set: vi.fn(async (key: string, value: unknown) => {
     store.set(key, value);
   }),
@@ -27,8 +33,12 @@ import {
   TRIAL_LOGIN_MAX_LIFETIME_MS,
   TRIAL_PASSWORD_PENDING_KEY,
   TRIAL_RECORD_KEY,
+  TRIAL_DESKTOP_EVENT_KEY,
   applyTrialClaim,
+  consumeTrialLoginToken,
   isTrialBox,
+  recordTrialDesktopEvent,
+  trialDesktopMarkerPath,
   trialPasswordPending,
   parseTrialClaim,
   readTrialBoxTunnelFile,
@@ -53,7 +63,10 @@ function raw(extra: Record<string, unknown> = {}) {
   };
 }
 
-beforeEach(() => store.clear());
+beforeEach(() => {
+  store.clear();
+  unreadable.clear();
+});
 afterEach(() => vi.restoreAllMocks());
 
 describe("isTrialBox", () => {
@@ -245,5 +258,41 @@ describe("applyTrialClaim", () => {
     ]);
     expect(results.filter((r) => r.ok)).toHaveLength(1);
     expect(results.filter((r) => !r.ok)).toEqual([{ ok: false, code: "already_claimed" }]);
+  });
+});
+
+describe("consumeTrialLoginToken", () => {
+  it("spends the token once, and never when the used-marker cannot be read", async () => {
+    vi.spyOn(fsp, "stat").mockResolvedValue({} as fs.Stats);
+    await applyTrialClaim(parseTrialClaim(raw(), NOW)!, NOW);
+    unreadable.add("trial_login_used_at");
+    await expect(consumeTrialLoginToken(TOKEN, NOW + 1)).resolves.toBe(false);
+    expect(store.has("trial_login_used_at")).toBe(false);
+    unreadable.clear();
+    await expect(consumeTrialLoginToken(TOKEN, NOW + 2)).resolves.toBe(true);
+    await expect(consumeTrialLoginToken(TOKEN, NOW + 3)).resolves.toBe(false);
+  });
+});
+
+describe("recordTrialDesktopEvent", () => {
+  beforeEach(() => {
+    dataDir.path = fs.mkdtempSync(path.join(os.tmpdir(), "trial-desktop-"));
+  });
+  afterEach(() => fs.rmSync(dataDir.path, { recursive: true, force: true }));
+
+  it("counts the desktop as done only once the agent's file is down, and leaves a missing one again", async () => {
+    vi.spyOn(fsp, "stat").mockResolvedValue({} as fs.Stats);
+    await applyTrialClaim(parseTrialClaim(raw(), NOW)!, NOW);
+    const write = vi.spyOn(fsp, "writeFile").mockRejectedValueOnce(Object.assign(new Error("full"), { code: "ENOSPC" }));
+    await expect(recordTrialDesktopEvent(NOW)).resolves.toBe("failed");
+    expect(store.has(TRIAL_DESKTOP_EVENT_KEY)).toBe(false);
+    write.mockRestore();
+    await expect(recordTrialDesktopEvent(NOW)).resolves.toBe("recorded");
+    expect(fs.existsSync(trialDesktopMarkerPath())).toBe(true);
+    await expect(recordTrialDesktopEvent(NOW)).resolves.toBe("already");
+    // The key survived a stop before the file was written: the file is left again.
+    fs.rmSync(trialDesktopMarkerPath());
+    await expect(recordTrialDesktopEvent(NOW)).resolves.toBe("recorded");
+    expect(fs.existsSync(trialDesktopMarkerPath())).toBe(true);
   });
 });

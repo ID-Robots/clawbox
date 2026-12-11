@@ -69,6 +69,19 @@ describe("GET /setup-api/update/versions", () => {
     });
   });
 
+  it("tells the System Update window what is really available on a trial box", async () => {
+    mockIsTrialBox.mockResolvedValue(true);
+    const real = {
+      clawbox: { current: "v4.4.2", target: "v4.4.3", updateAvailable: true },
+      openclaw: { current: "2026.4.5", target: "2026.4.6", updateAvailable: true },
+      edition: "openclaw" as const, remote: { reachable: true },
+    };
+    mockGetVersionInfo.mockResolvedValue(real);
+    const response = await getVersions(makeRequest("http://localhost/setup-api/update/versions?surface=update&force=1"));
+    await expect(response.json()).resolves.toEqual(real);
+    expect(mockInvalidateVersionCache).toHaveBeenCalledTimes(1);
+  });
+
   it("adds no hermes component on a trial box that has none", async () => {
     mockIsTrialBox.mockResolvedValue(true);
 

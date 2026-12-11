@@ -209,7 +209,9 @@ export default function SystemUpdateApp({ embedded = false }: { embedded?: boole
       // gets a fresh git ls-remote + npm view on open and on every explicit
       // "Check for updates" click. Without it, a stale "Up to date" can
       // linger for a minute after origin publishes a new tag.
-      const url = force ? "/setup-api/update/versions?force=1" : "/setup-api/update/versions";
+      // `surface=update`: this window is told what is really available, a
+      // trial box's too (the route offers a trial nothing anywhere else).
+      const url = force ? "/setup-api/update/versions?surface=update&force=1" : "/setup-api/update/versions?surface=update";
       const res = await fetch(url, { cache: "no-store" });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = (await res.json()) as VersionInfo;

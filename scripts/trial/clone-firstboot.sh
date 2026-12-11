@@ -97,19 +97,31 @@ wipe_clawbox_secrets() {
     "$CLAWBOX_HOME/.config/google-chrome-for-testing" || true
   # The gateway token: gateway-pre-start.sh mints a strong one when it is
   # absent. Out of OpenClaw's own copies of the file too (.bak*, .last-good),
-  # so no restore can bring the image's token back.
-  as_clawbox python3 - "$CLAWBOX_HOME/.openclaw" <<'PY' || log "WARN: the gateway token was not removed"
+  # so no restore can bring the image's token back. Required: a token left
+  # behind fails the cleanup (the caller records no identity, and the next
+  # boot tries again; build-image.sh stops).
+  as_clawbox python3 - "$CLAWBOX_HOME/.openclaw" <<'PY' || { log "ERROR: the gateway token was not removed"; return 1; }
 import glob, json, os, sys, tempfile
 home = sys.argv[1]
 paths = [os.path.join(home, "openclaw.json")] + sorted(glob.glob(os.path.join(home, "openclaw.json.bak*"))) \
     + [os.path.join(home, "openclaw.json.last-good")]
+left = []
 for path in paths:
-    if os.path.islink(path) or not os.path.isfile(path):
+    if os.path.islink(path):
+        # Not followed, and not taken as clean: a link here is not the image's.
+        left.append(path)
         continue
+    if not os.path.isfile(path):
+        continue
+    text = None
     try:
         with open(path) as f:
-            cfg = json.load(f)
+            text = f.read()
+        cfg = json.loads(text)
     except (OSError, ValueError):
+        # Unreadable, or not JSON: taken as clean only when it cannot hold a token.
+        if text is None or "token" in text:
+            left.append(path)
         continue
     auth = (cfg.get("gateway") or {}).get("auth") if isinstance(cfg, dict) else None
     if not isinstance(auth, dict) or "token" not in auth:
@@ -122,11 +134,13 @@ for path in paths:
         f.write("\n")
     os.chmod(tmp, mode)
     os.replace(tmp, path)
+if left:
+    sys.exit("could not clean %d file(s)" % len(left))
 PY
 }
 
 if [ "${1:-}" = "--wipe" ]; then
-  wipe_clawbox_secrets
+  wipe_clawbox_secrets || exit 1
   rm -f "$IDENTITY_FILE"
   log "per-machine secrets removed for the snapshot"
   exit 0
@@ -174,7 +188,12 @@ if [ -e /var/lib/systemd/random-seed ]; then
   if [ -x "$seed_tool" ] && "$seed_tool" save; then log "new random seed"; else log "WARN: the random seed was not saved again"; fi
 fi
 
-wipe_clawbox_secrets
+if ! wipe_clawbox_secrets; then
+  # Not recorded: this machine is not done, and its next boot cleans again.
+  # Nothing else waits on this unit's success (ordering only).
+  log "the ClawBox cleanup failed; this machine's identity is not recorded"
+  exit 1
+fi
 log "ClawBox secrets removed; their owners mint new ones on start"
 
 install -d -m 0755 "$(dirname "$IDENTITY_FILE")"

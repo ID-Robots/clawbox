@@ -468,6 +468,18 @@ describe("telling the running agent", () => {
     expect(reloadMcp).toHaveBeenCalledTimes(1);
   });
 
+  it("reloads when the switch goes off on a trial whose ClawBox AI is still pending (TASK-3379)", async () => {
+    // The probe registers the tools on a pending trial although `ready` is
+    // false on both sides: what it registers on moved, so the agent is told.
+    const pending = { ...STATUS.readiness, clawaiPending: true };
+    getStatus
+      .mockResolvedValueOnce({ ...STATUS, enabled: true, ready: false, readiness: pending })
+      .mockResolvedValueOnce({ ...STATUS, enabled: false, ready: false, readiness: pending });
+    const res = await POST(request({ cookie: ownerCookie(), body: { enabled: false } }));
+    expect(res.status).toBe(200);
+    expect(reloadMcp).toHaveBeenCalledTimes(1);
+  });
+
   it("does NOT reload when the verdict did not move", async () => {
     // A reload respawns every MCP child and invalidates the model's prompt
     // cache. On a box with no harness installed the switch changes nothing the

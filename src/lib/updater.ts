@@ -7805,7 +7805,12 @@ async function runUpdate(steps: UpdateStepDef[], startFrom: number, options: Run
   let schemaCheckedPin: string | null = null;
   const syncAhead = remainingSteps.some((s) => s.id === "bootstrap_updater");
   // isTrialBox's stat, made synchronously: every other box goes on without an extra await.
-  if (syncAhead && existsSync(TRIAL_ENV_PATH) && (await trialTargetLacksSupport())) {
+  // At every step that moves the checkout: the sync, and the restart, which
+  // resets it to the update branch as resolved THEN — a run resumed there
+  // after the owner changed the branch is asked too. A target with trial
+  // support passes, so a supported resume goes on as before.
+  const movesCheckout = syncAhead || remainingSteps.some((s) => s.id === RESTART_STEP_ID);
+  if (movesCheckout && existsSync(TRIAL_ENV_PATH) && (await trialTargetLacksSupport())) {
     console.error(`[Updater] refusing the update before step 1: ${TRIAL_TARGET_UNSUPPORTED_MESSAGE}`);
     await refuseBeforeStepOne(TRIAL_TARGET_UNSUPPORTED_MESSAGE, TRIAL_TARGET_UNSUPPORTED_CODE);
     return;

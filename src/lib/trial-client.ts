@@ -41,18 +41,22 @@ export async function fetchTrialPasswordPending(): Promise<boolean> {
 }
 
 /**
- * The desktop's first render: the portal's "desktop" journey event (once, best
+ * The desktop's first render: the portal's "desktop" journey event (best
  * effort, never awaited), then whether the owner still has to choose a password.
+ * The journey cookie goes once the box said it has the event (`recorded`, or
+ * `already`); after a failure it stays, and a later render asks again.
  */
 export async function trialDesktopFirstRender(): Promise<boolean> {
   if (!hasCookie(TRIAL_COOKIE)) return false;
   if (hasCookie(TRIAL_JOURNEY_COOKIE)) {
-    dropCookie(TRIAL_JOURNEY_COOKIE);
     void fetch("/setup-api/trial/journey", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ event: "desktop" }),
       keepalive: true,
+    }).then(async (res) => {
+      const body = await res.json().catch(() => null) as { result?: unknown } | null;
+      if (res.ok && (body?.result === "recorded" || body?.result === "already")) dropCookie(TRIAL_JOURNEY_COOKIE);
     }).catch(() => undefined);
   }
   return fetchTrialPasswordPending();
@@ -94,16 +98,24 @@ export function _resetTrialClawaiForTest(): void {
  */
 export async function fetchTrialClawaiState(trial: boolean, signal?: AbortSignal): Promise<TrialClawaiState> {
   if (!trial) return "none";
+  const state = await readTrialClawaiState(signal);
+  return state === "unanswered" ? "none" : state;
+}
+
+/** The box's answer, or `unanswered` when the request failed (an HTTP error, no answer, a bad body). */
+async function readTrialClawaiState(signal?: AbortSignal): Promise<TrialClawaiState | "unanswered"> {
   if (clawaiReady) return "ready";
   try {
     const res = await fetch("/setup-api/trial", signal ? { cache: "no-store", signal } : { cache: "no-store" });
-    if (!res.ok) return "none";
+    if (!res.ok) return "unanswered";
     const body = await res.json() as { clawai?: unknown };
     const state = body?.clawai;
     if (state === "ready") clawaiReady = true;
     return state === "starting" || state === "ready" || state === "failed" ? state : "none";
-  } catch {
-    return "none";
+  } catch (err) {
+    // Stop's own abort is not an answer either way: askWithin settles it.
+    if (signal?.aborted) throw err;
+    return "unanswered";
   }
 }
 
@@ -128,18 +140,18 @@ function abortableSleep(ms: number, signal?: AbortSignal): Promise<void> {
  * `AbortError` (Stop) or a `TrialClawaiNotReadyError` (the deadline), never
  * as an answer the chat would send on.
  */
-async function askWithin(remainingMs: number, stop?: AbortSignal): Promise<TrialClawaiState> {
+async function askWithin(remainingMs: number, stop?: AbortSignal): Promise<TrialClawaiState | "unanswered"> {
   const ask = new AbortController();
   let timedOut = false;
   const timer = setTimeout(() => { timedOut = true; ask.abort(); }, remainingMs);
   const onStop = () => ask.abort();
   stop?.addEventListener("abort", onStop, { once: true });
   try {
-    return await new Promise<TrialClawaiState>((resolve, reject) => {
+    return await new Promise<TrialClawaiState | "unanswered">((resolve, reject) => {
       const settle = () => reject(timedOut && !stop?.aborted ? new TrialClawaiNotReadyError() : abortError());
       if (ask.signal.aborted) { settle(); return; }
       ask.signal.addEventListener("abort", settle, { once: true });
-      fetchTrialClawaiState(true, ask.signal).then(resolve, reject);
+      readTrialClawaiState(ask.signal).then(resolve, reject);
     });
   } finally {
     clearTimeout(timer);
@@ -163,7 +175,9 @@ export interface TrialClawaiWaitOptions {
  * Hold a chat message while the claim's ClawBox AI setup runs: answers the
  * state the box settled on (anything but `starting`) — at once, with no
  * request, when `trial` is false — or throws `TrialClawaiNotReadyError` when
- * it was still `starting` after `deadlineMs`.
+ * it was still `starting` after `deadlineMs`. A request that failed after the
+ * box said `starting` is no answer: the wait goes on (within the deadline);
+ * before that, it is `none`, as it always was.
  */
 export async function waitForTrialClawai(trial: boolean, opts: TrialClawaiWaitOptions = {}): Promise<TrialClawaiState> {
   if (!trial) return "none";
@@ -177,7 +191,8 @@ export async function waitForTrialClawai(trial: boolean, opts: TrialClawaiWaitOp
     if (opts.signal?.aborted) throw abortError();
     const state = await askWithin(Math.max(0, deadlineMs - (now() - started)), opts.signal);
     if (opts.signal?.aborted) throw abortError();
-    if (state !== "starting") return state;
+    if (state === "unanswered" && !told) return "none";
+    if (state !== "starting" && state !== "unanswered") return state;
     if (now() - started >= deadlineMs) throw new TrialClawaiNotReadyError();
     if (!told) {
       told = true;

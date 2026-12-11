@@ -332,6 +332,21 @@ describe("over a row of monitors", () => {
       }
     });
 
+    it("takes the banner off the main monitor only where it overlaps it, shelf and chat as before", () => {
+      mountShelf(78);
+      setTrialBannerInset(32);
+      try {
+        const low = scr("low-main", 0, 100, MON_W, MON_H, true);
+        setDeskScreens([low, scr("b", MON_W, 0, MON_W, MON_H)]);
+        expect(workArea(low, 300)).toEqual({ x: 0, y: 100, width: MON_W - 300, height: MON_H - 78 });
+        const part = scr("part-main", 0, 20, MON_W, MON_H, true);
+        setDeskScreens([part, scr("b", MON_W, 0, MON_W, MON_H)]);
+        expect(workArea(part)).toEqual({ x: 0, y: 32, width: MON_W, height: MON_H - 78 - 12 });
+      } finally {
+        setTrialBannerInset(0);
+      }
+    });
+
     it("starts another monitor below the banner's bottom edge when the banner sits under the kiosk bar", () => {
       setDeskScreens(ROW_MAIN_LEFT);
       setBar(40);

@@ -16,7 +16,20 @@ const named = vi.hoisted(() => ({
 const heartbeat = vi.hoisted(() => ({ restartTunnelIfRunning: vi.fn() }));
 const catchAll = vi.hoisted(() => ({ GET: vi.fn(async () => new Response(JSON.stringify({ error: "Not found" }), { status: 404 })) }));
 
-vi.mock("@/lib/config-store", () => ({ DATA_DIR: "/nonexistent/data", get: vi.fn(), set: vi.fn(), setMany: vi.fn() }));
+const store = vi.hoisted(() => new Map<string, unknown>());
+vi.mock("@/lib/config-store", () => ({
+  DATA_DIR: "/nonexistent/data",
+  get: vi.fn(async (key: string) => store.get(key)),
+  set: vi.fn(async (key: string, value: unknown) => {
+    store.set(key, value);
+  }),
+  setMany: vi.fn(async (entries: Record<string, unknown>) => {
+    for (const [key, value] of Object.entries(entries)) {
+      if (value === undefined) store.delete(key);
+      else store.set(key, value);
+    }
+  }),
+}));
 vi.mock("@/lib/trial", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/trial")>()),
   isTrialBox: trial.isTrialBox,
@@ -49,6 +62,7 @@ async function post(req: Request = request()) {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  store.clear();
   trial.isTrialBox.mockResolvedValue(true);
   trial.readTrialBoxTunnelFile.mockResolvedValue({ kind: "tunnel", hostname: HOST, token: TOKEN });
   named.isRefusedToken.mockResolvedValue(false);
@@ -98,5 +112,19 @@ describe("POST /setup-api/trial/tunnel", () => {
     await expect(post()).resolves.toEqual({ status: 409, body: { ok: false, code: "token_refused" } });
     expect(named.writeNamedTunnelCredential).not.toHaveBeenCalled();
     expect(heartbeat.restartTunnelIfRunning).not.toHaveBeenCalled();
+  });
+
+  it("does not call a switch whose tunnel restart failed done: retryable, and restarted on the next hand-over", async () => {
+    heartbeat.restartTunnelIfRunning.mockResolvedValueOnce(false);
+    await expect(post()).resolves.toEqual({ status: 503, body: { ok: false, code: "restart_failed" } });
+    expect(named.writeNamedTunnelCredential).toHaveBeenCalledTimes(1);
+    // The same credential again, now on file: the restart is tried again, not "unchanged".
+    named.readNamedTunnelCredential.mockResolvedValue({ hostname: HOST, token: TOKEN });
+    await expect(post()).resolves.toEqual({ status: 200, body: { ok: true, result: "switched" } });
+    expect(named.writeNamedTunnelCredential).toHaveBeenCalledTimes(1);
+    expect(heartbeat.restartTunnelIfRunning).toHaveBeenCalledTimes(2);
+    // Done: a third hand-over changes nothing.
+    await expect(post()).resolves.toEqual({ status: 200, body: { ok: true, result: "unchanged" } });
+    expect(heartbeat.restartTunnelIfRunning).toHaveBeenCalledTimes(2);
   });
 });

@@ -12655,15 +12655,17 @@ step_trial_units() {
     echo "Error: $src has no trial units; the trial's are left as they were" >&2
     return 1
   fi
+  # install_root_file: a staged copy renamed into place, so a copy that fails
+  # leaves the working file (GNU install removes the target before it writes).
   install -d -m 0755 "$lib" || return 1
-  install -o root -g root -m 0755 "$src/clone-firstboot.sh" "$lib/clone-firstboot.sh" || return 1
-  install -o root -g root -m 0644 "$src/pool-agent.mjs" "$lib/pool-agent.mjs" || return 1
+  install_root_file "$src/clone-firstboot.sh" "$lib/clone-firstboot.sh" 0755 || return 1
+  install_root_file "$src/pool-agent.mjs" "$lib/pool-agent.mjs" 0644 || return 1
   for f in clawbox-trial-firstboot.service clawbox-trial-pool.service clawbox-trial-pool.path; do
-    install -o root -g root -m 0644 "$src/$f" "/etc/systemd/system/$f" || return 1
+    install_root_file "$src/$f" "/etc/systemd/system/$f" 0644 || return 1
   done
   for unit in clawbox-setup clawbox-gateway; do
     install -d -m 0755 "/etc/systemd/system/$unit.service.d" || return 1
-    install -o root -g root -m 0644 "$src/clawbox-trial-clawai.conf" "/etc/systemd/system/$unit.service.d/clawbox-trial-clawai.conf" || return 1
+    install_root_file "$src/clawbox-trial-clawai.conf" "/etc/systemd/system/$unit.service.d/clawbox-trial-clawai.conf" 0644 || return 1
   done
   systemctl daemon-reload || return 1
   systemctl enable clawbox-trial-firstboot.service clawbox-trial-pool.path || return 1

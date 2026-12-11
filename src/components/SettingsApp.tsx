@@ -1228,12 +1228,16 @@ export default function SettingsApp({ ui, asPage = false }: SettingsAppProps) {
   // A trial VM's owner, signed in by the one-time link, has no password of
   // their own yet (TASK-3117): the card asks for a new one without the
   // current one. Asked only in a browser the trial link signed in.
+  // Asked again each time System opens, so a read that failed once (it
+  // answers false) is not the last word; a confirmed "no" drops the cookie
+  // and asks nothing more.
   const [trialPasswordPending, setTrialPasswordPending] = useState(false);
   useEffect(() => {
+    if (!systemPaneVisible) return;
     let live = true;
     void fetchTrialPasswordPending().then((pending) => { if (live) setTrialPasswordPending(pending); });
     return () => { live = false; };
-  }, []);
+  }, [systemPaneVisible]);
   const sysPasswordUnlocked = sysCurrentVerified || trialPasswordPending;
   const [sysVerifying, setSysVerifying] = useState(false);
   const [sysPassword, setSysPassword] = useState("");

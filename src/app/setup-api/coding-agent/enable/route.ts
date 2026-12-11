@@ -176,6 +176,23 @@ function forbidden() {
  * @returns 200 with the re-read status, 400 on a body this route cannot read,
  *          or 403 without an owner session
  */
+/**
+ * Whether the MCP probe registers the coding_agent_* family for this status
+ * (mcp/lib/context.ts, `codingAgentProbe`): switched on, and any provider able
+ * to run (the default's verdict without that answer) or a trial's ClawBox AI
+ * still on its way (`clawaiPending`). The enable route compares this before
+ * and after its write, so a switch-off on a pending trial withdraws the tools.
+ */
+function codingToolsRegistered(status: {
+  enabled: boolean;
+  ready: boolean;
+  readiness?: { anyProviderReady?: unknown; clawaiPending?: unknown };
+}): boolean {
+  if (status.enabled !== true) return false;
+  const any = status.readiness?.anyProviderReady;
+  return (typeof any === "boolean" ? any : status.ready === true) || status.readiness?.clawaiPending === true;
+}
+
 export async function POST(request: Request) {
   if (!isSameOriginRequest(request)) {
     return NextResponse.json({ error: "This can only be done from this ClawBox's own pages.", code: "cross_origin" }, { status: 403 });
@@ -506,7 +523,9 @@ export async function POST(request: Request) {
     // catches up at the next restart. A floating promise here would outlive the
     // response with nothing watching it.
     if (before) {
-      await refreshCodingAgentToolsIfChanged({ ready: before.ready }, { ready: status.ready });
+      // What the probe registers on, not `ready` alone: a trial's pending
+      // ClawBox AI registers the tools too (mcp/lib/context.ts).
+      await refreshCodingAgentToolsIfChanged({ ready: codingToolsRegistered(before) }, { ready: codingToolsRegistered(status) });
     }
     return NextResponse.json(status);
   } catch (err) {

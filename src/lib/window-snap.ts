@@ -160,7 +160,10 @@ export function workArea(screen: DeskScreen, rInset = 0): DeskRect {
     const cut = Math.max(0, bannerBottom - screen.y);
     return { x: screen.x, y: screen.y + cut, width: screen.width, height: screen.height - cut };
   }
-  const top = desktopTop();
+  // The kiosk bar as before; the trial banner only where it overlaps this
+  // screen (a viewer layout can put the main monitor's top below it).
+  const banner = trialBannerInset();
+  const top = kioskBarInset() + (banner > 0 ? Math.max(0, Math.min(banner, desktopTop() - screen.y)) : 0);
   return {
     x: screen.x,
     y: screen.y + top,
