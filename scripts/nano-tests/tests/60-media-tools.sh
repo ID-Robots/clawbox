@@ -4,12 +4,12 @@
 # covers: scripts/coding-run-hook.mjs scripts/coding-run-preview mcp/tools/coding-agent.ts mcp/tools/coding.ts mcp/tools/media.ts
 #
 # The media tools a coding run is given, on the real box: when the coding
-# agent's status reports generateImages on, one run is asked to draw a picture
-# with its generate_image tool and must leave a non-trivial PNG on disk; when
-# only generateAudio is on, the same with generate_audio and a clip. The run
-# record's mediaGenerated counter must show the tool was actually used — a PNG
-# drawn by a script the run wrote would pass the file checks and prove nothing.
-# SKIP when both switches are off. Same route pattern as 40-coding-agent-run.
+# agent's status reports generateMedia on (one switch over pictures and clips),
+# one run is asked to draw a picture with its generate_image tool and must
+# leave a non-trivial PNG on disk. The run record's mediaGenerated counter must
+# show the tool was actually used — a PNG drawn by a script the run wrote would
+# pass the file checks and prove nothing. SKIP when the switch is off. Same
+# route pattern as 40-coding-agent-run.
 # shellcheck source=scripts/nano-tests/lib.sh
 source "$(dirname "${BASH_SOURCE[0]}")/../lib.sh"
 
@@ -18,23 +18,18 @@ if [ "$API_STATUS" != 200 ]; then
   not_ok "coding-agent status did not answer: $(api_error)"
   finish
 fi
-IMAGES=$(api_json '.generateImages')
-AUDIO=$(api_json '.generateAudio')
-note "status: $(api_json -c '{enabled, ready, generateImages, generateAudio}')"
-if [ "$IMAGES" = true ]; then
+MEDIA=$(api_json '.generateMedia')
+note "status: $(api_json -c '{enabled, ready, generateMedia}')"
+if [ "$MEDIA" = true ]; then
   KIND=images
   FILE=nano-ci.png
   TASK="Use your generate_image tool to draw a simple picture of a red circle on a white background, size 256, and save it as $FILE in the current working folder. Do not draw it any other way (no script, no SVG, no image library): if the tool is not available or refuses, say so and stop. Do not create any other file."
-elif [ "$AUDIO" = true ]; then
-  KIND=audio
-  FILE=nano-ci.wav
-  TASK="Use your generate_audio tool to speak the sentence \"Nano CI audio check.\" and save it as $FILE in the current working folder (if the tool answers in another format, keep the extension it gives). Do not make the clip any other way: if the tool is not available or refuses, say so and stop. Do not create any other file."
 else
-  skip "the coding agent's generateImages and generateAudio are both off on this board"
+  skip "the coding agent's generateMedia is off on this board"
   finish
 fi
 if [ "$(api_json '.ready')" != true ]; then
-  not_ok "generate${KIND^} is on but the coding agent cannot start a run (enabled=$(api_json '.enabled'), ready=false)"
+  not_ok "generateMedia is on but the coding agent cannot start a run (enabled=$(api_json '.enabled'), ready=false)"
   finish
 fi
 
@@ -75,26 +70,12 @@ read -r NAME BYTES MAGIC WIDTH HEIGHT <<<"$FOUND"
 
 if [ "${NAME:-none}" = none ]; then
   not_ok "no ${FILE%.*}.* was written to $PROJECT_DIR"
-elif [ "$KIND" = images ]; then
-  if [ "$MAGIC" != 89504e470d0a1a0a ]; then
-    not_ok "$NAME is not a PNG (starts with $MAGIC)"
-  elif [ "$BYTES" -lt 4096 ] || [ "$WIDTH" -lt 64 ] || [ "$HEIGHT" -lt 64 ]; then
-    not_ok "$NAME is a trivial PNG: $BYTES bytes, ${WIDTH}x$HEIGHT"
-  else
-    ok "$NAME is a ${WIDTH}x$HEIGHT PNG of $BYTES bytes"
-  fi
+elif [ "$MAGIC" != 89504e470d0a1a0a ]; then
+  not_ok "$NAME is not a PNG (starts with $MAGIC)"
+elif [ "$BYTES" -lt 4096 ] || [ "$WIDTH" -lt 64 ] || [ "$HEIGHT" -lt 64 ]; then
+  not_ok "$NAME is a trivial PNG: $BYTES bytes, ${WIDTH}x$HEIGHT"
 else
-  case "$MAGIC" in
-    52494646*|494433*|fff*|4f676753*) is_audio=yes ;; # RIFF, ID3, an MPEG frame, OggS
-    *) is_audio=no ;;
-  esac
-  if [ "$is_audio" != yes ]; then
-    not_ok "$NAME is not a WAV, MP3 or Ogg clip (starts with $MAGIC)"
-  elif [ "$BYTES" -lt 8192 ]; then
-    not_ok "$NAME is a trivial clip: $BYTES bytes"
-  else
-    ok "$NAME is an audio clip of $BYTES bytes"
-  fi
+  ok "$NAME is a ${WIDTH}x$HEIGHT PNG of $BYTES bytes"
 fi
 
 remove_project_dir
