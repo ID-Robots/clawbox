@@ -15877,7 +15877,9 @@ ensure_bwrap_userns_profile() {
 # deliver this without also reinstalling the Gemini CLI on every box that
 # updates, and every box in the field today carries the npm Codex it replaces.
 step_codex_cli() {
-  if is_test_mode; then
+  # A cloud VM runs in test mode for the Jetson steps alone; its Coding Agent
+  # needs Codex as it needs Claude Code (step_coding_harness, TASK-3379).
+  if is_test_mode && ! is_cloud_vm; then
     echo "  CLAWBOX_TEST_MODE=1, skipping the Codex CLI install"
     return 0
   fi
@@ -15886,6 +15888,9 @@ step_codex_cli() {
 
 step_ai_tools_install() {
   if is_test_mode; then
+    # A fresh cloud-VM install gets Codex here, as it gets Claude Code from
+    # step_coding_harness; the e2e test mode still skips it in step_codex_cli.
+    if is_cloud_vm; then step_codex_cli || true; fi
     echo "  CLAWBOX_TEST_MODE=1, skipping Claude/Codex/Gemini CLI install"
     return 0
   fi

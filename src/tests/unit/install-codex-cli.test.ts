@@ -259,6 +259,52 @@ describe("delivery to devices already in the field", () => {
   });
 });
 
+/**
+ * A cloud VM (the trial image) runs the installer in test mode for the Jetson
+ * steps alone; its Coding Agent still needs Codex, as it needs Claude Code.
+ * The shipped step bodies run with ensure_codex_cli stubbed.
+ */
+d("which boxes install Codex", () => {
+  const BOXES = {
+    cloudVm: "CLAWBOX_TEST_MODE=1 CLAWBOX_CLOUD_VM=1",
+    e2eTestMode: "CLAWBOX_TEST_MODE=1 CLAWBOX_CLOUD_VM=0",
+    physical: "CLAWBOX_TEST_MODE=0 CLAWBOX_CLOUD_VM=0",
+  } as const;
+  const oneLiner = (name: string) => INSTALL_SH.split("\n").find((l) => l.startsWith(`${name}() {`))!;
+
+  function run(box: keyof typeof BOXES, step: string) {
+    const script = [
+      "set -euo pipefail",
+      BOXES[box],
+      oneLiner("is_test_mode"),
+      oneLiner("is_cloud_vm"),
+      "ensure_codex_cli() { echo INSTALLED-CODEX; }",
+      extractShellFunction("step_codex_cli"),
+      extractShellFunction("step_ai_tools_install"),
+      step,
+    ].join("\n");
+    return spawnSync("bash", ["-c", script], { encoding: "utf-8" });
+  }
+
+  it("a cloud VM installs it, both from --step codex_cli and on a fresh install", () => {
+    expect(run("cloudVm", "step_codex_cli").stdout).toContain("INSTALLED-CODEX");
+    const fresh = run("cloudVm", "step_ai_tools_install");
+    expect(fresh.status, fresh.stderr).toBe(0);
+    expect(fresh.stdout).toContain("INSTALLED-CODEX");
+  });
+
+  it("the e2e test mode (no cloud-vm.env) still skips it", () => {
+    const step = run("e2eTestMode", "step_codex_cli");
+    expect(step.stdout).not.toContain("INSTALLED-CODEX");
+    expect(step.stdout).toContain("skipping the Codex CLI install");
+    expect(run("e2eTestMode", "step_ai_tools_install").stdout).not.toContain("INSTALLED-CODEX");
+  });
+
+  it("a physical box's --step codex_cli installs it as before", () => {
+    expect(run("physical", "step_codex_cli").stdout).toContain("INSTALLED-CODEX");
+  });
+});
+
 // ── Behaviour, against the shipped functions ────────────────────────────────
 
 let tmp: string;
