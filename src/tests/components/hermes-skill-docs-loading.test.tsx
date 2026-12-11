@@ -85,6 +85,14 @@ describe("links in a skill's documentation", () => {
     expect(hrefs).toEqual(["https://example.com/ok", "https://example.com/code"]);
     expect(document.body.textContent).toContain("printer.local/setup, http://example.com/plain, http://example.com/code, clawbox.local and");
   });
+
+  it("leaves a markdown link inside a code span as it was written", () => {
+    renderDetail("done", "Write `prefix [guide](printer.local)` and\n```\n[more](http://example.com/more)\n```\nthere.");
+    const codes = [...document.querySelectorAll("[data-testid=skill-detail] code")].map((c) => c.textContent);
+    expect(codes).toContain("prefix [guide](printer.local)");
+    expect(document.querySelector("[data-testid=skill-detail] pre")?.textContent).toContain("[more](http://example.com/more)");
+    expect(document.querySelectorAll("[data-testid=skill-detail] a")).toHaveLength(0);
+  });
 });
 
 describe("Documentation section while the phase-2 fetch runs", () => {

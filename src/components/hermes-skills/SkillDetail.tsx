@@ -46,7 +46,10 @@ const COLLAPSE_ABOVE = 1500;
  * around the rendered body.
  */
 function hardenMarkdownLinks(markdown: string): string {
-  return markdown.replace(/\[([^\]\n]+)\]\(([^)\n]+)\)/g, (match, text: string, href: string) => {
+  // Code is matched first and returned as written: a link inside a code span
+  // or a fenced block is text there, and rewriting it would cut the span.
+  return markdown.replace(/```[\s\S]*?```|`[^`\n]+`|\[([^\]\n]+)\]\(([^)\n]+)\)/g, (match, text?: string, href?: string) => {
+    if (text === undefined || href === undefined) return match;
     const target = href.trim();
     if (/^https:\/\//i.test(target)) return match;
     return `${text} (\`<${target.replace(/`/g, '')}>\`)`;
