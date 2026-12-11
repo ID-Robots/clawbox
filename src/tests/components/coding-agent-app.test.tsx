@@ -293,6 +293,10 @@ function stubFetch(
       // The route answers the whole status, re-read after the change.
       return json(payload());
     }
+    if (url === "/setup-api/coding-agent/claude-install" && init?.method === "POST") {
+      posts.push({ url, body: null });
+      return json(payload());
+    }
     if (url === "/setup-api/coding-agent/run" && init?.method === "POST") {
       posts.push({ url, body: JSON.parse(String(init.body)) });
       // The started run is in the listing from the next poll on, as the
@@ -758,6 +762,83 @@ describe("CodingAgentApp", () => {
       } finally {
         vi.useRealTimers();
       }
+    });
+  });
+
+  /**
+   * A box whose `claude` went missing installs it again by itself (TASK-3412):
+   * one calm line while that runs, re-read until it is done, and after a
+   * failed attempt why, with a Retry.
+   */
+  describe("a box installing a missing claude again", () => {
+    const INSTALLING = {
+      ...NOT_READY,
+      claudeRepair: { state: "installing" as const },
+      problems: ["Installing the coding tool (Claude Code) on this ClawBox, about a minute. Try again once it is done."],
+    };
+    const FAILED = {
+      ...NOT_READY,
+      claudeRepair: { state: "failed" as const, reason: "download" as const, retryAt: Date.now() + 300_000 },
+      problems: ["The coding tool (Claude Code) could not be installed on this ClawBox: the installer could not be downloaded."],
+    };
+    const statusReads = () => vi.mocked(globalThis.fetch).mock.calls
+      .filter(([input]) => input.toString().startsWith("/setup-api/coding-agent/status")).length;
+    const advance = async (ms: number) => { await act(async () => { await vi.advanceTimersByTimeAsync(ms); }); };
+
+    it("says it is installing the coding tool, in one calm line and nothing else", async () => {
+      stubFetch({ enabled: true, readiness: INSTALLING as typeof NOT_READY });
+      render(<CodingAgentApp />);
+      const row = await screen.findByTestId("coding-agent-claude-installing");
+      expect(within(row).getByRole("status").textContent).toBe(t("codingAgent.claudeInstalling"));
+      expect(screen.queryByTestId("coding-agent-readiness-line")).toBeNull();
+      expect(screen.queryByRole("alert")).toBeNull();
+      expect(document.body.textContent).not.toContain("sudo bash install.sh");
+    });
+
+    it("re-reads the status meanwhile, and the line goes once claude is back", async () => {
+      vi.useFakeTimers();
+      try {
+        const box = { enabled: true, readiness: INSTALLING as typeof NOT_READY };
+        stubFetch(box);
+        render(<CodingAgentApp />);
+        await advance(50);
+        expect(screen.getByTestId("coding-agent-claude-installing")).toBeInTheDocument();
+        const mounted = statusReads();
+
+        await advance(5_000);
+        expect(statusReads()).toBe(mounted + 1);
+
+        box.readiness = READY;
+        await advance(5_000);
+        expect(screen.queryByTestId("coding-agent-claude-installing")).toBeNull();
+        expect(screen.queryByTestId("coding-agent-readiness-line")).toBeNull();
+
+        const settled = statusReads();
+        await advance(60_000);
+        expect(statusReads()).toBe(settled);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("after a failed attempt says why, and Retry asks the box to try now", async () => {
+      stubFetch({ enabled: true, readiness: FAILED as typeof NOT_READY });
+      render(<CodingAgentApp />);
+      const line = await screen.findByTestId("coding-agent-readiness-line");
+      expect(line.textContent).toBe(t("codingAgent.notReady", {
+        what: `${t("codingAgent.claudeCode")} · ${t("codingAgent.claudeInstallFailed", { reason: t("codingAgent.claudeInstallReasonDownload") })}`,
+      }));
+      expect(screen.queryByTestId("coding-agent-claude-installing")).toBeNull();
+      fireEvent.click(screen.getByTestId("coding-agent-claude-retry"));
+      await waitFor(() => expect(posts).toContainEqual({ url: "/setup-api/coding-agent/claude-install", body: null }));
+    });
+
+    it("offers no Retry on a box that predates the install, whose claude is just missing", async () => {
+      stubFetch({ enabled: true, readiness: NOT_READY });
+      render(<CodingAgentApp />);
+      const line = await screen.findByTestId("coding-agent-readiness-line");
+      expect(line.textContent).toBe(t("codingAgent.notReady", { what: `${t("codingAgent.claudeCode")} · ${t("codingAgent.missing")}` }));
+      expect(screen.queryByTestId("coding-agent-claude-retry")).toBeNull();
     });
   });
 

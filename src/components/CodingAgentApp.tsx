@@ -69,6 +69,7 @@ import { copyToClipboard } from "@/lib/clipboard";
 import { taskTitle } from "@/lib/task-title";
 import { monotonicNow } from "@/lib/visible-interval";
 import type { AgentStatus, CodingProviderId, Effort, GitHubState } from "./CodingAgentSettingsPanel";
+import { CLAUDE_REPAIR_REASON_KEY } from "./CodingAgentSettingsPanel";
 import { CODING_PROVIDER_NAME_KEY } from "@/lib/coding-provider";
 import type { ModelRole } from "@/lib/coding-role-models";
 
@@ -926,14 +927,17 @@ export default function CodingAgentApp({ meta }: { meta?: Record<string, string>
   // window is open. Read on the live poll's beat until the flag is gone; a
   // hidden page waits for its visible edge. No flag (every physical box), no timer.
   const clawaiPending = status?.readiness?.clawaiPending === true;
+  // The same beat while the box installs a missing `claude` again by itself
+  // (TASK-3412): about a minute, and the line goes once it is back.
+  const claudeInstalling = status?.readiness?.claudeRepair?.state === "installing";
   useEffect(() => {
-    if (!clawaiPending) return;
+    if (!clawaiPending && !claudeInstalling) return;
     const id = setInterval(() => {
       if (document.visibilityState === "hidden") return;
       void load({ tick: true });
     }, POLL_MS);
     return () => clearInterval(id);
-  }, [clawaiPending, load]);
+  }, [clawaiPending, claudeInstalling, load]);
   // The clock the progress estimate reads. Held in state, ticking once a
   // second while a run is live (as the activity pill does), so the bar
   // moves between polls and render stays pure — a Date.now() in render
@@ -1064,6 +1068,24 @@ export default function CodingAgentApp({ meta }: { meta?: Record<string, string>
       await load();
     } catch (err) {
       setError(err instanceof Error ? err.message : t("codingAgent.harnessRetryFailed"));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  /**
+   * The owner's Retry after the box failed to install a missing `claude`
+   * again (TASK-3412): a new attempt now rather than after the backoff.
+   */
+  const retryClaudeInstall = async () => {
+    setBusy("claude-install");
+    setError(null);
+    try {
+      const res = await fetch("/setup-api/coding-agent/claude-install", { method: "POST" });
+      if (!res.ok) throw new Error(t("codingAgent.claudeInstallRetryFailed"));
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : t("codingAgent.claudeInstallRetryFailed"));
     } finally {
       setBusy(null);
     }
@@ -1453,9 +1475,18 @@ export default function CodingAgentApp({ meta }: { meta?: Record<string, string>
     && (!clawaiOwn || readiness.problems.every((m) => clawaiOwn.includes(m)));
   // Only what is missing is ever listed, so a check carries only the words
   // for that.
+  // A missing `claude` the box failed to install again by itself says why,
+  // in place of a bare "missing" (TASK-3412).
+  const claudeRepairFailed = readiness?.claudeRepair?.state === "failed" ? readiness.claudeRepair : null;
   const checks: { label: string; ok: boolean; badText: string }[] = readiness
     ? [
-      { label: t("codingAgent.claudeCode"), ok: readiness.claudeInstalled, badText: t("codingAgent.missing") },
+      {
+        label: t("codingAgent.claudeCode"),
+        ok: readiness.claudeInstalled,
+        badText: claudeRepairFailed
+          ? t("codingAgent.claudeInstallFailed", { reason: t(CLAUDE_REPAIR_REASON_KEY[claudeRepairFailed.reason] ?? CLAUDE_REPAIR_REASON_KEY.installer) })
+          : t("codingAgent.missing"),
+      },
       { label: t("codingAgent.wrapper"), ok: readiness.wrapperInstalled, badText: t("codingAgent.missing") },
       { label: t("codingAgent.clawai"), ok: readiness.clawaiConnected, badText: t("codingAgent.notConnected") },
       // A row of its own rather than a line in `problems` alone, because this
@@ -2385,7 +2416,16 @@ export default function CodingAgentApp({ meta }: { meta?: Record<string, string>
             <p className="min-w-0 text-xs text-[var(--text-primary)]" role="status">{t("ai.settingUp", { provider: t("codingAgent.clawai") })}</p>
           </div>
         )}
-        {readiness && !readiness.ready && !clawaiSettingUp && (() => {
+        {/* `claude` went missing and the box is installing it again by
+            itself (TASK-3412): the same calm line for that minute. Whatever
+            else is missing is named once it is done. */}
+        {readiness && !readiness.ready && !clawaiSettingUp && claudeInstalling && (
+          <div className={`mt-3 ${CARD_SURFACE} px-3 py-2 flex items-center gap-3`} data-testid="coding-agent-claude-installing">
+            <span className="material-symbols-rounded text-[var(--text-muted)] shrink-0 animate-spin" style={{ fontSize: 18 }} aria-hidden="true">progress_activity</span>
+            <p className="min-w-0 text-xs text-[var(--text-primary)]" role="status">{t("codingAgent.claudeInstalling")}</p>
+          </div>
+        )}
+        {readiness && !readiness.ready && !clawaiSettingUp && !claudeInstalling && (() => {
           const failing = checks.find((c) => !c.ok);
           const what = failing ? `${failing.label} · ${failing.badText}` : (readiness.problems[0] ?? "");
           return (
@@ -2413,6 +2453,19 @@ export default function CodingAgentApp({ meta }: { meta?: Record<string, string>
                     className={BTN_SECONDARY}
                   >
                     {busy === "harness-fault" ? t("codingAgent.harnessRetrying") : t("codingAgent.harnessRetry")}
+                  </button>
+                )}
+                {/* And the box's own install of a missing `claude`, which
+                    failed and waits to try again: Retry tries now. */}
+                {claudeRepairFailed && (
+                  <button
+                    type="button"
+                    onClick={() => void retryClaudeInstall()}
+                    disabled={busy === "claude-install"}
+                    data-testid="coding-agent-claude-retry"
+                    className={BTN_SECONDARY}
+                  >
+                    {busy === "claude-install" ? t("codingAgent.claudeInstallRetrying") : t("codingAgent.claudeInstallRetry")}
                   </button>
                 )}
                 <button

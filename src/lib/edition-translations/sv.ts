@@ -591,6 +591,15 @@ export const sv: Record<string, string> = {
   "codingAgent.notReady": "Inte redo: {what}",
   "codingAgent.harnessRetrying": "Kontrollerar…",
   "codingAgent.harnessRetryFailed": "Det gick inte att be ClawBoxen försöka igen.",
+  "codingAgent.claudeInstalling": "Installerar kodverktyget, ungefär en minut…",
+  "codingAgent.claudeInstallFailed": "kunde inte installeras: {reason}",
+  "codingAgent.claudeInstallReasonDownload": "nedladdningen gick inte igenom",
+  "codingAgent.claudeInstallReasonRefused": "nedladdningen var inte installationsprogrammet (det kanske inte erbjuds i den här regionen)",
+  "codingAgent.claudeInstallReasonInstaller": "installationsprogrammet stoppade med ett fel",
+  "codingAgent.claudeInstallReasonMissing": "installationsprogrammet blev klart, men verktyget saknas fortfarande",
+  "codingAgent.claudeInstallRetry": "Försök igen",
+  "codingAgent.claudeInstallRetrying": "Startar…",
+  "codingAgent.claudeInstallRetryFailed": "Det gick inte att be ClawBoxen installera kodverktyget igen.",
   // Vilket konto som betalar en körning: den här ClawBoxens egen plan, eller
   // ägarens egen Anthropic-åtkomst. De två leverantörsnamnen är produktnamn och
   // står kvar som de är.

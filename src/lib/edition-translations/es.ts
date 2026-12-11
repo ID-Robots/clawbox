@@ -590,6 +590,15 @@ export const es: Record<string, string> = {
   "codingAgent.notReady": "No está listo: {what}",
   "codingAgent.harnessRetrying": "Comprobando…",
   "codingAgent.harnessRetryFailed": "No se pudo pedir a la ClawBox que volviera a intentarlo.",
+  "codingAgent.claudeInstalling": "Instalando la herramienta de programación, alrededor de un minuto…",
+  "codingAgent.claudeInstallFailed": "no se pudo instalar: {reason}",
+  "codingAgent.claudeInstallReasonDownload": "la descarga no llegó",
+  "codingAgent.claudeInstallReasonRefused": "lo descargado no era el instalador (puede que no se ofrezca en esta región)",
+  "codingAgent.claudeInstallReasonInstaller": "el instalador se detuvo con un error",
+  "codingAgent.claudeInstallReasonMissing": "el instalador terminó, pero la herramienta sigue sin estar",
+  "codingAgent.claudeInstallRetry": "Reintentar",
+  "codingAgent.claudeInstallRetrying": "Iniciando…",
+  "codingAgent.claudeInstallRetryFailed": "No se pudo pedir a la ClawBox que volviera a instalar la herramienta de programación.",
   // Qué cuenta paga una ejecución: el propio plan de esta ClawBox o el acceso a
   // Anthropic del propietario. Los dos nombres de proveedor son nombres de
   // producto y no se traducen.

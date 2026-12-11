@@ -243,6 +243,10 @@ function stubFetch(
       }
       return json(payload());
     }
+    if (url === "/setup-api/coding-agent/claude-install" && init?.method === "POST") {
+      posts.push({ url, body: null });
+      return json(payload());
+    }
     return json({ error: "unexpected" }, 404);
   }));
 }
@@ -344,6 +348,52 @@ describe("the owner's switch", () => {
     render(<CodingAgentSettingsPanel />);
     await screen.findByRole("switch", { name: SWITCH });
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+});
+
+/**
+ * A box whose `claude` went missing installs it again by itself (TASK-3412):
+ * beside the switch, one calm line while that runs, re-read until it is done;
+ * after a failed attempt the box's sentence and a Retry.
+ */
+describe("a box installing a missing claude again", () => {
+  const INSTALLING = {
+    ...NOT_READY,
+    claudeRepair: { state: "installing" },
+    problems: ["Installing the coding tool (Claude Code) on this ClawBox, about a minute. Try again once it is done."],
+  };
+  const FAILED = {
+    ...NOT_READY,
+    claudeRepair: { state: "failed", reason: "refused", retryAt: Date.now() + 300_000 },
+    problems: ["The coding tool (Claude Code) could not be installed on this ClawBox: the download was not the installer."],
+  };
+
+  it("says it is installing, calmly, and re-reads until claude is back", async () => {
+    vi.useFakeTimers();
+    try {
+      const box = { enabled: true, readiness: INSTALLING as typeof NOT_READY };
+      stubFetch(box);
+      render(<CodingAgentSettingsPanel />);
+      await act(async () => { await vi.advanceTimersByTimeAsync(50); });
+      const row = screen.getByTestId("coding-agent-settings-claude-installing");
+      expect(within(row).getByRole("status").textContent).toBe(t("codingAgent.claudeInstalling"));
+      expect(screen.queryByText(/sudo bash install\.sh/)).toBeNull();
+      expect(screen.queryByTestId("coding-agent-settings-claude-retry")).toBeNull();
+
+      box.readiness = READY as typeof NOT_READY;
+      await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+      expect(screen.queryByTestId("coding-agent-settings-claude-installing")).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("after a failed attempt shows why and a Retry that asks the box to try now", async () => {
+    stubFetch({ enabled: true, readiness: FAILED });
+    render(<CodingAgentSettingsPanel />);
+    expect(await screen.findByText(FAILED.problems[0])).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("coding-agent-settings-claude-retry"));
+    await waitFor(() => expect(posts).toContainEqual({ url: "/setup-api/coding-agent/claude-install", body: null }));
   });
 });
 

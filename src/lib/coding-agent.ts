@@ -155,6 +155,7 @@ import { processStore } from "@/lib/process-store";
 import { beginCodingStart, endCodingStart, failCodingStart, stepCodingStart } from "@/lib/coding-run-starts";
 import { isChatOriginKey } from "@/lib/chat-tabs";
 import { CODING_HARNESS_COMMAND, CODING_HARNESS_WRAPPER_PATH } from "@/lib/coding-harness";
+import { CLAUDE_REPAIR_CONFIG_KEY, claudeRepair, claudeRepairProblem, type ClaudeRepair } from "@/lib/coding-harness-repair";
 import {
   CODING_AGENT_CONNECTED_PROVIDERS_CONFIG_KEY,
   CODING_AGENT_PROVIDER_CONFIG_KEY,
@@ -2575,6 +2576,14 @@ export interface CodingHarnessReadiness {
    * saved. Present only on a trial box.
    */
   clawaiPending?: true;
+  /**
+   * `claude` is missing and the box is putting it back by itself (TASK-3412,
+   * coding-harness-repair.ts): `installing` while the one attempt runs,
+   * `failed` with why and when it tries again while it waits. The sentence in
+   * `problems` says the same in words. Absent when `claude` is there, and
+   * where nothing is ever installed from here (`CLAWBOX_TEST_MODE`).
+   */
+  claudeRepair?: ClaudeRepair;
 }
 
 /** One role of a coding team as its next fresh run would start: the answer `startRun` gives it. */
@@ -3288,6 +3297,7 @@ export async function teamRoleModelMap(): Promise<TeamRoleModelMap> {
     lockedDefaultProvider(codingProviderFrom(config[CODING_AGENT_PROVIDER_CONFIG_KEY]), locked),
     locked,
     trial,
+    config[CLAUDE_REPAIR_CONFIG_KEY],
   );
   return roleModelMapFrom(config, readiness, locked);
 }
@@ -4364,7 +4374,48 @@ export async function checkReadiness(): Promise<CodingHarnessReadiness> {
     lockedDefaultProvider(codingProviderFrom(config[CODING_AGENT_PROVIDER_CONFIG_KEY]), locked),
     locked,
     trial,
+    config[CLAUDE_REPAIR_CONFIG_KEY],
   );
+}
+
+/**
+ * Put `claude` back (coding-harness-repair.ts) — or say where that stands —
+ * on a box whose readiness has just found it missing. Never awaited: the
+ * status answers at once, saying an install is under way.
+ */
+function claudeRepairFor(raw: unknown, force = false): ClaudeRepair | null {
+  return claudeRepair({
+    raw,
+    force,
+    runnerPath: runnerPath(),
+    installed: async () => (await findExecutableOnPath("claude")) !== null,
+    onInstalled: claudeReinstalled,
+  });
+}
+
+/**
+ * `claude` is back: tell a RUNNING agent, whose coding_agent_* tools the MCP
+ * server registered (or not) on a probe taken while it was missing — the rule
+ * the enable route's `codingToolsRegistered` holds (mcp/lib/context.ts):
+ * switched on, and any provider able to run or a trial's ClawBox AI on its way.
+ * Before, with no `claude`, only a run on the Codex CLI could have been ready.
+ */
+async function claudeReinstalled(): Promise<void> {
+  const status = await getCodingAgentStatus();
+  const before = status.enabled && status.readiness.providers.some((p) => runsOnCodex(p.id) && p.ready);
+  const after = status.enabled && (status.readiness.anyProviderReady || status.readiness.clawaiPending === true);
+  const { refreshCodingAgentToolsIfChanged } = await import("@/lib/coding-agent-mcp-refresh");
+  await refreshCodingAgentToolsIfChanged({ ready: before }, { ready: after });
+}
+
+/**
+ * The owner's Retry after a failed install: a new attempt now, whatever the
+ * backoff says — but never a second one beside an attempt in flight, and
+ * nothing at all when `claude` is already there.
+ */
+export async function retryClaudeInstall(): Promise<void> {
+  if ((await findExecutableOnPath("claude")) !== null) return;
+  claudeRepairFor(await configGet(CLAUDE_REPAIR_CONFIG_KEY), true);
 }
 
 /** Why an `anthropic` run cannot start, in the owner's words. */
@@ -4408,7 +4459,9 @@ const CODEX_MISSING =
  *
  * All three are REQUIRED, including the fault: optional, a caller that forgot
  * it would silently report a box as healthy, which is the one wrong answer
- * that field exists to stop.
+ * that field exists to stop. The stored install failure
+ * (`CLAUDE_REPAIR_CONFIG_KEY`) is required for the same reason: without it a
+ * restarted web server would forget its backoff and download again at once.
  *
  * TWO LAYERS, because they have different remedies. The BOX's half — Claude
  * Code, the wrapper, setpriv, and a remembered harness fault — is wrong for
@@ -4417,7 +4470,7 @@ const CODEX_MISSING =
  * unconnected on the other. `ready` is the box's half plus the DEFAULT
  * provider's, because that is the run a caller who names nothing gets.
  */
-async function readinessWith(token: unknown, faultRaw: unknown, defaultProvider: CodingProvider, locked: boolean, trial: boolean): Promise<CodingHarnessReadiness> {
+async function readinessWith(token: unknown, faultRaw: unknown, defaultProvider: CodingProvider, locked: boolean, trial: boolean, claudeRepairRaw: unknown): Promise<CodingHarnessReadiness> {
   const [wrapperInstalled, claudePath, setprivPath, anthropic, openai, scope, localEngine] = await Promise.all([
     isExecutableFile(wrapperPath()),
     findExecutableOnPath("claude"),
@@ -4441,8 +4494,14 @@ async function readinessWith(token: unknown, faultRaw: unknown, defaultProvider:
   // the SHARED list (the panels and the MCP probe read it) unless an `openai`
   // run is the only thing they would be stopping, which is said per provider.
   const claudeProblems: string[] = [];
+  // A missing `claude` puts itself back (TASK-3412): while that runs, or waits
+  // out its backoff after a failure, the sentence says so instead of sending
+  // the owner to a root shell.
+  const repair = claudeInstalled ? null : claudeRepairFor(claudeRepairRaw);
   if (!claudeInstalled) {
-    claudeProblems.push("Claude Code is not installed on this ClawBox. Run: sudo bash install.sh --step coding_harness");
+    claudeProblems.push(repair
+      ? claudeRepairProblem(repair)
+      : "Claude Code is not installed on this ClawBox. Run: sudo bash install.sh --step coding_harness");
   }
   if (!wrapperInstalled) {
     claudeProblems.push(`The ${CODING_HARNESS_COMMAND} wrapper is missing from ~/${CODING_HARNESS_WRAPPER_PATH}. Run: sudo bash install.sh --step coding_harness`);
@@ -4532,6 +4591,7 @@ async function readinessWith(token: unknown, faultRaw: unknown, defaultProvider:
     providers,
     anyProviderReady,
     ...(clawaiPending ? { clawaiPending: true as const } : {}),
+    ...(repair ? { claudeRepair: repair } : {}),
   };
 }
 
@@ -4694,7 +4754,7 @@ export async function getCodingAgentStatus(): Promise<CodingAgentStatus> {
   const storedProvider = codingProviderFrom(config[CODING_AGENT_PROVIDER_CONFIG_KEY]);
   const provider = lockedDefaultProvider(storedProvider, locked);
   const [readiness, projectFolders, localEngine] = await Promise.all([
-    readinessWith(config.clawai_token, config[HARNESS_FAULT_CONFIG_KEY], provider, locked, trial),
+    readinessWith(config.clawai_token, config[HARNESS_FAULT_CONFIG_KEY], provider, locked, trial, config[CLAUDE_REPAIR_CONFIG_KEY]),
     readFolderNames(defaultDirectory),
     localCodingEngine(),
   ]);

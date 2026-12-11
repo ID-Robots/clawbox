@@ -595,6 +595,15 @@ export const fr: Record<string, string> = {
   "codingAgent.notReady": "Pas prêt : {what}",
   "codingAgent.harnessRetrying": "Vérification…",
   "codingAgent.harnessRetryFailed": "Impossible de demander à la ClawBox de réessayer.",
+  "codingAgent.claudeInstalling": "Installation de l’outil de programmation, environ une minute…",
+  "codingAgent.claudeInstallFailed": "n’a pas pu être installé : {reason}",
+  "codingAgent.claudeInstallReasonDownload": "le téléchargement n’a pas abouti",
+  "codingAgent.claudeInstallReasonRefused": "le fichier téléchargé n’était pas l’installateur (il n’est peut-être pas proposé dans cette région)",
+  "codingAgent.claudeInstallReasonInstaller": "l’installateur s’est arrêté sur une erreur",
+  "codingAgent.claudeInstallReasonMissing": "l’installateur a terminé, mais l’outil est toujours absent",
+  "codingAgent.claudeInstallRetry": "Réessayer",
+  "codingAgent.claudeInstallRetrying": "Démarrage…",
+  "codingAgent.claudeInstallRetryFailed": "Impossible de demander à la ClawBox de réinstaller l’outil de programmation.",
   // Quel compte paie une exécution : le forfait de cette ClawBox, ou l'accès
   // Anthropic du propriétaire. Les deux noms de fournisseur sont des noms de
   // produit et restent tels quels.
