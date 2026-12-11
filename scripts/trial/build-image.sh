@@ -53,6 +53,21 @@ verify_checkout() {
   say "The checkout's history is whole and git fetch origin ($url) works"
 }
 
+# A trial's Coding Agent runs Claude Code through claude-ds, and the quick
+# tunnel is the VM's only way in: an image made without one of them starts
+# every clone broken (an image without Claude Code had a Coding Agent that could
+# not start). Checked before step 5, so nothing is wiped and nothing powers off.
+verify_tools() {
+  local -a missing=()
+  runuser -l "$CLAWBOX_USER" -c 'command -v claude' >/dev/null 2>&1 \
+    || missing+=("claude (not found by $CLAWBOX_USER's login shell)")
+  [ -x "$CLAWBOX_HOME/.local/bin/claude-ds" ] || missing+=("$CLAWBOX_HOME/.local/bin/claude-ds")
+  [ -x /usr/local/bin/cloudflared ] || missing+=("/usr/local/bin/cloudflared")
+  [ "${#missing[@]}" -eq 0 ] \
+    || die "missing: ${missing[*]}. Not cleaned and not powered off: do not snapshot this VM; fix the install (sudo bash $PROJECT_DIR/install.sh --step coding_harness, or --step cloudflared_install) and run this script again"
+  say "Claude Code, claude-ds and cloudflared are installed"
+}
+
 while [ $# -gt 0 ]; do
   case "$1" in
     --branch) [ $# -ge 2 ] || die "--branch needs a value"; BRANCH="$2"; shift 2 ;;
@@ -152,6 +167,7 @@ systemctl daemon-reload
 systemctl enable clawbox-trial-firstboot.service clawbox-trial-pool.path
 
 verify_checkout
+verify_tools
 
 say "5/5 Cleaning the VM for its snapshot"
 # Timers first, so nothing starts a unit again while the secrets go.

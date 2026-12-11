@@ -109,3 +109,54 @@ describe("build-image.sh verify_checkout (TASK-3179)", () => {
     expect(r.out).toContain(`git fetch origin (${path.join(tmp, "no-such-repo")}) failed as clawbox`);
   });
 });
+
+// An image was made without Claude Code, and its trial VMs had a Coding Agent
+// that could not start: verify_tools stops the build before the cleanup.
+describe("build-image.sh verify_tools", () => {
+  const TOOLS = extractShellFunction("verify_tools");
+
+  function verifyTools(has: { claude: boolean; claudeDs: boolean; cloudflared: boolean }) {
+    const home = path.join(tmp, "home");
+    fs.mkdirSync(path.join(home, ".local", "bin"), { recursive: true });
+    const cloudflared = path.join(tmp, "cloudflared");
+    for (const [file, present] of [[path.join(home, ".local", "bin", "claude-ds"), has.claudeDs], [cloudflared, has.cloudflared]] as const) {
+      if (present) fs.writeFileSync(file, "#!/bin/sh\n", { mode: 0o755 });
+    }
+    const script = [
+      "set -euo pipefail",
+      `CLAWBOX_HOME=${JSON.stringify(home)} CLAWBOX_USER=clawbox PROJECT_DIR=/home/clawbox/clawbox`,
+      'say() { echo "[build-image] $*"; }',
+      'die() { echo "[build-image] Error: $*" >&2; exit 1; }',
+      // The login shell's answer for `command -v claude`.
+      `runuser() { [ "$*" = "-l clawbox -c command -v claude" ] && ${has.claude ? "echo /home/clawbox/.local/bin/claude" : "return 1"}; }`,
+      TOOLS.replaceAll("/usr/local/bin/cloudflared", cloudflared),
+      "verify_tools",
+      "echo REACHED-STEP-5",
+    ].join(NL);
+    const r = spawnSync("bash", ["-c", script], { encoding: "utf-8", env: { PATH: process.env.PATH ?? "" } });
+    return { status: r.status ?? -1, out: `${r.stdout}${r.stderr}` };
+  }
+
+  it("lets a VM with all three through to the snapshot step", () => {
+    const r = verifyTools({ claude: true, claudeDs: true, cloudflared: true });
+    expect(r.status, r.out).toBe(0);
+    expect(r.out).toContain("REACHED-STEP-5");
+  });
+
+  it.each([
+    ["claude", { claude: false, claudeDs: true, cloudflared: true }, "claude (not found by clawbox's login shell)"],
+    ["claude-ds", { claude: true, claudeDs: false, cloudflared: true }, "/.local/bin/claude-ds"],
+    ["cloudflared", { claude: true, claudeDs: true, cloudflared: false }, "cloudflared"],
+  ])("stops before the snapshot step when %s is missing, and says so", (_name, has, said) => {
+    const r = verifyTools(has);
+    expect(r.status).toBe(1);
+    expect(r.out).not.toContain("REACHED-STEP-5");
+    expect(r.out).toContain(said);
+    expect(r.out).toContain("do not snapshot this VM");
+  });
+
+  it("runs before step 5 cleans the VM", () => {
+    expect(SCRIPT.indexOf("\nverify_tools\n")).toBeGreaterThan(-1);
+    expect(SCRIPT.indexOf("\nverify_tools\n")).toBeLessThan(SCRIPT.indexOf('say "5/5'));
+  });
+});
