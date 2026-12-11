@@ -804,6 +804,14 @@ describe("a trial ClawBox", () => {
     expect((err as CodingAgentError).message).toBe(CLAWAI_TRIAL_FAILED);
   });
 
+  it("(c) tells a trial visitor what the chat tells them once the claim's sign-in was given up: nothing to fix, no sign-in", async () => {
+    const { TRIAL_CLAWAI_FAILURE_TEXT } = await import("@/lib/chat-error-text");
+    for (const text of [TRIAL_CLAWAI_FAILURE_TEXT, CLAWAI_TRIAL_FAILED]) {
+      expect(text).toContain("There is nothing for you to fix");
+      expect(text).not.toMatch(/sign in|settings/i);
+    }
+  });
+
   it("never asks about the claim's setup on a physical box, nor on a trial box that holds its token", async () => {
     claimClawaiState.mockResolvedValue("failed");
     await readiness({}, false);

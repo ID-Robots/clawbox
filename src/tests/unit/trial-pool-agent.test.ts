@@ -376,7 +376,7 @@ function world(opts: {
     }
     if (url === `${DEFAULTS.localUrl}${DEFAULTS.applyPath}`) {
       opts.onApply?.();
-      return answer(next(queues.apply, { status: 200, body: { ok: true, clawai: "started" } }));
+      return answer(next(queues.apply, { status: 200, body: { ok: true, clawai: "none" } }));
     }
     if (url === `${DEFAULTS.localUrl}${DEFAULTS.tunnelPath}`) {
       const r = next(queues.tunnelRoute, { status: 200, body: { ok: true, result: "switched" } });
@@ -743,6 +743,75 @@ describe("runClaimed", () => {
     const w = world({ record: { ...record, ok: false } });
     await expect(runClaimed(w.deps)).resolves.toBe("retired");
     expect(w.calls).toEqual([]);
+  });
+
+  /** The pool phase, then the claimed phase until the claim file went and a few ready pings more. */
+  async function claimThenReplay(w: ReturnType<typeof world>) {
+    await expect(runAgent(w.deps)).resolves.toBe("claimed");
+    const removedInPool = w.removed();
+    const markedInPool = w.marked.at(-1);
+    w.deps.options.readyIntervalMs = 1_000;
+    const pingsAt = () => w.portalCalls(PORTAL.readyPath).length;
+    let pingsWhenRemoved = Infinity;
+    await runFor(w, () => {
+      if (w.removed() && pingsWhenRemoved === Infinity) pingsWhenRemoved = pingsAt();
+      return pingsAt() >= pingsWhenRemoved + 3;
+    });
+    return { removedInPool, markedInPool, applies: w.calls.filter((c) => c.url.endsWith(DEFAULTS.applyPath)) };
+  }
+
+  it("(a) keeps the claim file while ClawBox AI is queued past the box's wait, replays the apply until it started and ended, then removes it", async () => {
+    const w = world({
+      apply: [
+        { status: 200, body: { ok: true, already: false, clawai: "queued" } },
+        { status: 200, body: { ok: true, already: true, clawai: "queued" } },
+        { status: 200, body: { ok: true, already: true, clawai: "started" } },
+        { status: 200, body: { ok: true, already: true, clawai: "none" } },
+      ],
+    });
+    const { removedInPool, markedInPool, applies } = await claimThenReplay(w);
+    expect(removedInPool).toBe(0);
+    expect(markedInPool).toMatchObject({ ok: true, acked: true, clawaiReplayUntil: expect.any(Number) });
+    expect(applies.map((c) => c.body)).toEqual(Array(4).fill({ claimId: "claim_123456789" }));
+    expect(w.removed()).toBe(1);
+    expect(w.marked.at(-1)).toMatchObject({ ok: true, acked: true });
+    expect(w.marked.at(-1)).not.toHaveProperty("clawaiReplayUntil");
+    expectNoSecretsIn(w.logs);
+  });
+
+  it("(d) keeps the claim file through a web-server restart mid sign-in, and replays it until the box resumed and ended it", async () => {
+    const w = world({
+      apply: [
+        { status: 200, body: { ok: true, already: false, clawai: "started" } },
+        Object.assign(new TypeError("fetch failed"), { name: "TypeError" }),
+        { status: 503 },
+        { status: 200, body: { ok: true, already: true, clawai: "started" } },
+        { status: 200, body: { ok: true, already: true, clawai: "none" } },
+      ],
+    });
+    const { removedInPool, applies } = await claimThenReplay(w);
+    expect(removedInPool).toBe(0);
+    expect(applies).toHaveLength(5);
+    expect(w.removed()).toBe(1);
+    expect(w.logs).toContain("apply replay failed: TypeError");
+  });
+
+  it("removes a kept claim file once the box refuses the claim, the portal refuses its ack, or the replay time is over", async () => {
+    const refused = world({ apply: [{ status: 200, body: { ok: true, clawai: "started" } }, { status: 404, body: { ok: false, code: "no_claim" } }] });
+    await expect(claimThenReplay(refused)).resolves.toMatchObject({ removedInPool: 0 });
+    expect(refused.removed()).toBe(1);
+
+    const released = world({ apply: [{ status: 200, body: { ok: true, clawai: "started" } }], ack: [{ status: 409, body: { error: "too_late" } }] });
+    await expect(runAgent(released.deps)).resolves.toBe("claimed");
+    expect(released.removed()).toBe(1);
+    expect(released.marked.at(-1)).not.toHaveProperty("clawaiReplayUntil");
+
+    // The box never answers: the file goes at clawaiReplayUntil all the same.
+    const silent = world({ apply: [{ status: 200, body: { ok: true, clawai: "started" } }, { status: 503 }] });
+    const { applies } = await claimThenReplay(silent);
+    expect(silent.removed()).toBe(1);
+    expect(silent.deps.now() - NOW).toBeGreaterThanOrEqual(DEFAULTS.clawaiReplayMs);
+    expect(applies.length).toBeGreaterThan(2);
   });
 });
 

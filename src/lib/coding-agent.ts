@@ -4383,10 +4383,12 @@ export const CLAWAI_TRIAL_PENDING =
 
 /**
  * The claim's ClawBox AI sign-in ended without a token (TASK-3377 `failed`):
- * nothing is on its way, so the page stops saying "getting ready".
+ * nothing is on its way, so the page stops saying "getting ready". As the
+ * chat says it (`TRIAL_CLAWAI_FAILURE_TEXT`): the claim set ClawBox AI up, so
+ * there is no sign-in for the visitor to repair.
  */
 export const CLAWAI_TRIAL_FAILED =
-  "ClawBox AI could not be set up on this trial ClawBox. Open Settings → AI Models and sign in to ClawBox AI.";
+  "ClawBox AI could not be set up on this trial ClawBox. There is nothing for you to fix: try again in a few minutes.";
 
 /** Trial only, and only without a token: did the claim's ClawBox AI setup fail? */
 async function trialClawaiFailed(): Promise<boolean> {

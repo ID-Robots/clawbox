@@ -29,6 +29,8 @@ vi.mock("@/lib/config-store", () => ({
     }
   }),
 }));
+import { parseTrialClaim } from "@/lib/trial";
+
 vi.mock("@/lib/trial", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/trial")>()),
   isTrialBox: trial.isTrialBox,
@@ -211,9 +213,10 @@ describe("POST /setup-api/trial/apply", () => {
     // and only after the save's own account-switch unpair since the task started.
     expect(defaults.connectTrialClawkeep).toHaveBeenLastCalledWith(withClawkeep, { pairingOnly: true, afterAccountSwitchSince: 7 });
 
-    // The same claim again: asked again (it changes nothing twice) and answered.
-    await expect(apply()).resolves.toMatchObject({ status: 200, body: { ok: true, already: true, clawai: "none", clawkeep: "connected" } });
-    expect(tasks.startProviderSignInTask).toHaveBeenCalledTimes(1);
+    // The same claim again: asked again (it changes nothing twice) and answered;
+    // the sign-in that ended not ok is started again.
+    await expect(apply()).resolves.toMatchObject({ status: 200, body: { ok: true, already: true, clawai: "started", clawkeep: "connected" } });
+    expect(tasks.startProviderSignInTask).toHaveBeenCalledTimes(2);
   });
 
   it("applies the claim when ClawKeep could not be connected, and without the field (TASK-3381)", async () => {
@@ -278,7 +281,7 @@ describe("POST /setup-api/trial/apply", () => {
     // The server stopped before the task ran, or it is still running: asked again (one task per ask).
     await expect(apply()).resolves.toMatchObject({ status: 200, body: { ok: true, already: true, clawai: "started" } });
     expect(tasks.startProviderSignInTask).toHaveBeenCalledTimes(2);
-    tasks.startProviderSignInTask.mock.calls[0][0].onEnd({ ok: false, error: "nope" });
+    tasks.startProviderSignInTask.mock.calls[0][0].onEnd({ ok: true, result: { success: true } });
     await new Promise((resolve) => setImmediate(resolve));
     expect(store.has("trial_clawai_pending")).toBe(false);
     await expect(apply()).resolves.toMatchObject({ status: 200, body: { ok: true, already: true, clawai: "none" } });
@@ -293,6 +296,63 @@ describe("POST /setup-api/trial/apply", () => {
     expect(tasks.startProviderSignInTask).toHaveBeenCalledTimes(1);
     trial.readTrialClaimFile.mockResolvedValueOnce({ kind: "claim", claim: claim({ claimId: "claim_2" }) });
     await expect(apply(request())).resolves.toEqual({ status: 409, body: { ok: false, code: "already_claimed" } });
+  });
+
+  it("(b) starts the claim's ClawBox AI sign-in again on a replay after it ended not ok", async () => {
+    await apply();
+    tasks.startProviderSignInTask.mock.calls[0][0].onEnd({ ok: false, error: "ClawBox AI could not be set up on this box." });
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(store.get("trial_clawai_pending")).toBe("claim_1");
+    // A store that cannot be read is asked again (the agent keeps its file), never read as "no claim".
+    storeState.unreadable = true;
+    await expect(apply()).resolves.toEqual({ status: 503, body: { ok: false, code: "claim_state_unknown" } });
+    storeState.unreadable = false;
+    await expect(apply()).resolves.toMatchObject({ status: 200, body: { ok: true, already: true, clawai: "started" } });
+    expect(tasks.startProviderSignInTask).toHaveBeenCalledTimes(2);
+    expect(tasks.startProviderSignInTask.mock.calls[1][0]).toMatchObject({ provider: "clawai", ask: { trialClaim: "claim_1" } });
+  });
+
+  it("(c) gives the sign-in up 30 min after the claim: pending cleared, `none` for the agent", async () => {
+    // The file read as the box reads it: the claim's 15 min login link has expired by the replays.
+    trial.readTrialClaimFile.mockImplementation(async (_dir?: string, now = Date.now()) => {
+      const parsed = parseTrialClaim(claim(), now);
+      return parsed ? { kind: "claim", claim: parsed } : { kind: "invalid" };
+    });
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(NOW);
+      await apply();
+      tasks.startProviderSignInTask.mock.calls[0][0].onEnd({ ok: false, error: "nope" });
+      await new Promise((resolve) => setImmediate(resolve));
+      vi.setSystemTime(NOW + 20 * 60_000);
+      await expect(apply()).resolves.toMatchObject({ status: 200, body: { ok: true, already: true, clawai: "started" } });
+      // Past the time, a sign-in still running is waited for; the replay after it gives up.
+      vi.setSystemTime(NOW + 31 * 60_000);
+      tasks.runningProviderAuthTask.mockReturnValueOnce({ id: "task-2" });
+      await expect(apply()).resolves.toMatchObject({ status: 200, body: { clawai: "started" } });
+      await expect(apply()).resolves.toMatchObject({ status: 200, body: { ok: true, already: true, clawai: "none" } });
+      expect(store.has("trial_clawai_pending")).toBe(false);
+      expect(tasks.startProviderSignInTask).toHaveBeenCalledTimes(3);
+    } finally {
+      vi.useRealTimers();
+    }
+    // What the visitor reads then: src/tests/unit/coding-agent-provider.test.ts "(c)".
+  });
+
+  it("(e) never starts a sign-in that completed again, also when the server stopped before its end was written", async () => {
+    await apply();
+    // The save stored the claim's token; the task's end (which clears pending) never ran.
+    store.set("clawai_token", CLAWAI);
+    await expect(apply()).resolves.toMatchObject({ status: 200, body: { ok: true, already: true, clawai: "none" } });
+    expect(store.has("trial_clawai_pending")).toBe(false);
+    await expect(apply()).resolves.toMatchObject({ status: 200, body: { ok: true, already: true, clawai: "none" } });
+    expect(tasks.startProviderSignInTask).toHaveBeenCalledTimes(1);
+
+    // Nor over a token the owner signed in with after the claim's sign-in failed.
+    store.set("trial_clawai_pending", "claim_1");
+    store.set("clawai_token", "claw_ownersowntoken01");
+    await expect(apply()).resolves.toMatchObject({ status: 200, body: { clawai: "none" } });
+    expect(tasks.startProviderSignInTask).toHaveBeenCalledTimes(1);
   });
 });
 

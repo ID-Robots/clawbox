@@ -44,7 +44,7 @@ export const TRIAL_PASSWORD_PENDING_KEY = "trial_password_pending";
 export const TRIAL_DESKTOP_EVENT_KEY = "trial_desktop_event_at";
 /** A named tunnel stored whose tunnel restart has not succeeded yet (`applyTrialBoxTunnel`). */
 export const TRIAL_TUNNEL_RESTART_PENDING_KEY = "trial_tunnel_restart_pending";
-/** The claim whose ClawBox AI sign-in has yet to run to its end (the apply route). */
+/** The claim whose ClawBox AI sign-in has yet to run to a good end (the apply route, which bounds its retries). */
 export const TRIAL_CLAWAI_PENDING_KEY = "trial_clawai_pending";
 
 /** A login link the portal set to live longer is cut to this. */

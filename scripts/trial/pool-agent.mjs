@@ -78,6 +78,13 @@ export const DEFAULTS = {
    * kept in the marker and sent again by `runClaimed`, after a restart too.
    */
   settleDeadlineMs: 150_000,
+  /**
+   * How long after the claim the claim file (with its ClawBox AI token) is kept
+   * for a sign-in the box has not taken to its end: the box gives it up 30 min
+   * after the claim (TRIAL_CLAWAI_RETRY_MS in the apply route), plus a sign-in
+   * still running then. Past it the file goes, whatever the box answers.
+   */
+  clawaiReplayMs: 40 * 60_000,
 };
 
 const ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
@@ -441,6 +448,27 @@ async function sendAck(deps, body, timeoutMs) {
   }
 }
 
+/** One apply request for the claim: the web server's answer. */
+async function postApply(deps, claimId) {
+  const o = deps.options;
+  const res = await request(deps, `${o.localUrl}${o.applyPath}`, { body: { claimId } });
+  let body = null;
+  try {
+    body = await res.json();
+  } catch {
+    /* below */
+  }
+  return { status: res.status, ok: res.ok && body?.ok === true, body };
+}
+
+function removeClaimFile(deps) {
+  try {
+    deps.removeClaim();
+  } catch {
+    /* /run is cleared at boot anyway */
+  }
+}
+
 /** The ack a marker still owes the portal, or null. */
 function pendingAck(record) {
   return record && record.acked === false && record.ack && typeof record.ack === "object" && matches(ID_RE, record.ack.claimId) ? record.ack : null;
@@ -450,6 +478,8 @@ function pendingAck(record) {
 function ackSettled(record, outcome) {
   const rest = { ...record };
   delete rest.ack;
+  // A claim the portal refused is not set up any further: its file goes (the caller).
+  if (outcome !== "acked") delete rest.clawaiReplayUntil;
   return outcome === "acked" ? { ...rest, acked: true } : { ...rest, acked: false, ackRefused: true };
 }
 
@@ -593,7 +623,8 @@ export async function prepareClawai(deps, signal = new AbortController().signal,
           const claimedAt = typeof body.claimedAt === "string" ? Date.parse(body.claimedAt) : NaN;
           const at = Number.isFinite(claimedAt) ? claimedAt : deps.now();
           const ack = { claimId: body.claimId, ok: true, timings: { receivedMs: at, appliedMs: at } };
-          saveClaimed(deps, { claimId: body.claimId, journeyId: body.journeyId, ok: true, acked: false, ack, reconciled: true, at: new Date(deps.now()).toISOString() });
+          // Its claim file, if still there, is replayed and removed by runClaimed.
+          saveClaimed(deps, { claimId: body.claimId, journeyId: body.journeyId, ok: true, acked: false, ack, reconciled: true, clawaiReplayUntil: at + o.clawaiReplayMs, at: new Date(deps.now()).toISOString() });
         }
         return true;
       }
@@ -737,18 +768,17 @@ export async function runAgent(deps, signal = new AbortController().signal) {
   deps.log(`claim ${short(claim.claimId)} (journey ${short(claim.journeyId)}): applying`);
   let ok = false;
   let error = null;
+  // The box has the claim's ClawBox AI sign-in still to start or to end well:
+  // any answer but `none`. The claim file stays for runClaimed's replays.
+  let clawaiOwed = false;
   try {
     deps.writeClaim({ ...claim, portalUrl: config.portalUrl, receivedAt: new Date(receivedMs).toISOString() });
     for (let attempt = 1; attempt <= 2 && !ok; attempt += 1) {
       try {
-        const res = await request(deps, `${o.localUrl}${o.applyPath}`, { body: { claimId: claim.claimId } });
-        let body = null;
-        try {
-          body = await res.json();
-        } catch {
-          /* below */
-        }
-        ok = res.ok && body?.ok === true;
+        const res = await postApply(deps, claim.claimId);
+        const body = res.body;
+        ok = res.ok;
+        clawaiOwed = ok && !!claim.clawaiToken && body.clawai !== "none";
         error = ok ? null : (typeof body?.code === "string" ? body.code : `http_${res.status}`);
         if (!ok && !retryable(res.status)) break;
       } catch (err) {
@@ -765,7 +795,7 @@ export async function runAgent(deps, signal = new AbortController().signal) {
   deps.log(ok ? `applied in ${appliedMs - receivedMs} ms` : `apply failed (${error}) after ${appliedMs - receivedMs} ms`);
   // The ack goes into the marker with it, until the portal answers it.
   const ack = { claimId: claim.claimId, ok, ...(error ? { error } : {}), timings: { receivedMs, appliedMs } };
-  let record = { claimId: claim.claimId, journeyId: claim.journeyId, ok, acked: false, ack, at: new Date(appliedMs).toISOString() };
+  let record = { claimId: claim.claimId, journeyId: claim.journeyId, ok, acked: false, ack, ...(clawaiOwed ? { clawaiReplayUntil: receivedMs + o.clawaiReplayMs } : {}), at: new Date(appliedMs).toISOString() };
   saveClaimed(deps, record);
 
   let outcome = "retry";
@@ -780,11 +810,7 @@ export async function runAgent(deps, signal = new AbortController().signal) {
   }
   deps.log(outcome === "acked" ? "acked" : outcome === "refused" ? "the portal refused the ack" : "the portal did not take the ack yet: it is sent again");
 
-  try {
-    deps.removeClaim();
-  } catch {
-    /* /run is cleared at boot anyway */
-  }
+  if (!clawaiOwed || outcome === "refused") removeClaimFile(deps);
   if (outcome !== "retry") {
     record = { ...ackSettled(record, outcome), at: new Date(deps.now()).toISOString() };
     saveClaimed(deps, record);
@@ -824,6 +850,35 @@ export async function runClaimed(deps, signal = new AbortController().signal) {
     }
     deps.log(outcome === "acked" ? "acked" : "the portal refused the ack");
     save({ ...ackSettled(record, outcome), at: new Date(deps.now()).toISOString() });
+    if (outcome === "refused") removeClaimFile(deps);
+  };
+  // The claim's ClawBox AI sign-in the box has not taken to its end (runAgent):
+  // the apply is replayed each ready interval, the claim file kept for it,
+  // until the box answers `none` (ended well, given up, or nothing to set up)
+  // or refuses the claim for good, or `clawaiReplayUntil` passes. Then it goes.
+  let nextApply = 0;
+  const replayApply = async () => {
+    if (typeof record.clawaiReplayUntil !== "number" || deps.now() < nextApply) return;
+    nextApply = deps.now() + o.readyIntervalMs;
+    let res = null;
+    if (deps.now() < record.clawaiReplayUntil) {
+      try {
+        res = await postApply(deps, record.claimId);
+      } catch (err) {
+        deps.log(`apply replay failed: ${err?.name || "error"}`);
+        return;
+      }
+      if (res.ok ? res.body.clawai !== "none" : retryable(res.status)) return;
+    }
+    deps.log(res?.ok ? "ClawBox AI: nothing left to start for the claim" : res ? `apply replay answered HTTP ${res.status}` : "ClawBox AI: the claim's sign-in was not taken to its end in time");
+    removeClaimFile(deps);
+    const rest = { ...record };
+    delete rest.clawaiReplayUntil;
+    save({ ...rest, at: new Date(deps.now()).toISOString() });
+  };
+  const owed = async () => {
+    await replayAck();
+    await replayApply();
   };
   const sleepUntil = (when) => deps.sleep(Math.max(0, when - deps.now()), signal);
 
@@ -838,15 +893,15 @@ export async function runClaimed(deps, signal = new AbortController().signal) {
   }
   // The ack goes to the portal, not through the tunnel: tried once before
   // the tunnel is waited for, then on its own schedule, during that wait too.
-  if (!signal.aborted) await replayAck();
-  const st = { tunnelUrl: await waitForTunnel(deps, signal, replayAck), state: "claimed", handedTokens: new Set() };
+  if (!signal.aborted) await owed();
+  const st = { tunnelUrl: await waitForTunnel(deps, signal, owed), state: "claimed", handedTokens: new Set() };
   if (!st.tunnelUrl) return "stopped";
   let journeyDone = typeof record.journeyAt === "string" || !matches(ID_RE, record.journeyId);
   let journeyFailures = 0;
   let nextJourney = 0;
   let nextPing = 0;
   while (!signal.aborted) {
-    await replayAck();
+    await owed();
     if (deps.now() >= nextPing) {
       nextPing = deps.now() + o.readyIntervalMs;
       persistClaimed(deps);
@@ -886,6 +941,7 @@ export async function runClaimed(deps, signal = new AbortController().signal) {
     let until = nextPing;
     if (!journeyDone) until = Math.min(until, Math.max(nextJourney, deps.now() + o.journeyCheckMs));
     if (pendingAck(record)) until = Math.min(until, nextAck);
+    if (typeof record.clawaiReplayUntil === "number") until = Math.min(until, nextApply);
     await sleepUntil(until);
   }
   return "stopped";
