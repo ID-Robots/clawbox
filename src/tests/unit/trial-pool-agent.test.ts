@@ -772,7 +772,8 @@ describe("runClaimed", () => {
     const { removedInPool, markedInPool, applies } = await claimThenReplay(w);
     expect(removedInPool).toBe(0);
     expect(markedInPool).toMatchObject({ ok: true, acked: true, clawaiReplayUntil: expect.any(Number) });
-    expect(applies.map((c) => c.body)).toEqual(Array(4).fill({ claimId: "claim_123456789" }));
+    // The first apply is the claim's; each replay asks for ClawBox AI only (ClawKeep stays as the owner has it).
+    expect(applies.map((c) => c.body)).toEqual([{ claimId: "claim_123456789" }, ...Array(3).fill({ claimId: "claim_123456789", clawaiOnly: true })]);
     expect(w.removed()).toBe(1);
     expect(w.marked.at(-1)).toMatchObject({ ok: true, acked: true });
     expect(w.marked.at(-1)).not.toHaveProperty("clawaiReplayUntil");
@@ -791,7 +792,7 @@ describe("runClaimed", () => {
     });
     const { removedInPool, applies } = await claimThenReplay(w);
     expect(removedInPool).toBe(0);
-    expect(applies).toHaveLength(5);
+    expect(applies.map((c) => c.body)).toEqual([{ claimId: "claim_123456789" }, ...Array(4).fill({ claimId: "claim_123456789", clawaiOnly: true })]);
     expect(w.removed()).toBe(1);
     expect(w.logs).toContain("apply replay failed: TypeError");
   });

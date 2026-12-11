@@ -339,6 +339,29 @@ describe("POST /setup-api/trial/apply", () => {
     // What the visitor reads then: src/tests/unit/coding-agent-provider.test.ts "(c)".
   });
 
+  it("leaves ClawKeep as the owner has it on the agent's ClawBox AI replay, and still starts a failed sign-in again", async () => {
+    const withClawkeep = claim({ clawkeepToken: CLAWKEEP });
+    trial.readTrialClaimFile.mockResolvedValue({ kind: "claim", claim: withClawkeep });
+    defaults.connectTrialClawkeep.mockResolvedValue("connected");
+    const replay = () => apply(request(undefined, { claimId: "claim_1", clawaiOnly: true }));
+    // A claim not applied yet is a first apply, flag or not: ClawKeep connected.
+    await expect(replay()).resolves.toMatchObject({ status: 200, body: { ok: true, already: false, clawai: "started", clawkeep: "connected" } });
+    expect(defaults.connectTrialClawkeep).toHaveBeenCalledWith(withClawkeep);
+    tasks.startProviderSignInTask.mock.calls[0][0].onEnd({ ok: false, error: "nope" });
+    await new Promise((resolve) => setImmediate(resolve));
+    defaults.connectTrialClawkeep.mockClear();
+
+    // The owner unpaired ClawKeep or switched auto-backup off since: the replay does not connect it again.
+    await expect(replay()).resolves.toMatchObject({ status: 200, body: { ok: true, already: true, clawai: "started", clawkeep: "none" } });
+    expect(defaults.connectTrialClawkeep).not.toHaveBeenCalled();
+    expect(tasks.startProviderSignInTask).toHaveBeenCalledTimes(2);
+
+    // An apply without the flag still connects it.
+    await expect(apply()).resolves.toMatchObject({ status: 200, body: { ok: true, already: true, clawkeep: "connected" } });
+    expect(defaults.connectTrialClawkeep).toHaveBeenCalledTimes(1);
+    expect(defaults.connectTrialClawkeep).toHaveBeenCalledWith(withClawkeep);
+  });
+
   it("(e) never starts a sign-in that completed again, also when the server stopped before its end was written", async () => {
     await apply();
     // The save stored the claim's token; the task's end (which clears pending) never ran.

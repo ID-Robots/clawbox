@@ -240,10 +240,12 @@ export async function POST(request: Request) {
   }
   let asked: unknown = null;
   let prepare = false;
+  let clawaiOnly = false;
   try {
-    const body = await request.json() as { claimId?: unknown; prepare?: unknown } | null;
+    const body = await request.json() as { claimId?: unknown; prepare?: unknown; clawaiOnly?: unknown } | null;
     asked = body?.claimId ?? null;
     prepare = body?.prepare === true;
+    clawaiOnly = body?.clawaiOnly === true;
   } catch {
     // No body: apply whatever claim is waiting.
   }
@@ -273,8 +275,10 @@ export async function POST(request: Request) {
   }
   // ClawKeep (TASK-3381) on its own credential, before ClawBox AI's save
   // starts; on every apply of the claim, as it changes nothing twice. Never
-  // throws, never fails the claim.
-  const clawkeep: TrialClawkeepResult = await connectTrialClawkeep(claim);
+  // throws, never fails the claim. Not on the agent's ClawBox AI replay of a
+  // claim applied already (`clawaiOnly`): an owner's unpair or auto-backup
+  // switch-off since the claim stays as the owner has it.
+  const clawkeep: TrialClawkeepResult = clawaiOnly && applied.already ? "none" : await connectTrialClawkeep(claim);
   let clawai: "started" | "queued" | "none" | "failed" = "none";
   // The first apply, and a replay while the claim's ClawBox AI sign-in has
   // not run to a good end (refused as busy, ended not ok, or the server

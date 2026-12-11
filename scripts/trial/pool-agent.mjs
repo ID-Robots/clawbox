@@ -448,10 +448,10 @@ async function sendAck(deps, body, timeoutMs) {
   }
 }
 
-/** One apply request for the claim: the web server's answer. */
-async function postApply(deps, claimId) {
+/** One apply request for the claim (`extra`: more fields for the body): the web server's answer. */
+async function postApply(deps, claimId, extra = {}) {
   const o = deps.options;
-  const res = await request(deps, `${o.localUrl}${o.applyPath}`, { body: { claimId } });
+  const res = await request(deps, `${o.localUrl}${o.applyPath}`, { body: { claimId, ...extra } });
   let body = null;
   try {
     body = await res.json();
@@ -863,7 +863,8 @@ export async function runClaimed(deps, signal = new AbortController().signal) {
     let res = null;
     if (deps.now() < record.clawaiReplayUntil) {
       try {
-        res = await postApply(deps, record.claimId);
+        // ClawBox AI only: the box leaves ClawKeep as the owner has it since the claim.
+        res = await postApply(deps, record.claimId, { clawaiOnly: true });
       } catch (err) {
         deps.log(`apply replay failed: ${err?.name || "error"}`);
         return;
