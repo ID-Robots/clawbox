@@ -8638,34 +8638,6 @@ step_openclaw_install_fast() {
   step_openclaw_install
 }
 
-# OpenClaw 2026.12.x refuses to use a state directory when a directory above its
-# private temp root is writable by group or others and has no sticky bit. The
-# FIRST thing that checks it is the `openclaw doctor --fix` below — before any
-# gateway start, so scripts/gateway-pre-start.sh cannot help a box that gets
-# here. A box provisioned with `umask 002` carries ~/.cache and ~/.openclaw/tmp
-# at 775 from the day it was installed: the update stops with "No safe directory
-# is available", the migration is recorded as incomplete, and every later update
-# refuses. The mode is not a preference, it is what the core requires, so it is
-# corrected here, as root, and a refused chmod is a warning, never a failed step.
-openclaw_private_dirs_fix() {
-  local _pdir _pmode
-  for _pdir in "$CLAWBOX_HOME" "$CLAWBOX_HOME/.cache" "$CLAWBOX_HOME/.openclaw" \
-    "$CLAWBOX_HOME/.openclaw/tmp" "${CLAWBOX_OPENCLAW_TMP_ROOT:-/tmp/openclaw}"; do
-    [ -d "$_pdir" ] || continue
-    # A symlink is followed by the core; chmod would change a target it never checked.
-    [ -L "$_pdir" ] && continue
-    _pmode="$(stat -c %a -- "$_pdir" 2>/dev/null || true)"
-    case "$_pmode" in ''|*[!0-7]*) continue ;; esac
-    if [ "$(( 0$_pmode & 0022 ))" -ne 0 ] && [ "$(( 0$_pmode & 01000 ))" -eq 0 ]; then
-      if chmod go-w -- "$_pdir" 2>/dev/null; then
-        echo "  Permissions: $_pdir was $_pmode, now $(stat -c %a -- "$_pdir" 2>/dev/null || echo unknown) — OpenClaw only starts where the group cannot write"
-      else
-        echo "  WARN: $_pdir is group-writable ($_pmode) and could not be changed; OpenClaw will refuse to start" >&2
-      fi
-    fi
-  done
-}
-
 step_openclaw_install() {
   is_hermes_edition && { echo "  [hermes edition] skipping OpenClaw npm install"; return 0; }
   # Re-assert the .bashrc PATH stanza before the early-returns BELOW. The
@@ -8896,7 +8868,35 @@ step_openclaw_install() {
   # incomplete migration is fatal: later steps cannot make it complete by
   # racing another writer. Non-interactive so an update never parks on a prompt.
   if openclaw_version_is_v2 "$TARGET"; then
-    openclaw_private_dirs_fix
+    # ── The directories the core insists are private (before doctor) ────────
+    # OpenClaw 2026.12.x refuses to use its state when a directory above the
+    # private temp root is writable by group or others and has no sticky bit.
+    # The FIRST thing that checks it is the `openclaw doctor --fix` below —
+    # before any gateway start, so scripts/gateway-pre-start.sh cannot help a
+    # box that gets here. A box provisioned with `umask 002` carries ~/.cache
+    # and ~/.openclaw/tmp at 775 from the day it was installed: the update
+    # stops with "No safe directory is available", the migration is recorded
+    # incomplete, and every later update refuses. The mode is not a preference,
+    # it is what the core requires, so it is corrected here, as root; a refused
+    # chmod is a warning, never a failed step.
+    local _pdir="" _pmode=""
+    for _pdir in "$CLAWBOX_HOME" "$CLAWBOX_HOME/.cache" "$CLAWBOX_HOME/.openclaw" \
+      "$CLAWBOX_HOME/.openclaw/tmp" "${CLAWBOX_OPENCLAW_TMP_ROOT:-/tmp/openclaw}"; do
+      [ -d "$_pdir" ] || continue
+      # A symlink is followed by the core; chmod would change a target it never checked.
+      [ -L "$_pdir" ] && continue
+      _pmode="$(stat -c %a -- "$_pdir" 2>/dev/null || true)"
+      case "$_pmode" in ''|*[!0-7]*) continue ;; esac
+      if [ "$(( 0$_pmode & 0022 ))" -ne 0 ] && [ "$(( 0$_pmode & 01000 ))" -eq 0 ]; then
+        if chmod go-w -- "$_pdir" 2>/dev/null; then
+          echo "  Permissions: $_pdir was $_pmode, now $(stat -c %a -- "$_pdir" 2>/dev/null || echo unknown) — OpenClaw only starts where the group cannot write"
+        else
+          echo "  WARN: $_pdir is group-writable ($_pmode) and could not be changed; OpenClaw will refuse to start" >&2
+        fi
+      fi
+    done
+    unset _pdir _pmode
+    # ── End of the private-directory check ──────────────────────────────────
     echo "  Running openclaw doctor --fix (OpenClaw 2 config + session migrations)..."
     # The sessions-to-SQLite move must not race a still-running v1 gateway
     # writing the very files being migrated; gateway_setup restarts it later.

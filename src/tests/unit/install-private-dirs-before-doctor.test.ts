@@ -8,25 +8,21 @@ import path from "node:path";
 // closes the directories OpenClaw 2026.12.x insists are private before a gateway
 // START, but the install step reaches `openclaw doctor --fix` first — on a box
 // provisioned with `umask 002` the doctor answers "No safe directory is
-// available", records the migration incomplete and the update stops before any
-// gateway could fix it. These run the REAL function out of install.sh, and pin
-// that the step calls it before the doctor.
+// available", the migration is recorded incomplete and the update stops before
+// any gateway could fix it. These run the block OUT OF THE SHIPPED STEP and pin
+// that it sits before the doctor inside step_openclaw_install.
 
 const INSTALL_SH = readFileSync(path.resolve(process.cwd(), "install.sh"), "utf-8");
 
-/** The house pattern: lift the real function out of install.sh and run it. */
-function shellFunction(name: string): string {
-  const start = INSTALL_SH.indexOf(`${name}() {`);
-  if (start < 0) throw new Error(`${name} not found in install.sh`);
-  const end = INSTALL_SH.indexOf("\n}", start);
-  if (end < 0) throw new Error(`${name} has no closing brace`);
-  const body = INSTALL_SH.slice(start, end + 2);
-  const opens = (body.match(/\{/g) ?? []).length;
-  const closes = (body.match(/\}/g) ?? []).length;
-  if (opens !== closes) {
-    throw new Error(`${name} was extracted truncated from install.sh (${opens} { vs ${closes} })`);
-  }
-  return body;
+const FROM = "# ── The directories the core insists are private (before doctor) ";
+const TO = "# ── End of the private-directory check ";
+
+/** The shipped block, out of install.sh rather than a copy of it. */
+function block(): string {
+  const start = INSTALL_SH.indexOf(FROM);
+  const end = INSTALL_SH.indexOf(TO, start);
+  if (start < 0 || end < 0) throw new Error("the private-directory block is not in install.sh");
+  return INSTALL_SH.slice(start, end);
 }
 
 let dir: string;
@@ -41,8 +37,9 @@ function run(tmpRoot: string): { status: number; stdout: string; stderr: string 
     "set -euo pipefail",
     `CLAWBOX_HOME=${JSON.stringify(home)}`,
     `CLAWBOX_OPENCLAW_TMP_ROOT=${JSON.stringify(tmpRoot)}`,
-    shellFunction("openclaw_private_dirs_fix"),
-    "openclaw_private_dirs_fix",
+    // `local` is a function builtin: the block lives inside step_openclaw_install.
+    `wrapper() {\n${block()}\n}`,
+    "wrapper",
   ].join("\n");
   const r = spawnSync("bash", ["-c", program], { encoding: "utf-8", timeout: 60_000 });
   return { status: r.status ?? -1, stdout: r.stdout ?? "", stderr: r.stderr ?? "" };
@@ -64,13 +61,13 @@ afterEach(() => {
 });
 
 describe("the install step closes the private directories before doctor", () => {
-  it("is called before the doctor in step_openclaw_install", () => {
+  it("sits inside step_openclaw_install, before the doctor", () => {
     const step = INSTALL_SH.slice(INSTALL_SH.indexOf("step_openclaw_install() {"));
-    const call = step.indexOf("\n    openclaw_private_dirs_fix\n");
-    const doctor = step.indexOf('openclaw doctor --fix');
-    expect(call).toBeGreaterThan(-1);
+    const at = step.indexOf(FROM);
+    const doctor = step.indexOf("openclaw doctor --fix");
+    expect(at).toBeGreaterThan(-1);
     expect(doctor).toBeGreaterThan(-1);
-    expect(call).toBeLessThan(doctor);
+    expect(at).toBeLessThan(doctor);
   });
 
   it("closes a 775 provisioning mode and says what it changed", () => {
