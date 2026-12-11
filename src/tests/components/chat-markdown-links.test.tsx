@@ -119,6 +119,10 @@ describe("addresses written without a scheme", () => {
     ["(see example.org/a_(b))", "https://example.org/a_(b)", "example.org/a_(b)"],
     ["at sub.example.co.uk/path now", "https://sub.example.co.uk/path", "sub.example.co.uk/path"],
     ["on example.com:8080/x now", "https://example.com:8080/x", "example.com:8080/x"],
+    ["it said “clawbox.com” twice", "https://clawbox.com/", "clawbox.com"],
+    ["it said “clawbox.com/setup” twice", "https://clawbox.com/setup", "clawbox.com/setup"],
+    ["the docs—clawbox.com/docs", "https://clawbox.com/docs", "clawbox.com/docs"],
+    ["on www.printer.local now", "https://www.printer.local/", "www.printer.local"],
   ])("links %j", (input, href, text) => {
     const { container } = draw(input);
     expect(links(container)).toEqual([{ href, text }]);
@@ -129,7 +133,7 @@ describe("addresses written without a scheme", () => {
   it.each([
     "index.js", "page.tsx", "config.json", "README.md", "run.sh", "main.py", "lib.rs",
     "notes.txt", "next.config.js", "package-lock.json", "v4.4.2", "1.2.3", "e.g. this",
-    "i.e. that", "Node.js", "me@example.com", "me@sub.example.com", "alex.dev@example.com", "münchen.de", "zürich.com",
+    "i.e. that", "Node.js", "me@example.com", "me@sub.example.com", "alex.dev@example.com", "alex.dev+tag@example.com", "сайтclawbox.com", "münchen.de", "zürich.com",
     "src/clawbox.com/x", "~/.clawbox.dev/x", "path:clawbox.com", "done.Next step", "works.It", "src/app/page.tsx",
     "~/.config/app.json", "192.0.2.5", "foo.bar", "console.info", "logger.info(\"x\")", "`console.info`", "javascript:alert(1)",
     "javascript://example.com/%0aalert(1)", "`open clawbox.com/setup now`", "`src/app/page.tsx`",

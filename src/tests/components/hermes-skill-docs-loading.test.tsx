@@ -71,6 +71,15 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+describe("links in a skill's documentation", () => {
+  it("keeps a link target that is not https as text, never a link", () => {
+    renderDetail("done", "Read [the guide](http://example.com/guide), [more](example.com/more) and [notes](references/x.md). See [docs](https://example.com/docs).");
+    const hrefs = [...document.querySelectorAll("[data-testid=skill-detail] a")].map((a) => a.getAttribute("href"));
+    expect(hrefs).toEqual(["https://example.com/docs"]);
+    expect(document.body.textContent).toContain("the guide (<http://example.com/guide>)");
+  });
+});
+
 describe("Documentation section while the phase-2 fetch runs", () => {
   it("shows the label to a sighted owner, not only to a screen reader", () => {
     renderDetail("docs");

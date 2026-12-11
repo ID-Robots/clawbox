@@ -23,18 +23,19 @@ function isSafeHref(url: string): boolean {
  * file extensions or words (no js, md, py, sh, me, it), and no `info`, which
  * would link `console.info` and `logger.info`: a filename stays text.
  * A host glued to `@`, `/`, `.`, `~` or a letter (any script, so `münchen.de`
- * is not cut to `nchen.de`) is not one: a mail address, a path, `done.Next`;
- * endings match lowercase only.
+ * is not cut to `nchen.de`) is not one: a mail address (also `a.dev+tag@…`), a
+ * path, `done.Next`; a quote mark or a dash beside it is not a letter. Endings
+ * match lowercase only.
  */
 const WEB_ENDINGS = "com|org|net|io|dev|ai|app|co|eu|bg|de|uk|tech|cloud|local";
-const WORDISH = "\\w\\u0080-\\uffff";
+const WORDISH = "\\p{L}\\p{N}\\p{M}_";
 const BARE_HOST_SRC =
-  `(?<![${WORDISH}@./~:-])(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?\\.)+(?:${WEB_ENDINGS})(?![${WORDISH}@-]|\\.[${WORDISH}-])` +
+  `(?<![${WORDISH}@./~:-])(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?\\.)+(?:${WEB_ENDINGS})(?![${WORDISH}@+-]|\\.[${WORDISH}-])` +
   `(?::\\d{1,5})?(?:[/?#][^\\s<>"'\`]*)?`;
 const URL_SRC = `https?:\\/\\/[^\\s<>"'\`]+|www\\.[^\\s<>"'\`]+|${BARE_HOST_SRC}`;
-const BARE_URL_RE = new RegExp(`(${URL_SRC})`, "g");
+const BARE_URL_RE = new RegExp(`(${URL_SRC})`, "gu");
 /** A code span holding nothing but one address. */
-const WHOLE_URL_RE = new RegExp(`^(?:${URL_SRC})$`);
+const WHOLE_URL_RE = new RegExp(`^(?:${URL_SRC})$`, "u");
 
 /**
  * Trailing punctuation belongs to the SENTENCE, not the URL — "see https://x.dev."
@@ -45,7 +46,7 @@ function trimUrlTail(url: string): string {
   let end = url.length;
   while (end > 0) {
     const ch = url[end - 1];
-    if (".,;:!?".includes(ch)) { end--; continue; }
+    if (".,;:!?”’»".includes(ch)) { end--; continue; }
     if (ch === ")" || ch === "]") {
       const open = ch === ")" ? "(" : "[";
       const slice = url.slice(0, end);
@@ -71,13 +72,14 @@ function trimUrlTail(url: string): string {
  * non-ASCII path characters are percent-encoded); the browser does exactly
  * that at navigation anyway, and the visible link stays what was pasted.
  * An address without a scheme gains one before parsing: http:// for a
- * `.local` host (the box on the LAN serves no TLS), https:// otherwise.
+ * `.local` host (the box on the LAN serves no TLS), https:// otherwise, and
+ * always https:// for a `www.` address, as before.
  */
 function urlHref(raw: string): string | null {
   let candidate = raw;
   if (!/^https?:\/\//.test(raw)) {
     const host = raw.split(/[:/?#]/)[0];
-    candidate = `${host.endsWith(".local") ? "http" : "https"}://${raw}`;
+    candidate = `${host.endsWith(".local") && !raw.startsWith("www.") ? "http" : "https"}://${raw}`;
   }
   try {
     const parsed = new URL(candidate);

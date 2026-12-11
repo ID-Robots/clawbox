@@ -39,13 +39,15 @@ const COLLAPSE_ABOVE = 1500;
  * skill would render as a link into the ClawBox UI itself. Skill text is
  * third-party content, so anything that isn't https becomes plain text plus the
  * literal target. Done here rather than in chat-markdown because the chat
- * renderer legitimately needs mailto:.
+ * renderer legitimately needs mailto:. The target goes in `<…>`: chat-markdown
+ * links a code span that holds one address and nothing else, and a rejected
+ * target must not come back as a link that way.
  */
 function hardenMarkdownLinks(markdown: string): string {
   return markdown.replace(/\[([^\]\n]+)\]\(([^)\n]+)\)/g, (match, text: string, href: string) => {
     const target = href.trim();
     if (/^https:\/\//i.test(target)) return match;
-    return `${text} (\`${target.replace(/`/g, '')}\`)`;
+    return `${text} (\`<${target.replace(/`/g, '')}>\`)`;
   });
 }
 
