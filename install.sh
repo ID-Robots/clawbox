@@ -498,14 +498,23 @@ if [ -z "${CLAWBOX_INSTALL_BOOTSTRAPPED:-}" ] \
       exit 1
     fi
     unset _ed _ef
+    # The commit the reset below takes, resolved once: a trial box never moves
+    # onto code without trial support (TASK-3179), and the install.sh re-exec'd
+    # after it may not ask. Same check and sentence as sync_repo_to_update_target.
+    _tsha="$(${GIT_RUNNER[@]+"${GIT_RUNNER[@]}"} git -C "$_b" -c safe.directory="$_b" rev-parse --verify "origin/${_br}^{commit}" 2>/dev/null || true)"
+    if [ -f /etc/clawbox/trial.env ] && { [ -z "$_tsha" ] \
+      || ! ${GIT_RUNNER[@]+"${GIT_RUNNER[@]}"} git -C "$_b" -c safe.directory="$_b" cat-file -e "$_tsha:scripts/trial/pool-agent.mjs" 2>/dev/null; }; then
+      echo "Error: this version is not available for trial ClawBoxes yet; the trial keeps running as it is" >&2
+      exit 1
+    fi
     # The FIRST reset of an update, so the owner's edits are saved here or not
     # at all: by the time step_bootstrap_updater's sync asks, this has already
     # discarded them. Unsaveable edits keep the tree as it is — the step that
     # follows refuses with the reason. TASK-1316.
     _keep_tree=0
     preserve_local_edits "$_self" "$_b" || _keep_tree=1
-    if [ "$_keep_tree" = "0" ] \
-      && ${GIT_RUNNER[@]+"${GIT_RUNNER[@]}"} git -C "$_b" -c safe.directory="$_b" reset --hard "origin/${_br}" --quiet 2>/dev/null; then
+    if [ "$_keep_tree" = "0" ] && [ -n "$_tsha" ] \
+      && ${GIT_RUNNER[@]+"${GIT_RUNNER[@]}"} git -C "$_b" -c safe.directory="$_b" reset --hard "$_tsha" --quiet 2>/dev/null; then
       chown -R clawbox:clawbox "$_b" 2>/dev/null || true
       # Re-record what root is allowed to run, BEFORE re-exec'ing into it. The
       # reset just replaced install.sh, scripts/ and config/ wholesale, so the

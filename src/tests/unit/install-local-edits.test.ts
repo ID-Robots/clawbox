@@ -449,7 +449,7 @@ d("the bootstrap block saves before ITS reset, the first one an update performs"
    * install-bootstrap-manifest.test.ts does; $_self is a stand-in "mirror"
    * holding scripts/preserve-local-edits.sh, as the root-owned one does.
    */
-  function runBootstrap(): { status: number; out: string } {
+  function runBootstrap(extra: Record<string, string> = {}): { status: number; out: string } {
     const start = INSTALL_SH.indexOf('_self="$(cd "$(dirname "${BASH_SOURCE[0]}")"');
     const end = INSTALL_SH.indexOf("# ── Constants");
     expect(start).toBeGreaterThan(-1);
@@ -461,7 +461,9 @@ d("the bootstrap block saves before ITS reset, the first one an update performs"
       .split("/var/lib/clawbox/root-exec-mirror").join(mirror)
       .split("/home/clawbox/clawbox").join(checkout)
       // Never the box's real manifest helper: this runner may BE a ClawBox.
-      .split("/usr/local/libexec/clawbox/clawbox-root-manifest.sh").join(path.join(tmp, "no-such-helper"));
+      .split("/usr/local/libexec/clawbox/clawbox-root-manifest.sh").join(path.join(tmp, "no-such-helper"))
+      // A trial box is one with this file: the fixture's own, never the host's.
+      .split("/etc/clawbox/trial.env").join(path.join(tmp, "trial.env"));
     const script = [
       "#!/usr/bin/env bash",
       "set -euo pipefail",
@@ -476,7 +478,7 @@ d("the bootstrap block saves before ITS reset, the first one an update performs"
       'echo "after-bootstrap bootstrapped=${CLAWBOX_INSTALL_BOOTSTRAPPED:-no}"',
     ].join("\n");
     fs.writeFileSync(path.join(mirror, "install.sh"), script);
-    const r = spawnSync("bash", [path.join(mirror, "install.sh")], { encoding: "utf-8", env: env() });
+    const r = spawnSync("bash", [path.join(mirror, "install.sh")], { encoding: "utf-8", env: env(extra) });
     return { status: r.status ?? -1, out: `${r.stdout ?? ""}${r.stderr ?? ""}` };
   }
 
@@ -535,6 +537,71 @@ d("the bootstrap block saves before ITS reset, the first one an update performs"
     expect(r.out).toContain("after-bootstrap bootstrapped=no");
     expect(git(checkout, "rev-parse", "HEAD")).toBe(before);
     expect(fs.readFileSync(path.join(checkout, "src", "app.ts"), "utf-8")).toContain("tuned on the box");
+  });
+
+  /** Origin/beta gains trial support; returns [the commit without it, the one with it]. */
+  function trialBeta(): [string, string] {
+    const without = release();
+    git(origin, "checkout", "-q", "beta");
+    write(path.join(origin, "scripts", "trial", "pool-agent.mjs"), "// pool agent\n");
+    git(origin, "add", "-A");
+    git(origin, "commit", "-q", "-m", "beta with trial support");
+    git(origin, "checkout", "-q", "main");
+    return [without, git(origin, "rev-parse", "beta")];
+  }
+
+  it("on a trial box, refuses a target without trial support before anything moves", () => {
+    write(path.join(tmp, "trial.env"), "");
+    dirty();
+    release();
+    const before = git(checkout, "rev-parse", "HEAD");
+    const r = runBootstrap();
+    expect(r.status).not.toBe(0);
+    expect(r.out).toContain("Error: this version is not available for trial ClawBoxes yet; the trial keeps running as it is");
+    expect(r.out).not.toContain("after-bootstrap");
+    expect(git(checkout, "rev-parse", "HEAD")).toBe(before);
+    expect(fs.readFileSync(path.join(checkout, "src", "app.ts"), "utf-8")).toContain("tuned on the box");
+    expect(savedDirs()).toEqual([]);
+    expect(git(checkout, "stash", "list")).toBe("");
+  });
+
+  it("on a trial box, resets to a target with trial support and re-execs", () => {
+    write(path.join(tmp, "trial.env"), "");
+    const [, target] = trialBeta();
+    const r = runBootstrap();
+    expect(r.status, r.out).toBe(0);
+    expect(r.out).toContain("after-bootstrap bootstrapped=1");
+    expect(git(checkout, "rev-parse", "HEAD")).toBe(target);
+  });
+
+  it("on a trial box, resets to the commit it checked, not one origin/beta moved to after the check", () => {
+    write(path.join(tmp, "trial.env"), "");
+    const [without, target] = trialBeta();
+    // A fetch landing between the check and the reset: origin/beta moves back
+    // to the commit without trial support the moment the check has passed.
+    const real = spawnSync("bash", ["-c", "command -v git"], { encoding: "utf-8" }).stdout.trim();
+    write(path.join(shims, "git"), [
+      "#!/usr/bin/env bash",
+      `printf '%s\\n' "$*" >> ${JSON.stringify(path.join(tmp, "git.log"))}`,
+      'for a in "$@"; do [ "$a" = cat-file ] || continue',
+      `  ${real} "$@" || exit $?`,
+      `  ${real} -C ${JSON.stringify(checkout)} update-ref refs/remotes/origin/beta ${without}`,
+      "  exit 0",
+      "done",
+      `exec ${real} "$@"`,
+      "",
+    ].join("\n"));
+    fs.chmodSync(path.join(shims, "git"), 0o755);
+
+    const r = runBootstrap();
+    expect(r.status, r.out).toBe(0);
+    expect(r.out).toContain("after-bootstrap bootstrapped=1");
+    const log = fs.readFileSync(path.join(tmp, "git.log"), "utf-8").split("\n");
+    expect(log.filter((l) => l.split(" ").includes("cat-file")).map((l) => l.split(" ").pop()))
+      .toEqual([`${target}:scripts/trial/pool-agent.mjs`]);
+    // The ref did move: the reset still took the commit the check read.
+    expect(git(checkout, "rev-parse", "origin/beta")).toBe(without);
+    expect(git(checkout, "rev-parse", "HEAD")).toBe(target);
   });
 });
 
