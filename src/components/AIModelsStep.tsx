@@ -972,6 +972,8 @@ export default function AIModelsStep({
       });
       const data = (await res.json().catch(() => ({}))) as { error?: unknown; warning?: unknown };
       if (!res.ok) return showError(typeof data.error === "string" && data.error ? data.error : t("settings.anthropicAccounts.actionFailed"));
+      // The chat is on the list now: nothing left to offer.
+      setListAccountLabel(null);
       showSuccessAndContinue(data.warning);
     } catch (err) {
       showError(`Failed: ${err instanceof Error ? err.message : err}`);

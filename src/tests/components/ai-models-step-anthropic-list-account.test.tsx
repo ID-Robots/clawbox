@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, waitFor } from "@/tests/helpers/test-utils";
+import { act, fireEvent, render, waitFor } from "@/tests/helpers/test-utils";
 import AIModelsStep from "@/components/AIModelsStep";
 
 /**
@@ -105,6 +105,8 @@ describe("AIModelsStep — Claude for the chat from the box's account list", () 
       stubBox(pool);
       const utils = await chooseAnthropic();
       await waitFor(() => expect(fetch).toHaveBeenCalledWith("/setup-api/anthropic/accounts", { cache: "no-store" }));
+      // The pool's answer applied (its body read, the state set) before absence is judged.
+      await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)); });
       // The sign-in is still there, and no offer beside it.
       expect(await utils.findByText("ai.anthropicConnect")).toBeInTheDocument();
       expect(utils.queryByTestId("ai-anthropic-use-list-account")).toBeNull();

@@ -158,6 +158,7 @@ import {
 } from "@/lib/provider-models";
 import { DISABLED_PROVIDERS_KEY, normalizeProviderId, parseDisabledProviders } from "@/lib/provider-status";
 import { setProviderEnabled } from "@/lib/provider-enablement";
+import { createSerialLock } from "@/lib/serial-lock";
 import { notifyProviderSetChanged } from "@/app/setup-api/ai-models/catalog/route";
 import { readXaiStoredProfiles } from "@/lib/xai-oauth-login";
 import { forgetProviderEnumerations } from "@/lib/provider-runnable";
@@ -2635,15 +2636,31 @@ async function withGatewayOfflineHint(response: Response): Promise<Response> {
  * list's renewals, and the Coding Agent runs on the same account with no
  * second sign-in. The same account signed in again is the same row, renewed.
  *
- * The handoff is consumed only once the account is stored, like the card's
- * own `connect_oauth`. Nothing answered or logged carries a token.
+ * What the old save did beside the credential, it still does: Anthropic is
+ * switched back on (connecting a provider is the owner saying "use this
+ * one"), an API-key `models.providers.anthropic` override left by an earlier
+ * save is removed so the chat routes through the native plugin and so the
+ * list's accounts, and the model the owner picked is the one set — the
+ * provider's representative model only when none was named.
+ *
+ * One at a time, and the handoff read again inside: a second submit of the
+ * same sign-in finds it consumed instead of filing the tokens twice. The
+ * handoff is consumed only once the account is stored, like the card's own
+ * `connect_oauth`. Nothing answered or logged carries a token.
  */
-async function signChatInThroughAccountList(): Promise<Response> {
-  const [{ readHandoffTokens, clearHandoffTokens }, { addOAuthAccount, AnthropicAccountError }, { putChatOnPool }, { POST: setDefaultProvider }] = await Promise.all([
+const chatSignInLock = createSerialLock();
+
+function signChatInThroughAccountList(model: string): Promise<Response> {
+  return chatSignInLock(() => signChatInThroughAccountListLocked(model));
+}
+
+async function signChatInThroughAccountListLocked(model: string): Promise<Response> {
+  const [{ readHandoffTokens, clearHandoffTokens }, { addOAuthAccount, AnthropicAccountError }, { putChatOnPool }, { POST: setDefaultProvider }, { POST: setChatModel }] = await Promise.all([
     import("@/lib/oauth-handoff"),
     import("@/lib/anthropic-accounts"),
     import("@/lib/anthropic-gateway"),
     import("@/app/setup-api/providers/default/route"),
+    import("@/app/setup-api/chat/model/route"),
   ]);
   const handoff = await readHandoffTokens();
   if (!handoff.ok) return NextResponse.json({ error: handoff.error }, { status: 400 });
@@ -2674,15 +2691,35 @@ async function signChatInThroughAccountList(): Promise<Response> {
   } catch (err) {
     console.warn("[configure] could not connect Anthropic for coding runs:", err instanceof Error ? logSafe(err.message) : err);
   }
+  try {
+    const reEnabled = await setProviderEnabled("anthropic", true);
+    if (!reEnabled.ok) console.error(`[ai-models/configure] could not re-enable anthropic: ${reEnabled.kind}`);
+  } catch (err) {
+    console.error("[ai-models/configure] could not re-enable anthropic:", err instanceof Error ? logSafe(err.message) : err);
+  }
+  // The model the owner named, unless it is the provider's newest — the
+  // default, which is not recorded as a pick (the same rule as the old save).
+  const named = model && isValidModelId("anthropic", model) ? model : "";
+  const automatic = !named || (followsNewestModel("anthropic") && (await readNewestModelId("anthropic").catch(() => null)) === named);
   let warning: string | undefined;
   const result = await putChatOnPool(async () => {
-    const res = await setDefaultProvider(new Request("http://localhost/setup-api/providers/default", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ provider: "anthropic" }),
-    }));
+    await clearOpenAICompatProvider("anthropic");
+    const res = named
+      ? await setChatModel(new Request("http://localhost/setup-api/chat/model", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ model: `anthropic/${named}`, automatic }),
+      }))
+      : await setDefaultProvider(new Request("http://localhost/setup-api/providers/default", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ provider: "anthropic" }),
+      }));
     const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
-    if (res.ok) {
+    // chat/model answers a landed model whose gateway is still coming back as
+    // a 502 WITH a warning (providers/default folds it the same way).
+    const landed = res.ok || (res.status === 502 && typeof data.warning === "string" && data.warning !== "");
+    if (landed) {
       if (typeof data.warning === "string" && data.warning) warning = data.warning;
       return { ok: true as const };
     }
@@ -2856,7 +2893,7 @@ async function configureModel(request: Request, gateway: GatewayTracker): Promis
       && !openclawIsAbsent()
       && (await getActiveHarness().catch(() => null)) === "openclaw"
     ) {
-      return await signChatInThroughAccountList();
+      return await signChatInThroughAccountList(typeof bodyModel === "string" ? bodyModel.trim() : "");
     }
     // `clawaiTier` arrives in the plan picker's vocabulary — from the panel's
     // save and from `clawai/poll` forwarding the session's tier — where Free is

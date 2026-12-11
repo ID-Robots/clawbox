@@ -1207,7 +1207,10 @@ async function syncLocked(opts: { force?: boolean; noWindow?: boolean } = {}): P
     const mirror = pool.gateway;
     const fingerprint = leadingHeld.fingerprint;
     const expiresAt = (leadingId === targetId ? targetToken?.expires : tokens.get(leadingId ?? "")?.expires) ?? leadingHeld.expires;
-    const pending = !leadOk;
+    // A gateway that could not be started again around the pastes is not on
+    // the account yet, whatever its store holds: the swap's line must not say
+    // it switched (TASK-3422, setGatewayMirror).
+    const pending = !leadOk || offlineFailed;
     // When the gateway's order started leading with THIS account: kept while
     // it does, so the card's "since" means what it says. Written only when it
     // changed — the keeper passes every ten minutes.
@@ -1218,7 +1221,7 @@ async function syncLocked(opts: { force?: boolean; noWindow?: boolean } = {}): P
     // Every account out for the owner's sign-in: the chat is still the
     // pool's, on the account back first.
     const mirror = pool.gateway;
-    const pending = !leadOk;
+    const pending = !leadOk || offlineFailed;
     if (!mirror || mirror.accountId !== backFirst.id || mirror.pending !== pending) {
       await setGatewayMirror({ accountId: backFirst.id, fingerprint: mirror?.accountId === backFirst.id ? mirror.fingerprint : NO_TOKEN_HELD, expiresAt: null, at: mirror && mirror.accountId === backFirst.id ? mirror.at : now, pending });
     }

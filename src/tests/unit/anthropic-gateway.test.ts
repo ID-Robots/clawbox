@@ -443,6 +443,9 @@ describe("the pool in the gateway", () => {
     await twoClaudeAccounts();
     expect(await gw.keepGatewayMirror()).not.toBe("synced");
     expect(core.pastes.length).toBe(2);
+    // …and the mirror says a write is still owed, so a swap's "could not be
+    // switched" is not turned into "switched" by this pass (TASK-3422).
+    expect((await pool.readPoolState()).gateway?.pending).toBe(true);
   });
 
   it("moves the order when the pool moves — a limit seen elsewhere, the owner's new order — and never restarts anything", async () => {

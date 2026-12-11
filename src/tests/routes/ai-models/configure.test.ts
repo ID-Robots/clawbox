@@ -319,6 +319,7 @@ const accountList = vi.hoisted(() => ({
   addOAuthAccount: vi.fn(),
   putChatOnPool: vi.fn(),
   setDefaultProvider: vi.fn(),
+  setChatModel: vi.fn(),
   connectAnthropicForCoding: vi.fn(),
   harness: { value: null as null | "openclaw" | "hermes" },
 }));
@@ -331,6 +332,10 @@ vi.mock("@/lib/anthropic-gateway", async (importOriginal) => ({
   putChatOnPool: accountList.putChatOnPool,
 }));
 vi.mock("@/app/setup-api/providers/default/route", () => ({ POST: accountList.setDefaultProvider }));
+vi.mock("@/app/setup-api/chat/model/route", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/app/setup-api/chat/model/route")>()),
+  POST: accountList.setChatModel,
+}));
 vi.mock("@/lib/coding-agent", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/coding-agent")>()),
   connectAnthropicForCoding: accountList.connectAnthropicForCoding,
@@ -354,6 +359,7 @@ import { inferConfiguredLocalModel, readConfig, readConfigStrict, restartGateway
   openclawSkillsAgentArgs,
 } from "@/lib/openclaw-config";
 import { apiKeyPasteChangesNothing } from "@/lib/openclaw-api-key-paste";
+import { setProviderEnabled } from "@/lib/provider-enablement";
 import { configSetCalls, configSetCommands, failConfigSetsMatching, findConfigSet } from "./config-set-calls";
 import { getDefaultLlamaCppModel, getLlamaCppContextWindow, getLlamaCppMaxTokens, getLlamaCppProxyBaseUrl } from "@/lib/llamacpp";
 import { getLocalAiProxyBaseUrl } from "@/lib/local-ai-runtime";
@@ -3643,6 +3649,8 @@ describe("POST /setup-api/ai-models/configure", () => {
       accountList.connectAnthropicForCoding.mockReset().mockResolvedValue(undefined);
       accountList.setDefaultProvider.mockReset().mockImplementation(async () =>
         new Response(JSON.stringify({ ok: true, provider: "anthropic", model: "anthropic/claude-opus-5-5" }), { status: 200 }));
+      accountList.setChatModel.mockReset().mockImplementation(async () =>
+        new Response(JSON.stringify({ model: "anthropic/claude-opus-5-5" }), { status: 200 }));
       accountList.putChatOnPool.mockReset().mockImplementation(async (setModel: () => Promise<{ ok: true } | { ok: false; error: string; status: number }>) => {
         const set = await setModel();
         return set.ok
@@ -3670,11 +3678,13 @@ describe("POST /setup-api/ai-models/configure", () => {
         email: "owner@example.com",
         tokens: { access: ACCESS, refresh: REFRESH, expires: expect.any(Number) },
       });
-      // The chat reaches the account through the list, through Settings' own
-      // "make this the default"…
+      // The chat reaches the account through the list, on the model the owner
+      // picked, with Anthropic switched (back) on…
       expect(accountList.putChatOnPool).toHaveBeenCalledTimes(1);
-      expect(accountList.setDefaultProvider).toHaveBeenCalledTimes(1);
-      expect(await (accountList.setDefaultProvider.mock.calls[0][0] as Request).json()).toEqual({ provider: "anthropic" });
+      expect(accountList.setChatModel).toHaveBeenCalledTimes(1);
+      expect(await (accountList.setChatModel.mock.calls[0][0] as Request).json()).toEqual({ model: "anthropic/claude-opus-5-5", automatic: false });
+      expect(accountList.setDefaultProvider).not.toHaveBeenCalled();
+      expect(vi.mocked(setProviderEnabled)).toHaveBeenCalledWith("anthropic", true);
       // …and nothing else holds the tokens: no auth profile, no paste, no
       // doctor import, no config write and no restart of this route's own.
       expect(mockFs.writeFile).not.toHaveBeenCalled();
@@ -3708,13 +3718,13 @@ describe("POST /setup-api/ai-models/configure", () => {
     });
 
     it("says what the chat's move reported, the account staying on the list for coding runs", async () => {
-      accountList.setDefaultProvider.mockResolvedValue(new Response(JSON.stringify({ error: "That provider is switched off. Switch it on first.", kind: "provider_disabled" }), { status: 409 }));
+      accountList.setChatModel.mockResolvedValue(new Response(JSON.stringify({ error: "That model is not offered on this box." }), { status: 400 }));
 
       const res = await configurePost(signIn());
       const body = await res.json();
 
-      expect(res.status).toBe(409);
-      expect(body).toEqual({ error: "Anthropic is switched off in Settings → Providers. Switch it on first.", code: "model_not_set" });
+      expect(res.status).toBe(400);
+      expect(body).toEqual({ error: "That model is not offered on this box.", code: "model_not_set" });
       expect(accountList.addOAuthAccount).toHaveBeenCalledTimes(1);
       expect(mockFs.unlink).toHaveBeenCalledWith(expect.stringContaining("oauth-device-tokens.json"));
       expect(mockFs.writeFile).not.toHaveBeenCalled();
@@ -3740,6 +3750,42 @@ describe("POST /setup-api/ai-models/configure", () => {
 
       expect(accountList.addOAuthAccount).not.toHaveBeenCalled();
       expect(accountList.putChatOnPool).not.toHaveBeenCalled();
+      // The save it always had ran: the OAuth bundle was written for the import.
+      expect(mockFs.writeFile.mock.calls.some(([file]) => String(file).includes("auth-profiles.json"))).toBe(true);
+    });
+
+    it("with no model named, sets the provider's own through Settings' \"make this the default\"", async () => {
+      const res = await configurePost(jsonRequest({ provider: "anthropic", authMode: "subscription", oauthHandoff: true }));
+
+      expect(res.status).toBe(200);
+      expect(accountList.setChatModel).not.toHaveBeenCalled();
+      expect(await (accountList.setDefaultProvider.mock.calls[0][0] as Request).json()).toEqual({ provider: "anthropic" });
+    });
+
+    it("removes an API-key override an earlier save left, so the chat routes on the list's accounts", async () => {
+      mockReadOpenClawConfigStrict.mockResolvedValue({ models: { providers: { anthropic: { baseUrl: "https://api.anthropic.com/v1", apiKey: "sk-ant-api03-old-inline-key" } } } });
+
+      const res = await configurePost(signIn());
+
+      expect(res.status).toBe(200);
+      expect(vi.mocked(runOpenclawConfigUnset)).toHaveBeenCalledWith("models.providers.anthropic", expect.anything());
+    });
+
+    it("files a sign-in submitted twice once: the second finds the handoff consumed", async () => {
+      let consumed = false;
+      mockFs.unlink.mockImplementation(async (file) => {
+        if (String(file).endsWith("oauth-device-tokens.json")) consumed = true;
+      });
+      mockFs.readFile.mockImplementation(async (file) => {
+        if (!String(file).endsWith("oauth-device-tokens.json")) return JSON.stringify({ version: 1, profiles: {} });
+        if (consumed) throw Object.assign(new Error("ENOENT"), { code: "ENOENT" });
+        return handoffFile({ account_email: undefined });
+      });
+
+      const [first, second] = await Promise.all([configurePost(signIn()), configurePost(signIn())]);
+
+      expect(accountList.addOAuthAccount).toHaveBeenCalledTimes(1);
+      expect([first.status, second.status].sort()).toEqual([200, 400]);
     });
   });
 
