@@ -995,7 +995,7 @@ export async function writeConfigServer(server: string): Promise<boolean> {
   if (at >= 0) {
     // A plain basic string (and a comment after it) is edited in place; any
     // other spelling (a multi-line `"""` string, escapes) is replaced whole.
-    const m = lines[at].match(/^(\s*(["']?)server\2\s*=\s*")([^"\\]*)("\s*(?:#.*)?)$/);
+    const m = lines[at].match(/^(\s*(["']?)server\2\s*=\s*")([^"\\]*)("\s*(#.*)?)$/);
     if (m && m[3] === origin) return false;
     lines[at] = m ? `${m[1]}${origin}${m[4]}` : line;
   } else if (tableAt < lines.length) {
