@@ -352,6 +352,20 @@ describe("HarnessPicker swap tiles", () => {
     expect(container.textContent).not.toMatch(/settings\.harness/);
   });
 
+  it("lays the tiles out by the width they are drawn in, not the screen's", async () => {
+    // jsdom draws no layout: this pins the classes; the board screenshots
+    // are the proof the columns follow a narrow Settings window.
+    mockRoutes({ status: lockedOpenclaw(true), swap: swapReady() });
+    render(<HarnessPicker />);
+
+    const grid = (await screen.findByTestId("harness-tile-openclaw")).parentElement!;
+    expect(grid.className).toContain("@xl:grid-cols-2");
+    expect(grid.className).not.toMatch(/(^|\s)(sm|md|lg):grid-cols-2/);
+    expect(grid.parentElement!.className.split(/\s+/)).toContain("@container");
+    // The chip's row wraps rather than pushing the chip past the tile.
+    expect(screen.getByTestId("harness-this-box").parentElement!.className).toContain("flex-wrap");
+  });
+
   it("keeps the muted dot on the active tile when the one harness is down", async () => {
     mockRoutes({ status: lockedOpenclaw(false), swap: swapReady() });
     render(<HarnessPicker />);
