@@ -386,8 +386,8 @@ describe("the short tool set line on Hermes", () => {
     );
   });
 
-  it("no line while the header is on a cloud provider", async () => {
-    const box = installHermesBox();
+  /** The header on ClawBox AI, with the box's own model still offered. */
+  function headerOnCloud(box: ReturnType<typeof installHermesBox>) {
     const inner = globalThis.fetch;
     vi.stubGlobal(
       "fetch",
@@ -412,9 +412,48 @@ describe("the short tool set line on Hermes", () => {
         return inner(input as RequestInfo, init);
       }),
     );
+  }
+
+  /** One turn whose session the box opens on `provider`, whatever the header says. */
+  async function openConversationOn(box: ReturnType<typeof installHermesBox>, provider: string, model: string) {
+    box.chatResponse = () => ({
+      ok: true,
+      json: async () => ({ text: "hello back", sessionId: box.sessionIdFor("desktop"), provider, model }),
+    });
+    const textarea = screen.getByRole("textbox");
+    await waitFor(() => expect(textarea).not.toBeDisabled());
+    fireEvent.change(textarea, { target: { value: "hi" } });
+    fireEvent.keyDown(textarea, { key: "Enter", shiftKey: false });
+    await waitFor(() => expect(box.chatPosts.length).toBe(1));
+    await screen.findByText("hello back");
+  }
+
+  it("no line while the header is on a cloud provider", async () => {
+    const box = installHermesBox();
+    headerOnCloud(box);
     await mountHermesChat(box);
     await act(async () => {});
     expect(screen.queryByTestId("chat-local-ai-lean-note")).toBeNull();
+  });
+
+  // A threaded conversation keeps the model it began on, so the line follows
+  // that model and not the header.
+  it("shows for a conversation held to clawlocal while the header is on a cloud provider", async () => {
+    const box = installHermesBox();
+    headerOnCloud(box);
+    await mountHermesChat(box);
+    await act(async () => {});
+    expect(screen.queryByTestId("chat-local-ai-lean-note")).toBeNull();
+    await openConversationOn(box, "clawlocal", "gemma");
+    expect(await screen.findByTestId("chat-local-ai-lean-note")).toBeInTheDocument();
+  });
+
+  it("no line for a conversation held to a cloud provider while the header is on clawlocal", async () => {
+    const box = installHermesBox();
+    await mountHermesChat(box);
+    await screen.findByTestId("chat-local-ai-lean-note");
+    await openConversationOn(box, "clawai", "deepseek-v4-flash");
+    await waitFor(() => expect(screen.queryByTestId("chat-local-ai-lean-note")).toBeNull());
   });
 });
 
