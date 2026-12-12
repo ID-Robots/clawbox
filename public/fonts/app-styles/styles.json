@@ -1,0 +1,125 @@
+{
+  "default": "01-clawbox-signature",
+  "styles": [
+    {
+      "id": "01-clawbox-signature",
+      "name": "ClawBox Signature",
+      "feel": "Our own desktop look: calm dark slate, one confident orange, crisp product UI that sits naturally on the ClawBox desktop.",
+      "fits": "Default for box tools, dashboards, utilities"
+    },
+    {
+      "id": "02-midnight-glass",
+      "name": "Midnight Glass",
+      "feel": "Deep navy night with one sheet of frosted glass floating over soft blue-violet light; quiet, premium, a little cinematic.",
+      "fits": "Personal dashboards, media, ambient & smart-home screens"
+    },
+    {
+      "id": "03-swiss-grid",
+      "name": "Swiss Grid",
+      "feel": "International Typographic Style: white paper, black type, one red, a strict 12-column grid and numbers big enough to read across the room.",
+      "fits": "Timers, KPI/status boards, info displays"
+    },
+    {
+      "id": "04-editorial-serif",
+      "name": "Editorial Serif",
+      "feel": "A well-set weekend magazine: warm paper, confident serif headlines, column rules and small-caps labels; reading, not operating.",
+      "fits": "Journals, reading, recipes, reports, writing tools"
+    },
+    {
+      "id": "05-nordic-calm",
+      "name": "Nordic Calm",
+      "feel": "A quiet Scandinavian room: soft greys, sage green, lots of air and gently rounded shapes that never shout.",
+      "fits": "Wellbeing, habits, health, home, calm productivity"
+    },
+    {
+      "id": "06-neo-brutalist",
+      "name": "Neo-Brutalist",
+      "feel": "Loud and honest: thick black outlines, flat bright blocks, hard offset shadows and extra-wide black type, built to be clicked.",
+      "fits": "Creator/indie tools, playful dashboards, demos"
+    },
+    {
+      "id": "07-terminal-pro",
+      "name": "Terminal Pro",
+      "feel": "A tidy tmux session: monospace everything, amber on near-black, panes and status bars, dense and keyboard-first.",
+      "fits": "Dev/ops tools, logs, monitors, power users"
+    },
+    {
+      "id": "08-luxury-noir",
+      "name": "Luxury Noir",
+      "feel": "A private members’ lounge after dark: true black, champagne gold hairlines, a thin high-contrast serif and a lot of quiet space.",
+      "fits": "Premium personal, finance, booking, catalogues"
+    },
+    {
+      "id": "09-aurora",
+      "name": "Aurora",
+      "feel": "Precise dark product UI lit by a faint aurora: hairline borders, 13–14px type, keyboard hints and one gradient of light at the top.",
+      "fits": "Productivity, task trackers, AI assistants"
+    },
+    {
+      "id": "10-soft-clay",
+      "name": "Soft Clay",
+      "feel": "Friendly, touchable surfaces that look pressed out of soft clay: puffy raised cards, pressed-in wells, rounded type, and text that still passes AA.",
+      "fits": "Smart-home, family, simple consumer tools"
+    },
+    {
+      "id": "11-synthwave",
+      "name": "Synthwave",
+      "feel": "An 80s night drive, kept tasteful: deep purple sky, a striped sunset sun, a perspective grid floor and two neon colours used sparingly.",
+      "fits": "Music, games, events, creative toys"
+    },
+    {
+      "id": "12-warm-organic",
+      "name": "Warm Organic",
+      "feel": "Sun-warmed earth: sand and terracotta, olive and ochre, soft serif headlines and pebble-like shapes that feel made by hand.",
+      "fits": "Food, garden, wellness, small business"
+    },
+    {
+      "id": "13-material-tonal",
+      "name": "Material Tonal",
+      "feel": "Material 3 done properly: a tonal palette from one teal seed, pill buttons, filled text fields, navigation rail and familiar Android-like components.",
+      "fits": "Utilities, forms, settings, familiar everyday apps"
+    },
+    {
+      "id": "14-japanese-minimal",
+      "name": "Japanese Minimal",
+      "feel": "Ma, meaningful emptiness: rice-paper white, sumi ink, hairlines, one vermilion seal, and nothing that doesn’t need to be there.",
+      "fits": "Meditation, reading, writing, calm single-task"
+    },
+    {
+      "id": "15-bento",
+      "name": "Bento",
+      "feel": "A keynote slide you can use: a modular grid of rounded tiles, each with one idea, one big number and a tiny label.",
+      "fits": "Overviews, stats, status and home screens"
+    },
+    {
+      "id": "16-playful-pop",
+      "name": "Playful Pop",
+      "feel": "Candy-coloured and chunky: rounded heavy type, squishy 3D buttons, confetti shapes and small bouncy reactions that make ticking a box fun.",
+      "fits": "Kids/family, habits & chores, learning, games"
+    },
+    {
+      "id": "17-sci-fi-hud",
+      "name": "Sci-fi HUD",
+      "feel": "A starship console: cyan line-work on black glass, angled corners, corner brackets, tick-marked dials and monospaced readouts.",
+      "fits": "Robots, telemetry, sensors, demo screens"
+    },
+    {
+      "id": "18-paper-ink",
+      "name": "Paper & Ink",
+      "feel": "An open notebook: ruled paper, a red margin, fountain-pen blue ink, handwritten notes and doodled circles; personal, but still neat.",
+      "fits": "Planners, journals, notes, study, to-dos"
+    },
+    {
+      "id": "19-mono-pro",
+      "name": "Mono Pro",
+      "feel": "Pure black and white developer-grade UI: hairline borders, Geist and Geist Mono, tabs and tables, zero colour; confidence through restraint.",
+      "fits": "Dev platforms, consoles, admin, B2B SaaS"
+    },
+    {
+      "id": "20-sunset-dark",
+      "name": "Sunset Dark",
+      "feel": "The last warm light of the day: plum-brown darkness, amber and coral glow, characterful grotesque type; cosy, never cold.",
+      "fits": "Evening/lifestyle, music, home, personal apps"
+    }
+  ]
+}

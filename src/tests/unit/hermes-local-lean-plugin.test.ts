@@ -159,6 +159,9 @@ d("Hermes clawbox_local_lean middleware — which calls are lean", () => {
     );
     const agents = CLAWBOX_AGENTS_SECTIONS.find((s) => s.heading === "## Apps on this ClawBox");
     expect(out.sections).toEqual([["clawbox-apps", agents?.payload.trim()]]);
+    // Every app in one of the ClawBox app styles, the owner's named one first (TASK-3482).
+    expect(out.sections[0][1]).toContain("Every app uses one of the 20 ClawBox app styles");
+    expect(out.sections[0][1]).toContain("the style the owner names wins");
     // A Hermes without prompt sections still gets the lean middleware.
     expect(out.old).toEqual(["llm_request", "llm_execution"]);
   });

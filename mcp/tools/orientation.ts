@@ -3,7 +3,7 @@
 
 import { readFileSync } from "fs";
 import { join } from "path";
-import { apiTry, apiToken, API_BASE, authHeader } from "../lib/api";
+import { apiTry, apiToken, API_BASE, authHeader, CLAWBOX_ROOT } from "../lib/api";
 import { DEFAULT_CWD } from "../lib/guard";
 import { json, text, type Ed, type Registrar } from "../lib/register";
 import { CURRENT_CHAT_MODEL_NOTE, hermesDeviceDefault, reported, type HermesDefaultSource } from "../lib/report";
@@ -11,6 +11,7 @@ import type { McpContext } from "../lib/context";
 import { shipsOpenclaw, type VersionsPayload } from "../lib/versions";
 import { toolNotesFor } from "../lib/tool-notes";
 import { WEBAPP_KV_CLIENT_SNIPPET } from "../../src/lib/webapp-sandbox";
+import { appStyleList, DEFAULT_APP_STYLE_ID } from "../../src/lib/app-styles";
 
 const FIELD_GUIDE_PATH = join(DEFAULT_CWD, "Clawbox.md");
 
@@ -20,11 +21,12 @@ const FIELD_GUIDE_PATH = join(DEFAULT_CWD, "Clawbox.md");
  * widest box (a dual install with every family registered, the coding family
  * too) came to about 27,600 then, and 32,000 held it until TASK-2177 added the
  * docs tools' section and house rule to the guide and their two notes, with
- * the widest OpenClaw box measured at about 32,600. The cap truncates the TAIL
+ * the widest OpenClaw box measured at about 32,600; TASK-3482's list of the 20
+ * ClawBox app styles took it to about 40,000. The cap truncates the TAIL
  * — the browser guide goes first — so
  * src/tests/unit/clawbox-field-guide-edition.test.ts holds every box under it.
  */
-export const FIELD_GUIDE_MAX_CHARS = 36_000;
+export const FIELD_GUIDE_MAX_CHARS = 42_000;
 
 // The OpenClaw answer to CURRENT_CHAT_MODEL_NOTE, and it is the opposite one.
 // The chat header's pick is POSTed to /setup-api/chat/model, which writes
@@ -99,8 +101,22 @@ its data: the desktop answers those calls from the app's own namespace. New
 code should still use window.clawboxKv; when you move such an app to it, its
 saved keys are in window.clawboxKv.list() under their full stored names.
 
-Style single-file apps dark: background #1a1a2e, text #e0e0e0, accent #f97316.
 No CDN links — the device may be offline.
+
+## ClawBox app styles
+
+Every app you build uses one of the 20 ClawBox app styles: the one the owner
+names, otherwise the one that fits (${DEFAULT_APP_STYLE_ID} when nothing else
+does). Pass its id as \`style\` to webapp_create, webapp_update or
+code_project_init: the box puts the style's fonts, CSS variables and page
+defaults into the page, so write your CSS with the variables and add no fonts.
+Every style has --bg --surface --text --muted --accent --on-accent --success
+--warning --danger, --t-display --t-h1 --t-h2 --t-body --t-small (font: var(--t-h1))
+with --ls-* letter spacing, --s-1 … --s-8, --r-sm --r-md --r-lg, --dur-base --ease.
+Full rules: ${CLAWBOX_ROOT}/public/fonts/app-styles/<id>/style.md. No WebGL, no
+endless animation. Tell the owner which style the app is in and that there are
+others. Asked which styles there are, answer with this list:
+${appStyleList()}
 
 ## An app that runs its own server
 

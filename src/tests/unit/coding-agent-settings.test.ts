@@ -543,6 +543,19 @@ describe("what every run now gets, permanently", () => {
     expect(Object.keys(defs).sort()).toEqual(["claude", "explorer", "general-purpose", "reviewer", "tester", "workflow-subagent"]);
   });
 
+  it("tells a run that builds an app to use the ClawBox app styles, and no other run (TASK-3482)", async () => {
+    const lib = await import("@/lib/coding-agent");
+    const brief = (args: string[]) => args[args.indexOf("--append-system-prompt") + 1];
+    const styled = brief(lib.buildRunArgs({ resumeSessionId: null, appStyles: true }));
+    expect(styled).toContain(lib.appStylesBrief());
+    expect(styled).toContain("one of the 20 ClawBox app styles");
+    expect(styled).toContain("the one the task names");
+    expect(styled).toMatch(/http:\/\/127\.0\.0\.1:\d+\/fonts\/app-styles\//);
+    // A read-only run builds nothing, and a run not building an app hears nothing of it.
+    expect(brief(lib.buildRunArgs({ resumeSessionId: null, appStyles: true, readOnly: true }))).not.toContain("ClawBox app styles");
+    expect(brief(lib.buildRunArgs({ resumeSessionId: null }))).toBe(lib.HEADLESS_BRIEF);
+  });
+
   it("offers and pre-approves the Workflow tool under ultracode, and only there", async () => {
     // Ultracode IS the opt-in to orchestration; listed without the approval
     // the tool answers "Review dynamic workflow before running" to nobody.

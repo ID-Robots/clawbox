@@ -1,0 +1,55 @@
+/* 19 Mono Pro — ClawBox app style, served by the box at /fonts/app-styles/19-mono-pro/tokens.css */
+@font-face{font-family:"Geist";src:url("/fonts/app-styles/geist/Geist-wght.woff2") format("woff2");font-weight:100 900;font-style:normal;font-display:swap}
+@font-face{font-family:"Geist Mono";src:url("/fonts/app-styles/geistmono/GeistMono-wght.woff2") format("woff2");font-weight:100 900;font-style:normal;font-display:swap}
+:root{
+  /* colour */
+  --bg: #000000;
+  --surface: #0a0a0a;
+  --surface-2: #1a1a1a;
+  --text: #ededed;
+  --muted: #a1a1a1;
+  --accent: #ffffff;
+  --on-accent: #000000;
+  --success: #ededed;
+  --warning: #a1a1a1;
+  --danger: #ff4f4f;
+  --line: #262626;
+  --line-2: #333333;
+  /* type */
+  --font-ui: "Geist", system-ui, sans-serif;
+  --font-mono: "Geist Mono", ui-monospace, monospace;
+  --t-display: 400 68px/1 var(--font-mono);
+  --ls-display: -0.04em;
+  --t-h1: 600 32px/1.2 var(--font-ui);
+  --ls-h1: -0.04em;
+  --t-h2: 500 14px/1.4 var(--font-ui);
+  --ls-h2: 0;
+  --t-body: 400 14px/1.5 var(--font-ui);
+  --ls-body: 0;
+  --t-small: 400 13px/1.45 var(--font-ui);
+  --ls-small: 0;
+  --t-num: 500 24px/1 var(--font-mono);
+  --ls-num: -0.02em;
+  /* space */
+  --s-1: 4px;
+  --s-2: 8px;
+  --s-3: 12px;
+  --s-4: 16px;
+  --s-5: 24px;
+  --s-6: 32px;
+  --s-7: 40px;
+  --s-8: 48px;
+  /* radius */
+  --r-sm: 6px;
+  --r-md: 8px;
+  --r-lg: 12px;
+  --r-pill: 999px;
+  /* elevation */
+  --shadow-1: 0 0 0 1px #262626;
+  --shadow-2: 0 0 0 1px #333, 0 8px 30px rgba(0,0,0,.6);
+  /* motion */
+  --dur-fast: 100ms;
+  --dur-base: 150ms;
+  --dur-slow: 300ms;
+  --ease: ease;
+}

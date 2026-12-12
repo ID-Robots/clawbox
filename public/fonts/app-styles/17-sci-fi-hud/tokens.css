@@ -1,0 +1,56 @@
+/* 17 Sci-fi HUD — ClawBox app style, served by the box at /fonts/app-styles/17-sci-fi-hud/tokens.css */
+@font-face{font-family:"Chakra Petch";src:url("/fonts/app-styles/chakrapetch/ChakraPetch-Regular.woff2") format("woff2");font-weight:400;font-style:normal;font-display:swap}
+@font-face{font-family:"Chakra Petch";src:url("/fonts/app-styles/chakrapetch/ChakraPetch-SemiBold.woff2") format("woff2");font-weight:600;font-style:normal;font-display:swap}
+@font-face{font-family:"Share Tech Mono";src:url("/fonts/app-styles/sharetechmono/ShareTechMono-Regular.woff2") format("woff2");font-weight:400;font-style:normal;font-display:swap}
+:root{
+  /* colour */
+  --bg: #03070b;
+  --surface: #07121a;
+  --surface-2: #0c1d28;
+  --text: #d8f8ff;
+  --muted: #7fb1bd;
+  --accent: #35e8ff;
+  --on-accent: #021219;
+  --success: #5cffb1;
+  --warning: #ffb547;
+  --danger: #ff4d6a;
+  --line: rgba(53,232,255,.28);
+  --line-soft: rgba(53,232,255,.12);
+  /* type */
+  --font-ui: "Chakra Petch", system-ui, sans-serif;
+  --font-mono: "Share Tech Mono", ui-monospace, monospace;
+  --t-display: 400 84px/1 var(--font-mono);
+  --ls-display: 0.02em;
+  --t-h1: 600 26px/1.2 var(--font-ui);
+  --ls-h1: 0.02em;
+  --t-h2: 600 12px/1.2 var(--font-ui);
+  --ls-h2: 0.22em;
+  --t-body: 400 15px/1.45 var(--font-ui);
+  --ls-body: 0.01em;
+  --t-small: 400 13px/1.4 var(--font-ui);
+  --ls-small: 0.04em;
+  --t-read: 400 14px/1.2 var(--font-mono);
+  --ls-read: 0.06em;
+  /* space */
+  --s-1: 2px;
+  --s-2: 4px;
+  --s-3: 8px;
+  --s-4: 12px;
+  --s-5: 16px;
+  --s-6: 20px;
+  --s-7: 24px;
+  --s-8: 32px;
+  /* radius */
+  --r-sm: 0;
+  --r-md: 0;
+  --r-lg: 0;
+  --r-cut: 14px;
+  /* elevation */
+  --shadow-1: none;
+  --shadow-glow: 0 0 18px rgba(53,232,255,.35);
+  /* motion */
+  --dur-fast: 80ms;
+  --dur-base: 160ms;
+  --dur-slow: 300ms;
+  --ease: cubic-bezier(.2,.9,.1,1);
+}

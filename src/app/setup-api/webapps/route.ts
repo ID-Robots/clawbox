@@ -20,6 +20,7 @@ import { get as configGet } from "@/lib/config-store";
 import { legacyWebappDocument } from "@/lib/webapp-legacy-storage";
 import { isReservedAppId } from "@/lib/webapp-registry";
 import { WEBAPP_DOCUMENT_CSP } from "@/lib/webapp-sandbox";
+import { appStyleById, appStyleOf, injectAppStyle, unknownAppStyleMessage } from "@/lib/app-styles";
 import { injectFrameCaptureGuest } from "@/lib/screenshot/frame-capture-guest";
 
 /**
@@ -287,7 +288,8 @@ async function serveWebappFile(request: NextRequest): Promise<NextResponse> {
 export async function POST(request: NextRequest) {
   try {
     const body = await request.json();
-    const { appId, html, name, color, icon } = body;
+    const { appId, name, color, icon, style } = body;
+    let { html } = body;
 
     // `APP_ID_RE` admits `__proto__` — every character of it is in
     // `[A-Za-z0-9_-]` — and the id becomes an object KEY in the desktop
@@ -303,6 +305,9 @@ export async function POST(request: NextRequest) {
     if (Buffer.byteLength(html, "utf-8") > 1_048_576) {
       return NextResponse.json({ error: "HTML content too large (max 1MB)" }, { status: 413 });
     }
+    if (style !== undefined && (typeof style !== "string" || !appStyleById(style))) {
+      return NextResponse.json({ error: unknownAppStyleMessage(String(style)) }, { status: 400 });
+    }
 
     // Distinguish a create from an update by whether the payload carries a
     // `name` property — not its truthiness. A POST with `name: ""` is an
@@ -317,6 +322,9 @@ export async function POST(request: NextRequest) {
       if (typeof name !== "string" || name.trim() === "") {
         return NextResponse.json({ error: "Name is required" }, { status: 400 });
       }
+      // The app style (src/lib/app-styles.ts): its fonts, variables and page
+      // defaults go into the page.
+      if (typeof style === "string") html = injectAppStyle(html, style);
       await withDesktopRegistration(() => deployWebapp(appId, html, { name, color, icon }));
     } else {
       // Update: only rewrite the HTML. Re-stamping meta.json here would clobber
@@ -330,6 +338,18 @@ export async function POST(request: NextRequest) {
       if (!exists) {
         return NextResponse.json({ error: "Webapp not found" }, { status: 404 });
       }
+      // The named style, or without one the style the page already has: an
+      // update sends the whole page again, and the app must not lose its style
+      // to it. A page that never had one (an app from before the kit) is left
+      // as it is.
+      let current = "";
+      try {
+        current = String(await fs.readFile(path.join(webappPath(appId), "index.html"), "utf-8"));
+      } catch {
+        // no page to keep a style from
+      }
+      const keep = typeof style === "string" ? style : appStyleOf(current);
+      if (keep) html = injectAppStyle(html, keep);
       await writeWebappIndex(appId, html);
     }
 

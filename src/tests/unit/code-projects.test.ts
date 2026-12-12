@@ -40,6 +40,9 @@ vi.mock("fs/promises", () => ({
 // `CLAWBOX_ROOT` and `OPENCLAW_HOME`, for the same reason.
 vi.mock("@/lib/config-store", () => ({
   DATA_DIR: `/tmp/test-data-${process.pid}`,
+  // The app styles kit (src/lib/app-styles.ts) is read from the install; this
+  // checkout is one.
+  resolveConfigRoot: () => process.cwd(),
 }));
 
 // buildProject now registers the built app on the desktop (durability backstop).
@@ -188,6 +191,25 @@ describe("code-projects", () => {
 
     it("rejects invalid project ID", async () => {
       await expect(initProject("../hack", "Bad")).rejects.toThrow(ValidationError);
+    });
+
+    it("starts the scaffold's CSS with the named app style, and refuses one that is not (TASK-3482)", async () => {
+      mockStat.mockRejectedValue(new Error("ENOENT"));
+      await initProject("notes", "Notes", { style: "18-paper-ink" });
+      const css = [...writtenFiles.entries()].find(([p]) => p.endsWith("notes/style.css"))?.[1] ?? "";
+      expect(css.startsWith("/* 18 Paper & Ink")).toBe(true);
+      expect(css).toContain('src:url("/fonts/app-styles/caveat/Caveat-wght.woff2")');
+      expect(css).toContain(":where(html){background:var(--bg)");
+      expect(css).not.toContain("#1a1a2e");
+
+      await initProject("notes-blank", "Notes", { template: "blank", style: "07-terminal-pro" });
+      const page = [...writtenFiles.entries()].find(([p]) => p.endsWith("notes-blank/index.html"))?.[1] ?? "";
+      expect(page).toContain('<style data-clawbox-style="07-terminal-pro">');
+      expect(page).not.toContain("#1a1a2e");
+
+      mockWriteFile.mockClear();
+      await expect(initProject("notes-bad", "Notes", { style: "vaporwave" })).rejects.toThrow(/"vaporwave" is not a ClawBox app style. Use one of: 01-clawbox-signature/);
+      expect(mockWriteFile).not.toHaveBeenCalled();
     });
 
     describe("the name it will accept", () => {

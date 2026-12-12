@@ -1537,6 +1537,8 @@ describe("gateway-pre-start sends app requests to webapp_create or coding_agent_
     expect(afterFirst).toMatch(/One page that needs no build goes to `webapp_create`/);
     expect(afterFirst).toMatch(/goes to `coding_agent_run`/);
     expect(afterFirst).toMatch(/turn it on in the Coding Agent app on the desktop/);
+    // Every app in one of the ClawBox app styles, the owner's named one first (TASK-3482).
+    expect(afterFirst).toMatch(/Every app uses one of the 20 ClawBox app styles .*the style the owner names wins/);
   });
 
   it("starts the gateway without the rule, and says so, when its file is missing or unreadable", () => {

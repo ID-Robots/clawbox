@@ -1,0 +1,59 @@
+/* 01 ClawBox Signature — ClawBox app style, served by the box at /fonts/app-styles/01-clawbox-signature/tokens.css */
+@font-face{font-family:"Manrope";src:url("/fonts/app-styles/manrope/Manrope-wght.woff2") format("woff2");font-weight:200 800;font-style:normal;font-display:swap}
+@font-face{font-family:"JetBrains Mono";src:url("/fonts/app-styles/jetbrainsmono/JetBrainsMono-wght.woff2") format("woff2");font-weight:100 800;font-style:normal;font-display:swap}
+:root{
+  /* colour */
+  --bg: #0f141b;
+  --surface: #171e27;
+  --surface-2: #1f2834;
+  --line: #2a3542;
+  --text: #e9eef4;
+  --muted: #97a3b2;
+  --accent: #ff7a1a;
+  --on-accent: #1b0f05;
+  --success: #3fcf8e;
+  --warning: #f6b544;
+  --danger: #ff6363;
+  --accent-soft: rgba(255,122,26,.14);
+  --accent-glow: rgba(255,122,26,.35);
+  /* type */
+  --font-ui: "Manrope", system-ui, sans-serif;
+  --font-num: "JetBrains Mono", ui-monospace, monospace;
+  --t-display: 600 64px/1 var(--font-num);
+  --ls-display: -0.02em;
+  --t-h1: 700 28px/1.2 var(--font-ui);
+  --ls-h1: -0.02em;
+  --t-h2: 700 15px/1.3 var(--font-ui);
+  --ls-h2: 0;
+  --t-body: 500 15px/1.45 var(--font-ui);
+  --ls-body: 0;
+  --t-small: 500 13px/1.4 var(--font-ui);
+  --ls-small: 0;
+  --t-label: 700 11px/1.2 var(--font-ui);
+  --ls-label: 0.08em;
+  --t-stat: 600 28px/1 var(--font-num);
+  --ls-stat: -0.02em;
+  /* space */
+  --s-1: 4px;
+  --s-2: 8px;
+  --s-3: 12px;
+  --s-4: 16px;
+  --s-5: 20px;
+  --s-6: 24px;
+  --s-7: 32px;
+  --s-8: 48px;
+  /* radius */
+  --r-sm: 8px;
+  --r-md: 12px;
+  --r-lg: 18px;
+  --r-pill: 999px;
+  /* elevation */
+  --shadow-1: 0 1px 0 rgba(255,255,255,.04) inset, 0 1px 2px rgba(0,0,0,.4);
+  --shadow-2: 0 12px 32px -12px rgba(0,0,0,.6);
+  --shadow-glow: 0 8px 24px -8px rgba(255,122,26,.55);
+  /* motion */
+  --dur-fast: 120ms;
+  --dur-base: 200ms;
+  --dur-slow: 400ms;
+  --ease: cubic-bezier(.2,.7,.2,1);
+}

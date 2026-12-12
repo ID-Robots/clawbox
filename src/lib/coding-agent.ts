@@ -73,6 +73,7 @@ import path, { untraced } from "@/lib/runtime-path";
 import { CAPABILITY_DROP_ARGS, CAPABILITY_DROP_COMMAND } from "@/lib/capability-drop";
 import { randomBytes } from "crypto";
 import { CONFIG_ROOT, DATA_DIR, get as configGet, getAll as configGetAll, set as configSet, setMany as configSetMany } from "@/lib/config-store";
+import { DEFAULT_APP_STYLE_ID } from "@/lib/app-styles";
 import { ARTIFACT_RUN_ID_RE, artifactsDir, ensureArtifactsDir, pruneArtifacts, removeArtifacts, writeRunReport, type PrunedArtifact } from "@/lib/coding-agent-artifacts";
 import {
   type InputRefusalCode,
@@ -7471,6 +7472,8 @@ export interface RunArgsOptions { resumeSessionId?: string | null; maxTurns?: nu
   visual?: boolean;
   /** The task talks about a pull request — the lean brief's auto-merge sentence. */
   pullRequestMentioned?: boolean;
+  /** The run builds something on screen — the ClawBox app styles brief (appStylesBrief). */
+  appStyles?: boolean;
   /**
    * The MCP servers the run's project opted into (src/lib/project-mcp-servers.ts).
    * Omitted — every run whose project ticked nothing — is today's argv, byte
@@ -7517,6 +7520,16 @@ export function worktreeCopyBrief(appId: string): string {
   return `This folder is a temporary copy of the project "${appId}" (a git worktree). CLAWBOX_APP_ID=${appId} is set for everything you run here, and node_modules holds the project's own packages as real files, so the project's checks run in THIS folder without installing again. Code that takes the app's /apps/${appId}/ path from a folder's name must read CLAWBOX_APP_ID first: where a check fails here only because of this folder's name, that line is the defect — fix it rather than copying the project into another folder, whatever an earlier run's note says.`;
 }
 
+/**
+ * What a run that builds an app is told about the ClawBox app styles
+ * (public/fonts/app-styles/, src/lib/app-styles.ts): every app the box makes
+ * comes out in one of them. Over HTTP, because a run may not read the
+ * checkout the kit sits in; the box serves the tree without a session.
+ */
+export function appStylesBrief(origin = `http://127.0.0.1:${process.env.PORT || "80"}`): string {
+  return `When this run builds a new app, site, page or dashboard, it uses one of the 20 ClawBox app styles (an existing one keeps its own look unless the task asks for a style): the one the task names, otherwise the one that fits the app (${DEFAULT_APP_STYLE_ID} when nothing else does). The box serves the kit at ${origin}/fonts/app-styles/ (fetch it with curl): styles.json lists the styles (id, name, feel, fits), <id>/tokens.css holds a style's @font-face rules and CSS variables, base.css the shared page defaults, and <id>/style.md the style's rules. Start the app's CSS with that tokens.css and base.css, keep their font URLs (/fonts/app-styles/…, served by the box, offline), write the rest with the style's variables and follow its style.md; no other fonts, no CDN, no WebGL, no endless animation. Say in your result which style the app is in.`;
+}
+
 export function buildRunSystemPrompt(opts: RunArgsOptions): string {
   const visual = runHoldsVisualTools(opts.visual);
   const copyOf = !opts.readOnly && !opts.run?.team && opts.run?.directory ? worktreeAppId(opts.run.directory) : null;
@@ -7553,6 +7566,8 @@ export function buildRunSystemPrompt(opts: RunArgsOptions): string {
     ...(media?.images && !opts.readOnly ? [MEDIA_BRIEF_IMAGES] : []),
     ...(media?.audio && !opts.readOnly ? [MEDIA_BRIEF_AUDIO] : []),
     ...(opts.draftPullRequests && !opts.readOnly ? [PR_DRAFT_BRIEF] : []),
+    // A run that builds an app: the ClawBox app styles it has to use.
+    ...(opts.appStyles && !opts.readOnly ? [appStylesBrief()] : []),
     // The run's share of the CPU (src/lib/coding-run-cpu.ts). Not for a
     // read-only run: it runs nothing but read-only git, so no build to cap.
     ...(typeof opts.cpuBudget === "number" && opts.cpuBudget >= 1 && !opts.readOnly ? [cpuBudgetBrief(opts.cpuBudget)] : []),
@@ -13857,7 +13872,7 @@ function spawnRun(
         readOnlyTools: mcpPlan.readOnlyTools,
       }
     : null;
-  const runArgs: RunArgsOptions = { resumeSessionId, maxTurns: settings.maxTurns, effort: settings.effort, readOnly: run.readOnly, extraBrief: run.extraBrief, experience: run.experienceBrief, reviewedSeparately, draftPullRequests, allowRules: run.allowRules, provider: run.provider, streamInput, hookSettings: hookSettings?.json ?? null, cpuBudget, runNotes, lessonChannel: !run.readOnly && runNotesHaveRoom(projectNotes), run: { id: run.id, directory: run.directory, media: run.media, team: run.team }, visual: run.visual, pullRequestMentioned: mentionsPullRequest(run.task), mcp: runMcp };
+  const runArgs: RunArgsOptions = { resumeSessionId, maxTurns: settings.maxTurns, effort: settings.effort, readOnly: run.readOnly, extraBrief: run.extraBrief, experience: run.experienceBrief, reviewedSeparately, draftPullRequests, allowRules: run.allowRules, provider: run.provider, streamInput, hookSettings: hookSettings?.json ?? null, cpuBudget, runNotes, lessonChannel: !run.readOnly && runNotesHaveRoom(projectNotes), run: { id: run.id, directory: run.directory, media: run.media, team: run.team }, visual: run.visual, pullRequestMentioned: mentionsPullRequest(run.task), appStyles: run.visual === true || /\bapps?\b/i.test(run.task), mcp: runMcp };
   if (codex) writeCodexRules(run.id);
   const dropped = codex
     ? buildCodexSpawnArgv(tools.setprivPath, buildCodexRunArgs({ ...runArgs, model: run.requestedModel ?? defaultModelForProvider(run.provider) ?? DEFAULT_OPENAI_MODEL, readOnlyTools: mcpPlan?.readOnlyTools === true }))
