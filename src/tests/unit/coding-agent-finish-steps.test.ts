@@ -166,7 +166,8 @@ describe("a failing finish step", () => {
     expect(run.resumable).toBe(true);
     expect(run.error).toContain('Finish step "Fixed file"');
     expect(run.error).toContain("still fails after the run had one go at it");
-    expect(run.error).toContain("fixed.txt is missing");
+    // The step, its command and why — the command's own output stays on the step (the card's Output fold).
+    expect(run.error).toBe(`Finish step "Fixed file" (\`${FIXED.command}\`) still fails after the run had one go at it: it exited 1.`);
     // Exactly one hand-back: two harness turns, never a third.
     expect(stdinLog()).toHaveLength(2);
     expect(run.finishSteps).toMatchObject({ round: 2, handedBack: true, verdict: "needs_owner" });

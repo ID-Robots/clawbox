@@ -472,18 +472,16 @@ export function finishStepsNudge(failed: readonly FinishStepOutcome[], opts: { o
   return parts.join("\n").trimEnd();
 }
 
-/** The one sentence a run that needs the owner is settled with: the step, its command, and its last words. */
+/**
+ * The one sentence a run that needs the owner is settled with: the step, its
+ * command and why it failed. Never the command's output: this sentence reaches
+ * the assistant as text, and the output stays on the step (the card's fold).
+ */
 export function finishStepsNeedOwnerReason(failed: readonly FinishStepOutcome[], handedBack: boolean): string {
   const first = failed[0];
   if (!first) return "A finish step failed.";
-  const last = lastLine(first.output);
   const others = failed.length > 1 ? ` (and ${failed.length - 1} more: ${failed.slice(1).map((s) => s.name).join(", ")})` : "";
   const when = handedBack ? "still fails after the run had one go at it" : "failed and could not be handed back to the run";
-  const sentence = `Finish step "${first.name}" (\`${first.command}\`) ${when}${others}: ${first.reason ?? "failed"}${last ? ` — ${last}` : ""}.`;
+  const sentence = `Finish step "${first.name}" (\`${first.command}\`) ${when}${others}: ${first.reason ?? "failed"}.`;
   return sentence.length > NEEDS_OWNER_CHARS ? `${sentence.slice(0, NEEDS_OWNER_CHARS - 1)}…` : sentence;
-}
-
-function lastLine(output: string): string {
-  const lines = output.split("\n").map((l) => l.trim()).filter(Boolean);
-  return lines.length ? lines[lines.length - 1].slice(0, 200) : "";
 }

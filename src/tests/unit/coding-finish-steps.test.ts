@@ -223,7 +223,9 @@ describe("the hand-back, once", () => {
 
   it("names the step, its command and its last words when the owner is needed", () => {
     const reason = finishStepsNeedOwnerReason([red, outcome({ id: "node-build", name: "Build", result: "fail", reason: "it exited 2" })], true);
-    expect(reason).toBe("Finish step \"Tests\" (`npm test`) still fails after the run had one go at it (and 1 more: Build): it exited 1 — Tests 1 failed.");
+    expect(reason).toBe("Finish step \"Tests\" (`npm test`) still fails after the run had one go at it (and 1 more: Build): it exited 1.");
+    // The command's output stays on the step, never in the sentence the assistant reads.
+    expect(finishStepsNeedOwnerReason([red], true)).not.toContain("AssertionError");
     expect(finishStepsNeedOwnerReason([red], false)).toContain("could not be handed back");
   });
 
