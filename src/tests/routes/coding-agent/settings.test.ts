@@ -43,6 +43,19 @@ const setters = vi.hoisted(() => ({
   clearHarnessFault: vi.fn(),
 }));
 const getStatus = vi.hoisted(() => vi.fn());
+// The finish steps' store and plan (src/lib/coding-finish-steps-run.ts).
+const finish = vi.hoisted(() => ({
+  setFinishStepsSwitch: vi.fn(async (on: boolean) => on),
+  setProjectFinishSteps: vi.fn(async () => ({ steps: {}, custom: [] })),
+  readProjectFinishSteps: vi.fn(async () => ({ steps: {} as Record<string, { off?: boolean }>, custom: [] })),
+  projectFinishStepsPlan: vi.fn(async () => [
+    { id: "node-test", name: "Tests", command: "npm test", phase: "test", source: "detected", tool: "npm", enabled: true, detectedCommand: null },
+  ]),
+}));
+vi.mock("@/lib/coding-finish-steps-run", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/coding-finish-steps-run")>()),
+  ...finish,
+}));
 const getConnectedProviders = vi.hoisted(() => vi.fn());
 /** What is stored for the roles — the real patch logic runs against it. */
 const stored = vi.hoisted(() => ({ roles: {} as Record<string, unknown> }));
@@ -56,6 +69,7 @@ vi.mock("@/lib/coding-agent", async (importOriginal) => {
     hostMaxParallelRuns: () => 4,
     getCodingAgentStatus: getStatus,
     getConnectedProviders,
+    resolveWorkingDirectory: vi.fn(async (input: { projectId?: string }) => ({ directory: `/srv/projects/${input.projectId}`, projectId: input.projectId })),
     checkRoleModelsPatch: async (patch: unknown) => {
       const r = applyRoleModelsPatch(stored.roles as RoleModels, patch);
       return r.ok ? null : r.error;
@@ -119,11 +133,11 @@ function post(body: unknown, auth: Auth = {}): Request {
   return new Request("http://localhost/setup-api/coding-agent/settings", { method: "POST", headers, body: typeof body === "string" ? body : JSON.stringify(body) });
 }
 
-function get(auth: Auth = {}): Request {
+function get(auth: Auth = {}, query = ""): Request {
   const headers: Record<string, string> = { host: "localhost" };
   if (auth.cookie) headers.cookie = auth.cookie;
   if (auth.bearer) headers.authorization = `Bearer ${auth.bearer}`;
-  return new Request("http://localhost/setup-api/coding-agent/settings", { headers });
+  return new Request(`http://localhost/setup-api/coding-agent/settings${query}`, { headers });
 }
 
 /** A cookie of a ClawBox user who is not the owner, listed in the fixture's registry. */
@@ -447,5 +461,89 @@ describe("a bad value is refused whole, before any setter runs, in the enable ro
     const res = await POST(post({ effort: "low" }, agent()));
     expect(res.status).toBe(400);
     expect((await res.json()).kind).toBe("invalid");
+  });
+});
+
+describe("finish steps", () => {
+  it("switches every project's finish steps off and on, for the owner and the assistant alike", async () => {
+    const res = await POST(post({ finishSteps: false }, agent()));
+    expect(res.status).toBe(200);
+    expect(finish.setFinishStepsSwitch).toHaveBeenCalledWith(false);
+    expect((await res.json()).changed).toEqual(["finishSteps"]);
+    expect((await POST(post({ finishSteps: "off" }, owner()))).status).toBe(400);
+  });
+
+  it("reads one project's steps beside the settings, and refuses a name that is not a project", async () => {
+    const body = await (await GET(get(agent(), "?project=site"))).json();
+    expect(finish.projectFinishStepsPlan).toHaveBeenCalledWith("/srv/projects/site", "site");
+    expect(body.projectFinishSteps).toMatchObject({ project: "site", steps: [{ id: "node-test", command: "npm test" }], maxCustom: 8, maxCommandChars: 300 });
+    expect((await GET(get(agent(), "?project=..%2Fetc"))).status).toBe(400);
+    expect((await (await GET(get(agent()))).json())).not.toHaveProperty("projectFinishSteps");
+  });
+
+  it("reads a folder project's steps: a name that is no code project is the folder of that name in the project folder", async () => {
+    const { CodingAgentError, resolveWorkingDirectory } = await import("@/lib/coding-agent");
+    vi.mocked(resolveWorkingDirectory)
+      .mockRejectedValueOnce(new CodingAgentError("not_found", "There is no code project with that id on this ClawBox."))
+      .mockResolvedValueOnce({ directory: "/srv/owner-projects/site", projectId: null });
+    const res = await GET(get(agent(), "?project=site"));
+    expect(res.status).toBe(200);
+    expect(vi.mocked(resolveWorkingDirectory).mock.calls.slice(-2)).toEqual([[{ projectId: "site" }], [{ directory: "site" }]]);
+    expect(finish.projectFinishStepsPlan).toHaveBeenCalledWith("/srv/owner-projects/site", "site");
+    expect((await res.json()).projectFinishSteps).toMatchObject({ project: "site" });
+  });
+
+  it("refuses a change for a project this box does not have, before anything is written", async () => {
+    const { CodingAgentError, resolveWorkingDirectory } = await import("@/lib/coding-agent");
+    vi.mocked(resolveWorkingDirectory)
+      .mockRejectedValueOnce(new CodingAgentError("not_found", "There is no code project with that id on this ClawBox."))
+      .mockRejectedValueOnce(new CodingAgentError("not_found", "That folder does not exist on this ClawBox."));
+    const res = await POST(post({ projectFinishSteps: { project: "gone", steps: { "node-build": { off: true } } } }, agent()));
+    expect(res.status).toBe(400);
+    expect((await res.json()).error).toBe("That folder does not exist on this ClawBox.");
+    expect(finish.setProjectFinishSteps).not.toHaveBeenCalled();
+  });
+
+  it("keeps changes to at most 32 steps of a project, and refuses the 33rd with a sentence, before anything is written", async () => {
+    const stored = Object.fromEntries(Array.from({ length: 32 }, (_, i) => [`step-${i}`, { off: true }]));
+    finish.readProjectFinishSteps.mockResolvedValueOnce({ steps: stored, custom: [] });
+    const res = await POST(post({ projectFinishSteps: { project: "site", steps: { "step-new": { off: true } } } }, agent()));
+    expect(res.status).toBe(400);
+    expect((await res.json()).error).toBe("A project keeps changes to at most 32 finish steps. Put a step back as it was detected before changing another.");
+    expect(finish.setProjectFinishSteps).not.toHaveBeenCalled();
+    // Changing one already kept, or putting one back, still goes through.
+    finish.readProjectFinishSteps.mockResolvedValueOnce({ steps: stored, custom: [] });
+    expect((await POST(post({ projectFinishSteps: { project: "site", steps: { "step-0": { off: false } } } }, agent()))).status).toBe(200);
+  });
+
+  it("lets the assistant switch a project's step off, and answers that project's steps", async () => {
+    const res = await POST(post({ projectFinishSteps: { project: "site", steps: { "node-build": { off: true } } } }, agent()));
+    expect(res.status).toBe(200);
+    expect(finish.setProjectFinishSteps).toHaveBeenCalledWith("site", { steps: { "node-build": { off: true } } });
+    const json = await res.json();
+    expect(json.changed).toEqual(["projectFinishSteps"]);
+    expect(json.settings.projectFinishSteps).toMatchObject({ project: "site" });
+  });
+
+  it("keeps a step's command and a custom step for the owner's own session — the assistant is refused as owner_setting, nothing written", async () => {
+    for (const change of [
+      { steps: { "node-test": { command: "npm run test:ci" } } },
+      { custom: [{ name: "Smoke", command: "./smoke.sh" }] },
+    ]) {
+      const res = await POST(post({ projectFinishSteps: { project: "site", ...change } }, agent()));
+      expect(res.status).toBe(400);
+      expect((await res.json()).kind).toBe("owner_setting");
+    }
+    expect(finish.setProjectFinishSteps).not.toHaveBeenCalled();
+
+    const ok = await POST(post({ projectFinishSteps: { project: "site", custom: [{ name: "Smoke", command: "./smoke.sh" }] } }, owner()));
+    expect(ok.status).toBe(200);
+    expect(finish.setProjectFinishSteps).toHaveBeenCalledWith("site", { custom: [{ name: "Smoke", command: "./smoke.sh" }] });
+  });
+
+  it("refuses a command that kills by name and a change with no project, before anything is written", async () => {
+    expect((await POST(post({ projectFinishSteps: { project: "site", steps: { "node-test": { command: "killall node" } } } }, owner()))).status).toBe(400);
+    expect((await POST(post({ projectFinishSteps: { steps: { "node-build": { off: true } } } }, owner()))).status).toBe(400);
+    expect(finish.setProjectFinishSteps).not.toHaveBeenCalled();
   });
 });

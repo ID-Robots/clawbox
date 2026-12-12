@@ -24,6 +24,11 @@ export const AGENT_SETTABLE_FIELDS = [
   "teamDynamic",
   "teamsAtOnce",
   "teamsPerProject",
+  // The finish steps (src/lib/coding-finish-steps.ts): the owner's switch for
+  // every project, and one project's steps — where a COMMAND is the owner's
+  // alone, and switching a step off or on is anyone's who may be here.
+  "finishSteps",
+  "projectFinishSteps",
 ] as const;
 export type AgentSettableField = (typeof AGENT_SETTABLE_FIELDS)[number];
 
