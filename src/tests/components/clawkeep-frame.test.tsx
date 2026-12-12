@@ -26,12 +26,15 @@ const BASE_STATUS = {
 
 let status: Record<string, unknown> = { ...BASE_STATUS };
 let urls: string[] = [];
+// The box's "ClawKeep security scan (experimental)" switch (TASK-3477).
+let scanFlag: boolean | undefined;
 
 function installFetch() {
   vi.stubGlobal("fetch", vi.fn(async (input: unknown) => {
     const url = String(input);
     urls.push(url);
     const ok = (json: unknown) => ({ ok: true, status: 200, json: async () => json });
+    if (url.startsWith("/setup-api/preferences")) return ok(scanFlag === undefined ? {} : { ui_clawkeep_security_scan: scanFlag });
     if (url.endsWith("/setup-api/clawkeep/snapshots")) return ok({ snapshots: [] });
     if (url.includes("/setup-api/clawkeep")) return ok({ ...status, schedule: { ...(status.schedule as object) } });
     return ok({});
@@ -42,6 +45,7 @@ describe("ClawKeep's frame", () => {
   beforeEach(() => {
     status = { ...BASE_STATUS };
     urls = [];
+    scanFlag = undefined;
     installFetch();
   });
 
@@ -58,6 +62,23 @@ describe("ClawKeep's frame", () => {
     // Nothing to leave or open until the box is paired.
     expect(screen.queryByRole("link", { name: /Portal/ })).toBeNull();
     expect(screen.queryByRole("button", { name: "Unpair" })).toBeNull();
+  });
+
+  it("draws no security scan card while the experiment switch is unset or off (TASK-3477)", async () => {
+    render(<I18nProvider><ClawKeepApp /></I18nProvider>);
+    expect(await screen.findByRole("button", { name: "Pair with portal" }, { timeout: 5000 })).toBeTruthy();
+    await act(async () => { await Promise.resolve(); });
+    expect(urls).toContain("/setup-api/preferences?keys=ui_clawkeep_security_scan");
+    expect(screen.queryByTestId("clawkeep-security-scan")).toBeNull();
+    expect(urls.some((u) => u.includes("/setup-api/clawkeep/security-scan"))).toBe(false);
+  });
+
+  it("draws the security scan card with the switch on, and drops it the moment it is switched off", async () => {
+    scanFlag = true;
+    render(<I18nProvider><ClawKeepApp /></I18nProvider>);
+    expect(await screen.findByTestId("clawkeep-security-scan", {}, { timeout: 5000 })).toBeTruthy();
+    act(() => { window.dispatchEvent(new CustomEvent("clawbox:clawkeep-security-scan-flag", { detail: false })); });
+    expect(screen.queryByTestId("clawkeep-security-scan")).toBeNull();
   });
 
   it("puts Portal and Unpair in the header once paired, not as full-width buttons between the cards", async () => {

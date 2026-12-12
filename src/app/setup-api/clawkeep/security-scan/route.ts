@@ -3,7 +3,7 @@ import { NextResponse } from "next/server";
 import { runRepair } from "@/lib/gateway-repair";
 import { hasOwnerSession } from "@/lib/owner-session";
 import { isSameOriginRequest } from "@/lib/same-origin";
-import { getSecurityScanStatus, setAiReview, setAutoFix, startSecurityScan } from "@/lib/security-scan";
+import { getSecurityScanStatus, isSecurityScanEnabled, setAiReview, setAutoFix, startSecurityScan } from "@/lib/security-scan";
 
 export const dynamic = "force-dynamic";
 
@@ -49,6 +49,13 @@ export async function POST(request: Request) {
     action = undefined;
   }
   if (action === "scan") {
+    // The experiment switch (TASK-3477): off, no scan starts.
+    if (!(await isSecurityScanEnabled())) {
+      return NextResponse.json(
+        { error: "The security scan is switched off in Settings.", code: "disabled", started: false },
+        { status: 409, headers: NO_STORE },
+      );
+    }
     const { started, startedAtMs } = startSecurityScan("owner");
     return NextResponse.json({ started, running: true, startedAtMs }, { status: started ? 202 : 200, headers: NO_STORE });
   }

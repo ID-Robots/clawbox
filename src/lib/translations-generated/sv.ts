@@ -5212,6 +5212,7 @@ const table: Record<string, string> = {
   "update.returningToDesktop": "Uppdateringen är klar. Återgår till skrivbordet…",
   "update.save": "Spara",
   "update.saving": "Sparar…",
+  "update.securityScanExperimental": "ClawKeep-säkerhetsskanning (experimentellt)",
   "update.showcase.browserQuery": "byta utgåva",
   "update.showcase.busyWait": "Avbryt väntar på körningen",
   "update.showcase.busyWaitText": "Inget stoppas mitt i arbetet.",

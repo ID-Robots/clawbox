@@ -14,6 +14,7 @@ import { deriveProtection, isBackupRunning, type ProtectionState } from "@/lib/c
 import { BTN_DANGER, BTN_PRIMARY, BTN_SECONDARY, FIELD } from "./coding-agent-ui";
 import ClawKeepWizard from "./ClawKeepWizard";
 import ClawKeepSecurityScan from "./ClawKeepSecurityScan";
+import { useSecurityScanFlag } from "@/lib/use-box-switcher";
 import { PairChallengeCard, type PairStartResponse } from "./ClawKeepPairChallengeCard";
 import {
   CARD,
@@ -339,6 +340,8 @@ export default function ClawKeepApp() {
   const [backupResult, setBackupResult] = useState<BackupResponse | null>(null);
   const [restoreResult, setRestoreResult] = useState<RestoreResponse | null>(null);
   const [pairChallenge, setPairChallenge] = useState<PairStartResponse | null>(null);
+  // The security scan is an experiment (TASK-3477): its card only once switched on.
+  const securityScanOn = useSecurityScanFlag(true);
   const [pairPhase, setPairPhase] = useState<"" | "pending" | "configuring">("");
   const [restoreOpen, setRestoreOpen] = useState(false);
   // Set-passphrase modal — shown either as a one-shot before the first
@@ -919,8 +922,9 @@ export default function ClawKeepApp() {
           {(!archiverReady(status) || !status.daemonInstalled) && <SystemCard status={status} />}
 
           {/* The daily security scan (TASK-3301): its own card and its own
-              route, paired or not — it shares nothing with the backup. */}
-          {!pairChallenge && <ClawKeepSecurityScan />}
+              route, paired or not — it shares nothing with the backup.
+              Drawn only with the owner's experiment switch on (TASK-3477). */}
+          {!pairChallenge && securityScanOn === true && <ClawKeepSecurityScan />}
 
           {backupResult && <BackupResultCard result={backupResult} />}
           {restoreResult && <RestoreResultCard result={restoreResult} />}

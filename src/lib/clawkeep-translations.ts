@@ -338,6 +338,7 @@ export const clawkeepTranslations: Record<Locale, Record<string, string>> = {
     "clawkeep.skippedLinks.hint": "To back up what a link points at, keep the file itself inside the backed-up folders rather than a link to it.",
     // === Security scan (TASK-3301) ===
     "clawkeep.securityScan.title": "Security scan",
+    "update.securityScanExperimental": "ClawKeep security scan (experimental)",
     "clawkeep.securityScan.intro": "A daily read-only check of pending updates, open ports and the firewall, plus a cleanup of old junk files (Trash, thumbnails, /tmp).",
     "clawkeep.securityScan.scanNow": "Scan now",
     "clawkeep.securityScan.scanning": "Scanning…",
@@ -789,6 +790,7 @@ export const clawkeepTranslations: Record<Locale, Record<string, string>> = {
     "clawkeep.skippedLinks.hint": "За да архивирате това, към което сочи една връзка, дръжте самия файл в архивираните папки, а не връзка към него.",
     // === Security scan (TASK-3301) ===
     "clawkeep.securityScan.title": "Проверка на сигурността",
+    "update.securityScanExperimental": "Проверка на сигурността в ClawKeep (експериментално)",
     "clawkeep.securityScan.intro": "Ежедневна проверка само за четене на чакащи обновления, отворени портове и защитната стена, плюс почистване на стари ненужни файлове (кошче, миниатюри, /tmp).",
     "clawkeep.securityScan.scanNow": "Провери сега",
     "clawkeep.securityScan.scanning": "Проверява се…",
@@ -1232,6 +1234,7 @@ export const clawkeepTranslations: Record<Locale, Record<string, string>> = {
     "clawkeep.skippedLinks.hint": "Um das Ziel eines Links zu sichern, legen Sie die Datei selbst in die gesicherten Ordner statt eines Links darauf.",
     // === Security scan (TASK-3301) ===
     "clawkeep.securityScan.title": "Sicherheitsprüfung",
+    "update.securityScanExperimental": "ClawKeep-Sicherheitsprüfung (experimentell)",
     "clawkeep.securityScan.intro": "Eine tägliche, nur lesende Prüfung ausstehender Updates, offener Ports und der Firewall, dazu das Aufräumen alter Junk-Dateien (Papierkorb, Vorschaubilder, /tmp).",
     "clawkeep.securityScan.scanNow": "Jetzt prüfen",
     "clawkeep.securityScan.scanning": "Prüfung läuft…",
@@ -1675,6 +1678,7 @@ export const clawkeepTranslations: Record<Locale, Record<string, string>> = {
     "clawkeep.skippedLinks.hint": "Para respaldar aquello a lo que apunta un enlace, guarda el propio archivo dentro de las carpetas respaldadas en lugar de un enlace a él.",
     // === Security scan (TASK-3301) ===
     "clawkeep.securityScan.title": "Análisis de seguridad",
+    "update.securityScanExperimental": "Análisis de seguridad de ClawKeep (experimental)",
     "clawkeep.securityScan.intro": "Una comprobación diaria de solo lectura de las actualizaciones pendientes, los puertos abiertos y el cortafuegos, más una limpieza de archivos basura antiguos (papelera, miniaturas, /tmp).",
     "clawkeep.securityScan.scanNow": "Analizar ahora",
     "clawkeep.securityScan.scanning": "Analizando…",
@@ -2118,6 +2122,7 @@ export const clawkeepTranslations: Record<Locale, Record<string, string>> = {
     "clawkeep.skippedLinks.hint": "Pour sauvegarder ce vers quoi pointe un lien, placez le fichier lui-même dans les dossiers sauvegardés plutôt qu'un lien vers lui.",
     // === Security scan (TASK-3301) ===
     "clawkeep.securityScan.title": "Analyse de sécurité",
+    "update.securityScanExperimental": "Analyse de sécurité ClawKeep (expérimental)",
     "clawkeep.securityScan.intro": "Une vérification quotidienne en lecture seule des mises à jour en attente, des ports ouverts et du pare-feu, plus un nettoyage des vieux fichiers inutiles (corbeille, miniatures, /tmp).",
     "clawkeep.securityScan.scanNow": "Analyser maintenant",
     "clawkeep.securityScan.scanning": "Analyse en cours…",
@@ -2561,6 +2566,7 @@ export const clawkeepTranslations: Record<Locale, Record<string, string>> = {
     "clawkeep.skippedLinks.hint": "Per salvare ciò a cui punta un collegamento, tieni il file stesso nelle cartelle sottoposte a backup invece di un collegamento a esso.",
     // === Security scan (TASK-3301) ===
     "clawkeep.securityScan.title": "Scansione di sicurezza",
+    "update.securityScanExperimental": "Scansione di sicurezza ClawKeep (sperimentale)",
     "clawkeep.securityScan.intro": "Un controllo giornaliero in sola lettura di aggiornamenti in sospeso, porte aperte e firewall, più la pulizia dei vecchi file inutili (cestino, miniature, /tmp).",
     "clawkeep.securityScan.scanNow": "Scansiona ora",
     "clawkeep.securityScan.scanning": "Scansione in corso…",
@@ -3004,6 +3010,7 @@ export const clawkeepTranslations: Record<Locale, Record<string, string>> = {
     "clawkeep.skippedLinks.hint": "リンク先をバックアップするには、リンクではなくファイル自体をバックアップ対象フォルダー内に置いてください。",
     // === Security scan (TASK-3301) ===
     "clawkeep.securityScan.title": "セキュリティスキャン",
+    "update.securityScanExperimental": "ClawKeep セキュリティスキャン（実験的）",
     "clawkeep.securityScan.intro": "保留中のアップデート、開いているポート、ファイアウォールを毎日読み取り専用で確認し、古い不要ファイル（ゴミ箱、サムネイル、/tmp）を片付けます。",
     "clawkeep.securityScan.scanNow": "今すぐスキャン",
     "clawkeep.securityScan.scanning": "スキャン中…",
@@ -3447,6 +3454,7 @@ export const clawkeepTranslations: Record<Locale, Record<string, string>> = {
     "clawkeep.skippedLinks.hint": "Wil je een back-up van waar een koppeling naar wijst, zet dan het bestand zelf in de mappen waarvan een back-up wordt gemaakt in plaats van een koppeling ernaar.",
     // === Security scan (TASK-3301) ===
     "clawkeep.securityScan.title": "Beveiligingsscan",
+    "update.securityScanExperimental": "ClawKeep-beveiligingsscan (experimenteel)",
     "clawkeep.securityScan.intro": "Een dagelijkse, alleen-lezen controle van wachtende updates, open poorten en de firewall, plus het opruimen van oude rommelbestanden (prullenbak, miniaturen, /tmp).",
     "clawkeep.securityScan.scanNow": "Nu scannen",
     "clawkeep.securityScan.scanning": "Bezig met scannen…",
@@ -3890,6 +3898,7 @@ export const clawkeepTranslations: Record<Locale, Record<string, string>> = {
     "clawkeep.skippedLinks.hint": "För att säkerhetskopiera det en länk pekar på, lägg själva filen i de säkerhetskopierade mapparna i stället för en länk till den.",
     // === Security scan (TASK-3301) ===
     "clawkeep.securityScan.title": "Säkerhetsskanning",
+    "update.securityScanExperimental": "ClawKeep-säkerhetsskanning (experimentellt)",
     "clawkeep.securityScan.intro": "En daglig skrivskyddad kontroll av väntande uppdateringar, öppna portar och brandväggen, plus städning av gamla skräpfiler (papperskorg, miniatyrer, /tmp).",
     "clawkeep.securityScan.scanNow": "Skanna nu",
     "clawkeep.securityScan.scanning": "Skannar…",
@@ -4333,6 +4342,7 @@ export const clawkeepTranslations: Record<Locale, Record<string, string>> = {
     "clawkeep.skippedLinks.hint": "要备份链接指向的内容，请将文件本身放在备份文件夹中，而不是放一个指向它的链接。",
     // === Security scan (TASK-3301) ===
     "clawkeep.securityScan.title": "安全扫描",
+    "update.securityScanExperimental": "ClawKeep 安全扫描（实验性）",
     "clawkeep.securityScan.intro": "每天以只读方式检查待安装的更新、开放的端口和防火墙，并清理旧的垃圾文件（回收站、缩略图、/tmp）。",
     "clawkeep.securityScan.scanNow": "立即扫描",
     "clawkeep.securityScan.scanning": "正在扫描…",
