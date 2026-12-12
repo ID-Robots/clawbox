@@ -33,6 +33,26 @@ vi.mock("@/lib/coding-git", async (importOriginal) => ({
   commitRunWork: vi.fn(async () => ({ committed: false, reason: "no_changes" })),
   newestCommitSince,
 }));
+// The hand-back's spawn made to fail, once: the next spawn's notes block throws.
+const spawnFault = vi.hoisted(() => ({ once: false }));
+vi.mock("@/lib/coding-run-notes", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/coding-run-notes")>();
+  return {
+    ...actual,
+    runNotesBlock: (...args: Parameters<typeof actual.runNotesBlock>) => {
+      if (spawnFault.once) {
+        spawnFault.once = false;
+        throw new Error("the spawn could not be prepared");
+      }
+      return actual.runNotesBlock(...args);
+    },
+  };
+});
+const openPullRequest = vi.hoisted(() => vi.fn(async () => ({ ok: false, detail: "no remote" })));
+vi.mock("@/lib/coding-pr", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/coding-pr")>()),
+  openPullRequest,
+}));
 const plan = vi.hoisted(() => ({ steps: [] as FinishStepPlan[], on: true }));
 const projectFinishStepsPlan = vi.hoisted(() => vi.fn(async () => plan.steps));
 // The plan and the owner's switch are steered; running the steps is the real
@@ -116,6 +136,8 @@ beforeEach(async () => {
   newestCommitSince.mockResolvedValue("abc1234def5678");
   plan.steps = [FIXED];
   plan.on = true;
+  spawnFault.once = false;
+  openPullRequest.mockClear();
   projectFinishStepsPlan.mockClear();
   vi.resetModules();
   lib = await import("@/lib/coding-agent");
@@ -240,6 +262,19 @@ describe("a run in a copy of its own (a git project)", () => {
     await vi.waitFor(() => expect(lib.getRun(started.id)?.worktree?.result?.kind).toBe("merged"), { timeout: 20_000 });
     expect(git(gitProject, "show", "main:fixed.txt")).toBe("ok");
   });
+
+  it("with pull requests on, a run whose steps still fail opens none and is told about once", async () => {
+    writeConfig({ coding_agent_default_directory: path.dirname(gitProject), coding_agent_auto_pr: true });
+    installHarness(Infinity, "echo x >> \"$PWD/work.txt\"; git add -A && git commit -qm work");
+    const started = await lib.startRun({ task: "build it", directory: "alpha", source: "owner" });
+    const run = await settledForGood(started.id);
+    expect(run.status).toBe("gave_up");
+    // The rest of the settle has run: the pull request step and the copy's.
+    await vi.waitFor(() => expect(lib.getRun(started.id)?.progress.join("\n")).toContain("its finish steps still fail"), { timeout: 20_000 });
+    expect(openPullRequest).not.toHaveBeenCalled();
+    expect(lib.getRun(started.id)?.pr?.number ?? null).toBeNull();
+    expect(announceCodingAgent).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe("a step that prints one of the run's secrets", () => {
@@ -342,5 +377,83 @@ describe("while a run's finish steps are running", () => {
     expect(run.finishSteps?.steps[0]).toMatchObject({ result: "fail" });
     expect(run.progress.join("\n")).not.toContain("Handed back to the run");
     expect(announceCodingAgent).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("the hand-back's other ways out", () => {
+  const SLOW: FinishStepPlan = { ...FIXED, command: `sleep 2; ${FIXED.command}` };
+  async function stepsRunning(id: string): Promise<void> {
+    await vi.waitFor(() => expect(lib.finishStepsRunning(id)).toBe(true), { timeout: 20_000, interval: 20 });
+  }
+
+  it("refused for want of a session: needs the owner with the hand-back unspent, and a later Resume still earns it", async () => {
+    // The first turn opens no session; the owner's Resume does, and the turn after the hand-back fixes it.
+    installHarness(3, `if [ "$COUNT" -eq 1 ]; then printf '%s\\n' '${RESULT}'; exit 0; fi`);
+    const started = await lib.startRun({ task: "build it", projectId: "site", source: "owner" });
+    const first = await settledForGood(started.id);
+    expect(first.status).toBe("gave_up");
+    expect(first.sessionId).toBeNull();
+    expect(first.finishSteps).toMatchObject({ verdict: "needs_owner", handedBack: false });
+    expect(first.error).toContain("could not be handed back to the run");
+    expect(stdinLog()).toHaveLength(1);
+
+    announceCodingAgent.mockClear();
+    await lib.resumeRun(started.id);
+    const run = await settledForGood(started.id);
+    expect(run.status).toBe("completed");
+    const stdin = stdinLog();
+    expect(stdin).toHaveLength(3);
+    expect(stdin[2]).toContain("You said you were done, so the box ran the project's finish steps");
+    expect(run.finishSteps).toMatchObject({ verdict: "passed", handedBack: true });
+  });
+
+  it("refused under the local-only lock for a cloud run: needs the owner with the hand-back unspent", async () => {
+    plan.steps = [SLOW];
+    installHarness();
+    const started = await lib.startRun({ task: "build it", projectId: "site", source: "owner" });
+    await stepsRunning(started.id);
+    writeConfig({ ai_cloud_lock: true });
+    const run = await settledForGood(started.id);
+    writeConfig({});
+    expect(run.status).toBe("gave_up");
+    expect(run.finishSteps).toMatchObject({ verdict: "needs_owner", handedBack: false });
+    expect(stdinLog()).toHaveLength(1);
+    expect(announceCodingAgent).toHaveBeenCalledTimes(1);
+  });
+
+  it("a hand-back whose spawn fails settles once, is told about once and lets the queued run start — which waited while the steps held the slot", async () => {
+    writeConfig({ coding_agent_max_parallel_runs: 1 });
+    plan.steps = [SLOW];
+    installHarness();
+    const started = await lib.startRun({ task: "build it", projectId: "site", source: "owner" });
+    await stepsRunning(started.id);
+    // The steps hold the run's slot: the next start is queued, not run beside them.
+    const queued = await lib.startOrQueueRun({ task: "the next one", projectId: "site", source: "owner" });
+    expect(queued.queued).toBe(true);
+    plan.steps = [];
+    spawnFault.once = true;
+    await vi.waitFor(() => expect(lib.getRun(started.id)?.status).toBe("failed"), { timeout: 20_000 });
+    const run = lib.getRun(started.id)!;
+    expect(run.error).toContain("the spawn could not be prepared");
+    expect(run.progress.join("\n")).toContain("Finished: failed");
+    // The queue's next run starts once the slot is free, and settles on its own.
+    await vi.waitFor(() => expect(lib.getRun(queued.run.id)?.status).toBe("completed"), { timeout: 25_000 });
+    const told = announceCodingAgent.mock.calls.map((c) => (c[0] as { id?: string }).id);
+    expect(told.filter((id) => id === started.id)).toHaveLength(1);
+    expect(stdinLog()).toHaveLength(2);
+  });
+
+  it("an owner's Resume of a run that needs them carries the failing steps' output to it", async () => {
+    installHarness(3);
+    const started = await lib.startRun({ task: "build it", projectId: "site", source: "owner" });
+    expect((await settledForGood(started.id)).status).toBe("gave_up");
+    announceCodingAgent.mockClear();
+    await lib.resumeRun(started.id);
+    const run = await settledForGood(started.id);
+    expect(run.status).toBe("completed");
+    const stdin = stdinLog();
+    expect(stdin).toHaveLength(3);
+    expect(stdin[2]).toContain("The owner resumed this run. When it last finished, the box ran the project's finish steps and these still failed:");
+    expect(stdin[2]).toContain("fixed.txt is missing");
   });
 });
