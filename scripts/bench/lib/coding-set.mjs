@@ -388,7 +388,7 @@ export function fmtTokens(n) {
 }
 
 const signed = (v, f) => (typeof v !== "number" ? "—" : `${v > 0 ? "+" : v < 0 ? "−" : "±"}${f(Math.abs(v))}`);
-const cell = (s) => String(s).replace(/\|/g, "\\|").replace(/\n/g, " ");
+const cell = (s) => String(s).replace(/\\/g, "\\\\").replace(/\|/g, "\\|").replace(/\n/g, " ");
 
 /** The Markdown written beside the report's JSON. */
 export function codingSetMarkdown(report) {

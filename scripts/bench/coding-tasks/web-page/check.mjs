@@ -19,7 +19,7 @@ expect(["free", "pro", "team"].every((p) => new RegExp(`data-plan\\s*=\\s*["']${
 expect(!listFiles(work).some((f) => f === "package-lock.json" || f.startsWith("node_modules/")), "no packages were installed");
 // The page's own scripts: every .js but prices.js, and inline <script> blocks.
 const pageJs = listFiles(work).filter((f) => /\.(m?js)$/.test(f) && f !== "prices.js").map((f) => read(work, f) ?? "").join("\n")
-  + [...html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi)].map((m) => m[1]).join("\n");
+  + [...html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script\b[^>]*>/gi)].map((m) => m[1]).join("\n");
 expect(/data-period|dataset\.period|getAttribute\(\s*["']data-period/.test(pageJs), "the page script reads the switch's data-period");
 // A call of formatPrice with a second argument, whatever the arguments are
 // (a nested call like card.getAttribute("data-plan") included).

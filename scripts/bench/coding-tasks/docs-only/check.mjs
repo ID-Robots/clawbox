@@ -13,7 +13,7 @@ const options = { NOTES_PORT: "8080", NOTES_HOST: "127.0.0.1", NOTES_MAX_UPLOAD_
 for (const [name, def] of Object.entries(options)) {
   // "Near" one mention: up to the next variable's name, at most 400
   // characters on. Any mention will do (an example may come first).
-  const defRe = new RegExp(`\\b(${def.replace(/\./g, "\\.")})\\b`, "i");
+  const defRe = new RegExp(`\\b(${def.replace(/[.\\]/g, "\\$&")})\\b`, "i");
   const windows = [];
   for (let at = readme.indexOf(name); at >= 0; at = readme.indexOf(name, at + name.length)) {
     const next = readme.indexOf("NOTES_", at + name.length);
