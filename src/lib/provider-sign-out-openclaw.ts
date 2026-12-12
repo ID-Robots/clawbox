@@ -40,6 +40,13 @@
  *     compact`: VACUUM, the WAL truncated, integrity checked before and after)
  *     clears — and core refuses it while a gateway owns the state, so the
  *     gateway is stopped for it and started again, which is then the apply.
+ *     In the same window each agent's database loses what it holds of them:
+ *     core's model-catalog cache rows (`cache_entries`, scope
+ *     `plugin-model-catalog-v1` — a provider's definition, inline key and
+ *     all) are deleted, core rebuilds them, and core's own `doctor
+ *     --session-sqlite compact` clears the old pages. Proven on a board
+ *     before it was written: core's seal on the agent database takes it, the
+ *     gateway starts, the chat answers, doctor is clean.
  *     The values are the ones this sign-out removed, read before it ran.
  *
  * The provider DEFINITIONS stay, and so does the default: the sign-out never
@@ -60,7 +67,7 @@
 import fs from "node:fs/promises";
 import { logoutOpenclawAuthProfiles, providerOfProfileId, withOpenclawGatewayStopped } from "@/lib/openclaw-auth-ops";
 import path from "@/lib/runtime-path";
-import { gatewayAuthPaths } from "@/lib/anthropic-gateway-auth";
+import { gatewayAuthPaths, isFile } from "@/lib/anthropic-gateway-auth";
 import { profileProviderId } from "@/lib/chatgpt-subscription";
 import { isClawboxAiToken } from "@/lib/clawai-token";
 import { CLAWBOX_AI_PROVIDER } from "@/lib/clawbox-ai-models";
@@ -79,6 +86,7 @@ import {
   type OpenClawConfig,
 } from "@/lib/openclaw-config";
 import { withExternalGatewaySupervisor } from "@/lib/openclaw-doctor-ownership";
+import { openSqlite } from "@/lib/openclaw-session-store";
 import { credentialedProviders, normalizeProviderId } from "@/lib/provider-status";
 import type { HarnessSignOut } from "@/lib/provider-sign-out-types";
 
@@ -117,6 +125,10 @@ const AUTH_ARCHIVE_NAME = /^auth-profiles\.json\.(?:migrated|failed)-.+$/;
 const DB_COPY_NAME = /^openclaw(?:-agent)?\.sqlite\.(?:pre-startup-migration-.+\.bak|doctor-cron-\d+-[0-9a-f-]+\.bak|pre-.+\.convergence)$/;
 /** An update capture's payload (`<state-dir>.update-captures/<run>/payload/<n>`): whole copies of the databases and of openclaw.json. */
 const CAPTURE_PAYLOAD_NAME = /^\d+$/;
+/** Core's model-catalog cache in an agent's database: a provider's definition, inline key and all. */
+const CATALOG_SCOPE = "plugin-model-catalog-v1";
+
+interface AgentDb { agentId: string; db: string }
 
 /** Bound on core's compaction: a CLI start (10-12 s on a Jetson) and a VACUUM of the state database. */
 const COMPACT_TIMEOUT_MS = 180_000;
@@ -140,10 +152,10 @@ async function isSqliteFile(file: string): Promise<boolean> {
 /**
  * Core's copies, by kind: the JSON archives and the SQLite copies in the state
  * folder, every agent's folder and every update capture (a capture's payload
- * by its header), and the live state database with its WAL. `unlisted` when
- * a folder that is there could not be listed.
+ * by its header), the live state database with its WAL, and every agent's
+ * database. `unlisted` when a folder that is there could not be listed.
  */
-async function coreCopies(): Promise<{ archives: string[]; backups: string[]; stateDb: string[]; unlisted: boolean }> {
+async function coreCopies(): Promise<{ archives: string[]; backups: string[]; stateDb: string[]; agentDbs: AgentDb[]; unlisted: boolean }> {
   const { agentsDir, sharedDb } = gatewayAuthPaths();
   const agents = await listCopies(agentsDir, /^[^.]/);
   const runs = await listCopies(`${path.dirname(path.dirname(sharedDb))}.update-captures`, /^[^.]/);
@@ -166,8 +178,43 @@ async function coreCopies(): Promise<{ archives: string[]; backups: string[]; st
     archives,
     backups,
     stateDb: [sharedDb, `${sharedDb}-wal`],
+    agentDbs: agents.files
+      .filter((agent) => SAFE_SEGMENT.test(path.basename(agent)))
+      .map((agent) => ({ agentId: path.basename(agent), db: path.join(agent, "agent", "openclaw-agent.sqlite") }))
+      .filter(({ db }) => isFile(db)),
     unlisted: lists.some((list) => list.unlisted),
   };
+}
+
+/**
+ * The catalog cache rows of an agent's database that hold one of `values`:
+ * counted, or with `drop` deleted (core rebuilds its cache; only while no
+ * gateway runs). Null when the database could not be asked.
+ */
+function catalogRows(db: string, values: readonly string[], drop: boolean): number | null {
+  try {
+    const handle = openSqlite(db, !drop);
+    try {
+      if (!handle.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'cache_entries'").get()) return 0;
+      if (drop) handle.exec("PRAGMA secure_delete = ON");
+      let rows = 0;
+      for (const value of values) {
+        rows += drop
+          ? Number(handle.prepare("DELETE FROM cache_entries WHERE scope = ? AND instr(value_json, ?) > 0").run(CATALOG_SCOPE, value).changes)
+          : Number((handle.prepare("SELECT count(*) AS n FROM cache_entries WHERE scope = ? AND instr(value_json, ?) > 0").get(CATALOG_SCOPE, value) as { n: number }).n);
+      }
+      return rows;
+    } finally {
+      handle.close();
+    }
+  } catch {
+    return null;
+  }
+}
+
+/** Core's own compaction of an agent's database (`doctor --session-sqlite compact`): VACUUM, the WAL truncated, integrity checked. Refused while a gateway owns the state. */
+async function compactAgentDatabase(agentId: string): Promise<void> {
+  await spawnOpenclawCli(["doctor", "--session-sqlite", "compact", "--session-sqlite-agent", agentId], { timeoutMs: COMPACT_TIMEOUT_MS, env: withExternalGatewaySupervisor() });
 }
 
 /** Core's own compaction of the state database (see the file header, 4). Refused by core while a gateway owns the state. */
@@ -332,10 +379,10 @@ export async function prepareOpenclawSignOut(rowId: string, token: string | null
     return secrets.filter((secret) => !live.has(secret) && !(inStore === null ? storeSecrets.includes(secret) : inStore.includes(secret)));
   };
   // A fence's real tokens are not known here, and its old rows may hold them.
-  const fenced = profileIds.some((id) => {
-    const row = readGatewayAuthProfile(id);
-    return row.kind === "present" && row.fenced === true;
-  });
+  const rows = profileIds.map((id) => readGatewayAuthProfile(id));
+  const fenced = rows.some((row) => row.kind === "present" && row.fenced === true);
+  // The main agent's database held a removed profile: the store itself, or its own copy over the shared one.
+  const agentCopyHeld = rows.some((row) => row.kind === "present" && (row.store === "agent" || row.sharedCopy !== undefined));
   /**
    * May the state database still hold a removed value? A store value taken out
    * always leaves old rows behind, a fence's unknown ones may, and otherwise
@@ -349,6 +396,46 @@ export async function prepareOpenclawSignOut(rowId: string, token: string | null
   const compactState = async () => {
     await compactStateDatabase();
     stateCompacted = true;
+  };
+  /**
+   * The agents' databases that may still hold a removed value: a catalog
+   * cache row that holds one, their bytes, or the main agent's when its copy
+   * of the store held a removed profile.
+   */
+  const agentDbsHolding = async (gone: string[]): Promise<AgentDb[]> => {
+    const holding: AgentDb[] = [];
+    for (const agent of (await coreCopies()).agentDbs) {
+      if ((agent.agentId === "main" && agentCopyHeld && stateDbMust(gone))
+        || (catalogRows(agent.db, gone, false) ?? 0) > 0
+        || (await copiesHolding([agent.db, `${agent.db}-wal`], gone)).holding.length > 0) holding.push(agent);
+    }
+    return holding;
+  };
+  // The agents' databases this sign-out had to clear, and those core compacted.
+  let agentsDue: AgentDb[] = [];
+  const agentsCompacted = new Set<string>();
+  /**
+   * The databases' own copies, with no gateway running: the state database
+   * compacted, and each agent's catalog rows that hold a removed value
+   * deleted (core rebuilds its cache) and its database compacted. Each step
+   * that fails is logged and left to the read-back.
+   */
+  const clearDatabases = async (gone: string[], state: boolean, agents: AgentDb[]) => {
+    agentsDue = agents;
+    if (state) {
+      await compactState().catch((err) => {
+        console.warn("[provider-sign-out] could not compact the gateway's state database:", err instanceof Error ? logSafe(err.message) : err);
+      });
+    }
+    for (const agent of agents) {
+      try {
+        catalogRows(agent.db, gone, true);
+        await compactAgentDatabase(agent.agentId);
+        agentsCompacted.add(agent.db);
+      } catch (err) {
+        console.warn(`[provider-sign-out] could not clear agent ${agent.agentId}'s database:`, err instanceof Error ? logSafe(err.message) : err);
+      }
+    }
   };
 
   return {
@@ -393,9 +480,12 @@ export async function prepareOpenclawSignOut(rowId: string, token: string | null
       // The state database's old pages: compacted with the gateway stopped,
       // and the start after it is the apply. A window that could not run, or a
       // start that did not answer, falls through to the confirmation below.
-      if (await stateDbHolds(await goneSecrets())) {
+      const gone = await goneSecrets();
+      const state = await stateDbHolds(gone);
+      const agents = await agentDbsHolding(gone);
+      if (state || agents.length > 0) {
         try {
-          await withOpenclawGatewayStopped(compactState);
+          await withOpenclawGatewayStopped(() => clearDatabases(gone, state, agents));
           return { restarting: false, refused: false };
         } catch (err) {
           console.warn("[provider-sign-out] could not compact the gateway's state database:", err instanceof Error ? logSafe(err.message) : err);
@@ -428,11 +518,7 @@ export async function prepareOpenclawSignOut(rowId: string, token: string | null
       await scrubSqliteCopies(core.backups, gone);
       // The inactive half's state database: no gateway of its own runs to stop
       // (core refuses the compaction if one does, and the read-back says so).
-      if (!active && await stateDbHolds(gone)) {
-        await compactState().catch((err) => {
-          console.warn("[provider-sign-out] could not compact the gateway's state database:", err instanceof Error ? logSafe(err.message) : err);
-        });
-      }
+      if (!active) await clearDatabases(gone, await stateDbHolds(gone), await agentDbsHolding(gone));
     },
     async readBack() {
       // The readers that say when they could not read: never a success over a
@@ -478,6 +564,14 @@ export async function prepareOpenclawSignOut(rowId: string, token: string | null
       // A value split over an overflow page is invisible to the byte scan:
       // a state database that had to be compacted and was not still holds it.
       if (stateDbMust(gone) && !stateCompacted && !left.includes("OpenClaw's state database")) left.push("OpenClaw's state database");
+      // The agents' databases: their catalog rows, their bytes, and one that had to be compacted and was not.
+      if (gone.length > 0) {
+        const agents = (await coreCopies()).agentDbs;
+        const rows = agents.map((agent) => catalogRows(agent.db, gone, false));
+        const bytes = await copiesHolding(agents.flatMap((agent) => [agent.db, `${agent.db}-wal`]), gone);
+        if (rows.some((n) => (n ?? 0) > 0) || bytes.holding.length > 0 || agentsDue.some((agent) => !agentsCompacted.has(agent.db))) left.push("OpenClaw's agent databases");
+        else if (rows.some((n) => n === null) || bytes.unreadable.length > 0) unread.push("OpenClaw's agent databases");
+      }
       return { left, unread };
     },
   };

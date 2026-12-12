@@ -62,6 +62,8 @@ const box = vi.hoisted(() => ({
   compactRefused: false,
   /** The store's credential values cannot be read, though its profiles can be listed. */
   storeSecretsUnreadable: false,
+  /** Core refuses `doctor --session-sqlite compact`. */
+  agentCompactRefused: false,
 }));
 
 function signedInConfig(litellmKey: string = TOKEN): Record<string, unknown> {
@@ -350,6 +352,7 @@ beforeEach(() => {
   box.bounce = "restarted";
   box.compactRefused = false;
   box.storeSecretsUnreadable = false;
+  box.agentCompactRefused = false;
   cli.readConfig.mockImplementation(async () => structuredClone(box.config));
   cli.readConfigStrict.mockImplementation(async () => structuredClone(box.config));
   cli.spawnOpenclawCli.mockImplementation(async (args: string[]) => {
@@ -360,6 +363,14 @@ beforeEach(() => {
       fs.mkdirSync(path.dirname(live), { recursive: true });
       fs.writeFileSync(live, Object.values(box.gatewayStore).flatMap((p) => p.secrets ?? []).join(" "));
       fs.rmSync(`${live}-wal`, { force: true });
+      return "";
+    }
+    if (args.slice(0, 3).join(" ") === "doctor --session-sqlite compact") {
+      if (box.agentCompactRefused) throw new Error("Cannot run session SQLite compaction: the state database is busy");
+      // Core's VACUUM of the agent's database: no old page keeps a deleted row.
+      const db = new DatabaseSync(path.join(OPENCLAW_DIR, "agents", args[4], "agent", "openclaw-agent.sqlite"));
+      db.exec("VACUUM");
+      db.close();
       return "";
     }
     const [models, auth, logout, profileId, yes] = args;
@@ -1011,6 +1022,46 @@ describe("signOutOfProvider — the copies OpenClaw's core keeps of its store (T
     const result = await signOutOfProvider("anthropic");
     expect(result).toMatchObject({ ok: false, kind: "still_signed_in" });
     expect((result as { error: string }).error).toContain("OpenClaw's state database");
+  });
+});
+
+describe("signOutOfProvider — core's model-catalog cache in the agent's database (TASK-3457)", () => {
+  const AGENT_DB = path.join(OPENCLAW_DIR, "agents", "main", "agent", "openclaw-agent.sqlite");
+  const catalog = (key: string) => JSON.stringify({ provider: { baseUrl: "https://example.invalid", models: [{ id: "m" }], apiKey: key } });
+
+  beforeEach(() => {
+    box.config = everyProviderConfig();
+    box.gatewayStore = everyProviderStore();
+    fs.mkdirSync(path.dirname(AGENT_DB), { recursive: true });
+    const db = new DatabaseSync(AGENT_DB);
+    db.exec("CREATE TABLE cache_entries (scope TEXT NOT NULL, key TEXT NOT NULL, value_json TEXT, blob BLOB, expires_at INTEGER, updated_at INTEGER NOT NULL, PRIMARY KEY (scope, key))");
+    const insert = db.prepare("INSERT INTO cache_entries VALUES (?, ?, ?, NULL, NULL, 1)");
+    insert.run("plugin-model-catalog-v1", "google", catalog(GOOGLE_KEY));
+    insert.run("plugin-model-catalog-v1", "openrouter", catalog(OPENROUTER_KEY));
+    db.close();
+  });
+
+  const catalogKeys = () => {
+    const db = new DatabaseSync(AGENT_DB, { readOnly: true });
+    const keys = (db.prepare("SELECT key FROM cache_entries ORDER BY key").all() as Array<{ key: string }>).map((row) => row.key);
+    db.close();
+    return keys;
+  };
+
+  it("deletes the provider's catalog row that still holds its key and compacts the database, with the gateway stopped — another provider's row stays", async () => {
+    expect(await signOutOfProvider("google")).toEqual({ ok: true, changed: true, gatewayRestarting: false });
+    expect(authOps.withOpenclawGatewayStopped).toHaveBeenCalledTimes(1);
+    expect(cli.spawnOpenclawCli).toHaveBeenCalledWith(["doctor", "--session-sqlite", "compact", "--session-sqlite-agent", "main"], expect.objectContaining({ env: expect.objectContaining({ OPENCLAW_SUPERVISOR_MODE: "external" }) }));
+    expect(catalogKeys()).toEqual(["openrouter"]);
+    expect(fs.readFileSync(AGENT_DB).includes(GOOGLE_KEY)).toBe(false);
+    expect(fs.readFileSync(AGENT_DB).includes(OPENROUTER_KEY)).toBe(true);
+  });
+
+  it("never answers signed out while an agent's database could not be cleared — and names it", async () => {
+    box.agentCompactRefused = true;
+    const result = await signOutOfProvider("google");
+    expect(result).toMatchObject({ ok: false, kind: "still_signed_in" });
+    expect((result as { error: string }).error).toContain("OpenClaw's agent databases");
   });
 });
 
