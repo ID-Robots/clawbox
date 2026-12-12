@@ -2111,16 +2111,34 @@ async function runAsSingleRun(team: LiveTeam, tasks: readonly TeamTask[], source
   // none of the work.
   const settled = await settleHome(team, run.id);
   if (team.stopRequested) return;
-  const ok = settled?.status === "completed";
-  const result = settled?.summary?.trim() || settled?.error || (ok ? "(no summary)" : `The run ended ${settled?.status ?? "without a record"}.`);
+  const ranOk = settled?.status === "completed";
   // Where the work landed is the word of whichever record settled the tree
   // last: the run's, or its automatic review pass's, which carries on in the
   // same tree and does the merge home itself.
-  const home = ok && settled ? ((await waitForRunHome(settled.id, SINGLE_RUN_SETTLE_WAIT_MS)) ?? settled) : null;
+  let home = ranOk && settled ? ((await waitForRunHome(settled.id, SINGLE_RUN_SETTLE_WAIT_MS)) ?? settled) : null;
   if (team.stopRequested) return;
+  // A run held to acceptance checks is not done at `completed`: its checker
+  // carries the settle on — a fix round, the checker again — and a run whose
+  // checks still fail ends `gave_up`. A wait that ran out while that was still
+  // going is waited again, a few times.
+  for (let round = 0; home && round < 3 && checksInFlight(getRun(run.id)); round++) {
+    await settleHome(team, run.id);
+    if (team.stopRequested) return;
+    home = (await waitForRunHome(run.id, SINGLE_RUN_SETTLE_WAIT_MS)) ?? home;
+    if (team.stopRequested) return;
+  }
+  const final = getRun(run.id);
   // What the run's checker found, on the plan's one task: the run's list and
   // its results are the task's — whatever its settle decided with them.
-  if (tasks.length === 1) takeRunChecks(team, first.task_id, getRun(run.id));
+  if (tasks.length === 1) takeRunChecks(team, first.task_id, final);
+  // The verdict is the run as its checker LEFT it; a run with no checks, as it settled.
+  const last = ranOk && final?.acceptance ? final : settled;
+  const ok = last?.status === "completed";
+  const result = last?.summary?.trim() || last?.error || (ok ? "(no summary)" : `The run ended ${last?.status ?? "without a record"}.`);
+  // Finished, and gave up on its checks: its own checker already had its fix
+  // round(s) and asked the round hook with the run's id, so the team asks
+  // nothing more and offers nothing more — each task is rejected, naming them.
+  const checksFailed = ranOk && !ok && last?.acceptance?.state === "failed" ? failedChecks(last.acceptance, null) : [];
   const landing = ok && settled && home ? runLanding({ directory: settled.directory, worktree: home.worktree ?? settled.worktree, pr: home.pr ?? settled.pr }, board.directory) : null;
   // A team in its own copy whose run opened a pull request: the run's settle
   // parks its branch for that pull request instead of merging it into the
@@ -2149,7 +2167,12 @@ async function runAsSingleRun(team: LiveTeam, tasks: readonly TeamTask[], source
   }
   for (const task of tasks) {
     bus.send(me, { type: "result", task_id: task.task_id, result, worker_id: run.id });
-    bus.send(me, { type: "status_update", task_id: task.task_id, status: ok ? "complete" : "failed", worker_id: run.id });
+    bus.send(me, { type: "status_update", task_id: task.task_id, status: ok || checksFailed.length ? "complete" : "failed", worker_id: run.id });
+    if (checksFailed.length) {
+      bus.send(REVIEWER, { type: "review", task_id: task.task_id, verdict: "rejected", notes: `${failedChecksNotes(checksFailed)}\n\nNo further attempt: ${last?.error ?? "the run gave up on its acceptance checks."}` });
+      closeRejected(board, SYSTEM, task.task_id);
+      continue;
+    }
     if (!ok) continue;
     if (landing && !landing.landed) {
       // Neither accepted nor rejected: the work exists, it is just not where
@@ -2181,7 +2204,8 @@ async function runAsSingleRun(team: LiveTeam, tasks: readonly TeamTask[], source
     setTeamStatus(board, SYSTEM, "failed", `The run for ${what} finished, but its work did not land in the project folder: ${landing.reason}. The work is on branch ${landing.branch}; the owner decides whether to merge it.`);
   } else if (allComplete(board)) setTeamStatus(board, SYSTEM, "done");
   else if (ok && short.length) setTeamStatus(board, SYSTEM, "failed", `The run for ${what} finished, but named deliverables are missing — ${short.map(([id, g]) => `${id}: ${g.missing.join(", ")}`).join("; ")}.`);
-  else setTeamStatus(board, SYSTEM, "failed", `The run for ${what} did not finish: ${settled?.error ?? settled?.status ?? "no run"}.`);
+  else if (checksFailed.length) setTeamStatus(board, SYSTEM, "failed", `The run for ${what} (${run.id}) finished, but its acceptance checks failed: ${checksFailed.map((f) => f.id).join(", ")}. It can be resumed to carry on.`);
+  else setTeamStatus(board, SYSTEM, "failed", `The run for ${what} did not finish: ${last?.error ?? last?.status ?? "no run"}.`);
   saveBoard(board);
 }
 
@@ -3316,11 +3340,22 @@ async function judgeChecks(
   const notes = [
     // First: the board keeps the head of a long verdict, its log line the
     // first line, and the next worker reads it all.
-    `Acceptance checks failed (${failed.map((f) => f.id).join(", ")}):\n${failed.map((f) => `- ${f.id}: ${firstLine(f.text, 160)} — ${firstLine(f.evidence, 240)}`).join("\n")}`,
+    failedChecksNotes(failed),
     verdict?.verdict === "rejected" ? verdict.notes : "",
     stop ? `No further attempt: ${closing || "the round cap stopped the task"}.` : "",
   ].filter(Boolean).join("\n\n");
   return { verdict: "rejected", notes, ...(stop ? { close: true as const } : {}) };
+}
+
+/** A rejection's head for failed checks: each one named, with what showed it. */
+function failedChecksNotes(failed: ReturnType<typeof failedChecks>): string {
+  return `Acceptance checks failed (${failed.map((f) => f.id).join(", ")}):\n${failed.map((f) => `- ${f.id}: ${firstLine(f.text, 160)} — ${firstLine(f.evidence, 240)}`).join("\n")}`;
+}
+
+/** A single run whose checker is still at it: the run back in a fix round (or held in one), or finished with its checker looking or a round on its way. */
+function checksInFlight(run: CodingRun | null): boolean {
+  const a = run?.acceptance;
+  return !!run && !!a && (!isSettled(run.status) || (run.status === "completed" && (a.state === "checking" || a.state === "fixing")));
 }
 
 /** A ruled verdict onto the board in the reviewer's name — and a task the round hook stopped, closed rejected for good. */
