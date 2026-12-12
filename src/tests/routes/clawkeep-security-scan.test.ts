@@ -14,6 +14,7 @@ const h = vi.hoisted(() => ({
   internal: false,
   enabled: true,
   running: false,
+  repairRunning: false,
   autoFix: [] as boolean[],
   aiReview: [] as boolean[],
   repairs: 0,
@@ -31,7 +32,7 @@ vi.mock("@/lib/gateway-repair", () => ({
     h.repairs += 1;
     return { started, done: Promise.resolve(null) };
   }),
-  isRepairRunning: vi.fn(() => false),
+  isRepairRunning: vi.fn(() => h.repairRunning),
 }));
 vi.mock("@/lib/clawkeep", () => ({
   ClawKeepError: class ClawKeepError extends Error {},
@@ -69,6 +70,7 @@ beforeEach(() => {
   h.internal = false;
   h.enabled = true;
   h.running = false;
+  h.repairRunning = false;
   h.autoFix = [];
   h.aiReview = [];
   h.repairs = 0;
@@ -181,5 +183,11 @@ describe("/setup-api/clawkeep — the shelf spinner's field", () => {
     expect(await (await CLAWKEEP_STATUS()).json()).toMatchObject({ securityScanRunning: true });
     h.enabled = false;
     expect(await (await CLAWKEEP_STATUS()).json()).toMatchObject({ securityScanRunning: false });
+  });
+
+  it("still says so for an OpenClaw repair with the switch off: the repair is not part of the experiment", async () => {
+    h.enabled = false;
+    h.repairRunning = true;
+    expect(await (await CLAWKEEP_STATUS()).json()).toMatchObject({ securityScanRunning: true });
   });
 });

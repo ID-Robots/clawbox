@@ -923,8 +923,9 @@ export default function ClawKeepApp() {
 
           {/* The daily security scan (TASK-3301): its own card and its own
               route, paired or not — it shares nothing with the backup.
-              Drawn only with the owner's experiment switch on (TASK-3477). */}
-          {!pairChallenge && securityScanOn === true && <ClawKeepSecurityScan />}
+              The scan is drawn only with the owner's experiment switch on
+              (TASK-3477); off, the card keeps "Repair now" alone. */}
+          {!pairChallenge && securityScanOn !== null && <ClawKeepSecurityScan scanOn={securityScanOn} />}
 
           {backupResult && <BackupResultCard result={backupResult} />}
           {restoreResult && <RestoreResultCard result={restoreResult} />}
