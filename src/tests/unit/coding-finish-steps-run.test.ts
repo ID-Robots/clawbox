@@ -107,6 +107,8 @@ describe("running the steps", () => {
     const base = { id: "t", name: "Tests", command: "cargo clippy", phase: "lint" as const };
     expect(readStepOutcome(base, { code: null, output: "", timedOut: true, error: null }, 1).reason).toBe("it did not finish within 5 minutes");
     expect(readStepOutcome(base, { code: 1, output: "error: 'cargo-clippy' is not installed for the toolchain 'stable'", timedOut: false, error: null }, 1).result).toBe("skipped");
+    // The same words from a command that is not cargo's are a failure, not a missing tool.
+    expect(readStepOutcome({ ...base, command: "npm test" }, { code: 1, output: "error: 'cargo-clippy' is not installed for the toolchain 'stable'", timedOut: false, error: null }, 1)).toMatchObject({ result: "fail", reason: "it exited 1" });
     expect(readStepOutcome(base, { code: null, output: "", timedOut: false, error: "spawn EACCES" }, 1)).toMatchObject({ result: "skipped" });
   });
 

@@ -153,8 +153,9 @@ export function readStepOutcome(step: Pick<FinishStepPlan, "id" | "name" | "comm
   }
   if (ran.code === 0) return { ...base, result: "pass", reason: null };
   // 127 is the shell's "command not found", and rustup's proxy says a
-  // component is missing in its own words: the box lacks the tool.
-  if (ran.code === 127 || /error: '[^']+' is not installed for the toolchain/.test(ran.output)) {
+  // component is missing in its own words: the box lacks the tool. Those
+  // words count on a cargo step alone; another command that prints them failed.
+  if (ran.code === 127 || (/^cargo\s/.test(step.command) && /error: '[^']+' is not installed for the toolchain/.test(ran.output))) {
     return { ...base, result: "skipped", reason: "a tool it needs is not installed on this box" };
   }
   return { ...base, result: "fail", reason: `it exited ${ran.code ?? "without a code"}` };
