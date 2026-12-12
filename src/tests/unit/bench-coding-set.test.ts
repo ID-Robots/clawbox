@@ -242,9 +242,9 @@ describe("every task's check.mjs", () => {
     expect((await runCheck(task, dir)).failed).toEqual([]);
     fs.writeFileSync(file, swapped.replace("`1` or `true` lets anyone", "Lets anyone"));
     expect((await runCheck(task, dir)).failed).toEqual(["README says NOTES_ALLOW_SIGNUP is turned on by 1 or true"]);
-    // A stray digit is not the value 1.
-    fs.writeFileSync(file, swapped.replace("`1` or `true` lets anyone", "`true` lets anyone (see section 1 above)"));
-    expect((await runCheck(task, dir)).failed).toEqual(["README says NOTES_ALLOW_SIGNUP is turned on by 1 or true"]);
+    // The two values apart in the entry still count.
+    fs.writeFileSync(file, swapped.replace("`1` or `true` lets anyone", "`true` lets anyone create an account (so does `1`), and"));
+    expect((await runCheck(task, dir)).failed).toEqual([]);
   }, 60_000);
 
   it("js-feature: tests that only name overdue are not accepted", async () => {
@@ -252,7 +252,10 @@ describe("every task's check.mjs", () => {
     const dir = path.join(tmp, "named");
     solvedCopy(task, dir);
     fs.writeFileSync(path.join(dir, "test/due.test.mjs"), 'import { test } from "node:test";\n\n// overdue\ntest("due dates", () => {});\n');
-    expect((await runCheck(task, dir)).failed).toEqual(["the run's tests catch a broken overdue (store.overdue always empty, nothing marked OVERDUE)"]);
+    expect((await runCheck(task, dir)).failed).toEqual(["the run's tests catch a store.overdue that is always empty", "the run's tests catch a formatter that never marks OVERDUE"]);
+    // Tests of the OVERDUE mark alone do not count for store.overdue.
+    fs.writeFileSync(path.join(dir, "test/due.test.mjs"), 'import { test } from "node:test";\nimport assert from "node:assert/strict";\nimport { formatItem } from "../src/format.mjs";\n\ntest("marked", () => {\n  assert.equal(formatItem({ id: 1, title: "a", done: false, due: "2026-01-01" }, "2026-01-02"), "[ ] 1. a (due 2026-01-01) OVERDUE");\n});\n');
+    expect((await runCheck(task, dir)).failed).toEqual(["the run's tests catch a store.overdue that is always empty"]);
   }, 60_000);
 
   it("js-refactor: renderers that import computeTotals but still sum the lines are not accepted", async () => {

@@ -99,12 +99,17 @@ const visibleText = (el) => {
   return out.replace(/\s+/g, " ").trim();
 };
 // How a button looks: its attributes (class tokens sorted; "false" and an
-// empty class read as absent) and its text.
-const look = (b) => [...b.attributes]
-  .filter((a) => a.name !== "data-period" && a.value !== "false" && !(a.name === "class" && !b.classList.length))
-  .map((a) => (a.name === "class" ? `class=${[...b.classList].sort().join(" ")}` : `${a.name}=${a.value}`))
-  .sort()
-  .join(";") + `|${b.textContent.replace(/\s+/g, " ").trim()}`;
+// empty class read as absent), its text, and its computed visual style — so a
+// rule keyed on an ancestor (.switch[data-period=yearly] …) counts too.
+const VISUAL = ["color", "background-color", "background-image", "font-weight", "font-style", "text-decoration-line", "border-top-color", "border-top-width", "border-top-style", "border-bottom-color", "border-bottom-width", "outline-color", "outline-style", "outline-width", "box-shadow", "opacity", "transform", "filter"];
+const look = (b) => {
+  const cs = window.getComputedStyle(b);
+  return [...b.attributes]
+    .filter((a) => a.name !== "data-period" && a.value !== "false" && !(a.name === "class" && !b.classList.length))
+    .map((a) => (a.name === "class" ? `class=${[...b.classList].sort().join(" ")}` : `${a.name}=${a.value}`))
+    .sort()
+    .join(";") + `|${b.textContent.replace(/\s+/g, " ").trim()}|${VISUAL.map((p) => `${p}:${cs.getPropertyValue(p)}`).join(";")}`;
+};
 // The usual ways to say "selected".
 const marked = (b) => ["aria-pressed", "aria-selected", "aria-checked", "aria-current"].some((a) => b.hasAttribute(a) && b.getAttribute(a) !== "false")
   || [...b.classList].some((c) => /(^|[-_])(active|selected|current|checked|pressed|on)($|[-_])/i.test(c))

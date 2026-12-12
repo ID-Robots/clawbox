@@ -97,7 +97,12 @@ function hookInterrupt(client) {
   const onSignal = async (sig) => {
     console.error(`\n${sig}: stopping ${live.size} coding run(s) and removing their folders…`);
     const bounded = (p, ms) => Promise.race([p.catch(() => null), new Promise((r) => setTimeout(() => r(null), ms))]);
-    await Promise.all([...live.values()].map(async ({ runId, reviewId, dir }) => {
+    await Promise.all([...live.values()].map(async ({ runId: known, reviewId, dir, starting }) => {
+      // A start request still unanswered may have created a run the slot does
+      // not know yet: look for it, and keep the folder when none is found.
+      let runId = known;
+      if (!runId && starting) runId = (await bounded(findRunFor(client, dir), 10_000))?.id ?? null;
+      if (!runId && starting) { console.error(`kept ${dir}: its start request had not answered`); return; }
       // The run and its automatic review pass, which may be the one still
       // editing the folder (looked up when the wait had not seen it yet).
       let review = reviewId;
@@ -144,7 +149,8 @@ async function runTask(task, ctx) {
   // --provider / --model: the run route's own per-run override, so two boxes
   // (or a before and an after) are measured on the same model.
   const pick = { ...(ctx.opts?.provider ? { provider: String(ctx.opts.provider) } : {}), ...(ctx.opts?.model ? { model: String(ctx.opts.model) } : {}) };
-  const slot = { runId: null, reviewId: null, dir };
+  // `starting`: the start request is out and its run (if any) not known yet.
+  const slot = { runId: null, reviewId: null, dir, starting: false };
   let runId = null;
   let run = null;
   let review = null;
@@ -164,6 +170,7 @@ async function runTask(task, ctx) {
   try {
     copyProject(task, dir);
     let started;
+    slot.starting = true;
     try {
       started = await client.http("/setup-api/coding-agent/run", { method: "POST", body: { task: task.prompt, directory: dir, ...pick }, timeoutMs: 60_000 });
     } catch (err) {
@@ -179,19 +186,26 @@ async function runTask(task, ctx) {
         const orphan = await findRunFor(client, dir);
         if (orphan?.id) {
           slot.runId = orphan.id;
+          // So the finally block also finds and stops its review pass.
+          runId = orphan.id;
+          slot.starting = false;
           say(`start answered ${why}, but run ${orphan.id} exists: stopping it`);
           const stopped = await stopAndRead(client, orphan.id, say);
-          if (!(stopped && TERMINAL.has(stopped.status))) {
+          if (stopped && TERMINAL.has(stopped.status)) settled = true;
+          else {
             keepDir = true;
             kept = `; run ${orphan.id} did not confirm it stopped (${stopped?.status ?? "no record"}), folder kept: ${dir}`;
           }
         }
       }
+      // Answered, or no run found for it: the start is resolved.
+      slot.starting = false;
       say(`did not start: ${why}`);
       return taskRow({ task, startError: `${started.status === 0 ? `start request failed: ${why}` : `run refused: ${why}`}${kept}` });
     }
     runId = run.id;
     slot.runId = runId;
+    slot.starting = false;
     const queuedAtStart = started.json?.queued === true || run.status === "queued";
     say(`run ${runId} ${queuedAtStart ? "queued" : "started"} in ${dir}`);
 

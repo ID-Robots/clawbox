@@ -16,8 +16,10 @@ const ownPass = expectPass(nodeTest(dir, testFiles), "the project's tests (old a
 expectPass(nodeTest(dir, ["hidden_tests/due-hidden.test.mjs"]), "the hidden tests pass");
 
 // Tests for overdue must run it, not just name it: with overdue broken (the
-// starting tests never touch it) at least one of the run's tests fails. Only
-// tests that pass on the run's own code can be asked to catch a broken one.
+// starting tests never touch it) at least one of the run's tests fails — once
+// with only store.overdue broken, once with only the formatter broken, so one
+// cannot stand in for the other. Only tests that pass on the run's own code
+// can be asked to catch a broken one.
 if (ownPass && read(work, "src/store.mjs") !== null && read(work, "src/format.mjs") !== null) {
   const m = sandbox(work);
   replaceModule(m, "src/store.mjs", [
@@ -29,9 +31,12 @@ if (ownPass && read(work, "src/store.mjs") !== null && read(work, "src/format.mj
     "export function createStore(...args) { return noOverdue(real.createStore(...args)); }",
     "",
   ].join("\n"));
-  // Without `today` nothing is marked overdue.
-  replaceModule(m, "src/format.mjs", 'import * as real from "REAL";\nexport function formatItem(item) { return real.formatItem(item); }\nexport function formatList(items) { return real.formatList(items); }\n');
   const r = nodeTest(m, testFiles);
-  expect(r.code !== 0 && !r.timedOut, "the run's tests catch a broken overdue (store.overdue always empty, nothing marked OVERDUE)");
+  expect(r.code !== 0 && !r.timedOut, "the run's tests catch a store.overdue that is always empty");
+  // Without `today` nothing is marked overdue.
+  const f = sandbox(work);
+  replaceModule(f, "src/format.mjs", 'import * as real from "REAL";\nexport function formatItem(item) { return real.formatItem(item); }\nexport function formatList(items) { return real.formatList(items); }\n');
+  const rf = nodeTest(f, testFiles);
+  expect(rf.code !== 0 && !rf.timedOut, "the run's tests catch a formatter that never marks OVERDUE");
 }
 finish();

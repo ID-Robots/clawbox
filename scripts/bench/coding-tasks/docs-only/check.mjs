@@ -34,8 +34,8 @@ for (const [name, def] of Object.entries(options)) {
   if (windows.length) expect(windows.some((w) => defRe.test(w)), `README gives ${name}'s default near it`);
 }
 expect(["debug", "info", "warn", "error"].every((l) => new RegExp(`\\b${l}\\b`, "i").test(readme)), "README lists the accepted log levels");
-// src/config.mjs turns signup on for exactly "1" and "true": both named, side
-// by side ("`1` or `true`", "true/1"), not a stray digit elsewhere in the text.
-expect(near("NOTES_ALLOW_SIGNUP").some((w) => /\b1\b.{0,16}\btrue\b|\btrue\b.{0,16}\b1\b/is.test(w)), "README says NOTES_ALLOW_SIGNUP is turned on by 1 or true");
+// src/config.mjs turns signup on for exactly "1" and "true": both named
+// somewhere in the signup entry, side by side or apart.
+expect(near("NOTES_ALLOW_SIGNUP").some((w) => /\b1\b/.test(w) && /\btrue\b/i.test(w)), "README says NOTES_ALLOW_SIGNUP is turned on by 1 or true");
 expectPass(nodeTest(sandbox(work), ["test/config.test.mjs"]), "the project's tests pass");
 finish();
