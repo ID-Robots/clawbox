@@ -377,8 +377,9 @@ function customId(name: string, taken: Set<string>): string {
 
 /** The stored settings with a checked patch applied. Pure: the caller writes the answer. */
 export function applyProjectFinishStepsPatch(stored: ProjectFinishSteps, patch: ProjectFinishStepsPatch): ProjectFinishSteps {
-  const steps: Record<string, FinishStepEdit> = Object.create(null) as Record<string, FinishStepEdit>;
-  for (const [id, edit] of Object.entries(stored.steps)) steps[id] = { ...edit };
+  // A Map while the ids come from the patch: a step id never names a property being written.
+  const steps = new Map<string, FinishStepEdit>();
+  for (const [id, edit] of Object.entries(stored.steps)) steps.set(id, { ...edit });
   let custom = stored.custom.map((c) => ({ ...c }));
   if (patch.custom) {
     const taken = new Set<string>();
@@ -387,7 +388,7 @@ export function applyProjectFinishStepsPatch(stored: ProjectFinishSteps, patch: 
       return { id, name: c.name, command: c.command, ...(c.off ? { off: true } : {}) };
     });
     // A custom step that is gone takes its switch with it.
-    for (const id of Object.keys(steps)) if (id.startsWith("custom-") && !custom.some((c) => c.id === id)) delete steps[id];
+    for (const id of [...steps.keys()]) if (id.startsWith("custom-") && !custom.some((c) => c.id === id)) steps.delete(id);
   }
   for (const [id, edit] of Object.entries(patch.steps ?? {})) {
     const target = custom.find((c) => c.id === id);
@@ -399,15 +400,15 @@ export function applyProjectFinishStepsPatch(stored: ProjectFinishSteps, patch: 
       }
       continue;
     }
-    const next: FinishStepEdit = { ...(steps[id] ?? {}) };
+    const next: FinishStepEdit = { ...(steps.get(id) ?? {}) };
     if (edit.off === true) next.off = true;
     if (edit.off === false) delete next.off;
     if (edit.command === null) delete next.command;
     else if (typeof edit.command === "string") next.command = edit.command;
-    if (next.command === undefined && !next.off) delete steps[id];
-    else steps[id] = next;
+    if (next.command === undefined && !next.off) steps.delete(id);
+    else steps.set(id, next);
   }
-  return { steps, custom };
+  return { steps: Object.assign(Object.create(null) as Record<string, FinishStepEdit>, Object.fromEntries(steps)), custom };
 }
 
 // ─── The hand-back, once ─────────────────────────────────────────────────────
