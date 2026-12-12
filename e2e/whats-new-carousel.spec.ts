@@ -94,7 +94,7 @@ for (const size of [
 
     const dots = dialog.getByTestId("whats-new-dot");
     const total = await dots.count();
-    expect(total).toBe(4);
+    expect(total).toBe(3);
     for (let i = 0; i < total; i++) {
       const slide = dialog.getByTestId("whats-new-slide");
       await expect(slide).toHaveAttribute("data-slide", String(i));
@@ -204,7 +204,6 @@ const SHOWCASE_CHIPS = [
   "ClawBox on your phone",
   "One Claude sign-in for the whole box",
   "Make me an app",
-  "A daily security check in ClawKeep",
 ];
 /** Their titles: the chips' own words, since none of them has a demo and a chip of its own. */
 const SHOWCASE_TITLES = SHOWCASE_CHIPS;
@@ -294,7 +293,7 @@ test.describe("the update screen's What's new showcase", () => {
 
   test("keeps the stage at the screenshots' 16:10 and sizes its text from the stage; a feature with no demo is a still picture", async ({ page }) => {
     const showcase = await openUpdateWindow(page);
-    await showcase.getByRole("tab", { name: SHOWCASE_CHIPS[3] }).click();
+    await showcase.getByRole("tab", { name: SHOWCASE_CHIPS[2] }).click();
     const stage = showcase.getByTestId("whats-new-showcase-stage");
     const box = (await stage.boundingBox())!;
     expect(box.width / box.height).toBeCloseTo(1.6, 1);
@@ -350,8 +349,8 @@ test.describe("the update screen's What's new showcase", () => {
     await expect(showcase.locator(".wns-caret")).toHaveCount(0);
     const stage = showcase.getByTestId("whats-new-showcase-stage");
     expect(await stage.locator(".wns-cam").evaluate((el) => getComputedStyle(el).animationName)).toBe("none");
-    await showcase.getByRole("tab", { name: SHOWCASE_CHIPS[3] }).click();
-    await expect(showcase.getByTestId("whats-new-showcase-typed")).toHaveText(`${SHOWCASE_TITLES[3]}${SHOWCASE_TITLES[3]}`);
+    await showcase.getByRole("tab", { name: SHOWCASE_CHIPS[2] }).click();
+    await expect(showcase.getByTestId("whats-new-showcase-typed")).toHaveText(`${SHOWCASE_TITLES[2]}${SHOWCASE_TITLES[2]}`);
   });
 
   // TASK-2146: the run used to be drawn in Settings' 672 px pane first, the

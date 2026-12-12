@@ -75,14 +75,6 @@ export const WHATS_NEW_HIGHLIGHTS = [
     image: WHATS_NEW_GENERIC_IMAGE,
     fullImage: WHATS_NEW_GENERIC_IMAGE,
   },
-  {
-    icon: "security",
-    title: "whatsNew.securityCheckTitle",
-    body: "whatsNew.securityCheckBody",
-    summary: "whatsNew.securityCheckSummary",
-    image: WHATS_NEW_GENERIC_IMAGE,
-    fullImage: WHATS_NEW_GENERIC_IMAGE,
-  },
 ] as const;
 
 /**

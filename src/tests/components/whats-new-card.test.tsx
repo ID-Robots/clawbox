@@ -88,13 +88,13 @@ describe("WhatsNewCard", () => {
     expect(within(dialog).getByRole("region", { name: "Highlights of ClawBox 4.5" })).toBeInTheDocument();
   });
 
-  it("pages through the four 4.5 highlights, one per slide, each over its picture", () => {
+  it("pages through the three 4.5 highlights, one per slide, each over its picture", () => {
     render(<WhatsNewCard state={MAX} onDismiss={() => {}} />);
-    expect(WHATS_NEW_HIGHLIGHTS).toHaveLength(4);
+    expect(WHATS_NEW_HIGHLIGHTS).toHaveLength(3);
     WHATS_NEW_HIGHLIGHTS.forEach((item, i) => {
       const current = slide();
       expect(current).toHaveAttribute("aria-roledescription", "slide");
-      expect(current).toHaveAccessibleName(`${i + 1} of 4`);
+      expect(current).toHaveAccessibleName(`${i + 1} of 3`);
       expect(within(current).getByRole("heading", { level: 3 })).toHaveTextContent(en[item.title]);
       expect(within(current).getByText(en[item.summary])).toBeInTheDocument();
       expect(within(current).getByTestId("whats-new-image")).toHaveAttribute("src", item.image);
@@ -110,7 +110,6 @@ describe("WhatsNewCard", () => {
       "ClawBox on your phone",
       "One Claude sign-in for the whole box",
       "Make me an app",
-      "A daily security check in ClawKeep",
     ]);
     for (const item of WHATS_NEW_HIGHLIGHTS) {
       expect(en[item.body], item.body).toBeTruthy();
@@ -155,11 +154,11 @@ describe("WhatsNewCard", () => {
     expect(slide()).toHaveAttribute("data-slide", "0");
 
     const dots = screen.getAllByTestId("whats-new-dot");
-    expect(dots).toHaveLength(4);
+    expect(dots).toHaveLength(3);
     expect(dots[0]).toHaveAttribute("aria-current", "step");
-    fireEvent.click(screen.getByRole("button", { name: "Show highlight 4" }));
-    expect(slide()).toHaveAttribute("data-slide", "3");
-    expect(screen.getAllByTestId("whats-new-dot")[3]).toHaveAttribute("aria-current", "step");
+    fireEvent.click(screen.getByRole("button", { name: "Show highlight 3" }));
+    expect(slide()).toHaveAttribute("data-slide", "2");
+    expect(screen.getAllByTestId("whats-new-dot")[2]).toHaveAttribute("aria-current", "step");
     expect(screen.getAllByTestId("whats-new-dot")[0]).not.toHaveAttribute("aria-current");
 
     toLastSlide();
@@ -432,7 +431,7 @@ describe("WhatsNewCard", () => {
       expect(dialog).toHaveAttribute("aria-modal", "true");
       expect(viewImage()).toHaveAttribute("src", WHATS_NEW_HIGHLIGHTS[1].fullImage);
       expect(viewImage()).toHaveAttribute("alt", en[WHATS_NEW_HIGHLIGHTS[1].title]);
-      expect(within(dialog).getByText("2 of 4", { exact: false })).toBeInTheDocument();
+      expect(within(dialog).getByText("2 of 3", { exact: false })).toBeInTheDocument();
       expect(document.activeElement).toBe(within(dialog).getByRole("button", { name: "Close full screen" }));
       // Drawn over the card: in the body, one layer above it.
       expect(dialog.parentElement).toBe(document.body);

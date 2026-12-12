@@ -6,11 +6,10 @@ Previous release: v4.4.2, 5 December 2026. 281 commits.
 back, Recents switches between open apps, and the home screen has pages of
 its own. On OpenClaw, one Claude sign-in now serves both the chat and the
 Coding Agent. Ask the assistant for an app and it makes a real one on the
-desktop, or starts the Coding Agent for a bigger one. ClawKeep checks the box
-once a day and fixes only what you allow. On the OpenClaw edition the
-assistant moves to OpenClaw 2026.12.6, and on the Hermes edition to Hermes
-Agent v1.0.0. Both moves are one-way: see Before you update. After the update
-the desktop shows a **What's new in 4.5** card.
+desktop, or starts the Coding Agent for a bigger one. On the OpenClaw edition
+the assistant moves to OpenClaw 2026.12.6, and on the Hermes edition to
+Hermes Agent v1.0.0. Both moves are one-way: see Before you update. After the
+update the desktop shows a **What's new in 4.5** card.
 
 ## Highlights
 
@@ -26,10 +25,6 @@ the desktop shows a **What's new in 4.5** card.
 - **Make me an app.** Ask the assistant for an app and it makes a real one on
   the desktop. For a bigger app it starts a Coding Agent run and tells you
   its run id. Scripts, commands and questions still get a plain answer.
-- **A daily security check in ClawKeep.** Once a day ClawKeep looks for
-  security updates, open ports, a missing firewall and, on OpenClaw, an
-  assistant that is stuck, and shows what it found on a Security scan card.
-  It fixes things only when you switch on Enable auto fixes.
 
 ## New features
 
@@ -85,27 +80,6 @@ the desktop shows a **What's new in 4.5** card.
   on the desktop. With the Coding Agent switched off, the assistant may build
   a bigger app on the desktop instead. On Hermes, while the chat runs on the
   box's own model, the assistant does not get this rule.
-
-### Security scan in ClawKeep
-
-- ClawKeep has a **Security scan** card. Once a day, at a time that varies,
-  it checks for pending updates and how many are security updates, which
-  ports listen and which the network can reach, and whether a firewall is
-  on. On OpenClaw it also checks whether the assistant's gateway is stuck.
-  **Scan now** runs it at once. The checks only read and report.
-- A scan also clears the box account's files older than 7 days from the
-  Trash, the thumbnail cache and the top of the temporary folder, and says
-  how much space it freed.
-- **Enable auto fixes**, off until you switch it on, lets a scan install
-  security updates only, never the graphics, kernel or boot packages, and
-  repair a stuck OpenClaw gateway. Without it, **Repair now** runs the same
-  repair when you choose to.
-- **Explain the findings with AI**, off until you switch it on, sends the
-  findings to one AI for a short risk summary and advice. The card says
-  which AI reads them and what is sent. It never runs commands.
-- A scan never changes firewall rules, ports or services, never reboots the
-  box, and does not touch ClawKeep backups. On Hermes the card says that
-  repair is not available there.
 
 ## Improvements
 

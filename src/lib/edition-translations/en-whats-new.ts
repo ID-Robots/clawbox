@@ -29,9 +29,6 @@ export const whatsNewEn: Record<string, string> = {
   "whatsNew.makeAnAppTitle": "Make me an app",
   "whatsNew.makeAnAppBody":
     "Ask the assistant for an app and it makes a real one on the desktop. For a bigger app it starts a Coding Agent run and tells you its run id. Scripts, commands and questions still get a plain answer.",
-  "whatsNew.securityCheckTitle": "A daily security check in ClawKeep",
-  "whatsNew.securityCheckBody":
-    "Once a day ClawKeep looks for security updates, open ports, a missing firewall and, on OpenClaw, an assistant that is stuck, and shows what it found on a Security scan card. It fixes things only when you switch on Enable auto fixes.",
 
   // The card's slides: one highlight each, so each gets a one- or two-line
   // summary. The bodies above stay whole for the /updating screen's panel.
@@ -41,8 +38,6 @@ export const whatsNewEn: Record<string, string> = {
     "On OpenClaw, one Claude sign-in serves both the chat and the Coding Agent.",
   "whatsNew.makeAnAppSummary":
     "Ask the assistant for an app and it makes a real one on the desktop, or starts the Coding Agent for a bigger one.",
-  "whatsNew.securityCheckSummary":
-    "ClawKeep checks the box once a day, and fixes things only when you switch on Enable auto fixes.",
 
   // 4.3's highlights, kept for the /updating showcase's demos (see above).
   "whatsNew.screenshotTitle": "Screenshots, built in",

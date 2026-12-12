@@ -120,10 +120,10 @@ describe("UpdateWhatsNewPanel", () => {
     expect(panel).toHaveAttribute("data-kind", "bundled");
     const list = within(panel).getByRole("list");
     expect(list).not.toHaveAttribute("lang");
-    expect(within(list).getAllByRole("listitem")).toHaveLength(4);
+    expect(within(list).getAllByRole("listitem")).toHaveLength(3);
     expect(within(list).getByText(de["whatsNew.phoneTitle"])).toBeInTheDocument();
     expect(within(list).getByText(de["whatsNew.oneClaudeSignInBody"])).toBeInTheDocument();
-    expect(within(list).getByText(de["whatsNew.securityCheckTitle"])).toBeInTheDocument();
+    expect(within(list).getByText(de["whatsNew.makeAnAppTitle"])).toBeInTheDocument();
     expect(within(panel).getByRole("link")).toHaveAttribute("href", releasePageUrl(NONE_ON_LINE.version));
   });
 

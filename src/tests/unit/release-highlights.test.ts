@@ -34,15 +34,14 @@ const notes = (version: string) =>
   fs.readFileSync(path.join(process.cwd(), `RELEASE-NOTES-${version}.md`), "utf-8");
 
 describe("parseReleaseHighlights on the releases this repo shipped", () => {
-  it("reads the four 4.5.0 highlights, title and body, in order, word for word the card's English copy", () => {
+  it("reads the three 4.5.0 highlights, title and body, in order, word for word the card's English copy", () => {
     const highlights = parseReleaseHighlights(notes("4.5.0"));
     expect(highlights.map((h) => h.title)).toEqual([
       "ClawBox on your phone",
       "One Claude sign-in for the whole box",
       "Make me an app",
-      "A daily security check in ClawKeep",
     ]);
-    // Four, and nothing past the panel's cap was cut to get there.
+    // Three, and nothing past the panel's cap was cut to get there.
     expect(parseReleaseHighlights(notes("4.5.0"), 100)).toEqual(highlights);
     expect(highlights.map((h) => ({ title: h.title, body: h.body }))).toEqual(
       WHATS_NEW_HIGHLIGHTS.map((item) => ({ title: whatsNewEn[item.title], body: whatsNewEn[item.body] })),

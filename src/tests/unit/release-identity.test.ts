@@ -149,7 +149,7 @@ describe("the release-facing documents follow the release", () => {
     expect(notes442.split("\n")[0]).toBe("# ClawBox 4.4.2");
     expect(notes442).toContain("Previous release: v4.4.1, 3 December 2026. 15 commits.");
     expect(notes442).toContain("- **Record the screen.** The Screenshot app has a Record button");
-    expect(notes442).not.toMatch(/2026\.12\.6|v1\.0\.0|One Claude sign-in|Security scan/);
+    expect(notes442).not.toMatch(/2026\.12\.6|v1\.0\.0|One Claude sign-in|Make me an app/);
     const notes440 = read("RELEASE-NOTES-4.4.0.md");
     expect(notes440.split("\n")[0]).toBe("# ClawBox 4.4.0");
     expect(notes440).toContain("Previous release: v4.3.0, 6 November 2026.");
