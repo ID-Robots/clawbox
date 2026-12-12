@@ -307,6 +307,28 @@ describe("the ChatGPT-account surface follows the installed core", () => {
     expect(chatgptUpgradeCandidates()).not.toContain("gpt-6.3-astra");
   });
 
+  it("falls back to the curated list when GPT-6.3 Astra is the only row the core leaves (TASK-3485)", () => {
+    // Every other curated id suppressed on chatgpt.com and nothing else listed:
+    // the widening pass keeps only gpt-6.3-astra, which must not become the
+    // sign-in default.
+    write({
+      modelCatalog: {
+        providers: { openai: { models: [] } },
+        suppressions: CODEX_MODELS.filter((model) => model.id !== "gpt-6.3-astra").map((model) => ({
+          provider: "openai",
+          model: model.id,
+          when: { baseUrlHosts: ["chatgpt.com"] },
+        })),
+      },
+    });
+    const surface = chatgptSurface();
+    expect(surface.models).toEqual(CODEX_MODELS);
+    expect(surface.source).toBe("curated");
+    const fallbackDefault = chatgptDefaultModelId();
+    expect(fallbackDefault).not.toBe("gpt-6.3-astra");
+    expect(isCodexSupportedModelId(fallbackDefault)).toBe(true);
+  });
+
   it("lets the probe reach a model the core added", () => {
     write(MANIFEST_2026_9_3);
     // The other half of the same defect: with a hand-kept preference list a

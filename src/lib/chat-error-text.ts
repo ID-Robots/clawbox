@@ -488,14 +488,16 @@ export function isPictureRefused(raw: string): boolean {
  * That remedy is a developer's laptop's. On a box the npm command fails with
  * EACCES, and the newer Codex arrives with a ClawBox update instead
  * (config/codex-target.txt, which the update installs) — so the owner is told
- * that, and never to run npm. The model id is kept when the line names one.
+ * that, and never to run npm. The model id is kept when the line names one,
+ * and only if `sanitizeErrorMessage` would show it: a credential- or
+ * UUID-shaped capture reads as no name at all.
  */
 const CODEX_UPDATE_RE = /([A-Za-z0-9][\w.:/-]{0,95}) needs a newer Codex\b/;
 
 function codexUpdateRequired(raw: string): { model: string } | null {
   if (!raw.includes("needs a newer Codex")) return null;
   const match = CODEX_UPDATE_RE.exec(raw);
-  return { model: match ? modelLabel(match[1]) : "" };
+  return { model: match ? sanitizeErrorMessage(modelLabel(match[1])) ?? "" : "" };
 }
 
 const CODEX_UPDATE_REMEDY = "A ClawBox update brings it: update the box in Settings, under System Update";

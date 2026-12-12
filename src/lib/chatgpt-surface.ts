@@ -270,7 +270,12 @@ export function chatgptSurface(): ChatgptSurface {
   // takes everywhere else. Pinned by
   // `codex-picker-astra.test.ts > keeps a last-resort list rather than emptying
   // the picker`.
-  if (models.length === 0) return { models: CODEX_MODELS, source: "curated" };
+  //
+  // A surface of NEVER_THE_FLOOR rows only is the same corner (TASK-3485): with
+  // gpt-6.3-astra the sole survivor, the sign-in default would be a paid-plan
+  // model the probe could never move off. Pinned by `codex-picker-astra.test.ts
+  // > falls back to the curated list when GPT-6.3 Astra is the only row`.
+  if (models.every((model) => NEVER_THE_FLOOR.has(model.id))) return { models: CODEX_MODELS, source: "curated" };
   return { models, source: "core" };
 }
 

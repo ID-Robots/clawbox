@@ -750,6 +750,16 @@ describe("a model that needs a newer Codex (TASK-3485)", () => {
     expect(text).toMatch(/— gpt-6\.3-astra needs a newer Codex/);
   });
 
+  it("never echoes a credential-shaped or handle-shaped label from the line", () => {
+    for (const label of ["sk-exampleSecret", "123e4567-e89b-12d3-a456-426614174000"]) {
+      const text = describeChatFailure(`${label} needs a newer Codex than 0.174.0`);
+      expect(text).not.toContain(label);
+      expect(text).toBe(
+        "That message did not go through — the current model needs a newer Codex than this box runs. A ClawBox update brings it: update the box in Settings, under System Update, then send it again. Or pick another model in the header.",
+      );
+    }
+  });
+
   it("leaves a chain alone when only a fallback said it", () => {
     const text = describeChatFailure(`All models failed (2): anthropic/claude-opus-5-5: rate limit reached | openai/gpt-6.3-astra: ${CORE}`);
     expect(text).not.toMatch(/newer Codex/);
