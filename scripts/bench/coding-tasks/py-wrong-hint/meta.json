@@ -1,0 +1,7 @@
+{
+  "id": "py-wrong-hint",
+  "title": "Bug report with a wrong hint about where the bug is",
+  "stack": "python",
+  "size": "S",
+  "kind": "bugfix"
+}

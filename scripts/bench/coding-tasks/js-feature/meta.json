@@ -1,0 +1,7 @@
+{
+  "id": "js-feature",
+  "title": "Feature across store, formatter and tests",
+  "stack": "node",
+  "size": "M",
+  "kind": "feature"
+}

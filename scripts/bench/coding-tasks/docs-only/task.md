@@ -1,0 +1,1 @@
+The README still says "TODO: document the settings". Please write that section: for every setting the server reads from the environment, give the variable name, its default and what it does, and say which values are accepted where that matters. This is a docs-only change — don't touch the code or the tests.
