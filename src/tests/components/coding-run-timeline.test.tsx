@@ -84,6 +84,38 @@ describe("CodingRunTimeline", () => {
     }
   });
 
+  it("words every acceptance-check step in the owner's language, from the shipped pack", async () => {
+    const { translations } = await import("@/lib/translations");
+    pack = translations.de;
+    const lines = [
+      RUNNER_STEP.acceptanceDrafted(4),
+      RUNNER_STEP.acceptanceDraftRefused("The draft must hold 3 to 5 checks."),
+      RUNNER_STEP.acceptanceSet(2, "owner"),
+      RUNNER_STEP.acceptanceSet(3, "assistant"),
+      RUNNER_STEP.acceptanceChecking("run-k3x9q2ab"),
+      RUNNER_STEP.acceptanceCheckerOf("run-k3x9q2ab"),
+      RUNNER_STEP.acceptancePassed(3, 4),
+      RUNNER_STEP.acceptanceFailed(1, 4),
+      RUNNER_STEP.acceptanceFixRound(1, 1),
+      RUNNER_STEP.acceptanceUnchecked("the run was stopped first"),
+      RUNNER_STEP.acceptanceBelowSize(1, 3),
+    ];
+    render(<CodingRunTimeline lines={lines} live={false} />);
+    const said = screen.getAllByTestId("coding-agent-run-activity-step").map((s) => s.textContent ?? "");
+    expect(said[0]).toContain("Abnahmeprüfungen entworfen: 4");
+    expect(said[2]).toContain("Abnahmeprüfungen von Ihnen festgelegt: 2");
+    expect(said[3]).toContain("Abnahmeprüfungen vom Assistenten festgelegt: 3");
+    expect(said[4]).toContain("Abnahmeprüfungen an den Prüfer run-k3x9q2ab übergeben");
+    expect(said[6]).toContain("Keine Abnahmeprüfung fehlgeschlagen: 3 von 4 bestanden");
+    expect(said[8]).toContain("Nachbesserung 1 von 1");
+    expect(said[10]).toContain("Der Lauf hat 1 Dateien geändert, weniger als 3");
+    // Not one of them is left in the runner's English.
+    const all = said.join(" ");
+    expect(all).not.toContain("Acceptance");
+    expect(all).not.toContain("Fix round");
+    expect(all).not.toContain("codingAgent.step");
+  });
+
   it("falls back to the runner's English for a pack that predates the keys — never the raw key", () => {
     pack = { "codingAgent.timelineTitle": "Zeitleiste" };
     draw();
