@@ -455,6 +455,8 @@ interface RunPayload {
   deliverable?: Deliverable | null;
   /** The last verdict on it. */
   deliverableCheck?: DeliverableVerdict | null;
+  /** The project's finish steps as the box last ran them; absent from an older server. */
+  finishSteps?: { verdict?: string } | null;
   /** Every go at it, the run's own first turn included. */
   attempts?: RunAttempt[];
 }
@@ -734,8 +736,12 @@ function describeRun(run: RunPayload, tail: number): string {
     // everything already done is on disk and in the session — so the one thing
     // said here is the one thing that helps.
     parts.push(
-      "It stopped short: the run reported itself done, but what it had to leave behind is not there — the [deliverable] line above"
-      + " says what is missing. Its work so far is on disk and its session is intact. Do NOT start a fresh run for the same task:"
+      (run.finishSteps?.verdict === "needs_owner"
+        ? "It stopped short: the run reported itself done, but the project's finish steps still fail after the run had its go at them — the [error] line above"
+          + " names the step and its output."
+        : "It stopped short: the run reported itself done, but what it had to leave behind is not there — the [deliverable] line above"
+          + " says what is missing.")
+      + " Its work so far is on disk and its session is intact. Do NOT start a fresh run for the same task:"
       + " tell the user what is missing and that Resume on the run's page in the Coding Agent app carries on in the same session."
       + " If they would rather you narrowed the task, call coding_agent_run with resume_run_id set to this id."
       + (run.source === "agent" ? " If they ask you to press Resume yourself, coding_agent_resume does it — with `message` to tell the run what it missed." : ""),
@@ -1082,6 +1088,13 @@ interface SettingsPayload {
   generateMedia: boolean;
   gitAuthorName: string | null;
   gitAuthorEmail: string | null;
+  /** Absent from an older server. */
+  finishSteps?: boolean;
+  /** One project's finish steps, when the read named a project. */
+  projectFinishSteps?: {
+    project: string;
+    steps: { id: string; name: string; command: string; source: string; enabled: boolean; detectedCommand: string | null }[];
+  };
 }
 
 /** POST's answer: what moved, what happened to Claude Code's transcript period, the set re-read. */
@@ -1165,6 +1178,17 @@ export function settingsBodyFrom(args: Record<string, unknown>): Record<string, 
   for (const [param, field] of Object.entries(direct)) {
     if (given(param)) body[field] = args[param];
   }
+  if (given("finish_steps")) body.finishSteps = args.finish_steps;
+  // One project's steps switched off or on, by id (a command is the owner's, in the app).
+  const ids = (key: string) => (given(key) ? String(args[key]).split(",").map((id) => id.trim()).filter(Boolean) : []);
+  const off = ids("finish_steps_off");
+  const on = ids("finish_steps_on");
+  if (given("project") && (off.length || on.length)) {
+    const steps: Record<string, { off: boolean }> = {};
+    for (const id of on) steps[id] = { off: false };
+    for (const id of off) steps[id] = { off: true };
+    body.projectFinishSteps = { project: args.project, steps };
+  }
   return body;
 }
 
@@ -1203,6 +1227,17 @@ export function describeSettings(s: SettingsPayload): string {
     ? `${s.gitAuthorName ?? "(no name)"} <${s.gitAuthorEmail ?? "no e-mail"}>`
     : "not set (a project's own identity, else the box's placeholder)";
   lines.push(`- git_author: ${author}`);
+  if (typeof s.finishSteps === "boolean") {
+    lines.push(`- finish_steps: ${onOff(s.finishSteps)} (the project's own lint, tests and build, run by the box after a single run says it is done)`);
+  }
+  const project = s.projectFinishSteps;
+  if (project) {
+    lines.push(project.steps.length ? `Finish steps of ${project.project} (id: name — command):` : `Finish steps of ${project.project}: none detected.`);
+    for (const step of project.steps) {
+      const notes = [step.enabled ? "" : "off", step.source === "detected" ? "" : step.source, step.detectedCommand ? `detected: ${step.detectedCommand}` : ""].filter(Boolean);
+      lines.push(`  - ${step.id}: ${step.name} — ${step.command}${notes.length ? ` (${notes.join("; ")})` : ""}`);
+    }
+  }
   const models = Object.entries(s.providerModels ?? {}).map(([p, ids]) => `${p}: ${ids.join(", ")}`).join("; ");
   lines.push(
     `Role choices — provider: ${ROLE_AUTO} or a connected account (${(s.connectedProviders ?? []).join(", ")}); `
@@ -1969,18 +2004,22 @@ export function registerCodingAgentTools(reg: Registrar, ctx: Pick<McpContext, "
   // prompt-injected agent can grant itself what the owner did not.
   reg.tool(
     "coding_settings_get",
-    "Read the owner's coding-team settings — effort, each role's provider, model and effort, the review pass, pull requests and merging, runs at once, teams at once and per project, history, media, the commit identity — with the valid choices beside each. Call it before coding_settings_set, or when the user asks how their coding agent is set up.",
-    {},
+    "Read the owner's coding-team settings — effort, each role's provider, model and effort, the review pass, pull requests and merging, runs at once, teams at once and per project, history, media, the commit identity, finish steps — with the valid choices beside each. Call it before coding_settings_set, or when the user asks how their coding agent is set up.",
+    {
+      project: zOptText(64, "A project's folder name, to add its finish steps: detected, edited and custom."),
+    },
     { editions: ["openclaw", "hermes"], readOnly: true, maxChars: LIST_MAX_CHARS },
-    async () => {
-      const settings = await apiGet<SettingsPayload>("/setup-api/coding-agent/settings", { timeoutMs: 15_000, rules: SETTINGS_RULES });
+    async (args: Record<string, unknown>) => {
+      const project = typeof args.project === "string" && args.project ? args.project : null;
+      const url = project ? `/setup-api/coding-agent/settings?project=${encodeURIComponent(project)}` : "/setup-api/coding-agent/settings";
+      const settings = await apiGet<SettingsPayload>(url, { timeoutMs: 15_000, rules: SETTINGS_RULES });
       return text(describeSettings(settings));
     },
   );
 
   reg.tool(
     "coding_settings_set",
-    "Change the owner's coding-team settings: effort, a role's provider/model/effort (planner_*, worker_*, reviewer_*), review pass, auto PR and merge, PR body, dynamic team, runs at once, team limits, history, media, commit identity. Only the fields given change. They are the owner's preferences: confirm before changing effort, a model or runs at once unless the user just asked for exactly that.",
+    "Change the owner's coding-team settings: effort, a role's provider/model/effort (planner_*, worker_*, reviewer_*), review pass, auto PR, merge, PR body, team lead, runs at once, team limits, history, media, commit identity, finish steps. Only given fields change. They are the owner's preferences: confirm before changing effort, a model or runs at once unless the user just asked for exactly that.",
     {
       effort: zEnumOf(AGENT_EFFORT_LEVELS, "How hard every run thinks. Costs more at each step up.").optional(),
       ...roleHalfParams("planner", "the planner (and the team's lead)", providers),
@@ -1998,6 +2037,10 @@ export function registerCodingAgentTools(reg: Registrar, ctx: Pick<McpContext, "
       generate_media: z.boolean().optional().describe("May a run have the box draw pictures and speak clips into its project?"),
       git_author_name: z.string().max(MAX_GIT_AUTHOR_CHARS).optional().describe("Who the box commits as when the project has no identity of its own. \"\" clears it."),
       git_author_email: z.string().max(MAX_GIT_AUTHOR_CHARS).optional().describe("The e-mail of that commit identity. \"\" clears it."),
+      finish_steps: z.boolean().optional().describe("Run each project's own lint, tests and build after a single run says it is done."),
+      project: zOptText(64, "The project finish_steps_off / finish_steps_on are about (its folder name)."),
+      finish_steps_off: zOptText(400, "Finish step ids to switch off for that project, comma-separated; coding_settings_get with project lists them."),
+      finish_steps_on: zOptText(400, "Finish step ids to switch back on for that project, comma-separated."),
     },
     { editions: ["openclaw", "hermes"], readOnly: false },
     async (args: Record<string, unknown>) => {
