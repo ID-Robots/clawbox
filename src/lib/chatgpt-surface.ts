@@ -279,7 +279,7 @@ export function chatgptSurface(): ChatgptSurface {
  *
  * `gpt-5.5` while the surface carries it — it is the newest model every ChatGPT
  * tier can run, Free included, which is the whole reason it is the floor — and
- * otherwise the surface's LAST row.
+ * otherwise the surface's LAST row that may be one ({@link NEVER_THE_FLOOR}).
  *
  * The last and not the first, which is the whole point of the word "floor".
  * This value is a cold start for an account whose plan is not known yet, and it
@@ -311,9 +311,20 @@ export function chatgptDefaultModelId(): string {
   return defaultIdFrom(chatgptSurface().models);
 }
 
+/**
+ * Rows that are never the floor, whatever their position (TASK-3485).
+ * `gpt-6.3-astra` is the curated row the pinned core does not list, so the
+ * widening pass appends it LAST — yet it is the newest model, paid plans only,
+ * and needs Codex 0.177.0: the opposite of "the one every tier can run". Kept
+ * off the floor, it also stays behind it, so the probe never tries it either.
+ */
+const NEVER_THE_FLOOR: ReadonlySet<string> = new Set(["gpt-6.3-astra"]);
+
 function defaultIdFrom(models: readonly ProviderModelOption[]): string {
   if (models.some((model) => model.id === CHATGPT_DEFAULT_MODEL_ID)) return CHATGPT_DEFAULT_MODEL_ID;
-  return models[models.length - 1]?.id ?? CHATGPT_DEFAULT_MODEL_ID;
+  const floors = models.filter((model) => !NEVER_THE_FLOOR.has(model.id));
+  const from = floors.length > 0 ? floors : models;
+  return from[from.length - 1]?.id ?? CHATGPT_DEFAULT_MODEL_ID;
 }
 
 /**

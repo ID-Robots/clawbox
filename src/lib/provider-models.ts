@@ -308,7 +308,8 @@ export const CODEX_MODELS: readonly ProviderModelOption[] = [
   // on purpose, though it is the newest: that is where chatgpt-surface.ts's
   // widening pass puts a curated row the core does not list, so the picker reads
   // the same with or without a manifest; and below the `gpt-5.5` floor it is no
-  // sign-in probe candidate, so a fresh sign-in never lands on it by itself. It
+  // sign-in probe candidate, nor ever the floor itself (NEVER_THE_FLOOR in
+  // chatgpt-surface.ts), so a fresh sign-in never lands on it by itself. It
   // needs Codex 0.177.0 or newer (`minimal_client_version` in codex-cli 0.177.3's
   // own catalogue, which config/codex-target.txt pins) and a paid ChatGPT plan
   // (its `available_in_plans` has no `free`).

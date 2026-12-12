@@ -289,6 +289,24 @@ describe("the ChatGPT-account surface follows the installed core", () => {
     expect(chatgptUpgradeCandidates()).not.toContain("gpt-6.3-astra");
   });
 
+  it("never takes GPT-6.3 Astra for the floor, though it is the last row, once gpt-5.5 leaves the route (TASK-3485)", () => {
+    write({
+      modelCatalog: {
+        providers: { openai: { models: MANIFEST_2026_9_3.modelCatalog.providers.openai.models } },
+        suppressions: [
+          { provider: "openai", model: "gpt-5.5", reason: "GPT-5.5 has retired from the ChatGPT-account Codex route.", when: { baseUrlHosts: ["chatgpt.com"] } },
+          ...MANIFEST_2026_9_3.modelCatalog.suppressions,
+        ],
+      },
+    });
+    const models = chatgptSurface().models;
+    expect(models.at(-1)?.id).toBe("gpt-6.3-astra");
+    const floor = chatgptDefaultModelId();
+    expect(floor).toBe(models.at(-2)?.id);
+    expect(floor).not.toBe("gpt-6.3-astra");
+    expect(chatgptUpgradeCandidates()).not.toContain("gpt-6.3-astra");
+  });
+
   it("lets the probe reach a model the core added", () => {
     write(MANIFEST_2026_9_3);
     // The other half of the same defect: with a hand-kept preference list a
