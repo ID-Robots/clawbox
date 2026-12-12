@@ -61,6 +61,13 @@ describe("detection, per stack", () => {
     expect(steps.every((s) => s.tool === "npm")).toBe(true);
   });
 
+  it("reads a package.json past 64 KB whole, and none past 1 MB", async () => {
+    write({ "package.json": pkg({ lint: "eslint ." }, { description: "x".repeat(70_000) }) });
+    expect(ids(await detectFinishSteps(dir))).toEqual(["node-lint"]);
+    write({ "package.json": pkg({ lint: "eslint ." }, { description: "x".repeat(1_100_000) }) });
+    expect(await detectFinishSteps(dir)).toEqual([]);
+  });
+
   it("package.json through bun when the project is locked with bun; npm's placeholder test is no test", async () => {
     write({ "package.json": pkg({ lint: "eslint .", test: "echo \"Error: no test specified\" && exit 1" }), "bun.lock": "" });
     const steps = await detectFinishSteps(dir);

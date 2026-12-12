@@ -44,6 +44,19 @@ async function readHead(file: string): Promise<string | null> {
   }
 }
 
+/** A manifest is read whole — a prefix of JSON parses as nothing — but never one past this size. */
+const MANIFEST_MAX_BYTES = 1024 * 1024;
+
+async function readManifest(file: string): Promise<string | null> {
+  try {
+    const stat = await fs.stat(file);
+    if (!stat.isFile() || stat.size > MANIFEST_MAX_BYTES) return null;
+    return await fs.readFile(file, "utf8");
+  } catch {
+    return null;
+  }
+}
+
 /** The Makefile targets this cares about, from the first Makefile make itself would read. */
 export function makeTargets(makefile: string): Set<string> {
   const found = new Set<string>();
@@ -95,7 +108,7 @@ export async function detectFinishSteps(directory: string): Promise<DetectedFini
   let scripts: Record<string, string> = {};
   if (has("package.json")) {
     try {
-      scripts = scriptsOf(JSON.parse((await readHead(path.join(directory, "package.json"))) ?? ""));
+      scripts = scriptsOf(JSON.parse((await readManifest(path.join(directory, "package.json"))) ?? ""));
     } catch {
       scripts = {};
     }
