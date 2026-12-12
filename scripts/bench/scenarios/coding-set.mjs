@@ -237,10 +237,16 @@ async function runTask(task, ctx) {
             keepDir = true;
             kept = `; run ${orphan.id} did not confirm it stopped (${stopped?.status ?? "no record"}), folder kept: ${dir}`;
           }
+        } else {
+          // No run yet, but the box may still make one: the start stays
+          // unresolved (Ctrl-C looks again) and the folder is kept.
+          keepDir = true;
+          kept = `; no run found for it yet, folder kept: ${dir}`;
         }
+      } else {
+        // A definite refusal: nothing started.
+        slot.starting = false;
       }
-      // Answered, or no run found for it: the start is resolved.
-      slot.starting = false;
       say(`did not start: ${why}`);
       return taskRow({ task, startError: `${started.status === 0 ? `start request failed: ${why}` : `run refused: ${why}`}${kept}` });
     }

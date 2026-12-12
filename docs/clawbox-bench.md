@@ -150,7 +150,7 @@ stopped before its folder is read and is never accepted, but still recorded (so
 is a task whose review pass the bench stops at its own deadline); a stop the
 box does not confirm leaves the folder unjudged and in place for recovery; a
 run that cannot start (busy, not ready) is recorded as `not_started`, and one
-whose start answer was lost is looked up by its folder and stopped. Ctrl-C
+whose start answer was lost is looked up by its folder and stopped (when none is found yet, its folder is kept). Ctrl-C
 starts no further task, ends a running check, stops the runs in flight (and their review passes) and removes their folders — except one whose start request has not answered and whose run cannot be found yet, which is kept. One limit: the box lets
 only the owner cancel a QUEUED run, so under `--auth token` a run stuck in the
 queue is reported, not cancelled — use the default `--auth cdp`. Options: `--tasks <ids>`, `--parallel <n>` (default 1; never more

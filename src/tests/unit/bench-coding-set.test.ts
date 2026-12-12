@@ -688,6 +688,20 @@ describe("coding-set scenario (stubbed client)", () => {
     expect(again.details.tasks.map((x: { id: string }) => x.id)).toEqual(["py-bugfix"]);
   }, 60_000);
 
+  it("keeps the folder of a lost start with no run found yet, and Ctrl-C stops the run the box makes later", async () => {
+    let late: FakeRun | undefined;
+    const box = fakeBox(tmp, { startLost: true, onStart: (run, runs) => { late = run; runs.delete(run.id); } });
+    const r = await codingSet.run(ctxFor(box.client, { tasks: "js-bugfix" }));
+    expect(r.details.tasks[0]).toMatchObject({ accepted: false, status: "not_started" });
+    expect(r.details.tasks[0].error).toMatch(/start request failed: .*; no run found for it yet, folder kept: /);
+    expect(fs.readdirSync(tmp)).toEqual([expect.stringMatching(/^clawbox-bench-\d+-js-bugfix$/)]);
+    // The box writes the record after all: Ctrl-C finds it and stops it; confirmed, the folder goes.
+    box.runs.set(late!.id, late!);
+    await codingSet.interruptLive(box.client);
+    expect(late!.status).toBe("stopped");
+    expect(fs.readdirSync(tmp)).toEqual([]);
+  }, 60_000);
+
   it("never accepts a run the bench had to stop, even when the folder looks right", async () => {
     const box = fakeBox(tmp, { pauses: true, solve: solveFromFixtures });
     const r = await codingSet.run(ctxFor(box.client, { tasks: "js-bugfix" }));
