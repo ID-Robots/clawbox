@@ -57,6 +57,9 @@ function stubFetch(
     defaultDirectory?: string | null;
     effort?: string;
     reviewPass?: boolean;
+    /** Acceptance checks: absent unless a test says, as an older server answers. */
+    acceptanceChecks?: boolean;
+    acceptanceMinFiles?: number;
     teamDynamic?: boolean;
     generateMedia?: boolean;
     realBrowser?: boolean;
@@ -114,6 +117,8 @@ function stubFetch(
   let stored: string | null = status.defaultDirectory ?? null;
   let effort = status.effort ?? "max";
   let reviewPass = status.reviewPass ?? false;
+  let acceptanceChecks = status.acceptanceChecks;
+  let acceptanceMinFiles = status.acceptanceMinFiles;
   let teamDynamic = status.teamDynamic;
   // The two that are ON when the device has never stored them.
   let generateMedia = status.generateMedia ?? true;
@@ -148,6 +153,8 @@ function stubFetch(
     effortLevels: ["low", "xhigh", "max"],
     subagents: true,
     reviewPass,
+    ...(acceptanceChecks === undefined ? {} : { acceptanceChecks }),
+    ...(acceptanceMinFiles === undefined ? {} : { acceptanceMinFiles }),
     // Absent unless the test says: an older server does not answer with it.
     ...(teamDynamic === undefined ? {} : { teamDynamic }),
     ...(opts.noGenerateMedia ? {} : { generateMedia }),
@@ -205,6 +212,14 @@ function stubFetch(
       }
       if (typeof body.effort === "string") effort = body.effort;
       if (typeof body.reviewPass === "boolean") reviewPass = body.reviewPass;
+      if (typeof body.acceptanceChecks === "boolean") acceptanceChecks = body.acceptanceChecks;
+      if ("acceptanceMinFiles" in body) {
+        const n = body.acceptanceMinFiles;
+        if (typeof n !== "number" || !Number.isInteger(n) || n < 1 || n > 100) {
+          return json({ error: "The number of changed files must be a whole number between 1 and 100.", kind: "invalid" }, 400);
+        }
+        acceptanceMinFiles = n;
+      }
       if (typeof body.teamDynamic === "boolean") teamDynamic = body.teamDynamic;
       if (typeof body.generateMedia === "boolean") generateMedia = body.generateMedia;
       if (typeof body.realBrowser === "boolean") realBrowser = body.realBrowser;
@@ -612,6 +627,59 @@ describe("the automatic review pass", () => {
     stubFetch({ enabled: true, readiness: READY, reviewPass: true });
     render(<CodingAgentSettingsPanel />);
     expect(await screen.findByRole("switch", { name: REVIEW })).toHaveAttribute("aria-checked", "true");
+  });
+});
+
+describe("acceptance checks", () => {
+  const LABEL = translations.en["codingAgent.acceptanceChecksLabel"];
+
+  it("is drawn on beside the review pass, says the checker runs on the reviewer role's model and effort, and turns off only after the route says so", async () => {
+    stubFetch({ enabled: true, readiness: READY, acceptanceChecks: true, acceptanceMinFiles: 3 });
+    render(<CodingAgentSettingsPanel />);
+    const toggle = await screen.findByRole("switch", { name: LABEL });
+    expect(toggle).toHaveAttribute("aria-checked", "true");
+    expect(toggle).toHaveAttribute("data-testid", "coding-agent-acceptance-checks");
+    fireEvent.click(screen.getByTestId("coding-agent-acceptance-checks-help"));
+    const hint = translations.en["codingAgent.acceptanceChecksHint"];
+    expect(hint).toContain("reviewer role's model and effort");
+    expect(screen.getByText(hint)).toBeInTheDocument();
+
+    fireEvent.click(toggle);
+    await waitFor(() => expect(posts).toEqual([{ url: "/setup-api/coding-agent/enable", body: { acceptanceChecks: false } }]));
+    await waitFor(() => expect(toggle).toHaveAttribute("aria-checked", "false"));
+    // The size is the switch's: inactive while it is off.
+    expect(screen.getByTestId("coding-agent-acceptance-min-files")).toBeDisabled();
+  });
+
+  it("saves the size the owner types, and shows the route's refusal beside the field", async () => {
+    stubFetch({ enabled: true, readiness: READY, acceptanceChecks: true, acceptanceMinFiles: 3 });
+    render(<CodingAgentSettingsPanel />);
+    const field = await screen.findByTestId("coding-agent-acceptance-min-files") as HTMLInputElement;
+    expect(field.value).toBe("3");
+    expect(field).not.toBeDisabled();
+    fireEvent.change(field, { target: { value: "8" } });
+    fireEvent.blur(field);
+    await waitFor(() => expect(posts).toEqual([{ url: "/setup-api/coding-agent/enable", body: { acceptanceMinFiles: 8 } }]));
+    await waitFor(() => expect((screen.getByTestId("coding-agent-acceptance-min-files") as HTMLInputElement).value).toBe("8"));
+
+    fireEvent.change(field, { target: { value: "500" } });
+    fireEvent.blur(field);
+    expect(await screen.findByText("The number of changed files must be a whole number between 1 and 100.")).toBeInTheDocument();
+
+    // Unchanged is not a write.
+    posts.length = 0;
+    fireEvent.change(field, { target: { value: "8" } });
+    fireEvent.blur(field);
+    await flush();
+    expect(posts).toEqual([]);
+  });
+
+  it("draws neither control against a server that predates them", async () => {
+    stubFetch({ enabled: true, readiness: READY });
+    render(<CodingAgentSettingsPanel />);
+    await screen.findByRole("switch", { name: translations.en["codingAgent.reviewPassLabel"] });
+    expect(screen.queryByTestId("coding-agent-acceptance-checks")).toBeNull();
+    expect(screen.queryByTestId("coding-agent-acceptance-min-files")).toBeNull();
   });
 });
 

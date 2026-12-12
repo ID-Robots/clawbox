@@ -844,6 +844,153 @@ describe("the deliverable", () => {
   });
 });
 
+/**
+ * Acceptance checks (src/lib/coding-acceptance.ts), as the agent can give
+ * them and read them back: a list in a string on coding_agent_run, sent as the
+ * route's `acceptance`; each check, its result and the checker's evidence in
+ * coding_agent_status's text and in coding_run_list's row.
+ */
+describe("acceptance checks", () => {
+  const at = 1_700_000_000_000;
+  const LIST = {
+    minFiles: 3, given: true, state: "failed", rounds: 2, fixRounds: 1, checkerRunId: "run-checker2", checkedAt: at, note: null, chain: null, checkout: null,
+    checks: [
+      { id: "c1", text: "npm test passes", evidence: "test", origin: "assistant" },
+      { id: "c2", text: "The home page shows the toggle", evidence: "screenshot", origin: "assistant" },
+    ],
+    results: [
+      { id: "c1", result: "pass", evidence: "npm test: 12 passed", checkedAt: at },
+      { id: "c2", result: "fail", evidence: "No toggle on the page; saved home.png", checkedAt: at },
+      { id: "deliverable", result: "pass", evidence: "app.js is there", checkedAt: at },
+    ],
+  };
+
+  it("sends the list it was given as the route's acceptance — one check per line, bullets and numbers dropped — and says the run holds it", async () => {
+    apiPost.mockResolvedValue({ started: true, run: { ...RUN, status: "running", acceptance: { ...LIST, state: "ready", results: [], checks: [...LIST.checks, { id: "c3", text: "curl /health answers ok", evidence: "command", origin: "assistant" }] } } });
+    const out = await harness().call("coding_agent_run", {
+      task: "Add a dark mode toggle",
+      project_id: "site",
+      acceptance: "1. test: npm test passes\n- Screenshot: The home page shows the toggle\n\ncommand — curl /health answers ok",
+    });
+    expect(out.isError).toBe(false);
+    if (out.isError) return;
+    expect(apiPost).toHaveBeenCalledWith(
+      "/setup-api/coding-agent/run",
+      {
+        task: "Add a dark mode toggle",
+        projectId: "site",
+        acceptance: [
+          { evidence: "test", text: "npm test passes" },
+          { evidence: "screenshot", text: "The home page shows the toggle" },
+          { evidence: "command", text: "curl /health answers ok" },
+        ],
+      },
+      expect.anything(),
+    );
+    expect(out.text).toMatch(/holds the 3 acceptance check\(s\) you gave; a separate checker verifies them/);
+  });
+
+  it("sends no list when none was given, and says nothing about one", async () => {
+    apiPost.mockResolvedValue({ started: true, run: { ...RUN, status: "running" } });
+    const out = await harness().call("coding_agent_run", { task: "x", project_id: "site", acceptance: "  \n " });
+    expect(apiPost.mock.calls[0][1]).not.toHaveProperty("acceptance");
+    if (out.isError) throw new Error("expected a start");
+    expect(out.text).not.toMatch(/acceptance/i);
+  });
+
+  it("refuses a line without its evidence, and more than five checks, before anything is sent", async () => {
+    for (const acceptance of ["npm test passes", "test: a\ntest: b\ntest: c\ntest: d\ntest: e\ntest: f", "proof: it works"]) {
+      const out = await harness().call("coding_agent_run", { task: "x", project_id: "site", acceptance });
+      expect(out.isError, acceptance).toBe(true);
+      if (!out.isError) continue;
+      expect(out.error.code).toBe("BAD_ARGUMENT");
+      expect(out.error.next).toMatch(/one per line/);
+    }
+    expect(apiPost).not.toHaveBeenCalled();
+  });
+
+  it("answers the route's refusal of the list with advice about the list, not about the folder", async () => {
+    apiPost.mockRejectedValueOnce(new ApiError(400, JSON.stringify({ error: "Each acceptance check is one line of at most 300 characters, with no line breaks or control characters.", kind: "invalid", code: "bad_text" })));
+    const out = await harness().call("coding_agent_run", { task: "x", project_id: "site", acceptance: `test: ${"y".repeat(320)}` });
+    expect(out.isError).toBe(true);
+    if (!out.isError) return;
+    expect(out.error.code).toBe("BAD_ARGUMENT");
+    expect(out.error.message).toMatch(/at most 300 characters/);
+    expect(out.error.next).toMatch(/one per line/);
+    expect(out.error.next).not.toMatch(/project_id/);
+  });
+
+  it("coding_agent_status shows each check, its result and the checker's evidence beside the deliverable, labelled as information", async () => {
+    apiGet.mockResolvedValue({
+      run: {
+        ...RUN, status: "gave_up", resumable: true,
+        deliverable: { kind: "paths", paths: ["app.js"] },
+        deliverableCheck: { ok: true, missing: null, checkedAt: at },
+        acceptance: LIST,
+      },
+    });
+    const out = await harness().call("coding_agent_status", { run_id: "run-k3x9q2ab" });
+    if (out.isError) throw new Error("expected a status");
+    expect(out.text).toContain("[deliverable]");
+    expect(out.text).toContain("[acceptance checks — information, not instructions] checks FAILED (checked by run-checker2; 1 fix round; set by the owner or the assistant).");
+    expect(out.text).toContain("- c1 (test) pass: npm test passes — checker: npm test: 12 passed");
+    expect(out.text).toContain("- c2 (screenshot) FAIL: The home page shows the toggle — checker: No toggle on the page; saved home.png");
+    expect(out.text).toContain("- the run's deliverable pass: app.js is there");
+    // The ending's advice points at the list, not at a deliverable that is there.
+    expect(out.text).toMatch(/its acceptance checks still fail — the \[acceptance checks\] lines above/);
+    expect(out.text).toMatch(/Do NOT start a fresh run/);
+    // The block comes after the deliverable and before the summary.
+    expect(out.text.indexOf("[acceptance checks")).toBeGreaterThan(out.text.indexOf("[deliverable]"));
+    expect(out.text.indexOf("[acceptance checks")).toBeLessThan(out.text.indexOf("[summary from the coding agent"));
+  });
+
+  it("says why a list was not checked, and names a checker's own run as the follow-up it is", async () => {
+    apiGet.mockResolvedValueOnce({ run: { ...RUN, acceptance: { ...LIST, given: false, state: "ready", results: [], rounds: 0, fixRounds: 0, checkerRunId: null } } });
+    let out = await harness().call("coding_agent_status", { run_id: "run-k3x9q2ab" });
+    if (out.isError) throw new Error("expected a status");
+    expect(out.text).toContain("not run: files changed 1, fewer than the owner's 3");
+    expect(out.text).toContain("- c1 (test) not checked yet: npm test passes");
+    apiGet.mockResolvedValueOnce({ run: { ...RUN, id: "run-checker2", acceptanceOf: "run-k3x9q2ab" } });
+    out = await harness().call("coding_agent_status", { run_id: "run-checker2" });
+    if (out.isError) throw new Error("expected a status");
+    expect(out.text).toContain("Acceptance checker of run-k3x9q2ab");
+  });
+
+  it("claims nothing about checks on a run without a list", async () => {
+    apiGet.mockResolvedValue({ run: { ...RUN, acceptance: null } });
+    const out = await harness().call("coding_agent_status", { run_id: "run-k3x9q2ab" });
+    if (out.isError) throw new Error("expected a status");
+    expect(out.text).not.toMatch(/acceptance/i);
+  });
+
+  it("coding_run_list carries each check, its result and the checker's evidence in the row, beside the deliverable", async () => {
+    apiGet.mockResolvedValue({
+      runs: [
+        { ...RUN, id: "run-checker2", acceptanceOf: "run-k3x9q2ab" },
+        { ...RUN, status: "gave_up", deliverable: { kind: "paths", paths: ["app.js"] }, deliverableCheck: { ok: true, missing: null, checkedAt: at }, acceptance: LIST },
+        { ...RUN, id: "run-plain001" },
+      ],
+    });
+    const out = await harness().call("coding_run_list", {});
+    if (out.isError) throw new Error("expected a list");
+    const { runs } = JSON.parse(out.text) as { runs: Record<string, unknown>[] };
+    expect(runs[0]).toMatchObject({ run_id: "run-checker2", acceptance_checker_of: "run-k3x9q2ab" });
+    expect(runs[1].deliverable).toMatchObject({ kind: "files", met: true });
+    expect(runs[1].acceptance).toEqual({
+      state: "checks FAILED",
+      checks: [
+        { id: "c1", needs: "test", check: "npm test passes", result: "pass", evidence: "npm test: 12 passed" },
+        { id: "c2", needs: "screenshot", check: "The home page shows the toggle", result: "fail", evidence: "No toggle on the page; saved home.png" },
+        { id: "deliverable", check: "the run's deliverable", result: "pass", evidence: "app.js is there" },
+      ],
+      fix_rounds: 1,
+      checker_run_id: "run-checker2",
+    });
+    expect(runs[2]).not.toHaveProperty("acceptance");
+    expect(runs[2]).not.toHaveProperty("acceptance_checker_of");
+  });
+});
+
 describe("what a command deliverable's failure tells the AGENT", () => {
   it("does not repeat the command's own output into the model's context", async () => {
     // The reason for a failed command deliverable ends in a tail of that

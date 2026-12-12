@@ -10,6 +10,8 @@ import { holdsResumableSession, isHeld, isLive, isSettled, type CodingPauseReaso
 import { pauseReasonText } from "@/lib/coding-pause-reason-copy";
 import { isPrPending, type PrState } from "@/lib/coding-pr-state";
 import type { Deliverable, DeliverableVerdict, RunAttempt } from "@/lib/coding-deliverable";
+import type { RunAcceptance } from "@/lib/coding-acceptance";
+import CodingRunAcceptance from "./CodingRunAcceptance";
 import { foldReviewChecks, type ReviewLoop } from "@/lib/coding-review-state";
 import { useT } from "@/lib/i18n";
 import StatusMessage from "./StatusMessage";
@@ -169,6 +171,12 @@ interface Run {
   transcriptPath?: string | null;
   /** The run this one is the automatic review pass of, when it is one. */
   reviewOf?: string | null;
+  /** The run whose acceptance checks this one is the CHECKER of, when it is one. Absent on an older server. */
+  acceptanceOf?: string | null;
+  /** The checks that define done for this run and what its checker found
+   *  (src/lib/coding-acceptance.ts). Absent on an older server, null on a run
+   *  the feature was off for — and then nothing is drawn. */
+  acceptance?: RunAcceptance | null;
   /** The run whose pull request this one is a REVIEW ROUND of, when it is one. */
   reviewLoopOf?: string | null;
   /** Which round of that loop it is, 1-based. Absent on a run recorded before
@@ -1518,6 +1526,19 @@ export default function CodingAgentApp({ meta }: { meta?: Record<string, string>
       : <span data-testid={testId} className={className}>{label}</span>;
   };
 
+  /**
+   * The title of a run the box started as another run's FOLLOW-UP — its
+   * automatic review pass, or the checker of its acceptance checks — whose
+   * task text is the box's own brief rather than anything the owner wrote.
+   * Null for every other run, which is titled by its task.
+   */
+  const followUpTitle = (run: Pick<Run, "reviewOf" | "acceptanceOf">): string | null =>
+    run.reviewOf
+      ? t("codingAgent.reviewPassTitle", { id: run.reviewOf })
+      : run.acceptanceOf
+        ? t("codingAgent.acceptanceCheckTitle", { id: run.acceptanceOf })
+        : null;
+
   /** Which run reviewed which: one pass over the list, read per row. */
   const reviewerOf = new Map<string, Run>();
   for (const r of runs) if (r.reviewOf) reviewerOf.set(r.reviewOf, r);
@@ -1528,6 +1549,7 @@ export default function CodingAgentApp({ meta }: { meta?: Record<string, string>
     return (
       <>
         {run.reviewOf && runChip(run.reviewOf, t("codingAgent.reviewOf", { id: run.reviewOf }), "coding-agent-review-of")}
+        {run.acceptanceOf && runChip(run.acceptanceOf, t("codingAgent.acceptanceCheckOf", { id: run.acceptanceOf }), "coding-agent-acceptance-of")}
         {run.reviewLoopOf && runChip(run.reviewLoopOf, run.reviewRound
           ? t("codingAgent.reviewLoopRoundOf", { round: run.reviewRound, id: run.reviewLoopOf })
           : t("codingAgent.reviewLoopOf", { id: run.reviewLoopOf }), "coding-agent-review-loop-of")}
@@ -1700,6 +1722,25 @@ export default function CodingAgentApp({ meta }: { meta?: Record<string, string>
               : t("codingAgent.deliverableMissing", { reason: check.missing ?? "" })}
         </p>
       </div>
+    );
+  };
+
+  /**
+   * The checks that define done for the run and what its checker found
+   * (CodingRunAcceptance) — beside the deliverable, in both orders. Nothing
+   * for a run without a list record. A save re-reads the list.
+   */
+  const acceptanceCard = (run: Run) => {
+    if (!run.acceptance) return null;
+    const checkerId = run.acceptance.checkerRunId;
+    const checker = checkerId ? runs.find((r) => r.id === checkerId) ?? null : null;
+    return (
+      <CodingRunAcceptance
+        run={run}
+        checker={checker}
+        runChip={runChip}
+        onSaved={() => { void load(); }}
+      />
     );
   };
 
@@ -2063,7 +2104,7 @@ export default function CodingAgentApp({ meta }: { meta?: Record<string, string>
                 {prChip(run)}
               </div>
               <p className="text-xs text-[var(--text-primary)] mt-1 line-clamp-2 break-words">
-                {run.reviewOf ? t("codingAgent.reviewPassTitle", { id: run.reviewOf }) : firstLine(run.task, 120)}
+                {followUpTitle(run) ?? firstLine(run.task, 120)}
               </p>
               {/* One line under the task: what the run is doing NOW while it
                   works, its figures once it has stopped. */}
@@ -2168,7 +2209,7 @@ export default function CodingAgentApp({ meta }: { meta?: Record<string, string>
   const headerTitle = view.face === "settings"
     ? t("codingAgent.openSettings")
     : view.face === "run"
-      ? (view.run.reviewOf ? t("codingAgent.reviewPassTitle", { id: view.run.reviewOf }) : firstLine(view.run.task, 160))
+      ? (followUpTitle(view.run) ?? firstLine(view.run.task, 160))
       : view.face === "team"
         ? (view.team ? firstLine(view.team.goal, 160) : t("codingAgent.team.pageTitle"))
         : t("codingAgent.title");
@@ -2652,8 +2693,9 @@ export default function CodingAgentApp({ meta }: { meta?: Record<string, string>
           // own capped height, so showing all of them costs nothing.
           const activity = run.progress;
           const activityAt = run.progressAt?.length === run.progress.length ? run.progressAt : [];
-          const title = run.reviewOf ? t("codingAgent.reviewPassTitle", { id: run.reviewOf }) : firstLine(run.task, 160);
-          const fullTask = !run.reviewOf && run.task.trim() !== firstLine(run.task, 160) ? run.task : null;
+          const followUp = followUpTitle(run);
+          const title = followUp ?? firstLine(run.task, 160);
+          const fullTask = !followUp && run.task.trim() !== firstLine(run.task, 160) ? run.task : null;
           // The summary is the run's closing message, and that is markdown.
           // Drawn through the chat's renderer, which builds elements from
           // the text and never injects HTML — what lets agent-written words
@@ -2685,7 +2727,7 @@ export default function CodingAgentApp({ meta }: { meta?: Record<string, string>
             : null;
           // The dialog: the rest of a long task, and the files the run was
           // given. A one-line task that was handed nothing draws neither.
-          const taskDialog = fullTask ?? (hasRunInputs(run.inputs) && !run.reviewOf ? run.task : null);
+          const taskDialog = fullTask ?? (hasRunInputs(run.inputs) && !followUp ? run.task : null);
           const pullRequestOpen = Boolean(run.pr && run.pr.phase !== "failed");
           const worktreeLine = Boolean(run.worktree && isSettled(run.status) && worktreeCardApplies(run.worktree, pullRequestOpen));
           const webApp = Boolean(project && (project.onDesktop || project.app?.port));
@@ -3050,10 +3092,12 @@ export default function CodingAgentApp({ meta }: { meta?: Record<string, string>
 
               {/* 3 (settled). RESULT first among the outcome cards (the
                   2026-10-12 ruling): the run's closing message filed as
-                  Markdown, then the deliverable's verdict, the review loop
-                  and the pull request's CI with Fix CI. */}
+                  Markdown, then the deliverable's verdict and the
+                  acceptance checks, the review loop and the pull request's
+                  CI with Fix CI. */}
               {!working && summaryCard}
               {!working && deliverableCard(run)}
+              {!working && acceptanceCard(run)}
               {!working && reviewCard(run)}
               {!working && run.ci && (
                 <CodingRunCiCard
@@ -3327,10 +3371,11 @@ export default function CodingAgentApp({ meta }: { meta?: Record<string, string>
                 />
               )}
 
-              {/* 10 (live). The review loop, the deliverable and the pull
-                  request's CI, where a run that is still going has them; then
-                  the evidence it has filed so far. */}
+              {/* 10 (live). The review loop, the deliverable, the acceptance
+                  checks and the pull request's CI, where a run that is still
+                  going has them; then the evidence it has filed so far. */}
               {working && deliverableCard(run)}
+              {working && acceptanceCard(run)}
               {working && reviewCard(run)}
               {working && run.ci && (
                 <CodingRunCiCard

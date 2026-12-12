@@ -34,6 +34,8 @@ import CodingTaskDialog from "./CodingTaskDialog";
 import CodingModelChip, { TeamModelChip } from "./CodingModelChip";
 import { codingModelName, memberModelFields, runModelId, teamMemberModels } from "@/lib/coding-model-names";
 import { timeAgo } from "./clawkeep-ui";
+import type { RunAcceptance } from "@/lib/coding-acceptance";
+import { TeamTaskAcceptance } from "./CodingRunAcceptance";
 
 export interface TeamTaskView {
   task_id: string;
@@ -54,6 +56,8 @@ export interface TeamTaskView {
   holds?: number;
   ciReoffers?: number;
   budgetReoffers?: number;
+  /** The checks that define done for this task and what its checker found (src/lib/coding-acceptance.ts) — the record a run carries, or null. Absent from an older server. */
+  acceptance?: RunAcceptance | null;
 }
 
 /** One run's part in the team — the board's cast list (coding-team-board.ts TeamRunRef). */
@@ -604,6 +608,7 @@ export default function CodingTeamPage({ teamId, team: known, runs, onOpenRun, o
                     {task.review?.notes && task.review.verdict === "rejected" && (
                       <span className="block text-[11px] text-red-300 mt-0.5 break-words">{task.review.notes}</span>
                     )}
+                    <TeamTaskAcceptance acceptance={task.acceptance} taskId={task.task_id} />
                   </span>
                   {target && <span className="material-symbols-rounded text-[var(--text-muted)] shrink-0" style={{ fontSize: 18 }} aria-hidden="true">chevron_right</span>}
                 </>

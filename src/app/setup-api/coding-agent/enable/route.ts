@@ -29,6 +29,8 @@ import {
   setHistoryRetention,
   setRealBrowser,
   setReviewPass,
+  setAcceptanceChecks,
+  setAcceptanceMinFiles,
   setRoleModels,
   setSetupComplete,
   setTeamDynamic,
@@ -39,6 +41,7 @@ import {
   MIN_TEAMS_AT_ONCE,
   TEAMS_PER_PROJECT_MODES,
 } from "@/lib/coding-agent";
+import { MAX_ACCEPTANCE_MIN_FILES, MIN_ACCEPTANCE_MIN_FILES } from "@/lib/coding-acceptance";
 import { PR_BODY_TASK_MODES } from "@/lib/coding-pr-body";
 import { isTrialBox } from "@/lib/trial";
 import { isSameOriginRequest } from "@/lib/same-origin";
@@ -161,6 +164,13 @@ function forbidden() {
  * the same session after every completed run that changed project files
  * (the status payload reports it as `reviewPass`; a review run carries
  * `reviewOf: <run id>` in the runs listing).
+ * POST { acceptanceChecks: boolean } → acceptance checks
+ * (@/lib/coding-acceptance): a run holds 3-5 checks that define done, and a
+ * fresh checker on the reviewer role's model and effort judges each one after
+ * it. On unless the owner switched it off; off is a run exactly as before.
+ * POST { acceptanceMinFiles: number } → how many files a run must change
+ * before a list its builder DRAFTED is checked (a given list is checked
+ * whatever the size); a whole number in range, refused rather than clamped.
  * Either way the answer is the same payload as GET
  * /setup-api/coding-agent/status, re-read after the change.
  *
@@ -217,6 +227,8 @@ export async function POST(request: Request) {
     defaultDirectory?: unknown;
     effort?: unknown;
     reviewPass?: unknown;
+    acceptanceChecks?: unknown;
+    acceptanceMinFiles?: unknown;
     autoPr?: unknown;
     prBodyIncludesTask?: unknown;
     autoMerge?: unknown;
@@ -237,6 +249,9 @@ export async function POST(request: Request) {
   };
   const hasEnabled = typeof fields.enabled === "boolean";
   const hasReviewPass = typeof fields.reviewPass === "boolean";
+  const hasAcceptanceChecks = typeof fields.acceptanceChecks === "boolean";
+  // Presence decides, like the teams at once: a wrong type is refused below.
+  const hasAcceptanceMinFiles = "acceptanceMinFiles" in fields;
   const hasSetupComplete = typeof fields.setupComplete === "boolean";
   const hasAutoPr = typeof fields.autoPr === "boolean";
   const hasAutoMerge = typeof fields.autoMerge === "boolean";
@@ -272,13 +287,14 @@ export async function POST(request: Request) {
   // A team's per-role model and effort (src/lib/coding-role-models.ts):
   // presence decides, and a wrong shape is refused below, whole.
   const hasRoleModels = "roleModels" in fields;
-  if (!hasEnabled && !hasDirectory && !hasEffort && !hasProvider && !hasProviders && !hasReviewPass && !hasSetupComplete && !hasAutoPr && !hasPrBodyIncludesTask && !hasAutoMerge && !hasMaxParallelRuns && !hasGenMedia && !hasRealBrowser && !hasTeamDynamic && !hasTeamsAtOnce && !hasTeamsPerProject && !hasGitAuthorName && !hasGitAuthorEmail && !hasHistoryRetention && !hasRoleModels && !clearsFault) {
+  if (!hasEnabled && !hasDirectory && !hasEffort && !hasProvider && !hasProviders && !hasReviewPass && !hasAcceptanceChecks && !hasAcceptanceMinFiles && !hasSetupComplete && !hasAutoPr && !hasPrBodyIncludesTask && !hasAutoMerge && !hasMaxParallelRuns && !hasGenMedia && !hasRealBrowser && !hasTeamDynamic && !hasTeamsAtOnce && !hasTeamsPerProject && !hasGitAuthorName && !hasGitAuthorEmail && !hasHistoryRetention && !hasRoleModels && !clearsFault) {
     return NextResponse.json(
       {
         error:
           "Invalid body. Expected { enabled: boolean }, { defaultDirectory: string | null }, "
           + "{ effort: string }, { provider: string }, "
           + "{ reviewPass: boolean }, "
+          + "{ acceptanceChecks: boolean }, { acceptanceMinFiles: number }, "
           + "{ generateMedia: boolean }, "
           + "{ realBrowser: boolean }, { teamDynamic: boolean }, "
           + "{ teamsAtOnce: number }, { teamsPerProject: string }, "
@@ -323,6 +339,17 @@ export async function POST(request: Request) {
       || (fields.maxParallelRuns as number) > hostMaxParallelRuns())) {
     return NextResponse.json(
       { error: `The number of runs at once must be a whole number between ${MIN_MAX_PARALLEL_RUNS} and ${hostMaxParallelRuns()}.`, kind: "invalid" },
+      { status: 400 },
+    );
+  }
+  // The acceptance size, checked before any setter runs for the same reason.
+  if (hasAcceptanceMinFiles
+    && (typeof fields.acceptanceMinFiles !== "number"
+      || !Number.isInteger(fields.acceptanceMinFiles)
+      || fields.acceptanceMinFiles < MIN_ACCEPTANCE_MIN_FILES
+      || fields.acceptanceMinFiles > MAX_ACCEPTANCE_MIN_FILES)) {
+    return NextResponse.json(
+      { error: `The number of changed files must be a whole number between ${MIN_ACCEPTANCE_MIN_FILES} and ${MAX_ACCEPTANCE_MIN_FILES}.`, kind: "invalid" },
       { status: 400 },
     );
   }
@@ -439,6 +466,15 @@ export async function POST(request: Request) {
     if (hasReviewPass) {
       const saved = await setReviewPass(fields.reviewPass);
       console.error(`[coding-agent] review pass switched ${saved ? "on" : "off"} by the owner`);
+    }
+    if (hasAcceptanceChecks) {
+      const saved = await setAcceptanceChecks(fields.acceptanceChecks);
+      console.error(`[coding-agent] acceptance checks switched ${saved ? "on" : "off"} by the owner`);
+    }
+    if (hasAcceptanceMinFiles) {
+      await setAcceptanceMinFiles(fields.acceptanceMinFiles);
+      // The number is not in the line, for the reason the runs at once give below.
+      console.error("[coding-agent] the size a run must reach before its drafted acceptance checks are run was changed by the owner");
     }
     if (hasAutoPr) {
       const saved = await setAutoPr(fields.autoPr);

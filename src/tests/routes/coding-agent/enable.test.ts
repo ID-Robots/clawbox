@@ -305,6 +305,32 @@ describe("the body", () => {
     expect((await empty.json()).error as string).toContain("{ maxParallelRuns: number }");
   });
 
+  it("takes the acceptance checks switch and size, refuses a size outside 1-100 before any setter runs, and names both in the refusal", async () => {
+    const off = await POST(request({ cookie: ownerCookie(), body: { acceptanceChecks: false } }));
+    expect(off.status).toBe(200);
+    expect(configSet).toHaveBeenCalledWith("coding_agent_acceptance_checks", false);
+    const size = await POST(request({ cookie: ownerCookie(), body: { acceptanceMinFiles: 7 } }));
+    expect(size.status).toBe(200);
+    expect(configSet).toHaveBeenCalledWith("coding_agent_acceptance_min_files", 7);
+
+    vi.mocked(configSet).mockClear();
+    setEffort.mockClear();
+    for (const body of [{ acceptanceMinFiles: 0 }, { acceptanceMinFiles: 101 }, { acceptanceMinFiles: 2.5 }, { acceptanceMinFiles: "3" }, { acceptanceMinFiles: null }, { effort: "high", acceptanceMinFiles: 0 }]) {
+      const res = await POST(request({ cookie: ownerCookie(), body }));
+      expect(res.status, JSON.stringify(body)).toBe(400);
+      const answer = await res.json();
+      expect(answer.kind).toBe("invalid");
+      expect(answer.error as string).toContain("changed files must be a whole number between 1 and 100");
+    }
+    expect(configSet).not.toHaveBeenCalled();
+    expect(setEffort).not.toHaveBeenCalled();
+
+    const empty = await POST(request({ cookie: ownerCookie(), body: { nonsense: 1 } }));
+    const message = (await empty.json()).error as string;
+    expect(message).toContain("{ acceptanceChecks: boolean }");
+    expect(message).toContain("{ acceptanceMinFiles: number }");
+  });
+
   it("refuses a runs-at-once value BEFORE any other setting in the same body is saved", async () => {
     // The settings are applied one at a time, so a value refused halfway
     // through would answer 400 over an effort that had already moved. The

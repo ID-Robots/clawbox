@@ -863,18 +863,18 @@ unnoticed is how a device ends up in a posture nobody chose.
 
 | Tool | What it does |
 |---|---|
-| `coding_agent_run` | Hand a whole task to a background Claude Code run in one folder. Answers a run id at once — or, while the box runs every run the owner allows, a QUEUED run id and its place in line (it starts by itself; only the owner cancels it). `fix_ci` with `resume_run_id`: a Fix CI continuation of a run whose pull request's checks failed. `effort`: this run's level (`low`, `medium`, `high`, `xhigh`, `max`, `ultracode`) in place of the owner's setting. |
-| `coding_agent_status` | One run in full — its summary, deliverable, pull request, deployment, plan — or, with no `run_id`, the recent ids. `wait_seconds` blocks up to two minutes. |
+| `coding_agent_run` | Hand a whole task to a background Claude Code run in one folder. Answers a run id at once — or, while the box runs every run the owner allows, a QUEUED run id and its place in line (it starts by itself; only the owner cancels it). `fix_ci` with `resume_run_id`: a Fix CI continuation of a run whose pull request's checks failed. `effort`: this run's level (`low`, `medium`, `high`, `xhigh`, `max`, `ultracode`) in place of the owner's setting. `acceptance`: 1–5 checks that define done, one per line as `<evidence>: <what must hold>` (evidence `test`, `command`, `screenshot` or `file`; a leading bullet or number is dropped), sent as the run route's `acceptance` — omitted, the run drafts its own (see acceptance checks below). |
+| `coding_agent_status` | One run in full — its summary, deliverable, acceptance checks (each check, its result and the checker's evidence), pull request, deployment, plan — or, with no `run_id`, the recent ids. `wait_seconds` blocks up to two minutes. |
 | `coding_run_message` | STEER a run that is still going: queue plain text for it (≤ 4,000 chars, ≤ 20 waiting). Says "Delivered" (the run has it, mid-turn after a tool call or as its next turn) or "Queued" and when — the end of the tool call under way, or its next start. |
-| `coding_run_list` | Every run at a glance (≤ 30): status, who started it, project, branch and whether that work is home, attempts and the deliverable verdict, why a paused one is paused, `detached`, unread messages, `left_running`, a queued run's `queue_position`, a failed CI (`ci_failed`, `can_fix_ci`). Filter by `status` / `project`. |
+| `coding_run_list` | Every run at a glance (≤ 30): status, who started it, project, branch and whether that work is home, attempts and the deliverable verdict, the acceptance checks (`acceptance`: each check's `needs`, `check`, `result` and the checker's `evidence`, `fix_rounds`, `checker_run_id`; a checker's own row says `acceptance_checker_of`), why a paused one is paused, `detached`, unread messages, `left_running`, a queued run's `queue_position`, a failed CI (`ci_failed`, `can_fix_ci`). Filter by `status` / `project`. |
 | `coding_agent_resume` | The Resume button, for a `paused` or `gave_up` run the AGENT started — optionally telling it something first (`message`). |
 | `coding_agent_stop` | Stop a running run (detached ones included); close a paused one for good; with `end_leftovers`, end what a finished run left running. A queued run is not stopped: taking it out of the queue is the owner's. |
 | `coding_project_status` | The project matrix: kind, how to name it to `coding_agent_run`, last commit, desktop/server app, latest run, runs working / waiting / not merged / left running. Name one for its runs. |
 | `coding_secret_list` | Names — never values — of the owner's stored secrets and whether runs get them. |
 | `coding_project_import` | Bring an EXISTING project into the owner's project folder, only when the user asks: clone one of their GitHub repositories (`github_repo`, owner/name) or copy a folder on the box (`directory`, under the owner's home; `node_modules` left behind). Nothing is merged or overwritten; the reply ends `project_id: <id>`. The route's refusals come back typed — `exists`, `no_gh`/`not_connected` (connect GitHub in Settings), `refused` (outside the home, a credential store, the checkout), `too_big`/`no_space`. This replaced the app's Import panel on 2026-10-30; the app carries no inputs. |
 | `coding_project_create` · `coding_project_folder_add` · `coding_project_folder_remove` · `coding_project_folders` | MULTI-FOLDER projects (TASK-2757): one project name for several git repositories of the owner's project folder, kept in `coding_agent_project_folders` (`src/lib/project-folders.ts`) through `GET`/`POST /setup-api/coding-agent/project-folders` (owner cookie or the MCP bearer). `coding_agent_run` with that name as `project_id` gives the run a worktree of EACH repository side by side and, with auto-PR on, one pull request per repository that changed, each naming the others. Create, add or remove only when the user asks. |
-| `coding_settings_get` | The owner's coding-TEAM settings in one readable block, each with its valid choices beside it: effort (`effortLevels`), every role's stored provider/model/effort and what it resolves to right now (`roleModelMap`, with NOT READY and why), the review pass, auto PR and merge, the PR body mode, the dynamic team, runs at once and this box's range, teams at once (1–4) and teams per project (`single`/`multi`), history retention, media, the commit identity — and the connected providers with the models a role may be pinned to on each. Call it before `coding_settings_set`. |
-| `coding_settings_set` | Change any subset of those settings — one optional parameter per field; a role's halves as `planner_provider` / `planner_model` / `planner_effort`, `worker_*`, `reviewer_*`, where `auto` or `default` puts a half back to the role's default. Posts only the fields given to `POST /setup-api/coding-agent/settings` and answers what changed plus the final values. The description tells the assistant these are the owner's preferences and to CONFIRM before changing cost-bearing ones (effort, a model, runs at once) unless the user just asked for exactly that. A refused value comes back as BAD_ARGUMENT in the route's own sentence; a field the owner keeps (below) as CONFLICT naming the Settings page. |
+| `coding_settings_get` | The owner's coding-TEAM settings in one readable block, each with its valid choices beside it: effort (`effortLevels`), every role's stored provider/model/effort and what it resolves to right now (`roleModelMap`, with NOT READY and why), the review pass, acceptance checks (`acceptance_checks`, and `acceptance_min_files` with its range, 1–100), auto PR and merge, the PR body mode, the dynamic team, runs at once and this box's range, teams at once (1–4) and teams per project (`single`/`multi`), history retention, media, the commit identity — and the connected providers with the models a role may be pinned to on each. Call it before `coding_settings_set`. |
+| `coding_settings_set` | Change any subset of those settings — one optional parameter per field; a role's halves as `planner_provider` / `planner_model` / `planner_effort`, `worker_*`, `reviewer_*`, where `auto` or `default` puts a half back to the role's default; `acceptance_checks` (on/off) and `acceptance_min_files` (1–100) for acceptance checks. Posts only the fields given to `POST /setup-api/coding-agent/settings` and answers what changed plus the final values. The description tells the assistant these are the owner's preferences and to CONFIRM before changing cost-bearing ones (effort, a model, runs at once) unless the user just asked for exactly that. A refused value comes back as BAD_ARGUMENT in the route's own sentence; a field the owner keeps (below) as CONFLICT naming the Settings page. |
 
 `app_publish` sits behind the same switch: it publishes one of the owner's
 projects that carries a `clawbox.json` to the ClawBox Store, through
@@ -1082,6 +1082,19 @@ shell tool, not less and not more:
   deliverable on this tool surface: that kind has the box RUN something, which
   is execution the agent does not otherwise hold on the Hermes edition, so it
   is the owner's to set in the Coding Agent app.
+- **Acceptance checks** (`src/lib/coding-acceptance.ts`): with the owner's
+  switch on (`acceptance_checks`, on unless switched off), a run holds 3–5
+  checks that define done before it builds — given as `acceptance` on
+  `coding_agent_run`, else drafted by the run first — and after it a separate
+  checker, on the reviewer role's model and effort, reports pass, fail or
+  unverified per check with evidence; a failed check goes back to the run
+  once, and the run's verdict comes from the list (a given deliverable is one
+  of its rows). A list the run drafted is checked only when the run changed at
+  least `acceptance_min_files` files; a given list always is. Off is a run
+  exactly as before, at no extra cost. `coding_agent_status` and
+  `coding_run_list` carry each check, its result and the checker's evidence,
+  labelled information rather than instructions: the check texts and the
+  evidence are agent-written.
 
 **Following and moving runs** (`coding_run_list`, `coding_agent_resume`,
 `coding_project_status`, and what `coding_agent_stop` does beyond a live run).
@@ -1173,7 +1186,7 @@ toward the three. `coding_team_run` is for a goal that spans
 several parts; `coding_agent_run` is still the tool for one focused change.
 `coding_team_status` answers the plan, each task's status, worker, reviewer
 and result — and for a pending one what it is waiting for, or why it was
-held — the alerts, the team's branch, its pull request, `agents` (planner,
+held; under a task its acceptance checks with the checker's results — the alerts, the team's branch, its pull request, `agents` (planner,
 workers, reviewers, total — who worked), and what to tell the user; `log: 1`
 adds the last lines of the audit log, and `wait_seconds` blocks until the
 team settles (up to two minutes, like `coding_agent_status`) for a user who

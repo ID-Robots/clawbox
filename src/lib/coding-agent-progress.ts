@@ -98,6 +98,17 @@ export type ProgressLabelKey =
   // done, and what it did about not finding it (src/lib/coding-deliverable.ts).
   | "deliverableMet"
   | "deliverableMissing"
+  | "acceptanceDrafted"
+  | "acceptanceDraftRefused"
+  | "acceptanceSetByOwner"
+  | "acceptanceSetByAssistant"
+  | "acceptanceChecking"
+  | "acceptanceCheckerOf"
+  | "acceptancePassed"
+  | "acceptanceFailed"
+  | "acceptanceFixRound"
+  | "acceptanceUnchecked"
+  | "acceptanceBelowSize"
   | "droppedSteps"
   // The owner's secret store (src/lib/project-secrets.ts): which of their
   // secrets this run was handed, and which one the box could not open.
@@ -546,6 +557,20 @@ const RUNNER_PATTERNS: RunnerPattern[] = [
   { re: /^The owner ended what the run had left running$/, labelKey: "ownerEndedLeftovers", icon: "power_settings_new" },
   { re: /^The deliverable is there$/, labelKey: "deliverableMet", icon: "task_alt" },
   { re: /^Not finished yet: (.+)$/, labelKey: "deliverableMissing", icon: "pending", params: (m) => ({ reason: m[1] }) },
+  // Acceptance checks (RUNNER_STEP.acceptance*, src/lib/coding-acceptance.ts).
+  { re: /^Acceptance checks drafted: (\d+)$/, labelKey: "acceptanceDrafted", icon: "checklist", params: (m) => ({ n: Number(m[1]) }) },
+  { re: /^Acceptance checks not taken from the draft: (.+)$/, labelKey: "acceptanceDraftRefused", icon: "rule", params: (m) => ({ reason: m[1] }) },
+  // Two keys rather than the English word as a value: "owner" is not a word
+  // the other languages can take as it is.
+  { re: /^Acceptance checks set by the owner: (\d+)$/, labelKey: "acceptanceSetByOwner", icon: "checklist", params: (m) => ({ n: Number(m[1]) }) },
+  { re: /^Acceptance checks set by the assistant: (\d+)$/, labelKey: "acceptanceSetByAssistant", icon: "checklist", params: (m) => ({ n: Number(m[1]) }) },
+  { re: /^Acceptance checks handed to the checker (run-[a-z0-9]{8})$/, labelKey: "acceptanceChecking", icon: "fact_check", params: (m) => ({ id: m[1] }) },
+  { re: /^Acceptance check of (run-[a-z0-9]{8})$/, labelKey: "acceptanceCheckerOf", icon: "fact_check", params: (m) => ({ id: m[1] }) },
+  { re: /^No acceptance check failed: (\d+) of (\d+) passed$/, labelKey: "acceptancePassed", icon: "task_alt", params: (m) => ({ passed: Number(m[1]), total: Number(m[2]) }) },
+  { re: /^Acceptance checks failed: (\d+) of (\d+)$/, labelKey: "acceptanceFailed", icon: "cancel", params: (m) => ({ failed: Number(m[1]), total: Number(m[2]) }) },
+  { re: /^Fix round (\d+) of (\d+) for the failed acceptance checks$/, labelKey: "acceptanceFixRound", icon: "build", params: (m) => ({ round: Number(m[1]), max: Number(m[2]) }) },
+  { re: /^Acceptance checks not checked: (.+)$/, labelKey: "acceptanceUnchecked", icon: "help", params: (m) => ({ reason: m[1] }) },
+  { re: /^Acceptance checks not run: the run changed (\d+) files, fewer than (\d+)$/, labelKey: "acceptanceBelowSize", icon: "low_priority", params: (m) => ({ files: Number(m[1]), min: Number(m[2]) }) },
   { re: /^… (\d+) earlier steps are not kept$/, labelKey: "droppedSteps", icon: "more_horiz", params: (m) => ({ count: Number(m[1]) }) },
   { re: /^Secrets in this run's environment: (.+)$/, labelKey: "secretsInjected", icon: "key", params: (m) => ({ names: m[1] }) },
   { re: /^Could not read these secrets: (.+)$/, labelKey: "secretsUnreadable", icon: "key_off", params: (m) => ({ names: m[1] }) },
