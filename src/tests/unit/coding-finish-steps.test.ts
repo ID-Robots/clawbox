@@ -92,6 +92,9 @@ describe("detection, per stack", () => {
     // A rule with several targets defines each of them; a double-colon rule is a rule; `::=` is a variable.
     expect([...makeTargets("lint check: deps\n\truff check .\ntest::\n\tmake -C t\nlint ::= x\n.PHONY: lint check test\n")].sort()).toEqual(["check", "lint", "test"]);
     expect([...makeTargets("lint ::= ruff\nCHECK = a:b\n\tlint: in a recipe\n")]).toEqual([]);
+    // A line with no colon does not borrow one from the recipe line under it.
+    expect([...makeTargets("include rules.mk\n\tlint: in a recipe\nendif\n\ttest: too\n")]).toEqual([]);
+    expect([...makeTargets(`a${" ".repeat(60_000)}\ncheck:\n`)]).toEqual(["check"]);
   });
 
   it("Python: ruff where pyproject configures it, the unittest suite in tests/", async () => {

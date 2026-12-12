@@ -61,8 +61,10 @@ async function readManifest(file: string): Promise<string | null> {
 export function makeTargets(makefile: string): Set<string> {
   const found = new Set<string>();
   // A rule line names one target or several (`lint check:`) before its colon
-  // (or two); `x := y` and `x ::= y` are variables, not rules.
-  for (const m of makefile.matchAll(/^([^\s:#=][^:#=]*?)\s*::?(?!:?=)/gm)) {
+  // (or two); `x := y` and `x ::= y` are variables, not rules. The names stay
+  // on their own line, and nothing here can match one stretch two ways: a long
+  // line costs its length, once.
+  for (const m of makefile.matchAll(/^([^\s:#=][^:#=\n]*)::?(?!:?=)/gm)) {
     for (const name of m[1].split(/\s+/)) if (name === "lint" || name === "test" || name === "check") found.add(name);
   }
   // `.PHONY: lint test` alone is not a target, but a rule line is: matched above.
