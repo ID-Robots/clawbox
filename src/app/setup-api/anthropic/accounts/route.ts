@@ -25,10 +25,11 @@ import { startAnthropicSwap } from "@/lib/anthropic-swap";
 import { looksLikeAnthropicKey, MAX_ANTHROPIC_KEY_CHARS, verifyAnthropicKey } from "@/lib/coding-anthropic";
 import { connectAnthropicForCoding, simulateAnthropicLimit } from "@/lib/coding-agent";
 import { clearHandoffTokens, readHandoffTokens } from "@/lib/oauth-handoff";
-import { gatewayIsAbsent, openclawIsAbsent } from "@/lib/openclaw-config";
+import { gatewayIsAbsent, openclawIsAbsent, readConfigStrict, runOpenclawConfigUnset } from "@/lib/openclaw-config";
 import { hasPersonSession } from "@/lib/owner-session";
 import { hasValidSession } from "@/lib/route-auth";
 import { isSameOriginRequest } from "@/lib/same-origin";
+import { logSafe } from "@/lib/log-safe";
 import { POST as setDefaultProvider } from "@/app/setup-api/providers/default/route";
 
 export const dynamic = "force-dynamic";
@@ -343,7 +344,25 @@ export async function POST(request: Request) {
         if (!(await chatRunsOnOpenclaw())) {
           return refusal("This ClawBox's chat does not run on OpenClaw right now, so it cannot use these accounts.", "no_gateway", 409);
         }
-        const result = await putChatOnPool(() => setChatModelToClaude(extra));
+        // An API-key `models.providers.anthropic` override an earlier save left
+        // keeps the chat on that key, off these accounts: removed first, the way
+        // the chat's sign-in save removes it (TASK-3422). One that cannot be
+        // removed fails the move — the chat would not be on the list.
+        let overrideStuck: string | null = null;
+        const result = await putChatOnPool(async () => {
+          try {
+            const config = await readConfigStrict();
+            if (config.models?.providers?.anthropic) {
+              await runOpenclawConfigUnset("models.providers.anthropic", { uid: process.getuid?.() ?? 1000, gid: process.getgid?.() ?? 1000 });
+            }
+          } catch (err) {
+            console.error("[anthropic-accounts] could not remove the chat's Anthropic API-key override:", err instanceof Error ? logSafe(err.message) : err);
+            overrideStuck = "The chat still has an Anthropic API key set of its own, which could not be removed, so it would keep using that key instead of these accounts. See the box's log.";
+            return { ok: false, error: overrideStuck, status: 502 };
+          }
+          return setChatModelToClaude(extra);
+        });
+        if (overrideStuck) return refusal(overrideStuck, "model_not_set", 502);
         if (!result.ok) return refusal(result.error, result.code, result.status);
         if (result.warning) extra.warning = result.warning;
         break;
