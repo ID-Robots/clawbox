@@ -5200,8 +5200,9 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     // speak at all (chatOwesAClip), so switching it off takes that back too.
     const aloud = () => play && spokenReplyInterruptions() === interruptions
       && (!onlyWithOwner || (ownerAtTheChat() && (!trialRef.current || voiceAutoPlayAllRef.current)))
-    // A trial box makes no typed-reply clip that will not play (chatOwesAClip).
-    const trialTypedSilent = () => onlyWithOwner && trialRef.current && !aloud()
+    // A trial box makes no typed-reply clip that will not play (chatOwesAClip),
+    // nor one whose spoken replies were switched off while it waited or was made.
+    const trialTypedSilent = () => onlyWithOwner && trialRef.current && (!voiceAutoReplyRef.current || !aloud())
     const chainRef = play ? speakChainRef : clipChainRef
     const previous = chainRef.current
     let release: () => void = () => {}

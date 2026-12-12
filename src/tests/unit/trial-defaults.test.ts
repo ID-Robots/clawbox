@@ -173,6 +173,9 @@ describe("runTrialClaimDefaults: voice (TASK-3380)", () => {
     expect(voice.enableVoiceAutoReplyIfUnset).toHaveBeenCalledWith("openclaw");
     expect(storeSet).toHaveBeenCalledWith(VOICE_AUTO_PLAY_ALL_KEY, true);
     expect(storeSet).toHaveBeenCalledWith(VOICE_SHORT_SPOKEN_KEY, true);
+    // Short answers first: a claim stopped between the two never leaves auto-play on without them.
+    const keys = vi.mocked(storeSet).mock.calls.map(([key]) => key);
+    expect(keys.indexOf(VOICE_SHORT_SPOKEN_KEY)).toBeLessThan(keys.indexOf(VOICE_AUTO_PLAY_ALL_KEY));
   });
 
   it("keeps the owner's own answer, a stored false included, and writes nothing on a store it cannot read", async () => {

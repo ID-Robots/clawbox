@@ -172,8 +172,10 @@ export async function applyTrialVoiceDefaults({ token, harness }: TrialClaimCont
   let wrote = false;
   if (harness === "openclaw" && !openclawIsAbsent()) wrote = await withProviderChangeLock(() => writeCloudVoiceEntry(token));
   if (await enableVoiceAutoReplyIfUnset(harness)) wrote = true;
-  if (await enableChatVoiceSwitchIfUnset(VOICE_AUTO_PLAY_ALL_KEY, setVoiceAutoPlayAll)) wrote = true;
+  // Short answers BEFORE auto-play: a claim stopped between the two leaves
+  // auto-play unset (a typed reply stays text), never auto-play without them.
   if (await enableChatVoiceSwitchIfUnset(VOICE_SHORT_SPOKEN_KEY, setVoiceShortSpoken)) wrote = true;
+  if (await enableChatVoiceSwitchIfUnset(VOICE_AUTO_PLAY_ALL_KEY, setVoiceAutoPlayAll)) wrote = true;
   return wrote ? "applied" : "already";
 }
 

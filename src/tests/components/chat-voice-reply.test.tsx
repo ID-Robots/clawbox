@@ -1488,6 +1488,19 @@ describe("spoken replies in the desktop chat", () => {
     expect(screen.queryByTestId("chat-audio")).not.toBeInTheDocument();
   });
 
+  it("on a trial box, a typed reply does not start once spoken replies were switched off while it was made", async () => {
+    const speech = await trialTypedReplyBeingMade();
+    act(() => {
+      window.dispatchEvent(new CustomEvent(VOICE_SETTINGS_CHANGED_EVENT, { detail: { autoReply: false, autoPlayAll: true } }));
+    });
+    await act(async () => { speech.release(); });
+    await waitFor(() => expect(speakBodies).toEqual([SPEAK_BODY]));
+    await settleAfterTheTurn();
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(play).not.toHaveBeenCalled();
+    expect(screen.queryByTestId("chat-audio")).not.toBeInTheDocument();
+  });
+
   it("on a trial box, plays a typed reply's short answer once auto-play and short answers are on", async () => {
     trialBox = true;
     shortSpokenAnswer = true;
