@@ -41,8 +41,10 @@
  * carrying a good effort and a bad parallel-run count moves nothing.
  */
 import {
+  checkProjectReviewRounds,
   checkRoleModelsPatch,
   getCodingAgentStatus,
+  getProjectReviewRounds,
   HISTORY_RETENTION_MODES,
   hostMaxParallelRuns,
   MIN_MAX_PARALLEL_RUNS,
@@ -55,18 +57,24 @@ import {
   setHistoryRetention,
   setMaxParallelRuns,
   setPrBodyIncludesTask,
+  setProjectReviewRounds,
+  setReviewBots,
   setReviewPass,
+  setReviewRounds,
   setRoleModels,
   setTeamDynamic,
   setTeamsAtOnce,
   setTeamsPerProject,
   MAX_TEAMS_AT_ONCE,
   MIN_TEAMS_AT_ONCE,
+  REVIEW_BOTS_REFUSAL,
   TEAMS_PER_PROJECT_MODES,
   type CodingAgentStatus,
   type HistoryRetentionChange,
 } from "./coding-agent";
 import { CODING_GIT_EMAIL_REFUSAL, CODING_GIT_NAME_REFUSAL, normalizeCodingGitEmail, normalizeCodingGitName } from "./coding-git-identity";
+import { MAX_FIX_ROUNDS, MIN_FIX_ROUNDS } from "./coding-fix-rounds";
+import { normalizeReviewBots } from "./coding-review-state";
 import { PR_BODY_TASK_MODES } from "./coding-pr-body";
 import { isCodingProvider, type CodingProvider } from "./coding-provider";
 import { MODEL_ROLES, ROLE_AUTO, ROLE_EFFORT_LEVELS, ROLE_MODEL_TIERS, roleModelOptions } from "./coding-role-models";
@@ -131,6 +139,15 @@ export interface CodingSettingsView {
   gitAuthorName: string | null;
   gitAuthorEmail: string | null;
   maxGitAuthorChars: number;
+  /** The cap on a change's fix rounds, 0 = off, and the range offered. */
+  fixRounds: number;
+  minFixRounds: number;
+  maxFixRounds: number;
+  /** Projects with a cap of their own. */
+  fixRoundsByProject: Record<string, number>;
+  /** The review bots' logins and check names, and the default list. */
+  reviewBots: string[];
+  defaultReviewBots: string[];
 }
 
 /** The settable set as it stands, off one status read. */
@@ -169,6 +186,12 @@ export function settingsViewFrom(status: CodingAgentStatus): CodingSettingsView 
     gitAuthorName: status.gitAuthorName,
     gitAuthorEmail: status.gitAuthorEmail,
     maxGitAuthorChars: status.maxGitAuthorChars,
+    fixRounds: status.fixRounds,
+    minFixRounds: status.minFixRounds,
+    maxFixRounds: status.maxFixRounds,
+    fixRoundsByProject: status.fixRoundsByProject,
+    reviewBots: status.reviewBots,
+    defaultReviewBots: status.defaultReviewBots,
   };
 }
 
@@ -246,6 +269,19 @@ export async function checkCodingSettingsPatch(body: unknown, connectedProviders
   }
   if ("teamsPerProject" in patch && !(TEAMS_PER_PROJECT_MODES as readonly unknown[]).includes(patch.teamsPerProject)) {
     return refuse(`Teams per project must be one of: ${TEAMS_PER_PROJECT_MODES.join(", ")}.`);
+  }
+  if ("fixRounds" in patch) {
+    const rounds = patch.fixRounds;
+    if (typeof rounds !== "number" || !Number.isInteger(rounds) || rounds < MIN_FIX_ROUNDS || rounds > MAX_FIX_ROUNDS) {
+      return refuse(`The fix-round cap must be a whole number between ${MIN_FIX_ROUNDS} and ${MAX_FIX_ROUNDS} (0 turns it off).`);
+    }
+  }
+  if ("fixRoundsByProject" in patch) {
+    const refusal = checkProjectReviewRounds(patch.fixRoundsByProject, await getProjectReviewRounds());
+    if (refusal) return refuse(refusal);
+  }
+  if ("reviewBots" in patch && patch.reviewBots !== null && !normalizeReviewBots(patch.reviewBots)) {
+    return refuse(REVIEW_BOTS_REFUSAL);
   }
   if ("historyRetention" in patch && !(HISTORY_RETENTION_MODES as readonly unknown[]).includes(patch.historyRetention)) {
     return refuse(`The run history setting must be one of: ${HISTORY_RETENTION_MODES.join(", ")}.`);
@@ -397,6 +433,23 @@ export async function applyCodingSettingsPatch(patch: CodingSettingsPatch, actor
     const saved = await setTeamsPerProject(patch.teamsPerProject);
     console.error(`[coding-agent] coding teams per project set to ${logSafe(saved)} ${by}`);
     changed.push("teamsPerProject");
+  }
+  if ("fixRounds" in patch) {
+    await setReviewRounds(patch.fixRounds);
+    // The number is not in the line, for the reason the runs at once give.
+    console.error(`[coding-agent] the fix-round cap was changed ${by}`);
+    changed.push("fixRounds");
+  }
+  if ("fixRoundsByProject" in patch) {
+    await setProjectReviewRounds(patch.fixRoundsByProject);
+    // Neither the projects nor the numbers: a project's name is the owner's.
+    console.error(`[coding-agent] a project's fix-round cap was changed ${by}`);
+    changed.push("fixRoundsByProject");
+  }
+  if ("reviewBots" in patch) {
+    const saved = await setReviewBots(patch.reviewBots);
+    console.error(`[coding-agent] the review bot list was changed ${by} (${saved.length} entries)`);
+    changed.push("reviewBots");
   }
 
   return { changed, transcripts, settings: await readCodingSettings() };

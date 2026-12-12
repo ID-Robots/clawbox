@@ -24,6 +24,9 @@ export const AGENT_SETTABLE_FIELDS = [
   "teamDynamic",
   "teamsAtOnce",
   "teamsPerProject",
+  "fixRounds",
+  "fixRoundsByProject",
+  "reviewBots",
 ] as const;
 export type AgentSettableField = (typeof AGENT_SETTABLE_FIELDS)[number];
 
@@ -65,6 +68,10 @@ export const AGENT_HISTORY_RETENTION_MODES = ["standard", "everything"] as const
 /** coding-agent.ts's TEAMS_PER_PROJECT_MODES and MAX_TEAMS_AT_ONCE, restated for the same reason and pinned by the same test. */
 export const AGENT_TEAMS_PER_PROJECT_MODES = ["single", "multi"] as const;
 export const AGENT_MAX_TEAMS_AT_ONCE = 4;
+
+/** coding-fix-rounds.ts's MAX_FIX_ROUNDS and coding-review-state.ts's MAX_REVIEW_BOTS, restated for the same reason and pinned by the same test. */
+export const AGENT_MAX_FIX_ROUNDS = 6;
+export const AGENT_MAX_REVIEW_BOTS = 20;
 
 /** The MCP tool's way of saying "the role's default" for a half — either word maps to `ROLE_AUTO`. */
 export const ROLE_RESET_WORDS = ["auto", "default"] as const;

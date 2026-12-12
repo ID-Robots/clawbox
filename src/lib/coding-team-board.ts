@@ -29,6 +29,7 @@ import type { CiFailure } from "@/lib/coding-ci";
 import { emptyTokenBreakdown, readTokenBreakdown, type TokenBreakdown } from "@/lib/coding-agent";
 import { isOfferedEffort, type CodingEffort } from "@/lib/coding-effort";
 import { isChatOriginKey } from "@/lib/chat-tabs";
+import { clampFixRounds, fixCapStop, parseFixCapStop, type FixCapStop, type FixRoundSource } from "@/lib/coding-fix-rounds";
 import { CODING_PROVIDERS, isCodingProvider, type CodingProvider } from "@/lib/coding-provider";
 import { isSettledTeamStatus, type TeamStatus } from "@/lib/coding-team-status";
 import { MODEL_ROLES, type ModelRole } from "@/lib/coding-role-models";
@@ -410,7 +411,7 @@ export interface TeamAgents {
 export interface LogEntry {
   ts: number;
   actor: Actor;
-  type: "team_created" | "task" | "status_update" | "result" | "review" | "alert" | "team_status" | "message" | "shape" | "retire" | "final_review" | "note" | "hold" | "ci" | "budget" | "pr" | "repo_map";
+  type: "team_created" | "task" | "status_update" | "result" | "review" | "alert" | "team_status" | "message" | "shape" | "retire" | "final_review" | "note" | "hold" | "ci" | "budget" | "pr" | "repo_map" | "fix_cap";
   task_id?: string;
   message: string;
   payload?: Record<string, unknown>;
@@ -533,6 +534,17 @@ export interface TeamBoard {
    * from before 2026-11-09.
    */
   finalFixRounds?: number;
+  /**
+   * The cap on each task's fix rounds (TASK-3448), frozen when the team was
+   * made from the project's (else the owner's) setting: every send-back of a
+   * task — its reviewer's rejection, the team's CI, the final review — is one
+   * of that task's rounds (`rejections`), and the one past the cap is not
+   * offered (`fixCapReached`). 0 turns it off; absent on a board from before
+   * it, which behaves as it always did.
+   */
+  fixRoundCap?: number;
+  /** Where the cap stopped the team for the owner, once it did; the team is then `stopped`. */
+  fixCap?: FixCapStop | null;
   /** The pull request the goal asked for, once the orchestrator opened it; null for a team whose goal asked for none. */
   pr: TeamPr | null;
   /** The figures, kept current on every save (`teamMetrics`). */
@@ -734,6 +746,8 @@ function normalizeBoard(raw: unknown): TeamBoard | null {
       ? { verdict: finalReview.verdict, notes: finalReview.notes, at: typeof finalReview.at === "number" ? finalReview.at : 0 }
       : null,
     ...(typeof b.finalFixRounds === "number" && Number.isInteger(b.finalFixRounds) && b.finalFixRounds > 0 ? { finalFixRounds: b.finalFixRounds } : {}),
+    ...(typeof b.fixRoundCap === "number" && Number.isFinite(b.fixRoundCap) ? { fixRoundCap: clampFixRounds(b.fixRoundCap) } : {}),
+    ...(parseFixCapStop(b.fixCap) ? { fixCap: parseFixCapStop(b.fixCap) } : {}),
     pr: normalizeTeamPr(b.pr),
     metrics: EMPTY_METRICS,
     ...(slotWaits.length ? { slotWaits } : {}),
@@ -924,7 +938,7 @@ export const MAX_HOLD_REASON_CHARS = 600;
 
 // ─── Mutations (every one role-checked and logged) ───────────────────────────
 
-export function createBoard(input: { goal: string; projectId: string | null; directory: string; source: TeamSource; originSessionKey?: string | null; dynamic?: boolean; effort?: CodingEffort | null }, actor: Actor): TeamBoard {
+export function createBoard(input: { goal: string; projectId: string | null; directory: string; source: TeamSource; originSessionKey?: string | null; dynamic?: boolean; effort?: CodingEffort | null; fixRoundCap?: number }, actor: Actor): TeamBoard {
   if (actor.kind !== "owner" && actor.kind !== "system") {
     throw new BoardAccessError(actor, "create", `Only the owner starts a team; ${describeActor(actor)} may not.`);
   }
@@ -955,6 +969,7 @@ export function createBoard(input: { goal: string; projectId: string | null; dir
     ...(input.effort ? { effort: input.effort } : {}),
     lastLeadAt: 0,
     finalReview: null,
+    ...(typeof input.fixRoundCap === "number" ? { fixRoundCap: clampFixRounds(input.fixRoundCap) } : {}),
     pr: null,
     metrics: EMPTY_METRICS,
     createdAt: now,
@@ -1155,7 +1170,9 @@ export function submitResult(board: TeamBoard, actor: Actor, taskId: string, res
 
 /**
  * The Review Loop's verdict. A rejection puts the task back to pending for one
- * more attempt — counted without its holds, which were never its own doing.
+ * more attempt — counted without its holds, which were never its own doing —
+ * unless the task has had the fix-round cap's rounds (`fixCapReached`): then
+ * it is closed `rejected` and the team stops for the owner.
  */
 export function reviewTask(board: TeamBoard, actor: Actor, taskId: string, verdict: "accepted" | "rejected", notes: string): TeamTask {
   if (actor.kind !== "reviewer") throw new BoardAccessError(actor, "review", `Only the reviewer records a verdict; ${describeActor(actor)} may not.`);
@@ -1164,13 +1181,44 @@ export function reviewTask(board: TeamBoard, actor: Actor, taskId: string, verdi
   const now = Date.now();
   task.review = { verdict, notes: notes.slice(0, 2_000), at: now };
   if (verdict === "rejected") {
+    const capped = fixCapReached(board, actor, task, "team_review", notes, now);
     task.rejections += 1;
-    task.status = countedAttempts(task) >= 2 ? "rejected" : "pending";
+    task.status = capped || countedAttempts(task) >= 2 ? "rejected" : "pending";
     task.assigned_to = null;
   }
   task.updated_at = now;
   append(board, { ts: now, actor, type: "review", task_id: taskId, message: `Task ${taskId} ${verdict}${notes ? `: ${firstLine(notes)}` : ""}`, payload: { verdict } });
   return task;
+}
+
+/**
+ * THE FIX-ROUND CAP on one task's change (TASK-3448). Every send-back of a
+ * task is one of its fix rounds, whatever produced the findings — its
+ * reviewer's rejection, the team's CI, the final review — counted in
+ * `rejections`. True when this send-back is past the board's cap: the cap's
+ * stop goes on the board once (`fixCap`, the open point in one sentence) with
+ * a log line, the send-back is NOT offered, and the orchestrator stops the
+ * team for the owner (coding-team.ts stopAtFixCap) — its branch kept, nothing
+ * more asked of any reviewer. True as well for any send-back after the team
+ * stopped so. Off (false) on a board with no cap or a cap of 0. The task's
+ * two tries (`countedAttempts`) still close a twice-rejected task as before.
+ */
+export function fixCapReached(board: TeamBoard, actor: Actor, task: TeamTask, source: FixRoundSource, notes: string, now: number): boolean {
+  if (board.fixCap) return true;
+  const cap = board.fixRoundCap ?? 0;
+  if (cap <= 0 || task.rejections < cap) return false;
+  const stop = fixCapStop({ source, rounds: task.rejections, max: cap, openPoint: notes, taskId: task.task_id, at: now });
+  board.fixCap = stop;
+  board.updatedAt = now;
+  append(board, {
+    ts: now,
+    actor,
+    type: "fix_cap",
+    task_id: task.task_id,
+    message: `Task ${task.task_id} stopped at the fix-round cap (${stop.rounds} of ${stop.max}): the team stops for the owner.`,
+    payload: { rounds: stop.rounds, max: stop.max, source },
+  });
+  return true;
 }
 
 /**
@@ -1243,6 +1291,8 @@ export function reopenForCi(board: TeamBoard, actor: Actor, taskId: string, note
   const task = requireTask(board, taskId);
   if (task.status !== "complete") throw new Error(`Task ${taskId} is ${task.status}; only a complete task is re-offered for the CI.`);
   const now = Date.now();
+  // Past the cap the task is not offered again: the team stops for the owner.
+  if (fixCapReached(board, actor, task, "review_loop", notes, now)) return task;
   task.review = { verdict: "rejected", notes: notes.slice(0, 2_000), at: now };
   task.rejections += 1;
   task.ciReoffers += 1;
@@ -1284,6 +1334,8 @@ export function reopenForFinalReview(board: TeamBoard, actor: Actor, taskId: str
   if (actor.kind !== "system") throw new BoardAccessError(actor, "final_reopen", `Only the system re-offers a task for the final review's findings; ${describeActor(actor)} may not.`);
   const task = requireTask(board, taskId);
   if (task.status !== "complete") throw new Error(`Task ${taskId} is ${task.status}; only a complete task is re-offered for the final review's findings.`);
+  // Past the cap the task is not offered again: the team stops for the owner.
+  if (fixCapReached(board, actor, task, "team_review", notes, Date.now())) return task;
   const rounds = board.finalFixRounds ?? 0;
   if (board.finalReview?.verdict === "rejected") {
     if (rounds >= MAX_FINAL_FIX_ROUNDS) throw new Error(`A team fixes a rejected final review at most ${MAX_FINAL_FIX_ROUNDS === 1 ? "once" : `${MAX_FINAL_FIX_ROUNDS} times`}.`);
