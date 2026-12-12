@@ -81,6 +81,9 @@ describe("detection, per stack", () => {
 
   it("reads a Makefile's rules, not its variables", () => {
     expect([...makeTargets("lint := x\ntest ?= y\ncheck:\n\ttrue\n")]).toEqual(["check"]);
+    // A rule with several targets defines each of them; a double-colon rule is a rule; `::=` is a variable.
+    expect([...makeTargets("lint check: deps\n\truff check .\ntest::\n\tmake -C t\nlint ::= x\n.PHONY: lint check test\n")].sort()).toEqual(["check", "lint", "test"]);
+    expect([...makeTargets("lint ::= ruff\nCHECK = a:b\n\tlint: in a recipe\n")]).toEqual([]);
   });
 
   it("Python: ruff where pyproject configures it, the unittest suite in tests/", async () => {
