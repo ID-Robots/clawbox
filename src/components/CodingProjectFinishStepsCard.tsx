@@ -56,7 +56,10 @@ export default function CodingProjectFinishStepsCard({ project }: { project: str
       if (mine !== scope.current) return;
       // A second ClawBox user has no say in the owner's coding settings.
       if (res.status === 403) { setHidden(true); return; }
-      if (!res.ok || !take(await res.json())) {
+      // The body first, then the check: a slow read must not paint over a newer one.
+      const data: unknown = res.ok ? await res.json().catch(() => null) : null;
+      if (mine !== scope.current) return;
+      if (!take(data)) {
         setError(tr("codingAgent.projectFinishStepsLoadFailed", "Could not read this project's finish steps."));
         return;
       }
