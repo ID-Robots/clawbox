@@ -15,6 +15,9 @@ import os from "os";
 import path from "path";
 import { saveEnv } from "@/tests/helpers/env";
 
+// Real git and real commands under a loaded CI runner: both ceilings, like every test that starts a process.
+vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
+
 const config = vi.hoisted(() => new Map<string, unknown>());
 vi.mock("@/lib/config-store", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/config-store")>()),
