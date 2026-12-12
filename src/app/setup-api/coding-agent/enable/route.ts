@@ -16,7 +16,6 @@ import {
   setCodingAgentEnabled,
   setCodingGitAuthor,
   getConnectedProviders,
-  getCodingProvider,
   setCodingProvider,
   setConnectedProviders,
   checkRoleModelsPatch,
@@ -40,6 +39,8 @@ import {
   MIN_TEAMS_AT_ONCE,
   TEAMS_PER_PROJECT_MODES,
 } from "@/lib/coding-agent";
+import { CODING_AGENT_PROVIDER_CONFIG_KEY, codingProviderFrom } from "@/lib/coding-provider";
+import { get as configGet } from "@/lib/config-store";
 import { PR_BODY_TASK_MODES } from "@/lib/coding-pr-body";
 import { setFinishStepsSwitch } from "@/lib/coding-finish-steps-run";
 import { isTrialBox } from "@/lib/trial";
@@ -282,9 +283,10 @@ export async function POST(request: Request) {
   const hasRoleModels = "roleModels" in fields;
   // These four are the owner's alone, refused to another signed-in person the
   // way the sibling settings route refuses them, before anything is written —
-  // the provider also when a `providers` list without it would move it.
+  // the provider also when a `providers` list without it would move it: the
+  // STORED one, which the local-only lock hides from a run but keeps.
   if (!who.isOwner && (hasFinishSteps || hasReviewPass || hasProvider || hasAutoPr
-    || (hasProviders && !(fields.providers as unknown[]).includes(await getCodingProvider())))) {
+    || (hasProviders && !(fields.providers as unknown[]).includes(codingProviderFrom(await configGet(CODING_AGENT_PROVIDER_CONFIG_KEY)))))) {
     return NextResponse.json({ error: "Only the box owner can change the coding team's settings.", kind: "owner_only" }, { status: 403 });
   }
   if (!hasEnabled && !hasDirectory && !hasEffort && !hasProvider && !hasProviders && !hasReviewPass && !hasFinishSteps && !hasSetupComplete && !hasAutoPr && !hasPrBodyIncludesTask && !hasAutoMerge && !hasMaxParallelRuns && !hasGenMedia && !hasRealBrowser && !hasTeamDynamic && !hasTeamsAtOnce && !hasTeamsPerProject && !hasGitAuthorName && !hasGitAuthorEmail && !hasHistoryRetention && !hasRoleModels && !clearsFault) {

@@ -55,6 +55,13 @@ vi.mock("@/lib/hermes-mcp-reload", async (importOriginal) => ({
   reloadMcpServers: reloadMcp,
 }));
 
+// The local-only AI lock: the real reading unless a case switches it on.
+const cloudAiLock = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/feature-engine", async (importOriginal) => {
+  const real = await importOriginal<typeof import("@/lib/feature-engine")>();
+  return { ...real, cloudAiLockOn: async () => (await cloudAiLock()) ?? real.cloudAiLockOn() };
+});
+
 // A trial ClawBox is `/etc/clawbox/trial.env` (TASK-3379); off unless a case says so.
 const isTrialBox = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/trial", async (importOriginal) => ({
@@ -101,6 +108,7 @@ beforeEach(async () => {
   vi.mocked(configGet).mockImplementation(async (key: string) =>
     key === "clawai_plan_tier" ? "flash" : undefined);
   getStatus.mockResolvedValue(STATUS);
+  cloudAiLock.mockReset();
   isTrialBox.mockResolvedValue(false);
   setEnabled.mockResolvedValue(undefined);
   reloadMcp.mockResolvedValue(true);
@@ -182,6 +190,14 @@ describe("who may flip the switch", () => {
       const keeps = await POST(request({ cookie: aliceCookie(), body: { providers: ["clawbox-ai", "anthropic"] } }));
       expect(keeps.status).toBe(200);
       expect(configSet).not.toHaveBeenCalledWith("coding_agent_provider", expect.anything());
+    });
+
+    it("refuses a providers list that would move the stored default while the local-only lock hides it", async () => {
+      cloudAiLock.mockResolvedValue(true);
+      const res = await POST(request({ cookie: aliceCookie(), body: { providers: ["local"] } }));
+      expect(res.status).toBe(403);
+      expect((await res.json()).kind).toBe("owner_only");
+      expect(configSet).not.toHaveBeenCalled();
     });
 
     it.each(OWNER_ONLY)("still saves %j for the owner", async (body) => {
