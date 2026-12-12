@@ -14,6 +14,7 @@ import {
   DEFAULT_FIX_ROUNDS,
   FIX_CAP_CHOICES,
   FIX_CAP_CHOICES_SENTENCE,
+  FIX_CAP_REASON_KEYS,
   FIX_ROUND_SOURCES,
   fixCapDetail,
   fixCapSentence,
@@ -28,6 +29,8 @@ import {
   resolveFixRounds,
 } from "@/lib/coding-fix-rounds";
 import { DEFAULT_REVIEW_ROUNDS, MAX_REVIEW_ROUNDS, MIN_REVIEW_ROUNDS } from "@/lib/coding-review-state";
+import { translations } from "@/lib/translations";
+import { LANGUAGES } from "@/lib/i18n";
 
 describe("the cap's numbers", () => {
   it("defaults to 2, offers 0 (off) to 6, and is the review loop's own rounds setting", () => {
@@ -151,5 +154,27 @@ describe("reading a stored count back", () => {
     expect(parseFixCapStop({ source: "somewhere", rounds: 1 })).toBeNull();
     expect(parseFixRounds({ used: -3, max: 99, bySource: { nope: 1, checker: 2 }, stop: { source: "nope" } }))
       .toEqual({ used: 0, max: 6, bySource: { checker: 2 }, stop: null });
+  });
+});
+
+describe("the card's words (TASK-3448)", () => {
+  const KEYS = ["codingAgent.fixCap.title", "codingAgent.fixCap.count", ...Object.values(FIX_CAP_REASON_KEYS), "codingAgent.fixCap.choices"];
+
+  it("has a reason for every source", () => {
+    expect(Object.keys(FIX_CAP_REASON_KEYS).sort()).toEqual([...FIX_ROUND_SOURCES].sort());
+  });
+
+  it("words a stop in every app language, each its own, keeping the placeholders", () => {
+    const table = translations as unknown as Record<string, Record<string, string>>;
+    for (const { code } of LANGUAGES) {
+      for (const key of KEYS) {
+        const text = table[code]?.[key];
+        expect(text, `${code} ${key}`).toBeTruthy();
+        if (code !== "en") expect(text, `${code} ${key}`).not.toBe(table.en[key]);
+      }
+      expect(table[code]["codingAgent.fixCap.count"]).toContain("{count}");
+      expect(table[code]["codingAgent.fixCap.count"]).toContain("{max}");
+      expect(table[code]["codingAgent.fixCap.source.teamReview"]).toContain("{task}");
+    }
   });
 });

@@ -352,7 +352,22 @@ import {
 } from "@/lib/coding-run-worktree";
 import { worktreeHintFor, worktreeHintText, worktreeProject } from "@/lib/coding-worktree-paths";
 import { classifyFolders } from "@/lib/coding-folder-kind";
-import { isFixRoundProject, MAX_FIX_ROUND_PROJECTS, parseFixRoundsByProject, resolveFixRounds } from "@/lib/coding-fix-rounds";
+import {
+  countFixRound,
+  decideFixRound,
+  FIX_ROUND_SOURCES,
+  fixCapDetail,
+  fixCapSentence,
+  fixCapStop,
+  isFixRoundProject,
+  isFixRoundSource,
+  MAX_FIX_ROUND_PROJECTS,
+  parseFixRounds,
+  parseFixRoundsByProject,
+  resolveFixRounds,
+  type FixRoundSource,
+  type FixRounds,
+} from "@/lib/coding-fix-rounds";
 import {
   autoMergeOutstanding,
   buildReviewFeedback,
@@ -1903,6 +1918,14 @@ export interface CodingRun {
    * `review.round` stays the loop's counter; this is one run's place in it.
    */
   reviewRound: number | null;
+  /**
+   * The hard cap's count for the CHANGE this run is the origin of (TASK-3448):
+   * every fix round it was handed — the review loop's, a failed finish step's,
+   * a checker's (`recordFixRound`) — against one cap, frozen when counting
+   * started, and where the cap stopped it. Kept on the origin; a review round's
+   * own record carries none. Absent on a run nothing ever sent back.
+   */
+  fixRounds?: FixRounds | null;
   /** Things Claude Code wanted to do and was not allowed to. */
   permissionDenials: number;
   /**
@@ -5228,6 +5251,7 @@ function normalizeRun(raw: CodingRun): CodingRun {
     // hand-edited record is no loop at all, the way parsePauseReason treats a
     // reason it does not recognise.
     review: parseReviewLoop((raw as { review?: unknown }).review),
+    fixRounds: parseFixRounds((raw as { fixRounds?: unknown }).fixRounds),
     reviewLoopOf: typeof (raw as { reviewLoopOf?: unknown }).reviewLoopOf === "string"
       ? (raw as { reviewLoopOf: string }).reviewLoopOf
       : null,
@@ -10823,11 +10847,13 @@ async function beginPullRequestWatch(origin: CodingRun, input: {
   foundBy: PrFoundBy;
   reviewOk: boolean;
 }): Promise<void> {
-  // The owner's rounds setting, read HERE and frozen on the loop for the reason
-  // every other run setting is frozen: a loop that had its cap raised or
-  // lowered under it would be a different promise from the one the run started
-  // under.
-  const maxRounds = await getReviewRounds();
+  // The owner's rounds setting — the project's own cap when it has one — read
+  // HERE and frozen on the loop for the reason every other run setting is
+  // frozen: a loop that had its cap raised or lowered under it would be a
+  // different promise from the one the run started under. A change that was
+  // already counting (a finish step sent it back before the pull request)
+  // keeps the cap it started with (TASK-3448).
+  const maxRounds = origin.fixRounds?.max ?? await getFixRoundsFor(origin);
   const now = Date.now();
   origin.pr = {
     phase: maxRounds > 0 ? "review" : "waiting",
@@ -10913,7 +10939,7 @@ async function adoptRunPullRequest(
   // checks-only watcher exists to merge what this box opened, and pointing it
   // at a pull request the box did not open would be a new behaviour under an
   // owner setting that promises the opposite.
-  if ((await getReviewRounds()) <= 0) return;
+  if ((origin.fixRounds?.max ?? await getFixRoundsFor(origin)) <= 0) return;
   const branch = origin.worktree?.branch;
   if (!branch) return;
 
@@ -11540,6 +11566,9 @@ function watchReviewLoop(runId: string): void {
       base: review.base,
       sinceReadyMs: typeof review.readyAt === "number" ? Date.now() - review.readyAt : null,
       codeRabbitAskedFor: review.codeRabbitAskedFor ?? null,
+      // Every fix round of the change, the loop's own and any a finish step or
+      // a checker spent before it: one cap for all of them (TASK-3448).
+      fixRoundsUsed: run.fixRounds?.used ?? review.round,
     });
 
     // GitHub's auto-merge follows the round: on while nothing is outstanding
@@ -11564,6 +11593,14 @@ function watchReviewLoop(runId: string): void {
     if (verdict.action === "wait") { schedule(); return; }
     if (verdict.action === "done") {
       const current = loadRuns().find((r) => r.id === runId) ?? run;
+      // The cap ended it: the count and the reason go on the record, where the
+      // run's card words them in the owner's language (TASK-3448).
+      if (verdict.cap) {
+        current.fixRounds = {
+          ...(current.fixRounds ?? { used: verdict.cap.rounds, max: verdict.cap.max, bySource: { review_loop: review.round } }),
+          stop: fixCapStop({ source: "review_loop", rounds: verdict.cap.rounds, max: verdict.cap.max, openPoint: verdict.cap.openPoint, at: Date.now() }),
+        };
+      }
       const said = verdict.detail ?? (verdict.state === "clean" ? REVIEW_CLEAN_DETAIL : null);
       settleReview(current, verdict.state, verdict.state === "merged" ? said : withAutoMergeNote(said, autoMergeState));
       stop();
@@ -11739,6 +11776,13 @@ async function startFixRun(runId: string, snapshot: ReviewSnapshot): Promise<"st
         fixMode: fixPath.mode,
         fixDetail: fixPath.detail,
       };
+      // One more round against the change's cap (TASK-3448). A record from
+      // before the count starts it from the loop's own rounds.
+      after.fixRounds = countFixRound(
+        after.fixRounds ?? { used: round - 1, max: after.review.maxRounds, bySource: round > 1 ? { review_loop: round - 1 } : {}, stop: null },
+        "review_loop",
+        after.review.maxRounds,
+      );
       pushProgress(after, RUNNER_STEP.reviewRound(round, after.review.maxRounds));
       persist(true);
     }
@@ -11771,6 +11815,76 @@ function endReviewLoopFor(finished: CodingRun, detail: string): void {
   const origin = loadRuns().find((r) => r.id === finished.reviewLoopOf);
   if (!origin?.review || origin.review.state !== "working") return;
   settleReview(origin, "needs_owner", detail);
+}
+
+/**
+ * What `recordFixRound` answers — see there.
+ */
+export type FixRoundOutcome =
+  | { action: "off" }
+  | { action: "fix"; round: number; max: number }
+  | { action: "stop"; rounds: number; max: number; detail: string };
+
+/**
+ * THE CHECKER HOOK (TASK-3448): one more fix round for the change `runId`
+ * belongs to, or the cap.
+ *
+ * For anything that checks a run's change and finds it wanting — a finish
+ * step that failed (`finish_step`), a checker a later change adds
+ * (`checker`) — so its rounds count against the SAME cap as the pull
+ * request's review loop, which counts its own in `startFixRun`. Call it
+ * BEFORE handing the findings back:
+ *  - `off`  — the cap is 0: nothing was counted or stopped; do what was done
+ *             before the cap existed.
+ *  - `fix`  — counted as round `round` of `max`: hand the findings back.
+ *  - `stop` — every round is spent. The change has stopped for the owner
+ *             (`fixRounds.stop`, with the open point in one sentence), a
+ *             review loop still watching it has ended `needs_owner`, nothing
+ *             more is asked of any reviewer, and the branch is left as it is.
+ *             Hand nothing back; `detail` is the sentence and the choices.
+ *
+ * The change is the run's ORIGIN: a review round's own run counts on the run
+ * whose pull request it fixes. The cap is the one the count started with,
+ * else the loop's, else the project's as it stands now.
+ */
+export async function recordFixRound(runId: string, input: { source: FixRoundSource; openPoint: string }): Promise<FixRoundOutcome> {
+  if (!isFixRoundSource(input?.source)) {
+    throw new CodingAgentError("invalid", `A fix round's source must be one of: ${FIX_ROUND_SOURCES.join(", ")}.`);
+  }
+  const run = loadRuns().find((r) => r.id === runId);
+  if (!run) throw new CodingAgentError("not_found", "There is no coding run with that id.");
+  const originId = run.reviewLoopOf ?? run.id;
+  const found = loadRuns().find((r) => r.id === originId) ?? run;
+  const max = found.fixRounds?.max ?? found.review?.maxRounds ?? await getFixRoundsFor(found);
+  // Re-read after the await: the count is never one a concurrent write outlived.
+  const origin = loadRuns().find((r) => r.id === found.id) ?? found;
+  const earlier = origin.fixRounds?.stop;
+  if (earlier) {
+    return { action: "stop", rounds: earlier.rounds, max: earlier.max, detail: fixCapDetail(fixCapSentence(earlier.rounds, earlier.openPoint)) };
+  }
+  // A record from before the count started from the loop's own rounds.
+  const used = Math.max(origin.fixRounds?.used ?? 0, origin.review?.round ?? 0);
+  const counted: FixRounds = origin.fixRounds
+    ? { ...origin.fixRounds, used }
+    : { used, max, bySource: origin.review?.round ? { review_loop: origin.review.round } : {}, stop: null };
+  const decision = decideFixRound(used, max);
+  if (decision.action === "off") return decision;
+  if (decision.action === "fix") {
+    origin.fixRounds = countFixRound(counted, input.source, decision.max);
+    pushProgress(origin, RUNNER_STEP.fixRound(decision.round, decision.max, input.source));
+    persist(true);
+    return decision;
+  }
+  const stop = fixCapStop({ source: input.source, rounds: decision.rounds, max: decision.max, openPoint: input.openPoint, at: Date.now() });
+  const detail = fixCapDetail(fixCapSentence(stop.rounds, stop.openPoint));
+  origin.fixRounds = { ...counted, stop };
+  pushProgress(origin, RUNNER_STEP.fixCapStopped(decision.rounds, decision.max));
+  // A loop still watching the pull request ends here too: it would otherwise
+  // hand the next finding back, or ask a review bot for another look.
+  if (isReviewPending(origin.review)) settleReview(origin, "needs_owner", detail);
+  else persist(true);
+  console.error(`[coding-agent] ${origin.id} stopped at the fix-round cap (${decision.rounds} of ${decision.max}, ${input.source})`);
+  return { action: "stop", rounds: decision.rounds, max: decision.max, detail };
 }
 
 /**

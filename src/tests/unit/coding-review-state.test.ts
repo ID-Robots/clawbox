@@ -242,6 +242,23 @@ describe("decideReviewRound", () => {
     );
   });
 
+  it("counts every fix round the change had against the cap, not only the loop's own (TASK-3448)", () => {
+    const failing = snap({ checks: [check("build", "fail")] });
+    // One review round, and a finish step's round before it: the cap of 2 is spent.
+    const verdict = decideReviewRound({ ...base, round: 1, maxRounds: 2, fixRoundsUsed: 2, snapshot: failing });
+    expect(verdict).toEqual({
+      action: "done",
+      state: "needs_owner",
+      detail: "2 fix rounds did not clear it — still open: 1 failing check. Your call: one more round, accept it as it is, or stop.",
+      cap: { rounds: 2, max: 2, openPoint: "Still open: 1 failing check." },
+    });
+    // The loop's own rounds alone: one is left.
+    expect(decideReviewRound({ ...base, round: 1, maxRounds: 2, fixRoundsUsed: 1, snapshot: failing }).action).toBe("feedback");
+    expect(decideReviewRound({ ...base, round: 1, maxRounds: 2, snapshot: failing }).action).toBe("feedback");
+    // Nothing to fix is never a cap stop, however many rounds were spent.
+    expect(decideReviewRound({ ...base, round: 2, maxRounds: 2, fixRoundsUsed: 5, snapshot: snap() })).toEqual({ action: "done", state: "clean", detail: null });
+  });
+
   it("NEVER merges when the automatic review pass did not finish cleanly", () => {
     // The suite and the reviewer answer different questions, and the
     // checks-only watcher has always gated on this (decideMerge). Without it

@@ -41,6 +41,14 @@ export function isFixRoundSource(value: unknown): value is FixRoundSource {
   return typeof value === "string" && (FIX_ROUND_SOURCES as readonly string[]).includes(value);
 }
 
+/** The translation key that words a stop's reason on a card, by what produced the findings. */
+export const FIX_CAP_REASON_KEYS: Readonly<Record<FixRoundSource, string>> = {
+  review_loop: "codingAgent.fixCap.source.reviewLoop",
+  finish_step: "codingAgent.fixCap.source.finishStep",
+  team_review: "codingAgent.fixCap.source.teamReview",
+  checker: "codingAgent.fixCap.source.checker",
+};
+
 /** What the owner may do with a change the cap stopped. */
 export const FIX_CAP_CHOICES = ["continue", "accept", "stop"] as const;
 export type FixCapChoice = (typeof FIX_CAP_CHOICES)[number];

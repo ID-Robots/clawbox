@@ -542,7 +542,14 @@ export type ReviewDecision =
    *  then keep watching. */
   | { action: "ask_coderabbit" }
   | { action: "merge" }
-  | { action: "done"; state: Exclude<ReviewLoopState, "polling" | "working">; detail: string | null };
+  | {
+    action: "done";
+    state: Exclude<ReviewLoopState, "polling" | "working">;
+    detail: string | null;
+    /** Set when the fix-round cap ended the loop: the rounds the change used,
+     *  its cap, and the open point in one sentence (./coding-fix-rounds). */
+    cap?: { rounds: number; max: number; openPoint: string };
+  };
 
 /** The actionable half of a snapshot — what a round would ask the run to fix. */
 export interface ReviewProblems {
@@ -755,6 +762,12 @@ export function decideReviewRound(input: {
   sinceReadyMs?: number | null;
   /** The head the box already asked CodeRabbit about (`ReviewLoop.codeRabbitAskedFor`). */
   codeRabbitAskedFor?: string | null;
+  /**
+   * Every fix round the CHANGE has had, whatever produced its findings — a
+   * failed finish step, a checker — of which `round` are this loop's own
+   * (TASK-3448). They all count against `maxRounds`. Absent reads as `round`.
+   */
+  fixRoundsUsed?: number;
 }): ReviewDecision {
   const { snapshot, round, maxRounds, waitedMs, autoMerge, reviewOk } = input;
   // Where the pull request points now, over where it pointed when the loop
@@ -796,15 +809,19 @@ export function decideReviewRound(input: {
   }
 
   if (hasProblems(problems)) {
-    if (round >= maxRounds) {
+    const used = Math.max(round, typeof input.fixRoundsUsed === "number" && Number.isFinite(input.fixRoundsUsed) ? Math.floor(input.fixRoundsUsed) : 0);
+    if (used >= maxRounds) {
+      if (used === 0) return { action: "done", state: "needs_owner", detail: describeProblems(problems) };
       // At the cap: the open point in ONE sentence, then the owner's choices
       // (./coding-fix-rounds). Nothing more goes to the harness or a reviewer.
+      // "review rounds" while the loop's own were all there were, "fix rounds"
+      // once something else counted too.
+      const openPoint = `Still open: ${openProblems(problems)}.`;
       return {
         action: "done",
         state: "needs_owner",
-        detail: round === 0
-          ? describeProblems(problems)
-          : fixCapDetail(`${round} review ${round === 1 ? "round" : "rounds"} did not clear it — still open: ${openProblems(problems)}.`),
+        detail: fixCapDetail(`${used} ${used === round ? "review" : "fix"} ${used === 1 ? "round" : "rounds"} did not clear it — still open: ${openProblems(problems)}.`),
+        cap: { rounds: used, max: maxRounds, openPoint },
       };
     }
     return { action: "feedback", problems };

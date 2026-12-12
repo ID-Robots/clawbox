@@ -257,6 +257,131 @@ describe("the review loop's watcher", () => {
     expect(run?.pr?.phase).toBe("blocked");
   });
 
+  it("puts the cap's count and reason on the change when the cap ends the loop (TASK-3448)", async () => {
+    review.readReviewSnapshot.mockResolvedValue(snap({ checks: [{ name: "build", state: "fail", url: null }] }));
+    await boot();
+    writeRecord({ round: 2, maxRounds: 2 });
+
+    lib.resumePullRequestWatches();
+    await vi.waitFor(() => { expect(lib.getRun(RUN_ID)?.review?.state).toBe("needs_owner"); });
+
+    const run = lib.getRun(RUN_ID);
+    expect(run?.review?.detail).toBe(
+      "2 review rounds did not clear it — still open: 1 failing check. Your call: one more round, accept it as it is, or stop.",
+    );
+    expect(run?.fixRounds?.stop).toMatchObject({ source: "review_loop", rounds: 2, max: 2, openPoint: "Still open: 1 failing check.", taskId: null });
+    // Stopped cleanly: no round went out, nobody was asked for a review, the branch is the run's still.
+    expect(lib.listRuns().some((r) => r.reviewLoopOf === RUN_ID)).toBe(false);
+    expect(review.requestCodeRabbitReview).not.toHaveBeenCalled();
+    expect(run?.pr?.phase).toBe("blocked");
+    expect(run?.pr?.branch).toBe(runBranchName(RUN_ID));
+  });
+
+  it("counts a finish step's round against the same cap, so the loop stops a round earlier (TASK-3448)", async () => {
+    review.readReviewSnapshot.mockResolvedValue(snap({ checks: [{ name: "build", state: "fail", url: null }] }));
+    await boot();
+    const rec = record({ round: 1, maxRounds: 2 }) as Record<string, unknown>;
+    rec.fixRounds = { used: 2, max: 2, bySource: { finish_step: 1, review_loop: 1 }, stop: null };
+    fs.writeFileSync(path.join(root, "data", "coding-agent-runs.json"), JSON.stringify([rec]));
+
+    lib.resumePullRequestWatches();
+    await vi.waitFor(() => { expect(lib.getRun(RUN_ID)?.review?.state).toBe("needs_owner"); });
+
+    const run = lib.getRun(RUN_ID);
+    expect(run?.review?.detail).toContain("2 fix rounds did not clear it");
+    expect(run?.fixRounds).toMatchObject({ used: 2, max: 2, bySource: { finish_step: 1, review_loop: 1 }, stop: { source: "review_loop", rounds: 2 } });
+    expect(lib.listRuns().some((r) => r.reviewLoopOf === RUN_ID)).toBe(false);
+  });
+
+  describe("the checker hook (recordFixRound)", () => {
+    /** A completed run with no pull request: what a finish step would be checking. */
+    function writePlainRun(over: Record<string, unknown> = {}): void {
+      const rec = record() as Record<string, unknown>;
+      rec.pr = null;
+      rec.review = null;
+      fs.writeFileSync(path.join(root, "data", "coding-agent-runs.json"), JSON.stringify([{ ...rec, ...over }]));
+    }
+
+    it("counts a failed finish step's rounds against the cap, then stops the change for the owner", async () => {
+      await boot();
+      writePlainRun();
+      const finding = { source: "finish_step" as const, openPoint: "The build step failed: tsc exited 2.\nsrc/a.ts(3,1): error TS2322" };
+
+      expect(await lib.recordFixRound(RUN_ID, finding)).toEqual({ action: "fix", round: 1, max: 2 });
+      expect(await lib.recordFixRound(RUN_ID, finding)).toEqual({ action: "fix", round: 2, max: 2 });
+      const stopped = await lib.recordFixRound(RUN_ID, finding);
+      expect(stopped).toEqual({
+        action: "stop",
+        rounds: 2,
+        max: 2,
+        detail: "2 fix rounds did not clear it: the build step failed: tsc exited 2. Your call: one more round, accept it as it is, or stop.",
+      });
+      const run = lib.getRun(RUN_ID);
+      expect(run?.fixRounds).toMatchObject({
+        used: 2,
+        max: 2,
+        bySource: { finish_step: 2 },
+        stop: { source: "finish_step", rounds: 2, max: 2, openPoint: "The build step failed: tsc exited 2." },
+      });
+      expect(run?.progress.join("\n")).toContain("Fix round 1 of 2 (finish step)");
+      expect(run?.progress.join("\n")).toContain("Stopped at the fix-round cap (2 of 2): waiting for the owner");
+      // Asked again, it stays stopped and counts nothing more.
+      expect((await lib.recordFixRound(RUN_ID, { source: "checker", openPoint: "x" })).action).toBe("stop");
+      expect(lib.getRun(RUN_ID)?.fixRounds?.used).toBe(2);
+      // And it is on disk, so a restart reads the same stop.
+      const onDisk = JSON.parse(fs.readFileSync(path.join(root, "data", "coding-agent-runs.json"), "utf-8"));
+      expect(onDisk[0].fixRounds.stop.source).toBe("finish_step");
+    });
+
+    it("ends a review loop still watching the change when the cap stops it", async () => {
+      await boot();
+      const rec = record({ round: 1, maxRounds: 2 }) as Record<string, unknown>;
+      rec.fixRounds = { used: 1, max: 2, bySource: { review_loop: 1 }, stop: null };
+      fs.writeFileSync(path.join(root, "data", "coding-agent-runs.json"), JSON.stringify([rec]));
+
+      expect(await lib.recordFixRound(RUN_ID, { source: "checker", openPoint: "Lint failed" })).toEqual({ action: "fix", round: 2, max: 2 });
+      expect((await lib.recordFixRound(RUN_ID, { source: "checker", openPoint: "Lint failed" })).action).toBe("stop");
+      const run = lib.getRun(RUN_ID);
+      expect(run?.review?.state).toBe("needs_owner");
+      expect(run?.review?.detail).toBe("2 fix rounds did not clear it: lint failed. Your call: one more round, accept it as it is, or stop.");
+      expect(run?.pr?.phase).toBe("blocked");
+    });
+
+    it("counts a review round's own run on the run whose pull request it fixes", async () => {
+      await boot();
+      const origin = record() as Record<string, unknown>;
+      origin.pr = null;
+      origin.review = null;
+      const fix = { ...origin, id: "run-review0002", reviewLoopOf: RUN_ID, reviewRound: 1 };
+      fs.writeFileSync(path.join(root, "data", "coding-agent-runs.json"), JSON.stringify([origin, fix]));
+
+      expect(await lib.recordFixRound("run-review0002", { source: "checker", openPoint: "x" })).toEqual({ action: "fix", round: 1, max: 2 });
+      expect(lib.getRun(RUN_ID)?.fixRounds?.used).toBe(1);
+      expect(lib.getRun("run-review0002")?.fixRounds ?? null).toBeNull();
+    });
+
+    it("takes a project's own cap over the owner's", async () => {
+      await boot({ coding_agent_review_rounds: 4, coding_agent_review_rounds_by_project: { site: 1 } });
+      writePlainRun({ projectId: "site" });
+      expect(await lib.recordFixRound(RUN_ID, { source: "finish_step", openPoint: "x" })).toEqual({ action: "fix", round: 1, max: 1 });
+      expect((await lib.recordFixRound(RUN_ID, { source: "finish_step", openPoint: "x" })).action).toBe("stop");
+    });
+
+    it("is off at 0: nothing is counted or stopped, and the caller does what it did before", async () => {
+      await boot({ coding_agent_review_rounds: 0 });
+      writePlainRun();
+      expect(await lib.recordFixRound(RUN_ID, { source: "finish_step", openPoint: "x" })).toEqual({ action: "off" });
+      expect(lib.getRun(RUN_ID)?.fixRounds ?? null).toBeNull();
+    });
+
+    it("refuses a run it does not know and a source it cannot word", async () => {
+      await boot();
+      writePlainRun();
+      await expect(lib.recordFixRound("run-nope0000", { source: "checker", openPoint: "x" })).rejects.toMatchObject({ kind: "not_found" });
+      await expect(lib.recordFixRound(RUN_ID, { source: "somewhere" as never, openPoint: "x" })).rejects.toMatchObject({ kind: "invalid" });
+    });
+  });
+
   it("refuses to merge when the automatic review pass did not finish cleanly", async () => {
     // `pr.reviewOk` is written when the pull request opens and is the loop's
     // only knowledge of the reviewer. Without reading it, a green suite merged
@@ -773,11 +898,32 @@ describe("a round handed to the harness", () => {
     // one it is without the loop's counter.
     expect(fix?.reviewRound).toBe(1);
     expect(origin2?.progress.join("\n")).toMatch(/Review round 1 of 3 handed to the coding agent/);
+    // And it is one fix round against the change's cap (TASK-3448).
+    expect(origin2?.fixRounds).toMatchObject({ used: 1, max: 3, bySource: { review_loop: 1 }, stop: null });
     // The round's own commits are pushed on its way home — the run is told to
     // push and usually does, and an unpushed fix would have the loop re-read an
     // unchanged pull request until the rounds ran out.
     expect(review.pushBranch).toHaveBeenCalledWith(expect.any(String), runBranchName(started.id));
     expect(origin2?.pr?.phase).toBe("blocked");
+  });
+
+  it("holds a project with a cap of its own to it, and stops there with the count on the record (TASK-3448)", async () => {
+    const configPath = path.join(root, "data", "config.json");
+    const config = JSON.parse(fs.readFileSync(configPath, "utf-8")) as Record<string, unknown>;
+    fs.writeFileSync(configPath, JSON.stringify({ ...config, coding_agent_review_rounds_by_project: { site: 1 } }));
+    review.readReviewSnapshot.mockReset().mockResolvedValue(snap({ checks: [{ name: "build", state: "fail", url: null }] }));
+
+    const started = await lib.startRun({ task: "build the site", projectId: "site", source: "owner" });
+    await lib.waitForRun(started.id, 15_000);
+    await vi.waitFor(() => { expect(lib.getRun(started.id)?.review?.state).toBe("needs_owner"); }, { timeout: 20_000 });
+
+    const origin = lib.getRun(started.id);
+    // The project's 1, not the owner's 3.
+    expect(origin?.review?.maxRounds).toBe(1);
+    expect(origin?.review?.round).toBe(1);
+    expect(lib.listRuns().filter((r) => r.reviewLoopOf === started.id)).toHaveLength(1);
+    expect(origin?.fixRounds).toMatchObject({ used: 1, max: 1, stop: { source: "review_loop", rounds: 1, max: 1 } });
+    expect(origin?.review?.detail).toContain("1 review round did not clear it");
   });
 });
 
