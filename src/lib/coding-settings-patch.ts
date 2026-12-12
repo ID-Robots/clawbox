@@ -170,8 +170,22 @@ export async function readCodingSettings(project?: string | null): Promise<Codin
  */
 export async function readProjectFinishStepsView(project: string): Promise<ProjectFinishStepsView> {
   if (!isProjectScope(project)) throw new CodingAgentError("invalid", "That is not a project name.");
-  const { directory } = await resolveWorkingDirectory({ projectId: project });
+  const directory = await projectScopeDirectory(project);
   return { project, steps: await projectFinishStepsPlan(directory, project), maxCustom: MAX_CUSTOM_FINISH_STEPS, maxCommandChars: MAX_FINISH_STEP_COMMAND_CHARS };
+}
+
+/**
+ * The folder a project scope names: a code project of that id when there is
+ * one, else the folder of that name in the owner's project folder — the two
+ * things a run's scope can be. Refused when it is neither.
+ */
+async function projectScopeDirectory(project: string): Promise<string> {
+  try {
+    return (await resolveWorkingDirectory({ projectId: project })).directory;
+  } catch (err) {
+    if (!(err instanceof CodingAgentError)) throw err;
+    return (await resolveWorkingDirectory({ directory: project })).directory;
+  }
 }
 
 /** The view cut out of a status the caller already holds (the route re-reads once after a write). */
@@ -334,6 +348,13 @@ export async function checkCodingSettingsPatch(body: unknown, connectedProviders
     }
     const read = readProjectFinishStepsPatch(raw, opts.owner === true);
     if (!read.ok) return read.ownerOnly ? refuse(`${read.error} ${SETTINGS_PAGE_SENTENCE}`, OWNER_SETTING_KIND) : refuse(read.error);
+    // A project this box does not have is refused here, before anything is written.
+    try {
+      await projectScopeDirectory(project);
+    } catch (err) {
+      if (err instanceof CodingAgentError) return refuse(err.message);
+      throw err;
+    }
     patch.projectFinishSteps = { project, patch: read.patch };
   }
 

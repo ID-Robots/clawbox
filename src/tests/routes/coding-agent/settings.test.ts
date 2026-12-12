@@ -480,6 +480,29 @@ describe("finish steps", () => {
     expect((await (await GET(get(agent()))).json())).not.toHaveProperty("projectFinishSteps");
   });
 
+  it("reads a folder project's steps: a name that is no code project is the folder of that name in the project folder", async () => {
+    const { CodingAgentError, resolveWorkingDirectory } = await import("@/lib/coding-agent");
+    vi.mocked(resolveWorkingDirectory)
+      .mockRejectedValueOnce(new CodingAgentError("not_found", "There is no code project with that id on this ClawBox."))
+      .mockResolvedValueOnce({ directory: "/home/owner/Projects/site", projectId: null });
+    const res = await GET(get(agent(), "?project=site"));
+    expect(res.status).toBe(200);
+    expect(vi.mocked(resolveWorkingDirectory).mock.calls.slice(-2)).toEqual([[{ projectId: "site" }], [{ directory: "site" }]]);
+    expect(finish.projectFinishStepsPlan).toHaveBeenCalledWith("/home/owner/Projects/site", "site");
+    expect((await res.json()).projectFinishSteps).toMatchObject({ project: "site" });
+  });
+
+  it("refuses a change for a project this box does not have, before anything is written", async () => {
+    const { CodingAgentError, resolveWorkingDirectory } = await import("@/lib/coding-agent");
+    vi.mocked(resolveWorkingDirectory)
+      .mockRejectedValueOnce(new CodingAgentError("not_found", "There is no code project with that id on this ClawBox."))
+      .mockRejectedValueOnce(new CodingAgentError("not_found", "That folder does not exist on this ClawBox."));
+    const res = await POST(post({ projectFinishSteps: { project: "gone", steps: { "node-build": { off: true } } } }, agent()));
+    expect(res.status).toBe(400);
+    expect((await res.json()).error).toBe("That folder does not exist on this ClawBox.");
+    expect(finish.setProjectFinishSteps).not.toHaveBeenCalled();
+  });
+
   it("lets the assistant switch a project's step off, and answers that project's steps", async () => {
     const res = await POST(post({ projectFinishSteps: { project: "site", steps: { "node-build": { off: true } } } }, agent()));
     expect(res.status).toBe(200);
