@@ -691,6 +691,58 @@ describe("asking Anthropic whether a refused credential is really dead", () => {
   });
 });
 
+// TASK-3422: the chat's sign-in renews a row of the list in place (same
+// e-mail = same row) while a renewal of the OLD grant may be in flight.
+describe("a sign-in that lands while a renewal is in flight", () => {
+  const tokens = (access: string, expiresIn: number) => ({ access, refresh: `refresh-${access}`, expires: Date.now() + expiresIn });
+  const signIn = () => pool.addOAuthAccount({ email: "max@example.com", tokens: tokens("signed-in-access", 8 * 3_600_000) });
+  /** The token endpoint: the sign-in lands while the request is out, then `answer`. */
+  const signInDuring = (answer: () => Response) => vi.stubGlobal("fetch", vi.fn(async () => {
+    await signIn();
+    return answer();
+  }));
+  const renewed = () => new Response(JSON.stringify({ access_token: "late-renewed-access", refresh_token: "late-renewed-refresh", expires_in: 28_800 }), { status: 200 });
+  const refused = () => new Response("{\"error\":\"invalid_grant\"}", { status: 400 });
+
+  /** What the store holds now, read without spending anything. */
+  async function stored(): Promise<string | undefined> {
+    vi.stubGlobal("fetch", vi.fn(async () => { throw new Error("nothing should be renewed here"); }));
+    return (await pool.prepareAccount()).prepared?.credential.secret ?? undefined;
+  }
+
+  it("keeps the sign-in over a renewal that succeeded, and hands the run the sign-in's token", async () => {
+    await pool.addOAuthAccount({ label: "Max", email: "max@example.com", tokens: tokens("old-access", 5 * 60_000) });
+    signInDuring(renewed);
+    expect((await pool.prepareAccount()).prepared?.credential).toEqual({ kind: "oauth", secret: "signed-in-access" });
+    expect(await stored()).toBe("signed-in-access");
+    expect((await pool.readAccounts())[0].status).toBe("ok");
+  });
+
+  it("marks nothing for a refusal of the grant the sign-in replaced", async () => {
+    await pool.addOAuthAccount({ label: "Max", email: "max@example.com", tokens: tokens("old-access", -60_000) });
+    signInDuring(refused);
+    expect((await pool.prepareAccount()).prepared?.credential).toEqual({ kind: "oauth", secret: "signed-in-access" });
+    expect((await pool.readAccounts())[0].status).toBe("ok");
+    expect(await stored()).toBe("signed-in-access");
+  });
+
+  it("the probe keeps the sign-in over its renewal and answers ok", async () => {
+    const account = await pool.addOAuthAccount({ label: "Max", email: "max@example.com", tokens: tokens("stale-access", 8 * 3_600_000) });
+    signInDuring(renewed);
+    expect(await pool.probeAccountCredential(account.id, async () => "ok")).toBe("ok");
+    expect(await stored()).toBe("signed-in-access");
+    expect((await pool.readAccounts())[0].status).toBe("ok");
+  });
+
+  it("the probe marks nothing for a refusal of the grant the sign-in replaced, and answers ok", async () => {
+    const account = await pool.addOAuthAccount({ label: "Max", email: "max@example.com", tokens: tokens("stale-access", 8 * 3_600_000) });
+    signInDuring(refused);
+    expect(await pool.probeAccountCredential(account.id, async () => "ok")).toBe("ok");
+    expect((await pool.readAccounts())[0].status).toBe("ok");
+    expect(await stored()).toBe("signed-in-access");
+  });
+});
+
 describe("going back on the account a run was refused on (TASK-2139)", () => {
   const tokens = (access: string) => ({ access, refresh: `refresh-${access}`, expires: Date.now() + 8 * 3_600_000 });
 
