@@ -388,7 +388,7 @@ import {
   type RunAttempt,
 } from "@/lib/coding-deliverable";
 import { checkDeliverable, type DeliverableSandbox } from "@/lib/coding-deliverable-check";
-import { decideFinishSteps, failedSteps, finishStepsNeedOwnerReason, finishStepsNudge, parseFinishStepsRecord, type FinishStepsRecord } from "@/lib/coding-finish-steps";
+import { decideFinishSteps, failedSteps, finishStepsNeedOwnerReason, finishStepsNudge, parseFinishStepsRecord, type FinishStepOutcome, type FinishStepsRecord } from "@/lib/coding-finish-steps";
 import { FINISH_STEPS_CONFIG_KEY, projectFinishStepsPlan, readFinishStepsSwitch, runFinishSteps } from "@/lib/coding-finish-steps-run";
 import { commitRunWork, headCommitShort, lastCommit, type LastCommit, newestCommitSince } from "@/lib/coding-git";
 import { healWorktreePaths } from "@/lib/coding-worktree-heal";
@@ -12143,10 +12143,16 @@ async function settleFinishSteps(run: CodingRun, state: LiveRun, restoreCarried:
   // The run keeps its parallel-run slot while its steps run (assertCanSpawn):
   // it is not over, and a hand-back respawns it without asking for one.
   runsInFinishSteps.add(run.id);
+  // The run's secrets, back for as long as the steps run: everything a step
+  // prints is scrubbed with them before it is stored, shown or sent back
+  // (the settle's cleanup dropped them). Dropped again on every way out,
+  // unless the run is back at work holding them.
+  restoreCarried();
   try {
     return await settleFinishStepsHeld(run, state, restoreCarried);
   } finally {
     runsInFinishSteps.delete(run.id);
+    if (run.status !== "running") dropRunSecrets(run.id);
   }
 }
 
@@ -12162,16 +12168,18 @@ async function settleFinishStepsHeld(run: CodingRun, state: LiveRun, restoreCarr
       if (plan.length > 0) {
         pushProgress(run, RUNNER_STEP.finishStepsStarted(plan.filter((s) => s.enabled).length));
         persist(true);
-        const outcomes = await runFinishSteps(run.directory, plan, {
+        const scrub = (o: FinishStepOutcome): FinishStepOutcome => ({ ...o, output: redactForRun(run.id, o.output), reason: o.reason === null ? null : redactForRun(run.id, o.reason) });
+        const outcomes = (await runFinishSteps(run.directory, plan, {
           sandbox: () => finishStepsSandbox(run),
           since: run.headAtStart,
-          onStep: (o) => {
+          onStep: (step) => {
+            const o = scrub(step);
             pushProgress(run, o.result === "pass"
               ? RUNNER_STEP.finishStepPassed(o.name, Math.round(o.durationMs / 1000))
               : o.result === "fail" ? RUNNER_STEP.finishStepFailed(o.name, o.reason ?? "failed") : RUNNER_STEP.finishStepSkipped(o.name, o.reason ?? "skipped"));
             persist(true);
           },
-        });
+        })).map(scrub);
         decided = decideFinishSteps(run.finishSteps, outcomes);
         run.finishSteps = decided.record;
       }

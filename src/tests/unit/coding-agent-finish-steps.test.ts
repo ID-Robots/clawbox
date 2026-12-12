@@ -240,3 +240,33 @@ describe("a run in a copy of its own (a git project)", () => {
     expect(git(gitProject, "show", "main:fixed.txt")).toBe("ok");
   });
 });
+
+describe("a step that prints one of the run's secrets", () => {
+  const TOKEN = "finish-step-secret-0123456789";
+
+  it("leaves no trace of the value in the record, the progress lines, the error or the run's next stdin", async () => {
+    writeConfig({ coding_agent_inject_secrets: true });
+    const secrets = await import("@/lib/project-secrets");
+    secrets._resetSecretKeyCacheForTests();
+    await secrets.setSecret({ name: "DEPLOY_TOKEN", value: TOKEN, scope: "@box", inject: true });
+    // The harness has the secret in its environment and leaves it in a file; the step prints that file.
+    installHarness(Infinity, 'printf "%s\\n" "$DEPLOY_TOKEN" > "$PWD/token.txt"');
+    plan.steps = [{ ...FIXED, command: "cat token.txt; exit 1" }];
+    const started = await lib.startRun({ task: "build it", projectId: "site", source: "owner" });
+    const run = await settledForGood(started.id);
+
+    expect(run.status).toBe("gave_up");
+    expect(fs.readFileSync(path.join(projectDir, "token.txt"), "utf-8")).toContain(TOKEN);
+    expect(run.finishSteps?.steps[0].output).toBe("<secret:DEPLOY_TOKEN>");
+    expect(JSON.stringify(run)).not.toContain(TOKEN);
+    expect(run.progress.join("\n")).not.toContain(TOKEN);
+    expect(run.error ?? "").not.toContain(TOKEN);
+    const stdin = stdinLog();
+    expect(stdin).toHaveLength(2);
+    expect(stdin[1]).toContain("<secret:DEPLOY_TOKEN>");
+    expect(stdin.join("\n")).not.toContain(TOKEN);
+    // The runs file on disk, too.
+    await vi.waitFor(() => expect(fs.readFileSync(path.join(root, "data", "coding-agent-runs.json"), "utf-8")).toContain("<secret:DEPLOY_TOKEN>"));
+    expect(fs.readFileSync(path.join(root, "data", "coding-agent-runs.json"), "utf-8")).not.toContain(TOKEN);
+  });
+});
