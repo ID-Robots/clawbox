@@ -199,6 +199,18 @@ describe("every task's check.mjs", () => {
     expect(r.failed).toEqual(["the hidden tests pass"]);
   }, 60_000);
 
+  it("web-page: a period handed to formatPrice beside a nested call is accepted, a one-argument call is not", async () => {
+    const [task] = loadTasks(TASKS_DIR, "web-page");
+    const dir = path.join(tmp, "nested");
+    solvedCopy(task, dir);
+    const file = path.join(dir, "app.js");
+    const src = fs.readFileSync(file, "utf8");
+    fs.writeFileSync(file, src.replace("formatPrice(card.dataset.plan, period)", 'formatPrice(card.getAttribute("data-plan"), String(period))'));
+    expect((await runCheck(task, dir)).failed).toEqual([]);
+    fs.writeFileSync(file, src.replace("formatPrice(card.dataset.plan, period)", 'formatPrice(card.getAttribute("data-plan"))'));
+    expect((await runCheck(task, dir)).failed).toEqual(["the page script passes a period to formatPrice"]);
+  }, 60_000);
+
   it("docs-only: a code edit beside the docs is not accepted", async () => {
     const [task] = loadTasks(TASKS_DIR, "docs-only");
     const dir = path.join(tmp, "docs");

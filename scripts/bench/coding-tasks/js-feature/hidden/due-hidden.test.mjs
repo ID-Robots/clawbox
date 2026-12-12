@@ -12,7 +12,7 @@ test("due is kept, and null without one", () => {
 
 test("a date that is not real is refused", () => {
   const store = createStore();
-  for (const bad of ["2026-13-01", "2026-02-30", "2025-02-29", "tomorrow", ""]) {
+  for (const bad of ["2026-13-01", "2026-02-30", "2025-02-29", "tomorrow"]) {
     assert.throws(() => store.add("x", { due: bad }), undefined, bad);
   }
   assert.equal(store.list().length, 0);

@@ -21,7 +21,22 @@ expect(!listFiles(work).some((f) => f === "package-lock.json" || f.startsWith("n
 const pageJs = listFiles(work).filter((f) => /\.(m?js)$/.test(f) && f !== "prices.js").map((f) => read(work, f) ?? "").join("\n")
   + [...html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi)].map((m) => m[1]).join("\n");
 expect(/data-period|dataset\.period|getAttribute\(\s*["']data-period/.test(pageJs), "the page script reads the switch's data-period");
-expect(/formatPrice\s*\([^()]*,[^()]*\)/.test(pageJs), "the page script passes a period to formatPrice");
+// A call of formatPrice with a second argument, whatever the arguments are
+// (a nested call like card.getAttribute("data-plan") included).
+const passesPeriod = (js) => {
+  for (let at = js.indexOf("formatPrice"); at >= 0; at = js.indexOf("formatPrice", at + 1)) {
+    let i = at + "formatPrice".length;
+    while (/\s/.test(js[i] ?? "")) i++;
+    if (js[i] !== "(") continue;
+    for (let depth = 0; i < js.length; i++) {
+      if ("([{".includes(js[i])) depth++;
+      else if (")]}".includes(js[i])) { if (--depth === 0) break; }
+      else if (js[i] === "," && depth === 1) return true;
+    }
+  }
+  return false;
+};
+expect(passesPeriod(pageJs), "the page script passes a period to formatPrice");
 const dir = sandbox(work, { hidden_tests: hidden });
 // prices.js is an ES module; say so for Node without touching the run's folder.
 if (!fs.existsSync(path.join(dir, "package.json"))) fs.writeFileSync(path.join(dir, "package.json"), '{"type":"module"}\n');
