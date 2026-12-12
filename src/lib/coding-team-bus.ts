@@ -42,13 +42,16 @@ import {
   saveBoard,
   setRepoMap,
   setShape,
+  setTaskAcceptance,
   submitResult,
   updateStatus,
 } from "@/lib/coding-team-board";
 import { MAX_TEAM_MESSAGE_CHARS, NOTED_REFUSALS, TEAM_MESSAGE_TARGETS, type TeamMessageRefusal, type TeamMessageTarget } from "@/lib/coding-team-messages";
+import { parseRunAcceptance, type RunAcceptance } from "@/lib/coding-acceptance";
 
 export type TeamMessage =
-  | { type: "task"; task_description: string; depends_on?: string[]; files_hint?: string[]; origin?: "plan" | "lead"; note?: string }
+  /** `acceptance`: the task's checks record, set only while the owner's acceptance switch is on (src/lib/coding-acceptance.ts). */
+  | { type: "task"; task_description: string; depends_on?: string[]; files_hint?: string[]; origin?: "plan" | "lead"; note?: string; acceptance?: RunAcceptance | null }
   /** The planner sizes the team; `box_width` is how many runs the box allows at once, for the log line (setShape). */
   | { type: "shape"; parallelism: number; review: ReviewMode; rationale: string; box_width?: number }
   /** The planner's map of what the goal touches (setRepoMap): every worker and reviewer is handed it. */
@@ -68,6 +71,8 @@ export type TeamMessage =
   | { type: "budget_reopen"; task_id: string; notes: string }
   /** The system records where the team's pull request stands (recordTeamPr). */
   | { type: "pr"; pr: TeamPr; note: string }
+  /** The system replaces a task's acceptance record — a drafted list copied on, a reviewer's or checker's results (setTaskAcceptance). */
+  | { type: "acceptance"; task_id: string; acceptance: RunAcceptance; note?: string }
   | { type: "final_review"; verdict: "accepted" | "rejected"; notes: string }
   | { type: "alert"; reason: string; task_id?: string }
   /** A guardrail line that is not an alert (postNote): the system's only. */
@@ -102,6 +107,12 @@ export function validateMessage(m: unknown): string | null {
       if (msg.files_hint !== undefined && (!Array.isArray(msg.files_hint) || !msg.files_hint.every((f) => typeof f === "string"))) return "files_hint must be a list of paths.";
       if (msg.origin !== undefined && msg.origin !== "plan" && msg.origin !== "lead") return "A task's origin is plan or lead.";
       if (msg.note !== undefined && typeof msg.note !== "string") return "A task's note must be text.";
+      if (msg.acceptance !== undefined && msg.acceptance !== null && parseRunAcceptance(msg.acceptance) === null) return "A task's acceptance is not an acceptance record.";
+      return null;
+    case "acceptance":
+      if (typeof msg.task_id !== "string" || !TASK_ID.test(msg.task_id)) return "An acceptance record needs a task_id.";
+      if (parseRunAcceptance(msg.acceptance) === null) return "An acceptance record must be one the box writes.";
+      if (msg.note !== undefined && typeof msg.note !== "string") return "An acceptance record's note must be text.";
       return null;
     case "shape":
       if (typeof msg.parallelism !== "number" || !Number.isInteger(msg.parallelism) || msg.parallelism < 1) return "A shape's parallelism is a whole number of at least 1.";
@@ -227,6 +238,7 @@ export class TeamBus {
         case "final_reopen": task = reopenForFinalReview(this.board, actor, message.task_id, message.notes); break;
         case "budget_reopen": task = reopenAfterStop(this.board, actor, message.task_id, message.notes); break;
         case "pr": recordTeamPr(this.board, actor, message.pr, message.note); break;
+        case "acceptance": task = setTaskAcceptance(this.board, actor, message.task_id, message.acceptance, message.note); break;
         case "final_review": recordFinalReview(this.board, actor, message.verdict, message.notes); break;
         case "alert": raiseAlert(this.board, actor, message.reason, message.task_id); break;
         case "note": postNote(this.board, actor, message.text, message.task_id, message.read_only_refusals); break;
