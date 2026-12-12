@@ -2090,10 +2090,10 @@ export function registerCodingAgentTools(reg: Registrar, ctx: Pick<McpContext, "
       generate_media: z.boolean().optional().describe("May a run have the box draw pictures and speak clips into its project?"),
       git_author_name: z.string().max(MAX_GIT_AUTHOR_CHARS).optional().describe("Who the box commits as when the project has no identity of its own. \"\" clears it."),
       git_author_email: z.string().max(MAX_GIT_AUTHOR_CHARS).optional().describe("The e-mail of that commit identity. \"\" clears it."),
-      fix_rounds: z.number().int().min(0).max(AGENT_MAX_FIX_ROUNDS).optional().describe("Review-and-fix rounds one change gets before it stops for the owner; 0 turns the cap and the PR loop off."),
+      fix_rounds: z.number().int().min(0).max(AGENT_MAX_FIX_ROUNDS).optional().describe("Review-and-fix rounds one change gets before it stops for the owner. 0 (off) is the owner's alone: refused here."),
       fix_rounds_project: zOptText(100, "A project's name, to give it a fix-round cap of its own with fix_rounds_project_rounds."),
       // One flat string (no anyOf in the emitted schema): a number 0–max, or a reset word.
-      fix_rounds_project_rounds: z.coerce.string().regex(new RegExp(`^(?:[0-${AGENT_MAX_FIX_ROUNDS}]|${ROLE_RESET_WORDS.join("|")})$`, "i")).optional().describe(`That project's cap, 0–${AGENT_MAX_FIX_ROUNDS}; ${ROLE_RESET_WORDS.join("/")} takes it off so the owner's applies.`),
+      fix_rounds_project_rounds: z.coerce.string().regex(new RegExp(`^(?:[0-${AGENT_MAX_FIX_ROUNDS}]|${ROLE_RESET_WORDS.join("|")})$`, "i")).optional().describe(`That project's cap, 0–${AGENT_MAX_FIX_ROUNDS}; ${ROLE_RESET_WORDS.join("/")} takes it off so the owner's applies. 0 is the owner's alone.`),
       review_bots: z.array(z.string().max(100)).max(AGENT_MAX_REVIEW_BOTS).optional().describe("Only [\"default\"]: puts the default review-bot list back. Any other list is refused: naming bots is the owner's."),
       finish_steps: z.boolean().optional().describe("Run each project's own lint, tests and build after a single run says it is done."),
       project: zOptText(64, "The project finish_steps_off / finish_steps_on are about (its folder name)."),

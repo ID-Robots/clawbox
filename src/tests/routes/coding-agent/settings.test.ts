@@ -62,6 +62,8 @@ vi.mock("@/lib/coding-finish-steps-run", async (importOriginal) => ({
 const getConnectedProviders = vi.hoisted(() => vi.fn());
 /** The projects with a fix-round cap of their own, as stored. */
 const projectCaps = vi.hoisted(() => ({ value: {} as Record<string, number> }));
+/** The owner's own fix-round cap, as stored. */
+const ownerCap = vi.hoisted(() => ({ value: 2 }));
 /** What is stored for the roles — the real patch logic runs against it. */
 const stored = vi.hoisted(() => ({ roles: {} as Record<string, unknown> }));
 
@@ -75,6 +77,7 @@ vi.mock("@/lib/coding-agent", async (importOriginal) => {
     getCodingAgentStatus: getStatus,
     getConnectedProviders,
     getProjectReviewRounds: async () => projectCaps.value,
+    getReviewRounds: async () => ownerCap.value,
     resolveWorkingDirectory: vi.fn(async (input: { projectId?: string }) => ({ directory: `/srv/projects/${input.projectId}`, projectId: input.projectId })),
     checkRoleModelsPatch: async (patch: unknown) => {
       const r = applyRoleModelsPatch(stored.roles as RoleModels, patch);
@@ -174,6 +177,7 @@ beforeEach(async () => {
   vi.clearAllMocks();
   stored.roles = {};
   projectCaps.value = {};
+  ownerCap.value = 2;
   getStatus.mockResolvedValue(STATUS);
   getConnectedProviders.mockResolvedValue(["clawbox-ai", "anthropic"]);
   setters.setEffort.mockImplementation(async (v: string) => v);
@@ -358,7 +362,6 @@ describe("each settable field round-trips through the enable route's own setter"
     ["teamsPerProject", { teamsPerProject: "multi" }, () => setters.setTeamsPerProject, "multi"],
     ["generateMedia", { generateMedia: false }, () => setters.setGenerateMedia, false],
     ["fixRounds", { fixRounds: 3 }, () => setters.setReviewRounds, 3],
-    ["fixRounds", { fixRounds: 0 }, () => setters.setReviewRounds, 0],
     ["fixRoundsByProject", { fixRoundsByProject: { shop: 1, blog: null } }, () => setters.setProjectReviewRounds, { shop: 1, blog: null }],
     ["reviewBots", { reviewBots: null }, () => setters.setReviewBots, null],
   ] as const)("%s", async (field, body, setter, value) => {
@@ -388,6 +391,26 @@ describe("each settable field round-trips through the enable route's own setter"
       expect(setters.setReviewBots).toHaveBeenLastCalledWith(bots);
       expect((await ok.json()).changed).toEqual(["reviewBots"]);
     }
+  });
+
+  it("takes the cap OFF from the owner's own session alone: the assistant may set 1 or more (TASK-3448)", async () => {
+    // Off hands a pull request to the checks-only watcher, which merges on green and reads no review.
+    ownerCap.value = 0;
+    for (const body of [{ fixRounds: 0 }, { fixRoundsByProject: { shop: 0 } }, { fixRoundsByProject: { blog: 1, shop: null } }]) {
+      const refused = await POST(post({ reviewPass: true, ...body }, agent()));
+      expect(refused.status, JSON.stringify(body)).toBe(400);
+      const json = await refused.json();
+      expect(json.kind).toBe("invalid");
+      expect(json.error).toMatch(/not the assistant's to do/);
+    }
+    for (const s of everySetter()) expect(s).not.toHaveBeenCalled();
+    // A project's cap may go when the same patch puts the owner's cap back on.
+    expect((await POST(post({ fixRounds: 2, fixRoundsByProject: { shop: null } }, agent()))).status).toBe(200);
+    for (const body of [{ fixRounds: 0 }, { fixRoundsByProject: { shop: 0 } }, { fixRoundsByProject: { shop: null } }]) {
+      const ok = await POST(post(body, owner()));
+      expect(ok.status, JSON.stringify(body)).toBe(200);
+    }
+    expect(setters.setReviewRounds).toHaveBeenLastCalledWith(0);
   });
 
   it("leaves the team settings' setters alone when the body does not name them", async () => {

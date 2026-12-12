@@ -46,6 +46,7 @@ import {
   CodingAgentError,
   getCodingAgentStatus,
   getProjectReviewRounds,
+  getReviewRounds,
   HISTORY_RETENTION_MODES,
   hostMaxParallelRuns,
   MIN_MAX_PARALLEL_RUNS,
@@ -269,6 +270,14 @@ const refuse = (error: string, kind: typeof OWNER_SETTING_KIND | "invalid" = "in
 export const REVIEW_BOTS_OWNER_REFUSAL =
   "The review-bot list is not the assistant's to change: it decides whose change requests a pull request may be merged past. The assistant may only put the default list back.";
 
+/**
+ * What the assistant is told when it turns the fix-round cap off — `invalid`
+ * for the same reason. Off hands a pull request to the checks-only watcher,
+ * which merges on green and reads no review: the merge gate again.
+ */
+export const FIX_ROUNDS_OFF_OWNER_REFUSAL =
+  "Turning the fix-round cap off (0) is not the assistant's to do: a pull request is then merged once its checks pass, with no review read. The assistant may set 1 or more.";
+
 /** The sentence a bad switch value gets — the setters' own wording, per switch. */
 const SWITCH_REFUSAL: Readonly<Record<string, string>> = {
   reviewPass: "The review pass switch must be true or false.",
@@ -337,10 +346,18 @@ export async function checkCodingSettingsPatch(body: unknown, connectedProviders
     if (typeof rounds !== "number" || !Number.isInteger(rounds) || rounds < MIN_FIX_ROUNDS || rounds > MAX_FIX_ROUNDS) {
       return refuse(`The fix-round cap must be a whole number between ${MIN_FIX_ROUNDS} and ${MAX_FIX_ROUNDS} (0 turns it off).`);
     }
+    if (rounds === 0 && opts.owner !== true) return refuse(FIX_ROUNDS_OFF_OWNER_REFUSAL);
   }
   if ("fixRoundsByProject" in patch) {
     const refusal = checkProjectReviewRounds(patch.fixRoundsByProject, await getProjectReviewRounds());
     if (refusal) return refuse(refusal);
+    if (opts.owner !== true) {
+      // Off for a project is a 0 of its own, or its cap taken off while the
+      // owner's own cap is (or stays) 0.
+      const caps = Object.values(patch.fixRoundsByProject as Record<string, number | null>);
+      const ownerCap = "fixRounds" in patch ? patch.fixRounds : await getReviewRounds();
+      if (caps.includes(0) || (ownerCap === 0 && caps.includes(null))) return refuse(FIX_ROUNDS_OFF_OWNER_REFUSAL);
+    }
   }
   if ("reviewBots" in patch && patch.reviewBots !== null) {
     if (!normalizeReviewBots(patch.reviewBots)) return refuse(REVIEW_BOTS_REFUSAL);
