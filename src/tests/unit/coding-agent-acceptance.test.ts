@@ -638,3 +638,23 @@ describe("the checker's session, as both runners are handed it", () => {
     expect(flagValue(withBrief, "--append-system-prompt")).toBe(`${flagValue(before, "--append-system-prompt")} Acceptance checks: be done.`);
   });
 });
+
+describe("the builder's brief", () => {
+  it("keeps an ordinary writing run's system prompt inside the token diet's budget with the draft instruction on", async () => {
+    // The budget coding-agent-token-diet.test.ts holds an ordinary run to.
+    const { acceptanceBrief } = await import("@/lib/coding-acceptance");
+    const run = { id: "run-aaaaaaaa", directory: "/home/clawbox/Projects/site" };
+    const args = lib.buildRunArgs({
+      effort: lib.DEFAULT_EFFORT,
+      provider: "clawbox-ai",
+      run,
+      cpuBudget: 2,
+      lessonChannel: true,
+      reviewedSeparately: false,
+      acceptance: acceptanceBrief({ checks: [], draftFile: "/home/clawbox/clawbox/data/coding-agent-artifacts/run-aaaaaaaa/acceptance.json" }),
+    });
+    const prompt = args[args.indexOf("--append-system-prompt") + 1];
+    expect(prompt).toContain("Acceptance checks: before you change anything");
+    expect(prompt.length).toBeLessThanOrEqual(10_000);
+  });
+});
