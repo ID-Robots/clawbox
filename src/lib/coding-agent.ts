@@ -1036,7 +1036,8 @@ async function judgeTeamSlot(
     const othersStarting = Math.max(0, store.startingRuns - atGate);
     const own = live.filter((r) => r.team?.id === team.id).length + ownStarting;
     if (own >= MAX_TEAM_WORKERS) return { ok: false, wait: true, reason: `The team already has ${own} runs going.` };
-    const holding = parallelSlotHolders(live).length + othersStarting + ownStarting;
+    // …and the runs whose finish steps are running: each still holds its slot.
+    const holding = parallelSlotHolders(live).length + othersStarting + ownStarting + runsInFinishSteps.size;
     if (holding >= limit) {
       return { ok: false, wait: true, reason: `This ClawBox is already starting or running ${holding} coding runs at once, which is all it allows; the team waits for a free slot.` };
     }
@@ -5744,6 +5745,8 @@ interface RunStore {
   settleChains?: Map<string, Promise<void>>;
   /** Runs settled lost at boot whose scope nobody could ask about: their worktree is kept as it is (settleRunWorktree). */
   keepTrees: Set<string>;
+  /** Runs whose finish steps are running, and whether the owner pressed Stop meanwhile — see settleFinishSteps. Optional: a store from an older module. */
+  finishStepsRunning?: Map<string, { stop: boolean }>;
   /** Runs whose record says settled while their commit is still being made — see waitForRun. */
   unannounced: Set<string>;
   /** One lifecycle change at a time per run — see transitions. */
@@ -12142,7 +12145,7 @@ async function finishStepsSandbox(run: CodingRun): Promise<DeliverableSandbox | 
 async function settleFinishSteps(run: CodingRun, state: LiveRun, restoreCarried: () => void): Promise<"go_on" | "handed_back"> {
   // The run keeps its parallel-run slot while its steps run (assertCanSpawn):
   // it is not over, and a hand-back respawns it without asking for one.
-  runsInFinishSteps.add(run.id);
+  runsInFinishSteps.set(run.id, { stop: false });
   // The run's secrets, back for as long as the steps run: everything a step
   // prints is scrubbed with them before it is stored, shown or sent back
   // (the settle's cleanup dropped them). Dropped again on every way out,
@@ -12156,8 +12159,18 @@ async function settleFinishSteps(run: CodingRun, state: LiveRun, restoreCarried:
   }
 }
 
-/** Runs whose finish steps are running: they hold their slot (see settleFinishSteps). */
-const runsInFinishSteps = new Set<string>();
+/**
+ * Runs whose finish steps are running (see settleFinishSteps): each holds its
+ * slot in both spawn gates, its record is kept, and a Stop is remembered. In
+ * the process-shared store, like every other table of live state.
+ */
+const runsInFinishSteps: Map<string, { stop: boolean }> =
+  store.finishStepsRunning ?? (store.finishStepsRunning = new Map<string, { stop: boolean }>());
+
+/** Are this run's finish steps running? Its record reads `completed` meanwhile. */
+export function finishStepsRunning(runId: string): boolean {
+  return runsInFinishSteps.has(runId);
+}
 
 async function settleFinishStepsHeld(run: CodingRun, state: LiveRun, restoreCarried: () => void): Promise<"go_on" | "handed_back"> {
   let decided: ReturnType<typeof decideFinishSteps> | null = null;
@@ -12190,6 +12203,13 @@ async function settleFinishStepsHeld(run: CodingRun, state: LiveRun, restoreCarr
 
   const failed = failedSteps(decided?.record);
   const names = failed.map((s) => s.name).join(", ");
+  // The owner pressed Stop while the steps ran: nothing goes back to work, and
+  // the rest of the settle treats the run as stopped (no review pass, no push).
+  if (runsInFinishSteps.get(run.id)?.stop) {
+    state.endRequested = "stop";
+    if (decided?.action === "hand_back") decided = { action: "needs_owner", record: { ...decided.record, handedBack: false, verdict: "needs_owner" } };
+    if (decided) run.finishSteps = decided.record;
+  }
   if (decided?.action === "hand_back") {
     const handed = handBackToRun(run, state, restoreCarried, finishStepsNudge(failed), names);
     if (handed !== "refused") return "handed_back";
@@ -12229,6 +12249,8 @@ async function settleFinishStepsHeld(run: CodingRun, state: LiveRun, restoreCarr
  */
 function handBackToRun(run: CodingRun, state: LiveRun, restoreCarried: () => void, nudge: string, names: string): "spawned" | "refused" | "failed" {
   if (!run.sessionId || (!runsOnLocalEngine(run.provider) && isCloudAiLockedSync())) return "refused";
+  // The record or its folder may have gone while the steps ran: nothing is respawned then.
+  if (!loadRuns().includes(run) || !fs.existsSync(run.directory)) return "refused";
   run.status = "running";
   run.completedAt = null;
   run.exitCode = null;
@@ -15053,7 +15075,7 @@ export async function startRun(input: StartRunInput): Promise<CodingRun> {
 
     if (resumeRunId) {
       if (!previous) throw new CodingAgentError("not_found", "There is no coding run with that id to resume.");
-      if (previous.status === "running") throw new CodingAgentError("busy", "That run is still in progress; wait for it to finish before resuming it.");
+      if (previous.status === "running" || runsInFinishSteps.has(previous.id)) throw new CodingAgentError("busy", "That run is still in progress; wait for it to finish before resuming it.");
       // A caller asking for a FRESH session is not asking to resume: it wants
       // the chain — the folder, the worktree and its branch, the project, the
       // provider and the model — and has already decided the session is gone.
@@ -15804,6 +15826,8 @@ function folderPresent(directory: string): boolean {
  * process. Only the folder's ABSENCE answers no — see folderPresent.
  */
 function heldOn(r: CodingRun): boolean {
+  // A run whose finish steps are running is not history either: its record reads `completed` meanwhile.
+  if (runsInFinishSteps.has(r.id)) return true;
   return holdsResumableSession(r.status) && (isLive(r.status) || folderPresent(r.directory));
 }
 
@@ -15924,6 +15948,14 @@ export function stopRun(id: string): CodingRun {
     // The pause told the chat nothing (it is not an ending); this is one.
     announceEndingToChat(run);
     return cloneRun(run);
+  }
+  // Its finish steps are running (settleFinishSteps): the Stop is remembered,
+  // so no hand-back respawns it; the steps' results are still recorded.
+  const steps = runsInFinishSteps.get(id);
+  if (steps && !steps.stop) {
+    steps.stop = true;
+    pushProgress(run, RUNNER_STEP.stopRequested);
+    persist();
   }
   if (run.status !== "running") return cloneRun(run);
   const state = live.get(id);

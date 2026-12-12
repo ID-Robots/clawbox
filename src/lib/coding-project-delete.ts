@@ -78,7 +78,7 @@ import { DATA_DIR } from "@/lib/config-store";
 import { gitIn, WORKTREES_DIR } from "@/lib/coding-team-worktree";
 import type { ChildResult } from "@/lib/child-run";
 import { isLive } from "@/lib/coding-agent-status";
-import { getDefaultDirectory, listRuns, projectDirectoryOf, type CodingProjectKind, type CodingRun } from "@/lib/coding-agent";
+import { finishStepsRunning, getDefaultDirectory, listRuns, projectDirectoryOf, type CodingProjectKind, type CodingRun } from "@/lib/coding-agent";
 import { beginProjectRemoval, runStartingIn } from "@/lib/coding-project-removal-lock";
 import { deleteSecretsForScope, listSecrets } from "@/lib/project-secrets";
 import { deleteProjectMcpAllowlist } from "@/lib/project-mcp-servers";
@@ -397,7 +397,8 @@ export function liveRunsInProject(target: Pick<ProjectTarget, "folder" | "kind" 
   const roots = [path.resolve(target.directory), path.resolve(target.real)];
   return listRuns()
     .filter((run) => {
-      if (!isLive(run.status)) return false;
+      // A run whose finish steps are running works in the folder too, though its record reads `completed`.
+      if (!isLive(run.status) && !finishStepsRunning(run.id)) return false;
       if (target.kind === "codeProject" && run.projectId === target.folder) return true;
       // A multi-folder run (TASK-2757) works in a copy of each of its repositories: every one of them is in use.
       const worked = [run.directory, projectDirectoryOf(run), ...(run.multiFolder?.folders.map((f) => f.project) ?? [])]

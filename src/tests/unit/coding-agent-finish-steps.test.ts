@@ -270,3 +270,76 @@ describe("a step that prints one of the run's secrets", () => {
     expect(fs.readFileSync(path.join(root, "data", "coding-agent-runs.json"), "utf-8")).not.toContain(TOKEN);
   });
 });
+
+describe("while a run's finish steps are running", () => {
+  // Slow enough to act while it runs; fails unless fixed.txt is there.
+  const SLOW: FinishStepPlan = { ...FIXED, command: `sleep 2; ${FIXED.command}` };
+
+  async function stepsRunning(id: string): Promise<void> {
+    await vi.waitFor(() => {
+      expect(lib.getRun(id)?.progress.join("\n")).toMatch(/Running \d+ finish steps?/);
+      expect(lib.finishStepsRunning(id)).toBe(true);
+    }, { timeout: 20_000, interval: 20 });
+  }
+
+  it("keeps the record through the owner's Clear", async () => {
+    plan.steps = [SLOW];
+    installHarness(2);
+    const started = await lib.startRun({ task: "build it", projectId: "site", source: "owner" });
+    await stepsRunning(started.id);
+    lib.clearFinishedRuns();
+    expect(lib.getRun(started.id)).not.toBeNull();
+    const run = await settledForGood(started.id);
+    expect(run.status).toBe("completed");
+    expect(lib.getRun(started.id)).not.toBeNull();
+  });
+
+  it("respawns nothing when the run's folder went while they ran: it settles once, needing the owner", async () => {
+    plan.steps = [{ ...FIXED, command: `sleep 1; rm -rf ${JSON.stringify(projectDir)}; exit 1` }];
+    installHarness();
+    const started = await lib.startRun({ task: "build it", projectId: "site", source: "owner" });
+    const run = await settledForGood(started.id);
+    expect(run.status).toBe("gave_up");
+    expect(run.finishSteps).toMatchObject({ verdict: "needs_owner", handedBack: false });
+    expect(stdinLog()).toHaveLength(1);
+    expect(lib.finishStepsRunning(started.id)).toBe(false);
+    expect(announceCodingAgent).toHaveBeenCalledTimes(1);
+  });
+
+  it("holds the run's slot in the team gate too (one run at a time)", async () => {
+    writeConfig({ coding_agent_max_parallel_runs: 1 });
+    plan.steps = [SLOW];
+    installHarness(2);
+    const started = await lib.startRun({ task: "build it", projectId: "site", source: "owner" });
+    await stepsRunning(started.id);
+    const team = { id: "team-finish", role: "worker" as const, taskId: null };
+    expect(await lib.teamSpawnSlot(team)).toMatchObject({ ok: false, wait: true, reason: expect.stringContaining("1 coding runs at once") });
+    await settledForGood(started.id);
+    await vi.waitFor(() => expect(lib.finishStepsRunning(started.id)).toBe(false));
+    expect(await lib.teamSpawnSlot(team)).toEqual({ ok: true });
+  });
+
+  it("refuses a new record that would continue the same session, as busy", async () => {
+    plan.steps = [SLOW];
+    installHarness(2);
+    const started = await lib.startRun({ task: "build it", projectId: "site", source: "owner" });
+    await stepsRunning(started.id);
+    await expect(lib.startRun({ task: "review it", resumeRunId: started.id, source: "owner", reviewOf: started.id })).rejects.toMatchObject({ kind: "busy" });
+    await settledForGood(started.id);
+  });
+
+  it("remembers the owner's Stop: no hand-back, the results are kept, and the run is told about once", async () => {
+    plan.steps = [SLOW];
+    installHarness(2);
+    const started = await lib.startRun({ task: "build it", projectId: "site", source: "owner" });
+    await stepsRunning(started.id);
+    lib.stopRun(started.id);
+    const run = await settledForGood(started.id);
+    expect(stdinLog()).toHaveLength(1);
+    expect(run.status).toBe("gave_up");
+    expect(run.finishSteps).toMatchObject({ verdict: "needs_owner", handedBack: false });
+    expect(run.finishSteps?.steps[0]).toMatchObject({ result: "fail" });
+    expect(run.progress.join("\n")).not.toContain("Handed back to the run");
+    expect(announceCodingAgent).toHaveBeenCalledTimes(1);
+  });
+});
