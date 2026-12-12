@@ -501,6 +501,11 @@ export async function prepareOpenclawSignOut(rowId: string, token: string | null
   // Set when the whole store could not be read after the removal to say which
   // values another profile still holds: then none is called gone.
   let liveStoreUnread = false;
+  // The removed values only another profile's longer live value still holds,
+  // and those live values: never cut out of them, but looked for beside them
+  // in the copies by the read-back.
+  let heldInside: string[] = [];
+  let holdersLive: string[] = [];
   /**
    * The removed values nothing live holds any more: not openclaw.json, not
    * the store under another profile.
@@ -509,10 +514,15 @@ export async function prepareOpenclawSignOut(rowId: string, token: string | null
     const live = await stillLive([CONFIG_PATH], secrets);
     const inStore = secrets.length > 0 ? readGatewayStoreSecrets(null) : [];
     liveStoreUnread = inStore === null;
+    heldInside = [];
+    holdersLive = [];
     if (inStore === null) return [];
     // Inside another live value too, as the config is read: never cut out of it.
     const liveInStore = inStore.flatMap(asWritten);
-    return secrets.filter((secret) => !live.has(secret) && !liveInStore.some((value) => value.includes(secret)));
+    const free = secrets.filter((secret) => !live.has(secret));
+    heldInside = free.filter((secret) => !liveInStore.includes(secret) && liveInStore.some((value) => value.includes(secret)));
+    holdersLive = liveInStore.filter((value) => heldInside.some((secret) => value.includes(secret)));
+    return free.filter((secret) => !liveInStore.some((value) => value.includes(secret)));
   };
   // A fence's real tokens are not known here, and its old rows may hold them.
   const rows = profileIds.map((id) => readGatewayAuthProfile(id));
@@ -754,7 +764,13 @@ export async function prepareOpenclawSignOut(rowId: string, token: string | null
       const agents = core.agentDbs;
       const agentsUnproven = [...new Set([...agentsDue.map((agent) => agent.db), ...agents.map((agent) => agent.db).filter((db) => carried.includes(db))])]
         .filter((db) => !agentsCompacted.has(db));
-      const looking = gone.length > 0 || pendingUnfound.length > 0 || storeUnsearchable || carried.length > 0 || agentsUnproven.length > 0 || earlierUnprinted;
+      // A removed value another live key holds inside it: a copy that holds it
+      // beside that key is left, never scrubbed (that would cut the live key).
+      // The live databases are not copies: their old rows are their compactions'.
+      const inside = heldInside;
+      const insideHolding = (files: readonly string[], values: readonly string[] = inside) => copiesHolding(files, values, holdersLive);
+      const insideShort = inside.filter((value) => !canFingerprint(value));
+      const looking = gone.length > 0 || inside.length > 0 || pendingUnfound.length > 0 || storeUnsearchable || carried.length > 0 || agentsUnproven.length > 0 || earlierUnprinted;
       // The removed values too short to keep a fingerprint of: searched to the
       // end here, as no retry can look for them. Set when a copy may still
       // hold one, or one too short to look for at all (see PENDING_KEY).
@@ -773,11 +789,16 @@ export async function prepareOpenclawSignOut(rowId: string, token: string | null
         for (const [place, placeFiles, placeUnlisted, unseen] of places) {
           const copies = await copiesHolding(placeFiles, gone);
           const earlier = await valuesByFingerprint(placeFiles, pendingUnfound);
-          if (copies.holding.length > 0 || earlier.holding.length > 0) left.push(place);
-          else if (placeUnlisted || copies.unreadable.length > 0 || earlier.unreadable.length > 0
+          // Not the live state database: it holds the live key itself, its
+          // pages may split it, and its old rows are its compaction's.
+          const beside = await insideHolding(placeFiles === core.stateDb ? [] : placeFiles);
+          if (copies.holding.length > 0 || earlier.holding.length > 0 || beside.holding.length > 0) left.push(place);
+          else if (placeUnlisted || copies.unreadable.length > 0 || earlier.unreadable.length > 0 || beside.unreadable.length > 0
             || backupsUnverified.some((file) => placeFiles.includes(file))
             || (unseen && placeFiles.length > 0)) unread.push(place);
           if (unseen && (placeUnlisted || placeFiles.length > 0)) unprintedLeft = true;
+          if (insideShort.length > 0 && (placeUnlisted || beside.unreadable.length > 0
+            || (beside.holding.length > 0 && (await insideHolding(beside.holding, insideShort)).holding.length > 0))) unprintedLeft = true;
           // The state database is proven by its compaction, whatever the value.
           if (unprintable.length === 0 || placeFiles === core.stateDb) continue;
           const short = copies.holding.length > 0 ? await copiesHolding(placeFiles, unprintable) : copies;

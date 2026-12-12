@@ -1315,8 +1315,38 @@ describe("signOutOfProvider — the copies OpenClaw's core keeps of its store (T
     const archived = JSON.parse(fs.readFileSync(ARCHIVE, "utf8"));
     archived.profiles["openrouter:second"] = { type: "token", provider: "openrouter", token: LONGER };
     fs.writeFileSync(ARCHIVE, JSON.stringify(archived));
-    await signOutOfProvider("anthropic");
+    fs.rmSync(BACKUP);
+    // The archive still holds the removed value beside the live key: never a success, and named.
+    const result = await signOutOfProvider("anthropic");
+    expect(result).toMatchObject({ ok: false, kind: "still_signed_in" });
+    expect((result as { error: string }).error).toContain("could not be removed from OpenClaw's archived auth-profiles.json");
+    expect((result as { error: string }).error).not.toContain("state database");
+    const kept = JSON.parse(fs.readFileSync(ARCHIVE, "utf8")).profiles;
+    expect(kept["openrouter:second"].token).toBe(LONGER);
+    expect(kept["anthropic:default"].access).toBe(ACCESS);
+    expect(box.gatewayStore["openrouter:second"].secrets).toEqual([LONGER]);
+    // Kept for the retry, which names it again until it is gone, then answers signed out.
+    expect(box.store.provider_sign_out_pending).toHaveProperty(["openclaw:anthropic"]);
+    expect((await signOutOfProvider("anthropic") as { error: string }).error).toContain("OpenClaw's archived auth-profiles.json");
+    delete kept["anthropic:default"];
+    fs.writeFileSync(ARCHIVE, JSON.stringify({ version: 1, profiles: kept }));
+    expect(await signOutOfProvider("anthropic")).toMatchObject({ ok: true });
+    expect(box.store).not.toHaveProperty("provider_sign_out_pending");
     expect(JSON.parse(fs.readFileSync(ARCHIVE, "utf8")).profiles["openrouter:second"].token).toBe(LONGER);
+  });
+
+  it("signs out when no copy holds the removed value beside another profile's live key that holds it", async () => {
+    const LONGER = `${ACCESS}-secondary`;
+    box.gatewayStore["openrouter:second"] = { provider: "openrouter", type: "token", secrets: [LONGER] };
+    const archived = JSON.parse(fs.readFileSync(ARCHIVE, "utf8"));
+    delete archived.profiles["anthropic:default"];
+    archived.profiles["openrouter:second"] = { type: "token", provider: "openrouter", token: LONGER };
+    fs.writeFileSync(ARCHIVE, JSON.stringify(archived));
+    fs.rmSync(BACKUP);
+    expect(await signOutOfProvider("anthropic")).toEqual({ ok: true, changed: true, gatewayRestarting: false });
+    expect(JSON.parse(fs.readFileSync(ARCHIVE, "utf8")).profiles["openrouter:second"].token).toBe(LONGER);
+    // The live database holds the longer key, and the removed value only inside it.
+    expect(fs.readFileSync(LIVE, "utf8")).toContain(LONGER);
   });
 
   it("signs no profile out whose values could not be read first — the retry then finds their copies and clears them", async () => {

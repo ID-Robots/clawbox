@@ -231,24 +231,48 @@ async function scanChunks(file: string, overlap: number, visit: (view: Buffer) =
   }
 }
 
-/** Does `file` hold one of `needles`? */
-async function fileHolds(file: string, needles: readonly Buffer[]): Promise<boolean> {
-  return scanChunks(file, Math.max(...needles.map((needle) => needle.length)) - 1, (view) => needles.some((needle) => view.includes(needle)));
+/** Does `file` hold one of `needles` — outside every place one of `around` stands, when any is given? */
+async function fileHolds(file: string, needles: readonly Buffer[], around: readonly Buffer[]): Promise<boolean> {
+  if (around.length === 0) {
+    return scanChunks(file, Math.max(...needles.map((needle) => needle.length)) - 1, (view) => needles.some((needle) => view.includes(needle)));
+  }
+  // Where each needle and each surrounding value starts in the file: the chunks
+  // overlap by the longest, so each is seen whole in one of them.
+  const all = [...needles, ...around];
+  const overlap = Math.max(...all.map((needle) => needle.length)) - 1;
+  const starts = all.map(() => new Set<number>());
+  let offset = 0;
+  await scanChunks(file, overlap, (view) => {
+    all.forEach((needle, i) => {
+      for (let at = view.indexOf(needle); at >= 0; at = view.indexOf(needle, at + 1)) starts[i].add(offset + at);
+    });
+    offset += view.length - Math.min(overlap, view.length);
+    return false;
+  });
+  const covered = (at: number, length: number) => around.some((value, j) =>
+    [...starts[needles.length + j]].some((from) => from <= at && at + length <= from + value.length));
+  return needles.some((needle, i) => [...starts[i]].some((at) => !covered(at, needle.length)));
 }
 
-/** Which of `files` still hold one of `secrets`, and which could not be read to say. */
+/**
+ * Which of `files` still hold one of `secrets`, and which could not be read to
+ * say. One found only inside one of `around` (a live value that holds it) is
+ * not held there.
+ */
 export async function copiesHolding(
   files: readonly string[],
   secrets: readonly string[],
+  around: readonly string[] = [],
 ): Promise<{ holding: string[]; unreadable: string[] }> {
   const wanted = secrets.filter(isSearchableSecret);
   const holding: string[] = [];
   const unreadable: string[] = [];
   if (wanted.length === 0) return { holding, unreadable };
   const needles = wanted.map((secret) => Buffer.from(secret, "utf8"));
+  const arounds = around.filter(isSearchableSecret).map((value) => Buffer.from(value, "utf8"));
   for (const file of files) {
     try {
-      if (await fileHolds(file, needles)) holding.push(file);
+      if (await fileHolds(file, needles, arounds)) holding.push(file);
     } catch (err) {
       // Rotated away between the listing and the read: nothing left to hold.
       if ((err as NodeJS.ErrnoException)?.code !== "ENOENT") unreadable.push(file);
