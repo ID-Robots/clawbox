@@ -1212,6 +1212,36 @@ describe("signOutOfProvider — the copies OpenClaw's core keeps of its store (T
     expect(cli.spawnOpenclawCli).toHaveBeenCalledWith(["doctor", "--state-sqlite", "compact"], expect.anything());
     expect(box.store).not.toHaveProperty("provider_sign_out_pending");
   });
+
+  it("a state database that is gone holds nothing: the retry does not ask for its compaction again", async () => {
+    fs.writeFileSync(LIVE, `live row ${OPENROUTER_KEY}`);
+    fs.rmSync(`${LIVE}-wal`, { force: true });
+    box.compactRefused = true;
+    expect((await signOutOfProvider("anthropic") as { error: string }).error).toContain("OpenClaw's state database");
+    expect((await signOutOfProvider("anthropic") as { error: string }).error).toContain("OpenClaw's state database");
+    fs.rmSync(LIVE);
+    expect(await signOutOfProvider("anthropic")).toMatchObject({ ok: true });
+    expect(box.store).not.toHaveProperty("provider_sign_out_pending");
+  });
+
+  it("never answers signed out over a record of an earlier sign-out that is not one", async () => {
+    const rename = vi.spyOn(fsp, "rename").mockRejectedValue(Object.assign(new Error("denied"), { code: "EACCES" }));
+    try {
+      expect(await signOutOfProvider("anthropic")).toMatchObject({ ok: false, kind: "still_signed_in" });
+    } finally {
+      rename.mockRestore();
+    }
+    // The row's slot, mangled: its fingerprints cannot be read.
+    (box.store.provider_sign_out_pending as Record<string, unknown>)["openclaw:anthropic"] = { prints: "mangled" };
+    const again = await signOutOfProvider("anthropic");
+    expect(again).toMatchObject({ ok: false, kind: "still_signed_in" });
+    expect((again as { error: string }).error).toContain("could not be checked in the ClawBox config store");
+    // The whole record, mangled.
+    box.store.provider_sign_out_pending = "mangled";
+    const third = await signOutOfProvider("anthropic");
+    expect(third).toMatchObject({ ok: false, kind: "still_signed_in" });
+    expect((third as { error: string }).error).toContain("could not be checked in the ClawBox config store");
+  });
 });
 
 describe("signOutOfProvider — core's model-catalog cache in the agent's database (TASK-3457)", () => {
