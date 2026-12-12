@@ -69,7 +69,7 @@ function kitDir(): string {
 export function appStyleCss(id: string): string {
   if (!appStyleById(id)) throw new Error(unknownAppStyleMessage(id));
   const dir = kitDir();
-  return `${fs.readFileSync(path.join(dir, id, "tokens.css"), "utf8").trim()}\n${fs.readFileSync(path.join(dir, "base.css"), "utf8").trim()}\n`;
+  return `${fs.readFileSync(path.join(dir, appStyleById(id)!.id, "tokens.css"), "utf8").trim()}\n${fs.readFileSync(path.join(dir, "base.css"), "utf8").trim()}\n`;
 }
 
 const STYLE_BLOCK_RE = /<style\b[^>]*\bdata-clawbox-style="([a-z0-9-]+)"[^>]*>[\s\S]*?<\/style>\s*/gi;
@@ -88,8 +88,14 @@ export function appStyleOf(html: string): string | null {
  * never doubled — an update sends the whole page again, maybe with it.
  */
 export function injectAppStyle(html: string, id: string): string {
-  const block = `<style data-clawbox-style="${id}">\n${appStyleCss(id)}</style>\n`;
-  const page = html.replace(STYLE_BLOCK_RE, "");
+  const css = appStyleCss(id); // throws for an id that is not a style
+  const block = `<style data-clawbox-style="${appStyleById(id)!.id}">\n${css}</style>\n`;
+  // Until nothing changes: a block nested in another must not survive.
+  let page = html;
+  for (let prev = ""; prev !== page;) {
+    prev = page;
+    page = page.replace(STYLE_BLOCK_RE, "");
+  }
   const head = /<head\b[^>]*>/i.exec(page);
   if (head) return page.slice(0, head.index + head[0].length) + "\n" + block + page.slice(head.index + head[0].length);
   const root = /<html\b[^>]*>/i.exec(page);

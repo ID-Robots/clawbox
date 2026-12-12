@@ -233,8 +233,10 @@ export async function initProject(
   const projectName = assertProjectName(name);
   // An app style (src/lib/app-styles.ts): the scaffold's CSS starts with its
   // tokens, fonts and page defaults in place of the plain dark look.
-  if (opts?.style !== undefined && !appStyleById(opts.style)) throw new ValidationError(unknownAppStyleMessage(opts.style));
-  const styleCss = opts?.style ? appStyleCss(opts.style) : null;
+  // The kit's own id from here on, never the caller's string.
+  const styleId = opts?.style === undefined ? null : appStyleById(opts.style)?.id;
+  if (styleId === undefined) throw new ValidationError(unknownAppStyleMessage(String(opts?.style)));
+  const styleCss = styleId ? appStyleCss(styleId) : null;
 
   const dir = projectDir(projectId);
   const exists = await fs.stat(dir).catch(() => null);
@@ -303,7 +305,7 @@ jobs:
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>${escapeHtml(projectName)}</title>
   ${WEBAPP_KV_CLIENT_SNIPPET}
-  ${styleCss ? `<style data-clawbox-style="${opts?.style}">
+  ${styleCss ? `<style data-clawbox-style="${styleId}">
 ${styleCss}body { min-height: 100vh; display: flex; align-items: center; justify-content: center; }
 </style>` : `<style>
     * { margin: 0; padding: 0; box-sizing: border-box; }
@@ -340,7 +342,7 @@ ${styleCss}body { min-height: 100vh; display: flex; align-items: center; justify
     await fs.writeFile(
       path.join(dir, "style.css"),
       styleCss ? `${styleCss}
-/* The app's own CSS: write it with the variables above (see /fonts/app-styles/${opts?.style}/style.md). */
+/* The app's own CSS: write it with the variables above (see /fonts/app-styles/${styleId}/style.md). */
 #app {
   padding: var(--s-6);
 }
