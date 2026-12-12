@@ -28,9 +28,9 @@ export const WHATS_NEW_RELEASE = "4.5";
 /**
  * The picture a highlight shows until it has a screenshot of its own: the
  * ClawBox wallpaper already in `public/`, which pictures no feature at all.
- * None of the 4.5 highlights has a screenshot yet, and a 4.4 screenshot would
- * show the owner a different feature; the card and the showcase have no slide
- * without a picture.
+ * One Claude sign-in has no screenshot: showing it needs a Claude account
+ * signed in on a box, and a 4.4 screenshot would show the owner a different
+ * feature; the card and the showcase have no slide without a picture.
  */
 export const WHATS_NEW_GENERIC_IMAGE = "/clawbox-wallpaper.jpeg";
 
@@ -56,8 +56,8 @@ export const WHATS_NEW_HIGHLIGHTS = [
     title: "whatsNew.phoneTitle",
     body: "whatsNew.phoneBody",
     summary: "whatsNew.phoneSummary",
-    image: WHATS_NEW_GENERIC_IMAGE,
-    fullImage: WHATS_NEW_GENERIC_IMAGE,
+    image: "/whats-new/4.5/phone.webp",
+    fullImage: "/whats-new/4.5/phone-full.webp",
   },
   {
     icon: "key",
@@ -72,8 +72,8 @@ export const WHATS_NEW_HIGHLIGHTS = [
     title: "whatsNew.makeAnAppTitle",
     body: "whatsNew.makeAnAppBody",
     summary: "whatsNew.makeAnAppSummary",
-    image: WHATS_NEW_GENERIC_IMAGE,
-    fullImage: WHATS_NEW_GENERIC_IMAGE,
+    image: "/whats-new/4.5/make-an-app.webp",
+    fullImage: "/whats-new/4.5/make-an-app-full.webp",
   },
 ] as const;
 

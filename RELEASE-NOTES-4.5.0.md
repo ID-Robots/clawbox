@@ -18,6 +18,7 @@ update the desktop shows a **What's new in 4.5** card.
   hold for Recents, one card per open app. Held upright, the home screen shows
   your apps on pages you swipe through, and you can drag an icon to any free
   spot.
+  ![ClawBox on your phone](https://docs.clawbox.com/whats-new/4.5.0/phone.webm) ![](https://docs.clawbox.com/whats-new/4.5.0/phone.webp)
 - **One Claude sign-in for the whole box.** On OpenClaw, a Claude sign-in for
   the chat in Settings → AI Models → Anthropic now serves the Coding Agent
   too. The chat and the Coding Agent use the same account, with no second
@@ -25,6 +26,7 @@ update the desktop shows a **What's new in 4.5** card.
 - **Make me an app.** Ask the assistant for an app and it makes a real one on
   the desktop. For a bigger app it starts a Coding Agent run and tells you
   its run id. Scripts, commands and questions still get a plain answer.
+  ![Make me an app](https://docs.clawbox.com/whats-new/4.5.0/make-an-app.webm) ![](https://docs.clawbox.com/whats-new/4.5.0/make-an-app.webp)
 
 ## New features
 

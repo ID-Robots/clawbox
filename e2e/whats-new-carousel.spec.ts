@@ -17,8 +17,9 @@ import { WHATS_NEW_GENERIC_IMAGE } from "../src/lib/whats-new";
  * its highlights scrolled inside a 320 px column and the offer was pushed off
  * the bottom of the screen beneath it.
  *
- * No 4.5 highlight has a screenshot or a live demo yet: each shows the generic
- * picture (WHATS_NEW_GENERIC_IMAGE), still, on the card and in the showcase.
+ * No 4.5 highlight has a live demo: each shows its picture, still, on the card
+ * and in the showcase. The phone and the app highlights have a screenshot; One
+ * Claude sign-in shows the generic picture (WHATS_NEW_GENERIC_IMAGE).
  * The 4.3 demos stay covered by the showcase's component tests.
  */
 
@@ -207,7 +208,7 @@ const SHOWCASE_CHIPS = [
 ];
 /** Their titles: the chips' own words, since none of them has a demo and a chip of its own. */
 const SHOWCASE_TITLES = SHOWCASE_CHIPS;
-const FULL_IMAGES = SHOWCASE_CHIPS.map(() => WHATS_NEW_GENERIC_IMAGE);
+const FULL_IMAGES = ["/whats-new/4.5/phone-full.webp", WHATS_NEW_GENERIC_IMAGE, "/whats-new/4.5/make-an-app-full.webp"];
 
 /** A box running an update to 4.5.0, as every route the update screens ask answers it. */
 async function mockRun(page: Page) {
