@@ -122,7 +122,7 @@ default bench never runs it, so existing scores do not move.
 |---|---|---|
 | `js-bugfix` | fix a failing Node test | the visible tests unchanged and green; hidden cases (every unit adds up, invalid input still throws, round trip) |
 | `py-bugfix` | the same in Python | first, last partial and past-the-end pages; page 0 still refused |
-| `js-feature` | due dates across store, formatter and tests | both files changed, the run's own tests cover it (they fail against a broken overdue), exact formatted lines, impossible dates refused, overdue order and edges |
+| `js-feature` | due dates across store, formatter and tests | both files changed, the run's own tests cover it (they fail against a broken `store.overdue`, and separately against a formatter that marks nothing OVERDUE), exact formatted lines, impossible dates refused, overdue order and edges |
 | `js-refactor` | extract shared totals into a new module | tests untouched and green, `computeTotals` exported, both renderers print what it returns, outputs byte for byte on edge cases |
 | `py-add-tests` | project with no tests: add a function and its tests | hidden tests of the function; the run's tests pass AND fail against five broken versions of the code |
 | `web-page` | a Monthly/Yearly switch on a static page | both buttons in the HTML, the page script reads `data-period` and passes a period to `formatPrice`, the switch used under jsdom (no browser assumed: prices and the selected button on open, after Yearly, after Monthly), `formatPrice` behaviour, no packages added |
@@ -151,7 +151,7 @@ is a task whose review pass the bench stops at its own deadline); a stop the
 box does not confirm leaves the folder unjudged and in place for recovery; a
 run that cannot start (busy, not ready) is recorded as `not_started`, and one
 whose start answer was lost is looked up by its folder and stopped. Ctrl-C
-stops the runs in flight (and their review passes) and removes their folders. One limit: the box lets
+starts no further task, ends a running check, stops the runs in flight (and their review passes) and removes their folders — except one whose start request has not answered and whose run cannot be found yet, which is kept. One limit: the box lets
 only the owner cancel a QUEUED run, so under `--auth token` a run stuck in the
 queue is reported, not cancelled — use the default `--auth cdp`. Options: `--tasks <ids>`, `--parallel <n>` (default 1; never more
 than the box's `maxParallelRuns`), `--task-timeout <minutes>` (default from

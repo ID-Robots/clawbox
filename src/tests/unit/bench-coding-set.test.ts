@@ -245,6 +245,9 @@ describe("every task's check.mjs", () => {
     // The two values apart in the entry still count.
     fs.writeFileSync(file, swapped.replace("`1` or `true` lets anyone", "`true` lets anyone create an account (so does `1`), and"));
     expect((await runCheck(task, dir)).failed).toEqual([]);
+    // A stray digit outside the signup entry is not the value 1.
+    fs.writeFileSync(file, swapped.replace("`1` or `true` lets anyone", "`true` lets anyone").replace("A whole number.", "A whole number, at least 1."));
+    expect((await runCheck(task, dir)).failed).toEqual(["README says NOTES_ALLOW_SIGNUP is turned on by 1 or true"]);
   }, 60_000);
 
   it("js-feature: tests that only name overdue are not accepted", async () => {
@@ -479,10 +482,14 @@ interface FakeOpts {
   pauses?: boolean;
   /** Every stop request throws: the bench never sees a run end. */
   stopThrows?: boolean;
+  /** Called inside the start request once the run exists, before it answers. */
+  onStart?: (run: FakeRun, runs: Map<string, FakeRun>) => void | Promise<void>;
 }
 
+type FakeRun = { id: string; dir: string; polls: number; status: string; startedAt: number; reviewOf?: string | null; leftover?: boolean; provider?: string; model?: string };
+
 function fakeBox(base: string, o: FakeOpts = {}) {
-  const runs = new Map<string, { id: string; dir: string; polls: number; status: string; startedAt: number; reviewOf?: string | null; leftover?: boolean; provider?: string; model?: string }>();
+  const runs = new Map<string, FakeRun>();
   const calls: string[] = [];
   const seenInFolder: Record<string, string[]> = {};
   let inFlight = 0;
@@ -519,6 +526,7 @@ function fakeBox(base: string, o: FakeOpts = {}) {
         runs.set(id, r);
         inFlight++;
         maxInFlight = Math.max(maxInFlight, inFlight);
+        await o.onStart?.(r, runs);
         if (o.startLost) throw new Error("Runtime.evaluate timed out");
         return answer(202, { run: record(r), ...(o.queued ? { queued: true } : {}) });
       }
@@ -632,6 +640,53 @@ describe("coding-set scenario (stubbed client)", () => {
     expect([...box.runs.values()].map((x) => x.status)).toEqual(["stopped"]);
     expect(fs.readdirSync(tmp)).toEqual([]);
   });
+
+  it("stops the review pass of a run whose start answer was lost before removing its folder", async () => {
+    // The run already finished when recovery reads it; its review pass is still editing the folder.
+    const box = fakeBox(tmp, { startLost: true, reviewPass: true, onStart: (run, runs) => {
+      run.status = "completed";
+      runs.set(`${run.id}-review`, { id: `${run.id}-review`, dir: run.dir, polls: 0, status: "running", startedAt: 1_100_000, reviewOf: run.id });
+    } });
+    const r = await codingSet.run(ctxFor(box.client, { tasks: "js-bugfix" }));
+    expect(r.details.tasks[0]).toMatchObject({ accepted: false, status: "not_started" });
+    expect(Object.fromEntries([...box.runs.values()].map((x) => [x.id, x.status]))).toEqual({ "run-00000001": "completed", "run-00000001-review": "stopped" });
+    expect(fs.readdirSync(tmp)).toEqual([]);
+  });
+
+  it("Ctrl-C while a start request is unanswered and no run is found keeps the folder", async () => {
+    let afterInterrupt: string[] = [];
+    // The interrupt comes before the box has written the record.
+    const box = fakeBox(tmp, { onStart: async (run, runs) => {
+      runs.delete(run.id);
+      await codingSet.interruptLive(box.client);
+      afterInterrupt = fs.readdirSync(tmp);
+      runs.set(run.id, run);
+    } });
+    await codingSet.run(ctxFor(box.client, { tasks: "js-bugfix" }));
+    // No id known and none found: an empty stop list confirms nothing, the folder stays.
+    expect(afterInterrupt).toEqual([expect.stringMatching(/^clawbox-bench-\d+-js-bugfix$/)]);
+  }, 60_000);
+
+  it("Ctrl-C while a start request is unanswered stops the run the box already made", async () => {
+    const box = fakeBox(tmp, { onStart: async () => { await codingSet.interruptLive(box.client); } });
+    await codingSet.run(ctxFor(box.client, { tasks: "js-bugfix" }));
+    expect([...box.runs.values()].map((x) => x.status)).toEqual(["stopped"]);
+  }, 60_000);
+
+  it("Ctrl-C closes admission: no worker starts another task", async () => {
+    let interrupted = false;
+    const box = fakeBox(tmp, { pollsUntilDone: 1, onStart: async () => {
+      if (interrupted) return;
+      interrupted = true;
+      await codingSet.interruptLive(box.client);
+    } });
+    const r = await codingSet.run(ctxFor(box.client, { tasks: "js-bugfix,py-bugfix,docs-only" }));
+    expect(box.calls.filter((c) => c === "POST /setup-api/coding-agent/run")).toHaveLength(1);
+    expect(r.details.tasks.map((x: { id: string }) => x.id)).toEqual(["js-bugfix"]);
+    // A later set admits again.
+    const again = await codingSet.run(ctxFor(box.client, { tasks: "py-bugfix" }));
+    expect(again.details.tasks.map((x: { id: string }) => x.id)).toEqual(["py-bugfix"]);
+  }, 60_000);
 
   it("never accepts a run the bench had to stop, even when the folder looks right", async () => {
     const box = fakeBox(tmp, { pauses: true, solve: solveFromFixtures });

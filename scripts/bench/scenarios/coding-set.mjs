@@ -65,17 +65,28 @@ export async function run(ctx) {
 
   const rows = new Array(tasks.length);
   let next = 0;
+  // Closed by an interrupt: no worker starts another task.
+  const gate = { closed: null };
+  gates.add(gate);
   const worker = async () => {
-    while (next < tasks.length) {
+    while (next < tasks.length && !gate.closed) {
       const i = next++;
       rows[i] = await runTask(tasks[i], { ...ctx, sleep, pollMs, base, stamp, reviewPass: st.reviewPass === true });
       const r = rows[i];
       log(`${r.id}: ${r.accepted ? "ACCEPTED" : "not accepted"} — ${r.timedOut ? "timeout" : r.status ?? "?"}, ${r.wallMs === null ? "?" : (r.wallMs / 1000).toFixed(0) + " s"}, ${r.totalTokens ?? "?"} tokens, ${r.filesChanged ?? "?"} file(s) +${r.linesAdded ?? "?"}/-${r.linesRemoved ?? "?"}${r.checkFailed.length ? `; failed: ${r.checkFailed.slice(0, 3).join("; ")}` : ""}`);
     }
   };
-  await Promise.all(Array.from({ length: parallel }, worker));
+  try {
+    await Promise.all(Array.from({ length: parallel }, worker));
+  } finally {
+    gates.delete(gate);
+  }
+  // Interrupted: the signal handler exits once its stops are done (before
+  // this goes on); a direct call (tests) gets the tasks that ran.
+  if (gate.closed) await gate.closed;
+  const done = rows.filter(Boolean);
 
-  const summary = summarize(rows);
+  const summary = summarize(done);
   log(`accepted ${summary.acceptedText}, median wall ${summary.medianWallMs === null ? "?" : (summary.medianWallMs / 1000).toFixed(0) + " s"}, total tokens ${summary.totalTokens ?? "?"}`);
   const metrics = {
     accept_rate: { value: summary.acceptRate, unit: "", dir: "higher", good: 1, bad: 0, weight: 3, label: "share of tasks whose check accepted the result" },
@@ -85,23 +96,41 @@ export async function run(ctx) {
     timed_out: { value: summary.timedOut, unit: "", dir: "lower", label: "tasks stopped at the deadline (not scored)" },
     total_tokens: { value: summary.totalTokens, unit: "", dir: "lower", label: "tokens over every task, review passes included (not scored)" },
   };
-  return { metrics, details: { label: opts.label ?? "", parallel, reviewPass: st.reviewPass === true, tasks: rows, summary } };
+  return { metrics, details: { label: opts.label ?? "", parallel, reviewPass: st.reviewPass === true, tasks: done, summary } };
 }
 
-/** Runs and folders in flight, so an interrupt (Ctrl-C) can end them too. */
+/** Runs, folders and checks in flight, so an interrupt (Ctrl-C) can end them too. */
 const live = new Map();
+/** The admission of every set in progress: an interrupt closes each. */
+const gates = new Set();
 let interruptHooked = false;
-function hookInterrupt(client) {
-  if (interruptHooked) return;
-  interruptHooked = true;
-  const onSignal = async (sig) => {
+
+/**
+ * What Ctrl-C does before the bench exits: close admission (first, so no
+ * worker starts another task), end every running check's process group,
+ * stop the runs in flight and their review passes, and remove the folders
+ * whose writers all confirmed they ended.
+ */
+export function interruptLive(client, sig = "SIGINT") {
+  let finish;
+  const done = new Promise((r) => { finish = r; });
+  for (const gate of gates) gate.closed = done;
+  (async () => {
     console.error(`\n${sig}: stopping ${live.size} coding run(s) and removing their folders…`);
     const bounded = (p, ms) => Promise.race([p.catch(() => null), new Promise((r) => setTimeout(() => r(null), ms))]);
-    await Promise.all([...live.values()].map(async ({ runId: known, reviewId, dir, starting }) => {
+    const killChecks = () => {
+      for (const slot of live.values()) {
+        if (slot.checkPid) try { process.kill(-slot.checkPid, "SIGKILL"); } catch { /* gone */ }
+      }
+    };
+    killChecks();
+    await Promise.all([...live.values()].map(async (slot) => {
+      const { runId: known, reviewId, dir, starting } = slot;
       // A start request still unanswered may have created a run the slot does
-      // not know yet: look for it, and keep the folder when none is found.
+      // not know yet: look for it (or take the id its answer brought in the
+      // meantime), and keep the folder when none is found.
       let runId = known;
-      if (!runId && starting) runId = (await bounded(findRunFor(client, dir), 10_000))?.id ?? null;
+      if (!runId && starting) runId = (await bounded(findRunFor(client, dir), 10_000))?.id ?? slot.runId ?? null;
       if (!runId && starting) { console.error(`kept ${dir}: its start request had not answered`); return; }
       // The run and its automatic review pass, which may be the one still
       // editing the folder (looked up when the wait had not seen it yet).
@@ -115,6 +144,18 @@ function hookInterrupt(client) {
       if (!ended.every(Boolean)) { console.error(`kept ${dir}: a stop was not confirmed`); return; }
       try { if (FOLDER_RE.test(dir)) fs.rmSync(dir, { recursive: true, force: true }); } catch { /* best effort */ }
     }));
+    // A check that began while the stops were going.
+    killChecks();
+  })().then(finish, finish);
+  return done;
+}
+
+function hookInterrupt(client) {
+  if (interruptHooked) return;
+  interruptHooked = true;
+  const onSignal = async (sig) => {
+    // The same promise run() waits on, awaited first: the exit comes before run() goes on.
+    await interruptLive(client, sig);
     process.exit(130);
   };
   process.once("SIGINT", onSignal);
@@ -291,7 +332,8 @@ async function runTask(task, ctx) {
     const wt = run?.worktree;
     const checkDir = wt && typeof wt.path === "string" && !wt.removed && fs.existsSync(wt.path) ? wt.path : dir;
     const diff = diffTrees(task.projectDir, checkDir);
-    const check = await runCheck(task, checkDir, { timeoutMs: ctx.checkTimeoutMs ?? 180_000 });
+    const check = await runCheck(task, checkDir, { timeoutMs: ctx.checkTimeoutMs ?? 180_000, onSpawn: (pid) => { slot.checkPid = pid; } });
+    slot.checkPid = null;
     const wallFallback = Date.now() - (runningSince ?? t0);
     return taskRow({ task, run, review, diff, check, timedOut: state.timedOut, stoppedByBench: state.stoppedByBench, reviewStoppedByBench: state.reviewStoppedByBench, seenFirstSignMs: state.seenFirstSignMs, fallbackWallMs: wallFallback, error: state.error, queuedMs: state.queuedMs });
   } catch (err) {
@@ -314,6 +356,8 @@ async function runTask(task, ctx) {
       const r = await stopAndRead(client, review.id, say);
       if (!(r && TERMINAL.has(r.status))) keepDir = true;
     }
+    // A start that never resolved may have made a run with no id here.
+    if (slot.starting) keepDir = true;
     // A kept folder stays on the interrupt's list: Ctrl-C tries its stops once more.
     if (keepDir) say(`kept ${dir}: a stop was not confirmed`);
     else {

@@ -171,13 +171,15 @@ const tail = (s, n) => (s.length > n ? "…" + s.slice(-n) : s);
  * Run a task's check.mjs on the folder a run worked in: `node check.mjs
  * <folder>`, from the temp dir, bounded. Exit 0 = accepted. The check runs
  * in a process group of its own, so a timeout takes its children with it.
+ * `onSpawn(pid)` gets the group's id, so an interrupt can end it too.
  */
-export function runCheck(task, workDir, { timeoutMs = 180_000, nodePath = process.execPath } = {}) {
+export function runCheck(task, workDir, { timeoutMs = 180_000, nodePath = process.execPath, onSpawn } = {}) {
   return new Promise((resolve) => {
     const t0 = Date.now();
     let out = "";
     let timedOut = false;
     const child = spawn(nodePath, [task.checkPath, workDir], { cwd: os.tmpdir(), detached: true, stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, NO_COLOR: "1" } });
+    if (child.pid) onSpawn?.(child.pid);
     const keep = (d) => { out += d.toString(); if (out.length > 200_000) out = out.slice(-100_000); };
     child.stdout.on("data", keep);
     child.stderr.on("data", keep);
