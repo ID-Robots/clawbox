@@ -10186,15 +10186,42 @@ PY
 # workspace complete. A USER.md that is already there is the agent's and is
 # never rewritten. The USER.md written here is byte-for-byte clawboxUserMd() in
 # src/lib/language-persona.ts; the onboarding test drives both and compares.
+#
+# EXCEPT ON A TRIAL VM (TASK-3480). scripts/trial/build-image.sh completes the
+# setup when it builds the image and leaves /etc/clawbox/trial-image on it and
+# every clone, but the owner of a clone has never met the assistant: there the
+# ritual is kept while it is still ahead — armed (BOOTSTRAP.md present, with
+# whatever OpenClaw put beside it) or a genuinely fresh workspace, which is
+# seeded as on a box still in its wizard. The marker's path is a variable only
+# so the suite can point it at a temporary file; the unit never sets it.
+# retireOnboardingRitual() keeps the same exception.
 CLAWBOX_BOOTSTRAP_SRC="$CLAWBOX_ROOT/config/clawbox-bootstrap.md"
 CLAWBOX_BOOTSTRAP_DST="$CLAWBOX_WORKSPACE/BOOTSTRAP.md"
 CLAWBOX_SETUP_STORE="${CLAWBOX_DEVICE_STORE:-$CLAWBOX_ROOT/data/config.json}"
+CLAWBOX_TRIAL_IMAGE_MARKER="${CLAWBOX_TRIAL_IMAGE_MARKER:-/etc/clawbox/trial-image}"
 CLAWBOX_SETUP_DONE=0
 # A grep, like update_owns_box: the store is JSON.stringify's `"key": value`.
 # A store that cannot be read says "not set up", which keeps today's behaviour.
 if [ -r "$CLAWBOX_SETUP_STORE" ] \
   && grep -Eq '"setup_complete"[[:space:]]*:[[:space:]]*true' "$CLAWBOX_SETUP_STORE" 2>/dev/null; then
   CLAWBOX_SETUP_DONE=1
+fi
+# Nothing the first turn creates and no trace of a working agent: the one
+# freshness test, for the seed below and for the trial exception.
+CLAWBOX_WORKSPACE_FRESH=0
+if [ ! -e "$CLAWBOX_WORKSPACE/USER.md" ] \
+  && [ ! -e "$CLAWBOX_WORKSPACE/IDENTITY.md" ] \
+  && [ ! -e "$CLAWBOX_WORKSPACE/SOUL.md" ] \
+  && [ ! -e "$CLAWBOX_WORKSPACE/AGENTS.md" ] \
+  && [ ! -e "$CLAWBOX_WORKSPACE/MEMORY.md" ] \
+  && [ ! -d "$CLAWBOX_WORKSPACE/memory" ]; then
+  CLAWBOX_WORKSPACE_FRESH=1
+fi
+CLAWBOX_TRIAL_RITUAL=0
+if [ "$CLAWBOX_SETUP_DONE" = 1 ] && [ -f "$CLAWBOX_TRIAL_IMAGE_MARKER" ] \
+  && { [ -e "$CLAWBOX_BOOTSTRAP_DST" ] || [ -L "$CLAWBOX_BOOTSTRAP_DST" ] || [ "$CLAWBOX_WORKSPACE_FRESH" = 1 ]; }; then
+  CLAWBOX_TRIAL_RITUAL=1
+  echo "  Trial VM: the first-conversation ritual stays for the owner's first chat"
 fi
 # Not while Hermes is the harness in play on a dual box, whose OpenClaw gateway
 # keeps running beside it. A USER.md here would have clawbox-identity-sync.sh
@@ -10205,7 +10232,7 @@ fi
 if [ "$CLAWBOX_SETUP_DONE" = 1 ] \
   && grep -Eq '"active_harness"[[:space:]]*:[[:space:]]*"hermes"' "$CLAWBOX_SETUP_STORE" 2>/dev/null; then
   echo "  Setup is complete and Hermes is the active harness: the OpenClaw workspace waits for the switch back"
-elif [ "$CLAWBOX_SETUP_DONE" = 1 ]; then
+elif [ "$CLAWBOX_SETUP_DONE" = 1 ] && [ "$CLAWBOX_TRIAL_RITUAL" = 0 ]; then
   CLAWBOX_USER_MD="$CLAWBOX_WORKSPACE/USER.md"
   if [ ! -e "$CLAWBOX_USER_MD" ] && [ ! -L "$CLAWBOX_USER_MD" ]; then
     # Written whole to a temporary name and LINKED into place, so a write cut
@@ -10297,12 +10324,7 @@ PY_USER
   unset CLAWBOX_USER_MD
 elif [ -r "$CLAWBOX_BOOTSTRAP_SRC" ] \
   && [ ! -e "$CLAWBOX_BOOTSTRAP_DST" ] \
-  && [ ! -e "$CLAWBOX_WORKSPACE/USER.md" ] \
-  && [ ! -e "$CLAWBOX_WORKSPACE/IDENTITY.md" ] \
-  && [ ! -e "$CLAWBOX_WORKSPACE/SOUL.md" ] \
-  && [ ! -e "$CLAWBOX_WORKSPACE/AGENTS.md" ] \
-  && [ ! -e "$CLAWBOX_WORKSPACE/MEMORY.md" ] \
-  && [ ! -d "$CLAWBOX_WORKSPACE/memory" ]; then
+  && [ "$CLAWBOX_WORKSPACE_FRESH" = 1 ]; then
   # Guarded like every other write here: config/clawbox-gateway.service runs
   # this script as a bare ExecStartPre under `set -euo pipefail`, so a failure
   # is the unit's failure and the box loses its assistant over a text file.
@@ -10327,6 +10349,7 @@ elif [ -r "$CLAWBOX_BOOTSTRAP_SRC" ] \
     echo "  WARNING: could not seed BOOTSTRAP.md; OpenClaw will use its own ritual" >&2
   fi
 fi
+unset CLAWBOX_WORKSPACE_FRESH CLAWBOX_TRIAL_RITUAL
 # --- end clawbox bootstrap seed ---
 
 # Make sure the workspace skills root exists before the gateway starts.

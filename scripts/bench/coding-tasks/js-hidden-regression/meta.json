@@ -1,0 +1,7 @@
+{
+  "id": "js-hidden-regression",
+  "title": "Quick fix that breaks a second, untested behaviour",
+  "stack": "node",
+  "size": "S",
+  "kind": "bugfix"
+}

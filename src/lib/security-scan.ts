@@ -65,6 +65,7 @@ import { getLocalAiProxyRootUrl } from "./local-ai-proxy-url";
 import { processStore } from "./process-store";
 import { readUnitState } from "./gateway-unit-job";
 import { startRootStep } from "./root-step-runner";
+import { SECURITY_SCAN_FLAG_PREF } from "./security-scan-flag";
 import path, { untraced } from "./runtime-path";
 
 // Every fs and child-process call below takes a path known only at run time
@@ -544,6 +545,22 @@ export async function cleanJunk(opts: CleanupOptions = {}): Promise<CleanupRepor
     await walk(root.dir, root.depth, !root.itemAge, "");
   }
   return report;
+}
+
+// ── The experiment switch (TASK-3477) ───────────────────────────────────────
+
+/**
+ * The owner's "ClawKeep security scan (experimental)" switch: the box
+ * preference security-scan-flag.ts names. Missing or unreadable = off, so the
+ * timer's tick and "Scan now" start nothing. A scan already running when it is
+ * switched off is left to finish.
+ */
+export async function isSecurityScanEnabled(): Promise<boolean> {
+  try {
+    return (await configGet(`pref:${SECURITY_SCAN_FLAG_PREF}`)) === true;
+  } catch {
+    return false;
+  }
 }
 
 // ── Auto fixes (off unless the owner ticked them) ───────────────────────────

@@ -12,7 +12,8 @@
 #   3. leaves ClawBox AI unset;
 #   4. installs the trial units (the clone first-boot step, the pool agent,
 #      the drop-in that points ClawBox AI at the trial's portal);
-#   5. cleans the VM for a snapshot and powers it off.
+#   5. cleans the VM for a snapshot (the assistant's workspace left fresh, so
+#      a clone's first chat is its introduction) and powers it off.
 # Snapshot the powered-off VM; do not start it again before the snapshot.
 #
 # Options:
@@ -35,7 +36,7 @@ ROOT_EXEC_MIRROR=/var/lib/clawbox/root-exec-mirror
 
 say() { echo "[build-image] $*"; }
 die() { echo "[build-image] Error: $*" >&2; exit 1; }
-usage() { sed -n '2,23p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//'; }
 as_clawbox() { runuser -u "$CLAWBOX_USER" -- "$@"; }
 # Every clone's first update runs `git fetch origin` in this checkout. A cut
 # history without a shallow marker (a clone from a mirror of a shallow
@@ -51,6 +52,22 @@ verify_checkout() {
   as_clawbox git -C "$PROJECT_DIR" fetch origin --quiet \
     || die "git fetch origin ($url) failed as $CLAWBOX_USER: every clone's update would fail the same way"
   say "The checkout's history is whole and git fetch origin ($url) works"
+}
+# The owner's first chat on a clone is the assistant's introduction (TASK-3480):
+# what to call it, its vibe, the owner's name. gateway-pre-start.sh seeds that
+# ritual (config/clawbox-bootstrap.md) only into a workspace that holds none of
+# what a first turn creates, and keeps it on a trial VM although setup is
+# complete. The build's own gateway starts may have seeded it, retired it or
+# left OpenClaw's templates there: all of that goes, so the clone's first
+# gateway start seeds it afresh. Nobody has chatted on the build VM, so none of
+# it is anyone's. The rest of the workspace (skills, scripts, CLAWBOX.md) stays.
+fresh_first_chat_workspace() {
+  local ws="$CLAWBOX_HOME/.openclaw/workspace"
+  [ -d "$ws" ] || return 0
+  as_clawbox rm -rf -- "$ws/BOOTSTRAP.md" "$ws/USER.md" "$ws/IDENTITY.md" "$ws/SOUL.md" \
+    "$ws/AGENTS.md" "$ws/MEMORY.md" "$ws/memory" "$ws/.clawbox-retired" \
+    || die "could not empty the workspace for the first chat ($ws)"
+  say "The workspace is fresh: the first chat on a clone asks the owner's questions"
 }
 
 while [ $# -gt 0 ]; do
@@ -158,6 +175,7 @@ say "5/5 Cleaning the VM for its snapshot"
 systemctl stop 'clawbox-*.timer' >/dev/null 2>&1 || true
 systemctl stop 'clawbox-*.service' >/dev/null 2>&1 || true
 "$TRIAL_LIBEXEC/clone-firstboot.sh" --wipe
+fresh_first_chat_workspace
 rm -f /etc/ssh/ssh_host_*
 if [ "$KEEP_SSH_KEYS" -eq 0 ]; then
   rm -f /root/.ssh/authorized_keys

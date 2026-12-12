@@ -1,0 +1,7 @@
+{
+  "id": "docs-only",
+  "title": "Docs-only change that must not touch code",
+  "stack": "node",
+  "size": "S",
+  "kind": "docs"
+}

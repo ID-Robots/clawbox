@@ -108,6 +108,7 @@ function run(over: Partial<CodingRun> = {}): CodingRun {
     worktree: null,
     deliverable: null,
     deliverableCheck: null,
+    finishSteps: null,
     attempts: [],
     messages: [],
     ...over,
