@@ -14734,6 +14734,17 @@ step_gateway_setup() {
 Environment="NODE_OPTIONS=--dns-result-order=ipv4first"
 CONF
 
+  # A pending memory-index rebuild runs in the gateway's ExecStartPre and can
+  # take several minutes on a Jetson; the unit's 10-minute default would kill
+  # it mid-write, leaving the index half-foreign and the marker still set. The
+  # limit only matters while a rebuild is actually running.
+  cat > /etc/systemd/system/clawbox-gateway.service.d/30-memory-reindex.conf <<'CONF'
+[Service]
+# A pending memory-index rebuild runs in ExecStartPre and can take several
+# minutes on the Jetson; the default 10 min would kill it mid-write.
+TimeoutStartSec=30min
+CONF
+
   systemctl daemon-reload
   systemctl enable clawbox-gateway.service
   # The watchdog with the gateway (TASK-2490): an edition choice or a harness
