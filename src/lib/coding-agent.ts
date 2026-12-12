@@ -14777,6 +14777,13 @@ async function settleRunWorktree(run: CodingRun, wt: RunWorktree | null = run.wo
       persist(true);
       return;
     }
+    // The same when the hand-back itself could not start, or the run failed
+    // after it: the record still holds the steps that failed.
+    if (run.status === "failed" && run.finishSteps && run.finishSteps.verdict !== "passed") {
+      say(RUNNER_STEP.worktreeKept("its finish steps failed, and continuing the run carries on in it"));
+      persist(true);
+      return;
+    }
     // Settled lost at boot while nobody could say whether its scope was still
     // up (reconcileAfterRestart): the tree is not this settle's to touch.
     if (store.keepTrees.delete(run.id)) {

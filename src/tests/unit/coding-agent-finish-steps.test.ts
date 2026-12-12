@@ -263,6 +263,22 @@ describe("a run in a copy of its own (a git project)", () => {
     expect(git(gitProject, "show", "main:fixed.txt")).toBe("ok");
   });
 
+  it("is not merged when the hand-back could not start: the failed run keeps its copy", async () => {
+    plan.steps = [{ ...FIXED, command: `sleep 2; ${FIXED.command}` }];
+    installHarness(Infinity, "echo x >> \"$PWD/work.txt\"; git add -A && git commit -qm work");
+    const started = await lib.startRun({ task: "build it", directory: "alpha", source: "owner" });
+    await vi.waitFor(() => expect(lib.finishStepsRunning(started.id)).toBe(true), { timeout: 20_000, interval: 20 });
+    spawnFault.once = true;
+    await vi.waitFor(() => expect(lib.getRun(started.id)?.status).toBe("failed"), { timeout: 20_000 });
+    await vi.waitFor(() => expect(lib.getRun(started.id)?.progress.join("\n")).toContain("The run's copy of the project was kept: its finish steps failed, and continuing the run carries on in it"), { timeout: 20_000 });
+    const kept = lib.getRun(started.id)!;
+    expect(kept.finishSteps).toMatchObject({ verdict: "handed_back" });
+    expect(kept.worktree?.removed).toBe(false);
+    expect(kept.worktree?.result ?? null).toBeNull();
+    expect(fs.existsSync(path.join(gitProject, "work.txt"))).toBe(false);
+    expect(git(gitProject, "log", "--format=%s", "main")).toBe("first");
+  });
+
   it("with pull requests on, a run whose steps still fail opens none and is told about once", async () => {
     writeConfig({ coding_agent_default_directory: path.dirname(gitProject), coding_agent_auto_pr: true });
     installHarness(Infinity, "echo x >> \"$PWD/work.txt\"; git add -A && git commit -qm work");
