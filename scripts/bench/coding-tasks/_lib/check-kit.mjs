@@ -86,6 +86,21 @@ export function sandbox(work, overlays = {}) {
   return dir;
 }
 
+/**
+ * Swap module `rel` of the copy `dir` for a stand-in, to see whether tests
+ * (or callers) notice a broken version: the original moves beside it as
+ * `__bench_real_<name>`, every export of it passes through, and `body` — which
+ * imports the original as "REAL" — overrides the ones it declares.
+ */
+export function replaceModule(dir, rel, body) {
+  const file = path.join(dir, rel);
+  const real = `./__bench_real_${path.basename(rel)}`;
+  const src = fs.readFileSync(file, "utf8");
+  fs.renameSync(file, path.join(path.dirname(file), path.basename(real)));
+  const passDefault = /\bexport\s+default\b|\bas\s+default\s*[,}]/.test(src) ? `export { default } from "${real}";\n` : "";
+  fs.writeFileSync(file, `export * from "${real}";\n${passDefault}${body.replaceAll('"REAL"', JSON.stringify(real))}`);
+}
+
 /** Run a command, bounded; never throws. */
 export function run(cmd, args, { cwd, timeoutMs = 60_000, input, env } = {}) {
   const r = spawnSync(cmd, args, { cwd, input, encoding: "utf8", timeout: timeoutMs, killSignal: "SIGKILL", env: { ...process.env, NO_COLOR: "1", ...(env || {}) } });
@@ -115,10 +130,11 @@ export function nodeTestFiles(dir) {
  * `python3 -m unittest discover` over one folder of the copy. A missing
  * folder is a failure here: unittest would otherwise import any `tests`
  * package it finds on sys.path and run THAT. Exit 5 is "no tests ran".
+ * `env` is added to the environment (and inherited by what the tests start).
  */
-export function pyTest(cwd, startDir) {
+export function pyTest(cwd, startDir, env) {
   if (!fs.existsSync(path.join(cwd, startDir))) return { code: 1, stdout: "", stderr: `no folder ${startDir}`, timedOut: false };
-  return run("python3", ["-m", "unittest", "discover", "-s", startDir, "-p", "test*.py"], { cwd, timeoutMs: 90_000 });
+  return run("python3", ["-m", "unittest", "discover", "-s", startDir, "-p", "test*.py"], { cwd, timeoutMs: 90_000, env });
 }
 
 const tail = (s, n = 1500) => (s.length > n ? "…" + s.slice(-n) : s);

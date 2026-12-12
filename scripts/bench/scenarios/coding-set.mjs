@@ -96,8 +96,18 @@ function hookInterrupt(client) {
   interruptHooked = true;
   const onSignal = async (sig) => {
     console.error(`\n${sig}: stopping ${live.size} coding run(s) and removing their folders…`);
-    await Promise.all([...live.values()].map(async ({ runId, dir }) => {
-      if (runId) { try { await Promise.race([stopRun(client, runId, () => {}), new Promise((r) => setTimeout(r, 20_000))]); } catch { /* best effort */ } }
+    const bounded = (p, ms) => Promise.race([p.catch(() => null), new Promise((r) => setTimeout(() => r(null), ms))]);
+    await Promise.all([...live.values()].map(async ({ runId, reviewId, dir }) => {
+      // The run and its automatic review pass, which may be the one still
+      // editing the folder (looked up when the wait had not seen it yet).
+      let review = reviewId;
+      if (runId && !review) review = ((await bounded(client.http("/setup-api/coding-agent/runs?limit=30", { timeoutMs: 10_000 }), 10_000))?.json?.runs ?? []).find((r) => r?.reviewOf === runId)?.id ?? null;
+      const ended = await Promise.all([runId, review].filter(Boolean).map(async (id) => {
+        const r = await bounded(stopRun(client, id, () => {}), 20_000);
+        return Boolean(r && TERMINAL.has(r.status));
+      }));
+      // A folder something may still write in is kept, never removed under it.
+      if (!ended.every(Boolean)) { console.error(`kept ${dir}: a stop was not confirmed`); return; }
       try { if (FOLDER_RE.test(dir)) fs.rmSync(dir, { recursive: true, force: true }); } catch { /* best effort */ }
     }));
     process.exit(130);
@@ -134,12 +144,20 @@ async function runTask(task, ctx) {
   // --provider / --model: the run route's own per-run override, so two boxes
   // (or a before and an after) are measured on the same model.
   const pick = { ...(ctx.opts?.provider ? { provider: String(ctx.opts.provider) } : {}), ...(ctx.opts?.model ? { model: String(ctx.opts.model) } : {}) };
-  const slot = { runId: null, dir };
+  const slot = { runId: null, reviewId: null, dir };
   let runId = null;
   let run = null;
   let review = null;
   let settled = false;
-  const state = { timedOut: false, stoppedByBench: false, seenFirstSignMs: null, queuedMs: null, error: null };
+  // Set when a stop could not be confirmed: something may still write in the
+  // folder, so it is neither judged nor removed — kept for recovery.
+  let keepDir = false;
+  const state = { timedOut: false, stoppedByBench: false, reviewStoppedByBench: false, seenFirstSignMs: null, queuedMs: null, error: null };
+  const notJudged = (what) => {
+    keepDir = true;
+    say(`${what}: not judged, folder kept for recovery: ${dir}`);
+    return taskRow({ task, run, review, timedOut: state.timedOut, stoppedByBench: state.stoppedByBench, reviewStoppedByBench: state.reviewStoppedByBench, seenFirstSignMs: state.seenFirstSignMs, error: `${state.error ? `${state.error}; ` : ""}${what}: not judged, folder kept: ${dir}`, queuedMs: state.queuedMs });
+  };
   const t0 = Date.now();
   if (ctx.hookInterrupt !== false) hookInterrupt(client);
   live.set(slot, slot);
@@ -156,12 +174,21 @@ async function runTask(task, ctx) {
       const why = `${started.status} ${started.json?.kind ? `(${started.json.kind}) ` : ""}${started.json?.error ?? started.error ?? ""}`.trim();
       // A lost answer (transport, 5xx) does not mean nothing started: the
       // route writes the record first. Find it and stop it.
+      let kept = "";
       if (started.status === 0 || started.status >= 500) {
         const orphan = await findRunFor(client, dir);
-        if (orphan?.id) { say(`start answered ${why}, but run ${orphan.id} exists: stopping it`); await stopAndRead(client, orphan.id, say); }
+        if (orphan?.id) {
+          slot.runId = orphan.id;
+          say(`start answered ${why}, but run ${orphan.id} exists: stopping it`);
+          const stopped = await stopAndRead(client, orphan.id, say);
+          if (!(stopped && TERMINAL.has(stopped.status))) {
+            keepDir = true;
+            kept = `; run ${orphan.id} did not confirm it stopped (${stopped?.status ?? "no record"}), folder kept: ${dir}`;
+          }
+        }
       }
       say(`did not start: ${why}`);
-      return taskRow({ task, startError: started.status === 0 ? `start request failed: ${why}` : `run refused: ${why}` });
+      return taskRow({ task, startError: `${started.status === 0 ? `start request failed: ${why}` : `run refused: ${why}`}${kept}` });
     }
     runId = run.id;
     slot.runId = runId;
@@ -224,12 +251,22 @@ async function runTask(task, ctx) {
       state.stoppedByBench = true;
       run = (await stopAndRead(client, runId, say)) ?? run;
       settled = Boolean(run && TERMINAL.has(run.status));
+      if (!settled) return notJudged(`the run did not confirm it stopped (${run?.status ?? "no record"})`);
     }
 
     // The automatic review pass (Settings → Coding Agent): a record of its
     // own with reviewOf = this run, which may still edit the folder — so the
-    // check waits for it, bounded.
-    if (ctx.reviewPass && run?.status === "completed" && !state.stoppedByBench) review = await waitForReview(ctx, runId, say);
+    // check waits for it, bounded. One the bench had to stop cuts the task off.
+    if (ctx.reviewPass && run?.status === "completed" && !state.stoppedByBench) {
+      const waited = await waitForReview(ctx, runId, say, slot);
+      review = waited.review;
+      if (waited.cutOff) {
+        state.reviewStoppedByBench = true;
+        state.error = state.error ?? waited.cutOff;
+      }
+      // Stopped without a confirmation, or gone from the list while still going.
+      if (review && !TERMINAL.has(review.status)) return notJudged(`the review pass did not confirm it ended (${review.status ?? "no status"})`);
+    }
 
     // What a run left running (a server), ended so the box is as it was.
     for (const r of [run, review]) {
@@ -242,25 +279,43 @@ async function runTask(task, ctx) {
     const diff = diffTrees(task.projectDir, checkDir);
     const check = await runCheck(task, checkDir, { timeoutMs: ctx.checkTimeoutMs ?? 180_000 });
     const wallFallback = Date.now() - (runningSince ?? t0);
-    return taskRow({ task, run, review, diff, check, timedOut: state.timedOut, stoppedByBench: state.stoppedByBench, seenFirstSignMs: state.seenFirstSignMs, fallbackWallMs: wallFallback, error: state.error, queuedMs: state.queuedMs });
+    return taskRow({ task, run, review, diff, check, timedOut: state.timedOut, stoppedByBench: state.stoppedByBench, reviewStoppedByBench: state.reviewStoppedByBench, seenFirstSignMs: state.seenFirstSignMs, fallbackWallMs: wallFallback, error: state.error, queuedMs: state.queuedMs });
   } catch (err) {
-    return taskRow({ task, run, review, error: String(err?.message || err).split("\n")[0], timedOut: state.timedOut, stoppedByBench: state.stoppedByBench });
+    return taskRow({ task, run, review, error: String(err?.message || err).split("\n")[0], timedOut: state.timedOut, stoppedByBench: state.stoppedByBench, reviewStoppedByBench: state.reviewStoppedByBench });
   } finally {
     // Never leave a run going: whatever happened above, a run (or a review
-    // pass) that did not settle is stopped before its folder goes.
-    if (runId && !(settled || (run && TERMINAL.has(run.status)))) await stopAndRead(client, runId, say);
+    // pass) that did not settle is stopped before its folder goes — and a
+    // stop that is not confirmed keeps the folder.
+    if (runId && !(settled || (run && TERMINAL.has(run.status)))) {
+      const r = await stopAndRead(client, runId, say);
+      if (!(r && TERMINAL.has(r.status))) keepDir = true;
+    }
     if (runId && ctx.reviewPass && !review) {
       // A review pass that appeared after the wait gave up must not work in a deleted folder.
       const l = await client.http("/setup-api/coding-agent/runs?limit=30", { timeoutMs: 30_000 }).catch(() => null);
       review = (l?.json?.runs ?? []).find((r) => r?.reviewOf === runId) ?? null;
+      if (review?.id) slot.reviewId = review.id;
     }
-    if (review?.id && !TERMINAL.has(review.status)) await stopAndRead(client, review.id, say);
-    try { if (FOLDER_RE.test(dir)) fs.rmSync(dir, { recursive: true, force: true }); } catch { /* best effort */ }
-    live.delete(slot);
+    if (review?.id && !TERMINAL.has(review.status)) {
+      const r = await stopAndRead(client, review.id, say);
+      if (!(r && TERMINAL.has(r.status))) keepDir = true;
+    }
+    // A kept folder stays on the interrupt's list: Ctrl-C tries its stops once more.
+    if (keepDir) say(`kept ${dir}: a stop was not confirmed`);
+    else {
+      try { if (FOLDER_RE.test(dir)) fs.rmSync(dir, { recursive: true, force: true }); } catch { /* best effort */ }
+      live.delete(slot);
+    }
   }
 }
 
-async function waitForReview(ctx, runId, say) {
+/**
+ * Wait for the run's automatic review pass, bounded. Answers `{ review,
+ * cutOff }`: the review's last record (or null), and why the bench stopped it
+ * at its deadline (null when it was not). Its id goes on `slot` as soon as it
+ * is known, so an interrupt stops it too.
+ */
+async function waitForReview(ctx, runId, say, slot) {
   const { client, sleep, pollMs } = ctx;
   let review = null;
   for (let i = 0; i < 20 && !review; i++) {
@@ -268,14 +323,19 @@ async function waitForReview(ctx, runId, say) {
     const l = await client.http("/setup-api/coding-agent/runs?limit=30", { timeoutMs: 30_000 }).catch(() => null);
     review = (l?.json?.runs ?? []).find((r) => r?.reviewOf === runId) ?? null;
   }
-  if (!review) { say("no review pass appeared"); return null; }
-  const until = Date.now() + (ctx.reviewDeadlineMs ?? 10 * 60_000);
+  if (!review) { say("no review pass appeared"); return { review: null, cutOff: null }; }
+  if (review.id) slot.reviewId = review.id;
+  const deadlineMs = ctx.reviewDeadlineMs ?? 10 * 60_000;
+  const until = Date.now() + deadlineMs;
   while (!TERMINAL.has(review.status)) {
-    if (Date.now() > until) { say("review pass: deadline, stopping"); return (await stopAndRead(client, review.id, say)) ?? review; }
+    if (Date.now() > until) {
+      say("review pass: deadline, stopping");
+      return { review: (await stopAndRead(client, review.id, say)) ?? review, cutOff: `the review pass was stopped at its ${Math.round(Math.max(deadlineMs, 0) / 1000)} s deadline` };
+    }
     await sleep(pollMs);
     const g = await client.http(`/setup-api/coding-agent/runs?id=${encodeURIComponent(review.id)}`, { timeoutMs: 30_000 }).catch(() => null);
     if (readRun(g)) review = readRun(g);
     else if (g?.status === 404) break;
   }
-  return review;
+  return { review, cutOff: null };
 }

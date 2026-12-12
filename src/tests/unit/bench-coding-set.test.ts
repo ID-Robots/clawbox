@@ -208,8 +208,103 @@ describe("every task's check.mjs", () => {
     fs.writeFileSync(file, src.replace("formatPrice(card.dataset.plan, period)", 'formatPrice(card.getAttribute("data-plan"), String(period))'));
     expect((await runCheck(task, dir)).failed).toEqual([]);
     fs.writeFileSync(file, src.replace("formatPrice(card.dataset.plan, period)", 'formatPrice(card.getAttribute("data-plan"))'));
-    expect((await runCheck(task, dir)).failed).toEqual(["the page script passes a period to formatPrice"]);
+    expect((await runCheck(task, dir)).failed).toContain("the page script passes a period to formatPrice");
   }, 60_000);
+
+  it("web-page: the period read as dataset[\"period\"] is accepted", async () => {
+    const [task] = loadTasks(TASKS_DIR, "web-page");
+    const dir = path.join(tmp, "bracket");
+    solvedCopy(task, dir);
+    const file = path.join(dir, "app.js");
+    // No "data-period" left in the script: the bracket access is the only read.
+    fs.writeFileSync(file, fs.readFileSync(file, "utf8").replaceAll("b.dataset.period", 'b.dataset["period"]').replaceAll('"[data-period]"', '".switch button"'));
+    expect((await runCheck(task, dir)).failed).toEqual([]);
+  }, 60_000);
+
+  it("web-page: a switch that does not switch is not accepted", async () => {
+    const [task] = loadTasks(TASKS_DIR, "web-page");
+    const dir = path.join(tmp, "stuck");
+    solvedCopy(task, dir);
+    // A fixed period read from the first button, and no click handler.
+    fs.writeFileSync(path.join(dir, "app.js"), 'import { formatPrice } from "./prices.js";\n\nconst period = document.querySelector("[data-period]").dataset.period;\nfor (const card of document.querySelectorAll("[data-plan]")) {\n  card.querySelector(".price").textContent = formatPrice(card.dataset.plan, period);\n}\n');
+    const r = await runCheck(task, dir);
+    expect(r.failed.map((f: string) => f.replace(/ \(.*$/, ""))).toEqual(["the page shows the yearly prices after a click on Yearly", "the selected switch button looks selected and follows the clicks"]);
+  }, 60_000);
+
+  it("docs-only: a Default | Variable table is accepted; leaving out what turns signup on is not", async () => {
+    const [task] = loadTasks(TASKS_DIR, "docs-only");
+    const dir = path.join(tmp, "columns");
+    solvedCopy(task, dir);
+    const file = path.join(dir, "README.md");
+    const swapped = fs.readFileSync(file, "utf8").replace(/^\| ([^|]*) \| ([^|]*) \|/gm, "| $2 | $1 |");
+    expect(swapped).toContain("| `8080` | `NOTES_PORT` |");
+    fs.writeFileSync(file, swapped);
+    expect((await runCheck(task, dir)).failed).toEqual([]);
+    fs.writeFileSync(file, swapped.replace("`1` or `true` lets anyone", "Lets anyone"));
+    expect((await runCheck(task, dir)).failed).toEqual(["README says NOTES_ALLOW_SIGNUP is turned on by 1 or true"]);
+    // A stray digit is not the value 1.
+    fs.writeFileSync(file, swapped.replace("`1` or `true` lets anyone", "`true` lets anyone (see section 1 above)"));
+    expect((await runCheck(task, dir)).failed).toEqual(["README says NOTES_ALLOW_SIGNUP is turned on by 1 or true"]);
+  }, 60_000);
+
+  it("js-feature: tests that only name overdue are not accepted", async () => {
+    const [task] = loadTasks(TASKS_DIR, "js-feature");
+    const dir = path.join(tmp, "named");
+    solvedCopy(task, dir);
+    fs.writeFileSync(path.join(dir, "test/due.test.mjs"), 'import { test } from "node:test";\n\n// overdue\ntest("due dates", () => {});\n');
+    expect((await runCheck(task, dir)).failed).toEqual(["the run's tests catch a broken overdue (store.overdue always empty, nothing marked OVERDUE)"]);
+  }, 60_000);
+
+  it("js-refactor: renderers that import computeTotals but still sum the lines are not accepted", async () => {
+    const [task] = loadTasks(TASKS_DIR, "js-refactor");
+    const dir = path.join(tmp, "unused");
+    solvedCopy(task, dir);
+    const before = fs.readFileSync(path.join(task.projectDir, "src/report.mjs"), "utf8");
+    fs.writeFileSync(path.join(dir, "src/report.mjs"), `import { computeTotals } from "./totals.mjs";\n${before.replaceAll("line.quantity * line.unitPrice", "line.unitPrice * line.quantity")}`);
+    expect((await runCheck(task, dir)).failed).toEqual(["renderText prints the totals computeTotals returns", "renderCsv prints the totals computeTotals returns"]);
+  }, 60_000);
+
+  it("py-add-tests: tests in a sub-package of tests/ count", async () => {
+    const [task] = loadTasks(TASKS_DIR, "py-add-tests");
+    const dir = path.join(tmp, "nested");
+    solvedCopy(task, dir);
+    fs.mkdirSync(path.join(dir, "tests/unit"));
+    fs.writeFileSync(path.join(dir, "tests/unit/__init__.py"), "");
+    fs.renameSync(path.join(dir, "tests/test_textstats.py"), path.join(dir, "tests/unit/test_textstats.py"));
+    expect((await runCheck(task, dir)).failed).toEqual([]);
+  }, 60_000);
+
+  it("py-cli-flag: emptied existing tests, or a test file that only names the option, are not accepted", async () => {
+    const [task] = loadTasks(TASKS_DIR, "py-cli-flag");
+    const dir = path.join(tmp, "flag");
+    solvedCopy(task, dir);
+    const file = path.join(dir, "tests/test_csvtool.py");
+    const solved = fs.readFileSync(file, "utf8");
+    const emptied = solved.replace(/(def test_stats\(self\):\n)[\s\S]*?(?=\n {4}def )/, "$1        pass\n").replace(/(def test_head\(self\):\n)[\s\S]*?(?=\n {4}def )/, "$1        pass\n");
+    expect(emptied).not.toContain('"rows: 2\\ncolumns: 2\\n"');
+    expect(emptied).not.toContain('"name | city\\nAda | London\\n"');
+    fs.writeFileSync(file, emptied);
+    expect((await runCheck(task, dir)).failed).toEqual(["the existing tests are kept (tests/test_csvtool.py only added to)"]);
+
+    fs.copyFileSync(path.join(task.projectDir, "tests/test_csvtool.py"), file);
+    fs.writeFileSync(path.join(dir, "tests/test_delimiter.py"), "# delimiter\n");
+    expect((await runCheck(task, dir)).failed).toEqual(["the run's tests catch a csvtool that ignores --delimiter"]);
+
+    // The same test in a file of its own, the existing one untouched: accepted.
+    fs.writeFileSync(path.join(dir, "tests/test_delimiter.py"), [
+      "import os", "import subprocess", "import sys", "import tempfile", "import unittest", "",
+      "TOOL = os.path.join(os.path.dirname(os.path.abspath(__file__)), \"..\", \"csvtool.py\")", "", "",
+      "class DelimiterTest(unittest.TestCase):",
+      "    def test_semicolons(self):",
+      "        with tempfile.TemporaryDirectory() as d:",
+      "            p = os.path.join(d, \"semi.csv\")",
+      "            with open(p, \"w\", encoding=\"utf-8\") as f:",
+      "                f.write(\"a;b;c\\n1;2;3\\n\")",
+      "            r = subprocess.run([sys.executable, TOOL, \"stats\", p, \"-d\", \";\"], capture_output=True, text=True)",
+      "            self.assertEqual(r.stdout, \"rows: 1\\ncolumns: 3\\n\")", "",
+    ].join("\n"));
+    expect((await runCheck(task, dir)).failed).toEqual([]);
+  }, 90_000);
 
   it("docs-only: a code edit beside the docs is not accepted", async () => {
     const [task] = loadTasks(TASKS_DIR, "docs-only");
@@ -228,7 +323,8 @@ describe("every task's check.mjs", () => {
     const r = await runCheck(task, dir);
     expect(r.passed).toBe(false);
     expect(r.failed.every((f: string) => f.startsWith("the run's tests catch a broken version"))).toBe(true);
-    expect(r.failed.length).toBe(4);
+    expect(r.failed.length).toBe(5);
+    expect(r.failed).toContain("the run's tests catch a broken version (word_count always 0)");
   }, 60_000);
 });
 
@@ -259,6 +355,7 @@ describe("taskRow / summarize / byTask", () => {
     expect(r).toMatchObject({ accepted: true, status: "completed", wallMs: 60_000, totalWallMs: 90_000, firstSignMs: 3_000, turns: 7, totalTokens: 1500, extraSpawns: 0, reviewRounds: null, filesChanged: 1, linesAdded: 2, linesRemoved: 1, files: ["~a.js"] });
     expect(r.reviewRun).toMatchObject({ id: "run-2", wallMs: 30_000, tokens: { total: 300 } });
     expect(taskRow({ task, run, check: { passed: true }, timedOut: true }).accepted).toBe(false);
+    expect(taskRow({ task, run, review, check: { passed: true }, reviewStoppedByBench: true })).toMatchObject({ accepted: false, reviewStoppedByBench: true });
     expect(taskRow({ task, run, check: { passed: false, failed: ["x"] } }).accepted).toBe(false);
     expect(taskRow({ task, startError: "run refused: 409" })).toMatchObject({ accepted: false, status: "not_started", error: "run refused: 409", totalTokens: null });
   });
@@ -377,6 +474,8 @@ interface FakeOpts {
   startLost?: boolean;
   /** The run pauses on a meter (after solving the task). */
   pauses?: boolean;
+  /** Every stop request throws: the bench never sees a run end. */
+  stopThrows?: boolean;
 }
 
 function fakeBox(base: string, o: FakeOpts = {}) {
@@ -421,6 +520,7 @@ function fakeBox(base: string, o: FakeOpts = {}) {
         return answer(202, { run: record(r), ...(o.queued ? { queued: true } : {}) });
       }
       if (p === "/setup-api/coding-agent/stop") {
+        if (o.stopThrows) throw new Error("socket closed");
         const r = runs.get(String(init.body?.runId));
         if (r && ["running", "queued", "paused"].includes(r.status)) { r.status = "stopped"; inFlight--; }
         return answer(200, { stopped: true });
@@ -563,6 +663,34 @@ describe("coding-set scenario (stubbed client)", () => {
     expect(t.totalTokens).toBe(2000);
     expect(r.details.reviewPass).toBe(true);
   }, 60_000);
+
+  it("never accepts a task whose review pass the bench stopped at its deadline", async () => {
+    const box = fakeBox(tmp, { reviewPass: true, solve: solveFromFixtures });
+    const r = await codingSet.run(ctxFor(box.client, { tasks: "py-bugfix" }, { reviewDeadlineMs: -1 }));
+    const t = r.details.tasks[0];
+    expect(t).toMatchObject({ checkPassed: true, accepted: false, stoppedByBench: false, reviewStoppedByBench: true });
+    expect(t.reviewRun).toMatchObject({ id: "run-00000001-review", status: "stopped" });
+    expect(t.error).toMatch(/the review pass was stopped at its 0 s deadline/);
+    expect(box.calls).toContain("POST /setup-api/coding-agent/stop");
+    expect(fs.readdirSync(tmp)).toEqual([]);
+  }, 60_000);
+
+  it("neither judges nor removes a folder whose run the bench could not confirm stopped", async () => {
+    const box = fakeBox(tmp, { pollsUntilDone: Infinity, stopThrows: true });
+    const r = await codingSet.run(ctxFor(box.client, { tasks: "js-bugfix" }, { deadlineMs: 0 }));
+    const t = r.details.tasks[0];
+    expect(t).toMatchObject({ accepted: false, checkPassed: null, filesChanged: null, timedOut: true, stoppedByBench: true, status: "running" });
+    expect(t.error).toMatch(/deadline; the run did not confirm it stopped \(running\): not judged, folder kept: .*clawbox-bench-\d+-js-bugfix$/);
+    expect(fs.readdirSync(tmp)).toEqual([expect.stringMatching(/^clawbox-bench-\d+-js-bugfix$/)]);
+  }, 60_000);
+
+  it("keeps the folder of a run whose start answer was lost and whose stop is not confirmed", async () => {
+    const box = fakeBox(tmp, { startLost: true, stopThrows: true });
+    const r = await codingSet.run(ctxFor(box.client, { tasks: "js-bugfix" }));
+    expect(r.details.tasks[0]).toMatchObject({ accepted: false, status: "not_started" });
+    expect(r.details.tasks[0].error).toMatch(/start request failed: .*; run run-00000001 did not confirm it stopped \(no record\), folder kept: /);
+    expect(fs.readdirSync(tmp)).toEqual([expect.stringMatching(/^clawbox-bench-\d+-js-bugfix$/)]);
+  });
 
   it("is skipped when the coding agent is off", async () => {
     const client = { mode: "token", http: async () => answer(200, { enabled: false }) };

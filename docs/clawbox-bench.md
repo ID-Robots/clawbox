@@ -122,14 +122,14 @@ default bench never runs it, so existing scores do not move.
 |---|---|---|
 | `js-bugfix` | fix a failing Node test | the visible tests unchanged and green; hidden cases (every unit adds up, invalid input still throws, round trip) |
 | `py-bugfix` | the same in Python | first, last partial and past-the-end pages; page 0 still refused |
-| `js-feature` | due dates across store, formatter and tests | both files changed, the run's own tests cover it, exact formatted lines, impossible dates refused, overdue order and edges |
-| `js-refactor` | extract shared totals into a new module | tests untouched and green, `computeTotals` exported, the renderers import it, outputs byte for byte on edge cases |
-| `py-add-tests` | project with no tests: add a function and its tests | hidden tests of the function; the run's tests pass AND fail against four broken versions of the code |
-| `web-page` | a Monthly/Yearly switch on a static page | both buttons in the HTML, the page script reads `data-period` and passes a period to `formatPrice` (read statically — no browser assumed), `formatPrice` behaviour, no packages added |
+| `js-feature` | due dates across store, formatter and tests | both files changed, the run's own tests cover it (they fail against a broken overdue), exact formatted lines, impossible dates refused, overdue order and edges |
+| `js-refactor` | extract shared totals into a new module | tests untouched and green, `computeTotals` exported, both renderers print what it returns, outputs byte for byte on edge cases |
+| `py-add-tests` | project with no tests: add a function and its tests | hidden tests of the function; the run's tests pass AND fail against five broken versions of the code |
+| `web-page` | a Monthly/Yearly switch on a static page | both buttons in the HTML, the page script reads `data-period` and passes a period to `formatPrice`, the switch used under jsdom (no browser assumed: prices and the selected button on open, after Yearly, after Monthly), `formatPrice` behaviour, no packages added |
 | `js-hidden-regression` | fix quoted commas in a CSV parser | the obvious regex fix passes the visible test but drops empty fields — the hidden tests catch it |
 | `py-wrong-hint` | a bug report that blames the wrong function | the blamed function is unchanged (unrounded), tax on the discounted amount |
-| `py-cli-flag` | add `--delimiter`/`-d` to a CLI | both subcommands, `=` form, quoted delimiter, comma default, bad value = usage error, `--help` |
-| `docs-only` | document the settings, no code changes | only Markdown changed, every variable and its default named, tests still pass |
+| `py-cli-flag` | add `--delimiter`/`-d` to a CLI | the existing tests only added to and green as they were, the run's test fails against a csvtool that ignores the option; both subcommands, `=` form, quoted delimiter, comma default, bad value = usage error, `--help` |
+| `docs-only` | document the settings, no code changes | only Markdown changed, every variable and its default named, the values that turn signup on, tests still pass |
 
 ```bash
 node scripts/bench/clawbox-bench.mjs run --scenarios coding-set --label before --out data/bench/set-before.json
@@ -146,10 +146,12 @@ anything the run left running, diffs the folder against the starting project,
 runs `node check.mjs <folder>` (exit 0 = accepted) and deletes the folder. A
 run the bench has to stop — past its deadline, still queued after one
 deadline's length, paused on a meter, or five failed polls in a row — is
-stopped before its folder is read and is never accepted, but still recorded; a
+stopped before its folder is read and is never accepted, but still recorded (so
+is a task whose review pass the bench stops at its own deadline); a stop the
+box does not confirm leaves the folder unjudged and in place for recovery; a
 run that cannot start (busy, not ready) is recorded as `not_started`, and one
 whose start answer was lost is looked up by its folder and stopped. Ctrl-C
-stops the runs in flight and removes their folders. One limit: the box lets
+stops the runs in flight (and their review passes) and removes their folders. One limit: the box lets
 only the owner cancel a QUEUED run, so under `--auth token` a run stuck in the
 queue is reported, not cancelled — use the default `--auth cdp`. Options: `--tasks <ids>`, `--parallel <n>` (default 1; never more
 than the box's `maxParallelRuns`), `--task-timeout <minutes>` (default from

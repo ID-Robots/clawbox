@@ -224,10 +224,11 @@ export function wallMsOf(run, fallbackMs = null) {
 /**
  * One task's row in the report. `run` is the last record seen, `review` the
  * automatic review pass's record (or null), `diff` diffTrees' answer, `check`
- * runCheck's. Accepted = the check passed and the run was not cut off by the
- * bench (deadline, pause, lost polling, a queue that never moved).
+ * runCheck's. Accepted = the check passed and neither the run nor its review
+ * pass was cut off by the bench (deadline, pause, lost polling, a queue that
+ * never moved, the review's own deadline).
  */
-export function taskRow({ task, run = null, review = null, diff = null, check = null, timedOut = false, stoppedByBench = false, seenFirstSignMs = null, fallbackWallMs = null, error = null, startError = null, queuedMs = null, pass = 1 }) {
+export function taskRow({ task, run = null, review = null, diff = null, check = null, timedOut = false, stoppedByBench = false, reviewStoppedByBench = false, seenFirstSignMs = null, fallbackWallMs = null, error = null, startError = null, queuedMs = null, pass = 1 }) {
   const tokens = tokensOf(run);
   const reviewTokens = tokensOf(review);
   const reviewWall = review ? wallMsOf(review) : null;
@@ -241,7 +242,7 @@ export function taskRow({ task, run = null, review = null, diff = null, check = 
     stack: task.stack,
     size: task.size,
     pass,
-    accepted: Boolean(check?.passed) && !timedOut && !stoppedByBench,
+    accepted: Boolean(check?.passed) && !timedOut && !stoppedByBench && !reviewStoppedByBench,
     checkPassed: check ? Boolean(check.passed) : null,
     checkFailed: check?.failed ?? [],
     checkMs: check?.ms ?? null,
@@ -249,6 +250,7 @@ export function taskRow({ task, run = null, review = null, diff = null, check = 
     status: startError ? "not_started" : run?.status ?? null,
     timedOut,
     stoppedByBench,
+    reviewStoppedByBench,
     runId: run?.id ?? null,
     // What the run was billed to: two reports compare only on the same model.
     provider: typeof run?.provider === "string" ? run.provider : null,
