@@ -90,6 +90,8 @@ export const fr: Record<string, string> = {
   "settings.security.errorInvalidChars": "Le mot de passe contient des caractères non valides",
   "settings.security.verificationFailed": "Échec de la vérification",
   "settings.security.updateSuccess": "Mot de passe modifié. Utilisez le nouveau mot de passe à votre prochaine connexion ou en SSH.",
+  "settings.security.trialPasswordHint": "Cette ClawBox n'a pas encore de mot de passe à vous. Choisissez-en un pour vous reconnecter plus tard ; c'est aussi le mot de passe pour SSH et sudo.",
+  "settings.security.trialPasswordPrompt": "Définissez un mot de passe pour votre ClawBox afin de pouvoir vous reconnecter plus tard.",
   "settings.security.failed": "Échec",
 
   // === Saved Wi-Fi password editor ===

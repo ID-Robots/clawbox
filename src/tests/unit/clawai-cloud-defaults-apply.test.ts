@@ -109,6 +109,10 @@ vi.mock("@/lib/voice-box", () => ({
 const voiceState = vi.fn(async () => ({ choice: "auto" as string }));
 vi.mock("@/lib/voice-output-store", () => ({ readVoiceState: () => voiceState() }));
 
+/** `/etc/clawbox/trial.env` (TASK-3374): absent, as on every physical ClawBox, unless a case says so. */
+const trialBox = vi.fn(async () => false);
+vi.mock("@/lib/trial", () => ({ isTrialBox: () => trialBox() }));
+
 import { applyClawaiCloudDefaults, readCloudDefaultsFacts, readCloudDefaultsStatus } from "@/lib/clawai-cloud-defaults";
 import { CHOICE_SOURCE_KEYS } from "@/lib/clawai-cloud-defaults-state";
 
@@ -126,6 +130,7 @@ beforeEach(() => {
   placement.mockResolvedValue({ source: "local", recorded: false });
   embedderPin.mockResolvedValue(null);
   refreshKey.mockResolvedValue(false);
+  trialBox.mockResolvedValue(false);
 });
 
 describe("applyClawaiCloudDefaults", () => {
@@ -531,5 +536,64 @@ describe("readCloudDefaultsFacts under the local-only AI lock (TASK-2501)", () =
     expect(facts.linked).toBe(true);
     expect(facts.embeddingsRouteReady).toBe(false);
     expect(routeReady).not.toHaveBeenCalled();
+  });
+});
+
+describe("a trial ClawBox (TASK-3380)", () => {
+  it("speaks in the cloud on the Pro tier its claim carries, and a physical box on that tier does not", async () => {
+    entitlement.mockResolvedValue("flash");
+    const physical = await applyClawaiCloudDefaults();
+    expect(physical.moved).not.toContain("tts");
+    expect(writeProvider).not.toHaveBeenCalled();
+
+    trialBox.mockResolvedValue(true);
+    const trial = await applyClawaiCloudDefaults();
+    expect(trial.moved).toContain("tts");
+    expect(writeProvider).toHaveBeenCalledWith("openclaw", expect.anything(), "openai");
+  });
+
+  it("never selects the cloud voice over an owner's pick, trial or not", async () => {
+    trialBox.mockResolvedValue(true);
+    entitlement.mockResolvedValue("flash");
+    store.set(CHOICE_SOURCE_KEYS.tts, "owner");
+    const applied = await applyClawaiCloudDefaults();
+    expect(applied.moved).not.toContain("tts");
+    expect(writeProvider).not.toHaveBeenCalled();
+  });
+
+  it("asks the embeddings route on an unpaid tier word only on a trial box (TASK-3378)", async () => {
+    entitlement.mockResolvedValue("free");
+    expect((await readCloudDefaultsFacts()).embeddingsRouteReady).toBe(false);
+    expect(routeReady).not.toHaveBeenCalled();
+    trialBox.mockResolvedValue(true);
+    expect((await readCloudDefaultsFacts()).embeddingsRouteReady).toBe(true);
+    expect(routeReady).toHaveBeenCalledTimes(1);
+  });
+
+  it("makes no move and no full pass for an embedder the pool step already put on the cloud, where a physical paid link stops the gateway for one (TASK-3378)", async () => {
+    // What a paid link does today: the embedder moves and a FULL pass is asked
+    // for, which on OpenClaw runs with the gateway stopped.
+    await applyClawaiCloudDefaults({ trigger: "link" });
+    expect(switchToCloud).toHaveBeenCalledTimes(1);
+    expect(startIndex).toHaveBeenCalledWith("full", "manual", { embedderChanged: true });
+
+    // A trial claim after the pool step: the cloud placement is recorded, the
+    // key is handed over, and nothing is moved or rebuilt.
+    vi.clearAllMocks();
+    trialBox.mockResolvedValue(true);
+    entitlement.mockResolvedValue("flash");
+    placement.mockResolvedValue({ source: "cloud", recorded: true });
+    refreshKey.mockResolvedValue(true);
+    const applied = await applyClawaiCloudDefaults({ trigger: "link" });
+    expect(applied.moved).not.toContain("embeddings");
+    expect(refreshKey).toHaveBeenCalledWith("claw_test");
+    expect(switchToCloud).not.toHaveBeenCalled();
+    expect(startIndex).not.toHaveBeenCalled();
+  });
+
+  it("says trial in the facts only on a trial box", async () => {
+    expect(await readCloudDefaultsFacts()).not.toHaveProperty("trial");
+    trialBox.mockResolvedValue(true);
+    expect(await readCloudDefaultsFacts()).toMatchObject({ trial: true });
   });
 });

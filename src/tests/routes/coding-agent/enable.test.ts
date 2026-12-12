@@ -55,6 +55,13 @@ vi.mock("@/lib/hermes-mcp-reload", async (importOriginal) => ({
   reloadMcpServers: reloadMcp,
 }));
 
+// A trial ClawBox is `/etc/clawbox/trial.env` (TASK-3379); off unless a case says so.
+const isTrialBox = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/trial", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/trial")>()),
+  isTrialBox,
+}));
+
 import { get as configGet, set as configSet, setMany as configSetMany } from "@/lib/config-store";
 import { RETIRED_CLAWBOX_AI_CHAT_MODEL_IDS } from "@/lib/clawbox-ai-retired-models";
 
@@ -94,6 +101,7 @@ beforeEach(async () => {
   vi.mocked(configGet).mockImplementation(async (key: string) =>
     key === "clawai_plan_tier" ? "flash" : undefined);
   getStatus.mockResolvedValue(STATUS);
+  isTrialBox.mockResolvedValue(false);
   setEnabled.mockResolvedValue(undefined);
   reloadMcp.mockResolvedValue(true);
   setEffort.mockResolvedValue("low");
@@ -460,6 +468,18 @@ describe("telling the running agent", () => {
     expect(reloadMcp).toHaveBeenCalledTimes(1);
   });
 
+  it("reloads when the switch goes off on a trial whose ClawBox AI is still pending (TASK-3379)", async () => {
+    // The probe registers the tools on a pending trial although `ready` is
+    // false on both sides: what it registers on moved, so the agent is told.
+    const pending = { ...STATUS.readiness, clawaiPending: true };
+    getStatus
+      .mockResolvedValueOnce({ ...STATUS, enabled: true, ready: false, readiness: pending })
+      .mockResolvedValueOnce({ ...STATUS, enabled: false, ready: false, readiness: pending });
+    const res = await POST(request({ cookie: ownerCookie(), body: { enabled: false } }));
+    expect(res.status).toBe(200);
+    expect(reloadMcp).toHaveBeenCalledTimes(1);
+  });
+
   it("does NOT reload when the verdict did not move", async () => {
     // A reload respawns every MCP child and invalidates the model's prompt
     // cache. On a box with no harness installed the switch changes nothing the
@@ -581,6 +601,20 @@ describe("the paid-plan gate", () => {
     const res = await POST(request({ cookie: ownerCookie(), body: { setupComplete: true } }));
     expect(res.status).toBe(402);
   });
+
+  // The physical twins are the two refusals above: the same bodies on the same
+  // plans answer 402 on a box without trial.env.
+  for (const [name, value] of [["a free account", "free"], ["no plan on record yet", undefined]] as const) {
+    it(`lets a trial ClawBox switch it on with ${name}, whatever the claim's tier (TASK-3379)`, async () => {
+      plan(value);
+      isTrialBox.mockResolvedValue(true);
+      const on = await POST(request({ cookie: ownerCookie(), body: { enabled: true } }));
+      expect(on.status).toBe(200);
+      expect(setEnabled).toHaveBeenCalledWith(true);
+      const done = await POST(request({ cookie: ownerCookie(), body: { setupComplete: true } }));
+      expect(done.status).not.toBe(402);
+    });
+  }
 
   it("is checked BEFORE the owner check gives way — the bearer still gets 403", async () => {
     plan("free");

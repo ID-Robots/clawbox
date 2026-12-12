@@ -498,14 +498,23 @@ if [ -z "${CLAWBOX_INSTALL_BOOTSTRAPPED:-}" ] \
       exit 1
     fi
     unset _ed _ef
+    # The commit the reset below takes, resolved once: a trial box never moves
+    # onto code without trial support (TASK-3179), and the install.sh re-exec'd
+    # after it may not ask. Same check and sentence as sync_repo_to_update_target.
+    _tsha="$(${GIT_RUNNER[@]+"${GIT_RUNNER[@]}"} git -C "$_b" -c safe.directory="$_b" rev-parse --verify "origin/${_br}^{commit}" 2>/dev/null || true)"
+    if [ -f /etc/clawbox/trial.env ] && { [ -z "$_tsha" ] \
+      || ! ${GIT_RUNNER[@]+"${GIT_RUNNER[@]}"} git -C "$_b" -c safe.directory="$_b" cat-file -e "$_tsha:scripts/trial/pool-agent.mjs" 2>/dev/null; }; then
+      echo "Error: this version is not available for trial ClawBoxes yet; the trial keeps running as it is" >&2
+      exit 1
+    fi
     # The FIRST reset of an update, so the owner's edits are saved here or not
     # at all: by the time step_bootstrap_updater's sync asks, this has already
     # discarded them. Unsaveable edits keep the tree as it is — the step that
     # follows refuses with the reason. TASK-1316.
     _keep_tree=0
     preserve_local_edits "$_self" "$_b" || _keep_tree=1
-    if [ "$_keep_tree" = "0" ] \
-      && ${GIT_RUNNER[@]+"${GIT_RUNNER[@]}"} git -C "$_b" -c safe.directory="$_b" reset --hard "origin/${_br}" --quiet 2>/dev/null; then
+    if [ "$_keep_tree" = "0" ] && [ -n "$_tsha" ] \
+      && ${GIT_RUNNER[@]+"${GIT_RUNNER[@]}"} git -C "$_b" -c safe.directory="$_b" reset --hard "$_tsha" --quiet 2>/dev/null; then
       chown -R clawbox:clawbox "$_b" 2>/dev/null || true
       # Re-record what root is allowed to run, BEFORE re-exec'ing into it. The
       # reset just replaced install.sh, scripts/ and config/ wholesale, so the
@@ -1205,6 +1214,21 @@ if [ -f /etc/clawbox/test-mode.env ]; then
   # shellcheck disable=SC1091
   source /etc/clawbox/test-mode.env
 fi
+# CLAWBOX_CLOUD_VM=1 is a plain Ubuntu cloud VM (the trial image,
+# scripts/trial/build-image.sh), recorded in the root-owned
+# /etc/clawbox/cloud-vm.env so every later `--step` dispatch sees it too. It has
+# no Jetson hardware, so the installer skips what test mode skips; but it is a
+# real box on the internet, so the web server never gets CLAWBOX_TEST_MODE
+# (which opens /setup-api without a session), cloudflared is installed and the
+# quick tunnel runs as its unit. The file exists only on such a VM.
+# The file is the only switch: an exported CLAWBOX_CLOUD_VM never arms it.
+CLAWBOX_CLOUD_VM=0
+if [ -f /etc/clawbox/cloud-vm.env ]; then
+  # shellcheck disable=SC1091
+  source /etc/clawbox/cloud-vm.env
+fi
+is_cloud_vm() { [ "$CLAWBOX_CLOUD_VM" = "1" ]; }
+if is_cloud_vm; then CLAWBOX_TEST_MODE=1; fi
 CLAWBOX_TEST_MODE="${CLAWBOX_TEST_MODE:-0}"
 is_test_mode() { [ "$CLAWBOX_TEST_MODE" = "1" ]; }
 # CLAWBOX_TEST_NO_GPU=1 is the e2e-install container saying "this host has no
@@ -4443,6 +4467,13 @@ step_ensure_user() {
   else
     echo "  User '$CLAWBOX_USER' exists (uid=$(id -u "$CLAWBOX_USER"))"
   fi
+  # A cloud VM's account (build-image.sh's plain useradd, or the one above) is
+  # in no journal-reading group, so the web server saw only its own lines of a
+  # root step's journal and never the root-written reason it failed. A Jetson
+  # image's first account is in adm, which reads the journal already.
+  if is_cloud_vm && getent group systemd-journal &>/dev/null; then
+    usermod -aG systemd-journal "$CLAWBOX_USER" || echo "  Warning: could not add '$CLAWBOX_USER' to systemd-journal" >&2
+  fi
 }
 
 # Recover from interrupted dpkg state before any apt call.
@@ -4647,6 +4678,33 @@ dpkg_installed() {
   return 1
 }
 
+# A cloud VM (is_cloud_vm) starts from a plain Ubuntu server image, which lacks
+# what a Jetson image and the e2e-install container (e2e-install/Dockerfile)
+# already carry: unzip (bun's installer refuses without it), the small system
+# tools the steps call, and the runtime libraries the Playwright-managed
+# Chromium needs (test mode installs no snap Chromium). Only the missing ones,
+# and only names the archive knows, in one apt line; never on a Jetson.
+CLOUD_VM_PACKAGES=(
+  unzip ca-certificates wget gnupg lsb-release sudo locales tzdata procps less
+  iproute2 iputils-ping dnsutils polkitd openssh-client
+  libnss3 libnspr4 libdbus-1-3 libatk1.0-0 libatk-bridge2.0-0 libatspi2.0-0
+  libcups2 libxkbcommon0 libxcomposite1 libxdamage1 libxfixes3 libxrandr2
+  libgbm1 libpango-1.0-0 libcairo2 libasound2 libx11-xcb1 libxcb-dri3-0
+  libxshmfence1 fonts-liberation xdg-utils
+)
+ensure_cloud_vm_packages() {
+  local pkg
+  local -a missing=()
+  for pkg in "${CLOUD_VM_PACKAGES[@]}"; do
+    dpkg_installed "$pkg" && continue
+    apt-cache show "$pkg" >/dev/null 2>&1 || continue
+    missing+=("$pkg")
+  done
+  [ "${#missing[@]}" -gt 0 ] || return 0
+  echo "  Cloud VM: installing ${missing[*]}"
+  DEBIAN_FRONTEND=noninteractive apt-get install -y -qq "${missing[@]}"
+}
+
 # Ubuntu's logrotate and its daily timer, for step_apt_update. Jetson images can
 # ship without the package, and then rsyslog's /var/log/syslog, kern.log,
 # auth.log and ufw.log are never rotated (one board's syslog held 61 days in
@@ -4755,6 +4813,7 @@ step_apt_update() {
   # through the ACL config/clawbox-user-helper.sh `home_access` lays on it
   # (TASK-2377). Ubuntu images carry it already; naming it keeps it true.
   DEBIAN_FRONTEND=noninteractive apt-get install -y -qq git curl network-manager avahi-daemon iptables ufw iw python3 python3-pip python-is-python3 pipx gh build-essential cmake ninja-build pkg-config poppler-utils libreoffice-writer acl
+  if is_test_mode && is_cloud_vm; then ensure_cloud_vm_packages; fi
   # Never part of the line above: see ensure_logrotate.
   ensure_logrotate
   # Document libraries for the agent: Word (python-docx), Excel (openpyxl) and
@@ -5665,11 +5724,29 @@ sync_repo_to_update_target() {
     git -c safe.directory="$PROJECT_DIR" -C "$PROJECT_DIR")
 
   git_with_retry -c safe.directory="$PROJECT_DIR" -C "$PROJECT_DIR" fetch origin
+  # The target is resolved ONCE, to a commit: the trial-support check and the
+  # checkout/reset below all take this sha, so a ref moved in between (a version
+  # check's fetch) cannot make the reset install a commit that was never checked.
+  local target_sha
+  if ! target_sha=$("${run_git[@]}" rev-parse --verify "${upstream_branch}^{commit}" 2>/dev/null); then
+    echo "Error: the update target '$upstream_branch' is not on this ClawBox after the fetch" >&2
+    GIT_RUNNER=()
+    exit 1
+  fi
   # Nothing older than the harness that wrote this box's data, unless the owner
   # chose it and the data was backed up first: asked of the fetched target,
   # before anything below moves the tree. The bootstrap block asked first; this
   # covers the runs it does not refresh (a `--step` by hand, a failed reset).
   if ! harness_downgrade_guard "$upstream_branch" "$PROJECT_DIR" "$CLAWBOX_HOME" "$CLAWBOX_EDITION"; then
+    GIT_RUNNER=()
+    exit 1
+  fi
+  # A trial box never moves onto code without trial support (TASK-3179). The
+  # updater asked before step 1, but the fetch above may have moved the target
+  # since: asked again of the very commit the reset below takes.
+  if [ -f /etc/clawbox/trial.env ] \
+    && ! "${run_git[@]}" cat-file -e "$target_sha:scripts/trial/pool-agent.mjs" 2>/dev/null; then
+    echo "Error: this version is not available for trial ClawBoxes yet; the trial keeps running as it is" >&2
     GIT_RUNNER=()
     exit 1
   fi
@@ -5690,13 +5767,13 @@ sync_repo_to_update_target() {
   # overwritten" when the tree has uncommitted edits — saved just above.
   "${run_git[@]}" reset --hard HEAD 2>/dev/null || true
   if ! "${run_git[@]}" checkout "$target_branch" 2>/dev/null; then
-    if ! "${run_git[@]}" checkout -b "$target_branch" "$upstream_branch" 2>/dev/null; then
+    if ! "${run_git[@]}" checkout -b "$target_branch" "$target_sha" 2>/dev/null; then
       echo "Error: failed to checkout branch '$target_branch'" >&2
       GIT_RUNNER=()
       exit 1
     fi
   fi
-  "${run_git[@]}" reset --hard "$upstream_branch"
+  "${run_git[@]}" reset --hard "$target_sha"
   # ...and the untracked, non-ignored files, which `reset --hard` leaves behind:
   # a clean tree, the one src/lib/updater.ts's own `clean -fd` produces — and
   # it is what makes the About screen's "the code on disk has uncommitted
@@ -11170,8 +11247,15 @@ step_directories_permissions() {
   # Propagate test mode into the project .env so clawbox-setup.service
   # (which loads EnvironmentFile=-/home/clawbox/clawbox/.env) sees it at
   # restart and the Next.js runtime's TEST_MODE checks fire.
+  # Never on a cloud VM: it skips the hardware steps like test mode, but its
+  # web server is on the internet, and test mode opens every /setup-api route
+  # without a session. A VM installed in plain test mode before has it off.
   if is_test_mode; then
-    ensure_env_setting "$ENV_FILE" "CLAWBOX_TEST_MODE" "1"
+    if is_cloud_vm; then
+      migrate_env_setting "$ENV_FILE" "CLAWBOX_TEST_MODE" "1" "0"
+    else
+      ensure_env_setting "$ENV_FILE" "CLAWBOX_TEST_MODE" "1"
+    fi
   fi
   ensure_env_setting "$ENV_FILE" "LLAMACPP_BASE_URL" "http://127.0.0.1:8080/v1"
   ensure_env_setting "$ENV_FILE" "LLAMACPP_MODEL" "gemma4-e2b-it-q4_0"
@@ -12332,6 +12416,12 @@ step_systemd_services() {
     # links, and the `enable --now` just below reloads once more to read them.
     systemctl enable --no-reload "$svc"
   done
+  # A cloud VM has no WiFi radio and no nvpmodel: the setup AP would act on its
+  # only network interface at every boot. step_start_services and
+  # step_validate_services already pass both by in test mode.
+  if is_test_mode && is_cloud_vm; then
+    systemctl disable --no-reload clawbox-ap.service clawbox-performance.service >/dev/null 2>&1 || true
+  fi
   # Start the heartbeat timer immediately so the portal sees the device
   # transition to Online without waiting for the next reboot.
   systemctl enable --now clawbox-heartbeat.timer
@@ -12612,6 +12702,35 @@ report_optional_step_failures() {
   echo "CLAWBOX-WARN[post-update-fixups]: these system fixups failed and were skipped:$POST_UPDATE_FAILED_STEPS"
 }
 
+# A trial image (scripts/trial/build-image.sh, which records
+# /etc/clawbox/trial-image) keeps its trial units outside the checkout. A trial
+# updates in place (TASK-3179), so every update installs them again from the
+# new code, exactly as build-image.sh did: without this a trial box would keep
+# the image's pool agent and first-boot step under every later release.
+step_trial_units() {
+  [ -f /etc/clawbox/trial-image ] || return 0
+  local src="$SRC_DIR/scripts/trial" lib=/usr/local/libexec/clawbox/trial unit f
+  if [ ! -f "$src/pool-agent.mjs" ]; then
+    echo "Error: $src has no trial units; the trial's are left as they were" >&2
+    return 1
+  fi
+  # install_root_file: a staged copy renamed into place, so a copy that fails
+  # leaves the working file (GNU install removes the target before it writes).
+  install -d -m 0755 "$lib" || return 1
+  install_root_file "$src/clone-firstboot.sh" "$lib/clone-firstboot.sh" 0755 || return 1
+  install_root_file "$src/pool-agent.mjs" "$lib/pool-agent.mjs" 0644 || return 1
+  for f in clawbox-trial-firstboot.service clawbox-trial-pool.service clawbox-trial-pool.path; do
+    install_root_file "$src/$f" "/etc/systemd/system/$f" 0644 || return 1
+  done
+  for unit in clawbox-setup clawbox-gateway; do
+    install -d -m 0755 "/etc/systemd/system/$unit.service.d" || return 1
+    install_root_file "$src/clawbox-trial-clawai.conf" "/etc/systemd/system/$unit.service.d/clawbox-trial-clawai.conf" 0644 || return 1
+  done
+  systemctl daemon-reload || return 1
+  systemctl enable clawbox-trial-firstboot.service clawbox-trial-pool.path || return 1
+  echo "  Trial units refreshed from $src"
+}
+
 step_post_update() {
   # Reset per RUN, not per shell: the file-scope initialiser above is for
   # `set -u`, and a second call in one shell would otherwise re-report the
@@ -12683,6 +12802,7 @@ step_post_update() {
   # sudoers change the same way. The step is idempotent — cp, daemon-reload,
   # enable — and is exactly what fresh installs already run.
   optional_step systemd_services step_systemd_services
+  optional_step trial_units step_trial_units
   # After the units are in place: ClawBox Vault's packages and its unit, for a
   # box that got here without the updater's apt and rebuild steps.
   optional_step vault_service ensure_vault_service
@@ -13397,12 +13517,19 @@ step_start_services() {
       || echo "  Warning: failed to restart $svc.service (validation below will catch it)"
   done
   # clawbox-tunnel.service is started on-demand from Settings → Remote Control,
-  # not at boot — skip it here.
+  # not at boot — skip it here. A cloud VM has no WiFi and no LAN: the quick
+  # tunnel is its only way in, so it runs as its unit from boot (the spawned
+  # /setup-api/tunnel/enable path hands over to a running unit).
+  if is_test_mode && is_cloud_vm && [ -x /usr/local/bin/cloudflared ]; then
+    systemctl enable clawbox-tunnel.service >/dev/null 2>&1 \
+      && systemctl restart clawbox-tunnel.service \
+      || echo "  Warning: clawbox-tunnel.service did not start on this cloud VM"
+  fi
   echo "  Services started"
 }
 
 step_cloudflared_install() {
-  if is_test_mode; then
+  if is_test_mode && ! is_cloud_vm; then
     echo "  CLAWBOX_TEST_MODE=1, skipping cloudflared install"
     return 0
   fi
@@ -15380,7 +15507,13 @@ step_coding_harness() {
   # Test mode has no network for claude.ai and no reason to download a binary,
   # but the wrapper is a file copy — install it so e2e-install exercises the
   # real delivery path instead of skipping the whole step.
-  if is_test_mode; then
+  # A cloud VM (is_cloud_vm, the trial image) runs in test mode for the Jetson
+  # steps alone: it is a real box on the internet whose Coding Agent needs
+  # Claude Code, so it downloads it and reports the verdict below like any
+  # ClawBox (TASK-3379). The e2e container (test mode, no cloud-vm.env) still
+  # skips. post_update calls this step too, so an image built before this gets
+  # Claude Code with its next update.
+  if is_test_mode && ! is_cloud_vm; then
     echo "  CLAWBOX_TEST_MODE=1, skipping the Claude Code download"
   else
     # Still swallowed here: a download that failed is not the verdict, the
@@ -15391,7 +15524,7 @@ step_coding_harness() {
   install_claude_ds_wrapper || true
   ensure_clawbox_bashrc_path
 
-  if is_test_mode; then
+  if is_test_mode && ! is_cloud_vm; then
     return 0
   fi
 
@@ -16532,7 +16665,7 @@ rebuild_checkout_guard() {
 #   3. A ClawBox marker, /run/clawbox/reboot-required, one reason per line, for
 #      an install step that changes something only a boot applies. No step on the
 #      update path writes one today: the only `usermod -aG` is step_ensure_user's,
-#      for a user it has just created on a full install. /run is a tmpfs, so a
+#      on a full install only. /run is a tmpfs, so a
 #      marker never outlives the boot it asked for.
 #
 # Prints one reason per line, nothing when no boot is needed, and returns 0

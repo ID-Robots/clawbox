@@ -252,7 +252,7 @@ async function pushNow(tunnelUrl: string): Promise<void> {
  * have it switched back on by a heartbeat. True when no tunnel runs on the old
  * credential any more: the unit is stopped, or its restart went through.
  */
-async function restartTunnelIfRunning(reason: string): Promise<boolean> {
+export async function restartTunnelIfRunning(reason: string): Promise<boolean> {
   try {
     const state = await getTunnelServiceState();
     if (state === "inactive" || state === "failed") return true;

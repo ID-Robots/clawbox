@@ -56,6 +56,7 @@ import GoogleConnectPanel from "./GoogleConnectPanel";
 import ComputerUsePanel from "./ComputerUsePanel";
 import UsersPanel from "./UsersPanel";
 import { useSettledSessionUser } from "@/lib/use-session-user";
+import { useRealClawBoxOnly } from "./RealClawBoxOnlyDialog";
 import { isOrgMember, ORG_USER_SETTINGS_SECTIONS } from "@/lib/org-mode";
 import { useLinkedBoxesFlag } from "@/lib/use-box-switcher";
 import OwnPasswordCard from "./OwnPasswordCard";
@@ -71,6 +72,7 @@ import { useSettingsJobs } from "@/hooks/useSettingsJobs";
 import { CHANNEL_SETUP_GROUP } from "@/lib/background-task-kinds";
 import { settingsJobFetch, type SettingsJob } from "@/lib/settings-job-client";
 import { customWallpaperId, customWallpaperIndex } from "@/lib/custom-wallpapers";
+import { readTrialPasswordPending } from "@/lib/trial-client";
 
 /* ── Types ── */
 
@@ -715,6 +717,9 @@ export default function SettingsApp({ ui, asPage = false }: SettingsAppProps) {
   // A lookup that failed (null) is asked again each time System opens: the
   // Cluster tab is drawn only for a settled owner.
   const sessionUser = useSettledSessionUser(systemPaneVisible);
+  // A trial box (TASK-3232): WiFi and the hotspot open "Available only on the
+  // real ClawBox" instead of acting; every other box acts as before.
+  const realOnly = useRealClawBoxOnly();
   const usersAllowed: boolean | null = sessionUser === undefined ? null : sessionUser?.isOwner !== false;
   // Which sections this person is drawn. Until /users/me answers, the owner's
   // set (as the desktop draws), minus Account, which is a user's alone. A
@@ -1100,6 +1105,7 @@ export default function SettingsApp({ ui, asPage = false }: SettingsAppProps) {
   const [showManualWifi, setShowManualWifi] = useState(false);
 
   const scanWifiNetworks = async () => {
+    if (realOnly.gate("network")) return;
     setWifiScanning(true);
     try {
       // Try live scan first, fall back to cached scan (live fails in AP mode)
@@ -1168,6 +1174,7 @@ export default function SettingsApp({ ui, asPage = false }: SettingsAppProps) {
   };
   useEffect(() => { if (boxReads) void refreshSavedNetworks(); }, [boxReads]);
   const updateSavedPassword = async (name: string) => {
+    if (realOnly.gate("network")) return;
     if (savedNewPassword.length < 8 || savedNewPassword.length > 63) {
       setSavedStatus({ type: "error", message: t("settings.security.wifiPasswordLength") });
       return;
@@ -1189,6 +1196,7 @@ export default function SettingsApp({ ui, asPage = false }: SettingsAppProps) {
     }
   };
   const forgetSavedNetwork = async (name: string) => {
+    if (realOnly.gate("network")) return;
     if (!window.confirm(`Forget WiFi network "${name}"? You'll need its password to reconnect.`)) return;
     setSavedBusy(name); setSavedStatus(null);
     try {
@@ -1217,6 +1225,28 @@ export default function SettingsApp({ ui, asPage = false }: SettingsAppProps) {
   const [hostnameRebootTo, setHostnameRebootTo] = useState<string | null>(null);
   const [sysCurrentPassword, setSysCurrentPassword] = useState("");
   const [sysCurrentVerified, setSysCurrentVerified] = useState(false);
+  // A trial VM's owner, signed in by the one-time link, has no password of
+  // their own yet (TASK-3117): the card asks for a new one without the
+  // current one. Asked only in a browser the trial link signed in.
+  // Asked again each time System opens, so a read that failed once (it
+  // answers null) is not the last word; a confirmed "no" drops the cookie
+  // and asks nothing more.
+  const [trialPasswordPending, setTrialPasswordPending] = useState(false);
+  // A read that failed is not a "no": the card says so and offers to ask again.
+  const [trialPasswordUnread, setTrialPasswordUnread] = useState(false);
+  const [trialPasswordAsk, setTrialPasswordAsk] = useState(0);
+  useEffect(() => {
+    if (!systemPaneVisible) return;
+    let live = true;
+    void readTrialPasswordPending().then((pending) => {
+      if (!live) return;
+      // A failed read changes nothing the card already knew.
+      if (pending !== null) setTrialPasswordPending(pending);
+      setTrialPasswordUnread(pending === null);
+    });
+    return () => { live = false; };
+  }, [systemPaneVisible, trialPasswordAsk]);
+  const sysPasswordUnlocked = sysCurrentVerified || trialPasswordPending;
   const [sysVerifying, setSysVerifying] = useState(false);
   const [sysPassword, setSysPassword] = useState("");
   const [sysPasswordConfirm, setSysPasswordConfirm] = useState("");
@@ -1269,7 +1299,7 @@ export default function SettingsApp({ ui, asPage = false }: SettingsAppProps) {
   };
 
   const requestSystemPasswordChange = () => {
-    if (!sysCurrentVerified) return;
+    if (!sysPasswordUnlocked) return;
     const err = validateNewPassword();
     if (err) { setSysPasswordStatus({ type: "error", message: err }); return; }
     setSysPasswordStatus(null);
@@ -1278,7 +1308,7 @@ export default function SettingsApp({ ui, asPage = false }: SettingsAppProps) {
   };
 
   const saveSystemPassword = async () => {
-    if (!sysCurrentVerified) return;
+    if (!sysPasswordUnlocked) return;
     const err = validateNewPassword();
     if (err) { setSysPasswordStatus({ type: "error", message: err }); return; }
     setSysPasswordSaving(true);
@@ -1287,10 +1317,11 @@ export default function SettingsApp({ ui, asPage = false }: SettingsAppProps) {
       const r = await fetch("/setup-api/system/credentials", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ currentPassword: sysCurrentPassword, password: sysPassword }),
+        body: JSON.stringify(trialPasswordPending ? { password: sysPassword } : { currentPassword: sysCurrentPassword, password: sysPassword }),
       });
       const d = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(d.error || t("settings.security.failed"));
+      setTrialPasswordPending(false);
       resetSysPasswordForm();
       setSysPasswordStatus({ type: "success", message: t("settings.security.updateSuccess") });
     } catch (err) {
@@ -1468,6 +1499,7 @@ export default function SettingsApp({ ui, asPage = false }: SettingsAppProps) {
   };
 
   const performHotspotToggle = async (newEnabled: boolean) => {
+    if (realOnly.gate("network")) return;
     // A read still in flight from before this toggle answers for the old state.
     hotspotStatusGen.current++;
     setHotspotToggling(true);
@@ -1494,6 +1526,7 @@ export default function SettingsApp({ ui, asPage = false }: SettingsAppProps) {
   };
 
   const toggleHotspot = () => {
+    if (realOnly.gate("network")) return;
     const newEnabled = !hotspotEnabled;
     // Enabling the AP while WiFi is the uplink will drop the WiFi connection
     // (single radio). Confirm so the user isn't surprised.
@@ -1505,6 +1538,7 @@ export default function SettingsApp({ ui, asPage = false }: SettingsAppProps) {
   };
 
   const saveHotspotSSID = async () => {
+    if (realOnly.gate("network")) return;
     const next = hotspotSSIDInput.trim();
     if (!next) {
       setHotspotSSIDStatus({ type: "error", message: t("settings.hotspotNameRequired") });
@@ -1546,6 +1580,7 @@ export default function SettingsApp({ ui, asPage = false }: SettingsAppProps) {
   };
 
   const saveHotspotPassword = async () => {
+    if (realOnly.gate("network")) return;
     if (hotspotPassword.length < 8) {
       setHotspotPasswordStatus({ type: "error", message: t("credentials.hotspotPasswordMinLength") });
       return;
@@ -1581,6 +1616,7 @@ export default function SettingsApp({ ui, asPage = false }: SettingsAppProps) {
   };
 
   const connectWifi = async () => {
+    if (realOnly.gate("network")) return;
     const target = ssid.trim();
     // Enter in the password field reaches here too: one switch at a time.
     if (!target || wifiConnecting) return;
@@ -6915,7 +6951,17 @@ export default function SettingsApp({ ui, asPage = false }: SettingsAppProps) {
               <p className="text-[11px] text-[var(--text-muted)] opacity-60 mb-3 leading-relaxed">
                 {t("settings.security.passwordHintPrefix")} <span className="font-mono">sudo</span>{t("settings.security.passwordHintSuffix")}
               </p>
+              {trialPasswordPending && (
+                <p className="text-[12px] text-amber-200/90 mb-3 leading-relaxed" data-testid="trial-password-hint">{t("settings.security.trialPasswordHint")}</p>
+              )}
+              {trialPasswordUnread && (
+                <p className="text-[12px] text-amber-200/90 mb-3 leading-relaxed" data-testid="trial-password-unread">
+                  {tr("settings.security.trialPasswordUnread", "ClawBox could not check whether this trial still needs a password of yours.")}{" "}
+                  <button type="button" onClick={() => setTrialPasswordAsk((n) => n + 1)} className="underline hover:text-amber-100">{t("settings.retry")}</button>
+                </p>
+              )}
               <div className="space-y-2">
+                {!trialPasswordPending && (
                 <div className="flex items-stretch gap-2">
                   <div className="flex-1 flex items-center bg-white/[0.04] border border-white/[0.08] rounded-lg overflow-hidden focus-within:border-orange-400/60">
                     <label htmlFor="sys-current-password" className="sr-only">{t("settings.security.currentPassword")}</label>
@@ -6957,8 +7003,9 @@ export default function SettingsApp({ ui, asPage = false }: SettingsAppProps) {
                     </button>
                   )}
                 </div>
+                )}
 
-                {sysCurrentVerified && (
+                {sysPasswordUnlocked && (
                   <>
                     <div className="flex items-center bg-white/[0.04] border border-white/[0.08] rounded-lg overflow-hidden focus-within:border-orange-400/60">
                       <label htmlFor="sys-new-password" className="sr-only">{t("settings.security.newPassword")}</label>
@@ -7496,6 +7543,7 @@ export default function SettingsApp({ ui, asPage = false }: SettingsAppProps) {
         </div>
       )}
 
+        {realOnly.dialog}
         {resetOverlay}
       </div>
     );
@@ -7639,6 +7687,7 @@ export default function SettingsApp({ ui, asPage = false }: SettingsAppProps) {
       )}
 
 
+      {realOnly.dialog}
       {resetOverlay}
     </div>
   );

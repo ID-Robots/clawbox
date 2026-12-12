@@ -112,6 +112,11 @@ export const UNCLAIMED_ROOTS = [
   "/favicon.svg",
   "/favicon-32.png",
   "/apps",
+  // A trial VM's one-time sign-in link (TASK-3117, docs/agents/trial-vm.md).
+  // Its route answers only on a box with /etc/clawbox/trial.env and hands every
+  // other box's request to the catch-all, which must keep answering it there
+  // exactly as before the route existed.
+  "/trial-login",
 ] as const;
 
 /**

@@ -10,7 +10,7 @@ import { attachWebappKvBridge } from "@/lib/webapp-kv-bridge";
 import TierUpgradeCelebration from "@/components/TierUpgradeCelebration";
 import WhatsNewCard from "@/components/WhatsNewCard";
 import { OPEN_APP_EVENT, FIX_ERROR_EVENT, CHAT_MESSAGE_EVENT, OPEN_CHAT_EVENT, CHAT_ATTACH_EVENT,notifyCodingRunStarted, handoffCodingRun, type OpenAppDetail, notifyCodingTeamChanged, handoffCodingTeam, openNewAppCard, dispatchOpenApp } from "@/lib/ui-events";
-import { toastDetailForNotice } from "@/lib/notify-action";
+import { OPEN_SYSTEM_SETTINGS, toastDetailForNotice } from "@/lib/notify-action";
 import { noteBoxClock } from "@/lib/box-clock";
 import { useAutoHide } from "@/lib/use-auto-hide";
 import { useDesktopFileDrag } from "@/lib/use-desktop-file-drag";
@@ -54,6 +54,7 @@ import { fetchSessionUser, mayUseOwnerApis, useMayUseOwnerApis, useSettledSessio
 import { useFollowSessionSwitch } from "@/lib/session-switch";
 import { KIOSK_PAGES_APP_ID, kioskPageTabs, openInKiosk, useKioskTabs } from "@/lib/kiosk-tabs-client";
 import { useKioskBarInset } from "@/lib/kiosk-bar-inset";
+import { useTrialBannerInset } from "@/lib/trial-banner";
 import { mainInsets, mainScreen } from "@/lib/desktop-screens";
 import { useDeskScreens } from "@/lib/use-desk-screens";
 import { DESKTOP_CHROME_APP_ID, onBoxScreen, openDesktopChrome, useDesktopChrome } from "@/lib/desktop-chrome-client";
@@ -72,6 +73,7 @@ import {
   renderedWallpaperId as resolveRenderedWallpaperId,
 } from "@/lib/builtin-wallpapers";
 import { TOAST_EVENT } from "@/components/ToastHost";
+import { claimTrialPasswordPrompt, trialDesktopFirstRender } from "@/lib/trial-client";
 import { UPDATE_LOCK_HEADER, UPDATING_PAGE } from "@/lib/update-constants";
 import { readChatFirstEnvironment, rememberPhoneChatClosed, shouldOpenChatFirst } from "@/lib/mobile-chat-first";
 import { CHAT_MOBILE_BACK, MobileBackSuspended, runMobileBack, useMobileBackDepth } from "@/lib/mobile-back";
@@ -86,6 +88,7 @@ import { samePairingRequests, sameSelection, type PairingRequestCard } from "@/l
 import { mergeDesktopApps, knownSetChanged } from "@/lib/desktop-app-merge";
 import { PublicLinkBadge, PublicLinkDialog, PublicLinkMenuItems, usePublicAppLinks } from "@/components/PublicAppLink";
 import BoxSwitcherIndicator from "@/components/BoxSwitcherIndicator";
+import TrialBanner from "@/components/TrialBanner";
 import { useBoxSwitcher, useLinkedBoxesFlag } from "@/lib/use-box-switcher";
 import {
   layoutIcons,
@@ -789,7 +792,13 @@ const DesktopWindow = memo(function DesktopWindow({ win, app, title, isActive, r
 });
 
 function ChromeDesktopInner() {
-  const { t } = useT();
+  const { t, locale, localeResolved, tableLocale } = useT();
+  // English is the floor for a key the locale packs do not carry yet (the trial
+  // password prompt, TASK-3117): the caller's English, not the raw key.
+  const tr = useCallback((key: string, english: string) => {
+    const value = t(key);
+    return value === key ? english : value;
+  }, [t]);
   const resolveAppName = (app: AppDef) => t(app.name) || app.name;
   const [setupChecked, setSetupChecked] = useState(false);
   const [setupRequired, setSetupRequired] = useState(false);
@@ -849,6 +858,10 @@ function ChromeDesktopInner() {
   // under it, and it is how this page knows it IS the kiosk.
   const kioskBarInset = useKioskBarInset();
   const onKiosk = kioskBarInset > 0;
+  // A trial box's banner (TASK-3231, `TrialBanner.tsx`): its own strip at the
+  // top, 0 on every other box. Never part of the kiosk bar's number above,
+  // which says whether this page is the kiosk.
+  const trialBannerInset = useTrialBannerInset();
   // Monitor mode: the desktop spread over a row of monitors (null with one
   // screen — every other desktop). The shelf, the chat, the icons and the
   // notices live on the MAIN monitor; windows maximize on the one they are on.
@@ -923,6 +936,49 @@ function ChromeDesktopInner() {
 
   // One-shot cleanup of stale chat localStorage from older builds.
   useEffect(() => { purgeLegacyChatCaches() }, []);
+
+  // A trial VM's first desktop after its sign-in link (TASK-3117): the portal
+  // hears "desktop" once, and an owner with no password of their own yet is
+  // asked for one. Nothing at all in a browser the trial link never signed in.
+  // Waits for the desktop to be drawn: ToastHost mounts with it, and a toast
+  // dispatched before that is lost (and the prompt is spent for the session).
+  const trialTrRef = useRef(tr);
+  useEffect(() => { trialTrRef.current = tr; }, [tr]);
+  const trialFirstRenderDone = useRef(false);
+  const desktopMountedRef = useRef(true);
+  useEffect(() => {
+    desktopMountedRef.current = true;
+    return () => { desktopMountedRef.current = false; };
+  }, []);
+  // The prompt is said in the owner's language: it waits for that table (the
+  // toast keeps the text it was given, and the prompt is once per session),
+  // and after a few seconds goes in what is loaded, for a table that fails.
+  const [trialPromptDue, setTrialPromptDue] = useState(false);
+  const trialTableReady = localeResolved && (tableLocale ?? "en") === locale;
+  const [trialTableWaitOver, setTrialTableWaitOver] = useState(false);
+  useEffect(() => {
+    if (!trialPromptDue || trialTableReady) return;
+    const timer = setTimeout(() => setTrialTableWaitOver(true), 4_000);
+    return () => clearTimeout(timer);
+  }, [trialPromptDue, trialTableReady]);
+  useEffect(() => {
+    if (trialFirstRenderDone.current || !setupChecked || setupRequired) return;
+    trialFirstRenderDone.current = true;
+    void trialDesktopFirstRender().then((prompt) => {
+      if (desktopMountedRef.current && prompt) setTrialPromptDue(true);
+    });
+  }, [setupChecked, setupRequired]);
+  useEffect(() => {
+    if (!trialPromptDue || !(trialTableReady || trialTableWaitOver)) return;
+    setTrialPromptDue(false);
+    if (!desktopMountedRef.current || !claimTrialPasswordPrompt()) return;
+    window.dispatchEvent(new CustomEvent(TOAST_EVENT, {
+      detail: {
+        message: trialTrRef.current("settings.security.trialPasswordPrompt", "Set a password for your ClawBox so you can sign in again later."),
+        action: OPEN_SYSTEM_SETTINGS,
+      },
+    }));
+  }, [trialPromptDue, trialTableReady, trialTableWaitOver]);
 
   // Check if setup is complete. The desktop boots either way; incomplete
   // setups get the wizard opened as a window after the UI loads.
@@ -1692,8 +1748,8 @@ function ChromeDesktopInner() {
   // `portrait` and `pageRows`: the phone held upright draws its home screen as
   // pages of `pageRows` rows (TASK-3386, src/lib/phone-home-pages.ts).
   const [gridDims, setGridDims] = useState({ cols: 10, cellW: 100, mobile: false, rowsPerColumn: 6, portrait: false, pageRows: 6 });
-  // The kiosk bar's room above the icons (0 without one).
-  const kioskIconReserve = kioskBarInset;
+  // The kiosk bar's room above the icons, and a trial box's banner's (0 without either).
+  const kioskIconReserve = kioskBarInset + trialBannerInset;
   useEffect(() => {
     const update = () => {
       // The icons live on the main monitor (the viewport with one screen).
@@ -4119,7 +4175,7 @@ function ChromeDesktopInner() {
     fixedChatSlot: chatOpen && (isMobile || chatPanelInset > 0) ? chatZIndex : null,
     phoneWindowSlot: phoneWindow ? phoneWindow.zIndex : null,
   });
-  const noticeTop = NOTICE_MARGIN + kioskBarInset + mainIns.top;
+  const noticeTop = NOTICE_MARGIN + kioskBarInset + trialBannerInset + mainIns.top;
 
   if (!setupChecked || setupRequired) {
     return <div className="bg-[var(--bg-deep)]" style={{ height: '100dvh' }} />;
@@ -4162,7 +4218,7 @@ function ChromeDesktopInner() {
       )}
       {/* Upload status toast */}
       {uploadStatus && (
-        <div className="fixed left-1/2 -translate-x-1/2 min-w-[220px] rounded-lg bg-[var(--bg-elevated)] border border-white/10 text-sm text-white shadow-lg overflow-hidden" style={{ zIndex: DESKTOP_LAYERS.notice, top: 16 + kioskBarInset + mainIns.top, ...(mainRect ? { left: mainRect.x + mainRect.width / 2 } : {}) }}>
+        <div className="fixed left-1/2 -translate-x-1/2 min-w-[220px] rounded-lg bg-[var(--bg-elevated)] border border-white/10 text-sm text-white shadow-lg overflow-hidden" style={{ zIndex: DESKTOP_LAYERS.notice, top: 16 + kioskBarInset + trialBannerInset + mainIns.top, ...(mainRect ? { left: mainRect.x + mainRect.width / 2 } : {}) }}>
           <div className="px-4 py-2">{uploadStatus}</div>
           {uploadProgress < 100 && (
             <div className="h-1 bg-white/5">
@@ -4177,7 +4233,11 @@ function ChromeDesktopInner() {
       {boxApis && <ScreenshotOverlay />}
       {deskScreens && <MonitorIdentifyOverlay screens={deskScreens} />}
       {boxApis && <PowerApprovalPrompt />}
-      <BoxSwitcherIndicator indicator={boxSwitcher.indicator} top={kioskBarInset + mainIns.top} onDone={boxSwitcher.dismiss} />
+      <BoxSwitcherIndicator indicator={boxSwitcher.indicator} top={kioskBarInset + trialBannerInset + mainIns.top} onDone={boxSwitcher.dismiss} />
+      {/* A trial box (TASK-3231): the orange strip at the very top, not
+          closable. Nothing until /users/me has answered, so a physical box
+          never draws it, not even for a moment. */}
+      {settledSessionUser?.trial === true && <TrialBanner />}
       {/* "What's new in 4.4": a dialog over the desktop and the chat, with the
           notice column held back while it is up. */}
       {whatsNew.visible && whatsNew.state && (
@@ -4199,6 +4259,9 @@ function ChromeDesktopInner() {
           zIndex: noticeZIndex,
           right: NOTICE_MARGIN + mainIns.right,
           top: noticeTop,
+          // The phone stylesheet's own top replaces `top`; it adds this, so
+          // the bubbles stay under a trial box's banner there too (0px elsewhere).
+          ...({ "--trial-banner-inset": `${trialBannerInset}px` } as React.CSSProperties),
           // On a phone the bottom is bounded as well — wherever the top is:
           // the touch-phone stylesheet moves it under the app/chat header
           // (globals.css, `.desktop-notice-stack`). The box is see-through
@@ -4745,7 +4808,7 @@ function ChromeDesktopInner() {
               // system's own, and switching apps is Recents.
               style={{
                 zIndex: PHONE_WINDOW_LAYER,
-                paddingTop: 'env(safe-area-inset-top)',
+                paddingTop: trialBannerInset > 0 ? trialBannerInset : 'env(safe-area-inset-top)',
                 paddingBottom: `calc(${PHONE_HANDLE_PX}px + env(safe-area-inset-bottom))`,
                 paddingLeft: 'env(safe-area-inset-left)',
                 paddingRight: 'env(safe-area-inset-right)',
@@ -4978,8 +5041,10 @@ function ChromeDesktopInner() {
           style={{
             zIndex: DESKTOP_LAYERS.menu,
             left: Math.min(ctxMenu.x, window.innerWidth - 220),
-            top: Math.min(ctxMenu.y, window.innerHeight - 400),
-            maxHeight: "calc(100vh - 80px)",
+            // Never above the desktop's top (the kiosk bar and a trial box's
+            // banner sit there), and as much shorter as that top is low.
+            top: Math.max(kioskBarInset + trialBannerInset, Math.min(ctxMenu.y, window.innerHeight - 400)),
+            maxHeight: `calc(100vh - ${80 + kioskBarInset + trialBannerInset}px)`,
           }}
           onClick={() => setCtxMenu(null)}
         >

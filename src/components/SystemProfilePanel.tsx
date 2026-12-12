@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { useT } from "@/lib/i18n";
 import StatusMessage from "./StatusMessage";
 import HelpTip from "./HelpTip";
+import { useRealClawBoxOnly } from "./RealClawBoxOnlyDialog";
 
 /**
  * Settings → System → Desktop environment + Performance mode (TASK-455).
@@ -84,6 +85,11 @@ export default function SystemProfilePanel() {
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState<"desktop" | "power" | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // A trial box (TASK-3232): both switches act on the box's own hardware (the
+  // screen's desktop, nvpmodel and the clocks), so each opens "Available only
+  // on the real ClawBox" there instead — pressable even where the box reads
+  // them as unsupported.
+  const realOnly = useRealClawBoxOnly();
 
   const load = useCallback(async () => {
     try {
@@ -186,9 +192,11 @@ export default function SystemProfilePanel() {
         <Switch
           checked={desktop?.enabled ?? true}
           busy={busy === "desktop"}
-          disabled={!desktop?.supported}
+          disabled={!desktop?.supported && !realOnly.trial}
           label={t("systemProfile.desktopLabel")}
-          onChange={toggleDesktop}
+          // strictGate: the boot target outlives the session, so a box not yet
+          // known to be real (/users/me unanswered or failed) changes nothing.
+          onChange={(next) => { if (!realOnly.strictGate("device")) void toggleDesktop(next); }}
         />
       </div>
 
@@ -220,9 +228,9 @@ export default function SystemProfilePanel() {
         <Switch
           checked={power?.mode === "performance"}
           busy={busy === "power"}
-          disabled={!power?.supported}
+          disabled={!power?.supported && !realOnly.trial}
           label={t("systemProfile.performanceLabel")}
-          onChange={togglePower}
+          onChange={(next) => { if (!realOnly.gate("device")) void togglePower(next); }}
         />
       </div>
 
@@ -246,6 +254,7 @@ export default function SystemProfilePanel() {
       )}
 
       {error && <div className="mt-3"><StatusMessage type="error" message={error} /></div>}
+      {realOnly.dialog}
     </div>
   );
 }

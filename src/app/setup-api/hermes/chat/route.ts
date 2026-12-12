@@ -82,6 +82,7 @@ import {
 import { capabilitiesFor, UNKNOWN_FACTS } from "@/lib/harness/capabilities";
 import { speakHermesReply } from "@/lib/harness/hermes-spoken-reply";
 import { hermesSpeaksReplies } from "@/lib/hermes-tts";
+import { isTrialBox } from "@/lib/trial";
 import { getVoiceAutoReply } from "@/lib/voice-reply";
 import {
   DASHBOARD_PROVIDER_KIND,
@@ -566,7 +567,12 @@ async function settleTurn(
   // (`spokenReplyTrigger: 'chat'`). The two editions differ only in WHO asks,
   // which is the whole point of that flag — pinned by the test above ("hands
   // the chat a playable clip on the reply").
-  const spokenClip = (await getVoiceAutoReply()) && (await hermesSpeaksReplies())
+  //
+  // Except on a trial ClawBox (TASK-3380): there the reply follows the input,
+  // and this route cannot tell a typed question from a spoken one. So it makes
+  // no clip at all, and the chat asks `/setup-api/tts/speak` for a SPOKEN
+  // question's reply itself, exactly as it does on OpenClaw.
+  const spokenClip = (await getVoiceAutoReply()) && !(await isTrialBox()) && (await hermesSpeaksReplies())
     ? await speakHermesReply(splitEmailRefs(caption).text)
     : null;
   // What this turn wrote into the media tree for a ClawBox user other than the

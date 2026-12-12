@@ -92,6 +92,8 @@ export const ja: Record<string, string> = {
   "settings.security.errorInvalidChars": "パスワードに使用できない文字が含まれています",
   "settings.security.verificationFailed": "確認に失敗しました",
   "settings.security.updateSuccess": "パスワードを変更しました。次回のログインや SSH では新しいパスワードを使用してください。",
+  "settings.security.trialPasswordHint": "この ClawBox にはまだあなたのパスワードがありません。あとで再びログインできるよう設定してください。SSH と sudo のパスワードにもなります。",
+  "settings.security.trialPasswordPrompt": "あとで再びログインできるよう、ClawBox のパスワードを設定してください。",
   "settings.security.failed": "失敗しました",
 
   // === Saved Wi-Fi password editor ===

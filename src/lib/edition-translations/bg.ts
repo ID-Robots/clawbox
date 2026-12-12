@@ -77,6 +77,8 @@ export const bg: Record<string, string> = {
   "settings.security.errorInvalidChars": "Паролата съдържа непозволени символи",
   "settings.security.verificationFailed": "Проверката не успя",
   "settings.security.updateSuccess": "Паролата е сменена. Използвайте новата парола при следващото влизане или SSH.",
+  "settings.security.trialPasswordHint": "Този ClawBox още няма ваша парола. Изберете една, за да можете да влезете отново по-късно; тя е и паролата за SSH и sudo.",
+  "settings.security.trialPasswordPrompt": "Задайте парола за своя ClawBox, за да можете да влезете отново по-късно.",
   "settings.security.failed": "Неуспешно",
 
   // === Saved Wi-Fi password editor ===

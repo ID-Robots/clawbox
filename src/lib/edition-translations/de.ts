@@ -89,6 +89,8 @@ export const de: Record<string, string> = {
   "settings.security.errorInvalidChars": "Das Passwort enthält ungültige Zeichen",
   "settings.security.verificationFailed": "Prüfung fehlgeschlagen",
   "settings.security.updateSuccess": "Passwort geändert. Verwenden Sie das neue Passwort bei der nächsten Anmeldung oder SSH-Verbindung.",
+  "settings.security.trialPasswordHint": "Diese ClawBox hat noch kein Passwort von Ihnen. Wählen Sie eines, um sich später wieder anzumelden; es gilt auch für SSH und sudo.",
+  "settings.security.trialPasswordPrompt": "Legen Sie ein Passwort für Ihre ClawBox fest, damit Sie sich später wieder anmelden können.",
   "settings.security.failed": "Fehlgeschlagen",
 
   // === Saved Wi-Fi password editor ===

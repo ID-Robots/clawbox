@@ -901,7 +901,7 @@ describe("POST /setup-api/ai-models/configure", () => {
     // unpair it (else backups keep going to the old account's storage), and
     // clear the old account's stats so they don't linger on the new account.
     expect(mockUnpairLocal).toHaveBeenCalledTimes(1);
-    expect(mockUnpairLocal).toHaveBeenCalledWith({ clearStats: true });
+    expect(mockUnpairLocal).toHaveBeenCalledWith({ clearStats: true, accountSwitch: true });
   });
 
   it("does not unpair ClawKeep when the ClawBox AI token is unchanged", async () => {
@@ -1031,6 +1031,55 @@ describe("POST /setup-api/ai-models/configure", () => {
       expect(mockSetMany).toHaveBeenCalledWith(expect.objectContaining({
         clawai_token: "claw_ACCOUNT_B",
         ai_model_explicit_picks: {},
+      }));
+    });
+
+    it("keeps a pick the owner recorded while the account change waited for the provider-change lock", async () => {
+      // The chat's model route records a pick under the same lock; this save's
+      // older snapshot of the map must not replace it. Only `clawai` goes.
+      let picks: Record<string, string> = { clawai: "deepseek/deepseek-v4-flash" };
+      mockGetAll.mockImplementation(async () => ({ clawai_tier: "flash", clawai_token: "claw_ACCOUNT_A", ai_model_explicit_picks: { ...picks } }));
+      vi.mocked(getKnown).mockResolvedValue({ value: { clawai: "deepseek/deepseek-v4-flash" }, known: true });
+      const { withProviderChangeLock } = await import("@/lib/provider-change-lock");
+      let release!: () => void;
+      const held = withProviderChangeLock(() => new Promise<void>((resolve) => { release = resolve; }));
+
+      const pending = configurePost(jsonRequest({ provider: "clawai", apiKey: "claw_ACCOUNT_B", authMode: "subscription", clawaiTier: "flash" }));
+      // The route has taken its snapshot of the store and waits for the lock.
+      await vi.waitFor(() => expect(mockGetAll).toHaveBeenCalled(), { timeout: 5_000 });
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      picks = { ...picks, anthropic: "anthropic/claude-opus-5" };
+      release();
+      await held;
+
+      expect((await pending).status).toBe(200);
+      expect(mockSetMany).toHaveBeenCalledWith(expect.objectContaining({
+        clawai_token: "claw_ACCOUNT_B",
+        ai_model_explicit_picks: { anthropic: "anthropic/claude-opus-5" },
+      }));
+    });
+
+    it("drops a ClawBox AI pick recorded while the account change waited for the lock", async () => {
+      // The snapshot holds no `clawai` pick; one recorded before the token
+      // changes is the previous account's, and the new account does not get it.
+      let picks: Record<string, string> = { anthropic: "anthropic/claude-opus-5" };
+      mockGetAll.mockImplementation(async () => ({ clawai_tier: "flash", clawai_token: "claw_ACCOUNT_A", ai_model_explicit_picks: { ...picks } }));
+      vi.mocked(getKnown).mockResolvedValue({ value: { anthropic: "anthropic/claude-opus-5" }, known: true });
+      const { withProviderChangeLock } = await import("@/lib/provider-change-lock");
+      let release!: () => void;
+      const held = withProviderChangeLock(() => new Promise<void>((resolve) => { release = resolve; }));
+
+      const pending = configurePost(jsonRequest({ provider: "clawai", apiKey: "claw_ACCOUNT_B", authMode: "subscription", clawaiTier: "flash" }));
+      await vi.waitFor(() => expect(mockGetAll).toHaveBeenCalled(), { timeout: 5_000 });
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      picks = { ...picks, clawai: "deepseek/deepseek-v4-flash" };
+      release();
+      await held;
+
+      expect((await pending).status).toBe(200);
+      expect(mockSetMany).toHaveBeenCalledWith(expect.objectContaining({
+        clawai_token: "claw_ACCOUNT_B",
+        ai_model_explicit_picks: { anthropic: "anthropic/claude-opus-5" },
       }));
     });
 
@@ -3868,6 +3917,29 @@ describe("POST /setup-api/ai-models/configure", () => {
         const res = await configurePost(jsonRequest({ provider: "clawai", apiKey: "claw_revoked_new" }));
 
         expect(res.status).toBe(401);
+        expect(mockSet).not.toHaveBeenCalledWith("clawai_token", undefined);
+      });
+
+      it("keeps a token saved while the clear waited for the provider-change lock", async () => {
+        const fetchMock = refused();
+        vi.stubGlobal("fetch", fetchMock);
+        let stored = "claw_revoked_stored";
+        mockGetAll.mockImplementation(async () => ({ clawai_token: stored, ai_model_provider: "clawai" }));
+        const mockSet = vi.mocked(setConfigKey);
+        mockSet.mockClear();
+        const { withProviderChangeLock } = await import("@/lib/provider-change-lock");
+        let release!: () => void;
+        const held = withProviderChangeLock(() => new Promise<void>((resolve) => { release = resolve; }));
+
+        const pending = configurePost(jsonRequest({ provider: "clawai", clawaiTier: "pro" }));
+        // The portal has refused the stored token; the route waits for the lock.
+        await vi.waitFor(() => expect(fetchMock).toHaveBeenCalled(), { timeout: 5_000 });
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        stored = "claw_saved_meanwhile";
+        release();
+        await held;
+
+        expect((await pending).status).toBe(401);
         expect(mockSet).not.toHaveBeenCalledWith("clawai_token", undefined);
       });
     });

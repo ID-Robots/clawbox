@@ -179,9 +179,9 @@ describe("the top-right notices", () => {
     expect(src).toMatch(/const NOTICE_MARGIN = 16;/);
     expect(src).toMatch(/className="desktop-notice-stack pointer-events-none fixed flex w-\[320px\] max-w-\[calc\(100vw-2rem\)\] flex-col gap-3"/);
     // The column's top is the same margin, below the laptop's kiosk bar while
-    // that bar is up (0 everywhere else), and on the main monitor's own top
-    // over a row of monitors (0 everywhere else).
-    expect(src).toMatch(/const noticeTop = NOTICE_MARGIN \+ kioskBarInset \+ mainIns\.top;/);
+    // that bar is up and a trial box's banner (each 0 everywhere else), and on
+    // the main monitor's own top over a row of monitors (0 everywhere else).
+    expect(src).toMatch(/const noticeTop = NOTICE_MARGIN \+ kioskBarInset \+ trialBannerInset \+ mainIns\.top;/);
     expect(src).toMatch(/top: noticeTop,/);
   });
 

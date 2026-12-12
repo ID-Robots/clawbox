@@ -1,4 +1,5 @@
 import { get, set } from "@/lib/config-store";
+import { isTrialBox } from "@/lib/trial";
 import {
   normalizeClawboxAiPlanTier,
   normalizeClawboxAiTier,
@@ -136,11 +137,14 @@ export async function readClawaiPlanOnRecord(): Promise<ClawboxAiPlanTier | null
  * The WITHDRAW rule over the store: has the portal told this box a plan that
  * does not cover the cloud voice? False when no plan is on record and when the
  * store cannot be read — not knowing is not a downgrade, here as in the boot
- * scripts.
+ * scripts. False on a trial ClawBox too (TASK-3380): its claim covers the
+ * cloud voice whatever plan word the portal answers for it, as the boot
+ * script's own trial rule says.
  */
 export async function readClawaiSpeechWithdrawable(entitledTier: string): Promise<boolean> {
   try {
-    return clawaiSpeechWithdrawable(await readClawaiPlanOnRecord(), entitledTier);
+    // The trial's stat only where the plan alone would withdraw.
+    return clawaiSpeechWithdrawable(await readClawaiPlanOnRecord(), entitledTier) && !(await isTrialBox());
   } catch {
     return false;
   }

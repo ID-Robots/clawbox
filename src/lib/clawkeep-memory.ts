@@ -908,6 +908,55 @@ function openclawEnv(): NodeJS.ProcessEnv {
 }
 
 /**
+ * `openclaw memory reset --yes`: every agent's DERIVED memory index and its
+ * embedding cache cleared — sessions and memory files kept (the core's own
+ * words) — so the next index the core builds is its first, under whatever
+ * embedder `memory.search` names by then. A trial ClawBox's pool-time step
+ * alone (`@/lib/trial-defaults`), inside its gateway-stopped window: the image
+ * holds an index built with no embedder, which the claim's cloud embedder
+ * would read as a different identity and pause vector search over; an empty
+ * one the running gateway builds in place instead. Under the embeddings lock
+ * like every forced pass, so it never overlaps one. Never throws.
+ */
+export async function resetOpenclawMemoryIndex(timeoutMs = 120_000): Promise<{ ok: boolean; detail: string }> {
+  if (openclawIsAbsent()) return { ok: false, detail: "no OpenClaw on this box" };
+  return await new Promise((resolve) => {
+    let output = "";
+    let child: ChildProcess;
+    try {
+      child = spawn("flock", ["--no-fork", "-w", "60", "-E", String(LOCK_BUSY_EXIT), EMBED_MIGRATION_LOCK, openclawBin(), "memory", "reset", "--yes"], {
+        env: openclawEnv(),
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+    } catch (err) {
+      resolve({ ok: false, detail: err instanceof Error ? err.message : "spawn failed" });
+      return;
+    }
+    const keep = (chunk: Buffer) => { output = (output + chunk.toString()).slice(-4096); };
+    child.stdout?.on("data", keep);
+    child.stderr?.on("data", keep);
+    let settled = false;
+    const settle = (answer: { ok: boolean; detail: string }) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(answer);
+    };
+    // Answered at once on a timeout, not when the pipes close: a process the
+    // CLI left behind could hold them open, and the caller's gateway is down.
+    const timer = setTimeout(() => {
+      terminate(child);
+      settle({ ok: false, detail: "timed out" });
+    }, timeoutMs);
+    child.on("error", (err) => settle({ ok: false, detail: err.message }));
+    child.on("close", (code) => {
+      const detail = code === LOCK_BUSY_EXIT ? "another memory index run holds the lock" : lastMeaningfulLine(output) || `exit ${code}`;
+      settle({ ok: code === 0, detail });
+    });
+  });
+}
+
+/**
  * SIGTERM first, SIGKILL only if the process is still there after the grace.
  *
  * Never SIGKILL straight away: an older launcher that ignores

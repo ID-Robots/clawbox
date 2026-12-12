@@ -164,6 +164,21 @@ for (const wizard of WIZARDS) {
   });
 }
 
+describe("the Coding Agent wizard on a trial ClawBox", () => {
+  it("lets a trial through on the server's word when its plan is a paid one and the plan poll fails", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (input: string | URL) =>
+      input.toString() === "/setup-api/ai-models/status"
+        ? json({ error: "unavailable" }, 503)
+        : json({ installed: true, connected: false, login: null, paths: [] })));
+    const status = { ...CODING_STATUS, planGate: { required: true, satisfied: true, plan: "flash", trial: true } } as AgentStatus;
+    render(<CodingAgentSetupWizard status={status} onDone={vi.fn()} />);
+
+    const enable = await screen.findByTestId("coding-agent-wizard-enable");
+    await waitFor(() => expect(enable).not.toBeDisabled());
+    expect(screen.queryByTestId("paid-gate")).toBeNull();
+  });
+});
+
 describe("the settings switch behind an unsatisfied gate", () => {
   /**
    * A switch that posts a request the box will answer 402 is not a switch: the

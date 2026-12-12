@@ -804,6 +804,8 @@ export async function deleteToken(): Promise<void> {
  * keeps config.toml / passphrase / schedule so a re-pair against a new account
  * reuses the same encryption + schedule. Shared by the unpair route and the
  * ClawBox-AI-account-change reset so the two stay in lockstep.
+ * `accountSwitch` names the latter: `unpairedOnlyByAccountSwitchSince` tells it
+ * from an owner's unpair.
  *
  * `clearStats` controls what happens to the historical "last successful"
  * numbers (last backup time / cloud size / snapshot count):
@@ -813,7 +815,10 @@ export async function deleteToken(): Promise<void> {
  *    account, so leaving them would make the new account's "you're protected"
  *    screen show the old account's snapshot count and size.
  */
-export async function unpairLocal(opts: { clearStats?: boolean } = {}): Promise<void> {
+export async function unpairLocal(opts: { clearStats?: boolean; accountSwitch?: boolean } = {}): Promise<void> {
+  const log = unpairLog();
+  log.count += 1;
+  if (!opts.accountSwitch) log.lastOther = log.count;
   await deleteToken();
   if (opts.clearStats) {
     await fs.rm(STATE_PATH, { force: true }).catch((err) => {
@@ -824,6 +829,29 @@ export async function unpairLocal(opts: { clearStats?: boolean } = {}): Promise<
       console.warn("[clawkeep] could not reset state.json during unpair (continuing):", err);
     });
   }
+}
+
+/**
+ * The unpairs this process made, counted on one object for every copy of the
+ * module (Next can give route bundles their own instances): how many, and the
+ * count at the last one that was not a ClawBox AI account switch (an owner's).
+ */
+type UnpairLog = { count: number; lastOther: number };
+const UNPAIR_LOG_KEY = Symbol.for("clawbox.clawkeep.unpairLog");
+function unpairLog(): UnpairLog {
+  const g = globalThis as unknown as Record<symbol, UnpairLog | undefined>;
+  return (g[UNPAIR_LOG_KEY] ??= { count: 0, lastOther: 0 });
+}
+
+/** A mark to compare later unpairs against (`unpairedOnlyByAccountSwitchSince`). */
+export function clawkeepUnpairMark(): number {
+  return unpairLog().count;
+}
+
+/** Was ClawKeep unpaired since `mark`, and only by an account switch (no owner unpair since)? */
+export function unpairedOnlyByAccountSwitchSince(mark: number): boolean {
+  const log = unpairLog();
+  return log.count > mark && log.lastOther <= mark;
 }
 
 /**
@@ -935,6 +963,71 @@ export async function readConfigToml(): Promise<string> {
     if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
   }
   return fs.readFile(CLAWKEEP_CONFIG_PATH, "utf8");
+}
+
+/**
+ * Point the daemon at `server` (an https origin): the top-level `server` of
+ * config.toml, the one place clawkeepd reads its portal from
+ * (`clawkeep/clawkeep/config.py`), set in place — or added above the first
+ * table when the file has none — with every other line left byte for byte.
+ * Written only when it changes; answers whether it wrote. A trial box's claim
+ * (TASK-3381, src/lib/trial-defaults.ts) is the only caller.
+ */
+export async function writeConfigServer(server: string): Promise<boolean> {
+  const origin = new URL(server).origin;
+  if (!origin.startsWith("https://")) throw new ClawKeepError("refusing a ClawKeep server that is not https", 400);
+  const toml = await readConfigToml();
+  const lines = toml.split(/(\r?\n)/);
+  let at = -1;
+  let tableAt = lines.length;
+  for (let i = 0; i < lines.length; i += 2) {
+    if (lines[i].trim().startsWith("[")) {
+      tableAt = i;
+      break;
+    }
+    // The bare key or its quoted spellings: TOML reads all three as one key.
+    if (/^\s*(["']?)server\1\s*=/.test(lines[i])) {
+      at = i;
+      break;
+    }
+  }
+  const line = `server = "${origin}"`;
+  if (at >= 0) {
+    // A plain basic string (and a comment after it) is edited in place; any
+    // other spelling (a multi-line `"""` string, escapes) is replaced whole.
+    const m = lines[at].match(/^(\s*(["']?)server\2\s*=\s*")([^"\\]*)("\s*(#.*)?)$/);
+    if (m && m[3] === origin) return false;
+    // A multi-line string not closed on its own line: the lines up to its close
+    // go with it (one never closed takes nothing more: no other line is lost).
+    const value = lines[at].slice(lines[at].indexOf("=") + 1).trim();
+    const quote = value.slice(0, 3);
+    // A basic `"""` string closes at a `"""` no backslash escapes (`\"""` is a
+    // quote inside the value); a literal `'''` string has no escapes.
+    const closes = (text: string): boolean => {
+      if (quote === "'''") return text.includes(quote);
+      for (let i = 0; i < text.length; i += 1) {
+        if (text[i] === "\\") i += 1;
+        else if (text.startsWith(quote, i)) return true;
+      }
+      return false;
+    };
+    if (!m && (quote === `"""` || quote === "'''") && !closes(value.slice(3))) {
+      let end = at + 2;
+      while (end < lines.length && !closes(lines[end])) end += 2;
+      if (end < lines.length) lines.splice(at + 1, end - at);
+    }
+    lines[at] = m ? `${m[1]}${origin}${m[4]}` : line;
+  } else if (tableAt < lines.length) {
+    lines.splice(tableAt, 0, line, "\n");
+  } else {
+    // At the end: after a newline of its own when the file does not end in one.
+    if (lines[lines.length - 1] !== "") lines.push("\n", "");
+    lines.splice(lines.length - 1, 0, line, "\n");
+  }
+  const tmp = untraced(`${CLAWKEEP_CONFIG_PATH}.tmp.${process.pid}.server`);
+  await fs.writeFile(tmp, lines.join(""), { mode: 0o644 });
+  await fs.rename(tmp, CLAWKEEP_CONFIG_PATH);
+  return true;
 }
 
 interface StateFile {

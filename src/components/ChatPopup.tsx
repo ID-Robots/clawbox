@@ -74,7 +74,9 @@ import {
   type EmailGesture,
 } from '@/lib/chat-email-batch'
 import { installPendingRefresh } from '@/lib/email-pending-refresh'
-import { chatFailureNote, describeChatFailure, describeFallbackReply, describeImageFailure, EMPTY_RUN_TEXT, isUnacknowledgedTurn, UNACKNOWLEDGED_TURN_TEXT, userChatLimitSentence } from '@/lib/chat-error-text'
+import { chatFailureNote, describeChatFailure, describeFallbackReply, describeImageFailure, EMPTY_RUN_TEXT, isUnacknowledgedTurn, TRIAL_CLAWAI_NOT_READY_TEXT, UNACKNOWLEDGED_TURN_TEXT, userChatLimitSentence } from '@/lib/chat-error-text'
+import { TrialClawaiNotReadyError, waitForTrialClawai } from '@/lib/trial-client'
+import { useSettledSessionUser } from '@/lib/use-session-user'
 import {
   SESSION_EXPIRED_CHAT_MESSAGE,
   SESSION_EXPIRED_EVENT,
@@ -504,7 +506,9 @@ interface ChatModelState {
 // see a raw fully-qualified model id. When the provider has multiple
 // curated models a secondary dropdown appears next to this one for
 // model selection (see renderProviderModelPicker).
-function getChatModelOptionText(option: ChatModelState['options'][number]) {
+function getChatModelOptionText(option: ChatModelState['options'][number], trial = false) {
+  // A trial's ClawBox AI is the claim's to set up, never the visitor's (TASK-3377).
+  if (trial && option.provider === 'clawai' && (option.reauthRequired || !option.available)) return `${option.label} - Not ready yet`
   if (option.reauthRequired) return `${option.label} - Sign in again in Settings`
   if (!option.available) return `${option.label} - Set up in Settings`
   return option.label || option.id
@@ -524,8 +528,8 @@ function thinkingSnapDue(state: ChatModelState, current: ThinkingLevel): boolean
   return readPersistedThinkingLevel(provider, cfg) !== current
 }
 
-function getProviderPillText(option: ChatModelState['options'][number]): string {
-  const full = getChatModelOptionText(option)
+function getProviderPillText(option: ChatModelState['options'][number], trial = false): string {
+  const full = getChatModelOptionText(option, trial)
   if (!option.available) return full
   return chatProviderPillLabel(option.label ?? '') ?? full
 }
@@ -535,6 +539,7 @@ import { typedReplyAutoPlays } from '@/lib/spoken-reply-autoplay'
 import SnapPreviewOverlay from '@/components/SnapPreviewOverlay'
 import { DESKTOP_GAP, DESKTOP_LAYERS, clampFloatingRect, desktopTop, dockedChatMaxWidth, dockedChatWidth, getSnapRect, MIN_DOCKED_CHAT_WIDTH, getSnapZone, snapTargetAt, type SnapTarget } from '@/lib/window-snap'
 import { useKioskBarInset } from '@/lib/kiosk-bar-inset'
+import { useTrialBannerInset } from '@/lib/trial-banner'
 import { mainInsets, mainScreen } from '@/lib/desktop-screens'
 import { useDeskScreens } from '@/lib/use-desk-screens'
 import { extractImageFilesFromClipboard } from '@/lib/clipboard'
@@ -1029,9 +1034,9 @@ function shownCodingCardIds(transcript: HTMLElement | null): string[] {
 function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, terminal = true, onOpenFull, onOpenSettingsSection, onThinkingChange, onPanelModeChange, initialPanelWidth, floatingZIndex, onFocus, mascotX, mobile = false, trayMode = false }: ChatPopupProps) {
   const { t, locale } = useT()
   const tr = useTr()
-  // The kiosk bar's height on the laptop (0 everywhere else): the docked panel
-  // starts under it.
-  const barInset = useKioskBarInset()
+  // The kiosk bar's height on the laptop, and a trial box's banner's (0
+  // everywhere else): the docked panel starts under them.
+  const barInset = useKioskBarInset() + useTrialBannerInset()
   // The main monitor when the desktop is spread over several (null with one
   // screen): the chat docks to ITS right edge and floats above the crab on it.
   const deskScreens = useDeskScreens()
@@ -1039,10 +1044,16 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
   // handlers outlive the render that created them and must still speak the
   // owner's current language.
   const clawaiUsageSnapshot = useClawaiUsageSnapshot()
+  // A trial ClawBox (TASK-3377): its ClawBox AI is the claim's, so a message
+  // waits for that setup and a refused connection is never the visitor's to
+  // sign in again. Not answered yet is not a trial.
+  const trial = useSettledSessionUser()?.trial === true
+  const trialRef = useRef(trial)
   const failureWordsRef = useRef<ChatFailureWords>({ t, locale })
   useEffect(() => {
-    failureWordsRef.current = { t, locale, clawaiUsage: clawaiUsageSnapshot.usage, timeZone: clawaiUsageSnapshot.timeZone }
-  }, [t, locale, clawaiUsageSnapshot])
+    trialRef.current = trial
+    failureWordsRef.current = { t, locale, clawaiUsage: clawaiUsageSnapshot.usage, timeZone: clawaiUsageSnapshot.timeZone, ...(trial ? { trial } : {}) }
+  }, [t, locale, clawaiUsageSnapshot, trial])
   const [panelWidth, setPanelWidth] = useState<number | null>(initialPanelWidth && initialPanelWidth > 0 ? initialPanelWidth : null)
   // A PHONE never draws the docked panel. Its geometry is a desktop one — a
   // column anchored to the right edge at a width chosen on a big screen — which
@@ -5363,12 +5374,18 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
    * whose owner hand-edited `tts.auto: "always"`), and where the box has not
    * said it has no voice at all. The switch itself is `speakReply`'s own first
    * line, so it is checked in exactly one place for both callers.
+   *
+   * Never on a trial ClawBox (TASK-3380): there the reply follows the input —
+   * a typed question gets text alone, a spoken one is still spoken back (that
+   * is `aloud`, which never asks this), and its Hermes chat route attaches no
+   * clip either.
    */
   const chatOwesAClip = useCallback((asked: boolean, audio: string[]) => (
     asked
     && spokenReplyTriggerRef.current === 'chat'
     && audio.length === 0
     && voiceCanSpeakRef.current !== false
+    && !trialRef.current
   ), [])
   /**
    * Give a reply that has landed whatever voice it is owed.
@@ -5526,7 +5543,8 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
       live: true,
       present: ownerAtTheChat(),
       autoPlayAll: voiceAutoPlayAllRef.current,
-      hasClip: spokenReplyTriggerRef.current === 'box',
+      // A trial box's Hermes route attaches none (see chatOwesAClip).
+      hasClip: spokenReplyTriggerRef.current === 'box' && !trialRef.current,
       owedAClip: chatOwesAClip(asked, []),
     })) return
     // A reply whose answer has not settled this far in is a wall of code or
@@ -6497,6 +6515,23 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
       const startingUp = failureWordsRef.current.t('chat.startingUp')
       const startingWait = new AbortController()
       startingWaitsRef.current.set(keyAtSend, startingWait)
+      // A trial ClawBox's claim may still be setting up ClawBox AI (TASK-3377):
+      // hold the message under "Getting ClawBox AI ready…" and send it once,
+      // when that is done; a wait that runs out says so instead. Stop ends it.
+      if (!attach && trialRef.current) {
+        const gettingReady = failureWordsRef.current.t('chat.clawaiGettingReady')
+        try {
+          await waitForTrialClawai(true, {
+            signal: startingWait.signal,
+            onWaiting: () => { if (runIdRef.current === idempotencyKey) setTurnStatus(gettingReady) },
+          })
+        } catch (err) {
+          if (startingWaitsRef.current.get(keyAtSend) === startingWait) startingWaitsRef.current.delete(keyAtSend)
+          throw err instanceof Error && err.name === 'AbortError' ? new HarnessError('aborted', 'Stopped.') : err
+        } finally {
+          setTurnStatus(prev => (prev === gettingReady ? null : prev))
+        }
+      }
       result = attach
         ? await (adapter.attachLiveTurn?.(onEvent) ?? Promise.resolve(null))
         : await retryWhileAgentStarting(() => adapter.sendTurn({
@@ -6543,7 +6578,9 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
         ? undefined
         : unacknowledged
           ? UNACKNOWLEDGED_TURN_TEXT
-          : describeChatFailure(err instanceof Error ? err.message : undefined, undefined, failureWordsRef.current)
+          : err instanceof TrialClawaiNotReadyError
+            ? TRIAL_CLAWAI_NOT_READY_TEXT
+            : describeChatFailure(err instanceof Error ? err.message : undefined, undefined, failureWordsRef.current)
       settleRun(keyAtSend, failure)
       // It failed in a tab the owner has left: the composer, the caret and
       // the pills on screen belong to the tab they are looking at now, and
@@ -6605,12 +6642,15 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
       // recorded anywhere, so no history read brings it back. Tagged with its
       // run, the read a harness without a live connection repeats every few
       // seconds carries it (`keepFailureNotes`) instead of dropping it, which
-      // on Hermes took the notice off screen at once (TASK-2826).
+      // on Hermes took the notice off screen at once (TASK-2826). The trial's
+      // "ClawBox AI is not ready, the message was not sent" is never recorded
+      // either (the turn was held, never sent): tagged the same way.
+      const neverSent = userChatLimitSentence(failure) || err instanceof TrialClawaiNotReadyError
       setMessages(prev => [...prev, {
         role: 'system',
         text: failure,
         timestamp: Date.now(),
-        ...(userChatLimitSentence(failure) ? { failedRun: idempotencyKey } : {}),
+        ...(neverSent ? { failedRun: idempotencyKey } : {}),
       }])
       // The gateway never acknowledged the turn: the conversation is busy
       // behind something else on the box (TASK-1158 — held for 40 minutes on a
@@ -7232,6 +7272,15 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     if (!target) return
 
     if (!target.available || !target.model) {
+      // A trial's ClawBox AI: nothing in Settings would help (TASK-3377).
+      if (trialRef.current && target.provider === 'clawai') {
+        setMessages(prev => [...prev, {
+          role: 'system',
+          text: `${target.label} is not ready on this trial ClawBox yet, and there is nothing to set up. Try it again in a few minutes.`,
+          timestamp: Date.now(),
+        }])
+        return
+      }
       // Settings is an app window like any other: on a phone it would open
       // under the full-screen chat. The note below is still there when the
       // owner comes back to the conversation.
@@ -7958,7 +8007,8 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
         bottom: `calc(${SHELF_HEIGHT_PX + DESKTOP_GAP + ins.bottom}px + env(safe-area-inset-bottom, 0px))`,
       }
     : mobile
-      ? { left: 0, top: 0, right: 0, bottom: 0 }
+      // Full screen on a phone, under a trial box's banner (0 everywhere else).
+      ? { left: 0, top: barInset, right: 0, bottom: 0 }
       : pos
         ? { left: pos.x, top: pos.y, bottom: 'auto' }
         : trayMode
@@ -8139,11 +8189,11 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
       ?? (unselectableActive ? '' : (chatModelState.options[0]?.id ?? ''))
     const activeOption = chatModelState.options.find(o => o.id === activeId)
     const triggerLabel = activeOption
-      ? getProviderPillText(activeOption)
+      ? getProviderPillText(activeOption, trial)
       : (unselectableActive ? (chatModelState.activeLabel ?? t('chat.noChatModel')) : activeId)
     const options = chatModelState.options.map((option) => ({
       id: option.id,
-      label: getChatModelOptionText(option),
+      label: getChatModelOptionText(option, trial),
     }))
     return { activeId, triggerLabel, options }
   })()
@@ -8509,8 +8559,9 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
                 // Full-screen on a phone, the installed app included: the header
                 // must clear the status bar / notch and the composer — with the
                 // big microphone in it — the gesture bar, or the one control a
-                // driver reaches for sits under the system's own.
-                paddingTop: 'env(safe-area-inset-top, 0px)',
+                // driver reaches for sits under the system's own. Under a
+                // trial box's banner (`barInset`) the banner already clears it.
+                paddingTop: barInset > 0 ? 0 : 'env(safe-area-inset-top, 0px)',
                 paddingBottom: 'env(safe-area-inset-bottom, 0px)',
                 boxSizing: 'border-box',
               }

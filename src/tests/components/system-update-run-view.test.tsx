@@ -18,7 +18,7 @@ import UpdateWhatsNewPanel, {
 } from "@/components/UpdateWhatsNewPanel";
 import { whatsNewEn } from "@/lib/edition-translations/en-whats-new";
 import { HARNESS_DOWNGRADE_BACKUP_FAILED_CODE, HARNESS_DOWNGRADE_CODE } from "@/lib/harness-downgrade";
-import { INTERRUPTED_MESSAGE_PREFIX, RESTART_STEP_ID } from "@/lib/update-constants";
+import { INTERRUPTED_MESSAGE_PREFIX, RESTART_STEP_ID, TRIAL_TARGET_UNSUPPORTED_CODE } from "@/lib/update-constants";
 import { releasePageUrl, updateWhatsNewPanel, type UpdateWhatsNew } from "@/lib/update-whats-new";
 import type { StepState, UpdateState } from "@/lib/updater";
 import { WHATS_NEW_HIGHLIGHTS, WHATS_NEW_RELEASE } from "@/lib/whats-new";
@@ -369,6 +369,21 @@ describe("UpdateRunView — Try again on a failed run", () => {
     const { panel } = draw({ ...OWN_CAUSE, errorCode, downgrade });
     expect(within(panel).queryByRole("button", { name: "Try again" })).toBeNull();
     expect(within(panel).getByRole("button", { name: "Dismiss" })).toBeInTheDocument();
+  });
+
+  // TASK-3179: a trial box's target with no trial support, refused before step
+  // 1. Said with the screen's own sentence (its key, in the owner's language),
+  // and Try again stays: the trial updates in place once the target has support.
+  it("says a refused trial target in the screen's own words and keeps Try again", () => {
+    const { panel } = draw({
+      error: "This version is not available for trial ClawBoxes yet. Your trial keeps running as it is.",
+      errorCode: TRIAL_TARGET_UNSUPPORTED_CODE,
+      steps: steps(0, { status: "pending" }),
+    });
+    expect(within(panel).getByTestId("update-error-reason")).toHaveTextContent(
+      "This version is not available for trial ClawBoxes yet. Your trial keeps running as it is.",
+    );
+    expect(within(panel).getByRole("button", { name: "Try again" })).toBeInTheDocument();
   });
 
   it("offers no Try again beside a Dismiss the box did not take", () => {

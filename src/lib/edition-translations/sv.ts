@@ -86,6 +86,8 @@ export const sv: Record<string, string> = {
   "settings.security.errorInvalidChars": "Lösenordet innehåller ogiltiga tecken",
   "settings.security.verificationFailed": "Verifieringen misslyckades",
   "settings.security.updateSuccess": "Lösenordet har uppdaterats. Använd det nya lösenordet nästa gång du loggar in eller använder SSH.",
+  "settings.security.trialPasswordHint": "Den här ClawBoxen har inget lösenord från dig än. Välj ett så att du kan logga in igen senare; det är också lösenordet för SSH och sudo.",
+  "settings.security.trialPasswordPrompt": "Ange ett lösenord för din ClawBox så att du kan logga in igen senare.",
   "settings.security.failed": "Misslyckades",
 
   // === Saved Wi-Fi password editor ===

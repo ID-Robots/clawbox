@@ -8,6 +8,7 @@ import path, { untraced } from "@/lib/runtime-path";
 import { getAll, set as setConfigKey, setMany } from "@/lib/config-store";
 import { externalEngineSelected } from "@/lib/external-engine";
 import { withLocalAiTransitionLock } from "@/lib/local-ai-transition-lock";
+import { withProviderChangeLock } from "@/lib/provider-change-lock";
 import { HANDOFF_TOKENS_PATH, HANDOFF_TTL_MS } from "@/lib/oauth-handoff";
 import {
   restartGateway,
@@ -166,6 +167,7 @@ import {
   decideClawboxAiModelId,
   explicitPicksFrom,
   picksWithoutProvider,
+  type ExplicitModelPicks,
 } from "@/lib/explicit-model-pick";
 import { followsNewestModel } from "@/lib/provider-newest-model";
 import { forgetUnavailableModels, readNewestModelId } from "@/lib/provider-model-availability";
@@ -3131,7 +3133,13 @@ async function configureModel(request: Request, gateway: GatewayTracker): Promis
     if (clawaiTokenRejected) {
       if (previousClawaiToken && previousClawaiToken === clawboxAiToken) {
         try {
-          await setConfigKey(CLAWBOX_AI_TOKEN_CONFIG_KEY, undefined);
+          // Read again under the lock: a token saved while this request waited
+          // for it is not the one the portal refused.
+          await withProviderChangeLock(async () => {
+            if ((await getAll())[CLAWBOX_AI_TOKEN_CONFIG_KEY] === clawboxAiToken) {
+              await setConfigKey(CLAWBOX_AI_TOKEN_CONFIG_KEY, undefined);
+            }
+          });
         } catch (err) {
           console.warn("[configure] Could not clear the rejected ClawBox AI token:", err);
         }
@@ -3241,7 +3249,10 @@ async function configureModel(request: Request, gateway: GatewayTracker): Promis
         previousClawaiToken && clawboxAiToken && previousClawaiToken !== clawboxAiToken,
       );
       const storedPicks = explicitPicksFrom(configStore[EXPLICIT_MODEL_PICKS_KEY]);
-      if (clawaiAccountChanged && storedPicks.clawai) {
+      // On any account change, not only when this snapshot holds a pick: one
+      // recorded while the save waits for the provider-change lock is the
+      // previous account's too (`picksUpdate` drops it from the current map).
+      if (clawaiAccountChanged) {
         delete storedPicks.clawai;
         clawaiPicksToStore = storedPicks;
       }
@@ -4457,7 +4468,9 @@ async function configureModel(request: Request, gateway: GatewayTracker): Promis
     // the false-success shape: an outcome reported before it happened.
     let hermesWarning: string | undefined;
     if (isLocalScope) {
-      await setMany({
+      // Under the provider-change lock when it carries a ClawBox AI token, as
+      // the cloud save below does.
+      const saveLocalRecords = () => setMany({
         local_ai_configured: true,
         local_ai_provider: ocProvider,
         local_ai_model: config.defaultModel,
@@ -4479,6 +4492,7 @@ async function configureModel(request: Request, gateway: GatewayTracker): Promis
         // exactly as it is.
         ...clawaiPlanForStore,
       });
+      await (isClawAI ? withProviderChangeLock(saveLocalRecords) : saveLocalRecords());
       // Everything above configures OpenClaw. On a Hermes device that left the
       // model running and unreachable: Settings said "configured" while the
       // chat's provider picker had never heard of it, because Hermes keeps its
@@ -4508,13 +4522,27 @@ async function configureModel(request: Request, gateway: GatewayTracker): Promis
     } else {
       // The picks map without the provider whose newest-model default this save
       // landed on, or null when it held no pick for it — nothing to write then.
-      const picksAfterDefaultSave = providerPickToForget
-        ? picksWithoutProvider(
-          clawaiPicksToStore ?? explicitPicksFrom(configStore[EXPLICIT_MODEL_PICKS_KEY]),
-          providerPickToForget,
-        )
-        : null;
-      await setMany({
+      // The picks this save writes, from the map as it stands when they are
+      // written: a ClawBox AI save waits for the provider-change lock, and an
+      // owner's model pick recorded meanwhile (the chat's model route, under
+      // the same lock) must not be replaced by this request's older snapshot.
+      // Only this save's own changes apply to it — the account switch's
+      // forgotten `clawai` pick, the pick it records, the default it forgets.
+      const picksUpdate = (current: ExplicitModelPicks): Record<string, unknown> => {
+        const base = { ...current };
+        if (clawaiPicksToStore) delete base.clawai;
+        if (explicitPickToRecord) {
+          return { [EXPLICIT_MODEL_PICKS_KEY]: { ...base, [normalizeProviderId(ocProvider) ?? ocProvider]: explicitPickToRecord } };
+        }
+        const picksAfterDefaultSave = providerPickToForget ? picksWithoutProvider(base, providerPickToForget) : null;
+        if (picksAfterDefaultSave) return { [EXPLICIT_MODEL_PICKS_KEY]: picksAfterDefaultSave };
+        return clawaiPicksToStore ? { [EXPLICIT_MODEL_PICKS_KEY]: base } : {};
+      };
+      // A ClawBox AI token is written under the provider-change lock: a trial's
+      // detached defaults (src/lib/trial-defaults.ts) read the token and write
+      // it into a credential entry as one step under it, so the account change
+      // lands before that read or after that write, never between them.
+      const saveRecords = async () => setMany({
         ai_model_configured: true,
         ai_model_provider: ocProvider,
         ai_model_configured_at: new Date().toISOString(),
@@ -4527,19 +4555,11 @@ async function configureModel(request: Request, gateway: GatewayTracker): Promis
         // it. Either way in the SAME batch as the other facts about the save, so
         // a token that landed and a pick that was remembered — or forgotten —
         // cannot come apart.
-        ...(explicitPickToRecord
-          ? {
-            [EXPLICIT_MODEL_PICKS_KEY]: {
-              ...(clawaiPicksToStore ?? explicitPicksFrom(configStore[EXPLICIT_MODEL_PICKS_KEY])),
-              [normalizeProviderId(ocProvider) ?? ocProvider]: explicitPickToRecord,
-            },
-          }
-          : picksAfterDefaultSave
-            ? { [EXPLICIT_MODEL_PICKS_KEY]: picksAfterDefaultSave }
-            : clawaiPicksToStore
-              ? { [EXPLICIT_MODEL_PICKS_KEY]: clawaiPicksToStore }
-              : {}),
+        ...picksUpdate(isClawAI
+          ? explicitPicksFrom((await getAll())[EXPLICIT_MODEL_PICKS_KEY])
+          : explicitPicksFrom(configStore[EXPLICIT_MODEL_PICKS_KEY])),
       });
+      await (isClawAI ? withProviderChangeLock(saveRecords) : saveRecords());
       // The cloud save has landed — see `forgetLocalWasDefault`.
       await forgetLocalWasDefault();
       // A ClawBox AI save is the owner doing the thing a harness fault told
@@ -4736,7 +4756,7 @@ async function configureModel(request: Request, gateway: GatewayTracker): Promis
         try {
           // clearStats: the old account's backup history doesn't belong to the
           // new account, so wipe it rather than leave it on the dashboard.
-          await unpairClawKeep({ clearStats: true });
+          await unpairClawKeep({ clearStats: true, accountSwitch: true });
           console.log("[AI Config] ClawBox AI account changed — unpaired ClawKeep so it reconnects to the new account");
         } catch (err) {
           console.error("[AI Config] Failed to unpair ClawKeep after account change:", err);

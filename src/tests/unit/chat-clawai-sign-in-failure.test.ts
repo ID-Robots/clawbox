@@ -5,6 +5,7 @@ import {
   clawaiSignInFailure,
   describeChatFailure,
   EMPTY_RUN_TEXT,
+  TRIAL_CLAWAI_FAILURE_TEXT,
 } from "@/lib/chat-error-text";
 import { projectGatewayHistory } from "@/lib/harness/openclaw-gateway-adapter";
 import { translations } from "@/lib/translations";
@@ -126,6 +127,83 @@ describe("a ClawBox AI turn the box's sign-in cannot serve", () => {
       const words = { t: (key: string) => translations[locale][key] ?? key, locale };
       expect(describeChatFailure(raw, undefined, words)).toBe(`${line} https://clawbox.com/portal/dashboard`);
     }
+  });
+});
+
+// A trial ClawBox (TASK-3377): the claim set ClawBox AI up, and the visitor has
+// no sign-in of their own to repair. Every case beside its physical twin.
+describe("on a trial ClawBox", () => {
+  const trial = { t: (key: string) => key, locale: "en", trial: true };
+  const physical = { t: (key: string) => key, locale: "en" };
+  const notTheirs = (text: string) => {
+    expect(text).toBe(TRIAL_CLAWAI_FAILURE_TEXT);
+    expect(text).not.toMatch(/sign in|Settings|Providers/i);
+  };
+
+  it("says a missing or refused ClawBox AI connection plainly, with no sign-in button", () => {
+    for (const [raw, context] of [
+      // The gateway's missing credential, with and without the run's frames.
+      [NO_KEY_ERROR, undefined],
+      [NO_KEY_ERROR, { provider: "deepseek", reason: "auth" }],
+      // The proxy's 403: on an error frame, and as the Hermes / send-ack text alone.
+      [PROXY_403, { provider: "deepseek", model: "deepseek/deepseek-v4-flash" }],
+      [PROXY_403, undefined],
+      // The gateway's auth reason on a ClawBox AI model, with no words at all.
+      ["", { model: "deepseek/deepseek-v4-flash", reason: "auth" }],
+    ] as const) {
+      const note = chatFailureNote(raw, context, trial);
+      notTheirs(note.text);
+      expect(note.actions).toBeUndefined();
+      // The physical twin: the sign-in sentence and its button, as before.
+      expect(chatFailureNote(raw, context, physical)).toEqual(chatFailureNote(raw, context));
+      expect(chatFailureNote(raw, context, physical).actions).toEqual({ signInClawai: true });
+      expect(chatFailureNote(raw, context, physical).text).toMatch(/Sign in to ClawBox AI again in Settings, under Providers/);
+    }
+  });
+
+  it("reads a 401/403 or a missing sign-in that names no provider as ClawBox AI's", () => {
+    for (const raw of ["HTTP 403: Invalid token", "401 Unauthorized", "Missing API key for the selected provider"]) {
+      notTheirs(describeChatFailure(raw, undefined, trial));
+      expect(chatFailureNote(raw, undefined, trial)).toEqual({ text: TRIAL_CLAWAI_FAILURE_TEXT });
+      // Physical: the reconnect / connect sentence that names Settings, as before.
+      expect(describeChatFailure(raw, undefined, physical)).toBe(describeChatFailure(raw));
+      expect(describeChatFailure(raw, undefined, physical)).toMatch(/in Settings, under Providers/);
+    }
+  });
+
+  it("leaves another provider's sign-in failure as it was", () => {
+    const anthropic = 'No API key found for provider "anthropic". | missing-provider-auth';
+    expect(chatFailureNote(anthropic, undefined, trial)).toEqual(chatFailureNote(anthropic));
+    expect(describeChatFailure("HTTP 403: Invalid token", { provider: "openai" }, trial))
+      .toBe(describeChatFailure("HTTP 403: Invalid token", { provider: "openai" }));
+  });
+
+  it("says a plan ClawBox AI refused plainly too, with no sign-in button", () => {
+    const note = chatFailureNote("HTTP 402: Payment Required", { provider: "deepseek" }, trial);
+    notTheirs(note.text);
+    expect(note.actions).toBeUndefined();
+    // The physical twin: the plan sentence and its sign-in button, as before.
+    expect(chatFailureNote("HTTP 402: Payment Required", { provider: "deepseek" }, physical))
+      .toEqual(chatFailureNote("HTTP 402: Payment Required", { provider: "deepseek" }));
+    expect(chatFailureNote("HTTP 402: Payment Required", { provider: "deepseek" }, physical).actions).toEqual({ signInClawai: true });
+  });
+
+  it("leaves the allowance, rate-limit, zero-quota and verified-card lines as they were", () => {
+    for (const [raw, context] of [
+      ['HTTP 429: {"error":{"type":"usage_limit","code":"weekly_limit_exceeded"}}', { provider: "deepseek" }],
+      ["429 Too Many Requests: rate limit reached", { provider: "deepseek" }],
+      ["429 Too many requests. Requests per Minute (actual/limit): 0/0.", { provider: "deepseek" }],
+      ['Error code: 403 - {"code":"free_plan_not_activated"}', undefined],
+    ] as const) {
+      expect(chatFailureNote(raw, context, trial)).toEqual(chatFailureNote(raw, context, physical));
+    }
+  });
+
+  it("words the box's stored copy of the failure the same way when the read is a trial's", () => {
+    const { messages } = projectGatewayHistory([USER_ROW, STORED_FAILURE_ROW], { items: [] }, { failureWords: trial });
+    expect(messages[1]).toEqual({ role: "system", text: TRIAL_CLAWAI_FAILURE_TEXT, timestamp: STORED_FAILURE_ROW.timestamp, failedRun: RUN_ID });
+    const twin = projectGatewayHistory([USER_ROW, STORED_FAILURE_ROW], { items: [] }, { failureWords: physical });
+    expect(twin.messages[1].actions).toEqual({ signInClawai: true });
   });
 });
 

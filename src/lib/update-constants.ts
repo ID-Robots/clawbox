@@ -144,3 +144,12 @@ export const UPDATE_SKIP_BUSY_CHECK_FLAG = "skipBusyCheck";
  * run holding a gateway stop back: it ends that wait and never starts a run.
  */
 export const UPDATE_RELEASE_BUSY_WAIT_FLAG = "releaseBusyWait";
+
+/**
+ * `UpdateState.errorCode` when a trial box's update target carries no trial
+ * support (no scripts/trial/pool-agent.mjs): moving the box there would end
+ * the trial, so the run is refused before step 1 (TASK-3179).
+ */
+export const TRIAL_TARGET_UNSUPPORTED_CODE = "trial_target_unsupported";
+export const TRIAL_TARGET_UNSUPPORTED_MESSAGE =
+  "This version is not available for trial ClawBoxes yet. Your trial keeps running as it is.";

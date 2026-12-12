@@ -258,6 +258,11 @@ export function embeddingConfigHome(version: string | null): "memory.search" | "
   return legacy ? "agents.defaults.memorySearch" : "memory.search";
 }
 
+/** {@link embeddingConfigHome} of the core installed on this box. */
+export async function openclawEmbeddingConfigHome(): Promise<"memory.search" | "agents.defaults.memorySearch"> {
+  return embeddingConfigHome(await installedOpenclawVersion());
+}
+
 /**
  * Point the memory index at the model running on this box.
  *

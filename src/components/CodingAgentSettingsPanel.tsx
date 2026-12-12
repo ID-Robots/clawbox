@@ -85,6 +85,9 @@ export interface Readiness {
    *  Optional: an older server answers without it, and no provider's choices
    *  are then drawn as unavailable. */
   providers?: { id: CodingProviderId; ready: boolean; problems: string[] }[];
+  /** A trial ClawBox whose ClawBox AI is still on its way from the claim:
+   *  "getting ready", never a sign-in (TASK-3379). Sent only on a trial box. */
+  clawaiPending?: boolean;
 }
 
 export type Effort = "low" | "medium" | "high" | "xhigh" | "max" | "ultracode";
