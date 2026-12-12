@@ -1010,6 +1010,32 @@ describe("readGatewayStoreSecrets — the values a sign-out looks for in core's 
     expect(readGatewayStoreSecrets([ID], paths)?.sort()).toEqual([OLD, OLD_REFRESH].sort());
   });
 
+  it("answers null over a store that is there but cannot be looked at — never no store", () => {
+    const real = fs.statSync.bind(fs);
+    const denying = (denied: string) => vi.spyOn(fs, "statSync").mockImplementation(((file: fs.PathLike, ...rest: unknown[]) => {
+      if (String(file) === denied) throw Object.assign(new Error("denied"), { code: "EACCES" });
+      return (real as (...a: unknown[]) => unknown)(file, ...rest);
+    }) as typeof fs.statSync);
+    // The shared database, with no agent database to fall back on.
+    STORES.shared.build(storeBlob(oauth(OLD, OLD_REFRESH, EXPIRES)));
+    let stat = denying(paths.sharedDb);
+    try {
+      expect(readGatewayStoreSecrets([ID], paths)).toBeNull();
+    } finally {
+      stat.mockRestore();
+    }
+    // The main agent's database as the store itself.
+    fs.rmSync(paths.sharedDb, { force: true });
+    STORES.agent.build(storeBlob(oauth(NEW, NEW_REFRESH, EXPIRES)));
+    stat = denying(agentDbPath);
+    try {
+      expect(readGatewayStoreSecrets([ID], paths)).toBeNull();
+    } finally {
+      stat.mockRestore();
+    }
+    expect(readGatewayStoreSecrets([ID], paths)?.sort()).toEqual([NEW, NEW_REFRESH].sort());
+  });
+
   it("answers nothing with no store, and null over one it cannot read", () => {
     expect(readGatewayStoreSecrets([ID], paths)).toEqual([]);
     fs.mkdirSync(path.dirname(paths.sharedDb), { recursive: true });

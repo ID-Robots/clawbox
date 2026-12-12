@@ -209,9 +209,24 @@ interface Found {
   at: number | null;
 }
 
-/** The store row the gateway resolves, or null when there is none. Throws when a database that is there cannot be asked. */
+/** Whether a database file is there: only a missing one (or a missing folder on its way) is not. Throws when it cannot be looked at. */
+function dbThere(file: string): boolean {
+  try {
+    return fs.statSync(file).isFile();
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException)?.code;
+    if (code === "ENOENT" || code === "ENOTDIR") return false;
+    throw err;
+  }
+}
+
+/**
+ * The store row the gateway resolves, or null when there is none. Throws when
+ * a database that is there cannot be asked — or cannot be looked at: one that
+ * cannot be stat'd is no absent one.
+ */
 function findStore(paths: GatewayAuthPaths): Found | null {
-  if (isFile(paths.sharedDb)) {
+  if (dbThere(paths.sharedDb)) {
     const db = openSqlite(paths.sharedDb, true);
     try {
       if (ownsSharedStore(readRow(db, OWNERSHIP)?.json)) {
@@ -223,7 +238,7 @@ function findStore(paths: GatewayAuthPaths): Found | null {
     }
   }
   const dbPath = mainAgentDb(paths);
-  if (!isFile(dbPath)) return null;
+  if (!dbThere(dbPath)) return null;
   const db = openSqlite(dbPath, true);
   try {
     const row = readRow(db, STORE_CELLS.agent);
@@ -592,16 +607,7 @@ export function readGatewayStoreSecrets(profileIds: readonly string[] | null, pa
     const found = findStore(where);
     if (!found) return [];
     const blobs: unknown[] = [found.json];
-    let agentDbThere = false;
-    if (found.store === "shared") {
-      try {
-        agentDbThere = fs.statSync(mainAgentDb(where)).isFile();
-      } catch (err) {
-        const code = (err as NodeJS.ErrnoException)?.code;
-        if (code !== "ENOENT" && code !== "ENOTDIR") return null;
-      }
-    }
-    if (agentDbThere) {
+    if (found.store === "shared" && dbThere(mainAgentDb(where))) {
       const db = openSqlite(mainAgentDb(where), true);
       try {
         const row = readRow(db, STORE_CELLS.agent);
