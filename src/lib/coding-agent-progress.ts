@@ -352,6 +352,28 @@ export const RUNNER_STEP = {
    *  sentence, except for a command deliverable, where it ends in a bounded
    *  tail of that command's output. */
   deliverableMissing: (reason: string) => `Not finished yet: ${reason}`,
+  // Acceptance checks (src/lib/coding-acceptance.ts): the list that defines
+  // done, its checker, and what came of it. Written here so a surface can word
+  // them; the reader's rows and the app's labels come with the app's half.
+  /** The builder's draft, read onto the record. */
+  acceptanceDrafted: (count: number) => `Acceptance checks drafted: ${count}`,
+  /** A draft the box could not take; `reason` is the reader's own sentence. */
+  acceptanceDraftRefused: (reason: string) => `Acceptance checks not taken from the draft: ${reason}`,
+  /** The owner or the assistant set the list. */
+  acceptanceSet: (count: number, by: "owner" | "assistant") => `Acceptance checks set by the ${by}: ${count}`,
+  /** On the checked run: its checker is at work. */
+  acceptanceChecking: (checkerId: string) => `Acceptance checks handed to the checker ${checkerId}`,
+  /** On the checker's own feed, the way a review pass names its run. */
+  acceptanceCheckerOf: (id: string) => `Acceptance check of ${id}`,
+  /** The checker answered and nothing failed (an unverified check never fails a run). */
+  acceptancePassed: (passed: number, total: number) => `No acceptance check failed: ${passed} of ${total} passed`,
+  acceptanceFailed: (failed: number, total: number) => `Acceptance checks failed: ${failed} of ${total}`,
+  /** The failed checks handed back to the builder, in its own session. */
+  acceptanceFixRound: (round: number, max: number) => `Fix round ${round} of ${max} for the failed acceptance checks`,
+  /** Neither pass nor fail: the checker could not start, gave no answer, or the run ended first. */
+  acceptanceUnchecked: (reason: string) => `Acceptance checks not checked: ${reason}`,
+  /** A drafted list on a run smaller than the owner's size. */
+  acceptanceBelowSize: (files: number, min: number) => `Acceptance checks not run: the run changed ${files} files, fewer than ${min}`,
   /** Going back in for another go at the deliverable, same record, same session. */
   /** A helper going out: the type in parentheses, its own description after a colon. */
   helperStarted: (opts: { workflow: boolean; type: string; what: string }) =>
