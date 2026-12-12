@@ -162,13 +162,27 @@ export async function scrubSqliteCopies(files: readonly string[], secrets: reado
       }
       db.exec("PRAGMA secure_delete = ON");
       let changed = 0;
-      const tables = db.prepare("SELECT name FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND sql NOT LIKE 'CREATE VIRTUAL%'").all() as Array<{ name: string }>;
-      for (const { name: table } of tables) {
+      // A full-text index's shadow tables (an agent database's `*_fts_content`,
+      // `*_fts_data` …) no statement may rewrite (node:sqlite's defensive mode
+      // refuses it): each is only read, and one that holds a value cannot be
+      // cleared, so the copy is not verified.
+      let shadowHolds = false;
+      const tables = db.prepare("SELECT name, type FROM pragma_table_list WHERE schema = 'main' AND type IN ('table', 'shadow') AND name NOT LIKE 'sqlite_%'").all() as Array<{ name: string; type: string }>;
+      for (const { name: table, type } of tables) {
         for (const { name: column } of db.prepare("SELECT name FROM pragma_table_info(?)").all(table) as Array<{ name: string }>) {
           const cell = quoted(column);
+          if (type === "shadow") {
+            const find = db.prepare(`SELECT 1 FROM ${quoted(table)} WHERE typeof(${cell}) IN ('text', 'blob') AND instr(CAST(${cell} AS BLOB), ?) > 0 LIMIT 1`);
+            if (wanted.some((secret) => find.get(Buffer.from(secret, "utf8")) !== undefined)) shadowHolds = true;
+            continue;
+          }
           const update = db.prepare(`UPDATE ${quoted(table)} SET ${cell} = replace(${cell}, ?, '') WHERE typeof(${cell}) = 'text' AND instr(${cell}, ?) > 0`);
           for (const secret of wanted) changed += Number(update.run(secret, secret).changes);
         }
+      }
+      if (shadowHolds) {
+        console.warn(`[provider-sign-out] ${path.basename(file)} holds the key in a full-text index; left there`);
+        unverified.push(file);
       }
       // A value only an old page still holds is found by its bytes.
       if (changed === 0 && holding.length === 0) continue;
@@ -322,4 +336,62 @@ export async function valuesByFingerprint(
     if (held) holding.push(file);
   }
   return { values: [...found.values()], holding, unreadable };
+}
+
+/**
+ * Which of the SQLite database COPIES in `files` are proven to hold none of
+ * the values behind `fingerprints` — an earlier sign-out's, whose values the
+ * live stores have forgotten, kept for a copy it could not verify clean. Every
+ * cell is read through SQLite, so a value split over overflow pages is seen
+ * where a byte scan is blind; the copy is then VACUUMed with `secure_delete`
+ * on, so no freed page keeps one, and must pass `integrity_check` before and
+ * after. One that holds a value, is not UTF-8, or could not be opened, read
+ * or checked is not proven. Never throws.
+ */
+export async function sqliteCopiesWithout(files: readonly string[], fingerprints: readonly CopyFingerprint[]): Promise<string[]> {
+  const proven: string[] = [];
+  const heads = [...new Set(fingerprints.map((f) => f.head))].map((head) => Buffer.from(head, "latin1"));
+  for (const file of files) {
+    let db: DatabaseSync | null = null;
+    try {
+      // Never created by the open: one that is gone is not proven here.
+      await fs.stat(file);
+      db = openSqlite(file, false);
+      if ((db.prepare("PRAGMA encoding").get() as { encoding?: string } | undefined)?.encoding !== "UTF-8" || !integrityOk(db)) continue;
+      let held = false;
+      const tables = heads.length === 0 ? [] : db.prepare("SELECT name FROM pragma_table_list WHERE schema = 'main' AND type IN ('table', 'shadow') AND name NOT LIKE 'sqlite_%'").all() as Array<{ name: string }>;
+      for (const { name: table } of tables) {
+        for (const { name: column } of db.prepare("SELECT name FROM pragma_table_xinfo(?)").all(table) as Array<{ name: string }>) {
+          const cell = quoted(column);
+          const any = heads.map(() => `instr(CAST(${cell} AS BLOB), ?) > 0`).join(" OR ");
+          const find = db.prepare(`SELECT CAST(${cell} AS BLOB) AS v FROM ${quoted(table)} WHERE typeof(${cell}) IN ('text', 'blob') AND (${any})`);
+          for (const { v } of find.iterate(...heads) as Iterable<{ v: Uint8Array }>) {
+            const bytes = Buffer.from(v);
+            held = fingerprints.some((f) => {
+              for (let at = bytes.indexOf(f.head, 0, "latin1"); at >= 0 && at + f.bytes <= bytes.length; at = bytes.indexOf(f.head, at + 1, "latin1")) {
+                if (sha256Hex(bytes.subarray(at, at + f.bytes)) === f.sha256) return true;
+              }
+              return false;
+            });
+            if (held) break;
+          }
+          if (held) break;
+        }
+        if (held) break;
+      }
+      if (held) continue;
+      db.exec("PRAGMA secure_delete = ON");
+      db.exec("VACUUM");
+      if (integrityOk(db)) proven.push(file);
+    } catch (err) {
+      console.warn(`[provider-sign-out] could not check ${path.basename(file)} for an earlier sign-out's key:`, err instanceof Error ? (err as NodeJS.ErrnoException).code ?? "error" : err);
+    } finally {
+      try {
+        db?.close();
+      } catch {
+        /* closed already */
+      }
+    }
+  }
+  return proven;
 }

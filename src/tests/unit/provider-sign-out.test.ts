@@ -279,6 +279,7 @@ vi.mock("@/lib/hermes-bounce-claim", () => bounce);
 const messaging = vi.hoisted(() => ({ restartHermesGatewayIfRunning: vi.fn(async () => null) }));
 vi.mock("@/lib/clawbox-mcp-registration", () => messaging);
 
+import { copyFingerprint } from "@/lib/credential-copies";
 import { resolveSignOutTarget, signOutOfProvider, signOutRefusal } from "@/lib/provider-sign-out";
 import { hermesStillSignedIn } from "@/lib/provider-sign-out-hermes";
 import { resetBackgroundTasksForTests, startBackgroundTask } from "@/lib/background-tasks";
@@ -1195,6 +1196,144 @@ describe("signOutOfProvider — the copies OpenClaw's core keeps of its store (T
     expect(box.store).not.toHaveProperty("provider_sign_out_pending");
   });
 
+  const AGENT_COPY = path.join(AGENT, "openclaw-agent.sqlite.pre-2026.12.6-release-d2bdde99bd3e-2026-12-12T13-00-00.000Z.convergence");
+
+  /** An agent database's convergence copy: OpenRouter's catalog row, and a full-text index whose shadow tables no statement may rewrite. */
+  function agentCopy(transcript: string): void {
+    const db = new DatabaseSync(AGENT_COPY);
+    db.exec("CREATE TABLE cache_entries (scope TEXT NOT NULL, key TEXT NOT NULL, value_json TEXT, blob BLOB, expires_at INTEGER, updated_at INTEGER NOT NULL, PRIMARY KEY (scope, key))");
+    db.prepare("INSERT INTO cache_entries VALUES ('plugin-model-catalog-v1', 'openrouter', ?, NULL, NULL, 1)").run(JSON.stringify({ provider: { apiKey: OPENROUTER_KEY } }));
+    db.exec("CREATE VIRTUAL TABLE session_transcript_fts USING fts5(text)");
+    db.prepare("INSERT INTO session_transcript_fts VALUES (?)").run(transcript);
+    db.close();
+  }
+
+  it("answers signed out over an agent's convergence copy that holds only another provider's catalog row, beside a full-text index", async () => {
+    // (Node 24's SQLite, as on the boards, refuses any rewrite of the index's shadow tables.)
+    agentCopy("Reply with the single word: pong");
+    expect(await signOutOfProvider("anthropic")).toEqual({ ok: true, changed: true, gatewayRestarting: false });
+    const db = new DatabaseSync(AGENT_COPY, { readOnly: true });
+    expect(db.prepare("PRAGMA integrity_check").get()).toEqual({ integrity_check: "ok" });
+    expect((db.prepare("SELECT value_json FROM cache_entries").get() as { value_json: string }).value_json).toContain(OPENROUTER_KEY);
+    db.close();
+    expect(box.store).not.toHaveProperty("provider_sign_out_pending");
+  });
+
+  it("never answers signed out over a copy whose full-text index holds the removed value where no byte scan sees it — and names the place", async () => {
+    // Split over an overflow page of the index's content table: only SQLite reads it.
+    let tail = 5000;
+    for (; tail < 10_000; tail++) {
+      fs.rmSync(AGENT_COPY, { force: true });
+      agentCopy(`${"x".repeat(1000)} ${ACCESS} ${"y".repeat(tail)}`);
+      if (!fs.readFileSync(AGENT_COPY).includes(ACCESS)) break;
+    }
+    expect(tail).toBeLessThan(10_000);
+    const result = await signOutOfProvider("anthropic");
+    expect(result).toMatchObject({ ok: false, kind: "still_signed_in" });
+    expect((result as { error: string }).error).toContain("could not be checked in OpenClaw's database backups");
+  });
+
+  /** The row signed out already: only an earlier sign-out's record, which kept the copy it could not verify. */
+  function carriedCopy(): void {
+    fs.rmSync(ARCHIVE);
+    fs.rmSync(BACKUP);
+    fs.writeFileSync(LIVE, `live row ${OPENROUTER_KEY}`);
+    fs.rmSync(`${LIVE}-wal`, { force: true });
+    delete (box.config.models as { providers: Record<string, Record<string, unknown>> }).providers.anthropic.apiKey;
+    box.gatewayStore["anthropic:default"] = { provider: "anthropic", type: "oauth", secrets: [] };
+    box.store.provider_sign_out_pending = {
+      "openclaw:anthropic": { prints: [copyFingerprint(ACCESS), copyFingerprint(REFRESH)], unproven: [AGENT_COPY] },
+    };
+  }
+
+  it("proves a kept copy clean on the retry though no copy holds the earlier values any more — and forgets the record", async () => {
+    agentCopy("Reply with the single word: pong");
+    carriedCopy();
+    expect(await signOutOfProvider("anthropic")).toMatchObject({ ok: true });
+    expect(box.store).not.toHaveProperty("provider_sign_out_pending");
+  });
+
+  it("never proves a kept copy clean that holds an earlier value where no byte scan sees it", async () => {
+    // The value split over an overflow page: in the row, not in the file's bytes.
+    let tail = 5000;
+    for (; tail < 10_000; tail++) {
+      fs.rmSync(AGENT_COPY, { force: true });
+      const db = new DatabaseSync(AGENT_COPY);
+      db.exec("CREATE TABLE notes (v TEXT)");
+      db.prepare("INSERT INTO notes VALUES (?)").run(`${"x".repeat(1000)}${ACCESS}${"y".repeat(tail)}`);
+      db.close();
+      if (!fs.readFileSync(AGENT_COPY).includes(ACCESS)) break;
+    }
+    expect(tail).toBeLessThan(10_000);
+    carriedCopy();
+    const result = await signOutOfProvider("anthropic");
+    expect(result).toMatchObject({ ok: false, kind: "still_signed_in" });
+    expect((result as { error: string }).error).toContain("could not be checked in OpenClaw's database backups");
+    expect(JSON.stringify(box.store.provider_sign_out_pending)).toContain(path.basename(AGENT_COPY));
+  });
+
+  it("never answers signed out over an earlier sign-out's slot with a null field — not a record this module writes", async () => {
+    box.store.provider_sign_out_pending = { "openclaw:anthropic": { prints: null, unproven: [] } };
+    const result = await signOutOfProvider("anthropic");
+    expect(result).toMatchObject({ ok: false, kind: "still_signed_in" });
+    expect((result as { error: string }).error).toContain("could not be checked in the ClawBox config store");
+  });
+
+  it("keeps a state database it could not compact for the retry while its WAL is left, the database itself gone", async () => {
+    box.gatewayStore["anthropic:default"] = { provider: "anthropic", type: "oauth", secrets: [], fenced: true };
+    box.compactRefused = true;
+    expect((await signOutOfProvider("anthropic") as { error: string }).error).toContain("OpenClaw's state database");
+    fs.rmSync(LIVE);
+    const again = await signOutOfProvider("anthropic");
+    expect(again).toMatchObject({ ok: false, kind: "still_signed_in" });
+    expect((again as { error: string }).error).toContain("OpenClaw's state database");
+  });
+
+  it("keeps both rows' slots when two unfinished sign-outs write the record at once", async () => {
+    fs.writeFileSync(path.join(OPENCLAW_DIR, "openclaw.json.bak"), JSON.stringify({ models: { providers: { google: { apiKey: GOOGLE_KEY } } } }));
+    const rename = vi.spyOn(fsp, "rename").mockRejectedValue(Object.assign(new Error("denied"), { code: "EACCES" }));
+    // The first write of the record waits for a second one to start (1 s at most): two read-backs overlapping.
+    const original = store.setMany.getMockImplementation()!;
+    let release: (() => void) | null = null;
+    let writes = 0;
+    store.setMany.mockImplementation(async (entries: Record<string, unknown>) => {
+      if ("provider_sign_out_pending" in entries) {
+        if (writes++ === 0) await new Promise<void>((resolve) => { release = resolve; setTimeout(resolve, 1000); });
+        else release?.();
+      }
+      return original(entries);
+    });
+    try {
+      const results = await Promise.all([signOutOfProvider("anthropic"), signOutOfProvider("google")]);
+      expect(results).toMatchObject([{ ok: false }, { ok: false }]);
+    } finally {
+      rename.mockRestore();
+      store.setMany.mockImplementation(original);
+    }
+    expect(Object.keys(box.store.provider_sign_out_pending as Record<string, unknown>).sort()).toEqual(["openclaw:anthropic", "openclaw:google"]);
+  });
+
+  it("never cuts a removed value out of another profile's live key that holds it", async () => {
+    const LONGER = `${ACCESS}-secondary`;
+    box.gatewayStore["openrouter:second"] = { provider: "openrouter", type: "token", secrets: [LONGER] };
+    const archived = JSON.parse(fs.readFileSync(ARCHIVE, "utf8"));
+    archived.profiles["openrouter:second"] = { type: "token", provider: "openrouter", token: LONGER };
+    fs.writeFileSync(ARCHIVE, JSON.stringify(archived));
+    await signOutOfProvider("anthropic");
+    expect(JSON.parse(fs.readFileSync(ARCHIVE, "utf8")).profiles["openrouter:second"].token).toBe(LONGER);
+  });
+
+  it("signs no profile out whose values could not be read first — the retry then finds their copies and clears them", async () => {
+    box.storeSecretsUnreadable = true;
+    const first = await signOutOfProvider("anthropic");
+    expect(first).toMatchObject({ ok: false, kind: "still_signed_in" });
+    expect((first as { error: string }).error).toContain("could not be checked in the gateway's auth store");
+    box.storeSecretsUnreadable = false;
+    expect(await signOutOfProvider("anthropic")).toMatchObject({ ok: true });
+    expect(fs.readFileSync(ARCHIVE, "utf8")).not.toContain(ACCESS);
+    expect(fs.readFileSync(ARCHIVE, "utf8")).not.toContain(REFRESH);
+  });
+
   it("keeps a state database it could not compact for the retry — compacted then, though no byte holds the values", async () => {
     // The value split over an overflow page: no byte scan sees it.
     fs.writeFileSync(LIVE, `live row ${OPENROUTER_KEY}`);
@@ -1362,6 +1501,8 @@ describe("signOutOfProvider — core's model-catalog cache in the agent's databa
     expect((again as { error: string }).error).toContain("OpenClaw's agent databases");
 
     box.agentCompactRefused = false;
+    // Only the successful retry's own calls.
+    cli.spawnOpenclawCli.mockClear();
     expect(await signOutOfProvider("google")).toMatchObject({ ok: true });
     expect(cli.spawnOpenclawCli).toHaveBeenCalledWith(["doctor", "--session-sqlite", "compact", "--session-sqlite-agent", "main"], expect.anything());
     expect(box.store).not.toHaveProperty("provider_sign_out_pending");

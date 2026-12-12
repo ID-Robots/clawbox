@@ -90,6 +90,7 @@ import {
   listCopies,
   scrubCopies,
   scrubSqliteCopies,
+  sqliteCopiesWithout,
   stillLive,
   valuesByFingerprint,
   type CopyFingerprint,
@@ -247,6 +248,9 @@ async function everyCopy(copiesDir: string): Promise<string[]> {
  */
 const PENDING_KEY = "provider_sign_out_pending";
 
+/** The last write of the record queued: each waits for the one before. */
+let pendingWrites: Promise<void> = Promise.resolve();
+
 const isPlainObject = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
 
 /**
@@ -273,9 +277,10 @@ interface PendingSlot { prints: CopyFingerprint[]; unproven: string[]; unprinted
 function slotOf(raw: unknown): PendingSlot | null {
   if (raw === undefined) return { prints: [], unproven: [], unprinted: false };
   const slot = Array.isArray(raw) ? { prints: raw } : isPlainObject(raw) ? raw : null;
-  const prints = slot?.prints ?? [];
-  const unproven = slot?.unproven ?? [];
-  const unprinted = slot?.unprinted ?? false;
+  // Only a field that is absent is empty: a null one is not what this module writes.
+  const prints = slot?.prints === undefined ? [] : slot.prints;
+  const unproven = slot?.unproven === undefined ? [] : slot.unproven;
+  const unprinted = slot?.unprinted === undefined ? false : slot.unprinted;
   if (!Array.isArray(prints) || typeof unprinted !== "boolean") return null;
   // Only ever compared with the copies listed now: a path that is none of them names nothing.
   if (!Array.isArray(unproven) || !unproven.every((file) => typeof file === "string")) return null;
@@ -484,11 +489,11 @@ export async function prepareOpenclawSignOut(rowId: string, token: string | null
   // by a scrub only when every value it removed is known again.
   const everyEarlierValueKnown = pending.length > 0 && pendingUnfound.length === 0 && !earlierUnprinted;
   const stateDbFile = gatewayAuthPaths().sharedDb;
-  // A state database that is gone holds nothing: only one that is there, or cannot be looked at, is compacted again.
-  const carriedState = carried.includes(stateDbFile) && await fs.stat(stateDbFile).then(
+  // A state database that is gone, its WAL too, holds nothing: only one that is there, or cannot be looked at, is compacted again.
+  const carriedState = carried.includes(stateDbFile) && (await Promise.all([stateDbFile, `${stateDbFile}-wal`].map((file) => fs.stat(file).then(
     () => true,
     (err: NodeJS.ErrnoException) => err?.code !== "ENOENT" && err?.code !== "ENOTDIR",
-  );
+  )))).some(Boolean);
   const held = storeHeld || profileIds.length > 0 || leftovers.length > 0 || recovered.length > 0 || carried.length > 0;
   const secrets = [...new Set([...valuesAt(before, leftovers), ...(rowId === CLAWAI_ROW && isScrubbableSecret(token) ? [token] : []), ...storeSecrets, ...recovered])];
   const baseline = held && active ? await readGatewayConfigBaseline() : null;
@@ -505,8 +510,9 @@ export async function prepareOpenclawSignOut(rowId: string, token: string | null
     const inStore = secrets.length > 0 ? readGatewayStoreSecrets(null) : [];
     liveStoreUnread = inStore === null;
     if (inStore === null) return [];
-    const liveInStore = new Set(inStore.flatMap(asWritten));
-    return secrets.filter((secret) => !live.has(secret) && !liveInStore.has(secret));
+    // Inside another live value too, as the config is read: never cut out of it.
+    const liveInStore = inStore.flatMap(asWritten);
+    return secrets.filter((secret) => !live.has(secret) && !liveInStore.some((value) => value.includes(secret)));
   };
   // A fence's real tokens are not known here, and its old rows may hold them.
   const rows = profileIds.map((id) => readGatewayAuthProfile(id));
@@ -577,9 +583,15 @@ export async function prepareOpenclawSignOut(rowId: string, token: string | null
    * not end clean, with the earlier ones it could not find, and the copies it
    * could not prove clean; forget them when it did (see PENDING_KEY). A record
    * that cannot be read or written is logged and never written over: the
-   * answer is already the read-back's.
+   * answer is already the read-back's. One sign-out's read and write at a
+   * time (pendingWrites): another's never writes over a slot it did not read.
    */
-  const rememberUnfinished = async (unfinished: boolean, unproven: readonly string[], unprinted: boolean): Promise<void> => {
+  const rememberUnfinished = (unfinished: boolean, unproven: readonly string[], unprinted: boolean): Promise<void> => {
+    const turn = pendingWrites.then(() => rememberNow(unfinished, unproven, unprinted));
+    pendingWrites = turn.catch(() => undefined);
+    return turn;
+  };
+  const rememberNow = async (unfinished: boolean, unproven: readonly string[], unprinted: boolean): Promise<void> => {
     const prints = new Map<string, CopyFingerprint>();
     if (unfinished) {
       for (const print of [...pending, ...secrets.filter(canFingerprint).map(copyFingerprint)]) prints.set(print.sha256, print);
@@ -623,7 +635,9 @@ export async function prepareOpenclawSignOut(rowId: string, token: string | null
       // the configure route's paste and its take-over, named only when several
       // are configured (the core refuses the logout without one then).
       const byProvider = new Map<string, string[]>();
-      for (const profileId of profileIds) {
+      // Never a profile whose values could not be read first: once it is gone
+      // nothing would find their copies again. The read-back says so.
+      for (const profileId of storeRead === null ? [] : profileIds) {
         // Never an argument the CLI could read as a flag; what is left is read back.
         if (!SAFE_PROFILE_ID.test(profileId)) continue;
         const provider = providerOfProfileId(profileId);
@@ -690,9 +704,15 @@ export async function prepareOpenclawSignOut(rowId: string, token: string | null
       if (!active) await clearDatabases(gone, await stateDbHolds(gone), await agentDbsHolding(gone));
       const core = await coreCopies();
       // An earlier sign-out's database copies it could not verify stay
-      // unverified, unless this scrub knows every value that one removed.
+      // unverified, unless this scrub knows every value that one removed, or
+      // each is proven, cell by cell, to hold none of them (never for a value
+      // too short to keep a fingerprint of). While a folder cannot be listed,
+      // one it may hold stays kept.
       const proving = everyEarlierValueKnown && recovered.every((value) => gone.includes(value));
-      backupsUnverified = proving ? [] : carried.filter((file) => core.backups.includes(file));
+      const carriedBackups = proving ? [] : carried.filter((file) => core.backups.includes(file));
+      const proven = earlierUnprinted ? [] : await sqliteCopiesWithout(carriedBackups, pending);
+      const unlistedKept = proving || !core.unlisted ? [] : carried.filter((file) => !core.backups.includes(file) && !core.stateDb.includes(file));
+      backupsUnverified = [...carriedBackups.filter((file) => !proven.includes(file)), ...unlistedKept];
       if (gone.length === 0) return;
       const { files } = await listCopies(copiesDir, CONFIG_COPY_NAME);
       await scrubCopies(files, gone);
@@ -716,7 +736,7 @@ export async function prepareOpenclawSignOut(rowId: string, token: string | null
       if (relisted === null) storeUnread = true;
       else if (relisted.length > 0) storeLeft = true;
       const gone = await goneSecrets();
-      if (storeLeft) left.push("the gateway's auth store");
+      if (storeLeft && storeRead !== null) left.push("the gateway's auth store");
       else if (storeUnread || liveStoreUnread) unread.push("the gateway's auth store");
       try {
         const config = await readConfigStrict();
