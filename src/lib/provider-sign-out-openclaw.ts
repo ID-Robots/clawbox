@@ -233,14 +233,31 @@ async function everyCopy(copiesDir: string): Promise<string[]> {
  * row (`openclaw:<row>`), across a restart: the fingerprints of the values it
  * removed (src/lib/credential-copies.ts, never a value), so the retry the
  * refusal asks for can find their copies again once the live stores have
- * forgotten them — and never answers success only because they have.
+ * forgotten them — and never answers success only because they have. With
+ * them the copies it could not prove clean (paths, never contents): a
+ * database copy it could not verify, a database it had to compact and could
+ * not. The retry tries them again, and names them until it proves them.
  */
 const PENDING_KEY = "provider_sign_out_pending";
 
-async function readPending(): Promise<Record<string, unknown>> {
+/** The whole record, or null when data/config.json could not be read: then what an earlier sign-out left is not known. */
+async function readPending(): Promise<Record<string, unknown> | null> {
   const read = await getKnown(PENDING_KEY).catch(() => ({ value: undefined, known: false }));
+  if (!read.known) return null;
   const value = read.value;
   return value && typeof value === "object" && !Array.isArray(value) ? { ...(value as Record<string, unknown>) } : {};
+}
+
+interface PendingSlot { prints: CopyFingerprint[]; unproven: string[] }
+
+/** One row's slot of the record. The first shape kept only the fingerprints. */
+function slotOf(raw: unknown): PendingSlot {
+  const slot: Record<string, unknown> = Array.isArray(raw) ? { prints: raw } : raw && typeof raw === "object" ? raw as Record<string, unknown> : {};
+  return {
+    prints: Array.isArray(slot.prints) ? slot.prints.filter(isCopyFingerprint) : [],
+    // Only ever compared with the copies listed now: a path that is none of them names nothing.
+    unproven: Array.isArray(slot.unproven) ? slot.unproven.filter((file): file is string => typeof file === "string") : [],
+  };
 }
 
 /**
@@ -427,14 +444,23 @@ export async function prepareOpenclawSignOut(rowId: string, token: string | null
   const storeUnsearchable = (storeRead ?? []).some((value) => !isSearchableSecret(value));
   // An earlier sign-out of the row that could not clear every copy: its
   // values, read back out of the copies that still hold them.
-  const pendingAll = await readPending();
+  const pendingRead = await readPending();
+  // A record that could not be read: an earlier sign-out's copies are not
+  // known, so this one is never called clean (the read-back says so).
+  const pendingUnread = pendingRead === null;
+  const pendingAll = pendingRead ?? {};
   const pendingSlot = `openclaw:${rowId}`;
-  const pending = (Array.isArray(pendingAll[pendingSlot]) ? pendingAll[pendingSlot] as unknown[] : []).filter(isCopyFingerprint);
+  const { prints: pending, unproven: carried } = slotOf(pendingAll[pendingSlot]);
   const copiesDir = path.dirname(CONFIG_PATH);
   const recovered = pending.length > 0 ? (await valuesByFingerprint(await everyCopy(copiesDir), pending)).values : [];
   const recoveredPrints = new Set(recovered.map((value) => copyFingerprint(value).sha256));
   const pendingUnfound = pending.filter((print) => !recoveredPrints.has(print.sha256));
-  const held = storeHeld || profileIds.length > 0 || leftovers.length > 0 || recovered.length > 0;
+  // The earlier sign-out's database copies it could not prove clean are proven
+  // by a scrub only when every value it removed is known again.
+  const everyEarlierValueKnown = pending.length > 0 && pendingUnfound.length === 0;
+  const stateDbFile = gatewayAuthPaths().sharedDb;
+  const carriedState = carried.includes(stateDbFile);
+  const held = storeHeld || profileIds.length > 0 || leftovers.length > 0 || recovered.length > 0 || carried.length > 0;
   const secrets = [...new Set([...valuesAt(before, leftovers), ...(rowId === CLAWAI_ROW && isScrubbableSecret(token) ? [token] : []), ...storeSecrets, ...recovered])];
   const baseline = held && active ? await readGatewayConfigBaseline() : null;
 
@@ -460,10 +486,10 @@ export async function prepareOpenclawSignOut(rowId: string, token: string | null
   const agentCopyHeld = rows.some((row) => row.kind === "present" && (row.store === "agent" || row.sharedCopy !== undefined));
   /**
    * May the state database still hold a removed value? A store value taken out
-   * always leaves old rows behind, a fence's unknown ones may, and otherwise
-   * its bytes say so.
+   * always leaves old rows behind, a fence's unknown ones may, one an earlier
+   * sign-out could not compact may, and otherwise its bytes say so.
    */
-  const stateDbMust = (gone: string[]): boolean => fenced || storeUnsearchable || gone.some((secret) => storeSecrets.includes(secret));
+  const stateDbMust = (gone: string[]): boolean => carriedState || fenced || storeUnsearchable || gone.some((secret) => storeSecrets.includes(secret));
   const stateDbHolds = async (gone: string[]): Promise<boolean> =>
     stateDbMust(gone) || (await copiesHolding((await coreCopies()).stateDb, gone)).holding.length > 0;
   // Set once core's compaction of the state database has run to its end.
@@ -474,13 +500,15 @@ export async function prepareOpenclawSignOut(rowId: string, token: string | null
   };
   /**
    * The agents' databases that may still hold a removed value: a catalog
-   * cache row that holds one, their bytes, or the main agent's when its copy
-   * of the store held a removed profile.
+   * cache row that holds one, their bytes, the main agent's when its copy
+   * of the store held a removed profile, or one an earlier sign-out could not
+   * compact.
    */
   const agentDbsHolding = async (gone: string[]): Promise<AgentDb[]> => {
     const holding: AgentDb[] = [];
     for (const agent of (await coreCopies()).agentDbs) {
-      if ((agent.agentId === "main" && agentCopyHeld && stateDbMust(gone))
+      if (carried.includes(agent.db)
+        || (agent.agentId === "main" && agentCopyHeld && stateDbMust(gone))
         || (catalogRows(agent.db, gone, false) ?? 0) > 0
         || (await copiesHolding([agent.db, `${agent.db}-wal`], gone)).holding.length > 0) holding.push(agent);
     }
@@ -517,20 +545,28 @@ export async function prepareOpenclawSignOut(rowId: string, token: string | null
 
   /**
    * Keep the fingerprints of this sign-out's values for the retry when it did
-   * not end clean, with the earlier ones it could not find; forget them when
-   * it did (see PENDING_KEY). A record that cannot be written is logged: the
+   * not end clean, with the earlier ones it could not find, and the copies it
+   * could not prove clean; forget them when it did (see PENDING_KEY). A record
+   * that cannot be read or written is logged and never written over: the
    * answer is already the read-back's.
    */
-  const rememberUnfinished = async (unfinished: boolean): Promise<void> => {
+  const rememberUnfinished = async (unfinished: boolean, unproven: readonly string[]): Promise<void> => {
     const prints = new Map<string, CopyFingerprint>();
     if (unfinished) {
       for (const print of [...pending, ...secrets.filter(isSearchableSecret).map(copyFingerprint)]) prints.set(print.sha256, print);
     }
-    if (prints.size === 0 && pending.length === 0 && !Object.hasOwn(pendingAll, pendingSlot)) return;
+    if (unfinished ? prints.size === 0 && unproven.length === 0 : !Object.hasOwn(pendingAll, pendingSlot)) return;
     try {
       const record = await readPending();
-      if (prints.size > 0) record[pendingSlot] = [...prints.values()];
-      else delete record[pendingSlot];
+      if (record === null) throw new Error("data/config.json could not be read");
+      if (unfinished) {
+        // What a record this sign-out could not read kept for the row stays kept.
+        const kept = pendingUnread ? slotOf(record[pendingSlot]) : { prints: [], unproven: [] };
+        for (const print of kept.prints) prints.set(print.sha256, print);
+        record[pendingSlot] = { prints: [...prints.values()], unproven: [...new Set([...unproven, ...kept.unproven])] };
+      } else {
+        delete record[pendingSlot];
+      }
       await setMany({ [PENDING_KEY]: Object.keys(record).length > 0 ? record : undefined });
     } catch (err) {
       console.warn("[provider-sign-out] could not record the copies left to clear:", err instanceof Error ? err.message : err);
@@ -613,12 +649,17 @@ export async function prepareOpenclawSignOut(rowId: string, token: string | null
       // (core refuses the compaction if one does, and the read-back says so).
       // Asked whatever the known values are: a fence's are not known.
       if (!active) await clearDatabases(gone, await stateDbHolds(gone), await agentDbsHolding(gone));
+      const core = await coreCopies();
+      // An earlier sign-out's database copies it could not verify stay
+      // unverified, unless this scrub knows every value that one removed.
+      const proving = everyEarlierValueKnown && recovered.every((value) => gone.includes(value));
+      backupsUnverified = proving ? [] : carried.filter((file) => core.backups.includes(file));
       if (gone.length === 0) return;
       const { files } = await listCopies(copiesDir, CONFIG_COPY_NAME);
       await scrubCopies(files, gone);
-      const core = await coreCopies();
       await scrubCopies(core.archives, gone);
-      backupsUnverified = (await scrubSqliteCopies(core.backups, gone)).unverified;
+      const { unverified } = await scrubSqliteCopies(core.backups, gone);
+      backupsUnverified = [...new Set([...backupsUnverified, ...unverified])];
     },
     async readBack() {
       // The readers that say when they could not read: never a success over a
@@ -646,10 +687,17 @@ export async function prepareOpenclawSignOut(rowId: string, token: string | null
       } catch {
         unread.push("openclaw.json");
       }
-      const looking = gone.length > 0 || pendingUnfound.length > 0 || storeUnsearchable;
+      // The record lives in data/config.json: the ClawBox config store.
+      if (pendingUnread) unread.push("the ClawBox config store");
+      // The agents' databases that had to be compacted — for this sign-out, or
+      // for an earlier one (see PENDING_KEY) — and were not.
+      const core = await coreCopies();
+      const agents = core.agentDbs;
+      const agentsUnproven = [...new Set([...agentsDue.map((agent) => agent.db), ...agents.map((agent) => agent.db).filter((db) => carried.includes(db))])]
+        .filter((db) => !agentsCompacted.has(db));
+      const looking = gone.length > 0 || pendingUnfound.length > 0 || storeUnsearchable || carried.length > 0 || agentsUnproven.length > 0;
       if (looking) {
         const { files, unlisted } = await listCopies(copiesDir, CONFIG_COPY_NAME);
-        const core = await coreCopies();
         // Place, its files, whether its folder could be listed, and whether a
         // value too short to look for may be in it unseen.
         const places: Array<[string, string[], boolean, boolean]> = [
@@ -669,19 +717,21 @@ export async function prepareOpenclawSignOut(rowId: string, token: string | null
       }
       // A value split over an overflow page is invisible to the byte scan:
       // a state database that had to be compacted and was not still holds it.
-      if (stateDbMust(gone) && !stateCompacted && !left.includes("OpenClaw's state database")) left.push("OpenClaw's state database");
+      const stateUnproven = stateDbMust(gone) && !stateCompacted;
+      if (stateUnproven && !left.includes("OpenClaw's state database")) left.push("OpenClaw's state database");
       // The agents' databases: their catalog rows, their bytes, and one that had to be compacted and was not.
       if (looking) {
-        const { agentDbs: agents, agentDbsUnchecked } = await coreCopies();
         const agentFiles = agents.flatMap((agent) => [agent.db, `${agent.db}-wal`]);
         const rows = agents.map((agent) => catalogRows(agent.db, gone, false));
         const bytes = await copiesHolding(agentFiles, gone);
         const earlier = await valuesByFingerprint(agentFiles, pendingUnfound);
         if (rows.some((n) => (n ?? 0) > 0) || bytes.holding.length > 0 || earlier.holding.length > 0
-          || agentsDue.some((agent) => !agentsCompacted.has(agent.db))) left.push("OpenClaw's agent databases");
-        else if (agentDbsUnchecked || rows.some((n) => n === null) || bytes.unreadable.length > 0 || earlier.unreadable.length > 0) unread.push("OpenClaw's agent databases");
+          || agentsUnproven.length > 0) left.push("OpenClaw's agent databases");
+        else if (core.agentDbsUnchecked || rows.some((n) => n === null) || bytes.unreadable.length > 0 || earlier.unreadable.length > 0) unread.push("OpenClaw's agent databases");
       }
-      await rememberUnfinished(left.length > 0 || unread.length > 0);
+      // What the retry must try again and name until it proves it: never a
+      // success only because the live stores have forgotten the values.
+      await rememberUnfinished(left.length > 0 || unread.length > 0, [...backupsUnverified, ...(stateUnproven ? [stateDbFile] : []), ...agentsUnproven]);
       return { left, unread };
     },
   };

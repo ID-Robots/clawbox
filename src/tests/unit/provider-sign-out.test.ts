@@ -1123,6 +1123,95 @@ describe("signOutOfProvider — the copies OpenClaw's core keeps of its store (T
     expect(fs.readFileSync(ARCHIVE, "utf8")).not.toContain(ACCESS);
     expect(box.store).not.toHaveProperty("provider_sign_out_pending");
   });
+
+  it("never answers signed out while the record of an earlier unfinished sign-out could not be read — and keeps that record", async () => {
+    const rename = vi.spyOn(fsp, "rename").mockRejectedValue(Object.assign(new Error("denied"), { code: "EACCES" }));
+    try {
+      expect(await signOutOfProvider("anthropic")).toMatchObject({ ok: false, kind: "still_signed_in" });
+    } finally {
+      rename.mockRestore();
+    }
+    const kept = JSON.stringify(box.store.provider_sign_out_pending);
+    // The retry: the live store has forgotten the sign-in, and data/config.json cannot be read when it looks for the record.
+    const original = store.getKnown.getMockImplementation()!;
+    let denied = false;
+    store.getKnown.mockImplementation(async (key: string) => {
+      if (key === "provider_sign_out_pending" && !denied) {
+        denied = true;
+        return { value: undefined, known: false };
+      }
+      return original(key);
+    });
+    try {
+      const again = await signOutOfProvider("anthropic");
+      expect(again).toMatchObject({ ok: false, kind: "still_signed_in" });
+      expect((again as { error: string }).error).toContain("could not be checked in the ClawBox config store");
+    } finally {
+      store.getKnown.mockImplementation(original);
+    }
+    expect(fs.readFileSync(ARCHIVE, "utf8")).toContain(ACCESS);
+    // What the earlier sign-out kept is still kept, so the next retry finds the copy and clears it.
+    for (const print of (JSON.parse(kept)["openclaw:anthropic"] as { prints: Array<{ sha256: string }> }).prints) {
+      expect(JSON.stringify(box.store.provider_sign_out_pending)).toContain(print.sha256);
+    }
+    expect(await signOutOfProvider("anthropic")).toMatchObject({ ok: true });
+    expect(fs.readFileSync(ARCHIVE, "utf8")).not.toContain(ACCESS);
+    expect(box.store).not.toHaveProperty("provider_sign_out_pending");
+  });
+
+  it("keeps a database copy it could not verify for the retry — named again though no live store and no byte holds the values, until it is gone", async () => {
+    // Opens, but its index no longer agrees with its table: never rewritten, never called clean.
+    const broken = path.join(STATE, "openclaw.sqlite.doctor-cron-1797076646447-27cb1bfc-375e-45da-85fa-24d9e2f05a60.bak");
+    const db = new DatabaseSync(broken);
+    db.exec("CREATE TABLE t (v TEXT); CREATE INDEX t_v ON t (v)");
+    const insert = db.prepare("INSERT INTO t VALUES (?)");
+    for (let i = 0; i < 50; i++) insert.run(`row-${i}`);
+    const root = (db.prepare("SELECT rootpage FROM sqlite_schema WHERE name = 't_v'").get() as { rootpage: number }).rootpage;
+    const pageSize = (db.prepare("PRAGMA page_size").get() as { page_size: number }).page_size;
+    db.close();
+    const fd = fs.openSync(broken, "r+");
+    const page = Buffer.alloc(pageSize);
+    fs.readSync(fd, page, 0, pageSize, (root - 1) * pageSize);
+    for (let at = page.indexOf("row-"); at >= 0; at = page.indexOf("row-", at + 1)) page.write("zzz-", at, "latin1");
+    fs.writeSync(fd, page, 0, pageSize, (root - 1) * pageSize);
+    fs.closeSync(fd);
+
+    const first = await signOutOfProvider("anthropic");
+    expect((first as { error: string }).error).toContain("could not be checked in OpenClaw's database backups");
+    // A path is kept, never a value.
+    const record = JSON.stringify(box.store.provider_sign_out_pending);
+    expect(record).not.toContain(ACCESS);
+    expect(record).not.toContain(REFRESH);
+
+    // The retry — a restart between, as far as the sign-out knows: only the record remains.
+    const again = await signOutOfProvider("anthropic");
+    expect(again).toMatchObject({ ok: false, kind: "still_signed_in" });
+    expect((again as { error: string }).error).toContain("could not be checked in OpenClaw's database backups");
+
+    // Gone, it holds nothing: the retry answers signed out and forgets the record.
+    fs.rmSync(broken);
+    expect(await signOutOfProvider("anthropic")).toMatchObject({ ok: true });
+    expect(box.store).not.toHaveProperty("provider_sign_out_pending");
+  });
+
+  it("keeps a state database it could not compact for the retry — compacted then, though no byte holds the values", async () => {
+    // The value split over an overflow page: no byte scan sees it.
+    fs.writeFileSync(LIVE, `live row ${OPENROUTER_KEY}`);
+    fs.rmSync(`${LIVE}-wal`, { force: true });
+    box.compactRefused = true;
+    expect((await signOutOfProvider("anthropic") as { error: string }).error).toContain("OpenClaw's state database");
+
+    const again = await signOutOfProvider("anthropic");
+    expect(again).toMatchObject({ ok: false, kind: "still_signed_in" });
+    expect((again as { error: string }).error).toContain("OpenClaw's state database");
+
+    box.compactRefused = false;
+    authOps.withOpenclawGatewayStopped.mockClear();
+    expect(await signOutOfProvider("anthropic")).toMatchObject({ ok: true });
+    expect(authOps.withOpenclawGatewayStopped).toHaveBeenCalledTimes(1);
+    expect(cli.spawnOpenclawCli).toHaveBeenCalledWith(["doctor", "--state-sqlite", "compact"], expect.anything());
+    expect(box.store).not.toHaveProperty("provider_sign_out_pending");
+  });
 });
 
 describe("signOutOfProvider — core's model-catalog cache in the agent's database (TASK-3457)", () => {
@@ -1177,6 +1266,20 @@ describe("signOutOfProvider — core's model-catalog cache in the agent's databa
     const result = await signOutOfProvider("google");
     expect(result).toMatchObject({ ok: false, kind: "still_signed_in" });
     expect((result as { error: string }).error).toContain("OpenClaw's agent databases");
+  });
+
+  it("keeps an agent's database it could not compact for the retry — compacted then, though no byte holds the key", async () => {
+    box.agentCompactRefused = true;
+    expect((await signOutOfProvider("google") as { error: string }).error).toContain("OpenClaw's agent databases");
+
+    const again = await signOutOfProvider("google");
+    expect(again).toMatchObject({ ok: false, kind: "still_signed_in" });
+    expect((again as { error: string }).error).toContain("OpenClaw's agent databases");
+
+    box.agentCompactRefused = false;
+    expect(await signOutOfProvider("google")).toMatchObject({ ok: true });
+    expect(cli.spawnOpenclawCli).toHaveBeenCalledWith(["doctor", "--session-sqlite", "compact", "--session-sqlite-agent", "main"], expect.anything());
+    expect(box.store).not.toHaveProperty("provider_sign_out_pending");
   });
 });
 
