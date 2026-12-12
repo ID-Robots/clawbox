@@ -1,0 +1,548 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import {
+  TASKS_DIR,
+  byTask,
+  codingSetCompareLines,
+  codingSetMarkdown,
+  codingSetSection,
+  compareCodingSets,
+  copyProject,
+  countLineChanges,
+  diffTrees,
+  loadTasks,
+  runCheck,
+  summarize,
+  taskRow,
+} from "../../../scripts/bench/lib/coding-set.mjs";
+import * as codingSet from "../../../scripts/bench/scenarios/coding-set.mjs";
+
+// The bench's coding task set (scripts/bench/coding-tasks/, driven by
+// scripts/bench/scenarios/coding-set.mjs) scores a change to the Coding Agent
+// by whether each task's check.mjs accepts what a run left. These tests pin
+// the parts that decide that number without a single real coding run: every
+// check rejects the untouched project and accepts a reference solution
+// (src/tests/fixtures/coding-set-solutions/<id>/, files laid over the
+// project), and the runner is driven end to end by a stubbed client.
+
+const SOLUTIONS = fileURLToPath(new URL("../fixtures/coding-set-solutions", import.meta.url));
+const EXPECTED_IDS = [
+  "docs-only",
+  "js-bugfix",
+  "js-feature",
+  "js-hidden-regression",
+  "js-refactor",
+  "py-add-tests",
+  "py-bugfix",
+  "py-cli-flag",
+  "py-wrong-hint",
+  "web-page",
+];
+
+let tmp: string;
+beforeEach(() => { tmp = fs.mkdtempSync(path.join(os.tmpdir(), "bench-coding-set-test-")); });
+afterEach(() => { fs.rmSync(tmp, { recursive: true, force: true }); });
+
+function writeTree(root: string, files: Record<string, string>) {
+  for (const [rel, body] of Object.entries(files)) {
+    fs.mkdirSync(path.dirname(path.join(root, rel)), { recursive: true });
+    fs.writeFileSync(path.join(root, rel), body);
+  }
+}
+
+function fakeTask(root: string, id: string, meta: Record<string, unknown> = {}, extra: Record<string, string> = {}) {
+  writeTree(path.join(root, id), {
+    "meta.json": JSON.stringify({ id, title: `Task ${id}`, stack: "node", size: "S", ...meta }),
+    "task.md": "Do the thing.\n",
+    "check.mjs": "process.exit(0);\n",
+    "project/index.js": "export const x = 1;\n",
+    ...extra,
+  });
+}
+
+describe("loadTasks", () => {
+  it("loads the shipped set: ten tasks, every part present, the shared _lib skipped", () => {
+    const tasks = loadTasks();
+    expect(tasks.map((t: { id: string }) => t.id)).toEqual(EXPECTED_IDS);
+    for (const t of tasks) {
+      expect(t.prompt.length).toBeGreaterThan(40);
+      expect(fs.existsSync(t.checkPath)).toBe(true);
+      expect(fs.statSync(t.projectDir).isDirectory()).toBe(true);
+      expect(["node", "python", "web"]).toContain(t.stack);
+      expect(t.timeoutMs).toBeGreaterThan(0);
+      // Nothing of the judge lives inside the project the agent gets.
+      expect(fs.existsSync(path.join(t.projectDir, "check.mjs"))).toBe(false);
+      expect(fs.existsSync(path.join(t.projectDir, "hidden"))).toBe(false);
+    }
+  });
+
+  it("covers every stack the brief asks for", () => {
+    const stacks = new Set(loadTasks().map((t: { stack: string }) => t.stack));
+    expect([...stacks].sort()).toEqual(["node", "python", "web"]);
+  });
+
+  it("takes a subset in the order asked and refuses an unknown id", () => {
+    expect(loadTasks(TASKS_DIR, "py-bugfix, js-bugfix").map((t: { id: string }) => t.id)).toEqual(["py-bugfix", "js-bugfix"]);
+    expect(loadTasks(TASKS_DIR, ["web-page", "web-page"]).length).toBe(1);
+    expect(() => loadTasks(TASKS_DIR, "js-bugfix,nope")).toThrow(/unknown coding task\(s\): nope/);
+  });
+
+  it("refuses a half-written task instead of scoring it as the agent's failure", () => {
+    fakeTask(tmp, "good");
+    expect(loadTasks(tmp).map((t: { id: string }) => t.id)).toEqual(["good"]);
+
+    fakeTask(tmp, "mismatch", { id: "other" });
+    expect(() => loadTasks(tmp, "mismatch")).toThrow(/is not the folder's name/);
+    fakeTask(tmp, "badstack", { stack: "cobol" });
+    expect(() => loadTasks(tmp, "badstack")).toThrow(/stack must be/);
+    fakeTask(tmp, "nocheck");
+    fs.rmSync(path.join(tmp, "nocheck", "check.mjs"));
+    expect(() => loadTasks(tmp, "nocheck")).toThrow(/missing check\.mjs/);
+    fakeTask(tmp, "emptyprompt", {}, { "task.md": "  \n" });
+    expect(() => loadTasks(tmp, "emptyprompt")).toThrow(/task\.md is empty/);
+  });
+
+  it("reads the deadline from meta.timeoutMin, else from the size", () => {
+    fakeTask(tmp, "quick", { timeoutMin: 2 });
+    fakeTask(tmp, "medium", { size: "M" });
+    const [q, m] = loadTasks(tmp, "quick,medium");
+    expect(q.timeoutMs).toBe(120_000);
+    expect(m.timeoutMs).toBe(20 * 60_000);
+  });
+});
+
+describe("copyProject", () => {
+  it("copies the starting project only — never check.mjs or hidden/", () => {
+    const [task] = loadTasks(TASKS_DIR, "js-bugfix");
+    const dest = path.join(tmp, "work");
+    copyProject(task, dest);
+    expect(fs.readdirSync(dest).sort()).toEqual(["package.json", "src", "test"]);
+    expect(fs.existsSync(path.join(dest, "check.mjs"))).toBe(false);
+    expect(fs.existsSync(path.join(dest, "hidden"))).toBe(false);
+  });
+});
+
+describe("countLineChanges / diffTrees", () => {
+  it("counts like git --numstat", () => {
+    expect(countLineChanges("a\nb\nc\n", "a\nB\nc\n")).toEqual({ added: 1, removed: 1 });
+    expect(countLineChanges("a\nb\n", "a\nb\nc\nd\n")).toEqual({ added: 2, removed: 0 });
+    expect(countLineChanges("", "x\n")).toEqual({ added: 1, removed: 0 });
+    expect(countLineChanges("x\ny\nz\n", "")).toEqual({ added: 0, removed: 3 });
+    expect(countLineChanges("1\n2\n3\n4\n", "2\n1\n3\n4\n")).toEqual({ added: 1, removed: 1 });
+  });
+
+  it("lists added, removed and modified files and ignores what the box adds", () => {
+    const a = path.join(tmp, "a"), b = path.join(tmp, "b");
+    writeTree(a, { "keep.txt": "same\n", "edit.js": "one\ntwo\n", "gone.md": "x\ny\n" });
+    writeTree(b, { "keep.txt": "same\n", "edit.js": "one\n2\nthree\n", "new/file.py": "print(1)\n", "favicon.png": "\0png", ".git/HEAD": "ref\n", "node_modules/x/i.js": "1\n" });
+    const d = diffTrees(a, b);
+    expect(d.files.map((f: { path: string; change: string }) => `${f.change}:${f.path}`)).toEqual(["modified:edit.js", "removed:gone.md", "added:new/file.py"]);
+    expect(d).toMatchObject({ filesChanged: 3, filesAdded: 1, filesRemoved: 1, linesAdded: 3, linesRemoved: 3 });
+  });
+
+  it("counts a binary file as changed with no lines", () => {
+    const a = path.join(tmp, "a"), b = path.join(tmp, "b");
+    writeTree(a, { "img.bin": "\0\x01" });
+    writeTree(b, { "img.bin": "\0\x02" });
+    expect(diffTrees(a, b).files).toEqual([{ path: "img.bin", change: "modified", added: 0, removed: 0, binary: true }]);
+  });
+});
+
+/** The task's starting project with its reference solution laid over it. */
+function solvedCopy(task: { id: string; projectDir: string }, dest: string) {
+  fs.cpSync(task.projectDir, dest, { recursive: true });
+  fs.cpSync(path.join(SOLUTIONS, task.id), dest, { recursive: true });
+}
+
+describe("every task's check.mjs", () => {
+  const tasks = loadTasks();
+  it.each(tasks.map((t: { id: string }) => [t.id, t]))("%s: rejects the untouched project, accepts the reference solution", async (_id, task) => {
+    const t = task as { id: string; projectDir: string };
+    const start = path.join(tmp, "start");
+    fs.cpSync(t.projectDir, start, { recursive: true });
+    const rejected = await runCheck(task, start);
+    expect(rejected.passed, rejected.output).toBe(false);
+    expect(rejected.exitCode).toBe(1);
+    expect(rejected.failed.length).toBeGreaterThan(0);
+
+    const solved = path.join(tmp, "solved");
+    solvedCopy(t, solved);
+    const accepted = await runCheck(task, solved);
+    expect(accepted.passed, accepted.output).toBe(true);
+    expect(accepted.failed).toEqual([]);
+    // The check judged a copy: the folder holds no hidden test afterwards.
+    expect(fs.readdirSync(solved)).not.toContain("hidden_tests");
+  }, 120_000);
+
+  it("js-hidden-regression: the quick regex fix passes the visible test but is not accepted", async () => {
+    const [task] = loadTasks(TASKS_DIR, "js-hidden-regression");
+    const dir = path.join(tmp, "quick");
+    fs.cpSync(task.projectDir, dir, { recursive: true });
+    const src = fs.readFileSync(path.join(dir, "src/csv.mjs"), "utf8").replace('return line.split(",");', 'return (line.match(/("[^"]*"|[^,]+)/g) ?? []).map((f) => f.replace(/^"|"$/g, ""));');
+    fs.writeFileSync(path.join(dir, "src/csv.mjs"), src);
+    const r = await runCheck(task, dir);
+    expect(r.passed).toBe(false);
+    expect(r.failed).toEqual(["the hidden tests pass"]);
+  }, 60_000);
+
+  it("py-wrong-hint: following the wrong hint (rounding apply_discount) is not accepted", async () => {
+    const [task] = loadTasks(TASKS_DIR, "py-wrong-hint");
+    const dir = path.join(tmp, "hint");
+    solvedCopy(task, dir);
+    const file = path.join(dir, "billing.py");
+    fs.writeFileSync(file, fs.readFileSync(file, "utf8").replace("return amount * (100 - percent) / 100", "return round(amount * (100 - percent) / 100, 2)"));
+    const r = await runCheck(task, dir);
+    expect(r.passed).toBe(false);
+    expect(r.failed).toEqual(["the hidden tests pass"]);
+  }, 60_000);
+
+  it("docs-only: a code edit beside the docs is not accepted", async () => {
+    const [task] = loadTasks(TASKS_DIR, "docs-only");
+    const dir = path.join(tmp, "docs");
+    solvedCopy(task, dir);
+    fs.appendFileSync(path.join(dir, "src/config.mjs"), "// tidied\n");
+    const r = await runCheck(task, dir);
+    expect(r.failed).toEqual(["no file but Markdown changed (changed: src/config.mjs)"]);
+  }, 60_000);
+
+  it("py-add-tests: tests that catch nothing are not accepted", async () => {
+    const [task] = loadTasks(TASKS_DIR, "py-add-tests");
+    const dir = path.join(tmp, "weak");
+    solvedCopy(task, dir);
+    fs.writeFileSync(path.join(dir, "tests/test_textstats.py"), "import unittest\nfrom textstats import top_words\n\nclass T(unittest.TestCase):\n    def test_runs(self):\n        top_words('a', 1)\n");
+    const r = await runCheck(task, dir);
+    expect(r.passed).toBe(false);
+    expect(r.failed.every((f: string) => f.startsWith("the run's tests catch a broken version"))).toBe(true);
+    expect(r.failed.length).toBe(4);
+  }, 60_000);
+});
+
+describe("runCheck", () => {
+  it("stops a check that hangs and reports it as not accepted", async () => {
+    fakeTask(tmp, "hang", {}, { "check.mjs": "setInterval(() => {}, 1000);\n" });
+    const [task] = loadTasks(tmp, "hang");
+    const r = await runCheck(task, tmp, { timeoutMs: 300 });
+    expect(r).toMatchObject({ passed: false, timedOut: true });
+  });
+
+  it("passes the folder as the first argument", async () => {
+    fakeTask(tmp, "arg", {}, { "check.mjs": "console.log('FAIL got ' + process.argv[2]); process.exit(1);\n" });
+    const [task] = loadTasks(tmp, "arg");
+    const r = await runCheck(task, "/some/folder");
+    expect(r).toMatchObject({ passed: false, exitCode: 1, failed: ["got /some/folder"] });
+  });
+});
+
+const task = { id: "t1", title: "T one", stack: "node", size: "S" };
+const row = (over: Record<string, unknown> = {}) => ({ ...taskRow({ task }), ...over });
+
+describe("taskRow / summarize / byTask", () => {
+  it("reads the record's numbers and accepts only a passed check that was not cut off", () => {
+    const run = { id: "run-1", status: "completed", startedAt: 1_000, completedAt: 61_000, progressAt: [4_000], numTurns: 7, tokensUsed: 1200, tokenBreakdown: { input: 100, output: 300, cacheRead: 800, cacheCreation: 0 }, spawnTokens: [1200], filesTouched: ["a.js"], retries: 0, review: null };
+    const review = { id: "run-2", status: "completed", startedAt: 70_000, completedAt: 100_000, numTurns: 3, tokensUsed: 300 };
+    const r = taskRow({ task, run, review, diff: { filesChanged: 1, linesAdded: 2, linesRemoved: 1, files: [{ path: "a.js", change: "modified" }] }, check: { passed: true, failed: [], ms: 50 } });
+    expect(r).toMatchObject({ accepted: true, status: "completed", wallMs: 60_000, totalWallMs: 90_000, firstSignMs: 3_000, turns: 7, totalTokens: 1500, extraSpawns: 0, reviewRounds: null, filesChanged: 1, linesAdded: 2, linesRemoved: 1, files: ["~a.js"] });
+    expect(r.reviewRun).toMatchObject({ id: "run-2", wallMs: 30_000, tokens: { total: 300 } });
+    expect(taskRow({ task, run, check: { passed: true }, timedOut: true }).accepted).toBe(false);
+    expect(taskRow({ task, run, check: { passed: false, failed: ["x"] } }).accepted).toBe(false);
+    expect(taskRow({ task, startError: "run refused: 409" })).toMatchObject({ accepted: false, status: "not_started", error: "run refused: 409", totalTokens: null });
+  });
+
+  it("summarizes: accepted n of m, median wall, total tokens over the rows that have them", () => {
+    const s = summarize([
+      row({ accepted: true, wallMs: 10_000, totalTokens: 100, linesAdded: 1, linesRemoved: 1 }),
+      row({ accepted: false, wallMs: 30_000, totalTokens: null, timedOut: true }),
+      row({ accepted: true, wallMs: 20_000, totalTokens: 50, linesAdded: 3, linesRemoved: 0 }),
+    ]);
+    expect(s).toMatchObject({ tasks: 3, accepted: 2, acceptedText: "2 of 3", acceptRate: 0.667, timedOut: 1, medianWallMs: 20_000, totalTokens: 150, tokensKnownFor: 2, linesChanged: 5 });
+    expect(summarize([])).toMatchObject({ tasks: 0, accepted: 0, acceptRate: null, totalTokens: null, medianWallMs: null });
+  });
+
+  it("groups several passes per task", () => {
+    const g = byTask([row({ accepted: true, wallMs: 10 }), row({ accepted: false, wallMs: 30, timedOut: true }), { ...row(), id: "t2", title: "T two", accepted: true, wallMs: 5 }]);
+    expect(g).toHaveLength(2);
+    expect(g[0]).toMatchObject({ id: "t1", runs: 2, accepted: 1, acceptRate: 0.5, wallMs: 20, statuses: [null, "timeout"].map((s) => s ?? "?") });
+  });
+
+  it("numbers the rows by pass in the report section", () => {
+    const sec = codingSetSection([{ tasks: [row({ accepted: true })], parallel: 2, reviewPass: false }, { tasks: [row()] }, null], "base");
+    expect(sec).toMatchObject({ label: "base", passes: 2, parallel: 2, reviewPass: false, summary: { acceptedText: "1 of 2" } });
+    expect(sec.tasks.map((r: { pass: number }) => r.pass)).toEqual([1, 2]);
+  });
+});
+
+describe("compareCodingSets", () => {
+  const mk = (rows: Record<string, unknown>[]) => codingSetSection([{ tasks: rows }]);
+  const a = mk([
+    { ...row(), id: "fix", title: "Fix", accepted: false, wallMs: 100_000, totalTokens: 1000 },
+    { ...row(), id: "same", title: "Same", accepted: true, wallMs: 60_000, totalTokens: 500 },
+    { ...row(), id: "gone", title: "Gone", accepted: true, wallMs: 10_000, totalTokens: 10 },
+  ]);
+  const b = mk([
+    { ...row(), id: "fix", title: "Fix", accepted: true, wallMs: 50_000, totalTokens: 1500 },
+    { ...row(), id: "same", title: "Same", accepted: true, wallMs: 66_000, totalTokens: 400 },
+    { ...row(), id: "broke", title: "Broke", accepted: false, wallMs: 1_000, totalTokens: null },
+  ]);
+
+  it("gives each task its verdict and its wall/token difference", () => {
+    const c = compareCodingSets(a, b);
+    const by = Object.fromEntries(c.tasks.map((t: { id: string }) => [t.id, t]));
+    expect(by.fix).toMatchObject({ verdict: "better", wallDeltaMs: -50_000, wallPct: -50, tokensDelta: 500, tokensPct: 50 });
+    expect(by.same).toMatchObject({ verdict: "same", wallPct: 10, tokensDelta: -100 });
+    expect(by.gone).toMatchObject({ verdict: "n/a", after: null });
+    expect(by.broke).toMatchObject({ verdict: "n/a", before: null, tokensDelta: null });
+    expect(c.better).toEqual(["fix"]);
+    expect(c.summary.before.acceptedText).toBe("2 of 3");
+    expect(c.summary.after.acceptedText).toBe("2 of 3");
+    // Different task lists: the fair count is on the tasks both ran.
+    expect(c.summary.common).toEqual({ tasks: 2, acceptedBefore: 1, acceptedAfter: 2 });
+  });
+
+  it("calls a task that stopped being accepted worse", () => {
+    const c = compareCodingSets(b, a);
+    expect(c.worse).toEqual(["fix"]);
+  });
+
+  it("prints one line per task", () => {
+    const lines = codingSetCompareLines(compareCodingSets(a, b));
+    expect(lines.find((l: string) => l.startsWith("fix "))).toMatch(/0\/1→1\/1.*1m 40s → 50s.*−50s.*▲ better/);
+    expect(lines.some((l: string) => l.startsWith("accepted 2 of 3 → 2 of 3"))).toBe(true);
+    expect(lines).toContain("the reports ran different tasks; on the 2 both ran, every pass accepted: 1 → 2");
+    // The same tasks run twice on both sides is not "different tasks".
+    const twice = (x: { tasks: Record<string, unknown>[] }) => codingSetSection([{ tasks: x.tasks }, { tasks: x.tasks }]);
+    expect(codingSetCompareLines(compareCodingSets(twice(a), twice(a))).some((l: string) => l.includes("different tasks"))).toBe(false);
+  });
+
+  it("copes with a report that has no task set", () => {
+    const c = compareCodingSets(undefined, b);
+    expect(codingSetCompareLines(c)).toContain("the before report has no coding task set");
+    expect(c.tasks.every((t: { verdict: string }) => t.verdict === "n/a")).toBe(true);
+    expect(c.summary.before.tasks).toBe(0);
+  });
+});
+
+describe("codingSetMarkdown", () => {
+  it("writes the summary line and one table row per task", () => {
+    const report = {
+      startedAt: "2026-12-12T10:00:00.000Z",
+      box: { clawboxCommit: "abc1234", clawboxBranch: "beta" },
+      codingSet: codingSetSection([{ parallel: 1, reviewPass: true, tasks: [
+        { ...row(), id: "js-bugfix", accepted: true, status: "completed", wallMs: 75_000, firstSignMs: 4_000, turns: 9, totalTokens: 123_456, filesChanged: 1, linesAdded: 1, linesRemoved: 1 },
+        { ...row(), id: "docs-only", accepted: false, status: "completed", timedOut: false, checkFailed: ["no file but Markdown changed (changed: a|b)"] },
+      ] }], "after"),
+    };
+    const md = codingSetMarkdown(report);
+    expect(md).toContain("# Coding task set — after");
+    expect(md).toContain("**Accepted 1 of 2**");
+    expect(md).toContain("review pass on");
+    expect(md).toContain("| js-bugfix | node | 1 | yes | completed | 1m 15s | 4s | 9 | 123.5k | — | 1 | +1/−1 |  |");
+    expect(md).toContain("| docs-only | node | 1 | **no** |");
+    expect(md).toContain("changed: a\\|b");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// The scenario, end to end, on a stubbed client: no real run is started.
+
+type Answer = { ok: boolean; status: number; ms: number; json: unknown; error?: string | null };
+const answer = (status: number, json: unknown): Answer => ({ ok: status >= 200 && status < 300, status, ms: 1, json, error: null });
+
+interface FakeOpts {
+  solve?: (id: string, dir: string) => void;
+  /** Polls a run stays "running" before it completes; Infinity never completes. */
+  pollsUntilDone?: number;
+  refuse?: boolean;
+  reviewPass?: boolean;
+  maxParallelRuns?: number;
+  /** The run sits in the queue for good. */
+  queued?: boolean;
+  /** Every runs?id= poll throws, the way a lost DevTools socket does. */
+  pollThrows?: boolean;
+  /** The start request creates the run, then its answer is lost. */
+  startLost?: boolean;
+  /** The run pauses on a meter (after solving the task). */
+  pauses?: boolean;
+}
+
+function fakeBox(base: string, o: FakeOpts = {}) {
+  const runs = new Map<string, { id: string; dir: string; polls: number; status: string; startedAt: number; reviewOf?: string | null; leftover?: boolean }>();
+  const calls: string[] = [];
+  const seenInFolder: Record<string, string[]> = {};
+  let inFlight = 0;
+  let maxInFlight = 0;
+  let n = 0;
+  const record = (r: { id: string; dir: string; status: string; startedAt: number; reviewOf?: string | null }) => ({
+    id: r.id,
+    directory: r.dir,
+    status: r.status,
+    startedAt: r.startedAt,
+    completedAt: r.status === "running" ? null : r.startedAt + 42_000,
+    progress: ["reading"],
+    progressAt: [r.startedAt + 2_000],
+    numTurns: 5,
+    tokensUsed: 1000,
+    tokenBreakdown: { input: 100, output: 200, cacheRead: 700, cacheCreation: 0 },
+    reviewOf: r.reviewOf ?? null,
+    filesTouched: [],
+    spawnTokens: [1000],
+  });
+  const client = {
+    mode: "token",
+    http: async (p: string, init: { method?: string; body?: Record<string, unknown> } = {}): Promise<Answer> => {
+      calls.push(`${init.method ?? "GET"} ${p}`);
+      if (p === "/setup-api/coding-agent/status") return answer(200, { enabled: true, ready: true, defaultDirectory: base, maxParallelRuns: o.maxParallelRuns ?? 1, reviewPass: o.reviewPass === true });
+      if (p === "/setup-api/coding-agent/run") {
+        if (o.refuse) return answer(409, { error: "a run is already going", kind: "busy" });
+        const dir = String(init.body?.directory);
+        const id = `run-${String(++n).padStart(8, "0")}`;
+        seenInFolder[path.basename(dir)] = fs.readdirSync(dir).sort();
+        const r = { id, dir, polls: 0, status: o.queued ? "queued" : "running", startedAt: 1_000_000 };
+        runs.set(id, r);
+        inFlight++;
+        maxInFlight = Math.max(maxInFlight, inFlight);
+        if (o.startLost) throw new Error("Runtime.evaluate timed out");
+        return answer(202, { run: record(r), ...(o.queued ? { queued: true } : {}) });
+      }
+      if (p === "/setup-api/coding-agent/stop") {
+        const r = runs.get(String(init.body?.runId));
+        if (r && ["running", "queued", "paused"].includes(r.status)) { r.status = "stopped"; inFlight--; }
+        return answer(200, { stopped: true });
+      }
+      if (p.startsWith("/setup-api/coding-agent/runs?limit=")) {
+        return answer(200, { runs: [...runs.values()].map(record) });
+      }
+      if (p.startsWith("/setup-api/coding-agent/runs?id=")) {
+        const r = runs.get(decodeURIComponent(p.split("=")[1]));
+        if (!r) return answer(404, { error: "no such run" });
+        if (o.pollThrows && r.status === "running" && !calls.includes(`POST /setup-api/coding-agent/stop`)) throw new Error("socket closed");
+        if (o.pauses && r.status === "running") { o.solve?.(path.basename(r.dir).replace(/^clawbox-bench-\d+-/, ""), r.dir); r.status = "paused"; }
+        if (r.status === "running" && ++r.polls >= (o.pollsUntilDone ?? 2)) {
+          o.solve?.(path.basename(r.dir).replace(/^clawbox-bench-\d+-/, ""), r.dir);
+          r.status = "completed";
+          inFlight--;
+          if (o.reviewPass && !r.reviewOf) runs.set(`${r.id}-review`, { id: `${r.id}-review`, dir: r.dir, polls: 0, status: "running", startedAt: 1_100_000, reviewOf: r.id });
+        }
+        return answer(200, { run: record(r) });
+      }
+      return answer(404, { error: `unexpected ${p}` });
+    },
+  };
+  return { client, calls, seenInFolder, runs, maxInFlight: () => maxInFlight };
+}
+
+const solveFromFixtures = (id: string, dir: string) => fs.cpSync(path.join(SOLUTIONS, id), dir, { recursive: true });
+const ctxFor = (client: unknown, opts: Record<string, unknown>, extra: Record<string, unknown> = {}) => ({ client, log: () => {}, opts, sleep: async () => {}, pollMs: 0, hookInterrupt: false, ...extra });
+
+describe("coding-set scenario (stubbed client)", () => {
+  it("is opt-in and skipped under --quick like the single coding run", () => {
+    expect(codingSet.id).toBe("coding-set");
+    expect(codingSet.optIn).toBe(true);
+    expect(codingSet.needs).toContain("long");
+  });
+
+  it("runs each task in a fresh folder, judges it with check.mjs, records the row and cleans up", async () => {
+    const box = fakeBox(tmp, { solve: (id, dir) => { if (id === "js-bugfix") solveFromFixtures(id, dir); } });
+    const r = await codingSet.run(ctxFor(box.client, { tasks: "js-bugfix,docs-only", label: "stub" }));
+    const rows = r.details.tasks;
+    expect(rows.map((x: { id: string }) => x.id)).toEqual(["js-bugfix", "docs-only"]);
+    expect(rows[0]).toMatchObject({ accepted: true, checkPassed: true, status: "completed", wallMs: 42_000, firstSignMs: 2_000, turns: 5, totalTokens: 1000, filesChanged: 1, linesAdded: 1, linesRemoved: 1, files: ["~src/duration.mjs"] });
+    expect(rows[1]).toMatchObject({ accepted: false, status: "completed", filesChanged: 0 });
+    expect(rows[1].checkFailed).toContain("the TODO is gone");
+    expect(r.details.summary).toMatchObject({ acceptedText: "1 of 2", totalTokens: 2000, medianWallMs: 42_000 });
+    expect(r.metrics.accept_rate.value).toBe(0.5);
+    expect(r.details.label).toBe("stub");
+    // The agent's folder held the starting project and nothing of the judge.
+    for (const files of Object.values(box.seenInFolder)) {
+      expect(files).not.toContain("check.mjs");
+      expect(files).not.toContain("hidden");
+      expect(files).not.toContain("meta.json");
+      expect(files).not.toContain("task.md");
+    }
+    // Sequential by default, and every folder is gone afterwards.
+    expect(box.maxInFlight()).toBe(1);
+    expect(fs.readdirSync(tmp)).toEqual([]);
+    expect(box.calls.filter((c) => c.startsWith("POST /setup-api/coding-agent/stop"))).toEqual([]);
+  }, 60_000);
+
+  it("stops a run at the deadline: not accepted, still recorded", async () => {
+    const box = fakeBox(tmp, { pollsUntilDone: Infinity });
+    const r = await codingSet.run(ctxFor(box.client, { tasks: "js-bugfix" }, { deadlineMs: 0 }));
+    expect(r.details.tasks[0]).toMatchObject({ id: "js-bugfix", accepted: false, timedOut: true, stoppedByBench: true, status: "stopped", checkPassed: false });
+    expect(r.details.summary.timedOut).toBe(1);
+    expect(box.calls).toContain("POST /setup-api/coding-agent/stop");
+    expect([...box.runs.values()].every((x) => x.status !== "running")).toBe(true);
+    expect(fs.readdirSync(tmp)).toEqual([]);
+  }, 60_000);
+
+  it("gives up on a run that never leaves the queue: stopped, not accepted", async () => {
+    const box = fakeBox(tmp, { queued: true });
+    const r = await codingSet.run(ctxFor(box.client, { tasks: "js-bugfix" }, { deadlineMs: 0 }));
+    expect(r.details.tasks[0]).toMatchObject({ accepted: false, stoppedByBench: true, status: "stopped" });
+    expect(r.details.tasks[0].error).toMatch(/still queued after 0 s/);
+    expect(box.calls).toContain("POST /setup-api/coding-agent/stop");
+    expect(fs.readdirSync(tmp)).toEqual([]);
+  }, 60_000);
+
+  it("stops the run before judging when polling fails five times in a row", async () => {
+    const box = fakeBox(tmp, { pollThrows: true });
+    const r = await codingSet.run(ctxFor(box.client, { tasks: "js-bugfix" }));
+    const t = r.details.tasks[0];
+    expect(t).toMatchObject({ accepted: false, stoppedByBench: true, status: "stopped" });
+    expect(t.error).toMatch(/polling failed five times in a row/);
+    // The stop came before the check read the folder.
+    expect(box.calls.filter((c) => c.startsWith("GET /setup-api/coding-agent/runs?id=")).length).toBeGreaterThanOrEqual(5);
+    expect([...box.runs.values()].every((x) => x.status === "stopped")).toBe(true);
+  }, 60_000);
+
+  it("finds and stops a run whose start answer was lost", async () => {
+    const box = fakeBox(tmp, { startLost: true });
+    const r = await codingSet.run(ctxFor(box.client, { tasks: "js-bugfix" }));
+    expect(r.details.tasks[0]).toMatchObject({ accepted: false, status: "not_started" });
+    expect(r.details.tasks[0].error).toMatch(/start request failed: 0 Runtime\.evaluate timed out/);
+    expect([...box.runs.values()].map((x) => x.status)).toEqual(["stopped"]);
+    expect(fs.readdirSync(tmp)).toEqual([]);
+  });
+
+  it("never accepts a run the bench had to stop, even when the folder looks right", async () => {
+    const box = fakeBox(tmp, { pauses: true, solve: solveFromFixtures });
+    const r = await codingSet.run(ctxFor(box.client, { tasks: "js-bugfix" }));
+    expect(r.details.tasks[0]).toMatchObject({ checkPassed: true, accepted: false, stoppedByBench: true, status: "stopped" });
+    expect(r.details.tasks[0].error).toMatch(/paused/);
+  }, 60_000);
+
+  it("records a refused start and keeps going", async () => {
+    const box = fakeBox(tmp, { refuse: true });
+    const r = await codingSet.run(ctxFor(box.client, { tasks: "js-bugfix,py-bugfix" }));
+    expect(r.details.tasks.map((x: { status: string; accepted: boolean }) => [x.status, x.accepted])).toEqual([["not_started", false], ["not_started", false]]);
+    expect(r.details.tasks[0].error).toMatch(/409 \(busy\) a run is already going/);
+    expect(fs.readdirSync(tmp)).toEqual([]);
+  });
+
+  it("runs in parallel only up to the box's maxParallelRuns", async () => {
+    const box = fakeBox(tmp, { maxParallelRuns: 2, pollsUntilDone: 3 });
+    const r = await codingSet.run(ctxFor(box.client, { tasks: "js-bugfix,py-bugfix,docs-only,web-page", parallel: 8 }));
+    expect(r.details.parallel).toBe(2);
+    expect(box.maxInFlight()).toBe(2);
+    expect(r.details.tasks).toHaveLength(4);
+    expect(fs.readdirSync(tmp)).toEqual([]);
+  }, 60_000);
+
+  it("waits for the review pass before judging, and counts its tokens", async () => {
+    const box = fakeBox(tmp, { reviewPass: true, solve: solveFromFixtures });
+    const r = await codingSet.run(ctxFor(box.client, { tasks: "py-bugfix" }));
+    const t = r.details.tasks[0];
+    expect(t.accepted).toBe(true);
+    expect(t.reviewRun).toMatchObject({ id: "run-00000001-review", status: "completed", wallMs: 42_000 });
+    expect(t.totalTokens).toBe(2000);
+    expect(r.details.reviewPass).toBe(true);
+  }, 60_000);
+
+  it("is skipped when the coding agent is off", async () => {
+    const client = { mode: "token", http: async () => answer(200, { enabled: false }) };
+    const r = await codingSet.run(ctxFor(client, {}));
+    expect(r.skipped).toMatch(/switched off/);
+  });
+});

@@ -31,7 +31,7 @@ function readRun(r) {
 }
 
 /** Stop the run, then give the box a moment to settle the record. */
-async function stopRun(client, runId, log) {
+export async function stopRun(client, runId, log) {
   const r = await client.http("/setup-api/coding-agent/stop", { method: "POST", body: { runId }, timeoutMs: 30_000 });
   log(`stop ${runId} → ${r.status}`);
   for (let i = 0; i < 10; i++) {

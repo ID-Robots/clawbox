@@ -1,0 +1,278 @@
+// The coding task set: a fixed list of small projects with an owner-style
+// prompt each (scripts/bench/coding-tasks/<id>/), every one run through the
+// same routes as the single coding-agent scenario, then judged by the task's
+// own check.mjs — hidden tests and requirements the agent never sees. What it
+// scores is a change to the Coding Agent itself: how many tasks it gets
+// accepted, how long they take, how soon a run shows a sign of life; the
+// tokens, turns, review pass and lines changed are kept per task.
+//
+// OPT-IN: it runs only when named (`--scenarios coding-set`), so the default
+// bench and its scores stay as they were. Skipped under --quick and whenever
+// the coding agent is off or not ready. Spends the owner's model budget: one
+// real run (plus the review pass, when that switch is on) per task.
+//
+// Per task: copy the starting project (never check.mjs or hidden/) into a
+// fresh folder under the project directory, POST run, poll the record until it
+// settles (a deadline stops it: not accepted, still recorded), wait for the
+// review pass, end anything it left running, diff the folder against the
+// starting project, run check.mjs, delete the folder. Sequential unless
+// `--parallel n`, and never more at once than the box's maxParallelRuns.
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { stopRun } from "./coding-agent.mjs";
+import { TASKS_DIR, copyProject, diffTrees, loadTasks, runCheck, summarize, taskRow } from "../lib/coding-set.mjs";
+
+export const id = "coding-set";
+export const title = "Coding agent task set";
+export const weight = 15;
+export const order = 61;
+export const needs = ["long"];
+export const optIn = true;
+
+const POLL_MS = 3_000;
+/** Statuses a record never leaves on its own (src/lib/coding-agent-status.ts RUN_STATUSES). */
+const TERMINAL = new Set(["completed", "failed", "stopped", "gave_up"]);
+const FOLDER_RE = /\/clawbox-bench-\d+-[a-z0-9-]+$/;
+
+const readRun = (r) => r?.json?.run ?? null;
+
+/**
+ * ctx: the bench's { client, log, opts } plus, for tests, `tasksDir`,
+ * `pollMs`, `sleep`, `deadlineMs` (one deadline for every task) and
+ * `checkTimeoutMs`.
+ */
+export async function run(ctx) {
+  const { client, log, opts = {} } = ctx;
+  const sleep = ctx.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms)));
+  const pollMs = ctx.pollMs ?? POLL_MS;
+
+  const tasks = loadTasks(ctx.tasksDir ?? TASKS_DIR, opts.tasks ?? null);
+  const status = await client.http("/setup-api/coding-agent/status", { timeoutMs: 30_000 });
+  if (!status.ok || !status.json) return { skipped: `coding-agent/status answered ${status.status}${status.error ? " " + status.error : ""}`, metrics: {} };
+  const st = status.json;
+  if (st.enabled !== true) return { skipped: "the coding agent is switched off (status.enabled=false)", metrics: {} };
+  if (st.ready !== true) {
+    const why = st.readiness && typeof st.readiness === "object" ? JSON.stringify(st.readiness).slice(0, 200) : "status.ready=false";
+    return { skipped: `the coding agent is not ready: ${why}`, metrics: {} };
+  }
+  const base = typeof st.defaultDirectory === "string" && st.defaultDirectory ? st.defaultDirectory : path.join(os.homedir(), "Projects");
+  const boxMax = Number.isInteger(st.maxParallelRuns) && st.maxParallelRuns > 0 ? st.maxParallelRuns : 1;
+  const asked = Number.isInteger(Number(opts.parallel)) && Number(opts.parallel) > 0 ? Number(opts.parallel) : 1;
+  const parallel = Math.min(asked, boxMax, tasks.length);
+  const stamp = Date.now();
+  log(`${tasks.length} task(s), ${parallel} at a time (box allows ${boxMax}), review pass ${st.reviewPass === true ? "on" : "off"}`);
+
+  const rows = new Array(tasks.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < tasks.length) {
+      const i = next++;
+      rows[i] = await runTask(tasks[i], { ...ctx, sleep, pollMs, base, stamp, reviewPass: st.reviewPass === true });
+      const r = rows[i];
+      log(`${r.id}: ${r.accepted ? "ACCEPTED" : "not accepted"} — ${r.timedOut ? "timeout" : r.status ?? "?"}, ${r.wallMs === null ? "?" : (r.wallMs / 1000).toFixed(0) + " s"}, ${r.totalTokens ?? "?"} tokens, ${r.filesChanged ?? "?"} file(s) +${r.linesAdded ?? "?"}/-${r.linesRemoved ?? "?"}${r.checkFailed.length ? `; failed: ${r.checkFailed.slice(0, 3).join("; ")}` : ""}`);
+    }
+  };
+  await Promise.all(Array.from({ length: parallel }, worker));
+
+  const summary = summarize(rows);
+  log(`accepted ${summary.acceptedText}, median wall ${summary.medianWallMs === null ? "?" : (summary.medianWallMs / 1000).toFixed(0) + " s"}, total tokens ${summary.totalTokens ?? "?"}`);
+  const metrics = {
+    accept_rate: { value: summary.acceptRate, unit: "", dir: "higher", good: 1, bad: 0, weight: 3, label: "share of tasks whose check accepted the result" },
+    median_wall_ms: { value: summary.medianWallMs, unit: "ms", dir: "lower", good: 120_000, bad: 900_000, label: "median start to settle per task" },
+    median_first_sign_ms: { value: summary.medianFirstSignMs, unit: "ms", dir: "lower", good: 5_000, bad: 60_000, label: "median start to the first sign of life" },
+    accepted: { value: summary.accepted, unit: "", dir: "higher", label: `tasks accepted of ${summary.tasks} (not scored)` },
+    timed_out: { value: summary.timedOut, unit: "", dir: "lower", label: "tasks stopped at the deadline (not scored)" },
+    total_tokens: { value: summary.totalTokens, unit: "", dir: "lower", label: "tokens over every task, review passes included (not scored)" },
+  };
+  return { metrics, details: { label: opts.label ?? "", parallel, reviewPass: st.reviewPass === true, tasks: rows, summary } };
+}
+
+/** Runs and folders in flight, so an interrupt (Ctrl-C) can end them too. */
+const live = new Map();
+let interruptHooked = false;
+function hookInterrupt(client) {
+  if (interruptHooked) return;
+  interruptHooked = true;
+  const onSignal = async (sig) => {
+    console.error(`\n${sig}: stopping ${live.size} coding run(s) and removing their folders…`);
+    await Promise.all([...live.values()].map(async ({ runId, dir }) => {
+      if (runId) { try { await Promise.race([stopRun(client, runId, () => {}), new Promise((r) => setTimeout(r, 20_000))]); } catch { /* best effort */ } }
+      try { if (FOLDER_RE.test(dir)) fs.rmSync(dir, { recursive: true, force: true }); } catch { /* best effort */ }
+    }));
+    process.exit(130);
+  };
+  process.once("SIGINT", onSignal);
+  process.once("SIGTERM", onSignal);
+}
+
+/** A run the box may have created for `dir` although the start request was lost. */
+async function findRunFor(client, dir) {
+  const l = await client.http("/setup-api/coding-agent/runs?limit=30", { timeoutMs: 30_000 }).catch(() => null);
+  return (l?.json?.runs ?? []).find((r) => r?.directory === dir && !r?.reviewOf) ?? null;
+}
+
+/** Stop a run and say what the record says afterwards; never throws. */
+async function stopAndRead(client, runId, say) {
+  try {
+    const r = await stopRun(client, runId, say);
+    if (r && !TERMINAL.has(r.status)) say(`run ${runId} is still ${r.status} after the stop request`);
+    return r;
+  } catch (err) {
+    say(`stopping ${runId} failed: ${String(err?.message || err).split("\n")[0]}`);
+    return null;
+  }
+}
+
+async function runTask(task, ctx) {
+  const { client, log, sleep, pollMs, base, stamp } = ctx;
+  const say = (m) => log(`[${task.id}] ${m}`);
+  const dir = path.join(base, `clawbox-bench-${stamp}-${task.id}`);
+  if (!FOLDER_RE.test(dir)) return taskRow({ task, error: `refusing to use ${dir}` });
+  const flagMin = Number(ctx.opts?.taskTimeoutMin);
+  const deadlineMs = ctx.deadlineMs ?? (flagMin > 0 ? Math.round(flagMin * 60_000) : task.timeoutMs);
+  const slot = { runId: null, dir };
+  let runId = null;
+  let run = null;
+  let review = null;
+  let settled = false;
+  const state = { timedOut: false, stoppedByBench: false, seenFirstSignMs: null, queuedMs: null, error: null };
+  const t0 = Date.now();
+  if (ctx.hookInterrupt !== false) hookInterrupt(client);
+  live.set(slot, slot);
+  try {
+    copyProject(task, dir);
+    let started;
+    try {
+      started = await client.http("/setup-api/coding-agent/run", { method: "POST", body: { task: task.prompt, directory: dir }, timeoutMs: 60_000 });
+    } catch (err) {
+      started = { status: 0, json: null, error: String(err?.message || err).split("\n")[0] };
+    }
+    run = readRun(started);
+    if (started.status !== 202 || !run?.id) {
+      const why = `${started.status} ${started.json?.kind ? `(${started.json.kind}) ` : ""}${started.json?.error ?? started.error ?? ""}`.trim();
+      // A lost answer (transport, 5xx) does not mean nothing started: the
+      // route writes the record first. Find it and stop it.
+      if (started.status === 0 || started.status >= 500) {
+        const orphan = await findRunFor(client, dir);
+        if (orphan?.id) { say(`start answered ${why}, but run ${orphan.id} exists: stopping it`); await stopAndRead(client, orphan.id, say); }
+      }
+      say(`did not start: ${why}`);
+      return taskRow({ task, startError: started.status === 0 ? `start request failed: ${why}` : `run refused: ${why}` });
+    }
+    runId = run.id;
+    slot.runId = runId;
+    const queuedAtStart = started.json?.queued === true || run.status === "queued";
+    say(`run ${runId} ${queuedAtStart ? "queued" : "started"} in ${dir}`);
+
+    // The deadline counts from when the box takes the run; a wait in the
+    // queue has a deadline of its own, of the same length, from the POST.
+    let runningSince = queuedAtStart ? null : t0;
+    let pollErrors = 0;
+    while (true) {
+      await sleep(pollMs);
+      let g;
+      try {
+        g = await client.http(`/setup-api/coding-agent/runs?id=${encodeURIComponent(runId)}`, { timeoutMs: 30_000 });
+      } catch (err) {
+        g = { status: 0, json: null, error: String(err?.message || err).split("\n")[0] };
+      }
+      const now = Date.now();
+      const cur = readRun(g);
+      if (!cur && g?.status !== 404) {
+        // The transport hiccuped (token mode answers status 0, cdp throws):
+        // five failures IN A ROW give the run up — stopped below, never judged half-written.
+        if (++pollErrors >= 5) { state.error = `polling failed five times in a row: ${g?.status ?? "?"} ${g?.error ?? ""}`.trim(); break; }
+        continue;
+      }
+      pollErrors = 0;
+      if (cur) {
+        run = cur;
+        if (cur.status === "queued") {
+          state.queuedMs = now - t0;
+          if (now - t0 > deadlineMs) { state.error = `still queued after ${Math.round(deadlineMs / 1000)} s`; break; }
+          continue;
+        }
+        if (runningSince === null) runningSince = now;
+        const signs = (cur.progress?.length ?? 0) > 0 || (cur.thinkingTokens ?? 0) > 0 || (cur.tokensUsed ?? 0) > 0 || (cur.filesTouched?.length ?? 0) > 0;
+        if (state.seenFirstSignMs === null && signs) state.seenFirstSignMs = now - runningSince;
+        if (TERMINAL.has(cur.status)) { settled = true; break; }
+        if (cur.status === "paused") {
+          // Waiting on a meter the bench cannot refill: stopped below, recorded why.
+          say(`paused (${cur.pauseReason?.meter ?? "?"})`);
+          state.error = `paused: ${cur.pauseReason?.meter ?? "unknown meter"}`;
+          break;
+        }
+      } else {
+        state.error = "the run vanished from the run list";
+        break;
+      }
+      if (now - runningSince > deadlineMs) {
+        say(`deadline (${Math.round(deadlineMs / 1000)} s)`);
+        state.timedOut = true;
+        state.error = state.error ?? `stopped at the ${Math.round(deadlineMs / 1000)} s deadline`;
+        break;
+      }
+    }
+    // Whatever ended the wait without the run settling, the run is stopped
+    // BEFORE its folder is read: a check never judges a folder still being written.
+    if (!settled) {
+      say("stopping the run");
+      state.stoppedByBench = true;
+      run = (await stopAndRead(client, runId, say)) ?? run;
+      settled = Boolean(run && TERMINAL.has(run.status));
+    }
+
+    // The automatic review pass (Settings → Coding Agent): a record of its
+    // own with reviewOf = this run, which may still edit the folder — so the
+    // check waits for it, bounded.
+    if (ctx.reviewPass && run?.status === "completed" && !state.stoppedByBench) review = await waitForReview(ctx, runId, say);
+
+    // What a run left running (a server), ended so the box is as it was.
+    for (const r of [run, review]) {
+      if (r?.leftover && r.id) await client.http("/setup-api/coding-agent/kill", { method: "POST", body: { runId: r.id }, timeoutMs: 30_000 }).catch(() => null);
+    }
+
+    // A run attached to a git worktree of its own worked THERE; read what it left where it is.
+    const wt = run?.worktree;
+    const checkDir = wt && typeof wt.path === "string" && !wt.removed && fs.existsSync(wt.path) ? wt.path : dir;
+    const diff = diffTrees(task.projectDir, checkDir);
+    const check = await runCheck(task, checkDir, { timeoutMs: ctx.checkTimeoutMs ?? 180_000 });
+    const wallFallback = Date.now() - (runningSince ?? t0);
+    return taskRow({ task, run, review, diff, check, timedOut: state.timedOut, stoppedByBench: state.stoppedByBench, seenFirstSignMs: state.seenFirstSignMs, fallbackWallMs: wallFallback, error: state.error, queuedMs: state.queuedMs });
+  } catch (err) {
+    return taskRow({ task, run, review, error: String(err?.message || err).split("\n")[0], timedOut: state.timedOut, stoppedByBench: state.stoppedByBench });
+  } finally {
+    // Never leave a run going: whatever happened above, a run (or a review
+    // pass) that did not settle is stopped before its folder goes.
+    if (runId && !(settled || (run && TERMINAL.has(run.status)))) await stopAndRead(client, runId, say);
+    if (runId && ctx.reviewPass && !review) {
+      // A review pass that appeared after the wait gave up must not work in a deleted folder.
+      const l = await client.http("/setup-api/coding-agent/runs?limit=30", { timeoutMs: 30_000 }).catch(() => null);
+      review = (l?.json?.runs ?? []).find((r) => r?.reviewOf === runId) ?? null;
+    }
+    if (review?.id && !TERMINAL.has(review.status)) await stopAndRead(client, review.id, say);
+    try { if (FOLDER_RE.test(dir)) fs.rmSync(dir, { recursive: true, force: true }); } catch { /* best effort */ }
+    live.delete(slot);
+  }
+}
+
+async function waitForReview(ctx, runId, say) {
+  const { client, sleep, pollMs } = ctx;
+  let review = null;
+  for (let i = 0; i < 20 && !review; i++) {
+    await sleep(pollMs);
+    const l = await client.http("/setup-api/coding-agent/runs?limit=30", { timeoutMs: 30_000 }).catch(() => null);
+    review = (l?.json?.runs ?? []).find((r) => r?.reviewOf === runId) ?? null;
+  }
+  if (!review) { say("no review pass appeared"); return null; }
+  const until = Date.now() + (ctx.reviewDeadlineMs ?? 10 * 60_000);
+  while (!TERMINAL.has(review.status)) {
+    if (Date.now() > until) { say("review pass: deadline, stopping"); return (await stopAndRead(client, review.id, say)) ?? review; }
+    await sleep(pollMs);
+    const g = await client.http(`/setup-api/coding-agent/runs?id=${encodeURIComponent(review.id)}`, { timeoutMs: 30_000 }).catch(() => null);
+    if (readRun(g)) review = readRun(g);
+    else if (g?.status === 404) break;
+  }
+  return review;
+}
