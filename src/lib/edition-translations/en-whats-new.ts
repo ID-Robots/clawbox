@@ -1,7 +1,7 @@
 /**
- * English copy for the desktop's "What's new in 4.4" card (TASK-1059, TASK-1195).
+ * English copy for the desktop's "What's new in 4.5" card (TASK-1059, TASK-1195).
  *
- * The highlights are taken from RELEASE-NOTES-4.4.0.md. They name only what
+ * The highlights are taken from RELEASE-NOTES-4.5.0.md. They name only what
  * the release shipped. When the release notes change, change this too. Each
  * has a full body (the /updating screen's panel) and a short summary (one
  * slide of the desktop card).
@@ -16,38 +16,28 @@
  * picks between them. The catalogue never branches on the edition.
  */
 export const whatsNewEn: Record<string, string> = {
-  "whatsNew.title": "What's new in 4.4",
+  "whatsNew.title": "What's new in 4.5",
   "whatsNew.subtitle": "This box now runs ClawBox {version}.",
-  "whatsNew.highlightsLabel": "Highlights of ClawBox 4.4",
+  "whatsNew.highlightsLabel": "Highlights of ClawBox 4.5",
 
-  "whatsNew.vaultTitle": "ClawBox Vault, passwords built in",
-  "whatsNew.vaultBody":
-    "A password manager built into ClawBox, opened by the owner from its desktop icon. Once you choose a vault PIN, the box's browser offers to save your logins and fills them in, and the assistant can sign in to a site for you without ever seeing the password.",
-  "whatsNew.orgModeTitle": "Organisation mode, for a company's staff",
-  "whatsNew.orgModeBody":
-    "A switch in Settings → System → Users gives other users only Chat, Files and their own settings. Each member of staff chats with a limited assistant that has a memory of their own, and keeps files in a home folder of their own beside a Shared folder. The owner gives staff chosen tools, sets upload, storage and chat limits, and reads an audit log.",
-  "whatsNew.externalEngineTitle": "A ClawBox Workstation as your AI engine",
-  "whatsNew.externalEngineBody":
-    "Settings → Local AI → External engine runs the chat on an OpenAI-compatible AI engine on your network, such as a ClawBox Workstation built from NVIDIA DGX Sparks, instead of the model on the box. On a Workstation of several Sparks, once the others are listed in its settings, the owner sees each Spark and the shared engine under Settings → System → Cluster.",
-  "whatsNew.weeklyUpdateTitle": "A weekly update check, on Telegram too",
-  "whatsNew.weeklyUpdateBody":
-    "Every Monday morning the box looks for a newer ClawBox and tells you once per version: on Telegram, with an Update button, when the bot can reach you, otherwise on the desktop. You can send /update to the bot in a private chat at any time, and the update still waits for you to confirm it on the desktop or, where one is set up, in the approvals bot.",
-  "whatsNew.officeFilesTitle": "Word, Excel and PowerPoint files in the chat",
-  "whatsNew.officeFilesBody":
-    "The chat takes Word, Excel, PowerPoint and OpenDocument attachments (.docx, .xlsx, .pptx, .odt, .ods), and the box reads their text for the assistant. A password-protected file is turned away with a note that says why.",
+  "whatsNew.phoneTitle": "ClawBox on your phone",
+  "whatsNew.phoneBody":
+    "On a phone, apps open full screen. Swipe in from the edge to go back, swipe up from the bottom to go home, and swipe up and hold for Recents, one card per open app. Held upright, the home screen shows your apps on pages you swipe through, and you can drag an icon to any free spot.",
+  "whatsNew.oneClaudeSignInTitle": "One Claude sign-in for the whole box",
+  "whatsNew.oneClaudeSignInBody":
+    "On OpenClaw, a Claude sign-in for the chat in Settings → AI Models → Anthropic now serves the Coding Agent too. The chat and the Coding Agent use the same account, with no second sign-in and no Connect Anthropic step.",
+  "whatsNew.makeAnAppTitle": "Make me an app",
+  "whatsNew.makeAnAppBody":
+    "Ask the assistant for an app and it makes a real one on the desktop. For a bigger app it starts a Coding Agent run and tells you its run id. Scripts, commands and questions still get a plain answer.",
 
   // The card's slides: one highlight each, so each gets a one- or two-line
   // summary. The bodies above stay whole for the /updating screen's panel.
-  "whatsNew.vaultSummary":
-    "A password manager in ClawBox: the box's browser saves and fills your logins, and the assistant signs in without seeing the password.",
-  "whatsNew.orgModeSummary":
-    "Each member of staff gets a limited assistant with their own memory and files. The owner sets tools and limits and reads an audit log.",
-  "whatsNew.externalEngineSummary":
-    "Run the chat on an AI engine on your network, such as a ClawBox Workstation, instead of the model on the box.",
-  "whatsNew.weeklyUpdateSummary":
-    "The box tells you when a new ClawBox is out, on Telegram too, and you can send /update to the bot in a private chat.",
-  "whatsNew.officeFilesSummary":
-    "Attach a Word, Excel, PowerPoint or OpenDocument file, and the box reads its text for the assistant.",
+  "whatsNew.phoneSummary":
+    "On a phone, apps open full screen. Swipe in from the edge to go back, and swipe up and hold for Recents.",
+  "whatsNew.oneClaudeSignInSummary":
+    "On OpenClaw, one Claude sign-in serves both the chat and the Coding Agent.",
+  "whatsNew.makeAnAppSummary":
+    "Ask the assistant for an app and it makes a real one on the desktop, or starts the Coding Agent for a bigger one.",
 
   // 4.3's highlights, kept for the /updating showcase's demos (see above).
   "whatsNew.screenshotTitle": "Screenshots, built in",
@@ -116,7 +106,7 @@ export const whatsNewEn: Record<string, string> = {
   "whatsNew.previousScreenshot": "Previous screenshot",
   "whatsNew.nextScreenshot": "Next screenshot",
 
-  "whatsNew.readMore": "Read what's new in 4.4",
+  "whatsNew.readMore": "Read what's new in 4.5",
 
   // The plan section: only the lines the box's plan does not cover yet.
   "whatsNew.planTitle": "Unlock with a ClawBox AI plan",
@@ -127,5 +117,5 @@ export const whatsNewEn: Record<string, string> = {
   "whatsNew.seePlans": "See plans",
 
   "whatsNew.gotIt": "Got it",
-  "whatsNew.dismiss": "Dismiss What's new in 4.4",
+  "whatsNew.dismiss": "Dismiss What's new in 4.5",
 };

@@ -82,6 +82,17 @@ The OpenClaw AI agent controls the entire device through MCP (Model Context Prot
 
 ---
 
+## ✨ New in 4.5
+
+| | |
+|---|---|
+| 📱 **ClawBox on your phone** | On a phone, apps open full screen. Swipe in from the edge to go back, swipe up from the bottom to go home, and swipe up and hold for **Recents**, one card per open app. Held upright, the home screen shows your apps on pages you swipe through, and you can drag an icon to any free spot. |
+| 🔑 **One Claude sign-in for the whole box** | On OpenClaw, a Claude sign-in for the chat in **Settings → AI Models → Anthropic** now serves the Coding Agent too. The chat and the Coding Agent use the same account, with no second sign-in and no **Connect Anthropic** step. |
+| 🧩 **Make me an app** | Ask the assistant for an app and it makes a real one on the desktop. For a bigger app it starts a Coding Agent run and tells you its run id. Scripts, commands and questions still get a plain answer. |
+
+Before you update: on the OpenClaw edition the move to OpenClaw 2026.12.6 is one-way, so a box on 4.5.0 cannot go back to 4.4.2 or earlier, and on the Hermes edition the move to Hermes Agent v1.0.0 is one-way too.
+Full detail, and how to upgrade: **[RELEASE-NOTES-4.5.0.md](RELEASE-NOTES-4.5.0.md)**.
+
 ## ✨ New in 4.4
 
 | | |

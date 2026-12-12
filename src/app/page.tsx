@@ -841,8 +841,8 @@ function ChromeDesktopInner() {
   // that opens AI Settings instead of ClawKeep.
   const clawboxLogin = useClawboxLogin(undefined, ownerApis);
   const clawAiAuthenticated = clawboxLogin.loggedIn;
-  // "What's new in 4.4" (TASK-1059, TASK-1195): a dialog shown after the box
-  // lands on 4.4 until the owner dismisses it, which the box records for every
+  // "What's new in 4.5" (TASK-1059, TASK-1195): a dialog shown after the box
+  // lands on 4.5 until the owner dismisses it, which the box records for every
   // browser. Asked again when the ClawBox AI tier changes, so an upgrade made
   // in the portal drops the plan section without a reload.
   const whatsNew = useWhatsNew(clawboxLogin.tier, ownerApis && viewerKnown && noticePolicy.whatsNew);
@@ -4238,7 +4238,7 @@ function ChromeDesktopInner() {
           closable. Nothing until /users/me has answered, so a physical box
           never draws it, not even for a moment. */}
       {settledSessionUser?.trial === true && <TrialBanner />}
-      {/* "What's new in 4.4": a dialog over the desktop and the chat, with the
+      {/* "What's new in 4.5": a dialog over the desktop and the chat, with the
           notice column held back while it is up. */}
       {whatsNew.visible && whatsNew.state && (
         <WhatsNewCard state={whatsNew.state} onDismiss={whatsNew.dismiss} onEngage={engageWhatsNew} />

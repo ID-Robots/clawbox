@@ -53,7 +53,7 @@ const REPO_ROOT = path.resolve(__dirname, "../../..");
  * `npm version <x> --no-git-tag-version`, then this constant — and, for a new
  * minor, the What's new card's release (see release-identity.test.ts).
  */
-const EXPECTED_VERSION = "4.4.2";
+const EXPECTED_VERSION = "4.5.0";
 
 function readJson(rel: string): { version?: string; packages?: Record<string, { version?: string }> } {
   return JSON.parse(fs.readFileSync(path.join(REPO_ROOT, rel), "utf-8"));

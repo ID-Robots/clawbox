@@ -15,6 +15,9 @@ the entry says so.
 Entries are grouped by release, newest first.
 
 <Columns cols={2}>
+  <Card title="4.5" href="#clawbox-45" icon="mobile-screen">
+    ClawBox on your phone, one Claude sign-in for the whole box, apps made on request and OpenClaw 2026.12.6.
+  </Card>
   <Card title="4.4.2" href="#clawbox-442" icon="video">
     Screen recording, public links that keep their address, updates that get past a broken plugin and OpenClaw 2026.12.2.
   </Card>
@@ -46,12 +49,106 @@ Looking for your installed version? Open **Settings → About**. To update, open
 **Settings → System Update**.
 </Tip>
 
-## ClawBox 4.4.2
+## ClawBox 4.5
 
 <Note>
-**Release status:** a box on `main` is offered 4.4.2 as `v4.4.2` once it is released; see
+**Release status:** a box on `main` is offered 4.5.0 as `v4.5.0` once it is released; see
 [Updating ClawBox](/support/updating).
 </Note>
+
+ClawBox 4.5 makes ClawBox at home on a phone: apps open full screen, a swipe goes back, Recents
+switches between open apps, and the home screen has pages of its own. On OpenClaw, one Claude
+sign-in now serves both the chat and the Coding Agent. Ask the assistant for an app and it makes a
+real one on the desktop, or starts the Coding Agent for a bigger one. On the OpenClaw edition the
+assistant moves to OpenClaw 2026.12.6, and on the Hermes edition to Hermes Agent v1.0.0. Both moves
+are one-way and are listed under [Before you update to 4.5](#before-you-update-to-45). After
+updating, the desktop shows a **What's new in 4.5** card. Choose **Got it** to hide it on all your
+browsers.
+
+### ClawBox on your phone
+
+On a screen narrower than a tablet, apps open full screen, without a title bar. Swipe in from the
+left or right edge to go **Back**, swipe up on the handle at the bottom to go **Home**, and swipe up
+and hold to open **Recents**: one card per open app, newest first. Tap a card to switch to it, or
+swipe it up to close it; every gesture also has a button in the bottom bar. Long-press an icon and
+drag it to any free spot, or onto another icon to swap the two; the phone keeps its own arrangement
+and leaves the desktop's as it is. Held upright, the home screen shows every app on pages you swipe
+through, with dots above the bar to jump to a page. **Home** and **Recents** keep an unsaved edit
+in Files. A wider screen looks as before.
+
+### One Claude sign-in for the whole box
+
+On OpenClaw, signing in with Claude for the chat in **Settings → AI Models → Anthropic** adds the
+account to the box's list of Anthropic accounts, puts the chat on it and connects Anthropic for the
+Coding Agent, so **Connect Anthropic** in the Coding Agent's settings is no longer needed. When the
+account is already on the list, the same place offers to use it for the chat with no new sign-in,
+and the newest sign-in becomes the account in use. A box that signed in for the chat before 4.5
+keeps that sign-in as it is: sign in once more to put the account on the list. On Hermes nothing
+changes; the Coding Agent's list needs a sign-in of its own.
+
+### Make me an app
+
+Ask the assistant for an app and it makes one on the desktop with ClawBox's app tools, instead of a
+folder of scripts in its own workspace. A bigger app starts a Coding Agent run, and the assistant
+tells you its run id. Scripts, commands and questions still get a plain answer. On both editions.
+
+### Smaller things
+
+- On the OpenClaw edition, OpenClaw is updated to 2026.12.6. On the Hermes edition, Hermes Agent
+  is updated to v1.0.0.
+- When the assistant's answer holds a shell command, the chat shows it on a card with **Copy**,
+  **Open in Terminal** and **Run**. There is no Run for a `sudo` command.
+- Addresses written without `https://` are links in the chat and the Coding Agent.
+- While the chat runs on the box's own model, it says that this model works with a short set of
+  tools and no skills.
+- **Coding teams at once** and **Teams per project** in the Coding Agent's settings let several
+  teams work at the same time, a second team on a git project in a copy of its own. **+ New app**
+  has an optional **Stack** field.
+- On OpenClaw, the Store lists plugins as well as skills and shows how often each was downloaded.
+- The Screenshot app captures app windows and the PDF viewer outside kiosk mode.
+- A new or empty Prime Radiant wiki starts with six pages about ClawBox and getting help.
+- **Settings → About** has a **Star ClawBox on GitHub** link.
+- On OpenClaw, the copies an update keeps for a rollback are removed once the assistant runs on the
+  updated data, and ClawKeep backups leave them out. A full backup account first loses old unlocked
+  snapshots beyond the number you keep.
+- On OpenClaw, the assistant's gateway grows in memory more slowly, and restarts by itself when
+  memory runs short and nobody has used the box for 30 minutes.
+- An app on the desktop answers only requests that carry the owner's sign-in.
+- On Hermes, an email skill you turned on stays on after a restart.
+- On OpenClaw with ClawBox AI, OpenClaw's own usage page no longer shows a false "DeepSeek — HTTP
+  401" row.
+- In **Settings → Harness**, the OpenClaw and Hermes tiles sit one above the other at every width.
+
+### Before you update to 4.5
+
+- Update from 4.4.2, or from 4.4.1 and earlier, in **Settings → System Update**. On the OpenClaw
+  edition `sudo bash install.sh` over SSH works too; on the Hermes edition System Update is the
+  only route.
+- **The move to 4.5 is one-way on OpenClaw.** The update moves OpenClaw from 2026.12.2 to
+  2026.12.6 and the assistant's data to the newer format 2026.12.6 uses, so a box on 4.5 cannot
+  go back to 4.4.2 or an earlier release. A box updating from 4.4.1 goes straight from 2026.11.12
+  to 2026.12.6, and one updating from 4.4.0 straight from 2026.11.5; each also makes the changes
+  listed under Before you update for the releases it skips.
+- **The move to Hermes Agent v1.0.0 is one-way too.** On the Hermes edition, Hermes Agent moves
+  from v0.23.6 to v1.0.0 and its data to the format v1.0.0 uses. Your chats and automations carry
+  on, and a switch back to a release with an older Hermes Agent is refused. After the update Hermes
+  asks "Help improve Hermes?" once more, the Hermes dashboard says on every page that Hermes is
+  retiring it, Hermes's commands include /loop and /resume, and /heartbeat is gone. An automation due while
+  the update runs fails that once.
+- If you later switch the box to a branch with an older OpenClaw or Hermes Agent, System Update
+  refuses it. On OpenClaw, **Back up and switch anyway** goes ahead, and whatever the older version
+  cannot open is set aside in that backup.
+- Your data is preserved, and the edition lock is untouched.
+
+### What works differently
+
+- An app that builds its own `/apps/<id>/` addresses at run time, out of pieces, is refused. Use
+  relative addresses, or the app's base path from its build.
+- On OpenClaw, the Store sorts by **Popular** or **Name**; the rating sort and the stars are gone.
+
+## ClawBox 4.4.2
+
+**Released December 5, 2026**
 
 ClawBox 4.4.2 records the screen, with a switch for the microphone, and a Permanent public link to
 an app keeps its address when the box restarts. An update no longer stops when an OpenClaw plugin
