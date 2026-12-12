@@ -46,6 +46,7 @@ const runner = vi.hoisted(() => ({
   getDefaultDirectory: vi.fn(),
   getAcceptanceChecks: vi.fn(),
   getAcceptanceMinFiles: vi.fn(),
+  waitForRunHome: vi.fn(),
 }));
 /** How many runs a team may have going at once: the box's own number unless a case says otherwise (read on every use, reset before each case). */
 const teamSlots = vi.hoisted(() => ({ value: null as number | null }));
@@ -271,6 +272,9 @@ beforeEach(async () => {
     return run;
   });
   runner.getRun.mockImplementation((id: string) => runs.get(id) ?? null);
+  // A single run's settle chain, over: the record as it settled (a case
+  // whose run's checker carries the settle on says what it left).
+  runner.waitForRunHome.mockImplementation(async (id: string) => runs.get(id) ?? null);
   runner.stopRun.mockImplementation((id: string) => {
     const run = runs.get(id);
     if (run) Object.assign(run, { status: "stopped", completedAt: Date.now() });
@@ -5218,5 +5222,84 @@ describe("acceptance checks on a team's tasks (TASK-3451)", () => {
     expect(single.acceptance).toEqual(CHECKS);
     // The planner's checks keep their origin on the task; the results are the run's.
     expect(done.tasks[0].acceptance).toEqual({ ...ran, checks: HELD });
+  });
+
+  /**
+   * The one run of a one-task plan settles `completed` while its own checker
+   * is still to look: what that checker leaves — a fix round, a run that gave
+   * up on its checks — comes after the status the team's first look took, and
+   * is what the team judges.
+   */
+  describe("a one-task plan's run whose checker carries its settle on", () => {
+    const checking = { minFiles: 3, given: true, checks: HELD, state: "checking", results: [], rounds: 0, fixRounds: 0, checkerRunId: null, checkedAt: null, note: null, chain: null, checkout: null };
+    const results = (c2: [string, string]) => [
+      { id: "c1", result: "pass", evidence: "ok", checkedAt: 9 },
+      { id: "c2", result: c2[0], evidence: c2[1], checkedAt: 9 },
+      { id: "c3", result: "pass", evidence: "ok", checkedAt: 9 },
+    ];
+    const ONE_TASK = JSON.stringify([{ task_description: "Scaffold index.html", files_hint: ["index.html"], checks: CHECKS }]);
+
+    it("rejects the task when the run gave up on its checks — the failed ones named with their evidence, no further attempt, the team failed", async () => {
+      inSite();
+      await setHook({ action: "fix", round: 1, max: 1 });
+      outcomes = [{ summary: ONE_TASK }, { summary: "Built index.html.", filesTouched: [`${site}/index.html`], writes: { "index.html": "<h1>Site</h1>" }, acceptance: checking }];
+      const gaveUp = "Acceptance checks still failing after a fix round: c2 (index.html has a <title>). This is not finished. Resume it to carry on in the same session.";
+      runner.waitForRunHome.mockImplementation(async (id: string) => {
+        const run = runs.get(id);
+        // Its checker, after the fix round: c2 still fails, and the run gave up.
+        if (run?.acceptance) Object.assign(run, { status: "gave_up", error: gaveUp, acceptance: { ...checking, state: "failed", rounds: 2, fixRounds: 1, checkerRunId: "run-0000000b", checkedAt: 9, results: results(["fail", "index.html has no <title>"]) } });
+        return run ?? null;
+      });
+      const board = await team.startTeam({ goal: "Scaffold the site", directory: "site", source: "owner" });
+      const done = await finished(board.id);
+      expect(done.singleRun).toBe(true);
+      expect(done.status).toBe("failed");
+      expect(done.error).toBe("The run for the plan's one task (run-00000002) finished, but its acceptance checks failed: c2. It can be resumed to carry on.");
+      expect(done.tasks[0]).toMatchObject({ status: "rejected", review: { verdict: "rejected", notes: `Acceptance checks failed (c2):\n- c2: index.html has a <title> — index.html has no <title>\n\nNo further attempt: ${gaveUp}` } });
+      expect(done.tasks[0].acceptance).toMatchObject({ state: "failed", fixRounds: 1, checks: HELD });
+      expect(done.log.map((e) => e.message)).toContain("Task t1 rejected: Acceptance checks failed (c2):");
+      // The run's own checker asked the round hook with the run's id: the team asks nothing more, and starts nothing more.
+      expect(hook).not.toHaveBeenCalled();
+      expect(starts).toHaveLength(2);
+    });
+
+    it("waits out a fix round still going when the wait ran out, and judges the run as its checker left it", async () => {
+      inSite();
+      outcomes = [{ summary: ONE_TASK }, { summary: "Built index.html.", filesTouched: [`${site}/index.html`], writes: { "index.html": "<h1>Site</h1>" }, acceptance: checking }];
+      let looks = 0;
+      runner.waitForRunHome.mockImplementation(async (id: string) => {
+        const run = runs.get(id);
+        looks += 1;
+        if (run && looks === 1) {
+          // The wait ran out in the fix round: the run is back at work, and settles with its checks passing.
+          outcomes[1] = { summary: "Fixed the <title>.", writes: { "index.html": "<title>Site</title>" }, acceptance: { ...checking, state: "passed", rounds: 2, fixRounds: 1, checkerRunId: "run-0000000b", checkedAt: 9, results: results(["pass", "<title>Site</title>"]) } };
+          Object.assign(run, { status: "running", waits: 0, acceptance: { ...checking, state: "fixing", rounds: 1, fixRounds: 1 } });
+        }
+        return run ?? null;
+      });
+      const board = await team.startTeam({ goal: "Scaffold the site", directory: "site", source: "owner" });
+      const done = await finished(board.id);
+      expect(looks).toBe(2);
+      expect(done.status).toBe("done");
+      expect(done.tasks[0]).toMatchObject({ status: "complete", result: "Fixed the <title>.", review: { verdict: "accepted" } });
+      expect(done.tasks[0].acceptance).toMatchObject({ state: "passed", rounds: 2, fixRounds: 1 });
+    });
+
+    it("fails the task as an unfinished run when its fix round ended without a verdict on the checks", async () => {
+      inSite();
+      outcomes = [{ summary: ONE_TASK }, { summary: "Built index.html.", filesTouched: [`${site}/index.html`], writes: { "index.html": "<h1>Site</h1>" }, acceptance: checking }];
+      runner.waitForRunHome.mockImplementation(async (id: string) => {
+        const run = runs.get(id);
+        if (run?.acceptance) Object.assign(run, { status: "failed", summary: null, error: "Claude Code exited with code 1 after 900 tokens without reporting a result.", acceptance: { ...checking, state: "fixing", rounds: 1, fixRounds: 1 } });
+        return run ?? null;
+      });
+      const board = await team.startTeam({ goal: "Scaffold the site", directory: "site", source: "owner" });
+      const done = await finished(board.id);
+      expect(done.status).toBe("failed");
+      expect(done.error).toMatch(/^The run for the plan's one task did not finish: Claude Code exited with code 1 after 900 tokens/);
+      expect(done.tasks[0]).toMatchObject({ status: "failed", result: "Claude Code exited with code 1 after 900 tokens without reporting a result." });
+      expect(done.tasks[0].review).toBeFalsy();
+      expect(runner.waitForRunHome).toHaveBeenCalledTimes(1);
+    });
   });
 });
