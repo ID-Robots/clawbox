@@ -131,6 +131,8 @@ function fakeCore() {
     notReady: false,
     /** Claude CLI chat sessions (chatTurn): the session's automatic pick, and the profile and credential its CLI session is bound to. */
     sessions: new Map<string, ChatSession>(),
+    /** Profiles core's logout refuses to take out (they stay in the store). */
+    refuseLogoutOf: new Set<string>(),
   };
   offlineWindows = 0;
   gw._setGatewayDepsForTests({
@@ -197,6 +199,7 @@ function fakeCore() {
       if (core.pasteExitsAfterWrite) throw new Error("Model auth changes were saved, but the Gateway could not refresh them.");
     },
     logout: async (profileId) => {
+      if (core.refuseLogoutOf.has(profileId)) throw new Error("the auth store is busy");
       core.logouts.push(profileId);
       if (core.windowOpen) core.logoutsWhileStopped.push(profileId);
       core.profiles.delete(profileId);
@@ -964,6 +967,31 @@ describe("a limited account and the sessions core pinned to it", () => {
     await pool.clearLimit(personal.id);
     await gw.syncGatewayNow();
     expect(core.order).toEqual([p(personal.id), "anthropic:default"]);
+  });
+
+  it("never reads the last swap as switched onto a pool account while the owner's own sign-in leads — not even one whose logout failed (TASK-3422)", async () => {
+    const core = fakeCore();
+    gw.startGatewaySwap();
+    const { work, personal } = await twoClaudeAccounts();
+    await gw.keepGatewayMirror();
+    // Personal stays in core's store: its logout is refused.
+    core.refuseLogoutOf.add(p(personal.id));
+    await pool.markLimited(work.id, Date.now() + 2 * H, "weekly");
+    await pool.markLimited(personal.id, Date.now() + H, "session");
+    await swap.whenSwapsSettled();
+    await pool.recordSwapEvent({
+      id: "0123456789ab", at: Date.now(), fromId: work.id, fromLabel: "Work", toId: personal.id, toLabel: "Personal",
+      cause: "owner", source: "owner", limitKind: null, limitedUntil: null, nextResetAt: null,
+      consumers: { gateway: { status: "failed", code: "write_failed", count: null } },
+    });
+    // The pass below writes the mirror afresh.
+    await pool.setGatewayMirror(null);
+
+    await gw.syncGatewayNow();
+
+    expect(core.order?.[0]).toBe("anthropic:default");
+    expect((await pool.readPoolState()).gateway).toMatchObject({ accountId: personal.id, pending: false });
+    expect((await pool.describePool()).lastSwap?.consumers.gateway).toMatchObject({ status: "failed" });
   });
 
   it("on OpenClaw 2026.11.3 takes the owner's sign-in leading a COMPLETED order as landed — the limited accounts out of the store", async () => {

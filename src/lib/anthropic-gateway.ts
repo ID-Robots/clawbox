@@ -1238,7 +1238,9 @@ async function syncLocked(opts: { force?: boolean; noWindow?: boolean; restartUn
     // it does, so the card's "since" means what it says. Written only when it
     // changed — the keeper passes every ten minutes.
     if (!mirror || mirror.accountId !== leading.id || mirror.fingerprint !== fingerprint || mirror.expiresAt !== expiresAt || mirror.pending !== pending) {
-      await setGatewayMirror({ accountId: leading.id, fingerprint, expiresAt, at: mirror && mirror.accountId === leading.id ? mirror.at : now, pending }, true);
+      // Only an account first in core's order acknowledges the swap: one named
+      // while the owner's own sign-in leads (its logout failed) is not serving.
+      await setGatewayMirror({ accountId: leading.id, fingerprint, expiresAt, at: mirror && mirror.accountId === leading.id ? mirror.at : now, pending }, !onSignIn && effective?.[0] === leadingId);
     }
   } else if (onSignIn && backFirst) {
     // Every account out for the owner's sign-in: the chat is still the
