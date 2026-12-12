@@ -12533,6 +12533,19 @@ async function settleFinishStepsHeld(run: CodingRun, state: LiveRun, restoreCarr
 
   const failed = failedSteps(decided?.record);
   const names = failed.map((s) => s.name).join(", ");
+  // A hand-back is one fix round of the change (TASK-3448), counted when it can
+  // go (see handBackToRun) and before the Stop check below, which a Stop pressed
+  // meanwhile still reaches: past the cap the change stops for the owner instead.
+  let capDetail: string | null = null;
+  if (decided?.action === "hand_back" && !runsInFinishSteps.get(run.id)?.stop && run.sessionId && (runsOnLocalEngine(run.provider) || !isCloudAiLockedSync())
+    && loadRuns().includes(run) && fs.existsSync(run.directory)) {
+    const round = await recordFixRound(run.id, { source: "finish_step", openPoint: `Finish steps failed: ${names}.` }).catch(() => null);
+    if (round?.action === "stop") {
+      capDetail = round.detail;
+      decided = { action: "needs_owner", record: { ...decided.record, handedBack: false, verdict: "needs_owner" } };
+      run.finishSteps = decided.record;
+    }
+  }
   // The owner pressed Stop while the steps ran: nothing goes back to work, and
   // the rest of the settle treats the run as stopped (no review pass, no push).
   if (runsInFinishSteps.get(run.id)?.stop) {
@@ -12549,7 +12562,7 @@ async function settleFinishStepsHeld(run: CodingRun, state: LiveRun, restoreCarr
     run.finishSteps = decided.record;
   }
   if (decided?.action === "needs_owner") {
-    const reason = finishStepsNeedOwnerReason(failed, decided.record.handedBack);
+    const reason = capDetail ?? finishStepsNeedOwnerReason(failed, decided.record.handedBack);
     run.status = "gave_up";
     run.error = reason.slice(0, MAX_ERROR_CHARS);
     run.resumable = true;
