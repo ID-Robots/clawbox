@@ -27,6 +27,7 @@ vi.mock("@/lib/coding-agent", () => ({
   listRuns,
   getDefaultDirectory,
   listProjects,
+  finishStepsRunning: () => false,
   projectDirectoryOf: (run: { directory: string; worktree?: { project: string } | null }) => run.worktree?.project ?? run.directory,
 }));
 

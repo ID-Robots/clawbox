@@ -172,6 +172,9 @@ export interface AgentStatus {
   /** The owner's switch for the automatic review pass: one more run, in the
    *  same session, after every completed run that changed files. */
   reviewPass: boolean;
+  /** The owner's switch for every project's finish steps (src/lib/coding-finish-steps.ts).
+   *  Optional: an older server answers without it, and they were not there to switch. */
+  finishSteps?: boolean;
   /** May a coding team's lead add or retire tasks while the team runs?
    *  Optional: an older server does not answer with it. OFF by default, so
    *  the fallback below is `?? false`. */
@@ -927,6 +930,33 @@ export default function CodingAgentSettingsPanel() {
             onChange={(next) => void saveSetting({ reviewPass: next }, "review", t("codingAgent.reviewPassFailed"))}
           />
         </div>
+
+        {/* The finish steps: the project's own lint, tests and build, run by
+            the box once a single run says it is done. On unless switched off;
+            each project's steps are on its page. Drawn only by a server that
+            has them. */}
+        {typeof status?.finishSteps === "boolean" && (
+          <div className="flex items-start justify-between gap-4 mt-4">
+            <div className="min-w-0 flex items-center gap-1.5">
+              <span className="text-xs font-medium text-[var(--text-secondary)]">
+                {t("codingAgent.finishStepsLabel")}
+              </span>
+              <HelpTip
+                text={t("codingAgent.finishStepsHint")}
+                label={t("codingAgent.finishStepsLabel")}
+                testId="coding-agent-finish-steps-help"
+              />
+            </div>
+            <Switch
+              checked={status.finishSteps}
+              busy={busy === "finishSteps"}
+              disabled={saving}
+              label={t("codingAgent.finishStepsLabel")}
+              testId="coding-agent-finish-steps"
+              onChange={(next) => void saveSetting({ finishSteps: next }, "finishSteps", t("codingAgent.finishStepsFailed"))}
+            />
+          </div>
+        )}
 
         {/* Which browser a run checks its work in. In the open rather than in
             the fold because it puts a window on the owner's SCREEN — and ON

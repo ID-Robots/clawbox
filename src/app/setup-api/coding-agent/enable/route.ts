@@ -40,6 +40,7 @@ import {
   TEAMS_PER_PROJECT_MODES,
 } from "@/lib/coding-agent";
 import { PR_BODY_TASK_MODES } from "@/lib/coding-pr-body";
+import { setFinishStepsSwitch } from "@/lib/coding-finish-steps-run";
 import { isTrialBox } from "@/lib/trial";
 import { isSameOriginRequest } from "@/lib/same-origin";
 
@@ -161,6 +162,9 @@ function forbidden() {
  * the same session after every completed run that changed project files
  * (the status payload reports it as `reviewPass`; a review run carries
  * `reviewOf: <run id>` in the runs listing).
+ * POST { finishSteps: boolean } → the finish steps a single run's work is held
+ * to once its agent says it is done (src/lib/coding-finish-steps.ts), for every
+ * project; on unless the owner switches them off.
  * Either way the answer is the same payload as GET
  * /setup-api/coding-agent/status, re-read after the change.
  *
@@ -217,6 +221,7 @@ export async function POST(request: Request) {
     defaultDirectory?: unknown;
     effort?: unknown;
     reviewPass?: unknown;
+    finishSteps?: unknown;
     autoPr?: unknown;
     prBodyIncludesTask?: unknown;
     autoMerge?: unknown;
@@ -237,6 +242,7 @@ export async function POST(request: Request) {
   };
   const hasEnabled = typeof fields.enabled === "boolean";
   const hasReviewPass = typeof fields.reviewPass === "boolean";
+  const hasFinishSteps = typeof fields.finishSteps === "boolean";
   const hasSetupComplete = typeof fields.setupComplete === "boolean";
   const hasAutoPr = typeof fields.autoPr === "boolean";
   const hasAutoMerge = typeof fields.autoMerge === "boolean";
@@ -272,13 +278,13 @@ export async function POST(request: Request) {
   // A team's per-role model and effort (src/lib/coding-role-models.ts):
   // presence decides, and a wrong shape is refused below, whole.
   const hasRoleModels = "roleModels" in fields;
-  if (!hasEnabled && !hasDirectory && !hasEffort && !hasProvider && !hasProviders && !hasReviewPass && !hasSetupComplete && !hasAutoPr && !hasPrBodyIncludesTask && !hasAutoMerge && !hasMaxParallelRuns && !hasGenMedia && !hasRealBrowser && !hasTeamDynamic && !hasTeamsAtOnce && !hasTeamsPerProject && !hasGitAuthorName && !hasGitAuthorEmail && !hasHistoryRetention && !hasRoleModels && !clearsFault) {
+  if (!hasEnabled && !hasDirectory && !hasEffort && !hasProvider && !hasProviders && !hasReviewPass && !hasFinishSteps && !hasSetupComplete && !hasAutoPr && !hasPrBodyIncludesTask && !hasAutoMerge && !hasMaxParallelRuns && !hasGenMedia && !hasRealBrowser && !hasTeamDynamic && !hasTeamsAtOnce && !hasTeamsPerProject && !hasGitAuthorName && !hasGitAuthorEmail && !hasHistoryRetention && !hasRoleModels && !clearsFault) {
     return NextResponse.json(
       {
         error:
           "Invalid body. Expected { enabled: boolean }, { defaultDirectory: string | null }, "
           + "{ effort: string }, { provider: string }, "
-          + "{ reviewPass: boolean }, "
+          + "{ reviewPass: boolean }, { finishSteps: boolean }, "
           + "{ generateMedia: boolean }, "
           + "{ realBrowser: boolean }, { teamDynamic: boolean }, "
           + "{ teamsAtOnce: number }, { teamsPerProject: string }, "
@@ -439,6 +445,10 @@ export async function POST(request: Request) {
     if (hasReviewPass) {
       const saved = await setReviewPass(fields.reviewPass);
       console.error(`[coding-agent] review pass switched ${saved ? "on" : "off"} by the owner`);
+    }
+    if (hasFinishSteps) {
+      const saved = await setFinishStepsSwitch(fields.finishSteps);
+      console.error(`[coding-agent] finish steps switched ${saved ? "on" : "off"} by the owner`);
     }
     if (hasAutoPr) {
       const saved = await setAutoPr(fields.autoPr);

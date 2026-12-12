@@ -42,6 +42,7 @@
  */
 import {
   checkRoleModelsPatch,
+  CodingAgentError,
   getCodingAgentStatus,
   HISTORY_RETENTION_MODES,
   hostMaxParallelRuns,
@@ -62,10 +63,22 @@ import {
   setTeamsPerProject,
   MAX_TEAMS_AT_ONCE,
   MIN_TEAMS_AT_ONCE,
+  resolveWorkingDirectory,
   TEAMS_PER_PROJECT_MODES,
   type CodingAgentStatus,
   type HistoryRetentionChange,
 } from "./coding-agent";
+import {
+  applyProjectFinishStepsPatch,
+  MAX_CUSTOM_FINISH_STEPS,
+  MAX_FINISH_STEP_EDITS,
+  MAX_FINISH_STEP_COMMAND_CHARS,
+  readProjectFinishStepsPatch,
+  type FinishStepPlan,
+  type ProjectFinishStepsPatch,
+} from "./coding-finish-steps";
+import { projectFinishStepsPlan, readProjectFinishSteps, setFinishStepsSwitch, setProjectFinishSteps } from "./coding-finish-steps-run";
+import { isProjectScope } from "./project-mcp-servers";
 import { CODING_GIT_EMAIL_REFUSAL, CODING_GIT_NAME_REFUSAL, normalizeCodingGitEmail, normalizeCodingGitName } from "./coding-git-identity";
 import { PR_BODY_TASK_MODES } from "./coding-pr-body";
 import { isCodingProvider, type CodingProvider } from "./coding-provider";
@@ -131,11 +144,50 @@ export interface CodingSettingsView {
   gitAuthorName: string | null;
   gitAuthorEmail: string | null;
   maxGitAuthorChars: number;
+  /** The owner's switch for every project's finish steps. */
+  finishSteps: boolean;
+  /** One project's finish steps — present when the read named a project. */
+  projectFinishSteps?: ProjectFinishStepsView;
 }
 
-/** The settable set as it stands, off one status read. */
-export async function readCodingSettings(): Promise<CodingSettingsView> {
-  return settingsViewFrom(await getCodingAgentStatus());
+/** A project's finish steps as the settings door shows them: detected, edited, custom, built-in. */
+export interface ProjectFinishStepsView {
+  project: string;
+  steps: FinishStepPlan[];
+  maxCustom: number;
+  maxCommandChars: number;
+}
+
+/** The settable set as it stands, off one status read — with one project's finish steps when `project` is named. */
+export async function readCodingSettings(project?: string | null): Promise<CodingSettingsView> {
+  const view = settingsViewFrom(await getCodingAgentStatus());
+  if (project) view.projectFinishSteps = await readProjectFinishStepsView(project);
+  return view;
+}
+
+/**
+ * One project's steps, detected in its folder now and merged with what the
+ * owner changed. The folder is found the way a run finds it, so a name that is
+ * not a project the owner's runs could reach is refused rather than read.
+ */
+export async function readProjectFinishStepsView(project: string): Promise<ProjectFinishStepsView> {
+  if (!isProjectScope(project)) throw new CodingAgentError("invalid", "That is not a project name.");
+  const directory = await projectScopeDirectory(project);
+  return { project, steps: await projectFinishStepsPlan(directory, project), maxCustom: MAX_CUSTOM_FINISH_STEPS, maxCommandChars: MAX_FINISH_STEP_COMMAND_CHARS };
+}
+
+/**
+ * The folder a project scope names: a code project of that id when there is
+ * one, else the folder of that name in the owner's project folder — the two
+ * things a run's scope can be. Refused when it is neither.
+ */
+async function projectScopeDirectory(project: string): Promise<string> {
+  try {
+    return (await resolveWorkingDirectory({ projectId: project })).directory;
+  } catch (err) {
+    if (!(err instanceof CodingAgentError)) throw err;
+    return (await resolveWorkingDirectory({ directory: project })).directory;
+  }
 }
 
 /** The view cut out of a status the caller already holds (the route re-reads once after a write). */
@@ -169,6 +221,7 @@ export function settingsViewFrom(status: CodingAgentStatus): CodingSettingsView 
     gitAuthorName: status.gitAuthorName,
     gitAuthorEmail: status.gitAuthorEmail,
     maxGitAuthorChars: status.maxGitAuthorChars,
+    finishSteps: status.finishSteps,
   };
 }
 
@@ -192,6 +245,7 @@ const SWITCH_REFUSAL: Readonly<Record<string, string>> = {
   autoMerge: "The merge switch must be true or false.",
   generateMedia: "The media switch must be true or false.",
   teamDynamic: "The team lead switch must be true or false.",
+  finishSteps: "The finish steps switch must be true or false.",
 };
 
 /**
@@ -207,7 +261,7 @@ const SWITCH_REFUSAL: Readonly<Record<string, string>> = {
  * the assistant pinning a role to an account nobody connected is a team that
  * cannot start, and the choice of which accounts pay is the owner's.
  */
-export async function checkCodingSettingsPatch(body: unknown, connectedProviders: readonly CodingProvider[]): Promise<CodingSettingsCheck> {
+export async function checkCodingSettingsPatch(body: unknown, connectedProviders: readonly CodingProvider[], opts: { owner?: boolean } = {}): Promise<CodingSettingsCheck> {
   if (!isPlainObject(body)) return refuse("Invalid request body: expected an object of settings to change.");
   const keys = Object.keys(body);
   for (const key of keys) {
@@ -283,6 +337,31 @@ export async function checkCodingSettingsPatch(body: unknown, connectedProviders
     // library's own verdict, against what is stored.
     const refusal = await checkRoleModelsPatch(patch.roleModels);
     if (refusal) return refuse(refusal);
+  }
+
+  if ("projectFinishSteps" in patch) {
+    // One project's steps: `{ project, steps?, custom? }`. A command is the
+    // owner's alone (readProjectFinishStepsPatch says why), refused to anyone
+    // else as the owner's setting it is.
+    const raw = patch.projectFinishSteps;
+    const project = isPlainObject(raw) ? raw.project : undefined;
+    if (typeof project !== "string" || !isProjectScope(project)) {
+      return refuse("projectFinishSteps needs the project it is about: { project: \"<name>\", steps?, custom? }.");
+    }
+    const read = readProjectFinishStepsPatch(raw, opts.owner === true);
+    if (!read.ok) return read.ownerOnly ? refuse(`${read.error} ${SETTINGS_PAGE_SENTENCE}`, OWNER_SETTING_KIND) : refuse(read.error);
+    // A project this box does not have is refused here, before anything is written.
+    try {
+      await projectScopeDirectory(project);
+    } catch (err) {
+      if (err instanceof CodingAgentError) return refuse(err.message);
+      throw err;
+    }
+    // Bounded: any step id may be switched, so the changes a project keeps are counted.
+    if (Object.keys(applyProjectFinishStepsPatch(await readProjectFinishSteps(project), read.patch).steps).length > MAX_FINISH_STEP_EDITS) {
+      return refuse(`A project keeps changes to at most ${MAX_FINISH_STEP_EDITS} finish steps. Put a step back as it was detected before changing another.`);
+    }
+    patch.projectFinishSteps = { project, patch: read.patch };
   }
 
   const fields = AGENT_SETTABLE_FIELDS.filter((f) => f in patch);
@@ -398,6 +477,21 @@ export async function applyCodingSettingsPatch(patch: CodingSettingsPatch, actor
     console.error(`[coding-agent] coding teams per project set to ${logSafe(saved)} ${by}`);
     changed.push("teamsPerProject");
   }
+  if ("finishSteps" in patch) {
+    const saved = await setFinishStepsSwitch(patch.finishSteps);
+    console.error(`[coding-agent] finish steps switched ${saved ? "on" : "off"} ${by}`);
+    changed.push("finishSteps");
+  }
+  let project: string | null = null;
+  if ("projectFinishSteps" in patch) {
+    // Shaped by `checkCodingSettingsPatch`, which is the only way in here.
+    const checked = patch.projectFinishSteps as { project: string; patch: ProjectFinishStepsPatch };
+    project = checked.project;
+    await setProjectFinishSteps(project, checked.patch);
+    // Never the commands: they are the owner's own, and may name anything.
+    console.error(`[coding-agent] a project's finish steps were changed ${by}`);
+    changed.push("projectFinishSteps");
+  }
 
-  return { changed, transcripts, settings: await readCodingSettings() };
+  return { changed, transcripts, settings: await readCodingSettings(project) };
 }

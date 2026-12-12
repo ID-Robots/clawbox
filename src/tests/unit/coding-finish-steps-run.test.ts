@@ -1,0 +1,197 @@
+/**
+ * Finish steps, the side-effecting half (src/lib/coding-finish-steps-run.ts):
+ * the steps run in order in a sandbox, a tool the box does not have is a
+ * skipped step and never a failure, the commit-identity check, and the
+ * per-project store beside the project's other settings.
+ *
+ * The sandbox is a stand-in that runs the command directly (`env`), the way
+ * coding-team-suite's tests substitute it: what is under test is what the box
+ * makes of each outcome, not setpriv.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { execFileSync } from "child_process";
+import fs from "fs";
+import os from "os";
+import path from "path";
+import { saveEnv } from "@/tests/helpers/env";
+
+// Real git and real commands under a loaded CI runner: both ceilings, like every test that starts a process.
+vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
+
+const config = vi.hoisted(() => new Map<string, unknown>());
+vi.mock("@/lib/config-store", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/config-store")>()),
+  get: vi.fn(async (key: string) => config.get(key)),
+  set: vi.fn(async (key: string, value: unknown) => { config.set(key, JSON.parse(JSON.stringify(value))); }),
+}));
+
+import type { DeliverableSandbox } from "@/lib/coding-deliverable-check";
+import type { FinishStepPlan } from "@/lib/coding-finish-steps";
+import {
+  checkCommitIdentity,
+  deleteProjectFinishSteps,
+  FINISH_STEPS_CONFIG_KEY,
+  projectFinishStepsPlan,
+  readFinishStepsSwitch,
+  readProjectFinishSteps,
+  readStepOutcome,
+  runFinishSteps,
+  setFinishStepsSwitch,
+  setProjectFinishSteps,
+} from "@/lib/coding-finish-steps-run";
+
+let dir: string;
+let home: string;
+let restore: () => void;
+
+beforeEach(() => {
+  config.clear();
+  // A home of its own, and no identity from the shell the suite runs in: the
+  // identity under test is the one these tests write.
+  restore = saveEnv("HOME", "GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL");
+  for (const key of ["GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL"]) delete process.env[key];
+  home = fs.mkdtempSync(path.join(os.tmpdir(), "finish-steps-home-"));
+  process.env.HOME = home;
+  dir = fs.mkdtempSync(path.join(os.tmpdir(), "finish-steps-run-"));
+});
+
+afterEach(() => {
+  restore();
+  fs.rmSync(dir, { recursive: true, force: true });
+  fs.rmSync(home, { recursive: true, force: true });
+});
+
+/** Runs the command as-is, with the test's PATH: a stand-in for the capability drop. */
+const passThrough = (): DeliverableSandbox => ({ bin: "/usr/bin/env", args: [], env: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: os.tmpdir() } });
+
+const step = (o: Partial<FinishStepPlan> & Pick<FinishStepPlan, "id" | "command">): FinishStepPlan => ({
+  name: o.id, phase: "test", source: "detected", tool: null, enabled: true, detectedCommand: null, ...o,
+});
+
+describe("running the steps", () => {
+  it("runs every step in order — after a failure too — and reads pass, fail and a missing tool", async () => {
+    const seen: string[] = [];
+    const outcomes = await runFinishSteps(dir, [
+      step({ id: "lint", command: "echo linted", phase: "lint" }),
+      step({ id: "tests", command: "echo 'FAIL adds' >&2; exit 1" }),
+      step({ id: "ruff", command: "ruff check .", tool: "definitely-not-a-tool-3447" }),
+      step({ id: "shell-missing", command: "definitely-not-a-tool-3447 --check" }),
+      step({ id: "build", command: "echo built", phase: "build" }),
+    ], { sandbox: async () => passThrough(), since: null, onStep: (o) => seen.push(`${o.id}:${o.result}`) });
+
+    expect(seen).toEqual(["lint:pass", "tests:fail", "ruff:skipped", "shell-missing:skipped", "build:pass"]);
+    expect(outcomes[0]).toMatchObject({ result: "pass", reason: null, output: "linted" });
+    expect(outcomes[1]).toMatchObject({ result: "fail", reason: "it exited 1", output: "FAIL adds" });
+    // A tool the box does not have: skipped with its reason, never a failure —
+    // found on the PATH before anything runs, or as the shell's own 127.
+    expect(outcomes[2]).toMatchObject({ result: "skipped", reason: "definitely-not-a-tool-3447 is not installed on this box" });
+    expect(outcomes[3]).toMatchObject({ result: "skipped", reason: "a tool it needs is not installed on this box" });
+    expect(outcomes[4].result).toBe("pass");
+  });
+
+  it("skips a step the owner switched off, and every command when the box has no sandbox", async () => {
+    const sandbox = vi.fn(async () => null);
+    const outcomes = await runFinishSteps(dir, [
+      step({ id: "off", command: "exit 1", enabled: false }),
+      step({ id: "tests", command: "exit 1" }),
+    ], { sandbox, since: null });
+    expect(outcomes.map((o) => [o.result, o.reason])).toEqual([
+      ["skipped", "switched off for this project"],
+      ["skipped", "this box has no sandbox (setpriv) to run it in"],
+    ]);
+    // Asked for once, and only when a command was about to run.
+    expect(sandbox).toHaveBeenCalledTimes(1);
+  });
+
+  it("reads a hung step as a failure and a missing rustup component as skipped", () => {
+    const base = { id: "t", name: "Tests", command: "cargo clippy", phase: "lint" as const };
+    expect(readStepOutcome(base, { code: null, output: "", timedOut: true, error: null }, 1).reason).toBe("it did not finish within 5 minutes");
+    expect(readStepOutcome(base, { code: 1, output: "error: 'cargo-clippy' is not installed for the toolchain 'stable'", timedOut: false, error: null }, 1).result).toBe("skipped");
+    // The same words from a command that is not cargo's are a failure, not a missing tool.
+    expect(readStepOutcome({ ...base, command: "npm test" }, { code: 1, output: "error: 'cargo-clippy' is not installed for the toolchain 'stable'", timedOut: false, error: null }, 1)).toMatchObject({ result: "fail", reason: "it exited 1" });
+    expect(readStepOutcome(base, { code: null, output: "", timedOut: false, error: "spawn EACCES" }, 1)).toMatchObject({ result: "skipped" });
+  });
+
+  it("skips a unittest run whose tests are written for pytest, or in which no test ran — the box lacks the tool, the run did not fail", () => {
+    const py = { id: "python-unittest", name: "Tests (unittest)", command: "python3 -m unittest discover", phase: "test" as const };
+    const pytestOnly = [
+      "ERROR: test_calc (unittest.loader._FailedTest.test_calc)",
+      "ImportError: Failed to import test module: test_calc",
+      "ModuleNotFoundError: No module named 'pytest'",
+      "Ran 1 test in 0.001s",
+      "FAILED (errors=1)",
+    ].join("\n");
+    expect(readStepOutcome(py, { code: 1, output: pytestOnly, timedOut: false, error: null }, 1)).toMatchObject({ result: "skipped", reason: "the tests are written for pytest, which this box does not have" });
+    expect(readStepOutcome(py, { code: 5, output: "\nRan 0 tests in 0.000s\n\nNO TESTS RAN", timedOut: false, error: null }, 1).result).toBe("skipped");
+    // A real failure beside them is still a failure.
+    expect(readStepOutcome(py, { code: 1, output: "FAIL: test_add (test_calc.T.test_add)\nAssertionError: 1 != 2\nRan 3 tests in 0.01s\nFAILED (failures=1)", timedOut: false, error: null }, 1).result).toBe("fail");
+  });
+});
+
+describe("the commit-identity step", () => {
+  const git = (args: string[], env: Record<string, string> = {}) => execFileSync("git", args, { cwd: dir, env: { ...process.env, ...env }, encoding: "utf8" }).trim();
+
+  beforeEach(() => {
+    git(["init", "-q"]);
+    git(["config", "user.name", "Ada"]);
+    git(["config", "user.email", "ada@example.com"]);
+    git(["commit", "-q", "--allow-empty", "-m", "start"]);
+  });
+
+  it("passes when every commit since the run started carries the identity, and names the ones that do not", async () => {
+    const since = git(["rev-parse", "HEAD"]);
+    expect(await checkCommitIdentity(dir, since)).toMatchObject({ result: "skipped", reason: "the run made no commits" });
+    git(["commit", "-q", "--allow-empty", "-m", "mine"]);
+    expect(await checkCommitIdentity(dir, since)).toMatchObject({ result: "pass" });
+    git(["commit", "-q", "--allow-empty", "-m", "theirs"], { GIT_AUTHOR_NAME: "Claude Code", GIT_AUTHOR_EMAIL: "bot@example.com" });
+    const red = await checkCommitIdentity(dir, since);
+    expect(red.result).toBe("fail");
+    expect(red.reason).toBe("1 of the run's 2 commits are not authored as Ada <ada@example.com>");
+    expect(red.output).toContain("Claude Code <bot@example.com>");
+    expect(red.output).toContain("--reset-author");
+  });
+
+  it("is skipped where the starting commit is unknown", async () => {
+    expect(await checkCommitIdentity(dir, null)).toMatchObject({ result: "skipped" });
+  });
+
+  it("is in the plan only where an identity is set", async () => {
+    expect((await projectFinishStepsPlan(dir, "site")).map((s) => s.id)).toEqual(["git-identity"]);
+    const bare = fs.mkdtempSync(path.join(os.tmpdir(), "finish-steps-bare-"));
+    try {
+      // No repository, no owner setting: the box's placeholder is no identity to hold anyone to.
+      expect(await projectFinishStepsPlan(bare, "site")).toEqual([]);
+    } finally {
+      fs.rmSync(bare, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("the store", () => {
+  it("keeps the owner's switch on unless it is switched off", async () => {
+    expect(await readFinishStepsSwitch()).toBe(true);
+    await setFinishStepsSwitch(false);
+    expect(config.get(FINISH_STEPS_CONFIG_KEY)).toBe(false);
+    expect(await readFinishStepsSwitch()).toBe(false);
+    await expect(setFinishStepsSwitch("off")).rejects.toThrow(/true or false/);
+  });
+
+  it("keeps only what the owner changed, per project, and drops a project put back as it was", async () => {
+    await setProjectFinishSteps("site", { steps: { "node-build": { off: true } }, custom: [{ name: "Smoke", command: "./smoke.sh" }] });
+    await setProjectFinishSteps("blog", { steps: { "node-test": { command: "npm run test:ci" } } });
+    expect(await readProjectFinishSteps("site")).toEqual({ steps: { "node-build": { off: true } }, custom: [{ id: "custom-smoke", name: "Smoke", command: "./smoke.sh" }] });
+    expect(await readProjectFinishSteps("nobody")).toEqual({ steps: {}, custom: [] });
+
+    await setProjectFinishSteps("blog", { steps: { "node-test": { command: null } } });
+    expect(Object.keys(config.get("coding_agent_project_finish_steps") as object)).toEqual(["site"]);
+    await deleteProjectFinishSteps("site");
+    expect(config.get("coding_agent_project_finish_steps")).toEqual({});
+  });
+
+  it("merges the stored changes into what the folder answers to", async () => {
+    fs.writeFileSync(path.join(dir, "package.json"), JSON.stringify({ scripts: { test: "vitest run", build: "vite build" } }));
+    await setProjectFinishSteps("site", { steps: { "node-build": { off: true }, "node-test": { command: "npm run test:ci" } } });
+    const plan = await projectFinishStepsPlan(dir, "site");
+    expect(plan.map((s) => [s.id, s.command, s.enabled])).toEqual([["node-test", "npm run test:ci", true], ["node-build", "npm run build", false]]);
+  });
+});
