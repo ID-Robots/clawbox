@@ -49,9 +49,15 @@ const MANIFEST_MAX_BYTES = 1024 * 1024;
 
 async function readManifest(file: string): Promise<string | null> {
   try {
-    const stat = await fs.stat(file);
-    if (!stat.isFile() || stat.size > MANIFEST_MAX_BYTES) return null;
-    return await fs.readFile(file, "utf8");
+    // One handle for the size and the read: the file measured is the file read.
+    const handle = await fs.open(file, "r");
+    try {
+      const stat = await handle.stat();
+      if (!stat.isFile() || stat.size > MANIFEST_MAX_BYTES) return null;
+      return await handle.readFile("utf8");
+    } finally {
+      await handle.close().catch(() => undefined);
+    }
   } catch {
     return null;
   }
