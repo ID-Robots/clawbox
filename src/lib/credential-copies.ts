@@ -12,9 +12,12 @@
  *  - Hermes: `backups/config/config.yaml.good.<stamp>` (its last good parses)
  *    and ClawBox's own `config.yaml.bak` (src/lib/hermes-config-yaml.ts).
  *  - OpenClaw's core, beside its auth store: the legacy `auth-profiles.json`
- *    it archives on import (`.migrated-<time>-<id>`, JSON) and its doctor's
- *    pre-migration database backups (`<db>.pre-startup-migration-<id>.bak`,
- *    SQLite — {@link scrubSqliteCopies}; TASK-3457).
+ *    it archives on import (`.migrated-<time>-<id>`, JSON; ClawBox's own
+ *    rolled-back sign-in leaves `.failed-<stamp>`), its doctor's database
+ *    copies (`<db>.pre-startup-migration-<id>[.scoped].bak`,
+ *    `<db>.doctor-cron-<ms>-<id>.bak`), an update's convergence copy
+ *    (`<db>.pre-<version>…convergence`) and an update capture's payload —
+ *    the databases SQLite ({@link scrubSqliteCopies}; TASK-3457).
  *
  * Only a value the LIVE files no longer hold ({@link stillLive}): one that is
  * still there is another setting's copy of the same string — the owner's
@@ -92,7 +95,9 @@ export async function scrubCopies(files: readonly string[], secrets: readonly st
   if (wanted.length === 0) return;
   for (const file of files) {
     try {
-      const text = await fs.readFile(file, "utf8");
+      // Only a text file: a binary one would not survive the round trip, and
+      // what is left in it is the read-back's to report.
+      const text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(await fs.readFile(file));
       let next = text;
       for (const secret of wanted) next = next.split(secret).join("");
       if (next === text) continue;
@@ -161,6 +166,30 @@ export async function scrubSqliteCopies(files: readonly string[], secrets: reado
   }
 }
 
+/** How much of a file one read takes: a database can be far bigger than one string may be (~512 MB). */
+export const SCAN_CHUNK_BYTES = 8 * 1024 * 1024;
+
+/** Does `file` hold one of `needles`? Read in chunks that overlap by the longest needle, so none is missed at a boundary. */
+async function fileHolds(file: string, needles: readonly Buffer[]): Promise<boolean> {
+  const overlap = Math.max(...needles.map((needle) => needle.length)) - 1;
+  const buffer = Buffer.alloc(SCAN_CHUNK_BYTES + overlap);
+  const handle = await fs.open(file, "r");
+  try {
+    let kept = 0;
+    for (;;) {
+      const { bytesRead } = await handle.read(buffer, kept, SCAN_CHUNK_BYTES, null);
+      const filled = kept + bytesRead;
+      const view = buffer.subarray(0, filled);
+      if (needles.some((needle) => view.includes(needle))) return true;
+      if (bytesRead === 0) return false;
+      kept = Math.min(overlap, filled);
+      buffer.copy(buffer, 0, filled - kept, filled);
+    }
+  } finally {
+    await handle.close();
+  }
+}
+
 /** Which of `files` still hold one of `secrets`, and which could not be read to say. */
 export async function copiesHolding(
   files: readonly string[],
@@ -170,10 +199,10 @@ export async function copiesHolding(
   const holding: string[] = [];
   const unreadable: string[] = [];
   if (wanted.length === 0) return { holding, unreadable };
+  const needles = wanted.map((secret) => Buffer.from(secret, "utf8"));
   for (const file of files) {
     try {
-      const text = await fs.readFile(file, "utf8");
-      if (wanted.some((secret) => text.includes(secret))) holding.push(file);
+      if (await fileHolds(file, needles)) holding.push(file);
     } catch (err) {
       // Rotated away between the listing and the read: nothing left to hold.
       if ((err as NodeJS.ErrnoException)?.code !== "ENOENT") unreadable.push(file);

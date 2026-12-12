@@ -28,10 +28,15 @@
  *     copies.ts), once the writes above have rotated them.
  *  4. The copies core keeps of what its store held (TASK-3457, measured on
  *     2026.12.6): the legacy `auth-profiles.json` it archived on import
- *     (`agents/<id>/agent/auth-profiles.json.migrated-*`) and its doctor's
- *     database backups (`*.sqlite.pre-startup-migration-*.bak`) lose the
- *     values; the state database keeps the removed rows in its old pages and
- *     its WAL, which only core's own compaction (`doctor --state-sqlite
+ *     (`agents/<id>/agent/auth-profiles.json.migrated-*`, and ClawBox's own
+ *     `.failed-*`), its doctor's database copies (`.pre-startup-migration-*`
+ *     full and scoped, `.doctor-cron-*`), an update's `.convergence` copies
+ *     and its capture's payload (`<state-dir>.update-captures/<run>/payload`,
+ *     SQLite or JSON by the file's header) lose the values (a capture's
+ *     manifest then no longer matches it; core's doctor took a scrubbed one
+ *     without a word and retired it like any superseded capture). The state
+ *     database keeps the removed rows in its old pages and its WAL, which
+ *     only core's own compaction (`doctor --state-sqlite
  *     compact`: VACUUM, the WAL truncated, integrity checked before and after)
  *     clears — and core refuses it while a gateway owns the state, so the
  *     gateway is stopped for it and started again, which is then the apply.
@@ -52,6 +57,7 @@
  * SERVER ONLY.
  */
 
+import fs from "node:fs/promises";
 import { logoutOpenclawAuthProfiles, providerOfProfileId, withOpenclawGatewayStopped } from "@/lib/openclaw-auth-ops";
 import path from "@/lib/runtime-path";
 import { gatewayAuthPaths } from "@/lib/anthropic-gateway-auth";
@@ -98,29 +104,69 @@ const SAFE_PROFILE_ID = /^[A-Za-z0-9_@+][A-Za-z0-9_@+-]*(:[A-Za-z0-9_@+-]+)?$/;
 /** The rotating copies `openclaw.json` keeps beside itself. */
 const CONFIG_COPY_NAME = /^openclaw\.json\.(bak(\.\d+)?|last-good)$/;
 
-/** Core's copies beside its stores (see the file header, 4): the archived legacy auth file, and a database's doctor backup. */
-const CORE_COPY_NAME = /^auth-profiles\.json\.migrated-|\.sqlite\.pre-startup-migration-.+\.bak$/;
-const DB_BACKUP_NAME = /\.bak$/;
+/**
+ * JSON copies of the legacy auth file in an agent's folder: core's import
+ * archive, and ClawBox's own rolled-back sign-in (the configure route's
+ * `.failed-<stamp>`).
+ */
+const AUTH_ARCHIVE_NAME = /^auth-profiles\.json\.(?:migrated|failed)-.+$/;
+/**
+ * SQLite copies beside a database: core doctor's pre-migration backups (full
+ * and `.scoped`), its cron-repair backup, and an update's convergence copy.
+ */
+const DB_COPY_NAME = /^openclaw(?:-agent)?\.sqlite\.(?:pre-startup-migration-.+\.bak|doctor-cron-\d+-[0-9a-f-]+\.bak|pre-.+\.convergence)$/;
+/** An update capture's payload (`<state-dir>.update-captures/<run>/payload/<n>`): whole copies of the databases and of openclaw.json. */
+const CAPTURE_PAYLOAD_NAME = /^\d+$/;
 
 /** Bound on core's compaction: a CLI start (10-12 s on a Jetson) and a VACUUM of the state database. */
 const COMPACT_TIMEOUT_MS = 180_000;
 
+/** A SQLite file, by its header. */
+async function isSqliteFile(file: string): Promise<boolean> {
+  try {
+    const handle = await fs.open(file, "r");
+    try {
+      const head = Buffer.alloc(16);
+      await handle.read(head, 0, 16, 0);
+      return head.toString("latin1") === "SQLite format 3\0";
+    } finally {
+      await handle.close();
+    }
+  } catch {
+    return false;
+  }
+}
+
 /**
- * Core's copies, by kind: the archives (JSON) and database backups (SQLite) in
- * the state folder and every agent's folder, and the live state database with
- * its WAL. `unlisted` when a folder that is there could not be listed.
+ * Core's copies, by kind: the JSON archives and the SQLite copies in the state
+ * folder, every agent's folder and every update capture (a capture's payload
+ * by its header), and the live state database with its WAL. `unlisted` when
+ * a folder that is there could not be listed.
  */
 async function coreCopies(): Promise<{ archives: string[]; backups: string[]; stateDb: string[]; unlisted: boolean }> {
   const { agentsDir, sharedDb } = gatewayAuthPaths();
   const agents = await listCopies(agentsDir, /^[^.]/);
-  const lists = [await listCopies(path.dirname(sharedDb), CORE_COPY_NAME)];
-  for (const agent of agents.files) lists.push(await listCopies(path.join(agent, "agent"), CORE_COPY_NAME));
-  const files = lists.flatMap((list) => list.files);
+  const runs = await listCopies(`${path.dirname(path.dirname(sharedDb))}.update-captures`, /^[^.]/);
+  const lists = [agents, runs];
+  const archives: string[] = [];
+  const backups: string[] = [];
+  for (const dir of [path.dirname(sharedDb), ...agents.files.map((agent) => path.join(agent, "agent"))]) {
+    const json = await listCopies(dir, AUTH_ARCHIVE_NAME);
+    const db = await listCopies(dir, DB_COPY_NAME);
+    lists.push(json, db);
+    archives.push(...json.files);
+    backups.push(...db.files);
+  }
+  for (const run of runs.files) {
+    const payload = await listCopies(path.join(run, "payload"), CAPTURE_PAYLOAD_NAME);
+    lists.push(payload);
+    for (const file of payload.files) (await isSqliteFile(file) ? backups : archives).push(file);
+  }
   return {
-    archives: files.filter((file) => !DB_BACKUP_NAME.test(file)),
-    backups: files.filter((file) => DB_BACKUP_NAME.test(file)),
+    archives,
+    backups,
     stateDb: [sharedDb, `${sharedDb}-wal`],
-    unlisted: agents.unlisted || lists.some((list) => list.unlisted),
+    unlisted: lists.some((list) => list.unlisted),
   };
 }
 
@@ -295,8 +341,15 @@ export async function prepareOpenclawSignOut(rowId: string, token: string | null
    * always leaves old rows behind, a fence's unknown ones may, and otherwise
    * its bytes say so.
    */
+  const stateDbMust = (gone: string[]): boolean => fenced || gone.some((secret) => storeSecrets.includes(secret));
   const stateDbHolds = async (gone: string[]): Promise<boolean> =>
-    fenced || gone.some((secret) => storeSecrets.includes(secret)) || (await copiesHolding((await coreCopies()).stateDb, gone)).holding.length > 0;
+    stateDbMust(gone) || (await copiesHolding((await coreCopies()).stateDb, gone)).holding.length > 0;
+  // Set once core's compaction of the state database has run to its end.
+  let stateCompacted = false;
+  const compactState = async () => {
+    await compactStateDatabase();
+    stateCompacted = true;
+  };
 
   return {
     harness: "openclaw",
@@ -342,7 +395,7 @@ export async function prepareOpenclawSignOut(rowId: string, token: string | null
       // start that did not answer, falls through to the confirmation below.
       if (await stateDbHolds(await goneSecrets())) {
         try {
-          await withOpenclawGatewayStopped(compactStateDatabase);
+          await withOpenclawGatewayStopped(compactState);
           return { restarting: false, refused: false };
         } catch (err) {
           console.warn("[provider-sign-out] could not compact the gateway's state database:", err instanceof Error ? logSafe(err.message) : err);
@@ -376,7 +429,7 @@ export async function prepareOpenclawSignOut(rowId: string, token: string | null
       // The inactive half's state database: no gateway of its own runs to stop
       // (core refuses the compaction if one does, and the read-back says so).
       if (!active && await stateDbHolds(gone)) {
-        await compactStateDatabase().catch((err) => {
+        await compactState().catch((err) => {
           console.warn("[provider-sign-out] could not compact the gateway's state database:", err instanceof Error ? logSafe(err.message) : err);
         });
       }
@@ -422,6 +475,9 @@ export async function prepareOpenclawSignOut(rowId: string, token: string | null
           else if (placeUnlisted || copies.unreadable.length > 0) unread.push(place);
         }
       }
+      // A value split over an overflow page is invisible to the byte scan:
+      // a state database that had to be compacted and was not still holds it.
+      if (stateDbMust(gone) && !stateCompacted && !left.includes("OpenClaw's state database")) left.push("OpenClaw's state database");
       return { left, unread };
     },
   };

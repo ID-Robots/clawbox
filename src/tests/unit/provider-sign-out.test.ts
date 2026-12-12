@@ -922,6 +922,96 @@ describe("signOutOfProvider — the copies OpenClaw's core keeps of its store (T
     expect(archive).not.toContain(ACCESS);
     expect(archive).toContain(REFRESH);
   });
+
+  /** A SQLite copy holding the two profiles, as core's copies of the store are. */
+  function sqliteCopy(file: string): void {
+    const profiles = {
+      "anthropic:default": { type: "oauth", provider: "anthropic", access: ACCESS, refresh: REFRESH, expires: 1_900_000_000_000 },
+      "openrouter:default": { type: "api_key", provider: "openrouter", key: OPENROUTER_KEY },
+    };
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    const db = new DatabaseSync(file);
+    db.exec("CREATE TABLE config_machine_state (state_key TEXT NOT NULL PRIMARY KEY, value_json TEXT NOT NULL, updated_at_ms INTEGER NOT NULL) STRICT");
+    db.prepare("INSERT INTO config_machine_state VALUES (?, ?, ?)").run("authProfiles.store", JSON.stringify({ version: 1, profiles }), 1);
+    db.close();
+  }
+
+  function sqliteKeeps(file: string): void {
+    const db = new DatabaseSync(file, { readOnly: true });
+    expect(db.prepare("PRAGMA integrity_check").get()).toEqual({ integrity_check: "ok" });
+    const row = db.prepare("SELECT value_json FROM config_machine_state").get() as { value_json: string };
+    db.close();
+    expect(JSON.parse(row.value_json).profiles["openrouter:default"].key).toBe(OPENROUTER_KEY);
+    expect([file, fs.readFileSync(file).includes(ACCESS) || fs.readFileSync(file).includes(REFRESH)]).toEqual([file, false]);
+  }
+
+  it("clears every other kind of copy core and ClawBox leave: a rolled-back sign-in, doctor's cron and scoped backups, the convergence copies, an update capture", async () => {
+    const FAILED = path.join(AGENT, "auth-profiles.json.failed-2026-12-12T10-48-19-781Z");
+    fs.copyFileSync(ARCHIVE, FAILED);
+    const sqliteKinds = [
+      path.join(STATE, "openclaw.sqlite.doctor-cron-1797076646447-27cb1bfc-375e-45da-85fa-24d9e2f05a60.bak"),
+      path.join(STATE, "openclaw.sqlite.pre-startup-migration-8e57e655-931c-4013-a185-dafa36733fad.scoped.bak"),
+      path.join(STATE, "openclaw.sqlite.pre-2026.12.6-release-d2bdde99bd3e-2026-12-08T20-56-39.852Z.convergence"),
+      path.join(AGENT, "openclaw-agent.sqlite.pre-2026.12.6-release-d2bdde99bd3e-2026-12-08T20-56-39.852Z.convergence"),
+    ];
+    const capture = `${OPENCLAW_DIR}.update-captures/doctor-7583d8ef-4247-4afa-bcea-ed1d5bf3a334`;
+    const capturedDb = path.join(capture, "payload", "0");
+    const capturedConfig = path.join(capture, "payload", "4");
+    const manifest = JSON.stringify({ schemaVersion: 2, entries: [{ archivePath: "payload/0", sha256: "0".repeat(64) }] });
+    for (const file of [...sqliteKinds, capturedDb]) sqliteCopy(file);
+    fs.writeFileSync(capturedConfig, JSON.stringify({ models: { providers: { openrouter: { apiKey: OPENROUTER_KEY } } }, note: `${ACCESS} ${REFRESH}` }, null, 2));
+    fs.writeFileSync(path.join(capture, "manifest.json"), manifest);
+
+    expect(await signOutOfProvider("anthropic")).toEqual({ ok: true, changed: true, gatewayRestarting: false });
+    const failed = fs.readFileSync(FAILED, "utf8");
+    expect(failed).not.toContain(ACCESS);
+    expect(JSON.parse(failed).profiles["openrouter:default"].key).toBe(OPENROUTER_KEY);
+    for (const file of [...sqliteKinds, capturedDb]) sqliteKeeps(file);
+    const config = fs.readFileSync(capturedConfig, "utf8");
+    expect(config).not.toContain(ACCESS);
+    expect(JSON.parse(config).models.providers.openrouter.apiKey).toBe(OPENROUTER_KEY);
+    // The capture's own record is core's: never edited.
+    expect(fs.readFileSync(path.join(capture, "manifest.json"), "utf8")).toBe(manifest);
+  });
+
+  it("never answers signed out over a copy it could not clear — and names the place", async () => {
+    // Under a doctor backup's name, but no database: nothing can be rewritten in it.
+    fs.writeFileSync(path.join(STATE, "openclaw.sqlite.doctor-cron-1797076646447-27cb1bfc-375e-45da-85fa-24d9e2f05a60.bak"), `not a database ${ACCESS}`);
+    const result = await signOutOfProvider("anthropic");
+    expect(result).toMatchObject({ ok: false, kind: "still_signed_in" });
+    expect((result as { error: string }).error).toContain("could not be removed from OpenClaw's database backups");
+  });
+
+  it("reads a copy bigger than any one string in chunks — a value across a chunk's edge too", async () => {
+    // Past the ~512 MB a string may hold; sparse, so it costs no disk.
+    const big = path.join(STATE, "openclaw.sqlite.pre-startup-migration-0b6c1f0e-1d2b-4c3a-9e8f-7a6b5c4d3e2f.bak");
+    const size = 513 * 1024 * 1024;
+    fs.writeFileSync(big, "");
+    fs.truncateSync(big, size);
+    expect(await signOutOfProvider("anthropic")).toMatchObject({ ok: true });
+
+    // The next sign-in's value, straddling the first chunk's edge.
+    box.gatewayStore["anthropic:default"] = { provider: "anthropic", type: "oauth", secrets: [ACCESS, REFRESH] };
+    box.config = everyProviderConfig();
+    const fd = fs.openSync(big, "r+");
+    fs.writeSync(fd, Buffer.from(ACCESS), 0, ACCESS.length, 8 * 1024 * 1024 - 10);
+    fs.closeSync(fd);
+    const result = await signOutOfProvider("anthropic");
+    fs.rmSync(big, { force: true });
+    expect(result).toMatchObject({ ok: false, kind: "still_signed_in" });
+    expect((result as { error: string }).error).toContain("could not be removed from OpenClaw's database backups");
+    expect((result as { error: string }).error).not.toContain("could not be checked");
+  }, 60_000);
+
+  it("names the state database when it had to be compacted and was not, whatever its bytes say", async () => {
+    // The value split over an overflow page: no byte scan sees it.
+    fs.writeFileSync(LIVE, `live row ${OPENROUTER_KEY}`);
+    fs.rmSync(`${LIVE}-wal`, { force: true });
+    box.compactRefused = true;
+    const result = await signOutOfProvider("anthropic");
+    expect(result).toMatchObject({ ok: false, kind: "still_signed_in" });
+    expect((result as { error: string }).error).toContain("OpenClaw's state database");
+  });
 });
 
 describe("signOutOfProvider — Hermes", () => {
