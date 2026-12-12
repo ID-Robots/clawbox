@@ -3945,6 +3945,25 @@ describe("POST /setup-api/ai-models/configure", () => {
       }
     });
 
+    it("lets that model through on a box that also holds a separate Anthropic key, as the old save judged the profiles it would leave", async () => {
+      const { promises: nodeFsp } = await import("fs");
+      const realRead = nodeFsp.readFile.bind(nodeFsp);
+      const surfaceRead = vi.spyOn(nodeFsp, "readFile").mockImplementation((async (file: Parameters<typeof realRead>[0], ...rest: unknown[]) =>
+        /catalog-cache[\\/]anthropic\.json$/.test(String(file))
+          ? JSON.stringify({ models: [{ id: "claude-opus-5-5" }] })
+          : (realRead as (...args: unknown[]) => Promise<unknown>)(file, ...rest)) as typeof nodeFsp.readFile);
+      mockReadOpenClawConfig.mockResolvedValue({ auth: { profiles: { "anthropic:work-key": { provider: "anthropic", mode: "api_key" } } } });
+      try {
+        const res = await configurePost(jsonRequest({ provider: "anthropic", authMode: "subscription", oauthHandoff: true, model: "claude-imaginary-9" }));
+
+        expect(res.status).toBe(200);
+        expect(accountList.addOAuthAccount).toHaveBeenCalledTimes(1);
+        expect(await (accountList.setChatModel.mock.calls[0][0] as Request).json()).toMatchObject({ model: "anthropic/claude-imaginary-9" });
+      } finally {
+        surfaceRead.mockRestore();
+      }
+    });
+
     it("leaves a box whose chat runs on Hermes to the save it always had", async () => {
       accountList.harness.value = "hermes";
 

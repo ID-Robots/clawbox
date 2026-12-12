@@ -2689,10 +2689,19 @@ async function signChatInThroughAccountListLocked(model: string, signedIn: strin
   if (model && !isValidModelId("anthropic", model)) {
     return NextResponse.json({ error: `Invalid anthropic model ID: ${model}` }, { status: 400 });
   }
-  // So is one well-formed but in no Claude catalogue this box knows. This
-  // sign-in is a subscription one by definition.
+  // So is one well-formed but in no Claude catalogue this box knows, asked as
+  // the old save asked it: of the profiles on disk plus the one this sign-in
+  // leaves — the list account as the gateway holds it (`anthropic:clawbox-<id>`,
+  // mode `token`). A separate Anthropic key keeps the box out of
+  // subscription-only mode, and the id is allowed.
   if (model) {
-    const offSurface = await offSurfaceClaudeModelMessage("anthropic", model, () => true);
+    const offSurface = await offSurfaceClaudeModelMessage("anthropic", model, async () => {
+      const existing = await readOpenClawConfig().catch(() => null);
+      return isClaudeSubscriptionOnly({
+        ...(existing?.auth?.profiles ?? {}),
+        "anthropic:clawbox-00000000": { provider: "anthropic", mode: "token" },
+      });
+    });
     if (offSurface) return NextResponse.json({ error: offSurface }, { status: 400 });
   }
   const handoff = await readHandoffTokens();
