@@ -11,6 +11,7 @@
  * sandbox, the hand-back and the notice are the real runner's.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { execFileSync } from "child_process";
 import fs from "fs";
 import os from "os";
 import path from "path";
@@ -64,8 +65,8 @@ function stdinLog(): string[] {
   return fs.readFileSync(file, "utf-8").split(STDIN_DELIMITER).map((e) => e.trim()).filter(Boolean);
 }
 
-/** A harness that reports success every time and writes fixed.txt from invocation `fixOn` on (never, by default). */
-function installHarness(fixOn = Infinity): void {
+/** A harness that reports success every time and writes fixed.txt in its folder from invocation `fixOn` on (never, by default); `extra` is shell run after that. */
+function installHarness(fixOn = Infinity, extra = "true"): void {
   const counter = path.join(base, "invocations");
   fs.writeFileSync(path.join(binDir, "claude"), "#!/usr/bin/env bash\nexit 0\n", { mode: 0o755 });
   fs.writeFileSync(path.join(binDir, "claude-ds"), [
@@ -74,7 +75,8 @@ function installHarness(fixOn = Infinity): void {
     `printf '%s\\n%s\\n' "$STDIN" '${STDIN_DELIMITER}' >> "${path.join(base, "stdin.log")}"`,
     `echo x >> "${counter}"`,
     `COUNT=$(wc -l < "${counter}")`,
-    Number.isFinite(fixOn) ? `if [ "$COUNT" -ge ${fixOn} ]; then printf 'ok\\n' > "${path.join(projectDir, "fixed.txt")}"; fi` : "true",
+    Number.isFinite(fixOn) ? `if [ "$COUNT" -ge ${fixOn} ]; then printf 'ok\\n' > "$PWD/fixed.txt"; fi` : "true",
+    extra,
     `printf '%s\\n' '${INIT}' '${RESULT}'`,
     "exit 0",
   ].join("\n"), { mode: 0o755 });
@@ -197,5 +199,44 @@ describe("no finish steps", () => {
     expect(projectFinishStepsPlan).not.toHaveBeenCalled();
     expect(run.finishSteps).toBeNull();
     expect(stdinLog()).toHaveLength(1);
+  });
+});
+
+describe("a run in a copy of its own (a git project)", () => {
+  const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-C", cwd, ...args], { encoding: "utf8", env: { ...process.env, GIT_CONFIG_NOSYSTEM: "1", GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@example.com", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@example.com" } }).trim();
+  let gitProject: string;
+
+  beforeEach(() => {
+    const projects = path.join(base, "home", "Projects");
+    gitProject = path.join(projects, "alpha");
+    fs.mkdirSync(gitProject, { recursive: true });
+    fs.writeFileSync(path.join(gitProject, "README.md"), "# alpha\n");
+    git(gitProject, "init", "--quiet", "-b", "main");
+    git(gitProject, "add", "-A");
+    git(gitProject, "commit", "--quiet", "-m", "first");
+    writeConfig({ coding_agent_default_directory: projects });
+  });
+
+  it("is not merged while its finish steps still fail, and is merged once a Resume makes them pass", async () => {
+    // Every turn commits what it wrote on the run's branch; the third (the owner's Resume) writes fixed.txt.
+    installHarness(3, "echo x >> \"$PWD/work.txt\"; git add -A && git commit -qm work");
+    const started = await lib.startRun({ task: "build it", directory: "alpha", source: "owner" });
+    const gaveUp = await settledForGood(started.id);
+    expect(gaveUp.status).toBe("gave_up");
+    await vi.waitFor(() => expect(lib.getRun(started.id)?.progress.join("\n")).toContain("The run's copy of the project was kept: its finish steps still fail, and Resume carries on in it"), { timeout: 20_000 });
+    const kept = lib.getRun(started.id)!;
+    expect(kept.worktree?.removed).toBe(false);
+    expect(kept.worktree?.result ?? null).toBeNull();
+    // Nothing of the failing work is in the project's base.
+    expect(fs.existsSync(path.join(gitProject, "work.txt"))).toBe(false);
+    expect(git(gitProject, "log", "--format=%s", "main")).toBe("first");
+
+    announceCodingAgent.mockClear();
+    await lib.resumeRun(started.id);
+    const done = await settledForGood(started.id);
+    expect(done.status).toBe("completed");
+    expect(done.finishSteps).toMatchObject({ verdict: "passed" });
+    await vi.waitFor(() => expect(lib.getRun(started.id)?.worktree?.result?.kind).toBe("merged"), { timeout: 20_000 });
+    expect(git(gitProject, "show", "main:fixed.txt")).toBe("ok");
   });
 });

@@ -14740,6 +14740,13 @@ async function settleRunWorktree(run: CodingRun, wt: RunWorktree | null = run.wo
       persist(true);
       return;
     }
+    // Its finish steps still fail (TASK-3447): work whose own checks fail is
+    // not merged. Kept like a paused run's copy, for the owner's Resume.
+    if (run.status === "gave_up" && run.finishSteps?.verdict === "needs_owner") {
+      say(RUNNER_STEP.worktreeKept("its finish steps still fail, and Resume carries on in it"));
+      persist(true);
+      return;
+    }
     // Settled lost at boot while nobody could say whether its scope was still
     // up (reconcileAfterRestart): the tree is not this settle's to touch.
     if (store.keepTrees.delete(run.id)) {
