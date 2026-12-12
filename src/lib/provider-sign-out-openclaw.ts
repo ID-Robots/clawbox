@@ -240,24 +240,37 @@ async function everyCopy(copiesDir: string): Promise<string[]> {
  */
 const PENDING_KEY = "provider_sign_out_pending";
 
-/** The whole record, or null when data/config.json could not be read: then what an earlier sign-out left is not known. */
-async function readPending(): Promise<Record<string, unknown> | null> {
+const isPlainObject = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
+
+/**
+ * The whole record, or null when data/config.json could not be read: then
+ * what an earlier sign-out left is not known. `malformed` when a record is
+ * there and is none: not known either, though it may be written over.
+ */
+async function readPending(): Promise<{ record: Record<string, unknown>; malformed: boolean } | null> {
   const read = await getKnown(PENDING_KEY).catch(() => ({ value: undefined, known: false }));
   if (!read.known) return null;
   const value = read.value;
-  return value && typeof value === "object" && !Array.isArray(value) ? { ...(value as Record<string, unknown>) } : {};
+  if (value === undefined) return { record: {}, malformed: false };
+  return isPlainObject(value) ? { record: { ...value }, malformed: false } : { record: {}, malformed: true };
 }
 
 interface PendingSlot { prints: CopyFingerprint[]; unproven: string[] }
 
-/** One row's slot of the record. The first shape kept only the fingerprints. */
-function slotOf(raw: unknown): PendingSlot {
-  const slot: Record<string, unknown> = Array.isArray(raw) ? { prints: raw } : raw && typeof raw === "object" ? raw as Record<string, unknown> : {};
-  return {
-    prints: Array.isArray(slot.prints) ? slot.prints.filter(isCopyFingerprint) : [],
-    // Only ever compared with the copies listed now: a path that is none of them names nothing.
-    unproven: Array.isArray(slot.unproven) ? slot.unproven.filter((file): file is string => typeof file === "string") : [],
-  };
+/**
+ * One row's slot of the record (the first shape kept only the fingerprints);
+ * empty when there is none, null when one is there and is not what this
+ * module writes.
+ */
+function slotOf(raw: unknown): PendingSlot | null {
+  if (raw === undefined) return { prints: [], unproven: [] };
+  const slot = Array.isArray(raw) ? { prints: raw } : isPlainObject(raw) ? raw : null;
+  const prints = slot?.prints ?? [];
+  const unproven = slot?.unproven ?? [];
+  if (!Array.isArray(prints) || !prints.every(isCopyFingerprint)) return null;
+  // Only ever compared with the copies listed now: a path that is none of them names nothing.
+  if (!Array.isArray(unproven) || !unproven.every((file) => typeof file === "string")) return null;
+  return slot ? { prints, unproven } : null;
 }
 
 /**
@@ -445,12 +458,14 @@ export async function prepareOpenclawSignOut(rowId: string, token: string | null
   // An earlier sign-out of the row that could not clear every copy: its
   // values, read back out of the copies that still hold them.
   const pendingRead = await readPending();
-  // A record that could not be read: an earlier sign-out's copies are not
-  // known, so this one is never called clean (the read-back says so).
-  const pendingUnread = pendingRead === null;
-  const pendingAll = pendingRead ?? {};
+  const pendingAll = pendingRead?.record ?? {};
   const pendingSlot = `openclaw:${rowId}`;
-  const { prints: pending, unproven: carried } = slotOf(pendingAll[pendingSlot]);
+  const slot = slotOf(pendingAll[pendingSlot]);
+  // A record that could not be read, or is not one: an earlier sign-out's
+  // copies are not known, so this one is never called clean (the read-back
+  // says so).
+  const pendingUnread = pendingRead === null || pendingRead.malformed || slot === null;
+  const { prints: pending, unproven: carried } = slot ?? { prints: [], unproven: [] };
   const copiesDir = path.dirname(CONFIG_PATH);
   const recovered = pending.length > 0 ? (await valuesByFingerprint(await everyCopy(copiesDir), pending)).values : [];
   const recoveredPrints = new Set(recovered.map((value) => copyFingerprint(value).sha256));
@@ -459,7 +474,11 @@ export async function prepareOpenclawSignOut(rowId: string, token: string | null
   // by a scrub only when every value it removed is known again.
   const everyEarlierValueKnown = pending.length > 0 && pendingUnfound.length === 0;
   const stateDbFile = gatewayAuthPaths().sharedDb;
-  const carriedState = carried.includes(stateDbFile);
+  // A state database that is gone holds nothing: only one that is there, or cannot be looked at, is compacted again.
+  const carriedState = carried.includes(stateDbFile) && await fs.stat(stateDbFile).then(
+    () => true,
+    (err: NodeJS.ErrnoException) => err?.code !== "ENOENT" && err?.code !== "ENOTDIR",
+  );
   const held = storeHeld || profileIds.length > 0 || leftovers.length > 0 || recovered.length > 0 || carried.length > 0;
   const secrets = [...new Set([...valuesAt(before, leftovers), ...(rowId === CLAWAI_ROW && isScrubbableSecret(token) ? [token] : []), ...storeSecrets, ...recovered])];
   const baseline = held && active ? await readGatewayConfigBaseline() : null;
@@ -555,13 +574,15 @@ export async function prepareOpenclawSignOut(rowId: string, token: string | null
     if (unfinished) {
       for (const print of [...pending, ...secrets.filter(isSearchableSecret).map(copyFingerprint)]) prints.set(print.sha256, print);
     }
-    if (unfinished ? prints.size === 0 && unproven.length === 0 : !Object.hasOwn(pendingAll, pendingSlot)) return;
+    // (A record that is not one is written over, once it has been named.)
+    if (unfinished ? prints.size === 0 && unproven.length === 0 && !pendingUnread : !Object.hasOwn(pendingAll, pendingSlot)) return;
     try {
-      const record = await readPending();
-      if (record === null) throw new Error("data/config.json could not be read");
+      const read = await readPending();
+      if (read === null) throw new Error("data/config.json could not be read");
+      const { record } = read;
       if (unfinished) {
         // What a record this sign-out could not read kept for the row stays kept.
-        const kept = pendingUnread ? slotOf(record[pendingSlot]) : { prints: [], unproven: [] };
+        const kept = (pendingUnread ? slotOf(record[pendingSlot]) : null) ?? { prints: [], unproven: [] };
         for (const print of kept.prints) prints.set(print.sha256, print);
         record[pendingSlot] = { prints: [...prints.values()], unproven: [...new Set([...unproven, ...kept.unproven])] };
       } else {
