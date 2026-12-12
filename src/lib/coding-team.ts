@@ -76,6 +76,8 @@ import path from "@/lib/runtime-path";
 import { processStore } from "@/lib/process-store";
 import {
   CodingAgentError,
+  getAcceptanceChecks,
+  getAcceptanceMinFiles,
   getAutoPr,
   getDefaultDirectory,
   getMaxParallelRuns,
@@ -139,7 +141,24 @@ import { hintInFolder, toFolderPaths } from "@/lib/coding-worktree-paths";
 import { isInside } from "@/lib/file-guard";
 import { listProjectFolders as listMultiFolderProjects } from "@/lib/project-folders";
 import { healWorktreePaths } from "@/lib/coding-worktree-heal";
-import { answerHead, FINAL_REVIEWER_BRIEF, finalReviewerTask, finalReviewRoom, parseVerdict, REVIEWER_BRIEF, REVIEWER_NUDGE, reviewerTask, SHELL_REVIEWER_BRIEF, type ReviewCheckout, type Verdict } from "@/lib/coding-team-reviewer";
+import { answerHead, FINAL_REVIEWER_BRIEF, finalReviewerTask, finalReviewRoom, parseVerdict, REVIEWER_BRIEF, REVIEWER_NUDGE, reviewChecks, reviewerNudge, reviewerTask, SHELL_REVIEWER_BRIEF, withReviewChecks, type ReviewCheckout, type Verdict } from "@/lib/coding-team-reviewer";
+import {
+  acceptanceOpenPoint,
+  boundEvidence,
+  CHECKER_BRIEF,
+  checkerTask,
+  failedChecks,
+  MAX_ACCEPTANCE_NOTE_CHARS,
+  MAX_CHECK_TEXT_CHARS,
+  newRunAcceptance,
+  parseRunAcceptance,
+  readAcceptanceInput,
+  type AcceptanceCheck,
+  type AcceptanceEvidence,
+  type RunAcceptance,
+} from "@/lib/coding-acceptance";
+import { askAcceptanceRound } from "@/lib/coding-acceptance-check";
+import { redactForRun } from "@/lib/secret-redact";
 import { runProjectSuite, SUITE_GATE_TIMEOUT_MS, suiteFailure, suiteNote, suiteRejection } from "@/lib/coding-team-suite";
 import { ciFailureLine, ciFixNotes, goalRefusesPullRequest, goalWantsMerge, goalWantsPullRequest, MAX_TEAM_CI_ROUNDS, readCiFailure, type CiFailure } from "@/lib/coding-ci";
 import { decideMerge, markPullRequestReady, mergePullRequest, openPullRequest, readPullRequest } from "@/lib/coding-pr";
@@ -196,7 +215,7 @@ import {
  */
 export type TeamView = TeamBoard & { agents: TeamAgents; advice: TeamAdvice | null; queuePosition?: number };
 import { TeamBus, type Delivered, type TeamMessage } from "@/lib/coding-team-bus";
-import { clippedNote, leadRoom, leadShouldRun, leadTask, parsePlan, parseReplan, PLANNER_BRIEF, providerWords, REPLAN_BRIEF, replanContext, replanTask, withBoxWidth, type PlanFailure, type PlanParse } from "@/lib/coding-team-planner";
+import { clippedNote, leadRoom, leadShouldRun, leadTask, parsePlan, parseReplan, PLANNER_BRIEF, providerWords, REPLAN_BRIEF, replanContext, replanTask, withBoxWidth, withPlannedChecks, type DroppedChecks, type PlanFailure, type PlanParse } from "@/lib/coding-team-planner";
 
 /** A team stops after this many alerts: something is going wrong repeatedly. */
 export const MAX_ALERTS = 3;
@@ -1445,7 +1464,11 @@ function blindReplanTask(goal: string, reason: string): string {
  */
 async function planTeam(team: LiveTeam, source: CodingRunSource, width: number, adoptPlanner: string | null): Promise<number | null> {
   const { board, bus } = team;
-  const brief = () => withBoxWidth(PLANNER_BRIEF, width);
+  // The owner's acceptance switch, read once for the plan: the planner is
+  // asked for each task's checks only while it is on, and the tasks it posts
+  // carry a record only then — off, the brief and the tasks are today's.
+  const checksOn = await acceptanceSwitch();
+  const brief = () => withBoxWidth(checksOn ? withPlannedChecks(PLANNER_BRIEF) : PLANNER_BRIEF, width);
 
   // 1. The planner: a read-only run whose final message is the plan — once
   //    the box has a slot for it. A box busy with other runs makes the team
@@ -1602,9 +1625,11 @@ async function planTeam(team: LiveTeam, source: CodingRunSource, width: number, 
     const { files, entryPoints, testCommands, gotchas } = plan.repoMap;
     bus.send(PLANNER, { type: "repo_map", files, entry_points: entryPoints, test_commands: testCommands, gotchas });
   }
-  for (const task of plan.tasks) bus.send(PLANNER, { type: "task", ...task });
+  for (const { checks, ...task } of plan.tasks) bus.send(PLANNER, { type: "task", ...task, ...(checksOn ? { acceptance: taskAcceptance(checksOn, checks) } : {}) });
   // Text over its bound was cut, not refused: one note says so — never an alert.
   if (plan.clipped) bus.send(SYSTEM, { type: "note", text: clippedNote(plan.clipped) });
+  // So was a list of checks the reader would not take: dropped, the worker drafts.
+  if (checksOn && plan.droppedChecks) bus.send(SYSTEM, { type: "note", text: droppedChecksNote(plan.droppedChecks) });
   return plan.tasks.length;
 }
 
@@ -2055,6 +2080,8 @@ async function runAsSingleRun(team: LiveTeam, tasks: readonly TeamTask[], source
           effort: board.effort,
           // The team's worker: on the owner's worker provider, model and effort.
           modelRole: "worker",
+          // The plan's checks are this run's: the single run's own checker judges them.
+          ...singleRunAcceptance(tasks),
         });
       } catch (err) {
         if (err instanceof SlotsFullError && Date.now() - waitingSince < RUN_BUDGET_MS) {
@@ -2091,6 +2118,9 @@ async function runAsSingleRun(team: LiveTeam, tasks: readonly TeamTask[], source
   // same tree and does the merge home itself.
   const home = ok && settled ? ((await waitForRunHome(settled.id, SINGLE_RUN_SETTLE_WAIT_MS)) ?? settled) : null;
   if (team.stopRequested) return;
+  // What the run's checker found, on the plan's one task: the run's list and
+  // its results are the task's — whatever its settle decided with them.
+  if (tasks.length === 1) takeRunChecks(team, first.task_id, getRun(run.id));
   const landing = ok && settled && home ? runLanding({ directory: settled.directory, worktree: home.worktree ?? settled.worktree, pr: home.pr ?? settled.pr }, board.directory) : null;
   // A team in its own copy whose run opened a pull request: the run's settle
   // parks its branch for that pull request instead of merging it into the
@@ -2495,6 +2525,8 @@ async function workTask(team: LiveTeam, task: TeamTask, source: CodingRunSource,
       extraBrief: withRepoMap(WORKER_BRIEF, board, worktree?.path ?? null),
       cpuShare: team.workerSlots,
       effort: board.effort,
+      // The task's checks are its worker's to work to, rather than a list of its own to draft.
+      ...workerAcceptance(board, current, worktree?.path ?? null),
     });
   } catch (err) {
     // Refused for ROOM at the spawn: a start of someone else's took the slot
@@ -2555,6 +2587,8 @@ async function finishWork(team: LiveTeam, task: TeamTask, source: CodingRunSourc
   }
   const ok = settled?.status === "completed";
   let result = settled?.summary?.trim() || settled?.error || (ok ? "(no summary)" : `The run ended ${settled?.status ?? "without a record"}.`);
+  // The list its worker drafted, when the task had none: the task's from now on.
+  takeRunChecks(team, task.task_id, settled);
 
   // What the worker wrote and removed again before it settled — a probe page a
   // verifier made and deleted (bench, 2026-09-26) — is looked for now, while
@@ -2762,19 +2796,23 @@ async function finishWork(team: LiveTeam, task: TeamTask, source: CodingRunSourc
     }
     const mode: ReviewMode = board.shape?.review ?? "each";
     if (mode !== "each") {
-      bus.send(REVIEWER, {
-        type: "review",
-        task_id: task.task_id,
-        verdict: "accepted",
-        notes: mode === "final" ? "Accepted by rule; the team's final review checks the merged result." : "Accepted by rule: the plan asked for no reviewer run.",
-      });
+      // No reviewer per task — but a task whose checks are worth a run gets
+      // its checker, whose list is the verdict (`checkerApplies`).
+      if (checkerApplies(board, task.task_id, files)) {
+        const ruled = await reviewTask(team, task, source, { files, report: result, strayed }, starting, { workerRunId: run.id, checker: true });
+        if (team.stopRequested) return false;
+        if (!underReview(board, task.task_id)) return true;
+        postVerdict(team, task.task_id, ruled);
+        return true;
+      }
+      bus.send(REVIEWER, { type: "review", task_id: task.task_id, verdict: "accepted", notes: ruleNotes(mode) });
       return true;
     }
-    const verdict = await reviewTask(team, task, source, { files, report: result, strayed }, starting);
+    const verdict = await reviewTask(team, task, source, { files, report: result, strayed }, starting, { workerRunId: run.id });
     if (team.stopRequested) return false;
     // Held while the reviewer read it: the verdict is on a result already set aside.
     if (!underReview(board, task.task_id)) return true;
-    bus.send(REVIEWER, { type: "review", task_id: task.task_id, ...verdict });
+    postVerdict(team, task.task_id, verdict);
   }
   return true;
 }
@@ -2814,6 +2852,10 @@ function adoptTask(team: LiveTeam, task: TeamTask, source: CodingRunSource, star
  */
 async function adoptReview(team: LiveTeam, task: TeamTask, source: CodingRunSource, starting: ReadonlySet<string>): Promise<boolean> {
   const { board, bus } = team;
+  // A team with no reviewer per task whose task holds acceptance checks: the
+  // run under way was its checker (`checkerApplies`), never a reviewer.
+  const mode: ReviewMode = board.shape?.review ?? "each";
+  const checkerMode = mode !== "each" && task.acceptance !== null;
   if (task.reviewRunId) {
     const settled = await settle(team, task.reviewRunId);
     if (team.stopRequested) return false;
@@ -2822,18 +2864,32 @@ async function adoptReview(team: LiveTeam, task: TeamTask, source: CodingRunSour
       if (fs.existsSync(checkout)) await removeWorktree(board.directory, checkout, { dropBranch: workerBranchName(board.id, `review-${task.task_id}`, task.attempts) });
     }
     if (!underReview(board, task.task_id)) return true;
-    const parsed = settled?.status === "completed" ? parseVerdict(settled.resultText ?? settled.summary) : null;
-    if (parsed?.ok) {
-      bus.send(REVIEWER, { type: "review", task_id: task.task_id, ...parsed.verdict });
-      return true;
+    const said = settled?.status === "completed" ? settled.resultText ?? settled.summary : null;
+    if (checkerMode) {
+      // A team checker's answer is its checks alone: what it found decides,
+      // and an answer with none is "not checked" — never a second checker.
+      if (settled) {
+        postVerdict(team, task.task_id, await judgeChecks(team, task.task_id, { text: said, runId: settled.id }, null, { inPlace: false, workerRunId: workerRunOf(board, task.task_id), mode }));
+        return true;
+      }
+    } else {
+      const parsed = said !== null ? parseVerdict(said) : null;
+      if (parsed?.ok) {
+        postVerdict(team, task.task_id, await judgeChecks(team, task.task_id, { text: said, runId: settled!.id }, parsed.verdict, { inPlace: !board.branch, workerRunId: workerRunOf(board, task.task_id), mode }));
+        return true;
+      }
     }
   }
   const workerId = workerRunOf(board, task.task_id);
   const files = (workerId ? getRun(workerId)?.filesTouched : null) ?? [];
-  const verdict = await reviewTask(team, task, source, { files, report: task.result ?? "", strayed: outsideHint(files, task.files_hint) }, starting);
+  if (checkerMode && !checkerApplies(board, task.task_id, files)) {
+    bus.send(REVIEWER, { type: "review", task_id: task.task_id, verdict: "accepted", notes: ruleNotes(mode) });
+    return true;
+  }
+  const verdict = await reviewTask(team, task, source, { files, report: task.result ?? "", strayed: outsideHint(files, task.files_hint) }, starting, { workerRunId: workerId, ...(checkerMode ? { checker: true } : {}) });
   if (team.stopRequested) return false;
   if (!underReview(board, task.task_id)) return true;
-  bus.send(REVIEWER, { type: "review", task_id: task.task_id, ...verdict });
+  postVerdict(team, task.task_id, verdict);
   return true;
 }
 
@@ -2863,14 +2919,23 @@ async function adoptReview(team: LiveTeam, task: TeamTask, source: CodingRunSour
  * whose worktree is still being added has no persisted run, and without its
  * reservation the memory guard would see no run going and let the reviewer
  * take the headroom that worker was dispatched against.
+ *
+ * A task that holds acceptance checks has them judged by this same run — the
+ * reviewer IS its checker — and they can turn its verdict (`judgeChecks`).
+ * `opts.checker`: a team with no reviewer per task (review `final` or `none`)
+ * whose task's checks are worth a run (`checkerApplies`) gets a CHECKER here
+ * instead, in the same throwaway checkout, on the checker's brief, whose list
+ * alone is the verdict. `opts.workerRunId` is what the round hook is asked with.
  */
-async function reviewTask(team: LiveTeam, task: TeamTask, source: CodingRunSource, work: { files: string[]; report: string; strayed: string[] }, starting: ReadonlySet<string>): Promise<{ verdict: "accepted" | "rejected"; notes: string }> {
+async function reviewTask(team: LiveTeam, task: TeamTask, source: CodingRunSource, work: { files: string[]; report: string; strayed: string[] }, starting: ReadonlySet<string>, opts: { workerRunId: string | null; checker?: boolean } = { workerRunId: null }): Promise<Ruled> {
   const { board, bus } = team;
   const role: RunTeam = { id: board.id, role: "reviewer", taskId: task.task_id };
+  const who = opts.checker ? "checker" : "reviewer";
   const noReviewer = (reason: string): { verdict: "accepted"; notes: string } => {
     team.uncountedAlerts += 1;
-    bus.send(SYSTEM, { type: "alert", task_id: task.task_id, reason: `No reviewer for ${task.task_id}: ${reason}` });
-    return { verdict: "accepted", notes: "Accepted by rule: the reviewer could not start." };
+    bus.send(SYSTEM, { type: "alert", task_id: task.task_id, reason: `No ${who} for ${task.task_id}: ${reason}` });
+    leaveUnchecked(team, task.task_id, `the ${who} could not start: ${reason}`, null);
+    return { verdict: "accepted", notes: `Accepted by rule: the ${who} could not start.` };
   };
   // The shell reviewer's throwaway worktree of the team's branch, or null in place.
   let shell: ReviewCheckout | null = null;
@@ -2879,12 +2944,12 @@ async function reviewTask(team: LiveTeam, task: TeamTask, source: CodingRunSourc
     if (!made.ok) return noReviewer(`no checkout for the review: ${firstLine(made.detail, 200)}`);
     shell = { folder: made.path, project: board.directory, branch: board.branch, base: board.base };
     try {
-      return await reviewIn(team, task, source, work, starting, role, shell, noReviewer);
+      return await reviewIn(team, task, source, work, starting, role, shell, noReviewer, opts);
     } finally {
       await removeWorktree(board.directory, made.path, { dropBranch: made.branch });
     }
   }
-  return reviewIn(team, task, source, work, starting, role, null, noReviewer);
+  return reviewIn(team, task, source, work, starting, role, null, noReviewer, opts);
 }
 
 /** `reviewTask`'s run, in the shell reviewer's checkout (`shell`) or, in place, the project. */
@@ -2897,8 +2962,15 @@ async function reviewIn(
   role: RunTeam,
   shell: ReviewCheckout | null,
   noReviewer: (reason: string) => { verdict: "accepted"; notes: string },
-): Promise<{ verdict: "accepted" | "rejected"; notes: string }> {
+  opts: { workerRunId: string | null; checker?: boolean },
+): Promise<Ruled> {
   const { board, bus } = team;
+  const mode: ReviewMode = board.shape?.review ?? "each";
+  // A checker stands only in a shell (`checkerApplies` asks for the team's branch).
+  const checker = opts.checker === true && shell !== null ? shell : null;
+  // The task's checks as the run is handed them: none — the briefs and the
+  // task text as they always were — while it holds no list.
+  const listed = heldChecks(board, task.task_id);
   // `resumeOf` names the reviewer run whose own session a re-ask continues (verdictOf).
   const start = async (resumeOf: string | null): Promise<CodingRun | { reason: string; wait: boolean }> => {
     // The orchestrator's own look first, as for a worker; the spawn asks
@@ -2909,12 +2981,18 @@ async function reviewIn(
     // The reviewer works on the merged work, in its checkout or the project:
     // a path the worker wrote in its worktree — gone by now — is said there.
     const here = (text: string) => toFolderPaths(text, board.directory, shell?.folder ?? board.directory);
-    const review = () => reviewerTask({ taskId: task.task_id, description: here(task.task_description), files: work.files, strayed: work.strayed, report: here(work.report), goal: board.goal, checkout: shell });
-    const brief = shell ? withRepoMap(SHELL_REVIEWER_BRIEF, board, shell.folder) : withRepoMap(REVIEWER_BRIEF, board, null);
+    const checks = listed.map((c) => ({ ...c, text: here(c.text) }));
+    const review = () => checker
+      ? checkerTask({ runId: opts.workerRunId ?? task.task_id, task: here(task.task_description), checks, files: work.files, place: { folder: checker.folder, checkout: { branch: checker.branch, project: checker.project } } })
+      : reviewerTask({ taskId: task.task_id, description: here(task.task_description), files: work.files, strayed: work.strayed, report: here(work.report), goal: board.goal, checkout: shell, ...(checks.length ? { checks } : {}) });
+    const asked = (base: string) => (checks.length ? withReviewChecks(base, shell !== null) : base);
+    const brief = checker
+      ? withRepoMap(CHECKER_BRIEF, board, checker.folder)
+      : shell ? withRepoMap(asked(SHELL_REVIEWER_BRIEF), board, shell.folder) : withRepoMap(asked(REVIEWER_BRIEF), board, null);
     const readOnly = shell ? {} : { readOnly: true };
     try {
       return await startRun(resumeOf
-        ? { task: REVIEWER_NUDGE, resumeRunId: resumeOf, source, team: role, ...readOnly, extraBrief: brief, effort: board.effort }
+        ? { task: reviewerNudge(checks.length > 0), resumeRunId: resumeOf, source, team: role, ...readOnly, extraBrief: brief, effort: board.effort }
         : {
           task: review(),
           projectId: shell ? null : board.projectId,
@@ -2961,8 +3039,14 @@ async function reviewIn(
   // Held meanwhile (`holdDependents` stops its reviewer too): nothing to rule on, and nothing to alert about.
   const dropped = { verdict: "accepted" as const, notes: "The task was held during its review." };
   if (!underReview(board, task.task_id)) return dropped;
+  if (checker) {
+    // No verdict to ask again for: what the checker found decides, and an
+    // answer with nothing found is "not checked" (`judgeChecks`).
+    return judgeChecks(team, task.task_id, { text: settled?.status === "completed" ? settled.resultText ?? settled.summary : null, runId: run.id, ended: settled?.status ?? "without a record" }, null, { inPlace: false, workerRunId: opts.workerRunId, mode });
+  }
   if (settled?.status !== "completed") {
     bus.send(SYSTEM, { type: "alert", task_id: task.task_id, reason: `The reviewer of ${task.task_id} (${run.id}) ended ${settled?.status ?? "without a record"}.` });
+    leaveUnchecked(team, task.task_id, `the reviewer ended ${settled?.status ?? "without a record"}`, run.id);
     return { verdict: "accepted", notes: "Accepted by rule: the reviewer did not finish." };
   }
   const answer = await verdictOf(team, settled, `The reviewer of ${task.task_id}`, task.task_id, launch);
@@ -2970,9 +3054,10 @@ async function reviewIn(
   if (!underReview(board, task.task_id)) return dropped;
   if (!answer.ok) {
     bus.send(SYSTEM, { type: "alert", task_id: task.task_id, reason: answer.alert });
+    leaveUnchecked(team, task.task_id, `the reviewer gave no verdict: ${answer.reason}`, run.id);
     return { verdict: "accepted", notes: `Accepted by rule: ${answer.reason}` };
   }
-  return answer.verdict;
+  return judgeChecks(team, task.task_id, { text: answer.text, runId: answer.runId }, answer.verdict, { inPlace: shell === null, workerRunId: opts.workerRunId, mode });
 }
 
 /**
@@ -2996,11 +3081,12 @@ async function verdictOf(
   who: string,
   taskId: string | null,
   reask: (runId: string) => Promise<CodingRun | { reason: string } | null>,
-): Promise<{ ok: true; verdict: Verdict } | { ok: false; reason: string; alert: string } | null> {
+): Promise<{ ok: true; verdict: Verdict; text: string | null; runId: string } | { ok: false; reason: string; alert: string } | null> {
   const { board, bus } = team;
   const first = settled.resultText ?? settled.summary;
   const parsed = parseVerdict(first);
-  if (parsed.ok) return parsed;
+  // With the answer it was read from: the task's acceptance checks are read there too.
+  if (parsed.ok) return { ...parsed, text: first, runId: settled.id };
   if (!parsed.missing) return { ok: false, reason: parsed.reason, alert: `${who} gave no verdict: ${parsed.reason}` };
   if (team.stopRequested) return null;
   bus.send(SYSTEM, { type: "note", ...(taskId ? { task_id: taskId } : {}), text: `${who} answered without a JSON verdict; asking it once more for the verdict alone. It answered: ${answerHead(first)}` });
@@ -3022,10 +3108,231 @@ async function verdictOf(
   }
   const second = resettled.resultText ?? resettled.summary;
   const reparsed = parseVerdict(second);
-  if (reparsed.ok) return reparsed;
+  if (reparsed.ok) return { ...reparsed, text: second, runId: resettled.id };
   if (!reparsed.missing) return { ok: false, reason: reparsed.reason, alert: `${who} gave no verdict: ${reparsed.reason}` };
   // Worded short: an alert is one line of 300 characters, and the quote is the point.
   return { ok: false, reason: reparsed.reason, alert: `${who} gave no verdict: asked twice, it answered ${second?.trim() ? `no JSON object — ${answerHead(second)}` : "nothing"}` };
+}
+
+// ─── Acceptance checks on a team's tasks ─────────────────────────────────────
+//
+// src/lib/coding-acceptance.ts holds the contract, and coding-agent.ts the
+// single run's engine; this is the team's side. While the owner's switch is
+// on, each task holds a record (`TeamTask.acceptance`): the planner's list, or
+// none yet — its worker then drafts one as a single run's builder does, and
+// it is copied onto the task when that worker settles (`takeRunChecks`).
+// Under review `each` the task's reviewer is its checker, one run; under
+// `final` or `none` a task whose list is worth a run gets a checker of its own
+// (`checkerApplies`). A failed check rejects the task (`judgeChecks`) — the
+// existing path, one more attempt — once the round hook was asked. Off, every
+// task's record is null and nothing here runs.
+
+/** A reviewer's (or a checker's) verdict on a task, and whether the round hook closed the task for good. */
+type Ruled = Verdict & { close?: true };
+
+/** The owner's acceptance switch with the owner's size, or null while it is off. Never throws: a switch that cannot be read is off. */
+async function acceptanceSwitch(): Promise<{ minFiles: number } | null> {
+  try {
+    return (await getAcceptanceChecks()) ? { minFiles: await getAcceptanceMinFiles() } : null;
+  } catch {
+    return null;
+  }
+}
+
+/** A new task's record: the planner's (or the lead's) list, given — or none yet, for its worker to draft. */
+function taskAcceptance(on: { minFiles: number }, checks: readonly AcceptanceCheck[] | undefined): RunAcceptance {
+  return newRunAcceptance(on.minFiles, checks?.length ? checks : null);
+}
+
+/** The plan's dropped lists on one line for the log: a note, never an alert. */
+function droppedChecksNote(dropped: readonly DroppedChecks[]): string {
+  return `Acceptance checks left out of the plan, so each of these tasks' workers drafts its own: ${dropped.map((d) => `${d.task_id} (${d.reason.replace(/\.$/, "")})`).join("; ")}.`;
+}
+
+/** The checks a task holds now, or none. */
+function heldChecks(board: TeamBoard, taskId: string): AcceptanceCheck[] {
+  return board.tasks.find((t) => t.task_id === taskId)?.acceptance?.checks ?? [];
+}
+
+/** A note as the record keeps it: one line, bounded. */
+function acceptanceNote(text: string): string {
+  return text.replace(/[\u0000-\u001f\u007f\s]+/g, " ").trim().slice(0, MAX_ACCEPTANCE_NOTE_CHARS);
+}
+
+/** The rule's acceptance of a task under review `final` or `none` — today's words. */
+function ruleNotes(mode: ReviewMode): string {
+  return mode === "final" ? "Accepted by rule; the team's final review checks the merged result." : "Accepted by rule: the plan asked for no reviewer run.";
+}
+
+/** A task's record replaced through the bus: only a record the box writes, and a refusal is already an alert on the board. */
+function recordAcceptance(team: LiveTeam, taskId: string, next: RunAcceptance, line?: string): void {
+  if (!parseRunAcceptance(next)) {
+    console.error(`[coding-team] ${team.board.id}: ${taskId}'s acceptance record was not written: it is not one the box writes.`);
+    return;
+  }
+  try {
+    team.bus.send(SYSTEM, { type: "acceptance", task_id: taskId, acceptance: next, ...(line ? { note: line } : {}) });
+  } catch {
+    // Refused by the board: already on it as an alert.
+  }
+}
+
+/**
+ * A run's list onto its task: the run a task's worker was, or the one run a
+ * one-task plan became (`run.team` null).
+ *
+ * A worker's, only while the task holds none — the list its worker drafted
+ * (or the owner set on its run) is the task's from then on, for every
+ * attempt; a task that holds a list keeps it. The single run's, as its own
+ * checker left it, the planner's checks keeping their origin.
+ */
+function takeRunChecks(team: LiveTeam, taskId: string, run: Pick<CodingRun, "id" | "acceptance" | "team"> | null): void {
+  const a = team.board.tasks.find((t) => t.task_id === taskId)?.acceptance;
+  const held = run?.acceptance;
+  if (!a || !run || !held || held.checks.length === 0) return;
+  if (run.team) {
+    if (a.checks.length > 0) return;
+    const n = held.checks.length;
+    recordAcceptance(team, taskId, { ...a, given: held.given, checks: held.checks.map((c) => ({ ...c })), state: "ready", note: null }, `Task ${taskId}'s worker (${run.id}) ${held.given ? "was given" : "drafted"} ${n} acceptance check${n === 1 ? "" : "s"}; they are the task's now.`);
+    return;
+  }
+  const checks = held.checks.map((c) => ({ ...c, origin: a.checks.find((k) => k.text === c.text && k.evidence === c.evidence)?.origin ?? c.origin }));
+  recordAcceptance(team, taskId, { ...held, checks, chain: null, checkout: null });
+}
+
+/** A task's checks as its worker's `acceptance`, said in the worker's folder where they still fit a check's line — or nothing. */
+function workerAcceptance(board: TeamBoard, task: TeamTask, folder: string | null): { acceptance?: Array<{ text: string; evidence: AcceptanceEvidence }> } {
+  const checks = task.acceptance?.checks ?? [];
+  if (!checks.length) return {};
+  const own = folder && folder !== board.directory ? folder : null;
+  const list = checks.map((c) => {
+    const text = own ? toFolderPaths(c.text, board.directory, own) : c.text;
+    return { text: text.length <= MAX_CHECK_TEXT_CHARS ? text : c.text, evidence: c.evidence };
+  });
+  // Through the reader the runner uses: a list it would refuse never keeps the worker from starting.
+  return readAcceptanceInput(list, "agent")?.ok ? { acceptance: list } : {};
+}
+
+/** The plan's checks as its one run's `acceptance`: every task's, when they fit one run's list — else none, and that run drafts its own. */
+function singleRunAcceptance(tasks: readonly TeamTask[]): { acceptance?: Array<{ text: string; evidence: AcceptanceEvidence }> } {
+  const list = tasks.flatMap((t) => t.acceptance?.checks ?? []).map((c) => ({ text: c.text, evidence: c.evidence }));
+  if (!list.length) return {};
+  return readAcceptanceInput(list, "agent")?.ok ? { acceptance: list } : {};
+}
+
+/**
+ * Does a task of a team with no reviewer per task (review `final` or `none`)
+ * get a checker run of its own? Where the team has a branch — the checker
+ * stands in a throwaway checkout of it; in place nothing extra runs — for a
+ * task that holds a list it was GIVEN (by the planner or the lead) or whose
+ * worker changed at least the owner's number of files: the single run's rule.
+ */
+function checkerApplies(board: TeamBoard, taskId: string, files: readonly string[]): boolean {
+  const a = board.tasks.find((t) => t.task_id === taskId)?.acceptance;
+  return !!board.branch && !!a && a.checks.length > 0 && (a.given || files.length >= a.minFiles);
+}
+
+/** Neither pass nor fail: the reviewer or checker gave nothing to read for the task's checks this time. */
+function leaveUnchecked(team: LiveTeam, taskId: string, reason: string, runId: string | null): void {
+  const a = team.board.tasks.find((t) => t.task_id === taskId)?.acceptance;
+  if (!a || a.checks.length === 0) return;
+  const note = acceptanceNote(reason.replace(/\.+$/, ""));
+  recordAcceptance(team, taskId, {
+    ...a,
+    state: "unchecked",
+    results: [],
+    rounds: a.rounds + (runId ? 1 : 0),
+    checkerRunId: runId && RUN_ID_RE.test(runId) ? runId : a.checkerRunId,
+    note,
+    chain: null,
+    checkout: null,
+  }, `Task ${taskId}'s acceptance checks were not checked: ${note}.`);
+}
+
+/**
+ * A task's acceptance checks judged from what its reviewer — or its checker —
+ * answered, and the verdict that leaves.
+ *
+ * - No list: the reviewer's verdict as it always was (for a checker, which
+ *   gives none, the rule's acceptance).
+ * - No result for every check in the answer (the checker's strict parser):
+ *   nothing decided. The record says not checked; the verdict is the
+ *   reviewer's alone, or the rule's for a checker.
+ * - Results go on the record. None failed (`unverified` never fails): the
+ *   reviewer's verdict stands, a checker's is accepted. Any failed: REJECTED,
+ *   the notes naming each failed check and what showed it — the existing path,
+ *   one more attempt with its worker told what failed — once the round hook was
+ *   asked with the worker's run id. Its `stop` closes the task rejected, no
+ *   further attempt, with the hook's detail on the board; `off` and `fix` are
+ *   the existing path.
+ *
+ * In place (`inPlace`: a read-only reviewer) a check that needs a run is
+ * unverified, never a failure (`reviewChecks`).
+ */
+async function judgeChecks(
+  team: LiveTeam,
+  taskId: string,
+  said: { text: string | null; runId: string; ended?: string },
+  verdict: Verdict | null,
+  opts: { inPlace: boolean; workerRunId: string | null; mode: ReviewMode },
+): Promise<Ruled> {
+  const row = team.board.tasks.find((t) => t.task_id === taskId);
+  const a = row?.acceptance;
+  if (!row || !a || a.checks.length === 0) return verdict ?? { verdict: "accepted", notes: ruleNotes(opts.mode) };
+  const who = verdict ? "reviewer" : "checker";
+  const tail = opts.mode === "each" ? "" : opts.mode === "final" ? " The team's final review checks the merged result." : " The plan asked for no reviewer run.";
+  const read = said.text === null
+    ? { ok: false as const, reason: `the ${who} ended ${said.ended ?? "without an answer"}` }
+    : reviewChecks(said.text, a.checks, opts.inPlace);
+  if (!read.ok) {
+    leaveUnchecked(team, taskId, read.reason, said.runId);
+    return verdict ?? { verdict: "accepted", notes: `Accepted by rule: its checker gave no result for its acceptance checks (${read.reason.replace(/\.+$/, "")}).${tail}` };
+  }
+  const now = Date.now();
+  // Bounded and redacted before it is stored: the evidence quotes what the run's commands printed.
+  const redact = (text: string) => redactForRun(said.runId, opts.workerRunId ? redactForRun(opts.workerRunId, text) : text);
+  const results = read.results.map((r) => ({ id: r.id, result: r.result, evidence: boundEvidence(redact(r.evidence)), checkedAt: now }));
+  const checked: RunAcceptance = { ...a, results, checkedAt: now, rounds: a.rounds + 1, checkerRunId: RUN_ID_RE.test(said.runId) ? said.runId : null, note: null, chain: null, checkout: null };
+  const failed = failedChecks(checked, null);
+  const count = (value: string) => results.filter((r) => r.result === value).length;
+  const tally = [`${count("pass")} passed`, ...(failed.length ? [`${failed.length} failed`] : []), ...(count("unverified") ? [`${count("unverified")} unverified`] : [])].join(", ");
+  if (failed.length === 0) {
+    recordAcceptance(team, taskId, { ...checked, state: "passed" }, `Task ${taskId}'s acceptance checks: ${tally} (its ${who}, ${said.runId}).`);
+    return verdict ?? { verdict: "accepted", notes: `Its acceptance checks passed: ${tally}.${tail}` };
+  }
+  // Asked BEFORE the task goes back: a round-cap module may count the round, or stop here.
+  const decision = opts.workerRunId ? await askAcceptanceRound(opts.workerRunId, acceptanceOpenPoint(failed)) : null;
+  const stop = decision?.action === "stop" ? decision : null;
+  const detail = stop ? acceptanceNote(stop.detail) : "";
+  const closing = detail.replace(/\.+$/, "");
+  // The rejection offers the task once more unless its two tries are spent (`reviewTask` on the board).
+  const again = stop === null && countedAttempts(row) < 2;
+  recordAcceptance(
+    team,
+    taskId,
+    { ...checked, state: "failed", fixRounds: a.fixRounds + (again ? 1 : 0), note: detail || null },
+    `Task ${taskId}'s acceptance checks: ${tally} (its ${who}, ${said.runId})${stop ? `; the round cap stopped it${closing ? `: ${closing}` : ""}` : ""}.`,
+  );
+  const notes = [
+    // First: the board keeps the head of a long verdict, its log line the
+    // first line, and the next worker reads it all.
+    `Acceptance checks failed (${failed.map((f) => f.id).join(", ")}):\n${failed.map((f) => `- ${f.id}: ${firstLine(f.text, 160)} — ${firstLine(f.evidence, 240)}`).join("\n")}`,
+    verdict?.verdict === "rejected" ? verdict.notes : "",
+    stop ? `No further attempt: ${closing || "the round cap stopped the task"}.` : "",
+  ].filter(Boolean).join("\n\n");
+  return { verdict: "rejected", notes, ...(stop ? { close: true as const } : {}) };
+}
+
+/** A ruled verdict onto the board in the reviewer's name — and a task the round hook stopped, closed rejected for good. */
+function postVerdict(team: LiveTeam, taskId: string, ruled: Ruled): void {
+  const { close, ...verdict } = ruled;
+  team.bus.send(REVIEWER, { type: "review", task_id: taskId, ...verdict });
+  if (!close) return;
+  const row = team.board.tasks.find((t) => t.task_id === taskId);
+  if (row?.review?.verdict === "rejected" && (row.status === "pending" || row.status === "rejected")) {
+    closeRejected(team.board, SYSTEM, taskId);
+    saveBoard(team.board);
+  }
 }
 
 /**
@@ -3224,9 +3531,11 @@ async function leadTurn(team: LiveTeam, taskIds: string[], source: CodingRunSour
       // Refused by the board: already on it as an alert.
     }
   }
-  for (const task of replan.add) {
+  // A task the lead adds holds acceptance checks as a planned one does, while the owner's switch is on.
+  const checksOn = replan.add.length ? await acceptanceSwitch() : null;
+  for (const { checks, ...task } of replan.add) {
     try {
-      bus.send(PLANNER, { type: "task", ...task, origin: "lead", note: replan.note });
+      bus.send(PLANNER, { type: "task", ...task, origin: "lead", note: replan.note, ...(checksOn ? { acceptance: taskAcceptance(checksOn, checks) } : {}) });
     } catch {
       // Refused by the board: already on it as an alert.
     }
@@ -3546,6 +3855,10 @@ export function workerTask(board: TeamBoard, task: TeamTask, folder: string | nu
   }
   const files = own ? task.files_hint.map((f) => hintInFolder(f, board.directory, own)) : task.files_hint;
   const hint = files.length ? `Files this task is expected to touch: ${files.join(", ")}` : "";
+  // The task's acceptance checks — the planner's, or the list an earlier
+  // attempt's worker drafted — reserved like the hint: they are its done.
+  const listed = task.acceptance?.checks ?? [];
+  const checks = listed.length ? `Acceptance checks — this task is done when these hold; work to them and verify each before you finish:\n${listed.map((c) => `- ${c.id} (${c.evidence}): ${here(c.text)}`).join("\n")}` : "";
   const rejected = task.attempts > 0 && task.review?.verdict === "rejected" ? `\n\nA previous attempt was rejected: ${here(task.review.notes)}` : "";
   // Held (`holdTask`): the attempt before this one stood on a dependency that
   // was reopened since — said with what became of it, so this attempt builds
@@ -3564,11 +3877,12 @@ export function workerTask(board: TeamBoard, task: TeamTask, folder: string | nu
   // The goal takes the room everything that must reach the worker leaves,
   // never less than its floor; said in the worker's folder it can grow, so
   // it is cut after the rewrite.
-  const reserved = [...parts, GOAL_LABEL, ...(hint ? [hint] : [])].join("\n\n").length + rejected.length + held.length + teammates.length;
+  const reserved = [...parts, GOAL_LABEL, ...(hint ? [hint] : []), ...(checks ? [checks] : [])].join("\n\n").length + rejected.length + held.length + teammates.length;
   const goalRoom = Math.max(WORKER_GOAL_FLOOR_CHARS, TEAM_TASK_CHARS - reserved);
   const goal = here(board.goal);
   parts.push(`${GOAL_LABEL}${goal.length > goalRoom ? `${goal.slice(0, goalRoom - 1)}…` : goal}`);
   if (hint) parts.push(hint);
+  if (checks) parts.push(checks);
   const head = parts.join("\n\n");
   // The board's digest takes the room the rest leaves, so it never pushes a
   // retry's reason or the teammates' run ids out of the text. Said in the
