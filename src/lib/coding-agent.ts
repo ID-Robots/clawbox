@@ -16997,7 +16997,8 @@ export function folderHolder<R extends Pick<CodingRun, "id" | "status" | "direct
   readOnly = false,
 ): R | null {
   return runs.find((r) =>
-    isLive(r.status)
+    // A run whose finish steps are running works in its folder still, though its record reads `completed`.
+    (isLive(r.status) || runsInFinishSteps.has(r.id))
     && r.id !== exceptRunId
     && r.directory === directory
     && !(team && r.team?.id === team.id && (readOnly || r.readOnly === true)),

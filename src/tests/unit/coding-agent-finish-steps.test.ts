@@ -371,6 +371,16 @@ describe("while a run's finish steps are running", () => {
     expect(await lib.teamSpawnSlot(team)).toEqual({ ok: true });
   });
 
+  it("refuses a second run in the same folder, as busy", async () => {
+    writeConfig({ coding_agent_max_parallel_runs: 3 });
+    plan.steps = [SLOW];
+    installHarness(2);
+    const started = await lib.startRun({ task: "build it", projectId: "site", source: "owner" });
+    await stepsRunning(started.id);
+    await expect(lib.startRun({ task: "another task", projectId: "site", source: "owner" })).rejects.toMatchObject({ kind: "busy", message: expect.stringContaining(`${started.id}) is already working in that folder`) });
+    await settledForGood(started.id);
+  });
+
   it("refuses a new record that would continue the same session, as busy", async () => {
     plan.steps = [SLOW];
     installHarness(2);
