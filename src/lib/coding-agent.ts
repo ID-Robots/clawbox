@@ -248,7 +248,7 @@ import {
   type ResolvedRunSecrets,
 } from "@/lib/project-secrets";
 import { appendSecretAudit, SECRETS_AUDIT_FILE_NAME } from "@/lib/secrets-audit";
-import { forgetRunSecrets, redactForRun, registerRunSecrets } from "@/lib/secret-redact";
+import { forgetRunSecrets, redactForRun, redactSecrets, registerRunSecrets, type RunSecret } from "@/lib/secret-redact";
 import { CLAWBOX_READ_ONLY_TOOLS, RUN_READ_PROFILE } from "@/lib/clawbox-run-read-tools";
 import { CLAWBOX_READ_ONLY_ENTRY, resolveRunMcpPlan, type RunMcpPlan } from "@/lib/project-mcp-servers";
 import { listProjectFolders as listMultiFolderProjects, readProjectFolders as readMultiFolderList, type ProjectFolder } from "@/lib/project-folders";
@@ -12142,7 +12142,7 @@ async function finishStepsSandbox(run: CodingRun): Promise<DeliverableSandbox | 
  * sends it later or the run is back at work. Never throws; the box failing to
  * run its own steps is logged and never held against the run.
  */
-async function settleFinishSteps(run: CodingRun, state: LiveRun, restoreCarried: () => void): Promise<"go_on" | "handed_back"> {
+async function settleFinishSteps(run: CodingRun, state: LiveRun, restoreCarried: () => void, carried: readonly RunSecret[]): Promise<"go_on" | "handed_back"> {
   // The run keeps its parallel-run slot while its steps run (assertCanSpawn):
   // it is not over, and a hand-back respawns it without asking for one.
   runsInFinishSteps.set(run.id, { stop: false });
@@ -12151,13 +12151,24 @@ async function settleFinishSteps(run: CodingRun, state: LiveRun, restoreCarried:
   // (the settle's cleanup dropped them). Dropped again on every way out,
   // unless the run is back at work holding them.
   restoreCarried();
+  // …and every value the run was ever carried with: a copy past its date is
+  // out of that table, and out of the next settle's carry after a hand-back,
+  // while a file of the project can still hold it.
+  const scrub = [...(finishStepScrub.get(run.id) ?? []), ...carried];
+  finishStepScrub.set(run.id, scrub);
   try {
-    return await settleFinishStepsHeld(run, state, restoreCarried);
+    return await settleFinishStepsHeld(run, state, restoreCarried, scrub);
   } finally {
     runsInFinishSteps.delete(run.id);
-    if (run.status !== "running") dropRunSecrets(run.id);
+    if (run.status !== "running") {
+      dropRunSecrets(run.id);
+      finishStepScrub.delete(run.id);
+    }
   }
 }
+
+/** What a run's finish steps scrub from their output, kept from one round to the next across a hand-back. */
+const finishStepScrub = new Map<string, readonly RunSecret[]>();
 
 /**
  * Runs whose finish steps are running (see settleFinishSteps): each holds its
@@ -12172,7 +12183,7 @@ export function finishStepsRunning(runId: string): boolean {
   return runsInFinishSteps.has(runId);
 }
 
-async function settleFinishStepsHeld(run: CodingRun, state: LiveRun, restoreCarried: () => void): Promise<"go_on" | "handed_back"> {
+async function settleFinishStepsHeld(run: CodingRun, state: LiveRun, restoreCarried: () => void, carried: readonly RunSecret[]): Promise<"go_on" | "handed_back"> {
   let decided: ReturnType<typeof decideFinishSteps> | null = null;
   try {
     // A run that changed nothing has nothing to check — a question answered, a look taken.
@@ -12181,7 +12192,10 @@ async function settleFinishStepsHeld(run: CodingRun, state: LiveRun, restoreCarr
       if (plan.length > 0) {
         pushProgress(run, RUNNER_STEP.finishStepsStarted(plan.filter((s) => s.enabled).length));
         persist(true);
-        const scrub = (o: FinishStepOutcome): FinishStepOutcome => ({ ...o, output: redactForRun(run.id, o.output), reason: o.reason === null ? null : redactForRun(run.id, o.reason) });
+        // `carried` too: a copy that went past its date while the run worked is
+        // out of the run's table, and a step can still print it (settleFinishSteps).
+        const clean = (text: string): string => redactSecrets(redactForRun(run.id, text), carried);
+        const scrub = (o: FinishStepOutcome): FinishStepOutcome => ({ ...o, output: clean(o.output), reason: o.reason === null ? null : clean(o.reason) });
         const outcomes = (await runFinishSteps(run.directory, plan, {
           sandbox: () => finishStepsSandbox(run),
           since: run.headAtStart,
@@ -13627,10 +13641,14 @@ function finishRun(run: CodingRun, state: LiveRun, exitCode: number | null): voi
       // anyone is told the run finished, the deliverable is judged or a pull
       // request is opened — the project's own checks, run by the box.
       if (finishStepsApply(run, state.endRequested)) {
-        handedBack = (await settleFinishSteps(run, state, restoreCarried)) === "handed_back";
+        const carried = Object.entries(carriedSecrets ?? {}).map(([name, value]) => ({ name, value }));
+        handedBack = (await settleFinishSteps(run, state, restoreCarried, carried)) === "handed_back";
         if (handedBack) return;
         // `completed`, or `gave_up` when a step still fails — never back to running here.
         settled = run.status === "running" ? settled : run.status;
+      } else {
+        // A handed-back run that ended some other way: its steps do not run again.
+        finishStepScrub.delete(run.id);
       }
       // The lessons the run proposed for its project's notes
       // (src/lib/coding-run-notes.ts), vetted and merged before anyone waiting
@@ -17197,6 +17215,7 @@ function endEveryLiveRun(): ChildProcess[] {
   store.unannounced.clear();
   transitions.clear();
   runSecretEnv.clear();
+  finishStepScrub.clear();
   runMcpPlan.clear();
   // What ends the watchers' loops: a poll already in flight is waited for by
   // the drain, and neither it nor a timer armed earlier polls again once its

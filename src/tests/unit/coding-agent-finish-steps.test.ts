@@ -321,6 +321,29 @@ describe("a step that prints one of the run's secrets", () => {
     await vi.waitFor(() => expect(fs.readFileSync(path.join(root, "data", "coding-agent-runs.json"), "utf-8")).toContain("<secret:DEPLOY_TOKEN>"));
     expect(fs.readFileSync(path.join(root, "data", "coding-agent-runs.json"), "utf-8")).not.toContain(TOKEN);
   });
+
+  it("scrubs a copy that went past its date while the run worked, too", async () => {
+    writeConfig({ coding_agent_inject_secrets: true });
+    const secrets = await import("@/lib/project-secrets");
+    secrets._resetSecretKeyCacheForTests();
+    // A dated copy: the run starts with it, and it is past its date before the first turn ends.
+    await secrets.importSecret({ name: "DEPLOY_TOKEN", value: TOKEN, scope: "@box", source: "hermes", expiresAt: new Date(Date.now() + 6_000).toISOString() });
+    await secrets.setSecretInject({ name: "DEPLOY_TOKEN", scope: "@box", inject: true });
+    installHarness(Infinity, '[ -f "$PWD/token.txt" ] || { printf "%s\\n" "$DEPLOY_TOKEN" > "$PWD/token.txt"; sleep 7; }');
+    plan.steps = [{ ...FIXED, command: "cat token.txt; exit 1" }];
+    const started = await lib.startRun({ task: "build it", projectId: "site", source: "owner" });
+    const run = await settledForGood(started.id);
+
+    expect(run.status).toBe("gave_up");
+    expect(fs.readFileSync(path.join(projectDir, "token.txt"), "utf-8")).toContain(TOKEN);
+    expect(run.finishSteps?.steps[0].output).toBe("<secret:DEPLOY_TOKEN>");
+    const stdin = stdinLog();
+    expect(stdin).toHaveLength(2);
+    expect(stdin[1]).toContain("<secret:DEPLOY_TOKEN>");
+    expect(stdin.join("\n")).not.toContain(TOKEN);
+    expect(JSON.stringify(run)).not.toContain(TOKEN);
+    expect(fs.readFileSync(path.join(root, "data", "coding-agent-runs.json"), "utf-8")).not.toContain(TOKEN);
+  });
 });
 
 describe("while a run's finish steps are running", () => {
