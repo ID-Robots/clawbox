@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { refreshCodingAgentToolsIfChanged } from "@/lib/coding-agent-mcp-refresh";
-import { hasPersonSession } from "@/lib/owner-session";
+import { personSession } from "@/lib/owner-session";
 import { logSafe } from "@/lib/log-safe";
 import { bodyWouldEnable } from "@/lib/paid-plan-gate";
 import { readPlanGate, refusePaidPlan } from "@/lib/paid-plan-gate-server";
@@ -16,6 +16,7 @@ import {
   setCodingAgentEnabled,
   setCodingGitAuthor,
   getConnectedProviders,
+  getCodingProvider,
   setCodingProvider,
   setConnectedProviders,
   checkRoleModelsPatch,
@@ -201,7 +202,8 @@ export async function POST(request: Request) {
   if (!isSameOriginRequest(request)) {
     return NextResponse.json({ error: "This can only be done from this ClawBox's own pages.", code: "cross_origin" }, { status: 403 });
   }
-  if (!(await hasPersonSession(request))) return forbidden();
+  const who = await personSession(request);
+  if (!who) return forbidden();
 
   let body: unknown;
   try {
@@ -278,6 +280,13 @@ export async function POST(request: Request) {
   // A team's per-role model and effort (src/lib/coding-role-models.ts):
   // presence decides, and a wrong shape is refused below, whole.
   const hasRoleModels = "roleModels" in fields;
+  // These four are the owner's alone, refused to another signed-in person the
+  // way the sibling settings route refuses them, before anything is written —
+  // the provider also when a `providers` list without it would move it.
+  if (!who.isOwner && (hasFinishSteps || hasReviewPass || hasProvider || hasAutoPr
+    || (hasProviders && !(fields.providers as unknown[]).includes(await getCodingProvider())))) {
+    return NextResponse.json({ error: "Only the box owner can change the coding team's settings.", kind: "owner_only" }, { status: 403 });
+  }
   if (!hasEnabled && !hasDirectory && !hasEffort && !hasProvider && !hasProviders && !hasReviewPass && !hasFinishSteps && !hasSetupComplete && !hasAutoPr && !hasPrBodyIncludesTask && !hasAutoMerge && !hasMaxParallelRuns && !hasGenMedia && !hasRealBrowser && !hasTeamDynamic && !hasTeamsAtOnce && !hasTeamsPerProject && !hasGitAuthorName && !hasGitAuthorEmail && !hasHistoryRetention && !hasRoleModels && !clearsFault) {
     return NextResponse.json(
       {

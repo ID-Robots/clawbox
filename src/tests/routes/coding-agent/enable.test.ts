@@ -150,6 +150,48 @@ describe("who may flip the switch", () => {
     expect(setEnabled).toHaveBeenCalledWith(false);
   });
 
+  describe("the owner-only switches", () => {
+    const ALICE = { username: "alice", createdAt: "2026-09-27T10:00:00.000Z", sv: "a1b2c3d4e5f60718" };
+    const aliceCookie = () => `clawbox_session=${createSessionCookie(3600, SESSION_SECRET, 0, { u: ALICE.username, sv: ALICE.sv })}`;
+    const OWNER_ONLY = [{ finishSteps: false }, { reviewPass: true }, { provider: "clawbox-ai" }, { autoPr: true }];
+    const STORED_AS: Record<string, string> = {
+      finishSteps: "coding_agent_finish_steps",
+      reviewPass: "coding_agent_review_pass",
+      provider: "coding_agent_provider",
+      autoPr: "coding_agent_auto_pr",
+    };
+
+    beforeEach(() => {
+      vi.mocked(configGet).mockImplementation(async (key: string) =>
+        key === "clawbox_users" ? [ALICE] : key === "clawai_plan_tier" ? "flash" : undefined);
+    });
+
+    it.each(OWNER_ONLY)("refuses %j from a signed-in person who is not the owner, writing nothing", async (body) => {
+      const res = await POST(request({ cookie: aliceCookie(), body }));
+      expect(res.status).toBe(403);
+      expect(await res.json()).toEqual({ error: "Only the box owner can change the coding team's settings.", kind: "owner_only" });
+      expect(configSet).not.toHaveBeenCalled();
+      expect(configSetMany).not.toHaveBeenCalled();
+    });
+
+    it("refuses a providers list that would move the stored default, and still saves one that keeps it", async () => {
+      const moves = await POST(request({ cookie: aliceCookie(), body: { providers: ["anthropic"] } }));
+      expect(moves.status).toBe(403);
+      expect((await moves.json()).kind).toBe("owner_only");
+      expect(configSet).not.toHaveBeenCalled();
+      const keeps = await POST(request({ cookie: aliceCookie(), body: { providers: ["clawbox-ai", "anthropic"] } }));
+      expect(keeps.status).toBe(200);
+      expect(configSet).not.toHaveBeenCalledWith("coding_agent_provider", expect.anything());
+    });
+
+    it.each(OWNER_ONLY)("still saves %j for the owner", async (body) => {
+      const res = await POST(request({ cookie: ownerCookie(), body }));
+      expect(res.status).toBe(200);
+      const [field, value] = Object.entries(body)[0];
+      expect(configSet).toHaveBeenCalledWith(STORED_AS[field], value);
+    });
+  });
+
 });
 
 describe("the body", () => {
