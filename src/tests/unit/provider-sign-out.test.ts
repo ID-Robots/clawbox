@@ -1349,6 +1349,27 @@ describe("signOutOfProvider — the copies OpenClaw's core keeps of its store (T
     expect(fs.readFileSync(LIVE, "utf8")).toContain(LONGER);
   });
 
+  it("compacts the state database when every removed value is only inside another profile's live key — and names it when it could not", async () => {
+    const LONGER = `${ACCESS}-${REFRESH}`;
+    box.gatewayStore["openrouter:second"] = { provider: "openrouter", type: "token", secrets: [LONGER] };
+    const archived = JSON.parse(fs.readFileSync(ARCHIVE, "utf8"));
+    delete archived.profiles["anthropic:default"];
+    archived.profiles["openrouter:second"] = { type: "token", provider: "openrouter", token: LONGER };
+    fs.writeFileSync(ARCHIVE, JSON.stringify(archived));
+    fs.rmSync(BACKUP);
+    // The removed row's old pages: no byte scan of the live database tells them from the live key.
+    box.compactRefused = true;
+    const result = await signOutOfProvider("anthropic");
+    expect(result).toMatchObject({ ok: false, kind: "still_signed_in" });
+    expect((result as { error: string }).error).toContain("OpenClaw's state database");
+    expect(box.gatewayStore["openrouter:second"].secrets).toEqual([LONGER]);
+    box.compactRefused = false;
+    expect(await signOutOfProvider("anthropic")).toMatchObject({ ok: true });
+    expect(cli.spawnOpenclawCli).toHaveBeenCalledWith(["doctor", "--state-sqlite", "compact"], expect.anything());
+    expect(box.store).not.toHaveProperty("provider_sign_out_pending");
+    expect(box.gatewayStore["openrouter:second"].secrets).toEqual([LONGER]);
+  });
+
   it("signs no profile out whose values could not be read first — the retry then finds their copies and clears them", async () => {
     box.storeSecretsUnreadable = true;
     const first = await signOutOfProvider("anthropic");

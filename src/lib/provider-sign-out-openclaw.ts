@@ -532,9 +532,12 @@ export async function prepareOpenclawSignOut(rowId: string, token: string | null
   /**
    * May the state database still hold a removed value? A store value taken out
    * always leaves old rows behind, a fence's unknown ones may, one an earlier
-   * sign-out could not compact may, and otherwise its bytes say so.
+   * sign-out could not compact may, and otherwise its bytes say so. A value
+   * another live key still holds inside it counts too: its own old rows are
+   * cleared only by the compaction.
    */
-  const stateDbMust = (gone: string[]): boolean => carriedState || fenced || storeUnsearchable || gone.some((secret) => storeSecrets.includes(secret));
+  const stateDbMust = (gone: string[]): boolean => carriedState || fenced || storeUnsearchable
+    || [...gone, ...heldInside].some((secret) => storeSecrets.includes(secret));
   const stateDbHolds = async (gone: string[]): Promise<boolean> =>
     stateDbMust(gone) || (await copiesHolding((await coreCopies()).stateDb, gone)).holding.length > 0;
   // Set once core's compaction of the state database has run to its end.
