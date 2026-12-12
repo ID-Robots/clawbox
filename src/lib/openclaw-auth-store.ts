@@ -56,8 +56,9 @@
  *
  * Creates nothing — no database, table or row: a store that is not there is
  * core's to make, and `no-store` is the caller's to act on. Nothing here
- * throws, and no token leaves it: a fingerprint stands in for one. The one
- * exception is `readGatewayProviderSecret`, for the model probe, which says why.
+ * throws, and no token leaves it: a fingerprint stands in for one. The two
+ * exceptions are `readGatewayProviderSecret`, for the model probe, and
+ * `readGatewayStoreSecrets`, for the sign-out's copies, which say why.
  */
 
 import path from "./runtime-path";
@@ -567,6 +568,51 @@ export function readGatewayProviderSecret(provider: string, paths?: GatewayAuthP
       return secret;
     }
     return null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * THE OTHER READ THAT HANDS CREDENTIALS OUT: every credential string the store
+ * holds at `profileIds` (every profile when null) — an oauth profile's access
+ * and refresh, a token, a key — in the shared row AND the main agent's own
+ * copy, since a sign-out must find the copies of both. Its only caller is the
+ * provider sign-out (src/lib/provider-sign-out-openclaw.ts), which looks for
+ * these values in the copies core leaves beside the store and never logs one.
+ * A fence's markers are no credential. Empty when there is no store; null when
+ * one is there and cannot be read. Never throws.
+ */
+export function readGatewayStoreSecrets(profileIds: readonly string[] | null, paths?: GatewayAuthPaths): string[] | null {
+  try {
+    const where = paths ?? gatewayAuthPaths();
+    const found = findStore(where);
+    if (!found) return [];
+    const blobs: unknown[] = [found.json];
+    if (found.store === "shared" && isFile(mainAgentDb(where))) {
+      const db = openSqlite(mainAgentDb(where), true);
+      try {
+        const row = readRow(db, STORE_CELLS.agent);
+        if (row) blobs.push(row.json);
+      } finally {
+        db.close();
+      }
+    }
+    const values = new Set<string>();
+    for (const json of blobs) {
+      const blob = parseBlob(json) as Json | null;
+      const profiles = blob && profilesOf(blob);
+      if (!profiles) return null;
+      for (const id of Object.keys(profiles)) {
+        if (profileIds && !profileIds.includes(id)) continue;
+        const entry = profileAt(profiles, id);
+        for (const field of ["access", "refresh", "token", "key"]) {
+          const value = entry?.[field];
+          if (typeof value === "string" && value && !value.startsWith(FENCE_PREFIX)) values.add(value);
+        }
+      }
+    }
+    return [...values];
   } catch {
     return null;
   }

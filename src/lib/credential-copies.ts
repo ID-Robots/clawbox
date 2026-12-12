@@ -11,6 +11,10 @@
  *    config does not validate — a signed-out key coming back on its own.
  *  - Hermes: `backups/config/config.yaml.good.<stamp>` (its last good parses)
  *    and ClawBox's own `config.yaml.bak` (src/lib/hermes-config-yaml.ts).
+ *  - OpenClaw's core, beside its auth store: the legacy `auth-profiles.json`
+ *    it archives on import (`.migrated-<time>-<id>`, JSON) and its doctor's
+ *    pre-migration database backups (`<db>.pre-startup-migration-<id>.bak`,
+ *    SQLite — {@link scrubSqliteCopies}; TASK-3457).
  *
  * Only a value the LIVE files no longer hold ({@link stillLive}): one that is
  * still there is another setting's copy of the same string — the owner's
@@ -27,6 +31,8 @@
  */
 
 import fs from "node:fs/promises";
+import type { DatabaseSync } from "node:sqlite";
+import { openSqlite } from "@/lib/openclaw-session-store";
 import path from "@/lib/runtime-path";
 
 /** Long enough that a match is the key and not a word, and nothing a replace could break. */
@@ -96,6 +102,61 @@ export async function scrubCopies(files: readonly string[], secrets: readonly st
       await fs.rename(tmp, file);
     } catch (err) {
       console.warn(`[provider-sign-out] could not clear a key from ${path.basename(file)}:`, err instanceof Error ? (err as NodeJS.ErrnoException).code ?? "error" : err);
+    }
+  }
+}
+
+/** `PRAGMA integrity_check` answers exactly "ok". */
+function integrityOk(db: DatabaseSync): boolean {
+  return (db.prepare("PRAGMA integrity_check").get() as Record<string, unknown> | undefined)?.integrity_check === "ok";
+}
+
+const quoted = (name: string) => `"${name.replace(/"/g, '""')}"`;
+
+/**
+ * Take every one of `secrets` out of SQLite database COPIES that nothing has
+ * open — a harness's pre-migration backups, never a live store. A text replace
+ * would break the file, so each text cell of a plain table that holds one is
+ * rewritten without it (`replace(cell, secret, '')`), and the file is then
+ * VACUUMed with `secure_delete` on, so neither the old rows nor the pages they
+ * stood in keep it. Only a copy whose `integrity_check` is "ok" is touched, and
+ * it is checked again after. Never throws; what it could not clear is the
+ * read-back's to report.
+ */
+export async function scrubSqliteCopies(files: readonly string[], secrets: readonly string[]): Promise<void> {
+  const wanted = secrets.filter(isScrubbableSecret);
+  if (wanted.length === 0) return;
+  for (const file of files) {
+    let db: DatabaseSync | null = null;
+    try {
+      const { holding } = await copiesHolding([file], wanted);
+      db = openSqlite(file, false);
+      if (!integrityOk(db)) {
+        console.warn(`[provider-sign-out] ${path.basename(file)} did not pass its integrity check; left as it is`);
+        continue;
+      }
+      db.exec("PRAGMA secure_delete = ON");
+      let changed = 0;
+      const tables = db.prepare("SELECT name FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND sql NOT LIKE 'CREATE VIRTUAL%'").all() as Array<{ name: string }>;
+      for (const { name: table } of tables) {
+        for (const { name: column } of db.prepare("SELECT name FROM pragma_table_info(?)").all(table) as Array<{ name: string }>) {
+          const cell = quoted(column);
+          const update = db.prepare(`UPDATE ${quoted(table)} SET ${cell} = replace(${cell}, ?, '') WHERE typeof(${cell}) = 'text' AND instr(${cell}, ?) > 0`);
+          for (const secret of wanted) changed += Number(update.run(secret, secret).changes);
+        }
+      }
+      // A value only an old page still holds is found by its bytes.
+      if (changed === 0 && holding.length === 0) continue;
+      db.exec("VACUUM");
+      if (!integrityOk(db)) console.warn(`[provider-sign-out] ${path.basename(file)} did not pass its integrity check after the key was cleared`);
+    } catch (err) {
+      console.warn(`[provider-sign-out] could not clear a key from ${path.basename(file)}:`, err instanceof Error ? (err as NodeJS.ErrnoException).code ?? "error" : err);
+    } finally {
+      try {
+        db?.close();
+      } catch {
+        /* closed already */
+      }
     }
   }
 }

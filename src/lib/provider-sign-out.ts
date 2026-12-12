@@ -25,8 +25,8 @@
  *  3. The running harness brought onto it — OpenClaw hot-applied and
  *     confirmed, a restart otherwise; Hermes restarted — and a restart that was
  *     refused is a failure, because the running harness may still hold the old
- *     sign-in. Then the copies the config's own backups hold
- *     (src/lib/credential-copies.ts).
+ *     sign-in. Then the copies the config's own backups and the harness's core
+ *     hold (src/lib/credential-copies.ts).
  *  4. READ BACK with the strict readers: a credential still on the box, or a
  *     store that cannot be read to say it is gone, is `still_signed_in`, never
  *     a success.

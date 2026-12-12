@@ -17,6 +17,7 @@
  */
 import fs from "node:fs";
 import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 const TOKEN = "claw_test_token_0123456789";
@@ -27,9 +28,11 @@ const ANTHROPIC_KEY = "sk-ant-owners-own-0123456789";
 const tmp = vi.hoisted(() => `${process.env.TMPDIR || "/tmp"}/provider-sign-out-test-${process.pid}-${Date.now()}`);
 const OPENCLAW_DIR = path.join(tmp, "openclaw");
 const HERMES_DIR = path.join(tmp, "hermes");
+// Where the store's own files are (gatewayAuthPaths): the core's copies the sign-out looks in.
+process.env.OPENCLAW_HOME = OPENCLAW_DIR;
 
 type Harness = "openclaw" | "hermes";
-interface StoreProfile { provider: string; type: string }
+interface StoreProfile { provider: string; type: string; secrets?: string[]; fenced?: boolean }
 
 /** The box as the mocks below answer it; each case edits it. */
 const box = vi.hoisted(() => ({
@@ -55,6 +58,10 @@ const box = vi.hoisted(() => ({
   hermesEnv: {} as Record<string, string>,
   hermesRemoveWorks: true,
   bounce: "restarted" as "restarted" | "pending" | "failed" | "in_flight",
+  /** Core refuses `doctor --state-sqlite compact` (a gateway still owns the state). */
+  compactRefused: false,
+  /** The store's credential values cannot be read, though its profiles can be listed. */
+  storeSecretsUnreadable: false,
 }));
 
 function signedInConfig(litellmKey: string = TOKEN): Record<string, unknown> {
@@ -134,7 +141,9 @@ vi.mock("@/lib/openclaw-config", () => cli);
 // OpenClaw 2026.11.3: the sign-out's logout goes to the gateway's
 // models.authLogout while it runs (src/lib/openclaw-auth-ops.ts, tested on its
 // own); here it takes the offline arm, one `models auth logout` per profile.
+const authOps = vi.hoisted(() => ({ withOpenclawGatewayStopped: vi.fn(async (work: () => Promise<unknown>) => work()) }));
 vi.mock("@/lib/openclaw-auth-ops", () => ({
+  withOpenclawGatewayStopped: authOps.withOpenclawGatewayStopped,
   providerOfProfileId: (id: string) => id.split(":")[0]?.trim().toLowerCase() ?? "",
   logoutOpenclawAuthProfiles: async (_provider: string, ids: string[], agentId?: string) => {
     for (const id of ids) await cli.spawnOpenclawCli(["models", "auth", "logout", id, "--yes", ...(agentId ? ["--agent", agentId] : [])], { timeoutMs: 60_000 });
@@ -144,7 +153,7 @@ vi.mock("@/lib/openclaw-auth-ops", () => ({
 vi.mock("@/lib/openclaw-auth-store", () => ({
   readGatewayAuthProfile: vi.fn((id: string) => (box.storeUnreadable
     ? { kind: "unreadable" }
-    : box.gatewayStore[id] ? { kind: "present", type: box.gatewayStore[id].type, store: "shared" } : { kind: "absent", store: "shared" })),
+    : box.gatewayStore[id] ? { kind: "present", type: box.gatewayStore[id].type, fenced: box.gatewayStore[id].fenced === true, store: "shared" } : { kind: "absent", store: "shared" })),
   readGatewayProviderAuth: vi.fn((provider: string) => (box.storeUnreadable
     ? { kind: "unreadable" }
     : {
@@ -153,6 +162,9 @@ vi.mock("@/lib/openclaw-auth-store", () => ({
       order: null,
       failures: {},
     })),
+  readGatewayStoreSecrets: vi.fn((ids: string[] | null) => (box.storeUnreadable || box.storeSecretsUnreadable
+    ? null
+    : Object.entries(box.gatewayStore).filter(([id]) => !ids || ids.includes(id)).flatMap(([, p]) => p.secrets ?? []))),
 }));
 const store = vi.hoisted(() => ({
   DATA_DIR: "/nonexistent-provider-sign-out-test",
@@ -336,9 +348,20 @@ beforeEach(() => {
   box.hermesEnv = {};
   box.hermesRemoveWorks = true;
   box.bounce = "restarted";
+  box.compactRefused = false;
+  box.storeSecretsUnreadable = false;
   cli.readConfig.mockImplementation(async () => structuredClone(box.config));
   cli.readConfigStrict.mockImplementation(async () => structuredClone(box.config));
   cli.spawnOpenclawCli.mockImplementation(async (args: string[]) => {
+    if (args.join(" ") === "doctor --state-sqlite compact") {
+      if (box.compactRefused) throw new Error("Cannot run state SQLite compaction: the state database is busy");
+      // Core's VACUUM: only what the store still holds stays in the file, and the WAL is emptied.
+      const live = path.join(OPENCLAW_DIR, "state", "openclaw.sqlite");
+      fs.mkdirSync(path.dirname(live), { recursive: true });
+      fs.writeFileSync(live, Object.values(box.gatewayStore).flatMap((p) => p.secrets ?? []).join(" "));
+      fs.rmSync(`${live}-wal`, { force: true });
+      return "";
+    }
     const [models, auth, logout, profileId, yes] = args;
     if (models !== "models" || auth !== "auth" || logout !== "logout" || yes !== "--yes") throw new Error(`unexpected ${args.join(" ")}`);
     if (!box.logoutWorks) throw new Error("logout failed");
@@ -806,6 +829,98 @@ describe("signOutOfProvider — every other provider on OpenClaw", () => {
       expect(await signOutOfProvider(id), id).toMatchObject({ ok: false, kind: "unknown_provider" });
     }
     expect(cli.spawnOpenclawCli).not.toHaveBeenCalled();
+  });
+});
+
+describe("signOutOfProvider — the copies OpenClaw's core keeps of its store (TASK-3457)", () => {
+  const ACCESS = "sk-ant-oat01-FAKE-signed-in-access-0123";
+  const REFRESH = "sk-ant-ort01-FAKE-signed-in-refresh-0123";
+  const STATE = path.join(OPENCLAW_DIR, "state");
+  const AGENT = path.join(OPENCLAW_DIR, "agents", "main", "agent");
+  const ARCHIVE = path.join(AGENT, "auth-profiles.json.migrated-2026-12-12T10-48-19.781Z-27cb1bfc-375e-45da-85fa-24d9e2f05a60");
+  const BACKUP = path.join(STATE, "openclaw.sqlite.pre-startup-migration-8e57e655-931c-4013-a185-dafa36733fad.bak");
+  const LIVE = path.join(STATE, "openclaw.sqlite");
+
+  beforeEach(() => {
+    box.config = everyProviderConfig();
+    box.gatewayStore = {
+      ...everyProviderStore(),
+      "anthropic:default": { provider: "anthropic", type: "oauth", secrets: [ACCESS, REFRESH] },
+      "openrouter:default": { provider: "openrouter", type: "api_key", secrets: [OPENROUTER_KEY] },
+    };
+    fs.mkdirSync(STATE, { recursive: true });
+    fs.mkdirSync(AGENT, { recursive: true });
+    const profiles = {
+      "anthropic:default": { type: "oauth", provider: "anthropic", access: ACCESS, refresh: REFRESH, expires: 1_900_000_000_000 },
+      "openrouter:default": { type: "api_key", provider: "openrouter", key: OPENROUTER_KEY },
+    };
+    // The legacy file core archived when it imported it.
+    fs.writeFileSync(ARCHIVE, JSON.stringify({ version: 1, profiles }), { mode: 0o600 });
+    // Its doctor's backup of the state database.
+    const db = new DatabaseSync(BACKUP);
+    db.exec("CREATE TABLE config_machine_state (state_key TEXT NOT NULL PRIMARY KEY, value_json TEXT NOT NULL, updated_at_ms INTEGER NOT NULL) STRICT");
+    db.prepare("INSERT INTO config_machine_state VALUES (?, ?, ?)").run("authProfiles.store", JSON.stringify({ version: 1, profiles }), 1);
+    db.close();
+    // The live database: the removed rows in its old pages and its WAL.
+    fs.writeFileSync(LIVE, `old page ${ACCESS} ${REFRESH} live row ${OPENROUTER_KEY}`);
+    fs.writeFileSync(`${LIVE}-wal`, `frame ${ACCESS}`);
+  });
+
+  it("takes the removed values out of each, the state database by core's compaction with the gateway stopped — another provider's key stays", async () => {
+    expect(await signOutOfProvider("anthropic")).toEqual({ ok: true, changed: true, gatewayRestarting: false });
+    expect(authOps.withOpenclawGatewayStopped).toHaveBeenCalledTimes(1);
+    expect(cli.spawnOpenclawCli).toHaveBeenCalledWith(["doctor", "--state-sqlite", "compact"], expect.objectContaining({ env: expect.objectContaining({ OPENCLAW_SUPERVISOR_MODE: "external" }) }));
+    // The compaction's restart is the apply: no second one.
+    expect(gateway.restartGatewayAnsweringEarly).not.toHaveBeenCalled();
+
+    const archive = fs.readFileSync(ARCHIVE, "utf8");
+    expect(archive).not.toContain(ACCESS);
+    expect(archive).not.toContain(REFRESH);
+    expect(JSON.parse(archive).profiles["openrouter:default"].key).toBe(OPENROUTER_KEY);
+
+    // Still a database, whole, its row without the values — in no page either.
+    const db = new DatabaseSync(BACKUP, { readOnly: true });
+    expect(db.prepare("PRAGMA integrity_check").get()).toEqual({ integrity_check: "ok" });
+    const row = db.prepare("SELECT value_json FROM config_machine_state").get() as { value_json: string };
+    db.close();
+    expect(JSON.parse(row.value_json).profiles["openrouter:default"].key).toBe(OPENROUTER_KEY);
+    expect(fs.readFileSync(BACKUP).includes(ACCESS) || fs.readFileSync(BACKUP).includes(REFRESH)).toBe(false);
+
+    expect(fs.readFileSync(LIVE, "utf8")).not.toContain(ACCESS);
+    expect(fs.readFileSync(LIVE, "utf8")).toContain(OPENROUTER_KEY);
+    expect(fs.existsSync(`${LIVE}-wal`)).toBe(false);
+  });
+
+  it("never answers signed out while the state database still holds the values — and names it", async () => {
+    box.compactRefused = true;
+    const result = await signOutOfProvider("anthropic");
+    expect(result).toMatchObject({ ok: false, kind: "still_signed_in" });
+    expect((result as { error: string }).error).toContain("OpenClaw's state database");
+    expect((result as { error: string }).error).not.toContain("backups");
+    // The copies it could clear are cleared all the same.
+    expect(fs.readFileSync(ARCHIVE, "utf8")).not.toContain(ACCESS);
+  });
+
+  it("compacts the state database for a fenced sign-in too, whose real tokens are not known", async () => {
+    box.gatewayStore["anthropic:default"] = { provider: "anthropic", type: "oauth", secrets: [], fenced: true };
+    expect(await signOutOfProvider("anthropic")).toMatchObject({ ok: true });
+    expect(authOps.withOpenclawGatewayStopped).toHaveBeenCalledTimes(1);
+  });
+
+  it("never answers signed out when the store's values could not be read to look for them", async () => {
+    box.storeSecretsUnreadable = true;
+    const result = await signOutOfProvider("anthropic");
+    expect(result).toMatchObject({ ok: false, kind: "still_signed_in" });
+    expect((result as { error: string }).error).toContain("could not be checked in the gateway's auth store");
+  });
+
+  it("leaves a value another profile of the store still holds", async () => {
+    box.gatewayStore["anthropic:clawbox-1a2b3c4d"] = { provider: "anthropic", type: "token", secrets: [] };
+    box.gatewayStore["openrouter:second"] = { provider: "openrouter", type: "token", secrets: [REFRESH] };
+    expect(await signOutOfProvider("anthropic")).toMatchObject({ ok: true });
+    const archive = fs.readFileSync(ARCHIVE, "utf8");
+    expect(archive).not.toContain(ACCESS);
+    expect(archive).toContain(REFRESH);
   });
 });
 

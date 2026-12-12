@@ -33,6 +33,7 @@ import {
   putGatewayOAuthProfile,
   readGatewayAuthProfile,
   readGatewayProviderSecret,
+  readGatewayStoreSecrets,
   type GatewayAuthStoreKind,
   type GatewayOAuthBundle,
 } from "@/lib/openclaw-auth-store";
@@ -975,5 +976,26 @@ describe("readGatewayProviderSecret — the one read that hands a credential out
     fs.mkdirSync(path.dirname(paths.sharedDb), { recursive: true });
     fs.writeFileSync(paths.sharedDb, GARBAGE);
     expect(readGatewayProviderSecret("xai", paths)).toBeNull();
+  });
+});
+
+describe("readGatewayStoreSecrets — the values a sign-out looks for in core's copies (TASK-3457)", () => {
+  it("answers every credential at the ids, in the shared row and the main agent's own copy — never a fence's markers", () => {
+    STORES.shared.build(storeBlob(oauth(OLD, OLD_REFRESH, EXPIRES)));
+    agentDb({ version: 1, profiles: { [ID]: oauth(NEW, NEW_REFRESH, EXPIRES) } });
+    expect(readGatewayStoreSecrets([ID], paths)?.sort()).toEqual([NEW, NEW_REFRESH, OLD, OLD_REFRESH].sort());
+    // Every profile when no ids are named: what is still live after a sign-out.
+    expect(readGatewayStoreSecrets(null, paths)).toEqual(expect.arrayContaining([API_KEY, "FAKE-openai-access", "FAKE-openai-refresh"]));
+    fs.rmSync(agentDbPath, { force: true });
+    fs.rmSync(paths.sharedDb, { force: true });
+    STORES.agent.build(storeBlob(fence({ failed: true })));
+    expect(readGatewayStoreSecrets([ID], paths)).toEqual([]);
+  });
+
+  it("answers nothing with no store, and null over one it cannot read", () => {
+    expect(readGatewayStoreSecrets([ID], paths)).toEqual([]);
+    fs.mkdirSync(path.dirname(paths.sharedDb), { recursive: true });
+    fs.writeFileSync(paths.sharedDb, GARBAGE);
+    expect(readGatewayStoreSecrets([ID], paths)).toBeNull();
   });
 });

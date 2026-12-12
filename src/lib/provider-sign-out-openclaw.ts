@@ -26,6 +26,16 @@
  *     older core), which it never withdraws once the token is gone.
  *  3. The key's copies in the config's own backups (src/lib/credential-
  *     copies.ts), once the writes above have rotated them.
+ *  4. The copies core keeps of what its store held (TASK-3457, measured on
+ *     2026.12.6): the legacy `auth-profiles.json` it archived on import
+ *     (`agents/<id>/agent/auth-profiles.json.migrated-*`) and its doctor's
+ *     database backups (`*.sqlite.pre-startup-migration-*.bak`) lose the
+ *     values; the state database keeps the removed rows in its old pages and
+ *     its WAL, which only core's own compaction (`doctor --state-sqlite
+ *     compact`: VACUUM, the WAL truncated, integrity checked before and after)
+ *     clears — and core refuses it while a gateway owns the state, so the
+ *     gateway is stopped for it and started again, which is then the apply.
+ *     The values are the ones this sign-out removed, read before it ran.
  *
  * The provider DEFINITIONS stay, and so does the default: the sign-out never
  * re-routes the chat (src/lib/provider-sign-out.ts refuses the default of
@@ -42,15 +52,16 @@
  * SERVER ONLY.
  */
 
-import { logoutOpenclawAuthProfiles, providerOfProfileId } from "@/lib/openclaw-auth-ops";
+import { logoutOpenclawAuthProfiles, providerOfProfileId, withOpenclawGatewayStopped } from "@/lib/openclaw-auth-ops";
 import path from "@/lib/runtime-path";
+import { gatewayAuthPaths } from "@/lib/anthropic-gateway-auth";
 import { profileProviderId } from "@/lib/chatgpt-subscription";
 import { isClawboxAiToken } from "@/lib/clawai-token";
 import { CLAWBOX_AI_PROVIDER } from "@/lib/clawbox-ai-models";
-import { copiesHolding, isScrubbableSecret, listCopies, scrubCopies, stillLive } from "@/lib/credential-copies";
+import { copiesHolding, isScrubbableSecret, listCopies, scrubCopies, scrubSqliteCopies, stillLive } from "@/lib/credential-copies";
 import { awaitGatewayHotApply, diffConfigPaths, readGatewayConfigBaseline, restartGatewayAnsweringEarly } from "@/lib/gateway-hot-apply";
 import { logSafe } from "@/lib/log-safe";
-import { readGatewayAuthProfile, readGatewayProviderAuth } from "@/lib/openclaw-auth-store";
+import { readGatewayAuthProfile, readGatewayProviderAuth, readGatewayStoreSecrets } from "@/lib/openclaw-auth-store";
 import {
   CONFIG_PATH,
   flushConfigWrites,
@@ -58,8 +69,10 @@ import {
   readConfig,
   readConfigStrict,
   runOpenclawConfigUnset,
+  spawnOpenclawCli,
   type OpenClawConfig,
 } from "@/lib/openclaw-config";
+import { withExternalGatewaySupervisor } from "@/lib/openclaw-doctor-ownership";
 import { credentialedProviders, normalizeProviderId } from "@/lib/provider-status";
 import type { HarnessSignOut } from "@/lib/provider-sign-out-types";
 
@@ -84,6 +97,37 @@ const SAFE_PROFILE_ID = /^[A-Za-z0-9_@+][A-Za-z0-9_@+-]*(:[A-Za-z0-9_@+-]+)?$/;
 
 /** The rotating copies `openclaw.json` keeps beside itself. */
 const CONFIG_COPY_NAME = /^openclaw\.json\.(bak(\.\d+)?|last-good)$/;
+
+/** Core's copies beside its stores (see the file header, 4): the archived legacy auth file, and a database's doctor backup. */
+const CORE_COPY_NAME = /^auth-profiles\.json\.migrated-|\.sqlite\.pre-startup-migration-.+\.bak$/;
+const DB_BACKUP_NAME = /\.bak$/;
+
+/** Bound on core's compaction: a CLI start (10-12 s on a Jetson) and a VACUUM of the state database. */
+const COMPACT_TIMEOUT_MS = 180_000;
+
+/**
+ * Core's copies, by kind: the archives (JSON) and database backups (SQLite) in
+ * the state folder and every agent's folder, and the live state database with
+ * its WAL. `unlisted` when a folder that is there could not be listed.
+ */
+async function coreCopies(): Promise<{ archives: string[]; backups: string[]; stateDb: string[]; unlisted: boolean }> {
+  const { agentsDir, sharedDb } = gatewayAuthPaths();
+  const agents = await listCopies(agentsDir, /^[^.]/);
+  const lists = [await listCopies(path.dirname(sharedDb), CORE_COPY_NAME)];
+  for (const agent of agents.files) lists.push(await listCopies(path.join(agent, "agent"), CORE_COPY_NAME));
+  const files = lists.flatMap((list) => list.files);
+  return {
+    archives: files.filter((file) => !DB_BACKUP_NAME.test(file)),
+    backups: files.filter((file) => DB_BACKUP_NAME.test(file)),
+    stateDb: [sharedDb, `${sharedDb}-wal`],
+    unlisted: agents.unlisted || lists.some((list) => list.unlisted),
+  };
+}
+
+/** Core's own compaction of the state database (see the file header, 4). Refused by core while a gateway owns the state. */
+async function compactStateDatabase(): Promise<void> {
+  await spawnOpenclawCli(["doctor", "--state-sqlite", "compact"], { timeoutMs: COMPACT_TIMEOUT_MS, env: withExternalGatewaySupervisor() });
+}
 
 async function readConfigOrNull(): Promise<OpenClawConfig | null> {
   try {
@@ -222,9 +266,37 @@ export async function prepareOpenclawSignOut(rowId: string, token: string | null
     || profileIds.some((id) => readGatewayAuthProfile(id).kind === "present");
   const leftovers = openclawLeftoverPaths(rowId, before, token);
   const held = storeHeld || profileIds.length > 0 || leftovers.length > 0;
-  const secrets = [...new Set([...valuesAt(before, leftovers), ...(rowId === CLAWAI_ROW && isScrubbableSecret(token) ? [token] : [])])];
+  // What the store holds at the profiles this sign-out removes: the values its
+  // copies are found by (see the file header, 4).
+  // Null when the store could not be read for them: the read-back says so.
+  const storeRead = profileIds.length > 0 ? readGatewayStoreSecrets(profileIds) : [];
+  const storeSecrets = (storeRead ?? []).filter(isScrubbableSecret);
+  const secrets = [...new Set([...valuesAt(before, leftovers), ...(rowId === CLAWAI_ROW && isScrubbableSecret(token) ? [token] : []), ...storeSecrets])];
   const baseline = held && active ? await readGatewayConfigBaseline() : null;
   const copiesDir = path.dirname(CONFIG_PATH);
+
+  /**
+   * The removed values nothing live holds any more: not openclaw.json, not
+   * the store under another profile. A store that cannot be read keeps its own
+   * values, as far as this can tell.
+   */
+  const goneSecrets = async (): Promise<string[]> => {
+    const live = await stillLive([CONFIG_PATH], secrets);
+    const inStore = secrets.length > 0 ? readGatewayStoreSecrets(null) : [];
+    return secrets.filter((secret) => !live.has(secret) && !(inStore === null ? storeSecrets.includes(secret) : inStore.includes(secret)));
+  };
+  // A fence's real tokens are not known here, and its old rows may hold them.
+  const fenced = profileIds.some((id) => {
+    const row = readGatewayAuthProfile(id);
+    return row.kind === "present" && row.fenced === true;
+  });
+  /**
+   * May the state database still hold a removed value? A store value taken out
+   * always leaves old rows behind, a fence's unknown ones may, and otherwise
+   * its bytes say so.
+   */
+  const stateDbHolds = async (gone: string[]): Promise<boolean> =>
+    fenced || gone.some((secret) => storeSecrets.includes(secret)) || (await copiesHolding((await coreCopies()).stateDb, gone)).holding.length > 0;
 
   return {
     harness: "openclaw",
@@ -265,6 +337,17 @@ export async function prepareOpenclawSignOut(rowId: string, token: string | null
     async apply() {
       // The gateway, onto the change: hot-applied and confirmed, else restarted.
       if (!held || !active) return { restarting: false, refused: false };
+      // The state database's old pages: compacted with the gateway stopped,
+      // and the start after it is the apply. A window that could not run, or a
+      // start that did not answer, falls through to the confirmation below.
+      if (await stateDbHolds(await goneSecrets())) {
+        try {
+          await withOpenclawGatewayStopped(compactStateDatabase);
+          return { restarting: false, refused: false };
+        } catch (err) {
+          console.warn("[provider-sign-out] could not compact the gateway's state database:", err instanceof Error ? logSafe(err.message) : err);
+        }
+      }
       const after = await readConfigOrNull();
       const hot = await awaitGatewayHotApply({
         baseline,
@@ -283,11 +366,20 @@ export async function prepareOpenclawSignOut(rowId: string, token: string | null
       }
     },
     async scrubCopies() {
-      const live = await stillLive([CONFIG_PATH], secrets);
-      const gone = secrets.filter((secret) => !live.has(secret));
+      const gone = await goneSecrets();
       if (gone.length === 0) return;
       const { files } = await listCopies(copiesDir, CONFIG_COPY_NAME);
       await scrubCopies(files, gone);
+      const core = await coreCopies();
+      await scrubCopies(core.archives, gone);
+      await scrubSqliteCopies(core.backups, gone);
+      // The inactive half's state database: no gateway of its own runs to stop
+      // (core refuses the compaction if one does, and the read-back says so).
+      if (!active && await stateDbHolds(gone)) {
+        await compactStateDatabase().catch((err) => {
+          console.warn("[provider-sign-out] could not compact the gateway's state database:", err instanceof Error ? logSafe(err.message) : err);
+        });
+      }
     },
     async readBack() {
       // The readers that say when they could not read: never a success over a
@@ -295,7 +387,7 @@ export async function prepareOpenclawSignOut(rowId: string, token: string | null
       const left: string[] = [];
       const unread: string[] = [];
       let storeLeft = false;
-      let storeUnread = stored === null;
+      let storeUnread = stored === null || storeRead === null;
       for (const profileId of profileIds) {
         const row = readGatewayAuthProfile(profileId);
         if (row.kind === "present") storeLeft = true;
@@ -314,13 +406,21 @@ export async function prepareOpenclawSignOut(rowId: string, token: string | null
       } catch {
         unread.push("openclaw.json");
       }
-      const live = await stillLive([CONFIG_PATH], secrets);
-      const gone = secrets.filter((secret) => !live.has(secret));
+      const gone = await goneSecrets();
       if (gone.length > 0) {
         const { files, unlisted } = await listCopies(copiesDir, CONFIG_COPY_NAME);
-        const copies = await copiesHolding(files, gone);
-        if (copies.holding.length > 0) left.push("openclaw.json's backups");
-        else if (unlisted || copies.unreadable.length > 0) unread.push("openclaw.json's backups");
+        const core = await coreCopies();
+        const places: Array<[string, string[], boolean]> = [
+          ["openclaw.json's backups", files, unlisted],
+          ["OpenClaw's archived auth-profiles.json", core.archives, core.unlisted],
+          ["OpenClaw's database backups", core.backups, core.unlisted],
+          ["OpenClaw's state database", core.stateDb, false],
+        ];
+        for (const [place, placeFiles, placeUnlisted] of places) {
+          const copies = await copiesHolding(placeFiles, gone);
+          if (copies.holding.length > 0) left.push(place);
+          else if (placeUnlisted || copies.unreadable.length > 0) unread.push(place);
+        }
       }
       return { left, unread };
     },
