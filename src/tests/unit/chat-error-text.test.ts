@@ -718,3 +718,52 @@ describe("a turn refused because of the picture on it (TASK-2261)", () => {
     expect(isPictureRefused("Provider does not support image generation.")).toBe(false);
   });
 });
+
+// TASK-3485: the Codex plugin refuses a model its Codex is too old for, and its
+// remedy is an `npm i -g` that fails with EACCES on a box.
+describe("a model that needs a newer Codex (TASK-3485)", () => {
+  // The core's own line, as `@openclaw/codex` 2026.12.6 words it.
+  const CORE = 'gpt-6.3-astra needs a newer Codex than 0.174.0. Update your global Codex with "npm i -g @openai/codex", then restart the Gateway. Or choose another model.';
+
+  it("points at a ClawBox update, never at npm", () => {
+    const text = describeChatFailure(CORE);
+    expect(text).toBe(
+      "That message did not go through — gpt-6.3-astra needs a newer Codex than this box runs. A ClawBox update brings it: update the box in Settings, under System Update, then send it again. Or pick another model in the header.",
+    );
+    expect(text).not.toMatch(/npm|@openai\/codex|restart the Gateway|0\.174\.0/);
+  });
+
+  it("reads it in the gateway's framing, its detail line and a chain the picked model led", () => {
+    for (const shown of [
+      describeChatFailure(`Error: ⚠️ Agent failed before reply: ${CORE}`),
+      describeChatFailure("LLM request failed", { provider: "openai", model: "openai/gpt-6.3-astra", detail: CORE }),
+      describeChatFailure(`All models failed (2): openai/gpt-6.3-astra: ${CORE} | deepseek/deepseek-v4-flash: rate limit reached`),
+    ]) {
+      expect(shown).toMatch(/^That message did not go through — gpt-6\.3-astra needs a newer Codex/);
+      expect(shown).toMatch(/Settings, under System Update/);
+      expect(shown).not.toContain("npm");
+    }
+  });
+
+  it("names the chat's model when the line names none", () => {
+    const text = describeChatFailure("needs a newer Codex than 0.174.0. Update your global Codex", { model: "openai/gpt-6.3-astra" });
+    expect(text).toMatch(/— gpt-6\.3-astra needs a newer Codex/);
+  });
+
+  it("leaves a chain alone when only a fallback said it", () => {
+    const text = describeChatFailure(`All models failed (2): anthropic/claude-opus-5-5: rate limit reached | openai/gpt-6.3-astra: ${CORE}`);
+    expect(text).not.toMatch(/newer Codex/);
+  });
+
+  it("says the same under a reply a fallback wrote", () => {
+    const shown = describeFallbackReply({
+      provider: "openai",
+      model: "openai/gpt-6.3-astra",
+      servedModel: "deepseek/deepseek-v4-flash",
+      detail: CORE,
+    });
+    expect(shown).toBe(
+      "This reply came from deepseek-v4-flash, not gpt-6.3-astra: gpt-6.3-astra needs a newer Codex than this box runs. A ClawBox update brings it: update the box in Settings, under System Update, to get gpt-6.3-astra back.",
+    );
+  });
+});

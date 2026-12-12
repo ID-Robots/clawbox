@@ -273,6 +273,22 @@ describe("the ChatGPT-account surface follows the installed core", () => {
     expect(chatgptUpgradeCandidates()).toEqual(["gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna"]);
   });
 
+  it("offers GPT-6.3 Astra on a core whose manifest does not list it, without moving the default (TASK-3485)", () => {
+    // 2026.12.6's openai manifest stops at gpt-6.2-astra; the curated row is
+    // what offers 6.3, where the widening pass puts it: last.
+    write({
+      modelCatalog: {
+        providers: { openai: { models: [{ id: "gpt-6.2-astra", name: "GPT-6.2 Astra" }, ...MANIFEST_2026_9_3.modelCatalog.providers.openai.models] } },
+        suppressions: MANIFEST_2026_9_3.modelCatalog.suppressions,
+      },
+    });
+    const models = chatgptSurface().models;
+    expect(models.at(-1)).toEqual({ id: "gpt-6.3-astra", label: "GPT-6.3 Astra", hint: "Newest flagship. Paid plans." });
+    expect(isCodexSupportedModelId("gpt-6.3-astra")).toBe(true);
+    expect(chatgptDefaultModelId()).toBe("gpt-5.5");
+    expect(chatgptUpgradeCandidates()).not.toContain("gpt-6.3-astra");
+  });
+
   it("lets the probe reach a model the core added", () => {
     write(MANIFEST_2026_9_3);
     // The other half of the same defect: with a hand-kept preference list a

@@ -303,6 +303,16 @@ export const CODEX_MODELS: readonly ProviderModelOption[] = [
   // label in any catalogue we ship and the only one that truncates. The
   // popover still shows the whole id.
   { id: "gpt-5.3-codex-spark", label: "GPT-5.3 Spark", hint: "Codex, fast. ChatGPT sign-in only." },
+  // The one row the pinned core's manifest does NOT list (2026.12.6 stops at
+  // `gpt-6.2-astra`), so on a box this array is what offers it (TASK-3485). LAST
+  // on purpose, though it is the newest: that is where chatgpt-surface.ts's
+  // widening pass puts a curated row the core does not list, so the picker reads
+  // the same with or without a manifest; and below the `gpt-5.5` floor it is no
+  // sign-in probe candidate, so a fresh sign-in never lands on it by itself. It
+  // needs Codex 0.177.0 or newer (`minimal_client_version` in codex-cli 0.177.3's
+  // own catalogue, which config/codex-target.txt pins) and a paid ChatGPT plan
+  // (its `available_in_plans` has no `free`).
+  { id: "gpt-6.3-astra", label: "GPT-6.3 Astra", hint: "Newest flagship. Paid plans." },
 ] as const;
 
 // Unlike the other picker lists, GOOGLE_MODELS is ALSO the seed for
