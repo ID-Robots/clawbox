@@ -247,7 +247,8 @@ export async function copiesHolding(
  * What a later sign-out may keep of a removed value to find its copies again,
  * after the live stores have forgotten it: its first characters (the public
  * prefix of every key shape here — `sk-ant-o`, `sk-or-v1`, a JWT's `eyJhbGci`),
- * its length in bytes and its digest. Never the value.
+ * its length in bytes and its digest. Never the value: only one whose hidden
+ * rest is too long to be guessed from the digest has one ({@link canFingerprint}).
  */
 export interface CopyFingerprint {
   head: string;
@@ -256,9 +257,21 @@ export interface CopyFingerprint {
 }
 
 const FINGERPRINT_HEAD = 8;
+/** The bytes a fingerprint never shows: 24 of them, beyond any search of its digest. */
+const FINGERPRINT_HIDDEN = 24;
 
 const sha256Hex = (bytes: Buffer): string => createHash("sha256").update(bytes).digest("hex");
 
+/**
+ * Long enough that its fingerprint gives nothing of it away: every key shape
+ * here is. Never one with a backslash — a JSON-escaped form is longer than the
+ * value it hides.
+ */
+export function canFingerprint(value: string): boolean {
+  return !value.includes("\\") && Buffer.byteLength(value, "utf8") >= FINGERPRINT_HEAD + FINGERPRINT_HIDDEN;
+}
+
+/** Only for a value {@link canFingerprint} accepts. */
 export function copyFingerprint(value: string): CopyFingerprint {
   const bytes = Buffer.from(value, "utf8");
   // Its first bytes, one character each (latin1): never half a character.
@@ -269,7 +282,7 @@ export function copyFingerprint(value: string): CopyFingerprint {
 export function isCopyFingerprint(value: unknown): value is CopyFingerprint {
   const f = value as CopyFingerprint | null;
   return !!f && typeof f === "object" && typeof f.head === "string" && f.head.length === FINGERPRINT_HEAD
-    && Number.isInteger(f.bytes) && f.bytes >= FINGERPRINT_HEAD && f.bytes <= SEARCHABLE_MAX * 4
+    && Number.isInteger(f.bytes) && f.bytes >= FINGERPRINT_HEAD + FINGERPRINT_HIDDEN && f.bytes <= SEARCHABLE_MAX * 4
     && typeof f.sha256 === "string" && /^[0-9a-f]{64}$/.test(f.sha256);
 }
 

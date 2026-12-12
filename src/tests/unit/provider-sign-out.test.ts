@@ -24,7 +24,8 @@ import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 const TOKEN = "claw_test_token_0123456789";
 const OPENROUTER_KEY = "sk-or-v1-placeholder-0123456789";
 const GOOGLE_KEY = "AIzaPlaceholder0123456789";
-const ANTHROPIC_KEY = "sk-ant-owners-own-0123456789";
+// A key's real length: one under 32 bytes keeps no fingerprint (credential-copies.ts).
+const ANTHROPIC_KEY = "sk-ant-api03-FAKE-owners-own-0123456789";
 
 const tmp = vi.hoisted(() => `${process.env.TMPDIR || "/tmp"}/provider-sign-out-test-${process.pid}-${Date.now()}`);
 const OPENCLAW_DIR = path.join(tmp, "openclaw");
@@ -1236,11 +1237,65 @@ describe("signOutOfProvider — the copies OpenClaw's core keeps of its store (T
     const again = await signOutOfProvider("anthropic");
     expect(again).toMatchObject({ ok: false, kind: "still_signed_in" });
     expect((again as { error: string }).error).toContain("could not be checked in the ClawBox config store");
+    // Written over, it says what it lost: no retry calls a copy clean for it.
+    expect(JSON.stringify(box.store.provider_sign_out_pending)).toContain("unprinted");
     // The whole record, mangled.
     box.store.provider_sign_out_pending = "mangled";
     const third = await signOutOfProvider("anthropic");
     expect(third).toMatchObject({ ok: false, kind: "still_signed_in" });
     expect((third as { error: string }).error).toContain("could not be checked in the ClawBox config store");
+  });
+
+  it("keeps no fingerprint of a value too short for one to hide it — and the retry never calls a copy that may hold it clean", async () => {
+    const SHORT = "FAKE-short-tok-0123456"; // 22 bytes: searchable, too short to fingerprint
+    box.gatewayStore["anthropic:default"] = { provider: "anthropic", type: "token", secrets: [SHORT] };
+    fs.writeFileSync(ARCHIVE, JSON.stringify({ version: 1, profiles: { "anthropic:default": { type: "token", provider: "anthropic", token: SHORT } } }));
+    const rename = vi.spyOn(fsp, "rename").mockRejectedValue(Object.assign(new Error("denied"), { code: "EACCES" }));
+    try {
+      const first = await signOutOfProvider("anthropic");
+      expect((first as { error: string }).error).toContain("could not be removed from OpenClaw's archived auth-profiles.json");
+    } finally {
+      rename.mockRestore();
+    }
+    // Nothing of the value is kept: not its head, no digest a search could match.
+    const record = JSON.stringify(box.store.provider_sign_out_pending);
+    expect(record).toContain("openclaw:anthropic");
+    expect(record).not.toContain(SHORT.slice(0, 8));
+    const slot = (box.store.provider_sign_out_pending as Record<string, { prints: Array<{ bytes: number }> }>)["openclaw:anthropic"];
+    expect(slot.prints.every((print) => print.bytes >= 32)).toBe(true);
+
+    // The retry cannot look for it: the copy that may hold it is named, never called clean.
+    const again = await signOutOfProvider("anthropic");
+    expect(again).toMatchObject({ ok: false, kind: "still_signed_in" });
+    expect((again as { error: string }).error).toContain("could not be checked in OpenClaw's archived auth-profiles.json");
+  });
+
+  it("drops a kept fingerprint of a value too short for one to hide it — and never answers signed out for it", async () => {
+    box.store.provider_sign_out_pending = {
+      "openclaw:anthropic": { prints: [{ head: "FAKE-sho", bytes: 22, sha256: "0".repeat(64) }], unproven: [] },
+    };
+    const result = await signOutOfProvider("anthropic");
+    expect(result).toMatchObject({ ok: false, kind: "still_signed_in" });
+    expect((result as { error: string }).error).toContain("could not be checked in OpenClaw's archived auth-profiles.json");
+    // This sign-out's own values are cleared all the same, and the short one's head is not kept.
+    expect(fs.readFileSync(ARCHIVE, "utf8")).not.toContain(ACCESS);
+    const record = JSON.stringify(box.store.provider_sign_out_pending);
+    expect(record).not.toContain("FAKE-sho");
+    expect(record).toContain("unprinted");
+  });
+
+  it("writes a dropped fingerprint off the record though the retry has nothing else to keep", async () => {
+    box.store.provider_sign_out_pending = {
+      "openclaw:anthropic": { prints: [{ head: "FAKE-sho", bytes: 22, sha256: "0".repeat(64) }], unproven: [] },
+    };
+    // No copy that could hold it, no value of this sign-out's own to keep: unfinished only because the store cannot be read.
+    fs.rmSync(ARCHIVE);
+    fs.rmSync(BACKUP);
+    delete (box.config.models as { providers: Record<string, Record<string, unknown>> }).providers.anthropic.apiKey;
+    box.gatewayStore["anthropic:default"] = { provider: "anthropic", type: "token", secrets: [] };
+    box.storeSecretsUnreadable = true;
+    expect(await signOutOfProvider("anthropic")).toMatchObject({ ok: false, kind: "still_signed_in" });
+    expect(JSON.stringify(box.store.provider_sign_out_pending ?? {})).not.toContain("FAKE-sho");
   });
 });
 

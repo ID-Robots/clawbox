@@ -52,7 +52,10 @@
  *     the text replace keeps its plain-key limit, and a copy it cannot
  *     rewrite is named). A sign-out that does not end clean keeps their
  *     fingerprints (PENDING_KEY), so its retry finds the same copies again
- *     after the live stores have forgotten them, a restart included.
+ *     after the live stores have forgotten them, a restart included. A
+ *     value too short to keep one of is searched to the end by its own
+ *     sign-out: where a copy may still hold it, the record says only that,
+ *     and every retry names those copies as not checked.
  *
  * The provider DEFINITIONS stay, and so does the default: the sign-out never
  * re-routes the chat (src/lib/provider-sign-out.ts refuses the default of
@@ -78,6 +81,7 @@ import { isClawboxAiToken } from "@/lib/clawai-token";
 import { CLAWBOX_AI_PROVIDER } from "@/lib/clawbox-ai-models";
 import { getKnown, setMany } from "@/lib/config-store";
 import {
+  canFingerprint,
   copiesHolding,
   copyFingerprint,
   isCopyFingerprint,
@@ -236,7 +240,10 @@ async function everyCopy(copiesDir: string): Promise<string[]> {
  * forgotten them — and never answers success only because they have. With
  * them the copies it could not prove clean (paths, never contents): a
  * database copy it could not verify, a database it had to compact and could
- * not. The retry tries them again, and names them until it proves them.
+ * not. The retry tries them again, and names them until it proves them. And
+ * `unprinted` when a copy may still hold a removed value too short to keep a
+ * fingerprint of (credential-copies.ts): no retry can look for it, so each
+ * names the copies that may hold it as not checked while there are any.
  */
 const PENDING_KEY = "provider_sign_out_pending";
 
@@ -255,22 +262,25 @@ async function readPending(): Promise<{ record: Record<string, unknown>; malform
   return isPlainObject(value) ? { record: { ...value }, malformed: false } : { record: {}, malformed: true };
 }
 
-interface PendingSlot { prints: CopyFingerprint[]; unproven: string[] }
+interface PendingSlot { prints: CopyFingerprint[]; unproven: string[]; unprinted: boolean }
 
 /**
  * One row's slot of the record (the first shape kept only the fingerprints);
  * empty when there is none, null when one is there and is not what this
- * module writes.
+ * module writes. A fingerprint that is not one is dropped, and its value
+ * becomes one no retry can look for (`unprinted`): never a success.
  */
 function slotOf(raw: unknown): PendingSlot | null {
-  if (raw === undefined) return { prints: [], unproven: [] };
+  if (raw === undefined) return { prints: [], unproven: [], unprinted: false };
   const slot = Array.isArray(raw) ? { prints: raw } : isPlainObject(raw) ? raw : null;
   const prints = slot?.prints ?? [];
   const unproven = slot?.unproven ?? [];
-  if (!Array.isArray(prints) || !prints.every(isCopyFingerprint)) return null;
+  const unprinted = slot?.unprinted ?? false;
+  if (!Array.isArray(prints) || typeof unprinted !== "boolean") return null;
   // Only ever compared with the copies listed now: a path that is none of them names nothing.
   if (!Array.isArray(unproven) || !unproven.every((file) => typeof file === "string")) return null;
-  return slot ? { prints, unproven } : null;
+  const kept = prints.filter(isCopyFingerprint);
+  return slot ? { prints: kept, unproven, unprinted: unprinted || kept.length < prints.length } : null;
 }
 
 /**
@@ -465,14 +475,14 @@ export async function prepareOpenclawSignOut(rowId: string, token: string | null
   // copies are not known, so this one is never called clean (the read-back
   // says so).
   const pendingUnread = pendingRead === null || pendingRead.malformed || slot === null;
-  const { prints: pending, unproven: carried } = slot ?? { prints: [], unproven: [] };
+  const { prints: pending, unproven: carried, unprinted: earlierUnprinted } = slot ?? { prints: [], unproven: [], unprinted: false };
   const copiesDir = path.dirname(CONFIG_PATH);
   const recovered = pending.length > 0 ? (await valuesByFingerprint(await everyCopy(copiesDir), pending)).values : [];
   const recoveredPrints = new Set(recovered.map((value) => copyFingerprint(value).sha256));
   const pendingUnfound = pending.filter((print) => !recoveredPrints.has(print.sha256));
   // The earlier sign-out's database copies it could not prove clean are proven
   // by a scrub only when every value it removed is known again.
-  const everyEarlierValueKnown = pending.length > 0 && pendingUnfound.length === 0;
+  const everyEarlierValueKnown = pending.length > 0 && pendingUnfound.length === 0 && !earlierUnprinted;
   const stateDbFile = gatewayAuthPaths().sharedDb;
   // A state database that is gone holds nothing: only one that is there, or cannot be looked at, is compacted again.
   const carriedState = carried.includes(stateDbFile) && await fs.stat(stateDbFile).then(
@@ -569,22 +579,30 @@ export async function prepareOpenclawSignOut(rowId: string, token: string | null
    * that cannot be read or written is logged and never written over: the
    * answer is already the read-back's.
    */
-  const rememberUnfinished = async (unfinished: boolean, unproven: readonly string[]): Promise<void> => {
+  const rememberUnfinished = async (unfinished: boolean, unproven: readonly string[], unprinted: boolean): Promise<void> => {
     const prints = new Map<string, CopyFingerprint>();
     if (unfinished) {
-      for (const print of [...pending, ...secrets.filter(isSearchableSecret).map(copyFingerprint)]) prints.set(print.sha256, print);
+      for (const print of [...pending, ...secrets.filter(canFingerprint).map(copyFingerprint)]) prints.set(print.sha256, print);
     }
-    // (A record that is not one is written over, once it has been named.)
-    if (unfinished ? prints.size === 0 && unproven.length === 0 && !pendingUnread : !Object.hasOwn(pendingAll, pendingSlot)) return;
+    // (A record that is not one is written over, once it has been named; one
+    // that kept a fingerprint now dropped is written without it.)
+    if (unfinished ? prints.size === 0 && unproven.length === 0 && !unprinted && !pendingUnread && !earlierUnprinted : !Object.hasOwn(pendingAll, pendingSlot)) return;
     try {
       const read = await readPending();
       if (read === null) throw new Error("data/config.json could not be read");
       const { record } = read;
       if (unfinished) {
         // What a record this sign-out could not read kept for the row stays kept.
-        const kept = (pendingUnread ? slotOf(record[pendingSlot]) : null) ?? { prints: [], unproven: [] };
+        const keptSlot = pendingUnread ? slotOf(record[pendingSlot]) : null;
+        // One that is not a record: what it kept is not known, so no retry calls a copy clean for it.
+        const lost = pendingUnread && (keptSlot === null || read.malformed);
+        const kept = keptSlot ?? { prints: [], unproven: [], unprinted: false };
         for (const print of kept.prints) prints.set(print.sha256, print);
-        record[pendingSlot] = { prints: [...prints.values()], unproven: [...new Set([...unproven, ...kept.unproven])] };
+        record[pendingSlot] = {
+          prints: [...prints.values()],
+          unproven: [...new Set([...unproven, ...kept.unproven])],
+          ...(unprinted || kept.unprinted || lost ? { unprinted: true } : {}),
+        };
       } else {
         delete record[pendingSlot];
       }
@@ -716,15 +734,20 @@ export async function prepareOpenclawSignOut(rowId: string, token: string | null
       const agents = core.agentDbs;
       const agentsUnproven = [...new Set([...agentsDue.map((agent) => agent.db), ...agents.map((agent) => agent.db).filter((db) => carried.includes(db))])]
         .filter((db) => !agentsCompacted.has(db));
-      const looking = gone.length > 0 || pendingUnfound.length > 0 || storeUnsearchable || carried.length > 0 || agentsUnproven.length > 0;
+      const looking = gone.length > 0 || pendingUnfound.length > 0 || storeUnsearchable || carried.length > 0 || agentsUnproven.length > 0 || earlierUnprinted;
+      // The removed values too short to keep a fingerprint of: searched to the
+      // end here, as no retry can look for them. Set when a copy may still
+      // hold one, or one too short to look for at all (see PENDING_KEY).
+      const unprintable = gone.filter((value) => !canFingerprint(value));
+      let unprintedLeft = false;
       if (looking) {
         const { files, unlisted } = await listCopies(copiesDir, CONFIG_COPY_NAME);
         // Place, its files, whether its folder could be listed, and whether a
         // value too short to look for may be in it unseen.
         const places: Array<[string, string[], boolean, boolean]> = [
-          ["openclaw.json's backups", files, unlisted, false],
-          ["OpenClaw's archived auth-profiles.json", core.archives, core.unlisted, storeUnsearchable],
-          ["OpenClaw's database backups", core.backups, core.unlisted, storeUnsearchable],
+          ["openclaw.json's backups", files, unlisted, earlierUnprinted],
+          ["OpenClaw's archived auth-profiles.json", core.archives, core.unlisted, storeUnsearchable || earlierUnprinted],
+          ["OpenClaw's database backups", core.backups, core.unlisted, storeUnsearchable || earlierUnprinted],
           ["OpenClaw's state database", core.stateDb, false, false],
         ];
         for (const [place, placeFiles, placeUnlisted, unseen] of places) {
@@ -734,6 +757,12 @@ export async function prepareOpenclawSignOut(rowId: string, token: string | null
           else if (placeUnlisted || copies.unreadable.length > 0 || earlier.unreadable.length > 0
             || backupsUnverified.some((file) => placeFiles.includes(file))
             || (unseen && placeFiles.length > 0)) unread.push(place);
+          if (unseen && (placeUnlisted || placeFiles.length > 0)) unprintedLeft = true;
+          // The state database is proven by its compaction, whatever the value.
+          if (unprintable.length === 0 || placeFiles === core.stateDb) continue;
+          const short = copies.holding.length > 0 ? await copiesHolding(placeFiles, unprintable) : copies;
+          if (short.holding.length > 0 || copies.unreadable.length > 0 || placeUnlisted
+            || backupsUnverified.some((file) => placeFiles.includes(file))) unprintedLeft = true;
         }
       }
       // A value split over an overflow page is invisible to the byte scan:
@@ -746,13 +775,18 @@ export async function prepareOpenclawSignOut(rowId: string, token: string | null
         const rows = agents.map((agent) => catalogRows(agent.db, gone, false));
         const bytes = await copiesHolding(agentFiles, gone);
         const earlier = await valuesByFingerprint(agentFiles, pendingUnfound);
+        // Their catalog rows are found only by the value (their pages are proven by a compaction).
+        const unprintedRows = unprintable.length > 0 ? agents.map((agent) => catalogRows(agent.db, unprintable, false)) : [];
+        const unprintedHere = earlierUnprinted && (agents.length > 0 || core.agentDbsUnchecked);
+        if (unprintedHere || unprintedRows.some((n) => n !== 0) || (unprintable.length > 0 && core.agentDbsUnchecked)) unprintedLeft = true;
         if (rows.some((n) => (n ?? 0) > 0) || bytes.holding.length > 0 || earlier.holding.length > 0
           || agentsUnproven.length > 0) left.push("OpenClaw's agent databases");
-        else if (core.agentDbsUnchecked || rows.some((n) => n === null) || bytes.unreadable.length > 0 || earlier.unreadable.length > 0) unread.push("OpenClaw's agent databases");
+        else if (core.agentDbsUnchecked || rows.some((n) => n === null) || bytes.unreadable.length > 0 || earlier.unreadable.length > 0
+          || unprintedHere) unread.push("OpenClaw's agent databases");
       }
       // What the retry must try again and name until it proves it: never a
       // success only because the live stores have forgotten the values.
-      await rememberUnfinished(left.length > 0 || unread.length > 0, [...backupsUnverified, ...(stateUnproven ? [stateDbFile] : []), ...agentsUnproven]);
+      await rememberUnfinished(left.length > 0 || unread.length > 0, [...backupsUnverified, ...(stateUnproven ? [stateDbFile] : []), ...agentsUnproven], unprintedLeft);
       return { left, unread };
     },
   };
