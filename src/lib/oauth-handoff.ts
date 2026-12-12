@@ -32,6 +32,21 @@ export async function clearHandoffTokens(): Promise<void> {
 }
 
 /**
+ * Remove the handoff file only while it still holds the sign-in whose access
+ * token is `accessToken` — read and compared right before the unlink. A newer
+ * sign-in published since is not this caller's to consume.
+ */
+export async function clearHandoffTokensIfStill(accessToken: string): Promise<void> {
+  try {
+    const parsed = JSON.parse(await fs.readFile(HANDOFF_TOKENS_PATH, "utf-8")) as { access_token?: unknown } | null;
+    if (typeof parsed?.access_token !== "string" || parsed.access_token.trim() !== accessToken) return;
+  } catch {
+    return;
+  }
+  await clearHandoffTokens();
+}
+
+/**
  * Remove a handoff file older than the TTL. Past that age configure refuses it,
  * so the file has no reader left and its age alone is reason enough to drop it.
  *

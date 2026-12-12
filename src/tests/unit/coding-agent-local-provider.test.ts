@@ -54,6 +54,7 @@ import {
   buildRunArgs,
   buildRunEnv,
   CodingAgentError,
+  connectAnthropicForCoding,
   getCodingAgentStatus,
   getCodingProvider,
   getConnectedProviders,
@@ -197,6 +198,71 @@ describe("with no lock, nothing changes for a normal box", () => {
     const status = await getCodingAgentStatus();
     expect(status.readiness.providers.find((p) => p.id === "local")!.problems).toEqual([NO_ENGINE_ERROR]);
     expect(status.localEngineModel).toBeNull();
+  });
+});
+
+describe("a Claude sign-in connects Anthropic for coding runs (TASK-3422)", () => {
+  const FRESH_BOX = { coding_agent_enabled: true, clawai_token: "claw_token", [CODING_AGENT_PROVIDER_CONFIG_KEY]: "clawbox-ai", coding_agent_providers: ["clawbox-ai"] };
+
+  it("adds Anthropic to the connected providers and leaves the owner's default where it was", async () => {
+    configGet.mockImplementation(async (key: string) => (FRESH_BOX as Record<string, unknown>)[key]);
+    configGetAll.mockResolvedValue(FRESH_BOX);
+    await connectAnthropicForCoding();
+    expect(configSet).toHaveBeenCalledWith("coding_agent_providers", ["clawbox-ai", "anthropic"]);
+    expect(configSet).not.toHaveBeenCalledWith(CODING_AGENT_PROVIDER_CONFIG_KEY, expect.anything());
+  });
+
+  /** A config store that keeps what is written; `gateFirstRead`: the first full read is taken at once and answered later. */
+  function storedBox(initial: Record<string, unknown>, gateFirstRead = false) {
+    const box: Record<string, unknown> = structuredClone(initial);
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    let reads = 0;
+    configGet.mockImplementation(async (key: string) => box[key]);
+    configGetAll.mockImplementation(async () => {
+      const seen = structuredClone(box);
+      reads += 1;
+      if (gateFirstRead && reads === 1) await gate;
+      return seen;
+    });
+    configSet.mockImplementation(async (key: string, value: unknown) => { box[key] = value; });
+    return { box, release };
+  }
+
+  it("keeps a Settings save that lands while the add is under way: what it removed stays removed, what it added stays", async () => {
+    const { box, release } = storedBox({ ...FRESH_BOX, [CODING_AGENT_PROVIDER_CONFIG_KEY]: "openai", coding_agent_providers: ["clawbox-ai", "openai"] }, true);
+
+    const adding = connectAnthropicForCoding();
+    const saving = setConnectedProviders(["openai", "local"]);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    release();
+    await Promise.all([adding, saving]);
+
+    const connected = box.coding_agent_providers as string[];
+    expect(connected).not.toContain("clawbox-ai");
+    expect(connected).toContain("local");
+    expect(connected).toContain("openai");
+  });
+
+  it("moves neither the default provider nor a role's pin, whatever the stored list leaves out", async () => {
+    // The default is the owner's to pick before its account is connected (setCodingProvider).
+    const pins = { worker: { provider: "openai", model: "economy" } };
+    const { box } = storedBox({ ...FRESH_BOX, [CODING_AGENT_PROVIDER_CONFIG_KEY]: "openai", coding_agent_role_models: pins });
+
+    await connectAnthropicForCoding();
+
+    expect(box.coding_agent_providers).toEqual(["clawbox-ai", "anthropic"]);
+    expect(box[CODING_AGENT_PROVIDER_CONFIG_KEY]).toBe("openai");
+    expect(box.coding_agent_role_models).toEqual(pins);
+  });
+
+  it("writes nothing when Anthropic is already connected, or under the local-only AI lock", async () => {
+    await connectAnthropicForCoding();
+    expect(configSet).not.toHaveBeenCalled();
+    configGetAll.mockResolvedValue(FRESH_BOX);
+    cloudAiLockOn.mockResolvedValue(true);
+    await connectAnthropicForCoding();
+    expect(configSet).not.toHaveBeenCalled();
   });
 });
 

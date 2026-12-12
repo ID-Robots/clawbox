@@ -38,7 +38,8 @@ vi.mock("@/lib/anthropic-accounts", async (importOriginal) => ({
 }));
 
 const simulateAnthropicLimit = vi.hoisted(() => vi.fn());
-vi.mock("@/lib/coding-agent", () => ({ simulateAnthropicLimit }));
+const connectAnthropicForCoding = vi.hoisted(() => vi.fn(async () => undefined));
+vi.mock("@/lib/coding-agent", () => ({ simulateAnthropicLimit, connectAnthropicForCoding }));
 
 const announceAnthropicLimit = vi.hoisted(() => vi.fn(async () => undefined));
 vi.mock("@/lib/coding-agent-notify", () => ({ announceAnthropicLimit }));
@@ -59,6 +60,13 @@ const handoff = vi.hoisted(() => ({ readHandoffTokens: vi.fn(), clearHandoffToke
 vi.mock("@/lib/oauth-handoff", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/oauth-handoff")>()),
   ...handoff,
+}));
+
+// openclaw.json as the chat's move reads it, and the removal of an override in it.
+const openclaw = vi.hoisted(() => ({ readConfigStrict: vi.fn(), runOpenclawConfigUnset: vi.fn() }));
+vi.mock("@/lib/openclaw-config", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/openclaw-config")>()),
+  ...openclaw,
 }));
 
 const MCP_TOKEN = "mcp-bearer-token-for-the-agent-0123456789";
@@ -130,6 +138,8 @@ beforeEach(async () => {
   });
   setDefaultProvider.mockResolvedValue(new Response(JSON.stringify({ ok: true, provider: "anthropic", model: "anthropic/claude-opus-5-5" }), { status: 200 }));
   activeHarness.mockResolvedValue("openclaw");
+  openclaw.readConfigStrict.mockResolvedValue({});
+  openclaw.runOpenclawConfigUnset.mockResolvedValue(undefined);
   fetchMock = vi.fn().mockResolvedValue(new Response("{}", { status: 200 }));
   vi.stubGlobal("fetch", fetchMock);
   const route = await import("@/app/setup-api/anthropic/accounts/route");
@@ -194,6 +204,9 @@ describe("changing the pool", () => {
     expect(text).not.toContain(ACCESS);
     expect(text).not.toContain(REFRESH);
     expect(JSON.parse(text).accountId).toBe("cccccccc");
+    // TASK-3422: one sign-in is enough for a coding run on it — Anthropic is
+    // connected for the coding agent, with no trip to its settings.
+    expect(connectAnthropicForCoding).toHaveBeenCalledTimes(1);
   });
 
   it("keeps the handoff for a retry when the account could not be stored", async () => {
@@ -202,6 +215,7 @@ describe("changing the pool", () => {
     const res = await post({ action: "connect_oauth" });
     expect(res.status).toBe(503);
     expect(handoff.clearHandoffTokens).not.toHaveBeenCalled();
+    expect(connectAnthropicForCoding).not.toHaveBeenCalled();
   });
 
   it("refuses a sign-in that was not Anthropic's, or that is not there", async () => {
@@ -405,6 +419,52 @@ describe("the chat on the pool's Claude accounts (TASK-1260)", () => {
     const res = await post({ action: "use_for_chat" });
     expect(res.status).toBe(200);
     expect((await res.json()).warning).toBe("The chat now runs on these accounts, but setting its model reported: Failed to switch chat model");
+  });
+
+  describe("an Anthropic API-key override left for the chat (TASK-3422)", () => {
+    const OVERRIDE = { models: { providers: { anthropic: { baseUrl: "https://api.anthropic.com/v1", apiKey: "sk-ant-api03-old-inline-key" } } } };
+
+    it("is removed before the chat's model is set, and the move succeeds", async () => {
+      openclaw.readConfigStrict.mockResolvedValue(OVERRIDE);
+      openclaw.runOpenclawConfigUnset.mockImplementation(async () => {
+        // Removed BEFORE the model is set, inside the move.
+        expect(setDefaultProvider).not.toHaveBeenCalled();
+      });
+
+      const res = await post({ action: "use_for_chat" });
+
+      expect(res.status).toBe(200);
+      expect(openclaw.runOpenclawConfigUnset).toHaveBeenCalledWith("models.providers.anthropic", expect.anything());
+      expect(setDefaultProvider).toHaveBeenCalledTimes(1);
+      expect(JSON.stringify(await res.json())).not.toContain("sk-ant-api03-old-inline-key");
+    });
+
+    it("fails the move in words when it cannot be removed, even when the chat already answers on Claude", async () => {
+      openclaw.readConfigStrict.mockResolvedValue(OVERRIDE);
+      openclaw.runOpenclawConfigUnset.mockRejectedValue(new Error("config locked"));
+      // The gateway reads the chat as on Claude already (the key's own model).
+      gateway.putChatOnPool.mockImplementation(async (setModel: () => Promise<{ ok: true } | { ok: false; error: string; status: number }>) => {
+        const set = await setModel();
+        return set.ok
+          ? { ok: true, outcome: { status: "ok", code: "switched", count: 2 } }
+          : { ok: true, outcome: { status: "ok", code: "switched", count: 2 }, warning: `The chat now runs on these accounts, but setting its model reported: ${set.error}` };
+      });
+
+      const res = await post({ action: "use_for_chat" });
+
+      expect(res.status).toBeGreaterThanOrEqual(400);
+      const body = await res.json();
+      expect(body.success).toBeUndefined();
+      expect(body.error).toMatch(/API key/);
+      expect(setDefaultProvider).not.toHaveBeenCalled();
+    });
+
+    it("removes nothing when there is no override", async () => {
+      const res = await post({ action: "use_for_chat" });
+
+      expect(res.status).toBe(200);
+      expect(openclaw.runOpenclawConfigUnset).not.toHaveBeenCalled();
+    });
   });
 
   it("brings the gateway in line at once after a change of the owner's that does not move the active account", async () => {

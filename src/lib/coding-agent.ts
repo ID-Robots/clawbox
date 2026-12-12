@@ -152,6 +152,7 @@ import { memAvailableMb } from "@/lib/mem-available";
 // Why the runs and the handles on them do not live in module-level `let`: this
 // file is compiled twice into the one web-server process. See the store below.
 import { processStore } from "@/lib/process-store";
+import { createSerialLock } from "@/lib/serial-lock";
 import { beginCodingStart, endCodingStart, failCodingStart, stepCodingStart } from "@/lib/coding-run-starts";
 import { isChatOriginKey } from "@/lib/chat-tabs";
 import { CODING_HARNESS_COMMAND, CODING_HARNESS_WRAPPER_PATH } from "@/lib/coding-harness";
@@ -4580,7 +4581,19 @@ export async function setCodingProvider(provider: string): Promise<CodingProvide
  * no team starts on an account the owner just disconnected; `resetRoles`
  * names them for the screen.
  */
-export async function setConnectedProviders(raw: unknown): Promise<{ providers: CodingProvider[]; resetRoles: ModelRole[] }> {
+export function setConnectedProviders(raw: unknown): Promise<{ providers: CodingProvider[]; resetRoles: ModelRole[] }> {
+  return connectedProvidersLock(() => setConnectedProvidersLocked(raw));
+}
+
+/**
+ * One change of the connected providers at a time — the owner's Settings save
+ * and a sign-in's add (`connectAnthropicForCoding`) — so neither writes over
+ * the other from a stale read. This server is the only writer; the lock is the
+ * process's, not one module copy's (src/lib/process-store.ts).
+ */
+const connectedProvidersLock = processStore("coding-agent:connected-providers-lock", () => ({ lock: createSerialLock() })).lock;
+
+async function setConnectedProvidersLocked(raw: unknown): Promise<{ providers: CodingProvider[]; resetRoles: ModelRole[] }> {
   if (!Array.isArray(raw) || raw.some((id) => !isCodingProvider(id))) {
     throw new CodingAgentError("invalid", `providers must be a list of: ${CODING_PROVIDERS.join(", ")}.`);
   }
@@ -4613,6 +4626,31 @@ export async function getConnectedProviders(): Promise<CodingProvider[]> {
   const [config, locked] = await Promise.all([configGetAll(), cloudAiLockOn()]);
   // Under the lock the box's engine alone: what a role may be pinned to then.
   return lockedConnectedProviders(connectedProvidersFrom(config[CODING_AGENT_CONNECTED_PROVIDERS_CONFIG_KEY], codingProviderFrom(config[CODING_AGENT_PROVIDER_CONFIG_KEY])), locked);
+}
+
+/**
+ * The owner just signed a Claude account in to the box's account list — on
+ * the accounts card or for the chat (TASK-3422): Anthropic joins the connected
+ * providers, so a coding run can start on that account with no second step in
+ * Settings → Coding agent. Only added, never reordered: the DEFAULT provider
+ * stays the owner's, because it decides which account pays for every run
+ * nobody names one for. Appended to the list as STORED, read under the lock
+ * a Settings save takes, and only that list is written — nothing else moves
+ * (no default, no role pin). Never throws; under the local-only AI lock it
+ * changes nothing (no cloud sign-in lands then anyway).
+ */
+export async function connectAnthropicForCoding(): Promise<void> {
+  try {
+    await connectedProvidersLock(async () => {
+      const [config, locked] = await Promise.all([configGetAll(), cloudAiLockOn()]);
+      if (locked) return;
+      const stored = connectedProvidersFrom(config[CODING_AGENT_CONNECTED_PROVIDERS_CONFIG_KEY], codingProviderFrom(config[CODING_AGENT_PROVIDER_CONFIG_KEY]));
+      if (stored.includes("anthropic")) return;
+      await configSet(CODING_AGENT_CONNECTED_PROVIDERS_CONFIG_KEY, [...stored, "anthropic"]);
+    });
+  } catch (err) {
+    console.warn("[coding-agent] could not connect Anthropic for coding runs:", err instanceof Error ? err.message : err);
+  }
 }
 
 /**

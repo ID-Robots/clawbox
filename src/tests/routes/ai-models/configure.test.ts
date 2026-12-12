@@ -311,6 +311,60 @@ vi.mock("@/lib/local-ai-token", () => ({
   markLocalAiTokenMigrated: vi.fn(),
 }));
 
+// TASK-3422: a Claude sign-in for the chat goes into the box's Anthropic
+// account list. The list, the chat's move onto it, Settings' "make this the
+// default" and the coding agent's connect, at their module boundaries; the
+// active harness is the real one unless a case names it.
+const accountList = vi.hoisted(() => ({
+  addOAuthAccount: vi.fn(),
+  noteChatJoinedSwap: vi.fn(),
+  reorderAccounts: vi.fn(),
+  /** The list's order as the sign-in case reads it; null: the real list. */
+  order: { value: null as string[] | null },
+  putChatOnPool: vi.fn(),
+  setDefaultProvider: vi.fn(),
+  setChatModel: vi.fn(),
+  connectAnthropicForCoding: vi.fn(),
+  harness: { value: null as null | "openclaw" | "hermes" },
+}));
+vi.mock("@/lib/anthropic-accounts", async (importOriginal) => {
+  const real = await importOriginal<typeof import("@/lib/anthropic-accounts")>();
+  return {
+    ...real,
+    addOAuthAccount: accountList.addOAuthAccount,
+    noteChatJoinedSwap: accountList.noteChatJoinedSwap,
+    readAccounts: () => (accountList.order.value
+      ? Promise.resolve(accountList.order.value.map((id) => ({ id }) as Awaited<ReturnType<typeof real.readAccounts>>[number]))
+      : real.readAccounts()),
+    reorderAccounts: (ids: unknown) => (accountList.order.value ? accountList.reorderAccounts(ids) : real.reorderAccounts(ids)),
+  };
+});
+vi.mock("@/lib/anthropic-gateway", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/anthropic-gateway")>()),
+  putChatOnPool: accountList.putChatOnPool,
+}));
+vi.mock("@/app/setup-api/providers/default/route", () => ({ POST: accountList.setDefaultProvider }));
+vi.mock("@/app/setup-api/chat/model/route", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/app/setup-api/chat/model/route")>()),
+  POST: accountList.setChatModel,
+}));
+vi.mock("@/lib/coding-agent", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/coding-agent")>()),
+  connectAnthropicForCoding: accountList.connectAnthropicForCoding,
+}));
+vi.mock("@/lib/harness", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/harness")>();
+  return { ...actual, getActiveHarness: vi.fn(async () => accountList.harness.value ?? actual.getActiveHarness()) };
+});
+// Who is asking: every request a person's unless a case says "cookie", where
+// only a request carrying the person's cookie is.
+const personSession = vi.hoisted(() => ({ mode: "everyone" as "everyone" | "cookie" }));
+vi.mock("@/lib/owner-session", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/owner-session")>()),
+  hasPersonSession: vi.fn(async (request: Request) =>
+    personSession.mode === "everyone" || request.headers.get("cookie") === "clawbox_session=person"),
+}));
+
 import { get as getConfigKey, getAll, getKnown, set as setConfigKey, setMany } from "@/lib/config-store";
 import { unpairLocal } from "@/lib/clawkeep";
 import { inferConfiguredLocalModel, readConfig, readConfigStrict, restartGateway, runOpenclawConfigSet, runOpenclawConfigSetBatch, runOpenclawConfigUnset, applyModelOverrideToAllAgentSessions, parseFullyQualifiedModel,
@@ -325,6 +379,7 @@ import { inferConfiguredLocalModel, readConfig, readConfigStrict, restartGateway
   openclawSkillsAgentArgs,
 } from "@/lib/openclaw-config";
 import { apiKeyPasteChangesNothing } from "@/lib/openclaw-api-key-paste";
+import { setProviderEnabled } from "@/lib/provider-enablement";
 import { configSetCalls, configSetCommands, failConfigSetsMatching, findConfigSet } from "./config-set-calls";
 import { getDefaultLlamaCppModel, getLlamaCppContextWindow, getLlamaCppMaxTokens, getLlamaCppProxyBaseUrl } from "@/lib/llamacpp";
 import { getLocalAiProxyBaseUrl } from "@/lib/local-ai-runtime";
@@ -3640,6 +3695,420 @@ describe("POST /setup-api/ai-models/configure", () => {
   });
 
   // ---------------------------------------------------------------------
+  // TASK-3422 — one Claude sign-in for the whole box. A sign-in made for the
+  // chat lands in the box's Anthropic account list, the ONE holder of its
+  // tokens, and the chat reaches it through the list; the Coding Agent uses
+  // the same account with no second sign-in.
+  describe("a Claude sign-in for the chat, on a box whose chat runs on OpenClaw", () => {
+    const ACCESS = "sk-ant-oat01-chat-sign-in-access-never-shown";
+    const REFRESH = "sk-ant-ort01-chat-sign-in-refresh-never-shown";
+    const handoffFile = (fields: Record<string, unknown> = {}) => JSON.stringify({
+      provider: "anthropic", access_token: ACCESS, refresh_token: REFRESH, expires_in: 28_800,
+      account_email: "owner@example.com", createdAt: Date.now(), ...fields,
+    });
+    const signIn = () => jsonRequest({ provider: "anthropic", authMode: "subscription", oauthHandoff: true, model: "claude-opus-5-5" });
+    const lines = (spy: { mock: { calls: unknown[][] } }) => spy.mock.calls.map((args) => args.map(String).join(" ")).join("\n");
+
+    beforeEach(() => {
+      accountList.harness.value = null;
+      mockFs.readFile.mockImplementation(async (file) =>
+        String(file).endsWith("oauth-device-tokens.json") ? handoffFile() : JSON.stringify({ version: 1, profiles: {} }),
+      );
+      accountList.addOAuthAccount.mockReset().mockResolvedValue({ id: "cccccccc" });
+      accountList.noteChatJoinedSwap.mockReset().mockResolvedValue(undefined);
+      // Another account is already on the list, first and active.
+      accountList.order.value = ["aaaaaaaa", "bbbbbbbb"];
+      accountList.reorderAccounts.mockReset().mockImplementation(async (ids: string[]) => {
+        accountList.order.value = [...ids];
+        return ids.map((id) => ({ id }));
+      });
+      accountList.connectAnthropicForCoding.mockReset().mockResolvedValue(undefined);
+      accountList.setDefaultProvider.mockReset().mockImplementation(async () =>
+        new Response(JSON.stringify({ ok: true, provider: "anthropic", model: "anthropic/claude-opus-5-5" }), { status: 200 }));
+      accountList.setChatModel.mockReset().mockImplementation(async () =>
+        new Response(JSON.stringify({ model: "anthropic/claude-opus-5-5" }), { status: 200 }));
+      accountList.putChatOnPool.mockReset().mockImplementation(async (setModel: () => Promise<{ ok: true } | { ok: false; error: string; status: number }>) => {
+        const set = await setModel();
+        return set.ok
+          ? { ok: true, outcome: { status: "ok", code: "switched", count: 1 } }
+          : { ok: false, code: "model_not_set", error: set.error, status: set.status };
+      });
+    });
+
+    afterEach(() => {
+      accountList.harness.value = null;
+      accountList.order.value = null;
+      personSession.mode = "everyone";
+    });
+
+    describe("only for a person signed in to the box", () => {
+      const asPerson = (body: Record<string, unknown>, cookie?: string) => new Request("http://localhost/test", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...(cookie ? { cookie } : {}) },
+        body: JSON.stringify(body),
+      });
+      const save = { provider: "anthropic", authMode: "subscription", oauthHandoff: true, model: "claude-opus-5-5" };
+
+      beforeEach(async () => {
+        personSession.mode = "cookie";
+        (await import("@/lib/background-tasks")).resetBackgroundTasksForTests();
+      });
+
+      it("refuses a save without a person's session the way the accounts route does, before the list, the handoff or the coding providers are touched", async () => {
+        const res = await configurePost(asPerson(save));
+
+        expect(res.status).toBe(403);
+        expect(await res.json()).toEqual({ error: "Changing the Anthropic accounts needs a signed-in browser session.", code: "owner_only" });
+        expect(accountList.addOAuthAccount).not.toHaveBeenCalled();
+        expect(accountList.reorderAccounts).not.toHaveBeenCalled();
+        expect(accountList.putChatOnPool).not.toHaveBeenCalled();
+        expect(accountList.connectAnthropicForCoding).not.toHaveBeenCalled();
+        expect(mockFs.unlink).not.toHaveBeenCalled();
+        // Never the old save in its place: no second holder of the refresh token.
+        expect(mockFs.writeFile).not.toHaveBeenCalled();
+        expect(vi.mocked(putGatewayOAuthProfile)).not.toHaveBeenCalled();
+      });
+
+      it("signs a person in, asked directly", async () => {
+        const res = await configurePost(asPerson(save, "clawbox_session=person"));
+
+        expect(res.status).toBe(200);
+        expect(accountList.addOAuthAccount).toHaveBeenCalledTimes(1);
+        expect(accountList.putChatOnPool).toHaveBeenCalledTimes(1);
+      });
+
+      it("signs a person in as a background save, whose re-issued request carries no cookie", async () => {
+        const { getBackgroundTask } = await import("@/lib/background-tasks");
+        const res = await configurePost(asPerson({ ...save, background: true }, "clawbox_session=person"));
+        expect(res.status).toBe(202);
+        const { taskId } = await res.json();
+        await vi.waitFor(() => expect(getBackgroundTask(taskId)?.state).not.toBe("running"));
+
+        expect(getBackgroundTask(taskId)?.state).toBe("succeeded");
+        expect(accountList.addOAuthAccount).toHaveBeenCalledTimes(1);
+        expect(accountList.putChatOnPool).toHaveBeenCalledTimes(1);
+      });
+
+      it("refuses the same background save without a person's session", async () => {
+        const { getBackgroundTask } = await import("@/lib/background-tasks");
+        const res = await configurePost(asPerson({ ...save, background: true }));
+        const { taskId } = await res.json();
+        await vi.waitFor(() => expect(getBackgroundTask(taskId)?.state).not.toBe("running"));
+
+        expect(getBackgroundTask(taskId)?.state).toBe("failed");
+        expect(getBackgroundTask(taskId)?.result).toMatchObject({ httpStatus: 403 });
+        expect(accountList.addOAuthAccount).not.toHaveBeenCalled();
+        expect(mockFs.unlink).not.toHaveBeenCalled();
+      });
+    });
+
+    it("puts the account in the list — its one holder — and the chat on the list, with no chat credential of its own", async () => {
+      const log = vi.spyOn(console, "log");
+      const warn = vi.spyOn(console, "warn");
+      const error = vi.spyOn(console, "error");
+
+      const res = await configurePost(signIn());
+      const text = await res.text();
+
+      expect(res.status).toBe(200);
+      expect(JSON.parse(text)).toEqual({ success: true });
+      expect(accountList.addOAuthAccount).toHaveBeenCalledTimes(1);
+      expect(accountList.addOAuthAccount).toHaveBeenCalledWith({
+        email: "owner@example.com",
+        tokens: { access: ACCESS, refresh: REFRESH, expires: expect.any(Number) },
+      });
+      // The chat reaches the account through the list, on the model the owner
+      // picked, with Anthropic switched (back) on…
+      expect(accountList.putChatOnPool).toHaveBeenCalledTimes(1);
+      expect(accountList.setChatModel).toHaveBeenCalledTimes(1);
+      expect(await (accountList.setChatModel.mock.calls[0][0] as Request).json()).toEqual({ model: "anthropic/claude-opus-5-5", automatic: false });
+      expect(accountList.setDefaultProvider).not.toHaveBeenCalled();
+      expect(vi.mocked(setProviderEnabled)).toHaveBeenCalledWith("anthropic", true);
+      // …and nothing else holds the tokens: no auth profile, no paste, no
+      // doctor import, no config write and no restart of this route's own.
+      expect(mockFs.writeFile).not.toHaveBeenCalled();
+      expect(vi.mocked(putGatewayOAuthProfile)).not.toHaveBeenCalled();
+      expect(vi.mocked(spawnOpenclawCli)).not.toHaveBeenCalled();
+      expect(vi.mocked(runOpenclawDoctorFix)).not.toHaveBeenCalled();
+      expect(vi.mocked(runOpenclawConfigSet)).not.toHaveBeenCalled();
+      expect(vi.mocked(runOpenclawConfigSetBatch)).not.toHaveBeenCalled();
+      expect(mockSetMany).not.toHaveBeenCalled();
+      expect(mockRestartGateway).not.toHaveBeenCalled();
+      // The handoff is consumed, and a coding run may start on the account.
+      expect(mockFs.unlink).toHaveBeenCalledWith(expect.stringContaining("oauth-device-tokens.json"));
+      expect(accountList.connectAnthropicForCoding).toHaveBeenCalledTimes(1);
+      // The add's swap reads the outcome of this same gesture: switched.
+      expect(accountList.noteChatJoinedSwap).toHaveBeenCalledWith("cccccccc", expect.any(Number));
+      // Never a token in the answer or in a log line.
+      const said = [text, lines(log), lines(warn), lines(error)].join("\n");
+      for (const secret of [ACCESS, REFRESH, tokenFingerprint(ACCESS), tokenFingerprint(REFRESH)]) expect(said).not.toContain(secret);
+    });
+
+    it("keeps the handoff for a retry, and moves nothing, when the list cannot store the account", async () => {
+      const { AnthropicAccountError } = await import("@/lib/anthropic-accounts");
+      accountList.addOAuthAccount.mockRejectedValue(new AnthropicAccountError("store_unavailable", "The store would not write."));
+
+      const res = await configurePost(signIn());
+
+      expect(res.status).toBe(503);
+      expect((await res.json()).code).toBe("store_unavailable");
+      expect(mockFs.unlink).not.toHaveBeenCalled();
+      expect(accountList.putChatOnPool).not.toHaveBeenCalled();
+      expect(accountList.connectAnthropicForCoding).not.toHaveBeenCalled();
+      expect(mockFs.writeFile).not.toHaveBeenCalled();
+    });
+
+    it("says what the chat's move reported, the account staying on the list for coding runs", async () => {
+      accountList.setChatModel.mockResolvedValue(new Response(JSON.stringify({ error: "That model is not offered on this box." }), { status: 400 }));
+
+      const res = await configurePost(signIn());
+      const body = await res.json();
+
+      expect(res.status).toBe(400);
+      expect(body).toEqual({ error: "That model is not offered on this box.", code: "model_not_set" });
+      // The chat did not move, so the add's swap keeps "not affected".
+      expect(accountList.noteChatJoinedSwap).not.toHaveBeenCalled();
+      expect(accountList.addOAuthAccount).toHaveBeenCalledTimes(1);
+      expect(mockFs.unlink).toHaveBeenCalledWith(expect.stringContaining("oauth-device-tokens.json"));
+      expect(mockFs.writeFile).not.toHaveBeenCalled();
+    });
+
+    it("never files a handoff that does not say it is Anthropic's as a Claude account", async () => {
+      mockFs.readFile.mockImplementation(async (file) =>
+        String(file).endsWith("oauth-device-tokens.json") ? handoffFile({ provider: undefined }) : JSON.stringify({ version: 1, profiles: {} }),
+      );
+
+      const res = await configurePost(signIn());
+
+      expect(res.status).toBe(400);
+      expect(accountList.addOAuthAccount).not.toHaveBeenCalled();
+      expect(accountList.putChatOnPool).not.toHaveBeenCalled();
+      expect(mockFs.unlink).toHaveBeenCalledWith(expect.stringContaining("oauth-device-tokens.json"));
+    });
+
+    it("makes the account just signed in the list's active one: first in the order, before the chat moves onto the list", async () => {
+      accountList.order.value = ["aaaaaaaa", "bbbbbbbb", "cccccccc"];
+      accountList.putChatOnPool.mockImplementation(async (setModel: () => Promise<{ ok: true }>) => {
+        // The order the gateway is built from leads with the new account.
+        expect(accountList.order.value?.[0]).toBe("cccccccc");
+        await setModel();
+        return { ok: true, outcome: { status: "ok", code: "switched", count: 1 } };
+      });
+
+      const res = await configurePost(signIn());
+
+      expect(res.status).toBe(200);
+      expect(accountList.reorderAccounts).toHaveBeenCalledWith(["cccccccc", "aaaaaaaa", "bbbbbbbb"]);
+      expect(accountList.putChatOnPool).toHaveBeenCalledTimes(1);
+    });
+
+    it("puts a renewed account — the same row, signed in again — first too", async () => {
+      accountList.order.value = ["aaaaaaaa", "cccccccc", "bbbbbbbb"];
+
+      const res = await configurePost(signIn());
+
+      expect(res.status).toBe(200);
+      expect(accountList.order.value).toEqual(["cccccccc", "aaaaaaaa", "bbbbbbbb"]);
+    });
+
+    it("keeps the sign-in when the list cannot be reordered: the account is stored, tried again on a fresh list, and the answer says the chat stayed", async () => {
+      const { AnthropicAccountError } = await import("@/lib/anthropic-accounts");
+      accountList.order.value = ["aaaaaaaa", "cccccccc"];
+      // The list changes under the first reorder (an account added meanwhile).
+      accountList.reorderAccounts.mockImplementationOnce(async () => {
+        accountList.order.value = ["aaaaaaaa", "cccccccc", "dddddddd"];
+        throw new AnthropicAccountError("invalid", "The new order must name every account exactly once.");
+      }).mockRejectedValueOnce(new AnthropicAccountError("store_unavailable", "The store would not write."));
+      const warn = vi.spyOn(console, "warn");
+
+      const res = await configurePost(signIn());
+      const body = await res.json();
+
+      expect(res.status).toBe(200);
+      expect(accountList.reorderAccounts).toHaveBeenCalledTimes(2);
+      expect(accountList.reorderAccounts.mock.calls[0][0]).toEqual(["cccccccc", "aaaaaaaa"]);
+      expect(accountList.reorderAccounts.mock.calls[1][0]).toEqual(["cccccccc", "aaaaaaaa", "dddddddd"]);
+      expect(accountList.putChatOnPool).toHaveBeenCalledTimes(1);
+      expect(lines(warn)).toContain("could not put the signed-in Claude account first");
+      expect(body).toEqual({ success: true, warning: expect.stringContaining("the chat stayed on the account that was active before") });
+    });
+
+    it("keeps the reorder's warning first beside the model step's own", async () => {
+      const { AnthropicAccountError } = await import("@/lib/anthropic-accounts");
+      accountList.reorderAccounts.mockRejectedValue(new AnthropicAccountError("store_unavailable", "The store would not write."));
+      accountList.setChatModel.mockResolvedValue(new Response(JSON.stringify({ model: "anthropic/claude-opus-5-5", warning: "The gateway is still restarting." }), { status: 502 }));
+
+      const body = await (await configurePost(signIn())).json();
+
+      expect(body.success).toBe(true);
+      expect(body.warning).toMatch(/^The Claude sign-in is saved, but the chat stayed on the account that was active before.* The gateway is still restarting\.$/);
+    });
+
+    it("first reorder fails, the retry succeeds: no warning, new account first", async () => {
+      const { AnthropicAccountError } = await import("@/lib/anthropic-accounts");
+      const reorder = accountList.reorderAccounts.getMockImplementation()!;
+      accountList.reorderAccounts.mockRejectedValueOnce(new AnthropicAccountError("store_unavailable", "The store would not write.")).mockImplementation(reorder);
+
+      const res = await configurePost(signIn());
+
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({ success: true });
+      expect(accountList.reorderAccounts).toHaveBeenCalledTimes(2);
+      expect(accountList.order.value).toEqual(["cccccccc", "aaaaaaaa", "bbbbbbbb"]);
+    });
+
+    it("refuses a malformed model before anything is stored, the handoff kept for the retry", async () => {
+      const res = await configurePost(jsonRequest({ provider: "anthropic", authMode: "subscription", oauthHandoff: true, model: "not a model!" }));
+
+      expect(res.status).toBe(400);
+      expect((await res.json()).error).toBe("Invalid anthropic model ID: not a model!");
+      expect(accountList.addOAuthAccount).not.toHaveBeenCalled();
+      expect(accountList.putChatOnPool).not.toHaveBeenCalled();
+      expect(accountList.setDefaultProvider).not.toHaveBeenCalled();
+      expect(mockFs.unlink).not.toHaveBeenCalled();
+    });
+
+    it("refuses a well-formed model in no Claude catalogue before anything is stored, as the old save did; one on it still signs in", async () => {
+      // The box's enumerated Anthropic catalogue, as the catalog route cached it.
+      const { promises: nodeFsp } = await import("fs");
+      const realRead = nodeFsp.readFile.bind(nodeFsp);
+      const surfaceRead = vi.spyOn(nodeFsp, "readFile").mockImplementation((async (file: Parameters<typeof realRead>[0], ...rest: unknown[]) =>
+        /catalog-cache[\\/]anthropic\.json$/.test(String(file))
+          ? JSON.stringify({ models: [{ id: "claude-opus-5-5" }] })
+          : (realRead as (...args: unknown[]) => Promise<unknown>)(file, ...rest)) as typeof nodeFsp.readFile);
+      try {
+        const res = await configurePost(jsonRequest({ provider: "anthropic", authMode: "subscription", oauthHandoff: true, model: "claude-imaginary-9" }));
+
+        expect(res.status).toBe(400);
+        expect((await res.json()).error).toMatch(/^claude-imaginary-9 is not (on the Claude subscription surface|in the Anthropic model catalogue)/);
+        expect(accountList.addOAuthAccount).not.toHaveBeenCalled();
+        expect(accountList.putChatOnPool).not.toHaveBeenCalled();
+        expect(accountList.connectAnthropicForCoding).not.toHaveBeenCalled();
+        expect(mockFs.unlink).not.toHaveBeenCalled();
+
+        const onSurface = await configurePost(signIn());
+        expect(onSurface.status).toBe(200);
+        expect(accountList.addOAuthAccount).toHaveBeenCalledTimes(1);
+      } finally {
+        surfaceRead.mockRestore();
+      }
+    });
+
+    it("lets that model through on a box that also holds a separate Anthropic key, as the old save judged the profiles it would leave", async () => {
+      const { promises: nodeFsp } = await import("fs");
+      const realRead = nodeFsp.readFile.bind(nodeFsp);
+      const surfaceRead = vi.spyOn(nodeFsp, "readFile").mockImplementation((async (file: Parameters<typeof realRead>[0], ...rest: unknown[]) =>
+        /catalog-cache[\\/]anthropic\.json$/.test(String(file))
+          ? JSON.stringify({ models: [{ id: "claude-opus-5-5" }] })
+          : (realRead as (...args: unknown[]) => Promise<unknown>)(file, ...rest)) as typeof nodeFsp.readFile);
+      mockReadOpenClawConfig.mockResolvedValue({ auth: { profiles: { "anthropic:work-key": { provider: "anthropic", mode: "api_key" } } } });
+      try {
+        const res = await configurePost(jsonRequest({ provider: "anthropic", authMode: "subscription", oauthHandoff: true, model: "claude-imaginary-9" }));
+
+        expect(res.status).toBe(200);
+        expect(accountList.addOAuthAccount).toHaveBeenCalledTimes(1);
+        expect(await (accountList.setChatModel.mock.calls[0][0] as Request).json()).toMatchObject({ model: "anthropic/claude-imaginary-9" });
+      } finally {
+        surfaceRead.mockRestore();
+      }
+    });
+
+    it("leaves a box whose chat runs on Hermes to the save it always had", async () => {
+      accountList.harness.value = "hermes";
+
+      await configurePost(signIn());
+
+      expect(accountList.addOAuthAccount).not.toHaveBeenCalled();
+      expect(accountList.putChatOnPool).not.toHaveBeenCalled();
+      // The save it always had ran: the OAuth bundle was written for the import.
+      expect(mockFs.writeFile.mock.calls.some(([file]) => String(file).includes("auth-profiles.json"))).toBe(true);
+    });
+
+    it("with no model named, sets the provider's own through Settings' \"make this the default\"", async () => {
+      const res = await configurePost(jsonRequest({ provider: "anthropic", authMode: "subscription", oauthHandoff: true }));
+
+      expect(res.status).toBe(200);
+      expect(accountList.setChatModel).not.toHaveBeenCalled();
+      expect(await (accountList.setDefaultProvider.mock.calls[0][0] as Request).json()).toEqual({ provider: "anthropic" });
+    });
+
+    it("removes an API-key override an earlier save left, so the chat routes on the list's accounts", async () => {
+      mockReadOpenClawConfigStrict.mockResolvedValue({ models: { providers: { anthropic: { baseUrl: "https://api.anthropic.com/v1", apiKey: "sk-ant-api03-old-inline-key" } } } });
+
+      const res = await configurePost(signIn());
+
+      expect(res.status).toBe(200);
+      expect(vi.mocked(runOpenclawConfigUnset)).toHaveBeenCalledWith("models.providers.anthropic", expect.anything());
+    });
+
+    describe("one sign-in per save", () => {
+      /** The handoff as each read finds it: the save's own read first, then `later` (by read count, or after the store). */
+      const slot = (later: (read: number) => string) => {
+        let reads = 0;
+        mockFs.readFile.mockImplementation(async (file) => {
+          if (!String(file).endsWith("oauth-device-tokens.json")) return JSON.stringify({ version: 1, profiles: {} });
+          reads += 1;
+          return reads === 1 ? handoffFile() : later(reads);
+        });
+      };
+
+      it("refuses a newer Claude sign-in published between the save's two reads, stores nothing and leaves its file", async () => {
+        slot(() => handoffFile({ access_token: "sk-ant-oat01-a-newer-sign-in", account_email: "other@example.com" }));
+
+        const res = await configurePost(signIn());
+
+        expect(res.status).toBe(409);
+        expect((await res.json()).error).toBe("Another sign-in completed in the meantime. Save again.");
+        expect(accountList.addOAuthAccount).not.toHaveBeenCalled();
+        expect(accountList.putChatOnPool).not.toHaveBeenCalled();
+        expect(mockFs.unlink).not.toHaveBeenCalled();
+      });
+
+      it("refuses a successor of another provider the same way, and leaves ITS file too", async () => {
+        slot(() => handoffFile({ provider: "openai", access_token: "an-openai-sign-in" }));
+
+        const res = await configurePost(signIn());
+
+        expect(res.status).toBe(409);
+        expect(accountList.addOAuthAccount).not.toHaveBeenCalled();
+        expect(mockFs.unlink).not.toHaveBeenCalled();
+      });
+
+      it("keeps a sign-in published after the store: only the instance stored is consumed", async () => {
+        let stored = false;
+        accountList.addOAuthAccount.mockImplementation(async () => {
+          stored = true;
+          return { id: "cccccccc" };
+        });
+        slot(() => (stored ? handoffFile({ access_token: "sk-ant-oat01-a-newer-sign-in" }) : handoffFile()));
+
+        const res = await configurePost(signIn());
+
+        expect(res.status).toBe(200);
+        expect(accountList.addOAuthAccount).toHaveBeenCalledTimes(1);
+        expect(mockFs.unlink).not.toHaveBeenCalled();
+      });
+    });
+
+    it("files a sign-in submitted twice once: the second finds the handoff consumed", async () => {
+      let consumed = false;
+      mockFs.unlink.mockImplementation(async (file) => {
+        if (String(file).endsWith("oauth-device-tokens.json")) consumed = true;
+      });
+      mockFs.readFile.mockImplementation(async (file) => {
+        if (!String(file).endsWith("oauth-device-tokens.json")) return JSON.stringify({ version: 1, profiles: {} });
+        if (consumed) throw Object.assign(new Error("ENOENT"), { code: "ENOENT" });
+        return handoffFile({ account_email: undefined });
+      });
+
+      const [first, second] = await Promise.all([configurePost(signIn()), configurePost(signIn())]);
+
+      expect(accountList.addOAuthAccount).toHaveBeenCalledTimes(1);
+      expect([first.status, second.status].sort()).toEqual([200, 400]);
+    });
+  });
+
+  // ---------------------------------------------------------------------
   // TASK-481 — the ClawBox AI tier the box is configured for must come from
   // the ACCOUNT, not from the wizard's plan picker.
   //
@@ -5232,7 +5701,10 @@ describe("POST /setup-api/ai-models/configure", () => {
     });
 
     it("refuses, with nothing else changed, when the store still does not hold the sign-in", async () => {
-      // Through the server-side handoff, so the file a retry needs is in play.
+      // Through the server-side handoff, so the file a retry needs is in play —
+      // on a dual box whose chat runs on Hermes: with OpenClaw's chat active the
+      // sign-in goes into the box's account list instead (TASK-3422, below).
+      accountList.harness.value = "hermes";
       mockFs.readFile.mockImplementation(async (file) =>
         String(file).endsWith("oauth-device-tokens.json")
           ? JSON.stringify({

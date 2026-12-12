@@ -159,6 +159,7 @@ import {
 } from "@/lib/provider-models";
 import { DISABLED_PROVIDERS_KEY, normalizeProviderId, parseDisabledProviders } from "@/lib/provider-status";
 import { setProviderEnabled } from "@/lib/provider-enablement";
+import { createSerialLock } from "@/lib/serial-lock";
 import { notifyProviderSetChanged } from "@/app/setup-api/ai-models/catalog/route";
 import { readXaiStoredProfiles } from "@/lib/xai-oauth-login";
 import { forgetProviderEnumerations } from "@/lib/provider-runnable";
@@ -187,6 +188,7 @@ import { deepseekPluginOnDisk, installDeepseekProviderPlugin } from "@/lib/openc
 import { canonicalPluginId, clearPluginRepair, readPluginRepairs } from "@/lib/plugin-repair";
 import { installedOpenclawCoreAtLeast, installedOpenclawCoreGeneration } from "@/lib/openclaw-core-generation";
 import { isSameOriginRequest } from "@/lib/same-origin";
+import { hasPersonSession } from "@/lib/owner-session";
 
 const OPENCLAW_BIN = findOpenclawBin();
 const OPENCLAW_HOME_DIR =
@@ -2499,16 +2501,26 @@ export async function POST(request: Request) {
   if (!isSameOriginRequest(request)) {
     return NextResponse.json({ error: "This can only be done from this ClawBox's own pages.", code: "cross_origin" }, { status: 403 });
   }
+  // Asked once, of the request as it arrived: a background save re-issues the
+  // body without the cookie (see `personRequests`).
+  const person = await hasPersonSession(request).catch(() => false);
   const tasks = await import("@/lib/provider-auth-tasks");
   const background = await tasks.backgroundAskOf(request);
-  if (!background) return configureNow(request);
+  if (!background) {
+    if (person) personRequests.add(request);
+    return configureNow(request);
+  }
 
   const asked = typeof background.provider === "string" ? background.provider.trim() : "";
   if (!asked) return NextResponse.json({ error: "Missing provider" }, { status: 400 });
   const harness = await getActiveHarness().catch(() => "openclaw" as const);
   const { canonicalProviderId, isLocalProviderRow, providerRowLabel } = await import("@/lib/provider-status");
   const row = canonicalProviderId(harness, asked) ?? asked;
-  const own = () => tasks.saveRequest("/setup-api/ai-models/configure", background);
+  const own = () => {
+    const saved = tasks.saveRequest("/setup-api/ai-models/configure", background);
+    if (person) personRequests.add(saved);
+    return saved;
+  };
   // An on-device model is not a sign-in: no row to follow, no card to draw.
   if (isLocalProviderRow(row) || isLocalProviderRow(normalizeProviderId(asked) ?? asked)) {
     return configureNow(own());
@@ -2523,6 +2535,16 @@ export async function POST(request: Request) {
     save: async () => tasks.saveOutcomeOf(await configureNow(own())),
   }));
 }
+
+/**
+ * The saves a PERSON signed in to this box asked for (TASK-3422), as `POST`
+ * judged the request that arrived: that request itself, or the one it
+ * re-issues for a background save. Kept beside the `Request` object, so no
+ * body field or header can claim it. Only the chat sign-in's write to the
+ * box-wide Anthropic account list asks; the accounts route refuses that list
+ * to anyone else (the agent's bearer, a request with no cookie) the same way.
+ */
+const personRequests = new WeakSet<Request>();
 
 /** The save itself, answered as one JSON body once it is done. */
 /**
@@ -2622,6 +2644,175 @@ async function withGatewayOfflineHint(response: Response): Promise<Response> {
     ? `${body.error} ${GATEWAY_OFFLINE_HINT}`
     : GATEWAY_OFFLINE_HINT;
   return NextResponse.json({ ...body, error }, { status: response.status });
+}
+
+/**
+ * ONE CLAUDE SIGN-IN FOR THE WHOLE BOX (TASK-3422). A Claude subscription
+ * sign-in made for the chat, on a box whose chat runs on OpenClaw, is taken
+ * into the box's Anthropic account list (src/lib/anthropic-accounts.ts) — the
+ * ONE holder of the tokens, the one that refreshes them — and the chat is put
+ * on that list exactly as the accounts card's "Use these accounts for the
+ * chat too" puts it (`putChatOnPool`): the gateway holds the list's accounts
+ * as bearer profiles it never refreshes, and the chat's model is set through
+ * Settings' own "make this the default". No `anthropic:default` OAuth profile
+ * is written, so core keeps no second copy of the refresh token to race the
+ * list's renewals, and the Coding Agent runs on the same account with no
+ * second sign-in. The same account signed in again is the same row, renewed.
+ *
+ * What the old save did beside the credential, it still does: Anthropic is
+ * switched back on (connecting a provider is the owner saying "use this
+ * one"), an API-key `models.providers.anthropic` override left by an earlier
+ * save is removed so the chat routes through the native plugin and so the
+ * list's accounts, and the model the owner picked is the one set — the
+ * provider's representative model only when none was named.
+ *
+ * One at a time, and the handoff read again inside: a second submit of the
+ * same sign-in finds it consumed instead of filing the tokens twice. The
+ * handoff is consumed only once the account is stored, like the card's own
+ * `connect_oauth`. Nothing answered or logged carries a token.
+ */
+const chatSignInLock = createSerialLock();
+
+/** `signedIn`: the access token of the sign-in this save's first read found — the one instance it acts on. */
+function signChatInThroughAccountList(model: string, signedIn: string): Promise<Response> {
+  return chatSignInLock(() => signChatInThroughAccountListLocked(model, signedIn));
+}
+
+async function signChatInThroughAccountListLocked(model: string, signedIn: string): Promise<Response> {
+  const [{ readHandoffTokens, clearHandoffTokensIfStill }, { addOAuthAccount, AnthropicAccountError, noteChatJoinedSwap, readAccounts, reorderAccounts }, { putChatOnPool }, { POST: setDefaultProvider }, { POST: setChatModel }] = await Promise.all([
+    import("@/lib/oauth-handoff"),
+    import("@/lib/anthropic-accounts"),
+    import("@/lib/anthropic-gateway"),
+    import("@/app/setup-api/providers/default/route"),
+    import("@/app/setup-api/chat/model/route"),
+  ]);
+  // A model named but malformed is refused, as the old save refused it —
+  // before anything is stored, the handoff kept for the retry.
+  if (model && !isValidModelId("anthropic", model)) {
+    return NextResponse.json({ error: `Invalid anthropic model ID: ${model}` }, { status: 400 });
+  }
+  // So is one well-formed but in no Claude catalogue this box knows, asked as
+  // the old save asked it: of the profiles on disk plus the one this sign-in
+  // leaves — the list account as the gateway holds it (`anthropic:clawbox-<id>`,
+  // mode `token`). A separate Anthropic key keeps the box out of
+  // subscription-only mode, and the id is allowed.
+  if (model) {
+    const offSurface = await offSurfaceClaudeModelMessage("anthropic", model, async () => {
+      const existing = await readOpenClawConfig().catch(() => null);
+      return isClaudeSubscriptionOnly({
+        ...(existing?.auth?.profiles ?? {}),
+        "anthropic:clawbox-00000000": { provider: "anthropic", mode: "token" },
+      });
+    });
+    if (offSurface) return NextResponse.json({ error: offSurface }, { status: 400 });
+  }
+  const handoff = await readHandoffTokens();
+  if (!handoff.ok) return NextResponse.json({ error: handoff.error }, { status: 400 });
+  // Another sign-in published since this save read the slot is not this
+  // save's: neither enrolled with its model nor removed, whatever provider.
+  if (handoff.tokens.accessToken !== signedIn) {
+    return NextResponse.json({ error: "Another sign-in completed in the meantime. Save again." }, { status: 409 });
+  }
+  // Positively Anthropic's: a handoff that names no provider is the device
+  // flow's older shape, which meant OpenAI — never filed as a Claude account.
+  if (handoff.tokens.provider !== "anthropic") {
+    await clearHandoffTokensIfStill(signedIn);
+    return NextResponse.json({ error: "The sign-in that just completed was not an Anthropic one. Start it again." }, { status: 400 });
+  }
+  const { accessToken, refreshToken, expiresIn, accountEmail } = handoff.tokens;
+  const signedAt = Date.now();
+  let accountId: string;
+  try {
+    accountId = (await addOAuthAccount({
+      email: accountEmail,
+      tokens: { access: accessToken, refresh: refreshToken, expires: expiresIn !== null ? Date.now() + expiresIn * 1000 : null },
+    })).id;
+  } catch (err) {
+    if (err instanceof AnthropicAccountError) {
+      return NextResponse.json({ error: err.message, code: err.code }, { status: err.code === "store_unavailable" ? 503 : 409 });
+    }
+    throw err;
+  }
+  // Only the instance stored: one published since is left for its own save.
+  await clearHandoffTokensIfStill(accessToken);
+  console.log(`[configure] the chat's Claude sign-in is in the box's Anthropic accounts (${accountId})`);
+  // The account just signed in is the one the chat goes on: first in the
+  // list's order, which makes it the active one (when it can answer — a
+  // renewed row keeps a limit) the way the card's own reorder does: the add
+  // alone appends it and leaves another account active. Renewed or new alike.
+  // A reorder that fails costs the lead, not the sign-in. It is tried once
+  // more on a fresh read (the reorder refuses an order that misses an account
+  // added or removed in between); failing again, the answer says the chat
+  // stayed on the account that was active.
+  let reorderWarning: string | undefined;
+  for (let attempt = 1; attempt <= 2; attempt += 1) {
+    try {
+      const ids = (await readAccounts()).map((a) => a.id);
+      await reorderAccounts([accountId, ...ids.filter((id) => id !== accountId)]);
+      break;
+    } catch (err) {
+      console.warn("[configure] could not put the signed-in Claude account first:", err instanceof Error ? logSafe(err.message) : err);
+      if (attempt === 2) {
+        reorderWarning = "The Claude sign-in is saved, but the chat stayed on the account that was active before: the account list could not put it first. Move it to the top of the Anthropic accounts to use it for the chat.";
+      }
+    }
+  }
+  try {
+    const { connectAnthropicForCoding } = await import("@/lib/coding-agent");
+    await connectAnthropicForCoding();
+  } catch (err) {
+    console.warn("[configure] could not connect Anthropic for coding runs:", err instanceof Error ? logSafe(err.message) : err);
+  }
+  try {
+    const reEnabled = await setProviderEnabled("anthropic", true);
+    if (!reEnabled.ok) console.error(`[ai-models/configure] could not re-enable anthropic: ${reEnabled.kind}`);
+  } catch (err) {
+    console.error("[ai-models/configure] could not re-enable anthropic:", err instanceof Error ? logSafe(err.message) : err);
+  }
+  // The model the owner named, unless it is the provider's newest — the
+  // default, which is not recorded as a pick (the same rule as the old save).
+  const named = model;
+  const automatic = !named || (followsNewestModel("anthropic") && (await readNewestModelId("anthropic").catch(() => null)) === named);
+  let warning: string | undefined;
+  const result = await putChatOnPool(async () => {
+    await clearOpenAICompatProvider("anthropic");
+    const res = named
+      ? await setChatModel(new Request("http://localhost/setup-api/chat/model", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ model: `anthropic/${named}`, automatic }),
+      }))
+      : await setDefaultProvider(new Request("http://localhost/setup-api/providers/default", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ provider: "anthropic" }),
+      }));
+    const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+    // chat/model answers a landed model whose gateway is still coming back as
+    // a 502 WITH a warning (providers/default folds it the same way).
+    const landed = res.ok || (res.status === 502 && typeof data.warning === "string" && data.warning !== "");
+    if (landed) {
+      if (typeof data.warning === "string" && data.warning) warning = data.warning;
+      return { ok: true as const };
+    }
+    const error = data.kind === "provider_disabled"
+      ? "Anthropic is switched off in Settings → Providers. Switch it on first."
+      : typeof data.error === "string" && data.error.trim() && data.error !== "provider_unconfigured"
+        ? data.error
+        : "The chat's model could not be set. See the box's log.";
+    return { ok: false as const, error, status: res.status };
+  });
+  if (!result.ok) {
+    // The account stays on the list for coding runs; the chat is where it was.
+    return NextResponse.json({ error: result.error, code: result.code }, { status: result.status });
+  }
+  if (result.warning) warning = result.warning;
+  // The swap this add recorded while the chat was elsewhere: the chat is on
+  // the account now, which is that swap's outcome ("Last swap", TASK-3422).
+  await noteChatJoinedSwap(accountId, signedAt).catch(() => {});
+  // The reorder's word first: neither the model's nor its own is lost.
+  const said = [reorderWarning, warning].filter(Boolean).join(" ");
+  return NextResponse.json({ success: true, ...(said ? { warning: said } : {}) });
 }
 
 async function configureModel(request: Request, gateway: GatewayTracker): Promise<Response> {
@@ -2768,6 +2959,27 @@ async function configureModel(request: Request, gateway: GatewayTracker): Promis
     }
     requestProvider = provider;
     requestScope = scope;
+    // A Claude sign-in for the chat on a box whose chat runs on OpenClaw goes
+    // into the box's Anthropic account list (TASK-3422): see the function.
+    // Hermes holds its own Claude sign-in, so a box on Hermes is not routed here.
+    if (
+      provider === "anthropic"
+      && authMode === "subscription"
+      && pendingHandoffTokensPath
+      && scope === "primary"
+      && !openclawIsAbsent()
+      && (await getActiveHarness().catch(() => null)) === "openclaw"
+    ) {
+      // Never the old save in its place: that would be a second holder of the
+      // refresh token. Nothing is stored or moved, the handoff stays.
+      if (!personRequests.has(request)) {
+        return NextResponse.json(
+          { error: "Changing the Anthropic accounts needs a signed-in browser session.", code: "owner_only" },
+          { status: 403 },
+        );
+      }
+      return await signChatInThroughAccountList(typeof bodyModel === "string" ? bodyModel.trim() : "", typeof apiKey === "string" ? apiKey.trim() : "");
+    }
     // `clawaiTier` arrives in the plan picker's vocabulary — from the panel's
     // save and from `clawai/poll` forwarding the session's tier — where Free is
     // a plan the device runs on "flash", as `uiTierToDeviceTier` and both Hermes

@@ -688,6 +688,28 @@ export default function AIModelsStep({
   const [oauthUrl, setOauthUrl] = useState<string | null>(null);
   const [authCode, setAuthCode] = useState("");
   const [exchanging, setExchanging] = useState(false);
+  // A Claude account already on the box's Anthropic account list (TASK-3422):
+  // Settings offers it for the chat instead of a second sign-in, through the
+  // accounts card's own `use_for_chat`. Only where the chat can run on the list
+  // (OpenClaw's chat) and does not yet; a chat on another provider moves only
+  // when the owner presses it.
+  const [listAccountLabel, setListAccountLabel] = useState<string | null>(null);
+  useEffect(() => {
+    if (!embedded || selectedProvider !== "anthropic" || edition === null || edition === "hermes") return;
+    let alive = true;
+    void fetch("/setup-api/anthropic/accounts", { cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((view: { accounts?: { kind?: string; status?: string; label?: string; active?: boolean }[]; gateway?: { available?: boolean; following?: boolean } | null } | null) => {
+        if (!alive) return;
+        const usable = view?.gateway?.available === true && !view.gateway.following
+          ? (view.accounts ?? []).filter((a) => a.kind === "oauth" && a.status !== "expired" && a.status !== "revoked")
+          : [];
+        const shown = usable.find((a) => a.active) ?? usable[0];
+        setListAccountLabel(shown && typeof shown.label === "string" ? shown.label : null);
+      })
+      .catch(() => {});
+    return () => { alive = false; };
+  }, [embedded, selectedProvider, edition]);
 
   // Device auth flow state (OpenAI)
   const [deviceCode, setDeviceCode] = useState<string | null>(null);
@@ -938,6 +960,25 @@ export default function AIModelsStep({
     }
     showSuccessAndContinue(warning);
   }, [embedded, showSuccessAndContinue]);
+
+  /** The chat onto the account already on the box's list (TASK-3422): no sign-in. */
+  const chatOnListAccount = useCallback(async () => {
+    showConfiguring("generic", embedded ? "" : null);
+    try {
+      const res = await fetch("/setup-api/anthropic/accounts", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "use_for_chat" }),
+      });
+      const data = (await res.json().catch(() => ({}))) as { error?: unknown; warning?: unknown };
+      if (!res.ok) return showError(typeof data.error === "string" && data.error ? data.error : t("settings.anthropicAccounts.actionFailed"));
+      // The chat is on the list now: nothing left to offer.
+      setListAccountLabel(null);
+      showSuccessAndContinue(data.warning);
+    } catch (err) {
+      showError(`Failed: ${err instanceof Error ? err.message : err}`);
+    }
+  }, [embedded, showConfiguring, showError, showSuccessAndContinue, t]);
 
   // Wire the device-login hook's terminal callbacks now that the overlay
   // helpers exist. Going through the ref (rather than passing them to the hook
@@ -2104,6 +2145,20 @@ export default function AIModelsStep({
       <p className="text-[length:var(--t-2)] text-[var(--text-secondary)] mb-4 leading-[1.6]">
         {currentOAuth.description}
       </p>
+
+      {selectedProvider === "anthropic" && listAccountLabel && !oauthStarted && (
+        <div className="mb-4 p-3 bg-[var(--bg-deep)] border border-[var(--border-subtle)] rounded-[var(--r-1)]" data-testid="ai-anthropic-use-list-account">
+          <p className="text-[length:var(--t-2)] text-[var(--text-secondary)] mb-3 leading-[1.5]">
+            {t("settings.anthropicAccounts.chatFromListHint", { label: listAccountLabel })}
+          </p>
+          <button type="button" onClick={() => void chatOnListAccount()} className={PRIMARY_ACTION_CLASS}>
+            {t("settings.anthropicAccounts.chatFromList", { label: listAccountLabel })}
+          </button>
+          <p className="mt-3 text-[length:var(--t-2)] text-[var(--text-muted)] leading-[1.5]">
+            {t("settings.anthropicAccounts.chatFromListOther")}
+          </p>
+        </div>
+      )}
 
       {!oauthStarted ? (
         <button

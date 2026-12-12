@@ -1084,11 +1084,19 @@ export async function clearLimit(id: unknown): Promise<AnthropicAccount> {
   }, { cause: "renewed" });
 }
 
-/** An account's credential needs the owner (`revoked`) or a renewal (`expired`). */
-export async function markCredentialProblem(id: unknown, status: "expired" | "revoked", context: FailureContext = {}): Promise<void> {
+/**
+ * An account's credential needs the owner (`revoked`) or a renewal (`expired`).
+ * `spent`: the refresh token of the grant that was refused — nothing is marked
+ * when a sign-in has replaced that grant since (false; true when marked).
+ */
+export async function markCredentialProblem(id: unknown, status: "expired" | "revoked", context: FailureContext = {}, spent: string | null = null): Promise<boolean> {
   if (typeof id === "string") await readRoom(new Set([id]));
-  await mutate((file, now, ctx) => {
+  return mutate(async (file, now, ctx) => {
     const account = find(file, id);
+    if (spent !== null && (await grantReplaced(account.id, spent))) {
+      ctx.unchanged = true;
+      return false;
+    }
     // A limit outranks a credential problem only while it runs: the owner
     // should learn about a dead credential without waiting for a reset.
     account.status = status;
@@ -1102,6 +1110,7 @@ export async function markCredentialProblem(id: unknown, status: "expired" | "re
     account.authFailedAt = writtenAt !== null ? Math.max(now, Math.ceil(writtenAt)) : now;
     ctx.source = context.source ?? "box";
     ctx.runId = context.runId ?? null;
+    return true;
   }, { cause: "auth" });
 }
 
@@ -1408,10 +1417,47 @@ export async function updateSwapConsumer(eventId: string, name: SwapConsumerName
   });
 }
 
-/** Where the chat stands on the pool (src/lib/anthropic-gateway.ts); null when it does not run on it. */
-export async function setGatewayMirror(mirror: GatewayMirror | null): Promise<void> {
+/**
+ * A chat sign-in (TASK-3422) added `accountId` and then put the chat on it in
+ * the same gesture. The swap the add recorded said the chat was not affected
+ * (`not_subscription`): at that instant the chat was still on another
+ * provider. Its final outcome is "switched". Only a swap to that account
+ * recorded since the sign-in began (`since`), and only that recorded skip: a
+ * later "Use these accounts for the chat too" leaves an older swap's line
+ * alone, because the chat really was not affected by that swap.
+ */
+export async function noteChatJoinedSwap(accountId: string, since: number): Promise<void> {
+  await mutate((file, _now, ctx) => {
+    const swap = file.lastSwap;
+    const seen = swap?.consumers.gateway;
+    if (!swap || swap.toId !== accountId || swap.at < since || seen?.status !== "skipped" || seen.code !== "not_subscription") {
+      ctx.unchanged = true;
+      return;
+    }
+    swap.consumers = { ...swap.consumers, gateway: { status: "ok", code: "switched", count: null } };
+  });
+}
+
+/**
+ * Where the chat stands on the pool (src/lib/anthropic-gateway.ts); null when it does not run on it.
+ *
+ * It is also the swap's FINAL word for the chat (TASK-3422): a gateway pass
+ * that failed — the account was added while the gateway was restarting — is
+ * followed by the keeper's next pass, which puts the account in. Once the
+ * gateway leads with the swap's account and nothing is owed, the "could not be
+ * switched" the fan-out recorded is history, and the card says it switched.
+ * `leads`: the mirror names the account the gateway's order really leads
+ * with — the only proof of that switch. The marker written while the owner's
+ * own sign-in leads names an account that is not serving the chat.
+ */
+export async function setGatewayMirror(mirror: GatewayMirror | null, leads = false): Promise<void> {
   await mutate((file) => {
     file.gateway = mirror && file.accounts.some((a) => a.id === mirror.accountId) ? { ...mirror } : null;
+    const swap = file.lastSwap;
+    const seen = swap?.consumers.gateway;
+    if (leads && swap && seen && (seen.status === "failed" || seen.status === "pending") && file.gateway && !file.gateway.pending && file.gateway.accountId === swap.toId) {
+      swap.consumers = { ...swap.consumers, gateway: { status: "ok", code: "switched", count: null } };
+    }
   });
 }
 
@@ -1548,7 +1594,8 @@ export async function refreshOAuthTokens(refresh: string, now: number = Date.now
  * PROCESS's (see PoolRuntime), not one module copy's: the boot hook's copy and
  * a route's copy renewing the same account would otherwise race exactly as two
  * runs did. The lock never waits on the pool's own `mutate` chain while that
- * chain waits on it, because nothing inside `mutate` reads a credential.
+ * chain waits on it, because nothing inside `mutate` takes a credential lock
+ * (a renewal's commit reads the store there, under no lock: `grantReplaced`).
  */
 function credentialLock(id: string): SerialLock {
   const locks = runtime().credentialLocks;
@@ -1608,12 +1655,8 @@ async function readCredential(account: AnthropicAccount, now: number, opts: { re
   }
   const refreshed = await refreshOAuthTokens(tokens.refresh!, now);
   if (refreshed.ok) {
-    await storeCredential(account.id, oauthSecret(refreshed.tokens));
-    await mutate((file) => {
-      const row = file.accounts.find((a) => a.id === account.id);
-      if (row) row.expiresAt = refreshed.tokens.expires;
-    }).catch(() => {});
-    return { kind: "oauth", secret: refreshed.tokens.access };
+    const replaced = await commitRenewal(account.id, tokens.refresh!, refreshed.tokens);
+    return { kind: "oauth", secret: (replaced ?? refreshed.tokens).access };
   }
   // The token the box already holds is still worth a run when it has life in
   // it — a refresh that failed for want of a network is not the account's fault.
@@ -1623,8 +1666,53 @@ async function readCredential(account: AnthropicAccount, now: number, opts: { re
   // challenge page in Anthropic's place — leaves the account as it is: marked
   // `expired` it was never asked again, and every grant on a box that booted
   // before its network had to be signed in again by hand.
-  if (refreshed.reason === "rejected") await markCredentialProblem(account.id, "revoked").catch(() => {});
+  if (refreshed.reason === "rejected" && !(await markCredentialProblem(account.id, "revoked", {}, tokens.refresh).catch(() => true))) {
+    // A sign-in replaced the refused grant meanwhile: its token is the fresh one.
+    const held = await readDeviceSecret({ scope: ANTHROPIC_ACCOUNTS_SCOPE, name: secretName(account.id) });
+    const current = held.found ? parseOAuthSecret(held.value) : null;
+    if (current) return { kind: "oauth", secret: current.access };
+  }
   return null;
+}
+
+/**
+ * The tokens the store holds for `id` when they are no longer the grant whose
+ * refresh token was `spent` — a sign-in for the same account replaced them
+ * while the renewal was out — else null. Asked INSIDE `mutate`, where a
+ * sign-in's own store runs, so nothing lands between this compare and the
+ * write after it. It reads the store and takes no credential lock.
+ */
+async function grantReplaced(id: string, spent: string): Promise<OAuthTokens | null> {
+  const stored = await readDeviceSecret({ scope: ANTHROPIC_ACCOUNTS_SCOPE, name: secretName(id) });
+  const tokens = stored.found ? parseOAuthSecret(stored.value) : null;
+  return tokens && tokens.refresh !== spent ? tokens : null;
+}
+
+/**
+ * A renewal of the grant `spent`, committed — the secret and the row's end —
+ * unless a sign-in replaced that grant meanwhile: then nothing is written,
+ * and the tokens it installed are answered as the fresh ones.
+ */
+async function commitRenewal(id: string, spent: string, renewed: OAuthTokens): Promise<OAuthTokens | null> {
+  let stored = false;
+  try {
+    return await mutate(async (file, _now, ctx) => {
+      const replaced = await grantReplaced(id, spent);
+      if (replaced) {
+        ctx.unchanged = true;
+        return replaced;
+      }
+      await storeCredential(id, oauthSecret(renewed));
+      stored = true;
+      const row = file.accounts.find((a) => a.id === id);
+      if (row) row.expiresAt = renewed.expires;
+      return null;
+    });
+  } catch (err) {
+    // The renewal is stored; only the row's end could not be written.
+    if (stored) return null;
+    throw err;
+  }
 }
 
 /**
@@ -1716,12 +1804,12 @@ async function askAboutCredential(id: string, verifyKey: KeyCheck, probe: Creden
       return tokens.expires !== null && tokens.expires <= now ? dead("expired") : "unknown";
     }
     const refreshed = await refreshOAuthTokens(tokens.refresh, now);
-    if (!refreshed.ok) return refreshed.reason === "rejected" ? dead("revoked") : "unknown";
-    await storeCredential(account.id, oauthSecret(refreshed.tokens));
-    await mutate((file) => {
-      const row = file.accounts.find((a) => a.id === account.id);
-      if (row) row.expiresAt = refreshed.tokens.expires;
-    }).catch(() => {});
+    if (!refreshed.ok) {
+      if (refreshed.reason !== "rejected") return "unknown";
+      // A sign-in that replaced the refused grant meanwhile is the answer.
+      return (await markCredentialProblem(account.id, "revoked", probe.context, tokens.refresh).catch(() => true)) ? "dead" : "ok";
+    }
+    await commitRenewal(account.id, tokens.refresh, refreshed.tokens);
     return "ok";
   });
 }

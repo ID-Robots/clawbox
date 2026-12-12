@@ -76,6 +76,8 @@ function fakeCore() {
     /** What core says when it refuses a paste. */
     pasteRefusalText: "the auth store is busy",
     refuseOrder: false,
+    /** The order is refused until the gateway has answered a readiness wait (core settling after a restart). */
+    refuseOrderUntilReady: false,
     /**
      * OpenClaw 2026.11.3's `models.authOrderSet`: with no stored order and a
      * config one, the config one is core's order and no stored one is taken over it.
@@ -125,8 +127,12 @@ function fakeCore() {
     unansweredCalls: 0,
     /** How often the box waited for the gateway to answer again. */
     readyWaits: 0,
+    /** The gateway does not answer when the box waits for it. */
+    notReady: false,
     /** Claude CLI chat sessions (chatTurn): the session's automatic pick, and the profile and credential its CLI session is bound to. */
     sessions: new Map<string, ChatSession>(),
+    /** Profiles core's logout refuses to take out (they stay in the store). */
+    refuseLogoutOf: new Set<string>(),
   };
   offlineWindows = 0;
   gw._setGatewayDepsForTests({
@@ -193,6 +199,7 @@ function fakeCore() {
       if (core.pasteExitsAfterWrite) throw new Error("Model auth changes were saved, but the Gateway could not refresh them.");
     },
     logout: async (profileId) => {
+      if (core.refuseLogoutOf.has(profileId)) throw new Error("the auth store is busy");
       core.logouts.push(profileId);
       if (core.windowOpen) core.logoutsWhileStopped.push(profileId);
       core.profiles.delete(profileId);
@@ -215,8 +222,9 @@ function fakeCore() {
     usage: async (access) => core.usage.get(access) ?? null,
     ready: async () => {
       core.readyWaits += 1;
+      if (core.refuseOrderUntilReady) core.refuseOrder = false;
       core.unansweredCalls = 0;
-      return true;
+      return !core.notReady;
     },
     call: async (method, params) => {
       if (core.unansweredCalls > 0) {
@@ -443,6 +451,54 @@ describe("the pool in the gateway", () => {
     await twoClaudeAccounts();
     expect(await gw.keepGatewayMirror()).not.toBe("synced");
     expect(core.pastes.length).toBe(2);
+    // …and the mirror says a write is still owed, so a swap's "could not be
+    // switched" is not turned into "switched" by this pass (TASK-3422).
+    expect((await pool.readPoolState()).gateway?.pending).toBe(true);
+  });
+
+  it("keeps the move pending until the gateway answers after a failed restart, starting it again meanwhile (TASK-3422)", async () => {
+    const core = fakeCore();
+    core.offlineFails = true;
+    const { work } = await twoClaudeAccounts();
+    await gw.keepGatewayMirror();
+    expect((await pool.readPoolState()).gateway).toMatchObject({ accountId: work.id, pending: true });
+
+    // The credentials and the order are on disk, nothing is left to paste —
+    // but the gateway still does not answer: the move stays pending, and the
+    // keeper starts the gateway again rather than waiting on a paste.
+    core.offlineFails = false;
+    core.notReady = true;
+    const windows = offlineWindows;
+    expect(await gw.keepGatewayMirror()).toBe("failed");
+    expect(core.pastes.length).toBe(2);
+    expect(offlineWindows).toBe(windows + 1);
+    expect((await pool.readPoolState()).gateway).toMatchObject({ accountId: work.id, pending: true });
+
+    // Answering again, at the keeper's next pass after its back-off: the move is done.
+    core.notReady = false;
+    vi.setSystemTime(Date.now() + 21 * 60_000);
+    expect(await gw.keepGatewayMirror()).not.toBe("failed");
+    expect((await pool.readPoolState()).gateway).toMatchObject({ accountId: work.id, pending: false });
+  });
+
+  it("starts an unanswering gateway again in the keeper's pass only: any other pass leaves the move pending (TASK-3422)", async () => {
+    const core = fakeCore();
+    core.offlineFails = true;
+    const { work } = await twoClaudeAccounts();
+    await gw.keepGatewayMirror();
+    core.offlineFails = false;
+    core.notReady = true;
+
+    // A pass outside the keeper's schedule stops nothing, and says it failed.
+    const windows = offlineWindows;
+    expect(await gw.syncGatewayNow()).toMatchObject({ status: "failed", code: "gateway_restart_failed" });
+    expect(offlineWindows).toBe(windows);
+    expect((await pool.readPoolState()).gateway).toMatchObject({ accountId: work.id, pending: true });
+
+    // The keeper's pass opens exactly one window.
+    expect(await gw.keepGatewayMirror()).toBe("failed");
+    expect(offlineWindows).toBe(windows + 1);
+    expect((await pool.readPoolState()).gateway).toMatchObject({ accountId: work.id, pending: true });
   });
 
   it("moves the order when the pool moves — a limit seen elsewhere, the owner's new order — and never restarts anything", async () => {
@@ -911,6 +967,31 @@ describe("a limited account and the sessions core pinned to it", () => {
     await pool.clearLimit(personal.id);
     await gw.syncGatewayNow();
     expect(core.order).toEqual([p(personal.id), "anthropic:default"]);
+  });
+
+  it("never reads the last swap as switched onto a pool account while the owner's own sign-in leads — not even one whose logout failed (TASK-3422)", async () => {
+    const core = fakeCore();
+    gw.startGatewaySwap();
+    const { work, personal } = await twoClaudeAccounts();
+    await gw.keepGatewayMirror();
+    // Personal stays in core's store: its logout is refused.
+    core.refuseLogoutOf.add(p(personal.id));
+    await pool.markLimited(work.id, Date.now() + 2 * H, "weekly");
+    await pool.markLimited(personal.id, Date.now() + H, "session");
+    await swap.whenSwapsSettled();
+    await pool.recordSwapEvent({
+      id: "0123456789ab", at: Date.now(), fromId: work.id, fromLabel: "Work", toId: personal.id, toLabel: "Personal",
+      cause: "owner", source: "owner", limitKind: null, limitedUntil: null, nextResetAt: null,
+      consumers: { gateway: { status: "failed", code: "write_failed", count: null } },
+    });
+    // The pass below writes the mirror afresh.
+    await pool.setGatewayMirror(null);
+
+    await gw.syncGatewayNow();
+
+    expect(core.order?.[0]).toBe("anthropic:default");
+    expect((await pool.readPoolState()).gateway).toMatchObject({ accountId: personal.id, pending: false });
+    expect((await pool.describePool()).lastSwap?.consumers.gateway).toMatchObject({ status: "failed" });
   });
 
   it("on OpenClaw 2026.11.3 takes the owner's sign-in leading a COMPLETED order as landed — the limited accounts out of the store", async () => {
@@ -1460,6 +1541,23 @@ describe("the owner's switch: use these accounts for the chat too", () => {
     // And the keeper that follows keeps them.
     await gw.keepGatewayMirror();
     expect(core.logouts).toEqual([]);
+  });
+
+  it("asks again for the order core refused while the gateway settled after the pastes, and sets the model (TASK-3422)", async () => {
+    const core = fakeCore();
+    core.chatOnClaude = false;
+    const { work } = await twoClaudeAccounts();
+    core.refuseOrder = true;
+    core.refuseOrderUntilReady = true;
+    const setModel = vi.fn(async () => {
+      core.chatOnClaude = true;
+      return { ok: true as const };
+    });
+    expect(await gw.putChatOnPool(setModel)).toMatchObject({ ok: true });
+    expect(setModel).toHaveBeenCalledTimes(1);
+    expect(core.order?.[0]).toBe(p(work.id));
+    // The tokens went in once: the second pass wrote only the order.
+    expect(core.pastes.length).toBe(2);
   });
 
   it("refuses with no Claude account to give, and sets no model", async () => {
