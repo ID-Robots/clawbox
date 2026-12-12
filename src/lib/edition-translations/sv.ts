@@ -1720,7 +1720,7 @@ export const sv: Record<string, string> = {
   "whatsNew.phoneBody": "På en telefon öppnas appar i helskärm. Svep in från kanten för att gå tillbaka, svep uppåt från nederkanten för att gå till hemskärmen, och svep uppåt och håll kvar för senaste appar, ett kort per öppen app. Stående visar hemskärmen dina appar på sidor som du sveper mellan, och du kan dra en ikon till vilken ledig plats som helst.",
   "whatsNew.phoneSummary": "På en telefon öppnas appar i helskärm. Svep från kanten för att gå tillbaka, och uppåt med håll kvar för senaste appar.",
   "whatsNew.oneClaudeSignInTitle": "En Claude-inloggning för hela ClawBoxen",
-  "whatsNew.oneClaudeSignInBody": "På OpenClaw gäller en Claude-inloggning för chatten under Inställningar → AI-modeller → Anthropic nu även för kodagenten. Chatten och kodagenten använder samma konto, utan en andra inloggning och utan ett eget steg för att ansluta Anthropic.",
+  "whatsNew.oneClaudeSignInBody": "På OpenClaw gäller en Claude-inloggning för chatten under Inställningar → Leverantörer → Anthropic-konton nu även för kodagenten. Chatten och kodagenten använder samma konto, utan en andra inloggning och utan ett eget steg för att ansluta Anthropic.",
   "whatsNew.oneClaudeSignInSummary": "På OpenClaw gäller en Claude-inloggning både för chatten och för kodagenten.",
   "whatsNew.makeAnAppTitle": "Gör en app åt mig",
   "whatsNew.makeAnAppBody": "Be assistenten om en app så gör den en riktig app på skrivbordet. För en större app startar den en körning med kodagenten och ger dig körningens id. Skript, kommandon och frågor får fortfarande ett vanligt svar.",

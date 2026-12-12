@@ -5528,7 +5528,7 @@ const table: Record<string, string> = {
   "whatsNew.makeAnAppTitle": "给我做个应用",
   "whatsNew.next": "下一步",
   "whatsNew.nextScreenshot": "下一张截图",
-  "whatsNew.oneClaudeSignInBody": "在 OpenClaw 上，在设置 → AI 模型 → Anthropic 中为聊天登录的 Claude 账号，现在也用于编程助手。聊天和编程助手使用同一个账号，无需再次登录，也无需单独连接 Anthropic。",
+  "whatsNew.oneClaudeSignInBody": "在 OpenClaw 上，在设置 → 服务商 → Anthropic 账户中为聊天登录的 Claude 账号，现在也用于编程助手。聊天和编程助手使用同一个账号，无需再次登录，也无需单独连接 Anthropic。",
   "whatsNew.oneClaudeSignInSummary": "在 OpenClaw 上，一次 Claude 登录同时用于聊天和编程助手。",
   "whatsNew.oneClaudeSignInTitle": "整台 ClawBox 只需登录一次 Claude",
   "whatsNew.openFullscreen": "全屏查看截图",

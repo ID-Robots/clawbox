@@ -5528,7 +5528,7 @@ const table: Record<string, string> = {
   "whatsNew.makeAnAppTitle": "Maak een app voor me",
   "whatsNew.next": "Volgende",
   "whatsNew.nextScreenshot": "Volgende schermafbeelding",
-  "whatsNew.oneClaudeSignInBody": "Op OpenClaw geldt een Claude-aanmelding voor de chat bij Instellingen → AI-modellen → Anthropic nu ook voor de codeeragent. De chat en de codeeragent gebruiken hetzelfde account, zonder tweede aanmelding en zonder aparte stap om Anthropic te verbinden.",
+  "whatsNew.oneClaudeSignInBody": "Op OpenClaw geldt een Claude-aanmelding voor de chat bij Instellingen → Providers → Anthropic-accounts nu ook voor de codeeragent. De chat en de codeeragent gebruiken hetzelfde account, zonder tweede aanmelding en zonder aparte stap om Anthropic te verbinden.",
   "whatsNew.oneClaudeSignInSummary": "Op OpenClaw geldt één Claude-aanmelding voor de chat en de codeeragent.",
   "whatsNew.oneClaudeSignInTitle": "Eén Claude-aanmelding voor de hele ClawBox",
   "whatsNew.openFullscreen": "Schermafbeelding op volledig scherm bekijken",

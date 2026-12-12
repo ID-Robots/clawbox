@@ -1732,7 +1732,7 @@ export const zh: Record<string, string> = {
   "whatsNew.phoneBody": "在手机上，应用以全屏打开。从屏幕边缘向内滑动可返回，从底部向上滑动可回到主屏幕，向上滑动并停住可打开最近使用的应用，每个打开的应用一张卡片。竖屏时，主屏幕把你的应用分页排列，左右滑动翻页，你可以把图标拖到任意空位。",
   "whatsNew.phoneSummary": "在手机上，应用以全屏打开。从边缘滑动可返回，向上滑动并停住可打开最近使用的应用。",
   "whatsNew.oneClaudeSignInTitle": "整台 ClawBox 只需登录一次 Claude",
-  "whatsNew.oneClaudeSignInBody": "在 OpenClaw 上，在设置 → AI 模型 → Anthropic 中为聊天登录的 Claude 账号，现在也用于编程助手。聊天和编程助手使用同一个账号，无需再次登录，也无需单独连接 Anthropic。",
+  "whatsNew.oneClaudeSignInBody": "在 OpenClaw 上，在设置 → 服务商 → Anthropic 账户中为聊天登录的 Claude 账号，现在也用于编程助手。聊天和编程助手使用同一个账号，无需再次登录，也无需单独连接 Anthropic。",
   "whatsNew.oneClaudeSignInSummary": "在 OpenClaw 上，一次 Claude 登录同时用于聊天和编程助手。",
   "whatsNew.makeAnAppTitle": "给我做个应用",
   "whatsNew.makeAnAppBody": "向助手要一个应用，它会在桌面上做出一个真正的应用。更大的应用，它会启动一次编程助手运行，并告诉你运行 ID。脚本、命令和问题仍然得到普通的回答。",

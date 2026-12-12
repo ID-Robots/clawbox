@@ -1723,7 +1723,7 @@ export const de: Record<string, string> = {
   "whatsNew.phoneBody": "Auf einem Handy öffnen sich Apps im Vollbild. Wischen Sie vom Rand nach innen, um zurückzugehen, vom unteren Rand nach oben, um zum Startbildschirm zu gelangen, und nach oben mit Halten für die zuletzt verwendeten Apps, eine Karte pro offener App. Hochkant zeigt der Startbildschirm Ihre Apps auf Seiten, durch die Sie wischen, und Sie können ein Symbol auf jeden freien Platz ziehen.",
   "whatsNew.phoneSummary": "Auf einem Handy öffnen sich Apps im Vollbild. Wischen Sie vom Rand, um zurückzugehen, und nach oben mit Halten für die zuletzt verwendeten Apps.",
   "whatsNew.oneClaudeSignInTitle": "Eine Claude-Anmeldung für die ganze ClawBox",
-  "whatsNew.oneClaudeSignInBody": "Unter OpenClaw gilt eine Claude-Anmeldung für den Chat unter Einstellungen → KI-Modelle → Anthropic jetzt auch für den Coding-Agent. Chat und Coding-Agent nutzen dasselbe Konto, ohne zweite Anmeldung und ohne eigenen Schritt, um Anthropic zu verbinden.",
+  "whatsNew.oneClaudeSignInBody": "Unter OpenClaw gilt eine Claude-Anmeldung für den Chat unter Einstellungen → Anbieter → Anthropic-Konten jetzt auch für den Coding-Agent. Chat und Coding-Agent nutzen dasselbe Konto, ohne zweite Anmeldung und ohne eigenen Schritt, um Anthropic zu verbinden.",
   "whatsNew.oneClaudeSignInSummary": "Unter OpenClaw gilt eine Claude-Anmeldung für den Chat und den Coding-Agent.",
   "whatsNew.makeAnAppTitle": "Mach mir eine App",
   "whatsNew.makeAnAppBody": "Bitten Sie den Assistenten um eine App, und er erstellt eine echte App auf dem Desktop. Für eine größere App startet er einen Lauf des Coding-Agents und nennt Ihnen dessen Lauf-ID. Skripte, Befehle und Fragen bekommen weiterhin eine einfache Antwort.",

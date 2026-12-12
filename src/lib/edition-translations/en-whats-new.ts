@@ -25,7 +25,7 @@ export const whatsNewEn: Record<string, string> = {
     "On a phone, apps open full screen. Swipe in from the edge to go back, swipe up from the bottom to go home, and swipe up and hold for Recents, one card per open app. Held upright, the home screen shows your apps on pages you swipe through, and you can drag an icon to any free spot.",
   "whatsNew.oneClaudeSignInTitle": "One Claude sign-in for the whole box",
   "whatsNew.oneClaudeSignInBody":
-    "On OpenClaw, a Claude sign-in for the chat in Settings → AI Models → Anthropic now serves the Coding Agent too. The chat and the Coding Agent use the same account, with no second sign-in and no Connect Anthropic step.",
+    "On OpenClaw, a Claude sign-in for the chat in Settings → Providers → Anthropic accounts now serves the Coding Agent too. The chat and the Coding Agent use the same account, with no second sign-in and no Connect Anthropic step.",
   "whatsNew.makeAnAppTitle": "Make me an app",
   "whatsNew.makeAnAppBody":
     "Ask the assistant for an app and it makes a real one on the desktop. For a bigger app it starts a Coding Agent run and tells you its run id. Scripts, commands and questions still get a plain answer.",

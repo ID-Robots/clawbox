@@ -5528,7 +5528,7 @@ const table: Record<string, string> = {
   "whatsNew.makeAnAppTitle": "Направи ми приложение",
   "whatsNew.next": "Напред",
   "whatsNew.nextScreenshot": "Следваща екранна снимка",
-  "whatsNew.oneClaudeSignInBody": "В OpenClaw входът в Claude за чата в Настройки → AI модели → Anthropic вече служи и на кодиращия агент. Чатът и кодиращият агент използват един и същ акаунт, без втори вход и без отделна стъпка за свързване на Anthropic.",
+  "whatsNew.oneClaudeSignInBody": "В OpenClaw входът в Claude за чата в Настройки → Доставчици → Акаунти в Anthropic вече служи и на кодиращия агент. Чатът и кодиращият агент използват един и същ акаунт, без втори вход и без отделна стъпка за свързване на Anthropic.",
   "whatsNew.oneClaudeSignInSummary": "В OpenClaw един вход в Claude служи и на чата, и на кодиращия агент.",
   "whatsNew.oneClaudeSignInTitle": "Един вход в Claude за цялата ClawBox",
   "whatsNew.openFullscreen": "Вижте екранната снимка на цял екран",

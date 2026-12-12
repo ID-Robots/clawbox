@@ -5528,7 +5528,7 @@ const table: Record<string, string> = {
   "whatsNew.makeAnAppTitle": "Hazme una app",
   "whatsNew.next": "Siguiente",
   "whatsNew.nextScreenshot": "Captura siguiente",
-  "whatsNew.oneClaudeSignInBody": "En OpenClaw, el inicio de sesión de Claude para el chat en Ajustes → Modelos de IA → Anthropic ahora sirve también al agente de código. El chat y el agente de código usan la misma cuenta, sin un segundo inicio de sesión ni un paso aparte para conectar Anthropic.",
+  "whatsNew.oneClaudeSignInBody": "En OpenClaw, el inicio de sesión de Claude para el chat en Ajustes → Proveedores → Cuentas de Anthropic ahora sirve también al agente de código. El chat y el agente de código usan la misma cuenta, sin un segundo inicio de sesión ni un paso aparte para conectar Anthropic.",
   "whatsNew.oneClaudeSignInSummary": "En OpenClaw, un solo inicio de sesión de Claude sirve al chat y al agente de código.",
   "whatsNew.oneClaudeSignInTitle": "Un solo inicio de sesión de Claude para toda la ClawBox",
   "whatsNew.openFullscreen": "Ver la captura a pantalla completa",

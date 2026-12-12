@@ -1735,7 +1735,7 @@ export const it: Record<string, string> = {
   "whatsNew.phoneBody": "Su un telefono le app si aprono a schermo intero. Scorri dal bordo per tornare indietro, scorri verso l'alto dal fondo per andare alla schermata Home, e scorri verso l'alto tenendo premuto per le app recenti, una scheda per ogni app aperta. In verticale la schermata Home mostra le tue app su pagine da scorrere, e puoi trascinare un'icona in qualsiasi posto libero.",
   "whatsNew.phoneSummary": "Su un telefono le app si aprono a schermo intero. Scorri dal bordo per tornare indietro, e verso l'alto tenendo premuto per le app recenti.",
   "whatsNew.oneClaudeSignInTitle": "Un solo accesso Claude per tutto il ClawBox",
-  "whatsNew.oneClaudeSignInBody": "Su OpenClaw, l'accesso Claude per la chat in Impostazioni → Modelli IA → Anthropic ora vale anche per l'agente di codice. La chat e l'agente di codice usano lo stesso account, senza un secondo accesso e senza un passaggio a parte per collegare Anthropic.",
+  "whatsNew.oneClaudeSignInBody": "Su OpenClaw, l'accesso Claude per la chat in Impostazioni → Provider → Account Anthropic ora vale anche per l'agente di codice. La chat e l'agente di codice usano lo stesso account, senza un secondo accesso e senza un passaggio a parte per collegare Anthropic.",
   "whatsNew.oneClaudeSignInSummary": "Su OpenClaw, un solo accesso Claude vale per la chat e per l'agente di codice.",
   "whatsNew.makeAnAppTitle": "Fammi un'app",
   "whatsNew.makeAnAppBody": "Chiedi un'app all'assistente e ne crea una vera sulla scrivania. Per un'app più grande avvia un'esecuzione dell'agente di codice e ti dice il suo ID. Script, comandi e domande ricevono ancora una risposta semplice.",

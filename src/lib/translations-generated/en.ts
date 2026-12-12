@@ -5528,7 +5528,7 @@ const table: Record<string, string> = {
   "whatsNew.makeAnAppTitle": "Make me an app",
   "whatsNew.next": "Next",
   "whatsNew.nextScreenshot": "Next screenshot",
-  "whatsNew.oneClaudeSignInBody": "On OpenClaw, a Claude sign-in for the chat in Settings → AI Models → Anthropic now serves the Coding Agent too. The chat and the Coding Agent use the same account, with no second sign-in and no Connect Anthropic step.",
+  "whatsNew.oneClaudeSignInBody": "On OpenClaw, a Claude sign-in for the chat in Settings → Providers → Anthropic accounts now serves the Coding Agent too. The chat and the Coding Agent use the same account, with no second sign-in and no Connect Anthropic step.",
   "whatsNew.oneClaudeSignInSummary": "On OpenClaw, one Claude sign-in serves both the chat and the Coding Agent.",
   "whatsNew.oneClaudeSignInTitle": "One Claude sign-in for the whole box",
   "whatsNew.openFullscreen": "View screenshot full screen",

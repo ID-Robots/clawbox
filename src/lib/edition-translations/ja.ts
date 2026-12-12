@@ -1724,7 +1724,7 @@ export const ja: Record<string, string> = {
   "whatsNew.phoneBody": "スマートフォンでは、アプリが全画面で開きます。画面の端から内側へスワイプすると戻り、下から上へスワイプするとホームへ、上へスワイプして止めると最近使ったアプリが開き、開いているアプリごとにカードが並びます。縦向きでは、ホーム画面にアプリがページごとに並び、スワイプでめくれます。アイコンは空いている好きな場所へドラッグできます。",
   "whatsNew.phoneSummary": "スマートフォンでは、アプリが全画面で開きます。端からスワイプで戻り、上へスワイプして止めると最近使ったアプリが開きます。",
   "whatsNew.oneClaudeSignInTitle": "ClawBox 全体で Claude のサインインは 1 回",
-  "whatsNew.oneClaudeSignInBody": "OpenClaw では、設定 → AI モデル → Anthropic でチャット用に Claude にサインインすると、コーディングエージェントでもそのまま使えます。チャットとコーディングエージェントは同じアカウントを使い、2 回目のサインインも、Anthropic を接続する別の手順も要りません。",
+  "whatsNew.oneClaudeSignInBody": "OpenClaw では、設定 → プロバイダー → Anthropic アカウントでチャット用に Claude にサインインすると、コーディングエージェントでもそのまま使えます。チャットとコーディングエージェントは同じアカウントを使い、2 回目のサインインも、Anthropic を接続する別の手順も要りません。",
   "whatsNew.oneClaudeSignInSummary": "OpenClaw では、1 回の Claude サインインでチャットとコーディングエージェントの両方が使えます。",
   "whatsNew.makeAnAppTitle": "アプリを作って",
   "whatsNew.makeAnAppBody": "アシスタントにアプリを頼むと、デスクトップに本物のアプリを作ります。大きなアプリなら、コーディングエージェントの実行を開始して、その実行 ID を伝えます。スクリプト、コマンド、質問には、これまでどおり普通に答えます。",

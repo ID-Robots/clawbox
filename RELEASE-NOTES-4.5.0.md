@@ -20,7 +20,7 @@ update the desktop shows a **What's new in 4.5** card.
   spot.
   ![ClawBox on your phone](https://docs.clawbox.com/whats-new/4.5.0/phone.webm) ![](https://docs.clawbox.com/whats-new/4.5.0/phone.webp)
 - **One Claude sign-in for the whole box.** On OpenClaw, a Claude sign-in for
-  the chat in Settings → AI Models → Anthropic now serves the Coding Agent
+  the chat in Settings → Providers → Anthropic accounts now serves the Coding Agent
   too. The chat and the Coding Agent use the same account, with no second
   sign-in and no Connect Anthropic step.
 - **Make me an app.** Ask the assistant for an app and it makes a real one on
@@ -54,8 +54,8 @@ update the desktop shows a **What's new in 4.5** card.
 
 ### One Claude sign-in for the whole box
 
-- On OpenClaw, signing in with Claude for the chat in **Settings → AI Models →
-  Anthropic** adds the account to the box's list of Anthropic accounts, puts
+- On OpenClaw, signing in with Claude for the chat in **Settings → Providers →
+  Anthropic accounts** adds the account to the box's list of Anthropic accounts, puts
   the chat on it and connects Anthropic for the Coding Agent. **Connect
   Anthropic** in the Coding Agent's settings is no longer needed.
 - When the account is already on the list, the same place offers **Use … for

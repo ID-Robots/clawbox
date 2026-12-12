@@ -5528,7 +5528,7 @@ const table: Record<string, string> = {
   "whatsNew.makeAnAppTitle": "アプリを作って",
   "whatsNew.next": "次へ",
   "whatsNew.nextScreenshot": "次のスクリーンショット",
-  "whatsNew.oneClaudeSignInBody": "OpenClaw では、設定 → AI モデル → Anthropic でチャット用に Claude にサインインすると、コーディングエージェントでもそのまま使えます。チャットとコーディングエージェントは同じアカウントを使い、2 回目のサインインも、Anthropic を接続する別の手順も要りません。",
+  "whatsNew.oneClaudeSignInBody": "OpenClaw では、設定 → プロバイダー → Anthropic アカウントでチャット用に Claude にサインインすると、コーディングエージェントでもそのまま使えます。チャットとコーディングエージェントは同じアカウントを使い、2 回目のサインインも、Anthropic を接続する別の手順も要りません。",
   "whatsNew.oneClaudeSignInSummary": "OpenClaw では、1 回の Claude サインインでチャットとコーディングエージェントの両方が使えます。",
   "whatsNew.oneClaudeSignInTitle": "ClawBox 全体で Claude のサインインは 1 回",
   "whatsNew.openFullscreen": "スクリーンショットを全画面で表示",

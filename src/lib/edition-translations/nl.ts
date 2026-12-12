@@ -1724,7 +1724,7 @@ export const nl: Record<string, string> = {
   "whatsNew.phoneBody": "Op een telefoon openen apps schermvullend. Veeg vanaf de rand om terug te gaan, veeg vanaf de onderkant omhoog om naar het beginscherm te gaan, en veeg omhoog en houd vast voor recente apps, één kaart per geopende app. Rechtop toont het beginscherm je apps op pagina's waar je doorheen veegt, en je kunt een pictogram naar elke vrije plek slepen.",
   "whatsNew.phoneSummary": "Op een telefoon openen apps schermvullend. Veeg vanaf de rand om terug te gaan, en omhoog met vasthouden voor recente apps.",
   "whatsNew.oneClaudeSignInTitle": "Eén Claude-aanmelding voor de hele ClawBox",
-  "whatsNew.oneClaudeSignInBody": "Op OpenClaw geldt een Claude-aanmelding voor de chat bij Instellingen → AI-modellen → Anthropic nu ook voor de codeeragent. De chat en de codeeragent gebruiken hetzelfde account, zonder tweede aanmelding en zonder aparte stap om Anthropic te verbinden.",
+  "whatsNew.oneClaudeSignInBody": "Op OpenClaw geldt een Claude-aanmelding voor de chat bij Instellingen → Providers → Anthropic-accounts nu ook voor de codeeragent. De chat en de codeeragent gebruiken hetzelfde account, zonder tweede aanmelding en zonder aparte stap om Anthropic te verbinden.",
   "whatsNew.oneClaudeSignInSummary": "Op OpenClaw geldt één Claude-aanmelding voor de chat en de codeeragent.",
   "whatsNew.makeAnAppTitle": "Maak een app voor me",
   "whatsNew.makeAnAppBody": "Vraag de assistent om een app en hij maakt een echte op het bureaublad. Voor een grotere app start hij een run van de codeeragent en geeft hij je het run-ID. Scripts, opdrachten en vragen krijgen nog steeds een gewoon antwoord.",

@@ -1719,7 +1719,7 @@ export const es: Record<string, string> = {
   "whatsNew.phoneBody": "En un móvil, las apps se abren a pantalla completa. Desliza desde el borde para volver atrás, desliza hacia arriba desde abajo para ir al inicio, y desliza hacia arriba y mantén para ver las apps recientes, una tarjeta por cada app abierta. En vertical, la pantalla de inicio muestra tus apps en páginas que pasas deslizando, y puedes arrastrar un icono a cualquier hueco libre.",
   "whatsNew.phoneSummary": "En un móvil, las apps se abren a pantalla completa. Desliza desde el borde para volver, y hacia arriba manteniendo para ver las apps recientes.",
   "whatsNew.oneClaudeSignInTitle": "Un solo inicio de sesión de Claude para toda la ClawBox",
-  "whatsNew.oneClaudeSignInBody": "En OpenClaw, el inicio de sesión de Claude para el chat en Ajustes → Modelos de IA → Anthropic ahora sirve también al agente de código. El chat y el agente de código usan la misma cuenta, sin un segundo inicio de sesión ni un paso aparte para conectar Anthropic.",
+  "whatsNew.oneClaudeSignInBody": "En OpenClaw, el inicio de sesión de Claude para el chat en Ajustes → Proveedores → Cuentas de Anthropic ahora sirve también al agente de código. El chat y el agente de código usan la misma cuenta, sin un segundo inicio de sesión ni un paso aparte para conectar Anthropic.",
   "whatsNew.oneClaudeSignInSummary": "En OpenClaw, un solo inicio de sesión de Claude sirve al chat y al agente de código.",
   "whatsNew.makeAnAppTitle": "Hazme una app",
   "whatsNew.makeAnAppBody": "Pide una app al asistente y crea una de verdad en el escritorio. Para una app más grande, inicia una ejecución del agente de código y te dice su ID. Los scripts, los comandos y las preguntas siguen recibiendo una respuesta normal.",
