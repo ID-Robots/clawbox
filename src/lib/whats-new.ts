@@ -28,9 +28,9 @@ export const WHATS_NEW_RELEASE = "4.5";
 /**
  * The picture a highlight shows until it has a screenshot of its own: the
  * ClawBox wallpaper already in `public/`, which pictures no feature at all.
- * One Claude sign-in has no screenshot: showing it needs a Claude account
- * signed in on a box, and a 4.4 screenshot would show the owner a different
- * feature; the card and the showcase have no slide without a picture.
+ * One Claude sign-in has no screenshot (showing it needs a Claude account
+ * signed in on a box), so its slide shows an illustration instead; the card
+ * and the showcase have no slide without a picture.
  */
 export const WHATS_NEW_GENERIC_IMAGE = "/clawbox-wallpaper.jpeg";
 
@@ -64,8 +64,8 @@ export const WHATS_NEW_HIGHLIGHTS = [
     title: "whatsNew.oneClaudeSignInTitle",
     body: "whatsNew.oneClaudeSignInBody",
     summary: "whatsNew.oneClaudeSignInSummary",
-    image: WHATS_NEW_GENERIC_IMAGE,
-    fullImage: WHATS_NEW_GENERIC_IMAGE,
+    image: "/whats-new/4.5/one-claude-sign-in.webp",
+    fullImage: "/whats-new/4.5/one-claude-sign-in-full.webp",
   },
   {
     icon: "widgets",
