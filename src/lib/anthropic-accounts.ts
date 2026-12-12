@@ -1446,13 +1446,16 @@ export async function noteChatJoinedSwap(accountId: string, since: number): Prom
  * followed by the keeper's next pass, which puts the account in. Once the
  * gateway leads with the swap's account and nothing is owed, the "could not be
  * switched" the fan-out recorded is history, and the card says it switched.
+ * `leads`: the mirror names the account the gateway's order really leads
+ * with — the only proof of that switch. The marker written while the owner's
+ * own sign-in leads names an account that is not serving the chat.
  */
-export async function setGatewayMirror(mirror: GatewayMirror | null): Promise<void> {
+export async function setGatewayMirror(mirror: GatewayMirror | null, leads = false): Promise<void> {
   await mutate((file) => {
     file.gateway = mirror && file.accounts.some((a) => a.id === mirror.accountId) ? { ...mirror } : null;
     const swap = file.lastSwap;
     const seen = swap?.consumers.gateway;
-    if (swap && seen && (seen.status === "failed" || seen.status === "pending") && file.gateway && !file.gateway.pending && file.gateway.accountId === swap.toId) {
+    if (leads && swap && seen && (seen.status === "failed" || seen.status === "pending") && file.gateway && !file.gateway.pending && file.gateway.accountId === swap.toId) {
       swap.consumers = { ...swap.consumers, gateway: { status: "ok", code: "switched", count: null } };
     }
   });

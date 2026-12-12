@@ -842,6 +842,24 @@ describe("the gateway's copy of an account", () => {
     await pool.removeAccount(max.id);
     expect((await pool.describePool()).gateway).toMatchObject({ following: false, accountId: null });
   });
+
+  // TASK-3422: "Last swap" says switched only on the account that leads the gateway.
+  it("turns the last swap's failed gateway line into switched on the leading mirror, never on the fallback marker", async () => {
+    const max = await pool.addOAuthAccount({ label: "Max", email: "max@example.com", tokens: { access: "a", refresh: "r", expires: Date.now() + 3_600_000 } });
+    await pool.recordSwapEvent({
+      id: "0123456789ab", at: Date.now(), fromId: null, fromLabel: null, toId: max.id, toLabel: "Max",
+      cause: "added", source: "owner", limitKind: null, limitedUntil: null, nextResetAt: null,
+      consumers: { gateway: { status: "failed", code: "gateway_write_failed", count: null } },
+    });
+    const mirror = { accountId: max.id, fingerprint: "0123456789abcdef", expiresAt: null, at: Date.now(), pending: false };
+
+    // Every list account out, the owner's own sign-in leads: the marker names the account back first.
+    await pool.setGatewayMirror(mirror);
+    expect((await pool.describePool()).lastSwap?.consumers.gateway).toMatchObject({ status: "failed" });
+
+    await pool.setGatewayMirror(mirror, true);
+    expect((await pool.describePool()).lastSwap?.consumers.gateway).toMatchObject({ status: "ok", code: "switched" });
+  });
 });
 
 describe("a refused Terminal sign-in with no time on record", () => {

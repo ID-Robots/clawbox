@@ -90,9 +90,9 @@ function consumer(name: "coding" | "gateway", answer: Outcome | ((ctx: Ctx) => P
   return calls;
 }
 
-/** Where the box last put the gateway — the pool's mirror, as the real consumer records it. */
-async function gatewayOn(accountId: string, pending = false) {
-  await pool.setGatewayMirror({ accountId, fingerprint: "0123456789abcdef", expiresAt: null, at: Date.now(), pending });
+/** Where the box last put the gateway — the pool's mirror, as the real consumer records it; `leads`: the account its order leads with. */
+async function gatewayOn(accountId: string, pending = false, leads = false) {
+  await pool.setGatewayMirror({ accountId, fingerprint: "0123456789abcdef", expiresAt: null, at: Date.now(), pending }, leads);
 }
 
 /** A stand-in gateway that FOLLOWS a move the way the real one does: it records the account it was put on. */
@@ -202,12 +202,15 @@ describe("a move of the active account", () => {
     expect(await gatewayOutcome()).toMatchObject({ status: "failed" });
 
     // A gateway on another account, or one with a write still owed, is not it.
-    await gatewayOn(work.id);
+    await gatewayOn(work.id, false, true);
     expect(await gatewayOutcome()).toMatchObject({ status: "failed" });
-    await gatewayOn(personal.id, true);
+    await gatewayOn(personal.id, true, true);
+    expect(await gatewayOutcome()).toMatchObject({ status: "failed" });
+    // Nor the marker naming it while the owner's own sign-in leads.
+    await gatewayOn(personal.id);
     expect(await gatewayOutcome()).toMatchObject({ status: "failed" });
 
-    await gatewayOn(personal.id);
+    await gatewayOn(personal.id, false, true);
     expect(await gatewayOutcome()).toEqual({ status: "ok", code: "switched", count: null });
   });
 
