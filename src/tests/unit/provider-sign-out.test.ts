@@ -16,6 +16,7 @@
  * is never answered as signed out.
  */
 import fs from "node:fs";
+import fsp from "node:fs/promises";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -64,6 +65,8 @@ const box = vi.hoisted(() => ({
   storeSecretsUnreadable: false,
   /** Core refuses `doctor --session-sqlite compact`. */
   agentCompactRefused: false,
+  /** The whole store cannot be read for its values after the removal. */
+  fullStoreUnreadable: false,
 }));
 
 function signedInConfig(litellmKey: string = TOKEN): Record<string, unknown> {
@@ -164,7 +167,7 @@ vi.mock("@/lib/openclaw-auth-store", () => ({
       order: null,
       failures: {},
     })),
-  readGatewayStoreSecrets: vi.fn((ids: string[] | null) => (box.storeUnreadable || box.storeSecretsUnreadable
+  readGatewayStoreSecrets: vi.fn((ids: string[] | null) => (box.storeUnreadable || box.storeSecretsUnreadable || (ids === null && box.fullStoreUnreadable)
     ? null
     : Object.entries(box.gatewayStore).filter(([id]) => !ids || ids.includes(id)).flatMap(([, p]) => p.secrets ?? []))),
 }));
@@ -353,6 +356,7 @@ beforeEach(() => {
   box.compactRefused = false;
   box.storeSecretsUnreadable = false;
   box.agentCompactRefused = false;
+  box.fullStoreUnreadable = false;
   cli.readConfig.mockImplementation(async () => structuredClone(box.config));
   cli.readConfigStrict.mockImplementation(async () => structuredClone(box.config));
   cli.spawnOpenclawCli.mockImplementation(async (args: string[]) => {
@@ -994,24 +998,26 @@ describe("signOutOfProvider — the copies OpenClaw's core keeps of its store (T
   });
 
   it("reads a copy bigger than any one string in chunks — a value across a chunk's edge too", async () => {
-    // Past the ~512 MB a string may hold; sparse, so it costs no disk.
+    // A small database with ~513 MB after its pages — past the ~512 MB a
+    // string may hold; sparse, so it costs no disk. SQLite reads it whole.
     const big = path.join(STATE, "openclaw.sqlite.pre-startup-migration-0b6c1f0e-1d2b-4c3a-9e8f-7a6b5c4d3e2f.bak");
-    const size = 513 * 1024 * 1024;
-    fs.writeFileSync(big, "");
-    fs.truncateSync(big, size);
+    const db = new DatabaseSync(big);
+    db.exec("CREATE TABLE notes (v TEXT)");
+    db.close();
+    fs.truncateSync(big, 513 * 1024 * 1024);
     expect(await signOutOfProvider("anthropic")).toMatchObject({ ok: true });
 
-    // The next sign-in's value, straddling the first chunk's edge.
+    // The next sign-in's value, straddling the first chunk's edge in the
+    // bytes after the pages: only the byte scan sees it, and the VACUUM it
+    // calls for takes it out.
     box.gatewayStore["anthropic:default"] = { provider: "anthropic", type: "oauth", secrets: [ACCESS, REFRESH] };
     box.config = everyProviderConfig();
     const fd = fs.openSync(big, "r+");
     fs.writeSync(fd, Buffer.from(ACCESS), 0, ACCESS.length, 8 * 1024 * 1024 - 10);
     fs.closeSync(fd);
-    const result = await signOutOfProvider("anthropic");
-    fs.rmSync(big, { force: true });
-    expect(result).toMatchObject({ ok: false, kind: "still_signed_in" });
-    expect((result as { error: string }).error).toContain("could not be removed from OpenClaw's database backups");
-    expect((result as { error: string }).error).not.toContain("could not be checked");
+    expect(await signOutOfProvider("anthropic")).toMatchObject({ ok: true });
+    expect(fs.statSync(big).size).toBeLessThan(1024 * 1024);
+    expect(fs.readFileSync(big).includes(ACCESS)).toBe(false);
   }, 60_000);
 
   it("names the state database when it had to be compacted and was not, whatever its bytes say", async () => {
@@ -1022,6 +1028,100 @@ describe("signOutOfProvider — the copies OpenClaw's core keeps of its store (T
     const result = await signOutOfProvider("anthropic");
     expect(result).toMatchObject({ ok: false, kind: "still_signed_in" });
     expect((result as { error: string }).error).toContain("OpenClaw's state database");
+  });
+
+  it("never calls a database copy clean that failed its integrity check — could not be checked, when no byte holds the value", async () => {
+    // Opens, but its index no longer agrees with its table.
+    const broken = path.join(STATE, "openclaw.sqlite.doctor-cron-1797076646447-27cb1bfc-375e-45da-85fa-24d9e2f05a60.bak");
+    const db = new DatabaseSync(broken);
+    db.exec("CREATE TABLE t (v TEXT); CREATE INDEX t_v ON t (v)");
+    const insert = db.prepare("INSERT INTO t VALUES (?)");
+    for (let i = 0; i < 50; i++) insert.run(`row-${i}`);
+    const root = (db.prepare("SELECT rootpage FROM sqlite_schema WHERE name = 't_v'").get() as { rootpage: number }).rootpage;
+    const pageSize = (db.prepare("PRAGMA page_size").get() as { page_size: number }).page_size;
+    db.close();
+    const fd = fs.openSync(broken, "r+");
+    const page = Buffer.alloc(pageSize);
+    fs.readSync(fd, page, 0, pageSize, (root - 1) * pageSize);
+    for (let at = page.indexOf("row-"); at >= 0; at = page.indexOf("row-", at + 1)) page.write("zzz-", at, "latin1");
+    fs.writeSync(fd, page, 0, pageSize, (root - 1) * pageSize);
+    fs.closeSync(fd);
+
+    const result = await signOutOfProvider("anthropic");
+    expect(result).toMatchObject({ ok: false, kind: "still_signed_in" });
+    expect((result as { error: string }).error).toContain("could not be checked in OpenClaw's database backups");
+    expect((result as { error: string }).error).not.toContain("could not be removed");
+  });
+
+  it("finds a store value of any length, and one JSON escapes, in every copy — and names a copy a text replace cannot clear", async () => {
+    const LONG = `sk-ant-oat01-${"A".repeat(600)}`;
+    const QUOTED = 'sk-ant-oat01-quoted"value-0123';
+    box.gatewayStore["anthropic:default"] = { provider: "anthropic", type: "oauth", secrets: [LONG, QUOTED] };
+    const profiles = {
+      "anthropic:default": { type: "oauth", provider: "anthropic", access: LONG, refresh: QUOTED, expires: 1_900_000_000_000 },
+      "openrouter:default": { type: "api_key", provider: "openrouter", key: OPENROUTER_KEY },
+    };
+    fs.writeFileSync(ARCHIVE, JSON.stringify({ version: 1, profiles }), { mode: 0o600 });
+    fs.rmSync(BACKUP);
+    const db = new DatabaseSync(BACKUP);
+    db.exec("CREATE TABLE config_machine_state (state_key TEXT NOT NULL PRIMARY KEY, value_json TEXT NOT NULL, updated_at_ms INTEGER NOT NULL) STRICT");
+    db.prepare("INSERT INTO config_machine_state VALUES (?, ?, ?)").run("authProfiles.store", JSON.stringify({ version: 1, profiles }), 1);
+    db.close();
+    fs.writeFileSync(LIVE, `old page ${JSON.stringify(profiles)} live row ${OPENROUTER_KEY}`);
+
+    const result = await signOutOfProvider("anthropic");
+    // The JSON copy keeps them (a text replace takes a plain key of 512 at most) and is named.
+    expect(result).toMatchObject({ ok: false, kind: "still_signed_in" });
+    expect((result as { error: string }).error).toContain("could not be removed from OpenClaw's archived auth-profiles.json");
+    // The database copies lose them, escaped form and all.
+    const escaped = JSON.stringify(QUOTED).slice(1, -1);
+    for (const file of [BACKUP, LIVE]) {
+      const bytes = fs.readFileSync(file);
+      expect([file, bytes.includes(LONG), bytes.includes(escaped)]).toEqual([file, false, false]);
+    }
+    expect(fs.readFileSync(BACKUP).includes(OPENROUTER_KEY)).toBe(true);
+  });
+
+  it("never calls the copies clean when a removed store value is too short to look for", async () => {
+    box.gatewayStore["anthropic:default"] = { provider: "anthropic", type: "token", secrets: ["short"] };
+    const result = await signOutOfProvider("anthropic");
+    expect(result).toMatchObject({ ok: false, kind: "still_signed_in" });
+    expect((result as { error: string }).error).toContain("could not be checked in OpenClaw's archived auth-profiles.json");
+  });
+
+  it("clears no copy while the whole store cannot be read to say which values another profile still holds — and says so", async () => {
+    const backup = path.join(OPENCLAW_DIR, "openclaw.json.bak");
+    fs.writeFileSync(backup, JSON.stringify({ models: { providers: { google: { apiKey: GOOGLE_KEY } } } }));
+    box.fullStoreUnreadable = true;
+    const result = await signOutOfProvider("google");
+    expect(result).toMatchObject({ ok: false, kind: "still_signed_in" });
+    expect((result as { error: string }).error).toContain("could not be checked in the gateway's auth store");
+    expect(fs.readFileSync(backup, "utf8")).toContain(GOOGLE_KEY);
+  });
+
+  it("keeps a copy it could not clear for the retry — reported again, cleared once it can be, the record forgotten", async () => {
+    const rename = vi.spyOn(fsp, "rename").mockRejectedValue(Object.assign(new Error("denied"), { code: "EACCES" }));
+    try {
+      const first = await signOutOfProvider("anthropic");
+      expect(first).toMatchObject({ ok: false, kind: "still_signed_in" });
+      expect((first as { error: string }).error).toContain("could not be removed from OpenClaw's archived auth-profiles.json");
+      // What is kept for the retry is no credential: a head, a length, a digest.
+      const record = JSON.stringify(box.store.provider_sign_out_pending);
+      expect(record).toContain("openclaw:anthropic");
+      expect(record).not.toContain(ACCESS);
+      expect(record).not.toContain(REFRESH);
+
+      // The retry: the live store has forgotten the sign-in, the copy has not.
+      const again = await signOutOfProvider("anthropic");
+      expect(again).toMatchObject({ ok: false, kind: "still_signed_in" });
+      expect((again as { error: string }).error).toContain("could not be removed from OpenClaw's archived auth-profiles.json");
+    } finally {
+      rename.mockRestore();
+    }
+    // Once the copy can be rewritten, the retry finds the values in it again and clears them.
+    expect(await signOutOfProvider("anthropic")).toMatchObject({ ok: true });
+    expect(fs.readFileSync(ARCHIVE, "utf8")).not.toContain(ACCESS);
+    expect(box.store).not.toHaveProperty("provider_sign_out_pending");
   });
 });
 
@@ -1055,6 +1155,21 @@ describe("signOutOfProvider — core's model-catalog cache in the agent's databa
     expect(catalogKeys()).toEqual(["openrouter"]);
     expect(fs.readFileSync(AGENT_DB).includes(GOOGLE_KEY)).toBe(false);
     expect(fs.readFileSync(AGENT_DB).includes(OPENROUTER_KEY)).toBe(true);
+  });
+
+  it("never answers signed out over an agent's database it could not look at", async () => {
+    const real = fsp.stat.bind(fsp);
+    const stat = vi.spyOn(fsp, "stat").mockImplementation((async (file: Parameters<typeof fsp.stat>[0], ...rest: unknown[]) => {
+      if (String(file) === AGENT_DB) throw Object.assign(new Error("denied"), { code: "EACCES" });
+      return (real as (...a: unknown[]) => unknown)(file, ...rest);
+    }) as typeof fsp.stat);
+    try {
+      const result = await signOutOfProvider("google");
+      expect(result).toMatchObject({ ok: false, kind: "still_signed_in" });
+      expect((result as { error: string }).error).toContain("could not be checked in OpenClaw's agent databases");
+    } finally {
+      stat.mockRestore();
+    }
   });
 
   it("never answers signed out while an agent's database could not be cleared — and names it", async () => {
@@ -1308,6 +1423,24 @@ describe("signOutOfProvider — a dual box", () => {
     expect((box.config.models as { providers: { deepseek: Record<string, unknown> } }).providers.deepseek).not.toHaveProperty("apiKey");
     expect(gateway.awaitGatewayHotApply).not.toHaveBeenCalled();
     expect(bounce.bounceHermesDashboardShared).toHaveBeenCalledTimes(1);
+  });
+
+  it("running Hermes: the OpenClaw half compacts its state database for a fenced sign-in whose values are not known", async () => {
+    hermesBox();
+    box.hermesConfig["model.provider"] = "openrouter";
+    box.edition = "dual";
+    box.config = {
+      auth: { profiles: { "deepseek:default": { provider: "deepseek", mode: "oauth" } } },
+      models: { providers: { deepseek: { baseUrl: "https://proxy", models: [] } } },
+      agents: { defaults: { model: { primary: "deepseek/deepseek-v4-flash" } } },
+    };
+    box.gatewayStore = { "deepseek:default": { provider: "deepseek", type: "oauth", secrets: [], fenced: true } };
+    delete box.store.clawai_token;
+    credentials.resolveClawaiToken.mockResolvedValue(null);
+    expect(await signOutOfProvider("clawai")).toMatchObject({ ok: true, changed: true });
+    expect(cli.spawnOpenclawCli).toHaveBeenCalledWith(["doctor", "--state-sqlite", "compact"], expect.anything());
+    // The inactive half's gateway is not running: nothing to stop or start.
+    expect(authOps.withOpenclawGatewayStopped).not.toHaveBeenCalled();
   });
 
   it("any other provider: the active harness's own sign-in only", async () => {

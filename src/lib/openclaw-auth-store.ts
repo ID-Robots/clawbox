@@ -61,6 +61,7 @@
  * `readGatewayStoreSecrets`, for the sign-out's copies, which say why.
  */
 
+import fs from "node:fs";
 import path from "./runtime-path";
 import { openSqlite } from "./openclaw-session-store";
 import {
@@ -581,7 +582,9 @@ export function readGatewayProviderSecret(provider: string, paths?: GatewayAuthP
  * provider sign-out (src/lib/provider-sign-out-openclaw.ts), which looks for
  * these values in the copies core leaves beside the store and never logs one.
  * A fence's markers are no credential. Empty when there is no store; null when
- * one is there and cannot be read. Never throws.
+ * one is there and cannot be read — the main agent's database too: only a
+ * missing one is absent, one that cannot be looked at is no partial answer.
+ * Never throws.
  */
 export function readGatewayStoreSecrets(profileIds: readonly string[] | null, paths?: GatewayAuthPaths): string[] | null {
   try {
@@ -589,7 +592,16 @@ export function readGatewayStoreSecrets(profileIds: readonly string[] | null, pa
     const found = findStore(where);
     if (!found) return [];
     const blobs: unknown[] = [found.json];
-    if (found.store === "shared" && isFile(mainAgentDb(where))) {
+    let agentDbThere = false;
+    if (found.store === "shared") {
+      try {
+        agentDbThere = fs.statSync(mainAgentDb(where)).isFile();
+      } catch (err) {
+        const code = (err as NodeJS.ErrnoException)?.code;
+        if (code !== "ENOENT" && code !== "ENOTDIR") return null;
+      }
+    }
+    if (agentDbThere) {
       const db = openSqlite(mainAgentDb(where), true);
       try {
         const row = readRow(db, STORE_CELLS.agent);

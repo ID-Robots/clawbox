@@ -992,6 +992,24 @@ describe("readGatewayStoreSecrets — the values a sign-out looks for in core's 
     expect(readGatewayStoreSecrets([ID], paths)).toEqual([]);
   });
 
+  it("answers null when the main agent's database is there but cannot be looked at — never the shared row's values alone", () => {
+    STORES.shared.build(storeBlob(oauth(OLD, OLD_REFRESH, EXPIRES)));
+    agentDb({ version: 1, profiles: { [ID]: oauth(NEW, NEW_REFRESH, EXPIRES) } });
+    const real = fs.statSync.bind(fs);
+    const stat = vi.spyOn(fs, "statSync").mockImplementation(((file: fs.PathLike, ...rest: unknown[]) => {
+      if (String(file) === agentDbPath) throw Object.assign(new Error("denied"), { code: "EACCES" });
+      return (real as (...a: unknown[]) => unknown)(file, ...rest);
+    }) as typeof fs.statSync);
+    try {
+      expect(readGatewayStoreSecrets([ID], paths)).toBeNull();
+    } finally {
+      stat.mockRestore();
+    }
+    // A missing one is no copy: the shared row's values.
+    fs.rmSync(agentDbPath, { force: true });
+    expect(readGatewayStoreSecrets([ID], paths)?.sort()).toEqual([OLD, OLD_REFRESH].sort());
+  });
+
   it("answers nothing with no store, and null over one it cannot read", () => {
     expect(readGatewayStoreSecrets([ID], paths)).toEqual([]);
     fs.mkdirSync(path.dirname(paths.sharedDb), { recursive: true });

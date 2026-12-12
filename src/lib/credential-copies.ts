@@ -28,11 +28,14 @@
  * roll-back to it still starts, signed out. Only a value of a plain key shape
  * is handled ({@link isScrubbableSecret}): one with a quote, a backslash or a
  * space could be written escaped, and a text replace over it could miss or
- * break the file.
+ * break the file. Finding a value needs no such shape: a byte scan and a SQL
+ * `replace()` with the value bound take any value long enough not to be a
+ * word ({@link isSearchableSecret}).
  *
  * SERVER ONLY.
  */
 
+import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import type { DatabaseSync } from "node:sqlite";
 import { openSqlite } from "@/lib/openclaw-session-store";
@@ -43,6 +46,19 @@ const SCRUBBABLE = /^[A-Za-z0-9._~+/=-]{8,512}$/;
 
 export function isScrubbableSecret(value: unknown): value is string {
   return typeof value === "string" && SCRUBBABLE.test(value);
+}
+
+/** The longest value a scan looks for: its overlap is held between two chunks. */
+const SEARCHABLE_MAX = 64 * 1024;
+
+/**
+ * Long enough that a match is the value and not a word: what a byte scan or a
+ * SQL `replace()` with the value bound can look for. Unlike a text replace
+ * ({@link isScrubbableSecret}) nothing is rewritten around it, so neither its
+ * characters nor its length up to {@link SEARCHABLE_MAX} matter.
+ */
+export function isSearchableSecret(value: unknown): value is string {
+  return typeof value === "string" && value.length >= 8 && value.length <= SEARCHABLE_MAX;
 }
 
 /**
@@ -125,12 +141,15 @@ const quoted = (name: string) => `"${name.replace(/"/g, '""')}"`;
  * rewritten without it (`replace(cell, secret, '')`), and the file is then
  * VACUUMed with `secure_delete` on, so neither the old rows nor the pages they
  * stood in keep it. Only a copy whose `integrity_check` is "ok" is touched, and
- * it is checked again after. Never throws; what it could not clear is the
- * read-back's to report.
+ * it is checked again after. Never throws: `unverified` names each copy that
+ * could not be opened, failed either check or could not be rewritten — one
+ * the read-back cannot call clean, since a value split over an overflow page
+ * is invisible to a byte scan.
  */
-export async function scrubSqliteCopies(files: readonly string[], secrets: readonly string[]): Promise<void> {
-  const wanted = secrets.filter(isScrubbableSecret);
-  if (wanted.length === 0) return;
+export async function scrubSqliteCopies(files: readonly string[], secrets: readonly string[]): Promise<{ unverified: string[] }> {
+  const wanted = secrets.filter(isSearchableSecret);
+  const unverified: string[] = [];
+  if (wanted.length === 0) return { unverified };
   for (const file of files) {
     let db: DatabaseSync | null = null;
     try {
@@ -138,6 +157,7 @@ export async function scrubSqliteCopies(files: readonly string[], secrets: reado
       db = openSqlite(file, false);
       if (!integrityOk(db)) {
         console.warn(`[provider-sign-out] ${path.basename(file)} did not pass its integrity check; left as it is`);
+        unverified.push(file);
         continue;
       }
       db.exec("PRAGMA secure_delete = ON");
@@ -153,8 +173,13 @@ export async function scrubSqliteCopies(files: readonly string[], secrets: reado
       // A value only an old page still holds is found by its bytes.
       if (changed === 0 && holding.length === 0) continue;
       db.exec("VACUUM");
-      if (!integrityOk(db)) console.warn(`[provider-sign-out] ${path.basename(file)} did not pass its integrity check after the key was cleared`);
+      if (!integrityOk(db)) {
+        console.warn(`[provider-sign-out] ${path.basename(file)} did not pass its integrity check after the key was cleared`);
+        unverified.push(file);
+      }
     } catch (err) {
+      // Rotated away between the listing and the open: nothing left to hold.
+      if ((err as NodeJS.ErrnoException)?.code !== "ENOENT") unverified.push(file);
       console.warn(`[provider-sign-out] could not clear a key from ${path.basename(file)}:`, err instanceof Error ? (err as NodeJS.ErrnoException).code ?? "error" : err);
     } finally {
       try {
@@ -164,14 +189,17 @@ export async function scrubSqliteCopies(files: readonly string[], secrets: reado
       }
     }
   }
+  return { unverified };
 }
 
 /** How much of a file one read takes: a database can be far bigger than one string may be (~512 MB). */
 export const SCAN_CHUNK_BYTES = 8 * 1024 * 1024;
 
-/** Does `file` hold one of `needles`? Read in chunks that overlap by the longest needle, so none is missed at a boundary. */
-async function fileHolds(file: string, needles: readonly Buffer[]): Promise<boolean> {
-  const overlap = Math.max(...needles.map((needle) => needle.length)) - 1;
+/**
+ * Hand `visit` the file in chunks that overlap by `overlap` bytes, so nothing
+ * that long is missed at a boundary; stop early when it answers true.
+ */
+async function scanChunks(file: string, overlap: number, visit: (view: Buffer) => boolean): Promise<boolean> {
   const buffer = Buffer.alloc(SCAN_CHUNK_BYTES + overlap);
   const handle = await fs.open(file, "r");
   try {
@@ -179,8 +207,7 @@ async function fileHolds(file: string, needles: readonly Buffer[]): Promise<bool
     for (;;) {
       const { bytesRead } = await handle.read(buffer, kept, SCAN_CHUNK_BYTES, null);
       const filled = kept + bytesRead;
-      const view = buffer.subarray(0, filled);
-      if (needles.some((needle) => view.includes(needle))) return true;
+      if (visit(buffer.subarray(0, filled))) return true;
       if (bytesRead === 0) return false;
       kept = Math.min(overlap, filled);
       buffer.copy(buffer, 0, filled - kept, filled);
@@ -190,12 +217,17 @@ async function fileHolds(file: string, needles: readonly Buffer[]): Promise<bool
   }
 }
 
+/** Does `file` hold one of `needles`? */
+async function fileHolds(file: string, needles: readonly Buffer[]): Promise<boolean> {
+  return scanChunks(file, Math.max(...needles.map((needle) => needle.length)) - 1, (view) => needles.some((needle) => view.includes(needle)));
+}
+
 /** Which of `files` still hold one of `secrets`, and which could not be read to say. */
 export async function copiesHolding(
   files: readonly string[],
   secrets: readonly string[],
 ): Promise<{ holding: string[]; unreadable: string[] }> {
-  const wanted = secrets.filter(isScrubbableSecret);
+  const wanted = secrets.filter(isSearchableSecret);
   const holding: string[] = [];
   const unreadable: string[] = [];
   if (wanted.length === 0) return { holding, unreadable };
@@ -209,4 +241,72 @@ export async function copiesHolding(
     }
   }
   return { holding, unreadable };
+}
+
+/**
+ * What a later sign-out may keep of a removed value to find its copies again,
+ * after the live stores have forgotten it: its first characters (the public
+ * prefix of every key shape here — `sk-ant-o`, `sk-or-v1`, a JWT's `eyJhbGci`),
+ * its length in bytes and its digest. Never the value.
+ */
+export interface CopyFingerprint {
+  head: string;
+  bytes: number;
+  sha256: string;
+}
+
+const FINGERPRINT_HEAD = 8;
+
+const sha256Hex = (bytes: Buffer): string => createHash("sha256").update(bytes).digest("hex");
+
+export function copyFingerprint(value: string): CopyFingerprint {
+  const bytes = Buffer.from(value, "utf8");
+  // Its first bytes, one character each (latin1): never half a character.
+  return { head: bytes.subarray(0, FINGERPRINT_HEAD).toString("latin1"), bytes: bytes.length, sha256: sha256Hex(bytes) };
+}
+
+/** A fingerprint as {@link copyFingerprint} makes one — anything else read back from disk is dropped. */
+export function isCopyFingerprint(value: unknown): value is CopyFingerprint {
+  const f = value as CopyFingerprint | null;
+  return !!f && typeof f === "object" && typeof f.head === "string" && f.head.length === FINGERPRINT_HEAD
+    && Number.isInteger(f.bytes) && f.bytes >= FINGERPRINT_HEAD && f.bytes <= SEARCHABLE_MAX * 4
+    && typeof f.sha256 === "string" && /^[0-9a-f]{64}$/.test(f.sha256);
+}
+
+/**
+ * The values behind `fingerprints` that `files` still hold, read back out of
+ * the copies themselves — each candidate found by its head and proven by its
+ * digest — and the files that could not be read to say. Never throws.
+ */
+export async function valuesByFingerprint(
+  files: readonly string[],
+  fingerprints: readonly CopyFingerprint[],
+): Promise<{ values: string[]; holding: string[]; unreadable: string[] }> {
+  const found = new Map<string, string>();
+  const holding: string[] = [];
+  const unreadable: string[] = [];
+  if (fingerprints.length === 0) return { values: [], holding, unreadable };
+  const overlap = Math.max(...fingerprints.map((f) => f.bytes)) - 1;
+  for (const file of files) {
+    let held = false;
+    try {
+      await scanChunks(file, overlap, (view) => {
+        for (const f of fingerprints) {
+          const head = Buffer.from(f.head, "latin1");
+          for (let at = view.indexOf(head); at >= 0 && at + f.bytes <= view.length; at = view.indexOf(head, at + 1)) {
+            const candidate = view.subarray(at, at + f.bytes);
+            if (sha256Hex(candidate) !== f.sha256) continue;
+            found.set(f.sha256, candidate.toString("utf8"));
+            held = true;
+            break;
+          }
+        }
+        return false;
+      });
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException)?.code !== "ENOENT") unreadable.push(file);
+    }
+    if (held) holding.push(file);
+  }
+  return { values: [...found.values()], holding, unreadable };
 }
