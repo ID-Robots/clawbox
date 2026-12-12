@@ -571,3 +571,70 @@ describe("setRunAcceptance — the edit", () => {
     expect(lib.listRuns()).toHaveLength(0);
   });
 });
+
+describe("after the run gave up on its checks", () => {
+  it("the owner's Resume carries the failed checks into the same session, and the checker looks again", async () => {
+    checkerAnswers(1, { c1: "fail", c2: "pass" });
+    checkerAnswers(2, { c1: "fail", c2: "pass" });
+    checkerAnswers(3, { c1: "pass", c2: "pass" });
+    const started = await lib.startRun({ task: "build", projectId: "site", source: "owner", acceptance: GIVEN });
+    const gaveUp = await settledForGood(started.id);
+    expect(gaveUp.status).toBe("gave_up");
+    announceCodingAgent.mockClear();
+
+    await lib.resumeRun(started.id);
+    const run = await settledForGood(started.id);
+    const third = builderTurns()[2];
+    expect(third.argv).toContain("--resume sess-builder");
+    expect(third.stdin).toContain("c1: npm test passes");
+    expect(third.stdin).toContain("The owner resumed this run themselves.");
+    expect(third.stdin).toMatch(/do not start over/i);
+    expect(checkerTurns()).toHaveLength(3);
+    expect(run.status).toBe("completed");
+    expect(run.acceptance?.state).toBe("passed");
+    expect(noticesOf(run.id)).toHaveLength(1);
+  });
+});
+
+describe("waitForRunHome", () => {
+  it("follows the chain through the checker, which carries it on in its own settle", async () => {
+    checkerAnswers(1, { c1: "pass", c2: "pass" });
+    const started = await lib.startRun({ task: "build", projectId: "site", source: "owner", acceptance: GIVEN });
+    await lib.waitForRun(started.id, 20_000);
+    const home = await lib.waitForRunHome(started.id, 30_000);
+    expect(home?.id).toBe(started.id);
+    expect(home?.acceptance?.state).toBe("passed");
+    await settledForGood(started.id);
+  });
+});
+
+describe("the checker's session, as both runners are handed it", () => {
+  const run = { id: "run-aaaaaaaa", directory: "/p" };
+  const flagValue = (args: string[], name: string) => args[args.indexOf(name) + 1];
+
+  it("holds no editing tool on Claude Code, refused everywhere, its helpers included", () => {
+    const writer = lib.buildRunArgs({ run });
+    const checker = lib.buildRunArgs({ run, noEdits: true });
+    expect(flagValue(writer, "--tools").split(",")).toEqual(expect.arrayContaining(["Edit", "Write", "NotebookEdit"]));
+    expect(flagValue(checker, "--tools").split(",").filter((t) => lib.EDIT_TOOLS.includes(t))).toEqual([]);
+    expect(flagValue(checker, "--tools").split(",")).toEqual(expect.arrayContaining(["Read", "Bash"]));
+    expect(checker.slice(checker.indexOf("--disallowedTools"))).toEqual(expect.arrayContaining(["Edit", "Write", "NotebookEdit"]));
+    expect(writer.slice(writer.indexOf("--disallowedTools"))).not.toContain("Edit");
+  });
+
+  it("runs Codex in its read-only sandbox in the run's own folder, and with a shell in a throwaway checkout", () => {
+    const inPlace = lib.buildCodexRunArgs({ run, noEdits: true, model: "gpt-5.6-luna" }).join("\n");
+    const inCheckout = lib.buildCodexRunArgs({ run: { ...run, directory: "/p/.clawbox/worktrees/check-run-aaaaaaaa-1" }, noEdits: true, model: "gpt-5.6-luna" }).join("\n");
+    const writer = lib.buildCodexRunArgs({ run, model: "gpt-5.6-luna" }).join("\n");
+    expect(inPlace).toContain('sandbox_mode="read-only"');
+    expect(inCheckout).toContain('sandbox_mode="danger-full-access"');
+    expect(writer).toContain('sandbox_mode="danger-full-access"');
+  });
+
+  it("leaves a run's argv byte for byte as it was when it carries no acceptance brief", () => {
+    const before = lib.buildRunArgs({ run, maxTurns: 10 });
+    expect(lib.buildRunArgs({ run, maxTurns: 10, acceptance: null })).toEqual(before);
+    const withBrief = lib.buildRunArgs({ run, maxTurns: 10, acceptance: "Acceptance checks: be done." });
+    expect(flagValue(withBrief, "--append-system-prompt")).toBe(`${flagValue(before, "--append-system-prompt")} Acceptance checks: be done.`);
+  });
+});
