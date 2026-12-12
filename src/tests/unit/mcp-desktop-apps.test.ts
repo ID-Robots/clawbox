@@ -445,7 +445,8 @@ describe("the app-making tools put every app in a ClawBox app style (TASK-3482)"
   it("keeps an app's style on an update that names none, and scaffolds a project in one", async () => {
     const h = harness();
     await h.call("webapp_update", { app_id: "habits", html: "<html></html>" });
-    expect(postedStyle("/setup-api/webapps")).toBeUndefined();
+    const update = apiPost.mock.calls.find(([path]) => path === "/setup-api/webapps");
+    expect(update?.[1]).toEqual({ appId: "habits", html: "<html></html>" });
 
     apiPost.mockClear();
     apiPost.mockResolvedValue({ path: "/home/clawbox/clawbox/data/code-projects/notes", files: [] });

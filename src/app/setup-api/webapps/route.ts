@@ -305,7 +305,7 @@ export async function POST(request: NextRequest) {
     if (Buffer.byteLength(html, "utf-8") > 1_048_576) {
       return NextResponse.json({ error: "HTML content too large (max 1MB)" }, { status: 413 });
     }
-    if (style !== undefined && (typeof style !== "string" || !appStyleById(style))) {
+    if (style != null && (typeof style !== "string" || !appStyleById(style))) {
       return NextResponse.json({ error: unknownAppStyleMessage(String(style)) }, { status: 400 });
     }
 
@@ -345,8 +345,9 @@ export async function POST(request: NextRequest) {
       let current = "";
       try {
         current = String(await fs.readFile(path.join(webappPath(appId), "index.html"), "utf-8"));
-      } catch {
-        // no page to keep a style from
+      } catch (err) {
+        // No page to keep a style from; any other failure must not drop it.
+        if ((err as NodeJS.ErrnoException)?.code !== "ENOENT") throw err;
       }
       const keep = typeof style === "string" ? style : appStyleOf(current);
       if (keep) html = injectAppStyle(html, keep);

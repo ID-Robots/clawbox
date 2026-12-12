@@ -94,5 +94,7 @@ export function injectAppStyle(html: string, id: string): string {
   if (head) return page.slice(0, head.index + head[0].length) + "\n" + block + page.slice(head.index + head[0].length);
   const root = /<html\b[^>]*>/i.exec(page);
   if (root) return page.slice(0, root.index + root[0].length) + `\n<head>\n${block}</head>` + page.slice(root.index + root[0].length);
-  return block + page;
+  // Never before a doctype: the page would render in quirks mode.
+  const doctype = /^\s*<!doctype\b[^>]*>/i.exec(page);
+  return doctype ? page.slice(0, doctype[0].length) + "\n" + block + page.slice(doctype[0].length) : block + page;
 }

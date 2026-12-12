@@ -341,4 +341,12 @@ describe("POST /setup-api/webapps puts the page in its ClawBox app style (TASK-3
     await post({ appId: "legacy", html: "<html><body>v2</body></html>" });
     expect(vi.mocked(writeWebappIndex).mock.calls[1][1]).toBe("<html><body>v2</body></html>");
   });
+
+  it("refuses an update it cannot check for a style, rather than dropping the style", async () => {
+    const { writeWebappIndex } = await import("@/lib/code-projects");
+    mockStat.mockResolvedValue({} as never);
+    mockReadFile.mockRejectedValue(Object.assign(new Error("EACCES: permission denied"), { code: "EACCES" }));
+    expect((await post({ appId: "habits", html: "<html></html>" })).status).toBe(500);
+    expect(vi.mocked(writeWebappIndex)).not.toHaveBeenCalled();
+  });
 });
