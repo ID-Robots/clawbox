@@ -1422,6 +1422,72 @@ describe("spoken replies in the desktop chat", () => {
     expect(screen.queryByTestId("chat-audio")).not.toBeInTheDocument();
   });
 
+  /** Hold every speech call until the returned function is called; `asked` counts the calls held. */
+  function holdTheSpeech(): { asked: () => number; release: () => void } {
+    let release: () => void = () => {};
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    let asked = 0;
+    const inner = globalThis.fetch as unknown as (i: unknown, init?: RequestInit) => Promise<unknown>;
+    vi.stubGlobal("fetch", vi.fn(async (input: unknown, init?: RequestInit) => {
+      if (String(input).includes("/setup-api/tts/speak")) { asked += 1; await held; }
+      return inner(input, init);
+    }));
+    return { asked: () => asked, release: () => release() };
+  }
+
+  /** A trial box with auto-play on, the owner's typed reply being made into sound and held there. */
+  async function trialTypedReplyBeingMade() {
+    trialBox = true;
+    autoPlayAllAnswer = true;
+    replyText = "Fine, thanks.";
+    const speech = holdTheSpeech();
+    render(<ChatPopup isOpen onClose={() => {}} />);
+    await waitFor(() => expect(usersMeReads).toBeGreaterThan(0));
+    await act(async () => { await new Promise((r) => setTimeout(r, 30)); });
+    await typeIntoTheChat();
+    await waitFor(() => expect(speech.asked()).toBe(1));
+    return speech;
+  }
+
+  it("on a trial box, does not make a queued typed reply the owner left while it waited", async () => {
+    const speech = await trialTypedReplyBeingMade();
+    // A second typed reply lands with the owner at the chat and queues behind
+    // the first; the owner leaves before its turn comes.
+    await typeAgain("and now?");
+    pageVisibility = "hidden";
+    await act(async () => { speech.release(); });
+    await settleAfterTheTurn();
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(speech.asked()).toBe(1);
+    expect(speakBodies).toHaveLength(1);
+    expect(play).not.toHaveBeenCalled();
+    expect(screen.queryByTestId("chat-audio")).not.toBeInTheDocument();
+  });
+
+  it("on a trial box, leaves no clip on the bubble when the tab was hidden while the typed reply was made", async () => {
+    const speech = await trialTypedReplyBeingMade();
+    pageVisibility = "hidden";
+    await act(async () => { speech.release(); });
+    await waitFor(() => expect(speakBodies).toEqual([SPEAK_BODY]));
+    await settleAfterTheTurn();
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(play).not.toHaveBeenCalled();
+    expect(screen.queryByTestId("chat-audio")).not.toBeInTheDocument();
+  });
+
+  it("on a trial box, a typed reply does not start once auto-play was switched off while it was made", async () => {
+    const speech = await trialTypedReplyBeingMade();
+    act(() => {
+      window.dispatchEvent(new CustomEvent(VOICE_SETTINGS_CHANGED_EVENT, { detail: { autoReply: true, autoPlayAll: false } }));
+    });
+    await act(async () => { speech.release(); });
+    await waitFor(() => expect(speakBodies).toEqual([SPEAK_BODY]));
+    await settleAfterTheTurn();
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(play).not.toHaveBeenCalled();
+    expect(screen.queryByTestId("chat-audio")).not.toBeInTheDocument();
+  });
+
   it("on a trial box, plays a typed reply's short answer once auto-play and short answers are on", async () => {
     trialBox = true;
     shortSpokenAnswer = true;
