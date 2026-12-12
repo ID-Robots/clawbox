@@ -47,6 +47,7 @@ const getStatus = vi.hoisted(() => vi.fn());
 const finish = vi.hoisted(() => ({
   setFinishStepsSwitch: vi.fn(async (on: boolean) => on),
   setProjectFinishSteps: vi.fn(async () => ({ steps: {}, custom: [] })),
+  readProjectFinishSteps: vi.fn(async () => ({ steps: {} as Record<string, { off?: boolean }>, custom: [] })),
   projectFinishStepsPlan: vi.fn(async () => [
     { id: "node-test", name: "Tests", command: "npm test", phase: "test", source: "detected", tool: "npm", enabled: true, detectedCommand: null },
   ]),
@@ -501,6 +502,18 @@ describe("finish steps", () => {
     expect(res.status).toBe(400);
     expect((await res.json()).error).toBe("That folder does not exist on this ClawBox.");
     expect(finish.setProjectFinishSteps).not.toHaveBeenCalled();
+  });
+
+  it("keeps changes to at most 32 steps of a project, and refuses the 33rd with a sentence, before anything is written", async () => {
+    const stored = Object.fromEntries(Array.from({ length: 32 }, (_, i) => [`step-${i}`, { off: true }]));
+    finish.readProjectFinishSteps.mockResolvedValueOnce({ steps: stored, custom: [] });
+    const res = await POST(post({ projectFinishSteps: { project: "site", steps: { "step-new": { off: true } } } }, agent()));
+    expect(res.status).toBe(400);
+    expect((await res.json()).error).toBe("A project keeps changes to at most 32 finish steps. Put a step back as it was detected before changing another.");
+    expect(finish.setProjectFinishSteps).not.toHaveBeenCalled();
+    // Changing one already kept, or putting one back, still goes through.
+    finish.readProjectFinishSteps.mockResolvedValueOnce({ steps: stored, custom: [] });
+    expect((await POST(post({ projectFinishSteps: { project: "site", steps: { "step-0": { off: false } } } }, agent()))).status).toBe(200);
   });
 
   it("lets the assistant switch a project's step off, and answers that project's steps", async () => {

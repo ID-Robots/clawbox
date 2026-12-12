@@ -69,13 +69,15 @@ import {
   type HistoryRetentionChange,
 } from "./coding-agent";
 import {
+  applyProjectFinishStepsPatch,
   MAX_CUSTOM_FINISH_STEPS,
+  MAX_FINISH_STEP_EDITS,
   MAX_FINISH_STEP_COMMAND_CHARS,
   readProjectFinishStepsPatch,
   type FinishStepPlan,
   type ProjectFinishStepsPatch,
 } from "./coding-finish-steps";
-import { projectFinishStepsPlan, setFinishStepsSwitch, setProjectFinishSteps } from "./coding-finish-steps-run";
+import { projectFinishStepsPlan, readProjectFinishSteps, setFinishStepsSwitch, setProjectFinishSteps } from "./coding-finish-steps-run";
 import { isProjectScope } from "./project-mcp-servers";
 import { CODING_GIT_EMAIL_REFUSAL, CODING_GIT_NAME_REFUSAL, normalizeCodingGitEmail, normalizeCodingGitName } from "./coding-git-identity";
 import { PR_BODY_TASK_MODES } from "./coding-pr-body";
@@ -354,6 +356,10 @@ export async function checkCodingSettingsPatch(body: unknown, connectedProviders
     } catch (err) {
       if (err instanceof CodingAgentError) return refuse(err.message);
       throw err;
+    }
+    // Bounded: any step id may be switched, so the changes a project keeps are counted.
+    if (Object.keys(applyProjectFinishStepsPatch(await readProjectFinishSteps(project), read.patch).steps).length > MAX_FINISH_STEP_EDITS) {
+      return refuse(`A project keeps changes to at most ${MAX_FINISH_STEP_EDITS} finish steps. Put a step back as it was detected before changing another.`);
     }
     patch.projectFinishSteps = { project, patch: read.patch };
   }

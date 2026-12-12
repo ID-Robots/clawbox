@@ -39,6 +39,8 @@ export const GIT_IDENTITY_STEP_ID = "git-identity";
 export const MAX_FINISH_STEP_COMMAND_CHARS = 300;
 /** How long a custom step's name may be. */
 export const MAX_FINISH_STEP_NAME_CHARS = 60;
+/** How many steps of one project may carry the owner's changes (a command, a switch). */
+export const MAX_FINISH_STEP_EDITS = 32;
 /** How many custom steps one project may add. */
 export const MAX_CUSTOM_FINISH_STEPS = 8;
 /** How much of a step's output the record keeps: its tail, where a runner's summary is. */
@@ -180,6 +182,7 @@ export function parseProjectFinishSteps(raw: unknown): ProjectFinishSteps {
   if (!isPlainObject(raw)) return out;
   if (isPlainObject(raw.steps)) {
     for (const [id, value] of Object.entries(raw.steps)) {
+      if (Object.keys(out.steps).length >= MAX_FINISH_STEP_EDITS) break;
       if (!STEP_ID_RE.test(id) || !isPlainObject(value)) continue;
       const edit: FinishStepEdit = {};
       if (isAcceptableFinishStepCommand(value.command)) edit.command = value.command.trim();

@@ -15,6 +15,7 @@ import {
   finishStepsNudge,
   GIT_IDENTITY_STEP_ID,
   MAX_CUSTOM_FINISH_STEPS,
+  MAX_FINISH_STEP_EDITS,
   parseFinishStepsRecord,
   parseProjectFinishSteps,
   planFinishSteps,
@@ -147,6 +148,11 @@ describe("the plan: detection and the owner's edits merged", () => {
 
   it("is empty for a project with nothing detected, no custom step and no identity", () => {
     expect(planFinishSteps([], parseProjectFinishSteps(null), { identity: null })).toEqual([]);
+  });
+
+  it("keeps at most 32 stored step changes per project", () => {
+    const stored = parseProjectFinishSteps({ steps: Object.fromEntries(Array.from({ length: 40 }, (_, i) => [`step-${i}`, { off: true }])) });
+    expect(Object.keys(stored.steps)).toHaveLength(MAX_FINISH_STEP_EDITS);
   });
 
   it("drops a stored command the box would not run, falling back to the detected one", () => {
