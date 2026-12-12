@@ -279,6 +279,31 @@ describe("a run in a copy of its own (a git project)", () => {
     expect(git(gitProject, "log", "--format=%s", "main")).toBe("first");
   });
 
+  it("continuing that failed run without a change runs the steps again before anything is merged", async () => {
+    plan.steps = [{ ...FIXED, command: `sleep 2; ${FIXED.command}` }];
+    // Only the first turn writes and commits; a later one changes nothing.
+    installHarness(Infinity, "[ -f \"$PWD/work.txt\" ] || { echo x >> \"$PWD/work.txt\"; git add -A && git commit -qm work; }");
+    const started = await lib.startRun({ task: "build it", directory: "alpha", source: "owner" });
+    await vi.waitFor(() => expect(lib.finishStepsRunning(started.id)).toBe(true), { timeout: 20_000, interval: 20 });
+    spawnFault.once = true;
+    await vi.waitFor(() => expect(lib.getRun(started.id)?.status).toBe("failed"), { timeout: 20_000 });
+    await vi.waitFor(() => expect(lib.getRun(started.id)?.progress.join("\n")).toContain("The run's copy of the project was kept"), { timeout: 20_000 });
+
+    // The continuation is a new record in the same copy, and it makes no commit of its own.
+    newestCommitSince.mockResolvedValue(null);
+    plan.steps = [FIXED];
+    announceCodingAgent.mockClear();
+    const next = await lib.startRun({ task: "carry on", resumeRunId: started.id, source: "owner" });
+    expect(next.id).not.toBe(started.id);
+    const run = await settledForGood(next.id);
+    expect(run.status).toBe("gave_up");
+    expect(run.commit).toBeNull();
+    expect(run.finishSteps).toMatchObject({ verdict: "needs_owner" });
+    await vi.waitFor(() => expect(lib.getRun(next.id)?.progress.join("\n")).toContain("its finish steps still fail"), { timeout: 20_000 });
+    expect(fs.existsSync(path.join(gitProject, "work.txt"))).toBe(false);
+    expect(git(gitProject, "log", "--format=%s", "main")).toBe("first");
+  });
+
   it("with pull requests on, a run whose steps still fail opens none and is told about once", async () => {
     writeConfig({ coding_agent_default_directory: path.dirname(gitProject), coding_agent_auto_pr: true });
     installHarness(Infinity, "echo x >> \"$PWD/work.txt\"; git add -A && git commit -qm work");

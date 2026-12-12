@@ -12167,6 +12167,22 @@ async function settleFinishSteps(run: CodingRun, state: LiveRun, restoreCarried:
   }
 }
 
+/**
+ * Did the finish steps last run on this run's line of work end unpassed? Its
+ * own record, else the nearest one on the runs it carries on from: a Continue
+ * is a new record in the same copy, holding the same unchecked work.
+ */
+function finishStepsUnpassed(run: CodingRun): boolean {
+  const runs = loadRuns();
+  let at: CodingRun | undefined = run;
+  for (let hops = 0; at && hops < 64; hops++) {
+    if (at.finishSteps) return at.finishSteps.verdict !== "passed";
+    const before: string | undefined = at.resumedFrom;
+    at = before ? runs.find((r) => r.id === before) : undefined;
+  }
+  return false;
+}
+
 /** What a run's finish steps scrub from their output, kept from one round to the next across a hand-back. */
 const finishStepScrub = new Map<string, readonly RunSecret[]>();
 
@@ -12186,8 +12202,9 @@ export function finishStepsRunning(runId: string): boolean {
 async function settleFinishStepsHeld(run: CodingRun, state: LiveRun, restoreCarried: () => void, carried: readonly RunSecret[]): Promise<"go_on" | "handed_back"> {
   let decided: ReturnType<typeof decideFinishSteps> | null = null;
   try {
-    // A run that changed nothing has nothing to check — a question answered, a look taken.
-    if ((run.filesTouched.length > 0 || run.commit !== null) && (await readFinishStepsSwitch())) {
+    // A run that changed nothing has nothing to check — a question answered, a
+    // look taken — unless it carries on work whose steps did not pass.
+    if ((run.filesTouched.length > 0 || run.commit !== null || finishStepsUnpassed(run)) && (await readFinishStepsSwitch())) {
       const plan = await projectFinishStepsPlan(run.directory, await projectScopeFor(run));
       if (plan.length > 0) {
         pushProgress(run, RUNNER_STEP.finishStepsStarted(plan.filter((s) => s.enabled).length));
@@ -14797,7 +14814,7 @@ async function settleRunWorktree(run: CodingRun, wt: RunWorktree | null = run.wo
     }
     // The same when the hand-back itself could not start, or the run failed
     // after it: the record still holds the steps that failed.
-    if (run.status === "failed" && run.finishSteps && run.finishSteps.verdict !== "passed") {
+    if (run.status === "failed" && finishStepsUnpassed(run)) {
       say(RUNNER_STEP.worktreeKept("its finish steps failed, and continuing the run carries on in it"));
       persist(true);
       return;
