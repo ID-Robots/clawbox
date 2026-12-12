@@ -1,0 +1,7 @@
+{
+  "id": "js-bugfix",
+  "title": "JS bug with a failing test",
+  "stack": "node",
+  "size": "S",
+  "kind": "bugfix"
+}

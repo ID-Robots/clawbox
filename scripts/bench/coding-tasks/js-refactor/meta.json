@@ -1,0 +1,7 @@
+{
+  "id": "js-refactor",
+  "title": "Refactor that keeps tests green",
+  "stack": "node",
+  "size": "S",
+  "kind": "refactor"
+}
