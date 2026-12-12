@@ -23,6 +23,8 @@ const setters = vi.hoisted(() => ({
   setEffort: vi.fn(),
   setRoleModels: vi.fn(),
   setReviewPass: vi.fn(),
+  setAcceptanceChecks: vi.fn(),
+  setAcceptanceMinFiles: vi.fn(),
   setAutoPr: vi.fn(),
   setAutoMerge: vi.fn(),
   setPrBodyIncludesTask: vi.fn(),
@@ -81,6 +83,8 @@ const STATUS = {
   },
   connectedProviders: ["clawbox-ai", "anthropic"],
   reviewPass: false,
+  acceptanceChecks: true,
+  acceptanceMinFiles: 3,
   autoPr: false,
   autoMerge: false,
   prBodyIncludesTask: "summary",
@@ -156,11 +160,12 @@ beforeEach(async () => {
     stored.roles = r.value;
     return r.value;
   });
-  for (const s of [setters.setReviewPass, setters.setAutoPr, setters.setAutoMerge, setters.setTeamDynamic, setters.setGenerateMedia]) {
+  for (const s of [setters.setReviewPass, setters.setAcceptanceChecks, setters.setAutoPr, setters.setAutoMerge, setters.setTeamDynamic, setters.setGenerateMedia]) {
     s.mockImplementation(async (on: boolean) => on);
   }
   setters.setPrBodyIncludesTask.mockImplementation(async (m: string) => m);
   setters.setMaxParallelRuns.mockImplementation(async (n: number) => n);
+  setters.setAcceptanceMinFiles.mockImplementation(async (n: number) => n);
   setters.setTeamsAtOnce.mockImplementation(async (n: number) => n);
   setters.setTeamsPerProject.mockImplementation(async (mode: string) => mode);
   setters.setHistoryRetention.mockImplementation(async (mode: string) => ({
@@ -245,6 +250,11 @@ describe("GET", () => {
         anthropic: ["claude-opus-5-5", "claude-fable-5-2", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-fable-5-1", "claude-opus-5", "claude-sonnet-5"],
       },
       reviewPass: false,
+      // Acceptance checks: the switch, the size, and the size's range.
+      acceptanceChecks: true,
+      acceptanceMinFiles: 3,
+      minAcceptanceMinFiles: 1,
+      maxAcceptanceMinFiles: 100,
       autoPr: false,
       autoMerge: false,
       prBodyIncludesTask: "summary",
@@ -313,6 +323,8 @@ describe("each settable field round-trips through the enable route's own setter"
   it.each([
     ["effort", { effort: "max" }, () => setters.setEffort, "max"],
     ["reviewPass", { reviewPass: true }, () => setters.setReviewPass, true],
+    ["acceptanceChecks", { acceptanceChecks: false }, () => setters.setAcceptanceChecks, false],
+    ["acceptanceMinFiles", { acceptanceMinFiles: 8 }, () => setters.setAcceptanceMinFiles, 8],
     ["autoPr", { autoPr: true }, () => setters.setAutoPr, true],
     ["autoMerge", { autoMerge: true }, () => setters.setAutoMerge, true],
     ["prBodyIncludesTask", { prBodyIncludesTask: "none" }, () => setters.setPrBodyIncludesTask, "none"],
@@ -366,9 +378,9 @@ describe("each settable field round-trips through the enable route's own setter"
   });
 
   it("applies several fields in one body, in the enable route's order, and answers them all as changed", async () => {
-    const res = await POST(post({ teamDynamic: true, effort: "low", maxParallelRuns: 1, gitAuthorName: "Box" }, owner()));
+    const res = await POST(post({ teamDynamic: true, effort: "low", maxParallelRuns: 1, gitAuthorName: "Box", acceptanceMinFiles: 5, acceptanceChecks: true }, owner()));
     expect(res.status).toBe(200);
-    expect((await res.json()).changed).toEqual(["gitAuthorName", "effort", "maxParallelRuns", "teamDynamic"]);
+    expect((await res.json()).changed).toEqual(["gitAuthorName", "effort", "acceptanceChecks", "acceptanceMinFiles", "maxParallelRuns", "teamDynamic"]);
   });
 });
 
@@ -404,6 +416,12 @@ describe("a bad value is refused whole, before any setter runs, in the enable ro
     [{ maxParallelRuns: 5 }, /between 1 and 4/],
     [{ maxParallelRuns: 2.5 }, /whole number/],
     [{ maxParallelRuns: "2" }, /whole number/],
+    [{ acceptanceChecks: "off" }, /acceptance checks switch must be true or false/],
+    [{ acceptanceMinFiles: 0 }, /changed files must be a whole number between 1 and 100/],
+    [{ acceptanceMinFiles: 101 }, /changed files must be a whole number between 1 and 100/],
+    [{ acceptanceMinFiles: 2.5 }, /changed files must be a whole number between 1 and 100/],
+    [{ acceptanceMinFiles: "3" }, /changed files must be a whole number between 1 and 100/],
+    [{ acceptanceMinFiles: null }, /changed files must be a whole number between 1 and 100/],
     // Known by presence: null is this field's own refusal, never read as left out.
     [{ teamsAtOnce: 1.5 }, /teams at once must be a whole number between 1 and 4/],
     [{ teamsAtOnce: 0 }, /teams at once must be a whole number between 1 and 4/],

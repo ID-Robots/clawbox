@@ -56,6 +56,8 @@ import {
   setMaxParallelRuns,
   setPrBodyIncludesTask,
   setReviewPass,
+  setAcceptanceChecks,
+  setAcceptanceMinFiles,
   setRoleModels,
   setTeamDynamic,
   setTeamsAtOnce,
@@ -66,6 +68,7 @@ import {
   type CodingAgentStatus,
   type HistoryRetentionChange,
 } from "./coding-agent";
+import { MAX_ACCEPTANCE_MIN_FILES, MIN_ACCEPTANCE_MIN_FILES } from "./coding-acceptance";
 import { CODING_GIT_EMAIL_REFUSAL, CODING_GIT_NAME_REFUSAL, normalizeCodingGitEmail, normalizeCodingGitName } from "./coding-git-identity";
 import { PR_BODY_TASK_MODES } from "./coding-pr-body";
 import { isCodingProvider, type CodingProvider } from "./coding-provider";
@@ -112,6 +115,12 @@ export interface CodingSettingsView {
   /** The models a role may be pinned to on each connected provider. */
   providerModels: Record<string, readonly string[]>;
   reviewPass: boolean;
+  /** Acceptance checks (src/lib/coding-acceptance.ts): the switch, absent = on. */
+  acceptanceChecks: boolean;
+  /** The files a run must change before a list its builder drafted is checked, and the range offered. */
+  acceptanceMinFiles: number;
+  minAcceptanceMinFiles: number;
+  maxAcceptanceMinFiles: number;
   autoPr: boolean;
   autoMerge: boolean;
   prBodyIncludesTask: CodingAgentStatus["prBodyIncludesTask"];
@@ -150,6 +159,10 @@ export function settingsViewFrom(status: CodingAgentStatus): CodingSettingsView 
     connectedProviders: status.connectedProviders,
     providerModels: Object.fromEntries(status.connectedProviders.map((p) => [p, roleModelOptions(p)])),
     reviewPass: status.reviewPass,
+    acceptanceChecks: status.acceptanceChecks,
+    acceptanceMinFiles: status.acceptanceMinFiles,
+    minAcceptanceMinFiles: MIN_ACCEPTANCE_MIN_FILES,
+    maxAcceptanceMinFiles: MAX_ACCEPTANCE_MIN_FILES,
     autoPr: status.autoPr,
     autoMerge: status.autoMerge,
     prBodyIncludesTask: status.prBodyIncludesTask,
@@ -188,6 +201,7 @@ const refuse = (error: string, kind: typeof OWNER_SETTING_KIND | "invalid" = "in
 /** The sentence a bad switch value gets — the setters' own wording, per switch. */
 const SWITCH_REFUSAL: Readonly<Record<string, string>> = {
   reviewPass: "The review pass switch must be true or false.",
+  acceptanceChecks: "The acceptance checks switch must be true or false.",
   autoPr: "The pull-request switch must be true or false.",
   autoMerge: "The merge switch must be true or false.",
   generateMedia: "The media switch must be true or false.",
@@ -236,6 +250,12 @@ export async function checkCodingSettingsPatch(body: unknown, connectedProviders
     const runs = patch.maxParallelRuns;
     if (typeof runs !== "number" || !Number.isInteger(runs) || runs < MIN_MAX_PARALLEL_RUNS || runs > hostMaxParallelRuns()) {
       return refuse(`The number of runs at once must be a whole number between ${MIN_MAX_PARALLEL_RUNS} and ${hostMaxParallelRuns()}.`);
+    }
+  }
+  if ("acceptanceMinFiles" in patch) {
+    const files = patch.acceptanceMinFiles;
+    if (typeof files !== "number" || !Number.isInteger(files) || files < MIN_ACCEPTANCE_MIN_FILES || files > MAX_ACCEPTANCE_MIN_FILES) {
+      return refuse(`The number of changed files must be a whole number between ${MIN_ACCEPTANCE_MIN_FILES} and ${MAX_ACCEPTANCE_MIN_FILES}.`);
     }
   }
   if ("teamsAtOnce" in patch) {
@@ -343,6 +363,17 @@ export async function applyCodingSettingsPatch(patch: CodingSettingsPatch, actor
     const saved = await setReviewPass(patch.reviewPass);
     console.error(`[coding-agent] review pass switched ${saved ? "on" : "off"} ${by}`);
     changed.push("reviewPass");
+  }
+  if ("acceptanceChecks" in patch) {
+    const saved = await setAcceptanceChecks(patch.acceptanceChecks);
+    console.error(`[coding-agent] acceptance checks switched ${saved ? "on" : "off"} ${by}`);
+    changed.push("acceptanceChecks");
+  }
+  if ("acceptanceMinFiles" in patch) {
+    await setAcceptanceMinFiles(patch.acceptanceMinFiles);
+    // The number is not in the line, for the reason the runs at once give.
+    console.error(`[coding-agent] the size a run must reach before its drafted acceptance checks are run was changed ${by}`);
+    changed.push("acceptanceMinFiles");
   }
   if ("autoPr" in patch) {
     const saved = await setAutoPr(patch.autoPr);
