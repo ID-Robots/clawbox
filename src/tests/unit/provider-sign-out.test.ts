@@ -1201,6 +1201,7 @@ describe("signOutOfProvider — the copies OpenClaw's core keeps of its store (T
   /** An agent database's convergence copy: OpenRouter's catalog row, and a full-text index whose shadow tables no statement may rewrite. */
   function agentCopy(transcript: string): void {
     const db = new DatabaseSync(AGENT_COPY);
+    db.exec("PRAGMA page_size = 4096");
     db.exec("CREATE TABLE cache_entries (scope TEXT NOT NULL, key TEXT NOT NULL, value_json TEXT, blob BLOB, expires_at INTEGER, updated_at INTEGER NOT NULL, PRIMARY KEY (scope, key))");
     db.prepare("INSERT INTO cache_entries VALUES ('plugin-model-catalog-v1', 'openrouter', ?, NULL, NULL, 1)").run(JSON.stringify({ provider: { apiKey: OPENROUTER_KEY } }));
     db.exec("CREATE VIRTUAL TABLE session_transcript_fts USING fts5(text)");
@@ -1221,13 +1222,10 @@ describe("signOutOfProvider — the copies OpenClaw's core keeps of its store (T
 
   it("never answers signed out over a copy whose full-text index holds the removed value where no byte scan sees it — and names the place", async () => {
     // Split over an overflow page of the index's content table: only SQLite reads it.
-    let tail = 5000;
-    for (; tail < 10_000; tail++) {
-      fs.rmSync(AGENT_COPY, { force: true });
-      agentCopy(`${"x".repeat(1000)} ${ACCESS} ${"y".repeat(tail)}`);
-      if (!fs.readFileSync(AGENT_COPY).includes(ACCESS)) break;
-    }
-    expect(tail).toBeLessThan(10_000);
+    // 4096-byte pages: a 5116-byte record keeps 489 + (5116 - 489) % 4092 = 1024
+    // bytes on its leaf — 4 header bytes, 1001 before the value, half of it.
+    agentCopy(`${"x".repeat(1000)} ${ACCESS} ${"y".repeat(4071)}`);
+    expect(fs.readFileSync(AGENT_COPY).includes(ACCESS)).toBe(false);
     const result = await signOutOfProvider("anthropic");
     expect(result).toMatchObject({ ok: false, kind: "still_signed_in" });
     expect((result as { error: string }).error).toContain("could not be checked in OpenClaw's database backups");
@@ -1255,16 +1253,14 @@ describe("signOutOfProvider — the copies OpenClaw's core keeps of its store (T
 
   it("never proves a kept copy clean that holds an earlier value where no byte scan sees it", async () => {
     // The value split over an overflow page: in the row, not in the file's bytes.
-    let tail = 5000;
-    for (; tail < 10_000; tail++) {
-      fs.rmSync(AGENT_COPY, { force: true });
-      const db = new DatabaseSync(AGENT_COPY);
-      db.exec("CREATE TABLE notes (v TEXT)");
-      db.prepare("INSERT INTO notes VALUES (?)").run(`${"x".repeat(1000)}${ACCESS}${"y".repeat(tail)}`);
-      db.close();
-      if (!fs.readFileSync(AGENT_COPY).includes(ACCESS)) break;
-    }
-    expect(tail).toBeLessThan(10_000);
+    // 4096-byte pages: a 5114-byte record keeps 489 + (5114 - 489) % 4092 = 1022
+    // bytes on its leaf — 3 header bytes, 1000 before the value, half of it.
+    const db = new DatabaseSync(AGENT_COPY);
+    db.exec("PRAGMA page_size = 4096");
+    db.exec("CREATE TABLE notes (v TEXT)");
+    db.prepare("INSERT INTO notes VALUES (?)").run(`${"x".repeat(1000)}${ACCESS}${"y".repeat(4072)}`);
+    db.close();
+    expect(fs.readFileSync(AGENT_COPY).includes(ACCESS)).toBe(false);
     carriedCopy();
     const result = await signOutOfProvider("anthropic");
     expect(result).toMatchObject({ ok: false, kind: "still_signed_in" });

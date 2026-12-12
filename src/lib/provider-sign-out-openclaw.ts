@@ -490,7 +490,7 @@ export async function prepareOpenclawSignOut(rowId: string, token: string | null
   const everyEarlierValueKnown = pending.length > 0 && pendingUnfound.length === 0 && !earlierUnprinted;
   const stateDbFile = gatewayAuthPaths().sharedDb;
   // A state database that is gone, its WAL too, holds nothing: only one that is there, or cannot be looked at, is compacted again.
-  const carriedState = carried.includes(stateDbFile) && (await Promise.all([stateDbFile, `${stateDbFile}-wal`].map((file) => fs.stat(file).then(
+  const carriedState = carried.includes(stateDbFile) && (await Promise.all([stateDbFile, `${stateDbFile}-wal`].map((file) => fs.stat(/* turbopackIgnore: true */ file).then(
     () => true,
     (err: NodeJS.ErrnoException) => err?.code !== "ENOENT" && err?.code !== "ENOTDIR",
   )))).some(Boolean);
