@@ -948,7 +948,7 @@ describe("acceptance checks", () => {
     apiGet.mockResolvedValueOnce({ run: { ...RUN, acceptance: { ...LIST, given: false, state: "ready", results: [], rounds: 0, fixRounds: 0, checkerRunId: null } } });
     let out = await harness().call("coding_agent_status", { run_id: "run-k3x9q2ab" });
     if (out.isError) throw new Error("expected a status");
-    expect(out.text).toContain("not run: the run changed 1 files, fewer than the owner's 3");
+    expect(out.text).toContain("not run: files changed 1, fewer than the owner's 3");
     expect(out.text).toContain("- c1 (test) not checked yet: npm test passes");
     apiGet.mockResolvedValueOnce({ run: { ...RUN, id: "run-checker2", acceptanceOf: "run-k3x9q2ab" } });
     out = await harness().call("coding_agent_status", { run_id: "run-checker2" });

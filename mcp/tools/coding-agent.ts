@@ -618,7 +618,7 @@ function acceptanceStateSentence(run: AcceptanceHolder, a: RunAcceptance): strin
     case "ready":
       if (!settled) return "not checked yet";
       return !a.given && run.status === "completed" && run.filesTouched !== null && run.filesTouched.length < a.minFiles
-        ? `not run: the run changed ${run.filesTouched.length} files, fewer than the owner's ${a.minFiles}`
+        ? `not run: files changed ${run.filesTouched.length}, fewer than the owner's ${a.minFiles}`
         : "not checked";
     case "checking":
       return `being checked${a.checkerRunId ? ` by ${a.checkerRunId}` : ""}`;

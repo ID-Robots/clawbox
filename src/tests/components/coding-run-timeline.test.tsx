@@ -108,7 +108,7 @@ describe("CodingRunTimeline", () => {
     expect(said[4]).toContain("Abnahmeprüfungen an den Prüfer run-k3x9q2ab übergeben");
     expect(said[6]).toContain("Keine Abnahmeprüfung fehlgeschlagen: 3 von 4 bestanden");
     expect(said[8]).toContain("Nachbesserung 1 von 1");
-    expect(said[10]).toContain("Der Lauf hat 1 Dateien geändert, weniger als 3");
+    expect(said[10]).toContain("geänderte Dateien: 1, weniger als 3");
     // Not one of them is left in the runner's English.
     const all = said.join(" ");
     expect(all).not.toContain("Acceptance");
