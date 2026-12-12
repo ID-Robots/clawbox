@@ -380,14 +380,16 @@ interface FakeOpts {
 }
 
 function fakeBox(base: string, o: FakeOpts = {}) {
-  const runs = new Map<string, { id: string; dir: string; polls: number; status: string; startedAt: number; reviewOf?: string | null; leftover?: boolean }>();
+  const runs = new Map<string, { id: string; dir: string; polls: number; status: string; startedAt: number; reviewOf?: string | null; leftover?: boolean; provider?: string; model?: string }>();
   const calls: string[] = [];
   const seenInFolder: Record<string, string[]> = {};
   let inFlight = 0;
   let maxInFlight = 0;
   let n = 0;
-  const record = (r: { id: string; dir: string; status: string; startedAt: number; reviewOf?: string | null }) => ({
+  const record = (r: { id: string; dir: string; status: string; startedAt: number; reviewOf?: string | null; provider?: string; model?: string }) => ({
     id: r.id,
+    provider: r.provider ?? "box-default",
+    model: r.model ?? "box-model",
     directory: r.dir,
     status: r.status,
     startedAt: r.startedAt,
@@ -411,7 +413,7 @@ function fakeBox(base: string, o: FakeOpts = {}) {
         const dir = String(init.body?.directory);
         const id = `run-${String(++n).padStart(8, "0")}`;
         seenInFolder[path.basename(dir)] = fs.readdirSync(dir).sort();
-        const r = { id, dir, polls: 0, status: o.queued ? "queued" : "running", startedAt: 1_000_000 };
+        const r = { id, dir, polls: 0, status: o.queued ? "queued" : "running", startedAt: 1_000_000, provider: init.body?.provider as string | undefined, model: init.body?.model as string | undefined };
         runs.set(id, r);
         inFlight++;
         maxInFlight = Math.max(maxInFlight, inFlight);
@@ -478,6 +480,16 @@ describe("coding-set scenario (stubbed client)", () => {
     expect(fs.readdirSync(tmp)).toEqual([]);
     expect(box.calls.filter((c) => c.startsWith("POST /setup-api/coding-agent/stop"))).toEqual([]);
   }, 60_000);
+
+  it("hands --provider and --model to the run and records what each run was billed to", async () => {
+    const box = fakeBox(tmp, { solve: solveFromFixtures });
+    const picked = await codingSet.run(ctxFor(box.client, { tasks: "js-bugfix", provider: "clawbox-ai", model: "some-model" }));
+    expect(picked.details.tasks[0]).toMatchObject({ accepted: true, provider: "clawbox-ai", model: "some-model" });
+    const plain = await codingSet.run(ctxFor(box.client, { tasks: "js-bugfix" }));
+    expect(plain.details.tasks[0]).toMatchObject({ provider: "box-default", model: "box-model" });
+    const md = codingSetMarkdown({ box: {}, startedAt: "t", codingSet: codingSetSection([picked.details], "x") });
+    expect(md).toContain("model clawbox-ai/some-model.");
+  });
 
   it("stops a run at the deadline: not accepted, still recorded", async () => {
     const box = fakeBox(tmp, { pollsUntilDone: Infinity });

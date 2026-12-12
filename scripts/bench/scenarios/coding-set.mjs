@@ -131,6 +131,9 @@ async function runTask(task, ctx) {
   if (!FOLDER_RE.test(dir)) return taskRow({ task, error: `refusing to use ${dir}` });
   const flagMin = Number(ctx.opts?.taskTimeoutMin);
   const deadlineMs = ctx.deadlineMs ?? (flagMin > 0 ? Math.round(flagMin * 60_000) : task.timeoutMs);
+  // --provider / --model: the run route's own per-run override, so two boxes
+  // (or a before and an after) are measured on the same model.
+  const pick = { ...(ctx.opts?.provider ? { provider: String(ctx.opts.provider) } : {}), ...(ctx.opts?.model ? { model: String(ctx.opts.model) } : {}) };
   const slot = { runId: null, dir };
   let runId = null;
   let run = null;
@@ -144,7 +147,7 @@ async function runTask(task, ctx) {
     copyProject(task, dir);
     let started;
     try {
-      started = await client.http("/setup-api/coding-agent/run", { method: "POST", body: { task: task.prompt, directory: dir }, timeoutMs: 60_000 });
+      started = await client.http("/setup-api/coding-agent/run", { method: "POST", body: { task: task.prompt, directory: dir, ...pick }, timeoutMs: 60_000 });
     } catch (err) {
       started = { status: 0, json: null, error: String(err?.message || err).split("\n")[0] };
     }

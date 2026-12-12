@@ -153,8 +153,11 @@ stops the runs in flight and removes their folders. One limit: the box lets
 only the owner cancel a QUEUED run, so under `--auth token` a run stuck in the
 queue is reported, not cancelled — use the default `--auth cdp`. Options: `--tasks <ids>`, `--parallel <n>` (default 1; never more
 than the box's `maxParallelRuns`), `--task-timeout <minutes>` (default from
-the task's `meta.json`, else 15/20/30 by size S/M/L), `--runs <n>` (every task
-n times), `--label`.
+the task's `meta.json`, else 15/20/30 by size S/M/L), `--provider <id>` and
+`--model <id>` (handed to the run as its own override; without them each run
+uses the box's choice), `--runs <n>` (every task n times), `--label`. Each row
+records the provider and model its run was billed to: compare two reports only
+when those match.
 
 The report gains `codingSet`: one row per task and pass (accepted, the check's
 failed requirements, run status, wall time, time to first sign of life, turns,

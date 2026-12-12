@@ -5,7 +5,7 @@
 // shows its desktop, so an update can be scored before and after.
 //
 //   node scripts/bench/clawbox-bench.mjs run [--out file] [--scenarios a,b] [--runs n] [--quick]
-//   node scripts/bench/clawbox-bench.mjs run --scenarios coding-set [--tasks a,b] [--parallel n] [--task-timeout min] [--label text]
+//   node scripts/bench/clawbox-bench.mjs run --scenarios coding-set [--tasks a,b] [--parallel n] [--task-timeout min] [--provider id] [--model id] [--label text]
 //   node scripts/bench/clawbox-bench.mjs compare before.json after.json
 //   node scripts/bench/clawbox-bench.mjs history [dir]     every report in data/bench, oldest first
 //   node scripts/bench/clawbox-bench.mjs list
@@ -21,7 +21,9 @@
 //          The coding task set (`coding-set`) is opt-in: it runs only when
 //          named, with --tasks <ids> (default every task), --parallel <n>
 //          (default 1, capped at the box's maxParallelRuns) and --task-timeout
-//          <minutes> (default per task: meta.json, else by size); its report gains
+//          <minutes> (default per task: meta.json, else by size), --provider <id>
+//          and --model <id> (the run's own override; default the box's choice);
+//          its report gains
 //          a `codingSet` section and a Markdown table beside the JSON.
 //
 // It reads, opens a page of its own and closes it, sends a few throwaway
@@ -58,6 +60,8 @@ const opts = {
   tasks: opt("--tasks", null),
   parallel: Math.max(1, Number(opt("--parallel", 1)) || 1),
   taskTimeoutMin: Number(opt("--task-timeout", 0)) || null,
+  provider: opt("--provider", null),
+  model: opt("--model", null),
   quick: flag("--quick"),
   verbose: flag("--verbose"),
   repoRoot: REPO,

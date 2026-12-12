@@ -250,6 +250,9 @@ export function taskRow({ task, run = null, review = null, diff = null, check = 
     timedOut,
     stoppedByBench,
     runId: run?.id ?? null,
+    // What the run was billed to: two reports compare only on the same model.
+    provider: typeof run?.provider === "string" ? run.provider : null,
+    model: typeof run?.model === "string" ? run.model : null,
     wallMs,
     totalWallMs: wallMs !== null ? wallMs + (reviewWall ?? 0) : null,
     queuedMs,
@@ -391,10 +394,11 @@ const cell = (s) => String(s).replace(/\|/g, "\\|").replace(/\n/g, " ");
 export function codingSetMarkdown(report) {
   const cs = report.codingSet;
   const s = cs.summary;
+  const models = [...new Set(cs.tasks.filter((r) => r.provider || r.model).map((r) => `${r.provider ?? "?"}/${r.model ?? "default"}`))];
   const lines = [
     `# Coding task set${cs.label ? ` — ${cell(cs.label)}` : ""}`,
     "",
-    `Commit ${report.box?.clawboxCommit ?? "?"} on ${report.box?.clawboxBranch ?? "?"}, started ${report.startedAt ?? "?"}, ${cs.passes} pass${cs.passes === 1 ? "" : "es"}, ${cs.parallel ?? 1} at a time, review pass ${cs.reviewPass === true ? "on" : cs.reviewPass === false ? "off" : "?"}.`,
+    `Commit ${report.box?.clawboxCommit ?? "?"} on ${report.box?.clawboxBranch ?? "?"}, started ${report.startedAt ?? "?"}, ${cs.passes} pass${cs.passes === 1 ? "" : "es"}, ${cs.parallel ?? 1} at a time, review pass ${cs.reviewPass === true ? "on" : cs.reviewPass === false ? "off" : "?"}${models.length ? `, model ${cell(models.join(", "))}` : ""}.`,
     "",
     `**Accepted ${s.acceptedText}** · median wall ${fmtMs(s.medianWallMs)} · median first sign of life ${fmtMs(s.medianFirstSignMs)} · total tokens ${fmtTokens(s.totalTokens)}${s.tokensKnownFor < s.tasks ? ` (known for ${s.tokensKnownFor})` : ""} · timed out ${s.timedOut}`,
     "",
