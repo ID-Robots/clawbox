@@ -554,6 +554,17 @@ describe("the fix-round cap and the review bots (TASK-3448)", () => {
     await expect(lib.setProjectReviewRounds({ ".clawbox": 1 })).rejects.toBeInstanceOf(lib.CodingAgentError);
   });
 
+  it("refuses a 201st project with a cap of its own, checked with the shape", async () => {
+    const lib = await import("@/lib/coding-agent");
+    const full = Object.fromEntries(Array.from({ length: 200 }, (_, i) => [`p${i}`, 1]));
+    expect(lib.checkProjectReviewRounds({ extra: 1 }, full)).toMatch(/At most 200 projects/);
+    expect(lib.checkProjectReviewRounds({ p1: 3, p2: null }, full)).toBeNull();
+    expect(lib.checkProjectReviewRounds({ extra: 1 })).toBeNull();
+    store({ [lib.CODING_AGENT_REVIEW_ROUNDS_BY_PROJECT_CONFIG_KEY]: full });
+    await expect(lib.setProjectReviewRounds({ extra: 1 })).rejects.toBeInstanceOf(lib.CodingAgentError);
+    expect(configSet).not.toHaveBeenCalled();
+  });
+
   it("reads the default review-bot list until the owner sets one, and null puts it back", async () => {
     const lib = await import("@/lib/coding-agent");
     expect(await lib.getReviewBots()).toEqual(["coderabbitai", "coderabbit"]);

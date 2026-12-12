@@ -29,6 +29,8 @@ import {
   parseCheckRollup,
   parseReviewFacts,
   parseReviewThreads,
+  mentionableLogin,
+  reviewBotLoginOf,
   reviewBotMention,
   type ChangesRequest,
   type CodeRabbitFacts,
@@ -129,6 +131,8 @@ export interface ReviewDetails {
   /** Null when the query could not be read, so nothing is known either way. */
   codeRabbit: CodeRabbitFacts | null;
   changesRequestedBy: ChangesRequest[] | null;
+  /** The listed bot login that spoke on the pull request, or null (reviewBotLoginOf). */
+  reviewBotLogin?: string | null;
 }
 
 /** `owner/name` for the repository this folder is in, or null. */
@@ -198,6 +202,7 @@ export async function readReviewSnapshot(
     labels: labelNames(parsed.labels),
     base: typeof parsed.baseRefName === "string" && parsed.baseRefName ? parsed.baseRefName : null,
     reviewBots,
+    reviewBotLogin: details.reviewBotLogin ?? null,
   };
 }
 
@@ -237,7 +242,7 @@ export async function readReviewDetails(dir: string, number: number, reviewBots:
     if (!pr) return none;
     const headSha = typeof pr.headRefOid === "string" && /^[0-9a-f]{7,64}$/i.test(pr.headRefOid) ? pr.headRefOid : null;
     const facts = parseReviewFacts(raw, headSha, reviewBots);
-    return { threads: parseReviewThreads(raw, reviewBots), headSha, codeRabbit: facts.codeRabbit, changesRequestedBy: facts.changesRequestedBy };
+    return { threads: parseReviewThreads(raw, reviewBots), headSha, reviewBotLogin: reviewBotLoginOf(raw, reviewBots), codeRabbit: facts.codeRabbit, changesRequestedBy: facts.changesRequestedBy };
   } catch {
     return none;
   }
@@ -253,8 +258,10 @@ export async function requestCodeRabbitReview(
   dir: string,
   number: number,
   reviewBots: readonly string[] = DEFAULT_REVIEW_BOTS,
+  /** The listed bot login that spoke on the pull request (ReviewSnapshot.reviewBotLogin): asked first. */
+  seenLogin: string | null = null,
 ): Promise<{ ok: true } | { ok: false; detail: string }> {
-  const mention = reviewBotMention(reviewBots);
+  const mention = mentionableLogin(seenLogin) ?? reviewBotMention(reviewBots);
   if (!mention) {
     return { ok: false, detail: `No review bot login is listed to ask for a review of pull request #${number}. Ask your review bot yourself.` };
   }

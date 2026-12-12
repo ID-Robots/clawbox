@@ -313,6 +313,35 @@ export function reviewBotMention(bots: readonly string[] = DEFAULT_REVIEW_BOTS):
   return null;
 }
 
+/** A login as the box may mention it (`@<login>`): lower case, no `[bot]`, GitHub's login alphabet — or null. */
+export function mentionableLogin(login: unknown): string | null {
+  if (typeof login !== "string") return null;
+  const key = botKey(login);
+  return /^[a-z0-9][a-z0-9-]{0,38}$/.test(key) ? key : null;
+}
+
+/**
+ * The first review bot's login that reviewed or commented on the pull
+ * request, out of the review GraphQL — the account the box asks for a review,
+ * since the owner's list mixes logins with check names and a check name can
+ * look like a login. Null when no listed login spoke there.
+ */
+export function reviewBotLoginOf(raw: unknown, bots: readonly string[] = DEFAULT_REVIEW_BOTS): string | null {
+  const pr = at(raw, ["data", "repository", "pullRequest"]);
+  for (const kind of ["reviews", "comments"]) {
+    const nodes = at(pr, [kind, "nodes"]);
+    if (!Array.isArray(nodes)) continue;
+    for (const node of nodes) {
+      const login = at(node, ["author", "login"]);
+      if (isReviewBotLogin(login, bots)) {
+        const mention = mentionableLogin(login);
+        if (mention) return mention;
+      }
+    }
+  }
+  return null;
+}
+
 /** The list a snapshot was read under; the default for one from before the list. */
 function botsOf(snapshot: Pick<ReviewSnapshot, "reviewBots">): readonly string[] {
   return Array.isArray(snapshot.reviewBots) ? snapshot.reviewBots : DEFAULT_REVIEW_BOTS;
@@ -530,6 +559,8 @@ export interface ReviewSnapshot {
   /** The owner's review-bot list this snapshot was read under (see
    *  DEFAULT_REVIEW_BOTS); absent reads as the default. */
   reviewBots?: readonly string[];
+  /** The listed bot login that spoke on the pull request (reviewBotLoginOf), or null. */
+  reviewBotLogin?: string | null;
 }
 
 /** What the loop should do with what it just saw. */
@@ -786,7 +817,12 @@ export function decideReviewRound(input: {
   // CodeRabbit's status is not counted with the suite. Its own gate decides
   // when to wait for it, and a failing status still counts as a problem.
   const bots = botsOf(snapshot);
-  const counts = foldReviewChecks(snapshot.checks.filter((c) => !isReviewBotCheck(c.name, bots)));
+  // Only the bot's ONE status — the first check its name matches, the one
+  // codeRabbitHeadStatus reads — is held apart: any other check a listed name
+  // happens to match is waited on with the suite, so a pending one is never
+  // mistaken for the bot's verdict.
+  const botStatus = snapshot.checks.findIndex((c) => isReviewBotCheck(c.name, bots));
+  const counts = foldReviewChecks(snapshot.checks.filter((_, i) => i !== botStatus));
   const codeRabbit = codeRabbitGate(snapshot, waitedMs);
   // A pull request readied moments ago still carries the status of its draft
   // ("Review skipped: draft"), which reads as done. The grace covers the gap
@@ -1141,8 +1177,10 @@ export function buildReviewFeedback(input: {
     // (parseReviewThreads). A new review is not: it reviews each pull request
     // once, and a request for another spends the owner's review allowance.
     const bots = input.reviewBots ?? DEFAULT_REVIEW_BOTS;
-    if (threads.some((thread) => isReviewBotLogin(thread.author, bots))) {
-      const mention = reviewBotMention(bots);
+    const botThread = threads.find((thread) => isReviewBotLogin(thread.author, bots));
+    if (botThread) {
+      // The bot that opened the thread, not whichever listed name comes first.
+      const mention = mentionableLogin(botThread.author) ?? reviewBotMention(bots);
       lines.push(
         "The review bot will not review this pull request again: your reply on each of its threads is what closes it."
         + ` Do not ask it for another review${mention ? ` (\`@${mention} review\`)` : ""}; the device does that itself if a merge needs it.`,

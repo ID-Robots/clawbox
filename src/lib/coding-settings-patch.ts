@@ -44,6 +44,7 @@ import {
   checkProjectReviewRounds,
   checkRoleModelsPatch,
   getCodingAgentStatus,
+  getProjectReviewRounds,
   HISTORY_RETENTION_MODES,
   hostMaxParallelRuns,
   MIN_MAX_PARALLEL_RUNS,
@@ -276,7 +277,7 @@ export async function checkCodingSettingsPatch(body: unknown, connectedProviders
     }
   }
   if ("fixRoundsByProject" in patch) {
-    const refusal = checkProjectReviewRounds(patch.fixRoundsByProject);
+    const refusal = checkProjectReviewRounds(patch.fixRoundsByProject, await getProjectReviewRounds());
     if (refusal) return refuse(refusal);
   }
   if ("reviewBots" in patch && patch.reviewBots !== null && !normalizeReviewBots(patch.reviewBots)) {

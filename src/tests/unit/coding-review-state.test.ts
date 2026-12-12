@@ -28,7 +28,9 @@ import {
   isProtectedMergeBase,
   isReviewBotCheck,
   isReviewBotLogin,
+  mentionableLogin,
   normalizeReviewBots,
+  reviewBotLoginOf,
   reviewBotMention,
   isReviewLoopState,
   isReviewPending,
@@ -1030,5 +1032,45 @@ describe("the owner's review bots (TASK-3448)", () => {
     // Under the default list the same status is just a check still running.
     const plain = decideReviewRound({ ...base, snapshot: { ...snapshot, reviewBots: undefined } });
     expect(plain.action === "done" && plain.detail).toContain("checks were still running");
+  });
+});
+
+describe("an owner's list that matches more than the bot (TASK-3448 review)", () => {
+  const base = { round: 0, maxRounds: 2, waitedMs: REVIEW_NO_CHECKS_GRACE_MS + 1, autoMerge: true, reviewOk: true, base: "beta" };
+
+  it("holds only the bot's ONE status apart: another check the name matches is waited on with the suite", () => {
+    const snapshot = snap({
+      checks: [check("tests", "pass"), check("codecov/project", "pass"), check("codecov/patch", "pending")],
+      codeRabbit: { present: false, reviewedEarlier: false },
+      reviewBots: ["codecov"],
+    });
+    expect(decideReviewRound({ ...base, snapshot })).toEqual({ action: "wait" });
+    // Once it passes, the merge goes ahead as before.
+    const green = { ...snapshot, checks: [check("tests", "pass"), check("codecov/project", "pass"), check("codecov/patch", "pass")] };
+    expect(decideReviewRound({ ...base, snapshot: green })).toEqual({ action: "merge" });
+  });
+
+  it("finds the listed login that spoke on the pull request, so the ask never goes to a check name", () => {
+    const answer = { data: { repository: { pullRequest: {
+      reviews: { nodes: [{ state: "COMMENTED", author: { login: "someone" } }, { state: "APPROVED", author: { login: "coderabbitai[bot]" } }] },
+      comments: { nodes: [{ author: { login: "codecov" } }] },
+    } } } };
+    // "codecov" is listed first, but only as a check name would be: the reviewer is the login asked.
+    expect(reviewBotLoginOf(answer, ["codecov-status", "coderabbitai"])).toBe("coderabbitai");
+    expect(reviewBotLoginOf(answer, ["sourcery-ai"])).toBeNull();
+    expect(reviewBotLoginOf(null)).toBeNull();
+    expect(mentionableLogin("CodeRabbitAI[bot]")).toBe("coderabbitai");
+    expect(mentionableLogin("Some Check")).toBeNull();
+    expect(mentionableLogin(7)).toBeNull();
+  });
+
+  it("names the bot that opened the thread in the round's feedback, not the first listed name", () => {
+    const feedback = buildReviewFeedback({
+      prNumber: 7, url: null, branch: "b", base: "beta", round: 1, maxRounds: 2,
+      failedChecks: [], threads: [{ path: "a.ts", line: 1, author: "sourcery-ai[bot]", body: "fix", url: null }],
+      conflicting: false, changesRequested: false, reviewBots: ["codecov", "sourcery-ai"],
+    });
+    expect(feedback).toContain("(`@sourcery-ai review`)");
+    expect(feedback).not.toContain("@codecov");
   });
 });

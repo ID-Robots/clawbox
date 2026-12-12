@@ -509,6 +509,8 @@ describe("the review loop's watcher", () => {
       headSha: head,
       checks: [{ name: "tests", state: "pass", url: null }],
       codeRabbit: { present: true, reviewedEarlier: true },
+      // The login that reviewed it: the account the box asks (TASK-3448).
+      reviewBotLogin: "coderabbitai",
     }));
     await boot({ coding_agent_auto_merge: true });
     // Past the grace: the status is not coming by itself.
@@ -518,7 +520,7 @@ describe("the review loop's watcher", () => {
     await vi.waitFor(() => { expect(lib.getRun(RUN_ID)?.review?.codeRabbitAskedFor).toBe(head); });
 
     expect(review.requestCodeRabbitReview).toHaveBeenCalledTimes(1);
-    expect(review.requestCodeRabbitReview).toHaveBeenCalledWith(home, PR_NUMBER, ["coderabbitai", "coderabbit"]);
+    expect(review.requestCodeRabbitReview).toHaveBeenCalledWith(home, PR_NUMBER, ["coderabbitai", "coderabbit"], "coderabbitai");
     expect(github.mergePullRequest).not.toHaveBeenCalled();
     expect(lib.getRun(RUN_ID)?.review?.state).toBe("polling");
     expect(lib.getRun(RUN_ID)?.review?.round).toBe(1);

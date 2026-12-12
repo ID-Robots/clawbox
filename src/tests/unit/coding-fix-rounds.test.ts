@@ -125,6 +125,9 @@ describe("what a stop says", () => {
     expect(sentence).toBe("2 fix rounds did not clear it: the build still fails on main.ts.");
     expect(sentence.match(/[.!?](\s|$)/g)).toHaveLength(1);
     expect(fixCapSentence(1, "Lint")).toBe("1 fix round did not clear it: lint.");
+    // An acronym keeps its capitals.
+    expect(fixCapSentence(2, "CI tests failed")).toBe("2 fix rounds did not clear it: CI tests failed.");
+    expect(fixCapSentence(2, "API returned 500")).toBe("2 fix rounds did not clear it: API returned 500.");
     const detail = fixCapDetail(sentence);
     expect(detail).toBe(`${sentence} ${FIX_CAP_CHOICES_SENTENCE}`);
     expect(detail).toMatch(/one more round, accept it as it is, or stop/);

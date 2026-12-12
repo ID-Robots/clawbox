@@ -3447,22 +3447,35 @@ export async function setReviewRounds(rounds: unknown): Promise<number> {
  * cap, null takes it off (the owner's applies again). Checked whole first.
  */
 export async function setProjectReviewRounds(patch: unknown): Promise<Record<string, number>> {
-  const refusal = checkProjectReviewRounds(patch);
+  const stored = await getProjectReviewRounds();
+  const refusal = checkProjectReviewRounds(patch, stored);
   if (refusal) throw new CodingAgentError("invalid", refusal);
-  const next = parseFixRoundsByProject(await configGet(CODING_AGENT_REVIEW_ROUNDS_BY_PROJECT_CONFIG_KEY));
-  for (const [project, rounds] of Object.entries(patch as Record<string, number | null>)) {
-    if (rounds === null) delete next[project];
-    else next[project] = rounds;
-  }
-  if (Object.keys(next).length > MAX_FIX_ROUND_PROJECTS) {
-    throw new CodingAgentError("invalid", `At most ${MAX_FIX_ROUND_PROJECTS} projects may have a fix-round cap of their own.`);
-  }
+  const next = mergeProjectReviewRounds(stored, patch as Record<string, number | null>);
   await configSet(CODING_AGENT_REVIEW_ROUNDS_BY_PROJECT_CONFIG_KEY, next);
   return next;
 }
 
-/** Why a per-project patch is refused, or null — the setter's and the settings door's one rule. */
-export function checkProjectReviewRounds(patch: unknown): string | null {
+/** The projects with a cap of their own, as stored. */
+export async function getProjectReviewRounds(): Promise<Record<string, number>> {
+  return parseFixRoundsByProject(await configGet(CODING_AGENT_REVIEW_ROUNDS_BY_PROJECT_CONFIG_KEY));
+}
+
+function mergeProjectReviewRounds(stored: Record<string, number>, patch: Record<string, number | null>): Record<string, number> {
+  const next = { ...stored };
+  for (const [project, rounds] of Object.entries(patch)) {
+    if (rounds === null) delete next[project];
+    else next[project] = rounds;
+  }
+  return next;
+}
+
+/**
+ * Why a per-project patch is refused, or null — the setter's and the settings
+ * door's one rule. Given what is `stored`, the ceiling on how many projects
+ * may have a cap is checked too, so the settings door refuses the whole body
+ * before any of its other fields is written.
+ */
+export function checkProjectReviewRounds(patch: unknown, stored?: Record<string, number>): string | null {
   if (!patch || typeof patch !== "object" || Array.isArray(patch) || Object.keys(patch).length === 0) {
     return "The per-project fix-round caps must be an object of project names to a number, or to null to take a project's cap off.";
   }
@@ -3472,6 +3485,9 @@ export function checkProjectReviewRounds(patch: unknown): string | null {
     if (typeof rounds !== "number" || !Number.isInteger(rounds) || rounds < MIN_REVIEW_ROUNDS || rounds > MAX_REVIEW_ROUNDS) {
       return `A project's fix-round cap must be a whole number between ${MIN_REVIEW_ROUNDS} and ${MAX_REVIEW_ROUNDS} (0 turns it off), or null to take it off.`;
     }
+  }
+  if (stored && Object.keys(mergeProjectReviewRounds(stored, patch as Record<string, number | null>)).length > MAX_FIX_ROUND_PROJECTS) {
+    return `At most ${MAX_FIX_ROUND_PROJECTS} projects may have a fix-round cap of their own.`;
   }
   return null;
 }
@@ -11614,7 +11630,7 @@ function watchReviewLoop(runId: string): void {
       const readying = verdict.action === "ready";
       const done = readying
         ? await markPullRequestReady(run.directory, review.prNumber)
-        : await requestCodeRabbitReview(run.directory, review.prNumber, reviewBots);
+        : await requestCodeRabbitReview(run.directory, review.prNumber, reviewBots, snapshot.reviewBotLogin ?? null);
       const current = loadRuns().find((r) => r.id === runId);
       if (!current?.review || current.review.state !== "polling") { stop(); return; }
       if (done.ok) {
@@ -11710,6 +11726,10 @@ async function startFixRun(runId: string, snapshot: ReviewSnapshot): Promise<"st
   // stopped the run or the loop may have been settled under us.
   const live = loadRuns().find((r) => r.id === runId);
   if (!live?.review || live.review.state !== "polling") return "failed";
+  // A finish step or a checker may have spent the change's last round while
+  // the logs were read: the round is not started, and the next poll decides
+  // against the count as it stands now — the cap's stop (TASK-3448).
+  if ((live.fixRounds?.used ?? 0) >= live.review.maxRounds) return "retry";
 
   // WHICH RECORD THE ROUND IS SEEDED FROM, decided after that re-read so it
   // cannot be a record the log fetch outlived.

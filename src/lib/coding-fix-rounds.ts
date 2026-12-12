@@ -130,7 +130,9 @@ export function oneSentence(text: unknown, fallback = "The last check still fail
 /** "2 fix rounds did not clear it: <open point>" — the sentence a stop is recorded with. */
 export function fixCapSentence(rounds: number, openPoint: string): string {
   const point = oneSentence(openPoint);
-  return `${rounds} fix ${rounds === 1 ? "round" : "rounds"} did not clear it: ${point.charAt(0).toLowerCase()}${point.slice(1)}`;
+  // "The build fails" reads on as "the build fails"; "CI failed" stays "CI".
+  const lead = /^[A-Z][a-z]/.test(point) ? point.charAt(0).toLowerCase() : point.charAt(0);
+  return `${rounds} fix ${rounds === 1 ? "round" : "rounds"} did not clear it: ${lead}${point.slice(1)}`;
 }
 
 /** The owner-facing detail of a stop: its one sentence, then the three choices. */

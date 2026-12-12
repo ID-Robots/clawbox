@@ -47,6 +47,8 @@ const setters = vi.hoisted(() => ({
 }));
 const getStatus = vi.hoisted(() => vi.fn());
 const getConnectedProviders = vi.hoisted(() => vi.fn());
+/** The projects with a fix-round cap of their own, as stored. */
+const projectCaps = vi.hoisted(() => ({ value: {} as Record<string, number> }));
 /** What is stored for the roles — the real patch logic runs against it. */
 const stored = vi.hoisted(() => ({ roles: {} as Record<string, unknown> }));
 
@@ -59,6 +61,7 @@ vi.mock("@/lib/coding-agent", async (importOriginal) => {
     hostMaxParallelRuns: () => 4,
     getCodingAgentStatus: getStatus,
     getConnectedProviders,
+    getProjectReviewRounds: async () => projectCaps.value,
     checkRoleModelsPatch: async (patch: unknown) => {
       const r = applyRoleModelsPatch(stored.roles as RoleModels, patch);
       return r.ok ? null : r.error;
@@ -156,6 +159,7 @@ beforeEach(async () => {
   vi.resetModules();
   vi.clearAllMocks();
   stored.roles = {};
+  projectCaps.value = {};
   getStatus.mockResolvedValue(STATUS);
   getConnectedProviders.mockResolvedValue(["clawbox-ai", "anthropic"]);
   setters.setEffort.mockImplementation(async (v: string) => v);
@@ -465,6 +469,16 @@ describe("a bad value is refused whole, before any setter runs, in the enable ro
     expect(json.error).toMatch(message);
     // The good field beside it was not written either.
     for (const s of everySetter()) expect(s).not.toHaveBeenCalled();
+  });
+
+  it("refuses a project cap past the ceiling of projects with one before anything is written (TASK-3448)", async () => {
+    projectCaps.value = Object.fromEntries(Array.from({ length: 200 }, (_, i) => [`project-${i}`, 1]));
+    const res = await POST(post({ fixRounds: 3, fixRoundsByProject: { "one-more": 2 } }, agent()));
+    expect(res.status).toBe(400);
+    expect((await res.json()).error).toMatch(/At most 200 projects/);
+    for (const s of everySetter()) expect(s).not.toHaveBeenCalled();
+    // Changing one already there, or taking one off, is still fine.
+    expect((await POST(post({ fixRoundsByProject: { "project-3": 4, "project-4": null } }, agent()))).status).toBe(200);
   });
 
   it("refuses pinning a role to a provider the owner has not connected, naming the connected ones and the Settings page", async () => {
