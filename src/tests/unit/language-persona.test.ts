@@ -30,6 +30,7 @@ import {
   personaWritesAllowed,
   RETIRED_RITUAL_DIRNAME,
   retireOnboardingRitual,
+  TRIAL_IMAGE_MARKER,
   withLanguageLine,
   withoutLanguageSection,
   writeLanguagePersona,
@@ -769,6 +770,84 @@ describe("the first-conversation ritual on a set-up box", () => {
       mockGetAll.mockRejectedValue(new Error("EIO"));
       await expect(retireOnboardingRitual()).resolves.toBe(false);
       expect(read(bootstrap())).toBe(RITUAL);
+    });
+  });
+
+  /**
+   * TASK-3480: a trial VM's setup is completed when its image is built
+   * (scripts/trial/build-image.sh, which leaves TRIAL_IMAGE_MARKER on the image
+   * and every clone), but its owner still meets the assistant at the first
+   * chat: the ritual is kept while it is ahead, and the chat opens it.
+   */
+  describe("on a trial VM", () => {
+    const realStat = fsp.stat.bind(fsp);
+    let statSpy: { mockRestore: () => void } | undefined;
+    /** The marker as a regular file, for this module's stat of it alone. */
+    const trialImage = () => {
+      statSpy = vi.spyOn(fsp, "stat").mockImplementation(((file: fs.PathLike, ...rest: unknown[]) =>
+        String(file) === TRIAL_IMAGE_MARKER
+          ? Promise.resolve({ isFile: () => true } as fs.Stats)
+          : (realStat as (...args: unknown[]) => Promise<fs.Stats>)(file, ...rest)) as typeof fsp.stat);
+    };
+    afterEach(() => {
+      statSpy?.mockRestore();
+      statSpy = undefined;
+    });
+
+    it("keeps an armed ritual, with OpenClaw's templates beside it, and the agent's USER.md as it was", async () => {
+      const template = "# USER.md - User Model\n";
+      fs.writeFileSync(bootstrap(), RITUAL);
+      fs.writeFileSync(userMd(), template);
+      fs.writeFileSync(path.join(workspace, "AGENTS.md"), "# AGENTS\n");
+      setUp();
+      trialImage();
+
+      expect(await retireOnboardingRitual()).toBe(false);
+
+      expect(read(bootstrap())).toBe(RITUAL);
+      expect(read(userMd())).toBe(template);
+      expect(fs.existsSync(retired())).toBe(false);
+    });
+
+    it("starts no USER.md in a fresh workspace, so the gateway's next start seeds the ritual", async () => {
+      setUp();
+      trialImage();
+
+      expect(await retireOnboardingRitual()).toBe(false);
+
+      expect(fs.existsSync(userMd())).toBe(false);
+      expect(fs.readdirSync(workspace)).toEqual([]);
+    });
+
+    it("leaves an introduced workspace as it is", async () => {
+      const own = "# USER.md - User Model\n\n- Always address the user as Иван.\n";
+      fs.writeFileSync(userMd(), own);
+      setUp();
+      trialImage();
+
+      expect(await retireOnboardingRitual()).toBe(false);
+      expect(read(userMd())).toBe(own);
+      expect(fs.existsSync(bootstrap())).toBe(false);
+    });
+
+    it("is armed although setup is complete, while BOOTSTRAP.md is on disk", async () => {
+      fs.writeFileSync(bootstrap(), RITUAL);
+      setUp();
+      trialImage();
+      expect(await onboardingRitualArmed("openclaw")).toBe(true);
+
+      fs.rmSync(bootstrap());
+      expect(await onboardingRitualArmed("openclaw")).toBe(false);
+      expect(await onboardingRitualArmed("hermes")).toBe(false);
+    });
+
+    it("retires as on any set-up box without the marker", async () => {
+      fs.writeFileSync(bootstrap(), RITUAL);
+      setUp();
+
+      expect(await onboardingRitualArmed("openclaw")).toBe(false);
+      expect(await retireOnboardingRitual()).toBe(true);
+      expect(read(retired())).toBe(RITUAL);
     });
   });
 
