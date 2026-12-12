@@ -25,8 +25,8 @@
  *  3. The running harness brought onto it — OpenClaw hot-applied and
  *     confirmed, a restart otherwise; Hermes restarted — and a restart that was
  *     refused is a failure, because the running harness may still hold the old
- *     sign-in. Then the copies the config's own backups hold
- *     (src/lib/credential-copies.ts).
+ *     sign-in. Then the copies the config's own backups and the harness's core
+ *     hold (src/lib/credential-copies.ts).
  *  4. READ BACK with the strict readers: a credential still on the box, or a
  *     store that cannot be read to say it is gone, is `still_signed_in`, never
  *     a success.
@@ -349,7 +349,10 @@ export async function signOutOfProvider(providerId: string): Promise<ProviderSig
   // record would be inherited by the next sign-in.
   const tokenNow = row === CLAWAI_ROW ? await getKnown(CLAWAI_TOKEN_KEY) : { known: true, value: undefined };
   const picksNow = await getKnown(EXPLICIT_MODEL_PICKS_KEY);
-  if (!tokenNow.known || !picksNow.known) unread.push("the ClawBox config store");
+  if (!tokenNow.known || !picksNow.known) {
+    // Named once: a half may have found it unreadable too.
+    if (!unread.includes("the ClawBox config store")) unread.push("the ClawBox config store");
+  }
   else if (tokenNow.value !== undefined || Object.keys(explicitPicksFrom(picksNow.value)).some((slot) => slotBelongs(harness, row, slot))) {
     left.push("the ClawBox config store");
   }
