@@ -1,0 +1,201 @@
+/**
+ * Finish steps as the runner drives them, against a fake harness: once a
+ * single run's agent says it is done, the box runs the project's steps; a
+ * failing one goes back to the SAME record and session once; a second failure
+ * settles the run as needing the owner; nothing detected — or the owner's
+ * switch off — leaves the run exactly as it always settled.
+ *
+ * The harness is a bash script standing in for `claude-ds`, the pattern
+ * `coding-agent-durable-completion.test.ts` uses. The steps are a project's
+ * custom step (the plan is the one thing substituted); running them, the
+ * sandbox, the hand-back and the notice are the real runner's.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import fs from "fs";
+import os from "os";
+import path from "path";
+import { saveEnv } from "@/tests/helpers/env";
+import type { FinishStepPlan } from "@/lib/coding-finish-steps";
+
+vi.setConfig({ testTimeout: 40_000, hookTimeout: 40_000 });
+
+const announceCodingAgent = vi.hoisted(() => vi.fn(async (run: { status: string }) => { void run; }));
+vi.mock("@/lib/coding-agent-notify", () => ({ announceCodingAgent }));
+vi.mock("@/lib/mem-available", () => ({ memAvailableMb: vi.fn(async () => 8000) }));
+vi.mock("@/lib/project-icon", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/project-icon")>()),
+  ensureProjectIcon: vi.fn(async () => ({ icon: "skipped", favicon: false })),
+}));
+const newestCommitSince = vi.hoisted(() => vi.fn<() => Promise<string | null>>(async () => null));
+vi.mock("@/lib/coding-git", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/coding-git")>()),
+  commitRunWork: vi.fn(async () => ({ committed: false, reason: "no_changes" })),
+  newestCommitSince,
+}));
+const plan = vi.hoisted(() => ({ steps: [] as FinishStepPlan[], on: true }));
+const projectFinishStepsPlan = vi.hoisted(() => vi.fn(async () => plan.steps));
+// The plan and the owner's switch are steered; running the steps is the real
+// module's. (A mock's factory outlives `vi.resetModules`, so the switch is not
+// read through it from a config file a later test wrote; the store itself is
+// coding-finish-steps-run.test.ts's subject.)
+vi.mock("@/lib/coding-finish-steps-run", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/coding-finish-steps-run")>()),
+  projectFinishStepsPlan,
+  readFinishStepsSwitch: vi.fn(async () => plan.on),
+}));
+
+type Lib = typeof import("@/lib/coding-agent");
+
+let lib: Lib;
+let base: string;
+let root: string;
+let binDir: string;
+let projectDir: string;
+let restore: () => void;
+
+const INIT = '{"type":"system","subtype":"init","session_id":"sess-finish-1","model":"deepseek-v4-flash","permissionMode":"acceptEdits"}';
+const RESULT = JSON.stringify({ type: "result", subtype: "success", is_error: false, result: "Done.", num_turns: 1 });
+const STDIN_DELIMITER = "<<<clawbox-stdin-end>>>";
+
+/** What the box said to the harness, one entry per invocation (its first line). */
+function stdinLog(): string[] {
+  const file = path.join(base, "stdin.log");
+  if (!fs.existsSync(file)) return [];
+  return fs.readFileSync(file, "utf-8").split(STDIN_DELIMITER).map((e) => e.trim()).filter(Boolean);
+}
+
+/** A harness that reports success every time and writes fixed.txt from invocation `fixOn` on (never, by default). */
+function installHarness(fixOn = Infinity): void {
+  const counter = path.join(base, "invocations");
+  fs.writeFileSync(path.join(binDir, "claude"), "#!/usr/bin/env bash\nexit 0\n", { mode: 0o755 });
+  fs.writeFileSync(path.join(binDir, "claude-ds"), [
+    "#!/usr/bin/env bash",
+    'STDIN="$(head -n 1)"',
+    `printf '%s\\n%s\\n' "$STDIN" '${STDIN_DELIMITER}' >> "${path.join(base, "stdin.log")}"`,
+    `echo x >> "${counter}"`,
+    `COUNT=$(wc -l < "${counter}")`,
+    Number.isFinite(fixOn) ? `if [ "$COUNT" -ge ${fixOn} ]; then printf 'ok\\n' > "${path.join(projectDir, "fixed.txt")}"; fi` : "true",
+    `printf '%s\\n' '${INIT}' '${RESULT}'`,
+    "exit 0",
+  ].join("\n"), { mode: 0o755 });
+}
+
+function writeConfig(cfg: Record<string, unknown>): void {
+  fs.writeFileSync(path.join(root, "data", "config.json"), JSON.stringify({ clawai_token: "claw_test_token", coding_agent_enabled: true, ...cfg }), "utf-8");
+}
+
+/** Settled for good: not running, and told about — the notice is sent once, at the very end. */
+async function settledForGood(id: string): Promise<NonNullable<ReturnType<Lib["getRun"]>>> {
+  await vi.waitFor(() => {
+    const run = lib.getRun(id);
+    expect(run?.status === "running").toBe(false);
+    expect(announceCodingAgent.mock.calls.length).toBeGreaterThan(0);
+  }, { timeout: 30_000, interval: 50 });
+  return lib.getRun(id)!;
+}
+
+const FIXED: FinishStepPlan = { id: "custom-fixed", name: "Fixed file", command: "test -f fixed.txt || { echo 'fixed.txt is missing' >&2; exit 1; }", phase: "build", source: "custom", tool: null, enabled: true, detectedCommand: null };
+
+beforeEach(async () => {
+  restore = saveEnv("HOME", "CLAWBOX_ROOT", "USER", "LOGNAME", "SESSION_SECRET", "CLAWBOX_MCP_TOKEN");
+  base = fs.mkdtempSync(path.join(os.tmpdir(), "coding-finish-"));
+  const home = path.join(base, "home");
+  root = path.join(home, "clawbox");
+  binDir = path.join(home, ".local", "bin");
+  fs.mkdirSync(binDir, { recursive: true });
+  fs.mkdirSync(path.join(root, "data"), { recursive: true });
+  process.env.HOME = home;
+  process.env.CLAWBOX_ROOT = root;
+  process.env.SESSION_SECRET = "the-web-servers-secret";
+  process.env.CLAWBOX_MCP_TOKEN = "the-mcp-bearer-token-value";
+  writeConfig({});
+  // The run committed through its own shell: there is work to check.
+  newestCommitSince.mockReset();
+  newestCommitSince.mockResolvedValue("abc1234def5678");
+  plan.steps = [FIXED];
+  plan.on = true;
+  projectFinishStepsPlan.mockClear();
+  vi.resetModules();
+  lib = await import("@/lib/coding-agent");
+  projectDir = path.join(root, "data", "code-projects", "site");
+  fs.mkdirSync(projectDir, { recursive: true });
+  fs.writeFileSync(path.join(projectDir, "project.json"), JSON.stringify({ projectId: "site", name: "site" }));
+});
+
+afterEach(async () => {
+  await lib._resetCodingAgentStateForTests();
+  restore();
+  announceCodingAgent.mockClear();
+  fs.rmSync(base, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+});
+
+describe("a failing finish step", () => {
+  it("goes back to the SAME run once, and the run completes when the steps pass", async () => {
+    installHarness(2);
+    const started = await lib.startRun({ task: "build it", projectId: "site", source: "owner" });
+    const run = await settledForGood(started.id);
+
+    expect(run.status).toBe("completed");
+    expect(run.sessionId).toBe("sess-finish-1");
+    // One record, two harness turns: the task, then the failing step handed back.
+    expect(lib.listRuns().filter((r) => r.id !== started.id)).toEqual([]);
+    const stdin = stdinLog();
+    expect(stdin).toHaveLength(2);
+    expect(stdin[0]).toContain("build it");
+    expect(stdin[1]).toContain("You said you were done, so the box ran the project's finish steps");
+    expect(run.finishSteps).toMatchObject({ round: 2, handedBack: true, verdict: "passed" });
+    expect(run.finishSteps?.steps).toEqual([expect.objectContaining({ id: "custom-fixed", result: "pass" })]);
+    const progress = run.progress.join("\n");
+    expect(progress).toContain("Finish step failed: Fixed file — it exited 1");
+    expect(progress).toContain("Handed back to the run to fix: Fixed file");
+    expect(progress).toContain("Finish step passed: Fixed file");
+    expect(progress).toContain("The finish steps passed");
+    // Told once, at the end — never "finished" over a run about to go back to work.
+    expect(announceCodingAgent).toHaveBeenCalledTimes(1);
+    expect(announceCodingAgent.mock.calls[0][0]).toMatchObject({ status: "completed" });
+  });
+
+  it("still failing after that one hand-back settles the run as needing the owner, naming the step and its output", async () => {
+    installHarness();
+    const started = await lib.startRun({ task: "build it", projectId: "site", source: "owner" });
+    const run = await settledForGood(started.id);
+
+    expect(run.status).toBe("gave_up");
+    expect(run.resumable).toBe(true);
+    expect(run.error).toContain('Finish step "Fixed file"');
+    expect(run.error).toContain("still fails after the run had one go at it");
+    expect(run.error).toContain("fixed.txt is missing");
+    // Exactly one hand-back: two harness turns, never a third.
+    expect(stdinLog()).toHaveLength(2);
+    expect(run.finishSteps).toMatchObject({ round: 2, handedBack: true, verdict: "needs_owner" });
+    expect(run.finishSteps?.steps[0]).toMatchObject({ result: "fail", output: "fixed.txt is missing" });
+    expect(run.progress.join("\n")).toContain("Finish steps still fail, so the owner is needed: Fixed file");
+    expect(announceCodingAgent).toHaveBeenCalledTimes(1);
+    expect(announceCodingAgent.mock.calls[0][0]).toMatchObject({ status: "gave_up" });
+  });
+});
+
+describe("no finish steps", () => {
+  it("nothing detected leaves the run exactly as it settled before", async () => {
+    plan.steps = [];
+    installHarness();
+    const started = await lib.startRun({ task: "build it", projectId: "site", source: "owner" });
+    const run = await settledForGood(started.id);
+    expect(run.status).toBe("completed");
+    expect(run.finishSteps).toBeNull();
+    expect(stdinLog()).toHaveLength(1);
+    expect(run.progress.join("\n")).not.toContain("finish step");
+    expect(announceCodingAgent).toHaveBeenCalledTimes(1);
+  });
+
+  it("the owner's switch off runs none, whatever the project has", async () => {
+    plan.on = false;
+    installHarness();
+    const started = await lib.startRun({ task: "build it", projectId: "site", source: "owner" });
+    const run = await settledForGood(started.id);
+    expect(run.status).toBe("completed");
+    expect(projectFinishStepsPlan).not.toHaveBeenCalled();
+    expect(run.finishSteps).toBeNull();
+    expect(stdinLog()).toHaveLength(1);
+  });
+});

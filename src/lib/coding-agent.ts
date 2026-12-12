@@ -388,6 +388,8 @@ import {
   type RunAttempt,
 } from "@/lib/coding-deliverable";
 import { checkDeliverable, type DeliverableSandbox } from "@/lib/coding-deliverable-check";
+import { decideFinishSteps, failedSteps, finishStepsNeedOwnerReason, finishStepsNudge, parseFinishStepsRecord, type FinishStepsRecord } from "@/lib/coding-finish-steps";
+import { FINISH_STEPS_CONFIG_KEY, projectFinishStepsPlan, readFinishStepsSwitch, runFinishSteps } from "@/lib/coding-finish-steps-run";
 import { commitRunWork, headCommitShort, lastCommit, type LastCommit, newestCommitSince } from "@/lib/coding-git";
 import { healWorktreePaths } from "@/lib/coding-worktree-heal";
 import {
@@ -2214,6 +2216,12 @@ export interface CodingRun {
    */
   deliverableCheck: DeliverableVerdict | null;
   /**
+   * The project's finish steps as the box last ran them once the agent said it
+   * was done (src/lib/coding-finish-steps.ts): each step and what it did, and
+   * whether the run has had its one hand-back. Null when none ran.
+   */
+  finishSteps: FinishStepsRecord | null;
+  /**
    * Every attempt at the deliverable, the run's own first turn included.
    *
    * An entry is OPENED when a turn is spawned for this record and CLOSED when
@@ -2637,6 +2645,9 @@ export interface CodingAgentStatus {
   /** May a run have this box draw pictures and speak clips into its project
    *  (and the box draw the project's icon)? One switch over the two keys. */
   generateMedia: boolean;
+  /** The owner's switch for the finish steps a single run's work is held to
+   *  (src/lib/coding-finish-steps.ts). Absent means ON. */
+  finishSteps: boolean;
   /** Does a run verify its work in the browser on the owner's screen? */
   realBrowser: boolean;
   /** May a coding team's lead add or retire tasks while the team runs? Off unless the owner said so. */
@@ -4733,6 +4744,7 @@ export async function getCodingAgentStatus(): Promise<CodingAgentStatus> {
     // local-only AI lock: pictures and clips are drawn by ClawBox AI's cloud.
     generateMedia: !locked && generateImagesFrom(config[CODING_AGENT_GEN_IMAGES_CONFIG_KEY]) && generateAudioFrom(config[CODING_AGENT_GEN_AUDIO_CONFIG_KEY]),
     realBrowser: realBrowserFrom(config[CODING_AGENT_REAL_BROWSER_CONFIG_KEY]),
+    finishSteps: config[FINISH_STEPS_CONFIG_KEY] !== false,
     teamDynamic: config[CODING_TEAM_DYNAMIC_CONFIG_KEY] === true,
     // Absent means one team at a time, one per project: what every box did before.
     teamsAtOnce: teamsAtOnceFrom(config[CODING_TEAMS_AT_ONCE_CONFIG_KEY]),
@@ -5132,6 +5144,7 @@ function normalizeRun(raw: CodingRun): CodingRun {
     // it cannot make a run give up on a bar nothing here can word.
     deliverable: parseDeliverable((raw as { deliverable?: unknown }).deliverable),
     deliverableCheck: parseDeliverableVerdict((raw as { deliverableCheck?: unknown }).deliverableCheck),
+    finishSteps: parseFinishStepsRecord((raw as { finishSteps?: unknown }).finishSteps),
     attempts: parseAttempts((raw as { attempts?: unknown }).attempts),
     // Re-validated rather than trusted, like every other list here: this text
     // is written to the harness's stdin and drawn on the run's page, and the
@@ -6232,6 +6245,7 @@ function cloneRun(run: CodingRun): CodingRun {
     queued: run.queued ? { at: run.queued.at, position: queuePosition(run.id) ?? undefined } : null,
     ci: run.ci ? { ...run.ci, checks: [...run.ci.checks], tests: [...run.ci.tests], files: [...run.ci.files], unread: [...run.ci.unread] } : null,
     ciFixOf: run.ciFixOf ? { ...run.ciFixOf } : null,
+    finishSteps: run.finishSteps ? { ...run.finishSteps, steps: run.finishSteps.steps.map((s) => ({ ...s })) } : null,
   };
   // The experience block is left out, not copied: it is for the next spawn,
   // which reads the record itself — see CodingRun.experienceBrief.
@@ -12093,6 +12107,145 @@ function giveUp(run: CodingRun, missing: string, attempts: number): void {
   announceGatedRun(run);
 }
 
+// ─── Finish steps: the project's own checks, run by the box (TASK-3447) ─────
+
+/**
+ * Do the finish steps follow this settle? A single run that COMPLETED, with
+ * no Stop or Pause from the owner behind it — never a team's run (its team
+ * runs the suite on the merged work), a review pass or a review-loop turn
+ * (their run was judged when it settled), a read-only run or a multi-folder
+ * one. Synchronous, because `finishRun` holds the finish notice on it.
+ */
+function finishStepsApply(run: CodingRun, ended: "stop" | "pause" | null): boolean {
+  return run.status === "completed" && ended === null && !run.team && !run.readOnly
+    && run.reviewOf === null && run.reviewLoopOf === null && !run.multiFolder;
+}
+
+/** The sandbox a finish step runs in: the run's own, plus the two words a test runner wants (see suiteSandbox). */
+async function finishStepsSandbox(run: CodingRun): Promise<DeliverableSandbox | null> {
+  const box = await deliverableSandbox(run);
+  return box ? { ...box, env: { ...box.env, CI: "1", PYTHONDONTWRITEBYTECODE: "1" } } : null;
+}
+
+/**
+ * Run the project's finish steps on what a completed run left, and act on
+ * them: every step passed or was skipped → the run goes on to its review pass,
+ * pull request and deliverable verdict as before; a step failed for the first
+ * time → the SAME record goes back to work in its own session with the failing
+ * output (`handed_back`: the settle chain stops here); a step still fails after
+ * that → the run settles `gave_up`, resumable, naming the step and its output.
+ *
+ * Sends the finish notice `finishRun` held for it, unless the deliverable gate
+ * sends it later or the run is back at work. Never throws; the box failing to
+ * run its own steps is logged and never held against the run.
+ */
+async function settleFinishSteps(run: CodingRun, state: LiveRun, restoreCarried: () => void): Promise<"go_on" | "handed_back"> {
+  // The run keeps its parallel-run slot while its steps run (assertCanSpawn):
+  // it is not over, and a hand-back respawns it without asking for one.
+  runsInFinishSteps.add(run.id);
+  try {
+    return await settleFinishStepsHeld(run, state, restoreCarried);
+  } finally {
+    runsInFinishSteps.delete(run.id);
+  }
+}
+
+/** Runs whose finish steps are running: they hold their slot (see settleFinishSteps). */
+const runsInFinishSteps = new Set<string>();
+
+async function settleFinishStepsHeld(run: CodingRun, state: LiveRun, restoreCarried: () => void): Promise<"go_on" | "handed_back"> {
+  let decided: ReturnType<typeof decideFinishSteps> | null = null;
+  try {
+    // A run that changed nothing has nothing to check — a question answered, a look taken.
+    if ((run.filesTouched.length > 0 || run.commit !== null) && (await readFinishStepsSwitch())) {
+      const plan = await projectFinishStepsPlan(run.directory, await projectScopeFor(run));
+      if (plan.length > 0) {
+        pushProgress(run, RUNNER_STEP.finishStepsStarted(plan.filter((s) => s.enabled).length));
+        persist(true);
+        const outcomes = await runFinishSteps(run.directory, plan, {
+          sandbox: () => finishStepsSandbox(run),
+          since: run.headAtStart,
+          onStep: (o) => {
+            pushProgress(run, o.result === "pass"
+              ? RUNNER_STEP.finishStepPassed(o.name, Math.round(o.durationMs / 1000))
+              : o.result === "fail" ? RUNNER_STEP.finishStepFailed(o.name, o.reason ?? "failed") : RUNNER_STEP.finishStepSkipped(o.name, o.reason ?? "skipped"));
+            persist(true);
+          },
+        });
+        decided = decideFinishSteps(run.finishSteps, outcomes);
+        run.finishSteps = decided.record;
+      }
+    }
+  } catch (err) {
+    console.error(`[coding-agent] ${run.id} finish steps could not be run:`, err instanceof Error ? err.message : err);
+  }
+
+  const failed = failedSteps(decided?.record);
+  const names = failed.map((s) => s.name).join(", ");
+  if (decided?.action === "hand_back") {
+    const handed = handBackToRun(run, state, restoreCarried, finishStepsNudge(failed), names);
+    if (handed !== "refused") return "handed_back";
+    // No session to go back into, or the local-only AI lock went on: the
+    // owner decides, and their Resume gets the hand-back this run did not.
+    decided = { action: "needs_owner", record: { ...decided.record, handedBack: false, verdict: "needs_owner" } };
+    run.finishSteps = decided.record;
+  }
+  if (decided?.action === "needs_owner") {
+    const reason = finishStepsNeedOwnerReason(failed, decided.record.handedBack);
+    run.status = "gave_up";
+    run.error = reason.slice(0, MAX_ERROR_CHARS);
+    run.resumable = true;
+    run.completedAt = run.completedAt ?? Date.now();
+    // A deliverable attempt still open is closed by this verdict, not left dangling.
+    if (run.attempts.some((a) => a.endedAt === null)) closeAttempt(run, reason);
+    pushProgress(run, RUNNER_STEP.finishStepsNeedOwner(names));
+    persist(true);
+    console.error(`[coding-agent] ${run.id} needs the owner: finish steps still fail (${failed.length})`);
+    announceGatedRun(run);
+    return "go_on";
+  }
+  if (decided?.action === "passed" && decided.record.steps.some((s) => s.result === "pass")) pushProgress(run, RUNNER_STEP.finishStepsPassed);
+  persist(true);
+  // The notice `finishRun` held: the deliverable gate sends it when it has one to judge.
+  if (!deliverableGateApplies(run)) announceGatedRun(run);
+  return "go_on";
+}
+
+/**
+ * The failing finish steps go back to the SAME record and session, once: back
+ * on "running" with nothing downstream told it finished, respawned with the
+ * failing output on its stdin — the way the context carry-on goes on in place.
+ * `refused` when that cannot be done (no session; a cloud run under the
+ * local-only AI lock); `failed` when the spawn itself failed, which
+ * `spawnOrSettle` has already settled and said.
+ */
+function handBackToRun(run: CodingRun, state: LiveRun, restoreCarried: () => void, nudge: string, names: string): "spawned" | "refused" | "failed" {
+  if (!run.sessionId || (!runsOnLocalEngine(run.provider) && isCloudAiLockedSync())) return "refused";
+  run.status = "running";
+  run.completedAt = null;
+  run.exitCode = null;
+  run.error = null;
+  run.lastActivityAt = Date.now();
+  pushProgress(run, RUNNER_STEP.finishStepsHandedBack(names));
+  persist(true);
+  console.error(`[coding-agent] ${run.id}: finish steps failed (${names}); handed back to the run in session ${run.sessionId}`);
+  restoreCarried();
+  try {
+    spawnOrSettle(run, run.sessionId, state.tools, state.settings, nudge, true);
+    return "spawned";
+  } catch {
+    // spawnOrSettle settled the record and woke its waiters; what the settle
+    // chain would have done after them is done here.
+    runGitIdentity.delete(run.id);
+    pushProgress(run, RUNNER_STEP.finished(run.status));
+    persist(true);
+    announceGatedRun(run);
+    emitRunSettled();
+    void pumpRunQueue();
+    return "failed";
+  }
+}
+
 
 /**
  * What the CLI prints when `--effort ultracode` cannot be honoured — the two
@@ -13415,7 +13568,18 @@ function finishRun(run: CodingRun, state: LiveRun, exitCode: number | null): voi
   // Held, not fired and forgotten: this whole chain outlives the run it
   // settles, and until it was tracked nothing — not even the module's own
   // reset — could wait for it. See `trackSettleWork`.
-  const settled = run.status;
+  let settled = run.status;
+  // A failing finish step went back to this very record (settleFinishSteps):
+  // the run is at work again, so nobody is told it finished and nothing after
+  // the steps runs — its next settle comes back through here.
+  let handedBack = false;
+  // The owner's secrets as this stretch held them, for that hand-back alone —
+  // the cleanup above has dropped them, as it does for the other carry-ons.
+  const restoreCarried = (): void => {
+    if (carriedSecrets || carriedAccount || carriedMcp || carriedOpenAIKey) {
+      restoreRunSecrets(run.id, withoutPastDueSecrets(carriedSecrets ?? {}, carriedExpiry ?? {}), carriedAccount, carriedMcp, carriedOpenAIKey);
+    }
+  };
   // Read now, not after the commit below: the owner's Kill clears it while the
   // group it named may still be on its way out.
   const leftRunning = run.leftover;
@@ -13429,6 +13593,15 @@ function finishRun(run: CodingRun, state: LiveRun, exitCode: number | null): voi
     try {
       await adoptRunBranchWork(run);
       await recordRunWork(run);
+      // FINISH STEPS (TASK-3447): after the work is committed and before
+      // anyone is told the run finished, the deliverable is judged or a pull
+      // request is opened — the project's own checks, run by the box.
+      if (finishStepsApply(run, state.endRequested)) {
+        handedBack = (await settleFinishSteps(run, state, restoreCarried)) === "handed_back";
+        if (handedBack) return;
+        // `completed`, or `gave_up` when a step still fails — never back to running here.
+        settled = run.status === "running" ? settled : run.status;
+      }
       // The lessons the run proposed for its project's notes
       // (src/lib/coding-run-notes.ts), vetted and merged before anyone waiting
       // on it is woken — a team's next worker reads them. Not for a pause: the
@@ -13459,10 +13632,11 @@ function finishRun(run: CodingRun, state: LiveRun, exitCode: number | null): voi
     } finally {
       // Woken even when the bookkeeping above threw: a run that is over must
       // not keep every later wait on it for its whole slice.
-      wakeWaiters(run.id);
+      if (!handedBack) wakeWaiters(run.id);
       // A slot is free: the queue's next run, in its turn.
-      void pumpRunQueue();
+      if (!handedBack) void pumpRunQueue();
     }
+    if (handedBack) return;
     console.error(`[coding-agent] ${run.id} ${settled} after ${Math.round(((run.completedAt ?? Date.now()) - run.startedAt) / 1000)}s (${run.numTurns} turns)`);
     // A team's worker or reviewer ends here: its worktree is the
     // orchestrator's to merge and remove the moment it is woken, its
@@ -13500,7 +13674,9 @@ function finishRun(run: CodingRun, state: LiveRun, exitCode: number | null): voi
   // A TEAM's run sends none either: the owner hears once, when the team
   // settles (coding-team.ts `announceTeamSettled`), not once per planner,
   // worker and reviewer.
-  if (run.status !== "paused" && !run.team && !deliverableGateApplies(run)) {
+  // Nor one whose finish steps are still to run: `settleFinishSteps` sends it
+  // once they have, or the run is back at work on one of them.
+  if (run.status !== "paused" && !run.team && !deliverableGateApplies(run) && !finishStepsApply(run, state.endRequested)) {
     void announceCodingAgent(cloneRun(run)).catch((err: unknown) => {
       console.error("[coding-agent] announce failed:", err instanceof Error ? err.message : err);
     });
@@ -15515,6 +15691,7 @@ function newRunRecord(fields: {
     // known here, because the branch is made after the record exists.
     deliverable: fields.deliverable ?? null,
     deliverableCheck: null,
+    finishSteps: null,
     attempts: [],
     // Nobody has told it anything yet.
     messages: [],
@@ -16068,8 +16245,12 @@ async function resumeRunOnce(id: string, automatic = false): Promise<CodingRun> 
     // question.
     const missing = gaveUp ? run.deliverableCheck?.missing?.trim() : null;
     const deliverable = gaveUp ? deliverableFor(run) : null;
+    // …or the finish steps it was settled over (TASK-3447): their output, again.
+    const stepsFailed = gaveUp && run.finishSteps?.verdict === "needs_owner" ? failedSteps(run.finishSteps) : [];
     const continuation = !run.sessionId
       ? undefined
+      : stepsFailed.length
+        ? `${finishStepsNudge(stepsFailed, { owner: true })}\n\nYour evidence folder is ${artifactsDir(run.id)}.`
       : missing && deliverable
         ? `${completionNudge(deliverable, missing)}\n\nThe owner resumed this run themselves. Your evidence folder is ${artifactsDir(run.id)}.`
         : automatic
@@ -16713,7 +16894,8 @@ async function assertCanSpawn(team: RunTeam | null = null, provider?: CodingProv
   const active = parallelSlotHolders(live);
   // The runs already going PLUS the starts that have passed this gate and have
   // not reached their record yet — see `startingRuns`.
-  const going = active.length + store.startingRuns;
+  // …and the runs whose finish steps are running: each still holds its slot.
+  const going = active.length + store.startingRuns + runsInFinishSteps.size;
   if (going >= limit) {
     throw new SlotsFullError(
       limit === 1 && active.length > 0
