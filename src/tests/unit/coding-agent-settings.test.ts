@@ -551,6 +551,7 @@ describe("what every run now gets, permanently", () => {
     expect(styled).toContain("one of the 20 ClawBox app styles");
     expect(styled).toContain("the one the task names");
     expect(styled).toMatch(/http:\/\/127\.0\.0\.1:\d+\/fonts\/app-styles\//);
+    expect(styled).toContain("An app that will be hosted outside the box copies the font files it uses (and their OFL.txt)");
     // A read-only run builds nothing, and a run not building an app hears nothing of it.
     expect(brief(lib.buildRunArgs({ resumeSessionId: null, appStyles: true, readOnly: true }))).not.toContain("ClawBox app styles");
     expect(brief(lib.buildRunArgs({ resumeSessionId: null }))).toBe(lib.HEADLESS_BRIEF);

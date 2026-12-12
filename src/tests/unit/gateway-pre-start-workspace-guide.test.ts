@@ -1222,7 +1222,8 @@ describe("gateway-pre-start puts the rule where the harness loads it", () => {
       + "## Voice notes on this ClawBox\r\n\r\nMine too.\r\n"
       + "## Thinking level on this ClawBox\r\n\r\nMine as well.\r\n"
       + "## Questions for the owner on this ClawBox\r\n\r\nMine as well.\r\n"
-      + "## Apps on this ClawBox\r\n\r\nMine as well.\r\n";
+      + "## Apps on this ClawBox\r\n\r\nMine as well.\r\n"
+      + "## App styles on this ClawBox\r\n\r\nMine as well.\r\n";
     writeFileSync(agents, existing);
 
     const { stdout } = run();
@@ -1368,7 +1369,8 @@ describe("gateway-pre-start tells the agent how speech-to-text is turned on", ()
       + `${VOICE_RULE}\n\nAnswer voice notes in Bulgarian.\n\n`
       + "## Thinking level on this ClawBox\n\nMine.\n\n"
       + "## Questions for the owner on this ClawBox\n\nMine.\n\n"
-      + "## Apps on this ClawBox\n\nMine.\n";
+      + "## Apps on this ClawBox\n\nMine.\n"
+      + "## App styles on this ClawBox\n\nMine.\n";
     writeFileSync(agents, existing);
 
     const { stdout } = run();
@@ -1445,7 +1447,8 @@ describe("gateway-pre-start tells the agent where its thinking level is", () => 
       + "## Voice notes on this ClawBox\n\nMine too.\n\n"
       + `${THINKING_RULE}\n\nAlways think at High.\n\n`
       + "## Questions for the owner on this ClawBox\n\nMine.\n\n"
-      + "## Apps on this ClawBox\n\nMine.\n";
+      + "## Apps on this ClawBox\n\nMine.\n"
+      + "## App styles on this ClawBox\n\nMine.\n";
     writeFileSync(agents, existing);
 
     const { stdout } = run();
@@ -1514,6 +1517,13 @@ describe("gateway-pre-start tells the agent to ask the owner's decisions on the 
   });
 });
 
+/**
+ * AGENTS.md on a box that ran 4.5.0: the apps section as that release shipped
+ * it (TASK-3423), with no word about app styles. Frozen here on purpose — it is
+ * what is on the boxes, whatever the rule file says today.
+ */
+const AGENTS_WITH_SHIPPED_APPS_RULE = "# AGENTS\n\n## Apps on this ClawBox\n\nWhen the owner asks you to create, make or build an app, a tool, a dashboard or a page, build it with a ClawBox tool (find it with `tool_search` if it is not among your tools), never as a script folder in your workspace. One page that needs no build goes to `webapp_create`, which puts it on the desktop: then say its name and that it is on the desktop. Anything bigger (several files, a server, a schedule, a build or tests) goes to `coding_agent_run`: say it is running, then relay its result.\n\nIf `tool_search` cannot find `coding_agent_run`, the Coding Agent is switched off or has no provider ready: tell the owner to turn it on in the Coding Agent app on the desktop, and hand over no script in your workspace as the app. A request for a script, a command or a function is still answered in the chat, and a question starts nothing.\n";
+
 describe("gateway-pre-start sends app requests to webapp_create or coding_agent_run (TASK-3423)", () => {
   const APPS_RULE = "## Apps on this ClawBox";
   let agents: string;
@@ -1539,6 +1549,23 @@ describe("gateway-pre-start sends app requests to webapp_create or coding_agent_
     expect(afterFirst).toMatch(/turn it on in the Coding Agent app on the desktop/);
     // Every app in one of the ClawBox app styles, the owner's named one first (TASK-3482).
     expect(afterFirst).toMatch(/Every app uses one of the 20 ClawBox app styles .*the style the owner names wins/);
+    expect(afterFirst.split("## App styles on this ClawBox")).toHaveLength(2);
+  });
+
+  it("gives a box whose AGENTS.md already has the apps section the styles rule, once, and leaves that section as it is (TASK-3482)", () => {
+    writeFileSync(agents, AGENTS_WITH_SHIPPED_APPS_RULE);
+
+    const first = run();
+    const afterFirst = readFileSync(agents, "utf-8");
+    run();
+
+    expect(first.stdout).toContain("Appended the app-styles rule to AGENTS.md");
+    expect(afterFirst.startsWith(AGENTS_WITH_SHIPPED_APPS_RULE)).toBe(true);
+    expect(afterFirst.split("Every app uses one of the 20 ClawBox app styles")).toHaveLength(2);
+    expect(afterFirst.split(APPS_RULE)).toHaveLength(2);
+    expect(readFileSync(agents, "utf-8")).toBe(afterFirst);
+    // The heartbeat's copy does the same to the same file.
+    expect(withClawboxAgentsSections(AGENTS_WITH_SHIPPED_APPS_RULE)).toBe(afterFirst);
   });
 
   it("starts the gateway without the rule, and says so, when its file is missing or unreadable", () => {
@@ -1602,6 +1629,7 @@ describe("the heartbeat's copy of the AGENTS.md sections", () => {
       + "## System actions on this ClawBox\f\n",
     "an owner's own body under one heading": "# AGENTS\n\n## Voice notes on this ClawBox\n\n"
       + "Answer voice notes in Bulgarian.\n",
+    "a box that ran 4.5.0: the apps section without the styles rule": AGENTS_WITH_SHIPPED_APPS_RULE,
   };
 
   for (const [name, text] of Object.entries(FIXTURES)) {
