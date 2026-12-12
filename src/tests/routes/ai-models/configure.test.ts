@@ -356,6 +356,14 @@ vi.mock("@/lib/harness", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/harness")>();
   return { ...actual, getActiveHarness: vi.fn(async () => accountList.harness.value ?? actual.getActiveHarness()) };
 });
+// Who is asking: every request a person's unless a case says "cookie", where
+// only a request carrying the person's cookie is.
+const personSession = vi.hoisted(() => ({ mode: "everyone" as "everyone" | "cookie" }));
+vi.mock("@/lib/owner-session", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/owner-session")>()),
+  hasPersonSession: vi.fn(async (request: Request) =>
+    personSession.mode === "everyone" || request.headers.get("cookie") === "clawbox_session=person"),
+}));
 
 import { get as getConfigKey, getAll, getKnown, set as setConfigKey, setMany } from "@/lib/config-store";
 import { unpairLocal } from "@/lib/clawkeep";
@@ -3681,6 +3689,68 @@ describe("POST /setup-api/ai-models/configure", () => {
     afterEach(() => {
       accountList.harness.value = null;
       accountList.order.value = null;
+      personSession.mode = "everyone";
+    });
+
+    describe("only for a person signed in to the box", () => {
+      const asPerson = (body: Record<string, unknown>, cookie?: string) => new Request("http://localhost/test", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...(cookie ? { cookie } : {}) },
+        body: JSON.stringify(body),
+      });
+      const save = { provider: "anthropic", authMode: "subscription", oauthHandoff: true, model: "claude-opus-5-5" };
+
+      beforeEach(async () => {
+        personSession.mode = "cookie";
+        (await import("@/lib/background-tasks")).resetBackgroundTasksForTests();
+      });
+
+      it("refuses a save without a person's session the way the accounts route does, before the list, the handoff or the coding providers are touched", async () => {
+        const res = await configurePost(asPerson(save));
+
+        expect(res.status).toBe(403);
+        expect(await res.json()).toEqual({ error: "Changing the Anthropic accounts needs a signed-in browser session.", code: "owner_only" });
+        expect(accountList.addOAuthAccount).not.toHaveBeenCalled();
+        expect(accountList.reorderAccounts).not.toHaveBeenCalled();
+        expect(accountList.putChatOnPool).not.toHaveBeenCalled();
+        expect(accountList.connectAnthropicForCoding).not.toHaveBeenCalled();
+        expect(mockFs.unlink).not.toHaveBeenCalled();
+        // Never the old save in its place: no second holder of the refresh token.
+        expect(mockFs.writeFile).not.toHaveBeenCalled();
+        expect(vi.mocked(putGatewayOAuthProfile)).not.toHaveBeenCalled();
+      });
+
+      it("signs a person in, asked directly", async () => {
+        const res = await configurePost(asPerson(save, "clawbox_session=person"));
+
+        expect(res.status).toBe(200);
+        expect(accountList.addOAuthAccount).toHaveBeenCalledTimes(1);
+        expect(accountList.putChatOnPool).toHaveBeenCalledTimes(1);
+      });
+
+      it("signs a person in as a background save, whose re-issued request carries no cookie", async () => {
+        const { getBackgroundTask } = await import("@/lib/background-tasks");
+        const res = await configurePost(asPerson({ ...save, background: true }, "clawbox_session=person"));
+        expect(res.status).toBe(202);
+        const { taskId } = await res.json();
+        await vi.waitFor(() => expect(getBackgroundTask(taskId)?.state).not.toBe("running"));
+
+        expect(getBackgroundTask(taskId)?.state).toBe("succeeded");
+        expect(accountList.addOAuthAccount).toHaveBeenCalledTimes(1);
+        expect(accountList.putChatOnPool).toHaveBeenCalledTimes(1);
+      });
+
+      it("refuses the same background save without a person's session", async () => {
+        const { getBackgroundTask } = await import("@/lib/background-tasks");
+        const res = await configurePost(asPerson({ ...save, background: true }));
+        const { taskId } = await res.json();
+        await vi.waitFor(() => expect(getBackgroundTask(taskId)?.state).not.toBe("running"));
+
+        expect(getBackgroundTask(taskId)?.state).toBe("failed");
+        expect(getBackgroundTask(taskId)?.result).toMatchObject({ httpStatus: 403 });
+        expect(accountList.addOAuthAccount).not.toHaveBeenCalled();
+        expect(mockFs.unlink).not.toHaveBeenCalled();
+      });
     });
 
     it("puts the account in the list — its one holder — and the chat on the list, with no chat credential of its own", async () => {

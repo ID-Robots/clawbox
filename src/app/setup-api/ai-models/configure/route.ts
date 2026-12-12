@@ -186,6 +186,7 @@ import { deepseekPluginOnDisk, installDeepseekProviderPlugin } from "@/lib/openc
 import { canonicalPluginId, clearPluginRepair, readPluginRepairs } from "@/lib/plugin-repair";
 import { installedOpenclawCoreAtLeast, installedOpenclawCoreGeneration } from "@/lib/openclaw-core-generation";
 import { isSameOriginRequest } from "@/lib/same-origin";
+import { hasPersonSession } from "@/lib/owner-session";
 
 const OPENCLAW_BIN = findOpenclawBin();
 const OPENCLAW_HOME_DIR =
@@ -2498,16 +2499,26 @@ export async function POST(request: Request) {
   if (!isSameOriginRequest(request)) {
     return NextResponse.json({ error: "This can only be done from this ClawBox's own pages.", code: "cross_origin" }, { status: 403 });
   }
+  // Asked once, of the request as it arrived: a background save re-issues the
+  // body without the cookie (see `personRequests`).
+  const person = await hasPersonSession(request).catch(() => false);
   const tasks = await import("@/lib/provider-auth-tasks");
   const background = await tasks.backgroundAskOf(request);
-  if (!background) return configureNow(request);
+  if (!background) {
+    if (person) personRequests.add(request);
+    return configureNow(request);
+  }
 
   const asked = typeof background.provider === "string" ? background.provider.trim() : "";
   if (!asked) return NextResponse.json({ error: "Missing provider" }, { status: 400 });
   const harness = await getActiveHarness().catch(() => "openclaw" as const);
   const { canonicalProviderId, isLocalProviderRow, providerRowLabel } = await import("@/lib/provider-status");
   const row = canonicalProviderId(harness, asked) ?? asked;
-  const own = () => tasks.saveRequest("/setup-api/ai-models/configure", background);
+  const own = () => {
+    const saved = tasks.saveRequest("/setup-api/ai-models/configure", background);
+    if (person) personRequests.add(saved);
+    return saved;
+  };
   // An on-device model is not a sign-in: no row to follow, no card to draw.
   if (isLocalProviderRow(row) || isLocalProviderRow(normalizeProviderId(asked) ?? asked)) {
     return configureNow(own());
@@ -2522,6 +2533,16 @@ export async function POST(request: Request) {
     save: async () => tasks.saveOutcomeOf(await configureNow(own())),
   }));
 }
+
+/**
+ * The saves a PERSON signed in to this box asked for (TASK-3422), as `POST`
+ * judged the request that arrived: that request itself, or the one it
+ * re-issues for a background save. Kept beside the `Request` object, so no
+ * body field or header can claim it. Only the chat sign-in's write to the
+ * box-wide Anthropic account list asks; the accounts route refuses that list
+ * to anyone else (the agent's bearer, a request with no cookie) the same way.
+ */
+const personRequests = new WeakSet<Request>();
 
 /** The save itself, answered as one JSON body once it is done. */
 /**
@@ -2931,6 +2952,14 @@ async function configureModel(request: Request, gateway: GatewayTracker): Promis
       && !openclawIsAbsent()
       && (await getActiveHarness().catch(() => null)) === "openclaw"
     ) {
+      // Never the old save in its place: that would be a second holder of the
+      // refresh token. Nothing is stored or moved, the handoff stays.
+      if (!personRequests.has(request)) {
+        return NextResponse.json(
+          { error: "Changing the Anthropic accounts needs a signed-in browser session.", code: "owner_only" },
+          { status: 403 },
+        );
+      }
       return await signChatInThroughAccountList(typeof bodyModel === "string" ? bodyModel.trim() : "");
     }
     // `clawaiTier` arrives in the plan picker's vocabulary — from the panel's
