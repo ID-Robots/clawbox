@@ -131,14 +131,14 @@ describe("what is outstanding", () => {
     // Its first review, running: the status goes green in the same second its
     // findings land, so nothing may be armed to merge on it.
     expect(autoMergeOutstanding(review({ checks: [{ name: "CodeRabbit", state: "pending", url: null }] }), LATE))
-      .toBe("CodeRabbit is still reviewing");
+      .toBe("the review bot is still reviewing");
   });
 
   it("is a head CodeRabbit has not finished a status on, since the box will ask it for one", () => {
     expect(autoMergeOutstanding(review({
       headSha: HEAD,
       codeRabbit: { present: true, reviewedEarlier: true },
-    }), LATE)).toBe("CodeRabbit has not reviewed the latest commit");
+    }), LATE)).toBe("the review bot has not reviewed the latest commit");
   });
 
   it("is not a CodeRabbit change request an earlier commit already answered", () => {

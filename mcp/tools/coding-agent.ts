@@ -117,6 +117,8 @@ import {
 import {
   AGENT_EFFORT_LEVELS,
   AGENT_HISTORY_RETENTION_MODES,
+  AGENT_MAX_FIX_ROUNDS,
+  AGENT_MAX_REVIEW_BOTS,
   AGENT_MAX_TEAMS_AT_ONCE,
   AGENT_TEAMS_PER_PROJECT_MODES,
   OWNER_SETTING_KIND,
@@ -1082,6 +1084,13 @@ interface SettingsPayload {
   generateMedia: boolean;
   gitAuthorName: string | null;
   gitAuthorEmail: string | null;
+  /** The fix-round cap and the review bots. Absent from an older server. */
+  fixRounds?: number;
+  minFixRounds?: number;
+  maxFixRounds?: number;
+  fixRoundsByProject?: Record<string, number>;
+  reviewBots?: string[];
+  defaultReviewBots?: string[];
 }
 
 /** POST's answer: what moved, what happened to Claude Code's transcript period, the set re-read. */
@@ -1165,6 +1174,20 @@ export function settingsBodyFrom(args: Record<string, unknown>): Record<string, 
   for (const [param, field] of Object.entries(direct)) {
     if (given(param)) body[field] = args[param];
   }
+  if (given("fix_rounds")) body.fixRounds = args.fix_rounds;
+  // One project's own cap: a number sets it, "default" takes it off.
+  const project = typeof args.fix_rounds_project === "string" ? args.fix_rounds_project.trim() : "";
+  if (project && given("fix_rounds_project_rounds")) {
+    const rounds = args.fix_rounds_project_rounds;
+    const reset = typeof rounds === "string" && (ROLE_RESET_WORDS as readonly string[]).includes(rounds.trim().toLowerCase());
+    body.fixRoundsByProject = { [project]: reset ? null : rounds };
+  }
+  // The list replaces the stored one; ["default"] puts the default back.
+  if (Array.isArray(args.review_bots)) {
+    const bots = args.review_bots as unknown[];
+    const reset = bots.length === 1 && typeof bots[0] === "string" && (ROLE_RESET_WORDS as readonly string[]).includes(bots[0].trim().toLowerCase());
+    body.reviewBots = reset ? null : bots;
+  }
   return body;
 }
 
@@ -1199,6 +1222,15 @@ export function describeSettings(s: SettingsPayload): string {
   lines.push(
     `- team_dynamic: ${onOff(s.teamDynamic)} · max_parallel_runs: ${s.maxParallelRuns} (${s.minMaxParallelRuns}–${s.maxMaxParallelRuns} on this box) · history_retention: ${s.historyRetention} (${(s.historyRetentionModes ?? []).join(", ")}) · generate_media: ${onOff(s.generateMedia)}`,
   );
+  if (typeof s.fixRounds === "number") {
+    const projects = Object.entries(s.fixRoundsByProject ?? {}).map(([p, n]) => `${p}: ${n}`).join(", ");
+    lines.push(
+      `- fix_rounds: ${s.fixRounds} (${s.minFixRounds}–${s.maxFixRounds}; 0 turns it off; every review-and-fix round of one change counts, and at the cap the change stops for the owner) · per project: ${projects || "none"}`,
+    );
+    lines.push(
+      `- review_bots: ${(s.reviewBots ?? []).join(", ") || "none"} (GitHub logins and check names the pull-request loop treats as a review bot; default: ${(s.defaultReviewBots ?? []).join(", ")})`,
+    );
+  }
   const author = s.gitAuthorName || s.gitAuthorEmail
     ? `${s.gitAuthorName ?? "(no name)"} <${s.gitAuthorEmail ?? "no e-mail"}>`
     : "not set (a project's own identity, else the box's placeholder)";
@@ -1969,7 +2001,7 @@ export function registerCodingAgentTools(reg: Registrar, ctx: Pick<McpContext, "
   // prompt-injected agent can grant itself what the owner did not.
   reg.tool(
     "coding_settings_get",
-    "Read the owner's coding-team settings — effort, each role's provider, model and effort, the review pass, pull requests and merging, runs at once, teams at once and per project, history, media, the commit identity — with the valid choices beside each. Call it before coding_settings_set, or when the user asks how their coding agent is set up.",
+    "Read the owner's coding-team settings — effort, each role's provider, model and effort, the review pass, pull requests and merging, the fix-round cap and review bots, runs at once, teams at once and per project, history, media, the commit identity — with the valid choices beside each. Call it before coding_settings_set, or when the user asks how their coding agent is set up.",
     {},
     { editions: ["openclaw", "hermes"], readOnly: true, maxChars: LIST_MAX_CHARS },
     async () => {
@@ -1980,7 +2012,7 @@ export function registerCodingAgentTools(reg: Registrar, ctx: Pick<McpContext, "
 
   reg.tool(
     "coding_settings_set",
-    "Change the owner's coding-team settings: effort, a role's provider/model/effort (planner_*, worker_*, reviewer_*), review pass, auto PR and merge, PR body, dynamic team, runs at once, team limits, history, media, commit identity. Only the fields given change. They are the owner's preferences: confirm before changing effort, a model or runs at once unless the user just asked for exactly that.",
+    "Change the owner's coding-team settings: effort, a role's provider/model/effort (planner_*, worker_*, reviewer_*), review pass, auto PR/merge, PR body, fix rounds, review bots, team lead, runs at once, team limits, history, media, commit identity. Only given fields change. They are the owner's preferences: confirm before changing effort, a model or runs at once unless the user just asked for that.",
     {
       effort: zEnumOf(AGENT_EFFORT_LEVELS, "How hard every run thinks. Costs more at each step up.").optional(),
       ...roleHalfParams("planner", "the planner (and the team's lead)", providers),
@@ -1998,6 +2030,10 @@ export function registerCodingAgentTools(reg: Registrar, ctx: Pick<McpContext, "
       generate_media: z.boolean().optional().describe("May a run have the box draw pictures and speak clips into its project?"),
       git_author_name: z.string().max(MAX_GIT_AUTHOR_CHARS).optional().describe("Who the box commits as when the project has no identity of its own. \"\" clears it."),
       git_author_email: z.string().max(MAX_GIT_AUTHOR_CHARS).optional().describe("The e-mail of that commit identity. \"\" clears it."),
+      fix_rounds: z.number().int().min(0).max(AGENT_MAX_FIX_ROUNDS).optional().describe("Review-and-fix rounds one change gets before it stops for the owner; 0 turns the cap and the PR loop off."),
+      fix_rounds_project: zOptText(100, "A project's name, to give it a fix-round cap of its own with fix_rounds_project_rounds."),
+      fix_rounds_project_rounds: z.union([z.number().int().min(0).max(AGENT_MAX_FIX_ROUNDS), zEnumOf(ROLE_RESET_WORDS, "Take the project's own cap off.")]).optional().describe(`That project's cap; ${ROLE_RESET_WORDS.join("/")} takes it off so the owner's applies.`),
+      review_bots: z.array(z.string().max(100)).max(AGENT_MAX_REVIEW_BOTS).optional().describe("Review bots' GitHub logins and check names; replaces the list. [] for none, [\"default\"] for the default."),
     },
     { editions: ["openclaw", "hermes"], readOnly: false },
     async (args: Record<string, unknown>) => {

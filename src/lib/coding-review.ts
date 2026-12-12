@@ -24,10 +24,12 @@ import path from "./runtime-path";
 import { runChild, type ChildResult, failureDetail } from "./child-run";
 import { redactForGitHub } from "./coding-pr";
 import {
+  DEFAULT_REVIEW_BOTS,
   labelNames,
   parseCheckRollup,
   parseReviewFacts,
   parseReviewThreads,
+  reviewBotMention,
   type ChangesRequest,
   type CodeRabbitFacts,
   type FailedCheckLog,
@@ -147,7 +149,12 @@ export async function readRepoSlug(dir: string): Promise<string | null> {
  * "could not read the threads" rendered as "the pull request is broken" would
  * strand every round.
  */
-export async function readReviewSnapshot(dir: string, number: number): Promise<ReviewSnapshot | { error: string }> {
+export async function readReviewSnapshot(
+  dir: string,
+  number: number,
+  /** The owner's review-bot list (coding_agent_review_bots); the default when not given. */
+  reviewBots: readonly string[] = DEFAULT_REVIEW_BOTS,
+): Promise<ReviewSnapshot | { error: string }> {
   const cwd = path.resolve(dir);
   const viewed = await run(
     "gh",
@@ -168,7 +175,7 @@ export async function readReviewSnapshot(dir: string, number: number): Promise<R
   } catch {
     return { error: "Could not read GitHub's answer about the pull request." };
   }
-  const details = await readReviewDetails(cwd, number);
+  const details = await readReviewDetails(cwd, number, reviewBots);
 
   return {
     state: String(parsed.state ?? "UNKNOWN").toUpperCase(),
@@ -190,6 +197,7 @@ export async function readReviewSnapshot(dir: string, number: number): Promise<R
     changesRequestedBy: details.changesRequestedBy,
     labels: labelNames(parsed.labels),
     base: typeof parsed.baseRefName === "string" && parsed.baseRefName ? parsed.baseRefName : null,
+    reviewBots,
   };
 }
 
@@ -206,7 +214,7 @@ export async function readReviewThreads(dir: string, number: number): Promise<Re
  * does not wait for CodeRabbit (codeRabbitGate reads it as absent) and counts
  * every change request, as it did before these facts existed.
  */
-export async function readReviewDetails(dir: string, number: number): Promise<ReviewDetails> {
+export async function readReviewDetails(dir: string, number: number, reviewBots: readonly string[] = DEFAULT_REVIEW_BOTS): Promise<ReviewDetails> {
   const none: ReviewDetails = { threads: [], headSha: null, codeRabbit: null, changesRequestedBy: null };
   const slug = await readRepoSlug(dir);
   if (!slug) return none;
@@ -228,25 +236,35 @@ export async function readReviewDetails(dir: string, number: number): Promise<Re
     const pr = (raw as { data?: { repository?: { pullRequest?: { headRefOid?: unknown } | null } } })?.data?.repository?.pullRequest;
     if (!pr) return none;
     const headSha = typeof pr.headRefOid === "string" && /^[0-9a-f]{7,64}$/i.test(pr.headRefOid) ? pr.headRefOid : null;
-    const facts = parseReviewFacts(raw, headSha);
-    return { threads: parseReviewThreads(raw), headSha, codeRabbit: facts.codeRabbit, changesRequestedBy: facts.changesRequestedBy };
+    const facts = parseReviewFacts(raw, headSha, reviewBots);
+    return { threads: parseReviewThreads(raw, reviewBots), headSha, codeRabbit: facts.codeRabbit, changesRequestedBy: facts.changesRequestedBy };
   } catch {
     return none;
   }
 }
 
 /**
- * Ask CodeRabbit for a review of the head it has not reviewed (see
- * codeRabbitGate): one `@coderabbitai review` comment, which CodeRabbit reads
- * as "review what changed since your last review".
+ * Ask the review bot for a review of the head it has not reviewed (see
+ * codeRabbitGate): one `@<login> review` comment — `@coderabbitai review` under
+ * the default list — which the bot reads as "review what changed since your
+ * last review". The login is the owner's list's first (reviewBotMention).
  */
-export async function requestCodeRabbitReview(dir: string, number: number): Promise<{ ok: true } | { ok: false; detail: string }> {
-  // Fixed text today, and still through the redactor: every comment the box
-  // posts by itself goes through it, so the next one that carries a sentence of
-  // the run's cannot be the one that forgot (TASK-1366).
-  const commented = await run("gh", ["pr", "comment", String(number), "--body", redactForGitHub("@coderabbitai review")], path.resolve(dir));
+export async function requestCodeRabbitReview(
+  dir: string,
+  number: number,
+  reviewBots: readonly string[] = DEFAULT_REVIEW_BOTS,
+): Promise<{ ok: true } | { ok: false; detail: string }> {
+  const mention = reviewBotMention(reviewBots);
+  if (!mention) {
+    return { ok: false, detail: `No review bot login is listed to ask for a review of pull request #${number}. Ask your review bot yourself.` };
+  }
+  const ask = `@${mention} review`;
+  // Fixed text, and still through the redactor: every comment the box posts by
+  // itself goes through it, so the next one that carries a sentence of the
+  // run's cannot be the one that forgot (TASK-1366).
+  const commented = await run("gh", ["pr", "comment", String(number), "--body", redactForGitHub(ask)], path.resolve(dir));
   if (ok(commented)) return { ok: true };
-  return { ok: false, detail: failureDetail(commented, `Asking CodeRabbit to review pull request #${number}`, "Comment `@coderabbitai review` on it yourself.") };
+  return { ok: false, detail: failureDetail(commented, `Asking the review bot to review pull request #${number}`, `Comment \`${ask}\` on it yourself.`) };
 }
 
 /**

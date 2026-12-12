@@ -352,14 +352,19 @@ import {
 } from "@/lib/coding-run-worktree";
 import { worktreeHintFor, worktreeHintText, worktreeProject } from "@/lib/coding-worktree-paths";
 import { classifyFolders } from "@/lib/coding-folder-kind";
+import { isFixRoundProject, MAX_FIX_ROUND_PROJECTS, parseFixRoundsByProject, resolveFixRounds } from "@/lib/coding-fix-rounds";
 import {
   autoMergeOutstanding,
   buildReviewFeedback,
-  clampReviewRounds,
   decideReviewFixPath,
   decideReviewRound,
-  DEFAULT_REVIEW_ROUNDS,
+  DEFAULT_REVIEW_BOTS,
   describeProblems,
+  MAX_REVIEW_BOT_CHARS,
+  MAX_REVIEW_BOTS,
+  MAX_REVIEW_ROUNDS,
+  MIN_REVIEW_ROUNDS,
+  normalizeReviewBots,
   findOpenPullRequestForBranch,
   isReviewPending,
   parseReviewLoop,
@@ -655,6 +660,25 @@ export const CODING_AGENT_PR_BODY_TASK_CONFIG_KEY = "coding_agent_pr_body_includ
 export const CODING_AGENT_REVIEW_ROUNDS_CONFIG_KEY = "coding_agent_review_rounds";
 
 /**
+ * The same cap per PROJECT, overriding the owner's for the changes made there
+ * — `{ "<project>": rounds }`, the project as `projectScopeFor` names it. A
+ * project not on the map gets the owner's cap; 0 turns the loop off for it.
+ *
+ * Since TASK-3448 the cap counts every fix round a change gets, whatever
+ * produced the findings (./coding-fix-rounds), and its default is 2. A value
+ * an owner stored under the old key before that is kept as theirs.
+ */
+export const CODING_AGENT_REVIEW_ROUNDS_BY_PROJECT_CONFIG_KEY = "coding_agent_review_rounds_by_project";
+
+/**
+ * The owner's list of review bots — GitHub logins and the commit statuses they
+ * post — that the review loop gives a bot's rules (see DEFAULT_REVIEW_BOTS in
+ * ./coding-review-state). Absent means the default, which keeps what the loop
+ * always did; an empty list means no account is treated as a bot.
+ */
+export const CODING_AGENT_REVIEW_BOTS_CONFIG_KEY = "coding_agent_review_bots";
+
+/**
  * May the box MERGE a pull request its own review loop has cleared?
  *
  * OFF by default, and the one switch here that is a consent rather than a
@@ -890,6 +914,8 @@ export const CODING_AGENT_RESET_KEYS = [
   CODING_AGENT_AUTO_PR_CONFIG_KEY,
   CODING_AGENT_PR_BODY_TASK_CONFIG_KEY,
   CODING_AGENT_REVIEW_ROUNDS_CONFIG_KEY,
+  CODING_AGENT_REVIEW_ROUNDS_BY_PROJECT_CONFIG_KEY,
+  CODING_AGENT_REVIEW_BOTS_CONFIG_KEY,
   CODING_AGENT_AUTO_MERGE_CONFIG_KEY,
   CODING_AGENT_MAX_PARALLEL_CONFIG_KEY,
   // The retention setting goes back to standard; resetCodingAgentSetup also
@@ -2648,6 +2674,15 @@ export interface CodingAgentStatus {
   maxTeamsAtOnce: number;
   /** One working team per project, or several each in a copy of its own — see the config key. */
   teamsPerProject: TeamsPerProjectMode;
+  /** The cap on a change's fix rounds (0 = off) — see getReviewRounds — and the range offered. */
+  fixRounds: number;
+  minFixRounds: number;
+  maxFixRounds: number;
+  /** Projects with a cap of their own, by project. */
+  fixRoundsByProject: Record<string, number>;
+  /** The GitHub logins and check names the review loop treats as review bots, and the default list. */
+  reviewBots: string[];
+  defaultReviewBots: string[];
   /** The owner's standing permission rules, in the order they saved them. */
   allowRules: string[];
   /** How many they may keep, so the editor can say so without guessing. */
@@ -3356,12 +3391,92 @@ export async function setPrBodyIncludesTask(mode: unknown): Promise<PrBodyTaskMo
   return mode;
 }
 
-/** How many review rounds a pull request gets. Absent means the default
- *  (DEFAULT_REVIEW_ROUNDS); no route sets the key since SCA C3. */
-export async function getReviewRounds(): Promise<number> {
-  const stored = await configGet(CODING_AGENT_REVIEW_ROUNDS_CONFIG_KEY);
-  return typeof stored === "number" ? clampReviewRounds(stored) : DEFAULT_REVIEW_ROUNDS;
+/**
+ * How many fix rounds a change gets (TASK-3448): `project`'s own cap when it
+ * has one, else the owner's, else DEFAULT_REVIEW_ROUNDS. A value an owner
+ * stored before the default moved is theirs and is kept. Set through the
+ * coding settings (`fixRounds`, `fixRoundsByProject`).
+ */
+export async function getReviewRounds(project?: string | null): Promise<number> {
+  const [stored, byProject] = await Promise.all([
+    configGet(CODING_AGENT_REVIEW_ROUNDS_CONFIG_KEY),
+    project ? configGet(CODING_AGENT_REVIEW_ROUNDS_BY_PROJECT_CONFIG_KEY) : Promise.resolve(undefined),
+  ]);
+  return resolveFixRounds({ project: project ?? null, stored, byProject });
 }
+
+/** The cap for the work in `work`'s project — see getReviewRounds. */
+export async function getFixRoundsFor(work: Pick<CodingRun, "projectId" | "directory">): Promise<number> {
+  return getReviewRounds(await projectScopeFor(work).catch(() => null));
+}
+
+/** The owner's own cap, for every project without one of its own. */
+export async function setReviewRounds(rounds: unknown): Promise<number> {
+  if (typeof rounds !== "number" || !Number.isInteger(rounds) || rounds < MIN_REVIEW_ROUNDS || rounds > MAX_REVIEW_ROUNDS) {
+    throw new CodingAgentError("invalid", `The fix-round cap must be a whole number between ${MIN_REVIEW_ROUNDS} and ${MAX_REVIEW_ROUNDS} (0 turns it off).`);
+  }
+  await configSet(CODING_AGENT_REVIEW_ROUNDS_CONFIG_KEY, rounds);
+  return rounds;
+}
+
+/**
+ * Projects' own caps, merged into what is stored: a number sets a project's
+ * cap, null takes it off (the owner's applies again). Checked whole first.
+ */
+export async function setProjectReviewRounds(patch: unknown): Promise<Record<string, number>> {
+  const refusal = checkProjectReviewRounds(patch);
+  if (refusal) throw new CodingAgentError("invalid", refusal);
+  const next = parseFixRoundsByProject(await configGet(CODING_AGENT_REVIEW_ROUNDS_BY_PROJECT_CONFIG_KEY));
+  for (const [project, rounds] of Object.entries(patch as Record<string, number | null>)) {
+    if (rounds === null) delete next[project];
+    else next[project] = rounds;
+  }
+  if (Object.keys(next).length > MAX_FIX_ROUND_PROJECTS) {
+    throw new CodingAgentError("invalid", `At most ${MAX_FIX_ROUND_PROJECTS} projects may have a fix-round cap of their own.`);
+  }
+  await configSet(CODING_AGENT_REVIEW_ROUNDS_BY_PROJECT_CONFIG_KEY, next);
+  return next;
+}
+
+/** Why a per-project patch is refused, or null — the setter's and the settings door's one rule. */
+export function checkProjectReviewRounds(patch: unknown): string | null {
+  if (!patch || typeof patch !== "object" || Array.isArray(patch) || Object.keys(patch).length === 0) {
+    return "The per-project fix-round caps must be an object of project names to a number, or to null to take a project's cap off.";
+  }
+  for (const [project, rounds] of Object.entries(patch as Record<string, unknown>)) {
+    if (!isFixRoundProject(project)) return "A project in the fix-round caps must be a project's name (letters, digits, spaces, . _ -).";
+    if (rounds === null) continue;
+    if (typeof rounds !== "number" || !Number.isInteger(rounds) || rounds < MIN_REVIEW_ROUNDS || rounds > MAX_REVIEW_ROUNDS) {
+      return `A project's fix-round cap must be a whole number between ${MIN_REVIEW_ROUNDS} and ${MAX_REVIEW_ROUNDS} (0 turns it off), or null to take it off.`;
+    }
+  }
+  return null;
+}
+
+/** The owner's review-bot list, or the default when they never set one. */
+export async function getReviewBots(): Promise<string[]> {
+  return reviewBotsFrom(await configGet(CODING_AGENT_REVIEW_BOTS_CONFIG_KEY));
+}
+
+function reviewBotsFrom(raw: unknown): string[] {
+  return normalizeReviewBots(raw) ?? [...DEFAULT_REVIEW_BOTS];
+}
+
+/** Replace the owner's review-bot list; null puts the default back. */
+export async function setReviewBots(bots: unknown): Promise<string[]> {
+  if (bots === null) {
+    await configSet(CODING_AGENT_REVIEW_BOTS_CONFIG_KEY, undefined);
+    return [...DEFAULT_REVIEW_BOTS];
+  }
+  const list = normalizeReviewBots(bots);
+  if (!list) throw new CodingAgentError("invalid", REVIEW_BOTS_REFUSAL);
+  await configSet(CODING_AGENT_REVIEW_BOTS_CONFIG_KEY, list);
+  return list;
+}
+
+/** The sentence a bad review-bot list gets, from the setter and the settings door alike. */
+export const REVIEW_BOTS_REFUSAL =
+  `The review bots must be a list of at most ${MAX_REVIEW_BOTS} GitHub logins or check names (letters, digits, spaces, . _ - / : ( ) [ ]), each at most ${MAX_REVIEW_BOT_CHARS} characters; null puts the default back.`;
 
 /** How many runs at once this box allows. Absent means the default. */
 export async function getMaxParallelRuns(): Promise<number> {
@@ -4777,6 +4892,13 @@ export async function getCodingAgentStatus(): Promise<CodingAgentStatus> {
     minTeamsAtOnce: MIN_TEAMS_AT_ONCE,
     maxTeamsAtOnce: MAX_TEAMS_AT_ONCE,
     teamsPerProject: teamsPerProjectFrom(config[CODING_TEAMS_PER_PROJECT_CONFIG_KEY]),
+    // Absent means the default cap (2); a value stored before it moved is kept.
+    fixRounds: resolveFixRounds({ project: null, stored: config[CODING_AGENT_REVIEW_ROUNDS_CONFIG_KEY], byProject: undefined }),
+    minFixRounds: MIN_REVIEW_ROUNDS,
+    maxFixRounds: MAX_REVIEW_ROUNDS,
+    fixRoundsByProject: parseFixRoundsByProject(config[CODING_AGENT_REVIEW_ROUNDS_BY_PROJECT_CONFIG_KEY]),
+    reviewBots: reviewBotsFrom(config[CODING_AGENT_REVIEW_BOTS_CONFIG_KEY]),
+    defaultReviewBots: [...DEFAULT_REVIEW_BOTS],
     // The home, so a harness-project rule is still on the list the panels
     // read; the full context's directory walk is not worth it here.
     allowRules: normalizeAllowRules(config[CODING_AGENT_ALLOW_RULES_CONFIG_KEY], allowRuleHomeContext()),
@@ -11370,7 +11492,10 @@ function watchReviewLoop(runId: string): void {
     const review = run.review;
     const waitedMs = Date.now() - review.roundStartedAt;
 
-    const snapshot = await readReviewSnapshot(run.directory, review.prNumber);
+    // The owner's review-bot list, read each tick like the merge switch: it
+    // decides which account's review the loop waits for and asks.
+    const reviewBots = await getReviewBots();
+    const snapshot = await readReviewSnapshot(run.directory, review.prNumber, reviewBots);
     if ("error" in snapshot) {
       // A transient read says nothing, so the round goes on — under the same
       // ceiling a check that never completes gets. Without it a `gh` that kept
@@ -11452,7 +11577,7 @@ function watchReviewLoop(runId: string): void {
       const readying = verdict.action === "ready";
       const done = readying
         ? await markPullRequestReady(run.directory, review.prNumber)
-        : await requestCodeRabbitReview(run.directory, review.prNumber);
+        : await requestCodeRabbitReview(run.directory, review.prNumber, reviewBots);
       const current = loadRuns().find((r) => r.id === runId);
       if (!current?.review || current.review.state !== "polling") { stop(); return; }
       if (done.ok) {
@@ -11585,6 +11710,7 @@ async function startFixRun(runId: string, snapshot: ReviewSnapshot): Promise<"st
     // diff first. The findings are the same either way; what changes is that
     // one of the two readers has never seen this branch.
     fresh: fixPath.mode === "fresh",
+    reviewBots: snapshot.reviewBots,
   });
 
   try {

@@ -33,6 +33,9 @@ const setters = vi.hoisted(() => ({
   setHistoryRetention: vi.fn(),
   setGenerateMedia: vi.fn(),
   setCodingGitAuthor: vi.fn(),
+  setReviewRounds: vi.fn(),
+  setProjectReviewRounds: vi.fn(),
+  setReviewBots: vi.fn(),
   // The owner-only setters: the test proves none of them is ever reached.
   setCodingAgentEnabled: vi.fn(),
   setDefaultDirectory: vi.fn(),
@@ -93,6 +96,12 @@ const STATUS = {
   gitAuthorName: null,
   gitAuthorEmail: null,
   maxGitAuthorChars: 200,
+  fixRounds: 2,
+  minFixRounds: 0,
+  maxFixRounds: 6,
+  fixRoundsByProject: { shop: 1 },
+  reviewBots: ["coderabbitai", "coderabbit"],
+  defaultReviewBots: ["coderabbitai", "coderabbit"],
   // Fields of the status this door must NOT hand out or take.
   enabled: true,
   defaultDirectory: "/srv/projects",
@@ -167,6 +176,9 @@ beforeEach(async () => {
     policy: { mode },
     transcripts: [{ file: "/srv/home/box/.claude-ds/settings.json", state: mode === "everything" ? "pinned" : "released" }],
   }));
+  setters.setReviewRounds.mockImplementation(async (n: number) => n);
+  setters.setProjectReviewRounds.mockImplementation(async (patch: Record<string, number | null>) => patch);
+  setters.setReviewBots.mockImplementation(async (bots: string[] | null) => bots ?? ["coderabbitai", "coderabbit"]);
   setters.setCodingGitAuthor.mockImplementation(async (input: { name?: string | null; email?: string | null }) => ({
     ...(input.name !== undefined ? { name: input.name && input.name.trim() ? input.name.trim() : null } : {}),
     ...(input.email !== undefined ? { email: input.email && input.email.trim() ? input.email.trim() : null } : {}),
@@ -258,6 +270,12 @@ describe("GET", () => {
       generateMedia: true,
       gitAuthorName: null,
       gitAuthorEmail: null,
+      fixRounds: 2,
+      minFixRounds: 0,
+      maxFixRounds: 6,
+      fixRoundsByProject: { shop: 1 },
+      reviewBots: ["coderabbitai", "coderabbit"],
+      defaultReviewBots: ["coderabbitai", "coderabbit"],
     });
     expect(body.roleEffortLevels).toEqual(["low", "medium", "high", "xhigh", "max", "ultracode"]);
     for (const key of ["enabled", "defaultDirectory", "realBrowser", "allowRules", "injectSecrets", "setupComplete", "provider", "providers"]) {
@@ -321,6 +339,12 @@ describe("each settable field round-trips through the enable route's own setter"
     ["teamsAtOnce", { teamsAtOnce: 2 }, () => setters.setTeamsAtOnce, 2],
     ["teamsPerProject", { teamsPerProject: "multi" }, () => setters.setTeamsPerProject, "multi"],
     ["generateMedia", { generateMedia: false }, () => setters.setGenerateMedia, false],
+    ["fixRounds", { fixRounds: 3 }, () => setters.setReviewRounds, 3],
+    ["fixRounds", { fixRounds: 0 }, () => setters.setReviewRounds, 0],
+    ["fixRoundsByProject", { fixRoundsByProject: { shop: 1, blog: null } }, () => setters.setProjectReviewRounds, { shop: 1, blog: null }],
+    ["reviewBots", { reviewBots: ["sourcery-ai", "Sourcery"] }, () => setters.setReviewBots, ["sourcery-ai", "Sourcery"]],
+    ["reviewBots", { reviewBots: [] }, () => setters.setReviewBots, []],
+    ["reviewBots", { reviewBots: null }, () => setters.setReviewBots, null],
   ] as const)("%s", async (field, body, setter, value) => {
     const res = await POST(post(body, agent()));
     expect(res.status).toBe(200);
@@ -420,6 +444,19 @@ describe("a bad value is refused whole, before any setter runs, in the enable ro
     [{ roleModels: { lead: { effort: "low" } } }, /Unknown role "lead"/],
     [{ roleModels: { planner: { model: "claude-sonnet-5" } } }, /names a model, so roleModels.planner.provider must name the account/],
     [{ roleModels: { worker: { effort: "turbo" } } }, /roleModels.worker.effort must be one of/],
+    [{ fixRounds: 7 }, /fix-round cap must be a whole number between 0 and 6/],
+    [{ fixRounds: -1 }, /fix-round cap must be a whole number between 0 and 6/],
+    [{ fixRounds: 1.5 }, /fix-round cap must be a whole number between 0 and 6/],
+    [{ fixRounds: "2" }, /fix-round cap must be a whole number between 0 and 6/],
+    [{ fixRounds: null }, /fix-round cap must be a whole number between 0 and 6/],
+    [{ fixRoundsByProject: { shop: 9 } }, /project's fix-round cap must be a whole number between 0 and 6/],
+    [{ fixRoundsByProject: { ".clawbox": 1 } }, /must be a project's name/],
+    [{ fixRoundsByProject: { "../etc": 1 } }, /must be a project's name/],
+    [{ fixRoundsByProject: {} }, /per-project fix-round caps must be an object/],
+    [{ fixRoundsByProject: [1] }, /per-project fix-round caps must be an object/],
+    [{ reviewBots: "coderabbitai" }, /review bots must be a list/],
+    [{ reviewBots: ["a;rm -rf /"] }, /review bots must be a list/],
+    [{ reviewBots: [7] }, /review bots must be a list/],
   ])("%j", async (body, message) => {
     const res = await POST(post({ reviewPass: true, ...body }, agent()));
     expect(res.status).toBe(400);

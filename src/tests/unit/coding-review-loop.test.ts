@@ -212,6 +212,16 @@ describe("the review loop's watcher", () => {
     expect(run?.progress.join("\n")).toMatch(/Merged into the base branch/);
   });
 
+  it("reads GitHub under the OWNER's review-bot list, not a name in code (TASK-3448)", async () => {
+    review.readReviewSnapshot.mockResolvedValue(snap());
+    await boot({ coding_agent_review_bots: ["sourcery-ai", "Sourcery"] });
+    writeRecord();
+
+    lib.resumePullRequestWatches();
+    await vi.waitFor(() => { expect(lib.getRun(RUN_ID)?.review?.state).toBe("clean"); });
+    expect(review.readReviewSnapshot).toHaveBeenCalledWith(home, PR_NUMBER, ["sourcery-ai", "Sourcery"]);
+  });
+
   it("records what the poll saw even while it goes on waiting", async () => {
     review.readReviewSnapshot.mockResolvedValue(snap({
       checks: [{ name: "tests", state: "pending", url: null }],
@@ -338,7 +348,7 @@ describe("the review loop's watcher", () => {
 
     lib.resumePullRequestWatches();
     await vi.waitFor(() => { expect(lib.getRun(RUN_ID)?.review?.state).toBe("clean"); });
-    expect(review.readReviewSnapshot).toHaveBeenCalledWith(home, PR_NUMBER);
+    expect(review.readReviewSnapshot).toHaveBeenCalledWith(home, PR_NUMBER, ["coderabbitai", "coderabbit"]);
     // The round that died is not handed back: it was spent.
     expect(lib.getRun(RUN_ID)?.review?.round).toBe(1);
   });
@@ -383,7 +393,7 @@ describe("the review loop's watcher", () => {
     await vi.waitFor(() => { expect(lib.getRun(RUN_ID)?.review?.codeRabbitAskedFor).toBe(head); });
 
     expect(review.requestCodeRabbitReview).toHaveBeenCalledTimes(1);
-    expect(review.requestCodeRabbitReview).toHaveBeenCalledWith(home, PR_NUMBER);
+    expect(review.requestCodeRabbitReview).toHaveBeenCalledWith(home, PR_NUMBER, ["coderabbitai", "coderabbit"]);
     expect(github.mergePullRequest).not.toHaveBeenCalled();
     expect(lib.getRun(RUN_ID)?.review?.state).toBe("polling");
     expect(lib.getRun(RUN_ID)?.review?.round).toBe(1);
