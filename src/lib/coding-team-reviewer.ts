@@ -19,6 +19,7 @@
  */
 
 import { MAX_TASK_CHARS, TEAM_TASK_CHARS } from "@/lib/coding-agent";
+import { boundEvidence, parseCheckerAnswer, type AcceptanceCheck, type CheckerAnswer } from "@/lib/coding-acceptance";
 
 export interface Verdict {
   verdict: "accepted" | "rejected";
@@ -60,6 +61,28 @@ export const FINAL_REVIEWER_BRIEF = [
  * its own session: short and strict, so the second answer is the object.
  */
 export const REVIEWER_NUDGE = 'Answer with the JSON verdict object only, nothing else: {"verdict": "accepted" | "rejected", "notes": string}.';
+
+/** The re-ask of a reviewer whose task holds acceptance checks: the same, with the checks' results in the object. */
+export function reviewerNudge(withChecks: boolean): string {
+  return withChecks
+    ? 'Answer with the JSON verdict object only, nothing else: {"verdict": "accepted" | "rejected", "notes": string, "checks": [{"id": "c1", "result": "pass" | "fail" | "unverified", "evidence": string}]}.'
+    : REVIEWER_NUDGE;
+}
+
+/**
+ * A reviewer brief with the ask for the task's acceptance checks after it —
+ * only for a task that holds a list, so the brief constants are the briefs,
+ * byte for byte, otherwise (and whenever the owner's switch is off). The
+ * reviewer IS the task's checker: one run, its verdict and a result per check.
+ * With a shell it runs what each check needs; in place it may run nothing that
+ * writes, so a check that needs a run is answered unverified — never a failure.
+ */
+export function withReviewChecks(brief: string, shell: boolean): string {
+  const how = shell
+    ? "gather the evidence each one names — run its test or its command, capture its screenshot with your browser tools, read its file — and judge it"
+    : "you may run nothing that writes here, so judge a file check by reading the file, and answer unverified for a check that needs a run (a test, a command, a screenshot), saying what you read instead";
+  return `${brief} This task holds acceptance checks, listed in your task: ${how}. Add them to your verdict object as "checks": [{"id": "c1", "result": "pass" | "fail" | "unverified", "evidence": "what you ran or looked at, and what it showed"}], one entry for every check, by its id. fail when the evidence shows the check does not hold; unverified only when the evidence could not be gathered, saying why. A failed check rejects the task.`;
+}
 
 /**
  * The reviewer of a team with a branch: not read-only, in a throwaway
@@ -107,7 +130,7 @@ export interface ReviewCheckout {
  * a test or a helper beside the task's files is usually the task's own),
  * what the worker said — inside TEAM_TASK_CHARS.
  */
-export function reviewerTask(input: { taskId: string; description: string; files: string[]; strayed?: string[]; report: string; goal: string; checkout?: ReviewCheckout | null }): string {
+export function reviewerTask(input: { taskId: string; description: string; files: string[]; strayed?: string[]; report: string; goal: string; checkout?: ReviewCheckout | null; checks?: readonly AcceptanceCheck[] | null }): string {
   const named = input.files.slice(0, MAX_REVIEW_FILES);
   const more = input.files.length - named.length;
   const strayed = (input.strayed ?? []).slice(0, MAX_REVIEW_FILES);
@@ -118,6 +141,8 @@ export function reviewerTask(input: { taskId: string; description: string; files
     checkout ? `Your folder: ${checkout.folder} — a throwaway checkout of the team's branch ${checkout.branch}${checkout.base ? `, forked from ${checkout.base}` : ""}. The project itself is at ${checkout.project}; if the checks need its dependencies, link them (ln -s ${checkout.project}/node_modules node_modules) or install them here.` : "",
     input.files.length ? `Files the worker changed:\n${named.map((f) => `- ${f}`).join("\n")}${more > 0 ? `\n- … and ${more} more` : ""}` : "The worker's branch changed no files.",
     strayed.length ? `Files outside the task's hint (judge whether they belong to the task — a test or a helper beside its files usually does; a change to another task's files does not):\n${strayed.map((f) => `- ${f}`).join("\n")}` : "",
+    // Before the report, which the cut below takes first: the checks are what the verdict is read against.
+    input.checks?.length ? `Acceptance checks — this task is done when they hold; answer a result for each beside your verdict:\n${input.checks.map((c) => `- ${c.id} (${c.evidence}): ${c.text}`).join("\n")}` : "",
     `The worker's report:\n${input.report.trim() || "(none)"}`,
   ].filter(Boolean).join("\n\n");
   return text.length > TEAM_TASK_CHARS ? `${text.slice(0, TEAM_TASK_CHARS - 1)}…` : text;
@@ -177,6 +202,27 @@ export function parseVerdict(text: string | null | undefined): { ok: true; verdi
   const notes = typeof obj.notes === "string" ? obj.notes.trim().slice(0, MAX_NOTES_CHARS) : "";
   if (obj.verdict === "rejected" && !notes) return { ok: false, reason: "The reviewer rejected the task without saying why." };
   return { ok: true, verdict: { verdict: obj.verdict, notes } };
+}
+
+/**
+ * The results a reviewer (or a team's checker) gave for the task's acceptance
+ * checks, read with the checker's own parser — strict: an answer missing a
+ * check, or with none at all, is no answer, and the verdict is then the
+ * reviewer's alone. `inPlace`: the reviewer was read-only, so a check that
+ * needs a run (anything but a file) could not be run — it is `unverified`
+ * whatever was answered, never a failure, with what the reviewer said kept.
+ */
+export function reviewChecks(text: string | null | undefined, checks: readonly AcceptanceCheck[], inPlace: boolean): CheckerAnswer {
+  const answer = parseCheckerAnswer(text, checks);
+  if (!answer.ok || !inPlace) return answer;
+  return {
+    ok: true,
+    results: answer.results.map((r) => {
+      const check = checks.find((c) => c.id === r.id);
+      if (!check || check.evidence === "file" || r.result === "unverified") return r;
+      return { ...r, result: "unverified" as const, evidence: boundEvidence(`Not run: the reviewer may run nothing that writes here. It said ${r.result}: ${r.evidence}`) };
+    }),
+  };
 }
 
 /** How much of a verdict-less answer the board quotes: enough to see why, inside an alert's one line. */

@@ -35,6 +35,7 @@ import { MODEL_ROLES, type ModelRole } from "@/lib/coding-role-models";
 import path, { untraced } from "@/lib/runtime-path";
 import { randomBytes } from "crypto";
 import { DATA_DIR } from "@/lib/config-store";
+import { parseRunAcceptance, type RunAcceptance } from "@/lib/coding-acceptance";
 import {
   MAX_TEAM_MESSAGE_CHARS,
   MAX_TEAM_MESSAGES_PER_RUN,
@@ -290,6 +291,16 @@ export interface TeamTask {
    * before the field reads as 0.
    */
   reviewReoffers: number;
+  /**
+   * The checks that define done for this task, and what its reviewer or
+   * checker found — the record a run carries (src/lib/coding-acceptance.ts).
+   * Null when the owner's acceptance switch was off when the task was posted,
+   * and on a board from before the field. `given` is a list the planner (or
+   * the lead) wrote; otherwise the task's worker drafts it and the team copies
+   * it here when that worker settles. Kept through every reopen and hold: the
+   * list is the task's, whichever attempt works to it.
+   */
+  acceptance: RunAcceptance | null;
   created_at: number;
   updated_at: number;
 }
@@ -872,6 +883,9 @@ function normalizeTask(raw: unknown): TeamTask | null {
     ciReoffers: typeof t.ciReoffers === "number" && Number.isInteger(t.ciReoffers) && t.ciReoffers >= 0 ? t.ciReoffers : 0,
     budgetReoffers: typeof t.budgetReoffers === "number" && Number.isInteger(t.budgetReoffers) && t.budgetReoffers >= 0 ? t.budgetReoffers : 0,
     reviewReoffers: typeof t.reviewReoffers === "number" && Number.isInteger(t.reviewReoffers) && t.reviewReoffers >= 0 ? t.reviewReoffers : 0,
+    // Read as strictly as a run's: a board from before the field, or a record
+    // that is not what the box wrote, is a task with no list.
+    acceptance: parseRunAcceptance(t.acceptance),
     created_at: typeof t.created_at === "number" ? t.created_at : 0,
     updated_at: typeof t.updated_at === "number" ? t.updated_at : 0,
     // A task's `role` (`bulk`, until 2026-10-30) is not read back: every task is a worker's.
@@ -1016,7 +1030,7 @@ export function setRepoMap(board: TeamBoard, actor: Actor, raw: unknown): RepoMa
 export function postTask(
   board: TeamBoard,
   actor: Actor,
-  input: { task_description: string; depends_on?: string[]; files_hint?: string[]; origin?: "plan" | "lead"; note?: string },
+  input: { task_description: string; depends_on?: string[]; files_hint?: string[]; origin?: "plan" | "lead"; note?: string; acceptance?: RunAcceptance | null },
 ): TeamTask {
   if (actor.kind !== "planner") throw new BoardAccessError(actor, "post_task", `Only the planner posts tasks; ${describeActor(actor)} may not.`);
   if (board.tasks.length >= MAX_TEAM_TASKS) throw new Error(`A team holds at most ${MAX_TEAM_TASKS} tasks.`);
@@ -1052,6 +1066,8 @@ export function postTask(
     ciReoffers: 0,
     budgetReoffers: 0,
     reviewReoffers: 0,
+    // Read again, not taken as sent: only the record the box writes goes on the board.
+    acceptance: parseRunAcceptance(input.acceptance ?? null),
     created_at: now,
     updated_at: now,
   };
@@ -1323,6 +1339,28 @@ export function reopenAfterStop(board: TeamBoard, actor: Actor, taskId: string, 
   task.assigned_to = null;
   task.updated_at = now;
   append(board, { ts: now, actor, type: "budget", task_id: taskId, message: `Task ${taskId} re-offered after the team stopped its worker: ${firstLine(notes)}` });
+  return task;
+}
+
+/**
+ * A task's acceptance record, replaced: the list its worker drafted, copied
+ * on when that worker settled, or what its reviewer or checker found. The
+ * system's alone — the orchestrator writes what a run answered, as it does a
+ * verdict — and only onto a task that holds a record (the owner's switch was
+ * on when it was posted). `line`, when given, goes on the log as a note.
+ */
+export function setTaskAcceptance(board: TeamBoard, actor: Actor, taskId: string, raw: RunAcceptance, line?: string): TeamTask {
+  if (actor.kind !== "system") throw new BoardAccessError(actor, "acceptance", `Only the system records a task's acceptance checks; ${describeActor(actor)} may not.`);
+  const task = requireTask(board, taskId);
+  if (!task.acceptance) throw new Error(`Task ${taskId} holds no acceptance checks.`);
+  const acceptance = parseRunAcceptance(raw);
+  if (!acceptance) throw new Error(`Task ${taskId}'s acceptance record is not one the box writes.`);
+  const now = Date.now();
+  task.acceptance = acceptance;
+  task.updated_at = now;
+  board.updatedAt = now;
+  const said = (line ?? "").trim();
+  if (said) append(board, { ts: now, actor, type: "note", task_id: taskId, message: firstLine(said, 300) });
   return task;
 }
 

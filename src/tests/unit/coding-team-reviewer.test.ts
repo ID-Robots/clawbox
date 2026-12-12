@@ -4,7 +4,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { TEAM_TASK_CHARS } from "@/lib/coding-agent";
-import { ANSWER_HEAD_CHARS, answerHead, FINAL_REVIEWER_BRIEF, MAX_NOTES_CHARS, MAX_REVIEW_FILES, parseVerdict, reviewerTask, REVIEWER_BRIEF, REVIEWER_NUDGE, SHELL_REVIEWER_BRIEF } from "@/lib/coding-team-reviewer";
+import { ANSWER_HEAD_CHARS, answerHead, FINAL_REVIEWER_BRIEF, MAX_NOTES_CHARS, MAX_REVIEW_FILES, parseVerdict, reviewChecks, reviewerNudge, reviewerTask, REVIEWER_BRIEF, REVIEWER_NUDGE, SHELL_REVIEWER_BRIEF, withReviewChecks } from "@/lib/coding-team-reviewer";
 
 describe("parseVerdict", () => {
   it("reads a bare object, a fenced one, and one buried in prose", () => {
@@ -165,5 +165,71 @@ describe("the final reviewer's task", () => {
     expect(text.length).toBeLessThanOrEqual(TEAM_TASK_CHARS);
     // The digest keeps its full room beside the longest goal.
     expect(finalReviewRoom({ goal: "g".repeat(MAX_TASK_CHARS), ...where })).toBeGreaterThanOrEqual(MAX_DIGEST_CHARS);
+  });
+});
+
+/**
+ * TASK-3451: a task that holds acceptance checks has its reviewer judge them
+ * beside its verdict — one run, the reviewer IS the checker. The briefs are
+ * extended through a wrapper, so the constants are the briefs, byte for byte,
+ * for a task with no list; the answer is read with the checker's own parser.
+ */
+describe("a reviewer's acceptance checks (TASK-3451)", () => {
+  const checks = [
+    { id: "c1", text: "npm test passes", evidence: "test" as const, origin: "agent" as const },
+    { id: "c2", text: "index.html has a <title>", evidence: "file" as const, origin: "agent" as const },
+  ];
+
+  it("asks for a result and evidence per check only through the wrapper — the brief constants name no checks", () => {
+    for (const brief of [REVIEWER_BRIEF, SHELL_REVIEWER_BRIEF]) expect(brief).not.toMatch(/"checks"/);
+    const shell = withReviewChecks(SHELL_REVIEWER_BRIEF, true);
+    expect(shell.startsWith(`${SHELL_REVIEWER_BRIEF} `)).toBe(true);
+    expect(shell).toMatch(/run its test or its command, capture its screenshot/);
+    expect(shell).toMatch(/"checks": \[\{"id": "c1", "result": "pass" \| "fail" \| "unverified", "evidence"/);
+    expect(shell).toMatch(/A failed check rejects the task/);
+    const inPlace = withReviewChecks(REVIEWER_BRIEF, false);
+    expect(inPlace.startsWith(`${REVIEWER_BRIEF} `)).toBe(true);
+    expect(inPlace).toMatch(/answer unverified for a check that needs a run \(a test, a command, a screenshot\)/);
+    expect(inPlace).not.toMatch(/run its test/);
+    expect(reviewerNudge(false)).toBe(REVIEWER_NUDGE);
+    expect(reviewerNudge(true)).toMatch(/"checks": \[\{"id": "c1"/);
+  });
+
+  it("lists the checks in the task text before the worker's report — and a task with none reads as it always did", () => {
+    const base = { taskId: "t1", description: "Scaffold index.html", files: ["index.html"], report: "done", goal: "a site" };
+    expect(reviewerTask({ ...base, checks: [] })).toBe(reviewerTask(base));
+    const text = reviewerTask({ ...base, checks });
+    expect(text).toContain("Acceptance checks — this task is done when they hold; answer a result for each beside your verdict:\n- c1 (test): npm test passes\n- c2 (file): index.html has a <title>");
+    expect(text.indexOf("Acceptance checks")).toBeLessThan(text.indexOf("The worker's report"));
+    expect(reviewerTask({ ...base, report: "r".repeat(TEAM_TASK_CHARS), checks })).toContain("- c2 (file): index.html has a <title>");
+  });
+
+  it("reads a result per check out of the same object as the verdict, with the checker's parser", () => {
+    const answer = JSON.stringify({ verdict: "accepted", notes: "fine", checks: [
+      { id: "c1", result: "pass", evidence: "npm test: 12 passed" },
+      { id: "c2", result: "fail", evidence: "index.html has no <title>" },
+    ] });
+    expect(parseVerdict(answer)).toEqual({ ok: true, verdict: { verdict: "accepted", notes: "fine" } });
+    expect(reviewChecks(answer, checks, false)).toEqual({ ok: true, results: [
+      { id: "c1", result: "pass", evidence: "npm test: 12 passed" },
+      { id: "c2", result: "fail", evidence: "index.html has no <title>" },
+    ] });
+    // No results, or not one for every check: no answer — the verdict is the reviewer's alone.
+    expect(reviewChecks('{"verdict":"accepted","notes":""}', checks, false)).toMatchObject({ ok: false });
+    expect(reviewChecks(JSON.stringify({ verdict: "accepted", notes: "", checks: [{ id: "c1", result: "pass", evidence: "ok" }] }), checks, false)).toMatchObject({ ok: false, reason: expect.stringMatching(/did not answer for c2/) });
+  });
+
+  it("in place — a read-only reviewer — takes a check that needs a run as unverified, never a failure; a file check stands", () => {
+    const answer = JSON.stringify({ verdict: "rejected", notes: "no title", checks: [
+      { id: "c1", result: "fail", evidence: "could not run npm test" },
+      { id: "c2", result: "fail", evidence: "index.html has no <title>" },
+    ] });
+    const read = reviewChecks(answer, checks, true);
+    expect(read).toEqual({ ok: true, results: [
+      { id: "c1", result: "unverified", evidence: "Not run: the reviewer may run nothing that writes here. It said fail: could not run npm test" },
+      { id: "c2", result: "fail", evidence: "index.html has no <title>" },
+    ] });
+    // With a shell, the same answer fails both.
+    expect(reviewChecks(answer, checks, false)).toMatchObject({ ok: true, results: [{ result: "fail" }, { result: "fail" }] });
   });
 });
