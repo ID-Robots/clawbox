@@ -40,6 +40,9 @@ import { openclawWorkspaceDir } from "@/lib/language-persona";
 import { CONFIG_PATH, resolveWorkspaceValue } from "@/lib/openclaw-config";
 import { openclawDefaultAgentId, rosterWorkspace } from "@/lib/openclaw-default-agent";
 import { GatewayRpcError, GatewayWsUnavailableError, gatewayWsCall } from "@/lib/openclaw-gateway-ws";
+// The apps rule (TASK-3423) is one text for both runtimes: pre-start renders the
+// same file into AGENTS.md, and Hermes gets it from scripts/hermes-plugins/clawbox_local_lean.
+import appsRule from "../../config/clawbox-apps-rule.json";
 
 export interface ClawboxAgentsSection {
   /** The section's own heading, which is also its marker: matched as a whole line. */
@@ -112,6 +115,7 @@ export const CLAWBOX_AGENTS_SECTIONS: readonly ClawboxAgentsSection[] = [
       + "gets a plain answer, with no card. Only if `tool_search` cannot find `ask_user` either, ask in one short "
       + "message.",
   ], "Appended the owner-questions rule to AGENTS.md"),
+  section(appsRule.heading, appsRule.paragraphs, "Appended the apps rule to AGENTS.md"),
 ];
 
 /** pre-start trims these, and only these, off the end of a line before it compares. */

@@ -8,6 +8,7 @@ import {
   LEAN_TOOLS as OPENCLAW_LEAN_TOOLS,
 } from "../../../scripts/openclaw-plugins/clawbox-local-lean/local-lean.mjs";
 import { clampReasoningForProvider, HERMES_REASONING_LEVELS, isThinkingOnLevel } from "@/lib/hermes-reasoning";
+import { CLAWBOX_AGENTS_SECTIONS } from "@/lib/clawbox-agents-sections";
 
 // Starts a real process (python3): vitest's 5 s test default is not enough on
 // a loaded CI runner. See src/tests/unit/test-timeout-hygiene.test.ts.
@@ -139,6 +140,27 @@ d("Hermes clawbox_local_lean middleware — which calls are lean", () => {
     expect(out.answer?.source).toBe("clawbox_local_lean");
     expect(out.answer?.request.tools?.length).toBe(6);
     expect(out.cloud).toBeNull();
+  });
+
+  it("hands Hermes the apps rule as one prompt section, the text AGENTS.md gets on OpenClaw (TASK-3423)", () => {
+    const out = py<{ sections: Array<[string, string]>; old: string[] }>(
+      [
+        "import clawbox_local_lean as p",
+        "class Ctx:",
+        "    def __init__(self): self.kinds = []; self.sections = []",
+        "    def register_middleware(self, kind, fn): self.kinds.append(kind)",
+        "    def register_system_prompt_section(self, id, content): self.sections.append([id, content])",
+        "class OldCtx:",
+        "    def __init__(self): self.kinds = []",
+        "    def register_middleware(self, kind, fn): self.kinds.append(kind)",
+        "ctx = Ctx(); p.register(ctx); old = OldCtx(); p.register(old)",
+        "print(json.dumps({'sections': ctx.sections, 'old': old.kinds}, ensure_ascii=False))",
+      ].join("\n"),
+    );
+    const agents = CLAWBOX_AGENTS_SECTIONS.find((s) => s.heading === "## Apps on this ClawBox");
+    expect(out.sections).toEqual([["clawbox-apps", agents?.payload.trim()]]);
+    // A Hermes without prompt sections still gets the lean middleware.
+    expect(out.old).toEqual(["llm_request", "llm_execution"]);
   });
 
   it("never fails the call: a request it cannot read goes out unchanged", () => {
