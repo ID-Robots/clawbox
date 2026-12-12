@@ -1387,6 +1387,45 @@ describe("spoken replies in the desktop chat", () => {
     expect(play).toHaveBeenCalledTimes(1);
   });
 
+  /**
+   * A trial ClawBox (TASK-3380): the claim turns all three voice switches on,
+   * and the owner's "Auto-play every spoken reply" wins over the trial's
+   * typed-means-silent rule — a typed question's reply is spoken, its short
+   * answer with "Short spoken answers" on.
+   */
+  it("on a trial box, speaks a typed question's reply once auto-play is on", async () => {
+    trialBox = true;
+    autoPlayAllAnswer = true;
+    replyText = "Fine, thanks.";
+    render(<ChatPopup isOpen onClose={() => {}} />);
+    await waitFor(() => expect(usersMeReads).toBeGreaterThan(0));
+    await act(async () => { await new Promise((r) => setTimeout(r, 30)); });
+    await typeIntoTheChat();
+    await waitFor(() => expect(speakBodies).toEqual([SPEAK_BODY]));
+    await waitFor(() => expect(play).toHaveBeenCalledTimes(1));
+  });
+
+  it("on a trial box, plays a typed reply's short answer once auto-play and short answers are on", async () => {
+    trialBox = true;
+    shortSpokenAnswer = true;
+    autoPlayAllAnswer = true;
+    replyText = LONG_REPLY;
+    streamDeltas = LONG_DELTAS;
+    const releaseFinal = holdTheFinal();
+    render(<ChatPopup isOpen onClose={() => {}} />);
+    await waitFor(() => expect(usersMeReads).toBeGreaterThan(0));
+    await act(async () => { await new Promise((r) => setTimeout(r, 30)); });
+    await askWhileItStreams();
+    await waitFor(() => expect(speakBodies).toEqual([speakBody(SHORT_ANSWER)]));
+    await waitFor(() => expect(play).toHaveBeenCalledTimes(1));
+
+    await act(async () => { releaseFinal(); });
+    await waitFor(() => expect(screen.queryByTestId("chat-turn-status")).toBeNull());
+    await settleAfterTheTurn();
+    expect(speakBodies).toHaveLength(1);
+    expect(play).toHaveBeenCalledTimes(1);
+  });
+
   it("makes a typed reply's clip to press from its short answer, at the final, while auto-play is off", async () => {
     // Nobody is waiting to hear it, so nothing is raced from the stream.
     shortSpokenAnswer = true;

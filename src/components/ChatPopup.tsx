@@ -5375,17 +5375,19 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
    * said it has no voice at all. The switch itself is `speakReply`'s own first
    * line, so it is checked in exactly one place for both callers.
    *
-   * Never on a trial ClawBox (TASK-3380): there the reply follows the input —
-   * a typed question gets text alone, a spoken one is still spoken back (that
-   * is `aloud`, which never asks this), and its Hermes chat route attaches no
-   * clip either.
+   * Not on a trial ClawBox (TASK-3380) by default: there the reply follows the
+   * input — a typed question gets text alone, a spoken one is still spoken
+   * back (that is `aloud`, which never asks this), and its Hermes chat route
+   * attaches no clip either. The owner's "Auto-play every spoken reply" wins
+   * over that rule: with it on, a typed question's reply is owed its clip and
+   * played as on any box (its short answer with "Short spoken answers" on).
    */
   const chatOwesAClip = useCallback((asked: boolean, audio: string[]) => (
     asked
     && spokenReplyTriggerRef.current === 'chat'
     && audio.length === 0
     && voiceCanSpeakRef.current !== false
-    && !trialRef.current
+    && (!trialRef.current || voiceAutoPlayAllRef.current)
   ), [])
   /**
    * Give a reply that has landed whatever voice it is owed.

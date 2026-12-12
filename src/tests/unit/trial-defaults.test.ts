@@ -91,7 +91,9 @@ vi.mock("@/lib/openclaw-auth-ops", () => ({
 }));
 vi.mock("@/lib/prime-radiant/shard-index", () => ({ reindexPrimeRadiantVault: mem.vault }));
 
+import { set as storeSet } from "@/lib/config-store";
 import { withProviderChangeLock } from "@/lib/provider-change-lock";
+import { VOICE_AUTO_PLAY_ALL_KEY, VOICE_SHORT_SPOKEN_KEY } from "@/lib/voice-reply";
 import {
   FIRST_INDEX_PAUSE_MS,
   FIRST_INDEX_TRIES,
@@ -147,6 +149,8 @@ describe("runTrialClaimDefaults on a box without trial.env", () => {
     expect(oc.readConfig).not.toHaveBeenCalled();
     expect(oc.runOpenclawConfigSetBatch).not.toHaveBeenCalled();
     expect(voice.enableVoiceAutoReplyIfUnset).not.toHaveBeenCalled();
+    // All three voice switches stay off: nothing is written to the store.
+    expect(storeSet).not.toHaveBeenCalled();
     expect(cloud.applyClawaiCloudDefaults).not.toHaveBeenCalled();
     expect(gw.ask).not.toHaveBeenCalled();
     // Memory Shard stays as the owner left it: off, no schedule, nothing reset.
@@ -158,6 +162,35 @@ describe("runTrialClaimDefaults on a box without trial.env", () => {
 });
 
 describe("runTrialClaimDefaults: voice (TASK-3380)", () => {
+  /** The desktop chat's two own voice switches, already answered by the owner. */
+  const chatSwitchesAnswered = () => {
+    mem.store.set(VOICE_AUTO_PLAY_ALL_KEY, true);
+    mem.store.set(VOICE_SHORT_SPOKEN_KEY, true);
+  };
+
+  it("turns all three Settings -> Voice switches on where nothing is stored", async () => {
+    await expect(runTrialClaimDefaults(TOKEN)).resolves.toMatchObject({ voice: "applied" });
+    expect(voice.enableVoiceAutoReplyIfUnset).toHaveBeenCalledWith("openclaw");
+    expect(storeSet).toHaveBeenCalledWith(VOICE_AUTO_PLAY_ALL_KEY, true);
+    expect(storeSet).toHaveBeenCalledWith(VOICE_SHORT_SPOKEN_KEY, true);
+  });
+
+  it("keeps the owner's own answer, a stored false included, and writes nothing on a store it cannot read", async () => {
+    mem.store.set(VOICE_AUTO_PLAY_ALL_KEY, false);
+    await runTrialClaimDefaults(TOKEN);
+    expect(storeSet).not.toHaveBeenCalledWith(VOICE_AUTO_PLAY_ALL_KEY, expect.anything());
+    expect(storeSet).toHaveBeenCalledWith(VOICE_SHORT_SPOKEN_KEY, true);
+
+    vi.mocked(storeSet).mockClear();
+    mem.store.clear();
+    mem.store.set("clawai_token", TOKEN);
+    mem.store.set("memory_shard_setup_complete", true);
+    mem.known = false;
+    await runTrialClaimDefaults(TOKEN);
+    expect(storeSet).not.toHaveBeenCalledWith(VOICE_AUTO_PLAY_ALL_KEY, expect.anything());
+    expect(storeSet).not.toHaveBeenCalledWith(VOICE_SHORT_SPOKEN_KEY, expect.anything());
+  });
+
   it("writes the cloud voice entry the boot script would, switches spoken replies on, then lets the cloud defaults select it", async () => {
     await expect(runTrialClaimDefaults(TOKEN)).resolves.toMatchObject({ voice: "applied" });
     expect(oc.runOpenclawConfigSetBatch).toHaveBeenCalledWith([[
@@ -180,6 +213,7 @@ describe("runTrialClaimDefaults: voice (TASK-3380)", () => {
   it("leaves an OpenAI-compatible voice the owner set up alone", async () => {
     oc.readConfig.mockResolvedValue({ tts: { providers: { openai: { baseUrl: "https://speech.example/v1", apiKey: "sk-own" } } } });
     voice.enableVoiceAutoReplyIfUnset.mockResolvedValue(false);
+    chatSwitchesAnswered();
     await expect(runTrialClaimDefaults(TOKEN)).resolves.toMatchObject({ voice: "already" });
     expect(oc.runOpenclawConfigSetBatch).not.toHaveBeenCalled();
   });
@@ -197,6 +231,7 @@ describe("runTrialClaimDefaults: voice (TASK-3380)", () => {
     oc.runOpenclawConfigSetBatch.mockClear();
     oc.readConfig.mockResolvedValue({ tts: { providers: { openai: { ...stamped, apiKey: TOKEN } } } });
     voice.enableVoiceAutoReplyIfUnset.mockResolvedValue(false);
+    chatSwitchesAnswered();
     await expect(runTrialClaimDefaults(TOKEN)).resolves.toMatchObject({ voice: "already" });
     expect(oc.runOpenclawConfigSetBatch).not.toHaveBeenCalled();
   });
