@@ -36,7 +36,7 @@ import { PAUSE_METER_NOUN, RUN_STATUSES, isRollingPauseMeter, pauseResetClock, p
 // Pure too, for the same reason: the review loop's shape and its fold, so the
 // tool cannot describe a state the server never writes.
 import { foldReviewChecks, type ReviewLoop } from "../../src/lib/coding-review-state";
-import { FIX_CAP_CHOICES_SENTENCE, type FixRounds } from "../../src/lib/coding-fix-rounds";
+import { FIX_CAP_CHOICES_SENTENCE, type FixCapStop, type FixRounds } from "../../src/lib/coding-fix-rounds";
 import { taskTitle } from "../../src/lib/task-title";
 // The effort levels a request may name — the same list the routes validate against.
 import { OFFERED_EFFORT_LEVELS } from "../../src/lib/coding-effort";
@@ -2168,6 +2168,8 @@ interface TeamPayload {
   /** The planner's map of what the goal touches. Absent from an older server, and before the plan. */
   repoMap?: { files: string[]; entryPoints: string[]; testCommands: string[]; gotchas: string[] } | null;
   finalReview?: { verdict: "accepted" | "rejected"; notes: string } | null;
+  /** Where the fix-round cap stopped the team for the owner (TASK-3448). Absent from an older server. */
+  fixCap?: FixCapStop | null;
   /** The pull request the goal asked for, opened by the team's orchestrator. Absent from an older server. */
   pr?: {
     number: number; url: string; branch: string; base: string;
@@ -2356,6 +2358,8 @@ function describeTeam(team: TeamPayload, withLog: boolean, edition: Ed): string 
   if (team.finalReview) {
     parts.push(`Final review: ${team.finalReview.verdict}${team.finalReview.notes ? ` — ${redact(firstLine(team.finalReview.notes, 200))}` : ""}`);
   }
+  const fixCap = describeFixCap(team.fixCap ? { used: team.fixCap.rounds, max: team.fixCap.max, bySource: {}, stop: team.fixCap } : null);
+  if (fixCap) parts.push(redact(fixCap));
   if (team.tasks.length === 0) {
     parts.push(team.status === "planning"
       ? (waits.some((w) => w.role === "planner") ? "The planner has not started yet: it waits for a free slot on the box." : "The planner is still reading the folder and writing the plan.")
@@ -2393,7 +2397,7 @@ function describeTeam(team: TeamPayload, withLog: boolean, edition: Ed): string 
     parts.push("Every task is complete and accepted. Summarise the task results for the user, naming the files.");
   } else if (team.status === "failed") {
     parts.push("The team stopped short. Tell the user what failed; a fresh coding_agent_run on the unfinished part is the way on.");
-  } else if (team.status === "stopped") {
+  } else if (team.status === "stopped" && !team.fixCap) {
     parts.push(OWNER_STOPPED_WORD);
   }
   return parts.join("\n");
@@ -2485,7 +2489,9 @@ export function registerCodingTeamTools(reg: Registrar, ctx: Pick<McpContext, "c
           complete: t.tasks.filter((x) => x.status === "complete").length,
           tasks_done: t.tasks.filter((x) => x.status === "complete").length,
           alerts: t.alerts,
-          ...(t.status === "stopped" ? { stopped_by: "the owner; do not start it again unless the user asks in a new message" } : {}),
+          ...(t.status === "stopped"
+            ? { stopped_by: t.fixCap ? "the fix-round cap; it needs the user: one more round, accept it as it is, or stop" : "the owner; do not start it again unless the user asks in a new message" }
+            : {}),
           ...(t.singleRun ? { single_run: true } : t.advice ? { advice: t.advice.reason === "one_task" ? "a single run would have been cheaper: one task" : `a single run would have been cheaper: ${t.advice.overlap}% of the files overlap` } : {}),
         })));
       }

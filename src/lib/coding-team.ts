@@ -72,6 +72,7 @@
 
 import { randomUUID } from "crypto";
 import fs from "fs";
+import { fixCapDetail, fixCapSentence } from "@/lib/coding-fix-rounds";
 import path from "@/lib/runtime-path";
 import { processStore } from "@/lib/process-store";
 import {
@@ -81,6 +82,7 @@ import {
   getMaxParallelRuns,
   getPrBodyIncludesTask,
   getRun,
+  getFixRoundsFor,
   getTeamDynamic,
   getTeamsAtOnce,
   getTeamsPerProject,
@@ -497,6 +499,9 @@ export async function startTeam(input: StartTeamInput): Promise<TeamView> {
   // flips it while this team works changes the next team, not this one. A
   // queued team reads it again when its turn comes.
   const dynamic = await getTeamDynamic();
+  // The cap on each task's fix rounds — the project's own, else the owner's —
+  // frozen on the board like the lead's switch (TASK-3448).
+  const fixRoundCap = await getFixRoundsFor({ projectId, directory });
   // The owner's two team settings as they stand NOW, like the lead's switch.
   // Teams at once read last: a limit lowered during the other reads holds.
   const homes = await multiFolderHomes();
@@ -514,7 +519,7 @@ export async function startTeam(input: StartTeamInput): Promise<TeamView> {
 
   // The owner's team is created in the owner's name; the assistant's by the
   // system on its behalf — the audit says which, and the routes gate on it.
-  const board = createBoard({ goal, projectId, directory, source: input.source, originSessionKey: input.originSessionKey, dynamic, effort }, input.source === "owner" ? OWNER : SYSTEM);
+  const board = createBoard({ goal, projectId, directory, source: input.source, originSessionKey: input.originSessionKey, dynamic, effort, fixRoundCap }, input.source === "owner" ? OWNER : SYSTEM);
   if ("wait" in turn) {
     setTeamStatus(board, SYSTEM, "queued", turn.wait);
     saveBoard(board);
@@ -577,7 +582,10 @@ export function ownerStopRefusal(work: OwnerStopWork): OwnerStoppedTeamError | n
   if (!board) return null;
   return new OwnerStoppedTeamError(
     board.id,
-    `The owner stopped coding team ${board.id} on this work ("${firstLine(board.goal, 120)}"), and a team the owner stopped stays stopped. `
+    (board.fixCap
+      // Stopped by the fix-round cap (TASK-3448): it waits for the owner's call just the same.
+      ? `Coding team ${board.id} stopped at the fix-round cap on this work ("${firstLine(board.goal, 120)}") and waits for the owner: one more round, accept it as it is, or stop. `
+      : `The owner stopped coding team ${board.id} on this work ("${firstLine(board.goal, 120)}"), and a team the owner stopped stays stopped. `)
     + "Start it again only when the user asks for that in a new message.",
   );
 }
@@ -663,6 +671,28 @@ async function assertTeamRolesReady(): Promise<void> {
 }
 
 /**
+ * The fix-round cap stopped one task's change (`board.fixCap`, TASK-3448):
+ * the team stops cleanly for the owner — the team's branch and its workers'
+ * branches kept, its runs stopped, no reviewer, final review or pull request
+ * asked for after it — `stopped`, with the open point in one sentence and the
+ * owner's three choices as the note. A bus subscriber, so it lands in the same
+ * step as the send-back the cap refused.
+ */
+function stopAtFixCap(team: LiveTeam): void {
+  const { board } = team;
+  const stop = board.fixCap;
+  if (!stop || team.stopRequested || isSettledStatus(board.status)) return;
+  team.stopRequested = true;
+  for (const runId of team.currentRunIds) {
+    try { stopRun(runId); } catch { /* already settled */ }
+  }
+  const point = stop.taskId ? `task ${stop.taskId} — ${stop.openPoint}` : stop.openPoint;
+  setTeamStatus(board, SYSTEM, "stopped", fixCapDetail(fixCapSentence(stop.rounds, point)));
+  saveBoard(board);
+  console.error(`[coding-team] ${board.id} stopped at the fix-round cap (${stop.rounds} of ${stop.max})`);
+}
+
+/**
  * The board's orchestrator, in this process, from its planner to its verdict;
  * the next queued team once it settles. `resumed`: a board the last web server
  * left working, picked back up where it was (`continueTeam`).
@@ -670,6 +700,9 @@ async function assertTeamRolesReady(): Promise<void> {
 function launchTeam(board: TeamBoard, resumed = false): void {
   const bus = new TeamBus(board);
   const team: LiveTeam = { board, bus, stopRequested: false, currentRunIds: new Set(), pendingMessages: new Map(), uncountedAlerts: 0, leadTurnsAt: [0, 0], held: new Map(), budgetStopped: new Set(), workerSlots: 1, done: Promise.resolve() };
+  // A task past the fix-round cap stops the team for the owner — FIRST, so
+  // nothing below sets anything in motion on a team that is stopping.
+  bus.subscribe(() => stopAtFixCap(team));
   // A task reopened — rejected, sent back by the suite, or itself held — sets
   // back whatever started on it, wherever the reopening came from.
   bus.subscribe((delivered) => holdDependents(team, delivered));
@@ -720,7 +753,9 @@ function announceTeamSettled(board: TeamBoard): void {
       console.error("[coding-team] notice failed:", err instanceof Error ? err.message : err);
     });
   }
-  if (board.source !== "agent" || board.status === "stopped") return;
+  // A team the owner stopped is not announced to the chat; one the fix-round
+  // cap stopped is — it is waiting for them.
+  if (board.source !== "agent" || (board.status === "stopped" && !board.fixCap)) return;
   void postTeamFinishedToOwnerAgent(board).catch((err: unknown) => {
     console.error(`[coding-team] the chat was not told that ${board.id} finished:`, err instanceof Error ? err.message : err);
   });
@@ -738,6 +773,15 @@ async function postTeamFinishedToOwnerAgent(board: TeamBoard): Promise<void> {
   const tasks = board.tasks.filter((t) => t.status !== "retired");
   const done = tasks.filter((t) => t.status === "complete").length;
   const gateway = await import("@/lib/openclaw-gateway-ws");
+  if (board.fixCap) {
+    // Fixed words and the board's own numbers; never the reviewer's.
+    await gateway.gatewayWsChatSendMain(
+      `[Coding team ${board.id}] stopped at the fix-round cap: task ${board.fixCap.taskId ?? "?"} used ${board.fixCap.rounds} of ${board.fixCap.max} fix rounds and still was not accepted${board.branch ? `; the work stays on branch ${board.branch}` : ""}.`
+      + ` It needs the user: one more round, accept it as it is, or stop. Read coding_team_status and tell them; do not start it again unless they ask.`,
+      { idempotencyKey: randomUUID(), timeoutMs: OWNER_AGENT_TIMEOUT_MS },
+    );
+    return;
+  }
   await gateway.gatewayWsChatSendMain(
     `[Coding team ${board.id}] finished: ${board.status} — ${done} of ${tasks.length} task${tasks.length === 1 ? "" : "s"} done${board.branch ? `, on branch ${board.branch}` : ""}.${teamMergeLine(board)} Read coding_team_status for the result and tell the user.`,
     { idempotencyKey: randomUUID(), timeoutMs: OWNER_AGENT_TIMEOUT_MS },
