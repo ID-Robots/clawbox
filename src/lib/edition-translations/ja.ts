@@ -1667,6 +1667,9 @@ export const ja: Record<string, string> = {
   "settings.anthropicAccounts.useForChat": "これらのアカウントをチャットにも使う",
   "settings.anthropicAccounts.useForChatHint": "チャット、Telegram、予定タスクをこれらのアカウントの Claude に切り替えます。1 つを使い切ると、コーディングの実行と同じように自動で次に移ります。追加のサインインは不要です。",
   "settings.anthropicAccounts.useForChatWorking": "チャットを設定しています…",
+  "settings.anthropicAccounts.chatFromListHint": "{label} はこの ClawBox の Anthropic アカウントにすでにサインインしています。チャットでも、もう一度サインインせずに使えます。",
+  "settings.anthropicAccounts.chatFromList": "{label} をチャットに使う",
+  "settings.anthropicAccounts.chatFromListOther": "別の Claude アカウントを追加するには、下でサインインしてください。",
   "settings.anthropicAccounts.allLimitedBanner": "すべてのアカウントが上限に達しています。最も早いリセットは {time} です。待機中の作業はその時点で自動的に再開します。",
   "settings.anthropicAccounts.noneCanAnswer": "応答できるアカウントがなく、自動で復帰するアカウントもありません。続けるにはいずれかを再認証してください。",
   "settings.anthropicAccounts.returnToPrimary": "上限がリセットされたら最初のアカウントに戻る",
@@ -1795,6 +1798,7 @@ export const ja: Record<string, string> = {
   "localModels.chatBannerTitle": "この ClawBox 上で動作しています。",
   "localModels.chatBannerBody": "ローカルモデルの読み込み中は、最初の返信に最大 1 分ほどかかることがあります。その後は速くなります。",
   "localModels.chatBannerDismiss": "このお知らせを閉じる",
+  "localModels.chatLeanNote": "このデバイス上のモデルは限られたツールだけを使い、スキルは使いません。すべて使うには、チャットをクラウドモデルに切り替えてください。",
   "localModels.chatLoading": "ローカルモデルを読み込み中…",
   "localModels.chatCompacting": "ローカルモデル向けに会話を短縮中…",
   // A long conversation switched to Local AI (TASK-2127): the card and its notes.

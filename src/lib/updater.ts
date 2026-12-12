@@ -2326,13 +2326,23 @@ async function syncCheckoutToUpstream(local: string, upstream: string, savedCode
   // on this device? — asked of the refs already on disk. Dropping the fetch
   // without asking that would be a false success: `reset --hard` to a ref that
   // was never fetched fails with git's own argv, and nothing would say why.
+  // The commit is resolved ONCE: the trial-support check and the reset both
+  // take this sha, so a version check moving `upstream` in between cannot make
+  // the reset install a commit that was never checked.
+  let target: string;
   try {
-    await execGit(PROJECT_DIR, ["rev-parse", "--verify", `${upstream}^{commit}`], gitOptions);
+    target = (await execGit(PROJECT_DIR, ["rev-parse", "--verify", `${upstream}^{commit}`], gitOptions)).stdout.trim();
   } catch {
     throw new Error(
       `This ClawBox has no local copy of ${upstream}. Step 1 of this update was supposed to fetch it — `
       + "run the update again, and if it keeps failing, GitHub may be refusing this address's anonymous requests.",
     );
+  }
+  // A trial box never moves onto code without trial support (TASK-3179): asked
+  // again of the very commit the reset below takes, which a fetch since the run's
+  // check before step 1 (step 1's own) may have moved. Nothing is touched yet.
+  if (existsSync(TRIAL_ENV_PATH) && (await showAtRef(target, "scripts/trial/pool-agent.mjs")) === null) {
+    throw new Error(TRIAL_TARGET_UNSUPPORTED_MESSAGE);
   }
   // SAVE, then reset and clean. Step 1 already saved whatever the tree held
   // when the update started (install.sh runs the same script before its own
@@ -2357,9 +2367,9 @@ async function syncCheckoutToUpstream(local: string, upstream: string, savedCode
   try {
     await git(["checkout", local]);
   } catch {
-    await git(["checkout", "-b", local, upstream]);
+    await git(["checkout", "-b", local, target]);
   }
-  await git(["reset", "--hard", upstream]);
+  await git(["reset", "--hard", target]);
   await git(["clean", "-fd"]);
 }
 

@@ -1667,6 +1667,9 @@ export const nl: Record<string, string> = {
   "settings.anthropicAccounts.useForChat": "Deze accounts ook voor de chat gebruiken",
   "settings.anthropicAccounts.useForChatHint": "Zet de chat, Telegram en de geplande taken over op Claude met deze accounts. Is er een op, dan gaan ze vanzelf over op de volgende, net als programmeerruns. Geen extra aanmelding.",
   "settings.anthropicAccounts.useForChatWorking": "De chat wordt ingesteld…",
+  "settings.anthropicAccounts.chatFromListHint": "{label} is al aangemeld op deze ClawBox, bij de Anthropic-accounts. De chat kan het ook gebruiken, zonder tweede aanmelding.",
+  "settings.anthropicAccounts.chatFromList": "{label} voor de chat gebruiken",
+  "settings.anthropicAccounts.chatFromListOther": "Of meld je hieronder aan om nog een Claude-account toe te voegen.",
   "settings.anthropicAccounts.allLimitedBanner": "Alle accounts beperkt, vroegste reset om {time}. Werk dat wacht gaat dan vanzelf verder.",
   "settings.anthropicAccounts.noneCanAnswer": "Geen enkel account kan antwoorden en geen enkel komt vanzelf terug. Verifieer er een opnieuw om verder te gaan.",
   "settings.anthropicAccounts.returnToPrimary": "Terug naar het eerste account zodra zijn limiet is gereset",
@@ -1795,6 +1798,7 @@ export const nl: Record<string, string> = {
   "localModels.chatBannerTitle": "Draait op deze ClawBox.",
   "localModels.chatBannerBody": "Het eerste antwoord kan tot een minuut duren terwijl het lokale model laadt. Daarna gaat het sneller.",
   "localModels.chatBannerDismiss": "Deze melding verbergen",
+  "localModels.chatLeanNote": "Dit model op het apparaat werkt met een beperkte set tools en zonder skills. Zet de chat op een cloudmodel voor de volledige set.",
   "localModels.chatLoading": "Lokaal model laden…",
   "localModels.chatCompacting": "Gesprek inkorten voor het lokale model…",
   // A long conversation switched to Local AI (TASK-2127): the card and its notes.

@@ -9,9 +9,11 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   DEFAULTS,
   PORTAL,
+  activateClawaiEnv,
   backoffMs,
   clawaiEnvActive,
   clawaiEnvActiveFile,
+  clawaiEnvPendingFile,
   clawaiEnvFor,
   markClawaiEnvActive,
   parseClaim,
@@ -265,6 +267,121 @@ describe("clawaiEnvFor / writeClawaiEnv", () => {
     // A again; stopped before the restarts: the services still run on B.
     writeClawaiEnv(file, PORTAL_URL);
     expect(clawaiEnvActive(file, PORTAL_URL)).toBe(false);
+  });
+
+  it("notes the file active only once the gateway's restart has ended well, not when it was queued", () => {
+    const file = path.join(dir, "trial-clawai.env");
+    const marker = path.join(dir, "trial-claimed");
+    const calls: string[][] = [];
+    const failing = (cmd: string, args: string[]) => {
+      calls.push([cmd, ...args]);
+      if (args.includes("clawbox-gateway.service")) throw new Error("Job for clawbox-gateway.service failed");
+    };
+    expect(() => activateClawaiEnv(file, PORTAL_URL, marker, failing as never)).toThrow();
+    expect(calls).toEqual([
+      ["systemctl", "try-restart", "clawbox-setup.service"],
+      ["systemctl", "try-restart", "clawbox-gateway.service"],
+    ]);
+    expect(clawaiEnvActive(file, PORTAL_URL)).toBe(false);
+
+    // The next start: the file is unchanged but not active, so both are restarted again.
+    calls.length = 0;
+    expect(activateClawaiEnv(file, PORTAL_URL, marker, ((cmd: string, args: string[]) => { calls.push([cmd, ...args]); }) as never)).toBe(true);
+    expect(calls).toHaveLength(2);
+    expect(clawaiEnvActive(file, PORTAL_URL)).toBe(true);
+    calls.length = 0;
+    expect(activateClawaiEnv(file, PORTAL_URL, marker, ((cmd: string, args: string[]) => { calls.push([cmd, ...args]); }) as never)).toBe(false);
+    expect(calls).toEqual([]);
+  });
+
+  it("restarts nothing on a claimed VM whose file is unchanged, and notes it active", () => {
+    const file = path.join(dir, "trial-clawai.env");
+    const marker = path.join(dir, "trial-claimed");
+    writeClawaiEnv(file, PORTAL_URL);
+    fs.writeFileSync(marker, "{}");
+    const calls: string[][] = [];
+    expect(activateClawaiEnv(file, PORTAL_URL, marker, ((cmd: string, args: string[]) => { calls.push([cmd, ...args]); }) as never)).toBe(false);
+    expect(calls).toEqual([]);
+    expect(clawaiEnvActive(file, PORTAL_URL)).toBe(true);
+    expect(fs.existsSync(clawaiEnvPendingFile(file))).toBe(false);
+  });
+
+  it("restarts a claimed VM whose file it changed before being stopped, and clears the pending note only then", () => {
+    const file = path.join(dir, "trial-clawai.env");
+    const marker = path.join(dir, "trial-claimed");
+    const other = "https://other.example";
+    writeClawaiEnv(file, PORTAL_URL);
+    markClawaiEnvActive(file, PORTAL_URL);
+    fs.writeFileSync(marker, "{}");
+    const calls: string[][] = [];
+    const record = ((cmd: string, args: string[]) => { calls.push([cmd, ...args]); }) as never;
+
+    // Another portal: the file changes, and the gateway's restart throws (an
+    // agent stopped there is the same): the pending note stays.
+    const failing = (cmd: string, args: string[]) => {
+      calls.push([cmd, ...args]);
+      if (args.includes("clawbox-gateway.service")) throw new Error("stopped");
+    };
+    expect(() => activateClawaiEnv(file, other, marker, failing as never)).toThrow();
+    expect(calls).toHaveLength(2);
+    expect(fs.readFileSync(file, "utf-8")).toBe(clawaiEnvFor(other));
+    expect(fs.existsSync(clawaiEnvPendingFile(file))).toBe(true);
+    expect(clawaiEnvActive(file, other)).toBe(false);
+
+    // The next start: claimed, the file unchanged, the note pending: both restarted.
+    calls.length = 0;
+    expect(activateClawaiEnv(file, other, marker, record)).toBe(true);
+    expect(calls).toEqual([
+      ["systemctl", "try-restart", "clawbox-setup.service"],
+      ["systemctl", "try-restart", "clawbox-gateway.service"],
+    ]);
+    expect(clawaiEnvActive(file, other)).toBe(true);
+    expect(fs.existsSync(clawaiEnvPendingFile(file))).toBe(false);
+
+    // And the start after that restarts nothing.
+    calls.length = 0;
+    expect(activateClawaiEnv(file, other, marker, record)).toBe(false);
+    expect(calls).toEqual([]);
+  });
+
+  it("has the pending note down by the time a claimed VM's new file is restarted onto", () => {
+    const file = path.join(dir, "trial-clawai.env");
+    const marker = path.join(dir, "trial-claimed");
+    fs.writeFileSync(marker, "{}");
+    const seen: boolean[] = [];
+    // Stopped at the first restart: the file is already new, the note is there.
+    const stopped = (() => {
+      seen.push(fs.existsSync(clawaiEnvPendingFile(file)) && fs.readFileSync(file, "utf-8") === clawaiEnvFor(PORTAL_URL));
+      throw new Error("stopped");
+    }) as never;
+    expect(() => activateClawaiEnv(file, PORTAL_URL, marker, stopped)).toThrow();
+    expect(seen).toEqual([true]);
+    expect(fs.existsSync(clawaiEnvPendingFile(file))).toBe(true);
+  });
+
+  it("changes no file when the pending note cannot be written, and replaces a link instead of following it", () => {
+    const file = path.join(dir, "trial-clawai.env");
+    const marker = path.join(dir, "trial-claimed");
+    writeClawaiEnv(file, PORTAL_URL);
+    markClawaiEnvActive(file, PORTAL_URL);
+    fs.writeFileSync(marker, "{}");
+    const calls: string[][] = [];
+    const record = ((cmd: string, args: string[]) => { calls.push([cmd, ...args]); }) as never;
+
+    // The note goes down first: when it cannot, the file still says the old portal.
+    fs.mkdirSync(path.join(clawaiEnvPendingFile(file), "x"), { recursive: true });
+    expect(() => activateClawaiEnv(file, "https://other.example", marker, record)).toThrow();
+    expect(fs.readFileSync(file, "utf-8")).toBe(clawaiEnvFor(PORTAL_URL));
+    expect(calls).toEqual([]);
+
+    // A link where the note goes is replaced; what it points at is left as it was.
+    fs.rmSync(clawaiEnvPendingFile(file), { recursive: true });
+    const victim = path.join(dir, "victim");
+    fs.writeFileSync(victim, "keep\n");
+    fs.symlinkSync(victim, clawaiEnvPendingFile(file));
+    expect(activateClawaiEnv(file, "https://other.example", marker, record)).toBe(true);
+    expect(fs.readFileSync(victim, "utf-8")).toBe("keep\n");
+    expect(fs.existsSync(clawaiEnvPendingFile(file))).toBe(false);
   });
 });
 
@@ -557,10 +674,53 @@ describe("runAgent", () => {
 
   it("acks a failed apply and leaves the pool", async () => {
     const w = world({ apply: [{ status: 500, body: { ok: false } }] });
+    const start = w.deps.now();
     await expect(runAgent(w.deps)).resolves.toBe("failed");
-    expect(w.calls.filter((c) => c.url.endsWith(DEFAULTS.applyPath))).toHaveLength(2);
+    // No answer is asked again while the settle window leaves the ack its time.
+    const applies = w.calls.filter((c) => c.url.endsWith(DEFAULTS.applyPath));
+    expect(applies.length).toBeGreaterThan(2);
+    expect(applies.every((c) => JSON.stringify(c.body) === JSON.stringify({ claimId: "claim_123456789" }))).toBe(true);
     expect(w.portalCalls(PORTAL.ackPath)[0].body).toMatchObject({ ok: false, error: "http_500" });
     expect(w.marked.at(-1)).toMatchObject({ ok: false, acked: true });
+    expect(w.deps.now() - start).toBeLessThanOrEqual(DEFAULTS.settleDeadlineMs);
+  });
+
+  it("asks again after applies that got no answer, and reports a claim the box holds as applied", async () => {
+    const timeout = Object.assign(new Error("timed out"), { name: "TimeoutError" });
+    // The route committed the claim before the agent heard back: the same apply answers `already`.
+    const held = { status: 200, body: { ok: true, already: true, clawai: "started", clawkeep: "connected" } };
+    const w = world({ apply: [timeout, timeout, held] });
+    await expect(runAgent(w.deps)).resolves.toBe("claimed");
+    // Plain applies each time (not the ClawBox AI-only replay): ClawKeep is connected by them.
+    expect(w.calls.filter((c) => c.url.endsWith(DEFAULTS.applyPath)).map((c) => c.body)).toEqual(Array(3).fill({ claimId: "claim_123456789" }));
+    expect(w.portalCalls(PORTAL.ackPath)[0].body).toMatchObject({ claimId: "claim_123456789", ok: true });
+    expect(w.portalCalls(PORTAL.ackPath)[0].body).not.toHaveProperty("error");
+    // Its ClawBox AI part is the replays': the claim file stays for them.
+    expect(w.marked.at(-1)).toMatchObject({ ok: true, acked: true, clawaiReplayUntil: expect.any(Number) });
+    expect(w.removed()).toBe(0);
+
+    // A success whose body was lost is no answer either.
+    const lost = world({ apply: [{ status: 200 }, { status: 200, body: { ok: true, already: true, clawai: "none" } }] });
+    await expect(runAgent(lost.deps)).resolves.toBe("claimed");
+    expect(lost.calls.filter((c) => c.url.endsWith(DEFAULTS.applyPath))).toHaveLength(2);
+    expect(lost.portalCalls(PORTAL.ackPath)[0].body).toMatchObject({ ok: true });
+  });
+
+  it("acks a failure when no answer came within the settle window, and at once on a refusal after one", async () => {
+    const timeout = Object.assign(new Error("timed out"), { name: "TimeoutError" });
+    const w = world({ apply: [timeout] });
+    const start = w.deps.now();
+    await expect(runAgent(w.deps)).resolves.toBe("failed");
+    expect(w.calls.filter((c) => c.url.endsWith(DEFAULTS.applyPath)).length).toBeGreaterThan(2);
+    expect(w.portalCalls(PORTAL.ackPath)[0].body).toMatchObject({ ok: false, error: "apply_unreachable" });
+    expect(w.marked.at(-1)).toMatchObject({ ok: false, acked: true });
+    expect(w.deps.now() - start).toBeLessThanOrEqual(DEFAULTS.settleDeadlineMs);
+    expect(w.removed()).toBe(1);
+
+    const refused = world({ apply: [timeout, { status: 404, body: { ok: false, code: "no_claim" } }] });
+    await expect(runAgent(refused.deps)).resolves.toBe("failed");
+    expect(refused.calls.filter((c) => c.url.endsWith(DEFAULTS.applyPath))).toHaveLength(2);
+    expect(refused.portalCalls(PORTAL.ackPath)[0].body).toMatchObject({ ok: false, error: "no_claim" });
   });
 
   it("names the route's refusal in the ack without retrying it", async () => {
@@ -813,6 +973,121 @@ describe("runClaimed", () => {
     expect(silent.removed()).toBe(1);
     expect(silent.deps.now() - NOW).toBeGreaterThanOrEqual(DEFAULTS.clawaiReplayMs);
     expect(applies.length).toBeGreaterThan(2);
+  });
+
+  it("keeps the claim file when a replay's success lost its body, and asks again", async () => {
+    const w = world({
+      apply: [
+        { status: 200, body: { ok: true, already: false, clawai: "started" } },
+        { status: 200 },
+        { status: 200, body: { ok: true, already: true, clawai: "none" } },
+      ],
+    });
+    const { applies } = await claimThenReplay(w);
+    expect(applies).toHaveLength(3);
+    expect(w.removed()).toBe(1);
+    expect(w.marked.at(-1)).not.toHaveProperty("clawaiReplayUntil");
+  });
+
+  /** A claim file /run will not let go of until `release()`. */
+  function stuckClaimFile(w: ReturnType<typeof world>) {
+    let stuck = true;
+    let removed = 0;
+    w.deps.removeClaim = () => {
+      if (stuck) throw Object.assign(new Error("read-only"), { code: "EROFS" });
+      removed += 1;
+    };
+    return { release: () => { stuck = false; }, removed: () => removed };
+  }
+
+  it("removes a claim file whose removal failed again later, without another apply", async () => {
+    // At settlement (nothing owed for ClawBox AI).
+    const w = world();
+    const file = stuckClaimFile(w);
+    await expect(runAgent(w.deps)).resolves.toBe("claimed");
+    expect(w.marked.at(-1)).toMatchObject({ ok: true, acked: true, claimFileLeft: true });
+    expect(w.logs).toContain("could not remove the claim file: EROFS");
+    w.deps.options.readyIntervalMs = 1_000;
+    let pings = 0;
+    await runFor(w, () => {
+      pings = w.portalCalls(PORTAL.readyPath).length;
+      if (pings >= 2) file.release();
+      return file.removed() > 0 && w.marked.at(-1)?.claimFileLeft === undefined;
+    });
+    expect(file.removed()).toBe(1);
+    expect(w.marked.at(-1)).toMatchObject({ ok: true, acked: true });
+    expect(w.marked.at(-1)).not.toHaveProperty("claimFileLeft");
+    expect(w.calls.filter((c) => c.url.endsWith(DEFAULTS.applyPath))).toHaveLength(1);
+
+    // At the end of the replays.
+    const r = world({ apply: [{ status: 200, body: { ok: true, clawai: "started" } }, { status: 200, body: { ok: true, already: true, clawai: "none" } }] });
+    const rFile = stuckClaimFile(r);
+    await expect(runAgent(r.deps)).resolves.toBe("claimed");
+    r.deps.options.readyIntervalMs = 1_000;
+    await runFor(r, () => {
+      if (r.marked.at(-1)?.claimFileLeft === true) rFile.release();
+      return rFile.removed() > 0;
+    });
+    expect(rFile.removed()).toBe(1);
+    expect(r.marked.at(-1)).not.toHaveProperty("claimFileLeft");
+    expect(r.marked.at(-1)).not.toHaveProperty("clawaiReplayUntil");
+    expect(r.calls.filter((c) => c.url.endsWith(DEFAULTS.applyPath))).toHaveLength(2);
+
+    // A failed claim's file too: its claimed phase goes on until it is removed.
+    const f = world({ apply: [{ status: 409, body: { ok: false, code: "already_claimed" } }] });
+    const fFile = stuckClaimFile(f);
+    await expect(runAgent(f.deps)).resolves.toBe("failed");
+    expect(f.marked.at(-1)).toMatchObject({ ok: false, acked: true, claimFileLeft: true });
+    f.deps.options.readyIntervalMs = 1_000;
+    const done = runClaimed(f.deps);
+    for (let i = 0; i < 20 && fFile.removed() === 0; i += 1) {
+      if (i === 3) fFile.release();
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    await expect(done).resolves.toBe("retired");
+    expect(fFile.removed()).toBe(1);
+    expect(f.marked.at(-1)).not.toHaveProperty("claimFileLeft");
+  });
+
+  it("tries a stuck claim file again once a ready interval, not at every desktop check", async () => {
+    const w = world({ record: { ...record, claimFileLeft: true } });
+    w.deps.options.readyIntervalMs = 5_000;
+    let tries = 0;
+    w.deps.removeClaim = () => {
+      tries += 1;
+      throw Object.assign(new Error("read-only"), { code: "EROFS" });
+    };
+    await runFor(w, () => w.portalCalls(PORTAL.readyPath).length >= 4);
+    const pings = w.portalCalls(PORTAL.readyPath).length;
+    expect(tries).toBeGreaterThan(0);
+    expect(tries).toBeLessThanOrEqual(pings + 1);
+    expect(w.logs.filter((l) => l.startsWith("could not remove the claim file")).length).toBe(tries);
+  });
+
+  it("does not report a tunnel URL that moved again while it was probed", async () => {
+    const OTHER = "https://silent-lake-9999.trycloudflare.com";
+    const w = world({ record });
+    w.deps.options.readyIntervalMs = 1_000;
+    let tunnel = TUNNEL;
+    let namedProbed = false;
+    w.deps.readTunnelUrl = () => tunnel;
+    const fetch = w.deps.fetch;
+    w.deps.fetch = async (url: string, init: RequestInit) => {
+      // The first ready ping went out on TUNNEL: the record moves to NAMED,
+      // and moves on to OTHER while NAMED is being probed.
+      if (url === `${PORTAL_URL}${PORTAL.readyPath}` && tunnel === TUNNEL) tunnel = NAMED;
+      if (url === `${NAMED}/login`) {
+        namedProbed = true;
+        tunnel = OTHER;
+      }
+      return fetch(url, init);
+    };
+    await runFor(w, () => namedProbed && w.sleeps.filter((ms) => ms === DEFAULTS.tunnelRetryMs).length >= 3);
+    expect(namedProbed).toBe(true);
+    const urls = w.portalCalls(PORTAL.readyPath).map((c) => (c.body as { tunnelUrl: string }).tunnelUrl);
+    expect(urls[0]).toBe(TUNNEL);
+    expect(urls).not.toContain(NAMED);
+    expect(w.logs).not.toContain(`tunnel moved: ${NAMED}`);
   });
 });
 

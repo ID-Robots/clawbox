@@ -498,14 +498,23 @@ if [ -z "${CLAWBOX_INSTALL_BOOTSTRAPPED:-}" ] \
       exit 1
     fi
     unset _ed _ef
+    # The commit the reset below takes, resolved once: a trial box never moves
+    # onto code without trial support (TASK-3179), and the install.sh re-exec'd
+    # after it may not ask. Same check and sentence as sync_repo_to_update_target.
+    _tsha="$(${GIT_RUNNER[@]+"${GIT_RUNNER[@]}"} git -C "$_b" -c safe.directory="$_b" rev-parse --verify "origin/${_br}^{commit}" 2>/dev/null || true)"
+    if [ -f /etc/clawbox/trial.env ] && { [ -z "$_tsha" ] \
+      || ! ${GIT_RUNNER[@]+"${GIT_RUNNER[@]}"} git -C "$_b" -c safe.directory="$_b" cat-file -e "$_tsha:scripts/trial/pool-agent.mjs" 2>/dev/null; }; then
+      echo "Error: this version is not available for trial ClawBoxes yet; the trial keeps running as it is" >&2
+      exit 1
+    fi
     # The FIRST reset of an update, so the owner's edits are saved here or not
     # at all: by the time step_bootstrap_updater's sync asks, this has already
     # discarded them. Unsaveable edits keep the tree as it is — the step that
     # follows refuses with the reason. TASK-1316.
     _keep_tree=0
     preserve_local_edits "$_self" "$_b" || _keep_tree=1
-    if [ "$_keep_tree" = "0" ] \
-      && ${GIT_RUNNER[@]+"${GIT_RUNNER[@]}"} git -C "$_b" -c safe.directory="$_b" reset --hard "origin/${_br}" --quiet 2>/dev/null; then
+    if [ "$_keep_tree" = "0" ] && [ -n "$_tsha" ] \
+      && ${GIT_RUNNER[@]+"${GIT_RUNNER[@]}"} git -C "$_b" -c safe.directory="$_b" reset --hard "$_tsha" --quiet 2>/dev/null; then
       chown -R clawbox:clawbox "$_b" 2>/dev/null || true
       # Re-record what root is allowed to run, BEFORE re-exec'ing into it. The
       # reset just replaced install.sh, scripts/ and config/ wholesale, so the
@@ -5721,11 +5730,29 @@ sync_repo_to_update_target() {
     git -c safe.directory="$PROJECT_DIR" -C "$PROJECT_DIR")
 
   git_with_retry -c safe.directory="$PROJECT_DIR" -C "$PROJECT_DIR" fetch origin
+  # The target is resolved ONCE, to a commit: the trial-support check and the
+  # checkout/reset below all take this sha, so a ref moved in between (a version
+  # check's fetch) cannot make the reset install a commit that was never checked.
+  local target_sha
+  if ! target_sha=$("${run_git[@]}" rev-parse --verify "${upstream_branch}^{commit}" 2>/dev/null); then
+    echo "Error: the update target '$upstream_branch' is not on this ClawBox after the fetch" >&2
+    GIT_RUNNER=()
+    exit 1
+  fi
   # Nothing older than the harness that wrote this box's data, unless the owner
   # chose it and the data was backed up first: asked of the fetched target,
   # before anything below moves the tree. The bootstrap block asked first; this
   # covers the runs it does not refresh (a `--step` by hand, a failed reset).
   if ! harness_downgrade_guard "$upstream_branch" "$PROJECT_DIR" "$CLAWBOX_HOME" "$CLAWBOX_EDITION"; then
+    GIT_RUNNER=()
+    exit 1
+  fi
+  # A trial box never moves onto code without trial support (TASK-3179). The
+  # updater asked before step 1, but the fetch above may have moved the target
+  # since: asked again of the very commit the reset below takes.
+  if [ -f /etc/clawbox/trial.env ] \
+    && ! "${run_git[@]}" cat-file -e "$target_sha:scripts/trial/pool-agent.mjs" 2>/dev/null; then
+    echo "Error: this version is not available for trial ClawBoxes yet; the trial keeps running as it is" >&2
     GIT_RUNNER=()
     exit 1
   fi
@@ -5746,13 +5773,13 @@ sync_repo_to_update_target() {
   # overwritten" when the tree has uncommitted edits — saved just above.
   "${run_git[@]}" reset --hard HEAD 2>/dev/null || true
   if ! "${run_git[@]}" checkout "$target_branch" 2>/dev/null; then
-    if ! "${run_git[@]}" checkout -b "$target_branch" "$upstream_branch" 2>/dev/null; then
+    if ! "${run_git[@]}" checkout -b "$target_branch" "$target_sha" 2>/dev/null; then
       echo "Error: failed to checkout branch '$target_branch'" >&2
       GIT_RUNNER=()
       exit 1
     fi
   fi
-  "${run_git[@]}" reset --hard "$upstream_branch"
+  "${run_git[@]}" reset --hard "$target_sha"
   # ...and the untracked, non-ignored files, which `reset --hard` leaves behind:
   # a clean tree, the one src/lib/updater.ts's own `clean -fd` produces — and
   # it is what makes the About screen's "the code on disk has uncommitted

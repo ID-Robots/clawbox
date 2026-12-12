@@ -374,7 +374,13 @@ function HarnessTiles({
 }) {
   const { t } = useT();
   return (
-    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+    // Two columns by the width the tiles are drawn in (the `@container`
+    // around them), not the screen's: `sm:` gave a narrow Settings window on
+    // a wide desktop two tiles too thin for the chip and the button. Two
+    // columns need 36rem: below it the longest shipped chip (sv) or
+    // "Switch to …" (nl) no longer fits a tile. Settings' max-w-xl page
+    // leaves the tiles about 534px, so there they always stack.
+    <div className="grid grid-cols-1 @xl:grid-cols-2 gap-3">
       {(Object.keys(HARNESS_FACE) as SwapHarness[]).map((id) => {
         const face = HARNESS_FACE[id];
         const isActive = id === active;
@@ -399,7 +405,9 @@ function HarnessTiles({
                 className="shrink-0 rounded-lg object-contain select-none pointer-events-none"
               />
               <div className="min-w-0 flex-1">
-                <div className="flex items-center gap-2">
+                {/* Wraps: a tile narrower than this row puts the chip under
+                    the name, whole, rather than across the tile's edge. */}
+                <div className="flex flex-wrap items-center gap-2">
                   {isActive && (
                     // Same dot convention as the switcher: the status route's
                     // health, never a fixed green, because on a locked box this
@@ -923,12 +931,16 @@ export default function HarnessPicker() {
       </p>
       {tiles ? (
         <>
-          <HarnessTiles
-            active={tiles.active}
-            activeHealthy={activeEntry?.healthy ?? false}
-            swap={tiles.swap}
-            onSwap={() => setSwapOpen(true)}
-          />
+          {/* The query container the tiles' columns follow. Its own div, so
+              the swap dialog's fixed scrim below stays out of it. */}
+          <div className="@container">
+            <HarnessTiles
+              active={tiles.active}
+              activeHealthy={activeEntry?.healthy ?? false}
+              swap={tiles.swap}
+              onSwap={() => setSwapOpen(true)}
+            />
+          </div>
           {tiles.swap.inProgress && (
             <div
               data-testid="harness-swap-in-progress"

@@ -1667,6 +1667,9 @@ export const fr: Record<string, string> = {
   "settings.anthropicAccounts.useForChat": "Utiliser aussi ces comptes pour le chat",
   "settings.anthropicAccounts.useForChatHint": "Bascule le chat, Telegram et les tâches planifiées sur Claude avec ces comptes. Quand l'un est épuisé, ils passent d'eux-mêmes au suivant, comme les exécutions de programmation. Aucune connexion supplémentaire.",
   "settings.anthropicAccounts.useForChatWorking": "Configuration du chat…",
+  "settings.anthropicAccounts.chatFromListHint": "{label} est déjà connecté sur cette ClawBox, dans les comptes Anthropic. Le chat peut aussi l'utiliser, sans seconde connexion.",
+  "settings.anthropicAccounts.chatFromList": "Utiliser {label} pour le chat",
+  "settings.anthropicAccounts.chatFromListOther": "Ou connectez-vous ci-dessous pour ajouter un autre compte Claude.",
   "settings.anthropicAccounts.allLimitedBanner": "Tous les comptes sont limités, première réinitialisation à {time}. Le travail en attente reprendra alors tout seul.",
   "settings.anthropicAccounts.noneCanAnswer": "Aucun compte ne peut répondre et aucun ne reviendra de lui-même. Authentifiez-en un de nouveau pour continuer.",
   "settings.anthropicAccounts.returnToPrimary": "Revenir au premier compte dès que sa limite est réinitialisée",
@@ -1795,6 +1798,7 @@ export const fr: Record<string, string> = {
   "localModels.chatBannerTitle": "Tourne sur cette ClawBox.",
   "localModels.chatBannerBody": "La première réponse peut prendre jusqu'à une minute, le temps que le modèle local se charge. Ensuite, c'est plus rapide.",
   "localModels.chatBannerDismiss": "Masquer cette note",
+  "localModels.chatLeanNote": "Ce modèle sur l'appareil n'a que quelques outils et aucune compétence. Passez le chat sur un modèle cloud pour tout avoir.",
   "localModels.chatLoading": "Chargement du modèle local…",
   "localModels.chatCompacting": "Raccourcissement de la conversation pour le modèle local…",
   // A long conversation switched to Local AI (TASK-2127): the card and its notes.

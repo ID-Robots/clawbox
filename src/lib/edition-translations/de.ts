@@ -1666,6 +1666,9 @@ export const de: Record<string, string> = {
   "settings.anthropicAccounts.useForChat": "Diese Konten auch für den Chat nutzen",
   "settings.anthropicAccounts.useForChatHint": "Stellt den Chat, Telegram und die geplanten Aufgaben auf Claude mit diesen Konten um. Ist eines aufgebraucht, wechseln sie von selbst zum nächsten, wie die Läufe des Coding-Agenten. Keine weitere Anmeldung nötig.",
   "settings.anthropicAccounts.useForChatWorking": "Der Chat wird eingerichtet …",
+  "settings.anthropicAccounts.chatFromListHint": "{label} ist auf dieser ClawBox bereits angemeldet, bei den Anthropic-Konten. Der Chat kann es ebenfalls nutzen, ohne zweite Anmeldung.",
+  "settings.anthropicAccounts.chatFromList": "{label} für den Chat nutzen",
+  "settings.anthropicAccounts.chatFromListOther": "Oder melde dich unten an, um ein weiteres Claude-Konto hinzuzufügen.",
   "settings.anthropicAccounts.allLimitedBanner": "Alle Konten im Limit, frühestes Zurücksetzen um {time}. Wartende Arbeit macht dann von selbst weiter.",
   "settings.anthropicAccounts.noneCanAnswer": "Kein Konto kann antworten, und keines kommt von selbst zurück. Melden Sie eines erneut an, um weiterzumachen.",
   "settings.anthropicAccounts.returnToPrimary": "Zum ersten Konto zurückkehren, sobald sein Limit zurückgesetzt ist",
@@ -1794,6 +1797,7 @@ export const de: Record<string, string> = {
   "localModels.chatBannerTitle": "Läuft auf dieser ClawBox.",
   "localModels.chatBannerBody": "Die erste Antwort kann bis zu einer Minute dauern, während das lokale Modell lädt. Danach geht es schneller.",
   "localModels.chatBannerDismiss": "Hinweis ausblenden",
+  "localModels.chatLeanNote": "Dieses Modell auf der ClawBox arbeitet mit wenigen Werkzeugen und ohne Skills. Stellen Sie den Chat für alle Werkzeuge auf ein Cloud-Modell um.",
   "localModels.chatLoading": "Lokales Modell wird geladen…",
   "localModels.chatCompacting": "Gespräch wird für das lokale Modell gekürzt…",
   // A long conversation switched to Local AI (TASK-2127): the card and its notes.

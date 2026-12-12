@@ -127,4 +127,16 @@ describe("POST /setup-api/trial/tunnel", () => {
     await expect(post()).resolves.toEqual({ status: 200, body: { ok: true, result: "unchanged" } });
     expect(heartbeat.restartTunnelIfRunning).toHaveBeenCalledTimes(2);
   });
+
+  it("writes the restart intent before the credential: a failed intent write leaves the old credential", async () => {
+    const { set } = await import("@/lib/config-store");
+    vi.mocked(set).mockRejectedValueOnce(new Error("EROFS"));
+    await expect(post()).resolves.toEqual({ status: 500, body: { ok: false, code: "store_failed" } });
+    expect(named.writeNamedTunnelCredential).not.toHaveBeenCalled();
+    expect(heartbeat.restartTunnelIfRunning).not.toHaveBeenCalled();
+    // The retry writes both and restarts the tunnel.
+    await expect(post()).resolves.toEqual({ status: 200, body: { ok: true, result: "switched" } });
+    expect(named.writeNamedTunnelCredential).toHaveBeenCalledTimes(1);
+    expect(heartbeat.restartTunnelIfRunning).toHaveBeenCalledTimes(1);
+  });
 });

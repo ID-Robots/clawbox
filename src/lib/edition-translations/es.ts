@@ -1662,6 +1662,9 @@ export const es: Record<string, string> = {
   "settings.anthropicAccounts.useForChat": "Usar estas cuentas también para el chat",
   "settings.anthropicAccounts.useForChatHint": "Cambia el chat, Telegram y las tareas programadas a Claude con estas cuentas. Cuando una se agota, pasan solos a la siguiente, como las ejecuciones de programación. Sin inicio de sesión adicional.",
   "settings.anthropicAccounts.useForChatWorking": "Configurando el chat…",
+  "settings.anthropicAccounts.chatFromListHint": "{label} ya tiene la sesión iniciada en este ClawBox, en las cuentas de Anthropic. El chat también puede usarla, sin iniciar sesión otra vez.",
+  "settings.anthropicAccounts.chatFromList": "Usar {label} para el chat",
+  "settings.anthropicAccounts.chatFromListOther": "O inicia sesión abajo para añadir otra cuenta de Claude.",
   "settings.anthropicAccounts.allLimitedBanner": "Todas las cuentas están limitadas; el primer restablecimiento es a las {time}. El trabajo en espera continuará solo entonces.",
   "settings.anthropicAccounts.noneCanAnswer": "Ninguna cuenta puede responder y ninguna volverá por sí sola. Vuelve a autenticar una para continuar.",
   "settings.anthropicAccounts.returnToPrimary": "Volver a la primera cuenta cuando se restablezca su límite",
@@ -1790,6 +1793,7 @@ export const es: Record<string, string> = {
   "localModels.chatBannerTitle": "Funciona en esta ClawBox.",
   "localModels.chatBannerBody": "La primera respuesta puede tardar hasta un minuto mientras se carga el modelo local. Después es más rápido.",
   "localModels.chatBannerDismiss": "Ocultar este aviso",
+  "localModels.chatLeanNote": "Este modelo del dispositivo trabaja con pocas herramientas y sin habilidades. Cambia el chat a un modelo en la nube para tenerlas todas.",
   "localModels.chatLoading": "Cargando el modelo local…",
   "localModels.chatCompacting": "Acortando la conversación para el modelo local…",
   // A long conversation switched to Local AI (TASK-2127): the card and its notes.

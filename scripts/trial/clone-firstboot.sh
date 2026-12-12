@@ -43,6 +43,9 @@ machine_id() { tr -d '[:space:]' < /etc/machine-id 2>/dev/null || true; }
 instance_id() { tr -d '[:space:]' < "$INSTANCE_ID_FILE" 2>/dev/null || true; }
 ssh_fingerprint() { ssh-keygen -lf "$SSH_KEY_PUB" 2>/dev/null | awk '{print $2}' || true; }
 
+# Every removal is required: one that fails fails the cleanup (the caller
+# records no identity and the next boot tries again; build-image.sh stops).
+# rm -f / rm -rf succeed for what is already gone, so a retry passes.
 wipe_clawbox_secrets() {
   id -u "$CLAWBOX_USER" >/dev/null 2>&1 || return 0
   local data="$PROJECT_DIR/data"
@@ -61,10 +64,10 @@ wipe_clawbox_secrets() {
       "$data/tunnel-url.txt" \
       "$data/tunnel.pid" \
       "$data/tunnel-state.json" \
-      "$data/clawai-connect-state.json" || true
+      "$data/clawai-connect-state.json" || { log "ERROR: per-machine data was not removed"; return 1; }
   fi
   # The vault holds no owner data yet; its GnuPG key is per machine.
-  as_clawbox rm -rf -- "$CLAWBOX_HOME/.clawbox-vault" || true
+  as_clawbox rm -rf -- "$CLAWBOX_HOME/.clawbox-vault" || { log "ERROR: per-machine data was not removed"; return 1; }
   # OpenClaw's device identity (its private key), device tokens and native
   # socket secret live in client/credentials.sqlite, whose migration receipt is
   # bound to the shared state database (state/openclaw.sqlite). The two go
@@ -84,17 +87,17 @@ wipe_clawbox_secrets() {
     "$CLAWBOX_HOME/.openclaw/state/openclaw.sqlite-journal" \
     "$CLAWBOX_HOME/.openclaw/state/openclaw.sqlite-wal" \
     "$CLAWBOX_HOME/.openclaw/state/openclaw.sqlite-shm" \
-    "$CLAWBOX_HOME/.openclaw/state/openclaw.sqlite.seal" || true
-  as_clawbox rm -rf -- "$CLAWBOX_HOME/.openclaw.update-captures" || true
+    "$CLAWBOX_HOME/.openclaw/state/openclaw.sqlite.seal" || { log "ERROR: per-machine data was not removed"; return 1; }
+  as_clawbox rm -rf -- "$CLAWBOX_HOME/.openclaw.update-captures" || { log "ERROR: per-machine data was not removed"; return 1; }
   # Per-install ids and keys their owners mint again when missing: OpenClaw's
   # config-journal HMAC key, the box browser's profile (launch-browser.sh makes
   # a new one; it holds no owner data yet), Next.js' anonymous telemetry id and
   # Chrome for Testing's crash-report client id.
   as_clawbox rm -f -- "$CLAWBOX_HOME/.openclaw/config-journal-fingerprint.key" \
-    "$CLAWBOX_HOME/.config/nextjs-nodejs/config.json" || true
+    "$CLAWBOX_HOME/.config/nextjs-nodejs/config.json" || { log "ERROR: per-machine data was not removed"; return 1; }
   as_clawbox rm -rf -- "$CLAWBOX_HOME/.config/clawbox-browser" \
     "$CLAWBOX_HOME/.cache/clawbox-browser" \
-    "$CLAWBOX_HOME/.config/google-chrome-for-testing" || true
+    "$CLAWBOX_HOME/.config/google-chrome-for-testing" || { log "ERROR: per-machine data was not removed"; return 1; }
   # The gateway token: gateway-pre-start.sh mints a strong one when it is
   # absent. Out of OpenClaw's own copies of the file too (.bak*, .last-good),
   # so no restore can bring the image's token back. Required: a token left

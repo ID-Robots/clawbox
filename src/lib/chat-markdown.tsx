@@ -16,12 +16,26 @@ function isSafeHref(url: string): boolean {
  *
  * `[label](url)` was already a link; a pasted `https://…` was not, and the
  * mascot chat is where the agent hands over tunnel links, PR urls and docs.
- * Deliberately narrow: http/https, plus `www.`-prefixed hosts. Bare domains
- * are NOT matched, because chat is full of `index.js`, `page.tsx` and
- * `config.json`, and linkifying those would turn ordinary filenames into
- * broken links.
+ * http/https, `www.`-prefixed hosts, and an address written without a scheme
+ * ("create one at myaccount.google.com/apppasswords") when its host ends in
+ * one of WEB_ENDINGS. Chat is full of `index.js`, `page.tsx` and
+ * `config.json`, so the endings are a short list of web endings that are not
+ * file extensions or words (no js, md, py, sh, me, it), and no `info`, which
+ * would link `console.info` and `logger.info`: a filename stays text.
+ * A host glued to `@`, `/`, `.`, `~` or a letter (any script, so `münchen.de`
+ * is not cut to `nchen.de`) is not one: a mail address (also `a.dev+tag@…`), a
+ * path, `done.Next`; a quote mark or a dash beside it is not a letter. Endings
+ * match lowercase only.
  */
-const BARE_URL_RE = /(https?:\/\/[^\s<>"'`]+|www\.[^\s<>"'`]+)/g;
+const WEB_ENDINGS = "com|org|net|io|dev|ai|app|co|eu|bg|de|uk|tech|cloud|local";
+const WORDISH = "\\p{L}\\p{N}\\p{M}_";
+const BARE_HOST_SRC =
+  `(?<![${WORDISH}@./~:-])(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?\\.)+(?:${WEB_ENDINGS})(?![${WORDISH}@+-]|\\.[${WORDISH}-])` +
+  `(?::\\d{1,5})?(?:[/?#][^\\s<>"'\`]*)?`;
+const URL_SRC = `https?:\\/\\/[^\\s<>"'\`]+|www\\.[^\\s<>"'\`]+|${BARE_HOST_SRC}`;
+const BARE_URL_RE = new RegExp(`(${URL_SRC})`, "gu");
+/** A code span holding nothing but one address. */
+const WHOLE_URL_RE = new RegExp(`^(?:${URL_SRC})$`, "u");
 
 /**
  * Trailing punctuation belongs to the SENTENCE, not the URL — "see https://x.dev."
@@ -32,7 +46,7 @@ function trimUrlTail(url: string): string {
   let end = url.length;
   while (end > 0) {
     const ch = url[end - 1];
-    if (".,;:!?".includes(ch)) { end--; continue; }
+    if (".,;:!?”’»".includes(ch)) { end--; continue; }
     if (ch === ")" || ch === "]") {
       const open = ch === ")" ? "(" : "[";
       const slice = url.slice(0, end);
@@ -57,7 +71,40 @@ function trimUrlTail(url: string): string {
  * Parsing normalises a little (a bare host gains its trailing slash,
  * non-ASCII path characters are percent-encoded); the browser does exactly
  * that at navigation anyway, and the visible link stays what was pasted.
+ * An address without a scheme gains one before parsing: http:// for a
+ * `.local` host (the box on the LAN serves no TLS), https:// otherwise, and
+ * always https:// for a `www.` address, as before.
  */
+function urlHref(raw: string): string | null {
+  let candidate = raw;
+  if (!/^https?:\/\//.test(raw)) {
+    const host = raw.split(/[:/?#]/)[0];
+    candidate = `${host.endsWith(".local") && !raw.startsWith("www.") ? "http" : "https"}://${raw}`;
+  }
+  try {
+    const parsed = new URL(candidate);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
+    return parsed.href;
+  } catch {
+    // `https://` with nothing behind it, or a host the parser refuses: not
+    // a link. The text stays in the sentence as it was.
+    return null;
+  }
+}
+
+/**
+ * A page that shows third-party text (a skill's documentation) allows https
+ * links only. The rule is applied here, where a link is drawn, so it holds
+ * however the address was written: a markdown link, an address in the text or
+ * one in a code span.
+ */
+export const HttpsLinksOnly = React.createContext(false);
+
+/** Draws `link`, or only its `text` when the page allows https links only and `href` is not one. */
+function LinkGate({ href, link, text }: { href: string; link: React.ReactNode; text: React.ReactNode }) {
+  return <>{React.useContext(HttpsLinksOnly) && !/^https:\/\//i.test(href.trim()) ? text : link}</>;
+}
+
 function linkifyPlain(text: string, keyPrefix: string): React.ReactNode {
   if (!text) return text;
   BARE_URL_RE.lastIndex = 0;
@@ -69,28 +116,16 @@ function linkifyPlain(text: string, keyPrefix: string): React.ReactNode {
   while ((m = BARE_URL_RE.exec(text)) !== null) {
     const raw = trimUrlTail(m[0]);
     if (!raw) continue;
-    const candidate = raw.startsWith("www.") ? `https://${raw}` : raw;
-    let href: string;
-    try {
-      const parsed = new URL(candidate);
-      if (parsed.protocol !== "http:" && parsed.protocol !== "https:") continue;
-      href = parsed.href;
-    } catch {
-      // `https://` with nothing behind it, or a host the parser refuses: not
-      // a link. The text stays in the sentence as it was.
-      continue;
-    }
+    const href = urlHref(raw);
+    if (!href) continue;
     if (m.index > last) out.push(text.slice(last, m.index));
     out.push(
-      <a
+      <LinkGate
         key={`${keyPrefix}-url-${m.index}`}
         href={href}
-        target="_blank"
-        rel="noopener noreferrer"
-        className="text-[#f97316] underline break-all"
-      >
-        {raw}
-      </a>,
+        text={raw}
+        link={<a href={href} target="_blank" rel="noopener noreferrer" className="text-[#f97316] underline break-all">{raw}</a>}
+      />,
     );
     last = m.index + raw.length;
   }
@@ -100,13 +135,19 @@ function linkifyPlain(text: string, keyPrefix: string): React.ReactNode {
 
 export function renderInline(text: string, keyPrefix: string) {
   const parts = text.split(/(```[\s\S]*?```|`[^`\n]+`|\*\*[^*]+\*\*|\*[^*]+\*|\[[^\]]+\]\([^)]+\))/g);
-  return parts.map((seg, j) => {
+  const drawn = parts.map((seg, j) => {
     if (seg.startsWith('```') && seg.endsWith('```')) {
       const code = seg.slice(3, -3).replace(/^\w*\n/, '');
       return <pre key={`${keyPrefix}-${j}`} className="bg-white/[0.06] rounded-lg px-3 py-2 my-1.5 text-xs overflow-x-auto whitespace-pre-wrap break-words">{code}</pre>;
     }
     if (seg.startsWith('`') && seg.endsWith('`')) {
-      return <code key={`${keyPrefix}-${j}`} className="bg-white/[0.08] rounded px-1.5 py-px text-[0.9em]">{seg.slice(1, -1)}</code>;
+      const inner = seg.slice(1, -1);
+      const code = <code key={`${keyPrefix}-${j}`} className="bg-white/[0.08] rounded px-1.5 py-px text-[0.9em]">{inner}</code>;
+      // A span that is one address and nothing else is a link that keeps the
+      // code look; a command or a path around it (`curl https://x`) is not.
+      const href = WHOLE_URL_RE.test(inner) && trimUrlTail(inner) === inner ? urlHref(inner) : null;
+      if (!href) return code;
+      return <a key={`${keyPrefix}-${j}`} href={href} target="_blank" rel="noopener noreferrer" className="text-[#f97316] underline break-all">{code}</a>;
     }
     // Emphasis renders its own contents: `**Gravity `-11`**` reached the bubble
     // with its backticks intact — the one code span on the page drawn as
@@ -122,6 +163,13 @@ export function renderInline(text: string, keyPrefix: string) {
     }
     return <span key={`${keyPrefix}-${j}`}>{linkifyPlain(seg, `${keyPrefix}-${j}`)}</span>;
   });
+  // A link drawn above (a markdown link, a code span that is one address)
+  // goes through the https-only gate, like the addresses linkifyPlain links.
+  return drawn.map((node) =>
+    React.isValidElement<{ href: string; children: React.ReactNode }>(node) && node.type === "a"
+      ? <LinkGate key={node.key} href={node.props.href} text={node.props.children} link={node} />
+      : node,
+  );
 }
 
 /**

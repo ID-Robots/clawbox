@@ -1675,6 +1675,9 @@ export const zh: Record<string, string> = {
   "settings.anthropicAccounts.useForChat": "聊天也使用这些账户",
   "settings.anthropicAccounts.useForChatHint": "将聊天、Telegram 和计划任务切换为使用这些账户的 Claude。某个账户用完时，它们会像编程运行一样自动切换到下一个。无需另外登录。",
   "settings.anthropicAccounts.useForChatWorking": "正在设置聊天…",
+  "settings.anthropicAccounts.chatFromListHint": "{label} 已在此 ClawBox 的 Anthropic 账户中登录。聊天也可以使用它，无需再次登录。",
+  "settings.anthropicAccounts.chatFromList": "聊天使用 {label}",
+  "settings.anthropicAccounts.chatFromListOther": "或在下方登录以添加另一个 Claude 账户。",
   "settings.anthropicAccounts.allLimitedBanner": "所有账户均已受限，最早于 {time} 重置。等待中的工作届时会自动继续。",
   "settings.anthropicAccounts.noneCanAnswer": "没有账户可以响应，也没有账户会自动恢复。请重新验证其中一个以继续。",
   "settings.anthropicAccounts.returnToPrimary": "第一个账户的上限重置后切回该账户",
@@ -1803,6 +1806,7 @@ export const zh: Record<string, string> = {
   "localModels.chatBannerTitle": "在这台 ClawBox 上运行。",
   "localModels.chatBannerBody": "本地模型加载时，第一条回复可能需要最多一分钟。之后会更快。",
   "localModels.chatBannerDismiss": "关闭此提示",
+  "localModels.chatLeanNote": "这个设备端模型只使用少量工具，不使用技能。如需全部工具，请把聊天切换到云端模型。",
   "localModels.chatLoading": "正在加载本地模型…",
   "localModels.chatCompacting": "正在为本地模型缩短对话…",
   // A long conversation switched to Local AI (TASK-2127): the card and its notes.

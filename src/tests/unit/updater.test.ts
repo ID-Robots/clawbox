@@ -4636,7 +4636,12 @@ describe("updater", () => {
     }
 
     it("syncs and rebuilds as the owner, asks root only for system steps, and restarts only the UI", async () => {
-      setupExecFileMock({ ping: { stdout: "", stderr: "" }, systemctl: { stdout: "", stderr: "" } });
+      const target = "3333333333333333333333333333333333333333";
+      setupExecFileMock({
+        ping: { stdout: "", stderr: "" },
+        systemctl: { stdout: "", stderr: "" },
+        "rev-parse --verify origin/main^{commit}": { stdout: `${target}\n`, stderr: "" },
+      });
       updater.startUpdate();
       await vi.waitFor(() => expect(mockRestartUiProcess).toHaveBeenCalledTimes(1));
 
@@ -4645,7 +4650,7 @@ describe("updater", () => {
         && call.includes("fetch --quiet origin +refs/heads/main:refs/remotes/origin/main"));
       expect(ownerFetch).toBeGreaterThanOrEqual(0);
       // Step 1 moves the tree BEFORE the OpenClaw step reads its pin.
-      const ownerReset = calls.findIndex((call) => call.startsWith("git ") && call.endsWith("reset --hard origin/main"));
+      const ownerReset = calls.findIndex((call) => call.startsWith("git ") && call.endsWith(`reset --hard ${target}`));
       expect(ownerReset).toBeGreaterThan(ownerFetch);
       expect(ownerReset).toBeLessThan(calls.findIndex(rootStep("openclaw_install")));
       for (const step of ["apt_update", "chromium_install", "vnc_install", "openclaw_install", "openclaw_patch", "gateway_setup"]) {

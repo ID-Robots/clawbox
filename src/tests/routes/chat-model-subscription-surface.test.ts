@@ -558,6 +558,64 @@ describe("/setup-api/chat/model and the Claude subscription surface", () => {
     });
   });
 
+  /**
+   * TASK-3422: a Claude sign-in for the chat lands in the box's own account
+   * list, and the gateway holds that account as `anthropic:clawbox-<id>` — a
+   * `token` profile core never refreshes, because the list is the one holder
+   * of the refresh token. It is a subscription sign-in all the same: read as
+   * an API key, every model pick answered 409 "isn't fully configured" and the
+   * chat stayed on the sign-in's default model.
+   */
+  describe("the box's own Claude account, held by the gateway as the list's bearer", () => {
+    function listBearerConfig(extra: Record<string, { provider: string; mode: string }> = {}) {
+      return {
+        auth: { profiles: { "anthropic:clawbox-0e98ce32": { provider: "anthropic", mode: "token" }, ...extra } },
+        models: { mode: "merge", providers: {} },
+        agents: { defaults: { model: { primary: "anthropic/claude-opus-4-8" } } },
+      };
+    }
+
+    it("is a subscription sign-in: the model a sign-in named is set, natively, with no warning", async () => {
+      vi.mocked(readConfig).mockResolvedValue(listBearerConfig() as never);
+
+      expect((await (await GET()).json()).subscriptionProviders).toEqual(["anthropic"]);
+      const response = await POST(new Request("http://localhost/test", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ model: "anthropic/claude-sonnet-4-6", automatic: false }),
+      }));
+
+      expect(response.status).toBe(200);
+      expect((await response.json()).warning).toBeUndefined();
+      expect(runOpenclawConfigSet).toHaveBeenCalledWith(["agents.defaults.model.primary", "anthropic/claude-sonnet-4-6"]);
+      const wrotePaths = vi.mocked(runOpenclawConfigSet).mock.calls.map(([args]) => (args as string[])[0]);
+      expect(wrotePaths).not.toContain("models.providers.anthropic.models");
+    });
+
+    it("still refuses a Claude model no catalogue on this box carries", async () => {
+      vi.mocked(readConfig).mockResolvedValue(listBearerConfig() as never);
+
+      const response = await postModel(POST, `anthropic/${OFF_CATALOGUE_ID}`);
+
+      expect(response.status).toBe(400);
+      expect((await response.json()).error).toContain(OFF_CATALOGUE_ID);
+      expect(runOpenclawConfigSet).not.toHaveBeenCalled();
+    });
+
+    it("leaves a key of the owner's beside it, and a token of another id, as API keys", async () => {
+      const extras: Record<string, { provider: string; mode: string }>[] = [
+        { "anthropic:manual": { provider: "anthropic", mode: "api_key" } },
+        { "anthropic:default": { provider: "anthropic", mode: "token" } },
+      ];
+      for (const extra of extras) {
+        vi.mocked(readConfig).mockResolvedValue(listBearerConfig(extra) as never);
+        expect((await (await GET()).json()).subscriptionProviders).toEqual([]);
+      }
+      vi.mocked(readConfig).mockResolvedValue({ ...listBearerConfig(), auth: { profiles: { "anthropic:default": { provider: "anthropic", mode: "token" } } } } as never);
+      expect((await postModel(POST, "anthropic/claude-sonnet-4-6")).status).toBe(409);
+    });
+  });
+
   it("re-reads the surface on every request instead of probing once", async () => {
     // The cache is refreshed by the catalog route on its own schedule. A
     // module-level memo here would pin this guard to whatever the surface

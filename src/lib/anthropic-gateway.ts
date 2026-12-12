@@ -695,8 +695,12 @@ async function writeOrderMarker(next: OrderMarker): Promise<boolean> {
  * a paste it finds owed stays owed for the keeper, whose back-off covers a
  * paste core keeps refusing. Without it, a refused renewal beside a limited
  * account still held would stop the assistant every minute.
+ *
+ * `restartUnanswered`: the keeper's pass (keepGatewayMirror) only. A pending
+ * move whose gateway does not answer is started again in an empty window
+ * there, on the keeper's back-off; every other pass leaves it pending.
  */
-async function syncLocked(opts: { force?: boolean; noWindow?: boolean } = {}): Promise<SwapConsumerOutcome> {
+async function syncLocked(opts: { force?: boolean; noWindow?: boolean; restartUnanswered?: boolean } = {}): Promise<SwapConsumerOutcome> {
   const d = deps();
   if (d.absent()) return outcome("skipped", "no_gateway");
   // A memory index pass holds the gateway stopped, for as long as a full
@@ -1203,22 +1207,46 @@ async function syncLocked(opts: { force?: boolean; noWindow?: boolean } = {}): P
   const leadingId = (effective ?? []).find((id) => held.has(id)) ?? (targetHeld ? targetId : null) ?? (backFirst ? poolProfileId(backFirst.id) : null) ?? [...held][0] ?? null;
   const leading = leadingId ? pool.accounts.find((a) => poolProfileId(a.id) === leadingId) ?? null : null;
   const leadingHeld = leadingId ? final.profiles.find((p) => p.profileId === leadingId) : undefined;
+  // A move left `pending` by a window that could not start the gateway again
+  // is done only once the gateway answers: credentials and an order on disk do
+  // not say it came back, and with nothing to paste no window starts it
+  // (TASK-3422). Only the keeper's pass starts it again
+  // (`restartUnanswered`); no other pass stops the gateway for it. Unanswered,
+  // the pass fails, so the keeper's back-off spaces the restarts out.
+  let unanswered = false;
+  if (pool.gateway?.pending && leadOk && !offlineFailed && d.ready) {
+    unanswered = !(await d.ready());
+    if (unanswered && opts.restartUnanswered === true && !noWindow && d.offline) {
+      try {
+        runtime().windowRan = true;
+        await d.offline(async () => {});
+        unanswered = !(await d.ready());
+      } catch (err) {
+        console.error("[anthropic-gateway] the gateway could not be started again:", err instanceof Error ? err.message : err);
+      }
+    }
+  }
   if (leading && leadingHeld?.fingerprint) {
     const mirror = pool.gateway;
     const fingerprint = leadingHeld.fingerprint;
     const expiresAt = (leadingId === targetId ? targetToken?.expires : tokens.get(leadingId ?? "")?.expires) ?? leadingHeld.expires;
-    const pending = !leadOk;
+    // A gateway that could not be started again around the pastes is not on
+    // the account yet, whatever its store holds: the swap's line must not say
+    // it switched (TASK-3422, setGatewayMirror).
+    const pending = !leadOk || offlineFailed || unanswered;
     // When the gateway's order started leading with THIS account: kept while
     // it does, so the card's "since" means what it says. Written only when it
     // changed — the keeper passes every ten minutes.
     if (!mirror || mirror.accountId !== leading.id || mirror.fingerprint !== fingerprint || mirror.expiresAt !== expiresAt || mirror.pending !== pending) {
-      await setGatewayMirror({ accountId: leading.id, fingerprint, expiresAt, at: mirror && mirror.accountId === leading.id ? mirror.at : now, pending });
+      // Only an account first in core's order acknowledges the swap: one named
+      // while the owner's own sign-in leads (its logout failed) is not serving.
+      await setGatewayMirror({ accountId: leading.id, fingerprint, expiresAt, at: mirror && mirror.accountId === leading.id ? mirror.at : now, pending }, !onSignIn && effective?.[0] === leadingId);
     }
   } else if (onSignIn && backFirst) {
     // Every account out for the owner's sign-in: the chat is still the
     // pool's, on the account back first.
     const mirror = pool.gateway;
-    const pending = !leadOk;
+    const pending = !leadOk || offlineFailed || unanswered;
     if (!mirror || mirror.accountId !== backFirst.id || mirror.pending !== pending) {
       await setGatewayMirror({ accountId: backFirst.id, fingerprint: mirror?.accountId === backFirst.id ? mirror.fingerprint : NO_TOKEN_HELD, expiresAt: null, at: mirror && mirror.accountId === backFirst.id ? mirror.at : now, pending });
     }
@@ -1229,7 +1257,7 @@ async function syncLocked(opts: { force?: boolean; noWindow?: boolean } = {}): P
     const first = target ? `${target.id} first` : onSignIn ? `none of them in the order, every one limited: the owner's own sign-in (${order[0]}) first` : "none first";
     console.error(`[anthropic-gateway] the gateway holds ${held.size} Anthropic account(s) of the pool, ${first}${owed.length > 0 ? `; still owed: ${owed.join(", ")}` : ""}`);
   }
-  if (offlineFailed) return outcome("failed", "gateway_restart_failed", held.size);
+  if (offlineFailed || unanswered) return outcome("failed", "gateway_restart_failed", held.size);
   if (!leadOk) return outcome("failed", "write_failed", held.size);
   if (active && active.kind !== "oauth") return outcome("skipped", "not_transferable", held.size);
   // `pending` is the keeper's to finish without failing the move it serves.
@@ -1355,7 +1383,19 @@ async function putChatOnPoolLocked(setModel: () => Promise<{ ok: true } | { ok: 
   if (!pool.accounts.some((a) => a.kind === "oauth" && effectiveStatus(a, now) !== "expired" && effectiveStatus(a, now) !== "revoked")) {
     return { ok: false, code: "no_claude_account", error: "No Anthropic subscription account on this box can answer: the chat can only use one signed in here.", status: 409 } as const;
   }
-  const synced = await syncLocked({ force: true });
+  let synced = await syncLocked({ force: true });
+  // The pass that pasted had the gateway stopped and started again around the
+  // pastes, and core can refuse the order while it settles ("prepared model auth
+  // owner is unavailable", on the box: TASK-3422). With the accounts' tokens in
+  // (the mirror names one), it is asked again once the gateway answers — the
+  // automations' binding after a window does the same — instead of failing a
+  // sign-in that landed. Nothing is pasted again: the tokens are held.
+  const d = deps();
+  for (let attempt = 1; synced.status !== "ok" && synced.code !== "not_transferable" && synced.code !== "agent_unsupported"
+    && runtime().windowRan && d.ready && !d.absent() && (await readPoolState()).gateway !== null && attempt <= POST_WINDOW_BIND_ATTEMPTS; attempt += 1) {
+    if (!(await d.ready())) break;
+    synced = await syncLocked({ force: true });
+  }
   if (synced.code === "agent_unsupported") {
     return { ok: false, code: "agent_unsupported", error: "This box's assistant runs as an agent other than main, which the accounts cannot be given to from here.", status: 409 } as const;
   }
@@ -1596,7 +1636,7 @@ export function keepGatewayMirror(): Promise<KeeperResult> {
     // still owed beside a gateway that is fine costs no back-off.
     const state = runtime();
     if (state.keeperFailures >= 2 && now - state.keeperFailedAt < Math.min(KEEPER_MS * 2 ** (state.keeperFailures - 1), MAX_KEEPER_BACKOFF_MS)) return "failed";
-    const result = await syncLocked();
+    const result = await syncLocked({ restartUnanswered: true });
     await bindCronsLocked();
     const failing = result.status === "failed" || result.code === "order_owed";
     state.keeperFailures = failing ? state.keeperFailures + 1 : 0;

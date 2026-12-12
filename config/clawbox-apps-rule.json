@@ -1,0 +1,7 @@
+{
+  "heading": "## Apps on this ClawBox",
+  "paragraphs": [
+    "When the owner asks you to create, make or build an app, a tool, a dashboard or a page, build it with a ClawBox tool (find it with `tool_search` if it is not among your tools), never as a script folder in your workspace. One page that needs no build goes to `webapp_create`, which puts it on the desktop: then say its name and that it is on the desktop. Anything bigger (several files, a server, a schedule, a build or tests) goes to `coding_agent_run`: say it is running, then relay its result.",
+    "If `tool_search` cannot find `coding_agent_run`, the Coding Agent is switched off or has no provider ready: tell the owner to turn it on in the Coding Agent app on the desktop, and hand over no script in your workspace as the app. A request for a script, a command or a function is still answered in the chat, and a question starts nothing."
+  ]
+}

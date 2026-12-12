@@ -316,6 +316,11 @@ if ! cat "${LEAN_PLUGIN_SOURCES[@]}" >/dev/null 2>&1; then
 elif mkdir -p "$LEAN_PLUGIN_DST" 2>/dev/null && cp -f "${LEAN_PLUGIN_SOURCES[@]}" "$LEAN_PLUGIN_DST/" 2>/dev/null; then
   rm -rf "$LEAN_PLUGIN_DST/__pycache__" 2>/dev/null || true
   LEAN_PLUGIN_INSTALLED=1
+  # The plugin also hands every other model ClawBox's apps rule (TASK-3423), whose
+  # one text is config/clawbox-apps-rule.json. Optional: without it the plugin
+  # still loads and only the rule is missing.
+  cp -f "$PROJECT_DIR/config/clawbox-apps-rule.json" "$LEAN_PLUGIN_DST/" 2>/dev/null \
+    || log "WARNING: could not copy config/clawbox-apps-rule.json beside the $LEAN_PLUGIN plugin; Hermes runs without the apps rule until the next boot"
 elif rm -rf "$LEAN_PLUGIN_DST" 2>/dev/null; then
   log "WARNING: could not install the $LEAN_PLUGIN plugin into $LEAN_PLUGIN_DST — anything partial there has been removed; turns on the local model keep Hermes' full prompt until the next boot repairs it"
 else

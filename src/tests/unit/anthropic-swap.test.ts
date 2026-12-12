@@ -90,9 +90,9 @@ function consumer(name: "coding" | "gateway", answer: Outcome | ((ctx: Ctx) => P
   return calls;
 }
 
-/** Where the box last put the gateway — the pool's mirror, as the real consumer records it. */
-async function gatewayOn(accountId: string, pending = false) {
-  await pool.setGatewayMirror({ accountId, fingerprint: "0123456789abcdef", expiresAt: null, at: Date.now(), pending });
+/** Where the box last put the gateway — the pool's mirror, as the real consumer records it; `leads`: the account its order leads with. */
+async function gatewayOn(accountId: string, pending = false, leads = false) {
+  await pool.setGatewayMirror({ accountId, fingerprint: "0123456789abcdef", expiresAt: null, at: Date.now(), pending }, leads);
 }
 
 /** A stand-in gateway that FOLLOWS a move the way the real one does: it records the account it was put on. */
@@ -189,6 +189,49 @@ describe("a move of the active account", () => {
     release();
     await swap.whenSwapsSettled();
     expect(gateway.map((c) => c.change.toId)).toEqual([third.id]);
+  });
+
+  it("says the final outcome once the gateway takes the account after its pass failed (TASK-3422)", async () => {
+    // On the box: an account added while the gateway was restarting; the pass
+    // failed, and the keeper's next one put the account in 43 s later.
+    const { work, personal } = await twoAccounts();
+    consumer("gateway", { status: "failed", code: "write_failed", count: null });
+    await pool.markLimited(work.id, Date.now() + 60_000, "session");
+    await swap.whenSwapsSettled();
+    const gatewayOutcome = async () => (await pool.describePool()).lastSwap?.consumers.gateway;
+    expect(await gatewayOutcome()).toMatchObject({ status: "failed" });
+
+    // A gateway on another account, or one with a write still owed, is not it.
+    await gatewayOn(work.id, false, true);
+    expect(await gatewayOutcome()).toMatchObject({ status: "failed" });
+    await gatewayOn(personal.id, true, true);
+    expect(await gatewayOutcome()).toMatchObject({ status: "failed" });
+    // Nor the marker naming it while the owner's own sign-in leads.
+    await gatewayOn(personal.id);
+    expect(await gatewayOutcome()).toMatchObject({ status: "failed" });
+
+    await gatewayOn(personal.id, false, true);
+    expect(await gatewayOutcome()).toEqual({ status: "ok", code: "switched", count: null });
+  });
+
+  it("reads switched on a chat sign-in's own add once that sign-in put the chat on the account (TASK-3422)", async () => {
+    // The add's swap ran while the chat was still on another provider; the
+    // same sign-in then put the chat on the account.
+    const since = Date.now();
+    consumer("gateway", { status: "skipped", code: "not_subscription", count: null });
+    const account = await pool.addOAuthAccount({ email: "owner@example.com", tokens: { access: "sk-ant-oat01-swap-test-access", refresh: "sk-ant-ort01-swap-test-refresh", expires: Date.now() + 3_600_000 } });
+    await swap.whenSwapsSettled();
+    const gatewayLine = async () => (await pool.describePool()).lastSwap?.consumers.gateway;
+    expect(await gatewayLine()).toMatchObject({ status: "skipped", code: "not_subscription" });
+
+    // Not another account's, and not a swap from before the sign-in began —
+    // a later "use for chat" leaves an older swap's line as it was.
+    await pool.noteChatJoinedSwap("ffffffff", since);
+    await pool.noteChatJoinedSwap(account.id, Date.now() + 60_000);
+    expect(await gatewayLine()).toMatchObject({ status: "skipped", code: "not_subscription" });
+
+    await pool.noteChatJoinedSwap(account.id, since);
+    expect(await gatewayLine()).toEqual({ status: "ok", code: "switched", count: null });
   });
 
   it("files a consumer that throws as failed and carries on with the next", async () => {

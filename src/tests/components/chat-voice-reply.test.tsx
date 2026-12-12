@@ -4,6 +4,8 @@ import ChatPopup, { speakFailureIsNewest } from "@/components/ChatPopup";
 import { resetHarnessCache } from "@/lib/client-harness";
 import { VOICE_SETTINGS_CHANGED_EVENT } from "@/lib/ui-events";
 import { _resetSpokenReplyPlaybackForTests } from "@/lib/spoken-reply-playback";
+import { _resetTrialClawaiForTest } from "@/lib/trial-client";
+import { _resetSessionUserForTest } from "@/lib/use-session-user";
 import { speechTextFor } from "@/lib/speech-text";
 
 // The same ceiling the sibling chat suites take: under a full-suite run every
@@ -88,6 +90,9 @@ const deltaGapMs = 2;
  * this — so a test can look at the chat while the reply is still streaming.
  */
 let finalGate: Promise<void> | null = null;
+/** A trial ClawBox (TASK-3380): /setup-api/users/me says `trial: true`. */
+let trialBox = false;
+let usersMeReads = 0;
 /** Every socket the chat opened, newest last — so a test can drop one. */
 const sockets: FakeGatewayWs[] = [];
 
@@ -264,6 +269,13 @@ function installFetch() {
       if (url.includes("/setup-api/chat/transcribe")) {
         return { ok: true, json: async () => ({ ok: true, text: "how are you" }) };
       }
+      if (url.includes("/setup-api/users/me")) {
+        usersMeReads += 1;
+        if (trialBox) return { ok: true, json: async () => ({ username: "owner", isOwner: true, multiUser: false, orgMode: false, trial: true }) };
+      }
+      if (trialBox && url === "/setup-api/trial") {
+        return { ok: true, json: async () => ({ trial: true, passwordPending: false, clawai: "ready" }) };
+      }
       if (url.includes("/setup-api/tts/warm")) {
         warmCalls.push(url);
         return { ok: true, status: 202, headers: new Headers(), json: async () => ({ warming: true }) };
@@ -351,6 +363,10 @@ describe("spoken replies in the desktop chat", () => {
     shortSpokenAnswer = undefined;
     streamDeltas = [];
     finalGate = null;
+    trialBox = false;
+    usersMeReads = 0;
+    _resetSessionUserForTest();
+    _resetTrialClawaiForTest();
     Object.defineProperty(document, "visibilityState", { configurable: true, get: () => pageVisibility });
     sockets.length = 0;
     resetHarnessCache();
@@ -466,6 +482,28 @@ describe("spoken replies in the desktop chat", () => {
     await waitFor(() => expect(ttsReads).toBeGreaterThan(0));
     await new Promise((resolve) => setTimeout(resolve, 60));
   }
+
+  /**
+   * A trial ClawBox (TASK-3380, the owner's 11.12 ruling: "text response is
+   * text, and audio is audio"). The claim turns spoken replies on, and there a
+   * typed question gets its answer as text alone — no clip, no synthesis —
+   * while a spoken one is still answered aloud.
+   */
+  it("on a trial box, makes no clip for a typed question and still speaks the answer to a spoken one", async () => {
+    trialBox = true;
+    replyText = "Fine, thanks.";
+    render(<ChatPopup isOpen onClose={() => {}} />);
+    await waitFor(() => expect(usersMeReads).toBeGreaterThan(0));
+    await act(async () => { await new Promise((r) => setTimeout(r, 30)); });
+    await typeIntoTheChat();
+    await settleAfterTheTurn();
+    expect(speakBodies).toEqual([]);
+    expect(screen.queryByTestId("chat-audio")).not.toBeInTheDocument();
+
+    await speakIntoTheChat();
+    await waitFor(() => expect(speakBodies).toEqual([SPEAK_BODY]));
+    await waitFor(() => expect(play).toHaveBeenCalled());
+  });
 
   it("leaves a typed question silent while the owner's switch is off", async () => {
     autoReplyAnswer = false;

@@ -563,7 +563,7 @@ import {
   ChatPhoneSheet, ChatPhoneSheetAction, ChatTextSizeBar, ChatTextSizeButton,
   type ChatPhoneMenuChat, type ChatPhonePicker,
 } from '@/components/ChatPhoneChrome'
-import LocalAiChatBanner, { chatOnLocalAi, useLocalAiBannerDismissed, useLocalAiLoadingLabel } from '@/components/LocalAiChatBanner'
+import LocalAiChatBanner, { LocalAiLeanNote, chatOnLocalAi, useLocalAiBannerDismissed, useLocalAiLoadingLabel } from '@/components/LocalAiChatBanner'
 import LocalAiLongChatOffer from '@/components/LocalAiLongChatOffer'
 import { useLocalAiLongChat } from '@/lib/use-local-ai-long-chat'
 import { localModelsEn } from '@/lib/edition-translations/en-local-models'
@@ -2690,6 +2690,15 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     { provider: hermesProvider, model: hermesModel },
     conversationModelFor(conversationModels, adapter, activeTabKey ?? mainSessionKey),
   )
+  // The line about the on-device model's short tool set (LocalAiLeanNote),
+  // shown exactly when the local-lean plugins shape the turn: on OpenClaw an
+  // active model on the `llamacpp` provider (not Ollama, not an external
+  // engine); on Hermes `clawlocal` for the model this conversation answers
+  // with, since a threaded conversation keeps the model it began on.
+  const heldModel = conversationModelFor(conversationModels, adapter, activeTabKey ?? mainSessionKey)
+  const localAiLean = harnessLoaded && (harnessId === 'hermes'
+    ? chatOnLocalAi(harnessId, heldModel?.provider || hermesProvider, null)
+    : (chatModelState?.activeModel ?? '').startsWith('llamacpp/'))
   // The gateway's status is produced by the socket handlers below; publish it
   // so the adapter's subscribers see one stream whichever harness is running.
   useEffect(() => {
@@ -5365,12 +5374,18 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
    * whose owner hand-edited `tts.auto: "always"`), and where the box has not
    * said it has no voice at all. The switch itself is `speakReply`'s own first
    * line, so it is checked in exactly one place for both callers.
+   *
+   * Never on a trial ClawBox (TASK-3380): there the reply follows the input —
+   * a typed question gets text alone, a spoken one is still spoken back (that
+   * is `aloud`, which never asks this), and its Hermes chat route attaches no
+   * clip either.
    */
   const chatOwesAClip = useCallback((asked: boolean, audio: string[]) => (
     asked
     && spokenReplyTriggerRef.current === 'chat'
     && audio.length === 0
     && voiceCanSpeakRef.current !== false
+    && !trialRef.current
   ), [])
   /**
    * Give a reply that has landed whatever voice it is owed.
@@ -5528,7 +5543,8 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
       live: true,
       present: ownerAtTheChat(),
       autoPlayAll: voiceAutoPlayAllRef.current,
-      hasClip: spokenReplyTriggerRef.current === 'box',
+      // A trial box's Hermes route attaches none (see chatOwesAClip).
+      hasClip: spokenReplyTriggerRef.current === 'box' && !trialRef.current,
       owedAClip: chatOwesAClip(asked, []),
     })) return
     // A reply whose answer has not settled this far in is a wall of code or
@@ -8976,6 +8992,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
       {onLocalAi && !localAiBannerDismissed && (
         <LocalAiChatBanner onDismiss={dismissLocalAiBanner} />
       )}
+      {localAiLean && <LocalAiLeanNote />}
 
       {/* Messages area — sits under the header bar in the flow, so it needs
           no clearance beyond its own breathing room.

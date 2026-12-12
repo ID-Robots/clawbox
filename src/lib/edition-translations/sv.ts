@@ -1663,6 +1663,9 @@ export const sv: Record<string, string> = {
   "settings.anthropicAccounts.useForChat": "Använd de här kontona även för chatten",
   "settings.anthropicAccounts.useForChatHint": "Ställer om chatten, Telegram och de schemalagda uppgifterna till Claude på de här kontona. När ett tar slut går de själva över till nästa, precis som kodningskörningar. Ingen extra inloggning.",
   "settings.anthropicAccounts.useForChatWorking": "Chatten ställs in …",
+  "settings.anthropicAccounts.chatFromListHint": "{label} är redan inloggat på den här ClawBox, bland Anthropic-kontona. Chatten kan också använda det, utan en andra inloggning.",
+  "settings.anthropicAccounts.chatFromList": "Använd {label} för chatten",
+  "settings.anthropicAccounts.chatFromListOther": "Eller logga in nedan för att lägga till ett annat Claude-konto.",
   "settings.anthropicAccounts.allLimitedBanner": "Alla konton är begränsade, tidigaste återställning kl. {time}. Arbete som väntar fortsätter av sig självt då.",
   "settings.anthropicAccounts.noneCanAnswer": "Inget konto kan svara och inget kommer tillbaka av sig självt. Autentisera ett igen för att fortsätta.",
   "settings.anthropicAccounts.returnToPrimary": "Gå tillbaka till det första kontot när dess gräns har återställts",
@@ -1791,6 +1794,7 @@ export const sv: Record<string, string> = {
   "localModels.chatBannerTitle": "Körs på den här ClawBoxen.",
   "localModels.chatBannerBody": "Det första svaret kan ta upp till en minut medan den lokala modellen laddas. Sedan går det snabbare.",
   "localModels.chatBannerDismiss": "Dölj den här notisen",
+  "localModels.chatLeanNote": "Den här modellen på enheten har bara ett fåtal verktyg och inga skills. Byt chatten till en molnmodell för alla verktyg.",
   "localModels.chatLoading": "Laddar den lokala modellen…",
   "localModels.chatCompacting": "Kortar samtalet för den lokala modellen…",
   // A long conversation switched to Local AI (TASK-2127): the card and its notes.

@@ -113,7 +113,10 @@ const fallbackReports = () => vi.mocked(fetch).mock.calls
   .filter(([input]) => String(input).includes("/setup-api/ai-models/model-fallback"))
   .map(([, init]) => JSON.parse(String((init as RequestInit).body)) as Record<string, unknown>);
 
-const bubbles = (text: string | RegExp) => screen.queryAllByText(text).filter((el) => el.tagName !== "TEXTAREA");
+/** The deepest element whose whole text is `text`: the address in a line is a link (TASK-3424), which splits its text nodes. */
+const wholeText = (text: string) => (_: string, el: Element | null) =>
+  !!el && el.textContent === text && ![...el.children].some((child) => child.textContent === text);
+const bubbles = (text: string | RegExp | ReturnType<typeof wholeText>) => screen.queryAllByText(text).filter((el) => el.tagName !== "TEXTAREA");
 const STOPPED = /^(Stopped\.|chat\.stopped)$/;
 
 function lastSend(): { runId: string; sessionKey: string } {
@@ -214,7 +217,7 @@ describe.each([
     await aborted(runId, sessionKey);
     await act(async () => { release(); await new Promise((r) => setTimeout(r, 20)); });
 
-    await screen.findByText(FALLBACK_LINE);
+    await screen.findByText(wholeText(FALLBACK_LINE));
     expect(bubbles(STOPPED)).toHaveLength(0);
     expect(document.body.textContent ?? "").not.toMatch(/short break/);
   });
@@ -244,8 +247,9 @@ describe.each([
     await waitFor(() => expect(fallbackReports()).toHaveLength(1));
     await aborted(runId, sessionKey);
 
-    const line = await screen.findByText(NO_QUOTA_LINE);
-    expect(bubbles(NO_QUOTA_LINE)).toHaveLength(1);
+    const line = await screen.findByText(wholeText(NO_QUOTA_LINE));
+    expect(bubbles(wholeText(NO_QUOTA_LINE))).toHaveLength(1);
+    expect(line.querySelector("a")?.getAttribute("href")).toBe("https://console.x.ai/");
     // Calm blue, never the red of an error.
     const colours = coloursAround(line);
     expect(colours[0]).toBe("rgb(191, 219, 254)");

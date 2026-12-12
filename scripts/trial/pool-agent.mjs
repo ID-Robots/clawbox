@@ -276,12 +276,60 @@ export function clawaiEnvActive(file, portalUrl) {
   return readSmallFile(file, 4096) === content && readSmallFile(clawaiEnvActiveFile(file), 4096) === content;
 }
 
+/** Where the agent notes that it is changing the file and has not restarted the services onto it yet. */
+export function clawaiEnvPendingFile(file) {
+  return `${file}.pending`;
+}
+
 export function markClawaiEnvActive(file, portalUrl) {
   const target = clawaiEnvActiveFile(file);
   const tmp = `${target}.${process.pid}.tmp`;
   fs.rmSync(tmp, { force: true });
   fs.writeFileSync(tmp, clawaiEnvFor(portalUrl), { mode: 0o644, flag: "wx" });
   fs.renameSync(tmp, target);
+}
+
+/**
+ * Write the ClawBox AI endpoints file and restart the services onto it (`main`,
+ * before the first ready ping); true when it restarted them. The services have
+ * the file's contents only once they were restarted after it was written: the
+ * note (`markClawaiEnvActive`) is kept apart from the file itself and written
+ * only after both restarts ENDED well — the gateway's waited for, not queued
+ * (`--no-block` said only that a job was submitted) — so an agent stopped
+ * between them, or a restart that failed (it throws), restarts them on its
+ * next start. Not on a claimed VM whose file is unchanged (an agent from
+ * before the note, an update): no claim is taken there any more, and the
+ * owner's services are not restarted for it — unless this agent changed the
+ * file and was stopped before both restarts returned: the pending note
+ * (`clawaiEnvPendingFile`), written before the file changes and removed only
+ * after the restarts, says so.
+ */
+export function activateClawaiEnv(file, portalUrl, claimedMarker, run = execFileSync) {
+  const pendingFile = clawaiEnvPendingFile(file);
+  if (readSmallFile(file, 4096) !== clawaiEnvFor(portalUrl)) {
+    // Replaced, never written through: a link in its place is not followed.
+    const tmp = `${pendingFile}.${process.pid}.tmp`;
+    fs.rmSync(tmp, { force: true });
+    fs.writeFileSync(tmp, "", { mode: 0o644, flag: "wx" });
+    fs.renameSync(tmp, pendingFile);
+  }
+  const changed = writeClawaiEnv(file, portalUrl);
+  const pending = fs.existsSync(pendingFile);
+  const active = clawaiEnvActive(file, portalUrl);
+  if (changed || pending || (!active && !fs.existsSync(claimedMarker))) {
+    run("systemctl", ["try-restart", "clawbox-setup.service"], { stdio: "ignore", timeout: 120_000 });
+    // Its job ends once the old gateway stopped (TimeoutStopSec=330) and
+    // gateway-pre-start.sh ran and the gateway was started with this
+    // environment (TimeoutStartSec=600): systemd's own limits, then a margin.
+    run("systemctl", ["try-restart", "clawbox-gateway.service"], { stdio: "ignore", timeout: 990_000 });
+    markClawaiEnvActive(file, portalUrl);
+    fs.rmSync(pendingFile, { force: true });
+    return true;
+  }
+  if (!active) {
+    try { markClawaiEnvActive(file, portalUrl); } catch { /* noted on a later start */ }
+  }
+  return false;
 }
 
 function readVersion(checkoutDir) {
@@ -461,12 +509,26 @@ async function postApply(deps, claimId, extra = {}) {
   return { status: res.status, ok: res.ok && body?.ok === true, body };
 }
 
+/**
+ * Remove the claim file (it holds the owner's tokens). False when it could not
+ * be: the marker then says so (`claimFileLeft`) and runClaimed removes it
+ * again each ready interval, without asking the box anything.
+ */
 function removeClaimFile(deps) {
   try {
     deps.removeClaim();
-  } catch {
-    /* /run is cleared at boot anyway */
+    return true;
+  } catch (err) {
+    deps.log(`could not remove the claim file: ${err?.code || err?.name || "error"}`);
+    return false;
   }
+}
+
+/** The marker with `claimFileLeft` set when `removed` is false, or cleared. */
+function withClaimFileLeft(record, removed) {
+  const rest = { ...record };
+  delete rest.claimFileLeft;
+  return removed ? rest : { ...rest, claimFileLeft: true };
 }
 
 /** The ack a marker still owes the portal, or null. */
@@ -551,6 +613,11 @@ async function ping(deps, st, signal) {
   if (current !== st.tunnelUrl) {
     if (!current || !(await tunnelAnswers(deps, current, signal))) {
       if (!st.deferred) deps.log("the tunnel is moving: ready pings wait until it answers");
+      st.deferred = true;
+      return { ok: false, deferred: true };
+    }
+    // Moved again while it was probed: the URL that answered is not the record's any more.
+    if (deps.readTunnelUrl() !== current) {
       st.deferred = true;
       return { ok: false, deferred: true };
     }
@@ -771,21 +838,31 @@ export async function runAgent(deps, signal = new AbortController().signal) {
   // The box has the claim's ClawBox AI sign-in still to start or to end well:
   // any answer but `none`. The claim file stays for runClaimed's replays.
   let clawaiOwed = false;
+  // No answer (a timeout or a failure on the way, a 5xx, a success whose body
+  // was lost) is not a failure: the route may have committed the claim before
+  // it could answer. The apply is asked again — it is idempotent: a claim the
+  // box holds answers `already: true`, with ClawKeep connected and its ClawBox
+  // AI state — while the settle window leaves the ack its time; only then is
+  // a failure acked. An answer that refuses the claim is final at once.
   try {
     deps.writeClaim({ ...claim, portalUrl: config.portalUrl, receivedAt: new Date(receivedMs).toISOString() });
-    for (let attempt = 1; attempt <= 2 && !ok; attempt += 1) {
+    for (let attempt = 1; !ok; attempt += 1) {
+      let unanswered = false;
       try {
         const res = await postApply(deps, claim.claimId);
         const body = res.body;
         ok = res.ok;
         clawaiOwed = ok && !!claim.clawaiToken && body.clawai !== "none";
         error = ok ? null : (typeof body?.code === "string" ? body.code : `http_${res.status}`);
-        if (!ok && !retryable(res.status)) break;
+        unanswered = !ok && (retryable(res.status) || (res.status >= 200 && res.status < 300));
       } catch (err) {
         error = "apply_unreachable";
+        unanswered = true;
         deps.log(`apply request failed: ${err?.name || "error"}`);
       }
-      if (!ok && attempt < 2) await deps.sleep(2_000);
+      if (ok || !unanswered) break;
+      if (attempt >= 2 && settleBy - deps.now() <= 2 * o.requestTimeoutMs + 2_000) break;
+      await deps.sleep(2_000);
     }
   } catch (err) {
     error = "claim_file";
@@ -810,9 +887,9 @@ export async function runAgent(deps, signal = new AbortController().signal) {
   }
   deps.log(outcome === "acked" ? "acked" : outcome === "refused" ? "the portal refused the ack" : "the portal did not take the ack yet: it is sent again");
 
-  if (!clawaiOwed || outcome === "refused") removeClaimFile(deps);
-  if (outcome !== "retry") {
-    record = { ...ackSettled(record, outcome), at: new Date(deps.now()).toISOString() };
+  const fileLeft = (!clawaiOwed || outcome === "refused") && !removeClaimFile(deps);
+  if (outcome !== "retry" || fileLeft) {
+    record = withClaimFileLeft({ ...(outcome !== "retry" ? ackSettled(record, outcome) : record), at: new Date(deps.now()).toISOString() }, !fileLeft);
     saveClaimed(deps, record);
   }
   return ok ? "claimed" : "failed";
@@ -849,8 +926,8 @@ export async function runClaimed(deps, signal = new AbortController().signal) {
       return;
     }
     deps.log(outcome === "acked" ? "acked" : "the portal refused the ack");
-    save({ ...ackSettled(record, outcome), at: new Date(deps.now()).toISOString() });
-    if (outcome === "refused") removeClaimFile(deps);
+    const left = outcome === "refused" ? !removeClaimFile(deps) : record.claimFileLeft === true;
+    save(withClaimFileLeft({ ...ackSettled(record, outcome), at: new Date(deps.now()).toISOString() }, !left));
   };
   // The claim's ClawBox AI sign-in the box has not taken to its end (runAgent):
   // the apply is replayed each ready interval, the claim file kept for it,
@@ -869,26 +946,40 @@ export async function runClaimed(deps, signal = new AbortController().signal) {
         deps.log(`apply replay failed: ${err?.name || "error"}`);
         return;
       }
-      if (res.ok ? res.body.clawai !== "none" : retryable(res.status)) return;
+      // A success whose body was lost or unreadable is no answer: asked again.
+      if (res.ok ? res.body.clawai !== "none" : retryable(res.status) || (res.status >= 200 && res.status < 300)) return;
     }
     deps.log(res?.ok ? "ClawBox AI: nothing left to start for the claim" : res ? `apply replay answered HTTP ${res.status}` : "ClawBox AI: the claim's sign-in was not taken to its end in time");
-    removeClaimFile(deps);
+    const removed = removeClaimFile(deps);
     const rest = { ...record };
     delete rest.clawaiReplayUntil;
-    save({ ...rest, at: new Date(deps.now()).toISOString() });
+    save(withClaimFileLeft({ ...rest, at: new Date(deps.now()).toISOString() }, removed));
+  };
+  // A claim file whose removal failed (`claimFileLeft`): removed again once a
+  // ready interval, and nothing more — no apply is sent for it.
+  let nextClaimFileTry = 0;
+  const retryClaimFile = () => {
+    if (record.claimFileLeft !== true || deps.now() < nextClaimFileTry) return;
+    nextClaimFileTry = deps.now() + o.readyIntervalMs;
+    if (!removeClaimFile(deps)) return;
+    save(withClaimFileLeft({ ...record, at: new Date(deps.now()).toISOString() }, true));
+    deps.log("the claim file is removed");
   };
   const owed = async () => {
     await replayAck();
     await replayApply();
+    if (typeof record.clawaiReplayUntil !== "number") retryClaimFile();
   };
   const sleepUntil = (when) => deps.sleep(Math.max(0, when - deps.now()), signal);
 
   if (record.ok !== true) {
-    // A failed claim reports nothing more than its ack.
-    while (!signal.aborted && pendingAck(record)) {
+    // A failed claim reports nothing more than its ack, and removes its claim file.
+    while (!signal.aborted && (pendingAck(record) || record.claimFileLeft === true)) {
       await replayAck();
+      retryClaimFile();
       persistClaimed(deps);
-      if (pendingAck(record)) await sleepUntil(nextAck);
+      if (pendingAck(record)) await sleepUntil(record.claimFileLeft === true ? Math.min(nextAck, deps.now() + o.readyIntervalMs) : nextAck);
+      else if (record.claimFileLeft === true) await sleepUntil(deps.now() + o.readyIntervalMs);
     }
     return signal.aborted ? "stopped" : "retired";
   }
@@ -961,21 +1052,8 @@ async function main() {
   // there (the first boot of a clone): the web server is restarted, waited for,
   // and the gateway after it.
   try {
-    const changed = writeClawaiEnv(DEFAULTS.clawaiEnvFile, parsed.config.portalUrl);
-    // The services have this file's contents only once they were restarted
-    // after it was written: kept apart from the file itself, so an agent
-    // stopped between the two restarts them on its next start. Not on a
-    // claimed VM whose file is unchanged (an agent from before the note, an
-    // update): no claim is taken there any more, and the owner's web server
-    // is not restarted for it.
-    const active = clawaiEnvActive(DEFAULTS.clawaiEnvFile, parsed.config.portalUrl);
-    if (changed || (!active && !fs.existsSync(DEFAULTS.claimedMarker))) {
-      execFileSync("systemctl", ["try-restart", "clawbox-setup.service"], { stdio: "ignore", timeout: 120_000 });
-      execFileSync("systemctl", ["try-restart", "--no-block", "clawbox-gateway.service"], { stdio: "ignore", timeout: 30_000 });
-      markClawaiEnvActive(DEFAULTS.clawaiEnvFile, parsed.config.portalUrl);
-      console.log("[trial-pool] ClawBox AI set to the portal's origin; web server restarted");
-    } else if (!active) {
-      try { markClawaiEnvActive(DEFAULTS.clawaiEnvFile, parsed.config.portalUrl); } catch { /* noted on a later start */ }
+    if (activateClawaiEnv(DEFAULTS.clawaiEnvFile, parsed.config.portalUrl, DEFAULTS.claimedMarker)) {
+      console.log("[trial-pool] ClawBox AI set to the portal's origin; web server and gateway restarted");
     }
   } catch (err) {
     console.error(`[trial-pool] ClawBox AI endpoints not set: ${err?.name || "error"}`);

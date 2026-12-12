@@ -1678,6 +1678,9 @@ export const it: Record<string, string> = {
   "settings.anthropicAccounts.useForChat": "Usa questi account anche per la chat",
   "settings.anthropicAccounts.useForChatHint": "Passa la chat, Telegram e le attività pianificate a Claude con questi account. Quando uno si esaurisce passano da soli al successivo, come le esecuzioni di programmazione. Nessun accesso in più.",
   "settings.anthropicAccounts.useForChatWorking": "Configurazione della chat…",
+  "settings.anthropicAccounts.chatFromListHint": "{label} ha già effettuato l'accesso su questo ClawBox, negli account Anthropic. Anche la chat può usarlo, senza un secondo accesso.",
+  "settings.anthropicAccounts.chatFromList": "Usa {label} per la chat",
+  "settings.anthropicAccounts.chatFromListOther": "Oppure accedi qui sotto per aggiungere un altro account Claude.",
   "settings.anthropicAccounts.allLimitedBanner": "Tutti gli account sono limitati, primo azzeramento alle {time}. Il lavoro in attesa riprenderà da solo allora.",
   "settings.anthropicAccounts.noneCanAnswer": "Nessun account può rispondere e nessuno tornerà da solo. Autenticane di nuovo uno per continuare.",
   "settings.anthropicAccounts.returnToPrimary": "Tornare al primo account appena il suo limite si azzera",
@@ -1806,6 +1809,7 @@ export const it: Record<string, string> = {
   "localModels.chatBannerTitle": "Funziona su questo ClawBox.",
   "localModels.chatBannerBody": "La prima risposta può richiedere fino a un minuto mentre il modello locale si carica. Dopo è più veloce.",
   "localModels.chatBannerDismiss": "Nascondi questa nota",
+  "localModels.chatLeanNote": "Questo modello sul dispositivo usa pochi strumenti e nessuna competenza. Passa la chat a un modello cloud per averli tutti.",
   "localModels.chatLoading": "Caricamento del modello locale…",
   "localModels.chatCompacting": "Accorcio la conversazione per il modello locale…",
   // A long conversation switched to Local AI (TASK-2127): the card and its notes.
