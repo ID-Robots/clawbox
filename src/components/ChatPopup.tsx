@@ -5380,7 +5380,8 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
    * back (that is `aloud`, which never asks this), and its Hermes chat route
    * attaches no clip either. The owner's "Auto-play every spoken reply" wins
    * over that rule: with it on, a typed question's reply is owed its clip and
-   * played as on any box (its short answer with "Short spoken answers" on).
+   * played as on any box (its short answer with "Short spoken answers" on) —
+   * only one that plays: `voiceReply` makes no clip to press on a trial box.
    */
   const chatOwesAClip = useCallback((asked: boolean, audio: string[]) => (
     asked
@@ -5457,6 +5458,9 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
       return
     }
     if (!chatOwesAClip(asked, audio)) return
+    // A trial box makes no clip that is not going to play: a typed reply the
+    // owner was not there to hear stays text, as the trial's rule says.
+    if (trialRef.current) return
     await speakReply(text, [], { play: false })
   }, [speakReply, chatOwesAClip, ownerAtTheChat])
   /**

@@ -1405,6 +1405,23 @@ describe("spoken replies in the desktop chat", () => {
     await waitFor(() => expect(play).toHaveBeenCalledTimes(1));
   });
 
+  it("on a trial box, makes no clip for a typed reply the owner was not there to hear, auto-play on", async () => {
+    trialBox = true;
+    autoPlayAllAnswer = true;
+    replyText = "Fine, thanks.";
+    render(<ChatPopup isOpen onClose={() => {}} />);
+    await waitFor(() => expect(usersMeReads).toBeGreaterThan(0));
+    await act(async () => { await new Promise((r) => setTimeout(r, 30)); });
+    await typeThenLeave(() => { pageVisibility = "hidden"; });
+    // The reply has landed (the opener's is the first), the owner was not
+    // there: text alone.
+    await waitFor(() => expect(screen.getAllByText("Fine, thanks.")).toHaveLength(2), { timeout: 5000 });
+    await settleAfterTheTurn();
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(speakBodies).toEqual([]);
+    expect(screen.queryByTestId("chat-audio")).not.toBeInTheDocument();
+  });
+
   it("on a trial box, plays a typed reply's short answer once auto-play and short answers are on", async () => {
     trialBox = true;
     shortSpokenAnswer = true;
