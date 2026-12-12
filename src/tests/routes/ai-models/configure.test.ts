@@ -3973,6 +3973,55 @@ describe("POST /setup-api/ai-models/configure", () => {
       expect(vi.mocked(runOpenclawConfigUnset)).toHaveBeenCalledWith("models.providers.anthropic", expect.anything());
     });
 
+    describe("one sign-in per save", () => {
+      /** The handoff as each read finds it: the save's own read first, then `later` (by read count, or after the store). */
+      const slot = (later: (read: number) => string) => {
+        let reads = 0;
+        mockFs.readFile.mockImplementation(async (file) => {
+          if (!String(file).endsWith("oauth-device-tokens.json")) return JSON.stringify({ version: 1, profiles: {} });
+          reads += 1;
+          return reads === 1 ? handoffFile() : later(reads);
+        });
+      };
+
+      it("refuses a newer Claude sign-in published between the save's two reads, stores nothing and leaves its file", async () => {
+        slot(() => handoffFile({ access_token: "sk-ant-oat01-a-newer-sign-in", account_email: "other@example.com" }));
+
+        const res = await configurePost(signIn());
+
+        expect(res.status).toBe(409);
+        expect((await res.json()).error).toBe("Another sign-in completed in the meantime. Save again.");
+        expect(accountList.addOAuthAccount).not.toHaveBeenCalled();
+        expect(accountList.putChatOnPool).not.toHaveBeenCalled();
+        expect(mockFs.unlink).not.toHaveBeenCalled();
+      });
+
+      it("refuses a successor of another provider the same way, and leaves ITS file too", async () => {
+        slot(() => handoffFile({ provider: "openai", access_token: "an-openai-sign-in" }));
+
+        const res = await configurePost(signIn());
+
+        expect(res.status).toBe(409);
+        expect(accountList.addOAuthAccount).not.toHaveBeenCalled();
+        expect(mockFs.unlink).not.toHaveBeenCalled();
+      });
+
+      it("keeps a sign-in published after the store: only the instance stored is consumed", async () => {
+        let stored = false;
+        accountList.addOAuthAccount.mockImplementation(async () => {
+          stored = true;
+          return { id: "cccccccc" };
+        });
+        slot(() => (stored ? handoffFile({ access_token: "sk-ant-oat01-a-newer-sign-in" }) : handoffFile()));
+
+        const res = await configurePost(signIn());
+
+        expect(res.status).toBe(200);
+        expect(accountList.addOAuthAccount).toHaveBeenCalledTimes(1);
+        expect(mockFs.unlink).not.toHaveBeenCalled();
+      });
+    });
+
     it("files a sign-in submitted twice once: the second finds the handoff consumed", async () => {
       let consumed = false;
       mockFs.unlink.mockImplementation(async (file) => {

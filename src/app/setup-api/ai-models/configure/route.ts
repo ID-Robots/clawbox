@@ -2671,12 +2671,13 @@ async function withGatewayOfflineHint(response: Response): Promise<Response> {
  */
 const chatSignInLock = createSerialLock();
 
-function signChatInThroughAccountList(model: string): Promise<Response> {
-  return chatSignInLock(() => signChatInThroughAccountListLocked(model));
+/** `signedIn`: the access token of the sign-in this save's first read found — the one instance it acts on. */
+function signChatInThroughAccountList(model: string, signedIn: string): Promise<Response> {
+  return chatSignInLock(() => signChatInThroughAccountListLocked(model, signedIn));
 }
 
-async function signChatInThroughAccountListLocked(model: string): Promise<Response> {
-  const [{ readHandoffTokens, clearHandoffTokens }, { addOAuthAccount, AnthropicAccountError, noteChatJoinedSwap, readAccounts, reorderAccounts }, { putChatOnPool }, { POST: setDefaultProvider }, { POST: setChatModel }] = await Promise.all([
+async function signChatInThroughAccountListLocked(model: string, signedIn: string): Promise<Response> {
+  const [{ readHandoffTokens, clearHandoffTokensIfStill }, { addOAuthAccount, AnthropicAccountError, noteChatJoinedSwap, readAccounts, reorderAccounts }, { putChatOnPool }, { POST: setDefaultProvider }, { POST: setChatModel }] = await Promise.all([
     import("@/lib/oauth-handoff"),
     import("@/lib/anthropic-accounts"),
     import("@/lib/anthropic-gateway"),
@@ -2696,10 +2697,15 @@ async function signChatInThroughAccountListLocked(model: string): Promise<Respon
   }
   const handoff = await readHandoffTokens();
   if (!handoff.ok) return NextResponse.json({ error: handoff.error }, { status: 400 });
+  // Another sign-in published since this save read the slot is not this
+  // save's: neither enrolled with its model nor removed, whatever provider.
+  if (handoff.tokens.accessToken !== signedIn) {
+    return NextResponse.json({ error: "Another sign-in completed in the meantime. Save again." }, { status: 409 });
+  }
   // Positively Anthropic's: a handoff that names no provider is the device
   // flow's older shape, which meant OpenAI — never filed as a Claude account.
   if (handoff.tokens.provider !== "anthropic") {
-    await clearHandoffTokens();
+    await clearHandoffTokensIfStill(signedIn);
     return NextResponse.json({ error: "The sign-in that just completed was not an Anthropic one. Start it again." }, { status: 400 });
   }
   const { accessToken, refreshToken, expiresIn, accountEmail } = handoff.tokens;
@@ -2716,7 +2722,8 @@ async function signChatInThroughAccountListLocked(model: string): Promise<Respon
     }
     throw err;
   }
-  await clearHandoffTokens();
+  // Only the instance stored: one published since is left for its own save.
+  await clearHandoffTokensIfStill(accessToken);
   console.log(`[configure] the chat's Claude sign-in is in the box's Anthropic accounts (${accountId})`);
   // The account just signed in is the one the chat goes on: first in the
   // list's order, which makes it the active one (when it can answer — a
@@ -2960,7 +2967,7 @@ async function configureModel(request: Request, gateway: GatewayTracker): Promis
           { status: 403 },
         );
       }
-      return await signChatInThroughAccountList(typeof bodyModel === "string" ? bodyModel.trim() : "");
+      return await signChatInThroughAccountList(typeof bodyModel === "string" ? bodyModel.trim() : "", typeof apiKey === "string" ? apiKey.trim() : "");
     }
     // `clawaiTier` arrives in the plan picker's vocabulary — from the panel's
     // save and from `clawai/poll` forwarding the session's tier — where Free is
