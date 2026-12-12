@@ -484,11 +484,11 @@ describe("finish steps", () => {
     const { CodingAgentError, resolveWorkingDirectory } = await import("@/lib/coding-agent");
     vi.mocked(resolveWorkingDirectory)
       .mockRejectedValueOnce(new CodingAgentError("not_found", "There is no code project with that id on this ClawBox."))
-      .mockResolvedValueOnce({ directory: "/home/owner/Projects/site", projectId: null });
+      .mockResolvedValueOnce({ directory: "/srv/owner-projects/site", projectId: null });
     const res = await GET(get(agent(), "?project=site"));
     expect(res.status).toBe(200);
     expect(vi.mocked(resolveWorkingDirectory).mock.calls.slice(-2)).toEqual([[{ projectId: "site" }], [{ directory: "site" }]]);
-    expect(finish.projectFinishStepsPlan).toHaveBeenCalledWith("/home/owner/Projects/site", "site");
+    expect(finish.projectFinishStepsPlan).toHaveBeenCalledWith("/srv/owner-projects/site", "site");
     expect((await res.json()).projectFinishSteps).toMatchObject({ project: "site" });
   });
 
