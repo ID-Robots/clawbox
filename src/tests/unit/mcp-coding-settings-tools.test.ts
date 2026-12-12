@@ -235,6 +235,8 @@ describe("coding_settings_set", () => {
     const set = harness().get("coding_settings_set");
     expect(z.object(set.shape).safeParse({ fix_rounds: 7 }).success).toBe(false);
     expect(z.object(set.shape).safeParse({ fix_rounds: 0 }).success).toBe(true);
+    expect(z.object(set.shape).safeParse({ fix_rounds_project_rounds: 7 }).success).toBe(false);
+    expect(JSON.stringify(z.toJSONSchema(z.object(set.shape), { io: "input" }))).not.toContain("anyOf");
   });
 
   it("sends an empty string through, so a commit-identity half can be cleared", async () => {

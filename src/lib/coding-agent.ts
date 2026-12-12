@@ -3461,12 +3461,13 @@ export async function getProjectReviewRounds(): Promise<Record<string, number>> 
 }
 
 function mergeProjectReviewRounds(stored: Record<string, number>, patch: Record<string, number | null>): Record<string, number> {
-  const next = { ...stored };
+  // A Map, so a project name never becomes a property write on a plain object.
+  const next = new Map(Object.entries(stored));
   for (const [project, rounds] of Object.entries(patch)) {
-    if (rounds === null) delete next[project];
-    else next[project] = rounds;
+    if (rounds === null) next.delete(project);
+    else next.set(project, rounds);
   }
-  return next;
+  return Object.fromEntries(next);
 }
 
 /**

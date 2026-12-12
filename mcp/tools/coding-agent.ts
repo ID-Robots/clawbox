@@ -1200,7 +1200,8 @@ export function settingsBodyFrom(args: Record<string, unknown>): Record<string, 
   if (project && given("fix_rounds_project_rounds")) {
     const rounds = args.fix_rounds_project_rounds;
     const reset = typeof rounds === "string" && (ROLE_RESET_WORDS as readonly string[]).includes(rounds.trim().toLowerCase());
-    body.fixRoundsByProject = { [project]: reset ? null : rounds };
+    const digits = typeof rounds === "string" && /^\d+$/.test(rounds.trim());
+    body.fixRoundsByProject = { [project]: reset ? null : digits ? Number(rounds) : rounds };
   }
   // The list replaces the stored one; ["default"] puts the default back.
   if (Array.isArray(args.review_bots)) {
@@ -2052,7 +2053,8 @@ export function registerCodingAgentTools(reg: Registrar, ctx: Pick<McpContext, "
       git_author_email: z.string().max(MAX_GIT_AUTHOR_CHARS).optional().describe("The e-mail of that commit identity. \"\" clears it."),
       fix_rounds: z.number().int().min(0).max(AGENT_MAX_FIX_ROUNDS).optional().describe("Review-and-fix rounds one change gets before it stops for the owner; 0 turns the cap and the PR loop off."),
       fix_rounds_project: zOptText(100, "A project's name, to give it a fix-round cap of its own with fix_rounds_project_rounds."),
-      fix_rounds_project_rounds: z.union([z.number().int().min(0).max(AGENT_MAX_FIX_ROUNDS), zEnumOf(ROLE_RESET_WORDS, "Take the project's own cap off.")]).optional().describe(`That project's cap; ${ROLE_RESET_WORDS.join("/")} takes it off so the owner's applies.`),
+      // One flat string (no anyOf in the emitted schema): a number 0–max, or a reset word.
+      fix_rounds_project_rounds: z.coerce.string().regex(new RegExp(`^(?:[0-${AGENT_MAX_FIX_ROUNDS}]|${ROLE_RESET_WORDS.join("|")})$`, "i")).optional().describe(`That project's cap, 0–${AGENT_MAX_FIX_ROUNDS}; ${ROLE_RESET_WORDS.join("/")} takes it off so the owner's applies.`),
       review_bots: z.array(z.string().max(100)).max(AGENT_MAX_REVIEW_BOTS).optional().describe("Review bots' GitHub logins and check names; replaces the list. [] for none, [\"default\"] for the default."),
     },
     { editions: ["openclaw", "hermes"], readOnly: false },
