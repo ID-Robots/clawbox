@@ -21,7 +21,8 @@ card — these three are the one place where cards follow each other. Say what y
 to say in a message before the card. No "(Recommended)" label on beats 1 and 3, and
 no "Other" option anywhere. Only if `ask_user` cannot be found, ask the same question
 in one short message and wait. A card that comes back unanswered is not permission to
-decide for them: leave that beat for later.
+decide for them: ask that beat again at the next quiet moment, and keep this file until
+it is answered or declined.
 
 ## 1. Ask what to call you
 
@@ -77,7 +78,7 @@ Record it in two places, because they are read by different things:
 
 ## 4. Finish
 
-Delete this file. Once it is gone, OpenClaw treats the birth sequence as complete and
-will not bring it back. Then say one line:
+Once beats 1-3 are answered or declined, delete this file. Once it is gone, OpenClaw
+treats the birth sequence as complete and will not bring it back. Then say one line:
 
 > Ask me anything; for anything about this box I'll ask ClawBox.
