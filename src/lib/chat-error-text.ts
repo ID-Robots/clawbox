@@ -492,7 +492,7 @@ export function isPictureRefused(raw: string): boolean {
  * and only if `sanitizeErrorMessage` would show it: a credential- or
  * UUID-shaped capture reads as no name at all.
  */
-const CODEX_UPDATE_RE = /([A-Za-z0-9][\w.:/-]{0,95}) needs a newer Codex\b/;
+const CODEX_UPDATE_RE = /(?<![\w.:/-])([A-Za-z0-9][\w.:/-]{0,95}) needs a newer Codex\b/;
 
 function codexUpdateRequired(raw: string): { model: string } | null {
   if (!raw.includes("needs a newer Codex")) return null;

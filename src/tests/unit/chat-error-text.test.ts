@@ -760,6 +760,13 @@ describe("a model that needs a newer Codex (TASK-3485)", () => {
     }
   });
 
+  it("drops an overlong label rather than showing its tail", () => {
+    const label = `sk-${"A".repeat(120)}`;
+    const text = describeChatFailure(`${label} needs a newer Codex than 0.174.0`);
+    expect(text).not.toContain("AAAA");
+    expect(text).toMatch(/— the current model needs a newer Codex/);
+  });
+
   it("leaves a chain alone when only a fallback said it", () => {
     const text = describeChatFailure(`All models failed (2): anthropic/claude-opus-5-5: rate limit reached | openai/gpt-6.3-astra: ${CORE}`);
     expect(text).not.toMatch(/newer Codex/);

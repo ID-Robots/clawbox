@@ -329,6 +329,21 @@ describe("the ChatGPT-account surface follows the installed core", () => {
     expect(isCodexSupportedModelId(fallbackDefault)).toBe(true);
   });
 
+  it("falls back to the curated list when the only row is GPT-6.3 Astra spelled in capitals (TASK-3485)", () => {
+    write({
+      modelCatalog: {
+        providers: { openai: { models: [{ id: "GPT-6.3-ASTRA", name: "GPT-6.3 Astra" }] } },
+        suppressions: CODEX_MODELS.filter((model) => model.id !== "gpt-6.3-astra").map((model) => ({
+          provider: "openai",
+          model: model.id,
+          when: { baseUrlHosts: ["chatgpt.com"] },
+        })),
+      },
+    });
+    expect(chatgptSurface().source).toBe("curated");
+    expect(chatgptDefaultModelId().toLowerCase()).not.toBe("gpt-6.3-astra");
+  });
+
   it("lets the probe reach a model the core added", () => {
     write(MANIFEST_2026_9_3);
     // The other half of the same defect: with a hand-kept preference list a

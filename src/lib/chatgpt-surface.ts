@@ -275,7 +275,7 @@ export function chatgptSurface(): ChatgptSurface {
   // gpt-6.3-astra the sole survivor, the sign-in default would be a paid-plan
   // model the probe could never move off. Pinned by `codex-picker-astra.test.ts
   // > falls back to the curated list when GPT-6.3 Astra is the only row`.
-  if (models.every((model) => NEVER_THE_FLOOR.has(model.id))) return { models: CODEX_MODELS, source: "curated" };
+  if (models.every((model) => NEVER_THE_FLOOR.has(model.id.toLowerCase()))) return { models: CODEX_MODELS, source: "curated" };
   return { models, source: "core" };
 }
 
@@ -327,7 +327,7 @@ const NEVER_THE_FLOOR: ReadonlySet<string> = new Set(["gpt-6.3-astra"]);
 
 function defaultIdFrom(models: readonly ProviderModelOption[]): string {
   if (models.some((model) => model.id === CHATGPT_DEFAULT_MODEL_ID)) return CHATGPT_DEFAULT_MODEL_ID;
-  const floors = models.filter((model) => !NEVER_THE_FLOOR.has(model.id));
+  const floors = models.filter((model) => !NEVER_THE_FLOOR.has(model.id.toLowerCase()));
   const from = floors.length > 0 ? floors : models;
   return from[from.length - 1]?.id ?? CHATGPT_DEFAULT_MODEL_ID;
 }
