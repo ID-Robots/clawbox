@@ -28,8 +28,10 @@ export const MAX_FIX_ROUNDS = 6;
 
 /** The owner's (or a project's) cap, clamped to the range offered; anything unreadable is the default. */
 export function clampFixRounds(raw: unknown): number {
-  const n = typeof raw === "number" ? raw : Number(raw);
-  if (raw === null || raw === undefined || raw === "" || !Number.isFinite(n)) return DEFAULT_FIX_ROUNDS;
+  // A number, or a number in a string: converting anything else can throw
+  // (a hand-edited `{"toString":null}`), and one bad cap must not lose a record.
+  const n = typeof raw === "number" ? raw : typeof raw === "string" && raw.trim() !== "" ? Number(raw) : NaN;
+  if (!Number.isFinite(n)) return DEFAULT_FIX_ROUNDS;
   return Math.min(MAX_FIX_ROUNDS, Math.max(MIN_FIX_ROUNDS, Math.round(n)));
 }
 
@@ -186,22 +188,25 @@ export const MAX_FIX_ROUND_PROJECTS = 200;
 /**
  * A project as the per-project caps name it: a project id, or the top folder
  * of the owner's projects a run works in (the identity secrets are scoped by).
- * One path segment, never a dot-folder.
+ * One path segment, never a dot-folder — in any alphabet: the owner's folder
+ * may be called `Café` or `Client (2024)`, and a run in it carries that name.
  */
 export function isFixRoundProject(value: unknown): value is string {
-  return typeof value === "string" && /^[A-Za-z0-9][A-Za-z0-9._ -]{0,99}$/.test(value) && !value.includes("..");
+  return typeof value === "string" && value.length >= 1 && value.length <= 100 && value === value.trim()
+    && !value.startsWith(".") && !value.includes("..") && !/[/\\\p{Cc}]/u.test(value);
 }
 
 /** The stored per-project caps, every bad entry dropped and every value clamped. */
 export function parseFixRoundsByProject(raw: unknown): Record<string, number> {
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return {};
-  const out: Record<string, number> = {};
+  // A Map, so a project's name never becomes a property write on a plain object.
+  const out = new Map<string, number>();
   for (const [project, n] of Object.entries(raw as Record<string, unknown>)) {
     if (!isFixRoundProject(project) || typeof n !== "number" || !Number.isFinite(n)) continue;
-    out[project] = clampFixRounds(n);
-    if (Object.keys(out).length >= MAX_FIX_ROUND_PROJECTS) break;
+    out.set(project, clampFixRounds(n));
+    if (out.size >= MAX_FIX_ROUND_PROJECTS) break;
   }
-  return out;
+  return Object.fromEntries(out);
 }
 
 /**

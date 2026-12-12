@@ -1216,7 +1216,7 @@ export function settingsBodyFrom(args: Record<string, unknown>): Record<string, 
     const digits = typeof rounds === "string" && /^\d+$/.test(rounds.trim());
     body.fixRoundsByProject = { [project]: reset ? null : digits ? Number(rounds) : rounds };
   }
-  // The list replaces the stored one; ["default"] puts the default back.
+  // ["default"] puts the default back; a list of names is the owner's alone and the route refuses it here.
   if (Array.isArray(args.review_bots)) {
     const bots = args.review_bots as unknown[];
     const reset = bots.length === 1 && typeof bots[0] === "string" && (ROLE_RESET_WORDS as readonly string[]).includes(bots[0].trim().toLowerCase());
@@ -2094,7 +2094,7 @@ export function registerCodingAgentTools(reg: Registrar, ctx: Pick<McpContext, "
       fix_rounds_project: zOptText(100, "A project's name, to give it a fix-round cap of its own with fix_rounds_project_rounds."),
       // One flat string (no anyOf in the emitted schema): a number 0–max, or a reset word.
       fix_rounds_project_rounds: z.coerce.string().regex(new RegExp(`^(?:[0-${AGENT_MAX_FIX_ROUNDS}]|${ROLE_RESET_WORDS.join("|")})$`, "i")).optional().describe(`That project's cap, 0–${AGENT_MAX_FIX_ROUNDS}; ${ROLE_RESET_WORDS.join("/")} takes it off so the owner's applies.`),
-      review_bots: z.array(z.string().max(100)).max(AGENT_MAX_REVIEW_BOTS).optional().describe("Review bots' GitHub logins and check names; replaces the list. [] for none, [\"default\"] for the default."),
+      review_bots: z.array(z.string().max(100)).max(AGENT_MAX_REVIEW_BOTS).optional().describe("Only [\"default\"]: puts the default review-bot list back. Any other list is refused: naming bots is the owner's."),
       finish_steps: z.boolean().optional().describe("Run each project's own lint, tests and build after a single run says it is done."),
       project: zOptText(64, "The project finish_steps_off / finish_steps_on are about (its folder name)."),
       finish_steps_off: zOptText(400, "Finish step ids to switch off for that project, comma-separated; coding_settings_get with project lists them."),

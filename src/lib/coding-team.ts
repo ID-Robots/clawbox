@@ -168,6 +168,7 @@ import {
   MAX_FINAL_FIX_ROUNDS,
   outsideFolderWriteDenial,
   ownHarnessStateDenial,
+  pastFixCap,
   readOnlyDenial,
   readyTasks,
   refModel,
@@ -683,7 +684,12 @@ function stopAtFixCap(team: LiveTeam): void {
   const stop = board.fixCap;
   if (!stop || team.stopRequested || isSettledStatus(board.status)) return;
   team.stopRequested = true;
-  for (const runId of team.currentRunIds) {
+  // By the board's cast list as well as this process's own set: a team picked
+  // back up after a restart has taken none of its runs back yet, and one still
+  // going in its own scope would otherwise work on with nobody stopping it.
+  for (const runId of new Set([...team.currentRunIds, ...board.runs.map((r) => r.id)])) {
+    const run = getRun(runId);
+    if (run && isSettled(run.status)) continue;
     try { stopRun(runId); } catch { /* already settled */ }
   }
   const point = stop.taskId ? `task ${stop.taskId} — ${stop.openPoint}` : stop.openPoint;
@@ -1970,6 +1976,8 @@ async function runTeam(team: LiveTeam, source: CodingRunSource, resume: TeamResu
             // Refused by the board: already on it as an alert.
           }
         }
+        // The fix-round cap refused a re-offer and stopped the team in that step.
+        if (team.stopRequested) return;
         if (reoffered.length) {
           if (board.dynamic) leadAfter.push(...reoffered);
           setTeamStatus(board, SYSTEM, "working", `Fixing what the final review found: ${reoffered.join(", ")}`);
@@ -2944,12 +2952,15 @@ async function reviewIn(
 ): Promise<{ verdict: "accepted" | "rejected"; notes: string }> {
   const { board, bus } = team;
   // `resumeOf` names the reviewer run whose own session a re-ask continues (verdictOf).
-  const start = async (resumeOf: string | null): Promise<CodingRun | { reason: string; wait: boolean }> => {
+  const start = async (resumeOf: string | null): Promise<CodingRun | { reason: string; wait: boolean } | null> => {
     // The orchestrator's own look first, as for a worker; the spawn asks
     // again, and a refusal there that is still about room is the same wait.
     // The reservations are read on every ask: a launch lands while we wait.
     const room = await teamSpawnSlot(role, starting.size);
     if (!room.ok) return room;
+    // Stopped while the look was out — the owner's Stop or the fix-round cap:
+    // no reviewer is started on a team that is stopping.
+    if (team.stopRequested) return null;
     // The reviewer works on the merged work, in its checkout or the project:
     // a path the worker wrote in its worktree — gone by now — is said there.
     const here = (text: string) => toFolderPaths(text, board.directory, shell?.folder ?? board.directory);
@@ -2980,6 +2991,7 @@ async function reviewIn(
       for (;;) {
         if (team.stopRequested) return null;
         const started = await start(resumeOf);
+        if (started === null) return null;
         if ("id" in started) return started;
         if (!started.wait) return { reason: started.reason };
         if (Date.now() - waitingSince >= RUN_BUDGET_MS) {
@@ -3984,6 +3996,15 @@ async function teamPullRequest(team: LiveTeam, asked: boolean): Promise<{ kind: 
         return { kind: "failed", detail: `The pull request's CI is still red after ${MAX_TEAM_CI_ROUNDS} rounds of fixes: ${ciFailureLine(failure)}.` };
       }
       const suspects = ciSuspects(board.tasks, failure.files);
+      // A suspect that has had its fix rounds (TASK-3448): no CI round is spent
+      // and nothing is said to be offered — the board refuses the send-back
+      // and the team stops for the owner in that step.
+      const capped = suspects.find((t) => underReview(board, t.task_id) && pastFixCap(board, t));
+      if (capped) {
+        record({ ...pr, phase: "failed_checks", failure }, `${ciFailureLine(failure)}. ${capped.task_id} has used its fix rounds, so nothing is offered again.`);
+        bus.send(SYSTEM, { type: "ci_reopen", task_id: capped.task_id, notes: ciFixNotes(failure, { push: false, excerptChars: TEAM_CI_EXCERPT_CHARS }) });
+        return null;
+      }
       const round = pr.ciRounds + 1;
       record({ ...pr, phase: "failed_checks", failure, ciRounds: round }, `${ciFailureLine(failure)}. Offering ${suspects.map((t) => t.task_id).join(", ") || "nothing"} once more with the failure (round ${round} of ${MAX_TEAM_CI_ROUNDS}).`);
       const notes = ciFixNotes(failure, { push: false, excerptChars: TEAM_CI_EXCERPT_CHARS });

@@ -261,6 +261,14 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 
 const refuse = (error: string, kind: typeof OWNER_SETTING_KIND | "invalid" = "invalid"): CodingSettingsCheck => ({ ok: false, error, kind });
 
+/**
+ * What the assistant is told when it names review bots. `invalid`, not
+ * `owner_setting`: that kind sends the owner to the Settings page, which has
+ * no field for the list.
+ */
+export const REVIEW_BOTS_OWNER_REFUSAL =
+  "The review-bot list is not the assistant's to change: it decides whose change requests a pull request may be merged past. The assistant may only put the default list back.";
+
 /** The sentence a bad switch value gets — the setters' own wording, per switch. */
 const SWITCH_REFUSAL: Readonly<Record<string, string>> = {
   reviewPass: "The review pass switch must be true or false.",
@@ -334,8 +342,12 @@ export async function checkCodingSettingsPatch(body: unknown, connectedProviders
     const refusal = checkProjectReviewRounds(patch.fixRoundsByProject, await getProjectReviewRounds());
     if (refusal) return refuse(refusal);
   }
-  if ("reviewBots" in patch && patch.reviewBots !== null && !normalizeReviewBots(patch.reviewBots)) {
-    return refuse(REVIEW_BOTS_REFUSAL);
+  if ("reviewBots" in patch && patch.reviewBots !== null) {
+    if (!normalizeReviewBots(patch.reviewBots)) return refuse(REVIEW_BOTS_REFUSAL);
+    // The list decides whose change request the pull-request loop may take as
+    // answered and whose replied-to threads it drops — the merge gate. Naming
+    // an account on it is the owner's alone; anyone may put the default back.
+    if (opts.owner !== true) return refuse(REVIEW_BOTS_OWNER_REFUSAL);
   }
   if ("historyRetention" in patch && !(HISTORY_RETENTION_MODES as readonly unknown[]).includes(patch.historyRetention)) {
     return refuse(`The run history setting must be one of: ${HISTORY_RETENTION_MODES.join(", ")}.`);

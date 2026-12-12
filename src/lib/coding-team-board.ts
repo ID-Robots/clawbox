@@ -1205,8 +1205,8 @@ export function reviewTask(board: TeamBoard, actor: Actor, taskId: string, verdi
  */
 export function fixCapReached(board: TeamBoard, actor: Actor, task: TeamTask, source: FixRoundSource, notes: string, now: number): boolean {
   if (board.fixCap) return true;
+  if (!pastFixCap(board, task)) return false;
   const cap = board.fixRoundCap ?? 0;
-  if (cap <= 0 || task.rejections < cap) return false;
   const stop = fixCapStop({ source, rounds: task.rejections, max: cap, openPoint: notes, taskId: task.task_id, at: now });
   board.fixCap = stop;
   board.updatedAt = now;
@@ -1219,6 +1219,12 @@ export function fixCapReached(board: TeamBoard, actor: Actor, task: TeamTask, so
     payload: { rounds: stop.rounds, max: stop.max, source },
   });
   return true;
+}
+
+/** Whether one more send-back of `task` would be past the cap — `fixCapReached`'s test, recording nothing. */
+export function pastFixCap(board: TeamBoard, task: TeamTask): boolean {
+  const cap = board.fixRoundCap ?? 0;
+  return !!board.fixCap || (cap > 0 && task.rejections >= cap);
 }
 
 /**

@@ -360,8 +360,6 @@ describe("each settable field round-trips through the enable route's own setter"
     ["fixRounds", { fixRounds: 3 }, () => setters.setReviewRounds, 3],
     ["fixRounds", { fixRounds: 0 }, () => setters.setReviewRounds, 0],
     ["fixRoundsByProject", { fixRoundsByProject: { shop: 1, blog: null } }, () => setters.setProjectReviewRounds, { shop: 1, blog: null }],
-    ["reviewBots", { reviewBots: ["sourcery-ai", "Sourcery"] }, () => setters.setReviewBots, ["sourcery-ai", "Sourcery"]],
-    ["reviewBots", { reviewBots: [] }, () => setters.setReviewBots, []],
     ["reviewBots", { reviewBots: null }, () => setters.setReviewBots, null],
   ] as const)("%s", async (field, body, setter, value) => {
     const res = await POST(post(body, agent()));
@@ -372,6 +370,24 @@ describe("each settable field round-trips through the enable route's own setter"
     expect(json.changed).toEqual([field]);
     expect(json.settings).toMatchObject({ effort: "xhigh" });
     expect(json.settings).not.toHaveProperty("enabled");
+  });
+
+  it("takes a review-bot list from the owner's own session alone: the assistant may only put the default back (TASK-3448)", async () => {
+    // The list decides whose change request the loop may take as answered: naming an account on it is not the assistant's.
+    for (const bots of [["sourcery-ai", "Sourcery"], []]) {
+      const refused = await POST(post({ reviewPass: true, reviewBots: bots }, agent()));
+      expect(refused.status, JSON.stringify(bots)).toBe(400);
+      const json = await refused.json();
+      expect(json.kind).toBe("invalid");
+      expect(json.error).toMatch(/not the assistant's to change/);
+    }
+    for (const s of everySetter()) expect(s).not.toHaveBeenCalled();
+    for (const bots of [["sourcery-ai", "Sourcery"], []]) {
+      const ok = await POST(post({ reviewBots: bots }, owner()));
+      expect(ok.status, JSON.stringify(bots)).toBe(200);
+      expect(setters.setReviewBots).toHaveBeenLastCalledWith(bots);
+      expect((await ok.json()).changed).toEqual(["reviewBots"]);
+    }
   });
 
   it("leaves the team settings' setters alone when the body does not name them", async () => {
@@ -468,8 +484,9 @@ describe("a bad value is refused whole, before any setter runs, in the enable ro
     [{ fixRounds: "2" }, /fix-round cap must be a whole number between 0 and 6/],
     [{ fixRounds: null }, /fix-round cap must be a whole number between 0 and 6/],
     [{ fixRoundsByProject: { shop: 9 } }, /project's fix-round cap must be a whole number between 0 and 6/],
-    [{ fixRoundsByProject: { ".clawbox": 1 } }, /must be a project's name/],
-    [{ fixRoundsByProject: { "../etc": 1 } }, /must be a project's name/],
+    [{ fixRoundsByProject: { ".clawbox": 1 } }, /must be a project's id or its folder's name/],
+    [{ fixRoundsByProject: { "../etc": 1 } }, /must be a project's id or its folder's name/],
+    [{ fixRoundsByProject: { "shop/api": 1 } }, /must be a project's id or its folder's name/],
     [{ fixRoundsByProject: {} }, /per-project fix-round caps must be an object/],
     [{ fixRoundsByProject: [1] }, /per-project fix-round caps must be an object/],
     [{ reviewBots: "coderabbitai" }, /review bots must be a list/],

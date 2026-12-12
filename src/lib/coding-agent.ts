@@ -3454,17 +3454,25 @@ export async function setReviewRounds(rounds: unknown): Promise<number> {
   return rounds;
 }
 
+let projectReviewRoundsWrite: Promise<unknown> = Promise.resolve();
+
 /**
  * Projects' own caps, merged into what is stored: a number sets a project's
  * cap, null takes it off (the owner's applies again). Checked whole first.
  */
-export async function setProjectReviewRounds(patch: unknown): Promise<Record<string, number>> {
-  const stored = await getProjectReviewRounds();
-  const refusal = checkProjectReviewRounds(patch, stored);
-  if (refusal) throw new CodingAgentError("invalid", refusal);
-  const next = mergeProjectReviewRounds(stored, patch as Record<string, number | null>);
-  await configSet(CODING_AGENT_REVIEW_ROUNDS_BY_PROJECT_CONFIG_KEY, next);
-  return next;
+export function setProjectReviewRounds(patch: unknown): Promise<Record<string, number>> {
+  // One write at a time, as a project's finish steps are written: two patches
+  // for two projects that read the same stored map would each drop the other's.
+  const mine = projectReviewRoundsWrite.then(async () => {
+    const stored = await getProjectReviewRounds();
+    const refusal = checkProjectReviewRounds(patch, stored);
+    if (refusal) throw new CodingAgentError("invalid", refusal);
+    const next = mergeProjectReviewRounds(stored, patch as Record<string, number | null>);
+    await configSet(CODING_AGENT_REVIEW_ROUNDS_BY_PROJECT_CONFIG_KEY, next);
+    return next;
+  });
+  projectReviewRoundsWrite = mine.catch(() => undefined);
+  return mine;
 }
 
 /** The projects with a cap of their own, as stored. */
@@ -3493,7 +3501,7 @@ export function checkProjectReviewRounds(patch: unknown, stored?: Record<string,
     return "The per-project fix-round caps must be an object of project names to a number, or to null to take a project's cap off.";
   }
   for (const [project, rounds] of Object.entries(patch as Record<string, unknown>)) {
-    if (!isFixRoundProject(project)) return "A project in the fix-round caps must be a project's name (letters, digits, spaces, . _ -).";
+    if (!isFixRoundProject(project)) return "A project in the fix-round caps must be a project's id or its folder's name: one folder, not a path and not a dot-folder.";
     if (rounds === null) continue;
     if (typeof rounds !== "number" || !Number.isInteger(rounds) || rounds < MIN_REVIEW_ROUNDS || rounds > MAX_REVIEW_ROUNDS) {
       return `A project's fix-round cap must be a whole number between ${MIN_REVIEW_ROUNDS} and ${MAX_REVIEW_ROUNDS} (0 turns it off), or null to take it off.`;

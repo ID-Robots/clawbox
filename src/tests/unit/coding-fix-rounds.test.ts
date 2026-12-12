@@ -51,6 +51,16 @@ describe("the cap's numbers", () => {
     expect(clampFixRounds("junk")).toBe(DEFAULT_FIX_ROUNDS);
     expect(clampFixRounds(undefined)).toBe(DEFAULT_FIX_ROUNDS);
     expect(clampFixRounds(null)).toBe(DEFAULT_FIX_ROUNDS);
+    expect(clampFixRounds("3")).toBe(3);
+    expect(clampFixRounds(" ")).toBe(DEFAULT_FIX_ROUNDS);
+  });
+
+  it("never throws on a hand-edited cap: a value that cannot be converted is the default, and the record still loads", () => {
+    const unconvertible = JSON.parse('{"toString": null}');
+    expect(() => Number(unconvertible)).toThrow(TypeError);
+    expect(clampFixRounds(unconvertible)).toBe(DEFAULT_FIX_ROUNDS);
+    expect(clampFixRounds([3])).toBe(DEFAULT_FIX_ROUNDS);
+    expect(parseFixRounds({ used: 1, max: unconvertible, bySource: {}, stop: null })).toMatchObject({ used: 1, max: DEFAULT_FIX_ROUNDS });
   });
 });
 
@@ -80,6 +90,18 @@ describe("whose cap a change gets", () => {
     expect(isFixRoundProject("my shop_2.0")).toBe(true);
     expect(isFixRoundProject(".hidden")).toBe(false);
     expect(isFixRoundProject("a..b")).toBe(false);
+  });
+
+  it("takes any folder name a run can carry as its project, in any alphabet, and still no path", () => {
+    for (const name of ["Café", "Client (2024)", "Моят сайт", "店舗", "_drafts", "a".repeat(100)]) expect(isFixRoundProject(name), name).toBe(true);
+    for (const name of ["", " shop", "shop ", "shop/api", "shop\\api", "shop\napi", ".git", "..", "a".repeat(101), 7, null]) expect(isFixRoundProject(name), String(name)).toBe(false);
+    expect(parseFixRoundsByProject({ "Café": 1, "Client (2024)": 9 })).toEqual({ "Café": 1, "Client (2024)": 6 });
+    expect(resolveFixRounds({ project: "Café", stored: 4, byProject: { "Café": 1 } })).toBe(1);
+    // A folder may be called __proto__: it is a key like any other, never the object's prototype.
+    const odd = parseFixRoundsByProject(JSON.parse('{"__proto__": 3, "shop": 1}'));
+    expect(Object.keys(odd).sort()).toEqual(["__proto__", "shop"]);
+    expect(Object.getPrototypeOf(odd)).toBe(Object.prototype);
+    expect(resolveFixRounds({ project: "__proto__", stored: 4, byProject: odd })).toBe(3);
   });
 });
 

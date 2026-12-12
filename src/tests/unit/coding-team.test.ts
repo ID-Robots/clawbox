@@ -1413,6 +1413,21 @@ describe("a reviewer that has to wait for room", () => {
     return who.role === "reviewer" && who.taskId === taskId;
   };
 
+  it("starts no reviewer when a stop lands while its look for room is out", async () => {
+    outcomes = [{ summary: PLAN }, { summary: "index done", filesTouched: ["index.html"] }];
+    let boardId = "";
+    runner.teamSpawnSlot.mockImplementation(async (who: { role: string }) => {
+      if (who.role === "reviewer") team.stopTeam(boardId);
+      return { ok: true };
+    });
+    const board = await team.startTeam({ goal: "g", directory: "site", source: "owner" });
+    boardId = board.id;
+    const done = await finished(board.id);
+    expect(done.status).toBe("stopped");
+    expect(runner.teamSpawnSlot.mock.calls.filter(reviewerOf("t1"))).toHaveLength(1);
+    expect(starts.filter((s) => (s.team as { role: string }).role === "reviewer")).toEqual([]);
+  });
+
   it("waits when the slot says wait, asks again, and the task is reviewed — no rule acceptance, no alert", async () => {
     outcomes = [{ summary: PLAN }, { summary: "index done", filesTouched: ["index.html"] }, { summary: "app done", filesTouched: ["app.js"] }];
     let refused = 0;
@@ -2335,6 +2350,24 @@ describe("picking a team back up after a restart (claimOrphanedTeams, resumeOrph
     runs.set("run-00000003", { id: "run-00000003", status: "running", summary: null, directory: t2.worktree, filesTouched: [], permissionDenials: 0, deniedActions: [], waits: 0, outcomeAt: 0 });
     return board;
   }
+
+  it("stops the run a restart left going when the fix-round cap's stop was on the board and the team's was not yet (TASK-3448)", async () => {
+    const board = await twoWorkersOut();
+    const { saveBoard } = await import("@/lib/coding-team-board");
+    // The server went down between the two writes: the cap's record saved, the team still `working`.
+    board.fixRoundCap = 1;
+    board.fixCap = { source: "team_review", rounds: 1, max: 1, openPoint: "No <title>.", taskId: "t1", at: 1 };
+    saveBoard(board);
+    expect(team.claimOrphanedTeams()).toEqual([board.id]);
+    expect(await team.resumeOrphanedTeams()).toBe(1);
+    const done = await finished(board.id);
+    expect(done.status).toBe("stopped");
+    // By the board's cast list: nothing in this process had taken t2's worker back yet.
+    expect(runner.stopRun).toHaveBeenCalledWith("run-00000003");
+    expect(runner.stopRun).not.toHaveBeenCalledWith("run-00000001");
+    expect(runner.stopRun).not.toHaveBeenCalledWith("run-00000002");
+    expect(starts).toEqual([]);
+  });
 
   it("goes on with the workers that kept running: merges and reviews their work, and finishes done — never failed for the restart", async () => {
     const board = await twoWorkersOut();
@@ -4204,6 +4237,32 @@ describe("the pull request the goal asks for: the orchestrator's, never a worker
     expect(done.log.find((e) => e.type === "ci")).toMatchObject({ actor: { kind: "system" }, task_id: "t2" });
     // A red CI is not a guardrail: no alert.
     expect(done.alerts).toBe(0);
+  });
+
+  it("stops the team for the owner when a red CI points at a task that has used its fix rounds: no CI round spent, nothing said to be offered (TASK-3448)", async () => {
+    runner.getFixRoundsFor.mockResolvedValue(1);
+    outcomes = [
+      { summary: PLAN },
+      { summary: "index done", filesTouched: ["index.html"] },
+      { summary: "app done", filesTouched: ["app.js"] },
+      { summary: "app fixed", filesTouched: ["app.js"] },
+    ];
+    github.readPullRequest.mockResolvedValue(RED);
+    const board = await team.startTeam({ goal: "Build it and open a PR", directory: "site", source: "owner" });
+    const done = await finished(board.id);
+    expect(done.status).toBe("stopped");
+    expect(done.fixCap).toMatchObject({ source: "review_loop", rounds: 1, max: 1, taskId: "t2" });
+    // One CI round went out (t2 fixed and pushed once); the second red was not a round.
+    expect(done.pr).toMatchObject({ phase: "failed_checks", ciRounds: 1 });
+    expect(done.tasks.map((t) => [t.task_id, t.status, t.attempts, t.ciReoffers, t.rejections])).toEqual([["t1", "complete", 1, 0, 0], ["t2", "complete", 2, 1, 1]]);
+    expect(github.pushBranch).toHaveBeenCalledTimes(1);
+    expect(starts.filter((s) => (s.team as { role: string }).role === "worker").map((s) => (s.team as { taskId: string }).taskId)).toEqual(["t1", "t2", "t2"]);
+    // The record says what happened: one offer, then the cap — never a second "once more".
+    const messages = done.log.map((e) => e.message);
+    expect(messages.filter((m) => /once more with the failure/.test(m))).toHaveLength(1);
+    expect(messages.some((m) => /t2 has used its fix rounds, so nothing is offered again\./.test(m))).toBe(true);
+    expect(done.log.some((e) => e.type === "fix_cap" && e.task_id === "t2")).toBe(true);
+    expect(github.mergePullRequest).not.toHaveBeenCalled();
   });
 
   it("fails the team, naming what still fails, after MAX_TEAM_CI_ROUNDS rounds of red", async () => {

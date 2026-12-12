@@ -554,6 +554,25 @@ describe("the fix-round cap and the review bots (TASK-3448)", () => {
     await expect(lib.setProjectReviewRounds({ ".clawbox": 1 })).rejects.toBeInstanceOf(lib.CodingAgentError);
   });
 
+  it("writes one per-project patch at a time: two overlapping patches for two projects both stay", async () => {
+    const lib = await import("@/lib/coding-agent");
+    const key = lib.CODING_AGENT_REVIEW_ROUNDS_BY_PROJECT_CONFIG_KEY;
+    let saved: unknown = { shop: 1 };
+    configGet.mockImplementation(async (k: string) => (k === key ? saved : undefined));
+    // A slow store: without the queue the second patch reads the map before the first wrote it.
+    configSet.mockImplementation(async (k: string, v: unknown) => {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      if (k === key) saved = v;
+    });
+    const [first, second] = await Promise.all([lib.setProjectReviewRounds({ blog: 2 }), lib.setProjectReviewRounds({ docs: 3 })]);
+    expect(first).toEqual({ shop: 1, blog: 2 });
+    expect(second).toEqual({ shop: 1, blog: 2, docs: 3 });
+    expect(saved).toEqual({ shop: 1, blog: 2, docs: 3 });
+    // A refused patch does not hold up the one after it.
+    await expect(lib.setProjectReviewRounds({ ".clawbox": 1 })).rejects.toBeInstanceOf(lib.CodingAgentError);
+    expect(await lib.setProjectReviewRounds({ shop: null })).toEqual({ blog: 2, docs: 3 });
+  });
+
   it("refuses a 201st project with a cap of its own, checked with the shape", async () => {
     const lib = await import("@/lib/coding-agent");
     const full = Object.fromEntries(Array.from({ length: 200 }, (_, i) => [`p${i}`, 1]));
