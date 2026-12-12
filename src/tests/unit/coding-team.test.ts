@@ -758,10 +758,18 @@ describe("dependency gating: a dependent starts only on an ACCEPTED dependency",
       { summary: "index redone", filesTouched: ["index.html"] },
       { summary: "app done", filesTouched: ["app.js"] },
     ];
-    // t1's reviewer is slow — HELD for a poll — and rejects; every later review accepts.
-    reviews = [
-      { status: "paused", resumesAs: { summary: JSON.stringify({ verdict: "rejected", notes: "The form does not submit." }) } } as (typeof reviews)[number],
-    ];
+    // t1's first reviewer is slow — HELD for a poll — and rejects; every other review accepts.
+    // Keyed to t1's reviewer, not to whichever review settles first: t1's and
+    // t2's reviewers run side by side, and on a loaded runner t2's was looked
+    // at first and took the rejection.
+    const t1Review = outcomes.push({ status: "paused", resumesAs: { summary: JSON.stringify({ verdict: "rejected", notes: "The form does not submit." }) } }) - 1;
+    let t1Reviews = 0;
+    runner.startRun.mockImplementation(async (input: Record<string, unknown>) => {
+      const run = fakeRun(input);
+      const who = input.team as { role: string; taskId: string | null };
+      if (who.role === "reviewer" && who.taskId === "t1" && ++t1Reviews === 1) run.outcomeAt = t1Review;
+      return run;
+    });
     const board = await team.startTeam({ goal: "Build it", directory: "site", source: "owner" });
     const done = await finished(board.id);
 

@@ -5212,6 +5212,7 @@ const table: Record<string, string> = {
   "update.returningToDesktop": "更新完成，正在返回桌面…",
   "update.save": "保存",
   "update.saving": "正在保存…",
+  "update.securityScanExperimental": "ClawKeep 安全扫描（实验性）",
   "update.showcase.browserQuery": "切换版本",
   "update.showcase.busyWait": "取消即等待运行完成",
   "update.showcase.busyWaitText": "不会在任务中途停止。",

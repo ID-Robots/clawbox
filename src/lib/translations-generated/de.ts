@@ -5212,6 +5212,7 @@ const table: Record<string, string> = {
   "update.returningToDesktop": "Update abgeschlossen. Zurück zum Desktop…",
   "update.save": "Speichern",
   "update.saving": "Wird gespeichert…",
+  "update.securityScanExperimental": "ClawKeep-Sicherheitsprüfung (experimentell)",
   "update.showcase.browserQuery": "Editionen wechseln",
   "update.showcase.busyWait": "Abbrechen wartet auf den Lauf",
   "update.showcase.busyWaitText": "Nichts wird mitten in der Arbeit gestoppt.",

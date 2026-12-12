@@ -5212,6 +5212,7 @@ const table: Record<string, string> = {
   "update.returningToDesktop": "Актуализацията завърши. Връщане към работния плот…",
   "update.save": "Запази",
   "update.saving": "Запазване…",
+  "update.securityScanExperimental": "Проверка на сигурността в ClawKeep (експериментално)",
   "update.showcase.browserQuery": "смяна на изданието",
   "update.showcase.busyWait": "Отказ изчаква задачата",
   "update.showcase.busyWaitText": "Нищо не се спира по средата.",
