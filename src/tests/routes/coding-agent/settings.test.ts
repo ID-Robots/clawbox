@@ -64,6 +64,8 @@ const getConnectedProviders = vi.hoisted(() => vi.fn());
 const projectCaps = vi.hoisted(() => ({ value: {} as Record<string, number> }));
 /** The owner's own fix-round cap, as stored. */
 const ownerCap = vi.hoisted(() => ({ value: 2 }));
+/** The owner's stored review-bot list, as getReviewBots answers it. */
+const ownerBots = vi.hoisted(() => ({ value: ["coderabbitai", "coderabbit"] as string[] }));
 /** What is stored for the roles — the real patch logic runs against it. */
 const stored = vi.hoisted(() => ({ roles: {} as Record<string, unknown> }));
 
@@ -78,6 +80,7 @@ vi.mock("@/lib/coding-agent", async (importOriginal) => {
     getConnectedProviders,
     getProjectReviewRounds: async () => projectCaps.value,
     getReviewRounds: async () => ownerCap.value,
+    getReviewBots: async () => [...ownerBots.value],
     resolveWorkingDirectory: vi.fn(async (input: { projectId?: string }) => ({ directory: `/srv/projects/${input.projectId}`, projectId: input.projectId })),
     checkRoleModelsPatch: async (patch: unknown) => {
       const r = applyRoleModelsPatch(stored.roles as RoleModels, patch);
@@ -178,6 +181,7 @@ beforeEach(async () => {
   stored.roles = {};
   projectCaps.value = {};
   ownerCap.value = 2;
+  ownerBots.value = ["coderabbitai", "coderabbit"];
   getStatus.mockResolvedValue(STATUS);
   getConnectedProviders.mockResolvedValue(["clawbox-ai", "anthropic"]);
   setters.setEffort.mockImplementation(async (v: string) => v);
@@ -391,6 +395,25 @@ describe("each settable field round-trips through the enable route's own setter"
       expect(setters.setReviewBots).toHaveBeenLastCalledWith(bots);
       expect((await ok.json()).changed).toEqual(["reviewBots"]);
     }
+  });
+
+  it("puts the default review-bot list back for the assistant only over the default: the owner's own list is theirs (TASK-3448)", async () => {
+    // The default is not always the strictest list: an owner who took CodeRabbit off keeps its findings blocking.
+    for (const bots of [[], ["sourcery-ai"], ["coderabbitai"]]) {
+      ownerBots.value = bots;
+      const refused = await POST(post({ reviewPass: true, reviewBots: null }, agent()));
+      expect(refused.status, JSON.stringify(bots)).toBe(400);
+      const json = await refused.json();
+      expect(json.kind).toBe("invalid");
+      expect(json.error).toMatch(/not the assistant's to change/);
+    }
+    for (const s of everySetter()) expect(s).not.toHaveBeenCalled();
+    ownerBots.value = ["CodeRabbit", "coderabbitai"];
+    expect((await POST(post({ reviewBots: null }, agent()))).status).toBe(200);
+    ownerBots.value = [];
+    const ok = await POST(post({ reviewBots: null }, owner()));
+    expect(ok.status).toBe(200);
+    expect(setters.setReviewBots).toHaveBeenLastCalledWith(null);
   });
 
   it("takes the cap OFF from the owner's own session alone: the assistant may set 1 or more (TASK-3448)", async () => {

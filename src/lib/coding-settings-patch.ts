@@ -46,6 +46,7 @@ import {
   CodingAgentError,
   getCodingAgentStatus,
   getProjectReviewRounds,
+  getReviewBots,
   getReviewRounds,
   HISTORY_RETENTION_MODES,
   hostMaxParallelRuns,
@@ -88,7 +89,7 @@ import { projectFinishStepsPlan, readProjectFinishSteps, setFinishStepsSwitch, s
 import { isProjectScope } from "./project-mcp-servers";
 import { CODING_GIT_EMAIL_REFUSAL, CODING_GIT_NAME_REFUSAL, normalizeCodingGitEmail, normalizeCodingGitName } from "./coding-git-identity";
 import { MAX_FIX_ROUNDS, MIN_FIX_ROUNDS } from "./coding-fix-rounds";
-import { normalizeReviewBots } from "./coding-review-state";
+import { DEFAULT_REVIEW_BOTS, normalizeReviewBots } from "./coding-review-state";
 import { PR_BODY_TASK_MODES } from "./coding-pr-body";
 import { isCodingProvider, type CodingProvider } from "./coding-provider";
 import { MODEL_ROLES, ROLE_AUTO, ROLE_EFFORT_LEVELS, ROLE_MODEL_TIERS, roleModelOptions } from "./coding-role-models";
@@ -268,7 +269,7 @@ const refuse = (error: string, kind: typeof OWNER_SETTING_KIND | "invalid" = "in
  * no field for the list.
  */
 export const REVIEW_BOTS_OWNER_REFUSAL =
-  "The review-bot list is not the assistant's to change: it decides whose change requests a pull request may be merged past. The assistant may only put the default list back.";
+  "The review-bot list is not the assistant's to change: it decides whose change requests a pull request may be merged past. The assistant may only put the default list back while the owner has not set a list of their own.";
 
 /**
  * What the assistant is told when it turns the fix-round cap off — `invalid`
@@ -363,8 +364,15 @@ export async function checkCodingSettingsPatch(body: unknown, connectedProviders
     if (!normalizeReviewBots(patch.reviewBots)) return refuse(REVIEW_BOTS_REFUSAL);
     // The list decides whose change request the pull-request loop may take as
     // answered and whose replied-to threads it drops — the merge gate. Naming
-    // an account on it is the owner's alone; anyone may put the default back.
+    // an account on it is the owner's alone.
     if (opts.owner !== true) return refuse(REVIEW_BOTS_OWNER_REFUSAL);
+  }
+  if ("reviewBots" in patch && patch.reviewBots === null && opts.owner !== true) {
+    // The default is not always the strictest list: an owner who took a bot
+    // off it keeps that bot's change requests and replied-to threads blocking.
+    // Putting the default back over the owner's own list is the owner's too.
+    const key = (bots: readonly string[]) => bots.map((b) => b.toLowerCase()).sort().join("\n");
+    if (key(await getReviewBots()) !== key(DEFAULT_REVIEW_BOTS)) return refuse(REVIEW_BOTS_OWNER_REFUSAL);
   }
   if ("historyRetention" in patch && !(HISTORY_RETENTION_MODES as readonly unknown[]).includes(patch.historyRetention)) {
     return refuse(`The run history setting must be one of: ${HISTORY_RETENTION_MODES.join(", ")}.`);
