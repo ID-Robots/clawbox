@@ -59,6 +59,22 @@ vi.mock("@/lib/coding-finish-steps-run", async (importOriginal) => {
   };
 });
 
+// A spawn made to fail, once: the next spawn's notes block throws.
+const spawnFault = vi.hoisted(() => ({ once: false }));
+vi.mock("@/lib/coding-run-notes", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/coding-run-notes")>();
+  return {
+    ...actual,
+    runNotesBlock: (...args: Parameters<typeof actual.runNotesBlock>) => {
+      if (spawnFault.once) {
+        spawnFault.once = false;
+        throw new Error("the spawn could not be prepared");
+      }
+      return actual.runNotesBlock(...args);
+    },
+  };
+});
+
 type Lib = typeof import("@/lib/coding-agent");
 type Run = NonNullable<ReturnType<Lib["getRun"]>>;
 
@@ -235,6 +251,7 @@ beforeEach(async () => {
   openPullRequest.mockResolvedValue({ ok: false, detail: "no remote" });
   setAcceptanceRoundHook(null);
   finishPlan.steps = null;
+  spawnFault.once = false;
   vi.resetModules();
   lib = await import("@/lib/coding-agent");
   projectDir = makeProject("site");
@@ -487,6 +504,26 @@ describe("a list the caller GAVE", () => {
     expect(run.progress.join("\n")).toContain("its acceptance checks failed, and Resume carries on in it");
     expect(noticesOf(run.id)).toHaveLength(1);
     expect(noticesOf(run.id)[0]).toMatchObject({ status: "gave_up" });
+  });
+
+  it("keeps the run's copy when the fix round cannot even be spawned: the run gives up on its checks, nothing is merged", async () => {
+    initGitRepo(projectDir);
+    newestCommitSince.mockResolvedValue("abc1234");
+    builderDoes(1, "echo work > work.txt && git add -A && git -c user.email=t@example.com -c user.name=T commit -qm work\n");
+    checkerAnswers(1, { c1: "fail", c2: "pass" });
+    const started = await lib.startRun({ task: "build", projectId: "site", source: "owner", acceptance: GIVEN });
+    // The checker is spawned (its id is on the record): the next spawn is the fix round's.
+    await vi.waitFor(() => expect(lib.getRun(started.id)?.acceptance?.checkerRunId).toBeTruthy(), { timeout: 30_000, interval: 5 });
+    spawnFault.once = true;
+    const run = await settledForGood(started.id);
+
+    expect(run.status).toBe("gave_up");
+    expect(run.acceptance?.state).toBe("failed");
+    expect(builderTurns()).toHaveLength(1);
+    await vi.waitFor(() => expect(lib.getRun(started.id)?.progress.join("\n")).toContain("its acceptance checks failed, and Resume carries on in it"), { timeout: 20_000 });
+    const kept = lib.getRun(started.id)!;
+    expect(kept.worktree?.removed).toBe(false);
+    expect(fs.existsSync(path.join(projectDir, "work.txt"))).toBe(false);
   });
 
   it("decides nothing when the checker gives no answer: today's gate settles the run, and the record says not checked", async () => {

@@ -18277,8 +18277,10 @@ function spawnOrSettle(
     endRunSecrets(run);
     // …and neither does the aftermath run, which is where a run's copy of the
     // project is normally decided. A run that never started left nothing on
-    // its branch, so this removes both.
-    trackSettleWork(settleRunCopies(run), run.id);
+    // its branch, so this removes both — but not an acceptance fix round's:
+    // its branch holds work whose checks failed, and the checker's settle
+    // ends that run gave_up and keeps the copy for its Resume (giveUpOnChecks).
+    if (run.acceptance?.state !== "fixing") trackSettleWork(settleRunCopies(run), run.id);
     // The branch made for its pull request is already on the record. Nothing
     // settles the run through finishRun on this path, so the pull request is
     // ended here too, or it stays "opening" — pending — for good.
