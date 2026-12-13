@@ -2715,9 +2715,10 @@ def _memory_search_disabled(config_path):
 def _rebuild_online(binary, args):
     """One `memory.search` per agent, asked of the RUNNING gateway, which
     builds an index with no chunks or no identity in place before it answers.
-    None when every answer says the index is current, else why not — an answer
-    marked `stale` carries the core's own reason (a change of sources or model
-    over an index that has chunks is one it leaves for an offline pass)."""
+    None when every answer says the index is current, else why not (the first
+    agent's reason; the others are still asked) — an answer marked `stale`
+    carries the core's own reason (a change of sources or model over an index
+    that has chunks is one it leaves for an offline pass)."""
     def ask(agent_id):
         """None when answered current, SKIP for an agent it does not serve, else why not."""
         params = {"query": "ClawBox", "maxResults": 1}
@@ -2743,16 +2744,16 @@ def _rebuild_online(binary, args):
 
     SKIP = object()
     dbs = discover(args.state_dir, args.config) if args.state_dir else []
-    answered = False
+    answered, failed = False, None
     for agent_id in [db["agentId"] for db in dbs if db["kind"] == "agent"]:
         why = ask(agent_id)
         if why is SKIP:
             continue
-        if why:
-            return why
+        # One agent's failure does not keep the next one's index from being built.
+        failed = failed or why
         answered = True
     # No agent database, or only folders of agents it no longer serves: its default agent.
-    return None if answered else ask(None)
+    return failed if answered else ask(None)
 
 
 def cmd_memory_rebuild(args):

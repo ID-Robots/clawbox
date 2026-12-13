@@ -424,10 +424,12 @@ export async function startMemoryIndexRebuild(): Promise<boolean> {
     const { openclawStateDir } = await import("./openclaw-state-store");
     const bin = findOpenclawBin();
     if (!path.isAbsolute(bin)) return false;
+    // One state root for the helper's own reads and for the core's CLI.
+    const stateDir = openclawStateDir(OPENCLAW_HOME);
     const argv = [
       "-I", helperScript(), "memory-rebuild",
       "--data-dir", DATA_DIR,
-      "--state-dir", openclawStateDir(OPENCLAW_HOME),
+      "--state-dir", stateDir,
       "--config", CONFIG_PATH,
       "--openclaw-bin", bin,
       "--device-store", path.join(DATA_DIR, "config.json"),
@@ -438,7 +440,7 @@ export async function startMemoryIndexRebuild(): Promise<boolean> {
       // The core's CLI pinned to the state root the web server reads, as
       // openclaw-config.ts pins its own `config` children: the web server's unit
       // names CLAWBOX_OPENCLAW_HOME, not the OPENCLAW_* the gateway pre-start exports.
-      const env: NodeJS.ProcessEnv = { ...process.env, OPENCLAW_CONFIG_PATH: CONFIG_PATH, OPENCLAW_STATE_DIR: path.dirname(CONFIG_PATH) };
+      const env: NodeJS.ProcessEnv = { ...process.env, OPENCLAW_CONFIG_PATH: CONFIG_PATH, OPENCLAW_STATE_DIR: stateDir };
       delete env.OPENCLAW_HOME;
       const child = spawn("python3", argv, { detached: true, stdio: ["ignore", logFd, logFd], env });
       child.on("error", (err) => console.warn("[db-maintenance] the memory index rebuild could not start:", err.message));

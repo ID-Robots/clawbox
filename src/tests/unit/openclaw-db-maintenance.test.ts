@@ -110,6 +110,7 @@ case "$1 $2" in
     # The running gateway's memory.search: it builds the index in place, then answers.
     if [ "\${OC_SEARCH_EXIT:-0}" != 0 ]; then echo "\${OC_SEARCH_STDERR:-}" >&2; exit "$OC_SEARCH_EXIT"; fi
     case "$*" in *'"agentId": "gone"'*) echo "GatewayClientRequestError: unknown agentId" >&2; exit 1 ;; esac
+    case "$*" in *'"agentId": "broken"'*) echo "memory search unavailable for this agent" >&2; exit 1 ;; esac
     # Its first OC_SEARCH_DIRTY_ASKS answers come while its own indexing still runs.
     if [ "$(grep -c '^gateway call' "$OC_CALLS")" -le "\${OC_SEARCH_DIRTY_ASKS:-0}" ]; then
       echo '{"agentId":"main","results":[],"stale":true,"warning":"Memory index has pending updates. Results use the last published index."}'; exit 0
@@ -1464,6 +1465,22 @@ describe.skipIf(!hasPython3)("openclaw-db-maintenance.py memory-rebuild (after t
       SEARCH('{"agentId": "main", "maxResults": 1, "query": "ClawBox"}'),
     ]);
     expect(JSON.parse(readFileSync(rebuildRecord(), "utf-8"))).toMatchObject({ pending: false });
+  });
+
+  it("still asks the next agent after one agent's search failed, and keeps the rebuild pending with that failure", async () => {
+    makeDb(agentDb("broken"), { userVersion: AGENT_SCHEMA, rows: 1 });
+    makeDb(agentDb("main"), { userVersion: AGENT_SCHEMA, rows: 1 });
+    writeFileSync(rebuildRecord(), JSON.stringify({ pending: true, reasons: ["sources"] }));
+    await rebuild({ OC_OFFLINE_ONLY: OFFLINE_ONLY }, ["--state-dir", stateDir, "--config", configPath]);
+    expect(calledWith()).toEqual([
+      "memory index --force",
+      SEARCH('{"agentId": "broken", "maxResults": 1, "query": "ClawBox"}'),
+      SEARCH('{"agentId": "main", "maxResults": 1, "query": "ClawBox"}'),
+    ]);
+    expect(JSON.parse(readFileSync(rebuildRecord(), "utf-8"))).toMatchObject({
+      pending: true,
+      lastError: "memory.search on the running gateway (agent broken): exit 1: memory search unavailable for this agent",
+    });
   });
 
   it("asks for the gateway's default agent when the only agent folders are of agents it no longer serves", async () => {
