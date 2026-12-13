@@ -277,13 +277,14 @@ board() { printf '%s\n' "$ANSWER"; }
 release_runs_here 0123456789abcdef0123456789abcdef01234567 "release"
 echo "rc=$? failed=$NANO_TEST_FAILED"
 EOF
-for answer in 0 unreadable ""; do
+for answer in 0 2 unreadable ""; do
   ANSWER=$answer NANO_SERIAL=SERIAL-R bash "$WORK/lib-release.sh" "$LIB" > "$WORK/lib-release-${answer:-none}.out" 2>&1
 done
 check "release_runs_here skips a release with no cloud-VM mode on a cloud VM" contains "$WORK/lib-release-0.out" "rc=1 failed=0"
 check "...saying so as a SKIP" line_matches "$WORK/lib-release-0.out" '^ok # SKIP this box is a cloud VM'
 check "...but fails a release whose install.sh the board could not read" contains "$WORK/lib-release-unreadable.out" "rc=1 failed=1"
 check "...and a hop that answered nothing" contains "$WORK/lib-release-none.out" "rc=1 failed=1"
+check "...and lets a release that has the mode run" contains "$WORK/lib-release-2.out" "rc=0 failed=0"
 
 # ---- summary.sh -------------------------------------------------------------
 NANO_SERIAL=SERIAL-1 NANO_IP=192.0.2.10 NANO_LAB=lab-x NANO_SHA=abc1234 \
