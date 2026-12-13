@@ -951,14 +951,19 @@ export default function CodingAgentApp({ meta }: { meta?: Record<string, string>
   // `retryAt`, and nothing else reads an idle window: one read then, a beat
   // late, on the box's clock (`retryAt` is the box's time). Each answer
   // re-arms it, so what is left of a skew is waited out a beat at a time; a
-  // hidden page waits for its visible edge.
+  // hidden page waits for its visible edge. A read that fails changes nothing
+  // and so re-arms nothing: it is asked again a beat later, until an answer
+  // replaces `claudeRepair` and this effect's cleanup clears that timer.
   const claudeRepair = status?.readiness?.claudeRepair;
   useEffect(() => {
     if (claudeRepair?.state !== "failed") return;
-    const id = setTimeout(() => {
+    let id: ReturnType<typeof setTimeout>;
+    const read = () => {
       if (document.visibilityState === "hidden") return;
       void load({ tick: true });
-    }, Math.max(claudeRepair.retryAt - boxNowMs(), 0) + POLL_MS);
+      id = setTimeout(read, POLL_MS);
+    };
+    id = setTimeout(read, Math.max(claudeRepair.retryAt - boxNowMs(), 0) + POLL_MS);
     return () => clearTimeout(id);
   }, [claudeRepair, load]);
   // The clock the progress estimate reads. Held in state, ticking once a

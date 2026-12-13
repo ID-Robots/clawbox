@@ -455,16 +455,16 @@ export default function CodingAgentSettingsPanel() {
   // After a failed attempt the box tries again on the first status read past
   // `retryAt`, and nothing else re-reads this panel: one read then, a beat
   // late. Each answer re-arms it, so a box clock behind this one's is waited
-  // out a beat at a time; a hidden page asks again a beat later.
+  // out a beat at a time; a hidden page asks again a beat later. So does a
+  // read that failed, which changes nothing and so re-arms nothing: an answer
+  // replaces `claudeRepair`, and this effect's cleanup clears that timer.
   const claudeRepair = status?.readiness?.claudeRepair;
   useEffect(() => {
     if (claudeRepair?.state !== "failed") return;
     let id: ReturnType<typeof setTimeout>;
     const read = () => {
-      if (document.visibilityState === "hidden") {
-        id = setTimeout(read, CLAUDE_INSTALL_POLL_MS);
-        return;
-      }
+      id = setTimeout(read, CLAUDE_INSTALL_POLL_MS);
+      if (document.visibilityState === "hidden") return;
       timedRead();
     };
     // `retryAt` is the box's time: measured against the box's clock.

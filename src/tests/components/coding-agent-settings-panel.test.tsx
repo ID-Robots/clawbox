@@ -405,6 +405,42 @@ describe("a box installing a missing claude again", () => {
     }
   });
 
+  it("asks again a beat later when the read past the backoff fails, one read a beat, until one answers", async () => {
+    vi.useFakeTimers();
+    try {
+      const box = { enabled: true, readiness: { ...FAILED, claudeRepair: { ...FAILED.claudeRepair, retryAt: Date.now() + 60_000 } } as typeof NOT_READY };
+      stubFetch(box);
+      const answer = vi.mocked(globalThis.fetch).getMockImplementation()!;
+      let statusFails = 0;
+      vi.mocked(globalThis.fetch).mockImplementation(async (input, init) => {
+        if (statusFails > 0 && input.toString().startsWith("/setup-api/coding-agent/status")) {
+          statusFails -= 1;
+          throw new TypeError("Failed to fetch");
+        }
+        return answer(input, init);
+      });
+      const reads = () => vi.mocked(globalThis.fetch).mock.calls.filter(([u]) => u.toString().startsWith("/setup-api/coding-agent/status")).length;
+      render(<CodingAgentSettingsPanel />);
+      await act(async () => { await vi.advanceTimersByTimeAsync(50); });
+      const mounted = reads();
+
+      // The read past `retryAt` fails: the connection dropped.
+      statusFails = 1;
+      await act(async () => { await vi.advanceTimersByTimeAsync(65_000); });
+      expect(statusFails).toBe(0);
+      expect(reads()).toBe(mounted + 1);
+
+      // Nothing else happens on the panel, and it asks again a beat later:
+      // one read, not two.
+      box.readiness = INSTALLING as typeof NOT_READY;
+      await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+      expect(reads()).toBe(mounted + 2);
+      expect(screen.getByTestId("coding-agent-settings-claude-installing")).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   /**
    * Holds the next request to `url`: the box answers it as of the moment it
    * is asked (the stub's state then), and the answer arrives on `release()`.
