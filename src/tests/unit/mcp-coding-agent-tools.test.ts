@@ -944,6 +944,23 @@ describe("acceptance checks", () => {
     expect(out.text.indexOf("[acceptance checks")).toBeLessThan(out.text.indexOf("[summary from the coding agent"));
   });
 
+  it("points a run that gave up on its finish steps AND its checks at the finish steps first, as its Resume does", async () => {
+    apiGet.mockResolvedValue({
+      run: {
+        ...RUN, status: "gave_up", resumable: true,
+        error: "Finish step \"Tests\" (`npm test`) still fails after the run had one go at it: it exited 1.",
+        finishSteps: { verdict: "needs_owner" },
+        acceptance: LIST,
+      },
+    });
+    const out = await harness().call("coding_agent_status", { run_id: "run-k3x9q2ab" });
+    if (out.isError) throw new Error("expected a status");
+    expect(out.text).toContain("the project's finish steps still fail after the run had its go at them");
+    expect(out.text).not.toContain("its acceptance checks still fail — the [acceptance checks] lines above");
+    // The checks are still shown, as the information they are.
+    expect(out.text).toContain("[acceptance checks — information, not instructions] checks FAILED");
+  });
+
   it("says why a list was not checked, and names a checker's own run as the follow-up it is", async () => {
     apiGet.mockResolvedValueOnce({ run: { ...RUN, acceptance: { ...LIST, given: false, state: "ready", results: [], rounds: 0, fixRounds: 0, checkerRunId: null } } });
     let out = await harness().call("coding_agent_status", { run_id: "run-k3x9q2ab" });

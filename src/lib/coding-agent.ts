@@ -12727,12 +12727,14 @@ export function setRunAcceptance(id: string, raw: unknown, source: CodingRunSour
  * Do the finish steps follow this settle? A single run that COMPLETED, with
  * no Stop or Pause from the owner behind it — never a team's run (its team
  * runs the suite on the merged work), a review pass or a review-loop turn
- * (their run was judged when it settled), a read-only run or a multi-folder
- * one. Synchronous, because `finishRun` holds the finish notice on it.
+ * (their run was judged when it settled), an acceptance checker (its answer is
+ * part of the run it checked, whose own settle ran the steps), a read-only run
+ * or a multi-folder one. Synchronous, because `finishRun` holds the finish
+ * notice on it.
  */
 function finishStepsApply(run: CodingRun, ended: "stop" | "pause" | null): boolean {
   return run.status === "completed" && ended === null && !run.team && !run.readOnly
-    && run.reviewOf === null && run.reviewLoopOf === null && !run.multiFolder;
+    && run.reviewOf === null && run.reviewLoopOf === null && run.acceptanceOf === null && !run.multiFolder;
 }
 
 /** The sandbox a finish step runs in: the run's own, plus the two words a test runner wants (see suiteSandbox). */
