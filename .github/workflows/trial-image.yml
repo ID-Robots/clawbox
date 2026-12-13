@@ -1,48 +1,103 @@
 name: Trial image
 
 # The cloud-trial base image (docs/agents/trial-vm.md), built on Hetzner Cloud
-# from every push to beta (the dev channel) and to main (production), then
-# handed to the website: its TRIAL_HCLOUD_IMAGE for that channel names the new
-# snapshot. scripts/trial/image-pipeline.mjs does the work; `--dry-run` shows
-# every call it would make without credentials.
+# from every push to beta (the dev target) and to main (production), or by hand
+# (Run workflow: a target and, optionally, the commit to build), then handed to
+# the website: its TRIAL_HCLOUD_IMAGE names the new snapshot, and the website's
+# current deployment of that environment is rebuilt at its own revision.
+# scripts/trial/image-pipeline.mjs does the work; `--dry-run` shows every call
+# it would make without credentials.
 #
-# Credentials live in two GitHub Environments, each restricted to its branch
-# (the real fence: a pull request can edit this file, not an environment's
-# deployment-branch rule):
-#   trial-image-dev         (beta)  and  trial-image-production  (main)
-#   secrets  HCLOUD_TOKEN, VERCEL_TOKEN, VERCEL_DEPLOY_HOOK_URL (optional)
-#   vars     VERCEL_PROJECT_ID, VERCEL_TEAM_ID, VERCEL_ENV_TARGET,
-#            VERCEL_ENV_GIT_BRANCH, TRIAL_BUILD_SERVER_TYPE,
-#            TRIAL_BUILD_LOCATION, TRIAL_BUILD_BASE_IMAGE, TRIAL_IMAGE_KEEP
-# Without HCLOUD_TOKEN, VERCEL_TOKEN or VERCEL_PROJECT_ID the run fails before
-# building anything, and says which one is missing.
+# GitHub Environments, each restricted to its branch (the real fence: a pull
+# request can edit this file, not an environment's deployment-branch rule):
+#   trial-dev         (beta)  secret HCLOUD_TRIAL_DEV_TOKEN,  VERCEL_TRIAL_ENV_TOKEN
+#   trial-production  (main)  secret HCLOUD_TRIAL_PROD_TOKEN, VERCEL_TRIAL_ENV_TOKEN
+# Repository variables: VERCEL_TRIAL_PROJECT, VERCEL_TRIAL_TEAM.
+# A run whose environment lacks its token or the project fails before building
+# anything, and says which one is missing.
 on:
   push:
     branches: [beta, main]
   workflow_dispatch:
+    inputs:
+      target:
+        description: "Which image to build: dev (from beta, the website's develop preview) or production (from main)"
+        required: true
+        type: choice
+        options: [dev, production]
+      sha:
+        description: "Optional: the full commit sha to build; it must be the target branch's tip this run starts from (empty: that tip)"
+        required: false
+        type: string
+        default: ""
 
-# One build per channel at a time, never cancelled half-way (that would leave
-# a server running); a newer push waits and replaces any older waiting one.
+# One build per target at a time, never cancelled half-way (that would leave a
+# server or a snapshot half made); a newer run waits and replaces any older
+# waiting one.
 concurrency:
-  group: trial-image-${{ github.ref_name }}
+  group: trial-image-${{ github.event_name == 'workflow_dispatch' && inputs.target || (github.ref_name == 'main' && 'production' || 'dev') }}
   cancel-in-progress: false
 
 permissions:
   contents: read
 
 jobs:
-  image:
-    if: github.repository == 'ID-Robots/clawbox' && (github.ref_name == 'beta' || github.ref_name == 'main')
+  # What this run builds, decided with no credential in reach: a push builds
+  # its own commit; a manual run only its target's branch, from that branch's
+  # own workflow, and only a commit in that branch's history.
+  resolve:
+    if: github.repository == 'ID-Robots/clawbox' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
-    timeout-minutes: 280
-    environment: ${{ github.ref_name == 'main' && 'trial-image-production' || 'trial-image-dev' }}
-    env:
-      BRANCH: ${{ github.ref_name }}
-      RUN_ID: ${{ github.run_id }}
+    timeout-minutes: 5
+    outputs:
+      branch: ${{ steps.resolve.outputs.branch }}
+      channel: ${{ steps.resolve.outputs.channel }}
+      commit: ${{ steps.resolve.outputs.commit }}
+      environment: ${{ steps.resolve.outputs.environment }}
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
           persist-credentials: false
+          fetch-depth: 0
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "24.22.1"
+
+      - name: Decide what to build
+        id: resolve
+        env:
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          TARGET: ${{ inputs.target }}
+          SHA: ${{ inputs.sha }}
+        run: |
+          set -- resolve --event "$EVENT" --ref "$REF" --workflow-sha "$GITHUB_SHA"
+          if [ -n "$TARGET" ]; then set -- "$@" --target "$TARGET"; fi
+          if [ -n "$SHA" ]; then set -- "$@" --commit "$SHA"; fi
+          node scripts/trial/image-pipeline.mjs "$@"
+
+  image:
+    needs: resolve
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    environment: ${{ needs.resolve.outputs.environment }}
+    env:
+      BRANCH: ${{ needs.resolve.outputs.branch }}
+      CHANNEL: ${{ needs.resolve.outputs.channel }}
+      COMMIT: ${{ needs.resolve.outputs.commit }}
+      RUN_ID: ${{ github.run_id }}
+    steps:
+      - name: Start the clock
+        id: start
+        run: echo "at=$(date +%s)" >> "$GITHUB_OUTPUT"
+
+      # The commit resolve checked: the tip of the target's branch this run
+      # started from, whose build-image.sh goes to the build server.
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+          ref: ${{ needs.resolve.outputs.commit }}
 
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
@@ -51,61 +106,112 @@ jobs:
       - name: Check the environment is set up
         id: configured
         env:
-          HAS_HCLOUD: ${{ secrets.HCLOUD_TOKEN != '' }}
-          HAS_VERCEL: ${{ secrets.VERCEL_TOKEN != '' && vars.VERCEL_PROJECT_ID != '' }}
+          HAS_HCLOUD: ${{ (needs.resolve.outputs.channel == 'production' && secrets.HCLOUD_TRIAL_PROD_TOKEN != '') || (needs.resolve.outputs.channel == 'dev' && secrets.HCLOUD_TRIAL_DEV_TOKEN != '') }}
+          HAS_VERCEL: ${{ secrets.VERCEL_TRIAL_ENV_TOKEN != '' && vars.VERCEL_TRIAL_PROJECT != '' }}
+          TOKEN_NAME: ${{ needs.resolve.outputs.channel == 'production' && 'HCLOUD_TRIAL_PROD_TOKEN' || 'HCLOUD_TRIAL_DEV_TOKEN' }}
+          ENVIRONMENT: ${{ needs.resolve.outputs.environment }}
         run: |
-          if [ "$HAS_HCLOUD" != true ]; then
-            echo "::error title=Trial image not built::the ${{ github.ref_name == 'main' && 'trial-image-production' || 'trial-image-dev' }} environment has no HCLOUD_TOKEN"
+          if [ "$(git rev-parse HEAD)" != "$COMMIT" ]; then
+            echo "::error title=Trial image not built::the checkout is not $COMMIT"
+            exit 1
+          elif [ "$HAS_HCLOUD" != true ]; then
+            echo "::error title=Trial image not built::the $ENVIRONMENT environment has no $TOKEN_NAME"
             exit 1
           elif [ "$HAS_VERCEL" != true ]; then
-            echo "::error title=Trial image not built::VERCEL_TOKEN or VERCEL_PROJECT_ID is missing: the image could not be handed to the website"
+            echo "::error title=Trial image not built::VERCEL_TRIAL_ENV_TOKEN (in $ENVIRONMENT) or the VERCEL_TRIAL_PROJECT variable is missing: the image could not be handed to the website"
             exit 1
           fi
           echo "ok=true" >> "$GITHUB_OUTPUT"
 
       # Everything the build prints passes through the public-hygiene redactor:
-      # this log is public. The server's address is masked as well.
+      # this log is public. The server's address is masked as well. Only the
+      # target's own token is handed over.
       - name: Build the image on Hetzner
         id: build
         if: steps.configured.outputs.ok == 'true'
-        # Above the script's own deadlines (server, SSH, build, shutdown, snapshot).
-        timeout-minutes: 245
+        # The script ends itself within 40 min; this is the hard cap.
+        timeout-minutes: 43
         env:
-          HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
-          TRIAL_BUILD_SERVER_TYPE: ${{ vars.TRIAL_BUILD_SERVER_TYPE }}
-          TRIAL_BUILD_LOCATION: ${{ vars.TRIAL_BUILD_LOCATION }}
-          TRIAL_BUILD_BASE_IMAGE: ${{ vars.TRIAL_BUILD_BASE_IMAGE }}
+          HCLOUD_TRIAL_DEV_TOKEN: ${{ needs.resolve.outputs.channel == 'dev' && secrets.HCLOUD_TRIAL_DEV_TOKEN || '' }}
+          HCLOUD_TRIAL_PROD_TOKEN: ${{ needs.resolve.outputs.channel == 'production' && secrets.HCLOUD_TRIAL_PROD_TOKEN || '' }}
         run: |
           set -o pipefail
-          node scripts/trial/image-pipeline.mjs build --branch "$BRANCH" --commit "$GITHUB_SHA" --run-id "$RUN_ID" 2>&1 \
+          node scripts/trial/image-pipeline.mjs build --branch "$BRANCH" --commit "$COMMIT" --run-id "$RUN_ID" 2>&1 \
             | node scripts/public-hygiene.mjs redact
 
       - name: Point the website at it
-        if: steps.configured.outputs.ok == 'true' && steps.build.outputs.image_id != ''
-        timeout-minutes: 15
+        id: publish
+        if: steps.configured.outputs.ok == 'true' && steps.build.outcome == 'success' && steps.build.outputs.image_id != ''
+        # Switch, redeploy (up to 5 min for it to be ready), retention.
+        timeout-minutes: 9
         env:
           IMAGE_ID: ${{ steps.build.outputs.image_id }}
-          HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
-          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
-          VERCEL_DEPLOY_HOOK_URL: ${{ secrets.VERCEL_DEPLOY_HOOK_URL }}
-          VERCEL_PROJECT_ID: ${{ vars.VERCEL_PROJECT_ID }}
-          VERCEL_TEAM_ID: ${{ vars.VERCEL_TEAM_ID }}
-          VERCEL_ENV_TARGET: ${{ vars.VERCEL_ENV_TARGET }}
-          VERCEL_ENV_GIT_BRANCH: ${{ vars.VERCEL_ENV_GIT_BRANCH }}
-          TRIAL_IMAGE_KEEP: ${{ vars.TRIAL_IMAGE_KEEP }}
+          HCLOUD_TRIAL_DEV_TOKEN: ${{ needs.resolve.outputs.channel == 'dev' && secrets.HCLOUD_TRIAL_DEV_TOKEN || '' }}
+          HCLOUD_TRIAL_PROD_TOKEN: ${{ needs.resolve.outputs.channel == 'production' && secrets.HCLOUD_TRIAL_PROD_TOKEN || '' }}
+          VERCEL_TRIAL_ENV_TOKEN: ${{ secrets.VERCEL_TRIAL_ENV_TOKEN }}
+          VERCEL_TRIAL_PROJECT: ${{ vars.VERCEL_TRIAL_PROJECT }}
+          VERCEL_TRIAL_TEAM: ${{ vars.VERCEL_TRIAL_TEAM }}
         run: |
           set -o pipefail
           node scripts/trial/image-pipeline.mjs publish --branch "$BRANCH" --image "$IMAGE_ID" 2>&1 \
             | node scripts/public-hygiene.mjs redact
 
       # Also after a failure, a timeout or a cancel: no build server is left
-      # running (nor any older than 6 h that an earlier run left).
+      # running (nor any older than 2 h that an earlier run left).
       - name: Delete what the build left behind
+        id: cleanup
         if: always() && steps.configured.outputs.ok == 'true'
-        timeout-minutes: 10
+        timeout-minutes: 5
         env:
-          HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
+          HCLOUD_TRIAL_DEV_TOKEN: ${{ needs.resolve.outputs.channel == 'dev' && secrets.HCLOUD_TRIAL_DEV_TOKEN || '' }}
+          HCLOUD_TRIAL_PROD_TOKEN: ${{ needs.resolve.outputs.channel == 'production' && secrets.HCLOUD_TRIAL_PROD_TOKEN || '' }}
         run: |
           set -o pipefail
           node scripts/trial/image-pipeline.mjs cleanup --branch "$BRANCH" --run-id "$RUN_ID" 2>&1 \
             | node scripts/public-hygiene.mjs redact
+
+      # Last: what was built and switched, or the stage a failed run stopped at.
+      - name: Summary
+        if: always()
+        env:
+          STARTED: ${{ steps.start.outputs.at }}
+          CONFIGURED: ${{ steps.configured.outcome }}
+          BUILD: ${{ steps.build.outcome }}
+          BUILD_STAGE: ${{ steps.build.outputs.stage }}
+          PUBLISH: ${{ steps.publish.outcome }}
+          PUBLISH_STAGE: ${{ steps.publish.outputs.stage }}
+          CLEANUP: ${{ steps.cleanup.outcome }}
+          IMAGE_ID: ${{ steps.build.outputs.image_id }}
+          IMAGE_SIZE: ${{ steps.build.outputs.image_size_gb }}
+          BUILD_SECONDS: ${{ steps.build.outputs.build_seconds }}
+          SWITCHED: ${{ steps.publish.outputs.switched }}
+          REDEPLOYMENT: ${{ steps.publish.outputs.redeployment }}
+          DELETED: ${{ steps.publish.outputs.deleted }}
+        run: |
+          failed=""
+          if [ "$CONFIGURED" != success ]; then failed="check the environment"
+          elif [ "$BUILD" != success ]; then failed="build: ${BUILD_STAGE:-start} ($BUILD)"
+          elif [ "$PUBLISH" != success ]; then failed="publish: ${PUBLISH_STAGE:-start} ($PUBLISH)"
+          elif [ "$CLEANUP" != success ]; then failed="cleanup ($CLEANUP)"
+          fi
+          result=success
+          if [ -n "$failed" ]; then result="failed at $failed"; fi
+          {
+            echo "### Trial image: $CHANNEL from $BRANCH"
+            echo
+            echo "| | |"
+            echo "|---|---|"
+            echo "| Commit | \`$COMMIT\` |"
+            echo "| Snapshot | ${IMAGE_ID:-none} |"
+            echo "| Size | ${IMAGE_SIZE:-?} GB |"
+            echo "| Build | ${BUILD_SECONDS:-?} s |"
+            echo "| Run so far | $(( $(date +%s) - ${STARTED:-$(date +%s)} )) s |"
+            echo "| Website | ${SWITCHED:-not switched} |"
+            echo "| Redeployment | ${REDEPLOYMENT:-none} |"
+            echo "| Deleted snapshots | ${DELETED:-none} |"
+            echo "| Result | $result |"
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ -n "$failed" ]; then
+            echo "::error title=Trial image failed::failed at $failed"
+            exit 1
+          fi

@@ -1,35 +1,47 @@
 #!/usr/bin/env node
 // The trial base image, built on Hetzner Cloud and handed to the website
 // (TASK-3490). Run by .github/workflows/trial-image.yml on every push to beta
-// (the dev channel) and to main (production).
+// (the dev target) and to main (production), and by hand (workflow_dispatch).
 //
+//   node scripts/trial/image-pipeline.mjs resolve --event <push|workflow_dispatch> --ref <refs/heads/..> --workflow-sha <sha> [--target <dev|production>] [--commit <sha>]
 //   node scripts/trial/image-pipeline.mjs build   --branch <beta|main> --commit <sha> --run-id <id> [--dry-run]
 //   node scripts/trial/image-pipeline.mjs publish --branch <beta|main> --image <id> [--dry-run]
 //   node scripts/trial/image-pipeline.mjs cleanup --branch <beta|main> --run-id <id> [--dry-run]
 //
-// build    creates a throwaway SSH key and server (labelled with the channel
+// resolve  decides what a run builds, before any credential is in reach: a push
+//          builds its own commit; a manual run builds its target's branch
+//          (dev: beta, production: main) and only from that branch's own
+//          workflow, and a --commit must be in that branch's history and be
+//          the revision the run checked out (install.sh installs the branch's
+//          tip, so no other commit can be pinned). Writes branch, channel,
+//          commit and environment to $GITHUB_OUTPUT.
+// build    creates a throwaway SSH key and server (labelled with the target
 //          and the run), runs scripts/trial/build-image.sh on it over SSH,
-//          shuts it down, snapshots it (labelled clawbox-trial-image=<channel>
-//          plus the commit the image holds), then deletes the server and the
-//          key. Writes image_id to $GITHUB_OUTPUT.
-// publish  checks the snapshot is this channel's and available, sets the
-//          website's TRIAL_HCLOUD_IMAGE to it in the channel's Vercel
-//          environment (only a variable that is this environment's alone), asks
-//          the optional deploy hook for a new deployment, then deletes this
-//          channel's older snapshots beyond TRIAL_IMAGE_KEEP (never fewer than 2).
+//          refuses the image unless it holds exactly that commit, from that
+//          branch, with a working cloudflared, shuts it down, snapshots it
+//          ("clawbox-trial-base <full sha> <note>", labelled
+//          clawbox-trial-image=<target>), waits for it, then deletes the server
+//          and the key.
+// publish  checks the snapshot is this target's and available, sets the
+//          website's TRIAL_HCLOUD_IMAGE (production: the production
+//          environment; dev: preview for the develop branch, nothing else),
+//          reads it back, redeploys the website's current deployment of that
+//          environment at the same revision (a deployment reads its variables
+//          when it is built), then deletes this workflow's snapshots beyond the
+//          newest 3, never the one the website used until now, and only when
+//          the switch is verified and an older available image stays as backup.
 // cleanup  deletes what a run left behind (its server and SSH key, and any
-//          build server or key older than 6 h): the workflow runs it always.
+//          build server or key older than 2 h): the workflow runs it always.
 //
 // --dry-run calls nothing: every request is printed (never a token) and
 // answered with a made-up reply, so the whole path runs without credentials.
 //
-// Environment: HCLOUD_TOKEN; TRIAL_BUILD_SERVER_TYPE (cax21),
-// TRIAL_BUILD_LOCATION (fsn1,nbg1,hel1: the first that has the server type),
-// TRIAL_BUILD_BASE_IMAGE (ubuntu-22.04),
-// TRIAL_IMAGE_KEEP (3); for publish VERCEL_TOKEN, VERCEL_PROJECT_ID,
-// VERCEL_TEAM_ID (optional), VERCEL_ENV_TARGET (production on main, preview on
-// beta), VERCEL_ENV_GIT_BRANCH (optional, a preview variable's branch),
-// VERCEL_DEPLOY_HOOK_URL (optional).
+// Environment: HCLOUD_TRIAL_DEV_TOKEN (dev) or HCLOUD_TRIAL_PROD_TOKEN
+// (production), only the target's own is read; for publish
+// VERCEL_TRIAL_ENV_TOKEN, VERCEL_TRIAL_PROJECT, VERCEL_TRIAL_TEAM (optional).
+// For a hand run: TRIAL_BUILD_SERVER_TYPE (cax21), TRIAL_BUILD_LOCATION
+// (fsn1,nbg1,hel1: the first that has the server type), TRIAL_BUILD_BASE_IMAGE
+// (ubuntu-22.04).
 import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -40,9 +52,16 @@ export const HCLOUD_API = "https://api.hetzner.cloud/v1";
 export const VERCEL_API = "https://api.vercel.com";
 export const ENV_KEY = "TRIAL_HCLOUD_IMAGE";
 export const CHANNELS = { beta: "dev", main: "production" };
+export const BRANCHES = { dev: "beta", production: "main" };
+export const ENVIRONMENTS = { dev: "trial-dev", production: "trial-production" };
+export const HCLOUD_TOKENS = { dev: "HCLOUD_TRIAL_DEV_TOKEN", production: "HCLOUD_TRIAL_PROD_TOKEN" };
+// Where each target's image goes on the website, and nowhere else.
+export const WEBSITE = { dev: { target: "preview", gitBranch: "develop" }, production: { target: "production" } };
 export const IMAGE_LABEL = "clawbox-trial-image";
 export const BUILD_LABEL = "clawbox-trial-build";
+export const DESCRIPTION_PREFIX = "clawbox-trial-base";
 export const RECORD_MARKER = "@@clawbox-trial-image@@";
+const SHA_RE = /^[0-9a-f]{40}$/;
 const BUILD_SCRIPT = fileURLToPath(new URL("./build-image.sh", import.meta.url));
 const REMOTE_SCRIPT = "/root/clawbox-build-image.sh";
 const NO_TUNNEL_EXIT = 97;
@@ -54,17 +73,29 @@ export const DEFAULTS = {
   baseImage: "ubuntu-22.04",
   keep: 3,
   pollMs: 10_000,
-  serverReadyMs: 10 * 60_000,
-  sshReadyMs: 10 * 60_000,
-  buildMs: 120 * 60_000,
-  shutdownMs: 5 * 60_000,
-  poweroffMs: 3 * 60_000,
-  snapshotMs: 90 * 60_000,
-  staleMs: 6 * HOUR,
+  // The job has 60 min in all. The build ends itself within buildBudgetMs (each
+  // wait below is cut to what is left of it), before its step's timeout, so
+  // its own clean-up always runs.
+  buildBudgetMs: 40 * 60_000,
+  redeployReadyMs: 5 * 60_000,
+  serverReadyMs: 5 * 60_000,
+  sshReadyMs: 5 * 60_000,
+  buildMs: 35 * 60_000,
+  shutdownMs: 3 * 60_000,
+  poweroffMs: 2 * 60_000,
+  snapshotMs: 25 * 60_000,
+  staleMs: 2 * HOUR,
   requestMs: 30_000,
 };
 
 const log = (msg) => console.log(`[trial-image] ${msg}`);
+
+// The stage a run is in, written as the step's `stage` output so the job
+// summary can name where a failed (or timed-out) run stopped.
+function enter(deps, stage) {
+  deps.stage = stage;
+  deps.output("stage", stage);
+}
 
 export function channelFor(branch) {
   const channel = Object.hasOwn(CHANNELS, branch) ? CHANNELS[branch] : undefined;
@@ -74,38 +105,83 @@ export function channelFor(branch) {
 
 export function parseArgs(argv) {
   const [command, ...rest] = argv;
-  if (!["build", "publish", "cleanup"].includes(command)) throw new Error("usage: build | publish | cleanup (see the header)");
+  if (!["resolve", "build", "publish", "cleanup"].includes(command)) throw new Error("usage: resolve | build | publish | cleanup (see the header)");
   const opts = { command, dryRun: false };
   for (let i = 0; i < rest.length; i++) {
     const arg = rest[i];
     if (arg === "--dry-run") { opts.dryRun = true; continue; }
-    const name = { "--branch": "branch", "--commit": "commit", "--run-id": "runId", "--image": "imageId" }[arg];
+    const name = {
+      "--branch": "branch", "--commit": "commit", "--run-id": "runId", "--image": "imageId",
+      "--event": "event", "--ref": "ref", "--target": "target", "--workflow-sha": "workflowSha",
+    }[arg];
     if (!name || i + 1 >= rest.length) throw new Error(`unknown option or missing value: ${arg}`);
     opts[name] = rest[++i];
   }
+  if (command === "resolve") return opts;
   opts.channel = channelFor(opts.branch);
-  if (command === "build" && !/^[0-9a-f]{40}$/.test(opts.commit ?? "")) throw new Error("--commit must be a full commit sha");
+  if (command === "build" && !SHA_RE.test(opts.commit ?? "")) throw new Error("--commit must be a full commit sha");
   if (command !== "publish" && !/^[0-9]{1,20}$/.test(opts.runId ?? "")) throw new Error("--run-id must be a number");
   if (command === "publish" && !/^[0-9]{1,20}$/.test(opts.imageId ?? "")) throw new Error("--image must be a snapshot id");
   return opts;
 }
 
-export function readSettings(env) {
-  const keep = Number.parseInt(env.TRIAL_IMAGE_KEEP || `${DEFAULTS.keep}`, 10);
+// What a run builds. Pure: the git questions are asked through `git`
+// (isAncestor(commit, ref), tip(ref)). A manual run executes the workflow and
+// scripts of the ref it was started on, with the target's credentials: only
+// the target's own branch is trusted for that, and only its history is built.
+/**
+ * @param {{ event?: string, ref?: string, target?: string, commit?: string, workflowSha?: string }} run
+ * @param {{ isAncestor: (commit: string, ref: string) => boolean }} git
+ */
+export function resolveRun({ event, ref, target, commit, workflowSha }, git) {
+  if (!SHA_RE.test(workflowSha ?? "")) throw new Error("--workflow-sha must be a full commit sha");
+  let branch;
+  if (event === "push") {
+    branch = /^refs\/heads\/(beta|main)$/.exec(ref ?? "")?.[1];
+    if (!branch) throw new Error(`a push to ${ref} builds no trial image (beta or main only)`);
+    if (target || commit) throw new Error("a push builds its own commit: no --target or --commit");
+    commit = workflowSha;
+  } else if (event === "workflow_dispatch") {
+    if (!Object.hasOwn(BRANCHES, target ?? "")) throw new Error(`target must be dev or production, not "${target}"`);
+    branch = BRANCHES[target];
+    if (ref !== `refs/heads/${branch}`) {
+      throw new Error(`a ${target} image is built only by the workflow on ${branch}: run it from ${branch}, not ${ref}`);
+    }
+    commit = commit ? String(commit).trim().toLowerCase() : workflowSha;
+    if (!SHA_RE.test(commit)) throw new Error("the sha must be a full 40-character commit sha");
+  } else {
+    throw new Error(`the ${event} event builds no trial image`);
+  }
+  const upstream = `refs/remotes/origin/${branch}`;
+  if (!git.isAncestor(commit, upstream)) throw new Error(`${commit} is not in ${branch}'s history: refused`);
+  if (commit !== workflowSha) {
+    throw new Error(`${commit} is in ${branch}'s history but this run is at ${workflowSha}: install.sh installs the branch's tip, so only that commit can be built; start the run again without a sha`);
+  }
+  const channel = CHANNELS[branch];
+  return { branch, channel, commit, environment: ENVIRONMENTS[channel] };
+}
+
+function gitQuestions(cwd = process.cwd()) {
+  const git = (...args) => spawnSync("git", args, { cwd, encoding: "utf8" });
   return {
-    hcloudToken: env.HCLOUD_TOKEN || "",
+    isAncestor: (commit, ref) => git("merge-base", "--is-ancestor", commit, ref).status === 0,
+  };
+}
+
+export function readSettings(env, channel) {
+  const tokenName = HCLOUD_TOKENS[channel];
+  return {
+    // Only the target's own token is ever read: a dev run never holds the
+    // production one, and a production run never falls back to the dev one.
+    hcloudTokenName: tokenName ?? "",
+    hcloudToken: (tokenName && env[tokenName]) || "",
     serverType: env.TRIAL_BUILD_SERVER_TYPE || DEFAULTS.serverType,
     location: env.TRIAL_BUILD_LOCATION || DEFAULTS.location,
     baseImage: env.TRIAL_BUILD_BASE_IMAGE || DEFAULTS.baseImage,
-    // The image the website pointed at until now stays: pool VMs may still be
-    // created from it while the new deployment rolls out.
-    keep: Number.isFinite(keep) ? Math.max(2, keep) : DEFAULTS.keep,
-    vercelToken: env.VERCEL_TOKEN || "",
-    vercelProject: env.VERCEL_PROJECT_ID || "",
-    vercelTeam: env.VERCEL_TEAM_ID || "",
-    vercelTarget: env.VERCEL_ENV_TARGET || "",
-    vercelGitBranch: env.VERCEL_ENV_GIT_BRANCH || "",
-    deployHook: env.VERCEL_DEPLOY_HOOK_URL || "",
+    keep: DEFAULTS.keep,
+    vercelToken: env.VERCEL_TRIAL_ENV_TOKEN || "",
+    vercelProject: env.VERCEL_TRIAL_PROJECT || "",
+    vercelTeam: env.VERCEL_TRIAL_TEAM || "",
   };
 }
 
@@ -189,7 +265,7 @@ export function remoteBuildCommand(branch) {
     `rm -f ${REMOTE_SCRIPT}`,
     // install.sh only warns when the cloudflared download fails, and a trial
     // VM is reached through its tunnel alone: no snapshot of such a build.
-    `[ -x /usr/local/bin/cloudflared ] || exit ${NO_TUNNEL_EXIT}`,
+    `/usr/local/bin/cloudflared --version >/dev/null 2>&1 || exit ${NO_TUNNEL_EXIT}`,
     `echo ${RECORD_MARKER}`,
     "cat /etc/clawbox/trial-image",
   ].join("\n");
@@ -204,12 +280,27 @@ export function parseImageRecord(output) {
     const m = /^TRIAL_IMAGE_(BRANCH|COMMIT|BUILT_AT)=(.*)$/.exec(line.trim());
     if (m) record[{ BRANCH: "branch", COMMIT: "commit", BUILT_AT: "builtAt" }[m[1]]] = m[2];
   }
-  if (!/^[0-9a-f]{40}$/.test(record.commit ?? "") || !record.branch) return null;
+  if (!SHA_RE.test(record.commit ?? "") || !record.branch) return null;
   return record;
 }
 
 export function imageLabels(channel, record, runId) {
   return { [IMAGE_LABEL]: channel, branch: record.branch, commit: record.commit, "github-run": runId };
+}
+
+// "clawbox-trial-base <full sha> <note>", the format the hand-built images use.
+export function snapshotDescription(channel, record, runId) {
+  return `${DESCRIPTION_PREFIX} ${record.commit} ${channel} from ${record.branch}, run ${runId}, built ${record.builtAt ?? "?"}`;
+}
+
+// A snapshot this workflow made: its label, its run and its description. A
+// snapshot made by hand (or by anything else) is never deleted.
+export function isWorkflowSnapshot(image, channel) {
+  return image?.type === "snapshot"
+    && image.labels?.[IMAGE_LABEL] === channel
+    && /^[0-9]{1,20}$/.test(image.labels?.["github-run"] ?? "")
+    && SHA_RE.test(image.labels?.commit ?? "")
+    && String(image.description ?? "").startsWith(`${DESCRIPTION_PREFIX} ${image.labels.commit} `);
 }
 
 // The server's SSH host key is made here and handed over through cloud-init,
@@ -232,11 +323,14 @@ export async function build(opts, deps) {
   const { settings } = deps;
   const labels = { [BUILD_LABEL]: channel, "github-run": runId };
   const name = `clawbox-trial-build-${channel}-${runId}`;
+  const started = deps.now();
+  const within = (ms) => Math.max(0, Math.min(ms, started + DEFAULTS.buildBudgetMs - deps.now()));
   const key = await deps.keygen();
   let serverId;
   let sshKeyId;
   try {
-    log(`Building the ${channel} trial image from ${branch} (${commit.slice(0, 12)}) on a ${settings.serverType}`);
+    enter(deps, "create the build server");
+    log(`Building the ${channel} trial image from ${branch} at ${commit} on a ${settings.serverType}`);
     sshKeyId = (await hcloud(deps, "POST", "/ssh_keys", { name, public_key: key.publicKey, labels })).ssh_key?.id;
     // A location can be out of this server type for a while: the next one is tried.
     const locations = settings.location.split(",").map((l) => l.trim()).filter(Boolean);
@@ -269,37 +363,43 @@ export async function build(opts, deps) {
     if (ip6) deps.mask(String(ip6).split("/")[0]);
     key.trust(ip);
     log(`Server ${serverId} created; waiting for it to run`);
-    await waitFor(deps, "the server to run", DEFAULTS.serverReadyMs,
+    enter(deps, "wait for the build server");
+    await waitFor(deps, "the server to run", within(DEFAULTS.serverReadyMs),
       async () => (await serverStatus(deps, serverId)) === "running");
-    await waitFor(deps, "SSH", DEFAULTS.sshReadyMs, async () => (await deps.ssh(key, ip, "true", { quiet: true })).code === 0);
+    await waitFor(deps, "SSH", within(DEFAULTS.sshReadyMs), async () => (await deps.ssh(key, ip, "true", { quiet: true })).code === 0);
 
+    enter(deps, "run build-image.sh");
     log("Running scripts/trial/build-image.sh on the server");
     const upload = await deps.ssh(key, ip, `cat > ${REMOTE_SCRIPT}`, { input: deps.readBuildScript() });
     if (upload.code !== 0) throw new Error(`uploading build-image.sh failed (ssh exit ${upload.code})`);
-    const run = await deps.ssh(key, ip, remoteBuildCommand(branch), { stream: true, timeoutMs: DEFAULTS.buildMs });
+    const run = await deps.ssh(key, ip, remoteBuildCommand(branch), { stream: true, timeoutMs: within(DEFAULTS.buildMs) });
     if (run.code === NO_TUNNEL_EXIT) throw new Error("the build left no cloudflared on the server (its download failed during the install): no snapshot is made");
     if (run.code !== 0) throw new Error(`build-image.sh failed (ssh exit ${run.code})`);
+    enter(deps, "verify the image");
     const record = parseImageRecord(run.stdout);
     if (!record) throw new Error("the server reported no /etc/clawbox/trial-image record");
     if (record.branch !== branch) throw new Error(`the image was built from ${record.branch}, not ${branch}`);
     if (record.commit !== commit) {
       // install.sh syncs to the branch's newest commit: a push that landed
-      // during the build. The image is labelled with the commit it holds.
-      log(`WARN: ${branch} moved on during the build; the image holds ${record.commit.slice(0, 12)}, not ${commit.slice(0, 12)}`);
+      // during the build. That push's own run builds it; this one makes none.
+      throw new Error(`the image holds ${record.commit}, not ${commit} (${branch} moved on during the build): no snapshot is made`);
     }
+    log(`The image holds ${branch} at ${commit}, cloudflared runs`);
 
+    enter(deps, "power off");
     log("Shutting the server down for its snapshot");
     await hcloud(deps, "POST", `/servers/${serverId}/actions/shutdown`);
     const isOff = async () => (await serverStatus(deps, serverId)) === "off";
     try {
-      await waitFor(deps, "the shutdown", DEFAULTS.shutdownMs, isOff);
+      await waitFor(deps, "the shutdown", within(DEFAULTS.shutdownMs), isOff);
     } catch {
       log("WARN: no clean shutdown in time; powering it off");
       await hcloud(deps, "POST", `/servers/${serverId}/actions/poweroff`);
-      await waitFor(deps, "the power-off", DEFAULTS.poweroffMs, isOff);
+      await waitFor(deps, "the power-off", within(DEFAULTS.poweroffMs), isOff);
     }
 
-    const description = `ClawBox trial ${channel} ${record.commit.slice(0, 12)} ${record.builtAt ?? ""}`.trim();
+    enter(deps, "snapshot");
+    const description = snapshotDescription(channel, record, runId);
     const snap = await hcloud(deps, "POST", `/servers/${serverId}/actions/create_image`, {
       type: "snapshot",
       description,
@@ -308,17 +408,37 @@ export async function build(opts, deps) {
     const imageId = snap.image?.id;
     if (!imageId) throw new Error("Hetzner started no snapshot");
     log(`Snapshot ${imageId} started; waiting for it to be available`);
-    await waitFor(deps, "the snapshot", DEFAULTS.snapshotMs, async () => {
-      const status = (await hcloud(deps, "GET", `/images/${imageId}`)).image?.status;
-      if (status && status !== "creating" && status !== "available") throw new Error(`snapshot ${imageId} is ${status}`);
-      return status === "available";
-    });
-    log(`Snapshot ${imageId} is available: ${description}`);
+    let image;
+    try {
+      image = await waitFor(deps, "the snapshot", within(DEFAULTS.snapshotMs), async () => {
+        const found = (await hcloud(deps, "GET", `/images/${imageId}`)).image;
+        const status = found?.status;
+        if (status && status !== "creating" && status !== "available") throw new Error(`snapshot ${imageId} is ${status}`);
+        return status === "available" ? found : null;
+      });
+      if (!isWorkflowSnapshot(image, channel) || image.labels.commit !== commit) {
+        throw new Error(`snapshot ${imageId} does not carry this run's labels and description: not handed on`);
+      }
+    } catch (err) {
+      // This run's own snapshot, never handed on to anything: it goes too.
+      try {
+        await hcloud(deps, "DELETE", `/images/${imageId}`);
+        log(`Deleted the snapshot ${imageId} this run could not finish`);
+      } catch (del) {
+        log(`WARN: could not delete the unfinished snapshot ${imageId} (${del.message}); a later run's retention removes it`);
+      }
+      throw err;
+    }
+    const sizeGb = Number.isFinite(image.image_size) ? image.image_size.toFixed(2) : "";
+    const seconds = Math.round((deps.now() - started) / 1000);
+    log(`Snapshot ${imageId} is available (${sizeGb || "?"} GB, ${seconds} s): ${description}`);
     deps.output("image_id", String(imageId));
     deps.output("image_commit", record.commit);
-    deps.summary(`### Trial image (${channel})\n\nSnapshot \`${imageId}\` from \`${branch}\` at \`${record.commit}\`.\n`);
-    return { imageId: String(imageId), record };
+    deps.output("image_size_gb", sizeGb);
+    deps.output("build_seconds", String(seconds));
+    return { imageId: String(imageId), record, sizeGb, seconds };
   } finally {
+    // Whatever happened; the stage a failure stopped at stays the one named.
     await removeBuildResources(deps, serverId, sshKeyId);
     key.dispose();
   }
@@ -344,6 +464,7 @@ async function removeBuildResources(deps, serverId, sshKeyId) {
 }
 
 export async function cleanup(opts, deps) {
+  enter(deps, "cleanup");
   const mine = selector({ [BUILD_LABEL]: opts.channel, "github-run": opts.runId });
   const any = encodeURIComponent(BUILD_LABEL);
   const stale = (item) => deps.now() - Date.parse(item.created) > DEFAULTS.staleMs;
@@ -371,79 +492,191 @@ function vercelUrl(settings, p) {
 
 const asList = (target) => (Array.isArray(target) ? target : target ? [target] : []);
 
-// TRIAL_HCLOUD_IMAGE in the channel's Vercel environment. Only a variable that
-// is this environment's alone is changed: one shared with another environment
-// would switch that one too (production to a beta image), so it is refused.
+// TRIAL_HCLOUD_IMAGE in the target's own Vercel environment: production for
+// production, preview for the develop branch for dev, never anything else. Only
+// a variable that is that environment's alone is changed: one shared with
+// another environment would switch that one too, so it is refused. The value is
+// read back after the write.
 export async function setWebsiteImage(channel, imageId, deps) {
   const { settings } = deps;
-  if (!settings.vercelProject) throw new Error("VERCEL_PROJECT_ID is not set");
-  const target = settings.vercelTarget || (channel === "production" ? "production" : "preview");
-  if (target === "production" && channel !== "production") throw new Error(`a ${channel} image never goes to the production website`);
-  const gitBranch = target === "preview" ? settings.vercelGitBranch || undefined : undefined;
+  if (!settings.vercelProject) throw new Error("VERCEL_TRIAL_PROJECT is not set");
+  if (!Object.hasOwn(WEBSITE, channel)) throw new Error(`no website environment for ${channel}`);
+  const { target, gitBranch } = WEBSITE[channel];
   const project = encodeURIComponent(settings.vercelProject);
-  const call = (method, p, body) => request(deps, "Vercel", method, vercelUrl(settings, p), {
-    token: settings.vercelToken, body, label: p.replace(project, "<project>"),
-  });
-  const { envs = [] } = await call("GET", `/v10/projects/${project}/env`);
-  const matches = envs.filter((e) => e.key === ENV_KEY && asList(e.target).includes(target)
-    && (e.gitBranch || undefined) === gitBranch);
+  const call = vercelCall(deps, project);
   const where = `${target}${gitBranch ? ` (${gitBranch})` : ""}`;
-  if (matches.length > 1) throw new Error(`${ENV_KEY} is set ${matches.length} times for ${where}; leave one`);
-  const [current] = matches;
-  if (current && asList(current.target).length !== 1) {
-    throw new Error(`${ENV_KEY} for ${where} is shared with ${asList(current.target).filter((t) => t !== target).join(", ")}: give ${where} a variable of its own`);
-  }
+  const list = async () => (await call("GET", `/v10/projects/${project}/env`)).envs ?? [];
+  const find = async (envs) => {
+    const matches = envs.filter((e) => e.key === ENV_KEY && asList(e.target).includes(target)
+      && (e.gitBranch || undefined) === gitBranch);
+    if (matches.length > 1) throw new Error(`${ENV_KEY} is set ${matches.length} times for ${where}; leave one`);
+    const [found] = matches;
+    if (found && asList(found.target).length !== 1) {
+      throw new Error(`${ENV_KEY} for ${where} is shared with ${asList(found.target).filter((t) => t !== target).join(", ")}: give ${where} a variable of its own`);
+    }
+    return found;
+  };
+  const read = async (env) => (await call("GET", `/v1/projects/${project}/env/${encodeURIComponent(env.id)}`)).value ?? null;
+  const envs = await list();
+  const current = await find(envs);
   // What the website pointed at until now: pruning keeps it. Unknown (a
   // sensitive variable reads back empty) is null, and then nothing is pruned.
   let previous = "";
+  if (!current && gitBranch) {
+    // No develop variable yet: the develop preview has used the one for all
+    // previews, if there is one; its image is kept as well (it is not changed).
+    const shared = envs.filter((e) => e.key === ENV_KEY && asList(e.target).includes(target) && !e.gitBranch);
+    if (shared.length === 1) previous = await read(shared[0]);
+    else if (shared.length > 1) previous = null;
+  }
   if (current) {
-    previous = (await call("GET", `/v1/projects/${project}/env/${encodeURIComponent(current.id)}`)).value ?? null;
+    previous = await read(current);
     await call("PATCH", `/v9/projects/${project}/env/${encodeURIComponent(current.id)}`, { value: imageId });
   } else {
     await call("POST", `/v10/projects/${project}/env`, {
       key: ENV_KEY, value: imageId, type: "encrypted", target: [target], ...(gitBranch ? { gitBranch } : {}),
     });
   }
-  log(`${ENV_KEY} is ${imageId} for the website's ${where} environment`);
-  return { target, gitBranch, created: !current, previous };
+  // Written: the summary says so even when what follows fails.
+  deps.output("switched", `${ENV_KEY}=${imageId} (${where}), not read back`);
+  const written = await find(await list());
+  const readBack = written ? await read(written) : undefined;
+  if (readBack !== null && readBack !== imageId) {
+    throw new Error(`${ENV_KEY} for ${where} reads back as ${readBack === undefined ? "missing" : `"${readBack}"`}, not ${imageId}`);
+  }
+  const verified = readBack === imageId;
+  log(`${ENV_KEY} is ${imageId} for the website's ${where} environment${verified ? " (read back)" : " (WARN: it cannot be read back)"}`);
+  return { target, gitBranch, where, created: !current, previous, verified };
+}
+
+function vercelCall(deps, project) {
+  const { settings } = deps;
+  return (method, p, body) => request(deps, "Vercel", method, vercelUrl(settings, p), {
+    token: settings.vercelToken, body, label: p.replace(project, "<project>"),
+  });
+}
+
+const deploymentSha = (d) => d?.meta?.githubCommitSha || d?.gitSource?.sha || "";
+const normalizeDeployment = (d) => d && ({
+  uid: d.uid ?? d.id, name: d.name, target: d.target ?? null, readyState: d.readyState ?? d.state,
+  created: d.created ?? d.createdAt ?? 0, meta: d.meta ?? {}, gitSource: d.gitSource,
+});
+
+// The deployment the target serves now: production's is the one the project's
+// production target names (after a rollback, the rolled-back-to one, not the
+// newest); the develop preview's is its newest ready deployment.
+async function currentDeployment(channel, call, deps, project) {
+  const { gitBranch } = WEBSITE[channel];
+  if (channel === "production") {
+    const id = (await call("GET", `/v9/projects/${project}`)).targets?.production?.id;
+    if (!id) return null;
+    const one = normalizeDeployment(await call("GET", `/v13/deployments/${encodeURIComponent(id)}`));
+    return pickCurrentDeployment([one], channel);
+  }
+  const query = new URLSearchParams({ projectId: deps.settings.vercelProject, branch: gitBranch, state: "READY", limit: "100" });
+  const { deployments = [] } = await call("GET", `/v6/deployments?${query}`);
+  return pickCurrentDeployment(deployments.map(normalizeDeployment), channel);
+}
+
+// A deployment reads its environment variables when it is built, so the new
+// value reaches the website only with a new deployment. This one rebuilds the
+// target's current deployment, at its own revision: withLatestCommit false
+// keeps the commit it was made from, so no newer website code goes out with it.
+// It waits (redeployReadyMs) for the new deployment to be ready.
+export async function redeployWebsite(channel, deps) {
+  const { settings } = deps;
+  const { target, gitBranch } = WEBSITE[channel];
+  const project = encodeURIComponent(settings.vercelProject);
+  const call = vercelCall(deps, project);
+  const where = `${target}${gitBranch ? ` (${gitBranch})` : ""}`;
+  const current = await currentDeployment(channel, call, deps, project);
+  if (!current) {
+    throw new Error(`the website has no ready ${where} deployment to redeploy: ${ENV_KEY} is set and reaches the website with its next ${where} deployment`);
+  }
+  const sha = deploymentSha(current);
+  const created = await call("POST", "/v13/deployments?forceNew=1", {
+    name: current.name,
+    deploymentId: current.uid,
+    withLatestCommit: false,
+    ...(target === "production" ? { target: "production" } : {}),
+  });
+  const id = String(created.id ?? created.uid ?? "");
+  if (!id) throw new Error("Vercel started no redeployment");
+  deps.output("redeployment", id);
+  log(`Redeploying the website's current ${where} deployment ${current.uid} at ${sha || "its own files"}: ${id}`);
+  const deadline = deps.now() + DEFAULTS.redeployReadyMs;
+  let latest = created;
+  for (;;) {
+    const newSha = deploymentSha(latest);
+    if (sha && newSha && newSha !== sha) throw new Error(`the redeployment ${id} is at ${newSha}, not the current ${sha}`);
+    const state = latest.readyState ?? latest.state ?? "";
+    if (state === "READY") {
+      if (sha && !newSha) log(`WARN: the redeployment ${id} reports no revision; it was asked for ${sha}`);
+      return { from: current.uid, id, sha, state };
+    }
+    if (["ERROR", "CANCELED"].includes(state)) throw new Error(`the redeployment ${id} ended ${state}`);
+    if (deps.now() >= deadline) {
+      log(`WARN: the redeployment ${id} is still ${state || "starting"}; see it on Vercel`);
+      return { from: current.uid, id, sha, state: state || "BUILDING" };
+    }
+    await deps.sleep(DEFAULTS.pollMs);
+    latest = await call("GET", `/v13/deployments/${encodeURIComponent(id)}`);
+  }
+}
+
+// The newest ready deployment of the target: production's, or the develop
+// branch's preview (filtered here as well, whatever the API made of `branch`).
+export function pickCurrentDeployment(deployments, channel) {
+  const { target, gitBranch } = WEBSITE[channel];
+  return deployments
+    .filter((d) => d && (d.readyState ?? d.state) === "READY" && d.uid && d.name)
+    .filter((d) => (target === "production"
+      ? d.target === "production"
+      : d.target !== "production" && d.meta?.githubCommitRef === gitBranch))
+    .sort((a, b) => (b.created ?? 0) - (a.created ?? 0))[0] ?? null;
 }
 
 export async function publish(opts, deps) {
   const { channel, imageId } = opts;
-  const { settings } = deps;
+  enter(deps, "check the snapshot");
   const image = (await hcloud(deps, "GET", `/images/${imageId}`)).image;
   if (!image || image.type !== "snapshot" || image.status !== "available") {
     throw new Error(`image ${imageId} is not an available snapshot`);
   }
-  if (image.labels?.[IMAGE_LABEL] !== channel) throw new Error(`image ${imageId} is not a ${channel} trial image`);
+  if (!isWorkflowSnapshot(image, channel)) throw new Error(`image ${imageId} is not a ${channel} trial image this workflow made`);
+  enter(deps, "switch the website");
   const result = await setWebsiteImage(channel, String(image.id), deps);
-  if (settings.deployHook) {
-    // A deployment reads its variables when it is built: the change reaches
-    // the website with its next deployment, which this asks for.
-    // The hook's URL is its credential: no token goes with it.
-    await request(deps, "Vercel", "POST", settings.deployHook, { label: "<deploy hook>" });
-    log("Asked the website for a new deployment");
-  } else {
-    log("No deploy hook: the website takes the new image with its next deployment");
-  }
+  deps.output("switched", `${ENV_KEY}=${image.id} (${result.where})${result.verified ? "" : ", cannot be read back"}`);
+  enter(deps, "redeploy the website");
+  const redeploy = await redeployWebsite(channel, deps);
+  deps.output("redeployment", `${redeploy.id} (${redeploy.state}, from ${redeploy.from})`);
+  enter(deps, "retention");
   let deleted = [];
   if (result.previous === null) log(`WARN: the previous ${ENV_KEY} could not be read back; no snapshot is deleted`);
+  else if (!result.verified) log(`WARN: the new ${ENV_KEY} could not be read back; no snapshot is deleted`);
   else deleted = await prune(channel, image.id, deps, result.previous);
-  deps.summary(`Website \`${ENV_KEY}\` (${result.target}) is \`${image.id}\`${deleted.length ? `; deleted older snapshots ${deleted.map((id) => `\`${id}\``).join(", ")}` : ""}.\n`);
-  return { ...result, deleted };
+  deps.output("deleted", deleted.join(" "));
+  return { ...result, redeploy, deleted };
 }
 
-// This channel's available snapshots beyond the newest `keep` go, and its
-// failed ones (`unavailable`); the published one, the one the website pointed
-// at until now, one still being made and a delete-protected one stay.
+// This workflow's own snapshots of the target beyond the newest `keep`
+// available ones go, and its failed ones (`unavailable`); the published one,
+// the one the website pointed at until now, one still being made and a
+// delete-protected one stay. Nothing goes unless an available snapshot other
+// than the published one stays as a backup. Snapshots the workflow did not
+// make (no label, run or description of its own) are never touched.
 export async function prune(channel, publishedId, deps, previousValue = "") {
   const images = await hcloudList(deps, `/images?type=snapshot&label_selector=${selector({ [IMAGE_LABEL]: channel })}`, "images");
   const newest = images
-    .filter((i) => i.labels?.[IMAGE_LABEL] === channel)
+    .filter((i) => isWorkflowSnapshot(i, channel))
     .sort((a, b) => Date.parse(b.created) - Date.parse(a.created) || b.id - a.id);
   const available = newest.filter((i) => i.status === "available");
   const keep = new Set([publishedId, ...available.slice(0, deps.settings.keep).map((i) => i.id)]);
   if (/^[0-9]+$/.test(String(previousValue ?? "").trim())) keep.add(Number(String(previousValue).trim()));
+  if (!available.some((i) => keep.has(i.id) && i.id !== publishedId)) {
+    log("No older available snapshot stays as a backup: none is deleted");
+    return [];
+  }
   const deleted = [];
   for (const image of newest) {
     if (keep.has(image.id) || image.protection?.delete || !["available", "unavailable"].includes(image.status)) continue;
@@ -541,6 +774,7 @@ export function dryRunDeps(settings, { print = log } = {}) {
   let nextId = 900000;
   const servers = new Map();
   const images = new Map();
+  const envs = new Map();
   const reply = (status, body) => new Response(body === undefined ? null : JSON.stringify(body), { status });
   const fakeFetch = async (url, init = {}) => {
     const u = new URL(url);
@@ -549,13 +783,27 @@ export function dryRunDeps(settings, { print = log } = {}) {
     const shown = body && { ...body };
     if (shown?.public_key) shown.public_key = "<generated key>";
     if (shown?.user_data) shown.user_data = "<cloud-config: the generated host key>";
-    const isHook = settings.deployHook && url === settings.deployHook;
-    print(`[dry-run] ${method} ${isHook ? "<deploy hook>" : `${u.origin}${u.pathname}${u.search}`}${shown ? ` ${JSON.stringify(shown)}` : ""}`);
+    print(`[dry-run] ${method} ${u.origin}${u.pathname}${u.search}${shown ? ` ${JSON.stringify(shown)}` : ""}`);
     const p = u.pathname.replace(/^\/v1/, "");
-    if (isHook) return reply(201, { job: { state: "PENDING" } });
     if (u.origin === VERCEL_API) {
-      if (method === "GET") return reply(200, { envs: [] });
-      return reply(200, { id: "env-dry-run" });
+      // The variable as written, and one current deployment to redeploy.
+      if (method === "GET" && /\/env$/.test(u.pathname)) return reply(200, { envs: [...envs.values()] });
+      if (method === "GET" && /\/env\//.test(u.pathname)) return reply(200, envs.get(u.pathname.split("/").pop()) ?? {});
+      if (method === "POST" && /\/env$/.test(u.pathname)) {
+        envs.set("env-dry-run", { id: "env-dry-run", ...body });
+        return reply(201, { created: { id: "env-dry-run" } });
+      }
+      const site = { githubCommitRef: WEBSITE[settings.dryRunChannel]?.gitBranch ?? "main", githubCommitSha: "1".repeat(40) };
+      if (method === "GET" && /^\/v9\/projects\/[^/]+$/.test(u.pathname)) return reply(200, { targets: { production: { id: "dpl_current" } } });
+      if (method === "GET" && u.pathname === "/v6/deployments") {
+        return reply(200, { deployments: [{ uid: "dpl_current", name: "website", target: null, readyState: "READY", created: 1, meta: site }] });
+      }
+      if (method === "GET" && u.pathname.startsWith("/v13/deployments/")) {
+        const id = u.pathname.split("/").pop();
+        return reply(200, { id, name: "website", target: id === "dpl_current" ? "production" : null, readyState: "READY", meta: site });
+      }
+      if (method === "POST" && u.pathname === "/v13/deployments") return reply(200, { id: "dpl_redeploy", readyState: "QUEUED", meta: site });
+      return reply(200, {});
     }
     if (method === "POST" && p === "/ssh_keys") return reply(201, { ssh_key: { id: ++nextId } });
     if (method === "POST" && p === "/servers") {
@@ -567,13 +815,18 @@ export function dryRunDeps(settings, { print = log } = {}) {
     if (m && method === "POST") {
       if (m[2] !== "create_image") { servers.set(Number(m[1]), "off"); return reply(201, { action: { id: ++nextId } }); }
       const id = ++nextId;
-      images.set(id, { id, type: "snapshot", status: "available", labels: body.labels, created: new Date().toISOString() });
+      images.set(id, { id, type: "snapshot", status: "available", labels: body.labels, description: body.description, image_size: 4.2, created: new Date().toISOString() });
       return reply(201, { image: { id }, action: { id: ++nextId } });
     }
     if ((m = /^\/servers\/(\d+)$/.exec(p)) && method === "GET") return reply(200, { server: { id: Number(m[1]), status: servers.get(Number(m[1])) ?? "running" } });
     if ((m = /^\/images\/(\d+)$/.exec(p)) && method === "GET") {
       const id = Number(m[1]);
-      return reply(200, { image: images.get(id) ?? { id, type: "snapshot", status: "available", labels: { [IMAGE_LABEL]: settings.dryRunChannel }, created: new Date().toISOString() } });
+      const commit = "0".repeat(40);
+      return reply(200, { image: images.get(id) ?? {
+        id, type: "snapshot", status: "available", image_size: 4.2, created: new Date().toISOString(),
+        labels: { [IMAGE_LABEL]: settings.dryRunChannel, branch: BRANCHES[settings.dryRunChannel], commit, "github-run": "0" },
+        description: `${DESCRIPTION_PREFIX} ${commit} (dry run)`,
+      } });
     }
     if (method === "DELETE") return reply(204);
     if (method === "GET") return reply(200, { servers: [], ssh_keys: [], images: [], meta: { pagination: { next_page: null } } });
@@ -598,16 +851,16 @@ export function dryRunDeps(settings, { print = log } = {}) {
     readBuildScript: () => fs.readFileSync(BUILD_SCRIPT),
     mask: () => {},
     output: (name, value) => print(`[dry-run] output ${name}=${value}`),
-    summary: () => {},
+    summary: (text) => print(`[dry-run] summary ${text.trim()}`),
   };
 }
 
 export function requireCredentials(opts, settings) {
   const missing = [];
-  if (!settings.hcloudToken) missing.push("HCLOUD_TOKEN");
+  if (!settings.hcloudToken) missing.push(settings.hcloudTokenName);
   if (opts.command === "publish") {
-    if (!settings.vercelToken) missing.push("VERCEL_TOKEN");
-    if (!settings.vercelProject) missing.push("VERCEL_PROJECT_ID");
+    if (!settings.vercelToken) missing.push("VERCEL_TRIAL_ENV_TOKEN");
+    if (!settings.vercelProject) missing.push("VERCEL_TRIAL_PROJECT");
   }
   if (missing.length) throw new Error(`not set: ${missing.join(", ")}`);
 }
@@ -618,7 +871,14 @@ export function requireCredentials(opts, settings) {
  */
 export async function main(argv = process.argv.slice(2), env = process.env) {
   const opts = parseArgs(argv);
-  const settings = readSettings(env);
+  if (opts.command === "resolve") {
+    const run = resolveRun(opts, gitQuestions());
+    const output = opts.dryRun ? (name, value) => log(`[dry-run] output ${name}=${value}`) : (name, value) => githubFile("GITHUB_OUTPUT")(`${name}=${value}\n`);
+    for (const [name, value] of Object.entries(run)) output(name, value);
+    log(`This run builds the ${run.channel} image from ${run.branch} at ${run.commit} (environment ${run.environment})`);
+    return run;
+  }
+  const settings = readSettings(env, opts.channel);
   let deps;
   if (opts.dryRun) {
     deps = dryRunDeps({ ...settings, hcloudToken: "dry-run", vercelToken: "dry-run", vercelProject: settings.vercelProject || "website",
@@ -627,14 +887,22 @@ export async function main(argv = process.argv.slice(2), env = process.env) {
     requireCredentials(opts, settings);
     deps = systemDeps(settings);
   }
-  if (opts.command === "build") return build(opts, deps);
-  if (opts.command === "publish") return publish(opts, deps);
-  return cleanup(opts, deps);
+  try {
+    if (opts.command === "build") return await build(opts, deps);
+    if (opts.command === "publish") return await publish(opts, deps);
+    return await cleanup(opts, deps);
+  } catch (err) {
+    err.stage = deps.stage;
+    deps.summary(`**${opts.command} failed at: ${deps.stage ?? "start"}**: ${err?.message || err}\n`);
+    throw err;
+  }
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   main().catch((err) => {
-    console.error(`[trial-image] Error: ${err?.message || err}`);
+    const where = err?.stage ? ` at ${err.stage}` : "";
+    if (process.env.GITHUB_ACTIONS === "true") console.log(`::error title=Trial image failed${where}::${err?.message || err}`);
+    console.error(`[trial-image] Error${where}: ${err?.message || err}`);
     process.exit(1);
   });
 }
