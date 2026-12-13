@@ -5336,6 +5336,25 @@ describe("acceptance checks on a team's tasks (TASK-3451)", () => {
       expect(done.finalReview).toMatchObject({ verdict: "accepted" });
     });
 
+    it("writes no failed record for an attempt the owner stopped while the round hook was being asked", async () => {
+      outcomes = [{ summary: CHECKED_PLAN({ parallelism: 1, review: "final", rationale: "" }) }, { summary: "index", filesTouched: ["index.html"] }, { summary: "index again", filesTouched: ["index.html"] }, { summary: "app", filesTouched: ["app.js"] }];
+      reviews = [answer(null, [["pass", "ok"], ["fail", "index.html has no <title>"], ["pass", "ok"]])];
+      let boardId = "";
+      // The owner presses Stop while the hook is out.
+      hook = vi.fn(async () => {
+        team.stopTeam(boardId);
+        return { action: "off" };
+      });
+      (await import("@/lib/coding-acceptance-check")).setAcceptanceRoundHook(hook as never);
+      const board = await team.startTeam({ goal: "g", directory: "site", source: "owner" });
+      boardId = board.id;
+      const done = await finished(board.id);
+      expect(done.status).toBe("stopped");
+      expect(hook).toHaveBeenCalledTimes(1);
+      expect(done.tasks[0].acceptance?.state).not.toBe("failed");
+      expect(done.log.map((e) => e.message).some((m) => /acceptance checks: .*1 failed/.test(m))).toBe(false);
+    });
+
     it("checks a fix of failed checks again whatever its size: a list that failed stays required until it is judged", async () => {
       const drafted = { minFiles: 3, given: false, checks: HELD, state: "ready", results: [], rounds: 0, fixRounds: 0, checkerRunId: null, checkedAt: null, note: null, chain: null, checkout: null };
       outcomes = [

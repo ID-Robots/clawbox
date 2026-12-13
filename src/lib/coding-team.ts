@@ -2956,13 +2956,17 @@ async function adoptReview(team: LiveTeam, task: TeamTask, source: CodingRunSour
       // A team checker's answer is its checks alone: what it found decides,
       // and an answer with none is "not checked" — never a second checker.
       if (settled) {
-        postVerdict(team, task.task_id, await judgeChecks(team, task.task_id, { text: said, runId: settled.id }, null, { inPlace: !board.branch, workerRunId: workerRunOf(board, task.task_id), mode }));
+        const ruled = await judgeChecks(team, task.task_id, { text: said, runId: settled.id }, null, { inPlace: !board.branch, workerRunId: workerRunOf(board, task.task_id), mode });
+        if (team.stopRequested) return false;
+        postVerdict(team, task.task_id, ruled);
         return true;
       }
     } else {
       const parsed = said !== null ? parseVerdict(said) : null;
       if (parsed?.ok) {
-        postVerdict(team, task.task_id, await judgeChecks(team, task.task_id, { text: said, runId: settled!.id }, parsed.verdict, { inPlace: !board.branch, workerRunId: workerRunOf(board, task.task_id), mode }));
+        const ruled = await judgeChecks(team, task.task_id, { text: said, runId: settled!.id }, parsed.verdict, { inPlace: !board.branch, workerRunId: workerRunOf(board, task.task_id), mode });
+        if (team.stopRequested) return false;
+        postVerdict(team, task.task_id, ruled);
         return true;
       }
     }
@@ -3401,6 +3405,9 @@ async function judgeChecks(
   }
   // Asked BEFORE the task goes back: a round-cap module may count the round, or stop here.
   const decision = opts.workerRunId ? await askAcceptanceRound(opts.workerRunId, acceptanceOpenPoint(failed)) : null;
+  // Stopped while the hook was out: the attempt is the owner's to have
+  // stopped, and its record is left as it was.
+  if (team.stopRequested) return { verdict: "accepted", notes: "The team was stopped during the review." };
   const stop = decision?.action === "stop" ? decision : null;
   const detail = stop ? acceptanceNote(stop.detail) : "";
   const closing = detail.replace(/\.+$/, "");
