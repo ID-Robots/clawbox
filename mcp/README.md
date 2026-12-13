@@ -1083,9 +1083,9 @@ shell tool, not less and not more:
   is execution the agent does not otherwise hold on the Hermes edition, so it
   is the owner's to set in the Coding Agent app.
 - **Acceptance checks** (`src/lib/coding-acceptance.ts`): with the owner's
-  switch on (`acceptance_checks`, on unless switched off), a run holds 3–5
-  checks that define done before it builds — given as `acceptance` on
-  `coding_agent_run`, else drafted by the run first — and after it a separate
+  switch on (`acceptance_checks`, on unless switched off), a run holds the
+  checks that define done before it builds — 1–5 given as `acceptance` on
+  `coding_agent_run`, else 3–5 drafted by the run first — and after it a separate
   checker, on the reviewer role's model and effort, reports pass, fail or
   unverified per check with evidence; a failed check goes back to the run
   once, and the run's verdict comes from the list (a given deliverable is one
