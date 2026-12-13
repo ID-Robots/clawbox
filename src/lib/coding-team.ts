@@ -2956,7 +2956,7 @@ async function adoptReview(team: LiveTeam, task: TeamTask, source: CodingRunSour
       // A team checker's answer is its checks alone: what it found decides,
       // and an answer with none is "not checked" — never a second checker.
       if (settled) {
-        postVerdict(team, task.task_id, await judgeChecks(team, task.task_id, { text: said, runId: settled.id }, null, { inPlace: false, workerRunId: workerRunOf(board, task.task_id), mode }));
+        postVerdict(team, task.task_id, await judgeChecks(team, task.task_id, { text: said, runId: settled.id }, null, { inPlace: !board.branch, workerRunId: workerRunOf(board, task.task_id), mode }));
         return true;
       }
     } else {
@@ -3053,8 +3053,9 @@ async function reviewIn(
 ): Promise<Ruled> {
   const { board, bus } = team;
   const mode: ReviewMode = board.shape?.review ?? "each";
-  // A checker stands only in a shell (`checkerApplies` asks for the team's branch).
-  const checker = opts.checker === true && shell !== null ? shell : null;
+  // A checker stands in a shell, or — with no team branch to check out — in
+  // the project itself, read-only: a check that needs a run is then unverified.
+  const checker = opts.checker === true ? { folder: shell?.folder ?? board.directory, shell } : null;
   // The task's checks as the run is handed them: none — the briefs and the
   // task text as they always were — while it holds no list.
   const listed = heldChecks(board, task.task_id);
@@ -3073,7 +3074,7 @@ async function reviewIn(
     const here = (text: string) => toFolderPaths(text, board.directory, shell?.folder ?? board.directory);
     const checks = listed.map((c) => ({ ...c, text: here(c.text) }));
     const review = () => checker
-      ? checkerTask({ runId: opts.workerRunId ?? task.task_id, task: here(task.task_description), checks, files: work.files, place: { folder: checker.folder, checkout: { branch: checker.branch, project: checker.project } } })
+      ? checkerTask({ runId: opts.workerRunId ?? task.task_id, task: here(task.task_description), checks, files: work.files, place: { folder: checker.folder, checkout: checker.shell ? { branch: checker.shell.branch, project: checker.shell.project } : null } })
       : reviewerTask({ taskId: task.task_id, description: here(task.task_description), files: work.files, strayed: work.strayed, report: here(work.report), goal: board.goal, checkout: shell, ...(checks.length ? { checks } : {}) });
     const asked = (base: string) => (checks.length ? withReviewChecks(base, shell !== null) : base);
     const brief = checker
@@ -3133,7 +3134,7 @@ async function reviewIn(
   if (checker) {
     // No verdict to ask again for: what the checker found decides, and an
     // answer with nothing found is "not checked" (`judgeChecks`).
-    return judgeChecks(team, task.task_id, { text: settled?.status === "completed" ? settled.resultText ?? settled.summary : null, runId: run.id, ended: settled?.status ?? "without a record" }, null, { inPlace: false, workerRunId: opts.workerRunId, mode });
+    return judgeChecks(team, task.task_id, { text: settled?.status === "completed" ? settled.resultText ?? settled.summary : null, runId: run.id, ended: settled?.status ?? "without a record" }, null, { inPlace: checker.shell === null, workerRunId: opts.workerRunId, mode });
   }
   if (settled?.status !== "completed") {
     bus.send(SYSTEM, { type: "alert", task_id: task.task_id, reason: `The reviewer of ${task.task_id} (${run.id}) ended ${settled?.status ?? "without a record"}.` });
@@ -3313,14 +3314,16 @@ function singleRunAcceptance(tasks: readonly TeamTask[]): { acceptance?: Array<{
 
 /**
  * Does a task of a team with no reviewer per task (review `final` or `none`)
- * get a checker run of its own? Where the team has a branch — the checker
- * stands in a throwaway checkout of it; in place nothing extra runs — for a
+ * get a checker run of its own? Where the team has a branch the checker
+ * stands in a throwaway checkout of it; in place it reads the project,
+ * read-only, and a check that needs a run is unverified — for a
  * task that holds a list it was GIVEN (by the planner or the lead) or whose
  * worker changed at least the owner's number of files: the single run's rule.
  */
 function checkerApplies(board: TeamBoard, taskId: string, files: readonly string[]): boolean {
   const a = board.tasks.find((t) => t.task_id === taskId)?.acceptance;
-  return !!board.branch && !!a && a.checks.length > 0 && (a.given || files.length >= a.minFiles);
+  // With no team branch the checker reads the project in place (reviewIn).
+  return !!a && a.checks.length > 0 && (a.given || files.length >= a.minFiles);
 }
 
 /** Neither pass nor fail: the reviewer or checker gave nothing to read for the task's checks this time. */

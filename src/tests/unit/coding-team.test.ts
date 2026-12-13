@@ -5341,14 +5341,29 @@ describe("acceptance checks on a team's tasks (TASK-3451)", () => {
       expect(done.tasks[1]).toMatchObject({ review: { notes: "Its acceptance checks passed: 2 passed, 1 unverified. The plan asked for no reviewer run." }, acceptance: { state: "passed" } });
     });
 
-    it("runs nothing extra in place, where the team has no branch to check out", async () => {
+    it("checks a given list in place, read-only, where the team has no branch to check out: a check that needs a run is unverified", async () => {
       runner.resolveWorkingDirectory.mockResolvedValue({ directory: "/home/clawbox/clawbox/data/code-projects/site", projectId: "site" });
       outcomes = [{ summary: CHECKED_PLAN({ parallelism: 1, review: "none", rationale: "" }) }, { summary: "index", filesTouched: ["index.html"] }, { summary: "app", filesTouched: ["app.js"] }];
+      reviews = [answer(null, [["pass", "ok"], ["pass", "index.html has <title>Site</title>"], ["pass", "ok"]])];
       const board = await team.startTeam({ goal: "g", projectId: "site", source: "owner" });
       const done = await finished(board.id);
       expect(done.status).toBe("done");
-      expect(starts.map(roleOf)).toEqual(["planner", "worker", "worker"]);
-      expect(done.tasks[0]).toMatchObject({ review: { notes: "Accepted by rule: the plan asked for no reviewer run." }, acceptance: { given: true, state: "ready" } });
+      expect(starts.map(roleOf)).toEqual(["planner", "worker", "reviewer", "worker"]);
+      const [checker] = ofTask("reviewer", "t1");
+      expect(checker).toMatchObject({ readOnly: true, directory: "/home/clawbox/clawbox/data/code-projects/site" });
+      expect(String(checker.task)).toContain("which you may only read");
+      expect(done.tasks[0].acceptance?.results.map((r) => r.result)).toEqual(["unverified", "pass", "unverified"]);
+      expect(done.tasks[0]).toMatchObject({ review: { verdict: "accepted" }, acceptance: { given: true, state: "passed" } });
+    });
+
+    it("rejects a task in place when its file check fails, with no branch to check out", async () => {
+      runner.resolveWorkingDirectory.mockResolvedValue({ directory: "/home/clawbox/clawbox/data/code-projects/site", projectId: "site" });
+      outcomes = [{ summary: CHECKED_PLAN({ parallelism: 1, review: "none", rationale: "" }) }, { summary: "index", filesTouched: ["index.html"] }, { summary: "index again", filesTouched: ["index.html"] }, { summary: "app", filesTouched: ["app.js"] }];
+      reviews = [answer(null, [["pass", "ok"], ["fail", "index.html has no <title>"], ["pass", "ok"]]), answer(null, [["pass", "ok"], ["pass", "now it has"], ["pass", "ok"]])];
+      const board = await team.startTeam({ goal: "g", projectId: "site", source: "owner" });
+      const done = await finished(board.id);
+      expect(done.log.map((e) => e.message)).toEqual(expect.arrayContaining([expect.stringMatching(/^Task t1 rejected: Acceptance checks failed \(c2\)/)]));
+      expect(done.tasks[0]).toMatchObject({ attempts: 2, review: { verdict: "accepted" } });
     });
   });
 
