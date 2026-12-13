@@ -1,0 +1,7 @@
+{
+  "id": "py-cli-flag",
+  "title": "CLI flag addition",
+  "stack": "python",
+  "size": "S",
+  "kind": "feature"
+}

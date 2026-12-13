@@ -1,0 +1,7 @@
+{
+  "id": "py-bugfix",
+  "title": "Python bug with a failing test",
+  "stack": "python",
+  "size": "S",
+  "kind": "bugfix"
+}

@@ -51,7 +51,7 @@ const STEP_STATUS_KEY: Record<RepairStep["status"], string> = {
  * another tab started, a first look that failed); the desktop's corner
  * spinner reads the ClawKeep status poll instead.
  */
-export default function ClawKeepSecurityScan() {
+export default function ClawKeepSecurityScan({ scanOn = true }: { scanOn?: boolean }) {
   const { t, locale } = useT();
   const [status, setStatus] = useState<SecurityScanStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -142,6 +142,25 @@ export default function ClawKeepSecurityScan() {
   const running = !!status?.running;
   const repairing = !!status?.repairRunning;
   const last = status?.last ?? null;
+
+  // The scan is an experiment (TASK-3477); "Repair now", its progress and its
+  // last report are not, so with the switch off they are all this card draws.
+  if (!scanOn) {
+    if (!status?.repairAvailable) return null;
+    return (
+      <div className={`${CARD} space-y-3`} data-testid="clawkeep-repair-card">
+        {error && <p className="text-sm text-red-300" role="alert">{error}</p>}
+        <RepairSection
+          available
+          repairing={repairing}
+          disabled={repairing || pressed !== null}
+          report={status.lastRepair ?? null}
+          onRepair={() => { void press("repair"); }}
+          first
+        />
+      </div>
+    );
+  }
 
   return (
     <div className={`${CARD} space-y-3`} data-testid="clawkeep-security-scan">
@@ -293,12 +312,15 @@ function RepairSection({
   disabled,
   report,
   onRepair,
+  first = false,
 }: {
   available: boolean;
   repairing: boolean;
   disabled: boolean;
   report: RepairReport | null;
   onRepair: () => void;
+  /** The card's only section (the scan switched off): no rule above it. */
+  first?: boolean;
 }) {
   const { t } = useT();
   if (!available) {
@@ -306,7 +328,7 @@ function RepairSection({
   }
   const health = (ok: boolean) => (ok ? t("clawkeep.securityScan.healthy") : t("clawkeep.securityScan.unhealthy"));
   return (
-    <div className="space-y-2 border-t border-white/10 pt-3 text-sm" data-testid="clawkeep-repair">
+    <div className={`space-y-2 text-sm ${first ? "" : "border-t border-white/10 pt-3"}`} data-testid="clawkeep-repair">
       <div className="flex items-center justify-between gap-3">
         <span className="text-xs text-[var(--text-muted)]">{t("clawkeep.securityScan.repairIntro")}</span>
         <button type="button" className={`${BTN_SECONDARY} shrink-0`} disabled={disabled} onClick={onRepair} data-testid="clawkeep-repair-now">

@@ -160,7 +160,7 @@ describe("the vocabulary", () => {
     // The literal, for the reason the Anthropic one is spelled out: these reach
     // `codex exec -m` as strings. Read off `codex debug models` (the entries
     // marked `visibility: list`), highest priority first.
-    expect([...OPENAI_MODELS]).toEqual(["gpt-6-astra", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna", "gpt-5.5", "gpt-5.2"]);
+    expect([...OPENAI_MODELS]).toEqual(["gpt-6-astra", "gpt-6.3-astra", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna", "gpt-5.5", "gpt-5.2"]);
     // What `codex exec` reports as its model with nothing configured.
     expect(DEFAULT_OPENAI_MODEL).toBe("gpt-6-astra");
     expect(defaultModelForProvider("openai")).toBe("gpt-6-astra");

@@ -12,6 +12,7 @@ import { isPrPending, type PrState } from "@/lib/coding-pr-state";
 import type { Deliverable, DeliverableVerdict, RunAttempt } from "@/lib/coding-deliverable";
 import type { RunAcceptance } from "@/lib/coding-acceptance";
 import CodingRunAcceptance from "./CodingRunAcceptance";
+import type { FinishStepsRecord } from "@/lib/coding-finish-steps";
 import { foldReviewChecks, type ReviewLoop } from "@/lib/coding-review-state";
 import { useT } from "@/lib/i18n";
 import StatusMessage from "./StatusMessage";
@@ -63,6 +64,8 @@ import CodingProjectWorkspace, { type WorkspaceTab } from "./CodingProjectWorksp
 import CodingTeamPage, { isTeamActive, TEAM_STATUS_TONE, type TeamView } from "./CodingTeamPage";
 import { mergeSlimRuns, mergeSlimTeams, runsSettledSinceHeld, teamsSettledSinceHeld } from "@/lib/coding-agent-slim";
 import CodingProjectMcpServersCard from "./CodingProjectMcpServersCard";
+import CodingProjectFinishStepsCard from "./CodingProjectFinishStepsCard";
+import CodingRunFinishSteps from "./CodingRunFinishSteps";
 import CodingProjectFoldersCard from "./CodingProjectFoldersCard";
 import CodingAgentLiveAgents, { RunAgentsDiagram } from "./CodingAgentLiveAgents";
 import { turnsKnown } from "./CodingAgentDiagram";
@@ -218,6 +221,8 @@ interface Run {
   deliverableCheck?: DeliverableVerdict | null;
   /** Every go at it, the run's own first turn included. */
   attempts?: RunAttempt[];
+  /** The project's finish steps as the box last ran them (src/lib/coding-finish-steps.ts). Absent on an older server and where none ran. */
+  finishSteps?: FinishStepsRecord | null;
   /** What the owner (or the assistant) has told this run while it works, and
    *  whether the harness has had each of them yet. Absent on a server that
    *  predates the queue, which is why the card reads it defensively. */
@@ -3096,6 +3101,7 @@ export default function CodingAgentApp({ meta }: { meta?: Record<string, string>
                   acceptance checks, the review loop and the pull request's
                   CI with Fix CI. */}
               {!working && summaryCard}
+              {!working && run.finishSteps && <CodingRunFinishSteps record={run.finishSteps} />}
               {!working && deliverableCard(run)}
               {!working && acceptanceCard(run)}
               {!working && reviewCard(run)}
@@ -3374,6 +3380,7 @@ export default function CodingAgentApp({ meta }: { meta?: Record<string, string>
               {/* 10 (live). The review loop, the deliverable, the acceptance
                   checks and the pull request's CI, where a run that is still
                   going has them; then the evidence it has filed so far. */}
+              {working && run.finishSteps && <CodingRunFinishSteps record={run.finishSteps} />}
               {working && deliverableCard(run)}
               {working && acceptanceCard(run)}
               {working && reviewCard(run)}
@@ -3684,6 +3691,10 @@ export default function CodingAgentApp({ meta }: { meta?: Record<string, string>
                   <CodingProjectMcpServersCard key={`mcp-${p.folder}`} project={p.folder} />
                 )}
               </div>
+              {/* The checks the box runs itself after a run says it is done
+                  (src/lib/coding-finish-steps.ts): detected here, edited and
+                  added to by the owner. Folded, and read only when unfolded. */}
+              <CodingProjectFinishStepsCard key={`finish-${p.folder}`} project={p.folder} />
               {/* The repositories this project's runs get a copy of each of
                   (TASK-2757, src/lib/project-folders.ts): its own folder, and
                   any other project folder added here. Folder projects only. */}

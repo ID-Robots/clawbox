@@ -5,6 +5,7 @@
 // shows its desktop, so an update can be scored before and after.
 //
 //   node scripts/bench/clawbox-bench.mjs run [--out file] [--scenarios a,b] [--runs n] [--quick]
+//   node scripts/bench/clawbox-bench.mjs run --scenarios coding-set [--tasks a,b] [--parallel n] [--task-timeout min] [--provider id] [--model id] [--label text]
 //   node scripts/bench/clawbox-bench.mjs compare before.json after.json
 //   node scripts/bench/clawbox-bench.mjs history [dir]     every report in data/bench, oldest first
 //   node scripts/bench/clawbox-bench.mjs list
@@ -17,6 +18,13 @@
 //          (default data/bench/<timestamp>.json), --runs <n> (median of n),
 //          --scenarios <ids> (comma list, default every scenario), --quick
 //          (shorter windows, no coding run), --label <text>.
+//          The coding task set (`coding-set`) is opt-in: it runs only when
+//          named, with --tasks <ids> (default every task), --parallel <n>
+//          (default 1, capped at the box's maxParallelRuns) and --task-timeout
+//          <minutes> (default per task: meta.json, else by size), --provider <id>
+//          and --model <id> (the run's own override; default the box's choice);
+//          its report gains
+//          a `codingSet` section and a Markdown table beside the JSON.
 //
 // It reads, opens a page of its own and closes it, sends a few throwaway
 // chat turns in sessions of its own, writes and deletes a file in a folder of
@@ -29,6 +37,7 @@ import { fileURLToPath } from "node:url";
 import { execFileSync } from "node:child_process";
 import { createClient } from "./lib/client.mjs";
 import { scoreArea, overallScore, compareReports, median } from "./lib/score.mjs";
+import { codingSetCompareLines, codingSetMarkdown, codingSetSection, compareCodingSets, loadTasks } from "./lib/coding-set.mjs";
 import * as host from "./lib/host.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -48,6 +57,11 @@ const opts = {
   runs: Math.max(1, Number(opt("--runs", 1))),
   scenarios: opt("--scenarios", null),
   label: opt("--label", ""),
+  tasks: opt("--tasks", null),
+  parallel: Math.max(1, Number(opt("--parallel", 1)) || 1),
+  taskTimeoutMin: Number(opt("--task-timeout", 0)) || null,
+  provider: opt("--provider", null),
+  model: opt("--model", null),
   quick: flag("--quick"),
   verbose: flag("--verbose"),
   repoRoot: REPO,
@@ -61,7 +75,7 @@ async function loadScenarios() {
   for (const f of files) {
     const mod = await import(path.join(dir, f));
     if (!mod.id || typeof mod.run !== "function") continue;
-    all.push({ id: mod.id, title: mod.title ?? mod.id, weight: mod.weight ?? 1, needs: mod.needs ?? [], order: mod.order ?? 50, run: mod.run });
+    all.push({ id: mod.id, title: mod.title ?? mod.id, weight: mod.weight ?? 1, needs: mod.needs ?? [], order: mod.order ?? 50, optIn: mod.optIn === true, run: mod.run });
   }
   return all.sort((a, b) => a.order - b.order);
 }
@@ -212,7 +226,7 @@ function printCompare(cmp, a, b) {
 
 async function main() {
   if (command === "list") {
-    for (const s of await loadScenarios()) console.log(`${s.id.padEnd(16)} w=${String(s.weight).padStart(2)}  ${s.title}${s.needs.length ? `  [needs: ${s.needs.join(", ")}]` : ""}`);
+    for (const s of await loadScenarios()) console.log(`${s.id.padEnd(16)} w=${String(s.weight).padStart(2)}  ${s.title}${s.needs.length ? `  [needs: ${s.needs.join(", ")}]` : ""}${s.optIn ? "  [opt-in: name it in --scenarios]" : ""}`);
     return;
   }
   if (command === "history") {
@@ -241,6 +255,10 @@ async function main() {
     const a = JSON.parse(fs.readFileSync(fa, "utf8")), b = JSON.parse(fs.readFileSync(fb, "utf8"));
     const cmp = compareReports(a, b, { threshold: 3 });
     printCompare(cmp, a, b);
+    if (a.codingSet || b.codingSet) {
+      cmp.codingSet = compareCodingSets(a.codingSet, b.codingSet);
+      for (const line of codingSetCompareLines(cmp.codingSet)) console.log(line);
+    }
     if (opts.out) fs.writeFileSync(opts.out, JSON.stringify(cmp, null, 2));
     return;
   }
@@ -252,7 +270,11 @@ async function main() {
     const unknown = want.filter((w) => !scenarios.some((s) => s.id === w));
     if (unknown.length) throw new Error(`unknown scenario(s): ${unknown.join(", ")}`);
     scenarios = scenarios.filter((s) => want.includes(s.id));
+  } else {
+    scenarios = scenarios.filter((s) => !s.optIn);
   }
+  // A typo in --tasks fails here, before anything on the box is touched.
+  if (scenarios.some((s) => s.id === "coding-set")) loadTasks(undefined, opts.tasks);
   const log = (m) => console.log(m);
   const client = await createClient(opts);
   try {
@@ -267,11 +289,19 @@ async function main() {
     const merged = mergeRuns(runs);
     const areas = Object.fromEntries(Object.entries(merged.scenarios).map(([id, s]) => [id, { score: s.score, weight: s.weight }]));
     const report = { benchVersion: BENCH_VERSION, label: opts.label, quick: opts.quick, runs: opts.runs, box, facts, ...merged, overall: overallScore(areas) };
+    const setDetails = runs.map((r) => r.scenarios["coding-set"]?.details).filter((d) => d && Array.isArray(d.tasks));
+    if (setDetails.length) report.codingSet = codingSetSection(setDetails, opts.label);
     const out = opts.out ?? path.join(REPO, "data", "bench", `bench-${report.startedAt.replace(/[:.]/g, "-")}.json`);
     fs.mkdirSync(path.dirname(out), { recursive: true });
     fs.writeFileSync(out, JSON.stringify(report, null, 2));
     printReport(report);
     console.log(`\nsaved ${out}`);
+    if (report.codingSet) {
+      const md = out.replace(/\.json$/i, "") + ".md";
+      const text = codingSetMarkdown(report);
+      fs.writeFileSync(md, text);
+      console.log(`\n${text}\nsaved ${md}`);
+    }
   } finally {
     client.close();
   }

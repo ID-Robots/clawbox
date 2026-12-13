@@ -19,7 +19,8 @@ import UpdateHandover from "@/components/UpdateHandover";
 import WeeklyUpdateCheckCard from "@/components/WeeklyUpdateCheckCard";
 import { cleanVersion, shipsOpenclaw } from "@/lib/version-utils";
 import { LINKED_BOXES_FLAG_EVENT, LINKED_BOXES_FLAG_PREF, VIEWER_SCREENS_FLAG_EVENT, VIEWER_SCREENS_FLAG_PREF } from "@/lib/box-switcher";
-import { useLinkedBoxesFlag, useViewerScreensFlag } from "@/lib/use-box-switcher";
+import { useLinkedBoxesFlag, useSecurityScanFlag, useViewerScreensFlag } from "@/lib/use-box-switcher";
+import { SECURITY_SCAN_FLAG_EVENT, SECURITY_SCAN_FLAG_PREF } from "@/lib/security-scan-flag";
 import {
   HARNESS_DOWNGRADE_CODE,
   HARNESS_DOWNGRADE_OVERRIDE_FLAG,
@@ -176,6 +177,7 @@ export default function SystemUpdateApp({ embedded = false }: { embedded?: boole
   const branchInputId = useId();
   const linkedBoxesLabelId = useId();
   const viewerScreensLabelId = useId();
+  const securityScanLabelId = useId();
   const [versions, setVersions] = useState<VersionInfo | null>(null);
   const [versionsError, setVersionsError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
@@ -194,6 +196,8 @@ export default function SystemUpdateApp({ embedded = false }: { embedded?: boole
   const [linkedBoxesSaving, setLinkedBoxesSaving] = useState(false);
   const viewerScreensOn = useViewerScreensFlag(true);
   const [viewerScreensSaving, setViewerScreensSaving] = useState(false);
+  const securityScanOn = useSecurityScanFlag(true);
+  const [securityScanSaving, setSecurityScanSaving] = useState(false);
 
   // Fetched once on mount, from the same endpoint the About screen uses, so
   // the two surfaces cannot disagree about whether this box is running its own
@@ -760,6 +764,21 @@ export default function SystemUpdateApp({ embedded = false }: { embedded?: boole
                       labelledBy={viewerScreensLabelId}
                       onEnable={() => void saveFlag(VIEWER_SCREENS_FLAG_PREF, VIEWER_SCREENS_FLAG_EVENT, setViewerScreensSaving, true)}
                       onDisable={() => void saveFlag(VIEWER_SCREENS_FLAG_PREF, VIEWER_SCREENS_FLAG_EVENT, setViewerScreensSaving, false)}
+                    />
+                  </div>
+
+                  {/* ClawKeep's daily security scan — an experiment (TASK-3477), off until switched on here */}
+                  <div className="border-t border-[var(--border-subtle)] pt-4 flex items-start justify-between gap-4">
+                    <div id={securityScanLabelId} className="text-sm text-gray-100 inline-flex items-center gap-2">
+                      <span className="material-symbols-rounded text-amber-400" style={{ fontSize: 18 }} aria-hidden="true">security</span>
+                      {tr("update.securityScanExperimental", "ClawKeep security scan (experimental)")}
+                    </div>
+                    <BetaToggle
+                      enabled={securityScanOn === true}
+                      saving={securityScanSaving}
+                      labelledBy={securityScanLabelId}
+                      onEnable={() => void saveFlag(SECURITY_SCAN_FLAG_PREF, SECURITY_SCAN_FLAG_EVENT, setSecurityScanSaving, true)}
+                      onDisable={() => void saveFlag(SECURITY_SCAN_FLAG_PREF, SECURITY_SCAN_FLAG_EVENT, setSecurityScanSaving, false)}
                     />
                   </div>
 

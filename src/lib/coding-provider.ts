@@ -126,10 +126,15 @@ export const DEFAULT_ANTHROPIC_MODEL: AnthropicModel = "claude-sonnet-5-5";
  * itself migrates away from (gpt-5.4, gpt-5.4-mini) and its own approval
  * reviewer — none of them a model a coding run should be started on.
  *
+ * `gpt-6.3-astra` came with the 0.177.3 pin (TASK-3485): its catalogue
+ * (`codex-rs/models-manager/models.json` at rust-v0.177.3) lists it at
+ * priority 1 with `minimal_client_version` 0.177.0, so an older CLI is refused
+ * it. Offered right after `gpt-6-astra`, which stays first as the default below.
+ *
  * The same fence as ANTHROPIC_MODELS: what a caller may ASK for, never what a
  * stored record may carry.
  */
-export const OPENAI_MODELS = ["gpt-6-astra", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna", "gpt-5.5", "gpt-5.2"] as const;
+export const OPENAI_MODELS = ["gpt-6-astra", "gpt-6.3-astra", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna", "gpt-5.5", "gpt-5.2"] as const;
 
 export type OpenAIModel = (typeof OPENAI_MODELS)[number];
 
@@ -286,7 +291,8 @@ export function lockedConnectedProviders(stored: readonly CodingProvider[], lock
 
 /**
  * Why Codex does not run under the lock. Checked against the pinned CLI
- * (config/codex-target.txt, 0.153.4): its provider config refuses
+ * (config/codex-target.txt, 0.153.4, and still so at 0.177.3 —
+ * `CHAT_WIRE_API_REMOVED_ERROR` in codex-rs/model-provider-info): its provider config refuses
  * `wire_api = "chat"` ("no longer supported … set wire_api = \"responses\""),
  * so Codex reaches a model only through the Responses API (`/v1/responses`).
  * The box's engines serve Chat Completions, and the route that carries a
@@ -295,7 +301,7 @@ export function lockedConnectedProviders(stored: readonly CodingProvider[], lock
  * first request. Refused up front, in these words, instead.
  */
 export const CODEX_LOCAL_REFUSAL =
-  "Codex cannot run on the box's own engine: the Codex CLI this box runs (0.153.4) reaches a model only through the Responses API (/v1/responses), and the box's engine serves Chat Completions only. Coding runs under the local-only AI lock use Claude Code on the engine: provider \"local\".";
+  "Codex cannot run on the box's own engine: the Codex CLI this box runs (0.177.3) reaches a model only through the Responses API (/v1/responses), and the box's engine serves Chat Completions only. Coding runs under the local-only AI lock use Claude Code on the engine: provider \"local\".";
 
 /** The words a refused cloud provider gets under the lock. */
 export function lockedProviderRefusal(provider: CodingProvider): string {

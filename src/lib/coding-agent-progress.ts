@@ -109,6 +109,15 @@ export type ProgressLabelKey =
   | "acceptanceFixRound"
   | "acceptanceUnchecked"
   | "acceptanceBelowSize"
+  // Finish steps (src/lib/coding-finish-steps.ts): the project's own checks,
+  // run by the box once the agent says it is done.
+  | "finishStepsStarted"
+  | "finishStepPassed"
+  | "finishStepFailed"
+  | "finishStepSkipped"
+  | "finishStepsPassed"
+  | "finishStepsHandedBack"
+  | "finishStepsNeedOwner"
   | "droppedSteps"
   // The owner's secret store (src/lib/project-secrets.ts): which of their
   // secrets this run was handed, and which one the box could not open.
@@ -385,6 +394,16 @@ export const RUNNER_STEP = {
   acceptanceUnchecked: (reason: string) => `Acceptance checks not checked: ${reason}`,
   /** A drafted list on a run smaller than the owner's size. */
   acceptanceBelowSize: (files: number, min: number) => `Acceptance checks not run: the run changed ${files} files, fewer than ${min}`,
+  /** The box running the project's finish steps (src/lib/coding-finish-steps.ts), and what each did. */
+  finishStepsStarted: (count: number) => `Running ${count} finish step${count === 1 ? "" : "s"}`,
+  finishStepPassed: (name: string, seconds: number) => `Finish step passed: ${name} (${seconds} s)`,
+  finishStepFailed: (name: string, reason: string) => `Finish step failed: ${name} — ${reason}`,
+  finishStepSkipped: (name: string, reason: string) => `Finish step skipped: ${name} — ${reason}`,
+  finishStepsPassed: "The finish steps passed",
+  /** A failing step handed back to the same run, same session, once. */
+  finishStepsHandedBack: (names: string) => `Handed back to the run to fix: ${names}`,
+  /** …and still failing after that: the run waits for the owner. */
+  finishStepsNeedOwner: (names: string) => `Finish steps still fail, so the owner is needed: ${names}`,
   /** Going back in for another go at the deliverable, same record, same session. */
   /** A helper going out: the type in parentheses, its own description after a colon. */
   helperStarted: (opts: { workflow: boolean; type: string; what: string }) =>
@@ -571,6 +590,13 @@ const RUNNER_PATTERNS: RunnerPattern[] = [
   { re: /^Fix round (\d+) of (\d+) for the failed acceptance checks$/, labelKey: "acceptanceFixRound", icon: "build", params: (m) => ({ round: Number(m[1]), max: Number(m[2]) }) },
   { re: /^Acceptance checks not checked: (.+)$/, labelKey: "acceptanceUnchecked", icon: "help", params: (m) => ({ reason: m[1] }) },
   { re: /^Acceptance checks not run: the run changed (\d+) files, fewer than (\d+)$/, labelKey: "acceptanceBelowSize", icon: "low_priority", params: (m) => ({ files: Number(m[1]), min: Number(m[2]) }) },
+  { re: /^Running (\d+) finish steps?$/, labelKey: "finishStepsStarted", icon: "checklist", params: (m) => ({ count: Number(m[1]) }) },
+  { re: /^Finish step passed: (.+) \((\d+) s\)$/, labelKey: "finishStepPassed", icon: "check_circle", params: (m) => ({ name: m[1], seconds: Number(m[2]) }) },
+  { re: /^Finish step failed: (.+?) — (.+)$/, labelKey: "finishStepFailed", icon: "error", params: (m) => ({ name: m[1], reason: m[2] }) },
+  { re: /^Finish step skipped: (.+?) — (.+)$/, labelKey: "finishStepSkipped", icon: "skip_next", params: (m) => ({ name: m[1], reason: m[2] }) },
+  { re: /^The finish steps passed$/, labelKey: "finishStepsPassed", icon: "task_alt" },
+  { re: /^Handed back to the run to fix: (.+)$/, labelKey: "finishStepsHandedBack", icon: "replay", params: (m) => ({ names: m[1] }) },
+  { re: /^Finish steps still fail, so the owner is needed: (.+)$/, labelKey: "finishStepsNeedOwner", icon: "front_hand", params: (m) => ({ names: m[1] }) },
   { re: /^… (\d+) earlier steps are not kept$/, labelKey: "droppedSteps", icon: "more_horiz", params: (m) => ({ count: Number(m[1]) }) },
   { re: /^Secrets in this run's environment: (.+)$/, labelKey: "secretsInjected", icon: "key", params: (m) => ({ names: m[1] }) },
   { re: /^Could not read these secrets: (.+)$/, labelKey: "secretsUnreadable", icon: "key_off", params: (m) => ({ names: m[1] }) },
