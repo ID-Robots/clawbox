@@ -231,6 +231,46 @@ describe("the cloud VM job's cost guard", () => {
     expect(sweep.text).toContain("for kind in servers ssh_keys");
   });
 
+  it("reads the list once more after its last delete, so a server that delete removed is not reported left", () => {
+    const run = (goneAfter: number) => {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), "vm-delete-"));
+      try {
+        const calls = path.join(dir, "calls");
+        // The cloud API as the step sees it: the server is listed until the
+        // `goneAfter`-th DELETE has removed it. No real sleep.
+        fs.writeFileSync(path.join(dir, "hcloud.sh"), [
+          "sleep() { :; }",
+          "hc() {",
+          `  echo "$1 $2" >> '${calls}'`,
+          '  case "$1 $2" in',
+          `    "GET /ssh_keys"*) echo '{"ssh_keys":[]}' ;;`,
+          `    GET*) if [ "$(grep -c '^DELETE /servers/' '${calls}')" -ge ${goneAfter} ]; then echo '{"servers":[]}'; else echo '{"servers":[{"id":7}]}'; fi ;;`,
+          "  esac",
+          "}",
+          "hc_error() { echo 'Cloud API: error'; }",
+        ].join("\n"));
+        fs.writeFileSync(path.join(dir, "step.sh"), runScript("delete"));
+        const r = childProcess.spawnSync("bash", ["--noprofile", "--norc", "-eo", "pipefail", path.join(dir, "step.sh")], {
+          env: { NODE_ENV: "test", PATH: process.env.PATH, RUNNER_TEMP: dir, RUN_ID: "1", GITHUB_STEP_SUMMARY: path.join(dir, "summary") },
+          encoding: "utf-8", timeout: 20_000,
+        });
+        const deletes = fs.readFileSync(calls, "utf-8").split("\n").filter((l) => l.startsWith("DELETE /servers/")).length;
+        return { status: r.status, stdout: r.stdout, deletes };
+      } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    };
+    // Gone with the last of its 30 deletes: confirmed by one more list.
+    const last = run(30);
+    expect(last.status, last.stdout).toBe(0);
+    expect(last.deletes).toBe(30);
+    expect(last.stdout).toContain("No server labelled run=1 is left");
+    // Never gone: still the loud failure.
+    const stuck = run(1_000);
+    expect(stuck.status).toBe(1);
+    expect(stuck.stdout).toContain("::error title=Cloud VM NOT deleted::");
+  });
+
   it("deletes this run's server in an always() step found by its run label, and fails loudly when it cannot", () => {
     const del = step("delete");
     expect(del.if).toMatch(/^always\(\) && /);

@@ -1719,15 +1719,19 @@ jobs:
           source "$RUNNER_TEMP/hcloud.sh"
           selector="ci%3Dclawbox-nano-tests%2Crun%3D$RUN_ID"
           left="unknown"
-          for _ in $(seq 1 30); do
+          # 30 rounds of deleting, and the 31st list only reads: it is what
+          # says whether the last round's delete removed the server.
+          for i in $(seq 1 31); do
             if ! list=$(hc GET "/servers?label_selector=$selector&per_page=50"); then
               hc_error "$list"
               left="unknown"
+              [ "$i" -lt 31 ] || break
               sleep 10
               continue
             fi
             left=$(jq -r '[.servers[]?.id | tostring] | join(" ")' <<<"$list")
             [ -n "$left" ] || break
+            [ "$i" -lt 31 ] || break
             for id in $left; do
               hc DELETE "/servers/$id" >/dev/null 2>&1 || true
             done
