@@ -13174,6 +13174,8 @@ export function finishStepsRunning(runId: string): boolean {
  */
 export function runChainOpen(runId: string): boolean {
   if (settleChains.has(runId) || store.unannounced.has(runId) || runsInFinishSteps.has(runId)) return true;
+  // Its checker is still to answer — working, or paused and waiting on the owner.
+  if (loadRuns().find((r) => r.id === runId)?.acceptance?.state === "checking") return true;
   return loadRuns().some((r) => (r.reviewOf === runId || r.acceptanceOf === runId) && (isLive(r.status) || settleChains.has(r.id)));
 }
 

@@ -952,6 +952,22 @@ describe("runChainOpen — the runs route's chainOpen", () => {
     expect(lib.runChainOpen(started.id)).toBe(false);
   });
 
+  it("stays true while the checker is paused, and is false once the owner stopped it", async () => {
+    fs.writeFileSync(path.join(base, "checker-1.sh"), "sleep 5\n");
+    checkerAnswers(1, { c1: "pass", c2: "pass" });
+    const started = await lib.startRun({ task: "build", projectId: "site", source: "owner", acceptance: GIVEN });
+    await vi.waitFor(() => expect(lib.getRun(started.id)?.acceptance?.checkerRunId).toBeTruthy(), { timeout: 30_000, interval: 10 });
+    const checkerId = lib.getRun(started.id)!.acceptance!.checkerRunId!;
+    lib.pauseRun(checkerId);
+    await vi.waitFor(() => expect(lib.getRun(checkerId)?.status).toBe("paused"), { timeout: 20_000, interval: 20 });
+    await lib.waitForRunSettled(checkerId, 20_000);
+    expect(lib.runChainOpen(started.id)).toBe(true);
+    lib.stopRun(checkerId);
+    const run = await settledForGood(started.id);
+    expect(run.acceptance?.state).toBe("unchecked");
+    expect(lib.runChainOpen(started.id)).toBe(false);
+  });
+
   it("is false for a drafted list below the size: no checker will come", async () => {
     builderDrafts(1, { checks: DRAFT });
     builderWrites(1, ["a.js"]);
