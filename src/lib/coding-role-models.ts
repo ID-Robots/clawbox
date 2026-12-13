@@ -207,6 +207,7 @@ export const RELATIVE_MODEL_COST: Readonly<Record<string, number>> = {
   // and set level with the Anthropic tier each one stands beside. OpenAI's
   // prices for this generation were not checked from the box; correct these
   // to rounded price ratios once they are.
+  "gpt-6.3-astra": 20,
   "gpt-6-astra": 20,
   "gpt-5.6-sol": 20,
   "gpt-5.6-terra": 10,

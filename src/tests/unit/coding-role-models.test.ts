@@ -94,6 +94,7 @@ describe("the models a role may name", () => {
     expect([...roleModelOptions("openai")]).toEqual([...OPENAI_MODELS]);
     expect(roleModelOptions("openai")).toContain("gpt-5.6-luna");
     expect(isRoleModelId("openai", "gpt-6-astra")).toBe(true);
+    expect(isRoleModelId("openai", "gpt-6.3-astra")).toBe(true);
     expect(isRoleModelId("openai", "claude-opus-5-5")).toBe(false);
     expect(isRoleModelId("anthropic", "gpt-6-astra")).toBe(false);
   });

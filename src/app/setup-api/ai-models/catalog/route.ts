@@ -948,7 +948,8 @@ function staticCatalogModels(provider: string): CatalogModel[] {
   // real window for every row — and wrong here: STATIC_MODEL_CONTEXT_WINDOWS
   // only carries the Anthropic ids, so every other curated row takes the
   // 200_000 default, ties, and falls back to alphabetical. CODEX_MODELS,
-  // hand-ordered newest-first, would be served GPT-5.4 first. These arrays are
+  // hand-ordered (newest-first, but for the one row the core does not list yet,
+  // which goes last), would be served GPT-5.4 first. These arrays are
   // curated in the order they should be read; that IS their metadata — and so is
   // the manifest's own order for `codex`, which lists its newest model first.
   return models.map((sm) => ({

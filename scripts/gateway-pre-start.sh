@@ -746,8 +746,8 @@ clawbox_stamp_read() {
 #
 # The bundle is located relative to `$OPENCLAW_BIN`, and the interpreter has to
 # be located the same way or the two disagree about which install is meant.
-# `config/clawbox-gateway.service` sets no `Environment=PATH`, so this unit
-# inherits systemd's default (`/usr/local/sbin:…:/bin`) — and an nvm or
+# `config/clawbox-gateway.service` sets its PATH to systemd's default
+# (`/usr/local/sbin:…:/bin`) plus ~/.local/bin for the Codex CLI — and an nvm or
 # tool-cache node, the layout where `node` and `openclaw` share ONE bin
 # directory, is not on it. Measured 2026-09-07: the CI runner for this repo is
 # bun-only and has no `/usr/bin/node` at all, which made this whole arm a silent
@@ -2563,7 +2563,7 @@ if _ext_record is not None:
 _CODEX_SUPPORTED = (
     "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna",
     "gpt-5.5", "gpt-5.4", "gpt-5.4-mini",
-    "gpt-5.3-codex-spark",
+    "gpt-5.3-codex-spark", "gpt-6.3-astra",
 )
 
 def _auth_profiles():

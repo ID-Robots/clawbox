@@ -833,8 +833,8 @@ exit 0
    *
    * Placed BESIDE the openclaw bin, which is the nvm and npm-global layout —
    * `node` and `openclaw` in one bin directory — and the layout the block looks
-   * at first, for the same reason it looks for the bundle there: this unit sets
-   * no `Environment=PATH`, so an nvm node is not on the one systemd hands it.
+   * at first, for the same reason it looks for the bundle there: this unit's
+   * PATH is systemd's default plus ~/.local/bin, so an nvm node is not on it.
    * Measured 2026-09-07: this repo's CI runner is bun-only and has no
    * `/usr/bin/node`, so a PATH-only lookup made the whole arm a silent no-op
    * there while it worked on the box.

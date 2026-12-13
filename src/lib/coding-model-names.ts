@@ -28,6 +28,7 @@ const NAMES: Readonly<Record<string, string>> = {
   "claude-sonnet-5-5": "Sonnet 5.5",
   "claude-haiku-5-5": "Haiku 5.5",
   "claude-sonnet-5": "Sonnet 5",
+  "gpt-6.3-astra": "GPT 6.3 Astra",
   "gpt-6-astra": "GPT 6 Astra",
   "gpt-5.6-sol": "GPT 5.6 Sol",
   "gpt-5.6-terra": "GPT 5.6 Terra",
