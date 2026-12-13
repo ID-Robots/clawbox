@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useT } from "@/lib/i18n";
+import { boxNowMs } from "@/lib/box-clock";
 import { dispatchOpenSettingsSection, notifyCodingAgentChanged } from "@/lib/ui-events";
 import { CODING_PROVIDERS, CODING_PROVIDER_NAME_KEY, type CodingProvider } from "@/lib/coding-provider";
 import {
@@ -429,6 +430,13 @@ export default function CodingAgentSettingsPanel() {
 
   /** The setting write in flight, if any; the next one waits behind it. */
   const writeChain = useRef<Promise<unknown>>(Promise.resolve());
+  /** A timed status read (below) queued or out: the next tick adds none behind it. */
+  const timedReadOut = useRef(false);
+  const timedRead = useCallback(() => {
+    if (timedReadOut.current) return;
+    timedReadOut.current = true;
+    writeChain.current = writeChain.current.then(() => loadStatus()).finally(() => { timedReadOut.current = false; });
+  }, [loadStatus]);
 
   // The box is installing a missing `claude` again (TASK-3412): about a
   // minute, and nothing else would re-read the status, so the "installing"
@@ -440,10 +448,10 @@ export default function CodingAgentSettingsPanel() {
     if (!claudeInstalling) return;
     const id = setInterval(() => {
       if (document.visibilityState === "hidden") return;
-      writeChain.current = writeChain.current.then(() => loadStatus());
+      timedRead();
     }, CLAUDE_INSTALL_POLL_MS);
     return () => clearInterval(id);
-  }, [claudeInstalling, loadStatus]);
+  }, [claudeInstalling, timedRead]);
   // After a failed attempt the box tries again on the first status read past
   // `retryAt`, and nothing else re-reads this panel: one read then, a beat
   // late. Each answer re-arms it, so a box clock behind this one's is waited
@@ -457,11 +465,12 @@ export default function CodingAgentSettingsPanel() {
         id = setTimeout(read, CLAUDE_INSTALL_POLL_MS);
         return;
       }
-      writeChain.current = writeChain.current.then(() => loadStatus());
+      timedRead();
     };
-    id = setTimeout(read, Math.max(claudeRepair.retryAt - Date.now(), 0) + CLAUDE_INSTALL_POLL_MS);
+    // `retryAt` is the box's time: measured against the box's clock.
+    id = setTimeout(read, Math.max(claudeRepair.retryAt - boxNowMs(), 0) + CLAUDE_INSTALL_POLL_MS);
     return () => clearTimeout(id);
-  }, [claudeRepair, loadStatus]);
+  }, [claudeRepair, timedRead]);
 
   // `githubStatus()` refuses to cache an `unreachable` answer, and says why:
   // "caching one would outlive the outage that produced it and go on refusing
@@ -705,7 +714,12 @@ export default function CodingAgentSettingsPanel() {
    * again. Its answer is the whole status, so it waits its turn on
    * `writeChain` like a save: it settles on its own (it catches).
    */
+  const retryQueued = useRef(false);
   const retryClaudeInstall = (): Promise<unknown> => {
+    // One Retry in the queue at a time: a second press would start a second
+    // forced attempt the moment the first one failed.
+    if (retryQueued.current) return writeChain.current;
+    retryQueued.current = true;
     const next = writeChain.current.then(async () => {
       setBusy("claude-install");
       setError(null);
@@ -718,6 +732,7 @@ export default function CodingAgentSettingsPanel() {
         setError({ slot: "settings", message: err instanceof Error ? err.message : t("codingAgent.claudeInstallRetryFailed") });
       } finally {
         setBusy(null);
+        retryQueued.current = false;
       }
     });
     writeChain.current = next;

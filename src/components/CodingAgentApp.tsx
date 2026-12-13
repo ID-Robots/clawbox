@@ -949,15 +949,16 @@ export default function CodingAgentApp({ meta }: { meta?: Record<string, string>
   }, [clawaiPending, claudeInstalling, load]);
   // After a failed attempt the box tries again on the first status read past
   // `retryAt`, and nothing else reads an idle window: one read then, a beat
-  // late. Each answer re-arms it, so a box clock behind this one's is waited
-  // out a beat at a time; a hidden page waits for its visible edge.
+  // late, on the box's clock (`retryAt` is the box's time). Each answer
+  // re-arms it, so what is left of a skew is waited out a beat at a time; a
+  // hidden page waits for its visible edge.
   const claudeRepair = status?.readiness?.claudeRepair;
   useEffect(() => {
     if (claudeRepair?.state !== "failed") return;
     const id = setTimeout(() => {
       if (document.visibilityState === "hidden") return;
       void load({ tick: true });
-    }, Math.max(claudeRepair.retryAt - Date.now(), 0) + POLL_MS);
+    }, Math.max(claudeRepair.retryAt - boxNowMs(), 0) + POLL_MS);
     return () => clearTimeout(id);
   }, [claudeRepair, load]);
   // The clock the progress estimate reads. Held in state, ticking once a

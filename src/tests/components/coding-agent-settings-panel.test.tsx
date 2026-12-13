@@ -446,6 +446,41 @@ describe("a box installing a missing claude again", () => {
     }
   });
 
+  it("queues no second status read behind one the box has not answered yet", async () => {
+    vi.useFakeTimers();
+    try {
+      stubFetch({ enabled: true, readiness: INSTALLING as typeof NOT_READY });
+      render(<CodingAgentSettingsPanel />);
+      await act(async () => { await vi.advanceTimersByTimeAsync(50); });
+      const poll = holdNext("/setup-api/coding-agent/status");
+      const reads = () => vi.mocked(globalThis.fetch).mock.calls.filter(([u]) => u.toString().startsWith("/setup-api/coding-agent/status")).length;
+      await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+      expect(poll.held()).toBe(true);
+      await act(async () => { await vi.advanceTimersByTimeAsync(20_000); });
+      poll.release();
+      await act(async () => { await vi.advanceTimersByTimeAsync(50); });
+      // The held read, and no backlog of four more behind it.
+      expect(reads()).toBe(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("sends one Retry however often it is pressed while it waits its turn", async () => {
+    stubFetch({ enabled: true, readiness: FAILED });
+    render(<CodingAgentSettingsPanel />);
+    const toggle = await screen.findByRole("switch", { name: SWITCH });
+    const save = holdNext("/setup-api/coding-agent/enable", "POST");
+    fireEvent.click(toggle);
+    await waitFor(() => expect(save.held()).toBe(true));
+    fireEvent.click(screen.getByTestId("coding-agent-settings-claude-retry"));
+    fireEvent.click(screen.getByTestId("coding-agent-settings-claude-retry"));
+    save.release();
+    await waitFor(() => expect(posts.filter((p) => p.url === "/setup-api/coding-agent/claude-install")).toHaveLength(1));
+    await flush();
+    expect(posts.filter((p) => p.url === "/setup-api/coding-agent/claude-install")).toHaveLength(1);
+  });
+
   it("a Retry's answer never undoes a switch saved after it was asked", async () => {
     stubFetch({ enabled: true, readiness: FAILED });
     render(<CodingAgentSettingsPanel />);
