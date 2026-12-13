@@ -549,6 +549,8 @@ export interface Replan {
   note: string;
   /** Every added task's description cut to its bound; absent when none was. */
   clipped?: ClippedField[];
+  /** An added task's checks list the reader refused, as a plan's (`PlanParse.droppedChecks`); absent when none was. */
+  droppedChecks?: DroppedChecks[];
 }
 
 /**
@@ -607,6 +609,7 @@ export function parseReplan(text: string | null | undefined, ctx: ReplanContext)
   // that failed or was rejected for good: that wait would never end.
   const base = ctx.tasks.length;
   const clipped: ClippedField[] = [];
+  const dropped: DroppedChecks[] = [];
   const tasks = readTasks(adds, base, problems, clipped, (d, n, i) => {
     const id = `t${i + 1}`;
     if (n === null || n > base + adds.length || n === i + 1) return `Task ${id} depends on ${d}, which is not another task on the board or in this answer.`;
@@ -615,7 +618,7 @@ export function parseReplan(text: string | null | undefined, ctx: ReplanContext)
       if (on && (on.status === "failed" || on.status === "rejected")) return `Task ${id} depends on ${d}, which is ${on.status} and will never complete.`;
     }
     return null;
-  });
+  }, dropped);
   if (problems.length) return { ok: false, reason: joinProblems(problems) };
   const cycle = dependencyCycle(tasks.map((t) => t.depends_on), base);
   if (cycle) return { ok: false, reason: `Tasks ${cycle.join(" and ")} depend on each other.` };
@@ -624,7 +627,7 @@ export function parseReplan(text: string | null | undefined, ctx: ReplanContext)
   // AFTER it would be refused half-way through the change.
   const forward = forwardDependencies(tasks, base);
   if (forward.length) return { ok: false, reason: joinProblems(forward) };
-  return { ok: true, add: tasks, retire, note, ...(clipped.length ? { clipped } : {}) };
+  return { ok: true, add: tasks, retire, note, ...(clipped.length ? { clipped } : {}), ...(dropped.length ? { droppedChecks: dropped } : {}) };
 }
 
 // ─── Reading JSON out of prose ───────────────────────────────────────────────

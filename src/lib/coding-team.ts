@@ -3636,6 +3636,8 @@ async function leadTurn(team: LiveTeam, taskIds: string[], source: CodingRunSour
     }
   }
   if (replan.clipped) bus.send(SYSTEM, { type: "note", text: clippedNote(replan.clipped) });
+  // A list the lead wrote that the reader refused: said, as a plan's is.
+  if (checksOn && replan.droppedChecks) bus.send(SYSTEM, { type: "note", text: droppedChecksNote(replan.droppedChecks) });
 }
 
 /** A pause that never keeps the process alive on its own: the loop's timer beside a race it may lose. */

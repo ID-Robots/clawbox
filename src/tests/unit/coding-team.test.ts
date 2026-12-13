@@ -2989,6 +2989,24 @@ describe("the lead (coding_team_dynamic)", () => {
     expect(worker3?.acceptance).toEqual(checks);
   });
 
+  it("says on the board when a list the lead wrote for a task it adds is refused — the task stands, its worker drafts (TASK-3451)", async () => {
+    runner.getTeamDynamic.mockResolvedValue(true);
+    runner.getAcceptanceChecks.mockResolvedValue(true);
+    const two = [{ text: "favicon.ico exists", evidence: "file" }, { text: "index.html links it", evidence: "file" }];
+    outcomes = [
+      { summary: PLAN },
+      { summary: "Built index.html.", filesTouched: ["index.html"] },
+      { summary: "Built index.html again.", filesTouched: ["index.html"] },
+      { summary: "favicon", filesTouched: ["favicon.ico"] },
+    ];
+    reviews = rejectT1Twice();
+    leadAnswers = [{ summary: JSON.stringify({ add: [{ task_description: "Add a favicon", files_hint: ["favicon.ico"], checks: two }], note: "stands alone" }) }];
+    const board = await team.startTeam({ goal: "Build it", directory: "site", source: "owner" });
+    const done = await finished(board.id);
+    expect(done.tasks[2]).toMatchObject({ origin: "lead", acceptance: { given: false, state: "drafting", checks: [] } });
+    expect(done.log.map((e) => e.message)).toContain("Acceptance checks left out of the plan, so each of these tasks' workers drafts its own: t3 (The draft must hold 3 to 5 checks).");
+  });
+
   it.each([
     ["an answer that is not one", { summary: "The plan looks fine to me!" }, /^ALERT: The lead after t1 gave no usable answer: The lead's answer holds no JSON object\. The plan is unchanged\.$/],
     ["an answer past a bound", { summary: '{"retire": ["t1"]}' }, /^ALERT: The lead after t1 gave no usable answer: It retires t1, which is rejected; only a pending task may be retired\. The plan is unchanged\.$/],
