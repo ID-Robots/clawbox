@@ -3326,7 +3326,9 @@ function singleRunAcceptance(tasks: readonly TeamTask[]): { acceptance?: Array<{
 function checkerApplies(board: TeamBoard, taskId: string, files: readonly string[]): boolean {
   const a = board.tasks.find((t) => t.task_id === taskId)?.acceptance;
   // With no team branch the checker reads the project in place (reviewIn).
-  return !!a && a.checks.length > 0 && (a.given || files.length >= a.minFiles);
+  // A list that failed stays required until it is judged again, whatever
+  // the size of the fix: only a first attempt below the size goes unchecked.
+  return !!a && a.checks.length > 0 && (a.given || a.state === "failed" || files.length >= a.minFiles);
 }
 
 /** Neither pass nor fail: the reviewer or checker gave nothing to read for the task's checks this time. */

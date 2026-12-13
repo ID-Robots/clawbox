@@ -5336,6 +5336,23 @@ describe("acceptance checks on a team's tasks (TASK-3451)", () => {
       expect(done.finalReview).toMatchObject({ verdict: "accepted" });
     });
 
+    it("checks a fix of failed checks again whatever its size: a list that failed stays required until it is judged", async () => {
+      const drafted = { minFiles: 3, given: false, checks: HELD, state: "ready", results: [], rounds: 0, fixRounds: 0, checkerRunId: null, checkedAt: null, note: null, chain: null, checkout: null };
+      outcomes = [
+        { summary: JSON.stringify({ shape: { parallelism: 1, review: "none", rationale: "" }, tasks: JSON.parse(PLAN) }) },
+        { summary: "index", filesTouched: ["index.html", "style.css", "logo.svg"], acceptance: drafted },
+        // The fix changes one file only.
+        { summary: "index fixed", filesTouched: ["index.html"] },
+        { summary: "app", filesTouched: ["app.js"] },
+      ];
+      reviews = [answer(null, [["fail", "2 failed"], ["pass", "ok"], ["pass", "ok"]]), answer(null, [["pass", "ok"], ["pass", "ok"], ["pass", "ok"]])];
+      const board = await team.startTeam({ goal: "g", directory: "site", source: "owner" });
+      const done = await finished(board.id);
+      expect(ofTask("reviewer", "t1")).toHaveLength(2);
+      expect(done.tasks[0]).toMatchObject({ attempts: 2, acceptance: { state: "passed" } });
+      expect(done.tasks[0].review?.notes).not.toMatch(/^Accepted by rule/);
+    });
+
     it("starts one for a drafted list only when its worker changed at least the owner's number of files", async () => {
       const drafted = { minFiles: 3, given: false, checks: HELD, state: "ready", results: [], rounds: 0, fixRounds: 0, checkerRunId: null, checkedAt: null, note: null, chain: null, checkout: null };
       outcomes = [
