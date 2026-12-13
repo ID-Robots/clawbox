@@ -13430,7 +13430,12 @@ export async function waitForRunHome(runId: string, timeoutMs: number = RUN_SETT
       id = pass.id;
     }
     const a = loadRuns().find((r) => r.id === runId)?.acceptance;
-    if (!a || (a.state !== "checking" && a.state !== "fixing") || left() <= 0) break;
+    if (!a || (a.state !== "checking" && a.state !== "fixing") || left() <= 0) {
+      // A verdict already in: the checker's own settle (the pull request, the
+      // deliverable gate, the copies) may still be going — joined, bounded.
+      if (a?.checkerRunId && left() > 0) await waitForRunSettled(a.checkerRunId, left());
+      break;
+    }
     const waitOn = a.state === "checking" && a.checkerRunId ? a.checkerRunId : runId;
     while (liveNow(waitOn) && left() > 0) await waitForRun(waitOn, Math.min(left(), 60_000));
     if (waitOn !== runId) await waitForRunSettled(waitOn, left());

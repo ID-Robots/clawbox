@@ -979,6 +979,24 @@ describe("runChainOpen — the runs route's chainOpen", () => {
 });
 
 describe("waitForRunHome", () => {
+  it("joins the checker's own settle when the verdict is already in: the pull request step is over when it returns", async () => {
+    initGitRepo(projectDir);
+    writeConfig({ coding_agent_auto_pr: true });
+    newestCommitSince.mockResolvedValue("abc1234");
+    openPullRequest.mockImplementation(async () => {
+      await new Promise((r) => setTimeout(r, 1_500));
+      return { ok: true, number: 7, url: "https://github.com/o/r/pull/7" };
+    });
+    checkerAnswers(1, { c1: "pass", c2: "pass" });
+    const started = await lib.startRun({ task: "build", projectId: "site", source: "owner", acceptance: GIVEN });
+    // The verdict is on the record; the checker's settle is still opening the pull request.
+    await vi.waitFor(() => expect(lib.getRun(started.id)?.acceptance?.state).toBe("passed"), { timeout: 30_000, interval: 10 });
+    const home = await lib.waitForRunHome(started.id, 30_000);
+    expect(home?.pr?.phase).not.toBe("opening");
+    expect(openPullRequest).toHaveBeenCalledTimes(1);
+    await settledForGood(started.id);
+  });
+
   it("follows the chain through the checker, which carries it on in its own settle", async () => {
     checkerAnswers(1, { c1: "pass", c2: "pass" });
     const started = await lib.startRun({ task: "build", projectId: "site", source: "owner", acceptance: GIVEN });
