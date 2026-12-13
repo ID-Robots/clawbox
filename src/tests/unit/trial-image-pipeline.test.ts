@@ -44,6 +44,7 @@ function fakeCloud(opts: {
   shutdownWorks?: boolean;
   snapshotStatus?: string;
   fail?: (call: Call) => number | undefined;
+  failCode?: string;
 } = {}) {
   const calls: Call[] = [];
   const images = new Map<number, Image>((opts.images ?? []).map((i) => [i.id, i]));
@@ -58,7 +59,7 @@ function fakeCloud(opts: {
     const call = { method, url, body, auth: (init.headers as Record<string, string>)?.Authorization };
     calls.push(call);
     const failed = opts.fail?.(call);
-    if (failed) return json(failed, { error: { code: "boom" } });
+    if (failed) return json(failed, { error: { code: opts.failCode ?? "boom" } });
     if (u.hostname === "hooks.example") return json(201, {});
     if (u.hostname === "api.vercel.com") {
       const one = /\/v1\/projects\/[^/]+\/env\/([^/]+)$/.exec(u.pathname);
@@ -167,7 +168,7 @@ describe("arguments and settings", () => {
     expect(readSettings({ TRIAL_IMAGE_KEEP: "1" }).keep).toBe(2);
     expect(readSettings({ TRIAL_IMAGE_KEEP: "nope" }).keep).toBe(3);
     expect(readSettings({ TRIAL_IMAGE_KEEP: "5" }).keep).toBe(5);
-    expect(readSettings({})).toMatchObject({ serverType: "cax21", location: "fsn1", baseImage: "ubuntu-22.04" });
+    expect(readSettings({})).toMatchObject({ serverType: "cax21", location: "fsn1,nbg1,hel1", baseImage: "ubuntu-22.04" });
   });
 });
 
@@ -175,7 +176,7 @@ describe("the remote build", () => {
   it("runs build-image.sh for the branch without its own power-off and prints the image record", () => {
     const cmd = remoteBuildCommand("main");
     expect(cmd).toMatch(/^bash \/root\/clawbox-build-image\.sh --branch main --no-poweroff <\/dev\/null$/m);
-    expect(cmd).toContain(`echo ${RECORD_MARKER}\ncat /etc/clawbox/trial-image`);
+    expect(cmd).toContain(`[ -x /usr/local/bin/cloudflared ] || exit 97\necho ${RECORD_MARKER}\ncat /etc/clawbox/trial-image`);
     expect(() => remoteBuildCommand("main; reboot")).toThrow();
   });
 
@@ -252,6 +253,30 @@ describe("build", () => {
     expect(hetznerPaths(cloud.calls).slice(-2)).toEqual(["DELETE /servers/102", "DELETE /ssh_keys/101"]);
     expect(outputs).toEqual({});
     expect(dispose).toHaveBeenCalled();
+  });
+
+  it("makes no snapshot of a build that left no cloudflared, and deletes the server and the key", async () => {
+    const cloud = fakeCloud();
+    const { deps, outputs } = makeDeps(cloud, {}, (cmd) => ({ code: cmd.includes(RECORD_MARKER) ? 97 : 0, stdout: "" }));
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    await expect(build(BUILD, deps)).rejects.toThrow(/no cloudflared/);
+    expect(hetznerPaths(cloud.calls).some((p) => p.includes("create_image"))).toBe(false);
+    expect(hetznerPaths(cloud.calls).slice(-2)).toEqual(["DELETE /servers/102", "DELETE /ssh_keys/101"]);
+    expect(outputs).toEqual({});
+  });
+
+  it("tries the next location when one has no server of the type, and stops at the last", async () => {
+    const servers = (calls: Call[]) => calls.filter((c) => c.method === "POST" && c.url.endsWith("/servers"));
+    const cloud = fakeCloud({ failCode: "resource_unavailable", fail: (c) => (c.body?.location === "fsn1" ? 412 : undefined) });
+    const { deps } = makeDeps(cloud);
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    await expect(build(BUILD, deps)).resolves.toMatchObject({ imageId: expect.any(String) });
+    expect(servers(cloud.calls).map((c) => c.body!.location)).toEqual(["fsn1", "nbg1"]);
+
+    const none = fakeCloud({ failCode: "resource_unavailable", fail: (c) => (c.method === "POST" && c.url.endsWith("/servers") ? 412 : undefined) });
+    await expect(build(BUILD, makeDeps(none).deps)).rejects.toThrow(/POST \/v1\/servers answered 412 \(resource_unavailable\)/);
+    expect(servers(none.calls).map((c) => c.body!.location)).toEqual(["fsn1", "nbg1", "hel1"]);
+    expect(hetznerPaths(none.calls).at(-1)).toMatch(/^DELETE \/ssh_keys\//);
   });
 
   it("powers the server off when the clean shutdown does not finish in time", async () => {
@@ -541,6 +566,13 @@ describe(".github/workflows/trial-image.yml", () => {
     expect(job.if).toContain("github.repository == 'ID-Robots/clawbox'");
     expect(job.if).toContain("github.ref_name == 'beta' || github.ref_name == 'main'");
     expect(wf.permissions).toEqual({ contents: "read" });
+  });
+
+  it("fails, never skips, when the environment lacks a credential", () => {
+    const run = step("configured").run!;
+    expect(run.match(/exit 1/g)).toHaveLength(2);
+    expect(run).not.toContain("ok=false");
+    expect(run).not.toContain("::warning");
   });
 
   it("uses one environment per channel, and one build per channel that is never cancelled half-way", () => {

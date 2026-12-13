@@ -24,7 +24,8 @@
 // answered with a made-up reply, so the whole path runs without credentials.
 //
 // Environment: HCLOUD_TOKEN; TRIAL_BUILD_SERVER_TYPE (cax21),
-// TRIAL_BUILD_LOCATION (fsn1), TRIAL_BUILD_BASE_IMAGE (ubuntu-22.04),
+// TRIAL_BUILD_LOCATION (fsn1,nbg1,hel1: the first that has the server type),
+// TRIAL_BUILD_BASE_IMAGE (ubuntu-22.04),
 // TRIAL_IMAGE_KEEP (3); for publish VERCEL_TOKEN, VERCEL_PROJECT_ID,
 // VERCEL_TEAM_ID (optional), VERCEL_ENV_TARGET (production on main, preview on
 // beta), VERCEL_ENV_GIT_BRANCH (optional, a preview variable's branch),
@@ -44,11 +45,12 @@ export const BUILD_LABEL = "clawbox-trial-build";
 export const RECORD_MARKER = "@@clawbox-trial-image@@";
 const BUILD_SCRIPT = fileURLToPath(new URL("./build-image.sh", import.meta.url));
 const REMOTE_SCRIPT = "/root/clawbox-build-image.sh";
+const NO_TUNNEL_EXIT = 97;
 const HOUR = 3600_000;
 
 export const DEFAULTS = {
   serverType: "cax21",
-  location: "fsn1",
+  location: "fsn1,nbg1,hel1",
   baseImage: "ubuntu-22.04",
   keep: 3,
   pollMs: 10_000,
@@ -108,10 +110,11 @@ export function readSettings(env) {
 }
 
 export class ApiError extends Error {
-  constructor(message, status) {
+  constructor(message, status, code = "") {
     super(message);
     this.name = "ApiError";
     this.status = status;
+    this.code = code;
   }
 }
 
@@ -140,7 +143,7 @@ async function request(deps, service, method, url, { token, body, label } = {}) 
     const retry = res.status === 429 || (res.status >= 500 && (method === "GET" || method === "DELETE"));
     if (retry && attempt < 5) { await deps.sleep(2000 * attempt); continue; }
     const detail = json?.error?.code || json?.error?.message || "";
-    throw new ApiError(`${what} answered ${res.status}${detail ? ` (${String(detail).slice(0, 120)})` : ""}`, res.status);
+    throw new ApiError(`${what} answered ${res.status}${detail ? ` (${String(detail).slice(0, 120)})` : ""}`, res.status, String(json?.error?.code ?? ""));
   }
 }
 
@@ -184,6 +187,9 @@ export function remoteBuildCommand(branch) {
     "cloud-init status --wait >/dev/null 2>&1 || true",
     `bash ${REMOTE_SCRIPT} --branch ${branch} --no-poweroff </dev/null`,
     `rm -f ${REMOTE_SCRIPT}`,
+    // install.sh only warns when the cloudflared download fails, and a trial
+    // VM is reached through its tunnel alone: no snapshot of such a build.
+    `[ -x /usr/local/bin/cloudflared ] || exit ${NO_TUNNEL_EXIT}`,
     `echo ${RECORD_MARKER}`,
     "cat /etc/clawbox/trial-image",
   ].join("\n");
@@ -230,19 +236,31 @@ export async function build(opts, deps) {
   let serverId;
   let sshKeyId;
   try {
-    log(`Building the ${channel} trial image from ${branch} (${commit.slice(0, 12)}) on a ${settings.serverType} in ${settings.location}`);
+    log(`Building the ${channel} trial image from ${branch} (${commit.slice(0, 12)}) on a ${settings.serverType}`);
     sshKeyId = (await hcloud(deps, "POST", "/ssh_keys", { name, public_key: key.publicKey, labels })).ssh_key?.id;
-    const created = await hcloud(deps, "POST", "/servers", {
-      name,
-      server_type: settings.serverType,
-      image: settings.baseImage,
-      location: settings.location,
-      ssh_keys: [sshKeyId],
-      labels,
-      start_after_create: true,
-      public_net: { enable_ipv4: true, enable_ipv6: true },
-      user_data: cloudConfig(key),
-    });
+    // A location can be out of this server type for a while: the next one is tried.
+    const locations = settings.location.split(",").map((l) => l.trim()).filter(Boolean);
+    let created;
+    for (const [i, location] of locations.entries()) {
+      try {
+        created = await hcloud(deps, "POST", "/servers", {
+          name,
+          server_type: settings.serverType,
+          image: settings.baseImage,
+          location,
+          ssh_keys: [sshKeyId],
+          labels,
+          start_after_create: true,
+          public_net: { enable_ipv4: true, enable_ipv6: true },
+          user_data: cloudConfig(key),
+        });
+        break;
+      } catch (err) {
+        if (err?.code !== "resource_unavailable" || i === locations.length - 1) throw err;
+        log(`WARN: no ${settings.serverType} in ${location} right now; trying ${locations[i + 1]}`);
+      }
+    }
+    if (!created) throw new Error("TRIAL_BUILD_LOCATION names no location");
     serverId = created.server?.id;
     const ip = created.server?.public_net?.ipv4?.ip;
     if (!serverId || !ip) throw new Error("Hetzner created no server with an IPv4 address");
@@ -259,6 +277,7 @@ export async function build(opts, deps) {
     const upload = await deps.ssh(key, ip, `cat > ${REMOTE_SCRIPT}`, { input: deps.readBuildScript() });
     if (upload.code !== 0) throw new Error(`uploading build-image.sh failed (ssh exit ${upload.code})`);
     const run = await deps.ssh(key, ip, remoteBuildCommand(branch), { stream: true, timeoutMs: DEFAULTS.buildMs });
+    if (run.code === NO_TUNNEL_EXIT) throw new Error("the build left no cloudflared on the server (its download failed during the install): no snapshot is made");
     if (run.code !== 0) throw new Error(`build-image.sh failed (ssh exit ${run.code})`);
     const record = parseImageRecord(run.stdout);
     if (!record) throw new Error("the server reported no /etc/clawbox/trial-image record");

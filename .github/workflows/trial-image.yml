@@ -14,8 +14,8 @@ name: Trial image
 #   vars     VERCEL_PROJECT_ID, VERCEL_TEAM_ID, VERCEL_ENV_TARGET,
 #            VERCEL_ENV_GIT_BRANCH, TRIAL_BUILD_SERVER_TYPE,
 #            TRIAL_BUILD_LOCATION, TRIAL_BUILD_BASE_IMAGE, TRIAL_IMAGE_KEEP
-# Without HCLOUD_TOKEN the run says so and builds nothing; with it but without
-# VERCEL_TOKEN or VERCEL_PROJECT_ID it fails before building anything.
+# Without HCLOUD_TOKEN, VERCEL_TOKEN or VERCEL_PROJECT_ID the run fails before
+# building anything, and says which one is missing.
 on:
   push:
     branches: [beta, main]
@@ -40,7 +40,7 @@ jobs:
       BRANCH: ${{ github.ref_name }}
       RUN_ID: ${{ github.run_id }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
           persist-credentials: false
 
@@ -54,15 +54,14 @@ jobs:
           HAS_HCLOUD: ${{ secrets.HCLOUD_TOKEN != '' }}
           HAS_VERCEL: ${{ secrets.VERCEL_TOKEN != '' && vars.VERCEL_PROJECT_ID != '' }}
         run: |
-          if [ "$HAS_HCLOUD" = true ] && [ "$HAS_VERCEL" != true ]; then
+          if [ "$HAS_HCLOUD" != true ]; then
+            echo "::error title=Trial image not built::the ${{ github.ref_name == 'main' && 'trial-image-production' || 'trial-image-dev' }} environment has no HCLOUD_TOKEN"
+            exit 1
+          elif [ "$HAS_VERCEL" != true ]; then
             echo "::error title=Trial image not built::VERCEL_TOKEN or VERCEL_PROJECT_ID is missing: the image could not be handed to the website"
             exit 1
-          elif [ "$HAS_HCLOUD" = true ]; then
-            echo "ok=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "::warning title=Trial image not built::the ${{ github.ref_name == 'main' && 'trial-image-production' || 'trial-image-dev' }} environment has no HCLOUD_TOKEN"
-            echo "ok=false" >> "$GITHUB_OUTPUT"
           fi
+          echo "ok=true" >> "$GITHUB_OUTPUT"
 
       # Everything the build prints passes through the public-hygiene redactor:
       # this log is public. The server's address is masked as well.
