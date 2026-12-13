@@ -15953,7 +15953,7 @@ export function queueRunMessage(id: string, text: unknown): { run: CodingRun; de
   persist(true);
   // Whatever the run asked the owner before this has had its answer, or been
   // overtaken by it: its open inbox questions close (coding-decisions.ts).
-  supersedeDecisions({ runId: id, reasons: ["runQuestion"] });
+  supersedeDecisions({ runId: id, reasons: ["runQuestion", "teamQuestion"] });
   const state = run.status === "running" ? live.get(id) : undefined;
   const delivery: RunMessageDelivery = state ? deliverRunMessages(run, state) : "next_start";
   return { run: cloneRun(run), delivered: delivery === "delivered", delivery, messageId };

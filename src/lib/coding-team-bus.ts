@@ -37,6 +37,7 @@ import {
   reopenAfterStop,
   reopenForCi,
   reopenForFinalReview,
+  reofferRejected,
   retireTask,
   reviewTask,
   saveBoard,
@@ -66,6 +67,8 @@ export type TeamMessage =
   | { type: "final_reopen"; task_id: string; notes: string }
   /** The team stopped a worker held past its budget: the system re-offers the task once (reopenAfterStop). */
   | { type: "budget_reopen"; task_id: string; notes: string }
+  /** The owner offers a task rejected after its tries once more (reofferRejected), an answer in the decision inbox. */
+  | { type: "owner_reopen"; task_id: string }
   /** The system records where the team's pull request stands (recordTeamPr). */
   | { type: "pr"; pr: TeamPr; note: string }
   | { type: "final_review"; verdict: "accepted" | "rejected"; notes: string }
@@ -130,6 +133,9 @@ export function validateMessage(m: unknown): string | null {
     case "budget_reopen":
       if (typeof msg.task_id !== "string" || !TASK_ID.test(msg.task_id)) return "A re-offer after a stop needs a task_id.";
       if (typeof msg.notes !== "string" || !msg.notes.trim()) return "A re-offer after a stop needs the why as its notes.";
+      return null;
+    case "owner_reopen":
+      if (typeof msg.task_id !== "string" || !TASK_ID.test(msg.task_id)) return "The owner's re-offer needs a task_id.";
       return null;
     case "pr": {
       const pr = msg.pr as Record<string, unknown> | undefined;
@@ -226,6 +232,7 @@ export class TeamBus {
         case "ci_reopen": task = reopenForCi(this.board, actor, message.task_id, message.notes); break;
         case "final_reopen": task = reopenForFinalReview(this.board, actor, message.task_id, message.notes); break;
         case "budget_reopen": task = reopenAfterStop(this.board, actor, message.task_id, message.notes); break;
+        case "owner_reopen": task = reofferRejected(this.board, actor, message.task_id); break;
         case "pr": recordTeamPr(this.board, actor, message.pr, message.note); break;
         case "final_review": recordFinalReview(this.board, actor, message.verdict, message.notes); break;
         case "alert": raiseAlert(this.board, actor, message.reason, message.task_id); break;

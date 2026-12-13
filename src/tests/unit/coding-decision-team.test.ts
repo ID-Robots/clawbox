@@ -1,0 +1,510 @@
+/**
+ * The decision inbox for coding TEAMS (src/lib/coding-team.ts with the real
+ * store, src/lib/coding-decisions.ts): every point a settled team waits on the
+ * owner at opens ONE entry, the recommended choice first, and answering it
+ * resumes the team by itself — a rejected task is offered once more and
+ * worked, a green pull request is merged, a red one gets another round, one
+ * left open is watched again, a run's question gets its reply. A second
+ * answer does nothing; a team the owner stopped opens nothing; a team that
+ * waits on nothing behaves as before.
+ *
+ * The runner, the git plumbing and GitHub are faked the way coding-team.test.ts
+ * fakes them; no process is started and no notice leaves the test.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import fs from "fs";
+import os from "os";
+import path from "path";
+
+vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
+
+const DIR = "/projects/site";
+
+let root: string;
+vi.mock("@/lib/config-store", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/config-store")>();
+  return { ...actual, get DATA_DIR() { return path.join(root, "data"); } };
+});
+
+const runner = vi.hoisted(() => ({
+  startRun: vi.fn(),
+  waitForRun: vi.fn(),
+  getRun: vi.fn(),
+  stopRun: vi.fn(),
+  resolveWorkingDirectory: vi.fn(),
+  isCodingAgentEnabled: vi.fn(),
+  getTeamDynamic: vi.fn(),
+  getAutoPr: vi.fn(),
+  teamSpawnSlot: vi.fn(),
+  teamRoleModelMap: vi.fn(),
+  getMaxParallelRuns: vi.fn(),
+  getTeamsAtOnce: vi.fn(),
+  getTeamsPerProject: vi.fn(),
+  getDefaultDirectory: vi.fn(),
+  queueRunMessage: vi.fn(),
+  noteTeamMessageSent: vi.fn(),
+}));
+vi.mock("@/lib/coding-agent", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/coding-agent")>()), ...runner }));
+vi.mock("@/lib/project-folders", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/project-folders")>()), listProjectFolders: vi.fn(async () => ({})) }));
+vi.mock("@/lib/mem-available", () => ({ memAvailableMb: vi.fn(async () => 8000) }));
+vi.mock("@/lib/coding-run-cpu", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/coding-run-cpu")>()), onBatteryPower: vi.fn(async () => false) }));
+const plumbing = vi.hoisted(() => ({
+  ensureTeamBranch: vi.fn(),
+  addWorkerWorktree: vi.fn(),
+  mergeWorkerBranch: vi.fn(),
+  removeWorktree: vi.fn(),
+  changedFiles: vi.fn(),
+  harvestWorktree: vi.fn(),
+  committableFiles: vi.fn(),
+}));
+vi.mock("@/lib/coding-team-worktree", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/coding-team-worktree")>()), ...plumbing }));
+vi.mock("@/lib/coding-worktree-heal", () => ({ healWorktreePaths: vi.fn(async () => ({ ok: true, files: [], commit: null })) }));
+const github = vi.hoisted(() => ({
+  openPullRequest: vi.fn(),
+  readPullRequest: vi.fn(),
+  mergePullRequest: vi.fn(),
+  markPullRequestReady: vi.fn(),
+  pushBranch: vi.fn(),
+  readReviewSnapshot: vi.fn(),
+  readFailedCheckLogs: vi.fn(),
+}));
+vi.mock("@/lib/coding-pr", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/coding-pr")>();
+  return { ...actual, openPullRequest: github.openPullRequest, readPullRequest: github.readPullRequest, mergePullRequest: github.mergePullRequest, markPullRequestReady: github.markPullRequestReady };
+});
+vi.mock("@/lib/coding-review", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/coding-review")>();
+  return { ...actual, pushBranch: github.pushBranch, readReviewSnapshot: github.readReviewSnapshot, readFailedCheckLogs: github.readFailedCheckLogs };
+});
+const notify = vi.hoisted(() => ({
+  announceCodingAgent: vi.fn(async () => undefined),
+  announceCodingTeam: vi.fn(async () => undefined),
+  announceAnthropicLimit: vi.fn(async () => undefined),
+}));
+vi.mock("@/lib/coding-agent-notify", () => notify);
+// The desktop notice ring the inbox posts to: watched, never written.
+const ring = vi.hoisted(() => ({ pushPendingAction: vi.fn(async () => undefined) }));
+vi.mock("@/lib/pending-actions", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/pending-actions")>()), ...ring }));
+const harness = vi.hoisted(() => ({ getActiveHarness: vi.fn(async () => "openclaw" as const) }));
+vi.mock("@/lib/harness", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/harness")>()), ...harness }));
+const gateway = vi.hoisted(() => ({ gatewayWsChatSendMain: vi.fn(async () => ({ sessionKey: "main" })) }));
+vi.mock("@/lib/openclaw-gateway-ws", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/openclaw-gateway-ws")>()), ...gateway }));
+
+type Team = typeof import("@/lib/coding-team");
+type Inbox = typeof import("@/lib/coding-decisions");
+let team: Team;
+let inbox: Inbox;
+
+const READY = { provider: "clawbox-ai" as const, model: "deepseek-v4-flash", effort: "high" as const, auto: true, ready: true, problems: [], relativeCost: 1 };
+
+let runs: Map<string, Record<string, unknown>>;
+let starts: Array<Record<string, unknown>>;
+let seq: number;
+let workerSeq: number;
+/** Planner and worker runs take these in start order; past the end, "done". */
+let outcomes: Array<Record<string, unknown>>;
+/** Reviewer runs take these in order; past the end, accepted. */
+let reviews: Array<Record<string, unknown>>;
+/** Task ids whose worker stays running until the test moves it. */
+let holdOpen: Set<string>;
+let teams: string[];
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+function fakeRun(input: Record<string, unknown>): Record<string, unknown> {
+  seq += 1;
+  const id = `run-${String(seq).padStart(8, "0")}`;
+  const role = (input.team as { role?: string } | null)?.role;
+  const run = {
+    id, task: input.task, directory: String(input.directory ?? DIR), projectId: null, source: input.source,
+    status: "running", startedAt: Date.now(), completedAt: null, summary: null, error: null,
+    filesTouched: [] as string[], permissionDenials: 0, deniedActions: [] as string[],
+    team: input.team ?? null, outcomeAt: role === "reviewer" ? -1 : workerSeq++,
+  };
+  runs.set(id, run);
+  starts.push(input);
+  return run;
+}
+
+beforeEach(async () => {
+  root = fs.mkdtempSync(path.join(os.tmpdir(), "decision-team-"));
+  runs = new Map();
+  starts = [];
+  seq = 0;
+  workerSeq = 0;
+  outcomes = [];
+  reviews = [];
+  holdOpen = new Set();
+  teams = [];
+  vi.resetModules();
+  vi.clearAllMocks();
+  plumbing.ensureTeamBranch.mockImplementation(async (_dir: string, teamId: string) => ({ ok: true, branch: `clawbox/${teamId}`, base: "master" }));
+  plumbing.addWorkerWorktree.mockImplementation(async (dir: string, teamId: string, taskId: string, attempt: number) => ({ ok: true, path: `${dir}/.clawbox/worktrees/${taskId}-${attempt}`, branch: `clawbox/${teamId}-${taskId}-${attempt}` }));
+  plumbing.mergeWorkerBranch.mockResolvedValue({ ok: true, merged: true });
+  plumbing.removeWorktree.mockResolvedValue(undefined);
+  // The runner committed what the task names on the worker's branch.
+  plumbing.changedFiles.mockImplementation(async (_dir: string, branch: string) => {
+    const m = /^clawbox\/(team-[a-z0-9]{8})-(t\d+)-\d+$/.exec(branch);
+    return m ? team.getTeam(m[1])?.tasks.find((t) => t.task_id === m[2])?.files_hint ?? [] : [];
+  });
+  plumbing.harvestWorktree.mockResolvedValue({ ok: true, files: [] });
+  plumbing.committableFiles.mockImplementation(async (_wt: string, files: string[]) => files);
+  runner.isCodingAgentEnabled.mockResolvedValue(true);
+  runner.getTeamDynamic.mockResolvedValue(false);
+  runner.getAutoPr.mockResolvedValue(false);
+  runner.resolveWorkingDirectory.mockResolvedValue({ directory: DIR, projectId: null });
+  runner.teamRoleModelMap.mockResolvedValue({ planner: READY, worker: READY, reviewer: READY });
+  runner.getMaxParallelRuns.mockResolvedValue(16);
+  runner.getTeamsAtOnce.mockResolvedValue(1);
+  runner.getTeamsPerProject.mockResolvedValue("single");
+  runner.queueRunMessage.mockReturnValue({ run: {}, delivered: true });
+  runner.startRun.mockImplementation(async (input: Record<string, unknown>) => fakeRun(input));
+  runner.waitForRun.mockImplementation(async (id: string) => {
+    await sleep(2);
+    const run = runs.get(id);
+    if (!run) return null;
+    const ref = run.team as { role?: string; taskId?: string } | null;
+    if (run.status === "running" && !(ref?.role === "worker" && holdOpen.has(String(ref.taskId)))) {
+      const at = Number(run.outcomeAt);
+      const outcome = at === -1
+        ? (reviews.shift() ?? { summary: JSON.stringify({ verdict: "accepted", notes: "" }) })
+        : (outcomes[at] ?? { summary: "done" });
+      Object.assign(run, { status: "completed", completedAt: Date.now() }, outcome);
+    }
+    return run;
+  });
+  runner.getRun.mockImplementation((id: string) => runs.get(id) ?? null);
+  runner.stopRun.mockImplementation((id: string) => {
+    const run = runs.get(id);
+    if (run) Object.assign(run, { status: "stopped", completedAt: Date.now() });
+    return run;
+  });
+  const actualAgent = await vi.importActual<typeof import("@/lib/coding-agent")>("@/lib/coding-agent");
+  runner.teamSpawnSlot.mockImplementation(actualAgent.teamSpawnSlot);
+  runner.getDefaultDirectory.mockImplementation(actualAgent.getDefaultDirectory);
+  github.openPullRequest.mockResolvedValue({ ok: true, number: 41, url: "https://github.com/o/r/pull/41" });
+  github.mergePullRequest.mockResolvedValue({ ok: true });
+  github.pushBranch.mockResolvedValue({ ok: true });
+  github.readReviewSnapshot.mockResolvedValue({ checks: [FAILING] });
+  github.readFailedCheckLogs.mockResolvedValue([{ check: FAILING, log: LOG }]);
+  team = await import("@/lib/coding-team");
+  inbox = await import("@/lib/coding-decisions");
+  team._setTeamPrTimingForTests(5, 60_000);
+});
+
+afterEach(async () => {
+  for (const id of teams) {
+    try { team.stopTeam(id); } catch { /* already settled */ }
+  }
+  await sleep(30);
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
+async function until(check: () => boolean, what: string): Promise<void> {
+  for (let i = 0; i < 2000; i++) {
+    if (check()) return;
+    await sleep(10);
+  }
+  throw new Error(`timed out waiting for ${what}`);
+}
+
+async function start(goal: string): Promise<string> {
+  const view = await team.startTeam({ goal, directory: "site", source: "owner" });
+  teams.push(view.id);
+  return view.id;
+}
+
+const settled = (id: string) => ["done", "failed", "stopped"].includes(team.getTeam(id)?.status ?? "");
+const openEntries = () => inbox.listDecisions({ status: "open" });
+
+/** Settled, and its ending's inbox side done: the settle hook runs once it leaves the live map. */
+async function finished(id: string, entries = 0) {
+  await until(() => settled(id) && openEntries().length >= entries, `team ${id} to settle`);
+  await sleep(20);
+  return team.getTeam(id)!;
+}
+
+const OWNER = { by: "owner" as const, via: "app" as const };
+const workersOf = (taskId: string) => starts.filter((s) => (s.team as { role?: string; taskId?: string } | null)?.role === "worker" && (s.team as { taskId: string }).taskId === taskId);
+
+const PLAN = JSON.stringify([
+  { task_description: "Scaffold index.html", files_hint: ["index.html"] },
+  { task_description: "Wire app.js", depends_on: ["t1"], files_hint: ["app.js"] },
+]);
+const REJECT = { summary: JSON.stringify({ verdict: "rejected", notes: "No <title>." }) };
+const GREEN = { state: "OPEN", mergeable: "MERGEABLE", checks: { total: 2, passed: 2, failed: 0, pending: 0 }, noChecks: false, isDraft: false, labels: [] };
+const RED = { ...GREEN, checks: { total: 2, passed: 1, failed: 1, pending: 0 } };
+const FAILING = { name: "test", state: "fail", url: "https://github.com/o/r/actions/runs/9/job/1" };
+const LOG = "test\tRun\t2026-10-11T10:00:00.1Z  FAIL  app.test.js > the form > submits\ntest\tRun\t2026-10-11T10:00:00.2Z  ❯ app.js:3:1";
+
+describe("tasks rejected after their two tries", () => {
+  it("open one entry; trying again offers them once more, the team works them and finishes; a second answer does nothing", async () => {
+    outcomes = [{ summary: PLAN }];
+    reviews = [REJECT, REJECT];
+    const id = await start("Build the site");
+    const failed = await finished(id, 1);
+    expect(failed.status).toBe("failed");
+    expect(failed.tasks.map((t) => [t.task_id, t.status])).toEqual([["t1", "rejected"], ["t2", "pending"]]);
+
+    const [entry] = openEntries();
+    expect(openEntries()).toHaveLength(1);
+    expect(entry).toMatchObject({ kind: "capped", reason: "teamTaskRejected", teamId: id, taskId: "t1", params: { taskIds: "t1", count: 1 }, effect: "team", askedBy: "box" });
+    expect(entry.choices.map((c) => c.id)).toEqual(["tryAgain", "leave"]);
+    expect(entry.choices[0].recommended).toBe(true);
+    expect(ring.pushPendingAction).toHaveBeenCalledWith(expect.objectContaining({ phase: "opened", decisionId: entry.id, reason: "teamTaskRejected" }), `coding-decision:${entry.id}`);
+
+    const answered = await inbox.answerDecision(entry.id, { choiceId: "tryAgain" }, OWNER);
+    expect(answered.already).toBe(false);
+    expect(answered.entry).toMatchObject({ status: "closed", closedReason: "answered", answer: { choiceId: "tryAgain", by: "owner" }, outcome: { ok: true } });
+
+    const done = await finished(id);
+    expect(done.status).toBe("done");
+    expect(done.error).toBeNull();
+    const t1 = done.tasks.find((t) => t.task_id === "t1")!;
+    expect(t1).toMatchObject({ status: "complete", attempts: 3, ownerReoffers: 1, review: { verdict: "accepted" } });
+    expect(workersOf("t1")).toHaveLength(3);
+    expect(workersOf("t2")).toHaveLength(1);
+    // The third worker read why it was rejected.
+    expect(String(workersOf("t1")[2].task)).toContain("No <title>.");
+    expect(done.log).toContainEqual(expect.objectContaining({ actor: { kind: "owner" }, task_id: "t1", message: "Task t1 offered once more by the owner after its tries" }));
+    expect(openEntries()).toEqual([]);
+
+    const again = await inbox.answerDecision(entry.id, { choiceId: "tryAgain" }, OWNER);
+    expect(again.already).toBe(true);
+    await sleep(50);
+    expect(workersOf("t1")).toHaveLength(3);
+    expect(team.getTeam(id)!.status).toBe("done");
+  });
+
+  it("offers once more ONCE: rejected again, the task is rejected for good and the team waits on the owner again", async () => {
+    outcomes = [{ summary: PLAN }];
+    reviews = [REJECT, REJECT, REJECT];
+    const id = await start("Build the site");
+    await finished(id, 1);
+    const [first] = openEntries();
+    await inbox.answerDecision(first.id, { choiceId: "tryAgain" }, OWNER);
+    const failed = await finished(id, 1);
+    expect(failed.status).toBe("failed");
+    expect(failed.tasks[0]).toMatchObject({ status: "rejected", attempts: 3, ownerReoffers: 1 });
+    expect(workersOf("t1")).toHaveLength(3);
+    const open = openEntries();
+    expect(open).toHaveLength(1);
+    expect(open[0].id).not.toBe(first.id);
+    expect(open[0].reason).toBe("teamTaskRejected");
+  });
+});
+
+describe("the team's pull request", () => {
+  it("green, the goal asked no merge: one entry; Merge now merges it and records it merged; a second answer does nothing", async () => {
+    outcomes = [{ summary: PLAN }];
+    github.readPullRequest.mockResolvedValue(GREEN);
+    const id = await start("Build it and open a PR");
+    const done = await finished(id, 1);
+    expect(done.status).toBe("done");
+    expect(done.pr).toMatchObject({ phase: "green", merge: false });
+    expect(github.mergePullRequest).not.toHaveBeenCalled();
+
+    expect(openEntries()).toHaveLength(1);
+    const [entry] = openEntries();
+    expect(entry).toMatchObject({ kind: "merge", reason: "teamPrGreen", teamId: id, params: { prNumber: 41, base: "master" }, effect: "team" });
+    expect(entry.choices.map((c) => c.id)).toEqual(["mergeNow", "leave"]);
+    expect(entry.choices[0].recommended).toBe(true);
+
+    const answered = await inbox.answerDecision(entry.id, { choiceId: "mergeNow" }, OWNER);
+    expect(answered.entry).toMatchObject({ status: "closed", outcome: { ok: true, detail: "Pull request #41 is merged." } });
+    expect(github.mergePullRequest).toHaveBeenCalledTimes(1);
+    expect(github.mergePullRequest).toHaveBeenCalledWith(DIR, 41);
+    const after = team.getTeam(id)!;
+    expect(after.pr).toMatchObject({ phase: "merged" });
+    expect(after.log.at(-1)).toMatchObject({ actor: { kind: "system" }, type: "pr", message: "Merged pull request #41 on the owner's answer: every check green." });
+
+    expect((await inbox.answerDecision(entry.id, { choiceId: "mergeNow" }, OWNER)).already).toBe(true);
+    expect(github.mergePullRequest).toHaveBeenCalledTimes(1);
+  });
+
+  it("green but now carrying a hold label: the merge the box refuses stays refused, and the entry is open again", async () => {
+    outcomes = [{ summary: PLAN }];
+    github.readPullRequest.mockResolvedValue(GREEN);
+    const id = await start("Build it and open a PR");
+    await finished(id, 1);
+    const [entry] = openEntries();
+    github.readPullRequest.mockResolvedValue({ ...GREEN, labels: ["hold"] });
+    const answered = await inbox.answerDecision(entry.id, { choiceId: "mergeNow" }, OWNER);
+    expect(answered.entry).toMatchObject({ status: "open", outcome: { ok: false, detail: "The pull request carries a hold label, so ClawBox leaves the merge to you." } });
+    expect(github.mergePullRequest).not.toHaveBeenCalled();
+    expect(team.getTeam(id)!.pr).toMatchObject({ phase: "green" });
+  });
+
+  it("green into a protected base: no merge is offered", async () => {
+    plumbing.ensureTeamBranch.mockImplementation(async (_dir: string, teamId: string) => ({ ok: true, branch: `clawbox/${teamId}`, base: "main" }));
+    outcomes = [{ summary: PLAN }];
+    github.readPullRequest.mockResolvedValue(GREEN);
+    const id = await start("Build it and open a PR");
+    await finished(id, 1);
+    const [entry] = openEntries();
+    expect(entry).toMatchObject({ reason: "teamPrGreen", params: { prNumber: 41, base: "main", heldBy: "base" } });
+    expect(entry.choices.map((c) => c.id)).toEqual(["leave"]);
+  });
+
+  it("left open: one entry; Check again brings the team back to watch it, and its next ending waits on the owner again", async () => {
+    outcomes = [{ summary: PLAN }];
+    github.readPullRequest.mockResolvedValue({ ...GREEN, mergeable: "CONFLICTING" });
+    const id = await start("Build it and open a PR");
+    const done = await finished(id, 1);
+    expect(done.pr).toMatchObject({ phase: "left_open", detail: "The pull request conflicts with its base branch." });
+    const [entry] = openEntries();
+    expect(openEntries()).toHaveLength(1);
+    expect(entry).toMatchObject({ kind: "merge", reason: "teamPrLeftOpen", teamId: id, params: { prNumber: 41 } });
+    expect(entry.choices.map((c) => c.id)).toEqual(["checkAgain", "leave"]);
+
+    github.readPullRequest.mockResolvedValue(GREEN);
+    const answered = await inbox.answerDecision(entry.id, { choiceId: "checkAgain" }, OWNER);
+    expect(answered.entry.outcome).toMatchObject({ ok: true });
+    await until(() => team.getTeam(id)?.pr?.phase === "green", "the pull request read again");
+    const again = await finished(id, 1);
+    expect(again.status).toBe("done");
+    expect(github.pushBranch).toHaveBeenCalledTimes(1);
+    // No task was worked again: the watch alone.
+    expect(workersOf("t1")).toHaveLength(1);
+    const open = openEntries();
+    expect(open).toHaveLength(1);
+    expect(open[0]).toMatchObject({ reason: "teamPrGreen" });
+    expect((await inbox.answerDecision(entry.id, { choiceId: "checkAgain" }, OWNER)).already).toBe(true);
+  });
+
+  it("still red after its rounds: one entry; One more round re-offers the failing task, and the fixed pull request is merged", async () => {
+    outcomes = [{ summary: PLAN }];
+    // Opened red, red after both rounds (MAX_TEAM_CI_ROUNDS), red once more
+    // when the owner's round starts; green after that round's fix.
+    github.readPullRequest
+      .mockResolvedValueOnce(RED).mockResolvedValueOnce(RED).mockResolvedValueOnce(RED).mockResolvedValueOnce(RED)
+      .mockResolvedValue(GREEN);
+    const id = await start("Build it, open a PR and merge it");
+    const failed = await finished(id, 1);
+    expect(failed.status).toBe("failed");
+    expect(failed.pr).toMatchObject({ phase: "failed", ciRounds: 2 });
+    expect(openEntries()).toHaveLength(1);
+    const [entry] = openEntries();
+    expect(entry).toMatchObject({ kind: "capped", reason: "teamCiRoundsOut", teamId: id, params: { prNumber: 41, round: 2, maxRounds: 2 } });
+    expect(entry.choices.map((c) => c.id)).toEqual(["anotherRound", "leave"]);
+
+    const answered = await inbox.answerDecision(entry.id, { choiceId: "anotherRound" }, OWNER);
+    expect(answered.entry.outcome).toMatchObject({ ok: true });
+    await until(() => team.getTeam(id)?.pr?.phase === "merged", "the merge");
+    const done = await finished(id);
+    expect(done.status).toBe("done");
+    expect(done.pr).toMatchObject({ phase: "merged", ciRounds: 3, maxCiRounds: 3 });
+    // t2 (app.js, where the failure points) went back a third time.
+    expect(workersOf("t2")).toHaveLength(4);
+    expect(github.mergePullRequest).toHaveBeenCalledTimes(1);
+    expect(done.log.map((e) => e.message)).toContain("The owner gave pull request #41 one more round of fixes (3 in all).");
+    expect(openEntries()).toEqual([]);
+  });
+});
+
+describe("a question a team's run asks the assistant", () => {
+  it("opens one entry in the run's own words; the reply reaches the asking run; a second answer does nothing", async () => {
+    holdOpen.add("t1");
+    outcomes = [{ summary: PLAN }];
+    const id = await start("Build the site");
+    await until(() => (team.getTeam(id)?.runs.filter((r) => r.role === "worker").length ?? 0) === 1, "the worker");
+    const workerId = team.getTeam(id)!.runs.find((r) => r.role === "worker")!.id;
+
+    await team.sendTeamMessage({ teamId: id, fromRunId: workerId, role: "worker", to: "owner_agent", text: "Stripe or PayPal?" });
+    // Today's delivery stays.
+    expect(gateway.gatewayWsChatSendMain).toHaveBeenCalledTimes(1);
+    expect(openEntries()).toHaveLength(1);
+    const [entry] = openEntries();
+    expect(entry).toMatchObject({ kind: "question", reason: "teamQuestion", askedBy: "agent", freeText: true, teamId: id, runId: workerId, taskId: "t1", ask: "Stripe or PayPal?", effect: "team" });
+    expect(entry.choices.map((c) => c.id)).toEqual(["reply", "leave"]);
+
+    const answered = await inbox.answerDecision(entry.id, { choiceId: "reply", text: "Stripe." }, OWNER);
+    expect(answered.entry).toMatchObject({ status: "closed", outcome: { ok: true, detail: `Sent to run ${workerId}.` } });
+    expect(runner.queueRunMessage).toHaveBeenCalledTimes(1);
+    expect(runner.queueRunMessage).toHaveBeenCalledWith(workerId, "Answer to your question, from the owner:\n\nStripe.");
+    expect((await inbox.answerDecision(entry.id, { choiceId: "reply", text: "Stripe." }, OWNER)).already).toBe(true);
+    expect(runner.queueRunMessage).toHaveBeenCalledTimes(1);
+  });
+
+  it("is superseded when the asking run ends", async () => {
+    holdOpen.add("t1");
+    outcomes = [{ summary: PLAN }];
+    const id = await start("Build the site");
+    await until(() => (team.getTeam(id)?.runs.filter((r) => r.role === "worker").length ?? 0) === 1, "the worker");
+    const workerId = team.getTeam(id)!.runs.find((r) => r.role === "worker")!.id;
+    await team.sendTeamMessage({ teamId: id, fromRunId: workerId, role: "worker", to: "owner_agent", text: "Which colour?" });
+    const [entry] = openEntries();
+    expect(entry.reason).toBe("teamQuestion");
+    holdOpen.clear();
+    await until(() => inbox.getDecision(entry.id)?.status === "closed", "the question to close");
+    expect(inbox.getDecision(entry.id)).toMatchObject({ closedReason: "superseded" });
+  });
+});
+
+describe("what opens nothing", () => {
+  it("a team the owner stopped: its open entries are superseded, and its ending opens none — rejected task and all", async () => {
+    // t1 is rejected for good while t2's worker is still going; then the owner stops the team.
+    holdOpen.add("t2");
+    outcomes = [{ summary: JSON.stringify([{ task_description: "Scaffold index.html", files_hint: ["index.html"] }, { task_description: "Write styles.css", files_hint: ["styles.css"] }]) }];
+    reviews = [REJECT, REJECT];
+    const id = await start("Build the site");
+    await until(() => team.getTeam(id)?.tasks.find((t) => t.task_id === "t1")?.status === "rejected", "t1 rejected for good");
+    const t2Worker = team.getTeam(id)!.runs.find((r) => r.role === "worker" && r.taskId === "t2")!.id;
+    await team.sendTeamMessage({ teamId: id, fromRunId: t2Worker, role: "worker", to: "owner_agent", text: "Dark or light?" });
+    const [question] = openEntries();
+    expect(question.reason).toBe("teamQuestion");
+
+    team.stopTeam(id);
+    expect(inbox.getDecision(question.id)).toMatchObject({ status: "closed", closedReason: "superseded" });
+    const stopped = await finished(id);
+    expect(stopped.status).toBe("stopped");
+    expect(stopped.tasks[0].status).toBe("rejected");
+    await sleep(50);
+    expect(openEntries()).toEqual([]);
+  });
+
+  it("a team that waits on nothing: no entry, and the one team notice as before", async () => {
+    outcomes = [{ summary: PLAN }];
+    const id = await start("Build the site");
+    const done = await finished(id);
+    expect(done.status).toBe("done");
+    expect(done.pr).toBeNull();
+    await vi.waitFor(() => expect(notify.announceCodingTeam).toHaveBeenCalledTimes(1));
+    expect(inbox.listDecisions({ status: "all" })).toEqual([]);
+    expect(ring.pushPendingAction).not.toHaveBeenCalled();
+    expect(done.tasks.every((t) => t.ownerReoffers === undefined)).toBe(true);
+  });
+});
+
+describe("a plan run as one ordinary run", () => {
+  const unlanded = () => [
+    { summary: JSON.stringify([{ task_description: "Add a pagination helper", files_hint: ["src/paginate.js"] }]) },
+    {
+      summary: "Added the pagination helper.",
+      worktree: { path: `${DIR}/.clawbox/worktrees/run-00000002`, branch: "clawbox/run-00000002", base: "main", project: DIR, removed: true, branchRemoved: false, result: { kind: "unmerged", reason: "dirty", detail: "the project folder has uncommitted changes of its own", base: null, commit: null } },
+    },
+  ];
+
+  it("whose work did not land: one entry that says where the work is, with nothing to press but leave", async () => {
+    outcomes = unlanded();
+    const id = await start("Add a pagination helper");
+    const done = await finished(id, 1);
+    expect(done).toMatchObject({ singleRun: true, status: "failed", unlanded: { branch: "clawbox/run-00000002" } });
+    expect(openEntries()).toHaveLength(1);
+    const [entry] = openEntries();
+    expect(entry).toMatchObject({ kind: "merge", reason: "teamUnlanded", teamId: id, runId: "run-00000002", params: { branch: "clawbox/run-00000002" } });
+    expect(entry.ask).toContain("branch clawbox/run-00000002");
+    expect(entry.choices.map((c) => c.id)).toEqual(["leave"]);
+  });
+
+  it("whose run already waits in the inbox: no second entry for the same wait", async () => {
+    const { deliverableDecision } = await import("@/lib/coding-decision-state");
+    const own = inbox.openDecision(deliverableDecision({ runId: "run-00000002", projectId: null, attempts: 2 }))!;
+    outcomes = unlanded();
+    const id = await start("Add a pagination helper");
+    const done = await finished(id);
+    expect(done.unlanded).toMatchObject({ branch: "clawbox/run-00000002" });
+    await sleep(50);
+    expect(openEntries().map((e) => e.id)).toEqual([own.id]);
+  });
+});

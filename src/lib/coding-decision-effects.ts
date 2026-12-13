@@ -9,7 +9,8 @@
  *
  * NOTHING HERE WIDENS WHAT A RUN MAY DO. The effects are the owner's own
  * buttons — merge, one more review round, look again, resume, tell the run —
- * pressed for them; no choice grants a tool, a folder or a permission.
+ * pressed for them; no choice grants a tool, a folder or a permission. A
+ * coding team's answers are its orchestrator's (coding-team.ts, lazily too).
  *
  * A module with entries of its own adds its effect to DECISION_EFFECTS
  * (coding-decision-state.ts) and its case here.
@@ -106,6 +107,11 @@ export async function runDecisionEffect(entry: DecisionEntry): Promise<DecisionE
         const message = decisionMessageForRun(entry);
         if (!message) return failed("There is nothing to tell the run.");
         return await tellRun(entry.runId, message);
+      }
+      case "team": {
+        if (!entry.teamId) return failed("The decision names no coding team.");
+        const team = await import("@/lib/coding-team");
+        return await team.answerTeamDecision(entry);
       }
       default:
         return failed("This decision's answer is not something this box knows how to carry out.");
