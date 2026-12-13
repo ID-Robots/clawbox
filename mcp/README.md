@@ -1087,8 +1087,10 @@ shell tool, not less and not more:
   checks that define done before it builds — 1–5 given as `acceptance` on
   `coding_agent_run`, else 3–5 drafted by the run first — and after it a separate
   checker, on the reviewer role's model and effort, reports pass, fail or
-  unverified per check with evidence; a failed check goes back to the run
-  once, and the run's verdict comes from the list (a given deliverable is one
+  unverified per check with evidence; a failed check goes back to the run,
+  each round counted against the change's fix-round cap (`fix_rounds`, with a
+  finish step's hand-back; at the cap the run waits for the owner, and with
+  the cap off it goes back once), and the run's verdict comes from the list (a given deliverable is one
   of its rows). A list the run drafted is checked only when the run changed at
   least `acceptance_min_files` files; a given list always is. Off is a run
   exactly as before, at no extra cost. With the project's finish steps on,
