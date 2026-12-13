@@ -57,7 +57,7 @@ export type LocalModelUnavailableReason = "jetson" | "not_x86" | "no_gpu" | "gpu
  * `localModels.embed.unavailable.cloudVm`, in every locale.
  */
 export const CLOUD_VM_LOCAL_EMBEDDING_DETAIL =
-  "Local memory search needs the real ClawBox. Here, memory search runs in the cloud with ClawBox AI.";
+  "Local memory search needs the real ClawBox, so it is not offered here.";
 
 export interface LocalModelGate {
   available: boolean;

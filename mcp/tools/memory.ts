@@ -189,7 +189,7 @@ const NEXT: Record<string, { code: ToolErrorCode; next: string }> = {
   local_model_unavailable: { code: "NOT_SUPPORTED_HERE", next: "This box cannot run that model. Do not retry; tell the user why in plain words and keep the model it has." },
   // Not a `kind` but the `reason` the refusal above carries on a cloud VM
   // (TASK-3413), where no model on the box is offered at all.
-  cloud_vm: { code: "NOT_SUPPORTED_HERE", next: "Local memory search is not offered on this box. Do not retry, and do not tell the user to download or install a model: tell them local memory search needs the real ClawBox, and that memory search here runs in the cloud with ClawBox AI." },
+  cloud_vm: { code: "NOT_SUPPORTED_HERE", next: "Local memory search is not offered on this box. Do not retry, and do not tell the user to download or install a model: tell them local memory search needs the real ClawBox, so it is not offered here." },
   read_failed: { code: "ENDPOINT_DOWN", next: "Try once more; if it fails again, tell the user the folder list could not be read." },
   write_failed: { code: "ENDPOINT_DOWN", next: "Try once more; if it fails again, tell the user it could not be saved." },
   unreadable: { code: "ENDPOINT_DOWN", next: "Call clawbox_health, then retry once. If it fails again, tell the user." },

@@ -476,7 +476,7 @@ describe("the embedder", () => {
   // TASK-3413: a cloud VM offers no model on the box; the assistant says so
   // and never sends the user to a download.
   describe("on a cloud VM", () => {
-    const LINE = "Local memory search needs the real ClawBox. Here, memory search runs in the cloud with ClawBox AI.";
+    const LINE = "Local memory search needs the real ClawBox, so it is not offered here.";
     const vmRow = (id: string, active: boolean) => ({ id, active, installed: false, available: false, reason: "cloud_vm", detail: LINE });
     const VM = { ...PROVIDER, source: "cloud", localInstalled: false, localModel: "qwen3-embedding-0.6b", localModels: [vmRow("qwen3-embedding-0.6b", true), vmRow("qwen3-embedding-4b", false)] };
 

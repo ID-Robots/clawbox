@@ -265,7 +265,7 @@ describe("the gate", () => {
       }
     }
     expect(CLOUD_VM_LOCAL_EMBEDDING_DETAIL).toBe(
-      "Local memory search needs the real ClawBox. Here, memory search runs in the cloud with ClawBox AI.",
+      "Local memory search needs the real ClawBox, so it is not offered here.",
     );
   });
 

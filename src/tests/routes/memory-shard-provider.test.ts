@@ -378,7 +378,7 @@ describe("POST — the local-only AI lock (TASK-2501)", () => {
 });
 
 describe("POST — on a cloud VM (TASK-3413)", () => {
-  const SENTENCE = "Local memory search needs the real ClawBox. Here, memory search runs in the cloud with ClawBox AI.";
+  const SENTENCE = "Local memory search needs the real ClawBox, so it is not offered here.";
 
   for (const [what, body] of [
     ["a bodyless POST (the model on this box)", undefined],

@@ -271,7 +271,7 @@ describe("MemoryShardEmbedderCard — on a cloud VM (TASK-3413)", () => {
   const SENTENCE = clawkeepTranslations.en["localModels.embed.unavailable.cloudVm"];
   const row = (id: string, active: boolean, reason: string | null) => ({
     id, label: id, active, installed: false, available: reason === null, reason,
-    detail: reason ? "Local memory search needs the real ClawBox. Here, memory search runs in the cloud with ClawBox AI." : null,
+    detail: reason ? "Local memory search needs the real ClawBox, so it is not offered here." : null,
   });
   const onVm = (source: "cloud" | "local") => {
     choice = {
@@ -294,9 +294,12 @@ describe("MemoryShardEmbedderCard — on a cloud VM (TASK-3413)", () => {
     });
   }
 
-  it("says it in every locale, in words of its own", () => {
+  it("says it in every locale, in words of its own, and never that the cloud runs it instead", () => {
+    // Shown whether or not the box is linked to ClawBox AI and its plan has
+    // the cloud model: it says only that the local model is not offered.
     for (const [locale, table] of Object.entries(clawkeepTranslations)) {
-      expect(table["localModels.embed.unavailable.cloudVm"], locale).toMatch(/ClawBox AI/);
+      expect(table["localModels.embed.unavailable.cloudVm"], locale).toMatch(/ClawBox/);
+      expect(table["localModels.embed.unavailable.cloudVm"], locale).not.toMatch(/ClawBox AI/);
       if (locale !== "en") expect(table["localModels.embed.unavailable.cloudVm"], locale).not.toBe(SENTENCE);
     }
   });

@@ -253,7 +253,7 @@ describe("which model (TASK-2411)", () => {
 });
 
 describe("on a cloud VM (TASK-3413)", () => {
-  const SENTENCE = "Local memory search needs the real ClawBox. Here, memory search runs in the cloud with ClawBox AI.";
+  const SENTENCE = "Local memory search needs the real ClawBox, so it is not offered here.";
 
   for (const [what, body] of [
     ["the model the box is set to (no body)", undefined],

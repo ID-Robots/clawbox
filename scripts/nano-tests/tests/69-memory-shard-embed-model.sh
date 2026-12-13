@@ -52,7 +52,7 @@ REASON=jetson REASON_WORD=Jetson CLOUD_VM=0
 if board_is_cloud_vm; then REASON=cloud_vm REASON_WORD="real ClawBox" CLOUD_VM=1; fi
 note "4B reason expected here: $REASON"
 # The one line the box says on a cloud VM (CLOUD_VM_LOCAL_EMBEDDING_DETAIL).
-VM_SENTENCE="Local memory search needs the real ClawBox. Here, memory search runs in the cloud with ClawBox AI."
+VM_SENTENCE="Local memory search needs the real ClawBox, so it is not offered here."
 
 # ---- 1. the 4B is unavailable on this box, with the reason ----------------------
 

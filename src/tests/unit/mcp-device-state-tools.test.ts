@@ -291,7 +291,7 @@ describe("local_ai_status", () => {
   // TASK-3413: on a cloud VM the memory-search model is not offered, so it is
   // never named as something the owner could install.
   it("never lists memory search as installable on a cloud VM, and says why", async () => {
-    const LINE = "Local memory search needs the real ClawBox. Here, memory search runs in the cloud with ClawBox AI.";
+    const LINE = "Local memory search needs the real ClawBox, so it is not offered here.";
     const absent = { models: INVENTORY.models.map((m) => (m.id === "embeddings" ? { ...m, installed: false, running: "not-installed", detail: "Not installed. Set it up in Memory Shard." } : m)), unavailable: [] };
     for (const [localOffered, listed] of [[false, false], [true, true]] as const) {
       apiGet.mockResolvedValue(absent);
