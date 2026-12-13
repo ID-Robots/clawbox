@@ -20,7 +20,7 @@ const CLOUD_VM_LINE = /^\s*(?:export\s+)?CLAWBOX_CLOUD_VM=(.*)$/gm;
 export async function isCloudVm(file: string = CLOUD_VM_ENV_PATH): Promise<boolean> {
   let text: string;
   try {
-    text = await fs.readFile(file, "utf8");
+    text = await fs.readFile(/* turbopackIgnore: true */ file, "utf8");
   } catch {
     return false;
   }
