@@ -153,6 +153,26 @@ describe.skipIf(!hasPython3)("gateway-pre-start.sh channel security", () => {
       expect(out.changed).toBe(false);
     });
 
+    it("drops an owned allowlist policy when sanitation leaves it no senders", () => {
+      // Only numeric ids survive sanitation, so an allowlist holding a name and
+      // nothing else ends up empty. OpenClaw reads allowlist-with-no-senders as
+      // a config problem and drops every inbound DM, and no pairing prompt is
+      // offered either — the box looks connected and nothing arrives. The
+      // preserved policy is conditional on there being someone left to allow.
+      const out = applyPolicy({
+        channels: { discord: { enabled: true, dmPolicy: "allowlist", allowFrom: ["someone#0001"] } },
+      });
+      expect(out.channels.discord).not.toHaveProperty("dmPolicy");
+      expect(out.channels.discord).not.toHaveProperty("allowFrom");
+      expect(out.changed).toBe(true);
+    });
+
+    it("drops an owned allowlist policy that arrives with no allowFrom at all", () => {
+      const out = applyPolicy({ channels: { discord: { enabled: true, dmPolicy: "allowlist" } } });
+      expect(out.channels.discord).not.toHaveProperty("dmPolicy");
+      expect(out.changed).toBe(true);
+    });
+
     it("still strips a discord pairing policy, which the pairing default covers", () => {
       const out = applyPolicy({ channels: { discord: { dmPolicy: "pairing", allowFrom: [OWNER] } } });
       expect(out.channels.discord).not.toHaveProperty("dmPolicy");

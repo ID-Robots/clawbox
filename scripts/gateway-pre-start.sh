@@ -2845,6 +2845,17 @@ if isinstance(channels, dict):
             elif _kept != _channel["allowFrom"]:
                 _channel["allowFrom"] = _kept
                 changed = True
+        # An allowlist policy with no senders is not a secure default, it is a
+        # broken one: OpenClaw treats it as a config problem and drops every
+        # inbound DM, so the box reads "channel active" while nothing arrives and
+        # no pairing prompt is ever offered. Sanitation above can empty the list
+        # on its own (only numeric ids survive), so the preserved discord
+        # allowlist has to be conditional on the list it depends on: drop the
+        # policy when it has nothing left to allow, and fall back to the pairing
+        # default, which at least reaches the owner.
+        if _channel.get("dmPolicy") == "allowlist" and not _channel.get("allowFrom"):
+            del _channel["dmPolicy"]
+            changed = True
         # Config-validity migration: a bot set up on an older OpenClaw can carry
         # a channels.<name>.groupPolicy value the current schema no longer
         # accepts (allowed: open, disabled, allowlist). One invalid value makes
