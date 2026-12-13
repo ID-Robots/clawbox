@@ -5277,7 +5277,8 @@ describe("acceptance checks on a team's tasks (TASK-3451)", () => {
 
   it("copies the list a worker drafted onto its task when it settles, and its reviewer judges it", async () => {
     const drafted = { minFiles: 3, given: false, checks: HELD, state: "ready", results: [], rounds: 0, fixRounds: 0, checkerRunId: null, checkedAt: null, note: null, chain: null, checkout: null };
-    outcomes = [{ summary: PLAN }, { summary: "index", filesTouched: ["index.html"], acceptance: drafted }, { summary: "app", filesTouched: ["app.js"] }];
+    // At the owner's size (3 files): a drafted list below it is no part of the review.
+    outcomes = [{ summary: PLAN }, { summary: "index", filesTouched: ["index.html", "style.css", "logo.svg"], acceptance: drafted }, { summary: "app", filesTouched: ["app.js"] }];
     reviews = [answer({ verdict: "accepted", notes: "" }, [["pass", "ok"], ["pass", "ok"], ["pass", "ok"]])];
     const board = await team.startTeam({ goal: "g", directory: "site", source: "owner" });
     const done = await finished(board.id);
@@ -5286,6 +5287,17 @@ describe("acceptance checks on a team's tasks (TASK-3451)", () => {
     expect(String(ofTask("reviewer", "t1")[0].task)).toContain("- c3 (command): node app.js prints ready");
     expect(done.tasks[0].acceptance).toMatchObject({ given: false, state: "passed", checks: HELD });
     expect(done.tasks[1].acceptance).toMatchObject({ state: "drafting", checks: [] });
+  });
+
+  it("leaves a drafted list below the owner's size out of the review: the reviewer is not asked for it, and the verdict is its own", async () => {
+    const drafted = { minFiles: 3, given: false, checks: HELD, state: "ready", results: [], rounds: 0, fixRounds: 0, checkerRunId: null, checkedAt: null, note: null, chain: null, checkout: null };
+    outcomes = [{ summary: PLAN }, { summary: "index", filesTouched: ["index.html"], acceptance: drafted }, { summary: "app", filesTouched: ["app.js"] }];
+    reviews = [answer({ verdict: "accepted", notes: "" }, [["pass", "ok"], ["fail", "no title"], ["pass", "ok"]])];
+    const board = await team.startTeam({ goal: "g", directory: "site", source: "owner" });
+    const done = await finished(board.id);
+    expect(done.status).toBe("done");
+    expect(String(ofTask("reviewer", "t1")[0].task)).not.toContain("Acceptance checks");
+    expect(done.tasks[0]).toMatchObject({ attempts: 1, review: { verdict: "accepted" }, acceptance: { state: "ready", results: [] } });
   });
 
   it("says on the board which of the plan's lists were dropped — the plan stands, those workers draft", async () => {

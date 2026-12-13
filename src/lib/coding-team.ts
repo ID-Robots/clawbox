@@ -3058,7 +3058,9 @@ async function reviewIn(
   const checker = opts.checker === true ? { folder: shell?.folder ?? board.directory, shell } : null;
   // The task's checks as the run is handed them: none — the briefs and the
   // task text as they always were — while it holds no list.
-  const listed = heldChecks(board, task.task_id);
+  // …and only a list that applies (`checkerApplies`: given, or its worker
+  // reached the owner's size): a drafted list below it is no part of the review.
+  const listed = checkerApplies(board, task.task_id, work.files) ? heldChecks(board, task.task_id) : [];
   // `resumeOf` names the reviewer run whose own session a re-ask continues (verdictOf).
   const start = async (resumeOf: string | null): Promise<CodingRun | { reason: string; wait: boolean } | null> => {
     // The orchestrator's own look first, as for a worker; the spawn asks
@@ -3149,6 +3151,7 @@ async function reviewIn(
     leaveUnchecked(team, task.task_id, `the reviewer gave no verdict: ${answer.reason}`, run.id);
     return { verdict: "accepted", notes: `Accepted by rule: ${answer.reason}` };
   }
+  if (!listed.length) return answer.verdict;
   return judgeChecks(team, task.task_id, { text: answer.text, runId: answer.runId }, answer.verdict, { inPlace: shell === null, workerRunId: opts.workerRunId, mode });
 }
 
