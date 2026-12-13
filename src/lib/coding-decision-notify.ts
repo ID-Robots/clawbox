@@ -22,6 +22,7 @@
  */
 import type { DecisionEntry } from "@/lib/coding-decision-state";
 import { pushPendingAction } from "@/lib/pending-actions";
+import { logSafe } from "@/lib/log-safe";
 import type { TelegramCallbackButton } from "@/lib/telegram-owner-send";
 
 export const DECISION_NOTICE_TYPE = "coding_decision";
@@ -69,7 +70,7 @@ async function post(entry: DecisionEntry, phase: "opened" | "closed"): Promise<v
   try {
     await pushPendingAction(notice(entry, phase), decisionNoticeId(entry.id));
   } catch (err) {
-    console.error(`[coding-decisions] could not post the ${phase} notice for ${entry.id}:`, err instanceof Error ? err.message : err);
+    console.error("[coding-decisions] could not post the %s notice for %s:", phase, logSafe(entry.id), err instanceof Error ? err.message : err);
   }
 }
 
@@ -200,7 +201,7 @@ async function announceToChat(entry: DecisionEntry): Promise<void> {
     try {
       await leg.send(entry);
     } catch (err) {
-      console.error(`[coding-decisions] could not post the ${leg.channel} notice for ${entry.id}:`, err instanceof Error ? err.message : err);
+      console.error("[coding-decisions] could not post the %s notice for %s:", leg.channel, logSafe(entry.id), err instanceof Error ? err.message : err);
     }
   }
 }

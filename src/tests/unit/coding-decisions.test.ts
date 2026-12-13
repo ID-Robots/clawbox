@@ -6,10 +6,12 @@
  * The run engine is mocked at the functions the effects call: what those do
  * to a real run is pinned in coding-decision-run-wiring.test.ts.
  */
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
 import fs from "fs";
 import os from "os";
 import path from "path";
+import crypto from "crypto";
+import { format } from "util";
 
 let root: string;
 vi.mock("@/lib/config-store", async (importOriginal) => {
@@ -75,6 +77,38 @@ describe("opening an entry", () => {
       askedBy: "box",
       ringId: `coding-decision:${first?.id}`,
     });
+  });
+
+  it("draws every symbol of an id uniformly from its alphabet: eight of [a-z0-9] after dec-", () => {
+    // The synchronous overload, the one the store calls.
+    const draw = vi.spyOn(crypto, "randomInt") as unknown as MockInstance<(max: number) => number>;
+    try {
+      const ids = Array.from({ length: 30 }, (_, i) => store.openDecision(state.deliverableDecision({ runId: `run-ab12cd${String(i).padStart(2, "0")}`, projectId: null, attempts: 1 }))?.id);
+      for (const id of ids) expect(id).toMatch(/^dec-[a-z0-9]{8}$/);
+      expect(new Set(ids).size).toBe(30);
+      // One uniform draw over the whole alphabet per symbol, never a byte folded onto it.
+      expect(draw).toHaveBeenCalledTimes(30 * 8);
+      for (const call of draw.mock.calls) expect(call).toEqual([36]);
+      draw.mockReturnValueOnce(35).mockReturnValueOnce(0);
+      expect(store.openDecision(state.deliverableDecision({ runId: "run-ab12cdzz", projectId: null, attempts: 1 }))?.id).toMatch(/^dec-9a[a-z0-9]{6}$/);
+    } finally {
+      draw.mockRestore();
+    }
+  });
+
+  it("logs a failed notice on one line, whatever the entry id carries", async () => {
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    const notify = await import("@/lib/coding-decision-notify");
+    ring.pushPendingAction.mockRejectedValueOnce(new Error("ring unreachable"));
+    const entry = store.openDecision(state.deliverableDecision({ runId: RUN, projectId: null, attempts: 1 }))!;
+    await flush();
+    ring.pushPendingAction.mockRejectedValueOnce(new Error("ring unreachable"));
+    await notify.announceDecisionClosed({ ...entry, id: "dec-forged\n[coding-decisions] a line nobody wrote" });
+    const lines = errors.mock.calls.filter((c) => String(c[0]).includes("could not post the")).map((c) => format(...c));
+    errors.mockRestore();
+    expect(lines).toHaveLength(2);
+    for (const line of lines) expect(line).not.toMatch(/[\r\n]/);
+    expect(lines[1]).toContain("could not post the closed notice for dec-forged");
   });
 
   it("replaces the open entry when the same waiting point now waits for something else", async () => {

@@ -22,6 +22,7 @@ import crypto from "crypto";
 import fs from "fs";
 import path, { untraced } from "@/lib/runtime-path";
 import { DATA_DIR } from "@/lib/config-store";
+import { logSafe } from "@/lib/log-safe";
 import {
   MAX_DECISION_ANSWER_CHARS,
   isDecisionChoiceId,
@@ -118,9 +119,9 @@ const clone = (e: DecisionEntry): DecisionEntry => JSON.parse(JSON.stringify(e))
 const ID_ALPHABET = "abcdefghijklmnopqrstuvwxyz0123456789";
 function newDecisionId(taken: ReadonlySet<string>): string {
   for (;;) {
-    const bytes = crypto.randomBytes(8);
+    // randomInt draws each symbol uniformly; a byte modulo 36 favoured the first four.
     let id = "dec-";
-    for (const b of bytes) id += ID_ALPHABET[b % ID_ALPHABET.length];
+    for (let i = 0; i < 8; i++) id += ID_ALPHABET[crypto.randomInt(ID_ALPHABET.length)];
     if (!taken.has(id)) return id;
   }
 }
@@ -272,7 +273,7 @@ export async function answerDecision(
         return { changed: true, value: clone(entry) };
       });
     } catch (err) {
-      console.error(`[coding-decisions] could not record the outcome of ${id}:`, err instanceof Error ? err.message : err);
+      console.error("[coding-decisions] could not record the outcome of %s:", logSafe(id), err instanceof Error ? err.message : err);
       return { ...claimed.entry, outcome: { ...outcome, at: Date.now() } };
     }
   })();
