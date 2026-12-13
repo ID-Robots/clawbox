@@ -267,6 +267,23 @@ fi
 env -u NANO_SERIAL bash -c 'source "$0"' "$LIB" > "$WORK/lib-noserial.out" 2>&1
 check "lib.sh refuses to run without a serial" test $? -eq 1
 check "...and says so as a not ok" contains "$WORK/lib-noserial.out" "not ok - no board serial"
+# release_runs_here on a cloud VM: a SKIP only for a release whose install.sh
+# was read and has no cloud-VM mode; one the board could not read, or a hop
+# that answered nothing, is a not ok, so the update test cannot end green.
+cat > "$WORK/lib-release.sh" <<'EOF'
+source "$1"
+BOARD_CLOUD_VM=yes
+board() { printf '%s\n' "$ANSWER"; }
+release_runs_here 0123456789abcdef0123456789abcdef01234567 "release"
+echo "rc=$? failed=$NANO_TEST_FAILED"
+EOF
+for answer in 0 unreadable ""; do
+  ANSWER=$answer NANO_SERIAL=SERIAL-R bash "$WORK/lib-release.sh" "$LIB" > "$WORK/lib-release-${answer:-none}.out" 2>&1
+done
+check "release_runs_here skips a release with no cloud-VM mode on a cloud VM" contains "$WORK/lib-release-0.out" "rc=1 failed=0"
+check "...saying so as a SKIP" line_matches "$WORK/lib-release-0.out" '^ok # SKIP this box is a cloud VM'
+check "...but fails a release whose install.sh the board could not read" contains "$WORK/lib-release-unreadable.out" "rc=1 failed=1"
+check "...and a hop that answered nothing" contains "$WORK/lib-release-none.out" "rc=1 failed=1"
 
 # ---- summary.sh -------------------------------------------------------------
 NANO_SERIAL=SERIAL-1 NANO_IP=192.0.2.10 NANO_LAB=lab-x NANO_SHA=abc1234 \

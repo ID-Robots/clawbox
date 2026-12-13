@@ -636,9 +636,11 @@ runtime_kept() {
 # what is said)? Always on a physical box. On a cloud VM only when that
 # release's install.sh has the cloud-VM mode (is_cloud_vm): without it the
 # install enables the WiFi access point on the VM's only network interface, and
-# the VM loses SSH and HTTP for good (TASK-3413). Otherwise says a SKIP (not ok
-# when the board could not be asked) and returns 1, so the caller ends the test
-# before it has changed anything; once the release has the mode, it runs.
+# the VM loses SSH and HTTP for good (TASK-3413). Otherwise says a SKIP when
+# the release's install.sh was read and has no cloud-VM mode, a not ok when the
+# board could not be asked or could not read it, and returns 1, so the caller
+# ends the test before it has changed anything; once the release has the mode,
+# it runs.
 release_runs_here() {
   local rc=0 n
   board_is_cloud_vm || rc=$?
@@ -656,11 +658,11 @@ release_runs_here() {
     note "this box is a cloud VM, and the $2's install.sh has its cloud-VM mode"
     return 0
   fi
-  case "$n" in
-    0) n="has no cloud-VM mode (no is_cloud_vm in its install.sh)" ;;
-    *) n="has an install.sh the board could not read, so no known cloud-VM mode" ;;
-  esac
-  skip "this box is a cloud VM, and the $2 the test would put it on (${1:0:12}) $n: its install would turn on the WiFi access point on the VM's only network interface, and the VM would lose SSH and HTTP for good"
+  if [ "$n" != 0 ]; then
+    not_ok "this box is a cloud VM, and the board could not read the install.sh of the $2 (${1:0:12}) to tell whether it has the cloud-VM mode (${n:-no answer}), so it was not put on it"
+    return 1
+  fi
+  skip "this box is a cloud VM, and the $2 the test would put it on (${1:0:12}) has no cloud-VM mode (no is_cloud_vm in its install.sh): its install would turn on the WiFi access point on the VM's only network interface, and the VM would lose SSH and HTTP for good"
   return 1
 }
 
