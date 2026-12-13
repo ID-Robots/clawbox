@@ -473,18 +473,33 @@ request, whatever its labels. As for the board, a docs-only promotion or
 
 - `HCLOUD_CI_TOKEN`, a read & write API token of a Hetzner Cloud project kept
   for CI. Only the steps that call the cloud API read it.
-- `NANO_CI_CLAWAI_TOKEN`, a ClawBox AI token on the Max plan, used only by this
-  job: the model the VM's chat and Coding Agent run on, as every lab board has
+- `NANO_CI_CLAWAI_TOKEN`, a ClawBox AI token on the Max plan made only for
+  this job and used by nothing else, so it can be revoked and replaced on its
+  own: the model the VM's chat and Coding Agent run on, as every lab board has
   one. Only the step *Connect ClawBox AI and switch the Coding Agent on* has it
   in its env. That step builds the request body with it on the runner and
   hands the body to the VM on the SSH session's stdin, where a script makes the
   calls to the box's own API (`ai-models/configure` with ClawBox AI on the
   `pro` tier, then `coding-agent/enable`) as the owner, with a session it mints
-  on the VM. The token is never on a command line, on the runner or on the VM,
-  and never printed: GitHub masks it, and everything the step prints passes
+  on the VM. The token is never on a command line, never in a file on the
+  runner, and never printed: GitHub masks it, and everything the step prints passes
   through the redactor with the token masked too. The box keeps it in its
   `data/config.json`, which no step copies off the VM, and the VM is deleted
   with it. The first step is handed only whether it is set.
+
+Both secrets are trusted to the commit under test: the steps that hold them
+run its own redactor (`scripts/public-hygiene.mjs`) and SSH helper
+(`scripts/nano-tests/vm-ci.sh`), copied to the runner's temp folder, as the
+board job runs the redactor from its checkout too. That is no wider than the
+workflow already is: on the promotion PR the workflow file itself comes from
+that commit, so it could as well change the step that holds a secret; a
+fork's PR never gets the job; and whoever may dispatch the job may also push
+a branch and dispatch the workflow from it. The job trusts the VM's SSH host
+key on first contact (`StrictHostKeyChecking=accept-new` into a known_hosts
+file of the run's own; no key is pinned through another channel): the first
+connection is the job's own SSH poll right after the cloud API returned the
+address over TLS, and every later one, the one that carries the ClawBox AI
+token included, must present that same key.
 
 Without either, the job's first step prints the notice *Cloud VM tests
 skipped* naming the missing secret(s), every later step is skipped and no VM
