@@ -2199,7 +2199,9 @@ async function runAsSingleRun(team: LiveTeam, tasks: readonly TeamTask[], source
   // Finished, and gave up on its checks: its own checker already had its fix
   // round(s) and asked the round hook with the run's id, so the team asks
   // nothing more and offers nothing more — each task is rejected, naming them.
-  const checksFailed = ranOk && !ok && last?.acceptance?.state === "failed" ? failedChecks(last.acceptance, null) : [];
+  // Read from the record itself, not from what this process saw first: a run a
+  // restarted team adopts may already have given up on its checks.
+  const checksFailed = !ok && last?.status === "gave_up" && last?.acceptance?.state === "failed" ? failedChecks(last.acceptance, null) : [];
   const landing = ok && settled && home ? runLanding({ directory: settled.directory, worktree: home.worktree ?? settled.worktree, pr: home.pr ?? settled.pr }, board.directory) : null;
   // A team in its own copy whose run opened a pull request: the run's settle
   // parks its branch for that pull request instead of merging it into the

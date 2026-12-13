@@ -5409,6 +5409,21 @@ describe("acceptance checks on a team's tasks (TASK-3451)", () => {
       expect(starts).toHaveLength(2);
     });
 
+    it("names the failed checks of a run that had already given up on them when the team first looked (a restart)", async () => {
+      inSite();
+      const gaveUp = "Acceptance checks still failing after a fix round: c2 (index.html has a <title>). This is not finished. Resume it to carry on in the same session.";
+      outcomes = [{ summary: ONE_TASK }, {
+        status: "gave_up", summary: "Built index.html.", error: gaveUp, filesTouched: [`${site}/index.html`], writes: { "index.html": "<h1>Site</h1>" },
+        acceptance: { ...checking, state: "failed", rounds: 2, fixRounds: 1, checkerRunId: "run-0000000b", checkedAt: 9, results: results(["fail", "index.html has no <title>"]) },
+      }];
+      const board = await team.startTeam({ goal: "Scaffold the site", directory: "site", source: "owner" });
+      const done = await finished(board.id);
+      expect(done.status).toBe("failed");
+      expect(done.error).toBe("The run for the plan's one task (run-00000002) finished, but its acceptance checks failed: c2. It can be resumed to carry on.");
+      expect(done.tasks[0]).toMatchObject({ status: "rejected", review: { verdict: "rejected" } });
+      expect(done.tasks[0].review?.notes).toContain("- c2: index.html has a <title> — index.html has no <title>");
+    });
+
     it("waits out a fix round still going when the wait ran out, and judges the run as its checker left it", async () => {
       inSite();
       outcomes = [{ summary: ONE_TASK }, { summary: "Built index.html.", filesTouched: [`${site}/index.html`], writes: { "index.html": "<h1>Site</h1>" }, acceptance: checking }];
