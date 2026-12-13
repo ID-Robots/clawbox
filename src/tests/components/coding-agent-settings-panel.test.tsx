@@ -405,6 +405,63 @@ describe("a box installing a missing claude again", () => {
     }
   });
 
+  /**
+   * Holds the next request to `url`: the box answers it as of the moment it
+   * is asked (the stub's state then), and the answer arrives on `release()`.
+   */
+  function holdNext(url: string, method = "GET") {
+    const inner = globalThis.fetch;
+    let release!: () => void;
+    let held = false;
+    vi.stubGlobal("fetch", vi.fn(async (input: string | URL, init?: RequestInit) => {
+      if (!held && input.toString().startsWith(url) && (init?.method ?? "GET") === method) {
+        held = true;
+        const answer = await inner(input, init);
+        return new Promise<Response>((r) => { release = () => r(answer); });
+      }
+      return inner(input, init);
+    }));
+    return { release: () => release(), held: () => held };
+  }
+
+  it("a status read while the box installs never undoes a switch saved after it was asked", async () => {
+    vi.useFakeTimers();
+    try {
+      stubFetch({ enabled: true, readiness: INSTALLING as typeof NOT_READY });
+      render(<CodingAgentSettingsPanel />);
+      await act(async () => { await vi.advanceTimersByTimeAsync(50); });
+      const toggle = screen.getByRole("switch", { name: SWITCH });
+      const poll = holdNext("/setup-api/coding-agent/status");
+      await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+      expect(poll.held()).toBe(true);
+
+      fireEvent.click(toggle);
+      await act(async () => { await vi.advanceTimersByTimeAsync(50); });
+      poll.release();
+      await act(async () => { await vi.advanceTimersByTimeAsync(50); });
+      expect(posts).toContainEqual({ url: "/setup-api/coding-agent/enable", body: { enabled: false } });
+      expect(toggle).toHaveAttribute("aria-checked", "false");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("a Retry's answer never undoes a switch saved after it was asked", async () => {
+    stubFetch({ enabled: true, readiness: FAILED });
+    render(<CodingAgentSettingsPanel />);
+    const toggle = await screen.findByRole("switch", { name: SWITCH });
+    const retry = holdNext("/setup-api/coding-agent/claude-install", "POST");
+    fireEvent.click(screen.getByTestId("coding-agent-settings-claude-retry"));
+    await waitFor(() => expect(retry.held()).toBe(true));
+
+    fireEvent.click(toggle);
+    await flush();
+    retry.release();
+    await waitFor(() => expect(posts).toContainEqual({ url: "/setup-api/coding-agent/enable", body: { enabled: false } }));
+    await flush();
+    expect(toggle).toHaveAttribute("aria-checked", "false");
+  });
+
   it("after a failed attempt shows why and a Retry that asks the box to try now", async () => {
     stubFetch({ enabled: true, readiness: FAILED });
     render(<CodingAgentSettingsPanel />);

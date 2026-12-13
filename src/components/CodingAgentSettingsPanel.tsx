@@ -427,16 +427,20 @@ export default function CodingAgentSettingsPanel() {
     void loadGithub();
   }, [loadStatus, loadGithub]);
 
+  /** The setting write in flight, if any; the next one waits behind it. */
+  const writeChain = useRef<Promise<unknown>>(Promise.resolve());
+
   // The box is installing a missing `claude` again (TASK-3412): about a
   // minute, and nothing else would re-read the status, so the "installing"
   // line would outlive the install. Re-read until it is gone; a hidden page
-  // waits.
+  // waits. Behind any write in flight (`writeChain`), as `refreshStatus`:
+  // a read answered before a save landed must not undo it on screen.
   const claudeInstalling = status?.readiness?.claudeRepair?.state === "installing";
   useEffect(() => {
     if (!claudeInstalling) return;
     const id = setInterval(() => {
       if (document.visibilityState === "hidden") return;
-      void loadStatus();
+      writeChain.current = writeChain.current.then(() => loadStatus());
     }, CLAUDE_INSTALL_POLL_MS);
     return () => clearInterval(id);
   }, [claudeInstalling, loadStatus]);
@@ -453,7 +457,7 @@ export default function CodingAgentSettingsPanel() {
         id = setTimeout(read, CLAUDE_INSTALL_POLL_MS);
         return;
       }
-      void loadStatus();
+      writeChain.current = writeChain.current.then(() => loadStatus());
     };
     id = setTimeout(read, Math.max(claudeRepair.retryAt - Date.now(), 0) + CLAUDE_INSTALL_POLL_MS);
     return () => clearTimeout(id);
@@ -537,9 +541,6 @@ export default function CodingAgentSettingsPanel() {
       return fallback;
     }
   };
-
-  /** The setting write in flight, if any; the next one waits behind it. */
-  const writeChain = useRef<Promise<unknown>>(Promise.resolve());
 
   /**
    * One writer for every setting — the route takes any one field and answers
@@ -699,20 +700,28 @@ export default function CodingAgentSettingsPanel() {
     }
   };
 
-  /** The owner's Retry after the box failed to install a missing `claude` again. */
-  const retryClaudeInstall = async () => {
-    setBusy("claude-install");
-    setError(null);
-    try {
-      const res = await fetch("/setup-api/coding-agent/claude-install", { method: "POST" });
-      if (!res.ok) throw new Error(await readError(res, t("codingAgent.claudeInstallRetryFailed")));
-      setStatus(await res.json() as AgentStatus);
-      notifyCodingAgentChanged();
-    } catch (err) {
-      setError({ slot: "settings", message: err instanceof Error ? err.message : t("codingAgent.claudeInstallRetryFailed") });
-    } finally {
-      setBusy(null);
-    }
+  /**
+   * The owner's Retry after the box failed to install a missing `claude`
+   * again. Its answer is the whole status, so it waits its turn on
+   * `writeChain` like a save: it settles on its own (it catches).
+   */
+  const retryClaudeInstall = (): Promise<unknown> => {
+    const next = writeChain.current.then(async () => {
+      setBusy("claude-install");
+      setError(null);
+      try {
+        const res = await fetch("/setup-api/coding-agent/claude-install", { method: "POST" });
+        if (!res.ok) throw new Error(await readError(res, t("codingAgent.claudeInstallRetryFailed")));
+        setStatus(await res.json() as AgentStatus);
+        notifyCodingAgentChanged();
+      } catch (err) {
+        setError({ slot: "settings", message: err instanceof Error ? err.message : t("codingAgent.claudeInstallRetryFailed") });
+      } finally {
+        setBusy(null);
+      }
+    });
+    writeChain.current = next;
+    return next;
   };
 
   if (loading) {
