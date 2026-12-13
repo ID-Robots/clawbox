@@ -204,6 +204,23 @@ describe("a reviewer's acceptance checks (TASK-3451)", () => {
     expect(reviewerTask({ ...base, report: "r".repeat(TEAM_TASK_CHARS), checks })).toContain("- c2 (file): index.html has a <title>");
   });
 
+  it("keeps every check whole at the stored maxima: the description and the goal make room, never the checks", () => {
+    const five = [1, 2, 3, 4, 5].map((n) => ({ id: `c${n}`, text: `check ${n} ${"t".repeat(280)} end${n}`, evidence: "command" as const, origin: "agent" as const }));
+    const text = reviewerTask({
+      taskId: "t1",
+      description: "d".repeat(6_000),
+      goal: "g".repeat(4_000),
+      files: Array.from({ length: 50 }, (_, i) => `src/a/rather/long/path/to/module-${i}/index.ts`),
+      strayed: Array.from({ length: 40 }, (_, i) => `lib/elsewhere/helper-${i}.ts`),
+      report: "r".repeat(3_000),
+      checkout: { folder: "/p/.clawbox/worktrees/review-t1", branch: "clawbox/team-x", base: "main", project: "/p" },
+      checks: five,
+    });
+    expect(text.length).toBeLessThanOrEqual(TEAM_TASK_CHARS);
+    for (const c of five) expect(text).toContain(`- ${c.id} (command): ${c.text}`);
+    expect(text).toContain("Your folder: /p/.clawbox/worktrees/review-t1");
+  });
+
   it("redacts a check's evidence before bounding it, as the checker's parser does", () => {
     const secret = "sk-live-0123456789abcdefghijklmnopqrstuv";
     const answer = JSON.stringify({ verdict: "accepted", notes: "fine", checks: [

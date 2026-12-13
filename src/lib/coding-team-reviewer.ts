@@ -130,19 +130,36 @@ export interface ReviewCheckout {
  * a test or a helper beside the task's files is usually the task's own),
  * what the worker said — inside TEAM_TASK_CHARS.
  */
+/** What the labels, separators and the start of the report take in a reviewer's task text, beside its parts. */
+const REVIEW_TASK_ROOM_RESERVE = 600;
+
 export function reviewerTask(input: { taskId: string; description: string; files: string[]; strayed?: string[]; report: string; goal: string; checkout?: ReviewCheckout | null; checks?: readonly AcceptanceCheck[] | null }): string {
   const named = input.files.slice(0, MAX_REVIEW_FILES);
   const more = input.files.length - named.length;
   const strayed = (input.strayed ?? []).slice(0, MAX_REVIEW_FILES);
   const checkout = input.checkout;
+  const folderLine = checkout ? `Your folder: ${checkout.folder} — a throwaway checkout of the team's branch ${checkout.branch}${checkout.base ? `, forked from ${checkout.base}` : ""}. The project itself is at ${checkout.project}; if the checks need its dependencies, link them (ln -s ${checkout.project}/node_modules node_modules) or install them here.` : "";
+  const filesLine = input.files.length ? `Files the worker changed:\n${named.map((f) => `- ${f}`).join("\n")}${more > 0 ? `\n- … and ${more} more` : ""}` : "The worker's branch changed no files.";
+  const strayedLine = strayed.length ? `Files outside the task's hint (judge whether they belong to the task — a test or a helper beside its files usually does; a change to another task's files does not):\n${strayed.map((f) => `- ${f}`).join("\n")}` : "";
+  // Before the report, which the cut below takes first: the checks are what the verdict is read against.
+  const checksBlock = input.checks?.length ? `Acceptance checks — this task is done when they hold; answer a result for each beside your verdict:\n${input.checks.map((c) => `- ${c.id} (${c.evidence}): ${c.text}`).join("\n")}` : "";
+  // With checks, the description and the goal make room for them and for the
+  // folder and file lines: the cut below takes the report, never a check.
+  let description = input.description;
+  let goal = input.goal;
+  if (checksBlock) {
+    const room = TEAM_TASK_CHARS - REVIEW_TASK_ROOM_RESERVE - [folderLine, filesLine, strayedLine, checksBlock].reduce((n, part) => n + part.length, 0);
+    const clip = (t: string, n: number) => (t.length > n ? `${t.slice(0, Math.max(0, n - 1))}…` : t);
+    goal = clip(goal, Math.max(100, Math.floor(room * 0.3)));
+    description = clip(description, Math.max(100, room - goal.length));
+  }
   const text = [
-    `Review task ${input.taskId}: ${input.description}`,
-    `Team goal, for context: ${input.goal}`,
-    checkout ? `Your folder: ${checkout.folder} — a throwaway checkout of the team's branch ${checkout.branch}${checkout.base ? `, forked from ${checkout.base}` : ""}. The project itself is at ${checkout.project}; if the checks need its dependencies, link them (ln -s ${checkout.project}/node_modules node_modules) or install them here.` : "",
-    input.files.length ? `Files the worker changed:\n${named.map((f) => `- ${f}`).join("\n")}${more > 0 ? `\n- … and ${more} more` : ""}` : "The worker's branch changed no files.",
-    strayed.length ? `Files outside the task's hint (judge whether they belong to the task — a test or a helper beside its files usually does; a change to another task's files does not):\n${strayed.map((f) => `- ${f}`).join("\n")}` : "",
-    // Before the report, which the cut below takes first: the checks are what the verdict is read against.
-    input.checks?.length ? `Acceptance checks — this task is done when they hold; answer a result for each beside your verdict:\n${input.checks.map((c) => `- ${c.id} (${c.evidence}): ${c.text}`).join("\n")}` : "",
+    `Review task ${input.taskId}: ${description}`,
+    `Team goal, for context: ${goal}`,
+    folderLine,
+    filesLine,
+    strayedLine,
+    checksBlock,
     `The worker's report:\n${input.report.trim() || "(none)"}`,
   ].filter(Boolean).join("\n\n");
   return text.length > TEAM_TASK_CHARS ? `${text.slice(0, TEAM_TASK_CHARS - 1)}…` : text;
