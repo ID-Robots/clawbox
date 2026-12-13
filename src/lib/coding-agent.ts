@@ -413,7 +413,6 @@ import {
   parseCheckerAnswer,
   parseRunAcceptance,
   readAcceptanceInput,
-  type AcceptanceCheck,
   type AcceptanceRefusalCode,
   type AcceptanceResult,
   type RunAcceptance,
