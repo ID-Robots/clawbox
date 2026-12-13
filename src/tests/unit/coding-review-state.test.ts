@@ -261,6 +261,23 @@ describe("decideReviewRound", () => {
     expect(verdict.action === "done" && verdict.detail).toContain("main");
   });
 
+  it("says what the owner is asked where it decides it, for the decision inbox", () => {
+    // Out of rounds, not vouched for, held by the base or a label: each is a
+    // different question to the owner. Every other hand-back (a ceiling, a
+    // closed pull request, no checks) carries none — "look at it again".
+    expect(decideReviewRound({ ...base, round: 3, snapshot: snap({ checks: [check("build", "fail")] }) }))
+      .toMatchObject({ state: "needs_owner", reason: "reviewRoundsOut" });
+    expect(decideReviewRound({ ...base, reviewOk: false, snapshot: snap() }))
+      .toMatchObject({ state: "needs_owner", reason: "reviewUnvouched" });
+    expect(decideReviewRound({ ...base, autoMerge: true, base: "main", snapshot: snap() }))
+      .toMatchObject({ state: "needs_owner", reason: "reviewHeld" });
+    expect(decideReviewRound({ ...base, autoMerge: true, snapshot: snap({ labels: ["do-not-merge"] }) }))
+      .toMatchObject({ state: "needs_owner", reason: "reviewHeld" });
+    const closed = decideReviewRound({ ...base, snapshot: snap({ state: "CLOSED" }) });
+    expect(closed).toMatchObject({ state: "needs_owner" });
+    expect(closed.action === "done" && closed.reason).toBeUndefined();
+  });
+
   it("merges into master, because every repository this device makes is on it", () => {
     // `git init` here has no init.defaultBranch, so refusing master would
     // switch the merge off for exactly the projects it exists for.

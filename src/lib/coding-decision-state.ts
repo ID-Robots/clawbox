@@ -1,0 +1,462 @@
+/**
+ * The decision inbox's shapes and words: one entry for every point where a
+ * Coding Agent run or team waits on a person — a pull request to merge, a cap
+ * that ran out, a question the agent asked, an approval only the owner gives.
+ *
+ * PURE and browser-safe: types, vocabularies as exported const arrays (the
+ * app keys its translations on `reason` and on choice ids), the defensive
+ * parse of a stored entry, and the builders of the box's own entries. The
+ * store is src/lib/coding-decisions.ts; what an answer does is
+ * src/lib/coding-decision-effects.ts.
+ *
+ * WORDS. `ask`, `unblocks` and a choice's `label` are the box's own English
+ * sentences, built from facts it holds (a run id, a pull request number, a
+ * count). The one exception is an entry `askedBy: "agent"`, whose `ask` is
+ * the run's own words — never put in front of the owner as the box's, and
+ * never in a desktop notice (coding-decision-notify.ts). `params` carries
+ * numbers and ids only, for the app to word the entry in the owner's language.
+ */
+
+export const DECISION_KINDS = ["merge", "capped", "question", "approval"] as const;
+export type DecisionKind = (typeof DECISION_KINDS)[number];
+
+export const DECISION_STATUSES = ["open", "closed"] as const;
+export type DecisionStatus = (typeof DECISION_STATUSES)[number];
+
+export const DECISION_CLOSED_REASONS = ["answered", "superseded"] as const;
+export type DecisionClosedReason = (typeof DECISION_CLOSED_REASONS)[number];
+
+export const DECISION_ASKED_BY = ["box", "agent"] as const;
+export type DecisionAskedBy = (typeof DECISION_ASKED_BY)[number];
+
+export const DECISION_ANSWER_BY = ["owner", "assistant"] as const;
+export type DecisionAnswerBy = (typeof DECISION_ANSWER_BY)[number];
+
+export const DECISION_ANSWER_VIA = ["app", "desktop", "telegram", "assistant"] as const;
+export type DecisionAnswerVia = (typeof DECISION_ANSWER_VIA)[number];
+
+/**
+ * Why an entry exists — what the app translates. Single runs (this module's
+ * builders), then a coding team's. Another module may use a reason of its own
+ * (any camelCase word, see isDecisionReason); the app words an unknown one
+ * with `ask` as it is.
+ */
+export const DECISION_REASONS = [
+  "reviewClean",
+  "reviewRoundsOut",
+  "reviewStalled",
+  "reviewHeld",
+  "reviewUnvouched",
+  "deliverableMissing",
+  "runQuestion",
+  "teamPrGreen",
+  "teamPrLeftOpen",
+  "teamCiRoundsOut",
+  "teamTaskRejected",
+  "teamUnlanded",
+  "teamQuestion",
+] as const;
+export type KnownDecisionReason = (typeof DECISION_REASONS)[number];
+/** The single-run review endings a review loop decides (decideReviewRound) and settleReview records. */
+export type ReviewDecisionReason = "reviewClean" | "reviewRoundsOut" | "reviewStalled" | "reviewHeld" | "reviewUnvouched";
+
+/** What a person can answer. `leave` is everywhere and does nothing but close the entry. */
+export const DECISION_CHOICE_IDS = ["mergeNow", "anotherRound", "checkAgain", "tryAgain", "reply", "leave"] as const;
+export type DecisionChoiceId = (typeof DECISION_CHOICE_IDS)[number];
+
+/**
+ * What an answer does, as DATA on the entry so it survives a restart: the
+ * dispatcher in coding-decision-effects.ts reads it with the chosen id.
+ *  - none: nothing beyond closing the entry.
+ *  - reviewLoop: a single run's review loop (mergeNow, anotherRound, checkAgain).
+ *  - resumeRun: resume a paused or given-up run in place (tryAgain).
+ *  - tellRun: the generic one — the typed reply, or the chosen label, goes to
+ *    the run as a message, and a paused or given-up run is resumed (a run that
+ *    ended with a resumable session gets a follow-up turn).
+ */
+export const DECISION_EFFECTS = ["none", "reviewLoop", "resumeRun", "tellRun"] as const;
+export type DecisionEffect = (typeof DECISION_EFFECTS)[number];
+
+export interface DecisionChoice {
+  id: DecisionChoiceId;
+  label: string;
+  recommended?: boolean;
+}
+
+export interface DecisionAnswer {
+  choiceId: DecisionChoiceId;
+  text: string | null;
+  by: DecisionAnswerBy;
+  via: DecisionAnswerVia;
+  /** The signed-in person's name when the box knows it, else null. */
+  name: string | null;
+  at: number;
+}
+
+export interface DecisionOutcome {
+  ok: boolean;
+  /** The box's words on what the answer did, or why it could not. */
+  detail: string | null;
+  at: number;
+}
+
+export type DecisionParams = Record<string, number | string>;
+
+export interface DecisionEntry {
+  /** `dec-` + 8 of [a-z0-9]. */
+  id: string;
+  /** The waiting point: one OPEN entry per key (see openDecision). */
+  key: string;
+  kind: DecisionKind;
+  /** A DECISION_REASONS word, or another module's camelCase one. */
+  reason: string;
+  /** Numbers and ids only. */
+  params: DecisionParams;
+  runId: string | null;
+  teamId: string | null;
+  taskId: string | null;
+  projectId: string | null;
+  ask: string;
+  unblocks: string;
+  askedBy: DecisionAskedBy;
+  /** The recommended choice first. */
+  choices: DecisionChoice[];
+  /** Whether a typed answer is offered (the `reply` choice carries it). */
+  freeText: boolean;
+  status: DecisionStatus;
+  createdAt: number;
+  closedAt: number | null;
+  closedReason: DecisionClosedReason | null;
+  /**
+   * The answer that closed it. On an OPEN entry with `outcome.ok === false`,
+   * the last answer whose effect failed — the entry was re-opened so it can be
+   * answered again.
+   */
+  answer: DecisionAnswer | null;
+  outcome: DecisionOutcome | null;
+  effect: DecisionEffect;
+}
+
+/** What a module hands openDecision. Everything not given takes its empty value. */
+export interface OpenDecisionInput {
+  key: string;
+  kind: DecisionKind;
+  reason: string;
+  params?: DecisionParams;
+  runId?: string | null;
+  teamId?: string | null;
+  taskId?: string | null;
+  projectId?: string | null;
+  ask: string;
+  unblocks: string;
+  askedBy?: DecisionAskedBy;
+  choices: DecisionChoice[];
+  freeText?: boolean;
+  effect?: DecisionEffect;
+}
+
+export const DECISION_ID_RE = /^dec-[a-z0-9]{8}$/;
+/** Run, team, task and project ids, and a key's parts: no spaces, nothing a path or a shell reads. */
+export const DECISION_REF_RE = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,159}$/;
+const PARAM_NAME_RE = /^[a-z][A-Za-z0-9]{0,39}$/;
+const PARAM_STRING_RE = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}$/;
+const REASON_RE = /^[a-z][A-Za-z0-9]{2,39}$/;
+export const MAX_DECISION_ASK_CHARS = 2_000;
+export const MAX_DECISION_UNBLOCKS_CHARS = 500;
+export const MAX_DECISION_LABEL_CHARS = 80;
+/** A typed answer: room for the frame the box puts around it inside a run message (MAX_RUN_MESSAGE_CHARS). */
+export const MAX_DECISION_ANSWER_CHARS = 3_500;
+const MAX_PARAMS = 12;
+
+function isOneOf<T extends string>(list: readonly T[], v: unknown): v is T {
+  return typeof v === "string" && (list as readonly string[]).includes(v);
+}
+
+export const isDecisionKind = (v: unknown): v is DecisionKind => isOneOf(DECISION_KINDS, v);
+export const isDecisionChoiceId = (v: unknown): v is DecisionChoiceId => isOneOf(DECISION_CHOICE_IDS, v);
+export const isDecisionEffect = (v: unknown): v is DecisionEffect => isOneOf(DECISION_EFFECTS, v);
+export const isDecisionAnswerVia = (v: unknown): v is DecisionAnswerVia => isOneOf(DECISION_ANSWER_VIA, v);
+export const isKnownDecisionReason = (v: unknown): v is KnownDecisionReason => isOneOf(DECISION_REASONS, v);
+/** A known reason, or any camelCase word another module chose. */
+export function isDecisionReason(v: unknown): v is string {
+  return typeof v === "string" && REASON_RE.test(v);
+}
+
+/** One line of the box's own words: control characters out, whitespace folded, bounded. */
+function oneLine(v: unknown, max: number): string {
+  if (typeof v !== "string") return "";
+  return v.replace(/[\u0000-\u001f\u007f]+/g, " ").replace(/\s+/g, " ").trim().slice(0, max);
+}
+
+/** A run's words keep their line breaks; nothing else that is not plain text. */
+function plainText(v: unknown, max: number): string {
+  if (typeof v !== "string") return "";
+  return v.replace(/\r\n?/g, "\n").replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, "").trim().slice(0, max);
+}
+
+function ref(v: unknown): string | null {
+  return typeof v === "string" && DECISION_REF_RE.test(v) ? v : null;
+}
+
+/** Numbers and ids only — anything else is dropped, never stored. */
+export function cleanDecisionParams(raw: unknown): DecisionParams {
+  const out: DecisionParams = {};
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return out;
+  for (const [name, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (Object.keys(out).length >= MAX_PARAMS) break;
+    if (!PARAM_NAME_RE.test(name)) continue;
+    if (typeof value === "number" && Number.isFinite(value)) out[name] = value;
+    else if (typeof value === "string" && PARAM_STRING_RE.test(value)) out[name] = value;
+  }
+  return out;
+}
+
+/**
+ * The choices as stored: known ids, each once, labels bounded, at most one
+ * recommended — and that one FIRST, whatever order the caller gave.
+ */
+export function cleanDecisionChoices(raw: unknown): DecisionChoice[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const out: DecisionChoice[] = [];
+  let recommended = false;
+  for (const c of raw) {
+    if (!c || typeof c !== "object") continue;
+    const { id, label } = c as { id?: unknown; label?: unknown; recommended?: unknown };
+    if (!isDecisionChoiceId(id) || seen.has(id)) continue;
+    const text = oneLine(label, MAX_DECISION_LABEL_CHARS);
+    if (!text) continue;
+    seen.add(id);
+    const rec = (c as { recommended?: unknown }).recommended === true && !recommended;
+    if (rec) recommended = true;
+    out.push(rec ? { id, label: text, recommended: true } : { id, label: text });
+  }
+  const first = out.findIndex((c) => c.recommended);
+  if (first > 0) out.unshift(...out.splice(first, 1));
+  return out;
+}
+
+/** A new entry's fields from a caller's input, or null when it is not one. Pure: no id, no clock. */
+export function normalizeOpenDecision(input: OpenDecisionInput): Omit<DecisionEntry, "id" | "createdAt"> | null {
+  if (!input || typeof input !== "object") return null;
+  const key = typeof input.key === "string" && input.key.length <= 200 && DECISION_REF_RE.test(input.key) ? input.key : null;
+  if (!key || !isDecisionKind(input.kind) || !isDecisionReason(input.reason)) return null;
+  const askedBy: DecisionAskedBy = input.askedBy === "agent" ? "agent" : "box";
+  const ask = askedBy === "agent" ? plainText(input.ask, MAX_DECISION_ASK_CHARS) : oneLine(input.ask, MAX_DECISION_ASK_CHARS);
+  const unblocks = oneLine(input.unblocks, MAX_DECISION_UNBLOCKS_CHARS);
+  const choices = cleanDecisionChoices(input.choices);
+  if (!ask || choices.length === 0) return null;
+  const freeText = input.freeText === true;
+  return {
+    key,
+    kind: input.kind,
+    reason: input.reason,
+    params: cleanDecisionParams(input.params),
+    runId: ref(input.runId),
+    teamId: ref(input.teamId),
+    taskId: ref(input.taskId),
+    projectId: ref(input.projectId),
+    ask,
+    unblocks,
+    askedBy,
+    choices,
+    freeText,
+    status: "open",
+    closedAt: null,
+    closedReason: null,
+    answer: null,
+    outcome: null,
+    effect: isDecisionEffect(input.effect) ? input.effect : "none",
+  };
+}
+
+function num(v: unknown): number | null {
+  return typeof v === "number" && Number.isFinite(v) ? v : null;
+}
+
+/** A stored entry read defensively: a damaged one is dropped rather than shown half. */
+export function parseDecisionEntry(raw: unknown): DecisionEntry | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const r = raw as Record<string, unknown>;
+  if (typeof r.id !== "string" || !DECISION_ID_RE.test(r.id)) return null;
+  const createdAt = num(r.createdAt);
+  if (createdAt === null) return null;
+  const base = normalizeOpenDecision(r as unknown as OpenDecisionInput);
+  if (!base) return null;
+  // Stored choices are kept as stored (they were cleaned on the way in).
+  const status: DecisionStatus = r.status === "closed" ? "closed" : "open";
+  const a = r.answer as Record<string, unknown> | null | undefined;
+  const answer: DecisionAnswer | null = a && typeof a === "object" && isDecisionChoiceId(a.choiceId) && num(a.at) !== null
+    ? {
+      choiceId: a.choiceId,
+      text: typeof a.text === "string" ? a.text : null,
+      by: a.by === "assistant" ? "assistant" : "owner",
+      via: isDecisionAnswerVia(a.via) ? a.via : "app",
+      name: typeof a.name === "string" ? a.name : null,
+      at: num(a.at)!,
+    }
+    : null;
+  const o = r.outcome as Record<string, unknown> | null | undefined;
+  const outcome: DecisionOutcome | null = o && typeof o === "object" && typeof o.ok === "boolean"
+    ? { ok: o.ok, detail: typeof o.detail === "string" ? o.detail : null, at: num(o.at) ?? createdAt }
+    : null;
+  return {
+    ...base,
+    id: r.id,
+    createdAt,
+    status,
+    closedAt: status === "closed" ? num(r.closedAt) ?? createdAt : null,
+    closedReason: status === "closed" ? (r.closedReason === "superseded" ? "superseded" : "answered") : null,
+    answer,
+    outcome,
+  };
+}
+
+// ── The single run's entries ────────────────────────────────────────────────
+//
+// Built here rather than inline in the run engine so the words are in one
+// pure place, pinned by the unit tests, and the engine's hooks stay one line.
+
+/** The review loop's entry for a run: one open at a time. */
+export function reviewDecisionKey(runId: string): string {
+  return `review:${runId}`;
+}
+
+export function deliverableDecisionKey(runId: string): string {
+  return `deliverable:${runId}`;
+}
+
+/** One entry per distinct question of a run: the same words asked again are the same entry. */
+export function runQuestionDecisionKey(runId: string, text: string): string {
+  let h = 2166136261;
+  for (let i = 0; i < text.length; i++) {
+    h ^= text.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return `question:${runId}:${(h >>> 0).toString(36)}`;
+}
+
+/** A branch name the box may say, or null — what GitHub hands back is not the box's to repeat otherwise. */
+function sayableBranch(base: string | null | undefined): string | null {
+  return typeof base === "string" && PARAM_STRING_RE.test(base) ? base : null;
+}
+
+const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+
+export interface ReviewDecisionFacts {
+  runId: string;
+  projectId: string | null;
+  prNumber: number;
+  base: string | null;
+  round: number;
+  maxRounds: number;
+  reason: ReviewDecisionReason;
+  /** For reviewHeld: whether the base is protected (else a hold label holds it). */
+  protectedBase?: boolean;
+}
+
+/**
+ * The entry a single run's review loop leaves when it ends without a merge.
+ * `mergeNow` is never offered over a protected base: the box does not merge
+ * there, on an answer or otherwise.
+ */
+export function reviewDecision(f: ReviewDecisionFacts): OpenDecisionInput {
+  const pr = `pull request #${f.prNumber}`;
+  const base = sayableBranch(f.base);
+  const params: DecisionParams = { prNumber: f.prNumber, round: f.round, maxRounds: f.maxRounds };
+  if (base) params.base = base;
+  const common = {
+    key: reviewDecisionKey(f.runId),
+    reason: f.reason,
+    params,
+    runId: f.runId,
+    projectId: f.projectId,
+    askedBy: "box" as const,
+    effect: "reviewLoop" as const,
+  };
+  const leave = (label: string, recommended = false): DecisionChoice => (recommended ? { id: "leave", label, recommended } : { id: "leave", label });
+  switch (f.reason) {
+    case "reviewClean":
+      return {
+        ...common,
+        kind: "merge",
+        ask: `The ${pr} of run ${f.runId} is green and nothing on it is unresolved. Merge it now?`,
+        unblocks: `Merging lands the run's work on ${base ?? "its base branch"}.`,
+        choices: [{ id: "mergeNow", label: "Merge now", recommended: true }, leave("Leave it open")],
+      };
+    case "reviewRoundsOut":
+      return {
+        ...common,
+        kind: "capped",
+        ask: `${plural(f.round, "review round", "review rounds")} did not clear the ${pr} of run ${f.runId}. Give it one more round?`,
+        unblocks: "One more round hands what is still wrong back to the run to fix, then watches the pull request again.",
+        choices: [{ id: "anotherRound", label: "One more round", recommended: true }, leave("Leave it to me")],
+      };
+    case "reviewUnvouched":
+      return {
+        ...common,
+        kind: "approval",
+        ask: `Nothing is outstanding on the ${pr} of run ${f.runId}, but its automatic review pass did not finish cleanly, so it was not merged. Merge it anyway?`,
+        unblocks: "Merging it anyway is your call; left alone, the pull request stays open.",
+        choices: f.protectedBase
+          ? [leave("Leave it open", true)]
+          : [leave("Leave it open", true), { id: "mergeNow", label: "Merge it anyway" }],
+      };
+    case "reviewHeld":
+      params.heldBy = f.protectedBase ? "base" : "label";
+      return {
+        ...common,
+        kind: "merge",
+        ask: f.protectedBase
+          ? `The ${pr} of run ${f.runId} is ready, but it targets ${base ?? "a protected branch"} and ClawBox never merges into that branch. Merge it yourself on GitHub.`
+          : `The ${pr} of run ${f.runId} is ready, but it carries a hold label, so ClawBox leaves the merge to you. Merge it yourself on GitHub.`,
+        unblocks: "Nothing on this box waits on it; the merge is yours to make.",
+        choices: [leave("I will merge it myself", true)],
+      };
+    case "reviewStalled":
+    default:
+      return {
+        ...common,
+        reason: "reviewStalled",
+        kind: "merge",
+        ask: `The review loop of the ${pr} of run ${f.runId} stopped before a merge and needs you to look at it. Check it again?`,
+        unblocks: "Checking again watches the pull request's checks and review afresh, as the loop did.",
+        choices: [{ id: "checkAgain", label: "Check again", recommended: true }, leave("Leave it to me")],
+      };
+  }
+}
+
+/** A run that worked, said it was done, and did not leave its deliverable behind (giveUp). */
+export function deliverableDecision(f: { runId: string; projectId: string | null; attempts: number }): OpenDecisionInput {
+  return {
+    key: deliverableDecisionKey(f.runId),
+    kind: "capped",
+    reason: "deliverableMissing",
+    params: { attempts: f.attempts },
+    runId: f.runId,
+    projectId: f.projectId,
+    askedBy: "box",
+    effect: "resumeRun",
+    ask: `Run ${f.runId} stopped after ${plural(f.attempts, "attempt", "attempts")} without leaving its deliverable. Try again?`,
+    unblocks: "Trying again resumes the run in the same session, with everything it did still on disk.",
+    choices: [{ id: "tryAgain", label: "Try again", recommended: true }, { id: "leave", label: "Leave it" }],
+  };
+}
+
+/** A question or blocker a single run sent the assistant (coding-run-report.ts). `text` is the run's own. */
+export function runQuestionDecision(f: { runId: string; projectId: string | null; text: string }): OpenDecisionInput {
+  return {
+    key: runQuestionDecisionKey(f.runId, f.text),
+    kind: "question",
+    reason: "runQuestion",
+    params: {},
+    runId: f.runId,
+    projectId: f.projectId,
+    askedBy: "agent",
+    effect: "tellRun",
+    freeText: true,
+    ask: f.text,
+    unblocks: `Your answer goes to run ${f.runId} as its next message.`,
+    choices: [{ id: "reply", label: "Reply", recommended: true }, { id: "leave", label: "Leave it" }],
+  };
+}

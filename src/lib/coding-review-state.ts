@@ -17,6 +17,7 @@
  * pass is). This module is the part of that loop with no side effects, so the
  * decisions can be pinned by tests against real `gh` JSON.
  */
+import type { ReviewDecisionReason } from "@/lib/coding-decision-state";
 
 /** How often a waiting review round re-reads GitHub, when nothing overrides it. */
 export const DEFAULT_REVIEW_POLL_MS = 180_000;
@@ -465,7 +466,9 @@ export type ReviewDecision =
    *  then keep watching. */
   | { action: "ask_coderabbit" }
   | { action: "merge" }
-  | { action: "done"; state: Exclude<ReviewLoopState, "polling" | "working">; detail: string | null };
+  /** `reason`: what the owner is asked, for the endings that ask something
+   *  other than "look again" (the decision inbox, coding-decision-state.ts). */
+  | { action: "done"; state: Exclude<ReviewLoopState, "polling" | "working">; detail: string | null; reason?: ReviewDecisionReason };
 
 /** The actionable half of a snapshot — what a round would ask the run to fix. */
 export interface ReviewProblems {
@@ -724,6 +727,7 @@ export function decideReviewRound(input: {
         detail: round === 0
           ? describeProblems(problems)
           : `${round} review ${round === 1 ? "round" : "rounds"} did not clear it. ${describeProblems(problems)}`,
+        reason: "reviewRoundsOut",
       };
     }
     return { action: "feedback", problems };
@@ -759,6 +763,7 @@ export function decideReviewRound(input: {
       action: "done",
       state: "needs_owner",
       detail: "Nothing is outstanding on GitHub, but the automatic review pass did not finish cleanly, so this was not merged.",
+      reason: "reviewUnvouched",
     };
   }
   // Whether the box may finish the job is the owner's call.
@@ -770,6 +775,7 @@ export function decideReviewRound(input: {
       action: "done",
       state: "needs_owner",
       detail: `Everything is green, but this pull request targets ${base} and ClawBox never merges into that branch. Merge it yourself.`,
+      reason: "reviewHeld",
     };
   }
   if (carriesHoldLabel(snapshot.labels)) {
@@ -777,6 +783,7 @@ export function decideReviewRound(input: {
       action: "done",
       state: "needs_owner",
       detail: "Everything is green, but the pull request carries a hold label, so ClawBox leaves the merge to you.",
+      reason: "reviewHeld",
     };
   }
   // Every check, CodeRabbit's included, as it always was: a repository whose

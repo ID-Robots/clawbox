@@ -375,6 +375,15 @@ import {
   type ReviewLoop,
   type ReviewSnapshot,
 } from "@/lib/coding-review";
+import { carriesHoldLabel, isProtectedMergeBase } from "@/lib/coding-review-state";
+import {
+  deliverableDecision,
+  deliverableDecisionKey,
+  reviewDecision,
+  reviewDecisionKey,
+  type ReviewDecisionReason,
+} from "@/lib/coding-decision-state";
+import { openDecision, supersedeDecisions } from "@/lib/coding-decisions";
 import {
   completionNudge,
   gaveUpReason,
@@ -11324,6 +11333,9 @@ function settleReview(
   run: CodingRun,
   state: "clean" | "merged" | "needs_owner" | "failed",
   detail: string | null,
+  /** What the owner is asked, where the loop decided it (decideReviewRound);
+   *  any other `needs_owner` asks them to look again. */
+  reason?: ReviewDecisionReason,
 ): void {
   if (!run.review) return;
   const said = detail ?? (state === "clean" ? REVIEW_CLEAN_DETAIL : null);
@@ -11342,6 +11354,105 @@ function settleReview(
     persist(true);
   }
   console.error(`[coding-agent] ${run.id} review loop ended: ${state}`);
+  noteReviewDecision(run, state, reason);
+}
+
+/**
+ * The decision inbox's side of a review loop's ending (coding-decisions.ts):
+ * an entry for an ending that waits on the owner, none for a merge — which
+ * supersedes whatever was still open for the pull request.
+ *
+ * A coding team's runs are their team's to ask about, and a review-loop fix
+ * turn is never the run whose pull request this is. Beside the card and the
+ * chat notice, never instead of them; never throws.
+ */
+function noteReviewDecision(run: CodingRun, state: "clean" | "merged" | "needs_owner" | "failed", reason: ReviewDecisionReason | undefined): void {
+  const review = run.review;
+  if (!review || run.team || run.reviewLoopOf) return;
+  if (state === "merged" || state === "failed") {
+    supersedeDecisions({ key: reviewDecisionKey(run.id) });
+    return;
+  }
+  const protectedBase = isProtectedMergeBase(review.base);
+  // A green pull request the owner kept the merge for is not offered a merge
+  // into a branch the box never merges into.
+  const asked: ReviewDecisionReason = state === "clean"
+    ? (protectedBase ? "reviewHeld" : "reviewClean")
+    : reason ?? "reviewStalled";
+  openDecision(reviewDecision({
+    runId: run.id,
+    projectId: run.projectId,
+    prNumber: review.prNumber,
+    base: review.base,
+    round: review.round,
+    maxRounds: review.maxRounds,
+    reason: asked,
+    protectedBase,
+  }));
+}
+
+/**
+ * An answer from the decision inbox to a run's ended review loop — the
+ * owner's own buttons, pressed for them (coding-decision-effects.ts):
+ *
+ *  - mergeNow: merge the pull request and settle the run as merged. Read
+ *    fresh from GitHub first: never into a protected base, never over a hold
+ *    label, whoever asks — the same lines the loop holds.
+ *  - anotherRound: one round more than the loop was given; it watches again.
+ *  - checkAgain: the loop watches again, with a fresh wait.
+ *
+ * A loop that watches again takes the pull request back into its pending
+ * phase, so its next ending settles it the way the first one did.
+ */
+export async function answerReviewDecision(runId: string, choice: string): Promise<{ ok: boolean; detail: string | null }> {
+  const run = loadRuns().find((r) => r.id === runId);
+  if (!run?.review) return { ok: false, detail: `Run ${runId} has no review loop.` };
+  if (isReviewPending(run.review)) return { ok: false, detail: `The review loop of run ${runId} is already going.` };
+  if (run.review.state === "merged") return { ok: false, detail: "The pull request is already merged." };
+  const prNumber = run.review.prNumber;
+
+  if (choice === "mergeNow") {
+    const snapshot = await readReviewSnapshot(run.directory, prNumber);
+    if ("error" in snapshot) return { ok: false, detail: `The pull request could not be read from GitHub: ${snapshot.error}` };
+    if (snapshot.state === "CLOSED") return { ok: false, detail: "The pull request is closed, so there is nothing to merge." };
+    if (snapshot.state !== "MERGED") {
+      const base = snapshot.base ?? run.review.base;
+      if (isProtectedMergeBase(base)) return { ok: false, detail: `ClawBox never merges into ${base}. Merge it yourself on GitHub.` };
+      if (carriesHoldLabel(snapshot.labels)) return { ok: false, detail: "The pull request carries a hold label, so ClawBox leaves the merge to you." };
+      const merged = await mergeOrFindMerged(run.directory, prNumber);
+      if (!merged.ok) return { ok: false, detail: merged.detail };
+    }
+    // Re-read: the `gh` calls above are subprocesses, and the run may have
+    // been cleared under them.
+    const current = loadRuns().find((r) => r.id === runId);
+    if (current?.review) {
+      current.review = { ...current.review, state: "merged", detail: "The pull request is merged.", lastPolledAt: Date.now() };
+      if (current.pr && current.pr.phase !== "merged") settlePr(current, "merged", null);
+      else persist(true);
+    }
+    return { ok: true, detail: `Pull request #${prNumber} is merged.` };
+  }
+
+  if (choice === "anotherRound" || choice === "checkAgain") {
+    run.review = {
+      ...run.review,
+      maxRounds: choice === "anotherRound" ? Math.max(run.review.maxRounds, run.review.round + 1) : run.review.maxRounds,
+      state: "polling",
+      roundStartedAt: Date.now(),
+      detail: null,
+    };
+    if (run.pr) run.pr = { ...run.pr, phase: "review", detail: null, endedAt: null };
+    persist(true);
+    console.error(`[coding-agent] ${runId} review loop re-armed from the decision inbox (${choice})`);
+    watchReviewLoop(runId);
+    return {
+      ok: true,
+      detail: choice === "anotherRound"
+        ? `One more review round for pull request #${prNumber}; the loop is watching it again.`
+        : `The loop is watching pull request #${prNumber} again.`,
+    };
+  }
+  return { ok: false, detail: `"${choice}" does nothing for a review loop.` };
 }
 
 /**
@@ -11440,7 +11551,7 @@ function watchReviewLoop(runId: string): void {
     if (verdict.action === "done") {
       const current = loadRuns().find((r) => r.id === runId) ?? run;
       const said = verdict.detail ?? (verdict.state === "clean" ? REVIEW_CLEAN_DETAIL : null);
-      settleReview(current, verdict.state, verdict.state === "merged" ? said : withAutoMergeNote(said, autoMergeState));
+      settleReview(current, verdict.state, verdict.state === "merged" ? said : withAutoMergeNote(said, autoMergeState), verdict.reason);
       stop();
       return;
     }
@@ -12129,6 +12240,11 @@ function giveUp(run: CodingRun, missing: string, attempts: number): void {
   persist(true);
   console.error(`[coding-agent] ${run.id} gave up after ${attempts} attempt(s) at its deliverable`);
   announceGatedRun(run);
+  // The decision inbox: "try again?" — Resume, pressed for the owner. A
+  // team's run is its team's to ask about; a review-loop turn is the loop's.
+  if (!run.team && !run.reviewLoopOf) {
+    openDecision(deliverableDecision({ runId: run.id, projectId: run.projectId, attempts }));
+  }
 }
 
 
@@ -15607,6 +15723,8 @@ function dropRun(run: CodingRun): void {
   removeRunInputs(run.id);
   removeStreamLogs(run.id);
   removeRunInbox(run.id);
+  // Nothing waits on a run that is gone.
+  supersedeDecisions({ runId: run.id });
 }
 
 /** An older run leaving for good — what dropRun takes, and its own file with it. */
@@ -15833,6 +15951,9 @@ export function queueRunMessage(id: string, text: unknown): { run: CodingRun; de
   // Written before anything is attempted: a delivery that fails must still
   // leave the message on the record, waiting.
   persist(true);
+  // Whatever the run asked the owner before this has had its answer, or been
+  // overtaken by it: its open inbox questions close (coding-decisions.ts).
+  supersedeDecisions({ runId: id, reasons: ["runQuestion"] });
   const state = run.status === "running" ? live.get(id) : undefined;
   const delivery: RunMessageDelivery = state ? deliverRunMessages(run, state) : "next_start";
   return { run: cloneRun(run), delivered: delivery === "delivered", delivery, messageId };
@@ -16097,6 +16218,8 @@ async function resumeRunOnce(id: string, automatic = false): Promise<CodingRun> 
     pushProgress(run, automatic ? RUNNER_STEP.resumedAfterLimit : RUNNER_STEP.resumedByOwner);
     persist(true);
     console.error(`[coding-agent] ${run.id} resumed from ${gaveUp ? "giving up" : automatic ? "waiting for an Anthropic limit to reset" : "pause"}`);
+    // Resumed, however it came about: its "try again?" is answered.
+    if (gaveUp) supersedeDecisions({ key: deliverableDecisionKey(run.id) });
     startProjectIcon(run);
     // The session already holds the task; replaying it verbatim would read as
     // "start over". Say what actually happened instead — and for a run that gave

@@ -34,6 +34,7 @@ import {
   teamMessageAllowance,
 } from "@/lib/coding-team-messages";
 import { RUNNER_STEP } from "@/lib/coding-agent-progress";
+import { runQuestionDecision, type OpenDecisionInput } from "@/lib/coding-decision-state";
 
 /** What a report is. Said in the chat's first words, so the assistant knows whether an answer is owed. */
 export const RUN_REPORT_KINDS = ["question", "blocker", "milestone"] as const;
@@ -74,11 +75,17 @@ export function runReportMessage(runId: string, kind: RunReportKind, text: strin
 
 export interface RunReportDeps {
   /** The run as the box holds it, or null. */
-  getRun: (id: string) => { id: string; status: string; team?: unknown } | null;
+  getRun: (id: string) => { id: string; status: string; team?: unknown; projectId?: string | null; reviewLoopOf?: string | null } | null;
   /** Put a line on the run's own page. */
   note: (runId: string, line: string) => void;
   /** Post into the assistant's chat; resolves where it landed or throws a TeamMessageError for an undelivered one. */
   deliver: (runId: string, notice: { message: string; display: string }) => Promise<RunReportSent["delivered"]>;
+  /**
+   * Put a question or a blocker in the decision inbox too (coding-decisions.ts
+   * `openDecision`), where the owner answers it and the answer goes back to
+   * the run. Optional: without it the chat is the only place it lands.
+   */
+  openDecision?: (input: OpenDecisionInput) => unknown;
   now?: () => number;
 }
 
@@ -110,6 +117,17 @@ export async function reportToAssistant(
   const kind = input.kind;
   const delivered = await deps.deliver(runId, runReportMessage(runId, kind, text));
   sentAt.set(runId, [...sent, now]);
+  // What waits on the owner also waits in the inbox — the run's words as the
+  // run's (askedBy "agent"). A milestone asks nothing, and a review-loop fix
+  // turn is its loop's to settle. Only what the chat took, so the allowance
+  // above bounds the inbox as it bounds the chat.
+  if (kind !== "milestone" && !run.reviewLoopOf) {
+    try {
+      deps.openDecision?.(runQuestionDecision({ runId, projectId: run.projectId ?? null, text }));
+    } catch {
+      // The chat has it; the inbox's copy is best effort.
+    }
+  }
   try {
     deps.note(runId, RUNNER_STEP.runMessageToAssistant(kind, text));
   } catch {

@@ -1,0 +1,493 @@
+/**
+ * The decision inbox wired into single runs (src/lib/coding-agent.ts), as the
+ * runner drives it: which endings open an entry, which close one, and what an
+ * answer does to the real run record.
+ *
+ * Two harnesses, the ones the neighbouring suites use: a review loop picked up
+ * from a record the "previous server" left (coding-review-loop.test.ts, `gh`
+ * mocked at its callers), and a bash stand-in for the harness for runs that
+ * give up and are resumed (coding-agent-durable-completion.test.ts).
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import fs from "fs";
+import os from "os";
+import path from "path";
+import { saveEnv } from "@/tests/helpers/env";
+import { runBranchName } from "@/lib/coding-pr-state";
+import type { ReviewSnapshot } from "@/lib/coding-review-state";
+
+vi.setConfig({ testTimeout: 40_000, hookTimeout: 40_000 });
+
+const review = vi.hoisted(() => ({
+  readReviewSnapshot: vi.fn(),
+  readFailedCheckLogs: vi.fn(),
+  pushBranch: vi.fn(),
+  requestCodeRabbitReview: vi.fn(),
+}));
+vi.mock("@/lib/coding-review", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/coding-review")>()),
+  ...review,
+}));
+const github = vi.hoisted(() => ({
+  openPullRequest: vi.fn(),
+  readPullRequest: vi.fn(),
+  mergePullRequest: vi.fn(),
+  markPullRequestReady: vi.fn(),
+  readAutoMergeFacts: vi.fn(async (): Promise<unknown> => ({ error: "not read in this test" })),
+  enableAutoMerge: vi.fn(async (): Promise<unknown> => ({ ok: true })),
+  disableAutoMerge: vi.fn(async (): Promise<unknown> => ({ ok: true })),
+}));
+vi.mock("@/lib/coding-pr", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/coding-pr")>()),
+  ...github,
+}));
+const commitRunWork = vi.hoisted(() => vi.fn());
+const newestCommitSince = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/coding-git", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/coding-git")>()),
+  commitRunWork,
+  newestCommitSince,
+}));
+const announceCodingAgent = vi.hoisted(() => vi.fn(async (run: { status: string }) => { void run; }));
+vi.mock("@/lib/coding-agent-notify", () => ({ announceCodingAgent }));
+vi.mock("@/lib/mem-available", () => ({ memAvailableMb: vi.fn(async () => 8000) }));
+vi.mock("@/lib/project-icon", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/project-icon")>()),
+  ensureProjectIcon: vi.fn(async () => ({ icon: "skipped", favicon: false })),
+}));
+
+type Lib = typeof import("@/lib/coding-agent");
+type Store = typeof import("@/lib/coding-decisions");
+type State = typeof import("@/lib/coding-decision-state");
+
+const RUN_ID = "run-review0001";
+const PR_NUMBER = 12;
+const OWNER = { by: "owner" as const, via: "app" as const, name: "owner" };
+
+const snap = (over: Partial<ReviewSnapshot> = {}): ReviewSnapshot => ({
+  state: "OPEN",
+  mergeable: "MERGEABLE",
+  reviewDecision: null,
+  checks: [{ name: "tests", state: "pass", url: null }],
+  noChecks: false,
+  threads: [],
+  ...over,
+});
+
+let lib: Lib;
+let store: Store;
+let state: State;
+let base: string;
+let home: string;
+let root: string;
+let binDir: string;
+let restore: () => void;
+
+async function boot(config: Record<string, unknown> = {}): Promise<void> {
+  fs.writeFileSync(
+    path.join(root, "data", "config.json"),
+    JSON.stringify({ clawai_token: "claw_test_token", coding_agent_enabled: true, ...config }),
+  );
+  vi.resetModules();
+  lib = await import("@/lib/coding-agent");
+  store = await import("@/lib/coding-decisions");
+  state = await import("@/lib/coding-decision-state");
+}
+
+beforeEach(() => {
+  restore = saveEnv("HOME", "CLAWBOX_ROOT", "SESSION_SECRET", "CLAWBOX_MCP_TOKEN");
+  base = fs.mkdtempSync(path.join(os.tmpdir(), "coding-decision-wiring-"));
+  home = path.join(base, "home");
+  root = path.join(home, "clawbox");
+  binDir = path.join(home, ".local", "bin");
+  fs.mkdirSync(binDir, { recursive: true });
+  fs.mkdirSync(path.join(root, "data"), { recursive: true });
+  process.env.HOME = home;
+  process.env.CLAWBOX_ROOT = root;
+  process.env.SESSION_SECRET = "the-web-servers-secret";
+  process.env.CLAWBOX_MCP_TOKEN = "the-mcp-bearer-token-value";
+  vi.clearAllMocks();
+  review.pushBranch.mockResolvedValue({ ok: true });
+  review.readFailedCheckLogs.mockResolvedValue([]);
+  review.requestCodeRabbitReview.mockResolvedValue({ ok: true });
+  github.mergePullRequest.mockResolvedValue({ ok: true });
+  github.markPullRequestReady.mockResolvedValue({ ok: true });
+  github.openPullRequest.mockResolvedValue({ ok: false, detail: "no remote" });
+  github.readAutoMergeFacts.mockResolvedValue({ error: "not read in this test" });
+  commitRunWork.mockResolvedValue({ committed: false, reason: "no_changes" });
+  newestCommitSince.mockResolvedValue(null);
+});
+
+afterEach(async () => {
+  await lib._resetCodingAgentStateForTests();
+  restore();
+  fs.rmSync(base, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+});
+
+const open = () => store.listDecisions({ status: "open" });
+
+describe("a review loop that ends waiting on the owner", () => {
+  /** A record as the previous server left it: a pull request open, the loop watching. */
+  function record(over: { round?: number; maxRounds?: number; base?: string; reviewOk?: boolean; team?: unknown; roundStartedAt?: number } = {}) {
+    const now = Date.now();
+    const prBase = over.base ?? "beta";
+    return {
+      id: RUN_ID,
+      task: "build the thing",
+      directory: home,
+      projectId: "shop",
+      source: "owner",
+      status: "completed",
+      startedAt: now - 120_000,
+      completedAt: now - 60_000,
+      sessionId: "sess-old",
+      summary: null,
+      error: null,
+      numTurns: 3,
+      filesTouched: ["index.html"],
+      commandsRun: 0,
+      permissionDenials: 0,
+      progress: [],
+      exitCode: 0,
+      ...(over.team ? { team: over.team } : {}),
+      pr: {
+        phase: "review",
+        number: PR_NUMBER,
+        url: `https://github.com/o/r/pull/${PR_NUMBER}`,
+        branch: runBranchName(RUN_ID),
+        base: prBase,
+        checks: { total: 0, passed: 0, failed: 0, pending: 0 },
+        detail: null,
+        startedAt: now - 60_000,
+        endedAt: null,
+        reviewOk: over.reviewOk ?? true,
+      },
+      review: {
+        prNumber: PR_NUMBER,
+        url: `https://github.com/o/r/pull/${PR_NUMBER}`,
+        base: prBase,
+        round: over.round ?? 0,
+        maxRounds: over.maxRounds ?? 3,
+        state: "polling",
+        checks: [],
+        unresolvedThreads: 0,
+        reviewDecision: null,
+        lastPolledAt: null,
+        roundStartedAt: over.roundStartedAt ?? now - 60_000,
+        detail: null,
+        fixRunId: null,
+      },
+    };
+  }
+
+  async function settle(over: Parameters<typeof record>[0], expected: string): Promise<void> {
+    fs.writeFileSync(path.join(root, "data", "coding-agent-runs.json"), JSON.stringify([record(over)]));
+    lib.resumePullRequestWatches();
+    await vi.waitFor(() => { expect(lib.getRun(RUN_ID)?.review?.state).toBe(expected); });
+  }
+
+  it("green, with the merge left to the owner: merge / reviewClean, Merge now first", async () => {
+    review.readReviewSnapshot.mockResolvedValue(snap());
+    await boot();
+    await settle({}, "clean");
+
+    const [entry] = open();
+    expect(entry).toMatchObject({
+      key: `review:${RUN_ID}`,
+      kind: "merge",
+      reason: "reviewClean",
+      runId: RUN_ID,
+      projectId: "shop",
+      askedBy: "box",
+      effect: "reviewLoop",
+      params: { prNumber: PR_NUMBER, round: 0, maxRounds: 3, base: "beta" },
+    });
+    expect(entry.choices.map((c) => c.id)).toEqual(["mergeNow", "leave"]);
+    expect(entry.choices[0].recommended).toBe(true);
+    // Today's ending is untouched beside it.
+    expect(lib.getRun(RUN_ID)?.pr?.phase).toBe("blocked");
+  });
+
+  it("out of rounds: capped / reviewRoundsOut, one more round first", async () => {
+    review.readReviewSnapshot.mockResolvedValue(snap({ checks: [{ name: "build", state: "fail", url: null }] }));
+    await boot();
+    await settle({ round: 3, maxRounds: 3 }, "needs_owner");
+
+    const [entry] = open();
+    expect(entry).toMatchObject({ kind: "capped", reason: "reviewRoundsOut", params: { round: 3, maxRounds: 3 } });
+    expect(entry.choices.map((c) => c.id)).toEqual(["anotherRound", "leave"]);
+  });
+
+  it("the review pass did not vouch for it: approval / reviewUnvouched, leave first", async () => {
+    review.readReviewSnapshot.mockResolvedValue(snap());
+    await boot({ coding_agent_auto_merge: true });
+    await settle({ reviewOk: false }, "needs_owner");
+
+    const [entry] = open();
+    expect(entry).toMatchObject({ kind: "approval", reason: "reviewUnvouched" });
+    expect(entry.choices.map((c) => c.id)).toEqual(["leave", "mergeNow"]);
+    expect(github.mergePullRequest).not.toHaveBeenCalled();
+  });
+
+  it("a protected base: merge / reviewHeld with nothing to press but leave — merge switch on or off", async () => {
+    review.readReviewSnapshot.mockResolvedValue(snap());
+    await boot({ coding_agent_auto_merge: true });
+    await settle({ base: "main" }, "needs_owner");
+    expect(open()).toEqual([expect.objectContaining({ kind: "merge", reason: "reviewHeld", params: expect.objectContaining({ heldBy: "base" }) })]);
+    expect(open()[0].choices.map((c) => c.id)).toEqual(["leave"]);
+
+    // Green with the merge switch OFF ends `clean` before the base is looked at;
+    // the entry still offers no merge into that branch.
+    await lib._resetCodingAgentStateForTests();
+    fs.rmSync(path.join(root, "data", "coding-decisions.json"), { force: true });
+    await boot();
+    await settle({ base: "main" }, "clean");
+    expect(open().map((e) => e.reason)).toEqual(["reviewHeld"]);
+    expect(open()[0].choices.map((c) => c.id)).toEqual(["leave"]);
+  });
+
+  it("anything else: merge / reviewStalled, check again first", async () => {
+    review.readReviewSnapshot.mockResolvedValue({ error: "gh: please run gh auth login" });
+    await boot();
+    await settle({ roundStartedAt: Date.now() - 61 * 60_000 }, "needs_owner");
+
+    const [entry] = open();
+    expect(entry).toMatchObject({ kind: "merge", reason: "reviewStalled" });
+    expect(entry.choices.map((c) => c.id)).toEqual(["checkAgain", "leave"]);
+    // The box's own words only: GitHub's text stays on the run's card.
+    expect(entry.ask).not.toContain("gh auth login");
+  });
+
+  it("merged: no entry, and what was still open for the pull request is superseded", async () => {
+    review.readReviewSnapshot.mockResolvedValue(snap());
+    await boot({ coding_agent_auto_merge: true });
+    const stale = store.openDecision(state.reviewDecision({ runId: RUN_ID, projectId: "shop", prNumber: PR_NUMBER, base: "beta", round: 0, maxRounds: 3, reason: "reviewStalled" }))!;
+    await settle({}, "merged");
+
+    expect(open()).toEqual([]);
+    expect(store.getDecision(stale.id)).toMatchObject({ status: "closed", closedReason: "superseded" });
+  });
+
+  it("a coding team's run: no entry (its team asks)", async () => {
+    review.readReviewSnapshot.mockResolvedValue(snap());
+    await boot();
+    await settle({ team: { id: "team-abcd1234", role: "worker", taskId: "t1" } }, "clean");
+    expect(open()).toEqual([]);
+  });
+});
+
+describe("answering a review loop's entry", () => {
+  function writeEnded(over: { state: string; round?: number; maxRounds?: number; base?: string }) {
+    const now = Date.now();
+    const rec = {
+      id: RUN_ID, task: "build the thing", directory: home, projectId: null, source: "owner", status: "completed",
+      startedAt: now - 120_000, completedAt: now - 60_000, sessionId: "sess-old", summary: null, error: null, numTurns: 3,
+      filesTouched: [], commandsRun: 0, permissionDenials: 0, progress: [], exitCode: 0,
+      pr: { phase: "blocked", number: PR_NUMBER, url: null, branch: runBranchName(RUN_ID), base: over.base ?? "beta", checks: { total: 0, passed: 0, failed: 0, pending: 0 }, detail: "x", startedAt: now - 60_000, endedAt: now - 1_000, reviewOk: true },
+      review: { prNumber: PR_NUMBER, url: null, base: over.base ?? "beta", round: over.round ?? 0, maxRounds: over.maxRounds ?? 3, state: over.state, checks: [], unresolvedThreads: 0, reviewDecision: null, lastPolledAt: now - 1_000, roundStartedAt: now - 60 * 60_000, detail: "x", fixRunId: null },
+    };
+    fs.writeFileSync(path.join(root, "data", "coding-agent-runs.json"), JSON.stringify([rec]));
+  }
+
+  it("mergeNow merges, settles the run merged, and closes the entry", async () => {
+    await boot();
+    writeEnded({ state: "clean" });
+    review.readReviewSnapshot.mockResolvedValue(snap());
+    const entry = store.openDecision(state.reviewDecision({ runId: RUN_ID, projectId: null, prNumber: PR_NUMBER, base: "beta", round: 0, maxRounds: 3, reason: "reviewClean" }))!;
+
+    const { entry: done } = await store.answerDecision(entry.id, { choiceId: "mergeNow" }, OWNER);
+
+    expect(github.mergePullRequest).toHaveBeenCalledWith(home, PR_NUMBER);
+    expect(done).toMatchObject({ status: "closed", outcome: { ok: true } });
+    expect(lib.getRun(RUN_ID)?.review?.state).toBe("merged");
+    expect(lib.getRun(RUN_ID)?.pr?.phase).toBe("merged");
+  });
+
+  it("mergeNow never merges into a protected base or over a hold label, whoever asks", async () => {
+    await boot();
+    writeEnded({ state: "needs_owner", base: "beta" });
+    review.readReviewSnapshot.mockResolvedValue(snap({ base: "main" }));
+    await expect(lib.answerReviewDecision(RUN_ID, "mergeNow")).resolves.toMatchObject({ ok: false, detail: expect.stringContaining("main") });
+    review.readReviewSnapshot.mockResolvedValue(snap({ labels: ["do-not-merge"] }));
+    await expect(lib.answerReviewDecision(RUN_ID, "mergeNow")).resolves.toMatchObject({ ok: false, detail: expect.stringContaining("hold label") });
+    expect(github.mergePullRequest).not.toHaveBeenCalled();
+    expect(lib.getRun(RUN_ID)?.review?.state).toBe("needs_owner");
+  });
+
+  it("anotherRound gives the loop one more round and it watches again — to its next ending", async () => {
+    await boot();
+    writeEnded({ state: "needs_owner", round: 3, maxRounds: 3 });
+    const entry = store.openDecision(state.reviewDecision({ runId: RUN_ID, projectId: null, prNumber: PR_NUMBER, base: "beta", round: 3, maxRounds: 3, reason: "reviewRoundsOut" }))!;
+    // What the loop sees when it looks again: green.
+    review.readReviewSnapshot.mockResolvedValue(snap());
+
+    const { entry: done } = await store.answerDecision(entry.id, { choiceId: "anotherRound" }, OWNER);
+    expect(done.outcome?.ok).toBe(true);
+    expect(lib.getRun(RUN_ID)?.review?.maxRounds).toBe(4);
+
+    await vi.waitFor(() => { expect(lib.getRun(RUN_ID)?.review?.state).toBe("clean"); });
+    expect(review.readReviewSnapshot).toHaveBeenCalled();
+    // Settled again the way a first ending is, and asked again.
+    expect(lib.getRun(RUN_ID)?.pr?.phase).toBe("blocked");
+    expect(open().map((e) => e.reason)).toEqual(["reviewClean"]);
+  });
+
+  it("checkAgain watches again with a fresh wait", async () => {
+    await boot();
+    writeEnded({ state: "needs_owner" });
+    const entry = store.openDecision(state.reviewDecision({ runId: RUN_ID, projectId: null, prNumber: PR_NUMBER, base: "beta", round: 0, maxRounds: 3, reason: "reviewStalled" }))!;
+    review.readReviewSnapshot.mockResolvedValue(snap({ checks: [{ name: "tests", state: "pending", url: null }] }));
+    const before = Date.now();
+
+    await store.answerDecision(entry.id, { choiceId: "checkAgain" }, OWNER);
+
+    await vi.waitFor(() => { expect(lib.getRun(RUN_ID)?.review?.lastPolledAt ?? 0).toBeGreaterThanOrEqual(before); });
+    const loop = lib.getRun(RUN_ID)?.review;
+    // Pending checks inside a fresh wait: the loop waits, rather than ending at once at the old ceiling.
+    expect(loop?.state).toBe("polling");
+    expect(loop?.roundStartedAt).toBeGreaterThanOrEqual(before);
+    expect(lib.getRun(RUN_ID)?.pr?.phase).toBe("review");
+  });
+});
+
+describe("a run that gives up, and what then", () => {
+  const INIT = '{"type":"system","subtype":"init","session_id":"sess-wiring-1","model":"deepseek-v4-flash","permissionMode":"acceptEdits"}';
+  const OK = JSON.stringify({ type: "result", subtype: "success", is_error: false, result: "Done.", num_turns: 1 });
+  let projectDir: string;
+
+  /** A harness that reports success and writes app.js from attempt `n` on. */
+  function installHarness(n: number): void {
+    const counter = path.join(base, "attempts");
+    fs.writeFileSync(path.join(binDir, "claude"), "#!/usr/bin/env bash\nexit 0\n", { mode: 0o755 });
+    fs.writeFileSync(path.join(binDir, "claude-ds"), [
+      "#!/usr/bin/env bash",
+      'STDIN="$(head -n 1)"',
+      `echo x >> "${counter}"`,
+      `COUNT=$(wc -l < "${counter}")`,
+      `if [ "$COUNT" -ge ${n} ]; then printf 'content\\n' > "${path.join(projectDir, "app.js")}"; fi`,
+      `printf '%s\\n' '${INIT}' '${OK}'`,
+      "exit 0",
+    ].join("\n"), { mode: 0o755 });
+  }
+
+  async function settledForGood(id: string, calls: number) {
+    await vi.waitFor(() => {
+      const run = lib.getRun(id);
+      expect(run?.status === "running").toBe(false);
+      expect(run!.attempts.some((a) => a.endedAt === null)).toBe(false);
+      expect(announceCodingAgent.mock.calls.length).toBeGreaterThanOrEqual(calls);
+    }, { timeout: 25_000, interval: 50 });
+    return lib.getRun(id)!;
+  }
+
+  async function gaveUp(deliverOnAttempt: number) {
+    await boot();
+    projectDir = path.join(root, "data", "code-projects", "site");
+    fs.mkdirSync(projectDir, { recursive: true });
+    fs.writeFileSync(path.join(projectDir, "project.json"), JSON.stringify({ projectId: "site", name: "site" }));
+    fs.writeFileSync(path.join(projectDir, "index.html"), "<html></html>");
+    installHarness(deliverOnAttempt);
+    const started = await lib.startRun({ task: "build the app", projectId: "site", source: "owner", deliverable: { kind: "paths", paths: ["app.js"] } });
+    const run = await settledForGood(started.id, 1);
+    expect(run.status).toBe("gave_up");
+    return run;
+  }
+
+  it("opens capped / deliverableMissing, try again first", async () => {
+    const run = await gaveUp(99);
+    const [entry] = open();
+    expect(entry).toMatchObject({ key: `deliverable:${run.id}`, kind: "capped", reason: "deliverableMissing", runId: run.id, params: { attempts: 1 }, effect: "resumeRun" });
+    expect(entry.choices.map((c) => c.id)).toEqual(["tryAgain", "leave"]);
+  });
+
+  it("tryAgain resumes it in its session, and the work gets done", async () => {
+    const run = await gaveUp(2);
+    const [entry] = open();
+    const { entry: done } = await store.answerDecision(entry.id, { choiceId: "tryAgain" }, OWNER);
+    expect(done).toMatchObject({ status: "closed", outcome: { ok: true } });
+    const after = await settledForGood(run.id, 2);
+    expect(after.status).toBe("completed");
+    expect(open()).toEqual([]);
+  });
+
+  it("the owner's own Resume answers it too: the entry is superseded", async () => {
+    const run = await gaveUp(2);
+    const [entry] = open();
+    await lib.resumeRun(run.id);
+    expect(store.getDecision(entry.id)).toMatchObject({ status: "closed", closedReason: "superseded" });
+    await settledForGood(run.id, 2);
+  });
+
+  it("a reply to the run's question reaches it and gets it going again", async () => {
+    const run = await gaveUp(2);
+    const q = store.openDecision(state.runQuestionDecision({ runId: run.id, projectId: "site", text: "Should app.js be ES modules?" }))!;
+    const { entry: done } = await store.answerDecision(q.id, { choiceId: "reply", text: "Yes, ES modules." }, OWNER);
+    expect(done).toMatchObject({ status: "closed", outcome: { ok: true } });
+    const after = await settledForGood(run.id, 2);
+    expect(after.messages.map((m) => m.text)).toEqual(["Answer to your question, from the owner:\n\nYes, ES modules."]);
+    expect(after.status).toBe("completed");
+  });
+
+  it("a message to the run supersedes its open questions, and nothing else", async () => {
+    const run = await gaveUp(99);
+    const q = store.openDecision(state.runQuestionDecision({ runId: run.id, projectId: "site", text: "Which port?" }))!;
+    lib.queueRunMessage(run.id, "Use 8080.");
+    expect(store.getDecision(q.id)).toMatchObject({ status: "closed", closedReason: "superseded" });
+    expect(open().map((e) => e.reason)).toEqual(["deliverableMissing"]);
+  });
+
+  it("deleting the run supersedes what waits on it", async () => {
+    const run = await gaveUp(99);
+    // Its folder gone, a run that gave up can no longer be resumed: the owner's
+    // Clear takes it (clearFinishedRuns), and its entries go with it.
+    fs.rmSync(projectDir, { recursive: true, force: true });
+    expect(lib.clearFinishedRuns()).toBe(1);
+    expect(lib.getRun(run.id)).toBeNull();
+    expect(open()).toEqual([]);
+    expect(store.listDecisions({ status: "closed" })[0]).toMatchObject({ runId: run.id, closedReason: "superseded" });
+  });
+});
+
+describe("a run's question to the assistant", () => {
+  it("opens question / runQuestion with the run's words, asked by the agent — never for a milestone, a team or a review-loop turn", async () => {
+    await boot();
+    const { reportToAssistant, _resetRunReportsForTests } = await import("@/lib/coding-run-report");
+    _resetRunReportsForTests();
+    const runs: Record<string, { id: string; status: string; projectId: string | null; team?: unknown; reviewLoopOf?: string | null }> = {
+      "run-ab12cd34": { id: "run-ab12cd34", status: "running", projectId: "shop" },
+      "run-team0001": { id: "run-team0001", status: "running", projectId: null, team: { id: "team-abcd1234" } },
+      "run-fixx0001": { id: "run-fixx0001", status: "running", projectId: null, reviewLoopOf: "run-ab12cd34" },
+    };
+    const deps = {
+      getRun: (id: string) => runs[id] ?? null,
+      note: () => {},
+      deliver: vi.fn(async () => "origin" as const),
+      openDecision: store.openDecision,
+    };
+
+    await reportToAssistant({ runId: "run-ab12cd34", kind: "question", text: "Merge into beta or keep a draft?" }, deps);
+    await reportToAssistant({ runId: "run-ab12cd34", kind: "milestone", text: "Board matrix 7/7 passed." }, deps);
+    await reportToAssistant({ runId: "run-fixx0001", kind: "blocker", text: "Stuck." }, deps);
+    await expect(reportToAssistant({ runId: "run-team0001", kind: "question", text: "x" }, deps)).rejects.toMatchObject({ code: "FORBIDDEN" });
+
+    // The chat delivery is unchanged.
+    expect(deps.deliver).toHaveBeenCalledTimes(3);
+    const entries = open();
+    expect(entries).toHaveLength(1);
+    expect(entries[0]).toMatchObject({
+      kind: "question",
+      reason: "runQuestion",
+      askedBy: "agent",
+      freeText: true,
+      runId: "run-ab12cd34",
+      projectId: "shop",
+      ask: "Merge into beta or keep a draft?",
+      effect: "tellRun",
+    });
+    expect(entries[0].choices.map((c) => c.id)).toEqual(["reply", "leave"]);
+
+    // A blocker is a question too.
+    await reportToAssistant({ runId: "run-ab12cd34", kind: "blocker", text: "The tests need a database." }, deps);
+    expect(open().map((e) => e.ask)).toContain("The tests need a database.");
+  });
+});
