@@ -186,6 +186,8 @@ async function answerTap(text: string, senderId: string, harness: Harness): Prom
   }
   const entry = getDecision(tap.id);
   const choice = entry?.choices[tap.index];
+  // Log lines name the entry by the id the store holds, never by the tap's own copy of it.
+  const logged = entry ? logSafe(entry.id) : "a decision not in the inbox";
   const name = await senderName(harness, senderId);
   try {
     const { entry: final, already } = await answerDecision(
@@ -193,18 +195,18 @@ async function answerTap(text: string, senderId: string, harness: Harness): Prom
       { choiceId: choice?.id ?? null },
       { by: "owner", via: "telegram", name },
     );
-    console.log("%s %s %s", TAG, logSafe(tap.id), already ? "was already closed; the tap changed nothing" : `answered "${logSafe(String(final.answer?.choiceId))}" via ${harness}`);
+    console.log("%s %s %s", TAG, logSafe(final.id), already ? "was already closed; the tap changed nothing" : `answered "${logSafe(String(final.answer?.choiceId))}" via ${harness}`);
     return reply(senderId, already ? alreadyAnsweredText(final) : answeredText(final), harness);
   } catch (err) {
     if (err instanceof DecisionError) {
-      console.warn("%s %s: %s", TAG, logSafe(tap.id), err.code);
+      console.warn("%s %s: %s", TAG, logged, err.code);
       const words: Record<string, string> = {
         not_found: "That decision is no longer in the Coding Agent's inbox.",
         text_required: "That answer needs your own words: type it in the Coding Agent app, or tell your assistant.",
       };
       return reply(senderId, words[err.code] ?? "That button is no longer one of this decision's choices. Open the Coding Agent app to answer.", harness);
     }
-    console.error("%s answering %s failed:", TAG, logSafe(tap.id), err instanceof Error ? logSafe(err.message) : err);
+    console.error("%s answering %s failed:", TAG, logged, err instanceof Error ? logSafe(err.message) : err);
     return reply(senderId, "ClawBox could not record that answer. Open the Coding Agent app to answer.", harness);
   }
 }

@@ -273,7 +273,7 @@ export async function answerDecision(
         return { changed: true, value: clone(entry) };
       });
     } catch (err) {
-      console.error("[coding-decisions] could not record the outcome of %s:", logSafe(id), err instanceof Error ? err.message : err);
+      console.error("[coding-decisions] could not record the outcome of %s:", logSafe(claimed.entry.id), err instanceof Error ? err.message : err);
       return { ...claimed.entry, outcome: { ...outcome, at: Date.now() } };
     }
   })();
