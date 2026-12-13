@@ -76,6 +76,7 @@ export interface BrowserDefaultRecord {
   outcome: BrowserDefaultOutcome;
   /** The install step's own words, for "failed" and "pending". */
   reason?: string;
+  /** "selected": the Chrome selected; "failed": a Chrome that is here but was not. */
   executable?: string;
   at: string;
 }
@@ -184,6 +185,9 @@ async function chooseNow(deps: BrowserDefaultDeps): Promise<boolean> {
     await deps.record({
       outcome: "failed",
       reason: `ClawBox's browser profile was last opened by Chromium ${profile}, newer than this Google Chrome (${major}).`,
+      // The Chrome that is here and was not selected: Settings keeps this reason
+      // once Chrome is installed, unlike an install's (setup-api/browser/setup).
+      executable: chrome.path,
       at: deps.now(),
     });
     return true;

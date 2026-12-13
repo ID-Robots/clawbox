@@ -122,7 +122,8 @@ describe("a new box (fresh install, factory reset)", () => {
     const { deps, records } = fakeBox({ chrome: CHROME, profileMajor: 160 });
     await settleDefaultBrowser(deps, "boot");
     expect(deps.select).not.toHaveBeenCalled();
-    expect(records[0]).toMatchObject({ outcome: "failed", reason: expect.stringContaining("Chromium 160, newer than this Google Chrome (159)") });
+    // Names the Chrome it left unselected: Settings keeps this reason with Chrome installed.
+    expect(records[0]).toMatchObject({ outcome: "failed", reason: expect.stringContaining("Chromium 160, newer than this Google Chrome (159)"), executable: CHROME.path });
   });
 
   it("still selects Chrome when a restart of the running browser fails: it applies at the next start", async () => {

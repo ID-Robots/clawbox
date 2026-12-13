@@ -89,14 +89,20 @@ export async function GET(request: Request) {
     // `stepAvailable` false: this PC's install has no google_chrome_install
     // step (the x64 desktop integration), so the button would only be refused.
     // `defaultInstall`: a new box's own Chrome install (src/lib/browser-default.ts)
-    // running, or why it left the box on ClawBox's Chromium.
+    // running, or why it left the box on ClawBox's Chromium — while that is still
+    // why: an install's failure no longer is once Chrome is here (the Install
+    // button above put it there); one naming the Chrome it left unselected is.
+    const chromeDefaultStands = chromeDefault !== null && (
+      chromeDefault.outcome === "installing"
+      || ((chromeDefault.outcome === "failed" || chromeDefault.outcome === "pending")
+        && (chromePath === null || chromeDefault.executable !== undefined)));
     const chrome = {
       installed: chromePath !== null,
       archSupported: googleChromeArchSupported(),
       arch: process.arch,
       stepAvailable: rootStepImplementedHere("google_chrome_install") !== false,
-      defaultInstall: chromeDefault && (chromeDefault.outcome === "installing" || chromeDefault.outcome === "failed" || chromeDefault.outcome === "pending")
-        ? { outcome: chromeDefault.outcome, reason: chromeDefault.reason ?? null }
+      defaultInstall: chromeDefault && chromeDefaultStands
+        ? { outcome: chromeDefault.outcome as "installing" | "failed" | "pending", reason: chromeDefault.reason ?? null }
         : null,
     };
     // ClawBox Vault's extension: branded Chrome ignores --load-extension, so

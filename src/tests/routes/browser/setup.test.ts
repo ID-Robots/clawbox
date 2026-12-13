@@ -74,6 +74,7 @@ vi.mock("child_process", () => ({
 
 import { hasOwnerSession, hasPersonSession } from "@/lib/owner-session";
 import { isSameOriginRequest } from "@/lib/same-origin";
+import { findGoogleChrome } from "@/lib/browser-choices";
 
 /** A launch file already written: `lines`, and one key of the owner's that every write keeps. */
 async function launchFile(...lines: string[]) {
@@ -218,6 +219,22 @@ describe("/setup-api/browser/setup — which browser (Settings → Browser)", ()
       store.set("browser_default_choice", { outcome, at: "t" });
       expect(await defaultInstall(), outcome).toBeNull();
     }
+  });
+
+  it("drops an install's failure once Google Chrome is installed, and keeps one about a Chrome that is here (TASK-3481)", async () => {
+    const defaultInstall = async () => {
+      vi.mocked(findGoogleChrome).mockResolvedValueOnce("/usr/bin/google-chrome-stable");
+      return (await (await get()).json()).chrome.defaultInstall;
+    };
+    // Settings' Install button put Chrome there after the box's own install failed.
+    store.set("browser_default_choice", { outcome: "failed", reason: "could not read which architectures Google's repository builds Chrome for; Google Chrome not installed", at: "t" });
+    expect(await defaultInstall()).toBeNull();
+    store.set("browser_default_choice", { outcome: "pending", reason: "apt-get update failed", at: "t" });
+    expect(await defaultInstall()).toBeNull();
+    // Chrome was here and was not selected: still why the box is on ClawBox's Chromium.
+    const reason = "ClawBox's browser profile was last opened by Chromium 160, newer than this Google Chrome (159).";
+    store.set("browser_default_choice", { outcome: "failed", reason, executable: "/opt/google/chrome/chrome", at: "t" });
+    expect(await defaultInstall()).toEqual({ outcome: "failed", reason });
   });
 
   it("writes a listed browser for the next start and says a restart is ClawBox's to offer only for its own", async () => {
