@@ -1035,6 +1035,7 @@ const table: Record<string, string> = {
   "clawkeep.memory.setup.providerFailed": "No se pudo apuntar el índice al modelo local.",
   "clawkeep.memory.setup.provisionBody": "Buscar en tu memoria necesita un modelo de embeddings. Esta caja lo ejecuta ella misma, en su propio llama.cpp, así que tus notas y documentos nunca se envían a ningún sitio para indexarlos. ClawBox descargará el modelo si aún no está, apuntará el índice hacia él y hará la primera pasada.",
   "clawkeep.memory.setup.provisionBodyCloud": "Buscar en tu memoria necesita un modelo de embeddings. Tu plan de ClawBox AI incluye uno en la nube, así que no hay nada que descargar: tus notas y documentos se envían a ClawBox AI para indexarlos, y ClawBox apunta el índice hacia él y hace la primera pasada. Puedes cambiar al modelo de esta caja en Ajustes cuando quieras.",
+  "clawkeep.memory.setup.provisionBodyCloudOnly": "Buscar en tu memoria necesita un modelo de embeddings. Tu plan de ClawBox AI incluye uno en la nube, así que no hay nada que descargar: tus notas y documentos se envían a ClawBox AI para indexarlos, y ClawBox apunta el índice hacia él y hace la primera pasada.",
   "clawkeep.memory.setup.provisionFailed": "La configuración no se completó.",
   "clawkeep.memory.setup.provisionHint": "El modelo es Qwen3-Embedding-0.6B, unos 640 MB, descargado una sola vez. Solo se ejecuta mientras la búsqueda en memoria lo necesita y se duerme tras diez minutos de inactividad, así que entre medias no consume memoria.",
   "clawkeep.memory.setup.provisionTitle": "Obtener el modelo e indexar",

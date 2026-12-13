@@ -1035,6 +1035,7 @@ const table: Record<string, string> = {
   "clawkeep.memory.setup.providerFailed": "Indexet kunde inte riktas mot den lokala modellen.",
   "clawkeep.memory.setup.provisionBody": "Att söka i ditt minne kräver en inbäddningsmodell. Den här boxen kör den själv, på sin egen llama.cpp, så dina anteckningar och dokument skickas aldrig någonstans för att indexeras. ClawBox hämtar modellen om den inte finns ännu, pekar indexet mot den och kör den första genomgången.",
   "clawkeep.memory.setup.provisionBodyCloud": "Att söka i ditt minne kräver en inbäddningsmodell. Din ClawBox AI-plan innehåller en i molnet, så det finns inget att ladda ner: dina anteckningar och dokument skickas till ClawBox AI för att indexeras, och ClawBox pekar indexet mot den och kör den första genomgången. Du kan byta till modellen på den här boxen i Inställningar när som helst.",
+  "clawkeep.memory.setup.provisionBodyCloudOnly": "Att söka i ditt minne kräver en inbäddningsmodell. Din ClawBox AI-plan innehåller en i molnet, så det finns inget att ladda ner: dina anteckningar och dokument skickas till ClawBox AI för att indexeras, och ClawBox pekar indexet mot den och kör den första genomgången.",
   "clawkeep.memory.setup.provisionFailed": "Installationen slutfördes inte.",
   "clawkeep.memory.setup.provisionHint": "Modellen är Qwen3-Embedding-0.6B, cirka 640 MB, hämtad en gång. Den körs bara så länge minnessökningen behöver den och somnar efter tio minuters inaktivitet, så däremellan kostar den inget minne.",
   "clawkeep.memory.setup.provisionTitle": "Hämta modellen och indexera",

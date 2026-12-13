@@ -486,7 +486,10 @@ export default function MemoryShardWizard({ onDone }: { onDone: () => void }) {
             <HelpTip text={t("clawkeep.memory.setup.provisionHint")} label={t("clawkeep.memory.setup.provisionTitle")} testId="memory-shard-provision-help" />
           </div>
           <p className="mt-2 text-xs leading-relaxed text-[var(--text-secondary)]" data-testid="memory-shard-provision-body">
-            {t(source === "cloud" ? "clawkeep.memory.setup.provisionBodyCloud" : "clawkeep.memory.setup.provisionBody")}
+            {/* Where the model on the box is not offered (a cloud VM), the cloud
+                body without its "switch to the model on this box" sentence. */}
+            {t(source !== "cloud" ? "clawkeep.memory.setup.provisionBody"
+              : localOffered ? "clawkeep.memory.setup.provisionBodyCloud" : "clawkeep.memory.setup.provisionBodyCloudOnly")}
           </p>
 
           {/* The choice is drawn only where both halves exist. Every edition

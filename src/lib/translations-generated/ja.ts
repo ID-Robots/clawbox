@@ -1035,6 +1035,7 @@ const table: Record<string, string> = {
   "clawkeep.memory.setup.providerFailed": "インデックスをローカルモデルに向けられませんでした。",
   "clawkeep.memory.setup.provisionBody": "メモリ検索には埋め込みモデルが必要です。このボックスは自身の llama.cpp でモデルを実行するため、ノートや文書がインデックス作成のためにどこかへ送られることはありません。ClawBox はモデルがまだなければ取得し、インデックスをそのモデルに向け、最初の処理を実行します。",
   "clawkeep.memory.setup.provisionBodyCloud": "メモリ検索には埋め込みモデルが必要です。ClawBox AI のプランにはクラウド上のモデルが含まれているため、ダウンロードは不要です。ノートや文書はインデックス作成のため ClawBox AI に送信され、ClawBox がインデックスをそのモデルに向けて最初の処理を実行します。設定からいつでもこのボックスのモデルに切り替えられます。",
+  "clawkeep.memory.setup.provisionBodyCloudOnly": "メモリ検索には埋め込みモデルが必要です。ClawBox AI のプランにはクラウド上のモデルが含まれているため、ダウンロードは不要です。ノートや文書はインデックス作成のため ClawBox AI に送信され、ClawBox がインデックスをそのモデルに向けて最初の処理を実行します。",
   "clawkeep.memory.setup.provisionFailed": "設定が完了しませんでした。",
   "clawkeep.memory.setup.provisionHint": "モデルは Qwen3-Embedding-0.6B、約 640 MB で、取得は一度だけです。メモリ検索が必要とする間だけ動作し、10 分間使われないと休止するため、その間はメモリを消費しません。",
   "clawkeep.memory.setup.provisionTitle": "モデルを取得してインデックス化",

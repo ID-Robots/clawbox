@@ -514,6 +514,32 @@ describe("MemoryShardWizard on a cloud VM (TASK-3413)", () => {
     expect(posts.find((p) => p.url === "/setup-api/clawkeep/memory/provider")?.body).toEqual({ source: "cloud" });
   });
 
+  const BODY_CLOUD = "clawkeep.memory.setup.provisionBodyCloud";
+  const BODY_CLOUD_ONLY = "clawkeep.memory.setup.provisionBodyCloudOnly";
+  const SWITCH_SENTENCE = "You can switch to the model on this box in Settings at any time.";
+
+  it("never promises a switch to the model on this box there, which the same screen says is not offered", async () => {
+    await atProvision(false, { source: "local", cloudSupported: true, cloudAvailable: true, localInstalled: false, localModels: vmRows });
+    expect(screen.getByTestId("memory-shard-provision-body").textContent).toBe(BODY_CLOUD_ONLY);
+    expect(clawkeepTranslations.en[BODY_CLOUD_ONLY]).not.toContain(SWITCH_SENTENCE);
+    // The same body in every language, less its last sentence.
+    const locales = Object.values(clawkeepTranslations) as Record<string, string>[];
+    expect(locales).toHaveLength(10);
+    for (const table of locales) {
+      expect(table[BODY_CLOUD_ONLY]).toBeTruthy();
+      expect(table[BODY_CLOUD].startsWith(table[BODY_CLOUD_ONLY])).toBe(true);
+      // Ends on a full stop, and what it leaves out is one sentence.
+      expect(table[BODY_CLOUD_ONLY]).toMatch(/[.。]$/);
+      expect(table[BODY_CLOUD].slice(table[BODY_CLOUD_ONLY].length)).toMatch(/^ ?[^.。 ][^.。]*[.。]$/);
+    }
+  });
+
+  it("keeps that sentence on a physical box, where the model on the box is offered", async () => {
+    await atProvision(true, { source: "local", cloudSupported: true, cloudAvailable: true, localInstalled: false });
+    expect(screen.getByTestId("memory-shard-provision-body").textContent).toBe(BODY_CLOUD);
+    expect(clawkeepTranslations.en[BODY_CLOUD]).toContain(SWITCH_SENTENCE);
+  });
+
   it("downloads on the local path as before on a physical box", async () => {
     const done = await atProvision(true, { source: "local", cloudSupported: true, cloudAvailable: false, cloudReason: "plan", localInstalled: false });
     expect(screen.getByTestId("memory-shard-source-local")).toBeInTheDocument();
