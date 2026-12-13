@@ -12,7 +12,6 @@ import {
   type TextMeasurer,
   CALLOUT_PADDING,
   TEXT_LINE_HEIGHT,
-  annotationBounds,
   boxAnchor,
   calloutBox,
   contrastColor,
@@ -20,7 +19,7 @@ import {
   highlighterWidthFor,
   textLines,
 } from "@/lib/screenshot/annotations";
-import { type Rect, type Size, clampRect, expandRect, normalizeRect, rectCenter } from "@/lib/screenshot/geometry";
+import { type Rect, type Size, clampRect, normalizeRect, rectCenter } from "@/lib/screenshot/geometry";
 
 export type Bitmap = HTMLCanvasElement;
 
@@ -411,28 +410,6 @@ export function renderPage(
     }
     ctx.restore();
   }
-}
-
-/** The image as it will be saved: one bitmap with every annotation burnt in. */
-export function flattenDoc(base: Bitmap, doc: EditorDoc): Bitmap {
-  const out = createBitmap(doc.width, doc.height);
-  renderDoc(out, base, doc);
-  return out;
-}
-
-/** The dashed frame around the selected annotation. `zoom` keeps it one screen pixel wide. */
-export function drawSelection(ctx: CanvasRenderingContext2D, a: Annotation, zoom: number): void {
-  const pad = 4 / zoom;
-  const box = expandRect(annotationBounds(a, canvasMeasurer(ctx)), pad);
-  ctx.save();
-  ctx.lineWidth = 1.5 / zoom;
-  ctx.setLineDash([]);
-  ctx.strokeStyle = "rgba(255,255,255,0.95)";
-  ctx.strokeRect(box.x, box.y, box.width, box.height);
-  ctx.setLineDash([6 / zoom, 4 / zoom]);
-  ctx.strokeStyle = "#2563eb";
-  ctx.strokeRect(box.x, box.y, box.width, box.height);
-  ctx.restore();
 }
 
 export function cropBitmap(source: CanvasImageSource & Size, rect: Rect): Bitmap {

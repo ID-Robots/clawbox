@@ -2,13 +2,10 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  HERMES_MODEL_STATE_EVENT,
   notifyHermesModelState,
   onProvidersChanged,
 } from "@/lib/ui-events";
 import {
-  DEGRADED_RETRY_BASE_MS,
-  DEGRADED_RETRY_MAX_MS,
   DEGRADED_RETRY_ATTEMPTS,
   degradedRetryDelayMs,
 } from "@/lib/degraded-retry";
@@ -37,11 +34,11 @@ import {
  * config.yaml's mtime), so every listener only has to re-ask. It must stay
  * lightweight — see `refresh` below for what the expensive version costs.
  *
- * Both now LIVE in `@/lib/ui-events`, next to the edition-neutral signal that
- * supersedes them, and are re-exported here so every existing importer — and
- * the test that pins the string — keeps working unchanged.
+ * The event name and its emitter now LIVE in `@/lib/ui-events`, next to the
+ * edition-neutral signal that supersedes them; the emitter is re-exported here
+ * so every existing importer keeps working unchanged.
  */
-export { HERMES_MODEL_STATE_EVENT, notifyHermesModelState };
+export { notifyHermesModelState };
 
 export interface HermesScopedModel {
   id: string;
@@ -155,8 +152,6 @@ function sameJson(a: unknown, b: unknown): boolean {
 // keep working; the schedule itself lives in `@/lib/degraded-retry`, which has
 // no React and no imports, so a surface that is not a hook can share it.
 export {
-  DEGRADED_RETRY_BASE_MS,
-  DEGRADED_RETRY_MAX_MS,
   DEGRADED_RETRY_ATTEMPTS,
   degradedRetryDelayMs,
 };
