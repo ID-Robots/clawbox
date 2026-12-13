@@ -191,8 +191,6 @@ function checkId(index: number): string {
   return `c${index + 1}`;
 }
 
-const CHECK_ID_RE = /^c[1-9]$/;
-
 /**
  * Read a list off UNTRUSTED input — a start request, the edit route, the
  * builder's draft file — or say why not.
