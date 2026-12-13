@@ -290,6 +290,12 @@ export interface TeamTask {
    * before the field reads as 0.
    */
   reviewReoffers: number;
+  /**
+   * How many times the OWNER offered the task once more after its two tries
+   * (`reofferRejected`, an answer in the decision inbox): each gives it one
+   * more try. Absent until the first.
+   */
+  ownerReoffers?: number;
   created_at: number;
   updated_at: number;
 }
@@ -306,8 +312,8 @@ export interface TaskHold {
 }
 
 /** A task's attempts that count toward its two tries — its holds are not its own failures. */
-export function countedAttempts(task: Pick<TeamTask, "attempts" | "holds"> & { ciReoffers?: number; budgetReoffers?: number; reviewReoffers?: number }): number {
-  return Math.max(0, task.attempts - (task.holds ?? 0) - (task.ciReoffers ?? 0) - (task.budgetReoffers ?? 0) - (task.reviewReoffers ?? 0));
+export function countedAttempts(task: Pick<TeamTask, "attempts" | "holds"> & { ciReoffers?: number; budgetReoffers?: number; reviewReoffers?: number; ownerReoffers?: number }): number {
+  return Math.max(0, task.attempts - (task.holds ?? 0) - (task.ciReoffers ?? 0) - (task.budgetReoffers ?? 0) - (task.reviewReoffers ?? 0) - (task.ownerReoffers ?? 0));
 }
 
 /**
@@ -336,6 +342,11 @@ export interface TeamPr {
   merge: boolean;
   /** Rounds of re-offered tasks its red CI has had. */
   ciRounds: number;
+  /**
+   * The rounds it may have, when the owner gave it more than
+   * MAX_TEAM_CI_ROUNDS (an answer in the decision inbox). Absent: that bound.
+   */
+  maxCiRounds?: number;
   /** Its last red CI, read. */
   failure: CiFailure | null;
   detail: string | null;
@@ -872,6 +883,7 @@ function normalizeTask(raw: unknown): TeamTask | null {
     ciReoffers: typeof t.ciReoffers === "number" && Number.isInteger(t.ciReoffers) && t.ciReoffers >= 0 ? t.ciReoffers : 0,
     budgetReoffers: typeof t.budgetReoffers === "number" && Number.isInteger(t.budgetReoffers) && t.budgetReoffers >= 0 ? t.budgetReoffers : 0,
     reviewReoffers: typeof t.reviewReoffers === "number" && Number.isInteger(t.reviewReoffers) && t.reviewReoffers >= 0 ? t.reviewReoffers : 0,
+    ...(typeof t.ownerReoffers === "number" && Number.isInteger(t.ownerReoffers) && t.ownerReoffers > 0 ? { ownerReoffers: t.ownerReoffers } : {}),
     created_at: typeof t.created_at === "number" ? t.created_at : 0,
     updated_at: typeof t.updated_at === "number" ? t.updated_at : 0,
     // A task's `role` (`bulk`, until 2026-10-30) is not read back: every task is a worker's.
@@ -898,6 +910,7 @@ function normalizeTeamPr(raw: unknown): TeamPr | null {
     checks: { total: n(c.total), passed: n(c.passed), failed: n(c.failed), pending: n(c.pending) },
     merge: p.merge === true,
     ciRounds: n(p.ciRounds),
+    ...(typeof p.maxCiRounds === "number" && Number.isInteger(p.maxCiRounds) && p.maxCiRounds >= 1 ? { maxCiRounds: p.maxCiRounds } : {}),
     failure: f && typeof f.prNumber === "number"
       ? { prNumber: f.prNumber, at: n(f.at), checks: strings(f.checks), tests: strings(f.tests), files: strings(f.files), excerpt: typeof f.excerpt === "string" ? f.excerpt.slice(0, 4_000) : "", unread: strings(f.unread) }
       : null,
@@ -1323,6 +1336,26 @@ export function reopenAfterStop(board: TeamBoard, actor: Actor, taskId: string, 
   task.assigned_to = null;
   task.updated_at = now;
   append(board, { ts: now, actor, type: "budget", task_id: taskId, message: `Task ${taskId} re-offered after the team stopped its worker: ${firstLine(notes)}` });
+  return task;
+}
+
+/**
+ * A task REJECTED after its two tries, offered once more because the OWNER
+ * said so (the decision inbox, coding-team.ts `reopenTeam`): back to pending
+ * with one more try (`ownerReoffers`), its last review kept so its next worker
+ * reads why it was rejected. The owner's alone — nothing else moves a task out
+ * of `rejected`.
+ */
+export function reofferRejected(board: TeamBoard, actor: Actor, taskId: string): TeamTask {
+  if (actor.kind !== "owner") throw new BoardAccessError(actor, "owner_reopen", `Only the owner offers a rejected task once more; ${describeActor(actor)} may not.`);
+  const task = requireTask(board, taskId);
+  if (task.status !== "rejected") throw new Error(`Task ${taskId} is ${task.status}; only a task rejected after its tries is offered once more.`);
+  const now = Date.now();
+  task.ownerReoffers = (task.ownerReoffers ?? 0) + 1;
+  task.status = "pending";
+  task.assigned_to = null;
+  task.updated_at = now;
+  append(board, { ts: now, actor, type: "task", task_id: taskId, message: `Task ${taskId} offered once more by the owner after its tries` });
   return task;
 }
 

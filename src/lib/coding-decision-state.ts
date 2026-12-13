@@ -73,8 +73,10 @@ export type DecisionChoiceId = (typeof DECISION_CHOICE_IDS)[number];
  *  - tellRun: the generic one — the typed reply, or the chosen label, goes to
  *    the run as a message, and a paused or given-up run is resumed (a run that
  *    ended with a resumable session gets a follow-up turn).
+ *  - team: a coding team's (coding-team.ts `answerTeamDecision`), by reason —
+ *    merge its pull request, bring it back to work, or tell the run that asked.
  */
-export const DECISION_EFFECTS = ["none", "reviewLoop", "resumeRun", "tellRun"] as const;
+export const DECISION_EFFECTS = ["none", "reviewLoop", "resumeRun", "tellRun", "team"] as const;
 export type DecisionEffect = (typeof DECISION_EFFECTS)[number];
 
 export interface DecisionChoice {
@@ -457,6 +459,138 @@ export function runQuestionDecision(f: { runId: string; projectId: string | null
     freeText: true,
     ask: f.text,
     unblocks: `Your answer goes to run ${f.runId} as its next message.`,
+    choices: [{ id: "reply", label: "Reply", recommended: true }, { id: "leave", label: "Leave it" }],
+  };
+}
+
+// ── A coding team's entries ─────────────────────────────────────────────────
+//
+// Opened when a team settles (coding-team.ts), one per waiting point, and
+// answered there too (effect "team"). A team waits on one thing at a time: its
+// pull request, its rejected tasks, or work that did not land.
+
+export type TeamDecisionWait = "pr" | "tasks" | "unlanded";
+
+export function teamDecisionKey(teamId: string, wait: TeamDecisionWait): string {
+  return `team:${teamId}:${wait}`;
+}
+
+export interface TeamPrDecisionFacts {
+  teamId: string;
+  projectId: string | null;
+  prNumber: number;
+  base: string | null;
+  reason: "teamPrGreen" | "teamPrLeftOpen" | "teamCiRoundsOut";
+  /** teamCiRoundsOut: the rounds it had, and the most it could. */
+  round?: number;
+  maxRounds?: number;
+  /** teamPrGreen: the base is one the box never merges into — no merge offered. */
+  protectedBase?: boolean;
+}
+
+/** The team's pull request, waiting on the owner: green, left open, or still red after its rounds. */
+export function teamPrDecision(f: TeamPrDecisionFacts): OpenDecisionInput {
+  const pr = `pull request #${f.prNumber} of coding team ${f.teamId}`;
+  const base = sayableBranch(f.base);
+  const params: DecisionParams = { prNumber: f.prNumber };
+  if (base) params.base = base;
+  const common = { key: teamDecisionKey(f.teamId, "pr"), reason: f.reason, params, teamId: f.teamId, projectId: f.projectId, askedBy: "box" as const, effect: "team" as const };
+  if (f.reason === "teamPrLeftOpen") {
+    return {
+      ...common,
+      kind: "merge",
+      ask: `The ${pr} was left open without a merge. Check it again?`,
+      unblocks: "Checking again brings the team back to watch the pull request's checks afresh; failing checks go back to the tasks they point at.",
+      choices: [{ id: "checkAgain", label: "Check again", recommended: true }, { id: "leave", label: "Leave it to me" }],
+    };
+  }
+  if (f.reason === "teamCiRoundsOut") {
+    const round = f.round ?? 0;
+    params.round = round;
+    params.maxRounds = f.maxRounds ?? round;
+    return {
+      ...common,
+      kind: "capped",
+      ask: `The checks on the ${pr} are still red after ${plural(round, "round", "rounds")} of fixes. Give it one more round?`,
+      unblocks: "One more round offers the tasks the failure points at once more, then watches the pull request again.",
+      choices: [{ id: "anotherRound", label: "One more round", recommended: true }, { id: "leave", label: "Leave it to me" }],
+    };
+  }
+  if (f.protectedBase) {
+    params.heldBy = "base";
+    return {
+      ...common,
+      kind: "merge",
+      ask: `Every check on the ${pr} passed, but it targets ${base ?? "a protected branch"} and ClawBox never merges into that branch. Merge it yourself on GitHub.`,
+      unblocks: "Nothing on this box waits on it; the merge is yours to make.",
+      choices: [{ id: "leave", label: "I will merge it myself", recommended: true }],
+    };
+  }
+  return {
+    ...common,
+    kind: "merge",
+    ask: `Every check on the ${pr} passed. Merge it now?`,
+    unblocks: `Merging lands the team's work on ${base ?? "its base branch"}.`,
+    choices: [{ id: "mergeNow", label: "Merge now", recommended: true }, { id: "leave", label: "Leave it open" }],
+  };
+}
+
+/** The tasks a team ended with rejected after their two tries. `taskIds` in board order. */
+export function teamTasksDecision(f: { teamId: string; projectId: string | null; taskIds: readonly string[] }): OpenDecisionInput {
+  const ids = f.taskIds.filter((id) => PARAM_STRING_RE.test(id));
+  const which = ids.length === 1 ? `task ${ids[0]}` : `tasks ${ids.slice(0, -1).join(", ")} and ${ids[ids.length - 1]}`;
+  return {
+    key: teamDecisionKey(f.teamId, "tasks"),
+    kind: "capped",
+    reason: "teamTaskRejected",
+    // Joined with "/": a parameter holds no comma or space.
+    params: { taskIds: ids.join("/"), count: ids.length },
+    teamId: f.teamId,
+    taskId: ids.length === 1 ? ids[0] : null,
+    projectId: f.projectId,
+    askedBy: "box",
+    effect: "team",
+    ask: `Coding team ${f.teamId} ended with ${which} rejected after ${ids.length === 1 ? "its" : "their"} two tries. Try again?`,
+    unblocks: `Trying again offers ${ids.length === 1 ? "it" : "them"} to a worker once more and brings the team back to work on the rest of its plan.`,
+    choices: [{ id: "tryAgain", label: "Try again", recommended: true }, { id: "leave", label: "Leave it" }],
+  };
+}
+
+/** A team's finished work that did not land in the project: on a branch, the owner's to merge. */
+export function teamUnlandedDecision(f: { teamId: string; projectId: string | null; runId: string | null; branch: string }): OpenDecisionInput {
+  const branch = sayableBranch(f.branch);
+  return {
+    key: teamDecisionKey(f.teamId, "unlanded"),
+    kind: "merge",
+    reason: "teamUnlanded",
+    params: branch ? { branch } : {},
+    teamId: f.teamId,
+    runId: f.runId,
+    projectId: f.projectId,
+    askedBy: "box",
+    effect: "team",
+    ask: `The work of coding team ${f.teamId} finished, but it did not land in the project folder: it is on ${branch ? `branch ${branch}` : "a branch of its own"}. Whether to merge it is your call.`,
+    unblocks: "Nothing on this box waits on it; merge the branch yourself, or leave it.",
+    choices: [{ id: "leave", label: "I will look at it myself", recommended: true }],
+  };
+}
+
+/** A run of a team asked the box's assistant something (team_message to the owner's agent). `text` is the run's own. */
+export function teamQuestionDecision(f: { teamId: string; projectId: string | null; runId: string; taskId: string | null; text: string }): OpenDecisionInput {
+  return {
+    key: runQuestionDecisionKey(f.runId, f.text),
+    kind: "question",
+    reason: "teamQuestion",
+    params: {},
+    teamId: f.teamId,
+    runId: f.runId,
+    taskId: f.taskId,
+    projectId: f.projectId,
+    askedBy: "agent",
+    effect: "team",
+    freeText: true,
+    ask: f.text,
+    unblocks: `Your answer goes to run ${f.runId} of coding team ${f.teamId} as its next message.`,
     choices: [{ id: "reply", label: "Reply", recommended: true }, { id: "leave", label: "Leave it" }],
   };
 }
