@@ -1034,8 +1034,8 @@ jobs:
   # PR, no other PR, labelled or not; and, as for the board, only when `plan`
   # says the commit needs one. Every test, the long tier off.
   #
-  # The token is the repository secret HCLOUD_CI_TOKEN, read only by the steps
-  # that call the cloud API; the box's model is the repository secret
+  # The token is the repository secret HCLOUD_CI_TOKEN, read only by the first
+  # step (is it set?) and the steps that call the cloud API; the box's model is the repository secret
   # NANO_CI_CLAWAI_TOKEN (a ClawBox AI token), read only by the step that
   # connects it. Without either the first step says so in a notice, every
   # later step is skipped and the job ends green: a missing secret never fails

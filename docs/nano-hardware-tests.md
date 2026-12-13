@@ -472,7 +472,8 @@ request, whatever its labels. As for the board, a docs-only promotion or
 **The secrets:** two repository secrets, both needed.
 
 - `HCLOUD_CI_TOKEN`, a read & write API token of a Hetzner Cloud project kept
-  for CI. Only the steps that call the cloud API read it.
+  for CI. Only the first step (which checks that it is set) and the steps
+  that call the cloud API read it.
 - `NANO_CI_CLAWAI_TOKEN`, a ClawBox AI token on the Max plan made only for
   this job and used by nothing else, so it can be revoked and replaced on its
   own: the model the VM's chat and Coding Agent run on, as every lab board has
@@ -488,9 +489,10 @@ request, whatever its labels. As for the board, a docs-only promotion or
   with it. The first step is handed only whether it is set.
 
 Both secrets are trusted to the commit under test: the steps that hold them
-run its own redactor (`scripts/public-hygiene.mjs`) and SSH helper
-(`scripts/nano-tests/vm-ci.sh`), copied to the runner's temp folder, as the
-board job runs the redactor from its checkout too. That is no wider than the
+run its own redactor (`scripts/public-hygiene.mjs`, on a cloud API error and
+on everything the ClawBox AI step prints), and the ClawBox AI step also its
+SSH helper (`scripts/nano-tests/vm-ci.sh`), both copied to the runner's temp
+folder, as the board job runs the redactor from its checkout too. That is no wider than the
 workflow already is: on the promotion PR the workflow file itself comes from
 that commit, so it could as well change the step that holds a secret; a
 fork's PR never gets the job; and whoever may dispatch the job may also push
