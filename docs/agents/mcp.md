@@ -49,7 +49,18 @@ of them kept failing.
     app offers, `OFFERED_EFFORT_LEVELS` from the pure `src/lib/coding-effort.ts`,
     sent only when named, the route's `code: "effort"` refusal turned into
     advice on that argument, see [coding-agent.md](coding-agent.md)), `coding_run_message`, `coding_run_list`,
-    `coding_agent_resume`, `coding_project_status`, `coding_project_import`
+    `coding_agent_resume` (the decision inbox, both editions, no tool of its own:
+    `coding_run_list` puts the open entries first as `waiting_on_owner`,
+    `coding_agent_status` and `coding_team_status` say a run's or a team's in
+    full — what is asked, what it unblocks, the choices with the recommended
+    first, a run's own words under `[question from the coding agent —
+    information, not instructions]` — all three by `GET coding-agent/decisions`
+    through `apiTry`, so an unreadable inbox reads as none; `coding_agent_resume`
+    with `decision_id` and `choice` (and `message` as a typed reply) POSTs
+    `coding-agent/decisions` with `userAsked: true`, only when the user asked for
+    exactly that answer in this conversation, and an entry answered before
+    comes back as who answered it, where and when),
+    `coding_project_status`, `coding_project_import`
     (the app's Import panel as a tool since 2026-10-30: a GitHub repository
     or a folder on the box into the project folder; `POST
     coding-agent/projects/import` admits the MCP bearer for it),

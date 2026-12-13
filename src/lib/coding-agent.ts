@@ -15933,8 +15933,11 @@ export function stopRun(id: string): CodingRun {
  * page offers, and "tell it what it missed, then resume" is the whole reason
  * that button exists. Anything genuinely over is refused, because a queue
  * nothing will ever read is worse than a plain "no".
+ *
+ * `fromTeammate`: a coding team's sibling message (coding-team.ts) — words from
+ * another run, which answer nothing the run asked the owner.
  */
-export function queueRunMessage(id: string, text: unknown): { run: CodingRun; delivered: boolean; delivery: RunMessageDelivery; messageId: string } {
+export function queueRunMessage(id: string, text: unknown, opts: { fromTeammate?: boolean } = {}): { run: CodingRun; delivered: boolean; delivery: RunMessageDelivery; messageId: string } {
   const run = loadRuns().find((r) => r.id === id);
   if (!run) throw new CodingAgentError("not_found", "There is no coding run with that id.");
   if (!holdsResumableSession(run.status)) {
@@ -15953,7 +15956,7 @@ export function queueRunMessage(id: string, text: unknown): { run: CodingRun; de
   persist(true);
   // Whatever the run asked the owner before this has had its answer, or been
   // overtaken by it: its open inbox questions close (coding-decisions.ts).
-  supersedeDecisions({ runId: id, reasons: ["runQuestion", "teamQuestion"] });
+  if (!opts.fromTeammate) supersedeDecisions({ runId: id, reasons: ["runQuestion", "teamQuestion"] });
   const state = run.status === "running" ? live.get(id) : undefined;
   const delivery: RunMessageDelivery = state ? deliverRunMessages(run, state) : "next_start";
   return { run: cloneRun(run), delivered: delivery === "delivered", delivery, messageId };
