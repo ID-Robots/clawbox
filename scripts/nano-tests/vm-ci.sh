@@ -68,8 +68,8 @@ case "${1:-}" in
     rssh "$s" "rm -f /tmp/rebuild-box.out /tmp/rebuild-box.done; cat > /tmp/rebuild-box.sh <<INNER
 cd /home/clawbox/clawbox || exit 9
 echo \"=== BEFORE \\\$(git -C /home/clawbox/clawbox rev-parse HEAD)\"
-env CLAWBOX_BRANCH=$br bash scripts/force-update.sh; echo \"force-update rc=\\\$?\"
-bash /home/clawbox/clawbox/install.sh --step post_update; echo \"post_update rc=\\\$?\"
+env CLAWBOX_BRANCH=$br bash scripts/force-update.sh; rc=\\\$?; echo \"force-update rc=\\\$rc\"; [ \\\$rc -eq 0 ] || exit \\\$rc
+bash /home/clawbox/clawbox/install.sh --step post_update; rc=\\\$?; echo \"post_update rc=\\\$rc\"; [ \\\$rc -eq 0 ] || exit \\\$rc
 echo \"=== DONE \\\$(date -Is)\"
 INNER
 setsid nohup bash -c 'bash /tmp/rebuild-box.sh; echo \$? > /tmp/rebuild-box.done' > /tmp/rebuild-box.out 2>&1 < /dev/null &"

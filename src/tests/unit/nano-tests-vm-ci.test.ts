@@ -276,6 +276,32 @@ describe.skipIf(!canRun)("scripts/nano-tests/vm-ci.sh", () => {
       expect(launch?.cmd).toContain("bash /home/clawbox/clawbox/install.sh --step post_update");
     });
 
+    it("the detached job ends with the status of the phase that failed, and runs no post_update after a failed force-update", () => {
+      const r = helper(["rebuild", "vm1", "feature/x", WANT]);
+      const cmd = r.calls.find((c) => c.cmd.includes("setsid nohup"))!.cmd;
+      const body = cmd.slice(cmd.indexOf("<<INNER\n") + "<<INNER\n".length, cmd.indexOf("\nINNER\n"));
+      // The file as the VM's shell writes it out of the unquoted here-doc.
+      const written = spawnSync("bash", ["-c", `cat <<INNER\n${body}\nINNER`], { encoding: "utf-8" }).stdout;
+      const box = path.join(work, "rebuild-box");
+      fs.rmSync(box, { recursive: true, force: true });
+      writeExec(path.join(box, "scripts/force-update.sh"), 'echo "force-update ran"; exit "${FU_RC:-0}"\n');
+      writeExec(path.join(box, "install.sh"), 'echo "post_update ran"; exit "${PU_RC:-0}"\n');
+      const script = path.join(box, "rebuild-box.sh");
+      fs.writeFileSync(script, written.replaceAll("/home/clawbox/clawbox", box));
+      const run = (env: Record<string, string>) => spawnSync("bash", [script], { env: { NODE_ENV: "test", PATH: process.env.PATH, ...env }, encoding: "utf-8" });
+
+      const fine = run({});
+      expect(fine.status, fine.stdout).toBe(0);
+      expect(fine.stdout).toContain("=== DONE");
+      const update = run({ FU_RC: "5" });
+      expect(update.status).toBe(5);
+      expect(update.stdout).toContain("force-update rc=5");
+      expect(update.stdout).not.toContain("post_update ran");
+      const post = run({ PU_RC: "6" });
+      expect(post.status).toBe(6);
+      expect(post.stdout).toContain("post_update rc=6");
+    });
+
     it("exits 4 when the branch moved on and the VM is on its new head", () => {
       const r = helper(["rebuild", "vm1", "feature/x", WANT], { STUB_HEAD: branchHead });
       expect(r.status, r.stdout + r.stderr).toBe(4);
