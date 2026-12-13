@@ -12,9 +12,12 @@ name: Trial image
 # request can edit this file, not an environment's deployment-branch rule):
 #   trial-dev         (beta)  secret HCLOUD_TRIAL_DEV_TOKEN,  VERCEL_TRIAL_ENV_TOKEN
 #   trial-production  (main)  secret HCLOUD_TRIAL_PROD_TOKEN, VERCEL_TRIAL_ENV_TOKEN
-# Repository variables: VERCEL_TRIAL_PROJECT, VERCEL_TRIAL_TEAM.
-# A run whose environment lacks its token or the project fails before building
-# anything, and says which one is missing.
+# Repository variables: VERCEL_TRIAL_PROJECT, VERCEL_TRIAL_TEAM (both required),
+# and three switches, each off until set: TRIAL_IMAGE_AUTO_DEV (a push to beta
+# builds), TRIAL_IMAGE_ENABLE_PRODUCTION (any production run), and
+# TRIAL_IMAGE_PRUNE_AFTER_HAND_CHECK (old snapshots are deleted).
+# A run whose environment lacks its token, or the repository either variable,
+# fails before building anything, and says what is missing.
 on:
   push:
     branches: [beta, main]
@@ -30,13 +33,6 @@ on:
         required: false
         type: string
         default: ""
-
-# One build per target at a time, never cancelled half-way (that would leave a
-# server or a snapshot half made); a newer run waits and replaces any older
-# waiting one.
-concurrency:
-  group: trial-image-${{ github.event_name == 'workflow_dispatch' && inputs.target || (github.ref_name == 'main' && 'production' || 'dev') }}
-  cancel-in-progress: false
 
 permissions:
   contents: read
@@ -78,36 +74,53 @@ jobs:
           node scripts/trial/image-pipeline.mjs "$@"
 
   image:
+    # Bootstrap: no push builds and no production runs until expressly enabled.
+    # The first real run is a dev workflow_dispatch from beta.
+    if: (needs.resolve.outputs.channel == 'dev' && (github.event_name == 'workflow_dispatch' || vars.TRIAL_IMAGE_AUTO_DEV == 'true')) || (needs.resolve.outputs.channel == 'production' && vars.TRIAL_IMAGE_ENABLE_PRODUCTION == 'true')
     needs: resolve
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    # One build per target at a time, never cancelled half-way (that would
+    # leave a server or a snapshot half made); a newer run waits and replaces
+    # any older waiting one. Set here, from what resolve allowed, not on the
+    # workflow from the run's inputs: a manual run that resolve refuses never
+    # joins the group, so it cannot push a waiting build out of the queue.
+    concurrency:
+      group: trial-image-${{ needs.resolve.outputs.channel }}
+      cancel-in-progress: false
     environment: ${{ needs.resolve.outputs.environment }}
     env:
       BRANCH: ${{ needs.resolve.outputs.branch }}
       CHANNEL: ${{ needs.resolve.outputs.channel }}
       COMMIT: ${{ needs.resolve.outputs.commit }}
       RUN_ID: ${{ github.run_id }}
+    # Every step has its own cap, 57 min together: the always-run cleanup and
+    # the summary keep their time inside the job's 60 whatever the others do.
     steps:
       - name: Start the clock
         id: start
+        timeout-minutes: 1
         run: echo "at=$(date +%s)" >> "$GITHUB_OUTPUT"
 
       # The commit resolve checked: the tip of the target's branch this run
       # started from, whose build-image.sh goes to the build server.
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        timeout-minutes: 2
         with:
           persist-credentials: false
           ref: ${{ needs.resolve.outputs.commit }}
 
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        timeout-minutes: 2
         with:
           node-version: "24.22.1"
 
       - name: Check the environment is set up
         id: configured
+        timeout-minutes: 1
         env:
           HAS_HCLOUD: ${{ (needs.resolve.outputs.channel == 'production' && secrets.HCLOUD_TRIAL_PROD_TOKEN != '') || (needs.resolve.outputs.channel == 'dev' && secrets.HCLOUD_TRIAL_DEV_TOKEN != '') }}
-          HAS_VERCEL: ${{ secrets.VERCEL_TRIAL_ENV_TOKEN != '' && vars.VERCEL_TRIAL_PROJECT != '' }}
+          HAS_VERCEL: ${{ secrets.VERCEL_TRIAL_ENV_TOKEN != '' && vars.VERCEL_TRIAL_PROJECT != '' && vars.VERCEL_TRIAL_TEAM != '' }}
           TOKEN_NAME: ${{ needs.resolve.outputs.channel == 'production' && 'HCLOUD_TRIAL_PROD_TOKEN' || 'HCLOUD_TRIAL_DEV_TOKEN' }}
           ENVIRONMENT: ${{ needs.resolve.outputs.environment }}
         run: |
@@ -118,7 +131,7 @@ jobs:
             echo "::error title=Trial image not built::the $ENVIRONMENT environment has no $TOKEN_NAME"
             exit 1
           elif [ "$HAS_VERCEL" != true ]; then
-            echo "::error title=Trial image not built::VERCEL_TRIAL_ENV_TOKEN (in $ENVIRONMENT) or the VERCEL_TRIAL_PROJECT variable is missing: the image could not be handed to the website"
+            echo "::error title=Trial image not built::VERCEL_TRIAL_ENV_TOKEN (in $ENVIRONMENT) or the VERCEL_TRIAL_PROJECT or VERCEL_TRIAL_TEAM variable is missing: the image could not be handed to the website"
             exit 1
           fi
           echo "ok=true" >> "$GITHUB_OUTPUT"
@@ -129,8 +142,8 @@ jobs:
       - name: Build the image on Hetzner
         id: build
         if: steps.configured.outputs.ok == 'true'
-        # The script ends itself within 40 min; this is the hard cap.
-        timeout-minutes: 43
+        # The script ends itself within 33 min; this is the hard cap.
+        timeout-minutes: 36
         env:
           HCLOUD_TRIAL_DEV_TOKEN: ${{ needs.resolve.outputs.channel == 'dev' && secrets.HCLOUD_TRIAL_DEV_TOKEN || '' }}
           HCLOUD_TRIAL_PROD_TOKEN: ${{ needs.resolve.outputs.channel == 'production' && secrets.HCLOUD_TRIAL_PROD_TOKEN || '' }}
@@ -151,6 +164,7 @@ jobs:
           VERCEL_TRIAL_ENV_TOKEN: ${{ secrets.VERCEL_TRIAL_ENV_TOKEN }}
           VERCEL_TRIAL_PROJECT: ${{ vars.VERCEL_TRIAL_PROJECT }}
           VERCEL_TRIAL_TEAM: ${{ vars.VERCEL_TRIAL_TEAM }}
+          TRIAL_IMAGE_PRUNE_AFTER_HAND_CHECK: ${{ vars.TRIAL_IMAGE_PRUNE_AFTER_HAND_CHECK }}
         run: |
           set -o pipefail
           node scripts/trial/image-pipeline.mjs publish --branch "$BRANCH" --image "$IMAGE_ID" 2>&1 \
@@ -173,6 +187,7 @@ jobs:
       # Last: what was built and switched, or the stage a failed run stopped at.
       - name: Summary
         if: always()
+        timeout-minutes: 1
         env:
           STARTED: ${{ steps.start.outputs.at }}
           CONFIGURED: ${{ steps.configured.outcome }}

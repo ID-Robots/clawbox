@@ -28,8 +28,10 @@
 //          reads it back, redeploys the website's current deployment of that
 //          environment at the same revision (a deployment reads its variables
 //          when it is built), then deletes this workflow's snapshots beyond the
-//          newest 3, never the one the website used until now, and only when
-//          the switch is verified and an older available image stays as backup.
+//          newest 3, never the one the website used until now or the one its
+//          last deployment before this was built with, and only when the switch
+//          is verified, the redeployment is ready and an older available image
+//          stays as backup.
 // cleanup  deletes what a run left behind (its server and SSH key, and any
 //          build server or key older than 2 h): the workflow runs it always.
 //
@@ -59,6 +61,8 @@ export const HCLOUD_TOKENS = { dev: "HCLOUD_TRIAL_DEV_TOKEN", production: "HCLOU
 export const WEBSITE = { dev: { target: "preview", gitBranch: "develop" }, production: { target: "production" } };
 export const IMAGE_LABEL = "clawbox-trial-image";
 export const BUILD_LABEL = "clawbox-trial-build";
+// On a snapshot a website deployment was built with: when (unix seconds).
+export const LIVE_LABEL = "website-live";
 export const DESCRIPTION_PREFIX = "clawbox-trial-base";
 export const RECORD_MARKER = "@@clawbox-trial-image@@";
 const SHA_RE = /^[0-9a-f]{40}$/;
@@ -73,17 +77,18 @@ export const DEFAULTS = {
   baseImage: "ubuntu-22.04",
   keep: 3,
   pollMs: 10_000,
-  // The job has 60 min in all. The build ends itself within buildBudgetMs (each
-  // wait below is cut to what is left of it), before its step's timeout, so
-  // its own clean-up always runs.
-  buildBudgetMs: 40 * 60_000,
+  // The job has 60 min in all, and every step of it a cap that together leave
+  // the always-run cleanup its time. The build ends itself within buildBudgetMs
+  // (each wait below is cut to what is left of it), before its step's timeout,
+  // so its own clean-up always runs. A build takes about 10 min.
+  buildBudgetMs: 33 * 60_000,
   redeployReadyMs: 5 * 60_000,
   serverReadyMs: 5 * 60_000,
   sshReadyMs: 5 * 60_000,
-  buildMs: 35 * 60_000,
+  buildMs: 28 * 60_000,
   shutdownMs: 3 * 60_000,
   poweroffMs: 2 * 60_000,
-  snapshotMs: 25 * 60_000,
+  snapshotMs: 20 * 60_000,
   staleMs: 2 * HOUR,
   requestMs: 30_000,
 };
@@ -182,6 +187,10 @@ export function readSettings(env, channel) {
     vercelToken: env.VERCEL_TRIAL_ENV_TOKEN || "",
     vercelProject: env.VERCEL_TRIAL_PROJECT || "",
     vercelTeam: env.VERCEL_TRIAL_TEAM || "",
+    // No API answer says which image a deployment actually serves with (the
+    // website reads the variable while it runs), so nothing is deleted until a
+    // person has checked one real run per target and switched this on.
+    pruneConfirmed: env.TRIAL_IMAGE_PRUNE_AFTER_HAND_CHECK === "true",
   };
 }
 
@@ -468,18 +477,33 @@ export async function cleanup(opts, deps) {
   const mine = selector({ [BUILD_LABEL]: opts.channel, "github-run": opts.runId });
   const any = encodeURIComponent(BUILD_LABEL);
   const stale = (item) => deps.now() - Date.parse(item.created) > DEFAULTS.staleMs;
-  const servers = await hcloudList(deps, `/servers?label_selector=${mine}`, "servers");
-  const keys = await hcloudList(deps, `/ssh_keys?label_selector=${mine}`, "ssh_keys");
-  for (const s of (await hcloudList(deps, `/servers?label_selector=${any}`, "servers")).filter(stale)) {
+  // Each list on its own: one that fails never stops the deletes of what the
+  // others found; the run still fails, naming it.
+  const unread = [];
+  const list = async (what, p, key) => {
+    try {
+      return await hcloudList(deps, p, key);
+    } catch (err) {
+      log(`WARN: could not list ${what}: ${err.message}`);
+      unread.push(what);
+      return [];
+    }
+  };
+  const servers = await list("this run's build servers", `/servers?label_selector=${mine}`, "servers");
+  const keys = await list("this run's SSH keys", `/ssh_keys?label_selector=${mine}`, "ssh_keys");
+  for (const s of (await list("older build servers", `/servers?label_selector=${any}`, "servers")).filter(stale)) {
     if (!servers.some((x) => x.id === s.id)) servers.push(s);
   }
-  for (const k of (await hcloudList(deps, `/ssh_keys?label_selector=${any}`, "ssh_keys")).filter(stale)) {
+  for (const k of (await list("older build SSH keys", `/ssh_keys?label_selector=${any}`, "ssh_keys")).filter(stale)) {
     if (!keys.some((x) => x.id === k.id)) keys.push(k);
   }
   const failed = [];
   for (const s of servers) failed.push(...await removeBuildResources(deps, s.id, undefined));
   for (const k of keys) failed.push(...await removeBuildResources(deps, undefined, k.id));
-  if (failed.length) throw new Error(`still on Hetzner, delete by hand: ${failed.join(", ")}`);
+  const problems = [];
+  if (failed.length) problems.push(`still on Hetzner, delete by hand: ${failed.join(", ")}`);
+  if (unread.length) problems.push(`could not list ${unread.join(", ")}: what they hold may still be on Hetzner`);
+  if (problems.length) throw new Error(problems.join("; "));
   if (!servers.length && !keys.length) log("Nothing left behind");
   return { servers: servers.map((s) => s.id), keys: keys.map((k) => k.id) };
 }
@@ -522,12 +546,14 @@ export async function setWebsiteImage(channel, imageId, deps) {
   // What the website pointed at until now: pruning keeps it. Unknown (a
   // sensitive variable reads back empty) is null, and then nothing is pruned.
   let previous = "";
-  if (!current && gitBranch) {
-    // No develop variable yet: the develop preview has used the one for all
-    // previews, if there is one; its image is kept as well (it is not changed).
-    const shared = envs.filter((e) => e.key === ENV_KEY && asList(e.target).includes(target) && !e.gitBranch);
-    if (shared.length === 1) previous = await read(shared[0]);
-    else if (shared.length > 1) previous = null;
+  // The variable for all previews (no branch), when there is one: the other
+  // preview branches read it, and develop did until it got its own. It is
+  // never changed here, and its image is kept on every run.
+  let shared = "";
+  if (gitBranch) {
+    const all = envs.filter((e) => e.key === ENV_KEY && asList(e.target).includes(target) && !e.gitBranch);
+    if (all.length === 1) shared = await read(all[0]);
+    else if (all.length > 1) shared = null;
   }
   if (current) {
     previous = await read(current);
@@ -546,7 +572,7 @@ export async function setWebsiteImage(channel, imageId, deps) {
   }
   const verified = readBack === imageId;
   log(`${ENV_KEY} is ${imageId} for the website's ${where} environment${verified ? " (read back)" : " (WARN: it cannot be read back)"}`);
-  return { target, gitBranch, where, created: !current, previous, verified };
+  return { target, gitBranch, where, created: !current, previous, shared, verified };
 }
 
 function vercelCall(deps, project) {
@@ -652,27 +678,49 @@ export async function publish(opts, deps) {
   deps.output("redeployment", `${redeploy.id} (${redeploy.state}, from ${redeploy.from})`);
   enter(deps, "retention");
   let deleted = [];
-  if (result.previous === null) log(`WARN: the previous ${ENV_KEY} could not be read back; no snapshot is deleted`);
+  if (redeploy.state !== "READY") log(`WARN: the redeployment is still ${redeploy.state}; no snapshot is deleted`);
+  else if (result.previous === null || result.shared === null) log(`WARN: a previous ${ENV_KEY} could not be read back; no snapshot is deleted`);
   else if (!result.verified) log(`WARN: the new ${ENV_KEY} could not be read back; no snapshot is deleted`);
-  else deleted = await prune(channel, image.id, deps, result.previous);
+  else if (!deps.settings.pruneConfirmed) log("WARN: no run has been checked by hand yet (repository variable TRIAL_IMAGE_PRUNE_AFTER_HAND_CHECK=true switches retention on); no snapshot is deleted");
+  else if (!await markLive(image, deps)) log("WARN: the snapshot could not be marked as the website's; no snapshot is deleted");
+  else deleted = await prune(channel, image.id, deps, [result.previous, result.shared]);
   deps.output("deleted", deleted.join(" "));
   return { ...result, redeploy, deleted };
 }
 
+// A website deployment was built with this snapshot: the label says when. The
+// variable only says what the next deployment gets; after a publish whose
+// redeployment failed, the website still serves a deployment built with an
+// older image, and this label is how retention knows which.
+async function markLive(image, deps) {
+  try {
+    await hcloud(deps, "PUT", `/images/${image.id}`, { labels: { ...image.labels, [LIVE_LABEL]: String(Math.floor(deps.now() / 1000)) } });
+    return true;
+  } catch (err) {
+    log(`WARN: Hetzner did not label snapshot ${image.id}: ${err.message}`);
+    return false;
+  }
+}
+
 // This workflow's own snapshots of the target beyond the newest `keep`
 // available ones go, and its failed ones (`unavailable`); the published one,
-// the one the website pointed at until now, one still being made and a
-// delete-protected one stay. Nothing goes unless an available snapshot other
+// the ones the website's variables pointed at until now, the last two a
+// website deployment was built with (this one and the one it replaces, for a
+// rollback), one still being made and a delete-protected one stay. Nothing goes unless an available snapshot other
 // than the published one stays as a backup. Snapshots the workflow did not
 // make (no label, run or description of its own) are never touched.
-export async function prune(channel, publishedId, deps, previousValue = "") {
+export async function prune(channel, publishedId, deps, keptValues = []) {
   const images = await hcloudList(deps, `/images?type=snapshot&label_selector=${selector({ [IMAGE_LABEL]: channel })}`, "images");
   const newest = images
     .filter((i) => isWorkflowSnapshot(i, channel))
     .sort((a, b) => Date.parse(b.created) - Date.parse(a.created) || b.id - a.id);
   const available = newest.filter((i) => i.status === "available");
   const keep = new Set([publishedId, ...available.slice(0, deps.settings.keep).map((i) => i.id)]);
-  if (/^[0-9]+$/.test(String(previousValue ?? "").trim())) keep.add(Number(String(previousValue).trim()));
+  for (const value of keptValues) {
+    if (/^[0-9]+$/.test(String(value ?? "").trim())) keep.add(Number(String(value).trim()));
+  }
+  const liveAt = (i) => (/^[0-9]+$/.test(i.labels?.[LIVE_LABEL] ?? "") ? Number(i.labels[LIVE_LABEL]) : -1);
+  for (const i of newest.filter((x) => liveAt(x) >= 0).sort((a, b) => liveAt(b) - liveAt(a) || b.id - a.id).slice(0, 2)) keep.add(i.id);
   if (!available.some((i) => keep.has(i.id) && i.id !== publishedId)) {
     log("No older available snapshot stays as a backup: none is deleted");
     return [];
@@ -828,6 +876,7 @@ export function dryRunDeps(settings, { print = log } = {}) {
         description: `${DESCRIPTION_PREFIX} ${commit} (dry run)`,
       } });
     }
+    if (method === "PUT" && /^\/images\/\d+$/.test(p)) return reply(200, { image: {} });
     if (method === "DELETE") return reply(204);
     if (method === "GET") return reply(200, { servers: [], ssh_keys: [], images: [], meta: { pagination: { next_page: null } } });
     return reply(404, { error: { code: "not_found" } });
@@ -893,7 +942,9 @@ export async function main(argv = process.argv.slice(2), env = process.env) {
     return await cleanup(opts, deps);
   } catch (err) {
     err.stage = deps.stage;
-    deps.summary(`**${opts.command} failed at: ${deps.stage ?? "start"}**: ${err?.message || err}\n`);
+    // The stage only: the summary is public and is not passed through the
+    // redactor; the reason is in the step's log, which is.
+    deps.summary(`**${opts.command} failed at: ${deps.stage ?? "start"}** (the reason is in the step's log)\n`);
     throw err;
   }
 }

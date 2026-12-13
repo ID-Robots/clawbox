@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import yaml from "js-yaml";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -10,6 +11,7 @@ import {
   DEFAULTS,
   ENV_KEY,
   IMAGE_LABEL,
+  LIVE_LABEL,
   RECORD_MARKER,
   build,
   channelFor,
@@ -132,6 +134,12 @@ function fakeCloud(opts: {
       const image = images.get(Number(m[1]));
       return image ? json(200, { image }) : json(404, { error: { code: "not_found" } });
     }
+    if ((m = /^\/images\/(\d+)$/.exec(p)) && method === "PUT") {
+      const image = images.get(Number(m[1]));
+      if (!image) return json(404, { error: { code: "not_found" } });
+      images.set(image.id, { ...image, labels: body.labels });
+      return json(200, { image: images.get(image.id) });
+    }
     if (method === "DELETE") return json(204);
     const page = { meta: { pagination: { next_page: null } } };
     if (p === "/images") return json(200, { images: [...images.values()], ...page });
@@ -160,7 +168,7 @@ function makeDeps(cloud: ReturnType<typeof fakeCloud>, env: Record<string, strin
   const dispose = vi.fn();
   const trust = vi.fn();
   const deps = {
-    settings: readSettings({ HCLOUD_TRIAL_DEV_TOKEN: "hc-test", VERCEL_TRIAL_ENV_TOKEN: "vc-test", VERCEL_TRIAL_PROJECT: "prj_test", ...env }, "dev"),
+    settings: readSettings({ HCLOUD_TRIAL_DEV_TOKEN: "hc-test", VERCEL_TRIAL_ENV_TOKEN: "vc-test", VERCEL_TRIAL_PROJECT: "prj_test", TRIAL_IMAGE_PRUNE_AFTER_HAND_CHECK: "true", ...env }, "dev"),
     fetch: cloud.fetch,
     sleep: vi.fn(async (ms: number) => { clock += ms; }),
     now: () => clock,
@@ -491,7 +499,7 @@ describe("setWebsiteImage", () => {
     const { deps } = makeDeps(cloud);
     quiet();
     // The branchless preview variable is what develop used until now: kept, unchanged.
-    await expect(setWebsiteImage("dev", "556", deps)).resolves.toMatchObject({ target: "preview", gitBranch: "develop", created: true, previous: "77", verified: true });
+    await expect(setWebsiteImage("dev", "556", deps)).resolves.toMatchObject({ target: "preview", gitBranch: "develop", created: true, previous: "", shared: "77", verified: true });
     expect(vercel(cloud.calls)[1]).toMatchObject({ method: "GET", url: "https://api.vercel.com/v1/projects/prj_test/env/env9" });
     expect(vercel(cloud.calls)[2]).toMatchObject({
       method: "POST",
@@ -587,6 +595,23 @@ describe("redeployWebsite", () => {
 describe("publish", () => {
   const order = (calls: Call[]) => calls.map((c) => `${c.method} ${new URL(c.url).hostname}${new URL(c.url).pathname}`);
 
+  it("deletes nothing until a real run has been checked by hand, and still redeploys", async () => {
+    const cloud = fakeCloud({
+      envs: [{ id: "envp", key: ENV_KEY, target: ["production"] }],
+      envValues: { envp: "4" },
+      deployments: prodDeployments,
+      images: [1, 2, 3, 4, 5].map((id) => snapshot(id, "production", `2026-12-0${id}T00:00:00Z`)),
+    });
+    const { deps } = makeDeps(cloud, { TRIAL_IMAGE_PRUNE_AFTER_HAND_CHECK: "" });
+    quiet();
+    const result = await publish({ channel: "production", imageId: "5" }, deps);
+    expect(result).toMatchObject({ verified: true, redeploy: { state: "READY" }, deleted: [] });
+    // No API answer says which image the served deployment uses: nothing goes.
+    expect(cloud.calls.some((c) => c.method === "DELETE" || c.method === "PUT")).toBe(false);
+    expect(cloud.calls.some((c) => c.method === "POST")).toBe(true);
+  });
+
+
   it("switches the website, verifies it, redeploys, then prunes beyond the kept snapshots", async () => {
     const cloud = fakeCloud({
       envs: [{ id: "envp", key: ENV_KEY, target: ["production"] }],
@@ -623,7 +648,7 @@ describe("publish", () => {
     const cloud = fakeCloud({
       envs: [{ id: "envp", key: ENV_KEY, target: ["production"] }],
       deployments: prodDeployments,
-      envValues: { envp: "2" },
+      envValues: { envp: "1" },
       images: [
         snapshot(10, "production", "2026-11-30T00:00:00Z"),
         snapshot(1, "production", "2026-12-01T00:00:00Z"),
@@ -635,9 +660,10 @@ describe("publish", () => {
       ],
     });
     quiet();
-    // Kept: 6 (published), 4 and 2 (the newest three), 2 (the website's until
-    // now), 5 (still being made). Gone: 3 (failed), 1 and 10 (old).
-    await expect(publish({ channel: "production", imageId: "6" }, makeDeps(cloud).deps)).resolves.toMatchObject({ previous: "2", deleted: [3, 1, 10] });
+    // Kept: 6 (published), 4 and 2 (with 6 the newest three), 1 (the website's
+    // until now: older than those, so only that keeps it), 5 (still being
+    // made). Gone: 3 (failed), 10 (old).
+    await expect(publish({ channel: "production", imageId: "6" }, makeDeps(cloud).deps)).resolves.toMatchObject({ previous: "1", deleted: [3, 10] });
   });
 
   it("deletes no snapshot when the previous or the new value cannot be read back", async () => {
@@ -671,8 +697,54 @@ describe("publish", () => {
       images: [1, 2, 3, 4, 5].map((id) => snapshot(id, "dev", `2026-12-0${id}T00:00:00Z`)),
     });
     quiet();
-    await expect(publish({ channel: "dev", imageId: "5" }, makeDeps(cloud).deps)).resolves.toMatchObject({ created: true, previous: "1", deleted: [2] });
+    await expect(publish({ channel: "dev", imageId: "5" }, makeDeps(cloud).deps)).resolves.toMatchObject({ created: true, previous: "", shared: "1", deleted: [2] });
     expect(cloud.calls.some((c) => c.method === "PATCH")).toBe(false);
+  });
+
+  it("keeps the image the variable for all previews names on every dev run, not only the first", async () => {
+    const cloud = fakeCloud({
+      envs: [{ id: "envAll", key: ENV_KEY, target: ["preview"] }, { id: "envDev", key: ENV_KEY, target: ["preview"], gitBranch: "develop" }],
+      envValues: { envAll: "1", envDev: "4" },
+      deployments: prodDeployments,
+      images: [1, 2, 3, 4, 5].map((id) => snapshot(id, "dev", `2026-12-0${id}T00:00:00Z`)),
+    });
+    quiet();
+    // Other preview branches still read 1: only 2 goes.
+    await expect(publish({ channel: "dev", imageId: "5" }, makeDeps(cloud).deps)).resolves.toMatchObject({ created: false, previous: "4", shared: "1", deleted: [2] });
+    expect(cloud.calls.filter((c) => c.method === "PATCH").map((c) => new URL(c.url).pathname)).toEqual(["/v9/projects/prj_test/env/envDev"]);
+  });
+
+  it("keeps the image the replaced deployment was built with, also after publishes whose redeployment failed", async () => {
+    // 1 went live. 3 and 4 were written to the variable, but their
+    // redeployments failed: the website still serves a deployment built with 1.
+    const cloud = fakeCloud({
+      envs: [{ id: "envp", key: ENV_KEY, target: ["production"] }],
+      envValues: { envp: "4" },
+      deployments: prodDeployments,
+      images: [1, 2, 3, 4, 5].map((id) => snapshot(id, "production", `2026-12-0${id}T00:00:00Z`))
+        .map((i) => (i.id === 1 ? { ...i, labels: { ...i.labels, [LIVE_LABEL]: "1700000000" } } : i)),
+    });
+    quiet();
+    await expect(publish({ channel: "production", imageId: "5" }, makeDeps(cloud).deps)).resolves.toMatchObject({ previous: "4", deleted: [2] });
+    // The published snapshot is labelled as the website's before anything is deleted, its other labels kept.
+    const o = order(cloud.calls);
+    const put = cloud.calls.find((c) => c.method === "PUT")!;
+    expect(new URL(put.url).pathname).toBe("/v1/images/5");
+    expect(put.body!.labels).toMatchObject({ [IMAGE_LABEL]: "production", commit: SHA, "github-run": "5" });
+    expect((put.body!.labels as Record<string, string>)[LIVE_LABEL]).toMatch(/^[0-9]+$/);
+    expect(o.indexOf("PUT api.hetzner.cloud/v1/images/5")).toBeGreaterThan(o.indexOf("POST api.vercel.com/v13/deployments"));
+    expect(o.indexOf("PUT api.hetzner.cloud/v1/images/5")).toBeLessThan(o.findIndex((c) => c.startsWith("DELETE")));
+  });
+
+  it("deletes nothing when the snapshot cannot be labelled as the website's, or the redeployment is not ready yet", async () => {
+    const images = () => [1, 2, 3, 4, 5].map((id) => snapshot(id, "production", `2026-12-0${id}T00:00:00Z`));
+    quiet();
+    const refused = fakeCloud({ deployments: prodDeployments, images: images(), fail: (c) => (c.method === "PUT" ? 423 : undefined) });
+    await expect(publish({ channel: "production", imageId: "5" }, makeDeps(refused).deps)).resolves.toMatchObject({ redeploy: { state: "READY" }, deleted: [] });
+    expect(refused.calls.some((c) => c.method === "DELETE")).toBe(false);
+    const building = fakeCloud({ deployments: prodDeployments, images: images(), redeployState: "BUILDING" });
+    await expect(publish({ channel: "production", imageId: "5" }, makeDeps(building).deps)).resolves.toMatchObject({ redeploy: { state: "BUILDING" }, deleted: [] });
+    expect(building.calls.some((c) => c.method === "DELETE" || c.method === "PUT")).toBe(false);
   });
 
   it("says the website was switched when reading it back fails", async () => {
@@ -766,6 +838,18 @@ describe("cleanup", () => {
     await expect(cleanup({ channel: "dev", runId: "42" }, deps)).rejects.toThrow(/delete by hand: build server 7/);
     expect(hetznerPaths(cloud.calls)).toContain("DELETE /ssh_keys/8");
   });
+
+  it("deletes this run's own server and key when a list of older ones cannot be read, and still fails", async () => {
+    const cloud = fakeCloud({
+      ownServers: [{ id: 7, created: "2026-12-13T11:00:00Z" }],
+      ownKeys: [{ id: 8, created: "2026-12-13T11:00:00Z" }],
+      fail: (c) => (c.method === "GET" && c.url.includes("/ssh_keys?") && !c.url.includes("github-run") ? 500 : undefined),
+    });
+    const { deps } = makeDeps(cloud);
+    quiet();
+    await expect(cleanup({ channel: "dev", runId: "42" }, deps)).rejects.toThrow(/could not list older build SSH keys/);
+    expect(hetznerPaths(cloud.calls).filter((p) => p.startsWith("DELETE"))).toEqual(["DELETE /servers/7", "DELETE /ssh_keys/8"]);
+  });
 });
 
 describe("SSH to the build server", () => {
@@ -820,6 +904,23 @@ describe("--dry-run", () => {
     expect(text).toContain("[dry-run] ssh root@<server> bash /root/clawbox-build-image.sh --branch beta --no-poweroff");
   });
 
+  it("writes only the failed stage to the public job summary, never the provider's own words", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "trial-image-summary-"));
+    const file = path.join(dir, "summary.md");
+    vi.stubEnv("GITHUB_STEP_SUMMARY", file);
+    vi.stubEnv("GITHUB_OUTPUT", "");
+    vi.stubEnv("GITHUB_ACTIONS", "");
+    vi.spyOn(globalThis, "fetch").mockImplementation(async () => new Response(JSON.stringify({ error: { code: "provider-detail" } }), { status: 403 }));
+    quiet();
+    try {
+      await expect(main(["cleanup", "--branch", "beta", "--run-id", "1"], { HCLOUD_TRIAL_DEV_TOKEN: "x" })).rejects.toThrow(/could not list/);
+      expect(fs.readFileSync(file, "utf8")).toBe("**cleanup failed at: cleanup** (the reason is in the step's log)\n");
+    } finally {
+      vi.unstubAllEnvs();
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("names the target's own missing credential when it is not a dry run, and never falls back to the other", async () => {
     await expect(main(["build", "--branch", "beta", "--commit", SHA, "--run-id", "1"], {})).rejects.toThrow(/not set: HCLOUD_TRIAL_DEV_TOKEN$/);
     await expect(main(["build", "--branch", "main", "--commit", SHA, "--run-id", "1"], { HCLOUD_TRIAL_DEV_TOKEN: "x" })).rejects.toThrow(/not set: HCLOUD_TRIAL_PROD_TOKEN$/);
@@ -830,10 +931,10 @@ describe("--dry-run", () => {
 describe(".github/workflows/trial-image.yml", () => {
   const text = fs.readFileSync(path.join(REPO, ".github/workflows/trial-image.yml"), "utf8");
   type Step = { name?: string; id?: string; if?: string; run?: string; env?: Record<string, string>; uses?: string; with?: Record<string, unknown>; "timeout-minutes"?: number };
-  type Job = { if?: string; needs?: string; environment?: string; "timeout-minutes": number; env?: Record<string, string>; outputs?: Record<string, string>; steps: Step[] };
+  type Job = { if?: string; needs?: string; environment?: string; concurrency?: { group: string; "cancel-in-progress": boolean }; "timeout-minutes": number; env?: Record<string, string>; outputs?: Record<string, string>; steps: Step[] };
   const wf = yaml.load(text) as {
     on: Record<string, { branches?: string[]; inputs?: Record<string, { type: string; options?: string[]; required: boolean }> } | null>;
-    concurrency: { group: string; "cancel-in-progress": boolean };
+    concurrency?: unknown;
     permissions: Record<string, string>;
     env?: unknown;
     jobs: Record<string, Job>;
@@ -879,20 +980,29 @@ describe(".github/workflows/trial-image.yml", () => {
     expect(s.run).not.toContain("::warning");
     expect(s.env!.HAS_HCLOUD).toContain("secrets.HCLOUD_TRIAL_PROD_TOKEN");
     expect(s.env!.HAS_HCLOUD).toContain("secrets.HCLOUD_TRIAL_DEV_TOKEN");
-    expect(s.env!.HAS_VERCEL).toBe("${{ secrets.VERCEL_TRIAL_ENV_TOKEN != '' && vars.VERCEL_TRIAL_PROJECT != '' }}");
+    expect(s.env!.HAS_VERCEL).toBe("${{ secrets.VERCEL_TRIAL_ENV_TOKEN != '' && vars.VERCEL_TRIAL_PROJECT != '' && vars.VERCEL_TRIAL_TEAM != '' }}");
+    expect(s.run).toContain("VERCEL_TRIAL_PROJECT or VERCEL_TRIAL_TEAM variable is missing");
   });
 
   it("uses one environment per target, 60 min in all, and one build per target that is never cancelled half-way", () => {
     expect(job.environment).toBe("${{ needs.resolve.outputs.environment }}");
     expect(job["timeout-minutes"]).toBe(60);
-    expect(wf.concurrency).toEqual({
-      group: "trial-image-${{ github.event_name == 'workflow_dispatch' && inputs.target || (github.ref_name == 'main' && 'production' || 'dev') }}",
+    // The queue is the image job's, keyed by what resolve allowed: a run that
+    // resolve refuses never joins it, so it cannot replace a waiting build.
+    expect(job.if).toBe("(needs.resolve.outputs.channel == 'dev' && (github.event_name == 'workflow_dispatch' || vars.TRIAL_IMAGE_AUTO_DEV == 'true')) || (needs.resolve.outputs.channel == 'production' && vars.TRIAL_IMAGE_ENABLE_PRODUCTION == 'true')");
+    expect(wf.concurrency).toBeUndefined();
+    expect(wf.jobs.resolve.concurrency).toBeUndefined();
+    expect(job.needs).toBe("resolve");
+    expect(job.concurrency).toEqual({
+      group: "trial-image-${{ needs.resolve.outputs.channel }}",
       "cancel-in-progress": false,
     });
-    // Every step that can run has a deadline, and together they end before the job's.
-    const capped = job.steps.filter((s) => s["timeout-minutes"]);
-    expect(capped.map((s) => s.id)).toEqual(["build", "publish", "cleanup"]);
-    expect(capped.reduce((n, s) => n + s["timeout-minutes"]!, 0)).toBeLessThan(58);
+    // Every step has a deadline, and together they end before the job's: the
+    // always-run cleanup and the summary keep their time whatever the others do.
+    expect(job.steps.filter((s) => !s["timeout-minutes"])).toEqual([]);
+    expect(job.steps.reduce((n, s) => n + s["timeout-minutes"]!, 0)).toBeLessThanOrEqual(57);
+    // The build ends itself before its step's cap, so its own clean-up runs.
+    expect(step("build")["timeout-minutes"]! * 60_000 - DEFAULTS.buildBudgetMs).toBeGreaterThanOrEqual(3 * 60_000);
   });
 
   it("hands each step only the target's own token, by the names the environments hold", () => {
@@ -901,7 +1011,7 @@ describe(".github/workflows/trial-image.yml", () => {
     const secrets = new Set([...text.matchAll(/secrets\.([A-Z_]+)/g)].map((m) => m[1]));
     expect([...secrets].sort()).toEqual(["HCLOUD_TRIAL_DEV_TOKEN", "HCLOUD_TRIAL_PROD_TOKEN", "VERCEL_TRIAL_ENV_TOKEN"]);
     const vars = new Set([...text.matchAll(/vars\.([A-Z_]+)/g)].map((m) => m[1]));
-    expect([...vars].sort()).toEqual(["VERCEL_TRIAL_PROJECT", "VERCEL_TRIAL_TEAM"]);
+    expect([...vars].sort()).toEqual(["TRIAL_IMAGE_AUTO_DEV", "TRIAL_IMAGE_ENABLE_PRODUCTION", "TRIAL_IMAGE_PRUNE_AFTER_HAND_CHECK", "VERCEL_TRIAL_PROJECT", "VERCEL_TRIAL_TEAM"]);
     for (const id of ["build", "publish", "cleanup"]) {
       expect(step(id).env!.HCLOUD_TRIAL_DEV_TOKEN).toBe("${{ needs.resolve.outputs.channel == 'dev' && secrets.HCLOUD_TRIAL_DEV_TOKEN || '' }}");
       expect(step(id).env!.HCLOUD_TRIAL_PROD_TOKEN).toBe("${{ needs.resolve.outputs.channel == 'production' && secrets.HCLOUD_TRIAL_PROD_TOKEN || '' }}");
