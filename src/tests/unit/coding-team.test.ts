@@ -5431,6 +5431,19 @@ describe("acceptance checks on a team's tasks (TASK-3451)", () => {
       expect(done.tasks[0].acceptance).toMatchObject({ state: "passed", rounds: 2, fixRounds: 1 });
     });
 
+    it("never accepts the task while its checks are still being checked when the waits run out", async () => {
+      inSite();
+      outcomes = [{ summary: ONE_TASK }, { summary: "Built index.html.", filesTouched: [`${site}/index.html`], writes: { "index.html": "<title>Site</title>" }, acceptance: checking }];
+      // Every wait runs out with the checker still at work: completed, checking.
+      runner.waitForRunHome.mockImplementation(async (id: string) => runs.get(id) ?? null);
+      const board = await team.startTeam({ goal: "Scaffold the site", directory: "site", source: "owner" });
+      const done = await finished(board.id);
+      expect(done.status).not.toBe("done");
+      expect(done.tasks[0].status).not.toBe("complete");
+      expect(done.tasks[0].review?.verdict).not.toBe("accepted");
+      expect(done.tasks[0].result).toMatch(/still being checked/);
+    });
+
     it("fails the task as an unfinished run when its fix round ended without a verdict on the checks", async () => {
       inSite();
       outcomes = [{ summary: ONE_TASK }, { summary: "Built index.html.", filesTouched: [`${site}/index.html`], writes: { "index.html": "<h1>Site</h1>" }, acceptance: checking }];

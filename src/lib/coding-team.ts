@@ -2189,8 +2189,13 @@ async function runAsSingleRun(team: LiveTeam, tasks: readonly TeamTask[], source
   if (tasks.length === 1) takeRunChecks(team, first.task_id, final);
   // The verdict is the run as its checker LEFT it; a run with no checks, as it settled.
   const last = ranOk && final?.acceptance ? final : settled;
-  const ok = last?.status === "completed";
-  const result = last?.summary?.trim() || last?.error || (ok ? "(no summary)" : `The run ended ${last?.status ?? "without a record"}.`);
+  // Its checker still at work when the waits ran out: the run is not judged
+  // finished, so no task is accepted on it — the owner decides what next.
+  const stillChecking = ranOk && checksInFlight(final);
+  const ok = last?.status === "completed" && !stillChecking;
+  const result = stillChecking
+    ? `Its acceptance checks were still being checked when the team's wait for the run (${run.id}) ran out, so the task is not accepted.`
+    : last?.summary?.trim() || last?.error || (ok ? "(no summary)" : `The run ended ${last?.status ?? "without a record"}.`);
   // Finished, and gave up on its checks: its own checker already had its fix
   // round(s) and asked the round hook with the run's id, so the team asks
   // nothing more and offers nothing more — each task is rejected, naming them.
