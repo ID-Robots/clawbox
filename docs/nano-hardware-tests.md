@@ -460,7 +460,9 @@ not a required check and does not replace the board. On GitHub's own runner
 5. deletes the server, whatever happened, and publishes like the board job:
    the redacted artifact `nano-vm-results-<run id>-<attempt>` (with the
    install's own log, `vm-install.log`), the job summary, and a *Nano tests on
-   a cloud VM* section of its own in the PR's CI Summary comment.
+   a cloud VM* section of its own in the PR's CI Summary comment, written
+   after the board job's section (both share one concurrency group, which
+   keeps only one waiting job).
 
 **When:** a dispatch of this workflow — so also the night run, which is one —
 and the `beta` → `main` promotion PR from this repository. No other pull

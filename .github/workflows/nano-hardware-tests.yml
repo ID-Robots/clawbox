@@ -2033,10 +2033,12 @@ jobs:
   # in its one-VM-at-a-time group reports too, as "cancelled before it
   # started": the run that took its place may be another PR's or a dispatch's,
   # which never writes here. In `comment`'s concurrency group, so the two
-  # never edit the comment at the same time.
+  # never edit the comment at the same time, and after `comment`: a group
+  # keeps ONE pending job, so of the two queued at once the second would
+  # cancel the first and leave its section on an older result.
   vm-comment:
     name: PR comment (cloud VM)
-    needs: [plan, nano-vm-tests]
+    needs: [plan, nano-vm-tests, comment]
     if: >-
       always() &&
       github.event_name == 'pull_request' &&

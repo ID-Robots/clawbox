@@ -727,7 +727,10 @@ describe("the cloud VM job's install, suite and publishing", () => {
   it("publishes its own artifact, and its own section of the CI Summary comment from a hosted job", () => {
     expect(job(VM)).toContain("name: nano-vm-results-${{ github.run_id }}-${{ github.run_attempt }}");
     const comment = header("vm-comment");
-    expect(comment).toMatch(/^ {4}needs: \[plan, nano-vm-tests\]$/m);
+    // After the board job's `comment`: in one group with one pending slot,
+    // the second of two queued at once would cancel the first, and its
+    // section would keep an older result.
+    expect(comment).toMatch(/^ {4}needs: \[plan, nano-vm-tests, comment\]$/m);
     expect(jobIf("vm-comment")).toMatch(/^always\(\) && /);
     expect(comment).toMatch(/^ {4}runs-on: ubuntu-/m);
     expect(comment).toMatch(/^ {6}pull-requests: write$/m);
