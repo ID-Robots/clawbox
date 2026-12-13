@@ -22,8 +22,7 @@
  * cloud primary or fallback in openclaw.json, Hermes' provider, a cloud voice
  * the gateway speaks with — is not rewritten here; that is the switch's work.
  *
- * Pure: no `fs`, no Next. The server half is src/lib/ai-cloud-lock.ts and the
- * browser half src/lib/ai-cloud-lock-client.ts.
+ * Pure: no `fs`, no Next. The server half is src/lib/ai-cloud-lock.ts.
  */
 
 /** The switch in data/config.json. */
