@@ -888,6 +888,51 @@ describe("CodingAgentApp", () => {
       }
     });
 
+    it("asks again a beat later when a hidden page's read on the way back fails", async () => {
+      vi.useFakeTimers();
+      let visibility = "visible";
+      Object.defineProperty(document, "visibilityState", { configurable: true, get: () => visibility });
+      try {
+        const box = { enabled: true, readiness: { ...FAILED, claudeRepair: { ...FAILED.claudeRepair, retryAt: Date.now() + 60_000 } } as typeof NOT_READY };
+        stubFetch(box);
+        const answer = vi.mocked(globalThis.fetch).getMockImplementation()!;
+        let statusFails = 0;
+        vi.mocked(globalThis.fetch).mockImplementation(async (input, init) => {
+          if (statusFails > 0 && input.toString().startsWith("/setup-api/coding-agent/status")) {
+            statusFails -= 1;
+            throw new TypeError("Failed to fetch");
+          }
+          return answer(input, init);
+        });
+        render(<CodingAgentApp />);
+        await advance(50);
+
+        // Hidden when the backoff ends: it reads nothing.
+        visibility = "hidden";
+        act(() => { document.dispatchEvent(new Event("visibilitychange")); });
+        const hidden = statusReads();
+        await advance(70_000);
+        expect(statusReads()).toBe(hidden);
+
+        // Back in view, its one read fails: the connection dropped.
+        statusFails = 1;
+        visibility = "visible";
+        act(() => { document.dispatchEvent(new Event("visibilitychange")); });
+        await advance(50);
+        expect(statusFails).toBe(0);
+        expect(statusReads()).toBe(hidden + 1);
+
+        // Nothing else happens on the page, and it asks again a beat later.
+        box.readiness = INSTALLING as typeof NOT_READY;
+        await advance(5_000);
+        expect(statusReads()).toBe(hidden + 2);
+        expect(screen.getByTestId("coding-agent-claude-installing")).toBeInTheDocument();
+      } finally {
+        delete (document as unknown as Record<string, unknown>).visibilityState;
+        vi.useRealTimers();
+      }
+    });
+
     it("offers no Retry on a box that predates the install, whose claude is just missing", async () => {
       stubFetch({ enabled: true, readiness: NOT_READY });
       render(<CodingAgentApp />);
