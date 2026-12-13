@@ -3043,6 +3043,24 @@ describe("CodingAgentApp — the run page's honesty", () => {
       expect(within(card).getByTestId("coding-agent-acceptance-why")).toHaveTextContent(t("codingAgent.acceptanceNotChecked", { reason: "the run was stopped first" }));
     });
 
+    it("opens a fresh editor for each run: one run's unsaved edit never carries over to another run's list", async () => {
+      const a = { ...RUN, id: "run-acc0000a", status: "running", completedAt: null, acceptance: { ...LIST } };
+      const b = {
+        ...RUN, id: "run-acc0000b", status: "running", completedAt: null,
+        acceptance: { ...LIST, checks: [{ id: "c1", text: "the CLI prints its version", evidence: "command", origin: "agent" }] },
+      };
+      stubFetch({ enabled: true, readiness: READY }, [a, b], { projects: [SITE_PROJECT] });
+      const page = await openRun(a.id);
+      fireEvent.click(within(within(page).getByTestId("coding-agent-acceptance")).getByTestId("coding-agent-acceptance-edit"));
+      fireEvent.change(within(page).getByTestId("coding-agent-acceptance-edit-text-0"), { target: { value: "an edit made on run A" } });
+      act(() => { window.dispatchEvent(new CustomEvent(OPEN_CODING_RUN_EVENT, { detail: { runId: b.id } })); });
+      await waitFor(() => expect(screen.getByTestId("coding-agent-run-page")).toHaveTextContent("run-acc0000b"));
+      const card = within(screen.getByTestId("coding-agent-run-page")).getByTestId("coding-agent-acceptance");
+      expect(within(card).queryByTestId("coding-agent-acceptance-editor")).toBeNull();
+      expect(card).toHaveTextContent("the CLI prints its version");
+      expect(card).not.toHaveTextContent("an edit made on run A");
+    });
+
     it("lets the owner edit the list of a running run its checker has not looked at, saved through the acceptance route", async () => {
       let live = {
         ...RUN, id: "run-acc00005", status: "running", completedAt: null,

@@ -1773,6 +1773,8 @@ export default function CodingAgentApp({ meta }: { meta?: Record<string, string>
     const checker = checkerId ? runs.find((r) => r.id === checkerId) ?? null : null;
     return (
       <CodingRunAcceptance
+        // One editor per run: an unsaved edit of one run's list never reaches another's.
+        key={run.id}
         run={run}
         checker={checker}
         runChip={runChip}
