@@ -484,9 +484,18 @@ interface FakeOpts {
   stopThrows?: boolean;
   /** Called inside the start request once the run exists, before it answers. */
   onStart?: (run: FakeRun, runs: Map<string, FakeRun>) => void | Promise<void>;
+  /**
+   * What the record goes through once it completes, one step per poll (the
+   * first on the completing poll): its status, acceptance record and
+   * `chainOpen`, a checker run (acceptanceOf) and its status, and `solve`
+   * (the task's fix lands on that step). The last step stays.
+   */
+  chain?: ChainStep[];
 }
 
-type FakeRun = { id: string; dir: string; polls: number; status: string; startedAt: number; reviewOf?: string | null; leftover?: boolean; provider?: string; model?: string };
+type ChainStep = { status?: string; acceptance?: Record<string, unknown>; chainOpen?: boolean; checker?: { id: string; status: string }; solve?: (id: string, dir: string) => void };
+
+type FakeRun = { id: string; dir: string; polls: number; status: string; startedAt: number; reviewOf?: string | null; leftover?: boolean; provider?: string; model?: string; acceptanceOf?: string; acceptance?: Record<string, unknown>; chainOpen?: boolean; step?: number };
 
 function fakeBox(base: string, o: FakeOpts = {}) {
   const runs = new Map<string, FakeRun>();
@@ -495,7 +504,7 @@ function fakeBox(base: string, o: FakeOpts = {}) {
   let inFlight = 0;
   let maxInFlight = 0;
   let n = 0;
-  const record = (r: { id: string; dir: string; status: string; startedAt: number; reviewOf?: string | null; provider?: string; model?: string }) => ({
+  const record = (r: { id: string; dir: string; status: string; startedAt: number; reviewOf?: string | null; provider?: string; model?: string; acceptanceOf?: string; acceptance?: Record<string, unknown>; chainOpen?: boolean }) => ({
     id: r.id,
     provider: r.provider ?? "box-default",
     model: r.model ?? "box-model",
@@ -511,7 +520,29 @@ function fakeBox(base: string, o: FakeOpts = {}) {
     reviewOf: r.reviewOf ?? null,
     filesTouched: [],
     spawnTokens: [1000],
+    ...(r.acceptanceOf ? { acceptanceOf: r.acceptanceOf } : {}),
+    ...(r.acceptance ? { acceptance: r.acceptance } : {}),
+    ...(r.chainOpen !== undefined ? { chainOpen: r.chainOpen } : {}),
   });
+  const taskOf = (r: FakeRun) => path.basename(r.dir).replace(/^clawbox-bench-\d+-/, "");
+  /** The next step of the record's chain (see FakeOpts.chain). */
+  const advance = (r: FakeRun) => {
+    if (!o.chain || r.reviewOf || r.acceptanceOf) return;
+    const i = r.step ?? 0;
+    // The last step stays as it is: a later poll changes nothing.
+    if (i >= o.chain.length) return;
+    r.step = i + 1;
+    const step = o.chain[i];
+    if (step.status) r.status = step.status;
+    if (step.acceptance) r.acceptance = step.acceptance;
+    if (step.chainOpen !== undefined) r.chainOpen = step.chainOpen;
+    step.solve?.(taskOf(r), r.dir);
+    if (step.checker) {
+      const c = runs.get(step.checker.id) ?? { id: step.checker.id, dir: r.dir, polls: 0, status: "running", startedAt: 1_200_000, acceptanceOf: r.id };
+      c.status = step.checker.status;
+      runs.set(c.id, c);
+    }
+  };
   const client = {
     mode: "token",
     http: async (p: string, init: { method?: string; body?: Record<string, unknown> } = {}): Promise<Answer> => {
@@ -544,11 +575,13 @@ function fakeBox(base: string, o: FakeOpts = {}) {
         if (!r) return answer(404, { error: "no such run" });
         if (o.pollThrows && r.status === "running" && !calls.includes(`POST /setup-api/coding-agent/stop`)) throw new Error("socket closed");
         if (o.pauses && r.status === "running") { o.solve?.(path.basename(r.dir).replace(/^clawbox-bench-\d+-/, ""), r.dir); r.status = "paused"; }
-        if (r.status === "running" && ++r.polls >= (o.pollsUntilDone ?? 2)) {
+        if (r.step !== undefined) advance(r);
+        else if (r.status === "running" && !r.acceptanceOf && ++r.polls >= (o.pollsUntilDone ?? 2)) {
           o.solve?.(path.basename(r.dir).replace(/^clawbox-bench-\d+-/, ""), r.dir);
           r.status = "completed";
           inFlight--;
           if (o.reviewPass && !r.reviewOf) runs.set(`${r.id}-review`, { id: `${r.id}-review`, dir: r.dir, polls: 0, status: "running", startedAt: 1_100_000, reviewOf: r.id });
+          advance(r);
         }
         return answer(200, { run: record(r) });
       }
@@ -762,6 +795,85 @@ describe("coding-set scenario (stubbed client)", () => {
     expect(r.details.tasks[0]).toMatchObject({ accepted: false, status: "not_started" });
     expect(r.details.tasks[0].error).toMatch(/start request failed: .*; run run-00000001 did not confirm it stopped \(no record\), folder kept: /);
     expect(fs.readdirSync(tmp)).toEqual([expect.stringMatching(/^clawbox-bench-\d+-js-bugfix$/)]);
+  });
+
+  describe("a run held to acceptance checks (TASK-3451)", () => {
+    const LIST = (state: string, extra: Record<string, unknown> = {}) => ({ state, given: false, minFiles: 3, checks: [{ id: "c1" }, { id: "c2" }, { id: "c3" }], results: [], rounds: 0, fixRounds: 0, ...extra });
+    const RESULTS = (c3: string) => [{ id: "c1", result: "pass" }, { id: "c2", result: "pass" }, { id: "c3", result: c3 }];
+    const runsPolls = (box: ReturnType<typeof fakeBox>, id: string) => box.calls.filter((c) => c === `GET /setup-api/coding-agent/runs?id=${id}`).length;
+
+    it("is not settled at 'completed' while its checker is still to come: the check runs after 'passed', the checker's cost in the totals", async () => {
+      const box = fakeBox(tmp, { pollsUntilDone: 1, chain: [
+        { acceptance: LIST("ready"), chainOpen: true },
+        { acceptance: LIST("checking", { checkerRunId: "run-checker1" }), checker: { id: "run-checker1", status: "running" } },
+        // The fix lands while the chain is still going: only a bench that waits judges it.
+        { acceptance: LIST("passed", { rounds: 1, results: RESULTS("unverified"), checkerRunId: "run-checker1" }), checker: { id: "run-checker1", status: "completed" }, chainOpen: false, solve: solveFromFixtures },
+      ] });
+      const r = await codingSet.run(ctxFor(box.client, { tasks: "js-bugfix" }));
+      const t = r.details!.tasks[0];
+      expect(t).toMatchObject({ accepted: true, status: "completed", totalTokens: 2000, totalWallMs: 84_000 });
+      expect(t.acceptance).toEqual({ state: "passed", given: false, checks: 3, pass: 2, fail: 0, unverified: 1, rounds: 1, fixRounds: 0, checkerRunIds: ["run-checker1"], checkerTokens: 1000, checkerWallMs: 42_000 });
+      expect(runsPolls(box, "run-00000001")).toBeGreaterThanOrEqual(3);
+      expect(r.details!.summary).toMatchObject({ tasksChecked: 1, checksFailedAtEnd: 0, acceptanceFixRounds: 0, totalTokens: 2000 });
+      expect(box.calls.filter((c) => c.startsWith("POST /setup-api/coding-agent/stop"))).toEqual([]);
+      expect(fs.readdirSync(tmp)).toEqual([]);
+    }, 60_000);
+
+    it("follows a fix round — back to running — to a failed list for good: one row, gave_up, the fix round and the failed check on it", async () => {
+      const box = fakeBox(tmp, { pollsUntilDone: 1, chain: [
+        { acceptance: LIST("checking", { checkerRunId: "run-checker1" }), chainOpen: true, checker: { id: "run-checker1", status: "running" } },
+        { status: "running", acceptance: LIST("fixing", { rounds: 1, fixRounds: 1, results: RESULTS("fail") }), checker: { id: "run-checker1", status: "completed" } },
+        { status: "completed", acceptance: LIST("checking", { rounds: 1, fixRounds: 1, checkerRunId: "run-checker2" }), checker: { id: "run-checker2", status: "running" } },
+        { status: "gave_up", acceptance: LIST("failed", { rounds: 2, fixRounds: 1, results: RESULTS("fail"), checkerRunId: "run-checker2" }), checker: { id: "run-checker2", status: "completed" }, chainOpen: false },
+      ] });
+      const r = await codingSet.run(ctxFor(box.client, { tasks: "js-bugfix" }));
+      expect(r.details!.tasks).toHaveLength(1);
+      const t = r.details!.tasks[0];
+      expect(t).toMatchObject({ status: "gave_up", accepted: false, totalTokens: 3000 });
+      expect(t.acceptance).toMatchObject({ state: "failed", rounds: 2, fixRounds: 1, fail: 1, checkerRunIds: expect.arrayContaining(["run-checker1", "run-checker2"]) });
+      expect(r.details!.summary).toMatchObject({ tasksChecked: 1, checksFailedAtEnd: 1, acceptanceFixRounds: 1 });
+      expect(fs.readdirSync(tmp)).toEqual([]);
+    }, 60_000);
+
+    it("settles a run below the size at once, as today: no checker comes", async () => {
+      const box = fakeBox(tmp, { pollsUntilDone: 1, solve: solveFromFixtures, chain: [{ acceptance: LIST("ready"), chainOpen: false }] });
+      const r = await codingSet.run(ctxFor(box.client, { tasks: "js-bugfix" }));
+      const t = r.details!.tasks[0];
+      expect(runsPolls(box, "run-00000001")).toBe(1);
+      expect(t).toMatchObject({ accepted: true, status: "completed", totalTokens: 1000, totalWallMs: 42_000 });
+      expect(t.acceptance).toMatchObject({ state: "ready", checks: 3, rounds: 0, checkerRunIds: [], checkerTokens: null });
+      expect(r.details!.summary).toMatchObject({ tasksChecked: 0, checksFailedAtEnd: 0, acceptanceFixRounds: 0 });
+    }, 60_000);
+
+    it("gives today's row and summary exactly for a run with no acceptance record, whatever chainOpen says", async () => {
+      const plain = fakeBox(tmp, { pollsUntilDone: 1, solve: solveFromFixtures });
+      const before = (await codingSet.run(ctxFor(plain.client, { tasks: "js-bugfix" }))).details!;
+      const open = fakeBox(tmp, { pollsUntilDone: 1, solve: solveFromFixtures, chain: [{ chainOpen: true }] });
+      const after = (await codingSet.run(ctxFor(open.client, { tasks: "js-bugfix" }))).details!;
+      // The check's own clock aside, which no two runs share.
+      const untimed = (rows: { checkMs: unknown }[]) => rows.map((x) => ({ ...x, checkMs: 0 }));
+      expect(untimed(after.tasks)).toEqual(untimed(before.tasks));
+      expect(after.tasks[0]).not.toHaveProperty("acceptance");
+      expect(after.summary).toEqual(before.summary);
+      expect(Object.keys(after.summary)).not.toContain("tasksChecked");
+      expect(runsPolls(open, "run-00000001")).toBe(1);
+    }, 60_000);
+
+    it("stops the run and its checker at the deadline during the check: not accepted, the folder judged only once both ended", async () => {
+      const box = fakeBox(tmp, { pollsUntilDone: 1, solve: solveFromFixtures, chain: [
+        { acceptance: LIST("checking", { checkerRunId: "run-checker1" }), chainOpen: true, checker: { id: "run-checker1", status: "running" } },
+      ] });
+      const r = await codingSet.run(ctxFor(box.client, { tasks: "js-bugfix" }, { deadlineMs: 0, sleep: () => new Promise((res) => setTimeout(res, 2)) }));
+      const t = r.details!.tasks[0];
+      expect(t).toMatchObject({ accepted: false, timedOut: true, stoppedByBench: true });
+      expect(box.runs.get("run-checker1")?.status).toBe("stopped");
+      expect(box.calls).toContain("POST /setup-api/coding-agent/stop");
+      // The checker's stop is confirmed (read back) before anything else reads the folder.
+      const stopAt = box.calls.lastIndexOf("GET /setup-api/coding-agent/runs?id=run-checker1");
+      expect(stopAt).toBeGreaterThan(-1);
+      expect(t.acceptance).toMatchObject({ state: "checking", checkerRunIds: ["run-checker1"] });
+      expect(fs.readdirSync(tmp)).toEqual([]);
+    }, 60_000);
   });
 
   it("is skipped when the coding agent is off", async () => {

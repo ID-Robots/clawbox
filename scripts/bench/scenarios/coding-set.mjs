@@ -136,7 +136,7 @@ export function interruptLive(client, sig = "SIGINT") {
       // editing the folder (looked up when the wait had not seen it yet).
       let review = reviewId;
       if (runId && !review) review = ((await bounded(client.http("/setup-api/coding-agent/runs?limit=30", { timeoutMs: 10_000 }), 10_000))?.json?.runs ?? []).find((r) => r?.reviewOf === runId)?.id ?? null;
-      const ended = await Promise.all([runId, review].filter(Boolean).map(async (id) => {
+      const ended = await Promise.all([runId, review, ...(slot.checkerIds ?? [])].filter(Boolean).map(async (id) => {
         const r = await bounded(stopRun(client, id, () => {}), 20_000);
         return Boolean(r && TERMINAL.has(r.status));
       }));
@@ -168,6 +168,18 @@ async function findRunFor(client, dir) {
   return (l?.json?.runs ?? []).find((r) => r?.directory === dir && !r?.reviewOf) ?? null;
 }
 
+/**
+ * The run's review passes and acceptance checkers (reviewOf / acceptanceOf),
+ * newest first, as the run list has them; the checkers' ids go on `slot`, so
+ * an interrupt stops them too.
+ */
+async function followUpsOf(client, runId, slot) {
+  const l = await client.http("/setup-api/coding-agent/runs?limit=30", { timeoutMs: 30_000 }).catch(() => null);
+  const found = (l?.json?.runs ?? []).filter((r) => r?.id && (r.reviewOf === runId || r.acceptanceOf === runId));
+  slot.checkerIds = found.filter((r) => r.acceptanceOf === runId).map((r) => r.id);
+  return found;
+}
+
 /** Stop a run and say what the record says afterwards; never throws. */
 async function stopAndRead(client, runId, say) {
   try {
@@ -195,6 +207,8 @@ async function runTask(task, ctx) {
   let runId = null;
   let run = null;
   let review = null;
+  let checkers = [];
+  let earlierReviews = [];
   let settled = false;
   // Set when a stop could not be confirmed: something may still write in the
   // folder, so it is neither judged nor removed — kept for recovery.
@@ -287,7 +301,10 @@ async function runTask(task, ctx) {
         if (runningSince === null) runningSince = now;
         const signs = (cur.progress?.length ?? 0) > 0 || (cur.thinkingTokens ?? 0) > 0 || (cur.tokensUsed ?? 0) > 0 || (cur.filesTouched?.length ?? 0) > 0;
         if (state.seenFirstSignMs === null && signs) state.seenFirstSignMs = now - runningSince;
-        if (TERMINAL.has(cur.status)) { settled = true; break; }
+        // A run held to acceptance checks is not done at its status: its review
+        // pass, checker and any fix round come after it, and the box says when
+        // that chain is over (`chainOpen`). A box without the field: as before.
+        if (TERMINAL.has(cur.status) && !(cur.acceptance && cur.chainOpen === true)) { settled = true; break; }
         if (cur.status === "paused") {
           // Waiting on a meter the bench cannot refill: stopped below, recorded why.
           say(`paused (${cur.pauseReason?.meter ?? "?"})`);
@@ -313,6 +330,25 @@ async function runTask(task, ctx) {
       run = (await stopAndRead(client, runId, say)) ?? run;
       settled = Boolean(run && TERMINAL.has(run.status));
       if (!settled) return notJudged(`the run did not confirm it stopped (${run?.status ?? "no record"})`);
+      // A chain cut off after the run settled: its review pass or checker may
+      // still be at work in the folder — each stopped and confirmed first.
+      if (run?.acceptance) {
+        for (const f of await followUpsOf(client, runId, slot)) {
+          if (TERMINAL.has(f.status)) continue;
+          const r = (await stopAndRead(client, f.id, say)) ?? f;
+          if (f.reviewOf) { review = r; state.reviewStoppedByBench = true; }
+          if (!TERMINAL.has(r.status)) return notJudged(`${f.reviewOf ? "the review pass" : "the acceptance checker"} did not confirm it stopped (${r.status ?? "no status"})`);
+        }
+      }
+    }
+    // The acceptance checker runs and every review pass (one per fix round),
+    // for the row: their cost is the task's too.
+    if (run?.acceptance) {
+      const follow = await followUpsOf(client, runId, slot);
+      checkers = follow.filter((f) => f.acceptanceOf === runId);
+      const reviews = follow.filter((f) => f.reviewOf === runId);
+      review = review ?? reviews[0] ?? null;
+      earlierReviews = reviews.slice(1);
     }
 
     // The automatic review pass (Settings → Coding Agent): a record of its
@@ -341,7 +377,7 @@ async function runTask(task, ctx) {
     const check = await runCheck(task, checkDir, { timeoutMs: ctx.checkTimeoutMs ?? 180_000, onSpawn: (pid) => { slot.checkPid = pid; } });
     slot.checkPid = null;
     const wallFallback = Date.now() - (runningSince ?? t0);
-    return taskRow({ task, run, review, diff, check, timedOut: state.timedOut, stoppedByBench: state.stoppedByBench, reviewStoppedByBench: state.reviewStoppedByBench, seenFirstSignMs: state.seenFirstSignMs, fallbackWallMs: wallFallback, error: state.error, queuedMs: state.queuedMs });
+    return taskRow({ task, run, review, checkers, earlierReviews, diff, check, timedOut: state.timedOut, stoppedByBench: state.stoppedByBench, reviewStoppedByBench: state.reviewStoppedByBench, seenFirstSignMs: state.seenFirstSignMs, fallbackWallMs: wallFallback, error: state.error, queuedMs: state.queuedMs });
   } catch (err) {
     return taskRow({ task, run, review, error: String(err?.message || err).split("\n")[0], timedOut: state.timedOut, stoppedByBench: state.stoppedByBench, reviewStoppedByBench: state.reviewStoppedByBench });
   } finally {
@@ -361,6 +397,13 @@ async function runTask(task, ctx) {
     if (review?.id && !TERMINAL.has(review.status)) {
       const r = await stopAndRead(client, review.id, say);
       if (!(r && TERMINAL.has(r.status))) keepDir = true;
+    }
+    // …and an acceptance checker still at work must not be in a deleted folder either.
+    if (runId && run?.acceptance) {
+      for (const f of (await followUpsOf(client, runId, slot).catch(() => [])).filter((x) => x.acceptanceOf === runId && !TERMINAL.has(x.status))) {
+        const r = await stopAndRead(client, f.id, say);
+        if (!(r && TERMINAL.has(r.status))) keepDir = true;
+      }
     }
     // A start that never resolved may have made a run with no id here.
     if (slot.starting) keepDir = true;

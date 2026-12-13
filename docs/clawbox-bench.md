@@ -161,6 +161,16 @@ uses the box's choice), `--runs <n>` (every task n times), `--label`. Each row
 records the provider and model its run was billed to: compare two reports only
 when those match.
 
+A run held to acceptance checks is not done at its settled status: its review
+pass, its acceptance checker and any fix round come after it, so the bench
+polls until the record's `chainOpen` (on `runs?id=`) is false, within the same
+deadline, and stops and confirms the checker too before the folder is read. Its
+row then carries `acceptance` (state, given or drafted, checks, pass / fail /
+unverified, checker rounds, fix rounds, checker run ids, their tokens and wall
+time, all inside `totalTokens` / `totalWallMs`) and the summary tasks checked,
+checks failed at the end and fix rounds; a run without the record keeps
+today's row.
+
 The report gains `codingSet`: one row per task and pass (accepted, the check's
 failed requirements, run status, wall time, time to first sign of life, turns,
 tokens with the review pass's added, the review pass's own record, retries,
