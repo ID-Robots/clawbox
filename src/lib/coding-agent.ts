@@ -3514,7 +3514,7 @@ export async function getAcceptanceMinFiles(): Promise<number> {
   return acceptanceMinFilesFrom(await configGet(CODING_AGENT_ACCEPTANCE_MIN_FILES_CONFIG_KEY));
 }
 
-export async function setAcceptanceMinFiles(files: unknown): Promise<number> {
+export async function setAcceptanceMinFiles(files: unknown, recheck?: () => Promise<string | null>): Promise<number> {
   if (typeof files !== "number" || !Number.isInteger(files)) {
     throw new CodingAgentError("invalid", "The number of changed files must be a whole number.");
   }
@@ -3523,8 +3523,15 @@ export async function setAcceptanceMinFiles(files: unknown): Promise<number> {
   if (files < MIN_ACCEPTANCE_MIN_FILES || files > MAX_ACCEPTANCE_MIN_FILES) {
     throw new CodingAgentError("invalid", `The number of changed files must be between ${MIN_ACCEPTANCE_MIN_FILES} and ${MAX_ACCEPTANCE_MIN_FILES}.`);
   }
-  await configSet(CODING_AGENT_ACCEPTANCE_MIN_FILES_CONFIG_KEY, files);
-  return files;
+  // In the fix-round settings' queue (fixRoundSettingsWrite): an assistant's
+  // write is re-checked (`recheck`) against the size as committed, so an
+  // owner's write queued before it is never undone by an older, higher one.
+  return fixRoundSettingsWrite(async () => {
+    const refusal = (await recheck?.()) ?? null;
+    if (refusal) throw new CodingAgentError("invalid", refusal);
+    await configSet(CODING_AGENT_ACCEPTANCE_MIN_FILES_CONFIG_KEY, files);
+    return files;
+  });
 }
 
 export async function getAutoPr(): Promise<boolean> {

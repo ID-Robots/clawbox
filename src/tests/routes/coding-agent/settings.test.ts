@@ -388,7 +388,7 @@ describe("each settable field round-trips through the enable route's own setter"
     expect(res.status).toBe(200);
     expect(setter()).toHaveBeenCalledTimes(1);
     // The assistant's cap and bot writes carry their re-check against the committed settings.
-    expect(setter()).toHaveBeenCalledWith(value, ...(field === "fixRoundsByProject" || field === "reviewBots" ? [expect.any(Function)] : []));
+    expect(setter()).toHaveBeenCalledWith(value, ...(field === "fixRoundsByProject" || field === "reviewBots" || field === "acceptanceMinFiles" ? [expect.any(Function)] : []));
     const json = await res.json();
     expect(json.changed).toEqual([field]);
     expect(json.settings).toMatchObject({ effort: "xhigh" });

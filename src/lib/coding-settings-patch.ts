@@ -297,6 +297,9 @@ export const REVIEW_BOTS_OWNER_REFUSAL =
 export const FIX_ROUNDS_OFF_OWNER_REFUSAL =
   "Turning the fix-round cap off (0) is not the assistant's to do: a pull request is then merged once its checks pass, with no review read. The assistant may set 1 or more.";
 
+/** Raising the acceptance size is the owner's: the assistant's runs are what it checks. */
+const ACCEPTANCE_SIZE_OWNER_REFUSAL = `Raising the number of changed files a run's own acceptance checks wait for is the owner's alone. ${SETTINGS_PAGE_SENTENCE}`;
+
 /** The sentence a bad switch value gets — the setters' own wording, per switch. */
 const SWITCH_REFUSAL: Readonly<Record<string, string>> = {
   reviewPass: "The review pass switch must be true or false.",
@@ -381,7 +384,7 @@ export async function checkCodingSettingsPatch(body: unknown, connectedProviders
       return refuse(`Switching the acceptance checks off is the owner's alone. ${SETTINGS_PAGE_SENTENCE}`, OWNER_SETTING_KIND);
     }
     if ("acceptanceMinFiles" in patch && (patch.acceptanceMinFiles as number) > (await getAcceptanceMinFiles())) {
-      return refuse(`Raising the number of changed files a run's own acceptance checks wait for is the owner's alone. ${SETTINGS_PAGE_SENTENCE}`, OWNER_SETTING_KIND);
+      return refuse(ACCEPTANCE_SIZE_OWNER_REFUSAL, OWNER_SETTING_KIND);
     }
   }
   if ("teamsAtOnce" in patch) {
@@ -549,7 +552,11 @@ export async function applyCodingSettingsPatch(patch: CodingSettingsPatch, actor
     changed.push("acceptanceChecks");
   }
   if ("acceptanceMinFiles" in patch) {
-    await setAcceptanceMinFiles(patch.acceptanceMinFiles);
+    // The assistant's rule again, against the size as committed when it is
+    // written: an owner who lowered it meanwhile keeps theirs.
+    const files = patch.acceptanceMinFiles as number;
+    if (actor === "owner") await setAcceptanceMinFiles(files);
+    else await setAcceptanceMinFiles(files, async () => (files > (await getAcceptanceMinFiles()) ? ACCEPTANCE_SIZE_OWNER_REFUSAL : null));
     // The number is not in the line, for the reason the runs at once give.
     console.error(`[coding-agent] the size a run must reach before its drafted acceptance checks are run was changed ${by}`);
     changed.push("acceptanceMinFiles");
