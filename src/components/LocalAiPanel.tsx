@@ -401,10 +401,10 @@ export default function LocalAiPanel({ active, edition }: { active: boolean; edi
     void refreshRoles();
     // Once: a box does not become a cloud VM while the tab is open. Only an
     // answer of `false` hides Install — a failed read or an older server
-    // leaves the row as it always was.
+    // leaves the row as it was, also after an earlier answer on a reopen.
     fetch("/setup-api/embed/status", { cache: "no-store" })
       .then((r) => (r.ok ? r.json() : null))
-      .then((d) => setEmbedNotOffered(d?.localOffered === false))
+      .then((d) => setEmbedNotOffered((was) => (typeof d?.localOffered === "boolean" ? !d.localOffered : was)))
       .catch(() => {});
     if (edition !== "hermes") {
       fetch("/setup-api/local-ai/exclusive", { cache: "no-store" })
