@@ -12909,8 +12909,11 @@ function handBackToRun(run: CodingRun, state: LiveRun, restoreCarried: () => voi
     return "spawned";
   } catch {
     // spawnOrSettle settled the record and woke its waiters; what the settle
-    // chain would have done after them is done here.
+    // chain would have done after them is done here — its acceptance checks
+    // too, which no checker will look at now (maybeStartAcceptanceCheck).
     runGitIdentity.delete(run.id);
+    const a = run.acceptance;
+    if (a && a.checks.length > 0 && (a.state === "ready" || a.state === "fixing")) markAcceptanceUnchecked(run, a, `the run ended ${run.status} first`);
     pushProgress(run, RUNNER_STEP.finished(run.status));
     persist(true);
     announceGatedRun(run);
