@@ -1966,8 +1966,12 @@ async function runTeam(team: LiveTeam, source: CodingRunSource, resume: TeamResu
         const fixers = (board.finalFixRounds ?? 0) < MAX_FINAL_FIX_ROUNDS ? finalFixTasks(board.tasks, verdict.notes) : [];
         const reoffered: string[] = [];
         const notes = finalFixNotes(verdict.notes);
-        // Dependents first, as the suite gate does.
-        for (const task of [...fixers].reverse()) {
+        // Dependents first, as the suite gate does. The batch is held to the
+        // fix-round cap whole, first: a task past it is the only one sent (the
+        // board stops the team on it), so no earlier task spends the round and
+        // takes the rejected verdict off a batch that will not run (TASK-3448).
+        const capped = fixers.find((t) => underReview(board, t.task_id) && pastFixCap(board, t));
+        for (const task of capped ? [capped] : [...fixers].reverse()) {
           if (!underReview(board, task.task_id)) continue;
           try {
             bus.send(SYSTEM, { type: "final_reopen", task_id: task.task_id, notes });

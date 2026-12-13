@@ -596,6 +596,28 @@ describe("the fix-round cap and the review bots (TASK-3448)", () => {
     await expect(lib.setReviewBots(["$(curl x)"])).rejects.toBeInstanceOf(lib.CodingAgentError);
   });
 
+  it("re-checks an assistant's write after the owner's write queued before it, against what that write committed (TASK-3448)", async () => {
+    const lib = await import("@/lib/coding-agent");
+    const saved = new Map<string, unknown>([[lib.CODING_AGENT_REVIEW_ROUNDS_CONFIG_KEY, 2], [lib.CODING_AGENT_REVIEW_ROUNDS_BY_PROJECT_CONFIG_KEY, { shop: 1 }]]);
+    configGet.mockImplementation(async (k: string) => saved.get(k));
+    // A slow store: without one queue for all three, the re-check reads before the owner's write lands.
+    configSet.mockImplementation(async (k: string, v: unknown) => {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      if (v === undefined) saved.delete(k);
+      else saved.set(k, v);
+    });
+    const outcome = (p: Promise<unknown>) => p.then(() => null, (err: unknown) => err);
+    const ownerOff = lib.setReviewRounds(0);
+    const removal = outcome(lib.setProjectReviewRounds({ shop: null }, async () => ((await lib.getReviewRounds()) === 0 ? "off is the owner's" : null)));
+    const ownerList = lib.setReviewBots(["sourcery-ai"]);
+    const reset = outcome(lib.setReviewBots(null, async () => ((await lib.getReviewBots()).includes("sourcery-ai") ? "the list is the owner's" : null)));
+    await Promise.all([ownerOff, ownerList]);
+    expect(await removal).toMatchObject({ kind: "invalid", message: "off is the owner's" });
+    expect(await reset).toMatchObject({ kind: "invalid", message: "the list is the owner's" });
+    expect(saved.get(lib.CODING_AGENT_REVIEW_ROUNDS_BY_PROJECT_CONFIG_KEY)).toEqual({ shop: 1 });
+    expect(saved.get(lib.CODING_AGENT_REVIEW_BOTS_CONFIG_KEY)).toEqual(["sourcery-ai"]);
+  });
+
   it("puts all of it on the status, and on the reset list", async () => {
     const lib = await import("@/lib/coding-agent");
     store({ [lib.CODING_AGENT_REVIEW_BOTS_CONFIG_KEY]: [], [lib.CODING_AGENT_REVIEW_ROUNDS_BY_PROJECT_CONFIG_KEY]: { shop: 5 } });

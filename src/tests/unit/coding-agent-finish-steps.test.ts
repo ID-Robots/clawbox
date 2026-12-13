@@ -541,6 +541,18 @@ describe("the hand-back's other ways out", () => {
     expect(stdinLog()).toHaveLength(2);
   });
 
+  it("gives the fix round back when the hand-back's launch fails: no fix ran, so none of the cap is spent (TASK-3448)", async () => {
+    plan.steps = [SLOW];
+    installHarness();
+    const started = await lib.startRun({ task: "build it", projectId: "site", source: "owner" });
+    await stepsRunning(started.id);
+    spawnFault.once = true;
+    await vi.waitFor(() => expect(lib.getRun(started.id)?.status).toBe("failed"), { timeout: 20_000 });
+    const run = lib.getRun(started.id)!;
+    expect(run.fixRounds ?? null).toBeNull();
+    expect(run.progress.join("\n")).not.toContain("Fix round");
+  });
+
   it("an owner's Resume of a run that needs them carries the failing steps' output to it", async () => {
     installHarness(3);
     const started = await lib.startRun({ task: "build it", projectId: "site", source: "owner" });

@@ -372,7 +372,8 @@ describe("each settable field round-trips through the enable route's own setter"
     const res = await POST(post(body, agent()));
     expect(res.status).toBe(200);
     expect(setter()).toHaveBeenCalledTimes(1);
-    expect(setter()).toHaveBeenCalledWith(value);
+    // The assistant's cap and bot writes carry their re-check against the committed settings.
+    expect(setter()).toHaveBeenCalledWith(value, ...(field === "fixRoundsByProject" || field === "reviewBots" ? [expect.any(Function)] : []));
     const json = await res.json();
     expect(json.changed).toEqual([field]);
     expect(json.settings).toMatchObject({ effort: "xhigh" });
@@ -434,6 +435,29 @@ describe("each settable field round-trips through the enable route's own setter"
       expect(ok.status, JSON.stringify(body)).toBe(200);
     }
     expect(setters.setReviewRounds).toHaveBeenLastCalledWith(0);
+  });
+
+  it("holds the assistant's cap removal and default-list reset to the settings committed at the write, not at the check (TASK-3448)", async () => {
+    const { CodingAgentError } = await import("@/lib/coding-agent");
+    // The owner turns their cap off, or sets a list of their own, after the check and before the write.
+    const ownerWritesFirst = (write: () => void) => async (_value: unknown, recheck?: () => Promise<string | null>) => {
+      write();
+      const refusal = await recheck?.();
+      if (refusal) throw new CodingAgentError("invalid", refusal);
+      return {};
+    };
+    setters.setProjectReviewRounds.mockImplementationOnce(ownerWritesFirst(() => { ownerCap.value = 0; }));
+    const cap = await POST(post({ fixRoundsByProject: { shop: null } }, agent()));
+    expect(cap.status).toBe(400);
+    expect((await cap.json()).error).toMatch(/not the assistant's to do/);
+    setters.setReviewBots.mockImplementationOnce(ownerWritesFirst(() => { ownerBots.value = ["sourcery-ai"]; }));
+    const bots = await POST(post({ reviewBots: null }, agent()));
+    expect(bots.status).toBe(400);
+    expect((await bots.json()).error).toMatch(/not the assistant's to change/);
+    // The owner's own writes carry no re-check.
+    await POST(post({ fixRoundsByProject: { shop: null }, reviewBots: null }, owner()));
+    expect(setters.setProjectReviewRounds).toHaveBeenLastCalledWith({ shop: null });
+    expect(setters.setReviewBots).toHaveBeenLastCalledWith(null);
   });
 
   it("leaves the team settings' setters alone when the body does not name them", async () => {

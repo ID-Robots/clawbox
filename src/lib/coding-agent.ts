@@ -3450,29 +3450,41 @@ export async function setReviewRounds(rounds: unknown): Promise<number> {
   if (typeof rounds !== "number" || !Number.isInteger(rounds) || rounds < MIN_REVIEW_ROUNDS || rounds > MAX_REVIEW_ROUNDS) {
     throw new CodingAgentError("invalid", `The fix-round cap must be a whole number between ${MIN_REVIEW_ROUNDS} and ${MAX_REVIEW_ROUNDS} (0 turns it off).`);
   }
-  await configSet(CODING_AGENT_REVIEW_ROUNDS_CONFIG_KEY, rounds);
-  return rounds;
+  return fixRoundSettingsWrite(async () => {
+    await configSet(CODING_AGENT_REVIEW_ROUNDS_CONFIG_KEY, rounds);
+    return rounds;
+  });
 }
 
 let projectReviewRoundsWrite: Promise<unknown> = Promise.resolve();
 
 /**
- * Projects' own caps, merged into what is stored: a number sets a project's
- * cap, null takes it off (the owner's applies again). Checked whole first.
+ * One write at a time to the owner's cap, the projects' caps and the bot list,
+ * as a project's finish steps are written: two patches for two projects that
+ * read the same stored map would each drop the other's, and an assistant's
+ * write re-checked here (`recheck`) reads what is committed, not what was there
+ * when its request was checked.
  */
-export function setProjectReviewRounds(patch: unknown): Promise<Record<string, number>> {
-  // One write at a time, as a project's finish steps are written: two patches
-  // for two projects that read the same stored map would each drop the other's.
-  const mine = projectReviewRoundsWrite.then(async () => {
+function fixRoundSettingsWrite<T>(write: () => Promise<T>): Promise<T> {
+  const mine = projectReviewRoundsWrite.then(write);
+  projectReviewRoundsWrite = mine.catch(() => undefined);
+  return mine;
+}
+
+/**
+ * Projects' own caps, merged into what is stored: a number sets a project's
+ * cap, null takes it off (the owner's applies again). Checked whole first;
+ * `recheck` (an assistant's write) refuses it against the committed settings.
+ */
+export function setProjectReviewRounds(patch: unknown, recheck?: () => Promise<string | null>): Promise<Record<string, number>> {
+  return fixRoundSettingsWrite(async () => {
     const stored = await getProjectReviewRounds();
-    const refusal = checkProjectReviewRounds(patch, stored);
+    const refusal = checkProjectReviewRounds(patch, stored) ?? (await recheck?.()) ?? null;
     if (refusal) throw new CodingAgentError("invalid", refusal);
     const next = mergeProjectReviewRounds(stored, patch as Record<string, number | null>);
     await configSet(CODING_AGENT_REVIEW_ROUNDS_BY_PROJECT_CONFIG_KEY, next);
     return next;
   });
-  projectReviewRoundsWrite = mine.catch(() => undefined);
-  return mine;
 }
 
 /** The projects with a cap of their own, as stored. */
@@ -3522,16 +3534,23 @@ function reviewBotsFrom(raw: unknown): string[] {
   return normalizeReviewBots(raw) ?? [...DEFAULT_REVIEW_BOTS];
 }
 
-/** Replace the owner's review-bot list; null puts the default back. */
-export async function setReviewBots(bots: unknown): Promise<string[]> {
-  if (bots === null) {
-    await configSet(CODING_AGENT_REVIEW_BOTS_CONFIG_KEY, undefined);
-    return [...DEFAULT_REVIEW_BOTS];
-  }
-  const list = normalizeReviewBots(bots);
-  if (!list) throw new CodingAgentError("invalid", REVIEW_BOTS_REFUSAL);
-  await configSet(CODING_AGENT_REVIEW_BOTS_CONFIG_KEY, list);
-  return list;
+/**
+ * Replace the owner's review-bot list; null puts the default back. `recheck`
+ * (an assistant's write) refuses it against the list as committed.
+ */
+export function setReviewBots(bots: unknown, recheck?: () => Promise<string | null>): Promise<string[]> {
+  return fixRoundSettingsWrite(async () => {
+    const refusal = (await recheck?.()) ?? null;
+    if (refusal) throw new CodingAgentError("invalid", refusal);
+    if (bots === null) {
+      await configSet(CODING_AGENT_REVIEW_BOTS_CONFIG_KEY, undefined);
+      return [...DEFAULT_REVIEW_BOTS];
+    }
+    const list = normalizeReviewBots(bots);
+    if (!list) throw new CodingAgentError("invalid", REVIEW_BOTS_REFUSAL);
+    await configSet(CODING_AGENT_REVIEW_BOTS_CONFIG_KEY, list);
+    return list;
+  });
 }
 
 /** The sentence a bad review-bot list gets, from the setter and the settings door alike. */
@@ -12545,9 +12564,15 @@ async function settleFinishStepsHeld(run: CodingRun, state: LiveRun, restoreCarr
   // go (see handBackToRun) and before the Stop check below, which a Stop pressed
   // meanwhile still reaches: past the cap the change stops for the owner instead.
   let capDetail: string | null = null;
+  // The count as it stood, and as this round's charge left it: a round charged
+  // for a hand-back that then does not go (a Stop, a refusal, a failed launch)
+  // is given back below, unless something counted on top of it meanwhile.
+  const beforeCharge = run.fixRounds;
+  let charged: CodingRun["fixRounds"] | undefined;
   if (decided?.action === "hand_back" && !runsInFinishSteps.get(run.id)?.stop && run.sessionId && (runsOnLocalEngine(run.provider) || !isCloudAiLockedSync())
     && loadRuns().includes(run) && fs.existsSync(run.directory)) {
     const round = await recordFixRound(run.id, { source: "finish_step", openPoint: `Finish steps failed: ${names}.` }).catch(() => null);
+    if (round?.action === "fix") charged = run.fixRounds;
     if (round?.action === "stop") {
       capDetail = round.detail;
       decided = { action: "needs_owner", record: { ...decided.record, handedBack: false, verdict: "needs_owner" } };
@@ -12561,9 +12586,23 @@ async function settleFinishStepsHeld(run: CodingRun, state: LiveRun, restoreCarr
     if (decided?.action === "hand_back") decided = { action: "needs_owner", record: { ...decided.record, handedBack: false, verdict: "needs_owner" } };
     if (decided) run.finishSteps = decided.record;
   }
+  const giveBack = (): void => {
+    if (!charged || run.fixRounds !== charged) return;
+    run.fixRounds = beforeCharge;
+    // …and its line off the timeline, so the feed says what the count does.
+    const at = run.progress.lastIndexOf(RUNNER_STEP.fixRound(charged.used, charged.max, "finish_step"));
+    if (at >= 0) {
+      run.progress.splice(at, 1);
+      run.progressAt.splice(at, 1);
+    }
+    persist(true);
+  };
+  if (decided?.action !== "hand_back") giveBack();
   if (decided?.action === "hand_back") {
     const handed = handBackToRun(run, state, restoreCarried, finishStepsNudge(failed), names);
-    if (handed !== "refused") return "handed_back";
+    if (handed === "spawned") return "handed_back";
+    giveBack();
+    if (handed === "failed") return "handed_back";
     // No session to go back into, or the local-only AI lock went on: the
     // owner decides, and their Resume gets the hand-back this run did not.
     decided = { action: "needs_owner", record: { ...decided.record, handedBack: false, verdict: "needs_owner" } };

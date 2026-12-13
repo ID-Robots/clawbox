@@ -302,6 +302,21 @@ const SWITCH_REFUSAL: Readonly<Record<string, string>> = {
  * the assistant pinning a role to an account nobody connected is a team that
  * cannot start, and the choice of which accounts pay is the owner's.
  */
+/**
+ * Off for a project is a 0 of its own, or its cap taken off while the owner's
+ * own cap is (or stays) 0 — the owner's alone (FIX_ROUNDS_OFF_OWNER_REFUSAL).
+ */
+function turnsProjectCapOff(caps: Record<string, number | null>, ownerCap: unknown): boolean {
+  const values = Object.values(caps);
+  return values.includes(0) || (ownerCap === 0 && values.includes(null));
+}
+
+/** The default review-bot list, in any order and case. */
+function isDefaultBotList(bots: readonly string[]): boolean {
+  const key = (list: readonly string[]) => list.map((b) => b.toLowerCase()).sort().join("\n");
+  return key(bots) === key(DEFAULT_REVIEW_BOTS);
+}
+
 export async function checkCodingSettingsPatch(body: unknown, connectedProviders: readonly CodingProvider[], opts: { owner?: boolean } = {}): Promise<CodingSettingsCheck> {
   if (!isPlainObject(body)) return refuse("Invalid request body: expected an object of settings to change.");
   const keys = Object.keys(body);
@@ -353,11 +368,8 @@ export async function checkCodingSettingsPatch(body: unknown, connectedProviders
     const refusal = checkProjectReviewRounds(patch.fixRoundsByProject, await getProjectReviewRounds());
     if (refusal) return refuse(refusal);
     if (opts.owner !== true) {
-      // Off for a project is a 0 of its own, or its cap taken off while the
-      // owner's own cap is (or stays) 0.
-      const caps = Object.values(patch.fixRoundsByProject as Record<string, number | null>);
       const ownerCap = "fixRounds" in patch ? patch.fixRounds : await getReviewRounds();
-      if (caps.includes(0) || (ownerCap === 0 && caps.includes(null))) return refuse(FIX_ROUNDS_OFF_OWNER_REFUSAL);
+      if (turnsProjectCapOff(patch.fixRoundsByProject as Record<string, number | null>, ownerCap)) return refuse(FIX_ROUNDS_OFF_OWNER_REFUSAL);
     }
   }
   if ("reviewBots" in patch && patch.reviewBots !== null) {
@@ -371,8 +383,7 @@ export async function checkCodingSettingsPatch(body: unknown, connectedProviders
     // The default is not always the strictest list: an owner who took a bot
     // off it keeps that bot's change requests and replied-to threads blocking.
     // Putting the default back over the owner's own list is the owner's too.
-    const key = (bots: readonly string[]) => bots.map((b) => b.toLowerCase()).sort().join("\n");
-    if (key(await getReviewBots()) !== key(DEFAULT_REVIEW_BOTS)) return refuse(REVIEW_BOTS_OWNER_REFUSAL);
+    if (!isDefaultBotList(await getReviewBots())) return refuse(REVIEW_BOTS_OWNER_REFUSAL);
   }
   if ("historyRetention" in patch && !(HISTORY_RETENTION_MODES as readonly unknown[]).includes(patch.historyRetention)) {
     return refuse(`The run history setting must be one of: ${HISTORY_RETENTION_MODES.join(", ")}.`);
@@ -557,13 +568,21 @@ export async function applyCodingSettingsPatch(patch: CodingSettingsPatch, actor
     changed.push("fixRounds");
   }
   if ("fixRoundsByProject" in patch) {
-    await setProjectReviewRounds(patch.fixRoundsByProject);
+    // The assistant's rule again, against the owner's cap as committed when the
+    // map is written: an owner who turned their cap off meanwhile keeps every
+    // project cap they left in place.
+    const caps = patch.fixRoundsByProject as Record<string, number | null>;
+    if (actor === "owner") await setProjectReviewRounds(caps);
+    else await setProjectReviewRounds(caps, async () => (turnsProjectCapOff(caps, await getReviewRounds()) ? FIX_ROUNDS_OFF_OWNER_REFUSAL : null));
     // Neither the projects nor the numbers: a project's name is the owner's.
     console.error(`[coding-agent] a project's fix-round cap was changed ${by}`);
     changed.push("fixRoundsByProject");
   }
   if ("reviewBots" in patch) {
-    const saved = await setReviewBots(patch.reviewBots);
+    // The default goes back only over the default as committed when it is
+    // written: a list the owner set meanwhile is theirs.
+    const saved = actor === "owner" ? await setReviewBots(patch.reviewBots)
+      : await setReviewBots(patch.reviewBots, async () => (isDefaultBotList(await getReviewBots()) ? null : REVIEW_BOTS_OWNER_REFUSAL));
     console.error(`[coding-agent] the review bot list was changed ${by} (${saved.length} entries)`);
     changed.push("reviewBots");
   }
