@@ -2688,9 +2688,13 @@ def gateway_started(port):
 
 
 def _failed(step, rc, out, err):
-    """`<step>: exit N: <the command's own last lines>` — stderr's, else stdout's."""
+    """`<step>: exit N: <the command's own last lines>` — stderr's, else stdout's;
+    of a JSON error answer (`gateway call --json`), its message."""
     lines = [line.strip() for line in (err or "").splitlines() if line.strip()]
     lines = lines or [line.strip() for line in (out or "").splitlines() if line.strip()]
+    error = (last_json_object(err or "") or last_json_object(out or "") or {}).get("error")
+    if isinstance(error, dict) and isinstance(error.get("message"), str) and error["message"].strip():
+        lines = [error["message"].strip()]
     tail = " | ".join(lines[-3:])
     if len(tail) > 600:
         tail = "..." + tail[-600:]

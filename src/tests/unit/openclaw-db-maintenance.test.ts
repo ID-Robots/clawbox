@@ -1506,6 +1506,19 @@ describe.skipIf(!hasPython3)("openclaw-db-maintenance.py memory-rebuild (after t
     });
   });
 
+  it("records the message of a JSON error answer, not its closing braces", async () => {
+    // What the gateway call prints when the embedder refuses: pretty-printed
+    // JSON, whose last lines alone say nothing.
+    writeFileSync(rebuildRecord(), JSON.stringify({ pending: true, reasons: ["sources"] }));
+    const message = "memory search failed: openai-compatible embeddings failed (model: text-embedding-3-small, batch size: 1): HTTP 403";
+    const answer = JSON.stringify({ ok: false, error: { type: "gateway_request_error", code: "UNAVAILABLE", message, retryable: false } }, null, 2);
+    await rebuild({ OC_OFFLINE_ONLY: OFFLINE_ONLY, OC_SEARCH_EXIT: "1", OC_SEARCH_STDERR: answer });
+    expect(JSON.parse(readFileSync(rebuildRecord(), "utf-8"))).toMatchObject({
+      pending: true,
+      lastError: `memory.search on the running gateway: exit 1: ${message}`,
+    });
+  });
+
   it("records the CLI's own stderr when the rebuild failed for any other reason, and asks no gateway", async () => {
     writeFileSync(rebuildRecord(), JSON.stringify({ pending: true, reasons: ["sources"] }));
     await rebuild({ OC_INDEX_EXIT: "1", OC_INDEX_STDERR: "Error: embeddings request failed: 401 Unauthorized" });
