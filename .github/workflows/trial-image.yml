@@ -1,0 +1,112 @@
+name: Trial image
+
+# The cloud-trial base image (docs/agents/trial-vm.md), built on Hetzner Cloud
+# from every push to beta (the dev channel) and to main (production), then
+# handed to the website: its TRIAL_HCLOUD_IMAGE for that channel names the new
+# snapshot. scripts/trial/image-pipeline.mjs does the work; `--dry-run` shows
+# every call it would make without credentials.
+#
+# Credentials live in two GitHub Environments, each restricted to its branch
+# (the real fence: a pull request can edit this file, not an environment's
+# deployment-branch rule):
+#   trial-image-dev         (beta)  and  trial-image-production  (main)
+#   secrets  HCLOUD_TOKEN, VERCEL_TOKEN, VERCEL_DEPLOY_HOOK_URL (optional)
+#   vars     VERCEL_PROJECT_ID, VERCEL_TEAM_ID, VERCEL_ENV_TARGET,
+#            VERCEL_ENV_GIT_BRANCH, TRIAL_BUILD_SERVER_TYPE,
+#            TRIAL_BUILD_LOCATION, TRIAL_BUILD_BASE_IMAGE, TRIAL_IMAGE_KEEP
+# Without HCLOUD_TOKEN the run says so and builds nothing; with it but without
+# VERCEL_TOKEN or VERCEL_PROJECT_ID it fails before building anything.
+on:
+  push:
+    branches: [beta, main]
+  workflow_dispatch:
+
+# One build per channel at a time, never cancelled half-way (that would leave
+# a server running); a newer push waits and replaces any older waiting one.
+concurrency:
+  group: trial-image-${{ github.ref_name }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  image:
+    if: github.repository == 'ID-Robots/clawbox' && (github.ref_name == 'beta' || github.ref_name == 'main')
+    runs-on: ubuntu-latest
+    timeout-minutes: 280
+    environment: ${{ github.ref_name == 'main' && 'trial-image-production' || 'trial-image-dev' }}
+    env:
+      BRANCH: ${{ github.ref_name }}
+      RUN_ID: ${{ github.run_id }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "24.22.1"
+
+      - name: Check the environment is set up
+        id: configured
+        env:
+          HAS_HCLOUD: ${{ secrets.HCLOUD_TOKEN != '' }}
+          HAS_VERCEL: ${{ secrets.VERCEL_TOKEN != '' && vars.VERCEL_PROJECT_ID != '' }}
+        run: |
+          if [ "$HAS_HCLOUD" = true ] && [ "$HAS_VERCEL" != true ]; then
+            echo "::error title=Trial image not built::VERCEL_TOKEN or VERCEL_PROJECT_ID is missing: the image could not be handed to the website"
+            exit 1
+          elif [ "$HAS_HCLOUD" = true ]; then
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning title=Trial image not built::the ${{ github.ref_name == 'main' && 'trial-image-production' || 'trial-image-dev' }} environment has no HCLOUD_TOKEN"
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      # Everything the build prints passes through the public-hygiene redactor:
+      # this log is public. The server's address is masked as well.
+      - name: Build the image on Hetzner
+        id: build
+        if: steps.configured.outputs.ok == 'true'
+        # Above the script's own deadlines (server, SSH, build, shutdown, snapshot).
+        timeout-minutes: 245
+        env:
+          HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
+          TRIAL_BUILD_SERVER_TYPE: ${{ vars.TRIAL_BUILD_SERVER_TYPE }}
+          TRIAL_BUILD_LOCATION: ${{ vars.TRIAL_BUILD_LOCATION }}
+          TRIAL_BUILD_BASE_IMAGE: ${{ vars.TRIAL_BUILD_BASE_IMAGE }}
+        run: |
+          set -o pipefail
+          node scripts/trial/image-pipeline.mjs build --branch "$BRANCH" --commit "$GITHUB_SHA" --run-id "$RUN_ID" 2>&1 \
+            | node scripts/public-hygiene.mjs redact
+
+      - name: Point the website at it
+        if: steps.configured.outputs.ok == 'true' && steps.build.outputs.image_id != ''
+        timeout-minutes: 15
+        env:
+          IMAGE_ID: ${{ steps.build.outputs.image_id }}
+          HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VERCEL_DEPLOY_HOOK_URL: ${{ secrets.VERCEL_DEPLOY_HOOK_URL }}
+          VERCEL_PROJECT_ID: ${{ vars.VERCEL_PROJECT_ID }}
+          VERCEL_TEAM_ID: ${{ vars.VERCEL_TEAM_ID }}
+          VERCEL_ENV_TARGET: ${{ vars.VERCEL_ENV_TARGET }}
+          VERCEL_ENV_GIT_BRANCH: ${{ vars.VERCEL_ENV_GIT_BRANCH }}
+          TRIAL_IMAGE_KEEP: ${{ vars.TRIAL_IMAGE_KEEP }}
+        run: |
+          set -o pipefail
+          node scripts/trial/image-pipeline.mjs publish --branch "$BRANCH" --image "$IMAGE_ID" 2>&1 \
+            | node scripts/public-hygiene.mjs redact
+
+      # Also after a failure, a timeout or a cancel: no build server is left
+      # running (nor any older than 6 h that an earlier run left).
+      - name: Delete what the build left behind
+        if: always() && steps.configured.outputs.ok == 'true'
+        timeout-minutes: 10
+        env:
+          HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
+        run: |
+          set -o pipefail
+          node scripts/trial/image-pipeline.mjs cleanup --branch "$BRANCH" --run-id "$RUN_ID" 2>&1 \
+            | node scripts/public-hygiene.mjs redact
