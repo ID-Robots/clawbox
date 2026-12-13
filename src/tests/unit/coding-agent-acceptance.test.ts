@@ -683,7 +683,7 @@ describe("with the project's finish steps (coding-finish-steps.ts)", () => {
     expect(run.finishSteps).toMatchObject({ handedBack: true, verdict: "needs_owner" });
     expect(checkerTurns()).toHaveLength(1);
     expect(run.acceptance).toMatchObject({ state: "unchecked", rounds: 1, fixRounds: 1 });
-    expect(run.acceptance?.note).toBe("the run ended gave_up first");
+    expect(run.acceptance?.note).toBe("the run's finish steps still fail");
     expect(noticesOf(run.id)).toHaveLength(1);
     expect(noticesOf(run.id)[0]).toMatchObject({ status: "gave_up" });
   });

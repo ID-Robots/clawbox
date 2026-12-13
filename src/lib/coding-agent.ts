@@ -12769,7 +12769,11 @@ async function maybeStartAcceptanceCheck(finished: CodingRun, ended: "stop" | "p
     // that did not complete — before its checks were looked at (again).
     const over = ended !== "pause" && origin.status !== "paused";
     if (over && a.checks.length > 0 && (a.state === "fixing" || (a.state === "ready" && (ended === "stop" || origin.status !== "completed")))) {
-      markAcceptanceUnchecked(origin, a, ended === "stop" ? "the run was stopped first" : `the run ended ${origin.status} first`);
+      markAcceptanceUnchecked(origin, a, ended === "stop"
+        ? "the run was stopped first"
+        : origin.status === "gave_up" && origin.finishSteps?.verdict === "needs_owner"
+          ? "the run's finish steps still fail"
+          : `the run ended ${origin.status} first`);
     } else if (ended === null && origin.status === "completed" && a.state === "ready" && a.checks.length > 0 && !a.given && origin.filesTouched.length < a.minFiles) {
       const line = RUNNER_STEP.acceptanceBelowSize(origin.filesTouched.length, a.minFiles);
       if (!origin.progress.includes(line)) {
