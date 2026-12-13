@@ -12522,7 +12522,7 @@ function announceEndingToChat(run: CodingRun): void {
  * Never throws: it runs inside the settle chain, and a thrown error here would
  * leave a record whose notice was held back by `finishRun` and never sent.
  */
-async function enforceDeliverable(finished: CodingRun, ended: "stop" | "pause" | null, review: ReviewPassOutcome): Promise<void> {
+async function enforceDeliverable(finished: CodingRun, ended: "stop" | "pause" | null, review: ReviewPassOutcome, judged: DeliverableVerdict | null = null): Promise<void> {
   // The chain is not over. A review pass is running in this run's own session,
   // and its settle comes back here — the same deferral `maybeOpenPullRequest`
   // makes, for the same reason: the review's commits are part of what the
@@ -12592,7 +12592,9 @@ async function enforceDeliverable(finished: CodingRun, ended: "stop" | "pause" |
       return;
     }
 
-    const verdict = await checkDeliverable(
+    // The acceptance step judged it in this very settle (`judged`): that
+    // verdict stands — a command is run once per settle, never twice.
+    const verdict = judged && deliverable.kind !== "pr" ? judged : await checkDeliverable(
       { directory: origin.directory, pr: origin.pr ?? (await folderPrForGate(origin)) },
       deliverable,
       deliverable.kind === "command" ? await deliverableSandbox(origin) : null,
@@ -12859,9 +12861,9 @@ async function maybeStartAcceptanceCheck(finished: CodingRun, ended: "stop" | "p
 }
 
 /** The chain as it always went on: the pull request, the deliverable gate, the copies. */
-async function continueAcceptanceChain(finished: CodingRun, review: "skipped" | "refused"): Promise<void> {
+async function continueAcceptanceChain(finished: CodingRun, review: "skipped" | "refused", judged: DeliverableVerdict | null = null): Promise<void> {
   await maybeOpenPullRequest(finished, null, review);
-  await enforceDeliverable(finished, null, review);
+  await enforceDeliverable(finished, null, review, judged);
   await settleRunCopies(finished);
 }
 
@@ -12949,7 +12951,7 @@ async function settleAcceptanceChecker(checker: CodingRun, ended: "stop" | "paus
       a.state = "passed";
       pushProgress(origin, RUNNER_STEP.acceptancePassed(results.filter((r) => r.result === "pass").length, results.length));
       persist(true);
-      await continueAcceptanceChain(finished, review);
+      await continueAcceptanceChain(finished, review, deliverable && deliverable.kind !== "pr" ? origin.deliverableCheck : null);
       return;
     }
     a.state = "failed";

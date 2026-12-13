@@ -564,6 +564,22 @@ describe("the round hook", () => {
 });
 
 describe("a given deliverable, with a list", () => {
+  it("runs a command deliverable once per settle: the checker's verdict on it is the gate's too", async () => {
+    checkerAnswers(1, { c1: "pass" });
+    // Passes the first time it runs, and never again.
+    const started = await lib.startRun({
+      task: "build",
+      projectId: "site",
+      source: "owner",
+      deliverable: { kind: "command", command: "mkdir .judged-once" },
+      acceptance: [GIVEN[0]],
+    });
+    const run = await settledForGood(started.id);
+    expect(run.acceptance?.results.map((r) => [r.id, r.result])).toEqual([["c1", "pass"], ["deliverable", "pass"]]);
+    expect(run.status).toBe("completed");
+    expect(run.deliverableCheck).toMatchObject({ ok: true });
+  });
+
   it("is one more check: a missing file is a failed check with its fix round, not an immediate gave_up", async () => {
     checkerAnswers(1, { c1: "pass" });
     checkerAnswers(2, { c1: "pass" });
