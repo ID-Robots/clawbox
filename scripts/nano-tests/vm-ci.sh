@@ -58,7 +58,7 @@ case "${1:-}" in
     need "$2"
     # shellcheck disable=SC2016  # expanded on the VM
     st=$(bssh "$2" 'echo "gw=$(systemctl is-active clawbox-gateway) setup=$(systemctl is-active clawbox-setup) sha=$(cd ~/clawbox && git rev-parse --short HEAD)"' 2>/dev/null); echo "$st"
-    echo "$st" | grep -q "gw=active setup=active" && curl -s -m 10 -o /dev/null "http://$ip/" ;;
+    echo "$st" | grep -q "gw=active setup=active" && curl -sf -m 10 -o /dev/null "http://$ip/" ;;
   rebuild)
     s=$2; br=$3; want=${4:-}
     [[ $br =~ ^[A-Za-z0-9._/-]+$ ]] || { echo "rebuild: bad branch" >&2; exit 2; }

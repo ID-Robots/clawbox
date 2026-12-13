@@ -58,6 +58,8 @@ printf 'scp\\t%s\\n' "$*" >> "$STUB_LOG"
 `;
 const CURL_STUB = `#!/usr/bin/env bash
 printf 'curl\\t%s\\n' "$*" >> "$STUB_LOG"
+# An HTTP error answer: curl exits 22 only when asked to fail on one.
+if [ "\${STUB_HTTP:-200}" -ge 400 ]; then case " $* " in *" -f "* | *" -sf "* | *" --fail "*) exit 22 ;; esac; fi
 exit "\${STUB_CURL_RC:-0}"
 `;
 // On the stub VM only: the units' state and the checkout's commit.
@@ -193,7 +195,7 @@ describe.skipIf(!canRun)("scripts/nano-tests/vm-ci.sh", () => {
     const ok = helper(["health", "vm1"]);
     expect(ok.status).toBe(0);
     expect(ok.stdout.trim()).toBe(`gw=active setup=active sha=${WANT.slice(0, 7)}`);
-    expect(ok.calls.filter((c) => c.tool === "curl").map((c) => c.args)).toEqual([`-s -m 10 -o /dev/null http://${ADDRESS}/`]);
+    expect(ok.calls.filter((c) => c.tool === "curl").map((c) => c.args)).toEqual([`-sf -m 10 -o /dev/null http://${ADDRESS}/`]);
 
     const down = helper(["health", "vm1"], { STUB_UNIT_STATE: "failed" });
     expect(down.status).toBe(1);
@@ -202,6 +204,10 @@ describe.skipIf(!canRun)("scripts/nano-tests/vm-ci.sh", () => {
 
     const silent = helper(["health", "vm1"], { STUB_CURL_RC: "7" });
     expect(silent.status).toBe(7);
+
+    // Both units up but the dashboard answering 503: not healthy yet.
+    const unavailable = helper(["health", "vm1"], { STUB_HTTP: "503" });
+    expect(unavailable.status).toBe(22);
   });
 
   it("takes the address from VM_CI_STATE/<name>.host when NANO_IP is not set", () => {
