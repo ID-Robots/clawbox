@@ -1308,7 +1308,7 @@ const table: Record<string, string> = {
   "codingAgent.acceptanceCheckedBy": "由 {id} 检查",
   "codingAgent.acceptanceCheckerSaid": "检查者：{evidence}",
   "codingAgent.acceptanceChecksFailed": "无法更改验收检查设置。",
-  "codingAgent.acceptanceChecksHint": "运行在开始构建前会确定 3 到 5 项定义完成标准的检查；构建之后，一个独立的检查者会运行项目并逐项报告通过或未通过，未通过的检查会退回给运行一次。检查者使用审查者角色的模型和投入程度。关闭：运行照旧进行，不产生额外费用。",
+  "codingAgent.acceptanceChecksHint": "运行在开始构建前会确定 3 到 5 项定义完成标准的检查；构建之后，一个独立的检查者会运行项目并逐项报告通过或未通过，未通过的检查会退回给运行。检查者使用审查者角色的模型和投入程度。关闭：运行照旧进行，不产生额外费用。",
   "codingAgent.acceptanceChecksLabel": "验收检查",
   "codingAgent.acceptanceDeliverable": "它本该交付的东西",
   "codingAgent.acceptanceDraftRefused": "它的草稿未被采用：{reason}",

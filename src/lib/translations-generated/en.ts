@@ -1308,7 +1308,7 @@ const table: Record<string, string> = {
   "codingAgent.acceptanceCheckedBy": "checked by {id}",
   "codingAgent.acceptanceCheckerSaid": "Checker: {evidence}",
   "codingAgent.acceptanceChecksFailed": "Could not change the acceptance checks setting.",
-  "codingAgent.acceptanceChecksHint": "Before a run builds, it holds 3 to 5 checks that define done; after it, a separate checker runs the project and reports pass or fail for each one, and a failed check goes back to the run once. The checker runs on the reviewer role's model and effort. Off: runs work as before, at no extra cost.",
+  "codingAgent.acceptanceChecksHint": "Before a run builds, it holds 3 to 5 checks that define done; after it, a separate checker runs the project and reports pass or fail for each one, and a failed check goes back to the run. The checker runs on the reviewer role's model and effort. Off: runs work as before, at no extra cost.",
   "codingAgent.acceptanceChecksLabel": "Acceptance checks",
   "codingAgent.acceptanceDeliverable": "What it had to deliver",
   "codingAgent.acceptanceDraftRefused": "Its draft was not taken: {reason}",

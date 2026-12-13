@@ -1308,7 +1308,7 @@ const table: Record<string, string> = {
   "codingAgent.acceptanceCheckedBy": "abgenommen von {id}",
   "codingAgent.acceptanceCheckerSaid": "Prüfer: {evidence}",
   "codingAgent.acceptanceChecksFailed": "Die Einstellung für Abnahmeprüfungen konnte nicht geändert werden.",
-  "codingAgent.acceptanceChecksHint": "Bevor ein Lauf baut, legt er 3 bis 5 Prüfungen fest, die bestimmen, wann er fertig ist; danach führt ein separater Prüfer das Projekt aus und meldet für jede Prüfung bestanden oder nicht bestanden, und eine fehlgeschlagene Prüfung geht einmal an den Lauf zurück. Der Prüfer läuft mit Modell und Aufwand der Reviewer-Rolle. Aus: Läufe arbeiten wie bisher, ohne Mehrkosten.",
+  "codingAgent.acceptanceChecksHint": "Bevor ein Lauf baut, legt er 3 bis 5 Prüfungen fest, die bestimmen, wann er fertig ist; danach führt ein separater Prüfer das Projekt aus und meldet für jede Prüfung bestanden oder nicht bestanden, und eine fehlgeschlagene Prüfung geht an den Lauf zurück. Der Prüfer läuft mit Modell und Aufwand der Reviewer-Rolle. Aus: Läufe arbeiten wie bisher, ohne Mehrkosten.",
   "codingAgent.acceptanceChecksLabel": "Abnahmeprüfungen",
   "codingAgent.acceptanceDeliverable": "Was er liefern musste",
   "codingAgent.acceptanceDraftRefused": "Sein Entwurf wurde nicht übernommen: {reason}",

@@ -1198,7 +1198,7 @@ export const sv: Record<string, string> = {
   "codingAgent.stepDeliverableMet": "Leveransen finns där",
   "codingAgent.stepDeliverableMissing": "Inte klar än: {reason}",
   "codingAgent.acceptanceChecksLabel": "Acceptanskontroller",
-  "codingAgent.acceptanceChecksHint": "Innan en körning bygger håller den 3 till 5 kontroller som avgör när den är klar; efteråt kör en separat granskare projektet och rapporterar godkänt eller underkänt för varje kontroll, och en underkänd kontroll går tillbaka till körningen en gång. Granskaren kör på granskarrollens modell och ansträngning. Av: körningar arbetar som förut, utan extra kostnad.",
+  "codingAgent.acceptanceChecksHint": "Innan en körning bygger håller den 3 till 5 kontroller som avgör när den är klar; efteråt kör en separat granskare projektet och rapporterar godkänt eller underkänt för varje kontroll, och en underkänd kontroll går tillbaka till körningen. Granskaren kör på granskarrollens modell och ansträngning. Av: körningar arbetar som förut, utan extra kostnad.",
   "codingAgent.acceptanceChecksFailed": "Inställningen för acceptanskontroller kunde inte ändras.",
   "codingAgent.acceptanceMinFilesLabel": "Kontrollera körningar som ändrar minst så här många filer",
   "codingAgent.acceptanceMinFilesHint": "Kontroller som agenten själv skrev körs bara när körningen ändrade minst så här många filer. Kontroller som du eller assistenten gav körs alltid.",

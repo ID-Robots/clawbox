@@ -1308,7 +1308,7 @@ const table: Record<string, string> = {
   "codingAgent.acceptanceCheckedBy": "{id} がチェック",
   "codingAgent.acceptanceCheckerSaid": "チェッカー: {evidence}",
   "codingAgent.acceptanceChecksFailed": "受け入れチェックの設定を変更できませんでした。",
-  "codingAgent.acceptanceChecksHint": "実行は作業を始める前に、完了の条件となるチェックを 3〜5 個決めます。作業の後、別のチェッカーがプロジェクトを動かして各チェックの合否を報告し、不合格のチェックは一度だけ実行に戻されます。チェッカーはレビュー担当ロールのモデルと推論量で動きます。オフ: 実行はこれまでどおりで、追加の費用はかかりません。",
+  "codingAgent.acceptanceChecksHint": "実行は作業を始める前に、完了の条件となるチェックを 3〜5 個決めます。作業の後、別のチェッカーがプロジェクトを動かして各チェックの合否を報告し、不合格のチェックは実行に戻されます。チェッカーはレビュー担当ロールのモデルと推論量で動きます。オフ: 実行はこれまでどおりで、追加の費用はかかりません。",
   "codingAgent.acceptanceChecksLabel": "受け入れチェック",
   "codingAgent.acceptanceDeliverable": "出すべきだったもの",
   "codingAgent.acceptanceDraftRefused": "下書きは採用されませんでした: {reason}",

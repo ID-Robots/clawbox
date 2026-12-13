@@ -1202,7 +1202,7 @@ export const nl: Record<string, string> = {
   "codingAgent.stepDeliverableMet": "Het resultaat is er",
   "codingAgent.stepDeliverableMissing": "Nog niet klaar: {reason}",
   "codingAgent.acceptanceChecksLabel": "Acceptatiecontroles",
-  "codingAgent.acceptanceChecksHint": "Voordat een run bouwt, legt hij 3 tot 5 controles vast die bepalen wanneer hij klaar is; daarna draait een aparte controleur het project en meldt per controle geslaagd of mislukt, en een mislukte controle gaat één keer terug naar de run. De controleur draait op het model en de inzet van de reviewerrol. Uit: runs werken zoals eerst, zonder extra kosten.",
+  "codingAgent.acceptanceChecksHint": "Voordat een run bouwt, legt hij 3 tot 5 controles vast die bepalen wanneer hij klaar is; daarna draait een aparte controleur het project en meldt per controle geslaagd of mislukt, en een mislukte controle gaat terug naar de run. De controleur draait op het model en de inzet van de reviewerrol. Uit: runs werken zoals eerst, zonder extra kosten.",
   "codingAgent.acceptanceChecksFailed": "De instelling voor acceptatiecontroles kon niet worden gewijzigd.",
   "codingAgent.acceptanceMinFilesLabel": "Runs controleren die minstens zoveel bestanden wijzigen",
   "codingAgent.acceptanceMinFilesHint": "Controles die de agent zelf heeft opgesteld, worden alleen uitgevoerd als de run minstens zoveel bestanden heeft gewijzigd. Controles van jou of de assistent worden altijd uitgevoerd.",
