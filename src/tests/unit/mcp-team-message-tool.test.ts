@@ -17,7 +17,7 @@ import { captureRegistrar, type CaptureHarness } from "../helpers/mcp-registrar"
 import { ApiError } from "../../../mcp/lib/errors";
 import { MAX_DESCRIPTION_CHARS } from "../../../mcp/lib/register";
 import { teamRunContext } from "../../../mcp/lib/run-context";
-import { registerTeamRunTools, TEAM_MESSAGE_CALL_TIMEOUT_MS } from "../../../mcp/tools/coding-agent";
+import { registerSoloRunTools, registerTeamRunTools, TEAM_MESSAGE_CALL_TIMEOUT_MS } from "../../../mcp/tools/coding-agent";
 
 const { apiPost } = vi.hoisted(() => ({ apiPost: vi.fn() }));
 vi.mock("../../../mcp/lib/api", () => ({
@@ -188,3 +188,29 @@ describe("what a refusal says", () => {
     if (out.isError) expect(out.error.code).toBe("AUTH_FAILED");
   });
 });
+
+describe("assistant_message, a single run's sibling tool (TASK-3449)", () => {
+  function soloTools(): CaptureHarness {
+    delete process.env.CLAWBOX_TEAM_ID;
+    const h = captureRegistrar("hermes");
+    registerSoloRunTools(h.reg);
+    return h;
+  }
+
+  it("says in plain words that a run with no chat to tell put it in the owner's decision inbox", async () => {
+    apiPost.mockResolvedValueOnce({ sent: true, delivered: "inbox", left: 7 });
+    const out = await soloTools().call("assistant_message", { kind: "question", text: "Merge into beta or keep a draft?" });
+    expect(out.isError).toBe(false);
+    if (!out.isError) {
+      expect(out.text).toMatch(/^This run has no chat to tell, so it was put in the owner's decision inbox instead\. Keep working on what does not depend on the answer/);
+      expect(out.text).toContain("(7 messages to the assistant left in this run.)");
+    }
+  });
+
+  it("keeps its words for a chat that took it", async () => {
+    apiPost.mockResolvedValueOnce({ sent: true, delivered: "origin", left: 7 });
+    const out = await soloTools().call("assistant_message", { kind: "blocker", text: "No test runner in the project." });
+    if (!out.isError) expect(out.text).toMatch(/^Posted into the assistant's chat\. Carry on with your task/);
+  });
+});
+

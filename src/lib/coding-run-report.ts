@@ -14,8 +14,10 @@
  * WHERE IT GOES. Into the chat that asked for the run — the chat origin the run
  * route recorded (`findChatOrigin`) — where the assistant can answer the user
  * and steer the run back with `coding_run_message`. A run with no recorded chat
- * on OpenClaw goes to the owner's main conversation; on Hermes it cannot be
- * delivered and the run is told so.
+ * on OpenClaw goes to the owner's main conversation. On Hermes there is no
+ * chat to tell: a question or a blocker goes to the owner's decision inbox
+ * alone (`delivered: "inbox"`), and a milestone cannot be delivered — the run
+ * is told so.
  *
  * WHAT IS CHECKED. The run is named by its server's environment, never by the
  * model, and the route checks the claim: a run this box knows, of no team (a
@@ -52,8 +54,8 @@ const sentAt = new Map<string, number[]>();
 
 export interface RunReportSent {
   sent: true;
-  /** Where it landed: the chat that asked for the run, the owner's main chat, or a Hermes chat whose turn will carry it. */
-  delivered: "origin" | "main" | "queued";
+  /** Where it landed: the chat that asked for the run, the owner's main chat, a Hermes chat whose turn will carry it, or — no chat to tell — the decision inbox alone. */
+  delivered: "origin" | "main" | "queued" | "inbox";
   left: number;
 }
 
@@ -79,11 +81,12 @@ export interface RunReportDeps {
   /** Put a line on the run's own page. */
   note: (runId: string, line: string) => void;
   /** Post into the assistant's chat; resolves where it landed or throws a TeamMessageError for an undelivered one. */
-  deliver: (runId: string, notice: { message: string; display: string }) => Promise<RunReportSent["delivered"]>;
+  deliver: (runId: string, notice: { message: string; display: string }) => Promise<Exclude<RunReportSent["delivered"], "inbox">>;
   /**
    * Put a question or a blocker in the decision inbox too (coding-decisions.ts
    * `openDecision`), where the owner answers it and the answer goes back to
-   * the run. Optional: without it the chat is the only place it lands.
+   * the run. Optional: without it the chat is the only place it lands. With
+   * no chat to tell (`deliver` refuses UNSUPPORTED) it is the only place.
    */
   openDecision?: (input: OpenDecisionInput) => unknown;
   now?: () => number;
@@ -115,15 +118,33 @@ export async function reportToAssistant(
       );
   }
   const kind = input.kind;
-  const delivered = await deps.deliver(runId, runReportMessage(runId, kind, text));
+  const asks = kind !== "milestone" && !run.reviewLoopOf;
+  const entry = () => runQuestionDecision({ runId, projectId: run.projectId ?? null, text });
+  let delivered: RunReportSent["delivered"];
+  try {
+    delivered = await deps.deliver(runId, runReportMessage(runId, kind, text));
+  } catch (err) {
+    // No chat to tell (a run started outside a chat, on Hermes): a question or
+    // a blocker still waits on the owner, so the inbox takes it alone. Nothing
+    // opened there, and the refusal goes out as it came.
+    if (!(err instanceof TeamMessageError && err.code === "UNSUPPORTED" && asks && deps.openDecision)) throw err;
+    let opened: unknown;
+    try {
+      opened = deps.openDecision(entry());
+    } catch {
+      throw err;
+    }
+    if (opened === null) throw err;
+    delivered = "inbox";
+  }
   sentAt.set(runId, [...sent, now]);
   // What waits on the owner also waits in the inbox — the run's words as the
   // run's (askedBy "agent"). A milestone asks nothing, and a review-loop fix
   // turn is its loop's to settle. Only what the chat took, so the allowance
   // above bounds the inbox as it bounds the chat.
-  if (kind !== "milestone" && !run.reviewLoopOf) {
+  if (asks && delivered !== "inbox") {
     try {
-      deps.openDecision?.(runQuestionDecision({ runId, projectId: run.projectId ?? null, text }));
+      deps.openDecision?.(entry());
     } catch {
       // The chat has it; the inbox's copy is best effort.
     }

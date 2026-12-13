@@ -2973,7 +2973,7 @@ export function registerTeamRunTools(reg: Registrar): void {
 /** What the run-report route answers. */
 interface RunReportReply {
   sent?: boolean;
-  delivered?: "origin" | "main" | "queued";
+  delivered?: "origin" | "main" | "queued" | "inbox";
   left?: number;
 }
 
@@ -3012,7 +3012,9 @@ export function registerSoloRunTools(reg: Registrar): void {
         throw new ToolError("ENDPOINT_DOWN", "The ClawBox did not take the message.", "Do not retry more than once; carry on and put it in your final report.");
       }
       const left = typeof res.left === "number" ? ` (${res.left} message${res.left === 1 ? "" : "s"} to the assistant left in this run.)` : "";
-      const where = res.delivered === "queued" ? "Queued into the assistant's chat; it goes in as soon as the chat's current turn ends." : "Posted into the assistant's chat.";
+      const where = res.delivered === "inbox"
+        ? "This run has no chat to tell, so it was put in the owner's decision inbox instead."
+        : res.delivered === "queued" ? "Queued into the assistant's chat; it goes in as soon as the chat's current turn ends." : "Posted into the assistant's chat.";
       const next = kind === "question"
         ? "Keep working on what does not depend on the answer; the answer comes to you as a message. If you reach the point where you need it, wait with short sleeps rather than ending your turn."
         : "Carry on with your task; do not wait for a reply and do not send the same thing again.";

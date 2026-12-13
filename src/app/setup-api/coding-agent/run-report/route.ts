@@ -29,7 +29,8 @@ const STATUS_FOR: Record<TeamMessageRefusal, number> = {
 
 /**
  * POST { runId, kind: "question" | "blocker" | "milestone", text }
- *   → { sent: true, delivered: "origin" | "main" | "queued", left }
+ *   → { sent: true, delivered: "origin" | "main" | "queued" | "inbox", left }
+ *   ("inbox": no chat to tell, so a question or a blocker went to the decision inbox alone)
  *
  * A single coding run telling the assistant that started it something mid-run
  * (src/lib/coding-run-report.ts). Its caller is the run's own clawbox MCP
