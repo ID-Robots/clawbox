@@ -12438,9 +12438,9 @@ step_systemd_services() {
   # only network interface at every boot. step_start_services and
   # step_validate_services already pass both by in test mode.
   # The AP watchdog restarts the AP while setup is incomplete, so it is off too.
-  # A clone of the trial image boots with an empty /etc/machine-id, and systemd
-  # then enables every unit no preset disables (Ubuntu's default is enable):
-  # the preset keeps all three off there.
+  # A boot systemd takes for the first one (/etc/machine-id missing or
+  # "uninitialized"; the trial image's empty one is not) enables every unit no
+  # preset disables (Ubuntu's default is enable): the preset keeps all three off.
   if is_test_mode && is_cloud_vm; then
     systemctl disable --no-reload clawbox-ap.service clawbox-performance.service >/dev/null 2>&1 || true
     systemctl disable --now clawbox-ap-watchdog.timer >/dev/null 2>&1 || true

@@ -243,9 +243,10 @@ describe("llamacpp install timeouts", () => {
   });
 });
 
-// A cloud VM has no radio: the AP, its watchdog and nvpmodel stay off, also on
-// a clone of the trial image, whose first boot (empty /etc/machine-id) enables
-// every unit no preset disables. The shipped block runs with systemctl stubbed.
+// A cloud VM has no radio: the AP, its watchdog and nvpmodel stay off, also
+// through a boot systemd takes for the first one (/etc/machine-id missing or
+// "uninitialized"), which enables every unit no preset disables. The shipped
+// block runs with systemctl stubbed.
 describe("the setup AP on a cloud VM", () => {
   function runBlock(cloudVm: boolean, testMode = cloudVm) {
     const step = extractShellFunction("step_systemd_services");

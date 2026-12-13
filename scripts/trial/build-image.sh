@@ -32,6 +32,8 @@ CLAWBOX_HOME=/home/clawbox
 PROJECT_DIR="$CLAWBOX_HOME/clawbox"
 TRIAL_LIBEXEC=/usr/local/libexec/clawbox/trial
 ROOT_EXEC_MIRROR=/var/lib/clawbox/root-exec-mirror
+# Sorts ahead of the distribution's 90-systemd.preset: the first match wins.
+CLONE_PRESET=/etc/systemd/system-preset/40-clawbox-trial-image.preset
 
 say() { echo "[build-image] $*"; }
 die() { echo "[build-image] Error: $*" >&2; exit 1; }
@@ -66,6 +68,23 @@ verify_tools() {
   [ "${#missing[@]}" -eq 0 ] \
     || die "missing: ${missing[*]}. Not cleaned and not powered off: do not snapshot this VM; fix the install (sudo bash $PROJECT_DIR/install.sh --step coding_harness, or --step cloudflared_install) and run this script again"
   say "Claude Code, claude-ds and cloudflared are installed"
+}
+
+# A boot systemd takes for the first one enables every unit no preset disables
+# (Ubuntu ships no "disable *"). The image's empty /etc/machine-id does not make
+# one (machine-id(5): only a missing or "uninitialized" one does), but a clone
+# whose machine id is lost on the way, or an image cleaned to "uninitialized",
+# would bring back every unit the image leaves off. One "disable" line for each
+# unit file that is disabled here keeps them all off then; a first boot only
+# enables (preset-all in enable-only mode), so nothing that is on goes off.
+write_clone_preset() {
+  install -d -m 0755 "$(dirname "$CLONE_PRESET")"
+  systemctl list-unit-files --state=disabled --no-legend \
+    | awk '$2 == "disabled" { print "disable " $1 }' > "$CLONE_PRESET.tmp" \
+    || die "could not list the disabled unit files. Not cleaned and not powered off: do not snapshot this VM"
+  chmod 0644 "$CLONE_PRESET.tmp"
+  mv -f "$CLONE_PRESET.tmp" "$CLONE_PRESET"
+  say "$(wc -l < "$CLONE_PRESET") unit file(s) off in the image stay off on a clone ($CLONE_PRESET)"
 }
 
 while [ $# -gt 0 ]; do
@@ -170,6 +189,7 @@ verify_checkout
 verify_tools
 
 say "5/5 Cleaning the VM for its snapshot"
+write_clone_preset
 # Timers first, so nothing starts a unit again while the secrets go.
 systemctl stop 'clawbox-*.timer' >/dev/null 2>&1 || true
 systemctl stop 'clawbox-*.service' >/dev/null 2>&1 || true
