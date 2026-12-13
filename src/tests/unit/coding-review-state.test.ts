@@ -22,9 +22,16 @@ import {
   DEFAULT_REVIEW_ROUNDS,
   describeProblems,
   foldReviewChecks,
+  DEFAULT_REVIEW_BOTS,
   isCodeRabbitCheck,
   isCodeRabbitLogin,
   isProtectedMergeBase,
+  isReviewBotCheck,
+  isReviewBotLogin,
+  mentionableLogin,
+  normalizeReviewBots,
+  reviewBotLoginOf,
+  reviewBotMention,
   isReviewLoopState,
   isReviewPending,
   MAX_FEEDBACK_CHARS,
@@ -221,6 +228,37 @@ describe("decideReviewRound", () => {
     expect(verdict).toMatchObject({ action: "done", state: "needs_owner" });
     expect(verdict.action === "done" && verdict.detail).toContain("3 review rounds did not clear it");
     expect(verdict.action === "done" && verdict.detail).toContain("1 failing check");
+  });
+
+  it("says the open point at the cap in ONE sentence, then the owner's three choices (TASK-3448)", () => {
+    const verdict = decideReviewRound({
+      ...base,
+      round: 2,
+      maxRounds: 2,
+      snapshot: snap({ checks: [check("build", "fail")], threads: [{ path: "a.ts", line: 1, author: "r", body: "fix", url: null }] }),
+    });
+    const detail = verdict.action === "done" ? verdict.detail ?? "" : "";
+    expect(detail).toBe(
+      "2 review rounds did not clear it — still open: 1 failing check, 1 unresolved review comment."
+      + " Your call: one more round, accept it as it is, or stop.",
+    );
+  });
+
+  it("counts every fix round the change had against the cap, not only the loop's own (TASK-3448)", () => {
+    const failing = snap({ checks: [check("build", "fail")] });
+    // One review round, and a finish step's round before it: the cap of 2 is spent.
+    const verdict = decideReviewRound({ ...base, round: 1, maxRounds: 2, fixRoundsUsed: 2, snapshot: failing });
+    expect(verdict).toEqual({
+      action: "done",
+      state: "needs_owner",
+      detail: "2 fix rounds did not clear it — still open: 1 failing check. Your call: one more round, accept it as it is, or stop.",
+      cap: { rounds: 2, max: 2, openPoint: "Still open: 1 failing check." },
+    });
+    // The loop's own rounds alone: one is left.
+    expect(decideReviewRound({ ...base, round: 1, maxRounds: 2, fixRoundsUsed: 1, snapshot: failing }).action).toBe("feedback");
+    expect(decideReviewRound({ ...base, round: 1, maxRounds: 2, snapshot: failing }).action).toBe("feedback");
+    // Nothing to fix is never a cap stop, however many rounds were spent.
+    expect(decideReviewRound({ ...base, round: 2, maxRounds: 2, fixRoundsUsed: 5, snapshot: snap() })).toEqual({ action: "done", state: "clean", detail: null });
   });
 
   it("NEVER merges when the automatic review pass did not finish cleanly", () => {
@@ -797,12 +835,12 @@ describe("CodeRabbit reviews a pull request once", () => {
       })).toEqual({ action: "merge" });
     });
 
-    it("gives up on a first review that never finishes, naming CodeRabbit", () => {
+    it("gives up on a first review that never finishes, naming the review bot", () => {
       const verdict = decideReviewRound({
         ...base, round: 0, waitedMs: REVIEW_MAX_WAIT_MS, snapshot: draft({ isDraft: false, checks: [suite, rabbit("pending")] }),
       });
       expect(verdict).toMatchObject({ action: "done", state: "needs_owner" });
-      expect(verdict.action === "done" && verdict.detail).toContain("CodeRabbit");
+      expect(verdict.action === "done" && verdict.detail).toContain("review bot");
     });
 
     it("leaves a pull request somebody turned back into a draft to them", () => {
@@ -873,7 +911,7 @@ describe("CodeRabbit reviews a pull request once", () => {
       expect(decideReviewRound({ ...base, snapshot: missing({ checks: [suite, rabbit("pending")] }) })).toEqual({ action: "wait" });
       const verdict = decideReviewRound({ ...base, codeRabbitAskedFor: HEAD, waitedMs: REVIEW_MAX_WAIT_MS, snapshot: missing() });
       expect(verdict).toMatchObject({ action: "done", state: "needs_owner" });
-      expect(verdict.action === "done" && verdict.detail).toContain("CodeRabbit");
+      expect(verdict.action === "done" && verdict.detail).toContain("review bot");
     });
 
     it("merges straight away in a repository without CodeRabbit", () => {
@@ -893,5 +931,146 @@ describe("CodeRabbit reviews a pull request once", () => {
       expect(feedback("coderabbitai")).toContain("Do not ask it for another review (`@coderabbitai review`)");
       expect(feedback("krasi")).not.toContain("@coderabbitai");
     });
+  });
+});
+
+describe("the owner's review bots (TASK-3448)", () => {
+  // The loop's review-bot rules used to name one service in code. The names
+  // are now the owner's list; its default keeps exactly what the code matched.
+  const HEAD = "ea30e3b47b8ea9d4e7c12e59c7d5c91690d81ab8";
+  const EARLIER = "3e9a760a869a7e3cd362d9381014f3afb3a7089a";
+  const SOURCERY = ["sourcery-ai", "Sourcery"];
+
+  it("defaults to the logins and status the loop always matched, and to nothing else", () => {
+    expect(DEFAULT_REVIEW_BOTS).toEqual(["coderabbitai", "coderabbit"]);
+    for (const login of ["coderabbitai", "coderabbitai[bot]", "CodeRabbitAI", "coderabbit", "coderabbit[bot]"]) {
+      expect(isReviewBotLogin(login), login).toBe(true);
+    }
+    for (const login of ["rabbit-fan", "coderabbitaix", "xcoderabbit", "", null, 7]) {
+      expect(isReviewBotLogin(login), String(login)).toBe(false);
+    }
+    for (const name of ["CodeRabbit", "coderabbit review", "CodeRabbit (incremental)"]) expect(isReviewBotCheck(name), name).toBe(true);
+    expect(isReviewBotCheck("test")).toBe(false);
+    expect(isReviewBotCheck(null)).toBe(false);
+  });
+
+  it("matches the owner's own bots by login and by check name, and no longer the default's", () => {
+    expect(isReviewBotLogin("sourcery-ai[bot]", SOURCERY)).toBe(true);
+    expect(isReviewBotCheck("Sourcery review", SOURCERY)).toBe(true);
+    expect(isReviewBotLogin("coderabbitai", SOURCERY)).toBe(false);
+    expect(isReviewBotCheck("CodeRabbit", SOURCERY)).toBe(false);
+    // An empty list is a real answer: nobody gets a bot's rules.
+    expect(isReviewBotLogin("coderabbitai", [])).toBe(false);
+    expect(isReviewBotCheck("CodeRabbit", [])).toBe(false);
+  });
+
+  it("stores a clean list or refuses it whole", () => {
+    expect(normalizeReviewBots([" sourcery-ai ", "Sourcery", "SOURCERY-AI"])).toEqual(["sourcery-ai", "Sourcery"]);
+    expect(normalizeReviewBots([])).toEqual([]);
+    expect(normalizeReviewBots(["github-actions[bot]", "Review / lint (ubuntu)"])).toEqual(["github-actions[bot]", "Review / lint (ubuntu)"]);
+    for (const bad of ["coderabbitai", null, [7], [""], ["a;rm -rf /"], ["$(x)"], ["\"quoted\""], ["x".repeat(101)], Array.from({ length: 21 }, (_, i) => `bot${i}`)]) {
+      expect(normalizeReviewBots(bad), JSON.stringify(bad)).toBeNull();
+    }
+  });
+
+  it("asks the first listed login for a review, the default's as before", () => {
+    expect(reviewBotMention()).toBe("coderabbitai");
+    expect(reviewBotMention(["Sourcery Review", "sourcery-ai[bot]"])).toBe("sourcery-ai");
+    expect(reviewBotMention(["Some Check"])).toBeNull();
+    const feedback = buildReviewFeedback({
+      prNumber: 7, url: null, branch: "b", base: "beta", round: 1, maxRounds: 2,
+      failedChecks: [], threads: [{ path: "a.ts", line: 1, author: "sourcery-ai[bot]", body: "fix", url: null }],
+      conflicting: false, changesRequested: false, reviewBots: SOURCERY,
+    });
+    expect(feedback).toContain("(`@sourcery-ai review`)");
+    expect(feedback).not.toContain("coderabbit");
+  });
+
+  it("drops an answered thread of the owner's bot, and keeps an answered CodeRabbit one once it is off the list", () => {
+    const answer = (opener: string) => ({ data: { repository: { pullRequest: { reviewThreads: { nodes: [{
+      isResolved: false,
+      isOutdated: false,
+      path: "a.ts",
+      line: 1,
+      comments: { nodes: [{ body: "This drops the error.", url: null, author: { login: opener } }] },
+      replies: { nodes: [{ author: { login: opener } }, { author: { login: "box-account" } }] },
+    }] } } } } });
+    expect(parseReviewThreads(answer("sourcery-ai"), SOURCERY)).toEqual([]);
+    expect(parseReviewThreads(answer("coderabbitai"), SOURCERY)).toHaveLength(1);
+    // The default list, as before.
+    expect(parseReviewThreads(answer("coderabbitai"))).toEqual([]);
+  });
+
+  it("reads the bot's footprint and its answered change request off the owner's list", () => {
+    const answer = { data: { repository: { pullRequest: {
+      reviews: { nodes: [{ state: "CHANGES_REQUESTED", author: { login: "sourcery-ai" }, commit: { oid: EARLIER } }] },
+      comments: { nodes: [] },
+    } } } };
+    expect(parseReviewFacts(answer, HEAD, SOURCERY).codeRabbit).toEqual({ present: true, reviewedEarlier: true });
+    expect(parseReviewFacts(answer, HEAD).codeRabbit).toEqual({ present: false, reviewedEarlier: false });
+    const later = snap({
+      headSha: HEAD,
+      reviewDecision: "CHANGES_REQUESTED",
+      changesRequestedBy: [{ author: "sourcery-ai", commit: EARLIER }],
+      reviewBots: SOURCERY,
+    });
+    expect(reviewProblems(later).changesRequested).toBe(false);
+    expect(reviewProblems({ ...later, reviewBots: undefined }).changesRequested).toBe(true);
+  });
+
+  it("waits for the owner's bot's status like the default's, and counts it with the suite once it is off the list", () => {
+    const snapshot = snap({
+      headSha: HEAD,
+      checks: [check("tests", "pass"), check("Sourcery review", "pending")],
+      codeRabbit: { present: true, reviewedEarlier: false },
+      reviewBots: SOURCERY,
+    });
+    expect(codeRabbitGate(snapshot, 0)).toBe("waiting");
+    const base = { round: 0, maxRounds: 2, waitedMs: REVIEW_MAX_WAIT_MS, autoMerge: true, reviewOk: true, base: "beta" };
+    const verdict = decideReviewRound({ ...base, snapshot });
+    expect(verdict.action === "done" && verdict.detail).toContain("Gave up waiting for the review bot");
+    // Under the default list the same status is just a check still running.
+    const plain = decideReviewRound({ ...base, snapshot: { ...snapshot, reviewBots: undefined } });
+    expect(plain.action === "done" && plain.detail).toContain("checks were still running");
+  });
+});
+
+describe("an owner's list that matches more than the bot (TASK-3448 review)", () => {
+  const base = { round: 0, maxRounds: 2, waitedMs: REVIEW_NO_CHECKS_GRACE_MS + 1, autoMerge: true, reviewOk: true, base: "beta" };
+
+  it("holds only the bot's ONE status apart: another check the name matches is waited on with the suite", () => {
+    const snapshot = snap({
+      checks: [check("tests", "pass"), check("codecov/project", "pass"), check("codecov/patch", "pending")],
+      codeRabbit: { present: false, reviewedEarlier: false },
+      reviewBots: ["codecov"],
+    });
+    expect(decideReviewRound({ ...base, snapshot })).toEqual({ action: "wait" });
+    // Once it passes, the merge goes ahead as before.
+    const green = { ...snapshot, checks: [check("tests", "pass"), check("codecov/project", "pass"), check("codecov/patch", "pass")] };
+    expect(decideReviewRound({ ...base, snapshot: green })).toEqual({ action: "merge" });
+  });
+
+  it("finds the listed login that spoke on the pull request, so the ask never goes to a check name", () => {
+    const answer = { data: { repository: { pullRequest: {
+      reviews: { nodes: [{ state: "COMMENTED", author: { login: "someone" } }, { state: "APPROVED", author: { login: "coderabbitai[bot]" } }] },
+      comments: { nodes: [{ author: { login: "codecov" } }] },
+    } } } };
+    // "codecov" is listed first, but only as a check name would be: the reviewer is the login asked.
+    expect(reviewBotLoginOf(answer, ["codecov-status", "coderabbitai"])).toBe("coderabbitai");
+    expect(reviewBotLoginOf(answer, ["sourcery-ai"])).toBeNull();
+    expect(reviewBotLoginOf(null)).toBeNull();
+    expect(mentionableLogin("CodeRabbitAI[bot]")).toBe("coderabbitai");
+    expect(mentionableLogin("Some Check")).toBeNull();
+    expect(mentionableLogin(7)).toBeNull();
+  });
+
+  it("names the bot that opened the thread in the round's feedback, not the first listed name", () => {
+    const feedback = buildReviewFeedback({
+      prNumber: 7, url: null, branch: "b", base: "beta", round: 1, maxRounds: 2,
+      failedChecks: [], threads: [{ path: "a.ts", line: 1, author: "sourcery-ai[bot]", body: "fix", url: null }],
+      conflicting: false, changesRequested: false, reviewBots: ["codecov", "sourcery-ai"],
+    });
+    expect(feedback).toContain("(`@sourcery-ai review`)");
+    expect(feedback).not.toContain("@codecov");
   });
 });

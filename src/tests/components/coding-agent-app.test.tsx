@@ -2602,6 +2602,8 @@ describe("CodingAgentApp — the run page's honesty", () => {
       // …and the chip counts the rounds rather than the checks while the loop
       // owns the pull request.
       expect(screen.getByTestId(`coding-agent-pr-${RUN.id}`).textContent).toContain("Review 1/3");
+      // No cap card on a change the cap never stopped (TASK-3448).
+      expect(screen.queryByTestId("coding-agent-fix-cap")).toBeNull();
     });
 
     it("says plainly that three rounds did not clear it, rather than only 'needs you'", async () => {
@@ -2614,6 +2616,40 @@ describe("CodingAgentApp — the run page's honesty", () => {
       expect(card).toHaveAttribute("data-state", "needs_owner");
       expect(within(card).getByTestId("coding-agent-review-detail").textContent).toBe(detail);
       expect(card.textContent).toContain(translations.en["codingAgent.reviewState.needsOwner"]);
+    });
+
+    it("shows where the fix-round cap stopped the change: the count, the reason and the three choices (TASK-3448)", async () => {
+      const detail = "2 review rounds did not clear it — still open: 1 failing check. Your call: one more round, accept it as it is, or stop.";
+      await openReviewedRun({
+        ...reviewing({ state: "needs_owner", round: 2, maxRounds: 2, detail }),
+        pr: { ...reviewing().pr, phase: "blocked", detail, endedAt: started + 5000 },
+        fixRounds: {
+          used: 2, max: 2, bySource: { review_loop: 2 },
+          stop: { source: "review_loop", rounds: 2, max: 2, openPoint: "Still open: 1 failing check.", taskId: null, at: started + 5000 },
+        },
+      });
+      const card = screen.getByTestId("coding-agent-fix-cap");
+      expect(card).toHaveAttribute("data-source", "review_loop");
+      expect(card.textContent).toContain(translations.en["codingAgent.fixCap.title"]);
+      expect(card.textContent).toContain(translations.en["codingAgent.reviewState.needsOwner"]);
+      expect(within(card).getByTestId("coding-agent-fix-cap-count").textContent).toBe("2 of 2 fix rounds used");
+      expect(within(card).getByTestId("coding-agent-fix-cap-reason").textContent).toBe(translations.en["codingAgent.fixCap.source.reviewLoop"]);
+      expect(within(card).getByTestId("coding-agent-fix-cap-choices").textContent).toBe(translations.en["codingAgent.fixCap.choices"]);
+      // The loop's own card still carries the sentence the assistant relays.
+      expect(within(screen.getByTestId("coding-agent-review")).getByTestId("coding-agent-review-detail").textContent).toBe(detail);
+    });
+
+    it("shows a stop a finish step caused on a run with no review loop (TASK-3448)", async () => {
+      await openReviewedRun({
+        ...RUN,
+        fixRounds: {
+          used: 1, max: 1, bySource: { finish_step: 1 },
+          stop: { source: "finish_step", rounds: 1, max: 1, openPoint: "The build step failed.", taskId: null, at: started + 5000 },
+        },
+      });
+      const card = screen.getByTestId("coding-agent-fix-cap");
+      expect(within(card).getByTestId("coding-agent-fix-cap-count").textContent).toBe("1 of 1 fix rounds used");
+      expect(within(card).getByTestId("coding-agent-fix-cap-reason").textContent).toBe(translations.en["codingAgent.fixCap.source.finishStep"]);
     });
 
     it("shows a pull request the loop cleared as green and ready, not as a problem", async () => {

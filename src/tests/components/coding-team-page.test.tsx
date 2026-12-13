@@ -336,3 +336,26 @@ describe("the models the team runs on (the owner, 2026-11-01)", () => {
     expect(screen.queryByTestId("coding-team-task-model-t1")).toBeNull();
   });
 });
+
+describe("a team the fix-round cap stopped (TASK-3448)", () => {
+  it("says it needs the owner: the count, the reason naming the task, and the three choices", () => {
+    render(<Page team={{
+      ...WORKING,
+      status: "stopped",
+      fixRoundCap: 1,
+      fixCap: { source: "team_review", rounds: 1, max: 1, openPoint: "No <title>.", taskId: "t2", at: NOW },
+    }} />);
+    const card = screen.getByTestId("coding-team-fix-cap");
+    expect(card).toHaveAttribute("data-source", "team_review");
+    expect(card).toHaveTextContent(t("codingAgent.fixCap.title"));
+    expect(card).toHaveTextContent(t("codingAgent.reviewState.needsOwner"));
+    expect(within(card).getByTestId("coding-team-fix-cap-count")).toHaveTextContent("1 of 1 fix rounds used");
+    expect(within(card).getByTestId("coding-team-fix-cap-reason")).toHaveTextContent("The reviewer still rejected task t2 after the last round.");
+    expect(within(card).getByTestId("coding-team-fix-cap-choices")).toHaveTextContent(t("codingAgent.fixCap.choices"));
+  });
+
+  it("draws nothing of the kind on a team the cap never stopped", () => {
+    render(<Page team={{ ...WORKING, fixRoundCap: 2 }} />);
+    expect(screen.queryByTestId("coding-team-fix-cap")).toBeNull();
+  });
+});

@@ -198,6 +198,30 @@ describe("a failing finish step", () => {
     expect(announceCodingAgent).toHaveBeenCalledTimes(1);
     expect(announceCodingAgent.mock.calls[0][0]).toMatchObject({ status: "gave_up" });
   });
+
+  it("counts as a fix round of the change, and past the cap stops it for the owner instead of going back (TASK-3448)", async () => {
+    writeConfig({ coding_agent_review_rounds: 1 });
+    // The first turn waits until the test has spent the change's one round with a checker.
+    const go = path.join(base, "go");
+    installHarness(Infinity, `if [ "$COUNT" -eq 1 ]; then while [ ! -f "${go}" ]; do sleep 0.05; done; fi`);
+    const started = await lib.startRun({ task: "build it", projectId: "site", source: "owner" });
+    try {
+      expect(await lib.recordFixRound(started.id, { source: "checker", openPoint: "Lint failed." })).toEqual({ action: "fix", round: 1, max: 1 });
+    } finally {
+      fs.writeFileSync(go, "");
+    }
+    const run = await settledForGood(started.id);
+
+    expect(run.status).toBe("gave_up");
+    expect(run.resumable).toBe(true);
+    // Not handed back: one harness turn, never a second.
+    expect(stdinLog()).toHaveLength(1);
+    expect(run.fixRounds).toMatchObject({ used: 1, max: 1, stop: { source: "finish_step", rounds: 1, max: 1 } });
+    expect(run.error).toBe("1 fix round did not clear it: finish steps failed: Fixed file. Your call: one more round, accept it as it is, or stop.");
+    expect(run.finishSteps).toMatchObject({ handedBack: false, verdict: "needs_owner" });
+    expect(run.progress.join("\n")).toContain("Stopped at the fix-round cap (1 of 1): waiting for the owner");
+    expect(announceCodingAgent).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe("beside acceptance checks", () => {
@@ -530,6 +554,18 @@ describe("the hand-back's other ways out", () => {
     const told = announceCodingAgent.mock.calls.map((c) => (c[0] as { id?: string }).id);
     expect(told.filter((id) => id === started.id)).toHaveLength(1);
     expect(stdinLog()).toHaveLength(2);
+  });
+
+  it("gives the fix round back when the hand-back's launch fails: no fix ran, so none of the cap is spent (TASK-3448)", async () => {
+    plan.steps = [SLOW];
+    installHarness();
+    const started = await lib.startRun({ task: "build it", projectId: "site", source: "owner" });
+    await stepsRunning(started.id);
+    spawnFault.once = true;
+    await vi.waitFor(() => expect(lib.getRun(started.id)?.status).toBe("failed"), { timeout: 20_000 });
+    const run = lib.getRun(started.id)!;
+    expect(run.fixRounds ?? null).toBeNull();
+    expect(run.progress.join("\n")).not.toContain("Fix round");
   });
 
   it("an owner's Resume of a run that needs them carries the failing steps' output to it", async () => {

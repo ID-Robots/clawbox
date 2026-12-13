@@ -14,6 +14,7 @@ import type { RunAcceptance } from "@/lib/coding-acceptance";
 import CodingRunAcceptance from "./CodingRunAcceptance";
 import type { FinishStepsRecord } from "@/lib/coding-finish-steps";
 import { foldReviewChecks, type ReviewLoop } from "@/lib/coding-review-state";
+import { FIX_CAP_REASON_KEYS, type FixRounds } from "@/lib/coding-fix-rounds";
 import { useT } from "@/lib/i18n";
 import StatusMessage from "./StatusMessage";
 import CodingAgentSettingsPanel from "./CodingAgentSettingsPanel";
@@ -189,6 +190,9 @@ interface Run {
    *  review comments and conflicts the box handed back to the harness after the
    *  pull request was opened. Absent on a run recorded before the loop. */
   review?: ReviewLoop | null;
+  /** The fix-round cap's count for this run's change, and where it stopped it
+   *  (TASK-3448). Absent on a run nothing sent back, and from an older server. */
+  fixRounds?: FixRounds | null;
   /** Set on a run a coding team spawned: which team, in which role, for which task. */
   team?: { id: string; role: "planner" | "worker" | "reviewer" | "lead"; taskId: string | null } | null;
   /** The pull request this run's work went into, while the auto-PR switch is
@@ -1680,6 +1684,34 @@ export default function CodingAgentApp({ meta }: { meta?: Record<string, string>
   };
 
   /**
+   * Where the fix-round cap stopped the run's change (TASK-3448): how many of
+   * its rounds it used, why it stopped — worded in the owner's language from
+   * what produced the findings — and the three choices. The English sentence
+   * on the record is for the assistant; this card says the same facts.
+   */
+  const fixCapCard = (run: Run) => {
+    const stop = run.fixRounds?.stop;
+    if (!stop) return null;
+    return (
+      <div className={`mt-3 ${CARD_SURFACE} px-4 py-3`} data-testid="coding-agent-fix-cap" data-source={stop.source}>
+        <p className={SECTION_LABEL}>
+          {t("codingAgent.fixCap.title")}
+          <span className="normal-case tracking-normal font-normal text-[var(--text-secondary)]"> · {t("codingAgent.reviewState.needsOwner")}</span>
+        </p>
+        <p className="mt-1.5 text-xs text-[var(--text-secondary)]" data-testid="coding-agent-fix-cap-count">
+          {t("codingAgent.fixCap.count", { count: stop.rounds, max: stop.max })}
+        </p>
+        <p className="mt-1.5 text-[11px] break-words text-amber-300/90" data-testid="coding-agent-fix-cap-reason">
+          {t(FIX_CAP_REASON_KEYS[stop.source], { task: stop.taskId ?? "" })}
+        </p>
+        <p className="mt-1.5 text-[11px] break-words text-[var(--text-secondary)]" data-testid="coding-agent-fix-cap-choices">
+          {t("codingAgent.fixCap.choices")}
+        </p>
+      </div>
+    );
+  };
+
+  /**
    * What the run had to DELIVER, and whether it got there.
    *
    * Drawn for every run that was held to a bar, settled or live — the bar is a
@@ -3105,6 +3137,7 @@ export default function CodingAgentApp({ meta }: { meta?: Record<string, string>
               {!working && deliverableCard(run)}
               {!working && acceptanceCard(run)}
               {!working && reviewCard(run)}
+              {!working && fixCapCard(run)}
               {!working && run.ci && (
                 <CodingRunCiCard
                   runId={run.id}
@@ -3384,6 +3417,7 @@ export default function CodingAgentApp({ meta }: { meta?: Record<string, string>
               {working && deliverableCard(run)}
               {working && acceptanceCard(run)}
               {working && reviewCard(run)}
+              {working && fixCapCard(run)}
               {working && run.ci && (
                 <CodingRunCiCard
                   runId={run.id}

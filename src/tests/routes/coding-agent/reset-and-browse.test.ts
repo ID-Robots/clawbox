@@ -243,6 +243,8 @@ describe("POST /setup-api/coding-agent/reset", () => {
       // left that behind would hand a freshly-configured agent the right to
       // merge on the strength of a decision the owner has just wiped.
       "coding_agent_review_rounds",
+      "coding_agent_review_rounds_by_project",
+      "coding_agent_review_bots",
       "coding_agent_auto_merge",
       // How many runs at once. The one setting here with a MEMORY cost: a box
       // left on four would carry four `claude -p` processes past a "start

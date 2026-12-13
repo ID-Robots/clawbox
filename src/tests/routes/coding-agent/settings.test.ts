@@ -35,6 +35,9 @@ const setters = vi.hoisted(() => ({
   setHistoryRetention: vi.fn(),
   setGenerateMedia: vi.fn(),
   setCodingGitAuthor: vi.fn(),
+  setReviewRounds: vi.fn(),
+  setProjectReviewRounds: vi.fn(),
+  setReviewBots: vi.fn(),
   // The owner-only setters: the test proves none of them is ever reached.
   setCodingAgentEnabled: vi.fn(),
   setDefaultDirectory: vi.fn(),
@@ -61,6 +64,12 @@ vi.mock("@/lib/coding-finish-steps-run", async (importOriginal) => ({
   ...finish,
 }));
 const getConnectedProviders = vi.hoisted(() => vi.fn());
+/** The projects with a fix-round cap of their own, as stored. */
+const projectCaps = vi.hoisted(() => ({ value: {} as Record<string, number> }));
+/** The owner's own fix-round cap, as stored. */
+const ownerCap = vi.hoisted(() => ({ value: 2 }));
+/** The owner's stored review-bot list, as getReviewBots answers it. */
+const ownerBots = vi.hoisted(() => ({ value: ["coderabbitai", "coderabbit"] as string[] }));
 /** What is stored for the roles — the real patch logic runs against it. */
 const stored = vi.hoisted(() => ({ roles: {} as Record<string, unknown> }));
 
@@ -74,6 +83,9 @@ vi.mock("@/lib/coding-agent", async (importOriginal) => {
     getCodingAgentStatus: getStatus,
     getAcceptanceMinFiles,
     getConnectedProviders,
+    getProjectReviewRounds: async () => projectCaps.value,
+    getReviewRounds: async () => ownerCap.value,
+    getReviewBots: async () => [...ownerBots.value],
     resolveWorkingDirectory: vi.fn(async (input: { projectId?: string }) => ({ directory: `/srv/projects/${input.projectId}`, projectId: input.projectId })),
     checkRoleModelsPatch: async (patch: unknown) => {
       const r = applyRoleModelsPatch(stored.roles as RoleModels, patch);
@@ -114,6 +126,12 @@ const STATUS = {
   gitAuthorName: null,
   gitAuthorEmail: null,
   maxGitAuthorChars: 200,
+  fixRounds: 2,
+  minFixRounds: 0,
+  maxFixRounds: 6,
+  fixRoundsByProject: { shop: 1 },
+  reviewBots: ["coderabbitai", "coderabbit"],
+  defaultReviewBots: ["coderabbitai", "coderabbit"],
   // Fields of the status this door must NOT hand out or take.
   enabled: true,
   defaultDirectory: "/srv/projects",
@@ -168,6 +186,9 @@ beforeEach(async () => {
   vi.resetModules();
   vi.clearAllMocks();
   stored.roles = {};
+  projectCaps.value = {};
+  ownerCap.value = 2;
+  ownerBots.value = ["coderabbitai", "coderabbit"];
   getStatus.mockResolvedValue(STATUS);
   getConnectedProviders.mockResolvedValue(["clawbox-ai", "anthropic"]);
   setters.setEffort.mockImplementation(async (v: string) => v);
@@ -189,6 +210,9 @@ beforeEach(async () => {
     policy: { mode },
     transcripts: [{ file: "/srv/home/box/.claude-ds/settings.json", state: mode === "everything" ? "pinned" : "released" }],
   }));
+  setters.setReviewRounds.mockImplementation(async (n: number) => n);
+  setters.setProjectReviewRounds.mockImplementation(async (patch: Record<string, number | null>) => patch);
+  setters.setReviewBots.mockImplementation(async (bots: string[] | null) => bots ?? ["coderabbitai", "coderabbit"]);
   setters.setCodingGitAuthor.mockImplementation(async (input: { name?: string | null; email?: string | null }) => ({
     ...(input.name !== undefined ? { name: input.name && input.name.trim() ? input.name.trim() : null } : {}),
     ...(input.email !== undefined ? { email: input.email && input.email.trim() ? input.email.trim() : null } : {}),
@@ -285,6 +309,12 @@ describe("GET", () => {
       generateMedia: true,
       gitAuthorName: null,
       gitAuthorEmail: null,
+      fixRounds: 2,
+      minFixRounds: 0,
+      maxFixRounds: 6,
+      fixRoundsByProject: { shop: 1 },
+      reviewBots: ["coderabbitai", "coderabbit"],
+      defaultReviewBots: ["coderabbitai", "coderabbit"],
     });
     expect(body.roleEffortLevels).toEqual(["low", "medium", "high", "xhigh", "max", "ultracode"]);
     for (const key of ["enabled", "defaultDirectory", "realBrowser", "allowRules", "injectSecrets", "setupComplete", "provider", "providers"]) {
@@ -350,15 +380,99 @@ describe("each settable field round-trips through the enable route's own setter"
     ["teamsAtOnce", { teamsAtOnce: 2 }, () => setters.setTeamsAtOnce, 2],
     ["teamsPerProject", { teamsPerProject: "multi" }, () => setters.setTeamsPerProject, "multi"],
     ["generateMedia", { generateMedia: false }, () => setters.setGenerateMedia, false],
+    ["fixRounds", { fixRounds: 3 }, () => setters.setReviewRounds, 3],
+    ["fixRoundsByProject", { fixRoundsByProject: { shop: 1, blog: null } }, () => setters.setProjectReviewRounds, { shop: 1, blog: null }],
+    ["reviewBots", { reviewBots: null }, () => setters.setReviewBots, null],
   ] as const)("%s", async (field, body, setter, value) => {
     const res = await POST(post(body, agent()));
     expect(res.status).toBe(200);
     expect(setter()).toHaveBeenCalledTimes(1);
-    expect(setter()).toHaveBeenCalledWith(value);
+    // The assistant's cap and bot writes carry their re-check against the committed settings.
+    expect(setter()).toHaveBeenCalledWith(value, ...(field === "fixRoundsByProject" || field === "reviewBots" ? [expect.any(Function)] : []));
     const json = await res.json();
     expect(json.changed).toEqual([field]);
     expect(json.settings).toMatchObject({ effort: "xhigh" });
     expect(json.settings).not.toHaveProperty("enabled");
+  });
+
+  it("takes a review-bot list from the owner's own session alone: the assistant may only put the default back (TASK-3448)", async () => {
+    // The list decides whose change request the loop may take as answered: naming an account on it is not the assistant's.
+    for (const bots of [["sourcery-ai", "Sourcery"], []]) {
+      const refused = await POST(post({ reviewPass: true, reviewBots: bots }, agent()));
+      expect(refused.status, JSON.stringify(bots)).toBe(400);
+      const json = await refused.json();
+      expect(json.kind).toBe("invalid");
+      expect(json.error).toMatch(/not the assistant's to change/);
+    }
+    for (const s of everySetter()) expect(s).not.toHaveBeenCalled();
+    for (const bots of [["sourcery-ai", "Sourcery"], []]) {
+      const ok = await POST(post({ reviewBots: bots }, owner()));
+      expect(ok.status, JSON.stringify(bots)).toBe(200);
+      expect(setters.setReviewBots).toHaveBeenLastCalledWith(bots);
+      expect((await ok.json()).changed).toEqual(["reviewBots"]);
+    }
+  });
+
+  it("puts the default review-bot list back for the assistant only over the default: the owner's own list is theirs (TASK-3448)", async () => {
+    // The default is not always the strictest list: an owner who took CodeRabbit off keeps its findings blocking.
+    for (const bots of [[], ["sourcery-ai"], ["coderabbitai"]]) {
+      ownerBots.value = bots;
+      const refused = await POST(post({ reviewPass: true, reviewBots: null }, agent()));
+      expect(refused.status, JSON.stringify(bots)).toBe(400);
+      const json = await refused.json();
+      expect(json.kind).toBe("invalid");
+      expect(json.error).toMatch(/not the assistant's to change/);
+    }
+    for (const s of everySetter()) expect(s).not.toHaveBeenCalled();
+    ownerBots.value = ["CodeRabbit", "coderabbitai"];
+    expect((await POST(post({ reviewBots: null }, agent()))).status).toBe(200);
+    ownerBots.value = [];
+    const ok = await POST(post({ reviewBots: null }, owner()));
+    expect(ok.status).toBe(200);
+    expect(setters.setReviewBots).toHaveBeenLastCalledWith(null);
+  });
+
+  it("takes the cap OFF from the owner's own session alone: the assistant may set 1 or more (TASK-3448)", async () => {
+    // Off hands a pull request to the checks-only watcher, which merges on green and reads no review.
+    ownerCap.value = 0;
+    for (const body of [{ fixRounds: 0 }, { fixRoundsByProject: { shop: 0 } }, { fixRoundsByProject: { blog: 1, shop: null } }]) {
+      const refused = await POST(post({ reviewPass: true, ...body }, agent()));
+      expect(refused.status, JSON.stringify(body)).toBe(400);
+      const json = await refused.json();
+      expect(json.kind).toBe("invalid");
+      expect(json.error).toMatch(/not the assistant's to do/);
+    }
+    for (const s of everySetter()) expect(s).not.toHaveBeenCalled();
+    // A project's cap may go when the same patch puts the owner's cap back on.
+    expect((await POST(post({ fixRounds: 2, fixRoundsByProject: { shop: null } }, agent()))).status).toBe(200);
+    for (const body of [{ fixRounds: 0 }, { fixRoundsByProject: { shop: 0 } }, { fixRoundsByProject: { shop: null } }]) {
+      const ok = await POST(post(body, owner()));
+      expect(ok.status, JSON.stringify(body)).toBe(200);
+    }
+    expect(setters.setReviewRounds).toHaveBeenLastCalledWith(0);
+  });
+
+  it("holds the assistant's cap removal and default-list reset to the settings committed at the write, not at the check (TASK-3448)", async () => {
+    const { CodingAgentError } = await import("@/lib/coding-agent");
+    // The owner turns their cap off, or sets a list of their own, after the check and before the write.
+    const ownerWritesFirst = (write: () => void) => async (_value: unknown, recheck?: () => Promise<string | null>) => {
+      write();
+      const refusal = await recheck?.();
+      if (refusal) throw new CodingAgentError("invalid", refusal);
+      return {};
+    };
+    setters.setProjectReviewRounds.mockImplementationOnce(ownerWritesFirst(() => { ownerCap.value = 0; }));
+    const cap = await POST(post({ fixRoundsByProject: { shop: null } }, agent()));
+    expect(cap.status).toBe(400);
+    expect((await cap.json()).error).toMatch(/not the assistant's to do/);
+    setters.setReviewBots.mockImplementationOnce(ownerWritesFirst(() => { ownerBots.value = ["sourcery-ai"]; }));
+    const bots = await POST(post({ reviewBots: null }, agent()));
+    expect(bots.status).toBe(400);
+    expect((await bots.json()).error).toMatch(/not the assistant's to change/);
+    // The owner's own writes carry no re-check.
+    await POST(post({ fixRoundsByProject: { shop: null }, reviewBots: null }, owner()));
+    expect(setters.setProjectReviewRounds).toHaveBeenLastCalledWith({ shop: null });
+    expect(setters.setReviewBots).toHaveBeenLastCalledWith(null);
   });
 
   it("leaves the team settings' setters alone when the body does not name them", async () => {
@@ -455,6 +569,20 @@ describe("a bad value is refused whole, before any setter runs, in the enable ro
     [{ roleModels: { lead: { effort: "low" } } }, /Unknown role "lead"/],
     [{ roleModels: { planner: { model: "claude-sonnet-5" } } }, /names a model, so roleModels.planner.provider must name the account/],
     [{ roleModels: { worker: { effort: "turbo" } } }, /roleModels.worker.effort must be one of/],
+    [{ fixRounds: 7 }, /fix-round cap must be a whole number between 0 and 6/],
+    [{ fixRounds: -1 }, /fix-round cap must be a whole number between 0 and 6/],
+    [{ fixRounds: 1.5 }, /fix-round cap must be a whole number between 0 and 6/],
+    [{ fixRounds: "2" }, /fix-round cap must be a whole number between 0 and 6/],
+    [{ fixRounds: null }, /fix-round cap must be a whole number between 0 and 6/],
+    [{ fixRoundsByProject: { shop: 9 } }, /project's fix-round cap must be a whole number between 0 and 6/],
+    [{ fixRoundsByProject: { ".clawbox": 1 } }, /must be a project's id or its folder's name/],
+    [{ fixRoundsByProject: { "../etc": 1 } }, /must be a project's id or its folder's name/],
+    [{ fixRoundsByProject: { "shop/api": 1 } }, /must be a project's id or its folder's name/],
+    [{ fixRoundsByProject: {} }, /per-project fix-round caps must be an object/],
+    [{ fixRoundsByProject: [1] }, /per-project fix-round caps must be an object/],
+    [{ reviewBots: "coderabbitai" }, /review bots must be a list/],
+    [{ reviewBots: ["a;rm -rf /"] }, /review bots must be a list/],
+    [{ reviewBots: [7] }, /review bots must be a list/],
   ])("%j", async (body, message) => {
     const res = await POST(post({ reviewPass: true, ...body }, agent()));
     expect(res.status).toBe(400);
@@ -463,6 +591,16 @@ describe("a bad value is refused whole, before any setter runs, in the enable ro
     expect(json.error).toMatch(message);
     // The good field beside it was not written either.
     for (const s of everySetter()) expect(s).not.toHaveBeenCalled();
+  });
+
+  it("refuses a project cap past the ceiling of projects with one before anything is written (TASK-3448)", async () => {
+    projectCaps.value = Object.fromEntries(Array.from({ length: 200 }, (_, i) => [`project-${i}`, 1]));
+    const res = await POST(post({ fixRounds: 3, fixRoundsByProject: { "one-more": 2 } }, agent()));
+    expect(res.status).toBe(400);
+    expect((await res.json()).error).toMatch(/At most 200 projects/);
+    for (const s of everySetter()) expect(s).not.toHaveBeenCalled();
+    // Changing one already there, or taking one off, is still fine.
+    expect((await POST(post({ fixRoundsByProject: { "project-3": 4, "project-4": null } }, agent()))).status).toBe(200);
   });
 
   it("refuses pinning a role to a provider the owner has not connected, naming the connected ones and the Settings page", async () => {

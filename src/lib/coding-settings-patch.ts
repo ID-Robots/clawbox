@@ -45,10 +45,14 @@
  * carrying a good effort and a bad parallel-run count moves nothing.
  */
 import {
+  checkProjectReviewRounds,
   checkRoleModelsPatch,
   CodingAgentError,
   getAcceptanceMinFiles,
   getCodingAgentStatus,
+  getProjectReviewRounds,
+  getReviewBots,
+  getReviewRounds,
   HISTORY_RETENTION_MODES,
   hostMaxParallelRuns,
   MIN_MAX_PARALLEL_RUNS,
@@ -61,15 +65,19 @@ import {
   setHistoryRetention,
   setMaxParallelRuns,
   setPrBodyIncludesTask,
+  setProjectReviewRounds,
+  setReviewBots,
   setReviewPass,
   setAcceptanceChecks,
   setAcceptanceMinFiles,
+  setReviewRounds,
   setRoleModels,
   setTeamDynamic,
   setTeamsAtOnce,
   setTeamsPerProject,
   MAX_TEAMS_AT_ONCE,
   MIN_TEAMS_AT_ONCE,
+  REVIEW_BOTS_REFUSAL,
   resolveWorkingDirectory,
   TEAMS_PER_PROJECT_MODES,
   type CodingAgentStatus,
@@ -88,6 +96,8 @@ import {
 import { projectFinishStepsPlan, readProjectFinishSteps, setFinishStepsSwitch, setProjectFinishSteps } from "./coding-finish-steps-run";
 import { isProjectScope } from "./project-mcp-servers";
 import { CODING_GIT_EMAIL_REFUSAL, CODING_GIT_NAME_REFUSAL, normalizeCodingGitEmail, normalizeCodingGitName } from "./coding-git-identity";
+import { MAX_FIX_ROUNDS, MIN_FIX_ROUNDS } from "./coding-fix-rounds";
+import { DEFAULT_REVIEW_BOTS, normalizeReviewBots } from "./coding-review-state";
 import { PR_BODY_TASK_MODES } from "./coding-pr-body";
 import { isCodingProvider, type CodingProvider } from "./coding-provider";
 import { MODEL_ROLES, ROLE_AUTO, ROLE_EFFORT_LEVELS, ROLE_MODEL_TIERS, roleModelOptions } from "./coding-role-models";
@@ -158,6 +168,15 @@ export interface CodingSettingsView {
   gitAuthorName: string | null;
   gitAuthorEmail: string | null;
   maxGitAuthorChars: number;
+  /** The cap on a change's fix rounds, 0 = off, and the range offered. */
+  fixRounds: number;
+  minFixRounds: number;
+  maxFixRounds: number;
+  /** Projects with a cap of their own. */
+  fixRoundsByProject: Record<string, number>;
+  /** The review bots' logins and check names, and the default list. */
+  reviewBots: string[];
+  defaultReviewBots: string[];
   /** The owner's switch for every project's finish steps. */
   finishSteps: boolean;
   /** One project's finish steps — present when the read named a project. */
@@ -239,6 +258,12 @@ export function settingsViewFrom(status: CodingAgentStatus): CodingSettingsView 
     gitAuthorName: status.gitAuthorName,
     gitAuthorEmail: status.gitAuthorEmail,
     maxGitAuthorChars: status.maxGitAuthorChars,
+    fixRounds: status.fixRounds,
+    minFixRounds: status.minFixRounds,
+    maxFixRounds: status.maxFixRounds,
+    fixRoundsByProject: status.fixRoundsByProject,
+    reviewBots: status.reviewBots,
+    defaultReviewBots: status.defaultReviewBots,
     finishSteps: status.finishSteps,
   };
 }
@@ -255,6 +280,22 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 }
 
 const refuse = (error: string, kind: typeof OWNER_SETTING_KIND | "invalid" = "invalid"): CodingSettingsCheck => ({ ok: false, error, kind });
+
+/**
+ * What the assistant is told when it names review bots. `invalid`, not
+ * `owner_setting`: that kind sends the owner to the Settings page, which has
+ * no field for the list.
+ */
+export const REVIEW_BOTS_OWNER_REFUSAL =
+  "The review-bot list is not the assistant's to change: it decides whose change requests a pull request may be merged past. The assistant may only put the default list back while the owner has not set a list of their own.";
+
+/**
+ * What the assistant is told when it turns the fix-round cap off — `invalid`
+ * for the same reason. Off hands a pull request to the checks-only watcher,
+ * which merges on green and reads no review: the merge gate again.
+ */
+export const FIX_ROUNDS_OFF_OWNER_REFUSAL =
+  "Turning the fix-round cap off (0) is not the assistant's to do: a pull request is then merged once its checks pass, with no review read. The assistant may set 1 or more.";
 
 /** The sentence a bad switch value gets — the setters' own wording, per switch. */
 const SWITCH_REFUSAL: Readonly<Record<string, string>> = {
@@ -280,6 +321,21 @@ const SWITCH_REFUSAL: Readonly<Record<string, string>> = {
  * the assistant pinning a role to an account nobody connected is a team that
  * cannot start, and the choice of which accounts pay is the owner's.
  */
+/**
+ * Off for a project is a 0 of its own, or its cap taken off while the owner's
+ * own cap is (or stays) 0 — the owner's alone (FIX_ROUNDS_OFF_OWNER_REFUSAL).
+ */
+function turnsProjectCapOff(caps: Record<string, number | null>, ownerCap: unknown): boolean {
+  const values = Object.values(caps);
+  return values.includes(0) || (ownerCap === 0 && values.includes(null));
+}
+
+/** The default review-bot list, in any order and case. */
+function isDefaultBotList(bots: readonly string[]): boolean {
+  const key = (list: readonly string[]) => list.map((b) => b.toLowerCase()).sort().join("\n");
+  return key(bots) === key(DEFAULT_REVIEW_BOTS);
+}
+
 export async function checkCodingSettingsPatch(body: unknown, connectedProviders: readonly CodingProvider[], opts: { owner?: boolean } = {}): Promise<CodingSettingsCheck> {
   if (!isPlainObject(body)) return refuse("Invalid request body: expected an object of settings to change.");
   const keys = Object.keys(body);
@@ -336,6 +392,34 @@ export async function checkCodingSettingsPatch(body: unknown, connectedProviders
   }
   if ("teamsPerProject" in patch && !(TEAMS_PER_PROJECT_MODES as readonly unknown[]).includes(patch.teamsPerProject)) {
     return refuse(`Teams per project must be one of: ${TEAMS_PER_PROJECT_MODES.join(", ")}.`);
+  }
+  if ("fixRounds" in patch) {
+    const rounds = patch.fixRounds;
+    if (typeof rounds !== "number" || !Number.isInteger(rounds) || rounds < MIN_FIX_ROUNDS || rounds > MAX_FIX_ROUNDS) {
+      return refuse(`The fix-round cap must be a whole number between ${MIN_FIX_ROUNDS} and ${MAX_FIX_ROUNDS} (0 turns it off).`);
+    }
+    if (rounds === 0 && opts.owner !== true) return refuse(FIX_ROUNDS_OFF_OWNER_REFUSAL);
+  }
+  if ("fixRoundsByProject" in patch) {
+    const refusal = checkProjectReviewRounds(patch.fixRoundsByProject, await getProjectReviewRounds());
+    if (refusal) return refuse(refusal);
+    if (opts.owner !== true) {
+      const ownerCap = "fixRounds" in patch ? patch.fixRounds : await getReviewRounds();
+      if (turnsProjectCapOff(patch.fixRoundsByProject as Record<string, number | null>, ownerCap)) return refuse(FIX_ROUNDS_OFF_OWNER_REFUSAL);
+    }
+  }
+  if ("reviewBots" in patch && patch.reviewBots !== null) {
+    if (!normalizeReviewBots(patch.reviewBots)) return refuse(REVIEW_BOTS_REFUSAL);
+    // The list decides whose change request the pull-request loop may take as
+    // answered and whose replied-to threads it drops — the merge gate. Naming
+    // an account on it is the owner's alone.
+    if (opts.owner !== true) return refuse(REVIEW_BOTS_OWNER_REFUSAL);
+  }
+  if ("reviewBots" in patch && patch.reviewBots === null && opts.owner !== true) {
+    // The default is not always the strictest list: an owner who took a bot
+    // off it keeps that bot's change requests and replied-to threads blocking.
+    // Putting the default back over the owner's own list is the owner's too.
+    if (!isDefaultBotList(await getReviewBots())) return refuse(REVIEW_BOTS_OWNER_REFUSAL);
   }
   if ("historyRetention" in patch && !(HISTORY_RETENTION_MODES as readonly unknown[]).includes(patch.historyRetention)) {
     return refuse(`The run history setting must be one of: ${HISTORY_RETENTION_MODES.join(", ")}.`);
@@ -523,6 +607,31 @@ export async function applyCodingSettingsPatch(patch: CodingSettingsPatch, actor
     const saved = await setTeamsPerProject(patch.teamsPerProject);
     console.error(`[coding-agent] coding teams per project set to ${logSafe(saved)} ${by}`);
     changed.push("teamsPerProject");
+  }
+  if ("fixRounds" in patch) {
+    await setReviewRounds(patch.fixRounds);
+    // The number is not in the line, for the reason the runs at once give.
+    console.error(`[coding-agent] the fix-round cap was changed ${by}`);
+    changed.push("fixRounds");
+  }
+  if ("fixRoundsByProject" in patch) {
+    // The assistant's rule again, against the owner's cap as committed when the
+    // map is written: an owner who turned their cap off meanwhile keeps every
+    // project cap they left in place.
+    const caps = patch.fixRoundsByProject as Record<string, number | null>;
+    if (actor === "owner") await setProjectReviewRounds(caps);
+    else await setProjectReviewRounds(caps, async () => (turnsProjectCapOff(caps, await getReviewRounds()) ? FIX_ROUNDS_OFF_OWNER_REFUSAL : null));
+    // Neither the projects nor the numbers: a project's name is the owner's.
+    console.error(`[coding-agent] a project's fix-round cap was changed ${by}`);
+    changed.push("fixRoundsByProject");
+  }
+  if ("reviewBots" in patch) {
+    // The default goes back only over the default as committed when it is
+    // written: a list the owner set meanwhile is theirs.
+    const saved = actor === "owner" ? await setReviewBots(patch.reviewBots)
+      : await setReviewBots(patch.reviewBots, async () => (isDefaultBotList(await getReviewBots()) ? null : REVIEW_BOTS_OWNER_REFUSAL));
+    console.error(`[coding-agent] the review bot list was changed ${by} (${saved.length} entries)`);
+    changed.push("reviewBots");
   }
   if ("finishSteps" in patch) {
     const saved = await setFinishStepsSwitch(patch.finishSteps);

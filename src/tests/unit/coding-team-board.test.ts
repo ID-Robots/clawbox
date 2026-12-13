@@ -1420,3 +1420,93 @@ describe("a task's acceptance checks (TASK-3451)", () => {
     expect(b.log.filter((e) => e.type === "alert").map((e) => e.message)).toEqual([expect.stringMatching(/Refused acceptance from reviewer: Only the system/)]);
   });
 });
+
+describe("the fix-round cap on a task (TASK-3448)", () => {
+  /** A board with one task, done and waiting for its review, under `cap`. */
+  function onReview(cap: number | undefined) {
+    const b = lib.createBoard({ goal: "Build the invoice app", projectId: null, directory: "/srv/p/inv", source: "owner", fixRoundCap: cap }, OWNER);
+    lib.postTask(b, PLANNER, { task_description: "Wire app.js", files_hint: ["app.js"] });
+    work(b, "run-aaaaaaaa");
+    return b;
+  }
+  function work(b: ReturnType<typeof board>, runId: string) {
+    lib.assignTask(b, SYSTEM, "t1", runId);
+    lib.updateStatus(b, worker(runId), "t1", "in_progress");
+    lib.updateStatus(b, worker(runId), "t1", "complete");
+  }
+
+  it("stops at the cap: the send-back past it is not offered, and the board says where and why", () => {
+    const b = onReview(1);
+    expect(b.fixRoundCap).toBe(1);
+    // Round 1: offered again, as ever.
+    expect(lib.reviewTask(b, REVIEWER, "t1", "rejected", "The total is wrong.").status).toBe("pending");
+    expect(b.fixCap).toBeUndefined();
+    work(b, "run-bbbbbbbb");
+    // Past the cap: closed, not offered, and the team's stop on the board.
+    const t = lib.reviewTask(b, REVIEWER, "t1", "rejected", "The total is still wrong.\nSee app.js:12.");
+    expect(t).toMatchObject({ status: "rejected", rejections: 2, assigned_to: null, review: { verdict: "rejected" } });
+    expect(b.fixCap).toMatchObject({ source: "team_review", rounds: 1, max: 1, openPoint: "The total is still wrong.", taskId: "t1" });
+    expect(b.log[b.log.length - 2]).toMatchObject({
+      type: "fix_cap",
+      task_id: "t1",
+      message: "Task t1 stopped at the fix-round cap (1 of 1): the team stops for the owner.",
+      payload: { rounds: 1, max: 1, source: "team_review" },
+    });
+    // On disk too.
+    lib.saveBoard(b);
+    expect(lib.loadBoard(b.id)).toMatchObject({ fixRoundCap: 1, fixCap: { source: "team_review", rounds: 1, taskId: "t1" } });
+  });
+
+  it("counts every send-back of the task against one cap — the reviewer's, the CI's and the final review's", () => {
+    const b = onReview(2);
+    lib.reviewTask(b, REVIEWER, "t1", "rejected", "Missing a test.");
+    work(b, "run-bbbbbbbb");
+    lib.reviewTask(b, REVIEWER, "t1", "accepted", "");
+    // Round 2: the team's pull request went red.
+    expect(lib.reopenForCi(b, SYSTEM, "t1", "CI failed: unit.").status).toBe("pending");
+    work(b, "run-cccccccc");
+    lib.reviewTask(b, REVIEWER, "t1", "accepted", "");
+    // Past the cap: the final review's findings are not sent back, and its round is not spent.
+    lib.recordFinalReview(b, REVIEWER, "rejected", "README names a folder that is gone.");
+    const t = lib.reopenForFinalReview(b, SYSTEM, "t1", "README names a folder that is gone.");
+    expect(t).toMatchObject({ status: "complete", rejections: 2, reviewReoffers: 0 });
+    expect(b.finalFixRounds).toBeUndefined();
+    expect(b.finalReview).toMatchObject({ verdict: "rejected" });
+    expect(b.fixCap).toMatchObject({ source: "team_review", rounds: 2, max: 2, taskId: "t1" });
+    // Once stopped, no other send-back is offered either.
+    expect(lib.reopenForCi(b, SYSTEM, "t1", "CI failed again.").status).toBe("complete");
+  });
+
+  it("names the pull request's checks as the reason when the CI is what went past the cap", () => {
+    const b = onReview(1);
+    lib.reviewTask(b, REVIEWER, "t1", "accepted", "");
+    expect(lib.reopenForCi(b, SYSTEM, "t1", "CI failed: unit.").status).toBe("pending");
+    work(b, "run-bbbbbbbb");
+    lib.reviewTask(b, REVIEWER, "t1", "accepted", "");
+    expect(lib.reopenForCi(b, SYSTEM, "t1", "CI failed: unit, again.").status).toBe("complete");
+    expect(b.fixCap).toMatchObject({ source: "review_loop", rounds: 1, max: 1 });
+  });
+
+  it("keeps the task's two tries at the default cap, so a twice-rejected task ends as it always did", () => {
+    const b = onReview(2);
+    lib.reviewTask(b, REVIEWER, "t1", "rejected", "No.");
+    work(b, "run-bbbbbbbb");
+    expect(lib.reviewTask(b, REVIEWER, "t1", "rejected", "Still no.").status).toBe("rejected");
+    expect(b.fixCap).toBeUndefined();
+  });
+
+  it("is off at 0 and on a board from before it: every send-back is offered as before", () => {
+    for (const cap of [0, undefined]) {
+      const b = onReview(cap);
+      lib.reviewTask(b, REVIEWER, "t1", "accepted", "");
+      for (const run of ["run-bbbbbbbb", "run-cccccccc", "run-dddddddd"]) {
+        expect(lib.reopenForCi(b, SYSTEM, "t1", "CI failed.").status, String(cap)).toBe("pending");
+        work(b, run);
+        lib.reviewTask(b, REVIEWER, "t1", "accepted", "");
+      }
+      expect(b.fixCap).toBeUndefined();
+      lib.saveBoard(b);
+      expect(lib.loadBoard(b.id)!.fixCap ?? null).toBeNull();
+    }
+  });
+});

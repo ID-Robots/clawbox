@@ -6,10 +6,14 @@
  */
 import { describe, expect, it } from "vitest";
 import { HISTORY_RETENTION_MODES, MAX_TEAMS_AT_ONCE, OFFERED_EFFORT_LEVELS, TEAMS_PER_PROJECT_MODES } from "@/lib/coding-agent";
+import { MAX_FIX_ROUNDS } from "@/lib/coding-fix-rounds";
+import { MAX_REVIEW_BOTS } from "@/lib/coding-review-state";
 import { ROLE_AUTO } from "@/lib/coding-role-models";
 import {
   AGENT_EFFORT_LEVELS,
   AGENT_HISTORY_RETENTION_MODES,
+  AGENT_MAX_FIX_ROUNDS,
+  AGENT_MAX_REVIEW_BOTS,
   AGENT_MAX_TEAMS_AT_ONCE,
   AGENT_SETTABLE_FIELDS,
   AGENT_TEAMS_PER_PROJECT_MODES,
@@ -30,6 +34,12 @@ describe("the restated lists", () => {
   it("offers exactly the teams-per-project modes and the teams-at-once ceiling the box has", () => {
     expect([...AGENT_TEAMS_PER_PROJECT_MODES]).toEqual([...TEAMS_PER_PROJECT_MODES]);
     expect(AGENT_MAX_TEAMS_AT_ONCE).toBe(MAX_TEAMS_AT_ONCE);
+  });
+
+  it("offers exactly the fix-round ceiling and review-bot list size the box has, and lets the assistant set both (TASK-3448)", () => {
+    expect(AGENT_MAX_FIX_ROUNDS).toBe(MAX_FIX_ROUNDS);
+    expect(AGENT_MAX_REVIEW_BOTS).toBe(MAX_REVIEW_BOTS);
+    for (const field of ["fixRounds", "fixRoundsByProject", "reviewBots"]) expect(AGENT_SETTABLE_FIELDS, field).toContain(field);
   });
 
   it("maps its reset words onto the panel's auto", () => {

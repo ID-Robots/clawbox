@@ -157,6 +157,23 @@ describe("coding_team_run", () => {
 });
 
 describe("coding_team_status", () => {
+  it("says a team the fix-round cap stopped needs the user, with the count, the open point and the choices (TASK-3448)", async () => {
+    const capped = {
+      ...TEAM,
+      status: "stopped",
+      fixCap: { source: "team_review", rounds: 1, max: 1, openPoint: "No <title>.", taskId: "t1", at: 1 },
+    };
+    apiGet.mockResolvedValueOnce({ team: capped });
+    const text = await ok("coding_team_status", { team_id: TEAM.id, log: 0, wait_seconds: 0 });
+    expect(text).toContain("[fix rounds — needs_owner]");
+    expect(text).toContain("1 of 1 fix rounds used (last: team review, task t1)");
+    expect(text).toContain("one more round, accept it as it is, or stop");
+    // Not the owner's stop: the user decides what happens next, and is told so.
+    expect(text).not.toContain("The owner stopped this team");
+    apiGet.mockResolvedValueOnce({ teams: [capped] });
+    expect(JSON.parse(await ok("coding_team_status", { log: 0 }))[0].stopped_by).toMatch(/^the fix-round cap/);
+  });
+
   it("lists recent teams without an id, and says so when there are none", async () => {
     apiGet.mockResolvedValueOnce({ teams: [] });
     expect(await ok("coding_team_status", { log: 0 })).toMatch(/no coding teams/);
