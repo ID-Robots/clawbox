@@ -45,7 +45,7 @@ case "$dest" in
   root@*)
     case "$cmd" in
       *"setsid nohup"*) exit 0 ;;
-      *"cat /tmp/rebuild-box.done"*) echo "\${STUB_REBUILD_RC:-0}"; exit 0 ;;
+      *"cat /tmp/rebuild-box.done"*) echo "\${STUB_REBUILD_RC-0}"; exit 0 ;;
       *"/tmp/rebuild-box.out"*) printf '=== DONE stub\\nforce-update rc=0\\n'; exit 0 ;;
     esac
     ;;
@@ -300,6 +300,18 @@ describe.skipIf(!canRun)("scripts/nano-tests/vm-ci.sh", () => {
       const post = run({ PU_RC: "6" });
       expect(post.status).toBe(6);
       expect(post.stdout).toContain("post_update rc=6");
+    });
+
+    it("exits 3 on the commit under test when the rebuild failed or never finished", () => {
+      const failed = helper(["rebuild", "vm1", "feature/x", WANT], { STUB_REBUILD_RC: "1" });
+      expect(failed.status, failed.stdout + failed.stderr).toBe(3);
+      expect(failed.stdout).toContain(`board at ${WANT} (rc=1), wanted ${WANT}`);
+      // No marker before the deadline: the job may still be running.
+      const unfinished = helper(["rebuild", "vm1", "feature/x", WANT], { STUB_REBUILD_RC: "", VM_CI_REBUILD_WAIT_S: "1", VM_CI_POLL_S: "1" });
+      expect(unfinished.status, unfinished.stdout + unfinished.stderr).toBe(3);
+      // A failed rebuild is not a branch that moved on either.
+      const moved = helper(["rebuild", "vm1", "feature/x", WANT], { STUB_HEAD: branchHead, STUB_REBUILD_RC: "1" });
+      expect(moved.status, moved.stdout + moved.stderr).toBe(3);
     });
 
     it("exits 4 when the branch moved on and the VM is on its new head", () => {

@@ -82,9 +82,10 @@ setsid nohup bash -c 'bash /tmp/rebuild-box.sh; echo \$? > /tmp/rebuild-box.done
     rssh "$s" 'grep -E "^(===|force-update rc|post_update rc)" /tmp/rebuild-box.out | tail -8' 2>/dev/null | sed 's/^/[nano-ci] /'
     [ -n "$want" ] || exit "$rc"
     h=$(head_now)
-    if [ "$h" = "$want" ]; then echo "[nano-ci] board runs the commit under test ${want:0:12}"; exit 0; fi
+    # Only a rebuild that finished with 0 says anything about the commit.
+    if [ "$rc" = 0 ] && [ "$h" = "$want" ]; then echo "[nano-ci] board runs the commit under test ${want:0:12}"; exit 0; fi
     remote=$(git ls-remote "$REPO_URL" "refs/heads/$br" 2>/dev/null | cut -f1)
-    if [ -n "$h" ] && [ "$h" = "$remote" ] && [ "$remote" != "$want" ]; then echo "[nano-ci] $br moved on to ${remote:0:12}; board is on the new head"; exit 4; fi
+    if [ "$rc" = 0 ] && [ -n "$h" ] && [ "$h" = "$remote" ] && [ "$remote" != "$want" ]; then echo "[nano-ci] $br moved on to ${remote:0:12}; board is on the new head"; exit 4; fi
     echo "[nano-ci] board at ${h:-?} (rc=$rc), wanted $want"; exit 3;;
   reserve|recycle|release|cleanup) exit 0;;
   *) sed -n '2,9p' "$0"; exit 2;;
