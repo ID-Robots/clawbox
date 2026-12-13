@@ -183,8 +183,8 @@ describe("EmbeddingModelCard", () => {
       models: [{ ...VM_ROW, id: "qwen3-embedding-0.6b", active: true }, { ...VM_ROW, id: "qwen3-embedding-4b", active: false }],
     }));
     render(<I18nProvider><EmbeddingModelCard /></I18nProvider>);
-    const line = await screen.findByTestId("local-ai-embed-not-offered");
-    expect(line.textContent).toBe(clawkeepTranslations.en["localModels.embed.unavailable.cloudVm"]);
+    // The table loads on its own: until then t() answers the key.
+    await waitFor(() => expect(screen.getByTestId("local-ai-embed-not-offered").textContent).toBe(clawkeepTranslations.en["localModels.embed.unavailable.cloudVm"]));
     expect(screen.queryByTestId("local-ai-embed-download")).toBeNull();
     expect(screen.queryByTestId("local-ai-embed-models")).toBeNull();
     expect(screen.queryByRole("button")).toBeNull();

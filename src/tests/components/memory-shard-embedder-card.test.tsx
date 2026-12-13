@@ -287,7 +287,8 @@ describe("MemoryShardEmbedderCard — on a cloud VM (TASK-3413)", () => {
       expect(await screen.findByTestId("memory-shard-embedder-cloud")).toBeInTheDocument();
       expect(screen.queryByTestId("memory-shard-embedder-local")).toBeNull();
       expect(screen.queryByTestId("memory-shard-embedder-model")).toBeNull();
-      expect(screen.getByTestId("memory-shard-embedder-local-not-offered").textContent).toBe(SENTENCE);
+      // The table loads on its own: until then t() answers the key.
+      await waitFor(() => expect(screen.getByTestId("memory-shard-embedder-local-not-offered").textContent).toBe(SENTENCE));
       // Never the hint that promises a 640 MB download.
       expect(screen.queryByText(clawkeepTranslations.en["clawkeep.memory.embedder.localHint"])).toBeNull();
       expect(urls()).not.toContain("/setup-api/embed/install");
