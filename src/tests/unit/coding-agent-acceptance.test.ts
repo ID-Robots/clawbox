@@ -931,6 +931,22 @@ describe("the checker's session, as both runners are handed it", () => {
 });
 
 describe("the builder's brief", () => {
+  it("tells a run held to checks, with pull requests on, not to open one itself: the device opens it once the checks pass", () => {
+    const run = { id: "run-aaaaaaaa", directory: "/home/clawbox/Projects/site" };
+    const promptOf = (acceptance: string | null) => {
+      const args = lib.buildRunArgs({ effort: lib.DEFAULT_EFFORT, provider: "clawbox-ai", run, reviewedSeparately: false, draftPullRequests: true, acceptance });
+      return args[args.indexOf("--append-system-prompt") + 1];
+    };
+    const held = promptOf("Acceptance checks: this run is done when these checks hold.");
+    expect(held).toContain(lib.PR_AFTER_CHECKS_BRIEF);
+    expect(held).not.toContain("gh pr create --draft");
+    // A run with no list keeps the draft instruction, as before.
+    const plain = promptOf(null);
+    expect(plain).toContain(lib.PR_DRAFT_BRIEF);
+    expect(plain).not.toContain(lib.PR_AFTER_CHECKS_BRIEF);
+  });
+
+
   it("keeps an ordinary writing run's system prompt inside the token diet's budget with the draft instruction on", async () => {
     // The budget coding-agent-token-diet.test.ts holds an ordinary run to.
     const { acceptanceBrief } = await import("@/lib/coding-acceptance");

@@ -7358,6 +7358,15 @@ export const PR_DRAFT_BRIEF =
   "If your task asks you to open a pull request, open it as a draft (`gh pr create --draft`; without --draft only when GitHub refuses drafts in that repository): this device watches it, marks it ready for review once its checks pass, which is when CodeRabbit gives its one review, and merges it or hands it back as the owner's settings say. Do not mark it ready, ask for a review or merge it yourself — and do not turn on its auto-merge either: the device does that once nothing on it is outstanding.";
 
 /**
+ * PR_DRAFT_BRIEF's place for a run held to acceptance checks (TASK-3451): its
+ * pull request is the device's step, taken only once the checks have passed
+ * (maybeOpenPullRequest waits for the checker), so a run that ends `gave_up`
+ * on its checks leaves no pull request of its own making open.
+ */
+export const PR_AFTER_CHECKS_BRIEF =
+  "Do not open a pull request yourself, even if your task asks for one: this run is held to acceptance checks, and this device opens its pull request from your branch once they have passed. Commit your work on your branch and say in your final message what the pull request should carry.";
+
+/**
  * Added to the brief under ultracode only: what the Workflow tool is for on
  * this box. The CLI's own reminder says "use it on every substantive task;
  * token cost is not a constraint", and the inline reference it ships offers
@@ -7936,7 +7945,9 @@ export function buildRunSystemPrompt(opts: RunArgsOptions): string {
     // it below), so it hears nothing about drawing or speaking.
     ...(media?.images && !opts.readOnly ? [MEDIA_BRIEF_IMAGES] : []),
     ...(media?.audio && !opts.readOnly ? [MEDIA_BRIEF_AUDIO] : []),
-    ...(opts.draftPullRequests && !opts.readOnly ? [PR_DRAFT_BRIEF] : []),
+    // A run held to acceptance checks opens none itself: the device opens it
+    // once the checks pass, so a run that gives up on them leaves none open.
+    ...(opts.draftPullRequests && !opts.readOnly ? [opts.acceptance ? PR_AFTER_CHECKS_BRIEF : PR_DRAFT_BRIEF] : []),
     // The run's share of the CPU (src/lib/coding-run-cpu.ts). Not for a
     // read-only run: it runs nothing but read-only git, so no build to cap.
     ...(typeof opts.cpuBudget === "number" && opts.cpuBudget >= 1 && !opts.readOnly ? [cpuBudgetBrief(opts.cpuBudget)] : []),
