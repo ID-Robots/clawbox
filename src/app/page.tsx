@@ -9,7 +9,8 @@ import { useClawkeepShieldStatus } from "@/hooks/useClawkeepShieldStatus";
 import { attachWebappKvBridge } from "@/lib/webapp-kv-bridge";
 import TierUpgradeCelebration from "@/components/TierUpgradeCelebration";
 import WhatsNewCard from "@/components/WhatsNewCard";
-import { OPEN_APP_EVENT, FIX_ERROR_EVENT, CHAT_MESSAGE_EVENT, OPEN_CHAT_EVENT, CHAT_ATTACH_EVENT,notifyCodingRunStarted, handoffCodingRun, type OpenAppDetail, notifyCodingTeamChanged, handoffCodingTeam, openNewAppCard, dispatchOpenApp } from "@/lib/ui-events";
+import { OPEN_APP_EVENT, FIX_ERROR_EVENT, CHAT_MESSAGE_EVENT, OPEN_CHAT_EVENT, CHAT_ATTACH_EVENT,notifyCodingRunStarted, handoffCodingRun, type OpenAppDetail, notifyCodingTeamChanged, handoffCodingTeam, openNewAppCard, dispatchOpenApp, handoffCodingDecision, notifyCodingDecisionChanged } from "@/lib/ui-events";
+import { CodingDecisionNotice, readDecisionNotice, type DecisionNoticeView } from "@/components/CodingDecisionInbox";
 import { OPEN_SYSTEM_SETTINGS, toastDetailForNotice } from "@/lib/notify-action";
 import { noteBoxClock } from "@/lib/box-clock";
 import { useAutoHide } from "@/lib/use-auto-hide";
@@ -3266,6 +3267,22 @@ function ChromeDesktopInner() {
   );
   useAutoHide(codingNoticeKeys, dismissCodingNotice);
 
+  /**
+   * Entries of the decision inbox waiting on the owner (src/lib/coding-decisions.ts),
+   * one card per entry, newest first: its choices as buttons and Open. A card
+   * leaves when the entry closes — here, in the app, in a chat — and on its
+   * own after a while like every other card: the inbox keeps the entry.
+   */
+  const [decisionNotices, setDecisionNotices] = useState<DecisionNoticeView[]>([]);
+  const dismissDecisionNotice = useCallback((id: string) => {
+    setDecisionNotices(prev => prev.filter(n => n.decisionId !== id));
+  }, []);
+  const decisionNoticeKeys = useMemo(
+    () => (noticesHeld ? [] : decisionNotices.map(n => n.decisionId)),
+    [decisionNotices, noticesHeld],
+  );
+  useAutoHide(decisionNoticeKeys, dismissDecisionNotice);
+
 
   // The owner-notice ring: `ui:pending-actions` holds an array of
   // { id, ts, ...action }, newest last, written through pushPendingAction()
@@ -3349,6 +3366,21 @@ function ChromeDesktopInner() {
           ));
         }
         notifyCodingTeamChanged();
+      } else if (action.type === "coding_decision" && typeof action.decisionId === "string") {
+        // An entry of the decision inbox opened or closed
+        // (src/lib/coding-decision-notify.ts): opened is a card with its
+        // choices, deduped by entry; closed takes the card away. Either way
+        // an open Coding Agent window re-reads its inbox.
+        const decisionId = action.decisionId;
+        const notice = action.phase === "opened" ? readDecisionNotice(action) : null;
+        if (notice) {
+          setDecisionNotices(prev => (
+            prev.some(n => n.decisionId === notice.decisionId) ? prev : [notice, ...prev].slice(0, 3)
+          ));
+        } else if (action.phase === "closed") {
+          setDecisionNotices(prev => prev.filter(n => n.decisionId !== decisionId));
+        }
+        notifyCodingDecisionChanged();
       } else if (action.type === "register_webapp" && typeof action.appId === "string" && action.name && action.url) {
         const appId = action.appId;
         setInstalledApps(prev => prev.includes(appId) ? prev : [...prev, appId]);
@@ -3468,9 +3500,12 @@ function ChromeDesktopInner() {
               const id = typeof action.id === "string" ? action.id : "";
               const ts = typeof action.ts === "number" ? action.ts : 0;
               if (!id || ts < lastSeenTs || ts < freshFrom) continue;
-              present.add(id);
-              if (seen.has(id)) continue;
-              seen.add(id);
+              // A decision's notice is written again under the SAME id when the
+              // entry closes (or opens again): each write is news once.
+              const seenKey = action.type === "coding_decision" ? `${id}@${ts}` : id;
+              present.add(seenKey);
+              if (seen.has(seenKey)) continue;
+              seen.add(seenKey);
               if (ts > newest) newest = ts;
               handle(action);
             }
@@ -4121,6 +4156,7 @@ function ChromeDesktopInner() {
     || offerNoticeUp
     || pairingRequests.length > 0
     || codingNotices.length > 0
+    || decisionNotices.length > 0
     || backgroundTasks.tasks.length > 0,
   );
   // A bubble arriving raises the column — and so does a background task
@@ -4133,6 +4169,7 @@ function ChromeDesktopInner() {
       updateAvailable && !updateNoticeHidden ? "update" : "",
       offerNoticeUp ? "offer" : "",
       ...codingNotices.map((notice) => `coding:${notice.id}`),
+      ...decisionNotices.map((notice) => `decision:${notice.decisionId}`),
       ...pairingRequests.map((req) => `pairing:${req.code || req.id}`),
       ...backgroundTasks.tasks.map((task) => `task:${task.id}:${task.state}`),
     ].filter(Boolean).join("\n")
@@ -4455,6 +4492,18 @@ function ChromeDesktopInner() {
               </div>
             );
           })}
+
+          {/* An entry of the decision inbox: what is asked, its choices
+              (answered from here) and Open, which lands on the app's inbox. */}
+          {decisionNotices.map((notice) => (
+            <CodingDecisionNotice
+              key={notice.decisionId}
+              notice={notice}
+              onAnswered={(id) => { dismissDecisionNotice(id); notifyCodingDecisionChanged(); }}
+              onOpen={(id) => { handoffCodingDecision(id); openApp("coding"); dismissDecisionNotice(id); }}
+              onDismiss={dismissDecisionNotice}
+            />
+          ))}
 
           {pairingRequests.map((req) => {
             const label = req.name || req.id || "A Telegram user";

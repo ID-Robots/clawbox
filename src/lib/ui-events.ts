@@ -131,6 +131,56 @@ export function takePendingCodingTeam(): string | null {
   return id;
 }
 
+/**
+ * "Open the Coding Agent app on its decision inbox, at this entry."
+ *
+ * The team pair above, for an entry of the decision inbox
+ * (src/lib/coding-decisions.ts): the desktop's decision card ends here. The
+ * `window` slot survives a cold open, the event reaches an app already on
+ * screen, and the app takes the slot once.
+ */
+export const OPEN_CODING_DECISION_EVENT = "clawbox:open-coding-decision";
+
+type PendingDecisionWindow = Window & { __clawboxPendingCodingDecision?: unknown };
+
+/** The handoff WITHOUT opening the app — for a desktop that opens it itself. */
+export function handoffCodingDecision(decisionId: string): void {
+  if (typeof window === "undefined") return;
+  const w = window as PendingDecisionWindow;
+  w.__clawboxPendingCodingDecision = decisionId;
+  window.dispatchEvent(new CustomEvent(OPEN_CODING_DECISION_EVENT, { detail: { decisionId } }));
+}
+
+/** The entry handed off before the app mounted, taken exactly once. */
+export function takePendingCodingDecision(): string | null {
+  if (typeof window === "undefined") return null;
+  const w = window as PendingDecisionWindow;
+  const id = typeof w.__clawboxPendingCodingDecision === "string" ? w.__clawboxPendingCodingDecision : null;
+  delete w.__clawboxPendingCodingDecision;
+  return id;
+}
+
+/**
+ * "An entry of the decision inbox opened or closed" — the desktop hears it off
+ * the notice ring (a `coding_decision` notice). An open Coding Agent window
+ * with nothing live has no poll of its own, so this is what makes its inbox
+ * and its header count move. A signal, not data: the listener re-asks the
+ * decisions route.
+ */
+export const CODING_DECISION_CHANGED_EVENT = "clawbox:coding-decision-changed";
+
+export function notifyCodingDecisionChanged(): void {
+  if (typeof window === "undefined") return;
+  window.dispatchEvent(new Event(CODING_DECISION_CHANGED_EVENT));
+}
+
+/** Subscribe to "a decision changed" and return the unsubscribe. */
+export function onCodingDecisionChanged(listener: () => void): () => void {
+  if (typeof window === "undefined") return () => {};
+  window.addEventListener(CODING_DECISION_CHANGED_EVENT, listener);
+  return () => window.removeEventListener(CODING_DECISION_CHANGED_EVENT, listener);
+}
+
 
 
 /**
