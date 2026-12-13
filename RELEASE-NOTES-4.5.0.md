@@ -121,6 +121,19 @@ update the desktop shows a **What's new in 4.5** card.
   Left empty, the planner chooses as before.
 - Each copy of a project a team or run works in gets its own `node_modules`,
   so an install there no longer rewrites the project's own lock file.
+- **GPT 6.3 Astra** can be picked for runs on OpenAI, listed after **GPT 6
+  Astra**, which stays the default. On OpenClaw, the chat's ChatGPT model
+  list offers it too, as **GPT-6.3 Astra**. The update brings Codex 0.177.3,
+  which this model needs. No default model changes.
+- By default a run or a team now stops after 2 review-and-fix rounds on one
+  change, whatever asked for the fixes: the pull request's review, a finish
+  step that failed, or a team's reviewer or CI. The branch is kept, and the
+  run's or the team's page says **Stopped at the fix-round cap**, with the
+  open point and your choices: one more round, accept it as it is, or stop.
+  The assistant can set the cap from 1 to 6, for the box or for one project;
+  only you can turn it off. If an earlier version saved a number of review
+  rounds on this box, that number stays the cap (0 keeps it off). Settings
+  has no field for the cap yet.
 
 ### Store
 
@@ -232,3 +245,5 @@ update the desktop shows a **What's new in 4.5** card.
   The rating sort and the stars are gone.
 - A dismissal of the 4.4 card is kept but no longer hides anything, and a tab
   still showing the 4.4 card cannot dismiss the 4.5 one.
+- By default a Coding Agent run or team stops after 2 review-and-fix rounds
+  on one change and waits for you. See Improvements → Coding Agent.
