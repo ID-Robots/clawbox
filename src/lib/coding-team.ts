@@ -149,7 +149,7 @@ import type { PrBodyTaskMode } from "@/lib/coding-pr-body";
 import { pushBranch, readFailedCheckLogs, readReviewSnapshot } from "@/lib/coding-review";
 import { isLive, isSettled } from "@/lib/coding-agent-status";
 import { listDecisions, openDecision, supersedeDecisions } from "@/lib/coding-decisions";
-import { teamPrDecision, teamQuestionDecision, teamTasksDecision, teamUnlandedDecision, type DecisionEntry, type OpenDecisionInput } from "@/lib/coding-decision-state";
+import { teamFixRoundsOutDecision, teamPrDecision, teamQuestionDecision, teamTasksDecision, teamUnlandedDecision, type DecisionEntry, type OpenDecisionInput } from "@/lib/coding-decision-state";
 import { decisionMessageForRun } from "@/lib/coding-decision-effects";
 import { isProtectedMergeBase } from "@/lib/coding-review-state";
 import {
@@ -173,6 +173,7 @@ import {
   outsideFolderWriteDenial,
   ownHarnessStateDenial,
   pastFixCap,
+  grantFixRound,
   readOnlyDenial,
   readyTasks,
   refModel,
@@ -607,7 +608,11 @@ export function releaseOwnerStopHold(work: OwnerStopWork): void {
       // save cannot write the hold back.
       const board = live.get(found.id)?.board ?? found;
       board.holdReleasedAt = Date.now();
+      // Started again another way: the cap's stop is over, and so is its entry.
+      const capped = !!board.fixCap;
+      if (capped) board.fixCap = null;
       saveBoard(board);
+      if (capped) supersedeDecisions({ teamId: board.id, reasons: ["teamFixRoundsOut"] });
     }
   } catch (err) {
     console.error("[coding-team] could not lift an owner's-stop hold:", err instanceof Error ? err.message : err);
@@ -780,8 +785,9 @@ function announceTeamSettled(board: TeamBoard): void {
  * The decision inbox's side of a team's ending (coding-decisions.ts): ONE
  * entry for the point it waits on the owner at — its pull request green, left
  * open or still red after its rounds; tasks rejected after their two tries;
- * work that did not land — answered in `answerTeamDecision`. None for a team
- * the owner stopped, none for one that waits on nothing. Whatever its runs
+ * work that did not land; a task the fix-round cap stopped it on — answered in
+ * `answerTeamDecision`. None for a team the owner stopped, none for one that
+ * waits on nothing. Whatever its runs
  * asked is overtaken: they have all ended. A single run's team opens nothing
  * while that run already waits in the inbox (coding-agent.ts opened it): one
  * wait, one entry. Beside the notice, never instead of it; never throws.
@@ -789,7 +795,7 @@ function announceTeamSettled(board: TeamBoard): void {
 function noteTeamDecisions(board: TeamBoard): void {
   try {
     supersedeDecisions({ teamId: board.id, reasons: ["teamQuestion"] });
-    if (board.status === "stopped") return;
+    if (board.status === "stopped" && !board.fixCap) return;
     const wait = teamWait(board);
     if (!wait || (board.singleRun && runWaitsAlready(board))) return;
     openDecision(wait);
@@ -800,6 +806,10 @@ function noteTeamDecisions(board: TeamBoard): void {
 
 /** What a settled board waits on the owner for, as its inbox entry, or null. */
 function teamWait(board: TeamBoard): OpenDecisionInput | null {
+  const stop = board.fixCap;
+  if (board.status === "stopped" && stop) {
+    return teamFixRoundsOutDecision({ teamId: board.id, projectId: board.projectId, taskId: stop.taskId, rounds: stop.rounds, max: stop.max });
+  }
   const pr = board.pr;
   if (pr) {
     const facts = { teamId: board.id, projectId: board.projectId, prNumber: pr.number, base: pr.base };
@@ -971,6 +981,13 @@ export function stopTeam(id: string): TeamView {
     saveBoard(board);
     return snapshot(board);
   }
+  // Stopped by the fix-round cap and still winding down: the owner's Stop makes
+  // it the owner's stop, which nothing reopens and no inbox entry asks about.
+  if (team.board.status === "stopped" && team.board.fixCap) {
+    team.board.fixCap = null;
+    setTeamStatus(team.board, OWNER, "stopped", "Stopped by the owner");
+    saveBoard(team.board);
+  }
   team.stopRequested = true;
   // The owner's stop: nothing of the team waits on them any more.
   supersedeDecisions({ teamId: id });
@@ -1027,12 +1044,13 @@ export function teamOfRun(run: Pick<CodingRun, "team">): TeamView | null {
  * (`answerTeamDecision`): `prepare` puts on the board what the answer changes,
  * then the board is driven on from where it is, as after a restart
  * (`launchTeam(board, true)`), its status line saying why. Refused for a team
- * at work (it is never launched twice), one the owner stopped, one that ran as
+ * at work (it is never launched twice), one the owner stopped — one the
+ * fix-round cap stopped only on the answer to that stop (`fixCapAnswer`) —, one that ran as
  * a single run (that run is the one to resume), while the coding agent is
  * switched off, and while another team holds its turn (`teamTurn`) — answer
  * again once that one has finished.
  */
-export async function reopenTeam(id: string, why: string, prepare?: (board: TeamBoard, bus: TeamBus) => void): Promise<TeamView> {
+export async function reopenTeam(id: string, why: string, prepare?: (board: TeamBoard, bus: TeamBus) => void, fixCapAnswer = false): Promise<TeamView> {
   if (!TEAM_ID_RE.test(id)) throw new CodingAgentError("not_found", "There is no coding team with that id.");
   if (!(await isCodingAgentEnabled())) {
     throw new CodingAgentError("disabled", "The coding agent is switched off. Turn it on in the Coding Agent app first.");
@@ -1045,7 +1063,11 @@ export async function reopenTeam(id: string, why: string, prepare?: (board: Team
   if (live.has(id) || sweeping.has(id)) throw new CodingAgentError("busy", `Team ${id} is already at work.`);
   const board = loadBoard(id);
   if (!board) throw new CodingAgentError("not_found", "There is no coding team with that id.");
-  if (board.status === "stopped") throw new CodingAgentError("invalid", `The owner stopped team ${id}, and a team the owner stopped stays stopped.`);
+  if (board.status === "stopped" && !(fixCapAnswer && board.fixCap)) {
+    throw new CodingAgentError("invalid", board.fixCap
+      ? `Team ${id} stopped at the fix-round cap; only the answer to that stop brings it back.`
+      : `The owner stopped team ${id}, and a team the owner stopped stays stopped.`);
+  }
   if (!isSettledStatus(board.status)) throw new CodingAgentError("busy", `Team ${id} is ${board.status}, not finished.`);
   if (board.singleRun) throw new CodingAgentError("invalid", `Team ${id} ran as one ordinary run; work on from that run instead.`);
   const turn = teamTurn(board, limit, perProject, homes);
@@ -1056,7 +1078,7 @@ export async function reopenTeam(id: string, why: string, prepare?: (board: Team
   prepare?.(board, new TeamBus(board));
   board.error = null;
   board.finishedAt = null;
-  setTeamStatus(board, OWNER, "working", why);
+  setTeamStatus(board, OWNER, "working", why, { capAnswer: fixCapAnswer });
   saveBoard(board);
   launchTeam(board, true, true);
   return snapshot(board);
@@ -1068,7 +1090,11 @@ export async function reopenTeam(id: string, why: string, prepare?: (board: Team
  *  - teamPrGreen, mergeNow: the pull request merged (`mergeTeamPr`);
  *  - teamPrLeftOpen, checkAgain: the team watches its pull request again;
  *  - teamCiRoundsOut, anotherRound: one more round of fixes, then the watch;
- *  - teamTaskRejected, tryAgain: those tasks offered once more and worked.
+ *  - teamTaskRejected, tryAgain: those tasks offered once more and worked;
+ *  - teamFixRoundsOut, anotherRound: the task the cap stopped the team on
+ *    offered once more, the team back at work.
+ * An answer that offers a task again IS one more fix round for it
+ * (`grantFixRound`): the cap does not refuse what the owner just asked for.
  * `leave` never reaches here. A refusal throws or answers `ok: false`, and
  * the entry is open to be answered again.
  */
@@ -1097,6 +1123,8 @@ export async function answerTeamDecision(entry: DecisionEntry): Promise<{ ok: bo
     case "teamCiRoundsOut:anotherRound":
       await reopenTeam(id, "One more round of fixes for its pull request, on the owner's answer", (board, bus) => {
         const open = pr(board, "failed");
+        // The tasks the failure points at get their round from the cap too.
+        for (const task of ciSuspects(board.tasks, open.failure?.files ?? [])) grantFixRound(board, task, task.rejections);
         const cap = Math.max(open.maxCiRounds ?? MAX_TEAM_CI_ROUNDS, open.ciRounds + 1);
         bus.send(SYSTEM, { type: "pr", pr: { ...open, maxCiRounds: cap }, note: `The owner gave pull request #${open.number} one more round of fixes (${cap} in all).` });
       });
@@ -1107,9 +1135,36 @@ export async function answerTeamDecision(entry: DecisionEntry): Promise<{ ok: bo
       await reopenTeam(id, "Offering its rejected tasks once more, on the owner's answer", (board, bus) => {
         offered = board.tasks.filter((t) => t.status === "rejected" && (!asked.length || asked.includes(t.task_id))).map((t) => t.task_id);
         if (!offered.length) throw new CodingAgentError("invalid", `Team ${id} has no rejected task left to offer again.`);
-        for (const taskId of offered) bus.send(OWNER, { type: "owner_reopen", task_id: taskId });
+        for (const taskId of offered) {
+          const task = board.tasks.find((t) => t.task_id === taskId);
+          if (task) grantFixRound(board, task, task.rejections);
+          bus.send(OWNER, { type: "owner_reopen", task_id: taskId });
+        }
       });
       return { ok: true, detail: `Team ${id} is back at work on ${offered.join(", ")}.` };
+    }
+    case "teamFixRoundsOut:anotherRound": {
+      let taskId = "";
+      let cap = 0;
+      await reopenTeam(id, "One more fix round, on the owner's answer", (board, bus) => {
+        const stop = board.fixCap;
+        const task = stop?.taskId ? board.tasks.find((t) => t.task_id === stop.taskId) : undefined;
+        if (!stop || !task) throw new CodingAgentError("invalid", `Team ${id} no longer waits at the fix-round cap.`);
+        taskId = task.task_id;
+        // The stop's own count: a reviewer's refused rejection is on the task's too.
+        grantFixRound(board, task, stop.rounds);
+        cap = task.fixRoundCap ?? stop.rounds + 1;
+        board.fixCap = null;
+        bus.send(SYSTEM, { type: "note", task_id: taskId, text: `The owner gave task ${taskId} one more fix round (${cap} in all).` });
+        // Offered again the way it was refused: a rejected task by the owner's
+        // reopen, a final review's findings by their re-offer. A failing check
+        // needs nothing here — the team reads its pull request again.
+        if (task.status === "rejected") bus.send(OWNER, { type: "owner_reopen", task_id: taskId });
+        else if (task.status === "complete" && board.finalReview?.verdict === "rejected") {
+          bus.send(SYSTEM, { type: "final_reopen", task_id: taskId, notes: finalFixNotes(board.finalReview.notes) });
+        }
+      }, true);
+      return { ok: true, detail: `Team ${id} is back at work: task ${taskId} has one more fix round (${cap} in all).` };
     }
     default:
       return { ok: false, detail: `"${choice}" does nothing for this decision.` };

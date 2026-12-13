@@ -156,6 +156,29 @@ describe("the desktop's decision card", () => {
     }
   });
 
+  it("a team stopped at the fix-round cap: worded from its ids and counts, with One more round and Leave (TASK-3449)", async () => {
+    render(<ChromeDesktop />);
+    await desktopDrawn();
+    ring = [notice("opened", {
+      decisionId: "dec-capped01",
+      kind: "capped",
+      reason: "teamFixRoundsOut",
+      params: { round: 2, maxRounds: 2, taskId: "t2" },
+      runId: null,
+      teamId: "team-k3x9q2ab",
+      choices: [{ id: "anotherRound", label: "One more round", recommended: true }, { id: "leave", label: "Leave it to me" }],
+      message: "Coding team team-k3x9q2ab stopped at the fix-round cap: task t2 used 2 fix rounds of 2 and still was not accepted. Give it one more round?",
+    })];
+    const card = await screen.findByTestId("coding-decision-notice", {}, { timeout: 6_000 });
+    expect(within(card).getByTestId("coding-decision-notice-line")).toHaveTextContent(
+      "Team team-k3x9q2ab stopped at the fix-round cap: task t2 used 2 of 2 fix rounds and still was not accepted. Give it one more round?",
+    );
+    expect(within(card).getAllByTestId(/coding-decision-notice-choice-/).map((b) => b.getAttribute("data-testid")))
+      .toEqual(["coding-decision-notice-choice-anotherRound", "coding-decision-notice-choice-leave"]);
+    fireEvent.click(within(card).getByTestId("coding-decision-notice-choice-anotherRound"));
+    await waitFor(() => expect(answersPosted()).toEqual([{ id: "dec-capped01", choice: "anotherRound", text: null, via: "desktop" }]));
+  });
+
   it("takes the card away when the entry closes elsewhere — the closing notice reuses the opening one's ring id", async () => {
     render(<ChromeDesktop />);
     await desktopDrawn();

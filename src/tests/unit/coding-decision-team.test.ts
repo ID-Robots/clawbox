@@ -43,6 +43,7 @@ const runner = vi.hoisted(() => ({
   getDefaultDirectory: vi.fn(),
   queueRunMessage: vi.fn(),
   noteTeamMessageSent: vi.fn(),
+  getFixRoundsFor: vi.fn(),
 }));
 vi.mock("@/lib/coding-agent", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/coding-agent")>()), ...runner }));
 vi.mock("@/lib/project-folders", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/project-folders")>()), listProjectFolders: vi.fn(async () => ({})) }));
@@ -158,6 +159,8 @@ beforeEach(async () => {
   runner.getTeamsAtOnce.mockResolvedValue(1);
   runner.getTeamsPerProject.mockResolvedValue("single");
   runner.queueRunMessage.mockReturnValue({ run: {}, delivered: true });
+  // The owner's fix-round cap as the box ships it (DEFAULT_FIX_ROUNDS).
+  runner.getFixRoundsFor.mockResolvedValue(2);
   runner.startRun.mockImplementation(async (input: Record<string, unknown>) => fakeRun(input));
   runner.waitForRun.mockImplementation(async (id: string) => {
     await sleep(2);
@@ -291,6 +294,97 @@ describe("tasks rejected after their two tries", () => {
     expect(open).toHaveLength(1);
     expect(open[0].id).not.toBe(first.id);
     expect(open[0].reason).toBe("teamTaskRejected");
+  });
+});
+
+describe("a team the fix-round cap stopped (TASK-3449)", () => {
+  /** The owner's cap, frozen on the board when the team starts. */
+  function capOf(rounds: number): void {
+    runner.getFixRoundsFor.mockResolvedValue(rounds);
+  }
+
+  it("opens one capped entry from ids and counts; One more round offers that task once more and the team finishes", async () => {
+    capOf(1);
+    outcomes = [{ summary: PLAN }];
+    reviews = [REJECT, REJECT];
+    const id = await start("Build the site");
+    const stopped = await finished(id, 1);
+    expect(stopped.status).toBe("stopped");
+    expect(stopped.tasks[0]).toMatchObject({ task_id: "t1", status: "rejected" });
+
+    const [entry] = openEntries();
+    expect(openEntries()).toHaveLength(1);
+    expect(entry).toMatchObject({ kind: "capped", reason: "teamFixRoundsOut", teamId: id, taskId: "t1", params: { taskId: "t1", round: 1, maxRounds: 1 }, effect: "team", askedBy: "box" });
+    expect(entry.choices.map((c) => c.id)).toEqual(["anotherRound", "leave"]);
+    expect(entry.choices[0].recommended).toBe(true);
+    // The reviewer's words stay on the board: never in what the owner is asked.
+    expect(`${entry.ask} ${entry.unblocks}`).not.toContain("title");
+
+    const answered = await inbox.answerDecision(entry.id, { choiceId: "anotherRound" }, OWNER);
+    expect(answered.entry).toMatchObject({ status: "closed", outcome: { ok: true, detail: `Team ${id} is back at work: task t1 has one more fix round (2 in all).` } });
+    const done = await finished(id);
+    expect(done.status).toBe("done");
+    expect(done.tasks.find((t) => t.task_id === "t1")).toMatchObject({ status: "complete", fixRoundCap: 2, ownerReoffers: 1 });
+    // Only the capped task got the round.
+    expect(done.tasks.find((t) => t.task_id === "t2")?.fixRoundCap).toBeUndefined();
+    expect(workersOf("t1")).toHaveLength(3);
+    expect(done.log.map((e) => e.message)).toContain("The owner gave task t1 one more fix round (2 in all).");
+    expect(openEntries()).toEqual([]);
+  });
+
+  it("One more round is exactly one: rejected again, the team stops again with a fresh entry", async () => {
+    capOf(1);
+    outcomes = [{ summary: PLAN }];
+    reviews = [REJECT, REJECT, REJECT];
+    const id = await start("Build the site");
+    await finished(id, 1);
+    const [first] = openEntries();
+    await inbox.answerDecision(first.id, { choiceId: "anotherRound" }, OWNER);
+    await until(() => workersOf("t1").length === 3, "the task offered once more");
+    const again = await finished(id, 1);
+    expect(again.status).toBe("stopped");
+    expect(workersOf("t1")).toHaveLength(3);
+    const open = openEntries();
+    expect(open).toHaveLength(1);
+    expect(open[0].id).not.toBe(first.id);
+    expect(open[0]).toMatchObject({ reason: "teamFixRoundsOut", params: { taskId: "t1", round: 2, maxRounds: 2 } });
+  });
+
+  it("only its own answer reopens a cap-stopped board; a board the owner stopped stays stopped", async () => {
+    capOf(1);
+    outcomes = [{ summary: PLAN }];
+    reviews = [REJECT, REJECT];
+    const capped = await start("Build the site");
+    await finished(capped, 1);
+    await expect(team.reopenTeam(capped, "not the cap's answer")).rejects.toThrow(/fix-round cap/);
+    expect(team.getTeam(capped)?.status).toBe("stopped");
+
+    holdOpen.add("t1");
+    outcomes = [{ summary: PLAN }];
+    workerSeq = 0;
+    const owners = await start("Build the other site");
+    await until(() => workersOf("t1").length >= 3, "a worker going");
+    team.stopTeam(owners);
+    await finished(owners);
+    await expect(team.reopenTeam(owners, "the owner stopped it", undefined, true)).rejects.toThrow(/stays stopped/);
+    expect(team.getTeam(owners)?.status).toBe("stopped");
+    expect(openEntries().map((e) => e.teamId)).toEqual([capped]);
+  });
+
+  it("is superseded when the assistant starts that work again on the user's word", async () => {
+    capOf(1);
+    outcomes = [{ summary: PLAN }];
+    reviews = [REJECT, REJECT];
+    const view = await team.startTeam({ goal: "Build the site", directory: "site", source: "agent" });
+    teams.push(view.id);
+    await finished(view.id, 1);
+    const [entry] = openEntries();
+    expect(entry.reason).toBe("teamFixRoundsOut");
+    team.releaseOwnerStopHold({ directory: DIR, text: "Build the site" });
+    expect(inbox.getDecision(entry.id)).toMatchObject({ status: "closed", closedReason: "superseded" });
+    // The stop is over with it: no answer can bring that board back now.
+    expect(team.getTeam(view.id)?.fixCap ?? null).toBeNull();
+    await expect(team.reopenTeam(view.id, "too late", undefined, true)).rejects.toThrow(/stays stopped/);
   });
 });
 

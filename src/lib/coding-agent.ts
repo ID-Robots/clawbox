@@ -399,6 +399,7 @@ import { carriesHoldLabel, isProtectedMergeBase } from "@/lib/coding-review-stat
 import {
   deliverableDecision,
   deliverableDecisionKey,
+  fixRoundsOutDecision,
   reviewDecision,
   reviewDecisionKey,
   type ReviewDecisionReason,
@@ -11588,13 +11589,16 @@ function noteReviewDecision(run: CodingRun, state: "clean" | "merged" | "needs_o
   const asked: ReviewDecisionReason = state === "clean"
     ? (protectedBase ? "reviewHeld" : "reviewClean")
     : reason ?? "reviewStalled";
+  // Stopped at the fix-round cap: the change's fix rounds, whatever spent them,
+  // not only the loop's own (TASK-3448).
+  const stop = asked === "reviewRoundsOut" ? run.fixRounds?.stop : null;
   openDecision(reviewDecision({
     runId: run.id,
     projectId: run.projectId,
     prNumber: review.prNumber,
     base: review.base,
-    round: review.round,
-    maxRounds: review.maxRounds,
+    round: stop ? stop.rounds : review.round,
+    maxRounds: stop ? stop.max : review.maxRounds,
     reason: asked,
     protectedBase,
   }));
@@ -11607,7 +11611,9 @@ function noteReviewDecision(run: CodingRun, state: "clean" | "merged" | "needs_o
  *  - mergeNow: merge the pull request and settle the run as merged. Read
  *    fresh from GitHub first: never into a protected base, never over a hold
  *    label, whoever asks — the same lines the loop holds.
- *  - anotherRound: one round more than the loop was given; it watches again.
+ *  - anotherRound: exactly ONE fix round more for the change — the cap's stop
+ *    cleared, its cap the rounds used + 1, on the loop and the count alike
+ *    (a finish step's rounds count too) — and it watches again.
  *  - checkAgain: the loop watches again, with a fresh wait.
  *
  * A loop that watches again takes the pull request back into its pending
@@ -11643,9 +11649,12 @@ export async function answerReviewDecision(runId: string, choice: string): Promi
   }
 
   if (choice === "anotherRound" || choice === "checkAgain") {
+    const used = Math.max(run.fixRounds?.used ?? 0, run.review.round);
+    const maxRounds = choice === "anotherRound" ? Math.max(run.review.maxRounds, used + 1) : run.review.maxRounds;
+    if (choice === "anotherRound" && run.fixRounds) run.fixRounds = { ...run.fixRounds, max: maxRounds, stop: null };
     run.review = {
       ...run.review,
-      maxRounds: choice === "anotherRound" ? Math.max(run.review.maxRounds, run.review.round + 1) : run.review.maxRounds,
+      maxRounds,
       state: "polling",
       roundStartedAt: Date.now(),
       detail: null,
@@ -12057,10 +12066,77 @@ export async function recordFixRound(runId: string, input: { source: FixRoundSou
   pushProgress(origin, RUNNER_STEP.fixCapStopped(decision.rounds, decision.max));
   // A loop still watching the pull request ends here too: it would otherwise
   // hand the next finding back, or ask a review bot for another look.
-  if (isReviewPending(origin.review)) settleReview(origin, "needs_owner", detail);
-  else persist(true);
+  if (isReviewPending(origin.review)) settleReview(origin, "needs_owner", detail, "reviewRoundsOut");
+  else {
+    persist(true);
+    noteFixCapDecision(origin);
+  }
   console.error(`[coding-agent] ${origin.id} stopped at the fix-round cap (${decision.rounds} of ${decision.max}, ${input.source})`);
   return { action: "stop", rounds: decision.rounds, max: decision.max, detail };
+}
+
+/**
+ * The decision inbox's side of a cap stop no review loop was watching (TASK-3449):
+ * a run whose pull request loop already ended asks on its review entry, any
+ * other run on a `fixRoundsOut` entry under the same key — one entry per
+ * change. A team's run is its team's to ask about (W5). Never throws.
+ */
+function noteFixCapDecision(origin: CodingRun): void {
+  const stop = origin.fixRounds?.stop;
+  if (!stop || origin.team || origin.reviewLoopOf) return;
+  if (origin.review && origin.review.state !== "merged") {
+    noteReviewDecision(origin, "needs_owner", "reviewRoundsOut");
+    return;
+  }
+  openDecision(fixRoundsOutDecision({ runId: origin.id, projectId: origin.projectId, rounds: stop.rounds, max: stop.max }));
+}
+
+/**
+ * The answer "One more round" to a `fixRoundsOut` entry (coding-decision-effects.ts):
+ * exactly ONE fix round more for a run the cap stopped with no review loop.
+ * The stop is cleared and the cap becomes the rounds used + 1, that round
+ * spent on the resume itself — the run goes back to work in its own session
+ * with what is still open (`resumeRun`), its finish steps judge it again when
+ * it settles, and the next finding stops it again. A resume that does not go
+ * through gives the round back, so the stop and its entry stay as they were.
+ */
+export async function answerFixCapDecision(runId: string): Promise<{ ok: boolean; detail: string | null }> {
+  const run = loadRuns().find((r) => r.id === runId);
+  if (!run) return { ok: false, detail: `There is no coding run ${runId} any more.` };
+  const before = run.fixRounds;
+  const stop = before?.stop;
+  if (!before || !stop) return { ok: false, detail: `Run ${runId} is no longer stopped at the fix-round cap.` };
+  if (run.status !== "gave_up" && run.status !== "paused") return { ok: false, detail: `Run ${runId} is ${run.status}, so it cannot be resumed for one more round.` };
+  const max = before.used + 1;
+  run.fixRounds = countFixRound({ ...before, max, stop: null }, stop.source, max);
+  persist(true);
+  const giveBack = (why: string): { ok: false; detail: string } => {
+    const current = loadRuns().find((r) => r.id === runId);
+    if (current && current.fixRounds?.stop === null && current.fixRounds.used === max) {
+      current.fixRounds = before;
+      persist(true);
+    }
+    return { ok: false, detail: `Run ${runId} could not be resumed: ${why}` };
+  };
+  try {
+    // A resume that found the run no longer waiting (stopped meanwhile) answers without throwing.
+    const resumed = await resumeRun(runId);
+    if (resumed.status !== "running") return giveBack(`it is ${resumed.status}.`);
+  } catch (err) {
+    return giveBack(err instanceof Error ? err.message : String(err));
+  }
+  // A finish step's failure went back with the resume itself (its output,
+  // `finishStepsNudge`); any other checker's open point goes as a message.
+  if (stop.source !== "finish_step") {
+    try { queueRunMessage(runId, `The owner gave this change one more fix round. Still open: ${stop.openPoint}`); } catch { /* the resume already carries the run on */ }
+  }
+  const resumed = loadRuns().find((r) => r.id === runId);
+  if (resumed) {
+    pushProgress(resumed, RUNNER_STEP.fixRound(max, max, stop.source));
+    persist(true);
+  }
+  console.error(`[coding-agent] ${runId} given one more fix round from the decision inbox (${max} in all)`);
+  return { ok: true, detail: `Run ${runId} has one more fix round (${max} in all) and was resumed.` };
 }
 
 /**
@@ -16804,12 +16880,17 @@ async function resumeRunOnce(id: string, automatic = false): Promise<CodingRun> 
     // A run that gave up with no pull request ever opened gets the step back, so
     // the owner's Resume can actually reach the deliverable it is resumed for.
     if (gaveUp) reopenPullRequestStep(run);
+    // A run the fix-round cap stopped, resumed by the owner's own hand: the
+    // stop is over, and so is its entry; the cap stays (TASK-3449).
+    const capStopped = gaveUp && !!run.fixRounds?.stop;
+    if (capStopped && run.fixRounds) run.fixRounds = { ...run.fixRounds, stop: null };
     if (!automatic) openAttempt(run);
     pushProgress(run, automatic ? RUNNER_STEP.resumedAfterLimit : RUNNER_STEP.resumedByOwner);
     persist(true);
     console.error(`[coding-agent] ${run.id} resumed from ${gaveUp ? "giving up" : automatic ? "waiting for an Anthropic limit to reset" : "pause"}`);
     // Resumed, however it came about: its "try again?" is answered.
     if (gaveUp) supersedeDecisions({ key: deliverableDecisionKey(run.id) });
+    if (capStopped) supersedeDecisions({ key: reviewDecisionKey(run.id), reasons: ["fixRoundsOut", "reviewRoundsOut"] });
     startProjectIcon(run);
     // The session already holds the task; replaying it verbatim would read as
     // "start over". Say what actually happened instead — and for a run that gave

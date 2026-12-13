@@ -274,6 +274,66 @@ describe("a review loop that ends waiting on the owner", () => {
     await settle({ team: { id: "team-abcd1234", role: "worker", taskId: "t1" } }, "clean");
     expect(open()).toEqual([]);
   });
+
+  /** A harness for a review round: it answers at once and reports success. */
+  function installRoundHarness(): void {
+    fs.writeFileSync(path.join(binDir, "claude"), "#!/usr/bin/env bash\nexit 0\n", { mode: 0o755 });
+    const init = '{"type":"system","subtype":"init","session_id":"sess-round-1","model":"deepseek-v4-flash","permissionMode":"acceptEdits"}';
+    const ok = JSON.stringify({ type: "result", subtype: "success", is_error: false, result: "Fixed.", num_turns: 1 });
+    fs.writeFileSync(path.join(binDir, "claude-ds"), ["#!/usr/bin/env bash", 'STDIN="$(head -n 1)"', `printf '%s\\n' '${init}' '${ok}'`, "exit 0"].join("\n"), { mode: 0o755 });
+  }
+
+  it("stopped at the fix-round cap with a finish step's round in it: the change's fix rounds are the facts, and One more round is exactly ONE (TASK-3449)", async () => {
+    review.readReviewSnapshot.mockResolvedValue(snap({ checks: [{ name: "build", state: "fail", url: null }] }));
+    await boot();
+    installRoundHarness();
+    // One finish-step round and one review round: the cap of 2 is spent.
+    const rec = record({ round: 1, maxRounds: 2 }) as Record<string, unknown>;
+    rec.fixRounds = { used: 2, max: 2, bySource: { finish_step: 1, review_loop: 1 }, stop: null };
+    fs.writeFileSync(path.join(root, "data", "coding-agent-runs.json"), JSON.stringify([rec]));
+    lib.resumePullRequestWatches();
+    await vi.waitFor(() => { expect(lib.getRun(RUN_ID)?.review?.state).toBe("needs_owner"); });
+    const [first] = open();
+    expect(open()).toHaveLength(1);
+    expect(first).toMatchObject({ kind: "capped", reason: "reviewRoundsOut", params: { round: 2, maxRounds: 2 } });
+    expect(first.choices.map((c) => c.id)).toEqual(["anotherRound", "leave"]);
+
+    const { entry: done } = await store.answerDecision(first.id, { choiceId: "anotherRound" }, OWNER);
+    expect(done.outcome?.ok).toBe(true);
+    // The next finding goes back once — one review round — and the one after stops again, with a fresh entry.
+    await vi.waitFor(() => { expect(open().map((e) => e.params)).toEqual([{ prNumber: PR_NUMBER, round: 3, maxRounds: 3, base: "beta" }]); }, { timeout: 25_000, interval: 50 });
+    const run = lib.getRun(RUN_ID)!;
+    expect(run.review?.maxRounds).toBe(3);
+    expect(run.fixRounds).toMatchObject({ used: 3, max: 3, bySource: { finish_step: 1, review_loop: 2 }, stop: { source: "review_loop", rounds: 3, max: 3 } });
+    expect(lib.listRuns().filter((r) => r.reviewLoopOf === RUN_ID)).toHaveLength(1);
+    expect(open()[0].id).not.toBe(first.id);
+    expect(store.getDecision(first.id)).toMatchObject({ status: "closed", closedReason: "answered" });
+  });
+
+  it("a checker's stop with the loop still watching asks for one more round, not to check again (TASK-3449)", async () => {
+    await boot();
+    const rec = record({ round: 1, maxRounds: 2 }) as Record<string, unknown>;
+    rec.fixRounds = { used: 1, max: 2, bySource: { review_loop: 1 }, stop: null };
+    fs.writeFileSync(path.join(root, "data", "coding-agent-runs.json"), JSON.stringify([rec]));
+    expect((await lib.recordFixRound(RUN_ID, { source: "checker", openPoint: "Lint failed on SECRET_WORDS" })).action).toBe("fix");
+    expect((await lib.recordFixRound(RUN_ID, { source: "checker", openPoint: "Lint failed on SECRET_WORDS" })).action).toBe("stop");
+    expect(lib.getRun(RUN_ID)?.review?.state).toBe("needs_owner");
+    const [entry] = open();
+    expect(open()).toHaveLength(1);
+    expect(entry).toMatchObject({ kind: "capped", reason: "reviewRoundsOut", params: { round: 2, maxRounds: 2 } });
+    expect(`${entry.ask} ${entry.unblocks}`).not.toContain("SECRET_WORDS");
+  });
+
+  it("a team's run or a review round stopped at the cap: no run-level entry (TASK-3449)", async () => {
+    await boot();
+    const rec = record() as Record<string, unknown>;
+    fs.writeFileSync(path.join(root, "data", "coding-agent-runs.json"), JSON.stringify([
+      { ...rec, pr: null, review: null, team: { id: "team-abcd1234", role: "worker", taskId: "t1" } },
+    ]));
+    for (let i = 0; i < 3; i++) await lib.recordFixRound(RUN_ID, { source: "checker", openPoint: "x" });
+    expect(lib.getRun(RUN_ID)?.fixRounds?.stop).toBeTruthy();
+    expect(open()).toEqual([]);
+  });
 });
 
 describe("answering a review loop's entry", () => {
@@ -452,6 +512,51 @@ describe("a run that gives up, and what then", () => {
     lib.queueRunMessage(run.id, "Use 8080.");
     expect(store.getDecision(q.id)).toMatchObject({ status: "closed", closedReason: "superseded" });
     expect(open().map((e) => e.reason)).toEqual(["deliverableMissing"]);
+  });
+
+  /** Two finish-step rounds counted, and the third stopped at the cap of 2. */
+  async function capStopped(id: string) {
+    for (let i = 0; i < 2; i++) expect((await lib.recordFixRound(id, { source: "finish_step", openPoint: "Finish steps failed: build." })).action).toBe("fix");
+    expect((await lib.recordFixRound(id, { source: "finish_step", openPoint: "Finish steps failed: build." })).action).toBe("stop");
+    const entry = open().find((e) => e.reason === "fixRoundsOut");
+    expect(entry).toBeTruthy();
+    return entry!;
+  }
+
+  it("stopped at the fix-round cap with no pull request: one capped / fixRoundsOut entry; One more round resumes it in its session (TASK-3449)", async () => {
+    const run = await gaveUp(2);
+    const entry = await capStopped(run.id);
+    expect(open().filter((e) => e.reason === "fixRoundsOut")).toHaveLength(1);
+    expect(entry).toMatchObject({ key: `review:${run.id}`, kind: "capped", runId: run.id, params: { round: 2, maxRounds: 2 }, effect: "resumeRun", askedBy: "box" });
+    expect(entry.choices.map((c) => c.id)).toEqual(["anotherRound", "leave"]);
+    expect(entry.ask).not.toContain("build");
+
+    const { entry: done } = await store.answerDecision(entry.id, { choiceId: "anotherRound" }, OWNER);
+    expect(done).toMatchObject({ status: "closed", outcome: { ok: true, detail: `Run ${run.id} has one more fix round (3 in all) and was resumed.` } });
+    // The resume is the one more round: the cap is used + 1, spent, the stop gone.
+    expect(lib.getRun(run.id)?.fixRounds).toMatchObject({ used: 3, max: 3, bySource: { finish_step: 3 }, stop: null });
+    const after = await settledForGood(run.id, 2);
+    expect(after.status).toBe("completed");
+    expect(open()).toEqual([]);
+  });
+
+  it("Leave closes the entry and touches nothing: the stop stays (TASK-3449)", async () => {
+    const run = await gaveUp(99);
+    const entry = await capStopped(run.id);
+    const { entry: done } = await store.answerDecision(entry.id, { choiceId: "leave" }, OWNER);
+    expect(done).toMatchObject({ status: "closed", outcome: { ok: true } });
+    const still = lib.getRun(run.id)!;
+    expect(still.status).toBe("gave_up");
+    expect(still.fixRounds).toMatchObject({ used: 2, max: 2, stop: { source: "finish_step", rounds: 2, max: 2 } });
+  });
+
+  it("the owner's own Resume ends the stop, and its entry is superseded; the cap stays (TASK-3449)", async () => {
+    const run = await gaveUp(2);
+    const entry = await capStopped(run.id);
+    await lib.resumeRun(run.id);
+    expect(store.getDecision(entry.id)).toMatchObject({ status: "closed", closedReason: "superseded" });
+    expect(lib.getRun(run.id)?.fixRounds).toMatchObject({ used: 2, max: 2, stop: null });
+    await settledForGood(run.id, 2);
   });
 
   it("deleting the run supersedes what waits on it", async () => {

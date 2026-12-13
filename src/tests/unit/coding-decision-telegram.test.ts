@@ -38,7 +38,7 @@ const readActiveTelegramBot = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/telegram-bot-identity", () => ({ readActiveTelegramBot }));
 
 import { announceDecision, decisionChatMessage } from "@/lib/coding-decision-notify";
-import { normalizeOpenDecision, reviewDecision, runQuestionDecision } from "@/lib/coding-decision-state";
+import { fixRoundsOutDecision, normalizeOpenDecision, reviewDecision, runQuestionDecision, teamFixRoundsOutDecision } from "@/lib/coding-decision-state";
 
 const TOKEN = "123456:AAbbCCddEEffGG-hh_ii";
 const SECRET_QUESTION = "Should I paste the key sk-live-DO-NOT-LEAK into config.js?";
@@ -101,6 +101,21 @@ describe("a new entry on OpenClaw", () => {
     expect(sent[0].body.text).toContain("Merging lands the run's work on main.");
     expect(sent[0].body.reply_markup).toEqual({ inline_keyboard: [MERGE_ROW] });
     expect(readActiveTelegramBot).toHaveBeenCalledWith("openclaw");
+  });
+
+  it("a change stopped at the fix-round cap carries One more round and Leave, in the box's own words (TASK-3449)", async () => {
+    const sent = stubTelegram();
+    await announceDecision(entry(fixRoundsOutDecision({ runId: "run-k3x9q2ab", projectId: "site", rounds: 2, max: 2 })));
+    await announceDecision(entry(teamFixRoundsOutDecision({ teamId: "team-k3x9q2ab", projectId: "site", taskId: "t2", rounds: 2, max: 2 })));
+    expect(sent).toHaveLength(2);
+    expect(sent[0].body.text).toContain("Run run-k3x9q2ab stopped at the fix-round cap: 2 fix rounds of 2 did not clear it.");
+    expect(sent[1].body.text).toContain("Coding team team-k3x9q2ab stopped at the fix-round cap: task t2 used 2 fix rounds of 2");
+    for (const one of sent) {
+      expect(one.body.reply_markup).toEqual({ inline_keyboard: [[
+        { text: "One more round", callback_data: "clawbox-decision:dec-abcd1234:0" },
+        { text: "Leave it to me", callback_data: "clawbox-decision:dec-abcd1234:1" },
+      ]] });
+    }
   });
 
   it("falls back to plain text that says where to answer when the buttons are refused", async () => {

@@ -253,6 +253,7 @@ describe("decideReviewRound", () => {
       state: "needs_owner",
       detail: "2 fix rounds did not clear it — still open: 1 failing check. Your call: one more round, accept it as it is, or stop.",
       cap: { rounds: 2, max: 2, openPoint: "Still open: 1 failing check." },
+      reason: "reviewRoundsOut",
     });
     // The loop's own rounds alone: one is left.
     expect(decideReviewRound({ ...base, round: 1, maxRounds: 2, fixRoundsUsed: 1, snapshot: failing }).action).toBe("feedback");

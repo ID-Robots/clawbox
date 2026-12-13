@@ -48,11 +48,13 @@ export const DECISION_REASONS = [
   "reviewHeld",
   "reviewUnvouched",
   "deliverableMissing",
+  "fixRoundsOut",
   "runQuestion",
   "teamPrGreen",
   "teamPrLeftOpen",
   "teamCiRoundsOut",
   "teamTaskRejected",
+  "teamFixRoundsOut",
   "teamUnlanded",
   "teamQuestion",
 ] as const;
@@ -69,7 +71,9 @@ export type DecisionChoiceId = (typeof DECISION_CHOICE_IDS)[number];
  * dispatcher in coding-decision-effects.ts reads it with the chosen id.
  *  - none: nothing beyond closing the entry.
  *  - reviewLoop: a single run's review loop (mergeNow, anotherRound, checkAgain).
- *  - resumeRun: resume a paused or given-up run in place (tryAgain).
+ *  - resumeRun: resume a paused or given-up run in place (tryAgain), or give
+ *    a change the fix-round cap stopped one more round and resume it
+ *    (anotherRound, coding-agent.ts `answerFixCapDecision`).
  *  - tellRun: the generic one — the typed reply, or the chosen label, goes to
  *    the run as a message, and a paused or given-up run is resumed (a run that
  *    ended with a resumable session gets a follow-up turn).
@@ -445,6 +449,28 @@ export function deliverableDecision(f: { runId: string; projectId: string | null
   };
 }
 
+/**
+ * A run with no review loop that the fix-round cap stopped (TASK-3448's
+ * `recordFixRound`): one entry per change, under the review key — a run's
+ * change waits on one thing at a time. Counts and ids only: the open point
+ * can be a checker's words and is never put in `ask`.
+ */
+export function fixRoundsOutDecision(f: { runId: string; projectId: string | null; rounds: number; max: number }): OpenDecisionInput {
+  return {
+    key: reviewDecisionKey(f.runId),
+    kind: "capped",
+    reason: "fixRoundsOut",
+    params: { round: f.rounds, maxRounds: f.max },
+    runId: f.runId,
+    projectId: f.projectId,
+    askedBy: "box",
+    effect: "resumeRun",
+    ask: `Run ${f.runId} stopped at the fix-round cap: ${plural(f.rounds, "fix round", "fix rounds")} of ${f.max} did not clear it. Give it one more round?`,
+    unblocks: "One more round resumes the run in the same session with what is still open, and checks its work again when it finishes.",
+    choices: [{ id: "anotherRound", label: "One more round", recommended: true }, { id: "leave", label: "Leave it to me" }],
+  };
+}
+
 /** A question or blocker a single run sent the assistant (coding-run-report.ts). `text` is the run's own. */
 export function runQuestionDecision(f: { runId: string; projectId: string | null; text: string }): OpenDecisionInput {
   return {
@@ -469,7 +495,7 @@ export function runQuestionDecision(f: { runId: string; projectId: string | null
 // answered there too (effect "team"). A team waits on one thing at a time: its
 // pull request, its rejected tasks, or work that did not land.
 
-export type TeamDecisionWait = "pr" | "tasks" | "unlanded";
+export type TeamDecisionWait = "pr" | "tasks" | "unlanded" | "fixcap";
 
 export function teamDecisionKey(teamId: string, wait: TeamDecisionWait): string {
   return `team:${teamId}:${wait}`;
@@ -553,6 +579,30 @@ export function teamTasksDecision(f: { teamId: string; projectId: string | null;
     ask: `Coding team ${f.teamId} ended with ${which} rejected after ${ids.length === 1 ? "its" : "their"} two tries. Try again?`,
     unblocks: `Trying again offers ${ids.length === 1 ? "it" : "them"} to a worker once more and brings the team back to work on the rest of its plan.`,
     choices: [{ id: "tryAgain", label: "Try again", recommended: true }, { id: "leave", label: "Leave it" }],
+  };
+}
+
+/**
+ * A team the fix-round cap stopped on one task (`board.fixCap`, TASK-3448).
+ * Counts and ids only: the open point is a reviewer's or a check's words.
+ */
+export function teamFixRoundsOutDecision(f: { teamId: string; projectId: string | null; taskId: string | null; rounds: number; max: number }): OpenDecisionInput {
+  const task = typeof f.taskId === "string" && PARAM_STRING_RE.test(f.taskId) ? f.taskId : null;
+  const params: DecisionParams = { round: f.rounds, maxRounds: f.max };
+  if (task) params.taskId = task;
+  return {
+    key: teamDecisionKey(f.teamId, "fixcap"),
+    kind: "capped",
+    reason: "teamFixRoundsOut",
+    params,
+    teamId: f.teamId,
+    taskId: task,
+    projectId: f.projectId,
+    askedBy: "box",
+    effect: "team",
+    ask: `Coding team ${f.teamId} stopped at the fix-round cap: ${task ? `task ${task}` : "a task"} used ${plural(f.rounds, "fix round", "fix rounds")} of ${f.max} and still was not accepted. Give it one more round?`,
+    unblocks: `One more round offers ${task ? `task ${task}` : "that task"} once more and brings the team back to work; every other task keeps its cap.`,
+    choices: [{ id: "anotherRound", label: "One more round", recommended: true }, { id: "leave", label: "Leave it to me" }],
   };
 }
 

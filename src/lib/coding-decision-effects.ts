@@ -97,6 +97,10 @@ export async function runDecisionEffect(entry: DecisionEntry): Promise<DecisionE
       }
       case "resumeRun": {
         if (!entry.runId) return failed("The decision names no run.");
+        if (choice === "anotherRound") {
+          const lib = await import("@/lib/coding-agent");
+          return await lib.answerFixCapDecision(entry.runId);
+        }
         if (choice !== "tryAgain") return failed(`"${choice}" does nothing for this decision.`);
         const lib = await import("@/lib/coding-agent");
         const run = await lib.resumeRun(entry.runId);
