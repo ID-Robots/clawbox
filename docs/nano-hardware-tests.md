@@ -244,6 +244,7 @@ started minute spent waiting, and never less than 20.
 | GitHub (`ubuntu-latest`), every PR | `shellcheck` over `scripts/nano-tests/` and its self-test (`scripts/nano-tests/selftest.sh`, also run by `npm test` through `src/tests/unit/nano-tests-runner.test.ts`) — the runner, with fixture tests and a stub `nano-ci`, no board. `npm test` also covers the docs-only classifier (`src/tests/unit/nano-tests-needs-board.test.ts`). |
 | GitHub (`ubuntu-latest`), this workflow | **Needs a board?** (`plan`): the gate, the changed files and the docs-only verdict. **PR comment**: the results section of the PR's CI Summary comment. Neither touches the lab. |
 | The nano-lab runner (`self-hosted, nano-lab`) | The board job of `.github/workflows/nano-hardware-tests.yml` and `scripts/nano-tests/run.sh` |
+| GitHub (`ubuntu-24.04`), dispatch and the promotion PR only | **On-device tests (cloud VM)**: the same suite on a fresh cloud VM, see [On a fresh cloud VM](#on-a-fresh-cloud-vm) |
 | One reserved board | Only what `nano-ci ssh` runs there, as the `clawbox` user |
 
 The runner host reaches a board **only** through its `nano-ci` helper. This
@@ -427,6 +428,91 @@ board: `nano-lease list` shows it still leased to `ci`, and it is recycled by
 hand the same way, `nano-ci recycle <serial>`. Its lease would expire after 24
 hours, but only a reflashed board is ever handed to a run again, so recycle it
 rather than wait.
+
+## On a fresh cloud VM
+
+**On-device tests (cloud VM)** (`nano-vm-tests`, TASK-3414) runs the same
+suite beside the board job on a Hetzner Cloud server made for the run. It is
+not a required check and does not replace the board. On GitHub's own runner
+(`ubuntu-24.04`), never the lab host, which must not hold the cloud token, it:
+
+1. makes a throwaway SSH key (the private half never leaves the runner) and a
+   server: Ubuntu 22.04, `cax21`, IPv4 only, labelled `ci=clawbox-nano-tests`,
+   `run=<run id>` and `attempt=<n>`. The address is masked in the log as soon
+   as the API returns it and is redacted to `<board-ip>` everywhere else;
+2. installs the commit under test in cloud-VM mode, as
+   `scripts/trial/build-image.sh` steps 1–3 make the trial image:
+   `/etc/clawbox/cloud-vm.env`, the `clawbox` user, a full clone,
+   `CLAWBOX_BRANCH=<branch> CLAWBOX_EDITION=openclaw bash install.sh`, then
+   first setup with a random password nobody keeps and ClawBox AI unset. The
+   branch is `pin`'s, made at exactly that commit (install.sh installs a
+   branch, never a SHA), and the job checks the VM's `HEAD` before the suite;
+3. runs `scripts/nano-tests/run.sh` with `NANO_CI` set to
+   `scripts/nano-tests/vm-ci.sh` — the `nano-ci` verbs over plain SSH, its key,
+   address and state taken from the environment (`VM_CI_KEY`, `NANO_IP`,
+   `VM_CI_STATE`, `VM_CI_KNOWN_HOSTS`; see the file's head) — every test, the
+   long tier off;
+4. deletes the server, whatever happened, and publishes like the board job:
+   the redacted artifact `nano-vm-results-<run id>-<attempt>` (with the
+   install's own log, `vm-install.log`), the job summary, and a *Nano tests on
+   a cloud VM* section of its own in the PR's CI Summary comment.
+
+**When:** a dispatch of this workflow — so also the night run, which is one —
+and the `beta` → `main` promotion PR from this repository. No other pull
+request, whatever its labels. As for the board, a docs-only promotion or
+`skip-nano` starts nothing.
+
+**The secret:** `HCLOUD_CI_TOKEN`, a repository secret holding a read & write
+API token of a Hetzner Cloud project kept for CI. Only the steps that call the
+cloud API read it. Without it the job's first step prints the notice *Cloud VM
+tests skipped*, every later step is skipped, the job ends green and the PR
+comment says *skipped — no cloud token*: a missing secret never fails a PR.
+
+**Cost guard:**
+
+| Guard | How |
+|---|---|
+| One VM at a time | the job's concurrency group `nano-cloud-vm` is one for the whole repository; a running job is never cancelled, the next waits (a newer one replaces a waiting one) |
+| Time limits | 150 min for the job, with every step capped (install 45, suite 50) and the caps adding up to 142, so the delete always has its time |
+| Labels | `ci=clawbox-nano-tests` and the run id, on the server and on its SSH key |
+| Sweep | before a server is made, every server and SSH key labelled `ci=clawbox-nano-tests` that is older than 3 h is deleted |
+| Delete | `if: always()`, found by the run's label (so a server a timed-out create left goes too), asked again until none is listed; the job fails with *Cloud VM NOT deleted* when it cannot see that |
+
+### A leftover server
+
+The sweep runs only when the next job does. To find and delete one by hand
+(only ever a server with that label: the project may hold others):
+
+```bash
+curl -sS -H "Authorization: Bearer $HCLOUD_TOKEN" \
+  'https://api.hetzner.cloud/v1/servers?label_selector=ci%3Dclawbox-nano-tests' |
+  jq -r '.servers[] | "\(.id) \(.created) run=\(.labels.run)"'
+curl -sS -X DELETE -H "Authorization: Bearer $HCLOUD_TOKEN" https://api.hetzner.cloud/v1/servers/<id>
+```
+
+or `hcloud server list -l ci=clawbox-nano-tests` and `hcloud server delete
+<id>`; the run's SSH key the same way (`ssh_keys?label_selector=…`,
+`hcloud ssh-key list -l …`).
+
+### What a fresh VM lacks
+
+A lab board arrives provisioned by the lab's reflash service: first setup
+done, ClawBox AI connected, the coding agent on. The job completes first
+setup itself but connects no model and takes no second secret, so on the VM
+these cannot pass:
+
+- `30-chat-turn` and the chat turn in `75-full-reboot`: the main agent has no
+  provider;
+- the tests that start a coding run or a coding team: `40-coding-agent-run`,
+  `43-coding-run-keepalive`, `44-coding-run-assistant-message`,
+  `46-coding-run-launcher-watcher`, `47-coding-run-launcher-watcher-midrun`,
+  `60-media-tools`, `80-coding-team-branches` and `81-coding-team-busy-slot`
+  (Claude Code reaches its model through ClawBox AI).
+
+Others may skip or fail for hardware a VM does not have (a Jetson GPU, a WiFi
+radio); the first real run shows which. Until the owner provides a model for
+CI — a ClawBox AI account (or another provider's key) as a second secret, and a
+step that connects the VM to it before the suite — this job is red.
 
 ## The tests
 
