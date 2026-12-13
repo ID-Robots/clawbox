@@ -305,6 +305,15 @@ const DEVICE_POLL_FLOOR_S = 5;
 const CLAUDE_INSTALL_POLL_MS = 5_000;
 
 /**
+ * How long a timed status read (the re-reads while the box installs `claude`
+ * again) may hold the setting writes queued behind it before it is given up.
+ * The status route reads only the box's own disk and services, a few seconds
+ * at worst on a busy box; half a minute is far past that, and a setting
+ * change still starts within it.
+ */
+const TIMED_READ_DEADLINE_MS = 30_000;
+
+/**
  * The poll cadence the route answered, as seconds this card may use.
  *
  * Clamped to GitHub's own floor, and NOT `interval ?? 5`: a route that
@@ -385,11 +394,13 @@ export default function CodingAgentSettingsPanel() {
 
   /** The switch and the settings — the half of the panel that must render
    *  whatever GitHub is doing. */
-  const loadStatus = useCallback(async () => {
+  const loadStatus = useCallback(async (signal?: AbortSignal) => {
     try {
-      const s = await fetch("/setup-api/coding-agent/status", { cache: "no-store" });
+      const s = await fetch("/setup-api/coding-agent/status", { cache: "no-store", signal });
       if (!s.ok) throw new Error("status");
       const next = await s.json() as AgentStatus;
+      // Past its deadline (a timed read, below) the answer sets nothing.
+      if (signal?.aborted) throw new Error("status");
       setStatus(next);
       setAuthorNameDraft(prev => (prev === null ? (next.gitAuthorName ?? "") : prev));
       setAuthorEmailDraft(prev => (prev === null ? (next.gitAuthorEmail ?? "") : prev));
@@ -435,7 +446,14 @@ export default function CodingAgentSettingsPanel() {
   const timedRead = useCallback(() => {
     if (timedReadOut.current) return;
     timedReadOut.current = true;
-    writeChain.current = writeChain.current.then(() => loadStatus()).finally(() => { timedReadOut.current = false; });
+    // On the chain, so a setting saved after it was asked is never undone by
+    // it; with a deadline, so a read the box never answers does not hold
+    // every setting change queued behind it.
+    writeChain.current = writeChain.current.then(() => {
+      const abort = new AbortController();
+      const deadline = setTimeout(() => abort.abort(), TIMED_READ_DEADLINE_MS);
+      return loadStatus(abort.signal).finally(() => clearTimeout(deadline));
+    }).finally(() => { timedReadOut.current = false; });
   }, [loadStatus]);
 
   // The box is installing a missing `claude` again (TASK-3412): about a

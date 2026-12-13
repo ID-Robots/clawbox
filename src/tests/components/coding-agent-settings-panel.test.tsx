@@ -441,6 +441,40 @@ describe("a box installing a missing claude again", () => {
     }
   });
 
+  it("gives up a timed status read the box never answers, so a setting change is sent", async () => {
+    vi.useFakeTimers();
+    try {
+      stubFetch({ enabled: true, readiness: INSTALLING as typeof NOT_READY });
+      const answer = vi.mocked(globalThis.fetch).getMockImplementation()!;
+      render(<CodingAgentSettingsPanel />);
+      await act(async () => { await vi.advanceTimersByTimeAsync(50); });
+      const toggle = screen.getByRole("switch", { name: SWITCH });
+      // From here the box takes the status GET and never answers it; the
+      // request ends only when the page aborts it, as a browser's fetch does.
+      let aborted = 0;
+      vi.mocked(globalThis.fetch).mockImplementation(async (input, init) => {
+        if (input.toString().startsWith("/setup-api/coding-agent/status")) {
+          return new Promise<Response>((_, reject) => {
+            init?.signal?.addEventListener("abort", () => { aborted += 1; reject(new DOMException("aborted", "AbortError")); });
+          });
+        }
+        return answer(input, init);
+      });
+      await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+
+      fireEvent.click(toggle);
+      await act(async () => { await vi.advanceTimersByTimeAsync(50); });
+      expect(posts).not.toContainEqual({ url: "/setup-api/coding-agent/enable", body: { enabled: false } });
+
+      await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
+      expect(aborted).toBe(1);
+      expect(posts).toContainEqual({ url: "/setup-api/coding-agent/enable", body: { enabled: false } });
+      expect(toggle).toHaveAttribute("aria-checked", "false");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   /**
    * Holds the next request to `url`: the box answers it as of the moment it
    * is asked (the stub's state then), and the answer arrives on `release()`.
