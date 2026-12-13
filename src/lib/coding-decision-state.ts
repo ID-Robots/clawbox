@@ -48,6 +48,7 @@ export const DECISION_REASONS = [
   "reviewHeld",
   "reviewUnvouched",
   "deliverableMissing",
+  "finishStepsFailed",
   "fixRoundsOut",
   "runQuestion",
   "teamPrGreen",
@@ -446,6 +447,28 @@ export function deliverableDecision(f: { runId: string; projectId: string | null
     ask: `Run ${f.runId} stopped after ${plural(f.attempts, "attempt", "attempts")} without leaving its deliverable. Try again?`,
     unblocks: "Trying again resumes the run in the same session, with everything it did still on disk.",
     choices: [{ id: "tryAgain", label: "Try again", recommended: true }, { id: "leave", label: "Leave it" }],
+  };
+}
+
+/**
+ * A run whose project finish steps still fail after its go at them
+ * (settleFinishSteps' needs_owner verdict). A given-up run waits on one thing,
+ * so it shares the deliverable's key. Counts only: a step's name, command or
+ * output is never in the words.
+ */
+export function finishStepsFailedDecision(f: { runId: string; projectId: string | null; steps: number }): OpenDecisionInput {
+  return {
+    key: deliverableDecisionKey(f.runId),
+    kind: "capped",
+    reason: "finishStepsFailed",
+    params: { steps: f.steps },
+    runId: f.runId,
+    projectId: f.projectId,
+    askedBy: "box",
+    effect: "resumeRun",
+    ask: `Run ${f.runId} finished its work, but ${plural(f.steps, "finish step", "finish steps")} still ${f.steps === 1 ? "fails" : "fail"} after it had its go at them. Try again?`,
+    unblocks: "Trying again resumes the run in the same session, and the finish steps judge its work again when it finishes.",
+    choices: [{ id: "tryAgain", label: "Try again", recommended: true }, { id: "leave", label: "Leave it to me" }],
   };
 }
 

@@ -48,6 +48,9 @@ vi.mock("@/lib/coding-run-notes", async (importOriginal) => {
     },
   };
 });
+// The desktop notice ring the decision inbox posts to: watched, never written.
+const ring = vi.hoisted(() => ({ pushPendingAction: vi.fn<(action: Record<string, unknown>, id?: string) => Promise<{ id: string; ts: number }>>(async () => ({ id: "x", ts: 1 })) }));
+vi.mock("@/lib/pending-actions", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/pending-actions")>()), ...ring }));
 const openPullRequest = vi.hoisted(() => vi.fn(async () => ({ ok: false, detail: "no remote" })));
 vi.mock("@/lib/coding-pr", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/coding-pr")>()),
@@ -66,8 +69,10 @@ vi.mock("@/lib/coding-finish-steps-run", async (importOriginal) => ({
 }));
 
 type Lib = typeof import("@/lib/coding-agent");
+type Inbox = typeof import("@/lib/coding-decisions");
 
 let lib: Lib;
+let inbox: Inbox;
 let base: string;
 let root: string;
 let binDir: string;
@@ -137,10 +142,12 @@ beforeEach(async () => {
   plan.steps = [FIXED];
   plan.on = true;
   spawnFault.once = false;
+  ring.pushPendingAction.mockClear();
   openPullRequest.mockClear();
   projectFinishStepsPlan.mockClear();
   vi.resetModules();
   lib = await import("@/lib/coding-agent");
+  inbox = await import("@/lib/coding-decisions");
   projectDir = path.join(root, "data", "code-projects", "site");
   fs.mkdirSync(projectDir, { recursive: true });
   fs.writeFileSync(path.join(projectDir, "project.json"), JSON.stringify({ projectId: "site", name: "site" }));
@@ -221,6 +228,72 @@ describe("a failing finish step", () => {
     expect(run.finishSteps).toMatchObject({ handedBack: false, verdict: "needs_owner" });
     expect(run.progress.join("\n")).toContain("Stopped at the fix-round cap (1 of 1): waiting for the owner");
     expect(announceCodingAgent).toHaveBeenCalledTimes(1);
+    // The cap's own entry, and no "try again?" beside it (TASK-3449).
+    expect(inbox.listDecisions().map((e) => e.reason)).toEqual(["fixRoundsOut"]);
+  });
+});
+
+describe("a run whose finish steps still fail, in the decision inbox (TASK-3449)", () => {
+  const OWNER = { by: "owner" as const, via: "app" as const, name: "owner" };
+
+  async function stillFailing(fixOn = Infinity) {
+    installHarness(fixOn);
+    const started = await lib.startRun({ task: "build it", projectId: "site", source: "owner" });
+    const run = await settledForGood(started.id);
+    expect(run.status).toBe("gave_up");
+    return run;
+  }
+
+  it("opens exactly one capped / finishStepsFailed entry, announced once, in the box's own words", async () => {
+    const run = await stillFailing();
+    const open = inbox.listDecisions();
+    expect(open).toHaveLength(1);
+    expect(open[0]).toMatchObject({ key: `deliverable:${run.id}`, kind: "capped", reason: "finishStepsFailed", runId: run.id, params: { steps: 1 }, effect: "resumeRun", askedBy: "box" });
+    expect(open[0].choices.map((c) => c.id)).toEqual(["tryAgain", "leave"]);
+    expect(`${open[0].ask} ${open[0].unblocks}`).not.toMatch(/Fixed file|fixed\.txt|exited/);
+    const opened = ring.pushPendingAction.mock.calls.filter(([a]) => a.phase === "opened" && a.decisionId === open[0].id);
+    expect(opened).toHaveLength(1);
+  });
+
+  it("Try again resumes the run in its session, the steps judge it again, and the entry is closed", async () => {
+    const run = await stillFailing(3);
+    const [entry] = inbox.listDecisions();
+    announceCodingAgent.mockClear();
+    const { entry: done } = await inbox.answerDecision(entry.id, { choiceId: "tryAgain" }, OWNER);
+    expect(done).toMatchObject({ status: "closed", closedReason: "answered", outcome: { ok: true } });
+    const after = await settledForGood(run.id);
+    expect(after.status).toBe("completed");
+    expect(after.finishSteps).toMatchObject({ verdict: "passed" });
+    expect(stdinLog()).toHaveLength(3);
+    expect(inbox.listDecisions()).toEqual([]);
+  });
+
+  it("Leave closes the entry and touches nothing", async () => {
+    const run = await stillFailing();
+    const [entry] = inbox.listDecisions();
+    const { entry: done } = await inbox.answerDecision(entry.id, { choiceId: "leave" }, OWNER);
+    expect(done).toMatchObject({ status: "closed", outcome: { ok: true } });
+    const still = lib.getRun(run.id)!;
+    expect(still).toMatchObject({ status: "gave_up", resumable: true, error: run.error });
+    expect(stdinLog()).toHaveLength(2);
+  });
+
+  it("a team's run opens none: its team asks", async () => {
+    installHarness();
+    const started = await lib.startRun({ task: "build it", projectId: "site", source: "owner", team: { id: "team-abcd1234", role: "worker", taskId: "t1" } });
+    await vi.waitFor(() => { expect(lib.getRun(started.id)?.status).not.toBe("running"); }, { timeout: 30_000, interval: 50 });
+    await new Promise((r) => setTimeout(r, 100));
+    expect(inbox.listDecisions({ status: "all" })).toEqual([]);
+  });
+
+  it("the owner's own Resume supersedes it", async () => {
+    const run = await stillFailing(3);
+    const [entry] = inbox.listDecisions();
+    announceCodingAgent.mockClear();
+    await lib.resumeRun(run.id);
+    expect(inbox.getDecision(entry.id)).toMatchObject({ status: "closed", closedReason: "superseded" });
+    await settledForGood(run.id);
+    expect(inbox.listDecisions()).toEqual([]);
   });
 });
 

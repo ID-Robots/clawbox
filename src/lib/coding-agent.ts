@@ -399,6 +399,7 @@ import { carriesHoldLabel, isProtectedMergeBase } from "@/lib/coding-review-stat
 import {
   deliverableDecision,
   deliverableDecisionKey,
+  finishStepsFailedDecision,
   fixRoundsOutDecision,
   reviewDecision,
   reviewDecisionKey,
@@ -12812,6 +12813,12 @@ async function settleFinishStepsHeld(run: CodingRun, state: LiveRun, restoreCarr
     persist(true);
     console.error(`[coding-agent] ${run.id} needs the owner: finish steps still fail (${failed.length})`);
     announceGatedRun(run);
+    // The decision inbox: "try again?" — unless the fix-round cap stopped it
+    // (that stop opened its own entry) or the owner pressed Stop. A team's run
+    // is its team's to ask about; a review-loop turn is the loop's.
+    if (capDetail === null && state.endRequested !== "stop" && !run.team && !run.reviewLoopOf) {
+      openDecision(finishStepsFailedDecision({ runId: run.id, projectId: run.projectId, steps: failed.length }));
+    }
     return "go_on";
   }
   if (decided?.action === "passed" && decided.record.steps.some((s) => s.result === "pass")) pushProgress(run, RUNNER_STEP.finishStepsPassed);

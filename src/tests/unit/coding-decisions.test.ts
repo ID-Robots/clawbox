@@ -161,6 +161,12 @@ describe("opening an entry", () => {
     }
     expect(store.openDecision(state.deliverableDecision({ runId: RUN, projectId: null, attempts: 1 }))?.choices.map((c) => c.id)).toEqual(["tryAgain", "leave"]);
     expect(store.openDecision(state.runQuestionDecision({ runId: RUN, projectId: null, text: "Which port?" }))?.choices.map((c) => c.id)).toEqual(["reply", "leave"]);
+    // Finish steps that still fail (TASK-3449): the given-up run's one key, counts only in the words.
+    const steps = state.finishStepsFailedDecision({ runId: "run-steps001", projectId: "p1", steps: 2 });
+    expect(steps).toMatchObject({ key: "deliverable:run-steps001", kind: "capped", reason: "finishStepsFailed", params: { steps: 2 }, effect: "resumeRun", askedBy: "box" });
+    expect(steps.ask).toBe("Run run-steps001 finished its work, but 2 finish steps still fail after it had its go at them. Try again?");
+    expect(state.finishStepsFailedDecision({ runId: "run-steps001", projectId: null, steps: 1 }).ask).toContain("1 finish step still fails");
+    expect(store.openDecision(steps)?.choices).toEqual([{ id: "tryAgain", label: "Try again", recommended: true }, { id: "leave", label: "Leave it to me" }]);
     // A protected base is never offered a merge, even an unvouched one.
     expect(state.reviewDecision({ ...facts, reason: "reviewUnvouched", protectedBase: true }).choices.map((c) => c.id)).toEqual(["leave"]);
   });
