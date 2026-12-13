@@ -436,11 +436,12 @@ export function acceptanceBrief(input: { checks: readonly AcceptanceCheck[]; dra
       '{"checks": [{"text": "…", "evidence": "test" | "command" | "screenshot" | "file"}]}.',
       "Each is one line (at most 300 characters) that someone who never saw your work can verify: what to run or look at, and what it must show",
       "(test: a test that must pass; command: a command and the result it must give; screenshot: a page or screen to capture and what it must show; file: a file that must exist and hold something).",
-      "When you finish, a separate checker verifies every check and any check it fails comes back to you once — so make them the real definition of done, then work to them.",
+      "A check is about the files and what the project does, never about which branch the work is on, whether it is committed, or what git status shows: the box moves the work between branches and commits it itself.",
+      "When you finish, a separate checker verifies every check and any check it fails comes back to you — so make them the real definition of done, then work to them.",
     ].join(" ");
   }
   return [
-    "Acceptance checks: this run is done when these checks hold. When you finish, a separate checker verifies each one, and any check it fails comes back to you once. Work to them; do not rewrite them.",
+    "Acceptance checks: this run is done when these checks hold. When you finish, a separate checker verifies each one, and any check it fails comes back to you. Work to them; do not rewrite them.",
     listLines(input.checks),
   ].join("\n");
 }

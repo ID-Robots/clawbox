@@ -188,6 +188,15 @@ describe("what the builder and the checker are told", () => {
     expect(brief).toContain('"evidence": "test" | "command" | "screenshot" | "file"');
   });
 
+  it("keeps a drafted check off git state — branch, commit, git status — which the box moves itself, and promises no single round back", () => {
+    const brief = acceptanceBrief({ checks: [], draftFile: "/evidence/acceptance.json" });
+    expect(brief).toContain("A check is about the files and what the project does, never about which branch the work is on, whether it is committed, or what git status shows: the box moves the work between branches and commits it itself.");
+    for (const b of [brief, acceptanceBrief({ checks: checks(), draftFile: "/evidence/acceptance.json" })]) {
+      expect(b).toContain("comes back to you");
+      expect(b).not.toContain("comes back to you once");
+    }
+  });
+
   it("tells it to work to the list it was given", () => {
     const brief = acceptanceBrief({ checks: checks(), draftFile: "/evidence/acceptance.json" });
     expect(brief).toContain("Work to them; do not rewrite them.");

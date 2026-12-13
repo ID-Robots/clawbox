@@ -708,6 +708,10 @@ describe("a plan's acceptance checks (TASK-3451)", () => {
     expect(asked).toMatch(/a task you give none has its worker draft them/);
   });
 
+  it("keeps a planned check off git state — branch, commit, git status — which the box moves itself", () => {
+    expect(withPlannedChecks(PLANNER_BRIEF)).toContain("A check is about the files and what the project does, never about which branch the work is on, whether it is committed, or what git status shows: the box moves the work between branches and commits it itself.");
+  });
+
   it("reads a task's list with the acceptance reader — ids by position, the planner's as the agent's — and leaves a task without one as it was", () => {
     const out = parsePlan(JSON.stringify({ tasks: [
       { task_description: "Scaffold index.html", files_hint: ["index.html"], checks: three },
