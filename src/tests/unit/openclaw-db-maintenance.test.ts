@@ -110,6 +110,10 @@ case "$1 $2" in
     # The running gateway's memory.search: it builds the index in place, then answers.
     if [ "\${OC_SEARCH_EXIT:-0}" != 0 ]; then echo "\${OC_SEARCH_STDERR:-}" >&2; exit "$OC_SEARCH_EXIT"; fi
     case "$*" in *'"agentId": "gone"'*) echo "GatewayClientRequestError: unknown agentId" >&2; exit 1 ;; esac
+    # Its first OC_SEARCH_DIRTY_ASKS answers come while its own indexing still runs.
+    if [ "$(grep -c '^gateway call' "$OC_CALLS")" -le "\${OC_SEARCH_DIRTY_ASKS:-0}" ]; then
+      echo '{"agentId":"main","results":[],"stale":true,"warning":"Memory index has pending updates. Results use the last published index."}'; exit 0
+    fi
     write_meta
     reply="\${OC_SEARCH_REPLY:-}"
     [ -n "$reply" ] || reply='{"agentId":"main","results":[]}'
@@ -1495,6 +1499,29 @@ describe.skipIf(!hasPython3)("openclaw-db-maintenance.py memory-rebuild (after t
       lastError: `memory.search on the running gateway: ${warning}`,
     });
     expect(r.out).toMatch(/WARN: memory index rebuild failed \(memory\.search on the running gateway: Memory index is stale/);
+  });
+
+  it("asks again while the gateway's own indexing still runs, and settles once the answer is current", async () => {
+    // Seen on a board right after a gateway start: the first answer came from
+    // the last published index, the next ones were current.
+    writeFileSync(rebuildRecord(), JSON.stringify({ pending: true, reasons: ["sources"] }));
+    await rebuild({ OC_OFFLINE_ONLY: OFFLINE_ONLY, OC_SEARCH_DIRTY_ASKS: "2" });
+    const search = SEARCH('{"maxResults": 1, "query": "ClawBox"}');
+    expect(calledWith()).toEqual(["memory index --force", search, search, search]);
+    const rec = JSON.parse(readFileSync(rebuildRecord(), "utf-8"));
+    expect(rec).toMatchObject({ pending: false });
+    expect(rec.lastError).toBeUndefined();
+  });
+
+  it("stops asking an index whose updates stay pending, and keeps the core's reason", async () => {
+    writeFileSync(rebuildRecord(), JSON.stringify({ pending: true, reasons: ["sources"] }));
+    await rebuild({ OC_OFFLINE_ONLY: OFFLINE_ONLY, OC_SEARCH_DIRTY_ASKS: "99" });
+    expect(calledWith().filter((call) => call.startsWith("gateway call"))).toHaveLength(12);
+    expect(JSON.parse(readFileSync(rebuildRecord(), "utf-8"))).toMatchObject({
+      pending: true,
+      attempts: 1,
+      lastError: "memory.search on the running gateway: Memory index has pending updates. Results use the last published index.",
+    });
   });
 
   it("records what the gateway call said when it failed, not only its exit code", async () => {

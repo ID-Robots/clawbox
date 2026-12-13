@@ -204,6 +204,10 @@ EMBED_LOCK_FILE = "local-embeddings.state.lock"
 # the gateway is up. Its one online way in is the gateway's own
 # `memory.search`, which builds an index with no chunks or no identity in place.
 MEMORY_CLI_OFFLINE_ONLY = re.compile(r"This command is offline-only|requires exclusive offline state ownership")
+# While its own background indexing runs, the gateway's search answers at once
+# from the last published index — stale, "Memory index has pending updates ...
+# Retry after background indexing" — so that answer is asked again, this often.
+MEMORY_PENDING_ASKS = 12
 
 # Free-page share above which a database is compacted.
 DEFAULT_THRESHOLD = 0.30
@@ -2720,17 +2724,22 @@ def _rebuild_online(binary, args):
         if agent_id:
             params["agentId"] = agent_id
         step = "memory.search on the running gateway" + (" (agent %s)" % agent_id if agent_id else "")
-        rc, out, err = _run(binary, ["gateway", "call", "memory.search", "--params", json.dumps(params, sort_keys=True),
-                                     "--json", "--timeout", str(args.index_timeout * 1000)], args.index_timeout + 30)
-        if agent_id and rc != 0 and "unknown agentId" in err + out:
-            return SKIP  # a folder left by an agent the gateway no longer serves
-        reply = last_json_object(out) if rc == 0 else None
-        # A search's answer, not just any object: it carries the results.
-        if not isinstance(reply, dict) or not isinstance(reply.get("results"), list):
-            return _failed(step, rc, out, err)
-        if reply.get("stale") is True:
-            return "%s: %s" % (step, reply.get("warning") or reply.get("error") or "the index is still stale")
-        return None
+        for asked in range(1, MEMORY_PENDING_ASKS + 1):
+            rc, out, err = _run(binary, ["gateway", "call", "memory.search", "--params", json.dumps(params, sort_keys=True),
+                                         "--json", "--timeout", str(args.index_timeout * 1000)], args.index_timeout + 30)
+            if agent_id and rc != 0 and "unknown agentId" in err + out:
+                return SKIP  # a folder left by an agent the gateway no longer serves
+            reply = last_json_object(out) if rc == 0 else None
+            # A search's answer, not just any object: it carries the results.
+            if not isinstance(reply, dict) or not isinstance(reply.get("results"), list):
+                return _failed(step, rc, out, err)
+            if reply.get("stale") is not True:
+                return None
+            why = reply.get("warning") or reply.get("error") or "the index is still stale"
+            # Its own indexing still running is asked again; any other reason is final.
+            if "pending updates" not in why or asked == MEMORY_PENDING_ASKS:
+                return "%s: %s" % (step, why)
+            time.sleep(args.poll_seconds)
 
     SKIP = object()
     dbs = discover(args.state_dir, args.config) if args.state_dir else []
