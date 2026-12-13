@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getRun, noteTeamMessageSent } from "@/lib/coding-agent";
 import { deliverRunReport } from "@/lib/coding-agent-notify";
+import { openDecision } from "@/lib/coding-decisions";
 import { reportToAssistant } from "@/lib/coding-run-report";
 import { TeamMessageError, type TeamMessageRefusal } from "@/lib/coding-team-messages";
 import { requireSession } from "@/lib/route-auth";
@@ -56,7 +57,7 @@ export async function POST(request: Request) {
   try {
     const sent = await reportToAssistant(
       { runId: body.runId, kind: body.kind, text: body.text },
-      { getRun, note: noteTeamMessageSent, deliver: deliverRunReport },
+      { getRun, note: noteTeamMessageSent, deliver: deliverRunReport, openDecision },
     );
     return NextResponse.json(sent);
   } catch (err) {

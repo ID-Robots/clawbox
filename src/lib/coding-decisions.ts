@@ -1,0 +1,315 @@
+/**
+ * The decision inbox's store: `coding-decisions.json` in the data folder.
+ *
+ * One entry for every point where a Coding Agent run or team waits on a person
+ * (shapes and words: coding-decision-state.ts). Other modules call
+ * `openDecision` at the moment they start waiting; a person — or the assistant
+ * on the owner's word — answers through `answerDecision`, which closes the
+ * entry and then does what the answer asks (coding-decision-effects.ts).
+ *
+ * THE FILE. Read, changed and written in one synchronous step — no await
+ * between the read and the write — so two answers in this process can never
+ * both see an entry open. Written beside itself and renamed in (a crash leaves
+ * the old file or the new, never half of one), mode 0600: an entry can carry a
+ * run's question and the owner's answer. Open entries are all kept; closed
+ * ones, the newest MAX_CLOSED_DECISIONS.
+ *
+ * NEVER IN THE WAY. `openDecision` and `supersedeDecisions` are called from
+ * the run engine's settle paths and never throw: an inbox that cannot be
+ * written costs the inbox entry, never the run's ending.
+ */
+import crypto from "crypto";
+import fs from "fs";
+import path, { untraced } from "@/lib/runtime-path";
+import { DATA_DIR } from "@/lib/config-store";
+import {
+  MAX_DECISION_ANSWER_CHARS,
+  isDecisionChoiceId,
+  normalizeOpenDecision,
+  parseDecisionEntry,
+  type DecisionAnswerBy,
+  type DecisionAnswerVia,
+  type DecisionChoiceId,
+  type DecisionEntry,
+  type DecisionStatus,
+  type OpenDecisionInput,
+} from "@/lib/coding-decision-state";
+import { announceDecision, announceDecisionClosed } from "@/lib/coding-decision-notify";
+
+export const DECISIONS_FILE = "coding-decisions.json";
+export const MAX_CLOSED_DECISIONS = 200;
+export const DEFAULT_DECISION_LIST_LIMIT = 100;
+
+export function decisionsPath(): string {
+  return path.join(DATA_DIR, DECISIONS_FILE);
+}
+
+export type DecisionErrorCode = "not_found" | "not_a_choice" | "text_required" | "invalid_text";
+
+/** A refusal of an answer, with a stable code the route maps to a status. */
+export class DecisionError extends Error {
+  constructor(public readonly code: DecisionErrorCode, message: string) {
+    super(message);
+    this.name = "DecisionError";
+  }
+}
+
+/** Who answered, and through what. */
+export interface DecisionAnswerer {
+  by: DecisionAnswerBy;
+  via: DecisionAnswerVia;
+  name?: string | null;
+}
+
+function readAll(): DecisionEntry[] {
+  let raw: string;
+  try {
+    raw = fs.readFileSync(decisionsPath(), "utf-8");
+  } catch {
+    return [];
+  }
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.map(parseDecisionEntry).filter((e): e is DecisionEntry => e !== null);
+  } catch (err) {
+    console.error("[coding-decisions] the inbox file does not parse; it is read as empty:", err instanceof Error ? err.message : err);
+    return [];
+  }
+}
+
+/** Keep every open entry and the newest closed ones. */
+function prune(list: DecisionEntry[]): DecisionEntry[] {
+  const closed = list
+    .filter((e) => e.status === "closed")
+    .sort((a, b) => (b.closedAt ?? 0) - (a.closedAt ?? 0))
+    .slice(0, MAX_CLOSED_DECISIONS);
+  const keep = new Set(closed.map((e) => e.id));
+  return list.filter((e) => e.status === "open" || keep.has(e.id));
+}
+
+function writeAll(list: DecisionEntry[]): void {
+  const file = decisionsPath();
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const tmp = untraced(`${file}.${process.pid}.${crypto.randomBytes(4).toString("hex")}.tmp`);
+  try {
+    fs.writeFileSync(tmp, JSON.stringify(prune(list), null, 1), { mode: 0o600 });
+    fs.renameSync(tmp, file);
+  } catch (err) {
+    try { fs.rmSync(tmp, { force: true }); } catch { /* nothing left to tidy */ }
+    throw err;
+  }
+}
+
+/**
+ * The one way the file changes: read, change, write, with nothing awaited in
+ * between. `fn` answers whether anything changed; nothing is written if not,
+ * nor when it throws.
+ */
+function mutate<T>(fn: (list: DecisionEntry[]) => { changed: boolean; value: T }): T {
+  const list = readAll();
+  const { changed, value } = fn(list);
+  if (changed) writeAll(list);
+  return value;
+}
+
+const clone = (e: DecisionEntry): DecisionEntry => JSON.parse(JSON.stringify(e)) as DecisionEntry;
+
+const ID_ALPHABET = "abcdefghijklmnopqrstuvwxyz0123456789";
+function newDecisionId(taken: ReadonlySet<string>): string {
+  for (;;) {
+    const bytes = crypto.randomBytes(8);
+    let id = "dec-";
+    for (const b of bytes) id += ID_ALPHABET[b % ID_ALPHABET.length];
+    if (!taken.has(id)) return id;
+  }
+}
+
+/**
+ * Open an entry for a waiting point, or answer the one already open for it.
+ *
+ * ONE OPEN ENTRY PER KEY. The same key with the same reason is the same wait
+ * — the open entry is answered back and nothing is announced again. The same
+ * key with a DIFFERENT reason means the wait changed (a review loop that ended
+ * green after it had stalled): the old entry is superseded and a new one
+ * opened. A new entry is announced once (coding-decision-notify.ts).
+ *
+ * Null when the input is not an entry or the store could not be written.
+ * Never throws.
+ */
+export function openDecision(input: OpenDecisionInput): DecisionEntry | null {
+  try {
+    const fields = normalizeOpenDecision(input);
+    if (!fields) {
+      console.error(`[coding-decisions] refused an entry that is not one (key ${typeof input?.key === "string" ? input.key : "?"})`);
+      return null;
+    }
+    const result = mutate((list) => {
+      const open = list.find((e) => e.status === "open" && e.key === fields.key);
+      if (open && open.reason === fields.reason) return { changed: false, value: { entry: clone(open), created: false, replaced: null as DecisionEntry | null } };
+      const now = Date.now();
+      let replaced: DecisionEntry | null = null;
+      if (open) {
+        open.status = "closed";
+        open.closedAt = now;
+        open.closedReason = "superseded";
+        replaced = clone(open);
+      }
+      const entry: DecisionEntry = { ...fields, id: newDecisionId(new Set(list.map((e) => e.id))), createdAt: now };
+      list.push(entry);
+      return { changed: true, value: { entry: clone(entry), created: true, replaced } };
+    });
+    if (result.replaced) void announceDecisionClosed(result.replaced);
+    if (result.created) void announceDecision(result.entry);
+    return result.entry;
+  } catch (err) {
+    console.error("[coding-decisions] could not open an entry:", err instanceof Error ? err.message : err);
+    return null;
+  }
+}
+
+/**
+ * The entries, newest first: `open` (the default), `closed`, or `all` — the
+ * open ones first. Never throws; a store that cannot be read lists nothing.
+ */
+export function listDecisions(opts: { status?: DecisionStatus | "all"; limit?: number } = {}): DecisionEntry[] {
+  const status = opts.status ?? "open";
+  const limit = typeof opts.limit === "number" && Number.isFinite(opts.limit)
+    ? Math.max(1, Math.min(1_000, Math.floor(opts.limit)))
+    : DEFAULT_DECISION_LIST_LIMIT;
+  const list = readAll();
+  const open = list.filter((e) => e.status === "open").sort((a, b) => b.createdAt - a.createdAt);
+  const closed = list.filter((e) => e.status === "closed").sort((a, b) => (b.closedAt ?? 0) - (a.closedAt ?? 0));
+  const picked = status === "open" ? open : status === "closed" ? closed : [...open, ...closed];
+  return picked.slice(0, limit);
+}
+
+export function getDecision(id: string): DecisionEntry | null {
+  if (typeof id !== "string") return null;
+  return readAll().find((e) => e.id === id) ?? null;
+}
+
+/** A typed answer: plain text, bounded; empty is none. */
+function answerText(raw: unknown): string | null {
+  if (raw === undefined || raw === null) return null;
+  if (typeof raw !== "string") throw new DecisionError("invalid_text", "An answer's text must be a string.");
+  const text = raw.replace(/\r\n?/g, "\n").trim();
+  if (!text) return null;
+  if (text.length > MAX_DECISION_ANSWER_CHARS) {
+    throw new DecisionError("invalid_text", `That answer is too long: at most ${MAX_DECISION_ANSWER_CHARS} characters.`);
+  }
+  if (/[\u0000-\u0008\u000b-\u001f\u007f]/.test(text)) throw new DecisionError("invalid_text", "An answer must be plain text.");
+  return text;
+}
+
+/**
+ * Answer an entry: CLAIM it, then do what the answer asks, once.
+ *
+ * The claim closes the entry with who answered and when, in one
+ * read-modify-write — so of two answers arriving together exactly one claims
+ * it, and the other gets `already: true` and runs nothing. Then the effect
+ * runs (coding-decision-effects.ts) and its outcome is written on the entry.
+ * An effect that FAILED re-opens the entry, outcome and all, so it can be
+ * answered again — unless a newer entry for the same waiting point has opened
+ * meanwhile, which then carries the wait.
+ *
+ * Throws DecisionError: `not_found`, `not_a_choice` (not one of this entry's
+ * choices), `text_required` (a `reply` with nothing typed), `invalid_text`.
+ */
+export async function answerDecision(
+  id: string,
+  input: { choiceId: unknown; text?: unknown },
+  who: DecisionAnswerer,
+): Promise<{ entry: DecisionEntry; already: boolean }> {
+  const text = answerText(input.text);
+  const claimed = mutate((list) => {
+    const entry = list.find((e) => e.id === id);
+    if (!entry) throw new DecisionError("not_found", "There is no such decision in the inbox.");
+    if (entry.status !== "open") return { changed: false, value: { entry: clone(entry), already: true } };
+    const choice = isDecisionChoiceId(input.choiceId) ? entry.choices.find((c) => c.id === input.choiceId) : undefined;
+    if (!choice) throw new DecisionError("not_a_choice", `That is not one of this decision's choices (${entry.choices.map((c) => c.id).join(", ")}).`);
+    if (choice.id === "reply" && !text) throw new DecisionError("text_required", "A reply needs the words to send.");
+    const now = Date.now();
+    entry.status = "closed";
+    entry.closedAt = now;
+    entry.closedReason = "answered";
+    entry.answer = {
+      choiceId: choice.id as DecisionChoiceId,
+      text,
+      by: who.by,
+      via: who.via,
+      name: typeof who.name === "string" && who.name ? who.name.slice(0, 80) : null,
+      at: now,
+    };
+    entry.outcome = null;
+    return { changed: true, value: { entry: clone(entry), already: false } };
+  });
+  if (claimed.already) return claimed;
+
+  let outcome: { ok: boolean; detail: string | null };
+  try {
+    const { runDecisionEffect } = await import("@/lib/coding-decision-effects");
+    outcome = await runDecisionEffect(claimed.entry);
+  } catch (err) {
+    outcome = { ok: false, detail: err instanceof Error ? err.message : String(err) };
+  }
+
+  let reopened = false;
+  const final = (() => {
+    try {
+      return mutate((list) => {
+        const entry = list.find((e) => e.id === id);
+        // Gone (pruned, or the file was cleared): the claim is the record.
+        if (!entry) return { changed: false, value: { ...claimed.entry, outcome: { ...outcome, at: Date.now() } } };
+        entry.outcome = { ok: outcome.ok, detail: outcome.detail ? outcome.detail.slice(0, 1_000) : null, at: Date.now() };
+        const newer = list.some((e) => e.id !== id && e.status === "open" && e.key === entry.key);
+        if (!outcome.ok && entry.status === "closed" && entry.closedReason === "answered" && !newer) {
+          entry.status = "open";
+          entry.closedAt = null;
+          entry.closedReason = null;
+          reopened = true;
+        }
+        return { changed: true, value: clone(entry) };
+      });
+    } catch (err) {
+      console.error(`[coding-decisions] could not record the outcome of ${id}:`, err instanceof Error ? err.message : err);
+      return { ...claimed.entry, outcome: { ...outcome, at: Date.now() } };
+    }
+  })();
+  if (reopened) void announceDecision(final);
+  else void announceDecisionClosed(final);
+  return { entry: final, already: false };
+}
+
+/**
+ * Close the open entries a waiting point no longer has — the pull request
+ * merged, the run deleted, the run told something since. At least one of
+ * `runId`, `teamId`, `key`; `reasons` narrows further. Answers what it
+ * closed. Never throws.
+ */
+export function supersedeDecisions(match: { runId?: string; teamId?: string; key?: string; reasons?: readonly string[] }): DecisionEntry[] {
+  if (!match || (!match.runId && !match.teamId && !match.key)) return [];
+  try {
+    const closed = mutate((list) => {
+      const now = Date.now();
+      const hit: DecisionEntry[] = [];
+      for (const e of list) {
+        if (e.status !== "open") continue;
+        if (match.runId && e.runId !== match.runId) continue;
+        if (match.teamId && e.teamId !== match.teamId) continue;
+        if (match.key && e.key !== match.key) continue;
+        if (match.reasons && !match.reasons.includes(e.reason)) continue;
+        e.status = "closed";
+        e.closedAt = now;
+        e.closedReason = "superseded";
+        hit.push(clone(e));
+      }
+      return { changed: hit.length > 0, value: hit };
+    });
+    for (const e of closed) void announceDecisionClosed(e);
+    return closed;
+  } catch (err) {
+    console.error("[coding-decisions] could not supersede entries:", err instanceof Error ? err.message : err);
+    return [];
+  }
+}

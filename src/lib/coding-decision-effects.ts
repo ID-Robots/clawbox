@@ -1,0 +1,116 @@
+/**
+ * What an answer in the decision inbox DOES — dispatched on the entry's
+ * `effect` (data, so it survives a restart) and the answer's choice.
+ *
+ * Called once per answer by `answerDecision` (coding-decisions.ts), after the
+ * entry is claimed. Answers `{ ok, detail }`; `ok: false` re-opens the entry.
+ * The run engine is imported lazily: it imports the store, and the store must
+ * not pull the engine in with it.
+ *
+ * NOTHING HERE WIDENS WHAT A RUN MAY DO. The effects are the owner's own
+ * buttons — merge, one more review round, look again, resume, tell the run —
+ * pressed for them; no choice grants a tool, a folder or a permission.
+ *
+ * A module with entries of its own adds its effect to DECISION_EFFECTS
+ * (coding-decision-state.ts) and its case here.
+ */
+import type { DecisionEntry } from "@/lib/coding-decision-state";
+import { holdsResumableSession } from "@/lib/coding-agent-status";
+
+export interface DecisionEffectResult {
+  ok: boolean;
+  detail: string | null;
+}
+
+const failed = (detail: string): DecisionEffectResult => ({ ok: false, detail });
+
+function errorText(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
+
+/** What the run is told: the owner's words in the box's frame, or the label they chose. */
+export function decisionMessageForRun(entry: DecisionEntry): string | null {
+  const answer = entry.answer;
+  if (!answer) return null;
+  const from = answer.by === "assistant" ? "the owner, through the assistant" : "the owner";
+  if (answer.choiceId === "reply") {
+    return answer.text ? `Answer to your question, from ${from}:\n\n${answer.text}` : null;
+  }
+  const label = entry.choices.find((c) => c.id === answer.choiceId)?.label ?? answer.choiceId;
+  return answer.text ? `The answer from ${from}: ${label}.\n\n${answer.text}` : `The answer from ${from}: ${label}.`;
+}
+
+/**
+ * The generic effect: tell a run, and get it listening again.
+ *
+ *  - a run that holds its session (running, paused, drafted, queued, gave up)
+ *    gets the words as a message (`queueRunMessage`); a paused one, or one that
+ *    gave up, is resumed so it reads them now;
+ *  - a run that ended with a session it can resume gets a follow-up turn in
+ *    that session, with the words as its task;
+ *  - anything else cannot hear it, which is a failed effect.
+ */
+export async function tellRun(runId: string, message: string): Promise<DecisionEffectResult> {
+  const lib = await import("@/lib/coding-agent");
+  const run = lib.getRun(runId);
+  if (!run) return failed(`There is no coding run ${runId} any more.`);
+  if (holdsResumableSession(run.status)) {
+    lib.queueRunMessage(runId, message);
+    if (run.status !== "paused" && run.status !== "gave_up") {
+      return { ok: true, detail: run.status === "running" ? `Sent to run ${runId}.` : `Queued for run ${runId}; it reads it when it starts.` };
+    }
+    try {
+      await lib.resumeRun(runId);
+      return { ok: true, detail: `Sent to run ${runId}, and the run was resumed.` };
+    } catch (err) {
+      // The words are on the run's record and go with its next start; answering
+      // again would only queue them twice. Said, not re-opened.
+      return { ok: true, detail: `Queued for run ${runId}, but it could not be resumed: ${errorText(err)}` };
+    }
+  }
+  if (run.resumable && run.sessionId && run.status !== "running") {
+    const { run: next, queued } = await lib.startOrQueueRun({
+      task: message,
+      resumeRunId: runId,
+      projectId: run.projectId,
+      source: run.source,
+    });
+    return { ok: true, detail: `${queued ? "Queued" : "Started"} a follow-up turn of run ${runId} as ${next.id}.` };
+  }
+  return failed(`Run ${runId} has ended and its session cannot be resumed, so it cannot be told. Start a new run instead.`);
+}
+
+/** Run the effect of the answer the entry was just claimed with. */
+export async function runDecisionEffect(entry: DecisionEntry): Promise<DecisionEffectResult> {
+  const choice = entry.answer?.choiceId;
+  if (!choice) return failed("The decision has no answer to act on.");
+  if (choice === "leave") return { ok: true, detail: "Left as it is." };
+  try {
+    switch (entry.effect) {
+      case "none":
+        return { ok: true, detail: null };
+      case "reviewLoop": {
+        if (!entry.runId) return failed("The decision names no run.");
+        const lib = await import("@/lib/coding-agent");
+        return await lib.answerReviewDecision(entry.runId, choice);
+      }
+      case "resumeRun": {
+        if (!entry.runId) return failed("The decision names no run.");
+        if (choice !== "tryAgain") return failed(`"${choice}" does nothing for this decision.`);
+        const lib = await import("@/lib/coding-agent");
+        const run = await lib.resumeRun(entry.runId);
+        return { ok: true, detail: `Run ${run.id} was resumed.` };
+      }
+      case "tellRun": {
+        if (!entry.runId) return failed("The decision names no run.");
+        const message = decisionMessageForRun(entry);
+        if (!message) return failed("There is nothing to tell the run.");
+        return await tellRun(entry.runId, message);
+      }
+      default:
+        return failed("This decision's answer is not something this box knows how to carry out.");
+    }
+  } catch (err) {
+    return failed(errorText(err));
+  }
+}
