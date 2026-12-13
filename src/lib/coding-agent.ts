@@ -12883,7 +12883,8 @@ async function continueAcceptanceChain(finished: CodingRun, review: "skipped" | 
  */
 async function settleAcceptanceChecker(checker: CodingRun, ended: "stop" | "pause" | null): Promise<void> {
   // A paused checker's chain waits for its Resume, or for its Stop (stopRun).
-  if (ended === "pause" || checker.status === "paused") return;
+  // A Pause that landed after its answer left it `completed`: that answer stands.
+  if (checker.status === "paused") return;
   const origin = loadRuns().find((r) => r.id === checker.acceptanceOf);
   const a = origin?.acceptance;
   // Not the checker the record waits for — an older one the owner resumed: history.

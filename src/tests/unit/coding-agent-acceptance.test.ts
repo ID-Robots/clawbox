@@ -402,6 +402,28 @@ describe("where the checker stands when the run has no copy of its own", () => {
   });
 });
 
+describe("a Pause that lands after the checker's answer", () => {
+  it("is no pause: the checker completed, and its answer settles the run", async () => {
+    // The checker writes its answer, then lingers before it exits.
+    checkerAnswers(1, { c1: "pass", c2: "pass" });
+    fs.renameSync(path.join(base, "checker-1.jsonl"), path.join(base, "checker-answer.jsonl"));
+    fs.writeFileSync(path.join(base, "checker-1.jsonl"), "");
+    fs.writeFileSync(path.join(base, "checker-1.sh"), `cat ${JSON.stringify(path.join(base, "checker-answer.jsonl"))}; sleep 2\n`);
+    const started = await lib.startRun({ task: "build", projectId: "site", source: "owner", acceptance: GIVEN });
+    await vi.waitFor(() => {
+      const id = lib.getRun(started.id)?.acceptance?.checkerRunId;
+      // Its result line is in: the record counts the turn it reported.
+      expect(id ? lib.getRun(id)?.numTurns : 0).toBe(1);
+    }, { timeout: 30_000, interval: 20 });
+    const checkerId = lib.getRun(started.id)!.acceptance!.checkerRunId!;
+    lib.pauseRun(checkerId);
+    const run = await settledForGood(started.id);
+    expect(lib.getRun(checkerId)?.status).toBe("completed");
+    expect(run.acceptance?.state).toBe("passed");
+    expect(run.status).toBe("completed");
+  });
+});
+
 describe("a list the caller GAVE", () => {
   it("is worked to and checked whatever the size; a failed check goes back once, in the builder's own session, and the checker looks again", async () => {
     checkerAnswers(1, { c1: "pass", c2: "fail" });
