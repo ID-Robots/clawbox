@@ -552,7 +552,7 @@ export type CheckerAnswer =
  * result with no evidence is NO answer — and a run with no answer is neither
  * passed nor failed by the list.
  */
-export function parseCheckerAnswer(text: string | null | undefined, checks: readonly AcceptanceCheck[]): CheckerAnswer {
+export function parseCheckerAnswer(text: string | null | undefined, checks: readonly AcceptanceCheck[], redact: (text: string) => string = (t) => t): CheckerAnswer {
   if (!text || !text.trim()) return { ok: false, reason: "The checker answered nothing." };
   const obj = lastAnswerObject(text);
   if (!obj) return { ok: false, reason: "The checker's answer holds no JSON object with its checks." };
@@ -567,7 +567,9 @@ export function parseCheckerAnswer(text: string | null | undefined, checks: read
     if (typeof value.result !== "string" || !(ACCEPTANCE_RESULTS as readonly string[]).includes(value.result)) {
       return { ok: false, reason: `The checker's result for ${value.id} is not pass, fail or unverified (${JSON.stringify(value.result)}).` };
     }
-    const evidence = typeof value.evidence === "string" ? boundEvidence(value.evidence) : "";
+    // Redacted (`redact`: the run's secrets) BEFORE it is bounded: a secret cut
+    // at the limit would leave a fragment the redaction no longer matches.
+    const evidence = typeof value.evidence === "string" ? boundEvidence(redact(value.evidence)) : "";
     if (!evidence) return { ok: false, reason: `The checker gave no evidence for ${value.id}.` };
     results.push({ id: value.id, result: value.result as AcceptanceResultValue, evidence });
   }

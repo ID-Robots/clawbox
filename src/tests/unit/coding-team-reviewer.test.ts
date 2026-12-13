@@ -204,6 +204,17 @@ describe("a reviewer's acceptance checks (TASK-3451)", () => {
     expect(reviewerTask({ ...base, report: "r".repeat(TEAM_TASK_CHARS), checks })).toContain("- c2 (file): index.html has a <title>");
   });
 
+  it("redacts a check's evidence before bounding it, as the checker's parser does", () => {
+    const secret = "sk-live-0123456789abcdefghijklmnopqrstuv";
+    const answer = JSON.stringify({ verdict: "accepted", notes: "fine", checks: [
+      { id: "c1", result: "pass", evidence: `${"p".repeat(590)} ${secret}` },
+      { id: "c2", result: "pass", evidence: "ok" },
+    ] });
+    const read = reviewChecks(answer, checks, false, (text) => text.split(secret).join("[redacted]"));
+    expect(read.ok).toBe(true);
+    expect(JSON.stringify(read)).not.toContain(secret.slice(0, 8));
+  });
+
   it("reads a result per check out of the same object as the verdict, with the checker's parser", () => {
     const answer = JSON.stringify({ verdict: "accepted", notes: "fine", checks: [
       { id: "c1", result: "pass", evidence: "npm test: 12 passed" },

@@ -212,8 +212,8 @@ export function parseVerdict(text: string | null | undefined): { ok: true; verdi
  * needs a run (anything but a file) could not be run — it is `unverified`
  * whatever was answered, never a failure, with what the reviewer said kept.
  */
-export function reviewChecks(text: string | null | undefined, checks: readonly AcceptanceCheck[], inPlace: boolean): CheckerAnswer {
-  const answer = parseCheckerAnswer(text, checks);
+export function reviewChecks(text: string | null | undefined, checks: readonly AcceptanceCheck[], inPlace: boolean, redact?: (text: string) => string): CheckerAnswer {
+  const answer = parseCheckerAnswer(text, checks, redact);
   if (!answer.ok || !inPlace) return answer;
   return {
     ok: true,

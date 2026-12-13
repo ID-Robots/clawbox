@@ -275,6 +275,17 @@ describe("parseCheckerAnswer — strict, like the team reviewer's verdict", () =
     expect(evidence.length).toBe(MAX_EVIDENCE_CHARS);
   });
 
+  it("redacts the evidence BEFORE bounding it: a secret cut at the limit leaves no fragment", () => {
+    const secret = "sk-live-0123456789abcdefghijklmnopqrstuv";
+    const padded = [{ ...all[0], evidence: `${"p".repeat(MAX_EVIDENCE_CHARS - 12)} ${secret}` }, all[1], all[2]];
+    const redact = (text: string) => text.split(secret).join("[redacted]");
+    const read = parseCheckerAnswer(answer(padded), checks(), redact);
+    expect(read.ok).toBe(true);
+    const evidence = (read as { results: { evidence: string }[] }).results[0].evidence;
+    expect(evidence).not.toContain(secret.slice(0, 8));
+    expect(evidence.length).toBeLessThanOrEqual(MAX_EVIDENCE_CHARS);
+  });
+
   it.each([
     ["nothing", ""],
     ["prose only", "All checks pass, trust me."],

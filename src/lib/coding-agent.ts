@@ -12874,7 +12874,7 @@ async function settleAcceptanceChecker(checker: CodingRun, ended: "stop" | "paus
       ? { ok: false as const, reason: "the checker was stopped before it answered" }
       : checker.status !== "completed"
         ? { ok: false as const, reason: `the checker ended ${checker.status}` }
-        : parseCheckerAnswer(checker.resultText ?? checker.summary, a.checks);
+        : parseCheckerAnswer(checker.resultText ?? checker.summary, a.checks, (text) => redactForRun(origin.id, redactForRun(checker.id, text)));
     if (!answer.ok) {
       markAcceptanceUnchecked(origin, a, answer.reason);
       await continueAcceptanceChain(finished, review);

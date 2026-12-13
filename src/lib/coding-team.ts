@@ -3367,7 +3367,7 @@ async function judgeChecks(
   const tail = opts.mode === "each" ? "" : opts.mode === "final" ? " The team's final review checks the merged result." : " The plan asked for no reviewer run.";
   const read = said.text === null
     ? { ok: false as const, reason: `the ${who} ended ${said.ended ?? "without an answer"}` }
-    : reviewChecks(said.text, a.checks, opts.inPlace);
+    : reviewChecks(said.text, a.checks, opts.inPlace, (text) => redactForRun(said.runId, opts.workerRunId ? redactForRun(opts.workerRunId, text) : text));
   if (!read.ok) {
     leaveUnchecked(team, taskId, read.reason, said.runId);
     return verdict ?? { verdict: "accepted", notes: `Accepted by rule: its checker gave no result for its acceptance checks (${read.reason.replace(/\.+$/, "")}).${tail}` };
