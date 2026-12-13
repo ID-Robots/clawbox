@@ -18,6 +18,7 @@ import {
   ACCEPTANCE_DRAFT_FILE,
   MAX_ACCEPTANCE_DRAFT_BYTES,
   checkCheckoutName,
+  isCheckCheckoutPath,
   readAcceptanceInput,
   readRoundDecision,
   type AcceptanceInput,
@@ -122,12 +123,70 @@ export async function addCheckCheckout(project: string, branch: string, runId: s
   });
 }
 
-/** The checker's checkout gone, its files and git's record of it. Never throws. */
+/** The most a throwaway copy of a run's folder may hold, and how long making it may take. */
+export const MAX_CHECK_COPY_ENTRIES = 20_000;
+export const MAX_CHECK_COPY_BYTES = 256 * 1024 * 1024;
+export const MAX_CHECK_COPY_MS = 60_000;
+
+/**
+ * A throwaway COPY of a run's folder for its checker, where no checkout of a
+ * branch can be made (a plain folder, a run whose commit failed, a
+ * multi-folder run): at `<folder>/.clawbox/worktrees/check-<runId>-<n>`, the
+ * same name a checkout gets, so the checker's shell writes only there.
+ * Left out: `.clawbox`, the root's node_modules (linked in instead, as a
+ * checkout's is), every `.git` (a gitfile would point back at the run's own
+ * repository), links (one could point back into the run's folder) and
+ * anything that is not a file or a folder. Bounded in entries, bytes and
+ * time; past any bound nothing is left behind and the answer says why.
+ */
+export async function addCheckCopy(folder: string, runId: string, round: number): Promise<{ ok: true; path: string } | { ok: false; detail: string }> {
+  const root = path.resolve(folder);
+  const target = path.join(root, WORKTREES_DIR, checkCheckoutName(runId, round));
+  const deadline = Date.now() + MAX_CHECK_COPY_MS;
+  let entries = 0;
+  let bytes = 0;
+  const walk = async (from: string, to: string): Promise<void> => {
+    for (const e of await fs.promises.readdir(from, { withFileTypes: true })) {
+      if (e.name === ".git" || (from === root && (e.name === ".clawbox" || e.name === "node_modules"))) continue;
+      if (++entries > MAX_CHECK_COPY_ENTRIES) throw new Error(`the folder holds more than ${MAX_CHECK_COPY_ENTRIES} entries`);
+      if (Date.now() > deadline) throw new Error(`copying the folder took longer than ${MAX_CHECK_COPY_MS / 1000} s`);
+      const src = path.join(from, e.name);
+      const dst = path.join(to, e.name);
+      if (e.isDirectory()) {
+        await fs.promises.mkdir(dst);
+        await walk(src, dst);
+      } else if (e.isFile()) {
+        bytes += (await fs.promises.lstat(src)).size;
+        if (bytes > MAX_CHECK_COPY_BYTES) throw new Error(`the folder holds more than ${MAX_CHECK_COPY_BYTES / (1024 * 1024)} MB`);
+        await fs.promises.copyFile(src, dst);
+      }
+    }
+  };
+  try {
+    // One left by a checker whose settle never came: it is the checker's own.
+    fs.rmSync(target, { recursive: true, force: true });
+    fs.mkdirSync(target, { recursive: true });
+    await walk(root, target);
+    linkSharedNodeModules(root, target);
+    return { ok: true, path: target };
+  } catch (err) {
+    try { fs.rmSync(target, { recursive: true, force: true }); } catch { /* best effort */ }
+    return { ok: false, detail: (err instanceof Error ? err.message : String(err)).split("\n")[0].slice(0, 200) };
+  }
+}
+
+/** The checker's checkout or copy gone, its files and git's record of it. Never throws. */
 export async function removeCheckCheckout(project: string, checkout: string): Promise<void> {
   try {
     await removeWorktree(project, checkout);
   } catch {
     // Left for the folder janitor: an idle detached worktree with no work in it.
+  }
+  // A copy is no worktree git knows: its files go here. Only a checker's own folder.
+  try {
+    if (isCheckCheckoutPath(checkout) && fs.existsSync(checkout)) fs.rmSync(checkout, { recursive: true, force: true });
+  } catch {
+    // Left for the folder janitor.
   }
 }
 

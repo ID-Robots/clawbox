@@ -220,8 +220,11 @@ describe("what the builder and the checker are told", () => {
     // A screenshot check names the browser, which is what hands it the tools.
     expect(inCheckout).toContain("browser");
     const inPlace = checkerTask({ runId: "run-abcd1234", task: "t", checks: checks().slice(0, 1), files: [], place: { folder: "/p", checkout: null } });
-    expect(inPlace).toContain("You have no editing tools here");
+    expect(inPlace).toContain("which you may only read: you can run nothing here");
     expect(inPlace).not.toContain("browser");
+    const inCopy = checkerTask({ runId: "run-abcd1234", task: "t", checks: checks().slice(0, 1), files: [], place: { folder: "/p/.clawbox/worktrees/check-run-abcd1234-1", checkout: null, copyOf: "/p" } });
+    expect(inCopy).toContain("a throwaway copy of the run's folder /p");
+    expect(inCopy).toContain("Nothing you write here is kept.");
   });
 
   it("hands back ONLY the failed checks and their evidence, and says not to start over", () => {

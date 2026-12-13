@@ -437,7 +437,7 @@ import {
   type AcceptanceResult,
   type RunAcceptance,
 } from "@/lib/coding-acceptance";
-import { acceptanceDraftPath, addCheckCheckout, askAcceptanceRound, readAcceptanceDraft, removeCheckCheckout } from "@/lib/coding-acceptance-check";
+import { acceptanceDraftPath, addCheckCheckout, addCheckCopy, askAcceptanceRound, readAcceptanceDraft, removeCheckCheckout } from "@/lib/coding-acceptance-check";
 import { decideFinishSteps, failedSteps, finishStepsNeedOwnerReason, finishStepsNudge, parseFinishStepsRecord, type FinishStepOutcome, type FinishStepsRecord } from "@/lib/coding-finish-steps";
 import { FINISH_STEPS_CONFIG_KEY, projectFinishStepsPlan, readFinishStepsSwitch, runFinishSteps } from "@/lib/coding-finish-steps-run";
 import { commitRunWork, headCommitShort, lastCommit, type LastCommit, newestCommitSince } from "@/lib/coding-git";
@@ -12794,7 +12794,17 @@ async function maybeStartAcceptanceCheck(finished: CodingRun, ended: "stop" | "p
   if (wt && !wt.removed && !origin.commitError && !origin.multiFolder && fs.existsSync(wt.path)) {
     const made = await addCheckCheckout(wt.project, wt.branch, origin.id, round).catch((err: unknown) => ({ ok: false as const, detail: err instanceof Error ? err.message : String(err) }));
     if (made.ok) checkout = { path: made.path, project: wt.project, branch: wt.branch };
-    else console.error(`[coding-agent] ${origin.id}: no checkout for the acceptance check, checking in place: ${made.detail}`);
+    else console.error(`[coding-agent] ${origin.id}: no checkout for the acceptance check: ${made.detail}`);
+  }
+  // No checkout: a throwaway COPY of the run's folder, so the checker's shell
+  // never writes in the builder's. Only when even that cannot be made does it
+  // stand in the run's own folder — read-only, every check that needs a run
+  // then unverified (settleAcceptanceChecker).
+  let copy: string | null = null;
+  if (!checkout && fs.existsSync(origin.directory)) {
+    const made = await addCheckCopy(origin.directory, origin.id, round).catch((err: unknown) => ({ ok: false as const, detail: err instanceof Error ? err.message : String(err) }));
+    if (made.ok) copy = made.path;
+    else console.error(`[coding-agent] ${origin.id}: no copy for the acceptance check, checking read-only in place: ${made.detail}`);
   }
   a.rounds = round;
   a.state = "checking";
@@ -12802,7 +12812,7 @@ async function maybeStartAcceptanceCheck(finished: CodingRun, ended: "stop" | "p
   a.results = [];
   a.note = null;
   a.chain = { runId: finished.id, review };
-  a.checkout = checkout ? { path: checkout.path, project: checkout.project } : null;
+  a.checkout = checkout ? { path: checkout.path, project: checkout.project } : copy ? { path: copy, project: origin.directory } : null;
   persist(true);
   try {
     const checker = await startRun({
@@ -12811,9 +12821,13 @@ async function maybeStartAcceptanceCheck(finished: CodingRun, ended: "stop" | "p
         task: origin.task,
         checks: a.checks,
         files: origin.filesTouched,
-        place: checkout ? { folder: checkout.path, checkout: { branch: checkout.branch, project: checkout.project } } : { folder: origin.directory, checkout: null },
+        place: checkout
+          ? { folder: checkout.path, checkout: { branch: checkout.branch, project: checkout.project } }
+          : copy ? { folder: copy, checkout: null, copyOf: origin.directory } : { folder: origin.directory, checkout: null },
       }),
-      directory: checkout?.path ?? origin.directory,
+      directory: checkout?.path ?? copy ?? origin.directory,
+      // In the run's own folder it only reads: no shell that could write there.
+      ...(checkout || copy ? {} : { readOnly: true }),
       source: origin.source,
       acceptanceOf: origin.id,
       modelRole: "reviewer",
@@ -12826,6 +12840,7 @@ async function maybeStartAcceptanceCheck(finished: CodingRun, ended: "stop" | "p
     return "started";
   } catch (err) {
     if (checkout) await removeCheckCheckout(checkout.project, checkout.path);
+    if (copy) await removeCheckCheckout(origin.directory, copy);
     markAcceptanceUnchecked(origin, a, `the checker could not start: ${err instanceof Error ? err.message : String(err)}`);
     console.error(`[coding-agent] acceptance checker of ${origin.id} not started:`, err instanceof Error ? err.message : err);
     return "skipped";
@@ -12883,7 +12898,14 @@ async function settleAcceptanceChecker(checker: CodingRun, ended: "stop" | "paus
     const now = Date.now();
     // Bounded and redacted before it is stored: the evidence quotes what the
     // checker's commands printed, in this run's environment and the builder's.
-    const results: AcceptanceResult[] = answer.results.map((r) => ({
+    // A checker that could only read the run's folder ran nothing: a check
+    // that needs a run is unverified whatever it answered, never a failure.
+    const readOnlyAnswer = (r: (typeof answer.results)[number]) => {
+      const check = a.checks.find((c) => c.id === r.id);
+      if (!checker.readOnly || !check || check.evidence === "file" || r.result === "unverified") return r;
+      return { ...r, result: "unverified" as const, evidence: boundEvidence(`Not run: the checker could only read the run's folder. It said ${r.result}: ${r.evidence}`) };
+    };
+    const results: AcceptanceResult[] = answer.results.map(readOnlyAnswer).map((r) => ({
       id: r.id,
       result: r.result,
       evidence: boundEvidence(redactForRun(origin.id, redactForRun(checker.id, r.evidence))),

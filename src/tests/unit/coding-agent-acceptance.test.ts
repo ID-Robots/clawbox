@@ -353,11 +353,52 @@ describe("with the switch on (absent = on)", () => {
     expect(tools.split(",")).not.toEqual(expect.arrayContaining(["Edit"]));
     expect(tools.split(",").some((t) => t === "Write" || t === "Edit" || t === "NotebookEdit")).toBe(false);
     expect(turn.argv).toMatch(/--disallowedTools [\s\S]*\bEdit Write NotebookEdit\b/);
-    expect(turn.cwd).toBe(fs.realpathSync(projectDir));
+    // This project has no copy of its own: the checker stood in a throwaway
+    // copy of its folder, gone now.
+    expect(turn.cwd).toBe(path.join(fs.realpathSync(projectDir), ".clawbox", "worktrees", `check-${run.id}-1`));
+    expect(fs.existsSync(turn.cwd)).toBe(false);
     // ONE notice, the run's, saying what it is; the checker gets none.
     expect(noticesOf(run.id)).toHaveLength(1);
     expect(noticesOf(run.id)[0]).toMatchObject({ status: "completed" });
     expect(noticesOf(checker.id)).toHaveLength(0);
+  });
+});
+
+describe("where the checker stands when the run has no copy of its own", () => {
+  it("in a throwaway copy of the run's folder: what its shell writes never reaches the builder's folder", async () => {
+    fs.writeFileSync(path.join(base, "checker-1.sh"), `ls > ${JSON.stringify(path.join(base, "copy-listing.txt"))}; echo x > checker-was-here.txt; rm -f index.html\n`);
+    checkerAnswers(1, { c1: "pass", c2: "pass" });
+    const started = await lib.startRun({ task: "build", projectId: "site", source: "owner", acceptance: GIVEN });
+    const run = await settledForGood(started.id);
+
+    const [turn] = checkerTurns();
+    expect(turn.cwd).toMatch(/\/\.clawbox\/worktrees\/check-run-[a-z0-9]{8}-1$/);
+    expect(turn.stdin).toContain("a throwaway copy of the run's folder");
+    // It saw the run's files, and wrote and removed only in its copy.
+    expect(fs.readFileSync(path.join(base, "copy-listing.txt"), "utf-8")).toContain("index.html");
+    expect(fs.existsSync(path.join(projectDir, "checker-was-here.txt"))).toBe(false);
+    expect(fs.existsSync(path.join(projectDir, "index.html"))).toBe(true);
+    expect(fs.existsSync(turn.cwd)).toBe(false);
+    expect(run.acceptance?.state).toBe("passed");
+  });
+
+  it("read-only in its own folder when no copy can be made, and a check that needs a run is then unverified", async () => {
+    // A file nobody may read: the copy cannot be made.
+    builderDoes(1, "printf 'x' > locked.bin && chmod 000 locked.bin\n");
+    checkerAnswers(1, { c1: "pass", c2: "fail" });
+    const started = await lib.startRun({ task: "build", projectId: "site", source: "owner", acceptance: GIVEN });
+    const run = await settledForGood(started.id);
+
+    const [turn] = checkerTurns();
+    expect(turn.cwd).toBe(fs.realpathSync(projectDir));
+    // Reading tools only: no Bash(*) to run anything in the builder's folder.
+    expect(turn.argv).not.toContain("Bash(*)");
+    expect(/--tools (\S+)/.exec(turn.argv)?.[1]).toBe(lib.READ_ONLY_TOOLS + ",Bash");
+    expect(turn.stdin).toContain("which you may only read");
+    expect(run.acceptance?.results.map((r) => [r.id, r.result])).toEqual([["c1", "unverified"], ["c2", "unverified"]]);
+    expect(run.acceptance?.results[1].evidence).toMatch(/^Not run: the checker could only read the run's folder\. It said fail:/);
+    expect(run.acceptance?.state).toBe("passed");
+    expect(run.status).toBe("completed");
   });
 });
 

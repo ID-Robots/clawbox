@@ -458,11 +458,13 @@ export const CHECKER_BRIEF = [
   "The object is the LAST thing you write, after your last tool call: no summary or other prose follows it.",
 ].join(" ");
 
-/** Where the checker stands: a throwaway checkout of the run's branch, or the run's own folder. */
+/** Where the checker stands: a throwaway checkout of the run's branch, a throwaway copy of its folder, or the run's own folder, read-only. */
 export interface CheckerPlace {
   folder: string;
   /** Set for a throwaway checkout: the branch it holds and the project it was cut from. */
   checkout: { branch: string; project: string } | null;
+  /** Set for a throwaway copy: the run's folder it was copied from. */
+  copyOf?: string | null;
 }
 
 /** The checker's task text: the checks, where the work is, what changed, the run's own task for context. */
@@ -473,7 +475,9 @@ export function checkerTask(input: { runId: string; task: string; checks: readon
   const more = input.files.length - named.length;
   const where = input.place.checkout
     ? `Your folder: ${input.place.folder} — a throwaway checkout of the run's branch ${input.place.checkout.branch}, with the project's node_modules linked in when it has one. The project itself is at ${input.place.checkout.project}. Nothing you write here is kept.`
-    : `Your folder: ${input.place.folder} — the run's own folder. You have no editing tools here: read, run the checks and leave the folder as you found it.`;
+    : input.place.copyOf
+      ? `Your folder: ${input.place.folder} — a throwaway copy of the run's folder ${input.place.copyOf}, with its node_modules linked in when it has one. Nothing you write here is kept.`
+      : `Your folder: ${input.place.folder} — the run's own folder, which you may only read: you can run nothing here, so a check that needs a run is unverified — say so.`;
   return [
     `Acceptance check of ${input.runId}. Check each of these against the finished work and answer with the JSON object your brief describes:`,
     listLines(input.checks),
