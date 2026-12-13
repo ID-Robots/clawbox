@@ -322,8 +322,12 @@ describe("readAcceptanceDraft — the builder's draft, untrusted", () => {
     const target = path.join(dir, "elsewhere.json");
     fs.writeFileSync(target, JSON.stringify(THREE));
     fs.symlinkSync(target, path.join(dir, ACCEPTANCE_DRAFT_FILE));
-    expect(readAcceptanceDraft(dir).read).toMatchObject({ ok: false, code: "bad_list" });
+    expect(readAcceptanceDraft(dir)).toMatchObject({ read: { ok: false, code: "bad_list", error: expect.stringContaining("not a plain file") }, signature: expect.any(String) });
     fs.unlinkSync(path.join(dir, ACCEPTANCE_DRAFT_FILE));
+    // A folder of that name is no draft either.
+    fs.mkdirSync(path.join(dir, ACCEPTANCE_DRAFT_FILE));
+    expect(readAcceptanceDraft(dir).read).toMatchObject({ ok: false, code: "bad_list", error: expect.stringContaining("not a plain file") });
+    fs.rmdirSync(path.join(dir, ACCEPTANCE_DRAFT_FILE));
     fs.writeFileSync(path.join(dir, ACCEPTANCE_DRAFT_FILE), "x".repeat(20_000));
     expect(readAcceptanceDraft(dir).read).toMatchObject({ ok: false, code: "bad_list" });
     fs.writeFileSync(path.join(dir, ACCEPTANCE_DRAFT_FILE), "{not json");

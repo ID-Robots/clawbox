@@ -50,29 +50,46 @@ export interface DraftLook {
  */
 export function readAcceptanceDraft(evidenceDir: string): DraftLook {
   const file = acceptanceDraftPath(evidenceDir);
-  let stat: fs.Stats;
+  const notPlain = (signature: string): DraftLook => ({ read: { ok: false, code: "bad_list", error: `${ACCEPTANCE_DRAFT_FILE} is not a plain file.` }, signature });
+  // ONE descriptor, opened without following a link: the file that is checked
+  // is the file that is read, never a name looked at twice. Non-blocking, so a
+  // pipe put there cannot hold the settle.
+  let fd: number;
   try {
-    stat = fs.lstatSync(file);
-  } catch {
-    return { read: null, signature: null };
+    fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException)?.code;
+    // No file is no draft; a link (ELOOP) or a file that cannot be opened is refused.
+    return code === "ENOENT" || code === "ENOTDIR" ? { read: null, signature: null } : notPlain(String(code ?? "unreadable"));
   }
-  const signature = `${stat.mtimeMs}:${stat.size}`;
-  if (stat.isSymbolicLink() || !stat.isFile()) {
-    return { read: { ok: false, code: "bad_list", error: `${ACCEPTANCE_DRAFT_FILE} is not a plain file.` }, signature };
-  }
-  if (stat.size > MAX_ACCEPTANCE_DRAFT_BYTES) {
-    return { read: { ok: false, code: "bad_list", error: `${ACCEPTANCE_DRAFT_FILE} is larger than ${MAX_ACCEPTANCE_DRAFT_BYTES} bytes.` }, signature };
-  }
-  let raw: unknown;
   try {
-    raw = JSON.parse(fs.readFileSync(file, "utf-8"));
-  } catch {
-    return { read: { ok: false, code: "bad_list", error: `${ACCEPTANCE_DRAFT_FILE} is not valid JSON.` }, signature };
+    const stat = fs.fstatSync(fd);
+    const signature = `${stat.mtimeMs}:${stat.size}`;
+    if (!stat.isFile()) return notPlain(signature);
+    if (stat.size > MAX_ACCEPTANCE_DRAFT_BYTES) {
+      return { read: { ok: false, code: "bad_list", error: `${ACCEPTANCE_DRAFT_FILE} is larger than ${MAX_ACCEPTANCE_DRAFT_BYTES} bytes.` }, signature };
+    }
+    let raw: unknown;
+    try {
+      // Bounded by the size just read from the same descriptor.
+      const buf = Buffer.alloc(stat.size);
+      let read = 0;
+      while (read < buf.length) {
+        const n = fs.readSync(fd, buf, read, buf.length - read, read);
+        if (n === 0) break;
+        read += n;
+      }
+      raw = JSON.parse(buf.subarray(0, read).toString("utf-8"));
+    } catch {
+      return { read: { ok: false, code: "bad_list", error: `${ACCEPTANCE_DRAFT_FILE} is not valid JSON.` }, signature };
+    }
+    return {
+      read: readAcceptanceInput(raw, "agent", { drafted: true }) ?? { ok: false, code: "bad_list", error: `${ACCEPTANCE_DRAFT_FILE} holds no checks.` },
+      signature,
+    };
+  } finally {
+    try { fs.closeSync(fd); } catch { /* already closed */ }
   }
-  return {
-    read: readAcceptanceInput(raw, "agent", { drafted: true }) ?? { ok: false, code: "bad_list", error: `${ACCEPTANCE_DRAFT_FILE} holds no checks.` },
-    signature,
-  };
 }
 
 /**
