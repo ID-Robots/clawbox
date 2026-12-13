@@ -150,7 +150,8 @@ export function reviewerTask(input: { taskId: string; description: string; files
   if (checksBlock) {
     const room = TEAM_TASK_CHARS - REVIEW_TASK_ROOM_RESERVE - [folderLine, filesLine, strayedLine, checksBlock].reduce((n, part) => n + part.length, 0);
     const clip = (t: string, n: number) => (t.length > n ? `${t.slice(0, Math.max(0, n - 1))}…` : t);
-    goal = clip(goal, Math.max(100, Math.floor(room * 0.3)));
+    // The goal takes what the description leaves, and never less than three tenths of the room.
+    goal = clip(goal, Math.max(100, room - Math.min(description.length, Math.floor(room * 0.7))));
     description = clip(description, Math.max(100, room - goal.length));
   }
   const text = [

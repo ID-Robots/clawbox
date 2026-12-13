@@ -221,6 +221,20 @@ describe("a reviewer's acceptance checks (TASK-3451)", () => {
     expect(text).toContain("Your folder: /p/.clawbox/worktrees/review-t1");
   });
 
+  it("cuts nothing that fits: a long goal beside a short description reaches the reviewer whole", () => {
+    const goal = `${"g".repeat(3_990)} goal-end`;
+    const text = reviewerTask({
+      taskId: "t1",
+      description: "Add a title to index.html",
+      goal,
+      files: ["index.html"],
+      report: "done",
+      checks: [{ id: "c1", text: "index.html has a <title>", evidence: "file" as const, origin: "agent" as const }],
+    });
+    expect(text).toContain(`Team goal, for context: ${goal}`);
+    expect(text).toContain("- c1 (file): index.html has a <title>");
+  });
+
   it("redacts a check's evidence before bounding it, as the checker's parser does", () => {
     const secret = "sk-live-0123456789abcdefghijklmnopqrstuv";
     const answer = JSON.stringify({ verdict: "accepted", notes: "fine", checks: [
