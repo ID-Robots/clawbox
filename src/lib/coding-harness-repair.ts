@@ -34,6 +34,7 @@ import os from "os";
 import path from "@/lib/runtime-path";
 import { get as configGet, set as configSet } from "@/lib/config-store";
 import { logSafe } from "@/lib/log-safe";
+import { CAPABILITY_DROP_ARGS } from "@/lib/capability-drop";
 
 /** The failure record in data/config.json: `{ failures, at, reason }`. Deleted on success. */
 export const CLAUDE_REPAIR_CONFIG_KEY = "coding_agent_claude_repair";
@@ -69,8 +70,8 @@ export interface ClaudeRepairFailure {
 
 export type ClaudeInstallOutcome = { ok: true } | { ok: false; reason: ClaudeRepairReason; detail: string };
 
-/** One install, given the PATH it runs with. */
-export type ClaudeInstaller = (runnerPath: string) => Promise<ClaudeInstallOutcome>;
+/** One install, given the PATH it runs with and the `setpriv` it runs through. */
+export type ClaudeInstaller = (runnerPath: string, setprivPath: string) => Promise<ClaudeInstallOutcome>;
 
 export interface ClaudeRepairRequest {
   /** The stored failure record, as the caller read it from the config store. */
@@ -79,6 +80,12 @@ export interface ClaudeRepairRequest {
   force?: boolean;
   /** The login-shell PATH a run gets (coding-agent.ts `runnerPath`). */
   runnerPath: string;
+  /**
+   * The `setpriv` a run is spawned through: the download and the installer run
+   * under the same capability drop, never with the web server's ambient
+   * network capabilities. The caller starts nothing where it is missing.
+   */
+  setprivPath: string;
   /** Is `claude` on that PATH now? Asked after the installer says it is done. */
   installed: () => Promise<boolean>;
   /** After a successful install: tell whoever registered tools on the old answer. */
@@ -159,7 +166,7 @@ async function attempt(state: RepairState, request: ClaudeRepairRequest, previou
   console.error("[coding-agent] Claude Code is missing; installing it again with Anthropic's installer");
   let outcome: ClaudeInstallOutcome;
   try {
-    outcome = await installer(request.runnerPath);
+    outcome = await installer(request.runnerPath, request.setprivPath);
     if (outcome.ok && !(await request.installed())) {
       outcome = { ok: false, reason: "missing", detail: "the installer finished but claude is not on the PATH" };
     }
@@ -257,8 +264,11 @@ function runBounded(command: string, args: string[], env: Record<string, string>
 /**
  * install.sh's `ensure_claude_code`, as the account the web server already
  * runs as: download to a file, refuse what is not a shell script, run it.
+ * Both steps go through `setpriv` with the prefix a run gets
+ * (CAPABILITY_DROP_ARGS), so neither keeps the web server's ambient
+ * CAP_NET_* capabilities — install.sh's `sudo -u clawbox` never had them.
  */
-export async function installClaudeCode(runnerPath: string): Promise<ClaudeInstallOutcome> {
+export async function installClaudeCode(runnerPath: string, setprivPath: string): Promise<ClaudeInstallOutcome> {
   if (typeof process.getuid === "function" && process.getuid() === 0) {
     return { ok: false, reason: "installer", detail: "refusing to run Anthropic's installer as root" };
   }
@@ -285,7 +295,8 @@ export async function installClaudeCode(runnerPath: string): Promise<ClaudeInsta
     // install.sh's flags exactly: https only, redirects too, a bounded
     // connect, retries — and here a deadline on the whole, since nothing
     // else would ever release the one-at-a-time lock.
-    const fetched = await runBounded("curl", [
+    const fetched = await runBounded(setprivPath, [
+      ...CAPABILITY_DROP_ARGS, "curl",
       "-fsSL", "--proto", "=https", "--proto-redir", "=https",
       "--connect-timeout", "15", "--retry", "3", "--retry-connrefused",
       CLAUDE_INSTALLER_URL, "-o", file,
@@ -310,7 +321,7 @@ export async function installClaudeCode(runnerPath: string): Promise<ClaudeInsta
     if (/<!doctype|<html|unavailable in region/i.test(head)) {
       return { ok: false, reason: "refused", detail: "the download was a web page, not the installer" };
     }
-    const ran = await runBounded("bash", [file], env, home, INSTALL_TIMEOUT_MS);
+    const ran = await runBounded(setprivPath, [...CAPABILITY_DROP_ARGS, "bash", file], env, home, INSTALL_TIMEOUT_MS);
     if (ran.code !== 0) {
       const detail = ran.timedOut
         ? `the installer took longer than ${INSTALL_TIMEOUT_MS / 60_000} minutes`

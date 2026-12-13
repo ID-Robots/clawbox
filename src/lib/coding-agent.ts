@@ -4578,11 +4578,12 @@ export async function checkReadiness(): Promise<CodingHarnessReadiness> {
  * on a box whose readiness has just found it missing. Never awaited: the
  * status answers at once, saying an install is under way.
  */
-function claudeRepairFor(raw: unknown, force = false): ClaudeRepair | null {
+function claudeRepairFor(raw: unknown, setprivPath: string, force = false): ClaudeRepair | null {
   return claudeRepair({
     raw,
     force,
     runnerPath: runnerPath(),
+    setprivPath,
     installed: async () => (await findExecutableOnPath("claude")) !== null,
     onInstalled: claudeReinstalled,
   });
@@ -4610,7 +4611,10 @@ async function claudeReinstalled(): Promise<void> {
  */
 export async function retryClaudeInstall(): Promise<void> {
   if ((await findExecutableOnPath("claude")) !== null) return;
-  claudeRepairFor(await configGet(CLAUDE_REPAIR_CONFIG_KEY), true);
+  // No setpriv, no attempt: the installer never runs with the web server's capabilities.
+  const setprivPath = await findExecutableOnPath(CAPABILITY_DROP_COMMAND);
+  if (setprivPath === null) return;
+  claudeRepairFor(await configGet(CLAUDE_REPAIR_CONFIG_KEY), setprivPath, true);
 }
 
 /** Why an `anthropic` run cannot start, in the owner's words. */
@@ -4691,8 +4695,9 @@ async function readinessWith(token: unknown, faultRaw: unknown, defaultProvider:
   const claudeProblems: string[] = [];
   // A missing `claude` puts itself back (TASK-3412): while that runs, or waits
   // out its backoff after a failure, the sentence says so instead of sending
-  // the owner to a root shell.
-  const repair = claudeInstalled ? null : claudeRepairFor(claudeRepairRaw);
+  // the owner to a root shell. It runs through setpriv like a run does, so
+  // without setpriv nothing starts and the old sentence stays.
+  const repair = claudeInstalled || setprivPath === null ? null : claudeRepairFor(claudeRepairRaw, setprivPath);
   if (!claudeInstalled) {
     claudeProblems.push(repair
       ? claudeRepairProblem(repair)

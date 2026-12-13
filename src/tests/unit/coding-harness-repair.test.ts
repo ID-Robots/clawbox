@@ -46,6 +46,8 @@ let home: string;
 let root: string;
 let binDir: string;
 let restore: () => void;
+/** A box with no `setpriv` on the runner's PATH, for the test that needs one. */
+let hideSetpriv = false;
 
 const INSTALLING = /Installing the coding tool \(Claude Code\) on this ClawBox, about a minute/;
 const OLD_SENTENCE = "Claude Code is not installed on this ClawBox. Run: sudo bash install.sh --step coding_harness";
@@ -100,11 +102,12 @@ beforeEach(async () => {
   const realStat = fs.promises.stat.bind(fs.promises);
   vi.spyOn(fs.promises, "stat").mockImplementation((async (p: fs.PathLike, opts?: fs.StatOptions) => {
     const file = String(p);
-    if (path.basename(file) === "claude" && !file.startsWith(home)) {
+    if ((path.basename(file) === "claude" && !file.startsWith(home)) || (hideSetpriv && path.basename(file) === "setpriv")) {
       throw Object.assign(new Error(`ENOENT: no such file or directory, stat '${file}'`), { code: "ENOENT" });
     }
     return realStat(p, opts);
   }) as typeof fs.promises.stat);
+  hideSetpriv = false;
   refresh.mockClear();
   setClaudeInstallerForTests(null);
   vi.resetModules();
@@ -165,6 +168,30 @@ describe("a readiness read with no claude", () => {
       .rejects.toMatchObject({ kind: "not_ready", message: expect.stringMatching(INSTALLING) });
     expect(installer).toHaveBeenCalledTimes(1);
     release();
+  });
+
+  it("hands the installer the setpriv a run is spawned through", async () => {
+    const { installer, release } = gatedInstaller(() => ({ ok: true }));
+    setClaudeInstallerForTests(installer);
+    const setpriv = await lib.findExecutableOnPath("setpriv");
+    expect(setpriv).not.toBeNull();
+    await lib.checkReadiness();
+    release();
+    expect(installer.mock.calls[0]).toEqual([lib.runnerPath(), setpriv]);
+  });
+
+  it("starts nothing where setpriv is missing, and keeps the old sentence", async () => {
+    hideSetpriv = true;
+    const installer = vi.fn(async (): Promise<ClaudeInstallOutcome> => ({ ok: true }));
+    setClaudeInstallerForTests(installer);
+
+    const r = await lib.checkReadiness();
+    expect(r.capabilityDropAvailable).toBe(false);
+    expect(r.claudeRepair).toBeUndefined();
+    expect(r.problems).toContain(OLD_SENTENCE);
+    await lib.retryClaudeInstall();
+    expect(installer).not.toHaveBeenCalled();
+    expect(claudeRepairInFlight()).toBeNull();
   });
 
   it("does nothing at all when claude is there", async () => {
@@ -282,6 +309,8 @@ describe("install.sh's install, as the web server's own account", () => {
   let curlArgs: string;
   let served: string;
   let ranMarker: string;
+  let setpriv: string;
+  let setprivLog: string;
 
   /** The stand-in curl: records its arguments, writes `served` to -o, exits `code`. */
   function fakeCurl(code = 0): void {
@@ -312,9 +341,31 @@ describe("install.sh's install, as the web server's own account", () => {
     curlArgs = path.join(base, "curl-args");
     served = path.join(base, "served");
     ranMarker = path.join(base, "ran");
+    // A stand-in setpriv: records what it was asked to run, then runs it.
+    setprivLog = path.join(base, "setpriv-calls");
+    setpriv = path.join(fakeBin, "setpriv");
+    fs.writeFileSync(setpriv, [
+      "#!/bin/bash",
+      `printf '%s\\n' "$*" >> '${setprivLog}'`,
+      'while [ "$#" -gt 0 ] && [ "$1" != "--" ]; do shift; done',
+      "shift",
+      'exec "$@"',
+    ].join("\n"), { mode: 0o755 });
   });
 
-  const run = () => installClaudeCode(`${fakeBin}:/usr/bin:/bin`);
+  const run = () => installClaudeCode(`${fakeBin}:/usr/bin:/bin`, setpriv);
+
+  it("runs the download and the installer through the capability drop a run gets", async () => {
+    fakeCurl();
+    serveInstaller();
+    await expect(run()).resolves.toEqual({ ok: true });
+    const saved = fs.readFileSync(curlArgs, "utf-8").trim().split("\n").at(-1);
+    const calls = fs.readFileSync(setprivLog, "utf-8").trim().split("\n");
+    const DROP = "--ambient-caps=-all --inh-caps=-all --no-new-privs --";
+    expect(calls).toHaveLength(2);
+    expect(calls[0]).toMatch(new RegExp(`^${DROP} curl -fsSL `));
+    expect(calls[1]).toBe(`${DROP} bash ${saved}`);
+  });
 
   it("downloads https-only to a file, runs it with stdin closed in the account's home, and cleans up", async () => {
     fakeCurl();
