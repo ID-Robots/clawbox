@@ -125,9 +125,14 @@ export async function sendTelegramBotMessage(
   timeoutMs?: number,
   /**
    * One row of callback buttons under the text (the weekly update notice's
-   * "Update"). A tap goes to whoever polls this bot — the HARNESS — and comes
-   * back to ClawBox only through the plugin hooks, so a button sent here may
-   * only ever ASK for something the owner still confirms elsewhere.
+   * "Update", a decision-inbox entry's choices). A tap goes to whoever polls
+   * this bot — the HARNESS — and comes back to ClawBox only through the plugin
+   * hooks. The Update button only ever ASKS for something the owner still
+   * confirms elsewhere. A decision button ANSWERS: the tap is the owner's
+   * choice among those the box offered, taken only from someone on that
+   * harness's approved Telegram users, in a private chat, once per entry
+   * (/setup-api/coding-agent/decisions/chat-answer). Nothing else a button
+   * sent here may do without a confirmation.
    */
   buttons?: TelegramCallbackButton[],
 ): Promise<boolean> {

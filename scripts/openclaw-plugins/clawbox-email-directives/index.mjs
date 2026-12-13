@@ -39,6 +39,7 @@
 import { stripDraftDirectives, stripEmailDirectives } from "./email-directives.mjs";
 import { onBeforeDispatch } from "./email-approvals.mjs";
 import { onUpdateCommand } from "./update-commands.mjs";
+import { onDecisionTap } from "./decision-commands.mjs";
 
 /** The plugin id, which must match `openclaw.plugin.json` and the config key. */
 const PLUGIN_ID = "clawbox-email-directives";
@@ -189,13 +190,16 @@ export function onReplyPayloadSending(event, ctx) {
 }
 
 /**
- * The one inbound claim hook, two disjoint shapes: /update and the weekly
- * notice's Update button (update-commands.mjs), then the owner's emailed-draft
- * reply (email-approvals.mjs). Neither can match what the other claims, so the
+ * The one inbound claim hook, three disjoint shapes: /update and the weekly
+ * notice's Update button (update-commands.mjs), a tap on a Coding Agent
+ * decision button (decision-commands.mjs), then the owner's emailed-draft
+ * reply (email-approvals.mjs). None can match what another claims, so the
  * order only decides which shape test runs first — the cheap regex either way.
  */
 export async function onInboundBeforeDispatch(event, ctx) {
-  return (await onUpdateCommand(event, ctx)) ?? (await onBeforeDispatch(event, ctx));
+  return (await onUpdateCommand(event, ctx))
+    ?? (await onDecisionTap(event, ctx))
+    ?? (await onBeforeDispatch(event, ctx));
 }
 
 const clawboxEmailDirectivesPlugin = {
@@ -205,9 +209,10 @@ const clawboxEmailDirectivesPlugin = {
     "Removes EMAIL: card directives from replies leaving the box for a channel, and takes the owner's emailed-draft approval, /update and the update notice's Update button off the inbound stream.",
   register(api) {
     api.on("reply_payload_sending", onReplyPayloadSending);
-    // The inbound half. See email-approvals.mjs and update-commands.mjs: it
-    // claims ONLY a message that is exactly a verb and a code, /update, or the
-    // Update button's tap, so every other message reaches the agent untouched.
+    // The inbound half. See email-approvals.mjs, update-commands.mjs and
+    // decision-commands.mjs: it claims ONLY a message that is exactly a verb
+    // and a code, /update, the Update button's tap, or a decision button's
+    // tap, so every other message reaches the agent untouched.
     api.on("before_dispatch", onInboundBeforeDispatch);
   },
 };
