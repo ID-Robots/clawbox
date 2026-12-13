@@ -1506,6 +1506,52 @@ except (json.JSONDecodeError, UnicodeDecodeError) as err:
 
 changed = False
 
+# The Agent Browser, ON where nothing has decided it (TASK-3481).
+#
+# Settings → Agent browser's switch (src/app/setup-api/browser/manage/route.ts)
+# is `tools.profile: "full"` + `tools.web.search.enabled: true` for on and
+# `tools.profile: "coding"` for off, and the owner's answer is also kept in the
+# device store (`sqlite-kv:browser:integration-enabled`, which the route reads
+# first). A box where neither was ever written — a new one, a factory-reset
+# one, a trial clone — gets the switch's ON written here, before the gateway
+# that reads it starts: no restart of its own. Either one written, whichever
+# way, is the owner's and is kept; so is a `tools.web.search.enabled` already
+# there. A device store that exists but cannot be read is never overruled.
+# Hermes never runs this script: its browser tools are always on.
+_AB_STORE_KEY = "sqlite-kv:browser:integration-enabled"
+
+
+def _agent_browser_decided():
+    _path = os.environ.get("CLAWBOX_DEVICE_STORE") or ""
+    if not _path:
+        return True
+    try:
+        with open(_path) as _fh:
+            _store = json.load(_fh)
+    except FileNotFoundError:
+        return False
+    except Exception:
+        return True
+    return not isinstance(_store, dict) or _store.get(_AB_STORE_KEY) is not None
+
+
+_ab_tools = cfg.get("tools")
+if (
+    (_ab_tools is None or (isinstance(_ab_tools, dict) and "profile" not in _ab_tools))
+    and not _agent_browser_decided()
+):
+    if _ab_tools is None:
+        _ab_tools = {}
+        cfg["tools"] = _ab_tools
+    _ab_tools["profile"] = "full"
+    _ab_web = _ab_tools.setdefault("web", {})
+    _ab_search = _ab_web.setdefault("search", {}) if isinstance(_ab_web, dict) else None
+    if isinstance(_ab_search, dict) and "enabled" not in _ab_search:
+        _ab_search["enabled"] = True
+    changed = True
+    print("  Turned the Agent Browser on (tools.profile full, web search on): nothing on this box had decided it")
+# --- end agent browser default ---
+
 # OpenClaw 2 moved/retired these v1 state and tuning fields. Doctor normally
 # removes them, but plugin-verification failures can make doctor exit before
 # it writes the repaired config, leaving the gateway in a permanent loop.
