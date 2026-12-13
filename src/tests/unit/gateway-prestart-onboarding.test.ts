@@ -136,6 +136,20 @@ describe("config/clawbox-bootstrap.md", () => {
     expect(ritual).toMatch(/Delete this file/i);
   });
 
+  it("asks beats 1-3 on question cards, one at a time, and never offers a name (TASK-3480)", () => {
+    // The ClawBox chat draws OpenClaw's `ask_user` as a card with an own-answer
+    // box. Its schema wants 2-4 options per question, so the two free-text
+    // beats name their options, and neither may be a name for the assistant.
+    const flat = ritual.replace(/\s+/g, " ");
+    expect(flat).toContain("Ask beats 1-3 with `ask_user`** (find it with `tool_search`");
+    expect(flat).toContain("One card per beat, one question per card, and wait for each answer");
+    expect(flat).toContain("Only if `ask_user` cannot be found, ask the same question");
+    expect(flat).toContain("Do not choose, invent, or suggest a name for yourself — not in the message and not as an option");
+    expect(flat).toContain(`"I'll type a name" (type it in the box below) and "No name yet"`);
+    expect(flat).toContain("Offer 2-3 short vibe lines");
+    expect(flat).toContain(`"I'll type it" (type it in the box below) and "Stay anonymous"`);
+  });
+
   it("stays short enough to sit in a new workspace's context", () => {
     expect(ritual.length).toBeLessThan(4000);
   });
@@ -275,7 +289,14 @@ describe("gateway-pre-start: the ritual on a set-up box", () => {
   function setUp(extra: Record<string, unknown> = {}, complete: unknown = true) {
     fs.writeFileSync(store(), JSON.stringify({ setup_complete: complete, ...extra }, null, 2), "utf-8");
   }
-  const env = () => ({ CLAWBOX_ROOT: REPO, CLAWBOX_WORKSPACE: ws(), CLAWBOX_DEVICE_STORE: store() });
+  // A physical box: the trial-image marker bound to a path that is never there,
+  // so the machine running the suite cannot make this a trial VM.
+  const env = () => ({
+    CLAWBOX_ROOT: REPO,
+    CLAWBOX_WORKSPACE: ws(),
+    CLAWBOX_DEVICE_STORE: store(),
+    CLAWBOX_TRIAL_IMAGE_MARKER: path.join(dir, "no-trial-image"),
+  });
   const run = () => runBlock("clawbox bootstrap seed", env());
 
   it("seeds no ritual into a fresh workspace, and starts USER.md so OpenClaw seeds none either", () => {
@@ -441,6 +462,106 @@ describe("gateway-pre-start: the ritual on a set-up box", () => {
 
     expect(read(userMd())).toMatch(/- \*\*Name:\*\*\n- \*\*Language:\*\* Deutsch \(de\) — Always respond in Deutsch\n/);
     expect(read(path.join(ws(), "SOUL.md"))).toContain("You MUST respond in Deutsch");
+  }, SHELL_TIMEOUT_MS);
+});
+
+// ── A trial VM: set up at build time, introduced at its owner's first chat ────
+
+/**
+ * TASK-3480: scripts/trial/build-image.sh completes the setup when it builds
+ * the image and leaves /etc/clawbox/trial-image on it and every clone. The
+ * owner of a clone has never met the assistant, so there the ritual is kept
+ * while it is still ahead — seeded into a fresh workspace, never retired while
+ * armed — and a workspace that has been introduced is left as it is.
+ */
+describe("gateway-pre-start: the ritual on a trial VM", () => {
+  const ws = () => path.join(dir, "workspace");
+  const bootstrap = () => path.join(ws(), "BOOTSTRAP.md");
+  const userMd = () => path.join(ws(), "USER.md");
+  const retiredDir = () => path.join(ws(), ".clawbox-retired");
+  const store = () => path.join(dir, "config.json");
+  const marker = () => path.join(dir, "trial-image");
+  const RITUAL = fs.readFileSync(TEMPLATE, "utf-8");
+
+  /** What build-image.sh leaves: setup complete, and the image's marker. */
+  function trialImage(extra: Record<string, unknown> = {}) {
+    fs.writeFileSync(store(), JSON.stringify({ setup_complete: true, ...extra }, null, 2), "utf-8");
+    fs.writeFileSync(marker(), "TRIAL_IMAGE_BRANCH=main\n", "utf-8");
+  }
+  const run = () =>
+    runBlock("clawbox bootstrap seed", {
+      CLAWBOX_ROOT: REPO,
+      CLAWBOX_WORKSPACE: ws(),
+      CLAWBOX_DEVICE_STORE: store(),
+      CLAWBOX_TRIAL_IMAGE_MARKER: marker(),
+    });
+
+  it("seeds the ritual into the fresh workspace of a clone, and starts no USER.md", () => {
+    fs.mkdirSync(ws());
+    trialImage();
+    const res = run();
+    expect(res.status).toBe(0);
+    expect(read(bootstrap())).toBe(RITUAL);
+    expect(fs.existsSync(userMd())).toBe(false);
+    expect(fs.existsSync(retiredDir())).toBe(false);
+  }, SHELL_TIMEOUT_MS);
+
+  it("creates and seeds a workspace that is missing", () => {
+    trialImage();
+    expect(run().status).toBe(0);
+    expect(read(bootstrap())).toBe(RITUAL);
+    expect(fs.existsSync(userMd())).toBe(false);
+  }, SHELL_TIMEOUT_MS);
+
+  it("keeps an armed ritual, with OpenClaw's templates beside it, on every later start", () => {
+    // OpenClaw writes its templates beside the seeded ritual on its first
+    // start, and the owner may be part way through it: neither is a reason to
+    // take it away on a trial VM.
+    const template = "# USER.md - User Model\n";
+    fs.mkdirSync(ws());
+    fs.writeFileSync(bootstrap(), RITUAL);
+    fs.writeFileSync(userMd(), template);
+    fs.writeFileSync(path.join(ws(), "AGENTS.md"), "# AGENTS\n");
+    trialImage();
+
+    for (let start = 0; start < 2; start++) {
+      const res = run();
+      expect(res.status).toBe(0);
+      expect(res.stdout).not.toMatch(/retired|started USER\.md/);
+    }
+
+    expect(read(bootstrap())).toBe(RITUAL);
+    expect(read(userMd())).toBe(template);
+    expect(fs.existsSync(retiredDir())).toBe(false);
+  }, SHELL_TIMEOUT_MS);
+
+  it("seeds nothing once the owner has been introduced", () => {
+    // The ritual deleted itself at its end; the workspace is the agent's own.
+    const own = "# USER.md - User Model\n\n- Always address the user as Иван.\n";
+    fs.mkdirSync(ws());
+    fs.writeFileSync(userMd(), own);
+    trialImage();
+
+    const res = run();
+
+    expect(res.status).toBe(0);
+    expect(fs.existsSync(bootstrap())).toBe(false);
+    expect(read(userMd())).toBe(own);
+    expect(fs.existsSync(retiredDir())).toBe(false);
+  }, SHELL_TIMEOUT_MS);
+
+  it("is a physical box's retirement without the marker (TASK-1528 unchanged)", () => {
+    // The same workspace and store as the armed case above, no marker.
+    fs.mkdirSync(ws());
+    fs.writeFileSync(bootstrap(), RITUAL);
+    trialImage();
+    fs.rmSync(marker());
+
+    expect(run().status).toBe(0);
+
+    expect(fs.existsSync(bootstrap())).toBe(false);
+    expect(read(path.join(retiredDir(), "BOOTSTRAP.md"))).toBe(RITUAL);
+    expect(read(userMd())).toBe(clawboxUserMd(null));
   }, SHELL_TIMEOUT_MS);
 });
 

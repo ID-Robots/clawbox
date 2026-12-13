@@ -17,6 +17,7 @@
  * pass is). This module is the part of that loop with no side effects, so the
  * decisions can be pinned by tests against real `gh` JSON.
  */
+import { DEFAULT_FIX_ROUNDS, fixCapDetail, MAX_FIX_ROUNDS, MIN_FIX_ROUNDS } from "./coding-fix-rounds";
 
 /** How often a waiting review round re-reads GitHub, when nothing overrides it. */
 export const DEFAULT_REVIEW_POLL_MS = 180_000;
@@ -40,12 +41,12 @@ export const REVIEW_MAX_WAIT_MS = 60 * 60_000;
  */
 export const REVIEW_NO_CHECKS_GRACE_MS = 120_000;
 
-/** Rounds the loop runs by default. */
-export const DEFAULT_REVIEW_ROUNDS = 3;
+/** Rounds the loop runs by default — the cap on a change's fix rounds (./coding-fix-rounds). */
+export const DEFAULT_REVIEW_ROUNDS = DEFAULT_FIX_ROUNDS;
 /** Zero is a real setting: the loop is off and the pull request is the end. */
-export const MIN_REVIEW_ROUNDS = 0;
+export const MIN_REVIEW_ROUNDS = MIN_FIX_ROUNDS;
 /** The ceiling. Six rounds of a resumed session is already a long evening. */
-export const MAX_REVIEW_ROUNDS = 6;
+export const MAX_REVIEW_ROUNDS = MAX_FIX_ROUNDS;
 
 /** How many failing checks' logs are quoted back to the run. */
 export const MAX_FEEDBACK_CHECKS = 5;
@@ -233,25 +234,127 @@ export function parseCheckRollup(rollup: unknown): ReviewCheck[] {
 }
 
 /**
- * CODERABBIT, the review bot, gets rules of its own for one reason: it reviews
- * a pull request ONCE. Reviews are rationed per seat per hour and every pull
- * request this box opens comes from the same account, so the repository turns
- * incremental reviews off. It reviews when a pull request becomes ready for
- * review and then stays quiet about the commits that follow. So the loop:
+ * A REVIEW BOT gets rules of its own for one reason: it reviews a pull request
+ * ONCE. Reviews are rationed per seat per hour and every pull request this box
+ * opens comes from the same account, so a repository turns incremental
+ * reviews off. It reviews when a pull request becomes ready for review and
+ * then stays quiet about the commits that follow. So the loop:
  *  - opens the pull request as a draft and readies it once every other check
  *    is green, which makes that one review land on code that already passes;
  *  - never waits for a second review after a fix push, because none is coming;
- *  - counts a CodeRabbit thread that somebody answered as done, because
- *    CodeRabbit resolves its threads only when it reviews again.
- * Its commit status is named "CodeRabbit" and its GitHub login is
- * "coderabbitai" ("coderabbitai[bot]" over REST).
+ *  - counts a bot's thread that somebody answered as done, because the bot
+ *    resolves its threads only when it reviews again.
+ *
+ * WHICH accounts are review bots is the owner's list (`coding_agent_review_bots`,
+ * the coding settings' `reviewBots`): each entry is a GitHub login — matched
+ * whole, with or without the `[bot]` REST suffix — and also the name of the
+ * commit status the bot posts, matched as a part of the check's name. The
+ * default is the one service the loop was built against: its status is named
+ * "CodeRabbit" and its login is "coderabbitai" ("coderabbitai[bot]" over
+ * REST), so a box that sets nothing behaves exactly as before the list.
  */
-export function isCodeRabbitCheck(name: string | null | undefined): boolean {
-  return typeof name === "string" && /coderabbit/i.test(name);
+export const DEFAULT_REVIEW_BOTS: readonly string[] = ["coderabbitai", "coderabbit"];
+/** How many entries the owner's list may hold. */
+export const MAX_REVIEW_BOTS = 20;
+/** How long one entry may be. */
+export const MAX_REVIEW_BOT_CHARS = 100;
+
+/** A login or a check name: letters, digits and the punctuation either uses — never a quote, `$` or `;`. */
+const REVIEW_BOT_NAME = /^[A-Za-z0-9][A-Za-z0-9 ._\-[\]/:()]*$/;
+
+/**
+ * The owner's list as it may be stored: trimmed, de-duplicated ignoring case,
+ * or null when it is not a list of names (refused whole, never repaired). An
+ * empty list is a real answer: no account gets a review bot's rules.
+ */
+export function normalizeReviewBots(raw: unknown): string[] | null {
+  if (!Array.isArray(raw) || raw.length > MAX_REVIEW_BOTS) return null;
+  const out: string[] = [];
+  for (const entry of raw) {
+    if (typeof entry !== "string") return null;
+    const name = entry.trim();
+    if (!name || name.length > MAX_REVIEW_BOT_CHARS || !REVIEW_BOT_NAME.test(name)) return null;
+    if (!out.some((n) => n.toLowerCase() === name.toLowerCase())) out.push(name);
+  }
+  return out;
 }
 
+/** A name as it is compared: lower case, without the `[bot]` REST suffix. */
+function botKey(name: string): string {
+  return name.trim().toLowerCase().replace(/\[bot\]$/, "");
+}
+
+/** True when `login` is one of the review bots. */
+export function isReviewBotLogin(login: unknown, bots: readonly string[] = DEFAULT_REVIEW_BOTS): boolean {
+  if (typeof login !== "string" || !login.trim()) return false;
+  const key = botKey(login);
+  return bots.some((bot) => botKey(bot) === key);
+}
+
+/** True when the check is a review bot's commit status. */
+export function isReviewBotCheck(name: string | null | undefined, bots: readonly string[] = DEFAULT_REVIEW_BOTS): boolean {
+  if (typeof name !== "string" || !name.trim()) return false;
+  const check = name.toLowerCase();
+  return bots.some((bot) => {
+    const key = botKey(bot);
+    return key.length > 0 && check.includes(key);
+  });
+}
+
+/**
+ * The login the box mentions to ask a bot for a review (`@<login> review`):
+ * the first entry shaped like a GitHub login, or null when there is none.
+ */
+export function reviewBotMention(bots: readonly string[] = DEFAULT_REVIEW_BOTS): string | null {
+  for (const bot of bots) {
+    const key = botKey(bot);
+    if (/^[a-z0-9][a-z0-9-]{0,38}$/.test(key)) return key;
+  }
+  return null;
+}
+
+/** A login as the box may mention it (`@<login>`): lower case, no `[bot]`, GitHub's login alphabet — or null. */
+export function mentionableLogin(login: unknown): string | null {
+  if (typeof login !== "string") return null;
+  const key = botKey(login);
+  return /^[a-z0-9][a-z0-9-]{0,38}$/.test(key) ? key : null;
+}
+
+/**
+ * The first review bot's login that reviewed or commented on the pull
+ * request, out of the review GraphQL — the account the box asks for a review,
+ * since the owner's list mixes logins with check names and a check name can
+ * look like a login. Null when no listed login spoke there.
+ */
+export function reviewBotLoginOf(raw: unknown, bots: readonly string[] = DEFAULT_REVIEW_BOTS): string | null {
+  const pr = at(raw, ["data", "repository", "pullRequest"]);
+  for (const kind of ["reviews", "comments"]) {
+    const nodes = at(pr, [kind, "nodes"]);
+    if (!Array.isArray(nodes)) continue;
+    for (const node of nodes) {
+      const login = at(node, ["author", "login"]);
+      if (isReviewBotLogin(login, bots)) {
+        const mention = mentionableLogin(login);
+        if (mention) return mention;
+      }
+    }
+  }
+  return null;
+}
+
+/** The list a snapshot was read under; the default for one from before the list. */
+function botsOf(snapshot: Pick<ReviewSnapshot, "reviewBots">): readonly string[] {
+  return Array.isArray(snapshot.reviewBots) ? snapshot.reviewBots : DEFAULT_REVIEW_BOTS;
+}
+
+/** The default list's check rule, under its old name. */
+export function isCodeRabbitCheck(name: string | null | undefined): boolean {
+  return isReviewBotCheck(name, DEFAULT_REVIEW_BOTS);
+}
+
+/** The default list's login rule, under its old name. */
 export function isCodeRabbitLogin(login: unknown): boolean {
-  return typeof login === "string" && /^coderabbit(ai)?(\[bot\])?$/i.test(login.trim());
+  return isReviewBotLogin(login, DEFAULT_REVIEW_BOTS);
 }
 
 /** What CodeRabbit has left on a pull request, read off the review GraphQL. */
@@ -279,7 +382,7 @@ export interface ChangesRequest {
  * shown to be on an earlier commit, so `reviewedEarlier` stays false: the
  * cautious answer, because "earlier" is what lets the loop stop waiting.
  */
-export function parseReviewFacts(raw: unknown, headSha: string | null): {
+export function parseReviewFacts(raw: unknown, headSha: string | null, bots: readonly string[] = DEFAULT_REVIEW_BOTS): {
   codeRabbit: CodeRabbitFacts;
   changesRequestedBy: ChangesRequest[];
 } {
@@ -297,7 +400,7 @@ export function parseReviewFacts(raw: unknown, headSha: string | null): {
       const author = str(at(node, ["author", "login"])) || null;
       const commit = str(at(node, ["commit", "oid"])) || null;
       const state = str(at(node, ["state"])).toUpperCase();
-      if (isCodeRabbitLogin(author)) {
+      if (isReviewBotLogin(author, bots)) {
         present = true;
         if (headSha && commit && commit !== headSha) reviewedEarlier = true;
       }
@@ -306,7 +409,7 @@ export function parseReviewFacts(raw: unknown, headSha: string | null): {
       }
     }
   }
-  if (Array.isArray(comments) && comments.some((node) => isCodeRabbitLogin(at(node, ["author", "login"])))) {
+  if (Array.isArray(comments) && comments.some((node) => isReviewBotLogin(at(node, ["author", "login"]), bots))) {
     present = true;
   }
   const changesRequestedBy = [...latest.values()]
@@ -315,9 +418,9 @@ export function parseReviewFacts(raw: unknown, headSha: string | null): {
   return { codeRabbit: { present, reviewedEarlier }, changesRequestedBy };
 }
 
-/** CodeRabbit's commit status on the head, out of the parsed rollup. */
-export function codeRabbitHeadStatus(checks: readonly ReviewCheck[]): ReviewCheckState | "missing" {
-  return checks.find((c) => isCodeRabbitCheck(c.name))?.state ?? "missing";
+/** The review bot's commit status on the head, out of the parsed rollup. */
+export function codeRabbitHeadStatus(checks: readonly ReviewCheck[], bots: readonly string[] = DEFAULT_REVIEW_BOTS): ReviewCheckState | "missing" {
+  return checks.find((c) => isReviewBotCheck(c.name, bots))?.state ?? "missing";
 }
 
 /**
@@ -342,7 +445,7 @@ export function codeRabbitHeadStatus(checks: readonly ReviewCheck[]): ReviewChec
 export type CodeRabbitGate = "absent" | "done" | "waiting" | "stale";
 
 export function codeRabbitGate(snapshot: ReviewSnapshot, waitedMs: number): CodeRabbitGate {
-  const head = codeRabbitHeadStatus(snapshot.checks);
+  const head = codeRabbitHeadStatus(snapshot.checks, botsOf(snapshot));
   if (head === "pass" || head === "fail") return "done";
   const facts = snapshot.codeRabbit ?? null;
   if (head === "pending") {
@@ -388,7 +491,7 @@ export interface ReviewThread {
  * replies come from the `replies` alias in the query; an answer without it
  * reads as unanswered, which costs a round and never skips a finding.
  */
-export function parseReviewThreads(raw: unknown): ReviewThread[] {
+export function parseReviewThreads(raw: unknown, bots: readonly string[] = DEFAULT_REVIEW_BOTS): ReviewThread[] {
   const nodes = at(raw, ["data", "repository", "pullRequest", "reviewThreads", "nodes"]);
   if (!Array.isArray(nodes)) return [];
   const threads: ReviewThread[] = [];
@@ -404,11 +507,11 @@ export function parseReviewThreads(raw: unknown): ReviewThread[] {
     const body = str(first?.body).trim();
     // A thread with no readable comment is a thread with no finding in it.
     if (!body) continue;
-    if (isCodeRabbitLogin(at(first, ["author", "login"]))) {
+    if (isReviewBotLogin(at(first, ["author", "login"]), bots)) {
       const replies = at(thread, ["replies", "nodes"]);
       const answered = Array.isArray(replies) && replies.slice(1).some((reply) => {
         const login = at(reply, ["author", "login"]);
-        return typeof login === "string" && login !== "" && !isCodeRabbitLogin(login);
+        return typeof login === "string" && login !== "" && !isReviewBotLogin(login, bots);
       });
       if (answered) continue;
     }
@@ -453,6 +556,11 @@ export interface ReviewSnapshot {
   /** The branch it targets NOW, which a retarget may have moved since the
    *  loop recorded `ReviewLoop.base`. Null when GitHub did not say. */
   base?: string | null;
+  /** The owner's review-bot list this snapshot was read under (see
+   *  DEFAULT_REVIEW_BOTS); absent reads as the default. */
+  reviewBots?: readonly string[];
+  /** The listed bot login that spoke on the pull request (reviewBotLoginOf), or null. */
+  reviewBotLogin?: string | null;
 }
 
 /** What the loop should do with what it just saw. */
@@ -465,7 +573,14 @@ export type ReviewDecision =
    *  then keep watching. */
   | { action: "ask_coderabbit" }
   | { action: "merge" }
-  | { action: "done"; state: Exclude<ReviewLoopState, "polling" | "working">; detail: string | null };
+  | {
+    action: "done";
+    state: Exclude<ReviewLoopState, "polling" | "working">;
+    detail: string | null;
+    /** Set when the fix-round cap ended the loop: the rounds the change used,
+     *  its cap, and the open point in one sentence (./coding-fix-rounds). */
+    cap?: { rounds: number; max: number; openPoint: string };
+  };
 
 /** The actionable half of a snapshot — what a round would ask the run to fix. */
 export interface ReviewProblems {
@@ -508,7 +623,8 @@ function codeRabbitRequestAnswered(snapshot: ReviewSnapshot): boolean {
   const requests = snapshot.changesRequestedBy;
   const head = snapshot.headSha;
   if (!Array.isArray(requests) || requests.length === 0 || !head) return false;
-  return requests.every((r) => isCodeRabbitLogin(r.author) && r.commit !== null && r.commit !== head);
+  const bots = botsOf(snapshot);
+  return requests.every((r) => isReviewBotLogin(r.author, bots) && r.commit !== null && r.commit !== head);
 }
 
 /**
@@ -592,8 +708,8 @@ export function autoMergeOutstanding(snapshot: ReviewSnapshot, waitedMs: number)
   if (problems.changesRequested) return "a reviewer asked for changes";
   if (problems.threads.length) return "a review comment is unanswered";
   const codeRabbit = codeRabbitGate(snapshot, waitedMs);
-  if (codeRabbit === "waiting") return "CodeRabbit is still reviewing";
-  if (codeRabbit === "stale") return "CodeRabbit has not reviewed the latest commit";
+  if (codeRabbit === "waiting") return "the review bot is still reviewing";
+  if (codeRabbit === "stale") return "the review bot has not reviewed the latest commit";
   return null;
 }
 
@@ -677,6 +793,12 @@ export function decideReviewRound(input: {
   sinceReadyMs?: number | null;
   /** The head the box already asked CodeRabbit about (`ReviewLoop.codeRabbitAskedFor`). */
   codeRabbitAskedFor?: string | null;
+  /**
+   * Every fix round the CHANGE has had, whatever produced its findings — a
+   * failed finish step, a checker — of which `round` are this loop's own
+   * (TASK-3448). They all count against `maxRounds`. Absent reads as `round`.
+   */
+  fixRoundsUsed?: number;
 }): ReviewDecision {
   const { snapshot, round, maxRounds, waitedMs, autoMerge, reviewOk } = input;
   // Where the pull request points now, over where it pointed when the loop
@@ -694,7 +816,13 @@ export function decideReviewRound(input: {
   const problems = reviewProblems(snapshot);
   // CodeRabbit's status is not counted with the suite. Its own gate decides
   // when to wait for it, and a failing status still counts as a problem.
-  const counts = foldReviewChecks(snapshot.checks.filter((c) => !isCodeRabbitCheck(c.name)));
+  const bots = botsOf(snapshot);
+  // Only the bot's ONE status — the first check its name matches, the one
+  // codeRabbitHeadStatus reads — is held apart: any other check a listed name
+  // happens to match is waited on with the suite, so a pending one is never
+  // mistaken for the bot's verdict.
+  const botStatus = snapshot.checks.findIndex((c) => isReviewBotCheck(c.name, bots));
+  const counts = foldReviewChecks(snapshot.checks.filter((_, i) => i !== botStatus));
   const codeRabbit = codeRabbitGate(snapshot, waitedMs);
   // A pull request readied moments ago still carries the status of its draft
   // ("Review skipped: draft"), which reads as done. The grace covers the gap
@@ -710,20 +838,26 @@ export function decideReviewRound(input: {
         state: "needs_owner",
         detail: counts.pending > 0
           ? `Gave up waiting for GitHub: ${counts.pending} of ${counts.total} checks were still running after an hour. The pull request is open.`
-          : "Gave up waiting for CodeRabbit: its review had not finished after an hour. The pull request is open.",
+          : "Gave up waiting for the review bot: its review had not finished after an hour. The pull request is open.",
       };
     }
     return { action: "wait" };
   }
 
   if (hasProblems(problems)) {
-    if (round >= maxRounds) {
+    const used = Math.max(round, typeof input.fixRoundsUsed === "number" && Number.isFinite(input.fixRoundsUsed) ? Math.floor(input.fixRoundsUsed) : 0);
+    if (used >= maxRounds) {
+      if (used === 0) return { action: "done", state: "needs_owner", detail: describeProblems(problems) };
+      // At the cap: the open point in ONE sentence, then the owner's choices
+      // (./coding-fix-rounds). Nothing more goes to the harness or a reviewer.
+      // "review rounds" while the loop's own were all there were, "fix rounds"
+      // once something else counted too.
+      const openPoint = `Still open: ${openProblems(problems)}.`;
       return {
         action: "done",
         state: "needs_owner",
-        detail: round === 0
-          ? describeProblems(problems)
-          : `${round} review ${round === 1 ? "round" : "rounds"} did not clear it. ${describeProblems(problems)}`,
+        detail: fixCapDetail(`${used} ${used === round ? "review" : "fix"} ${used === 1 ? "round" : "rounds"} did not clear it — still open: ${openProblems(problems)}.`),
+        cap: { rounds: used, max: maxRounds, openPoint },
       };
     }
     return { action: "feedback", problems };
@@ -807,13 +941,13 @@ export function decideReviewRound(input: {
   // of what changed since its review, not a second full one.
   if (codeRabbit === "stale") {
     const head = snapshot.headSha ?? "unknown";
-    const pending = codeRabbitHeadStatus(snapshot.checks) === "pending";
+    const pending = codeRabbitHeadStatus(snapshot.checks, bots) === "pending";
     if (!pending && input.codeRabbitAskedFor !== head) return { action: "ask_coderabbit" };
     if (waitedMs >= REVIEW_MAX_WAIT_MS) {
       return {
         action: "done",
         state: "needs_owner",
-        detail: "Everything else is green, but CodeRabbit has not finished a status on the latest commit, and GitHub will not merge without it. Merge it yourself once it has.",
+        detail: "Everything else is green, but the review bot has not finished a status on the latest commit, and GitHub will not merge without it. Merge it yourself once it has.",
       };
     }
     return { action: "wait" };
@@ -832,6 +966,13 @@ export function decideReviewRound(input: {
  * run page's review card draws and what a machine consumer should read.
  */
 export function describeProblems(problems: ReviewProblems): string {
+  const parts = openProblems(problems);
+  if (!parts) return "The pull request is open and waiting for you.";
+  return `Still open: ${parts}. The pull request is waiting for you.`;
+}
+
+/** The counts alone — "1 failing check, a conflict with the base branch" — or "" when nothing is open. */
+export function openProblems(problems: ReviewProblems): string {
   const parts: string[] = [];
   if (problems.failedChecks.length) {
     parts.push(`${problems.failedChecks.length} failing ${problems.failedChecks.length === 1 ? "check" : "checks"}`);
@@ -841,8 +982,7 @@ export function describeProblems(problems: ReviewProblems): string {
   }
   if (problems.conflicting) parts.push("a conflict with the base branch");
   if (problems.changesRequested) parts.push("a reviewer asking for changes");
-  if (!parts.length) return "The pull request is open and waiting for you.";
-  return `Still open: ${parts.join(", ")}. The pull request is waiting for you.`;
+  return parts.join(", ");
 }
 
 /** What the loop needs to know about the run it would hand the round to.
@@ -940,6 +1080,8 @@ export function buildReviewFeedback(input: {
   /** True when this goes to a run starting COLD rather than to the session that
    *  wrote the code — see decideReviewFixPath. */
   fresh?: boolean;
+  /** The owner's review-bot list; absent reads as DEFAULT_REVIEW_BOTS. */
+  reviewBots?: readonly string[];
 }): string {
   const lines: string[] = [];
   lines.push(
@@ -1031,13 +1173,17 @@ export function buildReviewFeedback(input: {
       + " or `gh pr comment` when there is no thread to reply on). If a comment is wrong, reply with the"
       + " reason instead of changing the code. Do not leave a comment unanswered.",
     );
-    // A reply on its thread is how a CodeRabbit finding counts as answered
+    // A reply on its thread is how a review bot's finding counts as answered
     // (parseReviewThreads). A new review is not: it reviews each pull request
     // once, and a request for another spends the owner's review allowance.
-    if (threads.some((thread) => isCodeRabbitLogin(thread.author))) {
+    const bots = input.reviewBots ?? DEFAULT_REVIEW_BOTS;
+    const botThread = threads.find((thread) => isReviewBotLogin(thread.author, bots));
+    if (botThread) {
+      // The bot that opened the thread, not whichever listed name comes first.
+      const mention = mentionableLogin(botThread.author) ?? reviewBotMention(bots);
       lines.push(
-        "CodeRabbit will not review this pull request again: your reply on each of its threads is what closes it."
-        + " Do not ask it for another review (`@coderabbitai review`); the device does that itself if a merge needs it.",
+        "The review bot will not review this pull request again: your reply on each of its threads is what closes it."
+        + ` Do not ask it for another review${mention ? ` (\`@${mention} review\`)` : ""}; the device does that itself if a merge needs it.`,
       );
     }
   }

@@ -454,7 +454,7 @@ describe("UpdateWhatsNewPanel — the window's variants", () => {
 
   it("picks the chosen highlights first and fills from the catalogue's order", () => {
     const catalogue = WHATS_NEW_HIGHLIGHTS.slice(0, 5);
-    expect(pickHighlights([catalogue[3].title, "whatsNew.gone"], 3, catalogue)).toEqual([catalogue[3], catalogue[0], catalogue[1]]);
+    expect(pickHighlights([catalogue[2].title, "whatsNew.gone"], 3, catalogue)).toEqual([catalogue[2], catalogue[0], catalogue[1]]);
   });
 });
 

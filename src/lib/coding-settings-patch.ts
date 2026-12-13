@@ -41,8 +41,13 @@
  * carrying a good effort and a bad parallel-run count moves nothing.
  */
 import {
+  checkProjectReviewRounds,
   checkRoleModelsPatch,
+  CodingAgentError,
   getCodingAgentStatus,
+  getProjectReviewRounds,
+  getReviewBots,
+  getReviewRounds,
   HISTORY_RETENTION_MODES,
   hostMaxParallelRuns,
   MIN_MAX_PARALLEL_RUNS,
@@ -55,18 +60,36 @@ import {
   setHistoryRetention,
   setMaxParallelRuns,
   setPrBodyIncludesTask,
+  setProjectReviewRounds,
+  setReviewBots,
   setReviewPass,
+  setReviewRounds,
   setRoleModels,
   setTeamDynamic,
   setTeamsAtOnce,
   setTeamsPerProject,
   MAX_TEAMS_AT_ONCE,
   MIN_TEAMS_AT_ONCE,
+  REVIEW_BOTS_REFUSAL,
+  resolveWorkingDirectory,
   TEAMS_PER_PROJECT_MODES,
   type CodingAgentStatus,
   type HistoryRetentionChange,
 } from "./coding-agent";
+import {
+  applyProjectFinishStepsPatch,
+  MAX_CUSTOM_FINISH_STEPS,
+  MAX_FINISH_STEP_EDITS,
+  MAX_FINISH_STEP_COMMAND_CHARS,
+  readProjectFinishStepsPatch,
+  type FinishStepPlan,
+  type ProjectFinishStepsPatch,
+} from "./coding-finish-steps";
+import { projectFinishStepsPlan, readProjectFinishSteps, setFinishStepsSwitch, setProjectFinishSteps } from "./coding-finish-steps-run";
+import { isProjectScope } from "./project-mcp-servers";
 import { CODING_GIT_EMAIL_REFUSAL, CODING_GIT_NAME_REFUSAL, normalizeCodingGitEmail, normalizeCodingGitName } from "./coding-git-identity";
+import { MAX_FIX_ROUNDS, MIN_FIX_ROUNDS } from "./coding-fix-rounds";
+import { DEFAULT_REVIEW_BOTS, normalizeReviewBots } from "./coding-review-state";
 import { PR_BODY_TASK_MODES } from "./coding-pr-body";
 import { isCodingProvider, type CodingProvider } from "./coding-provider";
 import { MODEL_ROLES, ROLE_AUTO, ROLE_EFFORT_LEVELS, ROLE_MODEL_TIERS, roleModelOptions } from "./coding-role-models";
@@ -131,11 +154,59 @@ export interface CodingSettingsView {
   gitAuthorName: string | null;
   gitAuthorEmail: string | null;
   maxGitAuthorChars: number;
+  /** The cap on a change's fix rounds, 0 = off, and the range offered. */
+  fixRounds: number;
+  minFixRounds: number;
+  maxFixRounds: number;
+  /** Projects with a cap of their own. */
+  fixRoundsByProject: Record<string, number>;
+  /** The review bots' logins and check names, and the default list. */
+  reviewBots: string[];
+  defaultReviewBots: string[];
+  /** The owner's switch for every project's finish steps. */
+  finishSteps: boolean;
+  /** One project's finish steps — present when the read named a project. */
+  projectFinishSteps?: ProjectFinishStepsView;
 }
 
-/** The settable set as it stands, off one status read. */
-export async function readCodingSettings(): Promise<CodingSettingsView> {
-  return settingsViewFrom(await getCodingAgentStatus());
+/** A project's finish steps as the settings door shows them: detected, edited, custom, built-in. */
+export interface ProjectFinishStepsView {
+  project: string;
+  steps: FinishStepPlan[];
+  maxCustom: number;
+  maxCommandChars: number;
+}
+
+/** The settable set as it stands, off one status read — with one project's finish steps when `project` is named. */
+export async function readCodingSettings(project?: string | null): Promise<CodingSettingsView> {
+  const view = settingsViewFrom(await getCodingAgentStatus());
+  if (project) view.projectFinishSteps = await readProjectFinishStepsView(project);
+  return view;
+}
+
+/**
+ * One project's steps, detected in its folder now and merged with what the
+ * owner changed. The folder is found the way a run finds it, so a name that is
+ * not a project the owner's runs could reach is refused rather than read.
+ */
+export async function readProjectFinishStepsView(project: string): Promise<ProjectFinishStepsView> {
+  if (!isProjectScope(project)) throw new CodingAgentError("invalid", "That is not a project name.");
+  const directory = await projectScopeDirectory(project);
+  return { project, steps: await projectFinishStepsPlan(directory, project), maxCustom: MAX_CUSTOM_FINISH_STEPS, maxCommandChars: MAX_FINISH_STEP_COMMAND_CHARS };
+}
+
+/**
+ * The folder a project scope names: a code project of that id when there is
+ * one, else the folder of that name in the owner's project folder — the two
+ * things a run's scope can be. Refused when it is neither.
+ */
+async function projectScopeDirectory(project: string): Promise<string> {
+  try {
+    return (await resolveWorkingDirectory({ projectId: project })).directory;
+  } catch (err) {
+    if (!(err instanceof CodingAgentError)) throw err;
+    return (await resolveWorkingDirectory({ directory: project })).directory;
+  }
 }
 
 /** The view cut out of a status the caller already holds (the route re-reads once after a write). */
@@ -169,6 +240,13 @@ export function settingsViewFrom(status: CodingAgentStatus): CodingSettingsView 
     gitAuthorName: status.gitAuthorName,
     gitAuthorEmail: status.gitAuthorEmail,
     maxGitAuthorChars: status.maxGitAuthorChars,
+    fixRounds: status.fixRounds,
+    minFixRounds: status.minFixRounds,
+    maxFixRounds: status.maxFixRounds,
+    fixRoundsByProject: status.fixRoundsByProject,
+    reviewBots: status.reviewBots,
+    defaultReviewBots: status.defaultReviewBots,
+    finishSteps: status.finishSteps,
   };
 }
 
@@ -185,6 +263,22 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 
 const refuse = (error: string, kind: typeof OWNER_SETTING_KIND | "invalid" = "invalid"): CodingSettingsCheck => ({ ok: false, error, kind });
 
+/**
+ * What the assistant is told when it names review bots. `invalid`, not
+ * `owner_setting`: that kind sends the owner to the Settings page, which has
+ * no field for the list.
+ */
+export const REVIEW_BOTS_OWNER_REFUSAL =
+  "The review-bot list is not the assistant's to change: it decides whose change requests a pull request may be merged past. The assistant may only put the default list back while the owner has not set a list of their own.";
+
+/**
+ * What the assistant is told when it turns the fix-round cap off — `invalid`
+ * for the same reason. Off hands a pull request to the checks-only watcher,
+ * which merges on green and reads no review: the merge gate again.
+ */
+export const FIX_ROUNDS_OFF_OWNER_REFUSAL =
+  "Turning the fix-round cap off (0) is not the assistant's to do: a pull request is then merged once its checks pass, with no review read. The assistant may set 1 or more.";
+
 /** The sentence a bad switch value gets — the setters' own wording, per switch. */
 const SWITCH_REFUSAL: Readonly<Record<string, string>> = {
   reviewPass: "The review pass switch must be true or false.",
@@ -192,6 +286,7 @@ const SWITCH_REFUSAL: Readonly<Record<string, string>> = {
   autoMerge: "The merge switch must be true or false.",
   generateMedia: "The media switch must be true or false.",
   teamDynamic: "The team lead switch must be true or false.",
+  finishSteps: "The finish steps switch must be true or false.",
 };
 
 /**
@@ -207,7 +302,22 @@ const SWITCH_REFUSAL: Readonly<Record<string, string>> = {
  * the assistant pinning a role to an account nobody connected is a team that
  * cannot start, and the choice of which accounts pay is the owner's.
  */
-export async function checkCodingSettingsPatch(body: unknown, connectedProviders: readonly CodingProvider[]): Promise<CodingSettingsCheck> {
+/**
+ * Off for a project is a 0 of its own, or its cap taken off while the owner's
+ * own cap is (or stays) 0 — the owner's alone (FIX_ROUNDS_OFF_OWNER_REFUSAL).
+ */
+function turnsProjectCapOff(caps: Record<string, number | null>, ownerCap: unknown): boolean {
+  const values = Object.values(caps);
+  return values.includes(0) || (ownerCap === 0 && values.includes(null));
+}
+
+/** The default review-bot list, in any order and case. */
+function isDefaultBotList(bots: readonly string[]): boolean {
+  const key = (list: readonly string[]) => list.map((b) => b.toLowerCase()).sort().join("\n");
+  return key(bots) === key(DEFAULT_REVIEW_BOTS);
+}
+
+export async function checkCodingSettingsPatch(body: unknown, connectedProviders: readonly CodingProvider[], opts: { owner?: boolean } = {}): Promise<CodingSettingsCheck> {
   if (!isPlainObject(body)) return refuse("Invalid request body: expected an object of settings to change.");
   const keys = Object.keys(body);
   for (const key of keys) {
@@ -247,6 +357,34 @@ export async function checkCodingSettingsPatch(body: unknown, connectedProviders
   if ("teamsPerProject" in patch && !(TEAMS_PER_PROJECT_MODES as readonly unknown[]).includes(patch.teamsPerProject)) {
     return refuse(`Teams per project must be one of: ${TEAMS_PER_PROJECT_MODES.join(", ")}.`);
   }
+  if ("fixRounds" in patch) {
+    const rounds = patch.fixRounds;
+    if (typeof rounds !== "number" || !Number.isInteger(rounds) || rounds < MIN_FIX_ROUNDS || rounds > MAX_FIX_ROUNDS) {
+      return refuse(`The fix-round cap must be a whole number between ${MIN_FIX_ROUNDS} and ${MAX_FIX_ROUNDS} (0 turns it off).`);
+    }
+    if (rounds === 0 && opts.owner !== true) return refuse(FIX_ROUNDS_OFF_OWNER_REFUSAL);
+  }
+  if ("fixRoundsByProject" in patch) {
+    const refusal = checkProjectReviewRounds(patch.fixRoundsByProject, await getProjectReviewRounds());
+    if (refusal) return refuse(refusal);
+    if (opts.owner !== true) {
+      const ownerCap = "fixRounds" in patch ? patch.fixRounds : await getReviewRounds();
+      if (turnsProjectCapOff(patch.fixRoundsByProject as Record<string, number | null>, ownerCap)) return refuse(FIX_ROUNDS_OFF_OWNER_REFUSAL);
+    }
+  }
+  if ("reviewBots" in patch && patch.reviewBots !== null) {
+    if (!normalizeReviewBots(patch.reviewBots)) return refuse(REVIEW_BOTS_REFUSAL);
+    // The list decides whose change request the pull-request loop may take as
+    // answered and whose replied-to threads it drops — the merge gate. Naming
+    // an account on it is the owner's alone.
+    if (opts.owner !== true) return refuse(REVIEW_BOTS_OWNER_REFUSAL);
+  }
+  if ("reviewBots" in patch && patch.reviewBots === null && opts.owner !== true) {
+    // The default is not always the strictest list: an owner who took a bot
+    // off it keeps that bot's change requests and replied-to threads blocking.
+    // Putting the default back over the owner's own list is the owner's too.
+    if (!isDefaultBotList(await getReviewBots())) return refuse(REVIEW_BOTS_OWNER_REFUSAL);
+  }
   if ("historyRetention" in patch && !(HISTORY_RETENTION_MODES as readonly unknown[]).includes(patch.historyRetention)) {
     return refuse(`The run history setting must be one of: ${HISTORY_RETENTION_MODES.join(", ")}.`);
   }
@@ -283,6 +421,31 @@ export async function checkCodingSettingsPatch(body: unknown, connectedProviders
     // library's own verdict, against what is stored.
     const refusal = await checkRoleModelsPatch(patch.roleModels);
     if (refusal) return refuse(refusal);
+  }
+
+  if ("projectFinishSteps" in patch) {
+    // One project's steps: `{ project, steps?, custom? }`. A command is the
+    // owner's alone (readProjectFinishStepsPatch says why), refused to anyone
+    // else as the owner's setting it is.
+    const raw = patch.projectFinishSteps;
+    const project = isPlainObject(raw) ? raw.project : undefined;
+    if (typeof project !== "string" || !isProjectScope(project)) {
+      return refuse("projectFinishSteps needs the project it is about: { project: \"<name>\", steps?, custom? }.");
+    }
+    const read = readProjectFinishStepsPatch(raw, opts.owner === true);
+    if (!read.ok) return read.ownerOnly ? refuse(`${read.error} ${SETTINGS_PAGE_SENTENCE}`, OWNER_SETTING_KIND) : refuse(read.error);
+    // A project this box does not have is refused here, before anything is written.
+    try {
+      await projectScopeDirectory(project);
+    } catch (err) {
+      if (err instanceof CodingAgentError) return refuse(err.message);
+      throw err;
+    }
+    // Bounded: any step id may be switched, so the changes a project keeps are counted.
+    if (Object.keys(applyProjectFinishStepsPatch(await readProjectFinishSteps(project), read.patch).steps).length > MAX_FINISH_STEP_EDITS) {
+      return refuse(`A project keeps changes to at most ${MAX_FINISH_STEP_EDITS} finish steps. Put a step back as it was detected before changing another.`);
+    }
+    patch.projectFinishSteps = { project, patch: read.patch };
   }
 
   const fields = AGENT_SETTABLE_FIELDS.filter((f) => f in patch);
@@ -398,6 +561,46 @@ export async function applyCodingSettingsPatch(patch: CodingSettingsPatch, actor
     console.error(`[coding-agent] coding teams per project set to ${logSafe(saved)} ${by}`);
     changed.push("teamsPerProject");
   }
+  if ("fixRounds" in patch) {
+    await setReviewRounds(patch.fixRounds);
+    // The number is not in the line, for the reason the runs at once give.
+    console.error(`[coding-agent] the fix-round cap was changed ${by}`);
+    changed.push("fixRounds");
+  }
+  if ("fixRoundsByProject" in patch) {
+    // The assistant's rule again, against the owner's cap as committed when the
+    // map is written: an owner who turned their cap off meanwhile keeps every
+    // project cap they left in place.
+    const caps = patch.fixRoundsByProject as Record<string, number | null>;
+    if (actor === "owner") await setProjectReviewRounds(caps);
+    else await setProjectReviewRounds(caps, async () => (turnsProjectCapOff(caps, await getReviewRounds()) ? FIX_ROUNDS_OFF_OWNER_REFUSAL : null));
+    // Neither the projects nor the numbers: a project's name is the owner's.
+    console.error(`[coding-agent] a project's fix-round cap was changed ${by}`);
+    changed.push("fixRoundsByProject");
+  }
+  if ("reviewBots" in patch) {
+    // The default goes back only over the default as committed when it is
+    // written: a list the owner set meanwhile is theirs.
+    const saved = actor === "owner" ? await setReviewBots(patch.reviewBots)
+      : await setReviewBots(patch.reviewBots, async () => (isDefaultBotList(await getReviewBots()) ? null : REVIEW_BOTS_OWNER_REFUSAL));
+    console.error(`[coding-agent] the review bot list was changed ${by} (${saved.length} entries)`);
+    changed.push("reviewBots");
+  }
+  if ("finishSteps" in patch) {
+    const saved = await setFinishStepsSwitch(patch.finishSteps);
+    console.error(`[coding-agent] finish steps switched ${saved ? "on" : "off"} ${by}`);
+    changed.push("finishSteps");
+  }
+  let project: string | null = null;
+  if ("projectFinishSteps" in patch) {
+    // Shaped by `checkCodingSettingsPatch`, which is the only way in here.
+    const checked = patch.projectFinishSteps as { project: string; patch: ProjectFinishStepsPatch };
+    project = checked.project;
+    await setProjectFinishSteps(project, checked.patch);
+    // Never the commands: they are the owner's own, and may name anything.
+    console.error(`[coding-agent] a project's finish steps were changed ${by}`);
+    changed.push("projectFinishSteps");
+  }
 
-  return { changed, transcripts, settings: await readCodingSettings() };
+  return { changed, transcripts, settings: await readCodingSettings(project) };
 }

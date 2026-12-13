@@ -9,6 +9,7 @@ const RETIRED_CHAT_ID = RETIRED_CLAWBOX_AI_CHAT_MODEL_IDS[0];
 describe("codingModelName", () => {
   it("names every OpenAI model a run can carry in the owner's style", () => {
     expect(codingModelName("gpt-6-astra")).toBe("GPT 6 Astra");
+    expect(codingModelName("gpt-6.3-astra")).toBe("GPT 6.3 Astra");
     expect(codingModelName("gpt-5.6-sol")).toBe("GPT 5.6 Sol");
     expect(codingModelName("gpt-5.6-terra")).toBe("GPT 5.6 Terra");
     expect(codingModelName("gpt-5.6-luna")).toBe("GPT 5.6 Luna");

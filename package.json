@@ -1,6 +1,6 @@
 {
   "name": "clawbox-setup",
-  "version": "4.4.2",
+  "version": "4.5.0",
   "private": true,
   "description": "ClawBox setup wizard and dashboard",
   "scripts": {

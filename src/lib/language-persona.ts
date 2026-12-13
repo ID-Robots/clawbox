@@ -23,6 +23,21 @@ export interface PersonaFiles {
 const BOOTSTRAP_FILENAME = "BOOTSTRAP.md";
 
 /**
+ * A ClawBox trial cloud VM: scripts/trial/build-image.sh writes it into the
+ * image, so it is on every clone. Its setup is completed at build time, yet its
+ * owner has never met the assistant, so the first conversation still runs
+ * there (TASK-3480). The same marker scripts/gateway-pre-start.sh reads.
+ */
+export const TRIAL_IMAGE_MARKER = "/etc/clawbox/trial-image";
+
+/**
+ * What the first turn creates, and every trace of a working agent: a workspace
+ * holding none of them has never been introduced. The list the bootstrap seed
+ * in scripts/gateway-pre-start.sh checks before it seeds.
+ */
+const INTRODUCED_WORKSPACE_ENTRIES = ["USER.md", "IDENTITY.md", "SOUL.md", "AGENTS.md", "MEMORY.md", "memory"];
+
+/**
  * Where a retired BOOTSTRAP.md is kept: inside the workspace, so it travels with
  * it, but in a directory OpenClaw never injects. scripts/gateway-pre-start.sh
  * retires into the same place.
@@ -128,11 +143,38 @@ export async function personaWritesAllowed(harness: Harness): Promise<boolean> {
  * as the file so a retirement that has not landed yet — an updated box before
  * its first heartbeat, a write that failed — still never has the chat send the
  * opener that starts the ritual, in this tab or any new one.
+ *
+ * Except on a trial VM (`TRIAL_IMAGE_MARKER`, TASK-3480): its setup flag is set
+ * when the image is built, and the ritual is kept there for its owner, so the
+ * file alone answers.
  */
 export async function onboardingRitualArmed(harness: Harness): Promise<boolean> {
   if (harness === "hermes") return false;
-  if (await setupComplete()) return false;
+  if ((await setupComplete()) && !(await isTrialImage())) return false;
   return fileExists(path.join(openclawWorkspaceDir(), BOOTSTRAP_FILENAME));
+}
+
+/** Is `TRIAL_IMAGE_MARKER` there? A regular file, as gateway-pre-start.sh's `-f` reads it. */
+async function isTrialImage(): Promise<boolean> {
+  return fs.stat(TRIAL_IMAGE_MARKER).then((stats) => stats.isFile(), () => false);
+}
+
+/**
+ * Is this a trial VM whose first conversation is still ahead (TASK-3480)?
+ *
+ * Only with `TRIAL_IMAGE_MARKER` on disk, and only while the ritual is armed
+ * (BOOTSTRAP.md present: OpenClaw puts its own templates beside it on its
+ * first start, and the owner may be part way through it) or the workspace is
+ * genuinely fresh (nothing the first turn creates, so the gateway's next start
+ * seeds the ritual). A workspace the owner has been introduced in has neither.
+ */
+async function trialFirstConversationAhead(workspace: string): Promise<boolean> {
+  if (!(await isTrialImage())) return false;
+  if (await pathPresent(path.join(workspace, BOOTSTRAP_FILENAME))) return true;
+  for (const entry of INTRODUCED_WORKSPACE_ENTRIES) {
+    if (await pathPresent(path.join(workspace, entry))) return false;
+  }
+  return true;
 }
 
 /** Has the owner finished the setup wizard? A store that cannot be read says no. */
@@ -229,6 +271,11 @@ async function pathPresent(file: string): Promise<boolean> {
  * replaced by this template. The switch to OpenClaw (`harness/select`), the
  * heartbeat after it and the gateway's ExecStartPre do the work instead.
  *
+ * Never on a trial VM whose first conversation is still ahead (TASK-3480,
+ * `trialFirstConversationAhead`): its setup was completed when the image was
+ * built, not by the owner, who still gets the introduction. Neither step runs
+ * there, as a USER.md alone would make the gateway's next start seed nothing.
+ *
  * Returns true only when a BOOTSTRAP.md was retired. Never throws: the
  * heartbeat, the harness switch and the wizard's last step call it, and none of
  * them should fail over a text file.
@@ -240,6 +287,7 @@ export async function retireOnboardingRitual(): Promise<boolean> {
     if ((await getActiveHarness()) !== "openclaw") return false;
 
     const workspace = openclawWorkspaceDir();
+    if (await trialFirstConversationAhead(workspace)) return false;
     await fs.mkdir(workspace, { recursive: true });
 
     const userFile = path.join(workspace, "USER.md");

@@ -59,8 +59,15 @@ export type CodexReasoningEffort = (typeof CODEX_REASONING_EFFORTS)[number];
 /**
  * The reasoning efforts each offered model accepts, from the CLI's own catalogue
  * (`codex debug models`, `supported_reasoning_levels`, codex-cli 0.154.0).
+ *
+ * `gpt-6.3-astra` from codex-cli 0.177.3's own catalogue
+ * (`codex-rs/models-manager/models.json` at rust-v0.177.3): low … ultra, and a
+ * seventh, `persistent` ("Keep working on long-running tasks"). That one is a
+ * mode rather than a step of depth and no box level maps to it, so like `ultra`
+ * it is never asked for; it is left off rather than ranked above `ultra`.
  */
 export const CODEX_MODEL_EFFORTS: Readonly<Record<OpenAIModel, readonly CodexReasoningEffort[]>> = {
+  "gpt-6.3-astra": ["low", "medium", "high", "xhigh", "max", "ultra"],
   "gpt-6-astra": ["low", "medium", "high", "xhigh", "max", "ultra"],
   "gpt-5.6-sol": ["low", "medium", "high", "xhigh", "max", "ultra"],
   "gpt-5.6-terra": ["low", "medium", "high", "xhigh", "max", "ultra"],

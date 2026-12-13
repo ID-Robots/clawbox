@@ -5196,7 +5196,13 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     // new prompt or presses another bubble while this one waits its turn, it
     // is still made and put on its bubble, but it does not start talking.
     const interruptions = spokenReplyInterruptions()
-    const aloud = () => play && spokenReplyInterruptions() === interruptions && (!onlyWithOwner || ownerAtTheChat())
+    // `onlyWithOwner` is a TYPED reply's: on a trial box only auto-play lets one
+    // speak at all (chatOwesAClip), so switching it off takes that back too.
+    const aloud = () => play && spokenReplyInterruptions() === interruptions
+      && (!onlyWithOwner || (ownerAtTheChat() && (!trialRef.current || voiceAutoPlayAllRef.current)))
+    // A trial box makes no typed-reply clip that will not play (chatOwesAClip),
+    // nor one whose spoken replies were switched off while it waited or was made.
+    const trialTypedSilent = () => onlyWithOwner && trialRef.current && (!voiceAutoReplyRef.current || !aloud())
     const chainRef = play ? speakChainRef : clipChainRef
     const previous = chainRef.current
     let release: () => void = () => {}
@@ -5204,6 +5210,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     try {
       await previous
       if (speechGenerationRef.current !== generation) return
+      if (trialTypedSilent()) return
       if (audio.length > 0) { if (aloud()) await playReply(audio[0]); return }
       // Something may have spoken this reply while the clip waited its turn —
       // the history reconcile, or a gateway that pushed its TTS supplement
@@ -5249,6 +5256,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
           })
           if (res.status !== 429) break
           await new Promise((resolve) => setTimeout(resolve, 3000 * (attempt + 1)))
+          if (trialTypedSilent()) return
         }
         // The bytes too, inside the same wait: a connection that breaks
         // halfway through the audio is as much "no answer" as one that never
@@ -5305,6 +5313,9 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
       // The transcript this reply belonged to may have gone while the box
       // was speaking: then nothing is created, stored or played.
       if (speechGenerationRef.current !== generation) return
+      // Nor once the sound is here: the owner left, switched auto-play off or
+      // moved on while it was made, so the clip is dropped, not put on a bubble.
+      if (trialTypedSilent()) return
       const url = URL.createObjectURL(blob)
       spokenUrlsRef.current.push(url)
       if (engine === 'cloud') setCloudSpoken(prev => (prev.includes(url) ? prev : [...prev, url]))
@@ -5375,17 +5386,20 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
    * said it has no voice at all. The switch itself is `speakReply`'s own first
    * line, so it is checked in exactly one place for both callers.
    *
-   * Never on a trial ClawBox (TASK-3380): there the reply follows the input —
-   * a typed question gets text alone, a spoken one is still spoken back (that
-   * is `aloud`, which never asks this), and its Hermes chat route attaches no
-   * clip either.
+   * Not on a trial ClawBox (TASK-3380) by default: there the reply follows the
+   * input — a typed question gets text alone, a spoken one is still spoken
+   * back (that is `aloud`, which never asks this), and its Hermes chat route
+   * attaches no clip either. The owner's "Auto-play every spoken reply" wins
+   * over that rule: with it on, a typed question's reply is owed its clip and
+   * played as on any box (its short answer with "Short spoken answers" on) —
+   * only one that plays: `voiceReply` makes no clip to press on a trial box.
    */
   const chatOwesAClip = useCallback((asked: boolean, audio: string[]) => (
     asked
     && spokenReplyTriggerRef.current === 'chat'
     && audio.length === 0
     && voiceCanSpeakRef.current !== false
-    && !trialRef.current
+    && (!trialRef.current || voiceAutoPlayAllRef.current)
   ), [])
   /**
    * Give a reply that has landed whatever voice it is owed.
@@ -5455,6 +5469,9 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
       return
     }
     if (!chatOwesAClip(asked, audio)) return
+    // A trial box makes no clip that is not going to play: a typed reply the
+    // owner was not there to hear stays text, as the trial's rule says.
+    if (trialRef.current) return
     await speakReply(text, [], { play: false })
   }, [speakReply, chatOwesAClip, ownerAtTheChat])
   /**
