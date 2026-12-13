@@ -1426,7 +1426,7 @@ describe.skipIf(!hasPython3)("openclaw-db-maintenance.py memory-rebuild (after t
    * no index was built. The core's own words, as read there:
    */
   const OFFLINE_ONLY =
-    "Cannot admit memory.cli for memory stores in state root /home/owner/.openclaw: This operation requires exclusive offline state ownership. " +
+    "Cannot admit memory.cli for memory stores in state root ~/.openclaw: This operation requires exclusive offline state ownership. " +
     "No local mutation was attempted. Inspect openclaw gateway status. This command is offline-only. To run offline, stop the Gateway through " +
     "its service owner, wait for ownership to release, then rerun this exact command.";
   const SEARCH = (params: string) => `gateway call memory.search --params ${params} --json --timeout 1800000`;
