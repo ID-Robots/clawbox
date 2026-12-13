@@ -439,6 +439,72 @@ describe("a question a team's run asks the assistant", () => {
     await until(() => inbox.getDecision(entry.id)?.status === "closed", "the question to close");
     expect(inbox.getDecision(entry.id)).toMatchObject({ closedReason: "superseded" });
   });
+
+  it("is superseded when its run is sent a message through the runner's own queue, and nothing else is", async () => {
+    // Two workers at once, each with a question open; and a lone run's elsewhere.
+    holdOpen.add("t1");
+    holdOpen.add("t2");
+    outcomes = [{ summary: JSON.stringify([{ task_description: "Scaffold index.html", files_hint: ["index.html"] }, { task_description: "Write styles.css", files_hint: ["styles.css"] }]) }];
+    const id = await start("Build the site");
+    await until(() => (team.getTeam(id)?.runs.filter((r) => r.role === "worker").length ?? 0) === 2, "both workers");
+    const [asker, other] = team.getTeam(id)!.runs.filter((r) => r.role === "worker").map((r) => r.id);
+    await team.sendTeamMessage({ teamId: id, fromRunId: asker, role: "worker", to: "owner_agent", text: "Stripe or PayPal?" });
+    await team.sendTeamMessage({ teamId: id, fromRunId: other, role: "worker", to: "owner_agent", text: "Dark or light?" });
+    const { runQuestionDecision } = await import("@/lib/coding-decision-state");
+    const lone = inbox.openDecision(runQuestionDecision({ runId: "run-lone0001", projectId: null, text: "Which port?" }))!;
+    const question = openEntries().find((e) => e.runId === asker)!;
+    const otherQuestion = openEntries().find((e) => e.runId === other)!;
+    expect([question.reason, otherQuestion.reason]).toEqual(["teamQuestion", "teamQuestion"]);
+
+    // The message goes through coding-agent.ts itself, as the app's and the
+    // assistant's do: the runner reads the two workers' records off its file.
+    const agent = await vi.importActual<typeof import("@/lib/coding-agent")>("@/lib/coding-agent");
+    fs.writeFileSync(path.join(root, "data", "coding-agent-runs.json"), JSON.stringify([asker, other].map((r) => runs.get(r))));
+    await agent._resetCodingAgentStateForTests();
+    expect(agent.queueRunMessage(asker, "Use Stripe.").delivery).toBe("next_start");
+
+    expect(inbox.getDecision(question.id)).toMatchObject({ status: "closed", closedReason: "superseded" });
+    expect(openEntries().map((e) => e.id).sort()).toEqual([otherQuestion.id, lone.id].sort());
+    expect(team.getTeam(id)!.status).toBe("working");
+  });
+});
+
+describe("a team picked back up after a restart", () => {
+  it("goes back to work with nothing of it left in the inbox: its run's open question is superseded, another team's is not", async () => {
+    const { createBoard, postTask, saveBoard } = await import("@/lib/coding-team-board");
+    const { teamQuestionDecision } = await import("@/lib/coding-decision-state");
+    // As the last web server left it: t1's worker (run-00000002) still at work
+    // in its own scope, its question to the assistant open in the inbox.
+    const board = createBoard({ goal: "Build the site", projectId: null, directory: DIR, source: "owner" }, { kind: "owner" });
+    const t1 = postTask(board, { kind: "planner" }, { task_description: "Scaffold index.html", files_hint: ["index.html"] });
+    board.status = "working";
+    board.branch = `clawbox/${board.id}`;
+    board.base = "master";
+    Object.assign(t1, { status: "in_progress", attempts: 1, assigned_to: "run-00000002", worktree: `${DIR}/.clawbox/worktrees/t1-1`, branch: `clawbox/${board.id}-t1-1` });
+    board.plannerRunId = "run-00000001";
+    board.runs.push({ id: "run-00000001", role: "planner", taskId: null }, { id: "run-00000002", role: "worker", taskId: "t1" });
+    saveBoard(board);
+    teams.push(board.id);
+    seq = 2;
+    runs.set("run-00000001", { id: "run-00000001", status: "completed", summary: "[]", directory: DIR, team: { id: board.id, role: "planner" }, outcomeAt: 0 });
+    runs.set("run-00000002", { id: "run-00000002", task: "Scaffold index.html", status: "running", summary: null, error: null, directory: t1.worktree, filesTouched: [], permissionDenials: 0, deniedActions: [], team: { id: board.id, role: "worker", taskId: "t1" }, outcomeAt: 1 });
+    holdOpen.add("t1");
+    const asked = inbox.openDecision(teamQuestionDecision({ teamId: board.id, projectId: null, runId: "run-00000002", taskId: "t1", text: "Stripe or PayPal?" }))!;
+    const elsewhere = inbox.openDecision(teamQuestionDecision({ teamId: "team-zz99zz99", projectId: null, runId: "run-zz99zz99", taskId: "t1", text: "Dark or light?" }))!;
+
+    expect(team.claimOrphanedTeams()).toEqual([board.id]);
+    expect(await team.resumeOrphanedTeams()).toBe(1);
+    // At once, while the team is still at work.
+    expect(inbox.getDecision(asked.id)).toMatchObject({ status: "closed", closedReason: "superseded" });
+    expect(team.getTeam(board.id)!.status).toBe("working");
+
+    holdOpen.clear();
+    const done = await finished(board.id);
+    expect(done.status).toBe("done");
+    // Its worker was taken back, never started again.
+    expect(workersOf("t1")).toEqual([]);
+    expect(openEntries().map((e) => e.id)).toEqual([elsewhere.id]);
+  });
 });
 
 describe("what opens nothing", () => {
