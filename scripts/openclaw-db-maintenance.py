@@ -101,7 +101,14 @@ says; the web server's nightly slot only while it is on)
     bounded, niced, never twice at once, at most three attempts. Reads back
     (read-only) what the core built, and says so when it built the index
     keyword-only — text and no vectors, the core's fallback when no embedder
-    answers — rather than reporting a rebuild.
+    answers — rather than reporting a rebuild. The pinned core's memory CLI is
+    offline-only while a gateway owns the state root; when it refuses, the
+    running gateway is asked for one ``memory.search`` per agent instead, which
+    builds an index with no chunks or no identity in place, and an answer it
+    marks ``stale`` keeps the rebuild pending with the core's own reason. Every
+    failure records the command's own last lines in ``lastError``. While
+    ``memory.search.enabled`` is false (a trial VM in the pool) it waits and
+    spends no attempt; the trial claim starts it again once search is on.
 
 ``breaker-watch`` (detached from the pre-start after a ``start-guard`` recovery)
     The failed starts before a recovery trip the core's restart-loop breaker,
@@ -191,6 +198,12 @@ MEMORY_REBUILD_CREDENTIAL_FILE = "openclaw-memory-rebuild.credential"
 # The lock scripts/ensure-local-embeddings.sh holds for its own `memory index
 # --force`: shared, so the two rebuilds can never run at the same time.
 EMBED_LOCK_FILE = "local-embeddings.state.lock"
+# The pinned core (2026.11.5 and later) refuses `openclaw memory ...` while a
+# gateway owns the state root — "Cannot admit memory.cli ... This command is
+# offline-only" (its docs/cli/memory.md) — and memory-rebuild runs only once
+# the gateway is up. Its one online way in is the gateway's own
+# `memory.search`, which builds an index with no chunks or no identity in place.
+MEMORY_CLI_OFFLINE_ONLY = re.compile(r"This command is offline-only|requires exclusive offline state ownership")
 
 # Free-page share above which a database is compacted.
 DEFAULT_THRESHOLD = 0.30
@@ -2674,6 +2687,61 @@ def gateway_started(port):
         return False
 
 
+def _failed(step, rc, out, err):
+    """`<step>: exit N: <the command's own last lines>` — stderr's, else stdout's."""
+    lines = [line.strip() for line in (err or "").splitlines() if line.strip()]
+    lines = lines or [line.strip() for line in (out or "").splitlines() if line.strip()]
+    tail = " | ".join(lines[-3:])
+    if len(tail) > 600:
+        tail = "..." + tail[-600:]
+    what = "%s: %s" % (step, "timed out" if rc is None else "exit %s" % rc)
+    return "%s: %s" % (what, tail) if tail else what
+
+
+def _memory_search_disabled(config_path):
+    search = ((read_json(config_path) or {}).get("memory") or {}) if config_path else {}
+    search = search.get("search") if isinstance(search, dict) else None
+    return isinstance(search, dict) and search.get("enabled") is False
+
+
+def _rebuild_online(binary, args):
+    """One `memory.search` per agent, asked of the RUNNING gateway, which
+    builds an index with no chunks or no identity in place before it answers.
+    None when every answer says the index is current, else why not — an answer
+    marked `stale` carries the core's own reason (a change of sources or model
+    over an index that has chunks is one it leaves for an offline pass)."""
+    def ask(agent_id):
+        """None when answered current, SKIP for an agent it does not serve, else why not."""
+        params = {"query": "ClawBox", "maxResults": 1}
+        if agent_id:
+            params["agentId"] = agent_id
+        step = "memory.search on the running gateway" + (" (agent %s)" % agent_id if agent_id else "")
+        rc, out, err = _run(binary, ["gateway", "call", "memory.search", "--params", json.dumps(params, sort_keys=True),
+                                     "--json", "--timeout", str(args.index_timeout * 1000)], args.index_timeout + 30)
+        if agent_id and rc != 0 and "unknown agentId" in err + out:
+            return SKIP  # a folder left by an agent the gateway no longer serves
+        reply = last_json_object(out) if rc == 0 else None
+        # A search's answer, not just any object: it carries the results.
+        if not isinstance(reply, dict) or not isinstance(reply.get("results"), list):
+            return _failed(step, rc, out, err)
+        if reply.get("stale") is True:
+            return "%s: %s" % (step, reply.get("warning") or reply.get("error") or "the index is still stale")
+        return None
+
+    SKIP = object()
+    dbs = discover(args.state_dir, args.config) if args.state_dir else []
+    answered = False
+    for agent_id in [db["agentId"] for db in dbs if db["kind"] == "agent"]:
+        why = ask(agent_id)
+        if why is SKIP:
+            continue
+        if why:
+            return why
+        answered = True
+    # No agent database, or only folders of agents it no longer serves: its default agent.
+    return None if answered else ask(None)
+
+
 def cmd_memory_rebuild(args):
     path = os.path.join(args.data_dir, MEMORY_REBUILD_FILE)
     rec = read_json(path)
@@ -2713,6 +2781,11 @@ def cmd_memory_rebuild(args):
         log("memory index rebuild stopped after %d attempts (%s); a full reindex from Memory Shard finishes it"
             % (attempts, rec.get("lastError") or "no error recorded"))
         return 0
+    if _memory_search_disabled(args.config):
+        # A trial VM in the pool holds memory search off until its claim, which
+        # starts this again once it is on; no attempt is spent on it here.
+        log("memory search is switched off; the memory index rebuild waits until it is on")
+        return 0
     try:
         os.nice(10)
     except OSError:
@@ -2725,19 +2798,29 @@ def cmd_memory_rebuild(args):
     # embedding with its own model, a reset would make the rebuild re-embed every
     # memory file and Memory Shard folder on the device itself.
     binary = args.openclaw_bin
+    error, offline_only = None, False
     if "model" in (rec.get("reasons") or []) and not rec.get("resetAt"):
         rc, out, err = _run(binary, ["memory", "reset", "--yes"], args.reset_timeout)
-        if rc != 0:
-            rec["lastError"] = "memory reset: %s" % ("timed out" if rc is None else "exit %s" % rc)
+        offline_only = rc != 0 and bool(MEMORY_CLI_OFFLINE_ONLY.search(err + out))
+        if rc != 0 and not offline_only:
+            rec["lastError"] = _failed("memory reset", rc, out, err)
             write_json(path, rec)
             warn("memory reset failed (%s); retried at the next gateway start" % rec["lastError"])
             return 0
-        rec["resetAt"] = iso(time.time())
-        write_json(path, rec)
-        log("memory index reset: the old vectors, transcript chunks and embedding cache are gone (sessions and memory files kept)")
-    rc, out, err = _run(binary, ["memory", "index", "--force"], args.index_timeout)
-    if rc != 0:
-        rec["lastError"] = "memory index: %s" % ("timed out" if rc is None else "exit %s" % rc)
+        if rc == 0:
+            rec["resetAt"] = iso(time.time())
+            write_json(path, rec)
+            log("memory index reset: the old vectors, transcript chunks and embedding cache are gone (sessions and memory files kept)")
+    if not offline_only:
+        rc, out, err = _run(binary, ["memory", "index", "--force"], args.index_timeout)
+        offline_only = rc != 0 and bool(MEMORY_CLI_OFFLINE_ONLY.search(err + out))
+        if rc != 0 and not offline_only:
+            error = _failed("memory index", rc, out, err)
+    if offline_only:
+        log("the memory CLI is offline-only while the gateway runs; asking the running gateway to build the index")
+        error = _rebuild_online(binary, args)
+    if error:
+        rec["lastError"] = error
         write_json(path, rec)
         warn("memory index rebuild failed (%s); retried at the next gateway start" % rec["lastError"])
         return 0

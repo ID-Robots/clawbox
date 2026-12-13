@@ -407,3 +407,48 @@ export async function startDbMaintenance(trigger: DbMaintenanceTrigger): Promise
     );
   });
 }
+
+/**
+ * The pending memory-index rebuild (`data/openclaw-memory-rebuild.json`), started
+ * now rather than at the next gateway start: the helper's `memory-rebuild`, the
+ * very command the gateway pre-start detaches, with the same paths, logging to
+ * the same file. A trial claim turns memory search on with the gateway running
+ * (TASK-3378), and the rebuild the pre-start asked for waited for exactly that
+ * (TASK-3491). The helper decides everything: nothing pending is a no-op. Never
+ * throws; answers whether it was started.
+ */
+export async function startMemoryIndexRebuild(): Promise<boolean> {
+  try {
+    if (await noOpenclaw()) return false;
+    const { CONFIG_PATH, GATEWAY_PORT, OPENCLAW_HOME, findOpenclawBin } = await import("./openclaw-config");
+    const { openclawStateDir } = await import("./openclaw-state-store");
+    const bin = findOpenclawBin();
+    if (!path.isAbsolute(bin)) return false;
+    const argv = [
+      "-I", helperScript(), "memory-rebuild",
+      "--data-dir", DATA_DIR,
+      "--state-dir", openclawStateDir(OPENCLAW_HOME),
+      "--config", CONFIG_PATH,
+      "--openclaw-bin", bin,
+      "--device-store", path.join(DATA_DIR, "config.json"),
+      "--gateway-port", String(GATEWAY_PORT),
+    ];
+    const logFd = fs.openSync(path.join(DATA_DIR, "openclaw-memory-rebuild.log"), "a");
+    try {
+      // The core's CLI pinned to the state root the web server reads, as
+      // openclaw-config.ts pins its own `config` children: the web server's unit
+      // names CLAWBOX_OPENCLAW_HOME, not the OPENCLAW_* the gateway pre-start exports.
+      const env: NodeJS.ProcessEnv = { ...process.env, OPENCLAW_CONFIG_PATH: CONFIG_PATH, OPENCLAW_STATE_DIR: path.dirname(CONFIG_PATH) };
+      delete env.OPENCLAW_HOME;
+      const child = spawn("python3", argv, { detached: true, stdio: ["ignore", logFd, logFd], env });
+      child.on("error", (err) => console.warn("[db-maintenance] the memory index rebuild could not start:", err.message));
+      child.unref();
+    } finally {
+      fs.closeSync(logFd);
+    }
+    return true;
+  } catch (err) {
+    console.warn("[db-maintenance] the memory index rebuild could not start:", err instanceof Error ? err.message : String(err));
+    return false;
+  }
+}
