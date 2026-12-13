@@ -15186,8 +15186,10 @@ step_chromium_install() {
 }
 
 # Google Chrome stable — the real thing, not Chromium — for Monitor Mode's
-# "Google Chrome" desktop icon (src/lib/desktop-chrome.ts). Chromium above stays
-# the agent's browser; this one is the owner's.
+# "Google Chrome" desktop icon (src/lib/desktop-chrome.ts), and on a NEW box the
+# Agent Browser the owner and the assistant share (src/lib/browser-default.ts
+# selects it, TASK-3481). Chromium above stays installed: a box set up before
+# that keeps it, and it is the fallback wherever Chrome could not be installed.
 #
 # Wherever Google builds it. For years that was amd64 alone; Google's repository
 # now publishes google-chrome-stable for arm64 too (checked 2026-11-29: its
@@ -15244,7 +15246,9 @@ google_chrome_repo_arches() {
 }
 
 step_google_chrome_install() {
-  if is_test_mode; then
+  # A cloud VM (the trial image) is test mode too, and gets Chrome like any new
+  # box (TASK-3481); only the e2e container (test mode, no cloud-vm.env) skips.
+  if is_test_mode && ! is_cloud_vm; then
     echo "  CLAWBOX_TEST_MODE=1, skipping Google Chrome install"
     return 0
   fi
@@ -17829,20 +17833,17 @@ echo "  Deferred: Settings → Local AI (Memory search) fetches it on the owner'
 log "Installing Chromium..."
 step_chromium_install
 
-log "Installing Google Chrome (amd64 only)..."
+log "Installing Google Chrome..."
 # Guarded: the step answers 1 when Chrome did not install, and under errexit a
 # bare call would abort the whole install over an optional browser.
 #
-# The full install adds Chrome where it always did, amd64. Google builds it for
-# arm64 now too, but on a Jetson it is the owner's choice rather than a few
-# hundred megabytes every image carries: Settings → Browser → Install Google
-# Chrome dispatches this same step (`--step google_chrome_install`).
-if [ "$(dpkg --print-architecture 2>/dev/null || true)" = amd64 ]; then
-  step_google_chrome_install \
-    || echo "  Warning: Google Chrome did not install; Monitor Mode's Chrome icon will say it is missing until it does"
-else
-  echo "  Not part of the full install on $(dpkg --print-architecture 2>/dev/null || uname -m): Settings → Browser installs it when the owner asks"
-fi
+# On every architecture Google builds it for — amd64 and arm64, so a Jetson too
+# — and on a cloud VM: a new box's Agent Browser is Google Chrome (TASK-3481),
+# selected by the web server's first start (src/lib/browser-default.ts). Where
+# it did not install, that same job tries the step again and, failing, leaves
+# the box on ClawBox's Chromium with the reason in Settings → Agent browser.
+step_google_chrome_install \
+  || echo "  Warning: Google Chrome did not install; the box uses ClawBox's Chromium until it does (Settings → Agent browser says why)"
 
 log "Installing Cloudflare Tunnel (cloudflared)..."
 step_cloudflared_install
