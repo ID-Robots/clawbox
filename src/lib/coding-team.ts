@@ -1508,7 +1508,8 @@ export async function sendTeamMessage(input: TeamMessageInput): Promise<TeamMess
       try {
         // Prefixed with the VERIFIED sender: the receiver's harness is told who
         // said it (runMessageTurn), and its page shows the same line.
-        delivered = queueRunMessage(toRunId!, `${teammatePrefix(sender, fromRunId)} ${text}`).delivered;
+        // A teammate's words leave the run's open questions to the owner open.
+        delivered = queueRunMessage(toRunId!, `${teammatePrefix(sender, fromRunId)} ${text}`, { fromTeammate: true }).delivered;
       } catch (err) {
         if (err instanceof RunMessageError && err.code === "settled") throw refused("SETTLED", `${toRunId} has finished; there is nothing left to tell it.`);
         if (err instanceof RunMessageError && err.code === "queue_full") throw refused("QUEUE_FULL", `${toRunId} has not read the messages it already has; do not send it more until it has.`);

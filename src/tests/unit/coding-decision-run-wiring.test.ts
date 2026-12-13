@@ -400,6 +400,24 @@ describe("a run that gives up, and what then", () => {
     expect(entry.choices.map((c) => c.id)).toEqual(["tryAgain", "leave"]);
   });
 
+  it("a run that delivers — no pull request, no team, no bot — opens nothing, writes no inbox file and logs nothing new", async () => {
+    const errors = vi.spyOn(console, "error");
+    await boot();
+    projectDir = path.join(root, "data", "code-projects", "site");
+    fs.mkdirSync(projectDir, { recursive: true });
+    fs.writeFileSync(path.join(projectDir, "project.json"), JSON.stringify({ projectId: "site", name: "site" }));
+    fs.writeFileSync(path.join(projectDir, "index.html"), "<html></html>");
+    installHarness(1);
+    const started = await lib.startRun({ task: "build the app", projectId: "site", source: "owner", deliverable: { kind: "paths", paths: ["app.js"] } });
+    const run = await settledForGood(started.id, 1);
+    expect(run.status).toBe("completed");
+    expect(open()).toEqual([]);
+    expect(store.listDecisions({ status: "all" })).toEqual([]);
+    expect(fs.existsSync(path.join(root, "data", "coding-decisions.json"))).toBe(false);
+    expect(errors.mock.calls.filter((c) => String(c[0]).includes("[coding-decisions]"))).toEqual([]);
+    errors.mockRestore();
+  });
+
   it("tryAgain resumes it in its session, and the work gets done", async () => {
     const run = await gaveUp(2);
     const [entry] = open();

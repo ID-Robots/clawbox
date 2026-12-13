@@ -467,6 +467,30 @@ describe("a question a team's run asks the assistant", () => {
     expect(openEntries().map((e) => e.id).sort()).toEqual([otherQuestion.id, lone.id].sort());
     expect(team.getTeam(id)!.status).toBe("working");
   });
+
+  it("stays open when a teammate messages the asking run: a sibling does not answer the owner's question", async () => {
+    holdOpen.add("t1");
+    holdOpen.add("t2");
+    outcomes = [{ summary: JSON.stringify([{ task_description: "Scaffold index.html", files_hint: ["index.html"] }, { task_description: "Write styles.css", files_hint: ["styles.css"] }]) }];
+    const id = await start("Build the site");
+    await until(() => (team.getTeam(id)?.runs.filter((r) => r.role === "worker").length ?? 0) === 2, "both workers");
+    const [asker, other] = team.getTeam(id)!.runs.filter((r) => r.role === "worker").map((r) => r.id);
+    await team.sendTeamMessage({ teamId: id, fromRunId: asker, role: "worker", to: "owner_agent", text: "Stripe or PayPal?" });
+    const [question] = openEntries();
+    expect(question).toMatchObject({ reason: "teamQuestion", runId: asker });
+
+    // The sibling's words go through the runner's own queue, as on a box.
+    const agent = await vi.importActual<typeof import("@/lib/coding-agent")>("@/lib/coding-agent");
+    fs.writeFileSync(path.join(root, "data", "coding-agent-runs.json"), JSON.stringify([asker, other].map((r) => runs.get(r))));
+    await agent._resetCodingAgentStateForTests();
+    runner.queueRunMessage.mockImplementation((...args: Parameters<typeof agent.queueRunMessage>) => agent.queueRunMessage(...args));
+    const sent = await team.sendTeamMessage({ teamId: id, fromRunId: other, role: "worker", to: "sibling", toRunId: asker, text: "Checkout already uses Stripe." });
+    expect(sent).toMatchObject({ to: "sibling", toRunId: asker });
+    expect(agent.getRun(asker)?.messages?.map((m) => m.text)).toEqual([`[from worker ${other}] Checkout already uses Stripe.`]);
+
+    expect(inbox.getDecision(question.id)).toMatchObject({ status: "open", closedReason: null });
+    expect(ring.pushPendingAction.mock.calls.filter((c) => String((c as unknown[])[1]).includes(question.id))).toHaveLength(1);
+  });
 });
 
 describe("a team picked back up after a restart", () => {

@@ -127,6 +127,12 @@ describe("the ClawBox workspace guide (CLAWBOX.md)", () => {
     // desktop ships a Terminal app.
     expect(section).toContain("openclaw approvals");
   });
+
+  it("says a coding decision is answered through coding_agent_resume only on the owner's word in this conversation", () => {
+    const line = GUIDE.split("\n").find((l) => l.includes("open **decision**")) ?? "";
+    expect(line).toContain("`coding_run_list`, `coding_agent_status` and `coding_team_status` show it with its choices");
+    expect(line).toMatch(/`coding_agent_resume` \(`decision_id`, `choice`.*only when they told you, in this conversation, exactly which answer to give — never pick one yourself/);
+  });
 });
 
 /**
