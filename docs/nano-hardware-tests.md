@@ -444,15 +444,20 @@ not a required check and does not replace the board. On GitHub's own runner
    `scripts/trial/build-image.sh` steps 1–3 make the trial image:
    `/etc/clawbox/cloud-vm.env`, the `clawbox` user, a full clone,
    `CLAWBOX_BRANCH=<branch> CLAWBOX_EDITION=openclaw bash install.sh`, then
-   first setup with a random password nobody keeps and ClawBox AI unset. The
-   branch is `pin`'s, made at exactly that commit (install.sh installs a
-   branch, never a SHA), and the job checks the VM's `HEAD` before the suite;
-3. runs `scripts/nano-tests/run.sh` with `NANO_CI` set to
+   first setup with a random password nobody keeps. The branch is `pin`'s,
+   made at exactly that commit (install.sh installs a branch, never a SHA),
+   and the job checks the VM's `HEAD` before the suite;
+3. once the VM is back up, sets it up as the lab's reflash service sets up a
+   board: connects ClawBox AI with the token `NANO_CI_CLAWAI_TOKEN` and
+   switches the Coding Agent on, then checks that ClawBox AI is the connected
+   provider and that the Coding Agent is on, ready and set up (*The secrets*
+   below);
+4. runs `scripts/nano-tests/run.sh` with `NANO_CI` set to
    `scripts/nano-tests/vm-ci.sh` — the `nano-ci` verbs over plain SSH, its key,
    address and state taken from the environment (`VM_CI_KEY`, `NANO_IP`,
    `VM_CI_STATE`, `VM_CI_KNOWN_HOSTS`; see the file's head) — every test, the
    long tier off;
-4. deletes the server, whatever happened, and publishes like the board job:
+5. deletes the server, whatever happened, and publishes like the board job:
    the redacted artifact `nano-vm-results-<run id>-<attempt>` (with the
    install's own log, `vm-install.log`), the job summary, and a *Nano tests on
    a cloud VM* section of its own in the PR's CI Summary comment.
@@ -462,18 +467,40 @@ and the `beta` → `main` promotion PR from this repository. No other pull
 request, whatever its labels. As for the board, a docs-only promotion or
 `skip-nano` starts nothing.
 
-**The secret:** `HCLOUD_CI_TOKEN`, a repository secret holding a read & write
-API token of a Hetzner Cloud project kept for CI. Only the steps that call the
-cloud API read it. Without it the job's first step prints the notice *Cloud VM
-tests skipped*, every later step is skipped, the job ends green and the PR
-comment says *skipped — no cloud token*: a missing secret never fails a PR.
+**The secrets:** two repository secrets, both needed.
+
+- `HCLOUD_CI_TOKEN`, a read & write API token of a Hetzner Cloud project kept
+  for CI. Only the steps that call the cloud API read it.
+- `NANO_CI_CLAWAI_TOKEN`, a ClawBox AI token on the Max plan, used only by this
+  job: the model the VM's chat and Coding Agent run on, as every lab board has
+  one. Only the step *Connect ClawBox AI and switch the Coding Agent on* has it
+  in its env. That step builds the request body with it on the runner and
+  hands the body to the VM on the SSH session's stdin, where a script makes the
+  calls to the box's own API (`ai-models/configure` with ClawBox AI on the
+  `pro` tier, then `coding-agent/enable`) as the owner, with a session it mints
+  on the VM. The token is never on a command line, on the runner or on the VM,
+  and never printed: GitHub masks it, and everything the step prints passes
+  through the redactor with the token masked too. The box keeps it in its
+  `data/config.json`, which no step copies off the VM, and the VM is deleted
+  with it. The first step is handed only whether it is set.
+
+Without either, the job's first step prints the notice *Cloud VM tests
+skipped* naming the missing secret(s), every later step is skipped and no VM
+is made, the job ends green, and the PR comment says *skipped — no cloud token*
+(or *no ClawBox AI token*) and names the secret(s): a missing secret never
+fails a PR. Without the ClawBox AI token the suite would be known to go red, so
+the job does not make a VM to find that out. When the step cannot connect
+ClawBox AI (up to 10 tries, 20 s apart, right after the install), or the Coding
+Agent does not end up on, ready and set up, the job fails with an error naming
+the call, its HTTP status and the box's own words, before the suite runs; the
+VM is deleted as always.
 
 **Cost guard:**
 
 | Guard | How |
 |---|---|
 | One VM at a time | the job's concurrency group `nano-cloud-vm` is one for the whole repository; a running job is never cancelled, the next waits (a newer one replaces a waiting one) |
-| Time limits | 150 min for the job, with every step capped (install 45, suite 50) and the caps adding up to 142, so the delete always has its time |
+| Time limits | 150 min for the job, with every step capped (install 45, ClawBox AI 8, suite 50) and the caps adding up to 150, so the delete always has its time |
 | Labels | `ci=clawbox-nano-tests` and the run id, on the server and on its SSH key |
 | Sweep | before a server is made, every server and SSH key labelled `ci=clawbox-nano-tests` that is older than 3 h is deleted |
 | Delete | `if: always()`, found by the run's label (so a server a timed-out create left goes too), asked again until none is listed; the job fails with *Cloud VM NOT deleted* when it cannot see that |
@@ -497,22 +524,15 @@ or `hcloud server list -l ci=clawbox-nano-tests` and `hcloud server delete
 ### What a fresh VM lacks
 
 A lab board arrives provisioned by the lab's reflash service: first setup
-done, ClawBox AI connected, the coding agent on. The job completes first
-setup itself but connects no model and takes no second secret, so on the VM
-these cannot pass:
+done, ClawBox AI connected, the coding agent on. The job does the same for the
+VM: it completes first setup in the install, then connects ClawBox AI with
+`NANO_CI_CLAWAI_TOKEN` and switches the Coding Agent on before the suite.
+Without that step the tests that need a model — `30-chat-turn` and the chat
+turn in `75-full-reboot`, the coding-run and coding-team tests, `60-media-tools`,
+`69-external-engine` and `72-local-engine-features` — cannot pass, which is
+why the job needs that secret.
 
-- `30-chat-turn` and the chat turn in `75-full-reboot`: the main agent has no
-  provider;
-- the tests that start a coding run or a coding team: `40-coding-agent-run`,
-  `43-coding-run-keepalive`, `44-coding-run-assistant-message`,
-  `46-coding-run-launcher-watcher`, `47-coding-run-launcher-watcher-midrun`,
-  `60-media-tools`, `80-coding-team-branches` and `81-coding-team-busy-slot`
-  (Claude Code reaches its model through ClawBox AI).
-
-Others may skip or fail for hardware a VM does not have (a Jetson GPU, a WiFi
-radio); the first real run shows which. Until the owner provides a model for
-CI — a ClawBox AI account (or another provider's key) as a second secret, and a
-step that connects the VM to it before the suite — this job is red.
+Tests that need hardware a VM does not have (a Jetson GPU, a WiFi radio) skip.
 
 ## The tests
 
