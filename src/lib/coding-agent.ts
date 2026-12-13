@@ -70,7 +70,7 @@ import { StringDecoder } from "string_decoder";
 import fs from "fs";
 import os from "os";
 import path, { untraced } from "@/lib/runtime-path";
-import { CAPABILITY_DROP_ARGS, CAPABILITY_DROP_COMMAND } from "@/lib/capability-drop";
+import { CAPABILITY_DROP_ARGS, CAPABILITY_DROP_COMMAND, SETPRIV_PATH } from "@/lib/capability-drop";
 import { randomBytes } from "crypto";
 import { CONFIG_ROOT, DATA_DIR, get as configGet, getAll as configGetAll, set as configSet, setMany as configSetMany } from "@/lib/config-store";
 import { ARTIFACT_RUN_ID_RE, artifactsDir, ensureArtifactsDir, pruneArtifacts, removeArtifacts, writeRunReport, type PrunedArtifact } from "@/lib/coding-agent-artifacts";
@@ -4605,6 +4605,16 @@ async function claudeReinstalled(): Promise<void> {
 }
 
 /**
+ * The setpriv the repair starts through: the system one (SETPRIV_PATH) or
+ * none. Never a lookup on `runnerPath()`, whose first directories are the box
+ * account's own: a file named setpriv there would start with the web server's
+ * capabilities, before any drop, on a plain status read.
+ */
+async function claudeRepairSetpriv(): Promise<string | null> {
+  return (await isExecutableFile(SETPRIV_PATH)) ? SETPRIV_PATH : null;
+}
+
+/**
  * The owner's Retry after a failed install: a new attempt now, whatever the
  * backoff says — but never a second one beside an attempt in flight, and
  * nothing at all when `claude` is already there.
@@ -4612,7 +4622,7 @@ async function claudeReinstalled(): Promise<void> {
 export async function retryClaudeInstall(): Promise<void> {
   if ((await findExecutableOnPath("claude")) !== null) return;
   // No setpriv, no attempt: the installer never runs with the web server's capabilities.
-  const setprivPath = await findExecutableOnPath(CAPABILITY_DROP_COMMAND);
+  const setprivPath = await claudeRepairSetpriv();
   if (setprivPath === null) return;
   claudeRepairFor(await configGet(CLAUDE_REPAIR_CONFIG_KEY), setprivPath, true);
 }
@@ -4695,9 +4705,11 @@ async function readinessWith(token: unknown, faultRaw: unknown, defaultProvider:
   const claudeProblems: string[] = [];
   // A missing `claude` puts itself back (TASK-3412): while that runs, or waits
   // out its backoff after a failure, the sentence says so instead of sending
-  // the owner to a root shell. It runs through setpriv like a run does, so
-  // without setpriv nothing starts and the old sentence stays.
-  const repair = claudeInstalled || setprivPath === null ? null : claudeRepairFor(claudeRepairRaw, setprivPath);
+  // the owner to a root shell. It runs through setpriv like a run does, the
+  // system one only (`claudeRepairSetpriv`), so without it nothing starts and
+  // the old sentence stays.
+  const repairSetpriv = claudeInstalled ? null : await claudeRepairSetpriv();
+  const repair = repairSetpriv === null ? null : claudeRepairFor(claudeRepairRaw, repairSetpriv);
   if (!claudeInstalled) {
     claudeProblems.push(repair
       ? claudeRepairProblem(repair)

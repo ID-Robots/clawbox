@@ -30,6 +30,7 @@ import {
   setClaudeInstallerForTests,
   type ClaudeInstallOutcome,
 } from "@/lib/coding-harness-repair";
+import { SETPRIV_PATH } from "@/lib/capability-drop";
 
 vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
 
@@ -178,6 +179,30 @@ describe("a readiness read with no claude", () => {
     await lib.checkReadiness();
     release();
     expect(installer.mock.calls[0]).toEqual([lib.runnerPath(), setpriv]);
+  });
+
+  it("starts the installer through the system setpriv only, never one in the box account's own folders", async () => {
+    // A file named setpriv in ~/.local/bin, which the runner's PATH lists
+    // before /usr/bin: whoever can write there must not get it started with
+    // the web server's capabilities.
+    const planted = path.join(binDir, "setpriv");
+    fs.writeFileSync(planted, "#!/usr/bin/env bash\nexit 0\n", { mode: 0o755 });
+    expect(await lib.findExecutableOnPath("setpriv")).toBe(planted);
+
+    // The status read's repair.
+    const first = gatedInstaller(() => ({ ok: false, reason: "download", detail: "HTTP 503" }));
+    setClaudeInstallerForTests(first.installer);
+    await lib.checkReadiness();
+    first.release();
+    await settle();
+    expect(first.installer.mock.calls[0]).toEqual([lib.runnerPath(), SETPRIV_PATH]);
+
+    // The owner's Retry.
+    const retry = gatedInstaller(() => ({ ok: true }));
+    setClaudeInstallerForTests(retry.installer);
+    await lib.retryClaudeInstall();
+    retry.release();
+    expect(retry.installer.mock.calls[0]).toEqual([lib.runnerPath(), SETPRIV_PATH]);
   });
 
   it("starts nothing where setpriv is missing, and keeps the old sentence", async () => {
