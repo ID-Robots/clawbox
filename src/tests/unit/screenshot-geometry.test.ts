@@ -21,10 +21,8 @@ import {
   rectFromPoints,
   rectsIntersect,
   resizeDimensions,
-  scaleRect,
   sharedTabIsThisTab,
   sharedTabScale,
-  stepZoom,
   toPixelRect,
   translateRect,
   unionRects,
@@ -112,10 +110,8 @@ describe("region selection", () => {
 });
 
 describe("rect helpers", () => {
-  it("scales, translates and expands", () => {
+  it("translates and expands", () => {
     const rect = { x: 2, y: 4, width: 6, height: 8 };
-    expect(scaleRect(rect, 2)).toEqual({ x: 4, y: 8, width: 12, height: 16 });
-    expect(scaleRect(rect, 2, 0.5)).toEqual({ x: 4, y: 2, width: 12, height: 4 });
     expect(translateRect(rect, -2, 1)).toEqual({ x: 0, y: 5, width: 6, height: 8 });
     expect(expandRect(rect, 1)).toEqual({ x: 1, y: 3, width: 8, height: 10 });
   });
@@ -166,15 +162,6 @@ describe("zoom", () => {
     expect(fitZoom({ width: 100, height: 100 }, { width: 1000, height: 1000 }, 4)).toBe(4);
     expect(fitZoom({ width: 0, height: 100 }, { width: 1000, height: 1000 })).toBe(1);
     expect(fitZoom({ width: 100, height: 100 }, { width: 0, height: 0 })).toBe(1);
-  });
-
-  it("steps through the stops in both directions", () => {
-    expect(stepZoom(1, 1)).toBe(1.5);
-    expect(stepZoom(1, -1)).toBe(0.75);
-    expect(stepZoom(0.6, 1)).toBe(0.75);
-    expect(stepZoom(0.6, -1)).toBe(0.5);
-    expect(stepZoom(MAX_ZOOM, 1)).toBe(MAX_ZOOM);
-    expect(stepZoom(MIN_ZOOM, -1)).toBe(MIN_ZOOM);
   });
 });
 

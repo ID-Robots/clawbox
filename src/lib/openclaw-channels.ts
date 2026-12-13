@@ -177,17 +177,6 @@ async function capabilityArgs(): Promise<string[]> {
   return isV2 ? [ACCEPT_CAPABILITIES] : [];
 }
 
-/**
- * `@openclaw/discord` and `openclaw-discord` are the same plugin as `discord`.
- *
- * The registry can key a plugin under any of the three — `findChannelOwner`
- * exists precisely because it does — so anything that decides "is this one of
- * ours" has to ask about the same name every time.
- */
-export function normalizeChannelPluginId(id: string): string {
-  return id.replace(/^@openclaw\//, "").replace(/^openclaw-/, "");
-}
-
 /** Ceiling for `plugins list` / `plugins enable` — CLI cold start is ~10-12 s. */
 const PLUGIN_QUERY_TIMEOUT_MS = 45_000;
 

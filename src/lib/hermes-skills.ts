@@ -258,13 +258,6 @@ export interface HermesSkillDetail {
   headings?: { level: 2 | 3; text: string; slug: string }[];
 }
 
-/** `inspect` printed a disambiguation table instead of a skill panel. */
-export interface AmbiguousSkillResponse {
-  ambiguous: true;
-  query: string;
-  candidates: HermesSkill[];
-}
-
 export interface CatalogFacet {
   id: string;
   label: string;

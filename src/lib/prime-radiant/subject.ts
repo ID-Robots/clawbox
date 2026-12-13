@@ -22,7 +22,7 @@
  * towards pairing — a pair it lets through still goes to the judge.
  *
  * TEMPLATE words never make two claims about the same thing
- * ({@link TEMPLATE_WORDS}): a document's type ("credit note", "invoice",
+ * ({@link isTemplateWord}): a document's type ("credit note", "invoice",
  * "export declaration", "transfer", "waybill", "receipt", "order",
  * "statement"), its version ("draft", "final", "second copy") and its file
  * format ("pdf", "docx") — nor do the dates in a title. In an owner's sample
@@ -164,9 +164,6 @@ export const VERSION_WORDS: ReadonlySet<string> = folded([
 export function isTemplateWord(w: string): boolean {
   return DOCUMENT_TYPE_WORDS.has(w) || FORMAT_WORDS.has(w) || VERSION_WORDS.has(w) || /^(?:v|rev)\d{1,3}$/.test(w);
 }
-
-/** Every template word, for a reader that wants the list. */
-export const TEMPLATE_WORDS: ReadonlySet<string> = new Set([...DOCUMENT_TYPE_WORDS, ...FORMAT_WORDS, ...VERSION_WORDS]);
 
 /**
  * Words for a FIELD of a document, not a thing of its own: "the net amount",

@@ -1060,26 +1060,3 @@ export async function findInstalledSkill(
     origin: bundled.has(hit.name) ? 'builtin' : 'local',
   };
 }
-
-/**
- * Back-compat wrapper kept for callers that only need the markdown + overlay.
- * (The store's inspect route uses findInstalledSkill directly.)
- */
-export async function readInstalledSkillMarkdown(idOrName: string): Promise<{
-  markdown: string;
-  source?: string;
-  trust?: string;
-  scanVerdict?: string;
-  category?: string;
-} | null> {
-  // Name-based by contract, so the basename fallback is in scope here.
-  const hit = await findInstalledSkill(idOrName, { allowNameFallback: true });
-  if (!hit) return null;
-  return {
-    markdown: hit.markdown,
-    source: hit.lock?.source || (hit.origin === 'builtin' ? 'builtin' : 'local'),
-    trust: hit.lock?.trust_level,
-    scanVerdict: hit.lock?.scan_verdict,
-    category: hit.category,
-  };
-}

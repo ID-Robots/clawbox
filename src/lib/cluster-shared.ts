@@ -391,17 +391,6 @@ function sumOf(series: Map<string, number>): number {
 }
 
 /**
- * Every sample summed by metric name: an engine that reports one series per
- * rank or per model answers one number. Right for a gauge (requests running
- * now); a counter's rate is taken per series instead (`tokensPerSecondBetween`).
- */
-export function parsePrometheus(text: string): Map<string, number> {
-  const totals = new Map<string, number>();
-  for (const [name, series] of parsePrometheusSeries(text)) totals.set(name, sumOf(series));
-  return totals;
-}
-
-/**
  * The metric names the engines this box runs publish. Not a wish list: each is
  * the name that engine's own metrics reference gives for the same quantity.
  * An engine with none of them reports `available: false`.

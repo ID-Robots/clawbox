@@ -59,9 +59,6 @@ export const QUESTION_RESOLVED_EVENT = "question.resolved";
  */
 export const QUESTION_NO_OUTCOME_RECORDED = "clawbox:no-question-outcome-recorded";
 
-/** The operator scope those two events are guarded by. */
-export const QUESTIONS_SCOPE = "operator.questions";
-
 /** One offered answer. `description` is the line under the label. */
 export interface QuestionOption {
   readonly label: string;

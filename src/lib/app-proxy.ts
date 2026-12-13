@@ -66,8 +66,6 @@ import { appProxyPath, type ClawboxManifest, isProxyablePort } from "@/lib/clawb
 import { pushPendingAction } from "@/lib/pending-actions";
 import { registerWebappInPreferences } from "@/lib/webapp-registry";
 
-export const APP_PROXY_PREFIX = "/apps/";
-
 /**
  * The sandbox every proxied response is served under — everything but
  * allow-same-origin — and no `<base>` on another site: it would resolve the
@@ -972,16 +970,6 @@ export type ListenerVerdict = "owned" | "not_listening" | "not_owned" | "unverif
 export type AppProxyResolution =
   | { ok: true; target: AppProxyTarget }
   | { ok: false; reason: "unregistered" | ListenerVerdict; detail: string };
-
-/** `/apps/<id>/rest` → the id and the rest, or null when the path is not one of ours. */
-export function parseAppProxyPath(pathname: string): { id: string; rest: string } | null {
-  if (!pathname.startsWith(APP_PROXY_PREFIX)) return null;
-  const after = pathname.slice(APP_PROXY_PREFIX.length);
-  const slash = after.indexOf("/");
-  const id = slash === -1 ? after : after.slice(0, slash);
-  if (!id || !APP_ID_RE.test(id)) return null;
-  return { id, rest: slash === -1 ? "" : after.slice(slash) };
-}
 
 /** Is this request for a document (a navigation), as opposed to an asset or an API call the document makes? */
 export function isDocumentRequest(headers: Headers): boolean {

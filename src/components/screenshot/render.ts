@@ -1,13 +1,11 @@
-// Canvas rendering for the Screenshot editor: draws an EditorDoc's annotations
-// over its base bitmap, and produces the flattened image that is saved. The
-// same code paints the editor and the export, so what is saved is what was on
-// screen. Browser-only (needs a 2D canvas); the model it draws is in
-// annotations.ts.
+// Canvas rendering for the Screenshot editor: draws annotations over a base
+// bitmap. The same code paints the editor and the export, so what is saved is
+// what was on screen. Browser-only (needs a 2D canvas); the model it draws is
+// in annotations.ts.
 
 import {
   type Annotation,
   type CalloutAnnotation,
-  type EditorDoc,
   type EffectAnnotation,
   type TextMeasurer,
   CALLOUT_PADDING,
@@ -324,29 +322,6 @@ export function drawAnnotation(
       break;
   }
   ctx.restore();
-}
-
-function isEffect(a: Annotation): a is EffectAnnotation {
-  return a.type === "blur" || a.type === "pixelate";
-}
-
-/**
- * Paints the document: the base bitmap, then the blur / pixelate areas (they
- * rework the picture itself), then everything drawn on top of it — so a mark
- * placed over a blurred area is not swallowed by the blur.
- */
-export function renderDoc(target: HTMLCanvasElement, base: Bitmap, doc: EditorDoc): void {
-  if (target.width !== doc.width) target.width = doc.width;
-  if (target.height !== doc.height) target.height = doc.height;
-  const ctx = context(target);
-  ctx.setTransform(1, 0, 0, 1, 0, 0);
-  ctx.globalAlpha = 1;
-  ctx.globalCompositeOperation = "source-over";
-  ctx.clearRect(0, 0, target.width, target.height);
-  ctx.drawImage(base, 0, 0);
-  const measure = canvasMeasurer(ctx);
-  for (const a of doc.annotations) if (isEffect(a)) drawAnnotation(ctx, a, base, measure);
-  for (const a of doc.annotations) if (!isEffect(a)) drawAnnotation(ctx, a, base, measure);
 }
 
 /** What a Clawdle page holds (src/lib/clawdle/model.ts): annotations and pictures, bottom to top. */

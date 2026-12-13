@@ -200,7 +200,7 @@ async function repairClaimedRow(entry: PluginRepairEntry, settle: () => void): P
     // same whatever it says. The marker stays up.
     //
     // `repaired === null` — "unverified" — is "the box could not be asked", and
-    // `harnessSaysLoaded` says why that is not "it is still broken": the
+    // `inspectPluginRuntime` says why that is not "it is still broken": the
     // inspect module-loads every enabled plugin and can time out on exactly
     // the box whose gateway has just failed to come back. The runner leaves
     // the entry ON for that one here; switching it off would take a working
