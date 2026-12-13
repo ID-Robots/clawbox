@@ -388,6 +388,23 @@ describe("a box installing a missing claude again", () => {
     }
   });
 
+  it("reads the status again once the backoff is over, so the box's next attempt starts and shows", async () => {
+    vi.useFakeTimers();
+    try {
+      const box = { enabled: true, readiness: { ...FAILED, claudeRepair: { ...FAILED.claudeRepair, retryAt: Date.now() + 60_000 } } as typeof NOT_READY };
+      stubFetch(box);
+      render(<CodingAgentSettingsPanel />);
+      await act(async () => { await vi.advanceTimersByTimeAsync(50); });
+      expect(screen.queryByTestId("coding-agent-settings-claude-installing")).toBeNull();
+
+      box.readiness = INSTALLING as typeof NOT_READY;
+      await act(async () => { await vi.advanceTimersByTimeAsync(70_000); });
+      expect(screen.getByTestId("coding-agent-settings-claude-installing")).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("after a failed attempt shows why and a Retry that asks the box to try now", async () => {
     stubFetch({ enabled: true, readiness: FAILED });
     render(<CodingAgentSettingsPanel />);

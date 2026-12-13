@@ -833,6 +833,26 @@ describe("CodingAgentApp", () => {
       await waitFor(() => expect(posts).toContainEqual({ url: "/setup-api/coding-agent/claude-install", body: null }));
     });
 
+    it("reads the status again once the backoff is over, so the box's next attempt starts and shows", async () => {
+      vi.useFakeTimers();
+      try {
+        const box = { enabled: true, readiness: { ...FAILED, claudeRepair: { ...FAILED.claudeRepair, retryAt: Date.now() + 60_000 } } as typeof NOT_READY };
+        stubFetch(box);
+        render(<CodingAgentApp />);
+        await advance(50);
+        const mounted = statusReads();
+        await advance(50_000);
+        expect(statusReads()).toBe(mounted);
+
+        box.readiness = INSTALLING as typeof NOT_READY;
+        await advance(20_000);
+        expect(statusReads()).toBeGreaterThan(mounted);
+        expect(screen.getByTestId("coding-agent-claude-installing")).toBeInTheDocument();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
     it("offers no Retry on a box that predates the install, whose claude is just missing", async () => {
       stubFetch({ enabled: true, readiness: NOT_READY });
       render(<CodingAgentApp />);

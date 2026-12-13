@@ -440,6 +440,24 @@ export default function CodingAgentSettingsPanel() {
     }, CLAUDE_INSTALL_POLL_MS);
     return () => clearInterval(id);
   }, [claudeInstalling, loadStatus]);
+  // After a failed attempt the box tries again on the first status read past
+  // `retryAt`, and nothing else re-reads this panel: one read then, a beat
+  // late. Each answer re-arms it, so a box clock behind this one's is waited
+  // out a beat at a time; a hidden page asks again a beat later.
+  const claudeRepair = status?.readiness?.claudeRepair;
+  useEffect(() => {
+    if (claudeRepair?.state !== "failed") return;
+    let id: ReturnType<typeof setTimeout>;
+    const read = () => {
+      if (document.visibilityState === "hidden") {
+        id = setTimeout(read, CLAUDE_INSTALL_POLL_MS);
+        return;
+      }
+      void loadStatus();
+    };
+    id = setTimeout(read, Math.max(claudeRepair.retryAt - Date.now(), 0) + CLAUDE_INSTALL_POLL_MS);
+    return () => clearTimeout(id);
+  }, [claudeRepair, loadStatus]);
 
   // `githubStatus()` refuses to cache an `unreachable` answer, and says why:
   // "caching one would outlive the outage that produced it and go on refusing

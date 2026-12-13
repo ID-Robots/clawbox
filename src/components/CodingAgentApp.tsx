@@ -947,6 +947,19 @@ export default function CodingAgentApp({ meta }: { meta?: Record<string, string>
     }, POLL_MS);
     return () => clearInterval(id);
   }, [clawaiPending, claudeInstalling, load]);
+  // After a failed attempt the box tries again on the first status read past
+  // `retryAt`, and nothing else reads an idle window: one read then, a beat
+  // late. Each answer re-arms it, so a box clock behind this one's is waited
+  // out a beat at a time; a hidden page waits for its visible edge.
+  const claudeRepair = status?.readiness?.claudeRepair;
+  useEffect(() => {
+    if (claudeRepair?.state !== "failed") return;
+    const id = setTimeout(() => {
+      if (document.visibilityState === "hidden") return;
+      void load({ tick: true });
+    }, Math.max(claudeRepair.retryAt - Date.now(), 0) + POLL_MS);
+    return () => clearTimeout(id);
+  }, [claudeRepair, load]);
   // The clock the progress estimate reads. Held in state, ticking once a
   // second while a run is live (as the activity pill does), so the bar
   // moves between polls and render stays pure — a Date.now() in render
