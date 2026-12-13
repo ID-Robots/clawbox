@@ -500,7 +500,15 @@ folder, as the board job runs the redactor from its checkout too. That is no wid
 workflow already is: on the promotion PR the workflow file itself comes from
 that commit, so it could as well change the step that holds a secret; a
 fork's PR never gets the job; and whoever may dispatch the job may also push
-a branch and dispatch the workflow from it. The job trusts the VM's SSH host
+a branch and dispatch the workflow from it. One limit of that: with no pin
+branch the VM clones the branch under test by name later than the job saw
+its tip at the commit under test, so a push in between has its installer
+run as root on the VM before the commit check stops the job, and that check
+asks the same VM. That is no wider either: such a push needs write access to
+this repository, and whoever has that may dispatch this same job with the same
+secrets on what they pushed (a push to the promotion PR's `beta` starts that
+run by itself); the cloud token is never on the VM, and the ClawBox AI token
+reaches it only after the check. The job trusts the VM's SSH host
 key on first contact (`StrictHostKeyChecking=accept-new` into a known_hosts
 file of the run's own; no key is pinned through another channel): the first
 connection is the job's own SSH poll right after the cloud API returned the
