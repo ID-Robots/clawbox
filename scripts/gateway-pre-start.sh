@@ -8773,7 +8773,14 @@ MEMORY_STATE="$CLAWBOX_ROOT/data/local-embeddings.state"
 MEMORY_REINDEX_LOG="$CLAWBOX_ROOT/data/memory-reindex.log"
 if [ -f "$MEMORY_STATE" ] && ! update_owns_box && grep -Eq '^reindex_pending=1$' "$MEMORY_STATE"; then
   echo "  memory index rebuild owed: rebuilding before the gateway takes state (log: $MEMORY_REINDEX_LOG)"
-  if timeout 1800 "$OPENCLAW_BIN" memory index --force >>"$MEMORY_REINDEX_LOG" 2>&1; then
+  # 25 min, not the unit's full 30: the rebuild is one step of a long ExecStartPre
+  # and systemd's TimeoutStartSec is the whole thing's budget, not this step's.
+  # At equal values systemd SIGKILLs the pre-start at the deadline before `timeout`
+  # can return 124 and let the run finish its warn-and-continue path, so a slow
+  # rebuild took the gateway down with it instead of leaving it up and
+  # fail-closed. The 5 minutes left over cover the rest of pre-start and the kill
+  # window.
+  if timeout 1500 "$OPENCLAW_BIN" memory index --force >>"$MEMORY_REINDEX_LOG" 2>&1; then
     sed -i 's/^reindex_pending=.*/reindex_pending=0/' "$MEMORY_STATE" 2>/dev/null || true
     echo "  memory index rebuilt"
   else

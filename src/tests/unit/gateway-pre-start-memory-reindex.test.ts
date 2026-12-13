@@ -104,4 +104,28 @@ describe.skipIf(!hasBash)("gateway-pre-start.sh memory index rebuild", () => {
     expect(out.pending).toBe("1");
     expect(out.stdout).toContain("WARN: memory index rebuild failed");
   });
+  // systemd's TimeoutStartSec is the budget for the WHOLE ExecStartPre, and this
+  // rebuild is one step of it. At equal values systemd SIGKILLs the pre-start at
+  // the deadline before `timeout` can return 124, so the warn-and-continue path
+  // never runs and a slow rebuild takes the gateway down instead of leaving it
+  // up and fail-closed. The rebuild must therefore finish inside the budget.
+  it("bounds the rebuild inside the unit's start budget", () => {
+    const mine = Number(/timeout (\d+) "\$OPENCLAW_BIN" memory index --force/.exec(BLOCK)?.[1]);
+    expect(mine).toBeGreaterThan(0);
+
+    // The Jetson unit gets its budget from install.sh's drop-in.
+    const install = readFileSync(path.resolve(process.cwd(), "install.sh"), "utf-8");
+    const dropIn = /30-memory-reindex\.conf[\s\S]{0,400}?TimeoutStartSec=(\d+)(min)?/.exec(install);
+    expect(dropIn).not.toBeNull();
+    const jetson = Number(dropIn![1]) * (dropIn![2] === "min" ? 60 : 1);
+
+    // The x64 unit has no drop-in — install-x64.sh never runs step_gateway_setup,
+    // so the gateway unit has to carry the value itself.
+    const x64Script = readFileSync(path.resolve(process.cwd(), "install-x64.sh"), "utf-8");
+    const unit = x64Script.slice(x64Script.indexOf("ClawBox x64 OpenClaw Gateway"));
+    const x64 = Number(/TimeoutStartSec=(\d+)/.exec(unit)?.[1]);
+
+    expect(jetson).toBeGreaterThan(mine);
+    expect(x64).toBeGreaterThan(mine);
+  });
 });
