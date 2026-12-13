@@ -248,6 +248,29 @@ describe("BrowserPickers", () => {
     expect(screen.queryByTestId("browser-picker-chrome")).toBeNull();
   });
 
+  it("says a new box's own Chrome install is running, with no second install offered (TASK-3481)", async () => {
+    stub({ ...CHOICES, chrome: { installed: false, archSupported: true, arch: "arm64", defaultInstall: { outcome: "installing", reason: null } } });
+    render(<BrowserPickers onChanged={() => {}} />);
+    expect(await screen.findByTestId("browser-picker-chrome")).toHaveTextContent("browser.picker.chromeAutoInstalling");
+    expect(screen.queryByTestId("browser-picker-install-chrome")).toBeNull();
+    expect(screen.queryByTestId("browser-picker-chrome-default-failed")).toBeNull();
+  });
+
+  it("says why a new box stayed on ClawBox's Chromium, beside the install it still offers (TASK-3481)", async () => {
+    const failed = { installed: false, archSupported: true, arch: "arm64", defaultInstall: { outcome: "failed" as const, reason: "apt-get install google-chrome-stable failed" } };
+    stub({ ...CHOICES, chrome: failed });
+    const { unmount } = render(<BrowserPickers onChanged={() => {}} />);
+    expect(await screen.findByTestId("browser-picker-chrome-default-failed")).toHaveTextContent("browser.picker.chromeAutoFailed");
+    expect(screen.getByTestId("browser-picker-install-chrome")).toBeInTheDocument();
+    unmount();
+
+    // Once the owner picked another browser the reason no longer describes the box.
+    stub({ ...CHOICES, browsers: CHOICES.browsers.map((b) => ({ ...b, inUse: b.path === "/opt/google/chrome/chrome" })), chrome: { ...failed, installed: true } });
+    render(<BrowserPickers onChanged={() => {}} />);
+    await screen.findByTestId("browser-picker");
+    expect(screen.queryByTestId("browser-picker-chrome-default-failed")).toBeNull();
+  });
+
   it("tells how to load the vault's extension by hand into branded Chrome, until the profile has it", async () => {
     const chromeInUse = {
       ...CHOICES,

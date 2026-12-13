@@ -242,6 +242,8 @@ const table: Record<string, string> = {
   "browser.openclawIntegration": "{harness} Integration",
   "browser.opening": "Opening...",
   "browser.picker.appliesNextStart": "Saved. It takes effect the next time the browser starts.",
+  "browser.picker.chromeAutoFailed": "This box uses ClawBox's Chromium because Google Chrome could not be set up as its browser: {reason}",
+  "browser.picker.chromeAutoInstalling": "ClawBox is installing Google Chrome for this box. When it is ready it becomes the browser, on the same profile.",
   "browser.picker.chromeDefaultProfile": "Google Chrome does not let the assistant control its default profile. Use ClawBox's own profile or a folder of your own.",
   "browser.picker.chromeInstall": "Install Google Chrome",
   "browser.picker.chromeInstallFailed": "Google Chrome could not be installed.",

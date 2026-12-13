@@ -28,6 +28,7 @@ import {
   unpackedExtensionId,
   vaultExtensionDir,
 } from "@/lib/browser-choices";
+import { readBrowserDefaultRecord } from "@/lib/browser-default";
 import {
   BROWSER_UNIT,
   CDP_PORT_KEY,
@@ -76,21 +77,27 @@ export async function GET(request: Request) {
   }
   try {
     const config = await readDesktopBrowserConfig();
-    const [browsers, sessions, startedByClawbox, chromePath, extensionDir] = await Promise.all([
+    const [browsers, sessions, startedByClawbox, chromePath, extensionDir, chromeDefault] = await Promise.all([
       listBrowserChoices({ configured: config.executable }),
       listBrowserSessions({ configured: config.profileDir }),
       unitBrowserRunning(),
       findGoogleChrome(),
       vaultExtensionDir(),
+      readBrowserDefaultRecord().catch(() => null),
     ]);
     // Google Chrome: there, or offered to install where Google builds it.
     // `stepAvailable` false: this PC's install has no google_chrome_install
     // step (the x64 desktop integration), so the button would only be refused.
+    // `defaultInstall`: a new box's own Chrome install (src/lib/browser-default.ts)
+    // running, or why it left the box on ClawBox's Chromium.
     const chrome = {
       installed: chromePath !== null,
       archSupported: googleChromeArchSupported(),
       arch: process.arch,
       stepAvailable: rootStepImplementedHere("google_chrome_install") !== false,
+      defaultInstall: chromeDefault && (chromeDefault.outcome === "installing" || chromeDefault.outcome === "failed" || chromeDefault.outcome === "pending")
+        ? { outcome: chromeDefault.outcome, reason: chromeDefault.reason ?? null }
+        : null,
     };
     // ClawBox Vault's extension: branded Chrome ignores --load-extension, so
     // the panel says how to load it once by hand — until the profile has it.

@@ -206,6 +206,20 @@ describe("/setup-api/browser/setup — which browser (Settings → Browser)", ()
     expect(body.vault).toEqual({ extensionDir: "/srv/vault/extension", extensionId: "jocjbochakfephdondgfaiekhffhailb", inProfile: false });
   });
 
+  it("says why a new box is not on Google Chrome, or that its own install is running (TASK-3481)", async () => {
+    const defaultInstall = async () => (await (await get()).json()).chrome.defaultInstall;
+    expect(await defaultInstall()).toBeNull();
+    store.set("browser_default_choice", { outcome: "failed", reason: "apt-get install google-chrome-stable failed; Google Chrome not installed", at: "t" });
+    expect(await defaultInstall()).toEqual({ outcome: "failed", reason: "apt-get install google-chrome-stable failed; Google Chrome not installed" });
+    store.set("browser_default_choice", { outcome: "installing", at: "t" });
+    expect(await defaultInstall()).toEqual({ outcome: "installing", reason: null });
+    // Nothing to say where Chrome was selected, the owner's browser kept, or Google builds none.
+    for (const outcome of ["selected", "kept", "no-build"]) {
+      store.set("browser_default_choice", { outcome, at: "t" });
+      expect(await defaultInstall(), outcome).toBeNull();
+    }
+  });
+
   it("writes a listed browser for the next start and says a restart is ClawBox's to offer only for its own", async () => {
     let res = await post({ executable: "/opt/google/chrome/chrome" });
     expect(res.status).toBe(200);
