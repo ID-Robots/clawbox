@@ -98,8 +98,8 @@ const result = (text: string) => ({ type: "result", subtype: "success", is_error
 
 /**
  * The one harness. A checker's turn is the one whose task the box opened with
- * "Acceptance check of run-"; it answers `checker-<n>.jsonl` (else
- * `checker.jsonl`). A builder's turn runs `builder-<n>.sh` if there is one and
+ * "Acceptance check of run-"; it runs `checker-<n>.sh` if there is one and
+ * answers `checker-<n>.jsonl` (else `checker.jsonl`). A builder's turn runs `builder-<n>.sh` if there is one and
  * answers `builder-<n>.jsonl` (else `builder.jsonl`).
  */
 function installHarness(): void {
@@ -114,6 +114,7 @@ function installHarness(): void {
     `printf '%s\\n%s\\n' "$PWD" '${END}' >> "$B/pwd.log"`,
     'if [[ "$STDIN" == *"Acceptance check of run-"* ]]; then',
     '  echo x >> "$B/checker.count"; N=$(wc -l < "$B/checker.count" | tr -d " ")',
+    '  if [ -f "$B/checker-$N.sh" ]; then source "$B/checker-$N.sh"; fi',
     '  if [ -f "$B/checker-$N.jsonl" ]; then cat "$B/checker-$N.jsonl"; else cat "$B/checker.jsonl"; fi',
     "else",
     '  echo x >> "$B/builder.count"; N=$(wc -l < "$B/builder.count" | tr -d " ")',
@@ -157,9 +158,14 @@ function checkerAnswers(n: number, answer: Record<string, "pass" | "fail" | "unv
   fs.writeFileSync(path.join(base, `checker-${n}.jsonl`), stream([init(`sess-checker-${n}`), result(text)]));
 }
 
+/**
+ * The fix-round cap (TASK-3448) is OFF (0) unless a case sets it: the cases
+ * written before the cap prove the box's own one round, which is what a cap of
+ * 0 leaves; "the fix-round cap" below proves the rounds under a cap.
+ */
 function writeConfig(cfg: Record<string, unknown>): void {
   fs.mkdirSync(path.join(root, "data"), { recursive: true });
-  fs.writeFileSync(path.join(root, "data", "config.json"), JSON.stringify({ clawai_token: "claw_test_token", coding_agent_enabled: true, ...cfg }), "utf-8");
+  fs.writeFileSync(path.join(root, "data", "config.json"), JSON.stringify({ clawai_token: "claw_test_token", coding_agent_enabled: true, coding_agent_review_rounds: 0, ...cfg }), "utf-8");
 }
 
 function initGitRepo(dir: string): void {
@@ -721,6 +727,98 @@ describe("with the project's finish steps (coding-finish-steps.ts)", () => {
     expect(done.acceptance?.state).toBe("passed");
     expect(checkerTurns()).toHaveLength(3);
     expect(noticesOf(started.id)).toHaveLength(1);
+  });
+});
+
+describe("the fix-round cap (TASK-3448) over the checker's fix round", () => {
+  // Passes once the run has written fixed.txt in its folder.
+  const FIXED = { id: "custom-fixed", name: "Fixed file", command: "test -f fixed.txt || { echo 'fixed.txt is missing' >&2; exit 1; }", phase: "build" as const, source: "custom" as const, tool: null, enabled: true, detectedCommand: null };
+
+  beforeEach(() => {
+    finishPlan.steps = [FIXED];
+  });
+
+  it("cap 2: a finish step's hand-back is round 1, the checker's fix round round 2 of 2 — one count for both", async () => {
+    writeConfig({ coding_agent_review_rounds: 2 });
+    builderWrites(1, ["a.js"]);
+    builderDoes(2, "printf 'ok\\n' > fixed.txt\n");
+    checkerAnswers(1, { c1: "pass", c2: "fail" });
+    checkerAnswers(2, { c1: "pass", c2: "pass" });
+    const started = await lib.startRun({ task: "build", projectId: "site", source: "owner", acceptance: GIVEN });
+    const run = await settledForGood(started.id);
+
+    expect(run.status).toBe("completed");
+    expect(builderTurns()).toHaveLength(3);
+    expect(builderTurns()[2].stdin).toContain("(fix round 2 of 2)");
+    const progress = run.progress.join("\n");
+    expect(progress).toContain("Fix round 1 of 2 (finish step)");
+    expect(progress).toContain("Fix round 2 of 2 (checker)");
+    expect(progress).toContain("Fix round 2 of 2 for the failed acceptance checks");
+    expect(run.fixRounds).toMatchObject({ used: 2, max: 2, bySource: { finish_step: 1, checker: 1 }, stop: null });
+    expect(run.acceptance).toMatchObject({ state: "passed", rounds: 2, fixRounds: 1 });
+    expect(noticesOf(run.id)).toHaveLength(1);
+  });
+
+  it("cap 1, spent by the finish step's hand-back: failed checks hand nothing back, the run stops for the owner, the checks still failed", async () => {
+    writeConfig({ coding_agent_review_rounds: 1 });
+    builderWrites(1, ["a.js"]);
+    builderDoes(2, "printf 'ok\\n' > fixed.txt\n");
+    checkerAnswers(1, { c1: "pass", c2: "fail" });
+    const started = await lib.startRun({ task: "build", projectId: "site", source: "owner", acceptance: GIVEN });
+    const run = await settledForGood(started.id);
+
+    expect(run.status).toBe("gave_up");
+    expect(run.resumable).toBe(true);
+    expect(builderTurns()).toHaveLength(2);
+    expect(checkerTurns()).toHaveLength(1);
+    expect(run.fixRounds).toMatchObject({ used: 1, max: 1, bySource: { finish_step: 1 }, stop: { source: "checker", rounds: 1, max: 1 } });
+    expect(run.acceptance).toMatchObject({ state: "failed", fixRounds: 0 });
+    expect(run.acceptance?.results.find((r) => r.id === "c2")).toMatchObject({ result: "fail" });
+    expect(run.error).toContain("c2 (GET /health answers 200)");
+    expect(run.error).toContain("1 fix round did not clear it");
+    expect(run.progress.join("\n")).toContain("Stopped at the fix-round cap (1 of 1)");
+    expect(noticesOf(run.id)).toHaveLength(1);
+    expect(noticesOf(run.id)[0]).toMatchObject({ status: "gave_up" });
+  });
+
+  it("cap 0: today's one fix round of the box's own, and nothing counted", async () => {
+    writeConfig({ coding_agent_review_rounds: 0 });
+    builderWrites(1, ["a.js"]);
+    fs.appendFileSync(path.join(base, "builder-1.sh"), "printf 'ok\\n' > fixed.txt\n");
+    checkerAnswers(1, { c1: "pass", c2: "fail" });
+    checkerAnswers(2, { c1: "pass", c2: "fail" });
+    const started = await lib.startRun({ task: "build", projectId: "site", source: "owner", acceptance: GIVEN });
+    const run = await settledForGood(started.id);
+
+    expect(run.status).toBe("gave_up");
+    expect(builderTurns()).toHaveLength(2);
+    expect(checkerTurns()).toHaveLength(2);
+    expect(run.progress.join("\n")).toContain("Fix round 1 of 1 for the failed acceptance checks");
+    expect(run.progress.some((p) => /^Fix round \d+ of \d+ \(/.test(p))).toBe(false);
+    expect(run.fixRounds ?? null).toBeNull();
+    expect(run.acceptance).toMatchObject({ state: "failed", fixRounds: 1 });
+  });
+
+  it("gives the round back when the fix round cannot start", async () => {
+    writeConfig({ coding_agent_review_rounds: 3 });
+    builderWrites(1, ["a.js"]);
+    fs.appendFileSync(path.join(base, "builder-1.sh"), "printf 'ok\\n' > fixed.txt\n");
+    checkerAnswers(1, { c1: "pass", c2: "fail" });
+    // The second checker's turn takes the run's folder away: that resume is refused.
+    fs.writeFileSync(path.join(base, "checker-2.sh"), `rm -rf ${JSON.stringify(projectDir)}\n`);
+    checkerAnswers(2, { c1: "pass", c2: "fail" });
+    const started = await lib.startRun({ task: "build", projectId: "site", source: "owner", acceptance: GIVEN });
+    const run = await settledForGood(started.id);
+
+    expect(run.status).toBe("gave_up");
+    expect(builderTurns()).toHaveLength(2);
+    expect(checkerTurns()).toHaveLength(2);
+    expect(run.acceptance?.note).toContain("The fix round could not start");
+    // Round 1 went and stays counted; round 2 was charged, could not go, and was given back.
+    expect(run.fixRounds).toMatchObject({ used: 1, max: 3, bySource: { checker: 1 }, stop: null });
+    const progress = run.progress.join("\n");
+    expect(progress).toContain("Fix round 1 of 3 (checker)");
+    expect(progress).not.toContain("Fix round 2 of 3 (checker)");
   });
 });
 

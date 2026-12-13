@@ -12910,9 +12910,16 @@ async function settleAcceptanceChecker(checker: CodingRun, ended: "stop" | "paus
     a.state = "failed";
     pushProgress(origin, RUNNER_STEP.acceptanceFailed(failed.length, results.length));
     persist(true);
-    // Asked BEFORE anything is handed back: a round-cap module may say how
-    // many rounds, or stop here; none, or `off`, is the box's own one round.
-    const decision = await askAcceptanceRound(origin.id, acceptanceOpenPoint(failed));
+    // Asked BEFORE anything is handed back: the fix-round cap (TASK-3448)
+    // counts this round with the change's others — a finish step's hand-back,
+    // the review loop's — or stops here; `off` (a cap of 0) is the box's own
+    // one round. A round hook, when one is set, answers instead.
+    const openPoint = acceptanceOpenPoint(failed);
+    const beforeCharge = origin.fixRounds;
+    const decision = (await askAcceptanceRound(origin.id, openPoint))
+      ?? (await recordFixRound(origin.id, { source: "checker", openPoint }).catch(() => null));
+    // The count this round charged, given back if the round cannot start (as settleFinishSteps does).
+    const charged = decision?.action === "fix" && origin.fixRounds !== beforeCharge ? origin.fixRounds : undefined;
     const round = decision?.action === "fix"
       ? { round: decision.round, max: decision.max }
       : decision?.action === "stop"
@@ -12931,8 +12938,18 @@ async function settleAcceptanceChecker(checker: CodingRun, ended: "stop" | "paus
         return;
       } catch (err) {
         // The round could not be handed back (no slot, the folder gone): the
-        // run ends here, resumable, as when the rounds are spent.
+        // run ends here, resumable, as when the rounds are spent — and the
+        // cap's count goes back to what it was, its line off the timeline.
         a.note = acceptanceNote(`The fix round could not start: ${err instanceof Error ? err.message : String(err)}`);
+        if (charged && origin.fixRounds === charged) {
+          origin.fixRounds = beforeCharge;
+          const at = origin.progress.lastIndexOf(RUNNER_STEP.fixRound(charged.used, charged.max, "checker"));
+          if (at >= 0) {
+            origin.progress.splice(at, 1);
+            origin.progressAt.splice(at, 1);
+          }
+          persist(true);
+        }
       }
     }
     await giveUpOnChecks(origin, finished, failed, decision?.action === "stop" ? (decision.detail || null) : a.note);
