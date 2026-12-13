@@ -98,6 +98,15 @@ export type ProgressLabelKey =
   // done, and what it did about not finding it (src/lib/coding-deliverable.ts).
   | "deliverableMet"
   | "deliverableMissing"
+  // Finish steps (src/lib/coding-finish-steps.ts): the project's own checks,
+  // run by the box once the agent says it is done.
+  | "finishStepsStarted"
+  | "finishStepPassed"
+  | "finishStepFailed"
+  | "finishStepSkipped"
+  | "finishStepsPassed"
+  | "finishStepsHandedBack"
+  | "finishStepsNeedOwner"
   | "droppedSteps"
   // The owner's secret store (src/lib/project-secrets.ts): which of their
   // secrets this run was handed, and which one the box could not open.
@@ -294,6 +303,10 @@ export const RUNNER_STEP = {
     (round ? `Review round ${round} for ${id}` : `Review round for ${id}`),
   /** On the ORIGIN run: which round of the loop has just gone out. */
   reviewRound: (round: number, max: number) => `Review round ${round} of ${max} handed to the coding agent`,
+  /** On the ORIGIN run: a fix round something other than the review loop counted against the change's cap (TASK-3448). */
+  fixRound: (round: number, max: number, source: string) => `Fix round ${round} of ${max} (${source.replace(/_/g, " ")})`,
+  /** On the ORIGIN run: the cap stopped the change, which now waits for the owner. */
+  fixCapStopped: (rounds: number, max: number) => `Stopped at the fix-round cap (${rounds} of ${max}): waiting for the owner`,
   startingFresh: (id: string) => `Starting fresh: ${id} did not fail in a way a resume can fix`,
   workingOnBranch: (branch: string, base: string) => `Working on ${branch}, for a pull request into ${base}`,
   /** The run has a working tree of its own — which is what lets another run work in this project at the same time. */
@@ -352,6 +365,16 @@ export const RUNNER_STEP = {
    *  sentence, except for a command deliverable, where it ends in a bounded
    *  tail of that command's output. */
   deliverableMissing: (reason: string) => `Not finished yet: ${reason}`,
+  /** The box running the project's finish steps (src/lib/coding-finish-steps.ts), and what each did. */
+  finishStepsStarted: (count: number) => `Running ${count} finish step${count === 1 ? "" : "s"}`,
+  finishStepPassed: (name: string, seconds: number) => `Finish step passed: ${name} (${seconds} s)`,
+  finishStepFailed: (name: string, reason: string) => `Finish step failed: ${name} — ${reason}`,
+  finishStepSkipped: (name: string, reason: string) => `Finish step skipped: ${name} — ${reason}`,
+  finishStepsPassed: "The finish steps passed",
+  /** A failing step handed back to the same run, same session, once. */
+  finishStepsHandedBack: (names: string) => `Handed back to the run to fix: ${names}`,
+  /** …and still failing after that: the run waits for the owner. */
+  finishStepsNeedOwner: (names: string) => `Finish steps still fail, so the owner is needed: ${names}`,
   /** Going back in for another go at the deliverable, same record, same session. */
   /** A helper going out: the type in parentheses, its own description after a colon. */
   helperStarted: (opts: { workflow: boolean; type: string; what: string }) =>
@@ -524,6 +547,13 @@ const RUNNER_PATTERNS: RunnerPattern[] = [
   { re: /^The owner ended what the run had left running$/, labelKey: "ownerEndedLeftovers", icon: "power_settings_new" },
   { re: /^The deliverable is there$/, labelKey: "deliverableMet", icon: "task_alt" },
   { re: /^Not finished yet: (.+)$/, labelKey: "deliverableMissing", icon: "pending", params: (m) => ({ reason: m[1] }) },
+  { re: /^Running (\d+) finish steps?$/, labelKey: "finishStepsStarted", icon: "checklist", params: (m) => ({ count: Number(m[1]) }) },
+  { re: /^Finish step passed: (.+) \((\d+) s\)$/, labelKey: "finishStepPassed", icon: "check_circle", params: (m) => ({ name: m[1], seconds: Number(m[2]) }) },
+  { re: /^Finish step failed: (.+?) — (.+)$/, labelKey: "finishStepFailed", icon: "error", params: (m) => ({ name: m[1], reason: m[2] }) },
+  { re: /^Finish step skipped: (.+?) — (.+)$/, labelKey: "finishStepSkipped", icon: "skip_next", params: (m) => ({ name: m[1], reason: m[2] }) },
+  { re: /^The finish steps passed$/, labelKey: "finishStepsPassed", icon: "task_alt" },
+  { re: /^Handed back to the run to fix: (.+)$/, labelKey: "finishStepsHandedBack", icon: "replay", params: (m) => ({ names: m[1] }) },
+  { re: /^Finish steps still fail, so the owner is needed: (.+)$/, labelKey: "finishStepsNeedOwner", icon: "front_hand", params: (m) => ({ names: m[1] }) },
   { re: /^… (\d+) earlier steps are not kept$/, labelKey: "droppedSteps", icon: "more_horiz", params: (m) => ({ count: Number(m[1]) }) },
   { re: /^Secrets in this run's environment: (.+)$/, labelKey: "secretsInjected", icon: "key", params: (m) => ({ names: m[1] }) },
   { re: /^Could not read these secrets: (.+)$/, labelKey: "secretsUnreadable", icon: "key_off", params: (m) => ({ names: m[1] }) },

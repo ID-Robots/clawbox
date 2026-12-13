@@ -13,10 +13,12 @@ import os from "os";
 import path from "path";
 
 const listRuns = vi.hoisted(() => vi.fn(() => [] as unknown[]));
+const finishStepsRunning = vi.hoisted(() => vi.fn((id: string) => id === "run-finishing"));
 const getDefaultDirectory = vi.hoisted(() => vi.fn(async () => null as string | null));
 vi.mock("@/lib/coding-agent", () => ({
   listRuns,
   getDefaultDirectory,
+  finishStepsRunning,
   projectDirectoryOf: (run: { directory: string; worktree?: { project: string } | null }) => run.worktree?.project ?? run.directory,
 }));
 
@@ -646,6 +648,13 @@ describe("liveRunsInProject", () => {
       { id: "run-paused", task: "t", status: "paused", projectId: null, directory: path.join(owner, "shop") },
     ]);
     expect(lib.liveRunsInProject(target())).toEqual([]);
+  });
+
+  it("finds a run whose finish steps are running, though its record reads completed", () => {
+    listRuns.mockReturnValue([
+      { id: "run-finishing", task: "t", status: "completed", projectId: null, directory: path.join(owner, "shop") },
+    ]);
+    expect(lib.liveRunsInProject(target()).map((r) => r.id)).toEqual(["run-finishing"]);
   });
 
   it("matches a code project by its id, which is where its runs are filed", () => {

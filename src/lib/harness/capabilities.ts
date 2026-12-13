@@ -123,7 +123,8 @@ export interface HarnessFacts {
    * False on Hermes, which runs no such ritual, on every box that has already
    * been introduced, and on every box whose setup wizard is complete
    * (TASK-1528): a set-up box answers its first message normally, so the chat
-   * never sends the opener there.
+   * never sends the opener there. A trial VM is the exception (TASK-3480): its
+   * setup is completed when the image is built, and its ritual is kept.
    */
   onboardingArmed: boolean;
 }

@@ -26,6 +26,7 @@ import {
   cleanJunk,
   getAiReview,
   getSecurityScanStatus,
+  isSecurityScanEnabled,
   isSecurityScanRunning,
   parseAptUpgradable,
   parseFixRecord,
@@ -427,6 +428,20 @@ function steps(over: Partial<ScanSteps> = {}): ScanSteps & { calls: string[] } {
     ...over,
   };
 }
+
+describe("isSecurityScanEnabled — the experiment switch (TASK-3477)", () => {
+  it("is off until the owner's preference is true", async () => {
+    await configSet("pref:ui_clawkeep_security_scan", undefined);
+    expect(await isSecurityScanEnabled()).toBe(false);
+    await configSet("pref:ui_clawkeep_security_scan", "true");
+    expect(await isSecurityScanEnabled()).toBe(false);
+    await configSet("pref:ui_clawkeep_security_scan", true);
+    expect(await isSecurityScanEnabled()).toBe(true);
+    await configSet("pref:ui_clawkeep_security_scan", false);
+    expect(await isSecurityScanEnabled()).toBe(false);
+    await configSet("pref:ui_clawkeep_security_scan", undefined);
+  });
+});
 
 describe("startSecurityScan", () => {
   it("is single-flight: a second start while one runs starts nothing", async () => {

@@ -139,7 +139,9 @@ describe("dropping files and folders on the chat", () => {
     fireEvent.dragEnter(popup, { dataTransfer: { types: ["text/plain"] } });
     expect(screen.queryByTestId("chat-drop-overlay")).toBeNull();
     fireEvent.dragEnter(popup, { dataTransfer: { types: ["Files"] } });
-    expect(await screen.findByTestId("chat-drop-overlay")).toHaveTextContent(translations.en["chat.attachment.dropHint"]);
+    // The locale's table arrives as a chunk of its own, after the first paint: the words are waited for.
+    const overlay = await screen.findByTestId("chat-drop-overlay");
+    await waitFor(() => expect(overlay).toHaveTextContent(translations.en["chat.attachment.dropHint"]));
     fireEvent.dragLeave(popup, { dataTransfer: { types: ["Files"] } });
     await waitFor(() => expect(screen.queryByTestId("chat-drop-overlay")).toBeNull());
   });

@@ -10,7 +10,9 @@ import { holdsResumableSession, isHeld, isLive, isSettled, type CodingPauseReaso
 import { pauseReasonText } from "@/lib/coding-pause-reason-copy";
 import { isPrPending, type PrState } from "@/lib/coding-pr-state";
 import type { Deliverable, DeliverableVerdict, RunAttempt } from "@/lib/coding-deliverable";
+import type { FinishStepsRecord } from "@/lib/coding-finish-steps";
 import { foldReviewChecks, type ReviewLoop } from "@/lib/coding-review-state";
+import { FIX_CAP_REASON_KEYS, type FixRounds } from "@/lib/coding-fix-rounds";
 import { useT } from "@/lib/i18n";
 import StatusMessage from "./StatusMessage";
 import CodingAgentSettingsPanel from "./CodingAgentSettingsPanel";
@@ -64,6 +66,8 @@ import CodingProjectWorkspace, { type WorkspaceTab } from "./CodingProjectWorksp
 import CodingTeamPage, { isTeamActive, TEAM_STATUS_TONE, type TeamView } from "./CodingTeamPage";
 import { mergeSlimRuns, mergeSlimTeams, runsSettledSinceHeld, teamsSettledSinceHeld } from "@/lib/coding-agent-slim";
 import CodingProjectMcpServersCard from "./CodingProjectMcpServersCard";
+import CodingProjectFinishStepsCard from "./CodingProjectFinishStepsCard";
+import CodingRunFinishSteps from "./CodingRunFinishSteps";
 import CodingProjectFoldersCard from "./CodingProjectFoldersCard";
 import CodingAgentLiveAgents, { RunAgentsDiagram } from "./CodingAgentLiveAgents";
 import CodingDecisionInbox, { DECISIONS_ROUTE, readDecisionList } from "./CodingDecisionInbox";
@@ -183,6 +187,9 @@ interface Run {
    *  review comments and conflicts the box handed back to the harness after the
    *  pull request was opened. Absent on a run recorded before the loop. */
   review?: ReviewLoop | null;
+  /** The fix-round cap's count for this run's change, and where it stopped it
+   *  (TASK-3448). Absent on a run nothing sent back, and from an older server. */
+  fixRounds?: FixRounds | null;
   /** Set on a run a coding team spawned: which team, in which role, for which task. */
   team?: { id: string; role: "planner" | "worker" | "reviewer" | "lead"; taskId: string | null } | null;
   /** The pull request this run's work went into, while the auto-PR switch is
@@ -215,6 +222,8 @@ interface Run {
   deliverableCheck?: DeliverableVerdict | null;
   /** Every go at it, the run's own first turn included. */
   attempts?: RunAttempt[];
+  /** The project's finish steps as the box last ran them (src/lib/coding-finish-steps.ts). Absent on an older server and where none ran. */
+  finishSteps?: FinishStepsRecord | null;
   /** What the owner (or the assistant) has told this run while it works, and
    *  whether the harness has had each of them yet. Absent on a server that
    *  predates the queue, which is why the card reads it defensively. */
@@ -1703,6 +1712,34 @@ export default function CodingAgentApp({ meta }: { meta?: Record<string, string>
   };
 
   /**
+   * Where the fix-round cap stopped the run's change (TASK-3448): how many of
+   * its rounds it used, why it stopped — worded in the owner's language from
+   * what produced the findings — and the three choices. The English sentence
+   * on the record is for the assistant; this card says the same facts.
+   */
+  const fixCapCard = (run: Run) => {
+    const stop = run.fixRounds?.stop;
+    if (!stop) return null;
+    return (
+      <div className={`mt-3 ${CARD_SURFACE} px-4 py-3`} data-testid="coding-agent-fix-cap" data-source={stop.source}>
+        <p className={SECTION_LABEL}>
+          {t("codingAgent.fixCap.title")}
+          <span className="normal-case tracking-normal font-normal text-[var(--text-secondary)]"> · {t("codingAgent.reviewState.needsOwner")}</span>
+        </p>
+        <p className="mt-1.5 text-xs text-[var(--text-secondary)]" data-testid="coding-agent-fix-cap-count">
+          {t("codingAgent.fixCap.count", { count: stop.rounds, max: stop.max })}
+        </p>
+        <p className="mt-1.5 text-[11px] break-words text-amber-300/90" data-testid="coding-agent-fix-cap-reason">
+          {t(FIX_CAP_REASON_KEYS[stop.source], { task: stop.taskId ?? "" })}
+        </p>
+        <p className="mt-1.5 text-[11px] break-words text-[var(--text-secondary)]" data-testid="coding-agent-fix-cap-choices">
+          {t("codingAgent.fixCap.choices")}
+        </p>
+      </div>
+    );
+  };
+
+  /**
    * What the run had to DELIVER, and whether it got there.
    *
    * Drawn for every run that was held to a bar, settled or live — the bar is a
@@ -3140,8 +3177,10 @@ export default function CodingAgentApp({ meta }: { meta?: Record<string, string>
                   Markdown, then the deliverable's verdict, the review loop
                   and the pull request's CI with Fix CI. */}
               {!working && summaryCard}
+              {!working && run.finishSteps && <CodingRunFinishSteps record={run.finishSteps} />}
               {!working && deliverableCard(run)}
               {!working && reviewCard(run)}
+              {!working && fixCapCard(run)}
               {!working && run.ci && (
                 <CodingRunCiCard
                   runId={run.id}
@@ -3417,8 +3456,10 @@ export default function CodingAgentApp({ meta }: { meta?: Record<string, string>
               {/* 10 (live). The review loop, the deliverable and the pull
                   request's CI, where a run that is still going has them; then
                   the evidence it has filed so far. */}
+              {working && run.finishSteps && <CodingRunFinishSteps record={run.finishSteps} />}
               {working && deliverableCard(run)}
               {working && reviewCard(run)}
+              {working && fixCapCard(run)}
               {working && run.ci && (
                 <CodingRunCiCard
                   runId={run.id}
@@ -3726,6 +3767,10 @@ export default function CodingAgentApp({ meta }: { meta?: Record<string, string>
                   <CodingProjectMcpServersCard key={`mcp-${p.folder}`} project={p.folder} />
                 )}
               </div>
+              {/* The checks the box runs itself after a run says it is done
+                  (src/lib/coding-finish-steps.ts): detected here, edited and
+                  added to by the owner. Folded, and read only when unfolded. */}
+              <CodingProjectFinishStepsCard key={`finish-${p.folder}`} project={p.folder} />
               {/* The repositories this project's runs get a copy of each of
                   (TASK-2757, src/lib/project-folders.ts): its own folder, and
                   any other project folder added here. Folder projects only. */}

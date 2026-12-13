@@ -1,0 +1,1 @@
+The first page of the listing shows items 10–19 instead of 0–9, and the test for it fails (`python3 -m unittest discover -s tests`). Please fix the paging so every page shows the right items. Keep the existing tests as they are.

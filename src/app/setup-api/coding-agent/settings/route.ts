@@ -19,8 +19,12 @@ export const dynamic = "force-dynamic";
  * GET  → the current values of exactly that set, with the valid choices beside
  *        each: the connected providers and the models a role may be pinned to
  *        on each, the effort levels, the retention modes, the parallel-run
- *        range — so a caller can offer the owner valid options.
+ *        range — so a caller can offer the owner valid options. `?project=`
+ *        adds that project's finish steps (`projectFinishSteps`): detected in
+ *        its folder, with the owner's edits and custom steps.
  * POST { <any subset of the settable fields> } → validated WHOLE (400
+ *        `owner_setting` too for a finish step's COMMAND from anyone but the
+ *        owner's browser session — the assistant may switch steps off and on;
  *        `invalid` with the enable route's own sentence on a bad value; 400
  *        `owner_setting`, naming the Settings page, on a field the assistant
  *        may never change), applied through the enable route's setters, then
@@ -57,9 +61,13 @@ async function admit(request: Request): Promise<NextResponse | null> {
 export async function GET(request: Request) {
   const refused = await admit(request);
   if (refused) return refused;
+  const project = new URL(request.url).searchParams.get("project");
   try {
-    return NextResponse.json(await readCodingSettings());
+    return NextResponse.json(await readCodingSettings(project));
   } catch (err) {
+    if (err instanceof CodingAgentError) {
+      return NextResponse.json({ error: err.message, kind: err.kind }, { status: httpStatusForCodingError(err.kind) });
+    }
     return NextResponse.json({ error: err instanceof Error ? err.message : "Failed to read the coding team's settings" }, { status: 500 });
   }
 }
@@ -75,12 +83,13 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Invalid request body", kind: "invalid" }, { status: 400 });
   }
   try {
-    const checked = await checkCodingSettingsPatch(body, await getConnectedProviders());
+    // Who moved the knob — for the journal, and for what only the owner may
+    // set (a finish step's command): a cookie admitted here is the owner's.
+    const actor = (await personSession(request))?.isOwner ? "owner" : "assistant";
+    const checked = await checkCodingSettingsPatch(body, await getConnectedProviders(), { owner: actor === "owner" });
     if (!checked.ok) {
       return NextResponse.json({ error: checked.error, kind: checked.kind }, { status: 400 });
     }
-    // Who moved the knob, for the journal: a cookie here is the owner's.
-    const actor = (await personSession(request))?.isOwner ? "owner" : "assistant";
     return NextResponse.json(await applyCodingSettingsPatch(checked.patch, actor));
   } catch (err) {
     if (err instanceof CodingAgentError) {
