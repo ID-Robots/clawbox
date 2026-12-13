@@ -16300,7 +16300,7 @@ export async function startRun(input: StartRunInput): Promise<CodingRun> {
       settings,
       deliverable: requireDeliverable(input),
       // The list a queued run's owner set while it waited, else the caller's.
-      acceptance: runAcceptanceFor(settings, input, queuedRunId ? loadRuns().find((r) => r.id === queuedRunId && r.status === "queued")?.acceptance : null),
+      acceptance: runAcceptanceFor(settings, input, queuedRunId ? (loadRuns().find((r) => r.id === queuedRunId && r.status === "queued")?.acceptance ?? null) : undefined),
       acceptanceOf,
       reviewOf: typeof input.reviewOf === "string" ? input.reviewOf : null,
       reviewLoopOf: typeof input.reviewLoopOf === "string" ? input.reviewLoopOf : null,
@@ -16509,6 +16509,8 @@ export async function startRun(input: StartRunInput): Promise<CodingRun> {
     if (waited >= 0) {
       const before = list[waited];
       run.messages = before.messages;
+      // Its list as it stands now: one the owner set while this start was on its way included.
+      run.acceptance = before.acceptance ? cloneRunAcceptance(before.acceptance) : null;
       run.progress = [...before.progress, ...run.progress];
       run.progressAt = [...before.progressAt, ...run.progressAt];
       pushProgress(run, RUNNER_STEP.startedFromQueue);
@@ -16614,11 +16616,13 @@ function runAcceptanceFor(
   input: Pick<StartRunInput, "acceptance" | "source" | "reviewOf" | "reviewLoopOf" | "acceptanceOf" | "readOnly" | "team">,
   held?: RunAcceptance | null,
 ): RunAcceptance | null {
+  // A queued run's own (`held`, null included): frozen when it was queued,
+  // with the size it was queued with, whatever the switch says now.
+  if (held !== undefined) return held ? cloneRunAcceptance(held) : null;
   if (!settings.acceptance) return null;
   if (typeof input.reviewOf === "string" || typeof input.reviewLoopOf === "string" || typeof input.acceptanceOf === "string") return null;
   if (input.readOnly === true) return null;
   if (input.team && input.team.role !== "worker") return null;
-  if (held && held.checks.length > 0) return newRunAcceptance(settings.acceptanceMinFiles, held.checks);
   const read = readAcceptanceInput(input.acceptance, input.source === "owner" ? "owner" : "assistant");
   if (read !== null && !read.ok) throw new AcceptanceChoiceError(read.code, read.error);
   return newRunAcceptance(settings.acceptanceMinFiles, read?.checks ?? null);

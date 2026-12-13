@@ -38,11 +38,20 @@ const commitRunWork = vi.hoisted(() => vi.fn<() => Promise<import("@/lib/coding-
   async () => ({ committed: false, reason: "no_changes" }),
 ));
 const newestCommitSince = vi.hoisted(() => vi.fn<() => Promise<string | null>>(async () => null));
-vi.mock("@/lib/coding-git", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/lib/coding-git")>()),
-  commitRunWork,
-  newestCommitSince,
-}));
+// Called by a start between building its record and writing it: a test can act in that window.
+const atHeadRead = vi.hoisted(() => ({ hook: null as null | ((dir: string) => void) }));
+vi.mock("@/lib/coding-git", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/coding-git")>();
+  return {
+    ...actual,
+    commitRunWork,
+    newestCommitSince,
+    headCommitShort: async (dir: string) => {
+      atHeadRead.hook?.(dir);
+      return actual.headCommitShort(dir);
+    },
+  };
+});
 const openPullRequest = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/coding-pr", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/coding-pr")>()),
@@ -252,6 +261,7 @@ beforeEach(async () => {
   setAcceptanceRoundHook(null);
   finishPlan.steps = null;
   spawnFault.once = false;
+  atHeadRead.hook = null;
   vi.resetModules();
   lib = await import("@/lib/coding-agent");
   projectDir = makeProject("site");
@@ -438,6 +448,45 @@ describe("a Pause that lands after the checker's answer", () => {
     expect(lib.getRun(checkerId)?.status).toBe("completed");
     expect(run.acceptance?.state).toBe("passed");
     expect(run.status).toBe("completed");
+  });
+});
+
+describe("a queued run's list", () => {
+  const OTHER = [{ text: "the CLI prints its version", evidence: "command" }];
+
+  it("is the one its owner set while its start was on its way", async () => {
+    writeConfig({ coding_agent_max_parallel_runs: 1 });
+    const otherDir = makeProject("other");
+    checkerAnswers(1, { c1: "pass" });
+    const first = await lib.startRun({ task: "build", projectId: "site", source: "owner" });
+    const queued = await lib.startOrQueueRun({ task: "build the other", projectId: "other", source: "owner", acceptance: GIVEN });
+    expect(queued.queued).toBe(true);
+    let edited = false;
+    atHeadRead.hook = (dir) => {
+      if (edited || fs.realpathSync(dir) !== fs.realpathSync(otherDir) || lib.getRun(queued.run.id)?.status !== "queued") return;
+      edited = true;
+      lib.setRunAcceptance(queued.run.id, OTHER, "owner");
+    };
+    await settledForGood(first.id);
+    const run = await settledForGood(queued.run.id);
+    expect(edited).toBe(true);
+    expect(run.acceptance?.checks.map((c) => c.text)).toEqual(["the CLI prints its version"]);
+    expect(checkerTurns().at(-1)?.stdin).toContain("the CLI prints its version");
+  });
+
+  it("is the one frozen when it was queued, whatever the owner's switch says when it starts", async () => {
+    writeConfig({ coding_agent_max_parallel_runs: 1 });
+    makeProject("other");
+    checkerAnswers(1, { c1: "pass", c2: "pass" });
+    const first = await lib.startRun({ task: "build", projectId: "site", source: "owner" });
+    const queued = await lib.startOrQueueRun({ task: "build the other", projectId: "other", source: "owner", acceptance: GIVEN });
+    expect(queued.queued).toBe(true);
+    // The owner switches the checks off while it waits.
+    writeConfig({ coding_agent_max_parallel_runs: 1, coding_agent_acceptance_checks: false });
+    await settledForGood(first.id);
+    const run = await settledForGood(queued.run.id);
+    expect(run.acceptance).toMatchObject({ given: true, state: "passed" });
+    expect(checkerTurns()).toHaveLength(1);
   });
 });
 
