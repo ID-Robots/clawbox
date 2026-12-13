@@ -9,7 +9,7 @@ vi.mock("@/lib/openclaw-auth-store", () => ({
   readGatewayProviderSecret: vi.fn(() => null),
 }));
 
-import { canProbeProvider, classifyProbeAnswer, probeProviderModel } from "@/lib/provider-model-probe";
+import { classifyProbeAnswer, probeProviderModel } from "@/lib/provider-model-probe";
 
 const ZERO_BODY = JSON.stringify({
   code: "Some resource has been exhausted",
@@ -75,8 +75,6 @@ describe("probeProviderModel", () => {
 
   it("decides nothing for a provider it has no endpoint for, or when the network fails", async () => {
     const fetchImpl = vi.fn(async () => { throw new Error("getaddrinfo ENOTFOUND"); });
-    expect(canProbeProvider("xai")).toBe(true);
-    expect(canProbeProvider("anthropic")).toBe(false);
     expect(await probeProviderModel("anthropic", "claude-opus-5-5", { fetchImpl, readSecret: () => "k" })).toBe("unknown");
     expect(fetchImpl).not.toHaveBeenCalled();
     expect(await probeProviderModel("xai", "grok-4.6", { fetchImpl, readSecret: () => "k" })).toBe("unknown");

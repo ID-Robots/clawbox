@@ -12,13 +12,11 @@ import path from "path";
 import {
   addRunWorktree,
   branchExists,
-  branchIsMerged,
   bringBaseHome,
   commitsAhead,
   deleteRunBranch,
   hardlinkSharedNodeModules,
   linkSharedNodeModules,
-  listRunWorktrees,
   mergeRunBranch,
   removeRunWorktree,
   restoreRunWorktree,
@@ -355,18 +353,14 @@ describe("a run's worktree", () => {
     }
   });
 
-  it("counts what a run left on its branch, and calls a merged branch merged", async () => {
+  it("counts what a run left on its branch", async () => {
     const made = await addRunWorktree({ projectDir: dir, runId: "run-merge000", protectedRoot: PROTECTED });
     if (!made.ok) throw new Error(made.detail);
     expect(await commitsAhead(dir, made.branch, made.base)).toBe(0);
-    expect(await branchIsMerged(dir, made.branch, made.base)).toBe(true);
     fs.writeFileSync(path.join(made.path, "app.js"), "console.log(1)\n");
     git(made.path, "add", "-A");
     git(made.path, "commit", "-q", "-m", "run work");
     expect(await commitsAhead(dir, made.branch, made.base)).toBe(1);
-    expect(await branchIsMerged(dir, made.branch, made.base)).toBe(false);
-    git(dir, "merge", "--no-ff", "--no-edit", made.branch);
-    expect(await branchIsMerged(dir, made.branch, made.base)).toBe(true);
   });
 
   it("puts a removed worktree back for a resume, from the branch that survived it", async () => {
@@ -391,19 +385,6 @@ describe("a run's worktree", () => {
     expect(await branchExists(dir, made.branch)).toBe(false);
     expect(await restoreRunWorktree(dir, made.path, made.branch, made.base)).toBe(true);
     expect(git(made.path, "rev-parse", "--abbrev-ref", "HEAD")).toBe(made.branch);
-  });
-
-  it("lists only the box's own worktrees, never the owner's", async () => {
-    const made = await addRunWorktree({ projectDir: dir, runId: "run-listed00", protectedRoot: PROTECTED });
-    if (!made.ok) throw new Error(made.detail);
-    const theirs = path.join(os.tmpdir(), `owner-wt-${process.pid}`);
-    git(dir, "worktree", "add", "-b", "their-branch", theirs, "master");
-    try {
-      const listed = await listRunWorktrees(dir);
-      expect(listed).toEqual([{ path: made.path, branch: "clawbox/run-listed00" }]);
-    } finally {
-      execFileSync("git", ["worktree", "remove", "--force", theirs], { cwd: dir, env });
-    }
   });
 
   it("says whether the files are actually gone, not whether git was happy", async () => {

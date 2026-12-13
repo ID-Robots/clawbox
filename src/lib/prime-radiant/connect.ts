@@ -311,11 +311,6 @@ function layoutBlock(sections: readonly Section[], titleOf: (p: string) => strin
   return { block: [RELATED_START, "## Related", "", ...lines, RELATED_END].join("\n"), kept: seen };
 }
 
-/** The managed block for `sections`, as many lines as fit in `budget` characters. */
-export function renderBlock(sections: readonly Section[], titleOf: (p: string) => string, budget: number): string {
-  return layoutBlock(sections, titleOf, budget).block;
-}
-
 function median(xs: number[]): number {
   if (xs.length === 0) return 0;
   const s = [...xs].sort((a, b) => a - b);

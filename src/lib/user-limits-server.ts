@@ -32,20 +32,6 @@ export async function writeUserLimits(patch: Partial<UserLimits>): Promise<UserL
   });
 }
 
-/**
- * The signed-in ClawBox user a request is limited as, or null for the owner,
- * the agent's MCP bearer (it acts for the box) and a request with no session
- * — which middleware has already turned away from every route that asks.
- */
-export async function limitedUserOf(request: Request): Promise<string | null> {
-  // Loaded here: owner-session pulls auth.ts, which builds its secret path at
-  // import, and the routes that import this module for the limits alone must
-  // not carry that chain into their tests.
-  const { personSession } = await import("@/lib/owner-session");
-  const who = await personSession(request);
-  return who && !who.isOwner ? who.username : null;
-}
-
 /** A user's upload ceiling in bytes, or null for none of ours. */
 export function uploadLimitBytes(limits: UserLimits): number | null {
   return mbToBytes(limits.uploadMaxMb);

@@ -302,7 +302,7 @@ describe("kiosk extension", () => {
   });
 
   it("the ClawBox tab and the start page wear the crab, not a stand-in", () => {
-    // The same picture the desktop draws (ClawIcon.tsx), copied: the kiosk
+    // The same picture the desktop draws (public/clawbox-icon.png), copied: the kiosk
     // loads the extension from disk and a web page cannot fetch the box's.
     const crab = fs.readFileSync(nodePath.resolve(__dirname, "../../../public/clawbox-icon.png"));
     expect(fs.readFileSync(nodePath.join(EXT, "logo.png")).equals(crab)).toBe(true);

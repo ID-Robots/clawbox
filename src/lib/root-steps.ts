@@ -152,10 +152,6 @@ export const WEB_ROOT_STEPS: readonly string[] = [
   "voice_whisper_install",
 ];
 
-export function isWebRootStep(step: string): boolean {
-  return WEB_ROOT_STEPS.includes(step);
-}
-
 /**
  * The root steps an x86 PC's root side can actually run (TASK-2418).
  *

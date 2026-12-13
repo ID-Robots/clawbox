@@ -41,7 +41,6 @@ import { pickedClawboxAiModelIdAmong, readExplicitModelPicks } from "@/lib/expli
 import {
   CLAWAI_PROVIDER,
   HERMES_AUTO_PROVIDER,
-  HERMES_MODEL_ID_RE,
   isHermesCliProvider,
   isPlausibleHermesProviderId,
   isSafeHermesModelId,
@@ -56,7 +55,6 @@ const CATALOG_PATH = path.join(HERMES_HOME, "cache", "model_catalog.json");
 // itself lives in hermes-providers.ts (client-safe — this module imports `fs`
 // and cannot be pulled into a component); re-exported here so existing server
 // callers keep their import path and the two can never disagree.
-export const MODEL_ID_RE = HERMES_MODEL_ID_RE;
 export const isSafeModelId = isSafeHermesModelId;
 
 /**
@@ -1433,32 +1431,10 @@ export async function scopeFromPayload(
   };
 }
 
-/** Convenience wrapper for callers that don't already hold a payload. */
-export async function getProviderScope(
-  provider: string,
-  opts: { refresh?: boolean } = {},
-): Promise<ProviderScope> {
-  return scopeFromPayload(await getModelOptions(opts), provider);
-}
-
-/**
- * True when the payload actually carries a model list for `provider`.
- *
- * A row with zero models means "we could not enumerate this provider" (a
- * credentialed provider whose /v1/models is unreachable, or a custom proxy that
- * exposes none), NOT "this provider serves nothing" — so a caller that would
- * otherwise reject an unlisted model must first ask this and skip the check.
- * Without it, one unenumerable provider would make chat impossible.
- */
-export function providerHasModels(payload: ModelOptionsPayload, provider: string): boolean {
-  if (provider === HERMES_AUTO_PROVIDER) return autoModels(payload).length > 0;
-  return (rowFor(payload, provider)?.models.length ?? 0) > 0;
-}
-
 /**
  * True when we know enough about `provider` to JUDGE a pairing.
  *
- * A zero-model row has two very different causes and `providerHasModels` alone
+ * A zero-model row has two very different causes and a model count alone
  * cannot tell them apart:
  *   · `authenticated === false` — no credentials, so the provider serves
  *     NOTHING and any model paired with it is wrong. We must enforce.

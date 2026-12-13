@@ -168,11 +168,6 @@ export function oauthRefreshFenceState(entry: unknown): OAuthRefreshFenceState |
   return access[2] ? "failed" : "pending";
 }
 
-/** A refresh marker in either state: a profile that holds no credential now. Pure. */
-export function isOAuthRefreshFence(entry: unknown): boolean {
-  return oauthRefreshFenceState(entry) !== null;
-}
-
 const SHARED_SELECT = "SELECT value_json AS json, updated_at_ms AS at FROM config_machine_state WHERE state_key = ?";
 const SHARED_UPDATE = "UPDATE config_machine_state SET value_json = ?, updated_at_ms = ? WHERE state_key = ?";
 
