@@ -133,15 +133,15 @@ export function parseArgs(argv) {
  * @param {{ event?: string, ref?: string, target?: string, commit?: string, workflowSha?: string }} run
  * @param {{ isAncestor: (commit: string, ref: string) => boolean }} git
  */
-export function resolveRun({ event, ref, target, commit, workflowSha }, git) {
+export function resolveRun({ event: trigger, ref, target, commit, workflowSha }, git) {
   if (!SHA_RE.test(workflowSha ?? "")) throw new Error("--workflow-sha must be a full commit sha");
   let branch;
-  if (event === "push") {
+  if (trigger === "push") {
     branch = /^refs\/heads\/(beta|main)$/.exec(ref ?? "")?.[1];
     if (!branch) throw new Error(`a push to ${ref} builds no trial image (beta or main only)`);
     if (target || commit) throw new Error("a push builds its own commit: no --target or --commit");
     commit = workflowSha;
-  } else if (event === "workflow_dispatch") {
+  } else if (trigger === "workflow_dispatch") {
     if (!Object.hasOwn(BRANCHES, target ?? "")) throw new Error(`target must be dev or production, not "${target}"`);
     branch = BRANCHES[target];
     if (ref !== `refs/heads/${branch}`) {
@@ -150,7 +150,7 @@ export function resolveRun({ event, ref, target, commit, workflowSha }, git) {
     commit = commit ? String(commit).trim().toLowerCase() : workflowSha;
     if (!SHA_RE.test(commit)) throw new Error("the sha must be a full 40-character commit sha");
   } else {
-    throw new Error(`the ${event} event builds no trial image`);
+    throw new Error(`the ${trigger} event builds no trial image`);
   }
   const upstream = `refs/remotes/origin/${branch}`;
   if (!git.isAncestor(commit, upstream)) throw new Error(`${commit} is not in ${branch}'s history: refused`);
