@@ -143,8 +143,11 @@ else
   finish
 fi
 
-# Up to ten minutes: the installer's own budget.
-deadline=$(( $(date +%s) + 600 ))
+# Up to twelve minutes. The box allows 5 for the download and 10 for the
+# installer, but the suite caps a test at 900 s (selftest.sh), and the setup
+# above and the restore on exit need the rest: an attempt slower than this is
+# reported as a failure although the box would still be within its limits.
+deadline=$(( $(date +%s) + 720 ))
 started=$(date +%s)
 BACK=false
 while [ "$(date +%s)" -lt "$deadline" ]; do
@@ -158,7 +161,7 @@ while [ "$(date +%s)" -lt "$deadline" ]; do
   sleep 10
 done
 if [ "$BACK" != true ]; then
-  not_ok "claude was not installed again within 10 minutes: $(api_json -c '.readiness | {claudeInstalled, claudeRepair}' | head -c 300)"
+  not_ok "claude was not installed again within 12 minutes: $(api_json -c '.readiness | {claudeInstalled, claudeRepair}' | head -c 300)"
   finish
 fi
 ok "the status reports claude installed again after $(( $(date +%s) - started )) s"
