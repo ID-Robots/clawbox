@@ -296,11 +296,13 @@ export async function POST(request: Request) {
   // A team's per-role model and effort (src/lib/coding-role-models.ts):
   // presence decides, and a wrong shape is refused below, whole.
   const hasRoleModels = "roleModels" in fields;
-  // These four are the owner's alone, refused to another signed-in person the
+  // These are the owner's alone, refused to another signed-in person the
   // way the sibling settings route refuses them, before anything is written —
   // the provider also when a `providers` list without it would move it: the
-  // STORED one, which the local-only lock hides from a run but keeps.
-  if (!who.isOwner && (hasFinishSteps || hasReviewPass || hasProvider || hasAutoPr
+  // STORED one, which the local-only lock hides from a run but keeps. The
+  // acceptance switch and its size with the finish steps: both are the check
+  // on the agent's own work.
+  if (!who.isOwner && (hasFinishSteps || hasAcceptanceChecks || hasAcceptanceMinFiles || hasReviewPass || hasProvider || hasAutoPr
     || (hasProviders && !(fields.providers as unknown[]).includes(codingProviderFrom(await configGet(CODING_AGENT_PROVIDER_CONFIG_KEY)))))) {
     return NextResponse.json({ error: "Only the box owner can change the coding team's settings.", kind: "owner_only" }, { status: 403 });
   }

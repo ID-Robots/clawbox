@@ -45,6 +45,8 @@ const setters = vi.hoisted(() => ({
   clearHarnessFault: vi.fn(),
 }));
 const getStatus = vi.hoisted(() => vi.fn());
+// The stored acceptance size: the assistant may lower it, never raise it.
+const getAcceptanceMinFiles = vi.hoisted(() => vi.fn(async () => 3));
 // The finish steps' store and plan (src/lib/coding-finish-steps-run.ts).
 const finish = vi.hoisted(() => ({
   setFinishStepsSwitch: vi.fn(async (on: boolean) => on),
@@ -70,6 +72,7 @@ vi.mock("@/lib/coding-agent", async (importOriginal) => {
     ...setters,
     hostMaxParallelRuns: () => 4,
     getCodingAgentStatus: getStatus,
+    getAcceptanceMinFiles,
     getConnectedProviders,
     resolveWorkingDirectory: vi.fn(async (input: { projectId?: string }) => ({ directory: `/srv/projects/${input.projectId}`, projectId: input.projectId })),
     checkRoleModelsPatch: async (patch: unknown) => {
@@ -337,8 +340,8 @@ describe("each settable field round-trips through the enable route's own setter"
   it.each([
     ["effort", { effort: "max" }, () => setters.setEffort, "max"],
     ["reviewPass", { reviewPass: true }, () => setters.setReviewPass, true],
-    ["acceptanceChecks", { acceptanceChecks: false }, () => setters.setAcceptanceChecks, false],
-    ["acceptanceMinFiles", { acceptanceMinFiles: 8 }, () => setters.setAcceptanceMinFiles, 8],
+    ["acceptanceChecks", { acceptanceChecks: true }, () => setters.setAcceptanceChecks, true],
+    ["acceptanceMinFiles", { acceptanceMinFiles: 2 }, () => setters.setAcceptanceMinFiles, 2],
     ["autoPr", { autoPr: true }, () => setters.setAutoPr, true],
     ["autoMerge", { autoMerge: true }, () => setters.setAutoMerge, true],
     ["prBodyIncludesTask", { prBodyIncludesTask: "none" }, () => setters.setPrBodyIncludesTask, "none"],
@@ -479,6 +482,30 @@ describe("a bad value is refused whole, before any setter runs, in the enable ro
     const res = await POST(post({ effort: "low" }, agent()));
     expect(res.status).toBe(400);
     expect((await res.json()).kind).toBe("invalid");
+  });
+});
+
+describe("acceptance checks — the check on the assistant's own work", () => {
+  it("lets the assistant switch them on and lower the size, never switch them off or raise it — owner_setting, nothing written", async () => {
+    for (const body of [{ acceptanceChecks: false }, { acceptanceMinFiles: 4 }, { effort: "low", acceptanceChecks: false }]) {
+      const res = await POST(post(body, agent()));
+      expect(res.status, JSON.stringify(body)).toBe(400);
+      const json = await res.json();
+      expect(json.kind).toBe("owner_setting");
+      expect(json.error).toMatch(/is the owner's alone\. The owner changes it on the Coding Agent app's Settings page\.$/);
+    }
+    for (const s of everySetter()) expect(s).not.toHaveBeenCalled();
+
+    for (const body of [{ acceptanceChecks: true }, { acceptanceMinFiles: 3 }, { acceptanceMinFiles: 1 }]) {
+      expect((await POST(post(body, agent()))).status, JSON.stringify(body)).toBe(200);
+    }
+  });
+
+  it("leaves both to the owner's own session, either way", async () => {
+    const res = await POST(post({ acceptanceChecks: false, acceptanceMinFiles: 8 }, owner()));
+    expect(res.status).toBe(200);
+    expect(setters.setAcceptanceChecks).toHaveBeenCalledWith(false);
+    expect(setters.setAcceptanceMinFiles).toHaveBeenCalledWith(8);
   });
 });
 

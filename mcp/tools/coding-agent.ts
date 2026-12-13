@@ -1380,7 +1380,7 @@ export function describeSettings(s: SettingsPayload): string {
   );
   if (typeof s.acceptanceChecks === "boolean") {
     lines.push(
-      `- acceptance_checks: ${onOff(s.acceptanceChecks)} · acceptance_min_files: ${s.acceptanceMinFiles} (${s.minAcceptanceMinFiles ?? MIN_ACCEPTANCE_MIN_FILES}–${s.maxAcceptanceMinFiles ?? MAX_ACCEPTANCE_MIN_FILES}) — a run holds 3-5 checks that define done and a separate checker, on the reviewer role's model and effort, verifies each after it; a list the run drafted is checked only when it changed at least that many files, a given list always. Off costs nothing extra.`,
+      `- acceptance_checks: ${onOff(s.acceptanceChecks)} · acceptance_min_files: ${s.acceptanceMinFiles} (${s.minAcceptanceMinFiles ?? MIN_ACCEPTANCE_MIN_FILES}–${s.maxAcceptanceMinFiles ?? MAX_ACCEPTANCE_MIN_FILES}) — a run holds 3-5 checks that define done and a separate checker, on the reviewer role's model and effort, verifies each after it; a list the run drafted is checked only when it changed at least that many files, a given list always. Off costs nothing extra; only the owner switches it off or raises the size.`,
     );
   }
   if (typeof s.teamsAtOnce === "number") {
@@ -2209,8 +2209,8 @@ export function registerCodingAgentTools(reg: Registrar, ctx: Pick<McpContext, "
       ...roleHalfParams("worker", "the workers, which write the code", providers),
       ...roleHalfParams("reviewer", "the reviewer of each task", providers),
       review_pass: z.boolean().optional().describe("One extra review run after every completed run that changed files."),
-      acceptance_checks: z.boolean().optional().describe("Checks that define done before a run, a separate checker after it (reviewer's model). Off: no extra cost."),
-      acceptance_min_files: z.number().int().min(MIN_ACCEPTANCE_MIN_FILES).max(MAX_ACCEPTANCE_MIN_FILES).optional().describe("Files a run must change before its own drafted checks are run; given checks always are."),
+      acceptance_checks: z.boolean().optional().describe("Checks that define done before a run, a separate checker after it (reviewer's model). Only the owner can turn it off."),
+      acceptance_min_files: z.number().int().min(MIN_ACCEPTANCE_MIN_FILES).max(MAX_ACCEPTANCE_MIN_FILES).optional().describe("Files a run must change before its own drafted checks run (given ones always do). Only the owner can raise it."),
       auto_pr: z.boolean().optional().describe("Branch, open a pull request and wait for its checks after a run."),
       auto_merge: z.boolean().optional().describe("May the box squash-merge a pull request its own review loop cleared? Never into main."),
       pr_body_includes_task: zEnumOf(PR_BODY_TASK_MODES, "How much of the task a pull request carries: a summary, all of it (redacted), or none.").optional(),

@@ -161,9 +161,11 @@ describe("who may flip the switch", () => {
   describe("the owner-only switches", () => {
     const ALICE = { username: "alice", createdAt: "2026-09-27T10:00:00.000Z", sv: "a1b2c3d4e5f60718" };
     const aliceCookie = () => `clawbox_session=${createSessionCookie(3600, SESSION_SECRET, 0, { u: ALICE.username, sv: ALICE.sv })}`;
-    const OWNER_ONLY = [{ finishSteps: false }, { reviewPass: true }, { provider: "clawbox-ai" }, { autoPr: true }];
+    const OWNER_ONLY = [{ finishSteps: false }, { acceptanceChecks: false }, { acceptanceMinFiles: 8 }, { reviewPass: true }, { provider: "clawbox-ai" }, { autoPr: true }];
     const STORED_AS: Record<string, string> = {
       finishSteps: "coding_agent_finish_steps",
+      acceptanceChecks: "coding_agent_acceptance_checks",
+      acceptanceMinFiles: "coding_agent_acceptance_min_files",
       reviewPass: "coding_agent_review_pass",
       provider: "coding_agent_provider",
       autoPr: "coding_agent_auto_pr",

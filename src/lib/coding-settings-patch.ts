@@ -36,6 +36,10 @@
  *   - `setupComplete`, `clearHarnessFault` — the wizard's and the fault's
  *     state, the owner's to move.
  *
+ * HALF-SETTABLE: `acceptanceChecks` and `acceptanceMinFiles` check the
+ * assistant's own runs, so it may switch them on or lower the size, while
+ * switching them off or raising the size is the owner's (`owner_setting`).
+ *
  * PURE VALIDATION FIRST, then the writes: a patch is checked WHOLE and refused
  * before any setter runs, the way the enable route checks its body, so a body
  * carrying a good effort and a bad parallel-run count moves nothing.
@@ -43,6 +47,7 @@
 import {
   checkRoleModelsPatch,
   CodingAgentError,
+  getAcceptanceMinFiles,
   getCodingAgentStatus,
   HISTORY_RETENTION_MODES,
   hostMaxParallelRuns,
@@ -310,6 +315,17 @@ export async function checkCodingSettingsPatch(body: unknown, connectedProviders
     const files = patch.acceptanceMinFiles;
     if (typeof files !== "number" || !Number.isInteger(files) || files < MIN_ACCEPTANCE_MIN_FILES || files > MAX_ACCEPTANCE_MIN_FILES) {
       return refuse(`The number of changed files must be a whole number between ${MIN_ACCEPTANCE_MIN_FILES} and ${MAX_ACCEPTANCE_MIN_FILES}.`);
+    }
+  }
+  // The acceptance checks are the check on the assistant's own work: it may
+  // switch them on and have them run on smaller runs, never switch them off or
+  // raise the size — the owner's alone, refused like a finish step's command.
+  if (opts.owner !== true) {
+    if (patch.acceptanceChecks === false) {
+      return refuse(`Switching the acceptance checks off is the owner's alone. ${SETTINGS_PAGE_SENTENCE}`, OWNER_SETTING_KIND);
+    }
+    if ("acceptanceMinFiles" in patch && (patch.acceptanceMinFiles as number) > (await getAcceptanceMinFiles())) {
+      return refuse(`Raising the number of changed files a run's own acceptance checks wait for is the owner's alone. ${SETTINGS_PAGE_SENTENCE}`, OWNER_SETTING_KIND);
     }
   }
   if ("teamsAtOnce" in patch) {
