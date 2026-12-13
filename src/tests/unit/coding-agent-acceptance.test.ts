@@ -822,6 +822,30 @@ describe("the fix-round cap (TASK-3448) over the checker's fix round", () => {
   });
 });
 
+describe("runChainOpen — the runs route's chainOpen", () => {
+  it("is true while the checker is at work on a completed run, and false once the chain is over", async () => {
+    // A checker that takes its time, so the window can be seen.
+    fs.writeFileSync(path.join(base, "checker-1.sh"), "sleep 1\n");
+    checkerAnswers(1, { c1: "pass", c2: "pass" });
+    const started = await lib.startRun({ task: "build", projectId: "site", source: "owner", acceptance: GIVEN });
+    await vi.waitFor(() => expect(lib.getRun(started.id)?.acceptance?.state).toBe("checking"), { timeout: 30_000, interval: 20 });
+    expect(lib.getRun(started.id)?.status).toBe("completed");
+    expect(lib.runChainOpen(started.id)).toBe(true);
+    const run = await settledForGood(started.id);
+    expect(run.acceptance?.state).toBe("passed");
+    expect(lib.runChainOpen(started.id)).toBe(false);
+  });
+
+  it("is false for a drafted list below the size: no checker will come", async () => {
+    builderDrafts(1, { checks: DRAFT });
+    builderWrites(1, ["a.js"]);
+    const started = await lib.startRun({ task: "build", projectId: "site", source: "owner" });
+    const run = await settledForGood(started.id);
+    expect(run.acceptance?.state).toBe("ready");
+    expect(lib.runChainOpen(started.id)).toBe(false);
+  });
+});
+
 describe("waitForRunHome", () => {
   it("follows the chain through the checker, which carries it on in its own settle", async () => {
     checkerAnswers(1, { c1: "pass", c2: "pass" });

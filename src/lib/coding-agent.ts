@@ -13128,6 +13128,19 @@ export function finishStepsRunning(runId: string): boolean {
   return runsInFinishSteps.has(runId);
 }
 
+/**
+ * Is this run's work still going on after its record says it settled? Its own
+ * settle chain (the commit, the finish steps, the review pass, the acceptance
+ * checker it starts), or a review pass or acceptance checker of it that is
+ * live or still settling — a checker's settle hands a fix round back to the
+ * run. False once the whole chain is over. Read-only: the runs route's
+ * `chainOpen`, for a caller that must not touch the folder before then.
+ */
+export function runChainOpen(runId: string): boolean {
+  if (settleChains.has(runId) || store.unannounced.has(runId) || runsInFinishSteps.has(runId)) return true;
+  return loadRuns().some((r) => (r.reviewOf === runId || r.acceptanceOf === runId) && (isLive(r.status) || settleChains.has(r.id)));
+}
+
 async function settleFinishStepsHeld(run: CodingRun, state: LiveRun, restoreCarried: () => void, carried: readonly RunSecret[]): Promise<"go_on" | "handed_back"> {
   let decided: ReturnType<typeof decideFinishSteps> | null = null;
   try {
