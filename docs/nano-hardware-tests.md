@@ -167,7 +167,11 @@ the branch must pass the same character check as `force-update.sh`
 (`^[A-Za-z0-9._/-]+$`, no leading `-`) before it reaches `nano-ci`. Since only
 a branch of this repository is ever used, a fork's commit — GitHub serves
 those by SHA from this repository too — cannot be dispatched onto a board.
-A dispatch needs write access.
+A dispatch needs write access. One limit: the `pin` job makes its branch
+(`nano-tests/pin-…`) at the input's commit before either test job resolves the
+input, so a tag of this repository whose commit no other branch has as its
+head is still taken, through that branch, by the board job and the cloud VM
+job alike.
 
 **Re-running** a finished or failed job is the Actions page's *Re-run jobs*, or
 `gh run rerun <run id>`. It reserves a board afresh. A re-run judges the event
