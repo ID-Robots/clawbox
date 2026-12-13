@@ -72,6 +72,7 @@
 
 import { randomUUID } from "crypto";
 import fs from "fs";
+import { fixCapDetail, fixCapSentence } from "@/lib/coding-fix-rounds";
 import path from "@/lib/runtime-path";
 import { processStore } from "@/lib/process-store";
 import {
@@ -81,6 +82,7 @@ import {
   getMaxParallelRuns,
   getPrBodyIncludesTask,
   getRun,
+  getFixRoundsFor,
   getTeamDynamic,
   getTeamsAtOnce,
   getTeamsPerProject,
@@ -166,6 +168,7 @@ import {
   MAX_FINAL_FIX_ROUNDS,
   outsideFolderWriteDenial,
   ownHarnessStateDenial,
+  pastFixCap,
   readOnlyDenial,
   readyTasks,
   refModel,
@@ -497,6 +500,9 @@ export async function startTeam(input: StartTeamInput): Promise<TeamView> {
   // flips it while this team works changes the next team, not this one. A
   // queued team reads it again when its turn comes.
   const dynamic = await getTeamDynamic();
+  // The cap on each task's fix rounds — the project's own, else the owner's —
+  // frozen on the board like the lead's switch (TASK-3448).
+  const fixRoundCap = await getFixRoundsFor({ projectId, directory });
   // The owner's two team settings as they stand NOW, like the lead's switch.
   // Teams at once read last: a limit lowered during the other reads holds.
   const homes = await multiFolderHomes();
@@ -514,7 +520,7 @@ export async function startTeam(input: StartTeamInput): Promise<TeamView> {
 
   // The owner's team is created in the owner's name; the assistant's by the
   // system on its behalf — the audit says which, and the routes gate on it.
-  const board = createBoard({ goal, projectId, directory, source: input.source, originSessionKey: input.originSessionKey, dynamic, effort }, input.source === "owner" ? OWNER : SYSTEM);
+  const board = createBoard({ goal, projectId, directory, source: input.source, originSessionKey: input.originSessionKey, dynamic, effort, fixRoundCap }, input.source === "owner" ? OWNER : SYSTEM);
   if ("wait" in turn) {
     setTeamStatus(board, SYSTEM, "queued", turn.wait);
     saveBoard(board);
@@ -577,7 +583,10 @@ export function ownerStopRefusal(work: OwnerStopWork): OwnerStoppedTeamError | n
   if (!board) return null;
   return new OwnerStoppedTeamError(
     board.id,
-    `The owner stopped coding team ${board.id} on this work ("${firstLine(board.goal, 120)}"), and a team the owner stopped stays stopped. `
+    (board.fixCap
+      // Stopped by the fix-round cap (TASK-3448): it waits for the owner's call just the same.
+      ? `Coding team ${board.id} stopped at the fix-round cap on this work ("${firstLine(board.goal, 120)}") and waits for the owner: one more round, accept it as it is, or stop. `
+      : `The owner stopped coding team ${board.id} on this work ("${firstLine(board.goal, 120)}"), and a team the owner stopped stays stopped. `)
     + "Start it again only when the user asks for that in a new message.",
   );
 }
@@ -663,6 +672,33 @@ async function assertTeamRolesReady(): Promise<void> {
 }
 
 /**
+ * The fix-round cap stopped one task's change (`board.fixCap`, TASK-3448):
+ * the team stops cleanly for the owner — the team's branch and its workers'
+ * branches kept, its runs stopped, no reviewer, final review or pull request
+ * asked for after it — `stopped`, with the open point in one sentence and the
+ * owner's three choices as the note. A bus subscriber, so it lands in the same
+ * step as the send-back the cap refused.
+ */
+function stopAtFixCap(team: LiveTeam): void {
+  const { board } = team;
+  const stop = board.fixCap;
+  if (!stop || team.stopRequested || isSettledStatus(board.status)) return;
+  team.stopRequested = true;
+  // By the board's cast list as well as this process's own set: a team picked
+  // back up after a restart has taken none of its runs back yet, and one still
+  // going in its own scope would otherwise work on with nobody stopping it.
+  for (const runId of new Set([...team.currentRunIds, ...board.runs.map((r) => r.id)])) {
+    const run = getRun(runId);
+    if (run && isSettled(run.status)) continue;
+    try { stopRun(runId); } catch { /* already settled */ }
+  }
+  const point = stop.taskId ? `task ${stop.taskId} — ${stop.openPoint}` : stop.openPoint;
+  setTeamStatus(board, SYSTEM, "stopped", fixCapDetail(fixCapSentence(stop.rounds, point)));
+  saveBoard(board);
+  console.error(`[coding-team] ${board.id} stopped at the fix-round cap (${stop.rounds} of ${stop.max})`);
+}
+
+/**
  * The board's orchestrator, in this process, from its planner to its verdict;
  * the next queued team once it settles. `resumed`: a board the last web server
  * left working, picked back up where it was (`continueTeam`).
@@ -670,6 +706,9 @@ async function assertTeamRolesReady(): Promise<void> {
 function launchTeam(board: TeamBoard, resumed = false): void {
   const bus = new TeamBus(board);
   const team: LiveTeam = { board, bus, stopRequested: false, currentRunIds: new Set(), pendingMessages: new Map(), uncountedAlerts: 0, leadTurnsAt: [0, 0], held: new Map(), budgetStopped: new Set(), workerSlots: 1, done: Promise.resolve() };
+  // A task past the fix-round cap stops the team for the owner — FIRST, so
+  // nothing below sets anything in motion on a team that is stopping.
+  bus.subscribe(() => stopAtFixCap(team));
   // A task reopened — rejected, sent back by the suite, or itself held — sets
   // back whatever started on it, wherever the reopening came from.
   bus.subscribe((delivered) => holdDependents(team, delivered));
@@ -720,7 +759,9 @@ function announceTeamSettled(board: TeamBoard): void {
       console.error("[coding-team] notice failed:", err instanceof Error ? err.message : err);
     });
   }
-  if (board.source !== "agent" || board.status === "stopped") return;
+  // A team the owner stopped is not announced to the chat; one the fix-round
+  // cap stopped is — it is waiting for them.
+  if (board.source !== "agent" || (board.status === "stopped" && !board.fixCap)) return;
   void postTeamFinishedToOwnerAgent(board).catch((err: unknown) => {
     console.error(`[coding-team] the chat was not told that ${board.id} finished:`, err instanceof Error ? err.message : err);
   });
@@ -738,6 +779,15 @@ async function postTeamFinishedToOwnerAgent(board: TeamBoard): Promise<void> {
   const tasks = board.tasks.filter((t) => t.status !== "retired");
   const done = tasks.filter((t) => t.status === "complete").length;
   const gateway = await import("@/lib/openclaw-gateway-ws");
+  if (board.fixCap) {
+    // Fixed words and the board's own numbers; never the reviewer's.
+    await gateway.gatewayWsChatSendMain(
+      `[Coding team ${board.id}] stopped at the fix-round cap: task ${board.fixCap.taskId ?? "?"} used ${board.fixCap.rounds} of ${board.fixCap.max} fix rounds and still was not accepted${board.branch ? `; the work stays on branch ${board.branch}` : ""}.`
+      + ` It needs the user: one more round, accept it as it is, or stop. Read coding_team_status and tell them; do not start it again unless they ask.`,
+      { idempotencyKey: randomUUID(), timeoutMs: OWNER_AGENT_TIMEOUT_MS },
+    );
+    return;
+  }
   await gateway.gatewayWsChatSendMain(
     `[Coding team ${board.id}] finished: ${board.status} — ${done} of ${tasks.length} task${tasks.length === 1 ? "" : "s"} done${board.branch ? `, on branch ${board.branch}` : ""}.${teamMergeLine(board)} Read coding_team_status for the result and tell the user.`,
     { idempotencyKey: randomUUID(), timeoutMs: OWNER_AGENT_TIMEOUT_MS },
@@ -1916,8 +1966,12 @@ async function runTeam(team: LiveTeam, source: CodingRunSource, resume: TeamResu
         const fixers = (board.finalFixRounds ?? 0) < MAX_FINAL_FIX_ROUNDS ? finalFixTasks(board.tasks, verdict.notes) : [];
         const reoffered: string[] = [];
         const notes = finalFixNotes(verdict.notes);
-        // Dependents first, as the suite gate does.
-        for (const task of [...fixers].reverse()) {
+        // Dependents first, as the suite gate does. The batch is held to the
+        // fix-round cap whole, first: a task past it is the only one sent (the
+        // board stops the team on it), so no earlier task spends the round and
+        // takes the rejected verdict off a batch that will not run (TASK-3448).
+        const capped = fixers.find((t) => underReview(board, t.task_id) && pastFixCap(board, t));
+        for (const task of capped ? [capped] : [...fixers].reverse()) {
           if (!underReview(board, task.task_id)) continue;
           try {
             bus.send(SYSTEM, { type: "final_reopen", task_id: task.task_id, notes });
@@ -1926,6 +1980,8 @@ async function runTeam(team: LiveTeam, source: CodingRunSource, resume: TeamResu
             // Refused by the board: already on it as an alert.
           }
         }
+        // The fix-round cap refused a re-offer and stopped the team in that step.
+        if (team.stopRequested) return;
         if (reoffered.length) {
           if (board.dynamic) leadAfter.push(...reoffered);
           setTeamStatus(board, SYSTEM, "working", `Fixing what the final review found: ${reoffered.join(", ")}`);
@@ -2900,12 +2956,15 @@ async function reviewIn(
 ): Promise<{ verdict: "accepted" | "rejected"; notes: string }> {
   const { board, bus } = team;
   // `resumeOf` names the reviewer run whose own session a re-ask continues (verdictOf).
-  const start = async (resumeOf: string | null): Promise<CodingRun | { reason: string; wait: boolean }> => {
+  const start = async (resumeOf: string | null): Promise<CodingRun | { reason: string; wait: boolean } | null> => {
     // The orchestrator's own look first, as for a worker; the spawn asks
     // again, and a refusal there that is still about room is the same wait.
     // The reservations are read on every ask: a launch lands while we wait.
     const room = await teamSpawnSlot(role, starting.size);
     if (!room.ok) return room;
+    // Stopped while the look was out — the owner's Stop or the fix-round cap:
+    // no reviewer is started on a team that is stopping.
+    if (team.stopRequested) return null;
     // The reviewer works on the merged work, in its checkout or the project:
     // a path the worker wrote in its worktree — gone by now — is said there.
     const here = (text: string) => toFolderPaths(text, board.directory, shell?.folder ?? board.directory);
@@ -2936,6 +2995,7 @@ async function reviewIn(
       for (;;) {
         if (team.stopRequested) return null;
         const started = await start(resumeOf);
+        if (started === null) return null;
         if ("id" in started) return started;
         if (!started.wait) return { reason: started.reason };
         if (Date.now() - waitingSince >= RUN_BUDGET_MS) {
@@ -3940,6 +4000,15 @@ async function teamPullRequest(team: LiveTeam, asked: boolean): Promise<{ kind: 
         return { kind: "failed", detail: `The pull request's CI is still red after ${MAX_TEAM_CI_ROUNDS} rounds of fixes: ${ciFailureLine(failure)}.` };
       }
       const suspects = ciSuspects(board.tasks, failure.files);
+      // A suspect that has had its fix rounds (TASK-3448): no CI round is spent
+      // and nothing is said to be offered — the board refuses the send-back
+      // and the team stops for the owner in that step.
+      const capped = suspects.find((t) => underReview(board, t.task_id) && pastFixCap(board, t));
+      if (capped) {
+        record({ ...pr, phase: "failed_checks", failure }, `${ciFailureLine(failure)}. ${capped.task_id} has used its fix rounds, so nothing is offered again.`);
+        bus.send(SYSTEM, { type: "ci_reopen", task_id: capped.task_id, notes: ciFixNotes(failure, { push: false, excerptChars: TEAM_CI_EXCERPT_CHARS }) });
+        return null;
+      }
       const round = pr.ciRounds + 1;
       record({ ...pr, phase: "failed_checks", failure, ciRounds: round }, `${ciFailureLine(failure)}. Offering ${suspects.map((t) => t.task_id).join(", ") || "nothing"} once more with the failure (round ${round} of ${MAX_TEAM_CI_ROUNDS}).`);
       const notes = ciFixNotes(failure, { push: false, excerptChars: TEAM_CI_EXCERPT_CHARS });

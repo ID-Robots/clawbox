@@ -303,6 +303,10 @@ export const RUNNER_STEP = {
     (round ? `Review round ${round} for ${id}` : `Review round for ${id}`),
   /** On the ORIGIN run: which round of the loop has just gone out. */
   reviewRound: (round: number, max: number) => `Review round ${round} of ${max} handed to the coding agent`,
+  /** On the ORIGIN run: a fix round something other than the review loop counted against the change's cap (TASK-3448). */
+  fixRound: (round: number, max: number, source: string) => `Fix round ${round} of ${max} (${source.replace(/_/g, " ")})`,
+  /** On the ORIGIN run: the cap stopped the change, which now waits for the owner. */
+  fixCapStopped: (rounds: number, max: number) => `Stopped at the fix-round cap (${rounds} of ${max}): waiting for the owner`,
   startingFresh: (id: string) => `Starting fresh: ${id} did not fail in a way a resume can fix`,
   workingOnBranch: (branch: string, base: string) => `Working on ${branch}, for a pull request into ${base}`,
   /** The run has a working tree of its own — which is what lets another run work in this project at the same time. */

@@ -114,6 +114,19 @@ describe("readying and asking", () => {
     expect(await review.requestCodeRabbitReview("/tmp/p", 12)).toEqual({ ok: true });
     expect(runChild.mock.calls[0].slice(0, 2)).toEqual(["gh", ["pr", "comment", "12", "--body", "@coderabbitai review"]]);
   });
+
+  it("asks the bot login that spoke on the pull request, not a check name listed before it (TASK-3448)", async () => {
+    runChild.mockResolvedValueOnce(result(0));
+    expect(await review.requestCodeRabbitReview("/tmp/p", 12, ["codecov", "coderabbitai"], "coderabbitai[bot]")).toEqual({ ok: true });
+    expect(runChild.mock.calls[0].slice(0, 2)).toEqual(["gh", ["pr", "comment", "12", "--body", "@coderabbitai review"]]);
+    // With no login seen, the first login-shaped entry, as before; with none at all, nothing is posted.
+    runChild.mockResolvedValueOnce(result(0));
+    await review.requestCodeRabbitReview("/tmp/p", 12, ["sourcery-ai"], null);
+    expect(runChild.mock.calls[1][1]).toEqual(["pr", "comment", "12", "--body", "@sourcery-ai review"]);
+    const none = await review.requestCodeRabbitReview("/tmp/p", 12, ["Some Check"], "not a login!");
+    expect(none.ok).toBe(false);
+    expect(runChild).toHaveBeenCalledTimes(2);
+  });
 });
 
 describe("what the watchers read", () => {
