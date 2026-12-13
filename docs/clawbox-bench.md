@@ -169,7 +169,9 @@ row then carries `acceptance` (state, given or drafted, checks, pass / fail /
 unverified, checker rounds, fix rounds, checker run ids, their tokens and wall
 time, all inside `totalTokens` / `totalWallMs`) and the summary tasks checked,
 checks failed at the end and fix rounds; a run without the record keeps
-today's row.
+today's row. Ctrl-C stops every checker the run list names before a folder goes; a
+run list that cannot be read keeps the folder, and leaves that row's totals
+null (unknown) rather than counting its checkers as nothing.
 
 The report gains `codingSet`: one row per task and pass (accepted, the check's
 failed requirements, run status, wall time, time to first sign of life, turns,

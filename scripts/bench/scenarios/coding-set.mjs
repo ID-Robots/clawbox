@@ -134,9 +134,19 @@ export function interruptLive(client, sig = "SIGINT") {
       if (!runId && starting) { console.error(`kept ${dir}: its start request had not answered`); return; }
       // The run and its automatic review pass, which may be the one still
       // editing the folder (looked up when the wait had not seen it yet).
+      // …and its acceptance checkers, which may be at work after the run itself
+      // settled: every one the run list names, not only those the wait saw. A
+      // list that cannot be read keeps the folder.
       let review = reviewId;
-      if (runId && !review) review = ((await bounded(client.http("/setup-api/coding-agent/runs?limit=30", { timeoutMs: 10_000 }), 10_000))?.json?.runs ?? []).find((r) => r?.reviewOf === runId)?.id ?? null;
-      const ended = await Promise.all([runId, review, ...(slot.checkerIds ?? [])].filter(Boolean).map(async (id) => {
+      let checkerIds = slot.checkerIds ?? [];
+      if (runId) {
+        const l = await bounded(client.http("/setup-api/coding-agent/runs?limit=30", { timeoutMs: 10_000 }), 10_000);
+        const runs = l?.ok && Array.isArray(l.json?.runs) ? l.json.runs : null;
+        if (!runs) { console.error(`kept ${dir}: its review pass and acceptance checkers could not be listed`); return; }
+        review = review ?? runs.find((r) => r?.reviewOf === runId)?.id ?? null;
+        checkerIds = [...new Set([...checkerIds, ...runs.filter((r) => r?.id && r.acceptanceOf === runId).map((r) => r.id)])];
+      }
+      const ended = await Promise.all([runId, review, ...checkerIds].filter(Boolean).map(async (id) => {
         const r = await bounded(stopRun(client, id, () => {}), 20_000);
         return Boolean(r && TERMINAL.has(r.status));
       }));
@@ -171,13 +181,18 @@ async function findRunFor(client, dir) {
 /**
  * The run's review passes and acceptance checkers (reviewOf / acceptanceOf),
  * newest first, as the run list has them; the checkers' ids go on `slot`, so
- * an interrupt stops them too.
+ * an interrupt stops them too. Asked up to three times; null when the list
+ * could not be read — never an empty list that is not one.
  */
 async function followUpsOf(client, runId, slot) {
-  const l = await client.http("/setup-api/coding-agent/runs?limit=30", { timeoutMs: 30_000 }).catch(() => null);
-  const found = (l?.json?.runs ?? []).filter((r) => r?.id && (r.reviewOf === runId || r.acceptanceOf === runId));
-  slot.checkerIds = found.filter((r) => r.acceptanceOf === runId).map((r) => r.id);
-  return found;
+  for (let i = 0; i < 3; i++) {
+    const l = await client.http("/setup-api/coding-agent/runs?limit=30", { timeoutMs: 30_000 }).catch(() => null);
+    if (!l?.ok || !Array.isArray(l.json?.runs)) continue;
+    const found = l.json.runs.filter((r) => r?.id && (r.reviewOf === runId || r.acceptanceOf === runId));
+    slot.checkerIds = found.filter((r) => r.acceptanceOf === runId).map((r) => r.id);
+    return found;
+  }
+  return null;
 }
 
 /** Stop a run and say what the record says afterwards; never throws. */
@@ -217,7 +232,7 @@ async function runTask(task, ctx) {
   const notJudged = (what) => {
     keepDir = true;
     say(`${what}: not judged, folder kept for recovery: ${dir}`);
-    return taskRow({ task, run, review, timedOut: state.timedOut, stoppedByBench: state.stoppedByBench, reviewStoppedByBench: state.reviewStoppedByBench, seenFirstSignMs: state.seenFirstSignMs, error: `${state.error ? `${state.error}; ` : ""}${what}: not judged, folder kept: ${dir}`, queuedMs: state.queuedMs });
+    return taskRow({ task, run, review, checkers, earlierReviews, timedOut: state.timedOut, stoppedByBench: state.stoppedByBench, reviewStoppedByBench: state.reviewStoppedByBench, seenFirstSignMs: state.seenFirstSignMs, error: `${state.error ? `${state.error}; ` : ""}${what}: not judged, folder kept: ${dir}`, queuedMs: state.queuedMs });
   };
   const t0 = Date.now();
   if (ctx.hookInterrupt !== false) hookInterrupt(client);
@@ -333,20 +348,27 @@ async function runTask(task, ctx) {
       // A chain cut off after the run settled: its review pass or checker may
       // still be at work in the folder — each stopped and confirmed first.
       if (run?.acceptance) {
-        for (const f of await followUpsOf(client, runId, slot)) {
+        const follow = await followUpsOf(client, runId, slot);
+        if (follow === null) return notJudged("its review pass and acceptance checkers could not be listed");
+        // Kept on the row before any stop: a stop not confirmed still reports their cost.
+        checkers = follow.filter((f) => f.acceptanceOf === runId);
+        earlierReviews = follow.filter((f) => f.reviewOf === runId).slice(1);
+        for (const f of follow) {
           if (TERMINAL.has(f.status)) continue;
           const r = (await stopAndRead(client, f.id, say)) ?? f;
           if (f.reviewOf) { review = r; state.reviewStoppedByBench = true; }
+          else checkers = checkers.map((c) => (c.id === f.id ? r : c));
           if (!TERMINAL.has(r.status)) return notJudged(`${f.reviewOf ? "the review pass" : "the acceptance checker"} did not confirm it stopped (${r.status ?? "no status"})`);
         }
       }
     }
     // The acceptance checker runs and every review pass (one per fix round),
     // for the row: their cost is the task's too.
+    // A list that could not be read leaves the cost unknown (null), never zero.
     if (run?.acceptance) {
       const follow = await followUpsOf(client, runId, slot);
-      checkers = follow.filter((f) => f.acceptanceOf === runId);
-      const reviews = follow.filter((f) => f.reviewOf === runId);
+      checkers = follow === null ? null : follow.filter((f) => f.acceptanceOf === runId);
+      const reviews = (follow ?? []).filter((f) => f.reviewOf === runId);
       review = review ?? reviews[0] ?? null;
       earlierReviews = reviews.slice(1);
     }
@@ -379,7 +401,7 @@ async function runTask(task, ctx) {
     const wallFallback = Date.now() - (runningSince ?? t0);
     return taskRow({ task, run, review, checkers, earlierReviews, diff, check, timedOut: state.timedOut, stoppedByBench: state.stoppedByBench, reviewStoppedByBench: state.reviewStoppedByBench, seenFirstSignMs: state.seenFirstSignMs, fallbackWallMs: wallFallback, error: state.error, queuedMs: state.queuedMs });
   } catch (err) {
-    return taskRow({ task, run, review, error: String(err?.message || err).split("\n")[0], timedOut: state.timedOut, stoppedByBench: state.stoppedByBench, reviewStoppedByBench: state.reviewStoppedByBench });
+    return taskRow({ task, run, review, checkers, earlierReviews, error: String(err?.message || err).split("\n")[0], timedOut: state.timedOut, stoppedByBench: state.stoppedByBench, reviewStoppedByBench: state.reviewStoppedByBench });
   } finally {
     // Never leave a run going: whatever happened above, a run (or a review
     // pass) that did not settle is stopped before its folder goes — and a
@@ -399,8 +421,11 @@ async function runTask(task, ctx) {
       if (!(r && TERMINAL.has(r.status))) keepDir = true;
     }
     // …and an acceptance checker still at work must not be in a deleted folder either.
+    // One whose list cannot be read keeps the folder.
     if (runId && run?.acceptance) {
-      for (const f of (await followUpsOf(client, runId, slot).catch(() => [])).filter((x) => x.acceptanceOf === runId && !TERMINAL.has(x.status))) {
+      const follow = await followUpsOf(client, runId, slot).catch(() => null);
+      if (follow === null) keepDir = true;
+      for (const f of (follow ?? []).filter((x) => x.acceptanceOf === runId && !TERMINAL.has(x.status))) {
         const r = await stopAndRead(client, f.id, say);
         if (!(r && TERMINAL.has(r.status))) keepDir = true;
       }

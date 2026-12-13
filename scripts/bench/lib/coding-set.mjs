@@ -239,9 +239,12 @@ export function taskRow({ task, run = null, review = null, checkers = [], earlie
   const wallMs = wallMsOf(run, fallbackWallMs);
   // The acceptance checker runs (acceptanceOf = this run), and the review
   // passes before the last one (one per fix round): their cost is the task's too.
-  const checkerTokens = [...checkers, ...earlierReviews].reduce((a, c) => a + (tokensOf(c)?.total ?? 0), 0);
-  const checkerWall = [...checkers, ...earlierReviews].reduce((a, c) => a + (wallMsOf(c) ?? 0), 0);
-  const totalTokens = tokens?.total !== null && tokens?.total !== undefined
+  // `checkers: null` — the list could not be read — leaves the totals unknown.
+  const costKnown = checkers !== null;
+  const followUps = [...(checkers ?? []), ...earlierReviews];
+  const checkerTokens = followUps.reduce((a, c) => a + (tokensOf(c)?.total ?? 0), 0);
+  const checkerWall = followUps.reduce((a, c) => a + (wallMsOf(c) ?? 0), 0);
+  const totalTokens = costKnown && tokens?.total !== null && tokens?.total !== undefined
     ? tokens.total + (reviewTokens?.total ?? 0) + checkerTokens
     : null;
   return {
@@ -264,7 +267,7 @@ export function taskRow({ task, run = null, review = null, checkers = [], earlie
     provider: typeof run?.provider === "string" ? run.provider : null,
     model: typeof run?.model === "string" ? run.model : null,
     wallMs,
-    totalWallMs: wallMs !== null ? wallMs + (reviewWall ?? 0) + checkerWall : null,
+    totalWallMs: costKnown && wallMs !== null ? wallMs + (reviewWall ?? 0) + checkerWall : null,
     queuedMs,
     firstSignMs: run ? firstSignMs(run, seenFirstSignMs) : null,
     turns: num(run?.numTurns),
@@ -290,6 +293,8 @@ export function taskRow({ task, run = null, review = null, checkers = [], earlie
 
 /** What the acceptance checks came to on a row: the list, its results, the rounds and the checker runs' cost. */
 function acceptanceOf(a, checkers) {
+  // Unknown (the run list could not be read): no ids and no cost, never an empty list.
+  const known = checkers !== null;
   const results = Array.isArray(a.results) ? a.results : [];
   const count = (v) => results.filter((r) => r?.result === v).length;
   return {
@@ -301,9 +306,9 @@ function acceptanceOf(a, checkers) {
     unverified: count("unverified"),
     rounds: num(a.rounds) ?? 0,
     fixRounds: num(a.fixRounds) ?? 0,
-    checkerRunIds: checkers.map((c) => c.id ?? null).filter(Boolean),
-    checkerTokens: checkers.length ? checkers.reduce((t, c) => t + (tokensOf(c)?.total ?? 0), 0) : null,
-    checkerWallMs: checkers.length ? checkers.reduce((t, c) => t + (wallMsOf(c) ?? 0), 0) : null,
+    checkerRunIds: known ? checkers.map((c) => c.id ?? null).filter(Boolean) : null,
+    checkerTokens: known && checkers.length ? checkers.reduce((t, c) => t + (tokensOf(c)?.total ?? 0), 0) : null,
+    checkerWallMs: known && checkers.length ? checkers.reduce((t, c) => t + (wallMsOf(c) ?? 0), 0) : null,
   };
 }
 
