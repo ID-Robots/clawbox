@@ -90,6 +90,19 @@ export type GatewayStartPhase = "started" | "starting" | "pre-start" | "idle";
 /** Where systemd keeps the gateway unit's processes, appliance and x64 bridge. */
 export function gatewayCgroupDirs(): string[] {
   const dirs = ["/sys/fs/cgroup/system.slice/clawbox-gateway.service"];
+  // The gateway's unit beside this server's own one. Under a nested tree
+  // (systemd in a container that shares the host's cgroup namespace, as the
+  // install test runs it) that is not the root's system.slice, and the guard
+  // read every start as "not starting" (TASK-3533).
+  try {
+    const own = readSmall("/proc/self/cgroup").split("\n").find((line) => line.startsWith("0::"))?.slice(3).trim();
+    if (own && own.endsWith(".service") && !own.includes("..")) {
+      const beside = `/sys/fs/cgroup${own.slice(0, own.lastIndexOf("/"))}/clawbox-gateway.service`;
+      if (!dirs.includes(beside)) dirs.push(beside);
+    }
+  } catch {
+    /* no unified cgroup tree */
+  }
   const uid = process.getuid?.();
   if (typeof uid === "number") {
     const manager = `/sys/fs/cgroup/user.slice/user-${uid}.slice/user@${uid}.service`;

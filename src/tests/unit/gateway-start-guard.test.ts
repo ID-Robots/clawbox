@@ -37,6 +37,8 @@ const host = vi.hoisted(() => ({
   file: "",
   /** The config file exists but cannot be read (EACCES). */
   unreadable: false,
+  /** What `/proc/self/cgroup` holds, or null for the test host's own. */
+  selfCgroup: null as string | null,
 }));
 
 vi.mock("fs", async (importOriginal) => {
@@ -50,6 +52,7 @@ vi.mock("fs", async (importOriginal) => {
       return host.procs;
     }
     if (p.startsWith("/sys/fs/cgroup/")) throw enoent();
+    if (p === "/proc/self/cgroup" && host.selfCgroup !== null) return host.selfCgroup;
     if (p === "/proc/uptime") return "1000.00 900.00\n";
     if (p === "/proc/4242/cmdline") return host.cmdline;
     if (p === "/proc/4242/stat") {
@@ -214,6 +217,23 @@ describe("gatewayStartPhase", () => {
     host.probes = 0;
     host.startup = ["starting"];
     expect(await gatewayStartPhase()).toBe("starting");
+  });
+});
+
+describe("gatewayCgroupDirs", () => {
+  afterEach(() => { host.selfCgroup = null; });
+
+  it("also looks beside this server's own unit in a nested cgroup tree (systemd in a container)", async () => {
+    host.selfCgroup = "0::/system.slice/docker-e2e.scope/system.slice/clawbox-setup.service\n";
+    const { gatewayCgroupDirs } = await import("@/lib/gateway-start-guard");
+    expect(gatewayCgroupDirs()).toContain("/sys/fs/cgroup/system.slice/docker-e2e.scope/system.slice/clawbox-gateway.service");
+  });
+
+  it("adds nothing twice on a box, where that is the root's system.slice", async () => {
+    host.selfCgroup = "0::/system.slice/clawbox-setup.service\n";
+    const { gatewayCgroupDirs } = await import("@/lib/gateway-start-guard");
+    const dirs = gatewayCgroupDirs();
+    expect(dirs.filter((d) => d === "/sys/fs/cgroup/system.slice/clawbox-gateway.service")).toHaveLength(1);
   });
 });
 
