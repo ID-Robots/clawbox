@@ -139,13 +139,16 @@ export function isAgentStartingRefusal(err: unknown): boolean {
  * config or the session store changed under it (pinned core 2026.12.6,
  * `chat-send-handler` and `session-accessor`): "Session preparation changed;
  * retry." and, for a session that did not exist yet, "The original absent
- * session no longer has its prepared creation source". Both are said before the
- * turn is admitted, and the same request asked again is taken. A trial box's
+ * session no longer has its prepared creation source"; and, when the change
+ * reaches the session store first, its "Session access facts are unavailable;
+ * retry after session storage is ready." (not its "after an uncertain write;
+ * restart the Gateway" form, which asking again does not clear). All are said
+ * before the turn is admitted, and the same request asked again is taken. A trial box's
  * first chat met them every time: its opener goes out the moment ClawBox AI is
  * ready, which is the moment the claim's defaults start writing openclaw.json
  * (TASK-3510).
  */
-const SESSION_PREPARATION_CHANGED_TEXT = /\bSession preparation changed; retry\b|\bno longer has its prepared creation source\b/i;
+const SESSION_PREPARATION_CHANGED_TEXT = /\bSession preparation changed; retry\b|\bno longer has its prepared creation source\b|\bSession access facts are unavailable; retry after session storage is ready\b/i;
 
 /** Was this `chat.send` refused only because its session's preparation changed under it? Walks `cause`. */
 export function isSessionPreparationRefusal(err: unknown): boolean {
