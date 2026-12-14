@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { gatewayRestartInFlight, markGatewayRestartBegun } from "@/lib/gateway-restart-tracker";
+import { gatewayRestartHold, gatewayRestartInFlight, holdGatewayRestarts, markGatewayRestartBegun } from "@/lib/gateway-restart-tracker";
 
 describe("gateway restart tracker", () => {
   it("counts overlapping restarts and ignores a second end of the same one", () => {
@@ -25,5 +25,26 @@ describe("gateway restart tracker", () => {
     } finally {
       over();
     }
+  });
+
+  // TASK-3533: a key save's stopped window holds restarts too, and may overlap
+  // another window or doctor's hold. Let go in either order, a restart still
+  // waits until the last one is.
+  it("keeps restarts held until every overlapping hold is let go, whichever goes first", async () => {
+    const first = holdGatewayRestarts();
+    const second = holdGatewayRestarts();
+    let restarted = false;
+    const restart = (async () => {
+      for (let held = gatewayRestartHold(); held; held = gatewayRestartHold()) await held;
+      restarted = true;
+    })();
+    second();
+    await Promise.resolve();
+    expect(gatewayRestartHold()).not.toBeNull();
+    expect(restarted).toBe(false);
+    first();
+    await restart;
+    expect(restarted).toBe(true);
+    expect(gatewayRestartHold()).toBeNull();
   });
 });
