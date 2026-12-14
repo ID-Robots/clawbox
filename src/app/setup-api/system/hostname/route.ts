@@ -5,7 +5,8 @@ import os from "os";
 import { execFile } from "child_process";
 import { promisify } from "util";
 import { get, set } from "@/lib/config-store";
-import { gatewayIsAbsent, restartGateway, setControlUiAllowedOrigins } from "@/lib/openclaw-config";
+import { gatewayIsAbsent, setControlUiAllowedOrigins } from "@/lib/openclaw-config";
+import { restartGatewayAnsweringEarly } from "@/lib/gateway-hot-apply";
 import { getReachableIpv4 } from "@/lib/system-info";
 import { startRootStep } from "@/lib/root-step-runner";
 import { isSameOriginRequest } from "@/lib/same-origin";
@@ -118,14 +119,14 @@ export async function POST(request: Request) {
     // not: it is one the running gateway has never seen.
     if (!gatewayGap && (changed || originsChanged)) {
       try {
-        // `awaitReady: false`: the caller's next act on a success is to REBOOT
-        // the box (SettingsApp posts /setup-api/system/power, and the wizard
-        // does not even read this response), and the reboot restarts the
-        // gateway anyway. Waiting up to 30 s here would delay that reboot —
-        // worst on a cold first boot, which is exactly when it is slowest — to
-        // learn something nothing consumes. A restart that is REFUSED is still
-        // reported; only "has it finished coming back" is not asked.
-        await restartGateway({ awaitReady: false });
+        // Answered once systemd has TAKEN the restart: the caller's next act
+        // on a success is to REBOOT the box (SettingsApp posts
+        // /setup-api/system/power), and the wizard does not even read this
+        // response. Nor is the restart's own stop waited for: a gateway
+        // stopped inside its own start-up — a fresh box's first one — drained
+        // for 90 s and more while the wizard sat on "Saving the device name…"
+        // (TASK-3533). A restart that is REFUSED is still reported.
+        await restartGatewayAnsweringEarly();
         gatewayRestarted = true;
       } catch (err) {
         console.warn("[hostname] Failed to restart the OpenClaw gateway:", err);

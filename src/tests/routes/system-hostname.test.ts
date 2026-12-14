@@ -37,6 +37,12 @@ vi.mock("@/lib/openclaw-config", () => ({
   setControlUiAllowedOrigins: setControlUiAllowedOriginsMock,
   restartGateway: restartGatewayMock,
   gatewayIsAbsent: gatewayIsAbsentMock,
+  gatewayReadyWaitMs: () => 1_000,
+}));
+// What a restart is followed by once the answer has gone: never a real socket here.
+vi.mock("@/lib/openclaw-gateway-ws", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/openclaw-gateway-ws")>()),
+  waitForGatewayRpcReady: vi.fn(async () => true),
 }));
 vi.mock("@/lib/config-store", () => ({
   get: getMock,
@@ -218,6 +224,37 @@ describe("/setup-api/system/hostname POST", () => {
     await mod.POST(makeRequest({ hostname: "nowait" }));
 
     expect(restartGatewayMock).toHaveBeenCalledWith({ awaitReady: false });
+  });
+
+  it("answers once the restart is taken, not when a slow or hung stop of the gateway is over", async () => {
+    // TASK-3533: a fresh box's gateway stopped inside its own start-up hung
+    // its stop, and the wizard sat on "Saving the device name…" for 90 s.
+    const realSetTimeout = globalThis.setTimeout;
+    const realTick = () => new Promise((resolve) => realSetTimeout(resolve, 5));
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      execFileMock.mockReturnValue({ stdout: "" });
+      getMock.mockResolvedValue("clawbox");
+      setControlUiAllowedOriginsMock.mockResolvedValue(true);
+      restartGatewayMock.mockReturnValue(new Promise(() => {}));
+      const mod = await import("@/app/setup-api/system/hostname/route");
+      const answer = mod.POST(makeRequest({ hostname: "kitchen" }));
+      let answered = false;
+      void answer.then(() => { answered = true; }, () => { answered = true; });
+      // The writes before the restart are real I/O: waited for in real time.
+      for (let i = 0; i < 400 && restartGatewayMock.mock.calls.length === 0; i++) await realTick();
+      expect(restartGatewayMock).toHaveBeenCalledTimes(1);
+      // The restart's stop never ends; the request may wait out the refusal window only.
+      await vi.advanceTimersByTimeAsync(5_000);
+      for (let i = 0; i < 400 && !answered; i++) await realTick();
+      expect(answered).toBe(true);
+      const res = await answer;
+      expect(res.status).toBe(200);
+      expect(await res.json()).toMatchObject({ success: true, hostname: "kitchen", changed: true, gatewayRestarted: true });
+      expect(vi.mocked(startRootStep)).toHaveBeenCalledWith("set_hostname");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   // TASK-1198. The Security step posts the device name on every save, renamed

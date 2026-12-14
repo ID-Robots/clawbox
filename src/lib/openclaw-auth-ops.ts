@@ -33,6 +33,7 @@ import { gatewayWsCall, GatewayWsUnavailableError, waitForGatewayRpcReady } from
 import { readGatewayProviderAuth } from "@/lib/openclaw-auth-store";
 import { readUnitState, runUnitJob, unitIsStopped, UNIT_JOB_SETTLE_BUDGET_MS } from "@/lib/gateway-unit-job";
 import { DATA_DIR } from "@/lib/config-store";
+import { monotonicNow } from "@/lib/monotonic-clock";
 import fs from "fs";
 import path from "@/lib/runtime-path";
 import { processStore } from "@/lib/process-store";
@@ -274,26 +275,67 @@ export async function saveOpenclawApiKey(provider: string, profileId: string, ke
       if (held !== null && !held.includes(landed)) {
         await askGatewayForAuth("models.authLogout", { provider, profileIds: [landed], ...agentParam(agentId) });
       }
-      await withOpenclawGatewayStopped(() => pasteOffline(provider, profileId, key, agentId));
+      await withOpenclawGatewayStopped(() => pasteOffline(provider, profileId, key, agentId, true));
       return { via: "cli", profileId };
     }
     await pasteOffline(provider, profileId, key, agentId);
     return { via: "cli", profileId };
   }
   if (await deps.gatewayUnitUp()) {
-    await withOpenclawGatewayStopped(() => pasteOffline(provider, profileId, key, agentId));
+    await withOpenclawGatewayStopped(() => pasteOffline(provider, profileId, key, agentId, true));
   } else {
     await pasteOffline(provider, profileId, key, agentId);
   }
   return { via: "cli", profileId };
 }
 
-/** `paste-api-key --profile-id`, which 2026.11.3 runs only with no gateway owning the state. */
-async function pasteOffline(provider: string, profileId: string, key: string, agentId: string | undefined): Promise<void> {
-  await deps.offlineAuthCli(["models", "auth", "paste-api-key", "--provider", provider, "--profile-id", profileId, ...agentArgs(agentId)], {
-    stdinData: key + "\n",
-    timeoutMs: AUTH_TIMEOUT_MS,
-  });
+/**
+ * The core's answer to `paste-api-key --profile-id` when another process held
+ * the state at the moment it looked. 2026.12.6 says it in the same words for
+ * a gateway and for another OFFLINE CLI (it counts an `agent-embedded` owner
+ * as one, and an offline CLI takes the state without waiting): with the
+ * gateway stopped for the paste, the catalog's `models list` enumerations the
+ * AI step starts, 5 s apart, are such owners (CI, 2026-12-14, TASK-3533).
+ */
+const PASTE_REFUSED_OVER_OWNER_RE = /--profile-id is not supported by models\.authSetApiKey/;
+/** The pause before the paste is asked again after that refusal. */
+const OWNER_RETRY_PAUSE_MS = 1_500;
+
+/**
+ * `paste-api-key --profile-id`, which 2026.11.3 runs only with no gateway
+ * owning the state. Refused because something else held the state, it is
+ * asked again inside the same budget: after a pause while the gateway's unit
+ * is down (a passing CLI), and — in a stopped window (`inWindow`) — once more
+ * after one more stop when a gateway is up again under it.
+ */
+async function pasteOffline(provider: string, profileId: string, key: string, agentId: string | undefined, inWindow = false): Promise<void> {
+  const args = ["models", "auth", "paste-api-key", "--provider", provider, "--profile-id", profileId, ...agentArgs(agentId)];
+  let deadline = monotonicNow() + AUTH_TIMEOUT_MS;
+  let stoppedAgain = false;
+  for (let tries = 1; ; tries++) {
+    const askedAt = monotonicNow();
+    try {
+      // The first ask is exactly the call it always was; a repeat gets what is left.
+      await deps.offlineAuthCli(args, { stdinData: key + "\n", timeoutMs: tries === 1 ? AUTH_TIMEOUT_MS : Math.max(1, deadline - askedAt) });
+      return;
+    } catch (err) {
+      if (!PASTE_REFUSED_OVER_OWNER_RE.test(err instanceof Error ? err.message : String(err))) throw err;
+      // Only while the time left could hold another ask as long as this one.
+      if (deadline - (monotonicNow() + OWNER_RETRY_PAUSE_MS) <= monotonicNow() - askedAt) throw err;
+      if (await deps.gatewayUnitDown()) {
+        console.warn(`[openclaw-auth] another process held the state for the ${provider} key paste; asking again`);
+        await new Promise((resolve) => setTimeout(resolve, OWNER_RETRY_PAUSE_MS));
+        continue;
+      }
+      if (!inWindow || stoppedAgain) throw err;
+      stoppedAgain = true;
+      console.warn(`[openclaw-auth] the gateway is up again under the ${provider} key paste; stopping it once more`);
+      const stopAskedAt = monotonicNow();
+      await deps.stopGateway();
+      // The stop's own time is not the paste's; the asks still share one budget.
+      deadline += monotonicNow() - stopAskedAt;
+    }
+  }
 }
 
 /** The provider a profile id names (`deepseek:default` → `deepseek`). */

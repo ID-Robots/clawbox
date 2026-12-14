@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@/lib/openclaw-config", () => ({
   spawnOpenclawCli: vi.fn(),
@@ -114,6 +114,109 @@ describe("saveOpenclawApiKey", () => {
     );
     expect(order).toEqual(["stop", "paste", "start"]);
     expect(saved).toEqual({ via: "cli", profileId: "openrouter:default" });
+  });
+
+  // TASK-3533. 2026.12.6 refuses `--profile-id` in these words whenever
+  // another process holds the state, and with the gateway stopped that is the
+  // catalog's `models list` the AI step starts: the save answered 500 and the
+  // window's own start was the restart seen 10 s into it.
+  const OWNER_REFUSAL = "--profile-id is not supported by models.authSetApiKey. Omit --profile-id to use the Gateway's API-key profile, or stop the Gateway through its service owner and rerun this command.";
+
+  /** Settles `work`, running the retry pauses (and the budget's clock) on fake timers. */
+  async function settle<T>(work: Promise<T>): Promise<T> {
+    let done = false;
+    void work.then(() => { done = true; }, () => { done = true; });
+    for (let i = 0; i < 240 && !done; i++) await vi.advanceTimersByTimeAsync(1_000);
+    return work;
+  }
+
+  function firstSave(unitDown: boolean[]) {
+    const h = harness({ held: [], unitUp: true });
+    const order: string[] = [];
+    h.stopGateway.mockImplementation(async () => { order.push("stop"); });
+    h.startGateway.mockImplementation(async () => { order.push("start"); });
+    _setAuthOpsDepsForTests({
+      gatewayAuthRpc: h.rpc,
+      offlineAuthCli: h.cli,
+      stopGateway: h.stopGateway,
+      startGateway: h.startGateway,
+      storeProfiles: () => [],
+      gatewayUnitUp: async () => true,
+      gatewayUnitDown: async () => unitDown.shift() ?? true,
+      waitForGateway: h.waitForGateway,
+    });
+    return { ...h, order };
+  }
+
+  describe("when the first key's paste is refused because another process held the state", () => {
+    beforeEach(() => { vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] }); });
+    afterEach(() => { vi.useRealTimers(); });
+
+    it("asks again when it was another offline CLI, in the same stopped window", async () => {
+      const h = firstSave([true]);
+      h.cli
+        .mockImplementationOnce(async () => { h.order.push("paste"); throw new Error(OWNER_REFUSAL); })
+        .mockImplementationOnce(async () => { h.order.push("paste"); return ""; });
+      const saved = await settle(saveOpenclawApiKey("openai", "openai:default", "sk-test-placeholder"));
+      expect(saved).toEqual({ via: "cli", profileId: "openai:default" });
+      // One window: stopped once, the gateway started once, after the paste landed.
+      expect(h.order).toEqual(["stop", "paste", "paste", "start"]);
+      expect(h.cli).toHaveBeenLastCalledWith(
+        ["models", "auth", "paste-api-key", "--provider", "openai", "--profile-id", "openai:default"],
+        expect.objectContaining({ stdinData: "sk-test-placeholder\n" }),
+      );
+    });
+
+    it("stops a gateway that came up under the window once more, and pastes", async () => {
+      const h = firstSave([false]);
+      h.cli
+        .mockImplementationOnce(async () => { h.order.push("paste"); throw new Error(OWNER_REFUSAL); })
+        .mockImplementationOnce(async () => { h.order.push("paste"); return ""; });
+      const saved = await settle(saveOpenclawApiKey("openai", "openai:default", "sk-test-placeholder"));
+      expect(saved).toEqual({ via: "cli", profileId: "openai:default" });
+      expect(h.order).toEqual(["stop", "paste", "stop", "paste", "start"]);
+    });
+
+    it("stops it once more only once, and starts the gateway however the save ends", async () => {
+      const h = firstSave([false, false]);
+      h.cli.mockImplementation(async () => { h.order.push("paste"); throw new Error(OWNER_REFUSAL); });
+      await expect(settle(saveOpenclawApiKey("openai", "openai:default", "sk-test-placeholder"))).rejects.toThrow(/--profile-id is not supported/);
+      expect(h.order).toEqual(["stop", "paste", "stop", "paste", "start"]);
+    });
+
+    it("starts the gateway when that second stop fails", async () => {
+      const h = firstSave([false]);
+      h.cli.mockImplementation(async () => { h.order.push("paste"); throw new Error(OWNER_REFUSAL); });
+      h.stopGateway
+        .mockImplementationOnce(async () => { h.order.push("stop"); })
+        .mockImplementationOnce(async () => { h.order.push("stop"); throw new Error("the gateway is still stopping"); });
+      await expect(settle(saveOpenclawApiKey("openai", "openai:default", "sk-test-placeholder"))).rejects.toThrow(/still stopping/);
+      expect(h.order).toEqual(["stop", "paste", "stop", "start"]);
+    });
+
+    it("gives up inside the paste's budget when the state stays held, and starts the gateway", async () => {
+      const h = firstSave([]);
+      // Each refused ask costs a CLI start-up.
+      h.cli.mockImplementation(async () => {
+        h.order.push("paste");
+        await new Promise((resolve) => setTimeout(resolve, 5_000));
+        throw new Error(OWNER_REFUSAL);
+      });
+      await expect(settle(saveOpenclawApiKey("openai", "openai:default", "sk-test-placeholder"))).rejects.toThrow(/--profile-id is not supported/);
+      const asks = h.order.filter((step) => step === "paste").length;
+      expect(asks).toBeGreaterThan(1);
+      // 60 s, each ask 5 s plus the pause.
+      expect(asks).toBeLessThanOrEqual(10);
+      expect(h.order.filter((step) => step === "stop")).toHaveLength(1);
+      expect(h.order.at(-1)).toBe("start");
+    });
+
+    it("throws any other failure of the paste at once", async () => {
+      const h = firstSave([true]);
+      h.cli.mockImplementation(async () => { h.order.push("paste"); throw new Error("Unknown provider: openai"); });
+      await expect(settle(saveOpenclawApiKey("openai", "openai:default", "sk-test-placeholder"))).rejects.toThrow(/Unknown provider/);
+      expect(h.order).toEqual(["stop", "paste", "start"]);
+    });
   });
 
   it("pastes offline through the CLI, key on stdin, when no gateway answers", async () => {
