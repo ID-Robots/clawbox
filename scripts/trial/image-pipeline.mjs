@@ -636,9 +636,13 @@ export async function redeployWebsite(channel, deps) {
     const newSha = deploymentSha(latest);
     if (sha && newSha && newSha !== sha) throw new Error(`the redeployment ${id} is at ${newSha}, not the current ${sha}`);
     const state = latest.readyState ?? latest.state ?? "";
-    if (state === "READY") {
+    // READY says the build is done, not that production serves it: after a
+    // rollback Vercel gives a new production deployment no domain until one
+    // is promoted. PROMOTED says it serves; it is waited for like READY.
+    const serving = target !== "production" || latest.readySubstate === "PROMOTED";
+    if (state === "READY" && (serving || deps.now() >= deadline)) {
       if (sha && !newSha) log(`WARN: the redeployment ${id} reports no revision; it was asked for ${sha}`);
-      return { from: current.uid, id, sha, state };
+      return { from: current.uid, id, sha, state, serving };
     }
     if (["ERROR", "CANCELED"].includes(state)) throw new Error(`the redeployment ${id} ended ${state}`);
     if (deps.now() >= deadline) {
@@ -675,14 +679,15 @@ export async function publish(opts, deps) {
   deps.output("switched", `${ENV_KEY}=${image.id} (${result.where})${result.verified ? "" : ", cannot be read back"}`);
   enter(deps, "redeploy the website");
   const redeploy = await redeployWebsite(channel, deps);
-  deps.output("redeployment", `${redeploy.id} (${redeploy.state}, from ${redeploy.from})`);
+  deps.output("redeployment", `${redeploy.id} (${redeploy.state}${redeploy.serving === false ? ", not serving production" : ""}, from ${redeploy.from})`);
   enter(deps, "retention");
   let deleted = [];
   // The label goes on with every ready redeployment, also while retention is
   // off: the first run that may delete then already knows which snapshot the
   // deployment it replaces was built with.
-  const marked = redeploy.state === "READY" && await markLive(image, deps);
+  const marked = redeploy.state === "READY" && redeploy.serving && await markLive(image, deps);
   if (redeploy.state !== "READY") log(`WARN: the redeployment is still ${redeploy.state}; no snapshot is deleted`);
+  else if (!redeploy.serving) log(`WARN: the redeployment ${redeploy.id} is ready, but production does not serve it (after a rollback, promote it on Vercel); no snapshot is deleted`);
   else if (result.previous === null || result.shared === null) log(`WARN: a previous ${ENV_KEY} could not be read back; no snapshot is deleted`);
   else if (!result.verified) log(`WARN: the new ${ENV_KEY} could not be read back; no snapshot is deleted`);
   else if (!deps.settings.pruneConfirmed) log("WARN: no run has been checked by hand yet (repository variable TRIAL_IMAGE_PRUNE_AFTER_HAND_CHECK=true switches retention on); no snapshot is deleted");
@@ -863,7 +868,7 @@ export function dryRunDeps(settings, { print = log } = {}) {
       }
       if (method === "GET" && u.pathname.startsWith("/v13/deployments/")) {
         const id = u.pathname.split("/").pop();
-        return reply(200, { id, name: "website", target: id === "dpl_current" ? "production" : null, readyState: "READY", meta: site });
+        return reply(200, { id, name: "website", target: id === "dpl_current" ? "production" : null, readyState: "READY", readySubstate: "PROMOTED", meta: site });
       }
       if (method === "POST" && u.pathname === "/v13/deployments") return reply(200, { id: "dpl_redeploy", readyState: "QUEUED", meta: site });
       return reply(200, {});

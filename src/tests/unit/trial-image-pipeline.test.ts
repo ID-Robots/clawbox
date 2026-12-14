@@ -55,6 +55,7 @@ function fakeCloud(opts: {
   deployments?: Deployment[];
   redeployMeta?: Record<string, string>;
   redeployState?: string;
+  redeploySubstate?: string;
   productionId?: string | null;
   shutdownWorks?: boolean;
   snapshotStatus?: string;
@@ -104,7 +105,7 @@ function fakeCloud(opts: {
       }
       const dep = /^\/v13\/deployments\/([^/]+)$/.exec(u.pathname);
       if (method === "GET" && dep) {
-        if (dep[1] === "dpl_new") return json(200, { ...redeployed(), readyState: opts.redeployState ?? "READY" });
+        if (dep[1] === "dpl_new") return json(200, { ...redeployed(), readyState: opts.redeployState ?? "READY", readySubstate: opts.redeploySubstate ?? "PROMOTED" });
         const d = (opts.deployments ?? []).find((x) => x.uid === dep[1]);
         return d ? json(200, { id: d.uid, name: d.name, target: d.target, readyState: d.readyState, meta: d.meta }) : json(404, {});
       }
@@ -543,7 +544,7 @@ describe("redeployWebsite", () => {
     const cloud = fakeCloud({ deployments: prodDeployments, redeployState: "READY" });
     const { deps, outputs } = makeDeps(cloud, { VERCEL_TRIAL_TEAM: "team_x" });
     quiet();
-    await expect(redeployWebsite("production", deps)).resolves.toEqual({ from: "dpl_prod", id: "dpl_new", sha: "2".repeat(40), state: "READY" });
+    await expect(redeployWebsite("production", deps)).resolves.toEqual({ from: "dpl_prod", id: "dpl_new", sha: "2".repeat(40), state: "READY", serving: true });
     expect(cloud.calls.map((c) => `${c.method} ${new URL(c.url).pathname}`)).toEqual([
       "GET /v9/projects/prj_test", "GET /v13/deployments/dpl_prod", "POST /v13/deployments", "GET /v13/deployments/dpl_new",
     ]);
@@ -781,6 +782,26 @@ describe("publish", () => {
     const unrecorded = fakeCloud({ ...envs, images: [snapshot(8, "production", "2026-11-20T00:00:00Z"), ...images()] });
     await expect(publish({ channel: "production", imageId: "5" }, makeDeps(unrecorded).deps)).resolves.toMatchObject({ previous: "4", deleted: [] });
     expect(unrecorded.calls.some((c) => c.method === "DELETE")).toBe(false);
+  });
+
+  it("neither labels nor deletes when production does not serve the ready redeployment, as after a rollback", async () => {
+    const cloud = fakeCloud({
+      envs: [{ id: "envp", key: ENV_KEY, target: ["production"] }],
+      envValues: { envp: "4" },
+      deployments: prodDeployments,
+      redeploySubstate: "STAGED",
+      images: [snapshot(9, "production", "2026-11-25T00:00:00Z"), ...[1, 2, 3, 4, 5].map((id) => snapshot(id, "production", `2026-12-0${id}T00:00:00Z`)).map((i) => (i.id === 4 ? live(i) : i))],
+    });
+    const { deps, outputs } = makeDeps(cloud);
+    quiet();
+    // Ready, never promoted: waited for until the redeployment's time is up.
+    await expect(publish({ channel: "production", imageId: "5" }, deps)).resolves.toMatchObject({ redeploy: { state: "READY", serving: false }, deleted: [] });
+    expect(cloud.calls.some((c) => c.method === "DELETE" || c.method === "PUT")).toBe(false);
+    expect(outputs.redeployment).toBe("dpl_new (READY, not serving production, from dpl_prod)");
+    // The develop preview has no such state: it is served once it is ready.
+    const dev = fakeCloud({ deployments: prodDeployments, redeploySubstate: "STAGED", images: [snapshot(2, "dev", "2026-12-02T00:00:00Z")] });
+    await expect(publish({ channel: "dev", imageId: "2" }, makeDeps(dev).deps)).resolves.toMatchObject({ redeploy: { state: "READY", serving: true } });
+    expect(dev.calls.filter((c) => c.method === "PUT").map((c) => new URL(c.url).pathname)).toEqual(["/v1/images/2"]);
   });
 
   it("deletes nothing when the snapshot cannot be labelled as the website's, or the redeployment is not ready yet", async () => {
