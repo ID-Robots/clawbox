@@ -5,8 +5,10 @@ import os from "os";
 import { execFile } from "child_process";
 import { promisify } from "util";
 import { get, set } from "@/lib/config-store";
-import { gatewayIsAbsent, setControlUiAllowedOrigins } from "@/lib/openclaw-config";
+import { gatewayIsAbsent, restartGateway, setControlUiAllowedOrigins } from "@/lib/openclaw-config";
 import { restartGatewayAnsweringEarly } from "@/lib/gateway-hot-apply";
+import { GATEWAY_STOP_SETTLE_MS, gatewayStartPhase, waitForGatewayStartBeforeStop } from "@/lib/gateway-start-guard";
+import { gatewayRestartInFlight } from "@/lib/gateway-restart-tracker";
 import { getReachableIpv4 } from "@/lib/system-info";
 import { startRootStep } from "@/lib/root-step-runner";
 import { isSameOriginRequest } from "@/lib/same-origin";
@@ -102,7 +104,31 @@ export async function POST(request: Request) {
   // both halves worked, or this edition has no gateway to have a leg at all.
   let gatewayGap: "origins" | "restart" | null = null;
   let gatewayRestarted = false;
-  if (!gatewayIsAbsent()) {
+  // A gateway that is starting (a fresh box's first start runs about a
+  // minute on a board) holds this write until it is ready and then refuses
+  // it, its pre-start having rewritten the file: the wizard sat on "Saving
+  // the device name…" for 52 s to get a 502 (TASK-3533). Its pre-start builds
+  // the allowed origins from data/hostname.env, written above, on every start,
+  // so the name needs only a start after this save: a restart once this one
+  // has settled — its pre-start, then the start itself — not waited for
+  // here. None when another restart is in flight by then: it began after this
+  // save (a start that has settled is not one), its pre-start reads the name,
+  // and a second restart in a row would kill that pre-start. It settles 10 s
+  // longer than the boot-time config repair waits, so that repair's restart
+  // goes first and is seen; a key save's stopped window counts as one too.
+  const starting = !gatewayIsAbsent() && ["pre-start", "starting"].includes(await gatewayStartPhase());
+  if (starting && changed) {
+    void (async () => {
+      // `waitForGatewayStartBeforeStop` leaves the pre-start to its caller.
+      for (let i = 0; i < 600 && (await gatewayStartPhase()) === "pre-start"; i++) {
+        await new Promise((resolve) => setTimeout(resolve, 1_000));
+      }
+      await waitForGatewayStartBeforeStop({ settleMs: GATEWAY_STOP_SETTLE_MS + 10_000 });
+      if (gatewayRestartInFlight()) return;
+      await restartGateway({ awaitReady: false });
+    })().catch((err) => console.warn("[hostname] Failed to restart the OpenClaw gateway after its start:", err));
+  }
+  if (!gatewayIsAbsent() && !starting) {
     let originsChanged = false;
     try {
       originsChanged = (await setControlUiAllowedOrigins(name)) === true;

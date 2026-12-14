@@ -10,6 +10,8 @@ const HOSTNAME_ENV_PATH = path.join(TEST_ROOT, "data", "hostname.env");
 const execFileMock = vi.fn();
 const setControlUiAllowedOriginsMock = vi.fn();
 const restartGatewayMock = vi.fn();
+const gatewayStartPhaseMock = vi.fn();
+const waitForGatewayStartMock = vi.fn();
 const getMock = vi.fn();
 const setMock = vi.fn();
 
@@ -38,6 +40,13 @@ vi.mock("@/lib/openclaw-config", () => ({
   restartGateway: restartGatewayMock,
   gatewayIsAbsent: gatewayIsAbsentMock,
   gatewayReadyWaitMs: () => 1_000,
+}));
+// Whether the gateway is starting, read without spawning anything on a box; a
+// test host's own gateway must not decide which branch these cases take.
+vi.mock("@/lib/gateway-start-guard", () => ({
+  GATEWAY_STOP_SETTLE_MS: 20_000,
+  gatewayStartPhase: gatewayStartPhaseMock,
+  waitForGatewayStartBeforeStop: waitForGatewayStartMock,
 }));
 // What a restart is followed by once the answer has gone: never a real socket here.
 vi.mock("@/lib/openclaw-gateway-ws", async (importOriginal) => ({
@@ -69,6 +78,8 @@ beforeEach(() => {
   // without this the gateway-absent case below would silently make every test
   // added after it run on the Hermes branch.
   gatewayIsAbsentMock.mockReset().mockReturnValue(false);
+  gatewayStartPhaseMock.mockReset().mockResolvedValue("idle");
+  waitForGatewayStartMock.mockReset().mockResolvedValue("settled");
 });
 
 afterEach(async () => {
@@ -255,6 +266,61 @@ describe("/setup-api/system/hostname POST", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  // TASK-3533 round 2: on a fresh box the gateway's first start held the
+  // origins write for 52 s and then refused it (its pre-start had rewritten
+  // the file), and the wizard waited all of it for a 502.
+  describe("while the gateway is starting", () => {
+    const realTick = () => new Promise((resolve) => setTimeout(resolve, 5));
+
+    async function postWhileStarting(hostname: string) {
+      execFileMock.mockReturnValue({ stdout: "" });
+      getMock.mockResolvedValue("clawbox");
+      // What a starting gateway does to a write: holds it.
+      setControlUiAllowedOriginsMock.mockReturnValue(new Promise(() => {}));
+      let settleStart!: () => void;
+      waitForGatewayStartMock.mockReturnValue(new Promise((resolve) => { settleStart = () => resolve("settled"); }));
+      const mod = await import("@/app/setup-api/system/hostname/route");
+      const answer = mod.POST(makeRequest({ hostname }));
+      let answered = false;
+      void answer.then(() => { answered = true; }, () => { answered = true; });
+      for (let i = 0; i < 400 && !answered; i++) await realTick();
+      expect(answered).toBe(true);
+      return { res: await answer, settleStart };
+    }
+
+    it("answers at once, and restarts the gateway once its pre-start and start are over; its pre-start writes the name", async () => {
+      // The route's look, then the background wait: still in its pre-start, then starting.
+      gatewayStartPhaseMock.mockResolvedValueOnce("pre-start").mockResolvedValueOnce("pre-start").mockResolvedValue("starting");
+      const { res, settleStart } = await postWhileStarting("kitchen");
+      expect(res.status).toBe(200);
+      expect(await res.json()).toMatchObject({ success: true, hostname: "kitchen", changed: true, gatewayRestarted: false });
+      expect(setMock).toHaveBeenCalledWith("hostname", "kitchen");
+      expect(vi.mocked(startRootStep)).toHaveBeenCalledWith("set_hostname");
+      expect(setControlUiAllowedOriginsMock).not.toHaveBeenCalled();
+      // Not inside the pre-start: the start's own wait begins only after it.
+      expect(waitForGatewayStartMock).not.toHaveBeenCalled();
+      await vi.waitFor(() => expect(waitForGatewayStartMock).toHaveBeenCalledWith({ settleMs: 30_000 }), { timeout: 3_000 });
+      expect(restartGatewayMock).not.toHaveBeenCalled();
+      settleStart();
+      await vi.waitFor(() => expect(restartGatewayMock).toHaveBeenCalledWith({ awaitReady: false }));
+    });
+
+    it("leaves the name to a restart in flight by then, and does not restart a second time", async () => {
+      gatewayStartPhaseMock.mockResolvedValueOnce("pre-start").mockResolvedValue("starting");
+      const { res, settleStart } = await postWhileStarting("kitchen");
+      expect(res.status).toBe(200);
+      const { markGatewayRestartBegun } = await import("@/lib/gateway-restart-tracker");
+      const over = markGatewayRestartBegun();
+      try {
+        settleStart();
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        expect(restartGatewayMock).not.toHaveBeenCalled();
+      } finally {
+        over();
+      }
+    });
   });
 
   // TASK-1198. The Security step posts the device name on every save, renamed

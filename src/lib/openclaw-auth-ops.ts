@@ -34,6 +34,7 @@ import { readGatewayProviderAuth } from "@/lib/openclaw-auth-store";
 import { readUnitState, runUnitJob, unitIsStopped, UNIT_JOB_SETTLE_BUDGET_MS } from "@/lib/gateway-unit-job";
 import { DATA_DIR } from "@/lib/config-store";
 import { monotonicNow } from "@/lib/monotonic-clock";
+import { holdGatewayRestarts, markGatewayRestartBegun } from "@/lib/gateway-restart-tracker";
 import fs from "fs";
 import path from "@/lib/runtime-path";
 import { processStore } from "@/lib/process-store";
@@ -564,6 +565,18 @@ async function stoppedAround<T>(work: () => Promise<T>, options: { waitOutStop?:
   // must be started again on every way out. A start issued while that stop is
   // pending cancels it; `work` then meets a gateway that owns the state, and
   // says so, rather than leaving the assistant stopped.
+  //
+  // The window is one restart of the gateway in two halves (TASK-3533). Every
+  // other restart this process asks for meanwhile is HELD: on a fresh box the
+  // boot-time config repair restarted the gateway right after this stop,
+  // either cancelling it ("Job for clawbox-gateway.service canceled") or
+  // starting a gateway under the paste. Held, it reaches systemd only with
+  // the window's own start, and shares it. And the window counts as a restart
+  // IN FLIGHT, so nothing of the box's own takes the state the gateway's
+  // start needs: the catalogue's offline `models list` did, and the gateway
+  // exited "state database is busy", 5 s and a whole start lost.
+  const restartOver = markGatewayRestartBegun();
+  const release = holdGatewayRestarts();
   let failure: { error: unknown } | null = null;
   try {
     await deps.stopGateway(options.waitOutStop === true);
@@ -572,12 +585,18 @@ async function stoppedAround<T>(work: () => Promise<T>, options: { waitOutStop?:
     failure = { error: err };
     throw err;
   } finally {
+    // Asked while the hold still stands, so the restarts it kept back join
+    // this one rather than following it with a second.
+    const started = deps.startGateway();
+    release();
     try {
-      await deps.startGateway();
+      await started;
     } catch (startErr) {
       // The first failure is the one to report; the start's is logged.
       if (!failure) throw startErr;
       console.error("[openclaw-auth] the gateway did not start again:", startErr instanceof Error ? startErr.message : startErr);
+    } finally {
+      restartOver();
     }
   }
 }

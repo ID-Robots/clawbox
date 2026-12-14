@@ -24,6 +24,7 @@ vi.mock("@/lib/gateway-unit-job", () => ({
 }));
 
 import { GatewayRpcError, GatewayWsUnavailableError } from "@/lib/openclaw-gateway-ws";
+import { gatewayRestartHold, gatewayRestartInFlight } from "@/lib/gateway-restart-tracker";
 import {
   _setAuthOpsDepsForTests,
   logoutOpenclawAuthProfiles,
@@ -417,5 +418,50 @@ describe("withOpenclawGatewayStopped", () => {
     h.startGateway.mockImplementation(async () => { order.push("start"); });
     await expect(withOpenclawGatewayStopped(async () => { order.push("work"); throw new Error("refused"); })).rejects.toThrow("refused");
     expect(order).toEqual(["stop", "work", "start"]);
+  });
+});
+
+// TASK-3533 round 2. On a fresh box the boot-time config repair restarted the
+// gateway right after the first key save's stop: it cancelled that stop, or
+// brought a gateway up under the paste. And the catalogue's offline
+// `models list` held the state while the window's own start came up, which
+// exited "state database is busy".
+describe("withOpenclawGatewayStopped — other restarts and the window", () => {
+  it("holds every other restart of this process for the whole window, and asks for its own start before it lets them go", async () => {
+    const h = harness({ unitUp: true });
+    const order: string[] = [];
+    let other: Promise<void> = Promise.resolve();
+    h.stopGateway.mockImplementation(async () => {
+      order.push("stop");
+      // Another restart asked for right after the stop, as `restartGateway` waits: for the hold.
+      other = (async () => {
+        for (let held = gatewayRestartHold(); held; held = gatewayRestartHold()) await held;
+        order.push("other restart");
+      })();
+    });
+    h.startGateway.mockImplementation(async () => { order.push(gatewayRestartHold() ? "own start, others held" : "own start"); });
+    await withOpenclawGatewayStopped(async () => { order.push("paste"); });
+    await other;
+    expect(order).toEqual(["stop", "paste", "own start, others held", "other restart"]);
+    expect(gatewayRestartHold()).toBeNull();
+  });
+
+  it("counts the window as a gateway restart in flight, from before its stop to after its start", async () => {
+    const h = harness({ unitUp: true });
+    const inFlight: boolean[] = [];
+    h.stopGateway.mockImplementation(async () => { inFlight.push(gatewayRestartInFlight()); });
+    h.startGateway.mockImplementation(async () => { inFlight.push(gatewayRestartInFlight()); });
+    await withOpenclawGatewayStopped(async () => { inFlight.push(gatewayRestartInFlight()); });
+    expect(inFlight).toEqual([true, true, true]);
+    expect(gatewayRestartInFlight()).toBe(false);
+  });
+
+  it("lets go of both on every way out, the gateway started again", async () => {
+    const h = harness({ unitUp: true });
+    h.stopGateway.mockRejectedValue(new Error("Job for clawbox-gateway.service canceled."));
+    await expect(withOpenclawGatewayStopped(async () => "never")).rejects.toThrow(/canceled/);
+    expect(h.startGateway).toHaveBeenCalledTimes(1);
+    expect(gatewayRestartHold()).toBeNull();
+    expect(gatewayRestartInFlight()).toBe(false);
   });
 });
