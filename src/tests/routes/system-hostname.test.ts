@@ -268,31 +268,57 @@ describe("/setup-api/system/hostname POST", () => {
     }
   });
 
-  it("does not report a restart that is still held behind another window as done", async () => {
+  describe("a restart still in flight when the early answer goes", () => {
     const realSetTimeout = globalThis.setTimeout;
     const realTick = () => new Promise((resolve) => realSetTimeout(resolve, 5));
-    const { holdGatewayRestarts } = await import("@/lib/gateway-restart-tracker");
-    const release = holdGatewayRestarts();
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-    try {
-      execFileMock.mockReturnValue({ stdout: "" });
-      getMock.mockResolvedValue("clawbox");
-      setControlUiAllowedOriginsMock.mockResolvedValue(true);
-      restartGatewayMock.mockReturnValue(new Promise(() => {}));
-      const mod = await import("@/app/setup-api/system/hostname/route");
-      const answer = mod.POST(makeRequest({ hostname: "kitchen" }));
-      let answered = false;
-      void answer.then(() => { answered = true; }, () => { answered = true; });
-      for (let i = 0; i < 400 && restartGatewayMock.mock.calls.length === 0; i++) await realTick();
-      await vi.advanceTimersByTimeAsync(5_000);
-      for (let i = 0; i < 400 && !answered; i++) await realTick();
-      const res = await answer;
+
+    // `restartGateway` as the real one counts itself in flight until its call is over; here that call never ends.
+    async function postWithPendingRestart(between: () => Promise<void>) {
+      const { markGatewayRestartBegun } = await import("@/lib/gateway-restart-tracker");
+      const overs: Array<() => void> = [];
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      try {
+        execFileMock.mockReturnValue({ stdout: "" });
+        getMock.mockResolvedValue("clawbox");
+        setControlUiAllowedOriginsMock.mockResolvedValue(true);
+        restartGatewayMock.mockImplementation(() => { overs.push(markGatewayRestartBegun()); return new Promise(() => {}); });
+        const mod = await import("@/app/setup-api/system/hostname/route");
+        const answer = mod.POST(makeRequest({ hostname: "kitchen" }));
+        let answered = false;
+        void answer.then(() => { answered = true; }, () => { answered = true; });
+        for (let i = 0; i < 400 && restartGatewayMock.mock.calls.length === 0; i++) await realTick();
+        await between();
+        for (let i = 0; i < 400 && !answered; i++) await realTick();
+        return await answer;
+      } finally {
+        vi.useRealTimers();
+        for (const over of overs) over();
+      }
+    }
+
+    it("does not report a restart still held behind another window as done", async () => {
+      const { holdGatewayRestarts } = await import("@/lib/gateway-restart-tracker");
+      const release = holdGatewayRestarts();
+      try {
+        const res = await postWithPendingRestart(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+        expect(res.status).toBe(200);
+        expect(await res.json()).toMatchObject({ success: true, hostname: "kitchen", changed: true, gatewayRestarted: false });
+      } finally {
+        release();
+      }
+    });
+
+    it("does not report it as done when the hold ends just before the answer but the restart is not handed over yet", async () => {
+      const { holdGatewayRestarts } = await import("@/lib/gateway-restart-tracker");
+      const release = holdGatewayRestarts();
+      const res = await postWithPendingRestart(async () => {
+        await vi.advanceTimersByTimeAsync(4_000);
+        release();
+        await vi.advanceTimersByTimeAsync(1_000);
+      });
       expect(res.status).toBe(200);
       expect(await res.json()).toMatchObject({ success: true, hostname: "kitchen", changed: true, gatewayRestarted: false });
-    } finally {
-      vi.useRealTimers();
-      release();
-    }
+    });
   });
 
   // TASK-3533 round 2: on a fresh box the gateway's first start held the
