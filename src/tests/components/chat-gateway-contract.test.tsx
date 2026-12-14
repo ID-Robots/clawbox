@@ -255,4 +255,33 @@ describe("gateway wire contract", () => {
     await act(async () => { await new Promise((r) => setTimeout(r, 50)); });
     expect(screen.queryByText(/preparation|creation source|went wrong|try again/i)).toBeNull();
   });
+
+  // The owner left the tab while the send was being asked again: the refusal's
+  // broadcast twin for that run must not end it there either.
+  it("keeps a left tab's turn running when the refusal's broadcast twin arrives after the switch", async () => {
+    const message = "The original absent session no longer has its prepared creation source";
+    sendRefusals = [{ error: { code: "UNAVAILABLE", message }, broadcast: false }];
+    await mountReady();
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "hello there" } });
+    fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter" });
+    await waitFor(() => expect(framesFor("chat.send")).toHaveLength(1));
+    const first = framesFor("chat.send")[0].params as Record<string, unknown>;
+    const mainTab = () => screen.getAllByTestId("chat-tab")[0];
+    fireEvent.click(screen.getByTestId("chat-new-tab"));
+    await waitFor(() => expect(mainTab().getAttribute("aria-selected")).toBe("false"));
+    await act(async () => {
+      socket()!.emit({ type: "event", event: "chat", payload: { state: "error", runId: first.idempotencyKey, sessionKey: "agent:main:main", errorMessage: message } });
+    });
+    expect(mainTab().querySelector('[data-testid="chat-tab-busy"]')).not.toBeNull();
+    expect(mainTab().querySelector('[data-testid="chat-tab-unread"]')).toBeNull();
+    await waitFor(() => expect(framesFor("chat.send")).toHaveLength(2), { timeout: 10_000 });
+    const second = framesFor("chat.send")[1].params as Record<string, unknown>;
+    expect(second.idempotencyKey).toBe(first.idempotencyKey);
+    expect(second.sessionKey).toBe("agent:main:main");
+    fireEvent.click(mainTab());
+    await waitFor(() => expect(mainTab().getAttribute("aria-selected")).toBe("true"));
+    await screen.findByText(SEED_TEXT);
+    expect(mainTab().querySelector('[data-testid="chat-tab-busy"]')).not.toBeNull();
+    expect(screen.queryByText(/creation source|went wrong|try again/i)).toBeNull();
+  });
 });

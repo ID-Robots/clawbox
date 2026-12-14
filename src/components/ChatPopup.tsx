@@ -3539,7 +3539,8 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
           // The broadcast twin of a send refused because its session's
           // preparation changed (TASK-3510): the send path is already asking
           // again under this run's key, so this frame ends nothing and says nothing.
-          if (state === 'error' && payload.runId === runIdRef.current && isSessionPreparationRefusal(payload.errorMessage)) return
+          // A tab the owner has left keeps its run in the stash, not in `runIdRef`.
+          if (state === 'error' && typeof payload.runId === 'string' && (payload.runId === runIdRef.current || payload.runId === tabStashRef.current.get(sk)?.runId) && isSessionPreparationRefusal(payload.errorMessage)) return
           // Every run's frames, shown or not: the gateway sends this socket only
           // what it added since the last frame, so one skipped while another
           // tab was open would leave a gap once this one is back.
