@@ -54,7 +54,9 @@ export function isInternalRoutingMessage(raw: unknown, text: string): boolean {
     }
   }
   if (!text) return false;
-  if (CODING_RUN_NOTICE.test(text)) return true;
+  // Only as the user turn it is stored as: an assistant reply that quotes it is the assistant's own.
+  const role = (raw as { role?: unknown } | null)?.role;
+  if (typeof role === "string" && role.toLowerCase() === "user" && CODING_RUN_NOTICE.test(text)) return true;
   if (text.includes(INTER_SESSION_HEADER)) return true;
   if (text.includes(INTER_SESSION_EXPLANATION)) return true;
   // A completion envelope that reached us with both markers already stripped is

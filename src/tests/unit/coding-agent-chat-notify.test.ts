@@ -586,6 +586,20 @@ describe("what the notice says", () => {
     }
   });
 
+  // ...only as the user turn it is stored as: an assistant reply that quotes
+  // it word for word is the assistant's own, and is shown.
+  it("still shows an assistant reply with the notice's words", () => {
+    const deliverable = { kind: "files", files: ["index.html"] } as unknown as CodingRun["deliverable"];
+    for (const status of ["completed", "failed", "gave_up", "stopped"] as const) {
+      const { message } = buildChatNotice(run({ status, deliverable, deliverableCheck: { ok: true, missing: null, checkedAt: 1 } }), "openclaw");
+      const { messages } = projectGatewayHistory([
+        { role: "user", content: [{ type: "text", text: message }], timestamp: 1 },
+        { role: "assistant", content: [{ type: "text", text: message }], timestamp: 2 },
+      ], null);
+      expect(messages.map((m) => [m.role, m.text])).toEqual([["assistant", message]]);
+    }
+  });
+
   it("asks the assistant not to start a stopped run again on its own", () => {
     expect(buildChatNotice(run({ status: "stopped" }), "openclaw").message).toMatch(/do not start it again unless they ask/);
   });
