@@ -594,6 +594,8 @@ describe("redeployWebsite", () => {
 
 describe("publish", () => {
   const order = (calls: Call[]) => calls.map((c) => `${c.method} ${new URL(c.url).hostname}${new URL(c.url).pathname}`);
+  // A snapshot an earlier website deployment was built with.
+  const live = (i: Image): Image => ({ ...i, labels: { ...i.labels, [LIVE_LABEL]: "1700000000" } });
 
   it("deletes nothing until a real run has been checked by hand, and still redeploys and labels the snapshot", async () => {
     const cloud = fakeCloud({
@@ -624,7 +626,7 @@ describe("publish", () => {
         snapshot(1, "production", "2026-12-01T00:00:00Z"),
         snapshot(2, "production", "2026-12-02T00:00:00Z", { protection: { delete: true } }),
         snapshot(3, "production", "2026-12-03T00:00:00Z"),
-        snapshot(4, "production", "2026-12-04T00:00:00Z"),
+        live(snapshot(4, "production", "2026-12-04T00:00:00Z")),
         snapshot(5, "production", "2026-12-05T00:00:00Z"),
         snapshot(6, "dev", "2026-11-01T00:00:00Z"),
         handMade(7, "production", "2026-10-01T00:00:00Z"),
@@ -654,7 +656,7 @@ describe("publish", () => {
       envValues: { envp: "1" },
       images: [
         snapshot(10, "production", "2026-11-30T00:00:00Z"),
-        snapshot(1, "production", "2026-12-01T00:00:00Z"),
+        live(snapshot(1, "production", "2026-12-01T00:00:00Z")),
         snapshot(2, "production", "2026-12-02T00:00:00Z"),
         snapshot(3, "production", "2026-12-03T00:00:00Z", { status: "unavailable" }),
         snapshot(4, "production", "2026-12-04T00:00:00Z"),
@@ -697,9 +699,10 @@ describe("publish", () => {
       envs: [{ id: "envAll", key: ENV_KEY, target: ["preview"] }],
       envValues: { envAll: "1" },
       deployments: prodDeployments,
-      images: [1, 2, 3, 4, 5].map((id) => snapshot(id, "dev", `2026-12-0${id}T00:00:00Z`)),
+      images: [1, 2, 3, 4, 5].map((id) => snapshot(id, "dev", `2026-12-0${id}T00:00:00Z`)).map((i) => (i.id === 3 ? live(i) : i)),
     });
     quiet();
+    // 1 is older than the last recorded image (3) and beyond the newest three: only the variable keeps it.
     await expect(publish({ channel: "dev", imageId: "5" }, makeDeps(cloud).deps)).resolves.toMatchObject({ created: true, previous: "", shared: "1", deleted: [2] });
     expect(cloud.calls.some((c) => c.method === "PATCH")).toBe(false);
   });
@@ -709,7 +712,7 @@ describe("publish", () => {
       envs: [{ id: "envAll", key: ENV_KEY, target: ["preview"] }, { id: "envDev", key: ENV_KEY, target: ["preview"], gitBranch: "develop" }],
       envValues: { envAll: "1", envDev: "4" },
       deployments: prodDeployments,
-      images: [1, 2, 3, 4, 5].map((id) => snapshot(id, "dev", `2026-12-0${id}T00:00:00Z`)),
+      images: [1, 2, 3, 4, 5].map((id) => snapshot(id, "dev", `2026-12-0${id}T00:00:00Z`)).map((i) => (i.id === 4 ? live(i) : i)),
     });
     quiet();
     // Other preview branches still read 1: only 2 goes.
@@ -724,11 +727,12 @@ describe("publish", () => {
       envs: [{ id: "envp", key: ENV_KEY, target: ["production"] }],
       envValues: { envp: "4" },
       deployments: prodDeployments,
-      images: [1, 2, 3, 4, 5].map((id) => snapshot(id, "production", `2026-12-0${id}T00:00:00Z`))
-        .map((i) => (i.id === 1 ? { ...i, labels: { ...i.labels, [LIVE_LABEL]: "1700000000" } } : i)),
+      images: [snapshot(9, "production", "2026-11-25T00:00:00Z"), ...[1, 2, 3, 4, 5].map((id) => snapshot(id, "production", `2026-12-0${id}T00:00:00Z`))
+        .map((i) => (i.id === 1 ? live(i) : i))],
     });
     quiet();
-    await expect(publish({ channel: "production", imageId: "5" }, makeDeps(cloud).deps)).resolves.toMatchObject({ previous: "4", deleted: [2] });
+    // 9 is older than 1 and goes; 2 was made after 1, so it stays this time.
+    await expect(publish({ channel: "production", imageId: "5" }, makeDeps(cloud).deps)).resolves.toMatchObject({ previous: "4", deleted: [9] });
     // The published snapshot is labelled as the website's before anything is deleted, its other labels kept.
     const o = order(cloud.calls);
     const put = cloud.calls.find((c) => c.method === "PUT")!;
@@ -747,7 +751,7 @@ describe("publish", () => {
       envs: [{ id: "envp", key: ENV_KEY, target: ["production"] }],
       envValues: { envp: "2" },
       deployments: prodDeployments,
-      images: [1, 2, 3, 4, 5].map((id) => snapshot(id, "production", `2026-12-0${id}T00:00:00Z`)),
+      images: [snapshot(9, "production", "2026-11-25T00:00:00Z"), ...[1, 2, 3, 4, 5].map((id) => snapshot(id, "production", `2026-12-0${id}T00:00:00Z`))],
     };
     const cloud = fakeCloud(opts);
     const off = { TRIAL_IMAGE_PRUNE_AFTER_HAND_CHECK: "" };
@@ -760,8 +764,23 @@ describe("publish", () => {
     expect(cloud.calls.some((c) => c.method === "DELETE")).toBe(false);
     opts.redeployState = "READY";
     // Kept: 5 (published), 4 and 3 (with 5 the newest three), 1 (the replaced
-    // deployment's, by its label alone). Gone: 2.
-    await expect(publish({ channel: "production", imageId: "5" }, makeDeps(cloud).deps)).resolves.toMatchObject({ previous: "4", deleted: [2] });
+    // deployment's, by its label alone), 2 (made after 1). Gone: 9.
+    await expect(publish({ channel: "production", imageId: "5" }, makeDeps(cloud).deps)).resolves.toMatchObject({ previous: "4", deleted: [9] });
+  });
+
+  it("deletes nothing as new as the last snapshot recorded as the website's, and nothing without such a record", async () => {
+    // 1 is live, but its label could not be written; 4 was written to the
+    // variable and its redeployment failed. The last record is 9: 1 and 2 were
+    // made after it and stay, only 8 goes.
+    const images = () => [1, 2, 3, 4, 5].map((id) => snapshot(id, "production", `2026-12-0${id}T00:00:00Z`));
+    const envs = { envs: [{ id: "envp", key: ENV_KEY, target: ["production"] }], envValues: { envp: "4" }, deployments: prodDeployments };
+    const recorded = fakeCloud({ ...envs, images: [snapshot(8, "production", "2026-11-20T00:00:00Z"), live(snapshot(9, "production", "2026-11-25T00:00:00Z")), ...images()] });
+    quiet();
+    await expect(publish({ channel: "production", imageId: "5" }, makeDeps(recorded).deps)).resolves.toMatchObject({ previous: "4", deleted: [8] });
+    // No earlier snapshot carries the label at all: nothing goes.
+    const unrecorded = fakeCloud({ ...envs, images: [snapshot(8, "production", "2026-11-20T00:00:00Z"), ...images()] });
+    await expect(publish({ channel: "production", imageId: "5" }, makeDeps(unrecorded).deps)).resolves.toMatchObject({ previous: "4", deleted: [] });
+    expect(unrecorded.calls.some((c) => c.method === "DELETE")).toBe(false);
   });
 
   it("deletes nothing when the snapshot cannot be labelled as the website's, or the redeployment is not ready yet", async () => {

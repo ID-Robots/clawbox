@@ -724,7 +724,17 @@ export async function prune(channel, publishedId, deps, keptValues = []) {
     if (/^[0-9]+$/.test(String(value ?? "").trim())) keep.add(Number(String(value).trim()));
   }
   const liveAt = (i) => (/^[0-9]+$/.test(i.labels?.[LIVE_LABEL] ?? "") ? Number(i.labels[LIVE_LABEL]) : -1);
-  for (const i of newest.filter((x) => liveAt(x) >= 0).sort((a, b) => liveAt(b) - liveAt(a) || b.id - a.id).slice(0, 2)) keep.add(i.id);
+  const live = newest.filter((x) => liveAt(x) >= 0).sort((a, b) => liveAt(b) - liveAt(a) || b.id - a.id);
+  for (const i of live.slice(0, 2)) keep.add(i.id);
+  // The deployment this publish replaced was built with the last snapshot
+  // labelled before this one or, when a label could not be written then, with
+  // one made after it: no available snapshot as new as that one goes, and
+  // none at all while no earlier snapshot carries the label.
+  const replaced = live.find((i) => i.id !== publishedId);
+  if (!replaced) {
+    log("No earlier snapshot is recorded as the website's: none is deleted");
+    return [];
+  }
   if (!available.some((i) => keep.has(i.id) && i.id !== publishedId)) {
     log("No older available snapshot stays as a backup: none is deleted");
     return [];
@@ -732,6 +742,7 @@ export async function prune(channel, publishedId, deps, keptValues = []) {
   const deleted = [];
   for (const image of newest) {
     if (keep.has(image.id) || image.protection?.delete || !["available", "unavailable"].includes(image.status)) continue;
+    if (image.status === "available" && !(Date.parse(image.created) < Date.parse(replaced.created))) continue;
     try {
       await hcloud(deps, "DELETE", `/images/${image.id}`);
       deleted.push(image.id);
