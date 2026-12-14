@@ -953,7 +953,7 @@ export async function readProviderStatus(): Promise<ProviderStatusSummary> {
     // provider with no recorded answer keeps its row exactly as on beta.
     //
     // OpenClaw only. Hermes' rows carry a `total` from the dashboard, but a
-    // zero there is documented (see `providerHasModels` in
+    // zero there is documented (see `shouldEnforcePairing` in
     // hermes-model-options.ts) as "credentialed and its /v1/models could not be
     // enumerated" as often as "serves nothing" — the two are indistinguishable
     // under `include_unconfigured=true`, so hiding on it would delete a working

@@ -1,18 +1,15 @@
-// Canvas rendering for the Screenshot editor: draws an EditorDoc's annotations
-// over its base bitmap, and produces the flattened image that is saved. The
-// same code paints the editor and the export, so what is saved is what was on
-// screen. Browser-only (needs a 2D canvas); the model it draws is in
-// annotations.ts.
+// Canvas rendering for the Screenshot editor: draws annotations over a base
+// bitmap. The same code paints the editor and the export, so what is saved is
+// what was on screen. Browser-only (needs a 2D canvas); the model it draws is
+// in annotations.ts.
 
 import {
   type Annotation,
   type CalloutAnnotation,
-  type EditorDoc,
   type EffectAnnotation,
   type TextMeasurer,
   CALLOUT_PADDING,
   TEXT_LINE_HEIGHT,
-  annotationBounds,
   boxAnchor,
   calloutBox,
   contrastColor,
@@ -20,7 +17,7 @@ import {
   highlighterWidthFor,
   textLines,
 } from "@/lib/screenshot/annotations";
-import { type Rect, type Size, clampRect, expandRect, normalizeRect, rectCenter } from "@/lib/screenshot/geometry";
+import { type Rect, type Size, clampRect, normalizeRect, rectCenter } from "@/lib/screenshot/geometry";
 
 export type Bitmap = HTMLCanvasElement;
 
@@ -327,29 +324,6 @@ export function drawAnnotation(
   ctx.restore();
 }
 
-function isEffect(a: Annotation): a is EffectAnnotation {
-  return a.type === "blur" || a.type === "pixelate";
-}
-
-/**
- * Paints the document: the base bitmap, then the blur / pixelate areas (they
- * rework the picture itself), then everything drawn on top of it — so a mark
- * placed over a blurred area is not swallowed by the blur.
- */
-export function renderDoc(target: HTMLCanvasElement, base: Bitmap, doc: EditorDoc): void {
-  if (target.width !== doc.width) target.width = doc.width;
-  if (target.height !== doc.height) target.height = doc.height;
-  const ctx = context(target);
-  ctx.setTransform(1, 0, 0, 1, 0, 0);
-  ctx.globalAlpha = 1;
-  ctx.globalCompositeOperation = "source-over";
-  ctx.clearRect(0, 0, target.width, target.height);
-  ctx.drawImage(base, 0, 0);
-  const measure = canvasMeasurer(ctx);
-  for (const a of doc.annotations) if (isEffect(a)) drawAnnotation(ctx, a, base, measure);
-  for (const a of doc.annotations) if (!isEffect(a)) drawAnnotation(ctx, a, base, measure);
-}
-
 /** What a Clawdle page holds (src/lib/clawdle/model.ts): annotations and pictures, bottom to top. */
 export interface PageImageObject {
   id: string;
@@ -411,28 +385,6 @@ export function renderPage(
     }
     ctx.restore();
   }
-}
-
-/** The image as it will be saved: one bitmap with every annotation burnt in. */
-export function flattenDoc(base: Bitmap, doc: EditorDoc): Bitmap {
-  const out = createBitmap(doc.width, doc.height);
-  renderDoc(out, base, doc);
-  return out;
-}
-
-/** The dashed frame around the selected annotation. `zoom` keeps it one screen pixel wide. */
-export function drawSelection(ctx: CanvasRenderingContext2D, a: Annotation, zoom: number): void {
-  const pad = 4 / zoom;
-  const box = expandRect(annotationBounds(a, canvasMeasurer(ctx)), pad);
-  ctx.save();
-  ctx.lineWidth = 1.5 / zoom;
-  ctx.setLineDash([]);
-  ctx.strokeStyle = "rgba(255,255,255,0.95)";
-  ctx.strokeRect(box.x, box.y, box.width, box.height);
-  ctx.setLineDash([6 / zoom, 4 / zoom]);
-  ctx.strokeStyle = "#2563eb";
-  ctx.strokeRect(box.x, box.y, box.width, box.height);
-  ctx.restore();
 }
 
 export function cropBitmap(source: CanvasImageSource & Size, rect: Rect): Bitmap {

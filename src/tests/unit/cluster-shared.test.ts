@@ -3,7 +3,6 @@ import {
   canonicalLabels,
   engineSampleFrom,
   engineSampleUsable,
-  parsePrometheus,
   parsePrometheusSeries,
   parseSparkOutput,
   TOKEN_RATE_MAX_GAP_MS,
@@ -149,26 +148,6 @@ describe("parseSparkOutput", () => {
   it("clamps what cannot be a percentage", () => {
     const { figures } = parseSparkOutput(collector({ gpu: "NVIDIA GB10, 250, 51, [N/A], [N/A]" }))!;
     expect(figures.gpu.utilPercent).toBe(100);
-  });
-});
-
-describe("parsePrometheus", () => {
-  it("sums series by metric name and skips comments, NaN and malformed lines", () => {
-    const samples = parsePrometheus([
-      "# HELP vllm:num_requests_running Number of requests in model execution batches.",
-      "# TYPE vllm:num_requests_running gauge",
-      'vllm:num_requests_running{engine="0",model_name="m"} 3.0',
-      'vllm:num_requests_running{engine="1",model_name="m"} 2.0',
-      'vllm:num_requests_waiting{model_name="a b}c"} 4 1700000000000',
-      "vllm:broken NaN",
-      "vllm:inf +Inf",
-      "not a metric line at all",
-      "",
-    ].join("\n"));
-    expect(samples.get("vllm:num_requests_running")).toBe(5);
-    expect(samples.get("vllm:num_requests_waiting")).toBe(4);
-    expect(samples.has("vllm:broken")).toBe(false);
-    expect(samples.has("vllm:inf")).toBe(false);
   });
 });
 

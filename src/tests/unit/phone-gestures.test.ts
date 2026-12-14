@@ -11,7 +11,6 @@ import {
   TAP_MAX_MS,
   cardDragIsVertical,
   cardSwipeOutcome,
-  edgeAt,
   endEdgeSwipe,
   moveEdgeSwipe,
   startEdgeSwipe,
@@ -25,22 +24,6 @@ describe("the phone's gesture constants", () => {
     expect(PHONE_HANDLE_PX).toBeLessThanOrEqual(20);
     expect(EDGE_ZONE_PX).toBeGreaterThan(0);
     expect(EDGE_ZONE_PX).toBeLessThanOrEqual(20);
-  });
-});
-
-describe("edgeAt", () => {
-  it("finds the edge a press starts a Back swipe from, and nothing in between", () => {
-    expect(edgeAt(0, 390)).toBe("left");
-    expect(edgeAt(EDGE_ZONE_PX, 390)).toBe("left");
-    expect(edgeAt(EDGE_ZONE_PX + 1, 390)).toBeNull();
-    expect(edgeAt(195, 390)).toBeNull();
-    expect(edgeAt(390 - EDGE_ZONE_PX, 390)).toBe("right");
-    expect(edgeAt(389, 390)).toBe("right");
-  });
-
-  it("has no edge on a screen with no width", () => {
-    expect(edgeAt(0, 0)).toBeNull();
-    expect(edgeAt(0, Number.NaN)).toBeNull();
   });
 });
 

@@ -5,13 +5,10 @@
 
 import { describe, expect, it } from "vitest";
 import {
-  ENGLISH_STOPWORDS,
   LOCALE_SCRIPTS,
   TECH_ALLOWLIST,
   VALIDATOR_VERSION,
   classifyScript,
-  englishStopwordRatio,
-  isNonEnglishLatinLocale,
   isPhraseCompatible,
   stripTechTerms,
 } from "@/lib/mascot-language";
@@ -125,30 +122,6 @@ describe("LOCALE_SCRIPTS", () => {
     for (const locale of PREFERENCE_LANGUAGES) {
       expect(LOCALE_SCRIPTS[locale], locale).toBeDefined();
       expect(LOCALE_SCRIPTS[locale].length, locale).toBeGreaterThan(0);
-    }
-  });
-
-  it("marks the non-English Latin locales", () => {
-    expect(isNonEnglishLatinLocale("de")).toBe(true);
-    expect(isNonEnglishLatinLocale("en")).toBe(false);
-    expect(isNonEnglishLatinLocale("bg")).toBe(false);
-    expect(isNonEnglishLatinLocale("ja")).toBe(false);
-  });
-});
-
-describe("englishStopwordRatio", () => {
-  it("is high for English text and zero for the other Latin locales", () => {
-    expect(englishStopwordRatio(["What have you done?", "Just ship the thing"])).toBe(1);
-    expect(englishStopwordRatio(["Läuft nicht mehr", "Kaffee zuerst ☕"])).toBe(0);
-    expect(englishStopwordRatio(["Café primero ☕", "¡Vamos!"])).toBe(0);
-    expect(englishStopwordRatio([])).toBe(0);
-  });
-
-  it("avoids stopwords that are real words in the other locales", () => {
-    // "die", "was", "man", "so", "in", "on", "a" all mean something in
-    // German/Dutch/French/Spanish — including them would flag correct packs.
-    for (const trap of ["die", "was", "man", "so", "in", "on", "a", "en", "de", "no"]) {
-      expect(ENGLISH_STOPWORDS, trap).not.toContain(trap);
     }
   });
 });

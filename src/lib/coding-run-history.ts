@@ -415,8 +415,6 @@ export function removeOlderRun(runId: string): void {
  * near Date's range limit would give it an Invalid Date to compare against.
  */
 export const HARNESS_KEEP_TRANSCRIPT_DAYS = 36_500;
-/** Claude Code's own default when its settings name no period. */
-export const HARNESS_DEFAULT_TRANSCRIPT_DAYS = 30;
 
 type HarnessRead =
   | { state: "missing" }

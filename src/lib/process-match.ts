@@ -420,11 +420,6 @@ export async function terminateClawboxBrowser(options: BrowserMatch): Promise<nu
   return signalled;
 }
 
-/** PIDs of a foreign browser holding our CDP port — see isForeignCdpBrowserArgv. */
-export function findForeignCdpBrowserPids(options: BrowserMatch): Promise<number[]> {
-  return findPidsByArgv((argv) => isForeignCdpBrowserArgv(argv, options), isBrowserExecutable);
-}
-
 /**
  * Who, besides the configured browser, holds our CDP port: the assistant's
  * background browser(s) and anybody else's, from one walk of /proc.

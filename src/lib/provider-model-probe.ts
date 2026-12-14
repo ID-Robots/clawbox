@@ -44,11 +44,6 @@ export const PROBE_TIMEOUT_MS = 5_000;
 /** How much of a refusal is read: enough for the provider's sentence, never a stream. */
 const BODY_CAP = 4_000;
 
-export function canProbeProvider(provider: string | null | undefined): boolean {
-  const id = provider?.trim().toLowerCase();
-  return !!id && Object.hasOwn(PROBE_ENDPOINTS, id);
-}
-
 /**
  * The provider's answer, read as a verdict. Narrow on purpose: only a 2xx is
  * "ok", only a refusal that STATES a zero limit is "zero_quota" (an ordinary

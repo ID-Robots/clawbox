@@ -28,7 +28,6 @@ import { saveEnv } from "@/tests/helpers/env";
 import { tokenFingerprint, type GatewayAuthPaths } from "@/lib/anthropic-gateway-auth";
 import {
   gatewayAuthStoreHoldsApiKey,
-  isOAuthRefreshFence,
   oauthRefreshFenceState,
   putGatewayOAuthProfile,
   readGatewayAuthProfile,
@@ -334,10 +333,10 @@ describe("which store the gateway reads", () => {
 
 describe("a refresh fence", () => {
   it("is core's marker pair — one claim, one state, an expiry of exactly 1 — failed or still pending", () => {
-    expect(isOAuthRefreshFence(fence())).toBe(true);
-    expect(isOAuthRefreshFence(fence({ failed: false }))).toBe(true);
+    expect(oauthRefreshFenceState(fence())).not.toBeNull();
+    expect(oauthRefreshFenceState(fence({ failed: false }))).not.toBeNull();
     // core keeps the profile's other fields on the marker; they change nothing.
-    expect(isOAuthRefreshFence({ ...fence(), email: "someone@example.test" })).toBe(true);
+    expect(oauthRefreshFenceState({ ...fence(), email: "someone@example.test" })).not.toBeNull();
   });
 
   it("says WHICH: a renewal in flight is `pending`, one that errored is `failed`", () => {
@@ -365,7 +364,6 @@ describe("a refresh fence", () => {
     ["a string", String(fence().access)],
     ["nothing", undefined],
   ])("is not %s", (_label, entry) => {
-    expect(isOAuthRefreshFence(entry)).toBe(false);
     expect(oauthRefreshFenceState(entry)).toBeNull();
   });
 
@@ -849,7 +847,6 @@ describe("a store that cannot be used", () => {
       returned.push(mocked.readGatewayAuthProfile(ID, paths), mocked.putGatewayOAuthProfile(ID, bundle(), paths));
       expect(returned).toEqual([{ kind: "unreadable", cause: expect.any(String) }, { ok: false, reason: "unreadable" }]);
       // The rule itself needs nothing from that module.
-      expect(mocked.isOAuthRefreshFence(fence())).toBe(true);
       expect(mocked.oauthRefreshFenceState(fence({ failed: false }))).toBe("pending");
     } finally {
       vi.doUnmock("@/lib/anthropic-gateway-auth");

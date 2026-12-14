@@ -876,6 +876,3 @@ export async function decideCard(
     }
   }
 }
-
-/** For tests: where the ledger lives. */
-export const MAIL_DRAFT_LEDGER_PATH = LEDGER_PATH;

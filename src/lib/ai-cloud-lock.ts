@@ -10,7 +10,6 @@
  *     for AI use under the lock; `resolveClawaiEntitlementToken()` keeps
  *     answering for what only proves the box is linked (the usage meter, the
  *     Store, sign-out, the edition swap).
- *   - `useCloudAiLock()` (src/lib/ai-cloud-lock-client.ts) for the browser.
  *
  * What the lock means, and the pure rules, are in ai-cloud-lock-shared.ts.
  */

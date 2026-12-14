@@ -3,10 +3,10 @@ import path from "path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, render, screen, waitFor } from "@/tests/helpers/test-utils";
 import {
-  HERMES_MODEL_STATE_EVENT,
   notifyHermesModelState,
   useHermesModelOptions,
 } from "@/hooks/useHermesModelOptions";
+import { HERMES_MODEL_STATE_EVENT } from "@/lib/ui-events";
 
 /**
  * Adding or authenticating a provider has to show up in the chat's provider

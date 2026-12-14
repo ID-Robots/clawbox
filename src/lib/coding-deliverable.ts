@@ -43,8 +43,6 @@ export type Deliverable =
  *  RUN_STATUSES lives beside CodingRunStatus. */
 export const DELIVERABLE_KINDS = ["pr", "paths", "command"] as const;
 
-export type DeliverableKind = (typeof DELIVERABLE_KINDS)[number];
-
 /** How many paths one deliverable may name. A run delivers a handful of files;
  *  a list of hundreds is a caller using this as a file manifest. */
 export const MAX_DELIVERABLE_PATHS = 10;

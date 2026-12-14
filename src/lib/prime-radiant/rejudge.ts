@@ -25,7 +25,7 @@
  * SERVER ONLY.
  */
 
-import { DIFFERENT_RECORDS, differentSubjectSides, IDENTIFIER_FILTER_NOTE, RECORD_FILTER_NOTE, sideIdentifiers } from "./identifiers";
+import { DIFFERENT_RECORDS, IDENTIFIER_FILTER_NOTE, RECORD_FILTER_NOTE, sideIdentifiers } from "./identifiers";
 import { noPairFamily, noPairReason, type NoPair, type NoPairCode, type PairClaim } from "./pairing";
 import { recordHubKey, sideRecordType } from "./records";
 import { redactText } from "./redact";
@@ -381,15 +381,4 @@ export function rejudgeSummary(result: RejudgeResult): string[] {
   for (const [code, n] of Object.entries(result.byReason).sort((x, y) => (y[1] ?? 0) - (x[1] ?? 0))) lines.push(`  ${code}: ${n}`);
   lines.push(`left open: ${result.stillOpen}; both sides owner-verified: ${result.keptVerified}; carrying a person's answer: ${result.keptOwner}`);
   return lines;
-}
-
-/** The identifier filter alone, as before the other rules (pure): kept for readers that ask only for it. */
-export function identifierReason(item: Pick<ReviewItem, "kind" | "candidates">, pages: ReadonlyMap<string, string | RejudgePage>): string | null {
-  if (item.kind !== "contradiction" || item.candidates.length !== 2) return null;
-  const [a, b] = item.candidates.map((c) => {
-    const known = c.page ? pages.get(c.page) : undefined;
-    const info = typeof known === "string" ? { title: known } : known;
-    return { title: info?.title ?? null, type: info?.type ?? null, text: c.text };
-  });
-  return differentSubjectSides(a, b);
 }

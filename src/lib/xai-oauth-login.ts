@@ -65,9 +65,6 @@ import {
   isOpenclawMaintenanceRefusal,
 } from "@/lib/openclaw-maintenance";
 
-/** The one profile id the xAI credential lives under, either mode. */
-export const XAI_PROFILE_ID = "xai:default";
-
 /**
  * How long the CLI may run before it has shown a URL. Generous for a Jetson
  * cold start (the CLI alone is several seconds there) and short enough that a

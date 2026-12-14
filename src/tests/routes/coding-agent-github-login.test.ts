@@ -20,7 +20,6 @@ const mocks = vi.hoisted(() => ({
   startDeviceLogin: vi.fn(async () => ({ userCode: "ABCD-1234", verificationUri: "https://github.com/login/device" })),
   pollDeviceLogin: vi.fn(async () => ({ status: "pending" as string, login: undefined as string | undefined })),
   cancelDeviceLogin: vi.fn(() => {}),
-  noteGitHubAccountChanged: vi.fn(() => {}),
 }));
 
 vi.mock("@/lib/owner-session", () => ({ hasPersonSession: mocks.hasPersonSession }));
@@ -30,7 +29,6 @@ vi.mock("@/lib/coding-github", () => ({
   pollDeviceLogin: mocks.pollDeviceLogin,
   cancelDeviceLogin: mocks.cancelDeviceLogin,
 }));
-vi.mock("@/lib/project-import", () => ({ noteGitHubAccountChanged: mocks.noteGitHubAccountChanged }));
 
 let POST: (req: Request) => Promise<Response>;
 let errorLog: ReturnType<typeof vi.spyOn>;
@@ -65,17 +63,11 @@ describe("the three known verbs still work", () => {
     expect(mocks.startDeviceLogin).toHaveBeenCalledTimes(1);
   });
 
-  it("polls one, and notes the account change when it connects", async () => {
+  it("polls one", async () => {
     mocks.pollDeviceLogin.mockResolvedValue({ status: "connected", login: "octocat" });
     const res = await POST(req({ action: "poll" }));
     expect(res.status).toBe(200);
     expect((await res.json()).status).toBe("connected");
-    expect(mocks.noteGitHubAccountChanged).toHaveBeenCalledTimes(1);
-  });
-
-  it("does not note an account change while the flow is still pending", async () => {
-    await POST(req({ action: "poll" }));
-    expect(mocks.noteGitHubAccountChanged).not.toHaveBeenCalled();
   });
 
   it("cancels one", async () => {

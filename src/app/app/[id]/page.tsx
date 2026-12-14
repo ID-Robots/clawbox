@@ -494,7 +494,7 @@ export default function StandaloneAppPage() {
   // Answers the KV requests a framed webapp posts — see src/lib/webapp-kv-bridge.ts.
   useEffect(() => attachWebappKvBridge(), []);
 
-  // The device's own wait mark, not a bare word. Same reason as OpenClawApp:
+  // The device's own wait mark, not a bare word.
   // ReconnectStage owns the FULL-SCREEN waits and portals to document.body,
   // which would black out everything behind this page.
   const loading = (

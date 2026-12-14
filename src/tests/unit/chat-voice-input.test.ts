@@ -6,34 +6,11 @@ import {
   classifyCaptureError,
   describeTranscribeFailure,
   formatRecordingClock,
-  mergeTranscript,
   pickRecordingMimeType,
   recordingFileName,
 } from "@/lib/chat-voice-input";
 
 // The logic behind the microphone button in the mascot chat composer. TASK-381.
-
-describe("mergeTranscript", () => {
-  it("keeps text the user already typed", () => {
-    // There is no undo in a chat composer: replacing the box would destroy
-    // half a typed sentence with no way to get it back.
-    expect(mergeTranscript("Remind me to", "call the supplier at four")).toBe(
-      "Remind me to call the supplier at four",
-    );
-  });
-
-  it("uses the transcript alone when nothing was typed", () => {
-    expect(mergeTranscript("", "hello there")).toBe("hello there");
-  });
-
-  it("does not leave a double space where the typed text ended", () => {
-    expect(mergeTranscript("Remind me to ", "call")).toBe("Remind me to call");
-  });
-
-  it("leaves the box untouched when nothing was heard", () => {
-    expect(mergeTranscript("half a sentence", "   ")).toBe("half a sentence");
-  });
-});
 
 describe("describeTranscribeFailure", () => {
   it("passes through a message written for a person", () => {

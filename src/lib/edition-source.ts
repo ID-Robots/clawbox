@@ -152,11 +152,6 @@ export function readEditionSource(): EditionSource {
   return fromEnv ? { edition: fromEnv, defaulted: false } : { edition: "openclaw", defaulted: true };
 }
 
-/** True while the box has both harnesses and no chosen agent (the lock reads `unselected`). */
-export function isEditionUnselected(): boolean {
-  return readEditionSource().unselected === true;
-}
-
 /**
  * The edition the lock file names, read through the descriptor it was checked
  * on: opened once with O_NOFOLLOW (a symlink fails to open at all, ELOOP), then
