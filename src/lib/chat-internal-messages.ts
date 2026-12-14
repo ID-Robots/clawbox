@@ -25,6 +25,17 @@ const INTER_SESSION_EXPLANATION =
 const BACKGROUND_TASK_OPENING = /^\s*A background task (?:completed|failed)\b/i;
 
 /**
+ * ClawBox's own word to the assistant that a coding run the chat asked for has
+ * ended (`buildChatNotice` in `coding-agent-notify.ts`): a `chat.send` turn,
+ * stored as `role: "user"`, that wakes the assistant to tell the owner how the
+ * run went. The assistant's answer is the owner's to read; the turn itself is
+ * an instruction, and the chat used to show it with its tag cut off
+ * (TASK-3511). Matched on the tag that opens it AND the tool it names, so a
+ * person who types the tag alone is still shown.
+ */
+const CODING_RUN_NOTICE = /^\s*\[Coding run run-[a-z0-9]+\] [^\n]*\bcoding_agent_status for run-[a-z0-9]+\b/;
+
+/**
  * True if this message is OpenClaw talking to itself rather than a person
  * talking to the agent.
  *
@@ -43,6 +54,9 @@ export function isInternalRoutingMessage(raw: unknown, text: string): boolean {
     }
   }
   if (!text) return false;
+  // Only as the user turn it is stored as: an assistant reply that quotes it is the assistant's own.
+  const role = (raw as { role?: unknown } | null)?.role;
+  if (typeof role === "string" && role.toLowerCase() === "user" && CODING_RUN_NOTICE.test(text)) return true;
   if (text.includes(INTER_SESSION_HEADER)) return true;
   if (text.includes(INTER_SESSION_EXPLANATION)) return true;
   // A completion envelope that reached us with both markers already stripped is

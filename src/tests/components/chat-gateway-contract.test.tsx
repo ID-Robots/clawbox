@@ -32,6 +32,9 @@ function assistantMessage(text: string, timestamp: number) {
 }
 
 let history: unknown[] = [];
+// What the next `chat.send`s are refused with: the error frame, and whether the
+// gateway also broadcasts the failure as a `chat` error for that run.
+let sendRefusals: Array<{ error: Record<string, unknown>; broadcast: boolean }> = [];
 const sent: Array<Record<string, unknown>> = [];
 const sockets: FakeGatewayWs[] = [];
 const socket = () => sockets[sockets.length - 1] ?? null;
@@ -65,6 +68,19 @@ class FakeGatewayWs {
     if (frame.method === "sessions.reset") {
       history = [];
       this.respond(id, {});
+      return;
+    }
+    const refusal = frame.method === "chat.send" ? sendRefusals.shift() : undefined;
+    if (refusal) {
+      const params = frame.params as Record<string, unknown>;
+      setTimeout(() => {
+        this.emit({ type: "res", id, ok: false, error: refusal.error });
+        if (refusal.broadcast) {
+          this.emit({ type: "event", event: "chat", payload: {
+            state: "error", runId: params.idempotencyKey, sessionKey: params.sessionKey, errorMessage: refusal.error.message,
+          } });
+        }
+      }, 0);
       return;
     }
     this.respond(id, { runId: "r1", status: "started" });
@@ -128,6 +144,7 @@ async function mountReady() {
 describe("gateway wire contract", () => {
   beforeEach(() => {
     history = [assistantMessage(SEED_TEXT, 500)];
+    sendRefusals = [];
     sent.length = 0;
     sockets.length = 0;
     resetHarnessCache();
@@ -217,5 +234,54 @@ describe("gateway wire contract", () => {
     expect((greets[0].params as Record<string, unknown>).message).toBe("hi");
     expect((greets[0].params as Record<string, unknown>).deliver).toBe(false);
     expect(greets).toHaveLength(1);
+  });
+
+  // TASK-3510: on a fresh trial box the opener's session is created while the
+  // claim's defaults still write openclaw.json, and the core refuses that
+  // chat.send with "retry" — once as the answer alone, once also broadcast as
+  // the run's `chat` error (the session-creation twin). Both words reached the
+  // owner as the first chat's only line.
+  it.each([
+    ["refused alone", { code: "INVALID_REQUEST", message: "Error: Session preparation changed; retry." }, false],
+    ["refused and broadcast", { code: "UNAVAILABLE", message: "The original absent session no longer has its prepared creation source" }, true],
+  ])("sends the opener again when the core says the session preparation changed (%s)", async (_label, error, broadcast) => {
+    history = [];
+    sendRefusals = [{ error, broadcast }];
+    render(<ChatPopup isOpen onClose={() => {}} />);
+    await waitFor(() => expect(framesFor("chat.send")).toHaveLength(2), { timeout: 10_000 });
+    const [first, second] = framesFor("chat.send").map((f) => f.params as Record<string, unknown>);
+    expect(second.message).toBe("hi");
+    expect(second.idempotencyKey).toBe(first.idempotencyKey);
+    await act(async () => { await new Promise((r) => setTimeout(r, 50)); });
+    expect(screen.queryByText(/preparation|creation source|went wrong|try again/i)).toBeNull();
+  });
+
+  // The owner left the tab while the send was being asked again: the refusal's
+  // broadcast twin for that run must not end it there either.
+  it("keeps a left tab's turn running when the refusal's broadcast twin arrives after the switch", async () => {
+    const message = "The original absent session no longer has its prepared creation source";
+    sendRefusals = [{ error: { code: "UNAVAILABLE", message }, broadcast: false }];
+    await mountReady();
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "hello there" } });
+    fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter" });
+    await waitFor(() => expect(framesFor("chat.send")).toHaveLength(1));
+    const first = framesFor("chat.send")[0].params as Record<string, unknown>;
+    const mainTab = () => screen.getAllByTestId("chat-tab")[0];
+    fireEvent.click(screen.getByTestId("chat-new-tab"));
+    await waitFor(() => expect(mainTab().getAttribute("aria-selected")).toBe("false"));
+    await act(async () => {
+      socket()!.emit({ type: "event", event: "chat", payload: { state: "error", runId: first.idempotencyKey, sessionKey: "agent:main:main", errorMessage: message } });
+    });
+    expect(mainTab().querySelector('[data-testid="chat-tab-busy"]')).not.toBeNull();
+    expect(mainTab().querySelector('[data-testid="chat-tab-unread"]')).toBeNull();
+    await waitFor(() => expect(framesFor("chat.send")).toHaveLength(2), { timeout: 10_000 });
+    const second = framesFor("chat.send")[1].params as Record<string, unknown>;
+    expect(second.idempotencyKey).toBe(first.idempotencyKey);
+    expect(second.sessionKey).toBe("agent:main:main");
+    fireEvent.click(mainTab());
+    await waitFor(() => expect(mainTab().getAttribute("aria-selected")).toBe("true"));
+    await screen.findByText(SEED_TEXT);
+    expect(mainTab().querySelector('[data-testid="chat-tab-busy"]')).not.toBeNull();
+    expect(screen.queryByText(/creation source|went wrong|try again/i)).toBeNull();
   });
 });
