@@ -24,6 +24,7 @@ import {
   AgentStartingTimeoutError,
   gatewayFrameError,
   isGatewayStartingRefusal,
+  isSessionPreparationRefusal,
   retryWhileAgentStarting,
 } from '@/lib/chat-gateway-starting'
 import { ClarifyPrompt, expireClarifyCard, upsertClarifyCard, type ClarifyCardState } from '@/lib/chat-clarify'
@@ -3535,6 +3536,10 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
           if (!payload) return
           const sk = payload.sessionKey as string
           const state = payload.state as string
+          // The broadcast twin of a send refused because its session's
+          // preparation changed (TASK-3510): the send path is already asking
+          // again under this run's key, so this frame ends nothing and says nothing.
+          if (state === 'error' && payload.runId === runIdRef.current && isSessionPreparationRefusal(payload.errorMessage)) return
           // Every run's frames, shown or not: the gateway sends this socket only
           // what it added since the last frame, so one skipped while another
           // tab was open would leave a gap once this one is back.
