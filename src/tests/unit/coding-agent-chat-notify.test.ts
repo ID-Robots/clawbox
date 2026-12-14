@@ -53,6 +53,7 @@ import {
 import { kvGet, kvGetAll } from "@/lib/kv-store";
 import { beginLiveTurn } from "@/lib/harness/hermes-live-turn";
 import { appendTranscript } from "@/lib/harness/transcript-store";
+import { projectGatewayHistory } from "@/lib/harness/openclaw-gateway-adapter";
 import { RUNNER_STEP } from "@/lib/coding-agent-progress";
 
 const SECRET_TASK = "Add the API key sk-live-DO-NOT-LEAK to config";
@@ -564,6 +565,24 @@ describe("what the notice says", () => {
         expect(message).toContain("run-k3x9q2ab");
         expect(message.startsWith(display)).toBe(true);
       }
+    }
+  });
+
+  // TASK-3511: OpenClaw stores the notice as a user turn, and the chat showed
+  // it — the tag cut off, the instruction to the assistant left on screen.
+  it("is never painted by the OpenClaw chat, while the assistant's answer to it is", () => {
+    const deliverable = { kind: "files", files: ["index.html"] } as unknown as CodingRun["deliverable"];
+    for (const status of ["completed", "failed", "gave_up", "stopped"] as const) {
+      const { message } = buildChatNotice(run({ status, deliverable, deliverableCheck: { ok: true, missing: null, checkedAt: 1 } }), "openclaw");
+      const { messages } = projectGatewayHistory([
+        { role: "user", content: [{ type: "text", text: "build me a timer app" }], timestamp: 1 },
+        { role: "user", content: [{ type: "text", text: message }], timestamp: 2 },
+        { role: "assistant", content: [{ type: "text", text: "The timer app is on your desktop." }], timestamp: 3 },
+      ], null);
+      expect(messages.map((m) => [m.role, m.text])).toEqual([
+        ["user", "build me a timer app"],
+        ["assistant", "The timer app is on your desktop."],
+      ]);
     }
   });
 
