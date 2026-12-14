@@ -8,7 +8,7 @@ import { get, set } from "@/lib/config-store";
 import { gatewayIsAbsent, restartGateway, setControlUiAllowedOrigins } from "@/lib/openclaw-config";
 import { restartGatewayAnsweringEarly } from "@/lib/gateway-hot-apply";
 import { GATEWAY_STOP_SETTLE_MS, gatewayStartPhase, waitForGatewayStartBeforeStop } from "@/lib/gateway-start-guard";
-import { gatewayRestartInFlight } from "@/lib/gateway-restart-tracker";
+import { gatewayRestartHold, gatewayRestartInFlight } from "@/lib/gateway-restart-tracker";
 import { getReachableIpv4 } from "@/lib/system-info";
 import { startRootStep } from "@/lib/root-step-runner";
 import { isSameOriginRequest } from "@/lib/same-origin";
@@ -153,7 +153,10 @@ export async function POST(request: Request) {
         // for 90 s and more while the wizard sat on "Saving the device name…"
         // (TASK-3533). A restart that is REFUSED is still reported.
         await restartGatewayAnsweringEarly();
-        gatewayRestarted = true;
+        // A restart still held here (a key save's stopped window, the gateway
+        // repair) waits in this process: systemd has not taken it, so it is
+        // not reported as done.
+        gatewayRestarted = gatewayRestartHold() === null;
       } catch (err) {
         console.warn("[hostname] Failed to restart the OpenClaw gateway:", err);
         gatewayGap = "restart";

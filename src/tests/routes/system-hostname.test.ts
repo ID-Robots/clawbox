@@ -268,6 +268,33 @@ describe("/setup-api/system/hostname POST", () => {
     }
   });
 
+  it("does not report a restart that is still held behind another window as done", async () => {
+    const realSetTimeout = globalThis.setTimeout;
+    const realTick = () => new Promise((resolve) => realSetTimeout(resolve, 5));
+    const { holdGatewayRestarts } = await import("@/lib/gateway-restart-tracker");
+    const release = holdGatewayRestarts();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      execFileMock.mockReturnValue({ stdout: "" });
+      getMock.mockResolvedValue("clawbox");
+      setControlUiAllowedOriginsMock.mockResolvedValue(true);
+      restartGatewayMock.mockReturnValue(new Promise(() => {}));
+      const mod = await import("@/app/setup-api/system/hostname/route");
+      const answer = mod.POST(makeRequest({ hostname: "kitchen" }));
+      let answered = false;
+      void answer.then(() => { answered = true; }, () => { answered = true; });
+      for (let i = 0; i < 400 && restartGatewayMock.mock.calls.length === 0; i++) await realTick();
+      await vi.advanceTimersByTimeAsync(5_000);
+      for (let i = 0; i < 400 && !answered; i++) await realTick();
+      const res = await answer;
+      expect(res.status).toBe(200);
+      expect(await res.json()).toMatchObject({ success: true, hostname: "kitchen", changed: true, gatewayRestarted: false });
+    } finally {
+      vi.useRealTimers();
+      release();
+    }
+  });
+
   // TASK-3533 round 2: on a fresh box the gateway's first start held the
   // origins write for 52 s and then refused it (its pre-start had rewritten
   // the file), and the wizard waited all of it for a 502.
