@@ -678,11 +678,15 @@ export async function publish(opts, deps) {
   deps.output("redeployment", `${redeploy.id} (${redeploy.state}, from ${redeploy.from})`);
   enter(deps, "retention");
   let deleted = [];
+  // The label goes on with every ready redeployment, also while retention is
+  // off: the first run that may delete then already knows which snapshot the
+  // deployment it replaces was built with.
+  const marked = redeploy.state === "READY" && await markLive(image, deps);
   if (redeploy.state !== "READY") log(`WARN: the redeployment is still ${redeploy.state}; no snapshot is deleted`);
   else if (result.previous === null || result.shared === null) log(`WARN: a previous ${ENV_KEY} could not be read back; no snapshot is deleted`);
   else if (!result.verified) log(`WARN: the new ${ENV_KEY} could not be read back; no snapshot is deleted`);
   else if (!deps.settings.pruneConfirmed) log("WARN: no run has been checked by hand yet (repository variable TRIAL_IMAGE_PRUNE_AFTER_HAND_CHECK=true switches retention on); no snapshot is deleted");
-  else if (!await markLive(image, deps)) log("WARN: the snapshot could not be marked as the website's; no snapshot is deleted");
+  else if (!marked) log("WARN: the snapshot could not be marked as the website's; no snapshot is deleted");
   else deleted = await prune(channel, image.id, deps, [result.previous, result.shared]);
   deps.output("deleted", deleted.join(" "));
   return { ...result, redeploy, deleted };

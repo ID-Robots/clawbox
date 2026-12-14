@@ -595,7 +595,7 @@ describe("redeployWebsite", () => {
 describe("publish", () => {
   const order = (calls: Call[]) => calls.map((c) => `${c.method} ${new URL(c.url).hostname}${new URL(c.url).pathname}`);
 
-  it("deletes nothing until a real run has been checked by hand, and still redeploys", async () => {
+  it("deletes nothing until a real run has been checked by hand, and still redeploys and labels the snapshot", async () => {
     const cloud = fakeCloud({
       envs: [{ id: "envp", key: ENV_KEY, target: ["production"] }],
       envValues: { envp: "4" },
@@ -607,7 +607,10 @@ describe("publish", () => {
     const result = await publish({ channel: "production", imageId: "5" }, deps);
     expect(result).toMatchObject({ verified: true, redeploy: { state: "READY" }, deleted: [] });
     // No API answer says which image the served deployment uses: nothing goes.
-    expect(cloud.calls.some((c) => c.method === "DELETE" || c.method === "PUT")).toBe(false);
+    // The label is set all the same: retention needs it once it is switched on.
+    expect(cloud.calls.some((c) => c.method === "DELETE")).toBe(false);
+    expect(cloud.calls.filter((c) => c.method === "PUT").map((c) => new URL(c.url).pathname)).toEqual(["/v1/images/5"]);
+    expect(cloud.images.get(5)!.labels[LIVE_LABEL]).toMatch(/^[0-9]+$/);
     expect(cloud.calls.some((c) => c.method === "POST")).toBe(true);
   });
 
@@ -734,6 +737,31 @@ describe("publish", () => {
     expect((put.body!.labels as Record<string, string>)[LIVE_LABEL]).toMatch(/^[0-9]+$/);
     expect(o.indexOf("PUT api.hetzner.cloud/v1/images/5")).toBeGreaterThan(o.indexOf("POST api.vercel.com/v13/deployments"));
     expect(o.indexOf("PUT api.hetzner.cloud/v1/images/5")).toBeLessThan(o.findIndex((c) => c.startsWith("DELETE")));
+  });
+
+  it("keeps the image a deployment checked by hand was built with when retention is switched on later", async () => {
+    // 1 went live and was checked by hand while retention was still off. 4 was
+    // written to the variable, but its redeployment failed: the website still
+    // serves the deployment built with 1 when the switch goes on and 5 goes out.
+    const opts: NonNullable<Parameters<typeof fakeCloud>[0]> = {
+      envs: [{ id: "envp", key: ENV_KEY, target: ["production"] }],
+      envValues: { envp: "2" },
+      deployments: prodDeployments,
+      images: [1, 2, 3, 4, 5].map((id) => snapshot(id, "production", `2026-12-0${id}T00:00:00Z`)),
+    };
+    const cloud = fakeCloud(opts);
+    const off = { TRIAL_IMAGE_PRUNE_AFTER_HAND_CHECK: "" };
+    quiet();
+    await expect(publish({ channel: "production", imageId: "1" }, makeDeps(cloud, off).deps)).resolves.toMatchObject({ redeploy: { state: "READY" }, deleted: [] });
+    expect(cloud.images.get(1)!.labels[LIVE_LABEL]).toMatch(/^[0-9]+$/);
+    opts.redeployState = "ERROR";
+    await expect(publish({ channel: "production", imageId: "4" }, makeDeps(cloud, off).deps)).rejects.toThrow(/ended ERROR/);
+    expect(cloud.images.get(4)!.labels[LIVE_LABEL]).toBeUndefined();
+    expect(cloud.calls.some((c) => c.method === "DELETE")).toBe(false);
+    opts.redeployState = "READY";
+    // Kept: 5 (published), 4 and 3 (with 5 the newest three), 1 (the replaced
+    // deployment's, by its label alone). Gone: 2.
+    await expect(publish({ channel: "production", imageId: "5" }, makeDeps(cloud).deps)).resolves.toMatchObject({ previous: "4", deleted: [2] });
   });
 
   it("deletes nothing when the snapshot cannot be labelled as the website's, or the redeployment is not ready yet", async () => {
