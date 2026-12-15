@@ -35,6 +35,7 @@ import {
   TRIAL_RECORD_KEY,
   TRIAL_DESKTOP_EVENT_KEY,
   applyTrialClaim,
+  applyTrialRelogin,
   consumeTrialLoginToken,
   isTrialBox,
   recordTrialDesktopEvent,
@@ -43,6 +44,7 @@ import {
   parseTrialClaim,
   readTrialBoxTunnelFile,
   readTrialClaimFile,
+  readTrialReloginFile,
   sha256Hex,
 } from "@/lib/trial";
 
@@ -211,6 +213,84 @@ describe("readTrialClaimFile", () => {
     await expect(readTrialClaimFile(dir, NOW, uid)).resolves.toEqual({ kind: "invalid" });
     write(JSON.stringify(raw()));
     await expect(readTrialClaimFile(dir, NOW + 60 * 60_000, uid)).resolves.toEqual({ kind: "invalid" });
+  });
+});
+
+describe("readTrialReloginFile (TASK-3569)", () => {
+  let dir: string;
+  const uid = process.getuid!();
+  const FRESH = "f".repeat(43);
+  beforeEach(() => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), "trial-relogin-"));
+    fs.chmodSync(dir, 0o750);
+  });
+  afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const write = (extra: Record<string, unknown> = {}) => {
+    const file = path.join(dir, "relogin.json");
+    fs.writeFileSync(file, JSON.stringify({ claimId: "claim_1", loginToken: FRESH, loginTokenExpiresAt: new Date(NOW + 120_000).toISOString(), ...extra }));
+    fs.chmodSync(file, 0o640);
+  };
+
+  it("reads the fresh login its owner alone can write, by the claim's rules", async () => {
+    await expect(readTrialReloginFile(dir, NOW, uid)).resolves.toEqual({ kind: "none" });
+    write();
+    await expect(readTrialReloginFile(dir, NOW, uid)).resolves.toEqual({
+      kind: "relogin", relogin: { claimId: "claim_1", loginToken: FRESH, loginTokenExpiresAt: new Date(NOW + 120_000).toISOString() },
+    });
+    await expect(readTrialReloginFile(dir, NOW, uid + 1)).resolves.toEqual({ kind: "untrusted" });
+  });
+
+  it("refuses a malformed token, an expiry that is not an ISO date, and an expired one", async () => {
+    for (const bad of [
+      { loginToken: "short" },
+      { loginToken: `${FRESH}/` },
+      { claimId: "a/b" },
+      { loginTokenExpiresAt: "Tue Dec 15 2026 12:00:00" },
+      { loginTokenExpiresAt: String(NOW + 120_000) },
+      { loginTokenExpiresAt: new Date(NOW).toISOString() },
+    ]) {
+      write(bad);
+      await expect(readTrialReloginFile(dir, NOW, uid), JSON.stringify(bad)).resolves.toEqual({ kind: "invalid" });
+    }
+  });
+});
+
+describe("applyTrialRelogin (TASK-3569)", () => {
+  const FRESH = "f".repeat(43);
+  const fresh = (extra: Record<string, unknown> = {}) => ({ claimId: "claim_1", loginToken: FRESH, loginTokenExpiresAt: new Date(NOW + 120_000).toISOString(), ...extra });
+
+  it("puts a fresh login in place of the spent one while the owner has no password, never the token itself", async () => {
+    vi.spyOn(fsp, "stat").mockResolvedValue({} as fs.Stats);
+    await applyTrialClaim(parseTrialClaim(raw(), NOW)!, NOW);
+    const claimed = store.get(TRIAL_RECORD_KEY) as Record<string, unknown>;
+    await expect(consumeTrialLoginToken(TOKEN, NOW + 1)).resolves.toBe(true);
+    await expect(consumeTrialLoginToken(FRESH, NOW + 2)).resolves.toBe(false);
+
+    await expect(applyTrialRelogin(fresh())).resolves.toBe("stored");
+    expect(store.get(TRIAL_RECORD_KEY)).toEqual({ ...claimed, loginTokenSha256: sha256Hex(FRESH), loginTokenExpiresAt: new Date(NOW + 120_000).toISOString() });
+    expect(store.has("trial_login_used_at")).toBe(false);
+    expect(store.get(TRIAL_PASSWORD_PENDING_KEY)).toBe(true);
+    expect(JSON.stringify([...store.entries()])).not.toContain(FRESH);
+    // The spent token stays spent; the fresh one signs in once, by the same path.
+    await expect(consumeTrialLoginToken(TOKEN, NOW + 3)).resolves.toBe(false);
+    await expect(consumeTrialLoginToken(FRESH, NOW + 4)).resolves.toBe(true);
+    await expect(consumeTrialLoginToken(FRESH, NOW + 5)).resolves.toBe(false);
+  });
+
+  it("stores nothing once the owner has a password, for another claim, or on a box without one", async () => {
+    vi.spyOn(fsp, "stat").mockResolvedValue({} as fs.Stats);
+    await expect(applyTrialRelogin(fresh())).resolves.toBe("not_claimed");
+    expect(store.size).toBe(0);
+    await applyTrialClaim(parseTrialClaim(raw(), NOW)!, NOW);
+    await consumeTrialLoginToken(TOKEN, NOW + 1);
+    store.set("password_configured_at", new Date(NOW + 60_000).toISOString());
+    const before = { record: store.get(TRIAL_RECORD_KEY), used: store.get("trial_login_used_at") };
+    await expect(applyTrialRelogin(fresh())).resolves.toBe("password_set");
+    store.delete("password_configured_at");
+    await expect(applyTrialRelogin(fresh({ claimId: "claim_2" }))).resolves.toBe("claim_mismatch");
+    expect({ record: store.get(TRIAL_RECORD_KEY), used: store.get("trial_login_used_at") }).toEqual(before);
+    expect(before.used).toEqual(expect.any(String));
+    await expect(consumeTrialLoginToken(FRESH, NOW + 2)).resolves.toBe(false);
   });
 });
 

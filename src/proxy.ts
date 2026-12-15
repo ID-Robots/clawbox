@@ -292,6 +292,8 @@ const TRIAL_PUBLIC_PATHS = new Set([
   "/setup-api/trial/apply",
   // The pool agent's hand-over of the named tunnel; the same rules as apply.
   "/setup-api/trial/tunnel",
+  // The pool agent's hand-over of a fresh login while the owner has no password (TASK-3569); the same rules.
+  "/setup-api/trial/relogin",
   // The one-time sign-in link the portal sends the owner to after a claim.
   "/trial-login",
 ]);

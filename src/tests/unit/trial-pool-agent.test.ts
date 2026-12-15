@@ -447,6 +447,9 @@ function world(opts: {
   ack?: Reply[];
   journey?: Reply[];
   tunnelRoute?: Reply[];
+  /** The relogin route: GET (passwordPending) and POST (the hand-over), TASK-3569. */
+  pending?: Reply[];
+  relogin?: Reply[];
   claimed?: boolean;
   record?: Record<string, unknown> | null;
   tunnel?: (string | null)[];
@@ -460,6 +463,8 @@ function world(opts: {
   const sleeps: number[] = [];
   const written: unknown[] = [];
   const handed: unknown[] = [];
+  const relogins: unknown[] = [];
+  let reloginsRemoved = 0;
   const marked: Record<string, unknown>[] = [];
   let removed = 0;
   let current = 0;
@@ -470,6 +475,8 @@ function world(opts: {
     ack: [...(opts.ack ?? [])],
     journey: [...(opts.journey ?? [])],
     tunnelRoute: [...(opts.tunnelRoute ?? [])],
+    pending: [...(opts.pending ?? [])],
+    relogin: [...(opts.relogin ?? [])],
   };
   let tunnel = [...(opts.tunnel ?? [TUNNEL])];
   const next = (q: Reply[], fallback: Reply): Reply => (q.length > 1 ? q.shift()! : q[0] ?? fallback);
@@ -500,6 +507,10 @@ function world(opts: {
       // The web server switched: run-tunnel.sh now records the named hostname.
       if (!(r instanceof Error) && r.status === 200) tunnel = [NAMED];
       return answer(r);
+    }
+    if (url === `${DEFAULTS.localUrl}${DEFAULTS.reloginPath}`) {
+      if ((init.method ?? "GET") === "GET") return answer(next(queues.pending, { status: 200, body: { ok: true, passwordPending: false } }));
+      return answer(next(queues.relogin, { status: 200, body: { ok: true } }));
     }
     if (url === `${PORTAL_URL}${PORTAL.ackPath}`) {
       opts.onAck?.();
@@ -537,12 +548,14 @@ function world(opts: {
     removeClaim: () => { removed += 1; },
     writeBoxTunnel: (t: unknown) => handed.push(t),
     removeBoxTunnel: () => undefined,
+    writeRelogin: (r: unknown) => relogins.push(r),
+    removeRelogin: () => { reloginsRemoved += 1; },
     desktopReached: () => !!opts.desktop,
     version: () => "4.4.2",
     sha: () => SHA,
   };
   const portalCalls = (p: string) => calls.filter((c) => c.url === `${PORTAL_URL}${p}` || c.url.startsWith(`${PORTAL_URL}${p}?`));
-  return { deps, calls, logs, sleeps, written, handed, marked, portalCalls, removed: () => removed };
+  return { deps, calls, logs, sleeps, written, handed, relogins, marked, portalCalls, removed: () => removed, reloginsRemoved: () => reloginsRemoved };
 }
 
 function expectNoSecretsIn(lines: string[]) {
@@ -1088,6 +1101,95 @@ describe("runClaimed", () => {
     expect(urls[0]).toBe(TUNNEL);
     expect(urls).not.toContain(NAMED);
     expect(w.logs).not.toContain(`tunnel moved: ${NAMED}`);
+  });
+
+  describe("a fresh login while the owner has no password (TASK-3569)", () => {
+    const FRESH = "F".repeat(43);
+    const LOGIN_ID = "lgn_0123456789";
+    const relogin = (extra: Record<string, unknown> = {}) => ({
+      claimId: "claim_123456789", loginId: LOGIN_ID, loginToken: FRESH, loginTokenExpiresAt: new Date(NOW + 120_000).toISOString(), ...extra,
+    });
+    const pending: Reply[] = [{ status: 200, body: { ok: true, passwordPending: true } }];
+    const acks = (w: ReturnType<typeof world>) => w.portalCalls(PORTAL.ackPath).map((c) => c.body);
+    const handOvers = (w: ReturnType<typeof world>) => w.calls.filter((c) => c.url === `${DEFAULTS.localUrl}${DEFAULTS.reloginPath}` && c.method === "POST");
+
+    it("says in each claimed ping whether the owner has a password, and polls for a claim only while they have none", async () => {
+      const set = world({ record });
+      await runFor(set, () => set.portalCalls(PORTAL.readyPath).length > 0);
+      expect(set.portalCalls(PORTAL.readyPath)[0].body).toMatchObject({ state: "claimed", passwordPending: false });
+      expect(set.portalCalls(PORTAL.claimPath)).toEqual([]);
+
+      // A web server that does not say: the field is left out, and nothing is polled.
+      const silent = world({ record, pending: [{ status: 503 }] });
+      await runFor(silent, () => silent.portalCalls(PORTAL.readyPath).length > 0);
+      expect(silent.portalCalls(PORTAL.readyPath)[0].body).not.toHaveProperty("passwordPending");
+      expect(silent.portalCalls(PORTAL.claimPath)).toEqual([]);
+
+      const none = world({ record, pending, claims: [{ status: 204 }] });
+      await runFor(none, () => none.portalCalls(PORTAL.claimPath).length >= 2);
+      expect(none.portalCalls(PORTAL.readyPath)[0].body).toMatchObject({ state: "claimed", passwordPending: true });
+      const ask = none.calls.find((c) => c.url === `${DEFAULTS.localUrl}${DEFAULTS.reloginPath}`)!;
+      expect(ask.method).toBe("GET");
+      expect(ask.headers.Authorization).toBeUndefined();
+      const poll = none.portalCalls(PORTAL.claimPath)[0];
+      expect(poll).toMatchObject({ method: "GET", url: `${PORTAL_URL}${PORTAL.claimPath}?vmId=vm-1`, body: undefined });
+      expect(poll.headers.Authorization).toBe(`Bearer ${SECRET}`);
+      expect(acks(none)).toEqual([]);
+    });
+
+    it("hands a fresh login for its own claim to the web server and acks it, never logging the token", async () => {
+      const w = world({ record, pending, claims: [{ status: 200, body: relogin() }], ack: [{ status: 503 }, { status: 200 }] });
+      await runFor(w, () => acks(w).length >= 2);
+      expect(w.relogins).toEqual([{ claimId: "claim_123456789", loginToken: FRESH, loginTokenExpiresAt: new Date(NOW + 120_000).toISOString() }]);
+      expect(handOvers(w).map((c) => c.body)).toEqual([{ claimId: "claim_123456789" }]);
+      expect(handOvers(w)[0].headers.Authorization).toBeUndefined();
+      expect(w.reloginsRemoved()).toBe(1);
+      // Sent again after a 5xx, within the portal's wait.
+      expect(acks(w)).toEqual(Array(2).fill({ vmId: "vm-1", claimId: "claim_123456789", loginId: LOGIN_ID, ok: true }));
+      expect(w.portalCalls(PORTAL.ackPath)[1].headers.Authorization).toBe(`Bearer ${SECRET}`);
+      // The claim's own marker and file are not touched.
+      expect(w.marked).toEqual([]);
+      expect(w.written).toEqual([]);
+      expect(w.logs).toContain("re-login lgn_0123…: stored");
+      expect(w.logs.join("\n")).not.toContain(FRESH);
+      expectNoSecretsIn(w.logs);
+    });
+
+    it("answers password_set when the owner has set a password meanwhile", async () => {
+      const w = world({ record, pending, claims: [{ status: 200, body: relogin() }], relogin: [{ status: 409, body: { ok: false, code: "password_set" } }] });
+      await runFor(w, () => acks(w).length > 0);
+      expect(acks(w)).toEqual([{ vmId: "vm-1", claimId: "claim_123456789", loginId: LOGIN_ID, ok: false, error: "password_set" }]);
+      expect(w.reloginsRemoved()).toBe(1);
+      expect(w.logs.join("\n")).not.toContain(FRESH);
+    });
+
+    it("refuses a fresh login for another claim, or with a bad token or expiry, without handing it over", async () => {
+      const cases: [Record<string, unknown>, string][] = [
+        [relogin({ claimId: "claim_other" }), "claim_mismatch"],
+        [relogin({ loginToken: "short" }), "invalid_login"],
+        [relogin({ loginTokenExpiresAt: "Tue Dec 15 2026 12:00:00" }), "invalid_login"],
+        [relogin({ loginTokenExpiresAt: new Date(NOW - 1).toISOString() }), "invalid_login"],
+      ];
+      for (const [payload, error] of cases) {
+        const w = world({ record, pending, claims: [{ status: 200, body: payload }] });
+        await runFor(w, () => acks(w).length > 0);
+        expect(acks(w), error).toEqual([{ vmId: "vm-1", claimId: payload.claimId, loginId: LOGIN_ID, ok: false, error }]);
+        expect(w.relogins).toEqual([]);
+        expect(handOvers(w)).toEqual([]);
+        expect(w.logs.join("\n")).not.toContain(FRESH);
+      }
+    });
+
+    it("leaves a claim without a loginId alone: nothing applied, nothing acked", async () => {
+      const w = world({ record, pending, claims: [{ status: 200, body: validClaim() }] });
+      await runFor(w, () => w.logs.includes("claim poll: not a re-login, left alone"));
+      expect(w.logs).toContain("claim poll: not a re-login, left alone");
+      expect(acks(w)).toEqual([]);
+      expect(w.written).toEqual([]);
+      expect(w.relogins).toEqual([]);
+      expect(w.calls.filter((c) => c.url.endsWith(DEFAULTS.applyPath))).toEqual([]);
+      expectNoSecretsIn(w.logs);
+    });
   });
 });
 

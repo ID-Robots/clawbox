@@ -31,12 +31,14 @@ export const TRIAL_ENV_PATH = "/etc/clawbox/trial.env";
 export const TRIAL_CLAIM_DIR = "/run/clawbox-trial";
 export const TRIAL_CLAIM_FILE = "claim.json";
 export const TRIAL_BOX_TUNNEL_FILE = "box-tunnel.json";
+/** A fresh one-time login for the claim's owner while they have no password (TASK-3569). */
+export const TRIAL_RELOGIN_FILE = "relogin.json";
 /** The owner's first desktop, left for the pool agent to report (it holds the bearer). */
 export function trialDesktopMarkerPath(): string {
   return path.join(DATA_DIR, "trial-desktop-reached");
 }
 
-/** Written once, by the apply. */
+/** Written by the apply; its login only by a re-login (`applyTrialRelogin`). */
 export const TRIAL_RECORD_KEY = "trial";
 /** Each written by its own writer, so no two read-modify-write the same value. */
 export const TRIAL_LOGIN_USED_KEY = "trial_login_used_at";
@@ -199,6 +201,34 @@ export async function readTrialClaimFile(dir = TRIAL_CLAIM_DIR, now = Date.now()
   return claim ? { kind: "claim", claim } : { kind: "invalid" };
 }
 
+export interface TrialRelogin {
+  claimId: string;
+  loginToken: string;
+  loginTokenExpiresAt: string;
+}
+
+export type TrialReloginRead =
+  | { kind: "relogin"; relogin: TrialRelogin }
+  | { kind: "none" }
+  | { kind: "untrusted" }
+  | { kind: "invalid" };
+
+const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/;
+
+/** The re-login the pool agent left (see readAgentFile): the claim's id, a token, an ISO expiry not past. */
+export async function readTrialReloginFile(dir = TRIAL_CLAIM_DIR, now = Date.now(), ownerUid = 0): Promise<TrialReloginRead> {
+  const read = await readAgentFile(dir, TRIAL_RELOGIN_FILE, ownerUid);
+  if (read.kind !== "json") return read;
+  const r = read.raw as Record<string, unknown> | null;
+  if (!r || typeof r !== "object") return { kind: "invalid" };
+  if (typeof r.claimId !== "string" || !ID_RE.test(r.claimId)) return { kind: "invalid" };
+  if (typeof r.loginToken !== "string" || !TRIAL_LOGIN_TOKEN_RE.test(r.loginToken)) return { kind: "invalid" };
+  const expires = typeof r.loginTokenExpiresAt === "string" && ISO_DATE_RE.test(r.loginTokenExpiresAt) ? Date.parse(r.loginTokenExpiresAt) : NaN;
+  if (!Number.isFinite(expires) || expires <= now) return { kind: "invalid" };
+  const loginTokenExpiresAt = new Date(Math.min(expires, now + TRIAL_LOGIN_MAX_LIFETIME_MS)).toISOString();
+  return { kind: "relogin", relogin: { claimId: r.claimId, loginToken: r.loginToken, loginTokenExpiresAt } };
+}
+
 export type TrialBoxTunnelRead =
   | { kind: "tunnel"; hostname: string; token: string }
   | { kind: "none" }
@@ -308,6 +338,28 @@ export async function applyTrialClaim(claim: TrialClaim, now = Date.now()): Prom
       [TRIAL_CLAWAI_PENDING_KEY]: claim.clawaiToken ? claim.claimId : undefined,
     });
     return { ok: true, already: false, record };
+  });
+}
+
+export type TrialReloginResult = "stored" | "password_set" | "claim_mismatch" | "not_claimed";
+
+/**
+ * A fresh one-time login for the owner of the claim the box holds, while they
+ * have no password of their own (SPEC 3a, TASK-3569): its SHA-256 and expiry
+ * replace the spent ones and the used mark is cleared, under the lock the
+ * token's one use takes. Once a password is set nothing is stored.
+ */
+export async function applyTrialRelogin(login: TrialRelogin): Promise<TrialReloginResult> {
+  return withTrialLock(async (): Promise<TrialReloginResult> => {
+    const record = await readTrialRecord();
+    if (!record) return "not_claimed";
+    if (record.claimId !== login.claimId) return "claim_mismatch";
+    if (!(await trialPasswordPending())) return "password_set";
+    await setMany({
+      [TRIAL_RECORD_KEY]: { ...record, loginTokenSha256: sha256Hex(login.loginToken), loginTokenExpiresAt: login.loginTokenExpiresAt },
+      [TRIAL_LOGIN_USED_KEY]: undefined,
+    });
+    return "stored";
   });
 }
 /**
