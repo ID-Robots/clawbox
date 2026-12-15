@@ -170,18 +170,18 @@ describe("parseReleaseHighlights on the releases this repo shipped", () => {
     const { whatsNewEn } = await import("@/lib/edition-translations/en-whats-new");
     const { WHATS_NEW_HIGHLIGHTS } = await import("@/lib/whats-new");
     // The phone and the app highlights carry a clip and its poster; One
-    // Claude sign-in has none.
+    // Claude sign-in carries a picture.
     const clip = (slug: string) => ({
       src: `https://docs.clawbox.com/whats-new/4.5.0/${slug}.webm`,
       poster: `https://docs.clawbox.com/whats-new/4.5.0/${slug}.webp`,
       kind: "video",
     });
-    const media = [clip("phone"), null, clip("make-an-app")];
+    const media = [clip("phone"), { src: "https://docs.clawbox.com/whats-new/4.5.0/one-claude-sign-in.webp", kind: "image" }, clip("make-an-app")];
     expect(parseReleaseHighlights(notes("4.5.0"), 100)).toEqual(
       WHATS_NEW_HIGHLIGHTS.map((item, i) => ({ title: whatsNewEn[item.title], body: whatsNewEn[item.body], media: media[i] })),
     );
     // docs.clawbox.com is docs-site/'s static export: each file is in the repo, small.
-    for (const url of media.flatMap((m) => (m ? [m.src, m.poster] : []))) {
+    for (const url of media.flatMap((m) => (m ? [m.src, m.poster].filter((u): u is string => !!u) : []))) {
       const file = path.join(process.cwd(), "docs-site", new URL(url).pathname);
       expect(fs.statSync(file).size, url).toBeLessThan(1.5 * 1024 * 1024);
     }
