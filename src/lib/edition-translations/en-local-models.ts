@@ -274,4 +274,27 @@ export const localModelsEn: Record<string, string> = {
   "localModels.sttEndpoint.error.badResponse": "The server's answer was not what a speech-to-text server sends.",
   "localModels.sttEndpoint.error.locked": "Local-only AI is on: the cloud cannot transcribe recordings on this box.",
   "localModels.sttEndpoint.error.generic": "That did not work. Try again in a moment.",
+
+  // === App keys (TASK-3509) ===
+  // Settings → Local AI → App keys (AppKeysCard): each app's own key to the
+  // box's local model, what it has used, and Revoke behind a second tap.
+  "localModels.appKeys.title": "App keys",
+  "localModels.appKeys.hint": "Apps on this box call the local model with a key of their own, so their use is counted per app and you can revoke a key. Only the model on this device answers them.",
+  "localModels.appKeys.loading": "Reading the app keys…",
+  "localModels.appKeys.empty": "No app has a key yet. An app gets one when it starts or first asks for the local model.",
+  "localModels.appKeys.readFailed": "The app keys could not be read.",
+  "localModels.appKeys.retry": "Retry",
+  "localModels.appKeys.active": "Active",
+  "localModels.appKeys.revoked": "Revoked",
+  "localModels.appKeys.usage": "Requests: {requests} · Tokens: {prompt} in, {completion} out",
+  "localModels.appKeys.lastUsed": "Last used {when}",
+  "localModels.appKeys.neverUsed": "Not used yet",
+  "localModels.appKeys.revoke": "Revoke",
+  "localModels.appKeys.revokeLabel": "Revoke the key of {name}",
+  "localModels.appKeys.revokeQuestion": "{name} will no longer reach the local model, and it will not get a new key.",
+  "localModels.appKeys.revokeConfirm": "Revoke key",
+  "localModels.appKeys.revoking": "Revoking…",
+  "localModels.appKeys.cancel": "Cancel",
+  "localModels.appKeys.revokeFailed": "The key could not be revoked. Try again.",
+  "localModels.appKeys.ownerOnly": "Only the box owner can revoke a key.",
 };

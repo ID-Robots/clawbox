@@ -158,6 +158,9 @@ const BOX_AI_SETTINGS_API: ReadonlySet<string> = new Set([
   "/setup-api/hermes/clawai",
   "/setup-api/local-ai",
   "/setup-api/local-ai/exclusive",
+  // Revoking an app's key to the local AI (TASK-3509). Its `/issue` sibling
+  // stays every user's: it hands a web app on their desktop its key.
+  "/setup-api/local-ai/app-keys",
   "/setup-api/local-models",
   "/setup-api/ollama/pull",
   "/setup-api/ollama/delete",

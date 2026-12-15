@@ -780,3 +780,37 @@ describe("bringing the desktop's app servers back at boot", () => {
     expect(started).toEqual(["hello-app"]);
   });
 });
+
+describe("the box's local AI in the start command's environment (TASK-3509)", () => {
+  // Writes down what it was started with, then serves like SERVER_JS.
+  const ENV_SERVER_JS = `
+const http = require("http");
+const fs = require("fs");
+fs.writeFileSync("server.pid", String(process.pid));
+fs.writeFileSync("ai-env.json", JSON.stringify({ base: process.env.CLAWBOX_AI_BASE_URL ?? null, key: process.env.CLAWBOX_AI_KEY ?? null }));
+http.createServer((_q, r) => r.end("ok")).listen(Number(process.env.PORT), "127.0.0.1");
+`;
+
+  async function startAndRead(): Promise<{ base: string | null; key: string | null }> {
+    fs.writeFileSync(path.join(project, "server-env.js"), ENV_SERVER_JS);
+    const outcome = await start.startServerApp({ id: "hello-app", directory: project, manifest: manifestFor(await freePort(), "node server-env.js"), searchPath, noScope: true });
+    expect(outcome).toEqual({ ok: true });
+    return JSON.parse(fs.readFileSync(path.join(project, "ai-env.json"), "utf-8"));
+  }
+
+  it("carries the app's own key beside PORT, the same key the app gets at every start", async () => {
+    const seen = await startAndRead();
+    const keys = await import("@/lib/local-ai-app-keys");
+    expect(seen.base).toMatch(/^http:\/\/127\.0\.0\.1(:\d+)?\/setup-api\/local-ai\/apps\/v1$/);
+    expect(seen.key).toMatch(/^clawbox-app-[0-9a-f]{64}$/);
+    expect(await keys.issueAppKey("hello-app")).toBe(seen.key);
+    expect(await keys.verifyAppKey(seen.key)).toMatchObject({ ok: true, record: { app: "hello-app" } });
+  });
+
+  it("carries neither once the owner revoked the app's key, and the app still starts", async () => {
+    const keys = await import("@/lib/local-ai-app-keys");
+    await keys.issueAppKey("hello-app");
+    await keys.revokeAppKey("hello-app");
+    expect(await startAndRead()).toEqual({ base: null, key: null });
+  });
+});

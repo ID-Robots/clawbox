@@ -15,6 +15,7 @@ import EmbeddingModelCard from "@/components/local-ai/EmbeddingModelCard";
 import WhisperSizesCard from "@/components/local-ai/WhisperSizesCard";
 import SttEndpointCard from "@/components/local-ai/SttEndpointCard";
 import ExternalEngineCard from "@/components/local-ai/ExternalEngineCard";
+import AppKeysCard from "@/components/local-ai/AppKeysCard";
 import { useRealClawBoxOnly } from "@/components/RealClawBoxOnlyDialog";
 import { EXTERNAL_ENGINE_PROVIDER } from "@/lib/external-engine-shared";
 
@@ -864,6 +865,9 @@ export default function LocalAiPanel({ active, edition }: { active: boolean; edi
       {/* The owner's own OpenAI-compatible server as Local AI (TASK-2376), on
           both editions. */}
       <ExternalEngineCard onChanged={afterInstall} />
+
+      {/* Each app's own key to the box's local model, its use, and Revoke (TASK-3509). */}
+      <AppKeysCard />
 
       {GROUPS.map((group) => {
         const entries = snapshot.models.filter((m) => m.kind === group.kind);

@@ -23,6 +23,7 @@ import { apps } from "@/lib/desktop-apps";
 import { I18nProvider, useT } from "@/lib/i18n";
 import { handoffSettingsSection, STANDALONE_SETTINGS_SECTION_PARAM } from "@/lib/ui-events";
 import { attachWebappKvBridge } from "@/lib/webapp-kv-bridge";
+import { attachWebappAiBridge } from "@/lib/webapp-ai-bridge";
 import type { InstalledMeta } from "@/lib/store-categories";
 import { HARNESS_ONLY_APP_IDS, hiddenAppIdsForHarness } from "@/lib/desktop-app-editions";
 import type { StoreApp } from "@/components/AppStore";
@@ -493,6 +494,8 @@ export default function StandaloneAppPage() {
 
   // Answers the KV requests a framed webapp posts — see src/lib/webapp-kv-bridge.ts.
   useEffect(() => attachWebappKvBridge(), []);
+  // Hands a framed webapp its key to the box's local AI — src/lib/webapp-ai-bridge.ts.
+  useEffect(() => attachWebappAiBridge(), []);
 
   // The device's own wait mark, not a bare word.
   // ReconnectStage owns the FULL-SCREEN waits and portals to document.body,

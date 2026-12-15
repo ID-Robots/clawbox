@@ -68,6 +68,8 @@ import { findSystemdTool, probeSystemdRun, scopeEnv } from "@/lib/coding-run-uni
 import { isInside } from "@/lib/file-guard";
 import { appMemoryLimits } from "@/lib/box-memory-policy";
 import { clearAppStartFailure, recordAppStartFailure } from "@/lib/app-start-failure";
+import { APP_AI_BASE_PATH, issueAppKey } from "@/lib/local-ai-app-keys";
+import { getLocalAiProxyRootUrl } from "@/lib/local-ai-proxy-url";
 
 /** Every unit this module is ever allowed to name. */
 export const APP_UNIT_PREFIX = "clawbox-app-";
@@ -653,6 +655,23 @@ export function startServerApp(input: StartServerAppInput): Promise<StartOutcome
   return attempt;
 }
 
+/**
+ * The box's local AI for the app's server (TASK-3509): the address and the
+ * app's own key (src/lib/local-ai-app-keys.ts), the same key at every start.
+ * Nothing when the owner revoked it or the key cannot be had — the app starts
+ * either way.
+ */
+async function appLocalAiEnv(id: string): Promise<Record<string, string>> {
+  try {
+    const key = await issueAppKey(id);
+    if (!key) return {};
+    return { CLAWBOX_AI_BASE_URL: `${getLocalAiProxyRootUrl()}${APP_AI_BASE_PATH}`, CLAWBOX_AI_KEY: key };
+  } catch (err) {
+    console.warn(`[app-server-start] ${id}: no local AI key: ${err instanceof Error ? err.message : String(err)}`);
+    return {};
+  }
+}
+
 async function startOnce(input: StartServerAppInput): Promise<StartOutcome> {
   const { id, directory, manifest, searchPath } = input;
   const port = manifest.port;
@@ -685,7 +704,7 @@ async function startOnce(input: StartServerAppInput): Promise<StartOutcome> {
 
   const logFile = appServerLogPath(id);
   await fs.promises.mkdir(path.dirname(logFile), { recursive: true });
-  const env = appCommandEnv(searchPath, directory, { PORT: String(port) });
+  const env = appCommandEnv(searchPath, directory, { PORT: String(port), ...(await appLocalAiEnv(id)) });
 
   const probe = input.noScope ? null : await probeSystemdRun();
   const scoped = probe?.available && probe.path ? buildAppScopeArgv(probe.path, id, Date.now().toString(36), command) : null;

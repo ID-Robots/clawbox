@@ -600,7 +600,16 @@ describe("proxy", () => {
       expect(re.test("/_next/static/chunk.js")).toBe(false);
     });
 
-    it.each(["/setup-api/wifi/scan", "/setup-api/system/power", "/setup-api/setup/reset", "/setup-api/clawkeep/backup"])("shields %s once setup is complete and auth is active", async (p) => {
+    it.each([
+      "/setup-api/wifi/scan",
+      "/setup-api/system/power",
+      "/setup-api/setup/reset",
+      "/setup-api/clawkeep/backup",
+      // The owner's list and revoke of app keys, and the web bridge's key
+      // route, sit outside the public /setup-api/local-ai/apps prefix (TASK-3509).
+      "/setup-api/local-ai/app-keys",
+      "/setup-api/local-ai/app-keys/issue",
+    ])("shields %s once setup is complete and auth is active", async (p) => {
       process.env.SESSION_SECRET = "test-secret";
       markSetupComplete();
       vi.resetModules();
@@ -619,6 +628,9 @@ describe("proxy", () => {
       "/setup-api/local-ai/llamacpp/v1/chat/completions",
       "/setup-api/local-ai/ollama/api/chat",
       "/setup-api/local-ai/embed/v1/embeddings",
+      // An app's own key to the box's local model (TASK-3509): a server app or a
+      // sandboxed web app has no cookie; the route checks the key itself.
+      "/setup-api/local-ai/apps/v1/chat/completions",
     ])("passes %s through with no session — the proxy verifies its own bearer", async (p) => {
       // OpenClaw is a separate process with no cookie. A 401 from here would
       // trip its auth-failure cooldown; for the embed prefix it would also
