@@ -6,7 +6,9 @@
 // the Tool Search controls. Gemma 4 E2B, the ~2B model llama.cpp serves on the
 // box, drowns in it: it answered a Bulgarian question in Russian, recited its
 // own rules and gave up on "make me an app" after one tool_search. With this
-// prompt and six tools it does what it is asked (reports/clawbox/local-ai/BENCHMARK.md).
+// prompt and its few tools it does what it is asked (reports/clawbox/local-ai/BENCHMARK.md).
+// What it cannot do itself (building, coding, long research) it hands to a
+// Coding Agent run on one of the owner's cloud providers.
 //
 // Everything here is pure, so the plugin's decisions are testable off the box
 // (src/tests/unit/openclaw-local-lean-plugin.test.ts).
@@ -33,6 +35,9 @@ export const LEAN_TOOLS = Object.freeze([
   "web_fetch",
   "web_search",
   "clawbox__browser_open",
+  "clawbox__code_project_init",
+  "clawbox__coding_agent_run",
+  "clawbox__coding_agent_status",
 ]);
 
 /** Turns that keep OpenClaw's full prompt: their contracts (HEARTBEAT_OK, memory flush) live in it. */
@@ -243,6 +248,8 @@ export function leanSystemPrompt(opts = {}) {
     `- Read a web page: ${call("web_fetch", '"url": "https://..."')}.`,
     `- Search the web: ${call("web_search", '"query": "..."')}.`,
     `- Open a page in the desktop browser: ${call("clawbox__browser_open", '"url": "https://..."')}.`,
+    `- A task too big for you (coding, a real app, research, or the user asks for an agent): first ${call("clawbox__code_project_init", '"project_id": "my-app", "name": "My App"')}, then ${call("clawbox__coding_agent_run", '"project_id": "my-app", "task": "..."')}; set "provider" only if the user names one: "anthropic" (Claude), "openai" (Codex), "clawbox-ai". A cloud model does it in the background: say so and stop.`,
+    `- A coding run finished: ${call("clawbox__coding_agent_status", '"run_id": "run-..."')} and tell the user what it did.`,
     "",
     `Today is ${opts.today || todayLine()}.`,
   ].join("\n");

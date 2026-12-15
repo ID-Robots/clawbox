@@ -50,13 +50,30 @@ function run(cfg: unknown, core2026_11_5 = true): { cfg: Config; changed: boolea
 }
 
 const SIX = { allow: [...LEAN_TOOLS] };
+// The list ClawBox wrote before the Coding Agent tools joined it (TASK-3583).
+const BEFORE = { allow: ["read", "write", "clawbox__webapp_create", "web_fetch", "web_search", "clawbox__browser_open"] };
 const primary = (model: string) => ({ agents: { defaults: { model: { primary: model, fallbacks: [] } } } });
 
 describe.skipIf(!hasPython3)("gateway-pre-start.sh — the on-device model's tools by config", () => {
-  it("writes the plugin's own six, in its order", () => {
+  it("writes the plugin's own list, in its order", () => {
     const { cfg } = run(primary("llamacpp/gemma4-e2b-it-q4_0"));
     expect((cfg.tools as Config).byProvider).toEqual({ llamacpp: SIX });
-    expect(LEAN_TOOLS).toHaveLength(6);
+    expect(LEAN_TOOLS).toContain("clawbox__code_project_init");
+    expect(LEAN_TOOLS).toContain("clawbox__coding_agent_run");
+    expect(LEAN_TOOLS).toContain("clawbox__coding_agent_status");
+  });
+
+  it("replaces the list it wrote before the Coding Agent tools, and only that", () => {
+    const saved = { tools: { toolSearch: { enabled: false }, byProvider: { llamacpp: BEFORE, openai: { deny: ["exec"] } } } };
+    const { cfg, changed } = run(saved);
+    expect(changed).toBe(true);
+    expect(cfg.tools).toEqual({ toolSearch: { enabled: false }, byProvider: { llamacpp: SIX, openai: { deny: ["exec"] } } });
+    expect(run(cfg).changed).toBe(false);
+    // In another order it is the owner's, and stays.
+    const owners = { tools: { byProvider: { llamacpp: { allow: [...BEFORE.allow].reverse() } } } };
+    expect(run(owners)).toMatchObject({ cfg: owners, changed: false });
+    // An older core takes it off, as it takes its own off.
+    expect(run({ tools: { byProvider: { llamacpp: BEFORE } } }, false).cfg).toEqual({ tools: {} });
   });
 
   it("narrows the llamacpp provider on a 2026.11.5 core, keeping the rest of the tools block", () => {

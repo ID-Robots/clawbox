@@ -8,6 +8,7 @@ import { ownerStopRefusal, ownerStopWorkForRun, releaseOwnerStopHold } from "@/l
 import { pushPendingAction } from "@/lib/pending-actions";
 import { findChatOrigin, forgetRunChatOrigin, recordRunChatOrigin } from "@/lib/coding-agent-notify";
 import { chatOriginKey } from "@/lib/chat-tabs";
+import { standByLocalChatModelSoon } from "@/lib/local-ai-runtime";
 
 export const dynamic = "force-dynamic";
 
@@ -197,6 +198,16 @@ export async function POST(request: Request) {
       `coding-run:${run.id}`,
     );
     if (holdWork && askedAgain) releaseOwnerStopHold(holdWork);
+    // A run on a cloud provider needs the memory the on-device chat model
+    // holds (TASK-3583): it stands by once the turn that asked for the run has
+    // its reply, not after the idle standby — a queued run too, which starts
+    // within minutes. A run on the box's own engine needs that model. Best
+    // effort: never the start's failure.
+    if (run.provider !== "local") {
+      void standByLocalChatModelSoon().catch((err: unknown) => {
+        console.warn("[coding-agent/run] could not stand the local model by:", err instanceof Error ? err.message : err);
+      });
+    }
     return NextResponse.json({ started: !queued, queued, run }, { status: 202 });
   } catch (err) {
     // The start the desktops were told of will not happen: they re-read, and

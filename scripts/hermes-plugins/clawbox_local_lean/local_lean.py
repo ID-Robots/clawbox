@@ -8,7 +8,9 @@ tool schemas — 16,053 prompt tokens before the person's first word. Asked
 "направи ми проста todo страница", the model answered in English with a
 plain-text list and made nothing. With this prompt and six tools it answers in
 Bulgarian and calls ``mcp__clawbox__webapp_create`` (1.3-1.7k prompt tokens a
-call). The OpenClaw edition does the same through its clawbox-local-lean plugin
+call). What it cannot do itself it hands to a Coding Agent run on one of the
+owner's cloud providers (``code_project_init`` and the ``coding_agent_*`` tools,
+TASK-3583). The OpenClaw edition does the same through its clawbox-local-lean plugin
 (scripts/openclaw-plugins/clawbox-local-lean/local-lean.mjs); this is its
 Hermes twin, and the prompt, the six tools and the language detector are kept
 in step with it (src/tests/unit/hermes-local-lean-plugin.test.ts).
@@ -60,6 +62,9 @@ LEAN_TOOLS = (
     ("mcp", "browser_open"),
     ("core", "read_file"),
     ("core", "write_file"),
+    ("mcp", "code_project_init"),
+    ("mcp", "coding_agent_run"),
+    ("mcp", "coding_agent_status"),
 )
 
 
@@ -250,6 +255,16 @@ def _tool_lines(names: dict[str, str]) -> list[str]:
     files = [f'{tool} with {args}' for tool, args in (("read_file", '{"path": "..."}'), ("write_file", '{"path": "...", "content": "..."}')) if tool in names]
     if files:
         lines.append("- Read or write a file: call " + " or ".join(files) + ".")
+    if "coding_agent_run" in names and "code_project_init" in names:
+        lines.append(
+            "- A task too big for you (coding, a real app, research, or the user asks for an agent): first call "
+            f'{names["code_project_init"]} with {{"project_id": "my-app", "name": "My App"}}, then call '
+            f'{names["coding_agent_run"]} with {{"project_id": "my-app", "task": "..."}}; set "provider" only if the '
+            'user names one: "anthropic" (Claude), "openai" (Codex), "clawbox-ai". A cloud model does it in the '
+            "background: say so and stop.")
+    if "coding_agent_status" in names:
+        lines.append(f'- A coding run finished: call {names["coding_agent_status"]} with {{"run_id": "run-..."}} '
+                     "and tell the user what it did.")
     return lines
 
 

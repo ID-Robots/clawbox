@@ -106,6 +106,18 @@ describe("the prompt build answer", () => {
     expect(direct).not.toContain("dispatch_action");
   });
 
+  it("hands a task too big for the local model to a Coding Agent run on a cloud provider (TASK-3583)", () => {
+    const direct = leanSystemPrompt({ toolSearch: false });
+    // A run needs a place to work: a new project first, then the run on it.
+    expect(direct).toContain('first call clawbox__code_project_init with {"project_id": "my-app", ');
+    expect(direct).toContain('then call clawbox__coding_agent_run with {"project_id": "my-app", "task": ');
+    expect(direct).toContain('call clawbox__coding_agent_status with {"run_id": ');
+    // Any provider the owner has connected, named only when the user names one —
+    // never the box's own engine, which is this model.
+    for (const provider of ['"anthropic"', '"openai"', '"clawbox-ai"']) expect(direct).toContain(provider);
+    expect(direct).not.toContain('"local"');
+  });
+
   it("follows the core's Tool Search setting", () => {
     const off = promptBuild({ prompt: "x" }, { modelProviderId: "llamacpp" }, { tools: { toolSearch: false } }, NOW) as { systemPrompt: string };
     expect(off.systemPrompt).not.toContain("dispatch_action");
@@ -231,12 +243,12 @@ describe("the tool names it relies on", () => {
   });
 
   it("names MCP tools the server registers for the OpenClaw edition", () => {
-    const sources = ["mcp/tools/desktop.ts", "mcp/tools/browser.ts"].map(read).join("\n");
+    const sources = ["mcp/tools/desktop.ts", "mcp/tools/browser.ts", "mcp/tools/coding-agent.ts"].map(read).join("\n");
     for (const tool of LEAN_TOOLS.filter((t: string) => t.startsWith("clawbox__"))) {
       const bare = tool.slice("clawbox__".length);
       const at = sources.indexOf(`"${bare}",`);
       expect(at, `${bare} is registered`).toBeGreaterThan(-1);
-      expect(sources.slice(at, at + 1_500)).toMatch(/editions: \[[^\]]*"openclaw"/);
+      expect(sources.slice(at, at + 2_500)).toMatch(/editions: \[[^\]]*"openclaw"/);
     }
   });
 });

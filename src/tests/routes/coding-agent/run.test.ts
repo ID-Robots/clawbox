@@ -38,6 +38,13 @@ vi.mock("@/lib/coding-agent-notify", async () => ({
   ...chat,
 }));
 
+// The local chat model making room (local-ai-runtime.ts, tested there).
+const localAi = vi.hoisted(() => ({ standByLocalChatModelSoon: vi.fn() }));
+vi.mock("@/lib/local-ai-runtime", async () => ({
+  ...(await vi.importActual<typeof import("@/lib/local-ai-runtime")>("@/lib/local-ai-runtime")),
+  ...localAi,
+}));
+
 const MCP_TOKEN = "mcp-bearer-token-for-the-agent-0123456789";
 
 let POST: (req: Request) => Promise<Response>;
@@ -71,6 +78,7 @@ beforeEach(async () => {
   hold.ownerStopWorkForRun.mockImplementation(async (input: { task: string; resumeRunId: string | null }) => ({ directory: "/home/clawbox/clawbox/data/code-projects/site", text: input.task, runId: input.resumeRunId }));
   hold.ownerStopRefusal.mockReturnValue(null);
   chat.findChatOrigin.mockResolvedValue(null);
+  localAi.standByLocalChatModelSoon.mockResolvedValue(true);
   startOrQueueRun.mockImplementation(async (input: unknown) => ({ run: await startRun(input), queued: false }));
   const lib = await import("@/lib/coding-agent");
   CodingAgentError = lib.CodingAgentError;
@@ -109,6 +117,39 @@ describe("the gate", () => {
     const res = await POST(req({ auth: "cookie" }));
     expect(res.status).toBe(202);
     expect(startRun).toHaveBeenCalledWith(expect.objectContaining({ source: "owner" }));
+  });
+});
+
+describe("the memory the local chat model holds (TASK-3583)", () => {
+  it("has the local model stand by soon once a cloud run has started", async () => {
+    startRun.mockResolvedValue({ ...RUN, provider: "anthropic" });
+    expect((await POST(req({ auth: "bearer" }))).status).toBe(202);
+    expect(localAi.standByLocalChatModelSoon).toHaveBeenCalledTimes(1);
+    expect(localAi.standByLocalChatModelSoon).toHaveBeenCalledWith();
+  });
+
+  it("does it for a queued cloud run too, which starts within minutes", async () => {
+    startOrQueueRun.mockResolvedValueOnce({ run: { ...RUN, provider: "clawbox-ai", status: "queued" }, queued: true });
+    expect((await POST(req({ auth: "bearer" }))).status).toBe(202);
+    expect(localAi.standByLocalChatModelSoon).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaves it for a run on the box's own engine and a refused one", async () => {
+    startRun.mockResolvedValue({ ...RUN, provider: "local" });
+    expect((await POST(req({ auth: "bearer" }))).status).toBe(202);
+    startRun.mockRejectedValueOnce(new CodingAgentError("not_ready", "Connect an account first."));
+    expect((await POST(req({ auth: "bearer" }))).status).not.toBe(202);
+    expect(localAi.standByLocalChatModelSoon).not.toHaveBeenCalled();
+  });
+
+  it("starts the run all the same when the stand-by fails", async () => {
+    startRun.mockResolvedValue({ ...RUN, provider: "openai" });
+    localAi.standByLocalChatModelSoon.mockRejectedValueOnce(new Error("probe failed"));
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    expect((await POST(req({ auth: "bearer" }))).status).toBe(202);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("could not stand the local model by"), "probe failed");
+    warn.mockRestore();
   });
 });
 
