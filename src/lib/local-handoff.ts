@@ -18,7 +18,7 @@
  */
 
 import fs from "node:fs";
-import path from "node:path";
+import path from "./runtime-path";
 import { getActiveHarness } from "@/lib/harness";
 import { readConfig } from "@/lib/openclaw-config";
 import { readHermesConfigValue } from "@/lib/hermes-config-yaml";
@@ -104,8 +104,8 @@ export async function settleLocalHandoff(input: {
     }
   }
   const base = await ensureProjectFolder();
-  const name = folderNameFor(input.task, (n) => fs.existsSync(path.join(base, n)));
+  const name = folderNameFor(input.task, (n) => fs.existsSync(/* turbopackIgnore: true */ path.join(base, n)));
   const fresh = path.join(base, name);
-  await fs.promises.mkdir(fresh);
+  await fs.promises.mkdir(/* turbopackIgnore: true */ fresh);
   return { ok: true, projectId: null, directory: fresh, provider, model };
 }
