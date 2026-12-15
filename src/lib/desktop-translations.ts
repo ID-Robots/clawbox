@@ -146,12 +146,15 @@ export const desktopTranslations: Record<Locale, Record<string, string>> = {
     "shelf.shelfSettings": "Shelf Settings",
 
     // === ChromeLauncher ===
-    "launcher.searchPlaceholder": "Search apps or store...",
+    "launcher.searchPlaceholder": "Search apps and files...",
     "launcher.noAppsFound": "No apps found",
     "launcher.open": "Open",
     "launcher.unpinFromShelf": "Unpin from shelf",
     "launcher.pinToShelf": "Pin to shelf",
     "launcher.addToDesktop": "Add to desktop",
+    "launcher.groupApps": "Apps",
+    "launcher.groupFiles": "Files",
+    "launcher.groupDocuments": "Documents",
 
     // === Desktop icon context menu + uninstall confirmation (page.tsx) ===
     // Open / New Window / Open in new tab / pin / Uninstall reuse the shelf.*

@@ -1,11 +1,20 @@
-import { describe, expect, it, vi } from "vitest";
-import { act, fireEvent, render, screen, waitFor } from "@/tests/helpers/test-utils";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { act, fireEvent, render, screen, waitFor, within } from "@/tests/helpers/test-utils";
 import ChromeLauncher from "@/components/ChromeLauncher";
 import { DESKTOP_LAYERS } from "@/lib/window-snap";
+import { OPEN_APP_EVENT, type OpenAppDetail } from "@/lib/ui-events";
+import { openInKiosk } from "@/lib/kiosk-tabs-client";
 
 vi.mock("@/lib/i18n", async () => {
   const { desktopTranslations } = await import("@/lib/desktop-translations");
   return { useT: () => ({ t: (key: string) => desktopTranslations.en[key] ?? key }) };
+});
+
+vi.mock("@/lib/kiosk-tabs-client", () => ({ openInKiosk: vi.fn() }));
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.mocked(openInKiosk).mockClear();
 });
 
 /**
@@ -104,5 +113,195 @@ describe("ChromeLauncher", () => {
     expect(dots.length).toBeGreaterThan(1);
     expect(dots[0]).toHaveAttribute("aria-current", "true");
     expect(dots[1]).not.toHaveAttribute("aria-current");
+  });
+});
+
+/**
+ * One search box, three groups: apps by name (instant), files by name and
+ * documents by content (from the box). A group the box cannot answer is left
+ * out without a word — an OpenClaw box refuses the content search with 409.
+ */
+describe("ChromeLauncher search", () => {
+  const FILES = {
+    files: [
+      { name: "lease.pdf", type: "file", size: 2048, modified: "2026-01-02T00:00:00.000Z", path: "Documents/contracts/lease.pdf" },
+      { name: "leases", type: "directory", size: null, modified: "2026-01-02T00:00:00.000Z", path: "Documents/leases" },
+    ],
+    search: "lease",
+    truncated: false,
+    stoppedBy: null,
+  };
+  const DOCUMENTS = {
+    results: [
+      { path: "Documents/contracts/lease.pdf", snippet: "Acme Ltd lets the unit to Globex Corp", score: 0.9 },
+      { path: "Documents/contracts/lease.pdf", snippet: "the second passage of the same lease", score: 0.8 },
+    ],
+  };
+
+  type Answer = { status: number; body: unknown };
+  const ok = (body: unknown): Answer => ({ status: 200, body });
+
+  /** fetch, answered per URL; anything unexpected is a 404. */
+  function mockBox(answers: { files?: Answer; documents?: Answer; resolve?: Answer; folder?: Answer }) {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      let answer: Answer | undefined;
+      if (url.startsWith("/setup-api/files?dir=&search=")) answer = answers.files;
+      else if (url.startsWith("/setup-api/clawkeep/memory/search?")) answer = answers.documents;
+      else if (url === "/setup-api/files?dir=" && init?.method === "POST") answer = answers.resolve;
+      else if (url.startsWith("/setup-api/files?dir=")) answer = answers.folder;
+      const { status, body } = answer ?? { status: 404, body: { error: "Not found" } };
+      return { ok: status >= 200 && status < 300, status, json: async () => body } as Response;
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    return fetchMock;
+  }
+
+  function searchApps() {
+    return [
+      { id: "lease-tracker", name: "Lease Tracker", color: "#0ea5e9", icon: <span /> },
+      { id: "terminal", name: "Terminal", color: "#111827", icon: <span /> },
+    ];
+  }
+
+  function openedApps() {
+    const opened: OpenAppDetail[] = [];
+    const listener = (e: Event) => opened.push((e as CustomEvent<OpenAppDetail>).detail);
+    window.addEventListener(OPEN_APP_EVENT, listener);
+    return { opened, stop: () => window.removeEventListener(OPEN_APP_EVENT, listener) };
+  }
+
+  const type = (value: string) => fireEvent.change(screen.getByPlaceholderText(/^Search apps/), { target: { value } });
+
+  it("lists apps, files and documents for one query, asking the box once it pauses", async () => {
+    const fetchMock = mockBox({ files: ok(FILES), documents: ok(DOCUMENTS) });
+    launcher({ apps: searchApps() });
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    type("le");
+    type("lease");
+
+    const apps = screen.getByRole("group", { name: "Apps" });
+    expect(within(apps).getByRole("button", { name: /Lease Tracker/ })).toBeInTheDocument();
+    expect(within(apps).queryByRole("button", { name: /Terminal/ })).toBeNull();
+
+    const files = await screen.findByRole("group", { name: "Files" });
+    expect(within(files).getByRole("button", { name: /lease\.pdf/ })).toBeInTheDocument();
+    expect(within(files).getByRole("button", { name: /leases/ })).toBeInTheDocument();
+    const documents = await screen.findByRole("group", { name: "Documents" });
+    // Two passages of one file are one row.
+    expect(within(documents).getAllByRole("button")).toHaveLength(1);
+    expect(within(documents).getByText("Acme Ltd lets the unit to Globex Corp")).toBeInTheDocument();
+
+    // The typing paused once, at "lease": one request per group, none for "le".
+    const urls = fetchMock.mock.calls.map(([input]) => String(input));
+    expect(urls).toEqual(expect.arrayContaining([
+      "/setup-api/files?dir=&search=lease",
+      "/setup-api/clawkeep/memory/search?q=lease&limit=5",
+    ]));
+    expect(urls).toHaveLength(2);
+  });
+
+  it("shows apps and files without a word about documents on a box that answers 409 edition", async () => {
+    const fetchMock = mockBox({
+      files: ok(FILES),
+      documents: { status: 409, body: { error: "This box's memory index belongs to OpenClaw; ClawBox does not search it.", code: "edition" } },
+    });
+    launcher({ apps: searchApps() });
+    type("lease");
+
+    const files = await screen.findByRole("group", { name: "Files" });
+    expect(within(files).getAllByRole("button")).toHaveLength(2);
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith("/setup-api/clawkeep/memory/search?q=lease&limit=5", expect.anything()));
+    await act(async () => {});
+    expect(screen.getByRole("group", { name: "Apps" })).toBeInTheDocument();
+    expect(screen.queryByRole("group", { name: "Documents" })).toBeNull();
+    expect(screen.queryByText(/OpenClaw/)).toBeNull();
+  });
+
+  it("opens the first app on Enter", async () => {
+    mockBox({ files: ok(FILES), documents: ok(DOCUMENTS) });
+    const { props } = launcher({ apps: searchApps() });
+    type("lease");
+    fireEvent.keyDown(screen.getByPlaceholderText(/^Search apps/), { key: "Enter" });
+    await waitFor(() => expect(props.onAppClick).toHaveBeenCalledWith("lease-tracker"));
+    expect(openInKiosk).not.toHaveBeenCalled();
+  });
+
+  it("opens the first file's folder on Enter when no app matches", async () => {
+    mockBox({ files: ok(FILES), documents: ok(DOCUMENTS) });
+    const { opened, stop } = openedApps();
+    try {
+      const { props } = launcher({ apps: searchApps() });
+      type("lease.pdf");
+      await screen.findByRole("group", { name: "Files" });
+      fireEvent.keyDown(screen.getByPlaceholderText(/^Search apps/), { key: "Enter" });
+      await waitFor(() => expect(opened).toEqual([{ appId: "files", forceNew: true, meta: { path: "Documents/contracts" } }]));
+      expect(props.onClose).toHaveBeenCalled();
+      expect(props.onAppClick).not.toHaveBeenCalled();
+      expect(openInKiosk).not.toHaveBeenCalled();
+    } finally {
+      stop();
+    }
+  });
+
+  it("searches the store on Enter only once the box has found nothing", async () => {
+    const fetchMock = mockBox({ files: ok({ ...FILES, files: [] }), documents: ok({ results: [] }) });
+    launcher({ apps: searchApps() });
+    type("weather");
+    const input = screen.getByPlaceholderText(/^Search apps/);
+    // Typed ahead of the file search's answer: nothing yet.
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(openInKiosk).not.toHaveBeenCalled();
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+    await act(async () => {});
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(openInKiosk).toHaveBeenCalledWith("https://clawbox.com/store?q=weather");
+  });
+
+  it("opens a file hit at its folder, and a folder hit at itself, in a Files window of its own", async () => {
+    mockBox({ files: ok(FILES), documents: ok(DOCUMENTS) });
+    const { opened, stop } = openedApps();
+    try {
+      launcher({ apps: searchApps() });
+      type("lease");
+      const files = await screen.findByRole("group", { name: "Files" });
+      fireEvent.click(within(files).getByRole("button", { name: /lease\.pdf/ }));
+      await waitFor(() => expect(opened).toEqual([{ appId: "files", forceNew: true, meta: { path: "Documents/contracts" } }]));
+      fireEvent.click(within(files).getByRole("button", { name: /leases/ }));
+      await waitFor(() => expect(opened[1]).toEqual({ appId: "files", forceNew: true, meta: { path: "Documents/leases" } }));
+    } finally {
+      stop();
+    }
+  });
+
+  it("opens a document at its folder in Files, and Memory Shard when the folder is not there", async () => {
+    const fetchMock = mockBox({
+      files: ok({ ...FILES, files: [] }),
+      documents: ok(DOCUMENTS),
+      resolve: ok({ relPath: "Documents/contracts" }),
+      folder: ok({ files: [] }),
+    });
+    const { opened, stop } = openedApps();
+    try {
+      const first = launcher({ apps: searchApps() });
+      type("globex");
+      const documents = await screen.findByRole("group", { name: "Documents" });
+      fireEvent.click(within(documents).getByRole("button"));
+      await waitFor(() => expect(opened).toEqual([{ appId: "files", forceNew: true, meta: { path: "Documents/contracts" } }]));
+      const resolve = fetchMock.mock.calls.find(([, init]) => init?.method === "POST");
+      expect(JSON.parse(String(resolve?.[1]?.body))).toEqual({ action: "resolve", filePath: "Documents/contracts" });
+      expect(first.props.onAppClick).not.toHaveBeenCalled();
+      first.unmount();
+
+      mockBox({ files: ok({ ...FILES, files: [] }), documents: ok(DOCUMENTS), resolve: ok({ relPath: "Documents/contracts" }), folder: { status: 404, body: { error: "Directory not found" } } });
+      const second = launcher({ apps: searchApps() });
+      type("globex");
+      fireEvent.click(within(await screen.findByRole("group", { name: "Documents" })).getByRole("button"));
+      await waitFor(() => expect(second.props.onAppClick).toHaveBeenCalledWith("memory-shard"));
+      expect(opened).toHaveLength(1);
+    } finally {
+      stop();
+    }
   });
 });

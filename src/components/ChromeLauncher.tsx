@@ -7,6 +7,119 @@ import { DESKTOP_LAYERS } from "@/lib/window-snap";
 import { mainInsets, mainScreen } from "@/lib/desktop-screens";
 import { useDeskScreens } from "@/lib/use-desk-screens";
 import { openInKiosk } from "@/lib/kiosk-tabs-client";
+import { dispatchOpenApp } from "@/lib/ui-events";
+
+// The Files and Documents groups ask the box, so they wait for the typing to
+// pause, and a query that has changed since drops the request it made.
+const SEARCH_DEBOUNCE_MS = 300;
+// Rows per remote group: the launcher jumps to a thing, it is not a results page.
+const SEARCH_GROUP_ROWS = 5;
+
+/** A file-name hit from the Files route; `path` is relative to the Files root. */
+interface FileHit {
+  name: string;
+  type: "file" | "directory";
+  path: string;
+}
+
+/** A content hit from the Memory Shard index: `path` is a display name, or a vault page's path. */
+interface DocumentHit {
+  path: string;
+  title?: string;
+  snippet: string;
+  source?: string;
+}
+
+/** `undefined`: not answered yet for `query`; `null`: the box gave no usable answer. */
+interface SearchResults {
+  query: string;
+  files?: FileHit[] | null;
+  documents?: DocumentHit[] | null;
+}
+
+const NO_RESULTS: SearchResults = { query: "" };
+
+const parentFolder = (p: string) => (p.includes("/") ? p.slice(0, p.lastIndexOf("/")) : "");
+
+function isFileHit(v: unknown): v is FileHit {
+  const f = v as Partial<FileHit> | null;
+  return typeof f?.name === "string" && typeof f.path === "string" && (f.type === "file" || f.type === "directory");
+}
+
+// Any answer but a good one — a 409 from a box whose memory index is
+// OpenClaw's or whose Memory Shard is off, a 503, bad JSON, no network — leaves
+// that group out. The launcher has nothing to say about a search the box
+// cannot run.
+async function searchFiles(query: string, signal: AbortSignal): Promise<FileHit[] | null> {
+  try {
+    const res = await fetch(`/setup-api/files?dir=&search=${encodeURIComponent(query)}`, { signal });
+    if (!res.ok) return null;
+    const data = (await res.json()) as { files?: unknown } | null;
+    if (!Array.isArray(data?.files)) return null;
+    return data.files
+      .filter(isFileHit)
+      .slice(0, SEARCH_GROUP_ROWS)
+      .map(({ name, type, path }) => ({ name, type, path }));
+  } catch {
+    return null;
+  }
+}
+
+async function searchDocuments(query: string, signal: AbortSignal): Promise<DocumentHit[] | null> {
+  try {
+    const res = await fetch(`/setup-api/clawkeep/memory/search?q=${encodeURIComponent(query)}&limit=${SEARCH_GROUP_ROWS}`, { signal });
+    if (!res.ok) return null;
+    const data = (await res.json()) as { results?: unknown } | null;
+    if (!Array.isArray(data?.results)) return null;
+    // One row per document: two passages of one file are one place to go.
+    const seen = new Set<string>();
+    const hits: DocumentHit[] = [];
+    for (const raw of data.results) {
+      const r = raw as Partial<DocumentHit> | null;
+      if (typeof r?.path !== "string" || !r.path) continue;
+      const source = typeof r.source === "string" ? r.source : undefined;
+      const key = `${source ?? ""}\n${r.path}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      hits.push({
+        path: r.path,
+        title: typeof r.title === "string" && r.title ? r.title : undefined,
+        snippet: typeof r.snippet === "string" ? r.snippet : "",
+        source,
+      });
+    }
+    return hits;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The Files folder a document sits in, or null. The index names a document by
+ * its indexed folder's name and the path inside it, which is a path under the
+ * Files root only when that folder sits right in it; `resolve` fences the name
+ * but does not promise it exists, so the folder is listed before it is used.
+ */
+async function documentFolder(display: string): Promise<string | null> {
+  const folder = parentFolder(display);
+  if (!folder) return null;
+  try {
+    const res = await fetch("/setup-api/files?dir=", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ action: "resolve", filePath: folder }),
+    });
+    const data = (await res.json().catch(() => null)) as { relPath?: unknown } | null;
+    if (!res.ok || typeof data?.relPath !== "string") return null;
+    const listed = await fetch(`/setup-api/files?dir=${encodeURIComponent(data.relPath)}`);
+    return listed.ok ? data.relPath : null;
+  } catch {
+    return null;
+  }
+}
+
+const GROUP_HEADING = "px-1 pb-1 text-[11px] font-medium uppercase tracking-wider text-white/40";
+const RESULT_ROW = "w-full flex items-center gap-3 px-2 py-1.5 rounded-lg text-left hover:bg-white/10 active:bg-white/15 transition-colors cursor-pointer";
 
 interface LauncherApp {
   id: string;
@@ -67,6 +180,7 @@ function ChromeLauncher({
   const { cols: gridCols, rows: gridRows } = useLauncherGrid();
   const appsPerPage = gridCols * gridRows;
   const [searchQuery, setSearchQuery] = useState("");
+  const [results, setResults] = useState<SearchResults>(NO_RESULTS);
   const [currentPage, setCurrentPage] = useState(0);
   const [animationState, setAnimationState] = useState<"closed" | "opening" | "open" | "closing">("closed");
   const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number; app: LauncherApp } | null>(null);
@@ -86,6 +200,32 @@ function ChromeLauncher({
   const pageStart = currentPage * appsPerPage;
   const pageApps = filteredApps.slice(pageStart, pageStart + appsPerPage);
 
+  // Files and Documents: what the box answered last. A newer query keeps the
+  // older rows on screen until its own answer lands, so the panel does not
+  // collapse and regrow under the typing.
+  const query = searchQuery.trim();
+  const searching = query !== "";
+  const fileHits = searching ? results.files ?? [] : [];
+  const documentHits = searching ? results.documents ?? [] : [];
+
+  useEffect(() => {
+    if (!isOpen || !query) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    const land = (part: Omit<SearchResults, "query">) => {
+      if (signal.aborted) return;
+      setResults((prev) => ({ ...(prev.query === query ? prev : { query }), ...part }));
+    };
+    const timer = window.setTimeout(() => {
+      void searchFiles(query, signal).then((files) => land({ files }));
+      void searchDocuments(query, signal).then((documents) => land({ documents }));
+    }, SEARCH_DEBOUNCE_MS);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [isOpen, query]);
+
   // Handle open/close state transitions
   useEffect(() => {
     let animationTimer: number | null = null;
@@ -93,6 +233,7 @@ function ChromeLauncher({
     if (isOpen && !prevOpenRef.current) {
       animationTimer = window.setTimeout(() => {
         setSearchQuery("");
+        setResults(NO_RESULTS);
         setCtxMenu(null);
         setCurrentPage(0);
         setAnimationState("opening");
@@ -107,6 +248,7 @@ function ChromeLauncher({
     } else if (!isOpen && prevOpenRef.current) {
       animationTimer = window.setTimeout(() => {
         setAnimationState("closed");
+        setResults(NO_RESULTS);
         setCtxMenu(null);
       }, 0);
     }
@@ -146,6 +288,29 @@ function ChromeLauncher({
   const handleAppClick = useCallback((id: string) => {
     handleClose();
     setTimeout(() => onAppClick(id), 200);
+  }, [handleClose, onAppClick]);
+
+  // A Files window of its own, at the hit. Files opens on a FOLDER (a file's
+  // path there fails to load), so a file opens at the folder it is in.
+  const openFileHit = useCallback((hit: FileHit) => {
+    handleClose();
+    const path = hit.type === "directory" ? hit.path : parentFolder(hit.path);
+    setTimeout(() => dispatchOpenApp("files", { forceNew: true, meta: { path } }), 200);
+  }, [handleClose]);
+
+  // Best effort: the document's folder in Files when the box can name it,
+  // Memory Shard otherwise. A vault page is Prime Radiant's, not a file in Files.
+  const openDocumentHit = useCallback((hit: DocumentHit) => {
+    handleClose();
+    const closed = new Promise<void>((done) => setTimeout(done, 200));
+    if (hit.source === "prime-radiant") {
+      void closed.then(() => onAppClick("prime-radiant"));
+      return;
+    }
+    void Promise.all([documentFolder(hit.path), closed]).then(([path]) => {
+      if (path === null) onAppClick("memory-shard");
+      else dispatchOpenApp("files", { forceNew: true, meta: { path } });
+    });
   }, [handleClose, onAppClick]);
 
   // Paging only. Escape is deliberately NOT handled here: the window listener
@@ -273,10 +438,22 @@ function ChromeLauncher({
                 onChange={(e) => {
                   setSearchQuery(e.target.value);
                   setCurrentPage(0);
+                  if (!e.target.value.trim()) setResults(NO_RESULTS);
                 }}
                 onKeyDown={(e) => {
-                  if (e.key === "Enter" && searchQuery.trim()) {
-                    openInKiosk(`https://clawbox.com/store?q=${encodeURIComponent(searchQuery.trim())}`);
+                  if (e.key !== "Enter" || !query) return;
+                  // The first result on screen: an app, else a file, else a document.
+                  const app = filteredApps[0];
+                  const file = fileHits[0];
+                  const doc = documentHits[0];
+                  if (app) handleAppClick(app.id);
+                  else if (file) openFileHit(file);
+                  else if (doc) openDocumentHit(doc);
+                  // Nothing found: the store's search, as Enter always did — but
+                  // only once the file search has answered this query, so an
+                  // Enter typed ahead of a file's row does not leave for the store.
+                  else if (results.query === query && results.files !== undefined) {
+                    openInKiosk(`https://clawbox.com/store?q=${encodeURIComponent(query)}`);
                   }
                 }}
                 className="w-full h-11 pl-10 pr-4 bg-white/5 border border-white/10 rounded-full text-white placeholder-white/40 text-sm focus:outline-none focus:border-white/20 focus:bg-white/10 transition-colors"
@@ -287,11 +464,16 @@ function ChromeLauncher({
           {/* App grid — paginated */}
           <div
             className="px-4 pb-2"
+            role="group"
+            aria-label={t("launcher.groupApps")}
             onTouchStart={handleTouchStart}
             onTouchEnd={handleTouchEnd}
             onWheel={handleWheel}
           >
-            <div className="grid gap-3" style={{ gridTemplateColumns: `repeat(${gridCols}, minmax(0, 1fr))`, minHeight: gridRows * 88 }}>
+            {searching && <div aria-hidden="true" className={GROUP_HEADING}>{t("launcher.groupApps")}</div>}
+            {/* The grid holds its height while typing, so the search box does not
+                jump, until files or documents arrive to take that room. */}
+            <div className="grid gap-3" style={{ gridTemplateColumns: `repeat(${gridCols}, minmax(0, 1fr))`, minHeight: fileHits.length > 0 || documentHits.length > 0 ? 0 : gridRows * 88 }}>
               {pageApps.map((app) => (
                 <button
                   key={app.id}
@@ -344,6 +526,45 @@ function ChromeLauncher({
                   }`}
                 />
               ))}
+            </div>
+          )}
+
+          {/* Files by name and documents by content, from the box. */}
+          {(fileHits.length > 0 || documentHits.length > 0) && (
+            <div className="px-4 pb-3 max-h-[35vh] overflow-y-auto">
+              {fileHits.length > 0 && (
+                <div role="group" aria-label={t("launcher.groupFiles")} className="pb-2">
+                  <div aria-hidden="true" className={GROUP_HEADING}>{t("launcher.groupFiles")}</div>
+                  {fileHits.map((hit) => {
+                    const folder = parentFolder(hit.path);
+                    return (
+                      <button key={hit.path} type="button" title={hit.path} onClick={() => openFileHit(hit)} className={RESULT_ROW}>
+                        <span aria-hidden="true" className="material-symbols-rounded text-white/50" style={{ fontSize: 20 }}>
+                          {hit.type === "directory" ? "folder" : "description"}
+                        </span>
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate text-sm text-white/90">{hit.name}</span>
+                          {folder && <span className="block truncate text-xs text-white/40">{folder}</span>}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+              {documentHits.length > 0 && (
+                <div role="group" aria-label={t("launcher.groupDocuments")}>
+                  <div aria-hidden="true" className={GROUP_HEADING}>{t("launcher.groupDocuments")}</div>
+                  {documentHits.map((hit) => (
+                    <button key={`${hit.source ?? ""}:${hit.path}`} type="button" title={hit.path} onClick={() => openDocumentHit(hit)} className={RESULT_ROW}>
+                      <span aria-hidden="true" className="material-symbols-rounded text-white/50" style={{ fontSize: 20 }}>article</span>
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-sm text-white/90">{hit.title ?? hit.path}</span>
+                        {hit.snippet && <span className="block truncate text-xs text-white/40">{hit.snippet}</span>}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
           )}
         </div>
