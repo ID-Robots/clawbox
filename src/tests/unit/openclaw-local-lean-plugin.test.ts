@@ -15,6 +15,7 @@ import {
   detectLanguage,
   isLeanTurn,
   LEAN_TOOLS,
+  codingOffered,
   leanSystemPrompt,
   LOCAL_PROVIDER,
   promptBuild,
@@ -92,7 +93,7 @@ describe("the prompt build answer", () => {
   });
 
   it("names every lean tool it teaches, in the form the tool surface takes", () => {
-    const viaSearch = leanSystemPrompt({});
+    const viaSearch = leanSystemPrompt({ coding: true });
     for (const tool of LEAN_TOOLS.filter((t: string) => t !== "read" && t !== "write")) {
       expect(viaSearch).toContain(`call dispatch_action with {"id": "${tool}", `);
     }
@@ -107,15 +108,33 @@ describe("the prompt build answer", () => {
   });
 
   it("hands a task too big for the local model to a Coding Agent run on a cloud provider (TASK-3583)", () => {
-    const direct = leanSystemPrompt({ toolSearch: false });
-    // A run needs a place to work: a new project first, then the run on it.
-    expect(direct).toContain('first call clawbox__code_project_init with {"project_id": "my-app", ');
-    expect(direct).toContain('then call clawbox__coding_agent_run with {"project_id": "my-app", "task": ');
+    const direct = leanSystemPrompt({ toolSearch: false, coding: true });
+    // One step: the box finds the run a folder.
+    expect(direct).toContain('call clawbox__coding_agent_run with {"task": "..."}');
     expect(direct).toContain('call clawbox__coding_agent_status with {"run_id": ');
+    expect(direct).not.toContain("code_project_init");
     // Any provider the owner has connected, named only when the user names one —
     // never the box's own engine, which is this model.
     for (const provider of ['"anthropic"', '"openai"', '"clawbox-ai"']) expect(direct).toContain(provider);
     expect(direct).not.toContain('"local"');
+    expect(leanSystemPrompt({ coding: true, language: "bg", workspaceDir: "/home/clawbox/.openclaw/workspace" }).length).toBeLessThan(2_000);
+  });
+
+  it("teaches the hand-off only while the Coding Agent's tools are offered (TASK-3583)", () => {
+    expect(leanSystemPrompt({ toolSearch: false })).not.toContain("coding_agent");
+    const turn = (coding: boolean) => (promptBuild({ prompt: "x" }, { modelProviderId: "llamacpp" }, {}, NOW, coding) as { systemPrompt: string }).systemPrompt;
+    expect(turn(false)).not.toContain("coding_agent");
+    expect(turn(true)).toContain("clawbox__coding_agent_run");
+  });
+
+  it("reads the Coding Agent's status as the MCP server does, and never under the local-only lock", () => {
+    const ready = { enabled: true, readiness: { anyProviderReady: true } };
+    expect(codingOffered(ready)).toBe(true);
+    expect(codingOffered({ ...ready, enabled: false })).toBe(false);
+    expect(codingOffered({ enabled: true, readiness: { anyProviderReady: false } })).toBe(false);
+    expect(codingOffered({ enabled: true, ready: true })).toBe(true);
+    expect(codingOffered({ ...ready, cloudAiLocked: true })).toBe(false);
+    for (const bad of [null, undefined, "x", {}]) expect(codingOffered(bad)).toBe(false);
   });
 
   it("follows the core's Tool Search setting", () => {
@@ -195,7 +214,7 @@ describe("the plugin as the gateway loads it", () => {
     await expect(Promise.resolve(handlers.before_prompt_build({ prompt: "hi" }, { modelProviderId: "deepseek" }))).resolves.toBeUndefined();
   });
 
-  it("reads the config in force now, so a model switch needs no restart", () => {
+  it("reads the config in force now, so a model switch needs no restart", async () => {
     let current: unknown = CLOUD_PRIMARY;
     const handlers: Record<string, Handler> = {};
     plugin.register({
@@ -203,19 +222,21 @@ describe("the plugin as the gateway loads it", () => {
       config: CLOUD_PRIMARY,
       runtime: { config: { current: () => current } },
     });
-    expect(handlers.before_prompt_build({ prompt: "hi" }, {})).toBeUndefined();
+    // Async since TASK-3583 (it asks whether the Coding Agent's tools are offered); the core awaits it.
+    expect(await handlers.before_prompt_build({ prompt: "hi" }, {})).toBeUndefined();
     current = LOCAL_PRIMARY;
-    expect(handlers.before_prompt_build({ prompt: "hi" }, {})).toBeTruthy();
+    expect(await handlers.before_prompt_build({ prompt: "hi" }, {})).toBeTruthy();
   });
 
-  it("never fails a turn: a fault costs it only the lean prompt", () => {
+  it("never fails a turn: a fault costs it only the lean prompt", async () => {
     const handlers: Record<string, Handler> = {};
     plugin.register({
       on: (name: string, fn: Handler) => { handlers[name] = fn; },
       config: {},
       runtime: { config: { current: () => { throw new Error("boom"); } } },
     });
-    expect(() => handlers.before_prompt_build({ prompt: "hi" }, { get modelProviderId(): string { throw new Error("bad ctx"); } })).not.toThrow();
+    const answer = handlers.before_prompt_build({ prompt: "hi" }, { get modelProviderId(): string { throw new Error("bad ctx"); } });
+    await expect(Promise.resolve(answer)).resolves.toBeUndefined();
   });
 
   it("matches its manifest and package", () => {

@@ -9,6 +9,7 @@ import { pushPendingAction } from "@/lib/pending-actions";
 import { findChatOrigin, forgetRunChatOrigin, recordRunChatOrigin } from "@/lib/coding-agent-notify";
 import { chatOriginKey } from "@/lib/chat-tabs";
 import { standByLocalChatModelSoon } from "@/lib/local-ai-runtime";
+import { chatOnLocalModel, settleLocalHandoff } from "@/lib/local-handoff";
 
 export const dynamic = "force-dynamic";
 
@@ -108,6 +109,15 @@ export async function POST(request: Request) {
   // Who is asking decides how the run is labelled, nothing more: an owner
   // clicking in Settings holds a cookie, the agent holds the bearer.
   const source = (await hasPersonSession(request)) ? "owner" : "agent";
+
+  // A hand-off from the on-device chat model (TASK-3583): a fresh folder when
+  // it named no folder this box has, and a cloud provider, never its own
+  // engine (src/lib/local-handoff.ts). A cloud model's call is untouched.
+  if (source === "agent" && await chatOnLocalModel()) {
+    const handoff = await settleLocalHandoff({ task, projectId: body.projectId, directory: body.directory, provider: body.provider, model: body.model });
+    if (!handoff.ok) return NextResponse.json({ error: handoff.error, kind: "invalid", code: handoff.code }, { status: 400 });
+    body = { ...body, projectId: handoff.projectId ?? undefined, directory: handoff.directory ?? undefined, provider: handoff.provider, model: handoff.model };
+  }
 
   // The assistant's run on the work of a team of its own that the owner
   // stopped waits for the user to ask again (`userAskedAgain`), as a team

@@ -58,9 +58,13 @@ describe.skipIf(!hasPython3)("gateway-pre-start.sh — the on-device model's too
   it("writes the plugin's own list, in its order", () => {
     const { cfg } = run(primary("llamacpp/gemma4-e2b-it-q4_0"));
     expect((cfg.tools as Config).byProvider).toEqual({ llamacpp: SIX });
-    expect(LEAN_TOOLS).toContain("clawbox__code_project_init");
     expect(LEAN_TOOLS).toContain("clawbox__coding_agent_run");
     expect(LEAN_TOOLS).toContain("clawbox__coding_agent_status");
+  });
+
+  it("replaces the nine-tool list lab boards ran, as its own", () => {
+    const nine = { allow: [...BEFORE.allow, "clawbox__code_project_init", "clawbox__coding_agent_run", "clawbox__coding_agent_status"] };
+    expect(run({ tools: { byProvider: { llamacpp: nine } } }).cfg).toEqual({ tools: { byProvider: { llamacpp: SIX } } });
   });
 
   it("replaces the list it wrote before the Coding Agent tools, and only that", () => {

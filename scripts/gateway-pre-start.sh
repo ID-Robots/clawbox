@@ -5580,9 +5580,13 @@ if bool(globals().get("CLAWBOX_OPENCLAW_2026_10", False)):
 # through the hook alone); an owner's own entry is never touched. Keep the list
 # in step with LEAN_TOOLS in scripts/openclaw-plugins/clawbox-local-lean/local-lean.mjs.
 # The Coding Agent's tools joined the six (TASK-3583): the
-# earlier list, exactly as ClawBox wrote it, is ours too and is replaced.
-_LOCAL_LEAN_TOOLS = ["read", "write", "clawbox__webapp_create", "web_fetch", "web_search", "clawbox__browser_open", "clawbox__code_project_init", "clawbox__coding_agent_run", "clawbox__coding_agent_status"]
-_LOCAL_LEAN_TOOLS_BEFORE = [["read", "write", "clawbox__webapp_create", "web_fetch", "web_search", "clawbox__browser_open"]]
+# earlier lists, exactly as ClawBox wrote them (the nine-tool one ran on lab
+# boards only), are ours too and are replaced.
+_LOCAL_LEAN_TOOLS = ["read", "write", "clawbox__webapp_create", "web_fetch", "web_search", "clawbox__browser_open", "clawbox__coding_agent_run", "clawbox__coding_agent_status"]
+_LOCAL_LEAN_TOOLS_BEFORE = [
+    ["read", "write", "clawbox__webapp_create", "web_fetch", "web_search", "clawbox__browser_open"],
+    ["read", "write", "clawbox__webapp_create", "web_fetch", "web_search", "clawbox__browser_open", "clawbox__code_project_init", "clawbox__coding_agent_run", "clawbox__coding_agent_status"],
+]
 _lt_tools = cfg.get("tools")
 _lt_by = _lt_tools.get("byProvider") if isinstance(_lt_tools, dict) else None
 _lt_value = _lt_by.get("llamacpp") if isinstance(_lt_by, dict) else None

@@ -197,8 +197,7 @@ d("Hermes clawbox_local_lean middleware — the lean request", () => {
     const twin: Record<string, string> = {
       read: "read_file", write: "write_file", clawbox__webapp_create: "webapp_create",
       web_fetch: "web_extract", web_search: "web_search", clawbox__browser_open: "browser_open",
-      clawbox__code_project_init: "code_project_init", clawbox__coding_agent_run: "coding_agent_run",
-      clawbox__coding_agent_status: "coding_agent_status",
+      clawbox__coding_agent_run: "coding_agent_run", clawbox__coding_agent_status: "coding_agent_status",
     };
     expect([...OPENCLAW_LEAN_TOOLS].map((n) => twin[n]).sort()).toEqual(hermesIds);
   });
@@ -249,13 +248,13 @@ d("Hermes clawbox_local_lean middleware — the lean request", () => {
   });
 
   it("keeps the Coding Agent's tools and teaches the hand-off to a cloud provider (TASK-3583)", () => {
-    const coding = ["mcp__clawbox__code_project_init", "mcp__clawbox__coding_agent_run", "mcp__clawbox__coding_agent_status"];
+    const coding = ["mcp__clawbox__coding_agent_run", "mcp__clawbox__coding_agent_status"];
     const out = lean(request({ tools: [...DIRECT_TOOLS, ...coding.map(tool)] }), LOCAL_URL);
-    expect(names(out).slice(-3)).toEqual(coding);
+    expect(names(out).slice(-2)).toEqual(coding);
     const prompt = String(out?.messages[0].content);
-    // A run needs a place to work: a new project first, then the run on it.
-    expect(prompt).toContain('first call mcp__clawbox__code_project_init with {"project_id": "my-app", ');
-    expect(prompt).toContain('then call mcp__clawbox__coding_agent_run with {"project_id": "my-app", "task": ');
+    // One step: the box finds the run a folder.
+    expect(prompt).toContain('call mcp__clawbox__coding_agent_run with {"task": "..."}');
+    expect(prompt).not.toContain("code_project_init");
     expect(prompt).toContain('call mcp__clawbox__coding_agent_status with {"run_id": ');
     for (const provider of ['"anthropic"', '"openai"', '"clawbox-ai"']) expect(prompt).toContain(provider);
     expect(prompt).not.toContain('"local"');

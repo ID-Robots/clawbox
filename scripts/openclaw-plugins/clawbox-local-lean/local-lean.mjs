@@ -35,7 +35,6 @@ export const LEAN_TOOLS = Object.freeze([
   "web_fetch",
   "web_search",
   "clawbox__browser_open",
-  "clawbox__code_project_init",
   "clawbox__coding_agent_run",
   "clawbox__coding_agent_status",
 ]);
@@ -219,7 +218,7 @@ export function todayLine(now = new Date()) {
  * The whole system prompt of a lean turn. Short on purpose: every line is one a
  * ~2B model has to hold for the entire answer.
  *
- * @param {{ language?: string | null, workspaceDir?: string, toolSearch?: boolean, today?: string }} opts
+ * @param {{ language?: string | null, workspaceDir?: string, toolSearch?: boolean, today?: string, coding?: boolean }} opts
  */
 export function leanSystemPrompt(opts = {}) {
   // Through Tool Search, the call is FLAT — the target tool's own fields beside
@@ -248,8 +247,11 @@ export function leanSystemPrompt(opts = {}) {
     `- Read a web page: ${call("web_fetch", '"url": "https://..."')}.`,
     `- Search the web: ${call("web_search", '"query": "..."')}.`,
     `- Open a page in the desktop browser: ${call("clawbox__browser_open", '"url": "https://..."')}.`,
-    `- A task too big for you (coding, a real app, research, or the user asks for an agent): first ${call("clawbox__code_project_init", '"project_id": "my-app", "name": "My App"')}, then ${call("clawbox__coding_agent_run", '"project_id": "my-app", "task": "..."')}; set "provider" only if the user names one: "anthropic" (Claude), "openai" (Codex), "clawbox-ai". A cloud model does it in the background: say so and stop.`,
-    `- A coding run finished: ${call("clawbox__coding_agent_status", '"run_id": "run-..."')} and tell the user what it did.`,
+    // Only while the Coding Agent's tools are offered (`opts.coding`, read by index.mjs).
+    ...(opts.coding ? [
+      `- A task too big for you (coding, a real app, research, or the user asks for an agent): ${call("clawbox__coding_agent_run", '"task": "..."')}; set "provider" only if the user names one: "anthropic" (Claude), "openai" (Codex), "clawbox-ai". A cloud model does it in the background: say so and stop.`,
+      `- A coding run finished: ${call("clawbox__coding_agent_status", '"run_id": "run-..."')} and tell the user what it did.`,
+    ] : []),
     "",
     `Today is ${opts.today || todayLine()}.`,
   ].join("\n");
@@ -263,7 +265,7 @@ export function leanSystemPrompt(opts = {}) {
  * `toolsAllow` can only NARROW what policy already allows (the core intersects
  * it), so it can never hand the local model a tool the owner switched off.
  */
-export function promptBuild(event, ctx, cfg, now = new Date()) {
+export function promptBuild(event, ctx, cfg, now = new Date(), coding = false) {
   if (!isLeanTurn(ctx, cfg)) return undefined;
   const message = typeof event?.currentUserMessage === "string" && event.currentUserMessage.trim()
     ? event.currentUserMessage
@@ -274,7 +276,21 @@ export function promptBuild(event, ctx, cfg, now = new Date()) {
       workspaceDir: typeof ctx?.workspaceDir === "string" ? ctx.workspaceDir : undefined,
       toolSearch: toolSearchEnabled(cfg),
       today: todayLine(now),
+      coding,
     }),
     toolsAllow: [...LEAN_TOOLS],
   };
+}
+
+/**
+ * Whether this box's ClawBox MCP server offers the Coding Agent's tools, from
+ * `GET /setup-api/coding-agent/status` — the reading mcp/lib/context.ts
+ * (`probeCodingAgent`) registers them by: switched on and a provider ready.
+ * Not under the local-only AI lock: a hand-off goes to a cloud model, never
+ * to the box's own engine, which is this model (TASK-3583).
+ */
+export function codingOffered(status) {
+  if (!status || status.enabled !== true || status.cloudAiLocked === true) return false;
+  const any = status.readiness?.anyProviderReady;
+  return typeof any === "boolean" ? any : status.ready === true;
 }
