@@ -149,6 +149,8 @@ export type BrowserDefaultTrigger = "boot" | "setup-complete";
 // One install at a time for every copy of this module the server loads (Next
 // can give the boot hook and a route bundle their own module instances).
 const RUNNING_KEY = Symbol.for("clawbox.browserDefault.running");
+/** Setup completion's decision again, queued behind a running install. */
+const AGAIN_KEY = Symbol.for("clawbox.browserDefault.again");
 const slot = globalThis as unknown as Record<symbol, Promise<void> | undefined>;
 
 /**
@@ -161,7 +163,26 @@ export async function settleDefaultBrowser(
   trigger: BrowserDefaultTrigger,
 ): Promise<{ install: Promise<void> | null }> {
   const running = slot[RUNNING_KEY];
-  if (running) return { install: running };
+  if (running) {
+    if (trigger !== "setup-complete") return { install: running };
+    // Setup completion is the retry a failed attempt waits for, and the one
+    // running may already have read setup as not complete: decide again once
+    // it has ended (nothing runs where it settled the box). Once: a second
+    // completion meanwhile waits for the same.
+    const queued = slot[AGAIN_KEY];
+    if (queued) return { install: queued };
+    const again: Promise<void> = running
+      .then(() => settleDefaultBrowser(deps, trigger))
+      .then(({ install }) => install ?? undefined)
+      .catch((err) => {
+        console.error("[browser] Could not settle the default browser:", err instanceof Error ? err.message : err);
+      })
+      .finally(() => {
+        if (slot[AGAIN_KEY] === again) slot[AGAIN_KEY] = undefined;
+      });
+    slot[AGAIN_KEY] = again;
+    return { install: again };
+  }
   const state = await deps.readState();
   // A store that cannot be read could be any box's: never decided over.
   if (!state.known) return { install: null };

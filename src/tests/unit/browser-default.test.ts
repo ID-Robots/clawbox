@@ -195,11 +195,57 @@ describe("a new box (fresh install, factory reset)", () => {
         return { ok: true };
       });
     const { install } = await settleDefaultBrowser(deps, "boot");
-    // Setup completion meanwhile joins the running install instead of starting a second.
-    expect((await settleDefaultBrowser(deps, "setup-complete")).install).toBe(install);
-    await install;
+    // Setup completion meanwhile waits for the running install instead of starting a second.
+    const after = (await settleDefaultBrowser(deps, "setup-complete")).install;
+    await Promise.all([install, after]);
     expect(deps.installChrome).toHaveBeenCalledTimes(2);
     expect(outcomes()).toEqual(["installing", "selected"]);
+  });
+
+  it("keeps setup completion's retry when it arrives just as a failed attempt writes pending", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { box, deps, outcomes } = fakeBox({ installs: [{ ok: false, reason: "no network" }, { ok: true }] });
+    let completion: Promise<void> | null = null;
+    const record = deps.record.getMockImplementation()!;
+    deps.record.mockImplementation(async (value) => {
+      // The attempt read setup as not complete; setup completes before its write lands.
+      if (value.outcome === "pending" && !box.setupComplete) {
+        box.setupComplete = true;
+        completion = settleDefaultBrowser(deps, "setup-complete").then((r) => r.install ?? undefined);
+      }
+      return record(value);
+    });
+    await (await settleDefaultBrowser(deps, "boot")).install;
+    await completion;
+    expect(deps.installChrome).toHaveBeenCalledTimes(2);
+    expect(outcomes()).toEqual(["installing", "pending", "installing", "selected"]);
+  });
+
+  it("retries once, one install at a time, when setup completion is asked twice during an attempt", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { box, deps, outcomes } = fakeBox();
+    let active = 0;
+    let most = 0;
+    deps.installChrome.mockImplementation(async () => {
+      most = Math.max(most, ++active);
+      await new Promise((r) => setTimeout(r, 5));
+      active -= 1;
+      return { ok: false, reason: "no network" };
+    });
+    const completions: Array<Promise<unknown>> = [];
+    const record = deps.record.getMockImplementation()!;
+    deps.record.mockImplementation(async (value) => {
+      if (value.outcome === "pending" && !box.setupComplete) {
+        box.setupComplete = true;
+        for (let i = 0; i < 2; i++) completions.push(settleDefaultBrowser(deps, "setup-complete").then((r) => r.install));
+      }
+      return record(value);
+    });
+    await (await settleDefaultBrowser(deps, "boot")).install;
+    await Promise.all(completions);
+    expect(most).toBe(1);
+    expect(deps.installChrome).toHaveBeenCalledTimes(2);
+    expect(outcomes()).toEqual(["installing", "pending", "installing", "failed"]);
   });
 
   it("keeps a browser the owner picked while the install ran", async () => {
