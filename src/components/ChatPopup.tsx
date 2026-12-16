@@ -2650,7 +2650,10 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     sessionKeyRef,
     openNewChat: () => newTabRef.current(),
     queueSend: (key, pending) => {
-      const item: QueuedSend = { id: uuid(), text: pending.text, attachments: pending.attachments, voice: pending.voice, asked: pending.asked }
+      // Without `previewUrl`: this turn's thumbnails were released when it
+      // first went out, so its chip shows the image icon instead.
+      const attachments = pending.attachments.map(a => ({ ...a, previewUrl: undefined }))
+      const item: QueuedSend = { id: uuid(), text: pending.text, attachments, voice: pending.voice, asked: pending.asked }
       if (sessionKeyRef.current === key) {
         setQueuedSends(prev => [...prev, item])
         return
@@ -7047,7 +7050,8 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
       for (const q of list) for (const a of q.attachments) if (a.previewUrl) live.add(a.previewUrl)
     }
     hold(queuedSends)
-    for (const stash of tabStashRef.current.values()) hold(stash.queuedSends)
+    // The tab on screen's own stash entry is a stale copy of `queuedSends`.
+    for (const [key, stash] of tabStashRef.current) if (key !== sessionKeyRef.current) hold(stash.queuedSends)
     revokePreviews([...queuedPreviewUrlsRef.current].filter(url => !live.has(url)).map(previewUrl => ({ previewUrl })))
     queuedPreviewUrlsRef.current = live
   }, [queuedSends])
