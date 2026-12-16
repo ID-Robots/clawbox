@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor } from "@/tests/helpers/test-utils";
+import { act, fireEvent, render, screen, waitFor } from "@/tests/helpers/test-utils";
 import ChromeDesktop from "@/app/page";
 import { resetHarnessCache } from "@/lib/client-harness";
 import { _resetSessionUserForTest } from "@/lib/use-session-user";
@@ -43,13 +43,14 @@ function answer(body: unknown) {
 
 let prefs: Record<string, unknown> = {};
 const prefWrites: Array<Record<string, unknown>> = [];
+let prefReads = 0;
 
 function installFetch() {
   vi.stubGlobal("fetch", vi.fn(async (input: unknown, init?: RequestInit) => {
     const url = String(input);
     if (url.includes("/setup-api/desktop/state")) return answer({ user: "clawbox", state: null });
     if (url.includes("/setup-api/preferences")) {
-      if ((init?.method ?? "GET").toUpperCase() === "GET") return answer(prefs);
+      if ((init?.method ?? "GET").toUpperCase() === "GET") { prefReads += 1; return answer(prefs); }
       prefWrites.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
       return answer({ ok: true });
     }
@@ -63,6 +64,7 @@ function installFetch() {
 beforeEach(() => {
   prefs = { desktop_apps: ["settings", "files"] };
   prefWrites.length = 0;
+  prefReads = 0;
   resetHarnessCache();
   _resetSessionUserForTest();
   window.localStorage.clear();
@@ -86,6 +88,10 @@ describe("the chat docked to the left or the right", () => {
     render(<ChromeDesktop />);
     const chat = await screen.findByTestId("chat-main-stub");
     expect(chat).toHaveAttribute("data-dock-side", "right");
+    // The desktop writes no preference before it has read the saved ones, so a
+    // dock click that lands earlier is never saved. Wait for the read to land.
+    await waitFor(() => expect(prefReads).toBeGreaterThan(0));
+    await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
 
     fireEvent.click(screen.getByText("dock left"));
     await waitFor(() => expect(screen.getByTestId("chat-main-stub")).toHaveAttribute("data-dock-side", "left"));
