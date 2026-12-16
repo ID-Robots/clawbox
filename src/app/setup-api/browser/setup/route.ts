@@ -28,7 +28,7 @@ import {
   unpackedExtensionId,
   vaultExtensionDir,
 } from "@/lib/browser-choices";
-import { readBrowserDefaultRecord } from "@/lib/browser-default";
+import { readBrowserDefaultRecord, recordOwnerBrowserChoice } from "@/lib/browser-default";
 import {
   BROWSER_UNIT,
   CDP_PORT_KEY,
@@ -288,6 +288,13 @@ export async function POST(request: Request) {
     // Read by the launch script at the browser's next start: nothing running
     // is stopped or touched here.
     const changedBrowser = Object.keys(choice).length > 0;
+    // Ahead of the write: a new box's default job (src/lib/browser-default.ts)
+    // sees the owner's pick, ClawBox's Chromium included, and never replaces it.
+    if (EXECUTABLE_KEY in choice) {
+      await recordOwnerBrowserChoice().catch((err) => {
+        console.warn("[browser] Could not record the owner's browser pick:", err instanceof Error ? err.message : err);
+      });
+    }
     if (changedBrowser) await writeBrowserChoice(choice);
     return NextResponse.json(
       {

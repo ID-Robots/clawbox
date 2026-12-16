@@ -256,6 +256,25 @@ describe("/setup-api/browser/setup — which browser (Settings → Browser)", ()
     expect(written()).toMatch(/^MY_OWN_SETTING=1$/m);
   });
 
+  it("records the owner's pick, ClawBox's Chromium included, so a new box's default job never replaces it (TASK-3481)", async () => {
+    for (const executable of [null, "/opt/google/chrome/chrome"]) {
+      store.set("browser_default_choice", { outcome: "installing", at: "t" });
+      expect((await post({ executable })).status).toBe(200);
+      expect(store.get("browser_default_choice"), String(executable)).toMatchObject({ outcome: "kept" });
+    }
+    store.delete("browser_default_choice");
+    await post({ executable: null });
+    expect(store.get("browser_default_choice")).toMatchObject({ outcome: "kept" });
+    // A decision already made stays what Settings shows; a session pick records nothing.
+    const failed = { outcome: "failed", reason: "apt-get update failed", at: "t" };
+    store.set("browser_default_choice", failed);
+    await post({ executable: null });
+    expect(store.get("browser_default_choice")).toEqual(failed);
+    store.set("browser_default_choice", { outcome: "pending", at: "t" });
+    await post({ autoOpen: false });
+    expect(store.get("browser_default_choice")).toEqual({ outcome: "pending", at: "t" });
+  });
+
   it("refuses a browser the box did not list, and the snap it listed as unusable", async () => {
     for (const executable of ["/tmp/evil", "/snap/bin/chromium", 7]) {
       const res = await post({ executable });

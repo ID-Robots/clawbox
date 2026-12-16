@@ -13,7 +13,9 @@
  *   "kept": Chrome is neither installed nor selected, whatever it has.
  * - A new box (setup not complete) whose browser is already named, in the file
  *   or the environment, or whose profile is one of the owner's, records "kept"
- *   too.
+ *   too. So does a browser the owner picks in Settings while this runs —
+ *   ClawBox's Chromium included — and the job checks for one right before it
+ *   writes.
  * - Otherwise Google Chrome becomes the browser — ClawBox's own profile, CDP
  *   port and start page unchanged — when it is on the box, as the full install
  *   puts it there. Where it is not, install.sh's own `google_chrome_install`
@@ -102,6 +104,24 @@ export async function readBrowserDefaultRecord(): Promise<BrowserDefaultRecord |
   return asBrowserDefaultRecord(await configGet(BROWSER_DEFAULT_KEY));
 }
 
+/**
+ * Settings saved the owner's browser — ClawBox's Chromium too, which the launch
+ * env file says only by leaving its key out — so this job never picks over it:
+ * recorded as "kept" unless the job already decided for good.
+ */
+export async function recordOwnerBrowserChoice(at = new Date().toISOString()): Promise<void> {
+  const stored = await readBrowserDefaultRecord();
+  if (stored && SETTLED.has(stored.outcome)) return;
+  await configSet(BROWSER_DEFAULT_KEY, { outcome: "kept", at });
+}
+
+/** The store still holds the record this job last saw: no owner's pick has replaced it since. */
+function stillHolds(state: { known: boolean; record: unknown }, expected: BrowserDefaultRecord | null): boolean {
+  if (!state.known) return false;
+  const stored = asBrowserDefaultRecord(state.record);
+  return stored?.outcome === expected?.outcome && stored?.at === expected?.at;
+}
+
 export type ChromeInstallResult = { ok: true } | { ok: false; noBuild?: boolean; reason: string };
 
 export interface BrowserDefaultDeps {
@@ -152,7 +172,7 @@ export async function settleDefaultBrowser(
     await deps.record({ outcome: "kept", at: deps.now() });
     return { install: null };
   }
-  if (await chooseNow(deps)) return { install: null };
+  if (await chooseNow(deps, stored)) return { install: null };
   if (!deps.archSupported()) {
     await deps.record({ outcome: "no-build", at: deps.now() });
     return { install: null };
@@ -161,25 +181,34 @@ export async function settleDefaultBrowser(
     await deps.record({ outcome: "failed", reason: "This PC's ClawBox install cannot install Google Chrome.", at: deps.now() });
     return { install: null };
   }
-  await deps.record({ outcome: "installing", at: deps.now() });
-  const install = installAndSelect(deps, state.setupComplete).finally(() => {
+  const installing: BrowserDefaultRecord = { outcome: "installing", at: deps.now() };
+  await deps.record(installing);
+  const install = installAndSelect(deps, state.setupComplete, installing).finally(() => {
     if (slot[RUNNING_KEY] === install) slot[RUNNING_KEY] = undefined;
   });
   slot[RUNNING_KEY] = install;
   return { install };
 }
 
-/** "kept" when the owner chose, Chrome selected when it is here; false when neither. */
-async function chooseNow(deps: BrowserDefaultDeps): Promise<boolean> {
-  if (await deps.browserChosen()) {
+/**
+ * "kept" when the owner chose, Chrome selected when it is here; false when
+ * neither. `expected`: the record this job last saw — another in its place is
+ * the owner's pick, and theirs.
+ */
+async function chooseNow(deps: BrowserDefaultDeps, expected: BrowserDefaultRecord | null): Promise<boolean> {
+  const chosen = await deps.browserChosen();
+  const chrome = chosen ? null : await deps.findChrome();
+  const profile = chrome ? await deps.profileMajor() : null;
+  // Right before any write, here or the caller's: a pick saved while the box
+  // was looked at wins.
+  if (!stillHolds(await deps.readState(), expected)) return true;
+  if (chosen) {
     await deps.record({ outcome: "kept", at: deps.now() });
     return true;
   }
-  const chrome = await deps.findChrome();
   if (!chrome) return false;
   // A profile a newer Chromium already opened is not handed to an older
   // Chrome — the shape the profile migration (shared-browser.ts) refuses too.
-  const profile = await deps.profileMajor();
   const major = chromiumMajor(chrome.version);
   if (profile !== null && major !== null && profile > major) {
     await deps.record({
@@ -203,13 +232,13 @@ async function chooseNow(deps: BrowserDefaultDeps): Promise<boolean> {
   return true;
 }
 
-async function installAndSelect(deps: BrowserDefaultDeps, setUpAtStart: boolean): Promise<void> {
+async function installAndSelect(deps: BrowserDefaultDeps, setUpAtStart: boolean, installing: BrowserDefaultRecord): Promise<void> {
   let setUp = setUpAtStart;
   try {
     for (;;) {
       const result = await deps.installChrome();
       // A browser the owner picked while the step ran is theirs.
-      if (await chooseNow(deps)) return;
+      if (await chooseNow(deps, installing)) return;
       if (!result.ok && result.noBuild) {
         await deps.record({ outcome: "no-build", at: deps.now() });
         return;

@@ -214,6 +214,44 @@ describe("a new box (fresh install, factory reset)", () => {
     expect(deps.select).not.toHaveBeenCalled();
   });
 
+  it("keeps ClawBox's Chromium when the owner picked it in Settings while the install ran", async () => {
+    // Settings records the pick (setup-api/browser/setup); the launch env file has no key for it.
+    const owner = { outcome: "kept", at: "owner" };
+    const { box, deps, outcomes } = fakeBox();
+    deps.installChrome.mockImplementationOnce(async () => {
+      box.record = owner;
+      box.chrome = CHROME;
+      return { ok: true };
+    });
+    await (await settleDefaultBrowser(deps, "boot")).install;
+    expect(outcomes()).toEqual(["installing"]);
+    expect(box.record).toEqual(owner);
+    expect(deps.select).not.toHaveBeenCalled();
+    expect(deps.restartBrowser).not.toHaveBeenCalled();
+  });
+
+  it("re-checks for the owner's pick right before it writes: one saved while Chrome was looked at wins", async () => {
+    const { box, deps, outcomes } = fakeBox({ chrome: CHROME });
+    deps.findChrome.mockImplementationOnce(async () => {
+      box.record = { outcome: "kept", at: "owner" };
+      return CHROME;
+    });
+    await settleDefaultBrowser(deps, "boot");
+    expect(outcomes()).toEqual([]);
+    expect(deps.select).not.toHaveBeenCalled();
+    expect(deps.restartBrowser).not.toHaveBeenCalled();
+
+    // Chrome missing: the pick wins over the install the job was about to start.
+    const missing = fakeBox({ installs: [{ ok: true }] });
+    missing.deps.findChrome.mockImplementationOnce(async () => {
+      missing.box.record = { outcome: "kept", at: "owner" };
+      return null;
+    });
+    expect((await settleDefaultBrowser(missing.deps, "boot")).install).toBeNull();
+    expect(missing.outcomes()).toEqual([]);
+    expect(missing.deps.installChrome).not.toHaveBeenCalled();
+  });
+
   it("says no-build where Google builds no Chrome, and never starts the step there", async () => {
     const { deps, outcomes } = fakeBox({ archSupported: false });
     await settleDefaultBrowser(deps, "boot");
