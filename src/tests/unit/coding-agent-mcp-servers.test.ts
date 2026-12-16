@@ -341,6 +341,20 @@ describe("a read-only run", () => {
   });
 });
 
+describe("an acceptance checker (TASK-3451)", () => {
+  it("is handed none of the project's servers: it judges evidence, and a tool could change a connected service", async () => {
+    makeProject("site");
+    seedOpenclaw({ clawbox: CLAWBOX_ENTRY, board: BOARD_ENTRY });
+    seedAllowlist({ site: ["board"] });
+    const run = await lib.startRun({ task: "Acceptance check of run-aaaaaaaa.", projectId: "site", source: "agent", acceptanceOf: "run-aaaaaaaa" });
+    await lib.waitForRun(run.id, 15_000);
+    const argv = readArgv();
+    expect(argv.some((a) => a.startsWith("mcp__board"))).toBe(false);
+    expect(fs.existsSync(configPathFile())).toBe(false);
+    expect(argv.join(" ")).not.toContain(BOARD_TOKEN);
+  });
+});
+
 describe("what the harness's config offers", () => {
   type Store = typeof import("@/lib/project-mcp-servers");
   let store: Store;

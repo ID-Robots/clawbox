@@ -8401,7 +8401,9 @@ function mcpEntryLabel(name: string): string {
  */
 async function prepareRunMcp(run: CodingRun, project: string | null): Promise<void> {
   runMcpPlan.delete(run.id);
-  if (run.readOnly) return;
+  // Nor an acceptance checker: it judges evidence, and a project's server can
+  // hand it a tool that changes the connected service whatever its verdict.
+  if (run.readOnly || run.acceptanceOf !== null) return;
   let plan: RunMcpPlan | null = null;
   try {
     plan = await resolveRunMcpPlan(project);
