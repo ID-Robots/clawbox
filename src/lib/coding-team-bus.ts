@@ -39,6 +39,7 @@ import {
   reopenForFinalReview,
   retireTask,
   reviewTask,
+  closeRejected,
   saveBoard,
   setRepoMap,
   setShape,
@@ -59,7 +60,8 @@ export type TeamMessage =
   | { type: "assign"; task_id: string; worker_id: string }
   | { type: "status_update"; task_id: string; status: "in_progress" | "complete" | "failed"; worker_id: string }
   | { type: "result"; task_id: string; result: string; worker_id: string }
-  | { type: "review"; task_id: string; verdict: "accepted" | "rejected"; notes: string }
+  /** `close`: the round hook's stop — the rejection closes the task in the same write, no further attempt. */
+  | { type: "review"; task_id: string; verdict: "accepted" | "rejected"; notes: string; close?: boolean }
   | { type: "retire"; task_id: string; reason: string }
   /** The system sets back a task whose dependency was rejected or reopened after it started (holdTask). */
   | { type: "hold"; task_id: string; dependency: string; reason: string }
@@ -176,6 +178,7 @@ export function validateMessage(m: unknown): string | null {
       if (typeof msg.task_id !== "string" || !TASK_ID.test(msg.task_id)) return "A review needs a task_id.";
       if (msg.verdict !== "accepted" && msg.verdict !== "rejected") return "A review's verdict is accepted or rejected.";
       if (typeof msg.notes !== "string") return "A review needs notes (may be empty).";
+      if (msg.close !== undefined && typeof msg.close !== "boolean") return "A review's close is true or false.";
       return null;
     case "alert":
       if (typeof msg.reason !== "string" || !msg.reason.trim()) return "An alert needs a reason.";
@@ -231,7 +234,14 @@ export class TeamBus {
         case "assign": task = assignTask(this.board, actor, message.task_id, message.worker_id); break;
         case "status_update": task = updateStatus(this.board, actor, message.task_id, message.status); break;
         case "result": task = submitResult(this.board, actor, message.task_id, message.result); break;
-        case "review": task = reviewTask(this.board, actor, message.task_id, message.verdict, message.notes); break;
+        case "review":
+          task = reviewTask(this.board, actor, message.task_id, message.verdict, message.notes);
+          // Closed in this same transition and write: a crash, or a subscriber,
+          // never sees the task offered again between the two.
+          if (message.close === true && task.review?.verdict === "rejected" && (task.status === "pending" || task.status === "rejected")) {
+            task = closeRejected(this.board, { kind: "system" }, message.task_id);
+          }
+          break;
         case "retire": task = retireTask(this.board, actor, message.task_id, message.reason); break;
         case "hold": task = holdTask(this.board, actor, message.task_id, message.dependency, message.reason); break;
         case "ci_reopen": task = reopenForCi(this.board, actor, message.task_id, message.notes); break;

@@ -3466,14 +3466,9 @@ function checksInFlight(run: CodingRun | null): boolean {
 
 /** A ruled verdict onto the board in the reviewer's name — and a task the round hook stopped, closed rejected for good. */
 function postVerdict(team: LiveTeam, taskId: string, ruled: Ruled): void {
+  // A close goes with the rejection, in one board transition and one write.
   const { close, ...verdict } = ruled;
-  team.bus.send(REVIEWER, { type: "review", task_id: taskId, ...verdict });
-  if (!close) return;
-  const row = team.board.tasks.find((t) => t.task_id === taskId);
-  if (row?.review?.verdict === "rejected" && (row.status === "pending" || row.status === "rejected")) {
-    closeRejected(team.board, SYSTEM, taskId);
-    saveBoard(team.board);
-  }
+  team.bus.send(REVIEWER, { type: "review", task_id: taskId, ...verdict, ...(close ? { close: true } : {}) });
 }
 
 /**

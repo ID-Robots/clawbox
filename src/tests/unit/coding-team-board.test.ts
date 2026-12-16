@@ -1405,6 +1405,23 @@ describe("a task's acceptance checks (TASK-3451)", () => {
     expect(b.log.at(-1)).toMatchObject({ type: "note", task_id: "t1", message: "Task t1's worker drafted 3 acceptance checks.", actor: SYSTEM });
   });
 
+  it("closes a rejection that carries the round hook's stop in the same write: the board on disk never offers the task again", async () => {
+    const { TeamBus, validateMessage } = await import("@/lib/coding-team-bus");
+    const b = board();
+    const bus = new TeamBus(b);
+    lib.postTask(b, PLANNER, { task_description: "Scaffold", acceptance: record() });
+    lib.assignTask(b, SYSTEM, "t1", "run-aaaaaaaa");
+    lib.updateStatus(b, worker("run-aaaaaaaa"), "t1", "in_progress");
+    lib.updateStatus(b, worker("run-aaaaaaaa"), "t1", "complete");
+    // What a subscriber sees, and what is on disk, at the moment the review is delivered.
+    let seen: string | null = null;
+    bus.subscribe(() => { seen = lib.loadBoard(b.id)?.tasks[0].status ?? null; });
+    expect(validateMessage({ type: "review", task_id: "t1", verdict: "rejected", notes: "x", close: "yes" })).toMatch(/close/);
+    bus.send(REVIEWER, { type: "review", task_id: "t1", verdict: "rejected", notes: "c1 failed; no further attempt", close: true });
+    expect(seen).toBe("rejected");
+    expect(lib.loadBoard(b.id)?.tasks[0]).toMatchObject({ status: "rejected", assigned_to: null, review: { verdict: "rejected" } });
+  });
+
   it("goes through the bus: a task message's record and the system's acceptance message are shape-checked first", async () => {
     const { TeamBus, validateMessage } = await import("@/lib/coding-team-bus");
     const b = board();
