@@ -318,6 +318,83 @@ describe("a run's worktree", () => {
     }
   });
 
+  describe("when the project's node_modules is behind the worktree's lockfile", () => {
+    let home: string;
+    let savedHome: string | undefined;
+    const theirs = () => path.join(dir, "node_modules", "left-pad", "index.js");
+
+    beforeEach(() => {
+      // bun is looked for in ~/.bun/bin first: a stand-in there that records how it was asked.
+      savedHome = process.env.HOME;
+      home = fs.mkdtempSync(path.join(os.tmpdir(), "run-wt-home-"));
+      process.env.HOME = home;
+      fs.writeFileSync(path.join(dir, ".gitignore"), "node_modules/\n");
+      fs.writeFileSync(path.join(dir, "package.json"), JSON.stringify({ dependencies: { "left-pad": "1.0.0" }, devDependencies: { "@types/is-odd": "1.0.0" } }));
+      fs.writeFileSync(path.join(dir, "bun.lock"), "{}\n");
+      git(dir, "add", "-A");
+      git(dir, "commit", "-q", "-m", "deps");
+      fs.mkdirSync(path.dirname(theirs()), { recursive: true });
+      fs.writeFileSync(theirs(), "module.exports = 1;\n");
+    });
+
+    afterEach(() => {
+      if (savedHome === undefined) delete process.env.HOME;
+      else process.env.HOME = savedHome;
+      fs.rmSync(home, { recursive: true, force: true });
+    });
+
+    const fakeBun = (body: string) => {
+      fs.mkdirSync(path.join(home, ".bun", "bin"), { recursive: true });
+      fs.writeFileSync(path.join(home, ".bun", "bin", "bun"), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+    };
+    const installs = 'mkdir -p node_modules/left-pad node_modules/@types/is-odd\necho "module.exports = 2;" > node_modules/left-pad/index.js\necho "$*" > node_modules/.asked';
+
+    it("installs the worktree's own from the frozen lockfile where a declared package is missing, never touching the project's", async () => {
+      fakeBun(installs);
+      const made = await addRunWorktree({ projectDir: dir, runId: "run-nminstall", protectedRoot: PROTECTED });
+      if (!made.ok) throw new Error(made.detail);
+      const tree = path.join(made.path, "node_modules");
+      expect(fs.readFileSync(path.join(tree, ".asked"), "utf8").trim()).toBe("install --frozen-lockfile");
+      expect(fs.existsSync(path.join(tree, "@types", "is-odd"))).toBe(true);
+      expect(fs.statSync(path.join(tree, "left-pad", "index.js")).ino).not.toBe(fs.statSync(theirs()).ino);
+      expect(fs.readFileSync(theirs(), "utf8")).toBe("module.exports = 1;\n");
+      expect(fs.existsSync(path.join(dir, "node_modules", "@types"))).toBe(false);
+    });
+
+    it("installs where the lockfile was committed after the project's install, and shares the tree where it was not", async () => {
+      fs.mkdirSync(path.join(dir, "node_modules", "@types", "is-odd"), { recursive: true });
+      fakeBun(installs);
+      const old = new Date("2020-01-01T00:00:00Z");
+      fs.utimesSync(path.join(dir, "node_modules"), old, old);
+      const made = await addRunWorktree({ projectDir: dir, runId: "run-nmnewer", protectedRoot: PROTECTED });
+      if (!made.ok) throw new Error(made.detail);
+      expect(fs.existsSync(path.join(made.path, "node_modules", ".asked"))).toBe(true);
+
+      // Installed after the lockfile's last commit, every declared package there: the tree is shared as before.
+      fs.utimesSync(path.join(dir, "node_modules"), new Date(), new Date());
+      const shared = await addRunWorktree({ projectDir: dir, runId: "run-nmshared", protectedRoot: PROTECTED });
+      if (!shared.ok) throw new Error(shared.detail);
+      expect(fs.existsSync(path.join(shared.path, "node_modules", ".asked"))).toBe(false);
+      expect(fs.statSync(path.join(shared.path, "node_modules", "left-pad", "index.js")).ino).toBe(fs.statSync(theirs()).ino);
+    });
+
+    it("shares the project's tree as before, saying so in one line, when the install fails", async () => {
+      fakeBun('mkdir -p node_modules/half\necho "error: lockfile had changes, but lockfile is frozen" >&2\nexit 1');
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+      try {
+        const made = await addRunWorktree({ projectDir: dir, runId: "run-nmfailed", protectedRoot: PROTECTED });
+        if (!made.ok) throw new Error(made.detail);
+        const tree = path.join(made.path, "node_modules");
+        expect(fs.existsSync(path.join(tree, "half"))).toBe(false);
+        expect(fs.statSync(path.join(tree, "left-pad", "index.js")).ino).toBe(fs.statSync(theirs()).ino);
+        expect(warn).toHaveBeenCalledTimes(1);
+        expect(String(warn.mock.calls[0][0])).toMatch(/node_modules is behind bun\.lock and bun could not install .*lockfile is frozen, exit 1.*sharing the project's as before$/);
+      } finally {
+        warn.mockRestore();
+      }
+    });
+  });
+
   it("keeps the old in-place behaviour for a folder that is not a repository, is not its root, or is ClawBox's own checkout", async () => {
     const plain = fs.mkdtempSync(path.join(os.tmpdir(), "run-wt-plain-"));
     try {

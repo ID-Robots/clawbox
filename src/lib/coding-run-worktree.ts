@@ -37,8 +37,11 @@
  */
 
 import fs from "fs";
+import os from "os";
 import path from "./runtime-path";
 import { failureDetail, type ChildResult } from "./child-run";
+import { CAPABILITY_DROP_ARGS, SETPRIV_PATH } from "./capability-drop";
+import { runSandboxed } from "./coding-deliverable-check";
 import { excludeWorktrees, forkBase, gitIn, putBackFavicons, readCheckout, setAsideFavicons, TEAM_BRANCH_RE, withDirLock, WORKTREES_DIR } from "./coding-team-worktree";
 import { codingGitIdentityArgs } from "./coding-git-identity";
 import { runBranchName } from "./coding-pr-state";
@@ -373,8 +376,109 @@ export async function hardlinkSharedNodeModules(projectDir: string, worktreePath
   }
 }
 
-/** A worktree's dependencies: the hard-linked tree where it can be made, the link where it cannot. */
+/** A lockfile, and the frozen install of the manager it belongs to. */
+interface FrozenInstall {
+  lockfile: string;
+  tool: "bun" | "npm";
+  args: readonly string[];
+}
+
+const FROZEN_INSTALLS: readonly FrozenInstall[] = [
+  { lockfile: "bun.lock", tool: "bun", args: ["install", "--frozen-lockfile"] },
+  { lockfile: "bun.lockb", tool: "bun", args: ["install", "--frozen-lockfile"] },
+  { lockfile: "package-lock.json", tool: "npm", args: ["ci", "--no-audit", "--no-fund"] },
+  { lockfile: "npm-shrinkwrap.json", tool: "npm", args: ["ci", "--no-audit", "--no-fund"] },
+];
+
+/** Long enough for a cold install on a Jetson; past it the worktree shares the project's tree as before. */
+const WORKTREE_INSTALL_TIMEOUT_MS = 10 * 60_000;
+
+const exists = (p: string): Promise<boolean> => fs.promises.lstat(p).then(() => true, () => false);
+
+/**
+ * Does the project's node_modules fall short of the worktree's lockfile? A
+ * dependency or devDependency the worktree's package.json declares has no
+ * folder there, or the lockfile was last committed after that tree was
+ * installed (npm's `.package-lock.json`, else the folder itself). A run's
+ * base can be well past the project folder's last install, and a tree shared
+ * from it fails typecheck, lint and build on packages it never got.
+ */
+async function sharedNodeModulesBehind(projectDir: string, worktreePath: string, lockfile: string): Promise<boolean> {
+  const source = path.join(path.resolve(projectDir), "node_modules");
+  let installed: fs.Stats;
+  let pkg: Record<string, unknown> | null;
+  try {
+    // Followed when it is a link: a linked tree can be behind too.
+    installed = await fs.promises.stat(source);
+    if (!installed.isDirectory()) return false;
+    installed = await fs.promises.stat(path.join(source, ".package-lock.json")).catch(() => installed);
+    pkg = JSON.parse(await fs.promises.readFile(path.join(worktreePath, "package.json"), "utf8")) as Record<string, unknown> | null;
+  } catch {
+    return false;
+  }
+  for (const field of ["dependencies", "devDependencies"]) {
+    const deps = pkg?.[field];
+    if (!deps || typeof deps !== "object") continue;
+    for (const name of Object.keys(deps)) if (!(await exists(path.join(source, name)))) return true;
+  }
+  const changed = await gitIn(worktreePath, ["log", "-1", "--format=%ct", "--", lockfile]);
+  const at = Number(out(changed));
+  return ok(changed) && at > 0 && at * 1000 > installed.mtimeMs;
+}
+
+/** The frozen install in the worktree itself; null when it made a node_modules, else why not. */
+async function installInWorktree(worktreePath: string, lock: FrozenInstall): Promise<string | null> {
+  // The PATH a run has for these: bun's own folder, the node this server runs on, then the server's.
+  const dirs = [path.join(os.homedir(), ".bun", "bin"), path.dirname(process.execPath), ...(process.env.PATH ?? "").split(":"), "/usr/local/bin", "/usr/bin", "/bin"];
+  const searchPath = [...new Set(dirs.filter((d) => path.isAbsolute(d)))].join(":");
+  let bin: string | null = null;
+  for (const dir of searchPath.split(":")) {
+    const file = path.join(dir, lock.tool);
+    if (await fs.promises.access(file, fs.constants.X_OK).then(() => true, () => false)) {
+      bin = file;
+      break;
+    }
+  }
+  if (bin === null) return `${lock.tool} is not installed`;
+  // An install runs the packages' own scripts: in the capability drop and a
+  // process group of its own, as a finish step runs, so a timeout ends them
+  // all. No NODE_ENV from the server: production would leave out the
+  // devDependencies a typecheck and build need.
+  if (!(await fs.promises.access(SETPRIV_PATH, fs.constants.X_OK).then(() => true, () => false))) return "setpriv is not installed";
+  const r = await runSandboxed(
+    worktreePath,
+    [bin, ...lock.args].map((a) => `'${a.replace(/'/g, `'\\''`)}'`).join(" "),
+    { bin: SETPRIV_PATH, args: CAPABILITY_DROP_ARGS, env: { HOME: os.homedir(), PATH: searchPath, LANG: "C.UTF-8" } },
+    { timeoutMs: WORKTREE_INSTALL_TIMEOUT_MS, keepChars: 4_000 },
+  ).catch((err: unknown) => ({ code: null, output: "", timedOut: false, error: err instanceof Error ? err.message : String(err) }));
+  if (r.code === 0 && !r.timedOut && r.error === null) return null;
+  await fs.promises.rm(path.join(worktreePath, "node_modules"), { recursive: true, force: true }).catch(() => undefined);
+  if (r.timedOut) return `it did not finish within ${WORKTREE_INSTALL_TIMEOUT_MS / 60_000} minutes`;
+  if (r.error !== null) return `it could not be started: ${r.error}`;
+  return `${r.output.trim().split("\n").pop()?.slice(0, 200) || "no output"}, exit ${r.code ?? "none"}`;
+}
+
+/**
+ * A worktree's dependencies: the hard-linked tree where it can be made, the
+ * link where it cannot — unless the project's tree falls short of the
+ * worktree's lockfile (`sharedNodeModulesBehind`): then a frozen install of
+ * the worktree's own, in the worktree, never in the project's folder. An
+ * install that cannot be made says so in one line and the worktree shares
+ * the project's tree as before.
+ */
 export async function shareNodeModules(projectDir: string, worktreePath: string): Promise<void> {
+  let lock: FrozenInstall | null = null;
+  for (const l of FROZEN_INSTALLS) {
+    if (await exists(path.join(worktreePath, l.lockfile))) {
+      lock = l;
+      break;
+    }
+  }
+  if (lock && !(await exists(path.join(worktreePath, "node_modules"))) && (await sharedNodeModulesBehind(projectDir, worktreePath, lock.lockfile))) {
+    const why = await installInWorktree(worktreePath, lock);
+    if (why === null) return;
+    console.warn(`[coding-run-worktree] ${worktreePath}: the project's node_modules is behind ${lock.lockfile} and ${lock.tool} could not install the worktree's own (${why}); sharing the project's as before`);
+  }
   if (!(await hardlinkSharedNodeModules(projectDir, worktreePath))) linkSharedNodeModules(projectDir, worktreePath);
 }
 

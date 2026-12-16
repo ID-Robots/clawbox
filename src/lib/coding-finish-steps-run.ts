@@ -11,7 +11,7 @@
  */
 
 import { runChild } from "@/lib/child-run";
-import { get as configGet, set as configSet } from "@/lib/config-store";
+import { get as configGet, set as configSet, DATA_DIR } from "@/lib/config-store";
 import { runSandboxed, type DeliverableSandbox, type SandboxedOutcome } from "@/lib/coding-deliverable-check";
 import {
   applyProjectFinishStepsPatch,
@@ -26,6 +26,8 @@ import {
   type ProjectFinishStepsPatch,
 } from "@/lib/coding-finish-steps";
 import { detectFinishSteps } from "@/lib/coding-finish-steps-detect";
+import { hardlinkSharedNodeModules, linkSharedNodeModules } from "@/lib/coding-run-worktree";
+import { withDirLock } from "@/lib/coding-team-worktree";
 import { readSuiteOutput } from "@/lib/coding-team-suite";
 import { resolveCodingGitIdentity, type CodingGitIdentity } from "@/lib/coding-git-identity";
 import { isProjectScope } from "@/lib/project-mcp-servers";
@@ -43,6 +45,18 @@ export const FINISH_STEP_TIMEOUT_MS: Readonly<Record<FinishStepPhase, number>> =
 const GIT_LOOK_TIMEOUT_MS = 15_000;
 /** How many commits a failed identity check names. */
 const NAMED_COMMITS = 5;
+
+/** The environment of the box's own git calls here: nothing of the server's beyond PATH and HOME. */
+function gitEnv(): Record<string, string> {
+  return {
+    PATH: process.env.PATH ?? "/usr/local/bin:/usr/bin:/bin",
+    HOME: process.env.HOME ?? "/tmp",
+    GIT_TERMINAL_PROMPT: "0",
+    GIT_CONFIG_NOSYSTEM: "1",
+    NO_COLOR: "1",
+    LANG: "C",
+  };
+}
 
 /** Is the owner's switch on? Anything but an explicit `false` is on. */
 export async function readFinishStepsSwitch(): Promise<boolean> {
@@ -166,6 +180,11 @@ export interface RunFinishStepsOptions {
   sandbox: () => Promise<DeliverableSandbox | null>;
   /** The commit the run started from: the identity check looks at what came after it. */
   since: string | null;
+  /**
+   * Where the run's line of work began — a Continue's first record's start —
+   * and `since` when absent: a failing step is re-checked there.
+   */
+  startedFrom?: string | null;
   /** Each outcome as it lands — the runner's progress line. */
   onStep?: (outcome: FinishStepOutcome) => void;
 }
@@ -209,9 +228,75 @@ export async function runFinishSteps(directory: string, plan: readonly FinishSte
     } catch (err) {
       ran = { code: null, output: "", timedOut: false, error: err instanceof Error ? err.message : String(err) };
     }
-    say(readStepOutcome(step, ran, Date.now() - started));
+    const outcome = readStepOutcome(step, ran, Date.now() - started);
+    // A failure the commit the run started from has too was there before the
+    // run: shown, never held against it.
+    const start = opts.startedFrom === undefined ? opts.since : opts.startedFrom;
+    if (outcome.result === "fail" && start && (await failsAtStart(directory, step, ran, box, start))) {
+      say({ ...outcome, result: "preexisting", reason: `${outcome.reason}, the same as on the commit the run started from (${start.slice(0, 7)}): the failure was there before the run` });
+      continue;
+    }
+    say(outcome);
   }
   return outcomes;
+}
+
+/** How long making or removing the starting commit's worktree may take. */
+const START_TREE_TIMEOUT_MS = 2 * 60_000;
+
+/**
+ * Does a step that failed fail the same way on the commit the run started
+ * from? Run once more — the same command, sandbox and time box — in a
+ * temporary detached worktree of `since` beside the project's run worktrees,
+ * with the run's node_modules laid in the way the run had it (a tree of hard
+ * links, or the same link). The same way: the same exit code, or the time box
+ * reached on both. False wherever that cannot be made faithfully — the run's
+ * folder is not a repository's root or is ClawBox's own checkout, the run
+ * changed its package.json or lockfile, the tree has submodules, the
+ * dependencies cannot be laid in, git refuses — and the failure then stands
+ * as before.
+ */
+async function failsAtStart(directory: string, step: FinishStepPlan, ran: SandboxedOutcome, box: DeliverableSandbox, since: string): Promise<boolean> {
+  if (!/^[0-9a-f]{7,64}$/.test(since)) return false;
+  // No hooks: a post-checkout hook would run outside the sandbox.
+  const git = (args: string[], timeoutMs = GIT_LOOK_TIMEOUT_MS) =>
+    runChild("git", ["-c", "core.hooksPath=/dev/null", "-C", directory, ...args], { timeoutMs, env: gitEnv() });
+  // The prefix last: empty at a repository's root, it is the line the output's trim takes.
+  const where = await git(["rev-parse", "--git-common-dir", "--show-prefix"]);
+  const [common, prefix = ""] = where.stdout.split("\n").map((l) => l.trim());
+  if (where.code !== 0 || prefix !== "" || !common || path.basename(common) !== ".git") return false;
+  const root = path.dirname(path.resolve(directory, common));
+  if (root === path.dirname(DATA_DIR)) return false;
+  // Dependencies the run changed (committed or not) would be laid into the
+  // start's tree too: the step would not run there as it did before the run.
+  const deps = ["--", ":(glob)**/package.json", "bun.lock", "bun.lockb", "package-lock.json", "npm-shrinkwrap.json", "yarn.lock", "pnpm-lock.yaml"];
+  if ((await git(["diff", "--quiet", since, ...deps])).code !== 0) return false;
+  let at: string | null = null;
+  try {
+    const home = path.join(root, ".clawbox", "worktrees");
+    await fs.mkdir(home, { recursive: true });
+    at = await fs.mkdtemp(path.join(home, "finish-start-"));
+    const fresh = at;
+    if ((await withDirLock(root, () => git(["worktree", "add", "--detach", "--quiet", fresh, since], START_TREE_TIMEOUT_MS))).code !== 0) return false;
+    if (await fs.access(path.join(at, ".gitmodules")).then(() => true, () => false)) return false;
+    const tree = await fs.lstat(path.join(directory, "node_modules")).catch(() => null);
+    if (tree?.isSymbolicLink() ? !linkSharedNodeModules(directory, at) : tree?.isDirectory() && !(await hardlinkSharedNodeModules(directory, at))) return false;
+    const there = await runSandboxed(at, step.command, box, { timeoutMs: FINISH_STEP_TIMEOUT_MS[step.phase], keepChars: FINISH_STEP_OUTPUT_CHARS * 4 });
+    return readStepOutcome(step, there, 0).result === "fail" && there.timedOut === ran.timedOut && there.code === ran.code;
+  } catch {
+    return false;
+  } finally {
+    // Under the project's lock, as every other worktree add and removal on that
+    // checkout is; a prune only where the remove failed.
+    const made = at;
+    if (made) {
+      await withDirLock(root, async () => {
+        if ((await git(["worktree", "remove", "--force", "--force", made], START_TREE_TIMEOUT_MS)).code === 0) return;
+        await fs.rm(made, { recursive: true, force: true }).catch(() => undefined);
+        await git(["worktree", "prune"]);
+      });
+    }
+  }
 }
 
 /**
@@ -224,27 +309,36 @@ export async function checkCommitIdentity(directory: string, since: string | nul
   const expected = await identityFor(directory);
   if (!expected) return { result: "skipped", reason: "no git identity is set for this box", output: "" };
   if (!since || !/^[0-9a-f]{7,64}$/.test(since)) return { result: "skipped", reason: "the commit the run started from is not known", output: "" };
-  const r = await runChild("git", ["-C", directory, "log", "--no-merges", "--format=%h%x09%an%x09%ae", `${since}..HEAD`], {
-    timeoutMs: GIT_LOOK_TIMEOUT_MS,
-    env: {
-      PATH: process.env.PATH ?? "/usr/local/bin:/usr/bin:/bin",
-      HOME: process.env.HOME ?? "/tmp",
-      GIT_TERMINAL_PROMPT: "0",
-      GIT_CONFIG_NOSYSTEM: "1",
-      NO_COLOR: "1",
-      LANG: "C",
-    },
-  });
+  const git = (args: string[]) => runChild("git", ["-C", directory, ...args], { timeoutMs: GIT_LOOK_TIMEOUT_MS, env: gitEnv() });
+  // Only what the run made: a merge's other side is someone else's work
+  // (--first-parent; the run's own merge commit still counts), and so is what
+  // HEAD moved onto without the run making it — a fast-forward, a rebase's new
+  // base, a reset or checkout — as the reflog says, unless the run made that commit itself. Its
+  // entries since HEAD was last at the starting commit (newest first) only.
+  const moves = await git(["log", "-g", "-n", "1000", "--format=%H%x09%gs", "HEAD"]);
+  const reflog = moves.code === 0 ? moves.stdout.split("\n").map((l) => l.split("\t")).filter((p) => p.length === 2 && /^[0-9a-f]{40,64}$/.test(p[0])) : [];
+  const atStart = reflog.findIndex(([sha]) => sha.startsWith(since));
+  const entries = atStart < 0 ? reflog : reflog.slice(0, atStart);
+  const made = new Set(entries.filter(([, says]) => /^(?:commit|cherry-pick|revert)|\((?:pick|continue|squash|fixup|reword|edit)\)|: Merge made by/.test(says)).map(([sha]) => sha));
+  const onto = [...new Set(entries.filter(([sha, says]) => !made.has(sha) && /: Fast-forward$|\(start\): checkout |^reset: moving to |^checkout: moving from /.test(says)).map(([sha]) => sha))];
+  const r = await git(["log", "--first-parent", "--format=%h%x09%an%x09%ae%x09%P", `${since}..HEAD`, ...(onto.length ? ["--not", ...onto] : [])]);
   if (r.code !== 0) return { result: "skipped", reason: "git could not list the run's commits", output: tail(r.stderr) };
-  const commits = r.stdout.split("\n").map((l) => l.split("\t")).filter((p) => p.length === 3);
+  const commits = r.stdout.split("\n").map((l) => l.split("\t")).filter((p) => p.length === 4);
   if (!commits.length) return { result: "skipped", reason: "the run made no commits", output: "" };
   const wrong = commits.filter(([, name, email]) => name !== expected.name || email.toLowerCase() !== expected.email.toLowerCase());
   if (!wrong.length) return { result: "pass", reason: null, output: "" };
   const named = wrong.slice(0, NAMED_COMMITS).map(([sha, name, email]) => `${sha} ${name} <${email}>`);
   const more = wrong.length > NAMED_COMMITS ? `\n… and ${wrong.length - NAMED_COMMITS} more` : "";
+  // The rebase hint rewrites everything after its base: given only where that
+  // is the run's own commits alone — no merge among them, the base right below.
+  const below = commits[commits.length - 1][3];
+  const base = below.startsWith(since) ? since : below.slice(0, 12);
+  const hint = commits.some(([, , , parents]) => parents.includes(" ")) || !base
+    ? ""
+    : `\nRe-author them, e.g. git rebase ${base} --exec "git commit --amend --no-edit --reset-author"`;
   return {
     result: "fail",
     reason: `${wrong.length} of the run's ${commits.length} commits are not authored as ${expected.name} <${expected.email}>`,
-    output: tail(`${named.join("\n")}${more}\nRe-author them, e.g. git rebase ${since} --exec "git commit --amend --no-edit --reset-author"`),
+    output: tail(`${named.join("\n")}${more}${hint}`),
   };
 }

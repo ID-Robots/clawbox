@@ -11,6 +11,7 @@ import path from "path";
 import {
   applyProjectFinishStepsPatch,
   decideFinishSteps,
+  failedSteps,
   finishStepsNeedOwnerReason,
   finishStepsNudge,
   GIT_IDENTITY_STEP_ID,
@@ -213,6 +214,14 @@ describe("the hand-back, once", () => {
     const d = decideFinishSteps(null, [outcome({ result: "pass" }), outcome({ id: "python-ruff", name: "Lint (ruff)", result: "skipped", reason: "ruff is not installed on this box" })], 5);
     expect(d.action).toBe("passed");
     expect(d.record).toMatchObject({ round: 1, handedBack: false, verdict: "passed", checkedAt: 5 });
+  });
+
+  it("passes when the only failure was there before the run, and keeps it on the stored record", () => {
+    const before = outcome({ id: "node-lint", name: "Lint", result: "preexisting", reason: "it exited 1, the same as on the commit the run started from (c1e1c7b): the failure was there before the run" });
+    const d = decideFinishSteps(null, [outcome({ result: "pass" }), before], 5);
+    expect(d.action).toBe("passed");
+    expect(failedSteps(d.record)).toEqual([]);
+    expect(parseFinishStepsRecord(JSON.parse(JSON.stringify(d.record)))?.steps[1]).toEqual(before);
   });
 
   it("hands the first failure back, and a second one goes to the owner", () => {

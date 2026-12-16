@@ -12509,6 +12509,24 @@ function finishStepsUnpassed(run: CodingRun): boolean {
   return false;
 }
 
+/**
+ * Where this run's line of work began: the start of the first of the runs it
+ * carries on from, walked as finishStepsUnpassed walks them. A Continue's own
+ * start already holds what its earlier record made, so a failing finish step
+ * is re-checked here — never excused for a failure its line of work made.
+ * Null (no re-check) where a record on the way is gone or has no start.
+ */
+function lineOfWorkStart(run: CodingRun): string | null {
+  const runs = loadRuns();
+  let at: CodingRun | undefined = run;
+  for (let hops = 0; at && hops < 64 && at.headAtStart; hops++) {
+    if (!at.resumedFrom) return at.headAtStart;
+    const before: string = at.resumedFrom;
+    at = runs.find((r) => r.id === before);
+  }
+  return null;
+}
+
 /** What a run's finish steps scrub from their output, kept from one round to the next across a hand-back. */
 const finishStepScrub = new Map<string, readonly RunSecret[]>();
 
@@ -12542,11 +12560,13 @@ async function settleFinishStepsHeld(run: CodingRun, state: LiveRun, restoreCarr
         const outcomes = (await runFinishSteps(run.directory, plan, {
           sandbox: () => finishStepsSandbox(run),
           since: run.headAtStart,
+          startedFrom: lineOfWorkStart(run),
           onStep: (step) => {
             const o = scrub(step);
             pushProgress(run, o.result === "pass"
               ? RUNNER_STEP.finishStepPassed(o.name, Math.round(o.durationMs / 1000))
-              : o.result === "fail" ? RUNNER_STEP.finishStepFailed(o.name, o.reason ?? "failed") : RUNNER_STEP.finishStepSkipped(o.name, o.reason ?? "skipped"));
+              // A pre-existing failure is a failure all the same; its reason says it was there before the run.
+              : o.result === "fail" || o.result === "preexisting" ? RUNNER_STEP.finishStepFailed(o.name, o.reason ?? "failed") : RUNNER_STEP.finishStepSkipped(o.name, o.reason ?? "skipped"));
             persist(true);
           },
         })).map(scrub);

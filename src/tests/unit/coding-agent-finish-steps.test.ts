@@ -252,8 +252,12 @@ describe("no finish steps", () => {
 describe("a run in a copy of its own (a git project)", () => {
   const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-C", cwd, ...args], { encoding: "utf8", env: { ...process.env, GIT_CONFIG_NOSYSTEM: "1", GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@example.com", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@example.com" } }).trim();
   let gitProject: string;
+  // The project's start has no work.txt: there the step fails another way, so its
+  // failure is the run's (one the start shares is pre-existing and not held against it).
+  const OWN: FinishStepPlan = { ...FIXED, command: `test -f work.txt || exit 2; ${FIXED.command}` };
 
   beforeEach(() => {
+    plan.steps = [OWN];
     const projects = path.join(base, "home", "Projects");
     gitProject = path.join(projects, "alpha");
     fs.mkdirSync(gitProject, { recursive: true });
@@ -288,7 +292,7 @@ describe("a run in a copy of its own (a git project)", () => {
   });
 
   it("is not merged when the hand-back could not start: the failed run keeps its copy", async () => {
-    plan.steps = [{ ...FIXED, command: `sleep 2; ${FIXED.command}` }];
+    plan.steps = [{ ...OWN, command: `sleep 2; ${OWN.command}` }];
     installHarness(Infinity, "echo x >> \"$PWD/work.txt\"; git add -A && git commit -qm work");
     const started = await lib.startRun({ task: "build it", directory: "alpha", source: "owner" });
     await vi.waitFor(() => expect(lib.finishStepsRunning(started.id)).toBe(true), { timeout: 20_000, interval: 20 });
@@ -304,7 +308,7 @@ describe("a run in a copy of its own (a git project)", () => {
   });
 
   it("continuing that failed run without a change runs the steps again before anything is merged", async () => {
-    plan.steps = [{ ...FIXED, command: `sleep 2; ${FIXED.command}` }];
+    plan.steps = [{ ...OWN, command: `sleep 2; ${OWN.command}` }];
     // Only the first turn writes and commits; a later one changes nothing.
     installHarness(Infinity, "[ -f \"$PWD/work.txt\" ] || { echo x >> \"$PWD/work.txt\"; git add -A && git commit -qm work; }");
     const started = await lib.startRun({ task: "build it", directory: "alpha", source: "owner" });
@@ -315,7 +319,7 @@ describe("a run in a copy of its own (a git project)", () => {
 
     // The continuation is a new record in the same copy, and it makes no commit of its own.
     newestCommitSince.mockResolvedValue(null);
-    plan.steps = [FIXED];
+    plan.steps = [OWN];
     announceCodingAgent.mockClear();
     const next = await lib.startRun({ task: "carry on", resumeRunId: started.id, source: "owner" });
     expect(next.id).not.toBe(started.id);

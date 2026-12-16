@@ -30,6 +30,7 @@ import type { FinishStepPlan } from "@/lib/coding-finish-steps";
 import {
   checkCommitIdentity,
   deleteProjectFinishSteps,
+  FINISH_STEP_TIMEOUT_MS,
   FINISH_STEPS_CONFIG_KEY,
   projectFinishStepsPlan,
   readFinishStepsSwitch,
@@ -155,6 +156,66 @@ describe("the commit-identity step", () => {
     expect(await checkCommitIdentity(dir, null)).toMatchObject({ result: "skipped" });
   });
 
+  const other = { GIT_AUTHOR_NAME: "Grace", GIT_AUTHOR_EMAIL: "grace@example.com", GIT_COMMITTER_NAME: "Grace", GIT_COMMITTER_EMAIL: "grace@example.com" };
+  /** A commit of someone else's on a base branch beside the run's, as a fetch brings it: HEAD never moves. */
+  const theirs = (message: string) => {
+    let parent: string;
+    try {
+      parent = git(["rev-parse", "--verify", "-q", "beta"]);
+    } catch {
+      parent = git(["rev-parse", "HEAD"]);
+    }
+    git(["update-ref", "refs/heads/beta", git(["commit-tree", `${parent}^{tree}`, "-p", parent, "-m", message], other)]);
+  };
+  const theirBase = () => {
+    theirs("theirs 1");
+    theirs("theirs 2");
+  };
+
+  it("counts the run's own merge and its commits, never what the merge brought in", async () => {
+    const since = git(["rev-parse", "HEAD"]);
+    theirBase();
+    git(["commit", "-q", "--allow-empty", "-m", "mine"]);
+    git(["merge", "-q", "--no-ff", "-m", "Merge beta", "beta"]);
+    git(["commit", "-q", "--allow-empty", "-m", "mine after"]);
+    expect(await checkCommitIdentity(dir, since)).toMatchObject({ result: "pass" });
+
+    // The merge commit is the run's own: a wrong author on it counts, and no rebase is
+    // offered — one from the start would rewrite the commits the merge brought in.
+    git(["commit", "-q", "--allow-empty", "-m", "another"]);
+    theirs("theirs 3");
+    git(["merge", "-q", "--no-ff", "-m", "Merge beta again", "beta"], { GIT_AUTHOR_NAME: "Claude Code", GIT_AUTHOR_EMAIL: "bot@example.com" });
+    const red = await checkCommitIdentity(dir, since);
+    expect(red.reason).toBe("1 of the run's 5 commits are not authored as Ada <ada@example.com>");
+    expect(red.output).toMatch(/^[0-9a-f]+ Claude Code <bot@example.com>$/);
+    expect(red.output).not.toContain("rebase");
+  });
+
+  it("leaves out what a fast-forward or a rebase moved the run onto, and offers the rebase from there", async () => {
+    const since = git(["rev-parse", "HEAD"]);
+    theirBase();
+    git(["merge", "-q", "--ff-only", "beta"]);
+    expect(await checkCommitIdentity(dir, since)).toMatchObject({ result: "skipped", reason: "the run made no commits" });
+    git(["commit", "-q", "--allow-empty", "-m", "mine"], { GIT_AUTHOR_NAME: "Claude Code", GIT_AUTHOR_EMAIL: "bot@example.com" });
+    const red = await checkCommitIdentity(dir, since);
+    expect(red.reason).toBe("1 of the run's 1 commits are not authored as Ada <ada@example.com>");
+    expect(red.output).toContain(`git rebase ${git(["rev-parse", "beta"]).slice(0, 12)} --exec`);
+
+    // A rebase onto their newer base: their commits are not the run's either.
+    git(["reset", "-q", "--hard", since]);
+    fs.writeFileSync(path.join(dir, "mine.txt"), "mine\n");
+    git(["add", "mine.txt"]);
+    git(["commit", "-q", "-m", "mine again"]);
+    theirs("theirs 3");
+    git(["rebase", "-q", "beta"]);
+    expect(await checkCommitIdentity(dir, since)).toMatchObject({ result: "pass" });
+
+    // A reset onto their newer work: theirs too.
+    theirs("theirs 4");
+    git(["reset", "-q", "--hard", "beta"]);
+    expect(await checkCommitIdentity(dir, since)).toMatchObject({ result: "skipped", reason: "the run made no commits" });
+  });
+
   it("is in the plan only where an identity is set", async () => {
     expect((await projectFinishStepsPlan(dir, "site")).map((s) => s.id)).toEqual(["git-identity"]);
     const bare = fs.mkdtempSync(path.join(os.tmpdir(), "finish-steps-bare-"));
@@ -163,6 +224,84 @@ describe("the commit-identity step", () => {
       expect(await projectFinishStepsPlan(bare, "site")).toEqual([]);
     } finally {
       fs.rmSync(bare, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("a failure that was there before the run", () => {
+  const git = (args: string[]) => execFileSync("git", args, { cwd: dir, encoding: "utf8" }).trim();
+  const commitCheck = (script: string, message: string) => {
+    fs.writeFileSync(path.join(dir, "check.sh"), script);
+    git(["add", "check.sh"]);
+    git(["commit", "-q", "-m", message]);
+    return git(["rev-parse", "HEAD"]);
+  };
+
+  beforeEach(() => {
+    git(["init", "-q"]);
+    git(["config", "user.name", "Ada"]);
+    git(["config", "user.email", "ada@example.com"]);
+    fs.writeFileSync(path.join(dir, ".gitignore"), "node_modules/\n.clawbox/\n");
+    git(["add", ".gitignore"]);
+  });
+
+  /** The run's step, its re-check on the starting commit, and what is left of that afterwards. */
+  const runCheck = async (since: string | null, phase: FinishStepPlan["phase"] = "test") => {
+    const [outcome] = await runFinishSteps(dir, [step({ id: "check", command: "sh check.sh", phase })], { sandbox: async () => passThrough(), since });
+    expect(git(["worktree", "list"]).split("\n")).toHaveLength(1);
+    expect(fs.readdirSync(path.join(dir, ".clawbox", "worktrees"))).toEqual([]);
+    return outcome;
+  };
+
+  it("is pre-existing when the starting commit fails the same way — with the run's node_modules laid in as the run had it", async () => {
+    // Exits 3 only where the run's dependencies are: without them it would exit 9, not the same way.
+    const since = commitCheck("test -f node_modules/dep/index.js || exit 9\necho 'broken before'; exit 3\n", "start");
+    fs.mkdirSync(path.join(dir, "node_modules", "dep"), { recursive: true });
+    fs.writeFileSync(path.join(dir, "node_modules", "dep", "index.js"), "module.exports = 1;\n");
+    fs.writeFileSync(path.join(dir, "mine.txt"), "the run's change\n");
+    git(["add", "mine.txt"]);
+    git(["commit", "-q", "-m", "mine"]);
+
+    const outcome = await runCheck(since);
+    expect(outcome).toMatchObject({ result: "preexisting", output: "broken before" });
+    expect(outcome.reason).toBe(`it exited 3, the same as on the commit the run started from (${since.slice(0, 7)}): the failure was there before the run`);
+  });
+
+  it("stays the run's failure when the starting commit passes, fails another way, or cannot be checked", async () => {
+    const since = commitCheck("exit 0\n", "start");
+    commitCheck("exit 3\n", "the run broke it");
+    expect(await runCheck(since)).toMatchObject({ result: "fail", reason: "it exited 3" });
+
+    const other = commitCheck("exit 1\n", "fails one way");
+    commitCheck("exit 3\n", "and another");
+    expect(await runCheck(other)).toMatchObject({ result: "fail", reason: "it exited 3" });
+
+    // The run changed its dependencies: the start's tree would get them too, so it is not checked there.
+    const already = commitCheck("echo broken; exit 3\n", "fails already");
+    fs.writeFileSync(path.join(dir, "package.json"), "{}\n");
+    git(["add", "package.json"]);
+    git(["commit", "-q", "-m", "a dependency change"]);
+    expect(await runCheck(already)).toMatchObject({ result: "fail", reason: "it exited 3" });
+
+    // A start that is not a commit here, or none at all: the failure stands as before.
+    expect((await runCheck("0123456789abcdef0123456789abcdef01234567")).result).toBe("fail");
+    expect((await runFinishSteps(dir, [step({ id: "check", command: "sh check.sh" })], { sandbox: async () => passThrough(), since: null }))[0].result).toBe("fail");
+  });
+
+  it("is pre-existing when the step runs out of its time box on the starting commit too", async () => {
+    const box = FINISH_STEP_TIMEOUT_MS as Record<FinishStepPlan["phase"], number>;
+    const lint = box.lint;
+    box.lint = 300;
+    try {
+      const since = commitCheck("sleep 5\n", "start");
+      commitCheck("sleep 6\n", "mine");
+      expect(await runCheck(since, "lint")).toMatchObject({ result: "preexisting" });
+      // Ran out of time here, failed quickly there: not the same way.
+      const quick = commitCheck("exit 1\n", "quick");
+      commitCheck("sleep 5\n", "slow");
+      expect(await runCheck(quick, "lint")).toMatchObject({ result: "fail" });
+    } finally {
+      box.lint = lint;
     }
   });
 });

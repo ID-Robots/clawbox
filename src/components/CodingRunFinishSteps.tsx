@@ -36,6 +36,7 @@ const RESULT_ICON: Readonly<Record<FinishStepOutcome["result"], { icon: string; 
   pass: { icon: "check_circle", tone: "text-emerald-400" },
   fail: { icon: "error", tone: "text-red-300" },
   skipped: { icon: "skip_next", tone: "text-[var(--text-muted)]" },
+  preexisting: { icon: "history", tone: "text-amber-300/90" },
 };
 
 export default function CodingRunFinishSteps({ record }: { record: FinishStepsRecord }) {
@@ -47,7 +48,9 @@ export default function CodingRunFinishSteps({ record }: { record: FinishStepsRe
       : tr("codingAgent.finishStepsVerdictNeedsOwner", "Still failing — the run needs you");
   const result = (r: FinishStepOutcome["result"]) => r === "pass"
     ? tr("codingAgent.finishStepResultPass", "Passed")
-    : r === "fail" ? tr("codingAgent.finishStepResultFail", "Failed") : tr("codingAgent.finishStepResultSkipped", "Skipped");
+    : r === "fail" ? tr("codingAgent.finishStepResultFail", "Failed")
+      : r === "preexisting" ? tr("codingAgent.finishStepResultPreexisting", "Failed before the run too")
+        : tr("codingAgent.finishStepResultSkipped", "Skipped");
 
   return (
     <div className={`mt-3 ${CARD_SURFACE} px-4 py-3`} data-testid="coding-run-finish-steps" data-state={record.verdict}>

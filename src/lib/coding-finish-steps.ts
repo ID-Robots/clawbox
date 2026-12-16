@@ -97,7 +97,8 @@ export interface FinishStepPlan {
   detectedCommand: string | null;
 }
 
-export type FinishStepResult = "pass" | "fail" | "skipped";
+/** `preexisting`: it failed, and the same way on the commit the run started from — shown, never held against the run. */
+export type FinishStepResult = "pass" | "fail" | "skipped" | "preexisting";
 
 /** What one step did, as the run record and the card carry it. */
 export interface FinishStepOutcome {
@@ -214,7 +215,7 @@ export function parseFinishStepsRecord(raw: unknown): FinishStepsRecord | null {
   for (const s of Array.isArray(raw.steps) ? raw.steps.slice(0, 40) : []) {
     if (!isPlainObject(s)) continue;
     if (typeof s.id !== "string" || typeof s.name !== "string" || typeof s.command !== "string") continue;
-    if (s.result !== "pass" && s.result !== "fail" && s.result !== "skipped") continue;
+    if (s.result !== "pass" && s.result !== "fail" && s.result !== "skipped" && s.result !== "preexisting") continue;
     steps.push({
       id: s.id.slice(0, 48),
       name: s.name.slice(0, MAX_FINISH_STEP_NAME_CHARS),
