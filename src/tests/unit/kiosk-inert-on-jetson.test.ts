@@ -1,7 +1,10 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import nodePath from "node:path";
+
+// One `git ls-files` below starts a real process (test-timeout hygiene).
+vi.setConfig({ testTimeout: 15_000, hookTimeout: 15_000 });
 
 /**
  * The kiosk tab work is for the internal x64 kiosk only. Every owner runs
