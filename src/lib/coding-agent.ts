@@ -12778,6 +12778,8 @@ async function maybeStartAcceptanceCheck(finished: CodingRun, ended: "stop" | "p
   const a = origin?.acceptance;
   if (!origin || !a) return "skipped";
   if (ended !== null || !acceptanceGateApplies(origin)) {
+    // No checker comes now: the builder's kept values go (acceptanceScrub).
+    acceptanceScrub.delete(origin.id);
     // The run ended some other way — the owner's Stop, a failure, a fix round
     // that did not complete — before its checks were looked at (again).
     const over = ended !== "pause" && origin.status !== "paused";
@@ -12854,6 +12856,7 @@ async function maybeStartAcceptanceCheck(finished: CodingRun, ended: "stop" | "p
   } catch (err) {
     if (checkout) await removeCheckCheckout(checkout.project, checkout.path);
     if (copy) await removeCheckCheckout(origin.directory, copy);
+    acceptanceScrub.delete(origin.id);
     markAcceptanceUnchecked(origin, a, `the checker could not start: ${err instanceof Error ? err.message : String(err)}`);
     console.error(`[coding-agent] acceptance checker of ${origin.id} not started:`, err instanceof Error ? err.message : err);
     return "skipped";
@@ -12894,6 +12897,11 @@ async function settleAcceptanceChecker(checker: CodingRun, ended: "stop" | "paus
   const chain = a.chain;
   const finished = (chain ? loadRuns().find((r) => r.id === chain.runId) : null) ?? origin;
   const review = chain?.review ?? "skipped";
+  // What the checker said, scrubbed with its own values, the builder's table
+  // and the builder's values kept past that table's end (acceptanceScrub).
+  const builderValues = acceptanceScrub.get(origin.id) ?? [];
+  acceptanceScrub.delete(origin.id);
+  const scrub = (text: string): string => redactSecrets(redactForRun(origin.id, redactForRun(checker.id, text)), builderValues);
   try {
     if (a.checkout) await removeCheckCheckout(a.checkout.project, a.checkout.path);
     a.checkout = null;
@@ -12903,7 +12911,7 @@ async function settleAcceptanceChecker(checker: CodingRun, ended: "stop" | "paus
       ? { ok: false as const, reason: "the checker was stopped before it answered" }
       : checker.status !== "completed"
         ? { ok: false as const, reason: `the checker ended ${checker.status}` }
-        : parseCheckerAnswer(checker.resultText ?? checker.summary, a.checks, (text) => redactForRun(origin.id, redactForRun(checker.id, text)));
+        : parseCheckerAnswer(checker.resultText ?? checker.summary, a.checks, scrub);
     if (!answer.ok) {
       markAcceptanceUnchecked(origin, a, answer.reason);
       await continueAcceptanceChain(finished, review);
@@ -12922,7 +12930,7 @@ async function settleAcceptanceChecker(checker: CodingRun, ended: "stop" | "paus
     const results: AcceptanceResult[] = answer.results.map(readOnlyAnswer).map((r) => ({
       id: r.id,
       result: r.result,
-      evidence: boundEvidence(redactForRun(origin.id, redactForRun(checker.id, r.evidence))),
+      evidence: boundEvidence(scrub(r.evidence)),
       checkedAt: now,
     }));
     // The given deliverable is one more check, judged by the box itself — so
@@ -12940,7 +12948,7 @@ async function settleAcceptanceChecker(checker: CodingRun, ended: "stop" | "paus
       results.push({
         id: DELIVERABLE_CHECK_ID,
         result: verdict.ok ? "pass" : "fail",
-        evidence: boundEvidence(verdict.ok ? `${describeDeliverable(deliverable)}: there` : redactForRun(origin.id, verdict.missing ?? "")),
+        evidence: boundEvidence(verdict.ok ? `${describeDeliverable(deliverable)}: there` : scrub(verdict.missing ?? "")),
         checkedAt: verdict.checkedAt,
       });
     }
@@ -13155,6 +13163,14 @@ function finishStepsUnpassed(run: CodingRun): boolean {
 
 /** What a run's finish steps scrub from their output, kept from one round to the next across a hand-back. */
 const finishStepScrub = new Map<string, readonly RunSecret[]>();
+
+/**
+ * The builder's secret values, kept from its settle until its acceptance
+ * checker's answer has been scrubbed with them (settleAcceptanceChecker): the
+ * builder's own redaction table is dropped when it settles, and the checker
+ * may quote what the builder's work holds. Never handed to the checker.
+ */
+const acceptanceScrub = new Map<string, readonly RunSecret[]>();
 
 /**
  * Runs whose finish steps are running (see settleFinishSteps): each holds its
@@ -14699,6 +14715,11 @@ function finishRun(run: CodingRun, state: LiveRun, exitCode: number | null): voi
       // FINISH STEPS (TASK-3447): after the work is committed and before
       // anyone is told the run finished, the deliverable is judged or a pull
       // request is opened — the project's own checks, run by the box.
+      // A builder held to acceptance checks: its values outlive its redaction
+      // table, until its checker's answer is scrubbed (acceptanceScrub).
+      if (run.acceptance && run.acceptanceOf === null && carriedSecrets) {
+        acceptanceScrub.set(run.id, [...(acceptanceScrub.get(run.id) ?? []), ...Object.entries(carriedSecrets).map(([name, value]) => ({ name, value }))]);
+      }
       if (finishStepsApply(run, state.endRequested)) {
         const carried = Object.entries(carriedSecrets ?? {}).map(([name, value]) => ({ name, value }));
         handedBack = (await settleFinishSteps(run, state, restoreCarried, carried)) === "handed_back";
@@ -18386,6 +18407,7 @@ function endEveryLiveRun(): ChildProcess[] {
   transitions.clear();
   runSecretEnv.clear();
   finishStepScrub.clear();
+  acceptanceScrub.clear();
   runMcpPlan.clear();
   // What ends the watchers' loops: a poll already in flight is waited for by
   // the drain, and neither it nor a timer armed earlier polls again once its

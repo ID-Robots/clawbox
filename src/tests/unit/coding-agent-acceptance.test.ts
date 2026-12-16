@@ -429,6 +429,30 @@ describe("where the checker stands when the run has no copy of its own", () => {
   });
 });
 
+describe("a builder's secret in its checker's evidence", () => {
+  const TOKEN = "builder-secret-0123456789abcdef";
+
+  it("is scrubbed with the builder's values, kept until the checker's answer is read", async () => {
+    writeConfig({ coding_agent_inject_secrets: true });
+    const secrets = await import("@/lib/project-secrets");
+    secrets._resetSecretKeyCacheForTests();
+    await secrets.setSecret({ name: "DEPLOY_TOKEN", value: TOKEN, scope: "site", inject: true });
+    // The builder had it; the owner takes it away before the checker starts, so
+    // only the builder's own values can scrub it.
+    builderDoes(1, `printf "%s\\n" "$DEPLOY_TOKEN" > token.txt; rm -f ${JSON.stringify(path.join(root, "data", "secrets.json"))}\n`);
+    // The checker quotes what it read in the builder's file.
+    checkerAnswers(1, { c1: "pass", c2: "pass" });
+    const answer = path.join(base, "checker-1.jsonl");
+    fs.writeFileSync(answer, fs.readFileSync(answer, "utf-8").replace("c1: ran it, as expected", `token.txt holds ${TOKEN}`));
+    const started = await lib.startRun({ task: "build", projectId: "site", source: "owner", acceptance: GIVEN });
+    const run = await settledForGood(started.id);
+    expect(fs.readFileSync(path.join(projectDir, "token.txt"), "utf-8")).toContain(TOKEN);
+    expect(run.acceptance?.state).toBe("passed");
+    expect(run.acceptance?.results[0].evidence).toBe("token.txt holds <secret:DEPLOY_TOKEN>");
+    expect(JSON.stringify(run)).not.toContain(TOKEN);
+  });
+});
+
 describe("a Pause that lands after the checker's answer", () => {
   it("is no pause: the checker completed, and its answer settles the run", async () => {
     // The checker writes its answer, then lingers before it exits.
