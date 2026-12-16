@@ -477,6 +477,7 @@ import {
   scopeEnv,
   stopUnit,
   unitActive,
+  unitGone,
   buildScopeArgv,
   RUN_NICE,
 } from "@/lib/coding-run-unit";
@@ -6137,6 +6138,8 @@ interface RunStore {
   finishStepsRunning?: Map<string, { stop: boolean }>;
   /** Runs whose failed acceptance checks wait on their round decision — see acceptanceDeciding. Optional: a store from an older module. */
   acceptanceDeciding?: Set<string>;
+  /** Whether what each settled acceptance checker held is confirmed gone — see checkerCleanup. Optional: a store from an older module. */
+  checkerCleanup?: Map<string, Promise<boolean>>;
   /** Runs whose record says settled while their commit is still being made — see waitForRun. */
   unannounced: Set<string>;
   /** One lifecycle change at a time per run — see transitions. */
@@ -8934,14 +8937,37 @@ function cleanupRunResources(run: CodingRun, state: LiveRun | null): void {
     return;
   }
   run.leftover = false;
+  const group = run.pgid;
+  const unit = run.unit;
   // The scope as well as the group: `--collect` removes a scope once its last
   // process is gone, so a unit left active here is a unit with something in it.
-  if (run.unit) void stopUnit(run.unit).catch(() => {});
-  if (killRunGroup(run.pgid)) {
+  const stopping = unit ? stopUnit(unit).catch(() => false) : null;
+  if (killRunGroup(group)) {
     pushProgress(run, RUNNER_STEP.endedLeftovers);
   }
+  // An acceptance checker's throwaway folder goes only once both are confirmed gone (settleAcceptanceChecker).
+  if (run.acceptanceOf !== null) checkerCleanup.set(run.id, cleanupConfirmed(group, unit, stopping));
   run.pgid = null;
   run.unit = null;
+}
+
+/**
+ * Whether what a settled acceptance checker held is confirmed gone, read by its
+ * settle before the checker's throwaway folder is removed. In the process-shared
+ * store, like every other table of live state.
+ */
+const checkerCleanup: Map<string, Promise<boolean>> = store.checkerCleanup ?? (store.checkerCleanup = new Map<string, Promise<boolean>>());
+
+/**
+ * Is everything a run held confirmed gone — its process group, within the
+ * settle's bounded wait for it (its SIGKILL and a margin), and its scope:
+ * stopped (`stopUnit` waits for the stop), or systemd saying it is? False when
+ * either cannot be confirmed, a scope still on its way out included.
+ */
+async function cleanupConfirmed(pgid: number | null, unit: string | null, stopping: Promise<boolean> | null): Promise<boolean> {
+  const scope = (async () => !unit || (await stopping) === true || (await unitGone(unit).catch(() => null)) === true)();
+  const [groupDown, scopeDown] = await Promise.all([groupGone(pgid, STOP_GRACE_MS + 1_000), scope]);
+  return groupDown && scopeDown;
 }
 
 /**
@@ -12938,6 +12964,10 @@ async function continueAcceptanceChain(finished: CodingRun, review: "skipped" | 
  * Never throws: it is the settle path of the run it checked.
  */
 async function settleAcceptanceChecker(checker: CodingRun, ended: "stop" | "pause" | null): Promise<void> {
+  // Whether what it held is confirmed gone (cleanupRunResources), taken
+  // whatever happens below. None: a settle replayed at boot, nothing to wait for.
+  const cleanedUp = checkerCleanup.get(checker.id) ?? Promise.resolve(true);
+  checkerCleanup.delete(checker.id);
   // A paused checker's chain waits for its Resume, or for its Stop (stopRun).
   // A Pause that landed after its answer left it `completed`: that answer stands.
   if (checker.status === "paused") return;
@@ -12954,7 +12984,14 @@ async function settleAcceptanceChecker(checker: CodingRun, ended: "stop" | "paus
   acceptanceScrub.delete(origin.id);
   const scrub = (text: string): string => redactSecrets(redactForRun(origin.id, redactForRun(checker.id, text)), builderValues);
   try {
-    if (a.checkout) await removeCheckCheckout(a.checkout.project, a.checkout.path);
+    // Not while anything the checker started may still stand in it: its group
+    // and its scope confirmed gone first, or the folder stays, said on the
+    // checker's record (whose folder it is).
+    if (a.checkout && (await cleanedUp)) await removeCheckCheckout(a.checkout.project, a.checkout.path);
+    else if (a.checkout) {
+      pushProgress(checker, RUNNER_STEP.worktreeKept("what the checker started could not be confirmed ended"));
+      console.error(`[coding-agent] ${checker.id}: its cleanup could not be confirmed; its checkout ${a.checkout.path} is kept`);
+    }
     a.checkout = null;
     a.chain = null;
     a.checkerRunId = checker.id;

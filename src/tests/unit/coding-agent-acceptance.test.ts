@@ -102,6 +102,38 @@ vi.mock("@/lib/coding-run-notes", async (importOriginal) => {
   };
 });
 
+// A scope the test plays systemd for, when a case turns it on (useFakeScope):
+// the run is spawned through a stand-in `systemd-run` that runs what follows
+// its `--`, and the case answers `systemctl stop` and `is-active` for it — the
+// same on a host with user scopes and on one without. Off: the host's own.
+const fakeScope = vi.hoisted(() => ({
+  path: null as string | null,
+  stop: null as null | ((unit: string) => Promise<boolean>),
+  gone: null as null | ((unit: string) => Promise<boolean | null>),
+}));
+vi.mock("@/lib/coding-run-unit", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/coding-run-unit")>();
+  return {
+    ...actual,
+    probeSystemdRun: async () => (fakeScope.path ? { available: true, path: fakeScope.path, detail: null } : actual.probeSystemdRun()),
+    stopUnit: async (unit: string) => (fakeScope.path && fakeScope.stop ? fakeScope.stop(unit) : actual.stopUnit(unit)),
+    unitGone: async (unit: string) => (fakeScope.path && fakeScope.gone ? fakeScope.gone(unit) : actual.unitGone(unit)),
+  };
+});
+
+// Told each time a checker's throwaway folder is about to be removed.
+const atCheckoutRemoval = vi.hoisted(() => ({ hook: null as null | ((checkout: string) => void) }));
+vi.mock("@/lib/coding-acceptance-check", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/coding-acceptance-check")>();
+  return {
+    ...actual,
+    removeCheckCheckout: async (project: string, checkout: string) => {
+      atCheckoutRemoval.hook?.(checkout);
+      return actual.removeCheckCheckout(project, checkout);
+    },
+  };
+});
+
 type Lib = typeof import("@/lib/coding-agent");
 type Run = NonNullable<ReturnType<Lib["getRun"]>>;
 
@@ -293,6 +325,8 @@ beforeEach(async () => {
   spawnFault.once = false;
   childStartFault.once = false;
   atHeadRead.hook = null;
+  Object.assign(fakeScope, { path: null, stop: null, gone: null });
+  atCheckoutRemoval.hook = null;
   vi.resetModules();
   lib = await import("@/lib/coding-agent");
   projectDir = makeProject("site");
@@ -526,6 +560,63 @@ describe("what a checker leaves running", () => {
       await vi.waitFor(() => expect(alive()).toBe(false), { timeout: 10_000, interval: 50 });
     } finally {
       if (alive()) process.kill(pid, "SIGKILL");
+    }
+  });
+
+  /** Runs go through the stand-in scope; the checker leaves a server that left its process group, held only by that scope. */
+  function scopedLeftover(): { alive: () => boolean; end: () => void } {
+    const runner = path.join(binDir, "systemd-run");
+    fs.writeFileSync(runner, '#!/usr/bin/env bash\nwhile [ $# -gt 0 ] && [ "$1" != "--" ]; do shift; done\nshift\nexec "$@"\n', { mode: 0o755 });
+    fakeScope.path = runner;
+    const pidFile = path.join(base, "checker-child.pid");
+    fs.writeFileSync(path.join(base, "checker-1.sh"), `setsid sleep 60 </dev/null >/dev/null 2>&1 & echo $! > ${JSON.stringify(pidFile)}\n`);
+    const pid = () => Number(fs.readFileSync(pidFile, "utf-8").trim());
+    const alive = () => { try { process.kill(pid(), 0); return true; } catch { return false; } };
+    return { alive, end: () => { if (fs.existsSync(pidFile) && alive()) process.kill(pid(), "SIGKILL"); } };
+  }
+
+  it("is confirmed gone, its group and its scope, BEFORE its throwaway folder is removed", async () => {
+    const leftover = scopedLeftover();
+    const removals: { checkout: string; leftoverAlive: boolean }[] = [];
+    atCheckoutRemoval.hook = (checkout) => removals.push({ checkout, leftoverAlive: leftover.alive() });
+    // systemd's stop of the scope: it ends what is in it, and answers once it
+    // has — held until the folder's removal is asked for (bounded, 3 s), so a
+    // removal that does not wait for it is caught with the server still up.
+    fakeScope.stop = async () => {
+      await vi.waitFor(() => expect(removals.length).toBeGreaterThan(0), { timeout: 3_000, interval: 20 }).catch(() => undefined);
+      leftover.end();
+      await vi.waitFor(() => expect(leftover.alive()).toBe(false), { timeout: 5_000, interval: 20 });
+      return true;
+    };
+    checkerAnswers(1, { c1: "pass", c2: "pass" });
+    try {
+      const started = await lib.startRun({ task: "build", projectId: "site", source: "owner", acceptance: GIVEN });
+      const run = await settledForGood(started.id);
+      expect(run.acceptance).toMatchObject({ state: "passed", checkout: null });
+      expect(removals).toEqual([{ checkout: expect.stringMatching(new RegExp(`/\\.clawbox/worktrees/check-${run.id}-1$`)), leftoverAlive: false }]);
+      expect(fs.existsSync(checkerTurns()[0].cwd)).toBe(false);
+    } finally {
+      leftover.end();
+    }
+  });
+
+  it("keeps its throwaway folder when that cannot be confirmed, and says so on the checker's record", async () => {
+    const leftover = scopedLeftover();
+    // The stop ran out of time, and the scope is still on its way out.
+    fakeScope.stop = async () => false;
+    fakeScope.gone = async () => false;
+    checkerAnswers(1, { c1: "pass", c2: "pass" });
+    try {
+      const started = await lib.startRun({ task: "build", projectId: "site", source: "owner", acceptance: GIVEN });
+      const run = await settledForGood(started.id);
+      expect(run.acceptance).toMatchObject({ state: "passed", checkout: null });
+      expect(fs.existsSync(checkerTurns()[0].cwd)).toBe(true);
+      // On the record of the checker, whose folder it is.
+      const checker = lib.getRun(run.acceptance!.checkerRunId!)!;
+      expect(checker.directory).toMatch(new RegExp(`/\\.clawbox/worktrees/check-${run.id}-1$`));
+      expect(checker.progress).toContain("The run's copy of the project was kept: what the checker started could not be confirmed ended");
+    } finally {
+      leftover.end();
     }
   });
 });

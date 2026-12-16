@@ -363,6 +363,30 @@ export async function findRunScopeUnit(runId: string): Promise<string | null | u
   }
 }
 
+/**
+ * Is that scope stopped for good — `inactive` or `failed` (a unit `--collect`
+ * has removed reads `inactive`), every process in it gone? Stricter than
+ * `unitActive(…) === false`, which also reads a scope still `deactivating`,
+ * its processes on their way out, as not active. TRI-STATE like `unitActive`.
+ */
+export async function unitGone(unit: string): Promise<boolean | null> {
+  if (!isRunScopeUnit(unit)) return null;
+  const binary = await findSystemdTool("systemctl");
+  if (!binary) return null;
+  const stopped = (out: string) => ["inactive", "failed"].includes(out.trim().split("\n")[0]?.trim() ?? "");
+  try {
+    const { stdout } = await execFileAsync(binary, ["--user", "is-active", unit], {
+      timeout: SYSTEMD_TIMEOUT_MS,
+      env: scopeEnv({ PATH: toolSearchPath() }) as NodeJS.ProcessEnv,
+    });
+    return stopped(stdout);
+  } catch (err) {
+    const out = (err as { stdout?: string } | null)?.stdout;
+    if (typeof out === "string" && out.trim()) return stopped(out);
+    return null;
+  }
+}
+
 function readActive(stdout: string): boolean {
   const state = stdout.trim().split("\n")[0]?.trim() ?? "";
   return state === "active" || state === "activating" || state === "reloading";
