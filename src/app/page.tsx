@@ -791,6 +791,49 @@ const DesktopWindow = memo(function DesktopWindow({ win, app, title, isActive, r
   );
 });
 
+/** A chat tab opened in a window of its own (TASK-3648). */
+interface ChatTabWindowEntry {
+  session: string;
+  title: string;
+  at: { x: number; y: number } | null;
+  zIndex: number;
+}
+
+/**
+ * One chat tab in a window of its own: the chat itself, bound to that tab's
+ * session (ChatPopup's `windowSession`). Memoized with its callbacks bound to
+ * the session once, the way DesktopWindow is, so a desktop render does not
+ * re-render every conversation on screen.
+ */
+const ChatTabWindow = memo(function ChatTabWindow({ entry, chatUser, orgMember, terminal, onOpenSettingsSection, onRaise, onClose }: {
+  entry: ChatTabWindowEntry;
+  chatUser: string | null;
+  orgMember: boolean;
+  terminal: boolean;
+  onOpenSettingsSection: (section: "ai" | "localAi") => void;
+  onRaise: (session: string) => void;
+  onClose: (session: string) => void;
+}) {
+  const { session } = entry;
+  const focus = useCallback(() => onRaise(session), [onRaise, session]);
+  const close = useCallback(() => onClose(session), [onClose, session]);
+  return (
+    <ChatPopup
+      isOpen
+      onClose={close}
+      onFocus={focus}
+      chatUser={chatUser}
+      orgMember={orgMember}
+      terminal={terminal}
+      onOpenSettingsSection={onOpenSettingsSection}
+      floatingZIndex={entry.zIndex}
+      windowSession={session}
+      windowTitle={entry.title}
+      windowAt={entry.at}
+    />
+  );
+});
+
 function ChromeDesktopInner() {
   const { t, locale, localeResolved, tableLocale } = useT();
   // English is the floor for a key the locale packs do not carry yet (the trial
@@ -1618,6 +1661,47 @@ function ChromeDesktopInner() {
     nextZIndexRef.current = next + 1;
     setChatZIndex(next);
     setNextZIndex(next + 1);
+  }, []);
+
+  // ─── Chat tabs in windows of their own (TASK-3648) ───
+  //
+  // Each is the chat again, bound to one tab's session, and floats among the
+  // windows on the same focus counter as the chat. Closing one closes only the
+  // window: the tab stays on the chat's strip, which is also what a reload
+  // brings back. The list is mirrored in a ref, the way the chat's own layer
+  // is, so a press inside a window that is already on top does not spin the
+  // counter and re-render the desktop.
+  const [chatWindows, setChatWindows] = useState<ChatTabWindowEntry[]>([]);
+  const chatWindowsRef = useRef<ChatTabWindowEntry[]>([]);
+  const raiseChatWindow = useCallback((session: string) => {
+    const next = nextZIndexRef.current;
+    if (!chatWindowsRef.current.some((w) => w.session === session && w.zIndex !== next - 1)) return;
+    nextZIndexRef.current = next + 1;
+    setNextZIndex(next + 1);
+    chatWindowsRef.current = chatWindowsRef.current.map((w) => (w.session === session ? { ...w, zIndex: next } : w));
+    setChatWindows(chatWindowsRef.current);
+  }, []);
+  const openChatWindow = useCallback((session: string, title: string, at: { x: number; y: number } | null) => {
+    // A tab that already has its window gets that window to the front.
+    if (chatWindowsRef.current.some((w) => w.session === session)) {
+      raiseChatWindow(session);
+      return;
+    }
+    // Cascaded off a window the chat already opened at the same spot, so the
+    // new one does not land exactly over it.
+    let place = at;
+    while (place && chatWindowsRef.current.some((w) => w.at?.x === place?.x && w.at?.y === place?.y)) {
+      place = { x: place.x + 32, y: place.y + 32 };
+    }
+    const next = nextZIndexRef.current;
+    nextZIndexRef.current = next + 1;
+    setNextZIndex(next + 1);
+    chatWindowsRef.current = [...chatWindowsRef.current, { session, title, at: place, zIndex: next }];
+    setChatWindows(chatWindowsRef.current);
+  }, [raiseChatWindow]);
+  const closeChatWindow = useCallback((session: string) => {
+    chatWindowsRef.current = chatWindowsRef.current.filter((w) => w.session !== session);
+    setChatWindows(chatWindowsRef.current);
   }, []);
 
   // ─── Where the top-right notice column stands among them ───
@@ -4781,8 +4865,22 @@ function ChromeDesktopInner() {
           mascotX={mascotHidden ? 85 : mascotX}
           trayMode={mascotHidden}
           mobile={isMobile}
+          onOpenInWindow={openChatWindow}
         />
       )}
+      {/* Chat tabs in windows of their own — a desktop's: a phone shows one screen at a time. */}
+      {ownerApis && settledSessionUser !== undefined && !isMobile && chatWindows.map((entry) => (
+        <ChatTabWindow
+          key={entry.session}
+          entry={entry}
+          chatUser={chatUser}
+          orgMember={orgMember}
+          terminal={terminalAvailable}
+          onOpenSettingsSection={openSettingsSection}
+          onRaise={raiseChatWindow}
+          onClose={closeChatWindow}
+        />
+      ))}
 
       {/* Windows — mobile: fullscreen, desktop: ChromeWindow */}
       {isMobile ? (

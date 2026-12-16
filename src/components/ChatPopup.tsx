@@ -380,6 +380,21 @@ interface ChatPopupProps {
   mascotX?: number
   mobile?: boolean
   trayMode?: boolean
+  /**
+   * A chat tab opened in a window of its own (TASK-3648): this popup IS that
+   * window, bound to the one session for its whole life. The main chat keeps
+   * the tab on its strip, so closing the window loses nothing. A window leaves
+   * the strip, the box's "where the owner was" record and the hand-offs from
+   * other apps (a fix-error prompt, an attachment, a draft) to the main chat,
+   * which owns them: two chats acting on one of them would do it twice.
+   */
+  windowSession?: string
+  /** The tab's name as it was when it was opened in this window. */
+  windowTitle?: string
+  /** Where this window first stands, chosen by the chat it was opened from. */
+  windowAt?: { x: number; y: number } | null
+  /** The main chat's "Open in new window": the desktop opens a window for the session. */
+  onOpenInWindow?: (session: string, title: string, at: { x: number; y: number } | null) => void
 }
 
 /**
@@ -1032,8 +1047,11 @@ function shownCodingCardIds(transcript: HTMLElement | null): string[] {
   return Array.from(transcript.querySelectorAll(CODING_CARD_SELECTOR), el => el.getAttribute('data-run-id') ?? '')
 }
 
-function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, terminal = true, onOpenFull, onOpenSettingsSection, onThinkingChange, onPanelModeChange, initialPanelWidth, floatingZIndex, onFocus, mascotX, mobile = false, trayMode = false }: ChatPopupProps) {
+function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, terminal = true, onOpenFull, onOpenSettingsSection, onThinkingChange, onPanelModeChange, initialPanelWidth, floatingZIndex, onFocus, mascotX, mobile = false, trayMode = false, windowSession, windowTitle, windowAt, onOpenInWindow }: ChatPopupProps) {
   const { t, locale } = useT()
+  // A tab opened in a window of its own (see `windowSession`). Fixed for the
+  // popup's life: the desktop mounts one popup per window.
+  const pinned = !!windowSession
   const tr = useTr()
   // The kiosk bar's height on the laptop, and a trial box's banner's (0
   // everywhere else): the docked panel starts under them.
@@ -1623,11 +1641,19 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     setSize(readStoredSize())
   }, [])
 
+  // A tab's own window opens where the chat it came from placed it, once.
+  const windowAtRef = useRef(windowAt ?? null)
   // Re-anchor to the mascot when reopened. The size is deliberately kept: the
   // owner resized it once and expects it to stay that way.
   useEffect(() => {
     burstTakenByDragRef.current = false
-    if (isOpen) { setPos(null); setPreview(null) }
+    if (isOpen) {
+      // Kept on the screen at the size this window opens at (a cascade of them could reach its edge).
+      const at = windowAtRef.current
+      const opening = at ? readStoredSize() : null
+      setPos(at && opening ? clampFloatingRect({ ...at, width: opening.w, height: opening.h }, VIEWPORT_MARGIN) : null)
+      setPreview(null)
+    }
     // The Create planner is NOT closed with the chat: it is a window of its own.
     else setGeneratingImage(false)
   }, [isOpen])
@@ -2144,7 +2170,8 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
       if (last) {
         setSize({ w: last.w, h: last.h })
         setPos({ x: last.x, y: last.y })
-        try { window.localStorage?.setItem(SIZE_STORAGE_KEY, JSON.stringify({ w: last.w, h: last.h })) } catch { /* localStorage unavailable */ }
+        // The remembered size is the main chat's: a tab's window is sized on its own.
+        if (!pinned) try { window.localStorage?.setItem(SIZE_STORAGE_KEY, JSON.stringify({ w: last.w, h: last.h })) } catch { /* localStorage unavailable */ }
       }
     }
     window.addEventListener('mousemove', onMove)
@@ -2152,7 +2179,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     window.addEventListener('touchmove', onMove)
     window.addEventListener('touchend', onUp)
     window.addEventListener('touchcancel', onUp)
-  }, [])
+  }, [pinned])
 
   const wsRef = useRef<WebSocket | null>(null)
   const pendingRef = useRef<Map<string, { resolve: (v: unknown) => void; reject: (e: Error) => void }>>(new Map())
@@ -2165,8 +2192,9 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
   const tabsStorageKeyRef = useRef(tabsStorageKeyFor(chatUser))
   const storedTabs = useRef(readStoredTabs(tabsStorageKeyRef.current)).current
   const [tabs, setTabs] = useState<ChatTab[]>(storedTabs.tabs)
-  const [activeTabKey, setActiveTabKey] = useState<string | null>(storedTabs.active)
-  const activeTabKeyRef = useRef<string | null>(storedTabs.active)
+  // A tab's own window shows its tab and no other.
+  const [activeTabKey, setActiveTabKey] = useState<string | null>(windowSession ?? storedTabs.active)
+  const activeTabKeyRef = useRef<string | null>(windowSession ?? storedTabs.active)
   /** Is THIS conversation waiting on a composer picture? See `drawingTabs`. */
   const drawing = drawingTabs.has(activeTabKey)
   const [mainSessionKey, setMainSessionKey] = useState('')
@@ -2244,7 +2272,8 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
    * Their next arrival asks again.
    */
   const pickFollowTarget = useCallback((current: string, binding = false): string | null => {
-    if (!followPendingRef.current || !boxAnsweredRef.current) return null
+    // A tab's own window never moves to another conversation.
+    if (pinned || !followPendingRef.current || !boxAnsweredRef.current) return null
     const main = mainSessionKeyRef.current
     if (!main) return null
     if (!binding && statusRef.current !== 'connected') return null
@@ -2272,7 +2301,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
       }
     }
     return follow
-  }, [markActiveSeen])
+  }, [markActiveSeen, pinned])
   /** A change made here that the box has not been sent yet: the +, a close, a naming. */
   const tabsDirtyRef = useRef(false)
   const markTabsDirty = useCallback(() => {
@@ -2284,8 +2313,10 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
   const switchSessionRef = useRef<(key: string, opts?: { auto?: boolean }) => Promise<void>>(async () => {})
   const syncTabs = useCallback(async (opts?: { activity?: { key: string | null } }) => {
     // Before the main session is bound there is no adapter to say which keys
-    // this transport owns; the bind itself syncs.
-    if (!mainSessionKeyRef.current) return
+    // this transport owns; the bind itself syncs. The strip, its stored copy
+    // and the box's record are the main chat's: a tab's own window holds one
+    // tab, and its answer would write that over the main chat's list.
+    if (pinned || !mainSessionKeyRef.current) return
     const seq = ++tabSyncSeqRef.current
     const close = [...closedTabsRef.current]
     const activity = opts?.activity
@@ -2352,18 +2383,19 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     const follow = pickFollowTarget(shownGone ? mainSessionKeyRef.current : sessionKeyRef.current)
     if (follow !== null) void switchSessionRef.current(follow, { auto: true })
     else if (shownGone) void switchSessionRef.current(mainSessionKeyRef.current, { auto: true })
-  }, [markActiveSeen, pickFollowTarget])
+  }, [markActiveSeen, pickFollowTarget, pinned])
   const syncTabsRef = useRef(syncTabs)
   // An answer still in flight when the popup goes away belongs to nothing: it
   // must not write a list into the localStorage whoever mounts next reads.
   useEffect(() => () => { tabSyncSeqRef.current += 1 }, [])
   useEffect(() => {
     tabsRef.current = tabs
+    if (pinned) return
     writeStoredTabs(tabsStorageKeyRef.current, { tabs, active: activeTabKey, closed: closedTabsRef.current, seenActiveAt: seenActiveAtRef.current })
     if (!tabsDirtyRef.current) return
     tabsDirtyRef.current = false
     void syncTabs()
-  }, [tabs, activeTabKey, syncTabs])
+  }, [tabs, activeTabKey, syncTabs, pinned])
   /**
    * Bind the popup to its main session: the gateway's, named by the hello, or
    * the desktop transcript on a harness with no handshake to name one.
@@ -4079,7 +4111,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
   // conversation when it is picked up again. The tick never moves anyone: a
   // screen the owner is reading is not changed under them from another room.
   useEffect(() => {
-    if (!isOpen) return
+    if (!isOpen || pinned) return
     followPendingRef.current = true
     void syncTabs()
     const onArrive = () => {
@@ -4096,7 +4128,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
       window.removeEventListener('focus', onArrive)
       clearInterval(tick)
     }
-  }, [isOpen, syncTabs])
+  }, [isOpen, syncTabs, pinned])
 
   // Ask the box where the owner was before the socket names main, so the
   // first bind can open that conversation straight away instead of painting
@@ -4104,6 +4136,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
   // is synced by the bind, which also sends what this browser holds. Whatever
   // answers later — this or the bind's sync — is weighed the same way.
   useEffect(() => {
+    if (pinned) return
     let cancelled = false
     void (async () => {
       try {
@@ -4121,7 +4154,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
       }
     })()
     return () => { cancelled = true }
-  }, [pickFollowTarget])
+  }, [pickFollowTarget, pinned])
 
   // Load chat history, and open the first conversation on a box that has an
   // introduction waiting.
@@ -4586,7 +4619,8 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
    */
   const newTab = useCallback(async (): Promise<string | null> => {
     const main = mainSessionKeyRef.current
-    if (!main) return null
+    // A tab's own window holds its one session: new tabs are the main chat's.
+    if (pinned || !main) return null
     const key = adapter.newSessionKey(main)
     markTabsDirty()
     setTabs(prev => {
@@ -4601,7 +4635,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     })
     await switchSession(key)
     return sessionKeyRef.current === key ? key : null
-  }, [adapter, switchSession, t, markTabsDirty])
+  }, [adapter, switchSession, t, markTabsDirty, pinned])
   useEffect(() => { newTabRef.current = newTab }, [newTab])
 
   /**
@@ -5897,7 +5931,8 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
       if (!ours(ev)) return
       // Let go of over the button — the same element, now Stop, or the Stop
       // that replaced it — or dragged away from it, which cancels.
-      const over = button.isConnected ? button : document.querySelector<HTMLElement>('[data-testid="voice-stop"]')
+      // This chat's own Stop: other chat windows may be on the page too.
+      const over = button.isConnected ? button : popupRef.current?.querySelector<HTMLElement>('[data-testid="voice-stop"]') ?? null
       const inside = over ? releasedOver(over.getBoundingClientRect(), ev.clientX, ev.clientY) : true
       applyHold({ type: 'release', source: 'pointer', at: Date.now(), voice: voiceStateRef.current, inside })
     }
@@ -5939,7 +5974,9 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
         applyHold({ type: 'escape' })
         return
       }
-      if (!isHoldToTalkKey(e) || isKeyForwardingTarget(e.target)) return
+      // The key is the main chat's: a tab's own window records with its button,
+      // or one press would start a recording in every chat on screen.
+      if (pinned || !isHoldToTalkKey(e) || isKeyForwardingTarget(e.target)) return
       // Not behind the upright chat's menu or sheets (a hold already running
       // keeps going; Escape above still ends it).
       if (!holdRef.current && phoneOverlayOpenRef.current) return
@@ -5971,7 +6008,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
       // the panel's own close abandons the capture.
       applyHold({ type: 'interrupt' })
     }
-  }, [isOpen, caps.canTranscribe, applyHold])
+  }, [isOpen, caps.canTranscribe, applyHold, pinned])
   useEffect(() => () => {
     if (holdArmTimerRef.current !== null) window.clearTimeout(holdArmTimerRef.current)
     releasePointerListenersRef.current?.()
@@ -7040,6 +7077,8 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
   // auto-greet as already done so loadHistory doesn't race the user's
   // fix-error prompt with a stray "hi".
   useEffect(() => {
+    // Every hand-off below is the main chat's: a tab's own window would act on it a second time.
+    if (pinned) return
     const handler = (e: Event) => {
       const ctx = (e as CustomEvent<FixErrorContext>).detail
       if (!ctx?.message) return
@@ -7050,7 +7089,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     }
     window.addEventListener(FIX_ERROR_EVENT, handler)
     return () => window.removeEventListener(FIX_ERROR_EVENT, handler)
-  }, [scrollToBottom])
+  }, [scrollToBottom, pinned])
 
   // A message handed over by another app — the Coding Agent's New wizard —
   // goes through the SAME queue as a fix-error prompt, and for the same
@@ -7058,6 +7097,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
   // the owner's turn in order with anything they typed, and the greet is
   // marked done so loadHistory cannot race it with a stray "hi".
   useEffect(() => {
+    if (pinned) return
     const handler = (e: Event) => {
       const text = (e as CustomEvent<ChatMessageDetail>).detail?.text
       if (typeof text !== 'string' || !text.trim()) return
@@ -7067,7 +7107,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     }
     window.addEventListener(CHAT_MESSAGE_EVENT, handler)
     return () => window.removeEventListener(CHAT_MESSAGE_EVENT, handler)
-  }, [scrollToBottom])
+  }, [scrollToBottom, pinned])
 
   // A DRAFT handed over by another app — the Coding Agent run page's "Message
   // in chat" — lands in the composer and nowhere else: nothing is queued, nothing
@@ -7076,6 +7116,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
   // already in the box replaces them, since the hand-off is what they just asked
   // for. page.tsx opens the popup on the same event.
   useEffect(() => {
+    if (pinned) return
     const handler = (e: Event) => {
       const draft = (e as CustomEvent<OpenChatDetail>).detail?.draft
       if (typeof draft !== 'string' || !draft) return
@@ -7089,7 +7130,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     }
     window.addEventListener(OPEN_CHAT_EVENT, handler)
     return () => window.removeEventListener(OPEN_CHAT_EVENT, handler)
-  }, [])
+  }, [pinned])
 
   // A FILE handed over by another app — Clawdle's Ask in chat, already staged
   // on the box — joins the composer's attachments, UNSENT, with the composer
@@ -7097,6 +7138,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
   // says so instead (the composer's own refusal line). page.tsx opens the
   // popup on the same event.
   useEffect(() => {
+    if (pinned) return
     const handler = (e: Event) => {
       const file = (e as CustomEvent<ChatAttachDetail>).detail
       if (!file || typeof file.path !== 'string' || !file.path) return
@@ -7113,7 +7155,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     }
     window.addEventListener(CHAT_ATTACH_EVENT, handler)
     return () => window.removeEventListener(CHAT_ATTACH_EVENT, handler)
-  }, [caps.canAttachImages, caps.canAttachDocuments])
+  }, [caps.canAttachImages, caps.canAttachDocuments, pinned])
 
   // Drain queued sends on connect; flush them as system errors on error
   // so messages don't sit forever in a ref the user has no way to see.
@@ -7776,11 +7818,16 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     if (!isOpen) return
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return
+      // With tabs in windows of their own (TASK-3648) one Escape closes ONE
+      // chat: a tab's window only the key pressed inside it, the main chat
+      // any other — never one pressed in another chat's window.
+      const inChat = e.target instanceof Element ? e.target.closest('[data-testid="chat-popup"]') : null
+      if (pinned ? inChat !== popupRef.current : inChat !== null && inChat !== popupRef.current) return
       onClose()
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [isOpen, onClose])
+  }, [isOpen, onClose, pinned])
 
   // The composer grows with what is typed (the textarea's onInput) and only
   // onInput resized it, so a sent three-line message left an empty box three
@@ -8434,6 +8481,28 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     : tb.label
   const activeTabEntry = activeTabKey === null ? undefined : tabs.find(tb => tb.key === activeTabKey)
   const activeTabLabel = activeTabEntry ? tabLabel(activeTabEntry) : 'ClawBox'
+  // The strip: main, then the popup's own sessions — or, in a tab's own
+  // window, that tab alone, named as the main chat's strip names it.
+  const stripTabs = windowSession
+    ? [{ key: windowSession, label: activeTabEntry ? activeTabLabel : windowTitle ?? '', main: false }]
+    : [{ key: mainSessionKey, label: 'ClawBox', main: true }, ...tabs.map(tb => ({ key: tb.key, label: tabLabel(tb), main: false }))]
+  // The main chat and a tab's own window are on the page together, the tab
+  // on both strips: the window names its element ids apart.
+  const idSuffix = windowSession ? `-window-${tabDomId(windowSession)}` : ''
+  // "Open in new window" (TASK-3648): the tab on screen gets a window of its
+  // own beside this chat — on its left where there is room, else on its
+  // right — and this chat goes back to main. The tab stays on the strip, so
+  // closing that window loses nothing. Beside a DOCKED chat it stays on the
+  // desktop's side: the panel stands above every window and would cover it.
+  const openTabInWindow = () => {
+    if (!onOpenInWindow || activeTabKey === null || !activeTabEntry) return
+    const r = popupRef.current?.getBoundingClientRect()
+    const leftOf = r ? r.left - DESKTOP_GAP - size.w : 0
+    const x = !r ? 0 : panelMode ? Math.max(VIEWPORT_MARGIN, leftOf) : leftOf >= VIEWPORT_MARGIN ? leftOf : r.right + DESKTOP_GAP
+    const at = r ? clampFloatingRect({ x, y: r.top, width: size.w, height: size.h }, VIEWPORT_MARGIN) : null
+    onOpenInWindow(activeTabKey, activeTabLabel, at)
+    void switchSession(mainSessionKey)
+  }
   const shownSessionKey = activeTabKey ?? mainSessionKey
   // The coding cards this tab draws: the runs and teams asked for from it. A
   // ClawBox user's chat is none the box records a run's origin for.
@@ -8725,7 +8794,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
       )}
       <div
         data-testid="chat-header"
-        id={HEADER_REGION_ID}
+        id={HEADER_REGION_ID + idSuffix}
         // Out of the layout AND the accessibility tree while folded, never just
         // transparent; the strip's toggle is how both get it back.
         hidden={headerHidden || undefined}
@@ -8760,7 +8829,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
             data-testid="chat-tabs"
             style={{ display: 'flex', alignItems: 'center', gap: 2, minWidth: 0, flex: 1, overflowX: 'auto', scrollbarWidth: 'none' }}
           >
-            {[{ key: mainSessionKey, label: 'ClawBox', main: true }, ...tabs.map(tb => ({ key: tb.key, label: tabLabel(tb), main: false }))].map(tab => {
+            {stripTabs.map(tab => {
               const active = tab.main ? activeTabKey === null : activeTabKey === tab.key
               const busy = !!tab.key && busyKeys.has(tab.key)
               const unread = !!tab.key && !active && unreadKeys.has(tab.key)
@@ -8807,8 +8876,8 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
                     // One panel for every tab, because the transcript IS the
                     // panel — it is re-read for the conversation that was
                     // selected rather than swapped for a second element.
-                    id={tabDomId(tab.main ? null : tab.key)}
-                    aria-controls={TRANSCRIPT_PANEL_ID}
+                    id={tabDomId(tab.main ? null : tab.key) + idSuffix}
+                    aria-controls={TRANSCRIPT_PANEL_ID + idSuffix}
                     data-testid="chat-tab"
                     data-session-key={tab.key}
                     // Both dots are aria-hidden decoration, so without this a
@@ -8851,7 +8920,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
                     )}
                     <span style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', minWidth: 0, flex: 1 }}>{tab.label}</span>
                   </div>
-                  {!tab.main && active && (
+                  {!tab.main && active && !pinned && (
                     /* ONE click closes — the old first tap only armed a red
                        "Close tab?" in place, which is the confirmation the owner
                        was seeing and did not want. Neutral, on the plate's own
@@ -8922,6 +8991,31 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
             </svg>
           </button>
         )}
+        {/* A side tab on screen can move to a window of its own (TASK-3648). */}
+        {onOpenInWindow && !mobile && !pinned && activeTabKey !== null && (
+          <button
+            onPointerDown={stopHeaderDrag}
+            onClick={openTabInWindow}
+            // Not mid-turn: the run on screen is this chat's to finish painting.
+            disabled={status !== 'connected' || sending}
+            title={t('chat.openInWindow')}
+            aria-label={t('chat.openInWindow')}
+            data-testid="chat-open-in-window"
+            style={{
+              background: 'none', border: 'none', color: 'rgba(255,255,255,0.4)',
+              cursor: 'pointer', padding: 4, borderRadius: 6,
+              display: 'flex', alignItems: 'center', justifyContent: 'center',
+            }}
+            onMouseEnter={(e) => { e.currentTarget.style.color = '#fff'; e.currentTarget.style.background = 'rgba(255,255,255,0.1)' }}
+            onMouseLeave={(e) => { e.currentTarget.style.color = 'rgba(255,255,255,0.4)'; e.currentTarget.style.background = 'none' }}
+          >
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M18 13v6a2 2 0 01-2 2H5a2 2 0 01-2-2V8a2 2 0 012-2h6M15 3h6v6M10 14L21 3" />
+            </svg>
+          </button>
+        )}
+        {/* New tabs open on the main chat's strip; a tab's own window holds one. */}
+        {!pinned && (
         <button
           onPointerDown={stopHeaderDrag}
           onClick={newTab}
@@ -8943,7 +9037,9 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
             <path d="M12 5v14M5 12h14" />
           </svg>
         </button>
-        {!mobile && (
+        )}
+        {/* The dock is the main chat's; a tab's own window floats. */}
+        {!mobile && !pinned && (
           <button
             onPointerDown={stopHeaderDrag}
             onClick={togglePanelMode}
@@ -9028,9 +9124,9 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
           through. */}
       <div
         ref={transcriptRef}
-        id={TRANSCRIPT_PANEL_ID}
+        id={TRANSCRIPT_PANEL_ID + idSuffix}
         role="tabpanel"
-        aria-labelledby={tabDomId(activeTabKey)}
+        aria-labelledby={tabDomId(activeTabKey) + idSuffix}
         tabIndex={0}
         data-testid="chat-transcript"
         // The phone's text size, applied to each entry of the conversation
@@ -9307,7 +9403,8 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
             window={longChat.offer.window}
             pendingText={longChat.offer.pending?.text ?? null}
             shortening={longChat.shorteningSince > 0}
-            onNewChat={longChat.startNewChat}
+            // A tab's own window opens no new chat: summarising is its way on.
+            onNewChat={pinned ? undefined : longChat.startNewChat}
             onShorten={adapter.compactConversation ? longChat.shorten : undefined}
             onDismiss={longChat.dismiss}
           />
@@ -9815,7 +9912,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
             never rebuilt somewhere else — their popovers, handlers and order
             are exactly the ones every other viewport gets. */}
         {composerExtrasShown && (
-        <div data-testid="chat-composer-row" className="chat-composer-row" id="chat-composer-options">
+        <div data-testid="chat-composer-row" className="chat-composer-row" id={'chat-composer-options' + idSuffix}>
         {/* Shown only where a file staged here can actually reach the model.
             The alternative is worse than a missing button: the picture is drawn
             into the user's own bubble and then dropped, so the customer sees

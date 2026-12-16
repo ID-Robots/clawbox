@@ -565,6 +565,7 @@ const table: Record<string, string> = {
   "chat.modelUnavailableZeroQuota": "{model} no está disponible en esta cuenta de {provider}: su límite de solicitudes es 0 (todavía no hay crédito de API ni cuota para él).",
   "chat.noChatModel": "Sin modelo de chat",
   "chat.openFullUi": "Abrir la interfaz completa",
+  "chat.openInWindow": "Abrir en una ventana nueva",
   "chat.phone.menu": "Menú",
   "chat.phone.model": "Modelo",
   "chat.pillChatProvider": "Proveedor del chat",

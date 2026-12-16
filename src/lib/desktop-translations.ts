@@ -1201,6 +1201,7 @@ export const desktopTranslations: Record<Locale, Record<string, string>> = {
     "chat.attachFile": "Attach file",
     "chat.dockToRight": "Dock to right",
     "chat.undockPanel": "Undock panel",
+    "chat.openInWindow": "Open in new window",
     "chat.openFullUi": "Open full UI",
     "chat.pillChatProvider": "Chat provider",
     "chat.pillHermesModel": "Hermes model",
