@@ -538,7 +538,10 @@ const LOGIN_REFRESH_ACK = { path: PORTAL.loginRefreshAckPath, what: "login refre
  * portal, `{vmId, refreshId, ok, error?}`. No answer from the web server (a
  * timeout, a 5xx, a success whose body was lost) is asked again, up to
  * `loginRefreshAttempts` times: the same hash twice is `already` there and
- * opens nothing again; still none is acked `refresh_unconfirmed`. Both within
+ * opens nothing again; still none is acked `refresh_unconfirmed`. A try that
+ * got no answer may have stored the link, so a refusal a later try gets (the
+ * claim state unreadable, the expiry passed meanwhile) is acked
+ * `refresh_unconfirmed` too, never as that refusal. Both within
  * `loginRefreshSettleMs`, whether or not the unit is being stopped.
  */
 async function handOverLoginRefresh(deps, refresh) {
@@ -548,6 +551,7 @@ async function handOverLoginRefresh(deps, refresh) {
   const id = short(refresh.refreshId);
   let ok = false;
   let error = null;
+  let mayHaveStored = false;
   for (let attempt = 1; ; attempt += 1) {
     let unanswered = false;
     try {
@@ -572,8 +576,13 @@ async function handOverLoginRefresh(deps, refresh) {
       unanswered = true;
       deps.log(`login refresh ${id}: the web server did not answer: ${err?.name || "error"}`);
     }
+    if (error === "refresh_unconfirmed") mayHaveStored = true;
     if (ok || !unanswered || attempt >= o.loginRefreshAttempts || settleBy - deps.now() <= o.requestTimeoutMs + 2_000) break;
     await deps.sleep(2_000);
+  }
+  if (!ok && mayHaveStored && error !== "refresh_unconfirmed") {
+    deps.log(`login refresh ${id}: a later try answered ${error}, but an earlier one may have stored it`);
+    error = "refresh_unconfirmed";
   }
   deps.log(ok ? `login refresh ${id}: the new sign-in link is in place` : `login refresh ${id}: not taken (${error})`);
   const ack = { refreshId: refresh.refreshId, ok, ...(error ? { error } : {}) };

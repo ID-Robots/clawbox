@@ -1080,6 +1080,22 @@ describe("runClaimed", () => {
       expect(acks(coded)[0].body).toMatchObject({ ok: false, error: "claim_state_unknown" });
     });
 
+    it("never acks a refusal as the answer once a try that got no answer may have stored the link", async () => {
+      for (const later of [
+        [{ status: 503, body: { ok: false, code: "claim_state_unknown" } }],
+        [{ status: 400, body: { ok: false, code: "invalid_login_expiry" } }],
+        [{ status: 503, body: { ok: false, code: "claim_state_unknown" } }, { status: 400, body: { ok: false, code: "invalid_login_expiry" } }],
+      ] as Reply[][]) {
+        const w = claimedWorld({ refreshes: [{ status: 200, body: refresh() }], refreshRoute: [new TypeError("fetch failed"), ...later] });
+        await runFor(w, () => acks(w).length > 0);
+        // (a 503 is asked again until the tries run out; the last answer repeats)
+        expect(handOvers(w).length).toBeGreaterThanOrEqual(1 + later.length);
+        expect(acks(w)[0].body).toEqual({ vmId: "vm-1", refreshId: "refresh_abcdefgh", ok: false, error: "refresh_unconfirmed" });
+        const code = (later.at(-1) as { body: { code: string } }).body.code;
+        expect(w.logs).toContain(`login refresh refresh_…: a later try answered ${code}, but an earlier one may have stored it`);
+      }
+    });
+
     it("sends an ack the portal did not take again, with backoff, and goes on polling", async () => {
       const w = claimedWorld({ refreshes: [{ status: 200, body: refresh() }], refreshAck: [{ status: 503 }, new Error("ECONNRESET"), { status: 200 }] });
       await runFor(w, () => acks(w).length >= 3 && polls(w).length >= 2);
