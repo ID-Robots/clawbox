@@ -7005,12 +7005,10 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     setInput('')
     setAttachments([])
     setAttachmentError(null)
-    // Safe here and not later: the thumbnail is only ever rendered by the
-    // composer strip, which this send has just emptied. The queued/pending
-    // copies of these objects are read for `name` and `path` alone.
-    revokePreviews(currentAttachments)
     // Same ref-based decision as enqueueRun, for the same reason: an Enter can
     // land while the drain is mid-handoff and the closure still says idle.
+    // A queued turn keeps its thumbnails: its chip shows them until it leaves
+    // the queue, and the queue releases them then (see queuedPreviewUrlsRef).
     if (sending || sendingRef.current || queuedSendsRef.current.length > 0) {
       // Cap to bound memory; dropping the oldest matches "newest is freshest".
       setQueuedSends(prev => {
@@ -7019,6 +7017,9 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
       })
       return
     }
+    // Sent now: the composer strip that drew these thumbnails is empty, and
+    // the pending copies are read for `name` and `path` alone.
+    revokePreviews(currentAttachments)
     startRun(text, currentAttachments, { asked: true })
   }, [input, sending, attachments, startRun, scrollToBottom])
 
@@ -7034,6 +7035,24 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
 
   const cancelQueuedSend = useCallback((id: string) => {
     setQueuedSends(prev => prev.filter(q => q.id !== id))
+  }, [])
+
+  // The object URLs behind queued chips' thumbnails. One goes when no queued
+  // turn holds it any more — drained, cancelled with ×, pushed out by the cap —
+  // and none parked with another tab does either; the rest go on unmount.
+  const queuedPreviewUrlsRef = useRef<Set<string>>(new Set())
+  useEffect(() => {
+    const live = new Set<string>()
+    const hold = (list: QueuedSend[]) => {
+      for (const q of list) for (const a of q.attachments) if (a.previewUrl) live.add(a.previewUrl)
+    }
+    hold(queuedSends)
+    for (const stash of tabStashRef.current.values()) hold(stash.queuedSends)
+    revokePreviews([...queuedPreviewUrlsRef.current].filter(url => !live.has(url)).map(previewUrl => ({ previewUrl })))
+    queuedPreviewUrlsRef.current = live
+  }, [queuedSends])
+  useEffect(() => () => {
+    revokePreviews([...queuedPreviewUrlsRef.current].map(previewUrl => ({ previewUrl })))
   }, [])
 
   // Fix-My-Error: queue an investigation prompt for the agent. Mark the
@@ -9402,7 +9421,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
 
         {queuedSends.map((q) => (
           <div key={q.id} style={{ display: 'flex', justifyContent: 'flex-end' }}>
-            <div style={{
+            <div data-testid="chat-queued-send" style={{
               maxWidth: '85%', padding: '7px 12px',
               borderRadius: 14,
               background: 'rgba(255,255,255,0.04)',
@@ -9411,7 +9430,20 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
               display: 'flex', alignItems: 'center', gap: 8,
               border: '1px dashed rgba(255,255,255,0.25)',
             }}>
-              <span style={{ flex: 1 }}>{q.text}</span>
+              {/* The pictures this turn will send, from the same object URLs
+                  the composer strip drew them with; an image with no preview
+                  (no object URLs here) still shows that one is attached. */}
+              {q.attachments.filter(a => isPreviewableImage(a.type)).map((a, i) => a.previewUrl ? (
+                <img
+                  key={`${a.path}-${i}`}
+                  src={a.previewUrl}
+                  alt={t('chat.attachment.previewAlt', { name: a.name })}
+                  style={{ width: 28, height: 28, borderRadius: 6, objectFit: 'cover', display: 'block', flexShrink: 0, background: 'rgba(0,0,0,0.35)' }}
+                />
+              ) : (
+                <span key={`${a.path}-${i}`} className="material-symbols-rounded" role="img" aria-label={t('chat.attachment.previewAlt', { name: a.name })} style={{ fontSize: 18 }}>image</span>
+              ))}
+              {q.text && <span style={{ flex: 1 }}>{q.text}</span>}
               <button
                 onClick={() => cancelQueuedSend(q.id)}
                 title={t("cancel")}
