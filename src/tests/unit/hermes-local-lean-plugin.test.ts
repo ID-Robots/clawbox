@@ -255,6 +255,9 @@ d("Hermes clawbox_local_lean middleware — the lean request", () => {
     // One step: the box finds the run a folder.
     expect(prompt).toContain('call mcp__clawbox__coding_agent_run with {"task": "..."}');
     expect(prompt).not.toContain("code_project_init");
+    // A finished run is relayed, never built again by the small model.
+    expect(prompt).toContain("tell the user what it built and in which folder");
+    expect(prompt).toContain("never build or create it again yourself");
     expect(prompt).toContain('call mcp__clawbox__coding_agent_status with {"run_id": ');
     for (const provider of ['"anthropic"', '"openai"', '"clawbox-ai"']) expect(prompt).toContain(provider);
     expect(prompt).not.toContain('"local"');

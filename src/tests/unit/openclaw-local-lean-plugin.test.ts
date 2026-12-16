@@ -120,6 +120,13 @@ describe("the prompt build answer", () => {
     expect(leanSystemPrompt({ coding: true, language: "bg", workspaceDir: "/home/clawbox/.openclaw/workspace" }).length).toBeLessThan(2_000);
   });
 
+  it("relays a finished run's result and never rebuilds what the run built (TASK-3583)", () => {
+    const line = leanSystemPrompt({ toolSearch: false, coding: true }).split("\n").find((l: string) => l.startsWith("- A coding run finished:"));
+    expect(line).toContain('call clawbox__coding_agent_status with {"run_id": ');
+    expect(line).toContain("tell the user what it built and in which folder");
+    expect(line).toContain("never build or create it again yourself");
+  });
+
   it("teaches the hand-off only while the Coding Agent's tools are offered (TASK-3583)", () => {
     expect(leanSystemPrompt({ toolSearch: false })).not.toContain("coding_agent");
     const turn = (coding: boolean) => (promptBuild({ prompt: "x" }, { modelProviderId: "llamacpp" }, {}, NOW, coding) as { systemPrompt: string }).systemPrompt;

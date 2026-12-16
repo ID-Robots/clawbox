@@ -260,8 +260,9 @@ def _tool_lines(names: dict[str, str]) -> list[str]:
             'user names one: "anthropic" (Claude), "openai" (Codex), "clawbox-ai". A cloud model does it in the '
             "background: say so and stop.")
     if "coding_agent_status" in names:
-        lines.append(f'- A coding run finished: call {names["coding_agent_status"]} with {{"run_id": "run-..."}} '
-                     "and tell the user what it did.")
+        lines.append(f'- A coding run finished: call {names["coding_agent_status"]} with {{"run_id": "run-..."}}, '
+                     "then tell the user what it built and in which folder. The run did the work: never build or "
+                     "create it again yourself.")
     return lines
 
 
