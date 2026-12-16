@@ -108,15 +108,24 @@ const FLAG_VALUE_RE = new RegExp(
 /** The same names with a QUOTED value, read through its closing quote (the shared rule's shape). */
 const NAMED_QUOTED_RE = quotedCredentialValueRule(String.raw`(?<![\w.-])${CREDENTIAL_NAME}(?![\w-])`);
 
-/** A value a rule already replaced, or one that only names a secret held elsewhere. */
-function keepValue(value: string): boolean {
-  const rest = value.replace(/^(?:bearer|basic)\s+/i, "");
-  return rest.startsWith("[redacted") || rest.startsWith("<redacted") || isSecretReference(value);
-}
+/**
+ * A whole placeholder and nothing after it: `[redacted]` or `<redacted>`, after
+ * a scheme word or not, and trailing blanks. `[redacted` too — a value read up
+ * to a `]` stops short of its closing bracket. Lower case only: the shared
+ * rules read `[REDACTED` as a value, so it is rewritten here instead. Text
+ * after a placeholder (`[redacted],suffix`, `[redacted] more words`) is what is
+ * left of a secret a rule cut in half.
+ */
+const PLACEHOLDER_VALUE_RE = /^(?:\[redacted\]?|<redacted>)\s*$/;
 
-/** The same for a whole quoted value: a placeholder followed by more words leaves those words a secret's. */
-function keepQuotedValue(value: string): boolean {
-  return keepValue(value) && !/\s/.test(value.replace(/^(?:bearer|basic)\s+/i, ""));
+/**
+ * A value a rule already replaced, or one that only names a secret held
+ * elsewhere — a reference with no space in it: `{{ .pw | default "…" }}` can
+ * carry the secret itself.
+ */
+function keepValue(value: string): boolean {
+  return PLACEHOLDER_VALUE_RE.test(value.replace(/^(?:bearer|basic)\s+/i, ""))
+    || (isSecretReference(value) && !/\s/.test(value));
 }
 
 /** A literal secret shorter than this is a word: matching it would cut ordinary text apart. */
@@ -190,7 +199,7 @@ export function scrubDiagnosticsText(input: string, context: ScrubContext = {}):
     out = sanitizeText(out, { maxChars: LINE_MAX_CHARS, quotedValues: false });
     if (ownHost) out = out.replace(ownHost, REDACTED);
     out = out.replace(NAMED_QUOTED_RE, (m, key: string, esc: string, quote: string, value: string, close: string) =>
-      (value.length < 6 || keepQuotedValue(value) ? m : `${key}${esc}${quote}${REDACTED}${close}`));
+      (value.length < 6 || keepValue(value) ? m : `${key}${esc}${quote}${REDACTED}${close}`));
     return redactQuotedCredentialValues(out);
   }).join("\n");
 }

@@ -124,6 +124,20 @@ describe("GET /setup-api/system/diagnostics", () => {
     expect(built.count).toBe(0);
   });
 
+  it("under test mode still gives the zip only to the owner: no session is 401", async () => {
+    process.env.CLAWBOX_TEST_MODE = "1";
+    expect((await GET(request({}))).status).toBe(401);
+    expect((await GET(request({ site: "same-origin" }))).status).toBe(401);
+    expect((await GET(request({ cookie: userCookie() }))).status).toBe(403);
+    expect((await GET(request({ bearer: MCP_TOKEN }))).status).toBe(403);
+    expect(built.count).toBe(0);
+
+    const res = await GET(request({ cookie: session.cookie, site: "same-origin" }));
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-type")).toBe("application/zip");
+    expect(built.count).toBe(1);
+  });
+
   it("refuses another site's page, 403 cross_origin", async () => {
     for (const auth of [
       { cookie: session.cookie, origin: "https://evil.example" },

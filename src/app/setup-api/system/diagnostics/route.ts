@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { diagnosticsFileName, diagnosticsSources } from "@/lib/diagnostics-bundle";
-import { requireSession } from "@/lib/route-auth";
+import { requireSession, sessionIdentity, sessionRequiredResponse } from "@/lib/route-auth";
 import { isSameOriginRequest } from "@/lib/same-origin";
 import { zipResponseStream } from "@/lib/zip-writer";
 
@@ -19,6 +19,10 @@ export const dynamic = "force-dynamic";
 export async function GET(request: Request) {
   const denied = await requireSession(request, { ownerOnly: true });
   if (denied) return denied;
+  // `requireSession` lets the e2e harness through under CLAWBOX_TEST_MODE
+  // with no identity at all; the bundle describes the whole box, so it goes
+  // to a session that names the owner and to nobody else, test mode or not.
+  if (!(await sessionIdentity(request))?.isOwner) return sessionRequiredResponse();
   if (!isSameOriginRequest(request)) {
     return NextResponse.json(
       { error: "Diagnostics can only be downloaded from this ClawBox's own pages.", code: "cross_origin" },

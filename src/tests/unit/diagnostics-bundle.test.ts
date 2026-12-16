@@ -51,6 +51,10 @@ const SHAPES: { label: string; line: string; secret: string }[] = [
   { label: '"api_key": "…"', line: `{"api_key": "${val(12)}", "model": "acme-large"}`, secret: val(12) },
   // The value's first word is not all of it.
   { label: 'DB_PASSWORD="… …"', line: `DB_PASSWORD="${val(18)} ${val(19)}" set`, secret: val(19) },
+  // Nor is the part before a comma: no text may follow the placeholder.
+  { label: 'DB_PASSWORD="…,…"', line: `DB_PASSWORD="${val(20)},${val(21)}" set`, secret: val(21) },
+  // A template is a reference only without a space: this one carries the secret.
+  { label: "quoted template with a default", line: `DB_PASSWORD='{{ .Values.pw | default "${val(22)}" }}'`, secret: val(22) },
   { label: "Cookie:", line: `Cookie: session=${val(13)}; theme=dark`, secret: val(13) },
   { label: "Set-Cookie:", line: `Set-Cookie: clawbox_session=${val(14)}; Path=/; HttpOnly`, secret: val(14) },
   // On an address, not a name: `user:password@name.com` is already an email to the shared rule.
@@ -187,6 +191,15 @@ describe("diagnostics bundle", () => {
       expect(out.includes(shape.secret), `${shape.label}: ${out}`).toBe(false);
       expect(out, shape.label).toContain("[redacted]");
     }
+  });
+
+  it("keeps a whole placeholder as it is, and nothing that follows one", () => {
+    for (const kept of ['DB_PASSWORD="[redacted]"', "DB_PASSWORD='<redacted>'", "token=[redacted] next", "Authorization: Bearer [redacted]  ", "--token [redacted]"]) {
+      expect(scrubDiagnosticsText(kept)).toBe(kept);
+    }
+    expect(scrubDiagnosticsText("--token=[REDACTED] failed")).toBe("--token=[redacted] failed");
+    expect(scrubDiagnosticsText(`Cookie: [redacted]; sid=${val(23)}`)).toBe("Cookie: [redacted]");
+    expect(scrubDiagnosticsText(`--token [redacted],${val(24)}`)).toBe("--token [redacted]");
   });
 
   it("puts only the end of a long update log in, and says so", async () => {
