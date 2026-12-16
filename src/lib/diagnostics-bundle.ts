@@ -66,6 +66,13 @@ const CONTROL_RE = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g;
 
 /** A PEM private key, armour and all; one with no END line runs to the end of the text. */
 const PRIVATE_KEY_RE = /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|$)/g;
+/**
+ * The rest of one whose BEGIN line fell before the text: a log's tail can start
+ * inside a key. An END line before any BEGIN means everything above it is key —
+ * within 16 KiB, more than the largest key's armour; an END line further down
+ * is not the end of a key this text started inside.
+ */
+const PRIVATE_KEY_TAIL_RE = /^(?:(?!-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----)[\s\S]){0,16384}?-----END [A-Z0-9 ]*PRIVATE KEY-----/;
 
 /** The userinfo of a URL — `scheme://user:password@host` — user and password both. */
 const URL_USERINFO_RE = /\b([a-z][a-z0-9+.-]*:\/\/)([^\s/?#@]+)@/gi;
@@ -105,6 +112,11 @@ const NAMED_QUOTED_RE = quotedCredentialValueRule(String.raw`(?<![\w.-])${CREDEN
 function keepValue(value: string): boolean {
   const rest = value.replace(/^(?:bearer|basic)\s+/i, "");
   return rest.startsWith("[redacted") || rest.startsWith("<redacted") || isSecretReference(value);
+}
+
+/** The same for a whole quoted value: a placeholder followed by more words leaves those words a secret's. */
+function keepQuotedValue(value: string): boolean {
+  return keepValue(value) && !/\s/.test(value.replace(/^(?:bearer|basic)\s+/i, ""));
 }
 
 /** A literal secret shorter than this is a word: matching it would cut ordinary text apart. */
@@ -160,7 +172,7 @@ export function scrubDiagnosticsText(input: string, context: ScrubContext = {}):
 
   const literal = literalPattern(context.secrets ?? [], MIN_LITERAL_SECRET_CHARS);
   if (literal) text = text.replace(new RegExp(literal, "g"), REDACTED);
-  text = text.replace(PRIVATE_KEY_RE, REDACTED);
+  text = text.replace(PRIVATE_KEY_TAIL_RE, REDACTED).replace(PRIVATE_KEY_RE, REDACTED);
   const ownHost = hostNamePattern(context.hostNames ?? []);
 
   return text.split("\n").map((line) => {
@@ -178,7 +190,7 @@ export function scrubDiagnosticsText(input: string, context: ScrubContext = {}):
     out = sanitizeText(out, { maxChars: LINE_MAX_CHARS, quotedValues: false });
     if (ownHost) out = out.replace(ownHost, REDACTED);
     out = out.replace(NAMED_QUOTED_RE, (m, key: string, esc: string, quote: string, value: string, close: string) =>
-      (value.length < 6 || keepValue(value) ? m : `${key}${esc}${quote}${REDACTED}${close}`));
+      (value.length < 6 || keepQuotedValue(value) ? m : `${key}${esc}${quote}${REDACTED}${close}`));
     return redactQuotedCredentialValues(out);
   }).join("\n");
 }
@@ -279,41 +291,57 @@ async function newestUpdateLogs(): Promise<DiagnosticsUpdateLog[]> {
 
 /** Names a credential is kept under in data/config.json and the environment. `pwd` only after a separator: `PWD` is the working directory. */
 const SECRET_KEY_NAME_RE = /token|secret|passw|[_-]pwd|key|cookie|credential|auth/i;
+/** The names among them that hold a password and nothing else: whatever is under one is the secret. */
+const PASSWORD_KEY_NAME_RE = /passw|[_-]pwd/i;
+
+/** No secret is a name: 0 none, 1 a credential name, 2 a password name. */
+type SecretName = 0 | 1 | 2;
+const secretNameOf = (name: string): SecretName =>
+  (PASSWORD_KEY_NAME_RE.test(name) ? 2 : SECRET_KEY_NAME_RE.test(name) ? 1 : 0);
 
 /**
  * Credential values this box holds, for the literal pass: string values under
  * a credential-shaped name in data/config.json (nested too) and in the
  * environment. Only values that look like one — no space, a letter and a
  * digit — so a setting such as `"auth_mode": "password"` never turns a word
- * into a hole in every line.
+ * into a hole in every line. Under a PASSWORD name any value of that length
+ * goes in, spaces and all, and once more without them: an email app password
+ * is `abcd efgh ijkl mnop`, letters only, and is sent either way.
  */
 async function boxSecrets(): Promise<string[]> {
   const out = new Set<string>();
-  const take = (value: unknown) => {
+  const take = (value: unknown, name: SecretName) => {
     if (typeof value !== "string") return;
     const v = value.trim();
-    if (/^\S{10,4096}$/.test(v) && /\d/.test(v) && /[A-Za-z]/.test(v)) out.add(v);
+    if (name === 2 && v.length >= 10 && v.length <= 4096) {
+      out.add(v);
+      const joined = v.replace(/\s+/g, "");
+      if (joined.length >= 10) out.add(joined);
+    } else if (/^\S{10,4096}$/.test(v) && /\d/.test(v) && /[A-Za-z]/.test(v)) {
+      out.add(v);
+    }
   };
-  const walk = (value: unknown, underSecretName: boolean, depth: number) => {
+  const walk = (value: unknown, name: SecretName, depth: number) => {
     if (depth > 6 || value === null || value === undefined) return;
     if (Array.isArray(value)) {
-      for (const item of value) walk(item, underSecretName, depth + 1);
+      for (const item of value) walk(item, name, depth + 1);
     } else if (typeof value === "object") {
       for (const [key, inner] of Object.entries(value as Record<string, unknown>)) {
-        walk(inner, underSecretName || SECRET_KEY_NAME_RE.test(key), depth + 1);
+        walk(inner, Math.max(name, secretNameOf(key)) as SecretName, depth + 1);
       }
-    } else if (underSecretName) {
-      take(value);
+    } else if (name) {
+      take(value, name);
     }
   };
   try {
     const { getAll } = await import("@/lib/config-store");
-    walk(await getAll(), false, 0);
+    walk(await getAll(), 0, 0);
   } catch {
     // An unreadable config holds nothing to match; the pattern rules still run.
   }
   for (const [name, value] of Object.entries(process.env)) {
-    if (SECRET_KEY_NAME_RE.test(name)) take(value);
+    const kind = secretNameOf(name);
+    if (kind) take(value, kind);
   }
   return [...out];
 }
@@ -380,14 +408,14 @@ function settle<T>(work: () => Promise<T> | T, label: string): Promise<Settled<T
 }
 
 /** A JSON key that names a credential: its value goes whole. */
-const CREDENTIAL_KEY_RE = new RegExp(`^${CREDENTIAL_NAME}$`, "i");
+const CREDENTIAL_KEY_RE = new RegExp(`^(?:${CREDENTIAL_NAME}|(?:proxy-)?authorization)$`, "i");
 
 /**
  * Scrub a value for JSON BEFORE it is written: every key and string on its
  * own, and the whole value under a credential-named key. A rule that runs to
  * the end of its line would otherwise take a string's closing quote with it,
- * and system.json would no longer be JSON. The written text is scrubbed again
- * like every other entry.
+ * and system.json would no longer be JSON. The written text is NOT scrubbed
+ * again: a line's cap would cut a long string's closing quote off just the same.
  */
 function scrubValue(value: unknown, scrub: (text: string) => string, depth = 0): unknown {
   if (typeof value === "string") return scrub(value);
@@ -484,7 +512,9 @@ export async function* diagnosticsSources(overrides: Partial<DiagnosticsDeps> = 
     build: part(build),
   }, scrub);
 
-  const entries: { name: string; text: string }[] = [{ name: "system.json", text: systemJson }];
+  // A head is scrubbed apart from its text: a rule for the text's start (a
+  // key cut by the tail) must not reach above it.
+  const entries: { name: string; head?: string; text: string }[] = [];
 
   if (!updateLogs.ok) {
     notes.push(updateLogs.error);
@@ -502,7 +532,7 @@ export async function* diagnosticsSources(overrides: Partial<DiagnosticsDeps> = 
       const state = log.finished === false ? "still running" : log.outcome ?? "finished";
       const head = [`# Update run ${log.id}, started ${log.startedAt || "at an unknown time"}, ${state}`];
       if (log.cut) head.push(`# Only the last ${DIAGNOSTICS_UPDATE_LOG_TAIL_BYTES / 1024} KiB of this log; earlier lines were left out.`);
-      entries.push({ name: `update-logs/${log.id}.log`, text: `${head.join("\n")}\n${log.text}` });
+      entries.push({ name: `update-logs/${log.id}.log`, head: `${head.join("\n")}\n`, text: log.text });
     }
   }
 
@@ -510,7 +540,7 @@ export async function* diagnosticsSources(overrides: Partial<DiagnosticsDeps> = 
     const result = journals[i];
     const head = `# journalctl -u ${unit} -n ${DIAGNOSTICS_JOURNAL_LINES} -o short-iso\n`;
     if (result.ok) {
-      entries.push({ name: `services/${unit}.log`, text: head + result.value.stdout });
+      entries.push({ name: `services/${unit}.log`, head, text: result.value.stdout });
     } else {
       notes.push(result.error);
       entries.push({ name: `services/${unit}.log`, text: `${head}${result.error}\n` });
@@ -518,7 +548,9 @@ export async function* diagnosticsSources(overrides: Partial<DiagnosticsDeps> = 
   });
 
   yield { name: "README.txt", data: Buffer.from(scrub(readme(generatedAt, notes)), "utf8"), mtimeMs: nowMs };
+  // Scrubbed value by value as it was written (`json`).
+  yield { name: "system.json", data: Buffer.from(systemJson, "utf8"), mtimeMs: nowMs };
   for (const entry of entries) {
-    yield { name: entry.name, data: Buffer.from(scrub(entry.text), "utf8"), mtimeMs: nowMs };
+    yield { name: entry.name, data: Buffer.from(scrub(entry.head ?? "") + scrub(entry.text), "utf8"), mtimeMs: nowMs };
   }
 }

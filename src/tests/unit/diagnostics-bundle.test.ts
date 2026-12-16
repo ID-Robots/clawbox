@@ -49,6 +49,8 @@ const SHAPES: { label: string; line: string; secret: string }[] = [
   { label: "token=", line: `retry token=${val(10)} later`, secret: val(10) },
   { label: "CLAWAI_TOKEN=", line: `env CLAWAI_TOKEN=${val(11)}`, secret: val(11) },
   { label: '"api_key": "…"', line: `{"api_key": "${val(12)}", "model": "acme-large"}`, secret: val(12) },
+  // The value's first word is not all of it.
+  { label: 'DB_PASSWORD="… …"', line: `DB_PASSWORD="${val(18)} ${val(19)}" set`, secret: val(19) },
   { label: "Cookie:", line: `Cookie: session=${val(13)}; theme=dark`, secret: val(13) },
   { label: "Set-Cookie:", line: `Set-Cookie: clawbox_session=${val(14)}; Path=/; HttpOnly`, secret: val(14) },
   // On an address, not a name: `user:password@name.com` is already an email to the shared rule.
@@ -221,6 +223,50 @@ describe("diagnostics bundle", () => {
     for (const text of entries.values()) {
       expect(text).not.toContain(val(31));
       expect(text).not.toContain(LAN_IP);
+    }
+  });
+
+  it("keeps system.json valid JSON with a string longer than a line's cap", async () => {
+    const long = "acme ".repeat(1000);
+    const entries = await collectZip({ ...baseDeps(modelExec({}).exec), system: async () => ({ cpus: 4, kernel: long, proxy: { authorization: `Basic ${val(42)}` } }) });
+    expect(entries.get("system.json")).not.toContain(val(42));
+    const system = JSON.parse(entries.get("system.json")!);
+    expect(system.system.cpus).toBe(4);
+    expect(system.system.kernel.startsWith("acme acme")).toBe(true);
+  });
+
+  it("takes out the rest of a private key whose BEGIN line fell before an update log's tail", async () => {
+    const armour = (edge: string) => join("-----", edge, " PRIVATE", " KEY-----");
+    const payload = Array.from({ length: 24 }, (_, i) => `${val(50 + i)}${val(80 + i)}${val(110 + i)}`.slice(0, 64));
+    const key = [armour("BEGIN"), ...payload, armour("END")].join("\n");
+    const filler = "x".repeat(99);
+    // The tail starts about halfway through the key.
+    const after = Array.from({ length: Math.ceil((DIAGNOSTICS_UPDATE_LOG_TAIL_BYTES - key.length / 2) / 100) }, () => filler);
+    writeUpdateLog(UPDATE_ID, [filler, filler, key, ...after, "LAST-LINE-MARKER", ""].join("\n"));
+    const log = (await collectZip(baseDeps(modelExec({}).exec))).get(`update-logs/${UPDATE_ID}.log`)!;
+    expect(log).toContain("earlier lines were left out");
+    expect(log).toContain("LAST-LINE-MARKER");
+    expect(log).not.toContain(armour("END"));
+    for (const line of payload) {
+      for (const piece of pieces(line)) expect(log.includes(piece), `keeps "${piece}"`).toBe(false);
+    }
+    // Lines after the key are the log's, and stay.
+    expect(log).toContain(`[redacted]\n${filler}`);
+  });
+
+  it("matches a saved email app password with spaces and no digit, spaced or not", async () => {
+    const restore = saveEnv("ACME_MAIL_PASSWORD");
+    try {
+      const app = ["qwer", "tyui", "opas", "dfgh"];
+      process.env.ACME_MAIL_PASSWORD = app.join(" ");
+      const { secrets: _boxOwn, ...deps } = baseDeps(modelExec({
+        "clawbox-setup": [`${HOST} node[812]: smtp login with ${app.join(" ")} refused`, `${HOST} node[812]: retry ${app.join("")} refused`],
+      }).exec);
+      const log = (await collectZip(deps)).get("services/clawbox-setup.log")!;
+      expect(log).toContain("smtp login with [redacted] refused");
+      expect(log).toContain("retry [redacted] refused");
+    } finally {
+      restore();
     }
   });
 
