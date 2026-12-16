@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import nodePath from "node:path";
 
@@ -51,11 +52,13 @@ describe("the kiosk work is inert on a Jetson", () => {
   });
 
   it("leaves install.sh and the shared scripts it runs alone", () => {
-    // These keep the modes the release branches have: executable, as install.sh
-    // makes every scripts/*.sh on a box (TASK-3627), so a box's checkout stays clean.
-    for (const f of ["scripts/postbuild.sh", "scripts/check-build-isolation.sh", "scripts/check-bundled-builtins.sh"]) {
-      expect((fs.statSync(nodePath.join(ROOT, f)).mode & 0o111) !== 0, `${f} is executable`).toBe(true);
-    }
+    // Every scripts/**/*.sh is recorded executable in git, as install.sh makes
+    // them on a box (TASK-3627), so a box's checkout stays clean. Read from the
+    // index, not the working tree: core.fileMode=false would hide a 100644.
+    const modes = execFileSync("git", ["ls-files", "-s", "--", "scripts/*.sh"], { cwd: ROOT, encoding: "utf-8" })
+      .trim().split("\n").map((l) => l.split(/\s+/));
+    expect(modes.length).toBeGreaterThan(0);
+    for (const [mode, , , f] of modes) expect(mode, `${f} is recorded executable`).toBe("100755");
     // Nothing install.sh runs knows the kiosk exists.
     expect(read("install.sh")).not.toMatch(/kiosk|x64-migration/);
   });
