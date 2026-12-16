@@ -8449,6 +8449,16 @@ const runMcpPlan: Map<string, RunMcpPlan> =
 const runContextReply: Map<string, number> =
   store.runContextReply ?? (store.runContextReply = new Map<string, number>());
 
+/**
+ * A team's acceptance checker: what a team with no reviewer per task starts
+ * on the reviewer's role with the checker's brief (coding-team.ts reviewIn).
+ * It carries no `acceptanceOf`, so it is known by that brief — frozen on its
+ * record, so every spawn of it reads the same.
+ */
+function isTeamChecker(run: CodingRun): boolean {
+  return run.team?.role === "reviewer" && (run.extraBrief ?? "").startsWith(CHECKER_BRIEF);
+}
+
 /** How the run's feed names an allowlist entry. */
 function mcpEntryLabel(name: string): string {
   return name === CLAWBOX_READ_ONLY_ENTRY ? "ClawBox read-only tools" : name;
@@ -8467,8 +8477,10 @@ function mcpEntryLabel(name: string): string {
 async function prepareRunMcp(run: CodingRun, project: string | null): Promise<void> {
   runMcpPlan.delete(run.id);
   // Nor an acceptance checker: it judges evidence, and a project's server can
-  // hand it a tool that changes the connected service whatever its verdict.
-  if (run.readOnly || run.acceptanceOf !== null) return;
+  // hand it a tool that changes the connected service whatever its verdict —
+  // a run's own checker, or a team's (isTeamChecker). An ordinary reviewer
+  // keeps its grant.
+  if (run.readOnly || run.acceptanceOf !== null || isTeamChecker(run)) return;
   let plan: RunMcpPlan | null = null;
   try {
     plan = await resolveRunMcpPlan(project);

@@ -355,6 +355,33 @@ describe("an acceptance checker (TASK-3451)", () => {
   });
 });
 
+describe("a team's acceptance checker (TASK-3451)", () => {
+  // A team with no reviewer per task starts its checker on the reviewer's role, with the checker's brief.
+  const TEAM_ROLE = { id: "team-aaaa0001", role: "reviewer" as const, taskId: "t1" };
+
+  it("is handed none of the project's servers, as a run's own checker is", async () => {
+    makeProject("site");
+    seedOpenclaw({ clawbox: CLAWBOX_ENTRY, board: BOARD_ENTRY });
+    seedAllowlist({ site: ["board"] });
+    const { CHECKER_BRIEF } = await import("@/lib/coding-acceptance");
+    const run = await lib.startRun({ task: "Acceptance check of run-aaaaaaaa.", projectId: "site", source: "agent", team: TEAM_ROLE, extraBrief: `${CHECKER_BRIEF}\n\nThe repository's map.` });
+    await lib.waitForRun(run.id, 15_000);
+    const argv = readArgv();
+    expect(argv.some((a) => a.startsWith("mcp__board"))).toBe(false);
+    expect(fs.existsSync(configPathFile())).toBe(false);
+    expect(argv.join(" ")).not.toContain(BOARD_TOKEN);
+  });
+
+  it("leaves the team's ordinary reviewer its grant", async () => {
+    makeProject("site");
+    seedOpenclaw({ clawbox: CLAWBOX_ENTRY, board: BOARD_ENTRY });
+    seedAllowlist({ site: ["board"] });
+    const run = await lib.startRun({ task: "Review task t1.", projectId: "site", source: "agent", team: TEAM_ROLE, extraBrief: "You are the REVIEWER of task t1." });
+    await lib.waitForRun(run.id, 15_000);
+    expect(readArgv()).toContain("mcp__board");
+  });
+});
+
 describe("what the harness's config offers", () => {
   type Store = typeof import("@/lib/project-mcp-servers");
   let store: Store;
