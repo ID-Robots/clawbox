@@ -11465,6 +11465,18 @@ sys.stdout.write("\n\n" + r["heading"] + "\n\n" + "\n\n".join(r["paragraphs"]) +
     else
       echo "  WARNING: could not read $CLAWBOX_AGENTS_APPS_RULE_SRC; the apps rule is not in AGENTS.md" >&2
     fi
+
+    # 3D MODELS GO THROUGH THE SKILL (TASK-3656). In a new session the agent
+    # found the sculta tools through tool search, never opened the
+    # make-3d-models skill, saved half the files and told the owner the preview
+    # was "above": the picture a tool returns reaches the model, not the chat.
+    # Sculta publishes no MCP instructions, and OpenClaw would print them only
+    # while a tool is directly visible (see the apps rule above). Its own marker.
+    CLAWBOX_AGENTS_3D_RULE="## 3D models on this ClawBox"
+    printf -v CLAWBOX_AGENTS_3D_RULE_TEXT '\n\n%s\n\nA 3D model, a part to print, or an STL, STEP or GLB file is made with the `sculta` MCP tools (find them with `tool_search` if they are not among your tools): read the `make-3d-models` skill first and follow it. The files go to `~/Documents/3D-Models`. A picture a sculta tool returns is seen by you only. The owner sees the preview when you also export the PNG to `~/.openclaw/media/3d-previews/` and end your reply with `MEDIA:` and its full path on a line of its own.\n' "$CLAWBOX_AGENTS_3D_RULE"
+    clawbox_agents_append "$CLAWBOX_AGENTS_3D_RULE" "$CLAWBOX_AGENTS_3D_RULE_TEXT" \
+      "Appended the 3D-models rule to AGENTS.md" \
+      "could not append the 3D-models rule to AGENTS.md"
   fi
 
   # --- clawbox language re-apply ---

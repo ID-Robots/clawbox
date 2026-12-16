@@ -130,5 +130,7 @@ of them kept failing.
   `sculta` entry the owner made (theirs runs `…/node_modules/sculta-3d/bin/sculta-mcp.mjs`). Files go to the
   owner's `~/Documents/3D-Models` (its first `--root`). The chat shows a preview only from a `MEDIA:` line it can
   serve: on OpenClaw the server gets a second root, `~/.openclaw/media/3d-previews`, and the `make-3d-models` default
-  skill has the PNG exported there too; on Hermes a PNG named in the owner's home is copied into the chat media by
+  skill has the PNG exported there too (an AGENTS.md rule, "## 3D models on this ClawBox", in pre-start and its
+  twin `clawbox-agents-sections.ts`, makes the agent open that skill: in a new session it once used the tools
+  without it and pointed at a preview only it could see); on Hermes a PNG named in the owner's home is copied into the chat media by
   `hermes-generated-media.ts`, and the skill (`config/hermes-skills/`) reaches Hermes through `skills.external_dirs`.
