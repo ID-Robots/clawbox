@@ -746,9 +746,8 @@ function stopAtFixCap(team: LiveTeam): void {
  */
 function launchTeam(board: TeamBoard, resumed = false): void {
   const bus = new TeamBus(board);
-  // A missing input's alerts on the record stay out of MAX_ALERTS across a restart (TASK-3483).
-  const inputMissingAlerts = board.log.filter((e) => e.type === "alert" && e.payload?.input_missing === true).length;
-  const team: LiveTeam = { board, bus, stopRequested: false, currentRunIds: new Set(), pendingMessages: new Map(), uncountedAlerts: inputMissingAlerts, leadTurnsAt: [0, 0], held: new Map(), budgetStopped: new Set(), workerSlots: 1, done: Promise.resolve() };
+  // A missing input's alerts, counted on the board, stay out of MAX_ALERTS across a restart (TASK-3483).
+  const team: LiveTeam = { board, bus, stopRequested: false, currentRunIds: new Set(), pendingMessages: new Map(), uncountedAlerts: board.inputMissingAlerts ?? 0, leadTurnsAt: [0, 0], held: new Map(), budgetStopped: new Set(), workerSlots: 1, done: Promise.resolve() };
   // A task past the fix-round cap stops the team for the owner — FIRST, so
   // nothing below sets anything in motion on a team that is stopping.
   bus.subscribe(() => stopAtFixCap(team));
@@ -2672,8 +2671,8 @@ async function finishWork(team: LiveTeam, task: TeamTask, source: CodingRunSourc
     if (worktree) await removeWorktree(board.directory, worktree.path);
     const said = missing.map((name) => `${INPUT_MISSING} ${name}`);
     // Not the team's work going wrong, so not toward MAX_ALERTS: a file
-    // nobody gave it would otherwise stop the team at its third task. Marked
-    // on the record (`input_missing`), so a resumed team leaves it out too.
+    // nobody gave it would otherwise stop the team at its third task. Counted
+    // on the board (`input_missing`), so a resumed team leaves it out too.
     team.uncountedAlerts += 1;
     bus.send(SYSTEM, { type: "alert", task_id: task.task_id, reason: `${task.task_id} (${run.id}) could not start on its given files: ${said.join("; ")}`, input_missing: true });
     bus.send(me, { type: "result", task_id: task.task_id, result: said.join("\n"), worker_id: run.id });

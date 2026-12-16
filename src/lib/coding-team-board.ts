@@ -485,6 +485,12 @@ export interface TeamBoard {
   tasks: TeamTask[];
   log: LogEntry[];
   alerts: number;
+  /**
+   * How many of `alerts` were a worker's missing given file (TASK-3483), which
+   * never count toward the team's alert ceiling — kept here and not only on
+   * the log, which is trimmed. Absent while there are none.
+   */
+  inputMissingAlerts?: number;
   error: string | null;
   /** The shape the planner gave the team, or null — then it runs the way every team did before (all the slots, a reviewer per task). */
   shape: TeamShape | null;
@@ -740,6 +746,8 @@ function normalizeBoard(raw: unknown): TeamBoard | null {
     tasks,
     log,
     alerts: typeof b.alerts === "number" ? b.alerts : 0,
+    // A board from before the counter: its marked alerts that are still on the log.
+    ...(inputMissingCount(b.inputMissingAlerts, log) > 0 ? { inputMissingAlerts: inputMissingCount(b.inputMissingAlerts, log) } : {}),
     error: typeof b.error === "string" ? b.error : null,
     // A board from before the planner could shape a team has none: it ran the default.
     shape: normalizeShape(b.shape),
@@ -832,6 +840,12 @@ export function repoMapText(map: RepoMap | null): string {
 
 /** A shape read back from disk: the planner's fields, or null — never a half-shape that would schedule oddly. */
 /** `TeamBoard.unlanded` as read back: both strings, bounded, or nothing. */
+/** The board's own missing-input alert count, or — a board from before it — its marked alerts still on the log. */
+function inputMissingCount(raw: unknown, log: readonly LogEntry[]): number {
+  if (typeof raw === "number" && Number.isInteger(raw) && raw >= 0) return raw;
+  return log.filter((e) => e.type === "alert" && e.payload?.input_missing === true).length;
+}
+
 function normalizeUnlanded(raw: unknown): { branch: string; reason: string } | null {
   if (!raw || typeof raw !== "object") return null;
   const { branch, reason } = raw as { branch?: unknown; reason?: unknown };
@@ -1410,8 +1424,9 @@ export function recordTeamPr(board: TeamBoard, actor: Actor, pr: TeamPr, note: s
 export function raiseAlert(board: TeamBoard, actor: Actor, reason: string, taskId?: string, inputMissing = false): void {
   const now = Date.now();
   board.alerts += 1;
+  // A missing input's alert is counted on the board and marked on the log: a resumed team leaves it out of MAX_ALERTS (TASK-3483).
+  if (inputMissing) board.inputMissingAlerts = (board.inputMissingAlerts ?? 0) + 1;
   board.updatedAt = now;
-  // A missing input's alert is marked on the record: a resumed team leaves it out of MAX_ALERTS (TASK-3483).
   append(board, { ts: now, actor, type: "alert", task_id: taskId, message: `ALERT: ${firstLine(reason, 300)}`, ...(inputMissing ? { payload: { input_missing: true } } : {}) });
 }
 

@@ -304,8 +304,11 @@ export async function stageRunInputs(runId: string, paths: readonly string[]): P
 
   const roots = (await Promise.all(inputSourceRoots().map(realRoot))).filter((r): r is string => r !== null);
   let made = false;
+  // Each requested path's name among ALL of them, refused or not (`inputNames`):
+  // a name is the same source in every run, and what a team's brief calls it.
+  const names = inputNames(paths.map((p) => (typeof p === "string" ? p.trim() : "")));
 
-  for (const candidate of paths) {
+  for (const [at, candidate] of paths.entries()) {
     const named = typeof candidate === "string" ? candidate.trim() : "";
     if (!named || !path.isAbsolute(named)) {
       refused.push({ path: String(candidate), code: "not_absolute" });
@@ -344,7 +347,9 @@ export async function stageRunInputs(runId: string, paths: readonly string[]): P
         ensureInputsDirs(runId);
         made = true;
       }
-      const name = uniqueName((taken) => fs.existsSync(path.join(dir, taken)), safeInputName(real));
+      // A different file already at that name keeps it: this one steps past it, never over it.
+      const wanted = path.join(dir, names[at]);
+      const name = real === wanted || !fs.existsSync(wanted) ? names[at] : uniqueName((taken) => names.includes(taken) || fs.existsSync(path.join(dir, taken)), names[at]);
       const target = path.join(dir, name);
       // Already where it was asked to go — a caller naming a file in this run's
       // own folder. Counted as staged, never copied onto itself.

@@ -2421,9 +2421,12 @@ describe("picking a team back up after a restart (claimOrphanedTeams, resumeOrph
   });
 
   it.each([
-    ["three missing-input alerts on the record leave out of the ceiling, and its pending task still runs", true],
-    ["three ordinary alerts on the record still count, and stop it before its pending task", false],
-  ])("a resumed team: %s (TASK-3483)", async (_what, inputMissing) => {
+    ["three missing-input alerts on the record leave out of the ceiling, and its pending task still runs", "kept"],
+    ["three missing-input alerts trimmed off its log stay out of the ceiling by the board's own count, and its pending task still runs", "trimmed"],
+    ["a board from before the count: its three marked alerts on the log stay out of the ceiling, and its pending task still runs", "older"],
+    ["three ordinary alerts on the record still count, and stop it before its pending task", "ordinary"],
+  ] as const)("a resumed team: %s (TASK-3483)", async (_what, mode) => {
+    const inputMissing = mode !== "ordinary";
     // Nothing in flight across the restart: t1 accepted before it, t2 pending.
     const { createBoard, postTask, raiseAlert, saveBoard } = await import("@/lib/coding-team-board");
     const board = createBoard({ goal: "Build it", projectId: null, directory: path.join(root, "site"), source: "agent" }, { kind: "owner" });
@@ -2433,6 +2436,10 @@ describe("picking a team back up after a restart (claimOrphanedTeams, resumeOrph
     Object.assign(board, { status: "working", branch: `clawbox/${board.id}`, base: "main", plannerRunId: "run-00000001" });
     board.runs.push({ id: "run-00000001", role: "planner", taskId: null }, { id: "run-00000002", role: "worker", taskId: "t1" });
     for (let i = 0; i < 3; i++) raiseAlert(board, { kind: "system" }, `alert ${i + 1} before the restart: input missing: logo.png`, undefined, inputMissing);
+    expect(board.inputMissingAlerts).toBe(inputMissing ? 3 : undefined);
+    // Past MAX_LOG_ENTRIES the oldest lines go: the alerts with them, the board's counts stay.
+    if (mode === "trimmed") board.log = board.log.filter((e) => e.type !== "alert");
+    if (mode === "older") delete board.inputMissingAlerts;
     saveBoard(board);
     seq = 2;
     runs.set("run-00000001", { id: "run-00000001", status: "completed", summary: PLAN, directory: board.directory });
@@ -2444,6 +2451,8 @@ describe("picking a team back up after a restart (claimOrphanedTeams, resumeOrph
     const t2Workers = starts.filter((s) => role(s) === "worker" && (s.team as { taskId: string }).taskId === "t2");
     if (inputMissing) {
       expect(done.status).toBe("done");
+      expect(done.alerts).toBe(3);
+      expect(done.inputMissingAlerts).toBe(3);
       expect(t2Workers).toHaveLength(1);
       expect(done.tasks.find((t) => t.task_id === "t2")).toMatchObject({ status: "complete" });
     } else {
@@ -3264,6 +3273,28 @@ describe("files the team was given (TASK-3483)", () => {
     expect(String(planner.extraBrief)).toContain("The team was given these files: logo.png, logo-2.png.");
     expect(given.inRun(done.plannerRunId!).sort()).toEqual(["logo-2.png", "logo.png"]);
     expect(fs.readFileSync(path.join(inputs.runInputsDir(done.plannerRunId!), "logo-2.png"), "utf8")).toBe(two);
+  });
+
+  it("keep each name on its own source when the first logo.png is refused: the folder holds only logo-2.png, which is /b/logo.png", async () => {
+    const given = await givenFile();
+    const inputs = await import("@/lib/coding-run-inputs");
+    // Outside every place the box copies from: refused, but its name stays its own.
+    const one = path.join(root, "a", "logo.png");
+    const two = path.join(inputs.sharedInputsDir(), "b", "logo.png");
+    for (const file of [one, two]) {
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, file);
+    }
+    outcomes = [{ status: "failed", error: "enough" }];
+    const board = await team.startTeam({ goal: "Build it", directory: "site", source: "owner", inputs: [one, two] });
+    const done = await finished(board.id);
+    const planner = starts.find((s) => role(s) === "planner")!;
+    expect(String(planner.extraBrief)).toContain("The team was given these files: logo.png, logo-2.png.");
+    expect(given.inRun(done.plannerRunId!)).toEqual(["logo-2.png"]);
+    expect(fs.readFileSync(path.join(inputs.runInputsDir(done.plannerRunId!), "logo-2.png"), "utf8")).toBe(two);
+    // The run's record and the board name the refused one by its own name.
+    expect((runs.get(done.plannerRunId!)?.inputs as { refused: unknown[] }).refused).toEqual([{ name: "logo.png", code: "outside_roots" }]);
+    expect(done.log.map((e) => e.message)).toContain("The device could not hand over logo.png (outside_roots), so no run of the team has it.");
   });
 
   it("leave a team given none exactly as it was: no inputs on any run, the briefs as before, an 'input missing' line read like any result", async () => {

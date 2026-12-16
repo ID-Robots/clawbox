@@ -211,6 +211,27 @@ describe("staging", () => {
     const result = await lib.stageRunInputs(RUN_ID, [one, two]);
     expect(lib.inputNames([one, two])).toEqual(result.staged.map((f) => f.name));
   });
+
+  it("keeps a refused file's name for it: the next of that name is still logo-2.png, as inputNames says (TASK-3483)", async () => {
+    const refusedOne = path.join(base, ".hidden", "logo.png");
+    fs.mkdirSync(path.dirname(refusedOne), { recursive: true });
+    fs.writeFileSync(refusedOne, "first");
+    const two = generated("logo.png", "second");
+    const result = await lib.stageRunInputs(RUN_ID, [refusedOne, two]);
+    expect(result.refused).toEqual([{ path: refusedOne, code: "outside_roots" }]);
+    expect(result.staged.map((f) => f.name)).toEqual(["logo-2.png"]);
+    expect(lib.inputNames([refusedOne, two])).toEqual(["logo.png", "logo-2.png"]);
+    expect(fs.readdirSync(lib.runInputsDir(RUN_ID))).toEqual(["logo-2.png"]);
+    expect(fs.readFileSync(path.join(lib.runInputsDir(RUN_ID), "logo-2.png"), "utf8")).toBe("second");
+  });
+
+  it("never stages over a different file already at a name: it steps past it", async () => {
+    fs.mkdirSync(lib.runInputsDir(RUN_ID), { recursive: true });
+    fs.writeFileSync(path.join(lib.runInputsDir(RUN_ID), "logo.png"), "the owner's");
+    const result = await lib.stageRunInputs(RUN_ID, [generated("logo.png", "given")]);
+    expect(result.staged.map((f) => f.name)).toEqual(["logo-2.png"]);
+    expect(fs.readFileSync(path.join(lib.runInputsDir(RUN_ID), "logo.png"), "utf8")).toBe("the owner's");
+  });
 });
 
 describe("listing and removal", () => {
