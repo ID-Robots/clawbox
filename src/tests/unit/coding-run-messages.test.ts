@@ -10,7 +10,6 @@ import { beforeEach, describe, expect, it } from "vitest";
 import {
   appendRunMessage,
   BOX_NOTE_PREFIX,
-  isRunMessageRefusal,
   MAX_QUEUED_RUN_MESSAGES,
   MAX_RUN_MESSAGE_CHARS,
   MAX_RUN_MESSAGES_KEPT,
@@ -80,11 +79,8 @@ describe("what a message may be", () => {
 
   it("gives every refusal a translation key this build knows", () => {
     for (const code of ["empty", "too_long", "not_plain_text", "queue_full", "settled"] as const) {
-      expect(isRunMessageRefusal(code)).toBe(true);
       expect(RUN_MESSAGE_REFUSAL_KEYS[code]).toMatch(/^codingAgent\.message\./);
     }
-    expect(isRunMessageRefusal("something_else")).toBe(false);
-    expect(isRunMessageRefusal(undefined)).toBe(false);
   });
 });
 

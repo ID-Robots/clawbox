@@ -131,11 +131,6 @@ export const RUN_MESSAGE_REFUSAL_KEYS: Record<RunMessageRefusal, string> = {
   settled: "codingAgent.message.errorSettled",
 };
 
-/** Is this one of the codes this build knows how to word? */
-export function isRunMessageRefusal(value: unknown): value is RunMessageRefusal {
-  return typeof value === "string" && value in RUN_MESSAGE_REFUSAL_KEYS;
-}
-
 /**
  * Anything that is not printable text, a newline or a tab.
  *

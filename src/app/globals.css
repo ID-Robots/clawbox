@@ -1678,24 +1678,9 @@ html {
   display: inline-block;
 }
 
-/* Claw icon animations */
-@keyframes float {
-  0%, 100% { transform: translateY(0); }
-  50% { transform: translateY(-6px); }
-}
-
 @keyframes blink {
   0%, 90%, 100% { opacity: 1; }
   95% { opacity: 0.3; }
-}
-
-.claw-icon {
-  animation: float 3s ease-in-out infinite;
-  filter: drop-shadow(0 0 20px var(--logo-glow));
-}
-
-.claw-icon .eye-glow {
-  animation: blink 3s ease-in-out infinite;
 }
 
 /* Page transition animations */

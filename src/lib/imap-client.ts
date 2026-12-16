@@ -1118,6 +1118,3 @@ export async function verifyImap(cfg: ImapConfig, opts: ImapOptions = {}): Promi
     await examine(session, DEFAULT_IMAP_MAILBOX);
   });
 }
-
-/** Exported for the LOGINDISABLED / literal-framing tests. */
-export const _internals = { quoted, scrubSecrets };

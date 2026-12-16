@@ -260,11 +260,3 @@ export async function readNewestModelRefs(): Promise<Map<string, string>> {
   }));
   return refs;
 }
-
-/** A model's name as the picker shows it, for the sentences that name it. */
-export async function readModelLabel(provider: string, modelId: string): Promise<string> {
-  const models = await readChoosableModels(provider).catch(() => []);
-  return models.find((m) => m.id === modelId)?.label
-    ?? getProviderCatalog(provider)?.models.find((m) => m.id === modelId)?.label
-    ?? modelId;
-}

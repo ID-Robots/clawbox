@@ -106,14 +106,6 @@ export function saveRun(vault: string, run: RunRecord): void {
   });
 }
 
-export function readRun(vault: string, id: string): RunRecord | null {
-  if (!stateDbExists(vault)) return null;
-  return withStateDb(vault, (db) => {
-    const row = db.prepare(`SELECT ${COLUMNS} FROM runs WHERE id = ?`).get(id) as Row | undefined;
-    return row ? fromRow(row) : null;
-  });
-}
-
 export function listRuns(vault: string, limit = 20): RunRecord[] {
   if (!stateDbExists(vault)) return [];
   return withStateDb(vault, (db) =>

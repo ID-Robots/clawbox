@@ -18,7 +18,7 @@
 
 const STATE_KEY = Symbol.for("clawbox.gateway-restarts-in-flight");
 
-type TrackerState = { inFlight: number; held?: Promise<void> | null };
+type TrackerState = { inFlight: number; holds?: Set<Promise<void>> };
 
 function state(): TrackerState {
   const holder = globalThis as unknown as Record<symbol, TrackerState | undefined>;
@@ -62,14 +62,18 @@ export function holdGatewayRestarts(): () => void {
   const current = state();
   let release: () => void = () => {};
   const held = new Promise<void>((resolve) => { release = resolve; });
-  current.held = held;
+  // Holds may overlap — a key save's stopped window (openclaw-auth-ops.ts)
+  // beside another, or beside doctor — and a restart waits until every one
+  // is let go, in whatever order (TASK-3533).
+  (current.holds ??= new Set()).add(held);
   return () => {
-    if (current.held === held) current.held = null;
+    current.holds?.delete(held);
     release();
   };
 }
 
-/** The hold a restart has to wait for first, or null when there is none. */
+/** A hold a restart has to wait for first, or null when there is none. */
 export function gatewayRestartHold(): Promise<void> | null {
-  return state().held ?? null;
+  const holds = state().holds;
+  return holds && holds.size > 0 ? holds.values().next().value ?? null : null;
 }

@@ -17,7 +17,7 @@ const oc = vi.hoisted(() => ({
 }));
 const voice = vi.hoisted(() => ({ enableVoiceAutoReplyIfUnset: vi.fn() }));
 const cloud = vi.hoisted(() => ({ applyClawaiCloudDefaults: vi.fn() }));
-const gw = vi.hoisted(() => ({ ask: vi.fn() }));
+const gw = vi.hoisted(() => ({ ask: vi.fn(), rebuild: vi.fn(async () => true) }));
 
 vi.mock("@/lib/trial", () => trial);
 vi.mock("@/lib/harness", () => harness);
@@ -90,6 +90,7 @@ vi.mock("@/lib/openclaw-auth-ops", () => ({
   }),
 }));
 vi.mock("@/lib/prime-radiant/shard-index", () => ({ reindexPrimeRadiantVault: mem.vault }));
+vi.mock("@/lib/openclaw-db-maintenance", () => ({ startMemoryIndexRebuild: gw.rebuild }));
 
 import { set as storeSet } from "@/lib/config-store";
 import { withProviderChangeLock } from "@/lib/provider-change-lock";
@@ -330,6 +331,46 @@ describe("runTrialClaimDefaults: Memory Shard (TASK-3378)", () => {
       await vi.advanceTimersByTimeAsync(FIRST_INDEX_PAUSE_MS * (FIRST_INDEX_TRIES + 1));
       expect(gw.ask).not.toHaveBeenCalled();
     } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("then starts the rebuild the gateway pre-start asked for, once the first-index ask is over (TASK-3491)", async () => {
+    // The pre-start's rebuild ran while memory search was held off at pool time
+    // and waited for it; nothing restarts the gateway at the claim, so without
+    // this the record stayed pending and the index unbuilt.
+    vi.useFakeTimers();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      oc.readConfig.mockResolvedValue(held());
+      gw.ask.mockRejectedValue(new Error("memory search unavailable: provider not ready"));
+      await runTrialClaimDefaults(TOKEN);
+      await vi.advanceTimersByTimeAsync(FIRST_INDEX_PAUSE_MS * (FIRST_INDEX_TRIES - 1));
+      expect(gw.rebuild).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(FIRST_INDEX_PAUSE_MS * 2);
+      expect(gw.ask).toHaveBeenCalledTimes(FIRST_INDEX_TRIES);
+      expect(gw.rebuild).toHaveBeenCalledTimes(1);
+      // The ask's own error, not a bare "not built".
+      expect(warn).toHaveBeenCalledWith(expect.stringMatching(/first memory index was not built at the claim \(memory search unavailable: provider not ready\)/));
+
+      // Answered at once: the rebuild still settles the record.
+      gw.ask.mockReset();
+      gw.ask.mockResolvedValue({ answered: true, result: {} });
+      gw.rebuild.mockClear();
+      await runTrialClaimDefaults(TOKEN);
+      await vi.advanceTimersByTimeAsync(FIRST_INDEX_PAUSE_MS);
+      expect(gw.rebuild).toHaveBeenCalledTimes(1);
+
+      // Memory search nobody held off: neither the ask nor the rebuild.
+      gw.ask.mockClear();
+      gw.rebuild.mockClear();
+      oc.readConfig.mockResolvedValue({ ...VOICE, memory: { search: { provider: "openai", remote: { baseUrl: PROXY, apiKey: TOKEN } } } });
+      await runTrialClaimDefaults(TOKEN);
+      await vi.advanceTimersByTimeAsync(FIRST_INDEX_PAUSE_MS * (FIRST_INDEX_TRIES + 1));
+      expect(gw.rebuild).not.toHaveBeenCalled();
+    } finally {
+      warn.mockRestore();
+      gw.ask.mockReset();
       vi.useRealTimers();
     }
   });

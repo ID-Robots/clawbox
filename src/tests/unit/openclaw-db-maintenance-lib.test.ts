@@ -20,6 +20,8 @@ const h = vi.hoisted(() => {
     execFile: vi.fn(),
     spawn: vi.fn(),
     bin: "/home/clawbox/.npm-global/bin/openclaw",
+    /** The state root `OPENCLAW_STATE_DIR` names for the web server, when it names one. */
+    stateDir: null as string | null,
     /** The desktop integration's host file, as this suite stands it in: never the host's own /etc. */
     envFile: `${root}/etc/x64-integration.env`,
   };
@@ -35,6 +37,7 @@ vi.mock("@/lib/config-store", () => ({
 vi.mock("@/lib/openclaw-config", () => ({
   CONFIG_PATH: "/home/clawbox/.openclaw/openclaw.json",
   OPENCLAW_HOME: "/home/clawbox/.openclaw",
+  GATEWAY_PORT: 18789,
   findOpenclawBin: () => h.bin,
   gatewayIsAbsent: () => h.edition === "hermes",
 }));
@@ -42,7 +45,7 @@ vi.mock("@/lib/x64-integration", async (original) => {
   const actual = await original<typeof import("@/lib/x64-integration")>();
   return { ...actual, x64IntegrationNpmPrefix: () => actual.x64IntegrationNpmPrefix(h.envFile) };
 });
-vi.mock("@/lib/openclaw-state-store", () => ({ openclawStateDir: (home: string) => home }));
+vi.mock("@/lib/openclaw-state-store", () => ({ openclawStateDir: (home: string) => h.stateDir ?? home }));
 vi.mock("@/lib/updater", () => ({ updateInFlight: async () => h.updating }));
 vi.mock("@/lib/coding-run-unit", () => ({
   probeSystemdRun: async () => h.probe,
@@ -59,6 +62,7 @@ import {
   markOpenclawDoctorDue,
   recordOpenclawDoctorComplete,
   startDbMaintenance,
+  startMemoryIndexRebuild,
   writeDbMaintenanceSchedule,
 } from "@/lib/openclaw-db-maintenance";
 import {
@@ -98,6 +102,7 @@ beforeEach(() => {
   h.execFile.mockReset();
   h.spawn.mockReset();
   h.bin = "/home/clawbox/.npm-global/bin/openclaw";
+  h.stateDir = null;
   h.envFile = path.join(h.root, "etc", "x64-integration.env");
 });
 
@@ -248,6 +253,48 @@ describe("startDbMaintenance", () => {
     expect(await startDbMaintenance("manual")).toEqual({ started: false, code: "already_running" });
     expect(h.execFile).not.toHaveBeenCalled();
     expect(h.spawn).not.toHaveBeenCalled();
+  });
+});
+
+describe("startMemoryIndexRebuild", () => {
+  it("starts the helper's memory-rebuild detached, with one state root for the helper and the core's CLI", async () => {
+    h.stateDir = "/srv/openclaw-state";
+    const child = { on: vi.fn(), unref: vi.fn() };
+    h.spawn.mockReturnValue(child);
+    expect(await startMemoryIndexRebuild()).toBe(true);
+    expect(h.spawn).toHaveBeenCalledTimes(1);
+    const [cmd, argv, opts] = h.spawn.mock.calls[0];
+    expect(cmd).toBe("python3");
+    expect(argv).toEqual([
+      "-I", path.join(h.root, "scripts", "openclaw-db-maintenance.py"), "memory-rebuild",
+      "--data-dir", path.join(h.root, "data"),
+      "--state-dir", "/srv/openclaw-state",
+      "--config", "/home/clawbox/.openclaw/openclaw.json",
+      "--openclaw-bin", h.bin,
+      "--device-store", path.join(h.root, "data", "config.json"),
+      "--gateway-port", "18789",
+    ]);
+    expect(opts.detached).toBe(true);
+    expect(opts.env.OPENCLAW_CONFIG_PATH).toBe("/home/clawbox/.openclaw/openclaw.json");
+    expect(opts.env.OPENCLAW_STATE_DIR).toBe("/srv/openclaw-state");
+    expect(opts.env.OPENCLAW_HOME).toBeUndefined();
+    expect(child.unref).toHaveBeenCalled();
+    // Its output goes where the gateway pre-start's own rebuild logs.
+    expect(existsSync(path.join(h.root, "data", "openclaw-memory-rebuild.log"))).toBe(true);
+  });
+
+  it("starts nothing on a box with no OpenClaw, or when the core's binary cannot be named", async () => {
+    h.edition = "hermes";
+    expect(await startMemoryIndexRebuild()).toBe(false);
+    h.edition = "openclaw";
+    h.bin = "openclaw";
+    expect(await startMemoryIndexRebuild()).toBe(false);
+    expect(h.spawn).not.toHaveBeenCalled();
+  });
+
+  it("answers false, without throwing, when the helper cannot be started", async () => {
+    h.spawn.mockImplementation(() => { throw new Error("spawn EAGAIN"); });
+    expect(await startMemoryIndexRebuild()).toBe(false);
   });
 });
 

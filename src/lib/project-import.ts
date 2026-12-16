@@ -32,11 +32,9 @@
  *
  * GITHUB
  *
- * The listing and the clone go through `gh`, the CLI the owner connected in
- * Settings (coding-github.ts): `gh api user/repos` for what they can see,
- * `gh api search/code` for which of those carry a clawbox.json, and a
- * `git clone` whose credential gh lends (GIT_CREDENTIAL_HELPER). The token
- * is never in this process.
+ * The clone goes through `gh`, the CLI the owner connected in Settings
+ * (coding-github.ts): a `git clone` whose credential gh lends
+ * (GIT_CREDENTIAL_HELPER). The token is never in this process.
  */
 import fs from "fs";
 import os from "os";
@@ -45,7 +43,6 @@ import { type ChildResult, failureDetail, runChild, startedMissing, wasKilled } 
 import { CONFIG_ROOT } from "@/lib/config-store";
 import { DISK_FREE_RESERVE_BYTES } from "@/lib/disk-reserve";
 import { isInside, isProtectedFilePath } from "@/lib/file-guard";
-import { CLAWBOX_MANIFEST_FILE } from "@/lib/clawbox-manifest";
 import { githubStatus } from "@/lib/coding-github";
 import { identityArgs, resolveCodingGitIdentity } from "@/lib/coding-git-identity";
 
@@ -81,10 +78,6 @@ export const IMPORT_SKIPPED_FOLDERS: readonly string[] = ["node_modules"];
 const GH_TIMEOUT_MS = 60_000;
 /** A clone of a big repository over the owner's uplink. */
 const CLONE_TIMEOUT_MS = 10 * 60_000;
-/** Per page of the listing; the most GitHub gives. */
-const REPOS_PER_PAGE = 100;
-/** Pages read: the owner picks from a list, and three hundred rows is a list nobody scrolls. */
-const REPOS_MAX_PAGES = 3;
 
 function run(bin: string, args: string[], opts: { cwd?: string; timeoutMs?: number } = {}): Promise<ChildResult> {
   return runChild(bin, args, {
@@ -99,265 +92,6 @@ function run(bin: string, args: string[], opts: { cwd?: string; timeoutMs?: numb
       LANG: "C",
     },
   });
-}
-
-// ── GitHub: the owner's repositories ─────────────────────────────────────────
-
-export interface GitHubRepo {
-  /** "owner/name" — what the clone takes. */
-  fullName: string;
-  name: string;
-  owner: string;
-  description: string | null;
-  private: boolean;
-  /** ISO time of the last push, for the sort and the row. */
-  pushedAt: string | null;
-  defaultBranch: string | null;
-  /** True when the repository carries a clawbox.json (as GitHub's code search sees it), false when it does not, null when the search could not say. */
-  clawboxApp: boolean | null;
-  /** The folder the import would create. */
-  folder: string;
-}
-
-export type GitHubReposOutcome =
-  | { ok: true; login: string; repos: GitHubRepo[]; truncated: boolean }
-  | { ok: false; reason: "no_gh" | "not_connected" | "gh_unreachable" | "failed"; detail: string };
-
-/** One page of `gh api user/repos`, as an array of records, or null when it is not that. */
-function parseRepoPage(stdout: string): Record<string, unknown>[] | null {
-  try {
-    const parsed: unknown = JSON.parse(stdout);
-    return Array.isArray(parsed) ? parsed.filter((r): r is Record<string, unknown> => !!r && typeof r === "object") : null;
-  } catch {
-    return null;
-  }
-}
-
-/** A repository row out of GitHub's JSON, or null for a row without the fields the import needs. */
-export function repoFromApi(raw: Record<string, unknown>): Omit<GitHubRepo, "clawboxApp"> | null {
-  const fullName = typeof raw.full_name === "string" ? raw.full_name : null;
-  const name = typeof raw.name === "string" ? raw.name : null;
-  const owner = raw.owner && typeof raw.owner === "object" && typeof (raw.owner as { login?: unknown }).login === "string"
-    ? (raw.owner as { login: string }).login
-    : null;
-  if (!fullName || !name || !owner || !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(fullName)) return null;
-  return {
-    fullName,
-    name,
-    owner,
-    description: typeof raw.description === "string" && raw.description.trim() ? raw.description.trim().slice(0, 300) : null,
-    private: raw.private === true,
-    pushedAt: typeof raw.pushed_at === "string" ? raw.pushed_at : null,
-    defaultBranch: typeof raw.default_branch === "string" ? raw.default_branch : null,
-    folder: importFolderName(name),
-  };
-}
-
-/** How many owners are searched for manifests per listing: the code search allows ten calls a minute. */
-export const MANIFEST_SEARCH_OWNERS_MAX = 5;
-
-/**
- * Which repositories carry a clawbox.json at their root, one code search
- * PER OWNER (GitHub's code search takes one `user:` qualifier), the first
- * MANIFEST_SEARCH_OWNERS_MAX owners of the listing. `searched` says whose
- * repositories were asked about: a row of an owner beyond the cap, or of
- * a search GitHub refused (it is rate-limited apart from everything else,
- * and refuses an account without a verified email), shows no chip rather
- * than a wrong one.
- */
-export async function findClawboxRepos(owners: string[]): Promise<{ found: Set<string>; searched: Set<string> }> {
-  const found = new Set<string>();
-  const searched = new Set<string>();
-  for (const owner of [...new Set(owners)].slice(0, MANIFEST_SEARCH_OWNERS_MAX)) {
-    const r = await run("gh", ["api", "-X", "GET", "search/code", "-f", `q=filename:${CLAWBOX_MANIFEST_FILE} user:${owner}`, "-f", "per_page=100"]);
-    if (r.code !== 0) continue;
-    try {
-      const parsed = JSON.parse(r.stdout) as { items?: { name?: unknown; path?: unknown; repository?: { full_name?: unknown } }[] };
-      for (const item of parsed.items ?? []) {
-        // The file at the ROOT and nothing else: a clawbox.json three folders
-        // deep is somebody's fixture, not the repository's manifest.
-        if (item.path !== CLAWBOX_MANIFEST_FILE) continue;
-        const full = item.repository?.full_name;
-        if (typeof full === "string") found.add(full);
-      }
-      searched.add(owner);
-    } catch {
-      // GitHub answered with something other than a search result: unknown.
-    }
-  }
-  return { found, searched };
-}
-
-/**
- * How long a listing is answered from the last one. Measured on the box:
- * 4.5-5.3 s per call, of which the connection probe is a fraction — the rest
- * is up to three pages of `gh api user/repos` and five code searches, each a
- * fresh `gh` boot, and the Import panel pays for all of it on every mount.
- * Served stale-while-revalidate past the window: the cached rows go back at
- * once and a refresh runs behind them, so only the first open after a
- * web-server boot waits.
- */
-export const REPOS_STALE_AFTER_MS = 5 * 60_000;
-
-/**
- * The last successful listing, keyed by the account it belongs to. Failures
- * are never cached — a rate-limited or half-answered listing must not be
- * served for five minutes — and the account is re-probed on every call rather
- * than cached with it, so signing out of GitHub still answers `not_connected`
- * on the very next request instead of handing back the rows of an account
- * that is no longer connected.
- */
-let reposCache: { login: string; repos: GitHubRepo[]; truncated: boolean; at: number } | null = null;
-/**
- * The listing being fetched right now, KEYED BY THE ACCOUNT it is for.
- *
- * One slot for every account meant a caller that had just resolved a different
- * login joined whichever refresh happened to be running and was handed the
- * other account's rows: sign out of A and into B while A's five-second listing
- * is still going, and B's Import panel showed A's private repositories. Keyed,
- * B starts its own; each entry is dropped as its own fetch settles.
- */
-const reposRefresh = new Map<string, Promise<GitHubReposOutcome>>();
-/**
- * The account the last resolved probe saw. `gh` answers as whoever is signed
- * in AT THE MOMENT of each call, not as the login the refresh was started for,
- * so a switch mid-listing produces rows that belong to neither cleanly — this
- * is what `fetchGitHubRepos` checks before it files or returns them.
- */
-let activeLogin: string | null = null;
-/**
- * Bumped every time the signed-in account CHANGES, sign-out included.
- *
- * Comparing the login alone is not enough: `gh` reads the credential out of
- * HOME at each boot, so an A → B → A switch during A's eight boots collects
- * some of B's rows and then passes a `activeLogin === "A"` check at the end.
- * A listing that saw the counter move is a listing that may be half one
- * account's, whoever is signed in when it finishes.
- */
-let accountEpoch = 0;
-
-/** Record who is signed in now, and note it if that is somebody else. */
-function setActiveLogin(login: string | null): void {
-  if (activeLogin === login) return;
-  activeLogin = login;
-  accountEpoch += 1;
-}
-
-/**
- * "The GitHub credential just changed" — for the two doors that change it
- * without asking for a listing: the device-flow login and the sign-out.
- *
- * Without this the counter only moves when somebody lists repositories, so a
- * connect or a disconnect made while a listing is out would go unnoticed by
- * it. The live re-probe at the end of `fetchGitHubRepos` is the belt to this
- * pair of braces — it is what also catches a `gh auth login` typed into the
- * Terminal, which no route here will ever hear about.
- */
-export function noteGitHubAccountChanged(): void {
-  activeLogin = null;
-  accountEpoch += 1;
-}
-
-/** For the tests: forget the cached listing. */
-export function _resetGitHubReposCacheForTests(): void {
-  reposCache = null;
-  reposRefresh.clear();
-  activeLogin = null;
-  accountEpoch = 0;
-}
-
-/** The repositories the connected account can see, newest push first. */
-export async function listGitHubRepos(): Promise<GitHubReposOutcome> {
-  const status = await githubStatus();
-  if (status.reason === "unreachable") return { ok: false, reason: "gh_unreachable", detail: "Could not reach GitHub from this ClawBox. Check the network connection and try again." };
-  if (!status.installed) return { ok: false, reason: "no_gh", detail: "The GitHub CLI (gh) is not installed on this ClawBox." };
-  if (!status.connected || !status.login) {
-    // Signing out IS an account change: an in-flight listing for the account
-    // that has just gone must not be filed or served.
-    setActiveLogin(null);
-    return { ok: false, reason: "not_connected", detail: "Connect a GitHub account in the Coding Agent's settings first." };
-  }
-
-  const login = status.login;
-  setActiveLogin(login);
-  const cached = reposCache?.login === login ? reposCache : null;
-  if (cached) {
-    // Nobody is waiting on the refresh, so its failure must not surface as an
-    // unhandled rejection on a request that already answered.
-    if (Date.now() - cached.at >= REPOS_STALE_AFTER_MS) void startRepoRefresh(login).catch(() => undefined);
-    return { ok: true, login, repos: cached.repos, truncated: cached.truncated };
-  }
-  return startRepoRefresh(login);
-}
-
-/**
- * One listing PER ACCOUNT at a time: a second caller arriving on a cold cache
- * joins the first rather than starting another eight `gh` boots — but only
- * when it is asking about the same account (see `reposRefresh`).
- */
-function startRepoRefresh(login: string): Promise<GitHubReposOutcome> {
-  const running = reposRefresh.get(login);
-  if (running) return running;
-  const started: Promise<GitHubReposOutcome> = fetchGitHubRepos(login).finally(() => {
-    // Only our own entry: a later refresh for this account has already
-    // replaced it if this one was somehow still registered.
-    if (reposRefresh.get(login) === started) reposRefresh.delete(login);
-  });
-  reposRefresh.set(login, started);
-  return started;
-}
-
-/** Said by every guard below, so the owner reads one sentence for one cause. */
-const accountChangedDetail = "The GitHub account changed while this ClawBox was listing its repositories. Try again.";
-
-async function fetchGitHubRepos(login: string): Promise<GitHubReposOutcome> {
-  // The account as it stands at the FIRST boot. Every `gh` below answers as
-  // whoever is signed in at the moment it runs.
-  const startedAtEpoch = accountEpoch;
-  const rows: Omit<GitHubRepo, "clawboxApp">[] = [];
-  let truncated = false;
-  for (let page = 1; page <= REPOS_MAX_PAGES; page++) {
-    const r = await run("gh", ["api", `user/repos?per_page=${REPOS_PER_PAGE}&sort=pushed&affiliation=owner,collaborator,organization_member&page=${page}`]);
-    if (r.startFailed) {
-      return { ok: false, reason: startedMissing(r) ? "no_gh" : "failed", detail: failureDetail(r, "Listing the GitHub repositories") };
-    }
-    if (wasKilled(r)) return { ok: false, reason: "gh_unreachable", detail: failureDetail(r, "Listing the GitHub repositories", "Check this ClawBox's network connection and try again.") };
-    if (r.code !== 0) return { ok: false, reason: "failed", detail: failureDetail(r, "Listing the GitHub repositories") };
-    const parsed = parseRepoPage(r.stdout);
-    if (!parsed) return { ok: false, reason: "failed", detail: "GitHub answered with something other than a list of repositories." };
-    for (const raw of parsed) {
-      const repo = repoFromApi(raw);
-      if (repo) rows.push(repo);
-    }
-    if (parsed.length < REPOS_PER_PAGE) break;
-    if (page === REPOS_MAX_PAGES) truncated = true;
-  }
-  const apps = await findClawboxRepos(rows.map((r) => r.owner));
-  const repos: GitHubRepo[] = rows.map((r) => ({ ...r, clawboxApp: apps.searched.has(r.owner) ? apps.found.has(r.fullName) : null }));
-  // The account may have changed under this listing — five seconds of `gh`
-  // boots is long enough for the owner to sign out and back in, and every one
-  // of those boots answered as whoever was signed in at the time. So the rows
-  // are neither cached under `login` nor handed back: a listing that may be
-  // half one account's and half another's belongs to nobody.
-  //
-  // The EPOCH, not just the login: an A → B → A switch ends with `activeLogin`
-  // back on A and rows that are partly B's, which the name comparison alone
-  // waves through.
-  if (activeLogin !== login || accountEpoch !== startedAtEpoch) {
-    return { ok: false, reason: "failed", detail: accountChangedDetail };
-  }
-  // And one live probe before any of it is filed. `activeLogin` is only ever
-  // as fresh as the last thing that told this module — a `gh auth login` typed
-  // into the Terminal tells it nothing — so the last word belongs to `gh`
-  // itself. One extra boot on a cold listing, against rows that would
-  // otherwise be cached and served under the wrong name.
-  const stillSignedIn = await githubStatus();
-  if (!stillSignedIn.connected || stillSignedIn.login !== login) {
-    setActiveLogin(stillSignedIn.connected ? stillSignedIn.login ?? null : null);
-    return { ok: false, reason: "failed", detail: accountChangedDetail };
-  }
-  reposCache = { login, repos, truncated, at: Date.now() };
-  return { ok: true, login, repos, truncated };
 }
 
 // ── The import itself ────────────────────────────────────────────────────────
@@ -707,7 +441,7 @@ async function importGitHubRepoNow(input: { fullName: string; projectsRoot: stri
 
   // `gh repo clone` rather than a bare git clone: it knows the account's
   // protocol and lends the credential on every gh version, it takes the
-  // owner/name form the listing gave, and git clones into an empty folder.
+  // owner/name form, and git clones into an empty folder.
   const r = await run("gh", ["repo", "clone", fullName, target.directory, "--", "--quiet"], { cwd: projectsRoot, timeoutMs: CLONE_TIMEOUT_MS });
   if (r.code !== 0) {
     await fs.promises.rm(target.directory, { recursive: true, force: true }).catch(() => undefined);

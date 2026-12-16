@@ -150,7 +150,7 @@ interface RuntimeInspection {
 
 /** What `plugins inspect --runtime` said, and — when it is not "loaded" — why, as one line. */
 export interface RuntimeVerdict {
-  /** See `harnessSaysLoaded`: null when the CLI could not be asked or read. */
+  /** See `inspectPluginRuntime`: null when the CLI could not be asked or read. */
   loaded: boolean | null;
   /** Empty only when `loaded` is true; otherwise one line led by a space, like `cliFailureCause`. */
   cause: string;
@@ -193,15 +193,11 @@ function inspectionCause(verb: string, parsed: RuntimeInspection, pluginId: stri
  * button, or an update is, and the alternative is claiming a repair happened
  * because a command exited 0.
  *
- * Null when the CLI could not be asked or its answer could not be read — never
- * `false`, because "we could not check" and "it is still broken" want different
- * words on screen and only one of them should clear a badge.
+ * `loaded` is null when the CLI could not be asked or its answer could not be
+ * read — never `false`, because "we could not check" and "it is still broken"
+ * want different words on screen and only one of them should clear a badge.
+ * The inspection's own words come with it when the answer is not yes.
  */
-export async function harnessSaysLoaded(pluginId: string): Promise<boolean | null> {
-  return (await inspectPluginRuntime(pluginId)).loaded;
-}
-
-/** `harnessSaysLoaded`, with the inspection's own words when the answer is not yes. */
 export async function inspectPluginRuntime(pluginId: string): Promise<RuntimeVerdict> {
   const verb = "openclaw plugins inspect --runtime";
   const unreadable: RuntimeVerdict = { loaded: null, cause: ` ${verb} answered nothing this device could read.` };
