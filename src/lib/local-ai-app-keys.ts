@@ -29,7 +29,7 @@
 
 import crypto from "crypto";
 import fs from "fs";
-import path from "@/lib/runtime-path";
+import path, { untraced } from "@/lib/runtime-path";
 import { APP_ID_RE } from "@/lib/code-projects";
 import { DATA_DIR } from "@/lib/config-store";
 import { getLocalAiToken } from "@/lib/local-ai-token";
@@ -154,7 +154,7 @@ async function readStore(): Promise<AppKeyRecord[]> {
 
 async function writeStore(records: AppKeyRecord[]): Promise<void> {
   await fs.promises.mkdir(path.dirname(STORE_PATH), { recursive: true });
-  const tmp = `${STORE_PATH}.${process.pid}.${crypto.randomBytes(6).toString("hex")}.tmp`;
+  const tmp = untraced(`${STORE_PATH}.${process.pid}.${crypto.randomBytes(6).toString("hex")}.tmp`);
   try {
     // On disk before the rename: a power cut must not leave an empty store,
     // which would refuse every key.
