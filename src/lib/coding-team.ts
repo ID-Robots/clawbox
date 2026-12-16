@@ -137,6 +137,7 @@ import {
 import { buildCommitMessage } from "@/lib/coding-git";
 import { addWorkerWorktree, adoptOwnBranchWork, changedFiles, committableFiles, ensureTeamBranch, gitIn, harvestWorktree, isGeneratedArtifact, mergeWorkerBranch, removeWorktree, teamBranchName, workerBranchName, WORKTREES_DIR } from "@/lib/coding-team-worktree";
 import { shareNodeModules } from "@/lib/coding-run-worktree";
+import { readInputPaths, safeInputName } from "@/lib/coding-run-inputs";
 import { hintInFolder, toFolderPaths } from "@/lib/coding-worktree-paths";
 import { isInside } from "@/lib/file-guard";
 import { listProjectFolders as listMultiFolderProjects } from "@/lib/project-folders";
@@ -267,6 +268,45 @@ export interface StartTeamInput {
    * `ownerStopRefusal` for a start with `source: "agent"`.
    */
   userAskedAgain?: boolean;
+  /**
+   * Absolute paths of files the team is to be GIVEN (TASK-3483), in the run
+   * route's `inputs` form. Read by `readInputPaths` and kept on the board;
+   * every run of the team is started with them, and its own staging judges
+   * and copies each one (StartRunInput.inputs).
+   */
+  inputs?: unknown;
+}
+
+/** The line a worker ends with when a file its task names is not in its inputs folder (`givenFilesBrief`). */
+const INPUT_MISSING = "input missing:";
+
+/** The team's given files for a run it starts: none on a team given none, whose runs start as they always did. */
+function givenFiles(board: TeamBoard): { inputs?: string[] } {
+  return board.inputs?.length ? { inputs: board.inputs } : {};
+}
+
+/**
+ * What a team's given files add to a brief: their NAMES for the planner and
+ * the lead — each run finds them in its own $CLAWBOX_RUN_INPUTS_DIR, so a path
+ * would only name the planner's — and for a worker, the line it ends with
+ * when one is not there. Empty on a team given none.
+ */
+function givenFilesBrief(board: TeamBoard, role: "planner" | "worker"): string {
+  const names = (board.inputs ?? []).map(safeInputName);
+  if (!names.length) return "";
+  return role === "planner"
+    ? ` The team was given these files: ${names.join(", ")}. Every worker and reviewer finds them in its own $CLAWBOX_RUN_INPUTS_DIR, so a task that needs one names it as $CLAWBOX_RUN_INPUTS_DIR/<name>, never by another path.`
+    : ` If a file your task names in $CLAWBOX_RUN_INPUTS_DIR is not there, change nothing and end your final message with the line "${INPUT_MISSING} <name>".`;
+}
+
+/** The names a worker's final message gives on its `INPUT_MISSING` lines, in order. */
+function missingInputs(text: string | null | undefined): string[] {
+  const names: string[] = [];
+  for (const m of (text ?? "").matchAll(/^[\s>*_`-]*input missing:\s*(.+?)[\s*_`.]*$/gim)) {
+    const name = m[1].trim().slice(0, 200);
+    if (name && !/^(none|nothing|n\/a)$/i.test(name) && !names.includes(name)) names.push(name);
+  }
+  return names;
 }
 
 interface LiveTeam {
@@ -520,7 +560,7 @@ export async function startTeam(input: StartTeamInput): Promise<TeamView> {
 
   // The owner's team is created in the owner's name; the assistant's by the
   // system on its behalf — the audit says which, and the routes gate on it.
-  const board = createBoard({ goal, projectId, directory, source: input.source, originSessionKey: input.originSessionKey, dynamic, effort, fixRoundCap }, input.source === "owner" ? OWNER : SYSTEM);
+  const board = createBoard({ goal, projectId, directory, source: input.source, originSessionKey: input.originSessionKey, dynamic, effort, fixRoundCap, inputs: readInputPaths(input.inputs) }, input.source === "owner" ? OWNER : SYSTEM);
   if ("wait" in turn) {
     setTeamStatus(board, SYSTEM, "queued", turn.wait);
     saveBoard(board);
@@ -1495,7 +1535,7 @@ function blindReplanTask(goal: string, reason: string): string {
  */
 async function planTeam(team: LiveTeam, source: CodingRunSource, width: number, adoptPlanner: string | null): Promise<number | null> {
   const { board, bus } = team;
-  const brief = () => withBoxWidth(PLANNER_BRIEF, width);
+  const brief = () => withBoxWidth(PLANNER_BRIEF, width) + givenFilesBrief(board, "planner");
 
   // 1. The planner: a read-only run whose final message is the plan — once
   //    the box has a slot for it. A box busy with other runs makes the team
@@ -1513,6 +1553,7 @@ async function planTeam(team: LiveTeam, source: CodingRunSource, width: number, 
     readOnly: true,
     extraBrief: brief(),
     effort: board.effort,
+    ...givenFiles(board),
   }));
   if (!planner) return null;
   if (!adopted) {
@@ -1554,8 +1595,8 @@ async function planTeam(team: LiveTeam, source: CodingRunSource, width: number, 
       // the ask is for the plan alone. A session the runner cannot continue (it
       // never opened one, the record is gone) is a fresh read-only run instead,
       // the way the first was — never a lost attempt.
-      const fresh = { task: reask, projectId: board.projectId, directory: board.directory, source, team: plannerRole, readOnly: true as const, extraBrief: brief(), effort: board.effort };
-      const resumed = { task: reask, resumeRunId: lastPlanner, source, team: plannerRole, readOnly: true as const, extraBrief: brief(), effort: board.effort };
+      const fresh = { task: reask, projectId: board.projectId, directory: board.directory, source, team: plannerRole, readOnly: true as const, extraBrief: brief(), effort: board.effort, ...givenFiles(board) };
+      const resumed = { task: reask, resumeRunId: lastPlanner, source, team: plannerRole, readOnly: true as const, extraBrief: brief(), effort: board.effort, ...givenFiles(board) };
       const again = await startWhenRoom(team, plannerRole, () => 0, async () => {
         try {
           return await startRun(resumed);
@@ -1610,6 +1651,7 @@ async function planTeam(team: LiveTeam, source: CodingRunSource, width: number, 
         readOnly: true,
         extraBrief: brief(),
         effort: board.effort,
+        ...givenFiles(board),
       }));
       if (!again) return null;
       board.runs.push(castRef(again, "planner", null));
@@ -2111,6 +2153,7 @@ async function runAsSingleRun(team: LiveTeam, tasks: readonly TeamTask[], source
           effort: board.effort,
           // The team's worker: on the owner's worker provider, model and effort.
           modelRole: "worker",
+          ...givenFiles(board),
         });
       } catch (err) {
         if (err instanceof SlotsFullError && Date.now() - waitingSince < RUN_BUDGET_MS) {
@@ -2548,9 +2591,10 @@ async function workTask(team: LiveTeam, task: TeamTask, source: CodingRunSource,
       directory,
       source,
       team: { id: board.id, role: "worker", taskId: task.task_id },
-      extraBrief: withRepoMap(WORKER_BRIEF, board, worktree?.path ?? null),
+      extraBrief: withRepoMap(WORKER_BRIEF + givenFilesBrief(board, "worker"), board, worktree?.path ?? null),
       cpuShare: team.workerSlots,
       effort: board.effort,
+      ...givenFiles(board),
     });
   } catch (err) {
     // Refused for ROOM at the spawn: a start of someone else's took the slot
@@ -2611,6 +2655,20 @@ async function finishWork(team: LiveTeam, task: TeamTask, source: CodingRunSourc
   }
   const ok = settled?.status === "completed";
   let result = settled?.summary?.trim() || settled?.error || (ok ? "(no summary)" : `The run ended ${settled?.status ?? "without a record"}.`);
+
+  // A file its task names was not in its inputs folder, and the worker said
+  // which (`givenFilesBrief`): not bad work to review and offer again — the
+  // next worker would not find it either — but a failed task whose result
+  // names it, for the lead or the owner to act on. Nothing of it is merged.
+  const missing = ok && settled && board.inputs?.length ? missingInputs(settled.resultText ?? settled.summary) : [];
+  if (missing.length) {
+    if (worktree) await removeWorktree(board.directory, worktree.path);
+    const said = missing.map((name) => `${INPUT_MISSING} ${name}`);
+    bus.send(SYSTEM, { type: "alert", task_id: task.task_id, reason: `${task.task_id} (${run.id}) could not start on its given files: ${said.join("; ")}` });
+    bus.send(me, { type: "result", task_id: task.task_id, result: said.join("\n"), worker_id: run.id });
+    bus.send(me, { type: "status_update", task_id: task.task_id, status: "failed", worker_id: run.id });
+    return true;
+  }
 
   // What the worker wrote and removed again before it settled — a probe page a
   // verifier made and deleted (bench, 2026-09-26) — is looked for now, while
@@ -2973,7 +3031,7 @@ async function reviewIn(
     const readOnly = shell ? {} : { readOnly: true };
     try {
       return await startRun(resumeOf
-        ? { task: REVIEWER_NUDGE, resumeRunId: resumeOf, source, team: role, ...readOnly, extraBrief: brief, effort: board.effort }
+        ? { task: REVIEWER_NUDGE, resumeRunId: resumeOf, source, team: role, ...readOnly, extraBrief: brief, effort: board.effort, ...givenFiles(board) }
         : {
           task: review(),
           projectId: shell ? null : board.projectId,
@@ -2983,6 +3041,7 @@ async function reviewIn(
           ...readOnly,
           extraBrief: brief,
           effort: board.effort,
+          ...givenFiles(board),
         });
     } catch (err) {
       return { reason: err instanceof Error ? err.message : String(err), wait: err instanceof CodingAgentError && err.wait };
@@ -3124,6 +3183,7 @@ async function finalReview(team: LiveTeam, source: CodingRunSource, tests: strin
       readOnly: true,
       extraBrief: withRepoMap(FINAL_REVIEWER_BRIEF, board, null),
       effort: board.effort,
+      ...givenFiles(board),
     });
   } catch (err) {
     return byRule("the final reviewer could not start.", `No final reviewer: ${err instanceof Error ? err.message : String(err)}`);
@@ -3139,7 +3199,7 @@ async function finalReview(team: LiveTeam, source: CodingRunSource, tests: strin
   }
   const reask = async (runId: string): Promise<CodingRun | { reason: string }> => {
     try {
-      return await startRun({ task: REVIEWER_NUDGE, resumeRunId: runId, source, team: { id: board.id, role: "reviewer", taskId: null }, readOnly: true, extraBrief: withRepoMap(FINAL_REVIEWER_BRIEF, board, null), effort: board.effort });
+      return await startRun({ task: REVIEWER_NUDGE, resumeRunId: runId, source, team: { id: board.id, role: "reviewer", taskId: null }, readOnly: true, extraBrief: withRepoMap(FINAL_REVIEWER_BRIEF, board, null), effort: board.effort, ...givenFiles(board) });
     } catch (err) {
       return { reason: err instanceof Error ? err.message : String(err) };
     }
@@ -3250,8 +3310,9 @@ async function leadTurn(team: LiveTeam, taskIds: string[], source: CodingRunSour
         source,
         team: lead,
         readOnly: true,
-        extraBrief: REPLAN_BRIEF,
+        extraBrief: REPLAN_BRIEF + givenFilesBrief(board, "planner"),
         effort: board.effort,
+        ...givenFiles(board),
       });
     });
   } catch (err) {

@@ -2401,6 +2401,25 @@ describe("picking a team back up after a restart (claimOrphanedTeams, resumeOrph
     expect(notify.announceCodingTeam.mock.calls[0][0]).toMatchObject({ id: board.id, status: "done" });
   });
 
+  it("gives the runs it starts after the restart the files the team was given (TASK-3483)", async () => {
+    const given = await givenFile();
+    const board = await twoWorkersOut();
+    const { saveBoard } = await import("@/lib/coding-team-board");
+    board.inputs = [given.path];
+    saveBoard(board);
+    waitsBeforeSettle = 2;
+    outcomes = [{ summary: "styles done", filesTouched: ["styles.css"] }];
+    expect(team.claimOrphanedTeams()).toEqual([board.id]);
+    expect(await team.resumeOrphanedTeams()).toBe(1);
+    const done = await finished(board.id);
+    expect(done.status).toBe("done");
+    // Read back off the disk, the board still has them, and each reviewer started now has its own copy.
+    expect(done.inputs).toEqual([given.path]);
+    const reviewers = done.runs.filter((r) => r.role === "reviewer");
+    expect(reviewers).toHaveLength(2);
+    for (const r of reviewers) expect(given.inRun(r.id), r.id).toEqual(["brief.md"]);
+  });
+
   it("takes back a review the restart interrupted: the reviewer's own verdict, once it settles", async () => {
     const board = await twoWorkersOut();
     const { saveBoard, loadBoard } = await import("@/lib/coding-team-board");
@@ -3099,6 +3118,96 @@ describe("the lead (coding_team_dynamic)", () => {
     expect(done.dynamic).toBe(true);
     expect(runner.getTeamDynamic).toHaveBeenCalledTimes(1);
     expect(starts.map(role)).toContain("lead");
+  });
+});
+
+/**
+ * A file the box may hand a run — in the inputs tree's shared folder — and the
+ * fake runner made to stage what each run is given the way `startRun`'s own
+ * `stageInputs` does: `readInputPaths`, then the real `stageRunInputs` into
+ * that run's inputs folder. `inRun` lists what is in a run's folder now.
+ */
+async function givenFile(name = "brief.md"): Promise<{ path: string; inRun: (runId: string) => string[] }> {
+  const inputs = await import("@/lib/coding-run-inputs");
+  const file = path.join(inputs.sharedInputsDir(), name);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, "the reference");
+  const start = runner.startRun.getMockImplementation()!;
+  runner.startRun.mockImplementation(async (input: Record<string, unknown>) => {
+    const run = await start(input);
+    await inputs.stageRunInputs(String(run.id), inputs.readInputPaths(input.inputs));
+    return run;
+  });
+  return { path: file, inRun: (runId) => inputs.listRunInputs(runId).map((f) => f.name) };
+}
+
+describe("files the team was given (TASK-3483)", () => {
+  const taskOf = (s: Record<string, unknown>) => (s.team as { taskId: string | null }).taskId;
+
+  it("reach the planner, every worker and every reviewer, each in its own inputs folder, and the planner is told their names", async () => {
+    const given = await givenFile();
+    outcomes = [
+      { summary: PLAN },
+      { summary: "index done", filesTouched: ["index.html"] },
+      { summary: "app done", filesTouched: ["app.js"] },
+    ];
+    const board = await team.startTeam({ goal: "Build it from the brief", directory: "site", source: "owner", inputs: [given.path] });
+    const done = await finished(board.id);
+    expect(done.status).toBe("done");
+    expect(done.inputs).toEqual([given.path]);
+    expect(done.runs.map((r) => r.role).sort()).toEqual(["planner", "reviewer", "reviewer", "worker", "worker"]);
+    for (const ref of done.runs) expect(given.inRun(ref.id), `${ref.role} ${ref.id}`).toEqual(["brief.md"]);
+    expect(fs.readFileSync(path.join((await import("@/lib/coding-run-inputs")).runInputsDir(done.plannerRunId!), "brief.md"), "utf8")).toBe("the reference");
+    // Names only: each run's folder is its own, so neither the source nor a run's folder is named.
+    const planner = starts.find((s) => role(s) === "planner")!;
+    expect(String(planner.extraBrief)).toContain("The team was given these files: brief.md. Every worker and reviewer finds them in its own $CLAWBOX_RUN_INPUTS_DIR");
+    expect(String(planner.extraBrief)).not.toContain(path.dirname(given.path));
+    for (const w of starts.filter((s) => role(s) === "worker")) expect(String(w.extraBrief)).toContain('end your final message with the line "input missing: <name>"');
+    // On disk with the board, which is what a queued or restarted team reads.
+    const { loadBoard } = await import("@/lib/coding-team-board");
+    expect(loadBoard(board.id)?.inputs).toEqual([given.path]);
+  });
+
+  it("reach a task a re-plan added; a worker that cannot find one ends its task with that line — failed, not reviewed, not offered again", async () => {
+    const given = await givenFile();
+    runner.getTeamDynamic.mockResolvedValue(true);
+    outcomes = [
+      { summary: PLAN },
+      { summary: "brief.md is there; the task also names logo.png, which is not.\n\n`input missing: logo.png`", filesTouched: [] },
+      { summary: "favicon", filesTouched: ["favicon.ico"] },
+    ];
+    leadAnswers = [{ summary: JSON.stringify({ add: [{ task_description: "Add a favicon as $CLAWBOX_RUN_INPUTS_DIR/brief.md says", files_hint: ["favicon.ico"] }], note: "t1 needs a file the team was not given" }) }];
+    const board = await team.startTeam({ goal: "Build it", directory: "site", source: "agent", inputs: [given.path] });
+    const done = await finished(board.id);
+    // The clear result, on the task and as an alert — never a review, never a second worker.
+    expect(done.tasks.find((t) => t.task_id === "t1")).toMatchObject({ status: "failed", result: "input missing: logo.png", attempts: 1, review: null });
+    expect(done.log.filter((e) => e.type === "alert").map((e) => e.message)).toEqual([expect.stringMatching(/^ALERT: t1 \(run-\d{8}\) could not start on its given files: input missing: logo\.png$/)]);
+    expect(done.log.some((e) => e.type === "review" && e.task_id === "t1")).toBe(false);
+    expect(starts.filter((s) => taskOf(s) === "t1" && role(s) !== "lead").map(role)).toEqual(["worker"]);
+    expect(plumbing.mergeWorkerBranch.mock.calls.map((c) => c[1])).not.toContain(`clawbox/${board.id}-t1-1`);
+    // The lead read it and was told the names; the task it added got the files.
+    const lead = starts.find((s) => role(s) === "lead")!;
+    expect(String(lead.task)).toContain("input missing: logo.png");
+    expect(String(lead.extraBrief)).toContain("The team was given these files: brief.md.");
+    expect(done.tasks.find((t) => t.task_id === "t3")).toMatchObject({ origin: "lead", status: "complete" });
+    const worker3 = done.runs.find((r) => r.role === "worker" && r.taskId === "t3")!;
+    expect(given.inRun(worker3.id)).toEqual(["brief.md"]);
+  });
+
+  it("leave a team given none exactly as it was: no inputs on any run, the briefs as before, an 'input missing' line read like any result", async () => {
+    outcomes = [
+      { summary: PLAN },
+      { summary: "input missing: logo.png", filesTouched: ["index.html"] },
+      { summary: "app done", filesTouched: ["app.js"] },
+    ];
+    const board = await team.startTeam({ goal: "Build it", directory: "site", source: "owner" });
+    const done = await finished(board.id);
+    expect(done.status).toBe("done");
+    expect(done).not.toHaveProperty("inputs");
+    expect(starts.filter((s) => "inputs" in s)).toEqual([]);
+    expect(starts.filter((s) => role(s) === "worker").map((s) => s.extraBrief)).toEqual([team.WORKER_BRIEF, team.WORKER_BRIEF]);
+    expect(String(starts.find((s) => role(s) === "planner")!.extraBrief)).toMatch(/a parallelism above \d+ only waits for a seat\.$/);
+    expect(done.tasks.find((t) => t.task_id === "t1")).toMatchObject({ status: "complete", result: "input missing: logo.png", review: { verdict: "accepted" } });
   });
 });
 

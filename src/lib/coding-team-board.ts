@@ -36,6 +36,7 @@ import { MODEL_ROLES, type ModelRole } from "@/lib/coding-role-models";
 import path, { untraced } from "@/lib/runtime-path";
 import { randomBytes } from "crypto";
 import { DATA_DIR } from "@/lib/config-store";
+import { readInputPaths } from "@/lib/coding-run-inputs";
 import {
   MAX_TEAM_MESSAGE_CHARS,
   MAX_TEAM_MESSAGES_PER_RUN,
@@ -514,6 +515,14 @@ export interface TeamBoard {
    */
   effort?: CodingEffort;
   /**
+   * The files the team was GIVEN (TASK-3483): absolute paths as the caller
+   * named them, read by `readInputPaths`. The orchestrator hands them to every
+   * run it starts as that run's `inputs`, so each copies them into its own
+   * $CLAWBOX_RUN_INPUTS_DIR the way a single run does. Absent on a team given
+   * none, and on every board from before.
+   */
+  inputs?: string[];
+  /**
    * When the lead's last turn was written (ms): its inbox, and the message
    * that calls it back, are what was said to the lead after this. Set only
    * once that turn gave a usable answer — a lead that failed or answered
@@ -741,6 +750,8 @@ function normalizeBoard(raw: unknown): TeamBoard | null {
     // Re-read, never trusted: a level this box does not offer is dropped, and
     // the team runs on the owner's setting as a board without one does.
     ...(isOfferedEffort(b.effort) ? { effort: b.effort } : {}),
+    // Re-read through the same reader as the caller's list: bounded, absolute paths only.
+    ...(readInputPaths(b.inputs).length ? { inputs: readInputPaths(b.inputs) } : {}),
     lastLeadAt: typeof b.lastLeadAt === "number" && Number.isFinite(b.lastLeadAt) && b.lastLeadAt > 0 ? b.lastLeadAt : 0,
     finalReview: finalReview && typeof finalReview === "object" && (finalReview.verdict === "accepted" || finalReview.verdict === "rejected") && typeof finalReview.notes === "string"
       ? { verdict: finalReview.verdict, notes: finalReview.notes, at: typeof finalReview.at === "number" ? finalReview.at : 0 }
@@ -938,7 +949,7 @@ export const MAX_HOLD_REASON_CHARS = 600;
 
 // ─── Mutations (every one role-checked and logged) ───────────────────────────
 
-export function createBoard(input: { goal: string; projectId: string | null; directory: string; source: TeamSource; originSessionKey?: string | null; dynamic?: boolean; effort?: CodingEffort | null; fixRoundCap?: number }, actor: Actor): TeamBoard {
+export function createBoard(input: { goal: string; projectId: string | null; directory: string; source: TeamSource; originSessionKey?: string | null; dynamic?: boolean; effort?: CodingEffort | null; fixRoundCap?: number; inputs?: readonly string[] }, actor: Actor): TeamBoard {
   if (actor.kind !== "owner" && actor.kind !== "system") {
     throw new BoardAccessError(actor, "create", `Only the owner starts a team; ${describeActor(actor)} may not.`);
   }
@@ -967,6 +978,7 @@ export function createBoard(input: { goal: string; projectId: string | null; dir
     singleRun: false,
     dynamic: input.dynamic === true,
     ...(input.effort ? { effort: input.effort } : {}),
+    ...(input.inputs?.length ? { inputs: [...input.inputs] } : {}),
     lastLeadAt: 0,
     finalReview: null,
     ...(typeof input.fixRoundCap === "number" ? { fixRoundCap: clampFixRounds(input.fixRoundCap) } : {}),
