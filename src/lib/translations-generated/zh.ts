@@ -2739,7 +2739,7 @@ const table: Record<string, string> = {
   "localModels.appKeys.revokeConfirm": "撤销密钥",
   "localModels.appKeys.revokeFailed": "无法撤销密钥。请重试。",
   "localModels.appKeys.revokeLabel": "撤销 {name} 的密钥",
-  "localModels.appKeys.revokeQuestion": "{name} 将无法再访问本地模型，也不会获得新密钥。",
+  "localModels.appKeys.revokeQuestion": "{name} 的这个密钥将停止工作，{name} 也不会获得新密钥。",
   "localModels.appKeys.revoked": "已撤销",
   "localModels.appKeys.revoking": "正在撤销…",
   "localModels.appKeys.title": "应用密钥",

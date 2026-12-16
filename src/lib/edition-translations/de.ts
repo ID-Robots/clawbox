@@ -2327,7 +2327,7 @@ export const de: Record<string, string> = {
   "localModels.appKeys.neverUsed": "Noch nicht verwendet",
   "localModels.appKeys.revoke": "Widerrufen",
   "localModels.appKeys.revokeLabel": "Schlüssel von {name} widerrufen",
-  "localModels.appKeys.revokeQuestion": "{name} erreicht das lokale Modell dann nicht mehr und erhält keinen neuen Schlüssel.",
+  "localModels.appKeys.revokeQuestion": "Dieser Schlüssel von {name} funktioniert dann nicht mehr, und {name} erhält keinen neuen Schlüssel.",
   "localModels.appKeys.revokeConfirm": "Schlüssel widerrufen",
   "localModels.appKeys.revoking": "Wird widerrufen…",
   "localModels.appKeys.cancel": "Abbrechen",

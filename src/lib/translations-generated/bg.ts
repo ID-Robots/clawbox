@@ -2739,7 +2739,7 @@ const table: Record<string, string> = {
   "localModels.appKeys.revokeConfirm": "Отнеми ключа",
   "localModels.appKeys.revokeFailed": "Ключът не можа да бъде отнет. Опитайте отново.",
   "localModels.appKeys.revokeLabel": "Отнеми ключа на {name}",
-  "localModels.appKeys.revokeQuestion": "{name} вече няма да достига локалния модел и няма да получи нов ключ.",
+  "localModels.appKeys.revokeQuestion": "Този ключ на {name} ще спре да работи и {name} няма да получи нов ключ.",
   "localModels.appKeys.revoked": "Отнет",
   "localModels.appKeys.revoking": "Отнема се…",
   "localModels.appKeys.title": "Ключове на приложенията",

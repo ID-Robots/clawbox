@@ -2324,7 +2324,7 @@ export const sv: Record<string, string> = {
   "localModels.appKeys.neverUsed": "Inte använd än",
   "localModels.appKeys.revoke": "Återkalla",
   "localModels.appKeys.revokeLabel": "Återkalla nyckeln för {name}",
-  "localModels.appKeys.revokeQuestion": "{name} når inte längre den lokala modellen och får ingen ny nyckel.",
+  "localModels.appKeys.revokeQuestion": "Den här nyckeln för {name} slutar fungera, och {name} får ingen ny nyckel.",
   "localModels.appKeys.revokeConfirm": "Återkalla nyckeln",
   "localModels.appKeys.revoking": "Återkallar…",
   "localModels.appKeys.cancel": "Avbryt",

@@ -2336,7 +2336,7 @@ export const zh: Record<string, string> = {
   "localModels.appKeys.neverUsed": "尚未使用",
   "localModels.appKeys.revoke": "撤销",
   "localModels.appKeys.revokeLabel": "撤销 {name} 的密钥",
-  "localModels.appKeys.revokeQuestion": "{name} 将无法再访问本地模型，也不会获得新密钥。",
+  "localModels.appKeys.revokeQuestion": "{name} 的这个密钥将停止工作，{name} 也不会获得新密钥。",
   "localModels.appKeys.revokeConfirm": "撤销密钥",
   "localModels.appKeys.revoking": "正在撤销…",
   "localModels.appKeys.cancel": "取消",

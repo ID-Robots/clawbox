@@ -2328,7 +2328,7 @@ export const nl: Record<string, string> = {
   "localModels.appKeys.neverUsed": "Nog niet gebruikt",
   "localModels.appKeys.revoke": "Intrekken",
   "localModels.appKeys.revokeLabel": "Sleutel van {name} intrekken",
-  "localModels.appKeys.revokeQuestion": "{name} bereikt het lokale model dan niet meer en krijgt geen nieuwe sleutel.",
+  "localModels.appKeys.revokeQuestion": "Deze sleutel van {name} werkt dan niet meer, en {name} krijgt geen nieuwe sleutel.",
   "localModels.appKeys.revokeConfirm": "Sleutel intrekken",
   "localModels.appKeys.revoking": "Bezig met intrekken…",
   "localModels.appKeys.cancel": "Annuleren",

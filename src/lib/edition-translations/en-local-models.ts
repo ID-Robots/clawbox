@@ -291,7 +291,7 @@ export const localModelsEn: Record<string, string> = {
   "localModels.appKeys.neverUsed": "Not used yet",
   "localModels.appKeys.revoke": "Revoke",
   "localModels.appKeys.revokeLabel": "Revoke the key of {name}",
-  "localModels.appKeys.revokeQuestion": "{name} will no longer reach the local model, and it will not get a new key.",
+  "localModels.appKeys.revokeQuestion": "This key for {name} will stop working, and {name} will not get a new key.",
   "localModels.appKeys.revokeConfirm": "Revoke key",
   "localModels.appKeys.revoking": "Revoking…",
   "localModels.appKeys.cancel": "Cancel",

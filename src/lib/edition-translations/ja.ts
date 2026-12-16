@@ -2328,7 +2328,7 @@ export const ja: Record<string, string> = {
   "localModels.appKeys.neverUsed": "まだ使われていません",
   "localModels.appKeys.revoke": "取り消す",
   "localModels.appKeys.revokeLabel": "{name} のキーを取り消す",
-  "localModels.appKeys.revokeQuestion": "{name} はローカルモデルを使えなくなり、新しいキーも受け取りません。",
+  "localModels.appKeys.revokeQuestion": "{name} のこのキーは使えなくなり、{name} に新しいキーは発行されません。",
   "localModels.appKeys.revokeConfirm": "キーを取り消す",
   "localModels.appKeys.revoking": "取り消し中…",
   "localModels.appKeys.cancel": "キャンセル",

@@ -2,8 +2,9 @@
 /**
  * The web app's door to the box's local AI, host side (TASK-3509,
  * src/lib/webapp-ai-bridge.ts): a framed app asks for its key with
- * `{ clawboxAi: { id } }`, and the host answers ONLY the frame the message
- * came from, with the key of the app that frame belongs to.
+ * `{ clawboxAi: { id } }` and a MessagePort, and the host answers ONLY on that
+ * port, with the key of the app the asking frame belongs to — never to the
+ * frame's window, which a later document can hold.
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { WEBAPP_FRAME_ID_ATTR } from "@/lib/webapp-kv-bridge";
@@ -34,11 +35,20 @@ function mountFrame(appId: string) {
   return { guest, replies };
 }
 
-function post(source: Window, req: Record<string, unknown>) {
-  window.dispatchEvent(new MessageEvent("message", { data: { clawboxAi: req }, source }));
+const channels: MessageChannel[] = [];
+
+/** Ask as a webapp document does; the answers that come back on its port. */
+function post(source: Window, req: Record<string, unknown>, { origin = "null", port = true } = {}) {
+  const channel = new MessageChannel();
+  channels.push(channel);
+  const answers: unknown[] = [];
+  channel.port1.onmessage = (e) => { answers.push(e.data); };
+  window.dispatchEvent(new MessageEvent("message", { data: { clawboxAi: req }, source, origin, ports: port ? [channel.port2] : [] }));
+  return answers;
 }
 
 afterEach(() => {
+  for (const c of channels.splice(0)) c.port1.close();
   vi.unstubAllGlobals();
   document.body.innerHTML = "";
 });
@@ -50,13 +60,15 @@ describe("attachWebappAiBridge", () => {
     const todo = mountFrame("todo-list");
     const detach = attachWebappAiBridge();
     try {
-      post(notes.guest, { id: "a1", app: "todo-list" });
-      await vi.waitFor(() => expect(notes.replies).toHaveLength(1));
-      expect(notes.replies[0]).toEqual({
+      const answers = post(notes.guest, { id: "a1", app: "todo-list" });
+      await vi.waitFor(() => expect(answers).toHaveLength(1));
+      expect(answers[0]).toEqual({
         clawboxAiResult: { id: "a1", ok: true, key: "clawbox-app-key-of-notes", baseUrl: `${window.location.origin}/setup-api/local-ai/apps/v1` },
       });
       expect(calls).toEqual([{ url: "/setup-api/local-ai/app-keys/issue", method: "POST", body: { app: "notes" } }]);
-      // The other frame heard nothing.
+      // No window heard it: not the asking frame's (a document loaded into it
+      // since would get it), not the other frame's.
+      expect(notes.replies).toHaveLength(0);
       expect(todo.replies).toHaveLength(0);
     } finally {
       detach();
@@ -68,8 +80,27 @@ describe("attachWebappAiBridge", () => {
     const { replies } = mountFrame("notes");
     const detach = attachWebappAiBridge();
     try {
-      post(window, { id: "a1" });
+      const answers = post(window, { id: "a1" });
       await new Promise((r) => setTimeout(r, 20));
+      expect(answers).toHaveLength(0);
+      expect(replies).toHaveLength(0);
+      expect(calls).toHaveLength(0);
+    } finally {
+      detach();
+    }
+  });
+
+  it("ignores a frame whose document is not a sandboxed webapp, and an ask with no port to answer on", async () => {
+    const calls = stubIssue();
+    const { guest, replies } = mountFrame("notes");
+    const detach = attachWebappAiBridge();
+    try {
+      // A proxied frame (no sandbox attribute) that went on to an outside page
+      // has that page's origin.
+      const fromPage = post(guest, { id: "a1" }, { origin: "https://elsewhere.example" });
+      post(guest, { id: "a2" }, { port: false });
+      await new Promise((r) => setTimeout(r, 20));
+      expect(fromPage).toHaveLength(0);
       expect(replies).toHaveLength(0);
       expect(calls).toHaveLength(0);
     } finally {
@@ -82,9 +113,10 @@ describe("attachWebappAiBridge", () => {
     const { guest, replies } = mountFrame("notes");
     const detach = attachWebappAiBridge();
     try {
-      post(guest, { id: "a1" });
-      await vi.waitFor(() => expect(replies).toHaveLength(1));
-      expect(replies[0]).toEqual({ clawboxAiResult: { id: "a1", ok: false, error: "revoked" } });
+      const answers = post(guest, { id: "a1" });
+      await vi.waitFor(() => expect(answers).toHaveLength(1));
+      expect(answers[0]).toEqual({ clawboxAiResult: { id: "a1", ok: false, error: "revoked" } });
+      expect(replies).toHaveLength(0);
     } finally {
       detach();
     }
@@ -94,8 +126,9 @@ describe("attachWebappAiBridge", () => {
     const calls = stubIssue();
     const { guest, replies } = mountFrame("notes");
     attachWebappAiBridge()();
-    post(guest, { id: "a1" });
+    const answers = post(guest, { id: "a1" });
     await new Promise((r) => setTimeout(r, 20));
+    expect(answers).toHaveLength(0);
     expect(replies).toHaveLength(0);
     expect(calls).toHaveLength(0);
   });

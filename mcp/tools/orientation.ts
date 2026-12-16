@@ -102,12 +102,13 @@ code should still use window.clawboxKv; when you move such an app to it, its
 saved keys are in window.clawboxKv.list() under their full stored names.
 
 The box's own model (on this device, never a cloud model) answers a webapp
-OpenAI-style. Ask the desktop for this app's key:
-  addEventListener("message", (e) => { const r = e.data && e.data.clawboxAiResult;
-    if (r && r.ok) use(r.baseUrl, r.key); });  // else r.error
-  parent.postMessage({ clawboxAi: { id: "ai" } }, "*");
+OpenAI-style. Ask the desktop for this app's key; it answers on your port only:
+  const ch = new MessageChannel();
+  ch.port1.onmessage = (e) => { const r = e.data.clawboxAiResult;
+    if (r.ok) use(r.baseUrl, r.key); };  // else r.error
+  parent.postMessage({ clawboxAi: { id: "ai" } }, "*", [ch.port2]);
 then POST baseUrl + "/chat/completions" with "Authorization: Bearer " + key
-and { messages } (no "model").
+and { messages } (no "model"). Streamed, the last chunk has only "usage" (no choices).
 
 Style single-file apps dark: background #1a1a2e, text #e0e0e0, accent #f97316.
 No CDN links — the device may be offline.

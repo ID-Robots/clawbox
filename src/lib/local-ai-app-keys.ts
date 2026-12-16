@@ -136,13 +136,18 @@ async function readStore(): Promise<AppKeyRecord[]> {
     throw err;
   }
   const parsed: unknown = JSON.parse(raw);
-  const keys = parsed && typeof parsed === "object" ? (parsed as { keys?: unknown }).keys : undefined;
-  if (!Array.isArray(keys)) throw new Error("The local AI app key store is not in a known shape.");
+  const store = parsed && typeof parsed === "object" ? (parsed as { version?: unknown; keys?: unknown }) : undefined;
+  if (store?.version !== STORE_VERSION || !Array.isArray(store.keys)) {
+    throw new Error("The local AI app key store is not in a known shape.");
+  }
   const records: AppKeyRecord[] = [];
-  for (const entry of keys) {
+  for (const entry of store.keys) {
+    // A record not in a known shape could be a revocation: written back without
+    // it, the store would forget it. So the whole store is unreadable.
     const record = parseRecord(entry);
+    if (!record) throw new Error("The local AI app key store holds a record that is not in a known shape.");
     // One record per app: the first one wins, as it would have for every lookup.
-    if (record && !records.some((r) => r.app === record.app)) records.push(record);
+    if (!records.some((r) => r.app === record.app)) records.push(record);
   }
   return records;
 }
@@ -151,7 +156,15 @@ async function writeStore(records: AppKeyRecord[]): Promise<void> {
   await fs.promises.mkdir(path.dirname(STORE_PATH), { recursive: true });
   const tmp = `${STORE_PATH}.${process.pid}.${crypto.randomBytes(6).toString("hex")}.tmp`;
   try {
-    await fs.promises.writeFile(tmp, `${JSON.stringify({ version: STORE_VERSION, keys: records }, null, 2)}\n`, { mode: 0o600 });
+    // On disk before the rename: a power cut must not leave an empty store,
+    // which would refuse every key.
+    const file = await fs.promises.open(tmp, "w", 0o600);
+    try {
+      await file.writeFile(`${JSON.stringify({ version: STORE_VERSION, keys: records }, null, 2)}\n`);
+      await file.sync();
+    } finally {
+      await file.close();
+    }
     await fs.promises.rename(tmp, STORE_PATH);
   } catch (err) {
     await fs.promises.rm(tmp, { force: true }).catch(() => undefined);
@@ -231,6 +244,16 @@ export async function verifyAppKey(presented: string | null | undefined): Promis
   }
   if (!match) return { ok: false, reason: "unknown" };
   if (match.revokedAt) return { ok: false, reason: "revoked" };
+  // Only the key derived NOW opens the route: one made under another context
+  // or Local AI token is retired, though its hash stays on record until the
+  // app asks again (a server app at its next start).
+  let current: Buffer;
+  try {
+    current = Buffer.from(hashKey(deriveAppKey(match.app, match.generation)), "hex");
+  } catch {
+    return { ok: false, reason: "unavailable" };
+  }
+  if (!crypto.timingSafeEqual(current, presentedHash)) return { ok: false, reason: "unknown" };
   return { ok: true, record: view(match) };
 }
 

@@ -2739,7 +2739,7 @@ const table: Record<string, string> = {
   "localModels.appKeys.revokeConfirm": "Schlüssel widerrufen",
   "localModels.appKeys.revokeFailed": "Der Schlüssel konnte nicht widerrufen werden. Versuchen Sie es erneut.",
   "localModels.appKeys.revokeLabel": "Schlüssel von {name} widerrufen",
-  "localModels.appKeys.revokeQuestion": "{name} erreicht das lokale Modell dann nicht mehr und erhält keinen neuen Schlüssel.",
+  "localModels.appKeys.revokeQuestion": "Dieser Schlüssel von {name} funktioniert dann nicht mehr, und {name} erhält keinen neuen Schlüssel.",
   "localModels.appKeys.revoked": "Widerrufen",
   "localModels.appKeys.revoking": "Wird widerrufen…",
   "localModels.appKeys.title": "App-Schlüssel",

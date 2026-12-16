@@ -82,7 +82,7 @@ describe("AppKeysCard", () => {
     await renderCard();
     fireEvent.click(await screen.findByTestId("local-ai-app-key-revoke-notes"));
     expect(posts).toHaveLength(0);
-    expect(screen.getByTestId("local-ai-app-key-notes").textContent).toContain("will no longer reach the local model");
+    expect(screen.getByTestId("local-ai-app-key-notes").textContent).toContain("This key for Notes will stop working, and Notes will not get a new key.");
 
     fireEvent.click(screen.getByTestId("local-ai-app-key-revoke-confirm-notes"));
     await waitFor(() => expect(screen.getByTestId("local-ai-app-key-status-notes").textContent).toBe("Revoked"));

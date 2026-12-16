@@ -2739,7 +2739,7 @@ const table: Record<string, string> = {
   "localModels.appKeys.revokeConfirm": "Sleutel intrekken",
   "localModels.appKeys.revokeFailed": "De sleutel kon niet worden ingetrokken. Probeer het opnieuw.",
   "localModels.appKeys.revokeLabel": "Sleutel van {name} intrekken",
-  "localModels.appKeys.revokeQuestion": "{name} bereikt het lokale model dan niet meer en krijgt geen nieuwe sleutel.",
+  "localModels.appKeys.revokeQuestion": "Deze sleutel van {name} werkt dan niet meer, en {name} krijgt geen nieuwe sleutel.",
   "localModels.appKeys.revoked": "Ingetrokken",
   "localModels.appKeys.revoking": "Bezig met intrekken…",
   "localModels.appKeys.title": "App-sleutels",

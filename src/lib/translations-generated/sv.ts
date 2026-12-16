@@ -2739,7 +2739,7 @@ const table: Record<string, string> = {
   "localModels.appKeys.revokeConfirm": "Återkalla nyckeln",
   "localModels.appKeys.revokeFailed": "Nyckeln kunde inte återkallas. Försök igen.",
   "localModels.appKeys.revokeLabel": "Återkalla nyckeln för {name}",
-  "localModels.appKeys.revokeQuestion": "{name} når inte längre den lokala modellen och får ingen ny nyckel.",
+  "localModels.appKeys.revokeQuestion": "Den här nyckeln för {name} slutar fungera, och {name} får ingen ny nyckel.",
   "localModels.appKeys.revoked": "Återkallad",
   "localModels.appKeys.revoking": "Återkallar…",
   "localModels.appKeys.title": "Appnycklar",

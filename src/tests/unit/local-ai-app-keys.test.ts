@@ -60,6 +60,25 @@ describe("issueAppKey", () => {
     expect(fs.readFileSync(storePath(), "utf-8")).toBe("{ not json");
     expect(await keys.verifyAppKey("clawbox-app-anything")).toEqual({ ok: false, reason: "unavailable" });
   });
+
+  it("treats one record it cannot read, or another store version, as an unreadable store: a revocation is never written away", async () => {
+    const key = await keys.issueAppKey("notes");
+    await keys.revokeAppKey("notes");
+    const store = JSON.parse(fs.readFileSync(storePath(), "utf-8"));
+    store.keys[0].generation = "two";
+    const broken = JSON.stringify(store);
+    fs.writeFileSync(storePath(), broken);
+
+    await expect(keys.issueAppKey("notes")).rejects.toThrow();
+    await expect(keys.recordAppUsage("todo-list", { requests: 1 })).rejects.toThrow();
+    expect(await keys.verifyAppKey(key)).toEqual({ ok: false, reason: "unavailable" });
+    expect(fs.readFileSync(storePath(), "utf-8")).toBe(broken);
+
+    const newer = JSON.stringify({ ...JSON.parse(broken), version: 2, keys: [] });
+    fs.writeFileSync(storePath(), newer);
+    await expect(keys.issueAppKey("notes")).rejects.toThrow();
+    expect(fs.readFileSync(storePath(), "utf-8")).toBe(newer);
+  });
 });
 
 describe("verifyAppKey", () => {
@@ -93,6 +112,18 @@ describe("verifyAppKey", () => {
     expect(await again.verifyAppKey(key)).toEqual({ ok: false, reason: "revoked" });
     // Another app is untouched.
     expect(await again.issueAppKey("todo-list")).toMatch(/^clawbox-app-/);
+  });
+
+  it("retires a key made under another Local AI token, though its hash is still on record", async () => {
+    const old = await keys.issueAppKey("notes");
+    vi.resetModules();
+    process.env.LOCAL_AI_TOKEN = "e".repeat(64);
+    const again = await import("@/lib/local-ai-app-keys");
+    expect(await again.verifyAppKey(old)).toEqual({ ok: false, reason: "unknown" });
+    // The app's next ask gets the key derived now, and that one works.
+    const fresh = await again.issueAppKey("notes");
+    expect(fresh).not.toBe(old);
+    expect(await again.verifyAppKey(fresh)).toMatchObject({ ok: true, record: { app: "notes" } });
   });
 
   it("is not a key the shared token's routes accept", async () => {

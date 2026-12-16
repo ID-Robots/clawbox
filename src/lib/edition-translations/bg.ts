@@ -2314,7 +2314,7 @@ export const bg: Record<string, string> = {
   "localModels.appKeys.neverUsed": "Още не е използван",
   "localModels.appKeys.revoke": "Отнеми",
   "localModels.appKeys.revokeLabel": "Отнеми ключа на {name}",
-  "localModels.appKeys.revokeQuestion": "{name} вече няма да достига локалния модел и няма да получи нов ключ.",
+  "localModels.appKeys.revokeQuestion": "Този ключ на {name} ще спре да работи и {name} няма да получи нов ключ.",
   "localModels.appKeys.revokeConfirm": "Отнеми ключа",
   "localModels.appKeys.revoking": "Отнема се…",
   "localModels.appKeys.cancel": "Отказ",

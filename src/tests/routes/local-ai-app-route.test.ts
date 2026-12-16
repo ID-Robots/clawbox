@@ -240,6 +240,21 @@ describe("usage", () => {
     expect(await usageOf("notes")).toMatchObject({ requests: 1, promptTokens: 9, completionTokens: 3 });
   });
 
+  it("asks a streamed answer for its usage, keeping the app's own stream options, and leaves a whole answer as sent", async () => {
+    const key = await keys.issueAppKey("notes");
+    for (const body of [
+      { stream: true, messages: [] },
+      { stream: true, stream_options: { include_usage: false, continuous_usage_stats: true }, messages: [] },
+      { stream: false, messages: [] },
+    ]) {
+      await (await route.POST(chat(body, `Bearer ${key}`), ctx("chat", "completions"))).text();
+    }
+    const sent = calls.map((c) => JSON.parse(String(c.init.body)));
+    expect(sent[0].stream_options).toEqual({ include_usage: true });
+    expect(sent[1].stream_options).toEqual({ include_usage: true, continuous_usage_stats: true });
+    expect(sent[2]).not.toHaveProperty("stream_options");
+  });
+
   it("counts a forwarded request whose answer is an error, with no tokens", async () => {
     answer = () => new Response(JSON.stringify({ error: "Failed to start llamacpp" }), { status: 502, headers: { "content-type": "application/json" } });
     const key = await keys.issueAppKey("notes");

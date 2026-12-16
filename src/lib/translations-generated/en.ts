@@ -2739,7 +2739,7 @@ const table: Record<string, string> = {
   "localModels.appKeys.revokeConfirm": "Revoke key",
   "localModels.appKeys.revokeFailed": "The key could not be revoked. Try again.",
   "localModels.appKeys.revokeLabel": "Revoke the key of {name}",
-  "localModels.appKeys.revokeQuestion": "{name} will no longer reach the local model, and it will not get a new key.",
+  "localModels.appKeys.revokeQuestion": "This key for {name} will stop working, and {name} will not get a new key.",
   "localModels.appKeys.revoked": "Revoked",
   "localModels.appKeys.revoking": "Revoking…",
   "localModels.appKeys.title": "App keys",

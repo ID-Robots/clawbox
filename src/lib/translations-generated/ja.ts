@@ -2739,7 +2739,7 @@ const table: Record<string, string> = {
   "localModels.appKeys.revokeConfirm": "キーを取り消す",
   "localModels.appKeys.revokeFailed": "キーを取り消せませんでした。もう一度お試しください。",
   "localModels.appKeys.revokeLabel": "{name} のキーを取り消す",
-  "localModels.appKeys.revokeQuestion": "{name} はローカルモデルを使えなくなり、新しいキーも受け取りません。",
+  "localModels.appKeys.revokeQuestion": "{name} のこのキーは使えなくなり、{name} に新しいキーは発行されません。",
   "localModels.appKeys.revoked": "取り消し済み",
   "localModels.appKeys.revoking": "取り消し中…",
   "localModels.appKeys.title": "アプリのキー",

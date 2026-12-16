@@ -2739,7 +2739,7 @@ const table: Record<string, string> = {
   "localModels.appKeys.revokeConfirm": "Revoca chiave",
   "localModels.appKeys.revokeFailed": "Impossibile revocare la chiave. Riprova.",
   "localModels.appKeys.revokeLabel": "Revoca la chiave di {name}",
-  "localModels.appKeys.revokeQuestion": "{name} non raggiungerà più il modello locale e non riceverà una nuova chiave.",
+  "localModels.appKeys.revokeQuestion": "Questa chiave di {name} smetterà di funzionare e {name} non riceverà una nuova chiave.",
   "localModels.appKeys.revoked": "Revocata",
   "localModels.appKeys.revoking": "Revoca in corso…",
   "localModels.appKeys.title": "Chiavi delle app",

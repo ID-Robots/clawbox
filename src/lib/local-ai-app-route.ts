@@ -249,6 +249,12 @@ export async function handleAppAiRequest(
     return openAiError(400, "invalid_request_error", "model_not_local", `Only the box's local model answers here: leave "model" out, or use "local" or "${engine.model}".`);
   }
   body.model = engine.model;
+  if (body.stream === true) {
+    // The engine's count arrives in a last chunk only when asked for (Ollama
+    // sends none otherwise); whatever else the app set there stays.
+    const asked = body.stream_options && typeof body.stream_options === "object" && !Array.isArray(body.stream_options) ? body.stream_options : {};
+    body.stream_options = { ...asked, include_usage: true };
+  }
 
   // 4. Forward. Counted as it goes out, whatever the engine then answers.
   await recordAppUsage(app, { requests: 1 }).catch((err) => warn(app, "the request was not counted", err));
