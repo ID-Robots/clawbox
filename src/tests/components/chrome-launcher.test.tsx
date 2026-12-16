@@ -286,6 +286,18 @@ describe("ChromeLauncher search", () => {
     expect(openInKiosk).not.toHaveBeenCalled();
   });
 
+  it("asks the box nothing more once a pick has started closing the launcher", async () => {
+    // Enter on an app inside the typing pause: that query's file and document
+    // searches are not sent during the close.
+    const fetchMock = mockBox({ files: ok(FILES), documents: ok(DOCUMENTS) });
+    const { props } = launcher({ apps: searchApps() });
+    type("lease");
+    fireEvent.keyDown(screen.getByPlaceholderText(/^Search apps/), { key: "Enter" });
+    await act(async () => { await new Promise((done) => setTimeout(done, 450)); });
+    expect(props.onAppClick).toHaveBeenCalledWith("lease-tracker");
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it("opens the first file's folder on Enter when no app matches", async () => {
     mockBox({ files: ok(FILES), documents: ok(DOCUMENTS) });
     const { opened, stop } = openedApps();

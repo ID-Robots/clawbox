@@ -226,8 +226,11 @@ function ChromeLauncher({
   const fileHits = searching ? results.files ?? [] : [];
   const documentHits = searching ? results.documents ?? [] : [];
 
+  // A pick starts the close: from then on nothing more is asked, so a query
+  // the user has settled on an app or a file does not still go out.
+  const closing = animationState === "closing";
   useEffect(() => {
-    if (!isOpen || !query) return;
+    if (!isOpen || closing || !query) return;
     const controller = new AbortController();
     const { signal } = controller;
     const land = (part: Omit<SearchResults, "query">) => {
@@ -242,7 +245,7 @@ function ChromeLauncher({
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [isOpen, query]);
+  }, [isOpen, closing, query]);
 
   // Handle open/close state transitions
   useEffect(() => {
