@@ -28,6 +28,7 @@ import {
   unpackedExtensionId,
   vaultExtensionDir,
 } from "@/lib/browser-choices";
+import { readBrowserDefaultRecord, recordOwnerBrowserChoice, withBrowserChoiceLock } from "@/lib/browser-default";
 import {
   BROWSER_UNIT,
   CDP_PORT_KEY,
@@ -76,21 +77,33 @@ export async function GET(request: Request) {
   }
   try {
     const config = await readDesktopBrowserConfig();
-    const [browsers, sessions, startedByClawbox, chromePath, extensionDir] = await Promise.all([
+    const [browsers, sessions, startedByClawbox, chromePath, extensionDir, chromeDefault] = await Promise.all([
       listBrowserChoices({ configured: config.executable }),
       listBrowserSessions({ configured: config.profileDir }),
       unitBrowserRunning(),
       findGoogleChrome(),
       vaultExtensionDir(),
+      readBrowserDefaultRecord().catch(() => null),
     ]);
     // Google Chrome: there, or offered to install where Google builds it.
     // `stepAvailable` false: this PC's install has no google_chrome_install
     // step (the x64 desktop integration), so the button would only be refused.
+    // `defaultInstall`: a new box's own Chrome install (src/lib/browser-default.ts)
+    // running, or why it left the box on ClawBox's Chromium — while that is still
+    // why: an install's failure no longer is once Chrome is here (the Install
+    // button above put it there); one naming the Chrome it left unselected is.
+    const chromeDefaultStands = chromeDefault !== null && (
+      chromeDefault.outcome === "installing"
+      || ((chromeDefault.outcome === "failed" || chromeDefault.outcome === "pending")
+        && (chromePath === null || chromeDefault.executable !== undefined)));
     const chrome = {
       installed: chromePath !== null,
       archSupported: googleChromeArchSupported(),
       arch: process.arch,
       stepAvailable: rootStepImplementedHere("google_chrome_install") !== false,
+      defaultInstall: chromeDefault && chromeDefaultStands
+        ? { outcome: chromeDefault.outcome as "installing" | "failed" | "pending", reason: chromeDefault.reason ?? null }
+        : null,
     };
     // ClawBox Vault's extension: branded Chrome ignores --load-extension, so
     // the panel says how to load it once by hand — until the profile has it.
@@ -275,7 +288,16 @@ export async function POST(request: Request) {
     // Read by the launch script at the browser's next start: nothing running
     // is stopped or touched here.
     const changedBrowser = Object.keys(choice).length > 0;
-    if (changedBrowser) await writeBrowserChoice(choice);
+    // Ahead of the write: a new box's default job (src/lib/browser-default.ts)
+    // sees the owner's pick, ClawBox's Chromium included, and never replaces it
+    // — under the job's own lock, so it never lands between its check and write.
+    if (changedBrowser) {
+      await withBrowserChoiceLock(async () => {
+        // Unrecorded, the job could still replace the pick: the save fails instead.
+        if (EXECUTABLE_KEY in choice) await recordOwnerBrowserChoice();
+        await writeBrowserChoice(choice);
+      });
+    }
     return NextResponse.json(
       {
         setupComplete: await readBrowserSetupFlag(),

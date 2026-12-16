@@ -242,6 +242,8 @@ const table: Record<string, string> = {
   "browser.openclawIntegration": "{harness} 連携",
   "browser.opening": "起動中...",
   "browser.picker.appliesNextStart": "保存しました。次にブラウザーを起動したときから有効になります。",
+  "browser.picker.chromeAutoFailed": "Google Chrome をこのボックスのブラウザーとして設定できなかったため、ClawBox の Chromium を使っています: {reason}",
+  "browser.picker.chromeAutoInstalling": "ClawBox がこのボックスに Google Chrome をインストールしています。準備ができると、同じプロファイルのままブラウザーになります。",
   "browser.picker.chromeDefaultProfile": "Google Chrome では、既定のプロファイルをアシスタントが操作することはできません。ClawBox 専用のプロファイルか、自分のフォルダーを使ってください。",
   "browser.picker.chromeInstall": "Google Chrome をインストール",
   "browser.picker.chromeInstallFailed": "Google Chrome をインストールできませんでした。",
