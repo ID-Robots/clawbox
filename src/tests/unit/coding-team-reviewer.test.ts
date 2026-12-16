@@ -204,6 +204,22 @@ describe("a reviewer's acceptance checks (TASK-3451)", () => {
     expect(reviewerTask({ ...base, report: "r".repeat(TEAM_TASK_CHARS), checks })).toContain("- c2 (file): index.html has a <title>");
   });
 
+  it("gives the file lists what is left after the task, the goal and the checks: whole paths, and how many were left out", () => {
+    const five = [1, 2, 3].map((n) => ({ id: `c${n}`, text: `check ${n} must hold`, evidence: "file" as const, origin: "agent" as const }));
+    const paths = Array.from({ length: 40 }, (_, i) => `src/${"p".repeat(130)}/module-${String(i).padStart(2, "0")}.ts`);
+    const description = `${"d".repeat(150)} REQUIREMENT: keep the v1 API working. ${"d".repeat(1_000)}`;
+    const text = reviewerTask({ taskId: "t1", description, goal: `${"g".repeat(150)} GOAL-MARK ${"g".repeat(500)}`, files: paths, strayed: paths, report: "r", checks: five });
+    expect(text.length).toBeLessThanOrEqual(TEAM_TASK_CHARS);
+    // The task and the goal are not cut to make room for file lists.
+    expect(text).toContain("REQUIREMENT: keep the v1 API working.");
+    expect(text).toContain("GOAL-MARK");
+    for (const c of five) expect(text).toContain(`- ${c.id} (file): ${c.text}`);
+    // The lists end on whole paths, and say how many they left out.
+    const lines = text.split("\n").filter((l) => l.startsWith("- src/"));
+    expect(lines.every((l) => paths.includes(l.slice(2)))).toBe(true);
+    expect(text).toMatch(/- … and \d+ more/);
+  });
+
   it("keeps every check whole however long the file paths are: the final cut takes file lines or the report, never a check", () => {
     const five = [1, 2, 3, 4, 5].map((n) => ({ id: `c${n}`, text: `check ${n} ${"t".repeat(285)} end${n}`, evidence: "command" as const, origin: "agent" as const }));
     const long = (prefix: string, i: number) => `${prefix}/${"deep/".repeat(45)}file-${i}.ts`;

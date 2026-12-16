@@ -144,15 +144,37 @@ export function reviewerTask(input: { taskId: string; description: string; files
   // Before the file lists and the report, which the cut below takes first: the checks are what the verdict is read against.
   const checksBlock = input.checks?.length ? `Acceptance checks — this task is done when they hold; answer a result for each beside your verdict:\n${input.checks.map((c) => `- ${c.id} (${c.evidence}): ${c.text}`).join("\n")}` : "";
   // With checks, the description and the goal make room for them and for the
-  // folder and file lines: the cut below takes the report, never a check.
+  // folder line; the file lists then take what is left, cut at whole paths
+  // with the count of those left out: the cut below takes the report, never a
+  // check, and never the task for a list of paths.
   let description = input.description;
   let goal = input.goal;
+  let filesText = filesLine;
+  let strayedText = strayedLine;
   if (checksBlock) {
-    const room = TEAM_TASK_CHARS - REVIEW_TASK_ROOM_RESERVE - [folderLine, filesLine, strayedLine, checksBlock].reduce((n, part) => n + part.length, 0);
+    const room = TEAM_TASK_CHARS - REVIEW_TASK_ROOM_RESERVE - folderLine.length - checksBlock.length;
     const clip = (t: string, n: number) => (t.length > n ? `${t.slice(0, Math.max(0, n - 1))}…` : t);
     // The goal takes what the description leaves, and never less than three tenths of the room.
     goal = clip(goal, Math.max(100, room - Math.min(description.length, Math.floor(room * 0.7))));
     description = clip(description, Math.max(100, room - goal.length));
+    let left = room - description.length - goal.length;
+    const within = (head: string, paths: readonly string[], total: number): string => {
+      const lines: string[] = [];
+      let used = head.length;
+      for (const p of paths) {
+        const omittedAfter = total - lines.length - 1;
+        const tail = omittedAfter > 0 ? `\n- … and ${omittedAfter} more`.length : 0;
+        if (used + 3 + p.length + tail > left) break;
+        lines.push(`- ${p}`);
+        used += 3 + p.length;
+      }
+      const omitted = total - lines.length;
+      const text = `${head}${lines.length ? `\n${lines.join("\n")}` : ""}${omitted > 0 ? `\n- … and ${omitted} more` : ""}`;
+      left -= text.length;
+      return text;
+    };
+    if (input.files.length) filesText = within("Files the worker changed:", named, input.files.length);
+    if (strayed.length) strayedText = within("Files outside the task's hint (judge whether they belong to the task — a test or a helper beside its files usually does; a change to another task's files does not):", strayed, strayed.length);
   }
   const text = [
     `Review task ${input.taskId}: ${description}`,
@@ -161,8 +183,8 @@ export function reviewerTask(input: { taskId: string; description: string; files
     // Before the file lists, which hold paths of any length: the final cut
     // takes file lines or the report, never a check.
     checksBlock,
-    filesLine,
-    strayedLine,
+    filesText,
+    strayedText,
     `The worker's report:\n${input.report.trim() || "(none)"}`,
   ].filter(Boolean).join("\n\n");
   return text.length > TEAM_TASK_CHARS ? `${text.slice(0, TEAM_TASK_CHARS - 1)}…` : text;
