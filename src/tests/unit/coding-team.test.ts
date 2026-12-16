@@ -5294,6 +5294,31 @@ describe("acceptance checks on a team's tasks (TASK-3451)", () => {
     expect(done.tasks[0].acceptance?.state).toBe("passed");
   });
 
+  it("in place, does not reject a task only for a check it could not run: unverified is not failed, and the record says unverified", async () => {
+    runner.resolveWorkingDirectory.mockResolvedValue({ directory: "/home/clawbox/clawbox/data/code-projects/site", projectId: "site" });
+    outcomes = [{ summary: CHECKED_PLAN() }, { summary: "index", filesTouched: ["index.html"] }, { summary: "app", filesTouched: ["app.js"] }];
+    // It rejects, and the only failure it reports is the test it could not run here.
+    reviews = [answer({ verdict: "rejected", notes: "npm test could not be run, so it may not pass" }, [["fail", "could not run npm test"], ["pass", "<title> is there"], ["pass", "ok"]])];
+    const board = await team.startTeam({ goal: "g", projectId: "site", source: "owner" });
+    const done = await finished(board.id);
+    expect(done.status).toBe("done");
+    expect(done.tasks[0]).toMatchObject({ attempts: 1, review: { verdict: "accepted" } });
+    expect(done.tasks[0].acceptance?.results.map((r) => r.result)).toEqual(["unverified", "pass", "unverified"]);
+  });
+
+  it("in place, keeps a rejection the reviewer gave on a finding of its own, with no check failed", async () => {
+    runner.resolveWorkingDirectory.mockResolvedValue({ directory: "/home/clawbox/clawbox/data/code-projects/site", projectId: "site" });
+    outcomes = [{ summary: CHECKED_PLAN() }, { summary: "index", filesTouched: ["index.html"] }, { summary: "index again", filesTouched: ["index.html"] }, { summary: "app", filesTouched: ["app.js"] }];
+    reviews = [
+      answer({ verdict: "rejected", notes: "index.html drops the existing footer" }, [["unverified", "cannot run here"], ["pass", "<title> is there"], ["unverified", "cannot run here"]]),
+      answer({ verdict: "accepted", notes: "" }, [["unverified", "cannot run here"], ["pass", "<title> is there"], ["unverified", "cannot run here"]]),
+    ];
+    const board = await team.startTeam({ goal: "g", projectId: "site", source: "owner" });
+    const done = await finished(board.id);
+    expect(done.log.filter((e) => e.type === "review" && e.task_id === "t1").map((e) => e.message)[0]).toMatch(/^Task t1 rejected: index.html drops the existing footer/);
+    expect(done.tasks[0]).toMatchObject({ attempts: 2, review: { verdict: "accepted" } });
+  });
+
   it("copies the list a worker drafted onto its task when it settles, and its reviewer judges it", async () => {
     const drafted = { minFiles: 3, given: false, checks: HELD, state: "ready", results: [], rounds: 0, fixRounds: 0, checkerRunId: null, checkedAt: null, note: null, chain: null, checkout: null };
     // At the owner's size (3 files): a drafted list below it is no part of the review.

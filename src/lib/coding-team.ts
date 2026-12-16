@@ -154,6 +154,7 @@ import {
   MAX_ACCEPTANCE_NOTE_CHARS,
   MAX_CHECK_TEXT_CHARS,
   newRunAcceptance,
+  parseCheckerAnswer,
   parseRunAcceptance,
   readAcceptanceInput,
   type AcceptanceCheck,
@@ -3416,6 +3417,14 @@ async function judgeChecks(
   const tally = [`${count("pass")} passed`, ...(failed.length ? [`${failed.length} failed`] : []), ...(count("unverified") ? [`${count("unverified")} unverified`] : [])].join(", ");
   if (failed.length === 0) {
     recordAcceptance(team, taskId, { ...checked, state: "passed" }, `Task ${taskId}'s acceptance checks: ${tally} (its ${who}, ${said.runId}).`);
+    // The single run's rule: unverified is not failed. A read-only reviewer
+    // that rejected while the only checks it failed were ones it could not run
+    // here (now unverified) gave no failure to send the task back for; a
+    // rejection with no check failed at all is its own finding, and stands.
+    const raw = opts.inPlace && verdict?.verdict === "rejected" && said.text !== null ? parseCheckerAnswer(said.text, a.checks) : null;
+    if (raw?.ok && raw.results.some((r) => r.result === "fail")) {
+      return { verdict: "accepted", notes: `Accepted: the reviewer's rejection rested on checks it could not run here, which are unverified, not failed (${tally}).${tail}` };
+    }
     return verdict ?? { verdict: "accepted", notes: `Its acceptance checks passed: ${tally}.${tail}` };
   }
   // Asked BEFORE the task goes back: a round-cap module may count the round, or stop here.
