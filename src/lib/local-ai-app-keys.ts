@@ -166,6 +166,15 @@ async function writeStore(records: AppKeyRecord[]): Promise<void> {
       await file.close();
     }
     await fs.promises.rename(tmp, STORE_PATH);
+    // And the rename itself: until the directory is synced, a power cut can
+    // bring back the previous store, with a revoked key still active in it.
+    // A sync that fails fails the write: it is not reported as durable.
+    const dir = await fs.promises.open(path.dirname(STORE_PATH), "r");
+    try {
+      await dir.sync();
+    } finally {
+      await dir.close();
+    }
   } catch (err) {
     await fs.promises.rm(tmp, { force: true }).catch(() => undefined);
     throw err;

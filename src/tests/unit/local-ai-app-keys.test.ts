@@ -157,4 +157,25 @@ describe("usage, list and revoke", () => {
   it("revokes only an app that has a key", async () => {
     expect(await keys.revokeAppKey("never-asked")).toBeNull();
   });
+
+  it("does not report a revocation done when the store's directory cannot be synced after the rename", async () => {
+    await keys.issueAppKey("notes");
+    const dir = path.dirname(storePath());
+    const close = vi.fn(async () => undefined);
+    const failingDir = {
+      sync: async () => { throw Object.assign(new Error("EIO: i/o error, fsync"), { code: "EIO" }); },
+      close,
+    } as unknown as fs.promises.FileHandle;
+    const realOpen = fs.promises.open;
+    const open = vi.spyOn(fs.promises, "open").mockImplementation(((file: fs.PathLike, flags?: string | number, mode?: fs.Mode) =>
+      String(file) === dir ? Promise.resolve(failingDir) : realOpen(file, flags, mode)) as typeof fs.promises.open);
+    try {
+      await expect(keys.revokeAppKey("notes")).rejects.toThrow(/EIO/);
+      expect(open).toHaveBeenCalledWith(dir, "r");
+      expect(close).toHaveBeenCalledTimes(1);
+    } finally {
+      open.mockRestore();
+    }
+    expect(fs.readdirSync(dir).filter((f) => f.endsWith(".tmp"))).toEqual([]);
+  });
 });
