@@ -449,6 +449,18 @@ describe("where the checker stands when the run has no copy of its own", () => {
 });
 
 describe("a run whose checker is at work", () => {
+  it("holds its folder until its chain is over: another run waits instead of changing what is being checked", async () => {
+    fs.writeFileSync(path.join(base, "checker-1.sh"), "sleep 2\n");
+    checkerAnswers(1, { c1: "pass", c2: "pass" });
+    const started = await lib.startRun({ task: "build", projectId: "site", source: "owner", acceptance: GIVEN });
+    await vi.waitFor(() => expect(lib.getRun(started.id)?.acceptance?.checkerRunId).toBeTruthy(), { timeout: 30_000, interval: 10 });
+    expect(lib.getRun(started.id)?.status).toBe("completed");
+    await expect(lib.startRun({ task: "something else", projectId: "site", source: "owner" })).rejects.toMatchObject({ kind: "busy", message: expect.stringContaining(started.id) });
+    await settledForGood(started.id);
+    const next = await lib.startRun({ task: "something else", projectId: "site", source: "owner" });
+    await settledForGood(next.id);
+  });
+
   it("is not history: Clear Finished keeps it, and the checker's verdict and checkout land on it", async () => {
     fs.writeFileSync(path.join(base, "checker-1.sh"), "sleep 2\n");
     checkerAnswers(1, { c1: "pass", c2: "pass" });

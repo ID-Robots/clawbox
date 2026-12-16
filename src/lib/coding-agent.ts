@@ -16277,7 +16277,7 @@ export async function startRun(input: StartRunInput): Promise<CodingRun> {
       inheritedWorktree = await reopenWorktree(previous);
       inheritedMulti = await reopenRunFolders(previous);
       directory = await realDirectory(previous.directory);
-      releaseDirectory = assertDirectoryFree(directory, undefined, input.team ?? null, input.readOnly === true);
+      releaseDirectory = assertDirectoryFree(directory, chainOriginOf(input), input.team ?? null, input.readOnly === true);
       projectId = previous.projectId;
       // A session poisoned by an authentication or transport failure REPLAYS
       // that failure on every resume — Claude Code persists it in the session,
@@ -16302,7 +16302,7 @@ export async function startRun(input: StartRunInput): Promise<CodingRun> {
     } else {
       if (input.fixCi === true) throw new CodingAgentError("invalid", "A Fix CI run continues the run whose pull request failed: name it in resumeRunId.");
       ({ directory, projectId } = await resolveWorkingDirectory(input));
-      releaseDirectory = assertDirectoryFree(directory, undefined, input.team ?? null, input.readOnly === true);
+      releaseDirectory = assertDirectoryFree(directory, chainOriginOf(input), input.team ?? null, input.readOnly === true);
     }
 
     // Read once, here: a run keeps the settings it started with even if the
@@ -18257,7 +18257,7 @@ async function anthropicPoolWait(): Promise<number | null | undefined> {
  * resuming a worker that gave up while its sibling writes in the same
  * in-place checkout): the exemption needs one of the two to be read-only.
  */
-export function folderHolder<R extends Pick<CodingRun, "id" | "status" | "directory" | "team" | "readOnly">>(
+export function folderHolder<R extends Pick<CodingRun, "id" | "status" | "directory" | "team" | "readOnly"> & Partial<Pick<CodingRun, "acceptance" | "acceptanceOf">>>(
   runs: readonly R[],
   directory: string,
   team: RunTeam | null = null,
@@ -18266,7 +18266,10 @@ export function folderHolder<R extends Pick<CodingRun, "id" | "status" | "direct
 ): R | null {
   return runs.find((r) =>
     // A run whose finish steps are running works in its folder still, though its record reads `completed`.
-    (isLive(r.status) || runsInFinishSteps.has(r.id))
+    // …and a run held to acceptance checks keeps it until that chain is over:
+    // its checker judges what is in this folder (its review pass and checker
+    // pass `exceptRunId`, as its own fix round does).
+    (isLive(r.status) || runsInFinishSteps.has(r.id) || (!!r.acceptance && r.acceptance.checks.length > 0 && !r.acceptanceOf && runChainOpen(r.id)))
     && r.id !== exceptRunId
     && r.directory === directory
     && !(team && r.team?.id === team.id && (readOnly || r.readOnly === true)),
@@ -18284,6 +18287,11 @@ export function folderHolder<R extends Pick<CodingRun, "id" | "status" | "direct
  * other's half-written files and each settle would commit the other's. A
  * team's own runs do not count against each other — see `folderHolder`.
  */
+/** The run whose acceptance chain a start belongs to (its review pass, checker or review-loop turn): that run's hold on the folder is not against it. */
+function chainOriginOf(input: Pick<StartRunInput, "reviewOf" | "acceptanceOf" | "reviewLoopOf">): string | undefined {
+  return [input.reviewOf, input.acceptanceOf, input.reviewLoopOf].find((id): id is string => typeof id === "string");
+}
+
 function assertDirectoryFree(directory: string, exceptRunId?: string, team: RunTeam | null = null, readOnly = false): () => void {
   // A project the owner is REMOVING right now, before the run store is asked.
   //
