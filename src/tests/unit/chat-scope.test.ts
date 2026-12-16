@@ -4,7 +4,6 @@ import {
   chatKeyUser,
   defaultTranscriptKeyFor,
   hermesUserMainKey,
-  isUserChatKey,
   mainChatKeyFor,
   mayUseChatKey,
   openclawUserMainKey,
@@ -108,7 +107,6 @@ describe("who may use a key", () => {
 
   it.each(table)("%s belongs to %s", (key, user) => {
     expect(chatKeyUser(key)).toBe(user);
-    expect(isUserChatKey(key)).toBe(user !== null);
   });
 
   it("lets a user reach their own keys and nobody else's", () => {

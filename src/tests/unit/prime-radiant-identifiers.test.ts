@@ -19,7 +19,7 @@ import {
   titleIdentifiers,
   type PairSide,
 } from "@/lib/prime-radiant/identifiers";
-import { identifierReason, rejudgeOpenContradictions, rejudgeReason, rejudgeVerdict, touchesVerified, verifiedIndex } from "@/lib/prime-radiant/rejudge";
+import { rejudgeOpenContradictions, rejudgeReason, rejudgeVerdict, touchesVerified, verifiedIndex } from "@/lib/prime-radiant/rejudge";
 import { addReviewItem, getReviewItem, type ReviewCandidate } from "@/lib/prime-radiant/review-store";
 import { claimSubject } from "@/lib/prime-radiant/subject";
 import { claim, pageText, snapshot } from "../helpers/prime-radiant-fixtures";
@@ -305,8 +305,6 @@ describe("rejudge and record pages", () => {
       ["c.md", { title: DRAFT.title!, type: "source" }],
     ]);
     const item = (b: string) => ({ kind: "contradiction" as const, candidates: [cand("sources/customs-7712004455.md", CORRECTION.text, { page: "a.md" }), cand("sources/customs-7712004455.md", DRAFT.text, { page: b })] });
-    // The identifier filter alone: an entity page is no record.
-    expect(identifierReason(item("b.md"), pages)).toBeNull();
     // The full rules: two claims naming only a document's fields, on pages of different names, are different subjects.
     expect(rejudgeVerdict({ ...item("b.md"), createdAt: "" }, pages)?.code).toBe("different-subjects");
     expect(rejudgeReason(item("c.md"), pages)).toBe(DIFFERENT_RECORDS);

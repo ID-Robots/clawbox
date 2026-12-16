@@ -16,7 +16,7 @@ export const dynamic = "force-dynamic";
  * the read that is already in flight.
  *
  * Two surfaces poll this route every 3 s while their panel is open — Settings >
- * System (`SettingsApp.tsx`) and the System app (`SystemApp.tsx`) — and each
+ * System (`SettingsApp.tsx`) and the System app (since removed) — and each
  * request spawned its own `df` and `ps aux --sort=-%cpu`. Measured on an Orin
  * Nano: 2.8 ms and 28.5 ms per run, four processes every three seconds for two
  * answers that barely move.

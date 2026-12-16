@@ -1,7 +1,7 @@
 'use client';
 
 import type { ReactNode } from 'react';
-import { type HermesSkill, type InstalledHermesSkill, formatBytes } from '@/lib/hermes-skills';
+import { type HermesSkill, type InstalledHermesSkill } from '@/lib/hermes-skills';
 import { platformName, useCopy } from './copy';
 import { FOCUS_RING, MetaChip, ScanChip, SkillTile, SourceChip, TagPill, TrustChip } from './primitives';
 
@@ -154,13 +154,4 @@ export function SkillGrid({ children, busy }: { children: ReactNode; busy?: bool
       {children}
     </ul>
   );
-}
-
-/** Size + file count line used on the detail header. */
-export function sizeLabel(fileCount?: number, bytes?: number): string | undefined {
-  if (typeof fileCount !== 'number' && typeof bytes !== 'number') return undefined;
-  const parts: string[] = [];
-  if (typeof fileCount === 'number') parts.push(`${fileCount} ${fileCount === 1 ? 'file' : 'files'}`);
-  if (typeof bytes === 'number' && bytes > 0) parts.push(formatBytes(bytes));
-  return parts.join(' · ');
 }

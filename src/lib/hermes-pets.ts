@@ -53,7 +53,6 @@ import {
   FRAME_W,
   FRAMES_PER_STATE,
   LOOP_MS,
-  stateRowsForGrid,
 } from "@/lib/pet-state-map";
 import {
   fallbackRowMetrics,
@@ -518,11 +517,6 @@ export async function readPetGeometry(pet: InstalledPet): Promise<PetGeometry> {
     // A cache we cannot write is a slower path, not a failure.
   }
   return geometry;
-}
-
-/** Row taxonomy for a resolved geometry — convenience for callers. */
-export function rowsFor(geometry: PetGeometry): readonly string[] {
-  return stateRowsForGrid(geometry.rows);
 }
 
 /**

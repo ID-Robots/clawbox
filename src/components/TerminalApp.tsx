@@ -45,14 +45,11 @@ import { DESKTOP_LAYERS, shelfHeight } from "@/lib/window-snap";
 import { WINDOW_CHROME, useWindowChrome } from "@/lib/window-chrome";
 import { terminalWsUrl } from "@/lib/terminal-sessions";
 import {
-  TERMINAL_FONTS,
-  TERMINAL_THEMES,
   getTerminalSettings,
   loadTerminalSettings,
   terminalFontFor,
   terminalThemeFor,
   useTerminalSettings,
-  type TerminalColors,
   type TerminalSettings,
 } from "@/lib/terminal-settings";
 import { canReadClipboard as clipboardReadable, copyToClipboard, readClipboard, readClipboardImages } from "@/lib/terminal-clipboard";
@@ -137,9 +134,6 @@ export interface TerminalAppProps {
   onSession?: (id: string) => void;
 }
 
-/** The default face's stack, as the rest of the desktop has always read it. */
-export const TERMINAL_FONT_FAMILY = TERMINAL_FONTS["jetbrains-mono"].family;
-
 /**
  * The letter spacing that makes a WebGL cell as wide as the face, in whole
  * device pixels. The WebGL renderer sizes a cell to the face's advance
@@ -167,12 +161,6 @@ function measureAdvance(family: string, size: number): number | null {
   } catch {
     return null;
   }
-}
-
-/** The ClawBox palette on a given ground — kept for callers that draw a terminal on a ground of their own. */
-export function terminalTheme(ground: string): TerminalColors {
-  const { colors } = TERMINAL_THEMES["clawbox-dark"];
-  return { ...colors, background: ground, cursorAccent: ground };
 }
 
 // Re-exported where it has always been read from.

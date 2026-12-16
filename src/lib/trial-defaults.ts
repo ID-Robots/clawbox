@@ -57,6 +57,7 @@ import {
 } from "@/lib/memory-shard";
 import { MEMORY_SHARD_SETUP_KEY } from "@/lib/memory-shard-state";
 import { askOpenclawGateway, withOpenclawGatewayStopped } from "@/lib/openclaw-auth-ops";
+import { startMemoryIndexRebuild } from "@/lib/openclaw-db-maintenance";
 import { openclawIsAbsent, readConfig, runOpenclawConfigSetBatch } from "@/lib/openclaw-config";
 import { openclawDefaultAgentId } from "@/lib/openclaw-default-agent";
 import { withProviderChangeLock } from "@/lib/provider-change-lock";
@@ -295,6 +296,7 @@ const FIRST_INDEX_TIMEOUT_MS = 120_000;
  * chat's first memory search builds it, as before.
  */
 async function startFirstMemoryIndex(): Promise<void> {
+  let lastError = "";
   try {
     const agentId = await openclawDefaultAgentId();
     for (let attempt = 1; attempt <= FIRST_INDEX_TRIES; attempt++) {
@@ -305,14 +307,16 @@ async function startFirstMemoryIndex(): Promise<void> {
         invalidateMemoryStatusCache();
         console.log(`[trial-defaults] the first memory index was built by the running gateway (ask ${attempt})`);
         return;
-      } catch {
+      } catch (err) {
         // The reload has not landed yet: asked again after the pause.
+        lastError = err instanceof Error ? err.message : String(err);
       }
     }
-  } catch {
+  } catch (err) {
     // No agent to name: left to the chat's first memory search.
+    lastError = err instanceof Error ? err.message : String(err);
   }
-  console.warn("[trial-defaults] the first memory index was not built at the claim; the chat's first memory search builds it");
+  console.warn(`[trial-defaults] the first memory index was not built at the claim${lastError ? ` (${lastError.slice(0, 300)})` : ""}; the chat's first memory search builds it`);
 }
 
 /**
@@ -334,7 +338,10 @@ async function startFirstMemoryIndex(): Promise<void> {
 export async function applyTrialMemoryDefaults({ token }: TrialClaimContext): Promise<TrialStepResult> {
   // The key's read and its write under one lock: see `claimTokenIsCurrent`.
   let wrote = await withProviderChangeLock(() => releaseHeldMemorySearch(token));
-  if (wrote) void startFirstMemoryIndex();
+  // Then the rebuild the gateway pre-start asked for, which waited while memory
+  // search was held off (TASK-3491): it settles its record, and builds the
+  // index on the running gateway when the ask above did not.
+  if (wrote) void startFirstMemoryIndex().finally(() => void startMemoryIndexRebuild());
   const setup = await getKnown(MEMORY_SHARD_SETUP_KEY).catch(() => ({ value: undefined, known: false }));
   if (setup.known && typeof setup.value !== "boolean") {
     const schedule = await readMemorySchedule();

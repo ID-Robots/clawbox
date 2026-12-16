@@ -1,16 +1,16 @@
 /**
- * The terminal's face (src/components/TerminalApp.tsx): the shipped font
+ * The terminal's face (src/lib/terminal-settings.ts): the shipped font
  * first with the symbols and emoji faces behind it, and the code editor's
- * palette on the Coding Agent's ground.
+ * palette in the default ClawBox theme.
  */
 import { describe, expect, it } from "vitest";
 import fs from "fs";
 import path from "path";
-import { TERMINAL_FONT_FAMILY, terminalTheme } from "@/components/TerminalApp";
+import { TERMINAL_FONTS, TERMINAL_THEMES } from "@/lib/terminal-settings";
 
 describe("the terminal's font", () => {
   it("names JetBrains Mono, then the Nerd Font symbols, then the platform emoji faces, then what the box image has", () => {
-    const faces = TERMINAL_FONT_FAMILY.split(",").map((f) => f.trim().replace(/^"|"$/g, ""));
+    const faces = TERMINAL_FONTS["jetbrains-mono"].family.split(",").map((f) => f.trim().replace(/^"|"$/g, ""));
     expect(faces.slice(0, 2)).toEqual(["JetBrains Mono", "Symbols Nerd Font Mono"]);
     expect(faces).toContain("Noto Color Emoji");
     expect(faces).toContain("Apple Color Emoji");
@@ -32,10 +32,8 @@ describe("the terminal's font", () => {
 });
 
 describe("the terminal's palette", () => {
-  it("sits on the ground it is given, with the editor's colours and a coral cursor", () => {
-    const theme = terminalTheme("#0d1117");
-    expect(theme.background).toBe("#0d1117");
-    expect(theme.cursorAccent).toBe("#0d1117");
+  it("has the editor's colours and a coral cursor", () => {
+    const theme = TERMINAL_THEMES["clawbox-dark"].colors;
     expect(theme.cursor).toBe("#f97316");
     // The same reds, greens and blues the `.tok-*` classes use.
     expect(theme.red).toBe("#ff7b72");

@@ -155,6 +155,7 @@ import { ChatDropOverlay, ChatUploadChips } from './ChatDropUploads'
 import {
   gatewayFrameError,
   isGatewayStartingRefusal,
+  isSessionPreparationRefusal,
   retryWhileAgentStarting,
   STARTING_MAX_RETRIES,
   STARTING_RETRY_DELAY_MS,
@@ -1405,6 +1406,9 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
           if (sk !== sessionKeyRef.current) return
 
           const state = payload.state as string
+          // A send refused because its session's preparation changed is asked
+          // again under the same key (TASK-3510): its broadcast twin ends nothing.
+          if (state === 'error' && payload.runId === runIdRef.current && isSessionPreparationRefusal(payload.errorMessage)) return
           const msg = payload.message
           // The gateway reports a failed run TWICE (lib/chat-run-failure.ts):
           // the ledger settles it once, and says when this frame is the repeat.

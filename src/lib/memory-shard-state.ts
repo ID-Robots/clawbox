@@ -50,14 +50,6 @@ export type ProvisionPhase =
   | "ready"
   | "failed";
 
-export interface ProvisionState {
-  phase: ProvisionPhase;
-  /** 0..1 while the download reports a percentage, null otherwise. */
-  progress: number | null;
-  /** One line the owner can act on. Never a raw stack. */
-  detail: string | null;
-}
-
 /**
  * The local embedding model, as OpenClaw names it: llama-server's `--alias`
  * (config/clawbox-embed.service), sent as `model` in every request. Not a

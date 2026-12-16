@@ -46,14 +46,6 @@ const distance = (a: Sample, b: Sample) => Math.hypot(b.x - a.x, b.y - a.y);
 
 export type EdgeSide = "left" | "right";
 
-/** The edge a press at `x` starts a Back swipe from, if any. */
-export function edgeAt(x: number, width: number, zone = EDGE_ZONE_PX): EdgeSide | null {
-  if (!(width > 0)) return null;
-  if (x <= zone) return "left";
-  if (x >= width - zone) return "right";
-  return null;
-}
-
 /**
  * Speed of the last stretch of a gesture along one axis, in px/ms, positive in
  * the gesture's direction. Taken over the samples of the last FLICK_WINDOW_MS,

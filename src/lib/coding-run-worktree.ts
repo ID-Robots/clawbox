@@ -653,73 +653,10 @@ export async function worktreeHasChanges(worktreePath: string): Promise<boolean 
   return out(r) !== "";
 }
 
-/**
- * Is every commit on `branch` already reachable from somewhere that keeps it?
- *
- * `base` first, because that is where a settle merges a run's work. The
- * remote tracking branch of the base as well, since a run whose pull request
- * was merged on GitHub has its commits in `origin/<base>` and nowhere local —
- * the sweep must not read that as work about to be lost. Null when git could
- * not answer, which every caller reads as "keep it".
- */
-export async function branchIsMerged(projectDir: string, branch: string, base: string): Promise<boolean | null> {
-  const dir = path.resolve(projectDir);
-  let asked = false;
-  for (const into of [base, `origin/${base}`]) {
-    const exists = await gitIn(dir, ["rev-parse", "--verify", "--quiet", `${into}^{commit}`]);
-    if (!ok(exists)) continue;
-    asked = true;
-    const ahead = await commitsAhead(dir, branch, into);
-    if (ahead === null) continue;
-    if (ahead === 0) return true;
-  }
-  return asked ? false : null;
-}
-
 /** Does this branch still exist? A branch the owner deleted by hand is not work to protect. */
 export async function branchExists(projectDir: string, branch: string): Promise<boolean> {
   const r = await gitIn(path.resolve(projectDir), ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`]);
   return ok(r) && out(r) !== "";
-}
-
-/** One linked worktree of a repository, as `git worktree list --porcelain` reports it. */
-export interface LinkedWorktree {
-  path: string;
-  branch: string | null;
-}
-
-/**
- * The repository's linked worktrees UNDER `.clawbox/worktrees` — the box's
- * own, never the owner's. Parsed from `--porcelain`, whose records are blank-
- * line separated `worktree <path>` / `branch refs/heads/<name>` lines; the
- * first record is the main checkout and has no `.clawbox` in its path.
- */
-export async function listRunWorktrees(projectDir: string): Promise<LinkedWorktree[]> {
-  const dir = path.resolve(projectDir);
-  const r = await gitIn(dir, ["worktree", "list", "--porcelain"]);
-  if (!ok(r)) return [];
-  const prefix = path.join(dir, WORKTREES_DIR) + path.sep;
-  const found: LinkedWorktree[] = [];
-  let current: { path: string; branch: string | null } | null = null;
-  const flush = () => {
-    if (current && path.resolve(current.path).startsWith(prefix)) found.push(current);
-    current = null;
-  };
-  for (const line of r.stdout.split("\n")) {
-    const text = line.trim();
-    if (!text) {
-      flush();
-      continue;
-    }
-    if (text.startsWith("worktree ")) {
-      flush();
-      current = { path: text.slice("worktree ".length), branch: null };
-    } else if (text.startsWith("branch ") && current) {
-      current.branch = text.slice("branch ".length).replace(/^refs\/heads\//, "");
-    }
-  }
-  flush();
-  return found;
 }
 
 /** What the main checkout is on, or "main" when git will not say (a detached HEAD, a fresh repository). */

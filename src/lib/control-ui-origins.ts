@@ -211,19 +211,6 @@ function errorMessage(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
-/** Merge `extras` into `defaults`: defaults first, de-duplicated, order preserved. */
-export function mergeOrigins(defaults: string[], extras: string[]): string[] {
-  const merged = [...defaults];
-  const seen = new Set(merged);
-  for (const origin of extras) {
-    if (!seen.has(origin)) {
-      seen.add(origin);
-      merged.push(origin);
-    }
-  }
-  return merged;
-}
-
 /** Load configured extra origins from the resolved path (env override or default). */
 export function loadConfiguredOriginsFromEnv(): ConfiguredOrigins {
   return loadConfiguredOrigins(resolveOriginsPath());

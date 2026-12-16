@@ -169,3 +169,49 @@ describe("a code span that is one address", () => {
     expect(container.querySelector("a > code")?.textContent).toBe(text);
   });
 });
+
+/**
+ * `[label](url)` comes from the reply, so its address is untrusted: only an
+ * http, https or mailto address, or a relative one (which the browser resolves
+ * on this page's own origin), reaches href as written; any other scheme becomes
+ * "#", however it is cased or padded. The label is text, never markup.
+ */
+describe("the address of a markdown link", () => {
+  it.each([
+    "javascript:alert(1)",
+    "JaVaScRiPt:alert(1)",
+    " javascript:alert(1)",
+    "\tjavascript:alert(1)",
+    "java\tscript:alert(1)",
+    "\u0001javascript:alert(1)",
+    "javascript://example.com/%0aalert(1)",
+    "data:text/html,<script>alert(1)</script>",
+    "DATA:text/html;base64,PHNjcmlwdD4=",
+    "vbscript:msgbox(1)",
+    "VBScript:msgbox(1)",
+    "file:///etc/passwd",
+  ])("draws %j as a dead link", (url) => {
+    const { container } = draw(`[open](${url})`);
+    expect(links(container)).toEqual([{ href: "#", text: "open" }]);
+  });
+
+  it.each([
+    "https://example.com/a?b#c",
+    "http://clawbox.local/setup",
+    "HTTPS://EXAMPLE.COM",
+    "mailto:owner@example.com",
+    "/setup",
+    "../files",
+    "?tab=2",
+    "#top",
+  ])("keeps %j as written", (url) => {
+    const { container } = draw(`[open](${url})`);
+    expect(links(container)).toEqual([{ href: url, text: "open" }]);
+  });
+
+  it("draws the label as text, not markup", () => {
+    const { container } = draw("[<img src=x onerror=alert(1)>](https://example.com)");
+    expect(container.querySelector("img")).toBeNull();
+    expect(links(container)).toEqual([{ href: "https://example.com", text: "<img src=x onerror=alert(1)>" }]);
+  });
+});
