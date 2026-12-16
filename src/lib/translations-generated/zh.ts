@@ -1038,6 +1038,7 @@ const table: Record<string, string> = {
   "clawkeep.memory.setup.provisionBody": "搜索记忆需要一个嵌入模型。这台设备用自己的 llama.cpp 运行该模型，因此你的笔记和文档从不会被发送到任何地方去建立索引。如果模型尚不存在，ClawBox 会先获取它，再将索引指向它并运行第一次处理。",
   "clawkeep.memory.setup.provisionBodyCloud": "搜索记忆需要一个嵌入模型。你的 ClawBox AI 套餐包含一个云端模型，因此无需下载：你的笔记和文档会发送到 ClawBox AI 进行索引，ClawBox 会将索引指向它并运行第一次处理。你可以随时在设置中切换到本设备上的模型。",
   "clawkeep.memory.setup.provisionBodyCloudOnly": "搜索记忆需要一个嵌入模型。你的 ClawBox AI 套餐包含一个云端模型，因此无需下载：你的笔记和文档会发送到 ClawBox AI 进行索引，ClawBox 会将索引指向它并运行第一次处理。",
+  "clawkeep.memory.setup.provisionBodyUnavailable": "搜索记忆需要一个嵌入模型，但目前这里既不能使用本设备上的模型，也不能使用 ClawBox AI 云端模型，因此暂时无法设置记忆搜索。",
   "clawkeep.memory.setup.provisionFailed": "设置未能完成。",
   "clawkeep.memory.setup.provisionHint": "模型为 Qwen3-Embedding-0.6B，约 640 MB，只需获取一次。它仅在记忆搜索需要时运行，闲置十分钟后休眠，因此其余时间不占用内存。",
   "clawkeep.memory.setup.provisionTitle": "获取模型并建立索引",

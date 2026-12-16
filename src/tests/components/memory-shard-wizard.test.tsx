@@ -503,6 +503,18 @@ describe("MemoryShardWizard on a cloud VM (TASK-3413)", () => {
     expect(clawkeepTranslations.en[CLOUD_VM]).toMatch(/real ClawBox/);
   });
 
+  it("says nothing can be set up there when the cloud cannot be picked either, never the body that promises the model on this box", async () => {
+    const BODY_UNAVAILABLE = "clawkeep.memory.setup.provisionBodyUnavailable";
+    await atProvision(false, { source: "local", cloudSupported: true, cloudAvailable: false, cloudReason: "plan", localInstalled: false, localModels: vmRows });
+    expect(screen.getByTestId("memory-shard-provision-body").textContent).toBe(BODY_UNAVAILABLE);
+    // The hint under it keeps its own line, so the screen never says it twice.
+    expect(screen.getByTestId("memory-shard-source-hint")).toHaveTextContent(CLOUD_VM);
+    for (const table of Object.values(clawkeepTranslations) as Record<string, string>[]) {
+      expect(table[BODY_UNAVAILABLE]).toBeTruthy();
+      expect(table[BODY_UNAVAILABLE]).not.toBe(table[CLOUD_VM]);
+    }
+  });
+
   it("runs on the ClawBox AI cloud there, with the line beside it and no download", async () => {
     const done = await atProvision(false, { source: "local", cloudSupported: true, cloudAvailable: true, localInstalled: false, localModels: vmRows });
     expect(screen.getByTestId("memory-shard-source-cloud")).toHaveAttribute("aria-checked", "true");

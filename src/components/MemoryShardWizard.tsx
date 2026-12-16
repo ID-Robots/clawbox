@@ -487,8 +487,10 @@ export default function MemoryShardWizard({ onDone }: { onDone: () => void }) {
           </div>
           <p className="mt-2 text-xs leading-relaxed text-[var(--text-secondary)]" data-testid="memory-shard-provision-body">
             {/* Where the model on the box is not offered (a cloud VM), the cloud
-                body without its "switch to the model on this box" sentence. */}
-            {t(source !== "cloud" ? "clawkeep.memory.setup.provisionBody"
+                body without its "switch to the model on this box" sentence —
+                and, when the cloud cannot be picked either, that neither can
+                be used (the lines under the picker say why). */}
+            {t(source !== "cloud" ? (localOffered ? "clawkeep.memory.setup.provisionBody" : "clawkeep.memory.setup.provisionBodyUnavailable")
               : localOffered ? "clawkeep.memory.setup.provisionBodyCloud" : "clawkeep.memory.setup.provisionBodyCloudOnly")}
           </p>
 
