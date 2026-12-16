@@ -981,16 +981,60 @@ describe("runClaimed", () => {
       expect(acks(w)).toHaveLength(1);
       expect(acks(w)[0].body).toEqual({ vmId: "vm-1", refreshId: "refresh_abcdefgh", ok: true });
       expect(acks(w)[0].headers.Authorization).toBe(`Bearer ${SECRET}`);
-      // The handed-over refresh comes before its ack, and the ack before the next ask.
-      const order = w.calls.map((c) => c.url);
-      const ackAt = order.indexOf(`${PORTAL_URL}${PORTAL.loginRefreshAckPath}`);
-      expect(order.indexOf(`${DEFAULTS.localUrl}${DEFAULTS.loginRefreshPath}`)).toBeLessThan(ackAt);
-      expect(order.lastIndexOf(`${PORTAL_URL}${PORTAL.loginRefreshPath}?vmId=vm-1`)).toBeGreaterThan(ackAt);
       expect(w.logs).toContain("login refresh refresh_…: the new sign-in link is in place");
       expectNoSecretsIn(w.logs);
       // The claim's own flow is untouched.
       expect(w.portalCalls(PORTAL.claimPath)).toEqual([]);
       expect(w.portalCalls(PORTAL.ackPath)).toEqual([]);
+    });
+
+    it("acks only once the web server answered, and asks again only once the portal took the ack", async () => {
+      const w = claimedWorld({ refreshes: [{ status: 204 }, { status: 200, body: refresh() }] });
+      // Each call is recorded when it starts; the web server's answer and the portal's ack answer are held until released.
+      const held = (url: string) => {
+        let release = () => {};
+        const answered = new Promise<void>((resolve) => { release = resolve; });
+        return { url, answered, release: () => release() };
+      };
+      const local = held(`${DEFAULTS.localUrl}${DEFAULTS.loginRefreshPath}`);
+      const ack = held(`${PORTAL_URL}${PORTAL.loginRefreshAckPath}`);
+      const fetch = w.deps.fetch;
+      w.deps.fetch = async (url: string, init: RequestInit) => {
+        const res = await fetch(url, init);
+        for (const h of [local, ack]) if (url === h.url) await h.answered;
+        return res;
+      };
+      const ticks = async (n = 20) => {
+        for (let i = 0; i < n; i += 1) await new Promise((resolve) => setTimeout(resolve, 5));
+      };
+      const reach = async (done: () => boolean) => {
+        for (let i = 0; i < 200 && !done(); i += 1) await ticks(1);
+        expect(done()).toBe(true);
+      };
+      const controller = new AbortController();
+      const run = runClaimed(w.deps, controller.signal);
+      try {
+        await reach(() => handOvers(w).length === 1);
+        await ticks();
+        // The web server has not answered: no ack, no next ask.
+        expect(acks(w)).toHaveLength(0);
+        expect(polls(w)).toHaveLength(2);
+        local.release();
+        await reach(() => acks(w).length === 1);
+        await ticks();
+        // The portal has not answered the ack: no next ask.
+        expect(acks(w)).toHaveLength(1);
+        expect(polls(w)).toHaveLength(2);
+        ack.release();
+        await reach(() => polls(w).length === 3);
+        expect(handOvers(w)).toHaveLength(1);
+        expect(acks(w)[0].body).toEqual({ vmId: "vm-1", refreshId: "refresh_abcdefgh", ok: true });
+      } finally {
+        local.release();
+        ack.release();
+        controller.abort();
+      }
+      await expect(run).resolves.toBe("stopped");
     });
 
     it("acks the web server's refusal with its code, at once", async () => {
