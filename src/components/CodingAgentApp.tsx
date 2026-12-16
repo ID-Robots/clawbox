@@ -294,6 +294,13 @@ const CHANGED_FILES_PREVIEW = 6;
 const RUNS_PAGE = 10;
 const POLL_MS = 5_000;
 /**
+ * How long a timed status read (a tick of `load`) may stay out before it is
+ * given up. While one is out no tick starts another, so one the box never
+ * answered stopped every timed status read for good — the one after a failed
+ * `claude` repair's backoff included. As in CodingAgentSettingsPanel.tsx.
+ */
+const TIMED_READ_DEADLINE_MS = 30_000;
+/**
  * How often the LIVE poll re-asks whether a GitHub account is connected.
  * That read is `gh auth status` on the box — a process and a round trip to
  * api.github.com — and the live poll ran it every 5 s for as long as a run
@@ -752,13 +759,20 @@ export default function CodingAgentApp({ meta }: { meta?: Record<string, string>
     // wait for the slowest reader.
     const status = read("status", () => {
       const sentAt = Date.now();
-      return fetch("/setup-api/coding-agent/status", { cache: "no-store" }).then(async (s) => {
+      // A tick's read has a deadline (TIMED_READ_DEADLINE_MS); given up, it
+      // changes nothing on screen, and `read` lets the next tick ask again.
+      const abort = tick ? new AbortController() : null;
+      const deadline = abort ? setTimeout(() => abort.abort(), TIMED_READ_DEADLINE_MS) : undefined;
+      return fetch("/setup-api/coding-agent/status", { cache: "no-store", ...(abort ? { signal: abort.signal } : {}) }).then(async (s) => {
         // The window's "N ago"s and run clocks are the box's (src/lib/box-clock.ts),
         // and on its own page this is the read that says what that clock reads.
         noteBoxClock(s, sentAt);
         if (!s.ok) throw new Error("status");
-        setStatus(await s.json() as AppStatus);
-      });
+        const next = await s.json() as AppStatus;
+        if (abort?.signal.aborted) return;
+        setStatus(next);
+      }).catch((err: unknown) => { if (!abort?.signal.aborted) throw err; })
+        .finally(() => clearTimeout(deadline));
     });
     // A tick reads the settled runs SLIM — their progress lines and result
     // text emptied on the box (`?slim=1`, src/lib/coding-agent-slim.ts) —

@@ -888,6 +888,47 @@ describe("CodingAgentApp", () => {
       }
     });
 
+    it("gives up a read past the backoff that never answers after half a minute, then asks again", async () => {
+      vi.useFakeTimers();
+      try {
+        const box = { enabled: true, readiness: { ...FAILED, claudeRepair: { ...FAILED.claudeRepair, retryAt: Date.now() + 60_000 } } as typeof NOT_READY };
+        stubFetch(box);
+        const answer = vi.mocked(globalThis.fetch).getMockImplementation()!;
+        let statusHangs = 0;
+        vi.mocked(globalThis.fetch).mockImplementation(async (input, init) => {
+          if (statusHangs > 0 && input.toString().startsWith("/setup-api/coding-agent/status")) {
+            statusHangs -= 1;
+            // A box that never answers: as with a real fetch, only the caller's abort ends it.
+            return new Promise<Response>((_, reject) => {
+              init?.signal?.addEventListener("abort", () => reject(new DOMException("The operation was aborted.", "AbortError")));
+            });
+          }
+          return answer(input, init);
+        });
+        render(<CodingAgentApp />);
+        await advance(50);
+        const mounted = statusReads();
+
+        // The read past `retryAt` never answers; the beats meanwhile add none behind it.
+        statusHangs = 1;
+        await advance(65_000);
+        expect(statusHangs).toBe(0);
+        expect(statusReads()).toBe(mounted + 1);
+        await advance(25_000);
+        expect(statusReads()).toBe(mounted + 1);
+
+        // Half a minute after it went out it is given up, with nothing on the
+        // page, and the next beat asks again.
+        box.readiness = INSTALLING as typeof NOT_READY;
+        await advance(10_000);
+        expect(statusReads()).toBeGreaterThan(mounted + 1);
+        expect(screen.getByTestId("coding-agent-claude-installing")).toBeInTheDocument();
+        expect(document.body.textContent).not.toContain(t("codingAgent.loadFailed"));
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
     it("asks again a beat later when a hidden page's read on the way back fails", async () => {
       vi.useFakeTimers();
       let visibility = "visible";
