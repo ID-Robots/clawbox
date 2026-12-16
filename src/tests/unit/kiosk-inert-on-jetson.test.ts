@@ -51,10 +51,10 @@ describe("the kiosk work is inert on a Jetson", () => {
   });
 
   it("leaves install.sh and the shared scripts it runs alone", () => {
-    // These keep the modes the release branches have; every caller runs them
-    // with `bash`, and the root mirror copies a mode as it finds it.
+    // These keep the modes the release branches have: executable, as install.sh
+    // makes every scripts/*.sh on a box (TASK-3627), so a box's checkout stays clean.
     for (const f of ["scripts/postbuild.sh", "scripts/check-build-isolation.sh", "scripts/check-bundled-builtins.sh"]) {
-      expect((fs.statSync(nodePath.join(ROOT, f)).mode & 0o111) !== 0, `${f} is executable`).toBe(false);
+      expect((fs.statSync(nodePath.join(ROOT, f)).mode & 0o111) !== 0, `${f} is executable`).toBe(true);
     }
     // Nothing install.sh runs knows the kiosk exists.
     expect(read("install.sh")).not.toMatch(/kiosk|x64-migration/);
