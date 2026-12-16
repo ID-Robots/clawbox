@@ -36,10 +36,12 @@ export function trialDesktopMarkerPath(): string {
   return path.join(DATA_DIR, "trial-desktop-reached");
 }
 
-/** Written once, by the apply. */
+/** Written by the apply, once; its login link replaced by a refresh (`refreshTrialLogin`), under the trial lock. */
 export const TRIAL_RECORD_KEY = "trial";
 /** Each written by its own writer, so no two read-modify-write the same value. */
 export const TRIAL_LOGIN_USED_KEY = "trial_login_used_at";
+/** The owner's first sign-in by a link, which a refresh never clears: the journey is reported once (TASK-3657). */
+export const TRIAL_LOGIN_FIRST_KEY = "trial_login_first_at";
 export const TRIAL_PASSWORD_PENDING_KEY = "trial_password_pending";
 export const TRIAL_DESKTOP_EVENT_KEY = "trial_desktop_event_at";
 /** A named tunnel stored whose tunnel restart has not succeeded yet (`applyTrialBoxTunnel`). */
@@ -49,6 +51,11 @@ export const TRIAL_CLAWAI_PENDING_KEY = "trial_clawai_pending";
 
 /** A login link the portal set to live longer is cut to this. */
 export const TRIAL_LOGIN_MAX_LIFETIME_MS = 24 * 60 * 60 * 1000;
+/** A refreshed login link lives at most this long (TASK-3657). */
+export const TRIAL_LOGIN_REFRESH_MAX_MS = 15 * 60 * 1000;
+/** Taken beyond it for the portal's clock, and cut to it. */
+const TRIAL_LOGIN_REFRESH_SKEW_MS = 60 * 1000;
+const SHA256_HEX_RE = /^[0-9a-fA-F]{64}$/;
 const MAX_CLAIM_BYTES = 16 * 1024;
 
 const ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
@@ -304,6 +311,7 @@ export async function applyTrialClaim(claim: TrialClaim, now = Date.now()): Prom
       [TRIAL_RECORD_KEY]: record,
       [TRIAL_PASSWORD_PENDING_KEY]: true,
       [TRIAL_LOGIN_USED_KEY]: undefined,
+      [TRIAL_LOGIN_FIRST_KEY]: undefined,
       [TRIAL_DESKTOP_EVENT_KEY]: undefined,
       [TRIAL_CLAWAI_PENDING_KEY]: claim.clawaiToken ? claim.claimId : undefined,
     });
@@ -311,11 +319,13 @@ export async function applyTrialClaim(claim: TrialClaim, now = Date.now()): Prom
   });
 }
 /**
- * Spend the one-time login token: true exactly once, for the token whose
- * SHA-256 the claim stored, before its expiry, on a trial box. The digests are
- * compared in constant time.
+ * Spend the one-time login token: once, for the token whose SHA-256 the claim
+ * (or the latest refresh) stored, before its expiry, on a trial box. The
+ * digests are compared in constant time. `"first"` for the owner's first
+ * sign-in by any link — the one whose desktop is reported — `"again"` for a
+ * refreshed link after it, false when refused.
  */
-export async function consumeTrialLoginToken(token: string, now = Date.now()): Promise<boolean> {
+export async function consumeTrialLoginToken(token: string, now = Date.now()): Promise<false | "first" | "again"> {
   if (typeof token !== "string" || !TRIAL_LOGIN_TOKEN_RE.test(token)) return false;
   if (!(await isTrialBox())) return false;
   return withTrialLock(async () => {
@@ -329,8 +339,56 @@ export async function consumeTrialLoginToken(token: string, now = Date.now()): P
     const want = Buffer.from(record.loginTokenSha256, "hex");
     const got = crypto.createHash("sha256").update(token, "utf-8").digest();
     if (want.length !== got.length || !crypto.timingSafeEqual(want, got)) return false;
-    await set(TRIAL_LOGIN_USED_KEY, new Date(now).toISOString());
-    return true;
+    // A first-login marker that cannot be read is not "first": the journey is reported once at most.
+    const earlier = await getKnown(TRIAL_LOGIN_FIRST_KEY);
+    const first = earlier.known && !earlier.value;
+    const at = new Date(now).toISOString();
+    await setMany({ [TRIAL_LOGIN_USED_KEY]: at, ...(first ? { [TRIAL_LOGIN_FIRST_KEY]: at } : {}) });
+    return first ? "first" : "again";
+  });
+}
+
+export type TrialLoginRefreshResult =
+  | { ok: true; already: boolean }
+  | { ok: false; code: "invalid_login_hash" | "invalid_login_expiry" | "not_claimed" | "claim_mismatch" | "claim_state_unknown" };
+
+/**
+ * A new sign-in link for the claimed box (TASK-3657): the portal minted the
+ * token and only its SHA-256 arrives, through the pool agent. Under the trial
+ * lock the record's `loginTokenSha256` and `loginTokenExpiresAt` are replaced
+ * and the used-marker cleared, so `/trial-login` takes the new token once and
+ * the old one no longer. Only for the claim the box holds; the link lives at
+ * most `TRIAL_LOGIN_REFRESH_MAX_MS` (a minute more is taken for the portal's
+ * clock and cut). The same hash again (an answer the agent lost) is `already`
+ * and changes nothing, so a link already spent is never opened again.
+ */
+export async function refreshTrialLogin(
+  input: { claimId: unknown; loginTokenSha256: unknown; loginTokenExpiresAt: unknown },
+  now = Date.now(),
+): Promise<TrialLoginRefreshResult> {
+  if (typeof input.loginTokenSha256 !== "string" || !SHA256_HEX_RE.test(input.loginTokenSha256)) {
+    return { ok: false, code: "invalid_login_hash" };
+  }
+  const hash = input.loginTokenSha256.toLowerCase();
+  const expires = typeof input.loginTokenExpiresAt === "string" ? Date.parse(input.loginTokenExpiresAt) : NaN;
+  if (!Number.isFinite(expires) || expires <= now || expires > now + TRIAL_LOGIN_REFRESH_MAX_MS + TRIAL_LOGIN_REFRESH_SKEW_MS) {
+    return { ok: false, code: "invalid_login_expiry" };
+  }
+  return withTrialLock(async (): Promise<TrialLoginRefreshResult> => {
+    const { record, known } = await readTrialRecordKnown();
+    if (!known) return { ok: false, code: "claim_state_unknown" };
+    if (!record) return { ok: false, code: "not_claimed" };
+    if (input.claimId !== record.claimId) return { ok: false, code: "claim_mismatch" };
+    if (record.loginTokenSha256.toLowerCase() === hash) return { ok: true, already: true };
+    const used = await get(TRIAL_LOGIN_USED_KEY);
+    const first = await get(TRIAL_LOGIN_FIRST_KEY);
+    await setMany({
+      [TRIAL_RECORD_KEY]: { ...record, loginTokenSha256: hash, loginTokenExpiresAt: new Date(Math.min(expires, now + TRIAL_LOGIN_REFRESH_MAX_MS)).toISOString() },
+      [TRIAL_LOGIN_USED_KEY]: undefined,
+      // A link spent before the first-login marker existed (a box claimed on older code) counts as the first.
+      ...(!first && used ? { [TRIAL_LOGIN_FIRST_KEY]: used } : {}),
+    });
+    return { ok: true, already: false };
   });
 }
 

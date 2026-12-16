@@ -17,6 +17,7 @@ import {
   clawaiEnvFor,
   markClawaiEnvActive,
   parseClaim,
+  parseLoginRefresh,
   prepareClawai,
   readConfig,
   readBuildSha,
@@ -155,6 +156,25 @@ describe("parseClaim", () => {
     expect(c).not.toHaveProperty("clawaiToken");
     expect(c).not.toHaveProperty("owner");
     expect(parseClaim({ ...validClaim(), clawaiTier: "ultra" }, NOW)).not.toHaveProperty("clawaiTier");
+  });
+});
+
+describe("parseLoginRefresh (TASK-3657)", () => {
+  const good = { claimId: "claim_123456789", refreshId: "refresh_abcdefgh", loginTokenSha256: "AB".repeat(32), loginTokenExpiresAt: new Date(NOW + 10 * 60_000).toISOString() };
+
+  it("keeps only the fields the box uses, the hash in lower case", () => {
+    expect(parseLoginRefresh({ ...good, loginToken: LOGIN_TOKEN, extra: 1 }, NOW)).toEqual({ ...good, loginTokenSha256: "ab".repeat(32) });
+  });
+
+  it("refuses a missing or malformed field and a link already expired", () => {
+    for (const bad of [
+      null, "x", {},
+      { ...good, claimId: "" }, { ...good, claimId: "bad id" }, { ...good, refreshId: undefined }, { ...good, refreshId: "r".repeat(129) },
+      { ...good, loginTokenSha256: "ab".repeat(31) }, { ...good, loginTokenSha256: "zz".repeat(32) }, { ...good, loginTokenSha256: LOGIN_TOKEN },
+      { ...good, loginTokenExpiresAt: "soon" }, { ...good, loginTokenExpiresAt: new Date(NOW).toISOString() }, { ...good, loginTokenExpiresAt: NOW + 60_000 },
+    ]) {
+      expect(parseLoginRefresh(bad, NOW), JSON.stringify(bad)).toBeNull();
+    }
   });
 });
 
@@ -447,6 +467,10 @@ function world(opts: {
   ack?: Reply[];
   journey?: Reply[];
   tunnelRoute?: Reply[];
+  /** The login-refresh long-poll's answers; when they run out it holds until the run stops. */
+  refreshes?: Reply[];
+  refreshRoute?: Reply[];
+  refreshAck?: Reply[];
   claimed?: boolean;
   record?: Record<string, unknown> | null;
   tunnel?: (string | null)[];
@@ -470,6 +494,9 @@ function world(opts: {
     ack: [...(opts.ack ?? [])],
     journey: [...(opts.journey ?? [])],
     tunnelRoute: [...(opts.tunnelRoute ?? [])],
+    refresh: [...(opts.refreshes ?? [])],
+    refreshRoute: [...(opts.refreshRoute ?? [])],
+    refreshAck: [...(opts.refreshAck ?? [])],
   };
   let tunnel = [...(opts.tunnel ?? [TUNNEL])];
   const next = (q: Reply[], fallback: Reply): Reply => (q.length > 1 ? q.shift()! : q[0] ?? fallback);
@@ -506,6 +533,16 @@ function world(opts: {
       return answer(next(queues.ack, { status: 200 }));
     }
     if (url === `${PORTAL_URL}${PORTAL.journeyPath}`) return answer(next(queues.journey, { status: 200, body: { ok: true } }));
+    if (url === `${PORTAL_URL}${PORTAL.loginRefreshPath}?vmId=vm-1`) {
+      const r = queues.refresh.shift();
+      if (!r) {
+        await new Promise((resolve) => init.signal?.addEventListener("abort", resolve, { once: true }));
+        throw new DOMException("aborted", "AbortError");
+      }
+      return answer(r);
+    }
+    if (url === `${DEFAULTS.localUrl}${DEFAULTS.loginRefreshPath}`) return answer(next(queues.refreshRoute, { status: 200, body: { ok: true, already: false } }));
+    if (url === `${PORTAL_URL}${PORTAL.loginRefreshAckPath}`) return answer(next(queues.refreshAck, { status: 200, body: { ok: true } }));
     throw new Error(`unexpected ${url}`);
   };
   const deps = {
@@ -545,9 +582,12 @@ function world(opts: {
   return { deps, calls, logs, sleeps, written, handed, marked, portalCalls, removed: () => removed };
 }
 
+/** A refreshed login link's SHA-256 (TASK-3657): it never reaches a log either. */
+const REFRESH_HASH = "4f".repeat(32);
+
 function expectNoSecretsIn(lines: string[]) {
   const text = lines.join("\n");
-  for (const secret of [SECRET, LOGIN_TOKEN, CLAWAI_TOKEN, CLAWKEEP_TOKEN, NAMED_TOKEN]) expect(text).not.toContain(secret);
+  for (const secret of [SECRET, LOGIN_TOKEN, CLAWAI_TOKEN, CLAWKEEP_TOKEN, NAMED_TOKEN, REFRESH_HASH]) expect(text).not.toContain(secret);
 }
 
 describe("runAgent", () => {
@@ -903,6 +943,121 @@ describe("runClaimed", () => {
     const w = world({ record: { ...record, ok: false } });
     await expect(runClaimed(w.deps)).resolves.toBe("retired");
     expect(w.calls).toEqual([]);
+  });
+
+  describe("a new sign-in link (TASK-3657)", () => {
+    const refresh = (extra: Record<string, unknown> = {}) => ({
+      claimId: "claim_123456789",
+      refreshId: "refresh_abcdefgh",
+      loginTokenSha256: REFRESH_HASH,
+      loginTokenExpiresAt: new Date(NOW + 15 * 60_000).toISOString(),
+      ...extra,
+    });
+    // Its journey reported and the next ready ping an hour off: the claimed loop stays parked, so the clock moves only with the refresh loop.
+    const settled = { ...record, journeyAt: new Date(NOW).toISOString() };
+    const claimedWorld = (opts: Parameters<typeof world>[0] = {}) => {
+      const w = world({ record: settled, ...opts });
+      w.deps.options.readyIntervalMs = 3_600_000;
+      return w;
+    };
+    const polls = (w: ReturnType<typeof world>) => w.portalCalls(PORTAL.loginRefreshPath);
+    const handOvers = (w: ReturnType<typeof world>) => w.calls.filter((c) => c.url === `${DEFAULTS.localUrl}${DEFAULTS.loginRefreshPath}`);
+    const acks = (w: ReturnType<typeof world>) => w.portalCalls(PORTAL.loginRefreshAckPath);
+
+    it("long-polls with the bearer, hands the hash to the web server, acks it, and asks again", async () => {
+      const w = claimedWorld({ refreshes: [{ status: 204 }, { status: 200, body: refresh() }] });
+      await expect(runFor(w, () => polls(w).length >= 3)).resolves.toBe("stopped");
+      for (const poll of polls(w)) {
+        expect(poll.url).toBe(`${PORTAL_URL}${PORTAL.loginRefreshPath}?vmId=vm-1`);
+        expect(poll.method).toBe("GET");
+        expect(poll.headers.Authorization).toBe(`Bearer ${SECRET}`);
+      }
+      // A 204 is asked again at once, never more than once a second.
+      expect(w.sleeps).toContain(DEFAULTS.minClaimSpacingMs);
+      expect(handOvers(w)).toHaveLength(1);
+      expect(handOvers(w)[0].body).toEqual({ claimId: "claim_123456789", loginTokenSha256: REFRESH_HASH, loginTokenExpiresAt: new Date(NOW + 15 * 60_000).toISOString() });
+      // The bearer goes to the portal alone.
+      expect(handOvers(w)[0].headers.Authorization).toBeUndefined();
+      expect(acks(w)).toHaveLength(1);
+      expect(acks(w)[0].body).toEqual({ vmId: "vm-1", refreshId: "refresh_abcdefgh", ok: true });
+      expect(acks(w)[0].headers.Authorization).toBe(`Bearer ${SECRET}`);
+      // The handed-over refresh comes before its ack, and the ack before the next ask.
+      const order = w.calls.map((c) => c.url);
+      const ackAt = order.indexOf(`${PORTAL_URL}${PORTAL.loginRefreshAckPath}`);
+      expect(order.indexOf(`${DEFAULTS.localUrl}${DEFAULTS.loginRefreshPath}`)).toBeLessThan(ackAt);
+      expect(order.lastIndexOf(`${PORTAL_URL}${PORTAL.loginRefreshPath}?vmId=vm-1`)).toBeGreaterThan(ackAt);
+      expect(w.logs).toContain("login refresh refresh_…: the new sign-in link is in place");
+      expectNoSecretsIn(w.logs);
+      // The claim's own flow is untouched.
+      expect(w.portalCalls(PORTAL.claimPath)).toEqual([]);
+      expect(w.portalCalls(PORTAL.ackPath)).toEqual([]);
+    });
+
+    it("acks the web server's refusal with its code, at once", async () => {
+      const w = claimedWorld({ refreshes: [{ status: 200, body: refresh() }], refreshRoute: [{ status: 409, body: { ok: false, code: "claim_mismatch" } }] });
+      await runFor(w, () => acks(w).length > 0 && polls(w).length >= 2);
+      expect(handOvers(w)).toHaveLength(1);
+      expect(acks(w)[0].body).toEqual({ vmId: "vm-1", refreshId: "refresh_abcdefgh", ok: false, error: "claim_mismatch" });
+      // A body that names no code of its own is its status.
+      const odd = claimedWorld({ refreshes: [{ status: 200, body: refresh() }], refreshRoute: [{ status: 400, body: { ok: false, code: "Bearer abc" } }] });
+      await runFor(odd, () => acks(odd).length > 0);
+      expect(acks(odd)[0].body).toMatchObject({ ok: false, error: "http_400" });
+    });
+
+    it("asks a web server that gave no answer again, then acks what it got", async () => {
+      const w = claimedWorld({ refreshes: [{ status: 200, body: refresh() }], refreshRoute: [{ status: 503 }, { status: 200, body: { ok: true, already: true } }] });
+      await runFor(w, () => acks(w).length > 0);
+      expect(handOvers(w)).toHaveLength(2);
+      expect(acks(w)[0].body).toEqual({ vmId: "vm-1", refreshId: "refresh_abcdefgh", ok: true });
+      const down = claimedWorld({ refreshes: [{ status: 200, body: refresh() }], refreshRoute: [new TypeError("fetch failed")] });
+      await runFor(down, () => acks(down).length > 0);
+      expect(handOvers(down)).toHaveLength(DEFAULTS.loginRefreshAttempts);
+      expect(acks(down)[0].body).toEqual({ vmId: "vm-1", refreshId: "refresh_abcdefgh", ok: false, error: "refresh_unreachable" });
+    });
+
+    it("sends an ack the portal did not take again, with backoff, and goes on polling", async () => {
+      const w = claimedWorld({ refreshes: [{ status: 200, body: refresh() }], refreshAck: [{ status: 503 }, new Error("ECONNRESET"), { status: 200 }] });
+      await runFor(w, () => acks(w).length >= 3 && polls(w).length >= 2);
+      expect(acks(w).map((a) => a.body)).toEqual(Array(3).fill({ vmId: "vm-1", refreshId: "refresh_abcdefgh", ok: true }));
+      expect(handOvers(w)).toHaveLength(1);
+      expect(w.logs).toContain("login refresh ack answered HTTP 503");
+    });
+
+    it("hands nothing over from a refresh with a bad field, and tells the portal when it names itself", async () => {
+      const w = claimedWorld({ refreshes: [{ status: 200, body: refresh({ loginTokenSha256: "not-a-hash" }) }, { status: 200, body: { loginTokenSha256: REFRESH_HASH } }] });
+      await runFor(w, () => polls(w).length >= 3);
+      expect(handOvers(w)).toEqual([]);
+      expect(acks(w)).toHaveLength(1);
+      expect(acks(w)[0].body).toEqual({ vmId: "vm-1", refreshId: "refresh_abcdefgh", ok: false, error: "invalid_refresh" });
+      expect(w.logs.filter((l) => l === "login refresh refused by this box: missing or invalid fields")).toHaveLength(2);
+      expectNoSecretsIn(w.logs);
+    });
+
+    it("backs off on failures as the claim poll does: a refusal slower", async () => {
+      const w = claimedWorld({ refreshes: [{ status: 503 }, new TypeError("fetch failed"), { status: 401 }, { status: 204 }] });
+      await runFor(w, () => polls(w).length >= 5);
+      expect(w.logs).toEqual(expect.arrayContaining([
+        "login refresh poll answered HTTP 503",
+        "login refresh poll failed: TypeError",
+        "login refresh poll answered HTTP 401",
+      ]));
+      // Each failure waited, longer each time; the 204 after them reset it to the spacing.
+      const waits = w.sleeps.filter((ms) => ms < DEFAULTS.readyIntervalMs);
+      expect(waits).toHaveLength(4);
+      expect(waits[0]).toBe(1_000);
+      expect(waits[1]).toBeGreaterThanOrEqual(1_000);
+      expect(waits[1]).toBeLessThanOrEqual(2_000);
+      expect(waits[2]).toBeGreaterThanOrEqual(2_000);
+      expect(waits[2]).toBeLessThanOrEqual(4_000);
+      expect(waits[3]).toBe(DEFAULTS.minClaimSpacingMs);
+      expect(handOvers(w)).toEqual([]);
+    });
+
+    it("waits for the tunnel (the web server) before it polls", async () => {
+      const w = world({ record, tunnel: [null] });
+      await expect(runFor(w, () => w.sleeps.length > 3)).resolves.toBe("stopped");
+      expect(polls(w)).toEqual([]);
+    });
   });
 
   /** The pool phase, then the claimed phase until the claim file went and a few ready pings more. */

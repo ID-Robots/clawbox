@@ -14,8 +14,9 @@ export const dynamic = "force-dynamic";
  * docs/agents/trial-vm.md), where the portal sends the owner after a claim.
  *
  * The token is spent once, before its expiry, and only when its SHA-256 is the
- * one the claim stored (compared in constant time, src/lib/trial.ts); then the
- * owner gets the session cookie /login would mint and lands on the desktop.
+ * one the claim, or the portal's latest login refresh (TASK-3657), stored
+ * (compared in constant time, src/lib/trial.ts); then the owner gets the
+ * session cookie /login would mint and lands on the desktop.
  * Anything else goes to /login with no cookie. On a box without trial.env the
  * page is not there: the request proxy keeps it behind the session gate (an
  * unknown page, /login for a visitor) and the route hands the owner to the
@@ -64,7 +65,8 @@ export async function GET(request: NextRequest) {
   } catch {
     return redirect("/login");
   }
-  if (!(await consumeTrialLoginToken(token))) return redirect("/login");
+  const use = await consumeTrialLoginToken(token);
+  if (!use) return redirect("/login");
   await recordAudit(
     { event: "login", actor: username, detail: { remote: isTunnelRequest(request.headers), via: "trial_link" } },
     request,
@@ -74,6 +76,7 @@ export async function GET(request: NextRequest) {
   const secure = requestIsHttps(request);
   res.cookies.set("clawbox_session", cookie, { httpOnly: true, sameSite: "lax", path: "/", maxAge: SESSION_SECONDS, secure });
   res.cookies.set(TRIAL_COOKIE, "1", { sameSite: "lax", path: "/", maxAge: TRIAL_COOKIE_SECONDS, secure });
-  res.cookies.set(TRIAL_JOURNEY_COOKIE, "1", { sameSite: "lax", path: "/", maxAge: JOURNEY_COOKIE_SECONDS, secure });
+  // The journey's desktop is the first sign-in's alone; a refreshed link only signs in (TASK-3657).
+  if (use === "first") res.cookies.set(TRIAL_JOURNEY_COOKIE, "1", { sameSite: "lax", path: "/", maxAge: JOURNEY_COOKIE_SECONDS, secure });
   return res;
 }
