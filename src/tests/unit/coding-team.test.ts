@@ -5315,8 +5315,9 @@ describe("acceptance checks on a team's tasks (TASK-3451)", () => {
   it("in place, does not reject a task only for a check it could not run: unverified is not failed, and the record says unverified", async () => {
     runner.resolveWorkingDirectory.mockResolvedValue({ directory: "/home/clawbox/clawbox/data/code-projects/site", projectId: "site" });
     outcomes = [{ summary: CHECKED_PLAN() }, { summary: "index", filesTouched: ["index.html"] }, { summary: "app", filesTouched: ["app.js"] }];
-    // It rejects, and the only failure it reports is the test it could not run here.
-    reviews = [answer({ verdict: "rejected", notes: "npm test could not be run, so it may not pass" }, [["fail", "could not run npm test"], ["pass", "<title> is there"], ["pass", "ok"]])];
+    // It rejects, and the only failure it reports is the test it could not run
+    // here: it says so, with no finding of its own.
+    reviews = [answer({ verdict: "rejected", notes: "npm test could not be run, so it may not pass", findings: [] }, [["fail", "could not run npm test"], ["pass", "<title> is there"], ["pass", "ok"]])];
     const board = await team.startTeam({ goal: "g", projectId: "site", source: "owner" });
     const done = await finished(board.id);
     expect(done.status).toBe("done");
@@ -5329,6 +5330,38 @@ describe("acceptance checks on a team's tasks (TASK-3451)", () => {
     outcomes = [{ summary: CHECKED_PLAN() }, { summary: "index", filesTouched: ["index.html"] }, { summary: "index again", filesTouched: ["index.html"] }, { summary: "app", filesTouched: ["app.js"] }];
     reviews = [
       answer({ verdict: "rejected", notes: "index.html drops the existing footer" }, [["unverified", "cannot run here"], ["pass", "<title> is there"], ["unverified", "cannot run here"]]),
+      answer({ verdict: "accepted", notes: "" }, [["unverified", "cannot run here"], ["pass", "<title> is there"], ["unverified", "cannot run here"]]),
+    ];
+    const board = await team.startTeam({ goal: "g", projectId: "site", source: "owner" });
+    const done = await finished(board.id);
+    expect(done.log.filter((e) => e.type === "review" && e.task_id === "t1").map((e) => e.message)[0]).toMatch(/^Task t1 rejected: index.html drops the existing footer/);
+    expect(done.tasks[0]).toMatchObject({ attempts: 2, review: { verdict: "accepted" } });
+  });
+
+  it("in place, keeps a rejection that names a finding of its own beside a check it could not run: the finding reaches the next worker", async () => {
+    runner.resolveWorkingDirectory.mockResolvedValue({ directory: "/home/clawbox/clawbox/data/code-projects/site", projectId: "site" });
+    outcomes = [{ summary: CHECKED_PLAN() }, { summary: "index", filesTouched: ["index.html"] }, { summary: "index again", filesTouched: ["index.html"] }, { summary: "app", filesTouched: ["app.js"] }];
+    reviews = [
+      answer(
+        { verdict: "rejected", notes: "index.html drops the existing footer; npm test could not be run here", findings: ["index.html drops the existing footer"] },
+        [["fail", "could not run npm test"], ["pass", "<title> is there"], ["pass", "ok"]],
+      ),
+      answer({ verdict: "accepted", notes: "", findings: [] }, [["unverified", "cannot run here"], ["pass", "<title> is there"], ["unverified", "cannot run here"]]),
+    ];
+    const board = await team.startTeam({ goal: "g", projectId: "site", source: "owner" });
+    const done = await finished(board.id);
+    expect(done.log.filter((e) => e.type === "review" && e.task_id === "t1").map((e) => e.message)[0]).toMatch(/^Task t1 rejected: index.html drops the existing footer/);
+    expect(String(ofTask("worker", "t1")[1].task)).toContain("A previous attempt was rejected: index.html drops the existing footer");
+    // The checks it could not run are on the record as unverified, not failed.
+    expect(done.log.map((e) => e.message)).toContain("Task t1's acceptance checks: 1 passed, 2 unverified (its reviewer, run-00000003).");
+    expect(done.tasks[0]).toMatchObject({ attempts: 2, review: { verdict: "accepted" } });
+  });
+
+  it("in place, keeps the rejection of an answer that does not say whether it found anything of its own (no findings list)", async () => {
+    runner.resolveWorkingDirectory.mockResolvedValue({ directory: "/home/clawbox/clawbox/data/code-projects/site", projectId: "site" });
+    outcomes = [{ summary: CHECKED_PLAN() }, { summary: "index", filesTouched: ["index.html"] }, { summary: "index again", filesTouched: ["index.html"] }, { summary: "app", filesTouched: ["app.js"] }];
+    reviews = [
+      answer({ verdict: "rejected", notes: "index.html drops the existing footer" }, [["fail", "could not run npm test"], ["pass", "<title> is there"], ["pass", "ok"]]),
       answer({ verdict: "accepted", notes: "" }, [["unverified", "cannot run here"], ["pass", "<title> is there"], ["unverified", "cannot run here"]]),
     ];
     const board = await team.startTeam({ goal: "g", projectId: "site", source: "owner" });

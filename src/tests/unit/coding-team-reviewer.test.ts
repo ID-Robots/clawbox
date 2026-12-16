@@ -4,7 +4,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { TEAM_TASK_CHARS } from "@/lib/coding-agent";
-import { ANSWER_HEAD_CHARS, answerHead, FINAL_REVIEWER_BRIEF, MAX_NOTES_CHARS, MAX_REVIEW_FILES, parseVerdict, reviewChecks, reviewerNudge, reviewerTask, REVIEWER_BRIEF, REVIEWER_NUDGE, SHELL_REVIEWER_BRIEF, withReviewChecks } from "@/lib/coding-team-reviewer";
+import { ANSWER_HEAD_CHARS, answerHead, FINAL_REVIEWER_BRIEF, MAX_NOTES_CHARS, MAX_REVIEW_FILES, parseVerdict, restsOnChecksOnly, reviewChecks, reviewerNudge, reviewerTask, REVIEWER_BRIEF, REVIEWER_NUDGE, SHELL_REVIEWER_BRIEF, withReviewChecks } from "@/lib/coding-team-reviewer";
 
 describe("parseVerdict", () => {
   it("reads a bare object, a fenced one, and one buried in prose", () => {
@@ -193,6 +193,20 @@ describe("a reviewer's acceptance checks (TASK-3451)", () => {
     expect(inPlace).not.toMatch(/run its test/);
     expect(reviewerNudge(false)).toBe(REVIEWER_NUDGE);
     expect(reviewerNudge(true)).toMatch(/"checks": \[\{"id": "c1"/);
+  });
+
+  it("asks a reviewer in place to name its own findings apart from the checks, and reads a rejection as resting on checks only when it said so", () => {
+    expect(withReviewChecks(REVIEWER_BRIEF, false)).toMatch(/If you reject, add "findings": \["…"\] to the object too: each problem you found yourself, apart from the checks[\s\S]*or \[\] when your rejection rests only on checks\.$/);
+    expect(withReviewChecks(SHELL_REVIEWER_BRIEF, true)).not.toMatch(/"findings"/);
+    const said = (extra: Record<string, unknown>) => `Done.\n${JSON.stringify({ verdict: "rejected", notes: "n", ...extra, checks: [] })}`;
+    expect(restsOnChecksOnly(said({ findings: [] }))).toBe(true);
+    expect(restsOnChecksOnly(said({ findings: ["  "] }))).toBe(true);
+    expect(restsOnChecksOnly(said({ findings: ["the footer is gone"] }))).toBe(false);
+    expect(restsOnChecksOnly(said({ findings: "the footer is gone" }))).toBe(false);
+    expect(restsOnChecksOnly(said({ findings: [{ what: "the footer" }] }))).toBe(false);
+    // The shape before the list was asked for: not said, so not resting on checks alone.
+    expect(restsOnChecksOnly(said({}))).toBe(false);
+    expect(restsOnChecksOnly("no object at all")).toBe(false);
   });
 
   it("lists the checks in the task text before the worker's report — and a task with none reads as it always did", () => {

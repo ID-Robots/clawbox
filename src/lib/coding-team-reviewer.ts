@@ -81,7 +81,28 @@ export function withReviewChecks(brief: string, shell: boolean): string {
   const how = shell
     ? "gather the evidence each one names — run its test or its command, capture its screenshot with your browser tools, read its file — and judge it"
     : "you may run nothing that writes here, so judge a file check by reading the file, and answer unverified for a check that needs a run (a test, a command, a screenshot), saying what you read instead";
-  return `${brief} This task holds acceptance checks, listed in your task: ${how}. Add them to your verdict object as "checks": [{"id": "c1", "result": "pass" | "fail" | "unverified", "evidence": "what you ran or looked at, and what it showed"}], one entry for every check, by its id. fail when the evidence shows the check does not hold; unverified only when the evidence could not be gathered, saying why. A failed check rejects the task.`;
+  // In place a check that needs a run is unverified whatever was answered, so
+  // a rejection says whether it found anything apart from them (restsOnChecksOnly).
+  const findings = shell ? "" : ' If you reject, add "findings": ["…"] to the object too: each problem you found yourself, apart from the checks, each also said in notes — or [] when your rejection rests only on checks.';
+  return `${brief} This task holds acceptance checks, listed in your task: ${how}. Add them to your verdict object as "checks": [{"id": "c1", "result": "pass" | "fail" | "unverified", "evidence": "what you ran or looked at, and what it showed"}], one entry for every check, by its id. fail when the evidence shows the check does not hold; unverified only when the evidence could not be gathered, saying why. A failed check rejects the task.${findings}`;
+}
+
+/**
+ * Did the reviewer say its rejection rests on its checks alone — an empty
+ * `findings` list in its verdict object? Only then may a rejection over checks
+ * it could not run be set aside (`judgeChecks`). A finding named there, or an
+ * answer with no such list (the shape before it was asked for), keeps the
+ * rejection: a finding of the reviewer's own is never discarded.
+ */
+export function restsOnChecksOnly(text: string): boolean {
+  const candidate = extractObject(text);
+  if (candidate === null) return false;
+  try {
+    const findings = (JSON.parse(candidate) as Record<string, unknown>).findings;
+    return Array.isArray(findings) && findings.every((f) => typeof f === "string" && !f.trim());
+  } catch {
+    return false;
+  }
 }
 
 /**
