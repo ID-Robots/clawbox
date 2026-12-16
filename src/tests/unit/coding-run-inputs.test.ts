@@ -201,6 +201,16 @@ describe("staging", () => {
     const result = await lib.stageRunInputs(RUN_ID, [one, two]);
     expect(result.staged.map((f) => f.name)).toEqual(["shot.png", "shot-2.png"]);
   });
+
+  it("names a fresh folder's files without the disk exactly as staging them does (TASK-3483)", async () => {
+    expect(lib.inputNames(["/a/logo.png", "/b/logo.png"])).toEqual(["logo.png", "logo-2.png"]);
+    const one = generated("logo.png", "first");
+    fs.mkdirSync(path.join(base, ".openclaw", "media", "outbound"), { recursive: true });
+    const two = path.join(base, ".openclaw", "media", "outbound", "logo.png");
+    fs.writeFileSync(two, "second");
+    const result = await lib.stageRunInputs(RUN_ID, [one, two]);
+    expect(lib.inputNames([one, two])).toEqual(result.staged.map((f) => f.name));
+  });
 });
 
 describe("listing and removal", () => {

@@ -137,7 +137,7 @@ import {
 import { buildCommitMessage } from "@/lib/coding-git";
 import { addWorkerWorktree, adoptOwnBranchWork, changedFiles, committableFiles, ensureTeamBranch, gitIn, harvestWorktree, isGeneratedArtifact, mergeWorkerBranch, removeWorktree, teamBranchName, workerBranchName, WORKTREES_DIR } from "@/lib/coding-team-worktree";
 import { shareNodeModules } from "@/lib/coding-run-worktree";
-import { readInputPaths, safeInputName } from "@/lib/coding-run-inputs";
+import { inputNames, readInputPaths } from "@/lib/coding-run-inputs";
 import { hintInFolder, toFolderPaths } from "@/lib/coding-worktree-paths";
 import { isInside } from "@/lib/file-guard";
 import { listProjectFolders as listMultiFolderProjects } from "@/lib/project-folders";
@@ -292,7 +292,8 @@ function givenFiles(board: TeamBoard): { inputs?: string[] } {
  * when one is not there. Empty on a team given none.
  */
 function givenFilesBrief(board: TeamBoard, role: "planner" | "worker"): string {
-  const names = (board.inputs ?? []).map(safeInputName);
+  // As each run's staging names them: two of one name are `logo.png` and `logo-2.png`.
+  const names = inputNames(board.inputs ?? []);
   if (!names.length) return "";
   return role === "planner"
     ? ` The team was given these files: ${names.join(", ")}. Every worker and reviewer finds them in its own $CLAWBOX_RUN_INPUTS_DIR, so a task that needs one names it as $CLAWBOX_RUN_INPUTS_DIR/<name>, never by another path.`
@@ -745,7 +746,9 @@ function stopAtFixCap(team: LiveTeam): void {
  */
 function launchTeam(board: TeamBoard, resumed = false): void {
   const bus = new TeamBus(board);
-  const team: LiveTeam = { board, bus, stopRequested: false, currentRunIds: new Set(), pendingMessages: new Map(), uncountedAlerts: 0, leadTurnsAt: [0, 0], held: new Map(), budgetStopped: new Set(), workerSlots: 1, done: Promise.resolve() };
+  // A missing input's alerts on the record stay out of MAX_ALERTS across a restart (TASK-3483).
+  const inputMissingAlerts = board.log.filter((e) => e.type === "alert" && e.payload?.input_missing === true).length;
+  const team: LiveTeam = { board, bus, stopRequested: false, currentRunIds: new Set(), pendingMessages: new Map(), uncountedAlerts: inputMissingAlerts, leadTurnsAt: [0, 0], held: new Map(), budgetStopped: new Set(), workerSlots: 1, done: Promise.resolve() };
   // A task past the fix-round cap stops the team for the owner — FIRST, so
   // nothing below sets anything in motion on a team that is stopping.
   bus.subscribe(() => stopAtFixCap(team));
@@ -2669,9 +2672,10 @@ async function finishWork(team: LiveTeam, task: TeamTask, source: CodingRunSourc
     if (worktree) await removeWorktree(board.directory, worktree.path);
     const said = missing.map((name) => `${INPUT_MISSING} ${name}`);
     // Not the team's work going wrong, so not toward MAX_ALERTS: a file
-    // nobody gave it would otherwise stop the team at its third task.
+    // nobody gave it would otherwise stop the team at its third task. Marked
+    // on the record (`input_missing`), so a resumed team leaves it out too.
     team.uncountedAlerts += 1;
-    bus.send(SYSTEM, { type: "alert", task_id: task.task_id, reason: `${task.task_id} (${run.id}) could not start on its given files: ${said.join("; ")}` });
+    bus.send(SYSTEM, { type: "alert", task_id: task.task_id, reason: `${task.task_id} (${run.id}) could not start on its given files: ${said.join("; ")}`, input_missing: true });
     bus.send(me, { type: "result", task_id: task.task_id, result: said.join("\n"), worker_id: run.id });
     bus.send(me, { type: "status_update", task_id: task.task_id, status: "failed", worker_id: run.id });
     return true;

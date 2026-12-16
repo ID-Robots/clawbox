@@ -1407,11 +1407,12 @@ export function recordTeamPr(board: TeamBoard, actor: Actor, pr: TeamPr, note: s
 }
 
 /** A guardrail spoke: recorded, counted, never silent. */
-export function raiseAlert(board: TeamBoard, actor: Actor, reason: string, taskId?: string): void {
+export function raiseAlert(board: TeamBoard, actor: Actor, reason: string, taskId?: string, inputMissing = false): void {
   const now = Date.now();
   board.alerts += 1;
   board.updatedAt = now;
-  append(board, { ts: now, actor, type: "alert", task_id: taskId, message: `ALERT: ${firstLine(reason, 300)}` });
+  // A missing input's alert is marked on the record: a resumed team leaves it out of MAX_ALERTS (TASK-3483).
+  append(board, { ts: now, actor, type: "alert", task_id: taskId, message: `ALERT: ${firstLine(reason, 300)}`, ...(inputMissing ? { payload: { input_missing: true } } : {}) });
 }
 
 /**

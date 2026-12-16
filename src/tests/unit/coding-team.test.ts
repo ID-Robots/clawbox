@@ -2420,6 +2420,39 @@ describe("picking a team back up after a restart (claimOrphanedTeams, resumeOrph
     for (const r of reviewers) expect(given.inRun(r.id), r.id).toEqual(["brief.md"]);
   });
 
+  it.each([
+    ["three missing-input alerts on the record leave out of the ceiling, and its pending task still runs", true],
+    ["three ordinary alerts on the record still count, and stop it before its pending task", false],
+  ])("a resumed team: %s (TASK-3483)", async (_what, inputMissing) => {
+    // Nothing in flight across the restart: t1 accepted before it, t2 pending.
+    const { createBoard, postTask, raiseAlert, saveBoard } = await import("@/lib/coding-team-board");
+    const board = createBoard({ goal: "Build it", projectId: null, directory: path.join(root, "site"), source: "agent" }, { kind: "owner" });
+    const t1 = postTask(board, { kind: "planner" }, { task_description: "Scaffold index.html", files_hint: ["index.html"] });
+    postTask(board, { kind: "planner" }, { task_description: "Wire app.js", files_hint: ["app.js"] });
+    Object.assign(t1, { status: "complete", attempts: 1, assigned_to: "run-00000002", result: "index done", review: { verdict: "accepted", notes: "", at: 1 } });
+    Object.assign(board, { status: "working", branch: `clawbox/${board.id}`, base: "main", plannerRunId: "run-00000001" });
+    board.runs.push({ id: "run-00000001", role: "planner", taskId: null }, { id: "run-00000002", role: "worker", taskId: "t1" });
+    for (let i = 0; i < 3; i++) raiseAlert(board, { kind: "system" }, `alert ${i + 1} before the restart: input missing: logo.png`, undefined, inputMissing);
+    saveBoard(board);
+    seq = 2;
+    runs.set("run-00000001", { id: "run-00000001", status: "completed", summary: PLAN, directory: board.directory });
+    runs.set("run-00000002", { id: "run-00000002", status: "completed", summary: "index done", directory: board.directory, filesTouched: ["index.html"], permissionDenials: 0, deniedActions: [] });
+    outcomes = [{ summary: "app wired", filesTouched: ["app.js"] }];
+    expect(team.claimOrphanedTeams()).toEqual([board.id]);
+    expect(await team.resumeOrphanedTeams()).toBe(1);
+    const done = await finished(board.id);
+    const t2Workers = starts.filter((s) => role(s) === "worker" && (s.team as { taskId: string }).taskId === "t2");
+    if (inputMissing) {
+      expect(done.status).toBe("done");
+      expect(t2Workers).toHaveLength(1);
+      expect(done.tasks.find((t) => t.task_id === "t2")).toMatchObject({ status: "complete" });
+    } else {
+      expect(done.status).toBe("failed");
+      expect(done.error).toBe("Stopped after 3 alerts.");
+      expect(t2Workers).toEqual([]);
+    }
+  });
+
   it("takes back a review the restart interrupted: the reviewer's own verdict, once it settles", async () => {
     const board = await twoWorkersOut();
     const { saveBoard, loadBoard } = await import("@/lib/coding-team-board");
@@ -3212,6 +3245,25 @@ describe("files the team was given (TASK-3483)", () => {
     expect(done.alerts).toBe(3);
     expect(done.tasks.map((t) => [t.task_id, t.status])).toEqual([["t1", "failed"], ["t2", "failed"], ["t3", "failed"], ["t4", "complete"]]);
     expect(done.error).toBe("Tasks t1, t2, t3 failed.");
+  });
+
+  it("are named to the planner as its run's folder names them: two called logo.png are logo.png and logo-2.png", async () => {
+    const given = await givenFile();
+    const inputs = await import("@/lib/coding-run-inputs");
+    const one = path.join(inputs.sharedInputsDir(), "a", "logo.png");
+    const two = path.join(inputs.sharedInputsDir(), "b", "logo.png");
+    for (const file of [one, two]) {
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, file);
+    }
+    // The planner's answer ends the team: what it was told and given is the case.
+    outcomes = [{ status: "failed", error: "enough" }];
+    const board = await team.startTeam({ goal: "Build it", directory: "site", source: "owner", inputs: [one, two] });
+    const done = await finished(board.id);
+    const planner = starts.find((s) => role(s) === "planner")!;
+    expect(String(planner.extraBrief)).toContain("The team was given these files: logo.png, logo-2.png.");
+    expect(given.inRun(done.plannerRunId!).sort()).toEqual(["logo-2.png", "logo.png"]);
+    expect(fs.readFileSync(path.join(inputs.runInputsDir(done.plannerRunId!), "logo-2.png"), "utf8")).toBe(two);
   });
 
   it("leave a team given none exactly as it was: no inputs on any run, the briefs as before, an 'input missing' line read like any result", async () => {

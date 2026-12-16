@@ -250,14 +250,25 @@ export function safeInputName(source: string): string {
 }
 
 /** `notes.png` → `notes-2.png` while the name is taken. */
-function uniqueName(dir: string, wanted: string): string {
+function uniqueName(taken: (name: string) => boolean, wanted: string): string {
   const ext = path.extname(wanted);
   const stem = wanted.slice(0, wanted.length - ext.length) || "input";
   let name = wanted;
-  for (let n = 2; n < 100 && fs.existsSync(path.join(dir, name)); n++) {
+  for (let n = 2; n < 100 && taken(name); n++) {
     name = `${stem}-${n}${ext}`;
   }
   return name;
+}
+
+/**
+ * The names `paths` get in a run's fresh inputs folder, in order — the
+ * staging's own assignment (`safeInputName`, then `uniqueName`), worked out
+ * without the disk, for a brief written before any run has staged them.
+ */
+export function inputNames(paths: readonly string[]): string[] {
+  const names: string[] = [];
+  for (const p of paths) names.push(uniqueName((name) => names.includes(name), safeInputName(p)));
+  return names;
 }
 
 /** The real path of a root, or null when the box does not have that tree. */
@@ -333,7 +344,7 @@ export async function stageRunInputs(runId: string, paths: readonly string[]): P
         ensureInputsDirs(runId);
         made = true;
       }
-      const name = uniqueName(dir, safeInputName(real));
+      const name = uniqueName((taken) => fs.existsSync(path.join(dir, taken)), safeInputName(real));
       const target = path.join(dir, name);
       // Already where it was asked to go — a caller naming a file in this run's
       // own folder. Counted as staged, never copied onto itself.
