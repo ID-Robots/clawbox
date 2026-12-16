@@ -32,7 +32,7 @@ import {
   type AcceptanceCheck,
   type RunAcceptance,
 } from "@/lib/coding-acceptance";
-import { askAcceptanceRound, readAcceptanceDraft, setAcceptanceRoundHook } from "@/lib/coding-acceptance-check";
+import { addCheckCopy, askAcceptanceRound, readAcceptanceDraft, setAcceptanceRoundHook } from "@/lib/coding-acceptance-check";
 
 const THREE = [
   { text: "npm test passes", evidence: "test" },
@@ -320,6 +320,36 @@ describe("isCheckCheckoutPath — the one acceptance path that reaches git workt
     expect(isCheckCheckoutPath("/p/.clawbox/worktrees/run-abcd1234")).toBe(false);
     expect(isCheckCheckoutPath("/p/.clawbox/worktrees/check-run-abcd1234-2/..")).toBe(false);
     expect(isCheckCheckoutPath("/p/check-run-abcd1234-2")).toBe(false);
+  });
+});
+
+describe("addCheckCopy — the checker's throwaway copy of a plain folder", () => {
+  let dir: string;
+  beforeEach(() => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), "acceptance-copy-"));
+    fs.writeFileSync(path.join(dir, "config.json"), '{"v":1}');
+    fs.mkdirSync(path.join(dir, "data"));
+  });
+  afterEach(() => {
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("keeps a link that resolves inside the folder, so the copy is the project the checks expect", async () => {
+    fs.symlinkSync("config.json", path.join(dir, "current.json"));
+    fs.symlinkSync("../config.json", path.join(dir, "data", "latest.json"));
+    const made = await addCheckCopy(dir, "run-abcd1234", 1);
+    expect(made.ok).toBe(true);
+    if (!made.ok) return;
+    expect(fs.readlinkSync(path.join(made.path, "current.json"))).toBe("config.json");
+    expect(fs.readFileSync(path.join(made.path, "current.json"), "utf-8")).toBe('{"v":1}');
+    expect(fs.realpathSync(path.join(made.path, "data", "latest.json"))).toBe(fs.realpathSync(path.join(made.path, "config.json")));
+  });
+
+  it("is no copy at all when a link points outside the folder: never an incomplete project reported as one", async () => {
+    fs.symlinkSync(os.tmpdir(), path.join(dir, "elsewhere"));
+    const made = await addCheckCopy(dir, "run-abcd1234", 1);
+    expect(made.ok).toBe(false);
+    expect(fs.existsSync(path.join(dir, ".clawbox", "worktrees", "check-run-abcd1234-1"))).toBe(false);
   });
 });
 

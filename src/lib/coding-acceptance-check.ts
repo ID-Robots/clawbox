@@ -135,8 +135,9 @@ export const MAX_CHECK_COPY_MS = 60_000;
  * same name a checkout gets, so the checker's shell writes only there.
  * Left out: `.clawbox`, the root's node_modules (linked in instead, as a
  * checkout's is), every `.git` (a gitfile would point back at the run's own
- * repository), links (one could point back into the run's folder) and
- * anything that is not a file or a folder. Bounded in entries, bytes and
+ * repository) and anything that is not a file, a folder or a link. A link is
+ * kept only when it is relative and resolves inside the copy; one that does
+ * not makes the copy fail, so the checker reads in place instead. Bounded in entries, bytes and
  * time; past any bound nothing is left behind and the answer says why.
  */
 export async function addCheckCopy(folder: string, runId: string, round: number): Promise<{ ok: true; path: string } | { ok: false; detail: string }> {
@@ -159,6 +160,17 @@ export async function addCheckCopy(folder: string, runId: string, round: number)
         bytes += (await fs.promises.lstat(src)).size;
         if (bytes > MAX_CHECK_COPY_BYTES) throw new Error(`the folder holds more than ${MAX_CHECK_COPY_BYTES / (1024 * 1024)} MB`);
         await fs.promises.copyFile(src, dst);
+      } else if (e.isSymbolicLink()) {
+        // Kept, as the same relative link, only when it resolves to something
+        // the copy holds too; any other link is no copy at all — never an
+        // incomplete project reported as one (the read-only fallback then).
+        const target = await fs.promises.readlink(src);
+        const rel = path.relative(root, path.resolve(path.dirname(src), target));
+        const parts = rel.split(path.sep);
+        if (path.isAbsolute(target) || rel === "" || parts[0] === ".." || parts[0] === ".clawbox" || parts.includes(".git")) {
+          throw new Error(`${path.relative(root, src)} links to something the copy does not hold`);
+        }
+        await fs.promises.symlink(target, dst);
       }
     }
   };
