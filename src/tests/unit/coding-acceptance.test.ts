@@ -4,7 +4,7 @@
  * strict parsers, the wording the builder and the checker are given, and the
  * round hook. The engine that drives them is coding-agent-acceptance.test.ts.
  */
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { execFileSync } from "child_process";
 import fs from "fs";
 import os from "os";
@@ -35,6 +35,9 @@ import {
   type RunAcceptance,
 } from "@/lib/coding-acceptance";
 import { addCheckCheckout, addCheckCopy, askAcceptanceRound, readAcceptanceDraft, removeCheckCheckout, setAcceptanceRoundHook } from "@/lib/coding-acceptance-check";
+
+// Starts real processes (git, for the checker's checkout) — see test-timeout-hygiene.
+vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
 
 const THREE = [
   { text: "npm test passes", evidence: "test" },
