@@ -259,9 +259,11 @@ describe("diagnostics bundle", () => {
     try {
       const app = ["qwer", "tyui", "opas", "dfgh"];
       process.env.ACME_MAIL_PASSWORD = app.join(" ");
-      const { secrets: _boxOwn, ...deps } = baseDeps(modelExec({
+      const deps = baseDeps(modelExec({
         "clawbox-setup": [`${HOST} node[812]: smtp login with ${app.join(" ")} refused`, `${HOST} node[812]: retry ${app.join("")} refused`],
       }).exec);
+      // The box's own reader, which reads the environment.
+      delete deps.secrets;
       const log = (await collectZip(deps)).get("services/clawbox-setup.log")!;
       expect(log).toContain("smtp login with [redacted] refused");
       expect(log).toContain("retry [redacted] refused");
