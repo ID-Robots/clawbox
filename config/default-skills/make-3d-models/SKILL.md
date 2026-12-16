@@ -18,11 +18,12 @@ description: "Make a 3D model / part / bracket / case / enclosure / gear / mount
    `out: ["<name>.stl", "<name>.step", "<name>.glb", "<name>.png", "/home/clawbox/.openclaw/media/3d-previews/<name>.png"]`.
    `<name>` is short, lowercase, with dashes (`bracket-40x20`). A bare name is saved in the owner's
    `~/Documents/3D-Models` (Files app → Documents). The last path is the copy the chat can show; it is under your home
-   folder (`/home/clawbox` on a ClawBox) and must be written in full: sculta does not expand `~`. Never reuse another
+   folder (`/home/clawbox` on a ClawBox) and must be written in full: sculta does not expand `~`. A path sculta
+   refuses → its answer names the two folders it may write: use the second for the preview. Never reuse another
    model's name unless the owner is changing that model.
 5. Check the answer: `WT=ok NM=0`, and `size=[…]` must match what was asked. If not, fix the code and run it again.
    Never deliver a model that failed.
 6. Reply in two or three short lines — what you made (size, holes) and the files in `~/Documents/3D-Models` — and end
-   with the preview on a line of its own, no backticks, no markdown image:
+   with the full path of the preview copy from step 4 on a line of its own, no backticks, no markdown image:
    MEDIA:/home/clawbox/.openclaw/media/3d-previews/<name>.png
 7. A change ("make the holes 5 mm") → no reset: the whole part again in one `eval`, same name and `out`, new preview.

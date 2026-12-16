@@ -128,6 +128,21 @@ describe.skipIf(!canRun)("gateway-pre-start.sh — the Sculta MCP server", () =>
     expect(readFileSync(configPath, "utf-8")).toBe(foreign);
   });
 
+  it("never overwrites an owner's own sculta entry, and refreshes one from an earlier install root", () => {
+    const foreign = JSON.stringify({ mcp: { servers: { sculta: { command: "npx", args: ["-y", "sculta-3d"] } } } }, null, 2);
+    writeFileSync(configPath, foreign);
+    const r = run();
+    expect(r.status, r.out).toBe(0);
+    expect(readFileSync(configPath, "utf-8")).toBe(foreign);
+    expect(r.out).toMatch(/sculta of their own; leaving it/);
+
+    writeFileSync(configPath, JSON.stringify({
+      mcp: { servers: { sculta: { command: "/usr/bin/node", args: ["/old/clawbox/node_modules/sculta-3d/bin/sculta-mcp.mjs"] } } },
+    }));
+    run();
+    expect((servers()?.sculta as { args: string[] }).args[0]).toBe(entry);
+  });
+
   it("creates no config when there is none", () => {
     const r = run();
     expect(r.status, r.out).toBe(0);

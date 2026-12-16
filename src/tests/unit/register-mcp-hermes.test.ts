@@ -697,4 +697,12 @@ d("register-mcp.sh — Sculta and ClawBox's Hermes skills", () => {
     run({ NODE_BIN: node });
     expect(sculta()).toEqual({ command: "npx", args: ["-y", "sculta-3d"] });
   });
+
+  it("never overwrites an owner's own sculta entry while the package is there", () => {
+    fs.writeFileSync(configPath, "mcp_servers:\n  sculta:\n    command: npx\n    args: [-y, sculta-3d]\n");
+    const r = run({ NODE_BIN: node });
+    expect(r.status, r.stderr).toBe(0);
+    expect(sculta()).toEqual({ command: "npx", args: ["-y", "sculta-3d"] });
+    expect(r.stdout).toContain("sculta of their own; leaving it");
+  });
 });

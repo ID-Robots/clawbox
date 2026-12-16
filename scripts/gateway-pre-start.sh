@@ -9167,6 +9167,14 @@ if not isinstance(cfg, dict):
 mcp_cfg = cfg.get("mcp")
 servers = mcp_cfg.get("servers") if isinstance(mcp_cfg, dict) else None
 current = servers.get("sculta") if isinstance(servers, dict) else None
+# Ours = it runs this package's server, here or from an earlier install root.
+# An owner's own `sculta` entry is never touched.
+args = current.get("args") if isinstance(current, dict) else None
+ours = isinstance(args, list) and len(args) > 0 and isinstance(args[0], str) \
+    and (args[0] == entry or args[0].endswith("/node_modules/sculta-3d/bin/sculta-mcp.mjs"))
+if current is not None and not ours:
+    print("  The owner registered an MCP server named sculta of their own; leaving it as it is")
+    sys.exit(0)
 if os.path.isfile(entry) and node and all(os.path.isdir(r) for r in roots):
     desired = {"command": node, "args": [entry, "--root", roots[0], "--root", roots[1]]}
     if current == desired:
@@ -9184,10 +9192,9 @@ if os.path.isfile(entry) and node and all(os.path.isdir(r) for r in roots):
     message = "  Registered the Sculta MCP server (3D models into " + roots[0] + ")"
 else:
     # The package, node or a folder is missing: a server that cannot start is
-    # worse than none. Only an entry that names our own entry point is ours.
+    # worse than none.
     print("  WARN: Sculta (node_modules/sculta-3d), node or its folders are missing; the 3D modelling tools are unavailable this boot")
-    args = current.get("args") if isinstance(current, dict) else None
-    if not (isinstance(args, list) and args[:1] == [entry]):
+    if not ours:
         sys.exit(0)
     del servers["sculta"]
     message = "  Removed the Sculta MCP server registration"

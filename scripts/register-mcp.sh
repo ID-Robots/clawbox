@@ -565,7 +565,14 @@ sculta_node = os.environ.get("CLAWBOX_SCULTA_NODE", "")
 sculta_dir = os.environ.get("CLAWBOX_SCULTA_MODELS_DIR", "")
 sculta_servers = cfg.get("mcp_servers")
 sculta_current = sculta_servers.get("sculta") if isinstance(sculta_servers, dict) else None
-if sculta_entry and os.path.isfile(sculta_entry) and sculta_node and os.path.isdir(sculta_dir):
+# Ours = it runs this package's server, here or from an earlier install root.
+# An owner's own `sculta` entry is never touched.
+sculta_args = sculta_current.get("args") if isinstance(sculta_current, dict) else None
+sculta_ours = isinstance(sculta_args, list) and len(sculta_args) > 0 and isinstance(sculta_args[0], str) \
+    and (sculta_args[0] == sculta_entry or sculta_args[0].endswith("/node_modules/sculta-3d/bin/sculta-mcp.mjs"))
+if sculta_current is not None and not sculta_ours:
+    print("[register-mcp] the owner registered an MCP server named sculta of their own; leaving it as it is")
+elif sculta_entry and os.path.isfile(sculta_entry) and sculta_node and os.path.isdir(sculta_dir):
     sculta_desired = {
         "command": sculta_node,
         "args": [sculta_entry, "--root", sculta_dir],
@@ -582,8 +589,7 @@ if sculta_entry and os.path.isfile(sculta_entry) and sculta_node and os.path.isd
         sculta_servers["sculta"] = sculta_desired
         changed = True
         print("[register-mcp] registered the Sculta MCP server (3D models into " + sculta_dir + ")")
-elif isinstance(sculta_current, dict) and isinstance(sculta_current.get("args"), list) \
-        and sculta_current["args"][:1] == [sculta_entry]:
+elif sculta_ours:
     del sculta_servers["sculta"]
     changed = True
     print("[register-mcp] WARN: Sculta (node_modules/sculta-3d) or node is missing; removed mcp_servers.sculta")

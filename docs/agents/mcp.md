@@ -126,7 +126,8 @@ of them kept failing.
 - **Sculta, a second MCP server (TASK-3656)** — 3D models from the chat. `sculta-3d` (GPL-3.0-or-later) is a pinned
   dependency in `package.json`, run as its own process (`node node_modules/sculta-3d/bin/sculta-mcp.mjs --root …`;
   tools `eval`, `inspect`, `tx`, `export`) and never imported. The same two scripts register it as `sculta`, apart
-  from the ClawBox MCP switch, and drop only their own entry when the package or node is missing. Files go to the
+  from the ClawBox MCP switch; they drop their own entry when the package or node is missing and never touch a
+  `sculta` entry the owner made (theirs runs `…/node_modules/sculta-3d/bin/sculta-mcp.mjs`). Files go to the
   owner's `~/Documents/3D-Models` (its first `--root`). The chat shows a preview only from a `MEDIA:` line it can
   serve: on OpenClaw the server gets a second root, `~/.openclaw/media/3d-previews`, and the `make-3d-models` default
   skill has the PNG exported there too; on Hermes a PNG named in the owner's home is copied into the chat media by
