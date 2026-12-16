@@ -174,7 +174,8 @@ export function reviewerTask(input: { taskId: string; description: string; files
       return text;
     };
     if (input.files.length) filesText = within("Files the worker changed:", named, input.files.length);
-    if (strayed.length) strayedText = within("Files outside the task's hint (judge whether they belong to the task — a test or a helper beside its files usually does; a change to another task's files does not):", strayed, strayed.length);
+    // Counted from every path outside the hint, not the MAX_REVIEW_FILES named above.
+    if (strayed.length) strayedText = within("Files outside the task's hint (judge whether they belong to the task — a test or a helper beside its files usually does; a change to another task's files does not):", strayed, input.strayed?.length ?? 0);
   }
   const text = [
     `Review task ${input.taskId}: ${description}`,

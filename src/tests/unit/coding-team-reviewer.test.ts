@@ -220,6 +220,20 @@ describe("a reviewer's acceptance checks (TASK-3451)", () => {
     expect(text).toMatch(/- … and \d+ more/);
   });
 
+  it("counts the paths outside the hint it left out from all of them, past the 40 it names at most", () => {
+    const five = [1, 2, 3].map((n) => ({ id: `c${n}`, text: `check ${n} must hold`, evidence: "file" as const, origin: "agent" as const }));
+    const files = Array.from({ length: 50 }, (_, i) => `src/${"p".repeat(130)}/module-${String(i).padStart(2, "0")}.ts`);
+    const strayed = Array.from({ length: 50 }, (_, i) => `lib/${"q".repeat(130)}/helper-${String(i).padStart(2, "0")}.ts`);
+    const text = reviewerTask({ taskId: "t1", description: "Add the helpers", goal: "a library", files, strayed, report: "r", checks: five });
+    expect(text.length).toBeLessThanOrEqual(TEAM_TASK_CHARS);
+    const named = (prefix: string, section: string) => section.split("\n").filter((l) => l.startsWith(`- ${prefix}/`)).length;
+    const filesPart = text.slice(text.indexOf("Files the worker changed:"), text.indexOf("Files outside the task's hint"));
+    const strayedPart = text.slice(text.indexOf("Files outside the task's hint"), text.indexOf("The worker's report"));
+    expect(named("lib", strayedPart)).toBeLessThan(50);
+    expect(filesPart).toContain(`- … and ${50 - named("src", filesPart)} more`);
+    expect(strayedPart).toContain(`- … and ${50 - named("lib", strayedPart)} more`);
+  });
+
   it("keeps every check whole however long the file paths are: the final cut takes file lines or the report, never a check", () => {
     const five = [1, 2, 3, 4, 5].map((n) => ({ id: `c${n}`, text: `check ${n} ${"t".repeat(285)} end${n}`, evidence: "command" as const, origin: "agent" as const }));
     const long = (prefix: string, i: number) => `${prefix}/${"deep/".repeat(45)}file-${i}.ts`;
