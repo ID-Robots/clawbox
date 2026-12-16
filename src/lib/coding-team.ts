@@ -302,7 +302,7 @@ function givenFilesBrief(board: TeamBoard, role: "planner" | "worker"): string {
 /** The names a worker's final message gives on its `INPUT_MISSING` lines, in order. */
 function missingInputs(text: string | null | undefined): string[] {
   const names: string[] = [];
-  for (const m of (text ?? "").matchAll(/^[\s>*_`-]*input missing:\s*(.+?)[\s*_`.]*$/gim)) {
+  for (const m of (text ?? "").matchAll(/^[ \t>*_`-]*input missing:[ \t]*(.+?)[ \t*_`.]*$/gim)) {
     const name = m[1].trim().slice(0, 200);
     if (name && !/^(none|nothing|n\/a)$/i.test(name) && !names.includes(name)) names.push(name);
   }
@@ -1560,6 +1560,10 @@ async function planTeam(team: LiveTeam, source: CodingRunSource, width: number, 
     board.plannerRunId = planner.id;
     board.runs.push(castRef(planner, "planner", null));
     saveBoard(board);
+    // A given file the box would not copy is refused to every run of the
+    // team alike: said once, on the board, as a single run's start says it.
+    const refused = planner.inputs?.refused ?? [];
+    if (refused.length) bus.send(SYSTEM, { type: "note", text: `The device could not hand over ${refused.map((r) => `${r.name} (${r.code})`).join(", ")}, so no run of the team has ${refused.length === 1 ? "it" : "them"}.` });
   }
   const planned = await settle(team, planner.id);
   if (team.stopRequested) return null;
@@ -2664,6 +2668,9 @@ async function finishWork(team: LiveTeam, task: TeamTask, source: CodingRunSourc
   if (missing.length) {
     if (worktree) await removeWorktree(board.directory, worktree.path);
     const said = missing.map((name) => `${INPUT_MISSING} ${name}`);
+    // Not the team's work going wrong, so not toward MAX_ALERTS: a file
+    // nobody gave it would otherwise stop the team at its third task.
+    team.uncountedAlerts += 1;
     bus.send(SYSTEM, { type: "alert", task_id: task.task_id, reason: `${task.task_id} (${run.id}) could not start on its given files: ${said.join("; ")}` });
     bus.send(me, { type: "result", task_id: task.task_id, result: said.join("\n"), worker_id: run.id });
     bus.send(me, { type: "status_update", task_id: task.task_id, status: "failed", worker_id: run.id });

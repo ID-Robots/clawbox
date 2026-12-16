@@ -3125,7 +3125,8 @@ describe("the lead (coding_team_dynamic)", () => {
  * A file the box may hand a run — in the inputs tree's shared folder — and the
  * fake runner made to stage what each run is given the way `startRun`'s own
  * `stageInputs` does: `readInputPaths`, then the real `stageRunInputs` into
- * that run's inputs folder. `inRun` lists what is in a run's folder now.
+ * that run's inputs folder, the refused ones by name on the record. `inRun`
+ * lists what is in a run's folder now.
  */
 async function givenFile(name = "brief.md"): Promise<{ path: string; inRun: (runId: string) => string[] }> {
   const inputs = await import("@/lib/coding-run-inputs");
@@ -3135,7 +3136,8 @@ async function givenFile(name = "brief.md"): Promise<{ path: string; inRun: (run
   const start = runner.startRun.getMockImplementation()!;
   runner.startRun.mockImplementation(async (input: Record<string, unknown>) => {
     const run = await start(input);
-    await inputs.stageRunInputs(String(run.id), inputs.readInputPaths(input.inputs));
+    const staged = await inputs.stageRunInputs(String(run.id), inputs.readInputPaths(input.inputs));
+    run.inputs = { dir: staged.dir, shared: inputs.sharedInputsDir(), files: staged.staged, refused: staged.refused.map((r) => ({ name: path.basename(r.path), code: r.code })) };
     return run;
   });
   return { path: file, inRun: (runId) => inputs.listRunInputs(runId).map((f) => f.name) };
@@ -3192,6 +3194,24 @@ describe("files the team was given (TASK-3483)", () => {
     expect(done.tasks.find((t) => t.task_id === "t3")).toMatchObject({ origin: "lead", status: "complete" });
     const worker3 = done.runs.find((r) => r.role === "worker" && r.taskId === "t3")!;
     expect(given.inRun(worker3.id)).toEqual(["brief.md"]);
+  });
+
+  it("say once on the board which file the device would not hand over, and three tasks missing one do not stop the others at the alert ceiling", async () => {
+    const given = await givenFile();
+    const gone = path.join(root, "gone.png");
+    outcomes = [
+      { summary: JSON.stringify(["a", "b", "c", "d"].map((x) => ({ task_description: `Write ${x}.txt`, files_hint: [`${x}.txt`] }))) },
+      { summary: "input missing: gone.png" },
+      { summary: "input missing: gone.png" },
+      { summary: "input missing: gone.png" },
+      { summary: "d done", filesTouched: ["d.txt"] },
+    ];
+    const board = await team.startTeam({ goal: "Build it", directory: "site", source: "owner", inputs: [given.path, gone] });
+    const done = await finished(board.id);
+    expect(done.log.filter((e) => e.type === "note").map((e) => e.message)).toContain("The device could not hand over gone.png (not_a_file), so no run of the team has it.");
+    expect(done.alerts).toBe(3);
+    expect(done.tasks.map((t) => [t.task_id, t.status])).toEqual([["t1", "failed"], ["t2", "failed"], ["t3", "failed"], ["t4", "complete"]]);
+    expect(done.error).toBe("Tasks t1, t2, t3 failed.");
   });
 
   it("leave a team given none exactly as it was: no inputs on any run, the briefs as before, an 'input missing' line read like any result", async () => {
