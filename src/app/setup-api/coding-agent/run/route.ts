@@ -14,6 +14,9 @@ import { CODING_PROVIDERS, isCodingProvider } from "@/lib/coding-provider";
 
 export const dynamic = "force-dynamic";
 
+/** The file-system errors a hand-off's folder can meet, the only codes its failure is logged with. */
+const HANDOFF_ERROR_CODES = ["EACCES", "EPERM", "ENOENT", "ENOTDIR", "ENOSPC", "EDQUOT", "EROFS", "EIO"];
+
 /**
  * POST { task, projectId? | directory?, resumeRunId?, provider?, model?,
  * effort?, deliverable?, inputs?, experience?, fixCi? } → start a coding run.
@@ -124,14 +127,15 @@ export async function POST(request: Request) {
         { status: 400 },
       );
     }
-    // A resume continues in its run's folder, on its run's provider unless that is the box's own engine;
-    // under the local-only AI lock the request runs as it came (null).
+    // A resume continues in its run's folder, on its run's provider; one of a run on the box's own engine is
+    // refused. Under the local-only AI lock the request runs as it came (null).
     let handoff: Awaited<ReturnType<typeof settleLocalHandoff>>;
     try {
       handoff = await settleLocalHandoff({ task, projectId: body.projectId, directory: body.directory, provider: body.provider, model: body.model, resumeRunId: body.resumeRunId });
     } catch (err) {
-      // Only the error's code: its message carries a folder named after the task.
-      console.error("[coding-agent/run] hand-off failed:", (err as NodeJS.ErrnoException)?.code ?? "error");
+      // Only the error's code, and only one of these literals: its message carries a folder named after the task.
+      const code = (err as NodeJS.ErrnoException)?.code;
+      console.error("[coding-agent/run] hand-off failed:", HANDOFF_ERROR_CODES.find((known) => known === code) ?? "error");
       return NextResponse.json({ error: err instanceof Error ? err.message : "Could not prepare the hand-off" }, { status: 500 });
     }
     if (handoff && !handoff.ok) return NextResponse.json({ error: handoff.error, kind: "invalid", code: handoff.code }, { status: 400 });

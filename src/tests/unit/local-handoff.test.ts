@@ -39,6 +39,7 @@ vi.mock("@/lib/coding-agent", () => ({
 import {
   chatOnLocalModel,
   folderNameFor,
+  LOCAL_RESUME_TEXT,
   NO_CLOUD_PROVIDER_TEXT,
   pickHandoffProvider,
   settleLocalHandoff,
@@ -153,12 +154,13 @@ describe("settleLocalHandoff", () => {
     expect(fs.readdirSync(coding.base)).toEqual([]);
   });
 
-  it("moves a resume of a run on the box's own engine to the cloud default, in that run's folder, or refuses", async () => {
-    const answer = await settleLocalHandoff({ task: TASK, projectId: undefined, directory: undefined, provider: undefined, model: undefined, resumeRunId: "run-local" });
-    expect(answer).toEqual({ ok: true, projectId: null, directory: null, provider: "clawbox-ai", model: undefined });
+  it("refuses a resume of a run on the box's own engine, whatever provider it names, and keeps a cloud run's", async () => {
+    const refused = { ok: false, error: LOCAL_RESUME_TEXT, code: "local_resume" };
+    expect(await settleLocalHandoff({ task: TASK, projectId: undefined, directory: undefined, provider: undefined, model: undefined, resumeRunId: "run-local" })).toEqual(refused);
+    expect(await settleLocalHandoff({ task: TASK, projectId: undefined, directory: undefined, provider: "clawbox-ai", model: undefined, resumeRunId: "run-local" })).toEqual(refused);
     coding.ready = new Set(["local"]);
-    expect(await settleLocalHandoff({ task: TASK, projectId: undefined, directory: undefined, provider: undefined, model: undefined, resumeRunId: "run-local" }))
-      .toEqual({ ok: false, error: NO_CLOUD_PROVIDER_TEXT, code: "no_cloud_provider" });
+    expect(await settleLocalHandoff({ task: TASK, projectId: undefined, directory: undefined, provider: undefined, model: undefined, resumeRunId: "run-local" })).toEqual(refused);
+    expect(LOCAL_RESUME_TEXT).toMatch(/cannot be continued from this chat.*new task.*Coding Agent app/);
     // A resume of a cloud run keeps inheriting its provider, as it did.
     expect(await settleLocalHandoff({ task: TASK, projectId: undefined, directory: undefined, provider: undefined, model: "claude-opus-5-5", resumeRunId: "run-cloud" })).toBeNull();
     expect(fs.readdirSync(coding.base)).toEqual([]);

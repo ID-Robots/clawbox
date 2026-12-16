@@ -203,10 +203,17 @@ describe("a hand-off from the local chat model (TASK-3583)", () => {
   it("answers a hand-off that fails on the disk with a JSON 500, before any run", async () => {
     handoff.chatOnLocalModel.mockResolvedValue(true);
     handoff.settleLocalHandoff.mockRejectedValueOnce(Object.assign(new Error("EACCES: permission denied"), { code: "EACCES" }));
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
     const res = await POST(req({ auth: "bearer", body: { task: "Build a cube" } }));
     expect(res.status).toBe(500);
     expect(await res.json()).toMatchObject({ error: expect.stringContaining("EACCES") });
     expect(startRun).not.toHaveBeenCalled();
+    expect(logged).toHaveBeenLastCalledWith("[coding-agent/run] hand-off failed:", "EACCES");
+    // A code that is not one of the known ones is never written to the log as it came.
+    handoff.settleLocalHandoff.mockRejectedValueOnce(Object.assign(new Error("odd"), { code: "EACCES\n[coding-agent/run] forged line" }));
+    expect((await POST(req({ auth: "bearer", body: { task: "Build a cube" } }))).status).toBe(500);
+    expect(logged).toHaveBeenLastCalledWith("[coding-agent/run] hand-off failed:", "error");
+    logged.mockRestore();
   });
 
   it("asks the hand-off about a resume naming no provider, and runs it on the provider it settles", async () => {

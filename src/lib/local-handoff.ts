@@ -17,8 +17,11 @@
  *    ready is a refusal the model can relay.
  *
  * A resume keeps the folder of the run it continues and the provider it ran
- * on, unless that is the box's own engine. Under the owner's local-only AI
- * lock nothing is handed off: the request runs as it came.
+ * on. A run on the box's own engine cannot be continued from this chat: its
+ * conversation is kept where only that engine reads it, so on a cloud model
+ * the continuation would fail at once ("No conversation found"); it is refused
+ * in words the model can relay. Under the owner's local-only AI lock nothing
+ * is handed off: the request runs as it came.
  */
 
 import fs from "node:fs";
@@ -37,6 +40,9 @@ export const HANDOFF_PROVIDERS: readonly CodingProvider[] = ["clawbox-ai", "anth
 export const NO_CLOUD_PROVIDER_CODE = "no_cloud_provider";
 export const NO_CLOUD_PROVIDER_TEXT =
   "No cloud model is ready for coding runs on this ClawBox: connect Claude, Codex or ClawBox AI in the Coding Agent app.";
+export const LOCAL_RESUME_CODE = "local_resume";
+export const LOCAL_RESUME_TEXT =
+  "That coding run ran on this ClawBox's own engine, so it cannot be continued from this chat. Start it as a new task (it then runs on a cloud model), or continue it in the Coding Agent app.";
 
 /** Is the box's chat on the on-device llama.cpp model — the one whose turns are lean? */
 export async function chatOnLocalModel(): Promise<boolean> {
@@ -99,8 +105,12 @@ export async function settleLocalHandoff(input: {
   // Named as startRun reads it: undefined, null and "" name nothing.
   const namedProvider = input.provider !== undefined && input.provider !== null && input.provider !== "";
   const resumeRunId = typeof input.resumeRunId === "string" ? input.resumeRunId.trim() : "";
-  // A resume naming no provider keeps the one its run ran on, unless that is the box's own engine.
-  if (resumeRunId && !namedProvider && getRun(resumeRunId)?.provider !== "local") return null;
+  if (resumeRunId) {
+    // A run on the box's own engine: on any other provider its conversation is not there, so the run would fail.
+    if (getRun(resumeRunId)?.provider === "local") return { ok: false, error: LOCAL_RESUME_TEXT, code: LOCAL_RESUME_CODE };
+    // A resume naming no provider keeps the one its run ran on.
+    if (!namedProvider) return null;
+  }
 
   const [readiness, ownerDefault] = await Promise.all([checkReadiness(), getCodingProvider()]);
   const ready = (id: CodingProvider) => readiness.providers.some((p) => p.id === id && p.ready);
