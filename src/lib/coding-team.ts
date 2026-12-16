@@ -3039,7 +3039,8 @@ async function reviewTask(team: LiveTeam, task: TeamTask, source: CodingRunSourc
   const noReviewer = (reason: string): { verdict: "accepted"; notes: string } => {
     team.uncountedAlerts += 1;
     bus.send(SYSTEM, { type: "alert", task_id: task.task_id, reason: `No ${who} for ${task.task_id}: ${reason}` });
-    leaveUnchecked(team, task.task_id, `the ${who} could not start: ${reason}`, null);
+    // Only a list the review would have been asked for (the prompt's own rule).
+    if (opts.checker || checkerApplies(board, task.task_id, work.files)) leaveUnchecked(team, task.task_id, `the ${who} could not start: ${reason}`, null);
     return { verdict: "accepted", notes: `Accepted by rule: the ${who} could not start.` };
   };
   // The shell reviewer's throwaway worktree of the team's branch, or null in place.
@@ -3158,7 +3159,7 @@ async function reviewIn(
   }
   if (settled?.status !== "completed") {
     bus.send(SYSTEM, { type: "alert", task_id: task.task_id, reason: `The reviewer of ${task.task_id} (${run.id}) ended ${settled?.status ?? "without a record"}.` });
-    leaveUnchecked(team, task.task_id, `the reviewer ended ${settled?.status ?? "without a record"}`, run.id);
+    if (listed.length) leaveUnchecked(team, task.task_id, `the reviewer ended ${settled?.status ?? "without a record"}`, run.id);
     return { verdict: "accepted", notes: "Accepted by rule: the reviewer did not finish." };
   }
   const answer = await verdictOf(team, settled, `The reviewer of ${task.task_id}`, task.task_id, launch);
@@ -3166,7 +3167,7 @@ async function reviewIn(
   if (!underReview(board, task.task_id)) return dropped;
   if (!answer.ok) {
     bus.send(SYSTEM, { type: "alert", task_id: task.task_id, reason: answer.alert });
-    leaveUnchecked(team, task.task_id, `the reviewer gave no verdict: ${answer.reason}`, run.id);
+    if (listed.length) leaveUnchecked(team, task.task_id, `the reviewer gave no verdict: ${answer.reason}`, run.id);
     return { verdict: "accepted", notes: `Accepted by rule: ${answer.reason}` };
   }
   if (!listed.length) return answer.verdict;

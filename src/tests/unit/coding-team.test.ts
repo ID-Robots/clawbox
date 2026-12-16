@@ -5308,6 +5308,16 @@ describe("acceptance checks on a team's tasks (TASK-3451)", () => {
     expect(done.tasks[1].acceptance).toMatchObject({ state: "drafting", checks: [] });
   });
 
+  it("leaves a drafted list below the owner's size as it was when the reviewer does not finish: no unchecked record, no checker named", async () => {
+    const drafted = { minFiles: 3, given: false, checks: HELD, state: "ready", results: [], rounds: 0, fixRounds: 0, checkerRunId: null, checkedAt: null, note: null, chain: null, checkout: null };
+    outcomes = [{ summary: PLAN }, { summary: "index", filesTouched: ["index.html"], acceptance: drafted }, { summary: "app", filesTouched: ["app.js"] }];
+    reviews = [{ status: "failed", summary: null }];
+    const board = await team.startTeam({ goal: "g", directory: "site", source: "owner" });
+    const done = await finished(board.id);
+    expect(done.tasks[0].review?.notes).toBe("Accepted by rule: the reviewer did not finish.");
+    expect(done.tasks[0].acceptance).toMatchObject({ state: "ready", results: [], rounds: 0, checkerRunId: null });
+  });
+
   it("leaves a drafted list below the owner's size out of the review: the reviewer is not asked for it, and the verdict is its own", async () => {
     const drafted = { minFiles: 3, given: false, checks: HELD, state: "ready", results: [], rounds: 0, fixRounds: 0, checkerRunId: null, checkedAt: null, note: null, chain: null, checkout: null };
     outcomes = [{ summary: PLAN }, { summary: "index", filesTouched: ["index.html"], acceptance: drafted }, { summary: "app", filesTouched: ["app.js"] }];
