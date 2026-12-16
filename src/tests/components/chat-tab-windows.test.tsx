@@ -283,4 +283,16 @@ describe("chat tabs in windows of their own", () => {
     expect(closeMain).toHaveBeenCalledTimes(1);
     expect(closeWindow).toHaveBeenCalledTimes(1);
   });
+
+  it("marks every chat window as one the Screenshot app can pick (screenshot-chat-window-pick.test.tsx)", async () => {
+    window.localStorage.setItem(STORE_KEY, STORED);
+    render(
+      <>
+        <ChatPopup isOpen onClose={() => {}} />
+        <ChatPopup isOpen onClose={() => {}} windowSession={TAB} windowTitle="Lisbon trip" />
+      </>,
+    );
+    await waitFor(() => expect(screen.getAllByText(TAB_TEXT)).toHaveLength(2));
+    for (const popup of screen.getAllByTestId("chat-popup")) expect(popup).toHaveAttribute("data-chat-window");
+  });
 });

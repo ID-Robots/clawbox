@@ -8648,6 +8648,9 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     <NewAppCardSlot card={newApp} />
     <div
       data-testid="chat-popup"
+      // A window the Screenshot overlay can pick, like an app window (TASK-3648)
+      // — on the desktop: a phone's full-screen chat is the screen, not a window.
+      data-chat-window={mobile ? undefined : ''}
       // Hook for the phone-sized touch targets in globals.css (.chat-mobile).
       data-chat-mobile={mobile || undefined}
       data-chat-portrait={portraitComposer || undefined}
