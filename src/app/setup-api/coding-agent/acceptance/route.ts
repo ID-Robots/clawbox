@@ -18,7 +18,9 @@ export const dynamic = "force-dynamic";
  * draft. Refusals carry a stable `code`: the list's own (`bad_list`,
  * `too_few`, `too_many`, `bad_check`, `bad_text`, `bad_evidence`, 400), and the
  * run's — `off` (the owner's acceptance switch was off when the run was made)
- * and `not_editable` (finished, or already being checked), 409.
+ * and `not_editable` (finished, or already being checked), 409 — and
+ * `owner_list`, 403 `owner_only`, to the assistant replacing a list the
+ * owner set: weakening the check on its own work is the owner's alone.
  *
  * The session check, the `id` alias, the 404 and the owner gate are the
  * factory's (coding-agent-route.ts): agent-callable, with a run the OWNER
@@ -43,6 +45,8 @@ export const POST = runLifecycleRoute({
       return NextResponse.json({ ok: true, run });
     } catch (err) {
       if (err instanceof AcceptanceChoiceError) {
+        // The owner's own list, refused to the assistant like the factory's owner gate.
+        if (err.code === "owner_list") return NextResponse.json({ error: err.message, kind: "owner_only", code: err.code }, { status: 403 });
         return NextResponse.json({ error: err.message, kind: err.kind, code: err.code }, { status: httpStatusForCodingError(err.kind) });
       }
       throw err;

@@ -104,6 +104,17 @@ describe("refusals", () => {
     expect(lib.getRun(draft.id)?.acceptance?.checks).toEqual([]);
   });
 
+  it("is 403 owner_only to the bearer replacing a list the OWNER set on the assistant's run, and changes nothing", async () => {
+    const draft = await lib.createDraftRun({ task: "build", projectId: "site", source: "agent" });
+    expect((await POST(post({ runId: draft.id, checks: CHECKS }, { origin: "http://localhost" }))).status).toBe(200);
+    const res = await POST(post({ runId: draft.id, checks: [{ text: "true exits 0", evidence: "command" }] }, { auth: "bearer" }));
+    expect(res.status).toBe(403);
+    expect(await res.json()).toMatchObject({ kind: "owner_only", code: "owner_list" });
+    expect(lib.getRun(draft.id)?.acceptance?.checks.map((c) => [c.text, c.origin])).toEqual([["npm test passes", "owner"], ["the home page shows the new header", "owner"]]);
+    // The owner may still change their own list.
+    expect((await POST(post({ runId: draft.id, checks: CHECKS.slice(0, 1) }, { origin: "http://localhost" }))).status).toBe(200);
+  });
+
   it("is 403 cross_origin from another origin's page", async () => {
     const draft = await lib.createDraftRun({ task: "build", projectId: "site", source: "owner" });
     const res = await POST(post({ runId: draft.id, checks: CHECKS }, { origin: "https://elsewhere.example" }));

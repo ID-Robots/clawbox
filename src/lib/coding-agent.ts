@@ -3992,7 +3992,7 @@ export class ExperienceChoiceError extends CodingAgentError {
  * 409: nothing is wrong with the list, the run cannot take one now.
  */
 export class AcceptanceChoiceError extends CodingAgentError {
-  constructor(readonly code: AcceptanceRefusalCode | "off" | "not_editable", message: string) {
+  constructor(readonly code: AcceptanceRefusalCode | "off" | "not_editable" | "owner_list", message: string) {
     super(code === "off" || code === "not_editable" ? "busy" : "invalid", message);
     this.name = "AcceptanceChoiceError";
   }
@@ -13061,6 +13061,11 @@ export function setRunAcceptance(id: string, raw: unknown, source: CodingRunSour
     throw new AcceptanceChoiceError("not_editable", "These acceptance checks can no longer be changed: the run has finished, or its checker has already looked at them.");
   }
   const by = source === "owner" ? "owner" : "assistant";
+  // A list the owner set is the owner's to change: the assistant must not be
+  // able to weaken the check on its own work (as with the switch and the size).
+  if (by === "assistant" && a.checks.some((c) => c.origin === "owner")) {
+    throw new AcceptanceChoiceError("owner_list", "These acceptance checks were set by the owner, so only the owner can change them.");
+  }
   const read = readAcceptanceInput(raw, by, { previous: a.checks });
   if (read === null) throw new AcceptanceChoiceError("too_few", "Give at least 1 acceptance check.");
   if (!read.ok) throw new AcceptanceChoiceError(read.code, read.error);
