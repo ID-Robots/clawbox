@@ -48,6 +48,8 @@ const runner = vi.hoisted(() => ({
   getAcceptanceChecks: vi.fn(),
   getAcceptanceMinFiles: vi.fn(),
   waitForRunHome: vi.fn(),
+  // A run's settle chain past its verdict (its pull request, the merge home): over, unless a case says not.
+  runChainOpen: vi.fn(() => false),
 }));
 /** How many runs a team may have going at once: the box's own number unless a case says otherwise (read on every use, reset before each case). */
 const teamSlots = vi.hoisted(() => ({ value: null as number | null }));
@@ -5524,6 +5526,19 @@ describe("acceptance checks on a team's tasks (TASK-3451)", () => {
       expect(done.status).toBe("done");
       expect(done.tasks[0]).toMatchObject({ status: "complete", result: "Fixed the <title>.", review: { verdict: "accepted" } });
       expect(done.tasks[0].acceptance).toMatchObject({ state: "passed", rounds: 2, fixRounds: 1 });
+    });
+
+    it("never accepts the task while its run is still landing — checks passed, the chain still opening its pull request — when the waits run out", async () => {
+      inSite();
+      const passed = { ...checking, state: "passed", rounds: 1, checkerRunId: "run-0000000b", checkedAt: 9, results: results(["pass", "<title>Site</title>"]) };
+      outcomes = [{ summary: ONE_TASK }, { summary: "Built index.html.", filesTouched: [`${site}/index.html`], writes: { "index.html": "<title>Site</title>" }, acceptance: passed }];
+      runner.waitForRunHome.mockImplementation(async (id: string) => runs.get(id) ?? null);
+      runner.runChainOpen.mockImplementation(() => true);
+      const board = await team.startTeam({ goal: "Scaffold the site", directory: "site", source: "owner" });
+      const done = await finished(board.id);
+      expect(done.status).not.toBe("done");
+      expect(done.tasks[0].review?.verdict).not.toBe("accepted");
+      expect(done.tasks[0].result).toMatch(/still landing/);
     });
 
     it("never accepts the task while its checks are still being checked when the waits run out", async () => {

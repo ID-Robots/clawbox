@@ -99,6 +99,7 @@ import {
   queueRunMessage,
   readTokenBreakdown,
   resolveWorkingDirectory,
+  runChainOpen,
   RUN_IDLE_TIMEOUT_MS,
   SlotsFullError,
   startRun,
@@ -2192,10 +2193,16 @@ async function runAsSingleRun(team: LiveTeam, tasks: readonly TeamTask[], source
   // Its checker still at work when the waits ran out: the run is not judged
   // finished, so no task is accepted on it — the owner decides what next.
   const stillChecking = ranOk && checksInFlight(final);
-  const ok = last?.status === "completed" && !stillChecking;
+  // …nor while a run held to checks is still landing: its verdict is in, but
+  // the chain after it (the pull request, the merge home) is not over, so
+  // where the work is cannot be judged yet.
+  const stillLanding = ranOk && !stillChecking && !!final?.acceptance && runChainOpen(run.id);
+  const ok = last?.status === "completed" && !stillChecking && !stillLanding;
   const result = stillChecking
     ? `Its acceptance checks were still being checked when the team's wait for the run (${run.id}) ran out, so the task is not accepted.`
-    : last?.summary?.trim() || last?.error || (ok ? "(no summary)" : `The run ended ${last?.status ?? "without a record"}.`);
+    : stillLanding
+      ? `Its acceptance checks passed, but the run (${run.id}) was still landing — its pull request or merge home not done — when the team's wait ran out, so the task is not accepted.`
+      : last?.summary?.trim() || last?.error || (ok ? "(no summary)" : `The run ended ${last?.status ?? "without a record"}.`);
   // Finished, and gave up on its checks: its own checker already had its fix
   // round(s) and asked the round hook with the run's id, so the team asks
   // nothing more and offers nothing more — each task is rejected, naming them.
