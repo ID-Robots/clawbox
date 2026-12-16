@@ -357,6 +357,17 @@ interface ChatPopupProps {
   onThinkingChange?: (thinking: boolean) => void
   onPanelModeChange?: (panelWidth: number) => void
   initialPanelWidth?: number
+  /** The screen edge the docked panel stands against (TASK-3648); the desktop remembers it. */
+  dockSide?: 'left' | 'right'
+  /** The owner docked the chat to this side. */
+  onDockSideChange?: (side: 'left' | 'right') => void
+  /**
+   * The strip a docked chat takes on the right or the left, for a floating
+   * chat — a tab's own window beside the docked one — to snap clear of, as
+   * the app windows do (ChromeWindow's `rightInset`).
+   */
+  rightInset?: number
+  leftInset?: number
   /**
    * Where the FLOATING popup stands in the desktop's stacking order.
    *
@@ -1047,7 +1058,7 @@ function shownCodingCardIds(transcript: HTMLElement | null): string[] {
   return Array.from(transcript.querySelectorAll(CODING_CARD_SELECTOR), el => el.getAttribute('data-run-id') ?? '')
 }
 
-function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, terminal = true, onOpenFull, onOpenSettingsSection, onThinkingChange, onPanelModeChange, initialPanelWidth, floatingZIndex, onFocus, mascotX, mobile = false, trayMode = false, windowSession, windowTitle, windowAt, onOpenInWindow }: ChatPopupProps) {
+function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, terminal = true, onOpenFull, onOpenSettingsSection, onThinkingChange, onPanelModeChange, initialPanelWidth, dockSide = 'right', onDockSideChange, rightInset = 0, leftInset = 0, floatingZIndex, onFocus, mascotX, mobile = false, trayMode = false, windowSession, windowTitle, windowAt, onOpenInWindow }: ChatPopupProps) {
   const { t, locale } = useT()
   // A tab opened in a window of its own (see `windowSession`). Fixed for the
   // popup's life: the desktop mounts one popup per window.
@@ -1950,18 +1961,20 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
   // at the default.
   const widthBeforeUndockRef = useRef<number | null>(null)
 
-  const togglePanelMode = useCallback(() => {
+  // Docks to `side` (Dock to left / Dock to right), or undocks a docked panel.
+  const togglePanelMode = useCallback((side: 'left' | 'right') => {
     if (panelMode) {
       widthBeforeUndockRef.current = panelWidth
       setPanelWidth(null)
       onPanelModeChange?.(0)
     } else {
       const width = widthBeforeUndockRef.current ?? DEFAULT_PANEL_WIDTH
+      onDockSideChange?.(side)
       setPanelWidth(width)
       onPanelModeChange?.(width)
     }
     setPos(null)
-  }, [panelMode, panelWidth, onPanelModeChange])
+  }, [panelMode, panelWidth, onPanelModeChange, onDockSideChange])
 
   const handlePanelResizeStart = useCallback((e: React.MouseEvent | React.TouchEvent) => {
     e.preventDefault()
@@ -1971,11 +1984,14 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     // The width the last move wrote, for a gesture that ends without a point
     // of its own to read (see `onCancel`).
     let lastW: number | null = null
+    // The handle is the edge facing the desktop: dragging it toward the
+    // desktop widens the panel — leftward on the right, rightward on the left.
+    const toward = dockSide === 'left' ? -1 : 1
     const onMove = (ev: MouseEvent | TouchEvent) => {
       const cx = 'touches' in ev ? ev.touches[0].clientX : (ev as MouseEvent).clientX
       // At most 60% of the screen it docks on: the MAIN monitor over a row of
       // monitors, where 60% of the whole row covered the main one and more.
-      const newW = Math.max(MIN_CHAT_WIDTH, Math.min(startW - (cx - startX), dockedChatMaxWidth()))
+      const newW = Math.max(MIN_CHAT_WIDTH, Math.min(startW - toward * (cx - startX), dockedChatMaxWidth()))
       lastW = newW
       // Direct DOM update during drag — no React re-renders
       if (popupRef.current) popupRef.current.style.width = newW + 'px'
@@ -1991,7 +2007,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
       detach()
       // Commit final width to React state + notify parent
       const cx = 'changedTouches' in ev ? ev.changedTouches[0].clientX : (ev as MouseEvent).clientX
-      const finalW = Math.max(MIN_CHAT_WIDTH, Math.min(startW - (cx - startX), dockedChatMaxWidth()))
+      const finalW = Math.max(MIN_CHAT_WIDTH, Math.min(startW - toward * (cx - startX), dockedChatMaxWidth()))
       setPanelWidth(finalW)
       onPanelModeChange?.(finalW)
     }
@@ -2011,7 +2027,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     window.addEventListener('touchmove', onMove)
     window.addEventListener('touchend', onUp)
     window.addEventListener('touchcancel', onCancel)
-  }, [onPanelModeChange])
+  }, [onPanelModeChange, dockSide])
 
   const onDragStart = useCallback((e: React.PointerEvent) => {
     e.preventDefault()
@@ -2054,7 +2070,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
       }
       moved = { x: next.x, y: next.y }
       placeFloating(el, moved)
-      const target = snapTargetAt(ev.clientX, ev.clientY, 0, shownTarget)
+      const target = snapTargetAt(ev.clientX, ev.clientY, rightInset, shownTarget, leftInset)
       if (target !== shownTarget) {
         shownTarget = target
         setSnapPreview(target)
@@ -2075,9 +2091,9 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
       // pointerup can arrive without a preceding pointermove (a click that
       // barely moved), and reusing a stale preview would snap on a drag that
       // never reached an edge.
-      const zone = getSnapZone(ev.clientX, ev.clientY)
+      const zone = getSnapZone(ev.clientX, ev.clientY, rightInset, leftInset)
       // On the monitor the chat was dropped on.
-      const rect = getSnapRect(zone, 0, { x: ev.clientX, y: ev.clientY })
+      const rect = getSnapRect(zone, rightInset, { x: ev.clientX, y: ev.clientY }, leftInset)
       if (!rect) {
         if (moved) setPos(moved)
         return
@@ -2112,7 +2128,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     window.addEventListener('pointermove', onMove)
     window.addEventListener('pointerup', onUp)
     window.addEventListener('pointercancel', onCancel)
-  }, [])
+  }, [rightInset, leftInset])
 
   const handleResizeStart = useCallback((edge: string, e: React.MouseEvent | React.TouchEvent) => {
     e.preventDefault()
@@ -8067,7 +8083,8 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
   const defaultLeft = Math.max(main.x + 8, Math.min(mascotCenterPx - size.w / 2, main.x + main.width - size.w - 8))
   const posStyle: React.CSSProperties = panelMode
     ? {
-        right: DESKTOP_GAP + ins.right,
+        // Against the edge it was docked to (`dockSide`).
+        ...(dockSide === 'left' ? { left: DESKTOP_GAP + ins.left } : { right: DESKTOP_GAP + ins.right }),
         // Under the kiosk bar on the laptop while it is up; the bar's height
         // is 0 everywhere else, so this is the old DESKTOP_GAP there.
         top: barInset + DESKTOP_GAP + ins.top,
@@ -8091,7 +8108,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
   // instead of from the popup's centre.
   const anchorLeft = pos ? pos.x : (trayMode ? main.x + main.width - size.w - 8 : defaultLeft)
   const originX = Math.max(20, Math.min(mascotCenterPx - anchorLeft, size.w - 20))
-  const transformOrigin = panelMode ? 'right center' : mobile ? 'center bottom' : `${originX}px bottom`
+  const transformOrigin = panelMode ? `${dockSide} center` : mobile ? 'center bottom' : `${originX}px bottom`
 
   // Shared actions retain the same behaviour in both responsive layouts.
   const renderAttachmentButton = () => (
@@ -8498,7 +8515,9 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     if (!onOpenInWindow || activeTabKey === null || !activeTabEntry) return
     const r = popupRef.current?.getBoundingClientRect()
     const leftOf = r ? r.left - DESKTOP_GAP - size.w : 0
-    const x = !r ? 0 : panelMode ? Math.max(VIEWPORT_MARGIN, leftOf) : leftOf >= VIEWPORT_MARGIN ? leftOf : r.right + DESKTOP_GAP
+    const x = !r ? 0
+      : panelMode ? (dockSide === 'left' ? r.right + DESKTOP_GAP : Math.max(VIEWPORT_MARGIN, leftOf))
+      : leftOf >= VIEWPORT_MARGIN ? leftOf : r.right + DESKTOP_GAP
     const at = r ? clampFloatingRect({ x, y: r.top, width: size.w, height: size.h }, VIEWPORT_MARGIN) : null
     onOpenInWindow(activeTabKey, activeTabLabel, at)
     void switchSession(mainSessionKey)
@@ -9038,11 +9057,32 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
           </svg>
         </button>
         )}
-        {/* The dock is the main chat's; a tab's own window floats. */}
+        {/* The dock is the main chat's; a tab's own window floats. Floating,
+            the chat docks to either side (TASK-3648); docked, the one button
+            undocks it, from whichever side. */}
+        {!mobile && !pinned && !panelMode && (
+          <button
+            onPointerDown={stopHeaderDrag}
+            onClick={() => togglePanelMode('left')}
+            title={tr('chat.dockToLeft', 'Dock to left')}
+            style={{
+              background: 'none', border: 'none', color: 'rgba(255,255,255,0.4)',
+              cursor: 'pointer', padding: 4, borderRadius: 6,
+              display: 'flex', alignItems: 'center', justifyContent: 'center',
+            }}
+            onMouseEnter={(e) => { e.currentTarget.style.color = '#fff'; e.currentTarget.style.background = 'rgba(255,255,255,0.1)' }}
+            onMouseLeave={(e) => { e.currentTarget.style.color = 'rgba(255,255,255,0.4)'; e.currentTarget.style.background = 'none' }}
+          >
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <rect x="3" y="3" width="18" height="18" rx="2" />
+              <line x1="9" y1="3" x2="9" y2="21" />
+            </svg>
+          </button>
+        )}
         {!mobile && !pinned && (
           <button
             onPointerDown={stopHeaderDrag}
-            onClick={togglePanelMode}
+            onClick={() => togglePanelMode('right')}
             title={panelMode ? tr('chat.undockPanel', 'Undock panel') : tr('chat.dockToRight', 'Dock to right')}
             style={{
               background: panelMode ? 'rgba(249,115,22,0.2)' : 'none',
@@ -9056,7 +9096,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
           >
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
               <rect x="3" y="3" width="18" height="18" rx="2" />
-              <line x1="15" y1="3" x2="15" y2="21" />
+              <line x1={panelMode && dockSide === 'left' ? 9 : 15} y1="3" x2={panelMode && dockSide === 'left' ? 9 : 15} y2="21" />
             </svg>
           </button>
         )}
@@ -10201,13 +10241,14 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
           app windows draw, portalled so the popup's own overflow cannot clip
           it. */}
       {!mobile && !panelMode && snapPreview && createPortal(
-        <SnapPreviewOverlay zone={snapPreview.zone} at={snapPreview.at} />,
+        <SnapPreviewOverlay zone={snapPreview.zone} at={snapPreview.at} rightInset={rightInset} leftInset={leftInset} />,
         document.body,
       )}
 
-      {/* Left-edge resize for panel mode */}
+      {/* Panel-mode resize, on the edge facing the desktop: the left one when
+          docked right, the right one when docked left. */}
       {!mobile && panelMode && (
-        <div className="absolute left-0 top-0 bottom-0 w-1.5 cursor-ew-resize hover:bg-orange-500/30 transition-colors" onMouseDown={handlePanelResizeStart} onTouchStart={handlePanelResizeStart} />
+        <div className={`absolute ${dockSide === 'left' ? 'right-0' : 'left-0'} top-0 bottom-0 w-1.5 cursor-ew-resize hover:bg-orange-500/30 transition-colors`} data-testid="chat-panel-resize" onMouseDown={handlePanelResizeStart} onTouchStart={handlePanelResizeStart} />
       )}
 
       {/* Resize edges — desktop only, not in panel mode */}

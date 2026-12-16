@@ -418,6 +418,7 @@ const table: Record<string, string> = {
   "chat.connectionFailed": "接続に失敗しました",
   "chat.desktop": "デスクトップ",
   "chat.detailsSummary": "詳細",
+  "chat.dockToLeft": "左に固定",
   "chat.dockToRight": "右に固定",
   "chat.downloadAudio": "音声をダウンロード",
   "chat.downloadFile": "ファイルをダウンロード",

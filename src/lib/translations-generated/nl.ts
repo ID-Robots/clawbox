@@ -418,6 +418,7 @@ const table: Record<string, string> = {
   "chat.connectionFailed": "Verbinding mislukt",
   "chat.desktop": "Bureaublad",
   "chat.detailsSummary": "Details",
+  "chat.dockToLeft": "Links vastzetten",
   "chat.dockToRight": "Rechts vastzetten",
   "chat.downloadAudio": "Audio downloaden",
   "chat.downloadFile": "Bestand downloaden",

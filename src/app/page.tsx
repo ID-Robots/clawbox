@@ -720,6 +720,7 @@ interface DesktopWindowProps {
   title: string;
   isActive: boolean;
   rightInset: number;
+  leftInset: number;
   settingsUi?: UISettings;
   installedApps?: string[];
   actions: WindowActions;
@@ -734,7 +735,7 @@ interface DesktopWindowProps {
  * on every desktop render, and every ChromeWindow removed and re-added its
  * window listeners for each one.
  */
-const DesktopWindow = memo(function DesktopWindow({ win, app, title, isActive, rightInset, settingsUi, installedApps, actions }: DesktopWindowProps) {
+const DesktopWindow = memo(function DesktopWindow({ win, app, title, isActive, rightInset, leftInset, settingsUi, installedApps, actions }: DesktopWindowProps) {
   const id = win.id;
   const onClose = useCallback(() => actions.close(id), [actions, id]);
   const onFocus = useCallback(() => actions.focus(id), [actions, id]);
@@ -779,6 +780,7 @@ const DesktopWindow = memo(function DesktopWindow({ win, app, title, isActive, r
       onGeometryChange={onGeometryChange}
       minimized={win.minimized}
       rightInset={rightInset}
+      leftInset={leftInset}
       maximizeSignal={win.maximizeNonce}
       windowId={id}
       initialMaximized={win.maximized}
@@ -805,7 +807,7 @@ interface ChatTabWindowEntry {
  * the session once, the way DesktopWindow is, so a desktop render does not
  * re-render every conversation on screen.
  */
-const ChatTabWindow = memo(function ChatTabWindow({ entry, chatUser, orgMember, terminal, onOpenSettingsSection, onRaise, onClose }: {
+const ChatTabWindow = memo(function ChatTabWindow({ entry, chatUser, orgMember, terminal, onOpenSettingsSection, onRaise, onClose, rightInset, leftInset }: {
   entry: ChatTabWindowEntry;
   chatUser: string | null;
   orgMember: boolean;
@@ -813,6 +815,9 @@ const ChatTabWindow = memo(function ChatTabWindow({ entry, chatUser, orgMember, 
   onOpenSettingsSection: (section: "ai" | "localAi") => void;
   onRaise: (session: string) => void;
   onClose: (session: string) => void;
+  /** The docked chat's strip, which a window snapped to an edge stays clear of. */
+  rightInset: number;
+  leftInset: number;
 }) {
   const { session } = entry;
   const focus = useCallback(() => onRaise(session), [onRaise, session]);
@@ -830,6 +835,8 @@ const ChatTabWindow = memo(function ChatTabWindow({ entry, chatUser, orgMember, 
       windowSession={session}
       windowTitle={entry.title}
       windowAt={entry.at}
+      rightInset={rightInset}
+      leftInset={leftInset}
     />
   );
 });
@@ -1339,6 +1346,7 @@ function ChromeDesktopInner() {
         // every way back — off the left edge. The viewport is read here rather
         // than from `isMobile`, whose resize effect may not have run yet when
         // this answer lands.
+        if (data.ui_chat_dock_side === "left") setChatDockSide("left");
         const phone = typeof window !== "undefined" && window.innerWidth < 768;
         dockWidthRef.current = Number(data.ui_chat_panel_width) || 0;
         if (!phone && data.ui_chat_panel_width && Number(data.ui_chat_panel_width) > 0) {
@@ -1622,6 +1630,8 @@ function ChromeDesktopInner() {
   // ─── Chat (mascot click toggles chat popup) ───
   const [chatOpen, setChatOpen] = useState(false);
   const [chatPanelWidth, setChatPanelWidth] = useState(0);
+  // The edge the chat docks to (TASK-3648), remembered as `ui_chat_dock_side`.
+  const [chatDockSide, setChatDockSide] = useState<"left" | "right">("right");
   const [mascotX, setMascotX] = useState(85);
   const handleChatPanelModeChange = useCallback((panelWidth: number) => setChatPanelWidth(panelWidth), []);
   // Stable, so the memo() on ChatPopup and on the Mascot holds: written inline
@@ -1897,6 +1907,9 @@ function ChromeDesktopInner() {
   // Over a row of monitors the strip is the width the chat is DRAWN at, held to
   // the main monitor (`dockedChatWidth`); the owner's width is what persists.
   const chatPanelInset = !isMobile && chatPanelWidth > 0 ? dockedChatWidth(chatPanelWidth, deskScreens !== null) + CHAT_PANEL_GAP : 0;
+  // Reserved on the side the chat is docked to (TASK-3648).
+  const chatRightInset = chatDockSide === "left" ? 0 : chatPanelInset;
+  const chatLeftInset = chatDockSide === "left" ? chatPanelInset : 0;
   const [iconPositions, setIconPositions] = useState<IconLayout>({});
   const [draggingIcon, setDraggingIcon] = useState<string | null>(null);
   const [dragPos, setDragPos] = useState<{ x: number; y: number } | null>(null);
@@ -1980,6 +1993,7 @@ function ChromeDesktopInner() {
     if (chatOpen) dockWidthRef.current = chatPanelWidth || 0;
     savePreferences({ ui_chat_panel_width: dockWidthRef.current, ui_chat_open: chatOpen ? 1 : 0 });
   }, [chatPanelWidth, chatOpen, savePreferences]);
+  useEffect(() => { savePreferences({ ui_chat_dock_side: chatDockSide }); }, [chatDockSide, savePreferences]);
 
   // ─── Marquee selection ───
   // Lazy, so a render does not build a Set only to throw it away.
@@ -4843,7 +4857,7 @@ function ChromeDesktopInner() {
           mascotX for a frame right after opening, flashing the popup to the wrong
           corner before it settled. */}
       {!isMobile && ownerApis && (
-        <Mascot frozen={chatOpen} rightInset={chatPanelInset} onTap={handleMascotTap} />
+        <Mascot frozen={chatOpen} rightInset={chatRightInset} leftInset={chatLeftInset} onTap={handleMascotTap} />
       )}
       {/* Mounted once /users/me has said who is signed in: the chat is that
           person's own — their main conversation, their tabs, their cached
@@ -4860,6 +4874,8 @@ function ChromeDesktopInner() {
           onOpenSettingsSection={openSettingsSection}
           onPanelModeChange={handleChatPanelModeChange}
           initialPanelWidth={chatPanelWidth}
+          dockSide={chatDockSide}
+          onDockSideChange={setChatDockSide}
           floatingZIndex={chatZIndex}
           onFocus={raiseChat}
           mascotX={mascotHidden ? 85 : mascotX}
@@ -4879,6 +4895,8 @@ function ChromeDesktopInner() {
           onOpenSettingsSection={openSettingsSection}
           onRaise={raiseChatWindow}
           onClose={closeChatWindow}
+          rightInset={chatRightInset}
+          leftInset={chatLeftInset}
         />
       ))}
 
@@ -4954,7 +4972,8 @@ function ChromeDesktopInner() {
               app={app}
               title={resolveAppName(app)}
               isActive={win.id === activeWindowId}
-              rightInset={chatPanelInset}
+              rightInset={chatRightInset}
+              leftInset={chatLeftInset}
               settingsUi={app.type === "settings" ? settingsUi : undefined}
               installedApps={app.type === "store" ? installedApps : undefined}
               actions={windowActions}

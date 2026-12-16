@@ -1200,6 +1200,7 @@ export const desktopTranslations: Record<Locale, Record<string, string>> = {
     "mascot.menuHide": "Hide mascot",
     "chat.attachFile": "Attach file",
     "chat.dockToRight": "Dock to right",
+    "chat.dockToLeft": "Dock to left",
     "chat.undockPanel": "Undock panel",
     "chat.openInWindow": "Open in new window",
     "chat.openFullUi": "Open full UI",

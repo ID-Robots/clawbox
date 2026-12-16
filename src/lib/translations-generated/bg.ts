@@ -418,6 +418,7 @@ const table: Record<string, string> = {
   "chat.connectionFailed": "Неуспешно свързване",
   "chat.desktop": "Работен плот",
   "chat.detailsSummary": "Подробности",
+  "chat.dockToLeft": "Закачи вляво",
   "chat.dockToRight": "Закачи вдясно",
   "chat.downloadAudio": "Изтегли аудиото",
   "chat.downloadFile": "Изтегли файла",
