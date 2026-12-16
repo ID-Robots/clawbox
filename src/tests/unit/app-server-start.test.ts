@@ -813,4 +813,29 @@ http.createServer((_q, r) => r.end("ok")).listen(Number(process.env.PORT), "127.
     await keys.revokeAppKey("hello-app");
     expect(await startAndRead()).toEqual({ base: null, key: null });
   });
+
+  it("retires the key every failed start handed out, without turning the app off", async () => {
+    // Writes down the key it was handed, then exits before listening.
+    fs.writeFileSync(path.join(project, "fail-env.js"), `require("fs").writeFileSync("handed.json", JSON.stringify({ key: process.env.CLAWBOX_AI_KEY ?? null })); process.exit(3);`);
+    const failedStart = async () => {
+      const outcome = await start.registerOrStartServerApp({ id: "hello-app", directory: project, manifest: manifestFor(await freePort(), "node fail-env.js"), searchPath, noScope: true });
+      expect(outcome).toMatchObject({ ok: false, reason: "not_listening" });
+      return JSON.parse(fs.readFileSync(path.join(project, "handed.json"), "utf-8")).key as string;
+    };
+    const keys = await import("@/lib/local-ai-app-keys");
+
+    // The first start, and the retry after it: each one's key opens nothing.
+    const first = await failedStart();
+    expect(first).toMatch(/^clawbox-app-[0-9a-f]{64}$/);
+    const second = await failedStart();
+    expect(second).toMatch(/^clawbox-app-[0-9a-f]{64}$/);
+    expect(second).not.toBe(first);
+    expect(await keys.verifyAppKey(first)).toEqual({ ok: false, reason: "unknown" });
+    expect(await keys.verifyAppKey(second)).toEqual({ ok: false, reason: "unknown" });
+
+    // Not revoked: the start that comes up gets a key of its own, and it works.
+    const seen = await startAndRead();
+    expect([first, second]).not.toContain(seen.key);
+    expect(await keys.verifyAppKey(seen.key)).toMatchObject({ ok: true, record: { app: "hello-app", revokedAt: null } });
+  });
 });

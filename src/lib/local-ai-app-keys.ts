@@ -202,7 +202,8 @@ function assertAppId(app: string): void {
  * The app's key, made the first time it is asked for, or null when the owner
  * revoked it. Revocation sticks: the next start of the app gets null too. The
  * same app gets the same key every time (unless the Local AI token itself
- * changes, when the stored hash follows the new key).
+ * changes, when the stored hash follows the new key, or `retireAppKey` moved
+ * the app to its next key).
  */
 export async function issueAppKey(app: string): Promise<string | null> {
   assertAppId(app);
@@ -299,5 +300,23 @@ export async function revokeAppKey(app: string): Promise<AppKeyView | null> {
       await writeStore(records);
     }
     return view(record);
+  });
+}
+
+/**
+ * Retire the key the app was handed WITHOUT turning the app off, as revoking
+ * would: the record moves to its next generation, so that key opens nothing
+ * from now on and the app's next ask gets a new one. Its usage stays. A
+ * revoked app stays revoked; an app with no record is left alone.
+ */
+export async function retireAppKey(app: string): Promise<void> {
+  assertAppId(app);
+  await serialized(async () => {
+    const records = await readStore();
+    const record = records.find((r) => r.app === app);
+    if (!record || record.revokedAt) return;
+    record.generation += 1;
+    record.keyHash = hashKey(deriveAppKey(app, record.generation));
+    await writeStore(records);
   });
 }

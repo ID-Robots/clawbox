@@ -68,7 +68,7 @@ import { findSystemdTool, probeSystemdRun, scopeEnv } from "@/lib/coding-run-uni
 import { isInside } from "@/lib/file-guard";
 import { appMemoryLimits } from "@/lib/box-memory-policy";
 import { clearAppStartFailure, recordAppStartFailure } from "@/lib/app-start-failure";
-import { APP_AI_BASE_PATH, issueAppKey } from "@/lib/local-ai-app-keys";
+import { APP_AI_BASE_PATH, issueAppKey, retireAppKey } from "@/lib/local-ai-app-keys";
 import { getLocalAiProxyRootUrl } from "@/lib/local-ai-proxy-url";
 
 /** Every unit this module is ever allowed to name. */
@@ -1074,9 +1074,17 @@ export async function registerOrStartServerApp(input: StartServerAppInput): Prom
   } else if (first.reason !== "not_listening") {
     return first;
   }
+  // The start hands the command the app's local AI key (appLocalAiEnv). A
+  // launch that does not come up, or is not registered after all, keeps no
+  // working key: it is retired, and the app's next start gets a new one.
   const started = await startServerApp(input);
-  if (!started.ok) return { ok: false, reason: "not_listening", detail: started.detail };
-  return registerServerApp({ id, directory, manifest });
+  const outcome: RegisterOutcome = started.ok
+    ? await registerServerApp({ id, directory, manifest })
+    : { ok: false, reason: "not_listening", detail: started.detail };
+  if (!outcome.ok) {
+    await retireAppKey(id).catch((err) => console.warn(`[app-server-start] ${id}: the failed start's local AI key was not retired: ${err instanceof Error ? err.message : String(err)}`));
+  }
+  return outcome;
 }
 
 /**
