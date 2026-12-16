@@ -28,7 +28,8 @@ import { setAcceptanceRoundHook } from "@/lib/coding-acceptance-check";
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 40_000 });
 
 const announceCodingAgent = vi.hoisted(() => vi.fn(async (run: { id: string; status: string }) => { void run; }));
-vi.mock("@/lib/coding-agent-notify", () => ({ announceCodingAgent }));
+// The chat's ending line too (a paused run the owner stops): not this file's subject.
+vi.mock("@/lib/coding-agent-notify", () => ({ announceCodingAgent, announceCodingRunToChat: vi.fn(async () => {}) }));
 vi.mock("@/lib/mem-available", () => ({ memAvailableMb: vi.fn(async () => 8000) }));
 vi.mock("@/lib/project-icon", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/project-icon")>()),
@@ -1095,6 +1096,24 @@ describe("runChainOpen — the runs route's chainOpen", () => {
     const run = await settledForGood(started.id);
     expect(run.acceptance?.state).toBe("unchecked");
     expect(lib.runChainOpen(started.id)).toBe(false);
+  });
+
+  it("stays true while the run's automatic review pass is paused before the checker starts, and is false once the owner stopped it", async () => {
+    writeConfig({ coding_agent_review_pass: true });
+    builderWrites(1, ["a.js"]);
+    // The review pass (the next builder-side turn) takes its time.
+    builderDoes(2, "sleep 5\n");
+    const started = await lib.startRun({ task: "build", projectId: "site", source: "owner", acceptance: GIVEN });
+    await vi.waitFor(() => expect(lib.listRuns().find((r) => r.reviewOf === started.id)?.status).toBe("running"), { timeout: 30_000, interval: 10 });
+    const reviewId = lib.listRuns().find((r) => r.reviewOf === started.id)!.id;
+    lib.pauseRun(reviewId);
+    await vi.waitFor(() => expect(lib.getRun(reviewId)?.status).toBe("paused"), { timeout: 20_000, interval: 20 });
+    await lib.waitForRunSettled(reviewId, 20_000);
+    expect(lib.getRun(started.id)?.acceptance?.state).toBe("ready");
+    expect(lib.runChainOpen(started.id)).toBe(true);
+    lib.stopRun(reviewId);
+    await lib.waitForRunSettled(reviewId, 20_000);
+    await vi.waitFor(() => expect(lib.runChainOpen(started.id)).toBe(false), { timeout: 20_000, interval: 20 });
   });
 
   it("is false for a drafted list below the size: no checker will come", async () => {

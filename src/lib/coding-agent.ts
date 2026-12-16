@@ -13211,7 +13211,9 @@ export function runChainOpen(runId: string): boolean {
   if (settleChains.has(runId) || store.unannounced.has(runId) || runsInFinishSteps.has(runId)) return true;
   // Its checker is still to answer — working, or paused and waiting on the owner.
   if (loadRuns().find((r) => r.id === runId)?.acceptance?.state === "checking") return true;
-  return loadRuns().some((r) => (r.reviewOf === runId || r.acceptanceOf === runId) && (isLive(r.status) || settleChains.has(r.id)));
+  // A paused review pass or checker counts: its Resume carries the chain on (the
+  // review pass to the checker), and only the owner's Stop ends it.
+  return loadRuns().some((r) => (r.reviewOf === runId || r.acceptanceOf === runId) && (isLive(r.status) || r.status === "paused" || settleChains.has(r.id)));
 }
 
 async function settleFinishStepsHeld(run: CodingRun, state: LiveRun, restoreCarried: () => void, carried: readonly RunSecret[]): Promise<"go_on" | "handed_back"> {
