@@ -141,16 +141,17 @@ describe("ChromeLauncher search", () => {
   type Answer = { status: number; body: unknown };
   const ok = (body: unknown): Answer => ({ status: 200, body });
 
-  /** fetch, answered per URL; anything unexpected is a 404. */
-  function mockBox(answers: { files?: Answer; documents?: Answer; resolve?: Answer; folder?: Answer }) {
+  /** fetch, answered per URL (a promise is an answer still on its way); anything unexpected is a 404. */
+  function mockBox(answers: { files?: Answer | Promise<Answer>; documents?: Answer | Promise<Answer>; sources?: Answer; resolve?: Answer; folder?: Answer }) {
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
-      let answer: Answer | undefined;
+      let answer: Answer | Promise<Answer> | undefined;
       if (url.startsWith("/setup-api/files?dir=&search=")) answer = answers.files;
       else if (url.startsWith("/setup-api/clawkeep/memory/search?")) answer = answers.documents;
+      else if (url === "/setup-api/clawkeep/memory/sources") answer = answers.sources;
       else if (url === "/setup-api/files?dir=" && init?.method === "POST") answer = answers.resolve;
       else if (url.startsWith("/setup-api/files?dir=")) answer = answers.folder;
-      const { status, body } = answer ?? { status: 404, body: { error: "Not found" } };
+      const { status, body } = (await answer) ?? { status: 404, body: { error: "Not found" } };
       return { ok: status >= 200 && status < 300, status, json: async () => body } as Response;
     });
     vi.stubGlobal("fetch", fetchMock);
@@ -246,7 +247,11 @@ describe("ChromeLauncher search", () => {
   });
 
   it("searches the store on Enter only once the box has found nothing", async () => {
-    const fetchMock = mockBox({ files: ok({ ...FILES, files: [] }), documents: ok({ results: [] }) });
+    let documentsAnswer: (a: Answer) => void = () => {};
+    const fetchMock = mockBox({
+      files: ok({ ...FILES, files: [] }),
+      documents: new Promise<Answer>((done) => { documentsAnswer = done; }),
+    });
     launcher({ apps: searchApps() });
     type("weather");
     const input = screen.getByPlaceholderText(/^Search apps/);
@@ -255,8 +260,64 @@ describe("ChromeLauncher search", () => {
     expect(openInKiosk).not.toHaveBeenCalled();
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
     await act(async () => {});
+    // Files found nothing, Documents has not answered: still nothing.
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(openInKiosk).not.toHaveBeenCalled();
+    await act(async () => { documentsAnswer(ok({ results: [] })); });
     fireEvent.keyDown(input, { key: "Enter" });
     expect(openInKiosk).toHaveBeenCalledWith("https://clawbox.com/store?q=weather");
+  });
+
+  it("does not open an older query's file on Enter", async () => {
+    mockBox({ files: ok(FILES), documents: ok(DOCUMENTS) });
+    const { opened, stop } = openedApps();
+    try {
+      const { props } = launcher({ apps: searchApps() });
+      type("lease.pdf");
+      await screen.findByRole("group", { name: "Files" });
+      // A new query, Enter before its search has even started: the old rows
+      // stay on screen, and Enter opens none of them.
+      type("weather");
+      fireEvent.keyDown(screen.getByPlaceholderText(/^Search apps/), { key: "Enter" });
+      expect(screen.getByRole("group", { name: "Files" })).toBeInTheDocument();
+      await act(async () => { await new Promise((done) => setTimeout(done, 250)); });
+      expect(opened).toEqual([]);
+      expect(props.onClose).not.toHaveBeenCalled();
+      expect(openInKiosk).not.toHaveBeenCalled();
+    } finally {
+      stop();
+    }
+  });
+
+  it("does not open a document on Enter before Files has answered, then opens the file first", async () => {
+    let filesAnswer: (a: Answer) => void = () => {};
+    const fetchMock = mockBox({
+      files: new Promise<Answer>((done) => { filesAnswer = done; }),
+      documents: ok(DOCUMENTS),
+      sources: ok({ paths: ["/data/Documents"] }),
+      resolve: ok({ relPath: "Documents/contracts" }),
+      folder: ok({ files: [] }),
+    });
+    const { opened, stop } = openedApps();
+    try {
+      const { props } = launcher({ apps: searchApps() });
+      type("lease.pdf");
+      await screen.findByRole("group", { name: "Documents" });
+      const input = screen.getByPlaceholderText(/^Search apps/);
+      fireEvent.keyDown(input, { key: "Enter" });
+      await act(async () => { await new Promise((done) => setTimeout(done, 250)); });
+      expect(opened).toEqual([]);
+      expect(props.onClose).not.toHaveBeenCalled();
+
+      await act(async () => { filesAnswer(ok(FILES)); });
+      await screen.findByRole("group", { name: "Files" });
+      fireEvent.keyDown(input, { key: "Enter" });
+      await waitFor(() => expect(opened).toEqual([{ appId: "files", forceNew: true, meta: { path: "Documents/contracts" } }]));
+      // The file's row, not the document's: no folder had to be looked up.
+      expect(fetchMock.mock.calls.some(([, init]) => init?.method === "POST")).toBe(false);
+    } finally {
+      stop();
+    }
   });
 
   it("opens a file hit at its folder, and a folder hit at itself, in a Files window of its own", async () => {
@@ -279,6 +340,7 @@ describe("ChromeLauncher search", () => {
     const fetchMock = mockBox({
       files: ok({ ...FILES, files: [] }),
       documents: ok(DOCUMENTS),
+      sources: ok({ paths: ["/data/Work", "/data/Documents/"] }),
       resolve: ok({ relPath: "Documents/contracts" }),
       folder: ok({ files: [] }),
     });
@@ -290,15 +352,26 @@ describe("ChromeLauncher search", () => {
       fireEvent.click(within(documents).getByRole("button"));
       await waitFor(() => expect(opened).toEqual([{ appId: "files", forceNew: true, meta: { path: "Documents/contracts" } }]));
       const resolve = fetchMock.mock.calls.find(([, init]) => init?.method === "POST");
-      expect(JSON.parse(String(resolve?.[1]?.body))).toEqual({ action: "resolve", filePath: "Documents/contracts" });
+      // The indexed folder the name stands for, not whatever Files has under that name.
+      expect(JSON.parse(String(resolve?.[1]?.body))).toEqual({ action: "resolve", filePath: "/data/Documents/contracts" });
       expect(first.props.onAppClick).not.toHaveBeenCalled();
       first.unmount();
 
-      mockBox({ files: ok({ ...FILES, files: [] }), documents: ok(DOCUMENTS), resolve: ok({ relPath: "Documents/contracts" }), folder: { status: 404, body: { error: "Directory not found" } } });
+      mockBox({ files: ok({ ...FILES, files: [] }), documents: ok(DOCUMENTS), sources: ok({ paths: ["/data/Documents"] }), resolve: ok({ relPath: "Documents/contracts" }), folder: { status: 404, body: { error: "Directory not found" } } });
       const second = launcher({ apps: searchApps() });
       type("globex");
       fireEvent.click(within(await screen.findByRole("group", { name: "Documents" })).getByRole("button"));
       await waitFor(() => expect(second.props.onAppClick).toHaveBeenCalledWith("memory-shard"));
+      expect(opened).toHaveLength(1);
+      second.unmount();
+
+      // Two indexed folders of that name: which one is not known, so Memory Shard.
+      const third = mockBox({ files: ok({ ...FILES, files: [] }), documents: ok(DOCUMENTS), sources: ok({ paths: ["/data/Documents", "/mnt/usb/Documents"] }), resolve: ok({ relPath: "Documents/contracts" }), folder: ok({ files: [] }) });
+      const thirdLauncher = launcher({ apps: searchApps() });
+      type("globex");
+      fireEvent.click(within(await screen.findByRole("group", { name: "Documents" })).getByRole("button"));
+      await waitFor(() => expect(thirdLauncher.props.onAppClick).toHaveBeenCalledWith("memory-shard"));
+      expect(third.mock.calls.some(([, init]) => init?.method === "POST")).toBe(false);
       expect(opened).toHaveLength(1);
     } finally {
       stop();

@@ -96,14 +96,27 @@ async function searchDocuments(query: string, signal: AbortSignal): Promise<Docu
 
 /**
  * The Files folder a document sits in, or null. The index names a document by
- * its indexed folder's name and the path inside it, which is a path under the
- * Files root only when that folder sits right in it; `resolve` fences the name
- * but does not promise it exists, so the folder is listed before it is used.
+ * its indexed folder's name and the path inside it — a name, not a place: a
+ * different folder in Files can carry it. So the name is bound to the ONE
+ * indexed folder Memory Shard lists under it (none, or two of the same name,
+ * is null); `resolve` fences that path but does not promise it exists, so the
+ * folder is listed before it is used.
  */
 async function documentFolder(display: string): Promise<string | null> {
-  const folder = parentFolder(display);
-  if (!folder) return null;
+  const slash = display.indexOf("/");
+  if (slash <= 0) return null;
+  const label = display.slice(0, slash);
   try {
+    const sources = await fetch("/setup-api/clawkeep/memory/sources");
+    const indexed = (await sources.json().catch(() => null)) as { paths?: unknown } | null;
+    if (!sources.ok || !Array.isArray(indexed?.paths)) return null;
+    const roots = [...new Set(indexed.paths
+      .filter((p): p is string => typeof p === "string")
+      .map((p) => p.replace(/\/+$/, ""))
+      .filter((p) => p.slice(p.lastIndexOf("/") + 1) === label))];
+    if (roots.length !== 1) return null;
+    const inner = parentFolder(display.slice(slash + 1));
+    const folder = inner ? `${roots[0]}/${inner}` : roots[0];
     const res = await fetch("/setup-api/files?dir=", {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -443,16 +456,20 @@ function ChromeLauncher({
                 onKeyDown={(e) => {
                   if (e.key !== "Enter" || !query) return;
                   // The first result on screen: an app, else a file, else a document.
+                  // A file or document only once Files has answered THIS query: an
+                  // older query's rows stay on screen but are not Enter's to open,
+                  // and a document must not jump ahead of a file still on its way.
+                  const filesIn = results.query === query && results.files !== undefined;
                   const app = filteredApps[0];
-                  const file = fileHits[0];
-                  const doc = documentHits[0];
+                  const file = filesIn ? fileHits[0] : undefined;
+                  const doc = filesIn ? documentHits[0] : undefined;
                   if (app) handleAppClick(app.id);
                   else if (file) openFileHit(file);
                   else if (doc) openDocumentHit(doc);
                   // Nothing found: the store's search, as Enter always did — but
-                  // only once the file search has answered this query, so an
-                  // Enter typed ahead of a file's row does not leave for the store.
-                  else if (results.query === query && results.files !== undefined) {
+                  // only once both searches have answered this query, so an
+                  // Enter typed ahead of a local row does not leave for the store.
+                  else if (filesIn && results.documents !== undefined) {
                     openInKiosk(`https://clawbox.com/store?q=${encodeURIComponent(query)}`);
                   }
                 }}
