@@ -919,6 +919,7 @@ const table: Record<string, string> = {
   "clawkeep.memory.embedder.cloudNotLinked": "Тази кутия още не е свързана с ClawBox AI. Свържете я от Настройки, за да индексирате с облачния модел.",
   "clawkeep.memory.embedder.cloudPlan": "Планът на ClawBox AI на тази кутия не включва облачния модел. План Pro или Max го включва.",
   "clawkeep.memory.embedder.cloudRouteDown": "Облачният модел на ClawBox AI не отговори на тази кутия. Опитът се повтаря автоматично; междувременно моделът на кутията работи.",
+  "clawkeep.memory.embedder.cloudRouteDownCloudVm": "Облачният модел на ClawBox AI не отговори на тази кутия. Опитът се повтаря автоматично.",
   "clawkeep.memory.embedder.cloudUnavailable": "Облачният модел на ClawBox AI в момента не е достъпен на тази кутия.",
   "clawkeep.memory.embedder.cloudUnsupported": "Това издание индексира паметта на самата кутия.",
   "clawkeep.memory.embedder.downloading": "Изтегляне на модела за тази кутия…",

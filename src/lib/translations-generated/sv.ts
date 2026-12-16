@@ -919,6 +919,7 @@ const table: Record<string, string> = {
   "clawkeep.memory.embedder.cloudNotLinked": "Den här boxen är ännu inte ansluten till ClawBox AI. Anslut den i Inställningar för att indexera med molnmodellen.",
   "clawkeep.memory.embedder.cloudPlan": "ClawBox AI-planen på den här boxen täcker inte molnmodellen. En Pro- eller Max-plan gör det.",
   "clawkeep.memory.embedder.cloudRouteDown": "ClawBox AI:s molnmodell svarade inte den här boxen. Försöket görs om av sig självt; under tiden fungerar modellen på boxen.",
+  "clawkeep.memory.embedder.cloudRouteDownCloudVm": "ClawBox AI:s molnmodell svarade inte den här boxen. Försöket görs om av sig självt.",
   "clawkeep.memory.embedder.cloudUnavailable": "ClawBox AI:s molnmodell är inte tillgänglig på den här boxen just nu.",
   "clawkeep.memory.embedder.cloudUnsupported": "Den här utgåvan indexerar minnet på själva boxen.",
   "clawkeep.memory.embedder.downloading": "Hämtar modellen till den här boxen…",

@@ -137,15 +137,18 @@ export default function MemoryShardWizard({ onDone }: { onDone: () => void }) {
   // cloud model was about to be offered on. A failed read still settles, so
   // the local flow stays reachable.
   const [embedderSettled, setEmbedderSettled] = useState(false);
+  // Bumped by Retry on a cloud VM whose cloud model could not be picked: the
+  // read runs again in the open wizard. A failed re-read keeps the last answer.
+  const [providerReads, setProviderReads] = useState(0);
   useEffect(() => {
     let live = true;
     void fetch("/setup-api/clawkeep/memory/provider", { cache: "no-store" })
       .then((res) => (res.ok ? res.json() : null))
-      .then((body) => { if (live) setEmbedder(parseEmbedderChoiceStatus(body)); })
+      .then((body) => { if (live) setEmbedder((last) => parseEmbedderChoiceStatus(body) ?? last); })
       .catch(() => {})
       .finally(() => { if (live) setEmbedderSettled(true); });
     return () => { live = false; };
-  }, []);
+  }, [providerReads]);
   // The one rule, shared with the settings card — see `cloudEmbedderPickable`.
   // The cloud is the DEFAULT wherever it can be picked, which includes a box
   // whose index is already embedded there but whose probe has not answered.
@@ -531,8 +534,17 @@ export default function MemoryShardWizard({ onDone }: { onDone: () => void }) {
               )}
               {!cloudPickable && (
                 <p className="mt-1 text-[11px] leading-relaxed text-[var(--text-muted)]" data-testid="memory-shard-source-cloud-unavailable">
-                  {t(cloudUnavailableNoteKey(embedder.cloudReason))}
+                  {/* A cloud VM has no model on the box to work meanwhile. */}
+                  {t(!localOffered && embedder.cloudReason === "route_unavailable"
+                    ? "clawkeep.memory.embedder.cloudRouteDownCloudVm"
+                    : cloudUnavailableNoteKey(embedder.cloudReason))}
                 </p>
+              )}
+              {!cloudPickable && !localOffered && (
+                <button type="button" onClick={() => setProviderReads((n) => n + 1)} disabled={busy === "provision"}
+                  className={`${BTN_SECONDARY} mt-2`} data-testid="memory-shard-source-retry">
+                  {t("clawkeep.retry")}
+                </button>
               )}
             </div>
           )}

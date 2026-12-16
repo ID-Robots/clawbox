@@ -919,6 +919,7 @@ const table: Record<string, string> = {
   "clawkeep.memory.embedder.cloudNotLinked": "Cette box n'est pas encore connectée à ClawBox AI. Connectez-la dans les Paramètres pour indexer avec le modèle cloud.",
   "clawkeep.memory.embedder.cloudPlan": "L'offre ClawBox AI de cette box ne couvre pas le modèle cloud. Une offre Pro ou Max le fait.",
   "clawkeep.memory.embedder.cloudRouteDown": "Le modèle cloud de ClawBox AI n'a pas répondu à cette box. Une nouvelle tentative a lieu d'elle-même ; en attendant, le modèle de la box fonctionne.",
+  "clawkeep.memory.embedder.cloudRouteDownCloudVm": "Le modèle cloud de ClawBox AI n'a pas répondu à cette box. Une nouvelle tentative a lieu d'elle-même.",
   "clawkeep.memory.embedder.cloudUnavailable": "Le modèle cloud de ClawBox AI n'est pas disponible sur cette box pour le moment.",
   "clawkeep.memory.embedder.cloudUnsupported": "Cette édition indexe la mémoire sur la box elle-même.",
   "clawkeep.memory.embedder.downloading": "Téléchargement du modèle pour cette box…",

@@ -919,6 +919,7 @@ const table: Record<string, string> = {
   "clawkeep.memory.embedder.cloudNotLinked": "このボックスはまだ ClawBox AI に接続されていません。クラウドモデルでインデックスするには、設定で接続してください。",
   "clawkeep.memory.embedder.cloudPlan": "このボックスの ClawBox AI プランにはクラウドモデルが含まれていません。Pro または Max プランには含まれます。",
   "clawkeep.memory.embedder.cloudRouteDown": "ClawBox AI のクラウドモデルはこのボックスに応答しませんでした。自動で再試行されます。その間はボックス上のモデルが動作します。",
+  "clawkeep.memory.embedder.cloudRouteDownCloudVm": "ClawBox AI のクラウドモデルはこのボックスに応答しませんでした。自動で再試行されます。",
   "clawkeep.memory.embedder.cloudUnavailable": "ClawBox AI のクラウドモデルは現在このボックスでは利用できません。",
   "clawkeep.memory.embedder.cloudUnsupported": "このエディションはボックス上でメモリをインデックス化します。",
   "clawkeep.memory.embedder.downloading": "このボックス用のモデルを取得中…",

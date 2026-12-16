@@ -12,7 +12,7 @@
  * search reached it directly and could not wake it).
  */
 import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@/tests/helpers/test-utils";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@/tests/helpers/test-utils";
 import MemoryShardWizard from "@/components/MemoryShardWizard";
 import { clawkeepTranslations } from "@/lib/clawkeep-translations";
 
@@ -512,6 +512,40 @@ describe("MemoryShardWizard on a cloud VM (TASK-3413)", () => {
     for (const table of Object.values(clawkeepTranslations) as Record<string, string>[]) {
       expect(table[BODY_UNAVAILABLE]).toBeTruthy();
       expect(table[BODY_UNAVAILABLE]).not.toBe(table[CLOUD_VM]);
+    }
+  });
+
+  it("reads again where the model may run on Retry, so the open wizard picks up a cloud that answers later", async () => {
+    const provider: Record<string, unknown> = { source: "local", cloudSupported: true, cloudAvailable: false, cloudReason: "route_unavailable", localInstalled: false, localModels: vmRows };
+    await atProvision(false, provider);
+    expect(screen.getByTestId("memory-shard-source-cloud")).toBeDisabled();
+    // A read that fails keeps the last answer: still a cloud VM, nothing on the box offered.
+    provider.source = "neither";
+    fireEvent.click(screen.getByTestId("memory-shard-source-retry"));
+    await waitFor(() => expect(vi.mocked(fetch).mock.calls.filter(([u]) => u.toString() === "/setup-api/clawkeep/memory/provider")).toHaveLength(2));
+    // Nothing on screen marks a read that failed: give it time to land first.
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)); });
+    expect(screen.getByTestId("memory-shard-source-retry")).toBeInTheDocument();
+    expect(screen.queryByTestId("memory-shard-source-local")).toBeNull();
+    expect(screen.getByTestId("memory-shard-provision-body").textContent).toBe("clawkeep.memory.setup.provisionBodyUnavailable");
+    // The cloud answers now.
+    Object.assign(provider, { source: "local", cloudAvailable: true, cloudReason: undefined });
+    fireEvent.click(screen.getByTestId("memory-shard-source-retry"));
+    await waitFor(() => expect(screen.getByTestId("memory-shard-source-cloud")).toHaveAttribute("aria-checked", "true"));
+    expect(screen.getByTestId("memory-shard-source-cloud")).not.toBeDisabled();
+    expect(screen.queryByTestId("memory-shard-source-cloud-unavailable")).toBeNull();
+    expect(screen.queryByTestId("memory-shard-source-retry")).toBeNull();
+  });
+
+  it("says the cloud did not answer without pointing at a model on the box, which is not offered there", async () => {
+    const ROUTE_DOWN_VM = "clawkeep.memory.embedder.cloudRouteDownCloudVm";
+    await atProvision(false, { source: "local", cloudSupported: true, cloudAvailable: false, cloudReason: "route_unavailable", localInstalled: false, localModels: vmRows });
+    expect(screen.getByTestId("memory-shard-source-cloud-unavailable").textContent).toBe(ROUTE_DOWN_VM);
+    for (const table of Object.values(clawkeepTranslations) as Record<string, string>[]) {
+      // The note a box with its own model shows, less what it says of that model.
+      expect(table[ROUTE_DOWN_VM]).toBeTruthy();
+      expect(table["clawkeep.memory.embedder.cloudRouteDown"].startsWith(table[ROUTE_DOWN_VM].slice(0, -1))).toBe(true);
+      expect(table[ROUTE_DOWN_VM].length).toBeLessThan(table["clawkeep.memory.embedder.cloudRouteDown"].length);
     }
   });
 

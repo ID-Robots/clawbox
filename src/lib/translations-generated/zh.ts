@@ -919,6 +919,7 @@ const table: Record<string, string> = {
   "clawkeep.memory.embedder.cloudNotLinked": "本设备尚未连接 ClawBox AI。请在“设置”中连接，即可使用云端模型建立索引。",
   "clawkeep.memory.embedder.cloudPlan": "本设备的 ClawBox AI 套餐不包含云端模型。Pro 或 Max 套餐包含。",
   "clawkeep.memory.embedder.cloudRouteDown": "ClawBox AI 云端模型未响应本设备。系统会自动重试；在此期间设备上的模型可正常使用。",
+  "clawkeep.memory.embedder.cloudRouteDownCloudVm": "ClawBox AI 云端模型未响应本设备。系统会自动重试。",
   "clawkeep.memory.embedder.cloudUnavailable": "ClawBox AI 云端模型目前在本设备上不可用。",
   "clawkeep.memory.embedder.cloudUnsupported": "此版本在设备本身上建立记忆索引。",
   "clawkeep.memory.embedder.downloading": "正在为本设备获取模型…",
