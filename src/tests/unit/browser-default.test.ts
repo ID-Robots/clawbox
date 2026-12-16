@@ -252,6 +252,39 @@ describe("a new box (fresh install, factory reset)", () => {
     expect(missing.deps.installChrome).not.toHaveBeenCalled();
   });
 
+  it("writes nothing into a box factory-reset while its install ran", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const endings: Array<(box: Box) => Promise<ChromeInstallResult>> = [
+      async () => ({ ok: false, reason: "apt-get update failed" }),
+      async () => ({ ok: false, noBuild: true, reason: "Google publishes no Linux build" }),
+      async (box) => { box.chrome = CHROME; return { ok: true }; },
+      async () => { throw new Error("the root launcher went away"); },
+    ];
+    for (const end of endings) {
+      const { box, deps, outcomes } = fakeBox({ setupComplete: true, record: { outcome: "pending", at: "x" } });
+      deps.installChrome.mockImplementationOnce(async () => {
+        // The reset wipes data/ (the record, setup_complete) before the box reboots.
+        box.record = undefined;
+        box.setupComplete = false;
+        return end(box);
+      });
+      await (await settleDefaultBrowser(deps, "setup-complete")).install;
+      expect(outcomes()).toEqual(["installing"]);
+      expect(box.record).toBeUndefined();
+      expect(deps.select).not.toHaveBeenCalled();
+    }
+
+    // Reset while the job looked at a browser already named: no "kept" lands either.
+    const named = fakeBox({ record: { outcome: "pending", at: "x" } });
+    named.deps.browserChosen.mockImplementationOnce(async () => {
+      named.box.record = undefined;
+      return true;
+    });
+    await settleDefaultBrowser(named.deps, "boot");
+    expect(named.outcomes()).toEqual([]);
+    expect(named.box.record).toBeUndefined();
+  });
+
   it("says no-build where Google builds no Chrome, and never starts the step there", async () => {
     const { deps, outcomes } = fakeBox({ archSupported: false });
     await settleDefaultBrowser(deps, "boot");

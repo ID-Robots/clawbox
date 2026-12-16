@@ -239,18 +239,19 @@ async function installAndSelect(deps: BrowserDefaultDeps, setUpAtStart: boolean,
       const result = await deps.installChrome();
       // A browser the owner picked while the step ran is theirs.
       if (await chooseNow(deps, installing)) return;
+      // A factory reset since wiped the record this attempt wrote: a new box
+      // again, which this attempt has no say in.
+      const now = await deps.readState();
+      if (!stillHolds(now, installing)) return;
       if (!result.ok && result.noBuild) {
         await deps.record({ outcome: "no-build", at: deps.now() });
         return;
       }
       const reason = result.ok ? "The install finished, but Google Chrome is not on this box." : result.reason;
-      if (!setUp) {
-        // Setup may have completed while this attempt ran: that is the retry.
-        const now = await deps.readState();
-        if (now.known && now.setupComplete) {
-          setUp = true;
-          continue;
-        }
+      // Setup may have completed while this attempt ran: that is the retry.
+      if (!setUp && now.setupComplete) {
+        setUp = true;
+        continue;
       }
       await deps.record({ outcome: setUp ? "failed" : "pending", reason, at: deps.now() });
       console.warn(`[browser] Google Chrome was not installed${setUp ? "" : " (tried again when setup completes)"}: ${reason}`);
@@ -259,7 +260,9 @@ async function installAndSelect(deps: BrowserDefaultDeps, setUpAtStart: boolean,
   } catch (err) {
     const reason = err instanceof Error ? err.message : String(err);
     console.warn("[browser] The Google Chrome default did not finish:", reason);
-    await deps.record({ outcome: setUp ? "failed" : "pending", reason, at: deps.now() }).catch(() => {});
+    await deps.readState()
+      .then((now) => (stillHolds(now, installing) ? deps.record({ outcome: setUp ? "failed" : "pending", reason, at: deps.now() }) : undefined))
+      .catch(() => {});
   }
 }
 
