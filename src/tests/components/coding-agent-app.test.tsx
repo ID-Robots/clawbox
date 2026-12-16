@@ -3079,7 +3079,7 @@ describe("CodingAgentApp — the run page's honesty", () => {
       stubFetch({ enabled: true, readiness: READY }, [a, b], { projects: [SITE_PROJECT] });
       const page = await openRun(a.id);
       fireEvent.click(within(within(page).getByTestId("coding-agent-acceptance")).getByTestId("coding-agent-acceptance-edit"));
-      fireEvent.change(within(page).getByTestId("coding-agent-acceptance-edit-text-0"), { target: { value: "an edit made on run A" } });
+      fireEvent.change(within(page).getByRole("textbox", { name: t("codingAgent.acceptanceCheckLabel", { n: 1 }) }), { target: { value: "an edit made on run A" } });
       act(() => { window.dispatchEvent(new CustomEvent(OPEN_CODING_RUN_EVENT, { detail: { runId: b.id } })); });
       await waitFor(() => expect(screen.getByTestId("coding-agent-run-page")).toHaveTextContent("run-acc0000b"));
       const card = within(screen.getByTestId("coding-agent-run-page")).getByTestId("coding-agent-acceptance");
@@ -3114,13 +3114,13 @@ describe("CodingAgentApp — the run page's honesty", () => {
       const card = within(page).getByTestId("coding-agent-acceptance");
       fireEvent.click(within(card).getByTestId("coding-agent-acceptance-edit"));
       const editor = within(card).getByTestId("coding-agent-acceptance-editor");
-      expect((within(editor).getByTestId("coding-agent-acceptance-edit-text-0") as HTMLInputElement).value).toBe("npm test passes");
+      expect((within(editor).getByRole("textbox", { name: t("codingAgent.acceptanceCheckLabel", { n: 1 }) }) as HTMLInputElement).value).toBe("npm test passes");
       // Edit one, remove one, add one with its own evidence kind.
-      fireEvent.change(within(editor).getByTestId("coding-agent-acceptance-edit-text-0"), { target: { value: "npm test passes with no skipped tests" } });
+      fireEvent.change(within(editor).getByRole("textbox", { name: t("codingAgent.acceptanceCheckLabel", { n: 1 }) }), { target: { value: "npm test passes with no skipped tests" } });
       fireEvent.click(within(editor).getByTestId("coding-agent-acceptance-edit-remove-2"));
       fireEvent.click(within(editor).getByTestId("coding-agent-acceptance-edit-add"));
-      fireEvent.change(within(editor).getByTestId("coding-agent-acceptance-edit-text-2"), { target: { value: "README.md names the toggle" } });
-      fireEvent.change(within(editor).getByTestId("coding-agent-acceptance-edit-evidence-2"), { target: { value: "file" } });
+      fireEvent.change(within(editor).getByRole("textbox", { name: t("codingAgent.acceptanceCheckLabel", { n: 3 }) }), { target: { value: "README.md names the toggle" } });
+      fireEvent.change(within(editor).getByRole("combobox", { name: t("codingAgent.acceptanceEvidenceLabel", { n: 3 }) }), { target: { value: "file" } });
       fireEvent.click(within(editor).getByTestId("coding-agent-acceptance-edit-save"));
       await waitFor(() => expect(sent).toHaveLength(1));
       expect(sent[0]).toEqual({
@@ -3137,7 +3137,7 @@ describe("CodingAgentApp — the run page's honesty", () => {
 
       // A refusal is shown in the owner's words, by its code, and the editor stays open.
       fireEvent.click(screen.getByTestId("coding-agent-acceptance-edit"));
-      fireEvent.change(screen.getByTestId("coding-agent-acceptance-edit-text-0"), { target: { value: "bell \u0007 here" } });
+      fireEvent.change(screen.getByRole("textbox", { name: t("codingAgent.acceptanceCheckLabel", { n: 1 }) }), { target: { value: "bell \u0007 here" } });
       fireEvent.click(screen.getByTestId("coding-agent-acceptance-edit-save"));
       expect(await screen.findByTestId("coding-agent-acceptance-error")).toHaveTextContent(t("codingAgent.acceptanceRefusedBadText"));
       expect(screen.getByTestId("coding-agent-acceptance-editor")).toBeInTheDocument();
