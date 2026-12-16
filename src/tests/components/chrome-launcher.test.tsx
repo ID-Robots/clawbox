@@ -2,6 +2,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor, within } from "@/tests/helpers/test-utils";
 import ChromeLauncher from "@/components/ChromeLauncher";
 import { DESKTOP_LAYERS } from "@/lib/window-snap";
+import { setDeskScreens } from "@/lib/desktop-screens";
+import { KIOSK_BAR_VAR } from "@/lib/kiosk-bar-inset";
+import { setTrialBannerInset } from "@/lib/trial-banner";
 import { OPEN_APP_EVENT, type OpenAppDetail } from "@/lib/ui-events";
 import { openInKiosk } from "@/lib/kiosk-tabs-client";
 
@@ -105,6 +108,60 @@ describe("ChromeLauncher", () => {
     fireEvent.click(screen.getByText("Add to desktop"));
     expect(onAddToDesktop).toHaveBeenCalledWith("app-0");
     await waitFor(() => expect(props.onClose).toHaveBeenCalled());
+  });
+
+  it("stays within the room above the shelf and scrolls under its search bar", () => {
+    // The panel grew with its result groups and, on a short screen, pushed the
+    // search box off the top.
+    const box = () => screen.getByTestId("app-launcher").firstElementChild as HTMLElement;
+    const { unmount } = launcher();
+    expect(box().style.maxHeight).toBe("calc(100dvh - 56px)");
+    // Up and down only, and a tile that focus scrolls to stops below the bar.
+    expect(box()).toHaveClass("overflow-y-auto", "overflow-x-hidden", "scroll-pt-[72px]");
+    expect(box().firstElementChild).toHaveClass("sticky", "top-0");
+    expect(box().firstElementChild).toContainElement(screen.getByPlaceholderText(/^Search apps/));
+    unmount();
+
+    // The kiosk bar and a trial banner, fixed over the top, take their room too.
+    document.documentElement.style.setProperty(KIOSK_BAR_VAR, "40px");
+    setTrialBannerInset(32);
+    try {
+      const strips = launcher();
+      expect(box().style.maxHeight).toBe(`calc(100dvh - ${56 + 40 + 32}px)`);
+      strips.unmount();
+    } finally {
+      document.documentElement.style.removeProperty(KIOSK_BAR_VAR);
+      setTrialBannerInset(0);
+    }
+
+    // Spread over two monitors: the room on the MAIN one, above its shelf.
+    const vh = window.innerHeight;
+    setDeskScreens([
+      { id: "top", label: "Top", main: false, x: 0, y: 0, width: 1024, height: 100 },
+      { id: "main", label: "Main", main: true, x: 0, y: 100, width: 1024, height: vh - 200 },
+    ]);
+    try {
+      launcher();
+      expect(box().style.maxHeight).toBe(`calc(100dvh - ${56 + 100 + 100}px)`);
+    } finally {
+      act(() => setDeskScreens(null));
+    }
+  });
+
+  it("pages the grid with the wheel only while the panel has nothing to scroll", () => {
+    launcher();
+    const box = screen.getByTestId("app-launcher").firstElementChild as HTMLElement;
+    const grid = screen.getByRole("group", { name: "Apps" });
+    const current = () => screen.getAllByRole("button", { name: /^Page \d$/ }).findIndex((d) => d.getAttribute("aria-current") === "true");
+    // A short screen: the wheel scrolls the panel and leaves the page alone.
+    Object.defineProperty(box, "scrollHeight", { configurable: true, value: 600 });
+    Object.defineProperty(box, "clientHeight", { configurable: true, value: 300 });
+    fireEvent.wheel(grid, { deltaY: 100 });
+    expect(current()).toBe(0);
+    // Room for all of it: the wheel pages, as before.
+    Object.defineProperty(box, "scrollHeight", { configurable: true, value: 300 });
+    fireEvent.wheel(grid, { deltaY: 100 });
+    expect(current()).toBe(1);
   });
 
   it("names its page dots, which have no text of their own", () => {

@@ -6,6 +6,8 @@ import { useTr } from "@/lib/i18n-floor";
 import { DESKTOP_LAYERS } from "@/lib/window-snap";
 import { mainInsets, mainScreen } from "@/lib/desktop-screens";
 import { useDeskScreens } from "@/lib/use-desk-screens";
+import { useKioskBarInset } from "@/lib/kiosk-bar-inset";
+import { useTrialBannerInset } from "@/lib/trial-banner";
 import { openInKiosk } from "@/lib/kiosk-tabs-client";
 import { dispatchOpenApp } from "@/lib/ui-events";
 
@@ -190,6 +192,8 @@ function ChromeLauncher({
   // Above the shelf on the main monitor when the desktop is spread over several.
   const deskScreens = useDeskScreens();
   const onMain = deskScreens ? { main: mainScreen(), ins: mainInsets() } : null;
+  // The kiosk bar and a trial box's banner, fixed over the top of the page.
+  const barInset = useKioskBarInset() + useTrialBannerInset();
   const { cols: gridCols, rows: gridRows } = useLauncherGrid();
   const appsPerPage = gridCols * gridRows;
   const [searchQuery, setSearchQuery] = useState("");
@@ -200,6 +204,7 @@ function ChromeLauncher({
   const searchRef = useRef<HTMLInputElement>(null);
   const prevOpenRef = useRef(isOpen);
   const ctxOpenedAt = useRef(0);
+  const boxRef = useRef<HTMLDivElement>(null);
   // Swipe tracking
   const swipeStartX = useRef(0);
   const swipeStartY = useRef(0);
@@ -381,6 +386,9 @@ function ChromeLauncher({
   // Mouse wheel to change pages
   const handleWheel = useCallback((e: React.WheelEvent) => {
     if (totalPages <= 1) return;
+    // A panel too tall for the screen scrolls under the wheel: the wheel does not page it too.
+    const box = boxRef.current;
+    if (box && box.scrollHeight > box.clientHeight) return;
     if (e.deltaY > 0) {
       setCurrentPage(p => Math.min(totalPages - 1, p + 1));
     } else if (e.deltaY < 0) {
@@ -425,9 +433,15 @@ function ChromeLauncher({
         }`}
         onKeyDown={handleKeyDown}
       >
+        {/* Never taller than the room between the shelf and the kiosk bar or
+            trial banner on the main screen: on a short screen the panel
+            scrolls under its search bar (72px, kept clear of a tile that
+            focus scrolls to) instead of pushing the bar off the top. */}
         <div
-          className="rounded-t-2xl overflow-hidden"
+          ref={boxRef}
+          className="rounded-t-2xl overflow-y-auto overflow-x-hidden overscroll-contain scroll-pt-[72px]"
           style={{
+            maxHeight: `calc(100dvh - ${56 + barInset + (onMain ? onMain.ins.bottom + onMain.ins.top : 0)}px)`,
             // No backdrop blur: at 0.95 the blurred desktop was 5% of what the
             // panel shows, and the blur cost a pass over everything beneath it
             // on every frame anything there moved — the mascot always does.
@@ -439,8 +453,8 @@ function ChromeLauncher({
             borderBottom: "none",
           }}
         >
-          {/* Search bar */}
-          <div className="p-4 pb-3">
+          {/* Search bar — it stays in view while the panel scrolls. */}
+          <div className="p-4 pb-3 sticky top-0 z-10" style={{ background: "rgb(17, 24, 39)" }}>
             <div className="relative">
               <span className="material-symbols-rounded absolute left-3 top-1/2 -translate-y-1/2 text-white/40" style={{ fontSize: 20 }}>search</span>
               <input
