@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor } from "@/tests/helpers/test-utils";
+import { act, fireEvent, render, screen, waitFor } from "@/tests/helpers/test-utils";
 import BrowserPickers, { type BrowserChoicesView } from "@/components/BrowserPickers";
 
 /**
@@ -254,6 +254,42 @@ describe("BrowserPickers", () => {
     expect(await screen.findByTestId("browser-picker-chrome")).toHaveTextContent("browser.picker.chromeAutoInstalling");
     expect(screen.queryByTestId("browser-picker-install-chrome")).toBeNull();
     expect(screen.queryByTestId("browser-picker-chrome-default-failed")).toBeNull();
+  });
+
+  it("reads the list again while a new box's own Chrome install runs, until it ends or the panel closes (TASK-3481)", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    try {
+      const chrome = { installed: false, archSupported: true, arch: "arm64" };
+      const running = { ...CHOICES, chrome: { ...chrome, defaultInstall: { outcome: "installing" as const, reason: null } } };
+      stub(running);
+      const first = render(<BrowserPickers onChanged={() => {}} />);
+      expect(await screen.findByTestId("browser-picker-chrome")).toHaveTextContent("browser.picker.chromeAutoInstalling");
+
+      // Chrome landed but is not selected yet: still reading.
+      stub({ ...CHOICES, chrome: { ...chrome, installed: true, defaultInstall: { outcome: "installing" as const, reason: null } } });
+      await act(async () => { vi.advanceTimersByTime(5000); });
+      await waitFor(() => expect(screen.queryByTestId("browser-picker-chrome")).toBeNull());
+      expect(vi.getTimerCount()).toBe(1);
+
+      // The install fails while the panel stays open: the next read shows why, and the button.
+      stub({ ...CHOICES, chrome: { ...chrome, defaultInstall: { outcome: "failed", reason: "apt-get update failed" } } });
+      await act(async () => { vi.advanceTimersByTime(5000); });
+      expect(await screen.findByTestId("browser-picker-chrome-default-failed")).toHaveTextContent("browser.picker.chromeAutoFailed");
+      expect(screen.getByTestId("browser-picker-install-chrome")).toBeInTheDocument();
+      // Ended: nothing reads again.
+      expect(vi.getTimerCount()).toBe(0);
+      first.unmount();
+
+      // A panel closed while the install runs stops reading too.
+      stub(running);
+      const second = render(<BrowserPickers onChanged={() => {}} />);
+      await screen.findByTestId("browser-picker-chrome");
+      expect(vi.getTimerCount()).toBe(1);
+      second.unmount();
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("says why a new box stayed on ClawBox's Chromium, beside the install it still offers (TASK-3481)", async () => {

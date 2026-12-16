@@ -102,6 +102,20 @@ export default function BrowserPickers({ onChanged, reloadKey }: { onChanged: ()
 
   useEffect(() => { void load(); }, [load, reloadKey]);
 
+  // While a new box's own Chrome install runs, read the list again until it
+  // ends — Chrome landing comes before its selection — bounded (the job's own
+  // limit is thirty minutes), stopped on unmount.
+  const autoInstalling = data?.chrome?.defaultInstall?.outcome === "installing";
+  useEffect(() => {
+    if (!autoInstalling) return;
+    let polls = 0;
+    const timer = setInterval(() => {
+      if (++polls > 360) clearInterval(timer);
+      else void load();
+    }, 5000);
+    return () => clearInterval(timer);
+  }, [autoInstalling, load]);
+
   const pick = async (patch: { executable?: string | null; profileDir?: string | null }, key: string) => {
     setBusy(key);
     setError(null);
