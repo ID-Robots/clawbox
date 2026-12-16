@@ -131,7 +131,8 @@ export async function POST(request: Request) {
       try {
         handoff = await settleLocalHandoff({ task, projectId: body.projectId, directory: body.directory, provider: body.provider, model: body.model });
       } catch (err) {
-        console.error("[coding-agent/run] hand-off failed:", err instanceof Error ? err.message : err);
+        // Only the error's code: its message carries a folder named after the task.
+        console.error("[coding-agent/run] hand-off failed:", (err as NodeJS.ErrnoException)?.code ?? "error");
         return NextResponse.json({ error: err instanceof Error ? err.message : "Could not prepare the hand-off" }, { status: 500 });
       }
       if (!handoff.ok) return NextResponse.json({ error: handoff.error, kind: "invalid", code: handoff.code }, { status: 400 });
