@@ -59,21 +59,6 @@ export type VoiceStatus = {
 export const IDLE_STATUS: VoiceStatus = { state: "idle", error: null, message: null, canRetry: false };
 
 /**
- * The transcript, merged into whatever the user had already typed.
- *
- * Dictation is additive: someone who typed half a sentence and then spoke the
- * rest should end up with both. Replacing the box would silently destroy typed
- * text, and there is no undo in a chat composer.
- */
-export function mergeTranscript(existing: string, transcript: string): string {
-  const spoken = transcript.trim();
-  if (!spoken) return existing;
-  const typed = existing.trimEnd();
-  if (!typed) return spoken;
-  return `${typed} ${spoken}`;
-}
-
-/**
  * Turn a failed transcription response into something worth showing.
  *
  * The route already writes messages meant for a person, so the useful ones are

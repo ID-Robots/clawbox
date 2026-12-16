@@ -170,6 +170,18 @@ export async function findGoogleChrome(): Promise<string | null> {
 }
 
 /**
+ * Branded Google Chrome as the picker lists it — the package's own binary, the
+ * path its POST accepts, not the snap, saying "Google Chrome N" — with what it
+ * said; null when there is none. What a new box selects (src/lib/browser-default.ts).
+ */
+export async function brandedGoogleChrome(): Promise<{ path: string; version: string } | null> {
+  const bin = "/opt/google/chrome/chrome";
+  if (!(await isExecutableFile(bin)) || (await isSnapBuild(bin))) return null;
+  const version = await versionOf(bin);
+  return version && isBrandedChromeVersion(version) ? { path: bin, version } : null;
+}
+
+/**
  * Whether Google builds Chrome for this box at all, so the button is worth
  * offering. Google's repository publishes google-chrome-stable for amd64 and
  * arm64 (its dists/stable/Release, checked 2026-11-29); install.sh asks that

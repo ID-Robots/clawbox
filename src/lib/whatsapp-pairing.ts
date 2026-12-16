@@ -725,11 +725,6 @@ export function getPairingManager(): WhatsappPairingManager {
   return manager;
 }
 
-/** Tests only: drop the singleton so each case starts from idle. */
-export function resetPairingManagerForTests(replacement?: WhatsappPairingManager): void {
-  manager = replacement ?? null;
-}
-
 /**
  * Unpair: stop any pairing session and delete the linked-device credentials
  * from BOTH locations the adapter is willing to read, then turn the channel

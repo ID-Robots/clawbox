@@ -53,7 +53,6 @@ export const FIX_CAP_REASON_KEYS: Readonly<Record<FixRoundSource, string>> = {
 
 /** What the owner may do with a change the cap stopped. */
 export const FIX_CAP_CHOICES = ["continue", "accept", "stop"] as const;
-export type FixCapChoice = (typeof FIX_CAP_CHOICES)[number];
 
 /** The choices in words, the sentence every cap stop ends with. */
 export const FIX_CAP_CHOICES_SENTENCE = "Your call: one more round, accept it as it is, or stop.";

@@ -99,44 +99,6 @@ export const TECH_ALLOWLIST: readonly string[] = [
   "500",
 ];
 
-/**
- * English function words that almost never appear in the other Latin-script
- * locales the device ships (de/es/fr/it/nl/sv). Used only as a batch-level
- * probe: a generated German batch where a third of the lines contain "the",
- * "you" or "just" is English that slipped past the script check.
- *
- * Every entry was checked against the other six languages — words like "in",
- * "so", "man", "was", "die", "on", "a" are real words elsewhere and are
- * deliberately absent.
- */
-export const ENGLISH_STOPWORDS: readonly string[] = [
-  "about",
-  "again",
-  "always",
-  "because",
-  "every",
-  "from",
-  "gonna",
-  "have",
-  "just",
-  "know",
-  "let's",
-  "make",
-  "need",
-  "never",
-  "okay",
-  "that",
-  "the",
-  "they",
-  "this",
-  "want",
-  "what",
-  "with",
-  "yeah",
-  "you",
-  "your",
-];
-
 // Everything that carries no language: the {name} placeholder, emoji
 // (Extended_Pictographic covers 🦀 💤 ⚡), flag sequences (regional indicators
 // are NOT Extended_Pictographic, hence the separate class), emoji joiners and
@@ -233,30 +195,4 @@ export function isPhraseCompatible(phrase: string, locale: string): boolean {
   const allowed = LOCALE_SCRIPTS[locale];
   if (!allowed) return false; // unknown locale: fail closed
   return allowed.includes(bucket);
-}
-
-/** True for locales written in Latin script other than English. */
-export function isNonEnglishLatinLocale(locale: string): boolean {
-  return locale !== "en" && (LOCALE_SCRIPTS[locale] ?? []).includes("latin");
-}
-
-let stopwordRe: RegExp | null = null;
-
-/**
- * Share of `phrases` that contain at least one English function word. Only
- * meaningful for Latin-script locales — the script check already covers the
- * rest.
- */
-export function englishStopwordRatio(phrases: readonly string[]): number {
-  if (phrases.length === 0) return 0;
-  if (!stopwordRe) {
-    const alternatives = ENGLISH_STOPWORDS.map(escapeForRegExp).join("|");
-    stopwordRe = new RegExp(`\\b(?:${alternatives})\\b`, "iu");
-  }
-  let hits = 0;
-  for (const phrase of phrases) {
-    stopwordRe.lastIndex = 0;
-    if (stopwordRe.test(phrase)) hits += 1;
-  }
-  return hits / phrases.length;
 }

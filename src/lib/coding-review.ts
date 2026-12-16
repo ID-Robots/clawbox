@@ -206,11 +206,6 @@ export async function readReviewSnapshot(
   };
 }
 
-/** The unresolved review threads, or an empty list when they cannot be read. */
-export async function readReviewThreads(dir: string, number: number): Promise<ReviewThread[]> {
-  return (await readReviewDetails(dir, number)).threads;
-}
-
 /**
  * The threads and the CodeRabbit facts, in one GraphQL call.
  *

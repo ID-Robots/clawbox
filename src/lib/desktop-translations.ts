@@ -694,6 +694,8 @@ export const desktopTranslations: Record<Locale, Record<string, string>> = {
     "browser.picker.vaultPinned": "Google Chrome does not load extensions from the command line, so this one step is by hand. Chrome keeps the extension from then on, and ClawBox pins its icon to the toolbar at each start.",
     "browser.picker.vaultLoaded": "ClawBox Vault is loaded in this profile. ClawBox pins its icon to the toolbar at each start.",
     "browser.picker.chromeStepMissing": "This PC's ClawBox install cannot install Google Chrome from here. Install it from Google's website or your package manager; it then appears in this list.",
+    "browser.picker.chromeAutoInstalling": "ClawBox is installing Google Chrome for this box. When it is ready it becomes the browser, on the same profile.",
+    "browser.picker.chromeAutoFailed": "This box uses ClawBox's Chromium because Google Chrome could not be set up as its browser: {reason}",
 
     // === FilesApp ===
     "files.home": "Home",

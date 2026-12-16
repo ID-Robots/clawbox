@@ -33,6 +33,8 @@ import { gatewayWsCall, GatewayWsUnavailableError, waitForGatewayRpcReady } from
 import { readGatewayProviderAuth } from "@/lib/openclaw-auth-store";
 import { readUnitState, runUnitJob, unitIsStopped, UNIT_JOB_SETTLE_BUDGET_MS } from "@/lib/gateway-unit-job";
 import { DATA_DIR } from "@/lib/config-store";
+import { monotonicNow } from "@/lib/monotonic-clock";
+import { holdGatewayRestarts, markGatewayRestartBegun } from "@/lib/gateway-restart-tracker";
 import fs from "fs";
 import path from "@/lib/runtime-path";
 import { processStore } from "@/lib/process-store";
@@ -274,26 +276,67 @@ export async function saveOpenclawApiKey(provider: string, profileId: string, ke
       if (held !== null && !held.includes(landed)) {
         await askGatewayForAuth("models.authLogout", { provider, profileIds: [landed], ...agentParam(agentId) });
       }
-      await withOpenclawGatewayStopped(() => pasteOffline(provider, profileId, key, agentId));
+      await withOpenclawGatewayStopped(() => pasteOffline(provider, profileId, key, agentId, true));
       return { via: "cli", profileId };
     }
     await pasteOffline(provider, profileId, key, agentId);
     return { via: "cli", profileId };
   }
   if (await deps.gatewayUnitUp()) {
-    await withOpenclawGatewayStopped(() => pasteOffline(provider, profileId, key, agentId));
+    await withOpenclawGatewayStopped(() => pasteOffline(provider, profileId, key, agentId, true));
   } else {
     await pasteOffline(provider, profileId, key, agentId);
   }
   return { via: "cli", profileId };
 }
 
-/** `paste-api-key --profile-id`, which 2026.11.3 runs only with no gateway owning the state. */
-async function pasteOffline(provider: string, profileId: string, key: string, agentId: string | undefined): Promise<void> {
-  await deps.offlineAuthCli(["models", "auth", "paste-api-key", "--provider", provider, "--profile-id", profileId, ...agentArgs(agentId)], {
-    stdinData: key + "\n",
-    timeoutMs: AUTH_TIMEOUT_MS,
-  });
+/**
+ * The core's answer to `paste-api-key --profile-id` when another process held
+ * the state at the moment it looked. 2026.12.6 says it in the same words for
+ * a gateway and for another OFFLINE CLI (it counts an `agent-embedded` owner
+ * as one, and an offline CLI takes the state without waiting): with the
+ * gateway stopped for the paste, the catalog's `models list` enumerations the
+ * AI step starts, 5 s apart, are such owners (CI, 2026-12-14, TASK-3533).
+ */
+const PASTE_REFUSED_OVER_OWNER_RE = /--profile-id is not supported by models\.authSetApiKey/;
+/** The pause before the paste is asked again after that refusal. */
+const OWNER_RETRY_PAUSE_MS = 1_500;
+
+/**
+ * `paste-api-key --profile-id`, which 2026.11.3 runs only with no gateway
+ * owning the state. Refused because something else held the state, it is
+ * asked again inside the same budget: after a pause while the gateway's unit
+ * is down (a passing CLI), and — in a stopped window (`inWindow`) — once more
+ * after one more stop when a gateway is up again under it.
+ */
+async function pasteOffline(provider: string, profileId: string, key: string, agentId: string | undefined, inWindow = false): Promise<void> {
+  const args = ["models", "auth", "paste-api-key", "--provider", provider, "--profile-id", profileId, ...agentArgs(agentId)];
+  let deadline = monotonicNow() + AUTH_TIMEOUT_MS;
+  let stoppedAgain = false;
+  for (let tries = 1; ; tries++) {
+    const askedAt = monotonicNow();
+    try {
+      // The first ask is exactly the call it always was; a repeat gets what is left.
+      await deps.offlineAuthCli(args, { stdinData: key + "\n", timeoutMs: tries === 1 ? AUTH_TIMEOUT_MS : Math.max(1, deadline - askedAt) });
+      return;
+    } catch (err) {
+      if (!PASTE_REFUSED_OVER_OWNER_RE.test(err instanceof Error ? err.message : String(err))) throw err;
+      // Only while the time left could hold another ask as long as this one.
+      if (deadline - (monotonicNow() + OWNER_RETRY_PAUSE_MS) <= monotonicNow() - askedAt) throw err;
+      if (await deps.gatewayUnitDown()) {
+        console.warn(`[openclaw-auth] another process held the state for the ${provider} key paste; asking again`);
+        await new Promise((resolve) => setTimeout(resolve, OWNER_RETRY_PAUSE_MS));
+        continue;
+      }
+      if (!inWindow || stoppedAgain) throw err;
+      stoppedAgain = true;
+      console.warn(`[openclaw-auth] the gateway is up again under the ${provider} key paste; stopping it once more`);
+      const stopAskedAt = monotonicNow();
+      await deps.stopGateway();
+      // The stop's own time is not the paste's; the asks still share one budget.
+      deadline += monotonicNow() - stopAskedAt;
+    }
+  }
 }
 
 /** The provider a profile id names (`deepseek:default` → `deepseek`). */
@@ -522,6 +565,18 @@ async function stoppedAround<T>(work: () => Promise<T>, options: { waitOutStop?:
   // must be started again on every way out. A start issued while that stop is
   // pending cancels it; `work` then meets a gateway that owns the state, and
   // says so, rather than leaving the assistant stopped.
+  //
+  // The window is one restart of the gateway in two halves (TASK-3533). Every
+  // other restart this process asks for meanwhile is HELD: on a fresh box the
+  // boot-time config repair restarted the gateway right after this stop,
+  // either cancelling it ("Job for clawbox-gateway.service canceled") or
+  // starting a gateway under the paste. Held, it reaches systemd only with
+  // the window's own start, and shares it. And the window counts as a restart
+  // IN FLIGHT, so nothing of the box's own takes the state the gateway's
+  // start needs: the catalogue's offline `models list` did, and the gateway
+  // exited "state database is busy", 5 s and a whole start lost.
+  const restartOver = markGatewayRestartBegun();
+  const release = holdGatewayRestarts();
   let failure: { error: unknown } | null = null;
   try {
     await deps.stopGateway(options.waitOutStop === true);
@@ -530,12 +585,18 @@ async function stoppedAround<T>(work: () => Promise<T>, options: { waitOutStop?:
     failure = { error: err };
     throw err;
   } finally {
+    // Asked while the hold still stands, so the restarts it kept back join
+    // this one rather than following it with a second.
+    const started = deps.startGateway();
+    release();
     try {
-      await deps.startGateway();
+      await started;
     } catch (startErr) {
       // The first failure is the one to report; the start's is logged.
       if (!failure) throw startErr;
       console.error("[openclaw-auth] the gateway did not start again:", startErr instanceof Error ? startErr.message : startErr);
+    } finally {
+      restartOver();
     }
   }
 }

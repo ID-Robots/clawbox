@@ -92,11 +92,6 @@ export function chatKeyUser(key: unknown): string | null {
   return h ? h[1] : null;
 }
 
-/** True for a key in some ClawBox user's chat space (never the owner's). */
-export function isUserChatKey(key: unknown): boolean {
-  return chatKeyUser(key) !== null;
-}
-
 /**
  * May this person read or write the conversation behind `key`?
  *

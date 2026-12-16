@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   gatewayFrameError,
   isGatewayStartingRefusal,
+  isSessionPreparationRefusal,
   STARTING_MAX_RETRIES,
   STARTING_RETRY_DELAY_MS,
 } from "@/lib/chat-gateway-starting";
@@ -47,6 +48,32 @@ describe("isGatewayStartingRefusal", () => {
     expect(isGatewayStartingRefusal(undefined)).toBe(false);
   });
 
+});
+
+// TASK-3510: what the pinned core (2026.12.6) says when the session, its
+// storage or the config changed while it prepared a chat.send, and the
+// neighbours that asking the same request again does not clear.
+describe("isSessionPreparationRefusal", () => {
+  it.each([
+    "Error: Session preparation changed; retry.",
+    "The original absent session no longer has its prepared creation source",
+    "SessionMutationFactsUnavailableError: Session access facts are unavailable; retry after session storage is ready. <- Error: Session sharing acquisition is no longer current",
+    "Session storage changed while starting work (store source). Retry.",
+    "Chat session freshness was not prepared; retry.",
+    "Session creation publication owner is no longer current",
+  ])("asks again on: %s", (message) => {
+    expect(isSessionPreparationRefusal({ code: "UNAVAILABLE", message })).toBe(true);
+    expect(isSessionPreparationRefusal(new Error("chat.send failed", { cause: { message } }))).toBe(true);
+  });
+
+  it.each([
+    "Session access facts are unavailable after an uncertain write; restart the Gateway to restore this session.",
+    'Session "agent:main:main" changed while starting work. Retry.',
+    'Session "agent:main:main" was deleted while starting work. Retry.',
+    "Session routing changed before input admission; refresh and retry.",
+  ])("leaves to the caller: %s", (message) => {
+    expect(isSessionPreparationRefusal({ code: "UNAVAILABLE", message })).toBe(false);
+  });
 });
 
 describe("gatewayFrameError", () => {

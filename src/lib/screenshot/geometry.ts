@@ -19,8 +19,6 @@ export const MIN_REGION_SIZE = 8;
 
 export const MIN_ZOOM = 0.1;
 export const MAX_ZOOM = 8;
-/** The stops the zoom buttons step through; the wheel and "fit" land between them. */
-export const ZOOM_STEPS = [0.1, 0.25, 0.5, 0.75, 1, 1.5, 2, 3, 4, 6, 8] as const;
 
 /** The largest side an image may be resized to: a canvas this big still allocates on a tablet. */
 export const MAX_IMAGE_SIDE = 8192;
@@ -70,10 +68,6 @@ export function clampRect(rect: Rect, bounds: Size): Rect {
 
 export function isUsableRegion(rect: Size, min = MIN_REGION_SIZE): boolean {
   return rect.width >= min && rect.height >= min;
-}
-
-export function scaleRect(rect: Rect, sx: number, sy = sx): Rect {
-  return { x: rect.x * sx, y: rect.y * sy, width: rect.width * sx, height: rect.height * sy };
 }
 
 export function translateRect(rect: Rect, dx: number, dy: number): Rect {
@@ -163,19 +157,6 @@ export function fitZoom(content: Size, viewport: Size, maxZoom = 1): number {
   if (content.width <= 0 || content.height <= 0 || viewport.width <= 0 || viewport.height <= 0) return 1;
   const zoom = Math.min(viewport.width / content.width, viewport.height / content.height, maxZoom);
   return clampZoom(zoom);
-}
-
-/** The next stop above (`direction` 1) or below (-1) the current zoom. */
-export function stepZoom(zoom: number, direction: 1 | -1): number {
-  const current = clampZoom(zoom);
-  const epsilon = 1e-6;
-  if (direction > 0) {
-    return ZOOM_STEPS.find((step) => step > current + epsilon) ?? MAX_ZOOM;
-  }
-  for (let i = ZOOM_STEPS.length - 1; i >= 0; i--) {
-    if (ZOOM_STEPS[i] < current - epsilon) return ZOOM_STEPS[i];
-  }
-  return MIN_ZOOM;
 }
 
 function clampSide(value: number): number {

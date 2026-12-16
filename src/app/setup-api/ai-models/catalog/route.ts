@@ -25,6 +25,7 @@ import { isOpenclawMaintenanceRefusal, withOpenclawMaintenanceRetry } from "@/li
 import { GatewayRpcError, GatewayWsCallTimeoutError, gatewayWsCall } from "@/lib/openclaw-gateway-ws";
 import { cliDiagnosticFromModelsList, cliJsonFromModelsList, modelsListRequest } from "@/lib/openclaw-models-list";
 import { TEGRA_RELEASE } from "@/lib/ollama-size-cap";
+import { gatewayRestartInFlight } from "@/lib/gateway-restart-tracker";
 
 export const dynamic = "force-dynamic";
 
@@ -1357,6 +1358,26 @@ async function fetchOpenclawCatalogViaGateway(provider: string, timeoutMs: numbe
 }
 
 function fetchOpenclawCatalogOnce(provider: string, timeoutMs: number): Promise<CatalogFetchResult> {
+  // Never beside a gateway restart this server has in flight, a key save's
+  // stopped window included: the fork takes OpenClaw's state offline, and the
+  // gateway that restart brings up exits 1 "state database is busy" when it
+  // finds a fork holding it (a fresh box's first key save, TASK-3533). The
+  // fork waits the restart out, inside its own budget, and then asks the
+  // gateway that is back.
+  if (gatewayRestartInFlight()) {
+    const began = Date.now();
+    return new Promise<void>((resolve, reject) => {
+      const poll = setInterval(() => {
+        if (!gatewayRestartInFlight()) {
+          clearInterval(poll);
+          resolve();
+        } else if (Date.now() - began >= timeoutMs) {
+          clearInterval(poll);
+          reject(new Error(`openclaw timed out after ${timeoutMs}ms: the gateway was still restarting`));
+        }
+      }, 1_000);
+    }).then(() => fetchOpenclawCatalogOnce(provider, Math.max(1, timeoutMs - (Date.now() - began))));
+  }
   return new Promise((resolve, reject) => {
     const args = ["models", "list", "--provider", provider, "--all", "--json"];
     // `--refresh` for a provider whose default follows the newest model: it

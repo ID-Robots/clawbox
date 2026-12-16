@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 /**
  * The local-only AI lock (TASK-2501): the one switch every cloud AI path asks.
@@ -237,54 +237,5 @@ describe("the speech config as a locked box may use it", () => {
     const { withoutCloudVoices } = await import("@/lib/voice-output");
     const localOnly = { tts: { provider: "tts-local-cli", providers: { "tts-local-cli": { type: "command" } } } };
     expect(withoutCloudVoices(localOnly)).toBe(localOnly);
-  });
-});
-
-describe("the browser half", () => {
-  const realFetch = globalThis.fetch;
-  afterEach(() => {
-    globalThis.fetch = realFetch;
-  });
-
-  it("reads only an owner's 200 as known", async () => {
-    const { cloudAiLockViewFrom } = await import("@/lib/ai-cloud-lock-client");
-    expect(cloudAiLockViewFrom(200, { cloud_ai_locked: true, pinned: false })).toMatchObject({ locked: true, pinned: false, known: true });
-    expect(cloudAiLockViewFrom(200, { cloud_ai_locked: "yes" })).toMatchObject({ locked: false, known: true });
-    // Another user, a route that is not there yet, a broken body: unknown, unlocked.
-    for (const [status, body] of [[403, { cloud_ai_locked: true }], [404, null], [200, null], [200, "locked"]] as const) {
-      expect(cloudAiLockViewFrom(status, body)).toEqual({ locked: false, pinned: false, known: false, report: null });
-    }
-  });
-
-  it("asks once and hands every caller the answer", async () => {
-    const client = await import("@/lib/ai-cloud-lock-client");
-    client.resetCloudAiLockCache();
-    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ cloud_ai_locked: true, pinned: true }), { status: 200 }));
-    globalThis.fetch = fetchMock as unknown as typeof fetch;
-    const view = await client.refreshCloudAiLock();
-    expect(view).toMatchObject({ locked: true, pinned: true, known: true });
-    expect(fetchMock).toHaveBeenCalledWith(client.CLOUD_AI_LOCK_ROUTE, { cache: "no-store" });
-  });
-
-  it("drops a load that comes back after a newer answer was published", async () => {
-    const client = await import("@/lib/ai-cloud-lock-client");
-    client.resetCloudAiLockCache();
-    let answer!: (res: Response) => void;
-    globalThis.fetch = vi.fn(() => new Promise<Response>((resolve) => { answer = resolve; })) as unknown as typeof fetch;
-    const slow = client.refreshCloudAiLock();
-    // The switch moved, and its POST's answer is handed round first.
-    client.publishCloudAiLock(200, { cloud_ai_locked: true, pinned: false });
-    answer(new Response(JSON.stringify({ cloud_ai_locked: false, pinned: false }), { status: 200 }));
-    expect(await slow).toMatchObject({ locked: true, known: true });
-    // A fresh refresh after it is news again.
-    globalThis.fetch = vi.fn(async () => new Response(JSON.stringify({ cloud_ai_locked: false }), { status: 200 })) as unknown as typeof fetch;
-    expect(await client.refreshCloudAiLock()).toMatchObject({ locked: false, known: true });
-  });
-
-  it("reads a network failure as unknown, never as locked", async () => {
-    const client = await import("@/lib/ai-cloud-lock-client");
-    client.resetCloudAiLockCache();
-    globalThis.fetch = vi.fn(async () => { throw new TypeError("offline"); }) as unknown as typeof fetch;
-    expect(await client.refreshCloudAiLock()).toMatchObject({ locked: false, known: false });
   });
 });

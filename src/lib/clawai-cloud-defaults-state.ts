@@ -25,9 +25,6 @@ export type CloudCapability = "tts" | "stt" | "embeddings";
 /** Where a capability is served from. */
 export type CapabilitySource = "cloud" | "local";
 
-/** Who decided it: the owner in as many words, or this resolver. */
-export type ChoiceSource = "owner" | "auto";
-
 export const CLOUD_CAPABILITIES: readonly CloudCapability[] = ["tts", "stt", "embeddings"];
 
 /**

@@ -39,11 +39,6 @@ export const SECRETS_AUDIT_FILE_NAME = "secrets-audit.log";
 
 const AUDIT_PATH = path.join(DATA_DIR, SECRETS_AUDIT_FILE_NAME);
 
-/** Where the trail lives. */
-export function secretsAuditPath(): string {
-  return AUDIT_PATH;
-}
-
 /** A quarter of a megabyte: years of owner changes, months of daily runs. */
 export const MAX_AUDIT_BYTES = 256 * 1024;
 
