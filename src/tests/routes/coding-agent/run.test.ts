@@ -189,11 +189,15 @@ describe("a hand-off from the local chat model (TASK-3583)", () => {
     expect(handoff.settleLocalHandoff).toHaveBeenCalledTimes(1);
   });
 
-  it("keeps a resume naming only a model on the provider of the run it resumes", async () => {
+  it("runs a request the hand-off leaves as it came (null) exactly as asked", async () => {
     handoff.chatOnLocalModel.mockResolvedValue(true);
+    handoff.settleLocalHandoff.mockResolvedValue(null);
     expect((await POST(req({ auth: "bearer", body: { task: "Make it spin faster", resumeRunId: "run-1", model: "some-model" } }))).status).toBe(202);
-    expect(handoff.settleLocalHandoff).not.toHaveBeenCalled();
+    expect(handoff.settleLocalHandoff).toHaveBeenLastCalledWith(expect.objectContaining({ resumeRunId: "run-1", provider: undefined, model: "some-model" }));
     expect(startRun).toHaveBeenLastCalledWith(expect.objectContaining({ resumeRunId: "run-1", provider: undefined, model: "some-model" }));
+    // Under the local-only AI lock: an explicit local run in a folder the box has reaches the local runner.
+    expect((await POST(req({ auth: "bearer", body: { task: "Build a cube", provider: "local", directory: "site" } }))).status).toBe(202);
+    expect(startRun).toHaveBeenLastCalledWith(expect.objectContaining({ provider: "local", directory: "site" }));
   });
 
   it("answers a hand-off that fails on the disk with a JSON 500, before any run", async () => {
@@ -205,17 +209,12 @@ describe("a hand-off from the local chat model (TASK-3583)", () => {
     expect(startRun).not.toHaveBeenCalled();
   });
 
-  it("keeps a resume naming neither provider nor model on the run it resumes", async () => {
+  it("asks the hand-off about a resume naming no provider, and runs it on the provider it settles", async () => {
     handoff.chatOnLocalModel.mockResolvedValue(true);
-    handoff.settleLocalHandoff.mockResolvedValue({ ok: true, projectId: null, directory: "/home/clawbox/Projects/build-a-cube", provider: "clawbox-ai", model: undefined });
+    handoff.settleLocalHandoff.mockResolvedValue({ ok: true, projectId: null, directory: null, provider: "clawbox-ai", model: undefined });
     expect((await POST(req({ auth: "bearer", body: { task: "Make it spin faster", resumeRunId: "run-1" } }))).status).toBe(202);
-    expect(handoff.settleLocalHandoff).not.toHaveBeenCalled();
-    expect(startRun).toHaveBeenLastCalledWith(expect.objectContaining({ resumeRunId: "run-1", provider: undefined, model: undefined, directory: null, projectId: null }));
-    // A provider the caller named still goes through the hand-off.
-    handoff.settleLocalHandoff.mockResolvedValueOnce({ ok: true, projectId: null, directory: "/home/clawbox/Projects/build-a-cube", provider: "anthropic", model: undefined });
-    expect((await POST(req({ auth: "bearer", body: { task: "Make it spin faster", resumeRunId: "run-1", provider: "anthropic" } }))).status).toBe(202);
-    expect(handoff.settleLocalHandoff).toHaveBeenCalledTimes(1);
-    expect(startRun).toHaveBeenLastCalledWith(expect.objectContaining({ resumeRunId: "run-1", provider: "anthropic" }));
+    expect(handoff.settleLocalHandoff).toHaveBeenCalledWith(expect.objectContaining({ resumeRunId: "run-1", provider: undefined }));
+    expect(startRun).toHaveBeenLastCalledWith(expect.objectContaining({ resumeRunId: "run-1", provider: "clawbox-ai", directory: null, projectId: null }));
   });
 
   it("leaves a cloud model's call and the owner's own click as they were", async () => {

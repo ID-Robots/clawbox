@@ -15,6 +15,10 @@
  *    provider the user named wins; otherwise the Coding Agent's default when it
  *    is a cloud provider and ready, else the first ready cloud provider. None
  *    ready is a refusal the model can relay.
+ *
+ * A resume keeps the folder of the run it continues and the provider it ran
+ * on, unless that is the box's own engine. Under the owner's local-only AI
+ * lock nothing is handed off: the request runs as it came.
  */
 
 import fs from "node:fs";
@@ -23,9 +27,9 @@ import { getActiveHarness } from "@/lib/harness";
 import { readConfig } from "@/lib/openclaw-config";
 import { readHermesConfigValue } from "@/lib/hermes-config-yaml";
 import { HERMES_LOCAL_PROVIDER } from "@/lib/hermes-local-ai";
-import { checkReadiness, ensureProjectFolder, getCodingProvider, resolveWorkingDirectory } from "@/lib/coding-agent";
+import { checkReadiness, ensureProjectFolder, getCodingProvider, getRun, resolveWorkingDirectory } from "@/lib/coding-agent";
 import { cloudAiLockOn } from "@/lib/feature-engine";
-import type { CodingProvider } from "@/lib/coding-provider";
+import { resolveRunProvider, type CodingProvider } from "@/lib/coding-provider";
 
 /** The cloud providers a hand-off may run on, in the order tried after the default. */
 export const HANDOFF_PROVIDERS: readonly CodingProvider[] = ["clawbox-ai", "anthropic", "openai"];
@@ -33,8 +37,6 @@ export const HANDOFF_PROVIDERS: readonly CodingProvider[] = ["clawbox-ai", "anth
 export const NO_CLOUD_PROVIDER_CODE = "no_cloud_provider";
 export const NO_CLOUD_PROVIDER_TEXT =
   "No cloud model is ready for coding runs on this ClawBox: connect Claude, Codex or ClawBox AI in the Coding Agent app.";
-export const LOCKED_HANDOFF_TEXT =
-  "The local-only AI lock is on, so this ClawBox hands no task to a cloud model.";
 
 /** Is the box's chat on the on-device llama.cpp model — the one whose turns are lean? */
 export async function chatOnLocalModel(): Promise<boolean> {
@@ -82,25 +84,39 @@ export type HandoffAnswer =
   | { ok: true; projectId: string | null; directory: string | null; provider: CodingProvider; model: unknown }
   | { ok: false; error: string; code: string };
 
-/** Settle where and on what a hand-off from the local model runs. */
+/** Settle where and on what a hand-off from the local model runs; null when the request runs as it came. */
 export async function settleLocalHandoff(input: {
   task: string;
   projectId: unknown;
   directory: unknown;
   provider: unknown;
   model: unknown;
-}): Promise<HandoffAnswer> {
-  if (await cloudAiLockOn()) return { ok: false, error: LOCKED_HANDOFF_TEXT, code: NO_CLOUD_PROVIDER_CODE };
+  resumeRunId?: unknown;
+}): Promise<HandoffAnswer | null> {
+  // Under the local-only AI lock no cloud is allowed, so nothing is handed off.
+  if (await cloudAiLockOn()) return null;
+
+  // Named as startRun reads it: undefined, null and "" name nothing.
+  const namedProvider = input.provider !== undefined && input.provider !== null && input.provider !== "";
+  const resumeRunId = typeof input.resumeRunId === "string" ? input.resumeRunId.trim() : "";
+  // A resume naming no provider keeps the one its run ran on, unless that is the box's own engine.
+  if (resumeRunId && !namedProvider && getRun(resumeRunId)?.provider !== "local") return null;
 
   const [readiness, ownerDefault] = await Promise.all([checkReadiness(), getCodingProvider()]);
   const ready = (id: CodingProvider) => readiness.providers.some((p) => p.id === id && p.ready);
   const provider = pickHandoffProvider(input.provider, ownerDefault, ready);
   if (!provider) return { ok: false, error: NO_CLOUD_PROVIDER_TEXT, code: NO_CLOUD_PROVIDER_CODE };
-  // A model rides only with the provider the caller named itself.
-  const model = provider === input.provider ? input.model : undefined;
+  // The caller's model rides with the provider it named, or with the one picked when it named none;
+  // a model for a provider that was replaced does not.
+  const model = !namedProvider || provider === input.provider ? input.model : undefined;
+  // Checked as startRun checks it, before any folder is made for a run that would be refused.
+  const choice = resolveRunProvider(provider, model, provider);
+  if (!choice.ok) return { ok: false, error: choice.error, code: "provider" };
 
   const projectId = typeof input.projectId === "string" && input.projectId.trim() ? input.projectId : null;
   const directory = typeof input.directory === "string" && input.directory.trim() ? input.directory : null;
+  // A resume continues in its run's folder (startRun reads it from that run): no folder is made.
+  if (resumeRunId) return { ok: true, projectId, directory, provider, model };
   if (projectId || directory) {
     try {
       await resolveWorkingDirectory({ projectId, directory });

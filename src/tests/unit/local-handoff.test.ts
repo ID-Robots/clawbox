@@ -22,10 +22,12 @@ const coding = vi.hoisted(() => ({
   owner: "clawbox-ai",
   base: "",
   existing: new Set<string>(),
+  runs: new Map<string, { provider: string }>(),
 }));
 vi.mock("@/lib/coding-agent", () => ({
   checkReadiness: async () => ({ providers: ["clawbox-ai", "anthropic", "openai", "local"].map((id) => ({ id, ready: coding.ready.has(id) })) }),
   getCodingProvider: async () => coding.owner,
+  getRun: (id: string) => coding.runs.get(id) ?? null,
   ensureProjectFolder: async () => coding.base,
   resolveWorkingDirectory: async ({ projectId, directory }: { projectId: string | null; directory: string | null }) => {
     const name = projectId ?? directory;
@@ -47,6 +49,7 @@ beforeEach(() => {
   coding.ready = new Set(["clawbox-ai"]);
   coding.owner = "clawbox-ai";
   coding.existing = new Set();
+  coding.runs = new Map([["run-local", { provider: "local" }], ["run-cloud", { provider: "anthropic" }]]);
   lock.on = false;
 });
 afterEach(() => {
@@ -141,9 +144,40 @@ describe("settleLocalHandoff", () => {
     expect(fs.readdirSync(coding.base)).toEqual([]);
   });
 
-  it("refuses under the local-only AI lock", async () => {
+  it("hands nothing off under the local-only AI lock: the request runs as it came", async () => {
     lock.on = true;
-    const answer = await settleLocalHandoff({ task: TASK, projectId: undefined, directory: undefined, provider: undefined, model: undefined });
-    expect(answer).toMatchObject({ ok: false, code: "no_cloud_provider" });
+    coding.ready = new Set(["local"]);
+    coding.existing.add("site");
+    expect(await settleLocalHandoff({ task: TASK, projectId: undefined, directory: "site", provider: "local", model: undefined })).toBeNull();
+    expect(await settleLocalHandoff({ task: TASK, projectId: undefined, directory: undefined, provider: undefined, model: undefined, resumeRunId: "run-local" })).toBeNull();
+    expect(fs.readdirSync(coding.base)).toEqual([]);
+  });
+
+  it("moves a resume of a run on the box's own engine to the cloud default, in that run's folder, or refuses", async () => {
+    const answer = await settleLocalHandoff({ task: TASK, projectId: undefined, directory: undefined, provider: undefined, model: undefined, resumeRunId: "run-local" });
+    expect(answer).toEqual({ ok: true, projectId: null, directory: null, provider: "clawbox-ai", model: undefined });
+    coding.ready = new Set(["local"]);
+    expect(await settleLocalHandoff({ task: TASK, projectId: undefined, directory: undefined, provider: undefined, model: undefined, resumeRunId: "run-local" }))
+      .toEqual({ ok: false, error: NO_CLOUD_PROVIDER_TEXT, code: "no_cloud_provider" });
+    // A resume of a cloud run keeps inheriting its provider, as it did.
+    expect(await settleLocalHandoff({ task: TASK, projectId: undefined, directory: undefined, provider: undefined, model: "claude-opus-5-5", resumeRunId: "run-cloud" })).toBeNull();
+    expect(fs.readdirSync(coding.base)).toEqual([]);
+  });
+
+  it("makes no folder for a resume that names a provider", async () => {
+    const answer = await settleLocalHandoff({ task: TASK, projectId: undefined, directory: undefined, provider: "anthropic", model: undefined, resumeRunId: "run-cloud" });
+    expect(answer).toEqual({ ok: true, projectId: null, directory: null, provider: "anthropic", model: undefined });
+    expect(fs.readdirSync(coding.base)).toEqual([]);
+  });
+
+  it("keeps the model of a caller that named no provider, checked against the provider picked", async () => {
+    coding.owner = "anthropic";
+    coding.ready = new Set(["anthropic"]);
+    const kept = await settleLocalHandoff({ task: TASK, projectId: undefined, directory: undefined, provider: undefined, model: "claude-opus-5-5" });
+    expect(kept).toMatchObject({ ok: true, provider: "anthropic", model: "claude-opus-5-5" });
+    fs.rmSync(path.join(coding.base, "build-a-one-page-app"), { recursive: true });
+    const refused = await settleLocalHandoff({ task: TASK, projectId: undefined, directory: undefined, provider: undefined, model: "gpt-nonexistent" });
+    expect(refused).toMatchObject({ ok: false, code: "provider" });
+    expect(fs.readdirSync(coding.base)).toEqual([]);
   });
 });
