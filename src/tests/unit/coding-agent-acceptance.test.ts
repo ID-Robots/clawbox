@@ -490,6 +490,25 @@ describe("a run whose checker is at work", () => {
     expect(run.acceptance).toMatchObject({ state: "passed", checkout: null });
     expect(fs.existsSync(path.join(projectDir, ".clawbox", "worktrees", `check-${run.id}-1`))).toBe(false);
   });
+
+  it("is not history while its failed checks wait on the round decision: Clear Finished keeps it, and the fix round lands on it", async () => {
+    // The round hook answers only when the test says: the record reads `failed` meanwhile.
+    let decide: ((d: import("@/lib/coding-acceptance").AcceptanceRoundDecision) => void) | null = null;
+    setAcceptanceRoundHook(() => new Promise((resolve) => { decide = resolve; }));
+    checkerAnswers(1, { c1: "fail", c2: "pass" });
+    checkerAnswers(2, { c1: "pass", c2: "pass" });
+    const started = await lib.startRun({ task: "build", projectId: "site", source: "owner", acceptance: GIVEN });
+    await vi.waitFor(() => expect(decide).not.toBeNull(), { timeout: 30_000, interval: 10 });
+    expect(lib.getRun(started.id)).toMatchObject({ status: "completed", acceptance: { state: "failed" } });
+    lib.clearFinishedRuns();
+    expect(lib.getRun(started.id)).not.toBeNull();
+    decide!({ action: "fix", round: 1, max: 1 });
+    const run = await settledForGood(started.id);
+    expect(builderTurns()).toHaveLength(2);
+    expect(checkerTurns()).toHaveLength(2);
+    expect(run.status).toBe("completed");
+    expect(run.acceptance).toMatchObject({ state: "passed", fixRounds: 1 });
+  });
 });
 
 describe("what a checker leaves running", () => {

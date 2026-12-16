@@ -6135,6 +6135,8 @@ interface RunStore {
   keepTrees: Set<string>;
   /** Runs whose finish steps are running, and whether the owner pressed Stop meanwhile — see settleFinishSteps. Optional: a store from an older module. */
   finishStepsRunning?: Map<string, { stop: boolean }>;
+  /** Runs whose failed acceptance checks wait on their round decision — see acceptanceDeciding. Optional: a store from an older module. */
+  acceptanceDeciding?: Set<string>;
   /** Runs whose record says settled while their commit is still being made — see waitForRun. */
   unannounced: Set<string>;
   /** One lifecycle change at a time per run — see transitions. */
@@ -13011,6 +13013,9 @@ async function settleAcceptanceChecker(checker: CodingRun, ended: "stop" | "paus
       await continueAcceptanceChain(finished, review, deliverable && deliverable.kind !== "pr" ? origin.deliverableCheck : null);
       return;
     }
+    // Held from here until the decision is applied (the finally below): the
+    // record reads `failed` meanwhile, no longer `checking`.
+    acceptanceDeciding.add(origin.id);
     a.state = "failed";
     pushProgress(origin, RUNNER_STEP.acceptanceFailed(failed.length, results.length));
     persist(true);
@@ -13065,6 +13070,8 @@ async function settleAcceptanceChecker(checker: CodingRun, ended: "stop" | "paus
       markAcceptanceUnchecked(origin, a, `the verdict could not be read: ${err instanceof Error ? err.message : String(err)}`);
       await continueAcceptanceChain(finished, review).catch(() => undefined);
     }
+  } finally {
+    acceptanceDeciding.delete(origin.id);
   }
 }
 
@@ -13231,6 +13238,13 @@ const fixRoundUnstarted = new Set<string>();
  */
 const runsInFinishSteps: Map<string, { stop: boolean }> =
   store.finishStepsRunning ?? (store.finishStepsRunning = new Map<string, { stop: boolean }>());
+
+/**
+ * Runs whose failed acceptance checks wait on the round decision and its
+ * hand-off (settleAcceptanceChecker): the record says `failed` meanwhile, and
+ * is kept (heldOn) until the fix round has it or it has given up.
+ */
+const acceptanceDeciding: Set<string> = store.acceptanceDeciding ?? (store.acceptanceDeciding = new Set<string>());
 
 /** Are this run's finish steps running? Its record reads `completed` meanwhile. */
 export function finishStepsRunning(runId: string): boolean {
@@ -17066,8 +17080,10 @@ function heldOn(r: CodingRun): boolean {
   // A run whose finish steps are running is not history either: its record reads `completed` meanwhile.
   if (runsInFinishSteps.has(r.id)) return true;
   // …nor one whose acceptance checker is still to answer: its verdict, and the
-  // removal of the checker's checkout, are written onto this record.
-  if (r.acceptance?.state === "checking" || r.acceptance?.state === "fixing") return true;
+  // removal of the checker's checkout, are written onto this record — nor one
+  // whose failed checks wait on the round decision, which the fix round or the
+  // giving up then writes onto it.
+  if (r.acceptance?.state === "checking" || r.acceptance?.state === "fixing" || acceptanceDeciding.has(r.id)) return true;
   return holdsResumableSession(r.status) && (isLive(r.status) || folderPresent(r.directory));
 }
 
