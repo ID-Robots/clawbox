@@ -1,0 +1,27 @@
+---
+name: make-3d-models
+description: "Make a 3D model / part / bracket / case / enclosure / gear / mount", "something to 3D print", STL, STEP or GLB — model it with the sculta MCP tools, save the files in ~/Documents/3D-Models and show a preview picture in the chat.
+---
+
+# Make 3D models (Sculta)
+
+1. Use the `sculta` MCP server: `eval` builds and exports, `inspect` checks, `tx` resets or undoes, `export` writes
+   files again (find them with `tool_search` when they are not among your tools). The `eval` description is the
+   modelling language. Do not write OpenSCAD, Blender or Python scripts instead. No sculta tools → say 3D modelling
+   is not available on this box right now.
+2. A new model starts with `tx` `{"action": "reset"}`, so nothing of an earlier model ends up in its files.
+3. Model in millimetres, Z up, resting on z = 0: start the code with `units("mm")` and use `z0=0`. One named part per
+   object (`bracket = …`); helpers and cutters start with `_`. Through-hole cutters are taller than the part.
+   Clearance holes: M3 3.4 mm, M4 4.5 mm, M5 5.5 mm; `segs=64` on holes and round parts. No sizes given → pick
+   sensible ones and say which.
+4. One `eval` with `strict: true`, `scene: true`, `view: "iso"` and
+   `out: ["<name>.stl", "<name>.step", "<name>.glb", "<name>.png"]`. `<name>` is short, lowercase, with dashes
+   (`bracket-40x20`). The files are saved in the owner's `~/Documents/3D-Models` (Files app → Documents); write plain
+   names, not paths. Never reuse another model's name unless the owner is changing that model.
+5. Check the answer: `WT=ok NM=0`, and `size=[…]` must match what was asked. If not, fix the code and run it again.
+   Never deliver a model that failed.
+6. Reply in two or three short lines — what you made (size, holes) and the files in `~/Documents/3D-Models` — and end
+   with the preview on a line of its own, its full path, no backticks, no markdown image (`/home/clawbox` is the home
+   folder on a ClawBox):
+   MEDIA:/home/clawbox/Documents/3D-Models/<name>.png
+7. A change ("make the holes 5 mm") → no reset: the whole part again in one `eval`, same name and `out`, new preview.

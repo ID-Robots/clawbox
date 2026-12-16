@@ -623,3 +623,78 @@ d("register-mcp.sh — the clarify window this appliance ships with", () => {
     expect(clawboxEntry().enabled).toBe(true);
   });
 });
+
+// TASK-3656: Sculta, the 3D modelling MCP server (npm `sculta-3d`, a separate
+// process), and the skill that says when to use it, through
+// skills.external_dirs. Registered only when the package and node are there;
+// a missing package drops only the entry that names our own entry point.
+d("register-mcp.sh — Sculta and ClawBox's Hermes skills", () => {
+  let entry: string;
+  let node: string;
+  let skillsDir: string;
+  const sculta = () => (readConfig().mcp_servers as Record<string, Record<string, unknown>> | undefined)?.sculta;
+
+  beforeEach(() => {
+    entry = path.join(root, "node_modules", "sculta-3d", "bin", "sculta-mcp.mjs");
+    fs.mkdirSync(path.dirname(entry), { recursive: true });
+    fs.writeFileSync(entry, "// stand-in\n");
+    node = path.join(home, "fake-node");
+    fs.writeFileSync(node, "#!/bin/sh\nexit 0\n");
+    fs.chmodSync(node, 0o755);
+    skillsDir = path.join(root, "config", "hermes-skills");
+    fs.mkdirSync(path.join(skillsDir, "make-3d-models"), { recursive: true });
+    fs.writeFileSync(path.join(skillsDir, "make-3d-models", "SKILL.md"), "---\nname: make-3d-models\n---\n");
+  });
+
+  it("registers sculta rooted in ~/Documents/3D-Models, mounts the skills and keeps the owner's entries", () => {
+    fs.writeFileSync(
+      configPath,
+      "mcp_servers:\n  other:\n    url: http://example.invalid\nskills:\n  external_dirs:\n  - /owner/skills\n",
+    );
+    const r = run({ NODE_BIN: node });
+    expect(r.status, r.stderr).toBe(0);
+    const models = path.join(home, "Documents", "3D-Models");
+    expect(sculta()).toEqual({
+      command: node,
+      args: [entry, "--root", models],
+      enabled: true,
+      connect_timeout: 30,
+      timeout: 120,
+      trust: "full",
+    });
+    expect(fs.statSync(models).isDirectory()).toBe(true);
+    const cfg = readConfig();
+    expect((cfg.mcp_servers as Record<string, unknown>).other).toEqual({ url: "http://example.invalid" });
+    expect((cfg.mcp_servers as Record<string, unknown>).clawbox).toBeTruthy();
+    expect((cfg.skills as Record<string, unknown>).external_dirs).toEqual(["/owner/skills", skillsDir]);
+    expect(r.stdout).toContain("registered the Sculta MCP server");
+
+    const again = run({ NODE_BIN: node });
+    expect(again.stdout).toContain("already current");
+  });
+
+  it("registers sculta even when the owner switched the ClawBox device tools off", () => {
+    fs.writeFileSync(configPath, "model:\n  default: x\n");
+    fs.mkdirSync(path.join(root, "data"), { recursive: true });
+    fs.writeFileSync(path.join(root, "data", "config.json"), JSON.stringify({ clawbox_mcp_enabled: false }));
+    const r = run({ NODE_BIN: node });
+    expect(r.status, r.stderr).toBe(0);
+    expect(sculta()?.args).toEqual([entry, "--root", path.join(home, "Documents", "3D-Models")]);
+    expect((readConfig().mcp_servers as Record<string, unknown>).clawbox).toBeUndefined();
+  });
+
+  it("drops its own entry when the package is gone, and leaves someone else's sculta alone", () => {
+    fs.writeFileSync(configPath, "model:\n  default: x\n");
+    run({ NODE_BIN: node });
+    expect(sculta()).toBeTruthy();
+    fs.rmSync(path.join(root, "node_modules"), { recursive: true, force: true });
+    const r = run({ NODE_BIN: node });
+    expect(r.status, r.stderr).toBe(0);
+    expect(sculta()).toBeUndefined();
+    expect(r.stdout).toContain("removed mcp_servers.sculta");
+
+    fs.writeFileSync(configPath, "mcp_servers:\n  sculta:\n    command: npx\n    args: [-y, sculta-3d]\n");
+    run({ NODE_BIN: node });
+    expect(sculta()).toEqual({ command: "npx", args: ["-y", "sculta-3d"] });
+  });
+});

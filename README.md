@@ -620,6 +620,12 @@ Yes — this repository is source-available and installs on an NVIDIA Jetson Ori
 
 ClawBox is released under the [ClawBox Source Available License v1.0](LICENSE). Free to use, modify, and redistribute for **personal, non-commercial purposes**. Commercial use requires a separate license from [IDRobots Ltd.](https://clawbox.com/) — contact yanko@idrobots.com.
 
+### Third-party software under its own licence
+
+| Component | Licence | How ClawBox uses it |
+|---|---|---|
+| [Sculta](https://github.com/wrong-nebula/sculta) (npm `sculta-3d`) — 3D modelling for the assistant | GPL-3.0-or-later | Installed as its own npm package at a pinned version and run as a separate MCP server process; none of its source is copied into or linked with ClawBox. |
+
 ---
 
 <p align="center">
