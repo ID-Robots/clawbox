@@ -293,11 +293,8 @@ export async function POST(request: Request) {
     // — under the job's own lock, so it never lands between its check and write.
     if (changedBrowser) {
       await withBrowserChoiceLock(async () => {
-        if (EXECUTABLE_KEY in choice) {
-          await recordOwnerBrowserChoice().catch((err) => {
-            console.warn("[browser] Could not record the owner's browser pick:", err instanceof Error ? err.message : err);
-          });
-        }
+        // Unrecorded, the job could still replace the pick: the save fails instead.
+        if (EXECUTABLE_KEY in choice) await recordOwnerBrowserChoice();
         await writeBrowserChoice(choice);
       });
     }

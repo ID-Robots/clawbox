@@ -292,6 +292,17 @@ describe("/setup-api/browser/setup — which browser (Settings → Browser)", ()
     expect(written()).not.toMatch(/^CLAWBOX_BROWSER_EXECUTABLE=/m);
   });
 
+  it("fails the save, browser unchanged, when the owner's pick cannot be recorded (TASK-3481)", async () => {
+    const { set } = await import("@/lib/config-store");
+    store.set("browser_default_choice", { outcome: "installing", at: "t" });
+    vi.mocked(set).mockRejectedValueOnce(new Error("disk full"));
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const res = await post({ executable: null });
+    expect(res.status).toBe(500);
+    expect(store.get("browser_default_choice")).toEqual({ outcome: "installing", at: "t" });
+    expect(writeFile).not.toHaveBeenCalled();
+  });
+
   it("refuses a browser the box did not list, and the snap it listed as unusable", async () => {
     for (const executable of ["/tmp/evil", "/snap/bin/chromium", 7]) {
       const res = await post({ executable });
