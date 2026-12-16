@@ -1,9 +1,9 @@
 self.__BUILD_MANIFEST = {
   "/404": [
-    "./static/chunks/72a654cd6b6656c0.js"
+    "./static/chunks/983e8ec461fed570.js"
   ],
   "/500": [
-    "./static/chunks/9946ebfb56c3b7e1.js"
+    "./static/chunks/dfc7aa6921033d04.js"
   ],
   "/_error": [
     "./static/chunks/9f5a9a06bb428cfd.js"
