@@ -17025,6 +17025,9 @@ function folderPresent(directory: string): boolean {
 function heldOn(r: CodingRun): boolean {
   // A run whose finish steps are running is not history either: its record reads `completed` meanwhile.
   if (runsInFinishSteps.has(r.id)) return true;
+  // …nor one whose acceptance checker is still to answer: its verdict, and the
+  // removal of the checker's checkout, are written onto this record.
+  if (r.acceptance?.state === "checking" || r.acceptance?.state === "fixing") return true;
   return holdsResumableSession(r.status) && (isLive(r.status) || folderPresent(r.directory));
 }
 
