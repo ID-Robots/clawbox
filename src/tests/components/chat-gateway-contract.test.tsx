@@ -244,6 +244,7 @@ describe("gateway wire contract", () => {
   it.each([
     ["refused alone", { code: "INVALID_REQUEST", message: "Error: Session preparation changed; retry." }, false],
     ["refused and broadcast", { code: "UNAVAILABLE", message: "The original absent session no longer has its prepared creation source" }, true],
+    ["session store not ready", { code: "UNAVAILABLE", message: "SessionMutationFactsUnavailableError: Session access facts are unavailable; retry after session storage is ready. <- Error: Session sharing acquisition is no longer current" }, false],
   ])("sends the opener again when the core says the session preparation changed (%s)", async (_label, error, broadcast) => {
     history = [];
     sendRefusals = [{ error, broadcast }];
@@ -253,7 +254,7 @@ describe("gateway wire contract", () => {
     expect(second.message).toBe("hi");
     expect(second.idempotencyKey).toBe(first.idempotencyKey);
     await act(async () => { await new Promise((r) => setTimeout(r, 50)); });
-    expect(screen.queryByText(/preparation|creation source|went wrong|try again/i)).toBeNull();
+    expect(screen.queryByText(/preparation|creation source|access facts|went wrong|try again/i)).toBeNull();
   });
 
   // The owner left the tab while the send was being asked again: the refusal's
