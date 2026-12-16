@@ -2964,6 +2964,13 @@ async function adoptReview(team: LiveTeam, task: TeamTask, source: CodingRunSour
     } else {
       const parsed = said !== null ? parseVerdict(said) : null;
       if (parsed?.ok) {
+        // The live path's rule (`reviewIn`): a list that does not apply — a
+        // draft below the owner's size — is no part of the review.
+        const worker = workerRunOf(board, task.task_id);
+        if (!checkerApplies(board, task.task_id, (worker ? getRun(worker)?.filesTouched : null) ?? [])) {
+          postVerdict(team, task.task_id, parsed.verdict);
+          return true;
+        }
         const ruled = await judgeChecks(team, task.task_id, { text: said, runId: settled!.id }, parsed.verdict, { inPlace: !board.branch, workerRunId: workerRunOf(board, task.task_id), mode });
         if (team.stopRequested) return false;
         postVerdict(team, task.task_id, ruled);

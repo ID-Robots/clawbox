@@ -2457,6 +2457,23 @@ describe("picking a team back up after a restart (claimOrphanedTeams, resumeOrph
   }
   const results = (...r: string[]) => r.map((result, i) => ({ id: `c${i + 1}`, result, evidence: `${result} by evidence` }));
 
+  it("leaves a drafted list below the owner's size out of a review it takes back: the reviewer's own verdict stands, the record as it was (TASK-3451)", async () => {
+    runner.getAcceptanceChecks.mockResolvedValue(true);
+    const board = await interruptedWithChecks({ verdict: "accepted", notes: "index is right", checks: results("pass", "fail", "pass") }, null);
+    // The list was the worker's own draft, and its worker changed one file: below the size of 3.
+    const { saveBoard, loadBoard } = await import("@/lib/coding-team-board");
+    const b = loadBoard(board.id)!;
+    b.tasks[0].acceptance = { ...b.tasks[0].acceptance!, given: false };
+    saveBoard(b);
+    const workerId = b.runs.find((r) => r.role === "worker" && r.taskId === "t1")!.id;
+    runs.set(workerId, { ...runs.get(workerId)!, filesTouched: ["index.html"] });
+    team.claimOrphanedTeams();
+    expect(await team.resumeOrphanedTeams()).toBe(1);
+    const done = await finished(board.id);
+    expect(done.status).toBe("done");
+    expect(done.tasks[0]).toMatchObject({ attempts: 1, review: { verdict: "accepted", notes: "index is right" }, acceptance: { given: false, state: "ready", results: [] } });
+  });
+
   it("judges the acceptance checks in a review it takes back: a failed one rejects and re-offers the task (TASK-3451)", async () => {
     runner.getAcceptanceChecks.mockResolvedValue(true);
     const board = await interruptedWithChecks({ verdict: "accepted", notes: "index is right", checks: results("pass", "fail", "pass") }, null);
