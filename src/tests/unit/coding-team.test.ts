@@ -2698,6 +2698,24 @@ describe("the words", () => {
     expect(whole).toContain("- run-bbbbbbbb on t2: Wire app.js");
   });
 
+  it("keeps a retry's whole rejection when the checks and the task leave the goal less than its floor: the goal gives way first", async () => {
+    const { createBoard, postTask, MAX_GOAL_CHARS, MAX_TASK_DESCRIPTION_CHARS } = await import("@/lib/coding-team-board");
+    const { newRunAcceptance } = await import("@/lib/coding-acceptance");
+    const { TEAM_TASK_CHARS } = await import("@/lib/coding-agent");
+    const board = createBoard({ goal: "g".repeat(MAX_GOAL_CHARS), projectId: null, directory: "/home/clawbox/Projects/site", source: "owner" }, { kind: "owner" });
+    const checks = [1, 2, 3, 4, 5].map((n) => ({ id: `c${n}`, text: `check ${n} ${"t".repeat(280)}`, evidence: "test" as const, origin: "agent" as const }));
+    const files = Array.from({ length: 30 }, (_, i) => `src/components/feature-${String(i).padStart(2, "0")}/index.tsx`);
+    const task = postTask(board, { kind: "planner" }, { task_description: "d".repeat(MAX_TASK_DESCRIPTION_CHARS), files_hint: files, acceptance: newRunAcceptance(3, checks) });
+    const sibling = postTask(board, { kind: "planner" }, { task_description: "Wire app.js", files_hint: ["app.js"] });
+    Object.assign(sibling, { status: "in_progress", assigned_to: "run-bbbbbbbb" });
+    const notes = `Missing: ${"n".repeat(1_900)} END-OF-REJECTION`;
+    Object.assign(task, { attempts: 1, review: { verdict: "rejected", notes, at: 1 } });
+    const text = team.workerTask(board, task, "/home/clawbox/Projects/site/.clawbox/worktrees/t1-1");
+    expect(text.length).toBeLessThanOrEqual(TEAM_TASK_CHARS);
+    expect(text).toContain(`A previous attempt was rejected: ${notes}`);
+    for (const c of checks) expect(text).toContain(`- ${c.id} (test): ${c.text}`);
+  });
+
   it("names files outside a task's hint, folders included, and nothing when there is no hint", () => {
     expect(team.outsideHint(["src/a.js", "src/lib/b.js", "README.md"], ["src"])).toEqual(["README.md"]);
     expect(team.outsideHint(["./index.html"], ["index.html"])).toEqual([]);

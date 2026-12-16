@@ -3992,7 +3992,7 @@ export function workerTask(board: TeamBoard, task: TeamTask, folder: string | nu
     parts.push(`Your folder: ${own} — your own working copy of the project, and the ONLY folder you work in. Read and write there and nowhere else; the files below are given with their full path in it. It is temporary — it is removed once your work is merged — so inside the files you write (a README's commands, a config, a script) use paths relative to the project's root, never this folder's absolute path.`);
   }
   const files = own ? task.files_hint.map((f) => hintInFolder(f, board.directory, own)) : task.files_hint;
-  const hint = files.length ? `Files this task is expected to touch: ${files.join(", ")}` : "";
+  let hint = files.length ? `Files this task is expected to touch: ${files.join(", ")}` : "";
   // The task's acceptance checks — the planner's, or the list an earlier
   // attempt's worker drafted — reserved like the hint: they are its done.
   const listed = task.acceptance?.checks ?? [];
@@ -4016,9 +4016,20 @@ export function workerTask(board: TeamBoard, task: TeamTask, folder: string | nu
   // never less than its floor; said in the worker's folder it can grow, so
   // it is cut after the rewrite.
   const reserved = [...parts, GOAL_LABEL, ...(hint ? [hint] : []), ...(checks ? [checks] : [])].join("\n\n").length + rejected.length + held.length + teammates.length;
-  const goalRoom = Math.max(WORKER_GOAL_FLOOR_CHARS, TEAM_TASK_CHARS - reserved);
+  // On a retry the rejection must reach the worker whole: the goal gives way
+  // below its floor first, rather than the final cut taking the reason.
+  const goalRoom = rejected ? Math.max(0, TEAM_TASK_CHARS - reserved) : Math.max(WORKER_GOAL_FLOOR_CHARS, TEAM_TASK_CHARS - reserved);
   const goal = here(board.goal);
-  parts.push(`${GOAL_LABEL}${goal.length > goalRoom ? `${goal.slice(0, goalRoom - 1)}…` : goal}`);
+  parts.push(`${GOAL_LABEL}${goal.length > goalRoom ? `${goal.slice(0, Math.max(0, goalRoom - 1))}…` : goal}`);
+  // Still over with the goal given way (a long task, a long hint, long
+  // checks): the hint gives way next, then the task text's end — never the
+  // checks, and never a retry's reason.
+  if (rejected) {
+    const clip = (t: string, n: number) => (t.length > n ? `${t.slice(0, Math.max(0, n - 1))}…` : t);
+    const size = () => [...parts, ...(hint ? [hint] : []), ...(checks ? [checks] : [])].join("\n\n").length + rejected.length + held.length + teammates.length;
+    if (hint && size() > TEAM_TASK_CHARS) hint = clip(hint, hint.length - (size() - TEAM_TASK_CHARS));
+    if (size() > TEAM_TASK_CHARS) parts[0] = clip(parts[0], parts[0].length - (size() - TEAM_TASK_CHARS));
+  }
   if (hint) parts.push(hint);
   if (checks) parts.push(checks);
   const head = parts.join("\n\n");
