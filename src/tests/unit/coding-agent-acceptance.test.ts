@@ -206,6 +206,17 @@ function checkerAnswers(n: number, answer: Record<string, "pass" | "fail" | "unv
  * written before the cap prove the box's own one round, which is what a cap of
  * 0 leaves; "the fix-round cap" below proves the rounds under a cap.
  */
+/**
+ * The checker's turn `n` waits — bounded, 30 s — until the test releases it
+ * (`releaseChecker`), after running `before`: a handshake, never a sleep.
+ * Every hold is released in afterEach, so a failing test leaves no child held.
+ */
+function holdChecker(n: number, before = ""): void {
+  const gate = path.join(base, `release-${n}`);
+  fs.writeFileSync(path.join(base, `checker-${n}.sh`), `${before}for i in $(seq 1 600); do [ -f ${JSON.stringify(gate)} ] && break; sleep 0.05; done\n`);
+}
+const releaseChecker = (n: number) => fs.writeFileSync(path.join(base, `release-${n}`), "");
+
 function writeConfig(cfg: Record<string, unknown>): void {
   fs.mkdirSync(path.join(root, "data"), { recursive: true });
   fs.writeFileSync(path.join(root, "data", "config.json"), JSON.stringify({ clawai_token: "claw_test_token", coding_agent_enabled: true, coding_agent_review_rounds: 0, ...cfg }), "utf-8");
@@ -253,8 +264,9 @@ async function settledForGood(id: string): Promise<Run> {
     expect(noticesOf(id).length).toBeGreaterThan(0);
   }, { timeout: 40_000, interval: 50 });
   const checker = lib.getRun(id)?.acceptance?.checkerRunId;
-  if (checker) await lib.waitForRunSettled(checker, 20_000);
-  await lib.waitForRunSettled(id, 20_000);
+  // Both settles really over: a wait that ran out is a failure, never a record taken as settled.
+  if (checker) expect(await lib.waitForRunSettled(checker, 20_000)).toBe(true);
+  expect(await lib.waitForRunSettled(id, 20_000)).toBe(true);
   return lib.getRun(id)!;
 }
 
@@ -288,6 +300,9 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+  for (const n of [1, 2, 3]) {
+    try { releaseChecker(n); } catch { /* the folder is already gone */ }
+  }
   setAcceptanceRoundHook(null);
   await lib._resetCodingAgentStateForTests();
   restore();
@@ -450,25 +465,27 @@ describe("where the checker stands when the run has no copy of its own", () => {
 
 describe("a run whose checker is at work", () => {
   it("holds its folder until its chain is over: another run waits instead of changing what is being checked", async () => {
-    fs.writeFileSync(path.join(base, "checker-1.sh"), "sleep 2\n");
+    holdChecker(1);
     checkerAnswers(1, { c1: "pass", c2: "pass" });
     const started = await lib.startRun({ task: "build", projectId: "site", source: "owner", acceptance: GIVEN });
     await vi.waitFor(() => expect(lib.getRun(started.id)?.acceptance?.checkerRunId).toBeTruthy(), { timeout: 30_000, interval: 10 });
     expect(lib.getRun(started.id)?.status).toBe("completed");
     await expect(lib.startRun({ task: "something else", projectId: "site", source: "owner" })).rejects.toMatchObject({ kind: "busy", message: expect.stringContaining(started.id) });
+    releaseChecker(1);
     await settledForGood(started.id);
     const next = await lib.startRun({ task: "something else", projectId: "site", source: "owner" });
     await settledForGood(next.id);
   });
 
   it("is not history: Clear Finished keeps it, and the checker's verdict and checkout land on it", async () => {
-    fs.writeFileSync(path.join(base, "checker-1.sh"), "sleep 2\n");
+    holdChecker(1);
     checkerAnswers(1, { c1: "pass", c2: "pass" });
     const started = await lib.startRun({ task: "build", projectId: "site", source: "owner", acceptance: GIVEN });
     await vi.waitFor(() => expect(lib.getRun(started.id)?.acceptance?.checkerRunId).toBeTruthy(), { timeout: 30_000, interval: 10 });
     expect(lib.getRun(started.id)?.status).toBe("completed");
     lib.clearFinishedRuns();
     expect(lib.getRun(started.id)).not.toBeNull();
+    releaseChecker(1);
     const run = await settledForGood(started.id);
     expect(run.acceptance).toMatchObject({ state: "passed", checkout: null });
     expect(fs.existsSync(path.join(projectDir, ".clawbox", "worktrees", `check-${run.id}-1`))).toBe(false);
@@ -520,11 +537,11 @@ describe("a builder's secret in its checker's evidence", () => {
 
 describe("a Pause that lands after the checker's answer", () => {
   it("is no pause: the checker completed, and its answer settles the run", async () => {
-    // The checker writes its answer, then lingers before it exits.
+    // The checker writes its answer, then is held — until the test has paused it.
     checkerAnswers(1, { c1: "pass", c2: "pass" });
     fs.renameSync(path.join(base, "checker-1.jsonl"), path.join(base, "checker-answer.jsonl"));
     fs.writeFileSync(path.join(base, "checker-1.jsonl"), "");
-    fs.writeFileSync(path.join(base, "checker-1.sh"), `cat ${JSON.stringify(path.join(base, "checker-answer.jsonl"))}; sleep 2\n`);
+    holdChecker(1, `cat ${JSON.stringify(path.join(base, "checker-answer.jsonl"))}\n`);
     const started = await lib.startRun({ task: "build", projectId: "site", source: "owner", acceptance: GIVEN });
     await vi.waitFor(() => {
       const id = lib.getRun(started.id)?.acceptance?.checkerRunId;
@@ -532,7 +549,10 @@ describe("a Pause that lands after the checker's answer", () => {
       expect(id ? lib.getRun(id)?.numTurns : 0).toBe(1);
     }, { timeout: 30_000, interval: 20 });
     const checkerId = lib.getRun(started.id)!.acceptance!.checkerRunId!;
+    // Still held: the Pause lands after the answer and before the exit.
+    expect(lib.getRun(checkerId)?.status).toBe("running");
     lib.pauseRun(checkerId);
+    releaseChecker(1);
     const run = await settledForGood(started.id);
     expect(lib.getRun(checkerId)?.status).toBe("completed");
     expect(run.acceptance?.state).toBe("passed");
@@ -648,11 +668,13 @@ describe("a list the caller GAVE", () => {
     initGitRepo(projectDir);
     newestCommitSince.mockResolvedValue("abc1234");
     builderDoes(1, "echo work > work.txt && git add -A && git -c user.email=t@example.com -c user.name=T commit -qm work\n");
+    // Its answer held until the fault is armed: the next spawn is then the fix round's.
+    holdChecker(1);
     checkerAnswers(1, { c1: "fail", c2: "pass" });
     const started = await lib.startRun({ task: "build", projectId: "site", source: "owner", acceptance: GIVEN });
-    // The checker is spawned (its id is on the record): the next spawn is the fix round's.
     await vi.waitFor(() => expect(lib.getRun(started.id)?.acceptance?.checkerRunId).toBeTruthy(), { timeout: 30_000, interval: 5 });
     spawnFault.once = true;
+    releaseChecker(1);
     const run = await settledForGood(started.id);
 
     expect(run.status).toBe("gave_up");
@@ -668,11 +690,14 @@ describe("a list the caller GAVE", () => {
     initGitRepo(projectDir);
     newestCommitSince.mockResolvedValue("abc1234");
     builderDoes(1, "echo work > work.txt && git add -A && git -c user.email=t@example.com -c user.name=T commit -qm work\n");
+    // Its answer held until the fault is armed: the next harness spawn is then
+    // the fix round's, and its child reports a start error.
+    holdChecker(1);
     checkerAnswers(1, { c1: "fail", c2: "pass" });
     const started = await lib.startRun({ task: "build", projectId: "site", source: "owner", acceptance: GIVEN });
-    // The checker is spawned: the next harness spawn is the fix round's, and its child reports a start error.
     await vi.waitFor(() => expect(lib.getRun(started.id)?.acceptance?.checkerRunId).toBeTruthy(), { timeout: 30_000, interval: 5 });
     childStartFault.once = true;
+    releaseChecker(1);
     const run = await settledForGood(started.id);
 
     expect(run.status).toBe("gave_up");
@@ -1101,20 +1126,22 @@ describe("the fix-round cap (TASK-3448) over the checker's fix round", () => {
 
 describe("runChainOpen — the runs route's chainOpen", () => {
   it("is true while the checker is at work on a completed run, and false once the chain is over", async () => {
-    // A checker that takes its time, so the window can be seen.
-    fs.writeFileSync(path.join(base, "checker-1.sh"), "sleep 1\n");
+    // The checker is held until the window has been looked at.
+    holdChecker(1);
     checkerAnswers(1, { c1: "pass", c2: "pass" });
     const started = await lib.startRun({ task: "build", projectId: "site", source: "owner", acceptance: GIVEN });
-    await vi.waitFor(() => expect(lib.getRun(started.id)?.acceptance?.state).toBe("checking"), { timeout: 30_000, interval: 20 });
+    await vi.waitFor(() => expect(lib.getRun(started.id)?.acceptance?.checkerRunId).toBeTruthy(), { timeout: 30_000, interval: 20 });
     expect(lib.getRun(started.id)?.status).toBe("completed");
     expect(lib.runChainOpen(started.id)).toBe(true);
+    releaseChecker(1);
     const run = await settledForGood(started.id);
     expect(run.acceptance?.state).toBe("passed");
     expect(lib.runChainOpen(started.id)).toBe(false);
   });
 
   it("stays true while the checker is paused, and is false once the owner stopped it", async () => {
-    fs.writeFileSync(path.join(base, "checker-1.sh"), "sleep 5\n");
+    // Held before its answer, so the Pause lands while it has not answered.
+    holdChecker(1);
     checkerAnswers(1, { c1: "pass", c2: "pass" });
     const started = await lib.startRun({ task: "build", projectId: "site", source: "owner", acceptance: GIVEN });
     await vi.waitFor(() => expect(lib.getRun(started.id)?.acceptance?.checkerRunId).toBeTruthy(), { timeout: 30_000, interval: 10 });
@@ -1200,16 +1227,27 @@ describe("waitForRunHome", () => {
     initGitRepo(projectDir);
     writeConfig({ coding_agent_auto_pr: true });
     newestCommitSince.mockResolvedValue("abc1234");
+    // The pull request step held open on a deferred promise until the test lets it go.
+    let entered = false;
+    let release: () => void = () => {};
+    const held = new Promise<void>((r) => { release = r; });
     openPullRequest.mockImplementation(async () => {
-      await new Promise((r) => setTimeout(r, 1_500));
+      entered = true;
+      await held;
       return { ok: true, number: 7, url: "https://github.com/o/r/pull/7" };
     });
     checkerAnswers(1, { c1: "pass", c2: "pass" });
     const started = await lib.startRun({ task: "build", projectId: "site", source: "owner", acceptance: GIVEN });
-    // The verdict is on the record; the checker's settle is still opening the pull request.
-    await vi.waitFor(() => expect(lib.getRun(started.id)?.acceptance?.state).toBe("passed"), { timeout: 30_000, interval: 10 });
-    const home = await lib.waitForRunHome(started.id, 30_000);
-    expect(home?.pr?.phase).not.toBe("opening");
+    // The verdict is on the record; the checker's settle is inside the pull request step.
+    await vi.waitFor(() => expect(entered).toBe(true), { timeout: 30_000, interval: 10 });
+    expect(lib.getRun(started.id)?.acceptance?.state).toBe("passed");
+    let returned = false;
+    const waiting = lib.waitForRunHome(started.id, 30_000).then((home) => { returned = true; return home; });
+    await new Promise((r) => setTimeout(r, 200));
+    expect(returned).toBe(false);
+    release();
+    const home = await waiting;
+    expect(home?.pr).toMatchObject({ number: 7 });
     expect(openPullRequest).toHaveBeenCalledTimes(1);
     await settledForGood(started.id);
   });
