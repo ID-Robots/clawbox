@@ -11,6 +11,7 @@ import path from "path";
 import {
   ACCEPTANCE_DRAFT_FILE,
   DEFAULT_ACCEPTANCE_MIN_FILES,
+  MAX_ACCEPTANCE_DRAFT_BYTES,
   MAX_CHECK_TEXT_CHARS,
   MAX_EVIDENCE_CHARS,
   acceptanceBrief,
@@ -381,8 +382,12 @@ describe("readAcceptanceDraft — the builder's draft, untrusted", () => {
     fs.mkdirSync(path.join(dir, ACCEPTANCE_DRAFT_FILE));
     expect(readAcceptanceDraft(dir).read).toMatchObject({ ok: false, code: "bad_list", error: expect.stringContaining("not a plain file") });
     fs.rmdirSync(path.join(dir, ACCEPTANCE_DRAFT_FILE));
-    fs.writeFileSync(path.join(dir, ACCEPTANCE_DRAFT_FILE), "x".repeat(20_000));
-    expect(readAcceptanceDraft(dir).read).toMatchObject({ ok: false, code: "bad_list" });
+    // A VALID three-check draft, padded with JSON whitespace past the size:
+    // refused for its size, not for its shape.
+    const padded = `${JSON.stringify({ checks: THREE })}${" ".repeat(MAX_ACCEPTANCE_DRAFT_BYTES)}`;
+    expect(() => JSON.parse(padded)).not.toThrow();
+    fs.writeFileSync(path.join(dir, ACCEPTANCE_DRAFT_FILE), padded);
+    expect(readAcceptanceDraft(dir).read).toMatchObject({ ok: false, code: "bad_list", error: expect.stringContaining(`larger than ${MAX_ACCEPTANCE_DRAFT_BYTES} bytes`) });
     fs.writeFileSync(path.join(dir, ACCEPTANCE_DRAFT_FILE), "{not json");
     expect(readAcceptanceDraft(dir).read).toMatchObject({ ok: false, code: "bad_list" });
     fs.writeFileSync(path.join(dir, ACCEPTANCE_DRAFT_FILE), JSON.stringify(THREE.slice(0, 1)));
