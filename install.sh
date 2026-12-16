@@ -498,14 +498,23 @@ if [ -z "${CLAWBOX_INSTALL_BOOTSTRAPPED:-}" ] \
       exit 1
     fi
     unset _ed _ef
+    # The commit the reset below takes, resolved once: a trial box never moves
+    # onto code without trial support (TASK-3179), and the install.sh re-exec'd
+    # after it may not ask. Same check and sentence as sync_repo_to_update_target.
+    _tsha="$(${GIT_RUNNER[@]+"${GIT_RUNNER[@]}"} git -C "$_b" -c safe.directory="$_b" rev-parse --verify "origin/${_br}^{commit}" 2>/dev/null || true)"
+    if [ -f /etc/clawbox/trial.env ] && { [ -z "$_tsha" ] \
+      || ! ${GIT_RUNNER[@]+"${GIT_RUNNER[@]}"} git -C "$_b" -c safe.directory="$_b" cat-file -e "$_tsha:scripts/trial/pool-agent.mjs" 2>/dev/null; }; then
+      echo "Error: this version is not available for trial ClawBoxes yet; the trial keeps running as it is" >&2
+      exit 1
+    fi
     # The FIRST reset of an update, so the owner's edits are saved here or not
     # at all: by the time step_bootstrap_updater's sync asks, this has already
     # discarded them. Unsaveable edits keep the tree as it is — the step that
     # follows refuses with the reason. TASK-1316.
     _keep_tree=0
     preserve_local_edits "$_self" "$_b" || _keep_tree=1
-    if [ "$_keep_tree" = "0" ] \
-      && ${GIT_RUNNER[@]+"${GIT_RUNNER[@]}"} git -C "$_b" -c safe.directory="$_b" reset --hard "origin/${_br}" --quiet 2>/dev/null; then
+    if [ "$_keep_tree" = "0" ] && [ -n "$_tsha" ] \
+      && ${GIT_RUNNER[@]+"${GIT_RUNNER[@]}"} git -C "$_b" -c safe.directory="$_b" reset --hard "$_tsha" --quiet 2>/dev/null; then
       chown -R clawbox:clawbox "$_b" 2>/dev/null || true
       # Re-record what root is allowed to run, BEFORE re-exec'ing into it. The
       # reset just replaced install.sh, scripts/ and config/ wholesale, so the
@@ -1205,6 +1214,21 @@ if [ -f /etc/clawbox/test-mode.env ]; then
   # shellcheck disable=SC1091
   source /etc/clawbox/test-mode.env
 fi
+# CLAWBOX_CLOUD_VM=1 is a plain Ubuntu cloud VM (the trial image,
+# scripts/trial/build-image.sh), recorded in the root-owned
+# /etc/clawbox/cloud-vm.env so every later `--step` dispatch sees it too. It has
+# no Jetson hardware, so the installer skips what test mode skips; but it is a
+# real box on the internet, so the web server never gets CLAWBOX_TEST_MODE
+# (which opens /setup-api without a session), cloudflared is installed and the
+# quick tunnel runs as its unit. The file exists only on such a VM.
+# The file is the only switch: an exported CLAWBOX_CLOUD_VM never arms it.
+CLAWBOX_CLOUD_VM=0
+if [ -f /etc/clawbox/cloud-vm.env ]; then
+  # shellcheck disable=SC1091
+  source /etc/clawbox/cloud-vm.env
+fi
+is_cloud_vm() { [ "$CLAWBOX_CLOUD_VM" = "1" ]; }
+if is_cloud_vm; then CLAWBOX_TEST_MODE=1; fi
 CLAWBOX_TEST_MODE="${CLAWBOX_TEST_MODE:-0}"
 is_test_mode() { [ "$CLAWBOX_TEST_MODE" = "1" ]; }
 # CLAWBOX_TEST_NO_GPU=1 is the e2e-install container saying "this host has no
@@ -1345,7 +1369,7 @@ OPENCLAW_RETRY=/usr/bin/env
 if [ -n "${SRC_DIR:-}" ] && [ -x "$SRC_DIR/scripts/openclaw-maintenance-retry.sh" ]; then
   OPENCLAW_RETRY="$SRC_DIR/scripts/openclaw-maintenance-retry.sh"
 fi
-OPENCLAW_VERSION="2026.12.2"
+OPENCLAW_VERSION="2026.12.6"
 
 # Pinned Hermes agent release, in the same spirit as $OPENCLAW_VERSION above:
 # the fleet runs the build WE chose instead of whatever
@@ -1366,8 +1390,8 @@ OPENCLAW_VERSION="2026.12.2"
 # Bump the default in a PR, ship it through beta -> main, and the fleet
 # follows on its next update.
 #
-# Current pin: upstream tag v0.23.6 == "Hermes Agent v0.23.6".
-HERMES_PIN_COMMIT="${HERMES_PIN_COMMIT:-a6d60eda2aa6d0bf59189a79647ca8e35600a141}"
+# Current pin: upstream tag v1.0.0 == "Hermes Agent v1.0.0".
+HERMES_PIN_COMMIT="${HERMES_PIN_COMMIT:-2e0157dd930767521e3f9ed1a7f61a7b59a0576d}"
 
 # WHO OWNS THE GATEWAY SERVICE, said to the core rather than left for it to
 # guess. ClawBox supervises the gateway itself, as the SYSTEM unit
@@ -1479,6 +1503,9 @@ EXPECTED_ACTIVE_SERVICES=(
   clawbox-heartbeat.timer
   clawbox-ap-watchdog.timer
   clawbox-codex-auth-sync.timer
+  # ClawKeep's daily security scan (TASK-3301): a curl kick of the web server,
+  # its own timer, apart from the backup schedule.
+  clawbox-security-scan.timer
   # ClawBox Vault, the built-in password manager (vault/). Every edition: it is
   # ClawBox's own service, the same under OpenClaw and Hermes. Loopback only.
   clawbox-vault.service
@@ -1492,6 +1519,7 @@ EXPECTED_INSTALLED_SERVICES=(
   "clawbox-root-update@.service"
   clawbox-ap-watchdog.service
   clawbox-codex-auth-sync.service
+  clawbox-security-scan.service
   # A oneshot at boot that exits when there is nothing to heal — which is every
   # boot of a healthy box — so it is never "active". TASK-1316.
   clawbox-build-heal.service
@@ -4439,6 +4467,13 @@ step_ensure_user() {
   else
     echo "  User '$CLAWBOX_USER' exists (uid=$(id -u "$CLAWBOX_USER"))"
   fi
+  # A cloud VM's account (build-image.sh's plain useradd, or the one above) is
+  # in no journal-reading group, so the web server saw only its own lines of a
+  # root step's journal and never the root-written reason it failed. A Jetson
+  # image's first account is in adm, which reads the journal already.
+  if is_cloud_vm && getent group systemd-journal &>/dev/null; then
+    usermod -aG systemd-journal "$CLAWBOX_USER" || echo "  Warning: could not add '$CLAWBOX_USER' to systemd-journal" >&2
+  fi
 }
 
 # Recover from interrupted dpkg state before any apt call.
@@ -4643,6 +4678,33 @@ dpkg_installed() {
   return 1
 }
 
+# A cloud VM (is_cloud_vm) starts from a plain Ubuntu server image, which lacks
+# what a Jetson image and the e2e-install container (e2e-install/Dockerfile)
+# already carry: unzip (bun's installer refuses without it), the small system
+# tools the steps call, and the runtime libraries the Playwright-managed
+# Chromium needs (test mode installs no snap Chromium). Only the missing ones,
+# and only names the archive knows, in one apt line; never on a Jetson.
+CLOUD_VM_PACKAGES=(
+  unzip ca-certificates wget gnupg lsb-release sudo locales tzdata procps less
+  iproute2 iputils-ping dnsutils polkitd openssh-client
+  libnss3 libnspr4 libdbus-1-3 libatk1.0-0 libatk-bridge2.0-0 libatspi2.0-0
+  libcups2 libxkbcommon0 libxcomposite1 libxdamage1 libxfixes3 libxrandr2
+  libgbm1 libpango-1.0-0 libcairo2 libasound2 libx11-xcb1 libxcb-dri3-0
+  libxshmfence1 fonts-liberation xdg-utils
+)
+ensure_cloud_vm_packages() {
+  local pkg
+  local -a missing=()
+  for pkg in "${CLOUD_VM_PACKAGES[@]}"; do
+    dpkg_installed "$pkg" && continue
+    apt-cache show "$pkg" >/dev/null 2>&1 || continue
+    missing+=("$pkg")
+  done
+  [ "${#missing[@]}" -gt 0 ] || return 0
+  echo "  Cloud VM: installing ${missing[*]}"
+  DEBIAN_FRONTEND=noninteractive apt-get install -y -qq "${missing[@]}"
+}
+
 # Ubuntu's logrotate and its daily timer, for step_apt_update. Jetson images can
 # ship without the package, and then rsyslog's /var/log/syslog, kern.log,
 # auth.log and ufw.log are never rotated (one board's syslog held 61 days in
@@ -4751,6 +4813,7 @@ step_apt_update() {
   # through the ACL config/clawbox-user-helper.sh `home_access` lays on it
   # (TASK-2377). Ubuntu images carry it already; naming it keeps it true.
   DEBIAN_FRONTEND=noninteractive apt-get install -y -qq git curl network-manager avahi-daemon iptables ufw iw python3 python3-pip python-is-python3 pipx gh build-essential cmake ninja-build pkg-config poppler-utils libreoffice-writer acl
+  if is_test_mode && is_cloud_vm; then ensure_cloud_vm_packages; fi
   # Never part of the line above: see ensure_logrotate.
   ensure_logrotate
   # Document libraries for the agent: Word (python-docx), Excel (openpyxl) and
@@ -5127,6 +5190,211 @@ step_set_timezone() {
   esac
 }
 
+# ── Security updates: the ClawKeep security scan's auto fix (TASK-3301) ──────
+# Started by the web server only when the owner ticked "Enable auto fixes" in
+# ClawKeep → Security scan (src/lib/security-scan.ts). It reads NOTHING the
+# clawbox account can write: which packages, which pocket and which exclusions
+# are decided here, so the worst a stray start can do is install the pending
+# distro security updates. Pending updates from a `-security` suite only;
+# never a held package, never the Jetson's own stack (NVIDIA, L4T, CUDA,
+# TensorRT), the kernel, firmware or a boot loader; never more than those
+# packages (a removal, a new package or another upgrade in the simulation
+# leaves everything for a full update); never while apt or dpkg is busy (no
+# wait, no broken lock); existing config files kept; no service restarted
+# (policy-rc.d, needrestart suspended); no reboot. No `timeout` on apt (install-no-time-limits.test.ts: a
+# dpkg killed mid-unpack is worse than a slow one): the web server stops
+# waiting for this step after 45 minutes and the scan goes on without it, and
+# the unit's own TimeoutStartSec is the outer bound. The outcome goes to a plain data file in root's
+# /run/clawbox, written through a fresh mktemp file renamed into place,
+# readable by all, which the web server reads back.
+SECURITY_FIXES_RECORD="${CLAWBOX_SECURITY_FIXES_RECORD:-/run/clawbox/security-fixes.json}"
+SECURITY_FIX_POLICY_RC_D="${CLAWBOX_POLICY_RC_D:-/usr/sbin/policy-rc.d}"
+SECURITY_FIX_DPKG_STATUS="${CLAWBOX_DPKG_STATUS:-/var/lib/dpkg/status}"
+# Held by the running step for as long as it may install: the policy below
+# answers 101 only while someone holds it.
+SECURITY_FIX_LOCK="${CLAWBOX_SECURITY_FIX_LOCK:-/run/clawbox/security-updates.lock}"
+# The policy this step writes, byte for byte: a later run removes exactly this
+# one when a hard stop (power loss, SIGKILL) left it behind, and never anyone
+# else's. Left behind it holds nothing back: with the step gone nobody holds
+# the lock (a /run file is gone after a power cut anyway), so every service
+# start is allowed again without waiting for another run of this step.
+SECURITY_FIX_POLICY_BODY="#!/bin/sh
+# ClawBox security_updates step: holds service starts back only while the step runs
+[ -e '$SECURITY_FIX_LOCK' ] || exit 0
+flock -n -E 101 '$SECURITY_FIX_LOCK' true 2>/dev/null
+[ \$? -ne 101 ] || exit 101
+exit 0"
+SECURITY_FIX_EXCLUDE_RE='(nvidia|l4t|jetson|cuda|cudnn|tensorrt|nvinfer|^linux-|kernel|firmware|grub|u-boot|uboot|shim|efibootmgr|flash-kernel|initramfs|bootloader|^dkms$)'
+
+# security_fix_record STATUS FIXES SKIPPED FAILURES — the three lists as JSON
+# arrays. Every value in them passed a character check before it was put in.
+security_fix_record() {
+  local tmp="" invocation="${INVOCATION_ID:-}"
+  # systemd's id for this run of the unit: the web server takes a record as
+  # its start's answer only when it names the invocation it saw running.
+  [ "${#invocation}" -eq 32 ] && [[ "$invocation" =~ ^[0-9a-f]+$ ]] || invocation=""
+  if mkdir -p "$(dirname "$SECURITY_FIXES_RECORD")" 2>/dev/null \
+    && tmp="$(mktemp "$(dirname "$SECURITY_FIXES_RECORD")/.security-fixes.XXXXXX" 2>/dev/null)" \
+    && printf '{"status":"%s","fixes":%s,"skipped":%s,"failures":%s,"atMs":%s,"invocation":"%s"}\n' "$1" "$2" "$3" "$4" "$(date +%s%3N)" "$invocation" > "$tmp" \
+    && chmod 0644 "$tmp" && mv -fT "$tmp" "$SECURITY_FIXES_RECORD" 2>/dev/null; then
+    return 0
+  fi
+  [ -z "$tmp" ] || rm -f "$tmp" 2>/dev/null || true
+  echo "  Warning: could not write $SECURITY_FIXES_RECORD" >&2
+}
+
+security_fix_json_list() {
+  local IFS=,
+  printf '[%s]' "$*"
+}
+
+step_security_updates() {
+  local -a candidates=() skipped=() fixes=() failures=()
+  local -A was=()
+  local -a pins=()
+  local line name suites newv oldv held sim extra pkg now status dpkg_state mask rc=0
+  if fuser /var/lib/dpkg/lock-frontend /var/lib/dpkg/lock /var/lib/apt/lists/lock /var/cache/apt/archives/lock >/dev/null 2>&1; then
+    echo "  apt or dpkg is busy; no security updates installed this time"
+    security_fix_record busy "[]" "[]" "[]"
+    return 0
+  fi
+  # The lock before anything else, held on fd 9 until the transaction and its
+  # policy cleanup are over (closed on every return below): a run started
+  # beside a live one must not take the policy that one has just put in place
+  # for a leftover. Root's alone (0600), or any account could hold it and keep
+  # a leftover policy answering 101. A run that held it and was stopped hard
+  # let go of it with its process.
+  mask="$(umask)"
+  if ! { mkdir -p "$(dirname "$SECURITY_FIX_LOCK")" && { [ ! -e "$SECURITY_FIX_LOCK" ] || chmod 0600 "$SECURITY_FIX_LOCK"; } \
+    && umask 077 && exec 9>"$SECURITY_FIX_LOCK"; } 2>/dev/null; then
+    umask "$mask"
+    failures+=('"the policy-rc.d that holds service restarts back could not be written; nothing was installed"')
+    security_fix_record failed "[]" "[]" "$(security_fix_json_list "${failures[@]}")"
+    return 0
+  fi
+  umask "$mask"
+  if ! flock -n 9; then
+    exec 9>&-
+    echo "  Another security update run is under way; no security updates installed this time"
+    security_fix_record busy "[]" "[]" "[]"
+    return 0
+  fi
+  if [ -f "$SECURITY_FIX_POLICY_RC_D" ] && [ ! -L "$SECURITY_FIX_POLICY_RC_D" ] \
+    && [ "$(cat -- "$SECURITY_FIX_POLICY_RC_D" 2>/dev/null)" = "$SECURITY_FIX_POLICY_BODY" ]; then
+    echo "  Removing a policy-rc.d an interrupted earlier run left behind"
+    rm -f "$SECURITY_FIX_POLICY_RC_D"
+  fi
+  if ! DEBIAN_FRONTEND=noninteractive apt-get -qq -o DPkg::Lock::Timeout=0 update >/dev/null 2>&1 9>&-; then
+    failures+=('"the package lists could not be refreshed; the ones on the box were used"')
+  fi
+  held=" $(apt-mark showhold 2>/dev/null | tr '\n' ' ') "
+  while IFS= read -r line || [ -n "$line" ]; do
+    [[ "$line" =~ ^([a-z0-9][a-z0-9+.-]*)/([^\ ]+)\ ([^\ ]+)\ [^\ ]+\ \[upgradable\ from:\ ([^]]+)\]$ ]] || continue
+    name="${BASH_REMATCH[1]}" suites="${BASH_REMATCH[2]}" newv="${BASH_REMATCH[3]}" oldv="${BASH_REMATCH[4]}"
+    [[ ",$suites," == *-security,* ]] || continue
+    if [[ "$held" == *" $name "* ]]; then
+      skipped+=("{\"package\":\"$name\",\"reason\":\"held\"}")
+      continue
+    fi
+    if [[ "$name" =~ $SECURITY_FIX_EXCLUDE_RE ]]; then
+      skipped+=("{\"package\":\"$name\",\"reason\":\"excluded\"}")
+      continue
+    fi
+    [[ "$newv$oldv" =~ ^[A-Za-z0-9.+~:-]+$ ]] || continue
+    candidates+=("$name")
+    pins+=("$name=$newv")
+  done < <(LANG=C apt list --upgradable 2>/dev/null 9>&- || true)
+  if [ "${#candidates[@]}" -eq 0 ]; then
+    exec 9>&-
+    echo "  No security updates to install"
+    security_fix_record nothing "[]" "$(security_fix_json_list "${skipped[@]}")" "$(security_fix_json_list "${failures[@]}")"
+    return 0
+  fi
+  # What dpkg had installed when the plan was made; the live install refuses
+  # to run over anything else (exit 96), so another package manager that ran
+  # and let go of the lock in between cannot change the set apt resolves.
+  dpkg_state="$(sha256sum 2>/dev/null < "$SECURITY_FIX_DPKG_STATUS" || true)"
+  if ! sim="$(LANG=C apt-get -s -o Debug::NoLocking=1 install --only-upgrade --no-install-recommends "${pins[@]}" 2>/dev/null 9>&-)"; then
+    exec 9>&-
+    failures+=('"apt could not plan the security updates; nothing was installed"')
+    security_fix_record failed "[]" "$(security_fix_json_list "${skipped[@]}")" "$(security_fix_json_list "${failures[@]}")"
+    return 0
+  fi
+  extra="$(printf '%s\n' "$sim" | awk -v keep=" ${candidates[*]} " '/^Remv /{print $2; next} /^Inst /{n=$2; sub(/:.*/, "", n); if (index(keep, " " n " ") == 0) print $2}' | head -n 5 | tr '\n' ' ' | tr -cd 'a-z0-9+.:\- ')"
+  if [ -n "$extra" ]; then
+    exec 9>&-
+    echo "  The security updates would change other packages too (${extra% }); left for a full update"
+    failures+=("\"the security updates would also change other packages (${extra% }); nothing was installed\"")
+    security_fix_record failed "[]" "$(security_fix_json_list "${skipped[@]}")" "$(security_fix_json_list "${failures[@]}")"
+    return 0
+  fi
+  for pkg in "${candidates[@]}"; do
+    was[$pkg]="$(dpkg-query -W -f='${Version}' "$pkg" 2>/dev/null || true)"
+  done
+  echo "  Installing ${#candidates[@]} security update(s): ${candidates[*]}"
+  # Services stay as they are: no maintainer script may restart the AP, the
+  # network or SSH under the owner. policy-rc.d answering 101 ("not now") is
+  # what invoke-rc.d and deb-systemd-invoke honour; one this step put there is
+  # taken away when the subshell ends, stopped or not. One that is already
+  # there is someone else's: what it allows for which service cannot be told
+  # from outside, so nothing is installed and it is left alone (exit 98). apt
+  # does not run without our policy holding restarts back (exit 97), nor over
+  # a dpkg state other than the one simulated (exit 96): checked here, and
+  # again by apt's own DPkg::Pre-Invoke hook, under apt's lock, right before
+  # dpkg runs, which no other package manager can slip in front of. The exact
+  # versions simulated, and no removal, so a package list refreshed in between
+  # cannot make apt do more than the plan. The policy is written only where
+  # nothing is (noclobber): a file that appears meanwhile is someone else's.
+  (
+    if [ -e "$SECURITY_FIX_POLICY_RC_D" ] || [ -L "$SECURITY_FIX_POLICY_RC_D" ]; then
+      exit 98
+    fi
+    trap 'exit 143' TERM INT HUP
+    # The lock this function holds on fd 9 is this subshell's too.
+    changed="$SECURITY_FIX_LOCK.changed"
+    if ! ( set -C; printf '%s\n' "$SECURITY_FIX_POLICY_BODY" > "$SECURITY_FIX_POLICY_RC_D" ) 2>/dev/null; then
+      if [ -e "$SECURITY_FIX_POLICY_RC_D" ] || [ -L "$SECURITY_FIX_POLICY_RC_D" ]; then exit 98; fi
+      exit 97
+    fi
+    trap 'rm -f "$SECURITY_FIX_POLICY_RC_D" "$changed"' EXIT
+    chmod 0755 "$SECURITY_FIX_POLICY_RC_D" || exit 97
+    [ -n "$dpkg_state" ] && [ "$(sha256sum 2>/dev/null < "$SECURITY_FIX_DPKG_STATUS" || true)" = "$dpkg_state" ] || exit 96
+    rm -f "$changed"
+    DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l NEEDRESTART_SUSPEND=1 \
+      apt-get -y -q -o DPkg::Lock::Timeout=0 -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold \
+      -o "DPkg::Pre-Invoke::=[ \"\$(sha256sum < '$SECURITY_FIX_DPKG_STATUS' 2>/dev/null)\" = '$dpkg_state' ] || { : > '$changed'; exit 1; }" \
+      install --only-upgrade --no-install-recommends --no-remove "${pins[@]}" 9>&- || {
+      rc=$?
+      [ ! -e "$changed" ] || exit 96
+      exit "$rc"
+    }
+  ) || rc=$?
+  exec 9>&-
+  if [ "$rc" -eq 98 ]; then
+    failures+=('"a policy-rc.d ClawBox did not write is in place; it was left alone and nothing was installed"')
+  elif [ "$rc" -eq 97 ]; then
+    failures+=('"the policy-rc.d that holds service restarts back could not be written; nothing was installed"')
+  elif [ "$rc" -eq 96 ]; then
+    failures+=('"the installed packages changed (or could not be read) after the security updates were planned; nothing was installed"')
+  elif [ "$rc" -ne 0 ]; then
+    failures+=('"apt-get did not install every security update"')
+  fi
+  # Refused before apt ran (96-98): nothing this step did changed a package,
+  # so a version another package manager moved meanwhile is not credited.
+  if [ "$rc" -ge 96 ] && [ "$rc" -le 98 ]; then candidates=(); fi
+  for pkg in "${candidates[@]}"; do
+    now="$(dpkg-query -W -f='${Version}' "$pkg" 2>/dev/null || true)"
+    if [ -n "$now" ] && [ "$now" != "${was[$pkg]}" ] && [[ "${was[$pkg]}$now" =~ ^[A-Za-z0-9.+~:-]+$ ]]; then
+      fixes+=("{\"package\":\"$pkg\",\"from\":\"${was[$pkg]}\",\"to\":\"$now\"}")
+    fi
+  done
+  status=applied
+  if [ "${#failures[@]}" -gt 0 ] && [ "${#fixes[@]}" -eq 0 ]; then status=failed; fi
+  echo "  Security updates installed: ${#fixes[@]}"
+  security_fix_record "$status" "$(security_fix_json_list "${fixes[@]}")" "$(security_fix_json_list "${skipped[@]}")" "$(security_fix_json_list "${failures[@]}")"
+  return 0
+}
+
 is_safe_git_ref() {
   local ref="${1:-}"
   [ -n "$ref" ] || return 1
@@ -5456,11 +5724,29 @@ sync_repo_to_update_target() {
     git -c safe.directory="$PROJECT_DIR" -C "$PROJECT_DIR")
 
   git_with_retry -c safe.directory="$PROJECT_DIR" -C "$PROJECT_DIR" fetch origin
+  # The target is resolved ONCE, to a commit: the trial-support check and the
+  # checkout/reset below all take this sha, so a ref moved in between (a version
+  # check's fetch) cannot make the reset install a commit that was never checked.
+  local target_sha
+  if ! target_sha=$("${run_git[@]}" rev-parse --verify "${upstream_branch}^{commit}" 2>/dev/null); then
+    echo "Error: the update target '$upstream_branch' is not on this ClawBox after the fetch" >&2
+    GIT_RUNNER=()
+    exit 1
+  fi
   # Nothing older than the harness that wrote this box's data, unless the owner
   # chose it and the data was backed up first: asked of the fetched target,
   # before anything below moves the tree. The bootstrap block asked first; this
   # covers the runs it does not refresh (a `--step` by hand, a failed reset).
   if ! harness_downgrade_guard "$upstream_branch" "$PROJECT_DIR" "$CLAWBOX_HOME" "$CLAWBOX_EDITION"; then
+    GIT_RUNNER=()
+    exit 1
+  fi
+  # A trial box never moves onto code without trial support (TASK-3179). The
+  # updater asked before step 1, but the fetch above may have moved the target
+  # since: asked again of the very commit the reset below takes.
+  if [ -f /etc/clawbox/trial.env ] \
+    && ! "${run_git[@]}" cat-file -e "$target_sha:scripts/trial/pool-agent.mjs" 2>/dev/null; then
+    echo "Error: this version is not available for trial ClawBoxes yet; the trial keeps running as it is" >&2
     GIT_RUNNER=()
     exit 1
   fi
@@ -5481,13 +5767,13 @@ sync_repo_to_update_target() {
   # overwritten" when the tree has uncommitted edits — saved just above.
   "${run_git[@]}" reset --hard HEAD 2>/dev/null || true
   if ! "${run_git[@]}" checkout "$target_branch" 2>/dev/null; then
-    if ! "${run_git[@]}" checkout -b "$target_branch" "$upstream_branch" 2>/dev/null; then
+    if ! "${run_git[@]}" checkout -b "$target_branch" "$target_sha" 2>/dev/null; then
       echo "Error: failed to checkout branch '$target_branch'" >&2
       GIT_RUNNER=()
       exit 1
     fi
   fi
-  "${run_git[@]}" reset --hard "$upstream_branch"
+  "${run_git[@]}" reset --hard "$target_sha"
   # ...and the untracked, non-ignored files, which `reset --hard` leaves behind:
   # a clean tree, the one src/lib/updater.ts's own `clean -fd` produces — and
   # it is what makes the About screen's "the code on disk has uncommitted
@@ -6407,6 +6693,18 @@ step_hermes_install() {
     # documents as an OOM-kill target during updates (run_next_build). The
     # settle inside the restart serialises the first seconds of it, and serving
     # deleted code for five more minutes is the worse trade.
+    #
+    # Before the restart: the dashboard unit on disk is still the previous
+    # build's until step_hermes_edition installs ours, and a v1.0.0 dashboard
+    # with `dashboard.sessions` unset relays chats to the gateway and may start
+    # one beside hermes-gateway.service (config/clawbox-hermes-dashboard.service).
+    # Under the writers' shared lock, as in that unit: the previous dashboard
+    # is still running here. The 30 s bound is on the wait for the lock only,
+    # never on the write; a lock that stays busy leaves the write to the unit.
+    runuser -u "$CLAWBOX_USER" -- env HOME="$CLAWBOX_HOME" \
+      flock -w 30 "$CLAWBOX_HOME/.hermes/config.yaml.lock" \
+      "$CLAWBOX_HOME/.local/bin/hermes" config set dashboard.sessions legacy >/dev/null 2>&1 \
+      || echo "  Warning: could not set dashboard.sessions to legacy; the dashboard unit sets it on its next start" >&2
     hermes_dashboard_restart_after_install
 
     # The upgrade above is a move-aside plus a FRESH clone, and the bridge's
@@ -8647,6 +8945,38 @@ step_openclaw_install() {
   # incomplete migration is fatal: later steps cannot make it complete by
   # racing another writer. Non-interactive so an update never parks on a prompt.
   if openclaw_version_is_v2 "$TARGET"; then
+    # ── The directories the core insists are private (before doctor) ────────
+    # OpenClaw 2026.12.x refuses to use its state when a directory above the
+    # private temp root is writable by group or others and has no sticky bit.
+    # The FIRST thing that checks it is the `openclaw doctor --fix` below —
+    # before any gateway start, so scripts/gateway-pre-start.sh cannot help a
+    # box that gets here. A box provisioned with `umask 002` carries ~/.cache
+    # and ~/.openclaw/tmp at 775 from the day it was installed: the update
+    # stops with "No safe directory is available", the migration is recorded
+    # incomplete, and every later update refuses. The mode is not a preference,
+    # it is what the core requires, so it is corrected here, as root; a refused
+    # chmod is a warning, never a failed step.
+    # Run as the owner, never as root: these paths live under the clawbox home,
+    # which that account can rename under a root chmod between the check and the
+    # call. As the owner, a swapped path can only ever reach what it already owns.
+    local _pdir="" _pmode=""
+    for _pdir in "$CLAWBOX_HOME" "$CLAWBOX_HOME/.cache" "$CLAWBOX_HOME/.openclaw" \
+      "$CLAWBOX_HOME/.openclaw/tmp" "${CLAWBOX_OPENCLAW_TMP_ROOT:-/tmp/openclaw}"; do
+      [ -d "$_pdir" ] || continue
+      # A symlink is followed by the core; chmod would change a target it never checked.
+      [ -L "$_pdir" ] && continue
+      _pmode="$(as_clawbox stat -c %a -- "$_pdir" 2>/dev/null || true)"
+      case "$_pmode" in ''|*[!0-7]*) continue ;; esac
+      if [ "$(( 0$_pmode & 0022 ))" -ne 0 ] && [ "$(( 0$_pmode & 01000 ))" -eq 0 ]; then
+        if as_clawbox chmod go-w -- "$_pdir" 2>/dev/null; then
+          echo "  Permissions: $_pdir was $_pmode, now $(as_clawbox stat -c %a -- "$_pdir" 2>/dev/null || echo unknown) — OpenClaw only starts where the group cannot write"
+        else
+          echo "  WARN: $_pdir is group-writable ($_pmode) and could not be changed; OpenClaw will refuse to start" >&2
+        fi
+      fi
+    done
+    unset _pdir _pmode
+    # ── End of the private-directory check ──────────────────────────────────
     echo "  Running openclaw doctor --fix (OpenClaw 2 config + session migrations)..."
     # The sessions-to-SQLite move must not race a still-running v1 gateway
     # writing the very files being migrated; gateway_setup restarts it later.
@@ -8793,10 +9123,10 @@ step_openclaw_install() {
     elif [ -n "$_oc_native_missing" ]; then
       echo "CLAWBOX-WARN[openclaw-plugin-native-missing]: OpenClaw plugin(s) $_oc_native_missing cannot load: npm did not install their native package for this box. The next update that moves OpenClaw tries again."
     fi
-    # Complete: the gateway's pre-start retires the copies once every database
-    # has passed a compaction's integrity check — compacted by the pre-start
-    # itself only when the owner turned nightly maintenance on, otherwise by
-    # the owner's own "Run now"; until then the copies stay. The core's own
+    # Complete: the gateway's pre-start retires the copies once the gateway
+    # has started on the migrated databases and each passes a read-only
+    # integrity check, whether or not the owner turned nightly maintenance
+    # on; until then the copies stay. The core's own
     # standalone `doctor --fix` retires its sealed standalone Doctor captures
     # once they are over 30 days old, and never an incomplete capture or an
     # update capture (pinned docs, docs/cli/update/repair-and-recovery.md
@@ -10917,8 +11247,15 @@ step_directories_permissions() {
   # Propagate test mode into the project .env so clawbox-setup.service
   # (which loads EnvironmentFile=-/home/clawbox/clawbox/.env) sees it at
   # restart and the Next.js runtime's TEST_MODE checks fire.
+  # Never on a cloud VM: it skips the hardware steps like test mode, but its
+  # web server is on the internet, and test mode opens every /setup-api route
+  # without a session. A VM installed in plain test mode before has it off.
   if is_test_mode; then
-    ensure_env_setting "$ENV_FILE" "CLAWBOX_TEST_MODE" "1"
+    if is_cloud_vm; then
+      migrate_env_setting "$ENV_FILE" "CLAWBOX_TEST_MODE" "1" "0"
+    else
+      ensure_env_setting "$ENV_FILE" "CLAWBOX_TEST_MODE" "1"
+    fi
   fi
   ensure_env_setting "$ENV_FILE" "LLAMACPP_BASE_URL" "http://127.0.0.1:8080/v1"
   ensure_env_setting "$ENV_FILE" "LLAMACPP_MODEL" "gemma4-e2b-it-q4_0"
@@ -12070,6 +12407,7 @@ step_systemd_services() {
     # Timer-driven one-shot (no [Install]); enabled via its .timer below.
     [[ "$svc" == "clawbox-ap-watchdog.service" ]] && continue
     [[ "$svc" == "clawbox-codex-auth-sync.service" ]] && continue
+    [[ "$svc" == "clawbox-security-scan.service" ]] && continue
     [[ "$svc" == "clawbox-gateway-watchdog.service" ]] && continue
     # --no-reload: `systemctl enable` reloads systemd after EVERY unit unless
     # told not to, and each reload costs ~0.5 s on a Jetson — measured, 15 of
@@ -12078,6 +12416,12 @@ step_systemd_services() {
     # links, and the `enable --now` just below reloads once more to read them.
     systemctl enable --no-reload "$svc"
   done
+  # A cloud VM has no WiFi radio and no nvpmodel: the setup AP would act on its
+  # only network interface at every boot. step_start_services and
+  # step_validate_services already pass both by in test mode.
+  if is_test_mode && is_cloud_vm; then
+    systemctl disable --no-reload clawbox-ap.service clawbox-performance.service >/dev/null 2>&1 || true
+  fi
   # Start the heartbeat timer immediately so the portal sees the device
   # transition to Online without waiting for the next reboot.
   systemctl enable --now clawbox-heartbeat.timer
@@ -12112,6 +12456,9 @@ step_systemd_services() {
   # this release strips any refresh_token 3.1.11 planted in its mirrors without
   # waiting for a reboot — that token is what burns the OAuth family.
   systemctl enable --now clawbox-codex-auth-sync.timer
+  # ClawKeep's daily security scan. Starting the timer runs no scan: it has no
+  # Requires= on its service, so the first one comes at its daily time.
+  systemctl enable --now clawbox-security-scan.timer
   # Clean up older installs that enabled on-demand units at boot.
   systemctl disable --now clawbox-browser.service >/dev/null 2>&1 || true
   # Migration: prior installs enabled clawbox-tunnel by default, which loops
@@ -12355,6 +12702,35 @@ report_optional_step_failures() {
   echo "CLAWBOX-WARN[post-update-fixups]: these system fixups failed and were skipped:$POST_UPDATE_FAILED_STEPS"
 }
 
+# A trial image (scripts/trial/build-image.sh, which records
+# /etc/clawbox/trial-image) keeps its trial units outside the checkout. A trial
+# updates in place (TASK-3179), so every update installs them again from the
+# new code, exactly as build-image.sh did: without this a trial box would keep
+# the image's pool agent and first-boot step under every later release.
+step_trial_units() {
+  [ -f /etc/clawbox/trial-image ] || return 0
+  local src="$SRC_DIR/scripts/trial" lib=/usr/local/libexec/clawbox/trial unit f
+  if [ ! -f "$src/pool-agent.mjs" ]; then
+    echo "Error: $src has no trial units; the trial's are left as they were" >&2
+    return 1
+  fi
+  # install_root_file: a staged copy renamed into place, so a copy that fails
+  # leaves the working file (GNU install removes the target before it writes).
+  install -d -m 0755 "$lib" || return 1
+  install_root_file "$src/clone-firstboot.sh" "$lib/clone-firstboot.sh" 0755 || return 1
+  install_root_file "$src/pool-agent.mjs" "$lib/pool-agent.mjs" 0644 || return 1
+  for f in clawbox-trial-firstboot.service clawbox-trial-pool.service clawbox-trial-pool.path; do
+    install_root_file "$src/$f" "/etc/systemd/system/$f" 0644 || return 1
+  done
+  for unit in clawbox-setup clawbox-gateway; do
+    install -d -m 0755 "/etc/systemd/system/$unit.service.d" || return 1
+    install_root_file "$src/clawbox-trial-clawai.conf" "/etc/systemd/system/$unit.service.d/clawbox-trial-clawai.conf" 0644 || return 1
+  done
+  systemctl daemon-reload || return 1
+  systemctl enable clawbox-trial-firstboot.service clawbox-trial-pool.path || return 1
+  echo "  Trial units refreshed from $src"
+}
+
 step_post_update() {
   # Reset per RUN, not per shell: the file-scope initialiser above is for
   # `set -u`, and a second call in one shell would otherwise re-report the
@@ -12426,6 +12802,7 @@ step_post_update() {
   # sudoers change the same way. The step is idempotent — cp, daemon-reload,
   # enable — and is exactly what fresh installs already run.
   optional_step systemd_services step_systemd_services
+  optional_step trial_units step_trial_units
   # After the units are in place: ClawBox Vault's packages and its unit, for a
   # box that got here without the updater's apt and rebuild steps.
   optional_step vault_service ensure_vault_service
@@ -13140,12 +13517,19 @@ step_start_services() {
       || echo "  Warning: failed to restart $svc.service (validation below will catch it)"
   done
   # clawbox-tunnel.service is started on-demand from Settings → Remote Control,
-  # not at boot — skip it here.
+  # not at boot — skip it here. A cloud VM has no WiFi and no LAN: the quick
+  # tunnel is its only way in, so it runs as its unit from boot (the spawned
+  # /setup-api/tunnel/enable path hands over to a running unit).
+  if is_test_mode && is_cloud_vm && [ -x /usr/local/bin/cloudflared ]; then
+    systemctl enable clawbox-tunnel.service >/dev/null 2>&1 \
+      && systemctl restart clawbox-tunnel.service \
+      || echo "  Warning: clawbox-tunnel.service did not start on this cloud VM"
+  fi
   echo "  Services started"
 }
 
 step_cloudflared_install() {
-  if is_test_mode; then
+  if is_test_mode && ! is_cloud_vm; then
     echo "  CLAWBOX_TEST_MODE=1, skipping cloudflared install"
     return 0
   fi
@@ -13967,10 +14351,16 @@ build_llamacpp_from_source() {
   if [ "$want_cuda" = "ON" ]; then
     flags+=(-DCMAKE_CUDA_ARCHITECTURES=87)
   fi
+  # No web UI: llama-server runs with --no-webui here. llama.cpp fetches the UI
+  # of the build NUMBER it counts from the checkout's history, and a shallow
+  # checkout (what installs before the pin made) counts thousands too few: the
+  # UI of that older build failed the pin's asset check, and every retry used
+  # the same assets again from $tree/tools/ui. So that goes with the cache.
+  flags+=(-DLLAMA_BUILD_UI=OFF -DLLAMA_USE_PREBUILT_UI=OFF)
   jobs="$(llamacpp_build_jobs)"
   started=$SECONDS
   echo "  Installing llama.cpp server (CUDA=$want_cuda): llama.cpp ${pin:0:9} into $(basename "$tree"), $jobs compile jobs..."
-  as_clawbox_login "rm -f $tree/CMakeCache.txt && rm -rf $tree/CMakeFiles && cd $llama_dir && cmake -S . -B $tree ${flags[*]}" || return 1
+  as_clawbox_login "rm -f $tree/CMakeCache.txt && rm -rf $tree/CMakeFiles $tree/tools/ui && cd $llama_dir && cmake -S . -B $tree ${flags[*]}" || return 1
   # nice: the gateway and the web server are running beside an update's build.
   as_clawbox_login "cd $llama_dir && nice -n 10 cmake --build $tree --config Release -j$jobs --target llama-server" || return 1
   [ -x "$tree/bin/llama-server" ] || return 1
@@ -15117,7 +15507,13 @@ step_coding_harness() {
   # Test mode has no network for claude.ai and no reason to download a binary,
   # but the wrapper is a file copy — install it so e2e-install exercises the
   # real delivery path instead of skipping the whole step.
-  if is_test_mode; then
+  # A cloud VM (is_cloud_vm, the trial image) runs in test mode for the Jetson
+  # steps alone: it is a real box on the internet whose Coding Agent needs
+  # Claude Code, so it downloads it and reports the verdict below like any
+  # ClawBox (TASK-3379). The e2e container (test mode, no cloud-vm.env) still
+  # skips. post_update calls this step too, so an image built before this gets
+  # Claude Code with its next update.
+  if is_test_mode && ! is_cloud_vm; then
     echo "  CLAWBOX_TEST_MODE=1, skipping the Claude Code download"
   else
     # Still swallowed here: a download that failed is not the verdict, the
@@ -15128,7 +15524,7 @@ step_coding_harness() {
   install_claude_ds_wrapper || true
   ensure_clawbox_bashrc_path
 
-  if is_test_mode; then
+  if is_test_mode && ! is_cloud_vm; then
     return 0
   fi
 
@@ -16269,7 +16665,7 @@ rebuild_checkout_guard() {
 #   3. A ClawBox marker, /run/clawbox/reboot-required, one reason per line, for
 #      an install step that changes something only a boot applies. No step on the
 #      update path writes one today: the only `usermod -aG` is step_ensure_user's,
-#      for a user it has just created on a full install. /run is a tmpfs, so a
+#      on a full install only. /run is a tmpfs, so a
 #      marker never outlives the boot it asked for.
 #
 # Prints one reason per line, nothing when no boot is needed, and returns 0
@@ -17205,6 +17601,9 @@ DISPATCH_STEPS=(
   # list's comments: root-steps.test.ts reads it up to the first one.
   harness_swap edition_select
   network_setup set_hostname set_timezone setup_config system_config
+  # ClawKeep's security scan auto fix, TASK-3301: distro security updates only,
+  # decided root-side. On WEB_ROOT_STEPS, never on the UI list.
+  security_updates
   git_pull build rebuild rebuild_reboot restart restart_ap recover
   # The boot-time heal of TASK-1316: config/clawbox-build-heal.service. Pinned,
   # and on no web or UI list — the web server it heals cannot start it.

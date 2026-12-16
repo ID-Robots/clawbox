@@ -1,9 +1,13 @@
 import { NextResponse } from "next/server";
+import { execFile } from "child_process";
+import { promisify } from "util";
 import fs from "fs/promises";
 import path from "@/lib/runtime-path";
-import { getAll as configGetAll, setMany as configSetMany } from "@/lib/config-store";
+import { getAll as configGetAll, getKnown as configGetKnown, setMany as configSetMany } from "@/lib/config-store";
 import { setPreferences } from "@/lib/preference-store";
-import { clearSkillEntry, OpenclawConfigUnreadableError, openclawSkillRoot } from "@/lib/openclaw-config";
+import { clearSkillEntry, findOpenclawBin, OpenclawConfigUnreadableError, openclawSkillRoot } from "@/lib/openclaw-config";
+import { withOpenclawMaintenanceRetry } from "@/lib/openclaw-maintenance";
+import { isPluginRef } from "@/lib/store-categories";
 import { refreshSkillsCache } from "@/lib/openclaw-skill-info";
 import { kvDelete } from "@/lib/kv-store";
 import { WEBAPPS_DIR } from "@/lib/code-projects";
@@ -40,6 +44,105 @@ async function isRegisteredWebapp(appId: string): Promise<boolean> {
     console.warn("[uninstall] Could not read the installed-app meta:", err instanceof Error ? err.message : err);
     return false;
   }
+}
+
+/**
+ * The package a Store plugin was installed as (apps/install records it), null
+ * when the app is not one, undefined when the store could not be read: the
+ * cleanup below may read it the next moment and drop the only record of it.
+ */
+async function installedPluginRef(appId: string): Promise<string | null | undefined> {
+  const { value, known } = await configGetKnown("pref:installed_meta");
+  if (!known) return undefined;
+  const entry = (value as Record<string, { kind?: unknown; ref?: unknown }> | undefined)?.[appId];
+  return entry?.kind === "plugin" && isPluginRef(entry.ref) ? entry.ref : null;
+}
+
+/** Removing @openclaw/diffs by id took 46 s on a Nano: the minute the CLI had is too close. */
+const PLUGIN_UNINSTALL_TIMEOUT_MS = 180_000;
+
+type PluginRow = { id?: unknown; name?: unknown; rootDir?: unknown; origin?: unknown } | null;
+
+/** The plugins on the box that are not OpenClaw's own, from `plugins list --json`; null when it cannot be read. */
+async function installedPlugins(bin: string): Promise<PluginRow[] | null> {
+  try {
+    const { stdout } = await withOpenclawMaintenanceRetry((timeout) => promisify(execFile)(bin, ["plugins", "list", "--json"], {
+      timeout,
+      maxBuffer: 16 << 20,
+      env: { ...process.env, PATH: `${path.dirname(bin)}:${process.env.PATH}` },
+    }), { timeoutMs: 60_000, label: "openclaw plugins list" });
+    const rows = (JSON.parse(stdout) as { plugins?: unknown } | null)?.plugins;
+    return Array.isArray(rows) ? (rows as PluginRow[]).filter((r) => r?.origin !== "bundled") : null;
+  } catch (err) {
+    console.warn("[uninstall] openclaw plugins list failed:", JSON.stringify((err instanceof Error ? err.message : String(err)).slice(0, 200)));
+    return null;
+  }
+}
+
+/**
+ * The id of the installed plugin that IS this package: the row whose folder
+ * (`rootDir`) holds the package's package.json, first across every row, else
+ * one with no readable package.json whose `name` is the package (`name` is the
+ * manifest's display name when it has one, "Diffs" for @openclaw/diffs). Null
+ * only when every row is positively another package; undefined when one may be
+ * this package and its id cannot be told: a row with no readable package.json
+ * and another name, or a matching row with no usable id.
+ */
+async function pluginIdOf(rows: PluginRow[], ref: string): Promise<string | null | undefined> {
+  let row: PluginRow | undefined;
+  const unnamed: PluginRow[] = [];
+  for (const r of rows) {
+    const pkg = typeof r?.rootDir === "string"
+      ? await fs.readFile(path.join(r.rootDir, "package.json"), "utf8").then((t) => JSON.parse(t) as { name?: unknown } | null, () => null)
+      : null;
+    if (pkg?.name === ref) { row = r; break; }
+    if (typeof pkg?.name !== "string") unnamed.push(r);
+  }
+  row ??= unnamed.find((r) => r?.name === ref);
+  if (!row) return unnamed.length ? undefined : null;
+  return typeof row.id === "string" && /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(row.id) ? row.id : undefined;
+}
+
+/**
+ * `openclaw plugins uninstall <package> --force` — the core drains it from the
+ * running gateway and removes its settings and files. A plugin the core does
+ * not know is already gone, which is what this asked for. A package the core
+ * refuses as untracked (an install killed before it recorded its owner, and
+ * seen on a Nano after a complete one too) is removed by its id, and counts
+ * as removed only once it is no longer listed — or as gone when no listed
+ * plugin can be it.
+ */
+async function uninstallPlugin(ref: string): Promise<string | null> {
+  const bin = findOpenclawBin();
+  const uninstall = (target: string) => withOpenclawMaintenanceRetry((timeout) => promisify(execFile)(bin, ["plugins", "uninstall", target, "--force"], {
+    timeout,
+    env: { ...process.env, PATH: `${path.dirname(bin)}:${process.env.PATH}` },
+  }), { timeoutMs: PLUGIN_UNINSTALL_TIMEOUT_MS, label: "openclaw plugins uninstall" });
+  try {
+    await uninstall(ref);
+    return null;
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (/plugin not found/i.test(msg)) return null;
+    if (!/not associated with a tracked package install/i.test(msg)) {
+      console.warn("[uninstall] openclaw plugins uninstall failed:", JSON.stringify(msg.slice(0, 200)));
+      return msg;
+    }
+  }
+  const rows = await installedPlugins(bin);
+  if (!rows) return "OpenClaw's plugin list could not be read";
+  const id = await pluginIdOf(rows, ref);
+  if (id === null) return null;
+  if (id === undefined) return `OpenClaw lists a plugin that may be ${ref}, and its id could not be told`;
+  try {
+    await uninstall(id);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    console.warn("[uninstall] openclaw plugins uninstall by id failed:", JSON.stringify(msg.slice(0, 200)));
+    return msg;
+  }
+  const after = await installedPlugins(bin);
+  return after && !after.some((r) => r?.id === id) ? null : `OpenClaw still lists the plugin ${id}`;
 }
 
 export async function POST(req: Request) {
@@ -169,7 +272,10 @@ export async function POST(req: Request) {
     } catch (err) {
       if (!(err instanceof OpenclawConfigUnreadableError)) throw err;
       console.warn("[uninstall] Could not resolve the skills root:", err.message);
-      if (!isWebapp) {
+      // A web app that shares its id with a Store plugin (or whose meta cannot
+      // be read to say it does not) keeps the refusal: the plugin cannot be
+      // looked for without the config, and the cleanup would drop its record.
+      if (!isWebapp || (await installedPluginRef(appId)) !== null) {
         return NextResponse.json({
           ok: false,
           error: "The device's OpenClaw configuration could not be read, so nothing was removed. Try again in a moment.",
@@ -181,14 +287,42 @@ export async function POST(req: Request) {
       skillHalfChecked = false;
     }
 
+    // Whether it is a Store plugin, asked before anything is stopped or
+    // removed: a store that cannot be read says nothing about it, and the
+    // cleanup below could read it the next moment and drop the only record.
+    // Only where there is an OpenClaw to have one.
+    const pluginRef = skillRoot ? await installedPluginRef(appId) : null;
+    if (pluginRef === undefined) {
+      return NextResponse.json({
+        ok: false,
+        error: "The device's settings could not be read, so nothing was removed. Try again in a moment.",
+        code: "config_unreadable",
+        retryable: true,
+        appId,
+      }, { status: 503 });
+    }
+
+    // A Store plugin goes through the core first, before a server of the same
+    // id is stopped; one that will not go stops the uninstall with nothing
+    // else touched, as a server that will not stop does.
+    if (pluginRef && await uninstallPlugin(pluginRef)) {
+      return NextResponse.json({
+        ok: false,
+        error: `OpenClaw could not remove the plugin ${pluginRef}, so nothing was removed. Try again in a moment.`,
+        code: "plugin_remove_failed",
+        retryable: true,
+        appId,
+      }, { status: 503 });
+    }
+
     // An app with a server of its own (a Store app, or one the agent built,
     // registered with a port in data/webapps/<id>/meta.json) has it STOPPED
     // before any folder goes. Left running, it served on from a deleted folder
     // and held the app's port, and the next install of the same app found the
     // port taken and started nothing. Outside the skill branch: a server app
     // is the same on every edition. A server that will not stop stops the
-    // uninstall with nothing removed, so the owner keeps the entry to retry
-    // from — the contract of the two refusals around it.
+    // uninstall with nothing else removed, so the owner keeps the entry to
+    // retry from — the contract of the two refusals around it.
     let serverStopped = false;
     // The app's own user `.service` units the stop went through: disabled
     // below only if the app's folder is removed (a Store app), never for an
@@ -201,7 +335,7 @@ export async function POST(req: Request) {
         console.warn(`[uninstall] Could not stop the app's server: ${stop.detail}`);
         return NextResponse.json({
           ok: false,
-          error: `The app's server could not be stopped, so nothing was removed. Try again in a moment. ${stop.detail}`,
+          error: `The app's server could not be stopped, so ${pluginRef ? `nothing but the plugin ${pluginRef} was removed` : "nothing was removed"}. Try again in a moment. ${stop.detail}`,
           code: "server_stop_failed",
           retryable: true,
           appId,
@@ -328,7 +462,7 @@ export async function POST(req: Request) {
     // deployed directory this uninstall just removed (the meta can be missing,
     // or unreadable for a moment, and `isRegisteredWebapp` is deliberately
     // cautious there).
-    if (skillRemoved === false && (isWebapp || webappRemoved)) skillRemoved = null;
+    if (skillRemoved === false && (isWebapp || webappRemoved || pluginRef)) skillRemoved = null;
 
     // Remove the cached icon, through the one function that says where an app's
     // icon lives (webapp-icon.ts) rather than a third spelling of

@@ -71,6 +71,42 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+describe("links in a skill's documentation", () => {
+  it("keeps a link target that is not https as text, never a link", () => {
+    renderDetail("done", "Read [the guide](http://example.com/guide), [more](example.com/more) and [notes](references/x.md). See [docs](https://example.com/docs).");
+    const hrefs = [...document.querySelectorAll("[data-testid=skill-detail] a")].map((a) => a.getAttribute("href"));
+    expect(hrefs).toEqual(["https://example.com/docs"]);
+    expect(document.body.textContent).toContain("the guide (<http://example.com/guide>)");
+  });
+
+  it("draws no link that is not https, however the address is written", () => {
+    renderDetail("done", "Open [printer.local](http://printer.local), printer.local/setup, http://example.com/plain, `http://example.com/code`, `clawbox.local` and `prefix [guide](printer.local)`. Then example.com/ok and `https://example.com/code`.");
+    const hrefs = [...document.querySelectorAll("[data-testid=skill-detail] a")].map((a) => a.getAttribute("href"));
+    expect(hrefs).toEqual(["https://example.com/ok", "https://example.com/code"]);
+    expect(document.body.textContent).toContain("printer.local/setup, http://example.com/plain, http://example.com/code, clawbox.local and");
+  });
+
+  it("keeps an https link whose target has a space in front", () => {
+    renderDetail("done", "See [docs]( https://example.com/docs) and [guide]( http://example.com/guide).");
+    const hrefs = [...document.querySelectorAll("[data-testid=skill-detail] a")].map((a) => a.getAttribute("href")?.trim());
+    expect(hrefs).toEqual(["https://example.com/docs"]);
+  });
+
+  it("leaves a markdown link inside a code span as it was written", () => {
+    renderDetail("done", "Write `prefix [guide](printer.local)` and\n```\n[more](http://example.com/more)\n```\nthere.");
+    const codes = [...document.querySelectorAll("[data-testid=skill-detail] code")].map((c) => c.textContent);
+    expect(codes).toContain("prefix [guide](printer.local)");
+    expect(document.querySelector("[data-testid=skill-detail] pre")?.textContent).toContain("[more](http://example.com/more)");
+    expect(document.querySelectorAll("[data-testid=skill-detail] a")).toHaveLength(0);
+  });
+
+  it("draws no link for a markdown link that the rewrite took for code", () => {
+    renderDetail("done", "**a `b** [x](http://example.com/x) `c` and **a `b** [y](mailto:a@example.com) `c` and **a `b** [z](/setup) `c`");
+    expect(document.querySelectorAll("[data-testid=skill-detail] a")).toHaveLength(0);
+    expect(document.body.textContent).toContain(" x ");
+  });
+});
+
 describe("Documentation section while the phase-2 fetch runs", () => {
   it("shows the label to a sighted owner, not only to a screen reader", () => {
     renderDetail("docs");

@@ -6,6 +6,7 @@ import path from "./runtime-path";
 import { openclawSkippedLine, openclawUpdateSkip, type OpenclawUpdateSkip } from "./openclaw-update-skip";
 import { get, getKnown, set, setMany } from "./config-store";
 import {
+  CONFIG_PATH,
   findOpenclawBin,
   GATEWAY_PORT,
   restartGateway,
@@ -142,7 +143,10 @@ import {
   interruptedStepError,
   type InterruptionCause,
   type InterruptionDetail,
+  TRIAL_TARGET_UNSUPPORTED_CODE,
+  TRIAL_TARGET_UNSUPPORTED_MESSAGE,
 } from "./update-constants";
+import { TRIAL_ENV_PATH } from "./trial";
 import { collectBuildIdentity, resolveBuildDir, type DriftReport } from "./build-identity";
 import {
   clearRollbackTarget,
@@ -161,7 +165,7 @@ import {
 } from "./drift-codes";
 import type { AuthProfileEntries } from "./subscription-surface";
 import { OFFICIAL_CHANNEL_PLUGINS } from "./openclaw-channels";
-import { readAgentSchemaVersions, readStateSchemaVersion, statePath } from "./openclaw-state-store";
+import { openclawStateDir, readAgentSchemaVersions, readStateSchemaVersion, statePath } from "./openclaw-state-store";
 import {
   assessHarnessDowngrade,
   HARNESS_DOWNGRADE_BACKUP_FAILED_CODE,
@@ -177,6 +181,10 @@ import {
   backUpBeforeDowngrade,
   clearDowngradeAuthorization,
   downgradeAuthorizedFor,
+  downgradeBackupDirFor,
+  lowerConfigStamp,
+  putBackClientCredentials,
+  setAsideClientCredentials,
   writeDowngradeAuthorization,
 } from "./harness-downgrade-backup";
 import {
@@ -239,7 +247,7 @@ const OPENCLAW_TARGET_FILE = path.join(PROJECT_DIR, "config", "openclaw-target.t
 // `{target: null, updateAvailable: false}` — "no OpenClaw update available" over a
 // box that has one, the false-success shape — and `reinstallManagedPluginPayload`
 // pinned the channel plugins to `@2026.8.1` on a 2026.9.3 core.
-const OPENCLAW_VERSION_FALLBACK = "2026.12.2";
+const OPENCLAW_VERSION_FALLBACK = "2026.12.6";
 
 /**
  * The state-DB schema each pinned core supports, read from the published
@@ -275,6 +283,7 @@ const OPENCLAW_STATE_SCHEMA_BY_VERSION: Readonly<Record<string, number>> = {
   "2026.11.5": 36,
   "2026.11.12": 40,
   "2026.12.2": 41,
+  "2026.12.6": 42,
 };
 
 /**
@@ -301,6 +310,7 @@ const OPENCLAW_AGENT_SCHEMA_BY_VERSION: Readonly<Record<string, number>> = {
   "2026.11.5": 38,
   "2026.11.12": 42,
   "2026.12.2": 43,
+  "2026.12.6": 45,
 };
 
 /** The state schema `version` supports, or null when this pin is not in the table. */
@@ -861,7 +871,7 @@ export interface UpdateState {
    * data, or the backup the override takes first could not be taken. Absent
    * for every other failure, whose `error` is shown as it is.
    */
-  errorCode?: HarnessDowngradeErrorCode;
+  errorCode?: HarnessDowngradeErrorCode | typeof TRIAL_TARGET_UNSUPPORTED_CODE;
   /** The harnesses and versions behind a `harness_downgrade` refusal. */
   downgrade?: HarnessDowngradeDetail;
   /**
@@ -1126,6 +1136,14 @@ const SESSION_BOOKKEEPING_LINE =
   /^(?:pam_\w+\(|\(to \S+\) \S+ on |\S+ : (?:TTY|PWD|USER)=)/;
 
 /**
+ * install.sh's markers for the web server (a warning, where the local edits
+ * were saved): never the reason a step failed. With only the clawbox-uid lines
+ * of a unit readable, the saved-edits marker was the owner's "error" while git
+ * fetch's root-written `fatal:` line was out of sight (TASK-3179).
+ */
+const STEP_MARKER_LINE = /^CLAWBOX-(?:WARN\b|LOCAL-EDITS:)/;
+
+/**
  * The line that says WHY a root step failed.
  *
  * The LAST line never is: systemd's accounting epilogue always follows the
@@ -1149,6 +1167,7 @@ function getStepFailureLine(logText: string, unit: string, own?: RegExp): string
     .filter((line) => !line.startsWith(`${unit}:`)
       && !SYSTEMD_LIFECYCLE_LINE.test(line)
       && !SESSION_BOOKKEEPING_LINE.test(line)
+      && !STEP_MARKER_LINE.test(line)
       && !DISPATCH_VERDICT_LINE.test(line));
   const verdict = own ? lines.findLast((line) => own.test(line)) : undefined;
   if (verdict) return verdict;
@@ -2307,13 +2326,23 @@ async function syncCheckoutToUpstream(local: string, upstream: string, savedCode
   // on this device? — asked of the refs already on disk. Dropping the fetch
   // without asking that would be a false success: `reset --hard` to a ref that
   // was never fetched fails with git's own argv, and nothing would say why.
+  // The commit is resolved ONCE: the trial-support check and the reset both
+  // take this sha, so a version check moving `upstream` in between cannot make
+  // the reset install a commit that was never checked.
+  let target: string;
   try {
-    await execGit(PROJECT_DIR, ["rev-parse", "--verify", `${upstream}^{commit}`], gitOptions);
+    target = (await execGit(PROJECT_DIR, ["rev-parse", "--verify", `${upstream}^{commit}`], gitOptions)).stdout.trim();
   } catch {
     throw new Error(
       `This ClawBox has no local copy of ${upstream}. Step 1 of this update was supposed to fetch it — `
       + "run the update again, and if it keeps failing, GitHub may be refusing this address's anonymous requests.",
     );
+  }
+  // A trial box never moves onto code without trial support (TASK-3179): asked
+  // again of the very commit the reset below takes, which a fetch since the run's
+  // check before step 1 (step 1's own) may have moved. Nothing is touched yet.
+  if (existsSync(TRIAL_ENV_PATH) && (await showAtRef(target, "scripts/trial/pool-agent.mjs")) === null) {
+    throw new Error(TRIAL_TARGET_UNSUPPORTED_MESSAGE);
   }
   // SAVE, then reset and clean. Step 1 already saved whatever the tree held
   // when the update started (install.sh runs the same script before its own
@@ -2338,9 +2367,9 @@ async function syncCheckoutToUpstream(local: string, upstream: string, savedCode
   try {
     await git(["checkout", local]);
   } catch {
-    await git(["checkout", "-b", local, upstream]);
+    await git(["checkout", "-b", local, target]);
   }
-  await git(["reset", "--hard", upstream]);
+  await git(["reset", "--hard", target]);
   await git(["clean", "-fd"]);
 }
 
@@ -5368,6 +5397,7 @@ async function execAsRootQuiesced(stepId: string, timeoutMs: number): Promise<vo
   const startedAt = Date.now();
   await withGatewayQuiesced(async () => {
     gatewayNeedsRecovery = true;
+    const olderCore = stepId === "openclaw_install" ? await prepareOlderCoreInstall() : null;
     try {
       await execAsRoot(stepId, timeoutMs);
     } catch (err) {
@@ -5383,8 +5413,55 @@ async function execAsRootQuiesced(stepId: string, timeoutMs: number): Promise<vo
         );
       }
       throw err;
+    } finally {
+      if (olderCore) await finishOlderCoreInstall(olderCore);
     }
   });
+}
+
+/**
+ * The owner's "Back up and update anyway" to an older OpenClaw, around the
+ * install the TARGET branch's scripts run (harness-downgrade-backup.ts says
+ * why this side does it): with the gateway stopped, the client credentials go
+ * aside when the state database is on a schema the older core cannot open (the
+ * installer sets that one aside next); afterwards they come back if it did not,
+ * and the config's version stamp is lowered to the core now installed. Only
+ * under an authorisation that names exactly the core this step installs.
+ */
+async function prepareOlderCoreInstall(): Promise<{ target: string; backupDir: string; stateDir: string } | null> {
+  let older: { target: string; backupDir: string; stateDir: string };
+  let move: boolean;
+  try {
+    const target = await readPinnedOpenclawVersion();
+    const backupDir = await downgradeBackupDirFor(target);
+    if (!backupDir) return null;
+    older = { target, backupDir, stateDir: openclawStateDir() };
+    const onDisk = statePath() ? readStateSchemaVersion() : null;
+    const supported = openclawStateSchemaFor(target);
+    move = onDisk !== null && supported !== null && onDisk > supported;
+  } catch (err) {
+    console.warn("[Updater] could not set the client credentials aside for the older core:", err instanceof Error ? err.message : err);
+    return null;
+  }
+  // A move that fails stops the step here, before the installer moves the state
+  // database without them (moveSqlite has put back whatever it had moved).
+  if (move && await setAsideClientCredentials(older.stateDir, older.backupDir)) {
+    console.log(`[Updater] set aside ${path.join(older.stateDir, "client", "credentials.sqlite")} with the state database OpenClaw ${older.target} cannot open`);
+  }
+  return older;
+}
+
+async function finishOlderCoreInstall(older: { target: string; backupDir: string; stateDir: string }): Promise<void> {
+  try {
+    if (await putBackClientCredentials(older.stateDir, older.backupDir)) {
+      console.log("[Updater] the state database stayed in place, so its client credentials were put back beside it");
+    }
+    if (await readPkgVersion(OPENCLAW_PKG) === older.target && await lowerConfigStamp(CONFIG_PATH, older.target, older.backupDir)) {
+      console.log(`[Updater] ${CONFIG_PATH}'s version stamp now names OpenClaw ${older.target}; the file as it was is in ${older.backupDir}`);
+    }
+  } catch (err) {
+    console.warn("[Updater] could not finish the older core's switch:", err instanceof Error ? err.message : err);
+  }
 }
 
 /**
@@ -7472,13 +7549,39 @@ async function harnessDowngradeRefusal(
 }
 
 /** Settle the run as refused before step 1: the box is as it was. */
-async function refuseBeforeStepOne(error: string, errorCode: HarnessDowngradeErrorCode, detail?: HarnessDowngradeDetail) {
+async function refuseBeforeStepOne(
+  error: string,
+  errorCode: HarnessDowngradeErrorCode | typeof TRIAL_TARGET_UNSUPPORTED_CODE,
+  detail?: HarnessDowngradeDetail,
+) {
   runtime.state.phase = "failed";
   runtime.state.error = error;
   runtime.state.errorCode = errorCode;
   if (detail) runtime.state.downgrade = detail;
   runtime.state.currentStepIndex = -1;
   await clearUpdateLock();
+}
+
+/**
+ * A trial box updates in place, but never onto code with no trial support
+ * (TASK-3179): main has no scripts/trial/ and no /setup-api/trial routes, and
+ * a box moved there is no trial any more. Asked of `origin/<update branch>`
+ * after one fetch — the ref step 1 resets to, as fetched or, when the fetch
+ * fails, as step 1 would find it on disk. No such ref counts as no support.
+ */
+async function trialTargetLacksSupport(): Promise<boolean> {
+  let upstream: string;
+  try {
+    ({ upstream } = await resolveUpdateBranch(PROJECT_DIR));
+  } catch {
+    // Unresolvable: step 0 refuses the run with its own sentence.
+    return false;
+  }
+  if (!upstream.startsWith("origin/")) return true;
+  const branch = upstream.slice("origin/".length);
+  if (!isSafeBranch(branch)) return true;
+  await reachOrigin(PROJECT_DIR, ["fetch", "--quiet", "origin", branch], { timeout: 20_000, attempts: 1 });
+  return (await showAtRef(upstream, "scripts/trial/pool-agent.mjs")) === null;
 }
 
 /**
@@ -7711,6 +7814,17 @@ async function runUpdate(steps: UpdateStepDef[], startFrom: number, options: Run
 
   let schemaCheckedPin: string | null = null;
   const syncAhead = remainingSteps.some((s) => s.id === "bootstrap_updater");
+  // isTrialBox's stat, made synchronously: every other box goes on without an extra await.
+  // At every step that moves the checkout: the sync, and the restart, which
+  // resets it to the update branch as resolved THEN — a run resumed there
+  // after the owner changed the branch is asked too. A target with trial
+  // support passes, so a supported resume goes on as before.
+  const movesCheckout = syncAhead || remainingSteps.some((s) => s.id === RESTART_STEP_ID);
+  if (movesCheckout && existsSync(TRIAL_ENV_PATH) && (await trialTargetLacksSupport())) {
+    console.error(`[Updater] refusing the update before step 1: ${TRIAL_TARGET_UNSUPPORTED_MESSAGE}`);
+    await refuseBeforeStepOne(TRIAL_TARGET_UNSUPPORTED_MESSAGE, TRIAL_TARGET_UNSUPPORTED_CODE);
+    return;
+  }
   const downgradeScope = {
     openclaw: remainingSteps.some((s) => s.id === "openclaw_install"),
     hermes: syncAhead && hasHermesHarness(),

@@ -8,6 +8,7 @@ import {
   readClawKeepSession,
   writeClawKeepSession,
 } from "@/lib/clawkeep-connect";
+import { withProviderChangeLock } from "@/lib/provider-change-lock";
 import { isSameOriginRequest } from "@/lib/same-origin";
 
 export const dynamic = "force-dynamic";
@@ -46,7 +47,8 @@ async function readErrorBody(response: Response): Promise<string> {
 // the two flows.
 async function persistTokenInBackground(session: ClawKeepConnectSession, accessToken: string) {
   try {
-    await writeToken(accessToken);
+    // Never between a trial claim's ClawKeep guard and its token write (src/lib/trial-defaults.ts).
+    await withProviderChangeLock(() => writeToken(accessToken));
     // Seed the dashboard from this account's existing cloud backups so a
     // re-authenticated account shows its real snapshots/size right away
     // instead of "0 B / never" until the first local backup. Best-effort:

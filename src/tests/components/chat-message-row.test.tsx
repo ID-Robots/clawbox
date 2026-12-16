@@ -92,6 +92,19 @@ afterEach(() => {
 });
 
 describe("a reply in the transcript", () => {
+  it("draws a command card with Copy alone where this person's desktop has no Terminal", () => {
+    const msg: ChatRowMessage = { role: "assistant", text: "```bash\nuptime\n```", timestamp: 1_700_000_000_001 };
+    render(<ChatMessageRow {...rowProps({ msg, terminal: false })} />);
+    expect(screen.getAllByTestId("chat-command-card")).toHaveLength(1);
+    expect(screen.getByTestId("chat-command-copy")).toBeInTheDocument();
+    expect(screen.queryByTestId("chat-command-open")).toBeNull();
+    expect(screen.queryByTestId("chat-command-run")).toBeNull();
+    cleanup();
+    render(<ChatMessageRow {...rowProps({ msg })} />);
+    expect(screen.getByTestId("chat-command-open")).toBeInTheDocument();
+    expect(screen.getByTestId("chat-command-run")).toBeInTheDocument();
+  });
+
   it("is parsed once, not again on every keystroke the owner types", () => {
     render(<Popup initial={rowProps()} />);
     expect(parses()).toBe(1);

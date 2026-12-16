@@ -1102,7 +1102,8 @@ describe("ClawKeep is gated on the edition that can actually run it", () => {
     expect(out.isError).toBe(true);
     if (!out.isError) return;
     expect(out.error.message).toMatch(/could not check how much cloud storage is in use/i);
-    expect(out.error.message).toMatch(/nothing was changed/i);
+    expect(out.error.message).toMatch(/may have been removed to make room/i);
+    expect(out.error.message).not.toMatch(/nothing was changed/i);
     expect(out.error.next).toMatch(/do not start another one/i);
     expect(out.error.next).toMatch(/internet connection/i);
   });
@@ -1296,6 +1297,34 @@ describe("the coding tools follow the device's providers under the local-only AI
 
   it("registers no coding tool on a locked box whose engine cannot run one", async () => {
     deviceAnswers({ enabled: true, ready: false, readiness: { anyProviderReady: false }, cloudAiLocked: true, providers: ["local"] });
+    expect((await buildContext("openclaw", "openclaw", "full", "openclaw")).codingAgent).toBe(false);
+  });
+});
+
+// ── The coding tools on a trial ClawBox (TASK-3379) ─────────────────────────
+//
+// The server is built at pool time, before the claim brings the ClawBox AI
+// token, and the claim's save restarts nothing that would build it again.
+
+describe("the coding tools on a trial ClawBox whose ClawBox AI token is on its way", () => {
+  function deviceAnswers(status: Record<string, unknown>) {
+    hasBinary.mockResolvedValue(false);
+    spawnArgv.mockResolvedValue({ exitCode: 1, stdout: "", stderr: "", timedOut: false });
+    apiTry.mockImplementation(async (p: unknown) => (p === "/setup-api/coding-agent/status" ? status : null));
+  }
+
+  it("registers them without waiting for the token", async () => {
+    deviceAnswers({ enabled: true, ready: false, readiness: { anyProviderReady: false, clawaiPending: true } });
+    expect((await buildContext("openclaw", "openclaw", "full", "openclaw")).codingAgent).toBe(true);
+  });
+
+  it("a physical box with no provider ready still registers none", async () => {
+    deviceAnswers({ enabled: true, ready: false, readiness: { anyProviderReady: false } });
+    expect((await buildContext("openclaw", "openclaw", "full", "openclaw")).codingAgent).toBe(false);
+  });
+
+  it("the owner's switch still comes first", async () => {
+    deviceAnswers({ enabled: false, ready: false, readiness: { anyProviderReady: false, clawaiPending: true } });
     expect((await buildContext("openclaw", "openclaw", "full", "openclaw")).codingAgent).toBe(false);
   });
 });

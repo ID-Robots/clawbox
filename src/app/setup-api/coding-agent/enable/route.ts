@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { refreshCodingAgentToolsIfChanged } from "@/lib/coding-agent-mcp-refresh";
-import { hasPersonSession } from "@/lib/owner-session";
+import { personSession } from "@/lib/owner-session";
 import { logSafe } from "@/lib/log-safe";
 import { bodyWouldEnable } from "@/lib/paid-plan-gate";
 import { readPlanGate, refusePaidPlan } from "@/lib/paid-plan-gate-server";
@@ -32,8 +32,18 @@ import {
   setRoleModels,
   setSetupComplete,
   setTeamDynamic,
+  trialPlanGate,
+  setTeamsAtOnce,
+  setTeamsPerProject,
+  MAX_TEAMS_AT_ONCE,
+  MIN_TEAMS_AT_ONCE,
+  TEAMS_PER_PROJECT_MODES,
 } from "@/lib/coding-agent";
+import { CODING_AGENT_PROVIDER_CONFIG_KEY, codingProviderFrom } from "@/lib/coding-provider";
+import { get as configGet } from "@/lib/config-store";
 import { PR_BODY_TASK_MODES } from "@/lib/coding-pr-body";
+import { setFinishStepsSwitch } from "@/lib/coding-finish-steps-run";
+import { isTrialBox } from "@/lib/trial";
 import { isSameOriginRequest } from "@/lib/same-origin";
 
 export const dynamic = "force-dynamic";
@@ -84,6 +94,11 @@ function forbidden() {
  * POST { teamDynamic: boolean } → may a coding team's lead add or retire tasks
  * while the team runs (one short read-only run after each worker settles).
  * OFF when absent; a team reads it when it starts.
+ * POST { teamsAtOnce: number } → how many coding teams may work at once (1 to
+ * MAX_TEAMS_AT_ONCE; ONE when absent); the others are queued. Refused rather
+ * than clamped; read when a team would start, so it never stops one at work.
+ * POST { teamsPerProject: "single"|"multi" } → one working team per project
+ * (the default), or several, each extra one in a copy of its own.
  * POST { providers: ["clawbox-ai" | "anthropic", …] } → the providers the
  * owner CONNECTED to the coding agent (the whole list each time; never empty:
  * the last one cannot be disconnected). The default provider follows the list
@@ -149,6 +164,9 @@ function forbidden() {
  * the same session after every completed run that changed project files
  * (the status payload reports it as `reviewPass`; a review run carries
  * `reviewOf: <run id>` in the runs listing).
+ * POST { finishSteps: boolean } → the finish steps a single run's work is held
+ * to once its agent says it is done (src/lib/coding-finish-steps.ts), for every
+ * project; on unless the owner switches them off.
  * Either way the answer is the same payload as GET
  * /setup-api/coding-agent/status, re-read after the change.
  *
@@ -164,11 +182,29 @@ function forbidden() {
  * @returns 200 with the re-read status, 400 on a body this route cannot read,
  *          or 403 without an owner session
  */
+/**
+ * Whether the MCP probe registers the coding_agent_* family for this status
+ * (mcp/lib/context.ts, `codingAgentProbe`): switched on, and any provider able
+ * to run (the default's verdict without that answer) or a trial's ClawBox AI
+ * still on its way (`clawaiPending`). The enable route compares this before
+ * and after its write, so a switch-off on a pending trial withdraws the tools.
+ */
+function codingToolsRegistered(status: {
+  enabled: boolean;
+  ready: boolean;
+  readiness?: { anyProviderReady?: unknown; clawaiPending?: unknown };
+}): boolean {
+  if (status.enabled !== true) return false;
+  const any = status.readiness?.anyProviderReady;
+  return (typeof any === "boolean" ? any : status.ready === true) || status.readiness?.clawaiPending === true;
+}
+
 export async function POST(request: Request) {
   if (!isSameOriginRequest(request)) {
     return NextResponse.json({ error: "This can only be done from this ClawBox's own pages.", code: "cross_origin" }, { status: 403 });
   }
-  if (!(await hasPersonSession(request))) return forbidden();
+  const who = await personSession(request);
+  if (!who) return forbidden();
 
   let body: unknown;
   try {
@@ -188,6 +224,7 @@ export async function POST(request: Request) {
     defaultDirectory?: unknown;
     effort?: unknown;
     reviewPass?: unknown;
+    finishSteps?: unknown;
     autoPr?: unknown;
     prBodyIncludesTask?: unknown;
     autoMerge?: unknown;
@@ -195,6 +232,8 @@ export async function POST(request: Request) {
     generateMedia?: unknown;
     realBrowser?: unknown;
     teamDynamic?: unknown;
+    teamsAtOnce?: unknown;
+    teamsPerProject?: unknown;
     setupComplete?: unknown;
     clearHarnessFault?: unknown;
     provider?: unknown;
@@ -206,6 +245,7 @@ export async function POST(request: Request) {
   };
   const hasEnabled = typeof fields.enabled === "boolean";
   const hasReviewPass = typeof fields.reviewPass === "boolean";
+  const hasFinishSteps = typeof fields.finishSteps === "boolean";
   const hasSetupComplete = typeof fields.setupComplete === "boolean";
   const hasAutoPr = typeof fields.autoPr === "boolean";
   const hasAutoMerge = typeof fields.autoMerge === "boolean";
@@ -213,6 +253,9 @@ export async function POST(request: Request) {
   const hasGenMedia = typeof fields.generateMedia === "boolean";
   const hasRealBrowser = typeof fields.realBrowser === "boolean";
   const hasTeamDynamic = typeof fields.teamDynamic === "boolean";
+  // Presence decides, like the history setting: a wrong type is refused below.
+  const hasTeamsAtOnce = "teamsAtOnce" in fields;
+  const hasTeamsPerProject = "teamsPerProject" in fields;
   // Only `true`. `false` is not the other half of a switch here — it would
   // mean "record a fault", and nothing outside the runner may do that.
   const clearsFault = fields.clearHarnessFault === true;
@@ -238,15 +281,24 @@ export async function POST(request: Request) {
   // A team's per-role model and effort (src/lib/coding-role-models.ts):
   // presence decides, and a wrong shape is refused below, whole.
   const hasRoleModels = "roleModels" in fields;
-  if (!hasEnabled && !hasDirectory && !hasEffort && !hasProvider && !hasProviders && !hasReviewPass && !hasSetupComplete && !hasAutoPr && !hasPrBodyIncludesTask && !hasAutoMerge && !hasMaxParallelRuns && !hasGenMedia && !hasRealBrowser && !hasTeamDynamic && !hasGitAuthorName && !hasGitAuthorEmail && !hasHistoryRetention && !hasRoleModels && !clearsFault) {
+  // These four are the owner's alone, refused to another signed-in person the
+  // way the sibling settings route refuses them, before anything is written —
+  // the provider also when a `providers` list without it would move it: the
+  // STORED one, which the local-only lock hides from a run but keeps.
+  if (!who.isOwner && (hasFinishSteps || hasReviewPass || hasProvider || hasAutoPr
+    || (hasProviders && !(fields.providers as unknown[]).includes(codingProviderFrom(await configGet(CODING_AGENT_PROVIDER_CONFIG_KEY)))))) {
+    return NextResponse.json({ error: "Only the box owner can change the coding team's settings.", kind: "owner_only" }, { status: 403 });
+  }
+  if (!hasEnabled && !hasDirectory && !hasEffort && !hasProvider && !hasProviders && !hasReviewPass && !hasFinishSteps && !hasSetupComplete && !hasAutoPr && !hasPrBodyIncludesTask && !hasAutoMerge && !hasMaxParallelRuns && !hasGenMedia && !hasRealBrowser && !hasTeamDynamic && !hasTeamsAtOnce && !hasTeamsPerProject && !hasGitAuthorName && !hasGitAuthorEmail && !hasHistoryRetention && !hasRoleModels && !clearsFault) {
     return NextResponse.json(
       {
         error:
           "Invalid body. Expected { enabled: boolean }, { defaultDirectory: string | null }, "
           + "{ effort: string }, { provider: string }, "
-          + "{ reviewPass: boolean }, "
+          + "{ reviewPass: boolean }, { finishSteps: boolean }, "
           + "{ generateMedia: boolean }, "
           + "{ realBrowser: boolean }, { teamDynamic: boolean }, "
+          + "{ teamsAtOnce: number }, { teamsPerProject: string }, "
           + "{ autoMerge: boolean }, "
           + "{ maxParallelRuns: number }, "
           + "{ historyRetention: string }, "
@@ -269,7 +321,8 @@ export async function POST(request: Request) {
   // account cannot do is turn it on or mark setup complete, which is what
   // stops a new box from getting through the wizard.
   if (bodyWouldEnable(fields)) {
-    const gate = await readPlanGate();
+    // A trial ClawBox comes with it, whatever its claim's tier (TASK-3379).
+    const gate = trialPlanGate(await readPlanGate(), await isTrialBox());
     if (!gate.satisfied) return refusePaidPlan("coding_agent", gate);
   }
   if (typeof fields.defaultDirectory === "string" && fields.defaultDirectory.length > MAX_DIRECTORY_CHARS) {
@@ -287,6 +340,23 @@ export async function POST(request: Request) {
       || (fields.maxParallelRuns as number) > hostMaxParallelRuns())) {
     return NextResponse.json(
       { error: `The number of runs at once must be a whole number between ${MIN_MAX_PARALLEL_RUNS} and ${hostMaxParallelRuns()}.`, kind: "invalid" },
+      { status: 400 },
+    );
+  }
+  // The two team settings, checked before any setter runs for the same reason.
+  if (hasTeamsAtOnce
+    && (typeof fields.teamsAtOnce !== "number"
+      || !Number.isInteger(fields.teamsAtOnce)
+      || fields.teamsAtOnce < MIN_TEAMS_AT_ONCE
+      || fields.teamsAtOnce > MAX_TEAMS_AT_ONCE)) {
+    return NextResponse.json(
+      { error: `The number of teams at once must be a whole number between ${MIN_TEAMS_AT_ONCE} and ${MAX_TEAMS_AT_ONCE}.`, kind: "invalid" },
+      { status: 400 },
+    );
+  }
+  if (hasTeamsPerProject && !(TEAMS_PER_PROJECT_MODES as readonly unknown[]).includes(fields.teamsPerProject)) {
+    return NextResponse.json(
+      { error: `Teams per project must be one of: ${TEAMS_PER_PROJECT_MODES.join(", ")}.`, kind: "invalid" },
       { status: 400 },
     );
   }
@@ -387,6 +457,10 @@ export async function POST(request: Request) {
       const saved = await setReviewPass(fields.reviewPass);
       console.error(`[coding-agent] review pass switched ${saved ? "on" : "off"} by the owner`);
     }
+    if (hasFinishSteps) {
+      const saved = await setFinishStepsSwitch(fields.finishSteps);
+      console.error(`[coding-agent] finish steps switched ${saved ? "on" : "off"} by the owner`);
+    }
     if (hasAutoPr) {
       const saved = await setAutoPr(fields.autoPr);
       console.error(`[coding-agent] auto pull requests switched ${saved ? "on" : "off"} by the owner`);
@@ -436,6 +510,15 @@ export async function POST(request: Request) {
       const saved = await setTeamDynamic(fields.teamDynamic);
       console.error(`[coding-agent] the coding team's lead switched ${saved ? "on" : "off"} by the owner`);
     }
+    if (hasTeamsAtOnce) {
+      await setTeamsAtOnce(fields.teamsAtOnce);
+      // The number is not in the line, for the reason the runs at once give.
+      console.error("[coding-agent] the number of coding teams at once was changed by the owner");
+    }
+    if (hasTeamsPerProject) {
+      const saved = await setTeamsPerProject(fields.teamsPerProject);
+      console.error(`[coding-agent] coding teams per project set to ${logSafe(saved)} by the owner`);
+    }
     if (clearsFault) {
       await clearHarnessFault();
       console.error("[coding-agent] recorded harness fault cleared by the owner");
@@ -461,7 +544,9 @@ export async function POST(request: Request) {
     // catches up at the next restart. A floating promise here would outlive the
     // response with nothing watching it.
     if (before) {
-      await refreshCodingAgentToolsIfChanged({ ready: before.ready }, { ready: status.ready });
+      // What the probe registers on, not `ready` alone: a trial's pending
+      // ClawBox AI registers the tools too (mcp/lib/context.ts).
+      await refreshCodingAgentToolsIfChanged({ ready: codingToolsRegistered(before) }, { ready: codingToolsRegistered(status) });
     }
     return NextResponse.json(status);
   } catch (err) {

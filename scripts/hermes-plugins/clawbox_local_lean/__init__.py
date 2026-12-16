@@ -28,11 +28,22 @@ Auxiliary calls (titles, compression) pass through neither. Middleware is
 fail-open in Hermes, and this plugin catches its own faults too: a fault costs
 the call its lean prompt, never the call — and the provider call itself always
 runs exactly once, its own errors untouched.
+
+THE APPS RULE (TASK-3423). Asked for an app, the assistant wrote a script folder
+and called that the app. OpenClaw reads the rule in AGENTS.md; Hermes reads no
+AGENTS.md here and never shows the model an MCP server's instructions, so this
+plugin hands it over as a plugin system-prompt section: the same text every
+time, frozen into each new session's prompt (Hermes keeps that byte-stable for
+the prompt cache). One text for both runtimes, config/clawbox-apps-rule.json,
+copied in beside this file. On the on-device model the lean prompt above
+replaces the whole system prompt, this section with it.
 """
 
 from __future__ import annotations
 
+import json
 import logging
+from pathlib import Path
 
 from .local_lean import bridge_deferred_calls, is_lean_request, lean_request
 
@@ -73,9 +84,31 @@ def llm_execution(request=None, original_request=None, next_call=None, base_url=
     return response
 
 
+def apps_rule() -> str:
+    """config/clawbox-apps-rule.json as AGENTS.md shows it: beside the plugin once installed, at config/ in a checkout."""
+    here = Path(__file__).resolve().parent
+    for candidate in (here / "clawbox-apps-rule.json", here.parent.parent.parent / "config" / "clawbox-apps-rule.json"):
+        try:
+            rule = json.loads(candidate.read_text(encoding="utf-8"))
+            return rule["heading"] + "\n\n" + "\n\n".join(rule["paragraphs"])
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+    return ""
+
+
 def register(ctx) -> None:
     ctx.register_middleware("llm_request", llm_request)
     ctx.register_middleware("llm_execution", llm_execution)
+    # A Hermes without plugin prompt sections, or a missing rule, costs the rule, never the plugin.
+    rule = apps_rule()
+    if not rule or not hasattr(ctx, "register_system_prompt_section"):
+        logger.warning("clawbox_local_lean: the apps rule is not in the prompt (%s)",
+                       "no clawbox-apps-rule.json" if not rule else "this Hermes has no plugin prompt sections")
+        return
+    try:
+        ctx.register_system_prompt_section("clawbox-apps", rule)
+    except Exception:
+        logger.warning("clawbox_local_lean: could not add the apps rule to the prompt", exc_info=True)
 
 
-__all__ = ["llm_execution", "llm_request", "register"]
+__all__ = ["apps_rule", "llm_execution", "llm_request", "register"]

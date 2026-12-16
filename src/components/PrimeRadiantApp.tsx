@@ -139,15 +139,17 @@ export default function PrimeRadiantApp() {
     return pages + files;
   }, []);
 
-  const rewire = useCallback((signal?: AbortSignal) => {
+  const rewire = useCallback((signal?: AbortSignal, pagesBefore?: number) => {
     initRequest.current ??= prJson(`${API}/init`, jsonInit("POST", {}));
     void initRequest.current
       .then(async (res) => {
-        const touched = noteRepair(res, signal);
+        const starter = (res as { starter?: unknown } | null)?.starter;
+        const touched = noteRepair(res, signal) + (Array.isArray(starter) ? starter.length : 0);
         const after = await prJson<PrimeRadiantStatus>(`${API}/status`, { signal });
         if (signal?.aborted || !isDrawableStatus(after) || !after.initialised) return;
         setStatus(after);
-        if (touched > 0) {
+        // Pages another window's init wrote (this one answered `starter: []`) are a change too.
+        if (touched > 0 || (pagesBefore === 0 && after.vault.pages > 0)) {
           setRevision((r) => r + 1);
           announceVaultChanged();
         }
@@ -170,7 +172,8 @@ export default function PrimeRadiantApp() {
     if (s.initialised) {
       pickStartTab(s);
       setPhase("ready");
-      if (s.plugin.state === "needs-write") rewire(signal);
+      // Init makes the one-time starter-pages decision (seeds an empty wiki); once made, it is not asked again.
+      if (s.plugin.state === "needs-write" || s.starterPagesDone === false) rewire(signal, s.vault.pages);
       return;
     }
     setPhase("initialising");

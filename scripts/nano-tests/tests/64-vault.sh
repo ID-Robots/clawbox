@@ -176,11 +176,16 @@ else
   not_ok "the owner got HTTP $API_STATUS from /apps/clawbox-vault/api/ui/status: $(printf '%s' "$API_BODY" | head -c 200)"
 fi
 board_api GET /apps/clawbox-vault/api/ui/status
-if [ "$API_STATUS" = 403 ] && [ "$(api_json '.code')" = owner_only ]; then
-  ok "the assistant, with its own credential, gets 403 owner_only there"
-else
-  not_ok "the assistant's own credential got HTTP $API_STATUS from the vault's app: $(printf '%s' "$API_BODY" | head -c 200)"
-fi
+case "$API_STATUS:$(api_json '.code')" in
+  403:owner_only)
+    ok "the assistant, with its own credential, gets 403 owner_only there" ;;
+  401:app_auth_required)
+    # Since TASK-3006 (#1628) the /apps proxy refuses the assistant before the
+    # app's own check, with "Open this app from the ClawBox desktop".
+    ok "the assistant, with its own credential, is refused there (401 app_auth_required)" ;;
+  *)
+    not_ok "the assistant's own credential got HTTP $API_STATUS from the vault's app: $(printf '%s' "$API_BODY" | head -c 200)" ;;
+esac
 # shellcheck disable=SC2016  # expanded on the board
 ANON=$(board 'curl -sS -o /dev/null -w "%{http_code}" --max-time 10 "$DASHBOARD/apps/clawbox-vault/api/ui/status" 2>/dev/null')
 case "$ANON" in

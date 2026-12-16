@@ -212,7 +212,8 @@ export async function POST(request: Request) {
     // Anthropic names the account the tokens belong to beside them. Kept as a
     // LABEL for the Anthropic account list (src/lib/anthropic-accounts.ts),
     // which is how an owner tells two Claude accounts apart; nothing decides
-    // anything on it, and the configure route ignores it.
+    // anything on it. The configure route files a chat sign-in under it in
+    // that list (TASK-3422).
     const accountEmail = provider === "anthropic" && typeof tokenData.account?.email_address === "string"
       ? tokenData.account.email_address.slice(0, 254)
       : undefined;

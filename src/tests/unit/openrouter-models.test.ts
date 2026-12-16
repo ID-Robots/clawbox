@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import {
   OPENROUTER_CURATED_MODELS,
   OPENROUTER_DEFAULT_MODEL_ID,
-  extractOpenRouterSlug,
   isValidOpenRouterModelId,
 } from "@/lib/openrouter-models";
 
@@ -65,26 +64,6 @@ describe("openrouter-models", () => {
 
     it("tolerates surrounding whitespace", () => {
       expect(isValidOpenRouterModelId("  anthropic/claude-haiku-4.5  ")).toBe(true);
-    });
-  });
-
-  describe("extractOpenRouterSlug", () => {
-    it("extracts the slug from a fully-qualified openrouter model", () => {
-      expect(extractOpenRouterSlug("openrouter/anthropic/claude-haiku-4.5")).toBe(
-        "anthropic/claude-haiku-4.5",
-      );
-    });
-
-    it("returns null for non-openrouter models", () => {
-      expect(extractOpenRouterSlug("anthropic/claude-sonnet-4-6")).toBeNull();
-      expect(extractOpenRouterSlug("ollama/llama3.2:3b")).toBeNull();
-    });
-
-    it("returns null for malformed inputs", () => {
-      expect(extractOpenRouterSlug(null)).toBeNull();
-      expect(extractOpenRouterSlug(undefined)).toBeNull();
-      expect(extractOpenRouterSlug("")).toBeNull();
-      expect(extractOpenRouterSlug("openrouter/")).toBeNull();
     });
   });
 });

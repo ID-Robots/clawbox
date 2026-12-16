@@ -66,6 +66,42 @@ describe("/setup-api/apps/store", () => {
     );
   });
 
+  // TASK-3160: the portal's newer list filters.
+  it("forwards scope, kind, sort and cursor to the store API", async () => {
+    mockFetch.mockResolvedValue({ ok: true, json: () => Promise.resolve({ apps: [], nextCursor: "400" }) });
+    const res = await GET(new Request("http://localhost/setup-api/apps/store?limit=200&kind=all&scope=all&sort=downloads&cursor=200"));
+    expect(res.status).toBe(200);
+    expect((await res.json()).nextCursor).toBe("400");
+    const sent = new URL(mockFetch.mock.calls[0][0] as string);
+    expect(sent.origin + sent.pathname).toBe("https://clawbox.com/api/store/apps");
+    expect(Object.fromEntries(sent.searchParams)).toEqual({ limit: "200", kind: "all", scope: "all", sort: "downloads", cursor: "200" });
+  });
+
+  it("forwards none of them when none is asked (an older portal, and app_search)", async () => {
+    mockFetch.mockResolvedValue({ ok: true, json: () => Promise.resolve({ apps: [] }) });
+    await GET(new Request("http://localhost/setup-api/apps/store"));
+    expect([...new URL(mockFetch.mock.calls[0][0] as string).searchParams.keys()]).toEqual(["limit"]);
+  });
+
+  it.each([
+    ["scope", "everything"], ["kind", "server"], ["sort", "rating"], ["cursor", "../x"], ["cursor", ""],
+  ])("rejects %s=%s without asking the store", async (name, value) => {
+    const res = await GET(new Request(`http://localhost/setup-api/apps/store?${name}=${encodeURIComponent(value)}`));
+    expect(res.status).toBe(400);
+    expect(mockFetch).not.toHaveBeenCalled();
+  });
+
+  it("asks the store API CLAWBOX_STORE_API_URL names", async () => {
+    vi.stubEnv("CLAWBOX_STORE_API_URL", "https://dev.example.com/api/store/apps/");
+    try {
+      mockFetch.mockResolvedValue({ ok: true, json: () => Promise.resolve({ apps: [] }) });
+      await GET(new Request("http://localhost/setup-api/apps/store?kind=plugin"));
+      expect(mockFetch.mock.calls[0][0]).toBe("https://dev.example.com/api/store/apps?limit=50&kind=plugin");
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it("returns error on store API failure", async () => {
     mockFetch.mockResolvedValue({ ok: false, status: 503 });
     const req = new Request("http://localhost/setup-api/apps/store");
@@ -195,6 +231,42 @@ describe("/setup-api/apps/store", () => {
       expect((await search("q=secret-app")).body.apps).toEqual([]);
       expect((await search("q=audiobook-player&category=tools")).body.apps).toEqual([]);
       expect((await search("q=audiobook-player&category=clawbox-apps")).body.apps).toEqual([AUDIOBOOK]);
+    });
+
+    it("never surfaces an exact match of another kind, or an unvalidated one unless everything was asked", async () => {
+      const PLUGIN = { slug: "lossless-claw", kind: "plugin", validated: true };
+      const RAW = { slug: "raw-skill", kind: "skill", validated: false };
+      portal({}, { "lossless-claw": PLUGIN, "raw-skill": RAW });
+      expect((await search("q=lossless-claw&kind=skill")).body.apps).toEqual([]);
+      // No kind is the portal's skills-only answer (app_search): no plugin joins it.
+      expect((await search("q=lossless-claw")).body.apps).toEqual([]);
+      expect((await search("q=lossless-claw&kind=plugin")).body.apps).toEqual([PLUGIN]);
+      expect((await search("q=lossless-claw&kind=all")).body.apps).toEqual([PLUGIN]);
+      expect((await search("q=raw-skill&kind=all&scope=validated")).body.apps).toEqual([]);
+      expect((await search("q=raw-skill&kind=all&scope=all")).body.apps).toEqual([RAW]);
+    });
+
+    it("admits an exact match under an explicit kind only when it is that kind", async () => {
+      const SKILL = { slug: "weather-deck", kind: "skill" };
+      // An older portal names no kind on a skill.
+      const OLD_SKILL = { slug: "weather-old" };
+      portal({}, { "weather-deck": SKILL, "weather-old": OLD_SKILL });
+      expect((await search("q=weather-deck&kind=app")).body.apps).toEqual([]);
+      expect((await search("q=weather-deck&kind=skill")).body.apps).toEqual([SKILL]);
+      expect((await search("q=weather-old&kind=skill")).body.apps).toEqual([OLD_SKILL]);
+      expect((await search("q=weather-old&kind=plugin")).body.apps).toEqual([]);
+    });
+
+    it("never pushes the query's own last result off a page when the exact record leads", async () => {
+      portal({ "a-b": [{ slug: "x1" }, { slug: "x2" }] }, { "a-b": { slug: "a-b" } });
+      const res = await GET(new Request("http://localhost/setup-api/apps/store?limit=2&q=a-b&sort=downloads"));
+      expect((await res.json()).apps.map((a: { slug: string }) => a.slug)).toEqual(["a-b", "x1", "x2"]);
+    });
+
+    it("keeps the limit of a request without the paged list's parameters when the exact record leads", async () => {
+      portal({ "a-b": [{ slug: "x1" }, { slug: "x2" }] }, { "a-b": { slug: "a-b" } });
+      const res = await GET(new Request("http://localhost/setup-api/apps/store?limit=2&q=a-b"));
+      expect((await res.json()).apps.map((a: { slug: string }) => a.slug)).toEqual(["a-b", "x1"]);
     });
 
     it("keeps the limit", async () => {

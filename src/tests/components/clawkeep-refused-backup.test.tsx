@@ -137,7 +137,8 @@ describe("the ClawKeep card, after a run nobody was watching was refused", () =>
 
     expect(await shownReason()).toBe(
       "This backup needs 1.2 GB, but only 307 MB of your 5.0 GB of ClawKeep storage is free. "
-      + "Nothing was uploaded and your earlier backups are untouched. "
+      + "Nothing was uploaded. Older snapshots beyond your “Keep last” setting may have been removed to make "
+      + "room; the newest ones it keeps are not, and locked snapshots are skipped. "
       + "Delete snapshots you no longer need or upgrade the plan, then back up again.",
     );
     // No raw byte count anywhere on the page, and not the line that tells the
@@ -172,12 +173,13 @@ describe("the ClawKeep card, after a run nobody was watching was refused", () =>
     );
   }, 15_000);
 
-  it("says usage could not be checked, and that the earlier backups are safe", async () => {
+  it("says usage could not be checked, and which snapshots a prune to make room may have removed", async () => {
     mount({ status: refusedStatus(UNVERIFIED) });
 
     expect(await shownReason()).toBe(
       "ClawKeep couldn't check how much cloud storage is in use, so this backup wasn't uploaded. "
-      + "Your earlier backups are untouched. Check the internet connection and try again.",
+      + "Older snapshots beyond your “Keep last” setting may have been removed to make room; the newest ones "
+      + "it keeps are not, and locked snapshots are skipped. Check the internet connection and try again.",
     );
   }, 15_000);
 
@@ -204,7 +206,9 @@ describe("the ClawKeep card, after a run nobody was watching was refused", () =>
     await waitFor(() => {
       expect(screen.getByTestId("clawkeep-refusal").textContent).toBe(
         "Dieses Backup benötigt 1.2 GB, aber von Ihren 5.0 GB ClawKeep-Speicher sind nur 307 MB frei. "
-        + "Es wurde nichts hochgeladen, und Ihre bisherigen Backups sind unverändert. "
+        + "Es wurde nichts hochgeladen. Um Platz zu schaffen, wurden möglicherweise ältere Snapshots gelöscht, "
+        + "die über Ihre Einstellung „Letzte behalten“ hinausgehen; die neuesten, die diese Einstellung behält, "
+        + "werden nicht gelöscht, und gesperrte Snapshots werden übersprungen. "
         + "Löschen Sie Snapshots, die Sie nicht mehr brauchen, oder erweitern Sie den Tarif, "
         + "und sichern Sie dann erneut.",
       );

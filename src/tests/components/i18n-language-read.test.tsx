@@ -9,9 +9,24 @@
  * browser's language with every gate's own test green.
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { render, screen, waitFor } from "@/tests/helpers/test-utils";
+import { act, render, screen, waitFor } from "@/tests/helpers/test-utils";
 import { I18nProvider, useT } from "@/lib/i18n";
 import { UI_LANGUAGE_READ } from "@/lib/ui-language-read";
+
+// German loads; Bulgarian does not, and neither does the aggregate fallback (offline mid-update).
+vi.mock("@/lib/translation-chunks", () => ({
+  loadLocaleTable: (locale: string) => (locale === "bg" ? Promise.reject(new Error("offline")) : Promise.resolve({ hello: locale })),
+}));
+vi.mock("@/lib/translations", () => ({
+  get translations(): never {
+    throw new Error("offline");
+  },
+}));
+
+function TableProbe() {
+  const { tableLocale, setLocale } = useT();
+  return <button type="button" data-testid="table" onClick={() => setLocale("bg")}>{tableLocale}</button>;
+}
 
 function Probe() {
   const { locale, localeResolved } = useT();
@@ -39,5 +54,20 @@ describe("I18nProvider — the language read", () => {
     // The literal the middleware's carve-out is worth: the language, and no
     // second key riding along with it.
     expect(UI_LANGUAGE_READ.url).toBe("/setup-api/preferences?keys=ui_language");
+  });
+
+  it("names the language of the table it loaded, and keeps it when the next load fails", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, json: async () => ({ ui_language: "de" }) }));
+    render(
+      <I18nProvider>
+        <TableProbe />
+      </I18nProvider>,
+    );
+    await waitFor(() => expect(screen.getByTestId("table")).toHaveTextContent("de"));
+    await act(async () => {
+      screen.getByTestId("table").click();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    expect(screen.getByTestId("table")).toHaveTextContent("de");
   });
 });

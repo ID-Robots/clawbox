@@ -3,6 +3,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, wr
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { testEnv } from "@/tests/helpers/env";
 import { inspectAllJson, repairHelpers, sliceScript } from "@/tests/helpers/gateway-pre-start";
 
@@ -524,5 +525,127 @@ describe.skipIf(!hasBash || !hasPython3)("gateway-pre-start.sh deepseek xhigh pa
       ["deepseek-reasoner", null],
       ["deepseek-chat", null],
     ]);
+  });
+});
+
+/**
+ * The plugin's entry the way 2026.12.6 ships it (dist/index.js), cut to the
+ * usage hooks, with stand-ins for the two SDK helpers: the key resolver hands
+ * back `ctx.key`, and the balance read reports the token it was given.
+ */
+const SHIPPED_INDEX = `const resolveProviderUsageApiKeyAuth = async (ctx, envDirect) => {
+\tconst token = envDirect.find(Boolean) ?? ctx.key;
+\treturn token ? { token } : null;
+};
+const fetchDeepSeekUsage = async (token) => ({ provider: "deepseek", balanceReadWith: token });
+var deepseek_default = {
+\tprovider: {
+\t\tisModernModelRef: () => true,
+\t\tresolveUsageAuth: (ctx) => resolveProviderUsageApiKeyAuth(ctx, [ctx.env.DEEPSEEK_API_KEY]),
+\t\tfetchUsageSnapshot: async (ctx) => await fetchDeepSeekUsage(ctx.token, ctx.timeoutMs, ctx.fetchFn)
+\t}
+};
+export { deepseek_default as default };
+`;
+
+describe.skipIf(!hasBash || !hasPython3)("gateway-pre-start.sh deepseek usage guard (TASK-3433)", () => {
+  function guard(index = SHIPPED_INDEX, readOnly = false): { status: number | null; stdout: string; stderr: string; file: string } {
+    const home = path.join(dir, "openclaw-home");
+    const payload = npmPayloadDir(home);
+    mkdirSync(path.join(payload, "dist"), { recursive: true });
+    writeFileSync(path.join(payload, "openclaw.plugin.json"), shippedManifest());
+    writeFileSync(path.join(payload, "package.json"), JSON.stringify({ type: "module" }));
+    const file = path.join(payload, "dist", "index.js");
+    writeFileSync(file, index);
+    if (readOnly) chmodSync(path.join(payload, "dist"), 0o555);
+    const result = spawnSync("bash", ["-c", `set -euo pipefail\n${XHIGH_BLOCK}`], {
+      encoding: "utf-8",
+      env: testEnv({
+        PATH: process.env.PATH ?? "/usr/bin:/bin",
+        OPENCLAW_BIN: path.join(dir, "bin", "openclaw"),
+        OPENCLAW_CONFIG: path.join(home, "openclaw.json"),
+      }),
+    });
+    if (readOnly) chmodSync(path.join(payload, "dist"), 0o755);
+    return { status: result.status, stdout: result.stdout, stderr: result.stderr, file };
+  }
+
+  let imports = 0;
+  /** What the guarded hook answers for a box whose `deepseek` provider has this baseUrl (none: unset) and key. */
+  async function usageAuth(file: string, baseUrl: string | null, key?: string): Promise<unknown> {
+    const mod = await import(/* @vite-ignore */ `${pathToFileURL(file).href}?v=${++imports}`);
+    const config = baseUrl === null ? {} : { models: { providers: { deepseek: { baseUrl } } } };
+    return mod.default.provider.resolveUsageAuth({ config, env: {}, key });
+  }
+
+  it("answers handled for a ClawBox AI provider: no DeepSeek row, and the claw_ key is not read out for DeepSeek", async () => {
+    const { status, stdout, file } = guard();
+    expect(status).toBe(0);
+    expect(stdout).toContain("Guarded the DeepSeek usage hook");
+    for (const baseUrl of ["https://clawbox.com/api/ai", "https://clawbox.com/api/ai/", "https://staging.example.com/api/ai"]) {
+      expect(await usageAuth(file, baseUrl, "claw_test_token")).toEqual({ handled: true });
+    }
+    // Any other endpoint's key is not a DeepSeek platform key either.
+    expect(await usageAuth(file, "https://api.deepseek.com.example.net/v1", "sk-test")).toEqual({ handled: true });
+  });
+
+  it("keeps the balance read for a DeepSeek key on api.deepseek.com", async () => {
+    const { file } = guard();
+    for (const baseUrl of ["https://api.deepseek.com", "https://api.deepseek.com/v1", "https://api.deepseek.com:443", "HTTPS://API.DEEPSEEK.COM/", null]) {
+      expect(await usageAuth(file, baseUrl, "sk-test")).toEqual({ token: "sk-test" });
+    }
+    // No key at all: no row, and nothing left for the core's generic fallback to send.
+    expect(await usageAuth(file, "https://api.deepseek.com")).toEqual({ handled: true });
+  });
+
+  it("never hands a claw_ key to the DeepSeek balance read, whatever the baseUrl says", async () => {
+    const { file } = guard();
+    expect(await usageAuth(file, "https://api.deepseek.com", "claw_test_token")).toEqual({ handled: true });
+    expect(await usageAuth(file, null, "claw_test_token")).toEqual({ handled: true });
+  });
+
+  it("rewrites the hook once and leaves the rest of the entry as shipped", () => {
+    const { file } = guard();
+    const once = readFileSync(file, "utf-8");
+    const again = spawnSync("bash", ["-c", `set -euo pipefail\n${XHIGH_BLOCK}`], {
+      encoding: "utf-8",
+      env: testEnv({
+        PATH: process.env.PATH ?? "/usr/bin:/bin",
+        OPENCLAW_BIN: path.join(dir, "bin", "openclaw"),
+        OPENCLAW_CONFIG: path.join(dir, "openclaw-home", "openclaw.json"),
+      }),
+    });
+    expect(again.status).toBe(0);
+    expect(again.stdout).toContain("DeepSeek usage hook already guarded, skipping write");
+    expect(readFileSync(file, "utf-8")).toBe(once);
+    expect(once.match(/clawbox-usage-guard/g)).toHaveLength(1);
+    expect(once).toContain("fetchUsageSnapshot: async (ctx) => await fetchDeepSeekUsage(ctx.token, ctx.timeoutMs, ctx.fetchFn)");
+  });
+
+  it("replaces an earlier guard of its own with the current one", async () => {
+    const earlier = SHIPPED_INDEX.replace(
+      "resolveUsageAuth: (ctx) => resolveProviderUsageApiKeyAuth(ctx, [ctx.env.DEEPSEEK_API_KEY]),",
+      "resolveUsageAuth: async (ctx) => { /* clawbox-usage-guard (ClawBox) */ return { handled: true }; },",
+    );
+    const { status, stdout, file } = guard(earlier);
+    expect(status).toBe(0);
+    expect(stdout).toContain("Guarded the DeepSeek usage hook");
+    expect(readFileSync(file, "utf-8").match(/clawbox-usage-guard/g)).toHaveLength(1);
+    expect(await usageAuth(file, "https://api.deepseek.com", "sk-test")).toEqual({ token: "sk-test" });
+  });
+
+  it("leaves a hook in any other form as shipped, and the gateway still starts", () => {
+    const other = SHIPPED_INDEX.replace("resolveUsageAuth: (ctx) =>", "resolveUsageAuth: async (ctx) =>");
+    const { status, stderr, file } = guard(other);
+    expect(status).toBe(0);
+    expect(stderr).toContain("not in the form this guard knows; left as shipped");
+    expect(readFileSync(file, "utf-8")).toBe(other);
+  });
+
+  it.skipIf(process.getuid?.() === 0)("warns, and the gateway still starts, when the payload cannot be rewritten", () => {
+    const { status, stderr, file } = guard(SHIPPED_INDEX, true);
+    expect(status).toBe(0);
+    expect(stderr).toContain("WARN: could not guard the DeepSeek plugin's usage hook; the gateway starts without it");
+    expect(readFileSync(file, "utf-8")).toBe(SHIPPED_INDEX);
   });
 });

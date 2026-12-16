@@ -55,6 +55,18 @@
 #   * the gateway maintenance guard is up (/run/clawbox-gateway-maintenance,
 #     config/clawbox-gateway-maintenance.sh).
 #
+# IT ALSO RECYCLES A BLOATED GATEWAY ON AN IDLE BOX (TASK-2938). On an 8 GB
+# Jetson the gateway grows over days (a customer box: 3.6 GB RSS after 2.5
+# days) until MemAvailable is under the 2,300 MB the memory embedder needs to
+# wake (DEFAULT_EMBED_WAKE_MIN_AVAILABLE_MB, src/lib/local-ai-runtime.ts), and
+# every memory search answers 502. So a gateway that ANSWERS the probe is
+# restarted — same stand-downs, same try-restart — only when all of: the box is
+# short of memory, the gateway is the one holding it, it has been up for hours,
+# nobody is using the box (see box_idle below), and it was not already recycled
+# for memory in the last MEM_RECYCLE_WINDOW (a cap of its own, apart from the
+# hang restarts'). One journal line per recycle, and one per episode when it
+# waits for the box to be idle or is refused by its cap.
+#
 # Every restart decision — a failed probe counted, a restart asked for, one
 # refused by the cap or by systemd, an outage that cleared on its own — is one
 # line in the journal under the tag clawbox-gateway-watchdog, and so is each
@@ -130,6 +142,38 @@ UPDATE_LOCK_MAX_AGE="$(positive_int "${CLAWBOX_WATCHDOG_UPDATE_LOCK_MAX_AGE:-}" 
 # The harness-swap route's request is an intent with a time on it; install.sh
 # reads one older than an hour as stale, and so does this.
 REQUEST_MAX_AGE=3600
+
+# The memory recycle (TASK-2938). Measured in a 48 h heavy-load soak on beta
+# with MALLOC_ARENA_MAX=2 and the MCP idle TTL in place: gateway RSS 1,750 MB
+# at 0.5 h -> 2,652 MB at 48 h, MemAvailable 4,403 -> 2,016 MB, under the
+# embedder's 2,300 MB bar first at 17.7 h. A fresh gateway sits at 1.2-1.7 GB.
+#   MEM_AVAILABLE_MB    2,600: the embedder's 2,300 MB bar plus a margin, so the
+#                       recycle comes before the 502s, not after them.
+#   MEM_GATEWAY_MB      2,000 (RSS + swap of the main process): above any fresh
+#                       gateway, so a box short of memory for another reason (a
+#                       local model, a build) never has its gateway restarted.
+#   MEM_MIN_UPTIME      6 h: a gateway younger than that has not grown; the soak
+#                       crossed the bar at 17.7 h.
+#   MEM_RECYCLE_WINDOW  12 h: at most two memory recycles a day, whatever the
+#                       readings say; a recycled gateway needs far longer than
+#                       that to grow back (+25 MB/h at 3-12 h in the soak).
+#   IDLE_FOR            30 min with no chat or agent turn and no Coding Agent
+#                       activity before the box counts as idle.
+#   CRON_LOOKAHEAD      10 min: a cron job or heartbeat due that soon counts as
+#                       busy — a restart takes the gateway a minute or two.
+MEM_AVAILABLE_MB="$(positive_int "${CLAWBOX_WATCHDOG_MEM_AVAILABLE_MB:-}" 2600)"
+MEM_GATEWAY_MB="$(positive_int "${CLAWBOX_WATCHDOG_MEM_GATEWAY_MB:-}" 2000)"
+MEM_MIN_UPTIME="$(positive_int "${CLAWBOX_WATCHDOG_MEM_MIN_UPTIME:-}" 21600)"
+MEM_RECYCLE_WINDOW="$(positive_int "${CLAWBOX_WATCHDOG_MEM_RECYCLE_WINDOW:-}" 43200)"
+IDLE_FOR="$(positive_int "${CLAWBOX_WATCHDOG_IDLE_FOR:-}" 1800)"
+CRON_LOOKAHEAD="$(positive_int "${CLAWBOX_WATCHDOG_CRON_LOOKAHEAD:-}" 600)"
+# When the last memory recycle was asked for (monotonic seconds), and what was
+# last said about one, so a wait or a refusal is said once, not once a minute.
+MEM_RECYCLED_FILE="$RUN_DIR/gateway-watchdog.memory-recycled"
+MEM_SAID_FILE="$RUN_DIR/gateway-watchdog.memory-said"
+# Where the readings come from; overridable only so the tests can fake them.
+PROC_DIR="${CLAWBOX_WATCHDOG_PROC:-/proc}"
+OPENCLAW_STATE_DIR="${CLAWBOX_OPENCLAW_STATE_DIR:-$(dirname "$ROOT")/.openclaw}"
 
 # The monotonic clock, overridable only so the tests can move time.
 now_mono() {
@@ -392,6 +436,357 @@ proc_state() {
   printf '%s' "${stat%% *}"
 }
 
+# try-restart: never STARTS a unit that went down meanwhile. --job-mode=fail: a
+# stop or start already queued (the updater, the owner) wins, and this request
+# is refused rather than replacing it. --no-block: the stop can take
+# TimeoutStopSec and the start its whole ExecStartPre; the next run sees the unit
+# activating and stands down until the new gateway is past its grace.
+#
+# try-restart also answers 0 for a unit that went down between the look above
+# and this call, having done nothing. So the request counts only once systemd
+# shows it working: a job queued on the unit, the unit stopping or starting, or
+# a new invocation already. Anything else was no restart, and is not recorded
+# as one.
+ask_restart() {
+  restart_rc=0
+  systemctl --no-block --job-mode=fail try-restart "$UNIT" >/dev/null 2>&1 || restart_rc=$?
+  restart_seen=0 after_state="" after_rc=0 jobs_rc=0
+  if [ "$restart_rc" -eq 0 ]; then
+    # A job list that could not be had is unknown, as a failed show is: never
+    # "no job queued".
+    jobs_after="$(unit_jobs)" || { jobs_rc=$?; jobs_after=""; }
+    after="$(systemctl show -p ActiveState -p InvocationID "$UNIT" 2>/dev/null)" || after_rc=$?
+    after_state="$(printf '%s\n' "$after" | sed -n 's/^ActiveState=//p' | head -n 1)"
+    after_inv="$(printf '%s\n' "$after" | sed -n 's/^InvocationID=//p' | head -n 1)"
+    if [ -n "$jobs_after" ]; then
+      restart_seen=1
+    elif [ "$after_rc" -eq 0 ]; then
+      # Only an ANSWERED query is evidence: an empty id from a failed one differs
+      # from every invocation without anything having restarted.
+      if [ -n "$after_inv" ] && [ "$after_inv" != "$invocation" ]; then
+        restart_seen=1
+      else
+        case "$after_state" in deactivating|activating|reloading) restart_seen=1 ;; esac
+      fi
+    fi
+  fi
+}
+
+# ── the memory recycle (TASK-2938) ──────────────────────────────────────────
+# Says MESSAGE once per KEY for this gateway invocation.
+mem_say_once() {
+  local key="$invocation $1" last=""
+  read -r last 2>/dev/null < "$MEM_SAID_FILE" || true
+  [ "$last" = "$key" ] && return 0
+  printf '%s\n' "$key" 2>/dev/null > "$MEM_SAID_FILE" || true
+  log "$2"
+}
+
+# Is anybody using the box? Prints "idle <seconds since the last activity, or
+# ->" or "busy <why>". Cheap file and /proc reads only — never a call into the
+# gateway, which would itself be activity. It FAILS CLOSED: a signal that
+# cannot be read is "busy", so a store whose shape changes can only stop
+# recycles, never cause one. The signals:
+#   * chat and agent turns: the newest transcript write in each agent's
+#     database (OpenClaw 2026.12: agents/<id>/agent/openclaw-agent.sqlite, or
+#     <agentDir>/openclaw-agent.sqlite for an agent the config keeps elsewhere;
+#     session_windows.transcript_updated_at in epoch ms — one row per session window, not
+#     a scan of the transcript itself), and a message still queued for its
+#     turn (session_pending_inputs in state 'queued'). Webchat, Telegram, the API, a
+#     cron job's own turn and a heartbeat that did something all write there;
+#     a heartbeat that only answered HEARTBEAT_OK is pruned and leaves no trace,
+#     which is right: nobody waits on it, and with the default 30-minute
+#     heartbeat it must not keep the box busy for ever. It is caught while it
+#     runs and before it is due by the next signal;
+#   * cron jobs and the heartbeat (a cron job too): the gateway's cron store
+#     (state/openclaw.sqlite, cron_jobs.state_json) — busy while a job's
+#     runningAtMs is set and when its nextRunAtMs is within CRON_LOOKAHEAD;
+#   * Coding Agent runs: data/coding-agent-runs.json — busy while one is
+#     running or queued, and its last activity counts like a turn's;
+#   * claude / codex processes anywhere under the gateway's main process (an
+#     agent backend or a coding tool the gateway started).
+# The stores are clawbox's, written by clawbox: they are read with the
+# privileges of the OpenClaw state directory's owner, never as root.
+# The config the gateway reads: OPENCLAW_CONFIG_PATH from its unit's
+# environment, else openclaw.json in the state directory.
+gateway_config_path() {
+  local env word
+  env="$(systemctl show -p Environment --value "$UNIT" 2>/dev/null)" || return 1
+  for word in $env; do
+    case "$word" in OPENCLAW_CONFIG_PATH=?*) printf '%s' "${word#*=}"; return 0 ;; esac
+  done
+  printf '%s' "$OPENCLAW_STATE_DIR/openclaw.json"
+}
+box_idle() {
+  local config
+  config="$(gateway_config_path)" || { printf 'busy the OpenClaw config could not be located'; return 0; }
+  timeout 20 python3 -I - "$OPENCLAW_STATE_DIR" "$ROOT" "$PROC_DIR" "$main_pid" \
+    "$IDLE_FOR" "$CRON_LOOKAHEAD" "$config" <<'PY' 2>/dev/null || printf 'busy its activity could not be read'
+import errno, json, os, pwd, re, sqlite3, sys, time, urllib.parse
+state, root, proc, pid = sys.argv[1:5]
+idle_for, lookahead = int(sys.argv[5]), int(sys.argv[6])
+config = sys.argv[7]
+
+def busy(why):
+    print("busy " + why)
+    sys.exit(0)
+
+try:
+    st = os.stat(state)
+    if st.st_uid == 0:
+        raise PermissionError
+    if os.geteuid() == 0:
+        os.setgroups([])
+        os.setgid(st.st_gid)
+        os.setuid(st.st_uid)
+except Exception:
+    busy("the OpenClaw state directory could not be read")
+
+now = time.time() * 1000
+newest = 0
+
+def ms(value, what):
+    # A time that is there but is not a number is a store this cannot read.
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        busy(what + " could not be read")
+    return value
+
+def ro(path):
+    return sqlite3.connect("file:%s?mode=ro" % urllib.parse.quote(path), uri=True, timeout=5)
+
+# Each agent's database, looked for one agent at a time: a glob skips an agent
+# directory it cannot search without a word, and that agent's activity with it.
+# Only "not there" passes (an agent without a database, a stray file); any
+# other error is a store this cannot read.
+dbs = []
+try:
+    agents = os.path.join(state, "agents")
+    for name in sorted(os.listdir(agents)):
+        if name.startswith("."):
+            continue
+        db = os.path.join(agents, name, "agent", "openclaw-agent.sqlite")
+        try:
+            os.stat(db)
+        except (FileNotFoundError, NotADirectoryError):
+            continue
+        dbs.append(db)
+except FileNotFoundError:
+    pass
+except Exception:
+    busy("an OpenClaw agent directory could not be searched")
+# And the agents the gateway's config keeps elsewhere, agents.entries.<id>.agentDir
+# (the set configuredAgentDirs in src/lib/openclaw-state-store.ts reads), "~"
+# being the state owner's home. No config is the default tree alone; one that is
+# there and cannot be read, or has another shape, is busy.
+try:
+    with open(config, encoding="utf-8") as fh:
+        cfg = json.load(fh)
+except FileNotFoundError:
+    cfg = {}
+except Exception:
+    busy("the OpenClaw config could not be read")
+try:
+    entries = cfg.get("agents", {})
+    entries = entries.get("entries", {})
+    if not isinstance(entries, dict):
+        raise ValueError
+    home = pwd.getpwuid(st.st_uid).pw_dir
+    configured = []
+    for aid, entry in sorted(entries.items()):
+        d = entry.get("agentDir")
+        if d is not None and not isinstance(d, str):
+            raise ValueError
+        if d and d.strip() and re.match(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$", aid):
+            d = d.strip()
+            configured.append(home + d[1:] if d == "~" or d.startswith("~/") else d)
+except Exception:
+    busy("the OpenClaw config could not be read")
+for d in configured:
+    db = os.path.join(d, "openclaw-agent.sqlite")
+    try:
+        os.stat(db)
+    except (FileNotFoundError, NotADirectoryError):
+        continue
+    except Exception:
+        busy("an OpenClaw agent directory could not be searched")
+    dbs.append(db)
+# One database once, however many ways it is named.
+seen, unique = set(), []
+for db in dbs:
+    real = os.path.realpath(db)
+    if real not in seen:
+        seen.add(real)
+        unique.append(db)
+dbs = unique
+if not dbs:
+    busy("no OpenClaw agent database to read")
+try:
+    for db in dbs:
+        c = ro(db)
+        try:
+            if c.execute("SELECT COUNT(*) FROM session_pending_inputs WHERE state = 'queued'").fetchone()[0]:
+                busy("a chat message is queued for its turn")
+            last = c.execute("SELECT MAX(transcript_updated_at) FROM session_windows").fetchone()[0]
+        finally:
+            c.close()
+        last = ms(last, "an OpenClaw agent database") or 0
+        # Epoch milliseconds (OpenClaw 2026.12); a time in any other unit is a
+        # store this cannot read.
+        if 0 < last < 1e12:
+            raise ValueError("transcript time not in milliseconds")
+        newest = max(newest, last)
+except Exception:
+    busy("an OpenClaw agent database could not be read")
+
+try:
+    c = ro(os.path.join(state, "state", "openclaw.sqlite"))
+    try:
+        rows = c.execute("SELECT state_json FROM cron_jobs WHERE enabled = 1").fetchall()
+    finally:
+        c.close()
+    jobs = [json.loads(raw or "{}") for (raw,) in rows]
+    if not all(isinstance(j, dict) for j in jobs):
+        raise ValueError
+except Exception:
+    busy("the OpenClaw cron store could not be read")
+for j in jobs:
+    if ms(j.get("runningAtMs"), "the OpenClaw cron store") is not None:
+        busy("a cron job or heartbeat is running")
+    due = ms(j.get("nextRunAtMs"), "the OpenClaw cron store")
+    if due is not None and due <= now + lookahead * 1000:
+        busy("a cron job or heartbeat is due in %d min" % max(0, (due - now) // 60000))
+
+try:
+    with open(os.path.join(root, "data", "coding-agent-runs.json"), encoding="utf-8") as fh:
+        runs = json.load(fh)
+except FileNotFoundError:
+    runs = []
+except Exception:
+    busy("the Coding Agent run list could not be read")
+if not isinstance(runs, list):
+    busy("the Coding Agent run list could not be read")
+# Every status a run record can carry (RUN_STATUSES, src/lib/coding-agent-status.ts).
+# A record without one of them, or without its start time, is not one this can
+# call inactive.
+RUN_STATUSES = ("running", "completed", "failed", "stopped", "paused", "draft", "gave_up", "queued")
+for r in runs:
+    if not isinstance(r, dict) or r.get("status") not in RUN_STATUSES \
+            or ms(r.get("startedAt"), "the Coding Agent run list") is None:
+        busy("the Coding Agent run list could not be read")
+    if r.get("status") in ("running", "queued"):
+        busy("a Coding Agent run is active")
+    for key in ("startedAt", "lastActivityAt", "completedAt"):
+        newest = max(newest, ms(r.get(key), "the Coding Agent run list") or 0)
+
+def children(p):
+    out = []
+    for t in os.listdir("%s/%s/task" % (proc, p)):
+        try:
+            with open("%s/%s/task/%s/children" % (proc, p, t)) as fh:
+                out += fh.read().split()
+        except FileNotFoundError:
+            pass  # that thread ended meanwhile; the process's others still count
+    return out
+
+try:
+    todo = children(pid)
+except Exception:
+    busy("the gateway's processes could not be listed")
+seen = set()
+while todo:
+    p = todo.pop()
+    if p in seen:
+        continue
+    if len(seen) >= 5000:
+        busy("the gateway's processes could not be listed")
+    seen.add(p)
+    try:
+        with open("%s/%s/comm" % (proc, p)) as fh:
+            names = [fh.read().strip()]
+        with open("%s/%s/cmdline" % (proc, p), "rb") as fh:
+            names += [os.path.basename(a.decode("utf-8", "replace")) for a in fh.read().split(b"\0")[:2]]
+        if any(n.startswith(("claude", "codex")) for n in names):
+            busy("a claude or codex process runs under the gateway")
+        todo += children(p)
+    except OSError as e:
+        if e.errno in (errno.ENOENT, errno.ESRCH):
+            continue  # ended meanwhile
+        busy("the gateway's processes could not be listed")
+
+if newest > now + 300000:
+    busy("the last activity is dated in the future")
+if newest and now - newest < idle_for * 1000:
+    busy("the last activity was %d min ago" % ((now - newest) // 60000))
+print("idle %s" % (int((now - newest) / 1000) if newest else "-"))
+PY
+}
+
+# Called for a gateway that answered the probe. Silent unless the memory is
+# short and the gateway is the one holding it.
+memory_recycle() {
+  local avail_kb rss_kb swap_kb avail_mb gw_mb last idle idle_said readings
+  if [ "$up_for" -lt "$MEM_MIN_UPTIME" ]; then rm -f "$MEM_SAID_FILE" 2>/dev/null; return 0; fi
+  avail_kb="$(awk '$1 == "MemAvailable:" { print $2; exit }' "$PROC_DIR/meminfo" 2>/dev/null)"
+  rss_kb="$(awk '$1 == "VmRSS:" { print $2; exit }' "$PROC_DIR/$main_pid/status" 2>/dev/null)"
+  swap_kb="$(awk '$1 == "VmSwap:" { print $2; exit }' "$PROC_DIR/$main_pid/status" 2>/dev/null)"
+  # Unreadable is not low: no reading, no recycle.
+  case "$avail_kb" in ''|*[!0-9]*) return 0 ;; esac
+  case "$rss_kb" in ''|*[!0-9]*) return 0 ;; esac
+  case "$swap_kb" in ''|*[!0-9]*) swap_kb=0 ;; esac
+  avail_mb=$(( avail_kb / 1024 ))
+  gw_mb=$(( (rss_kb + swap_kb) / 1024 ))
+  if [ "$avail_mb" -ge "$MEM_AVAILABLE_MB" ] || [ "$gw_mb" -lt "$MEM_GATEWAY_MB" ]; then
+    rm -f "$MEM_SAID_FILE" 2>/dev/null
+    return 0
+  fi
+  readings="MemAvailable ${avail_mb} MB (under ${MEM_AVAILABLE_MB}), gateway PID $main_pid holds ${gw_mb} MB (RSS $(( rss_kb / 1024 )) + swap $(( swap_kb / 1024 )); at least ${MEM_GATEWAY_MB}), up ${up_for}s"
+
+  last=""
+  read -r last _ 2>/dev/null < "$MEM_RECYCLED_FILE" || true
+  case "$last" in ''|*[!0-9]*) last="" ;; esac
+  if [ -n "$last" ] && [ "$last" -le "$NOW" ] && [ $(( NOW - last )) -lt "$MEM_RECYCLE_WINDOW" ]; then
+    mem_say_once capped "NOT recycling $UNIT for memory although $readings: it was already recycled for memory $(( NOW - last ))s ago, and at most once per ${MEM_RECYCLE_WINDOW}s"
+    return 0
+  fi
+
+  idle="$(box_idle)"
+  case "$idle" in
+    "idle "*) ;;
+    *)
+      mem_say_once busy "Waiting to recycle $UNIT for memory ($readings): the box is busy — ${idle#busy }"
+      return 0
+      ;;
+  esac
+  idle="${idle#idle }"
+  case "$idle" in
+    ''|*[!0-9]*) idle_said="no activity on record" ;;
+    *) idle_said="idle for $(( idle / 60 )) min" ;;
+  esac
+
+  # Recorded BEFORE the request, as the hang restarts are; withdrawn if no
+  # restart happened (the one before it is past the window, so nothing is lost).
+  if ! { printf '%s\n' "$NOW" 2>/dev/null > "$MEM_RECYCLED_FILE.new" \
+         && mv -f "$MEM_RECYCLED_FILE.new" "$MEM_RECYCLED_FILE" 2>/dev/null; }; then
+    rm -f "$MEM_RECYCLED_FILE.new" 2>/dev/null || true
+    mem_say_once unrecorded "NOT recycling $UNIT for memory ($readings): the recycle could not be recorded in $MEM_RECYCLED_FILE, so its cap could not hold"
+    return 0
+  fi
+  ask_restart
+  if [ "$restart_seen" -eq 1 ]; then
+    rm -f "$MEM_SAID_FILE" 2>/dev/null
+    log "RECYCLING $UNIT to free memory: $readings, box $idle_said — asked systemd for a restart (the next memory recycle no sooner than ${MEM_RECYCLE_WINDOW}s)"
+  elif [ "$restart_rc" -eq 0 ] && { [ "$after_rc" -ne 0 ] || [ "$jobs_rc" -ne 0 ]; }; then
+    # Accepted, then systemctl could not say what became of it: it may well
+    # have restarted, so it stays on the cap.
+    log "Asked systemd to recycle $UNIT for memory ($readings) but could not confirm it: systemctl did not answer afterwards — counted against the cap all the same"
+  else
+    rm -f "$MEM_RECYCLED_FILE" 2>/dev/null
+    log "Wanted to recycle $UNIT for memory ($readings) but no restart happened — systemd refused it, or the unit stopped meanwhile; not counted"
+  fi
+}
+
 probe_verdict=0
 probe || probe_verdict=$?
 if [ "$probe_verdict" -eq 2 ]; then
@@ -408,6 +803,7 @@ if [ "$probe_verdict" -eq 0 ]; then
     log "$UNIT answers HTTP again on port $PORT after ${REC_COUNT} failed probe(s) over $(( NOW - REC_FIRST ))s — not restarting"
   fi
   rm -f "$STATE_FILE" 2>/dev/null || true
+  memory_recycle
   exit 0
 fi
 
@@ -463,37 +859,7 @@ if ! { printf '%s' "$kept" > "$RESTARTS_FILE.new" 2>/dev/null \
   exit 0
 fi
 
-# try-restart: never STARTS a unit that went down meanwhile. --job-mode=fail: a
-# stop or start already queued (the updater, the owner) wins, and this request
-# is refused rather than replacing it. --no-block: the stop can take
-# TimeoutStopSec and the start its whole ExecStartPre; the next run sees the unit
-# activating and stands down until the new gateway is past its grace.
-#
-# try-restart also answers 0 for a unit that went down between the look above
-# and this call, having done nothing. So the request counts only once systemd
-# shows it working: a job queued on the unit, the unit stopping or starting, or
-# a new invocation already. Anything else was no restart, and is not recorded
-# as one.
-restart_rc=0
-systemctl --no-block --job-mode=fail try-restart "$UNIT" >/dev/null 2>&1 || restart_rc=$?
-restart_seen=0 after_state="" after_rc=0
-if [ "$restart_rc" -eq 0 ]; then
-  jobs_after="$(unit_jobs)" || jobs_after=""
-  after="$(systemctl show -p ActiveState -p InvocationID "$UNIT" 2>/dev/null)" || after_rc=$?
-  after_state="$(printf '%s\n' "$after" | sed -n 's/^ActiveState=//p' | head -n 1)"
-  after_inv="$(printf '%s\n' "$after" | sed -n 's/^InvocationID=//p' | head -n 1)"
-  if [ -n "$jobs_after" ]; then
-    restart_seen=1
-  elif [ "$after_rc" -eq 0 ]; then
-    # Only an ANSWERED query is evidence: an empty id from a failed one differs
-    # from every invocation without anything having restarted.
-    if [ -n "$after_inv" ] && [ "$after_inv" != "$invocation" ]; then
-      restart_seen=1
-    else
-      case "$after_state" in deactivating|activating|reloading) restart_seen=1 ;; esac
-    fi
-  fi
-fi
+ask_restart
 if [ "$restart_seen" -eq 1 ]; then
   rm -f "$STATE_FILE" 2>/dev/null || true
   log "RESTARTING $UNIT: no HTTP answer on port $PORT for ${outage}s across $count consecutive probes ($why) — asked systemd for a restart ($(( recent + 1 )) of at most $MAX_RESTARTS per ${RESTART_WINDOW}s)"
@@ -503,7 +869,7 @@ else
   if [ "$restart_rc" -ne 0 ]; then
     write_record "$invocation" "$first" "$NOW" "$count" "$capped"
     log "Wanted to restart $UNIT (no HTTP answer for ${outage}s, $why) but systemd refused the request — another job for the unit, or it stopped meanwhile; trying again next run"
-  elif [ "$after_rc" -ne 0 ]; then
+  elif [ "$after_rc" -ne 0 ] || [ "$jobs_rc" -ne 0 ]; then
     # Accepted, but systemctl could not then say what became of it: unknown,
     # not "nothing happened". The count is kept, so the next run either sees a
     # new invocation (and starts over) or the same silence (and asks again).

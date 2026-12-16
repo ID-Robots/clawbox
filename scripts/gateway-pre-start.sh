@@ -69,6 +69,45 @@ export OPENCLAW_SERVICE_REPAIR_POLICY="external"
 unset OPENCLAW_HOME
 HOSTNAME_ENV="${HOSTNAME_ENV:-$CLAWBOX_ROOT/data/hostname.env}"
 
+# ── The directories the core insists are private ───────────────────────────
+# OpenClaw 2026.12.x refuses to start when a directory above its private temp
+# root is writable by group or others and has no sticky bit: it tries the state
+# fallback, then dies with "No safe directory is available" and the box shows
+# nothing but the login page. Boxes provisioned with `umask 002` were left with
+# ~/.cache and ~/.openclaw/tmp at 775 from the day they were installed, so the
+# upgrade to 2026.12.6 bricked them: no gateway, the agent-database migration
+# stopped at "1 of 2", and every later update refused with "recorded the
+# migration as incomplete (degraded)". A customer cannot repair that from the
+# UI, and the mode is not a preference — it is the mode the core requires. So
+# it is corrected here, before the gateway starts, and said out loud once.
+CLAWBOX_PRIVATE_DIRS=(
+  "$CLAWBOX_HOME_DIR"
+  "$CLAWBOX_HOME_DIR/.cache"
+  "$OPENCLAW_STATE_DIR"
+  "$OPENCLAW_STATE_DIR/tmp"
+  # The core's preferred temp root. The override exists so the test suite can
+  # point this at its own directory instead of the runner's /tmp.
+  "${CLAWBOX_OPENCLAW_TMP_ROOT:-/tmp/openclaw}"
+)
+for _pdir in "${CLAWBOX_PRIVATE_DIRS[@]}"; do
+  [ -d "$_pdir" ] || continue
+  # A symlinked dir is followed by the core; chmod would change the link's
+  # target under a name the core never checked.
+  if [ -L "$_pdir" ]; then continue; fi
+  _pmode="$(stat -c %a -- "$_pdir" 2>/dev/null || true)"
+  case "$_pmode" in ''|*[!0-7]*) continue ;; esac
+  # Group/other write with no sticky bit is exactly what the core rejects.
+  if [ "$(( 0$_pmode & 0022 ))" -ne 0 ] && [ "$(( 0$_pmode & 01000 ))" -eq 0 ]; then
+    if chmod go-w -- "$_pdir" 2>/dev/null; then
+      echo "  Permissions: $_pdir was $_pmode, now $(stat -c %a -- "$_pdir" 2>/dev/null || echo unknown) — the gateway only starts where the group cannot write"
+    else
+      echo "  WARN: $_pdir is group-writable ($_pmode) and could not be changed; the gateway will refuse to start" >&2
+    fi
+  fi
+done
+unset _pdir _pmode
+# ── End of the private-directory check ─────────────────────────────────────
+
 # Pinned OpenClaw target — external plugins (e.g. @openclaw/codex) must stay
 # locked to the same version as the core, or they drift ahead via @latest and
 # crash at runtime against the pinned core. Read from the repo pin file, same
@@ -707,8 +746,8 @@ clawbox_stamp_read() {
 #
 # The bundle is located relative to `$OPENCLAW_BIN`, and the interpreter has to
 # be located the same way or the two disagree about which install is meant.
-# `config/clawbox-gateway.service` sets no `Environment=PATH`, so this unit
-# inherits systemd's default (`/usr/local/sbin:…:/bin`) — and an nvm or
+# `config/clawbox-gateway.service` sets its PATH to systemd's default
+# (`/usr/local/sbin:…:/bin`) plus ~/.local/bin for the Codex CLI — and an nvm or
 # tool-cache node, the layout where `node` and `openclaw` share ONE bin
 # directory, is not on it. Measured 2026-09-07: the CI runner for this repo is
 # bun-only and has no `/usr/bin/node` at all, which made this whole arm a silent
@@ -2524,7 +2563,7 @@ if _ext_record is not None:
 _CODEX_SUPPORTED = (
     "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna",
     "gpt-5.5", "gpt-5.4", "gpt-5.4-mini",
-    "gpt-5.3-codex-spark",
+    "gpt-5.3-codex-spark", "gpt-6.3-astra",
 )
 
 def _auth_profiles():
@@ -4822,7 +4861,16 @@ _clawai_plan_tier, _clawai_device_tier = _clawai_tier_stamps()
 # belongs on THIS side alone: arming is recoverable (our own fields, our own
 # values, taken back by the next boot once the plan is on record), and every box
 # in the field has no plan recorded until its first successful status poll.
-_clawai_speech_entitled = (
+#
+# A TRIAL ClawBox (a cloud VM with /etc/clawbox/trial.env, TASK-3380) is
+# entitled whatever tier word its claim carried and never withdrawn: the trial
+# is sold as Pro with a usage cap, its claim's token is what the portal serves
+# speech to, and a VM has no voice of its own to fall back to. The same rule
+# as `facts.trial` in src/lib/clawai-cloud-defaults-state.ts and
+# `readClawaiSpeechWithdrawable`. The path is a binding so the suite can point
+# it at a temporary file; the shell never sets it.
+_clawai_trial_box = os.path.exists(globals().get("CLAWBOX_TRIAL_ENV_PATH", "/etc/clawbox/trial.env"))
+_clawai_speech_entitled = _clawai_trial_box or (
     _clawai_plan_tier or _clawai_device_tier
 ) == CLAWBOX_SPEECH_DEVICE_TIER
 
@@ -4832,7 +4880,7 @@ _clawai_speech_entitled = (
 # with the customer's configuration gone. A box whose plan is not on record
 # keeps what it has. The cost of holding is a refused round trip per spoken
 # reply until the next poll; the cost of deleting is a Max subscriber's voice.
-_clawai_speech_withdrawable = bool(
+_clawai_speech_withdrawable = not _clawai_trial_box and bool(
     _clawai_plan_tier and _clawai_plan_tier != CLAWBOX_SPEECH_DEVICE_TIER
 )
 
@@ -5911,6 +5959,70 @@ else:
 PY
   then
     echo "  WARN: could not patch the deepseek plugin JSON with xhigh reasoning effort; the gateway starts without it" >&2
+  fi
+  # TASK-3433: the plugin's usage hook reads api.deepseek.com/user/balance with
+  # whatever key provider `deepseek` holds and ignores its baseUrl, so on a
+  # ClawBox AI box OpenClaw's Usage panel and `openclaw status --usage` showed
+  # "DeepSeek — HTTP 401" and sent the claw_ device key to DeepSeek on every
+  # read (measured on 2026.12.6; the hook is the same through
+  # 2026.12.12-beta.1). A plugin of ours cannot own the usage hooks for
+  # `deepseek` (the core refuses a second registration: "provider already
+  # registered: deepseek") and no setting turns one provider's usage off, so
+  # the hook is guarded where it lives: a provider pointed anywhere but
+  # api.deepseek.com, or a claw_ key, answers `{ handled: true }`, which is no
+  # row and no request (no key at all too: the core's generic fallback would
+  # only look again where the plugin looked). A DeepSeek key on
+  # api.deepseek.com keeps its balance row. The guard reads the live config on
+  # every call, so a provider switch the gateway hot-applies is followed
+  # without a restart. Like the patch above: idempotent, a hook in any other
+  # form is left as shipped, and a failure warns instead of stopping the
+  # gateway.
+  if ! python3 - "$(dirname "$DEEPSEEK_PLUGIN_JSON")/dist/index.js" <<'PY'
+import os, re, stat, sys, tempfile
+
+path = sys.argv[1]
+try:
+    with open(path, encoding="utf-8") as f:
+        src = f.read()
+except OSError:
+    sys.exit(0)  # not an OpenClaw 2 payload (a core-bundled plugin): nothing to guard
+
+marker = "clawbox-usage-guard"
+shipped = "resolveUsageAuth: (ctx) => resolveProviderUsageApiKeyAuth(ctx, [ctx.env.DEEPSEEK_API_KEY]),"
+guarded = (
+    "resolveUsageAuth: async (ctx) => { /* " + marker + " (ClawBox) */ "
+    "const base = ctx.config?.models?.providers?.deepseek?.baseUrl; "
+    r"if (typeof base === 'string' && base.trim() && !/^https:\/\/api\.deepseek\.com(?::443)?(?:[\/?#]|$)/i.test(base.trim())) return { handled: true }; "
+    "const auth = await resolveProviderUsageApiKeyAuth(ctx, [ctx.env.DEEPSEEK_API_KEY]); "
+    "return !auth || auth.token?.startsWith('claw_') ? { handled: true } : auth; },"
+)
+# The hook is one line: as shipped, or guarded by this block (an earlier
+# guard is replaced by the current one, as the manifest patch above rewrites a
+# value that differs from its target).
+hooks = re.findall(r"resolveUsageAuth: [^\n]*", src)
+if len(hooks) != 1 or (hooks[0] != shipped and marker not in hooks[0]):
+    print("  NOTE: the DeepSeek plugin's usage hook is not in the form this guard knows; left as shipped", file=sys.stderr)
+    sys.exit(0)
+if hooks[0] == guarded:
+    print("  DeepSeek usage hook already guarded, skipping write")
+    sys.exit(0)
+
+tmp_fd, tmp_path = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".index.", suffix=".tmp")
+try:
+    with os.fdopen(tmp_fd, "w", encoding="utf-8") as f:
+        f.write(src.replace(hooks[0], guarded))
+    os.chmod(tmp_path, stat.S_IMODE(os.stat(path).st_mode))
+    os.replace(tmp_path, path)
+except Exception:
+    try:
+        os.unlink(tmp_path)
+    except Exception:
+        pass
+    raise
+print("  Guarded the DeepSeek usage hook: no DeepSeek balance read for a ClawBox AI provider")
+PY
+  then
+    echo "  WARN: could not guard the DeepSeek plugin's usage hook; the gateway starts without it" >&2
   fi
 done <<DEEPSEEK_PLUGIN_JSONS_EOF
 $DEEPSEEK_PLUGIN_JSONS
@@ -8945,13 +9057,26 @@ desired = {
         "CLAWBOX_MCP_TOKEN": token,
     },
 }
-mcp_servers = cfg.setdefault("mcp", {}).setdefault("servers", {})
-if mcp_servers.get("clawbox") == desired:
+mcp_cfg = cfg.setdefault("mcp", {})
+mcp_servers = mcp_cfg.setdefault("servers", {})
+# TASK-2938: OpenClaw keeps one MCP session runtime (client, schemas, tool
+# catalog) per chat session for as long as the gateway lives unless
+# mcp.sessionIdleTtlMs is set; it defaults to 0, no idle sweep, and the
+# gateway heap grows with every session ever opened. 15 minutes, written only
+# when the key is absent: an owner's own value, 0 included, is kept.
+ttl_added = "sessionIdleTtlMs" not in mcp_cfg
+if ttl_added:
+    mcp_cfg["sessionIdleTtlMs"] = 900000
+registration_current = mcp_servers.get("clawbox") == desired
+if registration_current and not ttl_added:
     print("  MCP server registration already current, skipping write")
     sys.exit(0)
 mcp_servers["clawbox"] = desired
 write_atomically(cfg)
-print("  Updated MCP server registration with bearer token")
+if not registration_current:
+    print("  Updated MCP server registration with bearer token")
+if ttl_added:
+    print("  Set mcp.sessionIdleTtlMs to 900000 (idle MCP session runtimes are closed after 15 min)")
 PY
 then
   echo "  WARN: could not write the MCP server registration; the ClawBox MCP tools are unavailable this boot" >&2
@@ -10061,15 +10186,42 @@ PY
 # workspace complete. A USER.md that is already there is the agent's and is
 # never rewritten. The USER.md written here is byte-for-byte clawboxUserMd() in
 # src/lib/language-persona.ts; the onboarding test drives both and compares.
+#
+# EXCEPT ON A TRIAL VM (TASK-3480). scripts/trial/build-image.sh completes the
+# setup when it builds the image and leaves /etc/clawbox/trial-image on it and
+# every clone, but the owner of a clone has never met the assistant: there the
+# ritual is kept while it is still ahead — armed (BOOTSTRAP.md present, with
+# whatever OpenClaw put beside it) or a genuinely fresh workspace, which is
+# seeded as on a box still in its wizard. The marker's path is a variable only
+# so the suite can point it at a temporary file; the unit never sets it.
+# retireOnboardingRitual() keeps the same exception.
 CLAWBOX_BOOTSTRAP_SRC="$CLAWBOX_ROOT/config/clawbox-bootstrap.md"
 CLAWBOX_BOOTSTRAP_DST="$CLAWBOX_WORKSPACE/BOOTSTRAP.md"
 CLAWBOX_SETUP_STORE="${CLAWBOX_DEVICE_STORE:-$CLAWBOX_ROOT/data/config.json}"
+CLAWBOX_TRIAL_IMAGE_MARKER="${CLAWBOX_TRIAL_IMAGE_MARKER:-/etc/clawbox/trial-image}"
 CLAWBOX_SETUP_DONE=0
 # A grep, like update_owns_box: the store is JSON.stringify's `"key": value`.
 # A store that cannot be read says "not set up", which keeps today's behaviour.
 if [ -r "$CLAWBOX_SETUP_STORE" ] \
   && grep -Eq '"setup_complete"[[:space:]]*:[[:space:]]*true' "$CLAWBOX_SETUP_STORE" 2>/dev/null; then
   CLAWBOX_SETUP_DONE=1
+fi
+# Nothing the first turn creates and no trace of a working agent: the one
+# freshness test, for the seed below and for the trial exception.
+CLAWBOX_WORKSPACE_FRESH=0
+if [ ! -e "$CLAWBOX_WORKSPACE/USER.md" ] \
+  && [ ! -e "$CLAWBOX_WORKSPACE/IDENTITY.md" ] \
+  && [ ! -e "$CLAWBOX_WORKSPACE/SOUL.md" ] \
+  && [ ! -e "$CLAWBOX_WORKSPACE/AGENTS.md" ] \
+  && [ ! -e "$CLAWBOX_WORKSPACE/MEMORY.md" ] \
+  && [ ! -d "$CLAWBOX_WORKSPACE/memory" ]; then
+  CLAWBOX_WORKSPACE_FRESH=1
+fi
+CLAWBOX_TRIAL_RITUAL=0
+if [ "$CLAWBOX_SETUP_DONE" = 1 ] && [ -f "$CLAWBOX_TRIAL_IMAGE_MARKER" ] \
+  && { [ -e "$CLAWBOX_BOOTSTRAP_DST" ] || [ -L "$CLAWBOX_BOOTSTRAP_DST" ] || [ "$CLAWBOX_WORKSPACE_FRESH" = 1 ]; }; then
+  CLAWBOX_TRIAL_RITUAL=1
+  echo "  Trial VM: the first-conversation ritual stays for the owner's first chat"
 fi
 # Not while Hermes is the harness in play on a dual box, whose OpenClaw gateway
 # keeps running beside it. A USER.md here would have clawbox-identity-sync.sh
@@ -10080,7 +10232,7 @@ fi
 if [ "$CLAWBOX_SETUP_DONE" = 1 ] \
   && grep -Eq '"active_harness"[[:space:]]*:[[:space:]]*"hermes"' "$CLAWBOX_SETUP_STORE" 2>/dev/null; then
   echo "  Setup is complete and Hermes is the active harness: the OpenClaw workspace waits for the switch back"
-elif [ "$CLAWBOX_SETUP_DONE" = 1 ]; then
+elif [ "$CLAWBOX_SETUP_DONE" = 1 ] && [ "$CLAWBOX_TRIAL_RITUAL" = 0 ]; then
   CLAWBOX_USER_MD="$CLAWBOX_WORKSPACE/USER.md"
   if [ ! -e "$CLAWBOX_USER_MD" ] && [ ! -L "$CLAWBOX_USER_MD" ]; then
     # Written whole to a temporary name and LINKED into place, so a write cut
@@ -10172,12 +10324,7 @@ PY_USER
   unset CLAWBOX_USER_MD
 elif [ -r "$CLAWBOX_BOOTSTRAP_SRC" ] \
   && [ ! -e "$CLAWBOX_BOOTSTRAP_DST" ] \
-  && [ ! -e "$CLAWBOX_WORKSPACE/USER.md" ] \
-  && [ ! -e "$CLAWBOX_WORKSPACE/IDENTITY.md" ] \
-  && [ ! -e "$CLAWBOX_WORKSPACE/SOUL.md" ] \
-  && [ ! -e "$CLAWBOX_WORKSPACE/AGENTS.md" ] \
-  && [ ! -e "$CLAWBOX_WORKSPACE/MEMORY.md" ] \
-  && [ ! -d "$CLAWBOX_WORKSPACE/memory" ]; then
+  && [ "$CLAWBOX_WORKSPACE_FRESH" = 1 ]; then
   # Guarded like every other write here: config/clawbox-gateway.service runs
   # this script as a bare ExecStartPre under `set -euo pipefail`, so a failure
   # is the unit's failure and the box loses its assistant over a text file.
@@ -10202,6 +10349,7 @@ elif [ -r "$CLAWBOX_BOOTSTRAP_SRC" ] \
     echo "  WARNING: could not seed BOOTSTRAP.md; OpenClaw will use its own ritual" >&2
   fi
 fi
+unset CLAWBOX_WORKSPACE_FRESH CLAWBOX_TRIAL_RITUAL
 # --- end clawbox bootstrap seed ---
 
 # Make sure the workspace skills root exists before the gateway starts.
@@ -11164,6 +11312,27 @@ if [ -d "$CLAWBOX_WORKSPACE" ]; then
     clawbox_agents_append "$CLAWBOX_AGENTS_QUESTIONS_RULE" "$CLAWBOX_AGENTS_QUESTIONS_RULE_TEXT" \
       "Appended the owner-questions rule to AGENTS.md" \
       "could not append the owner-questions rule to AGENTS.md"
+
+    # APPS GO TO THE TOOLS THAT MAKE ONE (TASK-3423). Asked for an app, the
+    # assistant wrote a script folder in its workspace and called that the app.
+    # Not in the MCP server's instructions: OpenClaw prints those only while one
+    # of the server's tools is directly visible, and behind tool search none is.
+    # The text is config/clawbox-apps-rule.json, which Hermes reads too
+    # (clawbox_local_lean), rendered the way src/lib/clawbox-agents-sections.ts
+    # renders it; the trailing "." keeps $( ) from eating the final newline.
+    CLAWBOX_AGENTS_APPS_RULE_SRC="$CLAWBOX_ROOT/config/clawbox-apps-rule.json"
+    if CLAWBOX_AGENTS_APPS_RULE_TEXT=$(python3 -c 'import json, sys
+r = json.load(open(sys.argv[1], encoding="utf-8"))
+sys.stdout.write("\n\n" + r["heading"] + "\n\n" + "\n\n".join(r["paragraphs"]) + "\n.")' "$CLAWBOX_AGENTS_APPS_RULE_SRC" 2>/dev/null); then
+      CLAWBOX_AGENTS_APPS_RULE_TEXT=${CLAWBOX_AGENTS_APPS_RULE_TEXT%.}
+      CLAWBOX_AGENTS_APPS_RULE=${CLAWBOX_AGENTS_APPS_RULE_TEXT#$'\n\n'}
+      CLAWBOX_AGENTS_APPS_RULE=${CLAWBOX_AGENTS_APPS_RULE%%$'\n'*}
+      clawbox_agents_append "$CLAWBOX_AGENTS_APPS_RULE" "$CLAWBOX_AGENTS_APPS_RULE_TEXT" \
+        "Appended the apps rule to AGENTS.md" \
+        "could not append the apps rule to AGENTS.md"
+    else
+      echo "  WARNING: could not read $CLAWBOX_AGENTS_APPS_RULE_SRC; the apps rule is not in AGENTS.md" >&2
+    fi
   fi
 
   # --- clawbox language re-apply ---
@@ -11502,9 +11671,9 @@ fi
 #     box's 9.8 GB agent database as free pages that incremental auto_vacuum
 #     never returns (5.0 GB after compaction, 4 min on a Nano);
 #   - removes the migration's rollback copies once every database is on the
-#     declared schema and has passed a compaction's integrity checks — with the
-#     switch off too, but then only on a check already recorded (a "Run now"):
-#     nothing is compacted to earn one, and an unchecked copy stays.
+#     declared schema, the gateway has started on the migrated databases and
+#     the database passes a read-only quick_check and foreign_key_check at this
+#     start — with the switch off too: that check only reads.
 #
 # LAST in the script, so it is budgeted against the time the rest of this
 # pre-start has already taken: the unit kills ExecStartPre at TimeoutStartSec

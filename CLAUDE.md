@@ -109,6 +109,7 @@ The area files under `docs/agents/` (moved verbatim out of this file on 2026-10-
 - [voice.md](docs/agents/voice.md) — read this when you touch `tts`, `stt`, spoken replies, hold-to-talk, Kokoro or Whisper.
 - [email.md](docs/agents/email.md) — read this when you touch `email/*`, `email-*.ts`, the SMTP/IMAP clients or draft approval.
 - [channels.md](docs/agents/channels.md) — read this when you touch `telegram/*`, `discord/*` or which Telegram bot the box polls.
+- [google-connect.md](docs/agents/google-connect.md) — read this when you touch "Connect Google": `google-connect.ts`, the `google/connect/*` routes, the Google card in Settings, gog/google-workspace hand-off or the clawbox.com OAuth relay contract.
 - [files.md](docs/agents/files.md) — read this when you touch `files/*`, `file-guard.ts` (what no file surface may touch), the Files app or `CodeEditor.tsx`.
 - [apps-and-webapps.md](docs/agents/apps-and-webapps.md) — read this when you touch `apps/*`, `webapps/*`, `code/*`, the web-app sandbox, `/apps/<id>/` or `clawbox.json`.
 - [browser.md](docs/agents/browser.md) — read this when you touch `browser/*`, `browser-*.ts` or the Agent Browser app.
@@ -125,6 +126,7 @@ The area files under `docs/agents/` (moved verbatim out of this file on 2026-10-
 - [mcp.md](docs/agents/mcp.md) — read this when you touch `mcp/` (with `mcp/README.md`, the authoritative tool list).
 - [update-and-install.md](docs/agents/update-and-install.md) — read this when you touch `update/*`, `updater.ts`, `install.sh`, a root step, `config/*.service`, the AP or `production-server.js`.
 - [testing-and-ci.md](docs/agents/testing-and-ci.md) — read this when you touch a workflow, `e2e-install` or the triage and review bots.
+- [trial-vm.md](docs/agents/trial-vm.md) — read this when you touch `scripts/trial/`, the cloud-VM switch in `install.sh` (`cloud-vm.env`), `/trial-login` or the `trial/*` routes.
 
 Elsewhere in the tree: `mcp/README.md` (the MCP tool list, kept in step with the code), `src/lib/prime-radiant/README.md`, `scripts/x64-migration/README.md`, `docs/nano-hardware-tests.md`, `docs/clawbox-bench.md`, `docs/root-exec-mirror.md`, `docs/update-launcher-transition.md`, `docs/updater-legacy-handover.md`, `docs/hermes-reasoning-levels.md`, `docs/clawkeep-backup-mgmt-spec.md`, `docs/workstation-update-channel.md`, `CONTRIBUTING.md` and `.env.example`.
 

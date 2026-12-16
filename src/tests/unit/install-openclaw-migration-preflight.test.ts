@@ -364,6 +364,95 @@ describe.skipIf(!hasPython3)("step_openclaw_install: a core older than the datab
     expect(calls()).toContain("doctor doctor --fix --non-interactive");
   });
 
+  /**
+   * TASK-3349, both seen on a board going 2026.12.6 -> 2026.12.2: the client
+   * credentials store, bound to the state database it was copied from, left
+   * beside a fresh one ("Existing client credentials belong to a previous
+   * shared database"), and the config stamp every older gateway refuses
+   * ("this OpenClaw binary (2026.12.2) is older than the config last written
+   * by OpenClaw 2026.12.6").
+   */
+  describe("the client credentials and the config stamp", () => {
+    const stateDb = () => path.join(home, ".openclaw", "state", "openclaw.sqlite");
+    const creds = () => path.join(home, ".openclaw", "client", "credentials.sqlite");
+    const config = () => path.join(home, ".openclaw", "openclaw.json");
+    const aside = (...p: string[]) => path.join(backupDir(), "openclaw-newer-schema", ...p);
+    const ORIGINAL = '{\n  "meta": { "lastTouchedVersion": "2026.10.6" },\n  "gateway": {"port": 18789}\n}\n';
+
+    beforeEach(() => {
+      rmSync(agentDb());
+      newerBox();
+      makeDb(creds(), 1);
+      writeFileSync(`${creds()}-wal`, "committed-only-here");
+      writeFileSync(config(), ORIGINAL);
+    });
+
+    it("with the override, go with the state database and back to the core installed", () => {
+      rmSync(stateDb());
+      makeDb(stateDb(), 21);
+      authorize();
+      const r = runStep({ freeBytes: 1024 ** 4 });
+      expect(r.status, r.stderr + r.stdout).toBe(0);
+      expect(existsSync(aside("state", "openclaw.sqlite"))).toBe(true);
+      expect(existsSync(aside("client", "credentials.sqlite"))).toBe(true);
+      expect(readFileSync(aside("client", "credentials.sqlite-wal"), "utf-8")).toBe("committed-only-here");
+      expect(existsSync(creds())).toBe(false);
+      expect(existsSync(`${creds()}-wal`)).toBe(false);
+      expect(r.stdout).toMatch(/^CLAWBOX-WARN\[harness-downgrade-set-aside\]: OpenClaw 2026\.10\.3 cannot open 2 database/m);
+      // That one value, byte for byte the rest; the file as it was kept beside the databases.
+      expect(readFileSync(config(), "utf-8")).toBe(ORIGINAL.replace('"2026.10.6"', '"2026.10.3"'));
+      expect(readFileSync(aside("openclaw.json"), "utf-8")).toBe(ORIGINAL);
+      expect(calls()).toContain("doctor doctor --fix --non-interactive");
+    });
+
+    it("with the override, stay beside a state database the older core can open; the stamp still goes back", () => {
+      authorize();
+      const r = runStep({ freeBytes: 1024 ** 4 });
+      expect(r.status, r.stderr + r.stdout).toBe(0);
+      expect(existsSync(stateDb())).toBe(true);
+      expect(readFileSync(`${creds()}-wal`, "utf-8")).toBe("committed-only-here");
+      expect(existsSync(aside("client"))).toBe(false);
+      expect(readFileSync(config(), "utf-8")).toBe(ORIGINAL.replace('"2026.10.6"', '"2026.10.3"'));
+    });
+
+    it("come back beside the state database when it cannot follow them", () => {
+      rmSync(stateDb());
+      makeDb(stateDb(), 21);
+      authorize();
+      // Something already at the state database's place in the backup: its move fails.
+      mkdirSync(path.join(aside("state", "openclaw.sqlite"), "openclaw.sqlite"), { recursive: true });
+      const r = runStep({ freeBytes: 1024 ** 4 });
+      expect(r.status).not.toBe(0);
+      expect(r.stderr).toMatch(/could not all be set aside/);
+      expect(existsSync(stateDb())).toBe(true);
+      expect(existsSync(creds())).toBe(true);
+      expect(readFileSync(`${creds()}-wal`, "utf-8")).toBe("committed-only-here");
+      expect(existsSync(aside("client", "credentials.sqlite"))).toBe(false);
+      expect(readFileSync(config(), "utf-8")).toBe(ORIGINAL);
+    });
+
+    it("leave the stamp alone when the disk check then refuses the core", () => {
+      authorize();
+      // A database behind the core's schema that the disk cannot migrate.
+      const behindDb = path.join(home, ".openclaw", "agents", "ops", "agent", "openclaw-agent.sqlite");
+      makeDb(behindDb, 21);
+      const r = runStep({ freeBytes: 1024 });
+      expect(r.status).not.toBe(0);
+      expect(readFileSync(config(), "utf-8")).toBe(ORIGINAL);
+    });
+
+    it("without it, are left exactly as they were by the refusal", () => {
+      rmSync(stateDb());
+      makeDb(stateDb(), 21);
+      const r = runStep({ freeBytes: 1024 ** 4 });
+      expect(r.status).not.toBe(0);
+      expect(r.stderr).toMatch(/This box's OpenClaw data is newer than OpenClaw 2026\.10\.3/);
+      expect(readFileSync(`${creds()}-wal`, "utf-8")).toBe("committed-only-here");
+      expect(readFileSync(config(), "utf-8")).toBe(ORIGINAL);
+      expect(existsSync(path.join(backupDir(), "openclaw-newer-schema"))).toBe(false);
+    });
+  });
+
   it("is no override when it names another core, has expired, or its backup is gone", () => {
     for (const over of [
       { openclaw: "2026.9.4" },
@@ -812,5 +901,96 @@ cat ${q("doctor-native.out")}; exit 1
     expect(doctorCalls()).toHaveLength(2);
     expect(calls().filter((c) => c.startsWith("verdict "))).toEqual(["verdict complete"]);
     expect(r.stdout).toMatch(/^CLAWBOX-WARN\[openclaw-plugin-native-missing\]: OpenClaw plugin\(s\) memory-lancedb were turned off/m);
+  });
+});
+
+/**
+ * install-x64.sh's core step (TASK-3349, a review finding on #1681): it installs
+ * the pinned core into the live prefix and only then runs `doctor --fix`, whose
+ * failure it reports as a warning. Under the owner's "Back up and update
+ * anyway" it now hands the databases the older core cannot open (and their
+ * client credentials and config stamp) to the same helper install.sh uses,
+ * before doctor; with no authorisation it runs no helper at all, as before.
+ */
+describe.skipIf(!hasPython3)("install-x64.sh step_openclaw_install: an older core under the owner's override", () => {
+  const X64 = readFileSync(path.join(REPO, "install-x64.sh"), "utf-8");
+  const x64Function = (name: string) => {
+    const start = X64.indexOf(`\n${name}() {`);
+    if (start < 0) throw new Error(`${name} not found in install-x64.sh`);
+    return `${X64.slice(start + 1, X64.indexOf("\n}", start + 1))}\n}`;
+  };
+  const agentDb = () => path.join(home, ".openclaw", "agents", "main", "agent", "openclaw-agent.sqlite");
+  const aside = () => path.join(dir, "backup", "openclaw-newer-schema");
+
+  /** `authorized`: the core the authorisation names, written the way the web server writes it. */
+  function runX64(authorized: string | null) {
+    writeCore(prefix, "2026.10.6", 25, 20);
+    rmSync(agentDb());
+    makeDb(agentDb(), 25);
+    mkdirSync(path.join(project, "config"), { recursive: true });
+    writeFileSync(path.join(project, "config", "openclaw-target.txt"), "2026.10.3\n");
+    mkdirSync(path.join(project, "scripts"), { recursive: true });
+    writeFileSync(path.join(project, "scripts", "openclaw-db-maintenance.py"), readFileSync(HELPER, "utf-8"));
+    if (authorized) {
+      mkdirSync(path.join(dir, "backup"), { recursive: true });
+      writeFileSync(path.join(project, "data", "harness-downgrade.json"), `${JSON.stringify({
+        version: 1, openclaw: authorized, hermes: null, hermesCommit: null, backupDir: path.join(dir, "backup"),
+        authorizedAt: new Date().toISOString(), authorizedAtEpoch: Math.floor(Date.now() / 1000),
+      }, null, 2)}\n`);
+    }
+    const npm = path.join(dir, "node", "bin", "npm");
+    mkdirSync(path.dirname(npm), { recursive: true });
+    // npm install -g openclaw@<pin> --prefix <prefix>: the older core, live at once.
+    writeFileSync(npm, `#!/usr/bin/env bash
+printf 'npm %s\\n' "$*" >> ${JSON.stringify(path.join(dir, "calls"))}
+`);
+    chmodSync(npm, 0o755);
+    const log = JSON.stringify(path.join(dir, "calls"));
+    const program = [
+      "set -euo pipefail",
+      `PROJECT_DIR=${JSON.stringify(project)}`,
+      `CLAWBOX_HOME=${JSON.stringify(home)}`,
+      `NPM_PREFIX=${JSON.stringify(prefix)}`,
+      `OPENCLAW_BIN=${JSON.stringify(path.join(prefix, "bin", "openclaw"))}`,
+      `NODE_DIST_ROOT=${JSON.stringify(path.join(dir, "node"))}`,
+      `CLAWBOX_USER=${JSON.stringify(process.env.USER ?? "clawbox")}`,
+      'GATEWAY_SERVICE="clawbox-gateway.service"',
+      'OPENCLAW_VERSION="2026.10.3"',
+      "ensure_openclaw_node_engine() { :; }",
+      "chown() { :; }",
+      `systemctl() { printf 'systemctl %s\\n' "$*" >> ${log}; }`,
+      // The npm stub's install is the older core landing in the live prefix.
+      `as_user_runtime() { if [ "\${1##*/}" = npm ]; then "$@"; writeCore_older; else "$@"; fi; }`,
+      `writeCore_older() { cp ${JSON.stringify(path.join(dir, "older", "package.json"))} ${JSON.stringify(path.join(prefix, "lib", "node_modules", "openclaw", "package.json"))}; }`,
+      x64Function("openclaw_version_is_v2"),
+      x64Function("step_openclaw_install"),
+      "step_openclaw_install",
+    ].join("\n");
+    mkdirSync(path.join(dir, "older"), { recursive: true });
+    writeFileSync(path.join(dir, "older", "package.json"), JSON.stringify({ name: "openclaw", version: "2026.10.3", openclaw: { schemaVersions: { agent: 24, state: 20 } } }));
+    return spawnSync("bash", ["-c", program], { encoding: "utf-8", timeout: 25_000, env: { ...process.env } });
+  }
+
+  it("sets the newer databases aside beside the backup before doctor runs", () => {
+    const r = runX64("2026.10.3");
+    expect(r.status, r.stderr + r.stdout).toBe(0);
+    expect(existsSync(agentDb())).toBe(false);
+    expect(existsSync(path.join(aside(), "agents", "main", "agent", "openclaw-agent.sqlite"))).toBe(true);
+    expect(r.stdout).toMatch(/^CLAWBOX-WARN\[harness-downgrade-set-aside\]: OpenClaw 2026\.10\.3 cannot open 1 database/m);
+    const order = calls();
+    expect(order.indexOf("systemctl stop clawbox-gateway.service")).toBeGreaterThanOrEqual(0);
+    expect(order.some((c) => c.startsWith("doctor "))).toBe(true);
+  });
+
+  it("without the owner's authorisation for this core runs no helper and leaves the databases where they are", () => {
+    for (const authorized of [null, "2026.9.4"]) {
+      rmSync(path.join(project, "data", "harness-downgrade.json"), { force: true });
+      const r = runX64(authorized);
+      expect(r.status, r.stderr + r.stdout).toBe(0);
+      expect(existsSync(agentDb())).toBe(true);
+      expect(existsSync(aside())).toBe(false);
+      expect(r.stdout).not.toMatch(/harness-downgrade-set-aside|db-maintenance/);
+      expect(existsSync(path.join(project, "data", "openclaw-migration-status.json"))).toBe(false);
+    }
   });
 });

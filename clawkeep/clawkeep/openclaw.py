@@ -5,7 +5,8 @@ clawkeep produces one timestamped tarball per run via
 
 CLI shape (https://docs.openclaw.ai/cli/backup):
     openclaw backup create --json --output <dir> [--no-include-workspace] [--only-config] [--verify]
-    openclaw backup create --dry-run --json
+                           [--exclude-migration-backups]
+    openclaw backup create --dry-run --json [--exclude-migration-backups]
     openclaw backup verify --json <archive>
 """
 
@@ -148,6 +149,23 @@ def _parse_json(stdout: str, what: str) -> dict:
 #: the same bound. See that module for why it is this number.
 SUBPROCESS_TIMEOUT_S = limits.SUBPROCESS_TIMEOUT_S
 
+#: Leaves Doctor's retained pre-migration database originals
+#: (`<db>.pre-startup-migration-<id>.bak`, a full copy of the agent and state
+#: databases per core update) out of the archive. Without it every snapshot
+#: carried each update's copies beside the live databases, and three updates
+#: tripled a box's snapshot size. Cores before 2026.11.12 do not know it.
+EXCLUDE_MIGRATION_BACKUPS = "--exclude-migration-backups"
+
+
+def _option_unknown(cp: subprocess.CompletedProcess[str], option: str) -> bool:
+    """True when the CLI refused `option` as one it does not know — an older
+    core — rather than failing for any other reason. Such a core refuses before
+    it plans or writes anything, so the same call without it is safe."""
+    if cp.returncode == 0:
+        return False
+    message = _cli_error_message(cp)
+    return option in message and ("recognize option" in message or "unknown option" in message)
+
 
 def create_archive(
     binary: str,
@@ -173,8 +191,13 @@ def create_archive(
         args.append("--only-config")
     if verify:
         args.append("--verify")
+    args.append("--exclude-migration-backups")
 
     cp = _run(binary, args, timeout=timeout)
+    if _option_unknown(cp, EXCLUDE_MIGRATION_BACKUPS):
+        log.warning("this openclaw cannot leave pre-migration database copies out; archiving them")
+        args.remove(EXCLUDE_MIGRATION_BACKUPS)
+        cp = _run(binary, args, timeout=timeout)
     if cp.returncode != 0:
         # The CLI's own sentence, WHOLE: under `--json` it is the envelope's
         # `error.message`. The raw stderr+stdout tail this used to keep was
@@ -435,7 +458,11 @@ def plan_backup(
         args.append("--no-include-workspace")
     if only_config:
         args.append("--only-config")
+    args.append("--exclude-migration-backups")
     cp = _run(binary, args, timeout=timeout)
+    if _option_unknown(cp, EXCLUDE_MIGRATION_BACKUPS):
+        args.remove(EXCLUDE_MIGRATION_BACKUPS)
+        cp = _run(binary, args, timeout=timeout)
     if cp.returncode != 0:
         reason = _cli_error_message(cp)
         raise OpenclawError(

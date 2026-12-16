@@ -4,6 +4,7 @@ import { useState, useEffect, useCallback, useRef } from "react";
 import type { StoreApp } from "./AppStore";
 import * as kv from "@/lib/client-kv";
 import { useT } from "@/lib/i18n";
+import { useTr } from "@/lib/i18n-floor";
 import { clawhubSkillUrl } from "@/lib/clawhub-url";
 import { announceSkillChange } from "@/lib/skill-change-message";
 
@@ -86,6 +87,7 @@ interface InstalledAppSettingsProps {
 
 export default function InstalledAppSettings({ appId, storeApp, icon, onUninstall }: InstalledAppSettingsProps) {
   const { t } = useT();
+  const tr = useTr();
   const SETTINGS_KEY = `clawbox-app-settings-${appId}`;
   const [settings, setSettingsState] = useState<Record<string, string | boolean>>({});
   // Mirror + its ONLY writer. The raw setter is renamed out of reach so the ref
@@ -141,6 +143,8 @@ export default function InstalledAppSettings({ appId, storeApp, icon, onUninstal
   }, [appId, storeApp.developer]);
 
   useEffect(() => {
+    // A Store plugin is OpenClaw's, not a skill: there is no skill to ask about.
+    if (storeApp.plugin) { setLoadingSkill(false); return; }
     fetch(`/setup-api/apps/skill-info?appId=${encodeURIComponent(appId)}`)
       .then(async (r) => {
         const data = await r.json().catch(() => null);
@@ -161,7 +165,7 @@ export default function InstalledAppSettings({ appId, storeApp, icon, onUninstal
       })
       .catch((err) => { console.warn("[settings] Failed to load skill info:", err); setSkillError(true); })
       .finally(() => setLoadingSkill(false));
-  }, [appId]);
+  }, [appId, storeApp.plugin]);
 
   useEffect(() => {
     kv.init().then(() => {
@@ -250,6 +254,30 @@ export default function InstalledAppSettings({ appId, storeApp, icon, onUninstal
   }, [appId, settings]);
 
   const hasConfigFields = appSettings.length > 0;
+
+  // A Store plugin: what it is, and the way to remove it. Its settings, when
+  // it has any, are OpenClaw's own — not a skill's env.
+  if (storeApp.plugin) {
+    return (
+      <div className="h-full flex flex-col items-center bg-[var(--bg-deep)] text-white overflow-y-auto pt-8 px-6 text-center">
+        <div className="w-20 h-20 rounded-2xl flex items-center justify-center shadow-lg mb-4" style={{ backgroundColor: storeApp.color }}>
+          {icon}
+        </div>
+        <h2 className="text-xl font-semibold mb-1">{storeApp.name}</h2>
+        <span className="px-2 py-0.5 text-xs font-medium rounded-full bg-green-500/20 text-green-400 mb-3">{tr("store.plugin", "Plugin")}</span>
+        <p className="text-xs text-white/50 max-w-sm">
+          {tr("installed.pluginNote", "This plugin is part of OpenClaw now. Some plugins need a setting or a key before they do anything.")}
+        </p>
+        <button
+          onClick={() => onUninstall(appId)}
+          className="mt-6 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-red-500/10 text-red-400 hover:bg-red-500/20 transition-colors cursor-pointer"
+        >
+          <span className="material-symbols-rounded" style={{ fontSize: 14 }}>delete</span>
+          {t("store.uninstall")}
+        </button>
+      </div>
+    );
+  }
 
   return (
     <div className="h-full flex flex-col bg-[var(--bg-deep)] text-white overflow-y-auto">

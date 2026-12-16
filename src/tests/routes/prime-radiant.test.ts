@@ -38,6 +38,7 @@ import { POST as initPOST } from "@/app/setup-api/prime-radiant/init/route";
 import { GET as searchGET } from "@/app/setup-api/prime-radiant/search/route";
 import { MEMORY_WIKI_PLUGIN_ID } from "@/lib/prime-radiant/plugin-wiring";
 import { vaultOperation } from "@/lib/prime-radiant/vault";
+import { STARTER_COMMIT_MESSAGE, STARTER_PAGE_PATHS } from "@/lib/prime-radiant/starter-pages";
 import { claim, pageText } from "../helpers/prime-radiant-fixtures";
 
 // Real git processes, in series: give them room on a loaded CI runner.
@@ -119,6 +120,7 @@ describe("GET routes on a vault that does not exist yet", () => {
       git: { branch: null, head: null, commits: 0 },
       plugin: { state: "needs-write" },
       lint: { errors: 0, warnings: 0, ok: true },
+      starterPagesDone: false,
     });
 
     expect(await (await pagesGET(req("/pages"))).json()).toEqual({ total: 0, pages: [] });
@@ -155,9 +157,11 @@ describe("POST /init", () => {
     const keys = (oc.runOpenclawConfigSetBatch.mock.calls[0] as unknown as [Array<[string, string, string]>])[0].map((a) => a[0]);
     expect(keys.every((k) => k.startsWith(`plugins.entries.${MEMORY_WIKI_PLUGIN_ID}.`))).toBe(true);
 
+    // A new vault starts with the starter pages, in one commit of their own after the vault's first.
+    expect(body.starter).toEqual(STARTER_PAGE_PATHS);
     const status = await (await statusGET(req("/status"))).json();
-    expect(status).toMatchObject({ initialised: true, vault: { pages: 0 } });
-    expect(status.git).toMatchObject({ branch: "main", commits: 1, head: { subject: "init: vault" } });
+    expect(status).toMatchObject({ initialised: true, vault: { pages: STARTER_PAGE_PATHS.length, invalidPages: 0 }, lint: { errors: 0, warnings: 0 }, starterPagesDone: true });
+    expect(status.git).toMatchObject({ branch: "main", commits: 2, head: { subject: STARTER_COMMIT_MESSAGE, author: "Prime Radiant" } });
 
     // The config now says what we wrote: a second init makes and writes nothing.
     const vault = path.join(process.env.PRIME_RADIANT_DIR!, "vault");
@@ -177,9 +181,9 @@ describe("POST /init", () => {
       },
     });
     const again = await (await initReq()).json();
-    expect(again).toMatchObject({ created: false, plugin: { state: "wired", wrote: false }, repair: { ran: false } });
+    expect(again).toMatchObject({ created: false, plugin: { state: "wired", wrote: false }, repair: { ran: false }, starter: [] });
     expect(oc.runOpenclawConfigSetBatch).toHaveBeenCalledTimes(1);
-    expect((await (await statusGET(req("/status"))).json()).git.commits).toBe(1);
+    expect((await (await statusGET(req("/status"))).json()).git.commits).toBe(2);
   });
 
   it("makes the vault even where there is no OpenClaw to wire", async () => {

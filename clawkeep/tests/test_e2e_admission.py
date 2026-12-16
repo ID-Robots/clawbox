@@ -221,10 +221,62 @@ def test_the_first_backup_into_an_empty_account(box: Box, cloud: FakeCloud) -> N
     assert box.left_in_staging() == []
 
 
-def test_a_backup_over_quota_is_refused_and_touches_nothing(
+def test_a_backup_over_quota_prunes_beyond_keep_last_first_and_uploads(
     box: Box, cloud: FakeCloud, history: dict,
 ) -> None:
-    # Ten bytes free: less than any archive, and pruning WOULD have made room.
+    """Ten bytes free, and pruning makes room: the snapshot beyond keep-last
+    (two) goes first, and the backup is admitted; the newest two stay until
+    the upload is in, when retention runs for it as always."""
+    cloud.quota_bytes = SEEDED_BYTES + 10
+
+    assert box.run() == runner.EXIT_OK
+
+    (uploaded,) = set(cloud.snapshots()) - set(SEEDED)
+    assert set(cloud.snapshots()) == {
+        "2026-01-01-locked.tar.gz.enc", "2026-01-04-newest.tar.gz.enc", uploaded,
+    }
+    writes = cloud.writes()
+    assert [w for w in writes if w[0] == "DELETE"] == [
+        ("DELETE", "2026-01-02-oldest.tar.gz.enc"),
+        ("DELETE", "2026-01-03-older.tar.gz.enc"),
+    ]
+    put = writes.index(("PUT", uploaded))
+    assert writes.index(("DELETE", "2026-01-02-oldest.tar.gz.enc")) < put
+    assert writes.index(("DELETE", "2026-01-03-older.tar.gz.enc")) > put
+    assert cloud.used_bytes() <= cloud.quota_bytes
+    assert cloud.heartbeats[-1]["status"] == "ok"
+    assert box.state().last_refusal == ""
+
+
+def test_a_backup_that_still_does_not_fit_after_pruning_is_refused(
+    box: Box, cloud: FakeCloud, history: dict,
+) -> None:
+    """Pruning to keep-last frees 1,100 bytes and that is still not enough:
+    the locked snapshot and the newest two stay, nothing is uploaded."""
+    cloud.quota_bytes = SEEDED_BYTES - 1100 + 10
+
+    assert box.run() == runner.EXIT_QUOTA_FULL
+
+    assert set(cloud.snapshots()) == {
+        "2026-01-01-locked.tar.gz.enc", "2026-01-03-older.tar.gz.enc",
+        "2026-01-04-newest.tar.gz.enc",
+    }
+    assert not [w for w in cloud.writes() if w[1].endswith(".tar.gz.enc") and w[0] == "PUT"]
+    refused = cloud.heartbeats[-1]
+    assert refused["status"] == "error"
+    assert "10 B of 3.4 KB is free (3.4 KB used)" in refused["error"]
+    assert "1 old snapshot beyond the keep-last setting removed" in refused["error"]
+    final = box.state()
+    assert final.last_refusal == state.REFUSAL_QUOTA_FULL
+    assert final.last_refusal_used_bytes == SEEDED_BYTES - 1100
+    assert box.left_in_staging() == []
+
+
+def test_a_backup_over_quota_with_retention_off_is_refused_and_touches_nothing(
+    box: Box, cloud: FakeCloud, history: dict,
+) -> None:
+    # Ten bytes free, and keep-last off: nothing may be pruned to make room.
+    (box.data / "schedule.json").write_text(json.dumps({"retentionKeepLast": 0}))
     cloud.quota_bytes = SEEDED_BYTES + 10
 
     assert box.run() == runner.EXIT_QUOTA_FULL

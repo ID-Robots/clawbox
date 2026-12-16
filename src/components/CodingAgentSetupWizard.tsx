@@ -8,6 +8,7 @@ import DeviceCodeCard from "./DeviceCodeCard";
 import CodingAgentFolderPicker from "./CodingAgentFolderPicker";
 import Switch from "./CodingAgentSwitch";
 import PaidFeatureGate, { PAID_GATE_POLL_MS, paidGateFace } from "./PaidFeatureGate";
+import { isPaidPlan } from "@/lib/paid-plan-gate";
 import { BTN_PRIMARY, BTN_SECONDARY, CARD } from "./coding-agent-ui";
 import { browserErrorText, runBrowserAction } from "@/lib/browser-actions";
 import { useClawboxLogin } from "@/lib/use-clawbox-login";
@@ -56,7 +57,14 @@ export default function CodingAgentSetupWizard({
   // without reopening the window; the server refuses the same three states in
   // /setup-api/coding-agent/enable.
   const clawboxLogin = useClawboxLogin(PAID_GATE_POLL_MS);
-  const gated = paidGateFace(clawboxLogin) !== "satisfied";
+  // A trial ClawBox comes with the Coding Agent whatever its tier (TASK-3379):
+  // the server's gate says so — satisfied without a paid plan — and the wizard
+  // a Reset reopens follows it, as the enable route does. `trial` says so
+  // outright: a trial's recorded plan may be a paid one, and the plan poll
+  // that would read it may fail.
+  const exempt = status.planGate?.trial === true
+    || (status.planGate?.satisfied === true && !isPaidPlan(status.planGate.plan));
+  const gated = !exempt && paidGateFace(clawboxLogin) !== "satisfied";
   const [chosenStep, setStep] = useState<Step>("intro");
   const [startedBusy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);

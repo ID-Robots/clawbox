@@ -108,7 +108,8 @@ describe("registration", () => {
         expect(paramDescriptionViolations({ name: tool.name, description: tool.description, params: Object.keys(tool.shape), shape: tool.shape, opts: tool.opts })).toEqual([]);
         for (const param of Object.keys(tool.shape)) expect(param).toMatch(PARAM_NAME_RE);
       }
-      expect(Object.keys(get.shape)).toEqual([]);
+      // One optional parameter: the project whose finish steps to add.
+      expect(Object.keys(get.shape)).toEqual(["project"]);
     }
     const off = captureRegistrar("openclaw");
     registerCodingAgentTools(off.reg, { codingAgent: false });
@@ -119,12 +120,14 @@ describe("registration", () => {
   it("offers one optional parameter per settable field, every one optional, and tells the assistant to confirm cost-bearing changes", () => {
     const set = harness().get("coding_settings_set");
     expect(Object.keys(set.shape).sort()).toEqual([
-      "auto_merge", "auto_pr", "effort", "generate_media", "git_author_email", "git_author_name", "history_retention",
+      "auto_merge", "auto_pr", "effort", "finish_steps", "finish_steps_off", "finish_steps_on",
+      "fix_rounds", "fix_rounds_project", "fix_rounds_project_rounds",
+      "generate_media", "git_author_email", "git_author_name", "history_retention",
       "max_parallel_runs",
       "planner_effort", "planner_model", "planner_provider",
-      "pr_body_includes_task", "review_pass",
+      "pr_body_includes_task", "project", "review_bots", "review_pass",
       "reviewer_effort", "reviewer_model", "reviewer_provider",
-      "team_dynamic",
+      "team_dynamic", "teams_at_once", "teams_per_project",
       "worker_effort", "worker_model", "worker_provider",
     ]);
     // Every parameter optional: an empty call parses (the handler then refuses it).
@@ -143,7 +146,10 @@ describe("registration", () => {
     const body = settingsBodyFrom({
       effort: "low", planner_provider: "anthropic", worker_model: "economy", reviewer_effort: "low",
       review_pass: true, auto_pr: true, auto_merge: true, pr_body_includes_task: "none", team_dynamic: true,
+      teams_at_once: 2, teams_per_project: "multi",
       max_parallel_runs: 1, history_retention: "everything", generate_media: false, git_author_name: "Box", git_author_email: "box@example.com",
+      fix_rounds: 3, fix_rounds_project: "shop", fix_rounds_project_rounds: 1, review_bots: ["sourcery-ai"],
+      finish_steps: false, project: "site", finish_steps_off: "node-build, python-ruff", finish_steps_on: "node-lint",
     });
     expect(Object.keys(body).sort()).toEqual([...AGENT_SETTABLE_FIELDS].sort());
     for (const key of ["enabled", "defaultDirectory", "provider", "providers", "realBrowser", "allowRules", "setupComplete"]) {
@@ -172,10 +178,54 @@ describe("coding_settings_get", () => {
     expect(text).toContain("owner's, in the Coding Agent app's Settings");
   });
 
+  it("shows the fix-round cap, the projects with one of their own and the review bots (TASK-3448)", async () => {
+    apiGet.mockResolvedValue({
+      ...SETTINGS,
+      fixRounds: 2, minFixRounds: 0, maxFixRounds: 6, fixRoundsByProject: { shop: 1 },
+      reviewBots: ["coderabbitai", "coderabbit"], defaultReviewBots: ["coderabbitai", "coderabbit"],
+    });
+    const text = (await harness().call("coding_settings_get", {}) as { text: string }).text;
+    expect(text).toContain("fix_rounds: 2 (0–6; 0 turns it off;");
+    expect(text).toContain("per project: shop: 1");
+    expect(text).toContain("review_bots: coderabbitai, coderabbit (");
+  });
+
   it("shows a set commit identity", async () => {
     apiGet.mockResolvedValue({ ...SETTINGS, gitAuthorName: "Ada", gitAuthorEmail: "ada@example.com" });
     const text = (await harness().call("coding_settings_get", {}) as { text: string }).text;
     expect(text).toContain("git_author: Ada <ada@example.com>");
+  });
+
+  it("reads one project's finish steps when it names the project, and lists each by id", async () => {
+    apiGet.mockResolvedValue({
+      ...SETTINGS,
+      finishSteps: true,
+      projectFinishSteps: {
+        project: "site",
+        steps: [
+          { id: "node-lint", name: "Lint", command: "npm run lint", source: "detected", enabled: true, detectedCommand: null },
+          { id: "node-test", name: "Tests", command: "npm run test:ci", source: "detected", enabled: false, detectedCommand: "npm test" },
+          { id: "custom-smoke", name: "Smoke", command: "./smoke.sh", source: "custom", enabled: true, detectedCommand: null },
+        ],
+      },
+    });
+    const text = (await harness().call("coding_settings_get", { project: "site" }) as { text: string }).text;
+    expect(apiGet).toHaveBeenCalledWith("/setup-api/coding-agent/settings?project=site", expect.anything());
+    expect(text).toContain("finish_steps: on");
+    expect(text).toContain("node-lint: Lint — npm run lint");
+    expect(text).toContain("node-test: Tests — npm run test:ci (off; detected: npm test)");
+    expect(text).toContain("custom-smoke: Smoke — ./smoke.sh (custom)");
+  });
+});
+
+describe("coding_settings_set — finish steps", () => {
+  it("switches a project's steps off and on by id, and the owner's switch, never a command", () => {
+    expect(settingsBodyFrom({ finish_steps: false })).toEqual({ finishSteps: false });
+    expect(settingsBodyFrom({ project: "site", finish_steps_off: "node-build, python-ruff", finish_steps_on: "node-lint" })).toEqual({
+      projectFinishSteps: { project: "site", steps: { "node-lint": { off: false }, "node-build": { off: true }, "python-ruff": { off: true } } },
+    });
+    // Ids without the project they are about say nothing.
+    expect(settingsBodyFrom({ finish_steps_off: "node-build" })).toEqual({});
   });
 });
 
@@ -208,6 +258,20 @@ describe("coding_settings_set", () => {
     const text = (out as { text: string }).text;
     expect(text).toMatch(/^Changed: effort, roleModels, reviewPass, maxParallelRuns\./);
     expect(text).toContain("Coding team settings");
+  });
+
+  it("sets the fix-round cap box-wide and per project, and the review-bot list, with default taking each back (TASK-3448)", async () => {
+    await harness().call("coding_settings_set", { fix_rounds: 1, fix_rounds_project: "shop", fix_rounds_project_rounds: 4, review_bots: ["sourcery-ai", "Sourcery"] });
+    expect(apiPost.mock.calls[0][1]).toEqual({ fixRounds: 1, fixRoundsByProject: { shop: 4 }, reviewBots: ["sourcery-ai", "Sourcery"] });
+    await harness().call("coding_settings_set", { fix_rounds_project: "shop", fix_rounds_project_rounds: "default", review_bots: ["default"] });
+    expect(apiPost.mock.calls[1][1]).toEqual({ fixRoundsByProject: { shop: null }, reviewBots: null });
+    await harness().call("coding_settings_set", { review_bots: [] });
+    expect(apiPost.mock.calls[2][1]).toEqual({ reviewBots: [] });
+    const set = harness().get("coding_settings_set");
+    expect(z.object(set.shape).safeParse({ fix_rounds: 7 }).success).toBe(false);
+    expect(z.object(set.shape).safeParse({ fix_rounds: 0 }).success).toBe(true);
+    expect(z.object(set.shape).safeParse({ fix_rounds_project_rounds: 7 }).success).toBe(false);
+    expect(JSON.stringify(z.toJSONSchema(z.object(set.shape), { io: "input" }))).not.toContain("anyOf");
   });
 
   it("sends an empty string through, so a commit-identity half can be cleared", async () => {

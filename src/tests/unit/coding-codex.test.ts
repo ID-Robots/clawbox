@@ -115,6 +115,15 @@ describe("effort", () => {
     for (const level of ["low", "medium", "high", "xhigh", "max"]) expect(codexReasoningEffort(level, "gpt-6-astra")).toBe(level);
   });
 
+  it("runs gpt-6.3-astra at every box level its catalogue lists (codex-cli 0.177.3)", () => {
+    // low … ultra, as `supported_reasoning_levels` lists them for it; its
+    // seventh, `persistent`, is a mode no box level names.
+    expect(CODEX_MODEL_EFFORTS["gpt-6.3-astra"]).toEqual(["low", "medium", "high", "xhigh", "max", "ultra"]);
+    for (const level of ["low", "medium", "high", "xhigh", "max"]) expect(codexReasoningEffort(level, "gpt-6.3-astra")).toBe(level);
+    expect(codexReasoningEffort("ultracode", "gpt-6.3-astra")).toBe("xhigh");
+    expect(codexReasoningEffort("persistent", "gpt-6.3-astra")).toBe("xhigh");
+  });
+
   it("lowers a level the model does not offer, never raises it", () => {
     expect(codexReasoningEffort("max", "gpt-5.5")).toBe("xhigh");
     expect(codexReasoningEffort("max", "gpt-5.6-luna")).toBe("max");

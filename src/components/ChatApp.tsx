@@ -7,7 +7,8 @@ import Link from 'next/link'
 import { buildDeviceConnectParams } from '@/lib/gateway-device-identity'
 import * as kv from '@/lib/client-kv'
 import { useSettledSessionUser } from '@/lib/use-session-user'
-import { chatFailureNote, describeChatFailure, describeFallbackReply, EMPTY_RUN_TEXT } from '@/lib/chat-error-text'
+import { chatFailureNote, describeChatFailure, describeFallbackReply, EMPTY_RUN_TEXT, TRIAL_CLAWAI_NOT_READY_TEXT } from '@/lib/chat-error-text'
+import { TrialClawaiNotReadyError, waitForTrialClawai } from '@/lib/trial-client'
 import {
   SESSION_EXPIRED_CHAT_MESSAGE,
   SESSION_EXPIRED_EVENT,
@@ -29,7 +30,7 @@ import {
 import { useStickToBottom } from '@/lib/use-stick-to-bottom'
 import { samePlainData } from '@/lib/same-plain-data'
 
-import { renderText, audioLabel } from '@/lib/chat-markdown'
+import { renderText, audioLabel, type CommandLabels } from '@/lib/chat-markdown'
 import { PROGRESS_CARD_CHANGED_EVENT, useGatewayProgressCard } from '@/lib/chat-progress-card'
 import { ChatProgressCard } from '@/components/ChatProgressCard'
 import SpokenReplyPlayer from '@/components/SpokenReplyPlayer'
@@ -41,7 +42,9 @@ import { useChatToolCalls, ToolCallPills } from '@/lib/chat-tool-events'
 import { isCodingAgentTool, isCodingStartTool } from '@/lib/use-coding-agent-activity'
 import { isClawdleTool } from '@/lib/clawdle/use-clawdle-chat-cards'
 import { cardsForChat, CodingChatCards, NewAppCardSlot, NewAppToggleButton, useCodingChatCards, useNewAppCard } from '@/components/CodingChatCards'
-import { CHAT_ATTACH_EVENT, CHAT_MESSAGE_EVENT, type ChatAttachDetail, type ChatMessageDetail } from '@/lib/ui-events'
+import { CHAT_ATTACH_EVENT, CHAT_MESSAGE_EVENT, onProvidersChanged, onStandaloneAppPage, type ChatAttachDetail, type ChatMessageDetail } from '@/lib/ui-events'
+import { LocalAiLeanNote, chatOnLocalAi } from '@/components/LocalAiChatBanner'
+import { HERMES_LOCAL_REASONING_PROVIDER } from '@/lib/hermes-reasoning'
 import { useChatFullscreen, useChatTextScale, usePhoneViewport } from '@/lib/use-chat-phone-layout'
 import { ChatFullscreenButton, ChatHeaderStrip, ChatTextSizeBar, ChatTextSizeButton } from '@/components/ChatPhoneChrome'
 import { prettifyAssistantText, isSentinel, isInterSessionEnvelope } from '@/lib/chat-sentinels'
@@ -152,6 +155,7 @@ import { ChatDropOverlay, ChatUploadChips } from './ChatDropUploads'
 import {
   gatewayFrameError,
   isGatewayStartingRefusal,
+  isSessionPreparationRefusal,
   retryWhileAgentStarting,
   STARTING_MAX_RETRIES,
   STARTING_RETRY_DELAY_MS,
@@ -205,6 +209,15 @@ const DROP_RECONNECT_DELAY_MS = 3000
 const CHAT_APP_CARD_OPTIONS = { idlePoll: true } as const
 
 type Translate = (key: string, params?: Record<string, string | number>) => string
+
+/**
+ * What an assistant reply's command cards say (chat-markdown's CommandCard).
+ * On `/app/<id>` no desktop listens for a Terminal to open, so Copy only.
+ */
+const commandLabels = (t: Translate): CommandLabels => ({
+  card: t("chat.command.card"), copy: t("chat.command.copy"), copied: t("chat.command.copied"),
+  ...(onStandaloneAppPage() ? {} : { openInTerminal: t("chat.command.openInTerminal"), run: t("chat.command.run") }),
+})
 
 // ── One bubble of this page's transcript ──
 //
@@ -304,7 +317,7 @@ const ChatAppMessageRow = memo(function ChatAppMessageRow({ msg, t, onOpenEmail,
             ))}
           </div>
         )}
-        {msg.role === 'user' ? msg.text : renderText(bodyText, t("chat.table"), t("chat.detailsSummary"), { play: t("chat.embed.play"), openOnYouTube: t("chat.embed.openOnYouTube"), untitled: t("chat.embed.untitled") })}
+        {msg.role === 'user' ? msg.text : renderText(bodyText, t("chat.table"), t("chat.detailsSummary"), { play: t("chat.embed.play"), openOnYouTube: t("chat.embed.openOnYouTube"), untitled: t("chat.embed.untitled") }, false, msg.role === 'assistant' ? commandLabels(t) : undefined)}
         {msg.role === 'system' && msg.actions && <ChatNoticeActions actions={msg.actions} t={t} onOpenProviders={onOpenProviders} onSwitchTo={onSwitchTo} />}
         {files.length > 0 && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: bodyText ? 8 : 0, minWidth: 0 }}>
@@ -383,7 +396,7 @@ const ChatAppStreamingBubble = memo(function ChatAppStreamingBubble({ text, t }:
             still agree, which is the property that matters; there is no
             `dropUnfinishedDirective` equivalent for media, and the
             mascot chat accepts the same token. */}
-        {renderText(streamingDraftRefsText(streamingEmailRefsText(splitMediaDirectives(text).text)), t("chat.table"), t("chat.detailsSummary"), { play: t("chat.embed.play"), openOnYouTube: t("chat.embed.openOnYouTube"), untitled: t("chat.embed.untitled") }, true)}
+        {renderText(streamingDraftRefsText(streamingEmailRefsText(splitMediaDirectives(text).text)), t("chat.table"), t("chat.detailsSummary"), { play: t("chat.embed.play"), openOnYouTube: t("chat.embed.openOnYouTube"), untitled: t("chat.embed.untitled") }, true, commandLabels(t))}
         <span style={{ display: 'inline-block', width: 6, height: 14, background: '#f97316', borderRadius: 1, marginLeft: 2, animation: 'chatapp-blink 1s step-end infinite', verticalAlign: 'text-bottom' }} />
       </div>
     </div>
@@ -419,13 +432,20 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
     onPhoneChromeHiddenChange?.(fullscreenChat)
   }, [fullscreenChat, onPhoneChromeHiddenChange])
   const headerHidden = fullscreenChat && !headerPeek
+  // Who is looking, once the box has said. A trial ClawBox (TASK-3377) holds a
+  // message while the claim sets up ClawBox AI and never offers its sign-in;
+  // not answered yet is not a trial.
+  const viewer = useSettledSessionUser()
+  const trial = viewer?.trial === true
+  const trialRef = useRef(trial)
   // The words a failed turn is said in — a ref, for the handlers that
   // outlive the render that created them.
   const clawaiUsageSnapshot = useClawaiUsageSnapshot()
   const failureWordsRef = useRef<ChatFailureWords>({ t, locale })
   useEffect(() => {
-    failureWordsRef.current = { t, locale, clawaiUsage: clawaiUsageSnapshot.usage, timeZone: clawaiUsageSnapshot.timeZone }
-  }, [t, locale, clawaiUsageSnapshot])
+    trialRef.current = trial
+    failureWordsRef.current = { t, locale, clawaiUsage: clawaiUsageSnapshot.usage, timeZone: clawaiUsageSnapshot.timeZone, ...(trial ? { trial } : {}) }
+  }, [t, locale, clawaiUsageSnapshot, trial])
   const [status, setStatus] = useState<'connecting' | 'connected' | 'error'>('connecting')
   // Welcome-to-portal banner: show in the chat empty state when the user
   // hasn't signed in to a ClawBox account yet. Dismissible, persisted in
@@ -435,9 +455,9 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
   const clawboxLogin = useClawboxLogin()
   // Never on an organisation box (src/lib/org-mode.ts): the ClawBox AI offers
   // are hidden for everyone there — and not before the box has said who is
-  // looking, which is the only way to know it is not one.
-  const viewer = useSettledSessionUser()
-  const offerAllowed = viewer != null && viewer.orgMode !== true
+  // looking, which is the only way to know it is not one. Nor on a trial box,
+  // as `desktopNoticePolicy` (src/lib/org-mode.ts) has it for the desktop.
+  const offerAllowed = viewer != null && viewer.orgMode !== true && !trial
   const [welcomeDismissed, setWelcomeDismissed] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false
     return kv.get('clawbox-portal-welcome-dismissed') === '1'
@@ -511,6 +531,8 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
   }, [questions, questionNow])
   // The send is waiting out a gateway that is still starting (dispatchSend).
   const [startingUp, setStartingUp] = useState(false)
+  // The send is held while a trial's claim sets up ClawBox AI (dispatchSend).
+  const [clawaiGettingReady, setClawaiGettingReady] = useState(false)
   const { toolCalls, applyToolEvent, clearToolCalls } = useChatToolCalls()
   // The coding cards — one per run of its own, one per team, live then
   // settled — and the Create card over the composer, the SAME host the mascot
@@ -798,6 +820,71 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
   // adapter was current on the first render — before the box had answered.
   const adapterRef = useRef<HarnessAdapter>(adapter)
   useEffect(() => { adapterRef.current = adapter }, [adapter])
+  // The line about the on-device model's short tool set (LocalAiLeanNote), on
+  // the chat window's rule (ChatPopup's `localAiLean`): on OpenClaw an active
+  // model on the `llamacpp` provider; on Hermes `clawlocal` for the model this
+  // conversation answers with. This page has no picker, so a Hermes turn here
+  // goes out on the box's configured provider, and that is what stands in until
+  // a turn has told the adapter what the conversation holds. Read from the
+  // routes the chat window reads: on load, whenever this tab comes back into
+  // view (a switch made in the desktop's chat or in Settings), on a provider
+  // signal, and after every turn.
+  const [leanModel, setLeanModel] = useState<string | null>(null)
+  const readLeanModelRef = useRef<() => void>(() => {})
+  useEffect(() => {
+    if (!harnessLoaded) return
+    const hermes = harnessId === 'hermes'
+    let latest = 0
+    let stopped = false
+    const read = async () => {
+      const mine = ++latest
+      try {
+        const res = await fetch(hermes ? '/setup-api/hermes/models' : '/setup-api/chat/model', { cache: 'no-store' })
+        if (!res.ok) return
+        const data = await res.json() as { provider?: unknown; activeModel?: unknown }
+        let value = hermes ? data.provider : data.activeModel
+        const held = hermes ? adapterRef.current.conversationModel?.(sessionKeyRef.current) : null
+        if (held?.provider) {
+          value = held.provider
+        } else if (held?.model) {
+          // A turn sent from here names no provider, and the box then answers
+          // with the model alone. A resumed conversation keeps that model
+          // whatever the box moves to, so the box's own provider is asked
+          // whether the model is one of its own.
+          const own = await fetch(`/setup-api/hermes/models?provider=${HERMES_LOCAL_REASONING_PROVIDER}`, { cache: 'no-store' })
+          if (!own.ok) return
+          const { models } = await own.json() as { models?: { id?: unknown }[] }
+          value = (models ?? []).some(m => m.id === held.model) ? HERMES_LOCAL_REASONING_PROVIDER : ''
+        }
+        if (!stopped && mine === latest) setLeanModel(typeof value === 'string' ? value : null)
+      } catch {
+        // Keep what is on screen; the next view or turn reads again.
+      }
+    }
+    readLeanModelRef.current = () => { void read() }
+    void read()
+    const onView = () => { if (document.visibilityState === 'visible') void read() }
+    document.addEventListener('visibilitychange', onView)
+    window.addEventListener('focus', onView)
+    const offProviders = onProvidersChanged(() => { void read() })
+    return () => {
+      stopped = true
+      readLeanModelRef.current = () => {}
+      document.removeEventListener('visibilitychange', onView)
+      window.removeEventListener('focus', onView)
+      offProviders()
+    }
+  }, [harnessLoaded, harnessId])
+  // After every turn: the model it was answered on is held now, and a switch
+  // made elsewhere while it ran shows from here.
+  const wasSendingRef = useRef(false)
+  useEffect(() => {
+    if (wasSendingRef.current && !sending) readLeanModelRef.current()
+    wasSendingRef.current = sending
+  }, [sending])
+  const localAiLean = harnessLoaded && (harnessId === 'hermes'
+    ? chatOnLocalAi(harnessId, leanModel, null)
+    : (leanModel ?? '').startsWith('llamacpp/'))
   // The gateway's status is produced by the socket handlers below; publish it so
   // the adapter's subscribers see one stream whichever harness is running.
   useEffect(() => {
@@ -1319,6 +1406,9 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
           if (sk !== sessionKeyRef.current) return
 
           const state = payload.state as string
+          // A send refused because its session's preparation changed is asked
+          // again under the same key (TASK-3510): its broadcast twin ends nothing.
+          if (state === 'error' && payload.runId === runIdRef.current && isSessionPreparationRefusal(payload.errorMessage)) return
           const msg = payload.message
           // The gateway reports a failed run TWICE (lib/chat-run-failure.ts):
           // the ledger settles it once, and says when this frame is the repeat.
@@ -1791,6 +1881,22 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
           setClarifies(prev => expireClarifyCard(prev, event.requestId))
         }
       }
+      // A trial ClawBox's claim may still be setting up ClawBox AI (TASK-3377):
+      // hold the message under "Getting ClawBox AI ready…" and send it once,
+      // when that is done; a wait that runs out says so instead. Stop ends it.
+      if (!attach && trialRef.current) {
+        try {
+          await waitForTrialClawai(true, {
+            signal: startingWait.signal,
+            onWaiting: () => { if (runIdRef.current === idempotencyKey) setClawaiGettingReady(true) },
+          })
+        } catch (err) {
+          if (startingWaitRef.current === startingWait) startingWaitRef.current = null
+          throw err instanceof Error && err.name === 'AbortError' ? new HarnessError('aborted', 'Stopped.') : err
+        } finally {
+          setClawaiGettingReady(false)
+        }
+      }
       result = await (attach
         ? (transport.attachLiveTurn?.(onEvent) ?? Promise.resolve(null))
         : retryWhileAgentStarting(() => transport.sendTurn({
@@ -1821,7 +1927,9 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
       // the customer's transcript (TASK-440).
       const failure = err instanceof HarnessError && err.code === 'aborted'
         ? undefined
-        : describeChatFailure(err instanceof Error ? err.message : undefined, undefined, failureWordsRef.current)
+        : err instanceof TrialClawaiNotReadyError
+          ? TRIAL_CLAWAI_NOT_READY_TEXT
+          : describeChatFailure(err instanceof Error ? err.message : undefined, undefined, failureWordsRef.current)
       // What the box managed to write is the OWNER'S. Read, clear, THEN append,
       // all outside any updater, and before the failure line so the answer stays
       // above it. Only a harness that streams on this promise ever arrives here
@@ -2385,6 +2493,8 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
         <ChatTextSizeBar id={TEXT_SIZE_BAR_ID} scale={textScalePref} onChange={setTextScalePref} />
       )}
 
+      {localAiLean && <LocalAiLeanNote />}
+
       {/* Messages area */}
       <div ref={transcriptRef} data-testid="chatapp-transcript" data-chat-text-scale={textScale !== 1 ? textScale : undefined} style={{
         // 22px at the bottom: the 12px all round plus the gap the end sentinel
@@ -2538,8 +2648,8 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
                   animation: `chatapp-bounce-dot 1s ${delay}s ease-in-out infinite`,
                 }} />
               ))}
-              {startingUp && (
-                <span role="status" style={{ marginLeft: 6, fontSize: 12, color: 'rgba(255,255,255,0.6)' }}>{t('chat.startingUp')}</span>
+              {(startingUp || clawaiGettingReady) && (
+                <span role="status" style={{ marginLeft: 6, fontSize: 12, color: 'rgba(255,255,255,0.6)' }}>{t(clawaiGettingReady ? 'chat.clawaiGettingReady' : 'chat.startingUp')}</span>
               )}
             </div>
           </div>

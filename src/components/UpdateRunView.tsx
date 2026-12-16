@@ -15,7 +15,10 @@ import UpdateRawLog from "@/components/UpdateRawLog";
 import UpdateWhatsNewPanel from "@/components/UpdateWhatsNewPanel";
 import { SHOWCASE_NARROW_PX } from "@/components/UpdateWhatsNewShowcase";
 import type { RemoteReachability, UpdatePhase, UpdateState } from "@/lib/updater";
-import { INTERRUPTED_MESSAGE_PREFIX, RESTART_STEP_ID, UPDATE_IGNORE_BUSY_FLAG, UPDATE_LOCK_HEADER, UPDATE_SKIP_BUSY_CHECK_FLAG } from "@/lib/update-constants";
+import {
+  INTERRUPTED_MESSAGE_PREFIX, RESTART_STEP_ID, TRIAL_TARGET_UNSUPPORTED_CODE,
+  UPDATE_IGNORE_BUSY_FLAG, UPDATE_LOCK_HEADER, UPDATE_SKIP_BUSY_CHECK_FLAG,
+} from "@/lib/update-constants";
 import { isNamedChannel, normalizeVersion, updateWhatsNewPanel } from "@/lib/update-whats-new";
 import { useUpdateWhatsNew } from "@/lib/use-update-whats-new";
 import { DRIFT_RESOLVED_CODE, isDriftCode } from "@/lib/drift-codes";
@@ -1319,7 +1322,11 @@ export function UpdateRunView({
                     {!failure.step && (
                       <span className="material-symbols-rounded shrink-0 text-red-300" aria-hidden="true" style={{ fontSize: 20 }}>error</span>
                     )}
-                    <span className="min-w-0 break-words">{failure.reason ?? noReason}</span>
+                    <span className="min-w-0 break-words">
+                      {state?.errorCode === TRIAL_TARGET_UNSUPPORTED_CODE
+                        ? tr("update.trialTargetUnsupported", "This version is not available for trial ClawBoxes yet. Your trial keeps running as it is.")
+                        : failure.reason ?? noReason}
+                    </span>
                   </p>
                   {failure.context && (
                     <p className="m-0 mt-2 break-words text-xs leading-relaxed text-[var(--text-muted)]" data-testid="update-error-context">

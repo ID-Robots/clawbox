@@ -42,6 +42,7 @@ vi.mock("@/lib/code-projects", () => ({
 import fs from "fs/promises";
 import { deployWebapp } from "@/lib/code-projects";
 import { WEBAPP_DOCUMENT_CSP } from "@/lib/webapp-sandbox";
+import { FRAME_CAPTURE_GUEST_SNIPPET } from "@/lib/screenshot/frame-capture-guest";
 const mockReadFile = vi.mocked(fs.readFile);
 const mockMkdir = vi.mocked(fs.mkdir);
 const mockWriteFile = vi.mocked(fs.writeFile);
@@ -114,6 +115,34 @@ describe("/setup-api/webapps", () => {
       expect(res.status).toBe(200);
       expect(res.headers.get("Content-Type")).toContain("text/html");
       expect(res.headers.get("Content-Security-Policy")).toBe(WEBAPP_DOCUMENT_CSP);
+    });
+
+    // TASK-3124: the desktop cannot read the sandboxed frame, so every page
+    // carries the Screenshot app's guest, which draws the frame when asked.
+    it("puts the Screenshot app's frame-capture guest first in every HTML page, and in nothing else", async () => {
+      mockReadFile.mockResolvedValue(Buffer.from("<!doctype html><html><head><title>t</title></head><body>app</body></html>") as never);
+      const page = await GET(new NextRequest(new URL("http://localhost/setup-api/webapps?app=myapp")));
+      expect(await page.text()).toBe(`<!doctype html><html><head>${FRAME_CAPTURE_GUEST_SNIPPET}<title>t</title></head><body>app</body></html>`);
+      expect(page.headers.get("Content-Length")).toBeNull();
+      expect(page.headers.get("Content-Security-Policy")).toBe(WEBAPP_DOCUMENT_CSP);
+
+      mockReadFile.mockResolvedValue(Buffer.from("<p>second page</p>") as never);
+      const second = await GET(new NextRequest(new URL("http://localhost/setup-api/webapps?app=myapp&file=page.html")));
+      expect(await second.text()).toBe(`${FRAME_CAPTURE_GUEST_SNIPPET}<p>second page</p>`);
+
+      mockReadFile.mockResolvedValue(Buffer.from("console.log('<head>')") as never);
+      const script = await GET(new NextRequest(new URL("http://localhost/setup-api/webapps?app=myapp&file=app.js")));
+      expect(await script.text()).toBe("console.log('<head>')");
+    });
+
+    it("leaves the bytes of a page in another charset exactly as they were around the guest", async () => {
+      const latin1 = Buffer.from("<html><head><meta charset=iso-8859-1></head><body>caf\xe9</body></html>", "latin1");
+      mockReadFile.mockResolvedValue(latin1 as never);
+      const res = await GET(new NextRequest(new URL("http://localhost/setup-api/webapps?app=myapp")));
+      const bytes = Buffer.from(await res.arrayBuffer());
+      // After its <meta charset>, which must stay inside the browser's 1 KiB prescan.
+      const at = latin1.indexOf("<meta charset=iso-8859-1>") + "<meta charset=iso-8859-1>".length;
+      expect(bytes.equals(Buffer.concat([latin1.subarray(0, at), Buffer.from(FRAME_CAPTURE_GUEST_SNIPPET), latin1.subarray(at)]))).toBe(true);
     });
 
     it("serves an asset under the same sandbox too", async () => {

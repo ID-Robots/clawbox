@@ -1,20 +1,17 @@
 // The Screenshot editor's annotation model. Pure data and pure functions: an
-// annotation is a plain object in IMAGE pixel coordinates, an editor document
-// is the base bitmap's key plus the list drawn over it. Rendering lives in
-// render.ts; nothing here touches a canvas, so hit testing, moving, cropping
+// annotation is a plain object in IMAGE pixel coordinates. Rendering lives in
+// render.ts; nothing here touches a canvas, so hit testing, moving, scaling
 // and step numbering are unit tested without a browser.
 
 import {
   type Point,
   type Rect,
   type Size,
-  clampRect,
   distance,
   distanceToSegment,
   expandRect,
   normalizeRect,
   rectContains,
-  rectsIntersect,
   translateRect,
   unionRects,
 } from "./geometry";
@@ -33,8 +30,6 @@ export const ANNOTATION_TYPES = [
   "pixelate",
   "emoji",
 ] as const;
-
-export type AnnotationType = (typeof ANNOTATION_TYPES)[number];
 
 interface AnnotationBase {
   id: string;
@@ -127,7 +122,6 @@ export const ANNOTATION_COLORS = [
 ] as const;
 
 export const STROKE_WIDTHS = [2, 4, 6, 10, 16] as const;
-export const DEFAULT_STYLE: AnnotationStyle = { color: ANNOTATION_COLORS[0], strokeWidth: 4 };
 
 /** The stamps offered by the emoji tool. Plain Unicode: drawn with the device's own emoji font. */
 export const EMOJI_STAMPS = ["👍", "👎", "✅", "❌", "⚠️", "❓", "⭐", "❤️", "🔥", "👀", "💡", "👉"] as const;
@@ -159,14 +153,6 @@ export function highlighterWidthFor(strokeWidth: number): number {
 /** The side of one mosaic block, or the reach of the blur, for an effect area. */
 export function effectStrengthFor(strokeWidth: number): number {
   return Math.round(6 + Math.max(1, strokeWidth) * 2);
-}
-
-let idCounter = 0;
-
-/** crypto.randomUUID is absent on plain http, which is exactly where the box is usually opened. */
-export function newAnnotationId(): string {
-  idCounter += 1;
-  return `a${idCounter.toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
 /** Width of one line of text. The renderer passes the canvas's own measure; tests use the estimate. */
@@ -479,85 +465,4 @@ export function simplifyStroke(points: readonly Point[], minDistance = 1.5): Poi
 export function clampText(text: string): string {
   const normalized = text.replace(/\r\n?/g, "\n");
   return normalized.length > MAX_TEXT_LENGTH ? normalized.slice(0, MAX_TEXT_LENGTH) : normalized;
-}
-
-// ── The editor document ─────────────────────────────────────────────────────
-
-/**
- * What the editor shows and what undo / redo step through. `image` names the
- * base bitmap (kept outside the document — a canvas is not a value); a crop or
- * a resize produces a new bitmap and therefore a new key.
- */
-export interface EditorDoc {
-  image: string;
-  width: number;
-  height: number;
-  annotations: readonly Annotation[];
-}
-
-export function createDoc(image: string, size: Size): EditorDoc {
-  return { image, width: size.width, height: size.height, annotations: [] };
-}
-
-export function addAnnotation(doc: EditorDoc, a: Annotation): EditorDoc {
-  return { ...doc, annotations: [...doc.annotations, a] };
-}
-
-/** Replaces the annotation with the same id. A document that does not hold it is returned unchanged. */
-export function updateAnnotation(doc: EditorDoc, next: Annotation): EditorDoc {
-  const index = doc.annotations.findIndex((a) => a.id === next.id);
-  if (index < 0 || doc.annotations[index] === next) return doc;
-  const annotations = doc.annotations.slice();
-  annotations[index] = next;
-  return { ...doc, annotations };
-}
-
-export function removeAnnotation(doc: EditorDoc, id: string): EditorDoc {
-  if (!doc.annotations.some((a) => a.id === id)) return doc;
-  return { ...doc, annotations: doc.annotations.filter((a) => a.id !== id) };
-}
-
-export function clearAnnotations(doc: EditorDoc): EditorDoc {
-  return doc.annotations.length === 0 ? doc : { ...doc, annotations: [] };
-}
-
-export function getAnnotation(doc: EditorDoc, id: string | null): Annotation | null {
-  if (!id) return null;
-  return doc.annotations.find((a) => a.id === id) ?? null;
-}
-
-/**
- * The document after cropping to `crop` (image pixels): the new bitmap's key,
- * the annotations shifted into its coordinates, and those left wholly outside
- * dropped — they would otherwise come back as invisible things to trip over.
- */
-export function cropDoc(
-  doc: EditorDoc,
-  crop: Rect,
-  image: string,
-  measure: TextMeasurer = estimateTextWidth,
-): EditorDoc {
-  const area = clampRect(
-    {
-      x: Math.round(crop.x),
-      y: Math.round(crop.y),
-      width: Math.round(crop.width),
-      height: Math.round(crop.height),
-    },
-    doc,
-  );
-  if (area.width < 1 || area.height < 1) return doc;
-  const annotations = doc.annotations
-    .filter((a) => rectsIntersect(annotationBounds(a, measure), area))
-    .map((a) => moveAnnotation(a, -area.x, -area.y));
-  return { image, width: area.width, height: area.height, annotations };
-}
-
-/** The document after the image was resized to `size`; annotations keep their place on it. */
-export function resizeDoc(doc: EditorDoc, size: Size, image: string): EditorDoc {
-  const width = Math.max(1, Math.round(size.width));
-  const height = Math.max(1, Math.round(size.height));
-  const sx = width / Math.max(1, doc.width);
-  const sy = height / Math.max(1, doc.height);
-  return { image, width, height, annotations: doc.annotations.map((a) => scaleAnnotation(a, sx, sy)) };
 }

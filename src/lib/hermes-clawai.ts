@@ -46,6 +46,7 @@ import {
 } from "@/lib/clawbox-ai-vision";
 import { hermesConfigPath, patchHermesConfig, resolveHermesConfigValue } from "@/lib/hermes-config-yaml";
 import { forgetProviderVerified } from "@/lib/provider-verified";
+import { withProviderChangeLock } from "@/lib/provider-change-lock";
 import { forgetClawaiCredentialRefusal } from "@/lib/harness/credentials";
 import { clawaiRefusalState } from "@/lib/clawai-credential-refusal";
 // The PLAN this box's account pays for, and the badge behind it — the one rule
@@ -512,11 +513,12 @@ export async function applyClawaiToHermes(
   // A status poll still out about the PREVIOUS token read it before this write
   // and would record that account's badge and plan over the ones below, and
   // the desktop would keep showing the previous account. Bumped in the same
-  // turn as the write, so such a poll's later stamps are refused.
-  if (previousToken !== trimmed) noteClawaiCredentialReplaced();
+  // turn as the write, so such a poll's later stamps are refused. Both under
+  // the provider-change lock, as every `clawai_token` write is: see
+  // `claimTokenIsCurrent` in src/lib/trial-defaults.ts.
   // Keep the wizard's own status route consistent: without ai_model_configured
   // the setup flow can't advance past the AI step on a Hermes device.
-  await setMany({
+  const records = {
     clawai_token: trimmed,
     clawai_tier: tier,
     // The PLAN, in the same write as the badge and the token it belongs to.
@@ -542,6 +544,10 @@ export async function applyClawaiToHermes(
     // The previous account's model pick, dropped in the same write as its
     // replacement token (TASK-713).
     ...(picksToStore ? { [EXPLICIT_MODEL_PICKS_KEY]: picksToStore } : {}),
+  };
+  await withProviderChangeLock(() => {
+    if (previousToken !== trimmed) noteClawaiCredentialReplaced();
+    return setMany(records);
   });
 
   // The device's provider/model just changed — don't serve the old selection.

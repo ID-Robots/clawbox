@@ -15,6 +15,7 @@ import { cloudVoicesFor, LOCAL_VOICES, SAMPLE_MAX_CHARS, sampleSentence, VOICE_L
 import { findRunningBackgroundTask, followBackgroundTask, notifyBackgroundTaskStarted, readTaskStream } from "@/lib/background-task-client";
 import { KOKORO_INSTALL_KIND } from "@/lib/background-task-kinds";
 import { BackgroundTaskInline } from "@/components/BackgroundTaskProgress";
+import { useRealClawBoxOnly } from "@/components/RealClawBoxOnlyDialog";
 
 /**
  * Settings → Voice: three dropdowns and a sentence to hear.
@@ -193,6 +194,9 @@ const MUTED = "text-xs text-[var(--text-muted)]";
 
 export default function VoiceOutputPanel({ active }: { active: boolean }) {
   const { t } = useT();
+  // A trial box (TASK-3232): the repair below installs the box's own voice,
+  // so it opens "Available only on the real ClawBox" there instead.
+  const realOnly = useRealClawBoxOnly();
   const [status, setStatus] = useState<VoiceStatusAnswer | null>(null);
   const [noChannelSpeech, setNoChannelSpeech] = useState(false);
   // Channels this box has, in a voice that is not its own — see
@@ -890,7 +894,7 @@ export default function VoiceOutputPanel({ active }: { active: boolean }) {
             data-testid="voice-channel-voice-notes-fix"
             disabled={installing}
             aria-busy={installing}
-            onClick={() => void installVoiceNotes()}
+            onClick={() => { if (!realOnly.gate("localAi")) void installVoiceNotes(); }}
             className="rounded-lg border border-amber-500/30 px-3 py-1.5 text-xs font-semibold text-amber-100 cursor-pointer disabled:opacity-50"
           >
             {installing
@@ -919,6 +923,7 @@ export default function VoiceOutputPanel({ active }: { active: boolean }) {
           </p>
         </div>
       )}
+      {realOnly.dialog}
     </div>
   );
 }

@@ -23,7 +23,7 @@
  */
 
 /** The OpenClaw version every copy in this module was checked against. */
-export const MODELS_LIST_CHECKED_AT = "2026.12.2";
+export const MODELS_LIST_CHECKED_AT = "2026.12.6";
 
 /**
  * What `openclaw models list --provider <p> --all --json [--refresh]` sends a

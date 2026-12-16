@@ -4,6 +4,7 @@ import { sessionIdentity } from "@/lib/route-auth";
 import { readOpenclawShared } from "@/lib/openclaw-sharing";
 import { readOrgMode } from "@/lib/org-mode-server";
 import { sessionExpiredHeaders } from "@/lib/session-expiry";
+import { isTrialBox } from "@/lib/trial";
 
 export const dynamic = "force-dynamic";
 
@@ -27,9 +28,11 @@ export async function GET(request: Request) {
   } catch {
     multiUser = false;
   }
-  const [openclawShared, orgMode] = await Promise.all([readOpenclawShared(), readOrgMode()]);
+  const [openclawShared, orgMode, trial] = await Promise.all([readOpenclawShared(), readOrgMode(), isTrialBox()]);
   return NextResponse.json(
-    { username: identity.username, isOwner: identity.isOwner, multiUser, openclawShared, orgMode },
+    // `trial` only on a trial VM (TASK-3117), so the desktop never offers a
+    // ClawBox AI login there; every other box answers as before.
+    { username: identity.username, isOwner: identity.isOwner, multiUser, openclawShared, orgMode, ...(trial ? { trial: true } : {}) },
     { headers: { "cache-control": "no-store" } },
   );
 }

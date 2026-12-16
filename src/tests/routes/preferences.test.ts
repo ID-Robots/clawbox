@@ -23,7 +23,9 @@ vi.mock("fs/promises", () => ({
 // session against a secret on disk; the helper's own suite covers the cookie.
 vi.mock("@/lib/owner-session", () => ({
   hasPersonSession: vi.fn().mockResolvedValue(false),
+  hasOwnerSession: vi.fn().mockResolvedValue(false),
 }));
+vi.mock("@/lib/same-origin", () => ({ isSameOriginRequest: vi.fn().mockReturnValue(true) }));
 
 // Who may READ: the route asks `requireSession` (bearer, cookie, test mode —
 // middleware's own order) before answering anything wider than the UI
@@ -270,6 +272,47 @@ describe("/setup-api/preferences", () => {
         expect(res.status).toBe(200);
         expect(hasPersonSession).not.toHaveBeenCalled();
         expect(mockSetMany).toHaveBeenCalledWith({ "pref:wp_opacity": 80, "pref:hidden_installed": ["x"] });
+      });
+    });
+
+    // The security scan switch (TASK-3477) is what the daily timer obeys with its
+    // own credential: written by the owner's own browser alone, like the scan route.
+    describe("the security scan switch", () => {
+      const write = (headers: Record<string, string>) => POST(new Request("http://localhost/setup-api/preferences", {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ ui_clawkeep_security_scan: true, wp_opacity: 80 }),
+      }));
+
+      it("refuses the agent's bearer and another signed-in user, the whole request", async () => {
+        const { hasOwnerSession, hasPersonSession } = await import("@/lib/owner-session");
+        vi.mocked(hasOwnerSession).mockResolvedValue(false);
+        const bearer = await write({ Authorization: "Bearer not-a-cookie" });
+        expect(bearer.status).toBe(403);
+        expect(await bearer.json()).toMatchObject({ code: "owner_only" });
+        vi.mocked(hasPersonSession).mockResolvedValue(true);
+        const user = await write({ Cookie: "clawbox_session=user" });
+        expect(user.status).toBe(403);
+        expect(mockSetMany).not.toHaveBeenCalled();
+      });
+
+      it("refuses the owner's cookie from another site", async () => {
+        const { hasOwnerSession } = await import("@/lib/owner-session");
+        const { isSameOriginRequest } = await import("@/lib/same-origin");
+        vi.mocked(hasOwnerSession).mockResolvedValue(true);
+        vi.mocked(isSameOriginRequest).mockReturnValue(false);
+        expect((await write({ Cookie: "clawbox_session=owner" })).status).toBe(403);
+        expect(mockSetMany).not.toHaveBeenCalled();
+      });
+
+      it("lands from the owner's own browser", async () => {
+        const { hasOwnerSession } = await import("@/lib/owner-session");
+        const { isSameOriginRequest } = await import("@/lib/same-origin");
+        vi.mocked(hasOwnerSession).mockResolvedValue(true);
+        vi.mocked(isSameOriginRequest).mockReturnValue(true);
+        const res = await write({ Cookie: "clawbox_session=owner" });
+        expect(res.status).toBe(200);
+        expect(mockSetMany).toHaveBeenCalledWith({ "pref:ui_clawkeep_security_scan": true, "pref:wp_opacity": 80 });
       });
     });
 

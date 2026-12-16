@@ -273,6 +273,77 @@ describe("the ChatGPT-account surface follows the installed core", () => {
     expect(chatgptUpgradeCandidates()).toEqual(["gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna"]);
   });
 
+  it("offers GPT-6.3 Astra on a core whose manifest does not list it, without moving the default (TASK-3485)", () => {
+    // 2026.12.6's openai manifest stops at gpt-6.2-astra; the curated row is
+    // what offers 6.3, where the widening pass puts it: last.
+    write({
+      modelCatalog: {
+        providers: { openai: { models: [{ id: "gpt-6.2-astra", name: "GPT-6.2 Astra" }, ...MANIFEST_2026_9_3.modelCatalog.providers.openai.models] } },
+        suppressions: MANIFEST_2026_9_3.modelCatalog.suppressions,
+      },
+    });
+    const models = chatgptSurface().models;
+    expect(models.at(-1)).toEqual({ id: "gpt-6.3-astra", label: "GPT-6.3 Astra", hint: "Newest flagship. Paid plans." });
+    expect(isCodexSupportedModelId("gpt-6.3-astra")).toBe(true);
+    expect(chatgptDefaultModelId()).toBe("gpt-5.5");
+    expect(chatgptUpgradeCandidates()).not.toContain("gpt-6.3-astra");
+  });
+
+  it("never takes GPT-6.3 Astra for the floor, though it is the last row, once gpt-5.5 leaves the route (TASK-3485)", () => {
+    write({
+      modelCatalog: {
+        providers: { openai: { models: MANIFEST_2026_9_3.modelCatalog.providers.openai.models } },
+        suppressions: [
+          { provider: "openai", model: "gpt-5.5", reason: "GPT-5.5 has retired from the ChatGPT-account Codex route.", when: { baseUrlHosts: ["chatgpt.com"] } },
+          ...MANIFEST_2026_9_3.modelCatalog.suppressions,
+        ],
+      },
+    });
+    const models = chatgptSurface().models;
+    expect(models.at(-1)?.id).toBe("gpt-6.3-astra");
+    const floor = chatgptDefaultModelId();
+    expect(floor).toBe(models.at(-2)?.id);
+    expect(floor).not.toBe("gpt-6.3-astra");
+    expect(chatgptUpgradeCandidates()).not.toContain("gpt-6.3-astra");
+  });
+
+  it("falls back to the curated list when GPT-6.3 Astra is the only row the core leaves (TASK-3485)", () => {
+    // Every other curated id suppressed on chatgpt.com and nothing else listed:
+    // the widening pass keeps only gpt-6.3-astra, which must not become the
+    // sign-in default.
+    write({
+      modelCatalog: {
+        providers: { openai: { models: [] } },
+        suppressions: CODEX_MODELS.filter((model) => model.id !== "gpt-6.3-astra").map((model) => ({
+          provider: "openai",
+          model: model.id,
+          when: { baseUrlHosts: ["chatgpt.com"] },
+        })),
+      },
+    });
+    const surface = chatgptSurface();
+    expect(surface.models).toEqual(CODEX_MODELS);
+    expect(surface.source).toBe("curated");
+    const fallbackDefault = chatgptDefaultModelId();
+    expect(fallbackDefault).not.toBe("gpt-6.3-astra");
+    expect(isCodexSupportedModelId(fallbackDefault)).toBe(true);
+  });
+
+  it("falls back to the curated list when the only row is GPT-6.3 Astra spelled in capitals (TASK-3485)", () => {
+    write({
+      modelCatalog: {
+        providers: { openai: { models: [{ id: "GPT-6.3-ASTRA", name: "GPT-6.3 Astra" }] } },
+        suppressions: CODEX_MODELS.filter((model) => model.id !== "gpt-6.3-astra").map((model) => ({
+          provider: "openai",
+          model: model.id,
+          when: { baseUrlHosts: ["chatgpt.com"] },
+        })),
+      },
+    });
+    expect(chatgptSurface().source).toBe("curated");
+    expect(chatgptDefaultModelId().toLowerCase()).not.toBe("gpt-6.3-astra");
+  });
+
   it("lets the probe reach a model the core added", () => {
     write(MANIFEST_2026_9_3);
     // The other half of the same defect: with a hand-kept preference list a

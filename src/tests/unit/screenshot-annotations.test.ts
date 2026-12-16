@@ -6,38 +6,28 @@
 import { describe, expect, it } from "vitest";
 import {
   type Annotation,
-  type EditorDoc,
   ANNOTATION_TYPES,
   CALLOUT_PADDING,
   MAX_STROKE_POINTS,
   MAX_TEXT_LENGTH,
-  addAnnotation,
   annotationBounds,
   boxAnchor,
   calloutBox,
   clampText,
-  clearAnnotations,
   contrastColor,
-  createDoc,
-  cropDoc,
   emojiSizeFor,
   findAnnotationAt,
   fontSizeFor,
-  getAnnotation,
   hitTest,
   isMeaningful,
   moveAnnotation,
-  newAnnotationId,
   nextStepNumber,
-  removeAnnotation,
-  resizeDoc,
   restyleAnnotation,
   scaleAnnotation,
   simplifyStroke,
   stepRadiusFor,
   textBlockSize,
   textLines,
-  updateAnnotation,
 } from "@/lib/screenshot/annotations";
 import { createHistory, pushHistory, redo, undo } from "@/lib/screenshot/history";
 
@@ -61,11 +51,6 @@ const all = [arrow, line, rect, ellipse, pen, marker, text, callout, step, blur,
 describe("annotation model", () => {
   it("covers every tool the editor offers", () => {
     expect(new Set(all.map((a) => a.type))).toEqual(new Set(ANNOTATION_TYPES));
-  });
-
-  it("gives every new annotation its own id without needing a secure context", () => {
-    const ids = new Set(Array.from({ length: 200 }, () => newAnnotationId()));
-    expect(ids.size).toBe(200);
   });
 
   it("derives sizes from the line width, growing with it", () => {
@@ -238,12 +223,8 @@ describe("step markers", () => {
   });
 
   it("does not reuse a deleted step's number mid-sequence", () => {
-    let doc = createDoc("img", { width: 800, height: 600 });
-    for (let i = 0; i < 3; i++) {
-      doc = addAnnotation(doc, { ...step, id: `s${i}`, number: nextStepNumber(doc.annotations) } as Annotation);
-    }
-    doc = removeAnnotation(doc, "s1");
-    expect(nextStepNumber(doc.annotations)).toBe(4);
+    const steps = [0, 1, 2].map((i) => ({ ...step, id: `s${i}`, number: i + 1 }) as Annotation);
+    expect(nextStepNumber(steps.filter((a) => a.id !== "s1"))).toBe(4);
   });
 });
 
@@ -286,76 +267,15 @@ describe("what is worth keeping", () => {
   });
 });
 
-describe("the editor document", () => {
-  const empty = createDoc("img0", { width: 800, height: 600 });
-
-  it("starts with the picture and nothing on it", () => {
-    expect(empty).toEqual({ image: "img0", width: 800, height: 600, annotations: [] });
-  });
-
-  it("adds, updates and removes without mutating", () => {
-    const one = addAnnotation(empty, rect);
-    const two = addAnnotation(one, arrow);
-    expect(empty.annotations).toHaveLength(0);
-    expect(one.annotations).toEqual([rect]);
-    expect(two.annotations.map((a) => a.id)).toEqual(["rect", "arrow"]);
-
-    const moved = moveAnnotation(rect, 10, 10);
-    const updated = updateAnnotation(two, moved);
-    expect(getAnnotation(updated, "rect")).toBe(moved);
-    expect(getAnnotation(two, "rect")).toBe(rect);
-    expect(updated.annotations.map((a) => a.id)).toEqual(["rect", "arrow"]);
-
-    const removed = removeAnnotation(updated, "rect");
-    expect(removed.annotations.map((a) => a.id)).toEqual(["arrow"]);
-    expect(getAnnotation(removed, "rect")).toBeNull();
-    expect(getAnnotation(removed, null)).toBeNull();
-  });
-
-  it("returns the same document when an edit changes nothing", () => {
-    const one = addAnnotation(empty, rect);
-    expect(updateAnnotation(one, rect)).toBe(one);
-    expect(updateAnnotation(one, arrow)).toBe(one);
-    expect(removeAnnotation(one, "nobody")).toBe(one);
-    expect(clearAnnotations(empty)).toBe(empty);
-  });
-
-  it("clears everything at once", () => {
-    const full = all.reduce(addAnnotation, empty);
-    expect(clearAnnotations(full)).toEqual(empty);
-  });
-
-  it("crops: shifts what stays into the new picture and drops what falls outside", () => {
-    const doc = [rect, arrow, step].reduce(addAnnotation, empty);
-    const cropped = cropDoc(doc, { x: 90, y: 90, width: 300, height: 200 }, "img1");
-    expect(cropped).toMatchObject({ image: "img1", width: 300, height: 200 });
-    expect(cropped.annotations.map((a) => a.id)).toEqual(["rect"]);
-    expect(cropped.annotations[0]).toMatchObject({ rect: { x: 10, y: 10, width: 200, height: 100 } });
-  });
-
-  it("crops to whole pixels inside the picture, and ignores an empty crop", () => {
-    const doc = addAnnotation(empty, rect);
-    expect(cropDoc(doc, { x: -50.4, y: 10.6, width: 2000, height: 100.2 }, "img1")).toMatchObject({ width: 800, height: 100 });
-    expect(cropDoc(doc, { x: 900, y: 900, width: 50, height: 50 }, "img1")).toBe(doc);
-    expect(cropDoc(doc, { x: 10, y: 10, width: 0.2, height: 50 }, "img1")).toBe(doc);
-  });
-
-  it("resizes: annotations keep their place on the picture", () => {
-    const doc = [rect, text].reduce(addAnnotation, empty);
-    const resized = resizeDoc(doc, { width: 400, height: 300 }, "img2");
-    expect(resized).toMatchObject({ image: "img2", width: 400, height: 300 });
-    expect(resized.annotations[0]).toMatchObject({ strokeWidth: 2, rect: { x: 50, y: 50, width: 100, height: 50 } });
-    expect(resized.annotations[1]).toMatchObject({ at: { x: 10, y: 150 }, fontSize: 10 });
-    expect(resizeDoc(doc, { width: 0, height: -3 }, "img3")).toMatchObject({ width: 1, height: 1 });
-  });
-});
-
 describe("undo and redo over documents", () => {
+  /** A picture and what is drawn on it — the shape undo / redo step through. */
+  type EditorDoc = { image: string; width: number; height: number; annotations: readonly Annotation[] };
+
   it("steps back through annotations, a crop and a clear, and forward again", () => {
-    const start = createDoc("img0", { width: 800, height: 600 });
-    const drawn = addAnnotation(start, rect);
-    const cropped = cropDoc(drawn, { x: 50, y: 50, width: 400, height: 300 }, "img1");
-    const cleared = clearAnnotations(cropped);
+    const start: EditorDoc = { image: "img0", width: 800, height: 600, annotations: [] };
+    const drawn: EditorDoc = { ...start, annotations: [rect] };
+    const cropped: EditorDoc = { image: "img1", width: 400, height: 300, annotations: [moveAnnotation(rect, -50, -50)] };
+    const cleared: EditorDoc = { ...cropped, annotations: [] };
 
     let history = createHistory<EditorDoc>(start);
     for (const doc of [drawn, cropped, cleared]) history = pushHistory(history, doc);

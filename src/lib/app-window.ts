@@ -35,10 +35,13 @@
  *
  * WHAT THE APP GAINS
  *
- * Nothing it can hold: no token, no cookie, no header. It can ask the
- * desktop to load ITS OWN pages with the owner's session — which is what
- * opening the window already did — and the answer still reaches it under the
- * sandbox. A href outside `/apps/<id>/` (the box's API, another app, the
+ * No cookie and no header. Its address carries the app token
+ * (scripts/app-proxy-token.js) — which opens that app's own routes and
+ * nothing else, for a few hours at most — and a page it follows under that
+ * address needs no reopen; once the token has run out, the steps above
+ * apply. It can ask the desktop to load ITS OWN pages with the owner's
+ * session — which is what opening the window already did — and the answer
+ * still reaches it under the sandbox. A href outside `/apps/<id>/` (the box's API, another app, the
  * desktop) is refused, and so is anything a server could read as a way out
  * of that prefix (an encoded dot or slash). The proxy strips the owner's
  * cookie before the app's server sees a request (src/app/apps/[id]/…).

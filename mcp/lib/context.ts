@@ -40,8 +40,8 @@ export interface DesktopApp {
    * Openable only while the ClawBox Desktop session is up with a Chrome to
    * start, answered live by GET /setup-api/desktop/chrome. Off that session
    * the app is neither listed nor accepted (`liveBuiltInApps`), so
-   * `ui_open_app` cannot claim a window the desktop never shows (its icon
-   * there is only a link to Google, for the person to click). On it with
+   * `ui_open_app` cannot claim a window the desktop never shows (there the
+   * desktop has no Chrome icon at all). On it with
    * no Chrome installed the desktop still draws the icon (a click says how
    * to install Chrome), but nothing would open, so the agent is not offered it.
    */
@@ -76,7 +76,7 @@ const APP_DESCRIPTIONS: Record<string, Omit<DesktopApp, "id">> = {
   store: { name: "Store", description: "App store" },
   browser: { name: "Browser Setup", description: "Browser integration panel, not the browsing window" },
   web: { name: "Web", description: "The web: a search start page in a browser tab, with the kiosk's address bar", external: true, kioskOnly: true },
-  chrome: { name: "Google Chrome", description: "The owner's own Google Chrome as a native window on the ClawBox Desktop session's screen (only there; elsewhere the desktop's icon is a plain link that opens Google in a new browser tab)", desktopSession: true },
+  chrome: { name: "Google Chrome", description: "The owner's own Google Chrome as a native window on the ClawBox Desktop session's screen (only there; elsewhere the desktop has no such icon)", desktopSession: true },
   vnc: { name: "Remote Desktop", description: "VNC viewer" },
   screenshot: { name: "Screenshot", description: "Capture the ClawBox desktop or a region of it, annotate the picture, save it into the Screenshots folder" },
   clawdle: { name: "Clawdle", description: "The shared scratchpad canvas the owner and you draw on together, live (the clawdle_* tools draw on it)" },
@@ -335,6 +335,11 @@ interface CodingAgentStatusPayload {
      * whole truth.
      */
     anyProviderReady?: boolean;
+    /**
+     * A trial ClawBox whose ClawBox AI token is the one thing missing: the
+     * claim brings it, and this server started before the claim (TASK-3379).
+     */
+    clawaiPending?: boolean;
   };
   /** The providers the box offers — under the local-only AI lock, `local` alone. */
   providers?: unknown;
@@ -352,7 +357,11 @@ async function probeCodingAgent(): Promise<{ ready: boolean; providers: string[]
   // "can this box run at all" — ANY provider where the device answers that,
   // the default's verdict on a server that does not.
   const any = status.readiness?.anyProviderReady;
-  return { ready: typeof any === "boolean" ? any : status.ready === true, providers: codingProvidersFrom(status) };
+  // A trial box registers without waiting for its token: the claim saves it hot,
+  // with no restart to rebuild this list, and until it lands a run answers
+  // not-ready in words that send nobody to a sign-in.
+  const pending = status.readiness?.clawaiPending === true;
+  return { ready: (typeof any === "boolean" ? any : status.ready === true) || pending, providers: codingProvidersFrom(status) };
 }
 
 /**

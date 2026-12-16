@@ -116,6 +116,20 @@ describe("app_uninstall — what the agent is told", () => {
     expect(out.error.message).toMatch(/nothing was removed/i);
   });
 
+  it("passes on what the route says went when the app's server would not stop", async () => {
+    const said = "The app's server could not be stopped, so nothing but the plugin @openclaw/diffs was removed. Try again in a moment.";
+    apiPost.mockRejectedValue(
+      new ApiError(503, JSON.stringify({ ok: false, error: said, code: "server_stop_failed", retryable: true, appId: APP })),
+    );
+
+    const out = await uninstall();
+
+    expect(out.isError).toBe(true);
+    if (!out.isError) throw new Error("unreachable");
+    expect(out.error.message).not.toMatch(/so nothing was removed/i);
+    expect(out.error.message).toContain(said);
+  });
+
   it("reports a desktop-only removal without claiming a skill went with it", async () => {
     apiPost.mockResolvedValue({ ok: true, appId: APP, skillRemoved: false });
 

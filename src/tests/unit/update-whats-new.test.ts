@@ -22,7 +22,12 @@ import {
 } from "@/lib/update-whats-new";
 import { WHATS_NEW_RELEASE } from "@/lib/whats-new";
 
-const HIGHLIGHT = { title: "More of the phone for the chat", body: "On a phone the chat opens full screen." };
+const HIGHLIGHT = { title: "More of the phone for the chat", body: "On a phone the chat opens full screen.", media: null };
+const CLIP = {
+  src: "https://docs.clawbox.com/whats-new/4.4.3/record-screen.webm",
+  poster: "https://docs.clawbox.com/whats-new/4.4.3/record-screen.webp",
+  kind: "video" as const,
+};
 
 function answer(overrides: Partial<UpdateWhatsNew> = {}): UpdateWhatsNew {
   return {
@@ -82,9 +87,24 @@ describe("isUpdateWhatsNew", () => {
       { ...answer(), highlights: [{ title: "x" }] },
       { ...answer(), releaseUrl: "javascript:alert(1)" },
       { ...answer(), releaseUrl: "https://evil.example/releases" },
+      { ...answer(), highlights: [{ ...HIGHLIGHT, media: "x" }] },
+      { ...answer(), highlights: [{ ...HIGHLIGHT, media: { ...CLIP, kind: "audio" } }] },
+      { ...answer(), highlights: [{ ...HIGHLIGHT, media: { ...CLIP, src: "javascript:alert(1)" } }] },
+      { ...answer(), highlights: [{ ...HIGHLIGHT, media: { ...CLIP, poster: 7 } }] },
     ]) {
       expect(isUpdateWhatsNew(bad)).toBe(false);
     }
+  });
+
+  it("carries a highlight's clip, and still takes an answer from a server that predates clips (TASK-3164)", () => {
+    expect(isUpdateWhatsNew(answer({ highlights: [{ ...HIGHLIGHT, media: CLIP }] }))).toBe(true);
+    expect(isUpdateWhatsNew(answer({ highlights: [{ ...HIGHLIGHT, media: { src: CLIP.src, kind: "image" } }] }))).toBe(true);
+    const old = { ...answer(), highlights: [{ title: HIGHLIGHT.title, body: HIGHLIGHT.body }] };
+    expect(isUpdateWhatsNew(old)).toBe(true);
+    const panel = updateWhatsNewPanel(old as UpdateWhatsNew);
+    expect(panel.kind === "notes" && panel.highlights).toEqual([HIGHLIGHT]);
+    const clipped = updateWhatsNewPanel(answer({ highlights: [{ ...HIGHLIGHT, media: CLIP }] }));
+    expect(clipped.kind === "notes" && clipped.highlights[0].media).toEqual(CLIP);
   });
 });
 

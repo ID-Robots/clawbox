@@ -1,11 +1,9 @@
 /**
- * POST /setup-api/coding-agent/projects/import and
- * GET /setup-api/coding-agent/github-repos — the doors in front of
+ * POST /setup-api/coding-agent/projects/import — the door in front of
  * project-import.ts. A signed-in person or the agent's own bearer (since
  * 2026-10-30 the import is a sentence to the assistant — `coding_project_import`
  * — the app's Import panel having gone), and for a browser our page only: it
- * writes into the owner's folder with the owner's GitHub credential. The
- * repository LISTING stays the owner's alone.
+ * writes into the owner's folder with the owner's GitHub credential.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { installSessionFixture, type SessionFixture } from "@/tests/helpers/session";
@@ -13,8 +11,7 @@ import { saveEnv } from "@/tests/helpers/env";
 
 const importFolder = vi.hoisted(() => vi.fn());
 const importGitHubRepo = vi.hoisted(() => vi.fn());
-const listGitHubRepos = vi.hoisted(() => vi.fn());
-vi.mock("@/lib/project-import", () => ({ importFolder, importGitHubRepo, listGitHubRepos }));
+vi.mock("@/lib/project-import", () => ({ importFolder, importGitHubRepo }));
 const listProjects = vi.hoisted(() => vi.fn());
 const ensureProjectFolder = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/coding-agent", () => ({ listProjects, ensureProjectFolder }));
@@ -22,7 +19,6 @@ vi.mock("@/lib/coding-agent", () => ({ listProjects, ensureProjectFolder }));
 const MCP_TOKEN = "mcp-bearer-token-for-the-agent-0123456789";
 
 let POST: (req: Request) => Promise<Response>;
-let GET: (req: Request) => Promise<Response>;
 let session: SessionFixture;
 let restore: () => void;
 
@@ -32,13 +28,6 @@ function post(body: unknown, auth?: { cookie?: string; bearer?: string; origin?:
   if (auth?.bearer) headers.authorization = `Bearer ${auth.bearer}`;
   if (auth?.origin !== undefined) headers.origin = auth.origin;
   return new Request("http://localhost/setup-api/coding-agent/projects/import", { method: "POST", headers, body: typeof body === "string" ? body : JSON.stringify(body) });
-}
-
-function get(auth?: { cookie?: string; bearer?: string }): Request {
-  const headers: Record<string, string> = { host: "localhost" };
-  if (auth?.cookie) headers.cookie = auth.cookie;
-  if (auth?.bearer) headers.authorization = `Bearer ${auth.bearer}`;
-  return new Request("http://localhost/setup-api/coding-agent/github-repos", { headers });
 }
 
 beforeEach(async () => {
@@ -51,9 +40,7 @@ beforeEach(async () => {
   listProjects.mockResolvedValue({ directory: "/home/clawbox/Projects", projects: [{ folder: "old-site", directory: "/home/clawbox/Projects/old-site", name: "old-site" }] });
   importFolder.mockResolvedValue({ ok: true, directory: "/home/clawbox/Projects/old-site", folder: "old-site", initialized: true, skipped: ["node_modules"] });
   importGitHubRepo.mockResolvedValue({ ok: true, directory: "/home/clawbox/Projects/old-site", folder: "old-site", initialized: false, skipped: [] });
-  listGitHubRepos.mockResolvedValue({ ok: true, login: "yalexx", repos: [], truncated: false });
   POST = (await import("@/app/setup-api/coding-agent/projects/import/route")).POST;
-  GET = (await import("@/app/setup-api/coding-agent/github-repos/route")).GET;
 });
 
 afterEach(() => {
@@ -119,27 +106,6 @@ describe("the import", () => {
       const res = await POST(post({ source: "folder", path: "/x" }, { cookie: session.cookie, origin: "http://localhost" }));
       expect(res.status, reason).toBe(status);
       expect(await res.json()).toEqual({ error: `because ${reason}`, kind: reason });
-    }
-  });
-});
-
-describe("the repositories listing", () => {
-  it("is the owner's alone", async () => {
-    expect((await GET(get({ bearer: MCP_TOKEN }))).status).toBe(403);
-    expect((await GET(get())).status).toBe(403);
-    expect(listGitHubRepos).not.toHaveBeenCalled();
-  });
-
-  it("answers the list, and each refusal with its status", async () => {
-    listGitHubRepos.mockResolvedValueOnce({ ok: true, login: "yalexx", repos: [{ fullName: "yalexx/a" }], truncated: true });
-    const ok = await GET(get({ cookie: session.cookie }));
-    expect(ok.status).toBe(200);
-    expect(await ok.json()).toEqual({ login: "yalexx", repos: [{ fullName: "yalexx/a" }], truncated: true });
-    for (const [reason, status] of [["not_connected", 409], ["no_gh", 409], ["gh_unreachable", 503], ["failed", 500]] as const) {
-      listGitHubRepos.mockResolvedValueOnce({ ok: false, reason, detail: "why" });
-      const res = await GET(get({ cookie: session.cookie }));
-      expect(res.status, reason).toBe(status);
-      expect(await res.json()).toEqual({ error: "why", kind: reason });
     }
   });
 });

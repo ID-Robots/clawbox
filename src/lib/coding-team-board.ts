@@ -29,6 +29,7 @@ import type { CiFailure } from "@/lib/coding-ci";
 import { emptyTokenBreakdown, readTokenBreakdown, type TokenBreakdown } from "@/lib/coding-agent";
 import { isOfferedEffort, type CodingEffort } from "@/lib/coding-effort";
 import { isChatOriginKey } from "@/lib/chat-tabs";
+import { clampFixRounds, fixCapStop, parseFixCapStop, type FixCapStop, type FixRoundSource } from "@/lib/coding-fix-rounds";
 import { CODING_PROVIDERS, isCodingProvider, type CodingProvider } from "@/lib/coding-provider";
 import { isSettledTeamStatus, type TeamStatus } from "@/lib/coding-team-status";
 import { MODEL_ROLES, type ModelRole } from "@/lib/coding-role-models";
@@ -410,7 +411,7 @@ export interface TeamAgents {
 export interface LogEntry {
   ts: number;
   actor: Actor;
-  type: "team_created" | "task" | "status_update" | "result" | "review" | "alert" | "team_status" | "message" | "shape" | "retire" | "final_review" | "note" | "hold" | "ci" | "budget" | "pr" | "repo_map";
+  type: "team_created" | "task" | "status_update" | "result" | "review" | "alert" | "team_status" | "message" | "shape" | "retire" | "final_review" | "note" | "hold" | "ci" | "budget" | "pr" | "repo_map" | "fix_cap";
   task_id?: string;
   message: string;
   payload?: Record<string, unknown>;
@@ -451,6 +452,14 @@ export interface TeamBoard {
   goal: string;
   projectId: string | null;
   directory: string;
+  /**
+   * The project folder, on a team that works in a copy of its own: started
+   * while another team worked in that folder, with teams per project set to
+   * `multi` (coding-team.ts). `directory` is then the copy, a git worktree
+   * under `<project>/.clawbox/worktrees/` on the team's own branch. Absent on
+   * a team that works in its project folder itself.
+   */
+  copyOf?: string;
   /**
    * Who started it. An owner's team is the owner's to read and stop: the
    * MCP bearer — the assistant, and so anything that prompt-injected it —
@@ -525,6 +534,17 @@ export interface TeamBoard {
    * from before 2026-11-09.
    */
   finalFixRounds?: number;
+  /**
+   * The cap on each task's fix rounds (TASK-3448), frozen when the team was
+   * made from the project's (else the owner's) setting: every send-back of a
+   * task — its reviewer's rejection, the team's CI, the final review — is one
+   * of that task's rounds (`rejections`), and the one past the cap is not
+   * offered (`fixCapReached`). 0 turns it off; absent on a board from before
+   * it, which behaves as it always did.
+   */
+  fixRoundCap?: number;
+  /** Where the cap stopped the team for the owner, once it did; the team is then `stopped`. */
+  fixCap?: FixCapStop | null;
   /** The pull request the goal asked for, once the orchestrator opened it; null for a team whose goal asked for none. */
   pr: TeamPr | null;
   /** The figures, kept current on every save (`teamMetrics`). */
@@ -679,6 +699,7 @@ function normalizeBoard(raw: unknown): TeamBoard | null {
     goal: b.goal,
     projectId: typeof b.projectId === "string" ? b.projectId : null,
     directory: b.directory,
+    ...(typeof b.copyOf === "string" ? { copyOf: b.copyOf } : {}),
     source: b.source === "agent" ? "agent" : "owner",
     ...(isChatOriginKey(b.originSessionKey) ? { originSessionKey: b.originSessionKey } : {}),
     status: b.status as TeamStatus,
@@ -725,6 +746,8 @@ function normalizeBoard(raw: unknown): TeamBoard | null {
       ? { verdict: finalReview.verdict, notes: finalReview.notes, at: typeof finalReview.at === "number" ? finalReview.at : 0 }
       : null,
     ...(typeof b.finalFixRounds === "number" && Number.isInteger(b.finalFixRounds) && b.finalFixRounds > 0 ? { finalFixRounds: b.finalFixRounds } : {}),
+    ...(typeof b.fixRoundCap === "number" && Number.isFinite(b.fixRoundCap) ? { fixRoundCap: clampFixRounds(b.fixRoundCap) } : {}),
+    ...(parseFixCapStop(b.fixCap) ? { fixCap: parseFixCapStop(b.fixCap) } : {}),
     pr: normalizeTeamPr(b.pr),
     metrics: EMPTY_METRICS,
     ...(slotWaits.length ? { slotWaits } : {}),
@@ -915,7 +938,7 @@ export const MAX_HOLD_REASON_CHARS = 600;
 
 // ─── Mutations (every one role-checked and logged) ───────────────────────────
 
-export function createBoard(input: { goal: string; projectId: string | null; directory: string; source: TeamSource; originSessionKey?: string | null; dynamic?: boolean; effort?: CodingEffort | null }, actor: Actor): TeamBoard {
+export function createBoard(input: { goal: string; projectId: string | null; directory: string; source: TeamSource; originSessionKey?: string | null; dynamic?: boolean; effort?: CodingEffort | null; fixRoundCap?: number }, actor: Actor): TeamBoard {
   if (actor.kind !== "owner" && actor.kind !== "system") {
     throw new BoardAccessError(actor, "create", `Only the owner starts a team; ${describeActor(actor)} may not.`);
   }
@@ -946,6 +969,7 @@ export function createBoard(input: { goal: string; projectId: string | null; dir
     ...(input.effort ? { effort: input.effort } : {}),
     lastLeadAt: 0,
     finalReview: null,
+    ...(typeof input.fixRoundCap === "number" ? { fixRoundCap: clampFixRounds(input.fixRoundCap) } : {}),
     pr: null,
     metrics: EMPTY_METRICS,
     createdAt: now,
@@ -1146,7 +1170,9 @@ export function submitResult(board: TeamBoard, actor: Actor, taskId: string, res
 
 /**
  * The Review Loop's verdict. A rejection puts the task back to pending for one
- * more attempt — counted without its holds, which were never its own doing.
+ * more attempt — counted without its holds, which were never its own doing —
+ * unless the task has had the fix-round cap's rounds (`fixCapReached`): then
+ * it is closed `rejected` and the team stops for the owner.
  */
 export function reviewTask(board: TeamBoard, actor: Actor, taskId: string, verdict: "accepted" | "rejected", notes: string): TeamTask {
   if (actor.kind !== "reviewer") throw new BoardAccessError(actor, "review", `Only the reviewer records a verdict; ${describeActor(actor)} may not.`);
@@ -1155,13 +1181,50 @@ export function reviewTask(board: TeamBoard, actor: Actor, taskId: string, verdi
   const now = Date.now();
   task.review = { verdict, notes: notes.slice(0, 2_000), at: now };
   if (verdict === "rejected") {
+    const capped = fixCapReached(board, actor, task, "team_review", notes, now);
     task.rejections += 1;
-    task.status = countedAttempts(task) >= 2 ? "rejected" : "pending";
+    task.status = capped || countedAttempts(task) >= 2 ? "rejected" : "pending";
     task.assigned_to = null;
   }
   task.updated_at = now;
   append(board, { ts: now, actor, type: "review", task_id: taskId, message: `Task ${taskId} ${verdict}${notes ? `: ${firstLine(notes)}` : ""}`, payload: { verdict } });
   return task;
+}
+
+/**
+ * THE FIX-ROUND CAP on one task's change (TASK-3448). Every send-back of a
+ * task is one of its fix rounds, whatever produced the findings — its
+ * reviewer's rejection, the team's CI, the final review — counted in
+ * `rejections`. True when this send-back is past the board's cap: the cap's
+ * stop goes on the board once (`fixCap`, the open point in one sentence) with
+ * a log line, the send-back is NOT offered, and the orchestrator stops the
+ * team for the owner (coding-team.ts stopAtFixCap) — its branch kept, nothing
+ * more asked of any reviewer. True as well for any send-back after the team
+ * stopped so. Off (false) on a board with no cap or a cap of 0. The task's
+ * two tries (`countedAttempts`) still close a twice-rejected task as before.
+ */
+export function fixCapReached(board: TeamBoard, actor: Actor, task: TeamTask, source: FixRoundSource, notes: string, now: number): boolean {
+  if (board.fixCap) return true;
+  if (!pastFixCap(board, task)) return false;
+  const cap = board.fixRoundCap ?? 0;
+  const stop = fixCapStop({ source, rounds: task.rejections, max: cap, openPoint: notes, taskId: task.task_id, at: now });
+  board.fixCap = stop;
+  board.updatedAt = now;
+  append(board, {
+    ts: now,
+    actor,
+    type: "fix_cap",
+    task_id: task.task_id,
+    message: `Task ${task.task_id} stopped at the fix-round cap (${stop.rounds} of ${stop.max}): the team stops for the owner.`,
+    payload: { rounds: stop.rounds, max: stop.max, source },
+  });
+  return true;
+}
+
+/** Whether one more send-back of `task` would be past the cap — `fixCapReached`'s test, recording nothing. */
+export function pastFixCap(board: TeamBoard, task: TeamTask): boolean {
+  const cap = board.fixRoundCap ?? 0;
+  return !!board.fixCap || (cap > 0 && task.rejections >= cap);
 }
 
 /**
@@ -1234,6 +1297,8 @@ export function reopenForCi(board: TeamBoard, actor: Actor, taskId: string, note
   const task = requireTask(board, taskId);
   if (task.status !== "complete") throw new Error(`Task ${taskId} is ${task.status}; only a complete task is re-offered for the CI.`);
   const now = Date.now();
+  // Past the cap the task is not offered again: the team stops for the owner.
+  if (fixCapReached(board, actor, task, "review_loop", notes, now)) return task;
   task.review = { verdict: "rejected", notes: notes.slice(0, 2_000), at: now };
   task.rejections += 1;
   task.ciReoffers += 1;
@@ -1275,6 +1340,8 @@ export function reopenForFinalReview(board: TeamBoard, actor: Actor, taskId: str
   if (actor.kind !== "system") throw new BoardAccessError(actor, "final_reopen", `Only the system re-offers a task for the final review's findings; ${describeActor(actor)} may not.`);
   const task = requireTask(board, taskId);
   if (task.status !== "complete") throw new Error(`Task ${taskId} is ${task.status}; only a complete task is re-offered for the final review's findings.`);
+  // Past the cap the task is not offered again: the team stops for the owner.
+  if (fixCapReached(board, actor, task, "team_review", notes, Date.now())) return task;
   const rounds = board.finalFixRounds ?? 0;
   if (board.finalReview?.verdict === "rejected") {
     if (rounds >= MAX_FINAL_FIX_ROUNDS) throw new Error(`A team fixes a rejected final review at most ${MAX_FINAL_FIX_ROUNDS === 1 ? "once" : `${MAX_FINAL_FIX_ROUNDS} times`}.`);
@@ -1546,6 +1613,89 @@ function mayBeCut(action: string): boolean {
   return action.length === DENIAL_TEXT_CUT || action.length >= DENIAL_FULL_TEXT_CUT;
 }
 
+/** Stands, in a word of `shellParts`, for a `$` the shell expands (`$A`, `${A}`, outside single quotes): what it holds is not seen here. */
+const EXPANSION = "\u0000";
+/** The same outside any quotes, and an unquoted `{` (`-{delete,print}`): the shell may split it into several words. */
+const SPLIT = "\u0001";
+/** A word of `shellParts` that holds something only the shell sees. */
+const unseen = (w: string) => w.includes(EXPANSION) || w.includes(SPLIT);
+
+/**
+ * A shell command as the shell splits it: its parts (between `|`, `||`, `&`,
+ * `&&`, `;` and newlines), each a list of words with their quotes and
+ * backslashes taken off — `cd "src/app/[locale]"` and `cd src/app/\[locale\]`
+ * are `cd` and `src/app/[locale]`, and the `|` of `grep -E "a|b"` is part of
+ * the pattern, not a pipe. A `<` outside quotes ends a word and the word after
+ * it is dropped, so `find . -delete</dev/null` is `find . -delete` (null when
+ * that file is a `/dev/tcp` or `/dev/udp` socket or holds an expansion); an expanded `$` is
+ * EXPANSION inside double quotes and SPLIT outside them, as is an unquoted `{`. Null when this cannot vouch for it: a redirection into a file
+ * (`>` outside quotes), a quote that never closes, and what it does not model
+ * — a comment, a `$'…'` or `$"…"` quote, a line continuation.
+ * Substitutions are the caller's to refuse, quoted or not.
+ */
+function shellParts(command: string): string[][] | null {
+  const parts: string[][] = [];
+  let words: string[] = [];
+  let word = "";
+  let inWord = false;
+  // The word after a `<` is the file read, not an argument: `<ls rm x` is `rm x`.
+  let input = false;
+  // A file read that is a socket (`/dev/'tcp'/…`) or not seen here (`<"$D"`).
+  let unsafeInput = false;
+  const endWord = () => {
+    if (inWord && input && (unseen(word) || /^\/dev\/(?:tcp|udp)\//.test(word))) unsafeInput = true;
+    if (inWord && !input) words.push(word);
+    if (inWord) input = false;
+    word = "";
+    inWord = false;
+  };
+  const endPart = () => {
+    endWord();
+    input = false;
+    if (words.length) parts.push(words);
+    words = [];
+  };
+  if (command.includes("\\\n") || command.includes(EXPANSION) || command.includes(SPLIT)) return null;
+  const expands = (at: number) => command[at] === "$" && /[\w{@*#?!$-]/.test(command[at + 1] ?? "");
+  for (let i = 0; i < command.length; i++) {
+    const c = command[i];
+    if (c === "'") {
+      const close = command.indexOf("'", i + 1);
+      if (close < 0) return null;
+      word += command.slice(i + 1, close);
+      inWord = true;
+      i = close;
+    } else if (c === '"') {
+      inWord = true;
+      for (i++; ; i++) {
+        if (i >= command.length) return null;
+        const d = command[i];
+        if (d === '"') break;
+        if (d === "\\" && i + 1 < command.length && '"\\$`'.includes(command[i + 1])) word += command[++i];
+        // `"$@"` and `"${A[@]}"` are several words, quoted or not.
+        else word += expands(i) ? (/^\$(?:@|\{(?:@|[^}]*\[@\]))/.test(command.slice(i)) ? SPLIT : EXPANSION) : d;
+      }
+    } else if (c === "\\") {
+      if (i + 1 < command.length) word += command[++i];
+      inWord = true;
+    } else if (c === ">" || (c === "#" && !inWord) || (c === "$" && (command[i + 1] === "'" || command[i + 1] === '"'))) {
+      return null;
+    } else if (c === "|" || c === "&" || c === ";" || c === "\n") {
+      endPart();
+    } else if (/\s/.test(c)) {
+      endWord();
+    } else if (c === "<") {
+      endWord();
+      input = true;
+    } else {
+      word += expands(i) || c === "{" ? SPLIT : c;
+      inWord = true;
+    }
+  }
+  endPart();
+  return unsafeInput ? null : parts;
+}
+
 /**
  * True when a refused action, as the runner describes it (`Read: <path>`,
  * `Bash: <command>` — `CodingDenial.fullText` where the record keeps it, else
@@ -1562,12 +1712,14 @@ export function readOnlyDenial(action: string): boolean {
   if (READ_ONLY_TOOLS.has(tool)) return true;
   if (tool !== "Bash" || mayBeCut(action)) return false;
   // Output thrown away, or folded into the other stream, writes nothing.
-  const command = action.slice(colon + 2).replace(/(?:(?:&>>?|\d?>>?)\s*\/dev\/null|\d?>&\d)(?=[\s;|&]|$)/g, " ");
-  // Any other redirection writes a file; a substitution runs a command not seen here.
-  if (/[>`]|\$\(|<\(/.test(command)) return false;
-  const parts = command.split(/\|\|?|&&?|;|\n/).map((p) => p.trim()).filter(Boolean);
-  return parts.length > 0 && parts.every((part) => {
-    const words = part.split(/\s+/);
+  const command = action.slice(colon + 2).replace(/(?<!(?<!\\)<)(?:(?:&>>?|\d?>>?)\s*\/dev\/null|\d?>&\d)(?=[\s;|&]|$)/g, " ");
+  // A substitution runs a command not seen here — inside quotes too: a quoted
+  // one may be stored and expanded later.
+  if (/`|\$\(|<\(/.test(command)) return false;
+  // Bash opens a socket for `/dev/tcp/…` and `/dev/udp/…`: reading one is not only looking.
+  if (/\/dev\/(?:tcp|udp)\//.test(command)) return false;
+  const parts = shellParts(command);
+  return parts !== null && parts.length > 0 && parts.every((words) => {
     // `M="$CLAWBOX_RUN_ARTIFACTS_DIR/x"` alone names a place for the parts after
     // it and runs nothing. In front of a command (`FOO=1 ls`) it is that
     // command's environment, and below that is not a read-only command.
@@ -1576,10 +1728,17 @@ export function readOnlyDenial(action: string): boolean {
     let rest = words.slice(1);
     if (word === "git") {
       // `git -C <dir> log` is `git log` somewhere else.
-      while (rest[0] === "-C" && rest.length > 2) rest = rest.slice(2);
-      return READ_ONLY_GIT.has(rest[0]) && !rest.some((w) => w.startsWith("--output"));
+      // An unquoted `$D` there may split into `. log --output=x --`.
+      while (rest[0] === "-C" && rest.length > 2) {
+        if (rest[1].includes(SPLIT)) return false;
+        rest = rest.slice(2);
+      }
+      // `git log $ARGS` may hold `--output=…`.
+      return READ_ONLY_GIT.has(rest[0]) && !rest.some((w) => w.startsWith("--output") || unseen(w));
     }
     if (!READ_ONLY_COMMANDS.has(word)) return false;
+    // `find . $ARGS` or `rg $ARGS` may hold `-delete` or `--pre=…`.
+    if ((word === "find" || word === "rg") && rest.some(unseen)) return false;
     // `rg --pre <cmd>` runs <cmd> on every file it searches.
     if (word === "rg") return !rest.some((w) => w.startsWith("--pre"));
     return word !== "find" || !rest.some((w) => FIND_WRITES.test(w));

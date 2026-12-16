@@ -24,6 +24,7 @@ import {
   type SnapZone,
 } from "@/lib/window-snap";
 import { useKioskBarInset } from "@/lib/kiosk-bar-inset";
+import { useTrialBannerInset } from "@/lib/trial-banner";
 import { followLayout, mainScreen, rejoinLayout, screenAt, screenIdOf } from "@/lib/desktop-screens";
 import { useDeskScreens } from "@/lib/use-desk-screens";
 
@@ -673,8 +674,9 @@ function ChromeWindow({
   // its title bar off the smaller desktop, which is the one handle it has. A
   // MAXIMIZED window needs nothing — its geometry is a CSS calc that already
   // follows both. The kiosk bar showing or hiding (`barInset`) moves the top
-  // of the desktop, which is the same kind of change.
-  const barInset = useKioskBarInset();
+  // of the desktop, which is the same kind of change — and so does a trial
+  // box's banner (`trial-banner.ts`), which the top of the desktop is under too.
+  const barInset = useKioskBarInset() + useTrialBannerInset();
   // The monitors the desktop is spread over (null with one screen): a monitor
   // added, removed or rearranged is the same kind of change again.
   const deskScreens = useDeskScreens();

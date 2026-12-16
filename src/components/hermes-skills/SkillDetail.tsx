@@ -9,7 +9,7 @@ import {
   formatBytes,
   trustMeta,
 } from '@/lib/hermes-skills';
-import { renderText } from '@/lib/chat-markdown';
+import { HttpsLinksOnly, renderText } from '@/lib/chat-markdown';
 import { platformName, useCopy } from './copy';
 import {
   Alert,
@@ -39,13 +39,20 @@ const COLLAPSE_ABOVE = 1500;
  * skill would render as a link into the ClawBox UI itself. Skill text is
  * third-party content, so anything that isn't https becomes plain text plus the
  * literal target. Done here rather than in chat-markdown because the chat
- * renderer legitimately needs mailto:.
+ * renderer legitimately needs mailto:. The target goes in `<…>`: chat-markdown
+ * links a code span that holds one address and nothing else, and a rejected
+ * target must not come back as a link that way. Whatever still becomes a link
+ * (an address in the text, a link label) is held to https by `HttpsLinksOnly`
+ * around the rendered body.
  */
 function hardenMarkdownLinks(markdown: string): string {
-  return markdown.replace(/\[([^\]\n]+)\]\(([^)\n]+)\)/g, (match, text: string, href: string) => {
+  // Code is matched first and returned as written: a link inside a code span
+  // or a fenced block is text there, and rewriting it would cut the span.
+  return markdown.replace(/```[\s\S]*?```|`[^`\n]+`|\[([^\]\n]+)\]\(([^)\n]+)\)/g, (match, text?: string, href?: string) => {
+    if (text === undefined || href === undefined) return match;
     const target = href.trim();
     if (/^https:\/\//i.test(target)) return match;
-    return `${text} (\`${target.replace(/`/g, '')}\`)`;
+    return `${text} (\`<${target.replace(/`/g, '')}>\`)`;
   });
 }
 
@@ -136,7 +143,7 @@ function DocumentBody({
           expanded ? '' : 'max-h-64 overflow-hidden relative'
         }`}
       >
-        {rendered}
+        <HttpsLinksOnly.Provider value>{rendered}</HttpsLinksOnly.Provider>
         {!expanded && (
           <div className="absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-[var(--bg-deep)] to-transparent" />
         )}

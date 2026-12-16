@@ -132,6 +132,3 @@ export async function readSkillAuditLog(limit = 100): Promise<SkillAuditRecord[]
   }
   return out;
 }
-
-/** Test seam: where the log lives on this device. */
-export const SKILL_AUDIT_PATH = AUDIT_PATH;

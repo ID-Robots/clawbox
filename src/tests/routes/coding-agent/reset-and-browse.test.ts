@@ -240,6 +240,8 @@ describe("POST /setup-api/coding-agent/reset", () => {
       // left that behind would hand a freshly-configured agent the right to
       // merge on the strength of a decision the owner has just wiped.
       "coding_agent_review_rounds",
+      "coding_agent_review_rounds_by_project",
+      "coding_agent_review_bots",
       "coding_agent_auto_merge",
       // How many runs at once. The one setting here with a MEMORY cost: a box
       // left on four would carry four `claude -p` processes past a "start
@@ -261,6 +263,9 @@ describe("POST /setup-api/coding-agent/reset", () => {
       // The team lead's switch is OFF when absent, so clearing it takes back
       // the owner's leave for a running team's plan to change under it.
       "coding_team_dynamic",
+      // Teams at once and per project: back to one team, one per project.
+      "coding_teams_at_once",
+      "coding_teams_per_project",
       // The owner's standing permission rules are consent too: each one is a
       // folder every later run may open, so "start over" takes them all back
       // rather than leaving a run started after the wizard with permissions

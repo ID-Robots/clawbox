@@ -85,11 +85,13 @@ d("register-mcp.sh — the lean-mode plugin", () => {
     const r = run();
     expect(r.status).toBe(0);
     const dir = path.join(pluginsDir, LEAN);
-    expect(fs.readdirSync(dir).sort()).toEqual(["__init__.py", "local_lean.py", "plugin.yaml"]);
+    expect(fs.readdirSync(dir).sort()).toEqual(["__init__.py", "clawbox-apps-rule.json", "local_lean.py", "plugin.yaml"]);
     for (const file of ["__init__.py", "local_lean.py", "plugin.yaml"]) {
       expect(fs.readFileSync(path.join(dir, file), "utf-8"))
         .toBe(fs.readFileSync(path.join(REPO, "scripts/hermes-plugins", LEAN, file), "utf-8"));
     }
+    expect(fs.readFileSync(path.join(dir, "clawbox-apps-rule.json"), "utf-8"))
+      .toBe(fs.readFileSync(path.join(REPO, "config/clawbox-apps-rule.json"), "utf-8"));
     const enabled = (readConfig().plugins as { enabled: string[] }).enabled;
     expect(enabled[0]).toBe("clawai");
     expect(enabled).toContain(LEAN);

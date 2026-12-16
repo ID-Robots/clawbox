@@ -303,6 +303,107 @@ describe("the step says whether the harness can actually run", () => {
   });
 });
 
+/**
+ * A cloud VM (the trial image, TASK-3379) runs the installer in test mode for
+ * the Jetson steps alone; its Coding Agent still needs Claude Code. The SHIPPED
+ * step body runs against stubs for the download, the wrapper and the login
+ * probe, under each of the three ways a box can reach it.
+ */
+describe("which boxes download Claude Code", () => {
+  let sandbox: string;
+  beforeEach(() => { sandbox = mkdtempSync(path.join(os.tmpdir(), "clawbox-harness-cloud-")); });
+  afterEach(() => { rmSync(sandbox, { recursive: true, force: true }); });
+
+  /** What the top of install.sh leaves for each box: cloud-vm.env forces test mode. */
+  const BOXES = {
+    cloudVm: { CLAWBOX_TEST_MODE: "1", CLAWBOX_CLOUD_VM: "1" },
+    e2eTestMode: { CLAWBOX_TEST_MODE: "1", CLAWBOX_CLOUD_VM: "0" },
+    physical: { CLAWBOX_TEST_MODE: "0", CLAWBOX_CLOUD_VM: "0" },
+  } as const;
+
+  function oneLiner(name: string): string {
+    const line = INSTALL_SH.split("\n").find((l) => l.startsWith(`${name}() {`));
+    if (!line) throw new Error(`${name} not found in install.sh`);
+    return line;
+  }
+
+  function runStep(box: keyof typeof BOXES, downloadWorks = true) {
+    const home = path.join(sandbox, "home");
+    mkdirSync(path.join(home, ".local", "bin"), { recursive: true });
+    const log = path.join(sandbox, "calls.log");
+    const script = [
+      "set -euo pipefail",
+      `CLAWBOX_HOME=${JSON.stringify(home)}`,
+      "CLAWBOX_USER=clawbox",
+      `CLAWBOX_TEST_MODE=${BOXES[box].CLAWBOX_TEST_MODE}`,
+      `CLAWBOX_CLOUD_VM=${BOXES[box].CLAWBOX_CLOUD_VM}`,
+      `LOG=${JSON.stringify(log)}`,
+      'CLAUDE_MARKER="$CLAWBOX_HOME/.claude-installed"',
+      oneLiner("is_test_mode"),
+      oneLiner("is_cloud_vm"),
+      "ensure_clawbox_bashrc_path() { :; }",
+      'as_clawbox_login() { [ -f "$CLAUDE_MARKER" ]; }',
+      'refresh_agent_coding_tools() { echo refresh >> "$LOG"; }',
+      downloadWorks
+        ? 'ensure_claude_code() { echo download >> "$LOG"; touch "$CLAUDE_MARKER"; }'
+        : 'ensure_claude_code() { echo download >> "$LOG"; echo "  WARN: Claude Code installer unavailable or region-blocked"; return 1; }',
+      'install_claude_ds_wrapper() { printf "#!/bin/sh\\n" > "$CLAWBOX_HOME/.local/bin/claude-ds"; chmod +x "$CLAWBOX_HOME/.local/bin/claude-ds"; }',
+      `${extractShellFunction("step_coding_harness")}\n}`,
+      "step_coding_harness",
+    ].join("\n");
+    writeFileSync(path.join(sandbox, "run.sh"), script, "utf-8");
+    const r = spawnSync("bash", [path.join(sandbox, "run.sh")], { encoding: "utf-8", cwd: sandbox });
+    const calls = existsSync(log) ? readFileSync(log, "utf-8").split("\n").filter(Boolean) : [];
+    return { status: r.status, stdout: r.stdout ?? "", stderr: r.stderr ?? "", calls, wrapper: existsSync(path.join(home, ".local", "bin", "claude-ds")) };
+  }
+
+  it("a cloud VM is the installer's test mode, which is why the step must tell it apart", () => {
+    // The premise of the cases below: cloud-vm.env alone switches test mode on.
+    expect(INSTALL_SH).toMatch(/^if is_cloud_vm; then CLAWBOX_TEST_MODE=1; fi$/m);
+  });
+
+  it("a cloud VM downloads Claude Code and says the harness is ready", () => {
+    const r = runStep("cloudVm");
+    expect(r.calls).toContain("download");
+    expect(r.stdout).not.toContain("skipping the Claude Code download");
+    expect(r.stdout).toContain("Coding harness ready");
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.wrapper).toBe(true);
+    // The harness has just become usable: the running agent is told.
+    expect(r.calls).toContain("refresh");
+  });
+
+  it("a cloud VM whose download is refused reports the real verdict, as a physical box does", () => {
+    const r = runStep("cloudVm", false);
+    expect(r.calls).toContain("download");
+    expect(r.status).not.toBe(0);
+    expect(r.stderr).toMatch(/Claude Code is NOT installed/);
+    expect(r.stderr).toMatch(/did NOT repair the coding harness/);
+  });
+
+  it("the e2e test mode (no cloud-vm.env) still skips the download and still succeeds", () => {
+    const r = runStep("e2eTestMode");
+    expect(r.calls).not.toContain("download");
+    expect(r.stdout).toContain("CLAWBOX_TEST_MODE=1, skipping the Claude Code download");
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.stdout).not.toContain("Coding harness ready");
+    // The wrapper is still delivered: that is what e2e-install proves.
+    expect(r.wrapper).toBe(true);
+  });
+
+  it("a physical install is unchanged: it downloads and reports the verdict", () => {
+    const ok = runStep("physical");
+    expect(ok.calls).toContain("download");
+    expect(ok.stdout).toContain("Coding harness ready");
+    expect(ok.status, ok.stderr).toBe(0);
+    rmSync(path.join(sandbox, "calls.log"), { force: true });
+    rmSync(path.join(sandbox, "home"), { recursive: true, force: true });
+    const refused = runStep("physical", false);
+    expect(refused.status).not.toBe(0);
+    expect(refused.stderr).toMatch(/did NOT repair the coding harness/);
+  });
+});
+
 describe("the harness never becomes a global reroute", () => {
   it("install.sh writes no ANTHROPIC variable into any shell rc", () => {
     // OpenClaw drives claude-cli through the same `claude` binary: a global

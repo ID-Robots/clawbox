@@ -73,7 +73,11 @@ save_root="${2:-${CLAWBOX_LOCAL_EDITS_DIR:-$(dirname "$checkout")/clawbox-local-
 keep="${CLAWBOX_LOCAL_EDITS_KEEP:-5}"
 case "$keep" in ''|*[!0-9]*|0) keep=5 ;; esac
 
-git_() { git -c safe.directory="$checkout" -C "$checkout" "$@"; }
+# core.fileMode=false: an executable bit is not a local edit. install.sh makes
+# scripts/*.sh executable, and some are 100644 in git, so counting mode-only
+# changes told every box it "had local changes" (TASK-3179) — install.sh's own
+# dirty checks ignore the bit the same way.
+git_() { git -c safe.directory="$checkout" -c core.fileMode=false -C "$checkout" "$@"; }
 
 # What is there to save. `diff HEAD` rather than `status`: it is the set the
 # patch below will hold, so the count the owner is told is the count they get.

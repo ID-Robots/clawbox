@@ -2,8 +2,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor } from "@/tests/helpers/test-utils";
 import ChatApp from "@/components/ChatApp";
 import ChatPopup from "@/components/ChatPopup";
+import { TRIAL_CLAWAI_FAILURE_TEXT } from "@/lib/chat-error-text";
 import { resetHarnessCache } from "@/lib/client-harness";
+import { _resetTrialClawaiForTest } from "@/lib/trial-client";
 import { OPEN_CLAWAI_OFFER_EVENT, OPEN_SETTINGS_SECTION_EVENT } from "@/lib/ui-events";
+import { _resetSessionUserForTest } from "@/lib/use-session-user";
 
 vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
 
@@ -74,12 +77,23 @@ class FakeGatewayWs {
   }
 }
 
-function installFetch() {
+/**
+ * `box` (TASK-3377): `/setup-api/users/me` names the owner, on a trial box or
+ * not, and `/setup-api/trial` answers `clawai()`; without it /users/me says
+ * nothing, as before.
+ */
+function installFetch(box?: { trial: boolean; clawai?: () => string; chatModel?: unknown }) {
   vi.stubGlobal("fetch", vi.fn(async (input: unknown) => {
     const url = String(input);
+    if (box && url.includes("/setup-api/users/me")) {
+      return { ok: true, json: async () => ({ username: "owner", isOwner: true, multiUser: false, orgMode: false, trial: box.trial }) };
+    }
+    if (box && url === "/setup-api/trial") {
+      return { ok: true, json: async () => ({ trial: true, passwordPending: false, clawai: box.clawai?.() ?? "ready" }) };
+    }
     if (url.includes("/setup-api/gateway/ws-config")) return { ok: true, json: async () => ({ token: "t", wsUrl: "ws://localhost/gw" }) };
     if (url.includes("/setup-api/harness/active")) return { ok: true, json: async () => ({ active: "openclaw", edition: "openclaw" }) };
-    if (url.includes("/setup-api/chat/model")) return { ok: true, json: async () => ({ options: [], activeOptionId: "" }) };
+    if (url.includes("/setup-api/chat/model")) return { ok: true, json: async () => (box?.chatModel ?? { options: [], activeOptionId: "" }) };
     if (url.includes("/setup-api/chat/spoken-history")) return { ok: true, json: async () => ({ items: [] }) };
     return { ok: true, headers: new Headers(), json: async () => ({}) };
   }));
@@ -150,6 +164,8 @@ describe.each([
     window.localStorage.clear();
     Element.prototype.scrollIntoView = vi.fn();
     vi.stubGlobal("WebSocket", FakeGatewayWs as unknown as typeof WebSocket);
+    _resetSessionUserForTest();
+    _resetTrialClawaiForTest();
     installFetch();
   });
   afterEach(() => {
@@ -201,5 +217,161 @@ describe.each([
     await push("chat", { runId, sessionKey, state: "final", message: { role: "assistant", content: [{ type: "text", text: "" }] } }, 3_600);
 
     await waitFor(() => expect(bubbles(/No reply came back for this message/)).toHaveLength(1));
+  });
+});
+
+/**
+ * A trial ClawBox (TASK-3377): the visitor is on the desktop while the claim
+ * still sets ClawBox AI up, and has no sign-in of their own to repair. Each
+ * behaviour beside its physical twin — the same owner, `trial: false`.
+ */
+// This render's translator answers the key itself; a real one the words.
+const GETTING_READY = /^(?:Getting ClawBox AI ready, one moment…|chat\.clawaiGettingReady)$/;
+const WELCOME = /^(?:👋 Welcome to ClawBox|chat\.portalWelcomeTitle)$/;
+const chatSends = () => sent.filter((f) => f.method === "chat.send");
+const fetchedUrls = () => (vi.mocked(fetch).mock.calls as unknown[][]).map(([url]) => String(url));
+
+/** Mounted, and the box has said who is looking. */
+async function mountAs(surface: "popup" | "page", box: Parameters<typeof installFetch>[0]) {
+  installFetch(box);
+  await mount(surface);
+  await waitFor(() => expect(fetchedUrls()).toContain("/setup-api/users/me"));
+  await act(async () => { await new Promise((r) => setTimeout(r, 30)); });
+}
+
+async function typePrompt() {
+  const textarea = await screen.findByRole("textbox");
+  fireEvent.change(textarea, { target: { value: PROMPT } });
+  fireEvent.keyDown(textarea, { key: "Enter", shiftKey: false });
+}
+
+describe.each([
+  ["the mascot chat", "popup"],
+  ["the full-page chat", "page"],
+] as const)("a trial ClawBox's chat — %s", (_name, surface) => {
+  beforeEach(() => {
+    histories = { [MAIN]: [{ role: "assistant", content: [{ type: "text", text: SEED_TEXT }], timestamp: 500 }] };
+    sent.length = 0;
+    sockets.length = 0;
+    resetHarnessCache();
+    _resetSessionUserForTest();
+    _resetTrialClawaiForTest();
+    window.localStorage.clear();
+    Element.prototype.scrollIntoView = vi.fn();
+    vi.stubGlobal("WebSocket", FakeGatewayWs as unknown as typeof WebSocket);
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.clearAllMocks();
+    resetHarnessCache();
+  });
+
+  it("holds the first message while the claim sets ClawBox AI up, then sends it once, by itself", async () => {
+    let clawai = "starting";
+    await mountAs(surface, { trial: true, clawai: () => clawai });
+    await typePrompt();
+
+    await waitFor(() => expect(screen.getAllByText(GETTING_READY).length).toBeGreaterThan(0));
+    expect(bubbles(PROMPT)).toHaveLength(1);
+    expect(chatSends()).toHaveLength(0);
+
+    clawai = "ready";
+    await waitFor(() => expect(chatSends()).toHaveLength(1), { timeout: 6_000 });
+    expect((chatSends()[0].params as { message?: string }).message).toBe(PROMPT);
+    await waitFor(() => expect(screen.queryAllByText(GETTING_READY)).toHaveLength(0));
+    await act(async () => { await new Promise((r) => setTimeout(r, 2_500)); });
+    expect(chatSends()).toHaveLength(1);
+    expect(document.body.textContent).not.toMatch(/Sign in to ClawBox AI/);
+  });
+
+  it("says a ClawBox AI connection the box cannot use plainly, with no sign-in button", async () => {
+    await mountAs(surface, { trial: true });
+    const { runId, sessionKey } = await sendPrompt();
+    await failWithoutSignIn(runId, sessionKey);
+
+    await waitFor(() => expect(bubbles(TRIAL_CLAWAI_FAILURE_TEXT)).toHaveLength(1));
+    expect(screen.queryByTestId("chat-notice-clawai-sign-in")).toBeNull();
+    expect(bubbles(SIGN_IN_LINE)).toHaveLength(0);
+    expect(document.body.textContent).not.toMatch(/Sign in to ClawBox AI|Settings, under Providers/);
+  });
+
+  it("physical twin: the same owner off a trial is never held, asks /setup-api/trial nothing, and is offered the sign-in", async () => {
+    await mountAs(surface, { trial: false, clawai: () => "starting" });
+    const { runId, sessionKey } = await sendPrompt();
+    expect(screen.queryAllByText(GETTING_READY)).toHaveLength(0);
+    await failWithoutSignIn(runId, sessionKey);
+
+    await waitFor(() => expect(bubbles(SIGN_IN_LINE)).toHaveLength(1));
+    expect(await screen.findByTestId("chat-notice-clawai-sign-in")).toBeTruthy();
+    expect(fetchedUrls()).not.toContain("/setup-api/trial");
+  });
+});
+
+describe("a trial ClawBox's welcome and model picker", () => {
+  beforeEach(() => {
+    sent.length = 0;
+    sockets.length = 0;
+    resetHarnessCache();
+    _resetSessionUserForTest();
+    _resetTrialClawaiForTest();
+    window.localStorage.clear();
+    Element.prototype.scrollIntoView = vi.fn();
+    vi.stubGlobal("WebSocket", FakeGatewayWs as unknown as typeof WebSocket);
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.clearAllMocks();
+    resetHarnessCache();
+  });
+
+  it.each([[true], [false]])("the full-page chat's portal welcome, trial %s", async (trial) => {
+    histories = { [MAIN]: [] };
+    installFetch({ trial });
+    render(<ChatApp />);
+    await waitFor(() => expect(socket()).not.toBeNull());
+    await waitFor(() => expect(fetchedUrls()).toContain("/setup-api/users/me"));
+    if (trial) {
+      // As long as the physical twin's `findByText` would wait for it.
+      await act(async () => { await new Promise((r) => setTimeout(r, 1_000)); });
+      expect(screen.queryByText(WELCOME)).toBeNull();
+    } else {
+      expect(await screen.findByText(WELCOME)).toBeTruthy();
+    }
+  });
+
+  it.each([[true], [false]])("the mascot chat's ClawBox AI row while it is unavailable, trial %s", async (trial) => {
+    histories = { [MAIN]: [{ role: "assistant", content: [{ type: "text", text: SEED_TEXT }], timestamp: 500 }] };
+    const chatModel = {
+      activeOptionId: "anthropic/claude-sonnet-4-6",
+      activeModel: "anthropic/claude-sonnet-4-6",
+      activeSource: "primary",
+      activeLabel: "Anthropic Claude",
+      options: [
+        { id: "anthropic/claude-sonnet-4-6", label: "Anthropic Claude", model: "anthropic/claude-sonnet-4-6", provider: "anthropic", available: true, settingsSection: "ai", isLocal: false },
+        { id: "clawai/deepseek-v4-flash", label: "ClawBox AI", model: null, provider: "clawai", available: false, settingsSection: "ai", isLocal: false },
+      ],
+      primary: { available: true, label: "Anthropic Claude", model: "anthropic/claude-sonnet-4-6" },
+      local: { available: false, label: null, model: null },
+      subscriptionProviders: [],
+    };
+    installFetch({ trial, chatModel });
+    const onOpenSettingsSection = vi.fn();
+    render(<ChatPopup isOpen onClose={() => {}} onOpenSettingsSection={onOpenSettingsSection} />);
+    await waitFor(() => expect(fetchedUrls()).toContain("/setup-api/users/me"));
+    await act(async () => { await new Promise((r) => setTimeout(r, 30)); });
+
+    fireEvent.click(await screen.findByRole("button", { name: /Chat provider/i }));
+    await waitFor(() => expect(screen.getAllByRole("option").length).toBeGreaterThan(1));
+    const row = screen.getAllByRole("option").find((option) => option.textContent?.includes("ClawBox AI"))!;
+    expect(row.textContent).toContain(trial ? "ClawBox AI - Not ready yet" : "ClawBox AI - Set up in Settings");
+    fireEvent.click(row);
+
+    if (trial) {
+      expect(await screen.findByText(/ClawBox AI is not ready on this trial ClawBox yet/)).toBeTruthy();
+      expect(onOpenSettingsSection).not.toHaveBeenCalled();
+    } else {
+      expect(await screen.findByText("ClawBox AI is not configured. Opened Settings so you can set it up.")).toBeTruthy();
+      expect(onOpenSettingsSection).toHaveBeenCalledWith("ai");
+    }
   });
 });

@@ -135,6 +135,36 @@ export function isAgentStartingRefusal(err: unknown): boolean {
 }
 
 /**
+ * The core's refusal of a `chat.send` whose session it was preparing while the
+ * config or the session store changed under it (pinned core 2026.12.6,
+ * `chat-send-handler` and `session-accessor`): "Session preparation changed;
+ * retry." and, for a session that did not exist yet, "The original absent
+ * session no longer has its prepared creation source"; and, when the change
+ * reaches the session store first, its "Session access facts are unavailable;
+ * retry after session storage is ready." (not its "after an uncertain write;
+ * restart the Gateway" form, which asking again does not clear). All are said
+ * before the turn is admitted, and the same request asked again is taken. A trial box's
+ * first chat met them every time: its opener goes out the moment ClawBox AI is
+ * ready, which is the moment the claim's defaults start writing openclaw.json
+ * (TASK-3510).
+ *
+ * Three claims showed three of these wordings, so the list also holds the
+ * other checks the same preparation makes on a state it captured itself and a
+ * second ask captures anew: "Session storage changed while starting work",
+ * "Chat session freshness was not prepared; retry." and the session store's
+ * "Session creation publication owner / sharing acquisition is no longer
+ * current". Left out on purpose, because asking the same request again does
+ * not change them: 'Session "<key>" changed / was deleted while starting
+ * work' (the caller's own expectation is stale) and "Session routing changed".
+ */
+const SESSION_PREPARATION_CHANGED_TEXT = /\bSession preparation changed; retry\b|\bno longer has its prepared creation source\b|\bSession access facts are unavailable; retry after session storage is ready\b|\bSession storage changed while starting work\b|\bChat session freshness was not prepared; retry\b|\bSession (?:creation publication owner|sharing acquisition) is no longer current\b/i;
+
+/** Was this `chat.send` refused only because its session's preparation changed under it? Walks `cause`. */
+export function isSessionPreparationRefusal(err: unknown): boolean {
+  return refusalLinks(err).some((link) => typeof link.message === "string" && SESSION_PREPARATION_CHANGED_TEXT.test(link.message));
+}
+
+/**
  * The waits between tries while the agent starts; the last one repeats. A
  * restart's agent is usually ready within seconds, so the first try back is
  * soon, and a slow one is not asked every second for two minutes.
@@ -189,7 +219,8 @@ export interface AgentStartingRetryOptions {
 }
 
 /**
- * Run `attempt` until it answers, retrying only while the agent is starting.
+ * Run `attempt` until it answers, retrying only while the agent is starting
+ * (or a turn's session preparation changed under it: `isSessionPreparationRefusal`).
  *
  * Any other failure is the caller's, at once and unchanged — a wait cannot fix
  * it and the caller already knows what to say about it. A refusal still
@@ -212,7 +243,7 @@ export async function retryWhileAgentStarting<T>(
       return await attempt();
     } catch (err) {
       if (opts.signal?.aborted) throw abortError();
-      if (!isAgentStartingRefusal(err)) throw err;
+      if (!isAgentStartingRefusal(err) && !isSessionPreparationRefusal(err)) throw err;
       const delayMs = delays[Math.min(attempts - 1, delays.length - 1)];
       if (now() - started + delayMs > deadlineMs) throw new AgentStartingTimeoutError(attempts, err);
       opts.onWaiting?.({ attempt: attempts, delayMs });

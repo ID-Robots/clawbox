@@ -399,6 +399,19 @@ describe("Settings update branch: checkBranchHarnessDowngrade", () => {
     expect(gitCalls("checkout")).toEqual([]);
   });
 
+  it("refuses main's 2026.12.2 on a box whose databases 2026.12.6 migrated", async () => {
+    box({ checkoutPin: "2026.12.6", targetPin: "2026.12.2", installed: "2026.12.6", agentSchema: 45, stateSchema: 42 });
+
+    const detail = await updater.checkBranchHarnessDowngrade("main");
+
+    expect(detail?.downgrades).toEqual([{
+      harness: "openclaw",
+      installed: "2026.12.6",
+      target: "2026.12.2",
+      schema: { database: "state", label: expect.any(String), onDisk: 42, supported: 41 },
+    }]);
+  });
+
   it("answers null for a branch that pins the same or a newer core", async () => {
     box({ targetPin: "2026.10.6", installed: "2026.10.6", agentSchema: 25 });
     expect(await updater.checkBranchHarnessDowngrade("beta")).toBeNull();

@@ -523,6 +523,42 @@ describe.skipIf(!hasPython3)("openclaw-db-maintenance.py start-guard", () => {
     expect(g.episode).toBeUndefined();
   });
 
+  it("takes no `gateway ready` from a log directory or log file another user owns", () => {
+    makeDb(agentDb("main"), [good("s1")]);
+    expect(guard(0).status).toBe(0);
+    expect(gateway()).toBe(0);
+    const logFile = path.join(logDir, readdirSync(logDir).find((n) => n.endsWith(".log"))!);
+    expect(readFileSync(logFile, "utf-8")).toMatch(/\[gateway\] ready/);
+
+    // A test cannot chown, so lstat says another uid owns the one path given.
+    const FOREIGN_PY = [
+      "import os, runpy, sys",
+      "foreign, real = sys.argv[1], os.lstat",
+      "def lstat(p, *a, **k):",
+      "    st = real(p, *a, **k)",
+      "    if p != foreign:",
+      "        return st",
+      "    return os.stat_result(tuple(st)[:4] + (os.getuid() + 1,) + tuple(st)[5:], {k: getattr(st, k) for k in ('st_atime', 'st_mtime', 'st_ctime')})",
+      "os.lstat = lstat",
+      "sys.argv = sys.argv[2:]",
+      "runpy.run_path(sys.argv[0], run_name='__main__')",
+    ].join("\n");
+    for (const foreign of [logFile, logDir]) {
+      const r = spawnSync("python3", [
+        "-I", "-c", FOREIGN_PY, foreign, HELPER, "start-guard",
+        "--state-dir", stateDir, "--config", path.join(stateDir, "openclaw.json"), "--data-dir", dataDir,
+        "--openclaw-bin", path.join(binDir, "openclaw"), "--restarts", "0",
+        "--budget-seconds", "300", "--log-dir", logDir,
+      ], { encoding: "utf-8", env: env({}), timeout: 60_000 });
+      expect(r.status).toBe(0);
+      expect(guardFile().provenAt).toBeUndefined();
+    }
+
+    // The same line, in this user's own file, is counted.
+    expect(guard(0).status).toBe(0);
+    expect(guardFile().provenAt).toBeGreaterThan(guardFile().starts[0].at);
+  });
+
   it("records the updater's run outside the unit as such, and still reads what the last start proved", () => {
     makeDb(agentDb("main"), [good("s1")]);
     expect(guard(0).status).toBe(0);

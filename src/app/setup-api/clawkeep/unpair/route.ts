@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 
 import { ClawKeepError, unpairLocal } from "@/lib/clawkeep";
 import { hasPersonSession } from "@/lib/owner-session";
+import { withProviderChangeLock } from "@/lib/provider-change-lock";
 import { isSameOriginRequest } from "@/lib/same-origin";
 
 export const dynamic = "force-dynamic";
@@ -38,7 +39,8 @@ export async function POST(request: Request) {
     );
   }
   try {
-    await unpairLocal();
+    // Never between a trial claim's ClawKeep guard and its token write (src/lib/trial-defaults.ts).
+    await withProviderChangeLock(() => unpairLocal());
     return NextResponse.json({ ok: true });
   } catch (err) {
     const status = err instanceof ClawKeepError ? err.status : 500;

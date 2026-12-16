@@ -97,7 +97,7 @@ describe("parseNotifyAction", () => {
       { open: "settings" },
       { section: "email" },
       // A section that exists in Settings but was never offered as a destination.
-      { open: "settings", section: "system" },
+      { open: "settings", section: "about" },
       // An app that is not a destination.
       { open: "browser", section: "email" },
       // A free-form target, which is what the allowlist exists to refuse.
@@ -143,7 +143,7 @@ describe("parseNotifyAction — a focus inside the section", () => {
   });
 
   it("does not let a focus rescue a pair the allowlist refuses", () => {
-    expect(parseNotifyAction({ open: "settings", section: "system", focus: "anthropicAccounts" })).toBeNull();
+    expect(parseNotifyAction({ open: "settings", section: "about", focus: "anthropicAccounts" })).toBeNull();
     expect(parseNotifyAction({ open: "browser", section: "ai", focus: "anthropicAccounts" })).toBeNull();
   });
 
@@ -176,7 +176,7 @@ describe("notifyOwner", () => {
   });
 
   it("re-checks the destination here, so a caller cannot widen the allowlist", async () => {
-    await notifyOwner("hi", { open: "settings", section: "system" } as unknown as typeof OPEN_EMAIL_SETTINGS);
+    await notifyOwner("hi", { open: "settings", section: "about" } as unknown as typeof OPEN_EMAIL_SETTINGS);
     expect(pushed).toEqual([{ type: "notify", message: "hi" }]);
   });
 });

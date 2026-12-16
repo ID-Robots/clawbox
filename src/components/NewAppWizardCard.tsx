@@ -114,6 +114,7 @@ interface PlannerDraft {
   name: string;
   brief: string;
   template: NewAppTemplate;
+  stack: string;
   projectDir: string;
   images: { name: string; path: string }[];
 }
@@ -129,6 +130,7 @@ function readDraft(): PlannerDraft | null {
       name: typeof d.name === "string" ? d.name : "",
       brief: typeof d.brief === "string" ? d.brief : "",
       template: NEW_APP_TEMPLATES.includes(d.template as NewAppTemplate) ? (d.template as NewAppTemplate) : DEFAULT_NEW_APP_TEMPLATE,
+      stack: typeof d.stack === "string" ? d.stack : "",
       projectDir: typeof d.projectDir === "string" ? d.projectDir : "",
       images: Array.isArray(d.images)
         ? d.images.filter((i): i is { name: string; path: string } => !!i && typeof i.name === "string" && typeof i.path === "string" && !!i.path)
@@ -148,9 +150,9 @@ function writeDraft(draft: PlannerDraft | null): void {
   }
 }
 
-/** Nothing worth keeping: no name, no brief, no pictures. */
-function draftIsEmpty(d: Pick<PlannerDraft, "name" | "brief" | "images">): boolean {
-  return !d.name.trim() && !d.brief.trim() && d.images.length === 0;
+/** Nothing worth keeping: no name, no brief, no stack, no pictures. */
+function draftIsEmpty(d: Pick<PlannerDraft, "name" | "brief" | "stack" | "images">): boolean {
+  return !d.name.trim() && !d.brief.trim() && !d.stack.trim() && d.images.length === 0;
 }
 
 /**
@@ -446,6 +448,7 @@ export default function NewAppWizardCard({
   const [name, setName] = useState(draft?.name ?? "");
   const [brief, setBrief] = useState(draft?.brief ?? "");
   const [template, setTemplate] = useState<NewAppTemplate>(draft?.template ?? DEFAULT_NEW_APP_TEMPLATE);
+  const [stack, setStack] = useState(draft?.stack ?? "");
   const [projectDir, setProjectDir] = useState(initialProject ?? draft?.projectDir ?? "");
   const [images, setImages] = useState<PlannerImage[]>(() => (draft?.images ?? []).map((i) => ({ key: nextImageKey(), name: i.name, path: i.path })));
   const [error, setError] = useState<string | null>(null);
@@ -499,7 +502,7 @@ export default function NewAppWizardCard({
   for (let i = images.length - 1; i >= 0; i -= 1) {
     if (images[i].uploading || !images[i].path) savedBrief = renumberImageTokens(savedBrief, i + 1);
   }
-  const draftJson = JSON.stringify({ mode, name, brief: savedBrief, template, projectDir, images: stableImages });
+  const draftJson = JSON.stringify({ mode, name, brief: savedBrief, template, stack, projectDir, images: stableImages });
   // The draft as storage holds it now — what the planner opened with, then
   // every write. A close writes only when what is on screen differs from it.
   const writtenRef = useRef<string>(draftJson);
@@ -828,7 +831,7 @@ export default function NewAppWizardCard({
       if (!trimmedName) { nameRef.current?.focus(); return setError(t("codingAgent.newNameRequired")); }
       if (trimmedName.length > NEW_APP_NAME_MAX) return setError(t("codingAgent.newNameTooLong", { max: NEW_APP_NAME_MAX }));
       if (!trimmedBrief) return setError(t("codingAgent.newWhatRequired"));
-      dispatchChatMessage(buildNewAppPrompt({ name: trimmedName, description: trimmedBrief, template }, opts));
+      dispatchChatMessage(buildNewAppPrompt({ name: trimmedName, description: trimmedBrief, template, stack }, opts));
     }
     setError(null);
     // Handed over: the draft has done its job.
@@ -845,8 +848,11 @@ export default function NewAppWizardCard({
     setImages([]);
     setBrief("");
     setName("");
+    setStack("");
     setError(null);
     writeDraft(null);
+    // Storage holds no draft now: the same text typed again must be written.
+    writtenRef.current = "";
     setSavedAt(null);
     editorRef.current?.focus();
   };
@@ -1241,6 +1247,18 @@ export default function NewAppWizardCard({
                     </option>
                   ))}
                 </select>
+              </label>
+              <label className={`${SIDE_LABEL} mt-3 block`}>
+                {t("codingAgent.newStackLabel")}
+                <input
+                  type="text"
+                  value={stack}
+                  onChange={(e) => setStack(e.target.value)}
+                  maxLength={100}
+                  placeholder={t("codingAgent.newStackPlaceholder")}
+                  data-testid="coding-agent-new-stack"
+                  className={`${FIELD} mt-1.5 normal-case tracking-normal font-normal`}
+                />
               </label>
             </section>
           )}

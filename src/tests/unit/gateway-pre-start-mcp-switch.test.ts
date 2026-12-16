@@ -192,3 +192,42 @@ describe.skipIf(!canRun)("gateway-pre-start.sh — the MCP switch", () => {
     expect(servers()).toEqual({ other: { url: "http://example.invalid" } });
   });
 });
+
+// TASK-2938: without mcp.sessionIdleTtlMs OpenClaw keeps every chat session's
+// MCP runtime for the gateway's lifetime. The block sets 15 min when the key is
+// absent and never touches an owner's value.
+describe.skipIf(!canRun)("gateway-pre-start.sh — the MCP session idle TTL", () => {
+  const ttl = () => (readConfig().mcp as { sessionIdleTtlMs?: number }).sessionIdleTtlMs;
+
+  it("sets 900000 when the key is absent, also when the registration is already current", () => {
+    writeFileSync(configPath, "{}");
+    let r = run();
+    expect(r.status, r.out).toBe(0);
+    expect(ttl()).toBe(900_000);
+    expect(r.out).toMatch(/Set mcp\.sessionIdleTtlMs to 900000/);
+    // An upgraded box: current registration, no TTL yet.
+    const cfg = readConfig() as { mcp: Record<string, unknown> };
+    delete cfg.mcp.sessionIdleTtlMs;
+    writeFileSync(configPath, JSON.stringify(cfg));
+    r = run();
+    expect(r.status, r.out).toBe(0);
+    expect(ttl()).toBe(900_000);
+    expect(r.out).not.toMatch(/Updated MCP server registration/);
+    // The next start writes nothing.
+    const before = readFileSync(configPath, "utf-8");
+    r = run();
+    expect(readFileSync(configPath, "utf-8")).toBe(before);
+    expect(r.out).toMatch(/already current, skipping write/);
+  });
+
+  it("keeps an owner's value, 0 included", () => {
+    for (const value of [0, 60_000]) {
+      writeFileSync(configPath, JSON.stringify({ mcp: { sessionIdleTtlMs: value } }));
+      const r = run();
+      expect(r.status, r.out).toBe(0);
+      expect(ttl()).toBe(value);
+      expect(servers()?.clawbox).toBeTruthy();
+      expect(r.out).not.toMatch(/sessionIdleTtlMs/);
+    }
+  });
+});

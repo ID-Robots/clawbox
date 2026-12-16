@@ -362,11 +362,6 @@ export async function withSpeechQueue(work: () => Promise<Response>): Promise<Re
   return asTheOneSynthesis(work);
 }
 
-/** For tests: how many syntheses are admitted right now. */
-export function admittedSyntheses(): number {
-  return admitted;
-}
-
 /**
  * Speak a reply through the chain: the engine the Voice tab put first, then
  * the other, so a box whose cloud voice is down still answers from itself

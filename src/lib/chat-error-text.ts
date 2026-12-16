@@ -380,6 +380,8 @@ export function describeFallbackReply(context: ChatRunFailureContext): string | 
   const message = providerMessageFromDetail(context.detail);
   const quoted = message ? ` (“${message}”)` : "";
   const because = (() => {
+    // Ahead of the quote every other reason gets: the core's line names an npm command.
+    if (codexUpdateRequired(context.detail ?? "")) return `${picked} needs a newer Codex than this box runs. ${CODEX_UPDATE_REMEDY}, to get ${picked} back.`;
     switch (reason) {
       case "auth":
       case "auth_permanent": {
@@ -476,6 +478,36 @@ export function isPictureRefused(raw: string): boolean {
 }
 
 /**
+ * The Codex plugin's refusal of a model its Codex is too old for (TASK-3485),
+ * in the core's words (`@openclaw/codex`, app-server/usage-limit-error.ts):
+ *
+ *     gpt-6.3-astra needs a newer Codex than 0.174.0. Update your global Codex
+ *     with "npm i -g @openai/codex", then restart the Gateway. Or choose
+ *     another model.
+ *
+ * That remedy is a developer's laptop's. On a box the npm command fails with
+ * EACCES, and the newer Codex arrives with a ClawBox update instead
+ * (config/codex-target.txt, which the update installs) — so the owner is told
+ * that, and never to run npm. The model id is kept when the line names one,
+ * and only if `sanitizeErrorMessage` would show it: a credential- or
+ * UUID-shaped capture reads as no name at all.
+ */
+const CODEX_UPDATE_RE = /(?<![\w.:/-])([A-Za-z0-9][\w.:/-]{0,95}) needs a newer Codex\b/;
+
+function codexUpdateRequired(raw: string): { model: string } | null {
+  if (!raw.includes("needs a newer Codex")) return null;
+  const match = CODEX_UPDATE_RE.exec(raw);
+  return { model: match ? sanitizeErrorMessage(modelLabel(match[1])) ?? "" : "" };
+}
+
+const CODEX_UPDATE_REMEDY = "A ClawBox update brings it: update the box in Settings, under System Update";
+
+function codexUpdateSentence(model: string, fallback: string | undefined): string {
+  const named = model || modelLabel(fallback);
+  return `That message did not go through — ${named} needs a newer Codex than this box runs. ${CODEX_UPDATE_REMEDY}, then send it again. Or pick another model in the header.`;
+}
+
+/**
  * There is no sign-in to refuse (see `missingCredential`). Its own sentence,
  * not `CREDENTIAL_REJECTED`: the gateway tags this failure `reason=auth` too,
  * but "not accepting this box's sign-in any more" is false here — nobody was
@@ -483,6 +515,17 @@ export function isPictureRefused(raw: string): boolean {
  * things that do: connect the provider, or pick a model the box can reach.
  */
 const NO_SIGN_IN = "That message did not go through — this box has no working sign-in for the provider this chat is set to. Connect it again in Settings, under Providers, or pick another model in the header, then send it again.";
+
+/**
+ * A trial ClawBox's ClawBox AI connection did not work (TASK-3377): missing, or
+ * refused. The claim set it up and the visitor has no sign-in of their own to
+ * repair, so the sentence says what happened and that it is not theirs to
+ * fix — no button, no Settings.
+ */
+export const TRIAL_CLAWAI_FAILURE_TEXT = "That message did not go through — ClawBox AI did not accept this trial ClawBox's connection just now. There is nothing for you to fix: try again in a few minutes.";
+
+/** The claim's ClawBox AI setup was still running when the held message's wait ran out. */
+export const TRIAL_CLAWAI_NOT_READY_TEXT = "That message was not sent — ClawBox AI is still being set up on this trial ClawBox, and it is taking longer than usual. Try again in a few minutes.";
 
 function noSignInSentence(provider: string | undefined): string {
   if (!provider?.trim()) return NO_SIGN_IN;
@@ -567,6 +610,12 @@ export interface ChatFailureWords {
    * that says which allowance is spent and when it frees up (TASK-1602).
    */
   clawaiUsage?: ClawaiUsage | null;
+  /**
+   * A trial ClawBox (`/setup-api/users/me` said `trial: true`; unknown is not
+   * one): a ClawBox AI connection that is missing or refused, or a plan it
+   * refused, reads as `TRIAL_CLAWAI_FAILURE_TEXT`, with no sign-in button.
+   */
+  trial?: boolean;
 }
 
 type Say = (key: string, params?: Record<string, string | number>) => string;
@@ -796,6 +845,10 @@ export function describeChatFailure(raw: unknown, context?: ChatRunFailureContex
   // The turn's own error only: a fallback attempt's detail must not answer
   // for the requested model's (a missing credential is not cured by a resend).
   if (isSkillsReloadRace(requestedAttempt(text) ?? text)) return SKILLS_RELOAD;
+  // The picked model's own attempt only, for the same reason: ahead of the
+  // sanitizer, which would otherwise relay the core's "npm i -g" advice as is.
+  const codexUpdate = codexUpdateRequired(requestedAttempt(text) ?? evidence);
+  if (codexUpdate) return codexUpdateSentence(codexUpdate.model, context?.model);
   // Ahead of everything that reads the reason or a status: the gateway tags a
   // missing sign-in `reason=auth`, which the refused-credential rule below
   // would answer with a sentence that is false here, and its line quotes a
@@ -807,8 +860,11 @@ export function describeChatFailure(raw: unknown, context?: ChatRunFailureContex
   // and name the fallback's provider as "the provider this chat is set to".
   const missing = missingCredential(requestedAttempt(text) ?? evidence);
   if (missing) {
-    if (clawaiSignInFailure(text, context) === "missing") return CLAWAI_SIGN_IN_SENTENCE.missing;
-    return noSignInSentence(missing.provider ?? context?.provider ?? providerFromRef(context?.model));
+    if (clawaiSignInFailure(text, context) === "missing") return words?.trial ? TRIAL_CLAWAI_FAILURE_TEXT : CLAWAI_SIGN_IN_SENTENCE.missing;
+    const provider = missing.provider ?? context?.provider ?? providerFromRef(context?.model);
+    // A trial's chat is ClawBox AI's unless the line names another provider.
+    if (words?.trial && !provider?.trim()) return TRIAL_CLAWAI_FAILURE_TEXT;
+    return noSignInSentence(provider);
   }
   // Ahead of the rate limit: a spent allowance also arrives as a 429, and the
   // generic "wait a minute" is exactly the wrong advice for a window that frees
@@ -831,7 +887,8 @@ export function describeChatFailure(raw: unknown, context?: ChatRunFailureContex
   // cover: the remedy is the ClawBox AI sign-in, which the chat offers as a
   // button under this line (`chatFailureNote`).
   const clawai = clawaiSignInFailure(text, context);
-  if (clawai) return CLAWAI_SIGN_IN_SENTENCE[clawai];
+  // On a trial none of them is the visitor's to sign in again, the plan's included.
+  if (clawai) return words?.trial ? TRIAL_CLAWAI_FAILURE_TEXT : CLAWAI_SIGN_IN_SENTENCE[clawai];
   // Before the sanitizer: the raw rate-limit wording would itself pass the leak
   // rules ("API rate limit reached…" carries no path or handle), so without
   // this the customer would get that bare operator line instead of the calm,
@@ -843,6 +900,8 @@ export function describeChatFailure(raw: unknown, context?: ChatRunFailureContex
   // leak rules and be relayed verbatim — which is exactly the bubble TASK-419
   // is about.
   if (isCredentialRejected(evidence) || context?.reason === "auth" || context?.reason === "auth_permanent") {
+    // On a trial, a refusal that names no other provider is ClawBox AI's.
+    if (words?.trial && isClawaiTurn(context) !== false) return TRIAL_CLAWAI_FAILURE_TEXT;
     return CREDENTIAL_REJECTED;
   }
   // Before the sanitizer: "Model does not support images" carries no path or
@@ -881,7 +940,9 @@ export interface ChatFailureNote {
 export function chatFailureNote(raw: unknown, context?: ChatRunFailureContext, words?: ChatFailureWords): ChatFailureNote {
   const text = describeChatFailure(raw, context, words);
   if (isAccountQuotaFailure(raw, context)) return { text, variant: "notice" };
-  if (clawaiSignInFailure(raw, context)) return { text, actions: { signInClawai: true } };
+  const clawai = clawaiSignInFailure(raw, context);
+  // A trial's missing or refused connection, or its plan, is not the visitor's to sign in again.
+  if (clawai && !words?.trial) return { text, actions: { signInClawai: true } };
   return { text };
 }
 

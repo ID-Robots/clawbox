@@ -25,6 +25,7 @@ import { useT } from "@/lib/i18n";
 import { isLive } from "@/lib/coding-agent-status";
 import { renderText } from "@/lib/chat-markdown";
 import { MAX_TEAM_CI_ROUNDS } from "@/lib/coding-ci-limits";
+import { FIX_CAP_REASON_KEYS, type FixCapStop } from "@/lib/coding-fix-rounds";
 import { taskProgress, teamGraph } from "@/lib/coding-agent-graph";
 import type { CodingProvider } from "@/lib/coding-provider";
 import type { ModelRole } from "@/lib/coding-role-models";
@@ -120,6 +121,8 @@ export interface TeamView {
   goal: string;
   projectId: string | null;
   directory: string;
+  /** The project folder, on a team that works in a copy of its own (`directory`). */
+  copyOf?: string;
   status: "queued" | "planning" | "working" | "reviewing" | "done" | "failed" | "stopped";
   /** A queued team's place in line (1 is next). Absent from an older server, and on any other team. */
   queuePosition?: number;
@@ -141,6 +144,9 @@ export interface TeamView {
   repoMap?: { files: string[]; entryPoints: string[]; testCommands: string[]; gotchas: string[] } | null;
   /** The one review of the merged result, when the shape asked for it. */
   finalReview?: { verdict: "accepted" | "rejected"; notes: string; at: number } | null;
+  /** The cap on each task's fix rounds, frozen when the team was made (0 = off), and where it stopped the team for the owner (TASK-3448). Absent from an older server. */
+  fixRoundCap?: number;
+  fixCap?: FixCapStop | null;
   /** The pull request the goal asked for, once the orchestrator opened it (coding-team-board.ts TeamPr). Absent from an older server. */
   pr?: {
     number: number;
@@ -506,6 +512,26 @@ export default function CodingTeamPage({ teamId, team: known, runs, onOpenRun, o
         )}
         <p className="mt-2 text-[11px] text-[var(--text-muted)] break-words" data-testid="coding-team-meta">{meta.join(" · ")}</p>
       </div>
+
+      {/* 1b. NEEDS YOU: where the fix-round cap stopped the team (TASK-3448) —
+          the count, the reason in the owner's language, and the choices. */}
+      {team.fixCap && (
+        <div className={`mt-3 ${CARD_SURFACE} px-4 py-3`} data-testid="coding-team-fix-cap" data-source={team.fixCap.source}>
+          <p className={SECTION_LABEL}>
+            {t("codingAgent.fixCap.title")}
+            <span className="normal-case tracking-normal font-normal text-[var(--text-secondary)]"> · {t("codingAgent.reviewState.needsOwner")}</span>
+          </p>
+          <p className="mt-1.5 text-xs text-[var(--text-secondary)]" data-testid="coding-team-fix-cap-count">
+            {t("codingAgent.fixCap.count", { count: team.fixCap.rounds, max: team.fixCap.max })}
+          </p>
+          <p className="mt-1.5 text-[11px] break-words text-amber-300/90" data-testid="coding-team-fix-cap-reason">
+            {t(FIX_CAP_REASON_KEYS[team.fixCap.source], { task: team.fixCap.taskId ?? "" })}
+          </p>
+          <p className="mt-1.5 text-[11px] break-words text-[var(--text-secondary)]" data-testid="coding-team-fix-cap-choices">
+            {t("codingAgent.fixCap.choices")}
+          </p>
+        </div>
+      )}
 
       {/* 2. PHASE: how far along, in one line and a bar; the alerts as one amber line. */}
       <div className={`mt-3 ${CARD_SURFACE} px-4 py-3`} data-testid="coding-team-phase" data-done={done} data-total={progress.total}>

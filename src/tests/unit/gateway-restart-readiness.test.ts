@@ -209,7 +209,10 @@ describe("restartGateway when the restart outlives its client", () => {
     vi.useFakeTimers();
   });
 
-  afterEach(() => {
+  afterEach(async () => {
+    // A restart still pending at a case's end is let go at its budget, so the
+    // process-wide tracker starts the next case empty.
+    await vi.advanceTimersByTimeAsync(400_000);
     vi.useRealTimers();
     delete process.env.CLAWBOX_EDITION;
     delete process.env.CLAWBOX_EDITION_FILE;
@@ -478,6 +481,207 @@ describe("restartGateway when the restart outlives its client", () => {
     await vi.advanceTimersByTimeAsync(1_000);
     await expect(fixed).resolves.toBe("completed");
     expect(doctorSpawned()).toBe(true);
+  });
+
+  it("holds a settings restart until the repair's doctor, whose stop came first, is over", async () => {
+    // The repair's stop is still on its way to systemd (sudo not yet through)
+    // when a settings save restarts the gateway: the restart must not reach
+    // systemd first, where the stop would cancel it.
+    const { restartGateway } = await load();
+    const { DEFAULT_REPAIR_DEPS } = await import("@/lib/gateway-repair");
+    const order: string[] = [];
+    let stopThrough: (() => void) | null = null;
+    execFileMock.mockImplementation((_cmd: string, args: string[], _opts: unknown, cb: ExecCallback) => {
+      if (args.includes("stop")) {
+        order.push("stop asked");
+        stopThrough = () => { order.push("stop through"); cb(null, { stdout: "", stderr: "" }); };
+        return;
+      }
+      if (args.includes("restart")) order.push("restart");
+      if (args.includes("show")) {
+        cb(null, { stdout: "Job=\nActiveState=inactive\nSubState=dead\nResult=success\n", stderr: "" });
+        return;
+      }
+      cb(null, { stdout: "", stderr: "" });
+    });
+    let doctorOver = false;
+    const doctor = DEFAULT_REPAIR_DEPS.doctor().then((o) => { doctorOver = true; order.push("doctor over"); return o; });
+    const restart = restartGateway({ awaitReady: false });
+    try {
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(order).toEqual(["stop asked"]);
+    } finally {
+      // Never leave the process-wide hold taken for the tests after this one.
+      stopThrough?.();
+      await vi.advanceTimersByTimeAsync(1_000);
+    }
+    await expect(doctor).resolves.toBe("completed");
+    await restart;
+    expect(doctorOver).toBe(true);
+    expect(order).toEqual(["stop asked", "stop through", "doctor over", "restart"]);
+  });
+
+  it("sends ONE restart to systemd for the settings save doctor held and the repair's own restart after it", async () => {
+    // On a board both reached systemd 2-13 ms apart once the hold let go, and
+    // the second killed the first's pre-start.
+    const { restartGateway } = await load();
+    const { DEFAULT_REPAIR_DEPS } = await import("@/lib/gateway-repair");
+    let restarts = 0;
+    let restartThrough: (() => void) | null = null;
+    execFileMock.mockImplementation((_cmd: string, args: string[], _opts: unknown, cb: ExecCallback) => {
+      if (args.includes("restart")) {
+        restarts += 1;
+        restartThrough = () => cb(null, { stdout: "", stderr: "" });
+        return;
+      }
+      if (args.includes("show")) {
+        cb(null, { stdout: "Job=\nActiveState=inactive\nSubState=dead\nResult=success\n", stderr: "" });
+        return;
+      }
+      cb(null, { stdout: "", stderr: "" });
+    });
+    const doctor = DEFAULT_REPAIR_DEPS.doctor();
+    // A settings save answers early (restartGatewayAnsweringEarly): no port wait of its own.
+    const save = restartGateway({ awaitReady: false });
+    await vi.advanceTimersByTimeAsync(1_000);
+    await expect(doctor).resolves.toBe("completed");
+    // The repair's step (b), with the save's restart let go and still running.
+    const repair = DEFAULT_REPAIR_DEPS.restartGateway();
+    await vi.advanceTimersByTimeAsync(1_000);
+    try {
+      expect(restarts).toBe(1);
+    } finally {
+      restartThrough?.();
+    }
+    await expect(Promise.all([save, repair])).resolves.toEqual([undefined, undefined]);
+    expect(restarts).toBe(1);
+    // The repair still waited for the gateway to listen before it answered.
+    expect(waitForPortOpenMock).toHaveBeenCalledTimes(1);
+    // A later restart is its own again.
+    const later = restartGateway({ awaitReady: false });
+    await vi.advanceTimersByTimeAsync(1_000);
+    restartThrough?.();
+    await later;
+    expect(restarts).toBe(2);
+  });
+
+  it("answers a settings save held behind a long doctor within its budget, and still restarts ONCE after doctor", async () => {
+    // Doctor ran 67-69 s on a board: a save waiting on it unbounded answered
+    // after 97-112 s, past a tunnel's ~100 s.
+    const { restartGateway, GatewayNotReadyError } = await load();
+    const { holdGatewayRestarts, gatewayRestartInFlight } = await import("@/lib/gateway-restart-tracker");
+    const { DEFAULT_REPAIR_DEPS } = await import("@/lib/gateway-repair");
+    let restarts = 0;
+    let restartThrough = null as (() => void) | null;
+    execFileMock.mockImplementation((_cmd: string, args: string[], _opts: unknown, cb: ExecCallback) => {
+      if (args.includes("restart")) {
+        restarts += 1;
+        restartThrough = () => cb(null, { stdout: "", stderr: "" });
+        return;
+      }
+      cb(null, { stdout: "", stderr: "" });
+    });
+    const quiet = vi.spyOn(console, "error").mockImplementation(() => {});
+    const release = holdGatewayRestarts();
+    let saved: unknown = "pending";
+    try {
+      restartGateway().then(() => { saved = null; }, (e: unknown) => { saved = e; });
+      await vi.advanceTimersByTimeAsync(31_000);
+      expect(saved).toBeInstanceOf(GatewayNotReadyError);
+      expect((saved as Error).message).toMatch(/repair is still running/);
+      // Not handed to systemd while doctor holds it, and still on its way.
+      expect(restarts).toBe(0);
+      expect(gatewayRestartInFlight()).toBe(true);
+    } finally {
+      release();
+    }
+    await vi.advanceTimersByTimeAsync(0);
+    expect(restarts).toBe(1);
+    // The repair's own restart after doctor shares it.
+    const repair = DEFAULT_REPAIR_DEPS.restartGateway();
+    await vi.advanceTimersByTimeAsync(1_000);
+    restartThrough?.();
+    await expect(repair).resolves.toBeUndefined();
+    expect(restarts).toBe(1);
+    quiet.mockRestore();
+  });
+
+  it("keeps a restart systemd still holds in flight for the repair after the answer gave up, until the job settles", async () => {
+    // Client (60 s) and settle budget (30 s) both outlasted: the caller hears
+    // "still restarting", but doctor's stop must not cancel the pending job.
+    const { restartGateway, GatewayNotReadyError } = await load();
+    const { DEFAULT_REPAIR_DEPS } = await import("@/lib/gateway-repair");
+    const pending = "Job=4711\nActiveState=deactivating\nSubState=stop-sigterm\nResult=success\n";
+    let settledJob = false;
+    execFileMock.mockImplementation((_cmd: string, args: string[], _opts: unknown, cb: ExecCallback) => {
+      if (args.includes("restart")) {
+        cb(timedOut());
+        return;
+      }
+      if (args.includes("show")) {
+        cb(null, { stdout: settledJob ? "Job=\nActiveState=active\nSubState=running\nResult=success\n" : pending, stderr: "" });
+        return;
+      }
+      cb(null, { stdout: "", stderr: "" });
+    });
+    const quiet = [vi.spyOn(console, "warn"), vi.spyOn(console, "error")].map((s) => s.mockImplementation(() => {}));
+    const restarted = restartGateway().then(() => null, (e: unknown) => e);
+    await vi.advanceTimersByTimeAsync(35_000);
+    expect(await restarted).toBeInstanceOf(GatewayNotReadyError);
+    expect(DEFAULT_REPAIR_DEPS.restartInFlight()).toBe(true);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(DEFAULT_REPAIR_DEPS.restartInFlight()).toBe(true);
+    settledJob = true;
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(DEFAULT_REPAIR_DEPS.restartInFlight()).toBe(false);
+
+    // A job that never settles is let go at the unit's stop-and-start budget.
+    settledJob = false;
+    const again = restartGateway().then(() => null, (e: unknown) => e);
+    await vi.advanceTimersByTimeAsync(35_000);
+    expect(await again).toBeInstanceOf(GatewayNotReadyError);
+    expect(DEFAULT_REPAIR_DEPS.restartInFlight()).toBe(true);
+    await vi.advanceTimersByTimeAsync(365_000);
+    expect(DEFAULT_REPAIR_DEPS.restartInFlight()).toBe(false);
+    quiet.forEach((s) => s.mockRestore());
+  });
+
+  it("keeps a restart systemd never answered about in flight for the repair too, until the job settles", async () => {
+    // The client gave up and `systemctl show` answered nothing: the caller
+    // hears a failure, but the job may still be pending, so no doctor yet.
+    const { restartGateway } = await load();
+    const { DEFAULT_REPAIR_DEPS } = await import("@/lib/gateway-repair");
+    let answers = false;
+    execFileMock.mockImplementation((_cmd: string, args: string[], _opts: unknown, cb: ExecCallback) => {
+      if (args.includes("restart")) {
+        cb(timedOut());
+        return;
+      }
+      if (args.includes("show")) {
+        if (answers) cb(null, { stdout: "Job=\nActiveState=active\nSubState=running\nResult=success\n", stderr: "" });
+        else cb(new Error("Failed to connect to bus"));
+        return;
+      }
+      cb(null, { stdout: "", stderr: "" });
+    });
+    const quiet = [vi.spyOn(console, "warn"), vi.spyOn(console, "error")].map((s) => s.mockImplementation(() => {}));
+    const restarted = restartGateway().then(() => null, (e: unknown) => e);
+    await vi.advanceTimersByTimeAsync(35_000);
+    expect(await restarted).toMatchObject({ name: "GatewayRestartFailedError" });
+    expect(DEFAULT_REPAIR_DEPS.restartInFlight()).toBe(true);
+    answers = true;
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(DEFAULT_REPAIR_DEPS.restartInFlight()).toBe(false);
+
+    // Never answered at all: let go at the unit's stop-and-start budget.
+    answers = false;
+    const again = restartGateway().then(() => null, (e: unknown) => e);
+    await vi.advanceTimersByTimeAsync(35_000);
+    expect(await again).toMatchObject({ name: "GatewayRestartFailedError" });
+    expect(DEFAULT_REPAIR_DEPS.restartInFlight()).toBe(true);
+    await vi.advanceTimersByTimeAsync(365_000);
+    expect(DEFAULT_REPAIR_DEPS.restartInFlight()).toBe(false);
+    quiet.forEach((s) => s.mockRestore());
   });
 
   it("still fails at once on a restart systemd refused", async () => {

@@ -43,6 +43,8 @@ export function primeRadiantServerCommand(): string {
   const env = [
     "CLAWBOX_TEST_MODE=1",
     "PRIME_RADIANT_FLASH_STUB=1",
+    // The smoke starts from an empty wiki and counts the pages it writes: no starter pages.
+    "PRIME_RADIANT_STARTER_PAGES=0",
     "CLAWBOX_SKIP_BOOT_JOBS=1",
     `CLAWBOX_ROOT=${q(root)}`,
     `HOME=${q(path.join(root, "home"))}`,

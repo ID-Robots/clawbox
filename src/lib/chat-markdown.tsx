@@ -1,5 +1,6 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { EMBED_PENDING_RE, EMBED_SHORTCODE_RE, embedAttributes, withoutEmbedShortcodes } from "@/lib/speech-text";
+import { copyToClipboard } from "@/lib/clipboard";
 
 function isSafeHref(url: string): boolean {
   try {
@@ -15,12 +16,26 @@ function isSafeHref(url: string): boolean {
  *
  * `[label](url)` was already a link; a pasted `https://…` was not, and the
  * mascot chat is where the agent hands over tunnel links, PR urls and docs.
- * Deliberately narrow: http/https, plus `www.`-prefixed hosts. Bare domains
- * are NOT matched, because chat is full of `index.js`, `page.tsx` and
- * `config.json`, and linkifying those would turn ordinary filenames into
- * broken links.
+ * http/https, `www.`-prefixed hosts, and an address written without a scheme
+ * ("create one at myaccount.google.com/apppasswords") when its host ends in
+ * one of WEB_ENDINGS. Chat is full of `index.js`, `page.tsx` and
+ * `config.json`, so the endings are a short list of web endings that are not
+ * file extensions or words (no js, md, py, sh, me, it), and no `info`, which
+ * would link `console.info` and `logger.info`: a filename stays text.
+ * A host glued to `@`, `/`, `.`, `~` or a letter (any script, so `münchen.de`
+ * is not cut to `nchen.de`) is not one: a mail address (also `a.dev+tag@…`), a
+ * path, `done.Next`; a quote mark or a dash beside it is not a letter. Endings
+ * match lowercase only.
  */
-const BARE_URL_RE = /(https?:\/\/[^\s<>"'`]+|www\.[^\s<>"'`]+)/g;
+const WEB_ENDINGS = "com|org|net|io|dev|ai|app|co|eu|bg|de|uk|tech|cloud|local";
+const WORDISH = "\\p{L}\\p{N}\\p{M}_";
+const BARE_HOST_SRC =
+  `(?<![${WORDISH}@./~:-])(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?\\.)+(?:${WEB_ENDINGS})(?![${WORDISH}@+-]|\\.[${WORDISH}-])` +
+  `(?::\\d{1,5})?(?:[/?#][^\\s<>"'\`]*)?`;
+const URL_SRC = `https?:\\/\\/[^\\s<>"'\`]+|www\\.[^\\s<>"'\`]+|${BARE_HOST_SRC}`;
+const BARE_URL_RE = new RegExp(`(${URL_SRC})`, "gu");
+/** A code span holding nothing but one address. */
+const WHOLE_URL_RE = new RegExp(`^(?:${URL_SRC})$`, "u");
 
 /**
  * Trailing punctuation belongs to the SENTENCE, not the URL — "see https://x.dev."
@@ -31,7 +46,7 @@ function trimUrlTail(url: string): string {
   let end = url.length;
   while (end > 0) {
     const ch = url[end - 1];
-    if (".,;:!?".includes(ch)) { end--; continue; }
+    if (".,;:!?”’»".includes(ch)) { end--; continue; }
     if (ch === ")" || ch === "]") {
       const open = ch === ")" ? "(" : "[";
       const slice = url.slice(0, end);
@@ -56,7 +71,40 @@ function trimUrlTail(url: string): string {
  * Parsing normalises a little (a bare host gains its trailing slash,
  * non-ASCII path characters are percent-encoded); the browser does exactly
  * that at navigation anyway, and the visible link stays what was pasted.
+ * An address without a scheme gains one before parsing: http:// for a
+ * `.local` host (the box on the LAN serves no TLS), https:// otherwise, and
+ * always https:// for a `www.` address, as before.
  */
+function urlHref(raw: string): string | null {
+  let candidate = raw;
+  if (!/^https?:\/\//.test(raw)) {
+    const host = raw.split(/[:/?#]/)[0];
+    candidate = `${host.endsWith(".local") && !raw.startsWith("www.") ? "http" : "https"}://${raw}`;
+  }
+  try {
+    const parsed = new URL(candidate);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
+    return parsed.href;
+  } catch {
+    // `https://` with nothing behind it, or a host the parser refuses: not
+    // a link. The text stays in the sentence as it was.
+    return null;
+  }
+}
+
+/**
+ * A page that shows third-party text (a skill's documentation) allows https
+ * links only. The rule is applied here, where a link is drawn, so it holds
+ * however the address was written: a markdown link, an address in the text or
+ * one in a code span.
+ */
+export const HttpsLinksOnly = React.createContext(false);
+
+/** Draws `link`, or only its `text` when the page allows https links only and `href` is not one. */
+function LinkGate({ href, link, text }: { href: string; link: React.ReactNode; text: React.ReactNode }) {
+  return <>{React.useContext(HttpsLinksOnly) && !/^https:\/\//i.test(href.trim()) ? text : link}</>;
+}
+
 function linkifyPlain(text: string, keyPrefix: string): React.ReactNode {
   if (!text) return text;
   BARE_URL_RE.lastIndex = 0;
@@ -68,28 +116,16 @@ function linkifyPlain(text: string, keyPrefix: string): React.ReactNode {
   while ((m = BARE_URL_RE.exec(text)) !== null) {
     const raw = trimUrlTail(m[0]);
     if (!raw) continue;
-    const candidate = raw.startsWith("www.") ? `https://${raw}` : raw;
-    let href: string;
-    try {
-      const parsed = new URL(candidate);
-      if (parsed.protocol !== "http:" && parsed.protocol !== "https:") continue;
-      href = parsed.href;
-    } catch {
-      // `https://` with nothing behind it, or a host the parser refuses: not
-      // a link. The text stays in the sentence as it was.
-      continue;
-    }
+    const href = urlHref(raw);
+    if (!href) continue;
     if (m.index > last) out.push(text.slice(last, m.index));
     out.push(
-      <a
+      <LinkGate
         key={`${keyPrefix}-url-${m.index}`}
         href={href}
-        target="_blank"
-        rel="noopener noreferrer"
-        className="text-[#f97316] underline break-all"
-      >
-        {raw}
-      </a>,
+        text={raw}
+        link={<a href={href} target="_blank" rel="noopener noreferrer" className="text-[#f97316] underline break-all">{raw}</a>}
+      />,
     );
     last = m.index + raw.length;
   }
@@ -99,13 +135,19 @@ function linkifyPlain(text: string, keyPrefix: string): React.ReactNode {
 
 export function renderInline(text: string, keyPrefix: string) {
   const parts = text.split(/(```[\s\S]*?```|`[^`\n]+`|\*\*[^*]+\*\*|\*[^*]+\*|\[[^\]]+\]\([^)]+\))/g);
-  return parts.map((seg, j) => {
+  const drawn = parts.map((seg, j) => {
     if (seg.startsWith('```') && seg.endsWith('```')) {
       const code = seg.slice(3, -3).replace(/^\w*\n/, '');
       return <pre key={`${keyPrefix}-${j}`} className="bg-white/[0.06] rounded-lg px-3 py-2 my-1.5 text-xs overflow-x-auto whitespace-pre-wrap break-words">{code}</pre>;
     }
     if (seg.startsWith('`') && seg.endsWith('`')) {
-      return <code key={`${keyPrefix}-${j}`} className="bg-white/[0.08] rounded px-1.5 py-px text-[0.9em]">{seg.slice(1, -1)}</code>;
+      const inner = seg.slice(1, -1);
+      const code = <code key={`${keyPrefix}-${j}`} className="bg-white/[0.08] rounded px-1.5 py-px text-[0.9em]">{inner}</code>;
+      // A span that is one address and nothing else is a link that keeps the
+      // code look; a command or a path around it (`curl https://x`) is not.
+      const href = WHOLE_URL_RE.test(inner) && trimUrlTail(inner) === inner ? urlHref(inner) : null;
+      if (!href) return code;
+      return <a key={`${keyPrefix}-${j}`} href={href} target="_blank" rel="noopener noreferrer" className="text-[#f97316] underline break-all">{code}</a>;
     }
     // Emphasis renders its own contents: `**Gravity `-11`**` reached the bubble
     // with its backticks intact — the one code span on the page drawn as
@@ -121,6 +163,13 @@ export function renderInline(text: string, keyPrefix: string) {
     }
     return <span key={`${keyPrefix}-${j}`}>{linkifyPlain(seg, `${keyPrefix}-${j}`)}</span>;
   });
+  // A link drawn above (a markdown link, a code span that is one address)
+  // goes through the https-only gate, like the addresses linkifyPlain links.
+  return drawn.map((node) =>
+    React.isValidElement<{ href: string; children: React.ReactNode }>(node) && node.type === "a"
+      ? <LinkGate key={node.key} href={node.props.href} text={node.props.children} link={node} />
+      : node,
+  );
 }
 
 /**
@@ -145,7 +194,7 @@ export function renderInline(text: string, keyPrefix: string) {
  * so whatever follows becomes its own block instead of being swallowed.
  */
 type MdBlock =
-  | { kind: "code"; code: string }
+  | { kind: "code"; code: string; lang: string }
   | { kind: "details"; summary: string; body: string }
   | { kind: "heading"; level: number; text: string }
   | { kind: "table"; header: string[] | null; rows: string[][] }
@@ -155,7 +204,149 @@ type MdBlock =
 
 type EmbedAttrs = ReturnType<typeof embedAttributes>;
 
-const FENCE_RE = /^\s*```/;
+/** A ``` or ~~~ fence: group 1 is its run of fence characters. */
+const FENCE_RE = /^\s*(`{3,}|~{3,})/;
+
+/** Whether `line` closes the fence opened by `open`: the same character, at least as many, and nothing after them. */
+function closesFence(line: string, open: string): boolean {
+  const run = /^\s*(`{3,}|~{3,})\s*$/.exec(line)?.[1];
+  return !!run && run[0] === open[0] && run.length >= open.length;
+}
+
+/**
+ * Shell commands as cards (TASK-3218). A code block is a command when its
+ * fence is tagged bash, sh or shell, or when every line of it starts with
+ * `sudo ` or `$ ` (with cards on, a `sudo ` line on its own outside a fence is
+ * a block too; a `$ ` line there is prose — "$ 20 per month"). The command is
+ * its text as written and without the line ending at its end; a block whose
+ * every line starts with `$ ` is a transcript, and loses those prompt markers.
+ * Null for anything else.
+ */
+const SHELL_LANGS = new Set(["bash", "sh", "shell"]);
+const COMMAND_LINE_RE = /^\s*(?:sudo|\$) /;
+const SUDO_LINE_RE = /^\s*sudo /;
+const PROMPT_LINE_RE = /^\s*\$ /;
+function commandText(code: string, lang: string): string | null {
+  const lines = code.split("\n");
+  const shaped = lines.some((line) => line.trim()) && lines.every((line) => !line.trim() || COMMAND_LINE_RE.test(line));
+  if (!SHELL_LANGS.has(lang.toLowerCase()) && !shaped) return null;
+  const transcript = lines.every((line) => !line.trim() || PROMPT_LINE_RE.test(line));
+  const command = (transcript ? lines.map((line) => line.replace(/^(\s*)\$ /, "$1")) : lines).join("\n").replace(/\n+$/, "");
+  return command.trim() ? command : null;
+}
+
+/**
+ * Whether a command may be offered Run (typed and run at once): only when what
+ * runs is the text as written. Not when it names a way to raise privileges
+ * (sudo, su, doas, pkexec, runuser, run0, dzdo — on any line, after `&&`, `|`
+ * or `;`, also split by quotes: `su""do`; sudoedit), nor when the shell can rewrite it into
+ * another command: any `$` (variables `$a$b`, `$(`, `${`), a backtick, a
+ * backslash escape (`\x73udo`), a glob or brace expansion (`* ? [ ] { }`:
+ * `/usr/bin/sud?`, `/usr/bin/{sudo,x}`), history expansion (`!`, a leading
+ * `^`), eval, exec, nor when it hands text to a shell or interpreter to run (sh,
+ * bash, zsh, dash, ash, ksh, csh, tcsh, fish, python, perl, ruby, node, awk,
+ * php, lua, tclsh, expect, busybox, xargs, source, fc — also with a version:
+ * lua5.4; `.` as a command; `env -S`) — as any word of it, by name or by path,
+ * so `… | base64 -d | sh` and `nohup bash -c …` are caught too.
+ * Such a command still gets Copy and Open in Terminal, where the owner reads it
+ * before pressing Enter.
+ */
+const RUN_INTERPRETER_RE = /^(?:sh|bash|zsh|dash|ash|ksh|csh|tcsh|fish|python|pypy|perl|ruby|node|nodejs|awk|gawk|mawk|nawk|php|lua|tclsh|expect|busybox|xargs|source|fc)[\d.]*$/i;
+// A `.` word where a command goes: after a line start, `|;&(` or a keyword, and then only
+// assignments (`A=b`, `A+=b`, `A=(b c)`), wrappers, options (`-p`, `--`), redirections (`2>/dev/null`,
+// `> out`) and a number (`timeout 5`).
+// No item runs over a separator `|;&()<>`: a long `|-|-…` line would make every separator restart the scan.
+// A redirection takes all the space and the target after it, never part (`(?=(x))\1` cannot backtrack), so
+// `<\t-\t<…` splits one way: no exponential backtracking.
+// Every `&` is a separator, also in `>&` (the item stops before it): a quoted `'>'&` cannot hide one, and
+// a `1>&2 1>&2 …` chain stays linear, each scan ends at the next `&`. A real `>& . f` loses Run: harmless.
+const DOT_COMMAND_RE = /(?:^|[|;&(]|\b(?:if|then|do|else|elif|while|until|time|builtin|command)\s)\s*(?:(?:[A-Za-z_]\w*\+?=(?:\([^()]*\)|[^\s|;&()<>])*|(?:env|nohup|nice|timeout|setsid|stdbuf|command|builtin|time)|-[^\s|;&()<>]*|\d*[<>]+(?=(\s*))\1(?=([^\s|;&()<>]*))\2|\d[^\s|;&()<>]*)\s+)*\.\s/m;
+export function commandRunnable(command: string): boolean {
+  // Over 4 KB: no Run. Nobody reads that much before a click, and it bounds the checks below on a crafted line.
+  if (command.length > 4096) return false;
+  // A `$ ` line left in it is a transcript's prompt beside its output: Run would run the output.
+  if (/[`\\$*?[\]{}!]|^\s*\^/m.test(command)) return false;
+  const words = command.replace(/["']/g, "");
+  if (/\b(?:sudo\w*|su|doas|pkexec|runuser|run0|dzdo|eval|exec)\b/i.test(words)) return false;
+  if (words.split(/[\s|;&()<>=]+/).some((word) => RUN_INTERPRETER_RE.test(word.replace(/^.*\//, "")))) return false;
+  // `. file` runs the file in this shell (also after a keyword, assignments or a wrapper and its
+  // options: `then . file`, `A=b . file`, `command -- . file`); `env -S` (or any prefix of
+  // --split-string) splits its text into a command line. `kept` holds a quoted span in one
+  // piece (one line, or any number: a stray quote in a comment pairs differently), so the
+  // space in `A="b c" . file` ends no word.
+  const kept = (spans: RegExp) => command.replace(spans, (span) => span.slice(1, -1).replace(/[\s|;&()<>]/g, "_")).replace(/["']/g, "");
+  return !DOT_COMMAND_RE.test(words) && !DOT_COMMAND_RE.test(kept(/"[^"\n]*"|'[^'\n]*'/g)) && !DOT_COMMAND_RE.test(kept(/"[^"]*"|'[^']*'/g))
+    && !/\benv\b[^|;&\n]*\s(?:-[a-zA-Z]*S|--s)/m.test(words);
+}
+
+/**
+ * What a command card says, handed in like `embedLabels`. Given, shell blocks
+ * are drawn as cards with Copy; `openInTerminal` and `run` add those buttons,
+ * so a page with no desktop to open a Terminal on (`/app/<id>`) leaves them out.
+ */
+export type CommandLabels = { card: string; copy: string; copied: string; openInTerminal?: string; run?: string };
+
+const COMMAND_BUTTON = "inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11.5px] font-medium cursor-pointer";
+
+/**
+ * One command: Copy; Open in Terminal — a NEW Terminal window with the
+ * command at its prompt, unsent, for the owner to read, run with Enter and
+ * give a sudo password to; and Run — pasted and run ONCE in a new Terminal,
+ * in sight — only for a command `commandRunnable` allows. Both go through the desktop's
+ * `clawbox:open-terminal` (page.tsx). A reply still streaming gets no
+ * buttons: half a command must not be runnable.
+ */
+function CommandCard({ command, labels, streaming }: { command: string; labels: CommandLabels; streaming: boolean }) {
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    if (!copied) return;
+    const timer = setTimeout(() => setCopied(false), 1600);
+    return () => clearTimeout(timer);
+  }, [copied]);
+  const openTerminal = (detail: { paste: string } | { run: string }) => {
+    window.dispatchEvent(new CustomEvent("clawbox:open-terminal", { detail }));
+  };
+  return (
+    <div role="group" aria-label={labels.card} data-testid="chat-command-card" className="bg-white/[0.06] rounded-lg my-1.5">
+      <pre data-testid="chat-command-text" className="px-3 py-2 text-xs overflow-x-auto whitespace-pre-wrap break-words">{command}</pre>
+      {!streaming && (
+        <div className="flex flex-wrap gap-1.5 px-2 pb-2">
+          <button
+            type="button"
+            data-testid="chat-command-copy"
+            className={`${COMMAND_BUTTON} border-white/15 bg-white/[0.06] text-white/80 hover:bg-white/[0.12]`}
+            onClick={() => { void copyToClipboard(command).then((ok) => { if (ok) setCopied(true); }); }}
+          >
+            <span aria-hidden="true" className="material-symbols-rounded" style={{ fontSize: 14 }}>{copied ? "check" : "content_copy"}</span>
+            {copied ? labels.copied : labels.copy}
+          </button>
+          {labels.openInTerminal && (
+            <button
+              type="button"
+              data-testid="chat-command-open"
+              className={`${COMMAND_BUTTON} border-white/15 bg-white/[0.06] text-white/80 hover:bg-white/[0.12]`}
+              onClick={() => openTerminal({ paste: command })}
+            >
+              <span aria-hidden="true" className="material-symbols-rounded" style={{ fontSize: 14 }}>terminal</span>
+              {labels.openInTerminal}
+            </button>
+          )}
+          {labels.run && commandRunnable(command) && (
+            <button
+              type="button"
+              data-testid="chat-command-run"
+              className={`${COMMAND_BUTTON} border-[#f97316]/50 bg-[#f97316]/10 text-[#fdba74] hover:bg-[#f97316]/20`}
+              onClick={() => openTerminal({ run: command })}
+            >
+              <span aria-hidden="true" className="material-symbols-rounded" style={{ fontSize: 14 }}>play_arrow</span>
+              {labels.run}
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
 
 /**
  * Where an `[embed … /]` (speech-text.ts) starts on this line, and what it is:
@@ -450,7 +641,7 @@ function splitTableRow(line: string): string[] {
 /** A line that is nothing but a list, heading or quote marker. */
 const LONE_MARKER_RE = /^\s*(?:[-*+]|\d{1,9}[.)]|#{1,6}|>)?\s*$/;
 
-function parseBlocks(text: string, detailsLabel: string, embeds: boolean, streaming: boolean): MdBlock[] {
+function parseBlocks(text: string, detailsLabel: string, embeds: boolean, streaming: boolean, commands = false): MdBlock[] {
   const lines = text.split("\n");
   const blocks: MdBlock[] = [];
   let para: string[] = [];
@@ -467,16 +658,18 @@ function parseBlocks(text: string, detailsLabel: string, embeds: boolean, stream
     // Fences are consumed at BLOCK level so a blank line inside one survives.
     // Splitting on blank lines first tore such a block in two and rendered the
     // halves as prose with stray backticks.
-    if (FENCE_RE.test(line)) {
+    const fence = FENCE_RE.exec(line)?.[1];
+    if (fence) {
       flushPara();
+      const lang = line.replace(/^\s*(?:`+|~+)/, "").trim().split(/\s+/)[0];
       const body: string[] = [];
       i++;
-      while (i < lines.length && !FENCE_RE.test(lines[i])) {
+      while (i < lines.length && !closesFence(lines[i], fence)) {
         body.push(lines[i]);
         i++;
       }
       // `i` rests on the closing fence (or past the end); the loop steps over it.
-      blocks.push({ kind: "code", code: body.join("\n") });
+      blocks.push({ kind: "code", code: body.join("\n"), lang });
       continue;
     }
 
@@ -611,6 +804,18 @@ function parseBlocks(text: string, detailsLabel: string, embeds: boolean, stream
       continue;
     }
 
+    // With command cards on, `sudo …` lines on their own are a block of their
+    // own, the way a fence holding them would be. A `$ …` line outside a fence
+    // stays prose: "$ 20 per month" is a price, not a prompt.
+    if (commands && SUDO_LINE_RE.test(line)) {
+      flushPara();
+      const run: string[] = [];
+      while (i < lines.length && SUDO_LINE_RE.test(lines[i])) run.push(lines[i++]);
+      i--;
+      blocks.push({ kind: "code", code: run.join("\n"), lang: "" });
+      continue;
+    }
+
     para.push(line);
   }
   flushPara();
@@ -631,13 +836,14 @@ function parseBlocks(text: string, detailsLabel: string, embeds: boolean, stream
  * would make appending a turn reshuffle what is open.
  */
 function DetailsBlock(
-  { summary, body, tableLabel, detailsLabel, embedLabels, streaming, spaced }: {
+  { summary, body, tableLabel, detailsLabel, embedLabels, streaming, spaced, commandLabels }: {
     summary: string;
     body: string;
     tableLabel: string;
     detailsLabel: string;
     embedLabels: EmbedLabels | undefined;
     streaming: boolean;
+    commandLabels: CommandLabels | undefined;
     spaced: boolean;
   },
 ) {
@@ -667,7 +873,7 @@ function DetailsBlock(
       </button>
       {open && body && (
         <div data-testid="chat-markdown-details-body" className="mt-1 pl-4 border-l border-white/10">
-          {renderText(body, tableLabel, detailsLabel, embedLabels, streaming)}
+          {renderText(body, tableLabel, detailsLabel, embedLabels, streaming, commandLabels)}
         </div>
       )}
     </div>
@@ -683,6 +889,9 @@ function DetailsBlock(
  * assistant's chat bubbles pass them, the surface the shortcode is for.
  * `streaming` says the text is a reply still arriving, so a half-written
  * shortcode at its end is held back instead of flashing.
+ *
+ * `commandLabels` turns on command cards (CommandCard): only the two chats
+ * pass them, for an assistant's text.
  */
 export function renderText(
   text: string,
@@ -690,16 +899,20 @@ export function renderText(
   detailsLabel = "Details",
   embedLabels?: EmbedLabels,
   streaming = false,
+  commandLabels?: CommandLabels,
 ) {
-  return parseBlocks(text, detailsLabel, Boolean(embedLabels), streaming).map((block, i) => {
+  return parseBlocks(text, detailsLabel, Boolean(embedLabels), streaming, Boolean(commandLabels)).map((block, i) => {
     // The first block sits flush against the top of the bubble; every later
     // one keeps the spacing its kind had before.
     const spaced = i > 0;
     switch (block.kind) {
-      case "code":
+      case "code": {
+        const command = commandLabels ? commandText(block.code, block.lang) : null;
+        if (command !== null) return <CommandCard key={i} command={command} labels={commandLabels!} streaming={streaming} />;
         return (
           <pre key={i} className="bg-white/[0.06] rounded-lg px-3 py-2 my-1.5 text-xs overflow-x-auto whitespace-pre-wrap break-words">{block.code}</pre>
         );
+      }
       case "details":
         return (
           <DetailsBlock
@@ -711,6 +924,7 @@ export function renderText(
             embedLabels={embedLabels}
             streaming={streaming}
             spaced={spaced}
+            commandLabels={commandLabels}
           />
         );
       case "embed":

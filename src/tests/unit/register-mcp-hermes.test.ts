@@ -460,6 +460,103 @@ d("register-mcp.sh — bundled email-skill distractors", () => {
     expect(readConfig().skills).toBe("broken");
     expect(clawboxEntry().enabled).toBe(true);
   });
+
+  // TASK-3299: the distractors are disabled once per box. An owner who enables
+  // one from the Hermes backend keeps it across gateway restarts.
+  function record(): unknown {
+    return (readConfig().clawbox as Record<string, unknown> | undefined)?.skills_disabled_once;
+  }
+
+  function ownerEnables(...enabled: string[]): void {
+    const cfg = readConfig();
+    const skills = cfg.skills as { disabled: string[] };
+    skills.disabled = skills.disabled.filter((n) => !enabled.includes(n));
+    fs.writeFileSync(configPath, JSON.stringify(cfg));
+  }
+
+  function connectGoogle(): void {
+    fs.mkdirSync(path.join(root, "data"), { recursive: true });
+    fs.writeFileSync(path.join(root, "data", "google-connect.json"), JSON.stringify({ clientId: "cid", hermes: {} }));
+    fs.writeFileSync(
+      path.join(home, ".hermes", "google_token.json"),
+      JSON.stringify({ client_id: "cid", refresh_token: "placeholder-refresh-token" }),
+    );
+  }
+
+  it("records the names it disables on the first run", () => {
+    fs.writeFileSync(configPath, "model:\n  default: x\n");
+    run();
+    expect(disabledSkills()).toEqual(DISTRACTORS);
+    expect(record()).toEqual(DISTRACTORS);
+  });
+
+  it("never re-adds a skill the owner enabled after the first run", () => {
+    fs.writeFileSync(configPath, "model:\n  default: x\n");
+    run();
+    ownerEnables("himalaya", "email-inbox-triage");
+    const r = run();
+    expect(r.status).toBe(0);
+    expect(disabledSkills()).toEqual(["google-workspace"]);
+    expect(r.stdout).not.toContain("disabled bundled email skills");
+    run();
+    expect(disabledSkills()).toEqual(["google-workspace"]);
+  });
+
+  it("treats the entries an older build left as already applied", () => {
+    fs.writeFileSync(configPath, "skills:\n  disabled:\n    - my-own-skill\n    - himalaya\n    - email-inbox-triage\n    - google-workspace\n");
+    run();
+    expect(disabledSkills()).toEqual(["my-own-skill", ...DISTRACTORS]);
+    expect(record()).toEqual(DISTRACTORS);
+    ownerEnables("himalaya");
+    run();
+    expect(disabledSkills()).toEqual(["my-own-skill", "email-inbox-triage", "google-workspace"]);
+  });
+
+  it("keeps the Google connect releasing google-workspace and a disconnect putting it back", () => {
+    fs.writeFileSync(configPath, "model:\n  default: x\n");
+    run();
+    connectGoogle();
+    const connected = run();
+    expect(connected.stdout).toContain("re-enabled the google-workspace skill");
+    expect(disabledSkills()).toEqual(["himalaya", "email-inbox-triage"]);
+    expect(record()).toEqual(["himalaya", "email-inbox-triage"]);
+    fs.rmSync(path.join(home, ".hermes", "google_token.json"));
+    run();
+    expect(disabledSkills()).toEqual(DISTRACTORS);
+    expect(record()).toEqual(DISTRACTORS);
+  });
+
+  it("keeps google-workspace enabled after a disconnect when the owner had enabled it before connecting", () => {
+    fs.writeFileSync(configPath, "model:\n  default: x\n");
+    run();
+    ownerEnables("google-workspace");
+    connectGoogle();
+    run();
+    expect(record()).toEqual(DISTRACTORS);
+    fs.rmSync(path.join(home, ".hermes", "google_token.json"));
+    run();
+    expect(disabledSkills()).toEqual(["himalaya", "email-inbox-triage"]);
+  });
+
+  it.each(["himalaya", "true", "1"])("leaves skills.disabled alone when the record is a shape it cannot read (%s)", (value) => {
+    fs.writeFileSync(configPath, `clawbox:\n  skills_disabled_once: ${value}\n`);
+    const r = run();
+    expect(r.status).toBe(0);
+    expect(disabledSkills()).toBeUndefined();
+    expect(r.stderr).toContain("clawbox.skills_disabled_once is not a list");
+    expect(clawboxEntry().enabled).toBe(true);
+  });
+
+  it.each(["true", "[a]"])("leaves skills.disabled and the clawbox key alone when clawbox is not a mapping (%s)", (value) => {
+    fs.writeFileSync(configPath, `clawbox: ${value}\n`);
+    const before = readConfig().clawbox;
+    const r = run();
+    expect(r.status).toBe(0);
+    expect(disabledSkills()).toBeUndefined();
+    expect(readConfig().clawbox).toEqual(before);
+    expect(r.stderr).toContain("clawbox.skills_disabled_once is not a list");
+    expect(clawboxEntry().enabled).toBe(true);
+  });
 });
 
 // Hermes parks the agent's worker thread on a clarify for `agent.clarify_timeout`

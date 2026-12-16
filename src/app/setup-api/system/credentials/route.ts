@@ -12,6 +12,7 @@ import { hasOwnerPassword } from "@/lib/system-password";
 import { requireSession } from "@/lib/route-auth";
 import { startRootStep } from "@/lib/root-step-runner";
 import { isSameOriginRequest } from "@/lib/same-origin";
+import { trialPasswordPending } from "@/lib/trial";
 
 export const dynamic = "force-dynamic";
 
@@ -111,6 +112,7 @@ export async function POST(request: Request) {
     // failed" line in auth.log for an attempt nobody made.
     const flagSaysConfigured = !!(await get("password_configured"));
     const passwordAlreadyConfigured = flagSaysConfigured || (await hasOwnerPassword()) === true;
+    let trialFirstSet = false;
 
     if (passwordAlreadyConfigured) {
       // Defence in depth behind middleware: changing the owner's password is
@@ -123,6 +125,15 @@ export async function POST(request: Request) {
       const unauthorized = await requireSession(request, { ownerOnly: true });
       if (unauthorized) return unauthorized;
 
+      // A trial VM's owner (TASK-3117) was signed in by the one-time link and
+      // never knew the random password the image was made with: their first
+      // password of their own needs the owner's session alone. Decided by the
+      // box's own state, never by what the request carries; the
+      // `password_configured_at` written below ends it.
+      trialFirstSet = await trialPasswordPending();
+    }
+
+    if (passwordAlreadyConfigured && !trialFirstSet) {
       if (!currentPassword) {
         return NextResponse.json({ error: "Current password is required" }, { status: 400 });
       }

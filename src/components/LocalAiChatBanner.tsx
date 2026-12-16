@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useSyncExternalStore } from "react";
+import { useCallback, useState, useSyncExternalStore } from "react";
 import { HERMES_LOCAL_REASONING_PROVIDER } from "@/lib/hermes-reasoning";
 import { localModelsEn } from "@/lib/edition-translations/en-local-models";
 import { useTr } from "@/lib/i18n-floor";
@@ -94,6 +94,49 @@ export function chatOnLocalAi(
 export function useLocalAiLoadingLabel(): string {
   const tr = useTr();
   return tr("localModels.chatLoading", localModelsEn["localModels.chatLoading"]);
+}
+
+/**
+ * The line that stays while the chat runs on the box's own llama.cpp model:
+ * "This on-device model works with a short set of tools and no skills…".
+ * A turn on that model gets a short brief and a short fixed tool list and no
+ * skills (the clawbox-local-lean plugins), and without a word in the chat an
+ * owner who had just enabled skills took the short list for a fault.
+ *
+ * Not closable: it is true for as long as the model is. Two lines at most, so
+ * a phone still reads "no skills" and what to do about it; a tap shows the
+ * whole sentence where a longer language does not fit (the whole sentence is
+ * the button's name either way).
+ */
+export function LocalAiLeanNote() {
+  const tr = useTr();
+  const [open, setOpen] = useState(false);
+  return (
+    <button
+      type="button"
+      onClick={() => setOpen((was) => !was)}
+      aria-expanded={open}
+      data-testid="chat-local-ai-lean-note"
+      style={{
+        display: "flex", alignItems: "flex-start", gap: 6, flexShrink: 0,
+        margin: "4px 14px 4px", padding: "2px 4px", minWidth: 0,
+        background: "none", border: "none", borderRadius: 6, cursor: "pointer",
+        textAlign: "left", font: "inherit", fontSize: 11.5, lineHeight: 1.4,
+        color: "rgba(255,255,255,0.55)",
+      }}
+    >
+      <span className="material-symbols-rounded" aria-hidden="true" style={{ fontSize: 14, marginTop: 1, flexShrink: 0 }}>
+        info
+      </span>
+      <span
+        style={open
+          ? { flex: 1, minWidth: 0 }
+          : { flex: 1, minWidth: 0, display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical", overflow: "hidden" }}
+      >
+        {tr("localModels.chatLeanNote", localModelsEn["localModels.chatLeanNote"])}
+      </span>
+    </button>
+  );
 }
 
 interface LocalAiChatBannerProps {

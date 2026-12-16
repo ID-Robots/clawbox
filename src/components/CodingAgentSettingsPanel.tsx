@@ -85,6 +85,9 @@ export interface Readiness {
    *  Optional: an older server answers without it, and no provider's choices
    *  are then drawn as unavailable. */
   providers?: { id: CodingProviderId; ready: boolean; problems: string[] }[];
+  /** A trial ClawBox whose ClawBox AI is still on its way from the claim:
+   *  "getting ready", never a sign-in (TASK-3379). Sent only on a trial box. */
+  clawaiPending?: boolean;
 }
 
 export type Effort = "low" | "medium" | "high" | "xhigh" | "max" | "ultracode";
@@ -169,10 +172,20 @@ export interface AgentStatus {
   /** The owner's switch for the automatic review pass: one more run, in the
    *  same session, after every completed run that changed files. */
   reviewPass: boolean;
+  /** The owner's switch for every project's finish steps (src/lib/coding-finish-steps.ts).
+   *  Optional: an older server answers without it, and they were not there to switch. */
+  finishSteps?: boolean;
   /** May a coding team's lead add or retire tasks while the team runs?
    *  Optional: an older server does not answer with it. OFF by default, so
    *  the fallback below is `?? false`. */
   teamDynamic?: boolean;
+  /** How many coding teams may work at once, and the range offered. Optional:
+   *  an older server does not answer with them, and the control is not drawn. */
+  teamsAtOnce?: number;
+  minTeamsAtOnce?: number;
+  maxTeamsAtOnce?: number;
+  /** One working team per project ("single", the default) or several ("multi"). Optional for the same reason. */
+  teamsPerProject?: "single" | "multi";
   /**
    * A team's provider, model and effort per role, "auto" for the role's
    * default (src/lib/coding-role-models.ts roleModelsView). Optional: a server
@@ -918,6 +931,33 @@ export default function CodingAgentSettingsPanel() {
           />
         </div>
 
+        {/* The finish steps: the project's own lint, tests and build, run by
+            the box once a single run says it is done. On unless switched off;
+            each project's steps are on its page. Drawn only by a server that
+            has them. */}
+        {typeof status?.finishSteps === "boolean" && (
+          <div className="flex items-start justify-between gap-4 mt-4">
+            <div className="min-w-0 flex items-center gap-1.5">
+              <span className="text-xs font-medium text-[var(--text-secondary)]">
+                {t("codingAgent.finishStepsLabel")}
+              </span>
+              <HelpTip
+                text={t("codingAgent.finishStepsHint")}
+                label={t("codingAgent.finishStepsLabel")}
+                testId="coding-agent-finish-steps-help"
+              />
+            </div>
+            <Switch
+              checked={status.finishSteps}
+              busy={busy === "finishSteps"}
+              disabled={saving}
+              label={t("codingAgent.finishStepsLabel")}
+              testId="coding-agent-finish-steps"
+              onChange={(next) => void saveSetting({ finishSteps: next }, "finishSteps", t("codingAgent.finishStepsFailed"))}
+            />
+          </div>
+        )}
+
         {/* Which browser a run checks its work in. In the open rather than in
             the fold because it puts a window on the owner's SCREEN — and ON
             unless the owner says otherwise: `?? true`, since
@@ -1198,6 +1238,65 @@ export default function CodingAgentSettingsPanel() {
                 onChange={(next) => void saveSetting({ teamDynamic: next }, "teamDynamic", t("codingAgent.teamDynamicFailed"))}
               />
             </div>
+
+            {/* How many teams work at once, and whether two may work in one
+                project — each extra one then in a copy of its own. Read when a
+                team would start, so a change never stops a team at work. Hidden
+                on a server that answers with no field. */}
+            {typeof status?.teamsAtOnce === "number" && (
+              <div className="flex items-start justify-between gap-4 mt-4">
+                <div className="min-w-0 flex items-center gap-1.5">
+                  <label htmlFor="coding-agent-teams-at-once" className="text-xs font-medium text-[var(--text-secondary)]">
+                    {t("codingAgent.teamsAtOnceLabel")}
+                  </label>
+                  <HelpTip
+                    text={t("codingAgent.teamsAtOnceHint")}
+                    label={t("codingAgent.teamsAtOnceLabel")}
+                    testId="coding-agent-teams-at-once-help"
+                  />
+                </div>
+                <select
+                  id="coding-agent-teams-at-once"
+                  value={String(status.teamsAtOnce)}
+                  disabled={saving}
+                  data-testid="coding-agent-teams-at-once"
+                  onChange={(e) => void saveSetting({ teamsAtOnce: Number(e.target.value) }, "teamsAtOnce", t("codingAgent.teamsAtOnceFailed"))}
+                  className={`text-base sm:text-xs ${FIELD} w-32`}
+                >
+                  {Array.from(
+                    { length: (status.maxTeamsAtOnce ?? 4) - (status.minTeamsAtOnce ?? 1) + 1 },
+                    (_, i) => (status.minTeamsAtOnce ?? 1) + i,
+                  ).map((n) => (
+                    <option key={n} value={n}>{String(n)}</option>
+                  ))}
+                </select>
+              </div>
+            )}
+            {status?.teamsPerProject && (
+              <div className="flex items-start justify-between gap-4 mt-4">
+                <div className="min-w-0 flex items-center gap-1.5">
+                  <label htmlFor="coding-agent-teams-per-project" className="text-xs font-medium text-[var(--text-secondary)]">
+                    {t("codingAgent.teamsPerProjectLabel")}
+                  </label>
+                  <HelpTip
+                    text={t("codingAgent.teamsPerProjectHint")}
+                    label={t("codingAgent.teamsPerProjectLabel")}
+                    testId="coding-agent-teams-per-project-help"
+                  />
+                </div>
+                <select
+                  id="coding-agent-teams-per-project"
+                  value={status.teamsPerProject}
+                  disabled={saving}
+                  data-testid="coding-agent-teams-per-project"
+                  onChange={(e) => void saveSetting({ teamsPerProject: e.target.value }, "teamsPerProject", t("codingAgent.teamsPerProjectFailed"))}
+                  className={`text-base sm:text-xs ${FIELD} w-32`}
+                >
+                  <option value="single">{t("codingAgent.teamsPerProjectSingle")}</option>
+                  <option value="multi">{t("codingAgent.teamsPerProjectMulti")}</option>
+                </select>
+              </div>
+            )}
 
             {/* What each role of a team runs on: the account that pays, the
                 model there, and the effort. A planner reads and plans (and

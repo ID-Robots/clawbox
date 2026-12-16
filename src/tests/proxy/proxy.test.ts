@@ -4,6 +4,7 @@ import fs from "fs";
 import os from "os";
 import path from "path";
 import { UI_LANGUAGE_READ } from "@/lib/ui-language-read";
+import { mintAppToken } from "../../../scripts/app-proxy-token.js";
 
 describe("proxy", () => {
   let proxy: typeof import("@/proxy").proxy;
@@ -1309,6 +1310,139 @@ describe("proxy", () => {
       return `clawbox_session=${await createSignedSessionCookie(exp)}`;
     }
 
+    /** The token a window of app `id` carries (scripts/app-proxy-token.js), minted from an owner's session. */
+    function appToken(id: string, opts: { exp?: number; gen?: number; secret?: string; claims?: Record<string, unknown> } = {}) {
+      return mintAppToken({
+        secret: opts.secret ?? "test-secret",
+        appId: id,
+        sessionGen: opts.gen ?? 0,
+        claims: { exp: opts.exp ?? Math.floor(Date.now() / 1000) + 600, ...opts.claims },
+      });
+    }
+
+    describe("the owner's proof on a window's own requests (the app token)", () => {
+      const passes = (res: Response) => res.headers.get("x-middleware-next") === "1";
+
+      it("refuses an asset, an API call, a form and a socket's path that bring neither a cookie nor a token", async () => {
+        const mw = await load();
+        const cases: [string, string, Record<string, string>][] = [
+          ["GET", "/apps/notes/assets/index-BpDL3fMp.js", { accept: "*/*" }],
+          ["GET", "/apps/notes/api/items", { accept: "*/*" }],
+          ["GET", "/apps/notes/api/items", { accept: "application/json", origin: "null" }],
+          ["POST", "/apps/notes/api/items", { "content-type": "application/json", origin: "null" }],
+          ["GET", "/apps/notes/fragment", { accept: "text/html", origin: "null" }],
+          ["GET", "/apps/notes/socket", { accept: "*/*", connection: "Upgrade", upgrade: "websocket" }],
+        ];
+        for (const [method, pathname, headers] of cases) {
+          const res = await mw(request(pathname, { method, headers }));
+          expect(res.status, `${method} ${pathname}`).toBe(401);
+          expect(passes(res), `${method} ${pathname}`).toBe(false);
+          expect(res.headers.get("cache-control")).toBe("no-store");
+        }
+      });
+
+      it("lets the window's requests through with a valid token for that app", async () => {
+        const mw = await load();
+        const t = appToken("notes");
+        for (const pathname of [`/apps/notes/~s/${t}/assets/index.js`, `/apps/notes/~s/${t}/api/items?page=2`, `/apps/notes/~s/${t}/`]) {
+          expect(passes(await mw(request(pathname, { headers: { accept: "*/*", origin: "null" } }))), pathname).toBe(true);
+        }
+        // The tokened base path carries its slash, like the bare one (step 0).
+        const bare = await mw(request(`/apps/notes/~s/${t}?x=1`, { headers: { accept: "*/*", origin: "null" } }));
+        expect(bare.status).toBe(308);
+        expect(new URL(bare.headers.get("location")!).pathname).toBe(`/apps/notes/~s/${t}/`);
+        // A page the frame navigates to under its token needs no reopen.
+        expect(passes(await mw(request(`/apps/notes/~s/${t}/notes/2`, { headers: { accept: PAGE_ACCEPT } })))).toBe(true);
+      });
+
+      it("still refuses the window's requests with no SESSION_SECRET, and keeps Next-Url on what it lets through", async () => {
+        const mw = await load();
+        delete process.env.SESSION_SECRET;
+        for (const pathname of ["/apps/notes/assets/index.js", `/apps/notes/~s/${appToken("notes", { secret: "file-secret" })}/assets/index.js`]) {
+          const res = await mw(request(pathname, { headers: { accept: "*/*", origin: "null" } }));
+          expect(res.status, pathname).toBe(401);
+          expect(passes(res), pathname).toBe(false);
+        }
+        const page = await mw(request("/apps/notes/books/2", { headers: { accept: PAGE_ACCEPT, "next-url": "/books" } }));
+        expect(passes(page)).toBe(true);
+        expect(page.headers.get("x-middleware-request-x-clawbox-next-url")).toBe("/books");
+      });
+
+      it("refuses another app's token, an expired one, one from before a password change, a forged one and an empty one", async () => {
+        const mw = await load();
+        const now = Math.floor(Date.now() / 1000);
+        const good = appToken("notes");
+        const bad = {
+          "another app": appToken("other"),
+          expired: appToken("notes", { exp: now - 1 }),
+          "older generation": appToken("notes", { gen: 3 }),
+          "another secret": appToken("notes", { secret: "not-the-box-secret" }),
+          "edited payload": `${Buffer.from(JSON.stringify({ a: "notes", exp: now + 86_400 * 30, gen: 0 })).toString("base64url")}.${good.split(".")[1]}`,
+          "a removed user": appToken("notes", { claims: { u: "alice", sv: "0123456789abcdef" } }),
+          empty: "",
+        };
+        for (const [why, t] of Object.entries(bad)) {
+          const res = await mw(request(`/apps/notes/~s/${t}/api/items`, { headers: { accept: "*/*" } }));
+          expect(res.status, why).toBe(401);
+        }
+        // Expired under the window's own page: the desktop reopens it with the cookie, as before.
+        const page = await mw(request(`/apps/notes/~s/${bad.expired}/notes/2`, { headers: { accept: PAGE_ACCEPT } }));
+        expect(page.status).toBe(401);
+        expect(await page.text()).toContain("clawboxAppReopen");
+      });
+
+      it("refuses a request that came in through the tunnel, or says it came from loopback, without a token", async () => {
+        const mw = await load();
+        const tunnel: Record<string, string> = { accept: "*/*", host: "random-words.trycloudflare.com", "cf-connecting-ip": "203.0.113.7", "x-forwarded-proto": "https" };
+        for (const headers of [tunnel, { ...tunnel, "sec-fetch-site": "cross-site", "sec-fetch-dest": "empty", origin: "null" }, { accept: "*/*", "x-forwarded-for": "127.0.0.1", "x-real-ip": "127.0.0.1" }]) {
+          const res = await mw(request("/apps/notes/api/items", { headers }));
+          expect(res.status, JSON.stringify(headers)).toBe(401);
+        }
+        // The same tunnel request with the window's token is the owner's.
+        expect(passes(await mw(request(`/apps/notes/~s/${appToken("notes")}/api/items`, { headers: tunnel })))).toBe(true);
+      });
+
+      it("still lets a request that brings the owner's cookie through the session gate, and refuses a bad cookie", async () => {
+        const mw = await load();
+        expect(passes(await mw(request("/apps/notes/api/items", { headers: { accept: "*/*", cookie: await ownerCookie() } })))).toBe(true);
+        const stale = await mw(request("/apps/notes/api/items", { headers: { accept: "*/*", cookie: await ownerCookie(Math.floor(Date.now() / 1000) - 60) } }));
+        expect(passes(stale)).toBe(false);
+      });
+
+      it("answers an app fetch whose cookie is stale or forged, and that has no token, with the 401 — never the login page", async () => {
+        const mw = await load();
+        const expired = await ownerCookie(Math.floor(Date.now() / 1000) - 60);
+        for (const cookie of [expired, "clawbox_session=forged.0000"]) {
+          for (const [pathname, headers] of [["/apps/notes/api/items", { accept: "*/*" }], ["/apps/notes/assets/a.js", { accept: "*/*", origin: "null" }]] as const) {
+            const res = await mw(request(pathname, { headers: { ...headers, cookie } }));
+            expect(res.status, `${pathname} ${cookie}`).toBe(401);
+            expect(res.headers.get("location")).toBeNull();
+            expect(await res.json()).toMatchObject({ code: "app_auth_required" });
+          }
+        }
+      });
+
+      it("keeps the App Router's Next-Url on a request the owner's cookie lets in, as on the token", async () => {
+        const mw = await load();
+        const nav = await mw(request("/apps/notes/books/2?_rsc=sx22p", { headers: { rsc: "1", "next-router-state-tree": "%5B%5D", "next-url": "/books", cookie: await ownerCookie() } }));
+        expect(passes(nav)).toBe(true);
+        expect(nav.headers.get("x-middleware-request-x-clawbox-next-url")).toBe("/books");
+      });
+
+      it("refuses a member of staff's token on an organisation box", async () => {
+        const mw = await load();
+        const sv = "0123456789abcdef";
+        writeConfig({ setup_complete: true, org_mode: true, clawbox_users: [{ username: "alice", createdAt: "", sv }] });
+        const res = await mw(request(`/apps/notes/~s/${appToken("notes", { claims: { u: "alice", sv } })}/api/items`, { headers: { accept: "*/*" } }));
+        expect(res.status).toBe(403);
+        // A home box's user keeps the apps they had.
+        writeConfig({ setup_complete: true, clawbox_users: [{ username: "alice", createdAt: "", sv }] });
+        const later = new Date(Date.now() + 5_000);
+        fs.utimesSync(path.join(tmpRoot, "data", "config.json"), later, later);
+        expect(passes(await mw(request(`/apps/notes/~s/${appToken("notes", { claims: { u: "alice", sv } })}/api/items`, { headers: { accept: "*/*" } })))).toBe(true);
+      });
+    });
+
     it("answers a page the frame navigated to without a cookie with the page that asks the desktop to reopen it — not the login redirect", async () => {
       const mw = await load();
       const variants: Record<string, string>[] = [
@@ -1360,13 +1494,17 @@ describe("proxy", () => {
 
     it("lets a form the frame posts reach the app, as the frame's other requests do — never a top-level one", async () => {
       const mw = await load();
-      const post = await mw(request("/apps/notes/notes/new", { method: "POST", headers: { accept: PAGE_ACCEPT, origin: "null", "content-type": "application/x-www-form-urlencoded" } }));
+      const t = appToken("notes");
+      const post = await mw(request(`/apps/notes/~s/${t}/notes/new`, { method: "POST", headers: { accept: PAGE_ACCEPT, origin: "null", "content-type": "application/x-www-form-urlencoded" } }));
       expect(post.headers.get("x-middleware-next")).toBe("1");
-      const tunnelPost = await mw(request("/apps/notes/notes/new", { method: "POST", headers: { accept: PAGE_ACCEPT, origin: "null", "sec-fetch-dest": "iframe", "sec-fetch-site": "cross-site" } }));
+      const tunnelPost = await mw(request(`/apps/notes/~s/${t}/notes/new`, { method: "POST", headers: { accept: PAGE_ACCEPT, origin: "null", "sec-fetch-dest": "iframe", "sec-fetch-site": "cross-site" } }));
       expect(tunnelPost.headers.get("x-middleware-next")).toBe("1");
       // A fetch for HTML (htmx and friends) from the same document.
-      const htmlFetch = await mw(request("/apps/notes/fragment", { headers: { accept: "text/html", origin: "null" } }));
+      const htmlFetch = await mw(request(`/apps/notes/~s/${t}/fragment`, { headers: { accept: "text/html", origin: "null" } }));
       expect(htmlFetch.headers.get("x-middleware-next")).toBe("1");
+      // …and the same form without the window's token is nobody's.
+      const bare = await mw(request("/apps/notes/notes/new", { method: "POST", headers: { accept: PAGE_ACCEPT, origin: "null", "content-type": "application/x-www-form-urlencoded" } }));
+      expect(bare.status).toBe(401);
       const topLevel = await mw(request("/apps/notes/notes/new", { method: "POST", headers: { accept: PAGE_ACCEPT, origin: "null", "sec-fetch-dest": "document" } }));
       expect(topLevel.status).toBe(307);
       // A POST from a real origin is not the app's frame: the session gate as before.
@@ -1378,12 +1516,13 @@ describe("proxy", () => {
       // Without it the app's server recomputes the `_rsc` hash without it,
       // answers 307, and every client navigation turns into a full page load.
       const mw = await load();
-      const nav = await mw(request("/apps/notes/books/2?_rsc=sx22p", { headers: { origin: "null", rsc: "1", "next-router-state-tree": "%5B%5D", "next-url": "/books" } }));
+      const t = appToken("notes");
+      const nav = await mw(request(`/apps/notes/~s/${t}/books/2?_rsc=sx22p`, { headers: { origin: "null", rsc: "1", "next-router-state-tree": "%5B%5D", "next-url": "/books" } }));
       expect(nav.headers.get("x-middleware-next")).toBe("1");
       expect(nav.headers.get("x-middleware-request-x-clawbox-next-url")).toBe("/books");
       expect(nav.headers.get("x-middleware-override-headers")).toContain("x-clawbox-next-url");
       // Everything else passes untouched.
-      const asset = await mw(request("/apps/notes/_next/static/chunks/a.js", { headers: { accept: "*/*" } }));
+      const asset = await mw(request(`/apps/notes/~s/${t}/_next/static/chunks/a.js`, { headers: { accept: "*/*" } }));
       expect(asset.headers.get("x-middleware-next")).toBe("1");
       expect(asset.headers.get("x-middleware-override-headers")).toBeNull();
       // And it is never a way past the session gate for anything else.

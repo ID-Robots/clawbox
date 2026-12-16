@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EventEmitter } from "events";
 import fs from "fs";
 import path from "path";
-import { CLI_STDOUT, GATEWAY_ANSWER } from "../../fixtures/openclaw-models-list-2026.12.2";
+import { CLI_STDOUT, GATEWAY_ANSWER } from "../../fixtures/openclaw-models-list-2026.12.6";
 
 // ON A JETSON THE CATALOGUE ASKS THE RUNNING GATEWAY, AND THE CLI WHEN IT MUST.
 //
@@ -452,6 +452,29 @@ describe("catalog — what each gateway outcome does", () => {
     expect(logs.lines.filter((line) => line.includes("asking the CLI"))).toEqual([
       "[catalog] google: the gateway did not answer (gateway does not advertise published-model-catalog), asking the CLI",
     ]);
+  });
+
+  // TASK-3533 round 2: on a fresh box the first key save's window had the
+  // gateway down, these forks took its state, and the gateway the window
+  // started exited "state database is busy" — the save outlived the browser.
+  it("does not fork the CLI beside a gateway restart this server has in flight, and forks it once that is over", async () => {
+    catalogLogs();
+    gatewayCall.mockRejectedValue(new ws.GatewayWsUnavailableError("connect ECONNREFUSED 127.0.0.1:18789"));
+    cliAnswers(GOOGLE);
+    const { markGatewayRestartBegun } = await import("@/lib/gateway-restart-tracker");
+    const over = markGatewayRestartBegun();
+    try {
+      route.refreshInBackground("google");
+      await settle(1_500);
+      expect(spawnMock).not.toHaveBeenCalled();
+      expect(fs.existsSync(cacheFile("google"))).toBe(false);
+    } finally {
+      over();
+    }
+    // Waited out, not failed: the same refresh forks once the restart is over.
+    await published("google");
+    expect(cliArgv()).toEqual(["models list --provider google --all --json"]);
+    expect(cachedIds("google")).toEqual(["gemini-2.5-flash", "gemini-3-pro"]);
   });
 
   it("falls back to the CLI on any other throw before an answer", async () => {

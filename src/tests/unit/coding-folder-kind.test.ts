@@ -93,6 +93,15 @@ describe("classifyFolders", () => {
     expect(kindsOf(["shop", "elsewhere-2"])["elsewhere-2"]).toEqual({ kind: "copy", parent: "shop" });
   });
 
+  it("reads a team copy's marker whose base makes it longer than 4096 bytes", () => {
+    const shop = repo("shop");
+    const copy = repo("elsewhere");
+    const long = Array.from({ length: 20 }, (_, i) => `part${i}-${"x".repeat(190)}`).join("/");
+    writeRunMarker(copy, { kind: "team", id: "team-abcdefgh", project: shop, base: long });
+    expect(fs.statSync(path.join(copy, ".clawbox", "run.json")).size).toBeGreaterThan(4096);
+    expect(readRunMarker(copy)).toMatchObject({ kind: "team", id: "team-abcdefgh", base: long });
+  });
+
   it("calls a folder with no git, or with no twin, the owner's project", () => {
     fs.mkdirSync(path.join(base, "notes"));
     repo("solo", "https://example.com/owner/solo.git");

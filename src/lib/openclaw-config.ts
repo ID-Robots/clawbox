@@ -24,13 +24,16 @@ import { DISABLED_PROVIDERS_KEY, parseDisabledProviders } from "@/lib/provider-s
 import { ANTHROPIC_PLUGIN_ENABLED_KEY } from "@/lib/provider-plugin-ops";
 import { isDiscordSnowflake, isSafeDiscordToken } from "@/lib/discord-api";
 import { envPort, waitForPortOpen } from "@/lib/port-probe";
-import { markGatewayRestartBegun } from "@/lib/gateway-restart-tracker";
+import { gatewayRestartHold, markGatewayRestartBegun } from "@/lib/gateway-restart-tracker";
 import {
   GatewayRestartFailedError,
   describeUnitState,
   readUnitState,
   runUnitJob,
   unitIsStopped,
+  UNIT_JOB_SETTLE_BUDGET_MS,
+  waitForUnitJob,
+  type UnitJobOptions,
   type UnitJobOutcome,
   type UnitState,
 } from "@/lib/gateway-unit-job";
@@ -3170,6 +3173,102 @@ export async function setSkillEnabled(skillId: string, enabled: boolean): Promis
   await writeConfig(config);
 }
 
+/** What "Connect Google" changed in openclaw.json, so a disconnect can put it back. */
+export interface GogSkillChange {
+  /** `skills.entries.gog.enabled` before the connect: true, false, or null when absent. */
+  enabledBefore: boolean | null;
+  /** The connect added `env.vars.GOG_KEYRING_PASSWORD` (the box had no keyring password). */
+  addedPassword: boolean;
+  /** The connect added `skills.entries.gog.env.GOG_ACCOUNT` (none was set). */
+  addedAccount: boolean;
+}
+
+const GOG_SKILL = "gog";
+
+/**
+ * The password gog's file keyring opens with in the gateway's runs, or null:
+ * the config's `env.vars` (where "Connect Google" puts it), else the gateway's
+ * global dotenv `~/.openclaw/.env` (where gog's SKILL.md sends an owner).
+ */
+export async function readGogKeyringPassword(): Promise<string | null> {
+  const env = asBag(await readConfigStrict()).env;
+  const vars = isPlainObject(env) ? env.vars : undefined;
+  const fromConfig = isPlainObject(vars) ? vars.GOG_KEYRING_PASSWORD : undefined;
+  if (typeof fromConfig === "string" && fromConfig) return fromConfig;
+  let dotenv = "";
+  try {
+    dotenv = await fs.readFile(path.join(OPENCLAW_HOME, ".env"), "utf-8");
+  } catch {
+    return null;
+  }
+  for (const line of dotenv.split("\n")) {
+    const m = /^\s*(?:export\s+)?GOG_KEYRING_PASSWORD\s*=\s*(.*?)\s*$/.exec(line);
+    const value = m?.[1].replace(/^(['"])(.*)\1$/, "$2");
+    if (value) return value;
+  }
+  return null;
+}
+
+/**
+ * Turn on OpenClaw's bundled gog skill for the account "Connect Google" stored
+ * in gog's keyring. The keyring is gog's file backend, which opens only with
+ * GOG_KEYRING_PASSWORD in the process that runs gog — the agent's exec, a child
+ * of the gateway. OpenClaw refuses that name as a `skills.entries.gog.env`
+ * override (a secret the skill does not declare), so a NEW password goes to the
+ * config's `env.vars`, the gateway's own environment (a change there restarts
+ * the gateway); `addPassword` is null when the box already has one. GOG_ACCOUNT
+ * goes to the skill's env, only when the owner has not picked an account.
+ */
+export async function connectGogSkill(opts: { account: string; addPassword: string | null }): Promise<GogSkillChange> {
+  const config = await readConfigStrict();
+  const bag = asBag(config);
+  const entry = ensurePlainObject(ensurePlainObject(ensurePlainObject(bag, "skills"), "entries"), GOG_SKILL);
+  const skillEnv = ensurePlainObject(entry, "env");
+  const change: GogSkillChange = {
+    enabledBefore: typeof entry.enabled === "boolean" ? entry.enabled : null,
+    addedPassword: opts.addPassword !== null,
+    addedAccount: !(typeof skillEnv.GOG_ACCOUNT === "string" && skillEnv.GOG_ACCOUNT),
+  };
+  if (change.addedAccount) skillEnv.GOG_ACCOUNT = opts.account;
+  if (opts.addPassword !== null) ensurePlainObject(ensurePlainObject(bag, "env"), "vars").GOG_KEYRING_PASSWORD = opts.addPassword;
+  entry.enabled = true;
+  await writeConfig(config);
+  return change;
+}
+
+/**
+ * Undo {@link connectGogSkill}: drop what the connect added, and put `enabled`
+ * back. While other accounts remain in gog's keyring the password and the
+ * switch stay, because those accounts need both.
+ */
+export async function disconnectGogSkill(
+  change: GogSkillChange,
+  opts: { account: string; othersRemain: boolean },
+): Promise<void> {
+  const config = await readConfigStrict();
+  const bag = asBag(config);
+  const skills = bag.skills;
+  const entries = isPlainObject(skills) ? skills.entries : undefined;
+  const entry = isPlainObject(entries) ? entries[GOG_SKILL] : undefined;
+  if (isPlainObject(entry)) {
+    const skillEnv = isPlainObject(entry.env) ? entry.env : null;
+    if (skillEnv && change.addedAccount && skillEnv.GOG_ACCOUNT === opts.account) delete skillEnv.GOG_ACCOUNT;
+    if (skillEnv && Object.keys(skillEnv).length === 0) delete entry.env;
+    // Only the switch the connect left on: one the owner turned off since is theirs.
+    if (!opts.othersRemain && entry.enabled === true) {
+      if (change.enabledBefore === null) delete entry.enabled;
+      else entry.enabled = change.enabledBefore;
+    }
+  }
+  const env = bag.env;
+  if (!opts.othersRemain && change.addedPassword && isPlainObject(env) && isPlainObject(env.vars)) {
+    delete env.vars.GOG_KEYRING_PASSWORD;
+    if (Object.keys(env.vars).length === 0) delete env.vars;
+    if (Object.keys(env).length === 0) delete bag.env;
+  }
+  await writeConfig(config);
+}
+
 /**
  * Drop `skills.entries.<id>` when an app is uninstalled, so a later install
  * under the same id does not inherit a stale `enabled: false`. Answers whether
@@ -4382,6 +4481,12 @@ export interface RestartGatewayOptions {
    * job is queued, and the answer is GatewayNotReadyError.
    */
   restartClientMs?: number;
+  /**
+   * The gateway repair's own restart right after its doctor: when restarts
+   * that doctor's hold kept back are already on their way, take the outcome
+   * of the one restart they share instead of asking systemd a second time.
+   */
+  joinHeldRestart?: boolean;
 }
 
 /** See {@link RestartGatewayOptions.restartSettleMs}: with the 60 s client, under a tunnel's ~100 s. */
@@ -4467,11 +4572,74 @@ export async function restartGateway(options: RestartGatewayOptions = {}): Promi
   // page waiting on a restart it was answered early about would otherwise
   // mistake for the gateway being back (see `@/lib/gateway-restart-tracker`).
   const restartOver = markGatewayRestartBegun();
+  let queued: Promise<void> | null = null;
   try {
-    await restartGatewayOnce(options);
+    if (!gatewayRestartHold() && !(options.joinHeldRestart && heldRestart)) {
+      await restartGatewayOnce(options);
+      return;
+    }
+    // The gateway repair's doctor is stopping the gateway: ask systemd only
+    // once it is over, so neither job cancels the other. Every restart it kept
+    // back, and the repair's own after it, share ONE `systemctl restart` (the
+    // first one let go asks, with its options): two reaching systemd together
+    // kill each other's pre-start. Each of them wrote its config before it
+    // waited, so the one restart picks up all of it. One that joins takes its
+    // outcome, then waits for the port itself when it asked to.
+    const holdOver = (async () => {
+      for (let held = gatewayRestartHold(); held; held = gatewayRestartHold()) await held;
+    })();
+    queued = holdOver.then(async () => {
+      if (heldRestart) {
+        await heldRestart;
+        await awaitGatewayReady(options);
+        return;
+      }
+      const run = restartGatewayOnce(options);
+      heldRestart = run;
+      const done = () => { if (heldRestart === run) heldRestart = null; };
+      run.then(done, done);
+      await run;
+    });
+    // Doctor can outlast a request (67-69 s on a Jetson): the caller waits on
+    // the hold no longer than its own settle budget, then hears "not back yet"
+    // while its restart stays queued and still happens, shared, after doctor.
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const inTime = await Promise.race([
+      holdOver.then(() => true),
+      new Promise<boolean>((resolve) => { timer = setTimeout(() => resolve(false), options.restartSettleMs ?? GATEWAY_RESTART_SETTLE_MS); }),
+    ]);
+    clearTimeout(timer);
+    if (!inTime) {
+      queued.catch((err) => {
+        console.error("[openclaw-config] the restart held back for the gateway repair failed:", err instanceof Error ? err.message : err);
+      });
+      throw new GatewayNotReadyError(
+        "the gateway repair is still running; the gateway restarts once it is over and comes back on its own",
+      );
+    }
+    await queued;
   } finally {
-    restartOver();
+    // A restart still queued behind doctor is still in flight for the tracker.
+    if (queued) queued.then(restartOver, restartOver);
+    else restartOver();
   }
+}
+
+/** The one restart the callers a hold kept back share, while it runs. */
+let heldRestart: Promise<void> | null = null;
+
+/**
+ * A restart systemd still holds when the answer gave up (the job outlasted the
+ * client and the settle budget) stays in flight for the tracker until the job
+ * is over, so the repair's doctor never stops a gateway whose restart is still
+ * pending. One systemd never answered about counts too: it may be pending all
+ * the same. Bounded by the unit's whole stop-and-start budget; any other
+ * outcome is over when the call is.
+ */
+function trackPendingRestart(outcome: UnitJobOutcome, options: UnitJobOptions): void {
+  if (outcome.kind !== "in-flight") return;
+  const over = markGatewayRestartBegun();
+  waitForUnitJob({ ...options, settleBudgetMs: UNIT_JOB_SETTLE_BUDGET_MS }).then(over, over);
 }
 
 async function restartGatewayOnce(options: RestartGatewayOptions): Promise<void> {
@@ -4491,11 +4659,13 @@ async function restartGatewayOnce(options: RestartGatewayOptions): Promise<void>
     /* older sudoers, or nothing to reset — the restart below tells the truth */
   }
   try {
-    const restart = await runUnitJob("/usr/bin/sudo", ["/usr/bin/systemctl", "restart", "clawbox-gateway.service"], {
+    const job: UnitJobOptions = {
       unit: "clawbox-gateway.service",
       timeoutMs: options.restartClientMs ?? GATEWAY_RESTART_CLIENT_MS,
       settleBudgetMs: options.restartSettleMs ?? GATEWAY_RESTART_SETTLE_MS,
-    });
+    };
+    const restart = await runUnitJob("/usr/bin/sudo", ["/usr/bin/systemctl", "restart", "clawbox-gateway.service"], job);
+    trackPendingRestart(restart, job);
     assertRestartLanded(restart, "clawbox-gateway.service");
     await awaitGatewayReady(options);
     // The SECOND bump: everything read while this restart was in flight belongs
@@ -4514,7 +4684,7 @@ async function restartGatewayOnce(options: RestartGatewayOptions): Promise<void>
       /clawbox-gateway\.service[^\n]*(?:not found|could not be found)/i.test(message);
     if (!systemGatewayMasked && systemGatewayMissing) {
       try {
-        const restart = await runUnitJob("systemctl", ["--user", "restart", "openclaw-gateway.service"], {
+        const job: UnitJobOptions = {
           unit: "openclaw-gateway.service",
           user: true,
           timeoutMs: options.restartClientMs ?? GATEWAY_RESTART_CLIENT_MS,
@@ -4524,7 +4694,9 @@ async function restartGatewayOnce(options: RestartGatewayOptions): Promise<void>
             HOME: process.env.HOME || "/home/clawbox",
             XDG_RUNTIME_DIR: process.env.XDG_RUNTIME_DIR || `/run/user/${process.getuid?.() ?? 1000}`,
           },
-        });
+        };
+        const restart = await runUnitJob("systemctl", ["--user", "restart", "openclaw-gateway.service"], job);
+        trackPendingRestart(restart, job);
         assertRestartLanded(restart, "openclaw-gateway.service");
         // The legacy user unit serves the same port, so it owes the same proof.
         await awaitGatewayReady(options);

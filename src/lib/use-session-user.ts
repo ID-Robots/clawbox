@@ -20,6 +20,8 @@ export interface SessionUser {
   openclawShared: boolean;
   /** An organisation box: a user gets Chat, Files and their own Settings (src/lib/org-mode.ts). */
   orgMode: boolean;
+  /** A trial VM (TASK-3117, docs/agents/trial-vm.md): the desktop offers no ClawBox AI login. */
+  trial?: boolean;
 }
 
 let pending: Promise<SessionUser | null> | null = null;
@@ -34,6 +36,7 @@ function parse(data: unknown): SessionUser | null {
     multiUser: d.multiUser === true,
     openclawShared: d.openclawShared === true,
     orgMode: d.orgMode === true,
+    trial: d.trial === true,
   };
 }
 

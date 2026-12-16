@@ -116,6 +116,7 @@ export function ConfirmDialog({
   body,
   confirmLabel,
   danger,
+  describedBy,
   onCancel,
   onConfirm,
 }: {
@@ -123,6 +124,8 @@ export function ConfirmDialog({
   body: React.ReactNode;
   confirmLabel: string;
   danger?: boolean;
+  /** The id of an element in `body` that says what confirming does (aria-describedby). */
+  describedBy?: string;
   onCancel: () => void;
   onConfirm: () => void;
 }) {
@@ -163,6 +166,7 @@ export function ConfirmDialog({
         role="dialog"
         aria-modal="true"
         aria-labelledby="clawkeep-confirm-title"
+        aria-describedby={describedBy}
         className="w-full max-w-md rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-deep)] shadow-2xl overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >

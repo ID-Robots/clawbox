@@ -103,7 +103,7 @@ else
   BUN=""
 fi
 
-OPENCLAW_VERSION="2026.12.2"
+OPENCLAW_VERSION="2026.12.6"
 NPM_PREFIX="$CLAWBOX_HOME/.npm-global"
 OPENCLAW_BIN="$NPM_PREFIX/bin/openclaw"
 GATEWAY_DIST="$NPM_PREFIX/lib/node_modules/openclaw/dist"
@@ -744,6 +744,19 @@ PATHEOF
     if [ -f "$PROJECT_DIR/scripts/openclaw-plugin-native-packages.py" ]; then
       as_user_runtime python3 -I "$PROJECT_DIR/scripts/openclaw-plugin-native-packages.py" \
         "$CLAWBOX_HOME/.openclaw/npm/projects" >/dev/null || true
+    fi
+    # The owner's "Back up and update anyway" (data/harness-downgrade.json, written
+    # once the data was backed up, for this core only): the databases an older
+    # core cannot open, its client credentials and its config stamp are set aside
+    # beside that backup before doctor meets them, as install.sh's preflight does.
+    # No authorisation naming this core, nothing here runs (the helper checks the rest).
+    if grep -qF "\"openclaw\": \"$TARGET\"" "$PROJECT_DIR/data/harness-downgrade.json" 2>/dev/null \
+      && [ -f "$PROJECT_DIR/scripts/openclaw-db-maintenance.py" ]; then
+      as_user_runtime python3 -I "$PROJECT_DIR/scripts/openclaw-db-maintenance.py" preflight \
+        --core-pkg "$NPM_PREFIX/lib/node_modules/openclaw/package.json" \
+        --state-dir "$CLAWBOX_HOME/.openclaw" --config "$CLAWBOX_HOME/.openclaw/openclaw.json" \
+        --data-dir "$PROJECT_DIR/data" </dev/null \
+        || echo "  Warning: the OpenClaw data this older core cannot open could not be set aside"
     fi
     # Say WHICH failure this was, like install.sh's twin (TASK-737/741). A bare
     # `|| echo Warning` over a doctor that migrated NOTHING is the false-success
@@ -2400,6 +2413,43 @@ SuccessExitStatus=143 SIGTERM
 WantedBy=multi-user.target
 EOF
 
+  # ClawKeep's daily security scan (TASK-3301): the appliance ships these as
+  # config/clawbox-security-scan.{service,timer} with its user, paths and port
+  # hard-wired; this box's are the installer's own. A curl kick of the web
+  # server with the internal token, its own timer, apart from any backup.
+  cat > /etc/systemd/system/clawbox-security-scan.service <<EOF
+[Unit]
+Description=ClawKeep daily security scan (kick)
+After=$UI_SERVICE network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=$CLAWBOX_USER
+EnvironmentFile=-$PROJECT_DIR/data/internal-token.env
+TimeoutStartSec=5min
+ExecStart=/usr/bin/curl -fsS --connect-timeout 5 --retry 10 --retry-delay 15 --retry-connrefused -X POST -H "X-ClawBox-Internal-Token: \${CLAWBOX_INTERNAL_TOKEN}" http://127.0.0.1:$PORT/setup-api/clawkeep/security-scan/tick
+SuccessExitStatus=0 7 22 28
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+EOF
+  cat > /etc/systemd/system/clawbox-security-scan.timer <<EOF
+[Unit]
+Description=Daily ClawKeep security scan
+
+[Timer]
+OnCalendar=daily
+RandomizedDelaySec=2h
+Persistent=true
+AccuracySec=5min
+Unit=clawbox-security-scan.service
+
+[Install]
+WantedBy=timers.target
+EOF
+
   # Provider configuration and the in-app updater manage the system gateway
   # from the unprivileged web process. The updater's runtime mask keeps the
   # gateway from racing OpenClaw npm/plugin/SQLite migrations; it is paired
@@ -2424,6 +2474,7 @@ EOF
     systemctl restart clawbox-vnc.service clawbox-websockify.service
   fi
   install_vault_service || echo "  Warning: the ClawBox Vault service was not installed"
+  systemctl enable --now clawbox-security-scan.timer || echo "  Warning: the ClawKeep security scan timer was not enabled"
   echo "  Persistent x64 services installed"
 }
 

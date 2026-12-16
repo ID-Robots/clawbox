@@ -47,16 +47,3 @@ const OPENROUTER_SLUG_RE =
 export function isValidOpenRouterModelId(id: string): boolean {
   return OPENROUTER_SLUG_RE.test(id.trim());
 }
-
-/**
- * Convert a fully-qualified model like `openrouter/anthropic/claude-haiku-4.5`
- * to just the OpenRouter slug (`anthropic/claude-haiku-4.5`). Returns null
- * if the input isn't an openrouter model.
- */
-export function extractOpenRouterSlug(fullyQualifiedModel: string | null | undefined): string | null {
-  if (typeof fullyQualifiedModel !== "string") return null;
-  const prefix = "openrouter/";
-  if (!fullyQualifiedModel.startsWith(prefix)) return null;
-  const slug = fullyQualifiedModel.slice(prefix.length);
-  return slug || null;
-}

@@ -1,6 +1,6 @@
 import { promises as fsp } from "fs";
 import path from "@/lib/runtime-path";
-import { isKeyModeProfile } from "@/lib/auth-profile-mode";
+import { isAccountListBearerProfile, isKeyModeProfile } from "@/lib/auth-profile-mode";
 import { DATA_DIR } from "@/lib/config-store";
 import {
   getProviderCatalog,
@@ -315,7 +315,9 @@ export function subscriptionOnlyProviders(
   for (const [profileKey, entry] of Object.entries(profiles ?? {})) {
     const provider = normalize(profileProviderId(profileKey, entry)) ?? "";
     if (!provider) continue;
-    if (isOauthProfile(entry)) oauth.add(provider);
+    // A Claude account of the box's own list, held by the gateway as a
+    // bearer core never refreshes, is a subscription sign-in (TASK-3422).
+    if (isOauthProfile(entry) || isAccountListBearerProfile(profileKey, entry)) oauth.add(provider);
     else if (isKeyModeProfile(entry)) keyed.add(provider);
   }
   return [...oauth].filter((provider) => !keyed.has(provider)).sort();

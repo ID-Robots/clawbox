@@ -2,7 +2,7 @@
 
 import React, { memo, useEffect, useRef } from 'react'
 import { type MascotStateName } from '@/lib/pet-state-map'
-import { petFrameMs, petFrameTransforms, petLayout, PET_BODY_PX } from '@/lib/pet-layout'
+import { petFrameMs, petFrameTransforms, petLayout } from '@/lib/pet-layout'
 import type { PetDescriptor } from '@/lib/pet-client'
 
 // ── The pet body ──
@@ -45,8 +45,6 @@ import type { PetDescriptor } from '@/lib/pet-client'
 // so frame selection and foot alignment can never drift out of phase. The clip
 // reaches `maxOffset` below the ground line, so a frame lowered by its offset
 // is never cut off.
-
-export { PET_BODY_PX }
 
 export interface PetSpriteProps {
   pet: PetDescriptor

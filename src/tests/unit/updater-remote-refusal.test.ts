@@ -721,7 +721,7 @@ describe("the restart step spends no anonymous fetch of its own", () => {
 
     await vi.waitFor(
       () => {
-        expect(countArgv("reset --hard origin/beta")).toBe(1);
+        expect(countArgv(`reset --hard ${SHA}`)).toBe(1);
       },
       { timeout: 15_000, interval: 20 },
     );

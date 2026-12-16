@@ -327,6 +327,7 @@ describe("on a phone", () => {
     expect(rules.length).toBeGreaterThan(0);
     // A z-index here would pin the column over (or under) the chat for good.
     for (const rule of rules) expect(rule).not.toMatch(/z-index/);
-    expect(rules.join("\n")).toMatch(/top: calc\(60px \+ env\(safe-area-inset-top\)\) !important;/);
+    // Plus a trial box's banner, which the column carries inline (0px on every other box).
+    expect(rules.join("\n")).toMatch(/top: calc\(60px \+ env\(safe-area-inset-top\) \+ var\(--trial-banner-inset, 0px\)\) !important;/);
   });
 });

@@ -1,0 +1,14 @@
+# ClawBox trial pool agent (TASK-3117): starts clawbox-trial-pool.service once the
+# portal has given this VM its /etc/clawbox/trial.env (root 0600, written when the
+# portal creates the VM). Installed by scripts/trial/build-image.sh, and again
+# on each update of a trial image (install.sh step_trial_units); without the
+# file nothing runs.
+[Unit]
+Description=ClawBox trial: wait for this VM's trial.env
+
+[Path]
+PathExists=/etc/clawbox/trial.env
+Unit=clawbox-trial-pool.service
+
+[Install]
+WantedBy=multi-user.target

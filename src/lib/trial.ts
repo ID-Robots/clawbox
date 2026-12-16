@@ -1,0 +1,377 @@
+/**
+ * The box side of a trial ClawBox on a cloud VM (TASK-3117, epic TASK-3116;
+ * docs/agents/trial-vm.md).
+ *
+ * A box is a trial box while `/etc/clawbox/trial.env` exists — root 0600, so
+ * the web server can see it but not read it. On every other box each function
+ * here answers as if there were no trial, and nothing it guards changes.
+ *
+ * The pool agent (scripts/trial/pool-agent.mjs, root) hands a claim over as a
+ * root-owned file in a root-owned directory: the clawbox account can read it
+ * but never write it, so the file itself is the proof the claim came from the
+ * agent. Applying it stores who claimed the box and the SHA-256 of the
+ * one-time login token, never the token. The named tunnel the portal hands a
+ * pool VM arrives the same way. The other direction never needs the agent's
+ * bearer here: the owner's first desktop is a request file the agent reads.
+ */
+import crypto from "crypto";
+import { constants as fsConstants } from "fs";
+import fs from "fs/promises";
+import path from "./runtime-path";
+import { DATA_DIR, get, getKnown, set, setMany } from "./config-store";
+import {
+  isBoxTunnelHostname,
+  isRefusedToken,
+  isValidTunnelToken,
+  readNamedTunnelCredential,
+  writeNamedTunnelCredential,
+} from "./named-tunnel";
+
+export const TRIAL_ENV_PATH = "/etc/clawbox/trial.env";
+export const TRIAL_CLAIM_DIR = "/run/clawbox-trial";
+export const TRIAL_CLAIM_FILE = "claim.json";
+export const TRIAL_BOX_TUNNEL_FILE = "box-tunnel.json";
+/** The owner's first desktop, left for the pool agent to report (it holds the bearer). */
+export function trialDesktopMarkerPath(): string {
+  return path.join(DATA_DIR, "trial-desktop-reached");
+}
+
+/** Written once, by the apply. */
+export const TRIAL_RECORD_KEY = "trial";
+/** Each written by its own writer, so no two read-modify-write the same value. */
+export const TRIAL_LOGIN_USED_KEY = "trial_login_used_at";
+export const TRIAL_PASSWORD_PENDING_KEY = "trial_password_pending";
+export const TRIAL_DESKTOP_EVENT_KEY = "trial_desktop_event_at";
+/** A named tunnel stored whose tunnel restart has not succeeded yet (`applyTrialBoxTunnel`). */
+export const TRIAL_TUNNEL_RESTART_PENDING_KEY = "trial_tunnel_restart_pending";
+/** The claim whose ClawBox AI sign-in has yet to run to a good end (the apply route, which bounds its retries). */
+export const TRIAL_CLAWAI_PENDING_KEY = "trial_clawai_pending";
+
+/** A login link the portal set to live longer is cut to this. */
+export const TRIAL_LOGIN_MAX_LIFETIME_MS = 24 * 60 * 60 * 1000;
+const MAX_CLAIM_BYTES = 16 * 1024;
+
+const ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
+export const TRIAL_LOGIN_TOKEN_RE = /^[A-Za-z0-9_-]{32,256}$/;
+const CLAWAI_TOKEN_RE = /^claw_[A-Za-z0-9_-]{8,512}$/;
+const CLAWAI_TIERS = new Set(["free", "flash", "pro"]);
+
+export type TrialClawaiTier = "free" | "flash" | "pro";
+
+export interface TrialOwner {
+  name?: string;
+  email?: string;
+  locale?: string;
+}
+
+export interface TrialClaim {
+  claimId: string;
+  journeyId: string;
+  loginToken: string;
+  loginTokenExpiresAt: string;
+  owner?: TrialOwner;
+  clawaiToken?: string;
+  clawaiTier?: TrialClawaiTier;
+  /** ClawKeep's own credential for the trial owner's portal account (TASK-3381); never in the record. */
+  clawkeepToken?: string;
+  portalUrl: string;
+}
+
+export interface TrialRecord {
+  claimId: string;
+  journeyId: string;
+  claimedAt: string;
+  loginTokenSha256: string;
+  loginTokenExpiresAt: string;
+  owner?: TrialOwner;
+  portalUrl: string;
+}
+
+/** Does this box run as a trial VM? A stat, never a read. */
+export async function isTrialBox(): Promise<boolean> {
+  try {
+    await fs.stat(TRIAL_ENV_PATH);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function httpsOrigin(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  try {
+    const url = new URL(value);
+    if (url.protocol !== "https:" || url.username || url.password || url.search || url.hash) return null;
+    return url.origin + url.pathname.replace(/\/+$/, "");
+  } catch {
+    return null;
+  }
+}
+
+/** A claim as the box will apply it, or null. Checked again here: the agent's checks are its own. */
+export function parseTrialClaim(raw: unknown, now = Date.now()): TrialClaim | null {
+  if (!raw || typeof raw !== "object") return null;
+  const c = raw as Record<string, unknown>;
+  if (typeof c.claimId !== "string" || !ID_RE.test(c.claimId)) return null;
+  if (typeof c.journeyId !== "string" || !ID_RE.test(c.journeyId)) return null;
+  if (typeof c.loginToken !== "string" || !TRIAL_LOGIN_TOKEN_RE.test(c.loginToken)) return null;
+  const expires = typeof c.loginTokenExpiresAt === "string" ? Date.parse(c.loginTokenExpiresAt) : NaN;
+  if (!Number.isFinite(expires) || expires <= now) return null;
+  const portalUrl = httpsOrigin(c.portalUrl);
+  if (!portalUrl) return null;
+  const claim: TrialClaim = {
+    claimId: c.claimId,
+    journeyId: c.journeyId,
+    loginToken: c.loginToken,
+    loginTokenExpiresAt: new Date(Math.min(expires, now + TRIAL_LOGIN_MAX_LIFETIME_MS)).toISOString(),
+    portalUrl,
+  };
+  if (c.clawaiToken !== undefined && c.clawaiToken !== null && c.clawaiToken !== "") {
+    if (typeof c.clawaiToken !== "string" || !CLAWAI_TOKEN_RE.test(c.clawaiToken)) return null;
+    claim.clawaiToken = c.clawaiToken;
+    if (typeof c.clawaiTier === "string" && CLAWAI_TIERS.has(c.clawaiTier)) claim.clawaiTier = c.clawaiTier as TrialClawaiTier;
+  }
+  if (c.clawkeepToken !== undefined && c.clawkeepToken !== null && c.clawkeepToken !== "") {
+    if (typeof c.clawkeepToken !== "string" || !CLAWAI_TOKEN_RE.test(c.clawkeepToken)) return null;
+    claim.clawkeepToken = c.clawkeepToken;
+  }
+  if (c.owner && typeof c.owner === "object") {
+    const o = c.owner as Record<string, unknown>;
+    const owner: TrialOwner = {};
+    if (typeof o.name === "string" && o.name.trim()) owner.name = o.name.trim().slice(0, 120);
+    if (typeof o.email === "string" && /^[^\s@]{1,64}@[^\s@]{1,190}$/.test(o.email.trim())) owner.email = o.email.trim();
+    if (typeof o.locale === "string" && /^[A-Za-z]{2,3}(?:[-_][A-Za-z0-9]{2,8})?$/.test(o.locale)) owner.locale = o.locale;
+    if (owner.name || owner.email || owner.locale) claim.owner = owner;
+  }
+  return claim;
+}
+
+function ownedAlone(st: { uid: number; mode: number }, uid: number): boolean {
+  return st.uid === uid && (st.mode & 0o022) === 0;
+}
+
+export type TrialClaimRead =
+  | { kind: "claim"; claim: TrialClaim }
+  | { kind: "none" }
+  | { kind: "untrusted" }
+  | { kind: "invalid" };
+
+type RootJsonRead = { kind: "json"; raw: unknown } | { kind: "none" } | { kind: "untrusted" } | { kind: "invalid" };
+
+/**
+ * A JSON file the pool agent left, trusted only as a regular root-owned file
+ * nobody else may write, in a root-owned directory nobody else may write.
+ */
+async function readAgentFile(dir: string, file: string, ownerUid: number): Promise<RootJsonRead> {
+  let dirStat;
+  try {
+    dirStat = await fs.lstat(dir);
+  } catch {
+    return { kind: "none" };
+  }
+  if (!dirStat.isDirectory() || !ownedAlone(dirStat, ownerUid)) return { kind: "untrusted" };
+  let handle;
+  try {
+    handle = await fs.open(path.join(dir, file), fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW | fsConstants.O_NONBLOCK);
+  } catch (err) {
+    return (err as NodeJS.ErrnoException)?.code === "ENOENT" ? { kind: "none" } : { kind: "untrusted" };
+  }
+  try {
+    const st = await handle.stat();
+    if (!st.isFile() || !ownedAlone(st, ownerUid)) return { kind: "untrusted" };
+    if (st.size > MAX_CLAIM_BYTES) return { kind: "invalid" };
+    const text = await handle.readFile("utf-8");
+    try {
+      return { kind: "json", raw: JSON.parse(text) };
+    } catch {
+      return { kind: "invalid" };
+    }
+  } finally {
+    await handle.close();
+  }
+}
+
+/** The claim the pool agent left (see readAgentFile). */
+export async function readTrialClaimFile(dir = TRIAL_CLAIM_DIR, now = Date.now(), ownerUid = 0): Promise<TrialClaimRead> {
+  const read = await readAgentFile(dir, TRIAL_CLAIM_FILE, ownerUid);
+  if (read.kind !== "json") return read;
+  const claim = parseTrialClaim(read.raw, now);
+  return claim ? { kind: "claim", claim } : { kind: "invalid" };
+}
+
+export type TrialBoxTunnelRead =
+  | { kind: "tunnel"; hostname: string; token: string }
+  | { kind: "none" }
+  | { kind: "untrusted" }
+  | { kind: "invalid" };
+
+/** The named tunnel the ready answer handed the pool agent (see readAgentFile). */
+export async function readTrialBoxTunnelFile(dir = TRIAL_CLAIM_DIR, ownerUid = 0): Promise<TrialBoxTunnelRead> {
+  const read = await readAgentFile(dir, TRIAL_BOX_TUNNEL_FILE, ownerUid);
+  if (read.kind !== "json") return read;
+  const t = read.raw as { hostname?: unknown; token?: unknown } | null;
+  if (!t || !isBoxTunnelHostname(t.hostname) || !isValidTunnelToken(t.token)) return { kind: "invalid" };
+  return { kind: "tunnel", hostname: t.hostname, token: t.token };
+}
+
+export type TrialBoxTunnelResult = "switched" | "unchanged" | "refused" | "restart_failed";
+
+/**
+ * Switch to the named tunnel the way the device heartbeat does
+ * (src/lib/portal-heartbeat.ts): the credential through named-tunnel.ts, a
+ * token cloudflared already refused never stored again, the running tunnel
+ * restarted onto it. run-tunnel.sh falls back to the quick tunnel by itself
+ * when the named run fails. A restart that failed is "restart_failed" and
+ * stays pending: the same credential handed over again restarts the tunnel
+ * then, instead of being "unchanged".
+ */
+export async function applyTrialBoxTunnel(hostname: string, token: string): Promise<TrialBoxTunnelResult> {
+  if (await isRefusedToken(token)) return "refused";
+  const stored = await readNamedTunnelCredential();
+  const held = stored?.hostname === hostname && stored.token === token;
+  if (held && (await get(TRIAL_TUNNEL_RESTART_PENDING_KEY)) !== true) return "unchanged";
+  // The restart intent first: an intent that cannot be written leaves the old
+  // credential in place, and one written stays until the restart succeeded,
+  // so a hand-over that failed after the credential changed is finished on retry.
+  await set(TRIAL_TUNNEL_RESTART_PENDING_KEY, true);
+  if (!held) await writeNamedTunnelCredential({ hostname, token });
+  const { restartTunnelIfRunning } = await import("./portal-heartbeat");
+  if (!(await restartTunnelIfRunning("trial pool: named tunnel handed over"))) return "restart_failed";
+  await setMany({ [TRIAL_TUNNEL_RESTART_PENDING_KEY]: undefined });
+  return "switched";
+}
+
+export function sha256Hex(value: string): string {
+  return crypto.createHash("sha256").update(value, "utf-8").digest("hex");
+}
+
+export async function readTrialRecord(): Promise<TrialRecord | null> {
+  return asTrialRecord(await get(TRIAL_RECORD_KEY));
+}
+
+/** `readTrialRecord`, strictly: `known: false` when the store could not be read, which is not "no claim". */
+export async function readTrialRecordKnown(): Promise<{ record: TrialRecord | null; known: boolean }> {
+  const { value, known } = await getKnown(TRIAL_RECORD_KEY);
+  return { record: asTrialRecord(value), known };
+}
+
+function asTrialRecord(value: unknown): TrialRecord | null {
+  if (!value || typeof value !== "object") return null;
+  const r = value as Partial<TrialRecord>;
+  if (typeof r.claimId !== "string" || typeof r.loginTokenSha256 !== "string" || typeof r.loginTokenExpiresAt !== "string") return null;
+  return r as TrialRecord;
+}
+
+/**
+ * One lock for every copy of this module the box loads (Next can give route
+ * bundles their own module instances): the apply and the token's one use are
+ * each a read and a write that must not interleave with another.
+ */
+const LOCK_KEY = Symbol.for("clawbox.trial.lock");
+function withTrialLock<T>(fn: () => Promise<T>): Promise<T> {
+  const g = globalThis as unknown as Record<symbol, Promise<unknown> | undefined>;
+  const prev = g[LOCK_KEY] ?? Promise.resolve();
+  const run = prev.then(fn, fn);
+  g[LOCK_KEY] = run.catch(() => undefined);
+  return run;
+}
+
+export type TrialApplyResult =
+  | { ok: true; already: boolean; record: TrialRecord }
+  | { ok: false; code: "already_claimed" };
+
+/**
+ * Store the claim: who claimed the box, the login token's SHA-256 and expiry,
+ * the journey, and that the owner has yet to set a password of their own. The
+ * same claim twice is the same answer; another claim after it is refused.
+ */
+export async function applyTrialClaim(claim: TrialClaim, now = Date.now()): Promise<TrialApplyResult> {
+  return withTrialLock(async () => {
+    const existing = await readTrialRecord();
+    if (existing) {
+      return existing.claimId === claim.claimId ? { ok: true, already: true, record: existing } : { ok: false, code: "already_claimed" };
+    }
+    const record: TrialRecord = {
+      claimId: claim.claimId,
+      journeyId: claim.journeyId,
+      claimedAt: new Date(now).toISOString(),
+      loginTokenSha256: sha256Hex(claim.loginToken),
+      loginTokenExpiresAt: claim.loginTokenExpiresAt,
+      ...(claim.owner ? { owner: claim.owner } : {}),
+      portalUrl: claim.portalUrl,
+    };
+    await setMany({
+      [TRIAL_RECORD_KEY]: record,
+      [TRIAL_PASSWORD_PENDING_KEY]: true,
+      [TRIAL_LOGIN_USED_KEY]: undefined,
+      [TRIAL_DESKTOP_EVENT_KEY]: undefined,
+      [TRIAL_CLAWAI_PENDING_KEY]: claim.clawaiToken ? claim.claimId : undefined,
+    });
+    return { ok: true, already: false, record };
+  });
+}
+/**
+ * Spend the one-time login token: true exactly once, for the token whose
+ * SHA-256 the claim stored, before its expiry, on a trial box. The digests are
+ * compared in constant time.
+ */
+export async function consumeTrialLoginToken(token: string, now = Date.now()): Promise<boolean> {
+  if (typeof token !== "string" || !TRIAL_LOGIN_TOKEN_RE.test(token)) return false;
+  if (!(await isTrialBox())) return false;
+  return withTrialLock(async () => {
+    const record = await readTrialRecord();
+    if (!record) return false;
+    // Fail closed: a used-marker that cannot be read is never "unused".
+    const used = await getKnown(TRIAL_LOGIN_USED_KEY);
+    if (!used.known || used.value) return false;
+    const expires = Date.parse(record.loginTokenExpiresAt);
+    if (!Number.isFinite(expires) || now >= expires) return false;
+    const want = Buffer.from(record.loginTokenSha256, "hex");
+    const got = crypto.createHash("sha256").update(token, "utf-8").digest();
+    if (want.length !== got.length || !crypto.timingSafeEqual(want, got)) return false;
+    await set(TRIAL_LOGIN_USED_KEY, new Date(now).toISOString());
+    return true;
+  });
+}
+
+/**
+ * The owner signed in by the trial link and has not chosen a password of their
+ * own yet. Their first one ends it by itself: the credentials route records
+ * `password_configured_at` on every set, and one after the claim is theirs.
+ */
+export async function trialPasswordPending(): Promise<boolean> {
+  if (!(await isTrialBox())) return false;
+  if ((await get(TRIAL_PASSWORD_PENDING_KEY)) !== true) return false;
+  const record = await readTrialRecord();
+  const claimedAt = record ? Date.parse(record.claimedAt) : NaN;
+  const setAt = Date.parse(String((await get("password_configured_at")) ?? ""));
+  return !(Number.isFinite(claimedAt) && Number.isFinite(setAt) && setAt >= claimedAt);
+}
+
+export type TrialJourneyResult = "recorded" | "already" | "failed" | "not_trial";
+
+/**
+ * The owner's desktop is on screen. The portal's journey route takes the
+ * VM's bearer, which only the root pool agent holds, so this leaves the
+ * request for it: `data/trial-desktop-reached`, which the agent polls each
+ * second after the claim and reports once. Two tabs leave it once (under the
+ * trial lock); it counts as done only once the file is down, and a key whose
+ * file is missing (the server stopped between the two) leaves it again.
+ */
+export async function recordTrialDesktopEvent(now = Date.now()): Promise<TrialJourneyResult> {
+  if (!(await isTrialBox())) return "not_trial";
+  return withTrialLock(async (): Promise<TrialJourneyResult> => {
+    if (!(await readTrialRecord())) return "not_trial";
+    const done = await get(TRIAL_DESKTOP_EVENT_KEY);
+    const marker = trialDesktopMarkerPath();
+    if (done && (await fs.access(marker).then(() => true, () => false))) return "already";
+    try {
+      await fs.writeFile(marker, `${new Date(now).toISOString()}\n`, { mode: 0o644 });
+    } catch (err) {
+      console.warn("[trial] the desktop event was not left for the pool agent:", err instanceof Error ? err.name : "error");
+      return "failed";
+    }
+    if (!done) await set(TRIAL_DESKTOP_EVENT_KEY, new Date(now).toISOString());
+    return "recorded";
+  });
+}

@@ -152,6 +152,7 @@ import { memAvailableMb } from "@/lib/mem-available";
 // Why the runs and the handles on them do not live in module-level `let`: this
 // file is compiled twice into the one web-server process. See the store below.
 import { processStore } from "@/lib/process-store";
+import { createSerialLock } from "@/lib/serial-lock";
 import { beginCodingStart, endCodingStart, failCodingStart, stepCodingStart } from "@/lib/coding-run-starts";
 import { isChatOriginKey } from "@/lib/chat-tabs";
 import { CODING_HARNESS_COMMAND, CODING_HARNESS_WRAPPER_PATH } from "@/lib/coding-harness";
@@ -215,6 +216,7 @@ import { registerOrStartServerApp } from "@/lib/app-server-start";
 import { APP_ID_RE } from "@/lib/code-projects";
 import { taskTitle } from "@/lib/task-title";
 import { planGateFor, type PlanGate } from "@/lib/paid-plan-gate";
+import { isTrialBox } from "@/lib/trial";
 import { planEntitlementFromStore } from "@/lib/plan-entitlement";
 import {
   concretePrefix,
@@ -247,7 +249,7 @@ import {
   type ResolvedRunSecrets,
 } from "@/lib/project-secrets";
 import { appendSecretAudit, SECRETS_AUDIT_FILE_NAME } from "@/lib/secrets-audit";
-import { forgetRunSecrets, redactForRun, registerRunSecrets } from "@/lib/secret-redact";
+import { forgetRunSecrets, redactForRun, redactSecrets, registerRunSecrets, type RunSecret } from "@/lib/secret-redact";
 import { CLAWBOX_READ_ONLY_TOOLS, RUN_READ_PROFILE } from "@/lib/clawbox-run-read-tools";
 import { CLAWBOX_READ_ONLY_ENTRY, resolveRunMcpPlan, type RunMcpPlan } from "@/lib/project-mcp-servers";
 import { listProjectFolders as listMultiFolderProjects, readProjectFolders as readMultiFolderList, type ProjectFolder } from "@/lib/project-folders";
@@ -351,13 +353,33 @@ import {
 import { worktreeHintFor, worktreeHintText, worktreeProject } from "@/lib/coding-worktree-paths";
 import { classifyFolders } from "@/lib/coding-folder-kind";
 import {
+  countFixRound,
+  decideFixRound,
+  FIX_ROUND_SOURCES,
+  fixCapDetail,
+  fixCapSentence,
+  fixCapStop,
+  isFixRoundProject,
+  isFixRoundSource,
+  MAX_FIX_ROUND_PROJECTS,
+  parseFixRounds,
+  parseFixRoundsByProject,
+  resolveFixRounds,
+  type FixRoundSource,
+  type FixRounds,
+} from "@/lib/coding-fix-rounds";
+import {
   autoMergeOutstanding,
   buildReviewFeedback,
-  clampReviewRounds,
   decideReviewFixPath,
   decideReviewRound,
-  DEFAULT_REVIEW_ROUNDS,
+  DEFAULT_REVIEW_BOTS,
   describeProblems,
+  MAX_REVIEW_BOT_CHARS,
+  MAX_REVIEW_BOTS,
+  MAX_REVIEW_ROUNDS,
+  MIN_REVIEW_ROUNDS,
+  normalizeReviewBots,
   findOpenPullRequestForBranch,
   isReviewPending,
   parseReviewLoop,
@@ -387,6 +409,8 @@ import {
   type RunAttempt,
 } from "@/lib/coding-deliverable";
 import { checkDeliverable, type DeliverableSandbox } from "@/lib/coding-deliverable-check";
+import { decideFinishSteps, failedSteps, finishStepsNeedOwnerReason, finishStepsNudge, parseFinishStepsRecord, type FinishStepOutcome, type FinishStepsRecord } from "@/lib/coding-finish-steps";
+import { FINISH_STEPS_CONFIG_KEY, projectFinishStepsPlan, readFinishStepsSwitch, runFinishSteps } from "@/lib/coding-finish-steps-run";
 import { commitRunWork, headCommitShort, lastCommit, type LastCommit, newestCommitSince } from "@/lib/coding-git";
 import { healWorktreePaths } from "@/lib/coding-worktree-heal";
 import {
@@ -653,6 +677,25 @@ export const CODING_AGENT_PR_BODY_TASK_CONFIG_KEY = "coding_agent_pr_body_includ
 export const CODING_AGENT_REVIEW_ROUNDS_CONFIG_KEY = "coding_agent_review_rounds";
 
 /**
+ * The same cap per PROJECT, overriding the owner's for the changes made there
+ * — `{ "<project>": rounds }`, the project as `projectScopeFor` names it. A
+ * project not on the map gets the owner's cap; 0 turns the loop off for it.
+ *
+ * Since TASK-3448 the cap counts every fix round a change gets, whatever
+ * produced the findings (./coding-fix-rounds), and its default is 2. A value
+ * an owner stored under the old key before that is kept as theirs.
+ */
+export const CODING_AGENT_REVIEW_ROUNDS_BY_PROJECT_CONFIG_KEY = "coding_agent_review_rounds_by_project";
+
+/**
+ * The owner's list of review bots — GitHub logins and the commit statuses they
+ * post — that the review loop gives a bot's rules (see DEFAULT_REVIEW_BOTS in
+ * ./coding-review-state). Absent means the default, which keeps what the loop
+ * always did; an empty list means no account is treated as a bot.
+ */
+export const CODING_AGENT_REVIEW_BOTS_CONFIG_KEY = "coding_agent_review_bots";
+
+/**
  * May the box MERGE a pull request its own review loop has cleared?
  *
  * OFF by default, and the one switch here that is a consent rather than a
@@ -818,6 +861,35 @@ export const CODING_AGENT_REAL_BROWSER_CONFIG_KEY = "coding_agent_real_browser";
 export const CODING_TEAM_DYNAMIC_CONFIG_KEY = "coding_team_dynamic";
 
 /**
+ * How many coding TEAMS may work at once; every other team is queued and
+ * started by the box in its turn (src/lib/coding-team.ts). ONE when absent —
+ * one team at a time is what every box did before the setting. The ceiling is
+ * small and fixed: a working team holds at least one of the
+ * `coding_agent_max_parallel_runs` slots, a Jetson offers four
+ * (MAX_MAX_PARALLEL_RUNS), and each team adds its own orchestrator and planner
+ * on top — a fifth team could only wait for a slot while counting as started.
+ * The runs of all teams together stay under `coding_agent_max_parallel_runs`,
+ * and on battery one team works at a time. Read when a team would start, so
+ * lowering it never stops a team at work.
+ */
+export const CODING_TEAMS_AT_ONCE_CONFIG_KEY = "coding_teams_at_once";
+export const DEFAULT_TEAMS_AT_ONCE = 1;
+export const MIN_TEAMS_AT_ONCE = 1;
+export const MAX_TEAMS_AT_ONCE = 4;
+
+/**
+ * May several teams work in ONE project at once? `single` when absent: at
+ * most one working team per project — another team for it waits, while teams
+ * for other projects start up to the limit above. `multi`: a team that starts
+ * while another works in its project folder gets a copy of its own (a git
+ * worktree on its own branch, src/lib/coding-team.ts), because two teams never
+ * write to the same folder or branch; a folder that cannot have one waits.
+ */
+export const CODING_TEAMS_PER_PROJECT_CONFIG_KEY = "coding_teams_per_project";
+export const TEAMS_PER_PROJECT_MODES = ["single", "multi"] as const;
+export type TeamsPerProjectMode = (typeof TEAMS_PER_PROJECT_MODES)[number];
+
+/**
 
 /**
  * The owner's standing answer to "may a run do this?" — the permission rules
@@ -859,6 +931,8 @@ export const CODING_AGENT_RESET_KEYS = [
   CODING_AGENT_AUTO_PR_CONFIG_KEY,
   CODING_AGENT_PR_BODY_TASK_CONFIG_KEY,
   CODING_AGENT_REVIEW_ROUNDS_CONFIG_KEY,
+  CODING_AGENT_REVIEW_ROUNDS_BY_PROJECT_CONFIG_KEY,
+  CODING_AGENT_REVIEW_BOTS_CONFIG_KEY,
   CODING_AGENT_AUTO_MERGE_CONFIG_KEY,
   CODING_AGENT_MAX_PARALLEL_CONFIG_KEY,
   // The retention setting goes back to standard; resetCodingAgentSetup also
@@ -868,6 +942,8 @@ export const CODING_AGENT_RESET_KEYS = [
   CODING_AGENT_GEN_AUDIO_CONFIG_KEY,
   CODING_AGENT_REAL_BROWSER_CONFIG_KEY,
   CODING_TEAM_DYNAMIC_CONFIG_KEY,
+  CODING_TEAMS_AT_ONCE_CONFIG_KEY,
+  CODING_TEAMS_PER_PROJECT_CONFIG_KEY,
   CODING_AGENT_ALLOW_RULES_CONFIG_KEY,
   // The commit identity is a SETTING — the owner chose who the box signs their
   // work as — so "start over" puts it back to the project's own git config and
@@ -1002,7 +1078,8 @@ async function judgeTeamSlot(
     const othersStarting = Math.max(0, store.startingRuns - atGate);
     const own = live.filter((r) => r.team?.id === team.id).length + ownStarting;
     if (own >= MAX_TEAM_WORKERS) return { ok: false, wait: true, reason: `The team already has ${own} runs going.` };
-    const holding = parallelSlotHolders(live).length + othersStarting + ownStarting;
+    // …and the runs whose finish steps are running: each still holds its slot.
+    const holding = parallelSlotHolders(live).length + othersStarting + ownStarting + runsInFinishSteps.size;
     if (holding >= limit) {
       return { ok: false, wait: true, reason: `This ClawBox is already starting or running ${holding} coding runs at once, which is all it allows; the team waits for a free slot.` };
     }
@@ -1692,6 +1769,13 @@ export interface CodingRun {
    * run and on a record from before the field.
    */
   resumedFrom?: string;
+  /**
+   * The base its automatic pull request targets when that is not its copy's
+   * fork point (`StartRunInput.prBase`: a coding team's run in the team's own
+   * copy), kept whether or not a pull request was opened, and carried to a
+   * continuation, which names only the run it continues.
+   */
+  prBase?: string;
   status: CodingRunStatus;
   startedAt: number;
   completedAt: number | null;
@@ -1837,6 +1921,14 @@ export interface CodingRun {
    * `review.round` stays the loop's counter; this is one run's place in it.
    */
   reviewRound: number | null;
+  /**
+   * The hard cap's count for the CHANGE this run is the origin of (TASK-3448):
+   * every fix round it was handed — the review loop's, a failed finish step's,
+   * a checker's (`recordFixRound`) — against one cap, frozen when counting
+   * started, and where the cap stopped it. Kept on the origin; a review round's
+   * own record carries none. Absent on a run nothing ever sent back.
+   */
+  fixRounds?: FixRounds | null;
   /** Things Claude Code wanted to do and was not allowed to. */
   permissionDenials: number;
   /**
@@ -2174,6 +2266,12 @@ export interface CodingRun {
    * is its history.
    */
   deliverableCheck: DeliverableVerdict | null;
+  /**
+   * The project's finish steps as the box last ran them once the agent said it
+   * was done (src/lib/coding-finish-steps.ts): each step and what it did, and
+   * whether the run has had its one hand-back. Null when none ran.
+   */
+  finishSteps: FinishStepsRecord | null;
   /**
    * Every attempt at the deliverable, the run's own first turn included.
    *
@@ -2527,6 +2625,15 @@ export interface CodingHarnessReadiness {
    * the tools away from a caller that would have named it.
    */
   anyProviderReady: boolean;
+  /**
+   * A trial ClawBox (TASK-3379) whose ClawBox AI token is the ONE thing in the
+   * way of a ClawBox AI run: the claim brings it (pool time has none), so this
+   * is "getting ready", not "sign in". The MCP probe registers the coding
+   * tools on it — its server starts before the claim and the claim's save
+   * restarts nothing — and a run still answers not-ready until the token is
+   * saved. Present only on a trial box.
+   */
+  clawaiPending?: true;
 }
 
 /** One role of a coding team as its next fresh run would start: the answer `startRun` gives it. */
@@ -2589,10 +2696,28 @@ export interface CodingAgentStatus {
   /** May a run have this box draw pictures and speak clips into its project
    *  (and the box draw the project's icon)? One switch over the two keys. */
   generateMedia: boolean;
+  /** The owner's switch for the finish steps a single run's work is held to
+   *  (src/lib/coding-finish-steps.ts). Absent means ON. */
+  finishSteps: boolean;
   /** Does a run verify its work in the browser on the owner's screen? */
   realBrowser: boolean;
   /** May a coding team's lead add or retire tasks while the team runs? Off unless the owner said so. */
   teamDynamic: boolean;
+  /** How many coding teams may work at once — see the config key — and the range the app offers. */
+  teamsAtOnce: number;
+  minTeamsAtOnce: number;
+  maxTeamsAtOnce: number;
+  /** One working team per project, or several each in a copy of its own — see the config key. */
+  teamsPerProject: TeamsPerProjectMode;
+  /** The cap on a change's fix rounds (0 = off) — see getReviewRounds — and the range offered. */
+  fixRounds: number;
+  minFixRounds: number;
+  maxFixRounds: number;
+  /** Projects with a cap of their own, by project. */
+  fixRoundsByProject: Record<string, number>;
+  /** The GitHub logins and check names the review loop treats as review bots, and the default list. */
+  reviewBots: string[];
+  defaultReviewBots: string[];
   /** The owner's standing permission rules, in the order they saved them. */
   allowRules: string[];
   /** How many they may keep, so the editor can say so without guessing. */
@@ -2687,6 +2812,13 @@ export interface StartRunInput {
    * branch does not exist, and when the run would get no worktree to fork.
    */
   baseBranch?: unknown;
+  /**
+   * Internal: the branch the run's automatic pull request targets, when it is
+   * not `baseBranch`. A coding team's run in the team's own copy forks from,
+   * and merges home into, the team's LOCAL branch; its pull request is for
+   * the project's base (coding-team.ts `runAsSingleRun`).
+   */
+  prBase?: string | null;
   /** Internal: set only by the automatic review pass, naming the run under review. */
   reviewOf?: string | null;
   /** Internal: set only by the review loop, naming the run whose pull request
@@ -3220,12 +3352,13 @@ export async function checkRoleModelsPatch(patch: unknown): Promise<string | nul
  * verdict the spawn gate reaches for that provider — nothing new is checked.
  */
 export async function teamRoleModelMap(): Promise<TeamRoleModelMap> {
-  const [config, locked] = await Promise.all([configGetAll(), cloudAiLockOn()]);
+  const [config, locked, trial] = await Promise.all([configGetAll(), cloudAiLockOn(), isTrialBox()]);
   const readiness = await readinessWith(
     config.clawai_token,
     config[HARNESS_FAULT_CONFIG_KEY],
     lockedDefaultProvider(codingProviderFrom(config[CODING_AGENT_PROVIDER_CONFIG_KEY]), locked),
     locked,
+    trial,
   );
   return roleModelMapFrom(config, readiness, locked);
 }
@@ -3293,12 +3426,136 @@ export async function setPrBodyIncludesTask(mode: unknown): Promise<PrBodyTaskMo
   return mode;
 }
 
-/** How many review rounds a pull request gets. Absent means the default
- *  (DEFAULT_REVIEW_ROUNDS); no route sets the key since SCA C3. */
-export async function getReviewRounds(): Promise<number> {
-  const stored = await configGet(CODING_AGENT_REVIEW_ROUNDS_CONFIG_KEY);
-  return typeof stored === "number" ? clampReviewRounds(stored) : DEFAULT_REVIEW_ROUNDS;
+/**
+ * How many fix rounds a change gets (TASK-3448): `project`'s own cap when it
+ * has one, else the owner's, else DEFAULT_REVIEW_ROUNDS. A value an owner
+ * stored before the default moved is theirs and is kept. Set through the
+ * coding settings (`fixRounds`, `fixRoundsByProject`).
+ */
+export async function getReviewRounds(project?: string | null): Promise<number> {
+  const [stored, byProject] = await Promise.all([
+    configGet(CODING_AGENT_REVIEW_ROUNDS_CONFIG_KEY),
+    project ? configGet(CODING_AGENT_REVIEW_ROUNDS_BY_PROJECT_CONFIG_KEY) : Promise.resolve(undefined),
+  ]);
+  return resolveFixRounds({ project: project ?? null, stored, byProject });
 }
+
+/** The cap for the work in `work`'s project — see getReviewRounds. */
+export async function getFixRoundsFor(work: Pick<CodingRun, "projectId" | "directory">): Promise<number> {
+  return getReviewRounds(await projectScopeFor(work).catch(() => null));
+}
+
+/** The owner's own cap, for every project without one of its own. */
+export async function setReviewRounds(rounds: unknown): Promise<number> {
+  if (typeof rounds !== "number" || !Number.isInteger(rounds) || rounds < MIN_REVIEW_ROUNDS || rounds > MAX_REVIEW_ROUNDS) {
+    throw new CodingAgentError("invalid", `The fix-round cap must be a whole number between ${MIN_REVIEW_ROUNDS} and ${MAX_REVIEW_ROUNDS} (0 turns it off).`);
+  }
+  return fixRoundSettingsWrite(async () => {
+    await configSet(CODING_AGENT_REVIEW_ROUNDS_CONFIG_KEY, rounds);
+    return rounds;
+  });
+}
+
+let projectReviewRoundsWrite: Promise<unknown> = Promise.resolve();
+
+/**
+ * One write at a time to the owner's cap, the projects' caps and the bot list,
+ * as a project's finish steps are written: two patches for two projects that
+ * read the same stored map would each drop the other's, and an assistant's
+ * write re-checked here (`recheck`) reads what is committed, not what was there
+ * when its request was checked.
+ */
+function fixRoundSettingsWrite<T>(write: () => Promise<T>): Promise<T> {
+  const mine = projectReviewRoundsWrite.then(write);
+  projectReviewRoundsWrite = mine.catch(() => undefined);
+  return mine;
+}
+
+/**
+ * Projects' own caps, merged into what is stored: a number sets a project's
+ * cap, null takes it off (the owner's applies again). Checked whole first;
+ * `recheck` (an assistant's write) refuses it against the committed settings.
+ */
+export function setProjectReviewRounds(patch: unknown, recheck?: () => Promise<string | null>): Promise<Record<string, number>> {
+  return fixRoundSettingsWrite(async () => {
+    const stored = await getProjectReviewRounds();
+    const refusal = checkProjectReviewRounds(patch, stored) ?? (await recheck?.()) ?? null;
+    if (refusal) throw new CodingAgentError("invalid", refusal);
+    const next = mergeProjectReviewRounds(stored, patch as Record<string, number | null>);
+    await configSet(CODING_AGENT_REVIEW_ROUNDS_BY_PROJECT_CONFIG_KEY, next);
+    return next;
+  });
+}
+
+/** The projects with a cap of their own, as stored. */
+export async function getProjectReviewRounds(): Promise<Record<string, number>> {
+  return parseFixRoundsByProject(await configGet(CODING_AGENT_REVIEW_ROUNDS_BY_PROJECT_CONFIG_KEY));
+}
+
+function mergeProjectReviewRounds(stored: Record<string, number>, patch: Record<string, number | null>): Record<string, number> {
+  // A Map, so a project name never becomes a property write on a plain object.
+  const next = new Map(Object.entries(stored));
+  for (const [project, rounds] of Object.entries(patch)) {
+    if (rounds === null) next.delete(project);
+    else next.set(project, rounds);
+  }
+  return Object.fromEntries(next);
+}
+
+/**
+ * Why a per-project patch is refused, or null — the setter's and the settings
+ * door's one rule. Given what is `stored`, the ceiling on how many projects
+ * may have a cap is checked too, so the settings door refuses the whole body
+ * before any of its other fields is written.
+ */
+export function checkProjectReviewRounds(patch: unknown, stored?: Record<string, number>): string | null {
+  if (!patch || typeof patch !== "object" || Array.isArray(patch) || Object.keys(patch).length === 0) {
+    return "The per-project fix-round caps must be an object of project names to a number, or to null to take a project's cap off.";
+  }
+  for (const [project, rounds] of Object.entries(patch as Record<string, unknown>)) {
+    if (!isFixRoundProject(project)) return "A project in the fix-round caps must be a project's id or its folder's name: one folder, not a path and not a dot-folder.";
+    if (rounds === null) continue;
+    if (typeof rounds !== "number" || !Number.isInteger(rounds) || rounds < MIN_REVIEW_ROUNDS || rounds > MAX_REVIEW_ROUNDS) {
+      return `A project's fix-round cap must be a whole number between ${MIN_REVIEW_ROUNDS} and ${MAX_REVIEW_ROUNDS} (0 turns it off), or null to take it off.`;
+    }
+  }
+  if (stored && Object.keys(mergeProjectReviewRounds(stored, patch as Record<string, number | null>)).length > MAX_FIX_ROUND_PROJECTS) {
+    return `At most ${MAX_FIX_ROUND_PROJECTS} projects may have a fix-round cap of their own.`;
+  }
+  return null;
+}
+
+/** The owner's review-bot list, or the default when they never set one. */
+export async function getReviewBots(): Promise<string[]> {
+  return reviewBotsFrom(await configGet(CODING_AGENT_REVIEW_BOTS_CONFIG_KEY));
+}
+
+function reviewBotsFrom(raw: unknown): string[] {
+  return normalizeReviewBots(raw) ?? [...DEFAULT_REVIEW_BOTS];
+}
+
+/**
+ * Replace the owner's review-bot list; null puts the default back. `recheck`
+ * (an assistant's write) refuses it against the list as committed.
+ */
+export function setReviewBots(bots: unknown, recheck?: () => Promise<string | null>): Promise<string[]> {
+  return fixRoundSettingsWrite(async () => {
+    const refusal = (await recheck?.()) ?? null;
+    if (refusal) throw new CodingAgentError("invalid", refusal);
+    if (bots === null) {
+      await configSet(CODING_AGENT_REVIEW_BOTS_CONFIG_KEY, undefined);
+      return [...DEFAULT_REVIEW_BOTS];
+    }
+    const list = normalizeReviewBots(bots);
+    if (!list) throw new CodingAgentError("invalid", REVIEW_BOTS_REFUSAL);
+    await configSet(CODING_AGENT_REVIEW_BOTS_CONFIG_KEY, list);
+    return list;
+  });
+}
+
+/** The sentence a bad review-bot list gets, from the setter and the settings door alike. */
+export const REVIEW_BOTS_REFUSAL =
+  `The review bots must be a list of at most ${MAX_REVIEW_BOTS} GitHub logins or check names (letters, digits, spaces, . _ - / : ( ) [ ]), each at most ${MAX_REVIEW_BOT_CHARS} characters; null puts the default back.`;
 
 /** How many runs at once this box allows. Absent means the default. */
 export async function getMaxParallelRuns(): Promise<number> {
@@ -3487,6 +3744,55 @@ export async function setTeamDynamic(on: unknown): Promise<boolean> {
   return on;
 }
 
+/** How many teams may work at once, from the raw config value: the default for anything that is not a whole number in range. */
+function teamsAtOnceFrom(raw: unknown): number {
+  return typeof raw === "number" && Number.isInteger(raw) && raw >= MIN_TEAMS_AT_ONCE && raw <= MAX_TEAMS_AT_ONCE ? raw : DEFAULT_TEAMS_AT_ONCE;
+}
+
+export async function getTeamsAtOnce(): Promise<number> {
+  return teamsAtOnceFrom(await configGet(CODING_TEAMS_AT_ONCE_CONFIG_KEY));
+}
+
+export async function setTeamsAtOnce(teams: unknown): Promise<number> {
+  if (typeof teams !== "number" || !Number.isInteger(teams) || teams < MIN_TEAMS_AT_ONCE || teams > MAX_TEAMS_AT_ONCE) {
+    // Refused rather than clamped, like the runs at once.
+    throw new CodingAgentError("invalid", `The number of teams at once must be a whole number between ${MIN_TEAMS_AT_ONCE} and ${MAX_TEAMS_AT_ONCE}.`);
+  }
+  await configSet(CODING_TEAMS_AT_ONCE_CONFIG_KEY, teams);
+  pumpTeamQueue();
+  return teams;
+}
+
+/** One team per project unless it is exactly `multi` — see its config key. */
+function teamsPerProjectFrom(raw: unknown): TeamsPerProjectMode {
+  return raw === "multi" ? "multi" : "single";
+}
+
+export async function getTeamsPerProject(): Promise<TeamsPerProjectMode> {
+  return teamsPerProjectFrom(await configGet(CODING_TEAMS_PER_PROJECT_CONFIG_KEY));
+}
+
+export async function setTeamsPerProject(mode: unknown): Promise<TeamsPerProjectMode> {
+  if (!(TEAMS_PER_PROJECT_MODES as readonly unknown[]).includes(mode)) {
+    throw new CodingAgentError("invalid", `Teams per project must be one of: ${TEAMS_PER_PROJECT_MODES.join(", ")}.`);
+  }
+  await configSet(CODING_TEAMS_PER_PROJECT_CONFIG_KEY, mode);
+  pumpTeamQueue();
+  return mode as TeamsPerProjectMode;
+}
+
+/**
+ * Room the team queue may take at once after either setting above moved: the
+ * queue's own pump (coding-team.ts startNextQueuedTeam), which starts only
+ * what the new values allow and never stops a team at work. Imported when
+ * called — the team module imports this one.
+ */
+function pumpTeamQueue(): void {
+  void import("@/lib/coding-team")
+    .then((team) => team.startNextQueuedTeam())
+    .catch((err: unknown) => console.error("[coding-agent] could not start a queued team:", err instanceof Error ? err.message : err));
+}
+
 /**
  * A refusal the owner can act on: the rule-level `code` beside the 400 every
  * other bad setting answers with.
@@ -3667,6 +3973,10 @@ export async function resetCodingAgentSetup(): Promise<number> {
   for (const key of CODING_AGENT_RESET_KEYS) {
     await configSet(key, undefined);
   }
+  // A trial ClawBox counts an absent setup key as done (TASK-3379, the
+  // status's `setupComplete`): a Reset says "not done" in so many words, so
+  // the wizard it promises runs again there too.
+  if (await isTrialBox()) await configSet(CODING_AGENT_SETUP_CONFIG_KEY, false);
   // The list above withdraws the owner's consent for injection too — a
   // switch-off the secrets' audit trail records like the owner's own, once the
   // config has actually been cleared.
@@ -4242,12 +4552,13 @@ export async function clearHarnessFault(): Promise<void> {
 }
 
 export async function checkReadiness(): Promise<CodingHarnessReadiness> {
-  const [config, locked] = await Promise.all([configGetAll(), cloudAiLockOn()]);
+  const [config, locked, trial] = await Promise.all([configGetAll(), cloudAiLockOn(), isTrialBox()]);
   return readinessWith(
     config.clawai_token,
     config[HARNESS_FAULT_CONFIG_KEY],
     lockedDefaultProvider(codingProviderFrom(config[CODING_AGENT_PROVIDER_CONFIG_KEY]), locked),
     locked,
+    trial,
   );
 }
 
@@ -4257,6 +4568,28 @@ const ANTHROPIC_MISSING =
 
 const CLAWAI_MISSING =
   "ClawBox AI is not connected. Open Settings → AI Models and sign in to ClawBox AI first.";
+
+/**
+ * The same fact on a trial ClawBox (TASK-3379): its ClawBox AI comes with the
+ * claim, so there is nothing to sign in to — only a moment to wait.
+ */
+export const CLAWAI_TRIAL_PENDING =
+  "ClawBox AI is still being set up on this trial ClawBox. Try again in a minute.";
+
+/**
+ * The claim's ClawBox AI sign-in ended without a token (TASK-3377 `failed`):
+ * nothing is on its way, so the page stops saying "getting ready". As the
+ * chat says it (`TRIAL_CLAWAI_FAILURE_TEXT`): the claim set ClawBox AI up, so
+ * there is no sign-in for the visitor to repair.
+ */
+export const CLAWAI_TRIAL_FAILED =
+  "ClawBox AI could not be set up on this trial ClawBox. There is nothing for you to fix: try again in a few minutes.";
+
+/** Trial only, and only without a token: did the claim's ClawBox AI setup fail? */
+async function trialClawaiFailed(): Promise<boolean> {
+  const { claimClawaiState } = await import("@/lib/trial-clawai-state");
+  return (await claimClawaiState().catch(() => "none")) === "failed";
+}
 
 /** Why an `openai` run cannot start, in the owner's words. */
 const OPENAI_MISSING =
@@ -4279,7 +4612,7 @@ const CODEX_MISSING =
  * unconnected on the other. `ready` is the box's half plus the DEFAULT
  * provider's, because that is the run a caller who names nothing gets.
  */
-async function readinessWith(token: unknown, faultRaw: unknown, defaultProvider: CodingProvider, locked: boolean): Promise<CodingHarnessReadiness> {
+async function readinessWith(token: unknown, faultRaw: unknown, defaultProvider: CodingProvider, locked: boolean, trial: boolean): Promise<CodingHarnessReadiness> {
   const [wrapperInstalled, claudePath, setprivPath, anthropic, openai, scope, localEngine] = await Promise.all([
     isExecutableFile(wrapperPath()),
     findExecutableOnPath("claude"),
@@ -4296,6 +4629,7 @@ async function readinessWith(token: unknown, faultRaw: unknown, defaultProvider:
   const claudeInstalled = claudePath !== null;
   const capabilityDropAvailable = setprivPath !== null;
   const clawaiConnected = typeof token === "string" && token.trim() !== "";
+  const trialFailed = trial && !clawaiConnected && (await trialClawaiFailed());
   const shared: string[] = [];
   // Claude Code and its wrapper are in the way of every provider that runs on
   // them — every one but `openai`, whose runs are the Codex CLI. They stay in
@@ -4343,7 +4677,7 @@ async function readinessWith(token: unknown, faultRaw: unknown, defaultProvider:
       if (!openai.codexInstalled) return [CODEX_MISSING];
       return openai.connected ? [] : [OPENAI_MISSING];
     }
-    return clawaiConnected ? [] : [CLAWAI_MISSING];
+    return clawaiConnected ? [] : [trial ? (trialFailed ? CLAWAI_TRIAL_FAILED : CLAWAI_TRIAL_PENDING) : CLAWAI_MISSING];
   };
   // The Claude Code half is shared by every provider but `openai`. Carried into
   // `shared` when any of the providers it stops is one the box would run — the
@@ -4367,6 +4701,11 @@ async function readinessWith(token: unknown, faultRaw: unknown, defaultProvider:
   });
   const forDefault = providers.find((p) => p.id === defaultProvider) ?? providers[0];
   const anyProviderReady = providers.some((p) => p.ready);
+  // A trial box whose ClawBox AI run waits on the claim's token and on nothing
+  // else (TASK-3379). Never on a physical box, whose payload stays as it was.
+  const clawai = providers.find((p) => p.id === "clawbox-ai");
+  const clawaiPending = trial && shared.length === 0 && clawai !== undefined
+    && clawai.problems.length === 1 && clawai.problems[0] === CLAWAI_TRIAL_PENDING;
   return {
     ready: forDefault.ready,
     wrapperInstalled,
@@ -4387,6 +4726,7 @@ async function readinessWith(token: unknown, faultRaw: unknown, defaultProvider:
     problems: [...shared, ...forDefault.problems],
     providers,
     anyProviderReady,
+    ...(clawaiPending ? { clawaiPending: true as const } : {}),
   };
 }
 
@@ -4435,7 +4775,19 @@ export async function setCodingProvider(provider: string): Promise<CodingProvide
  * no team starts on an account the owner just disconnected; `resetRoles`
  * names them for the screen.
  */
-export async function setConnectedProviders(raw: unknown): Promise<{ providers: CodingProvider[]; resetRoles: ModelRole[] }> {
+export function setConnectedProviders(raw: unknown): Promise<{ providers: CodingProvider[]; resetRoles: ModelRole[] }> {
+  return connectedProvidersLock(() => setConnectedProvidersLocked(raw));
+}
+
+/**
+ * One change of the connected providers at a time — the owner's Settings save
+ * and a sign-in's add (`connectAnthropicForCoding`) — so neither writes over
+ * the other from a stale read. This server is the only writer; the lock is the
+ * process's, not one module copy's (src/lib/process-store.ts).
+ */
+const connectedProvidersLock = processStore("coding-agent:connected-providers-lock", () => ({ lock: createSerialLock() })).lock;
+
+async function setConnectedProvidersLocked(raw: unknown): Promise<{ providers: CodingProvider[]; resetRoles: ModelRole[] }> {
   if (!Array.isArray(raw) || raw.some((id) => !isCodingProvider(id))) {
     throw new CodingAgentError("invalid", `providers must be a list of: ${CODING_PROVIDERS.join(", ")}.`);
   }
@@ -4468,6 +4820,31 @@ export async function getConnectedProviders(): Promise<CodingProvider[]> {
   const [config, locked] = await Promise.all([configGetAll(), cloudAiLockOn()]);
   // Under the lock the box's engine alone: what a role may be pinned to then.
   return lockedConnectedProviders(connectedProvidersFrom(config[CODING_AGENT_CONNECTED_PROVIDERS_CONFIG_KEY], codingProviderFrom(config[CODING_AGENT_PROVIDER_CONFIG_KEY])), locked);
+}
+
+/**
+ * The owner just signed a Claude account in to the box's account list — on
+ * the accounts card or for the chat (TASK-3422): Anthropic joins the connected
+ * providers, so a coding run can start on that account with no second step in
+ * Settings → Coding agent. Only added, never reordered: the DEFAULT provider
+ * stays the owner's, because it decides which account pays for every run
+ * nobody names one for. Appended to the list as STORED, read under the lock
+ * a Settings save takes, and only that list is written — nothing else moves
+ * (no default, no role pin). Never throws; under the local-only AI lock it
+ * changes nothing (no cloud sign-in lands then anyway).
+ */
+export async function connectAnthropicForCoding(): Promise<void> {
+  try {
+    await connectedProvidersLock(async () => {
+      const [config, locked] = await Promise.all([configGetAll(), cloudAiLockOn()]);
+      if (locked) return;
+      const stored = connectedProvidersFrom(config[CODING_AGENT_CONNECTED_PROVIDERS_CONFIG_KEY], codingProviderFrom(config[CODING_AGENT_PROVIDER_CONFIG_KEY]));
+      if (stored.includes("anthropic")) return;
+      await configSet(CODING_AGENT_CONNECTED_PROVIDERS_CONFIG_KEY, [...stored, "anthropic"]);
+    });
+  } catch (err) {
+    console.warn("[coding-agent] could not connect Anthropic for coding runs:", err instanceof Error ? err.message : err);
+  }
 }
 
 /**
@@ -4533,7 +4910,7 @@ async function assertProviderReady(provider: CodingProvider): Promise<void> {
   }
   const token = await configGet("clawai_token");
   if (typeof token !== "string" || token.trim() === "") {
-    throw new CodingAgentError("not_ready", CLAWAI_MISSING);
+    throw new CodingAgentError("not_ready", (await isTrialBox()) ? ((await trialClawaiFailed()) ? CLAWAI_TRIAL_FAILED : CLAWAI_TRIAL_PENDING) : CLAWAI_MISSING);
   }
 }
 
@@ -4542,14 +4919,14 @@ export async function getCodingAgentStatus(): Promise<CodingAgentStatus> {
   // polls this, and each getter above opens and parses the file on its own.
   // The lock is its own read: it fails CLOSED on a store it cannot read,
   // which a snapshot that came back empty cannot say.
-  const [config, locked] = await Promise.all([configGetAll(), cloudAiLockOn()]);
+  const [config, locked, trial] = await Promise.all([configGetAll(), cloudAiLockOn(), isTrialBox()]);
   const enabled = codingAgentEnabledFrom(config[CODING_AGENT_CONFIG_KEY]);
   const defaultDirectory = defaultDirectoryFrom(config[CODING_AGENT_DIR_CONFIG_KEY]);
   const effort = effortFrom(config[CODING_AGENT_EFFORT_CONFIG_KEY]);
   const storedProvider = codingProviderFrom(config[CODING_AGENT_PROVIDER_CONFIG_KEY]);
   const provider = lockedDefaultProvider(storedProvider, locked);
   const [readiness, projectFolders, localEngine] = await Promise.all([
-    readinessWith(config.clawai_token, config[HARNESS_FAULT_CONFIG_KEY], provider, locked),
+    readinessWith(config.clawai_token, config[HARNESS_FAULT_CONFIG_KEY], provider, locked, trial),
     readFolderNames(defaultDirectory),
     localCodingEngine(),
   ]);
@@ -4561,8 +4938,9 @@ export async function getCodingAgentStatus(): Promise<CodingAgentStatus> {
     // we already hold. `planEntitlementFromStore` is the same rule over the
     // snapshot — the ClawBox AI plan/badge pair, or a subscription linked for
     // its plan alone (TASK-2501) — so this cannot disagree with the routes
-    // that refuse on it.
-    planGate: planGateFor(planEntitlementFromStore(config).tier),
+    // that refuse on it. A trial ClawBox comes with the Coding Agent whatever
+    // tier its claim carries (TASK-3379), as the enable route agrees.
+    planGate: trialPlanGate(planGateFor(planEntitlementFromStore(config).tier), trial),
     defaultDirectory,
     suggestedDirectory: suggestedDefaultDirectory(),
     ready: enabled && readiness.ready,
@@ -4587,7 +4965,20 @@ export async function getCodingAgentStatus(): Promise<CodingAgentStatus> {
     // local-only AI lock: pictures and clips are drawn by ClawBox AI's cloud.
     generateMedia: !locked && generateImagesFrom(config[CODING_AGENT_GEN_IMAGES_CONFIG_KEY]) && generateAudioFrom(config[CODING_AGENT_GEN_AUDIO_CONFIG_KEY]),
     realBrowser: realBrowserFrom(config[CODING_AGENT_REAL_BROWSER_CONFIG_KEY]),
+    finishSteps: config[FINISH_STEPS_CONFIG_KEY] !== false,
     teamDynamic: config[CODING_TEAM_DYNAMIC_CONFIG_KEY] === true,
+    // Absent means one team at a time, one per project: what every box did before.
+    teamsAtOnce: teamsAtOnceFrom(config[CODING_TEAMS_AT_ONCE_CONFIG_KEY]),
+    minTeamsAtOnce: MIN_TEAMS_AT_ONCE,
+    maxTeamsAtOnce: MAX_TEAMS_AT_ONCE,
+    teamsPerProject: teamsPerProjectFrom(config[CODING_TEAMS_PER_PROJECT_CONFIG_KEY]),
+    // Absent means the default cap (2); a value stored before it moved is kept.
+    fixRounds: resolveFixRounds({ project: null, stored: config[CODING_AGENT_REVIEW_ROUNDS_CONFIG_KEY], byProject: undefined }),
+    minFixRounds: MIN_REVIEW_ROUNDS,
+    maxFixRounds: MAX_REVIEW_ROUNDS,
+    fixRoundsByProject: parseFixRoundsByProject(config[CODING_AGENT_REVIEW_ROUNDS_BY_PROJECT_CONFIG_KEY]),
+    reviewBots: reviewBotsFrom(config[CODING_AGENT_REVIEW_BOTS_CONFIG_KEY]),
+    defaultReviewBots: [...DEFAULT_REVIEW_BOTS],
     // The home, so a harness-project rule is still on the list the panels
     // read; the full context's directory walk is not worth it here.
     allowRules: normalizeAllowRules(config[CODING_AGENT_ALLOW_RULES_CONFIG_KEY], allowRuleHomeContext()),
@@ -4648,8 +5039,16 @@ export async function getCodingAgentStatus(): Promise<CodingAgentStatus> {
       ? config[CODING_AGENT_SETUP_CONFIG_KEY] === true
       // An explicit `true` only: the switch is ON by default now, and an absent
       // key is a box nobody has set up, not one set up before the wizard.
-      : config[CODING_AGENT_CONFIG_KEY] === true,
+      // A trial ClawBox is set up for its visitor (TASK-3379): the wizard's
+      // first step is a ClawBox AI sign-in or an upgrade, and a trial has
+      // neither to offer. An explicit flag (a Reset) still wins.
+      : config[CODING_AGENT_CONFIG_KEY] === true || trial,
   };
+}
+
+/** The Coding Agent's plan gate on a trial ClawBox: satisfied, whatever the claim's tier (TASK-3379). */
+export function trialPlanGate(gate: PlanGate, trial: boolean): PlanGate {
+  return trial ? { ...gate, satisfied: true, trial: true } : gate;
 }
 
 // ─── The runs store ──────────────────────────────────────────────────────────
@@ -4757,6 +5156,7 @@ function normalizeRun(raw: CodingRun): CodingRun {
     source: raw.source === "owner" ? "owner" : "agent",
     ...(isChatOriginKey(raw.originSessionKey) ? { originSessionKey: raw.originSessionKey } : {}),
     ...(typeof raw.resumedFrom === "string" && /^run-[a-z0-9]{1,32}$/.test(raw.resumedFrom) ? { resumedFrom: raw.resumedFrom } : {}),
+    ...(typeof raw.prBase === "string" && raw.prBase && !raw.prBase.startsWith("-") ? { prBase: raw.prBase } : {}),
     status: raw.status,
     startedAt: raw.startedAt,
     completedAt: typeof raw.completedAt === "number" ? raw.completedAt : null,
@@ -4908,6 +5308,7 @@ function normalizeRun(raw: CodingRun): CodingRun {
     // hand-edited record is no loop at all, the way parsePauseReason treats a
     // reason it does not recognise.
     review: parseReviewLoop((raw as { review?: unknown }).review),
+    fixRounds: parseFixRounds((raw as { fixRounds?: unknown }).fixRounds),
     reviewLoopOf: typeof (raw as { reviewLoopOf?: unknown }).reviewLoopOf === "string"
       ? (raw as { reviewLoopOf: string }).reviewLoopOf
       : null,
@@ -4972,6 +5373,7 @@ function normalizeRun(raw: CodingRun): CodingRun {
     // it cannot make a run give up on a bar nothing here can word.
     deliverable: parseDeliverable((raw as { deliverable?: unknown }).deliverable),
     deliverableCheck: parseDeliverableVerdict((raw as { deliverableCheck?: unknown }).deliverableCheck),
+    finishSteps: parseFinishStepsRecord((raw as { finishSteps?: unknown }).finishSteps),
     attempts: parseAttempts((raw as { attempts?: unknown }).attempts),
     // Re-validated rather than trusted, like every other list here: this text
     // is written to the harness's stdin and drawn on the run's page, and the
@@ -5571,6 +5973,8 @@ interface RunStore {
   settleChains?: Map<string, Promise<void>>;
   /** Runs settled lost at boot whose scope nobody could ask about: their worktree is kept as it is (settleRunWorktree). */
   keepTrees: Set<string>;
+  /** Runs whose finish steps are running, and whether the owner pressed Stop meanwhile — see settleFinishSteps. Optional: a store from an older module. */
+  finishStepsRunning?: Map<string, { stop: boolean }>;
   /** Runs whose record says settled while their commit is still being made — see waitForRun. */
   unannounced: Set<string>;
   /** One lifecycle change at a time per run — see transitions. */
@@ -6072,6 +6476,7 @@ function cloneRun(run: CodingRun): CodingRun {
     queued: run.queued ? { at: run.queued.at, position: queuePosition(run.id) ?? undefined } : null,
     ci: run.ci ? { ...run.ci, checks: [...run.ci.checks], tests: [...run.ci.tests], files: [...run.ci.files], unread: [...run.ci.unread] } : null,
     ciFixOf: run.ciFixOf ? { ...run.ciFixOf } : null,
+    finishSteps: run.finishSteps ? { ...run.finishSteps, steps: run.finishSteps.steps.map((s) => ({ ...s })) } : null,
   };
   // The experience block is left out, not copied: it is for the next spawn,
   // which reads the record itself — see CodingRun.experienceBrief.
@@ -6947,6 +7352,14 @@ const HARNESS_STATE_SECRETS = [
 ];
 
 /**
+ * Byte budget for one harness folder's entry-by-entry denials. argv + env must
+ * fit in ARG_MAX (2 MiB on Linux) or the spawn fails E2BIG; at 256 KiB even
+ * all three `HARNESS_STATE_SUBTREES` expanded stay under 0.8 MiB, which leaves
+ * well over 1 MiB for the brief, the other rules and the environment.
+ */
+const MAX_UNLOCKED_STATE_RULE_BYTES = 256 * 1024;
+
+/**
  * Claude Code's Read/Edit/Write rules for the paths a run must not open.
  * `//` = absolute path in that rule syntax (a single leading slash would mean
  * "relative to the project root").
@@ -7037,12 +7450,21 @@ export function fileDenyRules(allowRules: readonly string[] = []): string[] {
       denyTree(root);
       continue;
     }
+    const start = rules.length;
     // Pass one: the harness's own state beside `projects` stays shut.
     denyEntries(root, HARNESS_STATE_SECRETS, (entry) => open.some((o) => o.entry === entry));
     // Pass two: every project EXCEPT the ones the owner named. A project that
     // does not exist on disk yet gets no rule either way — there is nothing to
     // deny, and the allow rule is what would open it once it appears.
     for (const { dir } of open) denyEntries(dir, [], (entry) => unlocked.includes(path.join(dir, entry)));
+    // Too many entries to list: the whole tree is denied after all and the
+    // owner's rule opens nothing this run (fail closed, never E2BIG).
+    const bytes = rules.slice(start).reduce((sum, rule) => sum + Buffer.byteLength(rule) + 1, 0);
+    if (bytes > MAX_UNLOCKED_STATE_RULE_BYTES) {
+      rules.length = start;
+      denyTree(root);
+      console.warn(`[coding-agent] allow rule inside ${root} skipped: folder too large to list (${bytes} bytes of deny rules)`);
+    }
   }
   // A harness state folder its override moved (harnessStateDir) is not where
   // the list above looks: denied whole wherever it is, unless it is one of the
@@ -10486,11 +10908,13 @@ async function beginPullRequestWatch(origin: CodingRun, input: {
   foundBy: PrFoundBy;
   reviewOk: boolean;
 }): Promise<void> {
-  // The owner's rounds setting, read HERE and frozen on the loop for the reason
-  // every other run setting is frozen: a loop that had its cap raised or
-  // lowered under it would be a different promise from the one the run started
-  // under.
-  const maxRounds = await getReviewRounds();
+  // The owner's rounds setting — the project's own cap when it has one — read
+  // HERE and frozen on the loop for the reason every other run setting is
+  // frozen: a loop that had its cap raised or lowered under it would be a
+  // different promise from the one the run started under. A change that was
+  // already counting (a finish step sent it back before the pull request)
+  // keeps the cap it started with (TASK-3448).
+  const maxRounds = origin.fixRounds?.max ?? await getFixRoundsFor(origin);
   const now = Date.now();
   origin.pr = {
     phase: maxRounds > 0 ? "review" : "waiting",
@@ -10576,7 +11000,7 @@ async function adoptRunPullRequest(
   // checks-only watcher exists to merge what this box opened, and pointing it
   // at a pull request the box did not open would be a new behaviour under an
   // owner setting that promises the opposite.
-  if ((await getReviewRounds()) <= 0) return;
+  if ((origin.fixRounds?.max ?? await getFixRoundsFor(origin)) <= 0) return;
   const branch = origin.worktree?.branch;
   if (!branch) return;
 
@@ -11155,7 +11579,10 @@ function watchReviewLoop(runId: string): void {
     const review = run.review;
     const waitedMs = Date.now() - review.roundStartedAt;
 
-    const snapshot = await readReviewSnapshot(run.directory, review.prNumber);
+    // The owner's review-bot list, read each tick like the merge switch: it
+    // decides which account's review the loop waits for and asks.
+    const reviewBots = await getReviewBots();
+    const snapshot = await readReviewSnapshot(run.directory, review.prNumber, reviewBots);
     if ("error" in snapshot) {
       // A transient read says nothing, so the round goes on — under the same
       // ceiling a check that never completes gets. Without it a `gh` that kept
@@ -11200,6 +11627,9 @@ function watchReviewLoop(runId: string): void {
       base: review.base,
       sinceReadyMs: typeof review.readyAt === "number" ? Date.now() - review.readyAt : null,
       codeRabbitAskedFor: review.codeRabbitAskedFor ?? null,
+      // Every fix round of the change, the loop's own and any a finish step or
+      // a checker spent before it: one cap for all of them (TASK-3448).
+      fixRoundsUsed: run.fixRounds?.used ?? review.round,
     });
 
     // GitHub's auto-merge follows the round: on while nothing is outstanding
@@ -11224,6 +11654,14 @@ function watchReviewLoop(runId: string): void {
     if (verdict.action === "wait") { schedule(); return; }
     if (verdict.action === "done") {
       const current = loadRuns().find((r) => r.id === runId) ?? run;
+      // The cap ended it: the count and the reason go on the record, where the
+      // run's card words them in the owner's language (TASK-3448).
+      if (verdict.cap) {
+        current.fixRounds = {
+          ...(current.fixRounds ?? { used: verdict.cap.rounds, max: verdict.cap.max, bySource: { review_loop: review.round } }),
+          stop: fixCapStop({ source: "review_loop", rounds: verdict.cap.rounds, max: verdict.cap.max, openPoint: verdict.cap.openPoint, at: Date.now() }),
+        };
+      }
       const said = verdict.detail ?? (verdict.state === "clean" ? REVIEW_CLEAN_DETAIL : null);
       settleReview(current, verdict.state, verdict.state === "merged" ? said : withAutoMergeNote(said, autoMergeState));
       stop();
@@ -11237,7 +11675,7 @@ function watchReviewLoop(runId: string): void {
       const readying = verdict.action === "ready";
       const done = readying
         ? await markPullRequestReady(run.directory, review.prNumber)
-        : await requestCodeRabbitReview(run.directory, review.prNumber);
+        : await requestCodeRabbitReview(run.directory, review.prNumber, reviewBots, snapshot.reviewBotLogin ?? null);
       const current = loadRuns().find((r) => r.id === runId);
       if (!current?.review || current.review.state !== "polling") { stop(); return; }
       if (done.ok) {
@@ -11333,6 +11771,10 @@ async function startFixRun(runId: string, snapshot: ReviewSnapshot): Promise<"st
   // stopped the run or the loop may have been settled under us.
   const live = loadRuns().find((r) => r.id === runId);
   if (!live?.review || live.review.state !== "polling") return "failed";
+  // A finish step or a checker may have spent the change's last round while
+  // the logs were read: the round is not started, and the next poll decides
+  // against the count as it stands now — the cap's stop (TASK-3448).
+  if ((live.fixRounds?.used ?? 0) >= live.review.maxRounds) return "retry";
 
   // WHICH RECORD THE ROUND IS SEEDED FROM, decided after that re-read so it
   // cannot be a record the log fetch outlived.
@@ -11370,6 +11812,7 @@ async function startFixRun(runId: string, snapshot: ReviewSnapshot): Promise<"st
     // diff first. The findings are the same either way; what changes is that
     // one of the two readers has never seen this branch.
     fresh: fixPath.mode === "fresh",
+    reviewBots: snapshot.reviewBots,
   });
 
   try {
@@ -11398,6 +11841,13 @@ async function startFixRun(runId: string, snapshot: ReviewSnapshot): Promise<"st
         fixMode: fixPath.mode,
         fixDetail: fixPath.detail,
       };
+      // One more round against the change's cap (TASK-3448). A record from
+      // before the count starts it from the loop's own rounds.
+      after.fixRounds = countFixRound(
+        after.fixRounds ?? { used: round - 1, max: after.review.maxRounds, bySource: round > 1 ? { review_loop: round - 1 } : {}, stop: null },
+        "review_loop",
+        after.review.maxRounds,
+      );
       pushProgress(after, RUNNER_STEP.reviewRound(round, after.review.maxRounds));
       persist(true);
     }
@@ -11430,6 +11880,76 @@ function endReviewLoopFor(finished: CodingRun, detail: string): void {
   const origin = loadRuns().find((r) => r.id === finished.reviewLoopOf);
   if (!origin?.review || origin.review.state !== "working") return;
   settleReview(origin, "needs_owner", detail);
+}
+
+/**
+ * What `recordFixRound` answers — see there.
+ */
+export type FixRoundOutcome =
+  | { action: "off" }
+  | { action: "fix"; round: number; max: number }
+  | { action: "stop"; rounds: number; max: number; detail: string };
+
+/**
+ * THE CHECKER HOOK (TASK-3448): one more fix round for the change `runId`
+ * belongs to, or the cap.
+ *
+ * For anything that checks a run's change and finds it wanting — a finish
+ * step that failed (`finish_step`), a checker a later change adds
+ * (`checker`) — so its rounds count against the SAME cap as the pull
+ * request's review loop, which counts its own in `startFixRun`. Call it
+ * BEFORE handing the findings back:
+ *  - `off`  — the cap is 0: nothing was counted or stopped; do what was done
+ *             before the cap existed.
+ *  - `fix`  — counted as round `round` of `max`: hand the findings back.
+ *  - `stop` — every round is spent. The change has stopped for the owner
+ *             (`fixRounds.stop`, with the open point in one sentence), a
+ *             review loop still watching it has ended `needs_owner`, nothing
+ *             more is asked of any reviewer, and the branch is left as it is.
+ *             Hand nothing back; `detail` is the sentence and the choices.
+ *
+ * The change is the run's ORIGIN: a review round's own run counts on the run
+ * whose pull request it fixes. The cap is the one the count started with,
+ * else the loop's, else the project's as it stands now.
+ */
+export async function recordFixRound(runId: string, input: { source: FixRoundSource; openPoint: string }): Promise<FixRoundOutcome> {
+  if (!isFixRoundSource(input?.source)) {
+    throw new CodingAgentError("invalid", `A fix round's source must be one of: ${FIX_ROUND_SOURCES.join(", ")}.`);
+  }
+  const run = loadRuns().find((r) => r.id === runId);
+  if (!run) throw new CodingAgentError("not_found", "There is no coding run with that id.");
+  const originId = run.reviewLoopOf ?? run.id;
+  const found = loadRuns().find((r) => r.id === originId) ?? run;
+  const max = found.fixRounds?.max ?? found.review?.maxRounds ?? await getFixRoundsFor(found);
+  // Re-read after the await: the count is never one a concurrent write outlived.
+  const origin = loadRuns().find((r) => r.id === found.id) ?? found;
+  const earlier = origin.fixRounds?.stop;
+  if (earlier) {
+    return { action: "stop", rounds: earlier.rounds, max: earlier.max, detail: fixCapDetail(fixCapSentence(earlier.rounds, earlier.openPoint)) };
+  }
+  // A record from before the count started from the loop's own rounds.
+  const used = Math.max(origin.fixRounds?.used ?? 0, origin.review?.round ?? 0);
+  const counted: FixRounds = origin.fixRounds
+    ? { ...origin.fixRounds, used }
+    : { used, max, bySource: origin.review?.round ? { review_loop: origin.review.round } : {}, stop: null };
+  const decision = decideFixRound(used, max);
+  if (decision.action === "off") return decision;
+  if (decision.action === "fix") {
+    origin.fixRounds = countFixRound(counted, input.source, decision.max);
+    pushProgress(origin, RUNNER_STEP.fixRound(decision.round, decision.max, input.source));
+    persist(true);
+    return decision;
+  }
+  const stop = fixCapStop({ source: input.source, rounds: decision.rounds, max: decision.max, openPoint: input.openPoint, at: Date.now() });
+  const detail = fixCapDetail(fixCapSentence(stop.rounds, stop.openPoint));
+  origin.fixRounds = { ...counted, stop };
+  pushProgress(origin, RUNNER_STEP.fixCapStopped(decision.rounds, decision.max));
+  // A loop still watching the pull request ends here too: it would otherwise
+  // hand the next finding back, or ask a review bot for another look.
+  if (isReviewPending(origin.review)) settleReview(origin, "needs_owner", detail);
+  else persist(true);
+  console.error(`[coding-agent] ${origin.id} stopped at the fix-round cap (${decision.rounds} of ${decision.max}, ${input.source})`);
+  return { action: "stop", rounds: decision.rounds, max: decision.max, detail };
 }
 
 /**
@@ -11914,6 +12434,236 @@ function giveUp(run: CodingRun, missing: string, attempts: number): void {
   persist(true);
   console.error(`[coding-agent] ${run.id} gave up after ${attempts} attempt(s) at its deliverable`);
   announceGatedRun(run);
+}
+
+// ─── Finish steps: the project's own checks, run by the box (TASK-3447) ─────
+
+/**
+ * Do the finish steps follow this settle? A single run that COMPLETED, with
+ * no Stop or Pause from the owner behind it — never a team's run (its team
+ * runs the suite on the merged work), a review pass or a review-loop turn
+ * (their run was judged when it settled), a read-only run or a multi-folder
+ * one. Synchronous, because `finishRun` holds the finish notice on it.
+ */
+function finishStepsApply(run: CodingRun, ended: "stop" | "pause" | null): boolean {
+  return run.status === "completed" && ended === null && !run.team && !run.readOnly
+    && run.reviewOf === null && run.reviewLoopOf === null && !run.multiFolder;
+}
+
+/** The sandbox a finish step runs in: the run's own, plus the two words a test runner wants (see suiteSandbox). */
+async function finishStepsSandbox(run: CodingRun): Promise<DeliverableSandbox | null> {
+  const box = await deliverableSandbox(run);
+  return box ? { ...box, env: { ...box.env, CI: "1", PYTHONDONTWRITEBYTECODE: "1" } } : null;
+}
+
+/**
+ * Run the project's finish steps on what a completed run left, and act on
+ * them: every step passed or was skipped → the run goes on to its review pass,
+ * pull request and deliverable verdict as before; a step failed for the first
+ * time → the SAME record goes back to work in its own session with the failing
+ * output (`handed_back`: the settle chain stops here); a step still fails after
+ * that → the run settles `gave_up`, resumable, naming the step and its output.
+ *
+ * Sends the finish notice `finishRun` held for it, unless the deliverable gate
+ * sends it later or the run is back at work. Never throws; the box failing to
+ * run its own steps is logged and never held against the run.
+ */
+async function settleFinishSteps(run: CodingRun, state: LiveRun, restoreCarried: () => void, carried: readonly RunSecret[]): Promise<"go_on" | "handed_back"> {
+  // The run keeps its parallel-run slot while its steps run (assertCanSpawn):
+  // it is not over, and a hand-back respawns it without asking for one.
+  runsInFinishSteps.set(run.id, { stop: false });
+  // The run's secrets, back for as long as the steps run: everything a step
+  // prints is scrubbed with them before it is stored, shown or sent back
+  // (the settle's cleanup dropped them). Dropped again on every way out,
+  // unless the run is back at work holding them.
+  restoreCarried();
+  // …and every value the run was ever carried with: a copy past its date is
+  // out of that table, and out of the next settle's carry after a hand-back,
+  // while a file of the project can still hold it.
+  const scrub = [...(finishStepScrub.get(run.id) ?? []), ...carried];
+  finishStepScrub.set(run.id, scrub);
+  try {
+    return await settleFinishStepsHeld(run, state, restoreCarried, scrub);
+  } finally {
+    runsInFinishSteps.delete(run.id);
+    if (run.status !== "running") {
+      dropRunSecrets(run.id);
+      finishStepScrub.delete(run.id);
+    }
+  }
+}
+
+/**
+ * Did the finish steps last run on this run's line of work end unpassed? Its
+ * own record, else the nearest one on the runs it carries on from: a Continue
+ * is a new record in the same copy, holding the same unchecked work.
+ */
+function finishStepsUnpassed(run: CodingRun): boolean {
+  const runs = loadRuns();
+  let at: CodingRun | undefined = run;
+  for (let hops = 0; at && hops < 64; hops++) {
+    if (at.finishSteps) return at.finishSteps.verdict !== "passed";
+    const before: string | undefined = at.resumedFrom;
+    at = before ? runs.find((r) => r.id === before) : undefined;
+  }
+  return false;
+}
+
+/** What a run's finish steps scrub from their output, kept from one round to the next across a hand-back. */
+const finishStepScrub = new Map<string, readonly RunSecret[]>();
+
+/**
+ * Runs whose finish steps are running (see settleFinishSteps): each holds its
+ * slot in both spawn gates, its record is kept, and a Stop is remembered. In
+ * the process-shared store, like every other table of live state.
+ */
+const runsInFinishSteps: Map<string, { stop: boolean }> =
+  store.finishStepsRunning ?? (store.finishStepsRunning = new Map<string, { stop: boolean }>());
+
+/** Are this run's finish steps running? Its record reads `completed` meanwhile. */
+export function finishStepsRunning(runId: string): boolean {
+  return runsInFinishSteps.has(runId);
+}
+
+async function settleFinishStepsHeld(run: CodingRun, state: LiveRun, restoreCarried: () => void, carried: readonly RunSecret[]): Promise<"go_on" | "handed_back"> {
+  let decided: ReturnType<typeof decideFinishSteps> | null = null;
+  try {
+    // A run that changed nothing has nothing to check — a question answered, a
+    // look taken — unless it carries on work whose steps did not pass.
+    if ((run.filesTouched.length > 0 || run.commit !== null || finishStepsUnpassed(run)) && (await readFinishStepsSwitch())) {
+      const plan = await projectFinishStepsPlan(run.directory, await projectScopeFor(run));
+      if (plan.length > 0) {
+        pushProgress(run, RUNNER_STEP.finishStepsStarted(plan.filter((s) => s.enabled).length));
+        persist(true);
+        // `carried` too: a copy that went past its date while the run worked is
+        // out of the run's table, and a step can still print it (settleFinishSteps).
+        const clean = (text: string): string => redactSecrets(redactForRun(run.id, text), carried);
+        const scrub = (o: FinishStepOutcome): FinishStepOutcome => ({ ...o, output: clean(o.output), reason: o.reason === null ? null : clean(o.reason) });
+        const outcomes = (await runFinishSteps(run.directory, plan, {
+          sandbox: () => finishStepsSandbox(run),
+          since: run.headAtStart,
+          onStep: (step) => {
+            const o = scrub(step);
+            pushProgress(run, o.result === "pass"
+              ? RUNNER_STEP.finishStepPassed(o.name, Math.round(o.durationMs / 1000))
+              : o.result === "fail" ? RUNNER_STEP.finishStepFailed(o.name, o.reason ?? "failed") : RUNNER_STEP.finishStepSkipped(o.name, o.reason ?? "skipped"));
+            persist(true);
+          },
+        })).map(scrub);
+        decided = decideFinishSteps(run.finishSteps, outcomes);
+        run.finishSteps = decided.record;
+      }
+    }
+  } catch (err) {
+    console.error(`[coding-agent] ${run.id} finish steps could not be run:`, err instanceof Error ? err.message : err);
+  }
+
+  const failed = failedSteps(decided?.record);
+  const names = failed.map((s) => s.name).join(", ");
+  // A hand-back is one fix round of the change (TASK-3448), counted when it can
+  // go (see handBackToRun) and before the Stop check below, which a Stop pressed
+  // meanwhile still reaches: past the cap the change stops for the owner instead.
+  let capDetail: string | null = null;
+  // The count as it stood, and as this round's charge left it: a round charged
+  // for a hand-back that then does not go (a Stop, a refusal, a failed launch)
+  // is given back below, unless something counted on top of it meanwhile.
+  const beforeCharge = run.fixRounds;
+  let charged: CodingRun["fixRounds"] | undefined;
+  if (decided?.action === "hand_back" && !runsInFinishSteps.get(run.id)?.stop && run.sessionId && (runsOnLocalEngine(run.provider) || !isCloudAiLockedSync())
+    && loadRuns().includes(run) && fs.existsSync(run.directory)) {
+    const round = await recordFixRound(run.id, { source: "finish_step", openPoint: `Finish steps failed: ${names}.` }).catch(() => null);
+    if (round?.action === "fix") charged = run.fixRounds;
+    if (round?.action === "stop") {
+      capDetail = round.detail;
+      decided = { action: "needs_owner", record: { ...decided.record, handedBack: false, verdict: "needs_owner" } };
+      run.finishSteps = decided.record;
+    }
+  }
+  // The owner pressed Stop while the steps ran: nothing goes back to work, and
+  // the rest of the settle treats the run as stopped (no review pass, no push).
+  if (runsInFinishSteps.get(run.id)?.stop) {
+    state.endRequested = "stop";
+    if (decided?.action === "hand_back") decided = { action: "needs_owner", record: { ...decided.record, handedBack: false, verdict: "needs_owner" } };
+    if (decided) run.finishSteps = decided.record;
+  }
+  const giveBack = (): void => {
+    if (!charged || run.fixRounds !== charged) return;
+    run.fixRounds = beforeCharge;
+    // …and its line off the timeline, so the feed says what the count does.
+    const at = run.progress.lastIndexOf(RUNNER_STEP.fixRound(charged.used, charged.max, "finish_step"));
+    if (at >= 0) {
+      run.progress.splice(at, 1);
+      run.progressAt.splice(at, 1);
+    }
+    persist(true);
+  };
+  if (decided?.action !== "hand_back") giveBack();
+  if (decided?.action === "hand_back") {
+    const handed = handBackToRun(run, state, restoreCarried, finishStepsNudge(failed), names);
+    if (handed === "spawned") return "handed_back";
+    giveBack();
+    if (handed === "failed") return "handed_back";
+    // No session to go back into, or the local-only AI lock went on: the
+    // owner decides, and their Resume gets the hand-back this run did not.
+    decided = { action: "needs_owner", record: { ...decided.record, handedBack: false, verdict: "needs_owner" } };
+    run.finishSteps = decided.record;
+  }
+  if (decided?.action === "needs_owner") {
+    const reason = capDetail ?? finishStepsNeedOwnerReason(failed, decided.record.handedBack);
+    run.status = "gave_up";
+    run.error = reason.slice(0, MAX_ERROR_CHARS);
+    run.resumable = true;
+    run.completedAt = run.completedAt ?? Date.now();
+    // A deliverable attempt still open is closed by this verdict, not left dangling.
+    if (run.attempts.some((a) => a.endedAt === null)) closeAttempt(run, reason);
+    pushProgress(run, RUNNER_STEP.finishStepsNeedOwner(names));
+    persist(true);
+    console.error(`[coding-agent] ${run.id} needs the owner: finish steps still fail (${failed.length})`);
+    announceGatedRun(run);
+    return "go_on";
+  }
+  if (decided?.action === "passed" && decided.record.steps.some((s) => s.result === "pass")) pushProgress(run, RUNNER_STEP.finishStepsPassed);
+  persist(true);
+  // The notice `finishRun` held: the deliverable gate sends it when it has one to judge.
+  if (!deliverableGateApplies(run)) announceGatedRun(run);
+  return "go_on";
+}
+
+/**
+ * The failing finish steps go back to the SAME record and session, once: back
+ * on "running" with nothing downstream told it finished, respawned with the
+ * failing output on its stdin — the way the context carry-on goes on in place.
+ * `refused` when that cannot be done (no session; a cloud run under the
+ * local-only AI lock); `failed` when the spawn itself failed, which
+ * `spawnOrSettle` has already settled and said.
+ */
+function handBackToRun(run: CodingRun, state: LiveRun, restoreCarried: () => void, nudge: string, names: string): "spawned" | "refused" | "failed" {
+  if (!run.sessionId || (!runsOnLocalEngine(run.provider) && isCloudAiLockedSync())) return "refused";
+  // The record or its folder may have gone while the steps ran: nothing is respawned then.
+  if (!loadRuns().includes(run) || !fs.existsSync(run.directory)) return "refused";
+  run.status = "running";
+  run.completedAt = null;
+  run.exitCode = null;
+  run.error = null;
+  run.lastActivityAt = Date.now();
+  pushProgress(run, RUNNER_STEP.finishStepsHandedBack(names));
+  persist(true);
+  console.error(`[coding-agent] ${run.id}: finish steps failed (${names}); handed back to the run in session ${run.sessionId}`);
+  restoreCarried();
+  try {
+    spawnOrSettle(run, run.sessionId, state.tools, state.settings, nudge, true);
+    return "spawned";
+  } catch {
+    // spawnOrSettle settled the record and woke its waiters; what the settle
+    // chain would have done after them is done here.
+    runGitIdentity.delete(run.id);
+    pushProgress(run, RUNNER_STEP.finished(run.status));
+    persist(true);
+    announceGatedRun(run);
+    emitRunSettled();
+    void pumpRunQueue();
+    return "failed";
+  }
 }
 
 
@@ -13238,7 +13988,18 @@ function finishRun(run: CodingRun, state: LiveRun, exitCode: number | null): voi
   // Held, not fired and forgotten: this whole chain outlives the run it
   // settles, and until it was tracked nothing — not even the module's own
   // reset — could wait for it. See `trackSettleWork`.
-  const settled = run.status;
+  let settled = run.status;
+  // A failing finish step went back to this very record (settleFinishSteps):
+  // the run is at work again, so nobody is told it finished and nothing after
+  // the steps runs — its next settle comes back through here.
+  let handedBack = false;
+  // The owner's secrets as this stretch held them, for that hand-back alone —
+  // the cleanup above has dropped them, as it does for the other carry-ons.
+  const restoreCarried = (): void => {
+    if (carriedSecrets || carriedAccount || carriedMcp || carriedOpenAIKey) {
+      restoreRunSecrets(run.id, withoutPastDueSecrets(carriedSecrets ?? {}, carriedExpiry ?? {}), carriedAccount, carriedMcp, carriedOpenAIKey);
+    }
+  };
   // Read now, not after the commit below: the owner's Kill clears it while the
   // group it named may still be on its way out.
   const leftRunning = run.leftover;
@@ -13252,6 +14013,19 @@ function finishRun(run: CodingRun, state: LiveRun, exitCode: number | null): voi
     try {
       await adoptRunBranchWork(run);
       await recordRunWork(run);
+      // FINISH STEPS (TASK-3447): after the work is committed and before
+      // anyone is told the run finished, the deliverable is judged or a pull
+      // request is opened — the project's own checks, run by the box.
+      if (finishStepsApply(run, state.endRequested)) {
+        const carried = Object.entries(carriedSecrets ?? {}).map(([name, value]) => ({ name, value }));
+        handedBack = (await settleFinishSteps(run, state, restoreCarried, carried)) === "handed_back";
+        if (handedBack) return;
+        // `completed`, or `gave_up` when a step still fails — never back to running here.
+        settled = run.status === "running" ? settled : run.status;
+      } else {
+        // A handed-back run that ended some other way: its steps do not run again.
+        finishStepScrub.delete(run.id);
+      }
       // The lessons the run proposed for its project's notes
       // (src/lib/coding-run-notes.ts), vetted and merged before anyone waiting
       // on it is woken — a team's next worker reads them. Not for a pause: the
@@ -13282,10 +14056,11 @@ function finishRun(run: CodingRun, state: LiveRun, exitCode: number | null): voi
     } finally {
       // Woken even when the bookkeeping above threw: a run that is over must
       // not keep every later wait on it for its whole slice.
-      wakeWaiters(run.id);
+      if (!handedBack) wakeWaiters(run.id);
       // A slot is free: the queue's next run, in its turn.
-      void pumpRunQueue();
+      if (!handedBack) void pumpRunQueue();
     }
+    if (handedBack) return;
     console.error(`[coding-agent] ${run.id} ${settled} after ${Math.round(((run.completedAt ?? Date.now()) - run.startedAt) / 1000)}s (${run.numTurns} turns)`);
     // A team's worker or reviewer ends here: its worktree is the
     // orchestrator's to merge and remove the moment it is woken, its
@@ -13323,7 +14098,9 @@ function finishRun(run: CodingRun, state: LiveRun, exitCode: number | null): voi
   // A TEAM's run sends none either: the owner hears once, when the team
   // settles (coding-team.ts `announceTeamSettled`), not once per planner,
   // worker and reviewer.
-  if (run.status !== "paused" && !run.team && !deliverableGateApplies(run)) {
+  // Nor one whose finish steps are still to run: `settleFinishSteps` sends it
+  // once they have, or the run is back at work on one of them.
+  if (run.status !== "paused" && !run.team && !deliverableGateApplies(run) && !finishStepsApply(run, state.endRequested)) {
     void announceCodingAgent(cloneRun(run)).catch((err: unknown) => {
       console.error("[coding-agent] announce failed:", err instanceof Error ? err.message : err);
     });
@@ -14387,6 +15164,20 @@ async function settleRunWorktree(run: CodingRun, wt: RunWorktree | null = run.wo
       persist(true);
       return;
     }
+    // Its finish steps still fail (TASK-3447): work whose own checks fail is
+    // not merged. Kept like a paused run's copy, for the owner's Resume.
+    if (run.status === "gave_up" && run.finishSteps?.verdict === "needs_owner") {
+      say(RUNNER_STEP.worktreeKept("its finish steps still fail, and Resume carries on in it"));
+      persist(true);
+      return;
+    }
+    // The same when the hand-back itself could not start, or the run failed
+    // after it: the record still holds the steps that failed.
+    if (run.status === "failed" && finishStepsUnpassed(run)) {
+      say(RUNNER_STEP.worktreeKept("its finish steps failed, and continuing the run carries on in it"));
+      persist(true);
+      return;
+    }
     // Settled lost at boot while nobody could say whether its scope was still
     // up (reconcileAfterRestart): the tree is not this settle's to touch.
     if (store.keepTrees.delete(run.id)) {
@@ -14618,6 +15409,9 @@ export async function startRun(input: StartRunInput): Promise<CodingRun> {
   const givenExperience = requireExperience(input.experience);
   const givenEffort = requireEffort(input.effort);
   const givenBase = requireBaseBranch(input.baseBranch);
+  // Internal, and a branch git itself named (a team's recorded base): taken as
+  // it is, not through the base_branch rule a caller's name has to pass.
+  const givenPrBase = typeof input.prBase === "string" && input.prBase && !input.prBase.startsWith("-") ? input.prBase : null;
   // The local-only AI lock (TASK-2501) is asked by `assertCanSpawn` below, on
   // the provider this run will use and before anything of a run is touched (a
   // resume would otherwise put its worktree back on disk first); the check in
@@ -14682,7 +15476,7 @@ export async function startRun(input: StartRunInput): Promise<CodingRun> {
 
     if (resumeRunId) {
       if (!previous) throw new CodingAgentError("not_found", "There is no coding run with that id to resume.");
-      if (previous.status === "running") throw new CodingAgentError("busy", "That run is still in progress; wait for it to finish before resuming it.");
+      if (previous.status === "running" || runsInFinishSteps.has(previous.id)) throw new CodingAgentError("busy", "That run is still in progress; wait for it to finish before resuming it.");
       // A caller asking for a FRESH session is not asking to resume: it wants
       // the chain — the folder, the worktree and its branch, the project, the
       // provider and the model — and has already decided the session is gone.
@@ -14830,6 +15624,8 @@ export async function startRun(input: StartRunInput): Promise<CodingRun> {
     const origin = startOrigin(input, previous);
     if (origin) run.originSessionKey = origin;
     if (previous) run.resumedFrom = previous.id;
+    const keptPrBase = givenPrBase ?? previous?.prBase;
+    if (keptPrBase) run.prBase = keptPrBase;
     await stageInputs(run, input.inputs);
     if (ciFixOf) {
       run.ciFixOf = ciFixOf;
@@ -14892,7 +15688,9 @@ export async function startRun(input: StartRunInput): Promise<CodingRun> {
           number: null,
           url: null,
           branch,
-          base,
+          // A continuation keeps the pull-request base of the run it carries
+          // on: a team copy's run forks from the local team branch.
+          base: run.prBase ?? previous?.pr?.base ?? base,
           checks: emptyChecks(),
           detail: null,
           startedAt: Date.now(),
@@ -15331,6 +16129,7 @@ function newRunRecord(fields: {
     // known here, because the branch is made after the record exists.
     deliverable: fields.deliverable ?? null,
     deliverableCheck: null,
+    finishSteps: null,
     attempts: [],
     // Nobody has told it anything yet.
     messages: [],
@@ -15428,6 +16227,8 @@ function folderPresent(directory: string): boolean {
  * process. Only the folder's ABSENCE answers no — see folderPresent.
  */
 function heldOn(r: CodingRun): boolean {
+  // A run whose finish steps are running is not history either: its record reads `completed` meanwhile.
+  if (runsInFinishSteps.has(r.id)) return true;
   return holdsResumableSession(r.status) && (isLive(r.status) || folderPresent(r.directory));
 }
 
@@ -15548,6 +16349,14 @@ export function stopRun(id: string): CodingRun {
     // The pause told the chat nothing (it is not an ending); this is one.
     announceEndingToChat(run);
     return cloneRun(run);
+  }
+  // Its finish steps are running (settleFinishSteps): the Stop is remembered,
+  // so no hand-back respawns it; the steps' results are still recorded.
+  const steps = runsInFinishSteps.get(id);
+  if (steps && !steps.stop) {
+    steps.stop = true;
+    pushProgress(run, RUNNER_STEP.stopRequested);
+    persist();
   }
   if (run.status !== "running") return cloneRun(run);
   const state = live.get(id);
@@ -15884,8 +16693,12 @@ async function resumeRunOnce(id: string, automatic = false): Promise<CodingRun> 
     // question.
     const missing = gaveUp ? run.deliverableCheck?.missing?.trim() : null;
     const deliverable = gaveUp ? deliverableFor(run) : null;
+    // …or the finish steps it was settled over (TASK-3447): their output, again.
+    const stepsFailed = gaveUp && run.finishSteps?.verdict === "needs_owner" ? failedSteps(run.finishSteps) : [];
     const continuation = !run.sessionId
       ? undefined
+      : stepsFailed.length
+        ? `${finishStepsNudge(stepsFailed, { owner: true })}\n\nYour evidence folder is ${artifactsDir(run.id)}.`
       : missing && deliverable
         ? `${completionNudge(deliverable, missing)}\n\nThe owner resumed this run themselves. Your evidence folder is ${artifactsDir(run.id)}.`
         : automatic
@@ -16529,7 +17342,8 @@ async function assertCanSpawn(team: RunTeam | null = null, provider?: CodingProv
   const active = parallelSlotHolders(live);
   // The runs already going PLUS the starts that have passed this gate and have
   // not reached their record yet — see `startingRuns`.
-  const going = active.length + store.startingRuns;
+  // …and the runs whose finish steps are running: each still holds its slot.
+  const going = active.length + store.startingRuns + runsInFinishSteps.size;
   if (going >= limit) {
     throw new SlotsFullError(
       limit === 1 && active.length > 0
@@ -16577,7 +17391,8 @@ export function folderHolder<R extends Pick<CodingRun, "id" | "status" | "direct
   readOnly = false,
 ): R | null {
   return runs.find((r) =>
-    isLive(r.status)
+    // A run whose finish steps are running works in its folder still, though its record reads `completed`.
+    (isLive(r.status) || runsInFinishSteps.has(r.id))
     && r.id !== exceptRunId
     && r.directory === directory
     && !(team && r.team?.id === team.id && (readOnly || r.readOnly === true)),
@@ -16776,6 +17591,7 @@ function endEveryLiveRun(): ChildProcess[] {
   store.unannounced.clear();
   transitions.clear();
   runSecretEnv.clear();
+  finishStepScrub.clear();
   runMcpPlan.clear();
   // What ends the watchers' loops: a poll already in flight is waited for by
   // the drain, and neither it nor a timer armed earlier polls again once its

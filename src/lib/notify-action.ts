@@ -35,7 +35,7 @@
  * screen reader still heard in English (UI sweep 2026-09-07, shell-7).
  */
 export const NOTIFY_ACTION_TARGETS = {
-  settings: { email: "settings.email", ai: "settings.providers", harness: "settings.harness", update: "settings.systemUpdate" },
+  settings: { email: "settings.email", ai: "settings.providers", harness: "settings.harness", update: "settings.systemUpdate", system: "settings.system" },
 } as const;
 
 type NotifyActionApp = keyof typeof NOTIFY_ACTION_TARGETS;
@@ -97,6 +97,9 @@ export const OPEN_ANTHROPIC_ACCOUNTS_SETTINGS: NotifyAction = { open: "settings"
 
 /** Settings → Update — for the weekly "a newer ClawBox is available" notice (TASK-2260). */
 export const OPEN_UPDATE_SETTINGS: NotifyAction = { open: "settings", section: "update" };
+
+/** System, where the owner's password card is: a trial VM's prompt to choose one (TASK-3117). */
+export const OPEN_SYSTEM_SETTINGS: NotifyAction = { open: "settings", section: "system" };
 
 /**
  * The allowlisted pair this value names, or null.

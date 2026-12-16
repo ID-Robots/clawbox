@@ -22,6 +22,11 @@ Knobs, all environment variables:
   FAKE_OPENCLAW_CALLS        a file each call appends its argv to (JSON lines)
   FAKE_OPENCLAW_NO_ABSOLUTE  "1": a stricter core that refuses EVERY absolute
                              link, inside the assets or not
+  FAKE_OPENCLAW_OLD_CORE     "1": a core before 2026.11.12, which refuses
+                             `--exclude-migration-backups` as an unknown option
+
+`--exclude-migration-backups` leaves Doctor's `<db>.pre-startup-migration-<id>.bak`
+copies out and lists each as skipped (`reason: excluded`), as the core does.
 """
 
 from __future__ import annotations
@@ -68,6 +73,21 @@ def main() -> None:
 
     if args[:2] != ["backup", "create"]:
         fail(f"unexpected command {args!r}")
+    exclude = "--exclude-migration-backups" in args
+    if exclude and os.environ.get("FAKE_OPENCLAW_OLD_CORE") == "1":
+        fail('OpenClaw does not recognize option "--exclude-migration-backups".\n'
+             "Try: openclaw backup create --help")
+    migration_backups: list[str] = []
+    if exclude:
+        for dirpath, _, filenames in os.walk(state):
+            migration_backups += sorted(
+                os.path.join(dirpath, n) for n in filenames
+                if ".pre-startup-migration-" in n and n.endswith(".bak")
+            )
+        skipped += [
+            {"kind": "migration backup", "sourcePath": p, "reason": "excluded"}
+            for p in migration_backups
+        ]
     if "--dry-run" in args:
         plan = {"archiveRoot": ROOT, "dryRun": True, "assets": assets, "skipped": skipped}
         print(json.dumps(plan))
@@ -104,7 +124,7 @@ def main() -> None:
                 if os.path.islink(os.path.join(dirpath, d)) and d not in filenames
             ):
                 path = os.path.join(dirpath, name)
-                if inside(path, regenerable):
+                if inside(path, regenerable) or path in migration_backups:
                     continue
                 if os.path.islink(path):
                     link = os.readlink(path)

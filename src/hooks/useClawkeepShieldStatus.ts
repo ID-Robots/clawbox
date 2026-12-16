@@ -182,6 +182,9 @@ export interface ClawkeepShieldStatus {
    *  `error` verdict and nothing more — the shelf says it only beside one, as
    *  the ClawKeep card does. */
   refusal: ShieldRefusal | null;
+  /** ClawKeep's security scan (or its OpenClaw repair) is running — the
+   *  desktop's corner spinner. Off the same answer, so it costs no request. */
+  scanRunning: boolean;
 }
 
 /** `lastRefusal` off an untrusted status body, or null for anything that is
@@ -240,6 +243,7 @@ export function useClawkeepShieldStatus(enabled: boolean = true): ClawkeepShield
   const [busy, setBusy] = useState(false);
   const [restoring, setRestoring] = useState(false);
   const [refusal, setRefusal] = useState<ShieldRefusal | null>(null);
+  const [scanRunning, setScanRunning] = useState(false);
   // The last facts that arrived, so the verdict can keep ageing without new ones.
   const facts = useRef<ProtectionInput | null>(null);
 
@@ -305,6 +309,7 @@ export function useClawkeepShieldStatus(enabled: boolean = true): ClawkeepShield
         paired?: boolean;
         restoring?: boolean;
         lastRefusal?: unknown;
+        securityScanRunning?: unknown;
       };
       try {
         data = await res.json() as typeof data;
@@ -342,6 +347,7 @@ export function useClawkeepShieldStatus(enabled: boolean = true): ClawkeepShield
         publish(input, now);
       }
       setRestoring(!!data.restoring);
+      setScanRunning(data.securityScanRunning === true);
       // The same object while nothing about it changed, as the verdict is: an
       // idle desktop polling every 5 s must not re-render for it.
       const nextRefusal = notPaired ? null : readShieldRefusal(data.lastRefusal);
@@ -371,5 +377,5 @@ export function useClawkeepShieldStatus(enabled: boolean = true): ClawkeepShield
     };
   }, [publish, enabled]);
 
-  return { protection, unconfigured, busy, restoring, refusal };
+  return { protection, unconfigured, busy, restoring, refusal, scanRunning };
 }

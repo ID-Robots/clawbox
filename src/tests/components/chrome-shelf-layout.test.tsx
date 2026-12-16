@@ -85,9 +85,13 @@ describe("the shelf's tray and app row, at every width", () => {
         it(`is in flow beside an app row that can shrink and scroll, at ${width}px`, () => {
           renderAt(width, apps);
 
-          const row = screen.getByTestId(width < 768 ? "shelf-mobile-apps" : "shelf-desktop-apps");
+          // On the phone bar the middle cell is the gesture handle and the
+          // recents button (TASK-3302); on the desktop bar, the apps.
+          const row = screen.getByTestId(width < 768 ? "shelf-phone-nav" : "shelf-desktop-apps");
           const tray = screen.getByTestId("shelf-tray");
-          const launcher = screen.getByTestId("shelf-launcher-button");
+          // Upright (900px tall) the phone bar has no launcher: the home
+          // screen is every app on pages (TASK-3386).
+          const launcher = screen.queryByTestId("shelf-launcher-button");
 
           // The tray is a flex item, not a box lifted out of the row...
           expect(classesOf(tray)).not.toContain("absolute");
@@ -96,19 +100,25 @@ describe("the shelf's tray and app row, at every width", () => {
           // what the apps do not get.
           const barRow = tray.parentElement!;
           expect(barRow).toContainElement(row);
-          expect(barRow).toContainElement(launcher);
+          if (width < 768) expect(launcher).toBeNull();
+          else expect(barRow).toContainElement(launcher);
           expect(row.parentElement).toBe(barRow);
           expect(barRow.className).toContain("flex");
           // Wide enough for its buttons: never squeezed below them.
           expect(classesOf(tray).some((c) => c === "flex-none" || c === "min-w-max")).toBe(true);
 
           // The apps are what give way: they shrink below their icons, scroll,
-          // and keep their first icon reachable once they overflow.
+          // and keep their first icon reachable once they overflow. The phone's
+          // handle cell gives way too, and holds no apps to scroll.
           const rowClasses = classesOf(row);
           expect(rowClasses).toContain("min-w-0");
-          expect(rowClasses).toContain("overflow-x-auto");
-          expect(rowClasses).toContain("justify-center-safe");
           expect(rowClasses).not.toContain("absolute");
+          if (width < 768) {
+            expect(row.querySelector('[data-testid^="shelf-app-"]')).toBeNull();
+          } else {
+            expect(rowClasses).toContain("overflow-x-auto");
+            expect(rowClasses).toContain("justify-center-safe");
+          }
 
           // Nothing in the bar's own row is positioned out of the flow.
           for (const child of Array.from(barRow.children)) {
@@ -121,14 +131,14 @@ describe("the shelf's tray and app row, at every width", () => {
 
   it("draws the phone bar below 768px and the desktop bar from it", () => {
     renderAt(767);
-    expect(screen.getByTestId("shelf-mobile-apps")).toBeInTheDocument();
+    expect(screen.getByTestId("shelf-phone-nav")).toBeInTheDocument();
     expect(screen.queryByTestId("shelf-desktop-apps")).not.toBeInTheDocument();
   });
 
   it("draws the desktop bar from 768px", () => {
     renderAt(768);
     expect(screen.getByTestId("shelf-desktop-apps")).toBeInTheDocument();
-    expect(screen.queryByTestId("shelf-mobile-apps")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("shelf-phone-nav")).not.toBeInTheDocument();
   });
 
   it("keeps the launcher out of the scrolling row, so a long row never carries it away", () => {
@@ -268,21 +278,6 @@ describe("the app names, once the bar changes under a resting pointer", () => {
       />,
     );
     expect(screen.queryByTestId("shelf-app-vnc")).not.toBeInTheDocument();
-    expect(screen.queryByTestId("shelf-tooltip")).not.toBeInTheDocument();
-  });
-
-  it("drops the name of an app the phone bar stops listing, though it stays in `apps`", () => {
-    // The phone bar draws Settings and the apps that are OPEN: closing one
-    // takes its button away and leaves its entry in `apps`.
-    const open = { ...makeApp("files"), isOpen: true, isPinned: false };
-    const props = { onAppClick: vi.fn(), onLauncherClick: vi.fn(), onTrayClick: vi.fn() };
-    Object.defineProperty(window, "innerWidth", { value: 400, configurable: true });
-    const view = render(<ChromeShelf {...props} apps={[makeApp("settings"), open]} />);
-    fireEvent.mouseEnter(screen.getByTestId("shelf-app-files"));
-    expect(screen.getByTestId("shelf-tooltip")).toHaveTextContent("files");
-
-    view.rerender(<ChromeShelf {...props} apps={[makeApp("settings"), { ...open, isOpen: false }]} />);
-    expect(screen.queryByTestId("shelf-app-files")).not.toBeInTheDocument();
     expect(screen.queryByTestId("shelf-tooltip")).not.toBeInTheDocument();
   });
 

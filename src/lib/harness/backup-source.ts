@@ -82,8 +82,10 @@ const OPENCLAW: BackupSource = {
     "clawkeep.contents.openclaw.sessions",
     "clawkeep.contents.openclaw.workspace",
   ],
-  // `openclaw backup create` carries the whole state directory and has no
-  // exclude option; ClawKeep sets the box's own archives aside for the build
+  // `openclaw backup create` carries the whole state directory; its only
+  // exclude option ClawKeep uses is `--exclude-migration-backups`, which leaves
+  // Doctor's pre-migration database copies out (`clawkeep/openclaw.py`).
+  // ClawKeep sets the box's own archives aside for the build
   // (`clawkeep/own_backups.py`), and leaves out the links the archiver refuses
   // (`clawkeep/backup_guard.py`), so these lines are the rules said in the UI.
   excludesKeys: [

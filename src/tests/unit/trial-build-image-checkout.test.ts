@@ -1,0 +1,111 @@
+/**
+ * @vitest-environment node
+ *
+ * TASK-3179: a trial image's checkout had a cut history with no shallow marker
+ * (cloned from a mirror of a shallow checkout), so every clone's update failed
+ * at `git fetch origin` ("fatal: pack has 2 unresolved deltas").
+ * scripts/trial/build-image.sh's verify_checkout, run before the cleanup and
+ * the poweroff, refuses a shallow checkout, a cut history and an origin that
+ * does not answer, against real git repositories.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { spawnSync } from "node:child_process";
+import fs, { readFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+
+// Starts real bash and git: see src/tests/unit/test-timeout-hygiene.test.ts.
+vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
+
+const SCRIPT = readFileSync(path.join(process.cwd(), "scripts", "trial", "build-image.sh"), "utf-8");
+const NL = String.fromCharCode(10);
+
+function extractShellFunction(name: string): string {
+  const start = SCRIPT.indexOf(`${name}() {`);
+  if (start < 0) throw new Error(`${name} not found in build-image.sh`);
+  const end = SCRIPT.indexOf(`${NL}}`, start);
+  return SCRIPT.slice(start, end + 2);
+}
+
+const VERIFY = extractShellFunction("verify_checkout");
+
+let tmp: string;
+let upstream: string;
+
+function git(cwd: string, ...args: string[]): string {
+  const r = spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", ...args], {
+    cwd, encoding: "utf-8", env: { PATH: process.env.PATH ?? "", HOME: tmp, GIT_CONFIG_NOSYSTEM: "1" },
+  });
+  if (r.status !== 0) throw new Error(`git ${args.join(" ")} failed: ${r.stderr}`);
+  return r.stdout.trim();
+}
+
+beforeEach(() => {
+  tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "build-image-checkout-")));
+  upstream = path.join(tmp, "upstream");
+  fs.mkdirSync(upstream);
+  git(upstream, "init", "-q", "-b", "main");
+  for (let i = 1; i <= 3; i++) {
+    fs.writeFileSync(path.join(upstream, "file.txt"), `version ${i}${NL}`.repeat(50 * i));
+    git(upstream, "add", "-A");
+    git(upstream, "commit", "-q", "-m", `commit ${i}`);
+  }
+});
+
+afterEach(() => {
+  fs.rmSync(tmp, { recursive: true, force: true });
+});
+
+function verify(checkout: string): { status: number; out: string } {
+  const script = [
+    "set -euo pipefail",
+    `PROJECT_DIR=${JSON.stringify(checkout)} CLAWBOX_USER=clawbox`,
+    'say() { echo "[build-image] $*"; }',
+    'die() { echo "[build-image] Error: $*" >&2; exit 1; }',
+    // runuser in the image; the test's own account here.
+    'as_clawbox() { "$@"; }',
+    VERIFY,
+    "verify_checkout",
+  ].join(NL);
+  const r = spawnSync("bash", ["-c", script], {
+    encoding: "utf-8", env: { PATH: process.env.PATH ?? "", HOME: tmp, GIT_CONFIG_NOSYSTEM: "1" },
+  });
+  return { status: r.status ?? -1, out: `${r.stdout}${r.stderr}` };
+}
+
+describe("build-image.sh verify_checkout (TASK-3179)", () => {
+  it("passes a full clone whose origin answers", () => {
+    const checkout = path.join(tmp, "full");
+    git(tmp, "clone", "-q", upstream, checkout);
+    const r = verify(checkout);
+    expect(r.status, r.out).toBe(0);
+    expect(r.out).toContain("history is whole and git fetch origin");
+  });
+
+  it("refuses a shallow clone", () => {
+    const checkout = path.join(tmp, "shallow");
+    git(tmp, "clone", "-q", "--depth", "1", `file://${upstream}`, checkout);
+    const r = verify(checkout);
+    expect(r.status).toBe(1);
+    expect(r.out).toContain("the checkout is shallow");
+  });
+
+  it("refuses a cut history with no shallow marker", () => {
+    const checkout = path.join(tmp, "cut");
+    git(tmp, "clone", "-q", "--depth", "1", `file://${upstream}`, checkout);
+    fs.rmSync(path.join(checkout, ".git", "shallow"));
+    expect(git(checkout, "rev-parse", "--is-shallow-repository")).toBe("false");
+    const r = verify(checkout);
+    expect(r.status).toBe(1);
+    expect(r.out).toContain("git fsck --connectivity-only failed");
+  });
+
+  it("refuses a checkout whose origin does not answer", () => {
+    const checkout = path.join(tmp, "gone");
+    git(tmp, "clone", "-q", upstream, checkout);
+    git(checkout, "remote", "set-url", "origin", path.join(tmp, "no-such-repo"));
+    const r = verify(checkout);
+    expect(r.status).toBe(1);
+    expect(r.out).toContain(`git fetch origin (${path.join(tmp, "no-such-repo")}) failed as clawbox`);
+  });
+});

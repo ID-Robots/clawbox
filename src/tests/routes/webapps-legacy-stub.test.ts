@@ -24,6 +24,10 @@ import path from "path";
 import type { AddressInfo } from "net";
 import { NextRequest } from "next/server";
 import { saveEnv } from "@/tests/helpers/env";
+import { FRAME_CAPTURE_GUEST_SNIPPET } from "@/lib/screenshot/frame-capture-guest";
+
+/** A served page without the Screenshot app's frame-capture guest every page carries (TASK-3124, webapps.test.ts). */
+const asWritten = (page: string) => page.replace(FRAME_CAPTURE_GUEST_SNIPPET, "");
 
 // One case spawns a real server from inside a project folder (the only way to
 // earn an "owned" verdict), and every case shells out to `ss`.
@@ -146,7 +150,7 @@ describe("a legacy stub whose server is not running", () => {
       installApp("tinder-clone", "Tinder Clone", html);
       const res = await get("tinder-clone");
       expect(res.status).toBe(200);
-      expect(await res.text()).toBe(html);
+      expect(asWritten(await res.text())).toBe(html);
     } finally {
       await other.close();
     }
@@ -157,7 +161,7 @@ describe("a legacy stub whose server is not running", () => {
     installApp("notes", "Notes", app);
     const res = await get("notes");
     expect(res.status).toBe(200);
-    expect(await res.text()).toBe(app);
+    expect(asWritten(await res.text())).toBe(app);
   });
 });
 
@@ -209,7 +213,7 @@ describe("a legacy stub whose project declares its port", () => {
       // A migration that cannot be verified must not take a working app away.
       const res = await get("half-moved");
       expect(res.status).toBe(200);
-      expect(await res.text()).toBe(html);
+      expect(asWritten(await res.text())).toBe(html);
     } finally {
       await running.close();
     }
@@ -243,6 +247,6 @@ describe("a registered server app's page", () => {
     installApp("notes", "Notes", app);
     const res = await get("notes");
     expect(res.status).toBe(200);
-    expect(await res.text()).toBe(app);
+    expect(asWritten(await res.text())).toBe(app);
   });
 });

@@ -26,6 +26,8 @@ const setRealBrowser = vi.hoisted(() => vi.fn());
 const setTeamDynamic = vi.hoisted(() => vi.fn());
 const clearHarnessFault = vi.hoisted(() => vi.fn());
 const setAutoMerge = vi.hoisted(() => vi.fn());
+const setTeamsAtOnce = vi.hoisted(() => vi.fn());
+const setTeamsPerProject = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/coding-agent", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/coding-agent")>()),
   setCodingAgentEnabled: setEnabled,
@@ -38,6 +40,8 @@ vi.mock("@/lib/coding-agent", async (importOriginal) => ({
   setTeamDynamic,
   clearHarnessFault,
   setAutoMerge,
+  setTeamsAtOnce,
+  setTeamsPerProject,
 }));
 
 // The reload is mocked at its own seam rather than at the refresh helper's, so
@@ -49,6 +53,20 @@ const reloadMcp = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/hermes-mcp-reload", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/hermes-mcp-reload")>()),
   reloadMcpServers: reloadMcp,
+}));
+
+// The local-only AI lock: the real reading unless a case switches it on.
+const cloudAiLock = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/feature-engine", async (importOriginal) => {
+  const real = await importOriginal<typeof import("@/lib/feature-engine")>();
+  return { ...real, cloudAiLockOn: async () => (await cloudAiLock()) ?? real.cloudAiLockOn() };
+});
+
+// A trial ClawBox is `/etc/clawbox/trial.env` (TASK-3379); off unless a case says so.
+const isTrialBox = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/trial", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/trial")>()),
+  isTrialBox,
 }));
 
 import { get as configGet, set as configSet, setMany as configSetMany } from "@/lib/config-store";
@@ -90,12 +108,16 @@ beforeEach(async () => {
   vi.mocked(configGet).mockImplementation(async (key: string) =>
     key === "clawai_plan_tier" ? "flash" : undefined);
   getStatus.mockResolvedValue(STATUS);
+  cloudAiLock.mockReset();
+  isTrialBox.mockResolvedValue(false);
   setEnabled.mockResolvedValue(undefined);
   reloadMcp.mockResolvedValue(true);
   setEffort.mockResolvedValue("low");
   setGenerateMedia.mockResolvedValue(false);
   setRealBrowser.mockResolvedValue(false);
   setTeamDynamic.mockImplementation(async (on: boolean) => on);
+  setTeamsAtOnce.mockImplementation(async (n: number) => n);
+  setTeamsPerProject.mockImplementation(async (mode: string) => mode);
   clearHarnessFault.mockResolvedValue(undefined);
   const route = await import("@/app/setup-api/coding-agent/enable/route");
   POST = route.POST;
@@ -134,6 +156,56 @@ describe("who may flip the switch", () => {
     const res = await POST(request({ cookie: ownerCookie(), body: { enabled: false } }));
     expect(res.status).toBe(200);
     expect(setEnabled).toHaveBeenCalledWith(false);
+  });
+
+  describe("the owner-only switches", () => {
+    const ALICE = { username: "alice", createdAt: "2026-09-27T10:00:00.000Z", sv: "a1b2c3d4e5f60718" };
+    const aliceCookie = () => `clawbox_session=${createSessionCookie(3600, SESSION_SECRET, 0, { u: ALICE.username, sv: ALICE.sv })}`;
+    const OWNER_ONLY = [{ finishSteps: false }, { reviewPass: true }, { provider: "clawbox-ai" }, { autoPr: true }];
+    const STORED_AS: Record<string, string> = {
+      finishSteps: "coding_agent_finish_steps",
+      reviewPass: "coding_agent_review_pass",
+      provider: "coding_agent_provider",
+      autoPr: "coding_agent_auto_pr",
+    };
+
+    beforeEach(() => {
+      vi.mocked(configGet).mockImplementation(async (key: string) =>
+        key === "clawbox_users" ? [ALICE] : key === "clawai_plan_tier" ? "flash" : undefined);
+    });
+
+    it.each(OWNER_ONLY)("refuses %j from a signed-in person who is not the owner, writing nothing", async (body) => {
+      const res = await POST(request({ cookie: aliceCookie(), body }));
+      expect(res.status).toBe(403);
+      expect(await res.json()).toEqual({ error: "Only the box owner can change the coding team's settings.", kind: "owner_only" });
+      expect(configSet).not.toHaveBeenCalled();
+      expect(configSetMany).not.toHaveBeenCalled();
+    });
+
+    it("refuses a providers list that would move the stored default, and still saves one that keeps it", async () => {
+      const moves = await POST(request({ cookie: aliceCookie(), body: { providers: ["anthropic"] } }));
+      expect(moves.status).toBe(403);
+      expect((await moves.json()).kind).toBe("owner_only");
+      expect(configSet).not.toHaveBeenCalled();
+      const keeps = await POST(request({ cookie: aliceCookie(), body: { providers: ["clawbox-ai", "anthropic"] } }));
+      expect(keeps.status).toBe(200);
+      expect(configSet).not.toHaveBeenCalledWith("coding_agent_provider", expect.anything());
+    });
+
+    it("refuses a providers list that would move the stored default while the local-only lock hides it", async () => {
+      cloudAiLock.mockResolvedValue(true);
+      const res = await POST(request({ cookie: aliceCookie(), body: { providers: ["local"] } }));
+      expect(res.status).toBe(403);
+      expect((await res.json()).kind).toBe("owner_only");
+      expect(configSet).not.toHaveBeenCalled();
+    });
+
+    it.each(OWNER_ONLY)("still saves %j for the owner", async (body) => {
+      const res = await POST(request({ cookie: ownerCookie(), body }));
+      expect(res.status).toBe(200);
+      const [field, value] = Object.entries(body)[0];
+      expect(configSet).toHaveBeenCalledWith(STORED_AS[field], value);
+    });
   });
 
 });
@@ -301,6 +373,70 @@ describe("the body", () => {
     expect(setEffort).not.toHaveBeenCalled();
   });
 
+  it("refuses a teams-at-once value that is not a whole number from 1 to 4, before any setter in the same body runs", async () => {
+    for (const body of [{ teamsAtOnce: 1.5 }, { teamsAtOnce: 0 }, { teamsAtOnce: 5 }, { teamsAtOnce: "2" }, { effort: "low", teamsAtOnce: 5 }]) {
+      const res = await POST(request({ cookie: ownerCookie(), body }));
+      expect(res.status, JSON.stringify(body)).toBe(400);
+      const answer = await res.json();
+      expect(answer.kind, JSON.stringify(body)).toBe("invalid");
+      expect(answer.error as string).toContain("teams at once must be a whole number between 1 and 4");
+    }
+    expect(setTeamsAtOnce).not.toHaveBeenCalled();
+    expect(setEffort).not.toHaveBeenCalled();
+    expect(configSet).not.toHaveBeenCalled();
+    expect(configSetMany).not.toHaveBeenCalled();
+  });
+
+  it("refuses an unknown teams-per-project mode, before any setter in the same body runs", async () => {
+    for (const body of [{ teamsPerProject: "many" }, { effort: "low", teamsPerProject: "many" }]) {
+      const res = await POST(request({ cookie: ownerCookie(), body }));
+      expect(res.status, JSON.stringify(body)).toBe(400);
+      const answer = await res.json();
+      expect(answer.kind, JSON.stringify(body)).toBe("invalid");
+      expect(answer.error as string).toContain("Teams per project must be one of: single, multi");
+    }
+    expect(setTeamsPerProject).not.toHaveBeenCalled();
+    expect(setEffort).not.toHaveBeenCalled();
+    expect(configSet).not.toHaveBeenCalled();
+    expect(configSetMany).not.toHaveBeenCalled();
+  });
+
+  it("knows the team settings by presence: null is that field's own refusal, and a body without one leaves its setter alone", async () => {
+    // `null` is a value sent, not a field left out: answered in the field's
+    // own words rather than the catch-all, and never passed over as absent.
+    const atOnce = await POST(request({ cookie: ownerCookie(), body: { teamsAtOnce: null } }));
+    expect(atOnce.status).toBe(400);
+    const atOnceAnswer = await atOnce.json();
+    expect(atOnceAnswer.kind).toBe("invalid");
+    expect(atOnceAnswer.error as string).toContain("teams at once");
+    expect(atOnceAnswer.error as string).not.toContain("Invalid body");
+    const perProject = await POST(request({ cookie: ownerCookie(), body: { teamsPerProject: null } }));
+    expect(perProject.status).toBe(400);
+    const perProjectAnswer = await perProject.json();
+    expect(perProjectAnswer.kind).toBe("invalid");
+    expect(perProjectAnswer.error as string).toContain("Teams per project");
+    expect(perProjectAnswer.error as string).not.toContain("Invalid body");
+    expect(setTeamsAtOnce).not.toHaveBeenCalled();
+    expect(setTeamsPerProject).not.toHaveBeenCalled();
+
+    const other = await POST(request({ cookie: ownerCookie(), body: { effort: "low" } }));
+    expect(other.status).toBe(200);
+    expect(setEffort).toHaveBeenCalledWith("low");
+    expect(setTeamsAtOnce).not.toHaveBeenCalled();
+    expect(setTeamsPerProject).not.toHaveBeenCalled();
+  });
+
+  it("takes a valid teams-at-once and teams-per-project through their setters", async () => {
+    const atOnce = await POST(request({ cookie: ownerCookie(), body: { teamsAtOnce: 2 } }));
+    expect(atOnce.status).toBe(200);
+    expect(setTeamsAtOnce).toHaveBeenCalledWith(2);
+    expect(setTeamsPerProject).not.toHaveBeenCalled();
+    const perProject = await POST(request({ cookie: ownerCookie(), body: { teamsPerProject: "multi" } }));
+    expect(perProject.status).toBe(200);
+    expect(setTeamsPerProject).toHaveBeenCalledWith("multi");
+    expect(setTeamsAtOnce).toHaveBeenCalledTimes(1);
+  });
+
   it("refuses the agent the merge switch — a consent it must not give itself", async () => {
     const res = await POST(request({ bearer: "any-valid-looking-token-value", body: { autoMerge: true } }));
     expect(res.status).toBe(403);
@@ -385,6 +521,18 @@ describe("telling the running agent", () => {
     // switch the owner turned off answer 409 forever, and a permanently-failing
     // tool is what opens Hermes' per-server circuit breaker.
     readyGoes(true, false);
+    const res = await POST(request({ cookie: ownerCookie(), body: { enabled: false } }));
+    expect(res.status).toBe(200);
+    expect(reloadMcp).toHaveBeenCalledTimes(1);
+  });
+
+  it("reloads when the switch goes off on a trial whose ClawBox AI is still pending (TASK-3379)", async () => {
+    // The probe registers the tools on a pending trial although `ready` is
+    // false on both sides: what it registers on moved, so the agent is told.
+    const pending = { ...STATUS.readiness, clawaiPending: true };
+    getStatus
+      .mockResolvedValueOnce({ ...STATUS, enabled: true, ready: false, readiness: pending })
+      .mockResolvedValueOnce({ ...STATUS, enabled: false, ready: false, readiness: pending });
     const res = await POST(request({ cookie: ownerCookie(), body: { enabled: false } }));
     expect(res.status).toBe(200);
     expect(reloadMcp).toHaveBeenCalledTimes(1);
@@ -511,6 +659,20 @@ describe("the paid-plan gate", () => {
     const res = await POST(request({ cookie: ownerCookie(), body: { setupComplete: true } }));
     expect(res.status).toBe(402);
   });
+
+  // The physical twins are the two refusals above: the same bodies on the same
+  // plans answer 402 on a box without trial.env.
+  for (const [name, value] of [["a free account", "free"], ["no plan on record yet", undefined]] as const) {
+    it(`lets a trial ClawBox switch it on with ${name}, whatever the claim's tier (TASK-3379)`, async () => {
+      plan(value);
+      isTrialBox.mockResolvedValue(true);
+      const on = await POST(request({ cookie: ownerCookie(), body: { enabled: true } }));
+      expect(on.status).toBe(200);
+      expect(setEnabled).toHaveBeenCalledWith(true);
+      const done = await POST(request({ cookie: ownerCookie(), body: { setupComplete: true } }));
+      expect(done.status).not.toBe(402);
+    });
+  }
 
   it("is checked BEFORE the owner check gives way — the bearer still gets 403", async () => {
     plan("free");

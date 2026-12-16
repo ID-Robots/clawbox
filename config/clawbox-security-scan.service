@@ -1,0 +1,36 @@
+[Unit]
+Description=ClawKeep daily security scan (kick)
+After=clawbox-setup.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+# The heartbeat unit's shape (config/clawbox-heartbeat.service): one curl as the
+# clawbox account against loopback, presenting the per-install internal token
+# PID 1 reads from the EnvironmentFile before the sandbox applies. The scan
+# itself runs inside the web server (src/lib/security-scan.ts), single-flight,
+# and shares nothing with the ClawKeep backup — a failed scan, or this unit
+# failing, cannot touch a backup.
+User=clawbox
+EnvironmentFile=-/home/clawbox/clawbox/data/internal-token.env
+# Retries for a box that has just booted (Persistent=true fires a missed day at
+# boot, before the web server may be listening). The route answers at once.
+ExecStart=/usr/bin/curl -fsS --max-time 20 --retry 10 --retry-delay 15 --retry-connrefused -X POST -H "X-ClawBox-Internal-Token: ${CLAWBOX_INTERNAL_TOKEN}" http://127.0.0.1/setup-api/clawkeep/security-scan/tick
+# The next day tries again; never let this unit sit failed.
+SuccessExitStatus=0 7 22 28
+
+# ── Sandboxing ─────────────────────────────────────────────────────────────
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM

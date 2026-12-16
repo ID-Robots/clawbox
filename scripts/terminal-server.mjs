@@ -57,6 +57,7 @@
  * applies and no other user's shell can be requested.
  */
 
+import { existsSync } from "node:fs";
 import * as http from "node:http";
 import * as os from "node:os";
 import { timingSafeEqual } from "node:crypto";
@@ -273,6 +274,11 @@ function spawnShell(asUser, requested) {
       // and xdg-open exits 3. scripts/terminal-display-env.mjs finds the one
       // the owner's Remote Desktop is on, or adds nothing at all.
       ...graphical,
+      // A trial VM's ClawBox AI token belongs to the trial's portal (TASK-3117):
+      // claude-ds in this shell uses the proxy the web server was given.
+      ...(existsSync("/etc/clawbox/trial.env") && process.env.CLAWBOX_AI_PROXY_URL
+        ? { CLAWBOX_AI_PROXY_URL: process.env.CLAWBOX_AI_PROXY_URL }
+        : {}),
     },
   });
   console.log(

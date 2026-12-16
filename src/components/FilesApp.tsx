@@ -1,7 +1,7 @@
 "use client";
 
-import { useState, useEffect, useCallback, useId, useRef, useSyncExternalStore } from "react";
-import { useMobileBack, usePhoneLayout } from "@/lib/mobile-back";
+import { useState, useEffect, useCallback, useContext, useId, useRef, useSyncExternalStore } from "react";
+import { MobileBackSuspended, useMobileBack, usePhoneLayout } from "@/lib/mobile-back";
 import { useT } from "@/lib/i18n";
 import { useTr } from "@/lib/i18n-floor";
 import { fileExtension, fileIcon, formatSize, Icon } from "./file-icons";
@@ -399,6 +399,15 @@ export default function FilesApp({ initialPath = "" }: { initialPath?: string } 
   const folderDepth = currentPath.split("/").filter(Boolean).length;
   useMobileBack(phoneLayout && folderDepth > 0, () => goUp(), folderDepth);
   useMobileBack(phoneLayout && narrow && sidebarOpen, () => setSidebarOpen(false));
+  // Kept mounted off screen on a phone (page.tsx, TASK-3385): a pending Delete
+  // is cancelled, since on return it could act on a target that changed
+  // meanwhile, and a playing preview is paused. Neither comes back by itself.
+  const offScreen = useContext(MobileBackSuspended);
+  useEffect(() => {
+    if (!offScreen) return;
+    setDialog((d) => (d.type === "delete" ? { type: null } : d));
+    rootRef.current?.querySelectorAll<HTMLMediaElement>("audio, video").forEach((m) => m.pause());
+  }, [offScreen]);
   // An open file claims Back inside FileViewer, through its own attemptClose,
   // so unsaved edits get the discard prompt instead of being dropped.
 

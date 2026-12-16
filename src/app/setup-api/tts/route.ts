@@ -42,6 +42,7 @@ import {
   setVoiceAutoReply,
   setVoiceShortSpoken,
   ttsAutoModeFor,
+  withVoiceAutoReplyLock,
 } from "@/lib/voice-reply";
 import { clearOwnerChoice, noteOwnerChoice, readChoiceSource, restoreChoiceSource } from "@/lib/clawai-cloud-choice";
 import { hasPersonSession } from "@/lib/owner-session";
@@ -226,10 +227,13 @@ async function handleAutoReply(enabled: unknown) {
   if (typeof enabled !== "boolean") {
     return refuse("Say whether spoken replies are on or off.", "bad_request", 400);
   }
-  if ((await getActiveHarness()) === "openclaw" && !openclawIsAbsent()) {
-    await runOpenclawConfigSet([`${await ttsConfigHome()}.auto`, ttsAutoModeFor(enabled)], SPEECH_WRITE);
-  }
-  await setVoiceAutoReply(enabled);
+  // Under the claim's lock too: a trial's first write never lands over this answer.
+  await withVoiceAutoReplyLock(async () => {
+    if ((await getActiveHarness()) === "openclaw" && !openclawIsAbsent()) {
+      await runOpenclawConfigSet([`${await ttsConfigHome()}.auto`, ttsAutoModeFor(enabled)], SPEECH_WRITE);
+    }
+    await setVoiceAutoReply(enabled);
+  });
   return NextResponse.json(await status(), { headers: NO_STORE });
 }
 

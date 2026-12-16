@@ -80,6 +80,10 @@
  "src/lib/provider-sign-out-hermes.ts": {
   "patchHermesConfig: unset is built at runtime": 1
  },
+ "src/lib/trial-defaults.ts": {
+  "config set: the key's first segment is computed at runtime": 3,
+  "runOpenclawConfigSetBatch: operations from ...(keyIsPlain && key ? [[`${home}.remote.apiKey`, key]] : [": 1
+ },
  "src/lib/updater.ts": {
   "runOpenclawConfigSet: the key is computed at runtime": 1,
   "runOpenclawConfigSetBatch: the operations are built at runtime": 1
@@ -88,6 +92,9 @@
   "config set: the key's first segment is computed at runtime": 1
  },
  "src/lib/voice-local-wiring.ts": {
+  "config set: the key's first segment is computed at runtime": 1
+ },
+ "src/lib/voice-reply.ts": {
   "config set: the key's first segment is computed at runtime": 1
  },
  "src/lib/xai-oauth-login.ts": {

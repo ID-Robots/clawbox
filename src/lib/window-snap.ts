@@ -11,6 +11,7 @@
  */
 
 import { kioskBarInset } from "./kiosk-bar-inset";
+import { trialBannerInset } from "./trial-banner";
 import { hasNeighbour, mainScreen, screenAt, screenForRect, getDeskScreens, deskScreens, type DeskRect, type DeskScreen } from "./desktop-screens";
 
 export type SnapZone =
@@ -136,23 +137,33 @@ export function shelfHeight(): number {
 /**
  * The top of the desktop: 0, or the height of the kiosk bar the laptop's
  * kiosk extension draws over the page while other tabs are open
- * (`kiosk-bar-inset.ts`). Everything that lays a surface against the top edge
- * starts here, or the title bar it puts there is under the bar and cannot be
- * grabbed.
+ * (`kiosk-bar-inset.ts`), plus a trial box's banner under it
+ * (`trial-banner.ts`, 0 on every other box). Everything that lays a surface
+ * against the top edge starts here, or the title bar it puts there is under
+ * the bar and cannot be grabbed.
  */
 export function desktopTop(): number {
-  return kioskBarInset();
+  return kioskBarInset() + trialBannerInset();
 }
 
 /**
  * The part of a screen windows may fill. The MAIN screen (the only one there
  * is without a monitor layout) starts under the kiosk bar, stops above the
  * shelf and, beside a docked chat, short of the strip the chat takes
- * (`rInset`); another monitor of a multi-monitor desktop is all window space.
+ * (`rInset`); another monitor of a multi-monitor desktop is all window space,
+ * except a trial box's banner: it spans the page's whole width, so a monitor
+ * whose top sits under it starts below it too.
  */
 export function workArea(screen: DeskScreen, rInset = 0): DeskRect {
-  if (!screen.main) return { x: screen.x, y: screen.y, width: screen.width, height: screen.height };
-  const top = desktopTop();
+  if (!screen.main) {
+    const bannerBottom = trialBannerInset() > 0 ? desktopTop() : 0;
+    const cut = Math.max(0, bannerBottom - screen.y);
+    return { x: screen.x, y: screen.y + cut, width: screen.width, height: screen.height - cut };
+  }
+  // The kiosk bar as before; the trial banner only where it overlaps this
+  // screen (a viewer layout can put the main monitor's top below it).
+  const banner = trialBannerInset();
+  const top = kioskBarInset() + (banner > 0 ? Math.max(0, Math.min(banner, desktopTop() - screen.y)) : 0);
   return {
     x: screen.x,
     y: screen.y + top,

@@ -57,8 +57,14 @@ describe("the docked chat's layout", () => {
 
 describe("chat-first on a phone", () => {
   it("opens the chat once on load where src/lib/mobile-chat-first.ts says the page lands in it", () => {
-    expect(src).toMatch(/import \{ readChatFirstEnvironment, shouldOpenChatFirst \} from "@\/lib\/mobile-chat-first";/);
+    expect(src).toMatch(/import \{ readChatFirstEnvironment, rememberPhoneChatClosed, shouldOpenChatFirst \} from "@\/lib\/mobile-chat-first";/);
     expect(src).toMatch(/useEffect\(\(\) => \{\s*if \(shouldOpenChatFirst\(readChatFirstEnvironment\(window\)\)\) setChatOpen\(true\);\s*\}, \[\]\);/);
+  });
+
+  it("remembers on a phone whether the chat was left closed, for the next load (TASK-3386)", () => {
+    // A change of the chat only — never the first render's closed chat — and
+    // only upright: a landscape load's own chat-first open undoes nothing.
+    expect(src).toMatch(/const was = chatOpenSeen\.current;\s*chatOpenSeen\.current = chatOpen;\s*if \(was === null \|\| was === chatOpen \|\| !phonePortrait\) return;\s*rememberPhoneChatClosed\(!chatOpen\);\s*\}, \[chatOpen, phonePortrait\]\);/);
   });
 
   it("lets Android's Back take a phone from the chat to the desktop", () => {
@@ -67,7 +73,7 @@ describe("chat-first on a phone", () => {
     expect(handler).toMatch(/if \(isMobile && chatOpen\) \{ if \(!runMobileBack\(CHAT_MOBILE_BACK\)\) setChatOpen\(false\); return; \}/);
     // Before any window: on a phone the chat is drawn above all of them.
     expect(handler.indexOf("isMobile && chatOpen")).toBeLessThan(handler.indexOf("closeWindow(top.id)"));
-    expect(src).toMatch(/\}, \[launcherOpen, trayOpen, openWindows, closeWindow, isMobile, chatOpen\]\);/);
+    expect(src).toMatch(/\}, \[launcherOpen, trayOpen, openWindows, closeWindow, isMobile, chatOpen, phoneRecentsOpen\]\);/);
   });
 });
 
@@ -173,9 +179,9 @@ describe("the top-right notices", () => {
     expect(src).toMatch(/const NOTICE_MARGIN = 16;/);
     expect(src).toMatch(/className="desktop-notice-stack pointer-events-none fixed flex w-\[320px\] max-w-\[calc\(100vw-2rem\)\] flex-col gap-3"/);
     // The column's top is the same margin, below the laptop's kiosk bar while
-    // that bar is up (0 everywhere else), and on the main monitor's own top
-    // over a row of monitors (0 everywhere else).
-    expect(src).toMatch(/const noticeTop = NOTICE_MARGIN \+ kioskBarInset \+ mainIns\.top;/);
+    // that bar is up and a trial box's banner (each 0 everywhere else), and on
+    // the main monitor's own top over a row of monitors (0 everywhere else).
+    expect(src).toMatch(/const noticeTop = NOTICE_MARGIN \+ kioskBarInset \+ trialBannerInset \+ mainIns\.top;/);
     expect(src).toMatch(/top: noticeTop,/);
   });
 
@@ -231,13 +237,28 @@ describe("keyboard and screen-reader reach", () => {
     expect(src).toMatch(/if \(e\.key === "Escape"\) setTrayOpen\(false\)/);
   });
 
-  it("names the phone window header's icon-only buttons", () => {
-    // The back chevron is the phone's only way out of an app and announced
-    // nothing but "button"; "Switch app" was a hardcoded English title on a
-    // shelf that speaks ten languages.
-    // It walks up one in-app level before it closes the app (lib/mobile-back).
-    expect(src).toMatch(/aria-label=\{t\("back"\)\}/);
-    expect(src).toMatch(/aria-label=\{tr\("window\.switchApp", "Switch app"\)\}/);
+  it("draws a phone app full screen, with no header line over it (TASK-3302)", () => {
+    // The header — back chevron, icon, name, "Switch app" — is gone: Back is
+    // the edge swipe or the bar's named back button (PhoneGestureLayer), and
+    // switching apps is Recents. The window gives up only the safe-area
+    // insets and the bar's handle strip.
+    expect(src).not.toMatch(/data-testid="mobile-window-back"/);
+    expect(src).not.toMatch(/Mobile window header/);
+    expect(src).toMatch(/data-testid=\{shown \? "mobile-app-window" : undefined\}\s+inert=\{!shown\}\s+className="mobile-app-window fixed inset-0 /);
+    expect(src).toMatch(/paddingBottom: `calc\(\$\{PHONE_HANDLE_PX\}px \+ env\(safe-area-inset-bottom\)\)`/);
+    expect(src).not.toMatch(/paddingBottom: 'calc\(56px \+ env\(safe-area-inset-bottom\)\)'/);
+  });
+
+  it("makes the phone's Back a history step, and Recents one Back level of its own", () => {
+    // The gesture and the bar's button walk history like the system's Back,
+    // so the popstate order runs and the depth stays in step.
+    expect(src).toMatch(/const phoneBack = useCallback\(\(\) => \{ window\.history\.back\(\); \}, \[\]\);/);
+    expect(src).toMatch(/\+ \(phoneRecentsOpen \? 1 : 0\) \+ visibleWindowCount \+ inAppBackDepth;/);
+    const handler = src.match(/const handleBack = [\s\S]*?window\.addEventListener\("popstate", handleBack\);/)?.[0] ?? "";
+    expect(handler.indexOf("if (phoneRecentsOpen) { setRecentsOpen(false); return; }")).toBeGreaterThan(-1);
+    expect(handler.indexOf("phoneRecentsOpen")).toBeLessThan(handler.indexOf("closeWindow(top.id)"));
+    // The edge strips are there only while something is open.
+    expect(src).toMatch(/\{isMobile && backDepth > 0 && <PhoneGestureLayer onBack=\{phoneBack\} \/>\}/);
   });
 });
 

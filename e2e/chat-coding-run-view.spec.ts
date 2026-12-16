@@ -9,8 +9,8 @@ import { installClawboxMocks, openChatPopup } from "./helpers/clawbox";
  * draws, and View opened the run's page in the Coding Agent under it: the
  * press looked dead. The chat now gets out of the way on a phone, and the run
  * page it lands on has to be usable in that window — the live view's tabs on
- * screen, and the header's back button stepping out of the run before it
- * closes the app. On a desktop the chat stays open beside the window.
+ * screen, and Back (the edge swipe, since the phone window has no header)
+ * stepping out of the run before it closes the app. On a desktop the chat stays open beside the window.
  *
  * Screenshots go to the test's output folder, for a human to look at.
  */
@@ -154,6 +154,23 @@ async function installDevice(page: Page) {
   });
 }
 
+/**
+ * Back on a phone (TASK-3302): a drag in from the left screen edge, one finger
+ * through Chrome's DevTools protocol, as the page sees a real touch.
+ */
+async function edgeSwipeBack(page: Page) {
+  const cdp = await page.context().newCDPSession(page);
+  const send = (type: "touchStart" | "touchMove" | "touchEnd", x?: number) =>
+    cdp.send("Input.dispatchTouchEvent", { type, touchPoints: x === undefined ? [] : [{ x, y: 400, id: 1 }] });
+  await send("touchStart", 3);
+  for (let x = 23; x <= 183; x += 20) {
+    await page.waitForTimeout(16);
+    await send("touchMove", x);
+  }
+  await send("touchEnd");
+  await cdp.detach();
+}
+
 const chatOpen = (page: Page) => expect(page.getByTestId("chat-popup")).toHaveCSS("pointer-events", "auto");
 // A closed chat is not rendered at all (ChatPopup returns null while !isOpen).
 const chatClosed = (page: Page) => expect(page.getByTestId("chat-popup")).toHaveCount(0);
@@ -161,7 +178,7 @@ const chatClosed = (page: Page) => expect(page.getByTestId("chat-popup")).toHave
 test.describe("on a phone", () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
 
-  test("View closes the chat and lands on the run's page in the phone's window, whose tabs and back button work", async ({ page }, testInfo) => {
+  test("View closes the chat and lands on the run's page in the phone's window, whose tabs and Back work", async ({ page }, testInfo) => {
     await installDevice(page);
     await page.goto("/");
 
@@ -179,7 +196,6 @@ test.describe("on a phone", () => {
     await chatClosed(page);
     const win = page.getByTestId("mobile-app-window");
     await expect(win).toBeVisible();
-    await expect(win).toContainText("Coding Agent");
     // On THIS run's page — handed over on a cold open, since the app was not up.
     const runPage = win.getByTestId("coding-agent-run-page");
     await expect(runPage).toBeVisible();
@@ -208,12 +224,13 @@ test.describe("on a phone", () => {
     await expect(liveCard.getByTestId("coding-agent-browser-preview")).toBeVisible();
     await page.screenshot({ path: testInfo.outputPath("phone-3-run-page-preview-tab.png") });
 
-    // Back steps out of the run first (the app's own back), then out of the app.
-    await win.getByTestId("mobile-window-back").tap();
+    // Back — the edge swipe — steps out of the run first (the app's own
+    // back), then out of the app.
+    await edgeSwipeBack(page);
     await expect(win.getByTestId("coding-agent-run-page")).toHaveCount(0);
     await expect(win).toBeVisible();
     await page.screenshot({ path: testInfo.outputPath("phone-4-after-back.png") });
-    await win.getByTestId("mobile-window-back").tap();
+    await edgeSwipeBack(page);
     await expect(page.getByTestId("mobile-app-window")).toHaveCount(0);
   });
 });

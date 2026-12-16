@@ -96,6 +96,8 @@ export const settingsSecurityEn: Record<string, string> = {
   "settings.security.errorInvalidChars": "Password contains invalid characters",
   "settings.security.verificationFailed": "Verification failed",
   "settings.security.updateSuccess": "Password updated. Use the new password next time you sign in or SSH.",
+  "settings.security.trialPasswordHint": "This ClawBox has no password of yours yet. Choose one to sign in again later; it is also the password for SSH and sudo.",
+  "settings.security.trialPasswordPrompt": "Set a password for your ClawBox so you can sign in again later.",
   "settings.security.failed": "Failed",
 
   // === Saved Wi-Fi password editor ===

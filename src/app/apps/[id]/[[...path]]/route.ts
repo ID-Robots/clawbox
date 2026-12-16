@@ -9,15 +9,27 @@ import {
   exposeAllHeaders,
   isAppApiPath,
   isDocumentRequest,
+  isNavigationRequest,
   isNextRouterPreflight,
   isNextRouterRequest,
+  isAppRewritableType,
+  isFlightType,
   mergeExposedHeaders,
   resolveAppProxyTarget,
+  rewriteAppHeader,
+  rewriteAppBaseStream,
+  rewriteFlightStream,
+  rewriteInlineFlightStream,
   type AppProxyResolution,
 } from "@/lib/app-proxy";
 import { appStartFailureHtml, appStartFailureText, readAppStartFailure } from "@/lib/app-start-failure";
-import { hasOwnerSession } from "@/lib/owner-session";
+import { cookieClaims, hasOwnerSession, personSession } from "@/lib/owner-session";
 import { APP_PROXY_NEXT_URL_HEADER } from "@/lib/app-window";
+import { getSessionGeneration, getSessionSigningSecret, getSystemUsername } from "@/lib/auth";
+import { get as configGet } from "@/lib/config-store";
+import { USERS_CONFIG_KEY, parseUserRegistry, registryVersions } from "@/lib/session-identity";
+import { APP_TOKEN_MARK, mintAppToken, splitAppTokenPath, verifyAppToken } from "../../../../../scripts/app-proxy-token.js";
+import { frameCaptureGuestTransform } from "@/lib/screenshot/frame-capture-guest";
 
 export const dynamic = "force-dynamic";
 
@@ -51,6 +63,51 @@ const HOP_BY_HOP = new Set(["connection", "keep-alive", "proxy-authenticate", "p
 const DECODED_BY_FETCH = new Set(["gzip", "deflate", "br", "zstd", "x-gzip"]);
 /** How long the app has to ANSWER — its headers. The body streams for as long as it likes (a download, an event stream); only the client going away ends it. */
 const HEADERS_TIMEOUT_MS = 120_000;
+/** How far into a `multipart/byteranges` answer its first part's headers are looked for (byterangesType). */
+const PART_HEADERS_MAX = 16 * 1024;
+
+/**
+ * The type a `multipart/byteranges` answer holds ranges of — its first part's
+ * Content-Type, the selected representation's, which every part shares —
+ * read off the front of its body; null when that part's headers do not come
+ * within PART_HEADERS_MAX bytes, or name none. The answer is handed back with
+ * its body whole, as it came.
+ */
+async function byterangesType(res: Response): Promise<{ type: string | null; res: Response }> {
+  const boundary = /;\s*boundary=(?:"([^"]+)"|([^\s;]+))/i.exec(res.headers.get("content-type") ?? "");
+  if (!res.body || !boundary) return { type: null, res };
+  const delimiter = `--${boundary[1] ?? boundary[2]}`;
+  const reader = res.body.getReader();
+  const read: Uint8Array[] = [];
+  let text = "";
+  let type: string | null = null;
+  for (;;) {
+    const at = text.indexOf(delimiter);
+    if (at !== -1) {
+      // The delimiter's line, then the part's header lines up to the blank one: only whole lines.
+      const lines = text.slice(at).split("\n").slice(1, -1).map((line) => line.replace(/\r$/, ""));
+      const end = lines.indexOf("");
+      if (end !== -1) {
+        type = lines.slice(0, end).map((line) => /^content-type:[ \t]*(.*)$/i.exec(line)?.[1].trim()).find((t) => t) ?? null;
+        break;
+      }
+    }
+    if (text.length > PART_HEADERS_MAX) break;
+    const { done, value } = await reader.read();
+    if (done) break;
+    read.push(value);
+    text += Buffer.from(value).toString("latin1");
+  }
+  const body = new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      const next = read.shift() ?? (await reader.read()).value;
+      if (next) controller.enqueue(next);
+      else controller.close();
+    },
+    cancel: (reason) => reader.cancel(reason),
+  });
+  return { type, res: new Response(body, { status: res.status, statusText: res.statusText, headers: res.headers }) };
+}
 
 function plain(text: string, status: number): NextResponse {
   return new NextResponse(text, { status, headers: { "content-type": "text/plain; charset=utf-8", "content-security-policy": APP_PROXY_CSP } });
@@ -59,8 +116,8 @@ function plain(text: string, status: number): NextResponse {
 /**
  * A window loading the app's page — a document the middleware let through
  * only with a session (the caller checks it is the OWNER's) — as opposed to
- * one of the app's own fetches, which reach this route with no session at all
- * (src/proxy.ts, step 2b): those, and anything from the sandbox's opaque
+ * one of the app's own fetches, which reach this route with the app token and
+ * no session (src/proxy.ts, step 2b): those, and anything from the sandbox's opaque
  * origin, never get the page, whose lines are the app's own output.
  */
 function ownerWindow(request: NextRequest): boolean {
@@ -97,15 +154,63 @@ async function unreachable(request: NextRequest, id: string, resolved: Exclude<A
   return plain(resolved.detail, resolved.reason === "unregistered" ? 404 : 502);
 }
 
+/** The app token in this request's path, when it is a valid one for app `id` (scripts/app-proxy-token.js). */
+async function validAppToken(token: string, id: string): Promise<boolean> {
+  const owner = getSystemUsername();
+  return verifyAppToken(token, {
+    secret: await getSessionSigningSecret(),
+    appId: id,
+    sessionGen: await getSessionGeneration(),
+    owner,
+    users: registryVersions(parseUserRegistry(await configGet(USERS_CONFIG_KEY), owner)),
+  }) !== null;
+}
+
+/**
+ * A signed-in person's window opening the app (the desktop's navigation,
+ * which carries the cookie): sent on to the same address under a fresh app
+ * token, which is what the window's own requests will carry. Null for
+ * anything else.
+ */
+async function sendToTokenedWindow(request: NextRequest, id: string, rest: string): Promise<Response | null> {
+  // An id the token rule refuses (`/apps/my.app`) would come back from the redirect untokened and redirect again.
+  if (splitAppTokenPath(`/apps/${id}/${APP_TOKEN_MARK}/`)?.id !== id) return null;
+  if (!ownerWindow(request) || !(await personSession(request))) return null;
+  // One read of the generation, for the cookie's check and the token's
+  // claim: a password change between two reads would sign a token for the
+  // new generation from a cookie only the old one accepted.
+  const sessionGen = await getSessionGeneration();
+  const claims = await cookieClaims(request, sessionGen);
+  if (!claims) return null;
+  const token = mintAppToken({ secret: await getSessionSigningSecret(), appId: id, sessionGen, claims });
+  return new NextResponse(null, {
+    status: 302,
+    headers: {
+      location: `/apps/${id}/${APP_TOKEN_MARK}/${token}${rest || "/"}${request.nextUrl.search}`,
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "content-security-policy": APP_PROXY_CSP,
+    },
+  });
+}
+
 async function proxy(request: NextRequest, params: Promise<{ id: string; path?: string[] }>): Promise<Response> {
   const { id } = await params;
+  const incoming = request.nextUrl;
+  const prefix = `/apps/${id}`;
+  // The app token, when the path carries one: checked, and never forwarded.
+  const tokenPath = splitAppTokenPath(incoming.pathname);
+  const appPath = tokenPath && tokenPath.id === id ? `${prefix}${tokenPath.rest}` : incoming.pathname;
+  const token = tokenPath && tokenPath.id === id && (await validAppToken(tokenPath.token, id)) ? tokenPath.token : null;
+  if (!token) {
+    const reopened = await sendToTokenedWindow(request, id, appPath.slice(prefix.length));
+    if (reopened) return reopened;
+  }
   const resolved = await resolveAppProxyTarget(id);
   if (!resolved.ok) return unreachable(request, id, resolved);
   const { target } = resolved;
-  const incoming = request.nextUrl;
-  const prefix = `/apps/${id}`;
-  const rest = incoming.pathname.slice(prefix.length) || "/";
-  const upstreamPath = target.stripBasePath ? rest : incoming.pathname;
+  const rest = appPath.slice(prefix.length) || "/";
+  const upstreamPath = target.stripBasePath ? rest : appPath;
   const url = `http://127.0.0.1:${target.port}${upstreamPath}${incoming.search}`;
   const apiPath = isAppApiPath(rest);
   const routerFetch = isNextRouterRequest(request.headers);
@@ -151,6 +256,8 @@ async function proxy(request: NextRequest, params: Promise<{ id: string; path?: 
   const forwardedProto = incoming.protocol.replace(":", "");
   headers.set("x-forwarded-host", forwardedHost);
   headers.set("x-forwarded-proto", forwardedProto);
+  // The origin the browser is on: the only one an absolute URL gets the token on (rewriteAppBase).
+  const boxOrigin = `${forwardedProto}://${forwardedHost}`;
   headers.set("x-forwarded-prefix", prefix);
   // A server action from the sandboxed document says `Origin: null`, which
   // Next.js refuses; see appUpstreamOrigin.
@@ -163,29 +270,76 @@ async function proxy(request: NextRequest, params: Promise<{ id: string; path?: 
   // (cleared the moment its headers arrive — the body is never cut for
   // being long), and the client going away (kept for the body's lifetime).
   const control = new AbortController();
-  const timer = setTimeout(() => control.abort(new Error("headers timeout")), HEADERS_TIMEOUT_MS);
+  const headersTimer = () => setTimeout(() => control.abort(new Error("headers timeout")), HEADERS_TIMEOUT_MS);
+  let timer = headersTimer();
   const onClientAbort = () => control.abort(new Error("client went away"));
   request.signal?.addEventListener("abort", onClientAbort, { once: true });
   let upstream: Response;
+  const send = () => fetch(url, {
+    method,
+    headers,
+    body: hasBody ? request.body : undefined,
+    // A streamed request body needs this in Node's fetch.
+    ...(hasBody ? { duplex: "half" } : {}),
+    redirect: "manual",
+    signal: control.signal,
+  } as RequestInit);
+  // A byte range of an answer a window gets rewritten (below) would be the
+  // app's own bytes, without the token: the whole answer is asked for
+  // instead, and rewritten. Several ranges (`multipart/byteranges`) may be
+  // parts of one too, when the type their parts name is one (byterangesType:
+  // ranges of an image pass as they came). A GET or HEAD only — never a body
+  // sent twice, which gets its answer as it came — and only bytes this hop
+  // can decode; still a range after that, it is not passed on at all.
+  const partialRewrite = async () => {
+    if (hasBody || token === null || upstream.status !== 206) return false;
+    const encoding = (upstream.headers.get("content-encoding") ?? "").trim().toLowerCase();
+    if (encoding !== "" && encoding !== "identity" && !encoding.split(",").every((part) => DECODED_BY_FETCH.has(part.trim()))) return false;
+    if (/^\s*attachment\b/i.test(upstream.headers.get("content-disposition") ?? "")) return false;
+    const type = upstream.headers.get("content-type");
+    if (isAppRewritableType(type)) return true;
+    if (!/^\s*multipart\/byteranges\s*(;|$)/i.test(type ?? "")) return false;
+    // Its headers are here: reading its body is never cut for taking long.
+    clearTimeout(timer);
+    const parts = await byterangesType(upstream);
+    upstream = parts.res;
+    // Parts whose type is not known are taken for a text's.
+    return parts.type === null || isAppRewritableType(parts.type);
+  };
+  let stillPartial = false;
   try {
-    upstream = await fetch(url, {
-      method,
-      headers,
-      body: hasBody ? request.body : undefined,
-      // A streamed request body needs this in Node's fetch.
-      ...(hasBody ? { duplex: "half" } : {}),
-      redirect: "manual",
-      signal: control.signal,
-    } as RequestInit);
+    upstream = await send();
+    if (await partialRewrite()) {
+      await upstream.body?.cancel();
+      headers.delete("range");
+      headers.delete("if-range");
+      clearTimeout(timer);
+      timer = headersTimer();
+      upstream = await send();
+      stillPartial = await partialRewrite();
+    }
   } catch (err) {
     clearTimeout(timer);
     const detail = err instanceof Error ? err.message : String(err);
     return plain(`The app's server on port ${target.port} did not answer (${detail}). Start it in its project folder — its clawbox.json says how.`, 502);
   }
   clearTimeout(timer);
+  if (stillPartial) {
+    await upstream.body?.cancel();
+    return plain("The app answered with part of a page or script, which is only served whole.", 502);
+  }
 
   const upstreamEncoding = (upstream.headers.get("content-encoding") ?? "").trim().toLowerCase();
   const bodyWasDecoded = upstreamEncoding !== "" && upstreamEncoding.split(",").every((part) => DECODED_BY_FETCH.has(part.trim()));
+  const download = /^\s*attachment\b/i.test(upstream.headers.get("content-disposition") ?? "");
+  // A window's answer keeps it under its token (see rewriteAppBase): the
+  // app's own `/apps/<id>` references in a text body, never in a byte range,
+  // in bytes still encoded, or in a file the app hands over as a download
+  // (a saved page would carry the token wherever the file goes).
+  const rewrite = token !== null && upstream.status !== 206 && !download && (upstreamEncoding === "" || upstreamEncoding === "identity" || bodyWasDecoded) && isAppRewritableType(upstream.headers.get("content-type"));
+  // The answer's own folder is the app's root, where `../<id>/…` climbs out of the token (see rewriteRefs).
+  // Not for code (a script, JSON): its URLs resolve against the page that loads it, wherever that is.
+  const root = !rest.slice(1).includes("/");
   const out = new Headers();
   upstream.headers.forEach((value, key) => {
     if (HOP_BY_HOP.has(key)) return;
@@ -203,7 +357,12 @@ async function proxy(request: NextRequest, params: Promise<{ id: string; path?: 
     // upstream's, the length is still true, and dropping it would take the
     // total off a download's progress bar for nothing.
     if (bodyWasDecoded && (key === "content-encoding" || key === "content-length")) return;
-    out.append(key, value);
+    // A rewritten body is not the app's bytes: no range of it can be asked
+    // for, and no strong validator vouches for it — a resumed download would
+    // splice the app's own bytes into it.
+    if (rewrite && (key === "content-length" || key === "accept-ranges")) return;
+    if (rewrite && key === "etag" && !/^\s*W\//.test(value)) { out.append(key, `W/${value.trim()}`); return; }
+    out.append(key, token !== null ? rewriteAppHeader(key, value, id, token, boxOrigin, root) : value);
   });
   // The containment (see app-proxy.ts): an opaque origin for EVERY response
   // — a document whatever its declared type says, and it costs an asset
@@ -234,7 +393,29 @@ async function proxy(request: NextRequest, params: Promise<{ id: string; path?: 
   else if (routerFetch && allowOrigin) {
     out.set("access-control-expose-headers", exposeAllHeaders(out.get("access-control-expose-headers")));
   }
-  return new NextResponse(method === "HEAD" ? null : upstream.body, { status: upstream.status, statusText: upstream.statusText, headers: out });
+  const contentType = upstream.headers.get("content-type");
+  const page = /^\s*(text\/html|application\/xhtml\+xml)\s*(;|$)/i.test(contentType ?? "");
+  const kind = /^\s*[^\s;]+\+xml\s*(;|$)/i.test(contentType ?? "") ? "xml" : page ? "markup" : /^\s*text\/css\s*(;|$)/i.test(contentType ?? "") ? "css" : "code";
+  const rewritten = (b: ReadableStream<Uint8Array>, t: string) =>
+    isFlightType(contentType) ? rewriteFlightStream(b, id, t, boxOrigin)
+      : page ? rewriteInlineFlightStream(rewriteAppBaseStream(b, id, t, boxOrigin, kind, root), id, t, boxOrigin, kind === "xml")
+        : rewriteAppBaseStream(b, id, t, boxOrigin, kind, root && kind !== "code");
+  let body = method === "HEAD" || !upstream.body ? null : rewrite && token !== null ? rewritten(upstream.body, token) : upstream.body;
+  // A page a window loads gets the Screenshot app's frame-capture guest
+  // (src/lib/screenshot/frame-capture-guest.ts, TASK-3124): the sandbox keeps
+  // the desktop from reading the window, so the page draws itself when asked.
+  // Navigations only — never the app's own fetches (an HTML fragment asked
+  // for with `Accept: text/html` among them), an App Router payload, a file
+  // the app sends as a download (`Content-Disposition: attachment`: what is
+  // saved is the app's own bytes), or bytes still in an encoding this hop did
+  // not unwrap — streamed through, so a page that sends its shell first still
+  // shows it first.
+  const html = /^text\/html\b/i.test(out.get("content-type") ?? "");
+  if (body && method === "GET" && html && !download && isNavigationRequest(request.headers) && !routerFetch && (upstreamEncoding === "" || upstreamEncoding === "identity" || bodyWasDecoded)) {
+    body = body.pipeThrough(frameCaptureGuestTransform());
+    out.delete("content-length");
+  }
+  return new NextResponse(body, { status: upstream.status, statusText: upstream.statusText, headers: out });
 }
 
 type Ctx = { params: Promise<{ id: string; path?: string[] }> };

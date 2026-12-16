@@ -2,8 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, render, screen, waitFor } from "@/tests/helpers/test-utils";
 import ChatPopup from "@/components/ChatPopup";
 import { resetHarnessCache } from "@/lib/client-harness";
-import { HERMES_MODEL_STATE_EVENT } from "@/hooks/useHermesModelOptions";
-import { PROVIDER_SIGNAL_DEBOUNCE_MS } from "@/lib/ui-events";
+import { HERMES_MODEL_STATE_EVENT, PROVIDER_SIGNAL_DEBOUNCE_MS } from "@/lib/ui-events";
 
 // A jsdom mount of `ChatPopup` — the fake gateway handshake, the model seed,
 // the transcript — costs seconds under a full parallel run, and a case does it

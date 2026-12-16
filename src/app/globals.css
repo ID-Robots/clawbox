@@ -1678,24 +1678,9 @@ html {
   display: inline-block;
 }
 
-/* Claw icon animations */
-@keyframes float {
-  0%, 100% { transform: translateY(0); }
-  50% { transform: translateY(-6px); }
-}
-
 @keyframes blink {
   0%, 90%, 100% { opacity: 1; }
   95% { opacity: 0.3; }
-}
-
-.claw-icon {
-  animation: float 3s ease-in-out infinite;
-  filter: drop-shadow(0 0 20px var(--logo-glow));
-}
-
-.claw-icon .eye-glow {
-  animation: blink 3s ease-in-out infinite;
 }
 
 /* Page transition animations */
@@ -2623,14 +2608,17 @@ input[type="range"].appearance-none::-moz-range-track {
   /* Desktop notices (update available, offers): a thumb-sized close and
    * action row, and never wider than the screen minus its margins. */
   .desktop-notice-stack {
-    /* At top-4 it covered the app/chat header, Back chevron included. Sit
-     * it just under the header, full width between the margins (at the
-     * bottom it would cover the chat composer, which has no taskbar). The
+    /* At top-4 it covered the chat's header and an app's own top toolbar
+     * (an app has no window header on a phone since TASK-3302: it starts
+     * at the safe-area inset). Sit just under them — the chat header is
+     * 52px — full width between the margins (at the bottom it would cover
+     * the chat composer, which has no taskbar). The
      * phone's one fixed place for the bubbles: the full-screen chat never
      * moves it, and its bottom is bounded inline (page.tsx). No z-index
      * here — whether the bubbles or the chat are in front is the desktop's
-     * focus order (src/lib/notice-layer.ts). */
-    top: calc(60px + env(safe-area-inset-top)) !important;
+     * focus order (src/lib/notice-layer.ts). A trial box's banner pushes
+     * the header down by its height (`--trial-banner-inset`, set inline). */
+    top: calc(60px + env(safe-area-inset-top) + var(--trial-banner-inset, 0px)) !important;
     left: 12px;
     right: 12px !important;
     width: auto !important;
@@ -2695,6 +2683,31 @@ input[type="range"].appearance-none::-moz-range-track {
 }
 [data-chat-mobile] .chat-composer-voice-row .chat-voice-large .material-symbols-rounded { font-size: 30px !important; }
 [data-chat-mobile] .chat-voice-large .material-symbols-rounded { font-size: 24px !important; }
+/* Upright (TASK-3386): the microphone and Send are calm. The microphone is a
+ * ghost — no fill, a quiet glyph — and Send wears the accent only while there
+ * is something to send (its inline style). Send, Stop and the microphone while
+ * it records or transcribes draw a 36px disc inside the row's 44px touch
+ * target: the padding keeps the target, `content-box` paints the disc. The
+ * recording ring grows out of that disc. Landscape and the desktop are as
+ * before. */
+[data-chat-portrait] .chat-composer-primary .chat-voice-large:not(.chat-voice-large--recording):not(.chat-voice-large--busy) {
+  background: transparent;
+  color: rgba(255, 255, 255, 0.72);
+}
+[data-chat-portrait] .chat-composer-primary .chat-voice-large:not(.chat-voice-large--recording):not(.chat-voice-large--busy):active:not(:disabled) {
+  background: rgba(255, 255, 255, 0.08);
+}
+[data-chat-portrait] .chat-composer-primary > .chat-voice-large .material-symbols-rounded { font-size: 22px !important; }
+[data-chat-portrait] .chat-composer-primary > [data-testid="chat-send"],
+[data-chat-portrait] .chat-composer-primary > [data-testid="chat-stop"],
+[data-chat-portrait] .chat-composer-primary > .chat-voice-large--recording,
+[data-chat-portrait] .chat-composer-primary > .chat-voice-large--busy {
+  padding: 4px !important;
+  background-clip: content-box !important;
+  border-radius: 9999px !important;
+}
+[data-chat-portrait] .chat-composer-primary > .chat-voice-large { --voice-ring-from: calc(36 / 80); }
+[data-chat-portrait] .chat-composer-primary > .chat-voice-large--recording::before { border-radius: 9999px; }
 [data-chat-mobile] .chat-composer-row { flex-wrap: nowrap; gap: 6px; min-width: 0; }
 [data-chat-mobile] .chat-composer-row > button {
   width: 36px !important;

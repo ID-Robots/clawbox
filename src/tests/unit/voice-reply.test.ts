@@ -14,6 +14,8 @@ const setMock = vi.fn();
 const knownMock = vi.fn();
 const readConfigMock = vi.fn();
 const writeConfigMock = vi.fn();
+const readLiveConfigMock = vi.fn();
+const configSetMock = vi.fn();
 
 vi.mock("@/lib/config-store", () => ({
   get: (...a: unknown[]) => getMock(...a),
@@ -25,6 +27,8 @@ vi.mock("@/lib/openclaw-config", () => ({
   openclawIsAbsent: () => absent,
   readConfigForWrite: (...a: unknown[]) => readConfigMock(...a),
   writeConfig: (...a: unknown[]) => writeConfigMock(...a),
+  readConfig: (...a: unknown[]) => readLiveConfigMock(...a),
+  runOpenclawConfigSet: (...a: unknown[]) => configSetMock(...a),
 }));
 
 async function lib() {
@@ -41,6 +45,8 @@ beforeEach(() => {
   knownMock.mockReset().mockResolvedValue({ value: undefined, known: true });
   readConfigMock.mockReset();
   writeConfigMock.mockReset().mockResolvedValue(undefined);
+  readLiveConfigMock.mockReset().mockResolvedValue({ tts: { providers: { openai: {} } } });
+  configSetMock.mockReset().mockResolvedValue(undefined);
 });
 
 describe("the switch", () => {
@@ -220,5 +226,69 @@ describe("ensureVoiceAutoReplyMode", () => {
     const { ensureVoiceAutoReplyMode } = await lib();
     expect(await ensureVoiceAutoReplyMode()).toBe(false);
     expect(readConfigMock).not.toHaveBeenCalled();
+  });
+});
+
+
+describe("enableVoiceAutoReplyIfUnset (a trial ClawBox's claim, TASK-3380)", () => {
+  it("switches spoken replies on where nothing is stored: the gateway's mode first, then the store", async () => {
+    const { enableVoiceAutoReplyIfUnset } = await lib();
+    const order: string[] = [];
+    configSetMock.mockImplementation(async () => { order.push("mode"); });
+    setMock.mockImplementation(async () => { order.push("store"); });
+    expect(await enableVoiceAutoReplyIfUnset("openclaw")).toBe(true);
+    expect(configSetMock).toHaveBeenCalledWith(["tts.auto", "inbound"], { gatewayApplyWaitMs: 3_000 });
+    expect(setMock).toHaveBeenCalledWith("voice_auto_reply", true);
+    expect(order).toEqual(["mode", "store"]);
+    // A hot write: the boot repair's whole-file write is never used for it.
+    expect(writeConfigMock).not.toHaveBeenCalled();
+  });
+
+  it("writes the mode into the legacy home while the providers still live there", async () => {
+    readLiveConfigMock.mockResolvedValue({ messages: { tts: { providers: { openai: {} } } } });
+    const { enableVoiceAutoReplyIfUnset } = await lib();
+    await enableVoiceAutoReplyIfUnset("openclaw");
+    expect(configSetMock).toHaveBeenCalledWith(["messages.tts.auto", "inbound"], { gatewayApplyWaitMs: 3_000 });
+  });
+
+  it("never overwrites an answer the owner stored, either way, nor writes on a store it cannot read", async () => {
+    const { enableVoiceAutoReplyIfUnset } = await lib();
+    for (const stored of [{ value: false, known: true }, { value: true, known: true }, { value: undefined, known: false }]) {
+      knownMock.mockResolvedValueOnce(stored);
+      expect(await enableVoiceAutoReplyIfUnset("openclaw")).toBe(false);
+    }
+    knownMock.mockRejectedValueOnce(new Error("EACCES"));
+    expect(await enableVoiceAutoReplyIfUnset("openclaw")).toBe(false);
+    expect(configSetMock).not.toHaveBeenCalled();
+    expect(setMock).not.toHaveBeenCalled();
+  });
+
+  it("keeps an owner's off saved while the claim was writing: the owner's setter waits, and the claim never writes over it", async () => {
+    const { enableVoiceAutoReplyIfUnset, setVoiceAutoReply, withVoiceAutoReplyLock } = await lib();
+    const store = new Map<string, unknown>();
+    knownMock.mockImplementation(async (key: string) => ({ value: store.get(key), known: true }));
+    setMock.mockImplementation(async (key: string, value: unknown) => { store.set(key, value); });
+    let release!: () => void;
+    configSetMock.mockImplementationOnce(() => new Promise<void>((resolve) => { release = resolve; }));
+    const claim = enableVoiceAutoReplyIfUnset("openclaw");
+    await vi.waitFor(() => expect(configSetMock).toHaveBeenCalledTimes(1));
+    // The owner switches spoken replies off while the claim's mode write runs.
+    const owner = withVoiceAutoReplyLock(() => setVoiceAutoReply(false));
+    release();
+    await Promise.all([claim, owner]);
+    expect(store.get("voice_auto_reply")).toBe(false);
+    // And a claim that comes after the owner's answer writes nothing.
+    configSetMock.mockClear();
+    await expect(enableVoiceAutoReplyIfUnset("openclaw")).resolves.toBe(false);
+    expect(configSetMock).not.toHaveBeenCalled();
+  });
+
+  it("writes the store alone on Hermes, which has no gateway mode", async () => {
+    const { enableVoiceAutoReplyIfUnset } = await lib();
+    expect(await enableVoiceAutoReplyIfUnset("hermes")).toBe(true);
+    absent = true;
+    expect(await enableVoiceAutoReplyIfUnset("openclaw")).toBe(true);
+    expect(configSetMock).not.toHaveBeenCalled();
+    expect(setMock).toHaveBeenCalledTimes(2);
   });
 });

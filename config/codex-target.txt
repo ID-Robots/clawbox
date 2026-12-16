@@ -10,6 +10,7 @@
 # cannot be installed, which is the point. Read by install.sh and
 # install-x64.sh, in the same spirit as config/openclaw-target.txt.
 #
-# 0.153.4 published 2026-09-04; its install.sh asset is byte-identical to the
-# https://chatgpt.com/codex/install.sh that OpenAI's README documents.
-0.153.4 ba92dd27e5c06f0d3bbc58bfa4b9cfb6599cd2742fbb1f92a2765e6c07dedb5a
+# 0.177.3 published 2026-12-11; its install.sh asset is byte-identical to the
+# https://chatgpt.com/codex/install.sh that OpenAI's README documents, and the
+# digest below is the one GitHub publishes for that asset.
+0.177.3 a1b306ce2341477eb7d1394055936020e2e1e2889ef02381b2265b57b37b991d
