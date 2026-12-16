@@ -3002,6 +3002,33 @@ describe("CodingAgentApp — the run page's honesty", () => {
       expect(within(card).queryByTestId("coding-agent-acceptance-edit")).toBeNull();
     });
 
+    it("links a screenshot its checker filed when both runs came in through Show older", async () => {
+      const at = RUN.startedAt - 120_000;
+      const builder = {
+        ...RUN, id: "run-acc0000c", status: "gave_up", resumable: true, startedAt: at,
+        acceptance: {
+          ...LIST, state: "failed", rounds: 1, checkerRunId: "run-checker4", checkedAt: at,
+          results: [
+            { id: "c1", result: "pass", evidence: "npm test: 12 passed", checkedAt: at },
+            { id: "c2", result: "fail", evidence: "No toggle on the page; saved home.png", checkedAt: at },
+            { id: "c3", result: "pass", evidence: "ok", checkedAt: at },
+          ],
+        },
+      };
+      const checker = {
+        ...RUN, id: "run-checker4", acceptanceOf: "run-acc0000c", startedAt: at + 1_000, task: "Acceptance check of run-acc0000c. Check each of these",
+        artifacts: [{ name: "home.png", bytes: 2048, kind: "image" }],
+      };
+      stubFetch({ enabled: true, readiness: READY }, [RUN], { projects: [SITE_PROJECT], older: [checker, builder] });
+      render(<CodingAgentApp />);
+      await openRuns();
+      fireEvent.click(screen.getByTestId("coding-agent-show-older"));
+      fireEvent.click(await screen.findByTestId(`coding-agent-details-${builder.id}`));
+      const page = await screen.findByTestId("coding-agent-run-page");
+      const c2 = within(within(page).getByTestId("coding-agent-acceptance")).getByTestId("coding-agent-acceptance-check-c2");
+      expect(within(c2).getByTestId("coding-agent-acceptance-shot-c2")).toHaveAttribute("href", expect.stringContaining("run-checker4"));
+    });
+
     it("says it in one quiet line when every check passed, like a met deliverable", async () => {
       const at = Date.now();
       const passed = {

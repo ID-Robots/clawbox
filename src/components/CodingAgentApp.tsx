@@ -1770,7 +1770,8 @@ export default function CodingAgentApp({ meta }: { meta?: Record<string, string>
   const acceptanceCard = (run: Run) => {
     if (!run.acceptance) return null;
     const checkerId = run.acceptance.checkerRunId;
-    const checker = checkerId ? runs.find((r) => r.id === checkerId) ?? null : null;
+    // Either list: a run and its checker that came in through Show older are in `olderRuns`.
+    const checker = checkerId ? runs.find((r) => r.id === checkerId) ?? olderRuns.find((r) => r.id === checkerId) ?? null : null;
     return (
       <CodingRunAcceptance
         // One editor per run: an unsaved edit of one run's list never reaches another's.
