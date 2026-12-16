@@ -838,14 +838,14 @@ export function repoMapText(map: RepoMap | null): string {
   return lines.join("\n");
 }
 
-/** A shape read back from disk: the planner's fields, or null — never a half-shape that would schedule oddly. */
-/** `TeamBoard.unlanded` as read back: both strings, bounded, or nothing. */
 /** The board's own missing-input alert count, or — a board from before it — its marked alerts still on the log. */
 function inputMissingCount(raw: unknown, log: readonly LogEntry[]): number {
   if (typeof raw === "number" && Number.isInteger(raw) && raw >= 0) return raw;
   return log.filter((e) => e.type === "alert" && e.payload?.input_missing === true).length;
 }
 
+/** A shape read back from disk: the planner's fields, or null — never a half-shape that would schedule oddly. */
+/** `TeamBoard.unlanded` as read back: both strings, bounded, or nothing. */
 function normalizeUnlanded(raw: unknown): { branch: string; reason: string } | null {
   if (!raw || typeof raw !== "object") return null;
   const { branch, reason } = raw as { branch?: unknown; reason?: unknown };
