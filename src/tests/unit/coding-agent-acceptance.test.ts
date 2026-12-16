@@ -463,6 +463,25 @@ describe("a run whose checker is at work", () => {
   });
 });
 
+describe("what a checker leaves running", () => {
+  it("is ended when the checker completes: nothing of it outlives its throwaway folder", async () => {
+    const pidFile = path.join(base, "checker-child.pid");
+    // A preview server the checker started and left behind.
+    fs.writeFileSync(path.join(base, "checker-1.sh"), `sleep 60 & echo $! > ${JSON.stringify(pidFile)}\n`);
+    checkerAnswers(1, { c1: "pass", c2: "pass" });
+    const started = await lib.startRun({ task: "build", projectId: "site", source: "owner", acceptance: GIVEN });
+    const run = await settledForGood(started.id);
+    expect(run.acceptance?.state).toBe("passed");
+    const pid = Number(fs.readFileSync(pidFile, "utf-8").trim());
+    const alive = () => { try { process.kill(pid, 0); return true; } catch { return false; } };
+    try {
+      await vi.waitFor(() => expect(alive()).toBe(false), { timeout: 10_000, interval: 50 });
+    } finally {
+      if (alive()) process.kill(pid, "SIGKILL");
+    }
+  });
+});
+
 describe("a builder's secret in its checker's evidence", () => {
   const TOKEN = "builder-secret-0123456789abcdef";
 

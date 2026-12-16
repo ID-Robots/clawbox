@@ -8861,7 +8861,10 @@ function cleanupRunResources(run: CodingRun, state: LiveRun | null): void {
   // record is names only.
   dropRunSecrets(run.id);
   noteKeepAlive(run);
-  if ((run.status === "completed" && !run.team) || run.status === "paused") {
+  // A completed acceptance checker keeps nothing running: what it started (a
+  // preview server) ends with it, as a team's verification run's does, before
+  // its throwaway folder goes. A paused checker keeps its resources for Resume.
+  if ((run.status === "completed" && !run.team && run.acceptanceOf === null) || run.status === "paused") {
     // A spawn whose command clock can answer (it ran a command, or its own
     // Stop hook ran with none) is judged by what the RUN started — the
     // keep-alive hook's rule. Its group and its
