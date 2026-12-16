@@ -189,6 +189,22 @@ describe("a hand-off from the local chat model (TASK-3583)", () => {
     expect(handoff.settleLocalHandoff).toHaveBeenCalledTimes(1);
   });
 
+  it("keeps a resume naming only a model on the provider of the run it resumes", async () => {
+    handoff.chatOnLocalModel.mockResolvedValue(true);
+    expect((await POST(req({ auth: "bearer", body: { task: "Make it spin faster", resumeRunId: "run-1", model: "some-model" } }))).status).toBe(202);
+    expect(handoff.settleLocalHandoff).not.toHaveBeenCalled();
+    expect(startRun).toHaveBeenLastCalledWith(expect.objectContaining({ resumeRunId: "run-1", provider: undefined, model: "some-model" }));
+  });
+
+  it("answers a hand-off that fails on the disk with a JSON 500, before any run", async () => {
+    handoff.chatOnLocalModel.mockResolvedValue(true);
+    handoff.settleLocalHandoff.mockRejectedValueOnce(Object.assign(new Error("EACCES: permission denied"), { code: "EACCES" }));
+    const res = await POST(req({ auth: "bearer", body: { task: "Build a cube" } }));
+    expect(res.status).toBe(500);
+    expect(await res.json()).toMatchObject({ error: expect.stringContaining("EACCES") });
+    expect(startRun).not.toHaveBeenCalled();
+  });
+
   it("keeps a resume naming neither provider nor model on the run it resumes", async () => {
     handoff.chatOnLocalModel.mockResolvedValue(true);
     handoff.settleLocalHandoff.mockResolvedValue({ ok: true, projectId: null, directory: "/home/clawbox/Projects/build-a-cube", provider: "clawbox-ai", model: undefined });

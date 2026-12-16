@@ -124,10 +124,16 @@ export async function POST(request: Request) {
         { status: 400 },
       );
     }
-    // A resume naming neither provider nor model continues where, and on what, the run it resumes ran.
-    const resumesAsItWas = typeof body.resumeRunId === "string" && body.resumeRunId.trim() !== "" && !named(body.provider) && !named(body.model);
+    // A resume naming no provider continues where, and with whom, the run it resumes ran (a model alone is checked against that provider).
+    const resumesAsItWas = typeof body.resumeRunId === "string" && body.resumeRunId.trim() !== "" && !named(body.provider);
     if (!resumesAsItWas) {
-      const handoff = await settleLocalHandoff({ task, projectId: body.projectId, directory: body.directory, provider: body.provider, model: body.model });
+      let handoff: Awaited<ReturnType<typeof settleLocalHandoff>>;
+      try {
+        handoff = await settleLocalHandoff({ task, projectId: body.projectId, directory: body.directory, provider: body.provider, model: body.model });
+      } catch (err) {
+        console.error("[coding-agent/run] hand-off failed:", err instanceof Error ? err.message : err);
+        return NextResponse.json({ error: err instanceof Error ? err.message : "Could not prepare the hand-off" }, { status: 500 });
+      }
       if (!handoff.ok) return NextResponse.json({ error: handoff.error, kind: "invalid", code: handoff.code }, { status: 400 });
       body = { ...body, projectId: handoff.projectId ?? undefined, directory: handoff.directory ?? undefined, provider: handoff.provider, model: handoff.model };
     }
