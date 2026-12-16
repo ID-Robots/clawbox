@@ -6356,7 +6356,40 @@ export async function reconcileAfterRestart(): Promise<number> {
       console.error("[coding-agent] could not repair the runs file:", err instanceof Error ? err.message : err);
     }
   }
+  reconcileAcceptanceChecks();
   return repaired;
+}
+
+/**
+ * Acceptance checks a restart cut in two (TASK-3451): a run whose record
+ * still says `checking` with no checker settle to come. Its checker, found
+ * by origin when the record never got its id, is left to a settle that is
+ * on its way (reattached, or settled lost just above) or a Resume; a
+ * terminal checker whose verdict never reached the run has its settle
+ * replayed; and when no checker was ever made, nothing will answer — the
+ * list is unchecked and the run's chain goes on as it always did.
+ */
+function reconcileAcceptanceChecks(): void {
+  for (const origin of loadRuns()) {
+    const a = origin.acceptance;
+    if (!a || a.state !== "checking" || origin.acceptanceOf !== null) continue;
+    const checker = (a.checkerRunId ? loadRuns().find((r) => r.id === a.checkerRunId) : undefined)
+      ?? loadRuns().filter((r) => r.acceptanceOf === origin.id).sort((x, y) => y.startedAt - x.startedAt)[0];
+    if (checker) {
+      if (a.checkerRunId === null) {
+        a.checkerRunId = checker.id;
+        persist(true);
+      }
+      if (isLive(checker.status) || checker.status === "paused" || checker.status === "queued" || settleChains.has(checker.id)) continue;
+      trackSettleWork(settleAcceptanceChecker(checker, null), checker.id);
+      continue;
+    }
+    const finished = (a.chain ? loadRuns().find((r) => r.id === a.chain?.runId) : undefined) ?? origin;
+    const review = a.chain?.review ?? "skipped";
+    if (a.checkout) trackSettleWork(removeCheckCheckout(a.checkout.project, a.checkout.path));
+    markAcceptanceUnchecked(origin, a, "the box restarted before its checker started");
+    trackSettleWork(continueAcceptanceChain(finished, review), origin.id);
+  }
 }
 
 /** How many times, and how far apart, the boot sweep asks again about a live run's scope systemd did not answer for. */

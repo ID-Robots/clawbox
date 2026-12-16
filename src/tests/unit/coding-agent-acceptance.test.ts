@@ -1145,6 +1145,44 @@ describe("runChainOpen — the runs route's chainOpen", () => {
   });
 });
 
+describe("a check a restart cut in two", () => {
+  const runsFile = () => path.join(root, "data", "coding-agent-runs.json");
+  /** What the server left on disk when it went, edited by `edit`; then the boot sweep. */
+  async function restartWith(edit: (runs: Record<string, unknown>[]) => Record<string, unknown>[]): Promise<void> {
+    await lib._resetCodingAgentStateForTests();
+    const runs = JSON.parse(fs.readFileSync(runsFile(), "utf-8")) as Record<string, unknown>[];
+    fs.writeFileSync(runsFile(), JSON.stringify(edit(runs)));
+    // Forgotten again: the drain above may have read the file back in.
+    await lib._resetCodingAgentStateForTests();
+    vi.resetModules();
+    lib = await import("@/lib/coding-agent");
+    await lib.reconcileAfterRestart();
+  }
+
+  it("replays the settle of a checker that ended while its verdict never reached the run", async () => {
+    checkerAnswers(1, { c1: "pass", c2: "pass" });
+    const started = await lib.startRun({ task: "build", projectId: "site", source: "owner", acceptance: GIVEN });
+    const done = await settledForGood(started.id);
+    const checkerId = done.acceptance!.checkerRunId!;
+    // The checker's record is terminal; the run still says checking, its verdict lost.
+    await restartWith((runs) => runs.map((r) => (r.id === started.id ? { ...r, acceptance: { ...(r.acceptance as object), state: "checking", results: [], checkedAt: null, checkerRunId: checkerId } } : r)));
+    await vi.waitFor(() => expect(lib.getRun(started.id)?.acceptance?.state).toBe("passed"), { timeout: 20_000, interval: 20 });
+    await vi.waitFor(() => expect(lib.runChainOpen(started.id)).toBe(false), { timeout: 20_000, interval: 20 });
+  });
+
+  it("closes the chain of a run whose checker was never made: not checked, and the run's chain goes on", async () => {
+    checkerAnswers(1, { c1: "pass", c2: "pass" });
+    const started = await lib.startRun({ task: "build", projectId: "site", source: "owner", acceptance: GIVEN });
+    await settledForGood(started.id);
+    // The restart came between "checking" on the record and the checker's own record.
+    await restartWith((runs) => runs
+      .filter((r) => r.acceptanceOf !== started.id)
+      .map((r) => (r.id === started.id ? { ...r, acceptance: { ...(r.acceptance as object), state: "checking", results: [], checkedAt: null, checkerRunId: null } } : r)));
+    await vi.waitFor(() => expect(lib.getRun(started.id)?.acceptance).toMatchObject({ state: "unchecked", note: "the box restarted before its checker started" }), { timeout: 20_000, interval: 20 });
+    await vi.waitFor(() => expect(lib.runChainOpen(started.id)).toBe(false), { timeout: 20_000, interval: 20 });
+  });
+});
+
 describe("waitForRunHome", () => {
   it("joins the checker's own settle when the verdict is already in: the pull request step is over when it returns", async () => {
     initGitRepo(projectDir);
