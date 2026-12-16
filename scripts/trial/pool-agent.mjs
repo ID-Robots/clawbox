@@ -92,7 +92,7 @@ export const DEFAULTS = {
    */
   clawaiReplayMs: 40 * 60_000,
   /** A login refresh's hand-over to the web server and its ack together (TASK-3657): under TimeoutStopSec=180. */
-  loginRefreshSettleMs: 60_000,
+  loginRefreshSettleMs: 75_000,
   /** Hand-overs while the web server gives no answer. */
   loginRefreshAttempts: 3,
 };
@@ -536,8 +536,9 @@ const LOGIN_REFRESH_ACK = { path: PORTAL.loginRefreshAckPath, what: "login refre
  * One login refresh (TASK-3657): handed to the web server, which replaces the
  * record's login hash and expiry under the trial lock, then acked to the
  * portal, `{vmId, refreshId, ok, error?}`. No answer from the web server (a
- * timeout, a 5xx, a success whose body was lost) is asked again: the same
- * hash twice is `already` there and opens nothing again. Both within
+ * timeout, a 5xx, a success whose body was lost) is asked again, up to
+ * `loginRefreshAttempts` times: the same hash twice is `already` there and
+ * opens nothing again; still none is acked `refresh_unconfirmed`. Both within
  * `loginRefreshSettleMs`, whether or not the unit is being stopped.
  */
 async function handOverLoginRefresh(deps, refresh) {
@@ -561,14 +562,17 @@ async function handOverLoginRefresh(deps, refresh) {
         /* below */
       }
       ok = res.ok && body?.ok === true;
-      error = ok ? null : matches(CODE_RE, body?.code) ? body.code : `http_${res.status}`;
       unanswered = !ok && (retryable(res.status) || (res.status >= 200 && res.status < 300));
+      // A code is the route's own answer (nothing stored). Without one the web
+      // server may still have stored it, so the ack says that rather than a
+      // failure; a hand-over asked again is `already` there.
+      error = ok ? null : matches(CODE_RE, body?.code) ? body.code : unanswered ? "refresh_unconfirmed" : `http_${res.status}`;
     } catch (err) {
-      error = "refresh_unreachable";
+      error = "refresh_unconfirmed";
       unanswered = true;
       deps.log(`login refresh ${id}: the web server did not answer: ${err?.name || "error"}`);
     }
-    if (ok || !unanswered || attempt >= o.loginRefreshAttempts || settleBy - deps.now() <= 2 * o.requestTimeoutMs) break;
+    if (ok || !unanswered || attempt >= o.loginRefreshAttempts || settleBy - deps.now() <= o.requestTimeoutMs + 2_000) break;
     await deps.sleep(2_000);
   }
   deps.log(ok ? `login refresh ${id}: the new sign-in link is in place` : `login refresh ${id}: not taken (${error})`);

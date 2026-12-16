@@ -158,10 +158,34 @@ describe("POST /setup-api/trial/login-refresh", () => {
     expect(expires).toBeLessThanOrEqual(Date.now() + 15 * MINUTE);
   });
 
-  it("answers 503 when the claim cannot be read, and 500 when the link cannot be stored", async () => {
-    unreadable.add("trial");
-    await expect(post()).resolves.toEqual({ status: 503, body: { ok: false, code: "claim_state_unknown" } });
-    unreadable.clear();
+  it("never reopens a link a newer refresh replaced, the claim's own among them (409)", async () => {
+    const H1 = "H1".repeat(22);
+    const H2 = "H2".repeat(22);
+    await expect(post(request(body({ loginTokenSha256: sha(H1) })))).resolves.toMatchObject({ status: 200 });
+    store.set("trial_login_used_at", new Date().toISOString());
+    await expect(post(request(body({ loginTokenSha256: sha(H2) })))).resolves.toMatchObject({ status: 200 });
+    // H1 delivered again after H2 (its ack was lost): refused, H2 and its marker stay.
+    for (const old of [H1, OLD_TOKEN]) {
+      await expect(post(request(body({ loginTokenSha256: sha(old) })))).resolves.toEqual({ status: 409, body: { ok: false, code: "stale_login_hash" } });
+    }
+    expect((store.get("trial") as { loginTokenSha256: string }).loginTokenSha256).toBe(sha(H2));
+    expect(store.get("trial_login_replaced")).toEqual([sha(OLD_TOKEN), sha(H1)]);
+    // The list is bounded, newest kept.
+    for (let i = 0; i < 25; i += 1) await post(request(body({ loginTokenSha256: sha(`Rr${String(i).padStart(2, "0")}`.repeat(11)) })));
+    const kept = store.get("trial_login_replaced") as string[];
+    expect(kept).toHaveLength(20);
+    expect(kept.at(-1)).toBe(sha("Rr23".repeat(11)));
+    expect(kept).not.toContain(sha(OLD_TOKEN));
+  });
+
+  it("answers 503 when the claim or its markers cannot be read, and 500 when the link cannot be stored", async () => {
+    for (const key of ["trial", "trial_login_used_at", "trial_login_first_at", "trial_login_replaced"]) {
+      unreadable.add(key);
+      await expect(post(), key).resolves.toEqual({ status: 503, body: { ok: false, code: "claim_state_unknown" } });
+      unreadable.clear();
+    }
+    expect((store.get("trial") as { loginTokenSha256: string }).loginTokenSha256).toBe(sha(OLD_TOKEN));
+    expect(store.has("trial_login_used_at")).toBe(true);
     const { setMany } = await import("@/lib/config-store");
     vi.mocked(setMany).mockRejectedValueOnce(new Error("EROFS"));
     await expect(post()).resolves.toEqual({ status: 500, body: { ok: false, code: "store_failed" } });

@@ -42,6 +42,9 @@ export const TRIAL_RECORD_KEY = "trial";
 export const TRIAL_LOGIN_USED_KEY = "trial_login_used_at";
 /** The owner's first sign-in by a link, which a refresh never clears: the journey is reported once (TASK-3657). */
 export const TRIAL_LOGIN_FIRST_KEY = "trial_login_first_at";
+/** The SHA-256s of the sign-in links a refresh replaced, newest last: one delivered again never reopens (TASK-3657). */
+export const TRIAL_LOGIN_REPLACED_KEY = "trial_login_replaced";
+const TRIAL_LOGIN_REPLACED_MAX = 20;
 export const TRIAL_PASSWORD_PENDING_KEY = "trial_password_pending";
 export const TRIAL_DESKTOP_EVENT_KEY = "trial_desktop_event_at";
 /** A named tunnel stored whose tunnel restart has not succeeded yet (`applyTrialBoxTunnel`). */
@@ -312,6 +315,7 @@ export async function applyTrialClaim(claim: TrialClaim, now = Date.now()): Prom
       [TRIAL_PASSWORD_PENDING_KEY]: true,
       [TRIAL_LOGIN_USED_KEY]: undefined,
       [TRIAL_LOGIN_FIRST_KEY]: undefined,
+      [TRIAL_LOGIN_REPLACED_KEY]: undefined,
       [TRIAL_DESKTOP_EVENT_KEY]: undefined,
       [TRIAL_CLAWAI_PENDING_KEY]: claim.clawaiToken ? claim.claimId : undefined,
     });
@@ -350,7 +354,7 @@ export async function consumeTrialLoginToken(token: string, now = Date.now()): P
 
 export type TrialLoginRefreshResult =
   | { ok: true; already: boolean }
-  | { ok: false; code: "invalid_login_hash" | "invalid_login_expiry" | "not_claimed" | "claim_mismatch" | "claim_state_unknown" };
+  | { ok: false; code: "invalid_login_hash" | "invalid_login_expiry" | "not_claimed" | "claim_mismatch" | "stale_login_hash" | "claim_state_unknown" };
 
 /**
  * A new sign-in link for the claimed box (TASK-3657): the portal minted the
@@ -360,7 +364,10 @@ export type TrialLoginRefreshResult =
  * the old one no longer. Only for the claim the box holds; the link lives at
  * most `TRIAL_LOGIN_REFRESH_MAX_MS` (a minute more is taken for the portal's
  * clock and cut). The same hash again (an answer the agent lost) is `already`
- * and changes nothing, so a link already spent is never opened again.
+ * and changes nothing, so a link already spent is never opened again; a link
+ * a refresh replaced (the last `TRIAL_LOGIN_REPLACED_MAX`, the claim's own
+ * among them), delivered again after a newer one, is `stale_login_hash`.
+ * Markers that cannot be read refuse it (`claim_state_unknown`).
  */
 export async function refreshTrialLogin(
   input: { claimId: unknown; loginTokenSha256: unknown; loginTokenExpiresAt: unknown },
@@ -379,14 +386,20 @@ export async function refreshTrialLogin(
     if (!known) return { ok: false, code: "claim_state_unknown" };
     if (!record) return { ok: false, code: "not_claimed" };
     if (input.claimId !== record.claimId) return { ok: false, code: "claim_mismatch" };
-    if (record.loginTokenSha256.toLowerCase() === hash) return { ok: true, already: true };
-    const used = await get(TRIAL_LOGIN_USED_KEY);
-    const first = await get(TRIAL_LOGIN_FIRST_KEY);
+    const current = record.loginTokenSha256.toLowerCase();
+    if (current === hash) return { ok: true, already: true };
+    const used = await getKnown(TRIAL_LOGIN_USED_KEY);
+    const first = await getKnown(TRIAL_LOGIN_FIRST_KEY);
+    const replaced = await getKnown(TRIAL_LOGIN_REPLACED_KEY);
+    if (!used.known || !first.known || !replaced.known) return { ok: false, code: "claim_state_unknown" };
+    const earlier = Array.isArray(replaced.value) ? replaced.value.filter((h): h is string => typeof h === "string") : [];
+    if (earlier.includes(hash)) return { ok: false, code: "stale_login_hash" };
     await setMany({
       [TRIAL_RECORD_KEY]: { ...record, loginTokenSha256: hash, loginTokenExpiresAt: new Date(Math.min(expires, now + TRIAL_LOGIN_REFRESH_MAX_MS)).toISOString() },
       [TRIAL_LOGIN_USED_KEY]: undefined,
+      [TRIAL_LOGIN_REPLACED_KEY]: [...earlier.filter((h) => h !== current), current].slice(-TRIAL_LOGIN_REPLACED_MAX),
       // A link spent before the first-login marker existed (a box claimed on older code) counts as the first.
-      ...(!first && used ? { [TRIAL_LOGIN_FIRST_KEY]: used } : {}),
+      ...(!first.value && used.value ? { [TRIAL_LOGIN_FIRST_KEY]: used.value } : {}),
     });
     return { ok: true, already: false };
   });

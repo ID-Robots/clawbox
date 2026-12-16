@@ -1012,7 +1012,28 @@ describe("runClaimed", () => {
       const down = claimedWorld({ refreshes: [{ status: 200, body: refresh() }], refreshRoute: [new TypeError("fetch failed")] });
       await runFor(down, () => acks(down).length > 0);
       expect(handOvers(down)).toHaveLength(DEFAULTS.loginRefreshAttempts);
-      expect(acks(down)[0].body).toEqual({ vmId: "vm-1", refreshId: "refresh_abcdefgh", ok: false, error: "refresh_unreachable" });
+      // It may have stored it before it failed to answer: unconfirmed, not refused.
+      expect(acks(down)[0].body).toEqual({ vmId: "vm-1", refreshId: "refresh_abcdefgh", ok: false, error: "refresh_unconfirmed" });
+    });
+
+    it("gives a web server that times out every try all its tries, and the ack its time", async () => {
+      const slow = claimedWorld({ refreshes: [{ status: 200, body: refresh() }], refreshRoute: [new DOMException("timed out", "TimeoutError")] });
+      let lag = 0;
+      const now = slow.deps.now;
+      slow.deps.now = () => now() + lag;
+      const fetch = slow.deps.fetch;
+      slow.deps.fetch = async (url: string, init: RequestInit) => {
+        if (url.endsWith(DEFAULTS.loginRefreshPath)) lag += DEFAULTS.requestTimeoutMs;
+        return fetch(url, init);
+      };
+      await runFor(slow, () => acks(slow).length > 0);
+      expect(handOvers(slow)).toHaveLength(DEFAULTS.loginRefreshAttempts);
+      expect(acks(slow)[0].body).toMatchObject({ ok: false, error: "refresh_unconfirmed" });
+      expect(slow.logs).toContain("login refresh refresh_…: the web server did not answer: TimeoutError");
+      // A 5xx that names its code answered: nothing was stored.
+      const coded = claimedWorld({ refreshes: [{ status: 200, body: refresh() }], refreshRoute: [{ status: 503, body: { ok: false, code: "claim_state_unknown" } }] });
+      await runFor(coded, () => acks(coded).length > 0);
+      expect(acks(coded)[0].body).toMatchObject({ ok: false, error: "claim_state_unknown" });
     });
 
     it("sends an ack the portal did not take again, with backoff, and goes on polling", async () => {
