@@ -1373,6 +1373,85 @@ describe("a check a restart cut in two", () => {
     expect(lib.getRun(ids.checker)?.progress).toContain(KEPT_LINE);
   });
 
+  /**
+   * A run whose checker answered, taken back to the moment its settle wrote a
+   * FAILED verdict (c2) on it and went to ask for the round decision: the run
+   * `completed`, its checks `failed` after its ending, nothing decided yet —
+   * further edited by `edit`; then the boot sweep. The fix-round cap is `cap`.
+   */
+  async function restartAtFailedVerdict(cap: number, edit: (r: Record<string, unknown>) => Record<string, unknown> = (r) => r): Promise<string> {
+    writeConfig({ coding_agent_review_rounds: cap });
+    checkerAnswers(1, { c1: "pass", c2: "pass" });
+    checkerAnswers(2, { c1: "pass", c2: "pass" });
+    const started = await lib.startRun({ task: "build", projectId: "site", source: "owner", acceptance: GIVEN });
+    await settledForGood(started.id);
+    await restartWith((runs) => runs.map((r) => {
+      if (r.id !== started.id) return r;
+      const a = r.acceptance as { results: { id: string; result: string; evidence: string }[] };
+      const at = (r.completedAt as number) + 1_000;
+      return edit({
+        ...r,
+        acceptance: { ...a, state: "failed", checkedAt: at, results: a.results.map((x) => (x.id === "c2" ? { ...x, result: "fail", evidence: "c2: expected 200, got 404" } : x)) },
+        progress: [...(r.progress as string[]), "Acceptance checks failed: 1 of 2"],
+        progressAt: [...(r.progressAt as number[]), at],
+      });
+    }));
+    return started.id;
+  }
+
+  it("applies the round decision a restart cut off: the fix round, counted once, and the checker looks again", async () => {
+    const id = await restartAtFailedVerdict(2);
+    // Held while it is decided: not history.
+    lib.clearFinishedRuns();
+    expect(lib.getRun(id)).not.toBeNull();
+    await vi.waitFor(() => expect(lib.getRun(id)?.acceptance?.state).toBe("passed"), { timeout: 30_000, interval: 20 });
+    const run = await settledForGood(id);
+    expect(run.status).toBe("completed");
+    expect(builderTurns()).toHaveLength(2);
+    expect(builderTurns()[1].stdin).toContain("(fix round 1 of 2)");
+    expect(checkerTurns()).toHaveLength(2);
+    expect(run.fixRounds).toMatchObject({ used: 1, max: 2, bySource: { checker: 1 }, stop: null });
+    expect(run.acceptance).toMatchObject({ state: "passed", fixRounds: 1 });
+    expect(run.progress.filter((p) => /^Fix round \d+ of 2 \(checker\)$/.test(p))).toEqual(["Fix round 1 of 2 (checker)"]);
+  });
+
+  it("never counts a round twice: one the cap counted before the restart is the round handed back", async () => {
+    const id = await restartAtFailedVerdict(2, (r) => ({
+      ...r,
+      fixRounds: { used: 1, max: 2, bySource: { checker: 1 }, stop: null },
+      progress: [...(r.progress as string[]), "Fix round 1 of 2 (checker)"],
+      progressAt: [...(r.progressAt as number[]), (r.completedAt as number) + 1_001],
+    }));
+    await vi.waitFor(() => expect(lib.getRun(id)?.acceptance?.state).toBe("passed"), { timeout: 30_000, interval: 20 });
+    const run = await settledForGood(id);
+    expect(builderTurns()).toHaveLength(2);
+    expect(builderTurns()[1].stdin).toContain("(fix round 1 of 2)");
+    expect(run.fixRounds).toMatchObject({ used: 1, max: 2, bySource: { checker: 1 }, stop: null });
+    expect(run.progress.filter((p) => /^Fix round \d+ of 2 \(checker\)$/.test(p))).toEqual(["Fix round 1 of 2 (checker)"]);
+  });
+
+  it("ends the run gave_up when the shared cap is spent: nothing handed back", async () => {
+    const id = await restartAtFailedVerdict(1, (r) => ({ ...r, fixRounds: { used: 1, max: 1, bySource: { finish_step: 1 }, stop: null } }));
+    await vi.waitFor(() => expect(lib.getRun(id)?.status).toBe("gave_up"), { timeout: 30_000, interval: 20 });
+    const run = await settledForGood(id);
+    expect(builderTurns()).toHaveLength(1);
+    expect(checkerTurns()).toHaveLength(1);
+    expect(run.resumable).toBe(true);
+    expect(run.fixRounds).toMatchObject({ used: 1, max: 1, bySource: { finish_step: 1 }, stop: { source: "checker", rounds: 1, max: 1 } });
+    expect(run.acceptance).toMatchObject({ state: "failed", fixRounds: 0 });
+    expect(run.error).toContain("c2 (GET /health answers 200)");
+  });
+
+  it("leaves alone a failed verdict older than the run's ending: that decision was made", async () => {
+    // An owner's Resume of a run that gave up on its checks, which then completed with nothing checking it again.
+    const id = await restartAtFailedVerdict(2, (r) => ({ ...r, acceptance: { ...(r.acceptance as object), checkedAt: (r.completedAt as number) - 1_000 } }));
+    expect(lib.getRun(id)).toMatchObject({ status: "completed", acceptance: { state: "failed" } });
+    // Nothing holds it: it is history, and the Clear takes it.
+    lib.clearFinishedRuns();
+    expect(lib.getRun(id)).toBeNull();
+    expect(builderTurns()).toHaveLength(1);
+  });
+
   it("closes the chain of a run whose checker was never made: not checked, and the run's chain goes on", async () => {
     checkerAnswers(1, { c1: "pass", c2: "pass" });
     const started = await lib.startRun({ task: "build", projectId: "site", source: "owner", acceptance: GIVEN });

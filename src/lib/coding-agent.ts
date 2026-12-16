@@ -6374,10 +6374,33 @@ export async function reconcileAfterRestart(): Promise<number> {
  * terminal checker whose verdict never reached the run has its settle
  * replayed; and when no checker was ever made, nothing will answer — the
  * list is unchecked and the run's chain goes on as it always did.
+ *
+ * And a failed verdict whose round decision the restart cut off: written on a
+ * `completed` run after its ending (settleAcceptanceChecker), where an applied
+ * decision would have resumed the run or ended it `gave_up`. The decision is
+ * applied here, once (decideFailedChecks): a round the cap already counted
+ * for it is not counted again.
  */
 function reconcileAcceptanceChecks(): void {
   for (const origin of loadRuns()) {
     const a = origin.acceptance;
+    if (a && origin.acceptanceOf === null && origin.status === "completed" && a.state === "failed" && !acceptanceDeciding.has(origin.id)
+      && a.checkedAt !== null && origin.completedAt !== null && a.checkedAt > origin.completedAt) {
+      const failed = failedChecks(a, origin.deliverable ? describeDeliverable(origin.deliverable) : null);
+      if (failed.length === 0) continue;
+      acceptanceDeciding.add(origin.id);
+      // Not as the run's own settle: the fix round's resume waits for that.
+      trackSettleWork((async () => {
+        try {
+          await decideFailedChecks(origin, origin, failed);
+        } catch (err) {
+          console.error(`[coding-agent] ${origin.id}: acceptance decision after the restart failed:`, err instanceof Error ? err.message : err);
+        } finally {
+          acceptanceDeciding.delete(origin.id);
+        }
+      })());
+      continue;
+    }
     if (!a || a.state !== "checking" || origin.acceptanceOf !== null) continue;
     const checker = (a.checkerRunId ? loadRuns().find((r) => r.id === a.checkerRunId) : undefined)
       ?? loadRuns().filter((r) => r.acceptanceOf === origin.id).sort((x, y) => y.startedAt - x.startedAt)[0];
@@ -13072,54 +13095,13 @@ async function settleAcceptanceChecker(checker: CodingRun, ended: "stop" | "paus
       return;
     }
     // Held from here until the decision is applied (the finally below): the
-    // record reads `failed` meanwhile, no longer `checking`.
+    // record reads `failed` meanwhile, no longer `checking`. A restart in
+    // between leaves the decision to the boot sweep (reconcileAcceptanceChecks).
     acceptanceDeciding.add(origin.id);
     a.state = "failed";
     pushProgress(origin, RUNNER_STEP.acceptanceFailed(failed.length, results.length));
     persist(true);
-    // Asked BEFORE anything is handed back: the fix-round cap (TASK-3448)
-    // counts this round with the change's others — a finish step's hand-back,
-    // the review loop's — or stops here; `off` (a cap of 0) is the box's own
-    // one round. A round hook, when one is set, answers instead.
-    const openPoint = acceptanceOpenPoint(failed);
-    const beforeCharge = origin.fixRounds;
-    const decision = (await askAcceptanceRound(origin.id, openPoint))
-      ?? (await recordFixRound(origin.id, { source: "checker", openPoint }).catch(() => null));
-    // The count this round charged, given back if the round cannot start (as settleFinishSteps does).
-    const charged = decision?.action === "fix" && origin.fixRounds !== beforeCharge ? origin.fixRounds : undefined;
-    const round = decision?.action === "fix"
-      ? { round: decision.round, max: decision.max }
-      : decision?.action === "stop"
-        ? null
-        : a.fixRounds < ACCEPTANCE_FIX_ROUNDS ? { round: a.fixRounds + 1, max: ACCEPTANCE_FIX_ROUNDS } : null;
-    if (decision?.action === "stop" && decision.detail) a.note = acceptanceNote(decision.detail);
-    if (round) {
-      try {
-        // A given deliverable's attempt ends here with its own verdict, and
-        // the fix round opens the next — one entry per harness turn at it,
-        // as the owner's Resume does.
-        if (deliverable && deliverable.kind !== "pr" && origin.attempts.some((x) => x.endedAt === null)) {
-          closeAttempt(origin, origin.deliverableCheck?.ok === false ? origin.deliverableCheck.missing : null);
-        }
-        await resumeRun(origin.id, { acceptanceFix: { nudge: acceptanceNudge(failed, round), round } });
-        return;
-      } catch (err) {
-        // The round could not be handed back (no slot, the folder gone): the
-        // run ends here, resumable, as when the rounds are spent — and the
-        // cap's count goes back to what it was, its line off the timeline.
-        a.note = acceptanceNote(`The fix round could not start: ${err instanceof Error ? err.message : String(err)}`);
-        if (charged && origin.fixRounds === charged) {
-          origin.fixRounds = beforeCharge;
-          const at = origin.progress.lastIndexOf(RUNNER_STEP.fixRound(charged.used, charged.max, "checker"));
-          if (at >= 0) {
-            origin.progress.splice(at, 1);
-            origin.progressAt.splice(at, 1);
-          }
-          persist(true);
-        }
-      }
-    }
-    await giveUpOnChecks(origin, finished, failed, decision?.action === "stop" ? (decision.detail || null) : a.note);
+    await decideFailedChecks(origin, finished, failed);
   } catch (err) {
     console.error(`[coding-agent] ${origin.id}: acceptance verdict failed:`, err instanceof Error ? err.message : err);
     // Never left "checking": the run is told nothing was decided, and the
@@ -13131,6 +13113,78 @@ async function settleAcceptanceChecker(checker: CodingRun, ended: "stop" | "paus
   } finally {
     acceptanceDeciding.delete(origin.id);
   }
+}
+
+/**
+ * The round decision over a run's failed checks, applied: the fix round, or
+ * `gave_up` (giveUpOnChecks). Asked BEFORE anything is handed back: the
+ * fix-round cap (TASK-3448) counts this round with the change's others — a
+ * finish step's hand-back, the review loop's — or stops here; `off` (a cap of
+ * 0) is the box's own one round. A round hook, when one is set, answers
+ * instead. A round the cap already counted for this verdict — a restart came
+ * between the count and the hand-back — is handed back as counted, never
+ * counted again (checkerRoundCounted). Held in `acceptanceDeciding` by the caller.
+ */
+async function decideFailedChecks(origin: CodingRun, finished: CodingRun, failed: ReturnType<typeof failedChecks>): Promise<void> {
+  const a = origin.acceptance!;
+  const deliverable = origin.deliverable;
+  const openPoint = acceptanceOpenPoint(failed);
+  const beforeCharge = origin.fixRounds;
+  const counted = checkerRoundCounted(origin, failed.length);
+  const decision = counted
+    ?? (await askAcceptanceRound(origin.id, openPoint))
+    ?? (await recordFixRound(origin.id, { source: "checker", openPoint }).catch(() => null));
+  // The count this round charged, given back if the round cannot start (as settleFinishSteps does).
+  const charged = !counted && decision?.action === "fix" && origin.fixRounds !== beforeCharge ? origin.fixRounds : undefined;
+  const round = decision?.action === "fix"
+    ? { round: decision.round, max: decision.max }
+    : decision?.action === "stop"
+      ? null
+      : a.fixRounds < ACCEPTANCE_FIX_ROUNDS ? { round: a.fixRounds + 1, max: ACCEPTANCE_FIX_ROUNDS } : null;
+  if (decision?.action === "stop" && decision.detail) a.note = acceptanceNote(decision.detail);
+  if (round) {
+    try {
+      // A given deliverable's attempt ends here with its own verdict, and
+      // the fix round opens the next — one entry per harness turn at it,
+      // as the owner's Resume does.
+      if (deliverable && deliverable.kind !== "pr" && origin.attempts.some((x) => x.endedAt === null)) {
+        closeAttempt(origin, origin.deliverableCheck?.ok === false ? origin.deliverableCheck.missing : null);
+      }
+      await resumeRun(origin.id, { acceptanceFix: { nudge: acceptanceNudge(failed, round), round } });
+      return;
+    } catch (err) {
+      // The round could not be handed back (no slot, the folder gone): the
+      // run ends here, resumable, as when the rounds are spent — and the
+      // cap's count goes back to what it was, its line off the timeline.
+      a.note = acceptanceNote(`The fix round could not start: ${err instanceof Error ? err.message : String(err)}`);
+      if (charged && origin.fixRounds === charged) {
+        origin.fixRounds = beforeCharge;
+        const at = origin.progress.lastIndexOf(RUNNER_STEP.fixRound(charged.used, charged.max, "checker"));
+        if (at >= 0) {
+          origin.progress.splice(at, 1);
+          origin.progressAt.splice(at, 1);
+        }
+        persist(true);
+      }
+    }
+  }
+  await giveUpOnChecks(origin, finished, failed, decision?.action === "stop" ? (decision.detail || null) : a.note);
+}
+
+/**
+ * The checker's round `recordFixRound` already counted for the failed verdict
+ * on the record — its line after the verdict's on the timeline — when a
+ * restart came between the count and the hand-back; null when there is none.
+ * A cap's stop needs no such look: `recordFixRound` answers a recorded stop
+ * again without counting anything.
+ */
+function checkerRoundCounted(origin: CodingRun, failed: number): { action: "fix"; round: number; max: number } | null {
+  const rounds = origin.fixRounds;
+  const a = origin.acceptance;
+  if (!rounds || !a) return null;
+  const verdictAt = origin.progress.lastIndexOf(RUNNER_STEP.acceptanceFailed(failed, a.results.length));
+  const countedAt = origin.progress.lastIndexOf(RUNNER_STEP.fixRound(rounds.used, rounds.max, "checker"));
+  return verdictAt >= 0 && countedAt > verdictAt ? { action: "fix", round: rounds.used, max: rounds.max } : null;
 }
 
 /**
