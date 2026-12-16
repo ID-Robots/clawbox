@@ -12777,6 +12777,17 @@ async function maybeStartAcceptanceCheck(finished: CodingRun, ended: "stop" | "p
   const origin = finished.reviewOf === null ? finished : loadRuns().find((r) => r.id === finished.reviewOf);
   const a = origin?.acceptance;
   if (!origin || !a) return "skipped";
+  // A fix round whose harness never started (a child start error after its
+  // spawn): the same ending as a spawn that threw (settleAcceptanceChecker) —
+  // the failed verdict stands, gave_up, the copy kept for the Resume.
+  if (fixRoundUnstarted.delete(origin.id) && a.state === "fixing") {
+    acceptanceScrub.delete(origin.id);
+    a.state = "failed";
+    a.note = acceptanceNote(`The fix round could not start: ${origin.error ?? "its harness did not start"}`);
+    await giveUpOnChecks(origin, finished, failedChecks(a, origin.deliverable ? describeDeliverable(origin.deliverable) : null), a.note);
+    // The chain is ended here, as the checker's settle ends it.
+    return "started";
+  }
   if (ended !== null || !acceptanceGateApplies(origin)) {
     // No checker comes now: the builder's kept values go (acceptanceScrub).
     acceptanceScrub.delete(origin.id);
@@ -13171,6 +13182,9 @@ const finishStepScrub = new Map<string, readonly RunSecret[]>();
  * may quote what the builder's work holds. Never handed to the checker.
  */
 const acceptanceScrub = new Map<string, readonly RunSecret[]>();
+
+/** Acceptance fix rounds whose harness reported a start error after its spawn (spawnRun's `error`): settled as gave_up on the checks. */
+const fixRoundUnstarted = new Set<string>();
 
 /**
  * Runs whose finish steps are running (see settleFinishSteps): each holds its
@@ -14806,7 +14820,8 @@ function finishRun(run: CodingRun, state: LiveRun, exitCode: number | null): voi
   // own notice says what the run is.
   // Nor one whose finish steps are still to run: `settleFinishSteps` sends it
   // once they have, or the run is back at work on one of them.
-  if (run.status !== "paused" && !run.team && run.acceptanceOf === null && !deliverableGateApplies(run) && !finishStepsApply(run, state.endRequested)) {
+  // Nor an acceptance fix round that never started: its chain ends it gave_up and says so (fixRoundUnstarted).
+  if (run.status !== "paused" && !run.team && run.acceptanceOf === null && !deliverableGateApplies(run) && !finishStepsApply(run, state.endRequested) && !fixRoundUnstarted.has(run.id)) {
     void announceCodingAgent(cloneRun(run)).catch((err: unknown) => {
       console.error("[coding-agent] announce failed:", err instanceof Error ? err.message : err);
     });
@@ -15341,6 +15356,9 @@ function spawnRun(
 
   child.on("error", (err) => {
     // Typically ENOENT: the wrapper is not where install.sh puts it.
+    // An acceptance fix round that never started ends as one whose spawn threw
+    // (maybeStartAcceptanceCheck): its failed verdict stands, its copy kept.
+    if (run.acceptance?.state === "fixing") fixRoundUnstarted.add(run.id);
     run.status = "failed";
     run.error = `Could not start ${codex ? CODEX_COMMAND : CODING_HARNESS_COMMAND}: ${err.message}`.slice(0, MAX_ERROR_CHARS);
     settle(null);
@@ -18408,6 +18426,7 @@ function endEveryLiveRun(): ChildProcess[] {
   runSecretEnv.clear();
   finishStepScrub.clear();
   acceptanceScrub.clear();
+  fixRoundUnstarted.clear();
   runMcpPlan.clear();
   // What ends the watchers' loops: a poll already in flight is waited for by
   // the drain, and neither it nor a timer armed earlier polls again once its
