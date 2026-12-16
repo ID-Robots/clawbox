@@ -93,6 +93,43 @@ export function readAcceptanceDraft(evidenceDir: string): DraftLook {
   }
 }
 
+/** Why a checker's checkout or copy was not made where `checkerRoot` refused. */
+const CHECKER_ROOT_REFUSED = `${WORKTREES_DIR} is not a folder of the project's own: it, or a folder above it, is a link or not a folder, or could not be made`;
+
+/**
+ * `<root>/.clawbox/worktrees` — made where it is missing when `create` — as
+ * REAL folders: each ancestor of a checker's checkout or copy below the root
+ * is a folder of its own, never a link, so it resolves inside the root. The
+ * root may be a run's folder, the builder's to write: a `.clawbox` it made a
+ * link would carry the server's create, copy and remove wherever the link
+ * points. Null: refused.
+ */
+function checkerRoot(root: string, create: boolean): string | null {
+  const base = path.resolve(root);
+  let at = base;
+  for (const part of WORKTREES_DIR.split(path.sep)) {
+    at = path.join(at, part);
+    let stat: fs.Stats;
+    try {
+      stat = fs.lstatSync(at);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException)?.code !== "ENOENT" || !create) return null;
+      try {
+        fs.mkdirSync(at);
+        stat = fs.lstatSync(at);
+      } catch {
+        return null;
+      }
+    }
+    if (!stat.isDirectory()) return null;
+  }
+  try {
+    return fs.realpathSync(at) === path.join(fs.realpathSync(base), WORKTREES_DIR) ? at : null;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * A throwaway checkout of a run's branch for its checker, the way a coding
  * team's shell reviewer gets one: `<project>/.clawbox/worktrees/check-<runId>-<n>`,
@@ -103,11 +140,7 @@ export function readAcceptanceDraft(evidenceDir: string): DraftLook {
 export async function addCheckCheckout(project: string, branch: string, runId: string, round: number): Promise<{ ok: true; path: string } | { ok: false; detail: string }> {
   const target = path.join(path.resolve(project), WORKTREES_DIR, checkCheckoutName(runId, round));
   return withDirLock(project, async () => {
-    try {
-      fs.mkdirSync(path.dirname(target), { recursive: true });
-    } catch (err) {
-      return { ok: false as const, detail: `Could not make the worktrees folder: ${err instanceof Error ? err.message : String(err)}` };
-    }
+    if (!checkerRoot(project, true)) return { ok: false as const, detail: CHECKER_ROOT_REFUSED };
     // One left by a checker whose settle never came (the box went down under
     // it): it is the checker's own, and nothing in it is kept.
     if (fs.existsSync(target)) {
@@ -174,6 +207,8 @@ export async function addCheckCopy(folder: string, runId: string, round: number)
       }
     }
   };
+  // Nothing is made, copied or removed until the folder it goes in is the run's own.
+  if (!checkerRoot(root, true)) return { ok: false, detail: CHECKER_ROOT_REFUSED };
   try {
     // One left by a checker whose settle never came: it is the checker's own.
     fs.rmSync(target, { recursive: true, force: true });
@@ -187,8 +222,16 @@ export async function addCheckCopy(folder: string, runId: string, round: number)
   }
 }
 
-/** The checker's checkout or copy gone, its files and git's record of it. Never throws. */
+/**
+ * The checker's checkout or copy gone, its files and git's record of it. Only
+ * where it was made — in the project's own worktrees folder, reached through
+ * no link (`checkerRoot`) — else it is left. Never throws.
+ */
 export async function removeCheckCheckout(project: string, checkout: string): Promise<void> {
+  if (path.dirname(path.resolve(checkout)) !== path.join(path.resolve(project), WORKTREES_DIR) || !checkerRoot(project, false)) {
+    console.error(`[coding-agent] ${checkout} is not removed: it is not in ${project}'s own ${WORKTREES_DIR} folder`);
+    return;
+  }
   try {
     await removeWorktree(project, checkout);
   } catch {

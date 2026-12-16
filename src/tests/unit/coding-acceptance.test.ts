@@ -5,6 +5,7 @@
  * round hook. The engine that drives them is coding-agent-acceptance.test.ts.
  */
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { execFileSync } from "child_process";
 import fs from "fs";
 import os from "os";
 import path from "path";
@@ -33,7 +34,7 @@ import {
   type AcceptanceCheck,
   type RunAcceptance,
 } from "@/lib/coding-acceptance";
-import { addCheckCopy, askAcceptanceRound, readAcceptanceDraft, setAcceptanceRoundHook } from "@/lib/coding-acceptance-check";
+import { addCheckCheckout, addCheckCopy, askAcceptanceRound, readAcceptanceDraft, removeCheckCheckout, setAcceptanceRoundHook } from "@/lib/coding-acceptance-check";
 
 const THREE = [
   { text: "npm test passes", evidence: "test" },
@@ -351,6 +352,62 @@ describe("addCheckCopy — the checker's throwaway copy of a plain folder", () =
     const made = await addCheckCopy(dir, "run-abcd1234", 1);
     expect(made.ok).toBe(false);
     expect(fs.existsSync(path.join(dir, ".clawbox", "worktrees", "check-run-abcd1234-1"))).toBe(false);
+  });
+});
+
+describe("the checker's folder under a project the builder can write — never reached through a link", () => {
+  let dir: string;
+  let outside: string;
+  /** What a link would have the server create, copy into or remove: a folder outside the project, holding a file that must stay. */
+  const leftThere = () => path.join(outside, "worktrees", "check-run-abcd1234-1", "keep.txt");
+  beforeEach(() => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), "acceptance-root-"));
+    outside = fs.mkdtempSync(path.join(os.tmpdir(), "acceptance-outside-"));
+    fs.writeFileSync(path.join(dir, "index.html"), "<html></html>");
+    fs.mkdirSync(path.dirname(leftThere()), { recursive: true });
+    fs.writeFileSync(leftThere(), "not the checker's");
+  });
+  afterEach(() => {
+    fs.rmSync(dir, { recursive: true, force: true });
+    fs.rmSync(outside, { recursive: true, force: true });
+  });
+
+  it("makes no copy when .clawbox, or the worktrees folder in it, is a link: nothing is removed or written where it points", async () => {
+    fs.symlinkSync(outside, path.join(dir, ".clawbox"));
+    const made = await addCheckCopy(dir, "run-abcd1234", 1);
+    expect(made.ok).toBe(false);
+    expect(fs.readFileSync(leftThere(), "utf-8")).toBe("not the checker's");
+    expect(fs.existsSync(path.join(path.dirname(leftThere()), "index.html"))).toBe(false);
+
+    fs.unlinkSync(path.join(dir, ".clawbox"));
+    fs.mkdirSync(path.join(dir, ".clawbox"));
+    fs.symlinkSync(path.join(outside, "worktrees"), path.join(dir, ".clawbox", "worktrees"));
+    expect((await addCheckCopy(dir, "run-abcd1234", 1)).ok).toBe(false);
+    expect(fs.readFileSync(leftThere(), "utf-8")).toBe("not the checker's");
+    expect(fs.existsSync(path.join(path.dirname(leftThere()), "index.html"))).toBe(false);
+  });
+
+  it("makes no checkout of a branch when .clawbox is a link", async () => {
+    for (const args of [["init", "-q", "-b", "main"], ["config", "user.email", "t@example.com"], ["config", "user.name", "T"], ["add", "-A"], ["commit", "-qm", "first"]]) execFileSync("git", args, { cwd: dir });
+    fs.symlinkSync(outside, path.join(dir, ".clawbox"));
+    // Nothing there yet: a checkout git was let make would land where the link points.
+    fs.rmSync(path.dirname(leftThere()), { recursive: true, force: true });
+    const made = await addCheckCheckout(dir, "main", "run-abcd1234", 1);
+    expect(made.ok).toBe(false);
+    expect(fs.existsSync(path.dirname(leftThere()))).toBe(false);
+  });
+
+  it("removes a checker's folder only in the project's own worktrees folder", async () => {
+    const made = await addCheckCopy(dir, "run-abcd1234", 1);
+    expect(made.ok).toBe(true);
+    if (!made.ok) return;
+    await removeCheckCheckout(dir, made.path);
+    expect(fs.existsSync(made.path)).toBe(false);
+    // The same name, once .clawbox is a link: left where the link points.
+    fs.rmSync(path.join(dir, ".clawbox"), { recursive: true, force: true });
+    fs.symlinkSync(outside, path.join(dir, ".clawbox"));
+    await removeCheckCheckout(dir, made.path);
+    expect(fs.readFileSync(leftThere(), "utf-8")).toBe("not the checker's");
   });
 });
 
