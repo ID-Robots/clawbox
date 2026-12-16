@@ -177,6 +177,31 @@ describe("a hand-off from the local chat model (TASK-3583)", () => {
     expect(startRun).not.toHaveBeenCalled();
   });
 
+  it("refuses a provider the box does not have before the hand-off, and keeps the fallback for none", async () => {
+    handoff.chatOnLocalModel.mockResolvedValue(true);
+    const res = await POST(req({ auth: "bearer", body: { task: "Build a cube", provider: "bogus" } }));
+    expect(res.status).toBe(400);
+    expect(await res.json()).toMatchObject({ kind: "invalid", code: "provider", error: expect.stringContaining("Unknown provider") });
+    expect(handoff.settleLocalHandoff).not.toHaveBeenCalled();
+    expect(startRun).not.toHaveBeenCalled();
+    handoff.settleLocalHandoff.mockResolvedValue({ ok: true, projectId: null, directory: "/home/clawbox/Projects/build-a-cube", provider: "clawbox-ai", model: undefined });
+    expect((await POST(req({ auth: "bearer", body: { task: "Build a cube", provider: "" } }))).status).toBe(202);
+    expect(handoff.settleLocalHandoff).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps a resume naming neither provider nor model on the run it resumes", async () => {
+    handoff.chatOnLocalModel.mockResolvedValue(true);
+    handoff.settleLocalHandoff.mockResolvedValue({ ok: true, projectId: null, directory: "/home/clawbox/Projects/build-a-cube", provider: "clawbox-ai", model: undefined });
+    expect((await POST(req({ auth: "bearer", body: { task: "Make it spin faster", resumeRunId: "run-1" } }))).status).toBe(202);
+    expect(handoff.settleLocalHandoff).not.toHaveBeenCalled();
+    expect(startRun).toHaveBeenLastCalledWith(expect.objectContaining({ resumeRunId: "run-1", provider: undefined, model: undefined, directory: null, projectId: null }));
+    // A provider the caller named still goes through the hand-off.
+    handoff.settleLocalHandoff.mockResolvedValueOnce({ ok: true, projectId: null, directory: "/home/clawbox/Projects/build-a-cube", provider: "anthropic", model: undefined });
+    expect((await POST(req({ auth: "bearer", body: { task: "Make it spin faster", resumeRunId: "run-1", provider: "anthropic" } }))).status).toBe(202);
+    expect(handoff.settleLocalHandoff).toHaveBeenCalledTimes(1);
+    expect(startRun).toHaveBeenLastCalledWith(expect.objectContaining({ resumeRunId: "run-1", provider: "anthropic" }));
+  });
+
   it("leaves a cloud model's call and the owner's own click as they were", async () => {
     expect((await POST(req({ auth: "bearer", body: { task: "Fix it" } }))).status).toBe(202);
     handoff.chatOnLocalModel.mockResolvedValue(true);

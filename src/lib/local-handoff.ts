@@ -61,15 +61,21 @@ export function pickHandoffProvider(
   return order.find(ready) ?? null;
 }
 
-/** A folder name from the task's first words: `build-me-a-one`, never empty. */
-export function folderNameFor(task: string, taken: (name: string) => boolean): string {
+/**
+ * A folder name from the task's first words: `build-me-a-one`, never empty.
+ * `claim` makes the folder and answers false when the name is already there,
+ * so two hand-offs of the same task at once each get their own.
+ */
+export async function folderNameFor(task: string, claim: (name: string) => Promise<boolean>): Promise<string> {
   const words = task.toLowerCase().normalize("NFKD").replace(/[^a-z0-9\s-]/g, " ").split(/[\s-]+/).filter(Boolean);
   const base = words.slice(0, 5).join("-").slice(0, 40).replace(/-+$/, "") || "task";
-  if (!taken(base)) return base;
+  if (await claim(base)) return base;
   for (let n = 2; n < 1000; n += 1) {
-    if (!taken(`${base}-${n}`)) return `${base}-${n}`;
+    if (await claim(`${base}-${n}`)) return `${base}-${n}`;
   }
-  return `${base}-${Date.now().toString(36)}`;
+  const last = `${base}-${Date.now().toString(36)}`;
+  if (await claim(last)) return last;
+  throw new Error(`No free folder name for "${base}".`);
 }
 
 export type HandoffAnswer =
@@ -104,8 +110,14 @@ export async function settleLocalHandoff(input: {
     }
   }
   const base = await ensureProjectFolder();
-  const name = folderNameFor(input.task, (n) => fs.existsSync(/* turbopackIgnore: true */ path.join(base, n)));
-  const fresh = path.join(base, name);
-  await fs.promises.mkdir(/* turbopackIgnore: true */ fresh);
-  return { ok: true, projectId: null, directory: fresh, provider, model };
+  const name = await folderNameFor(input.task, async (n) => {
+    try {
+      await fs.promises.mkdir(/* turbopackIgnore: true */ path.join(base, n));
+      return true;
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === "EEXIST") return false;
+      throw err;
+    }
+  });
+  return { ok: true, projectId: null, directory: path.join(base, name), provider, model };
 }

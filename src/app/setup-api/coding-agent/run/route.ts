@@ -10,6 +10,7 @@ import { findChatOrigin, forgetRunChatOrigin, recordRunChatOrigin } from "@/lib/
 import { chatOriginKey } from "@/lib/chat-tabs";
 import { standByLocalChatModelSoon } from "@/lib/local-ai-runtime";
 import { chatOnLocalModel, settleLocalHandoff } from "@/lib/local-handoff";
+import { CODING_PROVIDERS, isCodingProvider } from "@/lib/coding-provider";
 
 export const dynamic = "force-dynamic";
 
@@ -114,9 +115,22 @@ export async function POST(request: Request) {
   // it named no folder this box has, and a cloud provider, never its own
   // engine (src/lib/local-handoff.ts). A cloud model's call is untouched.
   if (source === "agent" && await chatOnLocalModel()) {
-    const handoff = await settleLocalHandoff({ task, projectId: body.projectId, directory: body.directory, provider: body.provider, model: body.model });
-    if (!handoff.ok) return NextResponse.json({ error: handoff.error, kind: "invalid", code: handoff.code }, { status: 400 });
-    body = { ...body, projectId: handoff.projectId ?? undefined, directory: handoff.directory ?? undefined, provider: handoff.provider, model: handoff.model };
+    // Named as startRun reads it: undefined, null and "" name nothing.
+    const named = (value: unknown) => value !== undefined && value !== null && value !== "";
+    // A provider this box does not have is refused, never swapped for an account the caller did not name.
+    if (named(body.provider) && !isCodingProvider(body.provider)) {
+      return NextResponse.json(
+        { error: `Unknown provider. Use one of: ${CODING_PROVIDERS.join(", ")}.`, kind: "invalid", code: "provider" },
+        { status: 400 },
+      );
+    }
+    // A resume naming neither provider nor model continues where, and on what, the run it resumes ran.
+    const resumesAsItWas = typeof body.resumeRunId === "string" && body.resumeRunId.trim() !== "" && !named(body.provider) && !named(body.model);
+    if (!resumesAsItWas) {
+      const handoff = await settleLocalHandoff({ task, projectId: body.projectId, directory: body.directory, provider: body.provider, model: body.model });
+      if (!handoff.ok) return NextResponse.json({ error: handoff.error, kind: "invalid", code: handoff.code }, { status: 400 });
+      body = { ...body, projectId: handoff.projectId ?? undefined, directory: handoff.directory ?? undefined, provider: handoff.provider, model: handoff.model };
+    }
   }
 
   // The assistant's run on the work of a team of its own that the owner

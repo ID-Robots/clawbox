@@ -85,11 +85,11 @@ describe("the provider a hand-off runs on", () => {
 });
 
 describe("the folder a hand-off runs in", () => {
-  it("is named from the task, and never one already there", () => {
-    expect(folderNameFor("Build me a one-page app that shows a rotating 3D cube.", () => false)).toBe("build-me-a-one-page");
-    expect(folderNameFor("!!!", () => false)).toBe("task");
+  it("is named from the task, and never one already there", async () => {
+    expect(await folderNameFor("Build me a one-page app that shows a rotating 3D cube.", async () => true)).toBe("build-me-a-one-page");
+    expect(await folderNameFor("!!!", async () => true)).toBe("task");
     const taken = new Set(["build-a-cube", "build-a-cube-2"]);
-    expect(folderNameFor("Build a cube", (n) => taken.has(n))).toBe("build-a-cube-3");
+    expect(await folderNameFor("Build a cube", async (n) => !taken.has(n))).toBe("build-a-cube-3");
   });
 });
 
@@ -109,6 +109,23 @@ describe("settleLocalHandoff", () => {
     coding.existing.add("site");
     const kept = await settleLocalHandoff({ task: TASK, projectId: "site", directory: undefined, provider: "anthropic", model: "claude-opus-5" });
     expect(kept).toEqual({ ok: true, projectId: "site", directory: null, provider: "anthropic", model: "claude-opus-5" });
+  });
+
+  it("gives two hand-offs of the same task at once a folder each", async () => {
+    const answers = await Promise.all([1, 2, 3].map(() => settleLocalHandoff({ task: TASK, projectId: undefined, directory: undefined, provider: undefined, model: undefined })));
+    const dirs = answers.map((a) => (a.ok ? a.directory : null));
+    expect(new Set(dirs).size).toBe(3);
+    expect(fs.readdirSync(coding.base).sort()).toEqual(["build-a-one-page-app", "build-a-one-page-app-2", "build-a-one-page-app-3"]);
+  });
+
+  it("rethrows a folder error that is not a name already taken", async () => {
+    const kept = coding.base;
+    coding.base = path.join(kept, "missing", "deeper");
+    try {
+      await expect(settleLocalHandoff({ task: TASK, projectId: undefined, directory: undefined, provider: undefined, model: undefined })).rejects.toMatchObject({ code: "ENOENT" });
+    } finally {
+      coding.base = kept;
+    }
   });
 
   it("drops a model that came with no provider the user named", async () => {
