@@ -429,6 +429,37 @@ async function scopeEmpty(binary: string, unit: string): Promise<boolean | null>
   return looked ? true : null;
 }
 
+/**
+ * Is every scope systemd still has under that run's name stopped for good
+ * (`unitGone`)? For a record that no longer names its unit — the settle that
+ * forgot it came before a restart — so they are found by name, as
+ * `findRunScopeUnit` finds a live one, in every state. True when there is
+ * none. TRI-STATE like `unitGone`: null when systemd could not be asked, about
+ * the list or about any scope on it.
+ */
+export async function runScopesGone(runId: string): Promise<boolean | null> {
+  if (typeof runId !== "string" || !RUN_ID.test(runId)) return null;
+  const binary = await findSystemdTool("systemctl");
+  if (!binary) return null;
+  const prefix = `${RUN_UNIT_PREFIX}${runId}-`;
+  let listed: string;
+  try {
+    const { stdout } = await execFileAsync(binary, ["--user", "list-units", "--all", "--plain", "--no-legend", "--no-pager", `${prefix}*.scope`], {
+      timeout: SYSTEMD_TIMEOUT_MS,
+      env: scopeEnv({ PATH: toolSearchPath() }) as NodeJS.ProcessEnv,
+    });
+    listed = stdout;
+  } catch {
+    return null;
+  }
+  // `UNIT LOAD ACTIVE SUB DESCRIPTION`, one per line; a failed unit may lead with a mark.
+  const units = listed.split("\n")
+    .map((line) => line.replace(/^\s*[●*]?\s*/, "").split(/\s+/)[0])
+    .filter((unit) => isRunScopeUnit(unit) && unit.startsWith(prefix));
+  const gone = await Promise.all(units.map((unit) => unitGone(unit)));
+  return gone.includes(false) ? false : gone.includes(null) ? null : true;
+}
+
 function readActive(stdout: string): boolean {
   const state = stdout.trim().split("\n")[0]?.trim() ?? "";
   return state === "active" || state === "activating" || state === "reloading";

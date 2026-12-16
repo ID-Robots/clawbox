@@ -110,6 +110,8 @@ const fakeScope = vi.hoisted(() => ({
   path: null as string | null,
   stop: null as null | ((unit: string) => Promise<boolean>),
   gone: null as null | ((unit: string) => Promise<boolean | null>),
+  /** `runScopesGone`, asked at recovery: on whenever set, a host scope or not. */
+  scopesGone: null as null | ((runId: string) => Promise<boolean | null>),
 }));
 vi.mock("@/lib/coding-run-unit", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/coding-run-unit")>();
@@ -118,6 +120,7 @@ vi.mock("@/lib/coding-run-unit", async (importOriginal) => {
     probeSystemdRun: async () => (fakeScope.path ? { available: true, path: fakeScope.path, detail: null } : actual.probeSystemdRun()),
     stopUnit: async (unit: string) => (fakeScope.path && fakeScope.stop ? fakeScope.stop(unit) : actual.stopUnit(unit)),
     unitGone: async (unit: string) => (fakeScope.path && fakeScope.gone ? fakeScope.gone(unit) : actual.unitGone(unit)),
+    runScopesGone: async (runId: string) => (fakeScope.scopesGone ? fakeScope.scopesGone(runId) : actual.runScopesGone(runId)),
   };
 });
 
@@ -325,7 +328,7 @@ beforeEach(async () => {
   spawnFault.once = false;
   childStartFault.once = false;
   atHeadRead.hook = null;
-  Object.assign(fakeScope, { path: null, stop: null, gone: null });
+  Object.assign(fakeScope, { path: null, stop: null, gone: null, scopesGone: null });
   atCheckoutRemoval.hook = null;
   vi.resetModules();
   lib = await import("@/lib/coding-agent");
@@ -1317,6 +1320,57 @@ describe("a check a restart cut in two", () => {
     await restartWith((runs) => runs.map((r) => (r.id === started.id ? { ...r, acceptance: { ...(r.acceptance as object), state: "checking", results: [], checkedAt: null, checkerRunId: checkerId } } : r)));
     await vi.waitFor(() => expect(lib.getRun(started.id)?.acceptance?.state).toBe("passed"), { timeout: 20_000, interval: 20 });
     await vi.waitFor(() => expect(lib.runChainOpen(started.id)).toBe(false), { timeout: 20_000, interval: 20 });
+  });
+
+  /**
+   * A finished run whose checker's throwaway folder is back on disk and named
+   * on its record again, as a settle the restart cut short left it; the
+   * record then edited by `edit` (the run's and the checker's), and the boot sweep.
+   */
+  async function restartWithCheckout(edit: (r: Record<string, unknown>, ids: { run: string; checker: string; checkout: string }) => Record<string, unknown>): Promise<{ run: string; checker: string; checkout: string }> {
+    checkerAnswers(1, { c1: "pass", c2: "pass" });
+    const started = await lib.startRun({ task: "build", projectId: "site", source: "owner", acceptance: GIVEN });
+    const done = await settledForGood(started.id);
+    const ids = { run: started.id, checker: done.acceptance!.checkerRunId!, checkout: path.join(projectDir, ".clawbox", "worktrees", `check-${started.id}-1`) };
+    fs.mkdirSync(ids.checkout, { recursive: true });
+    fs.writeFileSync(path.join(ids.checkout, "left.txt"), "left by the checker");
+    await restartWith((runs) => runs.map((r) => edit(r.id === ids.run ? { ...r, acceptance: { ...(r.acceptance as object), state: "checking", results: [], checkedAt: null, checkerRunId: ids.checker, checkout: { path: ids.checkout, project: projectDir } } } : r, ids)));
+    return ids;
+  }
+  const KEPT_LINE = "The run's copy of the project was kept: what the checker started could not be confirmed ended";
+
+  it("replays a checker's settle with its throwaway folder KEPT while systemd cannot confirm nothing of it is left", async () => {
+    const asked: string[] = [];
+    // A scope of the checker's still on its way out.
+    fakeScope.scopesGone = async (runId) => { asked.push(runId); return false; };
+    const ids = await restartWithCheckout((r) => r);
+    await vi.waitFor(() => expect(lib.getRun(ids.run)?.acceptance?.state).toBe("passed"), { timeout: 20_000, interval: 20 });
+    await vi.waitFor(() => expect(lib.runChainOpen(ids.run)).toBe(false), { timeout: 20_000, interval: 20 });
+    expect(asked).toEqual([ids.checker]);
+    expect(fs.existsSync(path.join(ids.checkout, "left.txt"))).toBe(true);
+    expect(lib.getRun(ids.run)?.acceptance?.checkout).toBeNull();
+    expect(lib.getRun(ids.checker)?.progress).toContain(KEPT_LINE);
+  });
+
+  it("replays a checker's settle and removes its throwaway folder once systemd confirms every scope of it stopped and empty", async () => {
+    fakeScope.scopesGone = async () => true;
+    const ids = await restartWithCheckout((r) => r);
+    await vi.waitFor(() => expect(lib.getRun(ids.run)?.acceptance?.state).toBe("passed"), { timeout: 20_000, interval: 20 });
+    await vi.waitFor(() => expect(lib.runChainOpen(ids.run)).toBe(false), { timeout: 20_000, interval: 20 });
+    expect(fs.existsSync(ids.checkout)).toBe(false);
+    expect(lib.getRun(ids.checker)?.progress).not.toContain(KEPT_LINE);
+  });
+
+  it("keeps the throwaway folder of a checker settled lost to the restart while systemd cannot confirm nothing of it is left", async () => {
+    const asked: string[] = [];
+    fakeScope.scopesGone = async (runId) => { asked.push(runId); return null; };
+    // The checker was still running when the server went.
+    const ids = await restartWithCheckout((r, own) => (r.id === own.checker ? { ...r, status: "running", completedAt: null, pgid: null, unit: null } : r));
+    await vi.waitFor(() => expect(lib.getRun(ids.run)?.acceptance?.state).toBe("unchecked"), { timeout: 20_000, interval: 20 });
+    await vi.waitFor(() => expect(lib.runChainOpen(ids.run)).toBe(false), { timeout: 20_000, interval: 20 });
+    expect(asked).toContain(ids.checker);
+    expect(fs.existsSync(path.join(ids.checkout, "left.txt"))).toBe(true);
+    expect(lib.getRun(ids.checker)?.progress).toContain(KEPT_LINE);
   });
 
   it("closes the chain of a run whose checker was never made: not checked, and the run's chain goes on", async () => {

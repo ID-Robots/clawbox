@@ -4,6 +4,9 @@
  * processes still in its cgroup — a stop that ran out of time on one that
  * would not die — so `failed` alone is not gone.
  *
+ * `runScopesGone` asks the same of every scope systemd still lists under a
+ * run's name, for a record that no longer names its unit.
+ *
  * `systemctl` is a stand-in on PATH; the cgroups read are the host's own: this
  * test process's cgroup is one that certainly holds a process.
  */
@@ -12,7 +15,7 @@ import fs from "fs";
 import os from "os";
 import path from "path";
 import { saveEnv } from "@/tests/helpers/env";
-import { unitGone } from "@/lib/coding-run-unit";
+import { runScopesGone, unitGone } from "@/lib/coding-run-unit";
 
 const UNIT = "clawbox-run-run-aaaaaaaa-abc.scope";
 
@@ -74,5 +77,38 @@ describe("unitGone", () => {
   it("is null for a failed scope whose cgroup systemd could not name: could not look is not gone", async () => {
     fakeSystemctl("failed", null);
     expect(await unitGone(UNIT)).toBeNull();
+  });
+});
+
+/** A `systemctl` listing `units` (name and state) for `list-units`, and answering `is-active` for each; null: the list cannot be had. */
+function fakeSystemctlList(units: [string, string][] | null): void {
+  const states = (units ?? []).map(([unit, state]) => `if [ "$2" = "is-active" ] && [ "$3" = ${JSON.stringify(unit)} ]; then echo ${JSON.stringify(state)}; exit 3; fi`);
+  fs.writeFileSync(path.join(base, "systemctl"), [
+    "#!/usr/bin/env bash",
+    units === null
+      ? 'if [ "$2" = "list-units" ]; then echo "Failed to connect to bus" >&2; exit 1; fi'
+      : `if [ "$2" = "list-units" ]; then printf '%b' ${JSON.stringify(units.map(([unit, state]) => `${unit} loaded ${state} dead /usr/bin/true\n`).join(""))}; exit 0; fi`,
+    ...states,
+    'if [ "$2" = "show" ]; then echo ""; exit 0; fi',
+    "exit 1",
+  ].join("\n"), { mode: 0o755 });
+}
+
+describe("runScopesGone", () => {
+  it("is true when systemd lists no scope under the run's name, or only stopped ones", async () => {
+    fakeSystemctlList([]);
+    expect(await runScopesGone("run-aaaaaaaa")).toBe(true);
+    fakeSystemctlList([["clawbox-run-run-aaaaaaaa-abc.scope", "inactive"], ["clawbox-run-run-aaaaaaaa-abd.scope", "failed"]]);
+    expect(await runScopesGone("run-aaaaaaaa")).toBe(true);
+  });
+
+  it("is false when any scope under the run's name is still on its way out", async () => {
+    fakeSystemctlList([["clawbox-run-run-aaaaaaaa-abc.scope", "inactive"], ["clawbox-run-run-aaaaaaaa-abd.scope", "deactivating"]]);
+    expect(await runScopesGone("run-aaaaaaaa")).toBe(false);
+  });
+
+  it("is null when systemd could not be asked: could not look is not gone", async () => {
+    fakeSystemctlList(null);
+    expect(await runScopesGone("run-aaaaaaaa")).toBeNull();
   });
 });

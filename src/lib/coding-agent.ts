@@ -478,6 +478,7 @@ import {
   stopUnit,
   unitActive,
   unitGone,
+  runScopesGone,
   buildScopeArgv,
   RUN_NICE,
 } from "@/lib/coding-run-unit";
@@ -6386,6 +6387,9 @@ function reconcileAcceptanceChecks(): void {
         persist(true);
       }
       if (isLive(checker.status) || checker.status === "paused" || checker.status === "queued" || settleChains.has(checker.id)) continue;
+      // No cleanup of this process watched it: its checkout goes only once
+      // systemd confirms it held nothing that is still there.
+      checkerCleanup.set(checker.id, cleanupConfirmedAtRecovery(checker));
       trackSettleWork(settleAcceptanceChecker(checker, null), checker.id);
       continue;
     }
@@ -8945,8 +8949,9 @@ function cleanupRunResources(run: CodingRun, state: LiveRun | null): void {
   if (killRunGroup(group)) {
     pushProgress(run, RUNNER_STEP.endedLeftovers);
   }
-  // An acceptance checker's throwaway folder goes only once both are confirmed gone (settleAcceptanceChecker).
-  if (run.acceptanceOf !== null) checkerCleanup.set(run.id, cleanupConfirmed(group, unit, stopping));
+  // An acceptance checker's throwaway folder goes only once both are confirmed gone (settleAcceptanceChecker);
+  // one settled lost to a restart, whose handles the boot sweep forgot, is asked about at recovery.
+  if (run.acceptanceOf !== null) checkerCleanup.set(run.id, state?.lostToRestart ? cleanupConfirmedAtRecovery(run) : cleanupConfirmed(group, unit, stopping));
   run.pgid = null;
   run.unit = null;
 }
@@ -8968,6 +8973,21 @@ async function cleanupConfirmed(pgid: number | null, unit: string | null, stoppi
   const scope = (async () => !unit || (await stopping) === true || (await unitGone(unit).catch(() => null)) === true)();
   const [groupDown, scopeDown] = await Promise.all([groupGone(pgid, STOP_GRACE_MS + 1_000), scope]);
   return groupDown && scopeDown;
+}
+
+/**
+ * `cleanupConfirmed` at RECOVERY, for a checker no cleanup in this process
+ * watched: one settled lost to a restart, or a terminal one whose settle is
+ * replayed at boot (reconcileAcceptanceChecks). Nothing on record is not
+ * confirmation. Its process group, signalled by the settle that forgot it or
+ * left in the server's cgroup the restart replaced (reconcileAfterRestart),
+ * can outlive the restart only inside its scope — so every scope systemd
+ * still has under the checker's name, found by name since the record no
+ * longer names it, must be stopped and empty (`runScopesGone`). Could not
+ * ask is not gone.
+ */
+async function cleanupConfirmedAtRecovery(checker: CodingRun): Promise<boolean> {
+  return (await runScopesGone(checker.id).catch(() => null)) === true;
 }
 
 /**
@@ -12964,9 +12984,10 @@ async function continueAcceptanceChain(finished: CodingRun, review: "skipped" | 
  * Never throws: it is the settle path of the run it checked.
  */
 async function settleAcceptanceChecker(checker: CodingRun, ended: "stop" | "pause" | null): Promise<void> {
-  // Whether what it held is confirmed gone (cleanupRunResources), taken
-  // whatever happens below. None: a settle replayed at boot, nothing to wait for.
-  const cleanedUp = checkerCleanup.get(checker.id) ?? Promise.resolve(true);
+  // Whether what it held is confirmed gone (cleanupRunResources, or the boot
+  // sweep's cleanupConfirmedAtRecovery), taken whatever happens below. None is
+  // no confirmation: the checkout stays.
+  const cleanedUp = checkerCleanup.get(checker.id) ?? Promise.resolve(false);
   checkerCleanup.delete(checker.id);
   // A paused checker's chain waits for its Resume, or for its Stop (stopRun).
   // A Pause that landed after its answer left it `completed`: that answer stands.
