@@ -54,10 +54,26 @@ vi.mock("@/lib/coding-git", async (importOriginal) => {
   };
 });
 const openPullRequest = vi.hoisted(() => vi.fn());
+// The chain's look for a pull request on a run's branch it did not open: held
+// once by `hook` when a case sets one, and answered "none" meanwhile.
+const prLookup = vi.hoisted(() => ({ hook: null as null | (() => Promise<void>) }));
 vi.mock("@/lib/coding-pr", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/coding-pr")>()),
   openPullRequest,
 }));
+vi.mock("@/lib/coding-review", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/coding-review")>();
+  return {
+    ...actual,
+    findOpenPullRequestForBranch: async (...args: Parameters<typeof actual.findOpenPullRequestForBranch>) => {
+      const hook = prLookup.hook;
+      if (!hook) return actual.findOpenPullRequestForBranch(...args);
+      prLookup.hook = null;
+      await hook();
+      return null;
+    },
+  };
+});
 // The finish steps (coding-finish-steps-run.ts) are the real module's, steered
 // only where a test names a plan: every other test detects what it always did.
 const finishPlan = vi.hoisted(() => ({ steps: null as import("@/lib/coding-finish-steps").FinishStepPlan[] | null }));
@@ -330,6 +346,7 @@ beforeEach(async () => {
   atHeadRead.hook = null;
   Object.assign(fakeScope, { path: null, stop: null, gone: null, scopesGone: null });
   atCheckoutRemoval.hook = null;
+  prLookup.hook = null;
   vi.resetModules();
   lib = await import("@/lib/coding-agent");
   projectDir = makeProject("site");
@@ -546,6 +563,37 @@ describe("a run whose checker is at work", () => {
     expect(run.status).toBe("completed");
     expect(run.acceptance).toMatchObject({ state: "passed", fixRounds: 1 });
   });
+});
+
+describe("a run whose checker has answered", () => {
+  const OUTCOMES: [string, Record<string, "pass"> | string, string][] = [
+    ["passed", { c1: "pass", c2: "pass" }, "passed"],
+    ["not checked", "I could not decide.", "unchecked"],
+  ];
+  for (const [outcome, answer, state] of OUTCOMES) {
+    it(`is held through the rest of its chain when its checks are ${outcome}: Clear Finished keeps it, and the gate's notice still reaches it`, async () => {
+      // A cap, so the chain looks for a pull request on the run's branch (auto pull requests are off).
+      writeConfig({ coding_agent_review_rounds: 1 });
+      initGitRepo(projectDir);
+      builderWrites(1, ["a.js"]);
+      checkerAnswers(1, answer);
+      let reached = false;
+      let release: () => void = () => {};
+      prLookup.hook = () => new Promise<void>((resolve) => { reached = true; release = resolve; });
+      const started = await lib.startRun({ task: "build", projectId: "site", source: "owner", acceptance: GIVEN });
+      try {
+        await vi.waitFor(() => expect(reached).toBe(true), { timeout: 30_000, interval: 10 });
+        expect(lib.getRun(started.id)).toMatchObject({ status: "completed", acceptance: { state } });
+        lib.clearFinishedRuns();
+        expect(lib.getRun(started.id)).not.toBeNull();
+      } finally {
+        release();
+      }
+      const run = await settledForGood(started.id);
+      expect(run.acceptance?.state).toBe(state);
+      expect(noticesOf(run.id)).toHaveLength(1);
+    });
+  }
 });
 
 describe("what a checker leaves running", () => {

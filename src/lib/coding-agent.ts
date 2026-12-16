@@ -6137,7 +6137,7 @@ interface RunStore {
   keepTrees: Set<string>;
   /** Runs whose finish steps are running, and whether the owner pressed Stop meanwhile — see settleFinishSteps. Optional: a store from an older module. */
   finishStepsRunning?: Map<string, { stop: boolean }>;
-  /** Runs whose failed acceptance checks wait on their round decision — see acceptanceDeciding. Optional: a store from an older module. */
+  /** Runs whose checker's verdict is being applied, its chain still to come — see acceptanceDeciding. Optional: a store from an older module. */
   acceptanceDeciding?: Set<string>;
   /** Whether what each settled acceptance checker held is confirmed gone — see checkerCleanup. Optional: a store from an older module. */
   checkerCleanup?: Map<string, Promise<boolean>>;
@@ -13039,6 +13039,11 @@ async function settleAcceptanceChecker(checker: CodingRun, ended: "stop" | "paus
   const builderValues = acceptanceScrub.get(origin.id) ?? [];
   acceptanceScrub.delete(origin.id);
   const scrub = (text: string): string => redactSecrets(redactForRun(origin.id, redactForRun(checker.id, text)), builderValues);
+  // Held from here to the end of its chain (the finally below), whatever the
+  // verdict: once the record no longer reads `checking`, this is what keeps
+  // the run from the trim and the owner's Clear while the chain still writes
+  // onto it — the pull request, the deliverable gate, the notice, a fix round.
+  acceptanceDeciding.add(origin.id);
   try {
     // Not while anything the checker started may still stand in it: its group
     // and its scope confirmed gone first, or the folder stays, said on the
@@ -13106,10 +13111,9 @@ async function settleAcceptanceChecker(checker: CodingRun, ended: "stop" | "paus
       await continueAcceptanceChain(finished, review, deliverable && deliverable.kind !== "pr" ? origin.deliverableCheck : null);
       return;
     }
-    // Held from here until the decision is applied (the finally below): the
-    // record reads `failed` meanwhile, no longer `checking`. A restart in
-    // between leaves the decision to the boot sweep (reconcileAcceptanceChecks).
-    acceptanceDeciding.add(origin.id);
+    // Held until the decision is applied (above): the record reads `failed`
+    // meanwhile. A restart in between leaves the decision to the boot sweep
+    // (reconcileAcceptanceChecks).
     a.state = "failed";
     pushProgress(origin, RUNNER_STEP.acceptanceFailed(failed.length, results.length));
     persist(true);
@@ -13364,9 +13368,11 @@ const runsInFinishSteps: Map<string, { stop: boolean }> =
   store.finishStepsRunning ?? (store.finishStepsRunning = new Map<string, { stop: boolean }>());
 
 /**
- * Runs whose failed acceptance checks wait on the round decision and its
- * hand-off (settleAcceptanceChecker): the record says `failed` meanwhile, and
- * is kept (heldOn) until the fix round has it or it has given up.
+ * Runs whose checker's verdict is being applied (settleAcceptanceChecker), or
+ * whose failed checks wait on the round decision and its hand-off: the record
+ * no longer says `checking` meanwhile, and is kept (heldOn) until the chain
+ * that writes onto it is over — passed or not checked, its pull request, gate
+ * and notice; failed, the fix round has it or it has given up.
  */
 const acceptanceDeciding: Set<string> = store.acceptanceDeciding ?? (store.acceptanceDeciding = new Set<string>());
 
@@ -17205,8 +17211,9 @@ function heldOn(r: CodingRun): boolean {
   if (runsInFinishSteps.has(r.id)) return true;
   // …nor one whose acceptance checker is still to answer: its verdict, and the
   // removal of the checker's checkout, are written onto this record — nor one
-  // whose failed checks wait on the round decision, which the fix round or the
-  // giving up then writes onto it.
+  // whose checker's verdict is being applied (acceptanceDeciding): its chain
+  // (pull request, gate, notice), or the fix round or the giving up, still
+  // writes onto it.
   if (r.acceptance?.state === "checking" || r.acceptance?.state === "fixing" || acceptanceDeciding.has(r.id)) return true;
   return holdsResumableSession(r.status) && (isLive(r.status) || folderPresent(r.directory));
 }
