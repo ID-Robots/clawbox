@@ -915,6 +915,19 @@ describe("coding-set scenario (stubbed client)", () => {
       expect(fs.readdirSync(tmp)).toEqual([expect.stringMatching(/^clawbox-bench-\d+-js-bugfix$/)]);
     }, 60_000);
 
+    it("reports the cost unknown when the run list cannot be read after the bench stopped the run", async () => {
+      const box = fakeBox(tmp, { pollsUntilDone: 1, listFails: true, chain: [
+        { acceptance: LIST("checking", { checkerRunId: "run-checker1" }), chainOpen: true, checker: { id: "run-checker1", status: "running" } },
+      ] });
+      const r = await codingSet.run(ctxFor(box.client, { tasks: "js-bugfix" }, { deadlineMs: 0, sleep: () => new Promise((res) => setTimeout(res, 2)) }));
+      const t = r.details!.tasks[0];
+      expect(t.error).toMatch(/its review pass and acceptance checkers could not be listed: not judged, folder kept/);
+      expect(t.totalTokens).toBeNull();
+      expect(t.totalWallMs).toBeNull();
+      expect(t.acceptance).toMatchObject({ checkerRunIds: null, checkerTokens: null });
+      expect(fs.readdirSync(tmp)).toEqual([expect.stringMatching(/^clawbox-bench-\d+-js-bugfix$/)]);
+    }, 60_000);
+
     it("keeps the checker's cost on a row whose checker did not confirm its stop", async () => {
       const box = fakeBox(tmp, { pollsUntilDone: 1, checkerIgnoresStop: true, chain: [
         { acceptance: LIST("checking", { checkerRunId: "run-checker1" }), chainOpen: true, checker: { id: "run-checker1", status: "running" } },

@@ -349,7 +349,11 @@ async function runTask(task, ctx) {
       // still be at work in the folder — each stopped and confirmed first.
       if (run?.acceptance) {
         const follow = await followUpsOf(client, runId, slot);
-        if (follow === null) return notJudged("its review pass and acceptance checkers could not be listed");
+        if (follow === null) {
+          // Not listed, so not known: the row's cost is unknown, never complete.
+          checkers = null;
+          return notJudged("its review pass and acceptance checkers could not be listed");
+        }
         // Kept on the row before any stop: a stop not confirmed still reports their cost.
         checkers = follow.filter((f) => f.acceptanceOf === runId);
         earlierReviews = follow.filter((f) => f.reviewOf === runId).slice(1);
