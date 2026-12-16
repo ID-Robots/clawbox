@@ -169,13 +169,53 @@ describe("POST /setup-api/trial/login-refresh", () => {
       await expect(post(request(body({ loginTokenSha256: sha(old) })))).resolves.toEqual({ status: 409, body: { ok: false, code: "stale_login_hash" } });
     }
     expect((store.get("trial") as { loginTokenSha256: string }).loginTokenSha256).toBe(sha(H2));
-    expect(store.get("trial_login_replaced")).toEqual([sha(OLD_TOKEN), sha(H1)]);
-    // The list is bounded, newest kept.
-    for (let i = 0; i < 25; i += 1) await post(request(body({ loginTokenSha256: sha(`Rr${String(i).padStart(2, "0")}`.repeat(11)) })));
-    const kept = store.get("trial_login_replaced") as string[];
-    expect(kept).toHaveLength(20);
-    expect(kept.at(-1)).toBe(sha("Rr23".repeat(11)));
-    expect(kept).not.toContain(sha(OLD_TOKEN));
+    // The claim's own link is kept for the claim; a refresh's until its expiry and the portal's minute.
+    expect(store.get("trial_login_replaced")).toEqual([
+      { sha256: sha(OLD_TOKEN), keepUntil: null },
+      { sha256: sha(H1), keepUntil: expect.any(Number) },
+    ]);
+  });
+
+  it("refuses a replaced link delivered again before its expiry however many links came after it", async () => {
+    const R = (i: number) => sha(`Rr${String(i).padStart(2, "0")}`.repeat(11));
+    const first = body({ loginTokenSha256: R(0) });
+    await expect(post(request(first))).resolves.toMatchObject({ status: 200 });
+    for (let i = 1; i <= 25; i += 1) {
+      await expect(post(request(body({ loginTokenSha256: R(i) }))), `R${i}`).resolves.toEqual({ status: 200, body: { ok: true, already: false } });
+    }
+    // 25 newer links later, the first one's delivery again (the same body, still before its expiry) opens nothing.
+    for (const again of [first, body({ loginTokenSha256: R(1) }), body({ loginTokenSha256: sha(OLD_TOKEN) })]) {
+      await expect(post(request(again))).resolves.toEqual({ status: 409, body: { ok: false, code: "stale_login_hash" } });
+    }
+    expect((store.get("trial") as { loginTokenSha256: string }).loginTokenSha256).toBe(R(25));
+    expect(store.get("trial_login_replaced")).toHaveLength(26);
+    // Past its expiry and the minute, a delivery again is refused before its hash is looked at, and the next refresh lets it go.
+    const keepUntil = (store.get("trial_login_replaced") as { keepUntil: number | null }[])[1].keepUntil as number;
+    expect(keepUntil).toBe(Date.parse(first.loginTokenExpiresAt) + MINUTE);
+    const real = Date.now;
+    // (a minute on, so the links sent a few milliseconds after the first are past theirs too)
+    vi.spyOn(Date, "now").mockImplementation(() => keepUntil + MINUTE);
+    try {
+      await expect(post(request(first))).resolves.toEqual({ status: 400, body: { ok: false, code: "invalid_login_expiry" } });
+      await expect(post(request(body({ loginTokenSha256: sha(NEW_TOKEN) })))).resolves.toMatchObject({ status: 200 });
+    } finally {
+      vi.mocked(Date.now).mockImplementation(real);
+    }
+    expect(store.get("trial_login_replaced")).toEqual([{ sha256: sha(OLD_TOKEN), keepUntil: null }]);
+  });
+
+  it("refuses a new link rather than forget a replaced one still kept (409)", async () => {
+    const kept = Array.from({ length: 100 }, (_, i) => ({ sha256: sha(`Kk${String(i).padStart(2, "0")}`.repeat(11)), keepUntil: Date.now() + 10 * MINUTE }));
+    store.set("trial_login_replaced", kept);
+    store.set("trial", record({ loginTokenExpiresAt: new Date(Date.now() + 10 * MINUTE).toISOString() }));
+    await expect(post()).resolves.toEqual({ status: 409, body: { ok: false, code: "too_many_login_links" } });
+    expect((store.get("trial") as { loginTokenSha256: string }).loginTokenSha256).toBe(sha(OLD_TOKEN));
+    expect(store.get("trial_login_replaced")).toEqual(kept);
+    expect(store.has("trial_login_used_at")).toBe(true);
+    // One of them gone by its expiry makes room.
+    store.set("trial_login_replaced", [{ ...kept[0], keepUntil: Date.now() - 1 }, ...kept.slice(1)]);
+    await expect(post()).resolves.toEqual({ status: 200, body: { ok: true, already: false } });
+    expect(store.get("trial_login_replaced")).toHaveLength(100);
   });
 
   it("answers 503 when the claim or its markers cannot be read, and 500 when the link cannot be stored", async () => {

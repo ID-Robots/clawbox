@@ -31,6 +31,7 @@ const REFUSED_STATUS = {
   not_claimed: 409,
   claim_mismatch: 409,
   stale_login_hash: 409,
+  too_many_login_links: 409,
   claim_state_unknown: 503,
 } as const;
 
