@@ -3212,6 +3212,19 @@ describe("files the team was given (TASK-3483)", () => {
     expect(loadBoard(board.id)?.inputs).toEqual([given.path]);
   });
 
+  it("read the 'input missing' line only where a worker ends its message: one quoted earlier is prose, and the task goes on to review", async () => {
+    const given = await givenFile();
+    outcomes = [
+      { summary: PLAN },
+      { summary: "Handled a worker that reports\n> input missing: logo.png\nImplemented the fallback; all checks passed.", filesTouched: ["index.html"] },
+      { summary: "app done", filesTouched: ["app.js"] },
+    ];
+    const board = await team.startTeam({ goal: "Build it", directory: "site", source: "agent", inputs: [given.path] });
+    const done = await finished(board.id);
+    expect(done.tasks.find((t) => t.task_id === "t1")).toMatchObject({ status: "complete", review: { verdict: "accepted" } });
+    expect(done.log.some((e) => e.type === "alert")).toBe(false);
+  });
+
   it("reach a task a re-plan added; a worker that cannot find one ends its task with that line — failed, not reviewed, not offered again", async () => {
     const given = await givenFile();
     runner.getTeamDynamic.mockResolvedValue(true);

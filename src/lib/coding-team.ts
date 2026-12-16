@@ -300,11 +300,21 @@ function givenFilesBrief(board: TeamBoard, role: "planner" | "worker"): string {
     : ` If a file your task names in $CLAWBOX_RUN_INPUTS_DIR is not there, change nothing and end your final message with the line "${INPUT_MISSING} <name>".`;
 }
 
-/** The names a worker's final message gives on its `INPUT_MISSING` lines, in order. */
+/**
+ * The names a worker's final message gives on its `INPUT_MISSING` lines, in order —
+ * only the lines it ENDS with, as the brief asks: a marker quoted earlier in the
+ * message (describing an error path, say) is prose, not the report.
+ */
 function missingInputs(text: string | null | undefined): string[] {
+  const lines = (text ?? "").split(/\r?\n/);
+  let end = lines.length;
+  while (end > 0 && !lines[end - 1].trim()) end--;
+  let start = end;
+  while (start > 0 && /^[ \t>*_`-]*input missing:/i.test(lines[start - 1])) start--;
   const names: string[] = [];
-  for (const m of (text ?? "").matchAll(/^[ \t>*_`-]*input missing:[ \t]*(.+?)[ \t*_`.]*$/gim)) {
-    const name = m[1].trim().slice(0, 200);
+  for (const line of lines.slice(start, end)) {
+    const m = /^[ \t>*_`-]*input missing:[ \t]*(.+?)[ \t*_`.]*$/i.exec(line);
+    const name = m ? m[1].trim().slice(0, 200) : "";
     if (name && !/^(none|nothing|n\/a)$/i.test(name) && !names.includes(name)) names.push(name);
   }
   return names;
