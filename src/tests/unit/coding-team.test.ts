@@ -5354,7 +5354,7 @@ describe("acceptance checks on a team's tasks (TASK-3451)", () => {
   it("leaves a drafted list below the owner's size as it was when the reviewer does not finish: no unchecked record, no checker named", async () => {
     const drafted = { minFiles: 3, given: false, checks: HELD, state: "ready", results: [], rounds: 0, fixRounds: 0, checkerRunId: null, checkedAt: null, note: null, chain: null, checkout: null };
     outcomes = [{ summary: PLAN }, { summary: "index", filesTouched: ["index.html"], acceptance: drafted }, { summary: "app", filesTouched: ["app.js"] }];
-    reviews = [{ status: "failed", summary: null }];
+    reviews = [{ status: "failed" }];
     const board = await team.startTeam({ goal: "g", directory: "site", source: "owner" });
     const done = await finished(board.id);
     expect(done.tasks[0].review?.notes).toBe("Accepted by rule: the reviewer did not finish.");
