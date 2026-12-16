@@ -364,27 +364,69 @@ export async function findRunScopeUnit(runId: string): Promise<string | null | u
 }
 
 /**
- * Is that scope stopped for good — `inactive` or `failed` (a unit `--collect`
- * has removed reads `inactive`), every process in it gone? Stricter than
- * `unitActive(…) === false`, which also reads a scope still `deactivating`,
- * its processes on their way out, as not active. TRI-STATE like `unitActive`.
+ * Is that scope stopped for good, every process in it gone — `inactive` (a
+ * unit `--collect` has removed reads `inactive`), or `failed` with nothing left
+ * in its cgroup? A scope can fail with processes still in it (a stop that ran
+ * out of time on one that would not die), so `failed` alone is not gone.
+ * Stricter than `unitActive(…) === false`, which also reads a scope still
+ * `deactivating`, its processes on their way out, as not active. TRI-STATE
+ * like `unitActive`.
  */
 export async function unitGone(unit: string): Promise<boolean | null> {
   if (!isRunScopeUnit(unit)) return null;
   const binary = await findSystemdTool("systemctl");
   if (!binary) return null;
-  const stopped = (out: string) => ["inactive", "failed"].includes(out.trim().split("\n")[0]?.trim() ?? "");
+  const stopped = (out: string): Promise<boolean | null> | boolean => {
+    const state = out.trim().split("\n")[0]?.trim() ?? "";
+    return state === "inactive" ? true : state === "failed" ? scopeEmpty(binary, unit) : false;
+  };
   try {
     const { stdout } = await execFileAsync(binary, ["--user", "is-active", unit], {
       timeout: SYSTEMD_TIMEOUT_MS,
       env: scopeEnv({ PATH: toolSearchPath() }) as NodeJS.ProcessEnv,
     });
-    return stopped(stdout);
+    return await stopped(stdout);
   } catch (err) {
     const out = (err as { stdout?: string } | null)?.stdout;
-    if (typeof out === "string" && out.trim()) return stopped(out);
+    if (typeof out === "string" && out.trim()) return await stopped(out);
     return null;
   }
+}
+
+/** Where a cgroup hierarchy may be mounted: v2 (or a hybrid host's unified one), and v1's own systemd one. */
+const CGROUP_MOUNTS = ["/sys/fs/cgroup", "/sys/fs/cgroup/unified", "/sys/fs/cgroup/systemd"];
+
+/**
+ * Does that (failed) scope hold no process? Its cgroup as systemd names it,
+ * read in every hierarchy mounted here: empty, or gone from all of them, is
+ * true; a process in it is false. Null when it could not be told — systemd
+ * not answering, a cgroup that cannot be read, no hierarchy found.
+ */
+async function scopeEmpty(binary: string, unit: string): Promise<boolean | null> {
+  let group: string;
+  try {
+    const { stdout } = await execFileAsync(binary, ["--user", "show", "-p", "ControlGroup", "--value", unit], {
+      timeout: SYSTEMD_TIMEOUT_MS,
+      env: scopeEnv({ PATH: toolSearchPath() }) as NodeJS.ProcessEnv,
+    });
+    group = stdout.trim();
+  } catch {
+    return null;
+  }
+  // No cgroup on systemd's books: nothing can be in it.
+  if (!group) return true;
+  if (!group.startsWith("/") || group.split("/").includes("..")) return null;
+  let looked = false;
+  for (const mount of CGROUP_MOUNTS) {
+    if (!fs.existsSync(path.join(mount, "cgroup.procs"))) continue;
+    looked = true;
+    try {
+      return (await fs.promises.readFile(path.join(mount, group, "cgroup.procs"), "utf-8")).trim() === "";
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException)?.code !== "ENOENT") return null;
+    }
+  }
+  return looked ? true : null;
 }
 
 function readActive(stdout: string): boolean {
