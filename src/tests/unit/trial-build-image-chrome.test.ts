@@ -121,12 +121,29 @@ describe("build-image.sh select_google_chrome (TASK-3481)", () => {
     });
   });
 
+  it("records the Chrome it could not select, so Settings keeps saying why once Chrome is installed", () => {
+    fakeChrome("Google Chrome 159.0.8154.58");
+    // The launch env file's folder cannot be made: a file stands where it goes.
+    fs.mkdirSync(path.dirname(path.dirname(envFile)), { recursive: true });
+    fs.writeFileSync(path.dirname(envFile), "");
+    const r = select();
+    expect(r.status, r.out).toBe(0);
+    expect(r.out).toContain("WARN: the trial image could not select Google Chrome");
+    expect(asBrowserDefaultRecord({ ...r.record, at: "" })).toEqual({
+      outcome: "failed",
+      reason: "the trial image could not select Google Chrome.",
+      executable: chrome,
+      at: "",
+    });
+  });
+
   it("never takes Chrome for Testing for Google Chrome", () => {
     fakeChrome("Google Chrome for Testing 159.0.8154.58");
     const r = select();
     expect(r.status, r.out).toBe(0);
     expect(r.out).toContain("WARN");
     expect(r.record.outcome).toBe("failed");
+    expect(r.record.executable).toBeUndefined();
     expect(fs.existsSync(envFile)).toBe(false);
   });
 });

@@ -83,7 +83,7 @@ GOOGLE_CHROME=/opt/google/chrome/chrome
 BROWSER_ENV="$CLAWBOX_HOME/.cache/clawbox/browser.env"
 BROWSER_DEFAULT=""
 select_google_chrome() {
-  local version reason
+  local version reason executable=""
   version=$(as_clawbox "$GOOGLE_CHROME" --version 2>/dev/null || true)
   case "$version" in
     *"for Testing"*) reason="the trial image has no Google Chrome, only Chrome for Testing" ;;
@@ -112,10 +112,12 @@ PY
         return 0
       fi
       reason="the trial image could not select Google Chrome"
+      # Chrome is here: Settings keeps this reason once it is installed.
+      executable="$GOOGLE_CHROME"
       ;;
     *) reason="Google Chrome was not installed when this trial image was built" ;;
   esac
-  BROWSER_DEFAULT="{\"outcome\": \"failed\", \"reason\": \"$reason.\"}"
+  BROWSER_DEFAULT="{\"outcome\": \"failed\", \"reason\": \"$reason.\"${executable:+, \"executable\": \"$executable\"}}"
   say "WARN: ************************************************************"
   say "WARN: $reason: every clone stays on ClawBox's Chromium."
   say "WARN: Rebuild the image once install.sh's google_chrome_install step works."
