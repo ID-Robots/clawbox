@@ -239,8 +239,9 @@ export function taskRow({ task, run = null, review = null, checkers = [], earlie
   const wallMs = wallMsOf(run, fallbackWallMs);
   // The acceptance checker runs (acceptanceOf = this run), and the review
   // passes before the last one (one per fix round): their cost is the task's too.
-  // `checkers: null` — the list could not be read — leaves the totals unknown.
-  const costKnown = checkers !== null;
+  // `checkers: null` — not read, or the list could not be read — leaves a run
+  // held to checks with its totals unknown; a run without them has none to read.
+  const costKnown = checkers !== null || !run?.acceptance;
   const followUps = [...(checkers ?? []), ...earlierReviews];
   const checkerTokens = followUps.reduce((a, c) => a + (tokensOf(c)?.total ?? 0), 0);
   const checkerWall = followUps.reduce((a, c) => a + (wallMsOf(c) ?? 0), 0);

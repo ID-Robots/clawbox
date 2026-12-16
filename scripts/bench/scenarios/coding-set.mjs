@@ -152,6 +152,12 @@ export function interruptLive(client, sig = "SIGINT") {
       }));
       // A folder something may still write in is kept, never removed under it.
       if (!ended.every(Boolean)) { console.error(`kept ${dir}: a stop was not confirmed`); return; }
+      // …nor while the run's acceptance chain is open: it can still start a
+      // checker after the list above was read (each one is stopped as it appears).
+      if (runId && !(await bounded(chainClosed(client, runId, (ms) => new Promise((r) => setTimeout(r, ms)), 250, 30_000, true), 40_000))) {
+        console.error(`kept ${dir}: its acceptance chain did not end`);
+        return;
+      }
       try { if (FOLDER_RE.test(dir)) fs.rmSync(dir, { recursive: true, force: true }); } catch { /* best effort */ }
     }));
     // A check that began while the stops were going.
@@ -195,6 +201,29 @@ async function followUpsOf(client, runId, slot) {
   return null;
 }
 
+/**
+ * Is the run's acceptance chain over (`chainOpen`, runs?id=)? A run without an
+ * acceptance record, or a box without the field, answers yes at once; a
+ * record that cannot be read answers no. Bounded by `waitMs`; with
+ * `stopCheckers`, a checker that appears meanwhile is stopped. Never throws.
+ */
+async function chainClosed(client, runId, sleep, pollMs, waitMs, stopCheckers = false) {
+  const until = Date.now() + waitMs;
+  for (;;) {
+    const g = await client.http(`/setup-api/coding-agent/runs?id=${encodeURIComponent(runId)}`, { timeoutMs: 30_000 }).catch(() => null);
+    const cur = readRun(g);
+    if (cur && !(cur.acceptance && cur.chainOpen === true)) return true;
+    if (Date.now() > until) return false;
+    if (stopCheckers && cur) {
+      const l = await client.http("/setup-api/coding-agent/runs?limit=30", { timeoutMs: 30_000 }).catch(() => null);
+      for (const c of (l?.json?.runs ?? []).filter((r) => r?.id && r.acceptanceOf === runId && !TERMINAL.has(r.status))) {
+        await stopRun(client, c.id, () => {}).catch(() => null);
+      }
+    }
+    await sleep(pollMs);
+  }
+}
+
 /** Stop a run and say what the record says afterwards; never throws. */
 async function stopAndRead(client, runId, say) {
   try {
@@ -222,7 +251,9 @@ async function runTask(task, ctx) {
   let runId = null;
   let run = null;
   let review = null;
-  let checkers = [];
+  // Null until the follow-ups are read: a row of a run held to checks that is
+  // given up before then reports its cost unknown, never complete.
+  let checkers = null;
   let earlierReviews = [];
   let settled = false;
   // Set when a stop could not be confirmed: something may still write in the
@@ -261,6 +292,8 @@ async function runTask(task, ctx) {
           slot.starting = false;
           say(`start answered ${why}, but run ${orphan.id} exists: stopping it`);
           const stopped = await stopAndRead(client, orphan.id, say);
+          // Its record, so the cleanup below finds its checkers too.
+          run = stopped ?? orphan;
           if (stopped && TERMINAL.has(stopped.status)) settled = true;
           else {
             keepDir = true;
@@ -364,6 +397,9 @@ async function runTask(task, ctx) {
           else checkers = checkers.map((c) => (c.id === f.id ? r : c));
           if (!TERMINAL.has(r.status)) return notJudged(`${f.reviewOf ? "the review pass" : "the acceptance checker"} did not confirm it stopped (${r.status ?? "no status"})`);
         }
+        // Every run stopped is not every decision made: a checker still settling
+        // may yet resume the builder. Judged only once the chain is over.
+        if (!(await chainClosed(client, runId, sleep, pollMs, ctx.chainWaitMs ?? 120_000))) return notJudged("its acceptance chain was still going");
       }
     }
     // The acceptance checker runs and every review pass (one per fix round),
@@ -433,6 +469,9 @@ async function runTask(task, ctx) {
         const r = await stopAndRead(client, f.id, say);
         if (!(r && TERMINAL.has(r.status))) keepDir = true;
       }
+      // Removed only once its chain is over: a checker can still start after a stop.
+      // (A record last seen with its chain over needs no second look.)
+      if (!keepDir && run.chainOpen === true && !(await chainClosed(client, runId, sleep, pollMs, ctx.chainWaitMs ?? 120_000, true))) keepDir = true;
     }
     // A start that never resolved may have made a run with no id here.
     if (slot.starting) keepDir = true;
