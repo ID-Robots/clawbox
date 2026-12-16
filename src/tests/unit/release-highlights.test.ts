@@ -3,8 +3,8 @@
  * /updating screen's "What's new" panel.
  *
  * What is pinned here:
- *  - the real 4.5.0, 4.4.2, 4.4.0, 4.3.0, 4.2.0, 4.1.0 and 4.0.0 notes in this
- *    checkout (which are also the GitHub release bodies) give their Highlights,
+ *  - the real 4.5.1, 4.5.0, 4.4.2, 4.4.0, 4.3.0, 4.2.0, 4.1.0 and 4.0.0 notes in
+ *    this checkout (which are also the GitHub release bodies) give their Highlights,
  *    joined across wrapped lines and without a single Markdown mark, and the
  *    4.5.0 ones are word for word the desktop card's English copy;
  *  - the 3.9 shape (`**Title** — body`) splits the same way;
@@ -34,6 +34,20 @@ const notes = (version: string) =>
   fs.readFileSync(path.join(process.cwd(), `RELEASE-NOTES-${version}.md`), "utf-8");
 
 describe("parseReleaseHighlights on the releases this repo shipped", () => {
+  it("reads the one 4.5.1 highlight the update screen shows while a box installs 4.5.1, text only", () => {
+    const highlights = parseReleaseHighlights(notes("4.5.1"));
+    expect(highlights.map((h) => h.title)).toEqual(["A clean checkout after every update"]);
+    expect(parseReleaseHighlights(notes("4.5.1"), 100)).toEqual(highlights);
+    // A fix release: no picture or clip to show, so the panel lists it as text.
+    expect(highlights[0].media).toBeNull();
+    for (const h of highlights) {
+      expect(h.body).not.toBe("");
+      expect(`${h.title} ${h.body}`).not.toMatch(/\*\*|__|`|\[|\]\(|<|\s{2}|…/);
+      expect(h.title.length).toBeLessThan(MAX_TITLE_CHARS);
+      expect(h.body.length).toBeLessThan(MAX_BODY_CHARS);
+    }
+  });
+
   it("reads the three 4.5.0 highlights, title and body, in order, word for word the card's English copy", () => {
     const highlights = parseReleaseHighlights(notes("4.5.0"));
     expect(highlights.map((h) => h.title)).toEqual([
