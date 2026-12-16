@@ -275,6 +275,23 @@ describe("/setup-api/browser/setup — which browser (Settings → Browser)", ()
     expect(store.get("browser_default_choice")).toEqual({ outcome: "pending", at: "t" });
   });
 
+  it("saves the owner's pick under the default job's lock, never between its check and write (TASK-3481)", async () => {
+    const { withBrowserChoiceLock } = await import("@/lib/browser-default");
+    store.set("browser_default_choice", { outcome: "installing", at: "t" });
+    let release!: () => void;
+    // The job holds the lock: between its check of the record and its write.
+    const job = withBrowserChoiceLock(() => new Promise<void>((r) => { release = r; }));
+    const saving = post({ executable: null });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(store.get("browser_default_choice")).toEqual({ outcome: "installing", at: "t" });
+    expect(writeFile).not.toHaveBeenCalled();
+    release();
+    await job;
+    expect((await saving).status).toBe(200);
+    expect(store.get("browser_default_choice")).toMatchObject({ outcome: "kept" });
+    expect(written()).not.toMatch(/^CLAWBOX_BROWSER_EXECUTABLE=/m);
+  });
+
   it("refuses a browser the box did not list, and the snap it listed as unusable", async () => {
     for (const executable of ["/tmp/evil", "/snap/bin/chromium", 7]) {
       const res = await post({ executable });

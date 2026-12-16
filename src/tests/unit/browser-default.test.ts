@@ -13,6 +13,7 @@ import {
   type BrowserDefaultRecord,
   type ChromeInstallResult,
 } from "@/lib/browser-default";
+import * as browserDefault from "@/lib/browser-default";
 
 const CHROME = { path: "/opt/google/chrome/chrome", version: "Google Chrome 159.0.8154.58" };
 
@@ -272,6 +273,45 @@ describe("a new box (fresh install, factory reset)", () => {
     await (await settleDefaultBrowser(deps, "boot")).install;
     expect(outcomes()).toEqual(["installing"]);
     expect(box.record).toEqual(owner);
+    expect(deps.select).not.toHaveBeenCalled();
+    expect(deps.restartBrowser).not.toHaveBeenCalled();
+  });
+
+  it("starts one install when two boots decide at once on a box without Chrome", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { deps, outcomes } = fakeBox({ installs: [{ ok: false, reason: "no network" }] });
+    const both = await Promise.all([settleDefaultBrowser(deps, "boot"), settleDefaultBrowser(deps, "boot")]);
+    await Promise.all(both.map((b) => b.install));
+    expect(deps.installChrome).toHaveBeenCalledTimes(1);
+    expect(outcomes().filter((o) => o === "installing")).toHaveLength(1);
+  });
+
+  it("keeps a ClawBox Chromium pick saved between the job's check and its install record", async () => {
+    // Settings saves under the job's lock; before it existed, a save took none.
+    const settingsLock = (browserDefault as { withBrowserChoiceLock?: <T>(fn: () => Promise<T>) => Promise<T> }).withBrowserChoiceLock
+      ?? (<T>(fn: () => Promise<T>) => fn());
+    const owner = { outcome: "kept", at: "owner" };
+    const { box, deps, outcomes } = fakeBox({ installs: [{ ok: true }] });
+    let land!: () => void;
+    const landed = new Promise<void>((r) => { land = r; });
+    // The save is under way (its record lands once `landed` resolves) as the job starts.
+    const save = settingsLock(async () => {
+      await landed;
+      box.record = owner;
+    });
+    const read = deps.readState.getMockImplementation()!;
+    deps.readState.mockImplementation(async () => {
+      const state = await read();
+      // The job's second read is its check: the pick lands right after it.
+      if (deps.readState.mock.calls.length === 2) land();
+      return state;
+    });
+    setTimeout(land, 0);
+    const { install } = await settleDefaultBrowser(deps, "boot");
+    await Promise.all([save, install]);
+    expect(box.record).toEqual(owner);
+    expect(outcomes()).toEqual([]);
+    expect(deps.installChrome).not.toHaveBeenCalled();
     expect(deps.select).not.toHaveBeenCalled();
     expect(deps.restartBrowser).not.toHaveBeenCalled();
   });

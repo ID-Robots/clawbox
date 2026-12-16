@@ -153,6 +153,21 @@ const RUNNING_KEY = Symbol.for("clawbox.browserDefault.running");
 const AGAIN_KEY = Symbol.for("clawbox.browserDefault.again");
 const slot = globalThis as unknown as Record<symbol, Promise<void> | undefined>;
 
+const LOCK_KEY = Symbol.for("clawbox.browserDefault.choiceLock");
+const lock = globalThis as unknown as Record<symbol, Promise<unknown> | undefined>;
+
+/**
+ * One at a time, for every copy of this module: the owner's pick in Settings
+ * (record and launch env file) and this job's check of the record through each
+ * write it makes — so a pick never lands between the two. Never held across an
+ * install or a browser restart.
+ */
+export function withBrowserChoiceLock<T>(fn: () => Promise<T>): Promise<T> {
+  const run = (lock[LOCK_KEY] ?? Promise.resolve()).then(fn);
+  lock[LOCK_KEY] = run.catch(() => {});
+  return run;
+}
+
 /**
  * Decide, and select Chrome when it is here. Answers the detached install it
  * started (or one already running), which never rejects; callers do not wait
@@ -183,40 +198,58 @@ export async function settleDefaultBrowser(
     slot[AGAIN_KEY] = again;
     return { install: again };
   }
-  const state = await deps.readState();
-  // A store that cannot be read could be any box's: never decided over.
-  if (!state.known) return { install: null };
-  const stored = asBrowserDefaultRecord(state.record);
-  if (stored && SETTLED.has(stored.outcome)) return { install: null };
-  // First seen on a box already set up: an update, never a new box.
-  if (!stored && state.setupComplete && trigger === "boot") {
-    await deps.record({ outcome: "kept", at: deps.now() });
-    return { install: null };
-  }
-  if (await chooseNow(deps, stored)) return { install: null };
-  if (!deps.archSupported()) {
-    await deps.record({ outcome: "no-build", at: deps.now() });
-    return { install: null };
-  }
-  if (!deps.stepAvailable()) {
-    await deps.record({ outcome: "failed", reason: "This PC's ClawBox install cannot install Google Chrome.", at: deps.now() });
-    return { install: null };
-  }
-  const installing: BrowserDefaultRecord = { outcome: "installing", at: deps.now() };
-  await deps.record(installing);
-  const install = installAndSelect(deps, state.setupComplete, installing).finally(() => {
-    if (slot[RUNNING_KEY] === install) slot[RUNNING_KEY] = undefined;
+  // Claimed before the first await: a call meanwhile joins this one, and the
+  // slot is free again once it has decided (or its install has ended).
+  const decided = decide(deps, trigger);
+  const claim: Promise<void> = decided
+    .then(({ install }) => install ?? undefined, () => undefined)
+    .finally(() => {
+      if (slot[RUNNING_KEY] === claim) slot[RUNNING_KEY] = undefined;
+    });
+  slot[RUNNING_KEY] = claim;
+  return decided;
+}
+
+async function decide(deps: BrowserDefaultDeps, trigger: BrowserDefaultTrigger): Promise<{ install: Promise<void> | null }> {
+  const selected: { path?: string } = {};
+  // The record read through the job's write: an owner's pick lands before or after, never between.
+  const installing = await withBrowserChoiceLock(async (): Promise<{ record: BrowserDefaultRecord; setUp: boolean } | null> => {
+    const state = await deps.readState();
+    // A store that cannot be read could be any box's: never decided over.
+    if (!state.known) return null;
+    const stored = asBrowserDefaultRecord(state.record);
+    if (stored && SETTLED.has(stored.outcome)) return null;
+    // First seen on a box already set up: an update, never a new box.
+    if (!stored && state.setupComplete && trigger === "boot") {
+      await deps.record({ outcome: "kept", at: deps.now() });
+      return null;
+    }
+    if (await chooseNow(deps, stored, selected)) return null;
+    if (!deps.archSupported()) {
+      await deps.record({ outcome: "no-build", at: deps.now() });
+      return null;
+    }
+    if (!deps.stepAvailable()) {
+      await deps.record({ outcome: "failed", reason: "This PC's ClawBox install cannot install Google Chrome.", at: deps.now() });
+      return null;
+    }
+    const record: BrowserDefaultRecord = { outcome: "installing", at: deps.now() };
+    await deps.record(record);
+    return { record, setUp: state.setupComplete };
   });
-  slot[RUNNING_KEY] = install;
-  return { install };
+  if (selected.path) await restartOnChrome(deps, selected.path);
+  if (!installing) return { install: null };
+  return { install: installAndSelect(deps, installing.setUp, installing.record) };
 }
 
 /**
  * "kept" when the owner chose, Chrome selected when it is here; false when
  * neither. `expected`: the record this job last saw — another in its place is
- * the owner's pick, and theirs.
+ * the owner's pick, and theirs. Run under {@link withBrowserChoiceLock};
+ * `selected.path` is the Chrome just selected, for the caller to restart the
+ * browser on once the lock is released.
  */
-async function chooseNow(deps: BrowserDefaultDeps, expected: BrowserDefaultRecord | null): Promise<boolean> {
+async function chooseNow(deps: BrowserDefaultDeps, expected: BrowserDefaultRecord | null, selected: { path?: string }): Promise<boolean> {
   const chosen = await deps.browserChosen();
   const chrome = chosen ? null : await deps.findChrome();
   const profile = chrome ? await deps.profileMajor() : null;
@@ -244,13 +277,17 @@ async function chooseNow(deps: BrowserDefaultDeps, expected: BrowserDefaultRecor
   }
   await deps.select(chrome.path);
   await deps.record({ outcome: "selected", executable: chrome.path, at: deps.now() });
+  selected.path = chrome.path;
+  return true;
+}
+
+async function restartOnChrome(deps: BrowserDefaultDeps, chrome: string): Promise<void> {
   try {
     await deps.restartBrowser();
   } catch (err) {
     console.warn("[browser] Google Chrome is selected; it takes over at the browser's next start:", err instanceof Error ? err.message : err);
   }
-  console.log(`[browser] Google Chrome is this box's browser: ${chrome.path}`);
-  return true;
+  console.log(`[browser] Google Chrome is this box's browser: ${chrome}`);
 }
 
 async function installAndSelect(deps: BrowserDefaultDeps, setUpAtStart: boolean, installing: BrowserDefaultRecord): Promise<void> {
@@ -258,31 +295,37 @@ async function installAndSelect(deps: BrowserDefaultDeps, setUpAtStart: boolean,
   try {
     for (;;) {
       const result = await deps.installChrome();
-      // A browser the owner picked while the step ran is theirs.
-      if (await chooseNow(deps, installing)) return;
-      // A factory reset since wiped the record this attempt wrote: a new box
-      // again, which this attempt has no say in.
-      const now = await deps.readState();
-      if (!stillHolds(now, installing)) return;
-      if (!result.ok && result.noBuild) {
-        await deps.record({ outcome: "no-build", at: deps.now() });
-        return;
-      }
-      const reason = result.ok ? "The install finished, but Google Chrome is not on this box." : result.reason;
-      // Setup may have completed while this attempt ran: that is the retry.
-      if (!setUp && now.setupComplete) {
-        setUp = true;
-        continue;
-      }
-      await deps.record({ outcome: setUp ? "failed" : "pending", reason, at: deps.now() });
-      console.warn(`[browser] Google Chrome was not installed${setUp ? "" : " (tried again when setup completes)"}: ${reason}`);
-      return;
+      const selected: { path?: string } = {};
+      // Under the lock from the check through the write; true: try again.
+      const again = await withBrowserChoiceLock(async () => {
+        // A browser the owner picked while the step ran is theirs.
+        if (await chooseNow(deps, installing, selected)) return false;
+        // A factory reset since wiped the record this attempt wrote: a new box
+        // again, which this attempt has no say in.
+        const now = await deps.readState();
+        if (!stillHolds(now, installing)) return false;
+        if (!result.ok && result.noBuild) {
+          await deps.record({ outcome: "no-build", at: deps.now() });
+          return false;
+        }
+        const reason = result.ok ? "The install finished, but Google Chrome is not on this box." : result.reason;
+        // Setup may have completed while this attempt ran: that is the retry.
+        if (!setUp && now.setupComplete) {
+          setUp = true;
+          return true;
+        }
+        await deps.record({ outcome: setUp ? "failed" : "pending", reason, at: deps.now() });
+        console.warn(`[browser] Google Chrome was not installed${setUp ? "" : " (tried again when setup completes)"}: ${reason}`);
+        return false;
+      });
+      if (selected.path) await restartOnChrome(deps, selected.path);
+      if (!again) return;
     }
   } catch (err) {
     const reason = err instanceof Error ? err.message : String(err);
     console.warn("[browser] The Google Chrome default did not finish:", reason);
-    await deps.readState()
-      .then((now) => (stillHolds(now, installing) ? deps.record({ outcome: setUp ? "failed" : "pending", reason, at: deps.now() }) : undefined))
+    await withBrowserChoiceLock(() => deps.readState()
+      .then((now) => (stillHolds(now, installing) ? deps.record({ outcome: setUp ? "failed" : "pending", reason, at: deps.now() }) : undefined)))
       .catch(() => {});
   }
 }
