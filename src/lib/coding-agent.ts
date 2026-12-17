@@ -6636,7 +6636,7 @@ function reattach(run: CodingRun, tools: SpawnTools): void {
   run.lastActivityAt = Date.now();
   const state = detachedState(run, tools, false);
   live.set(run.id, state);
-  followStream(run, state);
+  if (!unscrubbableChecker(run)) followStream(run, state);
   // What its hook handed over while no server was watching.
   collectInboxReceipts(run, state);
   installExitHook();
@@ -6690,10 +6690,27 @@ function settleLostRun(run: CodingRun, tools: SpawnTools): void {
   state.pgid = null;
   state.unit = null;
   live.set(run.id, state);
-  state.stream = { path: streamLogPath(run.id), offset: run.streamOffset, buffer: "", decoder: new StringDecoder("utf8") };
-  state.stderrPath = stderrLogPath(run.id);
+  if (!unscrubbableChecker(run)) {
+    state.stream = { path: streamLogPath(run.id), offset: run.streamOffset, buffer: "", decoder: new StringDecoder("utf8") };
+    state.stderrPath = stderrLogPath(run.id);
+  }
   drainForSettle(run, state);
   finishRun(run, state, null);
+}
+
+/**
+ * An acceptance checker this server took over from the last one, when the
+ * values its output must be cleared of are gone with that server: its own
+ * table and its builder's (acceptanceScrub) lived only in memory, and a
+ * one-run or since-removed secret cannot be resolved again. Nothing it printed
+ * is read then (reattach, settleLostRun): it ends with no answer, and its run's
+ * chain goes on as for any checker lost to a restart. Fails closed: a builder
+ * record no longer there counts as one that had secrets.
+ */
+function unscrubbableChecker(run: CodingRun): boolean {
+  if (typeof run.acceptanceOf !== "string") return false;
+  const origin = loadRuns().find((r) => r.id === run.acceptanceOf);
+  return !origin || origin.secretNames.length > 0 || run.secretNames.length > 0;
 }
 
 function persist(immediate = false, delayMs: number = FLUSH_INTERVAL_MS): void {

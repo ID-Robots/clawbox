@@ -1394,6 +1394,42 @@ describe("a check a restart cut in two", () => {
     await vi.waitFor(() => expect(lib.runChainOpen(started.id)).toBe(false), { timeout: 20_000, interval: 20 });
   });
 
+  it("keeps nothing a checker printed after the restart when the builder's secret can no longer be had: no value on its record or report", async () => {
+    const TOKEN = "builder-secret-0123456789abcdef";
+    writeConfig({ coding_agent_inject_secrets: true });
+    const secrets = await import("@/lib/project-secrets");
+    secrets._resetSecretKeyCacheForTests();
+    await secrets.setSecret({ name: "DEPLOY_TOKEN", value: TOKEN, scope: "site", inject: true });
+    // The builder had it, put it in a file, and the owner took it away: no resolve gives it back.
+    builderDoes(1, `printf "%s\\n" "$DEPLOY_TOKEN" > token.txt; rm -f ${JSON.stringify(path.join(root, "data", "secrets.json"))}\n`);
+    checkerAnswers(1, { c1: "pass", c2: "pass" });
+    const started = await lib.startRun({ task: "build", projectId: "site", source: "owner", acceptance: GIVEN });
+    const done = await settledForGood(started.id);
+    const checkerId = done.acceptance!.checkerRunId!;
+    const streams = path.join(root, "data", "coding-agent-streams");
+    const { artifactsDir } = await import("@/lib/coding-agent-artifacts");
+    const report = path.join(artifactsDir(checkerId), "report.md");
+    // The server went while the checker was live: its last answer, quoting the
+    // builder's file, is in its log unread (from offset 0 of the log as the
+    // settle above left none), and nothing of it was settled.
+    await restartWith((runs) => {
+      fs.writeFileSync(path.join(streams, `${checkerId}.jsonl`), stream([result(`I ran the checks.\n${JSON.stringify({ checks: [{ id: "c1", result: "pass", evidence: `token.txt holds ${TOKEN}` }, { id: "c2", result: "pass", evidence: "ok" }] })}`)]));
+      fs.rmSync(report, { force: true });
+      return runs.map((r) => (r.id === started.id
+        ? { ...r, acceptance: { ...(r.acceptance as object), state: "checking", results: [], checkedAt: null, checkerRunId: checkerId } }
+        : r.id === checkerId ? { ...r, status: "running", completedAt: null, pgid: null, unit: null, resultText: null, summary: null, streamOffset: 0 } : r));
+    });
+    await vi.waitFor(() => expect(lib.runChainOpen(started.id)).toBe(false), { timeout: 20_000, interval: 20 });
+    expect(await lib.waitForRunSettled(checkerId, 20_000)).toBe(true);
+    const checker = lib.getRun(checkerId)!;
+    expect(checker.status).not.toBe("running");
+    expect(JSON.stringify(checker)).not.toContain(TOKEN);
+    expect(fs.existsSync(report) ? fs.readFileSync(report, "utf-8") : "").not.toContain(TOKEN);
+    expect(JSON.stringify(lib.getRun(started.id))).not.toContain(TOKEN);
+    // Its answer is not read: the chain went on as for a checker lost to the restart.
+    expect(lib.getRun(started.id)?.acceptance?.state).toBe("unchecked");
+  });
+
   /**
    * A finished run whose checker's throwaway folder is back on disk and named
    * on its record again, as a settle the restart cut short left it; the
