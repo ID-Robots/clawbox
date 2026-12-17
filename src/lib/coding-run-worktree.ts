@@ -443,7 +443,7 @@ function installPending(worktreePath: string): string | null {
     const st = fs.fstatSync(fd);
     if (st.isDirectory()) return path.join(dotGit, "clawbox-deps-install-pending");
     if (!st.isFile()) return null;
-    const gitdir = /^gitdir: (.+)$/m.exec(fs.readFileSync(fd, "utf8"))?.[1].trim();
+    const gitdir = /^gitdir: (.+)$/m.exec(fs.readFileSync(/* turbopackIgnore: true */ fd, "utf8"))?.[1].trim();
     return gitdir ? path.join(path.resolve(worktreePath, gitdir), "clawbox-deps-install-pending") : null;
   } catch {
     return null;
