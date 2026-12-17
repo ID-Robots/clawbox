@@ -28,6 +28,8 @@ const HOST_KEY = "203.0.113.20 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExampleExamp
 /** A placeholder in the shape of a key file — never a real key. */
 const PRIVATE_KEY = "-----BEGIN OPENSSH PRIVATE KEY-----\nplaceholder-not-a-real-key-0123456789\n-----END OPENSSH PRIVATE KEY-----";
 const AWS_SECRET = "placeholderPlaceholderPlaceholder1234567";
+/** Not in an access key id's shape: the routes are stubbed, and the hygiene scan reads AKIA… as a real one. */
+const AWS_KEY_ID = "EXAMPLE-ACCESS-KEY-ID";
 
 const SSH = {
   id: "m-build001",
@@ -98,7 +100,8 @@ function stub() {
       const m = machines.find((x) => x.id === body.id)!;
       const test = m.kind === "ssh"
         ? { at: NOW, ok: true, reachable: true, diskFreeMb: 10_240, git: "git version 2.43.0", node: "v22.11.0", claude: "2.1.0 (Claude Code)", installedClaude: true, failure: null }
-        : { at: NOW, ok: false, reachable: false, diskFreeMb: null, git: null, node: null, claude: null, installedClaude: false, failure: "ec2_not_ready" };
+        // As coding-machines-ec2.ts ec2Test answers a launch dry run that failed.
+        : { at: NOW, ok: false, reachable: true, diskFreeMb: null, git: null, node: null, claude: null, installedClaude: false, failure: "failed" };
       return json({ test, message: "English sentence from the box", machine: { ...m, lastTest: test } });
     }
     if (url.startsWith("/setup-api/coding-agent/machines?id=") && method === "DELETE") {
@@ -215,7 +218,7 @@ describe("the Machines card", () => {
     set("region", "eu-central-1");
     set("types", "t3.large, t3.xlarge");
     set("image", "ami-0123456789abcdef0");
-    set("key-id", "AKIAEXAMPLEEXAMPLE00");
+    set("key-id", AWS_KEY_ID);
     set("secret", AWS_SECRET);
     expect((screen.getByTestId("coding-agent-machine-ec2-secret") as HTMLInputElement).type).toBe("password");
     fireEvent.click(screen.getByTestId("coding-agent-machine-ec2-save"));
@@ -228,7 +231,7 @@ describe("the Machines card", () => {
       ami: "ami-0123456789abcdef0",
       idleMinutes: 20,
       ttlHours: 8,
-      accessKeyId: "AKIAEXAMPLEEXAMPLE00",
+      accessKeyId: AWS_KEY_ID,
       secretAccessKey: AWS_SECRET,
     });
     expect(await row("cloud-2")).toBeInTheDocument();
@@ -251,9 +254,31 @@ describe("the Machines card", () => {
     fireEvent.click(within(await row("cloud-1")).getByTestId("coding-agent-machine-test"));
     const failed = await within(await row("cloud-1")).findByTestId("coding-agent-machine-test-result");
     expect(failed).toHaveAttribute("data-ok", "false");
-    expect(failed).toHaveTextContent(t("codingAgent.machines.failure.ec2NotReady"));
+    // An EC2 test is AWS's dry run, not an SSH session: worded as such.
+    expect(failed).toHaveTextContent(t("codingAgent.machines.failure.ec2Launch"));
+    expect(failed).not.toHaveTextContent(t("codingAgent.machines.failure.failed"));
     // The row's last test follows the answer.
-    expect(within(await row("cloud-1")).getByTestId("coding-agent-machine-last-test")).toHaveAttribute("data-ok", "false");
+    const last = within(await row("cloud-1")).getByTestId("coding-agent-machine-last-test");
+    expect(last).toHaveAttribute("data-ok", "false");
+    expect(last).toHaveTextContent(t("codingAgent.machines.failure.ec2Launch"));
+  });
+
+  it("words a passed EC2 test as its AWS check, and an EC2 machine's refused keys as AWS's", async () => {
+    const pass = { at: NOW, ok: true, reachable: true, diskFreeMb: null, git: null, node: null, claude: null, installedClaude: false, failure: null };
+    machines = [{ ...EC2, lastTest: { ...pass, ok: false, failure: "auth" } }];
+    vi.stubGlobal("fetch", vi.fn(async (input: string | URL) => {
+      const url = input.toString();
+      if (url === "/setup-api/coding-agent/machines/test") return json({ test: pass, message: "English", machine: { ...EC2, lastTest: pass } });
+      if (url === "/setup-api/coding-agent/machines/budget") return json({ budget, prices: PRICES });
+      return json({ machines, budget });
+    }));
+    render(<CodingAgentMachinesCard />);
+    const cloud = await row("cloud-1");
+    expect(within(cloud).getByTestId("coding-agent-machine-last-test")).toHaveTextContent(t("codingAgent.machines.failure.ec2Auth"));
+    fireEvent.click(within(cloud).getByTestId("coding-agent-machine-test"));
+    const ok = await within(await row("cloud-1")).findByTestId("coding-agent-machine-test-result");
+    expect(ok).toHaveTextContent(t("codingAgent.machines.testReadyEc2"));
+    expect(ok).not.toHaveTextContent(t("codingAgent.machines.testReady"));
   });
 
   it("removes a machine only after the confirm, and says why a busy one stays", async () => {

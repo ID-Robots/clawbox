@@ -329,8 +329,8 @@ export default function CodingAgentSettingsPanel() {
   const [pendingWrites, setPendingWrites] = useState(0);
   /** The roles a disconnect put back on their default, named under the providers until the next change. */
   const [rolesReset, setRolesReset] = useState<{ roles: ModelRole[]; provider: CodingProviderId } | null>(null);
-  /** The coding machines' names, as the Machines card read them — what a role's placement may name. */
-  const [machineNames, setMachineNames] = useState<string[]>([]);
+  /** The coding machines' names, as the Machines card read them — what a role's placement may name. Null until it has. */
+  const [machineNames, setMachineNames] = useState<string[] | null>(null);
   const [error, setError] = useState<{ slot: ErrorSlot; message: string } | null>(null);
   // Sign-out is two taps, like clearing history. The offer is taken back on
   // its own after CONFIRM_MS: an armed red button found minutes later is a
@@ -1354,9 +1354,11 @@ export default function CodingAgentSettingsPanel() {
                     // Where the role runs (TASK-3655): drawn once the box has a
                     // machine, or a role already points away from this box.
                     const placement = status.rolePlacement;
-                    const placed = placement && (machineNames.length > 0 || placement.worker !== "local" || placement.reviewer !== "local") ? placement : null;
+                    const placed = placement && ((machineNames?.length ?? 0) > 0 || placement.worker !== "local" || placement.reviewer !== "local") ? placement : null;
                     const where = placed && (role === "worker" || role === "reviewer") ? placed[role] : null;
-                    const strayMachine = where && where !== "local" && where !== "auto" && !machineNames.includes(where) ? where : null;
+                    // A machine the list does not name: gone once the list is
+                    // read, still unknown before (named plainly until then).
+                    const strayMachine = where && where !== "local" && where !== "auto" && !(machineNames ?? []).includes(where) ? where : null;
                     return (
                       <div key={role} className="flex flex-wrap items-center gap-x-2 gap-y-1" data-testid={`coding-agent-role-${role}`}>
                         {/* The role and its job on one label line ("Workers:
@@ -1439,10 +1441,10 @@ export default function CodingAgentSettingsPanel() {
                             >
                               <option value="local">{t("codingAgent.placement.local")}</option>
                               <option value="auto">{t("codingAgent.placement.auto")}</option>
-                              {machineNames.map((name) => (
+                              {(machineNames ?? []).map((name) => (
                                 <option key={name} value={name}>{name}</option>
                               ))}
-                              {strayMachine && <option value={strayMachine}>{t("codingAgent.placement.removed", { name: strayMachine })}</option>}
+                              {strayMachine && <option value={strayMachine}>{machineNames ? t("codingAgent.placement.removed", { name: strayMachine }) : strayMachine}</option>}
                             </select>
                           </div>
                         )}
