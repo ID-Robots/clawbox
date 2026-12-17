@@ -129,6 +129,10 @@ import { getKnown, getKnownMany, setMany, get as configGet, set as configSet } f
 import { recordExplicitModelPick } from "@/lib/explicit-model-pick";
 import { promisify } from "util";
 
+// The local chat model making room (local-ai-runtime.ts, tested there).
+const localAi = vi.hoisted(() => ({ standByLocalChatModelSoon: vi.fn(async () => true) }));
+vi.mock("@/lib/local-ai-runtime", () => localAi);
+
 describe("/setup-api/chat/model", () => {
   let GET: () => Promise<Response>;
   let POST: (request: Request) => Promise<Response>;
@@ -703,6 +707,36 @@ describe("/setup-api/chat/model", () => {
       } finally {
         err.mockRestore();
       }
+    });
+  });
+
+  describe("the memory the on-device model holds (TASK-3583)", () => {
+    const pick = (model: string) => POST(new Request("http://localhost/test", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ model }),
+    }));
+    const onPrimary = (primary: string) => vi.mocked(readConfig).mockResolvedValue({
+      auth: { profiles: { "deepseek:default": { provider: "deepseek", mode: "api_key" } } },
+      agents: { defaults: { model: { primary } } },
+    } as never);
+
+    it("stands the local model by at once when the chat moves to a cloud model", async () => {
+      onPrimary("llamacpp/gemma4-e2b-it-q4_0");
+      expect((await pick("deepseek/deepseek-v4-flash")).status).toBe(200);
+      expect(localAi.standByLocalChatModelSoon).toHaveBeenCalledWith(0);
+    });
+
+    it("leaves it alone for a pick of the local model, and between cloud models", async () => {
+      onPrimary("deepseek/deepseek-v4-flash");
+      await pick("llamacpp/gemma4-e2b-it-q4_0");
+      vi.mocked(readConfig).mockResolvedValue({
+        auth: { profiles: { "deepseek:default": { provider: "deepseek", mode: "api_key" } } },
+        models: { mode: "merge", providers: { deepseek: { models: [{ id: "deepseek-v4-flash" }, { id: RETIRED_CHAT_ID }] } } },
+        agents: { defaults: { model: { primary: `deepseek/${RETIRED_CHAT_ID}` } } },
+      } as never);
+      await pick("deepseek/deepseek-v4-flash");
+      expect(localAi.standByLocalChatModelSoon).not.toHaveBeenCalled();
     });
   });
 

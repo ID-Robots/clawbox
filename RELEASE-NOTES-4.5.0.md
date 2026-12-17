@@ -23,6 +23,7 @@ update the desktop shows a **What's new in 4.5** card.
   the chat in Settings → Providers → Anthropic accounts now serves the Coding Agent
   too. The chat and the Coding Agent use the same account, with no second
   sign-in and no Connect Anthropic step.
+  ![One Claude sign-in](https://docs.clawbox.com/whats-new/4.5.0/one-claude-sign-in.webp)
 - **Make me an app.** Ask the assistant for an app and it makes a real one on
   the desktop. For a bigger app it starts a Coding Agent run and tells you
   its run id. Scripts, commands and questions still get a plain answer.

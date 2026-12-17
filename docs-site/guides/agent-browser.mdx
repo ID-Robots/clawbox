@@ -22,6 +22,11 @@ Under **Browser** you see every browser found on the box:
 
 The one in use is marked **In use**. Click another one to use it.
 
+A new ClawBox (and one after a factory reset) uses **Google Chrome**: the installer puts
+it on the box and ClawBox picks it the first time it starts, with ClawBox's own profile.
+If Chrome could not be installed, the box uses ClawBox's Chromium and the **Browser** card
+says why. A box that was already set up keeps the browser it had.
+
 Your choice takes effect **the next time the browser starts**. If the browser running now
 is one ClawBox started, the settings offer **Restart the browser now**. A browser you
 opened yourself is never closed by ClawBox; it switches the next time that browser starts.
@@ -31,7 +36,8 @@ opened yourself is never closed by ClawBox; it switches the next time that brows
 When Google Chrome is not on the box, the **Browser** card shows **Install Google Chrome**.
 It installs Chrome from Google's own repository, the same way the ClawBox installer does,
 and takes a few minutes. Google builds Chrome for 64-bit Intel/AMD and for ARM64 boxes;
-on any other processor the card says that Google publishes no build for it.
+on any other processor the card says that Google publishes no build for it. While a new
+box is still installing Chrome by itself, the card says so instead of offering the button.
 
 ## Choose the session
 

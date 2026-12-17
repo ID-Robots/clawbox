@@ -242,6 +242,8 @@ const table: Record<string, string> = {
   "browser.openclawIntegration": "{harness} 集成",
   "browser.opening": "打开中...",
   "browser.picker.appliesNextStart": "已保存。下次启动浏览器时生效。",
+  "browser.picker.chromeAutoFailed": "这台盒子使用 ClawBox 的 Chromium，因为无法将 Google Chrome 设为它的浏览器：{reason}",
+  "browser.picker.chromeAutoInstalling": "ClawBox 正在为这台盒子安装 Google Chrome。安装好后，它将成为浏览器，沿用同一个配置文件。",
   "browser.picker.chromeDefaultProfile": "Google Chrome 不允许助手控制它的默认配置文件。请使用 ClawBox 自己的配置文件或你自己的文件夹。",
   "browser.picker.chromeInstall": "安装 Google Chrome",
   "browser.picker.chromeInstallFailed": "无法安装 Google Chrome。",

@@ -223,6 +223,9 @@ const EFFORT_PARAM_DESCRIPTION = "This run's effort: low, medium, high, xhigh, m
 const TEAM_EFFORT_PARAM_DESCRIPTION = "Every run's effort: low, medium, high, xhigh, max, ultracode (most tokens; readers capped at xhigh). Omit: owner's.";
 const EFFORT_CHOICE_NEXT = `Pass one of ${OFFERED_EFFORT_LEVELS.join(", ")} as effort, or omit it to use the owner's setting.`;
 
+/** The on-device model's hand-off refused: no cloud provider ready, or a run on the box's own engine to continue (TASK-3583, src/lib/local-handoff.ts). */
+const NO_CLOUD_NEXT = "Do not retry. Tell the user what the message says, in their language.";
+
 const SWITCH_NEXT =
   "Do not retry. Tell the user the coding agent is switched off and that they can turn it on in the Coding Agent app on the ClawBox desktop.";
 
@@ -1623,8 +1626,9 @@ export function registerCodingAgentTools(reg: Registrar, ctx: Pick<McpContext, "
             routeReason(err) ?? "The ClawBox refused that working folder.",
             code === "provider" ? PROVIDER_CHOICE_NEXT
               : code === "effort" ? EFFORT_CHOICE_NEXT
-                : code !== null && (ACCEPTANCE_REFUSAL_CODES as readonly string[]).includes(code) ? ACCEPTANCE_NEXT
-                  : WORKING_FOLDER_NEXT,
+                : code === "no_cloud_provider" || code === "local_resume" ? NO_CLOUD_NEXT
+                  : code !== null && (ACCEPTANCE_REFUSAL_CODES as readonly string[]).includes(code) ? ACCEPTANCE_NEXT
+                    : WORKING_FOLDER_NEXT,
           );
         }
         throw err;

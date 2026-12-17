@@ -331,6 +331,35 @@ describe("coding_agent_run", () => {
     expect(out.error.next).not.toMatch(/code_project_list|code_project_init/);
   });
 
+  it("relays the local model's hand-off refusal without sending it to another folder or a retry (TASK-3583)", async () => {
+    apiPost.mockRejectedValue(new ApiError(400, JSON.stringify({
+      error: "No cloud model is ready for coding runs on this ClawBox: connect Claude, Codex or ClawBox AI in the Coding Agent app.",
+      kind: "invalid",
+      code: "no_cloud_provider",
+    })));
+    const out = await harness().call("coding_agent_run", { task: "x" });
+    expect(out.isError).toBe(true);
+    if (!out.isError) return;
+    expect(out.error.message).toMatch(/connect Claude, Codex or ClawBox AI in the Coding Agent app/);
+    expect(out.error.next).toMatch(/Do not retry/);
+    expect(out.error.next).not.toMatch(/code_project_list|code_project_init/);
+  });
+
+  it("relays the refused continuation of a run on the box's own engine without a retry (TASK-3583)", async () => {
+    apiPost.mockRejectedValue(new ApiError(400, JSON.stringify({
+      error: "That coding run ran on this ClawBox's own engine, so it cannot be continued from this chat. Start it as a new task (it then runs on a cloud model), or continue it in the Coding Agent app.",
+      kind: "invalid",
+      code: "local_resume",
+    })));
+    const out = await harness().call("coding_agent_run", { task: "Continue", resume_run_id: "run-1" });
+    expect(out.isError).toBe(true);
+    if (!out.isError) return;
+    expect(out.error.code).toBe("BAD_ARGUMENT");
+    expect(out.error.message).toMatch(/cannot be continued from this chat/);
+    expect(out.error.next).toMatch(/Do not retry/);
+    expect(out.error.next).not.toMatch(/code_project_list|code_project_init/);
+  });
+
   it("keeps the folder advice for a 400 from a device that sends no code", async () => {
     // An older ClawBox answers the folder rules with `kind: "invalid"` alone.
     // Absent a code, the advice must stay exactly what it has always been.

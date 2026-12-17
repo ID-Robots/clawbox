@@ -1,0 +1,149 @@
+/**
+ * A coding run the on-device chat model hands off (TASK-3583).
+ *
+ * Gemma 4 E2B (~2B, llama.cpp) cannot build an app or write real code, so its
+ * lean turns may start a Coding Agent run on one of the owner's cloud
+ * providers. Two things a cloud model gets right on its own, the small model
+ * does not, and the run route settles them here for a call made while the chat
+ * is on that model:
+ *
+ *  - WHERE. A run needs an existing folder or project, and the small model
+ *    names none, or one that does not exist. Such a run gets a fresh folder in
+ *    the owner's project folder, named from the task. A call from a cloud model
+ *    keeps the refusal that makes it pick the project the user means.
+ *  - ON WHAT. Never the box's own engine — that is the model handing off. The
+ *    provider the user named wins; otherwise the Coding Agent's default when it
+ *    is a cloud provider and ready, else the first ready cloud provider. None
+ *    ready is a refusal the model can relay.
+ *
+ * A resume keeps the folder of the run it continues and the provider it ran
+ * on. A run on the box's own engine cannot be continued from this chat: its
+ * conversation is kept where only that engine reads it, so on a cloud model
+ * the continuation would fail at once ("No conversation found"); it is refused
+ * in words the model can relay. Under the owner's local-only AI lock nothing
+ * is handed off: the request runs as it came.
+ */
+
+import fs from "node:fs";
+import path from "./runtime-path";
+import { getActiveHarness } from "@/lib/harness";
+import { readConfig } from "@/lib/openclaw-config";
+import { readHermesConfigValue } from "@/lib/hermes-config-yaml";
+import { HERMES_LOCAL_PROVIDER } from "@/lib/hermes-local-ai";
+import { checkReadiness, ensureProjectFolder, getCodingProvider, getRun, resolveWorkingDirectory } from "@/lib/coding-agent";
+import { cloudAiLockOn } from "@/lib/feature-engine";
+import { resolveRunProvider, type CodingProvider } from "@/lib/coding-provider";
+
+/** The cloud providers a hand-off may run on, in the order tried after the default. */
+export const HANDOFF_PROVIDERS: readonly CodingProvider[] = ["clawbox-ai", "anthropic", "openai"];
+
+export const NO_CLOUD_PROVIDER_CODE = "no_cloud_provider";
+export const NO_CLOUD_PROVIDER_TEXT =
+  "No cloud model is ready for coding runs on this ClawBox: connect Claude, Codex or ClawBox AI in the Coding Agent app.";
+export const LOCAL_RESUME_CODE = "local_resume";
+export const LOCAL_RESUME_TEXT =
+  "That coding run ran on this ClawBox's own engine, so it cannot be continued from this chat. Start it as a new task (it then runs on a cloud model), or continue it in the Coding Agent app.";
+
+/** Is the box's chat on the on-device llama.cpp model — the one whose turns are lean? */
+export async function chatOnLocalModel(): Promise<boolean> {
+  try {
+    if ((await getActiveHarness()) === "hermes") {
+      return (await readHermesConfigValue("model.provider")) === HERMES_LOCAL_PROVIDER;
+    }
+    const model = (await readConfig())?.agents?.defaults?.model;
+    const primary = typeof model === "string" ? model : model?.primary;
+    return typeof primary === "string" && primary.trim().startsWith("llamacpp/");
+  } catch {
+    return false;
+  }
+}
+
+/** The provider a hand-off runs on, or null when no cloud provider is ready. */
+export function pickHandoffProvider(
+  named: unknown,
+  ownerDefault: CodingProvider,
+  ready: (id: CodingProvider) => boolean,
+): CodingProvider | null {
+  if (typeof named === "string" && (HANDOFF_PROVIDERS as readonly string[]).includes(named)) return named as CodingProvider;
+  const order = HANDOFF_PROVIDERS.includes(ownerDefault) ? [ownerDefault, ...HANDOFF_PROVIDERS] : [...HANDOFF_PROVIDERS];
+  return order.find(ready) ?? null;
+}
+
+/**
+ * A folder name from the task's first words: `build-me-a-one`, never empty.
+ * `claim` makes the folder and answers false when the name is already there,
+ * so two hand-offs of the same task at once each get their own.
+ */
+export async function folderNameFor(task: string, claim: (name: string) => Promise<boolean>): Promise<string> {
+  const words = task.toLowerCase().normalize("NFKD").replace(/[^a-z0-9\s-]/g, " ").split(/[\s-]+/).filter(Boolean);
+  const base = words.slice(0, 5).join("-").slice(0, 40).replace(/-+$/, "") || "task";
+  if (await claim(base)) return base;
+  for (let n = 2; n < 1000; n += 1) {
+    if (await claim(`${base}-${n}`)) return `${base}-${n}`;
+  }
+  const last = `${base}-${Date.now().toString(36)}`;
+  if (await claim(last)) return last;
+  throw new Error(`No free folder name for "${base}".`);
+}
+
+export type HandoffAnswer =
+  | { ok: true; projectId: string | null; directory: string | null; provider: CodingProvider; model: unknown }
+  | { ok: false; error: string; code: string };
+
+/** Settle where and on what a hand-off from the local model runs; null when the request runs as it came. */
+export async function settleLocalHandoff(input: {
+  task: string;
+  projectId: unknown;
+  directory: unknown;
+  provider: unknown;
+  model: unknown;
+  resumeRunId?: unknown;
+}): Promise<HandoffAnswer | null> {
+  // Under the local-only AI lock no cloud is allowed, so nothing is handed off.
+  if (await cloudAiLockOn()) return null;
+
+  // Named as startRun reads it: undefined, null and "" name nothing.
+  const namedProvider = input.provider !== undefined && input.provider !== null && input.provider !== "";
+  const resumeRunId = typeof input.resumeRunId === "string" ? input.resumeRunId.trim() : "";
+  if (resumeRunId) {
+    // A run on the box's own engine: on any other provider its conversation is not there, so the run would fail.
+    if (getRun(resumeRunId)?.provider === "local") return { ok: false, error: LOCAL_RESUME_TEXT, code: LOCAL_RESUME_CODE };
+    // A resume naming no provider keeps the one its run ran on.
+    if (!namedProvider) return null;
+  }
+
+  const [readiness, ownerDefault] = await Promise.all([checkReadiness(), getCodingProvider()]);
+  const ready = (id: CodingProvider) => readiness.providers.some((p) => p.id === id && p.ready);
+  const provider = pickHandoffProvider(input.provider, ownerDefault, ready);
+  if (!provider) return { ok: false, error: NO_CLOUD_PROVIDER_TEXT, code: NO_CLOUD_PROVIDER_CODE };
+  // The caller's model rides with the provider it named, or with the one picked when it named none;
+  // a model for a provider that was replaced does not.
+  const model = !namedProvider || provider === input.provider ? input.model : undefined;
+  // Checked as startRun checks it, before any folder is made for a run that would be refused.
+  const choice = resolveRunProvider(provider, model, provider);
+  if (!choice.ok) return { ok: false, error: choice.error, code: "provider" };
+
+  const projectId = typeof input.projectId === "string" && input.projectId.trim() ? input.projectId : null;
+  const directory = typeof input.directory === "string" && input.directory.trim() ? input.directory : null;
+  // A resume continues in its run's folder (startRun reads it from that run): no folder is made.
+  if (resumeRunId) return { ok: true, projectId, directory, provider, model };
+  if (projectId || directory) {
+    try {
+      await resolveWorkingDirectory({ projectId, directory });
+      return { ok: true, projectId, directory, provider, model };
+    } catch {
+      // Not a folder this box has: the run gets a fresh one, as with none.
+    }
+  }
+  const base = await ensureProjectFolder();
+  const name = await folderNameFor(input.task, async (n) => {
+    try {
+      await fs.promises.mkdir(/* turbopackIgnore: true */ path.join(base, n));
+      return true;
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === "EEXIST") return false;
+      throw err;
+    }
+  });
+  return { ok: true, projectId: null, directory: path.join(base, name), provider, model };
+}
