@@ -28,6 +28,9 @@ const machines = vi.hoisted(() => ({
   listMachines: vi.fn(async () => []),
 }));
 vi.mock("@/lib/coding-machines", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/coding-machines")>()), ...machines }));
+/** Whether an EC2 instance keeps a workspace's work (an SSH host's never is one). */
+const ec2 = vi.hoisted(() => ({ ec2KeepWork: vi.fn<(machineId: string, holder: string, keep: boolean) => boolean>(() => false) }));
+vi.mock("@/lib/coding-machines-ec2", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/coding-machines-ec2")>()), ...ec2 }));
 const BOX = { name: "ClawBox Coding Agent", email: "coding-agent@example.com" };
 vi.mock("@/lib/coding-git-identity", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/coding-git-identity")>()),
@@ -101,6 +104,7 @@ beforeEach(() => {
   spawnMock.mockImplementation(fakeSpawn);
   machines.acquireMachine.mockReset().mockResolvedValue({ ok: true, target: TARGET });
   machines.releaseMachine.mockReset().mockResolvedValue(true);
+  ec2.ec2KeepWork.mockReset().mockReturnValue(false);
   machines.getMachine.mockReset().mockResolvedValue({ ...TARGET, id: MACHINE.id, kind: "ssh", createdAt: 1, fingerprint: `SHA256:${"a".repeat(43)}` });
   machines.sshCommand.mockReset().mockImplementation(async (_t: unknown, remoteArgv: string[]) => {
     const { shellQuote } = await vi.importActual<typeof import("@/lib/coding-machines")>("@/lib/coding-machines");
@@ -271,6 +275,37 @@ describe("closing a checkout", () => {
     expect(machines.acquireMachine).not.toHaveBeenCalled();
     expect(spawned).toEqual([]);
     expect(machines.releaseMachine).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps an EC2 instance whose work did not come back, and the way to it: a later harvest acquires it again as the workspace's holder", async () => {
+    const remote = await import("@/lib/coding-machines-remote");
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const holder = "coding-team:team-abcdefgh-t1-1";
+    machines.getMachine.mockResolvedValue({ id: MACHINE.id, name: MACHINE.name, kind: "ec2" });
+    ec2.ec2KeepWork.mockImplementation((_machineId, _holder, keep) => keep);
+    const wt = worktree();
+    answer = (s) => (path.basename(s.bin) === "git" ? (fs.writeFileSync(s.argv[s.argv.indexOf("create") + 1], "B"), { code: 0 }) : { code: 0, stdout: "CBM:sent\n" });
+    expect(await remote.sendCheckout({ machine: MACHINE, teamId: "team-abcdefgh", checkout: wt })).toMatchObject({ ok: true });
+    // The machine answers, and the work could not be committed there: kept, instance and all, and the owner is told.
+    cameBack(1);
+    const inner = answer;
+    answer = (s) => (scriptOf(s) === "harvest" ? { code: 1 } : inner(s));
+    expect(await remote.closeCheckout({ machine: MACHINE, teamId: "team-abcdefgh", checkout: wt, bringBack: true }))
+      .toEqual({ reached: true, commits: 0, detail: "the work on the machine could not be committed; kept: work not brought back" });
+    expect(ec2.ec2KeepWork).toHaveBeenLastCalledWith(MACHINE.id, holder, true);
+    expect(sshCalls("wipe")).toEqual([]);
+    expect(machines.releaseMachine).toHaveBeenCalledTimes(1);
+    // A later harvest: that machine acquired again under the workspace's holder, the work brought home, the workspace wiped.
+    answer = inner;
+    expect(await remote.closeCheckout({ machine: MACHINE, teamId: "team-abcdefgh", checkout: wt, bringBack: true })).toEqual({ reached: true, commits: 1, detail: null });
+    expect(machines.acquireMachine.mock.calls).toEqual([[MACHINE.id, holder], [MACHINE.id, holder]]);
+    expect(sshCalls("harvest")).toHaveLength(2);
+    expect(sshCalls("wipe")).toHaveLength(1);
+    expect(ec2.ec2KeepWork).toHaveBeenLastCalledWith(MACHINE.id, holder, false);
+    expect(machines.releaseMachine).toHaveBeenCalledTimes(2);
+    // Home: the way to it goes with it, and it is never acquired again.
+    expect(await remote.closeCheckout({ machine: MACHINE, teamId: "team-abcdefgh", checkout: wt, bringBack: true })).toMatchObject({ reached: false });
+    expect(machines.acquireMachine).toHaveBeenCalledTimes(2);
   });
 
   it("reads a machine lost under a run off its record, and nothing else as one", async () => {

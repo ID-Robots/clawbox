@@ -36,6 +36,7 @@ import path, { untraced } from "@/lib/runtime-path";
 import { get as configGet } from "@/lib/config-store";
 import { processStore } from "@/lib/process-store";
 import { acquireMachine, getMachine, releaseMachine, sshCommand, shellQuote, type SshCommand } from "@/lib/coding-machines";
+import { ec2KeepWork } from "@/lib/coding-machines-ec2";
 import { placedMachineFrom, type PlacedMachine, type PlacementNote } from "@/lib/coding-machines-placement";
 import type { SshTarget } from "@/lib/coding-machines-shape";
 import { GENERATED_ARTIFACT_EXCLUDES, gitIn } from "@/lib/coding-team-worktree";
@@ -280,8 +281,8 @@ interface RemoteSpawnPrep {
 }
 
 interface RemoteState {
-  /** workspace name → the machine it is on and how it was reached when sent. */
-  targets: Map<string, { machineId: string; holder: string; target: SshTarget }>;
+  /** workspace name → the machine it is on and how it was reached when sent; `kept`: on an EC2 instance that keeps its work not brought back. */
+  targets: Map<string, { machineId: string; holder: string; target: SshTarget; kept?: true }>;
   /** run id → its prepared spawn. */
   spawns: Map<string, RemoteSpawnPrep>;
   /** Workspaces closed (wiped, released): no spawn is prepared into one — a later Resume of its run would hold the machine for nothing. */
@@ -451,14 +452,15 @@ export async function sendCheckout(input: { machine: PlacedMachine; teamId: stri
 /**
  * How a workspace's machine is reached now: as it was when the checkout was
  * sent, or — after a restart of the web server — an SSH host asked again under
- * the same holder. An EC2 machine is never re-acquired here: that could start
- * an instance that never held the workspace.
+ * the same holder. An EC2 machine is re-acquired only for a workspace whose
+ * instance was kept with its work (closeCheckout): its holder is handed that
+ * instance or nothing. Any other could start one that never held the workspace.
  */
 async function targetFor(machineId: string, name: string): Promise<SshTarget | null> {
   const known = state.targets.get(name);
-  if (known && known.machineId === machineId) return known.target;
+  if (known && known.machineId === machineId && !known.kept) return known.target;
   const machine = await getMachine(machineId).catch(() => null);
-  if (!machine || machine.kind !== "ssh") return null;
+  if (!machine || (machine.kind !== "ssh" && !(known?.kept && known.machineId === machine.id))) return null;
   const acquired = await acquireMachine(machine.id, remoteHolder(name));
   if (!acquired.ok) return null;
   state.targets.set(name, { machineId: machine.id, holder: remoteHolder(name), target: acquired.target });
@@ -610,8 +612,10 @@ export interface CloseResult {
  * worker (`bringBack`) its leftovers are committed as the box, base..HEAD comes
  * back as a bundle, is fetched into the LOCAL branch and the worktree is
  * fast-forwarded. Then the workspace is wiped — unless that bring-back failed:
- * then it is kept, so work that lives only there is not lost — and, always,
- * the machine released, and the run's connection goes.
+ * then it is kept, so work that lives only there is not lost (on EC2 its
+ * instance is kept with it, `ec2KeepWork`, and so is the way to it, for a
+ * later harvest; the result says "kept: work not brought back") — and,
+ * always, the machine released, and the run's connection goes.
  */
 export async function closeCheckout(input: {
   machine: PlacedMachine;
@@ -629,7 +633,7 @@ export async function closeCheckout(input: {
   state.closed.add(name);
   const target = await targetFor(machine.id, name).catch(() => null);
   if (!target) {
-    state.targets.delete(name);
+    if (!state.targets.get(name)?.kept) state.targets.delete(name);
     await releaseMachine(machine.id, holder).catch(() => false);
     return { reached: false, commits: 0, detail: `${machine.name} could not be reached` };
   }
@@ -650,7 +654,13 @@ export async function closeCheckout(input: {
         console.warn(`[coding-machines] the workspace ${name} on ${machine.name} could not be wiped`);
       }
     }
-    state.targets.delete(name);
+    // Before the release, while its holder still holds the instance.
+    if (ec2KeepWork(machine.id, holder, !harvested)) {
+      state.targets.set(name, { machineId: machine.id, holder, target, kept: true });
+      if (result.detail) result = { ...result, detail: `${result.detail}; kept: work not brought back` };
+    } else {
+      state.targets.delete(name);
+    }
     await releaseMachine(machine.id, holder).catch(() => false);
   }
   return result;

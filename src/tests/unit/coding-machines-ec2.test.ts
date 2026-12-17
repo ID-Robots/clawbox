@@ -655,11 +655,11 @@ describe("warm instances, idle stop and lifetime", () => {
     const instance = aws.state.instances[0];
     await ec2.sweepEc2Machines(Date.now() + 21 * MIN);
     expect(stateOf(instance.InstanceId)).toBe("stopped");
-    // Full: this month's entries, each still counting.
+    // Full: entries that can still cost (another machine's stopped instances, their disks).
     const at = Date.now() - MIN;
     await budget.updateCloudLedger((entries) => {
       for (let n = 0; n < 5_000; n++) {
-        entries.push({ instanceId: `i-${n.toString(16).padStart(17, "0")}`, machineId: MACHINE.id, type: "t3.large", volumeGb: 0, startedAt: at, stoppedAt: at, terminatedAt: at });
+        entries.push({ instanceId: `i-${n.toString(16).padStart(17, "0")}`, machineId: "m-cloud009", type: "t3.large", volumeGb: 0, startedAt: at, stoppedAt: at, terminatedAt: null });
       }
     });
     aws.state.calls = [];
@@ -668,6 +668,74 @@ describe("warm instances, idle stop and lifetime", () => {
     instance.State.Name = "terminated";
     expect(await ec2.ec2Acquire(MACHINE, "run-c")).toEqual({ ok: false, reason: "ledger_unwritable" });
     expect(ops("RunInstances")).toEqual([]);
+  });
+
+  it("lets one of two machines' starts through when the ledger has room for one: no AWS start without its ledger row", async () => {
+    const OTHER: Ec2Machine = { ...MACHINE, id: "m-cloud002", name: "cloud-2" };
+    host.machines = [MACHINE, OTHER];
+    host.secrets.set("MACHINE_CLOUD002_AWS_ACCESS_KEY_ID", KEY_ID);
+    host.secrets.set("MACHINE_CLOUD002_AWS_SECRET_ACCESS_KEY", KEY_SECRET);
+    // Room for one: 4,999 entries that can still cost, and this month's terminated ones, which no longer can and do not count.
+    const at = Date.now() - MIN;
+    await budget.updateCloudLedger((entries) => {
+      for (let n = 0; n < 5_009; n++) {
+        entries.push({ instanceId: `i-${n.toString(16).padStart(17, "0")}`, machineId: "m-cloud009", type: "t3.large", volumeGb: 0, startedAt: at, stoppedAt: at, terminatedAt: n < 4_999 ? null : at });
+      }
+    });
+    // Each launch call takes a while: the other machine's start asks for room meanwhile.
+    aws.state.hook = async (op) => {
+      if (op === "RunInstances") await new Promise((resolve) => setTimeout(resolve, 50));
+    };
+    const results = await Promise.all([ec2.ec2Acquire(MACHINE, "run-a"), ec2.ec2Acquire(OTHER, "run-b")]);
+    expect(results.filter((r) => r.ok)).toHaveLength(1);
+    expect(results.filter((r) => !r.ok)).toEqual([{ ok: false, reason: "ledger_unwritable" }]);
+    // One launch, and it is counted: none ran uncounted, none was ended for want of a row.
+    expect(ops("RunInstances")).toHaveLength(1);
+    expect(ops("TerminateInstances")).toEqual([]);
+    const live = budget.liveLedgerInstances(await budget.readCloudLedger());
+    expect(aws.state.instances.map((i) => live.has(i.InstanceId))).toEqual([true]);
+  });
+
+  it("keeps an instance whose work was not brought back: stopped, never terminated, at its lifetime's end, and handed again to that harvest", async () => {
+    const holder = "coding-team:team-abcdefgh-t1-1";
+    await ec2.ec2Acquire(MACHINE, holder);
+    const instance = aws.state.instances[0];
+    const id = instance.InstanceId;
+    expect(ec2.ec2KeepWork(MACHINE.id, holder, true)).toBe(true);
+    await ec2.ec2Release(MACHINE, holder);
+    // Its lifetime is over.
+    instance.Tags = instance.Tags.map((t) => (t.Key === "clawbox-launched-at" ? { ...t, Value: new Date(Date.now() - 9 * HOUR).toISOString() } : t));
+    aws.state.calls = [];
+    await ec2.sweepEc2Machines();
+    await ec2.sweepEc2Machines(Date.now() + HOUR);
+    expect(ops("TerminateInstances")).toEqual([]);
+    expect(ops("StopInstances").map((c) => (c.input.InstanceIds as string[])[0])).toEqual([id]);
+    expect(stateOf(id)).toBe("stopped");
+    // Its disk is still counted.
+    expect(budget.liveLedgerInstances(await budget.readCloudLedger()).has(id)).toBe(true);
+    // Another task's acquire neither takes it nor ends it: a new instance.
+    expect((await ec2.ec2Acquire(MACHINE, "run-b")).ok).toBe(true);
+    await ec2.ec2Release(MACHINE, "run-b");
+    expect(stateOf(id)).toBe("stopped");
+    expect(ops("RunInstances")).toHaveLength(1);
+    // The later harvest: that same instance, started again — never a new one.
+    aws.state.calls = [];
+    const again = await ec2.ec2Acquire(MACHINE, holder);
+    expect(again.ok).toBe(true);
+    expect(ops("StartInstances").map((c) => (c.input.InstanceIds as string[])[0])).toEqual([id]);
+    expect(ops("RunInstances")).toEqual([]);
+    // Its work came back: under the usual rules again, and its lifetime is over.
+    expect(ec2.ec2KeepWork(MACHINE.id, holder, false)).toBe(false);
+    await ec2.ec2Release(MACHINE, holder);
+    await ec2.sweepEc2Machines();
+    expect(stateOf(id)).toBe("terminated");
+  });
+
+  it("keeps no instance the owner terminated under its holder", async () => {
+    await ec2.ec2Acquire(MACHINE, "run-a");
+    aws.state.instances[0].State.Name = "terminated";
+    await ec2.sweepEc2Machines();
+    expect(ec2.ec2KeepWork(MACHINE.id, "run-a", true)).toBe(false);
   });
 });
 

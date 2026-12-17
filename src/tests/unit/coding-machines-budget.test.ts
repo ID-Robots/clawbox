@@ -220,14 +220,28 @@ describe("the 80% notice", () => {
     expect(notify.announceCloudBudget).toHaveBeenCalledTimes(2);
   });
 
-  it("gives the month back when the notice reached no channel, and tells on the next try", async () => {
-    await lib.setCloudBudgetConfig({ capEur: 200, prices: { instanceHourEur: { "t3.large": 10 }, ebsGbMonthEur: 0 } });
-    await spend(17, "2026-12-01T00:00:00Z");
-    notify.announceCloudBudget.mockResolvedValueOnce(false);
-    expect(await lib.announceCloudBudgetIfDue(T("2026-12-10T00:00:00Z"))).toBe(false);
-    expect(await lib.announceCloudBudgetIfDue(T("2026-12-10T00:03:00Z"))).toBe(true);
-    expect(await lib.announceCloudBudgetIfDue(T("2026-12-10T00:06:00Z"))).toBe(false);
-    expect(notify.announceCloudBudget).toHaveBeenCalledTimes(2);
+  it("gives the month back when the notice reached no channel, and tries it again only 30 minutes later, whoever asks", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: T("2026-12-10T00:00:00Z") });
+    try {
+      await lib.setCloudBudgetConfig({ capEur: 200, prices: { instanceHourEur: { "t3.large": 10 }, ebsGbMonthEur: 0 } });
+      await spend(17, "2026-12-01T00:00:00Z");
+      notify.announceCloudBudget.mockResolvedValueOnce(false);
+      // Failed now, from a sweep that began 10 minutes ago: the 30 minutes count from now.
+      expect(await lib.announceCloudBudgetIfDue(T("2026-12-09T23:50:00Z"))).toBe(false);
+      // An acquire or a release asks between sweeps, a sweep at its own time: no new try yet.
+      vi.setSystemTime(T("2026-12-10T00:03:00Z"));
+      expect(await lib.announceCloudBudgetIfDue()).toBe(false);
+      expect(await lib.announceCloudBudgetIfDue(T("2026-12-10T00:29:00Z"))).toBe(false);
+      expect(notify.announceCloudBudget).toHaveBeenCalledTimes(1);
+      vi.setSystemTime(T("2026-12-10T00:30:00Z"));
+      expect(await lib.announceCloudBudgetIfDue()).toBe(true);
+      // Told: never again this month.
+      vi.setSystemTime(T("2026-12-10T02:00:00Z"));
+      expect(await lib.announceCloudBudgetIfDue()).toBe(false);
+      expect(notify.announceCloudBudget).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("never gives a month back over a newer month's claim, nor claims an older month over it", async () => {

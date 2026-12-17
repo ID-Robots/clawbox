@@ -307,16 +307,22 @@ export async function setCloudBudgetConfig(input: { capEur?: unknown; prices?: u
 
 // ── the 80% notice ─────────────────────────────────────────────────────────
 
+/** After a notice that reached no channel, that month is not tried again for this long — whoever asks. */
+const NOTICE_RETRY_MS = 30 * 60_000;
+const noticeState = processStore<{ retry: { month: string; at: number } | null }>(`coding-machines-notice:${LEDGER_PATH}`, () => ({ retry: null }));
+
 /**
  * Tell the owner, once a month, that the cloud budget passed 80% (or the cap).
  * The month is claimed in the config store before anything is sent, so two
  * callers at once tell once. A notice that reached no channel gives the claim
- * back: the next sweep (or acquire, or release) tries again. Answers whether
- * this call told.
+ * back, and that month is tried again only NOTICE_RETRY_MS later (in memory),
+ * whether a sweep, an acquire or a release asks. Answers whether this call told.
  */
 export async function announceCloudBudgetIfDue(now: number = Date.now()): Promise<boolean> {
   const status = await cloudBudgetStatus(now);
   if (status.level === "ok" || status.unreadable) return false;
+  const retry = noticeState.retry;
+  if (retry && retry.month === status.month && now < retry.at) return false;
   let previous: unknown;
   try {
     // Read and claimed in one synchronous step: this month or a newer one already claimed tells nothing.
@@ -340,6 +346,9 @@ export async function announceCloudBudgetIfDue(now: number = Date.now()): Promis
     console.error("[coding-machines] cloud budget notice failed:", err instanceof Error ? err.message : err);
   }
   if (delivered === false) {
+    // Set before the claim is given back: no caller slips in between. Counted
+    // from the failure (a sweep's `now` is when it began, maybe long before).
+    noticeState.retry = { month: status.month, at: Math.max(now, Date.now()) + NOTICE_RETRY_MS };
     await giveBack();
     return false;
   }
@@ -496,9 +505,10 @@ export function ledgerStarted(input: {
 }): Promise<void> {
   return updateCloudLedger((entries) => {
     if (openLedgerEntry(entries, input.instanceId)) return;
-    // A full ledger of entries that still count: refused (the caller ends the
-    // instance) rather than an entry the budget could not keep.
-    if (entries.filter((e) => !prunable(e, input.at)).length >= MAX_LEDGER_ENTRIES) throw new Error("The coding Machines' cloud ledger is full.");
+    // A full ledger of entries that can still cost — a live instance's; a
+    // terminated one's no longer can, whatever its month: refused (the caller
+    // ends the instance) rather than an entry the budget could not keep.
+    if (entries.filter((e) => e.terminatedAt === null).length >= MAX_LEDGER_ENTRIES) throw new Error("The coding Machines' cloud ledger is full.");
     const hostKey = input.hostKey ?? ledgerHostKey(entries, input.instanceId) ?? undefined;
     entries.push({
       instanceId: input.instanceId,
@@ -514,13 +524,14 @@ export function ledgerStarted(input: {
 }
 
 /**
- * Whether ledgerStarted has room for one more entry at `at` — asked before an
- * AWS start, so a full (or unreadable) ledger refuses the start instead of
- * refusing to count one that already runs.
+ * Whether ledgerStarted has room for one more entry — asked before an AWS
+ * start, so a full (or unreadable) ledger refuses the start instead of
+ * refusing to count one that already runs. Asked, started and written in one
+ * turn across every machine (coding-machines-ec2.ts startTurn).
  */
-export async function cloudLedgerHasRoom(at: number): Promise<boolean> {
+export async function cloudLedgerHasRoom(): Promise<boolean> {
   try {
-    return (await readCloudLedger()).filter((e) => !prunable(e, at)).length < MAX_LEDGER_ENTRIES;
+    return (await readCloudLedger()).filter((e) => e.terminatedAt === null).length < MAX_LEDGER_ENTRIES;
   } catch {
     return false;
   }
