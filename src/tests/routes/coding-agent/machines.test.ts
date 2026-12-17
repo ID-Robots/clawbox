@@ -114,7 +114,7 @@ describe("who may call", () => {
     for (const auth of [owner(), agent()]) {
       const res = await routes.main.GET(request("GET", "", auth));
       expect(res.status).toBe(200);
-      expect(await res.json()).toEqual({ machines: [] });
+      expect(await res.json()).toEqual({ machines: [], budget: expect.objectContaining({ capEur: 200, spentEur: 0, level: "ok" }) });
     }
   });
 

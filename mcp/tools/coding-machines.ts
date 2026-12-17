@@ -80,6 +80,28 @@ export function machineRow(m: MachineView): Record<string, unknown> {
   };
 }
 
+/** The month's cloud budget as the machines route answers it (src/lib/coding-machines-budget.ts). */
+interface CloudBudgetLine {
+  month?: unknown;
+  capEur?: unknown;
+  spentEur?: unknown;
+  leftEur?: unknown;
+  forecastEur?: unknown;
+  level?: unknown;
+}
+
+const isAmount = (n: unknown): n is number => typeof n === "number" && Number.isFinite(n);
+
+/** One line: the EC2 spending this month against the owner's cap. Null when the route sent none. */
+export function cloudBudgetLine(b: CloudBudgetLine | undefined): string | null {
+  if (!b || typeof b.month !== "string" || ![b.capEur, b.spentEur, b.leftEur, b.forecastEur].every(isAmount)) return null;
+  const eur = (n: number) => `EUR ${n.toFixed(2)}`;
+  const level = b.level === "capped"
+    ? " CAPPED: no EC2 instance starts until the owner raises the cap or the month ends."
+    : b.level === "warn" ? " Over 80% of the cap." : "";
+  return `Cloud budget ${b.month}: ${eur(b.spentEur as number)} of ${eur(b.capEur as number)} spent, ${eur(b.leftEur as number)} left, forecast ${eur(b.forecastEur as number)} (EC2 only; SSH hosts cost nothing).${level}`;
+}
+
 function need(args: Record<string, unknown>, fields: string[], kind: string): void {
   const missing = fields.filter((f) => args[f] === undefined || args[f] === "");
   if (missing.length) {
@@ -98,10 +120,14 @@ export function registerCodingMachineTools(reg: Registrar, ctx: Pick<McpContext,
     {},
     { editions: ["openclaw", "hermes"], readOnly: true, maxChars: LIST_MAX_CHARS },
     async () => {
-      const data = await apiGet<{ machines?: MachineView[] }>(MACHINES, { timeoutMs: 15_000, rules: MACHINE_RULES });
+      const data = await apiGet<{ machines?: MachineView[]; budget?: CloudBudgetLine }>(MACHINES, { timeoutMs: 15_000, rules: MACHINE_RULES });
       const machines = data.machines ?? [];
-      if (!machines.length) return text(`No machines yet: every coding run works on this ClawBox. coding_machine_add adds one. ${SETTINGS_NEXT}`);
-      return json(machines.map(machineRow));
+      const budget = cloudBudgetLine(data.budget);
+      if (!machines.length) {
+        return text(`No machines yet: every coding run works on this ClawBox. coding_machine_add adds one. ${SETTINGS_NEXT}${budget ? `\n${budget}` : ""}`);
+      }
+      if (!budget) return json(machines.map(machineRow));
+      return text(`${budget}\n${JSON.stringify(machines.map(machineRow), null, 2)}`);
     },
   );
 

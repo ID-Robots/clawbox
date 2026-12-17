@@ -183,6 +183,17 @@ describe("coding_machine_list, _remove, _test", () => {
     expect(Object.keys(rows[0])).not.toContain("hostKey");
   });
 
+  it("leads with one line of the month's cloud budget when the route sends it", async () => {
+    const budget = { month: "2026-12", capEur: 200, spentEur: 171.5, leftEur: 28.5, forecastEur: 240, level: "warn" };
+    apiGet.mockResolvedValueOnce({ machines: [SSH_VIEW], budget });
+    const out = (await harness().call("coding_machine_list", {})) as { text: string };
+    const [line, ...rest] = out.text.split("\n");
+    expect(line).toBe("Cloud budget 2026-12: EUR 171.50 of EUR 200.00 spent, EUR 28.50 left, forecast EUR 240.00 (EC2 only; SSH hosts cost nothing). Over 80% of the cap.");
+    expect(JSON.parse(rest.join("\n"))).toEqual([expect.objectContaining({ name: "build-pc" })]);
+    apiGet.mockResolvedValueOnce({ machines: [], budget: { ...budget, level: "capped" } });
+    expect(((await harness().call("coding_machine_list", {})) as { text: string }).text).toMatch(/^No machines yet[^\n]*\nCloud budget 2026-12: .* CAPPED/);
+  });
+
   it("says when there are none", async () => {
     apiGet.mockResolvedValueOnce({ machines: [] });
     expect(((await harness().call("coding_machine_list", {})) as { text: string }).text).toMatch(/^No machines yet/);

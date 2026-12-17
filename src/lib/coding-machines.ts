@@ -35,7 +35,7 @@ import { DATA_DIR } from "@/lib/config-store";
 import { processStore } from "@/lib/process-store";
 import { deleteDeviceSecret, listDeviceSecretNames, readDeviceSecret, setDeviceSecret } from "@/lib/project-secrets";
 import { SecretStoreError } from "@/lib/project-secrets-shape";
-import { ec2Acquire, ec2Release, ec2Test } from "@/lib/coding-machines-ec2";
+import { ec2Acquire, ec2Forget, ec2Release, ec2Test, ec2TestMessage } from "@/lib/coding-machines-ec2";
 import {
   AWS_ACCESS_KEY_ID_RE,
   AWS_SECRET_ACCESS_KEY_RE,
@@ -580,6 +580,19 @@ async function runOverSsh(target: SshTarget, remoteArgv: readonly string[], time
   }
 }
 
+/**
+ * One `true` over SSH with the pinned key: null when the machine answered, why
+ * not otherwise. What an EC2 instance's boot is waited on with.
+ */
+export async function sshReachable(target: SshTarget, timeoutMs = 20_000): Promise<MachineTestFailure | null> {
+  try {
+    const result = await runOverSsh(target, ["true"], timeoutMs);
+    return result.code === 0 && !result.timedOut ? null : sshFailure(result);
+  } catch (err) {
+    return err instanceof MachineError && err.kind === "no_key" ? "no_key" : "failed";
+  }
+}
+
 /** Why ssh failed, from what it said — a word, never the text. */
 function sshFailure(result: RunResult): MachineTestFailure {
   if (result.timedOut) return "timeout";
@@ -754,6 +767,14 @@ export async function removeMachine(idOrName: unknown): Promise<Machine> {
     }
     state.removing.add(machine.id);
     try {
+      if (machine.kind === "ec2") {
+        // Its instances go before its AWS keys do: afterwards nothing could end them.
+        // Keys AWS refuses (or that are gone) could not end them either.
+        const forgot = await ec2Forget(machine);
+        if (!forgot.ok && forgot.reason !== "no_key" && forgot.reason !== "aws_auth") {
+          throw new MachineError("unreachable", `This ClawBox could not terminate the EC2 instances of "${machine.name}" (${forgot.reason}); nothing was removed. Try again.`);
+        }
+      }
       // The secrets first: a machine whose secrets could not be deleted stays
       // listed, so the owner can see it and try again — never a key with no row.
       for (const name of secretNamesOf(machine)) {
@@ -881,7 +902,8 @@ function gb(mb: number): string {
 
 /** The test's outcome in one sentence: what was found, never what a remote program printed beyond a version. */
 export function machineTestMessage(machine: Machine, test: MachineTest): string {
-  const where = machine.kind === "ssh" ? `${machine.user}@${machine.host}:${machine.port}` : `${machine.region}`;
+  if (machine.kind === "ec2") return ec2TestMessage(machine, test);
+  const where = `${machine.user}@${machine.host}:${machine.port}`;
   const tools = () => {
     const missing = [!test.git && "git", !test.node && "node", !test.claude && "Claude Code"].filter(Boolean);
     return missing.length ? `missing: ${missing.join(", ")}` : "git, node and Claude Code are there";
@@ -890,7 +912,7 @@ export function machineTestMessage(machine: Machine, test: MachineTest): string 
     case null:
       return `"${machine.name}" is ready: reachable, ${test.diskFreeMb === null ? "disk free unknown" : `${gb(test.diskFreeMb)} GB free`}, git ${test.git}, node ${test.node}, Claude Code ${test.claude}${test.installedClaude ? " (installed by this test)" : ""}.`;
     case "host_key_changed":
-      return `${where} no longer presents the host key saved for "${machine.name}" (${machine.kind === "ssh" ? machine.fingerprint : "pinned"}). Nothing was changed. If that machine was reinstalled, remove it and add it again to read its new key; otherwise do not connect to it.`;
+      return `${where} no longer presents the host key saved for "${machine.name}" (${machine.fingerprint}). Nothing was changed. If that machine was reinstalled, remove it and add it again to read its new key; otherwise do not connect to it.`;
     case "auth":
       return `${where} refused the saved private key for "${machine.name}".`;
     case "unreachable":
@@ -940,16 +962,20 @@ export async function testMachine(idOrName: unknown): Promise<MachineTestOutcome
   const machine = await getMachine(idOrName);
   if (!machine) throw new MachineError("not_found", "There is no such machine.");
   let test: MachineTest;
+  let message: string | undefined;
   if (machine.kind === "ec2") {
     const result = await ec2Test(machine);
-    test = result.ok
-      ? result.test
-      : failedTest((MACHINE_TEST_FAILURES as readonly string[]).includes(result.reason) ? (result.reason as MachineTestFailure) : "failed");
+    if (result.ok) {
+      test = result.test;
+      message = result.message;
+    } else {
+      test = failedTest((MACHINE_TEST_FAILURES as readonly string[]).includes(result.reason) ? (result.reason as MachineTestFailure) : "failed");
+    }
   } else {
     test = await testSshMachine(machine);
   }
   await recordTest(machine.id, test);
-  return { test, message: machineTestMessage(machine, test) };
+  return { test, message: message ?? machineTestMessage(machine, test) };
 }
 
 // ── holders ────────────────────────────────────────────────────────────────

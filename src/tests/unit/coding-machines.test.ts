@@ -70,6 +70,17 @@ vi.mock("child_process", async (importOriginal) => {
   return { ...actual, default: { ...actual, spawn }, spawn };
 });
 
+// The AWS side (src/lib/coding-machines-ec2.ts) has its own suite; here only
+// what this module hands it and does with its answers.
+const ec2 = vi.hoisted(() => ({
+  ec2Acquire: vi.fn(),
+  ec2Release: vi.fn(),
+  ec2Test: vi.fn(),
+  ec2Forget: vi.fn(),
+  ec2TestMessage: vi.fn(() => "ec2 test message"),
+}));
+vi.mock("@/lib/coding-machines-ec2", () => ec2);
+
 // ── throwaway keys, made fresh for each run ────────────────────────────────
 
 function sshString(b: Buffer): Buffer {
@@ -363,22 +374,67 @@ describe("holders", () => {
   });
 });
 
-describe("EC2 machines (stub until the EC2 task)", () => {
+describe("EC2 machines (the AWS side is src/lib/coding-machines-ec2.ts)", () => {
   // Assembled, so no source line has the shape of a real key id.
   const AWS = { accessKeyId: `${"AK"}IA${"EXAMPLE".padEnd(16, "0")}`, secretAccessKey: `EXAMPLE${"0".repeat(31)}+/` };
+  const TARGET = { machineId: "", name: "cloud", host: "203.0.113.30", port: 22, user: "ubuntu", hostKey: "203.0.113.30 ssh-ed25519 AAAA" };
+  const addCloud = () => lib.addEc2Machine({ name: "cloud", region: "eu-central-1", instanceTypes: ["t3.large"], ami: "ami-0123456789abcdef0", ...AWS });
 
-  it("keeps the AWS keys in the secret store and answers ec2_not_ready to acquire and test", async () => {
-    const view = await lib.addEc2Machine({ name: "cloud", region: "eu-central-1", instanceTypes: ["t3.large"], ami: "ami-0123456789abcdef0", ...AWS });
+  beforeEach(() => {
+    for (const fn of [ec2.ec2Acquire, ec2.ec2Release, ec2.ec2Test, ec2.ec2Forget]) fn.mockReset();
+    ec2.ec2Forget.mockResolvedValue({ ok: true });
+    ec2.ec2Release.mockResolvedValue({ ok: true });
+  });
+
+  it("keeps the AWS keys in the secret store, never in the file or a view", async () => {
+    const view = await addCloud();
     expect(view).toMatchObject({ kind: "ec2", volumeGb: 30, idleMinutes: 20, ttlHours: 8, user: "ubuntu", hasKey: true });
     const file = fs.readFileSync(storePath(), "utf8");
     expect(file).not.toContain(AWS.secretAccessKey);
     expect(file).not.toContain(AWS.accessKeyId);
     expect(JSON.stringify(view)).not.toContain(AWS.secretAccessKey);
-    expect(await lib.acquireMachine(view.id, "run-a")).toEqual({ ok: false, reason: "ec2_not_ready" });
+  });
+
+  it("hands acquire and release to the EC2 driver; a refusal frees the machine", async () => {
+    const view = await addCloud();
+    ec2.ec2Acquire.mockResolvedValueOnce({ ok: false, reason: "budget_capped" });
+    expect(await lib.acquireMachine(view.id, "run-a")).toEqual({ ok: false, reason: "budget_capped" });
     expect(lib.isMachineFree(view.id)).toBe(true);
-    expect((await lib.testMachine("cloud")).test).toMatchObject({ ok: false, failure: "ec2_not_ready" });
+    ec2.ec2Acquire.mockResolvedValueOnce({ ok: true, target: { ...TARGET, machineId: view.id } });
+    expect(await lib.acquireMachine(view.id, "run-a")).toEqual({ ok: true, target: { ...TARGET, machineId: view.id } });
+    expect(ec2.ec2Acquire).toHaveBeenLastCalledWith(expect.objectContaining({ id: view.id, kind: "ec2" }), "run-a");
+    expect(lib.isMachineFree(view.id)).toBe(false);
+    expect(await lib.acquireMachine(view.id, "run-b")).toEqual({ ok: false, reason: "busy" });
+    expect(await lib.releaseMachine(view.id, "run-a")).toBe(true);
+    expect(ec2.ec2Release).toHaveBeenCalledWith(expect.objectContaining({ id: view.id }), "run-a");
+    expect(lib.isMachineFree(view.id)).toBe(true);
+  });
+
+  it("records the driver's test and says its sentence", async () => {
+    const view = await addCloud();
+    const test = { at: 1, ok: true, reachable: true, diskFreeMb: null, git: null, node: null, claude: null, installedClaude: false, failure: null };
+    ec2.ec2Test.mockResolvedValueOnce({ ok: true, test, message: "dry run passed" });
+    expect(await lib.testMachine("cloud")).toEqual({ test, message: "dry run passed" });
+    expect((await lib.machineView(view.id))?.healthy).toBe(true);
+  });
+
+  it("terminates the machine's instances before its keys go, and keeps it when AWS could not be asked", async () => {
+    const view = await addCloud();
+    ec2.ec2Forget.mockResolvedValueOnce({ ok: false, reason: "aws_unreachable" });
+    await expect(lib.removeMachine("cloud")).rejects.toMatchObject({ kind: "unreachable" });
+    expect(await secrets.listDeviceSecretNames("@coding-machines")).toHaveLength(2);
+    expect((await lib.machineViews()).map((m) => m.name)).toEqual(["cloud"]);
     await lib.removeMachine(view.id);
+    expect(ec2.ec2Forget).toHaveBeenCalledTimes(2);
     expect(await secrets.listDeviceSecretNames("@coding-machines")).toEqual([]);
+    expect(await lib.machineViews()).toEqual([]);
+  });
+
+  it("removes a machine whose AWS keys AWS refuses: nothing could end its instances anyway", async () => {
+    await addCloud();
+    ec2.ec2Forget.mockResolvedValueOnce({ ok: false, reason: "aws_auth" });
+    await lib.removeMachine("cloud");
+    expect(await lib.machineViews()).toEqual([]);
   });
 });
 
