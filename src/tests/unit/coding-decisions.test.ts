@@ -21,6 +21,8 @@ vi.mock("@/lib/config-store", async (importOriginal) => {
 });
 const ring = vi.hoisted(() => ({ pushPendingAction: vi.fn(async (action: Record<string, unknown>, id?: string) => ({ ...action, id, ts: 1 })) }));
 vi.mock("@/lib/pending-actions", () => ring);
+// Never the real chat, even for a notice still in flight after a test restored the switch.
+vi.mock("@/lib/owner-telegram", () => ({ notifyOwnerTelegram: vi.fn(async () => undefined) }));
 const engine = vi.hoisted(() => ({
   getRun: vi.fn(),
   queueRunMessage: vi.fn(),
