@@ -242,6 +242,9 @@ describe("the Machines card", () => {
     set("region", "eu-central-1");
     set("types", "t3.large, t3.xlarge");
     set("image", "ami-0123456789abcdef0");
+    // The image's own login user: `ubuntu` unless the owner says otherwise.
+    expect((screen.getByTestId("coding-agent-machine-ec2-user") as HTMLInputElement).value).toBe("ubuntu");
+    set("user", "ec2-user");
     set("key-id", AWS_KEY_ID);
     set("secret", AWS_SECRET);
     expect((screen.getByTestId("coding-agent-machine-ec2-secret") as HTMLInputElement).type).toBe("password");
@@ -253,6 +256,7 @@ describe("the Machines card", () => {
       region: "eu-central-1",
       instanceTypes: ["t3.large", "t3.xlarge"],
       ami: "ami-0123456789abcdef0",
+      user: "ec2-user",
       idleMinutes: 20,
       ttlHours: 8,
       accessKeyId: AWS_KEY_ID,
@@ -349,6 +353,20 @@ describe("the monthly cloud budget", () => {
     fireEvent.click(within(box).getByTestId("coding-agent-machines-budget-cap-save"));
     await waitFor(() => expect(calls).toContainEqual({ url: "/setup-api/coding-agent/machines/budget", method: "POST", body: { capEur: 300 } }));
     await waitFor(() => expect(within(box).getByTestId("coding-agent-machines-budget-left")).toHaveTextContent("€287.70"));
+  });
+
+  it("reads the figures again every minute while it stays open, never the cap the owner is editing", async () => {
+    const timers = vi.spyOn(globalThis, "setInterval");
+    render(<CodingAgentMachinesCard />);
+    const box = await screen.findByTestId("coding-agent-machines-budget");
+    fireEvent.change(within(box).getByTestId("coding-agent-machines-budget-cap"), { target: { value: "300" } });
+    // An EC2 instance ran meanwhile.
+    budget = { ...budget, spentEur: 20.5, leftEur: 179.5, forecastEur: 61.5 };
+    await waitFor(() => expect(timers.mock.calls.some((c) => c[1] === 60_000)).toBe(true));
+    (timers.mock.calls.find((c) => c[1] === 60_000)![0] as () => void)();
+    await waitFor(() => expect(within(box).getByTestId("coding-agent-machines-budget-spent")).toHaveTextContent("€20.50"));
+    expect(within(box).getByTestId("coding-agent-machines-budget-forecast")).toHaveTextContent("€61.50");
+    expect((within(box).getByTestId("coding-agent-machines-budget-cap") as HTMLInputElement).value).toBe("300");
   });
 
   it("warns at 80% and says nothing new starts once it is capped", async () => {

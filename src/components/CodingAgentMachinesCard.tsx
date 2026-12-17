@@ -30,13 +30,15 @@
 
 import { useCallback, useEffect, useState, type CSSProperties, type ReactNode } from "react";
 import { useT } from "@/lib/i18n";
-import { EC2_DEFAULTS, MAX_MACHINES, type MachineTest, type MachineTestFailure, type MachineView } from "@/lib/coding-machines-shape";
+import { DEFAULT_EC2_USER, EC2_DEFAULTS, MAX_MACHINES, type MachineTest, type MachineTestFailure, type MachineView } from "@/lib/coding-machines-shape";
 import type { CloudBudgetStatus, CloudPrices } from "@/lib/coding-machines-budget";
 import { BTN_DANGER, BTN_QUIET, BTN_SECONDARY, CARD, FIELD, INSET_SURFACE } from "./coding-agent-ui";
 import HelpTip from "./HelpTip";
 import { timeAgo } from "./clawkeep-ui";
 
 const BASE = "/setup-api/coding-agent/machines";
+/** How often the open card reads the budget again: an EC2 instance's spend moves while it runs. */
+const BUDGET_REFRESH_MS = 60_000;
 
 type Translate = (key: string, params?: Record<string, string | number>) => string;
 
@@ -155,6 +157,7 @@ const EMPTY_EC2 = {
   region: "",
   types: "",
   image: "",
+  user: DEFAULT_EC2_USER,
   subnet: "",
   securityGroup: "",
   idle: String(EC2_DEFAULTS.idleMinutes),
@@ -231,6 +234,17 @@ export default function CodingAgentMachinesCard({ onMachines, enabled = true, to
     });
     return () => { live = false; };
   }, [load, enabled]);
+
+  // The spend moves while the card is open (an EC2 instance running): the
+  // figures are read again every minute — never the cap or price drafts.
+  useEffect(() => {
+    if (!enabled || !loaded) return;
+    let live = true;
+    const timer = setInterval(() => {
+      void call(`${BASE}/budget`).then((r) => { if (live && r.ok && r.data) applyBudget(r.data.budget, null, false); }, () => {});
+    }, BUDGET_REFRESH_MS);
+    return () => { live = false; clearInterval(timer); };
+  }, [enabled, loaded, applyBudget]);
 
   // The panel's placement selects offer each machine by name.
   useEffect(() => {
@@ -319,6 +333,7 @@ export default function CodingAgentMachinesCard({ onMachines, enabled = true, to
       region: ec2.region.trim(),
       instanceTypes: ec2.types.split(/[\s,]+/).filter(Boolean),
       ...(image.startsWith("ami-") ? { ami: image } : image ? { launchTemplate: image } : {}),
+      ...(ec2.user.trim() ? { user: ec2.user.trim() } : {}),
       ...(ec2.subnet.trim() ? { subnetId: ec2.subnet.trim() } : {}),
       ...(ec2.securityGroup.trim() ? { securityGroupId: ec2.securityGroup.trim() } : {}),
       idleMinutes: numberOrDefault(ec2.idle),
@@ -607,6 +622,7 @@ export default function CodingAgentMachinesCard({ onMachines, enabled = true, to
             ["region", "codingAgent.machines.region", "codingAgent.machines.regionPlaceholder"],
             ["types", "codingAgent.machines.instanceTypes", "codingAgent.machines.instanceTypesPlaceholder"],
             ["image", "codingAgent.machines.image", "codingAgent.machines.imagePlaceholder"],
+            ["user", "codingAgent.machines.user", null],
             ["subnet", "codingAgent.machines.subnet", null],
             ["securityGroup", "codingAgent.machines.securityGroup", null],
           ] as const).map(([key, labelKey, placeholderKey]) => (

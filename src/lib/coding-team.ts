@@ -624,14 +624,16 @@ async function placeTeamRun(board: TeamBoard, role: PlacedRole, task: Pick<TeamT
  * A run placed on a machine gets its checkout THERE before it starts
  * (coding-machines-remote.ts): the machine acquired, the checkout's branch
  * sent and cloned. Decided before anything is acquired: a role whose
- * credential cannot travel, or a run with no checkout of its own (a team
- * working in place), stays on the box as `not_remote_capable`; a machine that
- * cannot take the checkout puts the run on the box with why. Never throws.
+ * credential cannot travel, a run with no checkout of its own (a team
+ * working in place), or a run of a team given files (they are on the box
+ * only, in each run's inputs folder) stays on the box as `not_remote_capable`;
+ * a machine that cannot take the checkout puts the run on the box with why.
+ * Never throws.
  */
 async function sendToMachine(board: TeamBoard, role: PlacedRole, placed: TeamPlacement, checkout: { path: string; branch: string } | null): Promise<TeamPlacement> {
   if (!placed.machine) return placed;
   const onBox = (note: PlacementNote): TeamPlacement => ({ machine: null, note, release: placed.release });
-  if (!checkout || !(await remoteCapableRole(role).catch(() => false))) return onBox("not_remote_capable");
+  if (!checkout || board.inputs?.length || !(await remoteCapableRole(role).catch(() => false))) return onBox("not_remote_capable");
   const sent = await sendCheckout({ machine: placed.machine, teamId: board.id, checkout }).catch((): { ok: false; note: PlacementNote } => ({ ok: false, note: "machine_lost" }));
   return sent.ok ? placed : onBox(sent.note);
 }
@@ -2925,6 +2927,16 @@ async function finishWork(team: LiveTeam, task: TeamTask, source: CodingRunSourc
     const count = Number.parseInt(ahead.stdout.trim(), 10);
     const carried = ahead.code !== 0 || !Number.isFinite(count) || count > 0;
     await removeWorktree(board.directory, worktree.path);
+    // Stop, or a reopened dependency, may have come during the probe or the
+    // removal: the board is not touched after a Stop, and a hold is this
+    // attempt's — never left for the next worker to be set aside by.
+    if (team.stopRequested) return false;
+    const heldNow = team.held.get(task.task_id);
+    if (heldNow) {
+      team.held.delete(task.task_id);
+      bus.send(SYSTEM, { type: "hold", task_id: task.task_id, dependency: heldNow.dependency, reason: heldNow.reason });
+      return true;
+    }
     bus.send(SYSTEM, {
       type: "machine_reopen",
       task_id: task.task_id,
@@ -3223,6 +3235,9 @@ async function adoptReview(team: LiveTeam, task: TeamTask, source: CodingRunSour
   // run under way was its checker (`checkerApplies`), never a reviewer.
   const mode: ReviewMode = board.shape?.review ?? "each";
   const checkerMode = mode !== "each" && task.acceptance !== null;
+  // Its machine lost under it (coding-machines-remote.ts): the review done
+  // again runs on the box, as on the live path (`reviewIn`).
+  let machineLost = false;
   if (task.reviewRunId) {
     let settled = await settle(team, task.reviewRunId);
     // Its re-ask (verdictOf), cast after it for the same task, carries the
@@ -3235,6 +3250,7 @@ async function adoptReview(team: LiveTeam, task: TeamTask, source: CodingRunSour
     const reviewedOn = placedMachineFrom((settled ?? getRun(task.reviewRunId))?.machine);
     if (reviewedOn && board.branch) {
       await closeOnMachine(board, reviewedOn, { path: path.join(board.directory, WORKTREES_DIR, `review-${task.task_id}-${task.attempts}`) }, { bringBack: false, runIds: [task.reviewRunId, ...(reask ? [reask.id] : [])] });
+      machineLost = !!settled && remoteRunLost(settled);
     }
     if (team.stopRequested) return false;
     if (board.branch) {
@@ -3277,7 +3293,7 @@ async function adoptReview(team: LiveTeam, task: TeamTask, source: CodingRunSour
     bus.send(REVIEWER, { type: "review", task_id: task.task_id, verdict: "accepted", notes: ruleNotes(mode) });
     return true;
   }
-  const verdict = await reviewTask(team, task, source, { files, report: task.result ?? "", strayed: outsideHint(files, task.files_hint) }, starting, { workerRunId: workerId, ...(checkerMode ? { checker: true } : {}) });
+  const verdict = await reviewTask(team, task, source, { files, report: task.result ?? "", strayed: outsideHint(files, task.files_hint) }, starting, { workerRunId: workerId, ...(checkerMode ? { checker: true } : {}), ...(machineLost ? { machineLost } : {}) });
   if (team.stopRequested) return false;
   if (!underReview(board, task.task_id)) return true;
   postVerdict(team, task.task_id, verdict);
@@ -3317,8 +3333,9 @@ async function adoptReview(team: LiveTeam, task: TeamTask, source: CodingRunSour
  * whose task's checks are worth a run (`checkerApplies`) gets a CHECKER here
  * instead, in the same throwaway checkout, on the checker's brief, whose list
  * alone is the verdict. `opts.workerRunId` is what the round hook is asked with.
+ * `opts.machineLost`: the review it does again lost its machine (`adoptReview`), so it runs on the box.
  */
-async function reviewTask(team: LiveTeam, task: TeamTask, source: CodingRunSource, work: { files: string[]; report: string; strayed: string[] }, starting: ReadonlySet<string>, opts: { workerRunId: string | null; checker?: boolean } = { workerRunId: null }): Promise<Ruled> {
+async function reviewTask(team: LiveTeam, task: TeamTask, source: CodingRunSource, work: { files: string[]; report: string; strayed: string[] }, starting: ReadonlySet<string>, opts: { workerRunId: string | null; checker?: boolean; machineLost?: boolean } = { workerRunId: null }): Promise<Ruled> {
   const { board, bus } = team;
   const role: RunTeam = { id: board.id, role: "reviewer", taskId: task.task_id };
   const who = opts.checker ? "checker" : "reviewer";
@@ -3354,7 +3371,7 @@ async function reviewIn(
   role: RunTeam,
   shell: ReviewCheckout | null,
   noReviewer: (reason: string) => { verdict: "accepted"; notes: string },
-  opts: { workerRunId: string | null; checker?: boolean },
+  opts: { workerRunId: string | null; checker?: boolean; machineLost?: boolean },
 ): Promise<Ruled> {
   const { board, bus } = team;
   // Where the review went: a re-ask continues its session there (the session is where its run ran).
@@ -3364,7 +3381,7 @@ async function reviewIn(
   // is over (below). A machine lost under the review hands it to the box once.
   const checkout = shell ? { path: shell.folder, branch: workerBranchName(board.id, `review-${task.task_id}`, task.attempts) } : null;
   let sentTo = null as PlacedMachine | null;
-  let lostOnce = false;
+  let lostOnce = opts.machineLost === true;
   const remoteRuns: string[] = [];
   const mode: ReviewMode = board.shape?.review ?? "each";
   // A checker stands in a shell, or — with no team branch to check out — in
@@ -4610,6 +4627,15 @@ function holdDependents(team: LiveTeam, delivered: Delivered): void {
           ? { id: m.task_id, reason: `re-offered for the final review's findings — ${firstLine(m.notes, 300)}` }
           : null;
   if (!reopened) return;
+  // A task its machine dropped, waiting to go on from the lost attempt's
+  // branch (`workTask`): that branch was built on the result just reopened, so
+  // the next attempt starts from the team branch instead. The branch stays in git.
+  for (const waiting of board.tasks) {
+    if (waiting.status !== "pending" || !waiting.depends_on.includes(reopened.id) || !waiting.machineLoss?.branch) continue;
+    waiting.machineLoss = { ...waiting.machineLoss, branch: null };
+    if (waiting.review) waiting.review = { ...waiting.review, notes: `The coding machine the previous worker ran on was lost mid-run, and ${reopened.id}, which that attempt was built on, has been reopened since. Start the task afresh.` };
+    saveBoard(board);
+  }
   for (const dependent of startedDependents(board, reopened.id)) {
     if (dependent.status === "in_progress") {
       if (team.held.has(dependent.task_id)) continue;

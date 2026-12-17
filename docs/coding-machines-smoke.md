@@ -58,10 +58,11 @@ own, and never paste real ones into an issue, a pull request or a commit.
 ## 1. SSH host
 
 1. Settings → Coding Agent, the "Remote machines" card → **Add SSH host**: name `smoke-ssh`,
-   host `203.0.113.10`, port `22`, user `smoke`. Press **Read the host key**.
+   host `203.0.113.10`, port `22`, user `smoke`, and paste the private key
+   (`smoke-key`, the whole file): the card asks for every field before it
+   reads the key. Press **Read the host key**; nothing is saved yet.
 2. Compare the fingerprint the card shows with the one you read on the host.
-   They must be the same; if not, stop. Paste the private key
-   (`smoke-key`, the whole file) and press **It matches — save**.
+   They must be the same; if not, stop. Press **It matches — save**.
    - Expected: the machine is listed with its fingerprint, never the key
      itself (`coding_machine_list` says `has_key: true`).
 3. Press **Test** on `smoke-ssh`.

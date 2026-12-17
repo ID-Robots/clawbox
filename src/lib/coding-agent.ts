@@ -14321,6 +14321,8 @@ async function continueOnAnotherAccount(
   // the pool knows? Null when the pool could not be read at all.
   let otherAccountOk: boolean | null = null;
   try {
+    // A run on a coding machine never goes on with a sign-in: it cannot travel (prepareRunAccount).
+    if (run.machine) for (const account of await readAccounts()) if (account.kind === "login") exclude.add(account.id);
     const answer = await prepareAccount({ exclude, prefer: prefer ? { id: prefer, refused: held } : null, model: limitModelOf(run, why.kind === "limit" ? why.found : null) });
     prepared = answer.prepared;
     if (prefer && prepared?.account.id !== prefer) {
@@ -14337,6 +14339,17 @@ async function continueOnAnotherAccount(
     console.error(`[coding-agent] ${run.id}: the Anthropic account pool could not be read:`, err instanceof Error ? err.message : err);
   }
   if (run.status !== "running" || live.has(run.id)) return;
+
+  // A run on a coding machine whose process the BOX ended (a swap's move, the
+  // owner's test limit): its ssh is gone, its harness there may not be. Never a
+  // second one in that workspace — it ends as a machine lost, and its team ends
+  // what is left of it there, brings its work back and offers it again.
+  if (run.machine && (state.accountMove || state.simulatedLimit)) {
+    // No machine name in it: a name can read as a transient failure (`isTransientFailure`), whose retry would start it there again.
+    state.forcedAccountFailure = `The run was moved off its Anthropic account and is not started again where its first process may still be running: handled as if ${REMOTE_NOT_READY}.`;
+    finishRun(run, state, exitCode);
+    return;
+  }
 
   // The local-only AI lock (TASK-2501) went on while this run waited for an
   // account: no new process is started on a cloud model. The run ends failed,
@@ -14816,7 +14829,9 @@ function finishRun(run: CodingRun, state: LiveRun, exitCode: number | null): voi
         // below read the status. `null` — the pool has not been read since
         // boot — goes the slow way, which settles the pause itself if it must.
         const another = run.anthropicAccount ? anotherAccountLikely(run.anthropicAccount, Date.now(), limitModelOf(run, accountLimit)) : false;
-        if (another === false) {
+        // Never a pause for a run on a coding machine the box's test limit ended: its
+        // resume would start it again where its first process may still run (continueOnAnotherAccount).
+        if (another === false && !(run.machine && state.simulatedLimit)) {
           const resetsAt = earliestAccountReset(run.anthropicAccount, accountLimit.until, limitModelOf(run, accountLimit));
           run.status = "paused";
           run.resumable = true;
