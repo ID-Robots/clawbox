@@ -159,7 +159,7 @@ describe("the reads show what waits on the owner", () => {
     inbox([MERGE, QUESTION, TEAM_TASKS]);
     const out = await harness().call("coding_run_list", {});
     if (out.isError) throw new Error(out.error.message);
-    expect(apiTry).toHaveBeenCalledWith(DECISIONS, expect.objectContaining({ query: { status: "open" } }));
+    expect(apiTry).toHaveBeenCalledWith(DECISIONS, expect.objectContaining({ query: { status: "open", limit: 1000 } }));
     const body = JSON.parse(out.text) as { waiting_on_owner: Record<string, string>[]; answering: string; runs: unknown[] };
     expect(Object.keys(body)[0]).toBe("waiting_on_owner");
     expect(body.runs).toHaveLength(1);

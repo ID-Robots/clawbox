@@ -479,23 +479,33 @@ async function mergeAtHead(cwd: string, number: number, sha: string): Promise<{ 
     if (apiStatus(merged) === 409) return { ok: false, detail: `Pull request #${number} moved since it was checked, so it was not merged. Answer again.` };
     return { ok: false, detail: failureDetail(merged, `Merging pull request #${number}`, "Merge it yourself on GitHub.") };
   }
-  await deleteHeadBranch(cwd, number);
+  await deleteHeadBranch(cwd, number, sha);
   return { ok: true };
 }
 
 /**
  * The merged pull request's head branch, deleted on GitHub — what
  * `gh pr merge --delete-branch` does for the remote, and like it never for a
- * branch of another repository (a fork's). Best effort: the merge is done
- * whatever this answers, and a branch left behind is only said in the log.
+ * branch of another repository (a fork's) — and only while its tip is still
+ * the commit that was merged: a push after the merge is not deleted with it.
+ * Best effort: the merge is done whatever this answers, and a branch left
+ * behind is only said in the log.
  */
-async function deleteHeadBranch(cwd: string, number: number): Promise<void> {
+async function deleteHeadBranch(cwd: string, number: number, merged: string): Promise<void> {
   try {
     const head = await run("gh", ["api", `repos/{owner}/{repo}/pulls/${number}`, "--jq", "{ref: .head.ref, same: (.head.repo.full_name == .base.repo.full_name)}"], cwd);
     if (!ok(head)) throw new Error(failureDetail(head, `Reading pull request #${number}`));
     const parsed = JSON.parse(out(head)) as { ref?: unknown; same?: unknown };
     if (parsed.same !== true || typeof parsed.ref !== "string" || !parsed.ref) return;
     const ref = parsed.ref.split("/").map(encodeURIComponent).join("/");
+    // The delete takes no expected tip, so the tip is read first (a push in
+    // between the two is the one gap left).
+    const tip = await run("gh", ["api", `repos/{owner}/{repo}/git/ref/heads/${ref}`, "--jq", ".object.sha"], cwd);
+    if (!ok(tip)) throw new Error(failureDetail(tip, `Reading branch ${parsed.ref}`));
+    if (out(tip).toLowerCase() !== merged.toLowerCase()) {
+      console.warn(`[coding-pr] pull request #${number} is merged; its branch moved since, so it is left in place`);
+      return;
+    }
     const gone = await run("gh", ["api", "-X", "DELETE", `repos/{owner}/{repo}/git/refs/heads/${ref}`], cwd);
     if (!ok(gone)) throw new Error(failureDetail(gone, `Deleting branch ${parsed.ref}`));
   } catch (err) {

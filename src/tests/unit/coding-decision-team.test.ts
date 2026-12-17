@@ -566,6 +566,34 @@ describe("the team's pull request", () => {
     expect((await inbox.answerDecision(entry.id, { choiceId: "checkAgain" }, OWNER)).already).toBe(true);
   });
 
+  it("Check again stays watch-only for the whole watch — a restart mid-watch would watch, not push — and its ending drops it", async () => {
+    outcomes = [{ summary: PLAN }];
+    github.readPullRequest.mockResolvedValue({ ...GREEN, mergeable: "CONFLICTING" });
+    const id = await start("Build it and open a PR");
+    await finished(id, 1);
+    const [entry] = openEntries();
+    let release: (v: unknown) => void = () => {};
+    github.readPullRequest.mockImplementationOnce(() => new Promise((resolve) => { release = resolve; }));
+    await inbox.answerDecision(entry.id, { choiceId: "checkAgain" }, OWNER);
+    const { loadBoard } = await import("@/lib/coding-team-board");
+    await until(() => loadBoard(id)?.pr?.phase === "checks", "the watch under way");
+    expect(loadBoard(id)!.pr).toMatchObject({ phase: "checks", watchOnly: true });
+    release(GREEN);
+    const done = await finished(id, 1);
+    expect(done.pr?.phase).toBe("green");
+    expect(loadBoard(id)!.pr?.watchOnly).toBeUndefined();
+    expect(github.pushBranch).not.toHaveBeenCalled();
+  });
+
+  it("a green pull request is recorded with the base it targets now, so the owner's choices follow a retarget", async () => {
+    outcomes = [{ summary: PLAN }];
+    github.readPullRequest.mockResolvedValue({ ...GREEN, base: "release" });
+    const id = await start("Build it and open a PR");
+    const done = await finished(id, 1);
+    expect(done.pr).toMatchObject({ phase: "green", base: "release" });
+    expect(openEntries()[0]).toMatchObject({ reason: "teamPrGreen", params: { base: "release" } });
+  });
+
   it("still red after its rounds: one entry; One more round re-offers the failing task, and the fixed pull request is merged", async () => {
     outcomes = [{ summary: PLAN }];
     // Opened red, red after both rounds (MAX_TEAM_CI_ROUNDS), red once more

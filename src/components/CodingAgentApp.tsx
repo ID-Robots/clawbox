@@ -763,14 +763,23 @@ export default function CodingAgentApp({ meta }: { meta?: Record<string, string>
    * it always did.
    */
   /** The decision inbox, open and closed — its own reader, for load() and for the ring's word that an entry moved. */
-  const readDecisions = useCallback(() => fetch(`${DECISIONS_ROUTE}?status=all`, { cache: "no-store" }).then(async (r) => {
-    if (!r.ok) { setDecisionsRead("failed"); return; }
-    const data = await r.json().catch(() => null) as { decisions?: unknown } | null;
-    if (!Array.isArray(data?.decisions)) { setDecisionsRead("failed"); return; }
-    const next = readDecisionList(data.decisions);
-    setDecisions((prev) => (samePlainData(prev, next) ? prev : next));
-    setDecisionsRead("ok");
-  }, () => { setDecisionsRead("failed"); }), []);
+  // Reads applied in the order they were ISSUED: an older read landing after a
+  // newer one's list never puts its older list back.
+  const decisionReads = useRef({ issued: 0, applied: 0 });
+  const readDecisions = useCallback(() => {
+    const seq = ++decisionReads.current.issued;
+    const stale = () => seq < decisionReads.current.applied;
+    return fetch(`${DECISIONS_ROUTE}?status=all`, { cache: "no-store" }).then(async (r) => {
+      if (!r.ok) { if (!stale()) setDecisionsRead("failed"); return; }
+      const data = await r.json().catch(() => null) as { decisions?: unknown } | null;
+      if (!Array.isArray(data?.decisions)) { if (!stale()) setDecisionsRead("failed"); return; }
+      if (stale()) return;
+      decisionReads.current.applied = seq;
+      const next = readDecisionList(data.decisions);
+      setDecisions((prev) => (samePlainData(prev, next) ? prev : next));
+      setDecisionsRead("ok");
+    }, () => { if (!stale()) setDecisionsRead("failed"); });
+  }, []);
 
   const load = useCallback(async ({ tick = false }: { tick?: boolean } = {}) => {
     const out = readsOut.current;

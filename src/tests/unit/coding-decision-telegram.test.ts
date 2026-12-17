@@ -138,12 +138,26 @@ describe("a new entry on OpenClaw", () => {
     expect(sent).toHaveLength(0);
   });
 
-  it("never rejects, whatever the channel throws", async () => {
+  it("never rejects, whatever the channel throws — each failure on its own", async () => {
+    // The bot lookup fails, the harness is found: the lookup was reached.
     stubTelegram();
     readActiveTelegramBot.mockRejectedValue(new Error("EACCES"));
+    await expect(announceDecision(entry(), SECRET)).resolves.toBeUndefined();
+    expect(readActiveTelegramBot).toHaveBeenCalled();
+    expect(pushPendingAction).toHaveBeenCalledTimes(1);
+    // The harness cannot be read.
+    vi.clearAllMocks();
     getActiveHarness.mockRejectedValue(new Error("lock unreadable"));
     await expect(announceDecision(entry(), SECRET)).resolves.toBeUndefined();
     expect(pushPendingAction).toHaveBeenCalledTimes(1);
+    // The desktop post fails: the chat leg still goes.
+    vi.clearAllMocks();
+    getActiveHarness.mockResolvedValue("openclaw");
+    readActiveTelegramBot.mockResolvedValue({ token: TOKEN, known: true });
+    const sent = stubTelegram();
+    vi.mocked(pushPendingAction).mockRejectedValueOnce(new Error("ring full"));
+    await expect(announceDecision(entry(), SECRET)).resolves.toBeUndefined();
+    expect(sent).toHaveLength(1);
   });
 });
 

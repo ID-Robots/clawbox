@@ -274,7 +274,10 @@ export async function answerDecision(
         // Gone (pruned, or the file was cleared): the claim is the record.
         if (!entry) return { changed: false, value: { ...claimed.entry, outcome: { ...outcome, at: Date.now() } } };
         entry.outcome = { ok: outcome.ok, detail: outcome.detail ? outcome.detail.slice(0, 1_000) : null, at: Date.now() };
-        const newer = list.some((e) => e.id !== id && e.status === "open" && e.key === entry.key);
+        // Any later entry for the same wait, open or already answered, carries it now.
+        // (Entries are kept in the order they were opened: later is further on.)
+        const at = list.indexOf(entry);
+        const newer = list.some((e, i) => i > at && e.key === entry.key);
         if (!outcome.ok && entry.status === "closed" && entry.closedReason === "answered" && !newer) {
           entry.status = "open";
           entry.closedAt = null;

@@ -409,7 +409,7 @@ describe("answering a review loop's entry", () => {
     github.readAutoMergeFacts.mockResolvedValue(FACTS);
     review.readReviewSnapshot.mockResolvedValue(snap({ headSha: HEAD_SHA }));
     await expect(lib.answerReviewDecision(RUN_ID, "mergeNow")).resolves.toMatchObject({ ok: true });
-    expect(github.readAutoMergeFacts.mock.calls[0][0]).toBe(home);
+    expect(github.readAutoMergeFacts).toHaveBeenCalledWith(home, PR_NUMBER);
     expect(review.readReviewSnapshot.mock.calls[0][0]).toBe(home);
     expect(github.mergePullRequest).toHaveBeenCalledWith(home, PR_NUMBER, HEAD_SHA);
   });

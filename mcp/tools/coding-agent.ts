@@ -1500,7 +1500,8 @@ const DECISION_ANSWER_WORD =
 
 /** The open entries, or null when they could not be read: a read never fails over them. */
 async function openDecisions(): Promise<DecisionEntry[] | null> {
-  const data = await apiTry<{ decisions?: DecisionEntry[] }>("/setup-api/coding-agent/decisions", { query: { status: "open" }, timeoutMs: 15_000 });
+  // Every open entry the store lists (its cap): a holder's section filters these, so a cut would hide older ones.
+  const data = await apiTry<{ decisions?: DecisionEntry[] }>("/setup-api/coding-agent/decisions", { query: { status: "open", limit: 1000 }, timeoutMs: 15_000 });
   if (!data || !Array.isArray(data.decisions)) return null;
   return data.decisions.filter((d) => d && typeof d.id === "string" && d.status === "open");
 }

@@ -160,6 +160,31 @@ describe("a run with no chat to tell (TASK-3449)", () => {
     expect(openDecision).toHaveBeenCalledTimes(1);
   });
 
+  it("opens no inbox copy for a run that ended for good while the chat was being reached: nobody could answer it", async () => {
+    const run: { id: string; status: string; resumable?: boolean; sessionId?: string | null } = { id: RUN, status: "running" };
+    const openDecision = vi.fn(() => ({ id: "dec-abcd1234" }));
+    const ending = deps({ openDecision, deliver: async () => { run.status = "failed"; run.resumable = false; run.sessionId = null; return "origin" as const; } }, run);
+    await expect(reportToAssistant({ runId: RUN, kind: "question", text: "Which port?" }, ending.d)).resolves.toMatchObject({ delivered: "origin" });
+    expect(openDecision).not.toHaveBeenCalled();
+    // One that ended with a session a follow-up can resume still gets it.
+    const resumable = { id: RUN, status: "running" } as { id: string; status: string; resumable?: boolean; sessionId?: string | null };
+    const later = deps({ openDecision, deliver: async () => { resumable.status = "completed"; resumable.resumable = true; resumable.sessionId = "s"; return "origin" as const; } }, resumable);
+    await reportToAssistant({ runId: RUN, kind: "question", text: "Which port?" }, later.d);
+    expect(openDecision).toHaveBeenCalledTimes(1);
+  });
+
+  it("on the inbox-only path too: a run told something meanwhile, or ended for good, gets no entry and spends nothing", async () => {
+    const openDecision = vi.fn(() => ({ id: "dec-abcd1234" }));
+    let revision = 1;
+    const told = deps({ openDecision, messageRevision: () => revision, deliver: vi.fn(async (): Promise<never> => { revision += 1; throw new TeamMessageError("UNSUPPORTED", "no chat"); }) });
+    await expect(reportToAssistant({ runId: RUN, kind: "question", text: "x" }, told.d)).rejects.toMatchObject({ code: "NOT_DELIVERED" });
+    const run = { id: RUN, status: "running" };
+    const ended = deps({ openDecision, deliver: vi.fn(async (): Promise<never> => { run.status = "failed"; throw new TeamMessageError("UNSUPPORTED", "no chat"); }) }, run);
+    await expect(reportToAssistant({ runId: RUN, kind: "question", text: "x" }, ended.d)).rejects.toMatchObject({ code: "SETTLED" });
+    expect(openDecision).not.toHaveBeenCalled();
+    await expect(reportToAssistant({ runId: RUN, kind: "question", text: "x" }, deps().d)).resolves.toMatchObject({ left: MAX_TEAM_MESSAGES_PER_RUN - 1 });
+  });
+
   it("a delivered question still opens exactly one entry", async () => {
     const openDecision = vi.fn(() => ({ id: "dec-abcd1234" }));
     const { d } = deps({ openDecision });

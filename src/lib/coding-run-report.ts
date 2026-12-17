@@ -36,6 +36,7 @@ import {
   teamMessageAllowance,
 } from "@/lib/coding-team-messages";
 import { RUNNER_STEP } from "@/lib/coding-agent-progress";
+import { holdsResumableSession, type CodingRunStatus } from "@/lib/coding-agent-status";
 import { runQuestionDecision, type OpenDecisionInput } from "@/lib/coding-decision-state";
 
 /** What a report is. Said in the chat's first words, so the assistant knows whether an answer is owed. */
@@ -79,7 +80,7 @@ export function runReportMessage(runId: string, kind: RunReportKind, text: strin
 
 export interface RunReportDeps {
   /** The run as the box holds it, or null. */
-  getRun: (id: string) => { id: string; status: string; team?: unknown; projectId?: string | null; reviewLoopOf?: string | null } | null;
+  getRun: (id: string) => { id: string; status: string; team?: unknown; projectId?: string | null; reviewLoopOf?: string | null; resumable?: boolean; sessionId?: string | null } | null;
   /** Put a line on the run's own page. */
   note: (runId: string, line: string) => void;
   /** Post into the assistant's chat; resolves where it landed or throws a TeamMessageError for an undelivered one. */
@@ -99,6 +100,16 @@ export interface RunReportDeps {
    */
   messageRevision?: (runId: string) => number;
   now?: () => number;
+}
+
+/**
+ * Whether an inbox answer could still reach the run (coding-decision-effects.ts
+ * `tellRun`): it holds its session, or ended with one a follow-up can resume.
+ * A run that ended for good would only get an entry nobody can answer.
+ */
+function answerReaches(run: ReturnType<RunReportDeps["getRun"]>): boolean {
+  if (!run) return false;
+  return holdsResumableSession(run.status as CodingRunStatus) || (run.resumable === true && !!run.sessionId && run.status !== "running");
 }
 
 /** Report from a single run to the assistant that started it. Throws TeamMessageError with the refusal's code. */
@@ -143,6 +154,12 @@ export async function reportToAssistant(
       // a blocker still waits on the owner, so the inbox takes it alone. Any
       // other refusal goes out as it came.
       if (!(err instanceof TeamMessageError && err.code === "UNSUPPORTED" && asks && deps.openDecision)) throw err;
+      // Told something meanwhile, or ended for good: the question is overtaken
+      // or nobody could answer it — not sent, and nothing spent.
+      if (revision !== undefined && deps.messageRevision?.(runId) !== revision) {
+        throw new TeamMessageError("NOT_DELIVERED", "The owner or the assistant told this run something while this was on its way: read that first. Nothing was sent.");
+      }
+      if (!answerReaches(deps.getRun(runId))) throw new TeamMessageError("SETTLED", `${runId} has ended; a question to the owner can no longer be answered.`);
       let opened: unknown;
       try {
         opened = deps.openDecision(entry());
@@ -168,7 +185,7 @@ export async function reportToAssistant(
   // above bounds the inbox as it bounds the chat — and not when the owner or
   // the assistant told the run something while the chat was being reached:
   // that message closed its questions, this one with them.
-  if (asks && delivered !== "inbox" && (revision === undefined || deps.messageRevision?.(runId) === revision)) {
+  if (asks && delivered !== "inbox" && (revision === undefined || deps.messageRevision?.(runId) === revision) && answerReaches(deps.getRun(runId))) {
     try {
       deps.openDecision?.(entry());
     } catch {

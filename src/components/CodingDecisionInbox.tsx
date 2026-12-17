@@ -194,9 +194,11 @@ export default function CodingDecisionInbox({ decisions, readState = "ok", onRet
   const closed = shown.filter((d) => d.status === "closed").sort((a, b) => (b.closedAt ?? 0) - (a.closedAt ?? 0));
 
   const focusRef = useRef<HTMLDivElement | null>(null);
+  // Also once the entry arrives: a handoff can land before the read that brings it.
+  const focusLoaded = focusId !== null && shown.some((d) => d.id === focusId);
   useEffect(() => {
     focusRef.current?.scrollIntoView?.({ block: "nearest" });
-  }, [focusId]);
+  }, [focusId, focusLoaded]);
 
   const answer = async (entry: DecisionEntry, choice: DecisionChoice) => {
     // One POST per click, whatever arrives before the buttons are redrawn held.

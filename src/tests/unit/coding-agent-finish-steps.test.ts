@@ -90,6 +90,12 @@ function stdinLog(): string[] {
   return fs.readFileSync(file, "utf-8").split(STDIN_DELIMITER).map((e) => e.trim()).filter(Boolean);
 }
 
+/** The harness's arguments, one line per invocation. */
+function argvLog(): string[] {
+  const file = path.join(base, "argv.log");
+  return fs.existsSync(file) ? fs.readFileSync(file, "utf-8").split("\n").filter(Boolean) : [];
+}
+
 /** A harness that reports success every time and writes fixed.txt in its folder from invocation `fixOn` on (never, by default); `extra` is shell run after that. */
 function installHarness(fixOn = Infinity, extra = "true"): void {
   const counter = path.join(base, "invocations");
@@ -98,6 +104,7 @@ function installHarness(fixOn = Infinity, extra = "true"): void {
     "#!/usr/bin/env bash",
     'STDIN="$(head -n 1)"',
     `printf '%s\\n%s\\n' "$STDIN" '${STDIN_DELIMITER}' >> "${path.join(base, "stdin.log")}"`,
+    `printf '%s\\n' "$*" >> "${path.join(base, "argv.log")}"`,
     `echo x >> "${counter}"`,
     `COUNT=$(wc -l < "${counter}")`,
     Number.isFinite(fixOn) ? `if [ "$COUNT" -ge ${fixOn} ]; then printf 'ok\\n' > "$PWD/fixed.txt"; fi` : "true",
@@ -265,6 +272,8 @@ describe("a run whose finish steps still fail, in the decision inbox (TASK-3449)
     expect(after.status).toBe("completed");
     expect(after.finishSteps).toMatchObject({ verdict: "passed" });
     expect(stdinLog()).toHaveLength(3);
+    // In the run's own session: the third start resumes the first one's.
+    expect(argvLog()[2]).toMatch(/--resume sess-finish-1(\s|$)/);
     expect(inbox.listDecisions()).toEqual([]);
   });
 

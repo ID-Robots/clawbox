@@ -100,6 +100,7 @@ import {
   readTokenBreakdown,
   resolveWorkingDirectory,
   runChainOpen,
+  runMessageRevision,
   RUN_IDLE_TIMEOUT_MS,
   SlotsFullError,
   startRun,
@@ -1704,6 +1705,8 @@ export async function sendTeamMessage(input: TeamMessageInput): Promise<TeamMess
   let delivered = true;
   let sessionKey: string | undefined;
   let undelivered: { code: TeamMessageRefusal; reason: string } | null = null;
+  // The asking run's message count before the chat's await (runMessageRevision).
+  let revisionBefore = 0;
   team.pendingMessages.set(fromRunId, pending + 1);
   try {
     if (target === "sibling") {
@@ -1719,6 +1722,7 @@ export async function sendTeamMessage(input: TeamMessageInput): Promise<TeamMess
         throw err;
       }
     } else if (target === "owner_agent") {
+      revisionBefore = runMessageRevision(fromRunId);
       const posted = await postToOwnerAgent(teamId, sender, fromRunId, text);
       if (posted.ok) sessionKey = posted.sessionKey;
       else undelivered = posted;
@@ -1734,8 +1738,16 @@ export async function sendTeamMessage(input: TeamMessageInput): Promise<TeamMess
   // message, delivered or not. The team's alert count is not touched. Logged
   // even if the team settled while the assistant's chat was being reached:
   // the message went, and the audit trail says so.
+  // Onto the board as it is NOW: the team may have settled during the chat's
+  // await and an answer brought it back on a board of its own — the one this
+  // bus holds would be written over that.
+  const current = live.get(teamId);
+  const auditBus = current ? current.bus : (() => {
+    const fresh = loadBoard(teamId);
+    return fresh ? new TeamBus(fresh) : bus;
+  })();
   try {
-    bus.send(actor, { ...draft, ...(undelivered ? { undelivered: undelivered.code } : {}) });
+    auditBus.send(actor, { ...draft, ...(undelivered ? { undelivered: undelivered.code } : {}) });
   } catch (err) {
     if (err instanceof BoardAccessError) throw new TeamMessageError("FORBIDDEN", err.message);
     throw err;
@@ -1746,8 +1758,9 @@ export async function sendTeamMessage(input: TeamMessageInput): Promise<TeamMess
   // what the chat took, so the run's caps bound the inbox as they bound it.
   // Asked again after the chat's await: a team that settled, or a run that
   // ended, meanwhile has nobody left to answer — its questions were closed.
+  // …or one the owner already answered: a message to the run meanwhile closed its questions.
   const asker = getRun(fromRunId);
-  if (target === "owner_agent" && live.get(teamId) === team && !isSettledStatus(board.status) && asker && !isSettled(asker.status)) {
+  if (target === "owner_agent" && live.get(teamId) === team && !isSettledStatus(board.status) && asker && !isSettled(asker.status) && runMessageRevision(fromRunId) === revisionBefore) {
     openDecision(teamQuestionDecision({ teamId, projectId: board.projectId, runId: fromRunId, taskId: ref.taskId, text }));
   }
 
@@ -4688,8 +4701,11 @@ async function teamPullRequest(team: LiveTeam, asked: boolean): Promise<{ kind: 
   if (!board.branch || !board.base) return { kind: "done" };
   setTeamStatus(board, SYSTEM, "reviewing", board.pr ? `Pushing the fixes to pull request #${board.pr.number}` : asked ? "Opening the pull request the goal asks for" : "Publishing the team's branch as a pull request");
   saveBoard(board);
+  // A watch-only look (the owner's Check again) stays one until it ends: a
+  // restart mid-watch watches again rather than pushing. Every ending drops it.
   const record = (pr: TeamPr, note: string): TeamPr => {
-    bus.send(SYSTEM, { type: "pr", pr, note });
+    const { watchOnly, ...ended } = pr;
+    bus.send(SYSTEM, { type: "pr", pr: watchOnly && pr.phase === "checks" ? pr : ended, note });
     return board.pr ?? pr;
   };
   let pr: TeamPr;
@@ -4704,8 +4720,7 @@ async function teamPullRequest(team: LiveTeam, asked: boolean): Promise<{ kind: 
     }, `Opened pull request #${opened.number} from ${board.branch} into ${board.base}${goalWantsMerge(board.goal) ? "; the goal asks for the merge, made once every check passes" : ""}.`);
   } else if (board.pr.watchOnly) {
     // The owner's Check again: the pull request as it is on GitHub, nothing pushed.
-    const { watchOnly: _watchOnly, ...watched } = board.pr;
-    pr = record({ ...watched, phase: "checks", detail: null }, `Watching pull request #${board.pr.number} again, as it is on GitHub.`);
+    pr = record({ ...board.pr, phase: "checks", detail: null }, `Watching pull request #${board.pr.number} again, as it is on GitHub.`);
   } else {
     const pushed = await pushBranch(board.directory, board.branch);
     if (team.stopRequested) return null;
@@ -4755,7 +4770,8 @@ async function teamPullRequest(team: LiveTeam, asked: boolean): Promise<{ kind: 
     }
     if (verdict.action === "merge") {
       if (!pr.merge) {
-        record({ ...pr, phase: "green" }, `Every check on pull request #${pr.number} passed. The goal did not ask for a merge, so it is left open for the owner.`);
+        // With the base it targets now: the owner's choices follow a retarget (teamWait).
+        record({ ...pr, phase: "green", base: snapshot.base ?? pr.base }, `Every check on pull request #${pr.number} passed. The goal did not ask for a merge, so it is left open for the owner.`);
         return { kind: "done" };
       }
       // The base it targets NOW, as this very read says: a retarget onto a

@@ -273,6 +273,19 @@ describe("answering an entry", () => {
     expect(engine.resumeRun).toHaveBeenCalledTimes(2);
   });
 
+  it("does not re-open a failed answer's entry over a later one for the same wait — even one already answered", async () => {
+    const entry = store.openDecision(state.deliverableDecision({ runId: RUN, projectId: null, attempts: 2 }))!;
+    engine.resumeRun.mockImplementationOnce(async () => {
+      // While the effect runs, the wait moves on: a later entry opens and is answered.
+      const later = store.openDecision(state.finishStepsFailedDecision({ runId: RUN, projectId: null, steps: 1 }))!;
+      await store.answerDecision(later.id, { choiceId: "leave" }, OWNER);
+      throw new Error("The folder this run worked in is gone.");
+    });
+    const { entry: done } = await store.answerDecision(entry.id, { choiceId: "tryAgain" }, OWNER);
+    expect(done).toMatchObject({ status: "closed", outcome: { ok: false } });
+    expect(store.listDecisions()).toEqual([]);
+  });
+
   it("refuses an unknown entry, a choice the entry does not offer, and a reply with nothing typed", async () => {
     const entry = store.openDecision(state.runQuestionDecision({ runId: RUN, projectId: null, text: "Which port?" }))!;
     await expect(store.answerDecision("dec-zzzzzzzz", { choiceId: "leave" }, OWNER)).rejects.toMatchObject({ code: "not_found" });

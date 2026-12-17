@@ -50,13 +50,15 @@ describe("the box's own merge", () => {
     const put = (method: string) => ["api", "-X", "PUT", "repos/{owner}/{repo}/pulls/12/merge", "-f", `merge_method=${method}`, "-f", `sha=${sha}`];
     const HEAD_READ = ["api", "repos/{owner}/{repo}/pulls/12", "--jq", "{ref: .head.ref, same: (.head.repo.full_name == .base.repo.full_name)}"];
     const SAME_REPO = JSON.stringify({ ref: "clawbox/run-k3x9q2ab", same: true });
+    const TIP_READ = ["api", "repos/{owner}/{repo}/git/ref/heads/clawbox/run-k3x9q2ab", "--jq", ".object.sha"];
 
     it("merges over REST with the sha — never `gh pr merge --match-head-commit`, which the box's gh 2.4.0 lacks — and deletes the head branch", async () => {
-      runChild.mockResolvedValueOnce(result(0, '{"merged":true}')).mockResolvedValueOnce(result(0, SAME_REPO)).mockResolvedValueOnce(result(0));
+      runChild.mockResolvedValueOnce(result(0, '{"merged":true}')).mockResolvedValueOnce(result(0, SAME_REPO)).mockResolvedValueOnce(result(0, `${sha}\n`)).mockResolvedValueOnce(result(0));
       expect(await lib.mergePullRequest("/tmp/p", 12, sha)).toEqual({ ok: true });
       expect(runChild.mock.calls.map((c) => c[1])).toEqual([
         put("merge"),
         HEAD_READ,
+        TIP_READ,
         ["api", "-X", "DELETE", "repos/{owner}/{repo}/git/refs/heads/clawbox/run-k3x9q2ab"],
       ]);
       expect(runChild.mock.calls.flatMap((c) => c[1])).not.toContain("--match-head-commit");
@@ -67,6 +69,7 @@ describe("the box's own merge", () => {
         .mockResolvedValueOnce(result(1, "", "gh: Merge commits are not allowed on this repository. (HTTP 405)"))
         .mockResolvedValueOnce(result(0, '{"merged":true}'))
         .mockResolvedValueOnce(result(0, SAME_REPO))
+        .mockResolvedValueOnce(result(0, sha))
         .mockResolvedValueOnce(result(0));
       expect(await lib.mergePullRequest("/tmp/p", 12, sha)).toEqual({ ok: true });
       expect(runChild.mock.calls[0][1]).toEqual(put("merge"));
@@ -80,12 +83,18 @@ describe("the box's own merge", () => {
     });
 
     it("a branch that could not be deleted — or a fork's, never touched — is still a merge", async () => {
-      runChild.mockResolvedValueOnce(result(0, '{"merged":true}')).mockResolvedValueOnce(result(0, SAME_REPO)).mockResolvedValueOnce(result(1, "", "gh: Reference does not exist (HTTP 422)"));
+      runChild.mockResolvedValueOnce(result(0, '{"merged":true}')).mockResolvedValueOnce(result(0, SAME_REPO)).mockResolvedValueOnce(result(0, sha)).mockResolvedValueOnce(result(1, "", "gh: Reference does not exist (HTTP 422)"));
       expect(await lib.mergePullRequest("/tmp/p", 12, sha)).toEqual({ ok: true });
       runChild.mockReset();
       runChild.mockResolvedValueOnce(result(0, '{"merged":true}')).mockResolvedValueOnce(result(0, JSON.stringify({ ref: "main", same: false })));
       expect(await lib.mergePullRequest("/tmp/p", 12, sha)).toEqual({ ok: true });
       expect(runChild).toHaveBeenCalledTimes(2);
+    });
+
+    it("a branch pushed to after the merge is left in place: only a tip that is the merged commit is deleted", async () => {
+      runChild.mockResolvedValueOnce(result(0, '{"merged":true}')).mockResolvedValueOnce(result(0, SAME_REPO)).mockResolvedValueOnce(result(0, "fedcba9876543210fedcba9876543210fedcba98"));
+      expect(await lib.mergePullRequest("/tmp/p", 12, sha)).toEqual({ ok: true });
+      expect(runChild.mock.calls.map((c) => c[1])).toEqual([put("merge"), HEAD_READ, TIP_READ]);
     });
 
     it("anything that is not a commit id is refused, never merged unbound or handed to gh", async () => {
