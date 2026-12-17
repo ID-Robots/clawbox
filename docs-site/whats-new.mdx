@@ -15,6 +15,9 @@ the entry says so.
 Entries are grouped by release, newest first.
 
 <Columns cols={2}>
+  <Card title="4.5.1" href="#clawbox-451" icon="wrench">
+    A fix release: the box's code stays clean in git after an install or update.
+  </Card>
   <Card title="4.5" href="#clawbox-45" icon="mobile-screen">
     ClawBox on your phone, one Claude sign-in for the whole box, apps made on request and OpenClaw 2026.12.6.
   </Card>
@@ -49,12 +52,38 @@ Looking for your installed version? Open **Settings → About**. To update, open
 **Settings → System Update**.
 </Tip>
 
-## ClawBox 4.5
+## ClawBox 4.5.1
 
 <Note>
-**Release status:** a box on `main` is offered 4.5.0 as `v4.5.0` once it is released; see
+**Release status:** a box on `main` is offered 4.5.1 as `v4.5.1` once it is released; see
 [Updating ClawBox](/support/updating).
 </Note>
+
+ClawBox 4.5.1 is a fix release. After an install or update, the box's ClawBox code now matches the
+release exactly, so a system image made from the box, or anything else that checks the code for
+local changes, no longer finds changes the box never made. OpenClaw stays on 2026.12.6 and Hermes
+Agent on v1.0.0. 4.5.1 is on the 4.5 line, so once you have closed the **What's new in 4.5** card
+the desktop does not show it again.
+
+### Smaller things
+
+- After an install or update, `git status` in the box's ClawBox checkout is empty again. The
+  installer makes every shell script in `scripts/` executable, and 19 of them were recorded without
+  that bit; the release now records them as executable too.
+
+### Before you update to 4.5.1
+
+- Update from 4.5.0, or from 4.4.2 and earlier, in **Settings → System Update**. On the OpenClaw
+  edition `sudo bash install.sh` over SSH works too; on the Hermes edition System Update is the
+  only route.
+- 4.5.1 moves neither OpenClaw nor Hermes Agent. A box updating from 4.4.2 or earlier also makes
+  the changes listed under [Before you update to 4.5](#before-you-update-to-45), among them the
+  one-way moves to OpenClaw 2026.12.6 and Hermes Agent v1.0.0.
+- Your data is preserved, and the edition lock is untouched.
+
+## ClawBox 4.5
+
+**Released December 16, 2026**
 
 ClawBox 4.5 makes ClawBox at home on a phone: apps open full screen, a swipe goes back, Recents
 switches between open apps, and the home screen has pages of its own. On OpenClaw, one Claude
