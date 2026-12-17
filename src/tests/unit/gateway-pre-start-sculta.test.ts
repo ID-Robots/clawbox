@@ -3,6 +3,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, st
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { sliceScript } from "../helpers/gateway-pre-start";
 
 // Starts a real process (bash / python3): vitest's 5 s test and 10 s hook
 // defaults are not enough on a loaded CI runner. See
@@ -20,20 +21,14 @@ vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
  * entry.
  */
 
-const PRE_START = readFileSync(path.resolve(process.cwd(), "scripts/gateway-pre-start.sh"), "utf-8");
-
 const canRun =
   process.platform !== "win32"
   && spawnSync("bash", ["-c", "true"], { stdio: "ignore" }).status === 0
   && spawnSync("python3", ["--version"], { stdio: "ignore" }).status === 0;
 
-/** Slice a region of the shipped script by its first and last line. */
+/** Slice a region of the shipped script by its first and last line (the shared helper excludes the last line, so it is added back). */
 function block(fromLine: string, toLine: string): string {
-  const start = PRE_START.indexOf(fromLine);
-  if (start < 0) throw new Error(`slice start not found: ${fromLine}`);
-  const end = PRE_START.indexOf(toLine, start);
-  if (end < 0) throw new Error(`slice end not found: ${toLine}`);
-  return PRE_START.slice(start, end + toLine.length);
+  return sliceScript(fromLine, toLine) + toLine;
 }
 
 let root: string;
