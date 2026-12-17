@@ -261,8 +261,9 @@ async function copyIgnoredInputs(from: string, to: string): Promise<boolean> {
   // with a space would lose it — and could name a different file.
   const listed = await new Promise<string | null>((resolve) => {
     execFile("git", ["-C", from, "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory"], {
-      env: gitEnv(), timeout: GIT_LOOK_TIMEOUT_MS, maxBuffer: 64 * 1024 * 1024, encoding: "utf8",
-    }, (err, stdout) => resolve(err ? null : stdout));
+      // The cast only because this repo's ProcessEnv augmentation insists on NODE_ENV, as in child-run.ts.
+      env: gitEnv() as unknown as NodeJS.ProcessEnv, timeout: GIT_LOOK_TIMEOUT_MS, maxBuffer: 64 * 1024 * 1024, encoding: "utf8",
+    }, (err: Error | null, stdout: string) => resolve(err ? null : stdout));
   });
   if (listed === null) return false;
   const paths = listed.split("\0").map((p) => p.replace(/\/$/, "")).filter((p) => p && p !== "node_modules" && p !== ".clawbox");
