@@ -201,6 +201,8 @@ export interface PrSnapshot {
   /** The pull request's label names. Optional so a snapshot from before the
    *  field reads as it always did: unlabelled. */
   labels?: string[];
+  /** The branch it targets NOW; absent when GitHub did not say. */
+  base?: string;
 }
 
 /**
@@ -314,6 +316,8 @@ export interface AutoMergeFacts {
   mergeState: string;
   /** GitHub's auto-merge is on for it, whoever turned it on. */
   enabled: boolean;
+  /** The head commit, absent when GitHub did not say: what a merge on the owner's answer is bound to. */
+  headSha?: string;
 }
 
 export type AutoMergeStance =

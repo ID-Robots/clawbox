@@ -45,6 +45,19 @@ describe("the box's own merge", () => {
     expect(runChild.mock.calls[1][1]).toEqual(["pr", "merge", "12", "--squash", "--delete-branch"]);
   });
 
+  it("bound to the head commit that was checked, on both methods, when one is given (TASK-3449)", async () => {
+    const sha = "0123456789abcdef0123456789abcdef01234567";
+    runChild
+      .mockResolvedValueOnce(result(1, "", "GraphQL: Merge commits are not allowed on this repository. (mergePullRequest)"))
+      .mockResolvedValueOnce(result(0));
+    expect(await lib.mergePullRequest("/tmp/p", 12, sha)).toEqual({ ok: true });
+    expect(runChild.mock.calls[0][1]).toEqual(["pr", "merge", "12", "--merge", "--delete-branch", "--match-head-commit", sha]);
+    expect(runChild.mock.calls[1][1]).toEqual(["pr", "merge", "12", "--squash", "--delete-branch", "--match-head-commit", sha]);
+    // Anything that is not a commit id is refused, never merged unbound or handed to gh.
+    expect((await lib.mergePullRequest("/tmp/p", 12, "--admin")).ok).toBe(false);
+    expect(runChild).toHaveBeenCalledTimes(2);
+  });
+
   it("does not retry another method over a refusal that is about something else", async () => {
     runChild.mockResolvedValueOnce(result(1, "", "GraphQL: Pull request is not mergeable (mergePullRequest)"));
     const answer = await lib.mergePullRequest("/tmp/p", 12);
@@ -98,6 +111,15 @@ describe("what GitHub says about the merge", () => {
     expect(args[2]).toBe("--jq");
   });
 
+  it("carries the head commit when GitHub names one, and nothing that is not a commit id (TASK-3449)", async () => {
+    const sha = "0123456789abcdef0123456789abcdef01234567";
+    runChild.mockResolvedValueOnce(result(0, JSON.stringify({ state: "open", merged: false, base: "beta", head: sha, mergeable_state: "clean", auto_merge: false })));
+    expect(await lib.readAutoMergeFacts("/tmp/p", 5)).toMatchObject({ base: "beta", headSha: sha });
+    expect(runChild.mock.calls[0][1][3]).toContain("head: .head.sha");
+    runChild.mockResolvedValueOnce(result(0, JSON.stringify({ state: "open", merged: false, head: "$(reboot)", auto_merge: false })));
+    expect(await lib.readAutoMergeFacts("/tmp/p", 5)).not.toHaveProperty("headSha");
+  });
+
   it("calls a merged pull request MERGED, and an unanswered state UNKNOWN", async () => {
     runChild.mockResolvedValueOnce(result(0, JSON.stringify({ state: "closed", merged: true, mergeable_state: null, auto_merge: false })));
     expect(await lib.readAutoMergeFacts("/tmp/p", 1)).toMatchObject({ state: "MERGED", mergeState: "UNKNOWN", enabled: false, base: null, labels: [] });
@@ -116,6 +138,6 @@ describe("what GitHub says about the merge", () => {
     })));
     const snapshot = await lib.readPullRequest("/tmp/p", 3);
     expect(snapshot).toMatchObject({ labels: ["hold"] });
-    expect(runChild.mock.calls[0][1]).toEqual(["pr", "view", "3", "--json", "state,mergeable,statusCheckRollup,isDraft,labels"]);
+    expect(runChild.mock.calls[0][1]).toEqual(["pr", "view", "3", "--json", "state,mergeable,statusCheckRollup,isDraft,labels,baseRefName"]);
   });
 });

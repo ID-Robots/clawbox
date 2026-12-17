@@ -44,6 +44,13 @@ const engine = vi.hoisted(() => ({
   answerReviewDecision: vi.fn(),
 }));
 vi.mock("@/lib/coding-agent", () => engine);
+// The plain tap secret openDecision hands the chat leg, kept here so a test can
+// tap the button the box would have sent; the store holds only its hash.
+const secrets = vi.hoisted(() => new Map<string, string>());
+vi.mock("@/lib/coding-decision-notify", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/coding-decision-notify")>()),
+  announceDecision: vi.fn(async (entry: { id: string }, secret?: string | null) => { if (secret) secrets.set(entry.id, secret); }),
+}));
 
 const MCP_TOKEN = "mcp-bearer-token-for-the-hooks-0123456789";
 const RUN = "run-ab12cd34";
@@ -60,6 +67,12 @@ function post(body: unknown, auth = true): Promise<Response> {
     body: JSON.stringify(body),
   }));
 }
+
+/** A secret no entry was sent with: the right shape, the wrong value. */
+const FORGED = "ForgedSecretForgedSecret";
+
+/** The data of the button the box sent for choice `index` of `entry`. */
+const button = (entry: { id: string }, index: number) => `clawbox-decision:${entry.id}:${index}:${secrets.get(entry.id)}`;
 
 const tap = (text: string, extra: Record<string, unknown> = {}) =>
   ({ senderId: "6001", text, channel: "telegram", harness: "openclaw", isGroup: false, ...extra });
@@ -85,6 +98,7 @@ beforeEach(async () => {
   process.env.CLAWBOX_MCP_TOKEN = MCP_TOKEN;
   vi.resetModules();
   vi.clearAllMocks();
+  secrets.clear();
   engine.answerReviewDecision.mockResolvedValue({ ok: true, detail: "Merged pull request #12." });
   ({ POST } = await import("@/app/setup-api/coding-agent/decisions/chat-answer/route"));
   store = await import("@/lib/coding-decisions");
@@ -100,7 +114,7 @@ afterEach(() => {
 describe("who may call it", () => {
   it("requires the bearer", async () => {
     const entry = openMergeEntry();
-    const res = await post(tap(`callback_data: clawbox-decision:${entry.id}:0`), false);
+    const res = await post(tap(`callback_data: ${button(entry, 0)}`), false);
     expect(res.status).toBe(403);
     expect(await res.json()).toEqual({ handled: false });
     expect(store.getDecision(entry.id)?.status).toBe("open");
@@ -117,7 +131,7 @@ describe("who may call it", () => {
 describe("the owner's tap", () => {
   it("answers at once, then carries the answer out and says so in the chat — recorded as the owner, via Telegram, by name", async () => {
     const entry = openMergeEntry();
-    const res = await post(tap(`callback_data: clawbox-decision:${entry.id}:0`));
+    const res = await post(tap(`callback_data: ${button(entry, 0)}`));
     expect(await res.json()).toEqual({ handled: true, outcome: "answer" });
     const r = await replied();
     expect(r).toEqual({
@@ -134,9 +148,9 @@ describe("the owner's tap", () => {
 
   it("a second tap changes nothing and says who answered, and when", async () => {
     const entry = openMergeEntry();
-    await post(tap(`callback_data: clawbox-decision:${entry.id}:0`));
+    await post(tap(`callback_data: ${button(entry, 0)}`));
     await replied(1);
-    const res = await post(tap(`callback_data: clawbox-decision:${entry.id}:1`));
+    const res = await post(tap(`callback_data: ${button(entry, 1)}`));
     expect(await res.json()).toEqual({ handled: true, outcome: "answer" });
     const r = await replied(2);
     expect(r.text).toMatch(new RegExp(`^The decision for run ${RUN} was already answered by Alex in Telegram on .+: "Merge now"\\. Your tap changed nothing\\.$`));
@@ -147,11 +161,11 @@ describe("the owner's tap", () => {
   it("on Hermes, is weighed against HERMES' approved users and answered on Hermes' bot", async () => {
     const entry = openMergeEntry();
     // The OpenClaw owner's id is nobody on Hermes' bot.
-    expect(await (await post(tap(`clawbox-decision:${entry.id}:0`, { harness: "hermes" }))).json())
+    expect(await (await post(tap(button(entry, 0), { harness: "hermes" }))).json())
       .toEqual({ handled: true, outcome: "not_owner" });
     expect(store.getDecision(entry.id)?.status).toBe("open");
     sendOwnerTelegramText.mockClear();
-    expect(await (await post(tap(`clawbox-decision:${entry.id}:0`, { harness: "hermes", senderId: "7001", chatId: "7001" }))).json())
+    expect(await (await post(tap(button(entry, 0), { harness: "hermes", senderId: "7001", chatId: "7001" }))).json())
       .toEqual({ handled: true, outcome: "answer" });
     const r = await replied();
     expect(r.to).toBe("7001");
@@ -163,7 +177,7 @@ describe("the owner's tap", () => {
   it("an answer whose effect failed re-opens the entry and says so", async () => {
     engine.answerReviewDecision.mockResolvedValue({ ok: false, detail: "The pull request has a conflict." });
     const entry = openMergeEntry();
-    await post(tap(`clawbox-decision:${entry.id}:0`));
+    await post(tap(button(entry, 0)));
     const r = await replied();
     expect(r.text).toBe(`You chose "Merge now" for run ${RUN}. It did not go through: The pull request has a conflict. The decision is open again in the Coding Agent's inbox.`);
     expect(store.getDecision(entry.id)?.status).toBe("open");
@@ -173,7 +187,7 @@ describe("the owner's tap", () => {
 describe("refused, and still claimed", () => {
   it("a stranger: nothing answered, told so", async () => {
     const entry = openMergeEntry();
-    const res = await post(tap(`callback_data: clawbox-decision:${entry.id}:0`, { senderId: "9999" }));
+    const res = await post(tap(`callback_data: ${button(entry, 0)}`, { senderId: "9999" }));
     expect(await res.json()).toEqual({ handled: true, outcome: "not_owner" });
     const r = await replied();
     expect(r.to).toBe("9999");
@@ -184,9 +198,9 @@ describe("refused, and still claimed", () => {
 
   it("a group chat, even the owner's: nothing answered", async () => {
     const entry = openMergeEntry();
-    expect(await (await post(tap(`callback_data: clawbox-decision:${entry.id}:0`, { isGroup: true }))).json())
+    expect(await (await post(tap(`callback_data: ${button(entry, 0)}`, { isGroup: true }))).json())
       .toEqual({ handled: true, outcome: "group" });
-    expect(await (await post(tap(`clawbox-decision:${entry.id}:0`, { harness: "hermes", senderId: "7001", chatId: "-100200" }))).json())
+    expect(await (await post(tap(button(entry, 0), { harness: "hermes", senderId: "7001", chatId: "-100200" }))).json())
       .toEqual({ handled: true, outcome: "group" });
     await replied(2);
     expect(engine.answerReviewDecision).not.toHaveBeenCalled();
@@ -197,25 +211,46 @@ describe("refused, and still claimed", () => {
     const entry = openMergeEntry();
     expect(await (await post(tap("callback_data: clawbox-decision:../../etc"))).json()).toEqual({ handled: true, outcome: "answer" });
     expect((await replied(1)).text).toBe("That button is not one this ClawBox knows. Open the Coding Agent app to answer.");
-    await post(tap("callback_data: clawbox-decision:dec-zzzzzzzz:0"));
+    await post(tap(`callback_data: clawbox-decision:dec-zzzzzzzz:0:${FORGED}`));
     expect((await replied(2)).text).toBe("That decision is no longer in the Coding Agent's inbox.");
-    await post(tap(`callback_data: clawbox-decision:${entry.id}:7`));
+    await post(tap(`callback_data: ${button(entry, 7)}`));
     expect((await replied(3)).text).toBe("That button is no longer one of this decision's choices. Open the Coding Agent app to answer.");
     expect(engine.answerReviewDecision).not.toHaveBeenCalled();
     expect(store.getDecision(entry.id)?.status).toBe("open");
   });
 
+  it("a forged tap — the bearer and the owner's own sender id, but not the button the box sent — answers nothing", async () => {
+    const entry = openMergeEntry();
+    // The shape before the secret, and the right shape with a made-up secret.
+    await post(tap(`callback_data: clawbox-decision:${entry.id}:0`));
+    expect((await replied(1)).text).toBe("That button is not one this ClawBox knows. Open the Coding Agent app to answer.");
+    expect(await (await post(tap(`callback_data: clawbox-decision:${entry.id}:0:${FORGED}`))).json()).toEqual({ handled: true, outcome: "answer" });
+    expect((await replied(2)).text).toBe("That button is not one this ClawBox sent for that decision. Open the Coding Agent app to answer.");
+    expect(engine.answerReviewDecision).not.toHaveBeenCalled();
+    expect(store.getDecision(entry.id)?.status).toBe("open");
+  });
+
+  it("keeps only the secret's hash on the entry, never the secret", async () => {
+    const entry = openMergeEntry();
+    const secret = secrets.get(entry.id)!;
+    expect(secret).toMatch(/^[A-Za-z0-9_-]{24}$/);
+    const { hashDecisionTapSecret } = await import("@/lib/coding-decision-notify");
+    expect(store.getDecision(entry.id)?.tapHash).toBe(hashDecisionTapSecret(secret));
+    expect(fs.readFileSync(store.decisionsPath(), "utf-8")).not.toContain(secret);
+    expect(Buffer.byteLength(button(entry, 1))).toBeLessThanOrEqual(64);
+  });
+
   it("a tap on a choice that needs typed words answers nothing", async () => {
     const entry = store.openDecision(state.runQuestionDecision({ runId: RUN, projectId: "site", text: "Which port?" }));
-    await post(tap(`clawbox-decision:${entry!.id}:0`));
+    await post(tap(button(entry!, 0)));
     expect((await replied()).text).toBe("That answer needs your own words: type it in the Coding Agent app, or tell your assistant.");
     expect(store.getDecision(entry!.id)?.status).toBe("open");
   });
 
   it("past the per-sender budget, a tap is still claimed but not answered", async () => {
-    for (let i = 0; i < 30; i++) await post(tap("callback_data: clawbox-decision:dec-zzzzzzzz:0"));
+    for (let i = 0; i < 30; i++) await post(tap(`callback_data: clawbox-decision:dec-zzzzzzzz:0:${FORGED}`));
     await replied(30);
-    expect(await (await post(tap("callback_data: clawbox-decision:dec-zzzzzzzz:0"))).json()).toEqual({ handled: true, outcome: "answer" });
+    expect(await (await post(tap(`callback_data: clawbox-decision:dec-zzzzzzzz:0:${FORGED}`))).json()).toEqual({ handled: true, outcome: "answer" });
     await new Promise((r) => setTimeout(r, 50));
     expect(sendOwnerTelegramText).toHaveBeenCalledTimes(30);
   });

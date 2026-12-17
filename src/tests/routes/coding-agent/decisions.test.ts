@@ -9,6 +9,7 @@
  * nothing.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import fs from "fs";
 import path from "path";
 import { installSessionFixture, type SessionFixture } from "@/tests/helpers/session";
 import { saveEnv } from "@/tests/helpers/env";
@@ -16,7 +17,15 @@ import { saveEnv } from "@/tests/helpers/env";
 let session: SessionFixture;
 vi.mock("@/lib/config-store", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/config-store")>();
-  return { ...actual, get DATA_DIR() { return path.join(session.root, "data"); } };
+  return {
+    ...actual,
+    get DATA_DIR() { return path.join(session.root, "data"); },
+    // This test's own config (the user registry a non-owner's cookie is read against), not
+    // the path the real module fixed when it first loaded.
+    get: async (key: string) => {
+      try { return (JSON.parse(fs.readFileSync(path.join(session.root, "data", "config.json"), "utf8")) as Record<string, unknown>)[key]; } catch { return undefined; }
+    },
+  };
 });
 vi.mock("@/lib/pending-actions", () => ({ pushPendingAction: vi.fn(async () => ({ id: "x", ts: 1 })) }));
 const engine = vi.hoisted(() => ({
@@ -27,6 +36,8 @@ const engine = vi.hoisted(() => ({
   answerReviewDecision: vi.fn(),
 }));
 vi.mock("@/lib/coding-agent", () => engine);
+const boards = vi.hoisted(() => ({ loadBoard: vi.fn() }));
+vi.mock("@/lib/coding-team-board", () => boards);
 
 const MCP_TOKEN = "mcp-bearer-token-for-the-agent-0123456789";
 const RUN = "run-ab12cd34";
@@ -53,6 +64,18 @@ function post(body: unknown, auth: Auth = "cookie", origin?: string): Promise<Re
   }));
 }
 
+/** A signed-in ClawBox user who is NOT the owner (the settings route's fixture). */
+async function userCookie(): Promise<string> {
+  const { createSessionCookie } = await import("@/lib/auth");
+  const dataDir = path.join(session.root, "data");
+  const configPath = path.join(dataDir, "config.json");
+  const config = JSON.parse(fs.readFileSync(configPath, "utf8")) as Record<string, unknown>;
+  config.clawbox_users = [{ username: "alice", createdAt: "2026-09-27T10:00:00.000Z", sv: "a1b2c3d4e5f60718" }];
+  fs.writeFileSync(configPath, JSON.stringify(config));
+  const secret = fs.readFileSync(path.join(dataDir, ".session-secret"), "utf8");
+  return `clawbox_session=${createSessionCookie(3600, secret, 0, { u: "alice", sv: "a1b2c3d4e5f60718" })}`;
+}
+
 function get(query = "", auth: Auth = "bearer"): Promise<Response> {
   return route.GET(new Request(`http://localhost/setup-api/coding-agent/decisions${query}`, { headers: headers(auth) }));
 }
@@ -65,6 +88,8 @@ beforeEach(async () => {
   vi.resetModules();
   vi.clearAllMocks();
   engine.resumeRun.mockResolvedValue({ id: RUN, status: "running" });
+  engine.getRun.mockReturnValue({ id: RUN, source: "owner", status: "gave_up" });
+  boards.loadBoard.mockReturnValue(null);
   route = await import("@/app/setup-api/coding-agent/decisions/route");
   store = await import("@/lib/coding-decisions");
   state = await import("@/lib/coding-decision-state");
@@ -87,6 +112,25 @@ describe("listing the inbox", () => {
     expect((await get("?status=everything")).status).toBe(400);
     expect((await get("", "none")).status).toBe(401);
   });
+
+  it("gives the assistant's bearer the OPEN entries only: never a closed entry's typed reply", async () => {
+    const open = openDeliverable();
+    const asked = store.openDecision(state.runQuestionDecision({ runId: "run-zz99yy88", projectId: null, text: "Which port?" }))!;
+    engine.getRun.mockReturnValue({ id: "run-zz99yy88", status: "running", source: "owner" });
+    engine.queueRunMessage.mockReturnValue({ delivered: true });
+    expect((await post({ id: asked.id, choice: "reply", text: "Use 8080, the owner's secret port" })).status).toBe(200);
+
+    for (const query of ["?status=closed", "?status=all"]) {
+      const res = await get(query);
+      expect(res.status).toBe(200);
+      const listed = (await res.json()).decisions as Array<{ id: string; status: string }>;
+      expect(listed.map((d) => d.id)).toEqual([open.id]);
+      expect(JSON.stringify(listed)).not.toContain("8080");
+    }
+    // The owner still reads the closed ones.
+    const own = (await (await get("?status=closed", "cookie")).json()).decisions as Array<{ id: string }>;
+    expect(own.map((d) => d.id)).toEqual([asked.id]);
+  });
 });
 
 describe("answering", () => {
@@ -102,6 +146,7 @@ describe("answering", () => {
   });
 
   it("takes the assistant's answer on the owner's word, recorded as the assistant's", async () => {
+    engine.getRun.mockReturnValue({ id: RUN, source: "agent", status: "gave_up" });
     const entry = openDeliverable();
     const res = await post({ id: entry.id, choice: "tryAgain", userAsked: true, via: "desktop" }, "bearer");
     expect(res.status).toBe(200);
@@ -109,6 +154,40 @@ describe("answering", () => {
     expect(body.already).toBe(false);
     expect(body.decision).toMatchObject({ status: "closed", answer: { choiceId: "tryAgain", by: "assistant", via: "assistant", name: null } });
     expect(engine.resumeRun).toHaveBeenCalledWith(RUN);
+  });
+
+  it("answers a signed-in user who is not the owner 403 owner_only, and runs nothing", async () => {
+    const entry = openDeliverable();
+    const res = await route.POST(new Request("http://localhost/setup-api/coding-agent/decisions", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", host: "localhost", Cookie: await userCookie() },
+      body: JSON.stringify({ id: entry.id, choice: "tryAgain" }),
+    }));
+    expect(res.status).toBe(403);
+    // The owner-only answer every owner route gives (ownerOnlyResponse), not the assistant's.
+    expect(await res.json()).toEqual({ error: "Only the box owner can do this.", code: "owner_only" });
+    expect(engine.resumeRun).not.toHaveBeenCalled();
+    expect(store.getDecision(entry.id)?.status).toBe("open");
+  });
+
+  it("refuses the bearer a choice that moves work the OWNER started, even on the owner's word — reply and leave stay its own", async () => {
+    const entry = openDeliverable();
+    const res = await post({ id: entry.id, choice: "tryAgain", userAsked: true }, "bearer");
+    expect(res.status).toBe(403);
+    expect((await res.json()).code).toBe("owner_only");
+    expect(engine.resumeRun).not.toHaveBeenCalled();
+    expect(store.getDecision(entry.id)?.status).toBe("open");
+
+    // A team the owner started: the same refusal; one the agent started: its own to answer.
+    const team = store.openDecision(state.teamTasksDecision({ teamId: "team-ab12cd34", projectId: null, taskIds: ["t1"] }))!;
+    boards.loadBoard.mockReturnValue({ id: "team-ab12cd34", source: "owner" });
+    expect((await post({ id: team.id, choice: "tryAgain", userAsked: true }, "bearer")).status).toBe(403);
+    expect(boards.loadBoard).toHaveBeenCalledWith("team-ab12cd34");
+
+    // Leaving it moves nothing, and is the assistant's to do on the owner's word.
+    const left = await post({ id: entry.id, choice: "leave", userAsked: true }, "bearer");
+    expect(left.status).toBe(200);
+    expect(await left.json()).toMatchObject({ decision: { status: "closed", answer: { choiceId: "leave", by: "assistant" } } });
   });
 
   it("answers once: the second answer is told so and runs nothing", async () => {

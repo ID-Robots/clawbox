@@ -63,6 +63,7 @@ vi.mock("@/lib/coding-worktree-heal", () => ({ healWorktreePaths: vi.fn(async ()
 const github = vi.hoisted(() => ({
   openPullRequest: vi.fn(),
   readPullRequest: vi.fn(),
+  readAutoMergeFacts: vi.fn(),
   mergePullRequest: vi.fn(),
   markPullRequestReady: vi.fn(),
   pushBranch: vi.fn(),
@@ -71,7 +72,7 @@ const github = vi.hoisted(() => ({
 }));
 vi.mock("@/lib/coding-pr", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/coding-pr")>();
-  return { ...actual, openPullRequest: github.openPullRequest, readPullRequest: github.readPullRequest, mergePullRequest: github.mergePullRequest, markPullRequestReady: github.markPullRequestReady };
+  return { ...actual, openPullRequest: github.openPullRequest, readPullRequest: github.readPullRequest, readAutoMergeFacts: github.readAutoMergeFacts, mergePullRequest: github.mergePullRequest, markPullRequestReady: github.markPullRequestReady };
 });
 vi.mock("@/lib/coding-review", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/coding-review")>();
@@ -187,6 +188,7 @@ beforeEach(async () => {
   runner.getDefaultDirectory.mockImplementation(actualAgent.getDefaultDirectory);
   github.openPullRequest.mockResolvedValue({ ok: true, number: 41, url: "https://github.com/o/r/pull/41" });
   github.mergePullRequest.mockResolvedValue({ ok: true });
+  github.readAutoMergeFacts.mockResolvedValue(FACTS);
   github.pushBranch.mockResolvedValue({ ok: true });
   github.readReviewSnapshot.mockResolvedValue({ checks: [FAILING] });
   github.readFailedCheckLogs.mockResolvedValue([{ check: FAILING, log: LOG }]);
@@ -235,7 +237,10 @@ const PLAN = JSON.stringify([
   { task_description: "Wire app.js", depends_on: ["t1"], files_hint: ["app.js"] },
 ]);
 const REJECT = { summary: JSON.stringify({ verdict: "rejected", notes: "No <title>." }) };
+const HEAD_SHA = "0123456789abcdef0123456789abcdef01234567";
 const GREEN = { state: "OPEN", mergeable: "MERGEABLE", checks: { total: 2, passed: 2, failed: 0, pending: 0 }, noChecks: false, isDraft: false, labels: [] };
+/** What the REST read says before an answer's merge: its base now and its head commit. */
+const FACTS = { state: "OPEN", draft: false, base: "master", labels: [], mergeState: "CLEAN", enabled: false, headSha: HEAD_SHA };
 const RED = { ...GREEN, checks: { total: 2, passed: 1, failed: 1, pending: 0 } };
 const FAILING = { name: "test", state: "fail", url: "https://github.com/o/r/actions/runs/9/job/1" };
 const LOG = "test\tRun\t2026-10-11T10:00:00.1Z  FAIL  app.test.js > the form > submits\ntest\tRun\t2026-10-11T10:00:00.2Z  ❯ app.js:3:1";
@@ -407,7 +412,8 @@ describe("the team's pull request", () => {
     const answered = await inbox.answerDecision(entry.id, { choiceId: "mergeNow" }, OWNER);
     expect(answered.entry).toMatchObject({ status: "closed", outcome: { ok: true, detail: "Pull request #41 is merged." } });
     expect(github.mergePullRequest).toHaveBeenCalledTimes(1);
-    expect(github.mergePullRequest).toHaveBeenCalledWith(DIR, 41);
+    // Bound to the head commit the answer's read checked.
+    expect(github.mergePullRequest).toHaveBeenCalledWith(DIR, 41, HEAD_SHA);
     const after = team.getTeam(id)!;
     expect(after.pr).toMatchObject({ phase: "merged" });
     expect(after.log.at(-1)).toMatchObject({ actor: { kind: "system" }, type: "pr", message: "Merged pull request #41 on the owner's answer: every check green." });
@@ -427,6 +433,32 @@ describe("the team's pull request", () => {
     expect(answered.entry).toMatchObject({ status: "open", outcome: { ok: false, detail: "The pull request carries a hold label, so ClawBox leaves the merge to you." } });
     expect(github.mergePullRequest).not.toHaveBeenCalled();
     expect(team.getTeam(id)!.pr).toMatchObject({ phase: "green" });
+  });
+
+  it("green, but retargeted onto a protected base since: the base GitHub says NOW refuses the merge", async () => {
+    outcomes = [{ summary: PLAN }];
+    github.readPullRequest.mockResolvedValue(GREEN);
+    const id = await start("Build it and open a PR");
+    await finished(id, 1);
+    const [entry] = openEntries();
+    github.readAutoMergeFacts.mockResolvedValue({ ...FACTS, base: "main" });
+    const answered = await inbox.answerDecision(entry.id, { choiceId: "mergeNow" }, OWNER);
+    expect(answered.entry).toMatchObject({ status: "open", outcome: { ok: false, detail: "ClawBox never merges into main. Merge it yourself on GitHub." } });
+    // …and with no head commit read, nothing is merged unbound.
+    const { headSha: _head, ...noHead } = FACTS;
+    github.readAutoMergeFacts.mockResolvedValue(noHead);
+    const again = await inbox.answerDecision(entry.id, { choiceId: "mergeNow" }, OWNER);
+    expect(again.entry.outcome).toMatchObject({ ok: false, detail: expect.stringContaining("which commit") });
+    expect(github.mergePullRequest).not.toHaveBeenCalled();
+  });
+
+  it("the team's own merge reads the base NOW: a pull request retargeted onto a protected base is left open, never merged", async () => {
+    outcomes = [{ summary: PLAN }];
+    github.readPullRequest.mockResolvedValue({ ...GREEN, base: "main" });
+    const id = await start("Build it, open a pull request and merge it when CI is green");
+    const done = await finished(id, 1);
+    expect(done.pr).toMatchObject({ phase: "left_open", merge: true, detail: "ClawBox never merges into main." });
+    expect(github.mergePullRequest).not.toHaveBeenCalled();
   });
 
   it("green into a protected base: no merge is offered", async () => {

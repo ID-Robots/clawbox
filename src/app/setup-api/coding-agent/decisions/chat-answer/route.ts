@@ -9,13 +9,14 @@
 //
 //   scripts/openclaw-plugins/clawbox-email-directives/decision-commands.mjs
 //       `before_dispatch`: OpenClaw turns a tap it has no handler for into a
-//       synthetic `callback_data: clawbox-decision:<id>:<n>` message
+//       synthetic `callback_data: clawbox-decision:<id>:<n>:<secret>` message
 //   scripts/hermes-plugins/clawbox_email_directives/decision_commands.py
 //       a Telegram callback handler scoped to `clawbox-decision:` (Hermes
 //       drops callback data it does not know)
 //
 // The button is sent by the chat leg of src/lib/coding-decision-notify.ts:
-// `<n>` is the choice's index in the entry's `choices`.
+// `<n>` is the choice's index in the entry's `choices`, `<secret>` the entry's
+// tap secret — random per entry, only its hash on the entry (`tapHash`).
 //
 // AUTHORIZATION — the rules of update/chat-command, for the same reasons:
 //
@@ -26,7 +27,13 @@
 //      Telegram users of the harness named in the body — the bot the tap
 //      arrived on — in a private chat only. A tap is the owner's answer, so
 //      a stranger and a group are claimed and refused, never answered.
-//   3. ONE ANSWER PER ENTRY. `answerDecision` claims the entry in one
+//   3. THE TAP CARRIES THE ENTRY'S SECRET. The bearer is not enough: a coding
+//      run holds it too (its own MCP server reads it), and could name the
+//      owner's sender id itself. Only the button the box sent carries the
+//      secret, compared with the stored hash in constant time
+//      (`decisionTapMatches`); a tap without it is claimed and refused — the
+//      email approval codes' rule (email/chat-reply/route.ts).
+//   4. ONE ANSWER PER ENTRY. `answerDecision` claims the entry in one
 //      read-modify-write; a second tap gets who answered and when, and
 //      changes nothing.
 //
@@ -39,7 +46,7 @@ import { NextResponse } from "next/server";
 import { verifyMcpBearer } from "@/lib/mcp-token";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { logSafe } from "@/lib/log-safe";
-import { decisionSubject, looksLikeDecisionTap, parseDecisionTap } from "@/lib/coding-decision-notify";
+import { decisionSubject, decisionTapMatches, looksLikeDecisionTap, parseDecisionTap } from "@/lib/coding-decision-notify";
 import { DecisionError, answerDecision, getDecision } from "@/lib/coding-decisions";
 import type { DecisionAnswerVia, DecisionEntry } from "@/lib/coding-decision-state";
 import { TELEGRAM_CHAT_ID_RE, sendOwnerTelegramButtons, sendOwnerTelegramText } from "@/lib/telegram-owner-send";
@@ -185,6 +192,11 @@ async function answerTap(text: string, senderId: string, harness: Harness): Prom
     return reply(senderId, "That button is not one this ClawBox knows. Open the Coding Agent app to answer.", harness);
   }
   const entry = getDecision(tap.id);
+  // Not the button the box sent for this entry: claimed, never answered.
+  if (entry && !decisionTapMatches(entry, tap.secret)) {
+    console.error(`${TAG} a decision tap without its entry's secret; refused`);
+    return reply(senderId, "That button is not one this ClawBox sent for that decision. Open the Coding Agent app to answer.", harness);
+  }
   const choice = entry?.choices[tap.index];
   // Log lines name the entry by the id the store holds, never by the tap's own copy of it.
   const logged = entry ? logSafe(entry.id) : "a decision not in the inbox";

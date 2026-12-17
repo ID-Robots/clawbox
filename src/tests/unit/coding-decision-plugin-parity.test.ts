@@ -49,6 +49,8 @@ const BOM = String.fromCharCode(0xfeff);
 /** U+3000: whitespace to both trims. U+001C and U+0085 below are whitespace to Python's alone. */
 const IDEOGRAPHIC_SPACE = String.fromCharCode(0x3000);
 const ID = "dec-abcd1234";
+/** An entry's tap secret, as newDecisionTapSecret draws one: 24 base64url characters. */
+const SECRET = "AbCdEfGhIjKlMnOp_-0123Yz";
 const SAMPLES = [
   `clawbox-decision:${ID}:0`, `callback_data: clawbox-decision:${ID}:1`, ` clawbox-decision:${ID}:5 `,
   `${BOM}clawbox-decision:${ID}:0`, `clawbox-decision:${ID}:0\n`, `clawbox-decision:${ID}:0${IDEOGRAPHIC_SPACE}`,
@@ -71,19 +73,23 @@ describe("the shape, in three languages", () => {
 
   it("a button the box sends parses back to its entry and choice, and is in the namespace on both sides", () => {
     for (const index of [0, 1, 5]) {
-      const data = decisionButtonData(ID, index);
-      expect(parseDecisionTap(data)).toEqual({ id: ID, index });
-      expect(parseDecisionTap(`callback_data: ${data}`)).toEqual({ id: ID, index });
+      const data = decisionButtonData(ID, index, SECRET);
+      expect(parseDecisionTap(data)).toEqual({ id: ID, index, secret: SECRET });
+      expect(parseDecisionTap(`callback_data: ${data}`)).toEqual({ id: ID, index, secret: SECRET });
       expect(looksLikeDecisionTap(data)).toBe(true);
       expect(Buffer.byteLength(data)).toBeLessThan(64);
     }
     // Claimed is wider than valid: a tap that does not parse is still never the model's.
     expect(looksLikeDecisionTap("clawbox-decision:../../etc")).toBe(true);
     expect(parseDecisionTap("clawbox-decision:../../etc")).toBeNull();
+    // A tap without the entry's secret — the shape before it, or one a caller
+    // made up — is claimed and names nothing.
+    expect(looksLikeDecisionTap(`clawbox-decision:${ID}:1`)).toBe(true);
+    expect(parseDecisionTap(`clawbox-decision:${ID}:1`)).toBeNull();
   });
 
   it("is clear of every prefix either harness routes itself, and of the Update button", () => {
-    const data = decisionButtonData(ID, 0);
+    const data = decisionButtonData(ID, 0, SECRET);
     for (const own of ["tga1:", "tgcmd:", "tgcb1:", "mdl1~", "/", "mp:", "cp:", "ea:", "update_prompt:"]) {
       expect(data.startsWith(own), own).toBe(false);
       expect(looksLikeDecisionTap(`${own}x`), own).toBe(false);
@@ -107,7 +113,7 @@ describe("the shape, in three languages", () => {
       const out = py<{ prefix: string; matches: boolean[] }>(
         "import re\nfrom clawbox_email_directives import decision_commands as d\n"
           + "print(json.dumps({'prefix': d.DECISION_BUTTON_PREFIX, 'matches': [re.match(d.CALLBACK_PATTERN, s) is not None for s in stdin]}))",
-        [decisionButtonData(ID, 0), decisionButtonData(ID, 5), "mp:openai", "cp:x", "ea:1", "update_prompt:y", "clawbox-update"],
+        [decisionButtonData(ID, 0, SECRET), decisionButtonData(ID, 5, SECRET), "mp:openai", "cp:x", "ea:1", "update_prompt:y", "clawbox-update"],
       );
       expect(out).toEqual({ prefix: DECISION_BUTTON_PREFIX, matches: [true, true, false, false, false, false, false] });
     });
@@ -131,7 +137,7 @@ describe("OpenClaw — before_dispatch", () => {
     return calls;
   }
 
-  const TAP = `callback_data: clawbox-decision:${ID}:0`;
+  const TAP = `callback_data: clawbox-decision:${ID}:0:${SECRET}`;
 
   it("asks nothing about ordinary conversation", async () => {
     const calls = answering(200, { handled: true });
@@ -218,7 +224,7 @@ py3("Hermes — the decision buttons' callback handler", () => {
         "asyncio.run(d.on_decision_button(Upd(), None))",
         "print(json.dumps({'calls': calls, 'answered': Q.answered, 'cleared': Q.cleared}))",
       ].join("\n"),
-      { fail: opts.fail, answer: opts.answer, chatType: opts.chatType ?? "private", data: opts.data ?? decisionButtonData(ID, 1) },
+      { fail: opts.fail, answer: opts.answer, chatType: opts.chatType ?? "private", data: opts.data ?? decisionButtonData(ID, 1, SECRET) },
     );
   }
 
@@ -228,7 +234,7 @@ py3("Hermes — the decision buttons' callback handler", () => {
     expect(out.calls).toHaveLength(1);
     expect(out.calls[0].url).toBe("http://127.0.0.1:80/setup-api/coding-agent/decisions/chat-answer");
     expect(out.calls[0].body).toEqual({
-      senderId: "7001", chatId: "7001", isGroup: false, text: decisionButtonData(ID, 1), channel: "telegram", harness: "hermes",
+      senderId: "7001", chatId: "7001", isGroup: false, text: decisionButtonData(ID, 1, SECRET), channel: "telegram", harness: "hermes",
     });
     expect(out.cleared).toBe(1);
   });

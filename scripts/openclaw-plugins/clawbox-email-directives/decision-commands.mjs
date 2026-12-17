@@ -4,7 +4,7 @@
 //
 // SAME SEAM AS update-commands.mjs: `before_dispatch`. OpenClaw turns an
 // inline-button tap it has no handler for into a synthetic message from the
-// presser — `callback_data: clawbox-decision:<id>:<n>` — after its own sender
+// presser — `callback_data: clawbox-decision:<id>:<n>:<secret>` — after its own sender
 // authorization, so by the time it reaches this hook the tap is text.
 //
 // WHAT IT DOES NOT DECIDE. Not who the owner is, not which entry or choice the

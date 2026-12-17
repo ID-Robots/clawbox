@@ -20,6 +20,7 @@
  * words are read in the inbox, where they are shown as the run's. The same
  * holds in chat: no model words, and no buttons either.
  */
+import crypto from "crypto";
 import type { DecisionEntry } from "@/lib/coding-decision-state";
 import { pushPendingAction } from "@/lib/pending-actions";
 import { logSafe } from "@/lib/log-safe";
@@ -87,8 +88,11 @@ async function post(entry: DecisionEntry, phase: "opened" | "closed"): Promise<v
 // DECISION_CHAT_LEGS, beside the Telegram one.
 
 /**
- * The `callback_data` of a decision button is `clawbox-decision:<id>:<n>`, `n`
- * the choice's index in the entry's `choices`. Under Telegram's 64 bytes, and
+ * The `callback_data` of a decision button is `clawbox-decision:<id>:<n>:<secret>`,
+ * `n` the choice's index in the entry's `choices` and `secret` the entry's own
+ * random tap secret (newDecisionTapSecret), of which the store keeps only the
+ * hash (`tapHash`): the bearer alone, which a coding run also holds, cannot
+ * forge a tap. Under Telegram's 64 bytes (at most 57), and
  * clear of every prefix either harness routes on its own — OpenClaw's `tga1:`,
  * `tgcmd:`, `tgcb1:`, `mdl1~` and a leading `/`; Hermes' `mp:`, `cp:`, `ea:`,
  * `update_prompt:` (pinned by src/tests/unit/coding-decision-plugin-parity.test.ts).
@@ -104,8 +108,23 @@ export const DECISION_BUTTON_PREFIX = "clawbox-decision:";
  * and scripts/hermes-plugins/clawbox_email_directives/decision_commands.py.
  */
 const DECISION_TAP_SHAPE = /^(?:callback_data: )?clawbox-decision:[!-~]{0,64}$/;
-/** A valid tap: an entry id and a choice index. */
-const DECISION_TAP_PARTS = /^(?:callback_data: )?clawbox-decision:(dec-[a-z0-9]{8}):([0-9]{1,2})$/;
+/** A valid tap: an entry id, a choice index and the entry's tap secret. */
+const DECISION_TAP_PARTS = /^(?:callback_data: )?clawbox-decision:(dec-[a-z0-9]{8}):([0-9]{1,2}):([A-Za-z0-9_-]{24})$/;
+
+/** A fresh tap secret: 18 random bytes, 24 base64url characters. */
+export function newDecisionTapSecret(): string {
+  return crypto.randomBytes(18).toString("base64url");
+}
+
+export function hashDecisionTapSecret(secret: string): string {
+  return crypto.createHash("sha256").update(secret, "utf8").digest("hex");
+}
+
+/** Whether a tap's secret is the one the entry's buttons were sent with, compared in constant time. */
+export function decisionTapMatches(entry: Pick<DecisionEntry, "tapHash">, secret: string): boolean {
+  if (typeof entry.tapHash !== "string" || !/^[0-9a-f]{64}$/.test(entry.tapHash)) return false;
+  return crypto.timingSafeEqual(Buffer.from(hashDecisionTapSecret(secret), "hex"), Buffer.from(entry.tapHash, "hex"));
+}
 
 /** U+FEFF, the byte order mark, by its code — never as the invisible character itself. */
 const BOM = String.fromCharCode(0xfeff);
@@ -115,19 +134,19 @@ function trimTap(text: string): string {
   return text.split(BOM).join("").trim();
 }
 
-export function decisionButtonData(id: string, index: number): string {
-  return `${DECISION_BUTTON_PREFIX}${id}:${index}`;
+export function decisionButtonData(id: string, index: number, secret: string): string {
+  return `${DECISION_BUTTON_PREFIX}${id}:${index}:${secret}`;
 }
 
 export function looksLikeDecisionTap(text: unknown): boolean {
   return typeof text === "string" && DECISION_TAP_SHAPE.test(trimTap(text));
 }
 
-/** The entry and the choice a tap names, or null when it names none. */
-export function parseDecisionTap(text: unknown): { id: string; index: number } | null {
+/** The entry, the choice and the secret a tap names, or null when it names none. */
+export function parseDecisionTap(text: unknown): { id: string; index: number; secret: string } | null {
   if (typeof text !== "string") return null;
   const m = DECISION_TAP_PARTS.exec(trimTap(text));
-  return m ? { id: m[1], index: Number(m[2]) } : null;
+  return m ? { id: m[1], index: Number(m[2]), secret: m[3] } : null;
 }
 
 /** Room for the hint under the words inside the fan-out's own 1,000-character cap. */
@@ -150,16 +169,19 @@ export interface DecisionChatMessage {
  * `reply` gets no button (a tap cannot carry words); the text then says where
  * a typed answer goes.
  */
-export function decisionChatMessage(entry: DecisionEntry): DecisionChatMessage {
+export function decisionChatMessage(entry: DecisionEntry, tapSecret: string | null): DecisionChatMessage {
   const where = "Answer in the Coding Agent app, or tell your assistant what you choose.";
   if (entry.askedBy === "agent") {
     const text = `${decisionNoticeMessage(entry, "opened")} You can also tell your assistant your answer.`;
     return { text, buttons: [], fallbackText: text };
   }
   const buttons: TelegramCallbackButton[] = [];
-  entry.choices.forEach((choice, index) => {
-    if (choice.id !== "reply") buttons.push({ text: choice.label, callback_data: decisionButtonData(entry.id, index) });
-  });
+  // No secret, no buttons: a button without it could answer nothing.
+  if (tapSecret) {
+    entry.choices.forEach((choice, index) => {
+      if (choice.id !== "reply") buttons.push({ text: choice.label, callback_data: decisionButtonData(entry.id, index, tapSecret) });
+    });
+  }
   const ask = entry.ask.length > MAX_CHAT_ASK_CHARS ? `${entry.ask.slice(0, MAX_CHAT_ASK_CHARS - 1)}…` : entry.ask;
   const unblocks = entry.unblocks.slice(0, MAX_CHAT_UNBLOCKS_CHARS);
   const body = unblocks ? `${ask}\n\n${unblocks}` : ask;
@@ -173,7 +195,7 @@ export function decisionChatMessage(entry: DecisionEntry): DecisionChatMessage {
 }
 
 /** The Telegram leg: behind the owner's switch for the Coding Agent's Telegram notices. */
-async function telegramLeg(entry: DecisionEntry): Promise<void> {
+async function telegramLeg(entry: DecisionEntry, tapSecret: string | null): Promise<void> {
   // Lazy: the store imports this module, and the run engine imports the store.
   const { codingAgentTelegramOff, CODING_AGENT_TELEGRAM_ENV, CODING_AGENT_TELEGRAM_PREF } = await import("@/lib/coding-agent-notify");
   const off = await codingAgentTelegramOff();
@@ -183,7 +205,7 @@ async function telegramLeg(entry: DecisionEntry): Promise<void> {
     return;
   }
   const { notifyOwnerTelegram } = await import("@/lib/owner-telegram");
-  const message = decisionChatMessage(entry);
+  const message = decisionChatMessage(entry, tapSecret);
   await notifyOwnerTelegram(
     message.text,
     "coding-decisions",
@@ -192,24 +214,28 @@ async function telegramLeg(entry: DecisionEntry): Promise<void> {
 }
 
 /** Every chat channel a new entry is said on. */
-const DECISION_CHAT_LEGS: ReadonlyArray<{ channel: string; send: (entry: DecisionEntry) => Promise<void> }> = [
+const DECISION_CHAT_LEGS: ReadonlyArray<{ channel: string; send: (entry: DecisionEntry, tapSecret: string | null) => Promise<void> }> = [
   { channel: "telegram", send: telegramLeg },
 ];
 
-async function announceToChat(entry: DecisionEntry): Promise<void> {
+async function announceToChat(entry: DecisionEntry, tapSecret: string | null): Promise<void> {
   for (const leg of DECISION_CHAT_LEGS) {
     try {
-      await leg.send(entry);
+      await leg.send(entry, tapSecret);
     } catch (err) {
       console.error("[coding-decisions] could not post the %s notice for %s:", leg.channel, logSafe(entry.id), err instanceof Error ? err.message : err);
     }
   }
 }
 
-/** A NEW entry (or one re-opened because its answer failed — the desktop only, see "The chat leg"). */
-export async function announceDecision(entry: DecisionEntry): Promise<void> {
+/**
+ * A NEW entry (or one re-opened because its answer failed — the desktop only,
+ * see "The chat leg"). `tapSecret`: the plain secret its chat buttons carry,
+ * handed over once by openDecision and never stored.
+ */
+export async function announceDecision(entry: DecisionEntry, tapSecret: string | null = null): Promise<void> {
   await post(entry, "opened");
-  if (entry.answer === null) await announceToChat(entry);
+  if (entry.answer === null) await announceToChat(entry, tapSecret);
 }
 
 /** An entry answered or superseded. */

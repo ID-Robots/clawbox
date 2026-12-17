@@ -64,6 +64,9 @@ const RUN_ID = "run-review0001";
 const PR_NUMBER = 12;
 const OWNER = { by: "owner" as const, via: "app" as const, name: "owner" };
 
+const HEAD_SHA = "0123456789abcdef0123456789abcdef01234567";
+/** The REST read before an answer's merge: the head commit the merge is bound to. */
+const FACTS = { state: "OPEN", draft: false, base: "beta", labels: [], mergeState: "CLEAN", enabled: false, headSha: HEAD_SHA };
 const snap = (over: Partial<ReviewSnapshot> = {}): ReviewSnapshot => ({
   state: "OPEN",
   mergeable: "MERGEABLE",
@@ -352,12 +355,14 @@ describe("answering a review loop's entry", () => {
   it("mergeNow merges, settles the run merged, and closes the entry", async () => {
     await boot();
     writeEnded({ state: "clean" });
+    github.readAutoMergeFacts.mockResolvedValue(FACTS);
     review.readReviewSnapshot.mockResolvedValue(snap());
     const entry = store.openDecision(state.reviewDecision({ runId: RUN_ID, projectId: null, prNumber: PR_NUMBER, base: "beta", round: 0, maxRounds: 3, reason: "reviewClean" }))!;
 
     const { entry: done } = await store.answerDecision(entry.id, { choiceId: "mergeNow" }, OWNER);
 
-    expect(github.mergePullRequest).toHaveBeenCalledWith(home, PR_NUMBER);
+    // Bound to the head commit that was checked.
+    expect(github.mergePullRequest).toHaveBeenCalledWith(home, PR_NUMBER, HEAD_SHA);
     expect(done).toMatchObject({ status: "closed", outcome: { ok: true } });
     expect(lib.getRun(RUN_ID)?.review?.state).toBe("merged");
     expect(lib.getRun(RUN_ID)?.pr?.phase).toBe("merged");
@@ -366,12 +371,50 @@ describe("answering a review loop's entry", () => {
   it("mergeNow never merges into a protected base or over a hold label, whoever asks", async () => {
     await boot();
     writeEnded({ state: "needs_owner", base: "beta" });
+    github.readAutoMergeFacts.mockResolvedValue(FACTS);
     review.readReviewSnapshot.mockResolvedValue(snap({ base: "main" }));
     await expect(lib.answerReviewDecision(RUN_ID, "mergeNow")).resolves.toMatchObject({ ok: false, detail: expect.stringContaining("main") });
     review.readReviewSnapshot.mockResolvedValue(snap({ labels: ["do-not-merge"] }));
     await expect(lib.answerReviewDecision(RUN_ID, "mergeNow")).resolves.toMatchObject({ ok: false, detail: expect.stringContaining("hold label") });
     expect(github.mergePullRequest).not.toHaveBeenCalled();
     expect(lib.getRun(RUN_ID)?.review?.state).toBe("needs_owner");
+  });
+
+  it("mergeNow re-checks the pull request as GitHub shows it now: a red or running check, a conflict, a draft, a change request or an unknown head merge nothing", async () => {
+    await boot();
+    writeEnded({ state: "needs_owner", base: "beta" });
+    const refusals: Array<[Partial<ReviewSnapshot>, string]> = [
+      [{ checks: [{ name: "tests", state: "fail", url: null }] }, "failing"],
+      [{ checks: [{ name: "tests", state: "pending", url: null }] }, "still running"],
+      [{ mergeable: "CONFLICTING" }, "conflicts"],
+      [{ isDraft: true }, "draft"],
+      [{ reviewDecision: "CHANGES_REQUESTED" }, "requested changes"],
+      [{ changesRequestedBy: [{ author: "someone", commit: null }] }, "requested changes"],
+      [{ mergeable: "UNKNOWN" }, "not yet said"],
+    ];
+    github.readAutoMergeFacts.mockResolvedValue(FACTS);
+    for (const [over, words] of refusals) {
+      review.readReviewSnapshot.mockResolvedValue(snap(over));
+      await expect(lib.answerReviewDecision(RUN_ID, "mergeNow"), words).resolves.toMatchObject({ ok: false, detail: expect.stringContaining(words) });
+    }
+    // No head commit to bind the merge to: nothing is merged unbound.
+    const { headSha: _head, ...noHead } = FACTS;
+    github.readAutoMergeFacts.mockResolvedValue(noHead);
+    review.readReviewSnapshot.mockResolvedValue(snap());
+    await expect(lib.answerReviewDecision(RUN_ID, "mergeNow")).resolves.toMatchObject({ ok: false, detail: expect.stringContaining("which commit") });
+    expect(github.mergePullRequest).not.toHaveBeenCalled();
+    expect(lib.getRun(RUN_ID)?.review?.state).toBe("needs_owner");
+  });
+
+  it("Merge it anyway (reviewUnvouched) waives only the review pass: a clean pull request merges, bound to its head", async () => {
+    await boot();
+    writeEnded({ state: "needs_owner", base: "beta" });
+    github.readAutoMergeFacts.mockResolvedValue(FACTS);
+    review.readReviewSnapshot.mockResolvedValue(snap());
+    const entry = store.openDecision(state.reviewDecision({ runId: RUN_ID, projectId: null, prNumber: PR_NUMBER, base: "beta", round: 1, maxRounds: 3, reason: "reviewUnvouched" }))!;
+    const { entry: done } = await store.answerDecision(entry.id, { choiceId: "mergeNow" }, OWNER);
+    expect(done.outcome?.ok).toBe(true);
+    expect(github.mergePullRequest).toHaveBeenCalledWith(home, PR_NUMBER, HEAD_SHA);
   });
 
   it("anotherRound gives the loop one more round and it watches again — to its next ending", async () => {

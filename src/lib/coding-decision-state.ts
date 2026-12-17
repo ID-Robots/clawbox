@@ -142,6 +142,12 @@ export interface DecisionEntry {
   answer: DecisionAnswer | null;
   outcome: DecisionOutcome | null;
   effect: DecisionEffect;
+  /**
+   * The SHA-256 (hex) of the secret its chat buttons carry
+   * (coding-decision-notify.ts): a tap answers only with that secret. Absent
+   * on an entry from before it, whose buttons then answer nothing.
+   */
+  tapHash?: string;
 }
 
 /** What a module hands openDecision. Everything not given takes its empty value. */
@@ -316,6 +322,7 @@ export function parseDecisionEntry(raw: unknown): DecisionEntry | null {
     closedReason: status === "closed" ? (r.closedReason === "superseded" ? "superseded" : "answered") : null,
     answer,
     outcome,
+    ...(typeof r.tapHash === "string" && /^[0-9a-f]{64}$/.test(r.tapHash) ? { tapHash: r.tapHash } : {}),
   };
 }
 

@@ -651,6 +651,26 @@ export function isProtectedMergeBase(base: string | null | undefined): boolean {
 }
 
 /**
+ * Why the owner's "Merge now" from the decision inbox (answerReviewDecision)
+ * must not merge the pull request as GitHub shows it NOW, or null. An entry can
+ * be answered hours after it opened, so it is held to what the team's merge
+ * (decideMerge) holds — a failing or pending check, a conflict or a merge
+ * GitHub has not cleared, a draft, a change request. The head commit the merge
+ * is bound to is read BEFORE this snapshot (answerReviewDecision). The
+ * automatic review PASS is the one thing "Merge it anyway" waives
+ * (`reviewUnvouched`), and this never asks it.
+ */
+export function mergeNowRefusal(s: ReviewSnapshot): string | null {
+  if (s.checks.some((c) => c.state === "fail")) return "A check on the pull request is failing, so it was not merged.";
+  if (s.checks.some((c) => c.state === "pending")) return "A check on the pull request is still running, so it was not merged. Answer again once it has finished.";
+  if (s.mergeable === "CONFLICTING") return "The pull request conflicts with its base branch, so it was not merged.";
+  if (s.isDraft) return "The pull request is a draft, so it was not merged.";
+  if (s.reviewDecision === "CHANGES_REQUESTED" || (s.changesRequestedBy?.length ?? 0) > 0) return "A reviewer has requested changes on the pull request, so it was not merged.";
+  if (s.mergeable !== "MERGEABLE") return "GitHub has not yet said the pull request can be merged, so it was not merged. Answer again in a minute.";
+  return null;
+}
+
+/**
  * A label that says "do not merge this".
  *
  * The per-pull-request brake, and the one the box honours whatever else it has

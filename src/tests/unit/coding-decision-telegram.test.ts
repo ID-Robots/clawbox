@@ -84,15 +84,18 @@ afterEach(() => {
   else process.env.CLAWBOX_CODING_AGENT_TELEGRAM = saved;
 });
 
+/** The entry's tap secret, as openDecision hands it over (newDecisionTapSecret). */
+const SECRET = "AbCdEfGhIjKlMnOp_-0123Yz";
+
 const MERGE_ROW = [
-  { text: "Merge now", callback_data: "clawbox-decision:dec-abcd1234:0" },
-  { text: "Leave it open", callback_data: "clawbox-decision:dec-abcd1234:1" },
+  { text: "Merge now", callback_data: `clawbox-decision:dec-abcd1234:0:${SECRET}` },
+  { text: "Leave it open", callback_data: `clawbox-decision:dec-abcd1234:1:${SECRET}` },
 ];
 
 describe("a new entry on OpenClaw", () => {
   it("is ONE Telegram message with the choices as one row of buttons, recommended first, beside the desktop card", async () => {
     const sent = stubTelegram();
-    await announceDecision(entry());
+    await announceDecision(entry(), SECRET);
     expect(pushPendingAction).toHaveBeenCalledTimes(1);
     expect(sent).toHaveLength(1);
     expect(sent[0].url).toBe(`https://api.telegram.org/bot${TOKEN}/sendMessage`);
@@ -105,22 +108,22 @@ describe("a new entry on OpenClaw", () => {
 
   it("a change stopped at the fix-round cap carries One more round and Leave, in the box's own words (TASK-3449)", async () => {
     const sent = stubTelegram();
-    await announceDecision(entry(fixRoundsOutDecision({ runId: "run-k3x9q2ab", projectId: "site", rounds: 2, max: 2 })));
-    await announceDecision(entry(teamFixRoundsOutDecision({ teamId: "team-k3x9q2ab", projectId: "site", taskId: "t2", rounds: 2, max: 2 })));
+    await announceDecision(entry(fixRoundsOutDecision({ runId: "run-k3x9q2ab", projectId: "site", rounds: 2, max: 2 })), SECRET);
+    await announceDecision(entry(teamFixRoundsOutDecision({ teamId: "team-k3x9q2ab", projectId: "site", taskId: "t2", rounds: 2, max: 2 })), SECRET);
     expect(sent).toHaveLength(2);
     expect(sent[0].body.text).toContain("Run run-k3x9q2ab stopped at the fix-round cap: 2 fix rounds of 2 did not clear it.");
     expect(sent[1].body.text).toContain("Coding team team-k3x9q2ab stopped at the fix-round cap: task t2 used 2 fix rounds of 2");
     for (const one of sent) {
       expect(one.body.reply_markup).toEqual({ inline_keyboard: [[
-        { text: "One more round", callback_data: "clawbox-decision:dec-abcd1234:0" },
-        { text: "Leave it to me", callback_data: "clawbox-decision:dec-abcd1234:1" },
+        { text: "One more round", callback_data: `clawbox-decision:dec-abcd1234:0:${SECRET}` },
+        { text: "Leave it to me", callback_data: `clawbox-decision:dec-abcd1234:1:${SECRET}` },
       ]] });
     }
   });
 
   it("falls back to plain text that says where to answer when the buttons are refused", async () => {
     const sent = stubTelegram({ refuseButtons: true });
-    await announceDecision(entry());
+    await announceDecision(entry(), SECRET);
     expect(sent).toHaveLength(2);
     expect(sent[1].body.reply_markup).toBeUndefined();
     expect(sent[1].body.text).toContain("Choices: Merge now · Leave it open.");
@@ -130,7 +133,7 @@ describe("a new entry on OpenClaw", () => {
   it("with no bot connected, is the desktop card alone — no send, no error", async () => {
     const sent = stubTelegram();
     readActiveTelegramBot.mockResolvedValue({ token: null, known: true });
-    await expect(announceDecision(entry())).resolves.toBeUndefined();
+    await expect(announceDecision(entry(), SECRET)).resolves.toBeUndefined();
     expect(pushPendingAction).toHaveBeenCalledTimes(1);
     expect(sent).toHaveLength(0);
   });
@@ -139,7 +142,7 @@ describe("a new entry on OpenClaw", () => {
     stubTelegram();
     readActiveTelegramBot.mockRejectedValue(new Error("EACCES"));
     getActiveHarness.mockRejectedValue(new Error("lock unreadable"));
-    await expect(announceDecision(entry())).resolves.toBeUndefined();
+    await expect(announceDecision(entry(), SECRET)).resolves.toBeUndefined();
     expect(pushPendingAction).toHaveBeenCalledTimes(1);
   });
 });
@@ -152,7 +155,7 @@ describe("a new entry on Hermes", () => {
 
   it("goes through the Bot API with Hermes' OWN token, since `hermes send` cannot carry buttons", async () => {
     const sent = stubTelegram();
-    await announceDecision(entry());
+    await announceDecision(entry(), SECRET);
     expect(readActiveTelegramBot).toHaveBeenCalledWith("hermes");
     expect(notifyHermesTelegramUser).not.toHaveBeenCalled();
     expect(sent).toHaveLength(1);
@@ -163,7 +166,7 @@ describe("a new entry on Hermes", () => {
   it("falls back to `hermes send` in plain text when Hermes' token cannot be read", async () => {
     const sent = stubTelegram();
     readActiveTelegramBot.mockResolvedValue({ token: null, known: false });
-    await announceDecision(entry());
+    await announceDecision(entry(), SECRET);
     expect(sent).toHaveLength(0);
     expect(notifyHermesTelegramUser).toHaveBeenCalledTimes(1);
     const [to, text] = notifyHermesTelegramUser.mock.calls[0] as [string, string];
@@ -174,7 +177,7 @@ describe("a new entry on Hermes", () => {
   it("with nobody paired, sends nothing and does not fail", async () => {
     const sent = stubTelegram();
     readHermesApprovedUsers.mockResolvedValue([]);
-    await expect(announceDecision(entry())).resolves.toBeUndefined();
+    await expect(announceDecision(entry(), SECRET)).resolves.toBeUndefined();
     expect(sent).toHaveLength(0);
     expect(notifyHermesTelegramUser).not.toHaveBeenCalled();
     expect(pushPendingAction).toHaveBeenCalledTimes(1);
@@ -185,10 +188,10 @@ describe("the owner's switch for the Coding Agent's Telegram notices", () => {
   it("off in the environment: desktop only, on either edition", async () => {
     process.env.CLAWBOX_CODING_AGENT_TELEGRAM = "off";
     const sent = stubTelegram();
-    await announceDecision(entry());
+    await announceDecision(entry(), SECRET);
     getActiveHarness.mockResolvedValue("hermes");
     readHermesApprovedUsers.mockResolvedValue([{ id: "7001" }]);
-    await announceDecision(entry());
+    await announceDecision(entry(), SECRET);
     expect(sent).toHaveLength(0);
     expect(notifyHermesTelegramUser).not.toHaveBeenCalled();
     expect(pushPendingAction).toHaveBeenCalledTimes(2);
@@ -197,7 +200,7 @@ describe("the owner's switch for the Coding Agent's Telegram notices", () => {
   it("off as the preference: desktop only", async () => {
     configGet.mockImplementation(async (key: string) => (key === "pref:ui_coding_agent_telegram_notify" ? false : undefined));
     const sent = stubTelegram();
-    await announceDecision(entry());
+    await announceDecision(entry(), SECRET);
     expect(sent).toHaveLength(0);
     expect(pushPendingAction).toHaveBeenCalledTimes(1);
   });
@@ -248,9 +251,9 @@ describe("the buttons", () => {
       unblocks: "The team waits for it.", askedBy: "box", freeText: true,
       choices: [{ id: "reply", label: "Reply", recommended: true }, { id: "leave", label: "Leave it" }],
     });
-    const msg = decisionChatMessage(withReply);
-    expect(msg.buttons).toEqual([{ text: "Leave it", callback_data: "clawbox-decision:dec-abcd1234:1" }]);
+    const msg = decisionChatMessage(withReply, SECRET);
+    expect(msg.buttons).toEqual([{ text: "Leave it", callback_data: `clawbox-decision:dec-abcd1234:1:${SECRET}` }]);
     expect(msg.text).toContain("A typed answer goes in the Coding Agent app.");
-    for (const b of decisionChatMessage(entry()).buttons) expect(Buffer.byteLength(b.callback_data)).toBeLessThan(64);
+    for (const b of decisionChatMessage(entry(), SECRET).buttons) expect(Buffer.byteLength(b.callback_data)).toBeLessThan(64);
   });
 });

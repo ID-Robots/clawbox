@@ -35,7 +35,7 @@ import {
   type DecisionStatus,
   type OpenDecisionInput,
 } from "@/lib/coding-decision-state";
-import { announceDecision, announceDecisionClosed } from "@/lib/coding-decision-notify";
+import { announceDecision, announceDecisionClosed, hashDecisionTapSecret, newDecisionTapSecret } from "@/lib/coding-decision-notify";
 
 export const DECISIONS_FILE = "coding-decisions.json";
 export const MAX_CLOSED_DECISIONS = 200;
@@ -145,6 +145,8 @@ export function openDecision(input: OpenDecisionInput): DecisionEntry | null {
       console.error(`[coding-decisions] refused an entry that is not one (key ${typeof input?.key === "string" ? input.key : "?"})`);
       return null;
     }
+    // The chat buttons' secret: only its hash is stored; the buttons carry it.
+    const tapSecret = newDecisionTapSecret();
     const result = mutate((list) => {
       const open = list.find((e) => e.status === "open" && e.key === fields.key);
       if (open && open.reason === fields.reason) return { changed: false, value: { entry: clone(open), created: false, replaced: null as DecisionEntry | null } };
@@ -156,12 +158,12 @@ export function openDecision(input: OpenDecisionInput): DecisionEntry | null {
         open.closedReason = "superseded";
         replaced = clone(open);
       }
-      const entry: DecisionEntry = { ...fields, id: newDecisionId(new Set(list.map((e) => e.id))), createdAt: now };
+      const entry: DecisionEntry = { ...fields, id: newDecisionId(new Set(list.map((e) => e.id))), createdAt: now, tapHash: hashDecisionTapSecret(tapSecret) };
       list.push(entry);
       return { changed: true, value: { entry: clone(entry), created: true, replaced } };
     });
     if (result.replaced) void announceDecisionClosed(result.replaced);
-    if (result.created) void announceDecision(result.entry);
+    if (result.created) void announceDecision(result.entry, tapSecret);
     return result.entry;
   } catch (err) {
     console.error("[coding-decisions] could not open an entry:", err instanceof Error ? err.message : err);

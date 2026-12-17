@@ -383,14 +383,14 @@ export async function openProjectPullRequest(directory: string): Promise<Project
 export async function readPullRequest(dir: string, number: number): Promise<PrSnapshot | { error: string }> {
   const viewed = await run(
     "gh",
-    ["pr", "view", String(number), "--json", "state,mergeable,statusCheckRollup,isDraft,labels"],
+    ["pr", "view", String(number), "--json", "state,mergeable,statusCheckRollup,isDraft,labels,baseRefName"],
     path.resolve(dir),
   );
   if (!ok(viewed)) {
     return { error: failureDetail(viewed, `Reading pull request #${number}`, "Try again.") };
   }
   try {
-    const parsed = JSON.parse(out(viewed)) as { state?: string; mergeable?: string; statusCheckRollup?: unknown; isDraft?: unknown; labels?: unknown };
+    const parsed = JSON.parse(out(viewed)) as { state?: string; mergeable?: string; statusCheckRollup?: unknown; isDraft?: unknown; labels?: unknown; baseRefName?: unknown };
     return {
       // `mergeable` is a STRING enum here (MERGEABLE / CONFLICTING / UNKNOWN),
       // not the boolean it is easy to assume.
@@ -400,6 +400,8 @@ export async function readPullRequest(dir: string, number: number): Promise<PrSn
       noChecks: parsed.statusCheckRollup == null,
       isDraft: parsed.isDraft === true,
       labels: labelNames(parsed.labels),
+      // In the box's 2.4.0 gh's field list, like `labels` (coding-review.ts).
+      ...(typeof parsed.baseRefName === "string" && parsed.baseRefName ? { base: parsed.baseRefName } : {}),
     };
   } catch {
     return { error: "Could not read GitHub's answer about the pull request." };
@@ -428,12 +430,21 @@ function mergeMethodRefused(r: ChildResult): boolean {
   return /(merge commit|merge method)[^\n]*not allowed|not allowed[^\n]*merge commit/i.test(`${r.stderr}\n${r.stdout}`);
 }
 
-/** Merge (a merge commit — see mergeMethodRefused) and delete the branch. */
-export async function mergePullRequest(dir: string, number: number): Promise<{ ok: true } | { ok: false; detail: string }> {
+/**
+ * Merge (a merge commit — see mergeMethodRefused) and delete the branch.
+ * `headSha`: the head commit that was checked — GitHub merges only while the
+ * pull request is still at it (`--match-head-commit`), so a push between the
+ * check and the merge is refused rather than merged unchecked.
+ */
+export async function mergePullRequest(dir: string, number: number, headSha?: string | null): Promise<{ ok: true } | { ok: false; detail: string }> {
   const cwd = path.resolve(dir);
-  let merged = await run("gh", ["pr", "merge", String(number), "--merge", "--delete-branch"], cwd);
+  if (headSha != null && !/^[0-9a-f]{40}$/i.test(headSha)) {
+    return { ok: false, detail: `Pull request #${number} was not merged: the commit it was checked at is not one GitHub could match.` };
+  }
+  const bound = headSha ? ["--match-head-commit", headSha] : [];
+  let merged = await run("gh", ["pr", "merge", String(number), "--merge", "--delete-branch", ...bound], cwd);
   if (!ok(merged) && mergeMethodRefused(merged)) {
-    merged = await run("gh", ["pr", "merge", String(number), "--squash", "--delete-branch"], cwd);
+    merged = await run("gh", ["pr", "merge", String(number), "--squash", "--delete-branch", ...bound], cwd);
   }
   if (!ok(merged)) {
     return { ok: false, detail: failureDetail(merged, `Merging pull request #${number}`, "Merge it yourself on GitHub.") };
@@ -443,10 +454,11 @@ export async function mergePullRequest(dir: string, number: number): Promise<{ o
 
 /**
  * The jq that trims REST's pull request (tens of kilobytes: the body, every
- * user object) to the six facts decideAutoMerge reads.
+ * user object) to the facts decideAutoMerge reads, and the head commit a
+ * merge on the owner's answer is bound to.
  */
 const AUTO_MERGE_FACTS_JQ =
-  "{state, merged, draft, base: .base.ref, labels: [.labels[]?.name], mergeable_state, auto_merge: (.auto_merge != null)}";
+  "{state, merged, draft, base: .base.ref, head: .head.sha, labels: [.labels[]?.name], mergeable_state, auto_merge: (.auto_merge != null)}";
 
 /**
  * What GitHub says about this pull request's merge — see AutoMergeFacts.
@@ -462,7 +474,7 @@ export async function readAutoMergeFacts(dir: string, number: number): Promise<A
   if (!ok(viewed)) return { error: failureDetail(viewed, `Reading pull request #${number}`, "Try again.") };
   try {
     const parsed = JSON.parse(out(viewed)) as {
-      state?: unknown; merged?: unknown; draft?: unknown; base?: unknown; labels?: unknown; mergeable_state?: unknown; auto_merge?: unknown;
+      state?: unknown; merged?: unknown; draft?: unknown; base?: unknown; head?: unknown; labels?: unknown; mergeable_state?: unknown; auto_merge?: unknown;
     };
     const state = parsed.merged === true ? "MERGED" : typeof parsed.state === "string" ? parsed.state.toUpperCase() : "UNKNOWN";
     return {
@@ -472,6 +484,7 @@ export async function readAutoMergeFacts(dir: string, number: number): Promise<A
       labels: labelNames(parsed.labels),
       mergeState: typeof parsed.mergeable_state === "string" && parsed.mergeable_state ? parsed.mergeable_state.toUpperCase() : "UNKNOWN",
       enabled: parsed.auto_merge === true,
+      ...(typeof parsed.head === "string" && /^[0-9a-f]{40}$/i.test(parsed.head) ? { headSha: parsed.head } : {}),
     };
   } catch {
     return { error: "Could not read GitHub's answer about the pull request." };

@@ -396,7 +396,7 @@ import {
   type ReviewLoop,
   type ReviewSnapshot,
 } from "@/lib/coding-review";
-import { carriesHoldLabel, isProtectedMergeBase } from "@/lib/coding-review-state";
+import { carriesHoldLabel, isProtectedMergeBase, mergeNowRefusal } from "@/lib/coding-review-state";
 import {
   deliverableDecision,
   deliverableDecisionKey,
@@ -11629,8 +11629,8 @@ async function bringMergeHome(runId: string): Promise<void> {
  * green and this call, and `gh pr merge` then fails on a pull request that is
  * merged. That is a merge, and it is recorded as one.
  */
-async function mergeOrFindMerged(dir: string, number: number): Promise<{ ok: true } | { ok: false; detail: string }> {
-  const merged = await mergePullRequest(dir, number);
+async function mergeOrFindMerged(dir: string, number: number, headSha?: string | null): Promise<{ ok: true } | { ok: false; detail: string }> {
+  const merged = await mergePullRequest(dir, number, ...(headSha ? [headSha] : []));
   if (merged.ok) return merged;
   const facts = await readAutoMergeFacts(dir, number);
   return !("error" in facts) && facts.state === "MERGED" ? { ok: true } : merged;
@@ -12037,7 +12037,10 @@ function noteReviewDecision(run: CodingRun, state: "clean" | "merged" | "needs_o
  *
  *  - mergeNow: merge the pull request and settle the run as merged. Read
  *    fresh from GitHub first: never into a protected base, never over a hold
- *    label, whoever asks — the same lines the loop holds.
+ *    label, whoever asks — the same lines the loop holds — nor over what the
+ *    team's merge refuses (`mergeNowRefusal`: a failing or pending check, a
+ *    conflict, a draft, a change request); the merge is bound to the head
+ *    commit read before those checks were.
  *  - anotherRound: exactly ONE fix round more for the change — the cap's stop
  *    cleared, its cap the rounds used + 1, on the loop and the count alike
  *    (a finish step's rounds count too) — and it watches again.
@@ -12054,6 +12057,10 @@ export async function answerReviewDecision(runId: string, choice: string): Promi
   const prNumber = run.review.prNumber;
 
   if (choice === "mergeNow") {
+    // The head commit FIRST, then what is checked: a push after this read is
+    // refused by GitHub at the merge (--match-head-commit), never merged unchecked.
+    const head = await readAutoMergeFacts(run.directory, prNumber);
+    if ("error" in head) return { ok: false, detail: `The pull request could not be read from GitHub: ${head.error}` };
     const snapshot = await readReviewSnapshot(run.directory, prNumber);
     if ("error" in snapshot) return { ok: false, detail: `The pull request could not be read from GitHub: ${snapshot.error}` };
     if (snapshot.state === "CLOSED") return { ok: false, detail: "The pull request is closed, so there is nothing to merge." };
@@ -12061,7 +12068,10 @@ export async function answerReviewDecision(runId: string, choice: string): Promi
       const base = snapshot.base ?? run.review.base;
       if (isProtectedMergeBase(base)) return { ok: false, detail: `ClawBox never merges into ${base}. Merge it yourself on GitHub.` };
       if (carriesHoldLabel(snapshot.labels)) return { ok: false, detail: "The pull request carries a hold label, so ClawBox leaves the merge to you." };
-      const merged = await mergeOrFindMerged(run.directory, prNumber);
+      const refused = mergeNowRefusal(snapshot);
+      if (refused) return { ok: false, detail: refused };
+      if (!head.headSha) return { ok: false, detail: "GitHub did not say which commit the pull request is at, so it was not merged." };
+      const merged = await mergeOrFindMerged(run.directory, prNumber, head.headSha);
       if (!merged.ok) return { ok: false, detail: merged.detail };
     }
     // Re-read: the `gh` calls above are subprocesses, and the run may have

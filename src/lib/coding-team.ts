@@ -166,7 +166,7 @@ import { askAcceptanceRound } from "@/lib/coding-acceptance-check";
 import { redactForRun } from "@/lib/secret-redact";
 import { runProjectSuite, SUITE_GATE_TIMEOUT_MS, suiteFailure, suiteNote, suiteRejection } from "@/lib/coding-team-suite";
 import { ciFailureLine, ciFixNotes, goalRefusesPullRequest, goalWantsMerge, goalWantsPullRequest, MAX_TEAM_CI_ROUNDS, readCiFailure, type CiFailure } from "@/lib/coding-ci";
-import { decideMerge, markPullRequestReady, mergePullRequest, openPullRequest, readPullRequest } from "@/lib/coding-pr";
+import { decideMerge, markPullRequestReady, mergePullRequest, openPullRequest, readAutoMergeFacts, readPullRequest } from "@/lib/coding-pr";
 import type { PrBodyTaskMode } from "@/lib/coding-pr-body";
 import { pushBranch, readFailedCheckLogs, readReviewSnapshot } from "@/lib/coding-review";
 import { isLive, isSettled } from "@/lib/coding-agent-status";
@@ -1257,7 +1257,13 @@ async function mergeTeamPr(id: string): Promise<{ ok: boolean; detail: string | 
   if (!board || !pr) return { ok: false, detail: `Team ${id} has no pull request.` };
   if (pr.phase === "merged") return { ok: true, detail: `Pull request #${pr.number} is already merged.` };
   if (pr.phase !== "green") return { ok: false, detail: `Pull request #${pr.number} is no longer green on the team's board.` };
-  if (isProtectedMergeBase(pr.base)) return { ok: false, detail: `ClawBox never merges into ${pr.base}. Merge it yourself on GitHub.` };
+  // Its base NOW (a retarget moves it) and its head commit, read BEFORE its
+  // checks: the merge is bound to that commit, so a push after this read is
+  // refused by GitHub rather than merged unchecked.
+  const facts = await readAutoMergeFacts(board.directory, pr.number);
+  if ("error" in facts) return { ok: false, detail: `The pull request could not be read from GitHub: ${facts.error}` };
+  const base = facts.base ?? pr.base;
+  if (facts.state !== "MERGED" && isProtectedMergeBase(base)) return { ok: false, detail: `ClawBox never merges into ${base}. Merge it yourself on GitHub.` };
   const read = await readPullRequest(board.directory, pr.number);
   if ("error" in read) return { ok: false, detail: `The pull request could not be read from GitHub: ${read.error}` };
   if (read.state !== "MERGED") {
@@ -1265,7 +1271,8 @@ async function mergeTeamPr(id: string): Promise<{ ok: boolean; detail: string | 
     if (verdict.action === "block") return { ok: false, detail: verdict.detail };
     if (verdict.action === "ready") return { ok: false, detail: "The pull request is a draft again, so ClawBox leaves it to you." };
     if (verdict.action === "wait") return { ok: false, detail: "GitHub has not finished with the pull request yet — a check or its merge check is still pending. Answer again in a minute." };
-    const merged = await mergePullRequest(board.directory, pr.number);
+    if (!facts.headSha) return { ok: false, detail: "GitHub did not say which commit the pull request is at, so it was not merged." };
+    const merged = await mergePullRequest(board.directory, pr.number, facts.headSha);
     if (!merged.ok) return { ok: false, detail: merged.detail };
   }
   // Read again: the `gh` calls above took their time.
@@ -4722,6 +4729,13 @@ async function teamPullRequest(team: LiveTeam, asked: boolean): Promise<{ kind: 
     if (verdict.action === "merge") {
       if (!pr.merge) {
         record({ ...pr, phase: "green" }, `Every check on pull request #${pr.number} passed. The goal did not ask for a merge, so it is left open for the owner.`);
+        return { kind: "done" };
+      }
+      // The base it targets NOW, as this very read says: a retarget onto a
+      // protected base since it opened is never merged.
+      const base = snapshot.base ?? pr.base;
+      if (isProtectedMergeBase(base)) {
+        record({ ...pr, phase: "left_open", detail: `ClawBox never merges into ${base}.` }, `Pull request #${pr.number} is green, but it now targets ${base}, which ClawBox never merges into; it is left open for the owner.`);
         return { kind: "done" };
       }
       const merged = await mergePullRequest(board.directory, pr.number);

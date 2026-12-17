@@ -1,7 +1,10 @@
 import { NextResponse } from "next/server";
+import { getRun } from "@/lib/coding-agent";
 import { DecisionError, answerDecision, getDecision, listDecisions } from "@/lib/coding-decisions";
+import type { DecisionEntry } from "@/lib/coding-decision-state";
+import { loadBoard } from "@/lib/coding-team-board";
 import { personSession } from "@/lib/owner-session";
-import { requireSession } from "@/lib/route-auth";
+import { ownerOnlyResponse, requireSession } from "@/lib/route-auth";
 import { isSameOriginRequest } from "@/lib/same-origin";
 
 export const dynamic = "force-dynamic";
@@ -18,7 +21,9 @@ const STATUS_FOR: Record<DecisionError["code"], number> = {
  * run or team waits on a person for.
  *
  * GET ?status=open|closed|all (default open) &limit=N → { decisions }, newest
- * first. The owner's cookie or the MCP bearer: the assistant may read it.
+ * first. The owner's cookie or the MCP bearer: the assistant may read it —
+ * the OPEN entries only, whatever it asks for: a closed entry carries the
+ * owner's typed reply, which is not the bearer's to read.
  */
 export async function GET(request: Request) {
   const unauthorized = await requireSession(request);
@@ -30,7 +35,22 @@ export async function GET(request: Request) {
   }
   const limitRaw = params.get("limit");
   const limit = limitRaw !== null && /^\d{1,4}$/.test(limitRaw) ? Number(limitRaw) : undefined;
-  return NextResponse.json({ decisions: listDecisions({ status: raw, limit }) });
+  const status = (await personSession(request)) ? raw : "open";
+  return NextResponse.json({ decisions: listDecisions({ status, limit }) });
+}
+
+/** What the bearer may answer on any entry: these move nothing the owner started. */
+const BEARER_CHOICES: ReadonlySet<unknown> = new Set(["reply", "leave"]);
+
+/**
+ * Whether the work an entry holds is the AGENT's — its team, else its run,
+ * started by the assistant (`source: "agent"`), the rule coding_agent_resume
+ * keeps ("only for a run you started"). Unknown work is not.
+ */
+function agentStarted(entry: DecisionEntry): boolean {
+  if (entry.teamId) return loadBoard(entry.teamId)?.source === "agent";
+  if (entry.runId) return getRun(entry.runId)?.source === "agent";
+  return false;
 }
 
 /**
@@ -40,13 +60,15 @@ export async function GET(request: Request) {
  * `already: true` when it was answered before: nothing runs a second time. A
  * failed effect comes back as an OPEN entry with `outcome.ok === false`.
  *
- * WHO. A signed-in person answers as the owner, `via` "desktop" or "app" (the
- * default). The MCP bearer — the assistant — answers only with
- * `userAsked: true`, its word that the owner told it to, and is recorded as
- * the assistant: this is the one route through which the bearer moves a run
- * the owner started, and it does so only on the owner's word (403
- * `owner_only` without it). A cookie write must come from this box's own pages
- * (403 `cross_origin`); the bearer sends no Origin and passes that fence.
+ * WHO. The signed-in OWNER answers, `via` "desktop" or "app" (the default); a
+ * signed-in user who is not the owner is 403 `owner_only`. The MCP bearer —
+ * the assistant — answers only with `userAsked: true`, its word that the owner
+ * told it to, and is recorded as the assistant. That word is not consent (a
+ * coding run holds the same bearer), so on work the OWNER started the bearer
+ * may only `reply` or `leave`: a merge, a resume, a reopen or a fix round
+ * there is the owner's own — the app, the desktop card or their Telegram tap
+ * (403 `owner_only`). A cookie write must come from this box's own pages (403
+ * `cross_origin`); the bearer sends no Origin and passes that fence.
  */
 export async function POST(request: Request) {
   const unauthorized = await requireSession(request);
@@ -67,21 +89,29 @@ export async function POST(request: Request) {
   if (!id) return NextResponse.json({ error: "A decision id is required.", code: "invalid" }, { status: 400 });
 
   const person = await personSession(request);
+  if (person && !person.isOwner) return ownerOnlyResponse();
   if (!person && body.userAsked !== true) {
     return NextResponse.json(
       { error: "Only the owner answers a decision. The assistant may answer one only when the owner told it to (userAsked: true).", code: "owner_only" },
       { status: 403 },
     );
   }
-  if (!getDecision(id)) {
+  const entry = getDecision(id);
+  if (!entry) {
     return NextResponse.json({ error: "There is no such decision in the inbox.", code: "not_found" }, { status: 404 });
+  }
+  if (!person && entry.status === "open" && !BEARER_CHOICES.has(body.choice) && !agentStarted(entry)) {
+    return NextResponse.json(
+      { error: "This decision holds work the owner started, so only the owner makes that choice: in the Coding Agent app's inbox, on the desktop card or with their Telegram button. The assistant may only send a reply or leave it.", code: "owner_only" },
+      { status: 403 },
+    );
   }
   const who = person
     ? { by: "owner" as const, via: body.via === "desktop" ? "desktop" as const : "app" as const, name: person.username }
     : { by: "assistant" as const, via: "assistant" as const, name: null };
   try {
-    const { entry, already } = await answerDecision(id, { choiceId: body.choice, text: body.text }, who);
-    return NextResponse.json({ decision: entry, already });
+    const { entry: answered, already } = await answerDecision(id, { choiceId: body.choice, text: body.text }, who);
+    return NextResponse.json({ decision: answered, already });
   } catch (err) {
     if (err instanceof DecisionError) {
       return NextResponse.json({ error: err.message, code: err.code }, { status: STATUS_FOR[err.code] });
