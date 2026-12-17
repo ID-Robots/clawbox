@@ -2120,7 +2120,7 @@ describe("the summary and the report", () => {
     expect(summary.textContent).not.toContain("**");
   });
 
-  it("keeps agent-written HTML as text, and sends links to a new tab", async () => {
+  it("drops hostile agent-written HTML, and sends links to a new tab", async () => {
     stubFetch({ enabled: true, readiness: READY }, [{ ...RUN, summary: REPORT }], { projects: [SITE_PROJECT] });
     render(<CodingAgentApp />);
     await openDetails();
@@ -2128,7 +2128,7 @@ describe("the summary and the report", () => {
     expect(summary.querySelector("script")).toBeNull();
     expect(summary.querySelector("[onerror]")).toBeNull();
     expect(summary.querySelector("img")).toBeNull();
-    expect(summary.textContent).toContain("<img src=x onerror=alert(1)>");
+    expect(summary.textContent).not.toContain("alert(1)");
     expect(summary.querySelector("table")).not.toBeNull();
     const link = summary.querySelector("a");
     expect(link).toHaveAttribute("href", "https://example.com/docs");
@@ -2148,10 +2148,10 @@ describe("the summary and the report", () => {
     await waitFor(() => expect(summary).toHaveAttribute("data-source", "report"));
     expect(summary.querySelector("h2")?.textContent).toBe("What I built");
     expect(summary.querySelector("table")).not.toBeNull();
-    // Agent-written HTML in the report is text on the page, never an element.
+    // A script or an event handler in the report never reaches the page.
     expect(summary.querySelector("script")).toBeNull();
     expect(summary.querySelector("[onerror]")).toBeNull();
-    expect(summary.textContent).toContain("<script>alert(1)</script>");
+    expect(summary.textContent).not.toContain("alert(1)");
     expect(summary.textContent).not.toContain("Short.");
     // The files stay plain links to the route.
     expect(screen.getByRole("link", { name: "tests.txt" })).toHaveAttribute("href", expect.stringContaining("file=tests.txt"));
