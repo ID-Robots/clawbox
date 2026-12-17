@@ -5625,19 +5625,26 @@ if bool(globals().get("CLAWBOX_OPENCLAW_2026_10", False)):
 # no entry and removes only that exact value (on an older core, which narrows
 # through the hook alone); an owner's own entry is never touched. Keep the list
 # in step with LEAN_TOOLS in scripts/openclaw-plugins/clawbox-local-lean/local-lean.mjs.
-_LOCAL_LEAN_TOOLS = ["read", "write", "clawbox__webapp_create", "web_fetch", "web_search", "clawbox__browser_open"]
+# The Coding Agent's tools joined the six (TASK-3583): the
+# earlier lists, exactly as ClawBox wrote them (the nine-tool one ran on lab
+# boards only), are ours too and are replaced.
+_LOCAL_LEAN_TOOLS = ["read", "write", "clawbox__webapp_create", "web_fetch", "web_search", "clawbox__browser_open", "clawbox__coding_agent_run", "clawbox__coding_agent_status"]
+_LOCAL_LEAN_TOOLS_BEFORE = [
+    ["read", "write", "clawbox__webapp_create", "web_fetch", "web_search", "clawbox__browser_open"],
+    ["read", "write", "clawbox__webapp_create", "web_fetch", "web_search", "clawbox__browser_open", "clawbox__code_project_init", "clawbox__coding_agent_run", "clawbox__coding_agent_status"],
+]
 _lt_tools = cfg.get("tools")
 _lt_by = _lt_tools.get("byProvider") if isinstance(_lt_tools, dict) else None
 _lt_value = _lt_by.get("llamacpp") if isinstance(_lt_by, dict) else None
 _lt_ours = (
     isinstance(_lt_value, dict)
     and list(_lt_value.keys()) == ["allow"]
-    and _lt_value["allow"] == _LOCAL_LEAN_TOOLS
+    and (_lt_value["allow"] == _LOCAL_LEAN_TOOLS or _lt_value["allow"] in _LOCAL_LEAN_TOOLS_BEFORE)
 )
 if bool(globals().get("CLAWBOX_OPENCLAW_2026_11_5", False)):
     if (
         (_lt_tools is None or isinstance(_lt_tools, dict))
-        and (_lt_by is None or (isinstance(_lt_by, dict) and "llamacpp" not in _lt_by))
+        and (_lt_by is None or (isinstance(_lt_by, dict) and ("llamacpp" not in _lt_by or (_lt_ours and _lt_value["allow"] != _LOCAL_LEAN_TOOLS))))
     ):
         if _lt_tools is None:
             _lt_tools = {}
@@ -5647,7 +5654,7 @@ if bool(globals().get("CLAWBOX_OPENCLAW_2026_11_5", False)):
             _lt_tools["byProvider"] = _lt_by
         _lt_by["llamacpp"] = {"allow": list(_LOCAL_LEAN_TOOLS)}
         changed = True
-        print("  Narrowed the on-device model's tools to its six by config (tools.byProvider.llamacpp): OpenClaw 2026.11.5 sizes a turn from every active tool")
+        print("  Narrowed the on-device model's tools to its own by config (tools.byProvider.llamacpp): OpenClaw 2026.11.5 sizes a turn from every active tool")
 elif _lt_ours:
     del _lt_by["llamacpp"]
     if not _lt_by:
