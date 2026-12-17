@@ -4159,14 +4159,17 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     if (!pinned || !isChatTabKey(windowSession)) return
     let live = true
     let listed = false
+    let asked = 0
     const check = async () => {
       if (document.visibilityState !== 'visible') return
+      // Only the newest question's answer counts: an older one can arrive last.
+      const mine = ++asked
       try {
         const res = await fetch(CHAT_TABS_ROUTE, { cache: 'no-store', signal: AbortSignal.timeout(TAB_SYNC_TIMEOUT_MS) })
         if (!res.ok) return
         const answer = await res.json() as { tabs?: unknown }
         if (!Array.isArray(answer?.tabs)) return
-        if (!live) return
+        if (!live || mine !== asked) return
         if (parseTabList(answer.tabs).some(tb => tb.key === windowSession)) listed = true
         else if (listed) onClose()
       } catch {

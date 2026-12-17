@@ -97,6 +97,8 @@ class FakeGatewayWs {
 const fetchCalls: Array<{ url: string; method: string }> = [];
 /** What the box's tabs route answers; `{}` reads as a box too old to have it. */
 let tabsAnswer: unknown = {};
+/** Answers for the next reads of the tabs route, in order, ahead of `tabsAnswer`. */
+let tabsReplies: Array<() => Promise<unknown>> = [];
 
 function installFetch() {
   vi.stubGlobal("fetch", vi.fn(async (input: unknown, init?: RequestInit) => {
@@ -106,7 +108,7 @@ function installFetch() {
     if (url.includes("/setup-api/harness/active")) return { ok: true, json: async () => ({ active: "openclaw", edition: "openclaw" }) };
     if (url.includes("/setup-api/chat/model")) return { ok: true, json: async () => ({ options: [], activeOptionId: "" }) };
     if (url.includes("/setup-api/chat/spoken-history")) return { ok: true, json: async () => ({ items: [] }) };
-    if (url.includes("/setup-api/chat/tabs")) return { ok: true, json: async () => tabsAnswer };
+    if (url.includes("/setup-api/chat/tabs")) return { ok: true, json: tabsReplies.shift() ?? (async () => tabsAnswer) };
     return { ok: true, json: async () => ({}) };
   }));
 }
@@ -137,6 +139,7 @@ describe("chat tabs in windows of their own", () => {
     sockets.length = 0;
     fetchCalls.length = 0;
     tabsAnswer = {};
+    tabsReplies = [];
     window.localStorage.clear();
     resetHarnessCache();
     installFetch();
@@ -280,6 +283,25 @@ describe("chat tabs in windows of their own", () => {
     await act(async () => { window.dispatchEvent(new Event("focus")); });
     await settle();
     expect(tabsRouteCalls().map((c) => c.method)).toEqual(["GET"]);
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("an older answer that arrives after a newer one does not close the window", async () => {
+    const listed = { tabs: [{ key: TAB, label: "Lisbon trip", createdAt: 1, autoLabel: false }] };
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    // The first question is answered last, and without the tab; the second lists it.
+    tabsReplies = [async () => { await held; return { tabs: [] }; }, async () => listed];
+    tabsAnswer = listed;
+    const onClose = vi.fn();
+    render(<ChatPopup isOpen onClose={onClose} windowSession={TAB} windowTitle="Lisbon trip" />);
+    await screen.findByText(TAB_TEXT);
+    await act(async () => { window.dispatchEvent(new Event("focus")); });
+    await act(async () => { window.dispatchEvent(new Event("focus")); });
+    await settle();
+    await act(async () => { release(); });
+    await settle();
+    expect(tabsRouteCalls()).toHaveLength(2);
     expect(onClose).not.toHaveBeenCalled();
   });
 
