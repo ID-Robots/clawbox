@@ -1269,6 +1269,13 @@ export const codingAgentEn: Record<string, string> = {
   "codingAgent.machines.failure.installFailed": "Claude Code is missing and its installer failed",
   "codingAgent.machines.failure.ec2NotReady": "EC2 machines cannot run on this ClawBox yet",
   "codingAgent.machines.failure.failed": "the test did not complete",
+  // An EC2 machine's test checks its AWS keys and dry-runs its launch settings
+  // (coding-machines-ec2.ts ec2Test): no SSH session, so its own words.
+  "codingAgent.machines.testReadyEc2": "Ready: its AWS keys work and its launch settings pass a dry run. Nothing was started.",
+  "codingAgent.machines.failure.ec2Auth": "AWS refused its keys, or they may not start instances in its region",
+  "codingAgent.machines.failure.ec2Unreachable": "AWS did not answer in its region",
+  "codingAgent.machines.failure.ec2NoKey": "no AWS keys are stored for it",
+  "codingAgent.machines.failure.ec2Launch": "its launch settings did not pass the AWS dry run (check the AMI or launch template, subnet, security group and instance types)",
   "codingAgent.machines.remove": "Remove",
   "codingAgent.machines.removeOne": "Remove {name}",
   "codingAgent.machines.removeAsk": "Remove {name}? Its stored keys are deleted with it.",

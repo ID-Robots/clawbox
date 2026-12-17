@@ -66,8 +66,23 @@ const REFUSAL_KEY: Record<string, string> = {
   unreachable: "codingAgent.machines.error.unreachable",
 };
 
-export function machineFailureText(t: Translate, test: Pick<MachineTest, "failure" | "git" | "node" | "claude">): string {
+/**
+ * An EC2 machine's test is no SSH session: it checks the AWS keys and dry-runs
+ * the launch settings (coding-machines-ec2.ts ec2Test), so the same codes mean
+ * other things there. A code not here reads as for an SSH host.
+ */
+const EC2_FAILURE_KEY: Partial<Record<MachineTestFailure, string>> = {
+  auth: "codingAgent.machines.failure.ec2Auth",
+  unreachable: "codingAgent.machines.failure.ec2Unreachable",
+  timeout: "codingAgent.machines.failure.ec2Unreachable",
+  no_key: "codingAgent.machines.failure.ec2NoKey",
+  failed: "codingAgent.machines.failure.ec2Launch",
+};
+
+export function machineFailureText(t: Translate, test: Pick<MachineTest, "failure" | "git" | "node" | "claude">, kind: MachineView["kind"] = "ssh"): string {
   const code = test.failure ?? "failed";
+  const ec2Key = kind === "ec2" ? EC2_FAILURE_KEY[code] : undefined;
+  if (ec2Key) return t(ec2Key);
   if (code === "missing_tools") {
     const tools = [!test.git && "git", !test.node && "node", !test.claude && "Claude Code"].filter(Boolean).join(", ");
     return t(FAILURE_KEY.missing_tools, { tools });
@@ -76,8 +91,9 @@ export function machineFailureText(t: Translate, test: Pick<MachineTest, "failur
 }
 
 /** What a test that just finished found, in a sentence or three. */
-function testOutcome(t: Translate, test: MachineTest): string {
-  if (!test.ok) return t("codingAgent.machines.testFailedNow", { reason: machineFailureText(t, test) });
+function testOutcome(t: Translate, test: MachineTest, kind: MachineView["kind"]): string {
+  if (!test.ok) return t("codingAgent.machines.testFailedNow", { reason: machineFailureText(t, test, kind) });
+  if (kind === "ec2") return t("codingAgent.machines.testReadyEc2");
   return [
     t("codingAgent.machines.testReady"),
     test.diskFreeMb !== null ? t("codingAgent.machines.testDisk", { gb: (test.diskFreeMb / 1024).toFixed(1) }) : null,
@@ -304,7 +320,7 @@ export default function CodingAgentMachinesCard({ onMachines }: { onMachines?: (
     if (!data) return;
     const outcome = data.test as MachineTest | undefined;
     if (outcome && typeof outcome.ok === "boolean") {
-      setResults((r) => ({ ...r, [m.id]: { ok: outcome.ok, text: testOutcome(t, outcome) } }));
+      setResults((r) => ({ ...r, [m.id]: { ok: outcome.ok, text: testOutcome(t, outcome, m.kind) } }));
     }
     const view = data.machine as MachineView | null | undefined;
     if (view && view.id === m.id) setMachines((list) => list.map((x) => (x.id === m.id ? view : x)));
@@ -413,7 +429,7 @@ export default function CodingAgentMachinesCard({ onMachines }: { onMachines?: (
                         ? t("codingAgent.machines.neverTested")
                         : m.lastTest.ok
                           ? t("codingAgent.machines.testedOk", { when: timeAgo(m.lastTest.at, t) })
-                          : t("codingAgent.machines.testedFailed", { when: timeAgo(m.lastTest.at, t), reason: machineFailureText(t, m.lastTest) })}
+                          : t("codingAgent.machines.testedFailed", { when: timeAgo(m.lastTest.at, t), reason: machineFailureText(t, m.lastTest, m.kind) })}
                     </p>
                     {!m.hasKey && (
                       <p className="mt-0.5 text-[11px] text-amber-300 leading-relaxed" data-testid="coding-agent-machine-no-key">{t("codingAgent.machines.noKey")}</p>

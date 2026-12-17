@@ -1427,7 +1427,17 @@ describe("where a team's workers and reviewers run (TASK-3655)", () => {
     stubFetch({ enabled: true, readiness: READY }, { rolePlacement: { worker: "gone-1", reviewer: "local" }, machines: [] });
     render(<CodingAgentSettingsPanel />);
     const worker = await screen.findByTestId("coding-agent-role-worker-placement") as HTMLSelectElement;
-    await waitFor(() => expect(worker.value).toBe("gone-1"));
-    expect(options(worker).at(-1)).toEqual(["gone-1", t("codingAgent.placement.removed", { name: "gone-1" })]);
+    expect(worker.value).toBe("gone-1");
+    // Said once the Machines card's read shows the list does not name it.
+    await waitFor(() => expect(options(worker).at(-1)).toEqual(["gone-1", t("codingAgent.placement.removed", { name: "gone-1" })]));
+    expect(worker.value).toBe("gone-1");
+  });
+
+  it("names a placed machine plainly while the list is unknown (the Machines route never answered)", async () => {
+    stubFetch({ enabled: true, readiness: READY }, { rolePlacement: { worker: "build-1", reviewer: "local" } });
+    render(<CodingAgentSettingsPanel />);
+    const worker = await screen.findByTestId("coding-agent-role-worker-placement") as HTMLSelectElement;
+    expect(worker.value).toBe("build-1");
+    expect(options(worker).at(-1)).toEqual(["build-1", "build-1"]);
   });
 });
