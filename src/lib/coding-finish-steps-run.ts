@@ -10,6 +10,7 @@
  * switch for every project is `coding_agent_finish_steps`; absent is ON.
  */
 
+import { execFile } from "child_process";
 import { runChild } from "@/lib/child-run";
 import { get as configGet, set as configSet, DATA_DIR } from "@/lib/config-store";
 import { runSandboxed, type DeliverableSandbox, type SandboxedOutcome } from "@/lib/coding-deliverable-check";
@@ -255,10 +256,16 @@ const MAX_COPIED_BYTES = 2 * 1024 ** 3;
  * is the box's own (the run worktrees, this one among them). False, and no
  * baseline, when they cannot all be copied within the bounds above.
  */
-async function copyIgnoredInputs(from: string, to: string, git: (args: string[]) => Promise<{ code: number | null; stdout: string }>): Promise<boolean> {
-  const listed = await git(["ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory"]);
-  if (listed.code !== 0) return false;
-  const paths = listed.stdout.split("\0").map((p) => p.replace(/\/$/, "")).filter((p) => p && p !== "node_modules" && p !== ".clawbox");
+async function copyIgnoredInputs(from: string, to: string): Promise<boolean> {
+  // git's output as it is: runChild trims it, and a first path that starts
+  // with a space would lose it — and could name a different file.
+  const listed = await new Promise<string | null>((resolve) => {
+    execFile("git", ["-C", from, "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory"], {
+      env: gitEnv(), timeout: GIT_LOOK_TIMEOUT_MS, maxBuffer: 64 * 1024 * 1024, encoding: "utf8",
+    }, (err, stdout) => resolve(err ? null : stdout));
+  });
+  if (listed === null) return false;
+  const paths = listed.split("\0").map((p) => p.replace(/\/$/, "")).filter((p) => p && p !== "node_modules" && p !== ".clawbox");
   let entries = 0;
   let bytes = 0;
   const measure = async (p: string): Promise<void> => {
@@ -319,7 +326,7 @@ async function failsAtStart(directory: string, step: FinishStepPlan, ran: Sandbo
     if (await fs.access(path.join(at, ".gitmodules")).then(() => true, () => false)) return false;
     const tree = await fs.lstat(path.join(directory, "node_modules")).catch(() => null);
     if (tree?.isSymbolicLink() ? !linkSharedNodeModules(directory, at) : tree?.isDirectory() && !(await hardlinkSharedNodeModules(directory, at))) return false;
-    if (!(await copyIgnoredInputs(directory, at, git))) return false;
+    if (!(await copyIgnoredInputs(directory, at))) return false;
     const there = await runSandboxed(at, step.command, box, { timeoutMs: FINISH_STEP_TIMEOUT_MS[step.phase], keepChars: FINISH_STEP_OUTPUT_CHARS * 4 });
     return readStepOutcome(step, there, 0).result === "fail" && there.timedOut === ran.timedOut && there.code === ran.code;
   } catch {

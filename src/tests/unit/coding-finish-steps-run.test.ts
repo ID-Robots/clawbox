@@ -313,6 +313,17 @@ describe("a failure that was there before the run", () => {
     }
   });
 
+  it("gives the start an ignored input whose name begins with a space, not an unignored file of the trimmed name", async () => {
+    fs.appendFileSync(path.join(dir, ".gitignore"), " generated.txt\n");
+    git(["add", ".gitignore"]);
+    const since = commitCheck("test -f ' generated.txt' || exit 1\nexit 0\n", "start");
+    commitCheck("test -f ' generated.txt' || exit 1\necho regressed; exit 1\n", "the run broke it");
+    fs.writeFileSync(path.join(dir, " generated.txt"), "ignored input\n");
+    fs.writeFileSync(path.join(dir, "generated.txt"), "the run's own untracked file\n");
+    expect(git(["status", "--porcelain", "--ignored"])).toContain('!! " generated.txt"');
+    expect(await runCheck(since)).toMatchObject({ result: "fail", reason: "it exited 1" });
+  });
+
   it("stays the run's failure when the starting commit passes, fails another way, or cannot be checked", async () => {
     const since = commitCheck("exit 0\n", "start");
     commitCheck("exit 3\n", "the run broke it");
