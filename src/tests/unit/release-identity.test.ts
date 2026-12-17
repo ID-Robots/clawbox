@@ -37,8 +37,8 @@ vi.mock("@/lib/edition-source", async (importOriginal) => ({
 }));
 
 describe("the release the box ships", () => {
-  it("is 4.5.0", () => {
-    expect(PACKAGE_VERSION).toBe("4.5.0");
+  it("is 4.5.1", () => {
+    expect(PACKAGE_VERSION).toBe("4.5.1");
   });
 
   it("is the release line the What's new card announces", () => {
@@ -144,7 +144,13 @@ describe("the release-facing documents follow the release", () => {
   });
 
   it("the previous release's notes still describe the previous release", () => {
-    // 4.4.2 and 4.4.0 as they shipped: 4.5's pins and highlights are 4.5's own.
+    // 4.5.0, 4.4.2 and 4.4.0 as they shipped: 4.5's pins and highlights are
+    // 4.5's own, and 4.5.1's fix is 4.5.1's.
+    const notes450 = read("RELEASE-NOTES-4.5.0.md");
+    expect(notes450.split("\n")[0]).toBe("# ClawBox 4.5.0");
+    expect(notes450).toContain("Previous release: v4.4.2, 5 December 2026. 281 commits.");
+    expect(notes450).toContain("- **ClawBox on your phone.** On a phone, apps open full screen.");
+    expect(notes450).not.toMatch(/4\.5\.1|A clean checkout after every update/);
     const notes442 = read("RELEASE-NOTES-4.4.2.md");
     expect(notes442.split("\n")[0]).toBe("# ClawBox 4.4.2");
     expect(notes442).toContain("Previous release: v4.4.1, 3 December 2026. 15 commits.");
@@ -188,9 +194,11 @@ describe("the release-facing documents follow the release", () => {
   });
 
   it("this release's notes name the release they follow", () => {
-    // 4.5.0 follows the last release of the previous line, 4.4.2; 4.4.2
-    // followed 4.4.1 and 4.4.1 followed 4.4.0, and 4.4.0 followed 4.3.0.
-    expect(read(`RELEASE-NOTES-${PACKAGE_VERSION}.md`)).toContain(`Previous release: v${PREVIOUS_RELEASE}.2, 5 December 2026.`);
+    // 4.5.1 follows 4.5.0 on the same line; 4.5.0 followed the last release
+    // of the previous line, 4.4.2; 4.4.2 followed 4.4.1 and 4.4.1 followed
+    // 4.4.0, and 4.4.0 followed 4.3.0.
+    expect(read(`RELEASE-NOTES-${PACKAGE_VERSION}.md`)).toContain("Previous release: v4.5.0, 16 December 2026.");
+    expect(read("RELEASE-NOTES-4.5.0.md")).toContain(`Previous release: v${PREVIOUS_RELEASE}.2, 5 December 2026.`);
     expect(read("RELEASE-NOTES-4.4.2.md")).toContain("Previous release: v4.4.1, 3 December 2026.");
     expect(read("RELEASE-NOTES-4.4.1.md")).toContain("Previous release: v4.4.0, 28 November 2026.");
     expect(read("RELEASE-NOTES-4.4.0.md")).toContain("Previous release: v4.3.0, 6 November 2026.");
@@ -200,9 +208,9 @@ describe("the release-facing documents follow the release", () => {
     // config/openclaw-target.txt is what install.sh installs; the notes and the
     // docs page must not announce a NEWER core than the pin (a box would be
     // promised a version it never gets). The pin may run ahead of the newest
-    // TAGGED notes on beta. 4.5.0 announces the pin, 2026.12.6; 4.4.2's notes
-    // and What's New section stay as they shipped (2026.12.2), as 4.4.1's stay
-    // on 2026.11.12.
+    // TAGGED notes on beta. 4.5.0 announces the pin, 2026.12.6, and 4.5.1
+    // keeps it without moving OpenClaw; 4.4.2's notes and What's New section
+    // stay as they shipped (2026.12.2), as 4.4.1's stay on 2026.11.12.
     const pin = read("config/openclaw-target.txt").trim();
     const asNumbers = (v: string) => v.split(".").map(Number);
     const notAhead = (announced: string) => {
@@ -210,7 +218,10 @@ describe("the release-facing documents follow the release", () => {
       for (let i = 0; i < 3; i++) if (a[i] !== p[i]) return a[i] < p[i];
       return true;
     };
-    const notes450 = read(`RELEASE-NOTES-${PACKAGE_VERSION}.md`);
+    const notes451 = read(`RELEASE-NOTES-${PACKAGE_VERSION}.md`);
+    expect(notes451).toContain(`OpenClaw stays on ${pin}`);
+    expect(notes451).not.toMatch(/OpenClaw is updated to/);
+    const notes450 = read("RELEASE-NOTES-4.5.0.md");
     expect(notes450).toContain(`OpenClaw is updated to ${pin}`);
     expect(read("docs-site/whats-new.mdx")).toContain(`OpenClaw is updated to ${pin}`);
     const notes442 = read("RELEASE-NOTES-4.4.2.md");
@@ -223,7 +234,7 @@ describe("the release-facing documents follow the release", () => {
     expect(notes441).toContain("OpenClaw is updated to 2026.11.12");
     expect(read("RELEASE-NOTES-4.4.0.md")).toContain("OpenClaw is updated to 2026.11.5");
     expect(read("docs-site/whats-new.mdx")).toContain("OpenClaw is updated to 2026.11.12");
-    for (const doc of [`RELEASE-NOTES-${PACKAGE_VERSION}.md`, "RELEASE-NOTES-4.4.2.md", "RELEASE-NOTES-4.4.1.md", "docs-site/whats-new.mdx"]) {
+    for (const doc of ["RELEASE-NOTES-4.5.0.md", "RELEASE-NOTES-4.4.2.md", "RELEASE-NOTES-4.4.1.md", "docs-site/whats-new.mdx"]) {
       for (const [, announced] of read(doc).matchAll(/OpenClaw is updated to (\d{4}\.\d+\.\d+)/g)) {
         expect(notAhead(announced), `${doc} announces OpenClaw ${announced}, past the pin ${pin}`).toBe(true);
       }
@@ -231,7 +242,7 @@ describe("the release-facing documents follow the release", () => {
   });
 
   it("the README still links the previous releases' notes", () => {
-    for (const version of ["4.4.2", "4.4.1", "4.4.0", "4.3.0"]) {
+    for (const version of ["4.5.0", "4.4.2", "4.4.1", "4.4.0", "4.3.0"]) {
       expect(read("README.md")).toContain(`](RELEASE-NOTES-${version}.md)`);
     }
   });
@@ -245,5 +256,7 @@ describe("the release-facing documents follow the release", () => {
     expect(read("docs-site/whats-new.mdx")).not.toContain("4.3.0 is being validated on beta devices");
     // A patch release marks the one it follows released too, on the day its tag was made.
     expect(read("docs-site/whats-new.mdx")).toMatch(/^## ClawBox 4\.4\.1\n\n\*\*Released December 3, 2026\*\*$/m);
+    expect(read("docs-site/whats-new.mdx")).toMatch(/^## ClawBox 4\.5\n\n\*\*Released December 16, 2026\*\*$/m);
+    expect(read("docs-site/whats-new.mdx")).not.toContain("offered 4.5.0 as `v4.5.0` once it is released");
   });
 });
