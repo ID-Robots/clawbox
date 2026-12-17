@@ -243,6 +243,42 @@ export async function runFinishSteps(directory: string, plan: readonly FinishSte
 
 /** How long making or removing the starting commit's worktree may take. */
 const START_TREE_TIMEOUT_MS = 2 * 60_000;
+/** How much of the run's ignored files the start's tree may be given; past it, no baseline. */
+const MAX_COPIED_ENTRIES = 100_000;
+const MAX_COPIED_BYTES = 2 * 1024 ** 3;
+
+/**
+ * Give the start's tree every file git ignores in the run's tree — what an
+ * install script wrote outside node_modules, an earlier round's build — so a
+ * step reads there what it read in the run. Copies, never links: a step may
+ * rewrite them in place. node_modules is laid in on its own, and `.clawbox`
+ * is the box's own (the run worktrees, this one among them). False, and no
+ * baseline, when they cannot all be copied within the bounds above.
+ */
+async function copyIgnoredInputs(from: string, to: string, git: (args: string[]) => Promise<{ code: number | null; stdout: string }>): Promise<boolean> {
+  const listed = await git(["ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory"]);
+  if (listed.code !== 0) return false;
+  const paths = listed.stdout.split("\0").map((p) => p.replace(/\/$/, "")).filter((p) => p && p !== "node_modules" && p !== ".clawbox");
+  let entries = 0;
+  let bytes = 0;
+  const measure = async (p: string): Promise<void> => {
+    const st = await fs.lstat(p);
+    entries += 1;
+    if (st.isFile()) bytes += st.size;
+    if (entries > MAX_COPIED_ENTRIES || bytes > MAX_COPIED_BYTES) throw new Error("too much to copy");
+    if (st.isDirectory()) for (const name of await fs.readdir(p)) await measure(path.join(p, name));
+  };
+  try {
+    for (const p of paths) await measure(path.join(from, p));
+    for (const p of paths) {
+      await fs.mkdir(path.dirname(path.join(to, p)), { recursive: true });
+      await fs.cp(path.join(from, p), path.join(to, p), { recursive: true, verbatimSymlinks: true, force: false, errorOnExist: true, mode: fs.constants.COPYFILE_FICLONE });
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 /**
  * Does a step that failed fail the same way on the commit the run started
@@ -250,11 +286,13 @@ const START_TREE_TIMEOUT_MS = 2 * 60_000;
  * temporary detached worktree of `since` beside the project's run worktrees,
  * with the run's node_modules laid in the way the run had it (a tree of hard
  * links, or the same link). The same way: the same exit code, or the time box
- * reached on both. False wherever that cannot be made faithfully — the run's
- * folder is not a repository's root or is ClawBox's own checkout, the run
- * changed its package.json or lockfile, the tree has submodules, the
- * dependencies cannot be laid in, git refuses — and the failure then stands
- * as before.
+ * reached on both. The step's other inputs come along (`copyIgnoredInputs`):
+ * a start that lacked them could fail for that alone, with the same exit
+ * code, and excuse a real regression. False wherever that cannot be made
+ * faithfully — the run's folder is not a repository's root or is ClawBox's
+ * own checkout, the run changed its package.json or lockfile, the tree has
+ * submodules, the dependencies or those inputs cannot be laid in, git
+ * refuses — and the failure then stands as before.
  */
 async function failsAtStart(directory: string, step: FinishStepPlan, ran: SandboxedOutcome, box: DeliverableSandbox, since: string): Promise<boolean> {
   if (!/^[0-9a-f]{7,64}$/.test(since)) return false;
@@ -281,6 +319,7 @@ async function failsAtStart(directory: string, step: FinishStepPlan, ran: Sandbo
     if (await fs.access(path.join(at, ".gitmodules")).then(() => true, () => false)) return false;
     const tree = await fs.lstat(path.join(directory, "node_modules")).catch(() => null);
     if (tree?.isSymbolicLink() ? !linkSharedNodeModules(directory, at) : tree?.isDirectory() && !(await hardlinkSharedNodeModules(directory, at))) return false;
+    if (!(await copyIgnoredInputs(directory, at, git))) return false;
     const there = await runSandboxed(at, step.command, box, { timeoutMs: FINISH_STEP_TIMEOUT_MS[step.phase], keepChars: FINISH_STEP_OUTPUT_CHARS * 4 });
     return readStepOutcome(step, there, 0).result === "fail" && there.timedOut === ran.timedOut && there.code === ran.code;
   } catch {
@@ -313,27 +352,39 @@ export async function checkCommitIdentity(directory: string, since: string | nul
   // Only what the run made: a merge's other side is someone else's work
   // (--first-parent; the run's own merge commit still counts), and so is what
   // HEAD moved onto without the run making it — a fast-forward, a rebase's new
-  // base, a reset or checkout — as the reflog says, unless the run made that commit itself. Its
-  // entries since HEAD was last at the starting commit (newest first) only.
+  // base, a reset or checkout — as the reflog says, unless the run made that
+  // commit itself. Its entries since HEAD was last at the starting commit
+  // (newest first) only.
   const moves = await git(["log", "-g", "-n", "1000", "--format=%H%x09%gs", "HEAD"]);
   const reflog = moves.code === 0 ? moves.stdout.split("\n").map((l) => l.split("\t")).filter((p) => p.length === 2 && /^[0-9a-f]{40,64}$/.test(p[0])) : [];
   const atStart = reflog.findIndex(([sha]) => sha.startsWith(since));
   const entries = atStart < 0 ? reflog : reflog.slice(0, atStart);
   const made = new Set(entries.filter(([, says]) => /^(?:commit|cherry-pick|revert)|\((?:pick|continue|squash|fixup|reword|edit)\)|: Merge made by/.test(says)).map(([sha]) => sha));
   const onto = [...new Set(entries.filter(([sha, says]) => !made.has(sha) && /: Fast-forward$|\(start\): checkout |^reset: moving to |^checkout: moving from /.test(says)).map(([sha]) => sha))];
-  const r = await git(["log", "--first-parent", "--format=%h%x09%an%x09%ae%x09%P", `${since}..HEAD`, ...(onto.length ? ["--not", ...onto] : [])]);
+  const r = await git(["log", "--first-parent", "--format=%H%x09%h%x09%an%x09%ae%x09%P", `${since}..HEAD`]);
   if (r.code !== 0) return { result: "skipped", reason: "git could not list the run's commits", output: tail(r.stderr) };
-  const commits = r.stdout.split("\n").map((l) => l.split("\t")).filter((p) => p.length === 4);
+  const chain = r.stdout.split("\n").map((l) => l.split("\t")).filter((p) => p.length === 5);
+  // What those tips brought in is left out — but never a commit the run made,
+  // even where a later fast-forward builds on it.
+  let imported = new Set<string>();
+  if (onto.length) {
+    const brought = await git(["rev-list", ...onto, "--not", since]);
+    if (brought.code !== 0) return { result: "skipped", reason: "git could not list the run's commits", output: tail(brought.stderr) };
+    imported = new Set(brought.stdout.split("\n").filter(Boolean));
+  }
+  const commits = chain.filter(([sha]) => made.has(sha) || !imported.has(sha));
   if (!commits.length) return { result: "skipped", reason: "the run made no commits", output: "" };
-  const wrong = commits.filter(([, name, email]) => name !== expected.name || email.toLowerCase() !== expected.email.toLowerCase());
+  const wrong = commits.filter(([, , name, email]) => name !== expected.name || email.toLowerCase() !== expected.email.toLowerCase());
   if (!wrong.length) return { result: "pass", reason: null, output: "" };
-  const named = wrong.slice(0, NAMED_COMMITS).map(([sha, name, email]) => `${sha} ${name} <${email}>`);
+  const named = wrong.slice(0, NAMED_COMMITS).map(([, sha, name, email]) => `${sha} ${name} <${email}>`);
   const more = wrong.length > NAMED_COMMITS ? `\n… and ${wrong.length - NAMED_COMMITS} more` : "";
   // The rebase hint rewrites everything after its base: given only where that
-  // is the run's own commits alone — no merge among them, the base right below.
-  const below = commits[commits.length - 1][3];
+  // is the run's own commits alone — the top of the chain with nothing left
+  // out between them, no merge among them, the base right below.
+  const contiguous = commits.every(([sha], i) => chain[i][0] === sha);
+  const below = commits[commits.length - 1][4];
   const base = below.startsWith(since) ? since : below.slice(0, 12);
-  const hint = commits.some(([, , , parents]) => parents.includes(" ")) || !base
+  const hint = !contiguous || commits.some(([, , , , parents]) => parents.includes(" ")) || !base
     ? ""
     : `\nRe-author them, e.g. git rebase ${base} --exec "git commit --amend --no-edit --reset-author"`;
   return {

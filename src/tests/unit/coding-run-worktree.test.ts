@@ -21,6 +21,7 @@ import {
   removeRunWorktree,
   restoreRunWorktree,
   runWorktreePath,
+  shareNodeModules,
   worktreeHasChanges,
 } from "@/lib/coding-run-worktree";
 import { removeWorktree } from "@/lib/coding-team-worktree";
@@ -30,7 +31,9 @@ import { removeWorktree } from "@/lib/coding-team-worktree";
 vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
 
 let dir: string;
-const env = { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@x", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@x" };
+const env: NodeJS.ProcessEnv = { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@x", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@x" };
+// git's repository-location variables from the shell running the suite would point these calls elsewhere.
+for (const key of ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_COMMON_DIR", "GIT_NAMESPACE", "GIT_PREFIX"]) delete env[key];
 const git = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8", env }).trim();
 const PROTECTED = "/nowhere/clawbox-checkout";
 
@@ -376,6 +379,41 @@ describe("a run's worktree", () => {
       if (!shared.ok) throw new Error(shared.detail);
       expect(fs.existsSync(path.join(shared.path, "node_modules", ".asked"))).toBe(false);
       expect(fs.statSync(path.join(shared.path, "node_modules", "left-pad", "index.js")).ino).toBe(fs.statSync(theirs()).ino);
+    });
+
+    it("installs where a declared package is a link to nowhere: a dangling link is no package", async () => {
+      fs.mkdirSync(path.join(dir, "node_modules", "@types"), { recursive: true });
+      fs.symlinkSync(path.join(dir, "nowhere"), path.join(dir, "node_modules", "@types", "is-odd"));
+      fakeBun(installs);
+      const made = await addRunWorktree({ projectDir: dir, runId: "run-nmdangle", protectedRoot: PROTECTED });
+      if (!made.ok) throw new Error(made.detail);
+      expect(fs.existsSync(path.join(made.path, "node_modules", ".asked"))).toBe(true);
+    });
+
+    it("lays the dependencies in again where an install never finished, on a restore and a fresh share alike", async () => {
+      fakeBun(installs);
+      const made = await addRunWorktree({ projectDir: dir, runId: "run-nmpending", protectedRoot: PROTECTED });
+      if (!made.ok) throw new Error(made.detail);
+      const pending = path.join(made.path, ".clawbox", "deps-install-pending");
+      expect(fs.existsSync(pending)).toBe(false);
+
+      // The service stopped mid-install: a tree that is there but not whole, and the marker.
+      fs.rmSync(path.join(made.path, "node_modules"), { recursive: true });
+      fs.mkdirSync(path.join(made.path, "node_modules", "half"), { recursive: true });
+      fs.writeFileSync(pending, "1\n");
+      expect(await restoreRunWorktree(dir, made.path, made.branch, made.base)).toBe(true);
+      expect(fs.existsSync(path.join(made.path, "node_modules", "half"))).toBe(false);
+      expect(fs.existsSync(path.join(made.path, "node_modules", ".asked"))).toBe(true);
+      expect(fs.existsSync(pending)).toBe(false);
+
+      // A team reclaiming its copy shares the dependencies again: the same.
+      fs.rmSync(path.join(made.path, "node_modules"), { recursive: true });
+      fs.mkdirSync(path.join(made.path, "node_modules", "half"), { recursive: true });
+      fs.writeFileSync(pending, "1\n");
+      await shareNodeModules(dir, made.path);
+      expect(fs.existsSync(path.join(made.path, "node_modules", "half"))).toBe(false);
+      expect(fs.existsSync(path.join(made.path, "node_modules", ".asked"))).toBe(true);
+      expect(fs.existsSync(pending)).toBe(false);
     });
 
     it("shares the project's tree as before, saying so in one line, when the install fails", async () => {

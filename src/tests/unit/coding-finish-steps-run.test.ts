@@ -11,6 +11,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { execFileSync } from "child_process";
 import fs from "fs";
+import net from "net";
 import os from "os";
 import path from "path";
 import { saveEnv } from "@/tests/helpers/env";
@@ -63,6 +64,13 @@ afterEach(() => {
 });
 
 /** Runs the command as-is, with the test's PATH: a stand-in for the capability drop. */
+/** The suite's environment for the tests' own git calls, less git's repository-location variables: they mean the temp repository. */
+const gitEnv = (extra: Record<string, string> = {}): NodeJS.ProcessEnv => {
+  const env: NodeJS.ProcessEnv = { ...process.env, ...extra };
+  for (const key of ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_COMMON_DIR", "GIT_NAMESPACE", "GIT_PREFIX"]) delete env[key];
+  return env;
+};
+
 const passThrough = (): DeliverableSandbox => ({ bin: "/usr/bin/env", args: [], env: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: os.tmpdir() } });
 
 const step = (o: Partial<FinishStepPlan> & Pick<FinishStepPlan, "id" | "command">): FinishStepPlan => ({
@@ -130,7 +138,7 @@ describe("running the steps", () => {
 });
 
 describe("the commit-identity step", () => {
-  const git = (args: string[], env: Record<string, string> = {}) => execFileSync("git", args, { cwd: dir, env: { ...process.env, ...env }, encoding: "utf8" }).trim();
+  const git = (args: string[], env: Record<string, string> = {}) => execFileSync("git", args, { cwd: dir, env: gitEnv(env), encoding: "utf8" }).trim();
 
   beforeEach(() => {
     git(["init", "-q"]);
@@ -216,6 +224,18 @@ describe("the commit-identity step", () => {
     expect(await checkCommitIdentity(dir, since)).toMatchObject({ result: "skipped", reason: "the run made no commits" });
   });
 
+  it("still counts a commit the run made when a later fast-forward builds on it, and offers no rebase over theirs", async () => {
+    const since = git(["rev-parse", "HEAD"]);
+    git(["commit", "-q", "--allow-empty", "-m", "mine"], { GIT_AUTHOR_NAME: "Claude Code", GIT_AUTHOR_EMAIL: "bot@example.com" });
+    theirs("theirs on mine");
+    git(["merge", "-q", "--ff-only", "beta"]);
+    const red = await checkCommitIdentity(dir, since);
+    expect(red.result).toBe("fail");
+    expect(red.reason).toBe("1 of the run's 1 commits are not authored as Ada <ada@example.com>");
+    // Only the run's commit is named, and a rebase from below it would rewrite theirs on top.
+    expect(red.output).toMatch(/^[0-9a-f]+ Claude Code <bot@example.com>$/);
+  });
+
   it("is in the plan only where an identity is set", async () => {
     expect((await projectFinishStepsPlan(dir, "site")).map((s) => s.id)).toEqual(["git-identity"]);
     const bare = fs.mkdtempSync(path.join(os.tmpdir(), "finish-steps-bare-"));
@@ -229,7 +249,7 @@ describe("the commit-identity step", () => {
 });
 
 describe("a failure that was there before the run", () => {
-  const git = (args: string[]) => execFileSync("git", args, { cwd: dir, encoding: "utf8" }).trim();
+  const git = (args: string[]) => execFileSync("git", args, { cwd: dir, env: gitEnv(), encoding: "utf8" }).trim();
   const commitCheck = (script: string, message: string) => {
     fs.writeFileSync(path.join(dir, "check.sh"), script);
     git(["add", "check.sh"]);
@@ -241,9 +261,15 @@ describe("a failure that was there before the run", () => {
     git(["init", "-q"]);
     git(["config", "user.name", "Ada"]);
     git(["config", "user.email", "ada@example.com"]);
-    fs.writeFileSync(path.join(dir, ".gitignore"), "node_modules/\n.clawbox/\n");
+    fs.writeFileSync(path.join(dir, ".gitignore"), "node_modules/\n.clawbox/\ngen/\n");
     git(["add", ".gitignore"]);
   });
+
+  /** An ignored file the run's tree has and a checkout does not: what an install script or an earlier build wrote. */
+  const generate = () => {
+    fs.mkdirSync(path.join(dir, "gen"), { recursive: true });
+    fs.writeFileSync(path.join(dir, "gen", "out.txt"), "generated\n");
+  };
 
   /** The run's step, its re-check on the starting commit, and what is left of that afterwards. */
   const runCheck = async (since: string | null, phase: FinishStepPlan["phase"] = "test") => {
@@ -253,11 +279,12 @@ describe("a failure that was there before the run", () => {
     return outcome;
   };
 
-  it("is pre-existing when the starting commit fails the same way — with the run's node_modules laid in as the run had it", async () => {
-    // Exits 3 only where the run's dependencies are: without them it would exit 9, not the same way.
-    const since = commitCheck("test -f node_modules/dep/index.js || exit 9\necho 'broken before'; exit 3\n", "start");
+  it("is pre-existing when the starting commit fails the same way — with the run's node_modules and ignored files laid in as the run had them", async () => {
+    // Exits 3 only where the run's dependencies and generated files are: without them 9 or 8, not the same way.
+    const since = commitCheck("test -f node_modules/dep/index.js || exit 9\ntest -f gen/out.txt || exit 8\necho 'broken before'; exit 3\n", "start");
     fs.mkdirSync(path.join(dir, "node_modules", "dep"), { recursive: true });
     fs.writeFileSync(path.join(dir, "node_modules", "dep", "index.js"), "module.exports = 1;\n");
+    generate();
     fs.writeFileSync(path.join(dir, "mine.txt"), "the run's change\n");
     git(["add", "mine.txt"]);
     git(["commit", "-q", "-m", "mine"]);
@@ -265,6 +292,25 @@ describe("a failure that was there before the run", () => {
     const outcome = await runCheck(since);
     expect(outcome).toMatchObject({ result: "preexisting", output: "broken before" });
     expect(outcome.reason).toBe(`it exited 3, the same as on the commit the run started from (${since.slice(0, 7)}): the failure was there before the run`);
+  });
+
+  it("stays the run's failure when the start would lack an input the run's step had, or it cannot be given one", async () => {
+    // Fails for want of the generated file alone, with the run's exit code: given it, the start passes.
+    const since = commitCheck("test -f gen/out.txt || exit 1\nexit 0\n", "start");
+    commitCheck("test -f gen/out.txt || exit 1\necho regressed; exit 1\n", "the run broke it");
+    generate();
+    expect(await runCheck(since)).toMatchObject({ result: "fail", reason: "it exited 1" });
+
+    // An ignored file that cannot be copied (a socket): no baseline, the failure stands.
+    const same = commitCheck("exit 3\n", "fails already");
+    commitCheck("echo still; exit 3\n", "still fails");
+    const server = net.createServer();
+    await new Promise<void>((resolve) => server.listen(path.join(dir, "gen", "app.sock"), resolve));
+    try {
+      expect(await runCheck(same)).toMatchObject({ result: "fail", reason: "it exited 3" });
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
   });
 
   it("stays the run's failure when the starting commit passes, fails another way, or cannot be checked", async () => {
