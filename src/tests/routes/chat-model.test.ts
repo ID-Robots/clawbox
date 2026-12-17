@@ -130,7 +130,7 @@ import { recordExplicitModelPick } from "@/lib/explicit-model-pick";
 import { promisify } from "util";
 
 // The local chat model making room (local-ai-runtime.ts, tested there).
-const localAi = vi.hoisted(() => ({ standByLocalChatModelSoon: vi.fn(async () => true) }));
+const localAi = vi.hoisted(() => ({ standByLocalChatModelSoon: vi.fn(async () => true), endMakeRoomWindow: vi.fn(() => true) }));
 vi.mock("@/lib/local-ai-runtime", () => localAi);
 
 describe("/setup-api/chat/model", () => {
@@ -737,6 +737,15 @@ describe("/setup-api/chat/model", () => {
       } as never);
       await pick("deepseek/deepseek-v4-flash");
       expect(localAi.standByLocalChatModelSoon).not.toHaveBeenCalled();
+    });
+
+    it("gives it its ordinary standby back when the chat comes back from a cloud model (TASK-3614)", async () => {
+      onPrimary("deepseek/deepseek-v4-flash");
+      expect((await pick("llamacpp/gemma4-e2b-it-q4_0")).status).toBe(200);
+      expect(localAi.endMakeRoomWindow).toHaveBeenCalledTimes(1);
+      onPrimary("llamacpp/gemma4-e2b-it-q4_0");
+      expect((await pick("deepseek/deepseek-v4-flash")).status).toBe(200);
+      expect(localAi.endMakeRoomWindow).toHaveBeenCalledTimes(1);
     });
   });
 
