@@ -145,4 +145,16 @@ describe("the llama.cpp wake on a Hermes box", () => {
     expect(calls).toEqual(["start"]);
     runtime.endLocalAiUse("llamacpp");
   });
+
+  it("still restarts it for a proxied wake, whose own use is counted before the wake (TASK-3660)", async () => {
+    getActiveHarnessMock.mockResolvedValue("hermes");
+    servedContextMock.mockResolvedValueOnce(32768).mockResolvedValue(null);
+    vi.resetModules();
+    const runtime = await import("@/lib/local-ai-runtime");
+    runtime.beginLocalAiUse("llamacpp");
+    await runtime.ensureLocalAiReady("llamacpp", { counted: true });
+
+    expect(calls).toEqual(["stop", "start"]);
+    runtime.endLocalAiUse("llamacpp");
+  });
 });

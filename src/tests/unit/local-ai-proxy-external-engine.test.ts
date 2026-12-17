@@ -58,7 +58,7 @@ describe("proxyLocalAiRequest with an external engine selected", () => {
     selected.mockResolvedValue(true);
     const res = await proxyLocalAiRequest(chat("embed"), "embed", ["models"]);
     expect(res.status).toBe(200);
-    expect(ensureLocalAiReady).toHaveBeenCalledWith("embed");
+    expect(ensureLocalAiReady).toHaveBeenCalledWith("embed", { counted: true });
   });
 });
 
@@ -66,6 +66,6 @@ describe("proxyLocalAiRequest with no external engine (the appliance default)", 
   it("wakes llama.cpp exactly as before", async () => {
     const res = await proxyLocalAiRequest(chat("llamacpp"), "llamacpp", ["models"]);
     expect(res.status).toBe(200);
-    expect(ensureLocalAiReady).toHaveBeenCalledWith("llamacpp");
+    expect(ensureLocalAiReady).toHaveBeenCalledWith("llamacpp", { counted: true });
   });
 });

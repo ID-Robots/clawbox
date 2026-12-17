@@ -62,10 +62,12 @@ interface RuntimeState {
   startPromise: Promise<void> | null;
   /** Set by {@link standByLocalChatModelSoon}: until then, an idle stop comes after MAKE_ROOM_STANDBY_MS, not the standby. */
   makeRoomUntil: number;
+  /** Counted uses still waiting in {@link ensureLocalAiReady} (the proxy's): nothing streams from the server for them yet. */
+  waking: number;
 }
 
 function freshState(): RuntimeState {
-  return { activeRequests: 0, idleTimer: null, lastUsedAt: null, startPromise: null, makeRoomUntil: 0 };
+  return { activeRequests: 0, idleTimer: null, lastUsedAt: null, startPromise: null, makeRoomUntil: 0, waking: 0 };
 }
 
 const runtimeStates: Record<LocalAiProvider, RuntimeState> = {
@@ -239,7 +241,9 @@ function scheduleIdleStop(provider: LocalAiProvider, delayMs?: number) {
   const idleTimeoutMs = Math.min(standbyMs, soonMs);
   clearIdleTimer(provider);
   state.idleTimer = setTimeout(() => {
-    if (state.activeRequests > 0) {
+    // A start in flight re-arms this when it settles (ensureLocalAiReady), a
+    // counted use when it ends (endLocalAiUse): never stop under either (TASK-3660).
+    if (state.activeRequests > 0 || state.startPromise) {
       return;
     }
     void stopLocalAiProvider(provider).catch((err) => {
@@ -367,13 +371,13 @@ const RETIRE_SETTLE_MS = 5_000;
  * Left alone when this cannot be decided or would cost a request: a window the
  * server does not report, a runtime answered only by default (the edition lock
  * mid-rewrite, an unreadable store — not proof of which runtime runs), and a
- * server another request is still streaming from (the proxy counts a request
- * only after this, so these are the others; the next wake repairs it). The
+ * server another request is still streaming from (a counted use still waiting
+ * for this wake is not one; the next wake repairs it). The
  * stop is followed until the old server has stopped answering, so the start
  * does not find it still up and take it for the new one.
  */
 async function retireMisfitLlamaCpp(alias: string): Promise<void> {
-  if (runtimeStates.llamacpp.activeRequests > 0) return;
+  if (runtimeStates.llamacpp.activeRequests > runtimeStates.llamacpp.waking) return;
   const { active: harness, defaulted } = await getActiveHarnessSource();
   if (defaulted) return;
   const spec = getLlamaCppLaunchSpec(alias, harness);
@@ -658,7 +662,7 @@ export async function activateLocalAiProvider(provider: LocalAiProvider): Promis
   await ensureLocalAiReady("llamacpp");
 }
 
-export async function ensureLocalAiReady(provider: LocalAiProvider): Promise<void> {
+export async function ensureLocalAiReady(provider: LocalAiProvider, { counted = false }: { counted?: boolean } = {}): Promise<void> {
   // An external AI engine holds the Local AI slot (TASK-2376): the on-device
   // runtimes are not started by any caller — the proxy, the Ollama pull and
   // delete routes, an activation. The memory embedder is not one of them.
@@ -668,8 +672,14 @@ export async function ensureLocalAiReady(provider: LocalAiProvider): Promise<voi
   clearIdleTimer(provider);
 
   const state = runtimeStates[provider];
+  // `counted`: the caller's use is already counted (the proxy, TASK-3660).
+  if (counted) state.waking += 1;
   if (state.startPromise) {
-    await state.startPromise;
+    try {
+      await state.startPromise;
+    } finally {
+      if (counted) state.waking -= 1;
+    }
     return;
   }
 
@@ -679,6 +689,7 @@ export async function ensureLocalAiReady(provider: LocalAiProvider): Promise<voi
   try {
     await startPromise;
   } finally {
+    if (counted) state.waking -= 1;
     // Clear on BOTH paths. A failed attempt that stayed parked here made every
     // later request join a doomed wait, so the failure outlived its cause.
     if (state.startPromise === startPromise) {

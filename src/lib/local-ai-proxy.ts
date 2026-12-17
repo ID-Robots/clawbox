@@ -192,16 +192,20 @@ export async function proxyLocalAiRequest(
     );
   }
 
+  // Counted BEFORE the wake: an early stop armed by a cloud run start or a
+  // chat model switch skips a use in flight, and the wait for readiness is
+  // part of it (TASK-3660).
+  beginLocalAiUse(provider);
+
   try {
-    await ensureLocalAiReady(provider);
+    await ensureLocalAiReady(provider, { counted: true });
   } catch (err) {
+    endLocalAiUse(provider);
     return NextResponse.json(
       { error: err instanceof Error ? err.message : `Failed to start ${provider}` },
       { status: 502 },
     );
   }
-
-  beginLocalAiUse(provider);
 
   try {
     const search = new URL(request.url).search;

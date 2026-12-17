@@ -569,5 +569,9 @@ export async function stopLlamaCppServer() {
     llamaCppChild = null
   }
 
-  await llamaCpp.clearLlamaCppPid(spec.pidPath)
+  // Only if the shared file still records the pid this stop signalled: a wake
+  // that started during the wait above has written its own (TASK-3660).
+  if (await llamaCpp.readLlamaCppPid(spec.pidPath) === pid) {
+    await llamaCpp.clearLlamaCppPid(spec.pidPath)
+  }
 }

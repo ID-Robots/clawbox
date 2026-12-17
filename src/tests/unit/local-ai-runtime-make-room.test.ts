@@ -29,6 +29,9 @@ vi.mock("@/lib/llamacpp-server", () => ({
   resolveConfiguredLlamaCppAlias: async () => "gemma4-e2b-it-q4_0",
 }));
 
+vi.mock("@/lib/external-engine", () => ({ externalEngineSelected: async () => false }));
+vi.mock("@/lib/harness", () => ({ getActiveHarnessSource: async () => ({ active: "openclaw", defaulted: true }) }));
+
 const STANDBY_MS = 10 * 60_000;
 
 async function runtime() {
@@ -137,6 +140,27 @@ describe("the local chat model makes room for a cloud model", () => {
     expect(rt.endMakeRoomWindow()).toBe(false);
     expect(log).toHaveBeenCalledTimes(1);
     log.mockRestore();
+  });
+
+  it("never stops a model that is still waking: the stop follows the start (TASK-3660)", async () => {
+    const rt = await runtime();
+    expect(await rt.standByLocalChatModelSoon()).toBe(true);
+    // A local turn wakes it; llama.cpp is not serving yet.
+    servedModels.mockResolvedValue([]);
+    let woke = false;
+    void rt.ensureLocalAiReady("llamacpp").then(() => { woke = true; });
+    await vi.advanceTimersByTimeAsync(0);
+    // Another use ends meanwhile, which arms the soon stop.
+    rt.beginLocalAiUse("llamacpp");
+    rt.endLocalAiUse("llamacpp");
+    await vi.advanceTimersByTimeAsync(rt.MAKE_ROOM_STANDBY_MS);
+    expect(stopLlamaCppServerMock, "the soon stop cut a start in flight").not.toHaveBeenCalled();
+    servedModels.mockResolvedValue(["gemma4-e2b-it-q4_0"]);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(woke).toBe(true);
+    // The start re-arms it: the model still lets go soon after.
+    await vi.advanceTimersByTimeAsync(rt.MAKE_ROOM_STANDBY_MS);
+    expect(stopLlamaCppServerMock).toHaveBeenCalledTimes(1);
   });
 
   it("keeps an owner's standby switched off", async () => {

@@ -70,7 +70,7 @@ describe("local AI proxy routes", () => {
       { params: Promise.resolve({ path: ["models"] }) },
     );
 
-    expect(mockEnsureLocalAiReady).toHaveBeenCalledWith("llamacpp");
+    expect(mockEnsureLocalAiReady).toHaveBeenCalledWith("llamacpp", { counted: true });
     expect(mockBeginLocalAiUse).toHaveBeenCalledWith("llamacpp");
     expect(mockFetch).toHaveBeenCalledWith(
       "http://127.0.0.1:8080/v1/models?x=1",
@@ -102,7 +102,7 @@ describe("local AI proxy routes", () => {
       { params: Promise.resolve({ path: ["api", "chat"] }) },
     );
 
-    expect(mockEnsureLocalAiReady).toHaveBeenCalledWith("ollama");
+    expect(mockEnsureLocalAiReady).toHaveBeenCalledWith("ollama", { counted: true });
     expect(mockBeginLocalAiUse).toHaveBeenCalledWith("ollama");
     expect(upstream).toHaveBeenCalledWith(
       "http://127.0.0.1:11434/api/chat",
@@ -326,7 +326,7 @@ describe("the memory embedder proxy", () => {
     const res = await embeddings({ model: "qwen3-embedding-0.6b", input: ["tunnel link"], input_type: "query" });
 
     expect(res.status).toBe(200);
-    expect(mockEnsureLocalAiReady).toHaveBeenCalledWith("embed");
+    expect(mockEnsureLocalAiReady).toHaveBeenCalledWith("embed", { counted: true });
     expect(mockBeginLocalAiUse).toHaveBeenCalledWith("embed");
     const upstream = calls.find((c) => c.url === "http://127.0.0.1:8081/v1/embeddings");
     expect(upstream?.body).toEqual({ model: "qwen3-embedding-0.6b", input: [`${QUERY_PREFIX}tunnel link`] });
