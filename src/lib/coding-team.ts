@@ -98,6 +98,7 @@ import {
   OwnerStoppedTeamError,
   queueRunMessage,
   readTokenBreakdown,
+  remoteCapableRole,
   resolveWorkingDirectory,
   RUN_IDLE_TIMEOUT_MS,
   SlotsFullError,
@@ -128,10 +129,13 @@ import {
   placedMachineFrom,
   placeRun,
   wantsLocal,
+  type PlacedMachine,
   type PlacedRole,
   type PlacementDecision,
+  type PlacementNote,
   type RolePlacement,
 } from "@/lib/coding-machines-placement";
+import { closeCheckout, MAX_MACHINE_LOSSES, REMOTE_NOT_READY, remoteRunLost, sendCheckout, type CloseResult } from "@/lib/coding-machines-remote";
 import { RUNNER_STEP } from "@/lib/coding-agent-progress";
 import { onBatteryPower, teamWorkerCap } from "@/lib/coding-run-cpu";
 import { RunMessageError, teammatePrefix } from "@/lib/coding-run-messages";
@@ -522,18 +526,44 @@ const ON_THE_BOX: TeamPlacement = { machine: null, note: null, release: () => {}
  * and the start is the one it always was. Never waits, never throws: what
  * could not be read is the box.
  */
-async function placeTeamRun(board: TeamBoard, role: PlacedRole, task: Pick<TeamTask, "machine">): Promise<TeamPlacement> {
+async function placeTeamRun(board: TeamBoard, role: PlacedRole, task: Pick<TeamTask, "machine" | "machineLoss">): Promise<TeamPlacement> {
   const setting = await getRolePlacement().catch(() => DEFAULT_ROLE_PLACEMENT);
   const ask = { role, setting, override: board.placement ?? null, pin: task.machine ?? null };
   if (wantsLocal(ask)) return ON_THE_BOX;
+  // A task a machine was lost under (coding-machines-remote.ts) avoids the
+  // machines it lost, and after MAX_MACHINE_LOSSES runs on the box — with the note.
+  const lost = task.machineLoss?.machines ?? [];
+  if (lost.length >= MAX_MACHINE_LOSSES) return { ...ON_THE_BOX, note: "machine_lost" };
   const machines = await machineViews().catch(() => []);
   const inUse = liveRunMachineIds();
   // From the decision to the claim nothing awaits: two starts cannot both pass.
-  const decision = placeRun({ ...ask, machines, isFree: (id) => isMachineFree(id) && !inUse.has(id) && !placing.has(id) });
-  if (!decision.machine) return { ...decision, release: () => {} };
+  const decision = placeRun({ ...ask, machines, isFree: (id) => isMachineFree(id) && !inUse.has(id) && !placing.has(id) && !lost.includes(id) });
+  if (!decision.machine) return { ...decision, ...(lost.length ? { note: "machine_lost" as const } : {}), release: () => {} };
   const id = decision.machine.id;
   placing.add(id);
   return { ...decision, release: () => { placing.delete(id); } };
+}
+
+/**
+ * A run placed on a machine gets its checkout THERE before it starts
+ * (coding-machines-remote.ts): the machine acquired, the checkout's branch
+ * sent and cloned. Decided before anything is acquired: a role whose
+ * credential cannot travel, or a run with no checkout of its own (a team
+ * working in place), stays on the box as `not_remote_capable`; a machine that
+ * cannot take the checkout puts the run on the box with why. Never throws.
+ */
+async function sendToMachine(board: TeamBoard, role: PlacedRole, placed: TeamPlacement, checkout: { path: string; branch: string } | null): Promise<TeamPlacement> {
+  if (!placed.machine) return placed;
+  const onBox = (note: PlacementNote): TeamPlacement => ({ machine: null, note, release: placed.release });
+  if (!checkout || !(await remoteCapableRole(role).catch(() => false))) return onBox("not_remote_capable");
+  const sent = await sendCheckout({ machine: placed.machine, teamId: board.id, checkout }).catch((): { ok: false; note: PlacementNote } => ({ ok: false, note: "machine_lost" }));
+  return sent.ok ? placed : onBox(sent.note);
+}
+
+/** The end of a run's checkout on its machine (coding-machines-remote.ts closeCheckout); never throws. */
+function closeOnMachine(board: TeamBoard, machine: PlacedMachine, checkout: { path: string; branch?: string | null }, opts: { bringBack: boolean; message?: string; runIds?: string[] }): Promise<CloseResult> {
+  return closeCheckout({ machine, teamId: board.id, checkout, ...opts })
+    .catch((err: unknown): CloseResult => ({ reached: false, commits: 0, detail: err instanceof Error ? firstLine(err.message, 200) : "the machine could not be closed" }));
 }
 
 /**
@@ -2594,7 +2624,10 @@ async function workTask(team: LiveTeam, task: TeamTask, source: CodingRunSource,
   let directory = board.directory;
   let worktree: { path: string; branch: string } | null = null;
   if (board.branch) {
-    const made = await addWorkerWorktree(board.directory, board.id, task.task_id, task.attempts + 1);
+    // After a coding machine was lost under the task, from the lost attempt's
+    // branch when its commits came back (coding-machines-remote.ts).
+    const lostBranch = board.tasks.find((t) => t.task_id === task.task_id)?.machineLoss?.branch ?? null;
+    const made = await addWorkerWorktree(board.directory, board.id, task.task_id, task.attempts + 1, ...(lostBranch ? [lostBranch] : []));
     if (!made.ok) throw new Error(`No worktree for ${task.task_id}: ${made.detail}`);
     worktree = { path: made.path, branch: made.branch };
     directory = made.path;
@@ -2614,21 +2647,35 @@ async function workTask(team: LiveTeam, task: TeamTask, source: CodingRunSource,
     return false;
   }
 
-  // Where it runs: the box, or a machine (recorded on the run; the spawn reads it).
-  const placed = await placeTeamRun(board, "worker", current);
+  // Where it runs: the box, or a machine (recorded on the run; the spawn reads
+  // it) — which gets the worktree's branch first (coding-machines-remote.ts).
+  let placed = await sendToMachine(board, "worker", await placeTeamRun(board, "worker", current), worktree);
+  const startOn = (where: TeamPlacement) => startRun({
+    task: workerTask(board, task, worktree?.path ?? null),
+    projectId: worktree ? null : board.projectId,
+    directory,
+    source,
+    team: { id: board.id, role: "worker", taskId: task.task_id },
+    extraBrief: withRepoMap(WORKER_BRIEF, board, worktree?.path ?? null),
+    cpuShare: team.workerSlots,
+    effort: board.effort,
+    ...(where.machine ? { machine: where.machine } : {}),
+  });
   let run: CodingRun;
   try {
-    run = await startRun({
-      task: workerTask(board, task, worktree?.path ?? null),
-      projectId: worktree ? null : board.projectId,
-      directory,
-      source,
-      team: { id: board.id, role: "worker", taskId: task.task_id },
-      extraBrief: withRepoMap(WORKER_BRIEF, board, worktree?.path ?? null),
-      cpuShare: team.workerSlots,
-      effort: board.effort,
-      ...(placed.machine ? { machine: placed.machine } : {}),
-    });
+    try {
+      run = await startOn(placed);
+    } catch (err) {
+      if (!placed.machine || !worktree) throw err;
+      // Its checkout on the machine goes back: nothing ran there.
+      await closeOnMachine(board, placed.machine, worktree, { bringBack: false });
+      // The machine could not be reached at the spawn itself: the box takes
+      // the run, with the note — anything else is the start's own failure.
+      if (!(err instanceof Error && err.message.includes(REMOTE_NOT_READY))) throw err;
+      placed.release();
+      placed = { machine: null, note: "machine_lost", release: () => {} };
+      run = await startOn(placed);
+    }
   } catch (err) {
     // Refused for ROOM at the spawn: a start of someone else's took the slot
     // the look had seen. Not a failure of the task — nothing ran — so no
@@ -2647,6 +2694,8 @@ async function workTask(team: LiveTeam, task: TeamTask, source: CodingRunSource,
   bus.send(SYSTEM, { type: "assign", task_id: task.task_id, worker_id: run.id });
   const row = board.tasks.find((t) => t.task_id === task.task_id);
   if (row) { row.worktree = worktree?.path ?? null; row.branch = worktree?.branch ?? null; row.reviewRunId = null; }
+  // A lost attempt's branch is started from once (addWorkerWorktree above), never again.
+  if (row?.machineLoss?.branch) row.machineLoss = { ...row.machineLoss, branch: null };
   board.runs.push(castRef(run, "worker", task.task_id, placed));
   saveBoard(board);
   bus.send(me, { type: "status_update", task_id: task.task_id, status: "in_progress", worker_id: run.id });
@@ -2664,6 +2713,27 @@ async function finishWork(team: LiveTeam, task: TeamTask, source: CodingRunSourc
   const run = { id: runId };
   const me = worker(runId);
   const settled = await settle(team, run.id);
+  // A worker on a CODING MACHINE (coding-machines-remote.ts): what it
+  // committed there comes home onto its local branch before anything below
+  // reads the worktree, and its workspace there is wiped and the machine
+  // released — whatever the run's end, the team's stop included. Keyed on the
+  // run's record, so a worker the last web server started goes the same way.
+  const record = settled ?? getRun(run.id);
+  const remoteAt = placedMachineFrom(record?.machine);
+  let lostOn: PlacedMachine | null = null;
+  if (record && remoteAt && worktree) {
+    const closed = await closeOnMachine(board, remoteAt, worktree, {
+      bringBack: true,
+      message: buildCommitMessage({ runId: run.id, task: record.task, summary: record.summary }),
+      runIds: [run.id],
+    });
+    // Lost: the machine dropped the run, or could not be reached to give its work back.
+    if (remoteRunLost(record) || (!closed.reached && record.status !== "stopped")) lostOn = remoteAt;
+    if (closed.commits > 0 || closed.detail) {
+      const came = closed.commits > 0 ? `${closed.commits} commit${closed.commits === 1 ? "" : "s"} came back onto ${worktree.branch}` : "no commit came back";
+      bus.send(SYSTEM, { type: "note", task_id: task.task_id, text: `Worker ${run.id} ran on ${remoteAt.name}: ${came}${closed.detail ? ` (${closed.detail})` : ""}.` });
+    }
+  }
   if (team.stopRequested) {
     if (worktree) await removeWorktree(board.directory, worktree.path);
     return false;
@@ -2686,6 +2756,23 @@ async function finishWork(team: LiveTeam, task: TeamTask, source: CodingRunSourc
   if (team.budgetStopped.delete(run.id) && board.tasks.find((t) => t.task_id === task.task_id)?.budgetReoffers === 0) {
     if (worktree) await removeWorktree(board.directory, worktree.path);
     bus.send(SYSTEM, { type: "budget_reopen", task_id: task.task_id, notes: `The previous worker (${run.id}) was paused for over ${Math.round(RUN_BUDGET_MS / 60_000)} minutes and nobody resumed it, so the team stopped it. Start the task afresh.` });
+    return true;
+  }
+  // Its MACHINE was lost under it — the connection dropped or timed out:
+  // not the work failing, so the task is offered again rather than failed,
+  // never against its two tries, on another machine and then on the box
+  // (`placeTeamRun`). What it committed came back above and stays on its
+  // branch, which the next attempt starts from; nothing merged is touched.
+  if (lostOn && worktree && (board.tasks.find((t) => t.task_id === task.task_id)?.machineLoss?.machines.length ?? 0) < MAX_MACHINE_LOSSES) {
+    const carried = (await changedFiles(board.directory, worktree.branch)).length > 0;
+    await removeWorktree(board.directory, worktree.path);
+    bus.send(SYSTEM, {
+      type: "machine_reopen",
+      task_id: task.task_id,
+      machine_id: lostOn.id,
+      branch: carried ? worktree.branch : null,
+      notes: `The coding machine the previous worker (${run.id}) ran on, ${lostOn.name}, was lost mid-run.${carried ? " What it had committed is already on your branch: go on from it, and check what is done before redoing it." : " Start the task afresh."}`,
+    });
     return true;
   }
   const ok = settled?.status === "completed";
@@ -2951,6 +3038,11 @@ async function adoptReview(team: LiveTeam, task: TeamTask, source: CodingRunSour
   const { board, bus } = team;
   if (task.reviewRunId) {
     const settled = await settle(team, task.reviewRunId);
+    // A review that ran on a coding machine: its workspace there goes too.
+    const reviewedOn = placedMachineFrom((settled ?? getRun(task.reviewRunId))?.machine);
+    if (reviewedOn && board.branch) {
+      await closeOnMachine(board, reviewedOn, { path: path.join(board.directory, WORKTREES_DIR, `review-${task.task_id}-${task.attempts}`) }, { bringBack: false, runIds: [task.reviewRunId] });
+    }
     if (team.stopRequested) return false;
     if (board.branch) {
       const checkout = path.join(board.directory, WORKTREES_DIR, `review-${task.task_id}-${task.attempts}`);
@@ -3036,6 +3128,13 @@ async function reviewIn(
   const { board, bus } = team;
   // Where the review went: a re-ask continues its session there (the session is where its run ran).
   let placedAt: TeamPlacement = ON_THE_BOX;
+  // On a CODING MACHINE (coding-machines-remote.ts): the shell checkout's
+  // branch is sent there first, and the workspace is closed once the review
+  // is over (below). A machine lost under the review hands it to the box once.
+  const checkout = shell ? { path: shell.folder, branch: workerBranchName(board.id, `review-${task.task_id}`, task.attempts) } : null;
+  let sentTo = null as PlacedMachine | null;
+  let lostOnce = false;
+  const remoteRuns: string[] = [];
   // `resumeOf` names the reviewer run whose own session a re-ask continues (verdictOf).
   const start = async (resumeOf: string | null): Promise<CodingRun | { reason: string; wait: boolean } | null> => {
     // The orchestrator's own look first, as for a worker; the spawn asks
@@ -3053,7 +3152,12 @@ async function reviewIn(
     const brief = shell ? withRepoMap(SHELL_REVIEWER_BRIEF, board, shell.folder) : withRepoMap(REVIEWER_BRIEF, board, null);
     const readOnly = shell ? {} : { readOnly: true };
     // A fresh review is placed like a worker; a re-ask goes where the review went.
-    const placed = resumeOf ? { ...placedAt, note: null, release: () => {} } : await placeTeamRun(board, "reviewer", task);
+    const placed: TeamPlacement = resumeOf
+      ? { ...placedAt, note: null, release: () => {} }
+      : lostOnce
+        ? { machine: null, note: "machine_lost", release: () => {} }
+        : await sendToMachine(board, "reviewer", await placeTeamRun(board, "reviewer", task), checkout);
+    if (!resumeOf && placed.machine) sentTo = placed.machine;
     const machine = placed.machine ? { machine: placed.machine } : {};
     try {
       const run = await startRun(resumeOf
@@ -3070,9 +3174,22 @@ async function reviewIn(
           ...machine,
         });
       if (!resumeOf) placedAt = placed;
+      if (placed.machine) remoteRuns.push(run.id);
       return run;
     } catch (err) {
-      return { reason: err instanceof Error ? err.message : String(err), wait: err instanceof CodingAgentError && err.wait };
+      const reason = err instanceof Error ? err.message : String(err);
+      // A fresh review that did not start: its checkout on the machine goes
+      // back (the next ask places it again) — and a machine that could not be
+      // reached at the spawn hands the review to the box, at the next ask.
+      if (!resumeOf && placed.machine && checkout) {
+        await closeOnMachine(board, placed.machine, checkout, { bringBack: false });
+        sentTo = null;
+        if (reason.includes(REMOTE_NOT_READY)) {
+          lostOnce = true;
+          return { reason, wait: true };
+        }
+      }
+      return { reason, wait: err instanceof CodingAgentError && err.wait };
     } finally {
       placed.release();
     }
@@ -3098,30 +3215,48 @@ async function reviewIn(
     }
   };
 
-  const run = await launch(null);
-  // Never posted: the caller drops the verdict of a stopped team.
-  if (run === null) return { verdict: "accepted", notes: "The team was stopped before the review." };
-  if (!("id" in run)) return noReviewer(run.reason);
-  const row = board.tasks.find((t) => t.task_id === task.task_id);
-  if (row) row.reviewRunId = run.id;
-  board.runs.push(castRef(run, "reviewer", task.task_id, placedAt));
-  saveBoard(board);
-  const settled = await settle(team, run.id);
-  // Held meanwhile (`holdDependents` stops its reviewer too): nothing to rule on, and nothing to alert about.
-  const dropped = { verdict: "accepted" as const, notes: "The task was held during its review." };
-  if (!underReview(board, task.task_id)) return dropped;
-  if (settled?.status !== "completed") {
-    bus.send(SYSTEM, { type: "alert", task_id: task.task_id, reason: `The reviewer of ${task.task_id} (${run.id}) ended ${settled?.status ?? "without a record"}.` });
-    return { verdict: "accepted", notes: "Accepted by rule: the reviewer did not finish." };
+  try {
+    let launched = await launch(null);
+    let run: CodingRun;
+    let settled: CodingRun | null;
+    for (;;) {
+      // Never posted: the caller drops the verdict of a stopped team.
+      if (launched === null) return { verdict: "accepted", notes: "The team was stopped before the review." };
+      if (!("id" in launched)) return noReviewer(launched.reason);
+      run = launched;
+      const row = board.tasks.find((t) => t.task_id === task.task_id);
+      if (row) row.reviewRunId = run.id;
+      board.runs.push(castRef(run, "reviewer", task.task_id, placedAt));
+      saveBoard(board);
+      settled = await settle(team, run.id);
+      // Its MACHINE was lost under the review (coding-machines-remote.ts):
+      // not the review's own end — it runs once more, on the box.
+      if (!sentTo || !checkout || !settled || !remoteRunLost(settled) || team.stopRequested || !underReview(board, task.task_id)) break;
+      bus.send(SYSTEM, { type: "note", task_id: task.task_id, text: `The reviewer of ${task.task_id} (${run.id}) lost its machine, ${sentTo.name}; the review runs again on this box.` });
+      await closeOnMachine(board, sentTo, checkout, { bringBack: false, runIds: remoteRuns });
+      sentTo = null;
+      lostOnce = true;
+      launched = await launch(null);
+    }
+    // Held meanwhile (`holdDependents` stops its reviewer too): nothing to rule on, and nothing to alert about.
+    const dropped = { verdict: "accepted" as const, notes: "The task was held during its review." };
+    if (!underReview(board, task.task_id)) return dropped;
+    if (settled?.status !== "completed") {
+      bus.send(SYSTEM, { type: "alert", task_id: task.task_id, reason: `The reviewer of ${task.task_id} (${run.id}) ended ${settled?.status ?? "without a record"}.` });
+      return { verdict: "accepted", notes: "Accepted by rule: the reviewer did not finish." };
+    }
+    const answer = await verdictOf(team, settled, `The reviewer of ${task.task_id}`, task.task_id, launch);
+    if (answer === null) return { verdict: "accepted", notes: "The team was stopped during the review." };
+    if (!underReview(board, task.task_id)) return dropped;
+    if (!answer.ok) {
+      bus.send(SYSTEM, { type: "alert", task_id: task.task_id, reason: answer.alert });
+      return { verdict: "accepted", notes: `Accepted by rule: ${answer.reason}` };
+    }
+    return answer.verdict;
+  } finally {
+    // The review is over — or never started: its workspace on the machine is wiped and the machine released.
+    if (sentTo && checkout) await closeOnMachine(board, sentTo, checkout, { bringBack: false, runIds: remoteRuns });
   }
-  const answer = await verdictOf(team, settled, `The reviewer of ${task.task_id}`, task.task_id, launch);
-  if (answer === null) return { verdict: "accepted", notes: "The team was stopped during the review." };
-  if (!underReview(board, task.task_id)) return dropped;
-  if (!answer.ok) {
-    bus.send(SYSTEM, { type: "alert", task_id: task.task_id, reason: answer.alert });
-    return { verdict: "accepted", notes: `Accepted by rule: ${answer.reason}` };
-  }
-  return answer.verdict;
 }
 
 /**

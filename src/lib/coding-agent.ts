@@ -176,6 +176,7 @@ import {
   lockedProviderRefusal,
   providersUnderLock,
   DEFAULT_OPENAI_MODEL,
+  ECONOMY_MODELS,
   type CodingProvider,
 } from "@/lib/coding-provider";
 // The local-only AI lock (TASK-2501), read by its stored value and FAILING
@@ -479,6 +480,19 @@ import {
   type RolePlacement,
 } from "@/lib/coding-machines-placement";
 import { listMachines } from "@/lib/coding-machines";
+import {
+  envBlock,
+  forgetRemoteSpawn,
+  prepareRemoteSpawn,
+  remoteClaudeArgs,
+  remoteRunEnv,
+  remoteSpawnCommand,
+  remoteSpawnOf,
+  REMOTE_LOST_EXIT,
+  REMOTE_NOT_READY,
+  REMOTE_RUN_BRIEF,
+  type RemoteCredential,
+} from "@/lib/coding-machines-remote";
 import {
   appendRunMessage,
   noteStreamInputRefused,
@@ -8127,6 +8141,10 @@ function isRunGoing(runId: string): boolean {
 function endRunSecrets(run: CodingRun): void {
   runSecretScopes.delete(run.id);
   runSecretExpiry.delete(run.id);
+  // A run on a coding machine: its connection (the key's temp folder, the
+  // token) goes with it. Kept until here so a respawn of the same stretch —
+  // the transient retry, an account switch — still reaches the machine.
+  forgetRemoteSpawn(run.id);
   trackSettleWork(releaseRunSecrets((runId) => runId === run.id));
 }
 
@@ -8195,6 +8213,10 @@ async function prepareRunSecrets(run: CodingRun): Promise<ResolvedRunSecrets> {
   await prepareRunMcp(run, project);
   // …and who its own commits are authored as.
   await prepareRunGitIdentity(run);
+  // …and, for a team's run placed on a coding machine, its connection there
+  // (coding-machines-remote.ts) — before the redaction table, which arms the
+  // ClawBox AI token such a run is handed. Nothing at all for a run on the box.
+  await prepareRemoteSpawn(run);
   registerRunRedaction(run.id);
   run.secretNames = resolved.names;
   if (resolved.names.length > 0) pushProgress(run, RUNNER_STEP.secretsInjected(resolved.names));
@@ -8338,7 +8360,13 @@ async function prepareRunAccount(run: CodingRun): Promise<void> {
   armCodingSwapConsumer();
   let prepared: PreparedAccount | null = null;
   try {
-    ({ prepared } = await prepareAccount({ fallback: true, exclude: store.anthropicAuthTrail?.get(run.id)?.refused, model: runModelOf(run) }));
+    // A run on a coding machine takes its credential with it: a Claude Code
+    // sign-in on the box cannot travel, so the pool's sign-ins are passed over.
+    const refused = store.anthropicAuthTrail?.get(run.id)?.refused;
+    const exclude = run.machine
+      ? new Set([...(refused ?? []), ...(await readAccounts()).filter((a) => a.kind === "login").map((a) => a.id)])
+      : refused;
+    ({ prepared } = await prepareAccount({ fallback: true, exclude, model: runModelOf(run) }));
   } catch (err) {
     console.error(`[coding-agent] ${run.id}: the Anthropic account pool could not be read:`, err instanceof Error ? err.message : err);
   }
@@ -8376,6 +8404,10 @@ function registerRunRedaction(runId: string): void {
   if (account?.credential.secret) list.push({ name: "ANTHROPIC_ACCOUNT", value: account.credential.secret });
   const openaiKey = runOpenAIKey.get(runId);
   if (openaiKey) list.push({ name: "OPENAI_API_KEY", value: openaiKey });
+  // A run on a coding machine is handed the ClawBox AI token itself (the
+  // wrapper on the box reads it from the config and never hands it over).
+  const proxyToken = remoteSpawnOf(runId)?.proxy?.token;
+  if (proxyToken) list.push({ name: "CLAWBOX_AI_TOKEN", value: proxyToken });
   // Every env and header value of the project's MCP servers: the run holds
   // them through its config file, and one it echoes must not reach the record.
   list.push(...(runMcpPlan.get(runId)?.secrets ?? []));
@@ -13928,6 +13960,10 @@ function finishRun(run: CodingRun, state: LiveRun, exitCode: number | null): voi
     // does: the harness never started, so nothing happened that a second
     // attempt could trip over — and this one goes without the flag.
     && (isTransientFailure(run.error) || state.scopeRefused || state.streamInputRefused)
+    // A coding machine that DROPPED the run (ssh's own exit) is the team's to
+    // place again (coding-team.ts finishWork), never this retry's: it would
+    // go back to the same dead machine.
+    && !(run.machine && exitCode === REMOTE_LOST_EXIT)
     // An outgrown window is never a blink, and its numbers may hold a "503".
     && !contextOverflowed
     && run.filesTouched.length === 0
@@ -14025,7 +14061,8 @@ function finishRun(run: CodingRun, state: LiveRun, exitCode: number | null): voi
   // Claude Code's harness only: a Codex run that could not get an answer is
   // OpenAI's or the Codex CLI's to explain, and a fault recorded for it would
   // refuse every Claude run on the box for nothing.
-  const harnessVerdict = run.status === "failed" && !runsOnCodex(run.provider)
+  // Nor a run on a coding machine: its harness is that machine's, not this box's.
+  const harnessVerdict = run.status === "failed" && !runsOnCodex(run.provider) && !run.machine
     ? classifyHarnessFailure(run.error, { tokensUsed: spawnTokens, sawModelAnswer: state.sawModelAnswer })
     : null;
   if (harnessVerdict === "run_failure") {
@@ -14422,6 +14459,47 @@ function writeCodexRules(runId: string): void {
   }
 }
 
+/**
+ * A run on a coding machine (coding-machines-remote.ts): its own argv as it
+ * makes sense there — output format, permission mode, step cap, effort, brief
+ * (with the remote note), session — and nothing that names the box: no MCP
+ * config, no hooks, no evidence folder, no CPU budget or run-notes channel,
+ * no browser block. Its tool rules are the command fences alone; the file
+ * deny rules are about the box's own stores.
+ */
+function remoteRunArgs(runArgs: RunArgsOptions): string[] {
+  const effort = runArgs.provider && runArgs.effort ? effortOnProvider(runArgs.provider, runArgs.effort) : runArgs.effort;
+  const tail = runArgs.readOnly
+    ? { allowed: [...READ_ONLY_TOOLS.split(","), ...READ_ONLY_GIT_RULES], disallowed: READ_ONLY_BASH_DENYLIST }
+    : { allowed: ["Bash(*)", ...(effort === ULTRACODE_EFFORT ? [WORKFLOW_TOOL] : []), TMP_READ_RULE], disallowed: [...BASH_KILL_DENYLIST, ...(runArgs.run?.team ? TEAM_MERGE_DENYLIST : [])] };
+  const local = buildRunArgs({ ...runArgs, mcp: null, hookSettings: null, cpuBudget: null, lessonChannel: false, visual: false, allowRules: [] });
+  return remoteClaudeArgs(local, tail, REMOTE_RUN_BRIEF);
+}
+
+/**
+ * The env block of a run on a coding machine — what scripts/claude-ds would
+ * export for its provider, with the commit identity and the owner's secrets
+ * exactly as this spawn's own environment carries them. Throws (with
+ * REMOTE_NOT_READY, so the team re-places it) when the credential cannot
+ * travel: a Claude Code sign-in, no ClawBox AI token.
+ */
+function remoteRunEnvBlock(run: CodingRun, runEnv: Record<string, string>, credential: AnthropicCredential | null, proxy: { baseUrl: string; token: string } | null): string {
+  let travel: RemoteCredential | null = null;
+  if (run.provider === "anthropic" && credential?.secret && (credential.kind === "api_key" || credential.kind === "oauth")) travel = { kind: credential.kind, secret: credential.secret };
+  else if (run.provider === "clawbox-ai" && proxy) travel = { kind: "proxy", baseUrl: proxy.baseUrl, token: proxy.token };
+  if (!travel) throw new Error(`The run's ${run.provider} credential cannot travel to ${run.machine?.name ?? "its machine"}, so ${REMOTE_NOT_READY}.`);
+  const pass: Record<string, string> = {};
+  for (const name of ["GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL"]) if (runEnv[name]) pass[name] = runEnv[name];
+  for (const [name, value] of Object.entries(runSecretEnv.get(run.id) ?? {})) if (runEnv[name] === value) pass[name] = value;
+  return envBlock(remoteRunEnv({
+    credential: travel,
+    model: runEnv.CLAUDE_DS_MODEL || defaultModelForProvider(run.provider) || ECONOMY_MODELS["clawbox-ai"],
+    smallModel: runEnv.CLAUDE_DS_SMALL_MODEL || ECONOMY_MODELS["clawbox-ai"],
+    effort: runEnv.CLAUDE_DS_EFFORT ?? null,
+    pass,
+  }));
+}
+
 function spawnRun(
   run: CodingRun,
   resumeSessionId: string | null,
@@ -14450,6 +14528,13 @@ function spawnRun(
   const reviewedSeparately = run.reviewPass || run.reviewOf !== null || run.team !== null;
   // An `openai` run is the Codex CLI, not Claude Code (src/lib/coding-codex.ts).
   const codex = runsOnCodex(run.provider);
+  // A team's run PLACED ON A CODING MACHINE (coding-machines-remote.ts): the
+  // same process plumbing, with `ssh` to its workspace there as the process.
+  // Its connection was prepared on the async path (prepareRunSecrets); without
+  // one it never starts — least of all on the box, in a worktree that is not
+  // where its work is.
+  const remote = run.machine ? remoteSpawnOf(run.id) : null;
+  if (run.machine && (!remote || codex)) throw new Error(`The run was placed on ${run.machine.name}, but ${REMOTE_NOT_READY}.`);
   // Streaming input unless this box's harness has been caught refusing the
   // flag (coding-run-messages.ts). It is what keeps the harness's stdin open
   // for the life of the run, so a message the owner sends at minute three can
@@ -14471,7 +14556,8 @@ function spawnRun(
   // clock, which is how a settle — or the next server, after a restart —
   // finds the clock from the unit on the record (commandClockOfUnit).
   const spawnToken = Date.now().toString(36);
-  const hookSettings = codex ? null : spawnHookSettings(run, spawnToken);
+  // Nor on a machine: its hooks are scripts on the box.
+  const hookSettings = codex || remote ? null : spawnHookSettings(run, spawnToken);
   run.midTurn = hookSettings !== null && hookSettings.inbox;
   // The CPU budget frozen at start; a record from before it existed gets the
   // lone-run figure rather than none.
@@ -14488,7 +14574,7 @@ function spawnRun(
   // 0600 file the harness reads at start; the settle deletes it. A run whose
   // project ticked nothing has no plan, writes nothing and keeps today's argv.
   removeRunMcpConfigs(run.id);
-  const mcpPlan = run.readOnly ? undefined : runMcpPlan.get(run.id);
+  const mcpPlan = run.readOnly || remote ? undefined : runMcpPlan.get(run.id);
   const runMcp: RunMcpArgs | null = mcpPlan && !codex
     ? {
         configFile: writeRunMcpConfig(run.id, buildRunMcpFileConfig({ id: run.id, directory: run.directory, media: run.media, team: run.team, readOnly: run.readOnly, ...(run.provider === "anthropic" ? { seesImages: true } : {}) }, mcpPlan, { visual: runHoldsVisualTools(run.visual), solo: !run.team && !run.readOnly })),
@@ -14499,9 +14585,15 @@ function spawnRun(
     : null;
   const runArgs: RunArgsOptions = { resumeSessionId, maxTurns: settings.maxTurns, effort: settings.effort, readOnly: run.readOnly, extraBrief: run.extraBrief, experience: run.experienceBrief, reviewedSeparately, draftPullRequests, allowRules: run.allowRules, provider: run.provider, streamInput, hookSettings: hookSettings?.json ?? null, cpuBudget, runNotes, lessonChannel: !run.readOnly && runNotesHaveRoom(projectNotes), run: { id: run.id, directory: run.directory, media: run.media, team: run.team }, visual: run.visual, pullRequestMentioned: mentionsPullRequest(run.task), mcp: runMcp };
   if (codex) writeCodexRules(run.id);
+  // On a machine: the run's own argv as it makes sense there, behind ssh.
+  const remoteSsh = remote ? remoteSpawnCommand(run.id, remoteRunArgs(runArgs)) : null;
+  if (remote && !remoteSsh) throw new Error(`The run was placed on ${run.machine?.name}, but ${REMOTE_NOT_READY}.`);
   const dropped = codex
     ? buildCodexSpawnArgv(tools.setprivPath, buildCodexRunArgs({ ...runArgs, model: run.requestedModel ?? defaultModelForProvider(run.provider) ?? DEFAULT_OPENAI_MODEL, readOnlyTools: mcpPlan?.readOnlyTools === true }))
-    : buildSpawnArgv(tools.setprivPath, buildRunArgs(runArgs));
+    : remoteSsh
+      // The same capability drop in front of ssh as in front of the wrapper.
+      ? { bin: tools.setprivPath, argv: [...CAPABILITY_DROP_ARGS, remoteSsh.bin, ...remoteSsh.argv] }
+      : buildSpawnArgv(tools.setprivPath, buildRunArgs(runArgs));
   // One evidence path everywhere — env, MCP config and --add-dir must never
   // disagree about where it is. Creation is best-effort: the MCP layer also
   // mkdirs lazily, so a failure here degrades evidence, never the run.
@@ -14545,11 +14637,17 @@ function spawnRun(
   // once the child's fate is known — see auditRunHandOff.
   const handOff = runHandOffOf(run.id);
   let child: ChildProcess;
+  // A run on a machine: its credential, its commit identity and the owner's
+  // secrets as the env block its bootstrap reads off stdin (never argv, never
+  // a file there) — and ssh's own environment for the process here.
+  let remoteBlock: string | null = null;
   try {
+    if (remoteSsh) remoteBlock = remoteRunEnvBlock(run, runEnv, account?.credential ?? null, remote?.proxy ?? null);
     // Inside the `try`: the handoff can throw (a full disk, a folder it cannot
     // make), and the `finally` must still close the two logs opened above. The
     // settle path takes any file it did write (removeCredentialHandoffs).
-    if (account) runEnv.CLAUDE_DS_ANTHROPIC_CREDENTIAL_FILE = writeCredentialHandoff(run.id, account.credential);
+    if (account && !remoteSsh) runEnv.CLAUDE_DS_ANTHROPIC_CREDENTIAL_FILE = writeCredentialHandoff(run.id, account.credential);
+    const spawnEnv: Record<string, string> = remoteSsh ? { ...(remoteSsh.env as Record<string, string>) } : runEnv;
     // An `openai` run on the owner's saved key: the one variable `codex exec`
     // authenticates with. Codex keeps it from the commands the run starts
     // (shell_environment_policy, coding-codex.ts) and the redaction table holds
@@ -14571,7 +14669,7 @@ function spawnRun(
       // `scopeEnv` adds the one variable systemd-run needs from a SYSTEM service
       // — the user runtime dir it composes the bus address from — and nothing
       // else: the run's environment is still built from scratch, not inherited.
-      env: (unit ? scopeEnv(runEnv) : runEnv) as NodeJS.ProcessEnv,
+      env: (unit ? scopeEnv(spawnEnv) : spawnEnv) as NodeJS.ProcessEnv,
       detached: true,
       // `spawn` dups these into the child before it returns, which is why the
       // `finally` below may close this process's copies at once.
@@ -14740,6 +14838,9 @@ function spawnRun(
       // EPIPE when the wrapper dies before reading the task; `exit` reports it.
       state.stdinOpen = false;
     });
+    // A run on a machine: its env block goes first on the same pipe, read and
+    // exported by the bootstrap there, which then execs Claude Code on the rest.
+    if (remoteBlock !== null) child.stdin?.write(remoteBlock);
     if (streamInput) {
       // One JSON line, and the pipe stays open. The CLI answers the turn and
       // then waits for more — which is what `afterTurn` closes, once there is
@@ -16025,6 +16126,30 @@ async function ownerOrRoleProvider(role: ModelRole | null): Promise<CodingProvid
   const owner = await getCodingProvider();
   if (!role) return owner;
   return resolveRoleRun(role, owner, defaultModelForProvider(owner), DEFAULT_EFFORT, await getRunRoleModels()).provider;
+}
+
+/**
+ * Whether a team's `role` can run on a coding machine (coding-machines-remote.ts):
+ * its provider's credential must be able to TRAVEL there by environment —
+ * the ClawBox AI token, or an Anthropic API key or account token in the pool.
+ * A Claude Code sign-in on the box, the box's own engine and the Codex CLI
+ * cannot: such a run stays on the box (`not_remote_capable`), decided before
+ * a machine is acquired. Never throws.
+ */
+export async function remoteCapableRole(role: ModelRole): Promise<boolean> {
+  try {
+    const provider = await ownerOrRoleProvider(role);
+    if (provider === "clawbox-ai") {
+      const token = await configGet("clawai_token");
+      return typeof token === "string" && token.trim().length > 0;
+    }
+    if (provider === "anthropic") {
+      return (await readAccounts()).some((a) => a.status !== "revoked" && a.status !== "expired" && (a.kind === "api_key" || a.kind === "oauth"));
+    }
+    return false;
+  } catch {
+    return false;
+  }
 }
 
 async function readRunSettings(): Promise<RunSettings> {

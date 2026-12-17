@@ -47,6 +47,7 @@ const runner = vi.hoisted(() => ({
   getDefaultDirectory: vi.fn(),
   getRolePlacement: vi.fn(),
   liveRunMachineIds: vi.fn(),
+  remoteCapableRole: vi.fn(),
 }));
 /** How many runs a team may have going at once: the box's own number unless a case says otherwise (read on every use, reset before each case). */
 const teamSlots = vi.hoisted(() => ({ value: null as number | null }));
@@ -61,6 +62,14 @@ const machineStore = vi.hoisted(() => ({
   isMachineFree: vi.fn(),
 }));
 vi.mock("@/lib/coding-machines", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/coding-machines")>()), ...machineStore }));
+// A run placed on a machine has its checkout sent there and closed after it
+// (coding-machines-remote.ts): both answer at once here, nothing coming back —
+// coding-team-remote.test.ts has what they do.
+const remoteBoundary = vi.hoisted(() => ({
+  sendCheckout: vi.fn(async () => ({ ok: true as const, name: "team-x-t1-1" })),
+  closeCheckout: vi.fn(async () => ({ reached: true, commits: 0, detail: null })),
+}));
+vi.mock("@/lib/coding-machines-remote", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/coding-machines-remote")>()), ...remoteBoundary }));
 // The owner's multi-folder projects: none, unless a case names one.
 const multiFolders = vi.hoisted(() => ({ list: {} as Record<string, Array<{ folder: string; base?: string }>>, onRead: null as (() => void) | null }));
 vi.mock("@/lib/project-folders", async (importOriginal) => {
@@ -244,6 +253,7 @@ beforeEach(async () => {
   // Every run on the box, as on every box with no machine (TASK-3655).
   runner.getRolePlacement.mockResolvedValue({ worker: "local", reviewer: "local" });
   runner.liveRunMachineIds.mockReturnValue(new Set());
+  runner.remoteCapableRole.mockResolvedValue(true);
   machineStore.machineViews.mockResolvedValue([]);
   machineStore.listMachines.mockResolvedValue([]);
   machineStore.isMachineFree.mockReturnValue(true);
