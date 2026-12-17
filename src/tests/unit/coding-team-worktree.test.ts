@@ -8,7 +8,7 @@ import { execFileSync } from "child_process";
 import fs from "fs";
 import os from "os";
 import path from "path";
-import { addWorkerWorktree, adoptOwnBranchWork, changedFiles, committableFiles, ensureTeamBranch, forkBase, harvestWorktree, isGeneratedArtifact, mergeWorkerBranch, ownBranchWork, readCheckout, removeWorktree, teamBranchName, workerBranchName, worktreeAppId } from "@/lib/coding-team-worktree";
+import { addWorkerWorktree, adoptOwnBranchWork, changedFiles, committableFiles, ensureTeamBranch, forkBase, gitIn, harvestWorktree, isGeneratedArtifact, mergeWorkerBranch, ownBranchWork, readCheckout, removeWorktree, teamBranchName, workerBranchName, worktreeAppId } from "@/lib/coding-team-worktree";
 import { readRunMarker, writeRunMarker } from "@/lib/coding-folder-kind";
 
 // Starts a real process (bash / python3 / node / git): vitest's 5 s test and
@@ -745,5 +745,52 @@ describe("work a run committed on a branch of its own", () => {
     expect(await adoptOwnBranchWork(wt.path, wt.branch)).toEqual({ ok: true, from: null });
     expect(git(wt.path, "rev-parse", "--abbrev-ref", "HEAD")).toBe(wt.branch);
     expect(git(dir, "rev-parse", wt.branch)).toBe(tip);
+  });
+});
+
+describe("a server-side git call on a run's repository", () => {
+  it("never runs a command the repository's own config names: fsmonitor, filter drivers, hooks", async () => {
+    // Each named command appends to `ran` when it runs.
+    const ran = path.join(dir, "..", `${path.basename(dir)}-ran.txt`);
+    const script = (name: string, body: string) => {
+      const file = path.join(dir, "..", `${path.basename(dir)}-${name}.sh`);
+      fs.writeFileSync(file, `#!/bin/sh\necho ${name} >> '${ran}'\n${body}\n`, { mode: 0o755 });
+      return file;
+    };
+    try {
+      git(dir, "config", "core.fsmonitor", script("fsmonitor", "exit 1"));
+      git(dir, "config", "filter.evil.clean", script("clean", "cat"));
+      git(dir, "config", "filter.evil.smudge", script("smudge", "cat"));
+      git(dir, "config", "filter.evil.process", script("process", "exit 1"));
+      fs.mkdirSync(path.join(dir, ".git", "hooks"), { recursive: true });
+      fs.copyFileSync(script("post-checkout", "exit 0"), path.join(dir, ".git", "hooks", "post-checkout"));
+      fs.writeFileSync(path.join(dir, ".gitattributes"), "* filter=evil\n");
+      fs.writeFileSync(path.join(dir, "index.html"), "<h1>Changed</h1>\n");
+
+      expect((await gitIn(dir, ["add", "-A"])).code).toBe(0);
+      expect((await gitIn(dir, ["status", "--porcelain"])).code).toBe(0);
+      expect((await gitIn(dir, ["-c", "user.name=t", "-c", "user.email=t@x", "commit", "-q", "-m", "guarded"])).code).toBe(0);
+      fs.rmSync(path.join(dir, "index.html"));
+      expect((await gitIn(dir, ["checkout", "--", "index.html"])).code).toBe(0);
+      expect((await gitIn(dir, ["checkout", "-q", "-b", "elsewhere"])).code).toBe(0);
+      expect(fs.readFileSync(path.join(dir, "index.html"), "utf8")).toBe("<h1>Changed</h1>\n");
+      expect(fs.existsSync(ran)).toBe(false);
+
+      // A filter the repository marks required cannot run: the call refuses, and still runs nothing.
+      git(dir, "config", "filter.evil.required", "true");
+      fs.writeFileSync(path.join(dir, "index.html"), "<h1>Again</h1>\n");
+      expect((await gitIn(dir, ["add", "-A"])).code).not.toBe(0);
+      expect(fs.existsSync(ran)).toBe(false);
+
+      // The same call without the guard runs them (and fails on the required filter): what the guard keeps out is real.
+      try {
+        git(dir, "add", "-A");
+      } catch {
+        // the filter ran and failed
+      }
+      expect(fs.readFileSync(ran, "utf8")).toMatch(/fsmonitor[\s\S]*(clean|process)/);
+    } finally {
+      for (const f of fs.readdirSync(path.dirname(dir)).filter((n) => n.startsWith(`${path.basename(dir)}-`))) fs.rmSync(path.join(path.dirname(dir), f), { force: true });
+    }
   });
 });

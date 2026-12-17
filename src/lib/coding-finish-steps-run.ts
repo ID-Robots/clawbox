@@ -28,7 +28,7 @@ import {
 } from "@/lib/coding-finish-steps";
 import { detectFinishSteps } from "@/lib/coding-finish-steps-detect";
 import { hardlinkSharedNodeModules, linkSharedNodeModules } from "@/lib/coding-run-worktree";
-import { withDirLock } from "@/lib/coding-team-worktree";
+import { repoCommandGuard, withDirLock } from "@/lib/coding-team-worktree";
 import { readSuiteOutput } from "@/lib/coding-team-suite";
 import { resolveCodingGitIdentity, type CodingGitIdentity } from "@/lib/coding-git-identity";
 import { isProjectScope } from "@/lib/project-mcp-servers";
@@ -256,13 +256,13 @@ const MAX_COPIED_BYTES = 2 * 1024 ** 3;
  * is the box's own (the run worktrees, this one among them). False, and no
  * baseline, when they cannot all be copied within the bounds above.
  */
-async function copyIgnoredInputs(from: string, to: string): Promise<boolean> {
+async function copyIgnoredInputs(from: string, to: string, env: Record<string, string>): Promise<boolean> {
   // git's output as it is: runChild trims it, and a first path that starts
   // with a space would lose it — and could name a different file.
   const listed = await new Promise<string | null>((resolve) => {
     execFile("git", ["-C", from, "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory"], {
       // The cast only because this repo's ProcessEnv augmentation insists on NODE_ENV, as in child-run.ts.
-      env: gitEnv() as unknown as NodeJS.ProcessEnv, timeout: GIT_LOOK_TIMEOUT_MS, maxBuffer: 64 * 1024 * 1024, encoding: "utf8",
+      env: env as unknown as NodeJS.ProcessEnv, timeout: GIT_LOOK_TIMEOUT_MS, maxBuffer: 64 * 1024 * 1024, encoding: "utf8",
     }, (err: Error | null, stdout: string) => resolve(err ? null : stdout));
   });
   if (listed === null) return false;
@@ -276,9 +276,30 @@ async function copyIgnoredInputs(from: string, to: string): Promise<boolean> {
     if (entries > MAX_COPIED_ENTRIES || bytes > MAX_COPIED_BYTES) throw new Error("too much to copy");
     if (st.isDirectory()) for (const name of await fs.readdir(p)) await measure(path.join(p, name));
   };
+  // Only into the checkout itself: never through a link the start's tree
+  // holds on the way (a tracked link to a folder elsewhere), never over or
+  // through anything already at the destination.
+  const realTo = await fs.realpath(to).catch(() => null);
+  const staysInside = async (p: string): Promise<boolean> => {
+    if (!realTo) return false;
+    let at = to;
+    for (const part of path.dirname(p).split("/").filter((s) => s && s !== ".")) {
+      at = path.join(at, part);
+      const st = await fs.lstat(at).catch(() => null);
+      if (!st) break;
+      if (st.isSymbolicLink()) return false;
+    }
+    const parent = await fs.realpath(path.dirname(path.join(to, p))).catch(() => null);
+    if (parent && parent !== realTo && !parent.startsWith(`${realTo}${path.sep}`)) return false;
+    return !(await fs.lstat(path.join(to, p)).then(() => true, () => false));
+  };
   try {
     for (const p of paths) await measure(path.join(from, p));
     for (const p of paths) {
+      if (!(await staysInside(p))) {
+        console.warn(`[coding-finish-steps] no baseline: ${JSON.stringify(p)} would be copied through a link or over something already in the start's tree`);
+        return false;
+      }
       await fs.mkdir(path.dirname(path.join(to, p)), { recursive: true });
       await fs.cp(path.join(from, p), path.join(to, p), { recursive: true, verbatimSymlinks: true, force: false, errorOnExist: true, mode: fs.constants.COPYFILE_FICLONE });
     }
@@ -304,9 +325,12 @@ async function copyIgnoredInputs(from: string, to: string): Promise<boolean> {
  */
 async function failsAtStart(directory: string, step: FinishStepPlan, ran: SandboxedOutcome, box: DeliverableSandbox, since: string): Promise<boolean> {
   if (!/^[0-9a-f]{7,64}$/.test(since)) return false;
-  // No hooks: a post-checkout hook would run outside the sandbox.
-  const git = (args: string[], timeoutMs = GIT_LOOK_TIMEOUT_MS) =>
-    runChild("git", ["-c", "core.hooksPath=/dev/null", "-C", directory, ...args], { timeoutMs, env: gitEnv() });
+  // Nothing the repository's config names runs here — no hook, filter or
+  // fsmonitor: these calls are outside the sandbox (repoCommandGuard).
+  const guard = await repoCommandGuard(directory, gitEnv());
+  if (!guard.ok) return false;
+  const env = { ...gitEnv(), ...guard.env };
+  const git = (args: string[], timeoutMs = GIT_LOOK_TIMEOUT_MS) => runChild("git", ["-C", directory, ...args], { timeoutMs, env });
   // The prefix last: empty at a repository's root, it is the line the output's trim takes.
   const where = await git(["rev-parse", "--git-common-dir", "--show-prefix"]);
   const [common, prefix = ""] = where.stdout.split("\n").map((l) => l.trim());
@@ -327,7 +351,7 @@ async function failsAtStart(directory: string, step: FinishStepPlan, ran: Sandbo
     if (await fs.access(path.join(at, ".gitmodules")).then(() => true, () => false)) return false;
     const tree = await fs.lstat(path.join(directory, "node_modules")).catch(() => null);
     if (tree?.isSymbolicLink() ? !linkSharedNodeModules(directory, at) : tree?.isDirectory() && !(await hardlinkSharedNodeModules(directory, at))) return false;
-    if (!(await copyIgnoredInputs(directory, at))) return false;
+    if (!(await copyIgnoredInputs(directory, at, env))) return false;
     const there = await runSandboxed(at, step.command, box, { timeoutMs: FINISH_STEP_TIMEOUT_MS[step.phase], keepChars: FINISH_STEP_OUTPUT_CHARS * 4 });
     return readStepOutcome(step, there, 0).result === "fail" && there.timedOut === ran.timedOut && there.code === ran.code;
   } catch {
@@ -356,7 +380,9 @@ export async function checkCommitIdentity(directory: string, since: string | nul
   const expected = await identityFor(directory);
   if (!expected) return { result: "skipped", reason: "no git identity is set for this box", output: "" };
   if (!since || !/^[0-9a-f]{7,64}$/.test(since)) return { result: "skipped", reason: "the commit the run started from is not known", output: "" };
-  const git = (args: string[]) => runChild("git", ["-C", directory, ...args], { timeoutMs: GIT_LOOK_TIMEOUT_MS, env: gitEnv() });
+  const guard = await repoCommandGuard(directory, gitEnv());
+  if (!guard.ok) return { result: "skipped", reason: "git could not list the run's commits", output: tail(guard.result.stderr) };
+  const git = (args: string[]) => runChild("git", ["-C", directory, ...args], { timeoutMs: GIT_LOOK_TIMEOUT_MS, env: { ...gitEnv(), ...guard.env } });
   // Only what the run made: a merge's other side is someone else's work
   // (--first-parent; the run's own merge commit still counts), and so is what
   // HEAD moved onto without the run making it — a fast-forward, a rebase's new

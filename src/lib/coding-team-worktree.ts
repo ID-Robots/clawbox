@@ -74,17 +74,76 @@ export function worktreeAppId(directory: string): string | null {
  * because the RUN worktrees (coding-run-worktree.ts) are the same plumbing on
  * the same checkouts and must not grow a second copy of it.
  */
-export function gitIn(dir: string, args: string[]): Promise<ChildResult> {
-  return runChild("git", ["-C", dir, ...args], {
-    timeoutMs: CALL_TIMEOUT_MS,
-    env: {
-      PATH: process.env.PATH ?? "/usr/local/bin:/usr/bin:/bin",
-      HOME: process.env.HOME ?? "/home/clawbox",
-      GIT_TERMINAL_PROMPT: "0",
-      NO_COLOR: "1",
-      LANG: "C",
-    },
+export async function gitIn(dir: string, args: string[]): Promise<ChildResult> {
+  const env = {
+    PATH: process.env.PATH ?? "/usr/local/bin:/usr/bin:/bin",
+    HOME: process.env.HOME ?? "/home/clawbox",
+    GIT_TERMINAL_PROMPT: "0",
+    NO_COLOR: "1",
+    LANG: "C",
+  };
+  const guard = await repoCommandGuard(dir, env);
+  if (!guard.ok) return guard.result;
+  return runChild("git", ["-C", dir, ...args], { timeoutMs: CALL_TIMEOUT_MS, env: { ...env, ...guard.env } });
+}
+
+/** Repository config that names a command git would run, and what it is held to where nothing outside the repository sets it ("" runs nothing). */
+const COMMAND_KEYS: ReadonlyArray<readonly [RegExp, string]> = [
+  [/^filter\..+\.(clean|smudge|process)$/, ""],
+  [/^merge\..+\.driver$/, ""],
+  [/^diff\..+\.(textconv|command)$/, ""],
+  [/^diff\.external$/, ""],
+  [/^core\.(askpass|alternaterefscommand)$/, ""],
+  [/^core\.sshcommand$/, "ssh"],
+  [/^core\.gitproxy$/, "none"],
+  [/^remote\..+\.uploadpack$/, "git-upload-pack"],
+  [/^remote\..+\.receivepack$/, "git-receive-pack"],
+  [/^gpg\.(.+\.)?program$/, ""],
+  [/^gpg\.ssh\.defaultkeycommand$/, ""],
+];
+const HELPER_KEY = /^credential\.(.+\.)?helper$/;
+
+/**
+ * What keeps a server-side git call on a run's repository from running a
+ * command that repository's own config names. A run can write that config
+ * (a worktree shares the main repository's), and these calls run outside the
+ * run's sandbox: its fsmonitor, filter and merge drivers, diff and transport
+ * commands, signing programs, credential helpers and hooks would run as the
+ * server. Each such key the repository sets (local or worktree scope) is held
+ * to what the system and user config say, else to a value that runs nothing
+ * (an emptied filter passes content through, an emptied merge driver is a
+ * conflict); fsmonitor and hooks are off and the ext:: transport refused.
+ * Given as GIT_CONFIG_* environment, which outranks every config file. When
+ * the config cannot be read, nothing runs.
+ */
+export async function repoCommandGuard(dir: string, env: Record<string, string>): Promise<{ ok: true; env: Record<string, string> } | { ok: false; result: ChildResult }> {
+  const listed = await runChild("git", ["-C", dir, "config", "--list", "--show-scope", "-z"], { timeoutMs: CALL_TIMEOUT_MS, env });
+  if (listed.code !== 0) return { ok: false, result: listed };
+  const entries: Array<{ scope: string; key: string; value: string }> = [];
+  const fields = listed.stdout.split("\0");
+  for (let i = 0; i + 1 < fields.length; i += 2) {
+    const [key, ...rest] = fields[i + 1].split("\n");
+    entries.push({ scope: fields[i], key, value: rest.join("\n") });
+  }
+  const repo = (scope: string) => scope === "local" || scope === "worktree";
+  const held: Array<[string, string]> = [["core.fsmonitor", "false"], ["core.hooksPath", "/dev/null"], ["protocol.ext.allow", "never"]];
+  for (const { scope, key } of entries) {
+    const rule = repo(scope) ? COMMAND_KEYS.find(([re]) => re.test(key.toLowerCase())) : undefined;
+    if (!rule || held.some(([k]) => k === key)) continue;
+    const outside = entries.filter((e) => e.key === key && !repo(e.scope)).pop();
+    held.push([key, outside ? outside.value : rule[1]]);
+  }
+  // Helpers add up: the repository's go, the others' are given back in order.
+  if (entries.some((e) => repo(e.scope) && HELPER_KEY.test(e.key.toLowerCase()))) {
+    held.push(["credential.helper", ""]);
+    for (const e of entries) if (!repo(e.scope) && HELPER_KEY.test(e.key.toLowerCase())) held.push([e.key, e.value]);
+  }
+  const guard: Record<string, string> = { GIT_CONFIG_COUNT: String(held.length) };
+  held.forEach(([key, value], i) => {
+    guard[`GIT_CONFIG_KEY_${i}`] = key;
+    guard[`GIT_CONFIG_VALUE_${i}`] = value;
   });
+  return { ok: true, env: guard };
 }
 
 const git = gitIn;

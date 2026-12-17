@@ -405,31 +405,46 @@ const exists = (p: string): Promise<boolean> => fs.promises.lstat(p).then(() => 
  */
 async function sharedNodeModulesBehind(projectDir: string, worktreePath: string, lockfile: string): Promise<boolean> {
   const source = path.join(path.resolve(projectDir), "node_modules");
-  let installed: fs.Stats;
   let pkg: Record<string, unknown> | null;
   try {
-    // Followed when it is a link: a linked tree can be behind too.
-    installed = await fs.promises.stat(source);
-    if (!installed.isDirectory()) return false;
-    installed = await fs.promises.stat(path.join(source, ".package-lock.json")).catch(() => installed);
     pkg = JSON.parse(await fs.promises.readFile(path.join(worktreePath, "package.json"), "utf8")) as Record<string, unknown> | null;
   } catch {
     return false;
   }
+  // Followed when it is a link: a linked tree can be behind too. No tree, or
+  // none that is a folder, holds none of the declared packages below.
+  let installed = await fs.promises.stat(source).catch(() => null);
+  if (installed && !installed.isDirectory()) installed = null;
+  if (installed) installed = await fs.promises.stat(path.join(source, ".package-lock.json")).catch(() => installed);
   for (const field of ["dependencies", "devDependencies"]) {
     const deps = pkg?.[field];
     if (!deps || typeof deps !== "object") continue;
     // Followed: a link to nowhere is no package.
     for (const name of Object.keys(deps)) if (!(await fs.promises.stat(path.join(source, name)).then((s) => s.isDirectory(), () => false))) return true;
   }
+  if (!installed) return false;
   const changed = await gitIn(worktreePath, ["log", "-1", "--format=%ct", "--", lockfile]);
   const at = Number(out(changed));
   return ok(changed) && at > 0 && at * 1000 > installed.mtimeMs;
 }
 
-/** Written before a worktree's own install starts and removed once it ends, under `.clawbox/` (kept out of git status). */
-function installPending(worktreePath: string): string {
-  return path.join(worktreePath, ".clawbox", "deps-install-pending");
+/**
+ * Written before a worktree's own install starts and removed once it ends —
+ * in the worktree's own git folder, where nothing checked out can put it (a
+ * tracked file at a path in the tree would otherwise read as an unfinished
+ * install and cost the worktree its node_modules). Null where there is none.
+ */
+function installPending(worktreePath: string): string | null {
+  const dotGit = path.join(worktreePath, ".git");
+  try {
+    const st = fs.lstatSync(dotGit);
+    if (st.isDirectory()) return path.join(dotGit, "clawbox-deps-install-pending");
+    if (!st.isFile()) return null;
+    const gitdir = /^gitdir: (.+)$/m.exec(fs.readFileSync(dotGit, "utf8"))?.[1].trim();
+    return gitdir ? path.join(path.resolve(worktreePath, gitdir), "clawbox-deps-install-pending") : null;
+  } catch {
+    return null;
+  }
 }
 
 /** The frozen install in the worktree itself; null when it made a node_modules, else why not. */
@@ -476,7 +491,7 @@ async function installInWorktree(worktreePath: string, lock: FrozenInstall): Pro
  */
 export async function shareNodeModules(projectDir: string, worktreePath: string): Promise<void> {
   const pending = installPending(worktreePath);
-  if (await exists(pending)) {
+  if (pending && (await exists(pending))) {
     await fs.promises.rm(path.join(worktreePath, "node_modules"), { recursive: true, force: true }).catch(() => undefined);
     await fs.promises.rm(pending, { force: true }).catch(() => undefined);
   }
@@ -488,9 +503,9 @@ export async function shareNodeModules(projectDir: string, worktreePath: string)
     }
   }
   if (lock && !(await exists(path.join(worktreePath, "node_modules"))) && (await sharedNodeModulesBehind(projectDir, worktreePath, lock.lockfile))) {
-    await fs.promises.mkdir(path.dirname(pending), { recursive: true }).then(() => fs.promises.writeFile(pending, `${Date.now()}\n`)).catch(() => undefined);
+    if (pending) await fs.promises.writeFile(pending, `${Date.now()}\n`).catch(() => undefined);
     const why = await installInWorktree(worktreePath, lock);
-    await fs.promises.rm(pending, { force: true }).catch(() => undefined);
+    if (pending) await fs.promises.rm(pending, { force: true }).catch(() => undefined);
     if (why === null) return;
     console.warn(`[coding-run-worktree] ${worktreePath}: the project's node_modules is behind ${lock.lockfile} and ${lock.tool} could not install the worktree's own (${why}); sharing the project's as before`);
   }
@@ -524,7 +539,8 @@ export function restoreRunWorktree(projectDir: string, worktreePath: string, bra
     }
     if (there) {
       // …with its dependencies laid in again where an install there never finished.
-      if (await exists(installPending(worktreePath))) await shareNodeModules(path.resolve(projectDir), worktreePath).catch(() => undefined);
+      const pending = installPending(worktreePath);
+      if (pending && (await exists(pending))) await shareNodeModules(path.resolve(projectDir), worktreePath).catch(() => undefined);
       return true;
     }
     const dir = path.resolve(projectDir);

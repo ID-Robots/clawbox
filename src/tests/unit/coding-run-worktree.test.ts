@@ -381,6 +381,38 @@ describe("a run's worktree", () => {
       expect(fs.statSync(path.join(shared.path, "node_modules", "left-pad", "index.js")).ino).toBe(fs.statSync(theirs()).ino);
     });
 
+    it("installs where the project has no node_modules at all, or one that is not a folder", async () => {
+      fs.rmSync(path.join(dir, "node_modules"), { recursive: true });
+      fakeBun(installs);
+      const made = await addRunWorktree({ projectDir: dir, runId: "run-nmabsent", protectedRoot: PROTECTED });
+      if (!made.ok) throw new Error(made.detail);
+      expect(fs.readFileSync(path.join(made.path, "node_modules", ".asked"), "utf8").trim()).toBe("install --frozen-lockfile");
+
+      fs.writeFileSync(path.join(dir, "node_modules"), "not a folder\n");
+      const again = await addRunWorktree({ projectDir: dir, runId: "run-nmfile", protectedRoot: PROTECTED });
+      if (!again.ok) throw new Error(again.detail);
+      expect(fs.existsSync(path.join(again.path, "node_modules", ".asked"))).toBe(true);
+    });
+
+    it("takes no tracked file for an unfinished install: the worktree keeps its tree and the file", async () => {
+      fs.mkdirSync(path.join(dir, "node_modules", "@types", "is-odd"), { recursive: true });
+      fs.mkdirSync(path.join(dir, ".clawbox"), { recursive: true });
+      fs.writeFileSync(path.join(dir, ".clawbox", "deps-install-pending"), "tracked\n");
+      fs.writeFileSync(path.join(dir, ".clawbox", "clawbox-deps-install-pending"), "tracked\n");
+      git(dir, "add", "-f", ".clawbox/deps-install-pending", ".clawbox/clawbox-deps-install-pending");
+      git(dir, "commit", "-q", "-m", "files at the marker's names");
+      fakeBun(installs);
+      const made = await addRunWorktree({ projectDir: dir, runId: "run-nmtracked", protectedRoot: PROTECTED });
+      if (!made.ok) throw new Error(made.detail);
+      const tree = path.join(made.path, "node_modules", "left-pad", "index.js");
+      expect(fs.existsSync(tree)).toBe(true);
+      expect(await restoreRunWorktree(dir, made.path, made.branch, made.base)).toBe(true);
+      await shareNodeModules(dir, made.path);
+      expect(fs.existsSync(tree)).toBe(true);
+      expect(fs.readFileSync(path.join(made.path, ".clawbox", "deps-install-pending"), "utf8")).toBe("tracked\n");
+      expect(git(made.path, "status", "--porcelain", "--", ".clawbox")).toBe("");
+    });
+
     it("installs where a declared package is a link to nowhere: a dangling link is no package", async () => {
       fs.mkdirSync(path.join(dir, "node_modules", "@types"), { recursive: true });
       fs.symlinkSync(path.join(dir, "nowhere"), path.join(dir, "node_modules", "@types", "is-odd"));
@@ -394,7 +426,8 @@ describe("a run's worktree", () => {
       fakeBun(installs);
       const made = await addRunWorktree({ projectDir: dir, runId: "run-nmpending", protectedRoot: PROTECTED });
       if (!made.ok) throw new Error(made.detail);
-      const pending = path.join(made.path, ".clawbox", "deps-install-pending");
+      // In the worktree's own git folder, where nothing checked out can put it.
+      const pending = path.join(git(made.path, "rev-parse", "--absolute-git-dir"), "clawbox-deps-install-pending");
       expect(fs.existsSync(pending)).toBe(false);
 
       // The service stopped mid-install: a tree that is there but not whole, and the marker.

@@ -313,6 +313,34 @@ describe("a failure that was there before the run", () => {
     }
   });
 
+  it("copies nothing through a link the start's tree holds on the way: no baseline, nothing written outside", async () => {
+    const outside = fs.mkdtempSync(path.join(os.tmpdir(), "finish-steps-outside-"));
+    try {
+      fs.appendFileSync(path.join(dir, ".gitignore"), "a/gen/\n");
+      git(["add", ".gitignore"]);
+      fs.symlinkSync(outside, path.join(dir, "a"));
+      git(["add", "a"]);
+      const since = commitCheck("exit 3\n", "start: a is a link to a folder elsewhere");
+      // The run made `a` a folder of its own, with an ignored file in it.
+      git(["rm", "-q", "a"]);
+      fs.mkdirSync(path.join(dir, "a", "gen"), { recursive: true });
+      fs.writeFileSync(path.join(dir, "a", "keep.txt"), "tracked\n");
+      fs.writeFileSync(path.join(dir, "a", "gen", "out.txt"), "generated\n");
+      git(["add", "a/keep.txt"]);
+      commitCheck("echo still; exit 3\n", "the run's a");
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+      try {
+        expect(await runCheck(since)).toMatchObject({ result: "fail", reason: "it exited 3" });
+        expect(warn).toHaveBeenCalledTimes(1);
+      } finally {
+        warn.mockRestore();
+      }
+      expect(fs.readdirSync(outside)).toEqual([]);
+    } finally {
+      fs.rmSync(outside, { recursive: true, force: true });
+    }
+  });
+
   it("gives the start an ignored input whose name begins with a space, not an unignored file of the trimmed name", async () => {
     fs.appendFileSync(path.join(dir, ".gitignore"), " generated.txt\n");
     git(["add", ".gitignore"]);
