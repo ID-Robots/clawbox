@@ -127,7 +127,8 @@ of them kept failing.
   dependency in `package.json`, run as its own process (`node node_modules/sculta-3d/bin/sculta-mcp.mjs --root …`;
   tools `eval`, `inspect`, `tx`, `export`) and never imported. The same two scripts register it as `sculta`, apart
   from the ClawBox MCP switch; they drop their own entry when the package or node is missing and never touch a
-  `sculta` entry the owner made (theirs runs `…/node_modules/sculta-3d/bin/sculta-mcp.mjs`). Files go to the
+  `sculta` entry the owner made (theirs is exactly what the script writes, apart from the node path and the install
+  root in front of `/node_modules/sculta-3d/bin/sculta-mcp.mjs`; any other entry is the owner's). Files go to the
   owner's `~/Documents/3D-Models` (its first `--root`). The chat shows a preview only from a `MEDIA:` line it can
   serve: on OpenClaw the server gets a second root, `~/.openclaw/media/3d-previews`, and the `make-3d-models` default
   skill has the PNG exported there too (an AGENTS.md rule, "## 3D models on this ClawBox", in pre-start and its

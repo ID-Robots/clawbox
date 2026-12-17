@@ -705,4 +705,48 @@ d("register-mcp.sh — Sculta and ClawBox's Hermes skills", () => {
     expect(sculta()).toEqual({ command: "npx", args: ["-y", "sculta-3d"] });
     expect(r.stdout).toContain("sculta of their own; leaving it");
   });
+
+  it("leaves the launcher with roots of the owner's own alone, with the package there or gone", () => {
+    const owners = "mcp_servers:\n  sculta:\n    command: /usr/bin/node\n"
+      + "    args: [/opt/owner-proj/node_modules/sculta-3d/bin/sculta-mcp.mjs, --root, /opt/owner-cad]\n";
+    fs.writeFileSync(configPath, owners);
+    let r = run({ NODE_BIN: node });
+    expect(r.status, r.stderr).toBe(0);
+    const ownersEntry = {
+      command: "/usr/bin/node",
+      args: ["/opt/owner-proj/node_modules/sculta-3d/bin/sculta-mcp.mjs", "--root", "/opt/owner-cad"],
+    };
+    expect(sculta()).toEqual(ownersEntry);
+    expect(r.stdout).toContain("sculta of their own; leaving it");
+
+    fs.rmSync(path.join(root, "node_modules"), { recursive: true, force: true });
+    r = run({ NODE_BIN: node });
+    expect(r.status, r.stderr).toBe(0);
+    expect(sculta()).toEqual(ownersEntry);
+  });
+
+  it("leaves ClawBox's entry alone once the owner set enabled: false", () => {
+    fs.writeFileSync(configPath, "model:\n  default: x\n");
+    run({ NODE_BIN: node });
+    const before = fs.readFileSync(configPath, "utf-8");
+    const at = before.indexOf("  sculta:");
+    expect(at).toBeGreaterThan(-1);
+    const text = before.slice(0, at) + before.slice(at).replace("enabled: true", "enabled: false");
+    fs.writeFileSync(configPath, text);
+    const r = run({ NODE_BIN: node });
+    expect(r.status, r.stderr).toBe(0);
+    expect(sculta()?.enabled).toBe(false);
+    expect(r.stdout).toContain("sculta of their own; leaving it");
+  });
+
+  it("registers nothing when NODE_BIN is not an executable file, and drops its own entry", () => {
+    fs.writeFileSync(configPath, "model:\n  default: x\n");
+    run({ NODE_BIN: node });
+    expect(sculta()).toBeTruthy();
+    fs.chmodSync(node, 0o644);
+    const r = run({ NODE_BIN: node });
+    expect(r.status, r.stderr).toBe(0);
+    expect(sculta()).toBeUndefined();
+    expect(r.stdout).toContain("removed mcp_servers.sculta");
+  });
 });

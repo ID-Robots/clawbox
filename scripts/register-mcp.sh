@@ -565,24 +565,30 @@ sculta_node = os.environ.get("CLAWBOX_SCULTA_NODE", "")
 sculta_dir = os.environ.get("CLAWBOX_SCULTA_MODELS_DIR", "")
 sculta_servers = cfg.get("mcp_servers")
 sculta_current = sculta_servers.get("sculta") if isinstance(sculta_servers, dict) else None
-# Ours = it runs this package's server, here or from an earlier install root.
-# An owner's own `sculta` entry is never touched.
+sculta_fixed = {
+    "enabled": True,
+    "connect_timeout": 30,
+    "timeout": 120,
+    # Head-less one-shot turns, as for the clawbox entry: an approval prompt
+    # would hang the turn. Its files go to the one --root folder only.
+    "trust": "full",
+}
+# Ours = exactly what this block writes, apart from the node path and the
+# install root in front of the launcher. Anything else (other roots, extra
+# args or keys, enabled: false, another trust) is the owner's and is never
+# rewritten or removed.
+# When the written shape changes in a later version, the former shape must stay recognised here.
 sculta_args = sculta_current.get("args") if isinstance(sculta_current, dict) else None
-sculta_ours = isinstance(sculta_args, list) and len(sculta_args) > 0 and isinstance(sculta_args[0], str) \
-    and (sculta_args[0] == sculta_entry or sculta_args[0].endswith("/node_modules/sculta-3d/bin/sculta-mcp.mjs"))
+sculta_ours = isinstance(sculta_current, dict) and set(sculta_current) == {"command", "args", *sculta_fixed} \
+    and sculta_current["enabled"] is True and all(sculta_current[k] == v for k, v in sculta_fixed.items()) \
+    and isinstance(sculta_args, list) and len(sculta_args) == 3 and isinstance(sculta_args[0], str) \
+    and (sculta_args[0] == sculta_entry or sculta_args[0].endswith("/node_modules/sculta-3d/bin/sculta-mcp.mjs")) \
+    and sculta_args[1:] == ["--root", sculta_dir]
 if sculta_current is not None and not sculta_ours:
     print("[register-mcp] the owner registered an MCP server named sculta of their own; leaving it as it is")
-elif sculta_entry and os.path.isfile(sculta_entry) and sculta_node and os.path.isdir(sculta_dir):
-    sculta_desired = {
-        "command": sculta_node,
-        "args": [sculta_entry, "--root", sculta_dir],
-        "enabled": True,
-        "connect_timeout": 30,
-        "timeout": 120,
-        # Head-less one-shot turns, as for the clawbox entry: an approval prompt
-        # would hang the turn. Its files go to the one --root folder only.
-        "trust": "full",
-    }
+elif sculta_entry and os.path.isfile(sculta_entry) and sculta_node and os.path.isfile(sculta_node) \
+        and os.access(sculta_node, os.X_OK) and os.path.isdir(sculta_dir):
+    sculta_desired = {"command": sculta_node, "args": [sculta_entry, "--root", sculta_dir], **sculta_fixed}
     if sculta_servers is None:
         sculta_servers = cfg["mcp_servers"] = {}
     if isinstance(sculta_servers, dict) and sculta_current != sculta_desired:

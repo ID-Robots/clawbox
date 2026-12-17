@@ -53,6 +53,8 @@ beforeEach(() => {
   mkdirSync(path.dirname(entry), { recursive: true });
   writeFileSync(entry, "// stand-in\n");
   node = path.join(root, "node");
+  writeFileSync(node, "#!/bin/sh\nexit 0\n");
+  chmodSync(node, 0o755);
 });
 
 afterEach(() => {
@@ -136,11 +138,42 @@ describe.skipIf(!canRun)("gateway-pre-start.sh — the Sculta MCP server", () =>
     expect(readFileSync(configPath, "utf-8")).toBe(foreign);
     expect(r.out).toMatch(/sculta of their own; leaving it/);
 
-    writeFileSync(configPath, JSON.stringify({
-      mcp: { servers: { sculta: { command: "/usr/bin/node", args: ["/old/clawbox/node_modules/sculta-3d/bin/sculta-mcp.mjs"] } } },
-    }));
+    const models = path.join(home, "Documents", "3D-Models");
+    const previews = path.join(state, "media", "3d-previews");
+    writeFileSync(configPath, JSON.stringify({ mcp: { servers: { sculta: {
+      command: "/old/node",
+      args: ["/old/clawbox/node_modules/sculta-3d/bin/sculta-mcp.mjs", "--root", models, "--root", previews],
+    } } } }));
     run();
-    expect((servers()?.sculta as { args: string[] }).args[0]).toBe(entry);
+    expect(servers()?.sculta).toEqual({ command: node, args: [entry, "--root", models, "--root", previews] });
+  });
+
+  it("leaves the launcher with roots of the owner's own alone, with the package there or gone", () => {
+    const owners = JSON.stringify({ mcp: { servers: { sculta: {
+      command: "/usr/bin/node",
+      args: ["/opt/owner-proj/node_modules/sculta-3d/bin/sculta-mcp.mjs", "--root", "/opt/owner-cad"],
+    } } } }, null, 2);
+    writeFileSync(configPath, owners);
+    let r = run();
+    expect(r.status, r.out).toBe(0);
+    expect(readFileSync(configPath, "utf-8")).toBe(owners);
+    expect(r.out).toMatch(/sculta of their own; leaving it/);
+
+    rmSync(path.join(root, "clawbox", "node_modules"), { recursive: true, force: true });
+    r = run();
+    expect(r.status, r.out).toBe(0);
+    expect(readFileSync(configPath, "utf-8")).toBe(owners);
+  });
+
+  it("registers nothing when the node path is not an executable file, and drops its own entry", () => {
+    writeFileSync(configPath, JSON.stringify({ gateway: { port: 18789 } }));
+    run();
+    expect(servers()?.sculta).toBeTruthy();
+    chmodSync(node, 0o644);
+    const r = run();
+    expect(r.status, r.out).toBe(0);
+    expect(servers()?.sculta).toBeUndefined();
+    expect(r.out).toMatch(/WARN: Sculta .* missing/);
   });
 
   it("creates no config when there is none", () => {

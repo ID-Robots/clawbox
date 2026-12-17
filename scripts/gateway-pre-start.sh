@@ -9167,15 +9167,20 @@ if not isinstance(cfg, dict):
 mcp_cfg = cfg.get("mcp")
 servers = mcp_cfg.get("servers") if isinstance(mcp_cfg, dict) else None
 current = servers.get("sculta") if isinstance(servers, dict) else None
-# Ours = it runs this package's server, here or from an earlier install root.
-# An owner's own `sculta` entry is never touched.
+# Ours = exactly what this block writes, apart from the node path and the
+# install root in front of the launcher. Anything else (other roots, extra
+# args or keys) is the owner's and is never rewritten or removed.
+# When the written shape changes in a later version, the former shape must stay recognised here.
 args = current.get("args") if isinstance(current, dict) else None
-ours = isinstance(args, list) and len(args) > 0 and isinstance(args[0], str) \
-    and (args[0] == entry or args[0].endswith("/node_modules/sculta-3d/bin/sculta-mcp.mjs"))
+ours = isinstance(current, dict) and set(current) == {"command", "args"} \
+    and isinstance(args, list) and len(args) == 5 and isinstance(args[0], str) \
+    and (args[0] == entry or args[0].endswith("/node_modules/sculta-3d/bin/sculta-mcp.mjs")) \
+    and args[1:] == ["--root", roots[0], "--root", roots[1]]
 if current is not None and not ours:
     print("  The owner registered an MCP server named sculta of their own; leaving it as it is")
     sys.exit(0)
-if os.path.isfile(entry) and node and all(os.path.isdir(r) for r in roots):
+if os.path.isfile(entry) and node and os.path.isfile(node) and os.access(node, os.X_OK) \
+        and all(os.path.isdir(r) for r in roots):
     desired = {"command": node, "args": [entry, "--root", roots[0], "--root", roots[1]]}
     if current == desired:
         print("  Sculta MCP server registration already current, skipping write")

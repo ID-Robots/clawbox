@@ -1,6 +1,6 @@
 ---
 name: make-3d-models
-description: "Make a 3D model / part / bracket / case / enclosure / gear / mount", "something to 3D print", STL, STEP or GLB — model it with the sculta MCP tools, save the files in ~/Documents/3D-Models and show a preview picture in the chat.
+description: '"Make a 3D model / part / bracket / case / enclosure / gear / mount", "something to 3D print", STL, STEP or GLB — model it with the sculta MCP tools, save the files in ~/Documents/3D-Models and show a preview picture in the chat.'
 ---
 
 # Make 3D models (Sculta)

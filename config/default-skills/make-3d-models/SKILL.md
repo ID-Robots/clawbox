@@ -1,6 +1,6 @@
 ---
 name: make-3d-models
-description: "Make a 3D model / part / bracket / case / enclosure / gear / mount", "something to 3D print", STL, STEP or GLB — model it with the sculta MCP tools, save the files in ~/Documents/3D-Models and show a preview picture in the chat.
+description: '"Make a 3D model / part / bracket / case / enclosure / gear / mount", "something to 3D print", STL, STEP or GLB — model it with the sculta MCP tools, save the files in ~/Documents/3D-Models and show a preview picture in the chat.'
 ---
 
 # Make 3D models (Sculta)
@@ -17,7 +17,8 @@ description: "Make a 3D model / part / bracket / case / enclosure / gear / mount
 4. One `eval` with `strict: true`, `scene: true`, `view: "iso"` and
    `out: ["<name>.stl", "<name>.step", "<name>.glb", "<name>.png", "/home/clawbox/.openclaw/media/3d-previews/<name>.png"]`.
    `<name>` is short, lowercase, with dashes (`bracket-40x20`). A bare name is saved in the owner's
-   `~/Documents/3D-Models` (Files app → Documents). The last path is the copy the chat can show; it is under your home
+   `~/Documents/3D-Models` (Files app → Documents). The last path is the copy the chat can show, a new file per
+   revision (`<name>-2.png`, `<name>-3.png`, …) so earlier replies keep theirs; it is under your home
    folder (`/home/clawbox` on a ClawBox) and must be written in full: sculta does not expand `~`. A path sculta
    refuses → its answer names the two folders it may write: use the second for the preview. Never reuse another
    model's name unless the owner is changing that model.
@@ -26,4 +27,5 @@ description: "Make a 3D model / part / bracket / case / enclosure / gear / mount
 6. Reply in two or three short lines — what you made (size, holes) and the files in `~/Documents/3D-Models` — and end
    with the full path of the preview copy from step 4 on a line of its own, no backticks, no markdown image:
    MEDIA:/home/clawbox/.openclaw/media/3d-previews/<name>.png
-7. A change ("make the holes 5 mm") → no reset: the whole part again in one `eval`, same name and `out`, new preview.
+7. A change ("make the holes 5 mm") → no reset: the whole part again in one `eval`, same `out` but the next preview
+   copy name (step 4).
