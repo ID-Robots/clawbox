@@ -3,7 +3,8 @@ import { NextResponse } from "next/server";
 import { requireSession } from "@/lib/route-auth";
 import { CLOUD_AI_LOCKED_CODE, isCloudAiLockedError } from "@/lib/ai-cloud-lock";
 import { hasPersonSession } from "@/lib/owner-session";
-import { CodingAgentError, ExperienceChoiceError, MAX_TASK_CHARS, ProviderChoiceError, httpStatusForCodingError, newRunId, startOrQueueRun } from "@/lib/coding-agent";
+import { CodingAgentError, ExperienceChoiceError, MAX_TASK_CHARS, ProviderChoiceError, httpStatusForCodingError, listRuns, newRunId, startOrQueueRun } from "@/lib/coding-agent";
+import { isHeld } from "@/lib/coding-agent-status";
 import { effortRefusal, isOfferedEffort } from "@/lib/coding-effort";
 import { ownerStopRefusal, ownerStopWorkForRun, releaseOwnerStopHold } from "@/lib/coding-team";
 import { pushPendingAction } from "@/lib/pending-actions";
@@ -141,6 +142,8 @@ export async function POST(request: Request) {
       console.error("[coding-agent/run] hand-off failed:", HANDOFF_ERROR_CODES.find((known) => known === code) ?? "error");
       return NextResponse.json({ error: err instanceof Error ? err.message : "Could not prepare the hand-off" }, { status: 500 });
     }
+    // A named account that is not ready answers as the start's own readiness refusal does (TASK-3614): restore it, do not switch accounts.
+    if (handoff && !handoff.ok && handoff.code === "not_ready") return NextResponse.json({ error: handoff.error, kind: "not_ready" }, { status: httpStatusForCodingError("not_ready") });
     if (handoff && !handoff.ok) return NextResponse.json({ error: handoff.error, kind: "invalid", code: handoff.code }, { status: 400 });
     if (handoff) body = { ...body, projectId: handoff.projectId ?? undefined, directory: handoff.directory ?? undefined, provider: handoff.provider, model: handoff.model };
     if (handoff?.madeFolder) handoffFolder = handoff.madeFolder;
@@ -277,9 +280,15 @@ export async function POST(request: Request) {
   }
 }
 
-/** The folder a refused hand-off made, removed only while it is still empty: a refusal never costs a file. */
+/**
+ * The folder a refused hand-off made, removed only while it is still empty: a refusal never costs a file.
+ * Kept when a run held on this box (queued, running, paused, a draft) names it: another request was admitted into it meanwhile.
+ */
 async function dropHandoffFolder(directory: string | null): Promise<void> {
-  if (directory) await fs.promises.rmdir(/* turbopackIgnore: true */ directory).catch(() => {});
+  if (!directory) return;
+  const real = await fs.promises.realpath(/* turbopackIgnore: true */ directory).catch(() => directory);
+  if (listRuns(Infinity).some((run) => isHeld(run.status) && (run.directory === directory || run.directory === real))) return;
+  await fs.promises.rmdir(/* turbopackIgnore: true */ directory).catch(() => {});
 }
 
 /** One notice on the desktop ring, fire-and-forget: a notice that fails is logged, never the start's failure. */

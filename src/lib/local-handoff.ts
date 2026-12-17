@@ -118,12 +118,12 @@ export async function settleLocalHandoff(input: {
   const provider = pickHandoffProvider(input.provider, ownerDefault, ready);
   if (!provider) return { ok: false, error: NO_CLOUD_PROVIDER_TEXT, code: NO_CLOUD_PROVIDER_CODE };
   // A provider the caller named that cannot run now (TASK-3614): queued, it would wait for readiness at
-  // the head of the queue and hold every run behind it. Refused as an unusable provider is.
+  // the head of the queue and hold every run behind it. Refused as the start's own readiness check refuses it.
   if (!ready(provider)) {
     // Worded as the start's own refusal: what is in every provider's way, then this provider's own problems.
     const shared = readiness.problems.filter((m) => !readiness.providers.some((p) => p.problems.includes(m)));
     const why = [...shared, ...(readiness.providers.find((p) => p.id === provider)?.problems ?? [])].join(" ");
-    return { ok: false, error: why || "That provider is not ready for coding runs on this ClawBox: the Coding Agent app says what it needs.", code: "provider" };
+    return { ok: false, error: why || "That provider is not ready for coding runs on this ClawBox: the Coding Agent app says what it needs.", code: "not_ready" };
   }
   // The caller's model rides with the provider it named, or with the one picked when it named none;
   // a model for a provider that was replaced does not.

@@ -176,13 +176,13 @@ describe("settleLocalHandoff", () => {
     expect(fs.readdirSync(coding.base)).toEqual([]);
   });
 
-  it("refuses a provider the user named that is not ready, as an unusable provider, and makes no folder (TASK-3614)", async () => {
+  it("refuses a provider the user named that is not ready, as the start's readiness check does, and makes no folder (TASK-3614)", async () => {
     const answer = await settleLocalHandoff({ task: TASK, projectId: undefined, directory: undefined, provider: "anthropic", model: undefined });
-    expect(answer).toEqual({ ok: false, error: "anthropic needs a sign-in.", code: "provider" });
+    expect(answer).toEqual({ ok: false, error: "anthropic needs a sign-in.", code: "not_ready" });
     // What is in every provider's way comes first, as the start's own refusal says it.
     coding.shared = ["Claude Code is not installed on this ClawBox."];
     expect(await settleLocalHandoff({ task: TASK, projectId: undefined, directory: undefined, provider: "anthropic", model: undefined }))
-      .toMatchObject({ ok: false, error: "Claude Code is not installed on this ClawBox. anthropic needs a sign-in.", code: "provider" });
+      .toMatchObject({ ok: false, error: "Claude Code is not installed on this ClawBox. anthropic needs a sign-in.", code: "not_ready" });
     expect(fs.readdirSync(coding.base)).toEqual([]);
   });
 
