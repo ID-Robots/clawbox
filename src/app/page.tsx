@@ -1897,9 +1897,9 @@ function ChromeDesktopInner() {
   useEffect(() => { savePreferences({ icon_grid: iconPositions }); }, [iconPositions, savePreferences]);
   useEffect(() => { savePreferences({ ui_mascot_hidden: mascotHidden ? 1 : 0 }); }, [mascotHidden, savePreferences]);
   // "" is Off. A box that never chose keeps the defaults, so nothing is written for it.
-  useEffect(() => {
-    savePreferences({ ui_screensaver_app: screensaverAppId ?? "", ui_screensaver_minutes: screensaverIdleMinutes });
-  }, [screensaverAppId, screensaverIdleMinutes, savePreferences]);
+  // One key per write: a delay change must not carry this tab's app over another tab's Off.
+  useEffect(() => { savePreferences({ ui_screensaver_app: screensaverAppId ?? "" }); }, [screensaverAppId, savePreferences]);
+  useEffect(() => { savePreferences({ ui_screensaver_minutes: screensaverIdleMinutes }); }, [screensaverIdleMinutes, savePreferences]);
   // The dock width the desktop restores is the last one the chat had while it
   // was OPEN. ChatPopup leaves panel mode whenever it closes — the X, Escape, a
   // tap on the crab — and reports a width of 0 on the way out; persisting that

@@ -87,6 +87,24 @@ describe("Screensaver", () => {
     expect(frame()).not.toBeNull();
   });
 
+  it("counts again instead of opening while an app's frame has focus", () => {
+    const appFrame = document.createElement("iframe");
+    document.body.appendChild(appFrame);
+    appFrame.focus();
+    const hasFocus = vi.spyOn(document, "hasFocus").mockReturnValue(true);
+    mount();
+    idle(MINUTE);
+    expect(document.activeElement).toBe(appFrame);
+    expect(frame()).toBeNull();
+
+    // Focus back on the desktop: the next idle minute opens it.
+    appFrame.blur();
+    appFrame.remove();
+    idle(MINUTE);
+    expect(frame()).not.toBeNull();
+    hasFocus.mockRestore();
+  });
+
   it("removes the frame on the first input and keeps that input from the desktop", () => {
     const desktopKeys = vi.fn();
     document.addEventListener("keydown", desktopKeys);

@@ -41,7 +41,8 @@ function frameSrc(url: string): string | null {
  * close, so the app stops rendering. It does not start while an element — an
  * app's frame or a video — is fullscreen, nor while the page is hidden, and
  * the count starts again when either ends; the desktop page itself in
- * fullscreen (the shelf's button) is still the desktop.
+ * fullscreen (the shelf's button) is still the desktop. Nor while focus is in
+ * an app's frame: input there never reaches the desktop, so it counts again.
  *
  * `appId` null is Off: no timer and no listener at all.
  */
@@ -76,6 +77,12 @@ export default function Screensaver({ appId, url, name, minutes }: {
       // The page coming back, or the fullscreen ending, starts the count again
       // (`onBlockerChange`); until then there is nothing to start.
       if (blocked()) return;
+      // Input inside an app's frame never reaches this window, so focus in a
+      // frame may be an owner at work there: count again instead of opening.
+      if (document.activeElement instanceof HTMLIFrameElement && document.hasFocus()) {
+        arm();
+        return;
+      }
       focusBack = document.activeElement;
       open = true;
       setShown(src);

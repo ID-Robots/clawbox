@@ -173,12 +173,15 @@ describe("desktop screensaver setting", () => {
     const select = await screen.findByTestId("screensaver-app", {}, PAINTS_SOON);
 
     fireEvent.change(select, { target: { value: "solar-system" } });
+    await waitFor(() => expect(screensaverWrites().at(-1)).toEqual({ ui_screensaver_app: "solar-system" }), PAINTS_SOON);
+    // A delay change writes the delay alone: it never carries the app over
+    // an Off another tab saved meanwhile.
     fireEvent.change(screen.getByTestId("screensaver-minutes"), { target: { value: "1" } });
-    await waitFor(() => expect(screensaverWrites().at(-1)).toEqual({ ui_screensaver_app: "solar-system", ui_screensaver_minutes: 1 }), PAINTS_SOON);
+    await waitFor(() => expect(screensaverWrites().at(-1)).toEqual({ ui_screensaver_minutes: 1 }), PAINTS_SOON);
     expect(screensaverProps()).toMatchObject({ app: "solar-system", minutes: "1" });
 
     fireEvent.change(select, { target: { value: "" } });
-    await waitFor(() => expect(screensaverWrites().at(-1)).toEqual({ ui_screensaver_app: "", ui_screensaver_minutes: 1 }), PAINTS_SOON);
+    await waitFor(() => expect(screensaverWrites().at(-1)).toEqual({ ui_screensaver_app: "" }), PAINTS_SOON);
     expect(screensaverProps().app).toBe("");
   });
 });
