@@ -110,6 +110,22 @@ describe("a run summary quoting a CodeRabbit comment", () => {
     expect(guide).toHaveAttribute("rel", "noopener noreferrer");
   });
 
+  it("keeps placeholders in prose as words, and ends an unclosed tag at a blank line", () => {
+    render(
+      <CodingRunSummary
+        runId="run-1"
+        report={null}
+        summary={"Run `nano-board rebuild` with <serial>, then --add-label <label>. <button type=\"submit\">Merge</button>\n\nA <b>bold start\n\n## Next steps\n- one"}
+        live={false}
+      />,
+    );
+    const box = screen.getByTestId("coding-agent-summary");
+    expect(box.textContent).toContain("with <serial>, then --add-label <label>. Merge");
+    expect(box.querySelector("button")).toBeNull();
+    expect(box.querySelector("h2")?.textContent).toBe("Next steps");
+    expect(box.querySelector("strong")?.textContent).toBe("bold start\n");
+  });
+
   it("strips scripts, event handlers, styles and javascript:/data: URLs", () => {
     const box = summary();
     expect(box.querySelector("script")).toBeNull();

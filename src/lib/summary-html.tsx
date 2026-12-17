@@ -19,9 +19,12 @@ import { renderInline, renderText } from "@/lib/chat-markdown";
  * href, src, alt, width, height and open are read from a tag: no event
  * handler, no style, no class. Comments are hidden. script, style, iframe,
  * object, embed (and the like) go with what is inside them; any other HTML
- * tag goes and its text stays. A name that is not an HTML tag (`<serial>`,
- * `<branch>`) is text, as it was. Code — fenced or in backticks — is never
- * read for tags.
+ * tag goes and its text stays — for the rarer ones (`<label>`, `<input>`,
+ * `<base>`), when they are written as HTML: with attributes, or closed later,
+ * so a `<label>` placeholder in a sentence stays a word. A name that is not an
+ * HTML tag (`<serial>`, `<branch>`) is text, as it was. Code — fenced or in
+ * backticks — is never read for tags. Like a Markdown paragraph, an inline tag
+ * left open ends at the next blank line.
  *
  * The text between tags is still Markdown: each stretch goes through the
  * chat's renderText (or renderInline, inside an inline tag), with every
@@ -37,31 +40,52 @@ type Flow = "block" | "inline" | "raw";
 
 /** A code span in the Markdown, held whole so its contents are never read as tags. */
 const CODE_SPAN = "#code";
+/** A literal `<` held out of the Markdown: chat-markdown would fold a `<details` it sees itself. */
+const LITERAL_LT = "#lt";
 const HEADINGS = ["h1", "h2", "h3", "h4", "h5", "h6"];
 const BLOCK_TAGS = new Set([
   "details", "summary", "dl", "dt", "dd", "p", ...HEADINGS, "ul", "ol", "li", "blockquote", "pre", "hr",
   "table", "thead", "tbody", "tfoot", "tr", "td", "th",
   // Not drawn as themselves, but a line break around their text.
   "div", "section", "article", "aside", "header", "footer", "main", "nav", "figure", "figcaption", "center", "address",
+  "form", "fieldset", "legend", "dialog", "menu", "hgroup", "search", "caption", "html", "head", "body",
 ]);
 const INLINE_TAGS = new Set([
   "b", "strong", "i", "em", "code", "kbd", "sub", "sup", "br", "a", "img", "picture", "source", "wbr",
   // Not drawn as themselves: their text stays in the line.
   "span", "font", "small", "big", "u", "s", "strike", "del", "ins", "mark", "abbr", "cite", "q", "samp", "var", "tt",
 ]);
+/**
+ * HTML tags that also read as placeholders in prose ("--add-label <label>"):
+ * taken as tags only when written as HTML. Not drawn as themselves.
+ */
+const PROSE_LIKE_TAGS = new Set([
+  "button", "label", "input", "select", "option", "optgroup", "datalist", "textarea", "output", "meter", "progress",
+  "time", "data", "dfn", "bdi", "bdo", "ruby", "rt", "rp", "video", "audio", "canvas", "track", "map", "area",
+  "colgroup", "col", "title", "meta", "link", "base", "param", "slot",
+  "form", "fieldset", "legend", "dialog", "menu", "hgroup", "search", "caption", "html", "head", "body",
+]);
 /** Dropped with everything inside them. */
 const DROPPED_TAGS = new Set(["script", "style", "iframe", "object", "embed", "noscript", "template", "svg", "math"]);
-const VOID_TAGS = new Set(["br", "hr", "img", "source", "wbr"]);
+const VOID_TAGS = new Set(["br", "hr", "img", "source", "wbr", "embed", "input", "track", "area", "col", "meta", "link", "base", "param"]);
+/** Ended by a blank line when left open, as a Markdown paragraph is. */
+const PARAGRAPH_TAGS = new Set([...INLINE_TAGS, ...[...PROSE_LIKE_TAGS].filter((tag) => !BLOCK_TAGS.has(tag)), "p", "summary", "dt", ...HEADINGS]);
 const KEPT_ATTRS = new Set(["href", "src", "alt", "width", "height", "open"]);
-/** Opening one of these closes an open one of `closes` above the nearest `scope`, as HTML's implied end tags do. */
-const IMPLIED_ENDS: Record<string, { closes: string[]; scope: string[] }> = {
+/**
+ * Opening one of these closes an open one of `closes`, as HTML's implied end
+ * tags do: looking past other elements up to the nearest `scope`, through the
+ * whole stack when `scope` is empty, or at the innermost element only when null.
+ */
+const IMPLIED_ENDS: Record<string, { closes: string[]; scope: string[] | null }> = {
   li: { closes: ["li"], scope: ["ul", "ol"] },
   dt: { closes: ["dt", "dd"], scope: ["dl"] },
   dd: { closes: ["dt", "dd"], scope: ["dl"] },
   tr: { closes: ["tr"], scope: ["table", "thead", "tbody", "tfoot"] },
   td: { closes: ["td", "th"], scope: ["tr", "table"] },
   th: { closes: ["td", "th"], scope: ["tr", "table"] },
-  p: { closes: ["p"], scope: [] },
+  p: { closes: ["p"], scope: null },
+  a: { closes: ["a"], scope: [] },
+  ...Object.fromEntries(HEADINGS.map((heading) => [heading, { closes: HEADINGS, scope: null }])),
 };
 /** Deeper than this, a tag is dropped and its text kept: the tree is walked recursively. */
 const MAX_DEPTH = 40;
@@ -116,7 +140,7 @@ function readTag(text: string, at: number) {
   const head = TAG_NAME_AT.exec(text);
   if (!head) return null;
   const name = head[2].toLowerCase();
-  if (!BLOCK_TAGS.has(name) && !INLINE_TAGS.has(name) && !DROPPED_TAGS.has(name)) return null;
+  if (!BLOCK_TAGS.has(name) && !INLINE_TAGS.has(name) && !PROSE_LIKE_TAGS.has(name) && !DROPPED_TAGS.has(name)) return null;
   TAG_REST_AT.lastIndex = TAG_NAME_AT.lastIndex;
   const rest = TAG_REST_AT.exec(text);
   if (!rest) return null;
@@ -125,23 +149,39 @@ function readTag(text: string, at: number) {
     const key = attr[1].toLowerCase();
     if (KEPT_ATTRS.has(key) && !(key in attrs)) attrs[key] = decodeEntities(attr[2] ?? attr[3] ?? attr[4] ?? "");
   }
-  return { name, closing: head[1] === "/", selfClosing: rest[2] === "/", attrs, end: TAG_REST_AT.lastIndex };
+  return { name, closing: head[1] === "/", selfClosing: rest[2] === "/", hasAttrs: rest[1].trim() !== "", attrs, end: TAG_REST_AT.lastIndex };
 }
 
 /** The text as a tree of known tags; everything else is text. */
 function parseHtml(text: string): HtmlNode[] {
   const root: HtmlElement = { tag: "", attrs: {}, children: [] };
   const stack = [root];
+  const top = () => stack[stack.length - 1];
   let buffer = "";
   const flush = () => {
-    if (buffer) stack[stack.length - 1].children.push(buffer);
+    if (buffer) top().children.push(buffer);
     buffer = "";
   };
+  // Searches that may find nothing are not repeated from every later start:
+  // a run of unclosed `<!--` or `<script>` costs linear time.
+  const searches = new Map<string, { pattern: RegExp; from: number; match: { index: number; end: number } | null }>();
+  const search = (pattern: RegExp, from: number) => {
+    const last = searches.get(pattern.source);
+    if (last && last.from <= from && (last.match === null || last.match.index >= from)) return last.match;
+    pattern.lastIndex = from;
+    const found = pattern.exec(text);
+    const match = found ? { index: found.index, end: found.index + found[0].length } : null;
+    searches.set(pattern.source, { pattern, from, match });
+    return match;
+  };
+  const closedLater = new Set([...text.matchAll(/<\/([a-zA-Z][a-zA-Z0-9-]*)\s*>/g)].map((m) => m[1].toLowerCase()));
   let i = 0;
-  let lineStart = true;
+  // Whether the line holds anything yet, as the Markdown renderer will see it:
+  // a tag that ends a block, or a comment that goes, can leave a fence at the
+  // start of a line there.
+  let lineHasContent = false;
   while (i < text.length) {
-    if (lineStart) {
-      lineStart = false;
+    if (!lineHasContent) {
       const lineEnd = text.indexOf("\n", i);
       const fence = FENCE_RE.exec(text.slice(i, lineEnd === -1 ? text.length : lineEnd))?.[1];
       if (fence) {
@@ -155,29 +195,42 @@ function parseHtml(text: string): HtmlNode[] {
         }
         buffer += text.slice(i, end);
         i = end;
-        lineStart = true;
         continue;
       }
     }
     SPECIAL_RE.lastIndex = i;
     const special = SPECIAL_RE.exec(text);
     const at = special ? special.index : text.length;
-    buffer += text.slice(i, at);
+    const plain = text.slice(i, at);
+    buffer += plain;
+    if (/\S/.test(plain)) lineHasContent = true;
     i = at;
     if (!special) break;
     const ch = text[at];
     if (ch === "\n") {
       buffer += ch;
       i++;
-      lineStart = true;
+      lineHasContent = false;
+      // A blank line ends what a paragraph holds: an inline tag left open
+      // must not swallow the headings and lists after it.
+      if (PARAGRAPH_TAGS.has(top().tag)) {
+        const next = text.indexOf("\n", i);
+        if (!text.slice(i, next === -1 ? text.length : next).trim()) {
+          flush();
+          while (stack.length > 1 && PARAGRAPH_TAGS.has(top().tag)) stack.pop();
+        }
+      }
       continue;
     }
+    // A comment or a dropped tag adds nothing to the line; anything else does.
+    const hadContent: boolean = lineHasContent;
+    lineHasContent = true;
     if (ch === "`") {
       CODE_SPAN_AT.lastIndex = at;
       const span = CODE_SPAN_AT.exec(text);
       if (span) {
         flush();
-        stack[stack.length - 1].children.push({ tag: CODE_SPAN, attrs: {}, children: [span[0]] });
+        top().children.push({ tag: CODE_SPAN, attrs: {}, children: [span[0]] });
         i = CODE_SPAN_AT.lastIndex;
       } else {
         buffer += ch;
@@ -187,20 +240,30 @@ function parseHtml(text: string): HtmlNode[] {
     }
     if (text.startsWith("<!--", at)) {
       // A comment is hidden; one that never closes is text.
-      const close = text.indexOf("-->", at + 4);
-      if (close !== -1) {
-        i = close + 3;
+      const close = search(/-->/g, at + 4);
+      if (close) {
+        i = close.end;
+        lineHasContent = hadContent;
         continue;
       }
     }
     const tag = readTag(text, at);
-    if (!tag) {
-      buffer += ch;
+    const written = tag && PROSE_LIKE_TAGS.has(tag.name)
+      ? (tag.closing ? stack.some((element) => element.tag === tag.name) : tag.hasAttrs || (!VOID_TAGS.has(tag.name) && closedLater.has(tag.name)))
+      : Boolean(tag);
+    if (!tag || !written) {
+      if (/^<details/i.test(text.slice(at, at + 8))) {
+        flush();
+        top().children.push({ tag: LITERAL_LT, attrs: {}, children: [] });
+      } else {
+        buffer += ch;
+      }
       i++;
       continue;
     }
     flush();
     i = tag.end;
+    if (BLOCK_TAGS.has(tag.name)) lineHasContent = false;
     if (tag.closing) {
       for (let depth = stack.length - 1; depth > 0; depth--) {
         if (stack[depth].tag === tag.name) {
@@ -211,11 +274,10 @@ function parseHtml(text: string): HtmlNode[] {
       continue;
     }
     if (DROPPED_TAGS.has(tag.name)) {
-      if (!tag.selfClosing) {
-        const close = new RegExp(`</${tag.name}\\s*>`, "ig");
-        close.lastIndex = i;
-        const found = close.exec(text);
-        if (found) i = found.index + found[0].length;
+      lineHasContent = hadContent;
+      if (!tag.selfClosing && !VOID_TAGS.has(tag.name)) {
+        const close = search(new RegExp(`</${tag.name}\\s*>`, "ig"), i);
+        if (close) i = close.end;
       }
       continue;
     }
@@ -227,13 +289,13 @@ function parseHtml(text: string): HtmlNode[] {
           stack.length = depth;
           break;
         }
-        if (implied.scope.includes(stack[depth].tag) || !implied.scope.length) break;
+        if (implied.scope === null || implied.scope.includes(stack[depth].tag)) break;
       }
     }
     if (VOID_TAGS.has(tag.name) || tag.selfClosing) {
-      stack[stack.length - 1].children.push(element);
+      top().children.push(element);
     } else if (stack.length <= MAX_DEPTH) {
-      stack[stack.length - 1].children.push(element);
+      top().children.push(element);
       stack.push(element);
     }
   }
@@ -241,7 +303,7 @@ function parseHtml(text: string): HtmlNode[] {
   return root.children;
 }
 
-/** `<\ue000n\ue001>`: an inline element held in a stretch of Markdown. The `<` ends a bare URL before it. */
+/** `<NNN>`: an inline element held in a stretch of Markdown. The `<` ends a bare URL before it. */
 const PLACEHOLDER_SPLIT_RE = /<\ue000(\d+)\ue001>/;
 const placeholder = (n: number) => `<\ue000${n}\ue001>`;
 
@@ -336,11 +398,59 @@ function HtmlImage({ src, alt, width, height }: { src: string; alt: string; widt
   );
 }
 
+/**
+ * `children` split into elements of `kept` tags and, between them, runs of
+ * anything else wrapped into a `wrap` element — how HTML puts a stray cell
+ * into a row and a stray row into a table body, so nothing in a table is lost
+ * and the rows and cells nest as the DOM needs them to.
+ */
+function groupInto(children: HtmlNode[], kept: string[], wrap: string): HtmlElement[] {
+  const out: HtmlElement[] = [];
+  let loose: HtmlNode[] = [];
+  const flushLoose = () => {
+    if (loose.some((child) => typeof child !== "string" || child.trim())) out.push({ tag: wrap, attrs: {}, children: loose });
+    loose = [];
+  };
+  for (const child of children) {
+    if (typeof child !== "string" && kept.includes(child.tag)) {
+      flushLoose();
+      out.push(child);
+    } else {
+      loose.push(child);
+    }
+  }
+  flushLoose();
+  return out;
+}
+
 const CELL = "px-2 py-1 border border-white/10 text-left align-top";
+
+function renderTable(table: HtmlElement, key: string, tableLabel: string, raw: boolean): React.ReactNode {
+  const flow: Flow = raw ? "raw" : "block";
+  const sections = groupInto(table.children, ["thead", "tbody", "tfoot"], "tbody").map((section, si) =>
+    React.createElement(
+      section.tag,
+      { key: `${key}-${si}` },
+      groupInto(section.children, ["tr"], "tr").map((row, ri) => (
+        <tr key={ri}>
+          {groupInto(row.children, ["td", "th"], "td").map((cell, ci) =>
+            React.createElement(
+              cell.tag,
+              { key: ci, className: cell.tag === "th" ? `${CELL} font-semibold` : CELL },
+              renderNodes(cell.children, flow, `${key}-${si}-${ri}-${ci}`, tableLabel),
+            ))}
+        </tr>
+      )),
+    ));
+  return (
+    <div key={key} role="region" aria-label={tableLabel} tabIndex={0} className="my-1 max-w-full overflow-x-auto">
+      <table className="text-xs border-collapse">{sections}</table>
+    </div>
+  );
+}
 
 function renderElement(element: HtmlElement, key: string, tableLabel: string, raw: boolean): React.ReactNode {
   const kids = (flow: Flow) => renderNodes(element.children, raw ? "raw" : flow, key, tableLabel);
-  const only = (tags: string[]) => element.children.filter((child): child is HtmlElement => typeof child !== "string" && tags.includes(child.tag));
   const tag = element.tag;
   if (HEADINGS.includes(tag)) {
     return React.createElement(tag, { key, className: "font-semibold text-[var(--text-primary)] mt-2 mb-0.5" }, kids("inline"));
@@ -348,8 +458,13 @@ function renderElement(element: HtmlElement, key: string, tableLabel: string, ra
   switch (tag) {
     case CODE_SPAN: {
       const span = element.children[0] as string;
-      return <React.Fragment key={key}>{raw ? span : renderInline(span, key)}</React.Fragment>;
+      // In text drawn as written (a link's words, `<code>`) a code span is still code.
+      return raw
+        ? <code key={key} className="bg-white/[0.08] rounded px-1.5 py-px text-[0.9em]">{span.slice(1, -1)}</code>
+        : <React.Fragment key={key}>{renderInline(span, key)}</React.Fragment>;
     }
+    case LITERAL_LT:
+      return "<";
     case "details": {
       const summaryAt = element.children.findIndex((child) => typeof child !== "string" && child.tag === "summary");
       const summary = summaryAt === -1 ? null : (element.children[summaryAt] as HtmlElement);
@@ -394,39 +509,8 @@ function renderElement(element: HtmlElement, key: string, tableLabel: string, ra
       return <hr key={key} className="my-2 border-white/10" />;
     case "br":
       return <br key={key} />;
-    case "table": {
-      // Rows written straight into the table go into a body of their own.
-      const sections: React.ReactNode[] = [];
-      let loose: HtmlElement[] = [];
-      const flushLoose = () => {
-        if (loose.length) sections.push(<tbody key={`${key}-t${sections.length}`}>{loose.map((row, i) => renderElement(row, `${key}-t${sections.length}-${i}`, tableLabel, raw))}</tbody>);
-        loose = [];
-      };
-      for (const child of only(["thead", "tbody", "tfoot", "tr"])) {
-        if (child.tag === "tr") {
-          loose.push(child);
-        } else {
-          flushLoose();
-          sections.push(renderElement(child, `${key}-t${sections.length}`, tableLabel, raw));
-        }
-      }
-      flushLoose();
-      return (
-        <div key={key} role="region" aria-label={tableLabel} tabIndex={0} className="my-1 max-w-full overflow-x-auto">
-          <table className="text-xs border-collapse">{sections}</table>
-        </div>
-      );
-    }
-    case "thead":
-    case "tbody":
-    case "tfoot":
-      return React.createElement(tag, { key }, only(["tr"]).map((row, i) => renderElement(row, `${key}-${i}`, tableLabel, raw)));
-    case "tr":
-      return <tr key={key}>{only(["td", "th"]).map((cell, i) => renderElement(cell, `${key}-${i}`, tableLabel, raw))}</tr>;
-    case "td":
-      return <td key={key} className={CELL}>{kids("block")}</td>;
-    case "th":
-      return <th key={key} className={`${CELL} font-semibold`}>{kids("block")}</th>;
+    case "table":
+      return renderTable(element, key, tableLabel, raw);
     case "b":
     case "strong":
       return <strong key={key}>{kids("inline")}</strong>;
@@ -440,7 +524,7 @@ function renderElement(element: HtmlElement, key: string, tableLabel: string, ra
     case "code":
       return <code key={key} className="bg-white/[0.08] rounded px-1.5 py-px text-[0.9em]">{kids("raw")}</code>;
     case "kbd":
-      return <kbd key={key} className="rounded border border-white/20 px-1 font-mono text-[0.9em]">{kids("raw")}</kbd>;
+      return <kbd key={key} className="rounded border border-white/20 px-1 font-mono text-[0.9em]">{kids("inline")}</kbd>;
     case "a": {
       // The words of a link are drawn as written: Markdown would link a URL in them again.
       const href = httpUrl(element.attrs.href);
@@ -453,7 +537,8 @@ function renderElement(element: HtmlElement, key: string, tableLabel: string, ra
       const alt = element.attrs.alt ?? "";
       const size = (value: string | undefined) => (value && /^\d{1,4}$/.test(value) ? Number(value) : undefined);
       if (!src) return alt ? <span key={key}>{alt}</span> : null;
-      return <HtmlImage key={key} src={src} alt={alt} width={size(element.attrs.width)} height={size(element.attrs.height)} />;
+      // Keyed by its address too: a different image in the same place gets its own try.
+      return <HtmlImage key={`${key}-${src}`} src={src} alt={alt} width={size(element.attrs.width)} height={size(element.attrs.height)} />;
     }
     case "picture": {
       const image = firstImage(element);
@@ -463,7 +548,8 @@ function renderElement(element: HtmlElement, key: string, tableLabel: string, ra
     case "wbr":
       return null;
     default:
-      // An HTML tag outside the allow-list: the tag goes, its text stays.
+      // An HTML tag outside the allow-list — a table part outside a table
+      // too: the tag goes, its text stays.
       return BLOCK_TAGS.has(tag) ? <div key={key}>{kids("block")}</div> : <React.Fragment key={key}>{kids("inline")}</React.Fragment>;
   }
 }
