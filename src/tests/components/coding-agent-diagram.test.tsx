@@ -14,6 +14,7 @@ import CodingAgentDiagram, { DiagramDetails, SHEET_BELOW, type DiagramRun } from
 import CodingAgentLiveAgents, { RunAgentsDiagram } from "@/components/CodingAgentLiveAgents";
 import type { TeamView } from "@/components/CodingTeamPage";
 import { OPEN_CHAT_EVENT } from "@/lib/ui-events";
+import { MACHINE_LINE } from "@/lib/coding-agent-graph";
 
 const t = (key: string, params?: Record<string, string | number>) => {
   let str = translations.en[key] ?? key;
@@ -614,6 +615,65 @@ describe("the model each agent runs on (the owner, 2026-11-01)", () => {
     ] };
     render(<CodingAgentLiveAgents runs={[]} teams={[settled]} onOpenRun={vi.fn()} onOpenTeam={vi.fn()} />);
     expect(screen.getByTestId(`coding-agent-live-model-${TEAM.id}`)).toHaveTextContent("Sonnet 5 · Opus 5.5");
+  });
+});
+
+describe("the machine a team member was placed on (TASK-3655)", () => {
+  const model = (key: string) => node(key).querySelector('[data-testid="coding-agent-node-model"]');
+  const machine = (key: string) => node(key).querySelector('[data-testid="coding-agent-node-machine"]');
+  const PLACED: TeamView = {
+    ...TEAM,
+    runs: TEAM.runs!.map((r) => (r.id === "run-work0002" ? { ...r, machine: "build-1" } : r.id === "run-revw0001" ? { ...r, machine: "build-2" } : r)),
+  };
+  // run-work0001 names a model and no machine: the node it draws is today's.
+  const runOf = (id: string) => (id === "run-work0001" ? { ...RUNS[id], model: "gpt-5.6-sol" } : RUNS[id]);
+  const sizeOf = () => {
+    const box = screen.getByTestId("coding-agent-diagram-graph");
+    return [parseFloat(box.style.width), parseFloat(box.style.height)];
+  };
+
+  it("names the machine on its own line under the model, and in the node's name; a node with no machine is drawn as before", () => {
+    const { unmount } = renderTeam({ runOf });
+    const plain = node("run-work0001").innerHTML;
+    const plainName = node("run-work0001").getAttribute("aria-label");
+    expect(document.querySelector('[data-testid="coding-agent-node-machine"]')).toBeNull();
+    unmount();
+
+    renderTeam({ source: { kind: "team", team: PLACED }, runOf });
+    expect(model("run-work0002")).toHaveTextContent(/^Sonnet 5$/);
+    expect(model("run-work0002")).toHaveAttribute("title", "claude-sonnet-5");
+    expect(machine("run-work0002")).toHaveTextContent("build-1");
+    expect(machine("run-work0002")).toHaveAttribute("title", "build-1");
+    expect(node("run-work0002")).toHaveAccessibleName(new RegExp(`Sonnet 5 — ${t("codingAgent.diagram.onMachine", { machine: "build-1" })}`));
+    // A member with a machine and no model known: the machine alone.
+    expect(model("run-revw0001")).toBeNull();
+    expect(machine("run-revw0001")).toHaveTextContent("build-2");
+    // No machine: byte for byte what it was.
+    expect(node("run-work0001").innerHTML).toBe(plain);
+    expect(node("run-work0001").getAttribute("aria-label")).toBe(plainName);
+    expect(machine("run-plan0001")).toBeNull();
+    expect(machine("task:t3")).toBeNull();
+  });
+
+  it("keeps a team with no machine at today's size, and gives each row of a team with one the machine line", () => {
+    const { unmount } = renderTeam({ runOf });
+    const [w0, h0] = sizeOf();
+    unmount();
+    renderTeam({ source: { kind: "team", team: PLACED }, runOf });
+    const [w1, h1] = sizeOf();
+    expect(w1).toBe(w0);
+    // The root row and three lanes, each MACHINE_LINE taller.
+    expect(h1).toBe(h0 + 4 * MACHINE_LINE);
+  });
+
+  it("names the machine on the open panel, beside the model line — and nothing there for a member on this box", () => {
+    renderTeam({ source: { kind: "team", team: PLACED }, runOf });
+    fireEvent.click(node("run-work0002"));
+    const figures = within(screen.getByTestId("coding-agent-node-panel")).getByTestId("coding-agent-node-panel-figures");
+    expect(within(figures).getByTestId("coding-agent-node-panel-model")).toHaveTextContent(t("codingAgent.memberModel", { model: "Sonnet 5", provider: t(CODING_PROVIDER_NAME_KEY.anthropic) }));
+    expect(within(figures).getByTestId("coding-agent-node-panel-machine")).toHaveTextContent(t("codingAgent.diagram.onMachine", { machine: "build-1" }));
+    fireEvent.click(node("run-work0001"));
+    expect(within(screen.getByTestId("coding-agent-node-panel")).queryByTestId("coding-agent-node-panel-machine")).toBeNull();
   });
 });
 
