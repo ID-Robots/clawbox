@@ -36,10 +36,21 @@ export function trialDesktopMarkerPath(): string {
   return path.join(DATA_DIR, "trial-desktop-reached");
 }
 
-/** Written once, by the apply. */
+/** Written by the apply, once; its login link replaced by a refresh (`refreshTrialLogin`), under the trial lock. */
 export const TRIAL_RECORD_KEY = "trial";
 /** Each written by its own writer, so no two read-modify-write the same value. */
 export const TRIAL_LOGIN_USED_KEY = "trial_login_used_at";
+/** The owner's first sign-in by a link, which a refresh never clears: the journey is reported once (TASK-3657). */
+export const TRIAL_LOGIN_FIRST_KEY = "trial_login_first_at";
+/**
+ * The sign-in links a refresh replaced, newest last, `{sha256, keepUntil}`
+ * (epoch ms, or null for the claim's whole life): one delivered again never
+ * reopens (TASK-3657). The retention rule is `replacedLoginKeepUntil`; an
+ * entry goes only once its `keepUntil` has passed, never to make room.
+ */
+export const TRIAL_LOGIN_REPLACED_KEY = "trial_login_replaced";
+/** Replaced links still kept, past which a refresh refuses the NEW link (`too_many_login_links`) rather than forget an old one. */
+export const TRIAL_LOGIN_REPLACED_MAX = 100;
 export const TRIAL_PASSWORD_PENDING_KEY = "trial_password_pending";
 export const TRIAL_DESKTOP_EVENT_KEY = "trial_desktop_event_at";
 /** A named tunnel stored whose tunnel restart has not succeeded yet (`applyTrialBoxTunnel`). */
@@ -49,6 +60,11 @@ export const TRIAL_CLAWAI_PENDING_KEY = "trial_clawai_pending";
 
 /** A login link the portal set to live longer is cut to this. */
 export const TRIAL_LOGIN_MAX_LIFETIME_MS = 24 * 60 * 60 * 1000;
+/** A refreshed login link lives at most this long (TASK-3657). */
+export const TRIAL_LOGIN_REFRESH_MAX_MS = 15 * 60 * 1000;
+/** Taken beyond it for the portal's clock, and cut to it. */
+const TRIAL_LOGIN_REFRESH_SKEW_MS = 60 * 1000;
+const SHA256_HEX_RE = /^[0-9a-fA-F]{64}$/;
 const MAX_CLAIM_BYTES = 16 * 1024;
 
 const ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
@@ -304,6 +320,8 @@ export async function applyTrialClaim(claim: TrialClaim, now = Date.now()): Prom
       [TRIAL_RECORD_KEY]: record,
       [TRIAL_PASSWORD_PENDING_KEY]: true,
       [TRIAL_LOGIN_USED_KEY]: undefined,
+      [TRIAL_LOGIN_FIRST_KEY]: undefined,
+      [TRIAL_LOGIN_REPLACED_KEY]: undefined,
       [TRIAL_DESKTOP_EVENT_KEY]: undefined,
       [TRIAL_CLAWAI_PENDING_KEY]: claim.clawaiToken ? claim.claimId : undefined,
     });
@@ -311,11 +329,13 @@ export async function applyTrialClaim(claim: TrialClaim, now = Date.now()): Prom
   });
 }
 /**
- * Spend the one-time login token: true exactly once, for the token whose
- * SHA-256 the claim stored, before its expiry, on a trial box. The digests are
- * compared in constant time.
+ * Spend the one-time login token: once, for the token whose SHA-256 the claim
+ * (or the latest refresh) stored, before its expiry, on a trial box. The
+ * digests are compared in constant time. `"first"` for the owner's first
+ * sign-in by any link — the one whose desktop is reported — `"again"` for a
+ * refreshed link after it, false when refused.
  */
-export async function consumeTrialLoginToken(token: string, now = Date.now()): Promise<boolean> {
+export async function consumeTrialLoginToken(token: string, now = Date.now()): Promise<false | "first" | "again"> {
   if (typeof token !== "string" || !TRIAL_LOGIN_TOKEN_RE.test(token)) return false;
   if (!(await isTrialBox())) return false;
   return withTrialLock(async () => {
@@ -329,8 +349,115 @@ export async function consumeTrialLoginToken(token: string, now = Date.now()): P
     const want = Buffer.from(record.loginTokenSha256, "hex");
     const got = crypto.createHash("sha256").update(token, "utf-8").digest();
     if (want.length !== got.length || !crypto.timingSafeEqual(want, got)) return false;
-    await set(TRIAL_LOGIN_USED_KEY, new Date(now).toISOString());
-    return true;
+    // A first-login marker that cannot be read is not "first": the journey is reported once at most.
+    const earlier = await getKnown(TRIAL_LOGIN_FIRST_KEY);
+    const first = earlier.known && !earlier.value;
+    const at = new Date(now).toISOString();
+    await setMany({ [TRIAL_LOGIN_USED_KEY]: at, ...(first ? { [TRIAL_LOGIN_FIRST_KEY]: at } : {}) });
+    return first ? "first" : "again";
+  });
+}
+
+export type TrialLoginRefreshResult =
+  | { ok: true; already: boolean }
+  | {
+      ok: false;
+      code: "invalid_login_hash" | "invalid_login_expiry" | "not_claimed" | "claim_mismatch" | "stale_login_hash" | "too_many_login_links" | "claim_state_unknown";
+    };
+
+type ReplacedLogin = { sha256: string; keepUntil: number | null };
+
+/**
+ * How long a replaced link's hash is kept, so that delivered again it is
+ * refused (TASK-3657). A refresh's link: until its stored expiry plus
+ * `TRIAL_LOGIN_REFRESH_SKEW_MS`. The stored expiry is the delivered one cut to
+ * `TRIAL_LOGIN_REFRESH_MAX_MS` after it arrived, and a delivered expiry is at
+ * most that minute later, so from then on a redelivery of it carries an
+ * expiry already past and is refused `invalid_login_expiry` before the hash is
+ * looked at. The claim's own link (`claimLink`), which no refresh delivered
+ * and whose portal expiry the apply may have cut by more, and a stored expiry
+ * that cannot be read: for the whole claim (null).
+ */
+function replacedLoginKeepUntil(expiresAt: string, claimLink: boolean): number | null {
+  const expires = Date.parse(expiresAt);
+  return claimLink || !Number.isFinite(expires) ? null : expires + TRIAL_LOGIN_REFRESH_SKEW_MS;
+}
+
+/** The replaced links still kept at `now`. A bare hash (stored before `keepUntil` existed) is kept for the claim. */
+function keptReplacedLogins(value: unknown, now: number): ReplacedLogin[] {
+  if (!Array.isArray(value)) return [];
+  const kept: ReplacedLogin[] = [];
+  for (const entry of value) {
+    if (typeof entry === "string") {
+      kept.push({ sha256: entry, keepUntil: null });
+    } else if (entry && typeof entry === "object" && typeof (entry as ReplacedLogin).sha256 === "string") {
+      const until = (entry as ReplacedLogin).keepUntil;
+      if (typeof until === "number" && Number.isFinite(until)) {
+        if (until > now) kept.push({ sha256: (entry as ReplacedLogin).sha256, keepUntil: until });
+      } else {
+        kept.push({ sha256: (entry as ReplacedLogin).sha256, keepUntil: null });
+      }
+    }
+  }
+  return kept;
+}
+
+/**
+ * A new sign-in link for the claimed box (TASK-3657): the portal minted the
+ * token and only its SHA-256 arrives, through the pool agent. Under the trial
+ * lock the record's `loginTokenSha256` and `loginTokenExpiresAt` are replaced
+ * and the used-marker cleared, so `/trial-login` takes the new token once and
+ * the old one no longer. Only for the claim the box holds; the link lives at
+ * most `TRIAL_LOGIN_REFRESH_MAX_MS` (a minute more is taken for the portal's
+ * clock and cut). The same hash again (an answer the agent lost) is `already`
+ * and changes nothing, so a link already spent is never opened again; a link
+ * a refresh replaced, the claim's own among them, delivered again after a
+ * newer one, is `stale_login_hash` for as long as it could pass the expiry
+ * check (`replacedLoginKeepUntil`), however many links came after it. With
+ * `TRIAL_LOGIN_REPLACED_MAX` replaced links still kept, the new link is
+ * refused (`too_many_login_links`) and nothing is forgotten. Markers that
+ * cannot be read refuse it (`claim_state_unknown`).
+ */
+export async function refreshTrialLogin(
+  input: { claimId: unknown; loginTokenSha256: unknown; loginTokenExpiresAt: unknown },
+  now = Date.now(),
+): Promise<TrialLoginRefreshResult> {
+  if (typeof input.loginTokenSha256 !== "string" || !SHA256_HEX_RE.test(input.loginTokenSha256)) {
+    return { ok: false, code: "invalid_login_hash" };
+  }
+  const hash = input.loginTokenSha256.toLowerCase();
+  const expires = typeof input.loginTokenExpiresAt === "string" ? Date.parse(input.loginTokenExpiresAt) : NaN;
+  if (!Number.isFinite(expires) || expires <= now || expires > now + TRIAL_LOGIN_REFRESH_MAX_MS + TRIAL_LOGIN_REFRESH_SKEW_MS) {
+    return { ok: false, code: "invalid_login_expiry" };
+  }
+  return withTrialLock(async (): Promise<TrialLoginRefreshResult> => {
+    const { record, known } = await readTrialRecordKnown();
+    if (!known) return { ok: false, code: "claim_state_unknown" };
+    if (!record) return { ok: false, code: "not_claimed" };
+    if (input.claimId !== record.claimId) return { ok: false, code: "claim_mismatch" };
+    const current = record.loginTokenSha256.toLowerCase();
+    if (current === hash) return { ok: true, already: true };
+    const used = await getKnown(TRIAL_LOGIN_USED_KEY);
+    const first = await getKnown(TRIAL_LOGIN_FIRST_KEY);
+    const replaced = await getKnown(TRIAL_LOGIN_REPLACED_KEY);
+    if (!used.known || !first.known || !replaced.known) return { ok: false, code: "claim_state_unknown" };
+    const earlier = keptReplacedLogins(replaced.value, now);
+    if (earlier.some((e) => e.sha256.toLowerCase() === hash)) return { ok: false, code: "stale_login_hash" };
+    // No refresh has replaced anything since the apply: the link going now is the claim's own.
+    const keepUntil = replacedLoginKeepUntil(record.loginTokenExpiresAt, replaced.value === undefined);
+    const kept = [
+      ...earlier.filter((e) => e.sha256.toLowerCase() !== current),
+      ...(keepUntil === null || keepUntil > now ? [{ sha256: current, keepUntil }] : []),
+    ];
+    if (kept.length > TRIAL_LOGIN_REPLACED_MAX) return { ok: false, code: "too_many_login_links" };
+    await setMany({
+      [TRIAL_RECORD_KEY]: { ...record, loginTokenSha256: hash, loginTokenExpiresAt: new Date(Math.min(expires, now + TRIAL_LOGIN_REFRESH_MAX_MS)).toISOString() },
+      [TRIAL_LOGIN_USED_KEY]: undefined,
+      [TRIAL_LOGIN_REPLACED_KEY]: kept,
+      // A link spent before the first-login marker existed (a box claimed on older code) counts as the first.
+      ...(!first.value && used.value ? { [TRIAL_LOGIN_FIRST_KEY]: used.value } : {}),
+    });
+    return { ok: true, already: false };
   });
 }
 
