@@ -1620,7 +1620,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
   // `+` button's gate and the app's NEW_APP_EVENT hand-off are the shared
   // host's (src/components/CodingChatCards.tsx), so the full-page chat has
   // the same card.
-  const newApp = useNewAppCard(openFromChat)
+  const newApp = useNewAppCard(openFromChat, !pinned)
 
   // ── Drag + resize state ──
   const [pos, setPos] = useState<{ x: number; y: number } | null>(null)
@@ -4152,8 +4152,13 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
   // A tab's window syncs no strip, so with the main chat closed nothing would
   // tell it that its tab was closed on another device. It asks the box itself,
   // on the same arrivals and tick, and closes once the box no longer lists it.
+  // Only a tab the box HAS listed to this window can be missed: one whose first
+  // sync has not landed yet is not closed, and an answer that outlives the
+  // window closes nothing.
   useEffect(() => {
     if (!pinned || !isChatTabKey(windowSession)) return
+    let live = true
+    let listed = false
     const check = async () => {
       if (document.visibilityState !== 'visible') return
       try {
@@ -4161,7 +4166,9 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
         if (!res.ok) return
         const answer = await res.json() as { tabs?: unknown }
         if (!Array.isArray(answer?.tabs)) return
-        if (!parseTabList(answer.tabs).some(tb => tb.key === windowSession)) onClose()
+        if (!live) return
+        if (parseTabList(answer.tabs).some(tb => tb.key === windowSession)) listed = true
+        else if (listed) onClose()
       } catch {
         // Offline, or a box too old to have the route: the window stays.
       }
@@ -4171,6 +4178,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     window.addEventListener('focus', onCheck)
     const tick = setInterval(onCheck, TAB_SYNC_POLL_MS)
     return () => {
+      live = false
       document.removeEventListener('visibilitychange', onCheck)
       window.removeEventListener('focus', onCheck)
       clearInterval(tick)
@@ -7984,6 +7992,8 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     // answer is the confirmation the overlay was standing in for, and it is a
     // truthful one — it comes from the session that now has the skill.
     const skillHandler = (e: Event) => {
+      // A tab's own window leaves a skill change to the main chat: one prompt, not one per window.
+      if (pinned) return
       // The shared type, not a restatement of three of its fields: the local
       // cast used to omit `kind`, which survived only because the object was
       // handed on by reference — one destructure away from every webapp
@@ -9528,11 +9538,12 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
                   }}
                   style={{ background: 'rgba(249,115,22,0.2)', border: '1px solid rgba(249,115,22,0.3)', color: '#f97316', borderRadius: 8, padding: '6px 14px', cursor: 'pointer', fontSize: 13, fontWeight: 500 }}
                 >{tr('chat.restore.retry', 'Try again')}</button>
-                <button
+                {/* New chats are the main chat's: a tab's own window holds its one session. */}
+                {!pinned && <button
                   type="button"
                   onClick={newTab}
                   style={{ background: 'rgba(255,255,255,0.06)', border: '1px solid rgba(255,255,255,0.15)', color: 'rgba(255,255,255,0.85)', borderRadius: 8, padding: '6px 14px', cursor: 'pointer', fontSize: 13, fontWeight: 500 }}
-                >{tr('chat.restore.newChat', 'Start a new chat')}</button>
+                >{tr('chat.restore.newChat', 'Start a new chat')}</button>}
               </div>
             </div>
           )

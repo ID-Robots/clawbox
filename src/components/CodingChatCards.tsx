@@ -533,7 +533,7 @@ export interface NewAppCardState {
  * (`NEW_APP_EVENT`, also what the assistant's `ui_open_card` becomes) is
  * NOT gated: that app already sits behind its wizard.
  */
-export function useNewAppCard(openFromChat: (open: () => void) => void): NewAppCardState {
+export function useNewAppCard(openFromChat: (open: () => void) => void, handOffs = true): NewAppCardState {
   const [show, setShow] = useState(false);
   const [options, setOptions] = useState<NewAppCardOptionsState>({});
   const canvasSeq = useRef(0);
@@ -577,6 +577,8 @@ export function useNewAppCard(openFromChat: (open: () => void) => void): NewAppC
     });
   }, [show, close, readStatus, openFromChat]);
   useEffect(() => {
+    // One chat takes the desktop's Create hand-off: a tab's own window leaves it to the main chat.
+    if (!handOffs) return;
     const onNewApp = (e: Event) => {
       const detail = (e as CustomEvent<{ project?: unknown; team?: unknown; canvasId?: unknown } | undefined>).detail;
       // A Clawdle canvas to attach (its Use as app idea): numbered, so the same
@@ -592,7 +594,7 @@ export function useNewAppCard(openFromChat: (open: () => void) => void): NewAppC
     };
     window.addEventListener(NEW_APP_EVENT, onNewApp);
     return () => window.removeEventListener(NEW_APP_EVENT, onNewApp);
-  }, [open]);
+  }, [open, handOffs]);
   return { show, options, maxChars, open, close, toggle };
 }
 

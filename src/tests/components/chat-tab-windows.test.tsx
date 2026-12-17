@@ -4,7 +4,8 @@ import ChatPopup from "@/components/ChatPopup";
 import LocalAiLongChatOffer from "@/components/LocalAiLongChatOffer";
 import { resetHarnessCache } from "@/lib/client-harness";
 import { translations } from "@/lib/translations";
-import { CHAT_ATTACH_EVENT, CHAT_MESSAGE_EVENT } from "@/lib/ui-events";
+import { CHAT_ATTACH_EVENT, CHAT_MESSAGE_EVENT, NEW_APP_EVENT } from "@/lib/ui-events";
+import { SKILL_CHANGE_EVENT } from "@/lib/skill-change-message";
 import type { ReactNode } from "react";
 
 // Mounts ChatPopup through the fake gateway handshake — see test-timeout-hygiene.test.ts.
@@ -269,6 +270,39 @@ describe("chat tabs in windows of their own", () => {
     tabsAnswer = { tabs: [] };
     await act(async () => { window.dispatchEvent(new Event("focus")); });
     await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+  });
+
+  it("a window the box has not listed its tab to yet is not closed by an answer without it", async () => {
+    tabsAnswer = { tabs: [] };
+    const onClose = vi.fn();
+    render(<ChatPopup isOpen onClose={onClose} windowSession={TAB} windowTitle="Lisbon trip" />);
+    await screen.findByText(TAB_TEXT);
+    await act(async () => { window.dispatchEvent(new Event("focus")); });
+    await settle();
+    expect(tabsRouteCalls().map((c) => c.method)).toEqual(["GET"]);
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("leaves a skill change and the desktop's Create to the main chat: one prompt, one planner", async () => {
+    window.localStorage.setItem(STORE_KEY, STORED);
+    render(
+      <>
+        <ChatPopup isOpen onClose={() => {}} />
+        <ChatPopup isOpen onClose={() => {}} windowSession={TAB} windowTitle="Lisbon trip" />
+      </>,
+    );
+    await waitFor(() => expect(screen.getAllByText(TAB_TEXT)).toHaveLength(2));
+    await waitFor(() => expect(screen.getAllByPlaceholderText("Type a message...").every((el) => !(el as HTMLTextAreaElement).disabled)).toBe(true));
+
+    act(() => { window.dispatchEvent(new CustomEvent(SKILL_CHANGE_EVENT, { detail: { action: "install", name: "Weather" } })); });
+    await waitFor(() => expect(frames("chat.send")).toHaveLength(1));
+    await settle();
+    expect(frames("chat.send")).toHaveLength(1);
+
+    act(() => { window.dispatchEvent(new CustomEvent(NEW_APP_EVENT, { detail: {} })); });
+    await waitFor(() => expect(screen.getAllByTestId("chat-new-app")).toHaveLength(1));
+    await settle();
+    expect(screen.getAllByTestId("chat-new-app")).toHaveLength(1);
   });
 
   it("leaves the desktop's hand-offs to the main chat: a message or an attachment is acted on once", async () => {
