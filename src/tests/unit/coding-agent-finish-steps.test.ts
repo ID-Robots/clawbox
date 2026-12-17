@@ -297,6 +297,21 @@ describe("a run whose finish steps still fail, in the decision inbox (TASK-3449)
   });
 });
 
+describe("beside acceptance checks", () => {
+  it("a hand-back that could not start ends the run with its checks unchecked, not left waiting for a checker", async () => {
+    plan.steps = [{ ...FIXED, command: `sleep 2; ${FIXED.command}` }];
+    installHarness();
+    const started = await lib.startRun({ task: "build it", projectId: "site", source: "owner", acceptance: [{ text: "npm test passes", evidence: "test" }] });
+    expect(started.acceptance).toMatchObject({ given: true, state: "ready" });
+    await vi.waitFor(() => expect(lib.finishStepsRunning(started.id)).toBe(true), { timeout: 20_000, interval: 20 });
+    spawnFault.once = true;
+    await vi.waitFor(() => expect(lib.getRun(started.id)?.status).toBe("failed"), { timeout: 20_000 });
+    await vi.waitFor(() => expect(lib.getRun(started.id)?.acceptance).toMatchObject({ state: "unchecked", note: "the run ended failed first" }), { timeout: 20_000 });
+    expect(stdinLog()).toHaveLength(1);
+    expect(announceCodingAgent).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe("no finish steps", () => {
   it("nothing detected leaves the run exactly as it settled before", async () => {
     plan.steps = [];

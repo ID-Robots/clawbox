@@ -219,6 +219,7 @@ describe("step_embed_model — driven against stubs", () => {
   function run({
     hermes = false,
     testMode = false,
+    cloudVm = false,
     hf = true,
     present = false,
     hfRc = 0,
@@ -259,6 +260,13 @@ describe("step_embed_model — driven against stubs", () => {
       ].join(NL),
       { mode: 0o755 },
     );
+    // pipx: record the argv; an install puts `hf` on the account's PATH. The
+    // step must never call it (TASK-3413): a call is the proof it did.
+    fs.writeFileSync(
+      path.join(tmp, "bin", "pipx"),
+      ["#!/bin/sh", 'printf "pipx %s\\n" "$*" >> "$LOG"', ': > "$LOG.hf-installed"'].join(NL),
+      { mode: 0o755 },
+    );
     const script = [
       "set -euo pipefail",
       // The step's refusals go to stderr, and a script that ends in `echo RC=`
@@ -274,13 +282,16 @@ describe("step_embed_model — driven against stubs", () => {
       // The cache is the account's own work; here, us.
       'as_clawbox() { "$@"; }',
       `is_test_mode() { ${testMode ? "return 0" : "return 1"}; }`,
+      `is_cloud_vm() { ${cloudVm ? "return 0" : "return 1"}; }`,
+      "ensure_pipx() { return 0; }",
       `has_openclaw_harness() { ${hermes ? "return 1" : "return 0"}; }`,
       // as_clawbox_login runs a command string as the clawbox user; here, us.
       // "No hf" is the clawbox user's PATH lacking it, which is what the
-      // step's `command -v hf` probe asks — so that probe is what says no.
+      // step's `command -v hf` probe asks — so that probe is what says no,
+      // until the pipx stub has installed it.
       hf
         ? 'as_clawbox_login() { eval "$*"; }'
-        : 'as_clawbox_login() { case "$*" in *"command -v hf"*) return 1 ;; *) eval "$*" ;; esac; }',
+        : 'as_clawbox_login() { case "$*" in *"command -v hf"*) [ -f "$LOG.hf-installed" ] ;; *) eval "$*" ;; esac; }',
       // What .env says for a key, or the function's own default: the way the
       // real helper answers, minus the file.
       `get_env_setting_or_default() { case "$2" in ${Object.entries(pins)
@@ -401,6 +412,26 @@ describe("step_embed_model — driven against stubs", () => {
       expect(r.out).toContain("RC=0");
       expect(r.out).toMatch(said);
       expect(r.calls).toEqual([]);
+    });
+  }
+
+  // TASK-3413 (the owner's decision): a cloud VM has no llama.cpp engine, so a
+  // model fetched there could never run, and local memory search is not
+  // offered at all. The step fetches nothing, installs no Hugging Face CLI
+  // (the pipx stub would record it) and says why in one line — with `hf` on
+  // the account's PATH or without. A physical box is the first case above.
+  for (const [name, opts] of [
+    ["a cloud VM", { testMode: true, cloudVm: true }],
+    ["a cloud VM without the Hugging Face CLI", { testMode: true, cloudVm: true, hf: false }],
+  ] as const) {
+    it(`downloads nothing and installs no Hugging Face CLI on ${name}, saying why`, () => {
+      const r = run(opts);
+      expect(r.out).toContain("RC=0");
+      expect(r.out.split(NL).filter((l) => l.includes("Local memory search needs the real ClawBox"))).toHaveLength(1);
+      expect(r.out).toMatch(/runs in the cloud with ClawBox AI/);
+      expect(r.calls).toEqual([]);
+      expect(fs.existsSync(`${path.join(tmp, "calls.log")}.hf-installed`)).toBe(false);
+      expect(r.cached).toBe(false);
     });
   }
 });
