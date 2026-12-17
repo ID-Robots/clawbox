@@ -34,6 +34,7 @@ import {
   raiseAlert,
   recordFinalReview,
   recordTeamPr,
+  reopenAfterMachineLoss,
   reopenAfterStop,
   reopenForCi,
   reopenForFinalReview,
@@ -67,6 +68,8 @@ export type TeamMessage =
   | { type: "final_reopen"; task_id: string; notes: string }
   /** The team stopped a worker held past its budget: the system re-offers the task once (reopenAfterStop). */
   | { type: "budget_reopen"; task_id: string; notes: string }
+  /** The coding machine a worker ran on was lost: the system re-offers the task, uncounted (reopenAfterMachineLoss). */
+  | { type: "machine_reopen"; task_id: string; machine_id: string; branch: string | null; notes: string }
   /** The system records where the team's pull request stands (recordTeamPr). */
   | { type: "pr"; pr: TeamPr; note: string }
   | { type: "final_review"; verdict: "accepted" | "rejected"; notes: string }
@@ -132,6 +135,12 @@ export function validateMessage(m: unknown): string | null {
     case "budget_reopen":
       if (typeof msg.task_id !== "string" || !TASK_ID.test(msg.task_id)) return "A re-offer after a stop needs a task_id.";
       if (typeof msg.notes !== "string" || !msg.notes.trim()) return "A re-offer after a stop needs the why as its notes.";
+      return null;
+    case "machine_reopen":
+      if (typeof msg.task_id !== "string" || !TASK_ID.test(msg.task_id)) return "A re-offer after a machine loss needs a task_id.";
+      if (typeof msg.machine_id !== "string") return "A re-offer after a machine loss names the machine.";
+      if (msg.branch !== null && typeof msg.branch !== "string") return "A re-offer after a machine loss names the lost attempt's branch, or null.";
+      if (typeof msg.notes !== "string" || !msg.notes.trim()) return "A re-offer after a machine loss needs the why as its notes.";
       return null;
     case "pr": {
       const pr = msg.pr as Record<string, unknown> | undefined;
@@ -228,6 +237,7 @@ export class TeamBus {
         case "ci_reopen": task = reopenForCi(this.board, actor, message.task_id, message.notes); break;
         case "final_reopen": task = reopenForFinalReview(this.board, actor, message.task_id, message.notes); break;
         case "budget_reopen": task = reopenAfterStop(this.board, actor, message.task_id, message.notes); break;
+        case "machine_reopen": task = reopenAfterMachineLoss(this.board, actor, message.task_id, message.machine_id, message.branch, message.notes); break;
         case "pr": recordTeamPr(this.board, actor, message.pr, message.note); break;
         case "final_review": recordFinalReview(this.board, actor, message.verdict, message.notes); break;
         case "alert": raiseAlert(this.board, actor, message.reason, message.task_id); break;

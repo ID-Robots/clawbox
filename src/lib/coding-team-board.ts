@@ -34,6 +34,7 @@ import { CODING_PROVIDERS, isCodingProvider, type CodingProvider } from "@/lib/c
 import { isSettledTeamStatus, type TeamStatus } from "@/lib/coding-team-status";
 import { MODEL_ROLES, type ModelRole } from "@/lib/coding-role-models";
 import { isPlacement, isPlacementNote, PLACEMENT_WORDS, placementOverrideFrom, type Placement, type PlacementNote, type RolePlacement } from "@/lib/coding-machines-placement";
+import { MACHINE_ID_RE } from "@/lib/coding-machines-shape";
 import path, { untraced } from "@/lib/runtime-path";
 import { randomBytes } from "crypto";
 import { DATA_DIR } from "@/lib/config-store";
@@ -299,6 +300,16 @@ export interface TeamTask {
    * on every task before machines.
    */
   machine?: Placement;
+  /**
+   * The coding machines that were LOST under this task's workers
+   * (`reopenAfterMachineLoss`, src/lib/coding-machines-remote.ts): each id one
+   * attempt re-offered without counting against the task's two tries; its
+   * next worker avoids them, and after MAX_MACHINE_LOSSES runs on the box.
+   * `branch` is the lost attempt's branch when commits came back on it — the
+   * next attempt starts from it, so no commit is lost — null once taken.
+   * Absent on a task no machine ever dropped.
+   */
+  machineLoss?: { machines: string[]; branch: string | null };
   created_at: number;
   updated_at: number;
 }
@@ -315,8 +326,8 @@ export interface TaskHold {
 }
 
 /** A task's attempts that count toward its two tries — its holds are not its own failures. */
-export function countedAttempts(task: Pick<TeamTask, "attempts" | "holds"> & { ciReoffers?: number; budgetReoffers?: number; reviewReoffers?: number }): number {
-  return Math.max(0, task.attempts - (task.holds ?? 0) - (task.ciReoffers ?? 0) - (task.budgetReoffers ?? 0) - (task.reviewReoffers ?? 0));
+export function countedAttempts(task: Pick<TeamTask, "attempts" | "holds"> & { ciReoffers?: number; budgetReoffers?: number; reviewReoffers?: number; machineLoss?: { machines: readonly string[] } }): number {
+  return Math.max(0, task.attempts - (task.holds ?? 0) - (task.ciReoffers ?? 0) - (task.budgetReoffers ?? 0) - (task.reviewReoffers ?? 0) - (task.machineLoss?.machines.length ?? 0));
 }
 
 /**
@@ -427,7 +438,7 @@ export interface TeamAgents {
 export interface LogEntry {
   ts: number;
   actor: Actor;
-  type: "team_created" | "task" | "status_update" | "result" | "review" | "alert" | "team_status" | "message" | "shape" | "retire" | "final_review" | "note" | "hold" | "ci" | "budget" | "pr" | "repo_map" | "fix_cap";
+  type: "team_created" | "task" | "status_update" | "result" | "review" | "alert" | "team_status" | "message" | "shape" | "retire" | "final_review" | "note" | "hold" | "ci" | "budget" | "pr" | "repo_map" | "fix_cap" | "machine";
   task_id?: string;
   message: string;
   payload?: Record<string, unknown>;
@@ -916,6 +927,8 @@ function normalizeTask(raw: unknown): TeamTask | null {
     reviewReoffers: typeof t.reviewReoffers === "number" && Number.isInteger(t.reviewReoffers) && t.reviewReoffers >= 0 ? t.reviewReoffers : 0,
     // The planner's pin, only as a placement: anything else reads as no pin.
     ...(isPlacement(t.machine) ? { machine: t.machine } : {}),
+    // The machines lost under it, re-read: ids in their shape, a branch of the team's or none.
+    ...(machineLossFrom(t.machineLoss) ? { machineLoss: machineLossFrom(t.machineLoss)! } : {}),
     created_at: typeof t.created_at === "number" ? t.created_at : 0,
     updated_at: typeof t.updated_at === "number" ? t.updated_at : 0,
     // A task's `role` (`bulk`, until 2026-10-30) is not read back: every task is a worker's.
@@ -1414,6 +1427,45 @@ export function reopenAfterStop(board: TeamBoard, actor: Actor, taskId: string, 
   task.assigned_to = null;
   task.updated_at = now;
   append(board, { ts: now, actor, type: "budget", task_id: taskId, message: `Task ${taskId} re-offered after the team stopped its worker: ${firstLine(notes)}` });
+  return task;
+}
+
+/** A worker's branch (`clawbox/team-<id>-<task>-<attempt>`), the only kind a lost attempt leaves. */
+const WORKER_BRANCH_RE = /^clawbox\/team-[a-z0-9]{8}-[a-z0-9][a-z0-9-]{0,80}$/;
+
+/** `TeamTask.machineLoss` as a board keeps it, or null. */
+export function machineLossFrom(raw: unknown): { machines: string[]; branch: string | null } | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const r = raw as { machines?: unknown; branch?: unknown };
+  const machines = Array.isArray(r.machines) ? r.machines.filter((m): m is string => typeof m === "string" && MACHINE_ID_RE.test(m)).slice(0, 8) : [];
+  if (machines.length === 0) return null;
+  return { machines, branch: typeof r.branch === "string" && WORKER_BRANCH_RE.test(r.branch) ? r.branch : null };
+}
+
+/**
+ * The coding MACHINE a worker ran on was LOST under it — the connection
+ * dropped or timed out (src/lib/coding-machines-remote.ts) — and the system
+ * offers the task again: back to pending with the why as its notes, never
+ * against the task's two tries (`machineLoss`; the orchestrator re-offers at
+ * most MAX_MACHINE_LOSSES times, then runs it on the box). `branch` is the
+ * lost attempt's own when its commits came back: the next attempt starts
+ * from it. Its next worker reads the why as "a previous attempt was rejected".
+ */
+export function reopenAfterMachineLoss(board: TeamBoard, actor: Actor, taskId: string, machineId: string, branch: string | null, notes: string): TeamTask {
+  if (actor.kind !== "system") throw new BoardAccessError(actor, "machine_reopen", `Only the system re-offers a task its machine dropped; ${describeActor(actor)} may not.`);
+  const task = requireTask(board, taskId);
+  if (task.status !== "in_progress") throw new Error(`Task ${taskId} is ${task.status}; only a task at work is re-offered after its machine was lost.`);
+  if (!MACHINE_ID_RE.test(machineId)) throw new Error("A machine loss names the machine's id.");
+  const now = Date.now();
+  task.review = { verdict: "rejected", notes: notes.slice(0, 2_000), at: now };
+  task.machineLoss = {
+    machines: [...(task.machineLoss?.machines ?? []), machineId],
+    branch: branch && WORKER_BRANCH_RE.test(branch) ? branch : null,
+  };
+  task.status = "pending";
+  task.assigned_to = null;
+  task.updated_at = now;
+  append(board, { ts: now, actor, type: "machine", task_id: taskId, message: `Task ${taskId} re-offered after its machine was lost: ${firstLine(notes)}`, payload: { machine: machineId, branch: task.machineLoss.branch } });
   return task;
 }
 

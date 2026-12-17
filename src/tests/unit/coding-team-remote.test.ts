@@ -1,0 +1,346 @@
+/**
+ * Remote execution of a coding team's runs (TASK-3655, src/lib/coding-machines-remote.ts)
+ * as the orchestrator (src/lib/coding-team.ts) drives it, against a mocked
+ * runner and a mocked machine boundary: a worker placed on a machine gets its
+ * worktree's branch sent there first and its workspace closed — commits
+ * brought back, wiped, released — after it, whatever its end; a machine lost
+ * under it re-offers the task WITHOUT counting it, on another machine and then
+ * on the box, from the lost attempt's branch; a run whose credential cannot
+ * travel stays on the box.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import fs from "fs";
+import os from "os";
+import path from "path";
+
+vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
+
+let root: string;
+vi.mock("@/lib/config-store", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/config-store")>();
+  return { ...actual, get DATA_DIR() { return path.join(root, "data"); } };
+});
+
+const runner = vi.hoisted(() => ({
+  startRun: vi.fn(),
+  waitForRun: vi.fn(),
+  getRun: vi.fn(),
+  stopRun: vi.fn(),
+  resolveWorkingDirectory: vi.fn(),
+  isCodingAgentEnabled: vi.fn(),
+  getTeamDynamic: vi.fn(),
+  getFixRoundsFor: vi.fn(),
+  teamSpawnSlot: vi.fn(),
+  suiteSandbox: vi.fn(),
+  teamRoleModelMap: vi.fn(),
+  getMaxParallelRuns: vi.fn(),
+  getTeamsAtOnce: vi.fn(),
+  getTeamsPerProject: vi.fn(),
+  getDefaultDirectory: vi.fn(),
+  getRolePlacement: vi.fn(),
+  liveRunMachineIds: vi.fn(),
+  remoteCapableRole: vi.fn(),
+}));
+vi.mock("@/lib/coding-agent", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/coding-agent")>()), ...runner }));
+
+const machineStore = vi.hoisted(() => ({ machineViews: vi.fn(), listMachines: vi.fn(), isMachineFree: vi.fn() }));
+vi.mock("@/lib/coding-machines", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/coding-machines")>()), ...machineStore }));
+
+/** The machine boundary: what was sent, what was closed, and what came back. */
+const remote = vi.hoisted(() => ({ sendCheckout: vi.fn(), closeCheckout: vi.fn() }));
+vi.mock("@/lib/coding-machines-remote", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/coding-machines-remote")>()), ...remote }));
+
+vi.mock("@/lib/project-folders", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/project-folders")>()), listProjectFolders: vi.fn(async () => ({})) }));
+vi.mock("@/lib/mem-available", () => ({ memAvailableMb: vi.fn(async () => 8000) }));
+vi.mock("@/lib/coding-run-cpu", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/coding-run-cpu")>()), onBatteryPower: vi.fn(async () => false) }));
+const plumbing = vi.hoisted(() => ({
+  ensureTeamBranch: vi.fn(),
+  addWorkerWorktree: vi.fn(),
+  mergeWorkerBranch: vi.fn(),
+  removeWorktree: vi.fn(),
+  changedFiles: vi.fn(),
+  harvestWorktree: vi.fn(),
+  committableFiles: vi.fn(),
+}));
+vi.mock("@/lib/coding-team-worktree", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/coding-team-worktree")>()), ...plumbing }));
+vi.mock("@/lib/coding-worktree-heal", () => ({ healWorktreePaths: vi.fn(async () => ({ ok: true, files: [], commit: null })) }));
+vi.mock("@/lib/coding-agent-notify", () => ({ announceCodingAgent: vi.fn(async () => undefined), announceCodingTeam: vi.fn(async () => undefined), announceAnthropicLimit: vi.fn(async () => undefined) }));
+vi.mock("@/lib/harness", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/harness")>()), getActiveHarness: vi.fn(async () => "openclaw" as const) }));
+vi.mock("@/lib/openclaw-gateway-ws", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/openclaw-gateway-ws")>()), gatewayWsChatSendMain: vi.fn(async () => ({ sessionKey: "main" })) }));
+
+type Team = typeof import("@/lib/coding-team");
+let team: Team;
+
+const PROJECT = "/home/clawbox/Projects/site";
+const PLAN = JSON.stringify([
+  { task_description: "Scaffold index.html", files_hint: ["index.html"] },
+  { task_description: "Wire app.js", depends_on: ["t1"], files_hint: ["app.js"] },
+]);
+const BUILD = { id: "m-build001", name: "build-pc" };
+const SPARE = { id: "m-spare001", name: "spare-pc" };
+const view = (m: { id: string; name: string }) => ({
+  ...m, kind: "ssh" as const, user: "dev", createdAt: 1, host: "203.0.113.7", port: 22, hostKey: "203.0.113.7 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAA",
+  fingerprint: `SHA256:${"a".repeat(43)}`, hasKey: true, busy: false, healthy: true,
+});
+
+let runs: Map<string, Record<string, unknown>>;
+let starts: Array<Record<string, unknown>>;
+let seq: number;
+let workerSeq: number;
+/** How each worker or planner run ends, by start order; reviewers accept. */
+let outcomes: Array<Record<string, unknown>>;
+/** What each close brings back, by close order. */
+let closes: Array<{ reached: boolean; commits: number; detail: string | null }>;
+let settleGate: Promise<void> | null;
+
+function fakeRun(input: Record<string, unknown>): Record<string, unknown> {
+  seq += 1;
+  const id = `run-${String(seq).padStart(8, "0")}`;
+  const role = (input.team as { role?: string } | null)?.role;
+  const run = {
+    id, task: input.task, directory: String(input.directory ?? PROJECT), projectId: null, source: input.source,
+    status: "running", startedAt: Date.now(), completedAt: null, summary: null, error: null, exitCode: null,
+    filesTouched: [] as string[], permissionDenials: 0, deniedActions: [] as string[],
+    team: input.team ?? null, readOnly: input.readOnly === true,
+    // As startRun records it: only a team's run placed off the box.
+    ...(input.machine ? { machine: input.machine } : {}),
+    outcomeAt: role === "reviewer" ? -1 : workerSeq++,
+  };
+  runs.set(id, run);
+  starts.push(input);
+  return run;
+}
+
+async function finished(id: string) {
+  for (let i = 0; i < 2000 && !["done", "failed", "stopped"].includes(team.getTeam(id)?.status ?? ""); i++) {
+    await new Promise((r) => setTimeout(r, 10));
+  }
+  return team.getTeam(id)!;
+}
+
+const workers = () => starts.filter((s) => (s.team as { role?: string } | null)?.role === "worker");
+
+beforeEach(async () => {
+  root = fs.mkdtempSync(path.join(os.tmpdir(), "coding-team-remote-"));
+  runs = new Map();
+  starts = [];
+  seq = 0;
+  workerSeq = 0;
+  outcomes = [];
+  closes = [];
+  settleGate = null;
+  vi.resetModules();
+  vi.clearAllMocks();
+  plumbing.ensureTeamBranch.mockImplementation(async (_dir: string, teamId: string) => ({ ok: true, branch: `clawbox/${teamId}`, base: "master" }));
+  plumbing.addWorkerWorktree.mockImplementation(async (dir: string, teamId: string, taskId: string, attempt: number) => ({ ok: true, path: `${dir}/.clawbox/worktrees/${taskId}-${attempt}`, branch: `clawbox/${teamId}-${taskId}-${attempt}` }));
+  plumbing.mergeWorkerBranch.mockResolvedValue({ ok: true, merged: true });
+  plumbing.removeWorktree.mockResolvedValue(undefined);
+  // A branch holds work once commits came back onto it (or its run wrote files).
+  plumbing.changedFiles.mockImplementation(async () => ["index.html"]);
+  plumbing.harvestWorktree.mockResolvedValue({ ok: true, files: [] });
+  plumbing.committableFiles.mockImplementation(async (_wt: string, files: string[]) => files);
+  runner.isCodingAgentEnabled.mockResolvedValue(true);
+  runner.getTeamDynamic.mockResolvedValue(false);
+  runner.getFixRoundsFor.mockResolvedValue(2);
+  runner.resolveWorkingDirectory.mockResolvedValue({ directory: PROJECT, projectId: null });
+  runner.teamRoleModelMap.mockImplementation(async () => {
+    const base = { provider: "clawbox-ai" as const, model: null, effort: "high" as const, auto: true, ready: true, problems: [], relativeCost: null };
+    return { planner: base, worker: base, reviewer: base };
+  });
+  runner.getMaxParallelRuns.mockResolvedValue(16);
+  runner.getTeamsAtOnce.mockResolvedValue(1);
+  runner.getTeamsPerProject.mockResolvedValue("single");
+  runner.getRolePlacement.mockResolvedValue({ worker: "auto", reviewer: "local" });
+  runner.liveRunMachineIds.mockReturnValue(new Set());
+  runner.remoteCapableRole.mockResolvedValue(true);
+  machineStore.machineViews.mockResolvedValue([view(BUILD), view(SPARE)]);
+  machineStore.listMachines.mockResolvedValue([view(BUILD), view(SPARE)]);
+  machineStore.isMachineFree.mockReturnValue(true);
+  remote.sendCheckout.mockImplementation(async () => ({ ok: true, name: "sent" }));
+  remote.closeCheckout.mockImplementation(async () => closes.shift() ?? { reached: true, commits: 0, detail: null });
+  runner.startRun.mockImplementation(async (input: Record<string, unknown>) => fakeRun(input));
+  runner.waitForRun.mockImplementation(async (id: string) => {
+    const run = runs.get(id);
+    if (!run) return null;
+    if (run.status === "running") {
+      if (settleGate && (run.team as { role?: string } | null)?.role === "worker") await settleGate;
+      const at = Number(run.outcomeAt);
+      const outcome = at === -1 ? { summary: JSON.stringify({ verdict: "accepted", notes: "" }) } : (outcomes[at] ?? { summary: "done", filesTouched: ["index.html"] });
+      Object.assign(run, { status: "completed", completedAt: Date.now() }, outcome);
+    }
+    return run;
+  });
+  runner.getRun.mockImplementation((id: string) => runs.get(id) ?? null);
+  runner.stopRun.mockImplementation((id: string) => {
+    const run = runs.get(id);
+    if (run) Object.assign(run, { status: "stopped", completedAt: Date.now() });
+    return run;
+  });
+  const actualAgent = await vi.importActual<typeof import("@/lib/coding-agent")>("@/lib/coding-agent");
+  runner.teamSpawnSlot.mockImplementation(actualAgent.teamSpawnSlot);
+  runner.getDefaultDirectory.mockImplementation(actualAgent.getDefaultDirectory);
+  runner.suiteSandbox.mockResolvedValue({ bin: "/usr/bin/env", args: [], env: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: root } });
+  team = await import("@/lib/coding-team");
+});
+
+afterEach(() => {
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
+describe("a worker on a coding machine", () => {
+  it("gets its worktree's branch sent there, and its commits brought back onto it before the unchanged merge", async () => {
+    outcomes = [{ summary: PLAN }, { summary: "index done" }, { summary: "app done" }];
+    closes = [{ reached: true, commits: 2, detail: null }, { reached: true, commits: 1, detail: null }];
+    const board = await team.startTeam({ goal: "Build it", directory: "site", source: "owner" });
+    const done = await finished(board.id);
+    expect(done.status).toBe("done");
+    // Sent first, with the worktree the team made.
+    expect(remote.sendCheckout).toHaveBeenCalledTimes(2);
+    expect(remote.sendCheckout.mock.calls[0][0]).toEqual({ machine: BUILD, teamId: board.id, checkout: { path: `${PROJECT}/.clawbox/worktrees/t1-1`, branch: `clawbox/${board.id}-t1-1` } });
+    expect(workers().map((s) => s.machine)).toEqual([BUILD, BUILD]);
+    // Closed after it, bringing the work back, keyed on its run.
+    const closed = remote.closeCheckout.mock.calls.map((c) => c[0] as Record<string, unknown>);
+    expect(closed).toHaveLength(2);
+    expect(closed[0]).toMatchObject({ machine: BUILD, teamId: board.id, checkout: { path: `${PROJECT}/.clawbox/worktrees/t1-1` }, bringBack: true, runIds: ["run-00000002"] });
+    // …before the merge, which is the local one.
+    expect(remote.closeCheckout.mock.invocationCallOrder[0]).toBeLessThan(plumbing.mergeWorkerBranch.mock.invocationCallOrder[0]);
+    expect(plumbing.mergeWorkerBranch).toHaveBeenCalledWith(PROJECT, `clawbox/${board.id}-t1-1`, expect.any(String));
+    expect(done.log.some((e) => e.type === "note" && /ran on build-pc: 2 commits came back/.test(e.message))).toBe(true);
+    expect(done.runs.filter((r) => r.role === "worker").map((r) => r.machine)).toEqual(["build-pc", "build-pc"]);
+  });
+
+  it("is closed — wiped and released — when its run fails, and the failure counts as before", async () => {
+    outcomes = [{ summary: PLAN }, { status: "failed", error: "tests are red", exitCode: 1 }, { status: "failed", error: "still red", exitCode: 1 }];
+    const board = await team.startTeam({ goal: "Build it", directory: "site", source: "owner" });
+    const done = await finished(board.id);
+    // One close per worker run, each bringing its work back.
+    expect(workers().length).toBeGreaterThan(0);
+    expect(remote.closeCheckout).toHaveBeenCalledTimes(workers().length);
+    expect(remote.closeCheckout.mock.calls.every((c) => (c[0] as { bringBack: boolean }).bringBack)).toBe(true);
+    // Not a lost machine: no re-offer — the failure is the task's, as on the box.
+    expect(done.tasks[0].machineLoss).toBeUndefined();
+    expect(done.log.some((e) => e.type === "machine")).toBe(false);
+    expect(done.status).toBe("failed");
+  });
+
+  it("is closed when the team is stopped under it", async () => {
+    outcomes = [{ summary: PLAN }];
+    let open: () => void = () => {};
+    const board = await team.startTeam({ goal: "Build it", directory: "site", source: "owner" });
+    // Hold the worker's settle until the stop is in.
+    settleGate = new Promise<void>((resolve) => { open = resolve; });
+    for (let i = 0; i < 500 && workers().length === 0; i++) await new Promise((r) => setTimeout(r, 10));
+    expect(workers()).toHaveLength(1);
+    team.stopTeam(board.id);
+    open();
+    const done = await finished(board.id);
+    expect(done.status).toBe("stopped");
+    // The worker settles after the stop, and its workspace is closed then.
+    for (let i = 0; i < 500 && remote.closeCheckout.mock.calls.length === 0; i++) await new Promise((r) => setTimeout(r, 10));
+    expect(remote.closeCheckout).toHaveBeenCalledTimes(1);
+    expect(plumbing.mergeWorkerBranch).not.toHaveBeenCalled();
+    expect(remote.closeCheckout.mock.calls[0][0]).toMatchObject({ machine: BUILD, bringBack: true });
+  });
+});
+
+describe("a machine lost under a worker", () => {
+  it("re-offers the task on another machine, then on the box — never against its two tries, every commit kept", async () => {
+    outcomes = [
+      { summary: PLAN },
+      { status: "failed", error: "Connection to 203.0.113.7 closed by remote host.", exitCode: 255 },
+      { status: "failed", error: "Connection to 203.0.113.8 timed out", exitCode: 255 },
+      { summary: "index done", filesTouched: ["index.html"] },
+      { summary: "app done", filesTouched: ["app.js"] },
+    ];
+    // The first attempt's commit came back; the second's machine could not be reached at all.
+    closes = [{ reached: true, commits: 1, detail: null }, { reached: false, commits: 0, detail: "spare-pc could not be reached" }];
+    const board = await team.startTeam({ goal: "Build it", directory: "site", source: "owner" });
+    const done = await finished(board.id);
+    expect(done.status).toBe("done");
+    // build-pc, then the other machine, then the box; t2 lost nothing and goes to the free machine.
+    expect(workers().map((s) => s.machine ?? null)).toEqual([BUILD, SPARE, null, BUILD]);
+    const refs = done.runs.filter((r) => r.role === "worker");
+    expect(refs.map((r) => r.machine ?? null)).toEqual(["build-pc", "spare-pc", null, "build-pc"]);
+    expect(refs[2].placementNote).toBe("machine_lost");
+    // Each attempt starts from the lost one's branch: its commits are never left behind.
+    expect(plumbing.addWorkerWorktree.mock.calls.filter((c) => c[2] === "t1").map((c) => c.slice(3))).toEqual([[1], [2, `clawbox/${board.id}-t1-1`], [3, `clawbox/${board.id}-t1-2`]]);
+    // Three attempts, two of them lost machines: one counted try, accepted.
+    const t1 = done.tasks[0];
+    expect(t1.attempts).toBe(3);
+    expect(t1.machineLoss).toEqual({ machines: [BUILD.id, SPARE.id], branch: null });
+    const { countedAttempts } = await import("@/lib/coding-team-board");
+    expect(countedAttempts(t1)).toBe(1);
+    expect(t1.review?.verdict).toBe("accepted");
+    // Nothing of a lost attempt was merged on its own; only the attempt that finished, which carries them.
+    expect(plumbing.mergeWorkerBranch.mock.calls.map((c) => c[1])).toEqual([`clawbox/${board.id}-t1-3`, `clawbox/${board.id}-t2-1`]);
+    expect(done.log.filter((e) => e.type === "machine").map((e) => e.message)).toHaveLength(2);
+    expect(done.log.some((e) => e.type === "alert")).toBe(false);
+    // Every workspace was closed, the lost ones included.
+    expect(remote.closeCheckout).toHaveBeenCalledTimes(3);
+    expect(done.tasks[1].machineLoss).toBeUndefined();
+  });
+
+  it("puts a task whose start could not reach its machine on the box at once", async () => {
+    outcomes = [{ summary: PLAN }, { summary: "index done", filesTouched: ["index.html"] }, { summary: "app done", filesTouched: ["app.js"] }];
+    const { CodingAgentError, REMOTE_NOT_READY } = { ...(await import("@/lib/coding-agent")), ...(await import("@/lib/coding-machines-remote")) };
+    runner.startRun.mockImplementation(async (input: Record<string, unknown>) => {
+      if (input.machine) throw new CodingAgentError("not_ready", `Could not start claude-ds: The run was placed on build-pc, but ${REMOTE_NOT_READY}.`);
+      return fakeRun(input);
+    });
+    const board = await team.startTeam({ goal: "Build it", directory: "site", source: "owner" });
+    const done = await finished(board.id);
+    expect(done.status).toBe("done");
+    expect(remote.closeCheckout).toHaveBeenCalledWith(expect.objectContaining({ machine: BUILD, bringBack: false }));
+    for (const ref of done.runs.filter((r) => r.role === "worker")) {
+      expect(ref.machine).toBeUndefined();
+      expect(ref.placementNote).toBe("machine_lost");
+    }
+    expect(done.tasks.map((t) => t.attempts)).toEqual([1, 1]);
+  });
+});
+
+describe("a run that cannot be sent", () => {
+  it("stays on the box as not_remote_capable when its credential cannot travel — nothing is acquired or sent", async () => {
+    runner.remoteCapableRole.mockResolvedValue(false);
+    outcomes = [{ summary: PLAN }, { summary: "index done", filesTouched: ["index.html"] }, { summary: "app done", filesTouched: ["app.js"] }];
+    const board = await team.startTeam({ goal: "Build it", directory: "site", source: "owner" });
+    const done = await finished(board.id);
+    expect(done.status).toBe("done");
+    expect(runner.remoteCapableRole).toHaveBeenCalledWith("worker");
+    expect(remote.sendCheckout).not.toHaveBeenCalled();
+    expect(remote.closeCheckout).not.toHaveBeenCalled();
+    expect(workers().every((s) => !("machine" in s))).toBe(true);
+    expect(done.runs.filter((r) => r.role === "worker").map((r) => r.placementNote)).toEqual(["not_remote_capable", "not_remote_capable"]);
+  });
+
+  it("stays on the box with why when the machine does not take the checkout", async () => {
+    remote.sendCheckout.mockResolvedValue({ ok: false, note: "machine_busy", detail: "busy" });
+    outcomes = [{ summary: PLAN }, { summary: "index done", filesTouched: ["index.html"] }, { summary: "app done", filesTouched: ["app.js"] }];
+    const board = await team.startTeam({ goal: "Build it", directory: "site", source: "owner" });
+    const done = await finished(board.id);
+    expect(done.status).toBe("done");
+    expect(workers().every((s) => !("machine" in s))).toBe(true);
+    expect(done.runs.filter((r) => r.role === "worker").map((r) => r.placementNote)).toEqual(["machine_busy", "machine_busy"]);
+    expect(remote.closeCheckout).not.toHaveBeenCalled();
+  });
+});
+
+describe("a reviewer on a coding machine", () => {
+  it("gets the review checkout's branch there, and its workspace closed — nothing brought back — once the verdict is in", async () => {
+    runner.getRolePlacement.mockResolvedValue({ worker: "local", reviewer: "auto" });
+    outcomes = [{ summary: PLAN }, { summary: "index done", filesTouched: ["index.html"] }, { summary: "app done", filesTouched: ["app.js"] }];
+    plumbing.addWorkerWorktree.mockImplementation(async (dir: string, teamId: string, taskId: string, attempt: number) => ({ ok: true, path: `${dir}/.clawbox/worktrees/${taskId}-${attempt}`, branch: `clawbox/${teamId}-${taskId}-${attempt}` }));
+    const board = await team.startTeam({ goal: "Build it", directory: "site", source: "owner" });
+    const done = await finished(board.id);
+    expect(done.status).toBe("done");
+    expect(remote.sendCheckout).toHaveBeenCalledTimes(2);
+    expect(remote.sendCheckout.mock.calls[0][0]).toEqual({ machine: BUILD, teamId: board.id, checkout: { path: `${PROJECT}/.clawbox/worktrees/review-t1-1`, branch: `clawbox/${board.id}-review-t1-1` } });
+    const reviewer = starts.find((s) => (s.team as { role?: string }).role === "reviewer");
+    expect(reviewer?.machine).toEqual(BUILD);
+    expect(remote.closeCheckout).toHaveBeenCalledTimes(2);
+    expect(remote.closeCheckout.mock.calls[0][0]).toMatchObject({ machine: BUILD, checkout: { path: `${PROJECT}/.clawbox/worktrees/review-t1-1` }, bringBack: false });
+    // Closed once its verdict was in, before the next task's worker started.
+    expect(remote.closeCheckout.mock.invocationCallOrder[0]).toBeLessThan(runner.startRun.mock.invocationCallOrder[3]);
+    expect(done.tasks.map((t) => t.review?.verdict)).toEqual(["accepted", "accepted"]);
+  });
+});

@@ -1,0 +1,385 @@
+/**
+ * Remote execution (TASK-3655, src/lib/coding-machines-remote.ts): the
+ * checkout sent to a machine and closed after its run, and the spawn seam in
+ * src/lib/coding-agent.ts that runs a team's run placed on a machine through
+ * ssh. child_process is mocked — no host is reached — except where a case
+ * runs the remote bootstrap itself in a local `sh` to show what it does with
+ * the env block.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { EventEmitter } from "events";
+import fs from "fs";
+import os from "os";
+import path from "path";
+import { saveEnv } from "@/tests/helpers/env";
+
+vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
+
+const spawnMock = vi.hoisted(() => vi.fn());
+vi.mock("child_process", async (importOriginal) => ({ ...(await importOriginal<typeof import("child_process")>()), spawn: spawnMock }));
+
+const MACHINE = { id: "m-build001", name: "build-pc" };
+const TARGET = { machineId: MACHINE.id, name: MACHINE.name, host: "203.0.113.7", port: 22, user: "dev", hostKey: "203.0.113.7 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExampleOnly" };
+const machines = vi.hoisted(() => ({
+  acquireMachine: vi.fn(),
+  releaseMachine: vi.fn(),
+  getMachine: vi.fn(),
+  sshCommand: vi.fn(),
+  listMachines: vi.fn(async () => []),
+}));
+vi.mock("@/lib/coding-machines", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/coding-machines")>()), ...machines }));
+const BOX = { name: "ClawBox Coding Agent", email: "coding-agent@example.com" };
+vi.mock("@/lib/coding-git-identity", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/coding-git-identity")>()),
+  resolveCodingGitIdentity: vi.fn(async () => ({ ok: true as const, identity: { ...BOX, source: "placeholder" as const } })),
+}));
+// The run's own copy, its HEAD and its icon are git or upstream calls through
+// the mocked spawn: answered here, so the spawn under test is the only one.
+vi.mock("@/lib/coding-run-worktree", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/coding-run-worktree")>()),
+  addRunWorktree: vi.fn(async () => ({ ok: false as const, reason: "no_repository" as const, detail: "Not a git repository yet." })),
+}));
+vi.mock("@/lib/coding-git", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/coding-git")>()), headCommitShort: vi.fn(async () => null) }));
+vi.mock("@/lib/project-icon", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/project-icon")>()), ensureProjectIcon: vi.fn(async () => ({ icon: "skipped", favicon: false })) }));
+vi.mock("@/lib/coding-agent-notify", () => ({ announceCodingAgent: vi.fn(async () => undefined) }));
+
+/** What one spawned process was, and what it was given on stdin. */
+interface Spawned { bin: string; argv: string[]; env: Record<string, string>; stdin: string[]; stdinFile: string | null }
+let spawned: Spawned[];
+/** How each kind of process answers: an exit code, its stdout, bytes for a stdout FILE, stderr for a log fd. */
+type Answer = { code: number | null; stdout?: string; toFile?: string; stderrToFd?: string; never?: boolean };
+let answer: (s: Spawned) => Answer;
+
+/** The ssh script a call ran, by the name its `sh -c` was given. */
+const scriptOf = (s: Spawned) => /clawbox-(clone|run|harvest|wipe)/.exec(s.argv[s.argv.length - 1] ?? "")?.[1] ?? null;
+const sshCalls = (kind?: string) => spawned.filter((s) => s.argv.includes("--") && s.argv.some((a) => a.includes("203.0.113.7")) && (!kind || scriptOf(s) === kind));
+const gitCalls = () => spawned.filter((s) => path.basename(s.bin) === "git").map((s) => s.argv);
+
+function fakeSpawn(bin: string, argv: string[], opts: { env?: Record<string, string>; stdio?: unknown[] }): EventEmitter {
+  const stdio = opts.stdio ?? [];
+  const s: Spawned = { bin, argv, env: { ...(opts.env ?? {}) }, stdin: [], stdinFile: null };
+  // A file on stdin is read now: the caller closes its copy once spawn returns.
+  if (typeof stdio[0] === "number") s.stdinFile = fs.readFileSync(stdio[0] as number, "utf8");
+  spawned.push(s);
+  const a = answer(s);
+  if (a.toFile !== undefined && typeof stdio[1] === "number") fs.writeSync(stdio[1] as number, a.toFile);
+  if (a.stderrToFd !== undefined && typeof stdio[2] === "number") fs.writeSync(stdio[2] as number, a.stderrToFd);
+  const stream = () => Object.assign(new EventEmitter(), { setEncoding: () => {} });
+  const child = Object.assign(new EventEmitter(), {
+    stdout: stream(),
+    stderr: stream(),
+    stdin: Object.assign(new EventEmitter(), { write: (t: string) => { s.stdin.push(String(t)); return true; }, end: (t?: string) => { if (t) s.stdin.push(String(t)); } }),
+    kill: () => true,
+    pid: 2_000_000 + spawned.length,
+  });
+  if (!a.never) {
+    setImmediate(() => {
+      child.emit("spawn");
+      if (a.stdout) child.stdout.emit("data", Buffer.from(a.stdout));
+      child.emit("exit", a.code, null);
+      child.emit("close", a.code, null);
+    });
+  }
+  return child;
+}
+
+let base: string;
+let restore: () => void;
+
+beforeEach(() => {
+  restore = saveEnv("HOME", "CLAWBOX_ROOT", "XDG_RUNTIME_DIR", "CLAWBOX_AI_PROXY_URL");
+  base = fs.mkdtempSync(path.join(os.tmpdir(), "coding-remote-"));
+  process.env.HOME = path.join(base, "home");
+  process.env.CLAWBOX_ROOT = path.join(base, "home", "clawbox");
+  // No user bus: the run spawns without a scope of its own, as on a box without one.
+  process.env.XDG_RUNTIME_DIR = path.join(base, "no-runtime");
+  delete process.env.CLAWBOX_AI_PROXY_URL;
+  fs.mkdirSync(path.join(process.env.CLAWBOX_ROOT, "data"), { recursive: true });
+  spawned = [];
+  answer = () => ({ code: 0 });
+  spawnMock.mockReset();
+  spawnMock.mockImplementation(fakeSpawn);
+  machines.acquireMachine.mockReset().mockResolvedValue({ ok: true, target: TARGET });
+  machines.releaseMachine.mockReset().mockResolvedValue(true);
+  machines.getMachine.mockReset().mockResolvedValue({ ...TARGET, id: MACHINE.id, kind: "ssh", createdAt: 1, fingerprint: `SHA256:${"a".repeat(43)}` });
+  machines.sshCommand.mockReset().mockImplementation(async (_t: unknown, remoteArgv: string[]) => {
+    const { shellQuote } = await vi.importActual<typeof import("@/lib/coding-machines")>("@/lib/coding-machines");
+    return { bin: "ssh", argv: ["-F", "/dev/null", "-o", "BatchMode=yes", "-p", "22", "-l", "dev", "--", "203.0.113.7", remoteArgv.map(shellQuote).join(" ")], env: { PATH: "/usr/bin:/bin", HOME: "/home/test", LC_ALL: "C" }, cleanup: vi.fn() };
+  });
+  // A fresh remote state per case (it lives in the process store, like the live runs).
+  (globalThis as unknown as Record<symbol, Map<string, unknown> | undefined>)[Symbol.for("clawbox.process-store")]?.delete("coding-machines-remote");
+  vi.resetModules();
+});
+
+afterEach(() => {
+  restore();
+  fs.rmSync(base, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+});
+
+/** A worker's worktree folder on disk, as the team makes it. */
+function worktree(name = "t1-1"): { path: string; branch: string } {
+  const dir = path.join(base, "project", ".clawbox", "worktrees", name);
+  fs.mkdirSync(dir, { recursive: true });
+  return { path: dir, branch: `clawbox/team-abcdefgh-${name}` };
+}
+
+describe("sending a checkout", () => {
+  it("acquires the machine as its workspace's holder, bundles the branch, sends it on ssh's stdin and clones it there", async () => {
+    const remote = await import("@/lib/coding-machines-remote");
+    const wt = worktree();
+    answer = (s) => {
+      if (path.basename(s.bin) === "git") {
+        const at = s.argv.indexOf("create");
+        if (at > 0) fs.writeFileSync(s.argv[at + 1], "BUNDLE-OUT");
+        return { code: 0 };
+      }
+      return { code: 0, stdout: "CBM:sent\n" };
+    };
+    const sent = await remote.sendCheckout({ machine: MACHINE, teamId: "team-abcdefgh", checkout: wt });
+    expect(sent).toEqual({ ok: true, name: "team-abcdefgh-t1-1" });
+    expect(machines.acquireMachine).toHaveBeenCalledWith(MACHINE.id, "coding-team:team-abcdefgh-t1-1");
+    const bundle = gitCalls()[0];
+    expect(bundle.slice(0, 4)).toEqual(["-C", wt.path, "bundle", "create"]);
+    expect(bundle[5]).toBe("refs/heads/clawbox/team-abcdefgh-t1-1");
+    const clone = sshCalls("clone");
+    expect(clone).toHaveLength(1);
+    expect(clone[0].stdinFile).toBe("BUNDLE-OUT");
+    expect(clone[0].argv[clone[0].argv.length - 1]).toContain("team-abcdefgh-t1-1 clawbox/team-abcdefgh-t1-1");
+    // Nothing left beside the worktree, and the machine stays held for the run.
+    expect(fs.readdirSync(path.dirname(wt.path)).filter((f) => f.endsWith(".bundle"))).toEqual([]);
+    expect(machines.releaseMachine).not.toHaveBeenCalled();
+  });
+
+  it("wipes and releases a machine that did not take the branch, and says why the run goes to the box", async () => {
+    const remote = await import("@/lib/coding-machines-remote");
+    answer = (s) => (path.basename(s.bin) === "git" ? (fs.writeFileSync(s.argv[s.argv.indexOf("create") + 1], "B"), { code: 0 }) : scriptOf(s) === "clone" ? { code: 255 } : { code: 0, stdout: "CBM:wiped\n" });
+    const sent = await remote.sendCheckout({ machine: MACHINE, teamId: "team-abcdefgh", checkout: worktree() });
+    expect(sent).toMatchObject({ ok: false, note: "machine_lost" });
+    expect(sshCalls("wipe")).toHaveLength(1);
+    expect(machines.releaseMachine).toHaveBeenCalledWith(MACHINE.id, "coding-team:team-abcdefgh-t1-1");
+  });
+
+  it("sends nothing to a machine someone else holds", async () => {
+    const remote = await import("@/lib/coding-machines-remote");
+    machines.acquireMachine.mockResolvedValue({ ok: false, reason: "busy" });
+    expect(await remote.sendCheckout({ machine: MACHINE, teamId: "team-abcdefgh", checkout: worktree() })).toMatchObject({ ok: false, note: "machine_busy" });
+    expect(spawned).toEqual([]);
+    expect(machines.releaseMachine).not.toHaveBeenCalled();
+  });
+});
+
+describe("closing a checkout", () => {
+  const BASE = "a".repeat(40);
+  /** The machine and git as a worker that made commits finds them: harvest bundles them, fetch and fast-forward take them. */
+  function cameBack(commits: number): void {
+    answer = (s) => {
+      if (path.basename(s.bin) === "git") {
+        if (s.argv.includes("rev-parse")) return { code: 0, stdout: `${BASE}\n` };
+        if (s.argv.includes("rev-list")) return { code: 0, stdout: `${commits}\n` };
+        return { code: 0 };
+      }
+      if (scriptOf(s) === "harvest") return { code: 0, toFile: commits > 0 ? "BUNDLE-IN" : "" };
+      return { code: 0, stdout: "CBM:wiped\n" };
+    };
+  }
+
+  it("brings the worker's commits back — leftovers committed there as the box — fast-forwards its branch, then wipes and releases", async () => {
+    const remote = await import("@/lib/coding-machines-remote");
+    const wt = worktree();
+    cameBack(2);
+    const closed = await remote.closeCheckout({ machine: MACHINE, teamId: "team-abcdefgh", checkout: wt, bringBack: true, message: "Coding agent: run-abc" });
+    expect(closed).toEqual({ reached: true, commits: 2, detail: null });
+    const harvest = sshCalls("harvest")[0];
+    // The script gets the workspace, the commit it started from and the message; the box's identity comes on stdin.
+    expect(harvest.argv[harvest.argv.length - 1]).toContain(`team-abcdefgh-t1-1 ${BASE} 'Coding agent: run-abc'`);
+    expect(harvest.stdin.join("")).toBe(`GIT_AUTHOR_NAME=${BOX.name}\nGIT_AUTHOR_EMAIL=${BOX.email}\nGIT_COMMITTER_NAME=${BOX.name}\nGIT_COMMITTER_EMAIL=${BOX.email}\n\n`);
+    const git = gitCalls();
+    const fetch = git.find((a) => a.includes("fetch"))!;
+    expect(fetch.slice(0, 2)).toEqual(["-C", wt.path]);
+    expect(fetch[fetch.length - 1]).toBe("HEAD");
+    expect(git.some((a) => a.join(" ").includes("merge --ff-only -q FETCH_HEAD"))).toBe(true);
+    // In that order: harvest, fetch, fast-forward, wipe.
+    const order = spawned.map((s) => scriptOf(s) ?? s.argv.find((a) => ["rev-parse", "fetch", "rev-list", "merge"].includes(a)));
+    expect(order).toEqual(["rev-parse", "harvest", "fetch", "rev-list", "merge", "wipe"]);
+    expect(machines.releaseMachine).toHaveBeenCalledWith(MACHINE.id, "coding-team:team-abcdefgh-t1-1");
+    expect(fs.readdirSync(path.dirname(wt.path)).filter((f) => f.endsWith(".bundle"))).toEqual([]);
+  });
+
+  it("still wipes and releases when the machine drops on the way back, and says it was not reached", async () => {
+    const remote = await import("@/lib/coding-machines-remote");
+    cameBack(1);
+    const inner = answer;
+    answer = (s) => (scriptOf(s) === "harvest" ? { code: 255 } : inner(s));
+    const closed = await remote.closeCheckout({ machine: MACHINE, teamId: "team-abcdefgh", checkout: worktree(), bringBack: true });
+    expect(closed).toMatchObject({ reached: false, commits: 0 });
+    expect(gitCalls().some((a) => a.includes("fetch"))).toBe(false);
+    expect(sshCalls("wipe")).toHaveLength(1);
+    expect(machines.releaseMachine).toHaveBeenCalledTimes(1);
+  });
+
+  it("wipes and releases without bringing anything back for a reviewer or a stopped run, and forgets the run's connection", async () => {
+    const remote = await import("@/lib/coding-machines-remote");
+    cameBack(0);
+    const wt = worktree("review-t1-1");
+    await remote.prepareRemoteSpawn({ id: "run-rev00001", machine: MACHINE, team: { id: "team-abcdefgh" }, directory: wt.path, provider: "anthropic" });
+    const prepared = await machines.sshCommand.mock.results[0].value as { cleanup: ReturnType<typeof vi.fn> };
+    expect(remote.remoteSpawnOf("run-rev00001")).toMatchObject({ name: "team-abcdefgh-review-t1-1" });
+    const closed = await remote.closeCheckout({ machine: MACHINE, teamId: "team-abcdefgh", checkout: { path: wt.path }, bringBack: false, runIds: ["run-rev00001"] });
+    expect(closed).toEqual({ reached: true, commits: 0, detail: null });
+    expect(sshCalls("harvest")).toEqual([]);
+    expect(sshCalls("wipe")).toHaveLength(1);
+    expect(remote.remoteSpawnOf("run-rev00001")).toBeNull();
+    expect(prepared.cleanup).toHaveBeenCalled();
+    expect(machines.releaseMachine).toHaveBeenCalledWith(MACHINE.id, "coding-team:team-abcdefgh-review-t1-1");
+    // A later Resume of that run is never prepared into the wiped workspace (nor holds the machine again).
+    const acquired = machines.acquireMachine.mock.calls.length;
+    await remote.prepareRemoteSpawn({ id: "run-rev00001", machine: MACHINE, team: { id: "team-abcdefgh" }, directory: wt.path, provider: "anthropic" });
+    expect(remote.remoteSpawnOf("run-rev00001")).toBeNull();
+    expect(machines.acquireMachine.mock.calls.length).toBe(acquired);
+  });
+
+  it("never re-acquires an EC2 machine it no longer knows the way to: released, not reached", async () => {
+    const remote = await import("@/lib/coding-machines-remote");
+    machines.getMachine.mockResolvedValue({ id: MACHINE.id, name: MACHINE.name, kind: "ec2" });
+    const closed = await remote.closeCheckout({ machine: MACHINE, teamId: "team-abcdefgh", checkout: worktree(), bringBack: true });
+    expect(closed.reached).toBe(false);
+    expect(machines.acquireMachine).not.toHaveBeenCalled();
+    expect(spawned).toEqual([]);
+    expect(machines.releaseMachine).toHaveBeenCalledTimes(1);
+  });
+
+  it("reads a machine lost under a run off its record, and nothing else as one", async () => {
+    const { remoteRunLost, REMOTE_NOT_READY } = await import("@/lib/coding-machines-remote");
+    expect(remoteRunLost({ machine: MACHINE, status: "failed", exitCode: 255 })).toBe(true);
+    expect(remoteRunLost({ machine: MACHINE, status: "failed", exitCode: null, error: `Could not start claude-ds: x, but ${REMOTE_NOT_READY}.` })).toBe(true);
+    expect(remoteRunLost({ machine: MACHINE, status: "failed", exitCode: 1 })).toBe(false);
+    expect(remoteRunLost({ machine: MACHINE, status: "stopped", exitCode: 255 })).toBe(false);
+    expect(remoteRunLost({ machine: MACHINE, status: "completed", exitCode: 255 })).toBe(false);
+    expect(remoteRunLost({ status: "failed", exitCode: 255 })).toBe(false);
+  });
+});
+
+describe("the env block on the machine", () => {
+  it("is exported by the bootstrap and never written to a file there; claude reads the task after it", async () => {
+    const remote = await import("@/lib/coding-machines-remote");
+    const real = await vi.importActual<typeof import("child_process")>("child_process");
+    const home = path.join(base, "remote-home");
+    const ws = path.join(home, remote.REMOTE_WORK_DIR, "team-abcdefgh-t1-1");
+    fs.mkdirSync(path.join(ws, "repo"), { recursive: true });
+    fs.mkdirSync(path.join(home, ".local", "bin"), { recursive: true });
+    // A stand-in for claude: what it was given, as a run would see it.
+    fs.writeFileSync(path.join(home, ".local", "bin", "claude"), "#!/bin/sh\nprintf 'key=%s args=%s cmdline=' \"$ANTHROPIC_API_KEY\" \"$*\"\ntr '\\0' ' ' < /proc/$$/cmdline 2>/dev/null\nprintf ' task='\ncat\n", { mode: 0o755 });
+    const secret = "sk-ant-api03-EXAMPLE-ONLY-0123456789";
+    const block = remote.envBlock(remote.remoteRunEnv({ credential: { kind: "api_key", secret }, model: "claude-sonnet-5-5", effort: "high" }));
+    const out = real.spawnSync("sh", ["-c", remote.RUN_SCRIPT, "clawbox-run", "team-abcdefgh-t1-1", "claude", "-p"], { env: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: home } as unknown as NodeJS.ProcessEnv, input: `${block}the task\n`, encoding: "utf8" });
+    expect(out.status).toBe(0);
+    expect(out.stdout).toContain(`key=${secret} args=-p`);
+    expect(out.stdout).toMatch(/ task=the task\n$/);
+    // Not in its argv…
+    expect(out.stdout.split(" task=")[0].split("cmdline=")[1] ?? "").not.toContain(secret);
+    // …and in no file under the SSH user's home: only the PID beside the workspace.
+    const files: string[] = [];
+    const walk = (dir: string) => { for (const e of fs.readdirSync(dir, { withFileTypes: true })) { const p = path.join(dir, e.name); if (e.isDirectory()) walk(p); else files.push(p); } };
+    walk(home);
+    expect(files.filter((f) => fs.readFileSync(f, "utf8").includes(secret))).toEqual([]);
+    expect(fs.readFileSync(path.join(ws, "pid"), "utf8").trim()).toMatch(/^\d+$/);
+  });
+});
+
+describe("the spawn of a team's run placed on a machine", () => {
+  const TOKEN = "cbx-token-0123456789abcdef";
+  let lib: typeof import("@/lib/coding-agent");
+
+  async function readyBox(): Promise<void> {
+    const home = process.env.HOME!;
+    const root = process.env.CLAWBOX_ROOT!;
+    fs.mkdirSync(path.join(home, ".local", "bin"), { recursive: true });
+    for (const bin of ["claude", "claude-ds"]) fs.writeFileSync(path.join(home, ".local", "bin", bin), "#!/usr/bin/env bash\nexit 0\n", { mode: 0o755 });
+    fs.writeFileSync(path.join(root, "data", "config.json"), JSON.stringify({ clawai_token: TOKEN, coding_agent_enabled: true }));
+    const project = path.join(root, "data", "code-projects", "site");
+    fs.mkdirSync(project, { recursive: true });
+    fs.writeFileSync(path.join(project, "project.json"), JSON.stringify({ projectId: "site", name: "site" }));
+    lib = await import("@/lib/coding-agent");
+  }
+
+  afterEach(async () => {
+    await lib?._resetCodingAgentStateForTests();
+  });
+
+  const team = { id: "team-abcdefgh", role: "worker" as const, taskId: "t1" };
+  /** The harness's own spawn: the run's, not a git call. */
+  const harness = () => spawned.filter((s) => s.argv.some((a) => a.endsWith("claude-ds")) || s.argv.includes("ssh"));
+
+  it("runs ssh with the run's own argv as it makes sense there — the env block first on stdin, never in argv or the process env", async () => {
+    await readyBox();
+    answer = () => ({ code: 0, never: true });
+    const run = await lib.startRun({ task: "Scaffold index.html", projectId: "site", source: "owner", team, machine: MACHINE });
+    expect(run.machine).toEqual(MACHINE);
+    const [s] = harness();
+    expect(s).toBeDefined();
+    // setpriv's capability drop, then ssh to the machine — never the wrapper.
+    expect(s.argv).toContain("ssh");
+    expect(s.argv.some((a) => a.endsWith("claude-ds"))).toBe(false);
+    const word = s.argv[s.argv.length - 1];
+    expect(word.startsWith("sh -c ")).toBe(true);
+    expect(word).toContain("clawbox-run team-abcdefgh-site claude -p --verbose --output-format stream-json --permission-mode acceptEdits");
+    expect(word).toContain("THIS RUN IS ON A CODING MACHINE");
+    for (const boxOnly of ["--mcp-config", "--add-dir", "--settings ", process.env.CLAWBOX_ROOT!]) expect(word).not.toContain(boxOnly);
+    expect(word).toContain("--allowedTools 'Bash(*)'");
+    // The credential: on stdin only.
+    expect(s.argv.join(" ")).not.toContain(TOKEN);
+    expect(JSON.stringify(s.env)).not.toContain(TOKEN);
+    expect(Object.keys(s.env).filter((k) => /^(ANTHROPIC|CLAUDE|CLAWBOX)_/.test(k))).toEqual([]);
+    expect(s.env.PATH).toBe("/usr/bin:/bin");
+    const block = s.stdin[0];
+    expect(block).toContain(`ANTHROPIC_AUTH_TOKEN=${TOKEN}\n`);
+    expect(block).toContain("ANTHROPIC_BASE_URL=https://clawbox.com/api/ai/anthropic\n");
+    expect(block).toContain("ANTHROPIC_MODEL=deepseek-v4-flash\n");
+    expect(block).toContain("GIT_AUTHOR_NAME=ClawBox Coding Agent\n");
+    expect(block.endsWith("\n\n")).toBe(true);
+    // Then the task, as the run's first turn.
+    expect(s.stdin[1]).toContain("Scaffold index.html");
+    // And the token is scrubbed from anything the run says.
+    const { redactForRun } = await import("@/lib/secret-redact");
+    expect(redactForRun(run.id, `echoed ${TOKEN}`)).not.toContain(TOKEN);
+  });
+
+  it("is not retried by the run's transient retry when its machine dropped it, and records no harness fault for the box", async () => {
+    await readyBox();
+    answer = (s) => (s.argv.includes("ssh") ? { code: 255, stderrToFd: "client_loop: send disconnect: Connection reset by peer (ECONNRESET)\n" } : { code: 0 });
+    const run = await lib.startRun({ task: "Scaffold index.html", projectId: "site", source: "owner", team, machine: MACHINE });
+    for (let i = 0; i < 500 && lib.getRun(run.id)?.status === "running"; i++) await new Promise((r) => setTimeout(r, 10));
+    const settled = lib.getRun(run.id)!;
+    expect(settled.status).toBe("failed");
+    expect(settled.exitCode).toBe(255);
+    expect(settled.retries).toBe(0);
+    expect(settled.failureKind ?? null).toBeNull();
+    expect(harness()).toHaveLength(1);
+    const { remoteRunLost } = await import("@/lib/coding-machines-remote");
+    expect(remoteRunLost(settled)).toBe(true);
+  });
+
+  it("never starts on the box when its machine cannot be reached", async () => {
+    await readyBox();
+    machines.acquireMachine.mockResolvedValue({ ok: false, reason: "unreachable" });
+    await expect(lib.startRun({ task: "Scaffold index.html", projectId: "site", source: "owner", team, machine: MACHINE })).rejects.toThrow(/could not be reached/);
+    expect(harness()).toEqual([]);
+  });
+
+  it("changes nothing for a run with no machine: the wrapper, its env, the task first on stdin, no ssh prepared", async () => {
+    await readyBox();
+    answer = () => ({ code: 0, never: true });
+    const run = await lib.startRun({ task: "Scaffold index.html", projectId: "site", source: "owner", team });
+    expect(run).not.toHaveProperty("machine");
+    const [s] = harness();
+    expect(s.argv.some((a) => a.endsWith("claude-ds"))).toBe(true);
+    expect(s.argv).not.toContain("ssh");
+    expect(s.argv).toContain("--add-dir");
+    expect(s.env.CLAUDE_DS_PROVIDER).toBe("clawbox-ai");
+    expect(s.env.HOME).toBe(process.env.HOME);
+    expect(s.stdin[0]).toContain("Scaffold index.html");
+    expect(s.stdin.join("")).not.toContain(TOKEN);
+    expect(machines.sshCommand).not.toHaveBeenCalled();
+    expect(machines.acquireMachine).not.toHaveBeenCalled();
+  });
+});
