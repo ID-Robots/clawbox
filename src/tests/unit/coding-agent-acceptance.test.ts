@@ -995,6 +995,26 @@ describe("a given deliverable, with a list", () => {
     expect(run.attempts.map((a) => a.reason)).toEqual(["app.js was not created.", null]);
     expect(noticesOf(run.id)).toHaveLength(1);
   });
+
+  it("still missing after the round: gave_up with the decision inbox's \"try again?\", as giveUp asks it (TASK-3449)", async () => {
+    checkerAnswers(1, { c1: "pass" });
+    checkerAnswers(2, { c1: "pass" });
+    const started = await lib.startRun({
+      task: "build",
+      projectId: "site",
+      source: "owner",
+      deliverable: { kind: "paths", paths: ["app.js"] },
+      acceptance: [GIVEN[0]],
+    });
+    const run = await settledForGood(started.id);
+
+    expect(run.status).toBe("gave_up");
+    expect(run.acceptance?.results.map((r) => [r.id, r.result])).toEqual([["c1", "pass"], ["deliverable", "fail"]]);
+    const { listDecisions } = await import("@/lib/coding-decisions");
+    expect(listDecisions({ status: "open" }).filter((d) => d.runId === run.id)).toEqual([
+      expect.objectContaining({ key: `deliverable:${run.id}`, reason: "deliverableMissing", effect: "resumeRun", params: { attempts: 2 } }),
+    ]);
+  });
 });
 
 describe("the settings", () => {

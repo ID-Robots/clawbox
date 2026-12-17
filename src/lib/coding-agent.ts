@@ -13519,6 +13519,11 @@ async function giveUpOnChecks(origin: CodingRun, finished: CodingRun, failed: Re
   persist(true);
   console.error(`[coding-agent] ${origin.id} gave up: acceptance checks still failing (${failed.map((f) => f.id).join(", ")})`);
   announceGatedRun(origin);
+  // The decision inbox: a missed deliverable is still giveUp's "try again?",
+  // now that the checker judges it — unless the cap's stop opened its own entry.
+  if (!origin.team && !origin.reviewLoopOf && !origin.fixRounds?.stop && failed.some((f) => f.id === DELIVERABLE_CHECK_ID)) {
+    openDecision(deliverableDecision({ runId: origin.id, projectId: origin.projectId, attempts: origin.attempts.length }));
+  }
   await settleRunCopies(finished);
 }
 
