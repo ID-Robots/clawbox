@@ -693,6 +693,13 @@ describe("a builder's secret in its checker's evidence", () => {
     expect(run.acceptance?.state).toBe("passed");
     expect(run.acceptance?.results[0].evidence).toBe("token.txt holds <secret:DEPLOY_TOKEN>");
     expect(JSON.stringify(run)).not.toContain(TOKEN);
+    // The checker's own record and report, written before its answer is read,
+    // are scrubbed with the builder's values as well.
+    const checker = lib.getRun(run.acceptance!.checkerRunId!)!;
+    expect(checker.resultText ?? checker.summary).toContain("token.txt holds <secret:DEPLOY_TOKEN>");
+    expect(JSON.stringify(checker)).not.toContain(TOKEN);
+    const { artifactsDir } = await import("@/lib/coding-agent-artifacts");
+    expect(fs.readFileSync(path.join(artifactsDir(checker.id), "report.md"), "utf-8")).not.toContain(TOKEN);
   });
 });
 

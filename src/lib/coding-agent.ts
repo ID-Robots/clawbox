@@ -8450,7 +8450,7 @@ async function prepareRunSecrets(run: CodingRun): Promise<ResolvedRunSecrets> {
   await prepareRunMcp(run, project);
   // …and who its own commits are authored as.
   await prepareRunGitIdentity(run);
-  registerRunRedaction(run.id);
+  registerRunRedaction(run.id, run.acceptanceOf);
   run.secretNames = resolved.names;
   if (resolved.names.length > 0) pushProgress(run, RUNNER_STEP.secretsInjected(resolved.names));
   // Said in the run's own feed rather than only in the log: an entry the owner
@@ -8639,8 +8639,11 @@ async function prepareRunOpenAIKey(run: CodingRun): Promise<void> {
  * the harness's environment too, so a run that echoes it must not get it onto
  * the record.
  */
-function registerRunRedaction(runId: string): void {
+function registerRunRedaction(runId: string, acceptanceOf?: string | null): void {
   const list = Object.entries(runSecretEnv.get(runId) ?? {}).map(([name, value]) => ({ name, value }));
+  // An acceptance checker: the builder's kept values too (acceptanceScrub). It
+  // may quote what the builder's work holds, a value it was never handed.
+  if (acceptanceOf) list.push(...(acceptanceScrub.get(acceptanceOf) ?? []));
   const account = runAnthropicCredential.get(runId);
   if (account?.credential.secret) list.push({ name: "ANTHROPIC_ACCOUNT", value: account.credential.secret });
   const openaiKey = runOpenAIKey.get(runId);
@@ -8673,7 +8676,7 @@ function restoreRunSecrets(runId: string, env: Record<string, string>, account?:
   if (account) runAnthropicCredential.set(runId, account);
   if (openaiKey) runOpenAIKey.set(runId, openaiKey);
   if (mcp) runMcpPlan.set(runId, mcp);
-  registerRunRedaction(runId);
+  registerRunRedaction(runId, loadRuns().find((r) => r.id === runId)?.acceptanceOf);
 }
 
 /** Every table, emptied for one run. The settle path's own step, and the undo
@@ -13431,7 +13434,8 @@ const finishStepScrub = new Map<string, readonly RunSecret[]>();
  * The builder's secret values, kept from its settle until its acceptance
  * checker's answer has been scrubbed with them (settleAcceptanceChecker): the
  * builder's own redaction table is dropped when it settles, and the checker
- * may quote what the builder's work holds. Never handed to the checker.
+ * may quote what the builder's work holds. Never handed to the checker: only
+ * its redaction table holds them (registerRunRedaction).
  */
 const acceptanceScrub = new Map<string, readonly RunSecret[]>();
 
