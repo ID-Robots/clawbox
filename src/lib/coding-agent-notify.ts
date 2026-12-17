@@ -115,8 +115,8 @@ async function notifyDesktop(run: CodingRun, message: string): Promise<void> {
   }
 }
 
-/** The shared Telegram fan-out (src/lib/owner-telegram.ts), logged as this module's. */
-function notifyTelegram(message: string): Promise<void> {
+/** The shared Telegram fan-out (src/lib/owner-telegram.ts), logged as this module's; true when a message really went out. */
+function notifyTelegram(message: string): Promise<boolean> {
   return notifyOwnerTelegram(message, "coding-agent");
 }
 
@@ -881,8 +881,8 @@ export async function announceCloudBudget(status: CloudBudgetStatus): Promise<bo
     console.error("[coding-machines] desktop notice failed:", err instanceof Error ? err.message : err);
   }
   try {
-    await notifyTelegram(message);
-    delivered = true;
+    // No bot, nobody approved or every send refused is no delivery.
+    if (await notifyTelegram(message)) delivered = true;
   } catch (err) {
     console.error("[coding-machines] telegram notice failed:", err instanceof Error ? err.message : err);
   }

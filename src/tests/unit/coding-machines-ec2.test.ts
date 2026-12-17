@@ -69,6 +69,8 @@ const aws = vi.hoisted(() => {
     endlessPages: false,
     imagesFail: "",
     template: null as { VersionNumber: number; ImageId: string } | null,
+    /** Runs before each call reaches the fake: the moment between two AWS calls (a throw is AWS failing it). */
+    hook: null as ((op: string, input: SendInput) => void | Promise<void>) | null,
   };
   const fail = (name: string) => Object.assign(new Error(`${name}: request by account 111122223333 was refused`), { name, $metadata: { httpStatusCode: 400 } });
   const clone = (i: FakeInstance): FakeInstance => ({ ...JSON.parse(JSON.stringify(i)), LaunchTime: new Date(i.LaunchTime) });
@@ -160,6 +162,7 @@ vi.mock("@aws-sdk/client-ec2", () => {
       aws.state.configs.push(config);
     }
     async send(c: { op: string; input: Record<string, unknown> }) {
+      await aws.state.hook?.(c.op, c.input as SendInput);
       return aws.send(c.op, c.input as SendInput);
     }
     destroy() {}
@@ -252,7 +255,7 @@ beforeEach(async () => {
   root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "clawbox-ec2-")));
   fs.mkdirSync(path.join(root, "data"), { recursive: true });
   process.env.CLAWBOX_ROOT = root;
-  Object.assign(aws.state, { instances: [], calls: [], configs: [], lie: false, runFails: {}, describeFails: "", next: 0, hiddenFor: {}, endlessPages: false, imagesFail: "", template: null });
+  Object.assign(aws.state, { instances: [], calls: [], configs: [], lie: false, runFails: {}, describeFails: "", next: 0, hiddenFor: {}, endlessPages: false, imagesFail: "", template: null, hook: null });
   host.machines = [MACHINE];
   host.ssh.mockReset();
   host.ssh.mockResolvedValue(null);
@@ -520,6 +523,66 @@ describe("warm instances, idle stop and lifetime", () => {
     expect(ops("StartInstances")).toHaveLength(1);
     expect(stateOf(instance.InstanceId)).toBe("stopped");
   });
+
+  it.skipIf(process.getuid?.() === 0)("never hands out a started instance whose stop failed while it is not counted, and the sweep stops it", async () => {
+    await ec2.ec2Acquire(MACHINE, "run-a");
+    await ec2.ec2Release(MACHINE, "run-a");
+    const instance = aws.state.instances[0];
+    instance.State.Name = "stopped";
+    await budget.ledgerStopped(instance.InstanceId, Date.now());
+    aws.state.hook = (op) => {
+      if (op === "StopInstances") throw Object.assign(new Error("InternalError"), { name: "InternalError", $metadata: { httpStatusCode: 500 } });
+    };
+    fs.chmodSync(path.join(root, "data"), 0o500);
+    try {
+      expect(await ec2.ec2Acquire(MACHINE, "run-b")).toEqual({ ok: false, reason: "ledger_unwritable" });
+      // Started, and the stop after the failed count failed too: it runs uncounted.
+      expect(stateOf(instance.InstanceId)).toBe("running");
+      // Its run still cannot be recorded: not handed out (a launch is tried, and refused, instead).
+      expect(await ec2.ec2Acquire(MACHINE, "run-c")).toEqual({ ok: false, reason: "ledger_unwritable" });
+      aws.state.hook = null;
+      await ec2.sweepEc2Machines();
+    } finally {
+      fs.chmodSync(path.join(root, "data"), 0o700);
+    }
+    expect(stateOf(instance.InstanceId)).toBe("stopped");
+  });
+
+  it("keeps counting an instance missing from the list until AWS says by name that it is gone", async () => {
+    await ec2.ec2Acquire(MACHINE, "run-a");
+    await ec2.ec2Release(MACHINE, "run-a");
+    const instance = aws.state.instances[0];
+    const id = instance.InstanceId;
+    // Missing from the box's list, yet AWS still has it: counted on.
+    instance.Tags = instance.Tags.map((t) => (t.Key === "clawbox-coding" ? { ...t, Value: OTHER_BOX } : t));
+    await ec2.sweepEc2Machines();
+    expect(budget.liveLedgerInstances(await budget.readCloudLedger()).has(id)).toBe(true);
+    // AWS answers the named Describe InvalidInstanceID.NotFound: closed.
+    aws.state.instances = [];
+    await ec2.sweepEc2Machines();
+    expect(budget.liveLedgerInstances(await budget.readCloudLedger()).has(id)).toBe(false);
+  });
+
+  it("refuses a warm start and a launch before AWS when the ledger has no room to count them", async () => {
+    await ec2.ec2Acquire(MACHINE, "run-a");
+    await ec2.ec2Release(MACHINE, "run-a");
+    const instance = aws.state.instances[0];
+    await ec2.sweepEc2Machines(Date.now() + 21 * MIN);
+    expect(stateOf(instance.InstanceId)).toBe("stopped");
+    // Full: this month's entries, each still counting.
+    const at = Date.now() - MIN;
+    await budget.updateCloudLedger((entries) => {
+      for (let n = 0; n < 5_000; n++) {
+        entries.push({ instanceId: `i-${n.toString(16).padStart(17, "0")}`, machineId: MACHINE.id, type: "t3.large", volumeGb: 0, startedAt: at, stoppedAt: at, terminatedAt: at });
+      }
+    });
+    aws.state.calls = [];
+    expect(await ec2.ec2Acquire(MACHINE, "run-b")).toEqual({ ok: false, reason: "ledger_unwritable" });
+    expect(ops("StartInstances")).toEqual([]);
+    instance.State.Name = "terminated";
+    expect(await ec2.ec2Acquire(MACHINE, "run-c")).toEqual({ ok: false, reason: "ledger_unwritable" });
+    expect(ops("RunInstances")).toEqual([]);
+  });
 });
 
 describe("the cloud budget's cap", () => {
@@ -536,6 +599,33 @@ describe("the cloud budget's cap", () => {
     expect(await ec2.ec2Acquire(MACHINE, "run-b")).toEqual({ ok: false, reason: "budget_capped" });
     expect(ops("RunInstances")).toEqual([]);
     expect(ops("StartInstances")).toEqual([]);
+  });
+
+  it("is asked again right before a warm start, after its describe, and before each launch attempt", async () => {
+    await ec2.ec2Acquire(MACHINE, "run-a");
+    await ec2.ec2Release(MACHINE, "run-a");
+    const instance = aws.state.instances[0];
+    await ec2.sweepEc2Machines(Date.now() + 21 * MIN);
+    expect(stateOf(instance.InstanceId)).toBe("stopped");
+    // Lowered while the start's own describe is out.
+    aws.state.hook = async (op, input) => {
+      if (op === "DescribeInstances" && input.InstanceIds) await budget.setCloudBudgetConfig({ capEur: 0 });
+    };
+    aws.state.calls = [];
+    expect(await ec2.ec2Acquire(MACHINE, "run-b")).toEqual({ ok: false, reason: "budget_capped" });
+    expect(ops("StartInstances")).toEqual([]);
+
+    // A launch: the first type has no capacity, and the cap is lowered while AWS says so.
+    aws.state.hook = null;
+    await budget.setCloudBudgetConfig({ capEur: 200 });
+    instance.State.Name = "terminated";
+    aws.state.runFails["t3.large"] = "InsufficientInstanceCapacity";
+    aws.state.hook = async (op) => {
+      if (op === "RunInstances") await budget.setCloudBudgetConfig({ capEur: 0 });
+    };
+    aws.state.calls = [];
+    expect(await ec2.ec2Acquire(MACHINE, "run-c")).toEqual({ ok: false, reason: "budget_capped" });
+    expect(ops("RunInstances").map((c) => c.input.InstanceType)).toEqual(["t3.large"]);
   });
 });
 

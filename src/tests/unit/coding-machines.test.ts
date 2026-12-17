@@ -215,6 +215,12 @@ describe("reading a host's key", () => {
     for (const good of ["2001:db8::1", "2001:db8:1::abcd", "1:2:3:4:5:6:7:8", "::ffff:192.0.2.1"]) expect(isMachineHost(good)).toBe(true);
   });
 
+  it("takes an IPv4 tail only as an IPv6 address's last part, never before `::`", async () => {
+    const { isMachineHost } = await import("@/lib/coding-machines-shape");
+    for (const bad of ["192.0.2.1::", "1:192.0.2.1::", "192.0.2.1::1"]) expect(isMachineHost(bad)).toBe(false);
+    for (const good of ["::192.0.2.1", "1::192.0.2.1", "1:2:3:4:5:6:192.0.2.1"]) expect(isMachineHost(good)).toBe(true);
+  });
+
   it("refuses a host that reads as an option, before anything runs", async () => {
     await expect(lib.probeSshHost({ host: "-oProxyCommand=sh", port: 22 })).rejects.toMatchObject({ kind: "invalid", field: "host" });
     expect(proc.calls).toEqual([]);

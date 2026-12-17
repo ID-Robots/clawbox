@@ -609,8 +609,9 @@ export interface CloseResult {
  * failed, stopped, dropped: what is left of the run is killed there, and for a
  * worker (`bringBack`) its leftovers are committed as the box, base..HEAD comes
  * back as a bundle, is fetched into the LOCAL branch and the worktree is
- * fast-forwarded. Then, always, the workspace is wiped and the machine
- * released, and the run's connection goes.
+ * fast-forwarded. Then the workspace is wiped — unless that bring-back failed:
+ * then it is kept, so work that lives only there is not lost — and, always,
+ * the machine released, and the run's connection goes.
  */
 export async function closeCheckout(input: {
   machine: PlacedMachine;
@@ -633,12 +634,21 @@ export async function closeCheckout(input: {
     return { reached: false, commits: 0, detail: `${machine.name} could not be reached` };
   }
   let result: CloseResult = { reached: true, commits: 0, detail: null };
+  let harvested = !input.bringBack;
   try {
-    if (input.bringBack) result = await bringBack(target, name, input.checkout.path, input.message ?? "Coding agent: work left uncommitted on a coding machine");
+    if (input.bringBack) {
+      result = await bringBack(target, name, input.checkout.path, input.message ?? "Coding agent: work left uncommitted on a coding machine");
+      harvested = result.detail === null;
+    }
   } finally {
-    const wiped = await overSsh(target, ["sh", "-c", WIPE_SCRIPT, "clawbox-wipe", name], { timeoutMs: WIPE_TIMEOUT_MS }).catch(() => null);
-    if (!wiped || wiped.code !== 0 || !wiped.stdout.includes("CBM:wiped")) {
-      console.warn(`[coding-machines] the workspace ${name} on ${machine.name} could not be wiped`);
+    if (!harvested) {
+      // The work did not all come home: its commits may live only there, so the workspace stays for the next harvest or close.
+      console.warn(`[coding-machines] the workspace ${name} on ${machine.name} is kept: its work could not be brought back`);
+    } else {
+      const wiped = await overSsh(target, ["sh", "-c", WIPE_SCRIPT, "clawbox-wipe", name], { timeoutMs: WIPE_TIMEOUT_MS }).catch(() => null);
+      if (!wiped || wiped.code !== 0 || !wiped.stdout.includes("CBM:wiped")) {
+        console.warn(`[coding-machines] the workspace ${name} on ${machine.name} could not be wiped`);
+      }
     }
     state.targets.delete(name);
     await releaseMachine(machine.id, holder).catch(() => false);

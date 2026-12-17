@@ -3272,8 +3272,10 @@ async function reviewIn(
       : lostOnce
         ? { machine: null, note: "machine_lost", release: () => {} }
         : await sendToMachine(board, "reviewer", await placeTeamRun(board, "reviewer", task), checkout);
-    // Stopped while the checkout was sent: nothing starts, the checkout goes back.
-    if (team.stopRequested) {
+    // Stopped — or its task held or reopened (`holdDependents`) — while the
+    // checkout was sent: a run not started yet has no id they could stop, so
+    // nothing starts, and the checkout goes back.
+    if (team.stopRequested || !underReview(board, task.task_id)) {
       if (!resumeOf && placed.machine && checkout) await closeOnMachine(board, placed.machine, checkout, { bringBack: false });
       placed.release();
       return null;
@@ -3316,7 +3318,7 @@ async function reviewIn(
       placed.release();
     }
   };
-  // A started run, or why none could start; null once the team is stopped.
+  // A started run, or why none could start; null once the team is stopped (or the task is no longer under review).
   const launch = async (resumeOf: string | null): Promise<CodingRun | { reason: string } | null> => {
     const waitingSince = Date.now();
     try {

@@ -208,7 +208,8 @@ function isIpv6(raw: string): boolean {
   let groups = 0;
   for (const [i, part] of parts.entries()) {
     if (/^[0-9A-Fa-f]{1,4}$/.test(part)) groups += 1;
-    else if (i === parts.length - 1 && /^(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)$/.test(part)) groups += 2;
+    // An IPv4 tail only as the address's very last part: never before a closing `::`.
+    else if (i === parts.length - 1 && halves[halves.length - 1] !== "" && /^(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)$/.test(part)) groups += 2;
     else return false;
   }
   return halves.length === 2 ? groups <= 7 : groups === 8;

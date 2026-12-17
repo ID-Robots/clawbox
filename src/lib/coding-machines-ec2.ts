@@ -54,6 +54,7 @@ import { awsKeySecretNames, listMachines, MACHINE_SECRET_SCOPE, sshKeySecretName
 import {
   announceCloudBudgetIfDue,
   cloudBudgetStatus,
+  cloudLedgerHasRoom,
   cloudPriceFor,
   cloudPrices,
   ledgerFreed,
@@ -322,13 +323,23 @@ async function describeOurs(s: Session, instanceIds?: readonly string[]): Promis
  * Start, stop or terminate ONE instance — after describing it again with the
  * box's tag as a filter and checking the tags on the answer: this box's id,
  * and the machine's when one is named. Answers whether the call was made.
+ * `before` is asked after that describe, right before the call: a reason it
+ * answers is thrown as the refusal, and nothing is sent.
  */
-async function mutate(s: Session, action: "start" | "stop" | "terminate", instanceId: string, machineId: string | null): Promise<boolean> {
+async function mutate(
+  s: Session,
+  action: "start" | "stop" | "terminate",
+  instanceId: string,
+  machineId: string | null,
+  before?: () => Promise<Ec2Reason | null>,
+): Promise<boolean> {
   const [fresh] = await describeOurs(s, [instanceId]);
   if (!fresh || fresh.InstanceId !== instanceId || !isOurs(fresh, s.boxId) || (machineId !== null && tagOf(fresh, EC2_MACHINE_TAG) !== machineId)) {
     console.warn(`[coding-machines] EC2 ${action} of ${instanceId} skipped: it is not tagged as this ClawBox's`);
     return false;
   }
+  const refused = before ? await before() : null;
+  if (refused) throw new Ec2Failure(refused, refused);
   const Command = action === "start" ? s.sdk.StartInstancesCommand : action === "stop" ? s.sdk.StopInstancesCommand : s.sdk.TerminateInstancesCommand;
   await send(s, new Command({ InstanceIds: [instanceId] }));
   return true;
@@ -551,6 +562,17 @@ async function noted(write: Promise<void>): Promise<void> {
   }
 }
 
+/**
+ * Why no AWS start may happen now — the cloud budget is capped, or the ledger
+ * has no room to count it — or null. Asked right before each StartInstances
+ * and each RunInstances: either may have changed since the last AWS call.
+ */
+async function startRefusal(): Promise<Ec2Reason | null> {
+  const now = Date.now();
+  if ((await cloudBudgetStatus(now)).level === "capped") return "budget_capped";
+  return (await cloudLedgerHasRoom(now)) ? null : "ledger_unwritable";
+}
+
 // ── the sweep ──────────────────────────────────────────────────────────────
 
 /**
@@ -599,30 +621,53 @@ async function reconcile(s: Session, machine: Ec2Machine, now: number, known: Re
     if (state === "running" || state === "pending") {
       const open = entries ? openLedgerEntry(entries, id) : undefined;
       let idleSince = open ? (open.freedAt ?? open.startedAt) : now;
+      let uncounted = false;
       if (entries && !open) {
         // Running and not counted (a start the box did not see): counted from AWS's start time.
         const at = Math.min(instance.LaunchTime instanceof Date ? instance.LaunchTime.getTime() : now, now);
-        await noted(ledgerStarted({ instanceId: id, machineId: machine.id, type: instance.InstanceType ?? machine.instanceTypes[0], volumeGb: machine.volumeGb, at }));
-        idleSince = at;
+        try {
+          await ledgerStarted({ instanceId: id, machineId: machine.id, type: instance.InstanceType ?? machine.instanceTypes[0], volumeGb: machine.volumeGb, at });
+          idleSince = at;
+        } catch {
+          // Still not counted: never handed out, and stopped by the sweep, until its run is recorded.
+          console.warn(`[coding-machines] ${id} runs and the cloud ledger could not count it`);
+          uncounted = true;
+        }
       }
       if (stopIdle && held?.instanceId !== id) {
-        if (capped || now - idleSince >= machine.idleMinutes * MINUTE_MS) {
+        if (uncounted || capped || now - idleSince >= machine.idleMinutes * MINUTE_MS) {
           if (await mutate(s, "stop", id, machine.id)) {
-            console.info(`[coding-machines] stopped ${id}: ${capped ? "the cloud budget is capped" : "idle"}`);
+            console.info(`[coding-machines] stopped ${id}: ${uncounted ? "it is not counted" : capped ? "the cloud budget is capped" : "idle"}`);
             await noted(ledgerStopped(id, now));
             instance.State = { ...instance.State, Name: "stopping" };
+            uncounted = false;
           }
         }
       }
+      if (uncounted) continue;
     } else if ((state === "stopped" || state === "stopping") && entries && openLedgerEntry(entries, id)) {
       await noted(ledgerStopped(id, now));
     }
     left.push(instance);
   }
   if (entries && instances.complete) {
-    // Counted by the ledger, not answered by AWS under this box's tag: gone.
+    // Counted by the ledger, not answered by AWS under this box's tag: asked
+    // for by name. Only AWS saying it is ended (or does not exist) closes the
+    // count; any other answer keeps counting it until the next sweep.
     // Only from a complete list: one cut short says nothing about the rest.
-    const gone = [...liveLedgerInstances(entries)].filter(([id, owner]) => owner === machine.id && !seen.has(id)).map(([id]) => id);
+    const missing = [...liveLedgerInstances(entries)].filter(([id, owner]) => owner === machine.id && !seen.has(id)).map(([id]) => id);
+    const gone: string[] = [];
+    for (const id of missing) {
+      try {
+        const res = await send<{ Reservations?: { Instances?: Instance[] }[] }>(s, new s.sdk.DescribeInstancesCommand({
+          Filters: [{ Name: `tag:${EC2_BOX_TAG}`, Values: [s.boxId] }],
+          InstanceIds: [id],
+        }));
+        if ((res.Reservations ?? []).some((r) => (r.Instances ?? []).some((i) => i.InstanceId === id && isGone(i)))) gone.push(id);
+      } catch (err) {
+        if (classify(err).awsName === "InvalidInstanceID.NotFound") gone.push(id);
+      }
+    }
     await noted(ledgerTerminated(gone, now));
   }
   return left;
@@ -746,11 +791,12 @@ async function launch(s: Session, machine: Ec2Machine, now: number): Promise<{ o
   const { rootDevice, templateVersion, failed } = await launchImage(s, machine);
   // The ledger counts the disk the machine asks for: not launched when AWS could not say which device that is.
   if (failed) return refuse("aws_failed");
-  // The cap read before the AWS calls above may have been lowered meanwhile.
-  if ((await cloudBudgetStatus(Date.now())).level === "capped") return refuse("budget_capped");
   const launchedAt = new Date(now).toISOString();
   let last: Ec2Failure | null = null;
   for (const type of priced) {
+    // The cap may have been lowered, or the ledger filled, since the last AWS call: asked again before each launch.
+    const refused = await startRefusal();
+    if (refused) return refuse(refused);
     let instance: Instance | undefined;
     try {
       const res = await send<{ Instances?: Instance[] }>(
@@ -818,9 +864,8 @@ async function acquireNow(machine: Ec2Machine, holder: string): Promise<{ ok: tr
       } else {
         if ((await cloudPriceFor(instance.InstanceType ?? "")) === null) continue;
         if (state === "stopping" && !(await waitFor(s, id, (i) => stateOf(i) === "stopped", timing.stoppingWaitMs))) continue;
-        // The cap read at the start of this acquire may have been lowered meanwhile.
-        if ((await cloudBudgetStatus(Date.now())).level === "capped") return refuse("budget_capped");
-        if (!(await mutate(s, "start", id, machine.id))) continue;
+        // The cap and the ledger's room are asked again after the describe, right before the start (a refusal is thrown).
+        if (!(await mutate(s, "start", id, machine.id, startRefusal))) continue;
         try {
           await ledgerStarted({ instanceId: id, machineId: machine.id, type: instance.InstanceType ?? machine.instanceTypes[0], volumeGb: machine.volumeGb, at: Date.now() });
         } catch {

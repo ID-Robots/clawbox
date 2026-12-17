@@ -503,6 +503,19 @@ export function ledgerStarted(input: {
   }, input.at);
 }
 
+/**
+ * Whether ledgerStarted has room for one more entry at `at` — asked before an
+ * AWS start, so a full (or unreadable) ledger refuses the start instead of
+ * refusing to count one that already runs.
+ */
+export async function cloudLedgerHasRoom(at: number): Promise<boolean> {
+  try {
+    return (await readCloudLedger()).filter((e) => !prunable(e, at)).length < MAX_LEDGER_ENTRIES;
+  } catch {
+    return false;
+  }
+}
+
 /** An instance stopped at `at`: its running entry is closed. */
 export function ledgerStopped(instanceId: string, at: number): Promise<void> {
   return updateCloudLedger((entries) => {

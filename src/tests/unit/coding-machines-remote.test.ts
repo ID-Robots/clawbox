@@ -205,16 +205,24 @@ describe("closing a checkout", () => {
     expect(fs.readdirSync(path.dirname(wt.path)).filter((f) => f.endsWith(".bundle"))).toEqual([]);
   });
 
-  it("still wipes and releases when the machine drops on the way back, and says it was not reached", async () => {
+  it("keeps the workspace — never wipes it — when the work did not come back, still releases, and says it was not reached", async () => {
     const remote = await import("@/lib/coding-machines-remote");
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     cameBack(1);
     const inner = answer;
     answer = (s) => (scriptOf(s) === "harvest" ? { code: 255 } : inner(s));
     const closed = await remote.closeCheckout({ machine: MACHINE, teamId: "team-abcdefgh", checkout: worktree(), bringBack: true });
     expect(closed).toMatchObject({ reached: false, commits: 0 });
     expect(gitCalls().some((a) => a.includes("fetch"))).toBe(false);
-    expect(sshCalls("wipe")).toHaveLength(1);
+    // The commits may live only there: kept for the next harvest or close.
+    expect(sshCalls("wipe")).toEqual([]);
+    expect(warn.mock.calls.flat().join(" ")).toContain("is kept");
     expect(machines.releaseMachine).toHaveBeenCalledTimes(1);
+    // A harvest that reached the machine and could not commit there keeps it too.
+    answer = (s) => (scriptOf(s) === "harvest" ? { code: 1 } : inner(s));
+    expect(await remote.closeCheckout({ machine: MACHINE, teamId: "team-abcdefgh", checkout: worktree(), bringBack: true }))
+      .toMatchObject({ reached: true, detail: "the work on the machine could not be committed" });
+    expect(sshCalls("wipe")).toEqual([]);
   });
 
   it("wipes and releases without bringing anything back for a reviewer or a stopped run, and forgets the run's connection", async () => {

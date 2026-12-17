@@ -174,14 +174,16 @@ function recipientsFor(
  * Send `message` to the owner's approved Telegram users — or, with
  * `options.recipients`, to the owner's pick of them. `tag` names the caller in
  * the log (`[coding-agent] …`), so "no notice arrived" can be traced to the
- * feature that meant to send it. Resolves when every send has been tried;
- * rejects only on a fault outside the sends themselves.
+ * feature that meant to send it. Resolves when every send has been tried —
+ * true when at least one message really went out, false when none did (no
+ * bot, nobody approved, every send failed); rejects only on a fault outside
+ * the sends themselves.
  */
 export async function notifyOwnerTelegram(
   message: string,
   tag: string,
   options: OwnerTelegramOptions = {},
-): Promise<void> {
+): Promise<boolean> {
   const text = message.slice(0, MAX_TELEGRAM_CHARS);
   const picked = options.recipients;
   // WHICH EDITION FIRST, because the two have different credentials — and the
@@ -211,12 +213,14 @@ export async function notifyOwnerTelegram(
       tag,
       "no approved Telegram users on this device",
     );
+    let sent = false;
     for (const id of ids) {
       const ok = await notifyHermesTelegramUser(id, text);
+      if (ok) sent = true;
       if (ok) console.info(`[${tag}] telegram notice sent to ${id}`);
       else console.error(`[${tag}] telegram notice to ${id} was not delivered`);
     }
-    return;
+    return sent;
   }
 
   // OpenClaw: the web server has no CLI send path, so it calls the Bot API
@@ -242,14 +246,14 @@ export async function notifyOwnerTelegram(
     } else {
       console.error(`[${tag}] this device's Telegram bot could not be read; notice not sent`);
     }
-    return;
+    return false;
   }
   // Said ONCE, before the fan-out, and not five times as "not delivered": a
   // token that is not a token is a different problem from a Telegram that would
   // not answer, and the second reading sends support to the wrong place.
   if (!isTelegramBotToken(token)) {
     console.error(`[${tag}] telegram bot token is not a valid token; notice not sent`);
-    return;
+    return false;
   }
   const ids = recipientsFor(
     await readTelegramAllowFrom(account),
@@ -257,11 +261,14 @@ export async function notifyOwnerTelegram(
     tag,
     "no approved Telegram senders on this device",
   );
+  let sent = false;
   for (const id of ids) {
     // The token guard, the request and its timeout are the shared sender's:
     // this leg and the email approval question post to the same bot.
     const ok = await sendTelegramBotMessage(token, id, text);
+    if (ok) sent = true;
     if (ok) console.info(`[${tag}] telegram notice sent to ${id}`);
     else console.error(`[${tag}] telegram notice to ${id} was not delivered`);
   }
+  return sent;
 }

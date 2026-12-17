@@ -388,4 +388,32 @@ describe("a reviewer on a coding machine", () => {
     expect(remote.closeCheckout.mock.invocationCallOrder[0]).toBeLessThan(runner.startRun.mock.invocationCallOrder[3]);
     expect(done.tasks.map((t) => t.review?.verdict)).toEqual(["accepted", "accepted"]);
   });
+
+  it("never starts for a task held while its checkout was being sent, and gives the checkout back", async () => {
+    runner.getRolePlacement.mockResolvedValue({ worker: "local", reviewer: "auto" });
+    outcomes = [{ summary: PLAN }, { summary: "index done", filesTouched: ["index.html"] }, { summary: "app done", filesTouched: ["app.js"] }];
+    let boardId = "";
+    let held = false;
+    remote.sendCheckout.mockImplementation(async (input: { checkout: { path: string } }) => {
+      if (!held && input.checkout.path.endsWith("/review-t2-1")) {
+        held = true;
+        // Its dependency reopened meanwhile: the system holds t2, as `holdDependents` does, with no reviewer run to stop yet.
+        type Live = Map<string, { bus: { send(actor: unknown, m: unknown): void } }>;
+        const stores = (globalThis as unknown as Record<symbol, Map<string, { live?: Live }>>)[Symbol.for("clawbox.process-store")];
+        const live = [...stores.values()].find((s) => s.live instanceof Map && s.live.has(boardId))!.live!;
+        live.get(boardId)!.bus.send({ kind: "system" }, { type: "hold", task_id: "t2", dependency: "t1", reason: "reopened while its review was being set up" });
+      }
+      return { ok: true, name: "sent" };
+    });
+    const board = await team.startTeam({ goal: "Build it", directory: "site", source: "owner" });
+    boardId = board.id;
+    const done = await finished(board.id);
+    expect(held).toBe(true);
+    expect(done.status).toBe("done");
+    expect(done.log.some((e) => e.type === "hold" && e.task_id === "t2")).toBe(true);
+    // The held review never started; the checkout went back, nothing brought home. t2 ran again, and that one was reviewed.
+    expect(starts.filter((s) => (s.team as { role: string; taskId: string | null }).role === "reviewer" && (s.team as { taskId: string }).taskId === "t2")).toHaveLength(1);
+    expect(remote.closeCheckout.mock.calls.map((c) => c[0] as { checkout: { path: string }; bringBack: boolean })
+      .filter((c) => c.checkout.path.endsWith("/review-t2-1"))).toEqual([expect.objectContaining({ bringBack: false })]);
+  });
 });
