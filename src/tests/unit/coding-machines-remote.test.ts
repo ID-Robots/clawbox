@@ -238,6 +238,23 @@ describe("closing a checkout", () => {
     expect(machines.acquireMachine.mock.calls.length).toBe(acquired);
   });
 
+  it("never sends the ClawBox AI token to a proxy that is not HTTPS — not even the loopback, which is the machine's own there", async () => {
+    const remote = await import("@/lib/coding-machines-remote");
+    fs.writeFileSync(path.join(process.env.CLAWBOX_ROOT!, "data", "config.json"), JSON.stringify({ clawai_token: "cbx-token-0123456789abcdef" }));
+    const wt = worktree("t1-1");
+    const prepare = () => remote.prepareRemoteSpawn({ id: "run-proxy001", machine: MACHINE, team: { id: "team-abcdefgh" }, directory: wt.path, provider: "clawbox-ai" });
+    for (const url of ["http://proxy.example.com", "ftp://proxy.example.com", "http://127.0.0.1:8080", "http://127.0.0.1:x@proxy.example.com/", "not a url"]) {
+      process.env.CLAWBOX_AI_PROXY_URL = url;
+      await prepare();
+      expect(remote.remoteSpawnOf("run-proxy001"), url).toBeNull();
+    }
+    for (const url of ["https://proxy.example.com"]) {
+      process.env.CLAWBOX_AI_PROXY_URL = url;
+      await prepare();
+      expect(remote.remoteSpawnOf("run-proxy001"), url).toMatchObject({ proxy: { baseUrl: url } });
+    }
+  });
+
   it("never re-acquires an EC2 machine it no longer knows the way to: released, not reached", async () => {
     const remote = await import("@/lib/coding-machines-remote");
     machines.getMachine.mockResolvedValue({ id: MACHINE.id, name: MACHINE.name, kind: "ec2" });
@@ -256,6 +273,30 @@ describe("closing a checkout", () => {
     expect(remoteRunLost({ machine: MACHINE, status: "stopped", exitCode: 255 })).toBe(false);
     expect(remoteRunLost({ machine: MACHINE, status: "completed", exitCode: 255 })).toBe(false);
     expect(remoteRunLost({ status: "failed", exitCode: 255 })).toBe(false);
+  });
+});
+
+describe("the wipe on the machine", () => {
+  it.skipIf(process.getuid?.() === 0)("says it wiped only when the workspace is gone", async () => {
+    const remote = await import("@/lib/coding-machines-remote");
+    const real = await vi.importActual<typeof import("child_process")>("child_process");
+    const home = path.join(base, "wipe-home");
+    const work = path.join(home, remote.REMOTE_WORK_DIR);
+    const ws = path.join(work, "team-abcdefgh-t1-1");
+    fs.mkdirSync(path.join(ws, "repo"), { recursive: true });
+    const wipe = () => real.spawnSync("sh", ["-c", remote.WIPE_SCRIPT, "clawbox-wipe", "team-abcdefgh-t1-1"], { env: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: home } as unknown as NodeJS.ProcessEnv, encoding: "utf8" });
+    // Its folder cannot be changed: rm fails, and no marker is said.
+    fs.chmodSync(work, 0o500);
+    try {
+      const failed = wipe();
+      expect(failed.stdout).not.toContain("CBM:wiped");
+      expect(failed.status).not.toBe(0);
+    } finally {
+      fs.chmodSync(work, 0o700);
+    }
+    const done = wipe();
+    expect(done.stdout).toContain("CBM:wiped");
+    expect(fs.existsSync(ws)).toBe(false);
   });
 });
 

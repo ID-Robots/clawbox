@@ -34,7 +34,7 @@
 import crypto from "crypto";
 import fs from "fs/promises";
 import path, { untraced } from "@/lib/runtime-path";
-import { DATA_DIR, get as configGet, set as configSet, swap as configSwap } from "@/lib/config-store";
+import { DATA_DIR, get as configGet, set as configSet, setMany as configSetMany, swap as configSwap } from "@/lib/config-store";
 import { processStore } from "@/lib/process-store";
 import { machineIdFrom } from "@/lib/coding-machines-shape";
 
@@ -297,8 +297,11 @@ export async function setCloudBudgetConfig(input: { capEur?: unknown; prices?: u
   }
   const prices = input.prices === undefined ? undefined : checkCloudPrices(input.prices);
   if (cap === undefined && prices === undefined) throw new CloudBudgetError("capEur", "Give capEur, prices or both.");
-  if (cap !== undefined) await configSet(CLOUD_BUDGET_CAP_KEY, cap);
-  if (prices !== undefined) await configSet(CLOUD_PRICES_KEY, prices);
+  // One write: a raised cap never lands without the prices that came with it.
+  await configSetMany({
+    ...(cap !== undefined ? { [CLOUD_BUDGET_CAP_KEY]: cap } : {}),
+    ...(prices !== undefined ? { [CLOUD_PRICES_KEY]: prices } : {}),
+  });
   return { capEur: await cloudBudgetCap(), prices: await cloudPrices() };
 }
 
@@ -307,7 +310,9 @@ export async function setCloudBudgetConfig(input: { capEur?: unknown; prices?: u
 /**
  * Tell the owner, once a month, that the cloud budget passed 80% (or the cap).
  * The month is claimed in the config store before anything is sent, so two
- * callers at once tell once. Answers whether this call told.
+ * callers at once tell once. A notice that reached no channel gives the claim
+ * back: the next sweep (or acquire, or release) tries again. Answers whether
+ * this call told.
  */
 export async function announceCloudBudgetIfDue(now: number = Date.now()): Promise<boolean> {
   const status = await cloudBudgetStatus(now);
@@ -319,11 +324,16 @@ export async function announceCloudBudgetIfDue(now: number = Date.now()): Promis
     return false;
   }
   if (previous === status.month) return false;
+  let delivered: boolean | void = false;
   try {
     const { announceCloudBudget } = await import("@/lib/coding-agent-notify");
-    await announceCloudBudget(status);
+    delivered = await announceCloudBudget(status);
   } catch (err) {
     console.error("[coding-machines] cloud budget notice failed:", err instanceof Error ? err.message : err);
+  }
+  if (delivered === false) {
+    await configSet(CLOUD_BUDGET_WARNED_KEY, previous).catch(() => undefined);
+    return false;
   }
   return true;
 }
@@ -385,7 +395,11 @@ function normalizeEntry(raw: unknown): CloudLedgerEntry | null {
   };
 }
 
-/** Every entry, each checked. A file that cannot be read or parsed THROWS: what was spent is then unknown. */
+/**
+ * Every entry, each checked. A file that cannot be read or parsed THROWS: what
+ * was spent is then unknown — and so does one entry that fails its check (its
+ * spending would be left out, and the next write would drop it for good).
+ */
 export async function readCloudLedger(): Promise<CloudLedgerEntry[]> {
   let raw: string;
   try {
@@ -402,11 +416,17 @@ export async function readCloudLedger(): Promise<CloudLedgerEntry[]> {
   }
   const rows = parsed && typeof parsed === "object" ? (parsed as { entries?: unknown }).entries : null;
   if (!Array.isArray(rows)) throw new CloudLedgerUnreadable();
-  return rows.map(normalizeEntry).filter((e): e is CloudLedgerEntry => e !== null);
+  const entries = rows.map(normalizeEntry);
+  if (entries.some((e) => e === null)) throw new CloudLedgerUnreadable();
+  return entries as CloudLedgerEntry[];
 }
 
 async function writeCloudLedger(entries: CloudLedgerEntry[], now: number): Promise<void> {
-  const kept = entries.filter((e) => e.terminatedAt === null || now - e.terminatedAt < KEEP_TERMINATED_MS).slice(-MAX_LEDGER_ENTRIES);
+  let kept = entries.filter((e) => e.terminatedAt === null || now - e.terminatedAt < KEEP_TERMINATED_MS);
+  // Over the limit, only entries that no longer count go, oldest first: an
+  // instance terminated before this month. Never a live instance's, never this month's.
+  let excess = kept.length - MAX_LEDGER_ENTRIES;
+  if (excess > 0) kept = kept.filter((e) => !(excess > 0 && prunable(e, now) && excess--));
   const tmp = untraced(`${LEDGER_PATH}.${process.pid}.${crypto.randomBytes(6).toString("hex")}.tmp`);
   try {
     await fs.mkdir(DATA_DIR, { recursive: true });
@@ -439,6 +459,8 @@ export function updateCloudLedger<T>(change: (entries: CloudLedgerEntry[]) => T,
 }
 
 const isOpen = (e: CloudLedgerEntry): boolean => e.stoppedAt === null && e.terminatedAt === null;
+/** An entry that no longer counts toward any spending: its instance was terminated before this month. */
+const prunable = (e: CloudLedgerEntry, now: number): boolean => e.terminatedAt !== null && e.terminatedAt < cloudMonthOf(now).start;
 
 /** The entry of `instanceId` that is running now, if any. */
 export function openLedgerEntry(entries: readonly CloudLedgerEntry[], instanceId: string): CloudLedgerEntry | undefined {
@@ -464,6 +486,9 @@ export function ledgerStarted(input: {
 }): Promise<void> {
   return updateCloudLedger((entries) => {
     if (openLedgerEntry(entries, input.instanceId)) return;
+    // A full ledger of entries that still count: refused (the caller ends the
+    // instance) rather than an entry the budget could not keep.
+    if (entries.filter((e) => !prunable(e, input.at)).length >= MAX_LEDGER_ENTRIES) throw new Error("The coding Machines' cloud ledger is full.");
     const hostKey = input.hostKey ?? ledgerHostKey(entries, input.instanceId) ?? undefined;
     entries.push({
       instanceId: input.instanceId,

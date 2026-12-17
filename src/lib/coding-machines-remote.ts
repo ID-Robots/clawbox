@@ -262,8 +262,7 @@ export const WIPE_SCRIPT = [
   "ws=\"$HOME/" + REMOTE_WORK_DIR + "/$1\"",
   STOP_RUN,
   "stop_run",
-  "rm -rf \"$ws\"",
-  "echo CBM:wiped",
+  "rm -rf \"$ws\" && echo CBM:wiped",
 ].join("\n");
 
 // ── state ──────────────────────────────────────────────────────────────────
@@ -498,11 +497,27 @@ export async function prepareRemoteSpawn(run: RemoteRunRef): Promise<void> {
       const raw = await configGet("clawai_token");
       const token = typeof raw === "string" ? raw.trim() : "";
       if (!token) return;
-      proxy = { baseUrl: process.env.CLAWBOX_AI_PROXY_URL?.trim() || CLAWBOX_AI_DEFAULT_PROXY_URL, token };
+      const baseUrl = process.env.CLAWBOX_AI_PROXY_URL?.trim() || CLAWBOX_AI_DEFAULT_PROXY_URL;
+      // scripts/claude-ds's require_private_url, which a remote run does not pass
+      // through — and stricter: the token is used ON THE MACHINE, whose
+      // loopback is not this box's, so HTTPS only.
+      let https = false;
+      try {
+        https = new URL(baseUrl).protocol === "https:";
+      } catch {
+        // not a URL: refused below
+      }
+      if (!https) {
+        console.warn("[coding-machines] refusing to send the ClawBox AI token to a non-HTTPS CLAWBOX_AI_PROXY_URL");
+        return;
+      }
+      proxy = { baseUrl, token };
     }
     const cmd = await sshCommand(target, ["true"], { connectTimeoutSeconds: 20 });
-    // sshCommand's argv ends with the host and then the command word.
-    if (cmd.argv[cmd.argv.length - 1] !== "true") {
+    // sshCommand's argv ends with the host and then the command word. A
+    // workspace closed while this was prepared (its run ended) gets no spawn:
+    // its key folder and token would outlive the run.
+    if (cmd.argv[cmd.argv.length - 1] !== "true" || state.closed.has(name)) {
       cmd.cleanup();
       return;
     }

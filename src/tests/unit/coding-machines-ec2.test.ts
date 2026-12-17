@@ -63,6 +63,12 @@ const aws = vi.hoisted(() => {
     runFails: {} as Record<string, string>,
     describeFails: "",
     next: 0,
+    /** Named Describes that answer NotFound this many more times (AWS's eventual consistency). */
+    hiddenFor: {} as Record<string, number>,
+    /** DescribeInstances of every instance always says there is another page. */
+    endlessPages: false,
+    imagesFail: "",
+    template: null as { VersionNumber: number; ImageId: string } | null,
   };
   const fail = (name: string) => Object.assign(new Error(`${name}: request by account 111122223333 was refused`), { name, $metadata: { httpStatusCode: 400 } });
   const clone = (i: FakeInstance): FakeInstance => ({ ...JSON.parse(JSON.stringify(i)), LaunchTime: new Date(i.LaunchTime) });
@@ -82,13 +88,19 @@ const aws = vi.hoisted(() => {
         let list = state.instances;
         const ids = input.InstanceIds;
         if (ids) {
-          for (const id of ids) if (!list.some((i) => i.InstanceId === id)) throw fail("InvalidInstanceID.NotFound");
+          for (const id of ids) {
+            if ((state.hiddenFor[id] ?? 0) > 0) {
+              state.hiddenFor[id] -= 1;
+              throw fail("InvalidInstanceID.NotFound");
+            }
+            if (!list.some((i) => i.InstanceId === id)) throw fail("InvalidInstanceID.NotFound");
+          }
           list = list.filter((i) => ids.includes(i.InstanceId));
         }
         if (!state.lie) list = list.filter((i) => matches(i, input.Filters));
         const out = list.map(clone);
         for (const i of list) if (i.State.Name === "pending") i.State.Name = "running";
-        return { Reservations: [{ Instances: out }] };
+        return { Reservations: [{ Instances: out }], ...(state.endlessPages && !ids ? { NextToken: "more" } : {}) };
       }
       case "RunInstances": {
         const type = input.InstanceType ?? "";
@@ -123,9 +135,10 @@ const aws = vi.hoisted(() => {
         return {};
       }
       case "DescribeImages":
+        if (state.imagesFail) throw fail(state.imagesFail);
         return { Images: [{ RootDeviceName: "/dev/sda1" }] };
       case "DescribeLaunchTemplateVersions":
-        return { LaunchTemplateVersions: [] };
+        return { LaunchTemplateVersions: state.template ? [{ VersionNumber: state.template.VersionNumber, LaunchTemplateData: { ImageId: state.template.ImageId } }] : [] };
       default:
         throw fail("UnknownOperation");
     }
@@ -239,7 +252,7 @@ beforeEach(async () => {
   root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "clawbox-ec2-")));
   fs.mkdirSync(path.join(root, "data"), { recursive: true });
   process.env.CLAWBOX_ROOT = root;
-  Object.assign(aws.state, { instances: [], calls: [], configs: [], lie: false, runFails: {}, describeFails: "", next: 0 });
+  Object.assign(aws.state, { instances: [], calls: [], configs: [], lie: false, runFails: {}, describeFails: "", next: 0, hiddenFor: {}, endlessPages: false, imagesFail: "", template: null });
   host.machines = [MACHINE];
   host.ssh.mockReset();
   host.ssh.mockResolvedValue(null);
@@ -338,6 +351,34 @@ describe("a launch", () => {
     expect(ops("RunInstances").map((c) => c.input.InstanceType)).toEqual(["t3.large", "m7i.xlarge"]);
     expect(aws.state.instances.map((i) => i.InstanceType)).toEqual(["m7i.xlarge"]);
     expect((await budget.readCloudLedger())[0]).toMatchObject({ type: "m7i.xlarge", volumeGb: 30, machineId: MACHINE.id });
+  });
+
+  it("tries no other type after an answer that may have launched one anyway", async () => {
+    aws.state.runFails["t3.large"] = "InternalError";
+    expect(await ec2.ec2Acquire(MACHINE, "run-a")).toEqual({ ok: false, reason: "aws_failed" });
+    expect(ops("RunInstances").map((c) => c.input.InstanceType)).toEqual(["t3.large"]);
+  });
+
+  it("launches nothing when AWS cannot say which device the disk size is for", async () => {
+    aws.state.imagesFail = "InternalError";
+    expect(await ec2.ec2Acquire(MACHINE, "run-a")).toEqual({ ok: false, reason: "aws_failed" });
+    expect(ops("RunInstances")).toEqual([]);
+  });
+
+  it("launches the launch template's version whose image it read the root device of", async () => {
+    aws.state.template = { VersionNumber: 3, ImageId: "ami-0123456789abcdef1" };
+    const templated: Ec2Machine = { ...MACHINE, ami: undefined, launchTemplate: "lt-0123456789abcdef0" };
+    host.machines = [templated];
+    expect((await ec2.ec2Acquire(templated, "run-a")).ok).toBe(true);
+    expect(ops("RunInstances")[0].input).toMatchObject({ LaunchTemplate: { LaunchTemplateId: "lt-0123456789abcdef0", Version: "3" } });
+    expect(ops("DescribeImages")[0].input).toEqual({ ImageIds: ["ami-0123456789abcdef1"] });
+  });
+
+  it("waits for a new instance AWS does not list yet, rather than giving up on it", async () => {
+    aws.state.hiddenFor["i-0123456789abcde00"] = 3;
+    const got = await ec2.ec2Acquire(MACHINE, "run-a");
+    expect(got.ok).toBe(true);
+    expect(stateOf("i-0123456789abcde00")).toBe("running");
   });
 
   it("never starts a type with no price", async () => {
@@ -439,6 +480,45 @@ describe("warm instances, idle stop and lifetime", () => {
     await ec2.ec2Acquire(MACHINE, "run-a");
     expect(await ec2.ec2Forget(MACHINE)).toEqual({ ok: true });
     expect(stateOf(aws.state.instances[0].InstanceId)).toBe("terminated");
+  });
+
+  it("refuses the removal while an instance is not confirmed ended, or the list was cut short", async () => {
+    await ec2.ec2Acquire(MACHINE, "run-a");
+    const id = aws.state.instances[0].InstanceId;
+    aws.state.hiddenFor[id] = 1;
+    expect(await ec2.ec2Forget(MACHINE)).toEqual({ ok: false, reason: "aws_failed" });
+    expect(stateOf(id)).toBe("running");
+    aws.state.endlessPages = true;
+    expect(await ec2.ec2Forget(MACHINE)).toEqual({ ok: false, reason: "aws_failed" });
+    aws.state.endlessPages = false;
+    expect(await ec2.ec2Forget(MACHINE)).toEqual({ ok: true });
+  });
+
+  it("closes no ledger entry from a list of instances that was cut short", async () => {
+    await ec2.ec2Acquire(MACHINE, "run-a");
+    await ec2.ec2Release(MACHINE, "run-a");
+    const id = aws.state.instances[0].InstanceId;
+    // Not listed (AWS answered more pages than the box reads): not known to be gone.
+    aws.state.instances = aws.state.instances.filter((i) => i.InstanceId !== id);
+    aws.state.endlessPages = true;
+    await ec2.sweepEc2Machines();
+    expect(budget.liveLedgerInstances(await budget.readCloudLedger()).has(id)).toBe(true);
+  });
+
+  it.skipIf(process.getuid?.() === 0)("stops a warm instance again, never hands it out, when its start cannot be counted", async () => {
+    await ec2.ec2Acquire(MACHINE, "run-a");
+    await ec2.ec2Release(MACHINE, "run-a");
+    const instance = aws.state.instances[0];
+    instance.State.Name = "stopped";
+    await budget.ledgerStopped(instance.InstanceId, Date.now());
+    fs.chmodSync(path.join(root, "data"), 0o500);
+    try {
+      expect(await ec2.ec2Acquire(MACHINE, "run-b")).toEqual({ ok: false, reason: "ledger_unwritable" });
+    } finally {
+      fs.chmodSync(path.join(root, "data"), 0o700);
+    }
+    expect(ops("StartInstances")).toHaveLength(1);
+    expect(stateOf(instance.InstanceId)).toBe("stopped");
   });
 });
 

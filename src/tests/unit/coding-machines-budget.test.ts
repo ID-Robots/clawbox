@@ -15,7 +15,7 @@ import path from "path";
 import { saveEnv } from "@/tests/helpers/env";
 import type { CloudLedgerEntry, CloudPrices } from "@/lib/coding-machines-budget";
 
-const notify = vi.hoisted(() => ({ announceCloudBudget: vi.fn(async () => undefined) }));
+const notify = vi.hoisted(() => ({ announceCloudBudget: vi.fn(async (): Promise<boolean | undefined> => undefined) }));
 vi.mock("@/lib/coding-agent-notify", () => notify);
 
 const T = (iso: string) => Date.parse(iso);
@@ -105,6 +105,33 @@ describe("the ledger file and the config", () => {
     expect(fs.readFileSync(ledgerPath(), "utf8")).toBe("{ not json");
   });
 
+  it("is unreadable when one entry fails its check, and is not written over", async () => {
+    const bad = JSON.stringify({ version: 1, entries: [entry({ startedAt: T("2026-12-01T00:00:00Z") }), { ...entry({}), volumeGb: undefined }] });
+    fs.writeFileSync(ledgerPath(), bad);
+    await expect(lib.readCloudLedger()).rejects.toBeInstanceOf(lib.CloudLedgerUnreadable);
+    expect(await lib.cloudBudgetStatus(T("2026-12-10T00:00:00Z"))).toMatchObject({ level: "capped", unreadable: true });
+    await expect(lib.ledgerStopped(I0, T("2026-12-02T00:00:00Z"))).rejects.toThrow();
+    expect(fs.readFileSync(ledgerPath(), "utf8")).toBe(bad);
+  });
+
+  it("over its limit drops only entries terminated before this month, and refuses a start when none can go", async () => {
+    const now = T("2026-12-10T00:00:00Z");
+    const old = (n: number) => entry({ instanceId: `i-${n.toString(16).padStart(17, "0")}`, startedAt: T("2026-11-01T00:00:00Z"), stoppedAt: T("2026-11-02T00:00:00Z"), terminatedAt: T("2026-11-02T00:00:00Z") });
+    const live = (n: number) => entry({ instanceId: `i-${(0x10000 + n).toString(16).padStart(17, "0")}`, startedAt: T("2026-12-01T00:00:00Z") });
+    const entries = [old(1), old(2), ...Array.from({ length: 4_999 }, (_, i) => live(i))];
+    fs.writeFileSync(ledgerPath(), JSON.stringify({ version: 1, entries }));
+    await lib.ledgerFreed(live(0).instanceId, now, now);
+    const kept = await lib.readCloudLedger();
+    // One old entry went (the oldest); every live one stayed.
+    expect(kept).toHaveLength(5_000);
+    expect(kept.some((e) => e.instanceId === old(1).instanceId)).toBe(false);
+    expect(kept.filter((e) => e.terminatedAt === null)).toHaveLength(4_999);
+    // 4,999 live + one more live start: full of entries that count — refused, nothing dropped.
+    await lib.ledgerStarted({ instanceId: live(5_000).instanceId, machineId: M, type: "t3.large", volumeGb: 30, at: now });
+    await expect(lib.ledgerStarted({ instanceId: live(5_001).instanceId, machineId: M, type: "t3.large", volumeGb: 30, at: now })).rejects.toThrow(/full/);
+    expect((await lib.readCloudLedger()).filter((e) => e.terminatedAt === null)).toHaveLength(5_000);
+  });
+
   it("writes one 0600 entry per start and closes it on stop and termination", async () => {
     const at = T("2026-12-02T00:00:00Z");
     await lib.ledgerStarted({ instanceId: I0, machineId: M, type: "t3.large", volumeGb: 30, hostKey: `ssh-ed25519 ${"A".repeat(68)}`, at });
@@ -166,6 +193,16 @@ describe("the 80% notice", () => {
     // A new month starts from zero, and is told again.
     await spend(17, "2027-01-02T00:00:00Z");
     expect(await lib.announceCloudBudgetIfDue(T("2027-01-05T00:00:00Z"))).toBe(true);
+    expect(notify.announceCloudBudget).toHaveBeenCalledTimes(2);
+  });
+
+  it("gives the month back when the notice reached no channel, and tells on the next try", async () => {
+    await lib.setCloudBudgetConfig({ capEur: 200, prices: { instanceHourEur: { "t3.large": 10 }, ebsGbMonthEur: 0 } });
+    await spend(17, "2026-12-01T00:00:00Z");
+    notify.announceCloudBudget.mockResolvedValueOnce(false);
+    expect(await lib.announceCloudBudgetIfDue(T("2026-12-10T00:00:00Z"))).toBe(false);
+    expect(await lib.announceCloudBudgetIfDue(T("2026-12-10T00:03:00Z"))).toBe(true);
+    expect(await lib.announceCloudBudgetIfDue(T("2026-12-10T00:06:00Z"))).toBe(false);
     expect(notify.announceCloudBudget).toHaveBeenCalledTimes(2);
   });
 });

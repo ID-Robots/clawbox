@@ -124,7 +124,7 @@ interface Ec2State {
   chains: Map<string, Promise<unknown>>;
   idleTimers: Map<string, ReturnType<typeof setTimeout>>;
   sweeping: Promise<void> | null;
-  /** machine id + image source → the image's root device (for the disk size). */
+  /** image id → the image's root device (for the disk size). */
   images: Map<string, { imageId?: string; rootDevice?: string }>;
 }
 
@@ -288,8 +288,12 @@ function isOurs(instance: Instance, box: string): boolean {
 const stateOf = (instance: Instance): string => instance.State?.Name ?? "unknown";
 const isGone = (instance: Instance): boolean => stateOf(instance) === "terminated" || stateOf(instance) === "shutting-down";
 
-/** This box's instances (all of them, or the named ones), described with the box's tag as a filter. */
-async function describeOurs(s: Session, instanceIds?: readonly string[]): Promise<Instance[]> {
+/**
+ * This box's instances (all of them, or the named ones), described with the
+ * box's tag as a filter. `complete` is false when there were more pages than
+ * were read: an instance not listed is then not known to be gone.
+ */
+async function describeOurs(s: Session, instanceIds?: readonly string[]): Promise<Instance[] & { complete: boolean }> {
   const out: Instance[] = [];
   let token: string | undefined;
   let pages = 0;
@@ -303,7 +307,7 @@ async function describeOurs(s: Session, instanceIds?: readonly string[]): Promis
       }));
     } catch (err) {
       // A named instance that no longer exists is not an error: it is gone.
-      if (instanceIds && err instanceof Ec2Failure && err.awsName.startsWith("InvalidInstanceID")) return [];
+      if (instanceIds && err instanceof Ec2Failure && err.awsName.startsWith("InvalidInstanceID")) return Object.assign([], { complete: true });
       throw err;
     }
     for (const reservation of res.Reservations ?? []) {
@@ -311,7 +315,7 @@ async function describeOurs(s: Session, instanceIds?: readonly string[]): Promis
     }
     token = res.NextToken;
   } while (token && ++pages < MAX_DESCRIBE_PAGES);
-  return out;
+  return Object.assign(out, { complete: !token });
 }
 
 /**
@@ -435,33 +439,42 @@ export function cloudInitUserData(host: { privateKey: string; publicKey: string 
 
 // ── launch settings ────────────────────────────────────────────────────────
 
-/** The image's root device, so the root disk gets the machine's size; best effort (none: the image's own size). */
-async function launchImage(s: Session, machine: Ec2Machine): Promise<{ imageId?: string; rootDevice?: string }> {
-  const key = `${machine.id}:${machine.ami ?? ""}:${machine.launchTemplate ?? ""}`;
-  const cached = st.images.get(key);
-  if (cached) return cached;
+/**
+ * The image's root device, so the root disk gets the machine's size (none: the
+ * image's own size). A launch template's default version is resolved on every
+ * call and its NUMBER is launched (`templateVersion`): the root device read is
+ * always the one of the image that starts. `failed`: AWS did not answer, so
+ * the disk the instance would get is not known.
+ */
+async function launchImage(s: Session, machine: Ec2Machine): Promise<{ imageId?: string; rootDevice?: string; templateVersion?: string; failed?: true }> {
   let imageId = machine.ami;
+  let templateVersion: string | undefined;
   try {
     if (!imageId && machine.launchTemplate) {
       const lt = machine.launchTemplate;
-      const res = await send<{ LaunchTemplateVersions?: { LaunchTemplateData?: { ImageId?: string } }[] }>(
+      const res = await send<{ LaunchTemplateVersions?: { VersionNumber?: number; LaunchTemplateData?: { ImageId?: string } }[] }>(
         s,
         new s.sdk.DescribeLaunchTemplateVersionsCommand({
           ...(LAUNCH_TEMPLATE_ID_RE.test(lt) ? { LaunchTemplateId: lt } : { LaunchTemplateName: lt }),
           Versions: ["$Default"],
         }),
       );
-      imageId = res.LaunchTemplateVersions?.[0]?.LaunchTemplateData?.ImageId;
+      const version = res.LaunchTemplateVersions?.[0];
+      imageId = version?.LaunchTemplateData?.ImageId;
+      if (typeof version?.VersionNumber === "number" && Number.isInteger(version.VersionNumber)) templateVersion = String(version.VersionNumber);
     }
-    if (!imageId || !/^ami-[0-9a-f]{8,17}$/.test(imageId)) return {};
+    const pinned = templateVersion ? { templateVersion } : {};
+    if (!imageId || !/^ami-[0-9a-f]{8,17}$/.test(imageId)) return pinned;
+    const cached = st.images.get(imageId);
+    if (cached) return { ...cached, ...pinned };
     const images = await send<{ Images?: { RootDeviceName?: string }[] }>(s, new s.sdk.DescribeImagesCommand({ ImageIds: [imageId] }));
     const rootDevice = images.Images?.[0]?.RootDeviceName;
     const found = { imageId, ...(rootDevice && /^\/dev\/[a-z0-9]{1,16}$/.test(rootDevice) ? { rootDevice } : {}) };
-    st.images.set(key, found);
-    return found;
+    st.images.set(imageId, found);
+    return { ...found, ...pinned };
   } catch (err) {
     if (err instanceof Ec2Failure && err.reason === "aws_auth") throw err;
-    return imageId ? { imageId } : {};
+    return { ...(imageId ? { imageId } : {}), ...(templateVersion ? { templateVersion } : {}), failed: true };
   }
 }
 
@@ -471,7 +484,7 @@ function launchInput(
   box: string,
   launchedAt: string,
   rootDevice: string | undefined,
-  extra: { userData?: string; clientToken?: string; dryRun?: boolean } = {},
+  extra: { userData?: string; clientToken?: string; dryRun?: boolean; templateVersion?: string } = {},
 ): Record<string, unknown> {
   const tags = [
     { Key: EC2_BOX_TAG, Value: box },
@@ -485,7 +498,14 @@ function launchInput(
     MaxCount: 1,
     InstanceType: type,
     ...(machine.ami ? { ImageId: machine.ami } : {}),
-    ...(lt ? { LaunchTemplate: LAUNCH_TEMPLATE_ID_RE.test(lt) ? { LaunchTemplateId: lt } : { LaunchTemplateName: lt } } : {}),
+    ...(lt
+      ? {
+        LaunchTemplate: {
+          ...(LAUNCH_TEMPLATE_ID_RE.test(lt) ? { LaunchTemplateId: lt } : { LaunchTemplateName: lt }),
+          ...(extra.templateVersion ? { Version: extra.templateVersion } : {}),
+        },
+      }
+      : {}),
     ...(machine.subnetId ? { SubnetId: machine.subnetId } : {}),
     ...(machine.securityGroupId ? { SecurityGroupIds: [machine.securityGroupId] } : {}),
     ...(rootDevice
@@ -599,8 +619,9 @@ async function reconcile(s: Session, machine: Ec2Machine, now: number, known: Re
     }
     left.push(instance);
   }
-  if (entries) {
+  if (entries && instances.complete) {
     // Counted by the ledger, not answered by AWS under this box's tag: gone.
+    // Only from a complete list: one cut short says nothing about the rest.
     const gone = [...liveLedgerInstances(entries)].filter(([id, owner]) => owner === machine.id && !seen.has(id)).map(([id]) => id);
     await noted(ledgerTerminated(gone, now));
   }
@@ -682,8 +703,9 @@ async function waitFor(s: Session, instanceId: string, done: (i: Instance) => bo
   const until = Date.now() + deadlineMs;
   for (;;) {
     const [instance] = await describeOurs(s, [instanceId]);
-    if (!instance || isGone(instance)) return null;
-    if (done(instance)) return instance;
+    // Not listed is not gone: a new instance can be missing from DescribeInstances for a while.
+    if (instance && isGone(instance)) return null;
+    if (instance && done(instance)) return instance;
     if (Date.now() >= until) return null;
     await sleep(timing.pollMs);
   }
@@ -721,7 +743,11 @@ async function launch(s: Session, machine: Ec2Machine, now: number): Promise<{ o
   if (!login) return refuse("secret_store");
   const host = newEd25519KeyPair("clawbox-host");
   const userData = cloudInitUserData(host, login);
-  const { rootDevice } = await launchImage(s, machine);
+  const { rootDevice, templateVersion, failed } = await launchImage(s, machine);
+  // The ledger counts the disk the machine asks for: not launched when AWS could not say which device that is.
+  if (failed) return refuse("aws_failed");
+  // The cap read before the AWS calls above may have been lowered meanwhile.
+  if ((await cloudBudgetStatus(Date.now())).level === "capped") return refuse("budget_capped");
   const launchedAt = new Date(now).toISOString();
   let last: Ec2Failure | null = null;
   for (const type of priced) {
@@ -729,13 +755,15 @@ async function launch(s: Session, machine: Ec2Machine, now: number): Promise<{ o
     try {
       const res = await send<{ Instances?: Instance[] }>(
         s,
-        new s.sdk.RunInstancesCommand(launchInput(machine, type, s.boxId, launchedAt, rootDevice, { userData, clientToken: crypto.randomUUID() })),
+        new s.sdk.RunInstancesCommand(launchInput(machine, type, s.boxId, launchedAt, rootDevice, { userData, clientToken: crypto.randomUUID(), templateVersion })),
       );
       instance = res.Instances?.[0];
     } catch (err) {
       last = classify(err);
-      // Keys or network: no other type would fare better.
-      if (last.reason === "aws_auth" || last.reason === "aws_unreachable") break;
+      // Only AWS's definite no for this type (capacity, a setting it refused)
+      // tries the next one. Anything else may have launched an instance after
+      // all: no second one is started (a sweep ends any that did, as unpinned).
+      if (last.reason !== "aws_capacity" && last.reason !== "aws_config") break;
       continue;
     }
     const id = instance?.InstanceId;
@@ -784,19 +812,33 @@ async function acquireNow(machine: Ec2Machine, holder: string): Promise<{ ok: tr
       }
       // A warm instance that does not come up is terminated by bringUp; the next one, or a launch, follows.
       const state = stateOf(instance);
+      let up: Awaited<ReturnType<typeof bringUp>>;
       if (state === "running" || state === "pending") {
-        const up = await bringUp(s, machine, id, hostKey);
-        if (up.ok) chosen = { target: up.target, instanceId: id };
+        up = await bringUp(s, machine, id, hostKey);
       } else {
         if ((await cloudPriceFor(instance.InstanceType ?? "")) === null) continue;
         if (state === "stopping" && !(await waitFor(s, id, (i) => stateOf(i) === "stopped", timing.stoppingWaitMs))) continue;
+        // The cap read at the start of this acquire may have been lowered meanwhile.
+        if ((await cloudBudgetStatus(Date.now())).level === "capped") return refuse("budget_capped");
         if (!(await mutate(s, "start", id, machine.id))) continue;
-        await noted(ledgerStarted({ instanceId: id, machineId: machine.id, type: instance.InstanceType ?? machine.instanceTypes[0], volumeGb: machine.volumeGb, at: Date.now() }));
+        try {
+          await ledgerStarted({ instanceId: id, machineId: machine.id, type: instance.InstanceType ?? machine.instanceTypes[0], volumeGb: machine.volumeGb, at: Date.now() });
+        } catch {
+          // Not counted means not run: stopped again and not handed out (a stop that fails is the sweep's).
+          await mutate(s, "stop", id, machine.id).catch(() => false);
+          return refuse("ledger_unwritable");
+        }
         console.info(`[coding-machines] started warm ${id} for ${machine.name}`);
-        const up = await bringUp(s, machine, id, hostKey);
-        if (up.ok) chosen = { target: up.target, instanceId: id };
+        up = await bringUp(s, machine, id, hostKey);
       }
-      if (chosen) break;
+      if (!up.ok) continue;
+      if (expiresAt(instance, machine) - Date.now() < minLifeMs(machine)) {
+        // The wait for it used up its life: ended, never handed out short.
+        if (await mutate(s, "terminate", id, machine.id).catch(() => false)) await noted(ledgerTerminated([id], Date.now()));
+        continue;
+      }
+      chosen = { target: up.target, instanceId: id };
+      break;
     }
     if (!chosen) {
       const launched = await launch(s, machine, Date.now());
@@ -878,11 +920,17 @@ export async function ec2Forget(machine: Ec2Machine): Promise<{ ok: true } | Ec2
     try {
       const now = Date.now();
       const ended: string[] = [];
-      for (const instance of await describeOurs(s)) {
+      let unconfirmed = 0;
+      const instances = await describeOurs(s);
+      for (const instance of instances) {
         if (tagOf(instance, EC2_MACHINE_TAG) !== machine.id) continue;
         if (isGone(instance) || (await mutate(s, "terminate", instance.InstanceId!, machine.id))) ended.push(instance.InstanceId!);
+        else unconfirmed++;
       }
       await noted(ledgerTerminated(ended, now));
+      // An instance not confirmed ended (or a list cut short) keeps the keys:
+      // without them nothing could end it. The removal is refused; try again.
+      if (unconfirmed > 0 || !instances.complete) return refuse("aws_failed");
       return { ok: true as const };
     } catch (err) {
       return refuse(classify(err).reason);
@@ -945,13 +993,13 @@ export async function ec2Test(machine: Ec2Machine): Promise<{ ok: true; test: Ma
     const prices = await cloudPrices();
     const unpriced = machine.instanceTypes.filter((t) => typeof prices.instanceHourEur[t] !== "number");
     const priced = machine.instanceTypes.filter((t) => !unpriced.includes(t));
-    const { rootDevice } = await launchImage(s, machine);
+    const { rootDevice, templateVersion } = await launchImage(s, machine);
     const passed: string[] = [];
     const refused: string[] = [];
     let failure: Ec2Failure | null = null;
     for (const type of priced) {
       try {
-        await dryRun(s, new s.sdk.RunInstancesCommand(launchInput(machine, type, s.boxId, new Date().toISOString(), rootDevice, { dryRun: true })));
+        await dryRun(s, new s.sdk.RunInstancesCommand(launchInput(machine, type, s.boxId, new Date().toISOString(), rootDevice, { dryRun: true, templateVersion })));
         passed.push(type);
       } catch (err) {
         failure = classify(err);

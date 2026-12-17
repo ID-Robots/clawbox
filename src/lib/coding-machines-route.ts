@@ -53,13 +53,31 @@ export async function admitMachines(request: Request): Promise<NextResponse | nu
 export async function machineBody(request: Request): Promise<Record<string, unknown> | NextResponse> {
   const declared = Number.parseInt(request.headers.get("content-length") ?? "", 10);
   if (Number.isFinite(declared) && declared > MAX_BODY_BYTES) return machineRefusal("That request is too large.", "too_large", 413);
-  let text: string;
+  // Read in chunks and counted in BYTES: a body with no Content-Length is cut
+  // off at the limit, never read whole first.
+  const chunks: Uint8Array[] = [];
+  let size = 0;
   try {
-    text = await request.text();
+    const reader = request.body?.getReader();
+    while (reader) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > MAX_BODY_BYTES) {
+        await reader.cancel().catch(() => undefined);
+        return machineRefusal("That request is too large.", "too_large", 413);
+      }
+      chunks.push(value);
+    }
   } catch {
     return machineRefusal("Invalid request body", "invalid", 400);
   }
-  if (text.length > MAX_BODY_BYTES) return machineRefusal("That request is too large.", "too_large", 413);
+  let text: string;
+  try {
+    text = new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks));
+  } catch {
+    return machineRefusal("Invalid request body", "invalid", 400);
+  }
   try {
     const parsed: unknown = JSON.parse(text);
     if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) return parsed as Record<string, unknown>;

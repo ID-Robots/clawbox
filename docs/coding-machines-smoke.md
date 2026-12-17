@@ -23,6 +23,10 @@ own, and never paste real ones into an issue, a pull request or a commit.
   `~/Projects/machines-smoke`, with one commit (`git init`, a `README.md`,
   `git commit`). It must be a folder project, not inside the ClawBox checkout:
   a team working in place never goes remote.
+- **Remote machines switched on**: Settings → Coding Agent, the "Remote
+  machines" card's switch. It is off by default, and while it is off the card
+  has no **Add SSH host** or **Add EC2 machine** and every Machines route
+  answers `machines_off`.
 - **A throwaway SSH host** the box can reach, for example a small VM at
   `203.0.113.10` (or `smoke.example.com`): Linux, `git` and `node` on the login
   shell's PATH, `curl` (the machine test installs Claude Code when it is
@@ -65,11 +69,15 @@ own, and never paste real ones into an issue, a pull request or a commit.
      disk (on a host without Claude Code: "This test installed Claude Code.").
 4. In the Coding Agent settings, set the worker's and the reviewer's **Runs
    on** to `smoke-ssh`.
-5. In the chat, ask for a coding team in the throwaway project with a tiny
-   goal, for example: "Start a coding team in machines-smoke: add a file
-   `hello.txt` containing hello, and a test that reads it." (The assistant's
-   `coding_team_run` may instead name `machines: "smoke-ssh"`; either way the
-   team uses the machine.)
+5. In the chat, ask for a coding team in the throwaway project with a small
+   goal of independent tasks, for example: "Start a coding team in
+   machines-smoke with two separate tasks: add a file `hello.txt` containing
+   hello, and add a file `bye.txt` containing bye, each with a test that reads
+   it." (The assistant's `coding_team_run` may instead name
+   `machines: "smoke-ssh"`; either way the team uses the machine.)
+   - Check the plan has at least two tasks before going on: a one-task plan
+     runs as one ordinary run, which always stays on the box, so the checks
+     below would fail with no remote fault. Ask again if it has one.
 6. While it runs, on the host: `ls ~/clawbox-work` shows one workspace per
    run, and `ps -u smoke` shows `claude`.
 7. When the team settles, check:
@@ -104,7 +112,8 @@ own, and never paste real ones into an issue, a pull request or a commit.
      run. Nothing was started." Still no instance.
 3. Note the machine's id (`m-…`: ask the assistant for `coding_machine_list`;
    the card does not show ids). Set the worker's and the reviewer's **Runs on** to `smoke-ec2` and start the same
-   tiny team as above (or `machines: "smoke-ec2"`).
+   team as above (or `machines: "smoke-ec2"`), again checking its plan has at
+   least two tasks.
 4. While it runs:
    - `aws ec2 describe-instances --filters Name=tag:clawbox-machine,Values=<machine id>
      --query 'Reservations[].Instances[].[InstanceId,State.Name,Tags]'`

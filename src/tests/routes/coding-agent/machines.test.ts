@@ -242,4 +242,26 @@ describe("refusals", () => {
 
     expect(fs.existsSync(path.join(session.root, "data", "coding-machines.json"))).toBe(false);
   });
+
+  it("cut a body with no Content-Length off at 32 KiB, counted in bytes, without reading the rest", async () => {
+    let pulled = 0;
+    const chunk = new TextEncoder().encode(`"${"é".repeat(4_000)}"`);
+    const endless = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        pulled += 1;
+        if (pulled > 1_000) controller.close();
+        else controller.enqueue(chunk);
+      },
+    });
+    const base = request("POST", "/probe", agent());
+    const big = new Request(base.url, { method: "POST", headers: base.headers, body: endless, duplex: "half" } as RequestInit);
+    expect(big.headers.get("content-length")).toBeNull();
+    const res = await routes.probe.POST(big);
+    expect(res.status).toBe(413);
+    expect(await res.json()).toMatchObject({ kind: "too_large" });
+    expect(pulled).toBeLessThan(10);
+    // 20,000 two-byte characters: under 32 KiB as characters, over it as bytes.
+    const wide = await routes.probe.POST(request("POST", "/probe", agent(), { host: "é".repeat(20_000) }));
+    expect(wide.status).toBe(413);
+  });
 });

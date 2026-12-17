@@ -230,7 +230,7 @@ export function registerCodingMachineTools(reg: Registrar, ctx: Pick<McpContext,
 
   reg.tool(
     "coding_machine_test",
-    "Test a coding machine: reachable, free disk, git, node and Claude Code — Claude Code is installed there if it is missing. Run it after adding a machine or when one is unhealthy.",
+    "Test a coding machine. An SSH host: reachable, free disk, git, node and Claude Code — Claude Code is installed there if it is missing. An EC2 machine: its AWS keys and a dry run of its launch settings, nothing is started or installed (its image must already have Claude Code). Run it after adding a machine or when one is unhealthy.",
     { machine: zText(40, "The machine's name or id, as coding_machine_list shows it.") },
     { editions: ["openclaw", "hermes"], readOnly: false, openWorld: true },
     async ({ machine }: { machine: string }) => {
@@ -241,7 +241,7 @@ export function registerCodingMachineTools(reg: Registrar, ctx: Pick<McpContext,
           timeoutMs: 15 * 60_000,
           rules: MACHINE_RULES,
           onTimeout: {
-            message: "The test is still running on the ClawBox (installing Claude Code can take minutes).",
+            message: "The test is still running on the ClawBox (on an SSH host, installing Claude Code can take minutes).",
             next: "Do not start it again. Call coding_machine_list in a few minutes to read its result.",
           },
         },

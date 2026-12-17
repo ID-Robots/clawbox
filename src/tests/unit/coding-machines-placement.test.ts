@@ -157,6 +157,8 @@ describe("the words", () => {
     refused({ worker: "auto", tester: "auto" }, [], /"tester" has no placement/);
     refused({ worker: "m-pc000001" }, [], /not a placement/);
     refused({ worker: 3 }, [], /not a placement/);
+    // Never String() on an object whose toString would throw: refused, not a crash.
+    refused({ worker: { toString: null } }, [], /worker: an object is not a placement/);
     refused({ worker: "gpu-box" }, ["build-pc"], /"gpu-box" is not one of this box's machines \(build-pc\)/);
     refused({ worker: "gpu-box" }, [], /\(none yet\)/);
     refused("auto", [], /is an object/);

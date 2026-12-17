@@ -350,6 +350,13 @@ describe("POST machines", () => {
     // The unknown name says which machines there are.
     const res = await POST(req("team", { goal: "Build it", directory: "site", machines: "nowhere" }));
     expect((await res.json()).error).toMatch(/"nowhere" is not one of this box's machines \(build-pc\)/);
+    // A list that cannot be read is said as that, not as an unknown name.
+    listMachines.mockRejectedValueOnce(new Error("EACCES"));
+    team.startTeam.mockClear();
+    const unread = await POST(req("team", { goal: "Build it", directory: "site", machines: "worker=build-pc" }));
+    expect(unread.status).toBe(503);
+    expect(await unread.json()).toMatchObject({ kind: "store_unreadable", code: "machines" });
+    expect(team.startTeam).not.toHaveBeenCalled();
   });
 
   it("refuses any value with 409 machines_off while Remote machines are off, before the store or startTeam, and starts a team that names none", async () => {

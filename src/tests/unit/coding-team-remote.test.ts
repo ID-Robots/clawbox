@@ -93,6 +93,8 @@ let outcomes: Array<Record<string, unknown>>;
 /** What each close brings back, by close order. */
 let closes: Array<{ reached: boolean; commits: number; detail: string | null }>;
 let settleGate: Promise<void> | null;
+/** The worker run waiting at `settleGate`, once one is. */
+let gated: Record<string, unknown> | null;
 
 function fakeRun(input: Record<string, unknown>): Record<string, unknown> {
   seq += 1;
@@ -130,6 +132,7 @@ beforeEach(async () => {
   outcomes = [];
   closes = [];
   settleGate = null;
+  gated = null;
   vi.resetModules();
   vi.clearAllMocks();
   plumbing.ensureTeamBranch.mockImplementation(async (_dir: string, teamId: string) => ({ ok: true, branch: `clawbox/${teamId}`, base: "master" }));
@@ -165,7 +168,12 @@ beforeEach(async () => {
     const run = runs.get(id);
     if (!run) return null;
     if (run.status === "running") {
-      if (settleGate && (run.team as { role?: string } | null)?.role === "worker") await settleGate;
+      if (settleGate && (run.team as { role?: string } | null)?.role === "worker") {
+        gated = run;
+        await settleGate;
+        // Stopped while it waited: it stays stopped.
+        if (run.status !== "running") return run;
+      }
       const at = Number(run.outcomeAt);
       const outcome = at === -1 ? { summary: JSON.stringify({ verdict: "accepted", notes: "" }) } : (outcomes[at] ?? { summary: "done", filesTouched: ["index.html"] });
       Object.assign(run, { status: "completed", completedAt: Date.now() }, outcome);
@@ -231,12 +239,14 @@ describe("a worker on a coding machine", () => {
     const board = await team.startTeam({ goal: "Build it", directory: "site", source: "owner" });
     // Hold the worker's settle until the stop is in.
     settleGate = new Promise<void>((resolve) => { open = resolve; });
-    for (let i = 0; i < 500 && workers().length === 0; i++) await new Promise((r) => setTimeout(r, 10));
+    for (let i = 0; i < 500 && gated === null; i++) await new Promise((r) => setTimeout(r, 10));
     expect(workers()).toHaveLength(1);
+    expect(gated).not.toBeNull();
     team.stopTeam(board.id);
     open();
     const done = await finished(board.id);
     expect(done.status).toBe("stopped");
+    expect(gated!.status).toBe("stopped");
     // The worker settles after the stop, and its workspace is closed then.
     for (let i = 0; i < 500 && remote.closeCheckout.mock.calls.length === 0; i++) await new Promise((r) => setTimeout(r, 10));
     expect(remote.closeCheckout).toHaveBeenCalledTimes(1);
@@ -280,6 +290,19 @@ describe("a machine lost under a worker", () => {
     // Every workspace was closed, the lost ones included.
     expect(remote.closeCheckout).toHaveBeenCalledTimes(3);
     expect(done.tasks[1].machineLoss).toBeUndefined();
+  });
+
+  it("re-offers a task whose machine answered but whose work could not be brought home, never accepting it as if it had", async () => {
+    outcomes = [{ summary: PLAN }];
+    closes = [{ reached: true, commits: 0, detail: "the work on the machine could not be committed" }];
+    const board = await team.startTeam({ goal: "Build it", directory: "site", source: "owner" });
+    const done = await finished(board.id);
+    expect(done.status).toBe("done");
+    const t1 = done.tasks[0];
+    expect(t1.attempts).toBe(2);
+    expect(t1.machineLoss?.machines).toEqual([BUILD.id]);
+    // The attempt whose work did not come back was never merged.
+    expect(plumbing.mergeWorkerBranch.mock.calls.map((c) => c[1])).not.toContain(`clawbox/${board.id}-t1-1`);
   });
 
   it("puts a task whose start could not reach its machine on the box at once", async () => {

@@ -870,18 +870,23 @@ export function buildCloudBudgetNotice(status: CloudBudgetStatus): string {
   return `${head} Forecast for the month: ${eur(status.forecastEur)}. At the cap no new EC2 machines start. Coding Agent Settings → Machines has the cap and the prices.`;
 }
 
-export async function announceCloudBudget(status: CloudBudgetStatus): Promise<void> {
+/** Answers whether the notice reached at least one channel (none: the caller tries again later). */
+export async function announceCloudBudget(status: CloudBudgetStatus): Promise<boolean> {
   const message = buildCloudBudgetNotice(status);
+  let delivered = false;
   try {
     await pushPendingAction({ type: "notify", message: message.slice(0, MAX_TOAST_CHARS) });
+    delivered = true;
   } catch (err) {
     console.error("[coding-machines] desktop notice failed:", err instanceof Error ? err.message : err);
   }
   try {
     await notifyTelegram(message);
+    delivered = true;
   } catch (err) {
     console.error("[coding-machines] telegram notice failed:", err instanceof Error ? err.message : err);
   }
+  return delivered;
 }
 
 export async function announceAnthropicLimit(notice: AnthropicLimitNotice): Promise<void> {

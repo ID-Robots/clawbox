@@ -1,4 +1,4 @@
-import { machineView, testMachine } from "@/lib/coding-machines";
+import { getMachine, machineView, testMachine } from "@/lib/coding-machines";
 import { admitMachines, machineAnswer, machineBody, machineFailure, machineRefusal } from "@/lib/coding-machines-route";
 
 export const dynamic = "force-dynamic";
@@ -18,8 +18,11 @@ export async function POST(request: Request) {
   if (body instanceof Response) return body;
   if (typeof body.id !== "string" || !body.id) return machineRefusal("Name the machine to test.", "invalid", 400, { field: "id" });
   try {
-    const outcome = await testMachine(body.id);
-    return machineAnswer({ ...outcome, machine: await machineView(body.id) });
+    // Resolved once: the answer is the view of the machine that was tested, by
+    // its id — null when it was removed meanwhile, never a newer one of that name.
+    const tested = await getMachine(body.id);
+    const outcome = await testMachine(tested?.id ?? body.id);
+    return machineAnswer({ ...outcome, machine: tested ? await machineView(tested.id) : null });
   } catch (err) {
     return machineFailure(err, "test the machine");
   }

@@ -501,7 +501,10 @@ async function teamPlacementOverride(raw: unknown): Promise<Partial<RolePlacemen
   const shape = parseMachinesOverride(raw);
   if (!shape.ok) throw new CodingAgentError("invalid", shape.error);
   if (namedMachines(shape.value).length === 0) return shape.value;
-  const known = parseMachinesOverride(raw, (await listMachines().catch(() => [])).map((m) => m.name));
+  // A list that cannot be read is said as that, never as a name that is not one.
+  const machines = await listMachines().catch(() => null);
+  if (!machines) throw new CodingAgentError("not_ready", "This ClawBox could not read its list of machines; try again.");
+  const known = parseMachinesOverride(raw, machines.map((m) => m.name));
   if (!known.ok) throw new CodingAgentError("invalid", known.error);
   return known.value;
 }
@@ -2652,6 +2655,22 @@ async function workTask(team: LiveTeam, task: TeamTask, source: CodingRunSource,
   // Where it runs: the box, or a machine (recorded on the run; the spawn reads
   // it) — which gets the worktree's branch first (coding-machines-remote.ts).
   let placed = await sendToMachine(board, "worker", await placeTeamRun(board, "worker", current), worktree);
+  // Checked again after every wait before a start (the checkout's transfer, a
+  // failed remote start's close): Stop, or a reopened dependency, may have
+  // come meanwhile — and a run not started yet has no id they could stop.
+  const stillWanted = (): boolean => {
+    const now = board.tasks.find((t) => t.task_id === task.task_id);
+    return !team.stopRequested && !!now && now.status === "pending" && waitingOn(board, now).length === 0;
+  };
+  const giveBack = async (): Promise<void> => {
+    if (worktree) await removeWorktree(board.directory, worktree.path, team.stopRequested ? {} : { dropBranch: worktree.branch });
+  };
+  if (!stillWanted()) {
+    if (placed.machine && worktree) await closeOnMachine(board, placed.machine, worktree, { bringBack: false });
+    placed.release();
+    await giveBack();
+    return false;
+  }
   const startOn = (where: TeamPlacement) => startRun({
     task: workerTask(board, task, worktree?.path ?? null),
     projectId: worktree ? null : board.projectId,
@@ -2676,6 +2695,10 @@ async function workTask(team: LiveTeam, task: TeamTask, source: CodingRunSource,
       if (!(err instanceof Error && err.message.includes(REMOTE_NOT_READY))) throw err;
       placed.release();
       placed = { machine: null, note: "machine_lost", release: () => {} };
+      if (!stillWanted()) {
+        await giveBack();
+        return false;
+      }
       run = await startOn(placed);
     }
   } catch (err) {
@@ -2729,8 +2752,10 @@ async function finishWork(team: LiveTeam, task: TeamTask, source: CodingRunSourc
       message: buildCommitMessage({ runId: run.id, task: record.task, summary: record.summary }),
       runIds: [run.id],
     });
-    // Lost: the machine dropped the run, or could not be reached to give its work back.
-    if (remoteRunLost(record) || (!closed.reached && record.status !== "stopped")) lostOn = remoteAt;
+    // Lost: the machine dropped the run, or could not be reached to give its
+    // work back — or answered, but its work could not be brought home: never
+    // accepted as if it had come back; the task is offered again.
+    if (remoteRunLost(record) || (!closed.reached && record.status !== "stopped") || (closed.reached && closed.detail !== null && record.status === "completed")) lostOn = remoteAt;
     if (closed.commits > 0 || closed.detail) {
       const came = closed.commits > 0 ? `${closed.commits} commit${closed.commits === 1 ? "" : "s"} came back onto ${worktree.branch}` : "no commit came back";
       bus.send(SYSTEM, { type: "note", task_id: task.task_id, text: `Worker ${run.id} ran on ${remoteAt.name}: ${came}${closed.detail ? ` (${closed.detail})` : ""}.` });
@@ -2766,7 +2791,11 @@ async function finishWork(team: LiveTeam, task: TeamTask, source: CodingRunSourc
   // (`placeTeamRun`). What it committed came back above and stays on its
   // branch, which the next attempt starts from; nothing merged is touched.
   if (lostOn && worktree && (board.tasks.find((t) => t.task_id === task.task_id)?.machineLoss?.machines.length ?? 0) < MAX_MACHINE_LOSSES) {
-    const carried = (await changedFiles(board.directory, worktree.branch)).length > 0;
+    // Commits on the branch, not a diff (commits can net to no change), and a
+    // probe that fails keeps the branch: it may still hold what came back.
+    const ahead = await gitIn(board.directory, ["rev-list", "--count", `HEAD..${worktree.branch}`]);
+    const count = Number.parseInt(ahead.stdout.trim(), 10);
+    const carried = ahead.code !== 0 || !Number.isFinite(count) || count > 0;
     await removeWorktree(board.directory, worktree.path);
     bus.send(SYSTEM, {
       type: "machine_reopen",
@@ -3039,11 +3068,17 @@ function adoptTask(team: LiveTeam, task: TeamTask, source: CodingRunSource, star
 async function adoptReview(team: LiveTeam, task: TeamTask, source: CodingRunSource, starting: ReadonlySet<string>): Promise<boolean> {
   const { board, bus } = team;
   if (task.reviewRunId) {
-    const settled = await settle(team, task.reviewRunId);
+    let settled = await settle(team, task.reviewRunId);
+    // Its re-ask (verdictOf), cast after it for the same task, carries the
+    // review on in the same workspace: waited for, and its answer read, before
+    // that workspace is closed. The card's link stays on the first run.
+    const first = board.runs.findIndex((r) => r.id === task.reviewRunId);
+    const reask = first < 0 ? undefined : board.runs.slice(first + 1).find((r) => r.role === "reviewer" && r.taskId === task.task_id);
+    if (reask) settled = (await settle(team, reask.id)) ?? settled;
     // A review that ran on a coding machine: its workspace there goes too.
     const reviewedOn = placedMachineFrom((settled ?? getRun(task.reviewRunId))?.machine);
     if (reviewedOn && board.branch) {
-      await closeOnMachine(board, reviewedOn, { path: path.join(board.directory, WORKTREES_DIR, `review-${task.task_id}-${task.attempts}`) }, { bringBack: false, runIds: [task.reviewRunId] });
+      await closeOnMachine(board, reviewedOn, { path: path.join(board.directory, WORKTREES_DIR, `review-${task.task_id}-${task.attempts}`) }, { bringBack: false, runIds: [task.reviewRunId, ...(reask ? [reask.id] : [])] });
     }
     if (team.stopRequested) return false;
     if (board.branch) {
@@ -3159,6 +3194,12 @@ async function reviewIn(
       : lostOnce
         ? { machine: null, note: "machine_lost", release: () => {} }
         : await sendToMachine(board, "reviewer", await placeTeamRun(board, "reviewer", task), checkout);
+    // Stopped while the checkout was sent: nothing starts, the checkout goes back.
+    if (team.stopRequested) {
+      if (!resumeOf && placed.machine && checkout) await closeOnMachine(board, placed.machine, checkout, { bringBack: false });
+      placed.release();
+      return null;
+    }
     if (!resumeOf && placed.machine) sentTo = placed.machine;
     const machine = placed.machine ? { machine: placed.machine } : {};
     try {

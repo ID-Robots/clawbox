@@ -146,7 +146,8 @@ const AMI_RE = /^ami-(?:[0-9a-f]{8}|[0-9a-f]{17})$/;
 const LAUNCH_TEMPLATE_RE = /^(?:lt-(?:[0-9a-f]{8}|[0-9a-f]{17})|[A-Za-z0-9().\/_][A-Za-z0-9().\/_-]{2,127})$/;
 const SUBNET_RE = /^subnet-(?:[0-9a-f]{8}|[0-9a-f]{17})$/;
 const SECURITY_GROUP_RE = /^sg-(?:[0-9a-f]{8}|[0-9a-f]{17})$/;
-export const AWS_ACCESS_KEY_ID_RE = /^(?:AKIA|ASIA)[A-Z0-9]{16}$/;
+/** A long-term key only: a temporary ASIA… key needs a session token a machine does not store. */
+export const AWS_ACCESS_KEY_ID_RE = /^AKIA[A-Z0-9]{16}$/;
 export const AWS_SECRET_ACCESS_KEY_RE = /^[A-Za-z0-9/+=]{40}$/;
 /** The host key types the box pins, best first (known_hosts names an RSA key `ssh-rsa`). */
 export const HOST_KEY_TYPES = [
@@ -196,7 +197,21 @@ export function machineNameError(raw: unknown): string | null {
 export function isMachineHost(raw: unknown): raw is string {
   if (typeof raw !== "string") return false;
   if (HOSTNAME_RE.test(raw)) return true;
-  return IPV6_RE.test(raw) && raw.split(":").length >= 3;
+  return IPV6_RE.test(raw) && isIpv6(raw);
+}
+
+/** Eight hex groups, one `::` standing for the missing ones, an IPv4 tail counting as two. */
+function isIpv6(raw: string): boolean {
+  const halves = raw.split("::");
+  if (halves.length > 2) return false;
+  const parts = halves.flatMap((half) => (half === "" ? [] : half.split(":")));
+  let groups = 0;
+  for (const [i, part] of parts.entries()) {
+    if (/^[0-9A-Fa-f]{1,4}$/.test(part)) groups += 1;
+    else if (i === parts.length - 1 && /^(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)$/.test(part)) groups += 2;
+    else return false;
+  }
+  return halves.length === 2 ? groups <= 7 : groups === 8;
 }
 
 export function isMachinePort(raw: unknown): raw is number {

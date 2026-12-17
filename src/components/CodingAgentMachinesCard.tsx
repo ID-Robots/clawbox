@@ -186,6 +186,8 @@ export default function CodingAgentMachinesCard({ onMachines, enabled = true, to
   const [capDraft, setCapDraft] = useState("");
   const [priceRows, setPriceRows] = useState<PriceRow[]>([]);
   const [ebsDraft, setEbsDraft] = useState("");
+  // The stored price table reached the drafts: until it has, "Save prices" would replace it with an empty one.
+  const [pricesLoaded, setPricesLoaded] = useState(false);
 
   /** The figures, and — when a save answered them — the drafts the owner edits. */
   const applyBudget = useCallback((next: unknown, prices: unknown, drafts: boolean) => {
@@ -196,6 +198,7 @@ export default function CodingAgentMachinesCard({ onMachines, enabled = true, to
     if (isPrices(prices) && drafts) {
       setPriceRows(Object.entries(prices.instanceHourEur).map(([type, price]) => ({ type, price: String(price) })));
       setEbsDraft(String(prices.ebsGbMonthEur));
+      setPricesLoaded(true);
     }
   }, []);
 
@@ -719,7 +722,7 @@ export default function CodingAgentMachinesCard({ onMachines, enabled = true, to
                 <input id="coding-agent-machines-ebs" type="number" inputMode="decimal" min={0} step={0.001} value={ebsDraft} disabled={locked}
                   onChange={(e) => setEbsDraft(e.target.value)} data-testid="coding-agent-machines-ebs" className={field} />
               </div>
-              <button type="button" onClick={() => void savePrices()} disabled={locked} data-testid="coding-agent-machines-prices-save" className={BTN_SECONDARY}>
+              <button type="button" onClick={() => void savePrices()} disabled={locked || !pricesLoaded} data-testid="coding-agent-machines-prices-save" className={BTN_SECONDARY}>
                 {t("codingAgent.machines.budget.savePrices")}
               </button>
             </div>

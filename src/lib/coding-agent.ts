@@ -14505,7 +14505,8 @@ function remoteRunEnvBlock(run: CodingRun, runEnv: Record<string, string>, crede
   else if (run.provider === "clawbox-ai" && proxy) travel = { kind: "proxy", baseUrl: proxy.baseUrl, token: proxy.token };
   if (!travel) throw new Error(`The run's ${run.provider} credential cannot travel to ${run.machine?.name ?? "its machine"}, so ${REMOTE_NOT_READY}.`);
   const pass: Record<string, string> = {};
-  for (const name of ["GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL"]) if (runEnv[name]) pass[name] = runEnv[name];
+  // The reply cap of a context recovery (buildRunEnv's maxReplyTokens) travels too: without it the compaction fails again.
+  for (const name of ["GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL", "CLAUDE_CODE_MAX_OUTPUT_TOKENS"]) if (runEnv[name]) pass[name] = runEnv[name];
   for (const [name, value] of Object.entries(runSecretEnv.get(run.id) ?? {})) if (runEnv[name] === value) pass[name] = value;
   return envBlock(remoteRunEnv({
     credential: travel,
@@ -15713,7 +15714,11 @@ export async function startRun(input: StartRunInput): Promise<CodingRun> {
       // simply finished — and continuing it is what carries the built-up context
       // into a follow-up ("fix these review findings", the automatic review
       // pass). A stopped run, or a failure that is not a ceiling, starts fresh.
-      resumeSessionId = input.freshSession === true
+      // A run that ran on a coding machine left its session THERE: continued
+      // on the box (no team placement carried forward, as a team's re-ask
+      // does), it starts a fresh session — the box cannot resume that one.
+      const sessionLeftOnMachine = placedMachineFrom(previous.machine) !== null && !(input.team && placedMachineFrom(input.machine));
+      resumeSessionId = input.freshSession === true || sessionLeftOnMachine
         ? null
         : previous.resumable || previous.status === "completed" ? previous.sessionId : null;
       inherited = { provider: previous.provider, model: previous.requestedModel };

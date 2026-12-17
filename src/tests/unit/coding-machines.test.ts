@@ -122,13 +122,13 @@ let privateKey: string;
 let scanned: string[] = [];
 
 /** The remote facts the probe script reports. */
-let remote = { claude: "2.1.0 (Claude Code)" as string | null, installWorks: true };
+let remote = { claude: "2.1.0 (Claude Code)" as string | null, installWorks: true, disk: "52428800" };
 
 function probeOutput(): string {
   return [
     "Welcome to the machine",
     "CBM:reach",
-    "CBM:disk 52428800",
+    `CBM:disk ${remote.disk}`,
     "CBM:git git version 2.43.0",
     "CBM:node v22.11.0",
     ...(remote.claude ? [`CBM:claude ${remote.claude}`] : []),
@@ -165,7 +165,7 @@ beforeEach(async () => {
   rsaBlob = Buffer.concat([sshString(Buffer.from("ssh-rsa")), sshString(crypto.randomBytes(64))]).toString("base64");
   privateKey = privateKeyText();
   scanned = [`${HOST} ssh-rsa ${rsaBlob}`, `${HOST} ssh-ed25519 ${hostBlob}`];
-  remote = { claude: "2.1.0 (Claude Code)", installWorks: true };
+  remote = { claude: "2.1.0 (Claude Code)", installWorks: true, disk: "52428800" };
   proc.calls = [];
   proc.answer = defaultAnswer;
   vi.resetModules();
@@ -203,6 +203,16 @@ describe("reading a host's key", () => {
     expect(scan.argv).toContain("2222");
     expect(fs.existsSync(storePath())).toBe(false);
     expect(await secrets.listDeviceSecretNames(lib.MACHINE_SECRET_SCOPE)).toEqual([]);
+  });
+
+  it("refuses a malformed IPv6 address before anything runs, and takes a valid one", async () => {
+    const { isMachineHost } = await import("@/lib/coding-machines-shape");
+    for (const bad of ["2001:::1", "1:2:3:4:5:6:7:8:9", "2001:db8::1::2", "::ffff:300.1.1.1", "12345::1"]) {
+      await expect(lib.probeSshHost({ host: bad, port: 22 })).rejects.toMatchObject({ kind: "invalid", field: "host" });
+      expect(isMachineHost(bad)).toBe(false);
+    }
+    expect(proc.calls).toEqual([]);
+    for (const good of ["2001:db8::1", "2001:db8:1::abcd", "1:2:3:4:5:6:7:8", "::ffff:192.0.2.1"]) expect(isMachineHost(good)).toBe(true);
   });
 
   it("refuses a host that reads as an option, before anything runs", async () => {
@@ -320,10 +330,35 @@ describe("the machine test", () => {
   });
 
   it("reports an installer that failed", async () => {
-    remote = { claude: null, installWorks: false };
+    remote = { claude: null, installWorks: false, disk: "52428800" };
     await addHost();
     const outcome = await lib.testMachine("build-pc");
     expect(outcome.test).toMatchObject({ ok: false, reachable: true, installedClaude: false, failure: "install_failed" });
+  });
+
+  it("fails, never ready, when the free disk space could not be measured", async () => {
+    remote.disk = "";
+    await addHost();
+    const outcome = await lib.testMachine("build-pc");
+    expect(outcome.test).toMatchObject({ ok: false, reachable: true, diskFreeMb: null, failure: "failed" });
+    expect(outcome.message).toMatch(/free disk space .* could not be measured/);
+  });
+
+  it("refuses to change a list with a row it cannot read, and keeps that row", async () => {
+    await addHost();
+    const stored = JSON.parse(fs.readFileSync(storePath(), "utf8"));
+    stored.machines.push({ ...stored.machines[0], id: "m-zzzz9999", name: "broken", port: "not a port" });
+    fs.writeFileSync(storePath(), JSON.stringify(stored));
+    const before = fs.readFileSync(storePath(), "utf8");
+    // Read: the valid row; changed: refused, so the unreadable row is not lost.
+    expect((await lib.machineViews()).map((m) => m.name)).toEqual(["build-pc"]);
+    await expect(addHost("other-pc")).rejects.toMatchObject({ kind: "store_unreadable" });
+    // A test result that cannot be saved is said, not dropped.
+    await expect(lib.testMachine("build-pc")).rejects.toMatchObject({ kind: "store_unreadable" });
+    // A removal is refused before its key is deleted.
+    await expect(lib.removeMachine("build-pc")).rejects.toMatchObject({ kind: "store_unreadable" });
+    expect((await lib.machineViews())[0]).toMatchObject({ name: "build-pc", hasKey: true });
+    expect(fs.readFileSync(storePath(), "utf8")).toBe(before);
   });
 
   it("fails clearly on a changed host key and overwrites nothing", async () => {
@@ -384,6 +419,12 @@ describe("EC2 machines (the AWS side is src/lib/coding-machines-ec2.ts)", () => 
     for (const fn of [ec2.ec2Acquire, ec2.ec2Release, ec2.ec2Test, ec2.ec2Forget]) fn.mockReset();
     ec2.ec2Forget.mockResolvedValue({ ok: true });
     ec2.ec2Release.mockResolvedValue({ ok: true });
+  });
+
+  it("refuses a temporary (ASIA) access key: a machine keeps no session token", async () => {
+    await expect(lib.addEc2Machine({ name: "cloud", region: "eu-central-1", instanceTypes: ["t3.large"], ami: "ami-0123456789abcdef0", ...AWS, accessKeyId: `AS${AWS.accessKeyId.slice(2)}` }))
+      .rejects.toMatchObject({ kind: "invalid", field: "accessKeyId" });
+    expect(fs.existsSync(storePath())).toBe(false);
   });
 
   it("keeps the AWS keys in the secret store, never in the file or a view", async () => {

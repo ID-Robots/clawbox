@@ -107,27 +107,38 @@ export function placedRuns(team: Pick<TeamView, "runs">): TeamRunView[] {
  * This month's cloud budget, for the team's "where it ran" card — read only
  * when the team has a placed run (a team that never asked for a machine reads
  * nothing it would not have read before), and drawn only when the box has an
- * EC2 machine: SSH hosts cost nothing. Read again when a run is placed. Null
- * for anything else, a non-owner's 403 included.
+ * EC2 machine: SSH hosts cost nothing. Read again when a run is placed, and
+ * on the page's refresh at most once a minute (EC2 spending grows while the
+ * placed runs stay the same). Null for anything else, a non-owner's 403 included.
  */
-function useCloudBudget(placedCount: number): CloudBudgetView | null {
+const CLOUD_BUDGET_REFRESH_MS = 60_000;
+
+function useCloudBudget(placedCount: number, refreshKey: unknown): CloudBudgetView | null {
   const [budget, setBudget] = useState<CloudBudgetView | null>(null);
+  const mounted = useRef(false);
+  const lastRead = useRef({ at: 0, placed: 0 });
+  const latest = useRef(0);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
   useEffect(() => {
     if (placedCount === 0) return;
-    let active = true;
+    if (lastRead.current.placed === placedCount && Date.now() - lastRead.current.at < CLOUD_BUDGET_REFRESH_MS) return;
+    lastRead.current = { at: Date.now(), placed: placedCount };
+    const seq = ++latest.current;
     void (async () => {
       try {
         const res = await fetch("/setup-api/coding-agent/machines", { cache: "no-store" });
         const data = await res.json().catch(() => null) as { machines?: { kind?: string }[]; budget?: CloudBudgetView } | null;
-        if (!active) return;
+        if (!mounted.current || seq !== latest.current) return;
         const ec2 = res.ok && Array.isArray(data?.machines) && data.machines.some((m) => m?.kind === "ec2");
         setBudget(ec2 && data?.budget && typeof data.budget.spentEur === "number" ? data.budget : null);
       } catch {
-        if (active) setBudget(null);
+        if (mounted.current && seq === latest.current) setBudget(null);
       }
     })();
-    return () => { active = false; };
-  }, [placedCount]);
+  }, [placedCount, refreshKey]);
   return budget;
 }
 
@@ -418,7 +429,7 @@ export default function CodingTeamPage({ teamId, team: known, runs, onOpenRun, o
   const { t, locale } = useT();
   const team = useTeamBoard(teamId, known, refreshKey);
   const placed = useMemo(() => (team ? placedRuns(team) : []), [team]);
-  const cloudBudget = useCloudBudget(placed.length);
+  const cloudBudget = useCloudBudget(placed.length, refreshKey ?? team?.updatedAt);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [showLog, setShowLog] = useState(false);

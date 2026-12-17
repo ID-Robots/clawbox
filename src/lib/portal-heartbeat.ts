@@ -3,6 +3,7 @@ import fs from "fs/promises";
 import path from "./runtime-path";
 import { CLOUDFLARED_DIR, getTunnelServiceState, startTunnelService } from "./cloudflared";
 import { get as getConfigValue, getKnownMany } from "./config-store";
+import { processStore } from "./process-store";
 import { migrateLegacyPortalUrl } from "./portal-legacy-domain";
 import {
   type NamedTunnelCredential,
@@ -44,7 +45,22 @@ let hostnameMismatch = false;
  * their EC2 instances with (src/lib/coding-machines-ec2.ts), so a box only ever
  * touches its own.
  */
-export async function getOrCreateDeviceId(): Promise<string> {
+export function getOrCreateDeviceId(): Promise<string> {
+  // One resolution at a time, shared: two first callers (a heartbeat and an
+  // EC2 session) would otherwise each make a different random id, and an
+  // instance tagged with the losing one would never be found again. Cleared
+  // once it settles, so a failed write is tried again by the next call.
+  if (!deviceIdState.pending) {
+    deviceIdState.pending = resolveDeviceId().finally(() => {
+      deviceIdState.pending = null;
+    });
+  }
+  return deviceIdState.pending;
+}
+
+const deviceIdState = processStore<{ pending: Promise<string> | null }>("portal-device-id", () => ({ pending: null }));
+
+async function resolveDeviceId(): Promise<string> {
   // Three-tier resolution, picked so the *same physical Pi* always
   // surfaces under the same portal entry even when state gets wiped:
   //

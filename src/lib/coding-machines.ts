@@ -206,8 +206,11 @@ function serialised<T>(work: () => Promise<T>): Promise<T> {
  * The machines, each row checked. A file that cannot be read or parsed is an
  * ERROR, not an empty list: read as empty, the next save would write it back
  * empty and lose every machine while their keys stay in the secret store.
+ * `forWrite`: a row that fails its check (or repeats another's id or name)
+ * refuses the read too — written back, that row would be lost and its keys
+ * left behind in the secret store.
  */
-async function readMachines(): Promise<Machine[]> {
+async function readMachines(forWrite = false): Promise<Machine[]> {
   let raw: string;
   try {
     raw = await fs.readFile(MACHINES_PATH, "utf8");
@@ -228,7 +231,10 @@ async function readMachines(): Promise<Machine[]> {
   const names = new Set<string>();
   for (const row of rows) {
     const machine = normalizeMachine(row);
-    if (!machine || ids.has(machine.id) || names.has(machine.name)) continue;
+    if (!machine || ids.has(machine.id) || names.has(machine.name)) {
+      if (forWrite) throw new MachineError("store_unreadable", "This ClawBox's list of machines has a row it cannot read; nothing was changed, so that row is not lost.");
+      continue;
+    }
     ids.add(machine.id);
     names.add(machine.name);
     out.push(machine);
@@ -242,8 +248,8 @@ async function writeMachines(machines: Machine[]): Promise<void> {
     await fs.mkdir(DATA_DIR, { recursive: true });
     await fs.writeFile(tmp, `${JSON.stringify({ version: 1, machines }, null, 2)}\n`, { mode: 0o600 });
     await fs.chmod(tmp, 0o600);
+    // The rename is the last step that can fail: once it is done, the row is saved.
     await fs.rename(tmp, MACHINES_PATH);
-    await fs.chmod(MACHINES_PATH, 0o600);
   } catch {
     await fs.rm(tmp, { force: true }).catch(() => {});
     throw new MachineError("store_unwritable", "This ClawBox could not save its list of machines.");
@@ -297,7 +303,7 @@ async function assertRoomFor(name: string): Promise<void> {
 /** The secrets first, then the row; a row that cannot be written takes its secrets back out. */
 async function saveNewMachine(build: (id: string) => Machine, secrets: (id: string) => [string, string][]): Promise<Machine> {
   return serialised(async () => {
-    const machines = await readMachines();
+    const machines = await readMachines(true);
     const machine = build(newMachineId(new Set(machines.map((m) => m.id))));
     if (machines.some((m) => m.name === machine.name)) throw new MachineError("name_taken", `There is already a machine called "${machine.name}".`, "name");
     if (machines.length >= MAX_MACHINES) throw new MachineError("full", `This ClawBox keeps at most ${MAX_MACHINES} machines.`);
@@ -739,7 +745,7 @@ export async function addEc2Machine(input: Record<string, unknown> & { accessKey
   const fields = checkEc2Fields(input);
   if (!fields.ok) throw invalid(fields.field, fields.error);
   if (typeof input.accessKeyId !== "string" || !AWS_ACCESS_KEY_ID_RE.test(input.accessKeyId)) {
-    throw invalid("accessKeyId", "The AWS access key id is 20 characters starting with AKIA or ASIA.");
+    throw invalid("accessKeyId", "The AWS access key id is 20 characters starting with AKIA: a long-term key (a temporary ASIA… key needs a session token a machine does not keep).");
   }
   if (typeof input.secretAccessKey !== "string" || !AWS_SECRET_ACCESS_KEY_RE.test(input.secretAccessKey)) {
     throw invalid("secretAccessKey", "The AWS secret access key is 40 characters.");
@@ -767,6 +773,8 @@ export async function removeMachine(idOrName: unknown): Promise<Machine> {
     }
     state.removing.add(machine.id);
     try {
+      // A list with a row it cannot read refuses BEFORE anything is ended or deleted.
+      await readMachines(true);
       if (machine.kind === "ec2") {
         // Its instances go before its AWS keys do: afterwards nothing could end them.
         // Keys AWS refuses (or that are gone) could not end them either.
@@ -784,7 +792,7 @@ export async function removeMachine(idOrName: unknown): Promise<Machine> {
           throw secretStoreFailure(err);
         }
       }
-      const machines = await readMachines();
+      const machines = await readMachines(true);
       await writeMachines(machines.filter((m) => m.id !== machine.id));
       return machine;
     } finally {
@@ -805,8 +813,10 @@ const PROBE_SCRIPT = [
   "c=$(command -v claude 2>/dev/null)",
   "if [ -z \"$c\" ] && [ -x \"$HOME/.local/bin/claude\" ]; then c=\"$HOME/.local/bin/claude\"; fi",
   "if [ -n \"$c\" ]; then",
-  "  if command -v timeout >/dev/null 2>&1; then v=$(timeout 20 \"$c\" --version 2>/dev/null </dev/null | head -n 1); else v=$(\"$c\" --version 2>/dev/null </dev/null | head -n 1); fi",
-  "  echo \"CBM:claude ${v:-installed}\"",
+  // Only a version check that exits 0 counts: a claude that is there but does not start is missing.
+  "  if command -v timeout >/dev/null 2>&1; then v=$(timeout 20 \"$c\" --version 2>/dev/null </dev/null); else v=$(\"$c\" --version 2>/dev/null </dev/null); fi && ok=1 || ok=",
+  "  v=$(printf '%s\\n' \"$v\" | head -n 1)",
+  "  if [ -n \"$ok\" ]; then echo \"CBM:claude ${v:-installed}\"; fi",
   "fi",
   "echo 'CBM:end'",
 ].join("\n");
@@ -890,9 +900,11 @@ async function testSshMachine(machine: SshMachine): Promise<MachineTest> {
     ? (facts.git && facts.node ? "install_failed" : "missing_tools")
     : !facts.git || !facts.node
       ? "missing_tools"
-      : facts.diskFreeMb !== null && facts.diskFreeMb < MIN_FREE_DISK_MB
-        ? "low_disk"
-        : null;
+      : facts.diskFreeMb === null
+        ? "failed" // free disk space could not be measured: never "ready" on a guess
+        : facts.diskFreeMb < MIN_FREE_DISK_MB
+          ? "low_disk"
+          : null;
   return { at: Date.now(), ok: failure === null, reachable: true, ...facts, installedClaude, failure };
 }
 
@@ -929,6 +941,11 @@ export function machineTestMessage(machine: Machine, test: MachineTest): string 
       return `"${machine.name}" has only ${gb(test.diskFreeMb ?? 0)} GB free in its home folder; a coding run needs at least ${gb(MIN_FREE_DISK_MB)} GB.`;
     case "ec2_not_ready":
       return `EC2 machines cannot run yet on this ClawBox; "${machine.name}" is saved.`;
+    case "failed":
+      if (test.reachable && test.diskFreeMb === null) {
+        return `"${machine.name}" is reachable, but the free disk space in its home folder could not be measured; a coding run needs at least ${gb(MIN_FREE_DISK_MB)} GB.`;
+      }
+      return `The test of "${machine.name}" did not complete.`;
     default:
       return `The test of "${machine.name}" did not complete.`;
   }
@@ -937,14 +954,16 @@ export function machineTestMessage(machine: Machine, test: MachineTest): string 
 async function recordTest(id: string, test: MachineTest): Promise<void> {
   try {
     await serialised(async () => {
-      const machines = await readMachines();
+      const machines = await readMachines(true);
       const at = machines.findIndex((m) => m.id === id);
       if (at < 0) return;
       // Only the test result: the pinned host key is never rewritten by a test.
       machines[at] = { ...machines[at], lastTest: test };
       await writeMachines(machines);
     });
-  } catch {
+  } catch (err) {
+    // A list with an unreadable row is said, never a result quietly unsaved (the machine would keep its old health).
+    if (err instanceof MachineError && err.kind === "store_unreadable") throw err;
     console.warn("[coding-machines] a machine test result could not be saved");
   }
 }

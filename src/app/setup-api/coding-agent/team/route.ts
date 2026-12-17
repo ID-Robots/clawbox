@@ -129,7 +129,10 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: MACHINES_OFF_REFUSAL, kind: MACHINES_OFF_KIND, code: MACHINES_OFF_KIND }, { status: 409 });
   }
   if (machines.ok && namedMachines(machines.value).length > 0) {
-    machines = parseMachinesOverride(body.machines, (await listMachines().catch(() => [])).map((m) => m.name));
+    // A list that cannot be read is said as that, never as a name that is not one.
+    const known = await listMachines().catch(() => null);
+    if (!known) return NextResponse.json({ error: "This ClawBox could not read its list of machines; try again.", kind: "store_unreadable", code: "machines" }, { status: 503 });
+    machines = parseMachinesOverride(body.machines, known.map((m) => m.name));
   }
   if (!machines.ok) return NextResponse.json({ error: machines.error, kind: "invalid", code: "machines" }, { status: 400 });
   const goal = typeof body.goal === "string" ? body.goal : "";

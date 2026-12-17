@@ -722,6 +722,19 @@ describe("where a team's workers and reviewers run (TASK-3655)", () => {
     expect(configSet).toHaveBeenCalledWith("coding_agent_role_placement", { worker: "build-pc", reviewer: "local" });
   });
 
+  it("refuses a Remote machines switch that is not true or false, before any setting in the same body is written", async () => {
+    for (const machinesEnabled of [null, "true", 1]) {
+      const res = await POST(request({ cookie: ownerCookie(), body: { machinesEnabled, effort: "high" } }));
+      expect(res.status, JSON.stringify(machinesEnabled)).toBe(400);
+      expect((await res.json()).kind).toBe("invalid");
+    }
+    expect(setEffort).not.toHaveBeenCalled();
+    expect(configSet).not.toHaveBeenCalled();
+    const off = await POST(request({ cookie: ownerCookie(), body: { machinesEnabled: false } }));
+    expect(off.status).toBe(200);
+    expect(configSet).toHaveBeenCalledWith("coding_agent_machines_enabled", false);
+  });
+
   it("saves either half through the real validator, the other kept as stored", async () => {
     const res = await POST(request({ cookie: ownerCookie(), body: { rolePlacement: { worker: "build-pc" } } }));
     expect(res.status).toBe(200);

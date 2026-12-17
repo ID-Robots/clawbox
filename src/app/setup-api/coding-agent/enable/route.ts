@@ -299,7 +299,8 @@ export async function POST(request: Request) {
   const hasRoleModels = "roleModels" in fields;
   // Where a team's runs go: presence decides, a wrong shape is refused below.
   const hasRolePlacement = "rolePlacement" in fields;
-  const hasMachinesEnabled = typeof fields.machinesEnabled === "boolean";
+  // Presence decides: a non-boolean switch is refused below, never ignored.
+  const hasMachinesEnabled = "machinesEnabled" in fields;
   // These five are the owner's alone, refused to another signed-in person the
   // way the sibling settings route refuses them, before anything is written —
   // the provider also when a `providers` list without it would move it: the
@@ -381,6 +382,9 @@ export async function POST(request: Request) {
     );
   }
   // The history setting, checked before any setter runs for the same reason.
+  if (hasMachinesEnabled && typeof fields.machinesEnabled !== "boolean") {
+    return NextResponse.json({ error: "The Remote machines switch is true or false.", kind: "invalid" }, { status: 400 });
+  }
   if (hasHistoryRetention && !(HISTORY_RETENTION_MODES as readonly unknown[]).includes(fields.historyRetention)) {
     return NextResponse.json(
       { error: `The run history setting must be one of: ${HISTORY_RETENTION_MODES.join(", ")}.`, kind: "invalid" },

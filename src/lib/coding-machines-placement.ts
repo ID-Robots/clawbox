@@ -213,7 +213,8 @@ function placementWord(raw: unknown): string | null {
 }
 
 function badPlacement(role: string, raw: unknown): string {
-  const shown = typeof raw === "string" ? `"${raw.slice(0, 40)}"` : String(raw);
+  // Never String() on an object: its own toString may throw (or say anything).
+  const shown = typeof raw === "string" ? `"${raw.slice(0, 40)}"` : raw !== null && (typeof raw === "object" || typeof raw === "function") ? (Array.isArray(raw) ? "a list" : "an object") : String(raw);
   return `${role}: ${shown} is not a placement. Use local (this box), auto (a free healthy machine) or the name of one of the owner's machines.`;
 }
 
