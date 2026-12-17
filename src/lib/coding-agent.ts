@@ -12559,6 +12559,8 @@ export async function answerFixCapDecision(runId: string): Promise<{ ok: boolean
   if (!before || !stop) return { ok: false, detail: `Run ${runId} is no longer stopped at the fix-round cap.` };
   if (run.status !== "gave_up" && run.status !== "paused") return { ok: false, detail: `Run ${runId} is ${run.status}, so it cannot be resumed for one more round.` };
   const max = before.used + 1;
+  // How it waited, for a launch that never started (below).
+  const waited = { status: run.status, error: run.error, completedAt: run.completedAt, resumable: run.resumable };
   run.fixRounds = countFixRound({ ...before, max, stop: null }, stop.source, max);
   persist(true);
   const giveBack = (why: string): { ok: false; detail: string } => {
@@ -12574,6 +12576,14 @@ export async function answerFixCapDecision(runId: string): Promise<{ ok: boolean
     const resumed = await resumeRun(runId);
     if (resumed.status !== "running") return giveBack(`it is ${resumed.status}.`);
   } catch (err) {
+    // The launch never started: spawnOrSettle settled the record `failed`.
+    // It is put back as it waited, resumable, so the owner can answer again.
+    // An owner's Stop meanwhile (stopped) and a launch that went (running) stay.
+    const current = loadRuns().find((r) => r.id === runId);
+    if (current?.status === "failed") {
+      Object.assign(current, waited);
+      persist(true);
+    }
     return giveBack(err instanceof Error ? err.message : String(err));
   }
   // A finish step's failure went back with the resume itself (its output,

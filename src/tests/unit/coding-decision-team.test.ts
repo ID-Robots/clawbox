@@ -63,6 +63,7 @@ vi.mock("@/lib/coding-worktree-heal", () => ({ healWorktreePaths: vi.fn(async ()
 const github = vi.hoisted(() => ({
   openPullRequest: vi.fn(),
   readPullRequest: vi.fn(),
+  readPullRequestAtHead: vi.fn(),
   readAutoMergeFacts: vi.fn(),
   mergePullRequest: vi.fn(),
   markPullRequestReady: vi.fn(),
@@ -72,7 +73,7 @@ const github = vi.hoisted(() => ({
 }));
 vi.mock("@/lib/coding-pr", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/coding-pr")>();
-  return { ...actual, openPullRequest: github.openPullRequest, readPullRequest: github.readPullRequest, readAutoMergeFacts: github.readAutoMergeFacts, mergePullRequest: github.mergePullRequest, markPullRequestReady: github.markPullRequestReady };
+  return { ...actual, openPullRequest: github.openPullRequest, readPullRequest: github.readPullRequest, readPullRequestAtHead: github.readPullRequestAtHead, readAutoMergeFacts: github.readAutoMergeFacts, mergePullRequest: github.mergePullRequest, markPullRequestReady: github.markPullRequestReady };
 });
 vi.mock("@/lib/coding-review", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/coding-review")>();
@@ -189,6 +190,11 @@ beforeEach(async () => {
   github.openPullRequest.mockResolvedValue({ ok: true, number: 41, url: "https://github.com/o/r/pull/41" });
   github.mergePullRequest.mockResolvedValue({ ok: true });
   github.readAutoMergeFacts.mockResolvedValue(FACTS);
+  // The checks with the commit they were read on: what the PR read says, at the facts' head unless it names one.
+  github.readPullRequestAtHead.mockImplementation(async (...a: unknown[]) => {
+    const read = await github.readPullRequest(...a);
+    return read && "error" in read ? read : { headSha: HEAD_SHA, ...read };
+  });
   github.pushBranch.mockResolvedValue({ ok: true });
   github.readReviewSnapshot.mockResolvedValue({ checks: [FAILING] });
   github.readFailedCheckLogs.mockResolvedValue([{ check: FAILING, log: LOG }]);
@@ -506,8 +512,8 @@ describe("the team's pull request", () => {
     const id = await start("Build it and open a PR");
     await finished(id, 1);
     const [entry] = openEntries();
-    // The head moved between the read before the checks and the read after them.
-    github.readAutoMergeFacts.mockResolvedValueOnce(FACTS).mockResolvedValueOnce({ ...FACTS, headSha: "fedcba9876543210fedcba9876543210fedcba98" });
+    // The checks' own response names another commit than the head read before them.
+    github.readPullRequest.mockResolvedValueOnce({ ...GREEN, headSha: "fedcba9876543210fedcba9876543210fedcba98" });
     const moved = await inbox.answerDecision(entry.id, { choiceId: "mergeNow" }, OWNER);
     expect(moved.entry.outcome).toMatchObject({ ok: false, detail: "Pull request #41 moved while it was being checked, so it was not merged. Answer again." });
     // The checks read names a protected base the first read did not.
@@ -573,10 +579,12 @@ describe("the team's pull request", () => {
     await finished(id, 1);
     const [entry] = openEntries();
     let release: (v: unknown) => void = () => {};
-    github.readPullRequest.mockImplementationOnce(() => new Promise((resolve) => { release = resolve; }));
+    // Set by the mocked read once `release` is its own: before that, releasing would release nothing.
+    let reading = false;
+    github.readPullRequest.mockImplementationOnce(() => new Promise((resolve) => { release = resolve; reading = true; }));
     await inbox.answerDecision(entry.id, { choiceId: "checkAgain" }, OWNER);
     const { loadBoard } = await import("@/lib/coding-team-board");
-    await until(() => loadBoard(id)?.pr?.phase === "checks", "the watch under way");
+    await until(() => reading, "the watch's read under way");
     expect(loadBoard(id)!.pr).toMatchObject({ phase: "checks", watchOnly: true });
     release(GREEN);
     const done = await finished(id, 1);

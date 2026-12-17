@@ -31,6 +31,8 @@ const engine = vi.hoisted(() => ({
   answerReviewDecision: vi.fn(),
 }));
 vi.mock("@/lib/coding-agent", () => engine);
+// The owner's stop on the assistant's own work: none here (the route test holds an answer to it).
+vi.mock("@/lib/coding-team", () => ({ ownerStopRefusal: vi.fn(() => null) }));
 
 type Store = typeof import("@/lib/coding-decisions");
 type State = typeof import("@/lib/coding-decision-state");

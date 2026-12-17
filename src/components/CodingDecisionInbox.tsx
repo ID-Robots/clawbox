@@ -188,7 +188,11 @@ export default function CodingDecisionInbox({ decisions, readState = "ok", onRet
 
   const shown = decisions.map((d) => {
     const mine = answeredHere[d.id];
-    return mine && mine.status === "closed" && d.status === "open" ? mine : d;
+    // Only an OLDER read: an entry re-opened after this answer carries the
+    // failed outcome recorded after it, and is drawn open so it can be answered again.
+    const answeredAt = mine?.closedAt ?? mine?.answer?.at ?? 0;
+    const reopenedSince = (d.outcome?.at ?? 0) > answeredAt;
+    return mine && mine.status === "closed" && d.status === "open" && !reopenedSince ? mine : d;
   });
   const open = shown.filter((d) => d.status === "open").sort((a, b) => b.createdAt - a.createdAt);
   const closed = shown.filter((d) => d.status === "closed").sort((a, b) => (b.closedAt ?? 0) - (a.closedAt ?? 0));
@@ -327,7 +331,15 @@ export default function CodingDecisionInbox({ decisions, readState = "ok", onRet
     const chosen = entry.answer ? entry.choices.find((c) => c.id === entry.answer!.choiceId) : undefined;
     const by = whoAnswered(entry);
     return (
-      <div key={entry.id} data-testid="coding-decision-entry" data-decision-id={entry.id} data-status="closed" className={`${CARD_SURFACE} p-4 opacity-90`}>
+      <div
+        key={entry.id}
+        ref={entry.id === focusId ? focusRef : undefined}
+        data-testid="coding-decision-entry"
+        data-decision-id={entry.id}
+        data-status="closed"
+        data-focused={entry.id === focusId ? "true" : undefined}
+        className={`${CARD_SURFACE} p-4 opacity-90 ${entry.id === focusId ? "ring-1 ring-[var(--coral-bright)]" : ""}`}
+      >
         <div className="flex items-start gap-3">
           <span className="material-symbols-rounded shrink-0 text-[var(--text-muted)]" style={{ fontSize: 20 }} aria-hidden="true">{KIND_GLYPH[entry.kind]}</span>
           <div className="min-w-0 flex-1">

@@ -219,6 +219,39 @@ describe("the decision inbox", () => {
     expect(screen.queryByTestId("coding-decision-failed")).toBeNull();
   });
 
+  it("draws open again an entry a later failed outcome re-opened — the local answer hides only OLDER reads", async () => {
+    const open = entry();
+    const claimedAt = NOW - 2_000;
+    answers.push(() => json({
+      decision: { ...open, status: "closed", closedAt: claimedAt, closedReason: "answered", answer: { choiceId: "mergeNow", text: null, by: "owner", via: "app", name: null, at: claimedAt } },
+      already: true,
+    }));
+    const { rerender } = render(<CodingDecisionInbox decisions={[open]} />);
+    fireEvent.click(screen.getByTestId("coding-decision-choice-mergeNow"));
+    await screen.findByTestId("coding-decision-already");
+    // An older read still listing it open: the local answer stands.
+    rerender(<CodingDecisionInbox decisions={[open]} />);
+    expect(entries()[0]).toHaveAttribute("data-status", "closed");
+    // The first answer's effect failed after that, and the entry was re-opened with it.
+    const reopened = { ...open, answer: { choiceId: "mergeNow" as const, text: null, by: "owner" as const, via: "app" as const, name: null, at: claimedAt }, outcome: { ok: false, detail: "GitHub did not answer.", at: claimedAt + 1_000 } };
+    rerender(<CodingDecisionInbox decisions={[reopened]} />);
+    expect(entries()[0]).toHaveAttribute("data-status", "open");
+    expect(screen.getByTestId("coding-decision-choice-mergeNow")).not.toBeDisabled();
+  });
+
+  it("marks and brings on screen a handed-off entry that is already closed, as an open one", () => {
+    const scrolled = vi.fn();
+    const original = HTMLElement.prototype.scrollIntoView;
+    HTMLElement.prototype.scrollIntoView = scrolled;
+    try {
+      render(<CodingDecisionInbox decisions={[entry({ id: "dec-closed99", status: "closed", closedAt: NOW - 1_000, closedReason: "superseded" })]} focusId="dec-closed99" />);
+      expect(entries()[0]).toHaveAttribute("data-focused", "true");
+      expect(scrolled).toHaveBeenCalled();
+    } finally {
+      HTMLElement.prototype.scrollIntoView = original;
+    }
+  });
+
   it("says so when the answer could not be sent, and lets the owner try again", async () => {
     answers.push(() => json({ error: "boom" }, 500));
     render(<CodingDecisionInbox decisions={[entry()]} />);

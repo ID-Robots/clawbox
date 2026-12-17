@@ -50,6 +50,21 @@ vi.mock("@/lib/coding-git", async (importOriginal) => ({
 }));
 const announceCodingAgent = vi.hoisted(() => vi.fn(async (run: { status: string }) => { void run; }));
 vi.mock("@/lib/coding-agent-notify", () => ({ announceCodingAgent }));
+// A launch made to fail, once, synchronously inside the spawn (its notes block throws) — as the acceptance tests do.
+const spawnFault = vi.hoisted(() => ({ once: false }));
+vi.mock("@/lib/coding-run-notes", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/coding-run-notes")>();
+  return {
+    ...actual,
+    runNotesBlock: (...args: Parameters<typeof actual.runNotesBlock>) => {
+      if (spawnFault.once) {
+        spawnFault.once = false;
+        throw new Error("the spawn could not be prepared");
+      }
+      return actual.runNotesBlock(...args);
+    },
+  };
+});
 vi.mock("@/lib/mem-available", () => ({ memAvailableMb: vi.fn(async () => 8000) }));
 vi.mock("@/lib/project-icon", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/project-icon")>()),
@@ -98,6 +113,7 @@ async function boot(config: Record<string, unknown> = {}): Promise<void> {
 }
 
 beforeEach(() => {
+  spawnFault.once = false;
   restore = saveEnv("HOME", "CLAWBOX_ROOT", "SESSION_SECRET", "CLAWBOX_MCP_TOKEN");
   base = fs.mkdtempSync(path.join(os.tmpdir(), "coding-decision-wiring-"));
   home = path.join(base, "home");
@@ -637,6 +653,20 @@ describe("a run that gives up, and what then", () => {
     const after = await settledForGood(run.id, 2);
     expect(after.status).toBe("completed");
     expect(open()).toEqual([]);
+  });
+
+  it("One more round whose launch never started leaves the run as it waited — given up, resumable — and the entry open to answer again", async () => {
+    const run = await gaveUp(2);
+    const entry = await capStopped(run.id);
+    const waited = lib.getRun(run.id)!;
+    spawnFault.once = true;
+    const { entry: failedOnce } = await store.answerDecision(entry.id, { choiceId: "anotherRound" }, OWNER);
+    expect(failedOnce).toMatchObject({ status: "open", outcome: { ok: false } });
+    expect(lib.getRun(run.id)).toMatchObject({ status: "gave_up", resumable: true, error: waited.error, fixRounds: { stop: expect.objectContaining({ source: "finish_step" }) } });
+    // Answered again: it goes.
+    const { entry: done } = await store.answerDecision(entry.id, { choiceId: "anotherRound" }, OWNER);
+    expect(done).toMatchObject({ status: "closed", outcome: { ok: true } });
+    expect((await settledForGood(run.id, 2)).status).toBe("completed");
   });
 
   it("Leave closes the entry and touches nothing: the stop stays (TASK-3449)", async () => {

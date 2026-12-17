@@ -111,6 +111,37 @@ describe("the box's own merge", () => {
   });
 });
 
+describe("the checks with the commit they were read on (TASK-3449)", () => {
+  const oid = "0123456789abcdef0123456789abcdef01234567";
+  const answer = (commit: unknown) => JSON.stringify({ data: { repository: { pullRequest: {
+    state: "OPEN", mergeable: "MERGEABLE", isDraft: false, baseRefName: "beta", labels: { nodes: [{ name: "area: ui" }] },
+    commits: { nodes: [{ commit }] },
+  } } } });
+
+  it("asks ONE GraphQL query for the last commit's oid beside its rollup — the box's gh 2.4.0 has no head field for `pr view --json`", async () => {
+    runChild.mockResolvedValueOnce(result(0, answer({ oid, statusCheckRollup: { contexts: { nodes: [
+      { __typename: "CheckRun", name: "test", status: "COMPLETED", conclusion: "SUCCESS" },
+      { __typename: "StatusContext", context: "ci/legacy", state: "PENDING" },
+    ] } } })));
+    expect(await lib.readPullRequestAtHead("/tmp/p", 7)).toEqual({
+      state: "OPEN", mergeable: "MERGEABLE", isDraft: false, base: "beta", labels: ["area: ui"],
+      checks: { total: 2, passed: 1, failed: 0, pending: 1 }, noChecks: false, headSha: oid,
+    });
+    const args = runChild.mock.calls[0][1];
+    expect(args.slice(0, 3)).toEqual(["api", "graphql", "-f"]);
+    expect(args[3]).toMatch(/commits\(last:1\)\{nodes\{commit\{oid,statusCheckRollup/);
+    expect(args.slice(4)).toEqual(["-F", "owner={owner}", "-F", "repo={repo}", "-F", "number=7"]);
+    expect(args.join(" ")).not.toContain("headRefOid");
+  });
+
+  it("no rollup is no checks at all, as `pr view` says it; an unreadable answer is an error", async () => {
+    runChild.mockResolvedValueOnce(result(0, answer({ oid, statusCheckRollup: null })));
+    expect(await lib.readPullRequestAtHead("/tmp/p", 7)).toMatchObject({ noChecks: true, checks: { total: 0 }, headSha: oid });
+    runChild.mockResolvedValueOnce(result(0, "not json"));
+    expect("error" in (await lib.readPullRequestAtHead("/tmp/p", 7))).toBe(true);
+  });
+});
+
 describe("turning GitHub's auto-merge on and off", () => {
   it("is `gh pr merge <n> --auto --merge`, and nothing that deletes a branch now", async () => {
     runChild.mockResolvedValueOnce(result(0));

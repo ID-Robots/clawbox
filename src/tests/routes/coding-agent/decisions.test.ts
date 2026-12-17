@@ -40,6 +40,9 @@ const engine = vi.hoisted(() => ({
 vi.mock("@/lib/coding-agent", () => engine);
 const boards = vi.hoisted(() => ({ loadBoard: vi.fn() }));
 vi.mock("@/lib/coding-team-board", () => boards);
+// The owner's stop on the assistant's own work (coding-team.ts ownerStopRefusal): none, unless a case sets one.
+const teams = vi.hoisted(() => ({ ownerStopRefusal: vi.fn((): { message: string } | null => null) }));
+vi.mock("@/lib/coding-team", () => teams);
 
 const MCP_TOKEN = "mcp-bearer-token-for-the-agent-0123456789";
 const RUN = "run-ab12cd34";
@@ -92,6 +95,7 @@ beforeEach(async () => {
   engine.resumeRun.mockResolvedValue({ id: RUN, status: "running" });
   engine.getRun.mockReturnValue({ id: RUN, source: "owner", status: "gave_up" });
   boards.loadBoard.mockReturnValue(null);
+  teams.ownerStopRefusal.mockReturnValue(null);
   route = await import("@/app/setup-api/coding-agent/decisions/route");
   store = await import("@/lib/coding-decisions");
   state = await import("@/lib/coding-decision-state");
@@ -230,6 +234,37 @@ describe("answering", () => {
     const left = await post({ id: entry.id, choice: "leave", userAsked: true }, "bearer");
     expect(left.status).toBe(200);
     expect(await left.json()).toMatchObject({ decision: { status: "closed", answer: { choiceId: "leave", by: "assistant" } } });
+  });
+
+  it("never lets the bearer \"Merge it anyway\" — waiving the review is the owner's alone, even on work the agent started", async () => {
+    engine.getRun.mockReturnValue({ id: RUN, source: "agent", status: "completed" });
+    engine.answerReviewDecision.mockResolvedValue({ ok: true, detail: "Pull request #12 is merged." });
+    const unvouched = store.openDecision(state.reviewDecision({ runId: RUN, projectId: null, prNumber: 12, base: "beta", round: 1, maxRounds: 3, reason: "reviewUnvouched" }))!;
+    const refused = await post({ id: unvouched.id, choice: "mergeNow", userAsked: true }, "bearer");
+    expect(refused.status).toBe(403);
+    expect((await refused.json()).code).toBe("owner_only");
+    expect(store.getDecision(unvouched.id)?.status).toBe("open");
+    expect(engine.answerReviewDecision).not.toHaveBeenCalled();
+    // A clean pull request's Merge now on the agent's own work keeps today's rule.
+    const clean = store.openDecision(state.reviewDecision({ runId: "run-zz99yy88", projectId: null, prNumber: 13, base: "beta", round: 1, maxRounds: 3, reason: "reviewClean" }))!;
+    engine.getRun.mockReturnValue({ id: "run-zz99yy88", source: "agent", status: "completed" });
+    expect((await post({ id: clean.id, choice: "mergeNow", userAsked: true }, "bearer")).status).toBe(200);
+    expect(engine.answerReviewDecision).toHaveBeenCalledWith("run-zz99yy88", "mergeNow");
+  });
+
+  it("holds the bearer's answer that would set held work going again to the owner's stop, as the resume route does; the owner's own answer is not held", async () => {
+    engine.getRun.mockReturnValue({ id: RUN, source: "agent", status: "gave_up", directory: "/projects/site", task: "Build it" });
+    teams.ownerStopRefusal.mockReturnValue({ message: "The owner stopped coding team team-ab12cd34 on this work, and a team the owner stopped stays stopped." });
+    const entry = openDeliverable();
+    const held = await post({ id: entry.id, choice: "tryAgain", userAsked: true }, "bearer");
+    expect(held.status).toBe(200);
+    expect(await held.json()).toMatchObject({ decision: { status: "open", outcome: { ok: false, detail: expect.stringContaining("a team the owner stopped stays stopped") } } });
+    expect(engine.resumeRun).not.toHaveBeenCalled();
+    expect(teams.ownerStopRefusal).toHaveBeenCalledWith({ directory: "/projects/site", text: "Build it", runId: RUN });
+    // The owner answers it: resumed.
+    const own = await post({ id: entry.id, choice: "tryAgain" });
+    expect(await own.json()).toMatchObject({ decision: { status: "closed", outcome: { ok: true } } });
+    expect(engine.resumeRun).toHaveBeenCalledWith(RUN);
   });
 
   it("answers once: the second answer is told so and runs nothing", async () => {

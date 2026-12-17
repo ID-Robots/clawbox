@@ -408,6 +408,49 @@ export async function readPullRequest(dir: string, number: number): Promise<PrSn
   }
 }
 
+/**
+ * The pull request's last commit with its checks, in ONE GraphQL response:
+ * the snapshot `readPullRequest` gives, plus `headSha` — the commit those
+ * checks were read on. The box's gh (2.4.0) has no head field for
+ * `gh pr view --json` and its `statusCheckRollup` carries no commit, so this
+ * asks GitHub the way gh does for that rollup (api/query_builder.go
+ * StatusCheckRollupGraphQL), with the commit's `oid` beside it, through
+ * `gh api graphql` (`{owner}`/`{repo}` filled in by gh from the folder).
+ */
+const PR_AT_HEAD_QUERY = "query($owner:String!,$repo:String!,$number:Int!){repository(owner:$owner,name:$repo){pullRequest(number:$number){"
+  + "state,mergeable,isDraft,baseRefName,labels(first:100){nodes{name}},"
+  + "commits(last:1){nodes{commit{oid,statusCheckRollup{contexts(first:100){nodes{__typename,"
+  + "...on StatusContext{context,state,targetUrl},...on CheckRun{name,status,conclusion,startedAt,completedAt,detailsUrl}}}}}}}"
+  + "}}}";
+
+export async function readPullRequestAtHead(dir: string, number: number): Promise<(PrSnapshot & { headSha: string | null }) | { error: string }> {
+  const viewed = await run(
+    "gh",
+    ["api", "graphql", "-f", `query=${PR_AT_HEAD_QUERY}`, "-F", "owner={owner}", "-F", "repo={repo}", "-F", `number=${number}`],
+    path.resolve(dir),
+  );
+  if (!ok(viewed)) return { error: failureDetail(viewed, `Reading pull request #${number}`, "Try again.") };
+  try {
+    const pr = (JSON.parse(out(viewed)) as { data?: { repository?: { pullRequest?: Record<string, unknown> | null } } })?.data?.repository?.pullRequest;
+    if (!pr) return { error: `GitHub did not answer about pull request #${number}.` };
+    const commit = ((pr.commits as { nodes?: Array<{ commit?: { oid?: unknown; statusCheckRollup?: { contexts?: { nodes?: unknown } } | null } }> } | undefined)?.nodes ?? [])[0]?.commit;
+    // The shape `gh pr view --json statusCheckRollup` gives: the contexts, or null when there are none.
+    const rollup = commit?.statusCheckRollup?.contexts?.nodes ?? null;
+    return {
+      state: (typeof pr.state === "string" ? pr.state : "UNKNOWN").toUpperCase(),
+      mergeable: (typeof pr.mergeable === "string" ? pr.mergeable : "UNKNOWN").toUpperCase(),
+      checks: foldChecks(rollup),
+      noChecks: rollup == null,
+      isDraft: pr.isDraft === true,
+      labels: labelNames((pr.labels as { nodes?: unknown } | undefined)?.nodes),
+      ...(typeof pr.baseRefName === "string" && pr.baseRefName ? { base: pr.baseRefName } : {}),
+      headSha: typeof commit?.oid === "string" && /^[0-9a-f]{40}$/i.test(commit.oid) ? commit.oid : null,
+    };
+  } catch {
+    return { error: "Could not read GitHub's answer about the pull request." };
+  }
+}
+
 /** Mark a draft ready for review (`gh pr ready`). */
 export async function markPullRequestReady(dir: string, number: number): Promise<{ ok: true } | { ok: false; detail: string }> {
   const readied = await run("gh", ["pr", "ready", String(number)], path.resolve(dir));

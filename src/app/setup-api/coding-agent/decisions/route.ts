@@ -113,6 +113,14 @@ export async function POST(request: Request) {
   if (!entry) {
     return NextResponse.json({ error: "There is no such decision in the inbox.", code: "not_found" }, { status: 404 });
   }
+  // "Merge it anyway" waives the automatic review pass: an exception only the
+  // owner makes, whoever started the work.
+  if (!person && entry.status === "open" && entry.reason === "reviewUnvouched" && body.choice === "mergeNow") {
+    return NextResponse.json(
+      { error: "Merging a pull request whose automatic review did not finish cleanly is the owner's call alone: in the Coding Agent app's inbox, on the desktop card or with their Telegram button.", code: "owner_only" },
+      { status: 403 },
+    );
+  }
   if (!person && entry.status === "open" && !BEARER_CHOICES.has(body.choice) && !agentStarted(entry)) {
     return NextResponse.json(
       { error: "This decision holds work the owner started, so only the owner makes that choice: in the Coding Agent app's inbox, on the desktop card or with their Telegram button. The assistant may only send a reply or leave it.", code: "owner_only" },

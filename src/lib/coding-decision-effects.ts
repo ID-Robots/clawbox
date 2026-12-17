@@ -91,11 +91,41 @@ export async function tellRun(runId: string, message: string, byAssistant = fals
 }
 
 /** Run the effect of the answer the entry was just claimed with. */
+/**
+ * The owner's stop on work of the assistant's own (coding-team.ts
+ * `ownerStopRefusal`), for an answer BY THE ASSISTANT that would set that work
+ * going again — a run resumed or carried on, a team reopened, a fix round
+ * started — or null. The resume route holds the bearer to the same line; the
+ * owner's own answer is not held, as the owner's own resume is not.
+ */
+async function ownerStopHold(entry: DecisionEntry, choice: string): Promise<string | null> {
+  if (entry.answer?.by !== "assistant") return null;
+  const startsWork =
+    (entry.effect === "resumeRun" && choice !== "leave")
+    || (entry.effect === "reviewLoop" && choice === "anotherRound")
+    || (entry.effect === "tellRun" && choice === "reply")
+    || (entry.effect === "team" && (choice === "tryAgain" || choice === "anotherRound" || choice === "checkAgain"));
+  if (!startsWork) return null;
+  let work: { directory: string; text: string; runId: string | null } | null = null;
+  if (entry.effect === "team") {
+    const board = entry.teamId ? (await import("@/lib/coding-team-board")).loadBoard(entry.teamId) : null;
+    if (board) work = { directory: board.directory, text: board.goal, runId: null };
+  } else {
+    const run = entry.runId ? (await import("@/lib/coding-agent")).getRun(entry.runId) : null;
+    // Words to a run at work only tell it: nothing is set going again.
+    if (run && !(entry.effect === "tellRun" && run.status === "running")) work = { directory: run.directory, text: run.task, runId: run.id };
+  }
+  if (!work) return null;
+  return (await import("@/lib/coding-team")).ownerStopRefusal(work)?.message ?? null;
+}
+
 export async function runDecisionEffect(entry: DecisionEntry): Promise<DecisionEffectResult> {
   const choice = entry.answer?.choiceId;
   if (!choice) return failed("The decision has no answer to act on.");
   if (choice === "leave") return { ok: true, detail: "Left as it is." };
   try {
+    const held = await ownerStopHold(entry, choice);
+    if (held) return failed(held);
     switch (entry.effect) {
       case "none":
         return { ok: true, detail: null };
