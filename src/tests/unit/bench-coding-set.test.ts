@@ -988,6 +988,36 @@ describe("coding-set scenario (stubbed client)", () => {
       expect(fs.readdirSync(tmp)).toEqual([expect.stringMatching(/^clawbox-bench-\d+-js-bugfix$/)]);
     }, 60_000);
 
+    it("reports the record that closed the chain after the bench's stops, and stops a fix round a settle resumed after them", async () => {
+      // (a) Stopping the checker settles the chain: its record says so, and the row reports that record.
+      const closing = fakeBox(tmp, { pollsUntilDone: 1, onStop: (r, runs) => {
+        const parent = runs.get("run-00000001");
+        if (r?.id === "run-checker1" && parent) parent.acceptance = LIST("unchecked", { checkerRunId: "run-checker1" });
+      }, chain: [
+        { acceptance: LIST("checking", { checkerRunId: "run-checker1" }), chainOpen: true, checker: { id: "run-checker1", status: "running" } },
+      ] });
+      const closed = await codingSet.run(ctxFor(closing.client, { tasks: "js-bugfix" }, { deadlineMs: 0, sleep: () => new Promise((res) => setTimeout(res, 2)) }));
+      expect(closed.details!.tasks[0]).toMatchObject({ stoppedByBench: true, acceptance: { state: "unchecked" } });
+      fs.rmSync(tmp, { recursive: true, force: true });
+      fs.mkdirSync(tmp, { recursive: true });
+
+      // (b) The checker had ended; its settle resumes the builder after the bench
+      // read the parent `completed` (a stop on a finished run does nothing). The
+      // box's chainOpen does not count a builder back at work: it reads false.
+      const box = fakeBox(tmp, { pollsUntilDone: 1, chain: [
+        { acceptance: LIST("checking", { checkerRunId: "run-checker7" }), chainOpen: true, checker: { id: "run-checker7", status: "completed" } },
+      ] });
+      const sleep = async () => {
+        const parent = box.runs.get("run-00000001");
+        if (parent?.status === "completed" && box.calls.includes("POST /setup-api/coding-agent/stop")) Object.assign(parent, { status: "running", chainOpen: false });
+        await new Promise((res) => setTimeout(res, 2));
+      };
+      const r = await codingSet.run(ctxFor(box.client, { tasks: "js-bugfix" }, { deadlineMs: 0, chainWaitMs: 50, sleep }));
+      expect(r.details!.tasks[0].error).toMatch(/chain was still going: not judged, folder kept/);
+      expect(box.runs.get("run-00000001")?.status).toBe("stopped");
+      expect(fs.readdirSync(tmp)).toEqual([expect.stringMatching(/^clawbox-bench-\d+-js-bugfix$/)]);
+    }, 60_000);
+
     it("keeps the checker's cost on a row whose checker did not confirm its stop", async () => {
       const box = fakeBox(tmp, { pollsUntilDone: 1, checkerIgnoresStop: true, chain: [
         { acceptance: LIST("checking", { checkerRunId: "run-checker1" }), chainOpen: true, checker: { id: "run-checker1", status: "running" } },

@@ -202,18 +202,20 @@ async function followUpsOf(client, runId, slot) {
 }
 
 /**
- * Is the run's acceptance chain over (`chainOpen`, runs?id=)? A run without an
- * acceptance record, or a box without the field, answers yes at once; a
- * record that cannot be read answers no. Bounded by `waitMs`; with
- * `stopCheckers`, a checker that appears meanwhile is stopped. Never throws.
+ * Is the run's acceptance chain over (`chainOpen`, runs?id=) and the run
+ * finished? Answers the record that says so, or null. A run without an acceptance record, or a box
+ * without the field, answers at once; a record that cannot be read answers
+ * null. Bounded by `waitMs`; with `stopCheckers`, a checker that appears
+ * meanwhile is stopped. Never throws.
  */
 async function chainClosed(client, runId, sleep, pollMs, waitMs, stopCheckers = false) {
   const until = Date.now() + waitMs;
   for (;;) {
     const g = await client.http(`/setup-api/coding-agent/runs?id=${encodeURIComponent(runId)}`, { timeoutMs: 30_000 }).catch(() => null);
     const cur = readRun(g);
-    if (cur && !(cur.acceptance && cur.chainOpen === true)) return true;
-    if (Date.now() > until) return false;
+    // A run back at work (a fix round) is no chain that is over, whatever chainOpen says.
+    if (cur && TERMINAL.has(cur.status) && !(cur.acceptance && cur.chainOpen === true)) return cur;
+    if (Date.now() > until) return null;
     if (stopCheckers && cur) {
       const l = await client.http("/setup-api/coding-agent/runs?limit=30", { timeoutMs: 30_000 }).catch(() => null);
       for (const c of (l?.json?.runs ?? []).filter((r) => r?.id && r.acceptanceOf === runId && !TERMINAL.has(r.status))) {
@@ -399,7 +401,10 @@ async function runTask(task, ctx) {
         }
         // Every run stopped is not every decision made: a checker still settling
         // may yet resume the builder. Judged only once the chain is over.
-        if (!(await chainClosed(client, runId, sleep, pollMs, ctx.chainWaitMs ?? 120_000))) return notJudged("its acceptance chain was still going");
+        const closed = await chainClosed(client, runId, sleep, pollMs, ctx.chainWaitMs ?? 120_000);
+        if (!closed) return notJudged("its acceptance chain was still going");
+        // The record that closed it: what the chain came to, and its cost.
+        run = closed;
       }
     }
     // The acceptance checker runs and every review pass (one per fix round),
@@ -446,6 +451,18 @@ async function runTask(task, ctx) {
     // Never leave a run going: whatever happened above, a run (or a review
     // pass) that did not settle is stopped before its folder goes — and a
     // stop that is not confirmed keeps the folder.
+    // A run read as finished can be going again: a checker's settle may resume
+    // it for a fix round after that read (and a stop on a finished run does
+    // nothing). Read once more, and stopped while it goes. (A record last seen
+    // with its chain over needs no second look.)
+    if (runId && run?.acceptance && run.chainOpen === true && (settled || TERMINAL.has(run.status))) {
+      const cur = readRun(await client.http(`/setup-api/coding-agent/runs?id=${encodeURIComponent(runId)}`, { timeoutMs: 30_000 }).catch(() => null));
+      if (!cur) keepDir = true;
+      else if (!TERMINAL.has(cur.status)) {
+        const r = await stopAndRead(client, runId, say);
+        if (!(r && TERMINAL.has(r.status))) keepDir = true;
+      }
+    }
     if (runId && !(settled || (run && TERMINAL.has(run.status)))) {
       const r = await stopAndRead(client, runId, say);
       if (!(r && TERMINAL.has(r.status))) keepDir = true;
