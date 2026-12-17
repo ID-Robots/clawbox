@@ -6,7 +6,9 @@
 // the Tool Search controls. Gemma 4 E2B, the ~2B model llama.cpp serves on the
 // box, drowns in it: it answered a Bulgarian question in Russian, recited its
 // own rules and gave up on "make me an app" after one tool_search. With this
-// prompt and six tools it does what it is asked (reports/clawbox/local-ai/BENCHMARK.md).
+// prompt and its few tools it does what it is asked (reports/clawbox/local-ai/BENCHMARK.md).
+// What it cannot do itself (building, coding, long research) it hands to a
+// Coding Agent run on one of the owner's cloud providers.
 //
 // Everything here is pure, so the plugin's decisions are testable off the box
 // (src/tests/unit/openclaw-local-lean-plugin.test.ts).
@@ -33,6 +35,8 @@ export const LEAN_TOOLS = Object.freeze([
   "web_fetch",
   "web_search",
   "clawbox__browser_open",
+  "clawbox__coding_agent_run",
+  "clawbox__coding_agent_status",
 ]);
 
 /** Turns that keep OpenClaw's full prompt: their contracts (HEARTBEAT_OK, memory flush) live in it. */
@@ -214,7 +218,7 @@ export function todayLine(now = new Date()) {
  * The whole system prompt of a lean turn. Short on purpose: every line is one a
  * ~2B model has to hold for the entire answer.
  *
- * @param {{ language?: string | null, workspaceDir?: string, toolSearch?: boolean, today?: string }} opts
+ * @param {{ language?: string | null, workspaceDir?: string, toolSearch?: boolean, today?: string, coding?: boolean }} opts
  */
 export function leanSystemPrompt(opts = {}) {
   // Through Tool Search, the call is FLAT — the target tool's own fields beside
@@ -243,6 +247,11 @@ export function leanSystemPrompt(opts = {}) {
     `- Read a web page: ${call("web_fetch", '"url": "https://..."')}.`,
     `- Search the web: ${call("web_search", '"query": "..."')}.`,
     `- Open a page in the desktop browser: ${call("clawbox__browser_open", '"url": "https://..."')}.`,
+    // Only while the Coding Agent's tools are offered (`opts.coding`, read by index.mjs).
+    ...(opts.coding ? [
+      `- A task too big for you (coding, a real app, research, or the user asks for an agent): ${call("clawbox__coding_agent_run", '"task": "..."')}; set "provider" only if the user names one: "anthropic" (Claude), "openai" (Codex), "clawbox-ai". A cloud model does it in the background: say so and stop.`,
+      `- A coding run finished: ${call("clawbox__coding_agent_status", '"run_id": "run-..."')}, then tell the user what it built and in which folder. The run did the work: never build or create it again yourself.`,
+    ] : []),
     "",
     `Today is ${opts.today || todayLine()}.`,
   ].join("\n");
@@ -256,7 +265,7 @@ export function leanSystemPrompt(opts = {}) {
  * `toolsAllow` can only NARROW what policy already allows (the core intersects
  * it), so it can never hand the local model a tool the owner switched off.
  */
-export function promptBuild(event, ctx, cfg, now = new Date()) {
+export function promptBuild(event, ctx, cfg, now = new Date(), coding = false) {
   if (!isLeanTurn(ctx, cfg)) return undefined;
   const message = typeof event?.currentUserMessage === "string" && event.currentUserMessage.trim()
     ? event.currentUserMessage
@@ -267,7 +276,21 @@ export function promptBuild(event, ctx, cfg, now = new Date()) {
       workspaceDir: typeof ctx?.workspaceDir === "string" ? ctx.workspaceDir : undefined,
       toolSearch: toolSearchEnabled(cfg),
       today: todayLine(now),
+      coding,
     }),
     toolsAllow: [...LEAN_TOOLS],
   };
+}
+
+/**
+ * Whether this box's ClawBox MCP server offers the Coding Agent's tools, from
+ * `GET /setup-api/coding-agent/status` — the reading mcp/lib/context.ts
+ * (`probeCodingAgent`) registers them by: switched on and a provider ready.
+ * Not under the local-only AI lock: a hand-off goes to a cloud model, never
+ * to the box's own engine, which is this model (TASK-3583).
+ */
+export function codingOffered(status) {
+  if (!status || status.enabled !== true || status.cloudAiLocked === true) return false;
+  const any = status.readiness?.anyProviderReady;
+  return typeof any === "boolean" ? any : status.ready === true;
 }

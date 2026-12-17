@@ -460,6 +460,20 @@ export async function register() {
   }
   if (onDeviceAccount) {
     try {
+      // Google Chrome as a NEW box's browser (TASK-3481), decided once per box
+      // — a box already set up keeps its own; see src/lib/browser-default.ts.
+      // AWAITED, before the keeper below first starts the browser, so a new
+      // box's first browser is already Chrome: a config read and `chrome
+      // --version`. An install it has to start is not awaited: boot goes on.
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const { runBrowserDefaultJob } = require('./lib/browser-default')
+      await runBrowserDefaultJob('boot')
+    } catch (err) {
+      console.error('[instrumentation] Could not settle the default browser:', err instanceof Error ? err.message : err)
+    }
+  }
+  if (onDeviceAccount) {
+    try {
       // The box's one browser, kept up: the gateway attaches to it and never
       // starts one, so a reboot or a closed window ends here. After the
       // migration above, which decides the profile it starts on.

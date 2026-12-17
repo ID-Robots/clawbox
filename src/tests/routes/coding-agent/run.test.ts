@@ -38,6 +38,17 @@ vi.mock("@/lib/coding-agent-notify", async () => ({
   ...chat,
 }));
 
+// The local chat model making room (local-ai-runtime.ts, tested there).
+const localAi = vi.hoisted(() => ({ standByLocalChatModelSoon: vi.fn() }));
+vi.mock("@/lib/local-ai-runtime", async () => ({
+  ...(await vi.importActual<typeof import("@/lib/local-ai-runtime")>("@/lib/local-ai-runtime")),
+  ...localAi,
+}));
+
+// A hand-off from the local chat model (local-handoff.ts, tested there): not unless a case says so.
+const handoff = vi.hoisted(() => ({ chatOnLocalModel: vi.fn(), settleLocalHandoff: vi.fn() }));
+vi.mock("@/lib/local-handoff", () => handoff);
+
 const MCP_TOKEN = "mcp-bearer-token-for-the-agent-0123456789";
 
 let POST: (req: Request) => Promise<Response>;
@@ -71,6 +82,8 @@ beforeEach(async () => {
   hold.ownerStopWorkForRun.mockImplementation(async (input: { task: string; resumeRunId: string | null }) => ({ directory: "/home/clawbox/clawbox/data/code-projects/site", text: input.task, runId: input.resumeRunId }));
   hold.ownerStopRefusal.mockReturnValue(null);
   chat.findChatOrigin.mockResolvedValue(null);
+  localAi.standByLocalChatModelSoon.mockResolvedValue(true);
+  handoff.chatOnLocalModel.mockResolvedValue(false);
   startOrQueueRun.mockImplementation(async (input: unknown) => ({ run: await startRun(input), queued: false }));
   const lib = await import("@/lib/coding-agent");
   CodingAgentError = lib.CodingAgentError;
@@ -109,6 +122,113 @@ describe("the gate", () => {
     const res = await POST(req({ auth: "cookie" }));
     expect(res.status).toBe(202);
     expect(startRun).toHaveBeenCalledWith(expect.objectContaining({ source: "owner" }));
+  });
+});
+
+describe("the memory the local chat model holds (TASK-3583)", () => {
+  it("has the local model stand by soon once a cloud run has started", async () => {
+    startRun.mockResolvedValue({ ...RUN, provider: "anthropic" });
+    expect((await POST(req({ auth: "bearer" }))).status).toBe(202);
+    expect(localAi.standByLocalChatModelSoon).toHaveBeenCalledTimes(1);
+    expect(localAi.standByLocalChatModelSoon).toHaveBeenCalledWith();
+  });
+
+  it("does it for a queued cloud run too, which starts within minutes", async () => {
+    startOrQueueRun.mockResolvedValueOnce({ run: { ...RUN, provider: "clawbox-ai", status: "queued" }, queued: true });
+    expect((await POST(req({ auth: "bearer" }))).status).toBe(202);
+    expect(localAi.standByLocalChatModelSoon).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaves it for a run on the box's own engine and a refused one", async () => {
+    startRun.mockResolvedValue({ ...RUN, provider: "local" });
+    expect((await POST(req({ auth: "bearer" }))).status).toBe(202);
+    startRun.mockRejectedValueOnce(new CodingAgentError("not_ready", "Connect an account first."));
+    expect((await POST(req({ auth: "bearer" }))).status).not.toBe(202);
+    expect(localAi.standByLocalChatModelSoon).not.toHaveBeenCalled();
+  });
+
+  it("starts the run all the same when the stand-by fails", async () => {
+    startRun.mockResolvedValue({ ...RUN, provider: "openai" });
+    localAi.standByLocalChatModelSoon.mockRejectedValueOnce(new Error("probe failed"));
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    expect((await POST(req({ auth: "bearer" }))).status).toBe(202);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("could not stand the local model by"), "probe failed");
+    warn.mockRestore();
+  });
+});
+
+describe("a hand-off from the local chat model (TASK-3583)", () => {
+  it("runs where and on what the hand-off settles", async () => {
+    handoff.chatOnLocalModel.mockResolvedValue(true);
+    handoff.settleLocalHandoff.mockResolvedValue({ ok: true, projectId: null, directory: "/home/clawbox/Projects/build-a-cube", provider: "clawbox-ai", model: undefined });
+    const res = await POST(req({ auth: "bearer", body: { task: "Build a cube", provider: "local" } }));
+    expect(res.status).toBe(202);
+    expect(handoff.settleLocalHandoff).toHaveBeenCalledWith({ task: "Build a cube", projectId: undefined, directory: undefined, provider: "local", model: undefined });
+    expect(startRun).toHaveBeenCalledWith(expect.objectContaining({ directory: "/home/clawbox/Projects/build-a-cube", projectId: null, provider: "clawbox-ai" }));
+  });
+
+  it("refuses in the hand-off's words and starts nothing", async () => {
+    handoff.chatOnLocalModel.mockResolvedValue(true);
+    handoff.settleLocalHandoff.mockResolvedValue({ ok: false, error: "connect Claude, Codex or ClawBox AI in the Coding Agent app", code: "no_cloud_provider" });
+    const res = await POST(req({ auth: "bearer", body: { task: "Build a cube" } }));
+    expect(res.status).toBe(400);
+    expect(await res.json()).toMatchObject({ code: "no_cloud_provider", error: expect.stringContaining("Coding Agent app") });
+    expect(startRun).not.toHaveBeenCalled();
+  });
+
+  it("refuses a provider the box does not have before the hand-off, and keeps the fallback for none", async () => {
+    handoff.chatOnLocalModel.mockResolvedValue(true);
+    const res = await POST(req({ auth: "bearer", body: { task: "Build a cube", provider: "bogus" } }));
+    expect(res.status).toBe(400);
+    expect(await res.json()).toMatchObject({ kind: "invalid", code: "provider", error: expect.stringContaining("Unknown provider") });
+    expect(handoff.settleLocalHandoff).not.toHaveBeenCalled();
+    expect(startRun).not.toHaveBeenCalled();
+    handoff.settleLocalHandoff.mockResolvedValue({ ok: true, projectId: null, directory: "/home/clawbox/Projects/build-a-cube", provider: "clawbox-ai", model: undefined });
+    expect((await POST(req({ auth: "bearer", body: { task: "Build a cube", provider: "" } }))).status).toBe(202);
+    expect(handoff.settleLocalHandoff).toHaveBeenCalledTimes(1);
+  });
+
+  it("runs a request the hand-off leaves as it came (null) exactly as asked", async () => {
+    handoff.chatOnLocalModel.mockResolvedValue(true);
+    handoff.settleLocalHandoff.mockResolvedValue(null);
+    expect((await POST(req({ auth: "bearer", body: { task: "Make it spin faster", resumeRunId: "run-1", model: "some-model" } }))).status).toBe(202);
+    expect(handoff.settleLocalHandoff).toHaveBeenLastCalledWith(expect.objectContaining({ resumeRunId: "run-1", provider: undefined, model: "some-model" }));
+    expect(startRun).toHaveBeenLastCalledWith(expect.objectContaining({ resumeRunId: "run-1", provider: undefined, model: "some-model" }));
+    // Under the local-only AI lock: an explicit local run in a folder the box has reaches the local runner.
+    expect((await POST(req({ auth: "bearer", body: { task: "Build a cube", provider: "local", directory: "site" } }))).status).toBe(202);
+    expect(startRun).toHaveBeenLastCalledWith(expect.objectContaining({ provider: "local", directory: "site" }));
+  });
+
+  it("answers a hand-off that fails on the disk with a JSON 500, before any run", async () => {
+    handoff.chatOnLocalModel.mockResolvedValue(true);
+    handoff.settleLocalHandoff.mockRejectedValueOnce(Object.assign(new Error("EACCES: permission denied"), { code: "EACCES" }));
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    const res = await POST(req({ auth: "bearer", body: { task: "Build a cube" } }));
+    expect(res.status).toBe(500);
+    expect(await res.json()).toMatchObject({ error: expect.stringContaining("EACCES") });
+    expect(startRun).not.toHaveBeenCalled();
+    expect(logged).toHaveBeenLastCalledWith("[coding-agent/run] hand-off failed:", "EACCES");
+    // A code that is not one of the known ones is never written to the log as it came.
+    handoff.settleLocalHandoff.mockRejectedValueOnce(Object.assign(new Error("odd"), { code: "EACCES\n[coding-agent/run] forged line" }));
+    expect((await POST(req({ auth: "bearer", body: { task: "Build a cube" } }))).status).toBe(500);
+    expect(logged).toHaveBeenLastCalledWith("[coding-agent/run] hand-off failed:", "error");
+    logged.mockRestore();
+  });
+
+  it("asks the hand-off about a resume naming no provider, and runs it on the provider it settles", async () => {
+    handoff.chatOnLocalModel.mockResolvedValue(true);
+    handoff.settleLocalHandoff.mockResolvedValue({ ok: true, projectId: null, directory: null, provider: "clawbox-ai", model: undefined });
+    expect((await POST(req({ auth: "bearer", body: { task: "Make it spin faster", resumeRunId: "run-1" } }))).status).toBe(202);
+    expect(handoff.settleLocalHandoff).toHaveBeenCalledWith(expect.objectContaining({ resumeRunId: "run-1", provider: undefined }));
+    expect(startRun).toHaveBeenLastCalledWith(expect.objectContaining({ resumeRunId: "run-1", provider: "clawbox-ai", directory: null, projectId: null }));
+  });
+
+  it("leaves a cloud model's call and the owner's own click as they were", async () => {
+    expect((await POST(req({ auth: "bearer", body: { task: "Fix it" } }))).status).toBe(202);
+    handoff.chatOnLocalModel.mockResolvedValue(true);
+    expect((await POST(req({ auth: "cookie", body: { task: "Fix it", projectId: "site" } }))).status).toBe(202);
+    expect(handoff.settleLocalHandoff).not.toHaveBeenCalled();
   });
 });
 

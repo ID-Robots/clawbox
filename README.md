@@ -91,7 +91,7 @@ The OpenClaw AI agent controls the entire device through MCP (Model Context Prot
 | 🧩 **Make me an app** | Ask the assistant for an app and it makes a real one on the desktop. For a bigger app it starts a Coding Agent run and tells you its run id. Scripts, commands and questions still get a plain answer. |
 
 Before you update: on the OpenClaw edition the move to OpenClaw 2026.12.6 is one-way, so a box on 4.5.0 cannot go back to 4.4.2 or earlier, and on the Hermes edition the move to Hermes Agent v1.0.0 is one-way too.
-Full detail, and how to upgrade: **[RELEASE-NOTES-4.5.0.md](RELEASE-NOTES-4.5.0.md)**.
+Full detail, and how to upgrade: **[RELEASE-NOTES-4.5.0.md](RELEASE-NOTES-4.5.0.md)**, and for 4.5.1 **[RELEASE-NOTES-4.5.1.md](RELEASE-NOTES-4.5.1.md)**.
 
 ## ✨ New in 4.4
 

@@ -212,6 +212,8 @@ const EFFORT_CHOICE_NEXT = `Pass one of ${OFFERED_EFFORT_LEVELS.join(", ")} as e
 
 /** After a `machines` the box refused (coding-machines-placement.ts). */
 const MACHINES_CHOICE_NEXT = "Call coding_machine_list for the machines' names, or leave machines out to use the owner's placement. Do not retry the same value.";
+/** The on-device model's hand-off refused: no cloud provider ready, or a run on the box's own engine to continue (TASK-3583, src/lib/local-handoff.ts). */
+const NO_CLOUD_NEXT = "Do not retry. Tell the user what the message says, in their language.";
 
 const SWITCH_NEXT =
   "Do not retry. Tell the user the coding agent is switched off and that they can turn it on in the Coding Agent app on the ClawBox desktop.";
@@ -1459,7 +1461,7 @@ export function registerCodingAgentTools(reg: Registrar, ctx: Pick<McpContext, "
           throw new ToolError(
             "BAD_ARGUMENT",
             routeReason(err) ?? "The ClawBox refused that working folder.",
-            code === "provider" ? PROVIDER_CHOICE_NEXT : code === "effort" ? EFFORT_CHOICE_NEXT : WORKING_FOLDER_NEXT,
+            code === "provider" ? PROVIDER_CHOICE_NEXT : code === "effort" ? EFFORT_CHOICE_NEXT : code === "no_cloud_provider" || code === "local_resume" ? NO_CLOUD_NEXT : WORKING_FOLDER_NEXT,
           );
         }
         throw err;

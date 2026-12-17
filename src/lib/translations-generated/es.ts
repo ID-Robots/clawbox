@@ -242,6 +242,8 @@ const table: Record<string, string> = {
   "browser.openclawIntegration": "Integración con {harness}",
   "browser.opening": "Abriendo...",
   "browser.picker.appliesNextStart": "Guardado. Se aplica la próxima vez que se inicie el navegador.",
+  "browser.picker.chromeAutoFailed": "Esta caja usa Chromium de ClawBox porque no se pudo configurar Google Chrome como su navegador: {reason}",
+  "browser.picker.chromeAutoInstalling": "ClawBox está instalando Google Chrome en esta caja. Cuando esté listo pasará a ser el navegador, con el mismo perfil.",
   "browser.picker.chromeDefaultProfile": "Google Chrome no permite que el asistente controle su perfil predeterminado. Use el perfil propio de ClawBox o una carpeta propia.",
   "browser.picker.chromeInstall": "Instalar Google Chrome",
   "browser.picker.chromeInstallFailed": "No se pudo instalar Google Chrome.",
