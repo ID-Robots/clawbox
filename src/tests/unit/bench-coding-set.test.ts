@@ -497,6 +497,8 @@ interface FakeOpts {
   checkerIgnoresStop?: boolean;
   /** Called on every stop request with the run it names (before the fake stops it). */
   onStop?: (run: FakeRun | undefined, runs: Map<string, FakeRun>) => void;
+  /** A stopped checker leaves its run's chain open: the case closes it (a settle still deciding). */
+  stopKeepsChainOpen?: boolean;
 }
 
 type ChainStep = { status?: string; acceptance?: Record<string, unknown>; chainOpen?: boolean; checker?: { id: string; status: string }; solve?: (id: string, dir: string) => void };
@@ -575,7 +577,7 @@ function fakeBox(base: string, o: FakeOpts = {}) {
         if (r && ["running", "queued", "paused"].includes(r.status)) { r.status = "stopped"; inFlight--; }
         // A stopped checker ends its run's chain, as the engine's settle does.
         const parent = r?.acceptanceOf ? runs.get(r.acceptanceOf) : undefined;
-        if (parent) parent.chainOpen = false;
+        if (parent && !o.stopKeepsChainOpen) parent.chainOpen = false;
         return answer(200, { stopped: true });
       }
       if (p.startsWith("/setup-api/coding-agent/runs?limit=")) {
@@ -934,17 +936,26 @@ describe("coding-set scenario (stubbed client)", () => {
       expect(fs.readdirSync(tmp)).toEqual([expect.stringMatching(/^clawbox-bench-\d+-js-bugfix$/)]);
     }, 60_000);
 
-    it("Ctrl-C stops a checker the chain starts after the parent's stop, before the folder goes", async () => {
-      const box = fakeBox(tmp, { pollsUntilDone: 1, chain: [{ acceptance: LIST("ready"), chainOpen: true }], onStop: (r, runs) => {
+    it("Ctrl-C stops a checker the chain starts after the parent's stop, and keeps the folder until the chain is over", async () => {
+      const box = fakeBox(tmp, { pollsUntilDone: 1, stopKeepsChainOpen: true, chain: [{ acceptance: LIST("ready"), chainOpen: true }], onStop: (r, runs) => {
         // The parent's chain reaches the acceptance start after the run list was read.
         if (r?.id === "run-00000001" && !runs.has("run-checker9")) runs.set("run-checker9", { id: "run-checker9", dir: r.dir, polls: 0, status: "running", startedAt: 1_200_000, acceptanceOf: r.id });
       } });
       let polls = 0;
       let checkerAtRemoval: string | undefined;
+      let folderWhileOpen: string[] = [];
       let folderAfter: string[] = [];
       const sleep = async () => {
         if (++polls === 3) {
-          await codingSet.interruptLive(box.client);
+          const interrupted = codingSet.interruptLive(box.client);
+          // The checker is stopped, and its settle has not closed the chain yet:
+          // a few of the interrupt's chain polls later, the folder is still there.
+          for (let i = 0; i < 400 && box.runs.get("run-checker9")?.status !== "stopped"; i++) await new Promise((res) => setTimeout(res, 25));
+          await new Promise((res) => setTimeout(res, 800));
+          folderWhileOpen = fs.readdirSync(tmp);
+          const main = box.runs.get("run-00000001");
+          if (main) main.chainOpen = false;
+          await interrupted;
           checkerAtRemoval = box.runs.get("run-checker9")?.status;
           folderAfter = fs.readdirSync(tmp);
         }
@@ -953,6 +964,7 @@ describe("coding-set scenario (stubbed client)", () => {
       // Bounded: on a bench that missed the checker, its chain never closes.
       await codingSet.run(ctxFor(box.client, { tasks: "js-bugfix" }, { sleep, deadlineMs: 3_000 }));
       expect(checkerAtRemoval).toBe("stopped");
+      expect(folderWhileOpen).toEqual([expect.stringMatching(/^clawbox-bench-\d+-js-bugfix$/)]);
       expect(folderAfter).toEqual([]);
     }, 60_000);
 
