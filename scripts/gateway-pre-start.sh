@@ -5658,9 +5658,14 @@ def _record_local_lean_tools():
         return
     try:
         os.makedirs(os.path.dirname(_lt_record), exist_ok=True)
-        with open(_lt_record + ".tmp", "w", encoding="utf-8") as _fh:
-            json.dump({"allow": _LOCAL_LEAN_TOOLS}, _fh)
-        os.replace(_lt_record + ".tmp", _lt_record)
+        _lt_tmp = "%s.%d.tmp" % (_lt_record, os.getpid())
+        try:
+            with open(_lt_tmp, "w", encoding="utf-8") as _fh:
+                json.dump({"allow": _LOCAL_LEAN_TOOLS}, _fh)
+            os.replace(_lt_tmp, _lt_record)
+        finally:
+            if os.path.exists(_lt_tmp):
+                os.unlink(_lt_tmp)
     except Exception as exc:
         print("  WARN: could not record the on-device model's tool list (%s: %s)" % (type(exc).__name__, exc), file=sys.stderr)
 
