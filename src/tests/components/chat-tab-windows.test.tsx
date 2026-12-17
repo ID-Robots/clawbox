@@ -94,6 +94,8 @@ class FakeGatewayWs {
 }
 
 const fetchCalls: Array<{ url: string; method: string }> = [];
+/** What the box's tabs route answers; `{}` reads as a box too old to have it. */
+let tabsAnswer: unknown = {};
 
 function installFetch() {
   vi.stubGlobal("fetch", vi.fn(async (input: unknown, init?: RequestInit) => {
@@ -103,6 +105,7 @@ function installFetch() {
     if (url.includes("/setup-api/harness/active")) return { ok: true, json: async () => ({ active: "openclaw", edition: "openclaw" }) };
     if (url.includes("/setup-api/chat/model")) return { ok: true, json: async () => ({ options: [], activeOptionId: "" }) };
     if (url.includes("/setup-api/chat/spoken-history")) return { ok: true, json: async () => ({ items: [] }) };
+    if (url.includes("/setup-api/chat/tabs")) return { ok: true, json: async () => tabsAnswer };
     return { ok: true, json: async () => ({}) };
   }));
 }
@@ -132,6 +135,7 @@ describe("chat tabs in windows of their own", () => {
     sent.length = 0;
     sockets.length = 0;
     fetchCalls.length = 0;
+    tabsAnswer = {};
     window.localStorage.clear();
     resetHarnessCache();
     installFetch();
@@ -167,6 +171,31 @@ describe("chat tabs in windows of their own", () => {
     expect(tabsIn(popup).map((el) => el.getAttribute("data-session-key"))).toEqual([MAIN, TAB]);
     // Main itself is the chat's own conversation: nothing to open elsewhere.
     expect(screen.queryByRole("button", { name: "Open in new window" })).toBeNull();
+  });
+
+  it("closing the tab on the main chat's strip tells the desktop, so a window on that tab closes with it", async () => {
+    window.localStorage.setItem(STORE_KEY, STORED);
+    const onTabGone = vi.fn();
+    render(<ChatPopup isOpen onClose={() => {}} onOpenInWindow={vi.fn()} onTabGone={onTabGone} />);
+    await screen.findByText(TAB_TEXT);
+    expect(onTabGone).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByTestId("chat-tab-close"));
+    await settle();
+
+    expect(onTabGone).toHaveBeenCalledTimes(1);
+    expect(onTabGone).toHaveBeenCalledWith(TAB);
+  });
+
+  it("a tab closed on another device tells the desktop too", async () => {
+    window.localStorage.setItem(STORE_KEY, STORED);
+    // The box no longer lists the tab this browser still holds.
+    tabsAnswer = { tabs: [] };
+    const onTabGone = vi.fn();
+    render(<ChatPopup isOpen onClose={() => {}} onOpenInWindow={vi.fn()} onTabGone={onTabGone} />);
+
+    await waitFor(() => expect(onTabGone).toHaveBeenCalledWith(TAB));
+    expect(onTabGone).toHaveBeenCalledTimes(1);
   });
 
   it("is not offered while a turn is running in the tab: that run is the chat's to finish painting", async () => {

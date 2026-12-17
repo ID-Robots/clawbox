@@ -25,6 +25,7 @@ vi.mock("@/components/ChatPopup", () => ({
     onClose: () => void;
     onFocus?: () => void;
     onOpenInWindow?: (session: string, title: string, at: { x: number; y: number } | null) => void;
+    onTabGone?: (session: string) => void;
   }) => props.windowSession ? (
     <div
       data-testid="chat-window-stub"
@@ -43,6 +44,7 @@ vi.mock("@/components/ChatPopup", () => ({
           <button onClick={() => props.onOpenInWindow?.(LISBON, "Lisbon trip", { x: 40, y: 60 })}>open lisbon</button>
           <button onClick={() => props.onOpenInWindow?.(SINTRA, "Sintra", null)}>open sintra</button>
           <button onClick={() => props.onOpenInWindow?.(PORTO, "Porto", { x: 40, y: 60 })}>open porto</button>
+          <button onClick={() => props.onTabGone?.(LISBON)}>close lisbon tab</button>
         </>
       )}
     </div>
@@ -138,6 +140,19 @@ describe("chat tabs in windows of their own, on the desktop", () => {
     // Its tab is still the chat's: opened again, it comes back.
     fireEvent.click(within(main).getByText("open lisbon"));
     await waitFor(() => expect(chatWindows()).toHaveLength(2));
+  });
+
+  it("closing a tab on the chat's strip closes the window on that tab, and only that one", async () => {
+    render(<ChromeDesktop />);
+    const main = await screen.findByTestId("chat-main-stub");
+    fireEvent.click(within(main).getByText("open lisbon"));
+    fireEvent.click(within(main).getByText("open sintra"));
+    await waitFor(() => expect(chatWindows()).toHaveLength(2));
+
+    // The tab is gone, and its conversation with it: no window is left showing it.
+    fireEvent.click(within(main).getByText("close lisbon tab"));
+    await waitFor(() => expect(chatWindows()).toHaveLength(1));
+    expect(chatWindows()[0].getAttribute("data-session")).toBe(SINTRA);
   });
 
   it("cascades a window the chat places where another of its windows already opened", async () => {

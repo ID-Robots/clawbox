@@ -4882,6 +4882,7 @@ function ChromeDesktopInner() {
           trayMode={mascotHidden}
           mobile={isMobile}
           onOpenInWindow={openChatWindow}
+          onTabGone={closeChatWindow}
         />
       )}
       {/* Chat tabs in windows of their own — a desktop's: a phone shows one screen at a time. */}

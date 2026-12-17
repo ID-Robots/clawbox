@@ -406,6 +406,8 @@ interface ChatPopupProps {
   windowAt?: { x: number; y: number } | null
   /** The main chat's "Open in new window": the desktop opens a window for the session. */
   onOpenInWindow?: (session: string, title: string, at: { x: number; y: number } | null) => void
+  /** A tab left the main chat's strip (closed here or on another device): its window, if any, closes with it. */
+  onTabGone?: (session: string) => void
 }
 
 /**
@@ -1058,7 +1060,7 @@ function shownCodingCardIds(transcript: HTMLElement | null): string[] {
   return Array.from(transcript.querySelectorAll(CODING_CARD_SELECTOR), el => el.getAttribute('data-run-id') ?? '')
 }
 
-function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, terminal = true, onOpenFull, onOpenSettingsSection, onThinkingChange, onPanelModeChange, initialPanelWidth, dockSide = 'right', onDockSideChange, rightInset = 0, leftInset = 0, floatingZIndex, onFocus, mascotX, mobile = false, trayMode = false, windowSession, windowTitle, windowAt, onOpenInWindow }: ChatPopupProps) {
+function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, terminal = true, onOpenFull, onOpenSettingsSection, onThinkingChange, onPanelModeChange, initialPanelWidth, dockSide = 'right', onDockSideChange, rightInset = 0, leftInset = 0, floatingZIndex, onFocus, mascotX, mobile = false, trayMode = false, windowSession, windowTitle, windowAt, onOpenInWindow, onTabGone }: ChatPopupProps) {
   const { t, locale } = useT()
   // A tab opened in a window of its own (see `windowSession`). Fixed for the
   // popup's life: the desktop mounts one popup per window.
@@ -2376,6 +2378,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
         tabStashRef.current.delete(key)
         tabErrorsRef.current.delete(key)
         busyKeysRef.current.delete(key)
+        onTabGone?.(key)
       }
       setBusyKeys(new Set(busyKeysRef.current))
       setUnreadKeys(prev => gone.some(k => prev.has(k)) ? new Set([...prev].filter(k => !gone.includes(k))) : prev)
@@ -2399,7 +2402,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     const follow = pickFollowTarget(shownGone ? mainSessionKeyRef.current : sessionKeyRef.current)
     if (follow !== null) void switchSessionRef.current(follow, { auto: true })
     else if (shownGone) void switchSessionRef.current(mainSessionKeyRef.current, { auto: true })
-  }, [markActiveSeen, pickFollowTarget, pinned])
+  }, [markActiveSeen, pickFollowTarget, pinned, onTabGone])
   const syncTabsRef = useRef(syncTabs)
   // An answer still in flight when the popup goes away belongs to nothing: it
   // must not write a list into the localStorage whoever mounts next reads.
@@ -4674,6 +4677,8 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     if (!closedTabsRef.current.includes(key)) closedTabsRef.current = [...closedTabsRef.current, key]
     markTabsDirty()
     setTabs(remaining)
+    // A window still showing this tab would be left on a deleted conversation.
+    onTabGone?.(key)
     tabStashRef.current.delete(key)
     tabErrorsRef.current.delete(key)
     setUnreadKeys(prev => {
@@ -4707,7 +4712,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     } else {
       void dispose()
     }
-  }, [tabs, switchSession, adapter, markTabsDirty, noteConversationModel])
+  }, [tabs, switchSession, adapter, markTabsDirty, noteConversationModel, onTabGone])
 
   // A new tab is named after the first thing the owner says in it, once —
   // and everywhere: the name goes to the box with the next sync, and a tab
