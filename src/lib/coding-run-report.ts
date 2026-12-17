@@ -109,7 +109,8 @@ export interface RunReportDeps {
  */
 function answerReaches(run: ReturnType<RunReportDeps["getRun"]>): boolean {
   if (!run) return false;
-  return holdsResumableSession(run.status as CodingRunStatus) || (run.resumable === true && !!run.sessionId && run.status !== "running");
+  // A completed run's session takes a follow-up turn too, resumable or not.
+  return holdsResumableSession(run.status as CodingRunStatus) || ((run.resumable === true || run.status === "completed") && !!run.sessionId && run.status !== "running");
 }
 
 /** Report from a single run to the assistant that started it. Throws TeamMessageError with the refusal's code. */

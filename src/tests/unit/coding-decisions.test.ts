@@ -386,6 +386,31 @@ describe("what an answer does to a single run", () => {
     expect(done.outcome).toMatchObject({ ok: true, detail: expect.stringContaining("run-next0001") });
   });
 
+  it("reply: a COMPLETED run that still has its session — not marked resumable — gets a follow-up turn in it", async () => {
+    // The common case: the run asked, ended its turn, and the owner answers later.
+    engine.getRun.mockReturnValue({ id: RUN, status: "completed", resumable: false, sessionId: "s", projectId: "p1", source: "owner" });
+    engine.startOrQueueRun.mockResolvedValue({ run: { id: "run-next0001" }, queued: false });
+    const entry = store.openDecision(state.runQuestionDecision({ runId: RUN, projectId: "p1", text: "Which colour?" }))!;
+    const { entry: done } = await store.answerDecision(entry.id, { choiceId: "reply", text: "Blue" }, OWNER);
+    expect(engine.startOrQueueRun).toHaveBeenCalledWith({ task: "Answer to your question, from the owner:\n\nBlue", resumeRunId: RUN, projectId: "p1", source: "owner" });
+    expect(done).toMatchObject({ status: "closed", outcome: { ok: true, detail: expect.stringContaining("run-next0001") } });
+
+    // The assistant's answer on that owner-started run: the follow-up is the owner's; the entry stays open.
+    vi.clearAllMocks();
+    const again = store.openDecision(state.runQuestionDecision({ runId: RUN, projectId: "p1", text: "Which size?" }))!;
+    const { entry: refused } = await store.answerDecision(again.id, { choiceId: "reply", text: "Large" }, { by: "assistant", via: "assistant" });
+    expect(engine.startOrQueueRun).not.toHaveBeenCalled();
+    expect(refused).toMatchObject({ status: "open", outcome: { ok: false, detail: `Run ${RUN} has ended; only the owner can carry it on with a follow-up turn.` } });
+
+    // Completed with no session left: still nothing to carry on.
+    vi.clearAllMocks();
+    engine.getRun.mockReturnValue({ id: RUN, status: "completed", resumable: false, sessionId: null, projectId: "p1", source: "owner" });
+    const gone = store.openDecision(state.runQuestionDecision({ runId: RUN, projectId: "p1", text: "Which shape?" }))!;
+    const { entry: none } = await store.answerDecision(gone.id, { choiceId: "reply", text: "Round" }, OWNER);
+    expect(engine.startOrQueueRun).not.toHaveBeenCalled();
+    expect(none).toMatchObject({ status: "open", outcome: { ok: false, detail: expect.stringContaining("cannot be resumed") } });
+  });
+
   it("reply: a run that cannot hear it any more fails, and the entry stays open", async () => {
     engine.getRun.mockReturnValue({ id: RUN, status: "failed", resumable: false, sessionId: null });
     const entry = store.openDecision(state.runQuestionDecision({ runId: RUN, projectId: null, text: "Which port?" }))!;

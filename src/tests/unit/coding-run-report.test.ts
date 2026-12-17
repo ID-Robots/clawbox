@@ -166,6 +166,12 @@ describe("a run with no chat to tell (TASK-3449)", () => {
     const ending = deps({ openDecision, deliver: async () => { run.status = "failed"; run.resumable = false; run.sessionId = null; return "origin" as const; } }, run);
     await expect(reportToAssistant({ runId: RUN, kind: "question", text: "Which port?" }, ending.d)).resolves.toMatchObject({ delivered: "origin" });
     expect(openDecision).not.toHaveBeenCalled();
+    // A run that completed with its session (not marked resumable) still gets it: a follow-up continues it.
+    const completed = { id: RUN, status: "running" } as { id: string; status: string; resumable?: boolean; sessionId?: string | null };
+    const done = deps({ openDecision, deliver: async () => { completed.status = "completed"; completed.resumable = false; completed.sessionId = "s"; return "origin" as const; } }, completed);
+    await reportToAssistant({ runId: RUN, kind: "question", text: "Which colour?" }, done.d);
+    expect(openDecision).toHaveBeenCalledTimes(1);
+    openDecision.mockClear();
     // One that ended with a session a follow-up can resume still gets it.
     const resumable = { id: RUN, status: "running" } as { id: string; status: string; resumable?: boolean; sessionId?: string | null };
     const later = deps({ openDecision, deliver: async () => { resumable.status = "completed"; resumable.resumable = true; resumable.sessionId = "s"; return "origin" as const; } }, resumable);

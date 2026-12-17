@@ -75,7 +75,9 @@ export async function tellRun(runId: string, message: string, byAssistant = fals
       return { ok: true, detail: `Queued for run ${runId}, but it could not be resumed: ${errorText(err)}` };
     }
   }
-  if (run.resumable && run.sessionId && run.status !== "running") {
+  // A completed run is not `resumable`, yet its session takes a follow-up turn
+  // (startOrQueueRun with resumeRunId continues it), as a resumable one's does.
+  if ((run.resumable || run.status === "completed") && run.sessionId && run.status !== "running") {
     if (tellOnly) return failed(`Run ${runId} has ended; only the owner can carry it on with a follow-up turn.`);
     const { run: next, queued } = await lib.startOrQueueRun({
       task: message,
