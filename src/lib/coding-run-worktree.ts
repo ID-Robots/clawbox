@@ -436,14 +436,19 @@ async function sharedNodeModulesBehind(projectDir: string, worktreePath: string,
  */
 function installPending(worktreePath: string): string | null {
   const dotGit = path.join(worktreePath, ".git");
+  let fd: number | null = null;
   try {
-    const st = fs.lstatSync(dotGit);
+    // One open that follows no link and never waits: what is checked is what is read.
+    fd = fs.openSync(dotGit, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
+    const st = fs.fstatSync(fd);
     if (st.isDirectory()) return path.join(dotGit, "clawbox-deps-install-pending");
     if (!st.isFile()) return null;
-    const gitdir = /^gitdir: (.+)$/m.exec(fs.readFileSync(dotGit, "utf8"))?.[1].trim();
+    const gitdir = /^gitdir: (.+)$/m.exec(fs.readFileSync(fd, "utf8"))?.[1].trim();
     return gitdir ? path.join(path.resolve(worktreePath, gitdir), "clawbox-deps-install-pending") : null;
   } catch {
     return null;
+  } finally {
+    if (fd !== null) fs.closeSync(fd);
   }
 }
 
