@@ -26,7 +26,7 @@ const NOW = Date.now();
 const FINGERPRINT = "SHA256:Q2xhd0JveEV4YW1wbGVIb3N0S2V5RmluZ2VycHJpbnQx";
 const HOST_KEY = "203.0.113.20 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExampleExampleExampleExampleExample0";
 /** A placeholder in the shape of a key file — never a real key. */
-const PRIVATE_KEY = "-----BEGIN OPENSSH PRIVATE KEY-----\nplaceholder-not-a-real-key-0123456789\n-----END OPENSSH PRIVATE KEY-----";
+const PRIVATE_KEY = "-----BEGIN OPENSSH PRIVATE KEY-----\nplaceholder-not-a-real-key-0123456789\n-----END OPENSSH PRIVATE KEY-----"; // public-hygiene: allow a placeholder in a key file's shape, no key material
 const AWS_SECRET = "placeholderPlaceholderPlaceholder1234567";
 /** Not in an access key id's shape: the routes are stubbed, and the hygiene scan reads AKIA… as a real one. */
 const AWS_KEY_ID = "EXAMPLE-ACCESS-KEY-ID";
