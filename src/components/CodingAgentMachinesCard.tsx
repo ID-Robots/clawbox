@@ -213,7 +213,12 @@ export default function CodingAgentMachinesCard({ onMachines }: { onMachines?: (
     }
   }, [applyBudget, t]);
 
-  useEffect(() => { void load(true); }, [load]);
+  // The first read, a microtask after mount: never a state change in the effect's own body.
+  useEffect(() => {
+    let live = true;
+    void Promise.resolve().then(() => { if (live) void load(true); });
+    return () => { live = false; };
+  }, [load]);
 
   // The panel's placement selects offer each machine by name.
   useEffect(() => {
