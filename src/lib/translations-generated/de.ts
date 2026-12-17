@@ -1769,7 +1769,7 @@ const table: Record<string, string> = {
   "codingAgent.machines.needAll": "Geben Sie zuerst den Namen, den Host, den Benutzer und den privaten Schlüssel ein.",
   "codingAgent.machines.neverTested": "Nie getestet",
   "codingAgent.machines.noKey": "Für diese Maschine ist kein Schlüssel gespeichert: Entfernen Sie sie und fügen Sie sie erneut hinzu.",
-  "codingAgent.machines.off": "Standardmäßig aus. Eingeschaltet dürfen die Worker und Prüfer eines Teams auch auf SSH-Hosts und EC2-Instanzen laufen, die du hier hinzufügst; ausgeschaltet läuft jeder Lauf auf dieser ClawBox, und deine gespeicherten Maschinen bleiben erhalten.",
+  "codingAgent.machines.off": "Standardmäßig aus. Eingeschaltet dürfen die Worker und Prüfer eines Teams auch auf SSH-Hosts und EC2-Instanzen laufen, die Sie hier hinzufügen; ausgeschaltet läuft jeder Lauf auf dieser ClawBox, und Ihre gespeicherten Maschinen bleiben erhalten.",
   "codingAgent.machines.port": "SSH-Port",
   "codingAgent.machines.privateKey": "Privater Schlüssel (ohne Passphrase)",
   "codingAgent.machines.privateKeyPlaceholder": "Fügen Sie die ganze Schlüsseldatei ein, einschließlich -----BEGIN … PRIVATE KEY-----",

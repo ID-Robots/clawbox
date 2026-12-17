@@ -2147,7 +2147,7 @@ export const de: Record<string, string> = {
   "codingAgent.janitorReason.limit": "wartet auf den nächsten Durchgang",
   "codingAgent.machines.title": "Entfernte Maschinen",
   "codingAgent.machines.hint": "Wo die Worker und Reviewer eines Teams außer auf dieser ClawBox laufen dürfen: ein SSH-Host, den Sie bereits haben, oder eine AWS-EC2-Instanz, die diese Box startet, wenn eine Aufgabe sie braucht, und im Leerlauf stoppt. Schlüssel kommen in den Geheimnisspeicher der Box und werden nie wieder angezeigt.",
-  "codingAgent.machines.off": "Standardmäßig aus. Eingeschaltet dürfen die Worker und Prüfer eines Teams auch auf SSH-Hosts und EC2-Instanzen laufen, die du hier hinzufügst; ausgeschaltet läuft jeder Lauf auf dieser ClawBox, und deine gespeicherten Maschinen bleiben erhalten.",
+  "codingAgent.machines.off": "Standardmäßig aus. Eingeschaltet dürfen die Worker und Prüfer eines Teams auch auf SSH-Hosts und EC2-Instanzen laufen, die Sie hier hinzufügen; ausgeschaltet läuft jeder Lauf auf dieser ClawBox, und Ihre gespeicherten Maschinen bleiben erhalten.",
   "codingAgent.machines.switchFailed": "Die Einstellung für entfernte Maschinen konnte nicht geändert werden.",
   "codingAgent.machines.count": "{n} von {max}",
   "codingAgent.machines.loadFailed": "Die Maschinen konnten nicht gelesen werden.",
