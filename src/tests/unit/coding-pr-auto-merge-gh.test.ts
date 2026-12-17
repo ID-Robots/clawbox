@@ -45,17 +45,53 @@ describe("the box's own merge", () => {
     expect(runChild.mock.calls[1][1]).toEqual(["pr", "merge", "12", "--squash", "--delete-branch"]);
   });
 
-  it("bound to the head commit that was checked, on both methods, when one is given (TASK-3449)", async () => {
+  describe("bound to the head commit that was checked (TASK-3449)", () => {
     const sha = "0123456789abcdef0123456789abcdef01234567";
-    runChild
-      .mockResolvedValueOnce(result(1, "", "GraphQL: Merge commits are not allowed on this repository. (mergePullRequest)"))
-      .mockResolvedValueOnce(result(0));
-    expect(await lib.mergePullRequest("/tmp/p", 12, sha)).toEqual({ ok: true });
-    expect(runChild.mock.calls[0][1]).toEqual(["pr", "merge", "12", "--merge", "--delete-branch", "--match-head-commit", sha]);
-    expect(runChild.mock.calls[1][1]).toEqual(["pr", "merge", "12", "--squash", "--delete-branch", "--match-head-commit", sha]);
-    // Anything that is not a commit id is refused, never merged unbound or handed to gh.
-    expect((await lib.mergePullRequest("/tmp/p", 12, "--admin")).ok).toBe(false);
-    expect(runChild).toHaveBeenCalledTimes(2);
+    const put = (method: string) => ["api", "-X", "PUT", "repos/{owner}/{repo}/pulls/12/merge", "-f", `merge_method=${method}`, "-f", `sha=${sha}`];
+    const HEAD_READ = ["api", "repos/{owner}/{repo}/pulls/12", "--jq", "{ref: .head.ref, same: (.head.repo.full_name == .base.repo.full_name)}"];
+    const SAME_REPO = JSON.stringify({ ref: "clawbox/run-k3x9q2ab", same: true });
+
+    it("merges over REST with the sha — never `gh pr merge --match-head-commit`, which the box's gh 2.4.0 lacks — and deletes the head branch", async () => {
+      runChild.mockResolvedValueOnce(result(0, '{"merged":true}')).mockResolvedValueOnce(result(0, SAME_REPO)).mockResolvedValueOnce(result(0));
+      expect(await lib.mergePullRequest("/tmp/p", 12, sha)).toEqual({ ok: true });
+      expect(runChild.mock.calls.map((c) => c[1])).toEqual([
+        put("merge"),
+        HEAD_READ,
+        ["api", "-X", "DELETE", "repos/{owner}/{repo}/git/refs/heads/clawbox/run-k3x9q2ab"],
+      ]);
+      expect(runChild.mock.calls.flatMap((c) => c[1])).not.toContain("--match-head-commit");
+    });
+
+    it("a repository that refuses merge commits (405) is squashed once, bound to the same sha", async () => {
+      runChild
+        .mockResolvedValueOnce(result(1, "", "gh: Merge commits are not allowed on this repository. (HTTP 405)"))
+        .mockResolvedValueOnce(result(0, '{"merged":true}'))
+        .mockResolvedValueOnce(result(0, SAME_REPO))
+        .mockResolvedValueOnce(result(0));
+      expect(await lib.mergePullRequest("/tmp/p", 12, sha)).toEqual({ ok: true });
+      expect(runChild.mock.calls[0][1]).toEqual(put("merge"));
+      expect(runChild.mock.calls[1][1]).toEqual(put("squash"));
+    });
+
+    it("a head that moved since the check (409) is not merged, and says so", async () => {
+      runChild.mockResolvedValueOnce(result(1, "", "gh: Head branch was modified. Review and try the merge again. (HTTP 409)"));
+      expect(await lib.mergePullRequest("/tmp/p", 12, sha)).toEqual({ ok: false, detail: "Pull request #12 moved since it was checked, so it was not merged. Answer again." });
+      expect(runChild).toHaveBeenCalledTimes(1);
+    });
+
+    it("a branch that could not be deleted — or a fork's, never touched — is still a merge", async () => {
+      runChild.mockResolvedValueOnce(result(0, '{"merged":true}')).mockResolvedValueOnce(result(0, SAME_REPO)).mockResolvedValueOnce(result(1, "", "gh: Reference does not exist (HTTP 422)"));
+      expect(await lib.mergePullRequest("/tmp/p", 12, sha)).toEqual({ ok: true });
+      runChild.mockReset();
+      runChild.mockResolvedValueOnce(result(0, '{"merged":true}')).mockResolvedValueOnce(result(0, JSON.stringify({ ref: "main", same: false })));
+      expect(await lib.mergePullRequest("/tmp/p", 12, sha)).toEqual({ ok: true });
+      expect(runChild).toHaveBeenCalledTimes(2);
+    });
+
+    it("anything that is not a commit id is refused, never merged unbound or handed to gh", async () => {
+      expect((await lib.mergePullRequest("/tmp/p", 12, "--admin")).ok).toBe(false);
+      expect(runChild).not.toHaveBeenCalled();
+    });
   });
 
   it("does not retry another method over a refusal that is about something else", async () => {

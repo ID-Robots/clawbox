@@ -432,24 +432,75 @@ function mergeMethodRefused(r: ChildResult): boolean {
 
 /**
  * Merge (a merge commit — see mergeMethodRefused) and delete the branch.
- * `headSha`: the head commit that was checked — GitHub merges only while the
- * pull request is still at it (`--match-head-commit`), so a push between the
- * check and the merge is refused rather than merged unchecked.
+ * `headSha`: the head commit that was checked — the merge goes through the
+ * REST merge endpoint with that `sha` (mergeAtHead), so GitHub refuses it
+ * (409) if a push moved the head between the check and the merge, rather than
+ * merging an unchecked commit. Without it: `gh pr merge`, as always.
  */
 export async function mergePullRequest(dir: string, number: number, headSha?: string | null): Promise<{ ok: true } | { ok: false; detail: string }> {
   const cwd = path.resolve(dir);
   if (headSha != null && !/^[0-9a-f]{40}$/i.test(headSha)) {
     return { ok: false, detail: `Pull request #${number} was not merged: the commit it was checked at is not one GitHub could match.` };
   }
-  const bound = headSha ? ["--match-head-commit", headSha] : [];
-  let merged = await run("gh", ["pr", "merge", String(number), "--merge", "--delete-branch", ...bound], cwd);
+  if (headSha) return mergeAtHead(cwd, number, headSha);
+  let merged = await run("gh", ["pr", "merge", String(number), "--merge", "--delete-branch"], cwd);
   if (!ok(merged) && mergeMethodRefused(merged)) {
-    merged = await run("gh", ["pr", "merge", String(number), "--squash", "--delete-branch", ...bound], cwd);
+    merged = await run("gh", ["pr", "merge", String(number), "--squash", "--delete-branch"], cwd);
   }
   if (!ok(merged)) {
     return { ok: false, detail: failureDetail(merged, `Merging pull request #${number}`, "Merge it yourself on GitHub.") };
   }
   return { ok: true };
+}
+
+/**
+ * The HTTP status a failed `gh api` call names, or null: gh writes
+ * `gh: <message> (HTTP <status>)` to stderr (gh 2.4.0, pkg/cmd/api/api.go).
+ */
+function apiStatus(r: ChildResult): number | null {
+  const m = /\(HTTP (\d{3})\)|\bHTTP (\d{3})\b/.exec(`${r.stderr}\n${r.stdout}`);
+  return m ? Number(m[1] ?? m[2]) : null;
+}
+
+/**
+ * A merge bound to the head commit that was checked, over REST — the box's gh
+ * (2.4.0) has no `gh pr merge --match-head-commit`; `gh api` with `-X` and `-f`
+ * it has. GitHub answers 409 when the head is no longer `sha`, and 405 when
+ * it will not merge that way (a repository that refuses merge commits): then
+ * once more as a squash, bound to the same `sha`. Merged, the head branch goes
+ * as `--delete-branch` would take it (deleteHeadBranch).
+ */
+async function mergeAtHead(cwd: string, number: number, sha: string): Promise<{ ok: true } | { ok: false; detail: string }> {
+  const put = (method: "merge" | "squash") =>
+    run("gh", ["api", "-X", "PUT", `repos/{owner}/{repo}/pulls/${number}/merge`, "-f", `merge_method=${method}`, "-f", `sha=${sha}`], cwd);
+  let merged = await put("merge");
+  if (!ok(merged) && apiStatus(merged) === 405) merged = await put("squash");
+  if (!ok(merged)) {
+    if (apiStatus(merged) === 409) return { ok: false, detail: `Pull request #${number} moved since it was checked, so it was not merged. Answer again.` };
+    return { ok: false, detail: failureDetail(merged, `Merging pull request #${number}`, "Merge it yourself on GitHub.") };
+  }
+  await deleteHeadBranch(cwd, number);
+  return { ok: true };
+}
+
+/**
+ * The merged pull request's head branch, deleted on GitHub — what
+ * `gh pr merge --delete-branch` does for the remote, and like it never for a
+ * branch of another repository (a fork's). Best effort: the merge is done
+ * whatever this answers, and a branch left behind is only said in the log.
+ */
+async function deleteHeadBranch(cwd: string, number: number): Promise<void> {
+  try {
+    const head = await run("gh", ["api", `repos/{owner}/{repo}/pulls/${number}`, "--jq", "{ref: .head.ref, same: (.head.repo.full_name == .base.repo.full_name)}"], cwd);
+    if (!ok(head)) throw new Error(failureDetail(head, `Reading pull request #${number}`));
+    const parsed = JSON.parse(out(head)) as { ref?: unknown; same?: unknown };
+    if (parsed.same !== true || typeof parsed.ref !== "string" || !parsed.ref) return;
+    const ref = parsed.ref.split("/").map(encodeURIComponent).join("/");
+    const gone = await run("gh", ["api", "-X", "DELETE", `repos/{owner}/{repo}/git/refs/heads/${ref}`], cwd);
+    if (!ok(gone)) throw new Error(failureDetail(gone, `Deleting branch ${parsed.ref}`));
+  } catch (err) {
+    console.warn(`[coding-pr] pull request #${number} is merged, but its branch was not deleted:`, err instanceof Error ? err.message : err);
+  }
 }
 
 /**

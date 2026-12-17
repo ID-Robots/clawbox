@@ -12058,7 +12058,7 @@ export async function answerReviewDecision(runId: string, choice: string): Promi
 
   if (choice === "mergeNow") {
     // The head commit FIRST, then what is checked: a push after this read is
-    // refused by GitHub at the merge (--match-head-commit), never merged unchecked.
+    // refused by GitHub at the merge (the REST merge carries this `sha`), never merged unchecked.
     const head = await readAutoMergeFacts(run.directory, prNumber);
     if ("error" in head) return { ok: false, detail: `The pull request could not be read from GitHub: ${head.error}` };
     const snapshot = await readReviewSnapshot(run.directory, prNumber);

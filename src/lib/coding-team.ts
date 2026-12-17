@@ -1265,8 +1265,8 @@ async function mergeTeamPr(id: string): Promise<{ ok: boolean; detail: string | 
   if (pr.phase === "merged") return { ok: true, detail: `Pull request #${pr.number} is already merged.` };
   if (pr.phase !== "green") return { ok: false, detail: `Pull request #${pr.number} is no longer green on the team's board.` };
   // Its base NOW (a retarget moves it) and its head commit, read BEFORE its
-  // checks: the merge is bound to that commit, so a push after this read is
-  // refused by GitHub rather than merged unchecked.
+  // checks: the merge is bound to that commit (the REST merge carries its
+  // `sha`), so a push after this read is refused by GitHub rather than merged unchecked.
   const facts = await readAutoMergeFacts(board.directory, pr.number);
   if ("error" in facts) return { ok: false, detail: `The pull request could not be read from GitHub: ${facts.error}` };
   const base = facts.base ?? pr.base;
