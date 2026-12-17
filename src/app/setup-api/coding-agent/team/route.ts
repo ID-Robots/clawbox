@@ -155,6 +155,9 @@ export async function POST(request: Request) {
       ...(body.effort !== undefined && body.effort !== null ? { effort: body.effort } : {}),
       ...(machines.value ? { machines: body.machines } : {}),
       ...(body.userAskedAgain === true ? { userAskedAgain: true } : {}),
+      // The run route's `inputs`, passed through unvalidated for its reason:
+      // each run of the team judges and copies every path on its own.
+      ...(body.inputs !== undefined && body.inputs !== null ? { inputs: body.inputs } : {}),
     });
     const queued = team.status === "queued";
     // Every open desktop hears that a team began (the run route does the

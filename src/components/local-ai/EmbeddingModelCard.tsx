@@ -42,6 +42,8 @@ interface EmbedStatus {
   engine: string;
   /** Every model on offer, from a server that has the choice (TASK-2411). */
   models: LocalEmbeddingModelOption[];
+  /** False on a cloud VM (TASK-3413): no model on the box is offered there. */
+  localOffered?: boolean;
 }
 
 function isStatus(value: unknown): value is EmbedStatus {
@@ -198,6 +200,20 @@ export default function EmbeddingModelCard({ onChanged }: { onChanged?: () => vo
   };
 
   if (!status) return null;
+  // A cloud VM (TASK-3413): nothing here can run a model of its own, so there
+  // is nothing to download, use or remove — one line says why. Only an answer
+  // of `false`: a server that predates the field offered it everywhere.
+  if (status.localOffered === false) {
+    return (
+      <div className={CARD} data-testid="local-ai-embed-card">
+        {/* Not the usual hint: "fetched in the background" is not true here. */}
+        <CardHeading title={t("localModels.embed.title")} />
+        <p className="px-4 pb-4 text-xs text-[var(--text-secondary)]" data-testid="local-ai-embed-not-offered">
+          {t("localModels.embed.unavailable.cloudVm")}
+        </p>
+      </div>
+    );
+  }
   const size = formatBytes(status.modelBytes, locale);
   const busy = install.busy !== null || rowBusy !== null;
 

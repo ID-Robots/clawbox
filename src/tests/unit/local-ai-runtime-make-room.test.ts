@@ -116,6 +116,29 @@ describe("the local chat model makes room for a cloud model", () => {
     expect(stopLlamaCppServerMock).not.toHaveBeenCalled();
   });
 
+  it("gives the model its ordinary standby back when the chat returns to it (TASK-3614)", async () => {
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    const rt = await runtime();
+    rt.beginLocalAiUse("llamacpp");
+    rt.endLocalAiUse("llamacpp");
+    await rt.standByLocalChatModelSoon();
+    expect(rt.endMakeRoomWindow()).toBe(true);
+    // The soon stop already armed gives way to the standby...
+    await vi.advanceTimersByTimeAsync(rt.MAKE_ROOM_STANDBY_MS * 2);
+    expect(stopLlamaCppServerMock).not.toHaveBeenCalled();
+    // ...and so does the next idle gap, inside what was the window.
+    rt.beginLocalAiUse("llamacpp");
+    rt.endLocalAiUse("llamacpp");
+    await vi.advanceTimersByTimeAsync(rt.MAKE_ROOM_STANDBY_MS * 2);
+    expect(stopLlamaCppServerMock).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(STANDBY_MS);
+    expect(stopLlamaCppServerMock).toHaveBeenCalledTimes(1);
+    // No window open: nothing to end, nothing logged.
+    expect(rt.endMakeRoomWindow()).toBe(false);
+    expect(log).toHaveBeenCalledTimes(1);
+    log.mockRestore();
+  });
+
   it("keeps an owner's standby switched off", async () => {
     process.env.LOCAL_AI_IDLE_TIMEOUT_MS = "0";
     const rt = await runtime();

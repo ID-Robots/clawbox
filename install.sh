@@ -4474,6 +4474,12 @@ step_ensure_user() {
   if is_cloud_vm && getent group systemd-journal &>/dev/null; then
     usermod -aG systemd-journal "$CLAWBOX_USER" || echo "  Warning: could not add '$CLAWBOX_USER' to systemd-journal" >&2
   fi
+  # A Jetson's account has a systemd user manager from its desktop login; a
+  # cloud VM's has none, so a coding run could not get a scope of its own and
+  # died with the web server. Lingering gives it one, with no login, for good.
+  if is_cloud_vm; then
+    loginctl enable-linger "$CLAWBOX_USER" || echo "  Warning: could not enable lingering for '$CLAWBOX_USER'; coding runs will not survive a web server restart" >&2
+  fi
 }
 
 # Recover from interrupted dpkg state before any apt call.
@@ -6920,6 +6926,16 @@ ensure_embed_model_cached() {
 # the feature on, so the main install flow keeps asking `has_openclaw_harness`
 # before it calls this.
 step_embed_model() {
+  # A cloud VM has no llama.cpp engine (test mode never ran
+  # step_llamacpp_install), so a model fetched here could never run: local
+  # memory search is not offered there at all (TASK-3413, the owner's
+  # decision), and /setup-api/embed/install refuses the owner's download
+  # before it would dispatch this step. Whatever else reaches it downloads
+  # nothing and installs no Hugging Face CLI.
+  if is_cloud_vm; then
+    echo "  Local memory search needs the real ClawBox: this cloud VM has no engine to run the model on, so it is not downloaded. Memory search here runs in the cloud with ClawBox AI."
+    return 0
+  fi
   if is_test_mode; then
     echo "  CLAWBOX_TEST_MODE=1, skipping the memory-search model cache"
     return 0
@@ -11334,7 +11350,9 @@ step_swapfile() {
   # A container cannot swapon at all, and the CI harness is only one kind of
   # container: check the machine, not just our own test flag, BEFORE anything
   # touches the disk — an 8 GB file written and then refused is 8 GB wasted.
-  if is_test_mode; then
+  # A cloud VM runs in test mode for the Jetson steps alone; it is a real
+  # machine that can swapon, without the Jetson's zram, so it gets the file.
+  if is_test_mode && ! is_cloud_vm; then
     echo "  Skipping swapfile: test mode (a container cannot swapon)"
     return 0
   fi
@@ -12419,15 +12437,26 @@ step_systemd_services() {
   # A cloud VM has no WiFi radio and no nvpmodel: the setup AP would act on its
   # only network interface at every boot. step_start_services and
   # step_validate_services already pass both by in test mode.
+  # The AP watchdog restarts the AP while setup is incomplete, so it is off too.
+  # A boot systemd takes for the first one (/etc/machine-id missing or
+  # "uninitialized"; the trial image's empty one is not) enables every unit no
+  # preset disables (Ubuntu's default is enable): the preset keeps all three off.
   if is_test_mode && is_cloud_vm; then
     systemctl disable --no-reload clawbox-ap.service clawbox-performance.service >/dev/null 2>&1 || true
+    systemctl disable --now clawbox-ap-watchdog.timer >/dev/null 2>&1 || true
+    { mkdir -p /etc/systemd/system-preset \
+      && printf 'disable %s\n' clawbox-ap.service clawbox-performance.service clawbox-ap-watchdog.timer \
+        > /etc/systemd/system-preset/40-clawbox-cloud-vm.preset; } \
+      || echo "  Warning: could not write the cloud VM's systemd preset; a clone may enable the AP" >&2
   fi
   # Start the heartbeat timer immediately so the portal sees the device
   # transition to Online without waiting for the next reboot.
   systemctl enable --now clawbox-heartbeat.timer
   # Start the AP watchdog immediately so a dropped setup hotspot self-heals
   # without waiting for a reboot.
-  systemctl enable --now clawbox-ap-watchdog.timer
+  if ! is_cloud_vm; then
+    systemctl enable --now clawbox-ap-watchdog.timer
+  fi
   # The gateway's liveness watchdog, on the editions that run the gateway, and
   # taken off the ones that do not (TASK-2490). Both halves are idempotent: this
   # is how every in-app update installs or refreshes it.
@@ -15908,7 +15937,9 @@ ensure_bwrap_userns_profile() {
 # deliver this without also reinstalling the Gemini CLI on every box that
 # updates, and every box in the field today carries the npm Codex it replaces.
 step_codex_cli() {
-  if is_test_mode; then
+  # A cloud VM runs in test mode for the Jetson steps alone; its Coding Agent
+  # needs Codex as it needs Claude Code (step_coding_harness, TASK-3379).
+  if is_test_mode && ! is_cloud_vm; then
     echo "  CLAWBOX_TEST_MODE=1, skipping the Codex CLI install"
     return 0
   fi
@@ -15917,6 +15948,9 @@ step_codex_cli() {
 
 step_ai_tools_install() {
   if is_test_mode; then
+    # A fresh cloud-VM install gets Codex here, as it gets Claude Code from
+    # step_coding_harness; the e2e test mode still skips it in step_codex_cli.
+    if is_cloud_vm; then step_codex_cli || true; fi
     echo "  CLAWBOX_TEST_MODE=1, skipping Claude/Codex/Gemini CLI install"
     return 0
   fi
@@ -17249,6 +17283,10 @@ step_validate_services() {
   local s
   for s in "${EXPECTED_ACTIVE_SERVICES[@]}"; do
     if is_test_mode && [[ "$s" == "clawbox-ap.service" || "$s" == "clawbox-performance.service" ]]; then
+      continue
+    fi
+    # step_systemd_services leaves the AP watchdog off on a cloud VM.
+    if is_cloud_vm && [[ "$s" == "clawbox-ap-watchdog.timer" ]]; then
       continue
     fi
     active_services+=("$s")

@@ -12,7 +12,7 @@
  *    the owner's project folder, named from the task. A call from a cloud model
  *    keeps the refusal that makes it pick the project the user means.
  *  - ON WHAT. Never the box's own engine — that is the model handing off. The
- *    provider the user named wins; otherwise the Coding Agent's default when it
+ *    provider the user named wins (refused when it is not ready); otherwise the Coding Agent's default when it
  *    is a cloud provider and ready, else the first ready cloud provider. None
  *    ready is a refusal the model can relay.
  *
@@ -87,7 +87,8 @@ export async function folderNameFor(task: string, claim: (name: string) => Promi
 }
 
 export type HandoffAnswer =
-  | { ok: true; projectId: string | null; directory: string | null; provider: CodingProvider; model: unknown }
+  // `madeFolder`: the folder made for this run (its `directory`), so a refused run removes it again (TASK-3614).
+  | { ok: true; projectId: string | null; directory: string | null; provider: CodingProvider; model: unknown; madeFolder?: string }
   | { ok: false; error: string; code: string };
 
 /** Settle where and on what a hand-off from the local model runs; null when the request runs as it came. */
@@ -116,6 +117,14 @@ export async function settleLocalHandoff(input: {
   const ready = (id: CodingProvider) => readiness.providers.some((p) => p.id === id && p.ready);
   const provider = pickHandoffProvider(input.provider, ownerDefault, ready);
   if (!provider) return { ok: false, error: NO_CLOUD_PROVIDER_TEXT, code: NO_CLOUD_PROVIDER_CODE };
+  // A provider the caller named that cannot run now (TASK-3614): queued, it would wait for readiness at
+  // the head of the queue and hold every run behind it. Refused as the start's own readiness check refuses it.
+  if (!ready(provider)) {
+    // Worded as the start's own refusal: what is in every provider's way, then this provider's own problems.
+    const shared = readiness.problems.filter((m) => !readiness.providers.some((p) => p.problems.includes(m)));
+    const why = [...shared, ...(readiness.providers.find((p) => p.id === provider)?.problems ?? [])].join(" ");
+    return { ok: false, error: why || "That provider is not ready for coding runs on this ClawBox: the Coding Agent app says what it needs.", code: "not_ready" };
+  }
   // The caller's model rides with the provider it named, or with the one picked when it named none;
   // a model for a provider that was replaced does not.
   const model = !namedProvider || provider === input.provider ? input.model : undefined;
@@ -145,5 +154,6 @@ export async function settleLocalHandoff(input: {
       throw err;
     }
   });
-  return { ok: true, projectId: null, directory: path.join(base, name), provider, model };
+  const made = path.join(base, name);
+  return { ok: true, projectId: null, directory: made, provider, model, madeFolder: made };
 }

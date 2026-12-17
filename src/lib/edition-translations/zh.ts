@@ -606,6 +606,15 @@ export const zh: Record<string, string> = {
   "codingAgent.notReady": "尚未就绪：{what}",
   "codingAgent.harnessRetrying": "检查中…",
   "codingAgent.harnessRetryFailed": "无法请求 ClawBox 重试。",
+  "codingAgent.claudeInstalling": "正在安装编程工具，大约需要一分钟…",
+  "codingAgent.claudeInstallFailed": "无法安装：{reason}",
+  "codingAgent.claudeInstallReasonDownload": "下载未能完成",
+  "codingAgent.claudeInstallReasonRefused": "下载的内容不是安装程序（该地区可能不提供）",
+  "codingAgent.claudeInstallReasonInstaller": "安装程序因错误而停止",
+  "codingAgent.claudeInstallReasonMissing": "安装程序已完成，但工具仍然缺失",
+  "codingAgent.claudeInstallRetry": "重试",
+  "codingAgent.claudeInstallRetrying": "正在启动…",
+  "codingAgent.claudeInstallRetryFailed": "无法请求 ClawBox 重新安装编程工具。",
   // 由哪个账户支付一次运行：本 ClawBox 自己的套餐，还是机主自己的 Anthropic
   // 访问权限。两个提供方名称是产品名，保持原样。
   "codingAgent.providerLabel": "已连接的提供商",
