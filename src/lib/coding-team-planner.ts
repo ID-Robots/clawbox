@@ -46,11 +46,14 @@ import {
   type TeamShape,
   type TeamTask,
 } from "@/lib/coding-team-board";
+import { isPlacement, type Placement } from "@/lib/coding-machines-placement";
 
 export interface PlannedTask {
   task_description: string;
   depends_on: string[];
   files_hint: string[];
+  /** The planner's pin (src/lib/coding-machines-placement.ts); absent when it gave none, or one that is not a placement. */
+  machine?: Placement;
 }
 
 /** How a task is written: the planner's rules, and the lead's when it adds one. */
@@ -82,6 +85,7 @@ export const PLANNER_BRIEF = [
   ...TASK_RULES,
   `Size the team to the goal in shape: parallelism is how many workers may run side by side; review is "each" (a reviewer checks every task), "final" (one reviewer checks the merged result at the end) or "none" (only the automatic check that a worker was refused nothing); rationale says why in at most ${MAX_RATIONALE_CHARS} characters.`,
   'A one-file fix is ONE task with parallelism 1 and review "final". Tasks on independent files may run in parallel — parallelism up to the number of tasks that can run at once. Only a chain too long for one session — a migration across many modules — is split into serial tasks: parallelism 1, each task depending on the one before.',
+  'A task may carry "machine": "local" or the name of one of the owner\'s machines, only where the goal asks for that task to run there; leave it out otherwise.',
   "If the goal cannot be planned as written — it names files or folders that are not there, or turns on a decision only the owner can take — say so in one short team_message to the lead or to the owner's assistant, never for progress or acknowledgements, and still answer with the JSON plan.",
 ].join(" ");
 
@@ -302,7 +306,14 @@ function readTasks(items: unknown[], offset: number, problems: string[], clipped
     if (!validHint) problems.push(`Task ${id}'s files_hint is not a list of paths.`);
     if (!description || !validDepends || !validHint) continue;
     // A `role` the planner writes (the deleted bulk mark, a word it made up) is neither read nor a fault: every task is a worker's.
-    tasks.push({ task_description: description, depends_on, files_hint: (hint as string[]).map((f) => f.trim()).filter(Boolean).slice(0, 40) });
+    // Nor is a `machine` that is not a placement: the pin is advice, the task is the plan.
+    const machine = typeof item.machine === "string" ? item.machine.trim().toLowerCase() : null;
+    tasks.push({
+      task_description: description,
+      depends_on,
+      files_hint: (hint as string[]).map((f) => f.trim()).filter(Boolean).slice(0, 40),
+      ...(isPlacement(machine) ? { machine } : {}),
+    });
   }
   return tasks;
 }

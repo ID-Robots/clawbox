@@ -471,6 +471,15 @@ import {
   type RoleModels,
 } from "@/lib/coding-role-models";
 import {
+  applyRolePlacementPatch,
+  CODING_AGENT_ROLE_PLACEMENT_CONFIG_KEY,
+  placedMachineFrom,
+  rolePlacementFrom,
+  type PlacedMachine,
+  type RolePlacement,
+} from "@/lib/coding-machines-placement";
+import { listMachines } from "@/lib/coding-machines";
+import {
   appendRunMessage,
   noteStreamInputRefused,
   noteStreamInputWorked,
@@ -1805,6 +1814,13 @@ export interface CodingRun {
    */
   modelRole: ModelRole | null;
   /**
+   * The coding machine this run was PLACED on (src/lib/coding-machines-placement.ts):
+   * a team's worker or reviewer the owner's placement sent off the box. Absent
+   * (or null) for a run on the box — every run that is not a team's, every run
+   * while no machine is set, and a record from before the field.
+   */
+  machine?: PlacedMachine | null;
+  /**
    * The Anthropic ACCOUNT — an id in the box's pool (src/lib/anthropic-accounts.ts)
    * — the run's current process is on. Null for a ClawBox AI run and for a
    * record from before the pool. Deliberately NOT frozen the way `provider` is:
@@ -2762,6 +2778,8 @@ export interface CodingAgentStatus {
   roleModels: ReturnType<typeof roleModelsView>;
   /** What each of those roles resolves to right now, whether its provider can run, and what it costs — see TeamRoleModelMap. */
   roleModelMap: TeamRoleModelMap;
+  /** Where a team's workers and reviewers run: local, auto or a machine's name (src/lib/coding-machines-placement.ts). */
+  rolePlacement: RolePlacement;
   /** Folders in the default project folder the assistant may work in. */
   projectFolders: string[];
   /** The step ceiling a writing run gets — DEFAULT_MAX_TURNS, a safety net
@@ -2846,6 +2864,12 @@ export interface StartRunInput {
   freshSession?: boolean;
   /** Internal: set only by a coding team, for its planner and its workers. */
   team?: RunTeam | null;
+  /**
+   * Internal: the coding machine a team's placement chose for this run
+   * (coding-team.ts `placeTeamRun`), kept as CodingRun.machine. Absent or
+   * null: the box, as every run before machines.
+   */
+  machine?: PlacedMachine | null;
   /**
    * Internal: the role whose provider, model and effort a run WITHOUT `team`
    * starts on — a team's plan folded into one ordinary run is its worker.
@@ -3339,6 +3363,38 @@ export async function setRoleModels(patch: unknown): Promise<RoleModels> {
 export async function checkRoleModelsPatch(patch: unknown): Promise<string | null> {
   const checked = applyRoleModelsPatch(await getRoleModels(), patch);
   return checked.ok ? null : checked.error;
+}
+
+/**
+ * Where a team's workers and reviewers run (src/lib/coding-machines-placement.ts):
+ * `local`, `auto` or a machine's name per role; both `local` on a box that
+ * never chose. Its own key, not a half of the role models: the local-only lock
+ * strips a role's provider, and `roleModelsFrom` drops a half it does not know.
+ */
+export async function getRolePlacement(): Promise<RolePlacement> {
+  return rolePlacementFrom(await configGet(CODING_AGENT_ROLE_PLACEMENT_CONFIG_KEY));
+}
+
+/** The machine names a placement may name, as stored now — none when the store cannot be read. */
+async function placeableMachineNames(): Promise<string[]> {
+  return (await listMachines().catch(() => [])).map((m) => m.name);
+}
+
+/**
+ * Why a placement edit would be refused, or null: either half alone, each
+ * `local`, `auto` or the name of a machine this box has — the same check
+ * `setRolePlacement` makes, without a write.
+ */
+export async function checkRolePlacementPatch(patch: unknown): Promise<string | null> {
+  const checked = applyRolePlacementPatch(await getRolePlacement(), patch, await placeableMachineNames());
+  return checked.ok ? null : checked.error;
+}
+
+export async function setRolePlacement(patch: unknown): Promise<RolePlacement> {
+  const next = applyRolePlacementPatch(await getRolePlacement(), patch, await placeableMachineNames());
+  if (!next.ok) throw new CodingAgentError("invalid", next.error);
+  await configSet(CODING_AGENT_ROLE_PLACEMENT_CONFIG_KEY, next.value);
+  return next.value;
 }
 
 /**
@@ -5022,6 +5078,8 @@ export async function getCodingAgentStatus(): Promise<CodingAgentStatus> {
     roleModels: roleModelsView(roleModelsFrom(config[CODING_AGENT_ROLE_MODELS_CONFIG_KEY])),
     // Off the same snapshot and the readiness above: no second probe per poll.
     roleModelMap: roleModelMapFrom(config, readiness, locked),
+    // Both "local" on a box that never chose: every run on the box.
+    rolePlacement: rolePlacementFrom(config[CODING_AGENT_ROLE_PLACEMENT_CONFIG_KEY]),
     projectFolders,
     // The ceiling a writing run gets — a safety net the panel no longer
     // edits (SCA3), so no range travels with it.
@@ -5169,6 +5227,8 @@ function normalizeRun(raw: CodingRun): CodingRun {
     requestedModel: normalizeRequestedModel(raw.provider, raw.requestedModel),
     // Null on a record from before the field, a solo run's, or a hand edit.
     modelRole: readModelRole((raw as { modelRole?: unknown }).modelRole),
+    // Only where a team placed it off the box, and only as this build writes it.
+    ...(placedMachineFrom(raw.machine) ? { machine: placedMachineFrom(raw.machine) } : {}),
     anthropicAccount: typeof raw.anthropicAccount === "string" && /^[0-9a-f]{8}$/.test(raw.anthropicAccount) ? raw.anthropicAccount : null,
     accountSwitches: normalizeAccountSwitches((raw as { accountSwitches?: unknown }).accountSwitches),
     summary: typeof raw.summary === "string" ? raw.summary : null,
@@ -6662,6 +6722,16 @@ export function runningCount(): number {
   return loadRuns().filter((r) => isLive(r.status)).length;
 }
 
+/**
+ * The coding machines a run still at work — or paused, which a resume picks up
+ * where it was — was placed on: one task per machine (coding-machines-placement.ts).
+ */
+export function liveRunMachineIds(): Set<string> {
+  const ids = new Set<string>();
+  for (const r of loadRuns()) if (r.machine && (isLive(r.status) || r.status === "paused")) ids.add(r.machine.id);
+  return ids;
+}
+
 /** The run executing right now, or null. (The record itself, not a clone: internal.) */
 function activeRun(): CodingRun | null {
   return loadRuns().find((r) => isLive(r.status)) ?? null;
@@ -7325,7 +7395,10 @@ const FILE_TOOLS = ["Read", "Edit", "Write", "NotebookEdit", "Glob", "Grep"] as 
 // coding-machines.json is the coding Machines list (src/lib/coding-machines.ts):
 // every host a run may be sent to, its user and its pinned host key. The keys
 // themselves are in secrets.json; named because the first machine creates it.
-const DATA_SECRET_FILES = ["config.json", "kv.json", ".mcp-token", ".session-secret", "email-pending.json", "email-outcomes.json", "email-approval-prompts.json", "coding-agent-runs.json", "coding-agent-streams", "coding-agent-history", "coding-agent-archive", SECRETS_FILE_NAME, SECRETS_AUDIT_FILE_NAME, MACHINES_FILE_NAME];
+// coding-machines-ledger.json is the cloud budget's ledger
+// (src/lib/coding-machines-budget.ts): it also keeps the pinned host keys of
+// the EC2 instances the box started, so no run may write it before it exists.
+const DATA_SECRET_FILES = ["config.json", "kv.json", ".mcp-token", ".session-secret", "email-pending.json", "email-outcomes.json", "email-approval-prompts.json", "coding-agent-runs.json", "coding-agent-streams", "coding-agent-history", "coding-agent-archive", SECRETS_FILE_NAME, SECRETS_AUDIT_FILE_NAME, MACHINES_FILE_NAME, "coding-machines-ledger.json"];
 
 /**
  * Entries of the harness's state directories (`HARNESS_STATE_SUBTREES`) that
@@ -15608,6 +15681,8 @@ export async function startRun(input: StartRunInput): Promise<CodingRun> {
       reviewRound: typeof input.reviewRound === "number" && input.reviewRound > 0 ? Math.floor(input.reviewRound) : null,
       team: input.team ?? null,
       modelRole,
+      // A team's placement (coding-team.ts); the spawn does not read it yet.
+      machine: input.team ? placedMachineFrom(input.machine) : null,
       readOnly: input.readOnly === true,
       extraBrief: typeof input.extraBrief === "string" && input.extraBrief.trim() ? input.extraBrief.trim() : null,
       cpuBudget,
@@ -16035,6 +16110,8 @@ function newRunRecord(fields: {
   team?: RunTeam | null;
   /** The role the settings were resolved for — a team's run, or a team's plan folded into one run. */
   modelRole?: ModelRole | null;
+  /** The coding machine a team placed the run on; absent or null on the box. */
+  machine?: PlacedMachine | null;
   readOnly?: boolean;
   extraBrief?: string | null;
   cpuBudget?: number | null;
@@ -16058,6 +16135,8 @@ function newRunRecord(fields: {
     provider: fields.settings.provider,
     requestedModel: fields.settings.model,
     modelRole: fields.modelRole ?? null,
+    // Written only for a run placed off the box: a run on the box is the record it always was.
+    ...(fields.machine ? { machine: { id: fields.machine.id, name: fields.machine.name } } : {}),
     // Chosen at each spawn from the pool (prepareRunSecrets), not here.
     anthropicAccount: null,
     accountSwitches: [],

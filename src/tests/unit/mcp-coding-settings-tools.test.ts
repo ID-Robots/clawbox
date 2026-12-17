@@ -126,9 +126,9 @@ describe("registration", () => {
       "max_parallel_runs",
       "planner_effort", "planner_model", "planner_provider",
       "pr_body_includes_task", "project", "review_bots", "review_pass",
-      "reviewer_effort", "reviewer_model", "reviewer_provider",
+      "reviewer_effort", "reviewer_machine", "reviewer_model", "reviewer_provider",
       "team_dynamic", "teams_at_once", "teams_per_project",
-      "worker_effort", "worker_model", "worker_provider",
+      "worker_effort", "worker_machine", "worker_model", "worker_provider",
     ]);
     // Every parameter optional: an empty call parses (the handler then refuses it).
     expect(z.object(set.shape).safeParse({}).success).toBe(true);
@@ -145,6 +145,7 @@ describe("registration", () => {
     // halves are `roleModels`, everything else is one field each.
     const body = settingsBodyFrom({
       effort: "low", planner_provider: "anthropic", worker_model: "economy", reviewer_effort: "low",
+      worker_machine: "auto",
       review_pass: true, auto_pr: true, auto_merge: true, pr_body_includes_task: "none", team_dynamic: true,
       teams_at_once: 2, teams_per_project: "multi",
       max_parallel_runs: 1, history_retention: "everything", generate_media: false, git_author_name: "Box", git_author_email: "box@example.com",
@@ -155,6 +156,22 @@ describe("registration", () => {
     for (const key of ["enabled", "defaultDirectory", "provider", "providers", "realBrowser", "allowRules", "setupComplete"]) {
       expect(body).not.toHaveProperty(key);
     }
+  });
+});
+
+describe("where a team's runs go (TASK-3655)", () => {
+  it("maps worker_machine and reviewer_machine onto rolePlacement, either alone, and never onto the role models", () => {
+    expect(settingsBodyFrom({ worker_machine: "build-pc" })).toEqual({ rolePlacement: { worker: "build-pc" } });
+    expect(settingsBodyFrom({ worker_machine: "auto", reviewer_machine: "local" })).toEqual({ rolePlacement: { worker: "auto", reviewer: "local" } });
+    expect(settingsBodyFrom({ worker_model: "economy", reviewer_machine: "auto" })).toEqual({ roleModels: { worker: { model: "economy" } }, rolePlacement: { reviewer: "auto" } });
+  });
+
+  it("shows the placement with its choices, and leaves the line out for an older server", async () => {
+    apiGet.mockResolvedValue({ ...SETTINGS, rolePlacement: { worker: "auto", reviewer: "local" } });
+    const text = (await harness().call("coding_settings_get", {}) as { text: string }).text;
+    expect(text).toContain("worker_machine: auto · reviewer_machine: local (local: this box; auto: a free healthy machine; or a machine's name from coding_machine_list; the planner always runs on the box)");
+    apiGet.mockResolvedValue(SETTINGS);
+    expect((await harness().call("coding_settings_get", {}) as { text: string }).text).not.toContain("worker_machine");
   });
 });
 

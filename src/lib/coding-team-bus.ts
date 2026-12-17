@@ -48,7 +48,8 @@ import {
 import { MAX_TEAM_MESSAGE_CHARS, NOTED_REFUSALS, TEAM_MESSAGE_TARGETS, type TeamMessageRefusal, type TeamMessageTarget } from "@/lib/coding-team-messages";
 
 export type TeamMessage =
-  | { type: "task"; task_description: string; depends_on?: string[]; files_hint?: string[]; origin?: "plan" | "lead"; note?: string }
+  /** `machine`: the planner's pin (local, auto or a machine's name); one that is not a placement is dropped (postTask). */
+  | { type: "task"; task_description: string; depends_on?: string[]; files_hint?: string[]; origin?: "plan" | "lead"; note?: string; machine?: string }
   /** The planner sizes the team; `box_width` is how many runs the box allows at once, for the log line (setShape). */
   | { type: "shape"; parallelism: number; review: ReviewMode; rationale: string; box_width?: number }
   /** The planner's map of what the goal touches (setRepoMap): every worker and reviewer is handed it. */
@@ -102,6 +103,7 @@ export function validateMessage(m: unknown): string | null {
       if (msg.files_hint !== undefined && (!Array.isArray(msg.files_hint) || !msg.files_hint.every((f) => typeof f === "string"))) return "files_hint must be a list of paths.";
       if (msg.origin !== undefined && msg.origin !== "plan" && msg.origin !== "lead") return "A task's origin is plan or lead.";
       if (msg.note !== undefined && typeof msg.note !== "string") return "A task's note must be text.";
+      if (msg.machine !== undefined && typeof msg.machine !== "string") return "A task's machine must be text.";
       return null;
     case "shape":
       if (typeof msg.parallelism !== "number" || !Number.isInteger(msg.parallelism) || msg.parallelism < 1) return "A shape's parallelism is a whole number of at least 1.";

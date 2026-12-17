@@ -42,6 +42,10 @@ describe("the restated lists", () => {
     for (const field of ["fixRounds", "fixRoundsByProject", "reviewBots"]) expect(AGENT_SETTABLE_FIELDS, field).toContain(field);
   });
 
+  it("lets the assistant set where a team's runs go, as a field of its own beside the role models (TASK-3655)", () => {
+    expect(AGENT_SETTABLE_FIELDS.indexOf("rolePlacement")).toBe(AGENT_SETTABLE_FIELDS.indexOf("roleModels") + 1);
+  });
+
   it("maps its reset words onto the panel's auto", () => {
     expect(ROLE_RESET_WORDS).toContain(ROLE_AUTO);
   });

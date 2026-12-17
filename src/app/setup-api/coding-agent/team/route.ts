@@ -3,6 +3,8 @@ import { NextResponse } from "next/server";
 import { CLOUD_AI_LOCKED_CODE, isCloudAiLockedError } from "@/lib/ai-cloud-lock";
 import { CodingAgentError, httpStatusForCodingError, MAX_WAIT_MS, OwnerStoppedTeamError } from "@/lib/coding-agent";
 import { effortRefusal, isOfferedEffort } from "@/lib/coding-effort";
+import { namedMachines, parseMachinesOverride } from "@/lib/coding-machines-placement";
+import { listMachines } from "@/lib/coding-machines";
 import { slimTeam, teamCard } from "@/lib/coding-agent-slim";
 import { failCodingStart } from "@/lib/coding-run-starts";
 import { findChatOrigin } from "@/lib/coding-agent-notify";
@@ -56,6 +58,14 @@ export const dynamic = "force-dynamic";
  *                                 "owner_stopped"` (coding-team.ts
  *                                 ownerStopRefusal) unless it sends
  *                                 `userAskedAgain: true`: the user asked again
+ *                                 `machines` (optional) is where the team's
+ *                                 workers and reviewers run, over the owner's
+ *                                 placement: `local`, `auto` or a machine's
+ *                                 name for both, or `worker=<…>,reviewer=<…>`
+ *                                 (src/lib/coding-machines-placement.ts); a
+ *                                 value that is none, or a name this box has
+ *                                 no machine of, is 400 `invalid` with `code:
+ *                                 "machines"`
  *
  * Session-gated like the runs. POST is admitted to the owner's cookie AND
  * the MCP bearer — the assistant is the party that usually delegates a goal —
@@ -110,6 +120,12 @@ export async function POST(request: Request) {
   if (body.effort !== undefined && body.effort !== null && !isOfferedEffort(body.effort)) {
     return NextResponse.json({ error: effortRefusal(body.effort), kind: "invalid", code: "effort" }, { status: 400 });
   }
+  // Refused here, as the effort is; the store is read only when the value names a machine.
+  let machines = parseMachinesOverride(body.machines);
+  if (machines.ok && namedMachines(machines.value).length > 0) {
+    machines = parseMachinesOverride(body.machines, (await listMachines().catch(() => [])).map((m) => m.name));
+  }
+  if (!machines.ok) return NextResponse.json({ error: machines.error, kind: "invalid", code: "machines" }, { status: 400 });
   const goal = typeof body.goal === "string" ? body.goal : "";
   const projectId = typeof body.projectId === "string" ? body.projectId : null;
   const directory = typeof body.directory === "string" ? body.directory : null;
@@ -128,6 +144,7 @@ export async function POST(request: Request) {
       source,
       ...(originSessionKey ? { originSessionKey } : {}),
       ...(body.effort !== undefined && body.effort !== null ? { effort: body.effort } : {}),
+      ...(machines.value ? { machines: body.machines } : {}),
       ...(body.userAskedAgain === true ? { userAskedAgain: true } : {}),
     });
     const queued = team.status === "queued";

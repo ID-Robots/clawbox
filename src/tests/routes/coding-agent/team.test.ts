@@ -26,6 +26,9 @@ const hasOwnerSession = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/owner-session", () => ({ hasPersonSession, hasOwnerSession }));
 const findChatOrigin = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/coding-agent-notify", () => ({ findChatOrigin }));
+// The owner's coding machines (TASK-3655): read only when `machines` names one.
+const listMachines = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/coding-machines", () => ({ listMachines }));
 
 let GET: (req: Request) => Promise<Response>;
 let POST: (req: Request) => Promise<Response>;
@@ -47,6 +50,7 @@ beforeEach(async () => {
   hasPersonSession.mockResolvedValue(false);
   hasOwnerSession.mockResolvedValue(false);
   findChatOrigin.mockResolvedValue(null);
+  listMachines.mockResolvedValue([{ id: "m-build001", name: "build-pc" }]);
   team.startTeam.mockResolvedValue(BOARD);
   team.stopTeam.mockReturnValue({ ...BOARD, status: "stopped" });
   team.getTeam.mockReturnValue(BOARD);
@@ -307,5 +311,40 @@ describe("POST effort", () => {
       expect(await res.json()).toMatchObject({ kind: "invalid", code: "effort" });
       expect(team.startTeam).not.toHaveBeenCalled();
     }
+  });
+});
+
+/**
+ * `machines` on POST (TASK-3655) — where the team's workers and reviewers run,
+ * over the owner's placement: passed to the orchestrator as sent when it is a
+ * placement, left out when not given, and refused here — 400 with a code, as
+ * the effort is — when it is none or names a machine the box does not have.
+ */
+describe("POST machines", () => {
+  it("hands a placement to startTeam as sent and leaves it out when none was named", async () => {
+    for (const machines of ["local", "worker=build-pc,reviewer=auto", " Reviewer = LOCAL ", { worker: "auto" }]) {
+      team.startTeam.mockClear();
+      const res = await POST(req("team", { goal: "Build it", directory: "site", machines }));
+      expect(res.status, JSON.stringify(machines)).toBe(202);
+      expect(team.startTeam).toHaveBeenCalledWith({ goal: "Build it", projectId: null, directory: "site", source: "agent", machines });
+    }
+    // The store is read only for a value that names a machine.
+    expect(listMachines).toHaveBeenCalledTimes(1);
+    team.startTeam.mockClear();
+    for (const machines of [undefined, null, ""]) await POST(req("team", { goal: "Build it", directory: "site", machines }));
+    for (const call of team.startTeam.mock.calls) expect(call[0]).not.toHaveProperty("machines");
+  });
+
+  it("refuses what is no placement, the planner, and a machine the box does not have, with 400 and a code, before startTeam", async () => {
+    for (const machines of ["everywhere please", "worker=build-pc,worker=auto", "planner=build-pc", "tester=auto", "worker=", "m-build001", 7, ["local"], "x".repeat(200), "worker=nowhere"]) {
+      team.startTeam.mockClear();
+      const res = await POST(req("team", { goal: "Build it", directory: "site", machines }));
+      expect(res.status, JSON.stringify(machines)).toBe(400);
+      expect(await res.json()).toMatchObject({ kind: "invalid", code: "machines" });
+      expect(team.startTeam).not.toHaveBeenCalled();
+    }
+    // The unknown name says which machines there are.
+    const res = await POST(req("team", { goal: "Build it", directory: "site", machines: "nowhere" }));
+    expect((await res.json()).error).toMatch(/"nowhere" is not one of this box's machines \(build-pc\)/);
   });
 });
