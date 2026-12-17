@@ -16,6 +16,7 @@ vi.mock("@/lib/local-ai-runtime", () => ({
   endLocalAiUse: vi.fn(),
   ensureLocalAiReady: vi.fn(async () => {}),
   getOllamaBaseUrl: vi.fn(() => "http://127.0.0.1:11434"),
+  renewLocalAiUse: vi.fn((_provider: string, epoch: number) => epoch),
 }));
 vi.mock("@/lib/llamacpp", () => ({ getLlamaCppBaseUrl: vi.fn(() => "http://127.0.0.1:8080/v1") }));
 vi.mock("@/lib/ollama-capabilities", () => ({ ollamaModelCanThink: vi.fn(async () => false) }));

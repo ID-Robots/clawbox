@@ -34,6 +34,9 @@ vi.mock("@/lib/harness", () => ({
   getActiveHarnessSource: async () => ({ active: await getActiveHarnessMock(), defaulted: harnessDefaulted }),
 }));
 
+const externalSelectedMock = vi.fn(async () => false);
+vi.mock("@/lib/external-engine", () => ({ externalEngineSelected: () => externalSelectedMock() }));
+
 const servedContextMock = vi.fn();
 vi.mock("@/lib/llamacpp-server", () => ({
   getLlamaCppLaunchSpec: (_alias: string, harness?: string) => ({
@@ -155,6 +158,56 @@ describe("the llama.cpp wake on a Hermes box", () => {
     await runtime.ensureLocalAiReady("llamacpp", { counted: true });
 
     expect(calls).toEqual(["stop", "start"]);
+    runtime.endLocalAiUse("llamacpp");
+  });
+
+  it("counts a proxied wake as waiting from before its first await, and stops counting it on every exit (TASK-3660)", async () => {
+    getActiveHarnessMock.mockResolvedValue("hermes");
+    servedContextMock.mockResolvedValueOnce(32768).mockResolvedValue(null);
+    vi.resetModules();
+    const runtime = await import("@/lib/local-ai-runtime");
+
+    // Wake A is still in its external-engine check when wake B gets through:
+    // A is waiting, not streaming, so B still restarts the misfit server.
+    let releaseA!: () => void;
+    externalSelectedMock.mockImplementationOnce(() => new Promise<boolean>((resolve) => { releaseA = () => resolve(false); }));
+    runtime.beginLocalAiUse("llamacpp");
+    const wakeA = runtime.ensureLocalAiReady("llamacpp", { counted: true });
+    runtime.beginLocalAiUse("llamacpp");
+    await runtime.ensureLocalAiReady("llamacpp", { counted: true });
+    expect(calls, "a wake still in its first await was taken for a stream").toEqual(["stop", "start"]);
+    releaseA();
+    await wakeA;
+    runtime.endLocalAiUse("llamacpp");
+    runtime.endLocalAiUse("llamacpp");
+
+    // Refused by an external engine, a failed start and a start joined as it
+    // fails: each releases its wait (the proxy ends its use itself).
+    externalSelectedMock.mockResolvedValueOnce(true);
+    runtime.beginLocalAiUse("llamacpp");
+    await expect(runtime.ensureLocalAiReady("llamacpp", { counted: true })).rejects.toThrow(/external AI engine/);
+    runtime.endLocalAiUse("llamacpp");
+    startLlamaCppServerMock.mockImplementationOnce(async () => {
+      calls.push("start");
+      throw new Error("llama.cpp did not start");
+    });
+    runtime.beginLocalAiUse("llamacpp");
+    runtime.beginLocalAiUse("llamacpp");
+    const owner = runtime.ensureLocalAiReady("llamacpp", { counted: true });
+    const joined = runtime.ensureLocalAiReady("llamacpp", { counted: true });
+    await expect(owner).rejects.toThrow(/did not start/);
+    await expect(joined).rejects.toThrow(/did not start/);
+    runtime.endLocalAiUse("llamacpp");
+    runtime.endLocalAiUse("llamacpp");
+
+    // None of them is still counted as waiting: a stream another request
+    // reads from a misfit server is left alone by the next wake.
+    calls.length = 0;
+    servedContextMock.mockResolvedValueOnce(32768);
+    runtime.beginLocalAiUse("llamacpp");
+    await runtime.ensureLocalAiReady("llamacpp");
+    expect(stopLlamaCppServerMock).toHaveBeenCalledTimes(1);
+    expect(calls).toEqual(["start"]);
     runtime.endLocalAiUse("llamacpp");
   });
 });

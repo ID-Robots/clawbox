@@ -7,6 +7,7 @@ import {
   endLocalAiUse,
   ensureLocalAiReady,
   getOllamaBaseUrl,
+  renewLocalAiUse,
   type LocalAiProvider,
 } from "@/lib/local-ai-runtime";
 import {
@@ -89,13 +90,13 @@ function forwardHeaders(request: Request): Headers {
   return headers;
 }
 
-function trackResponseBody(body: ReadableStream<Uint8Array> | null, provider: LocalAiProvider) {
+function trackResponseBody(body: ReadableStream<Uint8Array> | null, provider: LocalAiProvider, use: number) {
   let finished = false;
 
   const finish = () => {
     if (finished) return;
     finished = true;
-    endLocalAiUse(provider);
+    endLocalAiUse(provider, use);
   };
 
   if (!body) {
@@ -195,17 +196,20 @@ export async function proxyLocalAiRequest(
   // Counted BEFORE the wake: an early stop armed by a cloud run start or a
   // chat model switch skips a use in flight, and the wait for readiness is
   // part of it (TASK-3660).
-  beginLocalAiUse(provider);
+  let use = beginLocalAiUse(provider);
 
   try {
     await ensureLocalAiReady(provider, { counted: true });
   } catch (err) {
-    endLocalAiUse(provider);
+    endLocalAiUse(provider, use);
     return NextResponse.json(
       { error: err instanceof Error ? err.message : `Failed to start ${provider}` },
       { status: 502 },
     );
   }
+  // A stop during the wake (an embedder model switch, Local AI turned off)
+  // took this use out of the count: counted again before it is served (TASK-3660).
+  use = renewLocalAiUse(provider, use);
 
   try {
     const search = new URL(request.url).search;
@@ -238,7 +242,7 @@ export async function proxyLocalAiRequest(
       // fail on the server, both silently — and OpenClaw never sends one
       // (its batches stop at 8,000 bytes of text).
       if (embeddings && declaredOverCap(request, MAX_REWRITABLE_BODY_BYTES)) {
-        endLocalAiUse(provider);
+        endLocalAiUse(provider, use);
         return NextResponse.json(
           { error: "Request body too large for the memory embedder" },
           { status: 413 },
@@ -256,7 +260,7 @@ export async function proxyLocalAiRequest(
           // then ran past the cap. The stream is already partly consumed, so it
           // cannot be forwarded — fail explicitly rather than send the model a
           // truncated request.
-          endLocalAiUse(provider);
+          endLocalAiUse(provider, use);
           return NextResponse.json(
             { error: "Request body too large for the on-device model" },
             { status: 413 },
@@ -278,13 +282,13 @@ export async function proxyLocalAiRequest(
     headers.delete("content-length");
     headers.set("Cache-Control", "no-store");
 
-    return new Response(trackResponseBody(upstreamResponse.body, provider), {
+    return new Response(trackResponseBody(upstreamResponse.body, provider, use), {
       status: upstreamResponse.status,
       statusText: upstreamResponse.statusText,
       headers,
     });
   } catch (err) {
-    endLocalAiUse(provider);
+    endLocalAiUse(provider, use);
     return NextResponse.json(
       { error: err instanceof Error ? err.message : `Failed to proxy ${provider}` },
       { status: 502 },

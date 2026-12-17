@@ -64,10 +64,12 @@ interface RuntimeState {
   makeRoomUntil: number;
   /** Counted uses still waiting in {@link ensureLocalAiReady} (the proxy's): nothing streams from the server for them yet. */
   waking: number;
+  /** Bumped by {@link stopLocalAiProvider}, which zeroes `activeRequests`: a use begun before it is no longer in the count. */
+  useEpoch: number;
 }
 
 function freshState(): RuntimeState {
-  return { activeRequests: 0, idleTimer: null, lastUsedAt: null, startPromise: null, makeRoomUntil: 0, waking: 0 };
+  return { activeRequests: 0, idleTimer: null, lastUsedAt: null, startPromise: null, makeRoomUntil: 0, waking: 0, useEpoch: 0 };
 }
 
 const runtimeStates: Record<LocalAiProvider, RuntimeState> = {
@@ -256,15 +258,31 @@ function scheduleIdleStop(provider: LocalAiProvider, delayMs?: number) {
   state.idleTimer.unref?.();
 }
 
-export function beginLocalAiUse(provider: LocalAiProvider) {
+/** Count a use; answers the epoch it is counted in, for {@link renewLocalAiUse} and {@link endLocalAiUse}. */
+export function beginLocalAiUse(provider: LocalAiProvider): number {
   const state = runtimeStates[provider];
   clearIdleTimer(provider);
   state.activeRequests += 1;
   state.lastUsedAt = Date.now();
+  return state.useEpoch;
 }
 
-export function endLocalAiUse(provider: LocalAiProvider) {
+/**
+ * A use a stop took out of the count while it waited (TASK-3660) is counted
+ * again before it is served; answers the epoch the use is counted in now.
+ */
+export function renewLocalAiUse(provider: LocalAiProvider, epoch: number): number {
+  return epoch === runtimeStates[provider].useEpoch ? epoch : beginLocalAiUse(provider);
+}
+
+export function endLocalAiUse(provider: LocalAiProvider, epoch?: number) {
   const state = runtimeStates[provider];
+  // Begun before a stop zeroed the count: taking it off again would take
+  // another use's (TASK-3660). The idle stop is still armed when none is counted.
+  if (epoch !== undefined && epoch !== state.useEpoch) {
+    if (state.activeRequests === 0) scheduleIdleStop(provider);
+    return;
+  }
   state.activeRequests = Math.max(0, state.activeRequests - 1);
   state.lastUsedAt = Date.now();
   if (state.activeRequests === 0) {
@@ -663,6 +681,20 @@ export async function activateLocalAiProvider(provider: LocalAiProvider): Promis
 }
 
 export async function ensureLocalAiReady(provider: LocalAiProvider, { counted = false }: { counted?: boolean } = {}): Promise<void> {
+  if (!counted) return readyLocalAi(provider);
+  // The caller's use is already counted (the proxy, TASK-3660) and waits here,
+  // streaming nothing yet: so from before the first await to every exit, or a
+  // wake beside it takes it for a stream (retireMisfitLlamaCpp).
+  const state = runtimeStates[provider];
+  state.waking += 1;
+  try {
+    await readyLocalAi(provider);
+  } finally {
+    state.waking -= 1;
+  }
+}
+
+async function readyLocalAi(provider: LocalAiProvider): Promise<void> {
   // An external AI engine holds the Local AI slot (TASK-2376): the on-device
   // runtimes are not started by any caller — the proxy, the Ollama pull and
   // delete routes, an activation. The memory embedder is not one of them.
@@ -672,14 +704,8 @@ export async function ensureLocalAiReady(provider: LocalAiProvider, { counted = 
   clearIdleTimer(provider);
 
   const state = runtimeStates[provider];
-  // `counted`: the caller's use is already counted (the proxy, TASK-3660).
-  if (counted) state.waking += 1;
   if (state.startPromise) {
-    try {
-      await state.startPromise;
-    } finally {
-      if (counted) state.waking -= 1;
-    }
+    await state.startPromise;
     return;
   }
 
@@ -689,7 +715,6 @@ export async function ensureLocalAiReady(provider: LocalAiProvider, { counted = 
   try {
     await startPromise;
   } finally {
-    if (counted) state.waking -= 1;
     // Clear on BOTH paths. A failed attempt that stayed parked here made every
     // later request join a doomed wait, so the failure outlived its cause.
     if (state.startPromise === startPromise) {
@@ -711,6 +736,7 @@ export async function stopLocalAiProvider(provider: LocalAiProvider): Promise<vo
   const state = runtimeStates[provider];
   clearIdleTimer(provider);
   state.activeRequests = 0;
+  state.useEpoch += 1;
   await PROVIDERS[provider].stop();
 }
 

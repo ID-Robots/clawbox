@@ -13,10 +13,11 @@ vi.mock("@/lib/embed-server", () => ({
 }));
 
 vi.mock("@/lib/local-ai-runtime", () => ({
-  beginLocalAiUse: vi.fn(),
+  beginLocalAiUse: vi.fn(() => 0),
   endLocalAiUse: vi.fn(),
   ensureLocalAiReady: vi.fn(),
   getOllamaBaseUrl: vi.fn(() => "http://127.0.0.1:11434"),
+  renewLocalAiUse: vi.fn((_provider: string, epoch: number) => epoch),
 }));
 
 vi.mock("@/lib/local-ai-token", () => ({
@@ -35,11 +36,13 @@ import {
   beginLocalAiUse,
   endLocalAiUse,
   ensureLocalAiReady,
+  renewLocalAiUse,
 } from "@/lib/local-ai-runtime";
 
 const mockBeginLocalAiUse = vi.mocked(beginLocalAiUse);
 const mockEndLocalAiUse = vi.mocked(endLocalAiUse);
 const mockEnsureLocalAiReady = vi.mocked(ensureLocalAiReady);
+const mockRenewLocalAiUse = vi.mocked(renewLocalAiUse);
 
 const authHeaders = (extra: Record<string, string> = {}) => ({
   Authorization: `Bearer ${VALID_TOKEN}`,
@@ -78,7 +81,52 @@ describe("local AI proxy routes", () => {
     );
 
     await response.json();
-    expect(mockEndLocalAiUse).toHaveBeenCalledWith("llamacpp");
+    expect(mockEndLocalAiUse).toHaveBeenCalledWith("llamacpp", 0);
+  });
+
+  it("ends the counted use when llama.cpp cannot be woken", async () => {
+    const mockFetch = vi.fn();
+    vi.stubGlobal("fetch", mockFetch);
+    mockEnsureLocalAiReady.mockRejectedValueOnce(new Error("llama.cpp did not start"));
+
+    const mod = await import("@/app/setup-api/local-ai/llamacpp/v1/[...path]/route");
+    const response = await mod.GET(
+      new Request("http://localhost/setup-api/local-ai/llamacpp/v1/models", {
+        headers: authHeaders(),
+      }),
+      { params: Promise.resolve({ path: ["models"] }) },
+    );
+
+    expect(response.status).toBe(502);
+    expect(mockBeginLocalAiUse).toHaveBeenCalledTimes(1);
+    expect(mockEndLocalAiUse).toHaveBeenCalledTimes(1);
+    expect(mockEndLocalAiUse).toHaveBeenCalledWith("llamacpp", 0);
+    expect(mockRenewLocalAiUse).not.toHaveBeenCalled();
+    expect(mockFetch).not.toHaveBeenCalled();
+  });
+
+  it("counts the use again when a stop took it out of the count during the wake (TASK-3660)", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify({ data: [] }), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    })));
+    // A stop during the wake moved the epoch: the use is counted again, in the new one.
+    mockRenewLocalAiUse.mockReturnValueOnce(1);
+
+    const mod = await import("@/app/setup-api/local-ai/llamacpp/v1/[...path]/route");
+    const response = await mod.GET(
+      new Request("http://localhost/setup-api/local-ai/llamacpp/v1/models", {
+        headers: authHeaders(),
+      }),
+      { params: Promise.resolve({ path: ["models"] }) },
+    );
+    await response.json();
+
+    expect(mockRenewLocalAiUse).toHaveBeenCalledWith("llamacpp", 0);
+    expect(mockRenewLocalAiUse.mock.invocationCallOrder[0])
+      .toBeGreaterThan(mockEnsureLocalAiReady.mock.invocationCallOrder[0]);
+    expect(mockEndLocalAiUse).toHaveBeenCalledTimes(1);
+    expect(mockEndLocalAiUse).toHaveBeenCalledWith("llamacpp", 1);
   });
 
   it("proxies Ollama POST bodies through the on-demand endpoint", async () => {
@@ -110,7 +158,7 @@ describe("local AI proxy routes", () => {
     );
 
     await response.json();
-    expect(mockEndLocalAiUse).toHaveBeenCalledWith("ollama");
+    expect(mockEndLocalAiUse).toHaveBeenCalledWith("ollama", 0);
   });
 
   it("rejects unauthenticated proxy calls with 401", async () => {
@@ -369,7 +417,7 @@ describe("the memory embedder proxy", () => {
       { params: Promise.resolve({ path: ["embeddings"] }) },
     );
     expect(res.status).toBe(413);
-    expect(mockEndLocalAiUse).toHaveBeenCalledWith("embed");
+    expect(mockEndLocalAiUse).toHaveBeenCalledWith("embed", 0);
   });
 
   it("leaves a non-embeddings path streaming, untouched", async () => {
