@@ -34,7 +34,7 @@
 import crypto from "crypto";
 import fs from "fs/promises";
 import path, { untraced } from "@/lib/runtime-path";
-import { DATA_DIR, get as configGet, set as configSet, setMany as configSetMany, swap as configSwap } from "@/lib/config-store";
+import { DATA_DIR, get as configGet, getKnownSync as configGetSync, set as configSet, setMany as configSetMany, swap as configSwap } from "@/lib/config-store";
 import { processStore } from "@/lib/process-store";
 import { machineIdFrom } from "@/lib/coding-machines-shape";
 
@@ -319,11 +319,19 @@ export async function announceCloudBudgetIfDue(now: number = Date.now()): Promis
   if (status.level === "ok" || status.unreadable) return false;
   let previous: unknown;
   try {
+    // Read and claimed in one synchronous step: this month or a newer one already claimed tells nothing.
+    const held = configGetSync(CLOUD_BUDGET_WARNED_KEY).value;
+    if (typeof held === "string" && held >= status.month) return false;
     previous = await configSwap(CLOUD_BUDGET_WARNED_KEY, status.month);
   } catch {
     return false;
   }
   if (previous === status.month) return false;
+  // Given back only while the marker still holds this claim (read and written in one synchronous step):
+  // never written over a newer month's claim.
+  const giveBack = async () => {
+    if (configGetSync(CLOUD_BUDGET_WARNED_KEY).value === status.month) await configSet(CLOUD_BUDGET_WARNED_KEY, previous).catch(() => undefined);
+  };
   let delivered: boolean | void = false;
   try {
     const { announceCloudBudget } = await import("@/lib/coding-agent-notify");
@@ -332,7 +340,7 @@ export async function announceCloudBudgetIfDue(now: number = Date.now()): Promis
     console.error("[coding-machines] cloud budget notice failed:", err instanceof Error ? err.message : err);
   }
   if (delivered === false) {
-    await configSet(CLOUD_BUDGET_WARNED_KEY, previous).catch(() => undefined);
+    await giveBack();
     return false;
   }
   return true;
@@ -379,6 +387,8 @@ function normalizeEntry(raw: unknown): CloudLedgerEntry | null {
     || typeof r.type !== "string" || !INSTANCE_TYPE_RE.test(r.type)
     || typeof r.volumeGb !== "number" || !Number.isInteger(r.volumeGb) || r.volumeGb < 0 || r.volumeGb > 65_536
     || !isTime(r.startedAt) || stoppedAt === undefined || terminatedAt === undefined || freedAt === undefined
+    // Ended before it started: counted as no time at all, so what was spent is unknown.
+    || (stoppedAt !== null && stoppedAt < r.startedAt) || (terminatedAt !== null && terminatedAt < r.startedAt)
   ) {
     return null;
   }
@@ -432,8 +442,8 @@ async function writeCloudLedger(entries: CloudLedgerEntry[], now: number): Promi
     await fs.mkdir(DATA_DIR, { recursive: true });
     await fs.writeFile(tmp, `${JSON.stringify({ version: 1, entries: kept }, null, 2)}\n`, { mode: 0o600 });
     await fs.chmod(tmp, 0o600);
+    // The rename is the last step that can fail: once it is done, the change is saved (0600 from the temp file).
     await fs.rename(tmp, LEDGER_PATH);
-    await fs.chmod(LEDGER_PATH, 0o600);
   } catch (err) {
     await fs.rm(tmp, { force: true }).catch(() => {});
     throw err;

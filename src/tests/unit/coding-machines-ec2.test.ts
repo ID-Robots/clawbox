@@ -203,7 +203,8 @@ vi.mock("@/lib/project-secrets", () => ({
   },
 }));
 vi.mock("@/lib/portal-heartbeat", () => ({ getOrCreateDeviceId: async () => BOX }));
-vi.mock("@/lib/coding-agent-notify", () => ({ announceCloudBudget: vi.fn(async () => undefined) }));
+const notify = vi.hoisted(() => ({ announceCloudBudget: vi.fn(async (): Promise<boolean | undefined> => undefined) }));
+vi.mock("@/lib/coding-agent-notify", () => notify);
 
 // Assembled, so no source line has the shape of a real key.
 const KEY_ID = `${"AK"}IA${"EXAMPLE".padEnd(16, "0")}`;
@@ -298,6 +299,12 @@ function foreign(over: Partial<FakeInstance> & { InstanceId: string }): FakeInst
 
 describe("a launch", () => {
   it("tags the instance in the launch call and pins the host key it hands cloud-init", async () => {
+    // What the ledger had pinned at the moment ssh first ran.
+    let pinnedAtSsh: string | null = null;
+    host.ssh.mockImplementation(async () => {
+      pinnedAtSsh = budget.ledgerHostKey(await budget.readCloudLedger(), aws.state.instances[0].InstanceId);
+      return null;
+    });
     const got = await ec2.ec2Acquire(MACHINE, "run-a");
     expect(got.ok).toBe(true);
     if (!got.ok) return;
@@ -330,6 +337,7 @@ describe("a launch", () => {
     expect(data).toContain("ssh_deletekeys: true");
     expect(data).toContain(`    -----BEGIN ${"OPENSSH"} PRIVATE KEY-----`);
     // The ledger pinned that key before anything connected to it.
+    expect(pinnedAtSsh).toBe(hostKey);
     expect(budget.ledgerHostKey(await budget.readCloudLedger(), instance.InstanceId)).toBe(hostKey);
     expect(host.ssh).toHaveBeenCalledWith(got.target, expect.any(Number));
 
@@ -373,8 +381,56 @@ describe("a launch", () => {
     const templated: Ec2Machine = { ...MACHINE, ami: undefined, launchTemplate: "lt-0123456789abcdef0" };
     host.machines = [templated];
     expect((await ec2.ec2Acquire(templated, "run-a")).ok).toBe(true);
-    expect(ops("RunInstances")[0].input).toMatchObject({ LaunchTemplate: { LaunchTemplateId: "lt-0123456789abcdef0", Version: "3" } });
+    // Stop and termination protection are off whatever the template says: the idle stop and the lifetime can end it.
+    expect(ops("RunInstances")[0].input).toMatchObject({ LaunchTemplate: { LaunchTemplateId: "lt-0123456789abcdef0", Version: "3" }, DisableApiStop: false, DisableApiTermination: false });
     expect(ops("DescribeImages")[0].input).toEqual({ ImageIds: ["ami-0123456789abcdef1"] });
+    // The test's dry run asks for the same.
+    aws.state.calls = [];
+    await ec2.ec2Test(templated);
+    expect(ops("RunInstances").length).toBeGreaterThan(0);
+    for (const call of ops("RunInstances")) expect(call.input).toMatchObject({ DryRun: true, DisableApiStop: false, DisableApiTermination: false });
+  });
+
+  it("gives up on an AWS call that never answers, and the machine's next work still runs", async () => {
+    ec2._setEc2TimingForTests({ callMs: 50 });
+    let stalls = 1;
+    aws.state.hook = (op) => (op === "DescribeInstances" && stalls-- > 0 ? new Promise<void>(() => {}) : undefined);
+    expect(await ec2.ec2Acquire(MACHINE, "run-a")).toEqual({ ok: false, reason: "aws_unreachable" });
+    expect((await ec2.ec2Acquire(MACHINE, "run-b")).ok).toBe(true);
+  });
+
+  it("ends a launched instance whose readiness check fails, and keeps the reason", async () => {
+    let fails = 1;
+    aws.state.hook = (op, input) => {
+      if (op === "DescribeInstances" && input.InstanceIds && ops("RunInstances").length && fails-- > 0) {
+        throw Object.assign(new Error("InternalError"), { name: "InternalError", $metadata: { httpStatusCode: 500 } });
+      }
+    };
+    expect(await ec2.ec2Acquire(MACHINE, "run-a")).toEqual({ ok: false, reason: "aws_failed" });
+    expect(stateOf(aws.state.instances[0].InstanceId)).toBe("terminated");
+    expect((await budget.readCloudLedger())[0].terminatedAt).not.toBeNull();
+  });
+
+  it("starts no type whose price was removed while AWS was asked, and falls back to one that has a price", async () => {
+    // A launch: t3.large loses its price while the image is described.
+    aws.state.hook = async (op) => {
+      if (op === "DescribeImages") await budget.setCloudBudgetConfig({ prices: { instanceHourEur: { "m7i.xlarge": 0.22 }, ebsGbMonthEur: 0.09 } });
+    };
+    expect((await ec2.ec2Acquire(MACHINE, "run-a")).ok).toBe(true);
+    expect(ops("RunInstances").map((c) => c.input.InstanceType)).toEqual(["m7i.xlarge"]);
+    await ec2.ec2Release(MACHINE, "run-a");
+    await ec2.sweepEc2Machines(Date.now() + 21 * MIN);
+    const warm = aws.state.instances[0];
+    expect(stateOf(warm.InstanceId)).toBe("stopped");
+    // A warm start: m7i.xlarge loses its price during the start's own describe.
+    aws.state.hook = async (op, input) => {
+      if (op === "DescribeInstances" && input.InstanceIds) await budget.setCloudBudgetConfig({ prices: { instanceHourEur: { "t3.large": 0.09 }, ebsGbMonthEur: 0.09 } });
+    };
+    aws.state.calls = [];
+    expect((await ec2.ec2Acquire(MACHINE, "run-b")).ok).toBe(true);
+    expect(ops("StartInstances")).toEqual([]);
+    expect(stateOf(warm.InstanceId)).toBe("stopped");
+    expect(ops("RunInstances").map((c) => c.input.InstanceType)).toEqual(["t3.large"]);
   });
 
   it("waits for a new instance AWS does not list yet, rather than giving up on it", async () => {
@@ -557,9 +613,39 @@ describe("warm instances, idle stop and lifetime", () => {
     instance.Tags = instance.Tags.map((t) => (t.Key === "clawbox-coding" ? { ...t, Value: OTHER_BOX } : t));
     await ec2.sweepEc2Machines();
     expect(budget.liveLedgerInstances(await budget.readCloudLedger()).has(id)).toBe(true);
-    // AWS answers the named Describe InvalidInstanceID.NotFound: closed.
+    // AWS answers the named Describe InvalidInstanceID.NotFound, past the time a new id takes to show: closed.
+    aws.state.instances = [];
+    await ec2.sweepEc2Machines(Date.now() + 11 * MIN);
+    expect(budget.liveLedgerInstances(await budget.readCloudLedger()).has(id)).toBe(false);
+  });
+
+  it("keeps counting a new instance that neither the list nor its name shows yet, and ends it once AWS shows it", async () => {
+    await ec2.ec2Acquire(MACHINE, "run-a");
+    await ec2.ec2Release(MACHINE, "run-a");
+    const [instance] = aws.state.instances;
+    // Listed by nobody, NotFound by name: a new id AWS does not show yet, not a terminated one.
     aws.state.instances = [];
     await ec2.sweepEc2Machines();
+    expect(budget.liveLedgerInstances(await budget.readCloudLedger()).has(instance.InstanceId)).toBe(true);
+    aws.state.instances = [instance];
+    await ec2.sweepEc2Machines(Date.now() + 8 * HOUR + MIN);
+    expect(stateOf(instance.InstanceId)).toBe("terminated");
+    expect(budget.liveLedgerInstances(await budget.readCloudLedger()).has(instance.InstanceId)).toBe(false);
+  });
+
+  it("refuses the removal while a counted instance AWS does not list yet is not confirmed ended", async () => {
+    await ec2.ec2Acquire(MACHINE, "run-a");
+    await ec2.ec2Release(MACHINE, "run-a");
+    const id = aws.state.instances[0].InstanceId;
+    // Not in the list, NotFound by name: a new id, not known to be ended.
+    aws.state.instances = [];
+    expect(await ec2.ec2Forget(MACHINE)).toEqual({ ok: false, reason: "aws_failed" });
+    expect(budget.liveLedgerInstances(await budget.readCloudLedger()).has(id)).toBe(true);
+    // Launched longer ago than a new id takes to show: NotFound is an end, and the removal goes ahead.
+    await budget.updateCloudLedger((entries) => {
+      for (const e of entries) e.startedAt -= 11 * MIN;
+    });
+    expect(await ec2.ec2Forget(MACHINE)).toEqual({ ok: true });
     expect(budget.liveLedgerInstances(await budget.readCloudLedger()).has(id)).toBe(false);
   });
 
@@ -627,6 +713,20 @@ describe("the cloud budget's cap", () => {
     expect(await ec2.ec2Acquire(MACHINE, "run-c")).toEqual({ ok: false, reason: "budget_capped" });
     expect(ops("RunInstances").map((c) => c.input.InstanceType)).toEqual(["t3.large"]);
   });
+
+  it("never waits for the owner's notice: a sweep ends while it is still being sent, and the next one runs", async () => {
+    await budget.setCloudBudgetConfig({ capEur: 0 });
+    // Every notice hangs, like a Telegram send that never answers.
+    notify.announceCloudBudget.mockImplementation(() => new Promise(() => {}));
+    try {
+      await ec2.sweepEc2Machines();
+      const described = ops("DescribeInstances").length;
+      await ec2.sweepEc2Machines();
+      expect(ops("DescribeInstances").length).toBeGreaterThan(described);
+    } finally {
+      notify.announceCloudBudget.mockImplementation(async () => undefined);
+    }
+  });
 });
 
 describe("only this box's tagged instances", () => {
@@ -682,6 +782,13 @@ describe("the test", () => {
     const runs = ops("RunInstances");
     expect(runs.map((c) => [c.input.InstanceType, c.input.DryRun])).toEqual([["t3.large", true]]);
     expect(ops("DescribeInstances")[0].input).toMatchObject({ DryRun: true, Filters: [{ Name: "tag:clawbox-coding", Values: [BOX] }] });
+  });
+
+  it("fails when AWS cannot describe the image, as a launch would", async () => {
+    aws.state.imagesFail = "InternalError";
+    const out = await ec2.ec2Test(MACHINE);
+    expect(out.ok && out.test).toMatchObject({ ok: false, failure: "failed" });
+    expect(ops("RunInstances")).toEqual([]);
   });
 
   it("says AWS refused the keys in its own words, never AWS's", async () => {

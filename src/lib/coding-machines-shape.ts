@@ -143,7 +143,7 @@ const USER_RE = /^[A-Za-z_][A-Za-z0-9_.-]{0,31}$/;
 const REGION_RE = /^[a-z]{2}(?:-[a-z]+)+-\d{1,2}$/;
 const INSTANCE_TYPE_RE = /^[a-z][a-z0-9-]{0,15}\.[a-z0-9]{1,15}$/;
 const AMI_RE = /^ami-(?:[0-9a-f]{8}|[0-9a-f]{17})$/;
-const LAUNCH_TEMPLATE_RE = /^(?:lt-(?:[0-9a-f]{8}|[0-9a-f]{17})|[A-Za-z0-9().\/_][A-Za-z0-9().\/_-]{2,127})$/;
+const LAUNCH_TEMPLATE_RE = /^(?:lt-(?:[0-9a-f]{8}|[0-9a-f]{17})|[A-Za-z0-9().\/_-]{3,128})$/;
 const SUBNET_RE = /^subnet-(?:[0-9a-f]{8}|[0-9a-f]{17})$/;
 const SECURITY_GROUP_RE = /^sg-(?:[0-9a-f]{8}|[0-9a-f]{17})$/;
 /** A long-term key only: a temporary ASIA… key needs a session token a machine does not store. */
@@ -346,7 +346,8 @@ export function cleanVersionText(raw: unknown): string | null {
 function normalizeTest(raw: unknown): MachineTest | null {
   if (!raw || typeof raw !== "object") return null;
   const t = raw as Record<string, unknown>;
-  if (typeof t.at !== "number" || !Number.isFinite(t.at) || typeof t.ok !== "boolean" || typeof t.reachable !== "boolean") return null;
+  // A time a Date can hold: the list's readers format it.
+  if (typeof t.at !== "number" || Number.isNaN(new Date(t.at).getTime()) || typeof t.ok !== "boolean" || typeof t.reachable !== "boolean") return null;
   const failure = typeof t.failure === "string" && (MACHINE_TEST_FAILURES as readonly string[]).includes(t.failure)
     ? (t.failure as MachineTestFailure)
     : null;

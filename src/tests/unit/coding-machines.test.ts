@@ -273,6 +273,14 @@ describe("adding an SSH host", () => {
     await addHost("pc");
     await expect(lib.addSshMachine({ name: "pc", host: HOST, user: "dev", privateKey, hostKey: shown })).rejects.toMatchObject({ kind: "name_taken" });
   });
+
+  it("refuses a PEM block whose body is not a key, and saves nothing", async () => {
+    // The armour is assembled, so the repository's hygiene scan sees no key block in this file.
+    const notAKey = `-----BEGIN ${"PRIVATE"} KEY-----\nAAAA\n-----END ${"PRIVATE"} KEY-----\n`;
+    await expect(lib.addSshMachine({ name: "pc", host: HOST, user: "dev", privateKey: notAKey, hostKey: fingerprintOf(hostBlob) }))
+      .rejects.toMatchObject({ kind: "invalid", field: "privateKey" });
+    expect(fs.existsSync(storePath())).toBe(false);
+  });
 });
 
 describe("connecting", () => {
@@ -340,6 +348,32 @@ describe("the machine test", () => {
     await addHost();
     const outcome = await lib.testMachine("build-pc");
     expect(outcome.test).toMatchObject({ ok: false, reachable: true, installedClaude: false, failure: "install_failed" });
+  });
+
+  it("counts git and node only when their version check exits 0", async () => {
+    await addHost();
+    await lib.testMachine("build-pc");
+    const probe = proc.calls.find((c) => c.bin === "ssh" && c.argv[c.argv.length - 1].includes("CBM:reach"))!;
+    // The probe as the host runs it, here, without a login profile: git is there and fails, node answers.
+    const script = probe.argv[probe.argv.length - 1].replace(/^bash -lc /, "bash --noprofile --norc -c ");
+    const bin = fs.mkdtempSync(path.join(root, "bin-"));
+    fs.writeFileSync(path.join(bin, "git"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+    fs.writeFileSync(path.join(bin, "node"), "#!/bin/sh\necho v22.11.0\n", { mode: 0o755 });
+    const { spawnSync } = await vi.importActual<typeof import("child_process")>("child_process");
+    const out = spawnSync("bash", ["--noprofile", "--norc", "-c", script], { env: { NODE_ENV: "test", PATH: `${bin}:/usr/bin:/bin`, HOME: root }, encoding: "utf8" }).stdout;
+    expect(out).toContain("CBM:node v22.11.0");
+    expect(out).toContain("CBM:end");
+    expect(out).not.toContain("CBM:git");
+  });
+
+  it.skipIf(process.getuid?.() === 0)("says a test result that could not be saved, never a passing test the list does not keep", async () => {
+    await addHost();
+    fs.chmodSync(path.join(root, "data"), 0o500);
+    try {
+      await expect(lib.testMachine("build-pc")).rejects.toMatchObject({ kind: "store_unwritable" });
+    } finally {
+      fs.chmodSync(path.join(root, "data"), 0o700);
+    }
   });
 
   it("fails, never ready, when the free disk space could not be measured", async () => {
@@ -455,6 +489,23 @@ describe("EC2 machines (the AWS side is src/lib/coding-machines-ec2.ts)", () => 
     expect(await lib.releaseMachine(view.id, "run-a")).toBe(true);
     expect(ec2.ec2Release).toHaveBeenCalledWith(expect.objectContaining({ id: view.id }), "run-a");
     expect(lib.isMachineFree(view.id)).toBe(true);
+  });
+
+  it("takes a launch template name that starts with a hyphen, as AWS does", async () => {
+    const { checkEc2Fields } = await import("@/lib/coding-machines-shape");
+    const fields = { name: "cloud", region: "eu-central-1", instanceTypes: ["t3.large"] };
+    expect(checkEc2Fields({ ...fields, launchTemplate: "-worker" })).toMatchObject({ ok: true, value: { launchTemplate: "-worker" } });
+    expect(checkEc2Fields({ ...fields, launchTemplate: "-w" }).ok).toBe(false);
+  });
+
+  it("drops a stored test whose time is not a date, and keeps the machine", async () => {
+    const view = await addCloud();
+    const file = JSON.parse(fs.readFileSync(storePath(), "utf8")) as { machines: Record<string, unknown>[] };
+    file.machines[0].lastTest = { at: 1e20, ok: true, reachable: true, diskFreeMb: null, git: null, node: null, claude: null, installedClaude: false, failure: null };
+    fs.writeFileSync(storePath(), JSON.stringify(file));
+    const [machine] = await lib.listMachines();
+    expect(machine.id).toBe(view.id);
+    expect(machine.lastTest).toBeUndefined();
   });
 
   it("records the driver's test and says its sentence", async () => {

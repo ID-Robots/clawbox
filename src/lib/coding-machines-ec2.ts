@@ -106,7 +106,10 @@ const INSTANCE_ID_RE = /^i-(?:[0-9a-f]{8}|[0-9a-f]{17})$/;
 const LAUNCH_TEMPLATE_ID_RE = /^lt-(?:[0-9a-f]{8}|[0-9a-f]{17})$/;
 const MAX_DESCRIBE_PAGES = 20;
 
-const timing = { pollMs: 5_000, bootWaitMs: 5 * MINUTE_MS, sshWaitMs: 5 * MINUTE_MS, stoppingWaitMs: 3 * MINUTE_MS, sshTryMs: 20_000 };
+/** A new instance can be unknown to a named DescribeInstances this long: its NotFound says it is gone only after it. */
+const NOT_FOUND_AFTER_MS = 10 * MINUTE_MS;
+
+const timing = { pollMs: 5_000, bootWaitMs: 5 * MINUTE_MS, sshWaitMs: 5 * MINUTE_MS, stoppingWaitMs: 3 * MINUTE_MS, sshTryMs: 20_000, callMs: 60_000 };
 
 /** Tests shorten the waits. */
 export function _setEc2TimingForTests(next: Partial<typeof timing>): void {
@@ -207,21 +210,32 @@ function classify(err: unknown): Ec2Failure {
   return new Ec2Failure("aws_failed", name);
 }
 
+/** One AWS call, bounded by `timing.callMs`: a request that never answers is aborted and fails as aws_unreachable. */
 async function send<O>(s: Session, command: Ec2Command): Promise<O> {
+  const abort = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      abort.abort();
+      reject(Object.assign(new Error("TimeoutError"), { name: "TimeoutError" }));
+    }, timing.callMs);
+  });
   try {
-    return (await s.client.send(command)) as O;
+    return (await Promise.race([s.client.send(command, { abortSignal: abort.signal }), deadline])) as O;
   } catch (err) {
     throw classify(err);
+  } finally {
+    clearTimeout(timer);
   }
 }
 
 /** A DryRun call: AWS answers DryRunOperation when the real call would have been allowed. */
 async function dryRun(s: Session, command: Ec2Command): Promise<void> {
   try {
-    await s.client.send(command);
+    await send(s, command);
   } catch (err) {
-    if ((err as { name?: unknown })?.name === "DryRunOperation") return;
-    throw classify(err);
+    if (err instanceof Ec2Failure && err.awsName === "DryRunOperation") return;
+    throw err;
   }
 }
 
@@ -528,6 +542,9 @@ function launchInput(
       { ResourceType: "volume", Tags: tags },
     ],
     MetadataOptions: { HttpTokens: "required", HttpEndpoint: "enabled" },
+    // Off whatever a launch template says: a protected instance would refuse the idle stop and the lifetime's end.
+    DisableApiStop: false,
+    DisableApiTermination: false,
     ...(extra.userData ? { UserData: Buffer.from(extra.userData, "utf8").toString("base64") } : {}),
     ...(extra.clientToken ? { ClientToken: extra.clientToken } : {}),
     ...(extra.dryRun ? { DryRun: true } : {}),
@@ -563,14 +580,34 @@ async function noted(write: Promise<void>): Promise<void> {
 }
 
 /**
- * Why no AWS start may happen now — the cloud budget is capped, or the ledger
- * has no room to count it — or null. Asked right before each StartInstances
- * and each RunInstances: either may have changed since the last AWS call.
+ * Why no AWS start of `type` may happen now — the cloud budget is capped, the
+ * type lost its price, or the ledger has no room to count it — or null. Asked
+ * right before each StartInstances and each RunInstances: any may have changed
+ * since the last AWS call.
  */
-async function startRefusal(): Promise<Ec2Reason | null> {
+async function startRefusal(type: string): Promise<Ec2Reason | null> {
   const now = Date.now();
   if ((await cloudBudgetStatus(now)).level === "capped") return "budget_capped";
+  if ((await cloudPriceFor(type)) === null) return "unpriced_type";
   return (await cloudLedgerHasRoom(now)) ? null : "ledger_unwritable";
+}
+
+/**
+ * Whether AWS says by name that a counted instance is ended: a terminated or
+ * shutting-down state, or InvalidInstanceID.NotFound once its launch is older
+ * than a new id takes to show. Any other answer, an error included, is no.
+ */
+async function endedByName(s: Session, id: string, entries: readonly CloudLedgerEntry[], now: number): Promise<boolean> {
+  try {
+    const res = await send<{ Reservations?: { Instances?: Instance[] }[] }>(s, new s.sdk.DescribeInstancesCommand({
+      Filters: [{ Name: `tag:${EC2_BOX_TAG}`, Values: [s.boxId] }],
+      InstanceIds: [id],
+    }));
+    return (res.Reservations ?? []).some((r) => (r.Instances ?? []).some((i) => i.InstanceId === id && isGone(i)));
+  } catch (err) {
+    const launched = Math.min(...entries.filter((e) => e.instanceId === id).map((e) => e.startedAt));
+    return classify(err).awsName === "InvalidInstanceID.NotFound" && now - launched >= NOT_FOUND_AFTER_MS;
+  }
 }
 
 // ── the sweep ──────────────────────────────────────────────────────────────
@@ -652,22 +689,13 @@ async function reconcile(s: Session, machine: Ec2Machine, now: number, known: Re
   }
   if (entries && instances.complete) {
     // Counted by the ledger, not answered by AWS under this box's tag: asked
-    // for by name. Only AWS saying it is ended (or does not exist) closes the
-    // count; any other answer keeps counting it until the next sweep.
+    // for by name. Only AWS saying it is ended (or, past a new id's delay,
+    // does not exist) closes the count; any other answer keeps counting it
+    // until the next sweep.
     // Only from a complete list: one cut short says nothing about the rest.
     const missing = [...liveLedgerInstances(entries)].filter(([id, owner]) => owner === machine.id && !seen.has(id)).map(([id]) => id);
     const gone: string[] = [];
-    for (const id of missing) {
-      try {
-        const res = await send<{ Reservations?: { Instances?: Instance[] }[] }>(s, new s.sdk.DescribeInstancesCommand({
-          Filters: [{ Name: `tag:${EC2_BOX_TAG}`, Values: [s.boxId] }],
-          InstanceIds: [id],
-        }));
-        if ((res.Reservations ?? []).some((r) => (r.Instances ?? []).some((i) => i.InstanceId === id && isGone(i)))) gone.push(id);
-      } catch (err) {
-        if (classify(err).awsName === "InvalidInstanceID.NotFound") gone.push(id);
-      }
-    }
+    for (const id of missing) if (await endedByName(s, id, entries, now)) gone.push(id);
     await noted(ledgerTerminated(gone, now));
   }
   return left;
@@ -711,7 +739,8 @@ export function sweepEc2Machines(now: number = Date.now()): Promise<void> {
     const ec2 = machines.filter((m): m is Ec2Machine => m.kind === "ec2");
     if (!ec2.length) return;
     await Promise.all(ec2.map((m) => onMachine(m.id, () => sweepMachine(m, known, now))));
-    await announceCloudBudgetIfDue(now).catch(() => false);
+    // Not awaited: a slow notice must never hold the next sweep back.
+    void announceCloudBudgetIfDue(now).catch(() => false);
   })().finally(() => {
     st.sweeping = null;
   });
@@ -771,9 +800,16 @@ async function waitForSsh(target: SshTarget): Promise<Ec2Reason | null> {
 
 /** Running, with an address and ssh answering; terminated otherwise (it is of no use, and costs). */
 async function bringUp(s: Session, machine: Ec2Machine, instanceId: string, hostKey: string): Promise<{ ok: true; target: SshTarget } | Ec2Refusal> {
-  const running = await waitFor(s, instanceId, (i) => stateOf(i) === "running" && !!targetOf(machine, i, hostKey), timing.bootWaitMs);
+  let running: Instance | null = null;
+  let thrown: Ec2Reason | null = null;
+  try {
+    running = await waitFor(s, instanceId, (i) => stateOf(i) === "running" && !!targetOf(machine, i, hostKey), timing.bootWaitMs);
+  } catch (err) {
+    // A readiness describe that failed: not known to come up, so ended like one that did not (its reason kept).
+    thrown = classify(err).reason;
+  }
   const target = running ? targetOf(machine, running, hostKey) : null;
-  const failure: Ec2Reason | null = target ? await waitForSsh(target) : "boot_timeout";
+  const failure: Ec2Reason | null = thrown ?? (target ? await waitForSsh(target) : "boot_timeout");
   if (failure === null && target) return { ok: true, target };
   if (await mutate(s, "terminate", instanceId, machine.id).catch(() => false)) await noted(ledgerTerminated([instanceId], Date.now()));
   console.warn(`[coding-machines] EC2 instance ${instanceId} of ${machine.name} terminated: ${failure}`);
@@ -794,8 +830,12 @@ async function launch(s: Session, machine: Ec2Machine, now: number): Promise<{ o
   const launchedAt = new Date(now).toISOString();
   let last: Ec2Failure | null = null;
   for (const type of priced) {
-    // The cap may have been lowered, or the ledger filled, since the last AWS call: asked again before each launch.
-    const refused = await startRefusal();
+    // The cap may have been lowered, the type's price removed or the ledger filled since the last AWS call: asked again before each launch.
+    const refused = await startRefusal(type);
+    if (refused === "unpriced_type") {
+      last = new Ec2Failure(refused, refused);
+      continue;
+    }
     if (refused) return refuse(refused);
     let instance: Instance | undefined;
     try {
@@ -864,8 +904,13 @@ async function acquireNow(machine: Ec2Machine, holder: string): Promise<{ ok: tr
       } else {
         if ((await cloudPriceFor(instance.InstanceType ?? "")) === null) continue;
         if (state === "stopping" && !(await waitFor(s, id, (i) => stateOf(i) === "stopped", timing.stoppingWaitMs))) continue;
-        // The cap and the ledger's room are asked again after the describe, right before the start (a refusal is thrown).
-        if (!(await mutate(s, "start", id, machine.id, startRefusal))) continue;
+        // The cap, the type's price and the ledger's room are asked again after the describe, right before the start
+        // (a refusal is thrown; a price removed meanwhile skips this instance for the next one, or a launch).
+        const started = await mutate(s, "start", id, machine.id, () => startRefusal(instance.InstanceType ?? "")).catch((err: unknown) => {
+          if (err instanceof Ec2Failure && err.reason === "unpriced_type") return false;
+          throw err;
+        });
+        if (!started) continue;
         try {
           await ledgerStarted({ instanceId: id, machineId: machine.id, type: instance.InstanceType ?? machine.instanceTypes[0], volumeGb: machine.volumeGb, at: Date.now() });
         } catch {
@@ -972,6 +1017,14 @@ export async function ec2Forget(machine: Ec2Machine): Promise<{ ok: true } | Ec2
         if (isGone(instance) || (await mutate(s, "terminate", instance.InstanceId!, machine.id))) ended.push(instance.InstanceId!);
         else unconfirmed++;
       }
+      // Counted by the ledger and not in the list (a new instance AWS does not list yet): ended by name, or not confirmed.
+      const entries = (await readLedgerOrNull()) ?? [];
+      const listed = new Set(instances.map((i) => i.InstanceId));
+      for (const [id, owner] of liveLedgerInstances(entries)) {
+        if (owner !== machine.id || listed.has(id)) continue;
+        if ((await mutate(s, "terminate", id, machine.id)) || (await endedByName(s, id, entries, now))) ended.push(id);
+        else unconfirmed++;
+      }
       await noted(ledgerTerminated(ended, now));
       // An instance not confirmed ended (or a list cut short) keeps the keys:
       // without them nothing could end it. The removal is refused; try again.
@@ -1038,11 +1091,12 @@ export async function ec2Test(machine: Ec2Machine): Promise<{ ok: true; test: Ma
     const prices = await cloudPrices();
     const unpriced = machine.instanceTypes.filter((t) => typeof prices.instanceHourEur[t] !== "number");
     const priced = machine.instanceTypes.filter((t) => !unpriced.includes(t));
-    const { rootDevice, templateVersion } = await launchImage(s, machine);
+    const { rootDevice, templateVersion, failed: noImage } = await launchImage(s, machine);
     const passed: string[] = [];
     const refused: string[] = [];
     let failure: Ec2Failure | null = null;
-    for (const type of priced) {
+    // An image AWS could not describe refuses every launch (launch()): the test fails too.
+    for (const type of noImage ? [] : priced) {
       try {
         await dryRun(s, new s.sdk.RunInstancesCommand(launchInput(machine, type, s.boxId, new Date().toISOString(), rootDevice, { dryRun: true, templateVersion })));
         passed.push(type);
@@ -1055,6 +1109,7 @@ export async function ec2Test(machine: Ec2Machine): Promise<{ ok: true; test: Ma
     const ok = passed.length > 0;
     const test = ec2TestResult(ok, true, ok ? null : failure ? ec2Failure(failure.reason) : "failed");
     const notes = [
+      noImage ? "AWS did not describe its image, so no instance would be launched." : "",
       unpriced.length ? `No price for ${unpriced.join(", ")} in the cloud budget's table, so ${unpriced.length === 1 ? "it is" : "they are"} never started.` : "",
       refused.length && ok ? `AWS's dry run refused ${refused.join(", ")}.` : "",
       !priced.length ? `Give a price for at least one of its instance types (Coding Agent Settings → Machines).` : "",

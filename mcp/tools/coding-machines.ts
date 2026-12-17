@@ -90,12 +90,17 @@ interface CloudBudgetLine {
   leftEur?: unknown;
   forecastEur?: unknown;
   level?: unknown;
+  unreadable?: unknown;
 }
 
 const isAmount = (n: unknown): n is number => typeof n === "number" && Number.isFinite(n);
 
 /** One line: the EC2 spending this month against the owner's cap. Null when the route sent none. */
 export function cloudBudgetLine(b: CloudBudgetLine | undefined): string | null {
+  if (b && typeof b.month === "string" && b.unreadable === true) {
+    // Its amounts are placeholders: neither a higher cap nor a new month starts anything.
+    return `Cloud budget ${b.month}: spending UNKNOWN, the ClawBox cannot read its EC2 cost ledger. No EC2 instance starts until it can be read again; SSH hosts are not affected.`;
+  }
   if (!b || typeof b.month !== "string" || ![b.capEur, b.spentEur, b.leftEur, b.forecastEur].every(isAmount)) return null;
   const eur = (n: number) => `EUR ${n.toFixed(2)}`;
   const level = b.level === "capped"
@@ -223,6 +228,10 @@ export function registerCodingMachineTools(reg: Registrar, ctx: Pick<McpContext,
         query: { id: machine },
         timeoutMs: 15_000,
         rules: MACHINE_RULES,
+        onTimeout: {
+          message: "The removal may still be running on the ClawBox (ending an EC2 machine's instances can take a while); whether it was removed is not known yet.",
+          next: "Do not call it again yet. Call coding_machine_list: only if the machine is still listed, try the removal again.",
+        },
       });
       return text(`Removed "${res.removed.name}" (${res.removed.id}) and its stored keys.`);
     },

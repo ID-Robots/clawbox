@@ -194,6 +194,21 @@ describe("coding_machine_list, _remove, _test", () => {
     expect(((await harness().call("coding_machine_list", {})) as { text: string }).text).toMatch(/^No machines yet[^\n]*\nCloud budget 2026-12: .* CAPPED/);
   });
 
+  it("says the spending is unknown when the ledger cannot be read, never its placeholder zeroes", async () => {
+    apiGet.mockResolvedValueOnce({ machines: [], budget: { month: "2026-12", capEur: 200, spentEur: 0, leftEur: 0, forecastEur: 0, level: "capped", unreadable: true } });
+    const text = ((await harness().call("coding_machine_list", {})) as { text: string }).text;
+    expect(text).toMatch(/\nCloud budget 2026-12: spending UNKNOWN, .*No EC2 instance starts until it can be read again/);
+    expect(text).not.toMatch(/EUR 0\.00|raises the cap/);
+  });
+
+  it("says a removal that timed out may still be running: check the list before trying again", async () => {
+    api.mockResolvedValueOnce({ removed: { id: "m-abcd1234", name: "build-pc" } });
+    await harness().call("coding_machine_remove", { machine: "build-pc" });
+    const { onTimeout } = api.mock.calls[0][1] as { onTimeout?: { message: string; next: string } };
+    expect(onTimeout?.message).toMatch(/not known/);
+    expect(onTimeout?.next).toMatch(/^Do not call it again yet\. Call coding_machine_list/);
+  });
+
   it("says when there are none", async () => {
     apiGet.mockResolvedValueOnce({ machines: [] });
     expect(((await harness().call("coding_machine_list", {})) as { text: string }).text).toMatch(/^No machines yet/);

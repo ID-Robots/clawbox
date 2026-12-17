@@ -35,7 +35,7 @@ export interface Ec2Command {
 export type Ec2CommandClass = new (input: Record<string, unknown>) => Ec2Command;
 
 export interface Ec2ClientLike {
-  send(command: Ec2Command): Promise<unknown>;
+  send(command: Ec2Command, options?: { abortSignal?: AbortSignal }): Promise<unknown>;
   destroy(): void;
 }
 

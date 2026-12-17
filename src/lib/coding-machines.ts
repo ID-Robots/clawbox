@@ -348,6 +348,13 @@ function checkPrivateKey(raw: unknown): string {
     if (body.subarray(at + 4, at + 4 + cipherLength).toString("latin1") !== "none") {
       throw invalid("privateKey", "That key has a passphrase. A coding run connects unattended: give a key without one.");
     }
+  } else {
+    // A PEM key is parsed whole: a block whose body is not a key would be saved and then refused by ssh.
+    try {
+      crypto.createPrivateKey({ key: text, format: "pem" });
+    } catch {
+      throw invalid("privateKey", "That PEM key is not readable.");
+    }
   }
   return `${text}\n`;
 }
@@ -808,8 +815,9 @@ const PROBE_SCRIPT = [
   "echo 'CBM:reach'",
   "d=$(df -Pk \"$HOME\" 2>/dev/null | tail -n 1 | awk '{print $4}')",
   "echo \"CBM:disk ${d:-}\"",
-  "if command -v git >/dev/null 2>&1; then echo \"CBM:git $(git --version 2>/dev/null | head -n 1)\"; fi",
-  "if command -v node >/dev/null 2>&1; then echo \"CBM:node $(node --version 2>/dev/null | head -n 1)\"; fi",
+  // Like Claude Code's below: only a version check that exits 0 counts.
+  "if v=$(git --version 2>/dev/null </dev/null); then echo \"CBM:git $(printf '%s\\n' \"$v\" | head -n 1)\"; fi",
+  "if v=$(node --version 2>/dev/null </dev/null); then echo \"CBM:node $(printf '%s\\n' \"$v\" | head -n 1)\"; fi",
   "c=$(command -v claude 2>/dev/null)",
   "if [ -z \"$c\" ] && [ -x \"$HOME/.local/bin/claude\" ]; then c=\"$HOME/.local/bin/claude\"; fi",
   "if [ -n \"$c\" ]; then",
@@ -962,8 +970,9 @@ async function recordTest(id: string, test: MachineTest): Promise<void> {
       await writeMachines(machines);
     });
   } catch (err) {
-    // A list with an unreadable row is said, never a result quietly unsaved (the machine would keep its old health).
-    if (err instanceof MachineError && err.kind === "store_unreadable") throw err;
+    // A list with an unreadable row, or one that could not be written, is said, never a result quietly unsaved
+    // (the machine would keep its old health).
+    if (err instanceof MachineError && (err.kind === "store_unreadable" || err.kind === "store_unwritable")) throw err;
     console.warn("[coding-machines] a machine test result could not be saved");
   }
 }

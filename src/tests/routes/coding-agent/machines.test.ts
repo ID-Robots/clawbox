@@ -13,6 +13,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import crypto from "crypto";
 import fs from "fs";
+import fsp from "fs/promises";
 import path from "path";
 import { createSessionCookie } from "@/lib/auth";
 import { saveEnv } from "@/tests/helpers/env";
@@ -241,6 +242,30 @@ describe("refusals", () => {
     expect(await missing.json()).toMatchObject({ kind: "not_found" });
 
     expect(fs.existsSync(path.join(session.root, "data", "coding-machines.json"))).toBe(false);
+  });
+
+  it("answers a test 404 when its machine is not there, and never tests one added right after that lookup", async () => {
+    const store = path.join(session.root, "data", "coding-machines.json");
+    const added = await routes.main.POST(request("POST", "", agent(), { kind: "ssh", name: "build-pc", host: HOST, port: 22, user: "dev", privateKey, hostKey: fingerprint }));
+    expect(added.status).toBe(200);
+    const withMachine = fs.readFileSync(store, "utf8");
+    fs.writeFileSync(store, JSON.stringify({ version: 1, machines: [] }));
+    // The route's own lookup reads no machine; it is back in the file the moment after.
+    const realReadFile = fsp.readFile;
+    const spy = vi.spyOn(fsp, "readFile").mockImplementation((async (...args: Parameters<typeof realReadFile>) => {
+      const out = await realReadFile(...args);
+      if (String(args[0]).endsWith("coding-machines.json")) {
+        spy.mockRestore();
+        fs.writeFileSync(store, withMachine);
+      }
+      return out;
+    }) as typeof realReadFile);
+    proc.calls = [];
+    const res = await routes.test.POST(request("POST", "/test", owner(), { id: "build-pc" }));
+    spy.mockRestore();
+    expect(res.status).toBe(404);
+    expect(await res.json()).toMatchObject({ kind: "not_found" });
+    expect(proc.calls.filter((c) => c.bin === "ssh")).toEqual([]);
   });
 
   it("cut a body with no Content-Length off at 32 KiB, counted in bytes, without reading the rest", async () => {

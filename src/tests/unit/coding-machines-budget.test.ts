@@ -10,6 +10,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import fs from "fs";
+import fsp from "fs/promises";
 import os from "os";
 import path from "path";
 import { saveEnv } from "@/tests/helpers/env";
@@ -114,6 +115,29 @@ describe("the ledger file and the config", () => {
     expect(fs.readFileSync(ledgerPath(), "utf8")).toBe(bad);
   });
 
+  it("is unreadable when an interval ends before it starts; one that ends as it starts is fine", async () => {
+    const at = T("2026-12-02T10:00:00Z");
+    for (const bad of [entry({ startedAt: at, stoppedAt: at - 3_600_000 }), entry({ startedAt: at, stoppedAt: at, terminatedAt: at - 1 })]) {
+      fs.writeFileSync(ledgerPath(), JSON.stringify({ version: 1, entries: [bad] }));
+      await expect(lib.readCloudLedger()).rejects.toBeInstanceOf(lib.CloudLedgerUnreadable);
+    }
+    fs.writeFileSync(ledgerPath(), JSON.stringify({ version: 1, entries: [entry({ startedAt: at, stoppedAt: at, terminatedAt: at })] }));
+    expect(await lib.readCloudLedger()).toHaveLength(1);
+  });
+
+  it("answers a change saved once the rename is done: nothing after it can fail the write", async () => {
+    const chmod = vi.spyOn(fsp, "chmod").mockImplementation(async (target) => {
+      if (String(target) === ledgerPath()) throw Object.assign(new Error("EPERM"), { code: "EPERM" });
+    });
+    try {
+      await lib.ledgerStarted({ instanceId: I0, machineId: M, type: "t3.large", volumeGb: 30, at: T("2026-12-02T00:00:00Z") });
+    } finally {
+      chmod.mockRestore();
+    }
+    expect(fs.statSync(ledgerPath()).mode & 0o777).toBe(0o600);
+    expect(await lib.readCloudLedger()).toHaveLength(1);
+  });
+
   it("over its limit drops only entries terminated before this month, and refuses a start when none can go", async () => {
     const now = T("2026-12-10T00:00:00Z");
     const old = (n: number) => entry({ instanceId: `i-${n.toString(16).padStart(17, "0")}`, startedAt: T("2026-11-01T00:00:00Z"), stoppedAt: T("2026-11-02T00:00:00Z"), terminatedAt: T("2026-11-02T00:00:00Z") });
@@ -203,6 +227,24 @@ describe("the 80% notice", () => {
     expect(await lib.announceCloudBudgetIfDue(T("2026-12-10T00:00:00Z"))).toBe(false);
     expect(await lib.announceCloudBudgetIfDue(T("2026-12-10T00:03:00Z"))).toBe(true);
     expect(await lib.announceCloudBudgetIfDue(T("2026-12-10T00:06:00Z"))).toBe(false);
+    expect(notify.announceCloudBudget).toHaveBeenCalledTimes(2);
+  });
+
+  it("never gives a month back over a newer month's claim, nor claims an older month over it", async () => {
+    await lib.setCloudBudgetConfig({ capEur: 200, prices: { instanceHourEur: { "t3.large": 10 }, ebsGbMonthEur: 0 } });
+    await spend(17, "2026-12-01T00:00:00Z");
+    await spend(17, "2027-01-02T00:00:00Z");
+    // December's notice is still out when January's is told; then December's reached no channel.
+    let december!: (delivered: boolean) => void;
+    notify.announceCloudBudget.mockImplementationOnce(() => new Promise<boolean>((resolve) => { december = resolve; }));
+    const late = lib.announceCloudBudgetIfDue(T("2026-12-20T00:00:00Z"));
+    await vi.waitFor(() => expect(notify.announceCloudBudget).toHaveBeenCalledTimes(1));
+    expect(await lib.announceCloudBudgetIfDue(T("2027-01-05T00:00:00Z"))).toBe(true);
+    december(false);
+    expect(await late).toBe(false);
+    // January stays told, and a December check that comes late claims nothing over it.
+    expect(await lib.announceCloudBudgetIfDue(T("2026-12-21T00:00:00Z"))).toBe(false);
+    expect(await lib.announceCloudBudgetIfDue(T("2027-01-06T00:00:00Z"))).toBe(false);
     expect(notify.announceCloudBudget).toHaveBeenCalledTimes(2);
   });
 });
