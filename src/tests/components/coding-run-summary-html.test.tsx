@@ -7,8 +7,9 @@
  * `innerHTML`, which the hostile lines at the end of the sample pin.
  */
 import { describe, expect, it } from "vitest";
-import { fireEvent, render, screen } from "@/tests/helpers/test-utils";
+import { render, screen } from "@/tests/helpers/test-utils";
 import CodingRunSummary from "@/components/CodingRunSummary";
+import { HttpsLinksOnly } from "@/lib/chat-markdown";
 
 /** A CodeRabbit review comment as a run quotes it, with a few hostile tags after it. */
 const SAMPLE = `## Review round 2
@@ -80,20 +81,48 @@ describe("a run summary quoting a CodeRabbit comment", () => {
     expect(folds[1].querySelector("summary")?.textContent).toBe("✨ Finishing touches");
     expect(box.querySelector("h6")?.textContent).toBe("Guard the empty list");
 
-    // The picture is drawn as its img; the dark-mode source is not drawn.
-    const badge = screen.getByAltText("Minor");
-    expect(badge.tagName).toBe("IMG");
-    expect(badge.closest("sub")).not.toBeNull();
-    expect(badge).toHaveAttribute("src", "https://storage.googleapis.com/coderabbit_public_assets/severity-badges/minor-light.svg");
-    expect(badge).toHaveAttribute("width", "47");
-    expect(badge).toHaveAttribute("height", "16");
-    expect(badge).not.toHaveAttribute("align");
-    expect(box.querySelector("source, picture")).toBeNull();
+    // The badge is its alt text, never an image: nothing is fetched from its host.
+    const badge = folds[0].querySelector("summary sub span");
+    expect(badge?.textContent).toBe("Minor");
+    expect(box.querySelector("img, source, picture")).toBeNull();
+    expect(box.innerHTML).not.toContain("storage.googleapis.com");
+  });
 
-    // A badge the page may not load leaves its alt text in its place.
-    fireEvent.error(badge);
-    expect(screen.queryByAltText("Minor")).toBeNull();
-    expect(folds[0].querySelector("summary sub")?.textContent).toBe("Minor");
+  it("draws no image for any host, only its alt text", () => {
+    render(
+      <CodingRunSummary
+        runId="run-1"
+        report={null}
+        summary={'<img src="https://example.org/a.png" alt="A"> <img src="http://example.com/b.png" alt="B"> <img src="//cdn.example.net/c.png" alt="C"> <img src="https://example.org/d.png" alt=""> <img src="https://example.org/e.png">'}
+        live={false}
+      />,
+    );
+    const box = screen.getByTestId("coding-agent-summary");
+    expect(box.querySelector("img")).toBeNull();
+    expect(box.innerHTML).not.toContain("example.");
+    expect(["A", "B", "C"].map((alt) => screen.getByText(alt).tagName)).toEqual(["SPAN", "SPAN", "SPAN"]);
+    expect(box.textContent?.trim()).toBe("A B C");
+  });
+
+  it("sends an HTML link through the https-only gate, like a Markdown link", () => {
+    render(
+      <HttpsLinksOnly.Provider value={true}>
+        <CodingRunSummary
+          runId="run-1"
+          report={null}
+          summary={'<a href="http://example.com/plain">plain</a> and <a href="https://example.com/secure">secure</a>'}
+          live={false}
+        />
+      </HttpsLinksOnly.Provider>,
+    );
+    const box = screen.getByTestId("coding-agent-summary");
+    // The http link is its words only; the https one stays a link.
+    expect(box.textContent).toBe("plain and secure");
+    expect(box.innerHTML).not.toContain("http://example.com");
+    const links = box.querySelectorAll("a");
+    expect(links).toHaveLength(1);
+    expect(links[0]).toHaveTextContent("secure");
+    expect(links[0]).toHaveAttribute("href", "https://example.com/secure");
   });
 
   it("keeps the Markdown around and inside the tags", () => {
@@ -136,6 +165,6 @@ describe("a run summary quoting a CodeRabbit comment", () => {
     expect(screen.getByText("bad").tagName).toBe("SPAN");
     expect(screen.getByText("inline").tagName).toBe("SPAN");
     expect(screen.getByText("styled")).not.toHaveAttribute("style");
-    expect(box.querySelectorAll("img")).toHaveLength(2);
+    expect(box.querySelectorAll("img")).toHaveLength(0);
   });
 });

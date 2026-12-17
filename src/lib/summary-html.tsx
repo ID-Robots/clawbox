@@ -1,5 +1,5 @@
-import React, { useState } from "react";
-import { renderInline, renderText } from "@/lib/chat-markdown";
+import React from "react";
+import { LinkGate, renderInline, renderText } from "@/lib/chat-markdown";
 
 /**
  * A run's summary with the HTML in it drawn, the way GitHub draws it (TASK-3661).
@@ -14,10 +14,12 @@ import { renderInline, renderText } from "@/lib/chat-markdown";
  * Nothing is ever handed to `innerHTML`. The text is read by a small tokenizer
  * into a tree of known tags, and every element on screen is built here from an
  * allow-list: details/summary, dl/dt/dd, p, h1–h6, ul/ol/li, blockquote, pre,
- * hr, br, b/strong, i/em, code, kbd, sub/sup, a (http/https only) and img
- * (http/https only; a picture is drawn as its img), and basic tables. Only
- * href, src, alt, width, height and open are read from a tag: no event
- * handler, no style, no class. Comments are hidden. script, style, iframe,
+ * hr, br, b/strong, i/em, code, kbd, sub/sup, a (http/https only, through
+ * the Markdown links' https-only gate), and basic tables. An img (a picture
+ * too) is drawn as its alt text and never as an image: text a run wrote must
+ * not make the owner's browser fetch anything. Only href, alt and open are
+ * read from a tag: no src, no event handler, no style, no class. Comments
+ * are hidden. script, style, iframe,
  * object, embed (and the like) go with what is inside them; any other HTML
  * tag goes and its text stays — for the rarer ones (`<label>`, `<input>`,
  * `<base>`), when they are written as HTML: with attributes, or closed later,
@@ -70,7 +72,7 @@ const DROPPED_TAGS = new Set(["script", "style", "iframe", "object", "embed", "n
 const VOID_TAGS = new Set(["br", "hr", "img", "source", "wbr", "embed", "input", "track", "area", "col", "meta", "link", "base", "param"]);
 /** Ended by a blank line when left open, as a Markdown paragraph is. */
 const PARAGRAPH_TAGS = new Set([...INLINE_TAGS, ...[...PROSE_LIKE_TAGS].filter((tag) => !BLOCK_TAGS.has(tag)), "p", "summary", "dt", ...HEADINGS]);
-const KEPT_ATTRS = new Set(["href", "src", "alt", "width", "height", "open"]);
+const KEPT_ATTRS = new Set(["href", "alt", "open"]);
 /**
  * Opening one of these closes an open one of `closes`, as HTML's implied end
  * tags do: looking past other elements up to the nearest `scope`, through the
@@ -376,31 +378,6 @@ function firstImage(element: HtmlElement): HtmlElement | null {
 }
 
 /**
- * An image from the text. The box's content policy allows few image hosts, so
- * one that does not load leaves its alt text in its place (a severity badge
- * still reads "Minor"), never a broken-image box.
- */
-function HtmlImage({ src, alt, width, height }: { src: string; alt: string; width?: number; height?: number }) {
-  const [failed, setFailed] = useState(false);
-  if (failed) {
-    return alt ? <span className="inline-block rounded border border-white/15 px-1 align-middle text-[0.85em] leading-tight">{alt}</span> : null;
-  }
-  return (
-    // eslint-disable-next-line @next/next/no-img-element -- a third-party image named by the text, no next/image loader on the box
-    <img
-      src={src}
-      alt={alt}
-      width={width}
-      height={height}
-      loading="lazy"
-      referrerPolicy="no-referrer"
-      className="inline-block max-w-full align-middle"
-      onError={() => setFailed(true)}
-    />
-  );
-}
-
-/**
  * `children` split into elements of `kept` tags and, between them, runs of
  * anything else wrapped into a `wrap` element — how HTML puts a stray cell
  * into a row and a stray row into a table body, so nothing in a table is lost
@@ -530,17 +507,23 @@ function renderElement(element: HtmlElement, key: string, tableLabel: string, ra
     case "a": {
       // The words of a link are drawn as written: Markdown would link a URL in them again.
       const href = httpUrl(element.attrs.href);
-      return href
-        ? <a key={key} href={href} target="_blank" rel="noopener noreferrer" className="text-[#f97316] underline">{kids("raw")}</a>
-        : <span key={key}>{kids("raw")}</span>;
+      const words = kids("raw");
+      if (!href) return <span key={key}>{words}</span>;
+      // Through the Markdown links' own gate: on a page that allows https links only, an http one is its words.
+      return (
+        <LinkGate
+          key={key}
+          href={href}
+          text={words}
+          link={<a href={href} target="_blank" rel="noopener noreferrer" className="text-[#f97316] underline">{words}</a>}
+        />
+      );
     }
     case "img": {
-      const src = httpUrl(element.attrs.src);
+      // Text a run wrote never makes the owner's browser fetch anything: an
+      // image is its alt text (a severity badge reads "Minor"), whatever its host.
       const alt = element.attrs.alt ?? "";
-      const size = (value: string | undefined) => (value && /^\d{1,4}$/.test(value) ? Number(value) : undefined);
-      if (!src) return alt ? <span key={key}>{alt}</span> : null;
-      // Keyed by its address too: a different image in the same place gets its own try.
-      return <HtmlImage key={`${key}-${src}`} src={src} alt={alt} width={size(element.attrs.width)} height={size(element.attrs.height)} />;
+      return alt ? <span key={key} className="inline-block rounded border border-white/15 px-1 align-middle text-[0.85em] leading-tight">{alt}</span> : null;
     }
     case "picture": {
       const image = firstImage(element);
