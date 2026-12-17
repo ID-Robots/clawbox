@@ -87,6 +87,7 @@ import { registerBrowserTools } from "./tools/browser";
 import { registerClawdleTools } from "./tools/clawdle";
 import { registerCodingTools } from "./tools/coding";
 import { registerAppPublishTools, registerCodingAgentTools, registerCodingTeamTools, registerSoloRunTools, registerTeamRunTools } from "./tools/coding-agent";
+import { registerCodingMachineTools } from "./tools/coding-machines";
 import { registerDesktopTools } from "./tools/desktop";
 import { registerDocsTools } from "./tools/docs";
 import {
@@ -309,6 +310,8 @@ export async function buildServer(
   registerCodingTools(reg);
   registerCodingAgentTools(reg, ctx);
   registerCodingTeamTools(reg, ctx);
+  // Where a team's workers and reviewers may run (TASK-3655): the same gate.
+  registerCodingMachineTools(reg, ctx);
   registerAppPublishTools(reg, ctx);
   // Inside a coding team's run only (the run context says so), like the media
   // tools; everywhere else it is simply not there.
