@@ -98,8 +98,8 @@ function closesFence(line: string, open: string): boolean {
   const run = /^\s*(`{3,}|~{3,})\s*$/.exec(line)?.[1];
   return !!run && run[0] === open[0] && run.length >= open.length;
 }
-/** renderInline's code span. */
-const CODE_SPAN_AT = /`[^`\n]+`/y;
+/** renderInline's code spans: ```…``` on one line (a `<pre>`), then `…`. */
+const CODE_SPAN_AT = /```[^\n]*?```|`[^`\n]+`/y;
 const TAG_NAME_AT = /<(\/?)([a-zA-Z][a-zA-Z0-9-]*)(?=[\s/>])/y;
 // No `<` in a name or an unquoted value: a scan for the closing `>` stops at
 // the next tag, so a long run of unclosed `<b` costs linear time.
@@ -154,6 +154,43 @@ function readTag(text: string, at: number) {
   return { name, closing: head[1] === "/", selfClosing: rest[2] === "/", hasAttrs: rest[1].trim() !== "", attrs, end: TAG_REST_AT.lastIndex };
 }
 
+/** Dropped elements that may hold one of their own kind: skipped to the close that balances them. */
+const NESTING_DROPPED_TAGS = new Set(["template", "object", "svg", "math"]);
+
+/**
+ * The names of the closing tags written outside comments, fenced code and
+ * code spans: a `</label>` in an example must not make a `<label>` in a
+ * sentence read as HTML.
+ */
+function closingTagNames(text: string): Set<string> {
+  let prose = "";
+  for (let at = 0; ;) {
+    const open = text.indexOf("<!--", at);
+    const close = open === -1 ? null : /--!?>/g;
+    if (close) close.lastIndex = open + 2;
+    const end = close?.exec(text);
+    // A comment that never closes is text, as the tokenizer reads it.
+    if (!end) {
+      prose += text.slice(at);
+      break;
+    }
+    prose += text.slice(at, open) + text.slice(open, end.index).replace(/[^\n]/g, "");
+    at = end.index + end[0].length;
+  }
+  const names = new Set<string>();
+  let fence: string | null = null;
+  for (const line of prose.split("\n")) {
+    if (fence) {
+      if (closesFence(line, fence)) fence = null;
+      continue;
+    }
+    fence = FENCE_RE.exec(line)?.[1] ?? null;
+    if (fence) continue;
+    for (const m of line.replace(/```[^\n]*?```|`[^`\n]+`/g, "").matchAll(/<\/([a-zA-Z][a-zA-Z0-9-]*)\s*>/g)) names.add(m[1].toLowerCase());
+  }
+  return names;
+}
+
 /** The text as a tree of known tags; everything else is text. */
 function parseHtml(text: string): HtmlNode[] {
   const root: HtmlElement = { tag: "", attrs: {}, children: [] };
@@ -176,7 +213,26 @@ function parseHtml(text: string): HtmlNode[] {
     searches.set(pattern.source, { pattern, from, match });
     return match;
   };
-  const closedLater = new Set([...text.matchAll(/<\/([a-zA-Z][a-zA-Z0-9-]*)\s*>/g)].map((m) => m[1].toLowerCase()));
+  const closedLater = closingTagNames(text);
+  // Where each nesting dropped element ends, by where it starts: one pass per tag name.
+  const balancedEnds = new Map<string, Map<number, number>>();
+  const balancedEnd = (name: string, start: number) => {
+    let ends = balancedEnds.get(name);
+    if (!ends) {
+      ends = new Map();
+      const open: number[] = [];
+      for (const m of text.matchAll(new RegExp(`<(/?)${name}(?=[\\s/>])[^<>]*>`, "gi"))) {
+        if (m[1]) {
+          const from = open.pop();
+          if (from !== undefined) ends.set(from, (m.index ?? 0) + m[0].length);
+        } else if (!m[0].endsWith("/>")) {
+          open.push(m.index ?? 0);
+        }
+      }
+      balancedEnds.set(name, ends);
+    }
+    return ends.get(start);
+  };
   let i = 0;
   // Whether the line holds anything yet, as the Markdown renderer will see it:
   // a tag that ends a block, or a comment that goes, can leave a fence at the
@@ -266,24 +322,34 @@ function parseHtml(text: string): HtmlNode[] {
     }
     flush();
     i = tag.end;
-    if (BLOCK_TAGS.has(tag.name)) lineHasContent = false;
     if (tag.closing) {
+      // One that closes nothing changes nothing, the line's state included.
+      lineHasContent = hadContent;
       for (let depth = stack.length - 1; depth > 0; depth--) {
         if (stack[depth].tag === tag.name) {
           stack.length = depth;
+          lineHasContent = !BLOCK_TAGS.has(tag.name);
           break;
         }
       }
       continue;
     }
+    if (BLOCK_TAGS.has(tag.name)) lineHasContent = false;
     if (DROPPED_TAGS.has(tag.name)) {
       lineHasContent = hadContent;
       if (!tag.selfClosing && !VOID_TAGS.has(tag.name)) {
-        // Ended the way HTML ends it: `</script>`, `</script >`, `</script foo>`.
-        const close = search(new RegExp(`</${tag.name}(?:[\\s/][^>]*)?>`, "ig"), i);
-        if (close) i = close.end;
+        // Ended the way HTML ends it: `</script>`, `</script >`, `</script foo>`;
+        // a <template> in a <template> at the close that balances the outer one.
+        const balanced = NESTING_DROPPED_TAGS.has(tag.name) ? balancedEnd(tag.name, at) : undefined;
+        const close = balanced ?? search(new RegExp(`</${tag.name}(?:[\\s/][^>]*)?>`, "ig"), i)?.end;
+        if (close) i = close;
       }
       continue;
+    }
+    if (tag.name === "thead" || tag.name === "tbody" || tag.name === "tfoot") {
+      // A new section ends the open cell, row and section: it belongs to the table.
+      const table = stack.map((element) => element.tag).lastIndexOf("table");
+      if (table > 0) stack.length = table + 1;
     }
     const element: HtmlElement = { tag: tag.name, attrs: tag.attrs, children: [] };
     const implied = IMPLIED_ENDS[tag.name];
@@ -315,25 +381,39 @@ const placeholder = (n: number) => `<\ue000${n}\ue001>`;
  * What the Markdown renderer drew, with the held elements put back and the
  * entities decoded — not in code, which keeps its text as written.
  */
-function fill(node: React.ReactNode, held: React.ReactNode[], decode = true): React.ReactNode {
+function fill(node: React.ReactNode, held: React.ReactNode[], decode = true, inLink = false): React.ReactNode {
   if (typeof node === "string") {
     if (!node.includes("\ue000")) return decode ? decodeEntities(node) : node;
-    return node.split(PLACEHOLDER_SPLIT_RE).map((part, i) => (i % 2 ? held[Number(part)] : decode ? decodeEntities(part) : part));
+    return node.split(PLACEHOLDER_SPLIT_RE).map((part, i) => (i % 2 ? (inLink ? unlinked(held[Number(part)]) : held[Number(part)]) : decode ? decodeEntities(part) : part));
   }
-  if (Array.isArray(node)) return node.map((child) => fill(child, held, decode));
+  if (Array.isArray(node)) return node.map((child) => fill(child, held, decode, inLink));
   if (!React.isValidElement(node)) return node;
   const props = node.props as Record<string, unknown>;
   const inCode = !decode || node.type === "code" || node.type === "pre";
+  // A link's label holds no link of its own: [`https://x`](https://y) is one link.
+  const label = inLink || node.type === "a" || node.type === LinkGate;
   const changed: Record<string, unknown> = {};
   // `text` and `link`: chat-markdown's LinkGate carries a link's words there.
   for (const name of ["text", "link"]) {
-    if (name in props) changed[name] = fill(props[name] as React.ReactNode, held, !inCode);
+    if (name in props) changed[name] = fill(props[name] as React.ReactNode, held, !inCode, label);
   }
   if (!("children" in props)) return Object.keys(changed).length ? React.cloneElement(node, changed) : node;
   // Handed back as arguments, the way JSX passes several children: a list
   // item's marker and text carry no keys, and need none there.
-  const children = fill(props.children as React.ReactNode, held, !inCode);
+  const children = fill(props.children as React.ReactNode, held, !inCode, label);
   return Array.isArray(children) ? React.cloneElement(node, changed, ...children) : React.cloneElement(node, changed, children);
+}
+
+/** `node` with every link in it reduced to its words: what a link's own label may hold. */
+function unlinked(node: React.ReactNode): React.ReactNode {
+  if (Array.isArray(node)) return node.map(unlinked);
+  if (!React.isValidElement(node)) return node;
+  const props = node.props as { children?: React.ReactNode; text?: React.ReactNode };
+  if (node.type === LinkGate) return unlinked(props.text);
+  if (node.type === "a") return unlinked(props.children);
+  if (!("children" in props)) return node;
+  const children = unlinked(props.children);
+  return Array.isArray(children) ? React.cloneElement(node, {}, ...children) : React.cloneElement(node, {}, children);
 }
 
 function renderNodes(nodes: HtmlNode[], flow: Flow, key: string, tableLabel: string): React.ReactNode[] {
@@ -439,7 +519,7 @@ function renderElement(element: HtmlElement, key: string, tableLabel: string, ra
       const span = element.children[0] as string;
       // In text drawn as written (a link's words, `<code>`) a code span is still code.
       return raw
-        ? <code key={key} className="bg-white/[0.08] rounded px-1.5 py-px text-[0.9em]">{span.slice(1, -1)}</code>
+        ? <code key={key} className="bg-white/[0.08] rounded px-1.5 py-px text-[0.9em]">{span.replace(/^`+|`+$/g, "")}</code>
         : <React.Fragment key={key}>{renderInline(span, key)}</React.Fragment>;
     }
     case LITERAL_LT:
@@ -505,9 +585,9 @@ function renderElement(element: HtmlElement, key: string, tableLabel: string, ra
     case "kbd":
       return <kbd key={key} className="rounded border border-white/20 px-1 font-mono text-[0.9em]">{kids("inline")}</kbd>;
     case "a": {
-      // The words of a link are drawn as written: Markdown would link a URL in them again.
+      // A link's words keep their Markdown (**Setup**), but hold no link of their own.
       const href = httpUrl(element.attrs.href);
-      const words = kids("raw");
+      const words = unlinked(kids("inline"));
       if (!href) return <span key={key}>{words}</span>;
       // Through the Markdown links' own gate: on a page that allows https links only, an http one is its words.
       return (

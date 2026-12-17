@@ -133,7 +133,7 @@ describe("a run summary quoting a CodeRabbit comment", () => {
     );
     expect(box.querySelector("details code")?.textContent).toBe("items[0]");
     expect(box.querySelector("details pre")?.textContent).toContain("+ const first = items.length ? items[0] : null;");
-    const guide = screen.getByText("the guide");
+    const guide = screen.getByText("the guide").closest("a");
     expect(guide).toHaveAttribute("href", "https://docs.coderabbit.ai/guides");
     expect(guide).toHaveAttribute("target", "_blank");
     expect(guide).toHaveAttribute("rel", "noopener noreferrer");
@@ -166,5 +166,55 @@ describe("a run summary quoting a CodeRabbit comment", () => {
     expect(screen.getByText("inline").tagName).toBe("SPAN");
     expect(screen.getByText("styled")).not.toHaveAttribute("style");
     expect(box.querySelectorAll("img")).toHaveLength(0);
+  });
+});
+
+describe("a run summary's HTML, edge cases", () => {
+  function drawn(text: string) {
+    const { container } = render(<CodingRunSummary runId="run-1" report={null} summary={text} live={false} />);
+    return container.querySelector<HTMLElement>('[data-testid="coding-agent-summary"]')!;
+  }
+
+  it("ends the open cell, row and section when a new table section starts", () => {
+    const box = drawn("<table><thead><tr><th>Title<tbody><tr><td>Value</table>");
+    expect(box.querySelector("thead th")?.textContent).toBe("Title");
+    expect(box.querySelector("tbody td")?.textContent).toBe("Value");
+  });
+
+  it("keeps a triple-backtick span on one line as one code block", () => {
+    const box = drawn("Example: ```x``` done");
+    expect(box.querySelector("pre")?.textContent).toBe("x");
+    expect(box.querySelector("pre code")).toBeNull();
+    expect(box.textContent).not.toContain("`");
+  });
+
+  it("does not count a closing tag in code as closing a prose placeholder", () => {
+    expect(drawn("Use <label>; the closing tag is `</label>`.").textContent).toBe("Use <label>; the closing tag is </label>.");
+    // A pair written as HTML is still HTML.
+    expect(drawn("A <label>Name</label> pair.").textContent).toBe("A Name pair.");
+  });
+
+  it("leaves the line as it was when a closing block tag matches nothing", () => {
+    const box = drawn("Intro</div> ~~~\n<b>bold</b>\n~~~");
+    expect(box.querySelector("strong")?.textContent).toBe("bold");
+  });
+
+  it("drops a dropped element whole when it nests one of its own kind", () => {
+    expect(drawn("<template><template>Inner</template>Hidden</template>Visible").textContent).toBe("Visible");
+  });
+
+  it("puts no link inside a Markdown link's label, and keeps a lone URL code span a link", () => {
+    const box = drawn("See [`https://x.dev/a`](https://y.dev/b) and `https://x.dev/c`.");
+    expect([...box.querySelectorAll("a")].map((a) => a.getAttribute("href"))).toEqual(["https://y.dev/b", "https://x.dev/c"]);
+    expect(box.querySelector("a a")).toBeNull();
+    expect(box.querySelector("a code")?.textContent).toBe("https://x.dev/a");
+  });
+
+  it("draws Markdown in an HTML link's words, without a link inside it", () => {
+    const box = drawn('<a href="https://example.com/">**Setup**</a> or <a href="https://example.com/x">https://example.com/x</a>');
+    expect(box.querySelector("a strong")?.textContent).toBe("Setup");
+    expect(box.textContent).not.toContain("**");
+    expect(box.querySelectorAll("a")).toHaveLength(2);
+    expect(box.querySelector("a a")).toBeNull();
   });
 });
