@@ -36,7 +36,7 @@ own, and never paste real ones into an issue, a pull request or a commit.
     `ec2:DescribeInstances`, `ec2:RunInstances`, `ec2:StartInstances`,
     `ec2:StopInstances`, `ec2:TerminateInstances`, `ec2:CreateTags` and
     `ec2:DescribeImages` (plus `ec2:DescribeLaunchTemplateVersions` with a
-    launch template) — and its access key id and secret;
+    launch template, and `ec2:DescribeVolumes` for the clean-up check) — and its access key id and secret;
   - an AMI that already carries cloud-init, `git`, `node` and Claude Code for
     its login user (for example an Ubuntu image where `ubuntu` ran Anthropic's
     native installer, so `~/.local/bin/claude` exists). The box never installs
@@ -47,13 +47,13 @@ own, and never paste real ones into an issue, a pull request or a commit.
     that lets the box in on port 22;
   - the AWS CLI on the operator's own computer, signed in to that account, for
     the checks below.
-- The instance type you use has a price in Settings → Coding Agent → Machines
-  → Monthly cloud budget → Prices (`t3.medium` and `t3.large` are in the default table). An
+- The instance type you use has a price on the "Remote machines" card in
+  Settings → Coding Agent, under Monthly cloud budget → Prices (`t3.medium` and `t3.large` are in the default table). An
   unpriced type is never started.
 
 ## 1. SSH host
 
-1. Settings → Coding Agent → Machines → **Add SSH host**: name `smoke-ssh`,
+1. Settings → Coding Agent, the "Remote machines" card → **Add SSH host**: name `smoke-ssh`,
    host `203.0.113.10`, port `22`, user `smoke`. Press **Read the host key**.
 2. Compare the fingerprint the card shows with the one you read on the host.
    They must be the same; if not, stop. Paste the private key
@@ -92,7 +92,7 @@ own, and never paste real ones into an issue, a pull request or a commit.
 
 ## 2. EC2 machine
 
-1. Settings → Coding Agent → Machines → **Add EC2 machine**: name `smoke-ec2`,
+1. Settings → Coding Agent, the "Remote machines" card → **Add EC2 machine**: name `smoke-ec2`,
    region (for example `eu-central-1`), instance types `t3.medium`, AMI
    `ami-0123456789abcdef0`, subnet and security group, idle stop **5**
    minutes, lifetime **1** hour, user `ubuntu`, and the access key pair.
@@ -102,8 +102,8 @@ own, and never paste real ones into an issue, a pull request or a commit.
 2. Press **Test**.
    - Expected: "Ready: its AWS keys work and its launch settings pass a dry
      run. Nothing was started." Still no instance.
-3. Note the machine's id (`m-…`, shown by `coding_machine_list` or the
-   card). Set the worker's and the reviewer's **Runs on** to `smoke-ec2` and start the same
+3. Note the machine's id (`m-…`: ask the assistant for `coding_machine_list`;
+   the card does not show ids). Set the worker's and the reviewer's **Runs on** to `smoke-ec2` and start the same
    tiny team as above (or `machines: "smoke-ec2"`).
 4. While it runs:
    - `aws ec2 describe-instances --filters Name=tag:clawbox-machine,Values=<machine id>
@@ -112,7 +112,7 @@ own, and never paste real ones into an issue, a pull request or a commit.
      tagged `clawbox-coding=dev_…` (this box), `clawbox-machine=<machine id>`,
      `clawbox-launched-at=<time>` and `Name=clawbox-smoke-ec2`; its volume
      carries the same tags.
-   - Settings → Machines → Monthly cloud budget shows a spent amount above
+   - The "Remote machines" card's Monthly cloud budget shows a spent amount above
      zero, what is left and a forecast; the team page shows the same.
 5. When the team settles, check the commits came back and the team page says
    "ran on smoke-ec2", as in step 1.7.
@@ -133,7 +133,7 @@ own, and never paste real ones into an issue, a pull request or a commit.
 ## 3. Clean-up
 
 1. Set the worker's and the reviewer's **Runs on** back to This ClawBox (`local`).
-2. Remove `smoke-ec2` and `smoke-ssh` in Settings → Machines. Removing the
+2. Remove `smoke-ec2` and `smoke-ssh` on the "Remote machines" card. Removing the
    EC2 machine terminates its instances first; then check
    `aws ec2 describe-instances --filters Name=tag-key,Values=clawbox-coding
    --query 'Reservations[].Instances[].[InstanceId,State.Name]'` lists none
