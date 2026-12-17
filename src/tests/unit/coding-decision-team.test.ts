@@ -500,6 +500,24 @@ describe("the team's pull request", () => {
     expect(github.mergePullRequest).not.toHaveBeenCalled();
   });
 
+  it("Merge now merges only the commit its checks were read on, into the base the latest read names", async () => {
+    outcomes = [{ summary: PLAN }];
+    github.readPullRequest.mockResolvedValue(GREEN);
+    const id = await start("Build it and open a PR");
+    await finished(id, 1);
+    const [entry] = openEntries();
+    // The head moved between the read before the checks and the read after them.
+    github.readAutoMergeFacts.mockResolvedValueOnce(FACTS).mockResolvedValueOnce({ ...FACTS, headSha: "fedcba9876543210fedcba9876543210fedcba98" });
+    const moved = await inbox.answerDecision(entry.id, { choiceId: "mergeNow" }, OWNER);
+    expect(moved.entry.outcome).toMatchObject({ ok: false, detail: "Pull request #41 moved while it was being checked, so it was not merged. Answer again." });
+    // The checks read names a protected base the first read did not.
+    github.readAutoMergeFacts.mockResolvedValue(FACTS);
+    github.readPullRequest.mockResolvedValue({ ...GREEN, base: "main" });
+    const retargeted = await inbox.answerDecision(entry.id, { choiceId: "mergeNow" }, OWNER);
+    expect(retargeted.entry.outcome).toMatchObject({ ok: false, detail: "ClawBox never merges into main. Merge it yourself on GitHub." });
+    expect(github.mergePullRequest).not.toHaveBeenCalled();
+  });
+
   it("the team's own merge reads the base NOW: a pull request retargeted onto a protected base is left open, never merged", async () => {
     outcomes = [{ summary: PLAN }];
     github.readPullRequest.mockResolvedValue({ ...GREEN, base: "main" });

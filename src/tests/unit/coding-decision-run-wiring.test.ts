@@ -313,17 +313,17 @@ describe("a review loop that ends waiting on the owner", () => {
     expect(store.getDecision(first.id)).toMatchObject({ status: "closed", closedReason: "answered" });
   });
 
-  it("a checker's stop with the loop still watching asks for one more round, not to check again (TASK-3449)", async () => {
+  it.each(["checker", "finish_step"] as const)("a %s stop with the loop still watching ends the loop, and asks fixRoundsOut — One more round resumes the run, it does not re-arm the loop (TASK-3449)", async (source) => {
     await boot();
     const rec = record({ round: 1, maxRounds: 2 }) as Record<string, unknown>;
     rec.fixRounds = { used: 1, max: 2, bySource: { review_loop: 1 }, stop: null };
     fs.writeFileSync(path.join(root, "data", "coding-agent-runs.json"), JSON.stringify([rec]));
-    expect((await lib.recordFixRound(RUN_ID, { source: "checker", openPoint: "Lint failed on SECRET_WORDS" })).action).toBe("fix");
-    expect((await lib.recordFixRound(RUN_ID, { source: "checker", openPoint: "Lint failed on SECRET_WORDS" })).action).toBe("stop");
+    expect((await lib.recordFixRound(RUN_ID, { source, openPoint: "Lint failed on SECRET_WORDS" })).action).toBe("fix");
+    expect((await lib.recordFixRound(RUN_ID, { source, openPoint: "Lint failed on SECRET_WORDS" })).action).toBe("stop");
     expect(lib.getRun(RUN_ID)?.review?.state).toBe("needs_owner");
     const [entry] = open();
     expect(open()).toHaveLength(1);
-    expect(entry).toMatchObject({ kind: "capped", reason: "reviewRoundsOut", params: { round: 2, maxRounds: 2 } });
+    expect(entry).toMatchObject({ kind: "capped", reason: "fixRoundsOut", effect: "resumeRun", params: { round: 2, maxRounds: 2 } });
     expect(`${entry.ask} ${entry.unblocks}`).not.toContain("SECRET_WORDS");
   });
 
@@ -337,6 +337,13 @@ describe("a review loop that ends waiting on the owner", () => {
     expect((await lib.recordFixRound(RUN_ID, { source: "finish_step", openPoint: "npm test fails" })).action).toBe("stop");
     expect(open()).toHaveLength(1);
     expect(open()[0]).toMatchObject({ reason: "fixRoundsOut", effect: "resumeRun", runId: RUN_ID });
+    // Answered with the ended loop still on the run: the run's resume is asked
+    // (this record cannot be resumed, so it says so), and the loop is not re-armed.
+    const { entry: answered } = await store.answerDecision(open()[0].id, { choiceId: "anotherRound" }, OWNER);
+    expect(answered.outcome?.detail).toMatch(/cannot be resumed for one more round/);
+    expect(answered.outcome?.detail).not.toMatch(/watching/);
+    expect(lib.getRun(RUN_ID)?.review?.state).toBe("needs_owner");
+    expect(review.readReviewSnapshot).not.toHaveBeenCalled();
   });
 
   it("a team's run or a review round stopped at the cap: no run-level entry (TASK-3449)", async () => {
@@ -368,7 +375,7 @@ describe("answering a review loop's entry", () => {
     await boot();
     writeEnded({ state: "clean" });
     github.readAutoMergeFacts.mockResolvedValue(FACTS);
-    review.readReviewSnapshot.mockResolvedValue(snap());
+    review.readReviewSnapshot.mockResolvedValue(snap({ headSha: HEAD_SHA }));
     const entry = store.openDecision(state.reviewDecision({ runId: RUN_ID, projectId: null, prNumber: PR_NUMBER, base: "beta", round: 0, maxRounds: 3, reason: "reviewClean" }))!;
 
     const { entry: done } = await store.answerDecision(entry.id, { choiceId: "mergeNow" }, OWNER);
@@ -378,6 +385,33 @@ describe("answering a review loop's entry", () => {
     expect(done).toMatchObject({ status: "closed", outcome: { ok: true } });
     expect(lib.getRun(RUN_ID)?.review?.state).toBe("merged");
     expect(lib.getRun(RUN_ID)?.pr?.phase).toBe("merged");
+  });
+
+  it("mergeNow merges only the commit its checks were read on: a snapshot that names another head merges nothing", async () => {
+    await boot();
+    writeEnded({ state: "needs_owner", base: "beta" });
+    github.readAutoMergeFacts.mockResolvedValue(FACTS);
+    review.readReviewSnapshot.mockResolvedValue(snap({ headSha: "fedcba9876543210fedcba9876543210fedcba98" }));
+    await expect(lib.answerReviewDecision(RUN_ID, "mergeNow")).resolves.toMatchObject({ ok: false, detail: `Pull request #${PR_NUMBER} moved while it was being checked, so it was not merged. Answer again.` });
+    review.readReviewSnapshot.mockResolvedValue(snap({ headSha: null }));
+    await expect(lib.answerReviewDecision(RUN_ID, "mergeNow")).resolves.toMatchObject({ ok: false });
+    expect(github.mergePullRequest).not.toHaveBeenCalled();
+  });
+
+  it("reads and merges from the project folder when the run's worktree was parked: its own folder is gone", async () => {
+    await boot();
+    writeEnded({ state: "needs_owner", base: "beta" });
+    const runs = JSON.parse(fs.readFileSync(path.join(root, "data", "coding-agent-runs.json"), "utf-8")) as Array<Record<string, unknown>>;
+    const parked = path.join(home, ".clawbox", "worktrees", "parked-gone");
+    runs[0].directory = parked;
+    runs[0].worktree = { project: home, path: parked, branch: runBranchName(RUN_ID), base: "beta", removed: true };
+    fs.writeFileSync(path.join(root, "data", "coding-agent-runs.json"), JSON.stringify(runs));
+    github.readAutoMergeFacts.mockResolvedValue(FACTS);
+    review.readReviewSnapshot.mockResolvedValue(snap({ headSha: HEAD_SHA }));
+    await expect(lib.answerReviewDecision(RUN_ID, "mergeNow")).resolves.toMatchObject({ ok: true });
+    expect(github.readAutoMergeFacts.mock.calls[0][0]).toBe(home);
+    expect(review.readReviewSnapshot.mock.calls[0][0]).toBe(home);
+    expect(github.mergePullRequest).toHaveBeenCalledWith(home, PR_NUMBER, HEAD_SHA);
   });
 
   it("mergeNow never merges into a protected base or over a hold label, whoever asks", async () => {
@@ -422,7 +456,7 @@ describe("answering a review loop's entry", () => {
     await boot();
     writeEnded({ state: "needs_owner", base: "beta" });
     github.readAutoMergeFacts.mockResolvedValue(FACTS);
-    review.readReviewSnapshot.mockResolvedValue(snap());
+    review.readReviewSnapshot.mockResolvedValue(snap({ headSha: HEAD_SHA }));
     const entry = store.openDecision(state.reviewDecision({ runId: RUN_ID, projectId: null, prNumber: PR_NUMBER, base: "beta", round: 1, maxRounds: 3, reason: "reviewUnvouched" }))!;
     const { entry: done } = await store.answerDecision(entry.id, { choiceId: "mergeNow" }, OWNER);
     expect(done.outcome?.ok).toBe(true);

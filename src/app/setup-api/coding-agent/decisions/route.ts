@@ -22,8 +22,9 @@ const STATUS_FOR: Record<DecisionError["code"], number> = {
  *
  * GET ?status=open|closed|all (default open) &limit=N → { decisions }, newest
  * first. The owner's cookie or the MCP bearer: the assistant may read it —
- * the OPEN entries only, whatever it asks for: a closed entry carries the
- * owner's typed reply, which is not the bearer's to read.
+ * the OPEN entries only, whatever it asks for, and never the owner's typed
+ * words: those are not the bearer's to read. A signed-in user who is not the
+ * owner reads the same.
  */
 export async function GET(request: Request) {
   const unauthorized = await requireSession(request);
@@ -35,8 +36,20 @@ export async function GET(request: Request) {
   }
   const limitRaw = params.get("limit");
   const limit = limitRaw !== null && /^\d{1,4}$/.test(limitRaw) ? Number(limitRaw) : undefined;
-  const status = (await personSession(request)) ? raw : "open";
-  return NextResponse.json({ decisions: listDecisions({ status, limit }) });
+  // Closed entries — the owner's answers — are the owner's to read; a signed-in
+  // user who is not the owner reads what is open, as the bearer does.
+  const owner = (await personSession(request))?.isOwner === true;
+  const decisions = listDecisions({ status: owner ? raw : "open", limit });
+  return NextResponse.json({ decisions: owner ? decisions : decisions.map(withoutTypedText) });
+}
+
+/**
+ * An entry as anyone but the owner gets it: the owner's typed words taken out
+ * of its answer — on a closed entry, and on one re-opened after its effect
+ * failed, which keeps the attempted answer.
+ */
+function withoutTypedText(entry: DecisionEntry): DecisionEntry {
+  return entry.answer?.text ? { ...entry, answer: { ...entry.answer, text: null } } : entry;
 }
 
 /** What the bearer may answer on any entry: these move nothing the owner started. */
@@ -111,7 +124,9 @@ export async function POST(request: Request) {
     : { by: "assistant" as const, via: "assistant" as const, name: null };
   try {
     const { entry: answered, already } = await answerDecision(id, { choiceId: body.choice, text: body.text }, who);
-    return NextResponse.json({ decision: answered, already });
+    // The bearer never gets the owner's typed words back — not on an entry the
+    // owner already closed, nor on one an earlier failed answer re-opened.
+    return NextResponse.json({ decision: person ? answered : withoutTypedText(answered), already });
   } catch (err) {
     if (err instanceof DecisionError) {
       return NextResponse.json({ error: err.message, code: err.code }, { status: STATUS_FOR[err.code] });

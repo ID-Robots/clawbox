@@ -51,16 +51,21 @@ export function decisionMessageForRun(entry: DecisionEntry): string | null {
  *    that session, with the words as its task;
  *  - anything else cannot hear it, which is a failed effect.
  */
-export async function tellRun(runId: string, message: string): Promise<DecisionEffectResult> {
+export async function tellRun(runId: string, message: string, byAssistant = false): Promise<DecisionEffectResult> {
   const lib = await import("@/lib/coding-agent");
   const run = lib.getRun(runId);
   if (!run) return failed(`There is no coding run ${runId} any more.`);
+  // The assistant's answer on a run it did not start only tells it: carrying
+  // the owner's run on — a resume, a follow-up turn — is the owner's, as the
+  // resume and run routes hold it (the bearer is a coding run's too).
+  const tellOnly = byAssistant && run.source !== "agent";
   if (holdsResumableSession(run.status)) {
     // The answer to this entry alone: the run's other open questions stay open.
     lib.queueRunMessage(runId, message, { answersDecision: true });
     if (run.status !== "paused" && run.status !== "gave_up") {
       return { ok: true, detail: run.status === "running" ? `Sent to run ${runId}.` : `Queued for run ${runId}; it reads it when it starts.` };
     }
+    if (tellOnly) return { ok: true, detail: `Queued for run ${runId}; it reads it when the owner resumes it.` };
     try {
       await lib.resumeRun(runId);
       return { ok: true, detail: `Sent to run ${runId}, and the run was resumed.` };
@@ -71,6 +76,7 @@ export async function tellRun(runId: string, message: string): Promise<DecisionE
     }
   }
   if (run.resumable && run.sessionId && run.status !== "running") {
+    if (tellOnly) return failed(`Run ${runId} has ended; only the owner can carry it on with a follow-up turn.`);
     const { run: next, queued } = await lib.startOrQueueRun({
       task: message,
       resumeRunId: runId,
@@ -111,7 +117,7 @@ export async function runDecisionEffect(entry: DecisionEntry): Promise<DecisionE
         if (!entry.runId) return failed("The decision names no run.");
         const message = decisionMessageForRun(entry);
         if (!message) return failed("There is nothing to tell the run.");
-        return await tellRun(entry.runId, message);
+        return await tellRun(entry.runId, message, entry.answer?.by === "assistant");
       }
       case "team": {
         if (!entry.teamId) return failed("The decision names no coding team.");

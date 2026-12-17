@@ -1269,16 +1269,27 @@ async function mergeTeamPr(id: string): Promise<{ ok: boolean; detail: string | 
   // `sha`), so a push after this read is refused by GitHub rather than merged unchecked.
   const facts = await readAutoMergeFacts(board.directory, pr.number);
   if ("error" in facts) return { ok: false, detail: `The pull request could not be read from GitHub: ${facts.error}` };
-  const base = facts.base ?? pr.base;
-  if (facts.state !== "MERGED" && isProtectedMergeBase(base)) return { ok: false, detail: `ClawBox never merges into ${base}. Merge it yourself on GitHub.` };
+  const protectedBase = (base: string | null | undefined) => (isProtectedMergeBase(base) ? base : null);
+  const early = facts.state !== "MERGED" ? protectedBase(facts.base ?? pr.base) : null;
+  if (early) return { ok: false, detail: `ClawBox never merges into ${early}. Merge it yourself on GitHub.` };
   const read = await readPullRequest(board.directory, pr.number);
   if ("error" in read) return { ok: false, detail: `The pull request could not be read from GitHub: ${read.error}` };
   if (read.state !== "MERGED") {
+    // The base the checks read names — the latest one seen — refuses too.
+    const latest = protectedBase(read.base);
+    if (latest) return { ok: false, detail: `ClawBox never merges into ${latest}. Merge it yourself on GitHub.` };
     const verdict = decideMerge({ snapshot: read, waitedMs: 0, reviewOk: true, sinceReadyMs: null });
     if (verdict.action === "block") return { ok: false, detail: verdict.detail };
     if (verdict.action === "ready") return { ok: false, detail: "The pull request is a draft again, so ClawBox leaves it to you." };
     if (verdict.action === "wait") return { ok: false, detail: "GitHub has not finished with the pull request yet — a check or its merge check is still pending. Answer again in a minute." };
     if (!facts.headSha) return { ok: false, detail: "GitHub did not say which commit the pull request is at, so it was not merged." };
+    // The checks read carries no commit on the box's gh: the head read again
+    // after it must be the one read before, or the checks may be another commit's.
+    const after = await readAutoMergeFacts(board.directory, pr.number);
+    if ("error" in after) return { ok: false, detail: `The pull request could not be read from GitHub: ${after.error}` };
+    if (after.headSha !== facts.headSha) return { ok: false, detail: `Pull request #${pr.number} moved while it was being checked, so it was not merged. Answer again.` };
+    const moved = protectedBase(after.base);
+    if (moved) return { ok: false, detail: `ClawBox never merges into ${moved}. Merge it yourself on GitHub.` };
     const merged = await mergePullRequest(board.directory, pr.number, facts.headSha);
     if (!merged.ok) return { ok: false, detail: merged.detail };
   }

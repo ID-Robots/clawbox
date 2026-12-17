@@ -326,13 +326,36 @@ describe("what an answer does to a single run", () => {
   it("reply: a paused run, or one that gave up, is told and resumed", async () => {
     for (const status of ["paused", "gave_up"]) {
       vi.clearAllMocks();
-      engine.getRun.mockReturnValue({ id: RUN, status, resumable: true, sessionId: "s" });
+      engine.getRun.mockReturnValue({ id: RUN, status, resumable: true, sessionId: "s", source: "agent" });
       engine.resumeRun.mockResolvedValue({ id: RUN });
       const entry = store.openDecision(state.runQuestionDecision({ runId: RUN, projectId: null, text: `Which port, ${status}?` }))!;
       await store.answerDecision(entry.id, { choiceId: "reply", text: "8080" }, { by: "assistant", via: "assistant" });
       expect(engine.queueRunMessage).toHaveBeenCalledWith(RUN, "Answer to your question, from the owner, through the assistant:\n\n8080", { answersDecision: true });
       expect(engine.resumeRun).toHaveBeenCalledWith(RUN);
     }
+  });
+
+  it("reply from the assistant on a run the OWNER started only tells it: never a resume, never a follow-up turn", async () => {
+    for (const status of ["paused", "gave_up"]) {
+      vi.clearAllMocks();
+      engine.getRun.mockReturnValue({ id: RUN, status, resumable: true, sessionId: "s", source: "owner" });
+      const entry = store.openDecision(state.runQuestionDecision({ runId: RUN, projectId: null, text: `Which port, ${status}?` }))!;
+      const { entry: done } = await store.answerDecision(entry.id, { choiceId: "reply", text: "8080" }, { by: "assistant", via: "assistant" });
+      expect(engine.queueRunMessage).toHaveBeenCalledWith(RUN, "Answer to your question, from the owner, through the assistant:\n\n8080", { answersDecision: true });
+      expect(engine.resumeRun).not.toHaveBeenCalled();
+      expect(done.outcome).toMatchObject({ ok: true, detail: `Queued for run ${RUN}; it reads it when the owner resumes it.` });
+    }
+    // Ended with a resumable session: the follow-up turn is the owner's; the entry stays open for them.
+    vi.clearAllMocks();
+    engine.getRun.mockReturnValue({ id: RUN, status: "completed", resumable: true, sessionId: "s", projectId: "p1", source: "owner" });
+    const ended = store.openDecision(state.runQuestionDecision({ runId: RUN, projectId: "p1", text: "Which branch?" }))!;
+    const { entry: refused } = await store.answerDecision(ended.id, { choiceId: "reply", text: "beta" }, { by: "assistant", via: "assistant" });
+    expect(engine.startOrQueueRun).not.toHaveBeenCalled();
+    expect(refused).toMatchObject({ status: "open", outcome: { ok: false, detail: `Run ${RUN} has ended; only the owner can carry it on with a follow-up turn.` } });
+    // The owner's own answer still carries it on.
+    engine.startOrQueueRun.mockResolvedValue({ run: { id: "run-next0001" }, queued: false });
+    await store.answerDecision(ended.id, { choiceId: "reply", text: "beta" }, OWNER);
+    expect(engine.startOrQueueRun).toHaveBeenCalledTimes(1);
   });
 
   it("reply: a run that ended with a resumable session gets a follow-up turn in it", async () => {

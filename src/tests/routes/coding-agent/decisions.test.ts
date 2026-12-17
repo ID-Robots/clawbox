@@ -28,6 +28,8 @@ vi.mock("@/lib/config-store", async (importOriginal) => {
   };
 });
 vi.mock("@/lib/pending-actions", () => ({ pushPendingAction: vi.fn(async () => ({ id: "x", ts: 1 })) }));
+// A new entry's chat notice never leaves the test for a real bot.
+vi.mock("@/lib/owner-telegram", () => ({ notifyOwnerTelegram: vi.fn(async () => undefined) }));
 const engine = vi.hoisted(() => ({
   getRun: vi.fn(),
   queueRunMessage: vi.fn(),
@@ -130,6 +132,46 @@ describe("listing the inbox", () => {
     // The owner still reads the closed ones.
     const own = (await (await get("?status=closed", "cookie")).json()).decisions as Array<{ id: string }>;
     expect(own.map((d) => d.id)).toEqual([asked.id]);
+  });
+});
+
+describe("the owner's typed words and closed entries are the owner's", () => {
+  it("a signed-in user who is not the owner reads the open entries only, whatever they ask for", async () => {
+    const open = openDeliverable();
+    const asked = store.openDecision(state.runQuestionDecision({ runId: "run-zz99yy88", projectId: null, text: "Which port?" }))!;
+    engine.getRun.mockReturnValue({ id: "run-zz99yy88", status: "running", source: "owner" });
+    engine.queueRunMessage.mockReturnValue({ delivered: true });
+    await post({ id: asked.id, choice: "reply", text: "Use 8080, the owner's secret port" });
+    const cookie = await userCookie();
+    for (const query of ["?status=closed", "?status=all"]) {
+      const res = await route.GET(new Request(`http://localhost/setup-api/coding-agent/decisions${query}`, { headers: { host: "localhost", Cookie: cookie } }));
+      expect(res.status).toBe(200);
+      const listed = (await res.json()).decisions as Array<{ id: string }>;
+      expect(listed.map((d) => d.id)).toEqual([open.id]);
+    }
+  });
+
+  it("the bearer never gets the owner's typed reply back: not from an entry the owner closed, nor from one a failed answer re-opened", async () => {
+    const asked = store.openDecision(state.runQuestionDecision({ runId: "run-zz99yy88", projectId: null, text: "Which port?" }))!;
+    engine.getRun.mockReturnValue({ id: "run-zz99yy88", status: "running", source: "owner" });
+    engine.queueRunMessage.mockReturnValue({ delivered: true });
+    const own = await post({ id: asked.id, choice: "reply", text: "Use 8080, the owner's secret port" });
+    // The owner's own response keeps their words.
+    expect((await own.json()).decision.answer.text).toBe("Use 8080, the owner's secret port");
+    const late = await post({ id: asked.id, choice: "leave", userAsked: true }, "bearer");
+    expect(late.status).toBe(200);
+    const body = await late.json();
+    expect(body).toMatchObject({ already: true, decision: { answer: { choiceId: "reply", text: null } } });
+    expect(JSON.stringify(body)).not.toContain("8080");
+
+    // An answer whose effect failed re-opens the entry with the attempted words on it.
+    const again = store.openDecision(state.runQuestionDecision({ runId: "run-zz99yy88", projectId: null, text: "Which host?" }))!;
+    engine.getRun.mockReturnValue(null);
+    await post({ id: again.id, choice: "reply", text: "The owner's private host name" });
+    expect(store.getDecision(again.id)).toMatchObject({ status: "open", answer: { text: "The owner's private host name" } });
+    const listed = await (await get()).json();
+    expect(JSON.stringify(listed)).not.toContain("private host");
+    expect(listed.decisions.find((d: { id: string }) => d.id === again.id).answer).toMatchObject({ choiceId: "reply", text: null });
   });
 });
 

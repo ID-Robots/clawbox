@@ -12019,6 +12019,13 @@ function noteReviewDecision(run: CodingRun, state: "clean" | "merged" | "needs_o
   // Stopped at the fix-round cap: the change's fix rounds, whatever spent them,
   // not only the loop's own (TASK-3448).
   const stop = asked === "reviewRoundsOut" ? run.fixRounds?.stop : null;
+  // …but only the loop's own round asks on the loop's entry, whose One more
+  // round re-arms the loop. A finish step's or a checker's stop is answered by
+  // resuming the run (`fixRoundsOut`), whatever loop it had.
+  if (stop && stop.source !== "review_loop") {
+    openDecision(fixRoundsOutDecision({ runId: run.id, projectId: run.projectId, rounds: stop.rounds, max: stop.max }));
+    return;
+  }
   openDecision(reviewDecision({
     runId: run.id,
     projectId: run.projectId,
@@ -12036,7 +12043,8 @@ function noteReviewDecision(run: CodingRun, state: "clean" | "merged" | "needs_o
  * owner's own buttons, pressed for them (coding-decision-effects.ts):
  *
  *  - mergeNow: merge the pull request and settle the run as merged. Read
- *    fresh from GitHub first: never into a protected base, never over a hold
+ *    fresh from GitHub first (from the project folder, which outlives a
+ *    parked worktree — `projectDirectoryOf`): never into a protected base, never over a hold
  *    label, whoever asks — the same lines the loop holds — nor over what the
  *    team's merge refuses (`mergeNowRefusal`: a failing or pending check, a
  *    conflict, a draft, a change request); the merge is bound to the head
@@ -12059,9 +12067,9 @@ export async function answerReviewDecision(runId: string, choice: string): Promi
   if (choice === "mergeNow") {
     // The head commit FIRST, then what is checked: a push after this read is
     // refused by GitHub at the merge (the REST merge carries this `sha`), never merged unchecked.
-    const head = await readAutoMergeFacts(run.directory, prNumber);
+    const head = await readAutoMergeFacts(projectDirectoryOf(run), prNumber);
     if ("error" in head) return { ok: false, detail: `The pull request could not be read from GitHub: ${head.error}` };
-    const snapshot = await readReviewSnapshot(run.directory, prNumber);
+    const snapshot = await readReviewSnapshot(projectDirectoryOf(run), prNumber);
     if ("error" in snapshot) return { ok: false, detail: `The pull request could not be read from GitHub: ${snapshot.error}` };
     if (snapshot.state === "CLOSED") return { ok: false, detail: "The pull request is closed, so there is nothing to merge." };
     if (snapshot.state !== "MERGED") {
@@ -12071,7 +12079,10 @@ export async function answerReviewDecision(runId: string, choice: string): Promi
       const refused = mergeNowRefusal(snapshot);
       if (refused) return { ok: false, detail: refused };
       if (!head.headSha) return { ok: false, detail: "GitHub did not say which commit the pull request is at, so it was not merged." };
-      const merged = await mergeOrFindMerged(run.directory, prNumber, head.headSha);
+      // The checks read must name the commit that is merged: a head that moved
+      // between the two reads (and back) would otherwise merge on another commit's checks.
+      if (snapshot.headSha !== head.headSha) return { ok: false, detail: `Pull request #${prNumber} moved while it was being checked, so it was not merged. Answer again.` };
+      const merged = await mergeOrFindMerged(projectDirectoryOf(run), prNumber, head.headSha);
       if (!merged.ok) return { ok: false, detail: merged.detail };
     }
     // Re-read: the `gh` calls above are subprocesses, and the run may have
@@ -12139,7 +12150,7 @@ function watchReviewLoop(runId: string): void {
     // The owner's review-bot list, read each tick like the merge switch: it
     // decides which account's review the loop waits for and asks.
     const reviewBots = await getReviewBots();
-    const snapshot = await readReviewSnapshot(run.directory, review.prNumber, reviewBots);
+    const snapshot = await readReviewSnapshot(projectDirectoryOf(run), review.prNumber, reviewBots);
     if ("error" in snapshot) {
       // A transient read says nothing, so the round goes on — under the same
       // ceiling a check that never completes gets. Without it a `gh` that kept
@@ -12231,8 +12242,8 @@ function watchReviewLoop(runId: string): void {
       // asked" rather than "asked an hour ago".
       const readying = verdict.action === "ready";
       const done = readying
-        ? await markPullRequestReady(run.directory, review.prNumber)
-        : await requestCodeRabbitReview(run.directory, review.prNumber, reviewBots, snapshot.reviewBotLogin ?? null);
+        ? await markPullRequestReady(projectDirectoryOf(run), review.prNumber)
+        : await requestCodeRabbitReview(projectDirectoryOf(run), review.prNumber, reviewBots, snapshot.reviewBotLogin ?? null);
       const current = loadRuns().find((r) => r.id === runId);
       if (!current?.review || current.review.state !== "polling") { stop(); return; }
       if (done.ok) {
@@ -12252,7 +12263,7 @@ function watchReviewLoop(runId: string): void {
       return;
     }
     if (verdict.action === "merge") {
-      const merged = await mergeOrFindMerged(run.directory, review.prNumber);
+      const merged = await mergeOrFindMerged(projectDirectoryOf(run), review.prNumber);
       settleReview(run, merged.ok ? "merged" : "needs_owner", merged.ok ? null : merged.detail);
       stop();
       return;
@@ -12322,7 +12333,7 @@ async function startFixRun(runId: string, snapshot: ReviewSnapshot): Promise<"st
 
   // Only the failing checks' logs, and only when there are failing checks:
   // each one is a zip download from GitHub.
-  const failedChecks = problems.failedChecks.length ? await readFailedCheckLogs(run.directory, snapshot.checks) : [];
+  const failedChecks = problems.failedChecks.length ? await readFailedCheckLogs(projectDirectoryOf(run), snapshot.checks) : [];
 
   // Re-read: the log fetch above can take minutes, and the owner may have
   // stopped the run or the loop may have been settled under us.
