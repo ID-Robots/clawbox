@@ -1,0 +1,128 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+/**
+ * The on-device chat model makes room for a cloud model (TASK-3583). On an
+ * 8 GB box a loaded Gemma holds ~2 GB for the ten-minute idle standby, and
+ * OpenClaw refuses a Claude or Codex CLI session under 1 GiB free. A coding run
+ * the local model handed to a cloud provider, and a chat switched off the local
+ * model, bring the standby's own stop forward — never cutting a request.
+ */
+
+const stopLlamaCppServerMock = vi.fn(async () => {});
+vi.mock("@/instrumentation-node", () => ({
+  startLlamaCppServer: vi.fn(async () => "started"),
+  stopLlamaCppServer: () => stopLlamaCppServerMock(),
+}));
+
+vi.mock("@/lib/llamacpp", () => ({
+  getDefaultLlamaCppModel: () => "gemma4-e2b-it-q4_0",
+  getLlamaCppBaseUrl: () => "http://127.0.0.1:8080/v1",
+  getLlamaCppProxyBaseUrl: () => "http://127.0.0.1/setup-api/local-ai/llamacpp/v1",
+}));
+
+const servedModels = vi.fn(async (): Promise<string[]> => ["gemma4-e2b-it-q4_0"]);
+vi.mock("@/lib/llamacpp-server", () => ({
+  getLlamaCppLaunchSpec: () => ({ baseUrl: "http://127.0.0.1:8080/v1", startupTimeoutMs: 1_200_000, contextWindow: 32768 }),
+  getLlamaCppProvisioningStatus: async () => ({ modelAvailable: true }),
+  queryLlamaCppModels: () => servedModels(),
+  queryLlamaCppServedContext: async () => null,
+  resolveConfiguredLlamaCppAlias: async () => "gemma4-e2b-it-q4_0",
+}));
+
+const STANDBY_MS = 10 * 60_000;
+
+async function runtime() {
+  vi.resetModules();
+  return import("@/lib/local-ai-runtime");
+}
+
+describe("the local chat model makes room for a cloud model", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    stopLlamaCppServerMock.mockClear();
+    servedModels.mockResolvedValue(["gemma4-e2b-it-q4_0"]);
+    delete process.env.LOCAL_AI_IDLE_TIMEOUT_MS;
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("stands an idle model by at once when the chat leaves it", async () => {
+    const rt = await runtime();
+    rt.beginLocalAiUse("llamacpp");
+    rt.endLocalAiUse("llamacpp");
+    expect(await rt.standByLocalChatModelSoon(0)).toBe(true);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(stopLlamaCppServerMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("never cuts a request: the turn that started a run gets its reply, and the stop follows it", async () => {
+    const rt = await runtime();
+    // The model's call that asked for the run has ended; the run starts.
+    rt.beginLocalAiUse("llamacpp");
+    rt.endLocalAiUse("llamacpp");
+    await rt.standByLocalChatModelSoon();
+    // The reply after the tool result, inside the window.
+    await vi.advanceTimersByTimeAsync(1_000);
+    rt.beginLocalAiUse("llamacpp");
+    await vi.advanceTimersByTimeAsync(rt.MAKE_ROOM_STANDBY_MS * 2);
+    expect(stopLlamaCppServerMock).not.toHaveBeenCalled();
+    rt.endLocalAiUse("llamacpp");
+    await vi.advanceTimersByTimeAsync(rt.MAKE_ROOM_STANDBY_MS - 1);
+    expect(stopLlamaCppServerMock).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(stopLlamaCppServerMock).toHaveBeenCalledTimes(1);
+
+    // Woken again by the same work (the run's finish notice), it lets go soon again.
+    rt.beginLocalAiUse("llamacpp");
+    rt.endLocalAiUse("llamacpp");
+    await vi.advanceTimersByTimeAsync(rt.MAKE_ROOM_STANDBY_MS);
+    expect(stopLlamaCppServerMock).toHaveBeenCalledTimes(2);
+
+    // Past the window, it keeps the ordinary standby.
+    await vi.advanceTimersByTimeAsync(STANDBY_MS);
+    rt.beginLocalAiUse("llamacpp");
+    rt.endLocalAiUse("llamacpp");
+    await vi.advanceTimersByTimeAsync(STANDBY_MS - 1);
+    expect(stopLlamaCppServerMock).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(stopLlamaCppServerMock).toHaveBeenCalledTimes(3);
+  });
+
+  it("a stop between two calls of a turn does not keep the model loaded for the standby when the turn wakes it", async () => {
+    const rt = await runtime();
+    rt.beginLocalAiUse("llamacpp");
+    rt.endLocalAiUse("llamacpp");
+    // The chat moved to a cloud model while the turn ran a tool.
+    await rt.standByLocalChatModelSoon(0);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(stopLlamaCppServerMock).toHaveBeenCalledTimes(1);
+    // The turn's next call wakes it; it stands by soon after, not in ten minutes.
+    rt.beginLocalAiUse("llamacpp");
+    rt.endLocalAiUse("llamacpp");
+    await vi.advanceTimersByTimeAsync(rt.MAKE_ROOM_STANDBY_MS);
+    expect(stopLlamaCppServerMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("does nothing when llama.cpp is not running, and the next use keeps the ordinary standby", async () => {
+    servedModels.mockResolvedValue([]);
+    const rt = await runtime();
+    expect(await rt.standByLocalChatModelSoon(0)).toBe(false);
+    await vi.advanceTimersByTimeAsync(rt.MAKE_ROOM_STANDBY_MS);
+    expect(stopLlamaCppServerMock).not.toHaveBeenCalled();
+    rt.beginLocalAiUse("llamacpp");
+    rt.endLocalAiUse("llamacpp");
+    await vi.advanceTimersByTimeAsync(STANDBY_MS - 1);
+    expect(stopLlamaCppServerMock).not.toHaveBeenCalled();
+  });
+
+  it("keeps an owner's standby switched off", async () => {
+    process.env.LOCAL_AI_IDLE_TIMEOUT_MS = "0";
+    const rt = await runtime();
+    rt.beginLocalAiUse("llamacpp");
+    rt.endLocalAiUse("llamacpp");
+    await rt.standByLocalChatModelSoon(0);
+    await vi.advanceTimersByTimeAsync(STANDBY_MS);
+    expect(stopLlamaCppServerMock).not.toHaveBeenCalled();
+  });
+});

@@ -27,7 +27,9 @@
 // writes it when it installs this plugin. The handler reads the current message
 // only to tell which language it is in.
 
-import { promptBuild } from "./local-lean.mjs";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { codingOffered, isLeanTurn, promptBuild } from "./local-lean.mjs";
 
 /** The plugin id, which must match `openclaw.plugin.json` and the config key. */
 const PLUGIN_ID = "clawbox-local-lean";
@@ -41,6 +43,35 @@ function currentConfig(api) {
   }
 }
 
+/** How long one reading of the Coding Agent's status stands: a lean turn asks it at most this often. */
+const CODING_STATUS_TTL_MS = 60_000;
+let codingReading = { at: 0, offered: false };
+
+/**
+ * Are the Coding Agent's tools offered on this box (TASK-3583)? Asked of the
+ * box's own server with the MCP bearer, as the MCP server asks it, and kept
+ * for a minute. Anything that fails reads as "not offered": the lean prompt
+ * then leaves the hand-off out rather than teach a tool that is not there.
+ */
+async function codingToolsOffered() {
+  if (Date.now() - codingReading.at < CODING_STATUS_TTL_MS) return codingReading.offered;
+  let offered = false;
+  try {
+    const root = process.env.CLAWBOX_ROOT || "/home/clawbox/clawbox";
+    const token = (process.env.CLAWBOX_MCP_TOKEN || readFileSync(join(root, "data", ".mcp-token"), "utf8")).trim();
+    const res = await fetch(`${process.env.CLAWBOX_API_BASE || "http://127.0.0.1:80"}/setup-api/coding-agent/status`, {
+      headers: { Authorization: `Bearer ${token}` },
+      redirect: "manual",
+      signal: AbortSignal.timeout(3_000),
+    });
+    if (res.ok) offered = codingOffered(await res.json());
+  } catch {
+    offered = false;
+  }
+  codingReading = { at: Date.now(), offered };
+  return offered;
+}
+
 const clawboxLocalLeanPlugin = {
   id: PLUGIN_ID,
   name: "ClawBox local lean mode",
@@ -48,9 +79,11 @@ const clawboxLocalLeanPlugin = {
   register(api) {
     // Total: a fault here costs the turn its lean prompt (it runs with
     // OpenClaw's full one), never the turn.
-    api.on("before_prompt_build", (event, ctx) => {
+    api.on("before_prompt_build", async (event, ctx) => {
       try {
-        return promptBuild(event, ctx, currentConfig(api));
+        const cfg = currentConfig(api);
+        const coding = isLeanTurn(ctx, cfg) ? await codingToolsOffered() : false;
+        return promptBuild(event, ctx, cfg, new Date(), coding);
       } catch {
         return undefined;
       }
