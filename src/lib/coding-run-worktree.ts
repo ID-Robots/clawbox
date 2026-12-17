@@ -439,7 +439,7 @@ function installPending(worktreePath: string): string | null {
   let fd: number | null = null;
   try {
     // One open that follows no link and never waits: what is checked is what is read.
-    fd = fs.openSync(dotGit, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
+    fd = fs.openSync(/* turbopackIgnore: true */ dotGit, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
     const st = fs.fstatSync(fd);
     if (st.isDirectory()) return path.join(dotGit, "clawbox-deps-install-pending");
     if (!st.isFile()) return null;
