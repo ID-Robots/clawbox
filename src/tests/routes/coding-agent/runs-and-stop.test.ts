@@ -18,9 +18,10 @@ const listRuns = vi.hoisted(() => vi.fn());
 const waitForRun = vi.hoisted(() => vi.fn());
 const stopRun = vi.hoisted(() => vi.fn());
 const cancelQueuedRun = vi.hoisted(() => vi.fn());
+const runChainOpen = vi.hoisted(() => vi.fn(() => false));
 vi.mock("@/lib/coding-agent", async () => {
   const actual = await vi.importActual<typeof import("@/lib/coding-agent")>("@/lib/coding-agent");
-  return { ...actual, getRun, listRuns, waitForRun, stopRun, clearFinishedRuns, cancelQueuedRun };
+  return { ...actual, getRun, listRuns, waitForRun, stopRun, clearFinishedRuns, cancelQueuedRun, runChainOpen };
 });
 
 // Who reads (TASK-3060): null leaves the real cookie check in charge.
@@ -95,8 +96,15 @@ describe("GET runs", () => {
 
   it("returns one run by id without waiting when wait is absent", async () => {
     const res = await GET(new Request("http://localhost/setup-api/coding-agent/runs?id=run-k3x9q2ab"));
-    expect(await res.json()).toEqual({ run: { ...RUN, transcriptPath: null, summaryLine: runSummaryLine(RUN) } });
+    expect(await res.json()).toEqual({ run: { ...RUN, transcriptPath: null, summaryLine: runSummaryLine(RUN), chainOpen: false } });
     expect(waitForRun).not.toHaveBeenCalled();
+  });
+
+  it("says whether the run's settle chain (review pass, acceptance checker, fix round) is still going (TASK-3451)", async () => {
+    runChainOpen.mockReturnValueOnce(true);
+    const res = await GET(new Request("http://localhost/setup-api/coding-agent/runs?id=run-k3x9q2ab"));
+    expect((await res.json()).run.chainOpen).toBe(true);
+    expect(runChainOpen).toHaveBeenCalledWith(RUN.id);
   });
 
   it("blocks on wait, clamped to the ceiling", async () => {

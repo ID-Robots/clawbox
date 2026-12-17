@@ -542,6 +542,33 @@ describe("the deliverable", () => {
   });
 });
 
+/**
+ * The acceptance checks the caller may give (src/lib/coding-acceptance.ts):
+ * passed through to the one reader, with who asked from the session — never
+ * from the body — and the reader's code carried back on a refusal.
+ */
+describe("the acceptance checks", () => {
+  const CHECKS = [{ text: "npm test passes", evidence: "test" }];
+
+  it("passes them through untouched, beside the deliverable", async () => {
+    await POST(req({ auth: "bearer", body: { task: "t", projectId: "site", acceptance: CHECKS, source: "owner" } }));
+    expect(startRun).toHaveBeenCalledWith(expect.objectContaining({ acceptance: CHECKS, source: "agent" }));
+  });
+
+  it("sends none when the body names none — the builder drafts them", async () => {
+    await POST(req({ body: { task: "t", projectId: "site" } }));
+    expect("acceptance" in startRun.mock.calls[0][0]).toBe(false);
+  });
+
+  it("answers a refused list 400 with the reader's code", async () => {
+    const lib = await import("@/lib/coding-agent");
+    startRun.mockRejectedValueOnce(new lib.AcceptanceChoiceError("bad_text", "Each acceptance check is one line."));
+    const res = await POST(req({ body: { task: "t", projectId: "site", acceptance: [{ text: "a\nb", evidence: "test" }] } }));
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ error: "Each acceptance check is one line.", kind: "invalid", code: "bad_text" });
+  });
+});
+
 describe("the files a run is given", () => {
   it("hands the caller's paths to startRun untouched, so one reader decides what this box copies", async () => {
     const paths = ["/home/clawbox/.openclaw/media/tool-image-generation/a.png", "/nowhere/b.png"];

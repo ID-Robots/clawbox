@@ -363,6 +363,104 @@ export async function findRunScopeUnit(runId: string): Promise<string | null | u
   }
 }
 
+/**
+ * Is that scope stopped for good, every process in it gone — `inactive` (a
+ * unit `--collect` has removed reads `inactive`), or `failed` with nothing left
+ * in its cgroup? A scope can fail with processes still in it (a stop that ran
+ * out of time on one that would not die), so `failed` alone is not gone.
+ * Stricter than `unitActive(…) === false`, which also reads a scope still
+ * `deactivating`, its processes on their way out, as not active. TRI-STATE
+ * like `unitActive`.
+ */
+export async function unitGone(unit: string): Promise<boolean | null> {
+  if (!isRunScopeUnit(unit)) return null;
+  const binary = await findSystemdTool("systemctl");
+  if (!binary) return null;
+  const stopped = (out: string): Promise<boolean | null> | boolean => {
+    const state = out.trim().split("\n")[0]?.trim() ?? "";
+    return state === "inactive" ? true : state === "failed" ? scopeEmpty(binary, unit) : false;
+  };
+  try {
+    const { stdout } = await execFileAsync(binary, ["--user", "is-active", unit], {
+      timeout: SYSTEMD_TIMEOUT_MS,
+      env: scopeEnv({ PATH: toolSearchPath() }) as NodeJS.ProcessEnv,
+    });
+    return await stopped(stdout);
+  } catch (err) {
+    const out = (err as { stdout?: string } | null)?.stdout;
+    if (typeof out === "string" && out.trim()) return await stopped(out);
+    return null;
+  }
+}
+
+/** Where a cgroup hierarchy may be mounted: v2 (or a hybrid host's unified one), and v1's own systemd one. */
+const CGROUP_MOUNTS = ["/sys/fs/cgroup", "/sys/fs/cgroup/unified", "/sys/fs/cgroup/systemd"];
+
+/**
+ * Does that (failed) scope hold no process? Its cgroup as systemd names it,
+ * read in each hierarchy mounted here in turn: true only when it is empty or
+ * gone in every one of them; the first that lists a process makes it false,
+ * the first that cannot be read null. Null too when systemd does not answer
+ * or no hierarchy is found.
+ */
+async function scopeEmpty(binary: string, unit: string): Promise<boolean | null> {
+  let group: string;
+  try {
+    const { stdout } = await execFileAsync(binary, ["--user", "show", "-p", "ControlGroup", "--value", unit], {
+      timeout: SYSTEMD_TIMEOUT_MS,
+      env: scopeEnv({ PATH: toolSearchPath() }) as NodeJS.ProcessEnv,
+    });
+    group = stdout.trim();
+  } catch {
+    return null;
+  }
+  // No cgroup on systemd's books: nothing can be in it.
+  if (!group) return true;
+  if (!group.startsWith("/") || group.split("/").includes("..")) return null;
+  let looked = false;
+  for (const mount of CGROUP_MOUNTS) {
+    if (!fs.existsSync(path.join(mount, "cgroup.procs"))) continue;
+    looked = true;
+    try {
+      if ((await fs.promises.readFile(path.join(mount, group, "cgroup.procs"), "utf-8")).trim() !== "") return false;
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException)?.code !== "ENOENT") return null;
+    }
+  }
+  return looked ? true : null;
+}
+
+/**
+ * Is every scope systemd still has under that run's name stopped for good
+ * (`unitGone`)? For a record that no longer names its unit — the settle that
+ * forgot it came before a restart — so they are found by name, as
+ * `findRunScopeUnit` finds a live one, in every state. True when there is
+ * none. TRI-STATE like `unitGone`: null when systemd could not be asked, about
+ * the list or about any scope on it.
+ */
+export async function runScopesGone(runId: string): Promise<boolean | null> {
+  if (typeof runId !== "string" || !RUN_ID.test(runId)) return null;
+  const binary = await findSystemdTool("systemctl");
+  if (!binary) return null;
+  const prefix = `${RUN_UNIT_PREFIX}${runId}-`;
+  let listed: string;
+  try {
+    const { stdout } = await execFileAsync(binary, ["--user", "list-units", "--all", "--plain", "--no-legend", "--no-pager", `${prefix}*.scope`], {
+      timeout: SYSTEMD_TIMEOUT_MS,
+      env: scopeEnv({ PATH: toolSearchPath() }) as NodeJS.ProcessEnv,
+    });
+    listed = stdout;
+  } catch {
+    return null;
+  }
+  // `UNIT LOAD ACTIVE SUB DESCRIPTION`, one per line; a failed unit may lead with a mark.
+  const units = listed.split("\n")
+    .map((line) => line.replace(/^\s*[●*]?\s*/, "").split(/\s+/)[0])
+    .filter((unit) => isRunScopeUnit(unit) && unit.startsWith(prefix));
+  const gone = await Promise.all(units.map((unit) => unitGone(unit)));
+  return gone.includes(false) ? false : gone.includes(null) ? null : true;
+}
+
 function readActive(stdout: string): boolean {
   const state = stdout.trim().split("\n")[0]?.trim() ?? "";
   return state === "active" || state === "activating" || state === "reloading";

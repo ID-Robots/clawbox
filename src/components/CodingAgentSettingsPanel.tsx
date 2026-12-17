@@ -28,6 +28,7 @@ import CodingAgentFolderPicker from "./CodingAgentFolderPicker";
 import type { HistoryRetentionMode } from "@/lib/coding-run-history";
 import type { ClaudeRepair, ClaudeRepairReason } from "@/lib/coding-harness-repair";
 import type { PrBodyTaskMode } from "@/lib/coding-pr-body";
+import { MAX_ACCEPTANCE_MIN_FILES, MIN_ACCEPTANCE_MIN_FILES } from "@/lib/coding-acceptance";
 import HelpTip from "./HelpTip";
 import { PaidPlanNotice } from "./PaidFeatureGate";
 import { enableBlockedBy, type PlanGate } from "@/lib/paid-plan-gate";
@@ -186,6 +187,12 @@ export interface AgentStatus {
   /** The owner's switch for the automatic review pass: one more run, in the
    *  same session, after every completed run that changed files. */
   reviewPass: boolean;
+  /** The owner's switch for acceptance checks (absent from the store = on),
+   *  and the files a run must change before a list its builder drafted is
+   *  checked. Optional: an older server answers with neither, and the two
+   *  controls are not drawn. */
+  acceptanceChecks?: boolean;
+  acceptanceMinFiles?: number;
   /** The owner's switch for every project's finish steps (src/lib/coding-finish-steps.ts).
    *  Optional: an older server answers without it, and they were not there to switch. */
   finishSteps?: boolean;
@@ -278,12 +285,12 @@ const CONFIRM_MS = 5_000;
  * message sat below the GitHub card, a screen away from the field that
  * still held the refused value.
  */
-type ErrorSlot = "dir" | "maxParallelRuns" | "gitAuthor" | "history" | "settings" | "github";
+type ErrorSlot = "dir" | "maxParallelRuns" | "acceptanceMinFiles" | "gitAuthor" | "history" | "settings" | "github";
 // The slots that draw their refusal BESIDE the field rather than at the foot of
 // the card. The rounds select is one of them: the route refuses a number
 // outside its range rather than clamping it, and that sentence belongs next to
 // the control that asked for it. The run history's is inside its own card.
-const FIELD_SLOTS: ReadonlySet<string> = new Set(["dir", "maxParallelRuns", "gitAuthor", "history"]);
+const FIELD_SLOTS: ReadonlySet<string> = new Set(["dir", "maxParallelRuns", "acceptanceMinFiles", "gitAuthor", "history"]);
 
 /**
  * The label of each choice for how much of the task a pull request carries,
@@ -382,6 +389,8 @@ export default function CodingAgentSettingsPanel() {
   const [picking, setPicking] = useState(false);
   const [authorNameDraft, setAuthorNameDraft] = useState<string | null>(null);
   const [authorEmailDraft, setAuthorEmailDraft] = useState<string | null>(null);
+  /** The acceptance size while it is typed; null shows the saved number. */
+  const [minFilesDraft, setMinFilesDraft] = useState<string | null>(null);
 
   // `load` must not re-run because a translation function was re-created: a
   // refetch on every render would overwrite a freshly toggled switch with the
@@ -1056,6 +1065,77 @@ export default function CodingAgentSettingsPanel() {
             onChange={(next) => void saveSetting({ reviewPass: next }, "review", t("codingAgent.reviewPassFailed"))}
           />
         </div>
+
+        {/* Acceptance checks (@/lib/coding-acceptance): a list that defines
+            done before a run builds, a separate checker after it. Beside the
+            review pass because it is the same kind of decision — one more run
+            after the work, on the reviewer role's model and effort. ON unless
+            the owner switched it off, so `?? true` is NOT used: a server that
+            does not answer the field has no such feature, and nothing is drawn.
+            The size is a number the switch governs, inactive while it is off. */}
+        {typeof status?.acceptanceChecks === "boolean" && (
+          <>
+            <div className="flex items-start justify-between gap-4 mt-4">
+              <div className="min-w-0 flex items-center gap-1.5">
+                <span className="text-xs font-medium text-[var(--text-secondary)]">
+                  {t("codingAgent.acceptanceChecksLabel")}
+                </span>
+                <HelpTip
+                  text={t("codingAgent.acceptanceChecksHint")}
+                  label={t("codingAgent.acceptanceChecksLabel")}
+                  testId="coding-agent-acceptance-checks-help"
+                />
+              </div>
+              <Switch
+                checked={status.acceptanceChecks}
+                busy={busy === "acceptance"}
+                disabled={saving}
+                label={t("codingAgent.acceptanceChecksLabel")}
+                testId="coding-agent-acceptance-checks"
+                onChange={(next) => void saveSetting({ acceptanceChecks: next }, "acceptance", t("codingAgent.acceptanceChecksFailed"))}
+              />
+            </div>
+            {typeof status.acceptanceMinFiles === "number" && (
+              <>
+                <div className="flex items-start justify-between gap-4 mt-3">
+                  <div className="min-w-0 flex items-center gap-1.5">
+                    <label htmlFor="coding-agent-acceptance-min-files" className={`text-xs font-medium ${status.acceptanceChecks ? "text-[var(--text-secondary)]" : "text-[var(--text-muted)]"}`}>
+                      {t("codingAgent.acceptanceMinFilesLabel")}
+                    </label>
+                    <HelpTip
+                      text={t("codingAgent.acceptanceMinFilesHint")}
+                      label={t("codingAgent.acceptanceMinFilesLabel")}
+                      testId="coding-agent-acceptance-min-files-help"
+                    />
+                  </div>
+                  <input
+                    id="coding-agent-acceptance-min-files"
+                    type="number"
+                    inputMode="numeric"
+                    min={MIN_ACCEPTANCE_MIN_FILES}
+                    max={MAX_ACCEPTANCE_MIN_FILES}
+                    step={1}
+                    value={minFilesDraft ?? String(status.acceptanceMinFiles)}
+                    disabled={saving || !status.acceptanceChecks}
+                    data-testid="coding-agent-acceptance-min-files"
+                    onChange={(e) => setMinFilesDraft(e.target.value)}
+                    onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }}
+                    onBlur={() => {
+                      const draft = minFilesDraft;
+                      if (draft === null || draft.trim() === String(status.acceptanceMinFiles)) { setMinFilesDraft(null); return; }
+                      // Sent as typed: the route refuses a number outside its
+                      // range in words, shown beside this field.
+                      void saveSetting({ acceptanceMinFiles: Number(draft) }, "acceptanceMinFiles", t("codingAgent.acceptanceMinFilesFailed"))
+                        .then((next) => { if (next) setMinFilesDraft(null); });
+                    }}
+                    className={`text-base sm:text-xs ${FIELD} w-28`}
+                  />
+                </div>
+                {errorIn("acceptanceMinFiles")}
+              </>
+            )}
+          </>
+        )}
 
         {/* The finish steps: the project's own lint, tests and build, run by
             the box once a single run says it is done. On unless switched off;

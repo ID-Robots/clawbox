@@ -264,6 +264,17 @@ describe("the runner's own sentences are keyed", () => {
     [RUNNER_STEP.evidencePruned("venv-attempt/venv/, latest.txt"), "evidencePruned"],
     [RUNNER_STEP.contextCompacted(1, 2, 1_017_351, 1_048_576), "contextCompacted"],
     [RUNNER_STEP.contextCompacted(2, 2, null, null), "contextCompactedUnsized"],
+    [RUNNER_STEP.acceptanceDrafted(4), "acceptanceDrafted"],
+    [RUNNER_STEP.acceptanceDraftRefused("The draft must hold 3 to 5 checks."), "acceptanceDraftRefused"],
+    [RUNNER_STEP.acceptanceSet(2, "owner"), "acceptanceSetByOwner"],
+    [RUNNER_STEP.acceptanceSet(5, "assistant"), "acceptanceSetByAssistant"],
+    [RUNNER_STEP.acceptanceChecking("run-k3x9q2ab"), "acceptanceChecking"],
+    [RUNNER_STEP.acceptanceCheckerOf("run-k3x9q2ab"), "acceptanceCheckerOf"],
+    [RUNNER_STEP.acceptancePassed(3, 4), "acceptancePassed"],
+    [RUNNER_STEP.acceptanceFailed(1, 4), "acceptanceFailed"],
+    [RUNNER_STEP.acceptanceFixRound(1, 1), "acceptanceFixRound"],
+    [RUNNER_STEP.acceptanceUnchecked("the run was stopped first"), "acceptanceUnchecked"],
+    [RUNNER_STEP.acceptanceBelowSize(1, 3), "acceptanceBelowSize"],
   ])("%s", (line, key) => {
     expect(describeProgressLine(line).labelKey, line).toBe(key);
   });
@@ -282,6 +293,17 @@ describe("the runner's own sentences are keyed", () => {
     expect(describeProgressLine(RUNNER_STEP.contextCompacted(1, 2, 1_017_351, 1_048_576)).params)
       .toEqual({ context: 1_017_351, window: 1_048_576, n: 1, max: 2 });
     expect(describeProgressLine(RUNNER_STEP.contextCompacted(2, 2, null, null)).params).toEqual({ n: 2, max: 2 });
+    // The acceptance steps carry their numbers and the box's own reasons.
+    expect(describeProgressLine(RUNNER_STEP.acceptanceDrafted(4)).params).toEqual({ n: 4 });
+    expect(describeProgressLine(RUNNER_STEP.acceptanceSet(2, "owner")).params).toEqual({ n: 2 });
+    expect(describeProgressLine(RUNNER_STEP.acceptanceChecking("run-k3x9q2ab")).params).toEqual({ id: "run-k3x9q2ab" });
+    expect(describeProgressLine(RUNNER_STEP.acceptanceCheckerOf("run-k3x9q2ab")).params).toEqual({ id: "run-k3x9q2ab" });
+    expect(describeProgressLine(RUNNER_STEP.acceptancePassed(3, 4)).params).toEqual({ passed: 3, total: 4 });
+    expect(describeProgressLine(RUNNER_STEP.acceptanceFailed(1, 4)).params).toEqual({ failed: 1, total: 4 });
+    expect(describeProgressLine(RUNNER_STEP.acceptanceFixRound(1, 2)).params).toEqual({ round: 1, max: 2 });
+    expect(describeProgressLine(RUNNER_STEP.acceptanceUnchecked("the run was stopped first")).params).toEqual({ reason: "the run was stopped first" });
+    expect(describeProgressLine(RUNNER_STEP.acceptanceDraftRefused("bad")).params).toEqual({ reason: "bad" });
+    expect(describeProgressLine(RUNNER_STEP.acceptanceBelowSize(1, 3)).params).toEqual({ files: 1, min: 3 });
   });
 
   it("fits the context step, numbers and all, inside the runner's 160-character line", () => {

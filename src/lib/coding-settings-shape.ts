@@ -15,6 +15,8 @@ export const AGENT_SETTABLE_FIELDS = [
   "effort",
   "roleModels",
   "reviewPass",
+  "acceptanceChecks",
+  "acceptanceMinFiles",
   "autoPr",
   "prBodyIncludesTask",
   "autoMerge",

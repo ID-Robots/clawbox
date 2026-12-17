@@ -45,6 +45,11 @@ const runner = vi.hoisted(() => ({
   getTeamsAtOnce: vi.fn(),
   getTeamsPerProject: vi.fn(),
   getDefaultDirectory: vi.fn(),
+  getAcceptanceChecks: vi.fn(),
+  getAcceptanceMinFiles: vi.fn(),
+  waitForRunHome: vi.fn(),
+  // A run's settle chain past its verdict (its pull request, the merge home): over, unless a case says not.
+  runChainOpen: vi.fn(() => false),
 }));
 /** How many runs a team may have going at once: the box's own number unless a case says otherwise (read on every use, reset before each case). */
 const teamSlots = vi.hoisted(() => ({ value: null as number | null }));
@@ -184,7 +189,7 @@ function fakeRun(input: Record<string, unknown>): Record<string, unknown> {
  * way. Deliberately not called `then` — an object with a `then` field is a
  * thenable, and the fake runner returns these records from an async function.
  */
-let outcomes: Array<Partial<{ status: string; summary: string; resultText: string; error: string; filesTouched: string[]; permissionDenials: number; deniedActions: string[]; denials: Array<{ text: string; rule: string | null; refusal: null; worktreePath?: string; fullText?: string }>; worktreeHints: number; commitError: string | null; tokensUsed: number; tokenBreakdown: TokenBreakdown; model: string; modelsUsed: string[]; resumesAs: Record<string, unknown>; writes: Record<string, string>; worktree: Record<string, unknown> }>>;
+let outcomes: Array<Partial<{ acceptance: unknown; status: string; summary: string; resultText: string; error: string; filesTouched: string[]; permissionDenials: number; deniedActions: string[]; denials: Array<{ text: string; rule: string | null; refusal: null; worktreePath?: string; fullText?: string }>; worktreeHints: number; commitError: string | null; tokensUsed: number; tokenBreakdown: TokenBreakdown; model: string; modelsUsed: string[]; resumesAs: Record<string, unknown>; writes: Record<string, string>; worktree: Record<string, unknown> }>>;
 
 beforeEach(async () => {
   root = fs.mkdtempSync(path.join(os.tmpdir(), "coding-team-"));
@@ -222,6 +227,11 @@ beforeEach(async () => {
   runner.isCodingAgentEnabled.mockResolvedValue(true);
   // The lead's switch: OFF, as on every box that never touched it.
   runner.getTeamDynamic.mockResolvedValue(false);
+  // The acceptance switch (TASK-3451): OFF unless a case turns it on, so every
+  // other case here is today's team flow — the switch's own cases prove that
+  // off is byte for byte. The owner's size as on a box that never set it.
+  runner.getAcceptanceChecks.mockResolvedValue(false);
+  runner.getAcceptanceMinFiles.mockResolvedValue(3);
   // The fix-round cap as on every box that never touched it (TASK-3448).
   runner.getFixRoundsFor.mockResolvedValue(2);
   runner.resolveWorkingDirectory.mockResolvedValue({ directory: "/home/clawbox/Projects/site", projectId: null });
@@ -267,6 +277,9 @@ beforeEach(async () => {
     return run;
   });
   runner.getRun.mockImplementation((id: string) => runs.get(id) ?? null);
+  // A single run's settle chain, over: the record as it settled (a case
+  // whose run's checker carries the settle on says what it left).
+  runner.waitForRunHome.mockImplementation(async (id: string) => runs.get(id) ?? null);
   runner.stopRun.mockImplementation((id: string) => {
     const run = runs.get(id);
     if (run) Object.assign(run, { status: "stopped", completedAt: Date.now() });
@@ -2486,6 +2499,66 @@ describe("picking a team back up after a restart (claimOrphanedTeams, resumeOrph
     expect(plumbing.mergeWorkerBranch.mock.calls.map((c) => c[1])).toEqual([`clawbox/${board.id}-t2-1`]);
   });
 
+  /** TASK-3451: t1 holds the planner's three checks, and was under review — or under its checker — by run-00000004 when the box went. */
+  async function interruptedWithChecks(answer: Record<string, unknown>, shape: { parallelism: number; review: "each" | "final" | "none"; rationale: string } | null): Promise<Board> {
+    const board = await twoWorkersOut();
+    const { saveBoard, loadBoard } = await import("@/lib/coding-team-board");
+    const { newRunAcceptance } = await import("@/lib/coding-acceptance");
+    const b = loadBoard(board.id)!;
+    b.shape = shape;
+    b.tasks[0].status = "complete";
+    b.tasks[0].result = "index done";
+    b.tasks[0].worktree = null;
+    b.tasks[0].reviewRunId = "run-00000004";
+    b.tasks[0].acceptance = newRunAcceptance(3, ["npm test passes", "index.html has a <title>", "node app.js prints ready"].map((text, i) => ({ id: `c${i + 1}`, text, evidence: (["test", "file", "command"] as const)[i], origin: "agent" as const })));
+    b.runs.push({ id: "run-00000004", role: "reviewer", taskId: "t1" });
+    saveBoard(b);
+    seq = 4;
+    runs.set("run-00000003", { ...runs.get("run-00000003")!, status: "completed", summary: "styles done", filesTouched: ["styles.css"] });
+    runs.set("run-00000004", { id: "run-00000004", status: "completed", summary: JSON.stringify(answer), directory: path.join(root, "site") });
+    return board;
+  }
+  const results = (...r: string[]) => r.map((result, i) => ({ id: `c${i + 1}`, result, evidence: `${result} by evidence` }));
+
+  it("leaves a drafted list below the owner's size out of a review it takes back: the reviewer's own verdict stands, the record as it was (TASK-3451)", async () => {
+    runner.getAcceptanceChecks.mockResolvedValue(true);
+    const board = await interruptedWithChecks({ verdict: "accepted", notes: "index is right", checks: results("pass", "fail", "pass") }, null);
+    // The list was the worker's own draft, and its worker changed one file: below the size of 3.
+    const { saveBoard, loadBoard } = await import("@/lib/coding-team-board");
+    const b = loadBoard(board.id)!;
+    b.tasks[0].acceptance = { ...b.tasks[0].acceptance!, given: false };
+    saveBoard(b);
+    const workerId = b.runs.find((r) => r.role === "worker" && r.taskId === "t1")!.id;
+    runs.set(workerId, { ...runs.get(workerId)!, filesTouched: ["index.html"] });
+    team.claimOrphanedTeams();
+    expect(await team.resumeOrphanedTeams()).toBe(1);
+    const done = await finished(board.id);
+    expect(done.status).toBe("done");
+    expect(done.tasks[0]).toMatchObject({ attempts: 1, review: { verdict: "accepted", notes: "index is right" }, acceptance: { given: false, state: "ready", results: [] } });
+  });
+
+  it("judges the acceptance checks in a review it takes back: a failed one rejects and re-offers the task (TASK-3451)", async () => {
+    runner.getAcceptanceChecks.mockResolvedValue(true);
+    const board = await interruptedWithChecks({ verdict: "accepted", notes: "index is right", checks: results("pass", "fail", "pass") }, null);
+    team.claimOrphanedTeams();
+    expect(await team.resumeOrphanedTeams()).toBe(1);
+    const done = await finished(board.id);
+    expect(done.status).toBe("done");
+    expect(done.log.filter((e) => e.type === "review" && e.task_id === "t1").map((e) => e.message)[0]).toBe("Task t1 rejected: Acceptance checks failed (c2):");
+    expect(done.tasks[0]).toMatchObject({ attempts: 2, acceptance: { fixRounds: 1, checkerRunId: expect.stringMatching(/^run-/) } });
+  });
+
+  it("takes back a team checker under review \"none\": its checks are the verdict, and no reviewer is started (TASK-3451)", async () => {
+    runner.getAcceptanceChecks.mockResolvedValue(true);
+    const board = await interruptedWithChecks({ checks: results("pass", "pass", "unverified") }, { parallelism: 2, review: "none", rationale: "" });
+    team.claimOrphanedTeams();
+    expect(await team.resumeOrphanedTeams()).toBe(1);
+    const done = await finished(board.id);
+    expect(done.status).toBe("done");
+    expect(done.tasks[0]).toMatchObject({ attempts: 1, review: { verdict: "accepted", notes: "Its acceptance checks passed: 2 passed, 1 unverified. The plan asked for no reviewer run." }, acceptance: { state: "passed", checkerRunId: "run-00000004" } });
+    expect(starts.filter((s) => (s.team as { role?: string } | null)?.role === "reviewer")).toHaveLength(0);
+  });
+
   it("goes on from the plan when the restart came while planning, with the planner the last server started", async () => {
     const { createBoard, saveBoard } = await import("@/lib/coding-team-board");
     inSite();
@@ -2684,6 +2757,24 @@ describe("the words", () => {
     const whole = team.workerTask(board, short, "/home/clawbox/Projects/site/.clawbox/worktrees/t3-1");
     expect(whole).toContain(`Team goal: ${"g".repeat(MAX_GOAL_CHARS)}`);
     expect(whole).toContain("- run-bbbbbbbb on t2: Wire app.js");
+  });
+
+  it("keeps a retry's whole rejection when the checks and the task leave the goal less than its floor: the goal gives way first", async () => {
+    const { createBoard, postTask, MAX_GOAL_CHARS, MAX_TASK_DESCRIPTION_CHARS } = await import("@/lib/coding-team-board");
+    const { newRunAcceptance } = await import("@/lib/coding-acceptance");
+    const { TEAM_TASK_CHARS } = await import("@/lib/coding-agent");
+    const board = createBoard({ goal: "g".repeat(MAX_GOAL_CHARS), projectId: null, directory: "/home/clawbox/Projects/site", source: "owner" }, { kind: "owner" });
+    const checks = [1, 2, 3, 4, 5].map((n) => ({ id: `c${n}`, text: `check ${n} ${"t".repeat(280)}`, evidence: "test" as const, origin: "agent" as const }));
+    const files = Array.from({ length: 30 }, (_, i) => `src/components/feature-${String(i).padStart(2, "0")}/index.tsx`);
+    const task = postTask(board, { kind: "planner" }, { task_description: "d".repeat(MAX_TASK_DESCRIPTION_CHARS), files_hint: files, acceptance: newRunAcceptance(3, checks) });
+    const sibling = postTask(board, { kind: "planner" }, { task_description: "Wire app.js", files_hint: ["app.js"] });
+    Object.assign(sibling, { status: "in_progress", assigned_to: "run-bbbbbbbb" });
+    const notes = `Missing: ${"n".repeat(1_900)} END-OF-REJECTION`;
+    Object.assign(task, { attempts: 1, review: { verdict: "rejected", notes, at: 1 } });
+    const text = team.workerTask(board, task, "/home/clawbox/Projects/site/.clawbox/worktrees/t1-1");
+    expect(text.length).toBeLessThanOrEqual(TEAM_TASK_CHARS);
+    expect(text).toContain(`A previous attempt was rejected: ${notes}`);
+    for (const c of checks) expect(text).toContain(`- ${c.id} (test): ${c.text}`);
   });
 
   it("names files outside a task's hint, folders included, and nothing when there is no hint", () => {
@@ -2970,6 +3061,48 @@ describe("the lead (coding_team_dynamic)", () => {
     expect(done.metrics).toMatchObject({ tasksPlanned: 2, tasksAdded: 1, tasksRetired: 0 });
     // The broken chain called it once; t3, settled clean with the board still broken, called it once more — and it stood.
     expect(done.metrics.leadRuns).toBe(2);
+    // The acceptance switch was off (TASK-3451): the lead's task holds no list.
+    expect(done.tasks[2].acceptance).toBeNull();
+  });
+
+  it("gives a task it adds acceptance checks while the owner's switch is on — the list it wrote, else one for its worker to draft (TASK-3451)", async () => {
+    runner.getTeamDynamic.mockResolvedValue(true);
+    runner.getAcceptanceChecks.mockResolvedValue(true);
+    const checks = [{ text: "favicon.ico exists", evidence: "file" }, { text: "index.html links it", evidence: "file" }, { text: "curl /favicon.ico answers 200", evidence: "command" }];
+    outcomes = [
+      { summary: PLAN },
+      { summary: "Built index.html.", filesTouched: ["index.html"] },
+      { summary: "Built index.html again.", filesTouched: ["index.html"] },
+      { summary: "favicon", filesTouched: ["favicon.ico"] },
+      { summary: "robots", filesTouched: ["robots.txt"] },
+    ];
+    reviews = rejectT1Twice();
+    leadAnswers = [{ summary: JSON.stringify({ add: [{ task_description: "Add a favicon", files_hint: ["favicon.ico"], checks }, { task_description: "Add robots.txt", files_hint: ["robots.txt"] }], note: "both stand alone" }) }];
+    const board = await team.startTeam({ goal: "Build it", directory: "site", source: "owner" });
+    const done = await finished(board.id);
+    // Its reviewer answered a verdict alone (the harness default): the list is left unchecked.
+    expect(done.tasks[2]).toMatchObject({ origin: "lead", acceptance: { given: true, state: "unchecked", checks: checks.map((c, i) => ({ id: `c${i + 1}`, ...c, origin: "agent" })) } });
+    expect(done.tasks[3]).toMatchObject({ origin: "lead", acceptance: { given: false, state: "drafting", checks: [] } });
+    const worker3 = starts.find((s) => role(s) === "worker" && (s.team as { taskId: string }).taskId === "t3");
+    expect(worker3?.acceptance).toEqual(checks);
+  });
+
+  it("says on the board when a list the lead wrote for a task it adds is refused — the task stands, its worker drafts (TASK-3451)", async () => {
+    runner.getTeamDynamic.mockResolvedValue(true);
+    runner.getAcceptanceChecks.mockResolvedValue(true);
+    const two = [{ text: "favicon.ico exists", evidence: "file" }, { text: "index.html links it", evidence: "file" }];
+    outcomes = [
+      { summary: PLAN },
+      { summary: "Built index.html.", filesTouched: ["index.html"] },
+      { summary: "Built index.html again.", filesTouched: ["index.html"] },
+      { summary: "favicon", filesTouched: ["favicon.ico"] },
+    ];
+    reviews = rejectT1Twice();
+    leadAnswers = [{ summary: JSON.stringify({ add: [{ task_description: "Add a favicon", files_hint: ["favicon.ico"], checks: two }], note: "stands alone" }) }];
+    const board = await team.startTeam({ goal: "Build it", directory: "site", source: "owner" });
+    const done = await finished(board.id);
+    expect(done.tasks[2]).toMatchObject({ origin: "lead", acceptance: { given: false, state: "drafting", checks: [] } });
+    expect(done.log.map((e) => e.message)).toContain("Acceptance checks left out of the plan, so each of these tasks' workers drafts its own: t3 (The draft must hold 3 to 5 checks).");
   });
 
   it.each([
@@ -5225,5 +5358,573 @@ describe("a plan run as a single run: each task's named files", () => {
     expect(team.insidePlace(place, "../beside.md")).toBe(true);
     expect(team.insidePlace({ dir: site, branch: null }, artifacts)).toBe(false);
     expect(team.namedDeliverables(["scripts/", "VERIFICATION.md", `${artifacts}/`]).filter((n) => team.insidePlace(place, n))).toEqual(["scripts", "VERIFICATION.md"]);
+  });
+});
+
+/**
+ * TASK-3451: acceptance checks on a team's tasks. Only while the owner's
+ * switch is on: the planner is asked for each task's checks (or the worker
+ * drafts them, copied onto the task when it settles); under review "each" the
+ * task's reviewer judges them beside its verdict — one run; under "final" or
+ * "none" a task whose list is worth a run gets a checker of its own where the
+ * team has a branch. A failed check rejects the task — one more attempt, its
+ * worker told what failed — once the round hook was asked; the hook's stop
+ * closes it. Off, the team runs as it always did, byte for byte.
+ */
+describe("acceptance checks on a team's tasks (TASK-3451)", () => {
+  const CHECKS = [
+    { text: "npm test passes", evidence: "test" },
+    { text: "index.html has a <title>", evidence: "file" },
+    { text: "node app.js prints ready", evidence: "command" },
+  ];
+  const HELD = CHECKS.map((c, i) => ({ id: `c${i + 1}`, ...c, origin: "agent" }));
+  const CHECKED_PLAN = (shape?: Record<string, unknown>) => {
+    const tasks = [
+      { task_description: "Scaffold index.html", files_hint: ["index.html"], checks: CHECKS },
+      { task_description: "Wire app.js", depends_on: ["t1"], files_hint: ["app.js"] },
+    ];
+    return JSON.stringify(shape ? { shape, tasks } : tasks);
+  };
+  const answer = (verdict: Record<string, unknown> | null, results: Array<[string, string]>) => ({
+    summary: JSON.stringify({ ...(verdict ?? {}), checks: results.map(([result, evidence], i) => ({ id: `c${i + 1}`, result, evidence })) }),
+  });
+  const roleOf = (s: Record<string, unknown>) => (s.team as { role: string } | null)?.role ?? "run";
+  const ofTask = (r: string, taskId: string) => starts.filter((s) => roleOf(s) === r && (s.team as { taskId: string | null }).taskId === taskId);
+  /** The box width the planner was told, read back off its brief. */
+  const widthOf = (brief: unknown) => Number(/This box runs at most (\d+) of the team's runs/.exec(String(brief))?.[1]);
+  let hook: ReturnType<typeof vi.fn> | null;
+
+  beforeEach(() => {
+    runner.getAcceptanceChecks.mockResolvedValue(true);
+    hook = null;
+  });
+  afterEach(async () => {
+    (await import("@/lib/coding-acceptance-check")).setAcceptanceRoundHook(null);
+  });
+  const setHook = async (decision: Record<string, unknown>) => {
+    hook = vi.fn(async () => decision);
+    (await import("@/lib/coding-acceptance-check")).setAcceptanceRoundHook(hook as never);
+  };
+
+  it("with the switch OFF is today's team, byte for byte — even when the planner wrote checks", async () => {
+    runner.getAcceptanceChecks.mockResolvedValue(false);
+    outcomes = [{ summary: JSON.stringify([{ task_description: "Scaffold index.html", files_hint: ["index.html"], checks: CHECKS.slice(0, 1) }, { task_description: "Wire app.js", depends_on: ["t1"], files_hint: ["app.js"], checks: CHECKS }]) }, { summary: "a", filesTouched: ["index.html"] }, { summary: "b", filesTouched: ["app.js"] }];
+    reviews = [answer({ verdict: "accepted", notes: "" }, [["fail", "2 failed"], ["pass", "ok"], ["pass", "ok"]]), answer({ verdict: "accepted", notes: "" }, [["fail", "2 failed"], ["pass", "ok"], ["pass", "ok"]])];
+    const board = await team.startTeam({ goal: "g", directory: "site", source: "owner" });
+    const done = await finished(board.id);
+    expect(done.status).toBe("done");
+    const { PLANNER_BRIEF, withBoxWidth } = await import("@/lib/coding-team-planner");
+    const { SHELL_REVIEWER_BRIEF } = await import("@/lib/coding-team-reviewer");
+    const planner = starts[0];
+    expect(planner.extraBrief).toBe(withBoxWidth(PLANNER_BRIEF, widthOf(planner.extraBrief)));
+    expect(done.tasks.map((t) => t.acceptance)).toEqual([null, null]);
+    for (const w of starts.filter((s) => roleOf(s) === "worker")) {
+      expect(w).not.toHaveProperty("acceptance");
+      expect(String(w.task)).not.toContain("Acceptance checks");
+    }
+    for (const r of starts.filter((s) => roleOf(s) === "reviewer")) {
+      expect(r.extraBrief).toBe(SHELL_REVIEWER_BRIEF);
+      expect(String(r.task)).not.toContain("Acceptance checks");
+    }
+    // The checks a reviewer answered anyway decide nothing: both accepted, nothing noted.
+    expect(done.tasks.map((t) => t.review?.verdict)).toEqual(["accepted", "accepted"]);
+    expect(done.log.some((e) => /acceptance/i.test(e.message))).toBe(false);
+  });
+
+  it("asks the planner for checks, hands a task's list to its worker and its reviewer, and stores the reviewer's result per check", async () => {
+    outcomes = [{ summary: CHECKED_PLAN() }, { summary: "index", filesTouched: ["index.html"] }, { summary: "app", filesTouched: ["app.js"] }];
+    reviews = [answer({ verdict: "accepted", notes: "fine" }, [["pass", "npm test: 12 passed"], ["pass", "<title>Site</title> on line 4"], ["unverified", "node is not installed here"]])];
+    const board = await team.startTeam({ goal: "g", directory: "site", source: "owner" });
+    const done = await finished(board.id);
+    expect(done.status).toBe("done");
+    const { PLANNER_BRIEF, withBoxWidth, withPlannedChecks } = await import("@/lib/coding-team-planner");
+    const { SHELL_REVIEWER_BRIEF, withReviewChecks } = await import("@/lib/coding-team-reviewer");
+    expect(starts[0].extraBrief).toBe(withBoxWidth(withPlannedChecks(PLANNER_BRIEF), widthOf(starts[0].extraBrief)));
+    // t1's worker works to the planner's list: as its run's `acceptance`, and in its task text.
+    const [w1] = ofTask("worker", "t1");
+    expect(w1.acceptance).toEqual(CHECKS);
+    expect(String(w1.task)).toContain("Acceptance checks — this task is done when these hold; work to them and verify each before you finish:\n- c1 (test): npm test passes\n- c2 (file): index.html has a <title>\n- c3 (command): node app.js prints ready");
+    // t2 had none: its worker drafts (the runner's brief), nothing is handed to it.
+    const [w2] = ofTask("worker", "t2");
+    expect(w2).not.toHaveProperty("acceptance");
+    expect(String(w2.task)).not.toContain("Acceptance checks");
+    // The reviewer IS the checker: one run, the list in its task, the ask in its brief.
+    const [r1] = ofTask("reviewer", "t1");
+    expect(r1.extraBrief).toBe(withReviewChecks(SHELL_REVIEWER_BRIEF, true));
+    expect(String(r1.task)).toContain("Acceptance checks — this task is done when they hold; answer a result for each beside your verdict:\n- c1 (test): npm test passes");
+    expect(ofTask("reviewer", "t2")[0].extraBrief).toBe(SHELL_REVIEWER_BRIEF);
+    expect(done.runs.filter((r) => r.role === "reviewer")).toHaveLength(2);
+    expect(done.tasks[0].review).toMatchObject({ verdict: "accepted", notes: "fine" });
+    expect(done.tasks[0].acceptance).toMatchObject({
+      given: true,
+      state: "passed",
+      rounds: 1,
+      fixRounds: 0,
+      checkerRunId: "run-00000003",
+      checks: HELD,
+      results: [
+        { id: "c1", result: "pass", evidence: "npm test: 12 passed", checkedAt: expect.any(Number) },
+        { id: "c2", result: "pass", evidence: "<title>Site</title> on line 4", checkedAt: expect.any(Number) },
+        { id: "c3", result: "unverified", evidence: "node is not installed here", checkedAt: expect.any(Number) },
+      ],
+    });
+    expect(done.tasks[1].acceptance).toMatchObject({ given: false, state: "drafting", checks: [] });
+    expect(done.log.map((e) => e.message)).toContain("Task t1's acceptance checks: 2 passed, 1 unverified (its reviewer, run-00000003).");
+  });
+
+  it("rejects on a failed check though the reviewer accepted, asks the round hook with the worker's run, and offers the task ONCE more, its worker told what failed", async () => {
+    await setHook({ action: "fix", round: 1, max: 1 });
+    outcomes = [{ summary: CHECKED_PLAN() }, { summary: "index", filesTouched: ["index.html"] }, { summary: "index again", filesTouched: ["index.html"] }, { summary: "app", filesTouched: ["app.js"] }];
+    reviews = [
+      answer({ verdict: "accepted", notes: "looks fine" }, [["fail", "npm test: 2 of 12 failed (title.test.js)"], ["pass", "ok"], ["pass", "ok"]]),
+      answer({ verdict: "accepted", notes: "" }, [["pass", "npm test: 12 passed"], ["pass", "ok"], ["pass", "ok"]]),
+    ];
+    const board = await team.startTeam({ goal: "g", directory: "site", source: "owner" });
+    const done = await finished(board.id);
+    expect(done.status).toBe("done");
+    expect(hook).toHaveBeenCalledTimes(1);
+    expect(hook).toHaveBeenCalledWith("run-00000002", { source: "checker", openPoint: "c1: npm test passes" });
+    const t1 = done.tasks[0];
+    expect(t1).toMatchObject({ attempts: 2, status: "complete", review: { verdict: "accepted" } });
+    expect(t1.acceptance).toMatchObject({ state: "passed", rounds: 2, fixRounds: 1, checkerRunId: "run-00000005" });
+    const rejected = done.log.filter((e) => e.type === "review").map((e) => e.message)[0];
+    expect(rejected).toBe("Task t1 rejected: Acceptance checks failed (c1):");
+    const again = ofTask("worker", "t1")[1];
+    expect(String(again.task)).toContain("A previous attempt was rejected: Acceptance checks failed (c1):\n- c1: npm test passes — npm test: 2 of 12 failed (title.test.js)");
+    expect(ofTask("worker", "t1")).toHaveLength(2);
+  });
+
+  it("closes the task rejected — no further attempt — when the round hook says stop, with its detail on the board", async () => {
+    await setHook({ action: "stop", rounds: 1, max: 1, detail: "Round cap reached (1 of 1)." });
+    outcomes = [{ summary: CHECKED_PLAN() }, { summary: "index", filesTouched: ["index.html"] }];
+    reviews = [answer({ verdict: "accepted", notes: "" }, [["fail", "2 failed"], ["pass", "ok"], ["pass", "ok"]])];
+    const board = await team.startTeam({ goal: "g", directory: "site", source: "owner" });
+    const done = await finished(board.id);
+    expect(done.status).toBe("failed");
+    const t1 = done.tasks[0];
+    expect(t1).toMatchObject({ status: "rejected", attempts: 1, review: { verdict: "rejected", notes: "Acceptance checks failed (c1):\n- c1: npm test passes — 2 failed\n\nNo further attempt: Round cap reached (1 of 1)." } });
+    expect(t1.acceptance).toMatchObject({ state: "failed", fixRounds: 0, note: "Round cap reached (1 of 1)." });
+    expect(ofTask("worker", "t1")).toHaveLength(1);
+    expect(ofTask("worker", "t2")).toHaveLength(0);
+    expect(done.log.map((e) => e.message)).toContain("Task t1's acceptance checks: 2 passed, 1 failed (its reviewer, run-00000003); the round cap stopped it: Round cap reached (1 of 1).");
+  });
+
+  it("writes nothing for a task held while the round hook was out: no failed record, no spent round, no refused verdict", async () => {
+    const { holdTask } = await import("@/lib/coding-team-board");
+    type Board = Parameters<typeof holdTask>[0];
+    // The live board, as saveBoard last wrote it (it stringifies the board, indented by 2).
+    const stringify = vi.spyOn(JSON, "stringify");
+    const liveBoard = () => stringify.mock.calls.map((c) => c[0] as Board | null).filter((b) => Array.isArray(b?.tasks) && b!.tasks.some((t) => t.task_id === "t2")).at(-1)!;
+    hook = vi.fn(async () => {
+      // Its dependency reopened meanwhile: the task is held (holdDependents).
+      holdTask(liveBoard(), { kind: "system" }, "t2", "t1", "rejected — reopened");
+      return { action: "fix", round: 1, max: 1 };
+    });
+    (await import("@/lib/coding-acceptance-check")).setAcceptanceRoundHook(hook as never);
+    outcomes = [
+      { summary: JSON.stringify([{ task_description: "Scaffold index.html", files_hint: ["index.html"] }, { task_description: "Wire app.js", depends_on: ["t1"], files_hint: ["app.js"], checks: CHECKS }]) },
+      { summary: "index", filesTouched: ["index.html"] },
+      { summary: "app", filesTouched: ["app.js"] },
+      { summary: "app again", filesTouched: ["app.js"] },
+    ];
+    reviews = [
+      { summary: JSON.stringify({ verdict: "accepted", notes: "" }) },
+      answer({ verdict: "accepted", notes: "" }, [["fail", "2 failed"], ["pass", "ok"], ["pass", "ok"]]),
+      answer({ verdict: "accepted", notes: "" }, [["pass", "ok"], ["pass", "ok"], ["pass", "ok"]]),
+    ];
+    let done: Awaited<ReturnType<typeof finished>>;
+    try {
+      const board = await team.startTeam({ goal: "g", directory: "site", source: "owner" });
+      done = await finished(board.id);
+    } finally {
+      stringify.mockRestore();
+    }
+    expect(hook).toHaveBeenCalledTimes(1);
+    expect(done.status).toBe("done");
+    expect(done.alerts).toBe(0);
+    expect(done.tasks[1]).toMatchObject({ status: "complete", holds: 1, review: { verdict: "accepted" } });
+    expect(done.tasks[1].acceptance).toMatchObject({ state: "passed", fixRounds: 0 });
+    expect(done.log.some((e) => /^Task t2's acceptance checks: .*1 failed/.test(e.message))).toBe(false);
+  });
+
+  it("keeps the reviewer's own verdict when its answer holds no result per check — the checks are left unchecked", async () => {
+    outcomes = [{ summary: CHECKED_PLAN() }, { summary: "index", filesTouched: ["index.html"] }, { summary: "index again", filesTouched: ["index.html"] }, { summary: "app", filesTouched: ["app.js"] }];
+    reviews = [{ summary: JSON.stringify({ verdict: "rejected", notes: "index.html has no <title>." }) }];
+    const board = await team.startTeam({ goal: "g", directory: "site", source: "owner" });
+    const done = await finished(board.id);
+    expect(done.status).toBe("done");
+    expect(done.log.filter((e) => e.type === "review").map((e) => e.message)[0]).toBe("Task t1 rejected: index.html has no <title>.");
+    expect(String(ofTask("worker", "t1")[1].task)).toContain("A previous attempt was rejected: index.html has no <title>.");
+    expect(done.log.map((e) => e.message)).toContain("Task t1's acceptance checks were not checked: The checker's answer holds no JSON object with its checks.");
+    // The second reviewer answered the default verdict, with no results either.
+    expect(done.tasks[0].acceptance).toMatchObject({ state: "unchecked", results: [], rounds: 2, fixRounds: 0 });
+  });
+
+  it("in place — a read-only reviewer — takes a check that needs a run as unverified, never a failure", async () => {
+    runner.resolveWorkingDirectory.mockResolvedValue({ directory: "/home/clawbox/clawbox/data/code-projects/site", projectId: "site" });
+    outcomes = [{ summary: CHECKED_PLAN() }, { summary: "index", filesTouched: ["index.html"] }, { summary: "app", filesTouched: ["app.js"] }];
+    reviews = [answer({ verdict: "accepted", notes: "" }, [["fail", "could not run npm test"], ["pass", "<title> is there"], ["fail", "could not run node"]])];
+    const board = await team.startTeam({ goal: "g", projectId: "site", source: "owner" });
+    const done = await finished(board.id);
+    expect(done.status).toBe("done");
+    const { REVIEWER_BRIEF, withReviewChecks } = await import("@/lib/coding-team-reviewer");
+    const [r1] = ofTask("reviewer", "t1");
+    expect(r1).toMatchObject({ readOnly: true, extraBrief: withReviewChecks(REVIEWER_BRIEF, false) });
+    expect(done.tasks[0]).toMatchObject({ attempts: 1, review: { verdict: "accepted" } });
+    expect(done.tasks[0].acceptance?.results.map((r) => r.result)).toEqual(["unverified", "pass", "unverified"]);
+    expect(done.tasks[0].acceptance?.state).toBe("passed");
+  });
+
+  it("in place, does not reject a task only for a check it could not run: unverified is not failed, and the record says unverified", async () => {
+    runner.resolveWorkingDirectory.mockResolvedValue({ directory: "/home/clawbox/clawbox/data/code-projects/site", projectId: "site" });
+    outcomes = [{ summary: CHECKED_PLAN() }, { summary: "index", filesTouched: ["index.html"] }, { summary: "app", filesTouched: ["app.js"] }];
+    // It rejects, and the only failure it reports is the test it could not run
+    // here: it says so, with no finding of its own.
+    reviews = [answer({ verdict: "rejected", notes: "npm test could not be run, so it may not pass", findings: [] }, [["fail", "could not run npm test"], ["pass", "<title> is there"], ["pass", "ok"]])];
+    const board = await team.startTeam({ goal: "g", projectId: "site", source: "owner" });
+    const done = await finished(board.id);
+    expect(done.status).toBe("done");
+    expect(done.tasks[0]).toMatchObject({ attempts: 1, review: { verdict: "accepted" } });
+    expect(done.tasks[0].acceptance?.results.map((r) => r.result)).toEqual(["unverified", "pass", "unverified"]);
+  });
+
+  it("in place, keeps a rejection the reviewer gave on a finding of its own, with no check failed", async () => {
+    runner.resolveWorkingDirectory.mockResolvedValue({ directory: "/home/clawbox/clawbox/data/code-projects/site", projectId: "site" });
+    outcomes = [{ summary: CHECKED_PLAN() }, { summary: "index", filesTouched: ["index.html"] }, { summary: "index again", filesTouched: ["index.html"] }, { summary: "app", filesTouched: ["app.js"] }];
+    reviews = [
+      answer({ verdict: "rejected", notes: "index.html drops the existing footer" }, [["unverified", "cannot run here"], ["pass", "<title> is there"], ["unverified", "cannot run here"]]),
+      answer({ verdict: "accepted", notes: "" }, [["unverified", "cannot run here"], ["pass", "<title> is there"], ["unverified", "cannot run here"]]),
+    ];
+    const board = await team.startTeam({ goal: "g", projectId: "site", source: "owner" });
+    const done = await finished(board.id);
+    expect(done.log.filter((e) => e.type === "review" && e.task_id === "t1").map((e) => e.message)[0]).toMatch(/^Task t1 rejected: index.html drops the existing footer/);
+    expect(done.tasks[0]).toMatchObject({ attempts: 2, review: { verdict: "accepted" } });
+  });
+
+  it("in place, keeps a rejection that names a finding of its own beside a check it could not run: the finding reaches the next worker", async () => {
+    runner.resolveWorkingDirectory.mockResolvedValue({ directory: "/home/clawbox/clawbox/data/code-projects/site", projectId: "site" });
+    outcomes = [{ summary: CHECKED_PLAN() }, { summary: "index", filesTouched: ["index.html"] }, { summary: "index again", filesTouched: ["index.html"] }, { summary: "app", filesTouched: ["app.js"] }];
+    reviews = [
+      answer(
+        { verdict: "rejected", notes: "index.html drops the existing footer; npm test could not be run here", findings: ["index.html drops the existing footer"] },
+        [["fail", "could not run npm test"], ["pass", "<title> is there"], ["pass", "ok"]],
+      ),
+      answer({ verdict: "accepted", notes: "", findings: [] }, [["unverified", "cannot run here"], ["pass", "<title> is there"], ["unverified", "cannot run here"]]),
+    ];
+    const board = await team.startTeam({ goal: "g", projectId: "site", source: "owner" });
+    const done = await finished(board.id);
+    expect(done.log.filter((e) => e.type === "review" && e.task_id === "t1").map((e) => e.message)[0]).toMatch(/^Task t1 rejected: index.html drops the existing footer/);
+    expect(String(ofTask("worker", "t1")[1].task)).toContain("A previous attempt was rejected: index.html drops the existing footer");
+    // The checks it could not run are on the record as unverified, not failed.
+    expect(done.log.map((e) => e.message)).toContain("Task t1's acceptance checks: 1 passed, 2 unverified (its reviewer, run-00000003).");
+    expect(done.tasks[0]).toMatchObject({ attempts: 2, review: { verdict: "accepted" } });
+  });
+
+  it("in place, keeps the rejection of an answer that does not say whether it found anything of its own (no findings list)", async () => {
+    runner.resolveWorkingDirectory.mockResolvedValue({ directory: "/home/clawbox/clawbox/data/code-projects/site", projectId: "site" });
+    outcomes = [{ summary: CHECKED_PLAN() }, { summary: "index", filesTouched: ["index.html"] }, { summary: "index again", filesTouched: ["index.html"] }, { summary: "app", filesTouched: ["app.js"] }];
+    reviews = [
+      answer({ verdict: "rejected", notes: "index.html drops the existing footer" }, [["fail", "could not run npm test"], ["pass", "<title> is there"], ["pass", "ok"]]),
+      answer({ verdict: "accepted", notes: "" }, [["unverified", "cannot run here"], ["pass", "<title> is there"], ["unverified", "cannot run here"]]),
+    ];
+    const board = await team.startTeam({ goal: "g", projectId: "site", source: "owner" });
+    const done = await finished(board.id);
+    expect(done.log.filter((e) => e.type === "review" && e.task_id === "t1").map((e) => e.message)[0]).toMatch(/^Task t1 rejected: index.html drops the existing footer/);
+    expect(done.tasks[0]).toMatchObject({ attempts: 2, review: { verdict: "accepted" } });
+  });
+
+  it("copies the list a worker drafted onto its task when it settles, and its reviewer judges it", async () => {
+    const drafted = { minFiles: 3, given: false, checks: HELD, state: "ready", results: [], rounds: 0, fixRounds: 0, checkerRunId: null, checkedAt: null, note: null, chain: null, checkout: null };
+    // At the owner's size (3 files): a drafted list below it is no part of the review.
+    outcomes = [{ summary: PLAN }, { summary: "index", filesTouched: ["index.html", "style.css", "logo.svg"], acceptance: drafted }, { summary: "app", filesTouched: ["app.js"] }];
+    reviews = [answer({ verdict: "accepted", notes: "" }, [["pass", "ok"], ["pass", "ok"], ["pass", "ok"]])];
+    const board = await team.startTeam({ goal: "g", directory: "site", source: "owner" });
+    const done = await finished(board.id);
+    expect(done.status).toBe("done");
+    expect(done.log.map((e) => e.message)).toContain("Task t1's worker (run-00000002) drafted 3 acceptance checks; they are the task's now.");
+    expect(String(ofTask("reviewer", "t1")[0].task)).toContain("- c3 (command): node app.js prints ready");
+    expect(done.tasks[0].acceptance).toMatchObject({ given: false, state: "passed", checks: HELD });
+    expect(done.tasks[1].acceptance).toMatchObject({ state: "drafting", checks: [] });
+  });
+
+  it("leaves a drafted list below the owner's size as it was when the reviewer does not finish: no unchecked record, no checker named", async () => {
+    const drafted = { minFiles: 3, given: false, checks: HELD, state: "ready", results: [], rounds: 0, fixRounds: 0, checkerRunId: null, checkedAt: null, note: null, chain: null, checkout: null };
+    outcomes = [{ summary: PLAN }, { summary: "index", filesTouched: ["index.html"], acceptance: drafted }, { summary: "app", filesTouched: ["app.js"] }];
+    reviews = [{ status: "failed" }];
+    const board = await team.startTeam({ goal: "g", directory: "site", source: "owner" });
+    const done = await finished(board.id);
+    expect(done.tasks[0].review?.notes).toBe("Accepted by rule: the reviewer did not finish.");
+    expect(done.tasks[0].acceptance).toMatchObject({ state: "ready", results: [], rounds: 0, checkerRunId: null });
+  });
+
+  it("leaves a drafted list below the owner's size out of the review: the reviewer is not asked for it, and the verdict is its own", async () => {
+    const drafted = { minFiles: 3, given: false, checks: HELD, state: "ready", results: [], rounds: 0, fixRounds: 0, checkerRunId: null, checkedAt: null, note: null, chain: null, checkout: null };
+    outcomes = [{ summary: PLAN }, { summary: "index", filesTouched: ["index.html"], acceptance: drafted }, { summary: "app", filesTouched: ["app.js"] }];
+    reviews = [answer({ verdict: "accepted", notes: "" }, [["pass", "ok"], ["fail", "no title"], ["pass", "ok"]])];
+    const board = await team.startTeam({ goal: "g", directory: "site", source: "owner" });
+    const done = await finished(board.id);
+    expect(done.status).toBe("done");
+    expect(String(ofTask("reviewer", "t1")[0].task)).not.toContain("Acceptance checks");
+    expect(done.tasks[0]).toMatchObject({ attempts: 1, review: { verdict: "accepted" }, acceptance: { state: "ready", results: [] } });
+  });
+
+  it("says on the board which of the plan's lists were dropped — the plan stands, those workers draft", async () => {
+    outcomes = [{ summary: JSON.stringify([{ task_description: "Scaffold index.html", files_hint: ["index.html"], checks: CHECKS.slice(0, 2) }, { task_description: "Wire app.js", depends_on: ["t1"], files_hint: ["app.js"] }]) }, { summary: "a", filesTouched: ["index.html"] }, { summary: "b", filesTouched: ["app.js"] }];
+    const board = await team.startTeam({ goal: "g", directory: "site", source: "owner" });
+    const done = await finished(board.id);
+    expect(done.status).toBe("done");
+    expect(done.log.map((e) => e.message)).toContain("Acceptance checks left out of the plan, so each of these tasks' workers drafts its own: t1 (The draft must hold 3 to 5 checks).");
+    expect(done.tasks[0].acceptance).toMatchObject({ given: false, state: "drafting", checks: [] });
+    expect(done.alerts).toBe(0);
+  });
+
+  describe("under review \"final\" or \"none\"", () => {
+    it("starts a checker for a task the planner gave a list — on the checker's brief, in the review checkout — whose failed check rejects and re-offers it once", async () => {
+      outcomes = [{ summary: CHECKED_PLAN({ parallelism: 1, review: "final", rationale: "" }) }, { summary: "index", filesTouched: ["index.html"] }, { summary: "index again", filesTouched: ["index.html"] }, { summary: "app", filesTouched: ["app.js"] }];
+      reviews = [
+        answer(null, [["pass", "ok"], ["fail", "index.html has no <title>"], ["pass", "ok"]]),
+        answer(null, [["pass", "ok"], ["pass", "<title>Site</title>"], ["pass", "ok"]]),
+      ];
+      const board = await team.startTeam({ goal: "g", directory: "site", source: "owner" });
+      const done = await finished(board.id);
+      expect(done.status).toBe("done");
+      expect(starts.map(roleOf)).toEqual(["planner", "worker", "reviewer", "worker", "reviewer", "worker", "reviewer"]);
+      const { CHECKER_BRIEF } = await import("@/lib/coding-acceptance");
+      const [c1] = ofTask("reviewer", "t1");
+      expect(c1).toMatchObject({ extraBrief: CHECKER_BRIEF, directory: "/home/clawbox/Projects/site/.clawbox/worktrees/review-t1-1", projectId: null });
+      expect(c1).not.toHaveProperty("readOnly");
+      expect(String(c1.task)).toMatch(/^Acceptance check of run-00000002\. Check each of these against the finished work/);
+      expect(String(c1.task)).toContain(`a throwaway checkout of the run's branch clawbox/${board.id}`);
+      expect(done.log.filter((e) => e.type === "review").map((e) => e.message)[0]).toBe("Task t1 rejected: Acceptance checks failed (c2):");
+      expect(String(ofTask("worker", "t1")[1].task)).toContain("A previous attempt was rejected: Acceptance checks failed (c2):\n- c2: index.html has a <title> — index.html has no <title>");
+      expect(done.tasks[0]).toMatchObject({ attempts: 2, review: { verdict: "accepted", notes: "Its acceptance checks passed: 3 passed. The team's final review checks the merged result." } });
+      expect(done.tasks[0].acceptance).toMatchObject({ state: "passed", rounds: 2, fixRounds: 1 });
+      // t2 holds no list: the rule, as today, and no checker.
+      expect(done.tasks[1].review?.notes).toBe("Accepted by rule; the team's final review checks the merged result.");
+      expect(done.finalReview).toMatchObject({ verdict: "accepted" });
+    });
+
+    it("writes no failed record for an attempt the owner stopped while the round hook was being asked", async () => {
+      outcomes = [{ summary: CHECKED_PLAN({ parallelism: 1, review: "final", rationale: "" }) }, { summary: "index", filesTouched: ["index.html"] }, { summary: "index again", filesTouched: ["index.html"] }, { summary: "app", filesTouched: ["app.js"] }];
+      reviews = [answer(null, [["pass", "ok"], ["fail", "index.html has no <title>"], ["pass", "ok"]])];
+      let boardId = "";
+      // The owner presses Stop while the hook is out.
+      hook = vi.fn(async () => {
+        team.stopTeam(boardId);
+        return { action: "off" };
+      });
+      (await import("@/lib/coding-acceptance-check")).setAcceptanceRoundHook(hook as never);
+      const board = await team.startTeam({ goal: "g", directory: "site", source: "owner" });
+      boardId = board.id;
+      const done = await finished(board.id);
+      expect(done.status).toBe("stopped");
+      expect(hook).toHaveBeenCalledTimes(1);
+      expect(done.tasks[0].acceptance?.state).not.toBe("failed");
+      expect(done.log.map((e) => e.message).some((m) => /acceptance checks: .*1 failed/.test(m))).toBe(false);
+    });
+
+    it("checks a fix of failed checks again whatever its size: a list that failed stays required until it is judged", async () => {
+      const drafted = { minFiles: 3, given: false, checks: HELD, state: "ready", results: [], rounds: 0, fixRounds: 0, checkerRunId: null, checkedAt: null, note: null, chain: null, checkout: null };
+      outcomes = [
+        { summary: JSON.stringify({ shape: { parallelism: 1, review: "none", rationale: "" }, tasks: JSON.parse(PLAN) }) },
+        { summary: "index", filesTouched: ["index.html", "style.css", "logo.svg"], acceptance: drafted },
+        // The fix changes one file only.
+        { summary: "index fixed", filesTouched: ["index.html"] },
+        { summary: "app", filesTouched: ["app.js"] },
+      ];
+      reviews = [answer(null, [["fail", "2 failed"], ["pass", "ok"], ["pass", "ok"]]), answer(null, [["pass", "ok"], ["pass", "ok"], ["pass", "ok"]])];
+      const board = await team.startTeam({ goal: "g", directory: "site", source: "owner" });
+      const done = await finished(board.id);
+      expect(ofTask("reviewer", "t1")).toHaveLength(2);
+      expect(done.tasks[0]).toMatchObject({ attempts: 2, acceptance: { state: "passed" } });
+      expect(done.tasks[0].review?.notes).not.toMatch(/^Accepted by rule/);
+    });
+
+    it("starts one for a drafted list only when its worker changed at least the owner's number of files", async () => {
+      const drafted = { minFiles: 3, given: false, checks: HELD, state: "ready", results: [], rounds: 0, fixRounds: 0, checkerRunId: null, checkedAt: null, note: null, chain: null, checkout: null };
+      outcomes = [
+        { summary: JSON.stringify({ shape: { parallelism: 1, review: "none", rationale: "" }, tasks: JSON.parse(PLAN) }) },
+        { summary: "index", filesTouched: ["index.html"], acceptance: drafted },
+        { summary: "app", filesTouched: ["app.js", "lib/a.js", "lib/b.js"], acceptance: drafted },
+      ];
+      reviews = [answer(null, [["pass", "ok"], ["pass", "ok"], ["unverified", "no node"]])];
+      const board = await team.startTeam({ goal: "g", directory: "site", source: "owner" });
+      const done = await finished(board.id);
+      expect(done.status).toBe("done");
+      expect(starts.map(roleOf)).toEqual(["planner", "worker", "worker", "reviewer"]);
+      expect(ofTask("reviewer", "t2")).toHaveLength(1);
+      expect(done.tasks[0]).toMatchObject({ review: { notes: "Accepted by rule: the plan asked for no reviewer run." }, acceptance: { state: "ready", checks: HELD } });
+      expect(done.tasks[1]).toMatchObject({ review: { notes: "Its acceptance checks passed: 2 passed, 1 unverified. The plan asked for no reviewer run." }, acceptance: { state: "passed" } });
+    });
+
+    it("checks a given list in place, read-only, where the team has no branch to check out: a check that needs a run is unverified", async () => {
+      runner.resolveWorkingDirectory.mockResolvedValue({ directory: "/home/clawbox/clawbox/data/code-projects/site", projectId: "site" });
+      outcomes = [{ summary: CHECKED_PLAN({ parallelism: 1, review: "none", rationale: "" }) }, { summary: "index", filesTouched: ["index.html"] }, { summary: "app", filesTouched: ["app.js"] }];
+      reviews = [answer(null, [["pass", "ok"], ["pass", "index.html has <title>Site</title>"], ["pass", "ok"]])];
+      const board = await team.startTeam({ goal: "g", projectId: "site", source: "owner" });
+      const done = await finished(board.id);
+      expect(done.status).toBe("done");
+      expect(starts.map(roleOf)).toEqual(["planner", "worker", "reviewer", "worker"]);
+      const [checker] = ofTask("reviewer", "t1");
+      expect(checker).toMatchObject({ readOnly: true, directory: "/home/clawbox/clawbox/data/code-projects/site" });
+      expect(String(checker.task)).toContain("which you may only read");
+      expect(done.tasks[0].acceptance?.results.map((r) => r.result)).toEqual(["unverified", "pass", "unverified"]);
+      expect(done.tasks[0]).toMatchObject({ review: { verdict: "accepted" }, acceptance: { given: true, state: "passed" } });
+    });
+
+    it("rejects a task in place when its file check fails, with no branch to check out", async () => {
+      runner.resolveWorkingDirectory.mockResolvedValue({ directory: "/home/clawbox/clawbox/data/code-projects/site", projectId: "site" });
+      outcomes = [{ summary: CHECKED_PLAN({ parallelism: 1, review: "none", rationale: "" }) }, { summary: "index", filesTouched: ["index.html"] }, { summary: "index again", filesTouched: ["index.html"] }, { summary: "app", filesTouched: ["app.js"] }];
+      reviews = [answer(null, [["pass", "ok"], ["fail", "index.html has no <title>"], ["pass", "ok"]]), answer(null, [["pass", "ok"], ["pass", "now it has"], ["pass", "ok"]])];
+      const board = await team.startTeam({ goal: "g", projectId: "site", source: "owner" });
+      const done = await finished(board.id);
+      expect(done.log.map((e) => e.message)).toEqual(expect.arrayContaining([expect.stringMatching(/^Task t1 rejected: Acceptance checks failed \(c2\)/)]));
+      expect(done.tasks[0]).toMatchObject({ attempts: 2, review: { verdict: "accepted" } });
+    });
+  });
+
+  it("hands a one-task plan's checks to its one run, and takes back what that run's own checker found", async () => {
+    inSite();
+    const ran = { minFiles: 3, given: true, checks: HELD.map((c) => ({ ...c, origin: "owner" })), state: "passed", results: HELD.map((c) => ({ id: c.id, result: "pass", evidence: "ok", checkedAt: 7 })), rounds: 1, fixRounds: 0, checkerRunId: "run-0000000a", checkedAt: 7, note: null, chain: null, checkout: null };
+    outcomes = [
+      { summary: JSON.stringify([{ task_description: "Scaffold index.html", files_hint: ["index.html"], checks: CHECKS }]) },
+      { summary: "Built index.html.", filesTouched: [`${site}/index.html`], writes: { "index.html": "<title>Site</title>" }, acceptance: ran },
+    ];
+    const board = await team.startTeam({ goal: "Scaffold the site", directory: "site", source: "owner" });
+    const done = await finished(board.id);
+    expect(done.status).toBe("done");
+    expect(done.singleRun).toBe(true);
+    const single = starts[1];
+    expect(single.team).toBeUndefined();
+    expect(single.acceptance).toEqual(CHECKS);
+    // The planner's checks keep their origin on the task; the results are the run's.
+    expect(done.tasks[0].acceptance).toEqual({ ...ran, checks: HELD });
+  });
+
+  /**
+   * The one run of a one-task plan settles `completed` while its own checker
+   * is still to look: what that checker leaves — a fix round, a run that gave
+   * up on its checks — comes after the status the team's first look took, and
+   * is what the team judges.
+   */
+  describe("a one-task plan's run whose checker carries its settle on", () => {
+    const checking = { minFiles: 3, given: true, checks: HELD, state: "checking", results: [], rounds: 0, fixRounds: 0, checkerRunId: null, checkedAt: null, note: null, chain: null, checkout: null };
+    const results = (c2: [string, string]) => [
+      { id: "c1", result: "pass", evidence: "ok", checkedAt: 9 },
+      { id: "c2", result: c2[0], evidence: c2[1], checkedAt: 9 },
+      { id: "c3", result: "pass", evidence: "ok", checkedAt: 9 },
+    ];
+    const ONE_TASK = JSON.stringify([{ task_description: "Scaffold index.html", files_hint: ["index.html"], checks: CHECKS }]);
+
+    it("rejects the task when the run gave up on its checks — the failed ones named with their evidence, no further attempt, the team failed", async () => {
+      inSite();
+      await setHook({ action: "fix", round: 1, max: 1 });
+      outcomes = [{ summary: ONE_TASK }, { summary: "Built index.html.", filesTouched: [`${site}/index.html`], writes: { "index.html": "<h1>Site</h1>" }, acceptance: checking }];
+      const gaveUp = "Acceptance checks still failing after a fix round: c2 (index.html has a <title>). This is not finished. Resume it to carry on in the same session.";
+      runner.waitForRunHome.mockImplementation(async (id: string) => {
+        const run = runs.get(id);
+        // Its checker, after the fix round: c2 still fails, and the run gave up.
+        if (run?.acceptance) Object.assign(run, { status: "gave_up", error: gaveUp, acceptance: { ...checking, state: "failed", rounds: 2, fixRounds: 1, checkerRunId: "run-0000000b", checkedAt: 9, results: results(["fail", "index.html has no <title>"]) } });
+        return run ?? null;
+      });
+      // Every board write as written (saveBoard stringifies the board, indented by 2).
+      const stringify = vi.spyOn(JSON, "stringify");
+      const board = await team.startTeam({ goal: "Scaffold the site", directory: "site", source: "owner" });
+      const done = await finished(board.id);
+      const written = stringify.mock.calls.flatMap((c, i) => (c[1] === null && c[2] === 2 && Array.isArray((c[0] as { tasks?: unknown } | null)?.tasks) ? [JSON.parse(String(stringify.mock.results[i].value)) as { tasks: Array<{ task_id: string; status: string; review: { verdict: string } | null }> }] : []));
+      stringify.mockRestore();
+      expect(done.singleRun).toBe(true);
+      expect(done.status).toBe("failed");
+      expect(done.error).toBe("The run for the plan's one task (run-00000002) finished, but its acceptance checks failed: c2. It can be resumed to carry on.");
+      expect(done.tasks[0]).toMatchObject({ status: "rejected", review: { verdict: "rejected", notes: `Acceptance checks failed (c2):\n- c2: index.html has a <title> — index.html has no <title>\n\nNo further attempt: ${gaveUp}` } });
+      expect(done.tasks[0].acceptance).toMatchObject({ state: "failed", fixRounds: 1, checks: HELD });
+      expect(done.log.map((e) => e.message)).toContain("Task t1 rejected: Acceptance checks failed (c2):");
+      // Closed in the rejection's own write: no board on disk ever offers it again.
+      expect(written.some((b) => b.tasks.some((t) => t.task_id === "t1" && t.status === "rejected"))).toBe(true);
+      expect(written.some((b) => b.tasks.some((t) => t.task_id === "t1" && t.status === "pending" && t.review?.verdict === "rejected"))).toBe(false);
+      // The run's own checker asked the round hook with the run's id: the team asks nothing more, and starts nothing more.
+      expect(hook).not.toHaveBeenCalled();
+      expect(starts).toHaveLength(2);
+    });
+
+    it("names the failed checks of a run that had already given up on them when the team first looked (a restart)", async () => {
+      inSite();
+      const gaveUp = "Acceptance checks still failing after a fix round: c2 (index.html has a <title>). This is not finished. Resume it to carry on in the same session.";
+      outcomes = [{ summary: ONE_TASK }, {
+        status: "gave_up", summary: "Built index.html.", error: gaveUp, filesTouched: [`${site}/index.html`], writes: { "index.html": "<h1>Site</h1>" },
+        acceptance: { ...checking, state: "failed", rounds: 2, fixRounds: 1, checkerRunId: "run-0000000b", checkedAt: 9, results: results(["fail", "index.html has no <title>"]) },
+      }];
+      const board = await team.startTeam({ goal: "Scaffold the site", directory: "site", source: "owner" });
+      const done = await finished(board.id);
+      expect(done.status).toBe("failed");
+      expect(done.error).toBe("The run for the plan's one task (run-00000002) finished, but its acceptance checks failed: c2. It can be resumed to carry on.");
+      expect(done.tasks[0]).toMatchObject({ status: "rejected", review: { verdict: "rejected" } });
+      expect(done.tasks[0].review?.notes).toContain("- c2: index.html has a <title> — index.html has no <title>");
+    });
+
+    it("waits out a fix round still going when the wait ran out, and judges the run as its checker left it", async () => {
+      inSite();
+      outcomes = [{ summary: ONE_TASK }, { summary: "Built index.html.", filesTouched: [`${site}/index.html`], writes: { "index.html": "<h1>Site</h1>" }, acceptance: checking }];
+      let looks = 0;
+      runner.waitForRunHome.mockImplementation(async (id: string) => {
+        const run = runs.get(id);
+        looks += 1;
+        if (run && looks === 1) {
+          // The wait ran out in the fix round: the run is back at work, and settles with its checks passing.
+          outcomes[1] = { summary: "Fixed the <title>.", writes: { "index.html": "<title>Site</title>" }, acceptance: { ...checking, state: "passed", rounds: 2, fixRounds: 1, checkerRunId: "run-0000000b", checkedAt: 9, results: results(["pass", "<title>Site</title>"]) } };
+          Object.assign(run, { status: "running", waits: 0, acceptance: { ...checking, state: "fixing", rounds: 1, fixRounds: 1 } });
+        }
+        return run ?? null;
+      });
+      const board = await team.startTeam({ goal: "Scaffold the site", directory: "site", source: "owner" });
+      const done = await finished(board.id);
+      expect(looks).toBe(2);
+      expect(done.status).toBe("done");
+      expect(done.tasks[0]).toMatchObject({ status: "complete", result: "Fixed the <title>.", review: { verdict: "accepted" } });
+      expect(done.tasks[0].acceptance).toMatchObject({ state: "passed", rounds: 2, fixRounds: 1 });
+    });
+
+    it("never accepts the task while its run is still landing — checks passed, the chain still opening its pull request — when the waits run out", async () => {
+      inSite();
+      const passed = { ...checking, state: "passed", rounds: 1, checkerRunId: "run-0000000b", checkedAt: 9, results: results(["pass", "<title>Site</title>"]) };
+      outcomes = [{ summary: ONE_TASK }, { summary: "Built index.html.", filesTouched: [`${site}/index.html`], writes: { "index.html": "<title>Site</title>" }, acceptance: passed }];
+      runner.waitForRunHome.mockImplementation(async (id: string) => runs.get(id) ?? null);
+      runner.runChainOpen.mockImplementation(() => true);
+      const board = await team.startTeam({ goal: "Scaffold the site", directory: "site", source: "owner" });
+      const done = await finished(board.id);
+      expect(done.status).not.toBe("done");
+      expect(done.tasks[0].review?.verdict).not.toBe("accepted");
+      expect(done.tasks[0].result).toMatch(/still landing/);
+    });
+
+    it("never accepts the task while its checks are still being checked when the waits run out", async () => {
+      inSite();
+      outcomes = [{ summary: ONE_TASK }, { summary: "Built index.html.", filesTouched: [`${site}/index.html`], writes: { "index.html": "<title>Site</title>" }, acceptance: checking }];
+      // Every wait runs out with the checker still at work: completed, checking.
+      runner.waitForRunHome.mockImplementation(async (id: string) => runs.get(id) ?? null);
+      const board = await team.startTeam({ goal: "Scaffold the site", directory: "site", source: "owner" });
+      const done = await finished(board.id);
+      expect(done.status).not.toBe("done");
+      expect(done.tasks[0].status).not.toBe("complete");
+      expect(done.tasks[0].review?.verdict).not.toBe("accepted");
+      expect(done.tasks[0].result).toMatch(/still being checked/);
+    });
+
+    it("fails the task as an unfinished run when its fix round ended without a verdict on the checks", async () => {
+      inSite();
+      outcomes = [{ summary: ONE_TASK }, { summary: "Built index.html.", filesTouched: [`${site}/index.html`], writes: { "index.html": "<h1>Site</h1>" }, acceptance: checking }];
+      runner.waitForRunHome.mockImplementation(async (id: string) => {
+        const run = runs.get(id);
+        if (run?.acceptance) Object.assign(run, { status: "failed", summary: null, error: "Claude Code exited with code 1 after 900 tokens without reporting a result.", acceptance: { ...checking, state: "fixing", rounds: 1, fixRounds: 1 } });
+        return run ?? null;
+      });
+      const board = await team.startTeam({ goal: "Scaffold the site", directory: "site", source: "owner" });
+      const done = await finished(board.id);
+      expect(done.status).toBe("failed");
+      expect(done.error).toMatch(/^The run for the plan's one task did not finish: Claude Code exited with code 1 after 900 tokens/);
+      expect(done.tasks[0]).toMatchObject({ status: "failed", result: "Claude Code exited with code 1 after 900 tokens without reporting a result." });
+      expect(done.tasks[0].review).toBeFalsy();
+      expect(runner.waitForRunHome).toHaveBeenCalledTimes(1);
+    });
   });
 });
