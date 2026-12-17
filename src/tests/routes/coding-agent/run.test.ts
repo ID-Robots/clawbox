@@ -9,6 +9,9 @@
  * it answers 202 at once rather than waiting for the run, and that it labels
  * who asked — the owner's cookie or the agent's bearer.
  */
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { installSessionFixture, type SessionFixture } from "@/tests/helpers/session";
 import { saveEnv } from "@/tests/helpers/env";
@@ -198,6 +201,21 @@ describe("a hand-off from the local chat model (TASK-3583)", () => {
     // Under the local-only AI lock: an explicit local run in a folder the box has reaches the local runner.
     expect((await POST(req({ auth: "bearer", body: { task: "Build a cube", provider: "local", directory: "site" } }))).status).toBe(202);
     expect(startRun).toHaveBeenLastCalledWith(expect.objectContaining({ provider: "local", directory: "site" }));
+  });
+
+  it("removes the empty folder it made when the run is refused (TASK-3614)", async () => {
+    const base = fs.mkdtempSync(path.join(os.tmpdir(), "handoff-refused-"));
+    try {
+      const made = path.join(base, "build-a-cube");
+      fs.mkdirSync(made);
+      handoff.chatOnLocalModel.mockResolvedValue(true);
+      handoff.settleLocalHandoff.mockResolvedValue({ ok: true, projectId: null, directory: made, provider: "clawbox-ai", model: undefined, madeFolder: made });
+      startRun.mockRejectedValueOnce(new CodingAgentError("disabled", "The coding agent is switched off."));
+      expect((await POST(req({ auth: "bearer", body: { task: "Build a cube" } }))).status).toBe(409);
+      expect(fs.existsSync(made)).toBe(false);
+    } finally {
+      fs.rmSync(base, { recursive: true, force: true });
+    }
   });
 
   it("answers a hand-off that fails on the disk with a JSON 500, before any run", async () => {

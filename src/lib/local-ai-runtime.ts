@@ -727,6 +727,22 @@ export async function standByLocalChatModelSoon(delayMs = MAKE_ROOM_STANDBY_MS):
   return true;
 }
 
+/**
+ * The chat is back on the on-device model (TASK-3614): the window
+ * {@link standByLocalChatModelSoon} opened ends, so the model keeps the
+ * ordinary standby again — a soon stop already armed included — instead of
+ * unloading after every idle gap of MAKE_ROOM_STANDBY_MS. Answers whether a
+ * window was open.
+ */
+export function endMakeRoomWindow(): boolean {
+  const state = runtimeStates.llamacpp;
+  if (Date.now() >= state.makeRoomUntil) return false;
+  state.makeRoomUntil = 0;
+  if (state.idleTimer) scheduleIdleStop("llamacpp");
+  console.log("[local-ai-runtime] the chat is back on the local model: its make-room window ended");
+  return true;
+}
+
 /** Is the Ollama server answering right now? */
 export async function isOllamaRunning(): Promise<boolean> {
   return isOllamaReachable();
