@@ -58,14 +58,18 @@ const INLINE_TAGS = new Set([
   "span", "font", "small", "big", "u", "s", "strike", "del", "ins", "mark", "abbr", "cite", "q", "samp", "var", "tt",
 ]);
 /**
- * HTML tags that also read as placeholders in prose ("--add-label <label>"):
- * taken as tags only when written as HTML. Not drawn as themselves.
+ * HTML tags that also read as placeholders in prose ("--add-label <label>",
+ * "cp <source> <dest>", "returns <code> on failure"): taken as tags only when
+ * written as HTML, with attributes or closed somewhere in the text. The rarer
+ * ones are not drawn as themselves; those also in the lists above are, once
+ * taken as tags.
  */
 const PROSE_LIKE_TAGS = new Set([
   "button", "label", "input", "select", "option", "optgroup", "datalist", "textarea", "output", "meter", "progress",
   "time", "data", "dfn", "bdi", "bdo", "ruby", "rt", "rp", "video", "audio", "canvas", "track", "map", "area",
   "colgroup", "col", "title", "meta", "link", "base", "param", "slot",
   "form", "fieldset", "legend", "dialog", "menu", "hgroup", "search", "caption", "html", "head", "body",
+  "source", "code", "main", "header", "footer", "nav", "section", "summary", "p", "a", "s",
 ]);
 /** Dropped with everything inside them. */
 const DROPPED_TAGS = new Set(["script", "style", "iframe", "object", "embed", "noscript", "template", "svg", "math"]);
@@ -158,41 +162,12 @@ function readTag(text: string, at: number) {
 const NESTING_DROPPED_TAGS = new Set(["template", "object", "svg", "math"]);
 
 /**
- * The names of the closing tags written outside comments, fenced code and
- * code spans: a `</label>` in an example must not make a `<label>` in a
- * sentence read as HTML.
+ * The text as a tree of known tags; everything else is text. `closedLater`
+ * names the tags the text closes somewhere — `closings` of a first pass, so
+ * that only a closing tag this tokenizer reads as a tag counts: never one in a
+ * comment, a fenced block or a code span, whichever of them opens first.
  */
-function closingTagNames(text: string): Set<string> {
-  let prose = "";
-  for (let at = 0; ;) {
-    const open = text.indexOf("<!--", at);
-    const close = open === -1 ? null : /--!?>/g;
-    if (close) close.lastIndex = open + 2;
-    const end = close?.exec(text);
-    // A comment that never closes is text, as the tokenizer reads it.
-    if (!end) {
-      prose += text.slice(at);
-      break;
-    }
-    prose += text.slice(at, open) + text.slice(open, end.index).replace(/[^\n]/g, "");
-    at = end.index + end[0].length;
-  }
-  const names = new Set<string>();
-  let fence: string | null = null;
-  for (const line of prose.split("\n")) {
-    if (fence) {
-      if (closesFence(line, fence)) fence = null;
-      continue;
-    }
-    fence = FENCE_RE.exec(line)?.[1] ?? null;
-    if (fence) continue;
-    for (const m of line.replace(/```[^\n]*?```|`[^`\n]+`/g, "").matchAll(/<\/([a-zA-Z][a-zA-Z0-9-]*)\s*>/g)) names.add(m[1].toLowerCase());
-  }
-  return names;
-}
-
-/** The text as a tree of known tags; everything else is text. */
-function parseHtml(text: string): HtmlNode[] {
+function parseHtml(text: string, closedLater = new Set<string>()): { nodes: HtmlNode[]; closings: Set<string> } {
   const root: HtmlElement = { tag: "", attrs: {}, children: [] };
   const stack = [root];
   const top = () => stack[stack.length - 1];
@@ -213,7 +188,7 @@ function parseHtml(text: string): HtmlNode[] {
     searches.set(pattern.source, { pattern, from, match });
     return match;
   };
-  const closedLater = closingTagNames(text);
+  const closings = new Set<string>();
   // Where each nesting dropped element ends, by where it starts: one pass per tag name.
   const balancedEnds = new Map<string, Map<number, number>>();
   const balancedEnd = (name: string, start: number) => {
@@ -221,7 +196,19 @@ function parseHtml(text: string): HtmlNode[] {
     if (!ends) {
       ends = new Map();
       const open: number[] = [];
-      for (const m of text.matchAll(new RegExp(`<(/?)${name}(?=[\\s/>])[^<>]*>`, "gi"))) {
+      const pattern = new RegExp(`<!--|<(/?)${name}(?=[\\s/>])[^<>]*>`, "gi");
+      let commentsClose = true;
+      for (let m: RegExpExecArray | null; (m = pattern.exec(text)) !== null;) {
+        if (m[0] === "<!--") {
+          // What a comment holds does not count; one that never closes is text.
+          if (!commentsClose) continue;
+          const end = /--!?>/g;
+          end.lastIndex = m.index + 2;
+          const found = end.exec(text);
+          if (found) pattern.lastIndex = found.index + found[0].length;
+          else commentsClose = false;
+          continue;
+        }
         if (m[1]) {
           const from = open.pop();
           if (from !== undefined) ends.set(from, (m.index ?? 0) + m[0].length);
@@ -307,6 +294,7 @@ function parseHtml(text: string): HtmlNode[] {
       }
     }
     const tag = readTag(text, at);
+    if (tag?.closing) closings.add(tag.name);
     const written = tag && PROSE_LIKE_TAGS.has(tag.name)
       ? (tag.closing ? stack.some((element) => element.tag === tag.name) : tag.hasAttrs || (!VOID_TAGS.has(tag.name) && closedLater.has(tag.name)))
       : Boolean(tag);
@@ -370,7 +358,7 @@ function parseHtml(text: string): HtmlNode[] {
     }
   }
   flush();
-  return root.children;
+  return { nodes: root.children, closings };
 }
 
 /** `<NNN>`: an inline element held in a stretch of Markdown. The `<` ends a bare URL before it. */
@@ -622,5 +610,7 @@ function renderElement(element: HtmlElement, key: string, tableLabel: string, ra
 /** renderText for a run's summary, with the HTML in it drawn (see the top of this file). */
 export function renderSummaryText(text: string, tableLabel = "Table"): React.ReactNode {
   // The placeholder characters are this renderer's own: never taken from the text.
-  return renderNodes(parseHtml(text.replace(/[\ue000\ue001]/g, "\ufffd")), "block", "html", tableLabel);
+  const clean = text.replace(/[\ue000\ue001]/g, "\ufffd");
+  // Read twice: the first pass finds the tags the text closes, for the prose-like ones.
+  return renderNodes(parseHtml(clean, parseHtml(clean).closings).nodes, "block", "html", tableLabel);
 }

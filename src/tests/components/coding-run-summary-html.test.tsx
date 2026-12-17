@@ -203,6 +203,30 @@ describe("a run summary's HTML, edge cases", () => {
     expect(drawn("<template><template>Inner</template>Hidden</template>Visible").textContent).toBe("Visible");
   });
 
+  it("does not balance a dropped element on a closing tag inside a comment", () => {
+    expect(drawn("<template><template><!-- </template> -->Inner</template>Hidden</template>Visible").textContent).toBe("Visible");
+  });
+
+  it("does not count a closing tag in a fence that a comment opener sits in", () => {
+    const box = drawn("Use <label>.\n```\n<!--\n```\n-->\n```\n</label>\n```");
+    expect(box.textContent).toContain("Use <label>.");
+  });
+
+  it("keeps placeholder-prone tag names in prose as words, and real HTML as HTML", () => {
+    expect(drawn("cp <source> <dest>").textContent).toBe("cp <source> <dest>");
+    expect(drawn("git push origin <main>").textContent).toBe("git push origin <main>");
+    expect(drawn("the <header> component").textContent).toBe("the <header> component");
+    const prose = drawn("returns <code> on failure, then **bold**");
+    expect(prose.textContent).toBe("returns <code> on failure, then bold");
+    expect(prose.querySelector("code")).toBeNull();
+    expect(prose.querySelector("strong")?.textContent).toBe("bold");
+    const html = drawn('<code>x</code> <a href="https://example.com/">y</a> <p>z</p> <details><summary>S</summary>body</details>');
+    expect(html.querySelector("code")?.textContent).toBe("x");
+    expect(html.querySelector("a")).toHaveAttribute("href", "https://example.com/");
+    expect(html.querySelector("details > summary")?.textContent).toBe("S");
+    expect(html.textContent).not.toMatch(/<\/?[a-z]/i);
+  });
+
   it("puts no link inside a Markdown link's label, and keeps a lone URL code span a link", () => {
     const box = drawn("See [`https://x.dev/a`](https://y.dev/b) and `https://x.dev/c`.");
     expect([...box.querySelectorAll("a")].map((a) => a.getAttribute("href"))).toEqual(["https://y.dev/b", "https://x.dev/c"]);
