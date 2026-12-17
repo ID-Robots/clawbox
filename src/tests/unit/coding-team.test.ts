@@ -5789,14 +5789,21 @@ describe("acceptance checks on a team's tasks (TASK-3451)", () => {
         if (run?.acceptance) Object.assign(run, { status: "gave_up", error: gaveUp, acceptance: { ...checking, state: "failed", rounds: 2, fixRounds: 1, checkerRunId: "run-0000000b", checkedAt: 9, results: results(["fail", "index.html has no <title>"]) } });
         return run ?? null;
       });
+      // Every board write as written (saveBoard stringifies the board, indented by 2).
+      const stringify = vi.spyOn(JSON, "stringify");
       const board = await team.startTeam({ goal: "Scaffold the site", directory: "site", source: "owner" });
       const done = await finished(board.id);
+      const written = stringify.mock.calls.flatMap((c, i) => (c[1] === null && c[2] === 2 && Array.isArray((c[0] as { tasks?: unknown } | null)?.tasks) ? [JSON.parse(String(stringify.mock.results[i].value)) as { tasks: Array<{ task_id: string; status: string; review: { verdict: string } | null }> }] : []));
+      stringify.mockRestore();
       expect(done.singleRun).toBe(true);
       expect(done.status).toBe("failed");
       expect(done.error).toBe("The run for the plan's one task (run-00000002) finished, but its acceptance checks failed: c2. It can be resumed to carry on.");
       expect(done.tasks[0]).toMatchObject({ status: "rejected", review: { verdict: "rejected", notes: `Acceptance checks failed (c2):\n- c2: index.html has a <title> — index.html has no <title>\n\nNo further attempt: ${gaveUp}` } });
       expect(done.tasks[0].acceptance).toMatchObject({ state: "failed", fixRounds: 1, checks: HELD });
       expect(done.log.map((e) => e.message)).toContain("Task t1 rejected: Acceptance checks failed (c2):");
+      // Closed in the rejection's own write: no board on disk ever offers it again.
+      expect(written.some((b) => b.tasks.some((t) => t.task_id === "t1" && t.status === "rejected"))).toBe(true);
+      expect(written.some((b) => b.tasks.some((t) => t.task_id === "t1" && t.status === "pending" && t.review?.verdict === "rejected"))).toBe(false);
       // The run's own checker asked the round hook with the run's id: the team asks nothing more, and starts nothing more.
       expect(hook).not.toHaveBeenCalled();
       expect(starts).toHaveLength(2);

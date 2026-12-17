@@ -177,7 +177,6 @@ import {
   BoardAccessError,
   boardDigest,
   catchAllLeftOut,
-  closeRejected,
   countedAttempts,
   createBoard,
   harnessStateDenial,
@@ -2299,8 +2298,7 @@ async function runAsSingleRun(team: LiveTeam, tasks: readonly TeamTask[], source
     bus.send(me, { type: "result", task_id: task.task_id, result, worker_id: run.id });
     bus.send(me, { type: "status_update", task_id: task.task_id, status: ok || checksFailed.length ? "complete" : "failed", worker_id: run.id });
     if (checksFailed.length) {
-      bus.send(REVIEWER, { type: "review", task_id: task.task_id, verdict: "rejected", notes: `${failedChecksNotes(checksFailed)}\n\nNo further attempt: ${last?.error ?? "the run gave up on its acceptance checks."}` });
-      closeRejected(board, SYSTEM, task.task_id);
+      bus.send(REVIEWER, { type: "review", task_id: task.task_id, verdict: "rejected", notes: `${failedChecksNotes(checksFailed)}\n\nNo further attempt: ${last?.error ?? "the run gave up on its acceptance checks."}`, close: true });
       continue;
     }
     if (!ok) continue;
@@ -2312,8 +2310,7 @@ async function runAsSingleRun(team: LiveTeam, tasks: readonly TeamTask[], source
     }
     const gap = gaps.get(task.task_id);
     if (gap?.missing.length) {
-      bus.send(REVIEWER, { type: "review", task_id: task.task_id, verdict: "rejected", notes: `Deliverable missing: ${gap.missing.join(", ")}` });
-      closeRejected(board, SYSTEM, task.task_id);
+      bus.send(REVIEWER, { type: "review", task_id: task.task_id, verdict: "rejected", notes: `Deliverable missing: ${gap.missing.join(", ")}`, close: true });
     } else {
       bus.send(REVIEWER, {
         type: "review",
