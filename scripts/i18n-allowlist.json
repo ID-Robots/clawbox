@@ -119,6 +119,7 @@
     { "key": "settings.platform", "locales": ["nl"], "reason": "\"Platform\" is the Dutch word." },
     { "key": "settings.providers", "locales": ["nl"], "reason": "\"Providers\" is the Dutch plural too." },
     { "key": "settings.runtime", "locales": ["it", "nl"], "reason": "\"Runtime\" is the loanword in Italian and Dutch." },
+    { "key": "settings.screensaverMinutes", "locales": ["es", "fr", "it", "nl", "sv"], "reason": "\"min\" is the minute abbreviation these languages write too — see their own tray.batteryMinutes." },
     { "key": "settings.status", "locales": ["de", "nl", "sv"], "reason": "\"Status\" is the same word in these languages." },
     { "key": "settings.support", "locales": ["de", "fr", "sv"], "reason": "\"Support\" is the same word in these languages." },
     { "key": "settings.swap", "locales": "*", "reason": "\"Swap\" is the Linux memory term, kept verbatim." },
