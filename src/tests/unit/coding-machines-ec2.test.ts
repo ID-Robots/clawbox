@@ -26,6 +26,16 @@ const OTHER_BOX = "dev_fedcba9876543210";
 /** What AWS's error text may carry and no answer, log or error of the box may repeat. */
 const ACCOUNT_IN_ERROR = "111122223333";
 
+/** The fields of an EC2 command's input the fake reads. */
+interface SendInput {
+  DryRun?: boolean;
+  Filters?: { Name: string; Values: string[] }[];
+  InstanceIds?: string[];
+  InstanceType?: string;
+  TagSpecifications?: { ResourceType: string; Tags: { Key: string; Value: string }[] }[];
+  UserData?: string;
+}
+
 interface FakeInstance {
   InstanceId: string;
   InstanceType: string;
@@ -62,7 +72,7 @@ const aws = vi.hoisted(() => {
       const key = f.Name.slice(4);
       return i.Tags.some((t) => t.Key === key && f.Values.includes(t.Value));
     });
-  function send(op: string, input: Record<string, any>): unknown {
+  function send(op: string, input: SendInput): unknown {
     const call: Call = { op, input: JSON.parse(JSON.stringify(input ?? {})) };
     state.calls.push(call);
     switch (op) {
@@ -70,9 +80,10 @@ const aws = vi.hoisted(() => {
         if (state.describeFails) throw fail(state.describeFails);
         if (input.DryRun) throw fail("DryRunOperation");
         let list = state.instances;
-        if (input.InstanceIds) {
-          for (const id of input.InstanceIds) if (!list.some((i) => i.InstanceId === id)) throw fail("InvalidInstanceID.NotFound");
-          list = list.filter((i) => input.InstanceIds.includes(i.InstanceId));
+        const ids = input.InstanceIds;
+        if (ids) {
+          for (const id of ids) if (!list.some((i) => i.InstanceId === id)) throw fail("InvalidInstanceID.NotFound");
+          list = list.filter((i) => ids.includes(i.InstanceId));
         }
         if (!state.lie) list = list.filter((i) => matches(i, input.Filters));
         const out = list.map(clone);
@@ -80,14 +91,15 @@ const aws = vi.hoisted(() => {
         return { Reservations: [{ Instances: out }] };
       }
       case "RunInstances": {
-        if (state.runFails[input.InstanceType]) throw fail(state.runFails[input.InstanceType]);
+        const type = input.InstanceType ?? "";
+        if (state.runFails[type]) throw fail(state.runFails[type]);
         if (input.DryRun) throw fail("DryRunOperation");
         const n = state.next++;
         const instance: FakeInstance = {
           InstanceId: `i-0123456789abcd${(0xe00 + n).toString(16)}`,
-          InstanceType: input.InstanceType,
+          InstanceType: type,
           State: { Name: "pending" },
-          Tags: input.TagSpecifications.find((t: { ResourceType: string }) => t.ResourceType === "instance").Tags,
+          Tags: input.TagSpecifications!.find((t) => t.ResourceType === "instance")!.Tags,
           PublicIpAddress: `203.0.113.${10 + n}`,
           LaunchTime: new Date(),
           UserData: input.UserData,
@@ -98,7 +110,7 @@ const aws = vi.hoisted(() => {
       case "StartInstances":
       case "StopInstances":
       case "TerminateInstances": {
-        const instance = state.instances.find((i) => i.InstanceId === input.InstanceIds[0])!;
+        const instance = state.instances.find((i) => i.InstanceId === input.InstanceIds![0])!;
         call.tagsAtCall = JSON.parse(JSON.stringify(instance.Tags));
         if (op === "StartInstances") {
           instance.State.Name = "pending";
@@ -135,7 +147,7 @@ vi.mock("@aws-sdk/client-ec2", () => {
       aws.state.configs.push(config);
     }
     async send(c: { op: string; input: Record<string, unknown> }) {
-      return aws.send(c.op, c.input);
+      return aws.send(c.op, c.input as SendInput);
     }
     destroy() {}
   }
