@@ -19,6 +19,7 @@ import {
   setCodingProvider,
   setConnectedProviders,
   checkRoleModelsPatch,
+  checkRolePlacementPatch,
   setDefaultDirectory,
   setEffort,
   setAutoMerge,
@@ -30,6 +31,7 @@ import {
   setRealBrowser,
   setReviewPass,
   setRoleModels,
+  setRolePlacement,
   setSetupComplete,
   setTeamDynamic,
   trialPlanGate,
@@ -117,6 +119,11 @@ function forbidden() {
  * anything in the body is saved, on an unknown role or field or a provider and
  * model that do not go together. Storing a provider does not require it to be
  * connected; a team run of that role does.
+ * POST { rolePlacement: { worker?, reviewer? } } → where a coding team's
+ * workers and reviewers run (src/lib/coding-machines-placement.ts): "local"
+ * (this box), "auto" (a free healthy machine) or the name of one of the
+ * owner's machines. Either half alone; the planner always runs on the box. A
+ * name that is not a machine of this box is refused before anything is saved.
  * POST { autoPr: boolean } → branch, open a pull request into the repo's
  * default branch, wait for GitHub Actions, and merge when at least one real
  * check has passed. See @/lib/coding-pr for the guardrails.
@@ -242,6 +249,7 @@ export async function POST(request: Request) {
     gitAuthorEmail?: unknown;
     historyRetention?: unknown;
     roleModels?: unknown;
+    rolePlacement?: unknown;
   };
   const hasEnabled = typeof fields.enabled === "boolean";
   const hasReviewPass = typeof fields.reviewPass === "boolean";
@@ -281,6 +289,8 @@ export async function POST(request: Request) {
   // A team's per-role model and effort (src/lib/coding-role-models.ts):
   // presence decides, and a wrong shape is refused below, whole.
   const hasRoleModels = "roleModels" in fields;
+  // Where a team's runs go: presence decides, a wrong shape is refused below.
+  const hasRolePlacement = "rolePlacement" in fields;
   // These four are the owner's alone, refused to another signed-in person the
   // way the sibling settings route refuses them, before anything is written —
   // the provider also when a `providers` list without it would move it: the
@@ -289,7 +299,7 @@ export async function POST(request: Request) {
     || (hasProviders && !(fields.providers as unknown[]).includes(codingProviderFrom(await configGet(CODING_AGENT_PROVIDER_CONFIG_KEY)))))) {
     return NextResponse.json({ error: "Only the box owner can change the coding team's settings.", kind: "owner_only" }, { status: 403 });
   }
-  if (!hasEnabled && !hasDirectory && !hasEffort && !hasProvider && !hasProviders && !hasReviewPass && !hasFinishSteps && !hasSetupComplete && !hasAutoPr && !hasPrBodyIncludesTask && !hasAutoMerge && !hasMaxParallelRuns && !hasGenMedia && !hasRealBrowser && !hasTeamDynamic && !hasTeamsAtOnce && !hasTeamsPerProject && !hasGitAuthorName && !hasGitAuthorEmail && !hasHistoryRetention && !hasRoleModels && !clearsFault) {
+  if (!hasEnabled && !hasDirectory && !hasEffort && !hasProvider && !hasProviders && !hasReviewPass && !hasFinishSteps && !hasSetupComplete && !hasAutoPr && !hasPrBodyIncludesTask && !hasAutoMerge && !hasMaxParallelRuns && !hasGenMedia && !hasRealBrowser && !hasTeamDynamic && !hasTeamsAtOnce && !hasTeamsPerProject && !hasGitAuthorName && !hasGitAuthorEmail && !hasHistoryRetention && !hasRoleModels && !hasRolePlacement && !clearsFault) {
     return NextResponse.json(
       {
         error:
@@ -305,6 +315,7 @@ export async function POST(request: Request) {
           + "{ gitAuthorName: string | null }, { gitAuthorEmail: string | null }, "
           + "{ prBodyIncludesTask: string }, "
           + "{ roleModels: { planner?|worker?|reviewer?: { provider?, model?, effort? } } }, "
+          + "{ rolePlacement: { worker?, reviewer? } }, "
           + "{ setupComplete: boolean }, { autoPr: boolean } or { clearHarnessFault: true }.",
       },
       { status: 400 },
@@ -391,6 +402,10 @@ export async function POST(request: Request) {
     if (roleModelsRefusal) {
       return NextResponse.json({ error: roleModelsRefusal, kind: "invalid" }, { status: 400 });
     }
+    const rolePlacementRefusal = hasRolePlacement ? await checkRolePlacementPatch(fields.rolePlacement) : null;
+    if (rolePlacementRefusal) {
+      return NextResponse.json({ error: rolePlacementRefusal, kind: "invalid" }, { status: 400 });
+    }
     // The family's availability BEFORE the write, read only on requests that
     // can actually move it. `ready` — not the raw switch — because `ready` is
     // the fact `probeCodingAgent` reads to decide whether the coding_agent_*
@@ -443,6 +458,11 @@ export async function POST(request: Request) {
     if (hasRoleModels) {
       const saved = await setRoleModels(fields.roleModels);
       console.error(`[coding-agent] team role models set by the owner: ${JSON.stringify(saved)}`);
+    }
+    if (hasRolePlacement) {
+      await setRolePlacement(fields.rolePlacement);
+      // Not the names: a machine's name is the owner's.
+      console.error("[coding-agent] where the team's workers and reviewers run was changed by the owner");
     }
     // The list first, the default second: the default must be on the list.
     if (hasProviders) {

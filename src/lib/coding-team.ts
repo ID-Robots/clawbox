@@ -83,12 +83,14 @@ import {
   getPrBodyIncludesTask,
   getRun,
   getFixRoundsFor,
+  getRolePlacement,
   getTeamDynamic,
   getTeamsAtOnce,
   getTeamsPerProject,
   harnessStateDir,
   isCodingAgentEnabled,
   listRuns,
+  liveRunMachineIds,
   MAX_TASK_CHARS,
   MAX_TEAM_WORKERS,
   MAX_WAIT_MS,
@@ -118,6 +120,18 @@ import { announceCodingTeam } from "@/lib/coding-agent-notify";
 import { effortRefusal, isOfferedEffort } from "@/lib/coding-effort";
 import { isCodingProvider, type CodingProvider } from "@/lib/coding-provider";
 import { MODEL_ROLES, type ModelRole } from "@/lib/coding-role-models";
+import { isMachineFree, listMachines, machineViews } from "@/lib/coding-machines";
+import {
+  DEFAULT_ROLE_PLACEMENT,
+  namedMachines,
+  parseMachinesOverride,
+  placedMachineFrom,
+  placeRun,
+  wantsLocal,
+  type PlacedRole,
+  type PlacementDecision,
+  type RolePlacement,
+} from "@/lib/coding-machines-placement";
 import { RUNNER_STEP } from "@/lib/coding-agent-progress";
 import { onBatteryPower, teamWorkerCap } from "@/lib/coding-run-cpu";
 import { RunMessageError, teammatePrefix } from "@/lib/coding-run-messages";
@@ -261,6 +275,14 @@ export interface StartTeamInput {
    * role caps and the read-only clamp still apply. Absent: the owner's setting.
    */
   effort?: unknown;
+  /**
+   * Where the team's workers and reviewers run, as the CALLER sent it —
+   * `coding_team_run`'s one flat string (`local`, or `worker=<…>,reviewer=<…>`)
+   * or `{ worker?, reviewer? }`; `invalid` when it is neither, or names a
+   * machine this box does not have. Kept on the board (TeamBoard.placement)
+   * over the owner's placement. Absent: the owner's setting.
+   */
+  machines?: unknown;
   /**
    * The assistant's word that the user asked, in a message after the owner
    * stopped a team on this work, for it to start again — the only way past
@@ -463,6 +485,57 @@ async function teamsAtOnceNow(): Promise<number> {
   return (await onBatteryPower()) ? 1 : getTeamsAtOnce();
 }
 
+// ─── Placement: which machine a worker or reviewer goes to ─────────────────
+
+/**
+ * A team's `machines`, read: null for none; `invalid` for a value that is not
+ * one, or a name that is not one of the box's machines — the store is read
+ * only when the value names one.
+ */
+async function teamPlacementOverride(raw: unknown): Promise<Partial<RolePlacement> | null> {
+  const shape = parseMachinesOverride(raw);
+  if (!shape.ok) throw new CodingAgentError("invalid", shape.error);
+  if (namedMachines(shape.value).length === 0) return shape.value;
+  const known = parseMachinesOverride(raw, (await listMachines().catch(() => [])).map((m) => m.name));
+  if (!known.ok) throw new CodingAgentError("invalid", known.error);
+  return known.value;
+}
+
+/**
+ * Machines a placement chose whose run is not on record yet — claimed from the
+ * decision to the end of its `startRun`, so two starts side by side (two
+ * workers, two teams) never take one machine. Once the record is in, it is
+ * what says the machine is taken (`liveRunMachineIds`). Per process, like the
+ * live teams.
+ */
+const placing = processStore<Set<string>>(`coding-team-placing:${TEAM_DIR}`, () => new Set());
+
+/** A placement decision, and how to give back its claim once the run's start is over. */
+type TeamPlacement = PlacementDecision & { release: () => void };
+
+const ON_THE_BOX: TeamPlacement = { machine: null, note: null, release: () => {} };
+
+/**
+ * Where a worker or reviewer of `task` runs (src/lib/coding-machines-placement.ts):
+ * the task's pin, else the team's override, else the owner's setting. When
+ * that is the box — every team while no machine is set — nothing else is read
+ * and the start is the one it always was. Never waits, never throws: what
+ * could not be read is the box.
+ */
+async function placeTeamRun(board: TeamBoard, role: PlacedRole, task: Pick<TeamTask, "machine">): Promise<TeamPlacement> {
+  const setting = await getRolePlacement().catch(() => DEFAULT_ROLE_PLACEMENT);
+  const ask = { role, setting, override: board.placement ?? null, pin: task.machine ?? null };
+  if (wantsLocal(ask)) return ON_THE_BOX;
+  const machines = await machineViews().catch(() => []);
+  const inUse = liveRunMachineIds();
+  // From the decision to the claim nothing awaits: two starts cannot both pass.
+  const decision = placeRun({ ...ask, machines, isFree: (id) => isMachineFree(id) && !inUse.has(id) && !placing.has(id) });
+  if (!decision.machine) return { ...decision, release: () => {} };
+  const id = decision.machine.id;
+  placing.add(id);
+  return { ...decision, release: () => { placing.delete(id); } };
+}
+
 /**
  * Start a team on a goal — or QUEUE it, while the owner's teams at once are
  * all working, a team works in its project (teams per project `single`, or a
@@ -486,6 +559,7 @@ export async function startTeam(input: StartTeamInput): Promise<TeamView> {
     throw new CodingAgentError("invalid", effortRefusal(input.effort));
   }
   const effort = isOfferedEffort(input.effort) ? input.effort : null;
+  const placement = await teamPlacementOverride(input.machines);
   const { directory, projectId } = await resolveWorkingDirectory({ projectId: input.projectId ?? null, directory: input.directory ?? null });
   if (input.source === "agent" && input.userAskedAgain !== true) {
     const held = ownerStopRefusal({ directory, text: goal });
@@ -520,7 +594,7 @@ export async function startTeam(input: StartTeamInput): Promise<TeamView> {
 
   // The owner's team is created in the owner's name; the assistant's by the
   // system on its behalf — the audit says which, and the routes gate on it.
-  const board = createBoard({ goal, projectId, directory, source: input.source, originSessionKey: input.originSessionKey, dynamic, effort, fixRoundCap }, input.source === "owner" ? OWNER : SYSTEM);
+  const board = createBoard({ goal, projectId, directory, source: input.source, originSessionKey: input.originSessionKey, dynamic, effort, placement, fixRoundCap }, input.source === "owner" ? OWNER : SYSTEM);
   if ("wait" in turn) {
     setTeamStatus(board, SYSTEM, "queued", turn.wait);
     saveBoard(board);
@@ -2540,6 +2614,8 @@ async function workTask(team: LiveTeam, task: TeamTask, source: CodingRunSource,
     return false;
   }
 
+  // Where it runs: the box, or a machine (recorded on the run; the spawn reads it).
+  const placed = await placeTeamRun(board, "worker", current);
   let run: CodingRun;
   try {
     run = await startRun({
@@ -2551,6 +2627,7 @@ async function workTask(team: LiveTeam, task: TeamTask, source: CodingRunSource,
       extraBrief: withRepoMap(WORKER_BRIEF, board, worktree?.path ?? null),
       cpuShare: team.workerSlots,
       effort: board.effort,
+      ...(placed.machine ? { machine: placed.machine } : {}),
     });
   } catch (err) {
     // Refused for ROOM at the spawn: a start of someone else's took the slot
@@ -2562,13 +2639,15 @@ async function workTask(team: LiveTeam, task: TeamTask, source: CodingRunSource,
     }
     if (worktree) await removeWorktree(board.directory, worktree.path);
     throw err;
+  } finally {
+    placed.release();
   }
   onStarted?.();
   const me = worker(run.id);
   bus.send(SYSTEM, { type: "assign", task_id: task.task_id, worker_id: run.id });
   const row = board.tasks.find((t) => t.task_id === task.task_id);
   if (row) { row.worktree = worktree?.path ?? null; row.branch = worktree?.branch ?? null; row.reviewRunId = null; }
-  board.runs.push(castRef(run, "worker", task.task_id));
+  board.runs.push(castRef(run, "worker", task.task_id, placed));
   saveBoard(board);
   bus.send(me, { type: "status_update", task_id: task.task_id, status: "in_progress", worker_id: run.id });
   return finishWork(team, task, source, starting, run.id, worktree);
@@ -2955,6 +3034,8 @@ async function reviewIn(
   noReviewer: (reason: string) => { verdict: "accepted"; notes: string },
 ): Promise<{ verdict: "accepted" | "rejected"; notes: string }> {
   const { board, bus } = team;
+  // Where the review went: a re-ask continues its session there (the session is where its run ran).
+  let placedAt: TeamPlacement = ON_THE_BOX;
   // `resumeOf` names the reviewer run whose own session a re-ask continues (verdictOf).
   const start = async (resumeOf: string | null): Promise<CodingRun | { reason: string; wait: boolean } | null> => {
     // The orchestrator's own look first, as for a worker; the spawn asks
@@ -2971,9 +3052,12 @@ async function reviewIn(
     const review = () => reviewerTask({ taskId: task.task_id, description: here(task.task_description), files: work.files, strayed: work.strayed, report: here(work.report), goal: board.goal, checkout: shell });
     const brief = shell ? withRepoMap(SHELL_REVIEWER_BRIEF, board, shell.folder) : withRepoMap(REVIEWER_BRIEF, board, null);
     const readOnly = shell ? {} : { readOnly: true };
+    // A fresh review is placed like a worker; a re-ask goes where the review went.
+    const placed = resumeOf ? { ...placedAt, note: null, release: () => {} } : await placeTeamRun(board, "reviewer", task);
+    const machine = placed.machine ? { machine: placed.machine } : {};
     try {
-      return await startRun(resumeOf
-        ? { task: REVIEWER_NUDGE, resumeRunId: resumeOf, source, team: role, ...readOnly, extraBrief: brief, effort: board.effort }
+      const run = await startRun(resumeOf
+        ? { task: REVIEWER_NUDGE, resumeRunId: resumeOf, source, team: role, ...readOnly, extraBrief: brief, effort: board.effort, ...machine }
         : {
           task: review(),
           projectId: shell ? null : board.projectId,
@@ -2983,9 +3067,14 @@ async function reviewIn(
           ...readOnly,
           extraBrief: brief,
           effort: board.effort,
+          ...machine,
         });
+      if (!resumeOf) placedAt = placed;
+      return run;
     } catch (err) {
       return { reason: err instanceof Error ? err.message : String(err), wait: err instanceof CodingAgentError && err.wait };
+    } finally {
+      placed.release();
     }
   };
   // A started run, or why none could start; null once the team is stopped.
@@ -3015,7 +3104,7 @@ async function reviewIn(
   if (!("id" in run)) return noReviewer(run.reason);
   const row = board.tasks.find((t) => t.task_id === task.task_id);
   if (row) row.reviewRunId = run.id;
-  board.runs.push(castRef(run, "reviewer", task.task_id));
+  board.runs.push(castRef(run, "reviewer", task.task_id, placedAt));
   saveBoard(board);
   const settled = await settle(team, run.id);
   // Held meanwhile (`holdDependents` stops its reviewer too): nothing to rule on, and nothing to alert about.
@@ -3484,11 +3573,16 @@ function noteTokens(board: TeamBoard, run: CodingRun | null): void {
 /**
  * A run's line in the board's cast list, with the account it was paid from,
  * its model there and the role its choice was made for, from the record its
- * start answered — so a team on several providers keeps each run's own.
+ * start answered — so a team on several providers keeps each run's own. And
+ * where it was placed (`placement`, the decision its start was given): the
+ * machine's name, or why it is on the box when something else was asked for —
+ * neither for a run on the box by choice.
  */
-function castRef(run: CodingRun, role: TeamRunRef["role"], taskId: string | null): TeamRunRef {
+function castRef(run: CodingRun, role: TeamRunRef["role"], taskId: string | null, placement?: PlacementDecision): TeamRunRef {
   const paid = runModelFields(run, refModel(run.requestedModel) ?? null);
-  return { id: run.id, role, taskId, ...(paid ?? {}) };
+  const machine = placedMachineFrom(run.machine ?? placement?.machine);
+  const where = machine ? { machine: machine.name } : placement?.note ? { placementNote: placement.note } : {};
+  return { id: run.id, role, taskId, ...(paid ?? {}), ...where };
 }
 
 /** The provider, model and model role a ref keeps off a record — null for a record that names no provider it could have been paid from. */

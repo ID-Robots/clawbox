@@ -55,6 +55,12 @@ vi.mock("@/lib/hermes-mcp-reload", async (importOriginal) => ({
   reloadMcpServers: reloadMcp,
 }));
 
+// The owner's coding machines (TASK-3655): one, by name — the host's own store is not the fixture.
+vi.mock("@/lib/coding-machines", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/coding-machines")>()),
+  listMachines: vi.fn(async () => [{ id: "m-build001", name: "build-pc" }]),
+}));
+
 // The local-only AI lock: the real reading unless a case switches it on.
 const cloudAiLock = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/feature-engine", async (importOriginal) => {
@@ -693,6 +699,24 @@ describe("the paid-plan gate", () => {
     const res = await POST(request({ cookie: ownerCookie(), body: { effort: "low" } }));
     expect(res.status).toBe(200);
     expect(setEffort).toHaveBeenCalledWith("low");
+  });
+});
+
+describe("where a team's workers and reviewers run (TASK-3655)", () => {
+  it("saves either half through the real validator, the other kept as stored", async () => {
+    const res = await POST(request({ cookie: ownerCookie(), body: { rolePlacement: { worker: "build-pc" } } }));
+    expect(res.status).toBe(200);
+    expect(configSet).toHaveBeenCalledWith("coding_agent_role_placement", { worker: "build-pc", reviewer: "local" });
+  });
+
+  it("refuses a machine the box has not got, or the planner, BEFORE any setting in the same body is written", async () => {
+    for (const rolePlacement of [{ worker: "gpu-box" }, { planner: "auto" }, "auto"]) {
+      const res = await POST(request({ cookie: ownerCookie(), body: { effort: "low", rolePlacement } }));
+      expect(res.status, JSON.stringify(rolePlacement)).toBe(400);
+      expect((await res.json()).kind).toBe("invalid");
+    }
+    expect(setEffort).not.toHaveBeenCalled();
+    expect(configSet).not.toHaveBeenCalled();
   });
 });
 

@@ -14,6 +14,10 @@ export const AGENT_SETTABLE_FIELDS = [
   "gitAuthorEmail",
   "effort",
   "roleModels",
+  // Where a team's workers and reviewers run: the box, any free machine, or
+  // one the OWNER added (src/lib/coding-machines-placement.ts). Adding a
+  // machine and its key stays the owner's, on the Machines list.
+  "rolePlacement",
   "reviewPass",
   "autoPr",
   "prBodyIncludesTask",

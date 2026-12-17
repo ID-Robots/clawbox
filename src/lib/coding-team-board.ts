@@ -33,6 +33,7 @@ import { clampFixRounds, fixCapStop, parseFixCapStop, type FixCapStop, type FixR
 import { CODING_PROVIDERS, isCodingProvider, type CodingProvider } from "@/lib/coding-provider";
 import { isSettledTeamStatus, type TeamStatus } from "@/lib/coding-team-status";
 import { MODEL_ROLES, type ModelRole } from "@/lib/coding-role-models";
+import { isPlacement, isPlacementNote, PLACEMENT_WORDS, placementOverrideFrom, type Placement, type PlacementNote, type RolePlacement } from "@/lib/coding-machines-placement";
 import path, { untraced } from "@/lib/runtime-path";
 import { randomBytes } from "crypto";
 import { DATA_DIR } from "@/lib/config-store";
@@ -291,6 +292,13 @@ export interface TeamTask {
    * before the field reads as 0.
    */
   reviewReoffers: number;
+  /**
+   * The planner's pin: where this task's worker and reviewer run — `local`,
+   * `auto` or a machine's name (src/lib/coding-machines-placement.ts) —
+   * stronger than the team's and the owner's placement. Absent: no pin, as
+   * on every task before machines.
+   */
+  machine?: Placement;
   created_at: number;
   updated_at: number;
 }
@@ -386,6 +394,14 @@ export interface TeamRunRef {
   provider?: CodingProvider;
   model?: string | null;
   modelRole?: ModelRole;
+  /**
+   * Where the run was placed (src/lib/coding-machines-placement.ts): the NAME
+   * of the coding machine it went to, or — on the box although something else
+   * was asked for — why (`placementNote`). Both absent for a run on the box
+   * by choice, and on a board from before machines.
+   */
+  machine?: string;
+  placementNote?: PlacementNote;
 }
 
 /** A model id as a run ref keeps it: what a record could carry, never a page of text. */
@@ -513,6 +529,13 @@ export interface TeamBoard {
    * ultracode runs at xhigh).
    */
   effort?: CodingEffort;
+  /**
+   * Where this team's workers and reviewers run, as its start ASKED
+   * (`coding_team_run` `machines`): either half, over the owner's placement
+   * (src/lib/coding-machines-placement.ts). Absent when the owner's setting
+   * decides, as on every board from before machines.
+   */
+  placement?: Partial<RolePlacement>;
   /**
    * When the lead's last turn was written (ms): its inbox, and the message
    * that calls it back, are what was said to the lead after this. Set only
@@ -725,6 +748,9 @@ function normalizeBoard(raw: unknown): TeamBoard | null {
           // A ref from before 2026-10-30 may say `bulk`: that was a worker's run.
           const modelRole = ref.modelRole === "bulk" ? "worker" : ref.modelRole;
           if ((MODEL_ROLES as readonly unknown[]).includes(modelRole)) run.modelRole = modelRole as ModelRole;
+          // Where it ran: a machine's name, or why it stayed on the box — each re-read on its own.
+          if (isPlacement(ref.machine) && !(PLACEMENT_WORDS as readonly unknown[]).includes(ref.machine)) run.machine = ref.machine;
+          if (isPlacementNote(ref.placementNote)) run.placementNote = ref.placementNote;
           return [run];
         })
       : [],
@@ -741,6 +767,8 @@ function normalizeBoard(raw: unknown): TeamBoard | null {
     // Re-read, never trusted: a level this box does not offer is dropped, and
     // the team runs on the owner's setting as a board without one does.
     ...(isOfferedEffort(b.effort) ? { effort: b.effort } : {}),
+    // Re-read the same way: the halves that are placements, or none.
+    ...(placementOverrideFrom(b.placement) ? { placement: placementOverrideFrom(b.placement)! } : {}),
     lastLeadAt: typeof b.lastLeadAt === "number" && Number.isFinite(b.lastLeadAt) && b.lastLeadAt > 0 ? b.lastLeadAt : 0,
     finalReview: finalReview && typeof finalReview === "object" && (finalReview.verdict === "accepted" || finalReview.verdict === "rejected") && typeof finalReview.notes === "string"
       ? { verdict: finalReview.verdict, notes: finalReview.notes, at: typeof finalReview.at === "number" ? finalReview.at : 0 }
@@ -886,6 +914,8 @@ function normalizeTask(raw: unknown): TeamTask | null {
     ciReoffers: typeof t.ciReoffers === "number" && Number.isInteger(t.ciReoffers) && t.ciReoffers >= 0 ? t.ciReoffers : 0,
     budgetReoffers: typeof t.budgetReoffers === "number" && Number.isInteger(t.budgetReoffers) && t.budgetReoffers >= 0 ? t.budgetReoffers : 0,
     reviewReoffers: typeof t.reviewReoffers === "number" && Number.isInteger(t.reviewReoffers) && t.reviewReoffers >= 0 ? t.reviewReoffers : 0,
+    // The planner's pin, only as a placement: anything else reads as no pin.
+    ...(isPlacement(t.machine) ? { machine: t.machine } : {}),
     created_at: typeof t.created_at === "number" ? t.created_at : 0,
     updated_at: typeof t.updated_at === "number" ? t.updated_at : 0,
     // A task's `role` (`bulk`, until 2026-10-30) is not read back: every task is a worker's.
@@ -938,7 +968,7 @@ export const MAX_HOLD_REASON_CHARS = 600;
 
 // ─── Mutations (every one role-checked and logged) ───────────────────────────
 
-export function createBoard(input: { goal: string; projectId: string | null; directory: string; source: TeamSource; originSessionKey?: string | null; dynamic?: boolean; effort?: CodingEffort | null; fixRoundCap?: number }, actor: Actor): TeamBoard {
+export function createBoard(input: { goal: string; projectId: string | null; directory: string; source: TeamSource; originSessionKey?: string | null; dynamic?: boolean; effort?: CodingEffort | null; placement?: Partial<RolePlacement> | null; fixRoundCap?: number }, actor: Actor): TeamBoard {
   if (actor.kind !== "owner" && actor.kind !== "system") {
     throw new BoardAccessError(actor, "create", `Only the owner starts a team; ${describeActor(actor)} may not.`);
   }
@@ -967,6 +997,7 @@ export function createBoard(input: { goal: string; projectId: string | null; dir
     singleRun: false,
     dynamic: input.dynamic === true,
     ...(input.effort ? { effort: input.effort } : {}),
+    ...(placementOverrideFrom(input.placement) ? { placement: placementOverrideFrom(input.placement)! } : {}),
     lastLeadAt: 0,
     finalReview: null,
     ...(typeof input.fixRoundCap === "number" ? { fixRoundCap: clampFixRounds(input.fixRoundCap) } : {}),
@@ -1031,7 +1062,7 @@ export function setRepoMap(board: TeamBoard, actor: Actor, raw: unknown): RepoMa
 export function postTask(
   board: TeamBoard,
   actor: Actor,
-  input: { task_description: string; depends_on?: string[]; files_hint?: string[]; origin?: "plan" | "lead"; note?: string },
+  input: { task_description: string; depends_on?: string[]; files_hint?: string[]; origin?: "plan" | "lead"; note?: string; machine?: string },
 ): TeamTask {
   if (actor.kind !== "planner") throw new BoardAccessError(actor, "post_task", `Only the planner posts tasks; ${describeActor(actor)} may not.`);
   if (board.tasks.length >= MAX_TEAM_TASKS) throw new Error(`A team holds at most ${MAX_TEAM_TASKS} tasks.`);
@@ -1067,6 +1098,8 @@ export function postTask(
     ciReoffers: 0,
     budgetReoffers: 0,
     reviewReoffers: 0,
+    // The planner's pin, only when it gave one that is a placement.
+    ...(isPlacement(input.machine) ? { machine: input.machine } : {}),
     created_at: now,
     updated_at: now,
   };
@@ -1080,7 +1113,7 @@ export function postTask(
     message: origin === "lead"
       ? `Task ${task.task_id} added by the lead: ${firstLine(description)}${note ? ` — ${firstLine(note, 200)}` : ""}`
       : `Task ${task.task_id} posted: ${firstLine(description)}`,
-    payload: { depends_on, files_hint: task.files_hint, ...(origin === "lead" ? { origin, note } : {}) },
+    payload: { depends_on, files_hint: task.files_hint, ...(task.machine ? { machine: task.machine } : {}), ...(origin === "lead" ? { origin, note } : {}) },
   });
   return task;
 }

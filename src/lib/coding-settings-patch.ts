@@ -43,6 +43,7 @@
 import {
   checkProjectReviewRounds,
   checkRoleModelsPatch,
+  checkRolePlacementPatch,
   CodingAgentError,
   getCodingAgentStatus,
   getProjectReviewRounds,
@@ -65,6 +66,7 @@ import {
   setReviewPass,
   setReviewRounds,
   setRoleModels,
+  setRolePlacement,
   setTeamDynamic,
   setTeamsAtOnce,
   setTeamsPerProject,
@@ -126,6 +128,8 @@ export interface CodingSettingsView {
   roleModels: CodingAgentStatus["roleModels"];
   /** What each role resolves to right now, and whether its provider can run. */
   roleModelMap: CodingAgentStatus["roleModelMap"];
+  /** Where a team's workers and reviewers run: local, auto or a machine's name. */
+  rolePlacement: CodingAgentStatus["rolePlacement"];
   /** `auto` resets a half; a role's `model` may also be one of these tiers or a model id of its provider. */
   roleModelTiers: readonly string[];
   /** The levels a role's own `effort` may be pinned to (a planner or reviewer never runs above xhigh). */
@@ -216,6 +220,7 @@ export function settingsViewFrom(status: CodingAgentStatus): CodingSettingsView 
     effortLevels: status.effortLevels,
     roleModels: status.roleModels,
     roleModelMap: status.roleModelMap,
+    rolePlacement: status.rolePlacement,
     roleModelTiers: ROLE_MODEL_TIERS,
     roleEffortLevels: ROLE_EFFORT_LEVELS,
     connectedProviders: status.connectedProviders,
@@ -422,6 +427,11 @@ export async function checkCodingSettingsPatch(body: unknown, connectedProviders
     const refusal = await checkRoleModelsPatch(patch.roleModels);
     if (refusal) return refuse(refusal);
   }
+  if ("rolePlacement" in patch) {
+    // Either half; a name must be one of the machines the owner added.
+    const refusal = await checkRolePlacementPatch(patch.rolePlacement);
+    if (refusal) return refuse(refusal);
+  }
 
   if ("projectFinishSteps" in patch) {
     // One project's steps: `{ project, steps?, custom? }`. A command is the
@@ -501,6 +511,12 @@ export async function applyCodingSettingsPatch(patch: CodingSettingsPatch, actor
     const saved = await setRoleModels(patch.roleModels);
     console.error(`[coding-agent] team role models set ${by}: ${JSON.stringify(saved)}`);
     changed.push("roleModels");
+  }
+  if ("rolePlacement" in patch) {
+    await setRolePlacement(patch.rolePlacement);
+    // Not the names: a machine's name is the owner's.
+    console.error(`[coding-agent] where the team's workers and reviewers run was changed ${by}`);
+    changed.push("rolePlacement");
   }
   if ("reviewPass" in patch) {
     const saved = await setReviewPass(patch.reviewPass);

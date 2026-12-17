@@ -22,6 +22,7 @@ import { installSessionFixture, type SessionFixture } from "@/tests/helpers/sess
 const setters = vi.hoisted(() => ({
   setEffort: vi.fn(),
   setRoleModels: vi.fn(),
+  setRolePlacement: vi.fn(),
   setReviewPass: vi.fn(),
   setAutoPr: vi.fn(),
   setAutoMerge: vi.fn(),
@@ -67,7 +68,9 @@ const ownerCap = vi.hoisted(() => ({ value: 2 }));
 /** The owner's stored review-bot list, as getReviewBots answers it. */
 const ownerBots = vi.hoisted(() => ({ value: ["coderabbitai", "coderabbit"] as string[] }));
 /** What is stored for the roles — the real patch logic runs against it. */
-const stored = vi.hoisted(() => ({ roles: {} as Record<string, unknown> }));
+const stored = vi.hoisted(() => ({ roles: {} as Record<string, unknown>, placement: { worker: "local", reviewer: "local" } }));
+/** The owner's coding machines, by name (TASK-3655). */
+const MACHINE_NAMES = ["build-pc"];
 
 vi.mock("@/lib/coding-agent", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/coding-agent")>();
@@ -84,6 +87,11 @@ vi.mock("@/lib/coding-agent", async (importOriginal) => {
     resolveWorkingDirectory: vi.fn(async (input: { projectId?: string }) => ({ directory: `/srv/projects/${input.projectId}`, projectId: input.projectId })),
     checkRoleModelsPatch: async (patch: unknown) => {
       const r = applyRoleModelsPatch(stored.roles as RoleModels, patch);
+      return r.ok ? null : r.error;
+    },
+    checkRolePlacementPatch: async (patch: unknown) => {
+      const { applyRolePlacementPatch } = await import("@/lib/coding-machines-placement");
+      const r = applyRolePlacementPatch(stored.placement, patch, MACHINE_NAMES);
       return r.ok ? null : r.error;
     },
   };
@@ -179,6 +187,7 @@ beforeEach(async () => {
   vi.resetModules();
   vi.clearAllMocks();
   stored.roles = {};
+  stored.placement = { worker: "local", reviewer: "local" };
   projectCaps.value = {};
   ownerCap.value = 2;
   ownerBots.value = ["coderabbitai", "coderabbit"];
@@ -189,6 +198,13 @@ beforeEach(async () => {
     const r = applyRoleModelsPatch(stored.roles as RoleModels, patch);
     if (!r.ok) throw new Error(r.error);
     stored.roles = r.value;
+    return r.value;
+  });
+  setters.setRolePlacement.mockImplementation(async (patch: unknown) => {
+    const { applyRolePlacementPatch } = await import("@/lib/coding-machines-placement");
+    const r = applyRolePlacementPatch(stored.placement, patch, MACHINE_NAMES);
+    if (!r.ok) throw new Error(r.error);
+    stored.placement = r.value;
     return r.value;
   });
   for (const s of [setters.setReviewPass, setters.setAutoPr, setters.setAutoMerge, setters.setTeamDynamic, setters.setGenerateMedia]) {
@@ -491,6 +507,32 @@ describe("each settable field round-trips through the enable route's own setter"
     expect(res.status).toBe(200);
     // The provider reset took the Anthropic-only model with it; nothing is left.
     expect(stored.roles).toEqual({});
+  });
+
+  it("sets where a team's workers and reviewers run, either half alone, and refuses a machine the box has not got (TASK-3655)", async () => {
+    let res = await POST(post({ rolePlacement: { worker: "build-pc" } }, agent()));
+    expect(res.status).toBe(200);
+    expect(setters.setRolePlacement).toHaveBeenCalledWith({ worker: "build-pc" });
+    expect(stored.placement).toEqual({ worker: "build-pc", reviewer: "local" });
+    expect((await res.json()).changed).toEqual(["rolePlacement"]);
+    res = await POST(post({ rolePlacement: { reviewer: "auto" }, roleModels: { worker: { effort: "low" } } }, owner()));
+    expect(res.status).toBe(200);
+    expect((await res.json()).changed).toEqual(["roleModels", "rolePlacement"]);
+    expect(stored.placement).toEqual({ worker: "build-pc", reviewer: "auto" });
+    // Refused whole, before anything is written.
+    setters.setRolePlacement.mockClear();
+    for (const [body, error] of [
+      [{ rolePlacement: { worker: "gpu-box" } }, /"gpu-box" is not one of this box's machines \(build-pc\)/],
+      [{ rolePlacement: { planner: "auto" } }, /planner always runs on the box/],
+      [{ rolePlacement: "auto" }, /placement is an object/],
+      [{ effort: "low", rolePlacement: { worker: "m-abcd1234" } }, /not a placement/],
+    ] as const) {
+      res = await POST(post(body, agent()));
+      expect(res.status, JSON.stringify(body)).toBe(400);
+      expect((await res.json()).error).toMatch(error);
+    }
+    expect(setters.setRolePlacement).not.toHaveBeenCalled();
+    expect(setters.setEffort).not.toHaveBeenCalled();
   });
 
   it("applies several fields in one body, in the enable route's order, and answers them all as changed", async () => {

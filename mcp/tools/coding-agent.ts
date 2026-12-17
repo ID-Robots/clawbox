@@ -128,6 +128,7 @@ import {
 } from "../../src/lib/coding-settings-shape";
 import { MODEL_ROLES, ROLE_AUTO, ROLE_EFFORT_LEVELS, ROLE_MODEL_TIERS, type ModelRole } from "../../src/lib/coding-role-models";
 import { PR_BODY_TASK_MODES } from "../../src/lib/coding-pr-body";
+import { MAX_MACHINES_OVERRIDE_CHARS, placementWords } from "../../src/lib/coding-machines-placement";
 import { soloRunContext, teamRunContext } from "../lib/run-context";
 
 const MAX_TASK_CHARS = 4_000;
@@ -208,6 +209,9 @@ const EFFORT_PARAM_DESCRIPTION = "This run's effort: low, medium, high, xhigh, m
 /** The team's: every member run gets the level, and a planner or reviewer is still capped at xhigh. */
 const TEAM_EFFORT_PARAM_DESCRIPTION = "Every run's effort: low, medium, high, xhigh, max, ultracode (most tokens; readers capped at xhigh). Omit: owner's.";
 const EFFORT_CHOICE_NEXT = `Pass one of ${OFFERED_EFFORT_LEVELS.join(", ")} as effort, or omit it to use the owner's setting.`;
+
+/** After a `machines` the box refused (coding-machines-placement.ts). */
+const MACHINES_CHOICE_NEXT = "Call coding_machine_list for the machines' names, or leave machines out to use the owner's placement. Do not retry the same value.";
 
 const SWITCH_NEXT =
   "Do not retry. Tell the user the coding agent is switched off and that they can turn it on in the Coding Agent app on the ClawBox desktop.";
@@ -1086,6 +1090,8 @@ interface SettingsPayload {
   effortLevels: string[];
   roleModels: Partial<Record<ModelRole, RoleChoicePayload>>;
   roleModelMap: Partial<Record<ModelRole, RoleRunPayload>>;
+  /** Where a team's workers and reviewers run. Absent from an older server. */
+  rolePlacement?: { worker: string; reviewer: string };
   roleModelTiers: string[];
   roleEffortLevels: string[];
   connectedProviders: string[];
@@ -1190,6 +1196,11 @@ export function settingsBodyFrom(args: Record<string, unknown>): Record<string, 
     }
   }
   if (Object.keys(roles).length) body.roleModels = roles;
+  const placement: Record<string, unknown> = {};
+  for (const role of ["worker", "reviewer"] as const) {
+    if (given(`${role}_machine`)) placement[role] = args[`${role}_machine`];
+  }
+  if (Object.keys(placement).length) body.rolePlacement = placement;
   const direct: Record<string, string> = {
     review_pass: "reviewPass",
     auto_pr: "autoPr",
@@ -1255,6 +1266,11 @@ export function describeSettings(s: SettingsPayload): string {
       ? ` → runs on ${run.provider}${run.model ? ` ${run.model}` : ""} at ${run.effort}${run.ready ? "" : ` (NOT READY: ${run.problems.join("; ") || "its provider cannot run"})`}`
       : "";
     lines.push(`- ${role}: ${chosen}${runs}`);
+  }
+  if (s.rolePlacement) {
+    lines.push(
+      `- worker_machine: ${s.rolePlacement.worker} · reviewer_machine: ${s.rolePlacement.reviewer} (local: this box; auto: a free healthy machine; or a machine's name from coding_machine_list; the planner always runs on the box)`,
+    );
   }
   lines.push(
     `- review_pass: ${onOff(s.reviewPass)} · auto_pr: ${onOff(s.autoPr)} · auto_merge: ${onOff(s.autoMerge)} · pr_body_includes_task: ${s.prBodyIncludesTask} (${(s.prBodyTaskModes ?? []).join(", ")})`,
@@ -2078,6 +2094,8 @@ export function registerCodingAgentTools(reg: Registrar, ctx: Pick<McpContext, "
       ...roleHalfParams("planner", "the planner (and the team's lead)", providers),
       ...roleHalfParams("worker", "the workers, which write the code", providers),
       ...roleHalfParams("reviewer", "the reviewer of each task", providers),
+      worker_machine: zOptText(32, "Where workers run: local (this box), auto (a free healthy machine) or a machine's name."),
+      reviewer_machine: zOptText(32, "Where reviewers run: local (this box), auto (a free healthy machine) or a machine's name."),
       review_pass: z.boolean().optional().describe("One extra review run after every completed run that changed files."),
       auto_pr: z.boolean().optional().describe("Branch, open a pull request and wait for its checks after a run."),
       auto_merge: z.boolean().optional().describe("May the box squash-merge a pull request its own review loop cleared? Never into main."),
@@ -2153,6 +2171,8 @@ interface TeamTaskPayload {
   attempts: number;
   /** Who put it on the board: the plan, or the lead while the team ran. */
   origin?: "plan" | "lead";
+  /** The planner's pin: where the task runs. Absent when none, and from an older server. */
+  machine?: string;
   /** Why it is back to pending: a dependency it started on was reopened. Absent from an older server. */
   hold?: { dependency: string; reason: string; was: "in_progress" | "complete" } | null;
 }
@@ -2232,6 +2252,10 @@ interface TeamPayload {
   queuePosition?: number;
   /** The team's runs waiting for a free slot on the box right now. Absent while none waits, and from an older server. */
   slotWaits?: { role: string; taskId: string | null; reason: string; since: number }[];
+  /** Every run of the team, with where it ran: a machine's name, or why it stayed on the box. */
+  runs?: { id: string; role: string; taskId: string | null; machine?: string; placementNote?: string }[];
+  /** The team's own placement, over the owner's. Absent when the owner's decides, and from an older server. */
+  placement?: { worker?: string; reviewer?: string };
   plannerRunId: string | null;
   tasks: TeamTaskPayload[];
   log: { ts: number; actor: { kind: string; id?: string }; type: string; message: string }[];
@@ -2373,6 +2397,15 @@ function describeTeam(team: TeamPayload, withLog: boolean, edition: Ed): string 
     parts.push(`Shape: up to ${team.shape.parallelism} worker(s) side by side, review ${team.shape.review}${team.shape.rationale ? ` — ${redact(firstLine(team.shape.rationale, 200))}` : ""}.`);
   }
   if (team.dynamic) parts.push("Lead: on — the team's lead may add or retire tasks while it runs.");
+  if (team.placement) {
+    parts.push(`Machines: ${Object.entries(team.placement).map(([role, where]) => `${role}s ${where}`).join(", ")} (this team's own placement).`);
+  }
+  // Where a run went: the machine's name, or why it is on the box.
+  const where = (runId: string | null | undefined): string => {
+    const ref = runId ? (team.runs ?? []).find((r) => r.id === runId) : undefined;
+    const words = ref ? placementWords(ref) : null;
+    return words ? ` ${words}` : "";
+  };
   if (team.metrics) {
     const m = team.metrics;
     // The split counts only the runs that recorded one: none on a board from
@@ -2414,8 +2447,9 @@ function describeTeam(team: TeamPayload, withLog: boolean, edition: Ed): string 
     for (const t of team.tasks) {
       const bits = [`${t.task_id} [${t.status}${t.review ? `, ${t.review.verdict}` : ""}]`, redact(firstLine(t.task_description, 120))];
       if (t.origin === "lead") bits.push("added by the lead");
-      if (t.assigned_to) bits.push(`worker ${t.assigned_to}`);
-      if (t.reviewRunId) bits.push(`reviewer ${t.reviewRunId}`);
+      if (t.machine) bits.push(`pinned to ${t.machine}`);
+      if (t.assigned_to) bits.push(`worker ${t.assigned_to}${where(t.assigned_to)}`);
+      if (t.reviewRunId) bits.push(`reviewer ${t.reviewRunId}${where(t.reviewRunId)}`);
       if (t.depends_on.length) bits.push(`after ${t.depends_on.join(", ")}`);
       const waiting = waitingFor(t, team.tasks);
       if (waiting.length) bits.push(`waiting for ${waiting.join(", ")} to be accepted`);
@@ -2459,22 +2493,26 @@ export function registerCodingTeamTools(reg: Registrar, ctx: Pick<McpContext, "c
       project_id: zOptText(64, "A code project id from code_project_list. Give this OR directory."),
       directory: zOptText(512, "A folder inside the owner's project folder to work in (its name, or its absolute path), when it is not a code project."),
       effort: zEnumOf(OFFERED_EFFORT_LEVELS, TEAM_EFFORT_PARAM_DESCRIPTION).optional(),
+      machines: zOptText(MAX_MACHINES_OVERRIDE_CHARS, "Where runs go: local, auto or a machine's name, or worker=<…>,reviewer=<…>. Omit: the owner's setting."),
       user_asked_again: zBool(false, USER_ASKED_AGAIN_DESCRIPTION),
     },
     { editions: ["openclaw", "hermes"], readOnly: false, openWorld: true, maxChars: 3_000 },
-    async ({ goal, project_id, directory, effort, user_asked_again }: { goal: string; project_id?: string; directory?: string; effort?: string; user_asked_again?: boolean }) => {
+    async ({ goal, project_id, directory, effort, machines, user_asked_again }: { goal: string; project_id?: string; directory?: string; effort?: string; machines?: string; user_asked_again?: boolean }) => {
       const body: Record<string, unknown> = { goal };
       if (project_id) body.projectId = project_id;
       if (directory) body.directory = directory;
       if (user_asked_again === true) body.userAskedAgain = true;
       // Only a named effort travels (coding_agent_run's rule): omitted, the owner's setting stands.
       if (effort) body.effort = effort;
+      // The same rule: only a named placement travels; omitted, the owner's stands.
+      if (machines) body.machines = machines;
       let res: { started?: boolean; queued?: boolean; team?: TeamPayload };
       try {
         res = await apiPost<{ started?: boolean; queued?: boolean; team?: TeamPayload }>("/setup-api/coding-agent/team", body, { timeoutMs: 20_000, rules: TEAM_RULES });
       } catch (err) {
         if (err instanceof ApiError && err.status === 400) {
-          throw new ToolError("BAD_ARGUMENT", routeReason(err) ?? "The ClawBox refused that working folder.", routeCode(err) === "effort" ? EFFORT_CHOICE_NEXT : WORKING_FOLDER_NEXT);
+          const code = routeCode(err);
+          throw new ToolError("BAD_ARGUMENT", routeReason(err) ?? "The ClawBox refused that working folder.", code === "effort" ? EFFORT_CHOICE_NEXT : code === "machines" ? MACHINES_CHOICE_NEXT : WORKING_FOLDER_NEXT);
         }
         throw err;
       }
