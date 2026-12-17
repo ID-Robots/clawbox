@@ -2235,6 +2235,8 @@ export const it: Record<string, string> = {
   "codingAgent.decisions.openHeading": "Ti aspettano",
   "codingAgent.decisions.closedHeading": "Risposte e chiuse",
   "codingAgent.decisions.noneOpen": "Niente ti aspetta. Quando un'esecuzione o un team ha bisogno della tua decisione, compare qui.",
+  "codingAgent.decisions.readFailed": "Non è stato possibile leggere le decisioni in questo momento.",
+  "codingAgent.decisions.retry": "Riprova",
   "codingAgent.decisions.askedAgo": "Chiesto {when}",
   "codingAgent.decisions.agentAsksRun": "L'esecuzione {run} ti chiede:",
   "codingAgent.decisions.agentAsks": "Un'esecuzione di codice ti chiede:",

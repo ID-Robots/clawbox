@@ -786,11 +786,9 @@ function stopAtFixCap(team: LiveTeam): void {
  */
 function launchTeam(board: TeamBoard, resumed = false, reopened = false): void {
   const bus = new TeamBus(board);
-  // A missing input's alerts, counted on the board, stay out of MAX_ALERTS across a restart (TASK-3483).
-  const team: LiveTeam = { board, bus, stopRequested: false, currentRunIds: new Set(), pendingMessages: new Map(), uncountedAlerts: board.inputMissingAlerts ?? 0, leadTurnsAt: [0, 0], held: new Map(), budgetStopped: new Set(), workerSlots: 1, done: Promise.resolve() };
-  // The alerts it settled with are behind the owner's answer: only new ones
-  // count toward MAX_ALERTS, or it would stop again before its first worker.
-  if (reopened) team.uncountedAlerts = board.alerts;
+  // A missing input's alerts, counted on the board, stay out of MAX_ALERTS across a restart (TASK-3483),
+  // and so do the alerts the owner's answer brought it back over (`forgivenAlerts`, set by reopenTeam).
+  const team: LiveTeam = { board, bus, stopRequested: false, currentRunIds: new Set(), pendingMessages: new Map(), uncountedAlerts: (board.inputMissingAlerts ?? 0) + (board.forgivenAlerts ?? 0), leadTurnsAt: [0, 0], held: new Map(), budgetStopped: new Set(), workerSlots: 1, done: Promise.resolve() };
   // A task past the fix-round cap stops the team for the owner — FIRST, so
   // nothing below sets anything in motion on a team that is stopping.
   bus.subscribe(() => stopAtFixCap(team));
@@ -1147,7 +1145,14 @@ export async function reopenTeam(id: string, why: string, prepare?: (board: Team
   if ("wait" in turn || (turn.copy && !board.copyOf)) {
     throw new CodingAgentError("busy", `${"wait" in turn ? turn.wait : "Another team works in its project folder"}; answer again once it has.`);
   }
-  prepare?.(board, new TeamBus(board));
+  // What the answer changes, and the return to work below, in ONE write:
+  // the board is saved once, before the launch. A write that fails leaves
+  // the board on disk as it was — its stop, cap and all — to answer again.
+  prepare?.(board, new TeamBus(board, { persist: false }));
+  // The alerts it settled with are behind the owner's answer: only new ones
+  // count toward MAX_ALERTS, or it would stop again before its first worker.
+  // On the board, so a restart keeps it (launchTeam).
+  board.forgivenAlerts = board.alerts - (board.inputMissingAlerts ?? 0);
   board.error = null;
   board.finishedAt = null;
   setTeamStatus(board, OWNER, "working", why, { capAnswer: fixCapAnswer });
@@ -1184,13 +1189,15 @@ export async function answerTeamDecision(entry: DecisionEntry): Promise<{ ok: bo
       if (!run || isSettled(run.status)) return { ok: false, detail: `Run ${entry.runId ?? "?"} has finished; there is nobody left to tell.` };
       const message = decisionMessageForRun(entry);
       if (!message) return { ok: false, detail: "There is nothing to tell the run." };
-      const sent = queueRunMessage(run.id, message);
+      // The answer to this entry alone: the run's other open questions stay open.
+      const sent = queueRunMessage(run.id, message, { answersDecision: true });
       return { ok: true, detail: sent.delivered ? `Sent to run ${run.id}.` : `Queued for run ${run.id}; it reads it when its current turn ends.` };
     }
     case "teamPrGreen:mergeNow":
       return mergeTeamPr(id);
     case "teamPrLeftOpen:checkAgain":
-      await reopenTeam(id, "Watching its pull request again, on the owner's answer", (board) => { pr(board, "left_open"); });
+      // Watch only: nothing local to send, and the branch on GitHub may be newer.
+      await reopenTeam(id, "Watching its pull request again, on the owner's answer", (board) => { board.pr = { ...pr(board, "left_open"), watchOnly: true }; });
       return { ok: true, detail: `Team ${id} is watching its pull request again.` };
     case "teamCiRoundsOut:anotherRound":
       await reopenTeam(id, "One more round of fixes for its pull request, on the owner's answer", (board, bus) => {
@@ -1726,7 +1733,12 @@ export async function sendTeamMessage(input: TeamMessageInput): Promise<TeamMess
   // What a run asks the assistant waits on the owner too: one inbox entry,
   // the answer to which goes back to this run (`answerTeamDecision`). Only
   // what the chat took, so the run's caps bound the inbox as they bound it.
-  if (target === "owner_agent") openDecision(teamQuestionDecision({ teamId, projectId: board.projectId, runId: fromRunId, taskId: ref.taskId, text }));
+  // Asked again after the chat's await: a team that settled, or a run that
+  // ended, meanwhile has nobody left to answer — its questions were closed.
+  const asker = getRun(fromRunId);
+  if (target === "owner_agent" && live.get(teamId) === team && !isSettledStatus(board.status) && asker && !isSettled(asker.status)) {
+    openDecision(teamQuestionDecision({ teamId, projectId: board.projectId, runId: fromRunId, taskId: ref.taskId, text }));
+  }
 
   // …and on the sender's own feed, so its page shows what it said.
   try {
@@ -4679,6 +4691,10 @@ async function teamPullRequest(team: LiveTeam, asked: boolean): Promise<{ kind: 
       number: opened.number, url: opened.url, branch: board.branch, base: board.base, phase: "checks",
       checks: { total: 0, passed: 0, failed: 0, pending: 0 }, merge: goalWantsMerge(board.goal), ciRounds: 0, failure: null, detail: null, openedAt: now, updatedAt: now,
     }, `Opened pull request #${opened.number} from ${board.branch} into ${board.base}${goalWantsMerge(board.goal) ? "; the goal asks for the merge, made once every check passes" : ""}.`);
+  } else if (board.pr.watchOnly) {
+    // The owner's Check again: the pull request as it is on GitHub, nothing pushed.
+    const { watchOnly: _watchOnly, ...watched } = board.pr;
+    pr = record({ ...watched, phase: "checks", detail: null }, `Watching pull request #${board.pr.number} again, as it is on GitHub.`);
   } else {
     const pushed = await pushBranch(board.directory, board.branch);
     if (team.stopRequested) return null;

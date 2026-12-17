@@ -159,6 +159,12 @@ function ChoiceButtons({
 
 export interface CodingDecisionInboxProps {
   decisions: DecisionEntry[];
+  /**
+   * How the caller's last read of the inbox went (default "ok"): a read that
+   * failed is said, with a Retry; "nothing is waiting" only after one that worked.
+   */
+  readState?: "pending" | "ok" | "failed";
+  onRetry?: () => void;
   /** The entry the desktop's card handed off: drawn marked and brought on screen. */
   focusId?: string | null;
   /** The entry as the route answered it, for the list the caller holds. */
@@ -170,7 +176,7 @@ export interface CodingDecisionInboxProps {
 
 type Note = "already" | "failed";
 
-export default function CodingDecisionInbox({ decisions, focusId = null, onAnswered, onOpenRun, onOpenTeam, onOpenProject }: CodingDecisionInboxProps) {
+export default function CodingDecisionInbox({ decisions, readState = "ok", onRetry, focusId = null, onAnswered, onOpenRun, onOpenTeam, onOpenProject }: CodingDecisionInboxProps) {
   const { t } = useT();
   // An answer's reply, while the list the caller holds may still be a read
   // that left before it: an entry closed HERE is not drawn open again by it.
@@ -357,8 +363,16 @@ export default function CodingDecisionInbox({ decisions, focusId = null, onAnswe
     <div className="mt-1 flex flex-col gap-6 pb-6" data-testid="coding-decision-inbox">
       <section className="flex flex-col gap-3" data-testid="coding-decision-open">
         <h2 className={SECTION_LABEL}>{t("codingAgent.decisions.openHeading")}</h2>
+        {readState === "failed" && (
+          <div className="flex items-center gap-3 text-sm text-red-300" role="alert" data-testid="coding-decision-read-failed">
+            <span>{t("codingAgent.decisions.readFailed")}</span>
+            <button type="button" onClick={() => onRetry?.()} data-testid="coding-decision-retry" className="rounded-md bg-white/[0.06] px-2 py-0.5 text-xs text-[var(--text-secondary)] hover:bg-white/10 hover:text-white cursor-pointer">
+              {t("codingAgent.decisions.retry")}
+            </button>
+          </div>
+        )}
         {open.length === 0
-          ? <p className="text-sm text-[var(--text-muted)]" data-testid="coding-decision-none">{t("codingAgent.decisions.noneOpen")}</p>
+          ? (readState === "ok" ? <p className="text-sm text-[var(--text-muted)]" data-testid="coding-decision-none">{t("codingAgent.decisions.noneOpen")}</p> : null)
           : open.map(openCard)}
       </section>
       {closed.length > 0 && (

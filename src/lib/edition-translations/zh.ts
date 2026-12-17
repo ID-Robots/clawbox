@@ -2232,6 +2232,8 @@ export const zh: Record<string, string> = {
   "codingAgent.decisions.openHeading": "等待你决定",
   "codingAgent.decisions.closedHeading": "已答复并关闭",
   "codingAgent.decisions.noneOpen": "目前没有等待你的事项。当某个运行或团队需要你做决定时，会显示在这里。",
+  "codingAgent.decisions.readFailed": "暂时无法读取决定列表。",
+  "codingAgent.decisions.retry": "重试",
   "codingAgent.decisions.askedAgo": "提问于{when}",
   "codingAgent.decisions.agentAsksRun": "运行 {run} 问你：",
   "codingAgent.decisions.agentAsks": "一个编码运行问你：",

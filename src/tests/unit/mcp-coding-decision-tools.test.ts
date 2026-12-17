@@ -269,7 +269,28 @@ describe("coding_agent_resume answers an entry on the user's word", () => {
     expect(apiPost).toHaveBeenCalledTimes(1);
     expect(apiPost).toHaveBeenCalledWith(DECISIONS, { id: "dec-merge001", choice: "mergeNow", userAsked: true }, expect.any(Object));
     expect(apiGet).not.toHaveBeenCalled();
-    expect(out.text).toBe("Answered decision dec-merge001 with \"Merge now\" on the user's word. Merged pull request #12. The work it held goes on by itself; tell the user and stop.");
+    expect(out.text).toBe("Answered decision dec-merge001 with \"Merge now\" on the user's word. Merged pull request #12. Tell the user what the ClawBox said and stop.");
+  });
+
+  it("says what the ClawBox did, never more: a resume that did not go through is said, and Leave it does nothing", async () => {
+    apiPost.mockResolvedValue({ decision: answered({ answer: { choiceId: "mergeNow", text: null, by: "assistant", via: "assistant", name: null, at: 1 }, outcome: { ok: true, detail: "Queued for run run-k3x9q2ab, but it could not be resumed: no slot.", at: 2 } }), already: false });
+    const queued = await harness().call("coding_agent_resume", { decision_id: "dec-merge001", choice: "mergeNow" });
+    if (queued.isError) throw new Error(queued.error.message);
+    expect(queued.text).toContain("but it could not be resumed: no slot.");
+    expect(queued.text).not.toMatch(/goes on by itself/);
+    apiPost.mockResolvedValue({ decision: answered({ answer: { choiceId: "leave", text: null, by: "assistant", via: "assistant", name: null, at: 1 }, outcome: { ok: true, detail: "Left as it is.", at: 2 } }), already: false });
+    const left = await harness().call("coding_agent_resume", { decision_id: "dec-merge001", choice: "leave" });
+    if (left.isError) throw new Error(left.error.message);
+    expect(left.text).toMatch(/it is closed, and nothing was done/);
+  });
+
+  it("a failed answer on an entry that stayed closed is a failure too, and says it cannot be answered again", async () => {
+    apiPost.mockResolvedValue({ decision: { ...MERGE, status: "closed", closedAt: 2, closedReason: "answered", outcome: { ok: false, detail: "GitHub did not answer.", at: 2 }, answer: { choiceId: "mergeNow", text: null, by: "assistant", via: "assistant", name: null, at: 1 } }, already: false });
+    const out = await harness().call("coding_agent_resume", { decision_id: "dec-merge001", choice: "mergeNow" });
+    expect(out.isError).toBe(true);
+    if (!out.isError) return;
+    expect(out.error.message).toBe("The answer to decision dec-merge001 could not be carried out. GitHub did not answer.");
+    expect(out.error.next).toMatch(/stays closed and cannot be answered again/);
   });
 
   it("carries the user's typed reply as the answer's text", async () => {

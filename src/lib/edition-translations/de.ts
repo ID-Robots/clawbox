@@ -2223,6 +2223,8 @@ export const de: Record<string, string> = {
   "codingAgent.decisions.openHeading": "Wartet auf Sie",
   "codingAgent.decisions.closedHeading": "Beantwortet und geschlossen",
   "codingAgent.decisions.noneOpen": "Nichts wartet auf Sie. Wenn ein Lauf oder ein Team Ihre Entscheidung braucht, erscheint sie hier.",
+  "codingAgent.decisions.readFailed": "Die Entscheidungen konnten gerade nicht gelesen werden.",
+  "codingAgent.decisions.retry": "Erneut versuchen",
   "codingAgent.decisions.askedAgo": "Gefragt {when}",
   "codingAgent.decisions.agentAsksRun": "Lauf {run} fragt Sie:",
   "codingAgent.decisions.agentAsks": "Ein Coding-Lauf fragt Sie:",

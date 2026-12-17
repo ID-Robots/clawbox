@@ -56,7 +56,8 @@ export async function tellRun(runId: string, message: string): Promise<DecisionE
   const run = lib.getRun(runId);
   if (!run) return failed(`There is no coding run ${runId} any more.`);
   if (holdsResumableSession(run.status)) {
-    lib.queueRunMessage(runId, message);
+    // The answer to this entry alone: the run's other open questions stay open.
+    lib.queueRunMessage(runId, message, { answersDecision: true });
     if (run.status !== "paused" && run.status !== "gave_up") {
       return { ok: true, detail: run.status === "running" ? `Sent to run ${runId}.` : `Queued for run ${runId}; it reads it when it starts.` };
     }

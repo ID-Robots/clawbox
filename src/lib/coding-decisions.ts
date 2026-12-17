@@ -62,18 +62,27 @@ export interface DecisionAnswerer {
   name?: string | null;
 }
 
-function readAll(): DecisionEntry[] {
+/**
+ * The file's entries. A READ (`listDecisions`, `getDecision`) is lenient: a
+ * file that cannot be read or does not parse lists nothing. A CHANGE
+ * (`strict`, through `mutate`) reads an absent file as empty and nothing
+ * else: a read that failed, or a file that does not parse, throws — written
+ * over, it would erase every other run's and team's entries.
+ */
+function readAll(strict = false): DecisionEntry[] {
   let raw: string;
   try {
     raw = fs.readFileSync(decisionsPath(), "utf-8");
-  } catch {
-    return [];
+  } catch (err) {
+    if (!strict || (err as NodeJS.ErrnoException)?.code === "ENOENT") return [];
+    throw err;
   }
   try {
     const parsed: unknown = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
+    if (!Array.isArray(parsed)) throw new Error("the inbox file is not a list");
     return parsed.map(parseDecisionEntry).filter((e): e is DecisionEntry => e !== null);
   } catch (err) {
+    if (strict) throw err;
     console.error("[coding-decisions] the inbox file does not parse; it is read as empty:", err instanceof Error ? err.message : err);
     return [];
   }
@@ -108,7 +117,7 @@ function writeAll(list: DecisionEntry[]): void {
  * nor when it throws.
  */
 function mutate<T>(fn: (list: DecisionEntry[]) => { changed: boolean; value: T }): T {
-  const list = readAll();
+  const list = readAll(true);
   const { changed, value } = fn(list);
   if (changed) writeAll(list);
   return value;

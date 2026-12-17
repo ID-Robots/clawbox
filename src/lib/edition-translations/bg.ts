@@ -2210,6 +2210,8 @@ export const bg: Record<string, string> = {
   "codingAgent.decisions.openHeading": "Чакат вас",
   "codingAgent.decisions.closedHeading": "Отговорени и затворени",
   "codingAgent.decisions.noneOpen": "Нищо не ви чака. Когато изпълнение или екип има нужда от решението ви, то се появява тук.",
+  "codingAgent.decisions.readFailed": "Решенията не можаха да бъдат прочетени в момента.",
+  "codingAgent.decisions.retry": "Опитай отново",
   "codingAgent.decisions.askedAgo": "Попитано {when}",
   "codingAgent.decisions.agentAsksRun": "Изпълнение {run} ви пита:",
   "codingAgent.decisions.agentAsks": "Изпълнение за код ви пита:",

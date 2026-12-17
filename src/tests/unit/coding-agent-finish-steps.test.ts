@@ -281,8 +281,13 @@ describe("a run whose finish steps still fail, in the decision inbox (TASK-3449)
   it("a team's run opens none: its team asks", async () => {
     installHarness();
     const started = await lib.startRun({ task: "build it", projectId: "site", source: "owner", team: { id: "team-abcd1234", role: "worker", taskId: "t1" } });
+    // Off `running` is where its settle chain starts; the barrier is that chain's end — no sleep.
     await vi.waitFor(() => { expect(lib.getRun(started.id)?.status).not.toBe("running"); }, { timeout: 30_000, interval: 50 });
-    await new Promise((r) => setTimeout(r, 100));
+    expect(await lib.waitForRunSettled(started.id, 30_000)).toBe(true);
+    // A team's run is its team's to judge: no finish steps of its own, so nothing asked.
+    const settled = lib.getRun(started.id)!;
+    expect(settled.status).toBe("completed");
+    expect(settled.finishSteps ?? null).toBeNull();
     expect(inbox.listDecisions({ status: "all" })).toEqual([]);
   });
 

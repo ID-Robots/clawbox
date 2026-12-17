@@ -4144,6 +4144,24 @@ describe("the Team page in the app (redesign step 5)", () => {
     expect(screen.queryByTestId("coding-agent-team-page")).toBeNull();
   });
 
+  it("a decision's project chip, reached from an open team, opens the project — not the team again", async () => {
+    const entry = {
+      id: "dec-team0001", key: "team:team-live000001:pr", kind: "merge", reason: "teamPrLeftOpen", params: { prNumber: 41 },
+      runId: null, teamId: TEAM.id, taskId: null, projectId: "site", ask: "Pull request #41 of the team is left open.", unblocks: "", askedBy: "box",
+      choices: [{ id: "checkAgain", label: "Check again", recommended: true }, { id: "leave", label: "Leave it" }], freeText: false,
+      status: "open", createdAt: Date.now(), closedAt: null, closedReason: null, answer: null, outcome: null, effect: "team",
+    };
+    stubFetch({ enabled: true, readiness: READY }, [RUN], { projects: [SITE_PROJECT], decisions: [entry] });
+    stubTeams([TEAM]);
+    render(<CodingAgentApp meta={{ teamId: TEAM.id }} />);
+    await screen.findByTestId("coding-agent-team-page");
+    fireEvent.click(screen.getByTestId("coding-agent-open-decisions"));
+    const inbox = await screen.findByTestId("coding-decision-inbox");
+    fireEvent.click(within(inbox).getByTestId("coding-decision-open-project"));
+    expect(await screen.findByTestId("coding-agent-project-page")).toBeInTheDocument();
+    expect(screen.queryByTestId("coding-agent-team-page")).toBeNull();
+  });
+
   it("opens the Team page for the window's meta.teamId on mount, and for the hand-off event on a window already up — a team the list lacks read by id", async () => {
     const older = { ...TEAM, id: "team-older00001", status: "done", goal: "An older goal" };
     stubFetch({ enabled: true, readiness: READY }, [RUN], { projects: [SITE_PROJECT] });
@@ -4259,6 +4277,32 @@ describe("the decision inbox face", () => {
     decisions.push(OPEN);
     act(() => { window.dispatchEvent(new Event(CODING_DECISION_CHANGED_EVENT)); });
     await waitFor(() => expect(screen.getByTestId("coding-agent-decisions-count")).toHaveTextContent("1"));
+  });
+
+  it("says a failed read of the inbox, with a Retry — never that nothing waits — and the Retry reads it again", async () => {
+    const answer: { decisions?: unknown } = { decisions: "not a list" };
+    stubFetch({ enabled: true, readiness: READY }, [], answer as { decisions?: unknown[] });
+    render(<CodingAgentApp />);
+    fireEvent.click(await screen.findByTestId("coding-agent-open-decisions"));
+    const inbox = await screen.findByTestId("coding-decision-inbox");
+    expect(await within(inbox).findByTestId("coding-decision-read-failed")).toHaveTextContent(translations.en["codingAgent.decisions.readFailed"]);
+    expect(within(inbox).queryByTestId("coding-decision-none")).toBeNull();
+    answer.decisions = [];
+    fireEvent.click(within(inbox).getByTestId("coding-decision-retry"));
+    expect(await within(inbox).findByTestId("coding-decision-none")).toBeInTheDocument();
+    expect(within(inbox).queryByTestId("coding-decision-read-failed")).toBeNull();
+  });
+
+  it("a decision handed off over a project still waiting to open stays on the inbox: the decision is the latest ask", async () => {
+    (window as Window & { __clawboxPendingCodingDecision?: unknown }).__clawboxPendingCodingDecision = "dec-open0001";
+    stubFetch({ enabled: true, readiness: READY }, [], { decisions: [OPEN], projects: [SITE_PROJECT] });
+    render(<CodingAgentApp meta={{ projectId: "site" }} />);
+    expect(await screen.findByTestId("coding-decision-inbox")).toBeInTheDocument();
+    // Once the projects are read, the parked project does not take the window off the inbox.
+    await waitFor(() => expect(vi.mocked(fetch).mock.calls.some(([u]) => String(u).startsWith("/setup-api/coding-agent/projects"))).toBe(true));
+    await act(async () => { await new Promise((r) => setTimeout(r, 50)); });
+    expect(screen.getByTestId("coding-decision-inbox")).toBeInTheDocument();
+    expect(screen.queryByTestId("coding-agent-project-page")).toBeNull();
   });
 
   it("lands on the inbox at the entry the desktop's card handed off, in an open window and on a cold open", async () => {

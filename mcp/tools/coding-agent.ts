@@ -1595,11 +1595,21 @@ async function answerDecisionTool(decisionId: string, choice: string | undefined
   if (!d) throw new ToolError("ENDPOINT_DOWN", "The ClawBox did not confirm the answer.", "Call coding_run_list to see whether the decision is still open; do not answer it again before that.");
   if (res.already) return text(`${decisionClosedSentence(d)} Nothing was changed. Tell the user.`);
   const detail = d.outcome?.detail ? ` ${redact(firstLine(d.outcome.detail, 300))}` : "";
-  if (d.status === "open" && d.outcome && d.outcome.ok === false) {
-    throw new ToolError("CONFLICT", `The answer to decision ${d.id} could not be carried out.${detail}`, "The decision is open again. Tell the user what the ClawBox said; answer it again only if they ask.");
+  // A failure whatever the entry's status: open, it can be answered again; closed (a newer
+  // entry carries the wait), it cannot.
+  if (d.outcome && d.outcome.ok === false) {
+    throw new ToolError(
+      "CONFLICT",
+      `The answer to decision ${d.id} could not be carried out.${detail}`,
+      d.status === "open"
+        ? "The decision is open again. Tell the user what the ClawBox said; answer it again only if they ask."
+        : "The decision stays closed and cannot be answered again. Tell the user what the ClawBox said.",
+    );
   }
   const label = d.choices.find((c) => c.id === d.answer?.choiceId)?.label ?? choice;
-  return text(`Answered decision ${d.id} with "${label}" on the user's word.${detail} The work it held goes on by itself; tell the user and stop.`);
+  // What the ClawBox said it did — never a promise beyond it. Leaving it does nothing.
+  if (d.answer?.choiceId === "leave") return text(`Answered decision ${d.id} with "${label}" on the user's word: it is closed, and nothing was done. Tell the user and stop.`);
+  return text(`Answered decision ${d.id} with "${label}" on the user's word.${detail || " The ClawBox took the answer."} Tell the user what the ClawBox said and stop.`);
 }
 
 export function registerCodingAgentTools(reg: Registrar, ctx: Pick<McpContext, "codingAgent" | "codingProviders">): void {
@@ -3216,7 +3226,8 @@ export function registerSoloRunTools(reg: Registrar): void {
       const where = res.delivered === "inbox"
         ? "This run has no chat to tell, so it was put in the owner's decision inbox instead."
         : res.delivered === "queued" ? "Queued into the assistant's chat; it goes in as soon as the chat's current turn ends." : "Posted into the assistant's chat.";
-      const next = kind === "question"
+      // A blocker that went to the inbox waits on the owner's answer too: it comes as a message.
+      const next = kind === "question" || res.delivered === "inbox"
         ? "Keep working on what does not depend on the answer; the answer comes to you as a message. If you reach the point where you need it, wait with short sleeps rather than ending your turn."
         : "Carry on with your task; do not wait for a reply and do not send the same thing again.";
       return text(`${where} ${next}${left}`);

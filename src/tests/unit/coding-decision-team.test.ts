@@ -284,6 +284,23 @@ describe("tasks rejected after their two tries", () => {
     expect(team.getTeam(id)!.status).toBe("done");
   });
 
+  it("the alerts it settled with stay behind the owner's answer across a restart: kept on the board, read back (TASK-3449)", async () => {
+    outcomes = [{ summary: PLAN }];
+    reviews = [REJECT, REJECT];
+    const id = await start("Build the site");
+    await finished(id, 1);
+    const { loadBoard, saveBoard } = await import("@/lib/coding-team-board");
+    // Settled at the alert ceiling, one of the three a missing input's.
+    const settled = loadBoard(id)!;
+    saveBoard({ ...settled, alerts: 3, inputMissingAlerts: 1 });
+    const [entry] = openEntries();
+    await inbox.answerDecision(entry.id, { choiceId: "tryAgain" }, OWNER);
+    await finished(id);
+    // The counted ones the answer was over: on the board, so a restarted team
+    // (launchTeam reads it back) leaves them out of its ceiling too.
+    expect(loadBoard(id)).toMatchObject({ forgivenAlerts: 2, inputMissingAlerts: 1 });
+  });
+
   it("offers once more ONCE: rejected again, the task is rejected for good and the team waits on the owner again", async () => {
     outcomes = [{ summary: PLAN }];
     reviews = [REJECT, REJECT, REJECT];
@@ -335,6 +352,37 @@ describe("a team the fix-round cap stopped (TASK-3449)", () => {
     expect(workersOf("t1")).toHaveLength(3);
     expect(done.log.map((e) => e.message)).toContain("The owner gave task t1 one more fix round (2 in all).");
     expect(openEntries()).toEqual([]);
+  });
+
+  it("One more round is one write: a board that cannot be saved is left stopped at the cap, and the answer can be given again", async () => {
+    capOf(1);
+    outcomes = [{ summary: PLAN }];
+    reviews = [REJECT, REJECT];
+    const id = await start("Build the site");
+    await finished(id, 1);
+    const [entry] = openEntries();
+    const { loadBoard } = await import("@/lib/coding-team-board");
+    // The write that would put the team back to work fails; any write before it lands.
+    const rename = fs.renameSync.bind(fs);
+    const failing = vi.spyOn(fs, "renameSync").mockImplementation((from, to) => {
+      if (String(to).endsWith(`${id}.json`) && JSON.parse(fs.readFileSync(from, "utf-8")).status === "working") throw new Error("EIO: the disk said no");
+      rename(from, to);
+    });
+    let refused;
+    try {
+      refused = await inbox.answerDecision(entry.id, { choiceId: "anotherRound" }, OWNER);
+    } finally {
+      failing.mockRestore();
+    }
+    expect(refused.entry).toMatchObject({ status: "open", outcome: { ok: false } });
+    // Nothing of the answer on disk: still stopped at the cap, the task still rejected, nobody launched.
+    expect(loadBoard(id)).toMatchObject({ status: "stopped", fixCap: { taskId: "t1" } });
+    expect(loadBoard(id)!.tasks[0]).toMatchObject({ status: "rejected" });
+    expect(workersOf("t1")).toHaveLength(2);
+
+    const again = await inbox.answerDecision(entry.id, { choiceId: "anotherRound" }, OWNER);
+    expect(again.entry.outcome).toMatchObject({ ok: true });
+    expect((await finished(id)).status).toBe("done");
   });
 
   it("One more round is exactly one: rejected again, the team stops again with a fresh entry", async () => {
@@ -489,7 +537,9 @@ describe("the team's pull request", () => {
     await until(() => team.getTeam(id)?.pr?.phase === "green", "the pull request read again");
     const again = await finished(id, 1);
     expect(again.status).toBe("done");
-    expect(github.pushBranch).toHaveBeenCalledTimes(1);
+    // Watch only: the pull request as it is on GitHub — the local branch is not pushed over it.
+    expect(github.pushBranch).not.toHaveBeenCalled();
+    expect(again.log).toContainEqual(expect.objectContaining({ type: "pr", message: "Watching pull request #41 again, as it is on GitHub." }));
     // No task was worked again: the watch alone.
     expect(workersOf("t1")).toHaveLength(1);
     const open = openEntries();
@@ -529,6 +579,21 @@ describe("the team's pull request", () => {
 });
 
 describe("a question a team's run asks the assistant", () => {
+  it("a team that stopped while the chat was being reached opens no entry: nobody is left to answer (TASK-3449)", async () => {
+    holdOpen.add("t1");
+    outcomes = [{ summary: PLAN }];
+    const id = await start("Build the site");
+    await until(() => (team.getTeam(id)?.runs.filter((r) => r.role === "worker").length ?? 0) === 1, "the worker");
+    const workerId = team.getTeam(id)!.runs.find((r) => r.role === "worker")!.id;
+    gateway.gatewayWsChatSendMain.mockImplementationOnce(async () => {
+      team.stopTeam(id);
+      return { sessionKey: "main" };
+    });
+    await team.sendTeamMessage({ teamId: id, fromRunId: workerId, role: "worker", to: "owner_agent", text: "Stripe or PayPal?" }).catch(() => undefined);
+    expect(gateway.gatewayWsChatSendMain).toHaveBeenCalledTimes(1);
+    expect(openEntries().filter((e) => e.reason === "teamQuestion")).toEqual([]);
+  });
+
   it("opens one entry in the run's own words; the reply reaches the asking run; a second answer does nothing", async () => {
     holdOpen.add("t1");
     outcomes = [{ summary: PLAN }];
@@ -547,7 +612,7 @@ describe("a question a team's run asks the assistant", () => {
     const answered = await inbox.answerDecision(entry.id, { choiceId: "reply", text: "Stripe." }, OWNER);
     expect(answered.entry).toMatchObject({ status: "closed", outcome: { ok: true, detail: `Sent to run ${workerId}.` } });
     expect(runner.queueRunMessage).toHaveBeenCalledTimes(1);
-    expect(runner.queueRunMessage).toHaveBeenCalledWith(workerId, "Answer to your question, from the owner:\n\nStripe.");
+    expect(runner.queueRunMessage).toHaveBeenCalledWith(workerId, "Answer to your question, from the owner:\n\nStripe.", { answersDecision: true });
     expect((await inbox.answerDecision(entry.id, { choiceId: "reply", text: "Stripe." }, OWNER)).already).toBe(true);
     expect(runner.queueRunMessage).toHaveBeenCalledTimes(1);
   });

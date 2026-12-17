@@ -51,6 +51,8 @@ export function isRunReportKind(v: unknown): v is RunReportKind {
 
 /** When each run sent its reports — the allowance's input. Memory only: a restart forgives, which errs on letting a run speak. */
 const sentAt = new Map<string, number[]>();
+/** Reports of each run still being delivered: each holds a slot of the allowance until it lands or is given back. */
+const reserved = new Map<string, number>();
 
 export interface RunReportSent {
   sent: true;
@@ -89,6 +91,13 @@ export interface RunReportDeps {
    * no chat to tell (`deliver` refuses UNSUPPORTED) it is the only place.
    */
   openDecision?: (input: OpenDecisionInput) => unknown;
+  /**
+   * How many messages the owner or the assistant has sent the run so far
+   * (coding-agent.ts `runMessageRevision`). Such a message closes the run's
+   * open questions; one that came while this report was being delivered
+   * answered it already, so its inbox copy is not opened. Optional.
+   */
+  messageRevision?: (runId: string) => number;
   now?: () => number;
 }
 
@@ -107,7 +116,9 @@ export async function reportToAssistant(
   if (run.status !== "running") throw new TeamMessageError("SETTLED", `${runId} is not running (${run.status}); a run that has ended reports through its final summary.`);
   const now = (deps.now ?? Date.now)();
   const sent = sentAt.get(runId) ?? [];
-  const allowance = teamMessageAllowance(sent, now);
+  // Reports still on their way count as sent: two at once cannot both pass on the last slot.
+  const inFlight = reserved.get(runId) ?? 0;
+  const allowance = teamMessageAllowance([...sent, ...Array.from({ length: inFlight }, () => now)], now);
   if (!allowance.ok) {
     throw allowance.nextAllowedAt === null
       ? new TeamMessageError("RATE_LIMITED", `This run has sent its ${MAX_TEAM_MESSAGES_PER_RUN} messages to the assistant; it may send no more.`, null)
@@ -120,29 +131,44 @@ export async function reportToAssistant(
   const kind = input.kind;
   const asks = kind !== "milestone" && !run.reviewLoopOf;
   const entry = () => runQuestionDecision({ runId, projectId: run.projectId ?? null, text });
+  const revision = deps.messageRevision?.(runId);
   let delivered: RunReportSent["delivered"];
+  // The slot is held across the await, and given back if nothing took the report.
+  reserved.set(runId, inFlight + 1);
   try {
-    delivered = await deps.deliver(runId, runReportMessage(runId, kind, text));
-  } catch (err) {
-    // No chat to tell (a run started outside a chat, on Hermes): a question or
-    // a blocker still waits on the owner, so the inbox takes it alone. Nothing
-    // opened there, and the refusal goes out as it came.
-    if (!(err instanceof TeamMessageError && err.code === "UNSUPPORTED" && asks && deps.openDecision)) throw err;
-    let opened: unknown;
     try {
-      opened = deps.openDecision(entry());
-    } catch {
-      throw err;
+      delivered = await deps.deliver(runId, runReportMessage(runId, kind, text));
+    } catch (err) {
+      // No chat to tell (a run started outside a chat, on Hermes): a question or
+      // a blocker still waits on the owner, so the inbox takes it alone. Any
+      // other refusal goes out as it came.
+      if (!(err instanceof TeamMessageError && err.code === "UNSUPPORTED" && asks && deps.openDecision)) throw err;
+      let opened: unknown;
+      try {
+        opened = deps.openDecision(entry());
+      } catch {
+        opened = null;
+      }
+      // The inbox was the only place left, and it could not be written: not
+      // sent, and nothing spent — the run may try again.
+      if (opened === null || opened === undefined) {
+        throw new TeamMessageError("NOT_DELIVERED", "There is no chat to tell, and the owner's decision inbox could not be written just now. Nothing was sent; try once more in a minute.");
+      }
+      delivered = "inbox";
     }
-    if (opened === null) throw err;
-    delivered = "inbox";
+    sentAt.set(runId, [...(sentAt.get(runId) ?? []), now]);
+  } finally {
+    const left = (reserved.get(runId) ?? 1) - 1;
+    if (left > 0) reserved.set(runId, left);
+    else reserved.delete(runId);
   }
-  sentAt.set(runId, [...sent, now]);
   // What waits on the owner also waits in the inbox — the run's words as the
   // run's (askedBy "agent"). A milestone asks nothing, and a review-loop fix
   // turn is its loop's to settle. Only what the chat took, so the allowance
-  // above bounds the inbox as it bounds the chat.
-  if (asks && delivered !== "inbox") {
+  // above bounds the inbox as it bounds the chat — and not when the owner or
+  // the assistant told the run something while the chat was being reached:
+  // that message closed its questions, this one with them.
+  if (asks && delivered !== "inbox" && (revision === undefined || deps.messageRevision?.(runId) === revision)) {
     try {
       deps.openDecision?.(entry());
     } catch {
@@ -160,4 +186,5 @@ export async function reportToAssistant(
 /** Tests only. */
 export function _resetRunReportsForTests(): void {
   sentAt.clear();
+  reserved.clear();
 }

@@ -210,7 +210,12 @@ export function validateMessage(m: unknown): string | null {
 export class TeamBus {
   private readonly subscribers = new Set<Subscriber>();
 
-  constructor(private readonly board: TeamBoard) {}
+  /**
+   * `persist: false` — the messages change the board in memory only, and the
+   * caller writes it once (coding-team.ts `reopenTeam`: an answer's changes
+   * and the team's return to work are one write, or none).
+   */
+  constructor(private readonly board: TeamBoard, private readonly opts: { persist?: boolean } = {}) {}
 
   subscribe(fn: Subscriber): () => void {
     this.subscribers.add(fn);
@@ -271,7 +276,7 @@ export class TeamBus {
       if (err instanceof Error) return this.refuse(actor, message, err.message);
       throw err;
     }
-    saveBoard(this.board);
+    if (this.opts.persist !== false) saveBoard(this.board);
     const delivered: Delivered = { ts: Date.now(), actor, message, task };
     for (const fn of this.subscribers) {
       try { fn(delivered, this.board); } catch { /* a subscriber's failure is its own */ }
@@ -305,7 +310,7 @@ export class TeamBus {
     } else {
       raiseAlert(this.board, { kind: "system" }, line, "task_id" in message ? message.task_id : undefined);
     }
-    saveBoard(this.board);
+    if (this.opts.persist !== false) saveBoard(this.board);
     throw new BoardAccessError(actor, message.type, reason);
   }
 }

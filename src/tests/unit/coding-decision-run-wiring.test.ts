@@ -327,6 +327,18 @@ describe("a review loop that ends waiting on the owner", () => {
     expect(`${entry.ask} ${entry.unblocks}`).not.toContain("SECRET_WORDS");
   });
 
+  it("a finish step's stop after the loop ENDED is answered by resuming the run, not by re-arming the loop (TASK-3449)", async () => {
+    await boot();
+    const rec = record({ round: 1, maxRounds: 2 }) as Record<string, unknown>;
+    rec.review = { ...(rec.review as Record<string, unknown>), state: "needs_owner" };
+    rec.fixRounds = { used: 1, max: 2, bySource: { review_loop: 1 }, stop: null };
+    fs.writeFileSync(path.join(root, "data", "coding-agent-runs.json"), JSON.stringify([rec]));
+    expect((await lib.recordFixRound(RUN_ID, { source: "finish_step", openPoint: "npm test fails" })).action).toBe("fix");
+    expect((await lib.recordFixRound(RUN_ID, { source: "finish_step", openPoint: "npm test fails" })).action).toBe("stop");
+    expect(open()).toHaveLength(1);
+    expect(open()[0]).toMatchObject({ reason: "fixRoundsOut", effect: "resumeRun", runId: RUN_ID });
+  });
+
   it("a team's run or a review round stopped at the cap: no run-level entry (TASK-3449)", async () => {
     await boot();
     const rec = record() as Record<string, unknown>;
@@ -547,6 +559,16 @@ describe("a run that gives up, and what then", () => {
     const after = await settledForGood(run.id, 2);
     expect(after.messages.map((m) => m.text)).toEqual(["Answer to your question, from the owner:\n\nYes, ES modules."]);
     expect(after.status).toBe("completed");
+  });
+
+  it("the answer to one of its questions leaves its other questions open: each is answered on its own", async () => {
+    const run = await gaveUp(2);
+    const first = store.openDecision(state.runQuestionDecision({ runId: run.id, projectId: "site", text: "Should app.js be ES modules?" }))!;
+    const second = store.openDecision(state.runQuestionDecision({ runId: run.id, projectId: "site", text: "Which port?" }))!;
+    await store.answerDecision(first.id, { choiceId: "reply", text: "Yes, ES modules." }, OWNER);
+    expect(store.getDecision(first.id)).toMatchObject({ status: "closed", closedReason: "answered" });
+    expect(store.getDecision(second.id)).toMatchObject({ status: "open" });
+    await settledForGood(run.id, 2);
   });
 
   it("a message to the run supersedes its open questions, and nothing else", async () => {

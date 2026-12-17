@@ -365,6 +365,13 @@ export interface TeamPr {
    * MAX_TEAM_CI_ROUNDS (an answer in the decision inbox). Absent: that bound.
    */
   maxCiRounds?: number;
+  /**
+   * The owner's "Check again" (an answer in the decision inbox): the team's
+   * next look reads the pull request as it is on GitHub, pushing nothing —
+   * there is no local fix to send, and a stale branch must not go over it.
+   * Gone once that look has started. Absent: the push, as always.
+   */
+  watchOnly?: boolean;
   /** Its last red CI, read. */
   failure: CiFailure | null;
   detail: string | null;
@@ -518,6 +525,13 @@ export interface TeamBoard {
    * the log, which is trimmed. Absent while there are none.
    */
   inputMissingAlerts?: number;
+  /**
+   * The counted alerts the team had settled with when the owner's answer in
+   * the decision inbox brought it back (coding-team.ts `reopenTeam`): behind
+   * that answer, so never toward its alert ceiling again — across a restart
+   * too. Alerts raised after it count. Absent until a reopen.
+   */
+  forgivenAlerts?: number;
   error: string | null;
   /** The shape the planner gave the team, or null — then it runs the way every team did before (all the slots, a reviewer per task). */
   shape: TeamShape | null;
@@ -775,6 +789,7 @@ function normalizeBoard(raw: unknown): TeamBoard | null {
     alerts: typeof b.alerts === "number" ? b.alerts : 0,
     // A board from before the counter: its marked alerts that are still on the log.
     ...(inputMissingCount(b.inputMissingAlerts, log) > 0 ? { inputMissingAlerts: inputMissingCount(b.inputMissingAlerts, log) } : {}),
+    ...(typeof b.forgivenAlerts === "number" && Number.isInteger(b.forgivenAlerts) && b.forgivenAlerts > 0 ? { forgivenAlerts: b.forgivenAlerts } : {}),
     error: typeof b.error === "string" ? b.error : null,
     // A board from before the planner could shape a team has none: it ran the default.
     shape: normalizeShape(b.shape),
@@ -970,6 +985,7 @@ function normalizeTeamPr(raw: unknown): TeamPr | null {
     merge: p.merge === true,
     ciRounds: n(p.ciRounds),
     ...(typeof p.maxCiRounds === "number" && Number.isInteger(p.maxCiRounds) && p.maxCiRounds >= 1 ? { maxCiRounds: p.maxCiRounds } : {}),
+    ...(p.watchOnly === true ? { watchOnly: true } : {}),
     failure: f && typeof f.prNumber === "number"
       ? { prNumber: f.prNumber, at: n(f.at), checks: strings(f.checks), tests: strings(f.tests), files: strings(f.files), excerpt: typeof f.excerpt === "string" ? f.excerpt.slice(0, 4_000) : "", unread: strings(f.unread) }
       : null,

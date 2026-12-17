@@ -210,7 +210,15 @@ describe("assistant_message, a single run's sibling tool (TASK-3449)", () => {
   it("keeps its words for a chat that took it", async () => {
     apiPost.mockResolvedValueOnce({ sent: true, delivered: "origin", left: 7 });
     const out = await soloTools().call("assistant_message", { kind: "blocker", text: "No test runner in the project." });
+    expect(out.isError).toBe(false);
     if (!out.isError) expect(out.text).toMatch(/^Posted into the assistant's chat\. Carry on with your task/);
+  });
+
+  it("tells a run whose blocker went to the inbox to wait for the owner's answer", async () => {
+    apiPost.mockResolvedValueOnce({ sent: true, delivered: "inbox", left: 6 });
+    const out = await soloTools().call("assistant_message", { kind: "blocker", text: "No test runner in the project." });
+    expect(out.isError).toBe(false);
+    if (!out.isError) expect(out.text).toMatch(/^This run has no chat to tell, so it was put in the owner's decision inbox instead\. Keep working on what does not depend on the answer; the answer comes to you as a message/);
   });
 });
 

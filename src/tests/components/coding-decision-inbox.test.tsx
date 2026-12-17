@@ -252,4 +252,18 @@ describe("the decision inbox", () => {
     expect(screen.getByTestId("coding-decision-none")).toHaveTextContent(translations.en["codingAgent.decisions.noneOpen"]);
     expect(screen.queryByTestId("coding-decision-closed")).toBeNull();
   });
+
+  it("says nothing waits only after a read that worked: a failed read says so with a Retry, one still on its way says nothing", () => {
+    const onRetry = vi.fn();
+    const { rerender } = render(<CodingDecisionInbox decisions={[]} readState="failed" onRetry={onRetry} />);
+    expect(screen.getByTestId("coding-decision-read-failed")).toHaveTextContent(translations.en["codingAgent.decisions.readFailed"]);
+    expect(screen.queryByTestId("coding-decision-none")).toBeNull();
+    fireEvent.click(screen.getByTestId("coding-decision-retry"));
+    expect(onRetry).toHaveBeenCalledTimes(1);
+    rerender(<CodingDecisionInbox decisions={[]} readState="pending" onRetry={onRetry} />);
+    expect(screen.queryByTestId("coding-decision-read-failed")).toBeNull();
+    expect(screen.queryByTestId("coding-decision-none")).toBeNull();
+    rerender(<CodingDecisionInbox decisions={[]} readState="ok" onRetry={onRetry} />);
+    expect(screen.getByTestId("coding-decision-none")).toBeInTheDocument();
+  });
 });

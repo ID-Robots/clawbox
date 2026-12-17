@@ -2220,6 +2220,8 @@ export const sv: Record<string, string> = {
   "codingAgent.decisions.openHeading": "Väntar på dig",
   "codingAgent.decisions.closedHeading": "Besvarade och stängda",
   "codingAgent.decisions.noneOpen": "Inget väntar på dig. När en körning eller ett team behöver ditt beslut visas det här.",
+  "codingAgent.decisions.readFailed": "Besluten kunde inte läsas just nu.",
+  "codingAgent.decisions.retry": "Försök igen",
   "codingAgent.decisions.askedAgo": "Frågat {when}",
   "codingAgent.decisions.agentAsksRun": "Körningen {run} frågar dig:",
   "codingAgent.decisions.agentAsks": "En kodkörning frågar dig:",

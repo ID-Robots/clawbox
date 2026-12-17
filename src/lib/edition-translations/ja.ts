@@ -2224,6 +2224,8 @@ export const ja: Record<string, string> = {
   "codingAgent.decisions.openHeading": "あなたを待っています",
   "codingAgent.decisions.closedHeading": "回答済み・終了",
   "codingAgent.decisions.noneOpen": "あなたを待っているものはありません。実行やチームがあなたの判断を必要とすると、ここに表示されます。",
+  "codingAgent.decisions.readFailed": "判断の一覧を今は読み込めませんでした。",
+  "codingAgent.decisions.retry": "再試行",
   "codingAgent.decisions.askedAgo": "{when}に質問",
   "codingAgent.decisions.agentAsksRun": "実行 {run} からの質問:",
   "codingAgent.decisions.agentAsks": "コーディング実行からの質問:",

@@ -1324,6 +1324,8 @@ export const codingAgentEn: Record<string, string> = {
   "codingAgent.decisions.openHeading": "Waiting on you",
   "codingAgent.decisions.closedHeading": "Answered and closed",
   "codingAgent.decisions.noneOpen": "Nothing is waiting on you. When a run or a team needs your decision, it appears here.",
+  "codingAgent.decisions.readFailed": "The decisions could not be read just now.",
+  "codingAgent.decisions.retry": "Try again",
   "codingAgent.decisions.askedAgo": "Asked {when}",
   "codingAgent.decisions.agentAsksRun": "Run {run} asks you:",
   "codingAgent.decisions.agentAsks": "A coding run asks you:",

@@ -12521,7 +12521,10 @@ export async function recordFixRound(runId: string, input: { source: FixRoundSou
 function noteFixCapDecision(origin: CodingRun): void {
   const stop = origin.fixRounds?.stop;
   if (!stop || origin.team || origin.reviewLoopOf) return;
-  if (origin.review && origin.review.state !== "merged") {
+  // By what stopped it: only the loop's own round asks on the loop's entry,
+  // whose One more round re-arms the loop. A finish step's or a checker's stop
+  // is answered by resuming the run (`fixRoundsOut`), whatever loop it had.
+  if (stop.source === "review_loop" && origin.review && origin.review.state !== "merged") {
     noteReviewDecision(origin, "needs_owner", "reviewRoundsOut");
     return;
   }
@@ -13070,7 +13073,8 @@ function giveUp(run: CodingRun, missing: string, attempts: number): void {
   announceGatedRun(run);
   // The decision inbox: "try again?" — Resume, pressed for the owner. A
   // team's run is its team's to ask about; a review-loop turn is the loop's.
-  if (!run.team && !run.reviewLoopOf) {
+  // Not over a fix-round cap's stop, which opened its own entry.
+  if (!run.team && !run.reviewLoopOf && !run.fixRounds?.stop) {
     openDecision(deliverableDecision({ runId: run.id, projectId: run.projectId, attempts }));
   }
 }
@@ -17685,6 +17689,19 @@ export function stopRun(id: string): CodingRun {
 }
 
 /**
+ * How many messages the owner or the assistant has queued for each run (not
+ * a teammate's): each closes the run's open questions (queueRunMessage). The
+ * run-report route reads it around a report's delivery, so a question the
+ * owner answered while the chat was being reached is not opened in the inbox
+ * after that answer. Memory only, like the report allowance.
+ */
+const runMessageRevisions = new Map<string, number>();
+
+export function runMessageRevision(runId: string): number {
+  return runMessageRevisions.get(runId) ?? 0;
+}
+
+/**
  * Tell a run that is still going something.
  *
  * The message is QUEUED on the record first and delivered second, always in
@@ -17711,7 +17728,7 @@ export function stopRun(id: string): CodingRun {
  * `fromTeammate`: a coding team's sibling message (coding-team.ts) — words from
  * another run, which answer nothing the run asked the owner.
  */
-export function queueRunMessage(id: string, text: unknown, opts: { fromTeammate?: boolean } = {}): { run: CodingRun; delivered: boolean; delivery: RunMessageDelivery; messageId: string } {
+export function queueRunMessage(id: string, text: unknown, opts: { fromTeammate?: boolean; answersDecision?: boolean } = {}): { run: CodingRun; delivered: boolean; delivery: RunMessageDelivery; messageId: string } {
   const run = loadRuns().find((r) => r.id === id);
   if (!run) throw new CodingAgentError("not_found", "There is no coding run with that id.");
   if (!holdsResumableSession(run.status)) {
@@ -17730,7 +17747,12 @@ export function queueRunMessage(id: string, text: unknown, opts: { fromTeammate?
   persist(true);
   // Whatever the run asked the owner before this has had its answer, or been
   // overtaken by it: its open inbox questions close (coding-decisions.ts).
-  if (!opts.fromTeammate) supersedeDecisions({ runId: id, reasons: ["runQuestion", "teamQuestion"] });
+  // An inbox answer (`answersDecision`) is the answer to ONE entry, which its
+  // claim already closed: the run's other questions are still open.
+  if (!opts.fromTeammate && !opts.answersDecision) {
+    supersedeDecisions({ runId: id, reasons: ["runQuestion", "teamQuestion"] });
+    runMessageRevisions.set(id, (runMessageRevisions.get(id) ?? 0) + 1);
+  }
   const state = run.status === "running" ? live.get(id) : undefined;
   const delivery: RunMessageDelivery = state ? deliverRunMessages(run, state) : "next_start";
   return { run: cloneRun(run), delivered: delivery === "delivered", delivery, messageId };

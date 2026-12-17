@@ -14,6 +14,7 @@ import crypto from "crypto";
 import { format } from "util";
 
 let root: string;
+let telegramBefore: string | undefined;
 vi.mock("@/lib/config-store", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/config-store")>();
   return { ...actual, get DATA_DIR() { return path.join(root, "data"); } };
@@ -45,6 +46,9 @@ function notices(): Array<Record<string, unknown>> {
 
 beforeEach(async () => {
   root = fs.mkdtempSync(path.join(os.tmpdir(), "coding-decisions-"));
+  // The chat leg is coding-decision-telegram.test.ts's: off here, before the modules load.
+  telegramBefore = process.env.CLAWBOX_CODING_AGENT_TELEGRAM;
+  process.env.CLAWBOX_CODING_AGENT_TELEGRAM = "off";
   vi.resetModules();
   vi.clearAllMocks();
   store = await import("@/lib/coding-decisions");
@@ -53,6 +57,8 @@ beforeEach(async () => {
 
 afterEach(() => {
   fs.rmSync(root, { recursive: true, force: true });
+  if (telegramBefore === undefined) delete process.env.CLAWBOX_CODING_AGENT_TELEGRAM;
+  else process.env.CLAWBOX_CODING_AGENT_TELEGRAM = telegramBefore;
 });
 
 describe("opening an entry", () => {
@@ -181,6 +187,26 @@ describe("opening an entry", () => {
     expect(store.supersedeDecisions({ runId: RUN })).toEqual([]);
   });
 
+  it("never writes over a file it could not read: an unreadable or garbled inbox is left as it is, and the change refused", () => {
+    const kept = store.openDecision(state.deliverableDecision({ runId: RUN, projectId: null, attempts: 1 }))!;
+    const file = store.decisionsPath();
+    const before = fs.readFileSync(file, "utf-8");
+    // Garbled: listed as nothing, but not replaced by a list of one.
+    fs.writeFileSync(file, `${before.slice(0, 40)}`);
+    expect(store.listDecisions()).toEqual([]);
+    expect(store.openDecision(state.deliverableDecision({ runId: "run-zz99yy88", projectId: null, attempts: 1 }))).toBeNull();
+    expect(store.supersedeDecisions({ runId: RUN })).toEqual([]);
+    expect(fs.readFileSync(file, "utf-8")).toBe(before.slice(0, 40));
+    // Unreadable (a folder where the file should be): the same.
+    fs.rmSync(file);
+    fs.mkdirSync(file);
+    expect(store.openDecision(state.deliverableDecision({ runId: "run-zz99yy88", projectId: null, attempts: 1 }))).toBeNull();
+    expect(fs.statSync(file).isDirectory()).toBe(true);
+    // Absent is empty: the first entry is written.
+    fs.rmdirSync(file);
+    expect(store.openDecision(state.deliverableDecision({ runId: RUN, projectId: null, attempts: 1 }))?.id).not.toBe(kept.id);
+  });
+
   it("writes the file owner-only, and keeps every open entry but only the newest closed ones", () => {
     const opened = store.openDecision(state.deliverableDecision({ runId: RUN, projectId: null, attempts: 1 }));
     const file = path.join(root, "data", "coding-decisions.json");
@@ -290,7 +316,7 @@ describe("what an answer does to a single run", () => {
     const entry = store.openDecision(state.runQuestionDecision({ runId: RUN, projectId: null, text: "Which port?" }))!;
     const { entry: done } = await store.answerDecision(entry.id, { choiceId: "reply", text: "Use 8080." }, OWNER);
     expect(done.outcome?.ok).toBe(true);
-    expect(engine.queueRunMessage).toHaveBeenCalledWith(RUN, "Answer to your question, from the owner:\n\nUse 8080.");
+    expect(engine.queueRunMessage).toHaveBeenCalledWith(RUN, "Answer to your question, from the owner:\n\nUse 8080.", { answersDecision: true });
     expect(engine.resumeRun).not.toHaveBeenCalled();
     expect(engine.startOrQueueRun).not.toHaveBeenCalled();
   });
@@ -302,7 +328,7 @@ describe("what an answer does to a single run", () => {
       engine.resumeRun.mockResolvedValue({ id: RUN });
       const entry = store.openDecision(state.runQuestionDecision({ runId: RUN, projectId: null, text: `Which port, ${status}?` }))!;
       await store.answerDecision(entry.id, { choiceId: "reply", text: "8080" }, { by: "assistant", via: "assistant" });
-      expect(engine.queueRunMessage).toHaveBeenCalledWith(RUN, "Answer to your question, from the owner, through the assistant:\n\n8080");
+      expect(engine.queueRunMessage).toHaveBeenCalledWith(RUN, "Answer to your question, from the owner, through the assistant:\n\n8080", { answersDecision: true });
       expect(engine.resumeRun).toHaveBeenCalledWith(RUN);
     }
   });

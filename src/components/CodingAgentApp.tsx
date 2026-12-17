@@ -700,6 +700,8 @@ export default function CodingAgentApp({ meta }: { meta?: Record<string, string>
   const [page, setPage] = useState<"home" | "settings" | "decisions">("home");
   /** The decision inbox (src/lib/coding-decisions.ts): open entries first, as the route lists them. */
   const [decisions, setDecisions] = useState<DecisionEntry[]>([]);
+  /** How the last read of the inbox went: "none waiting" is said only after one that worked. */
+  const [decisionsRead, setDecisionsRead] = useState<"pending" | "ok" | "failed">("pending");
   /** The entry the desktop's card handed off, marked on the inbox face. */
   const [focusDecisionId, setFocusDecisionId] = useState<string | null>(null);
   /**
@@ -762,12 +764,13 @@ export default function CodingAgentApp({ meta }: { meta?: Record<string, string>
    */
   /** The decision inbox, open and closed — its own reader, for load() and for the ring's word that an entry moved. */
   const readDecisions = useCallback(() => fetch(`${DECISIONS_ROUTE}?status=all`, { cache: "no-store" }).then(async (r) => {
-    if (!r.ok) return;
+    if (!r.ok) { setDecisionsRead("failed"); return; }
     const data = await r.json().catch(() => null) as { decisions?: unknown } | null;
-    if (!Array.isArray(data?.decisions)) return;
+    if (!Array.isArray(data?.decisions)) { setDecisionsRead("failed"); return; }
     const next = readDecisionList(data.decisions);
     setDecisions((prev) => (samePlainData(prev, next) ? prev : next));
-  }), []);
+    setDecisionsRead("ok");
+  }, () => { setDecisionsRead("failed"); }), []);
 
   const load = useCallback(async ({ tick = false }: { tick?: boolean } = {}) => {
     const out = readsOut.current;
@@ -1241,6 +1244,8 @@ export default function CodingAgentApp({ meta }: { meta?: Record<string, string>
     setPendingProjectId(null);
     if (!project) return;
     setOpenRunId(null);
+    // A team left open would be drawn over the project asked for.
+    setOpenTeamId(null);
     setPage("home");
     setOpenProjectDir(project.directory);
   }, [pendingProjectId, loading, projects]);
@@ -1252,12 +1257,16 @@ export default function CodingAgentApp({ meta }: { meta?: Record<string, string>
    */
   useEffect(() => {
     const pending = takePendingCodingDecision();
+    // A team or a project still waiting to open (its list not read yet) would
+    // take the window off the inbox once it opens: the decision is the latest ask.
     // eslint-disable-next-line react-hooks/set-state-in-effect -- a handoff parked before this window existed
-    if (pending) { setFocusDecisionId(pending); setPage("decisions"); }
+    if (pending) { setPendingTeamId(null); setPendingProjectId(null); setFocusDecisionId(pending); setPage("decisions"); }
     const handler = (e: Event) => {
       const id = (e as CustomEvent<{ decisionId?: unknown }>).detail?.decisionId;
       if (typeof id === "string" && id) {
         takePendingCodingDecision();
+        setPendingTeamId(null);
+        setPendingProjectId(null);
         setFocusDecisionId(id);
         setPage("decisions");
       }
@@ -2567,6 +2576,8 @@ export default function CodingAgentApp({ meta }: { meta?: Record<string, string>
         {view.face === "decisions" && (
           <CodingDecisionInbox
             decisions={decisions}
+            readState={decisionsRead}
+            onRetry={() => { void readDecisions(); }}
             focusId={focusDecisionId}
             onAnswered={(entry) => setDecisions((prev) => prev.map((d) => (d.id === entry.id ? entry : d)))}
             onOpenRun={showRun}

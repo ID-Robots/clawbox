@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { getRun, noteTeamMessageSent } from "@/lib/coding-agent";
+import { getRun, noteTeamMessageSent, runMessageRevision } from "@/lib/coding-agent";
 import { deliverRunReport } from "@/lib/coding-agent-notify";
 import { openDecision } from "@/lib/coding-decisions";
 import { reportToAssistant } from "@/lib/coding-run-report";
@@ -58,7 +58,7 @@ export async function POST(request: Request) {
   try {
     const sent = await reportToAssistant(
       { runId: body.runId, kind: body.kind, text: body.text },
-      { getRun, note: noteTeamMessageSent, deliver: deliverRunReport, openDecision },
+      { getRun, note: noteTeamMessageSent, deliver: deliverRunReport, openDecision, messageRevision: runMessageRevision },
     );
     return NextResponse.json(sent);
   } catch (err) {

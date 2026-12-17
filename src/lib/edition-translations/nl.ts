@@ -2224,6 +2224,8 @@ export const nl: Record<string, string> = {
   "codingAgent.decisions.openHeading": "Wacht op jou",
   "codingAgent.decisions.closedHeading": "Beantwoord en gesloten",
   "codingAgent.decisions.noneOpen": "Er wacht niets op je. Als een run of een team je beslissing nodig heeft, verschijnt die hier.",
+  "codingAgent.decisions.readFailed": "De beslissingen konden nu niet worden gelezen.",
+  "codingAgent.decisions.retry": "Opnieuw proberen",
   "codingAgent.decisions.askedAgo": "Gevraagd {when}",
   "codingAgent.decisions.agentAsksRun": "Run {run} vraagt je:",
   "codingAgent.decisions.agentAsks": "Een coderun vraagt je:",
