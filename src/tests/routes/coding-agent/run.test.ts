@@ -332,6 +332,14 @@ describe("the chat that asked (TASK-2132)", () => {
     expect(chat.recordRunChatOrigin).toHaveBeenCalledWith(expect.any(String), ORIGIN);
   });
 
+  it("tells no chat when several owner chats were busy: the finish notice never goes to one picked by recency (TASK-3660)", async () => {
+    chat.findChatOrigin.mockResolvedValueOnce({ ...ORIGIN, sole: false });
+    const res = await POST(req({ auth: "bearer" }));
+    expect(res.status).toBe(202);
+    expect(startOrQueueRun).toHaveBeenLastCalledWith(expect.objectContaining({ originSessionKey: null }));
+    expect(chat.recordRunChatOrigin).not.toHaveBeenCalled();
+  });
+
   it("asks nothing for the owner's own start, and records nothing when no chat asked", async () => {
     await POST(req({ auth: "cookie" }));
     expect(chat.findChatOrigin).not.toHaveBeenCalled();

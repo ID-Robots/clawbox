@@ -229,7 +229,8 @@ export async function announceCodingRunToChat(run: CodingRun): Promise<void> {
 //     `active`, stamped when the chat sends) stands for it, within
 //     CHAT_ORIGIN_WINDOW_MS of that send.
 //   Two owner chats busy at once, on either: the one the owner last sent in,
-//   else the newest.
+//   else the newest, with `sole: false` — the run route then records no chat
+//   at all (TASK-3660).
 // Only the OWNER's chats. This is evidence, not proof. A run the assistant
 // starts from a cron job or a ClawBox user's chat gets no chat notice while no
 // owner chat has a turn in flight, and its owner still gets the card and
@@ -264,10 +265,10 @@ export interface RunChatOrigin {
   at: number;
   /**
    * True when this chat was the ONLY owner chat with a turn running: then it is
-   * the chat that asked. Several busy, or the owner's last send standing in for
-   * a gateway that could not say, is a guess — good enough for where the
-   * finish notice goes, not for which chat draws the work (TASK-3060). Never
-   * stored with the record.
+   * the chat that asked. The owner's last send standing in for a gateway that
+   * could not say is a guess — good enough for where the finish notice goes,
+   * not for which chat draws the work (TASK-3060). Several busy (`false`) is
+   * not even that: no chat is told (TASK-3660). Never stored with the record.
    */
   sole?: boolean;
 }
